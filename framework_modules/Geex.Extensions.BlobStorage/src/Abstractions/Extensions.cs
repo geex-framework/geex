@@ -2,11 +2,14 @@
 using System.Net;
 using System;
 using System.Threading.Tasks;
+using Microsoft.AspNetCore.Authentication;
+using Microsoft.AspNetCore.Authentication.Cookies;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Routing;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
+using Microsoft.Net.Http.Headers;
 
 using RestSharp.Extensions;
 
@@ -28,6 +31,12 @@ namespace Geex.Extensions.BlobStorage.Extensions
             var response = context.Response;
             try
             {
+                response.Headers.CacheControl = "private, no-store";
+                if (!await AuthenticateDownloadAsync(context))
+                {
+                    response.StatusCode = StatusCodes.Status401Unauthorized;
+                    return;
+                }
                 if (!context.Request.Query.TryGetValue("fileId", out var fileId) || string.IsNullOrWhiteSpace(fileId.ToString()))
                 {
                     response.StatusCode = (int)HttpStatusCode.BadRequest;
@@ -45,7 +54,6 @@ namespace Geex.Extensions.BlobStorage.Extensions
                 response.ContentType = blobObject.MimeType;
                 response.ContentLength = blobObject.FileSize;
                 response.Headers.ContentDisposition = $"Attachment;FileName*=utf-8''{blobObject.FileName.UrlEncode()}";
-                response.Headers.Append("Cache-Control", "public,max-age=86400");
                 response.Headers.Append("ETag", blobObject.Md5);
                 // Keep headers uncommitted until the first successful read and write.
                 await stream.CopyToAsync(response.Body, context.RequestAborted);
@@ -69,6 +77,23 @@ namespace Geex.Extensions.BlobStorage.Extensions
                 response.ContentType = "text/plain; charset=utf-8";
                 await response.WriteAsync("File download failed.", context.RequestAborted);
             }
+        }
+
+        private static async Task<bool> AuthenticateDownloadAsync(HttpContext context)
+        {
+            if (context.User.Identities.Any(identity => identity.IsAuthenticated)) return true;
+            if (context.Request.Headers.ContainsKey(HeaderNames.Authorization) || context.Request.Headers.Cookie.Count == 0)
+                return false;
+
+            const string scheme = CookieAuthenticationDefaults.AuthenticationScheme;
+            var schemes = context.RequestServices.GetService<IAuthenticationSchemeProvider>();
+            if (schemes == null || await schemes.GetSchemeAsync(scheme) == null) return false;
+
+            var result = await context.AuthenticateAsync(scheme);
+            if (result.Principal?.Identity?.IsAuthenticated != true) return false;
+
+            context.User = result.Principal;
+            return true;
         }
     }
 }
