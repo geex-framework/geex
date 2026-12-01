@@ -1,13 +1,18 @@
 using System.IO.Compression;
 using System.Net;
+using System.Security.Claims;
 using System.Text;
 using Geex.Extensions.BlobStorage;
 using Geex.Extensions.BlobStorage.Core.Entities;
 using Geex.Extensions.BlobStorage.Extensions;
+using Microsoft.AspNetCore.Authentication;
+using Microsoft.AspNetCore.Authentication.Cookies;
+using Microsoft.AspNetCore.Authentication.JwtBearer;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Hosting.Server;
 using Microsoft.AspNetCore.Hosting.Server.Features;
+using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 using Xunit;
@@ -16,6 +21,53 @@ namespace Geex.Extensions.Backups.Tests;
 
 public class DownloadResponseTests
 {
+    [Theory]
+    [InlineData("/download?fileId=test", null)]
+    [InlineData("/download?fileId=missing", ".AspNetCore.Cookies=invalid")]
+    [InlineData("/download", null)]
+    public async Task AnonymousDownloadsReturn401BeforeLookup(string path, string? cookie)
+    {
+        var lookups = 0;
+        await using var server = await DownloadServer.Start(_ => { lookups++; return null; }, signIn: false);
+        using var request = new HttpRequestMessage(HttpMethod.Get, path);
+        if (cookie != null) request.Headers.Add("Cookie", cookie);
+        using var response = await server.Client.SendAsync(request);
+        Assert.Equal(HttpStatusCode.Unauthorized, response.StatusCode);
+        Assert.Empty(await response.Content.ReadAsByteArrayAsync());
+        Assert.Null(response.Content.Headers.ContentDisposition);
+        Assert.True(response.Headers.CacheControl?.NoStore);
+        Assert.Equal(0, lookups);
+    }
+
+    [Fact]
+    public async Task AnInvalidAuthorizationHeaderDoesNotFallBackToTheLoginCookie()
+    {
+        await using var server = await DownloadServer.Start(_ => null);
+        using var request = new HttpRequestMessage(HttpMethod.Get, "/download?fileId=test");
+        request.Headers.Authorization = new("Bearer", "invalid");
+        using var response = await server.Client.SendAsync(request);
+        Assert.Equal(HttpStatusCode.Unauthorized, response.StatusCode);
+    }
+
+    [Fact]
+    public async Task TwoSeparateLoginCookiesCanDownloadTheSameBlob()
+    {
+        var data = Encoding.UTF8.GetBytes("one shared attachment");
+        var blob = TestBlob.Create(data.Length, _ => Task.FromResult<Stream>(new MemoryStream(data)));
+        await using var server = await DownloadServer.Start(id => id == "shared" ? blob : null);
+        using var secondReader = new HttpClient(new HttpClientHandler { UseProxy = false })
+        { BaseAddress = server.Client.BaseAddress };
+        using var login = await secondReader.PostAsync("/test-session/second-reader", null);
+        login.EnsureSuccessStatusCode();
+
+        foreach (var reader in new[] { server.Client, secondReader })
+        {
+            using var response = await reader.GetAsync("/download?fileId=shared");
+            Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+            Assert.Equal(data, await response.Content.ReadAsByteArrayAsync());
+        }
+    }
+
     [Theory]
     [InlineData("document.txt", "text/plain")]
     [InlineData("backup.archive.gz", "application/gzip")]
@@ -38,6 +90,8 @@ public class DownloadResponseTests
         Assert.Equal(data.LongLength, response.Content.Headers.ContentLength);
         Assert.Equal(name, response.Content.Headers.ContentDisposition!.FileNameStar);
         Assert.Equal(mimeType, response.Content.Headers.ContentType!.MediaType);
+        Assert.True(response.Headers.CacheControl?.Private);
+        Assert.True(response.Headers.CacheControl?.NoStore);
         await source.Disposed.Task.WaitAsync(TimeSpan.FromSeconds(5));
     }
 
@@ -141,18 +195,30 @@ public class DownloadResponseTests
     {
         public HttpClient Client { get; } = client;
 
-        public static async Task<DownloadServer> Start(Func<string, IBlobObject?> findBlob)
+        public static async Task<DownloadServer> Start(Func<string, IBlobObject?> findBlob, bool signIn = true)
         {
             var builder = WebApplication.CreateSlimBuilder(new WebApplicationOptions
             { EnvironmentName = "Test", ContentRootPath = AppContext.BaseDirectory });
             builder.Logging.ClearProviders();
             builder.WebHost.ConfigureKestrel(options => options.Listen(IPAddress.Loopback, 0));
+            builder.Services.AddAuthentication(JwtBearerDefaults.AuthenticationScheme).AddJwtBearer().AddCookie();
             var app = builder.Build();
+            app.UseAuthentication();
+            app.MapPost("/test-session/{name}", (string name, HttpContext context) => context.SignInAsync(
+                CookieAuthenticationDefaults.AuthenticationScheme,
+                new ClaimsPrincipal(new ClaimsIdentity([new Claim(ClaimTypes.Name, name)],
+                    CookieAuthenticationDefaults.AuthenticationScheme))));
             app.Map("/download", context => MicrosoftAspNetCoreBuilderExtension.DownloadAsync(context, findBlob));
             await app.StartAsync();
             var address = app.Services.GetRequiredService<IServer>().Features.Get<IServerAddressesFeature>()!.Addresses.Single();
-            return new DownloadServer(app, new HttpClient(new HttpClientHandler { UseProxy = false })
-            { BaseAddress = new Uri(address), Timeout = TimeSpan.FromSeconds(10) });
+            var client = new HttpClient(new HttpClientHandler { UseProxy = false })
+            { BaseAddress = new Uri(address), Timeout = TimeSpan.FromSeconds(10) };
+            if (signIn)
+            {
+                using var login = await client.PostAsync("/test-session/reader", null);
+                login.EnsureSuccessStatusCode();
+            }
+            return new DownloadServer(app, client);
         }
 
         public async ValueTask DisposeAsync()
