@@ -1,11 +1,13 @@
 using Geex.Extensions.BackgroundJob;
 using Geex.Extensions.BackgroundJob.Core;
+using Geex.Extensions.BackgroundJob.Gql.Types;
 
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using Shouldly;
 using EasyCronJob.Abstractions;
 using MongoDB.Bson;
+using MongoDB.Entities;
 
 namespace Geex.Tests.FeatureTests
 {
@@ -90,6 +92,84 @@ namespace Geex.Tests.FeatureTests
 
             // Verify the exception was handled
             TestExceptionCronJob.ExceptionHandled.ShouldBeTrue();
+        }
+
+        [Fact]
+        public async Task CronJobShouldKeepSchedulingAfterException()
+        {
+            // Arrange - Run 每次必抛异常的 Job，挂到真实调度循环（每秒一跳）
+            var testJob = new TestExceptionCronJob(ScopedService, "* * * * * *");
+            TestExceptionCronJob.RunCount = 0;
+
+            // Act
+            await testJob.StartAsync(CancellationToken.None);
+            try
+            {
+                await Task.Delay(2600);
+            }
+            finally
+            {
+                await testJob.StopAsync(CancellationToken.None);
+            }
+
+            // Assert - 异常被记录后调度循环仍继续：≥2 次执行说明异常后的下一跳照常触发
+            TestExceptionCronJob.RunCount.ShouldBeGreaterThanOrEqualTo(2);
+        }
+
+        [Fact]
+        public async Task CronJobFailureShouldRecordExecutionHistory()
+        {
+            // Arrange
+            var testJob = new TestExceptionCronJob(ScopedService, "* * * * *");
+
+            // Act
+            await testJob.DoWork(CancellationToken.None);
+
+            // Assert - 失败执行由基类统一记录：IsSuccess=false、Message 含异常、JobGroup 为实现类命名空间
+            using var scope = ScopedService.CreateScope();
+            var uow = scope.ServiceProvider.GetService<IUnitOfWork>();
+            var history = uow.Query<JobExecutionHistory>()
+                .Where(x => x.JobName == nameof(TestExceptionCronJob))
+                .OrderByDescending(x => x.ExecutionStartTime)
+                .FirstOrDefault();
+            history.ShouldNotBeNull();
+            history.IsSuccess.ShouldBeFalse();
+            history.JobGroup.ShouldBe(typeof(TestExceptionCronJob).Namespace);
+            history.Message.ShouldNotBeNull();
+            history.Message.ShouldContain("Test exception");
+        }
+
+        [Fact]
+        public async Task ExecutionHistoryShouldBeTrimmedToLatest200()
+        {
+            // Arrange - 预置 210 条历史
+            var jobName = nameof(TestTrimCronJob);
+            var baseTime = DateTimeOffset.Now.AddHours(-1);
+            using (var scope = ScopedService.CreateScope())
+            {
+                var uow = scope.ServiceProvider.GetService<IUnitOfWork>();
+                uow.Attach(Enumerable.Range(0, 210).Select(i => new JobExecutionHistory
+                {
+                    JobName = jobName,
+                    ExecutionStartTime = baseTime.AddSeconds(i),
+                    ExecutionEndTime = baseTime.AddSeconds(i),
+                    IsSuccess = true,
+                }));
+                await uow.SaveChanges();
+            }
+
+            // Act - 执行一次（基类再写 1 条并触发裁剪）
+            var testJob = new TestTrimCronJob(ScopedService, "* * * * *");
+            await testJob.DoWork(CancellationToken.None);
+
+            // Assert - 仅保留最近 200 条：最旧 11 条被裁掉，新记录保留
+            using var verifyScope = ScopedService.CreateScope();
+            var verifyUow = verifyScope.ServiceProvider.GetService<IUnitOfWork>();
+            var remaining = verifyUow.Query<JobExecutionHistory>().Where(x => x.JobName == jobName).ToList();
+            remaining.Count.ShouldBe(200);
+            remaining.Count(x => x.ExecutionStartTime < baseTime.AddSeconds(10).AddMilliseconds(500)).ShouldBe(0);
+            remaining.Count(x => x.ExecutionStartTime < baseTime.AddMinutes(30)).ShouldBe(199);
+            remaining.Any(x => x.IsSuccess && x.JobGroup == typeof(TestTrimCronJob).Namespace).ShouldBeTrue();
         }
 
         [Fact]
@@ -266,6 +346,7 @@ namespace Geex.Tests.FeatureTests
     public class TestExceptionCronJob : CronJob<TestExceptionCronJob>
     {
         public static bool ExceptionHandled { get; set; }
+        public static int RunCount;
 
         public TestExceptionCronJob(IServiceProvider sp, string cronExp) : base(sp, cronExp)
         {
@@ -275,6 +356,7 @@ namespace Geex.Tests.FeatureTests
 
         public override async Task Run(IServiceProvider serviceProvider, CancellationToken cancellationToken)
         {
+            Interlocked.Increment(ref RunCount);
             await Task.Delay(10, cancellationToken);
             throw new InvalidOperationException("Test exception");
         }
@@ -317,6 +399,20 @@ namespace Geex.Tests.FeatureTests
         {
             await Task.Delay(200, cancellationToken);
             Interlocked.Increment(ref ExecutionCount);
+        }
+    }
+
+    public class TestTrimCronJob : CronJob<TestTrimCronJob>
+    {
+        public TestTrimCronJob(IServiceProvider sp, string cronExp) : base(sp, cronExp)
+        {
+        }
+
+        public override bool IsConcurrentAllowed => false;
+
+        public override async Task Run(IServiceProvider serviceProvider, CancellationToken cancellationToken)
+        {
+            await Task.Delay(1, cancellationToken);
         }
     }
 }
