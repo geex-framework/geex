@@ -22,7 +22,8 @@ namespace Geex.Extensions.BackgroundJob.Gql
             descriptor.Field(x => x.JobState(default))
             .UseOffsetPaging<ObjectType<JobState>>()
             .UseFiltering<JobState>()
-            .UseSorting<JobState>();
+            .UseSorting<JobState>()
+            .Authorize(BackgroundJobPermission.QueryJobStates);
             base.Configure(descriptor);
         }
 

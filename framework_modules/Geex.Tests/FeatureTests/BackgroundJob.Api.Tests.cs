@@ -77,7 +77,7 @@ namespace Geex.Tests.FeatureTests
                         query($jobName: String!) {
                             jobState(skip: 0, take: 10, filter: { jobName: { eq: $jobName } }) {
                                 items { id jobName executionHistories {
-                                        items { jobName  isSuccess }
+                                        items { jobName  isSuccess jobGroup }
                                     }
                                 }
                                 totalCount
@@ -100,7 +100,30 @@ namespace Geex.Tests.FeatureTests
             {
                 ((string)item["jobName"]).ShouldBe(nameof(TestStatefulCronJob));
                 ((bool)item["isSuccess"]).ShouldBe(true);
+                ((string)item["jobGroup"]).ShouldBe(typeof(TestStatefulCronJob).Namespace);
             }
+        }
+
+        [Fact]
+        public async Task QueryJobStateAsAnonymousShouldBeRejected()
+        {
+            // Arrange
+            var client = this.AnonymousClient;
+            var query = """
+                        query {
+                            jobState(skip: 0, take: 10) {
+                                items { id jobName }
+                            }
+                        }
+                        """;
+
+            // Act
+            var (responseData, responseString) = await client.PostGqlRequest(query, ignoreError: true);
+
+            // Assert
+            responseData["errors"].ShouldNotBeNull();
+            var errorCode = (string)responseData["errors"][0]["extensions"]["code"];
+            (errorCode == "AUTH_NOT_AUTHENTICATED" || errorCode == "AUTH_NOT_AUTHORIZED").ShouldBeTrue();
         }
     }
 }
