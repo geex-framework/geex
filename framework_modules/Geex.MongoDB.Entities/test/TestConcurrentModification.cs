@@ -23,6 +23,34 @@ namespace MongoDB.Entities.Tests
         }
 
         [TestMethod]
+        [DataRow(true)]
+        [DataRow(false)]
+        public async Task repeated_save_of_new_entity_in_transaction_respects_commit_and_rollback(bool commit)
+        {
+            using var context = new DbContext();
+            await using var transaction = context.StartExplicitTransaction();
+            context.Session.IsInTransaction.ShouldBeTrue();
+
+            var entity = new TestEntity { Name = "first" };
+            context.Attach(entity);
+            await context.SaveChanges();
+            entity.Name = "second";
+            await context.SaveChanges();
+
+            (await DB.Find<TestEntity>().OneAsync(entity.Id)).ShouldBeNull();
+            if (commit)
+            {
+                await context.CommitExplicitTransaction();
+                (await DB.Find<TestEntity>().OneAsync(entity.Id)).Name.ShouldBe("second");
+            }
+            else
+            {
+                await context.Session.AbortTransactionAsync();
+                (await DB.Find<TestEntity>().OneAsync(entity.Id)).ShouldBeNull();
+            }
+        }
+
+        [TestMethod]
         public async Task concurrent_modification_same_field_should_throw_optimistic_concurrency_exception()
         {
             // 准备测试数据
