@@ -566,11 +566,13 @@ namespace MongoDB.Entities
             }
 
             var filter = Builders<T>.Filter.Eq(x => x.Id, ourEntity.Id);
-            // 第一阶段：只查询Id和ModifiedOn字段，识别真正有并发修改的实体
-            var touch = Collection<T>()
-                .Find(filter)
+            // 同一事务内重复保存时, 并发检查必须能看到本事务尚未提交的写入.
+            var current = dbContext?.Session is { IsInTransaction: true } session
+                ? Collection<T>().Find(session, filter)
+                : Collection<T>().Find(filter);
+            var touch = await current
                 .Project(typeCache.ProjectionIdAndModifiedOn)
-                .FirstOrDefault();
+                .FirstOrDefaultAsync();
 
             if (touch == null)
             {
@@ -592,7 +594,7 @@ namespace MongoDB.Entities
                 return ourChanges;
             }
 
-            var theirEntity = await Collection<T>().Find(filter).FirstOrDefaultAsync();
+            var theirEntity = await current.FirstOrDefaultAsync();
             var theirChanges = BsonDataDiffer.DiffEntity(typeCache, snapshot, theirEntity, mode: BsonDiffMode.Full, memberMapsToCompare: memberMapsToUpdate);
 
             if (theirChanges.AreEqual)
