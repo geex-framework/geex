@@ -6,10 +6,14 @@ using System.Timers;
 
 using Cronos;
 
+using Geex.Extensions.BackgroundJob.Gql.Types;
+
 using EasyCronJob.Abstractions;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
+
+using MongoDB.Driver;
 
 namespace Geex.Extensions.BackgroundJob.Core
 {
@@ -21,6 +25,7 @@ namespace Geex.Extensions.BackgroundJob.Core
         {
             services.AddHostedService<TImplementation>(x => Activator.CreateInstance(typeof(TImplementation), new object[] { x, cron }).As<TImplementation>());
         }
+        private const int RetainedExecutionCount = 200;
         private readonly ILogger<CronJobService> _logger;
 
         /// <summary>
@@ -84,7 +89,14 @@ namespace Geex.Extensions.BackgroundJob.Core
                 {
                     return;
                 }
-                await DoWork(cancellationToken);
+                try
+                {
+                    await DoWork(cancellationToken);
+                }
+                catch (Exception exception)
+                {
+                    _logger.LogError(exception, "Scheduled job error: [{JobName}]", typeof(TImplementation).Name);
+                }
                 if (!cancellationToken.IsCancellationRequested)
                 {
                     await ScheduleJob(cancellationToken);
@@ -136,6 +148,8 @@ namespace Geex.Extensions.BackgroundJob.Core
                 return;
             }
             IsBusy = true;
+            var startedOn = DateTimeOffset.UtcNow;
+            Exception? failure = null;
             try
             {
                 _logger.LogInformation("Job processing: [{JobName}]", typeof(TImplementation).Name);
@@ -144,12 +158,62 @@ namespace Geex.Extensions.BackgroundJob.Core
             }
             catch (Exception e)
             {
+                failure = e;
                 _logger.LogError(e, "Job failed: [{JobName}]", typeof(TImplementation).Name);
                 await this.OnException(e);
             }
             finally
             {
-                IsBusy = false;
+                try
+                {
+                    await RecordExecutionAsync(startedOn, DateTimeOffset.UtcNow, failure);
+                }
+                finally
+                {
+                    IsBusy = false;
+                }
+            }
+        }
+
+        private async Task RecordExecutionAsync(DateTimeOffset startedOn, DateTimeOffset endedOn, Exception? failure)
+        {
+            var implementation = GetType();
+            try
+            {
+                using var scope = ServiceProvider.CreateScope();
+                var uow = scope.ServiceProvider.GetRequiredService<IUnitOfWork>();
+                uow.Attach(new JobExecutionHistory
+                {
+                    JobName = implementation.Name,
+                    JobGroup = implementation.Namespace,
+                    ExecutionStartTime = startedOn,
+                    ExecutionEndTime = endedOn,
+                    IsSuccess = failure is null,
+                    Message = failure?.ToString()
+                });
+                // Keep the attempted execution visible even when its own cancellation token has been canceled.
+                await uow.SaveChanges();
+
+                var history = uow.DbContext.Collection<JobExecutionHistory>();
+                var recent = await history.Find(x => x.JobName == implementation.Name)
+                    .SortByDescending(x => x.ExecutionStartTime)
+                    .ThenByDescending(x => x.Id)
+                    .Limit(RetainedExecutionCount + 1)
+                    .Project(x => new { x.Id, x.ExecutionStartTime })
+                    .ToListAsync();
+                if (recent.Count > RetainedExecutionCount)
+                {
+                    var boundary = recent[RetainedExecutionCount - 1];
+                    var filter = Builders<JobExecutionHistory>.Filter;
+                    // Delete only rows older than the retained window, including a stable order within one timestamp.
+                    await history.DeleteManyAsync(filter.Eq(x => x.JobName, implementation.Name) &
+                        (filter.Lt(x => x.ExecutionStartTime, boundary.ExecutionStartTime) |
+                         (filter.Eq(x => x.ExecutionStartTime, boundary.ExecutionStartTime) & filter.Lt(x => x.Id, boundary.Id))));
+                }
+            }
+            catch (Exception exception)
+            {
+                _logger.LogError(exception, "Job execution history could not be recorded or trimmed: [{JobName}]", implementation.Name);
             }
         }
 

@@ -3,7 +3,6 @@ using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 using Geex.Extensions.BackgroundJob.Core;
-using Geex.Extensions.BackgroundJob.Gql.Types;
 
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
@@ -27,7 +26,6 @@ namespace Geex.Extensions.BackgroundJob
         public override async Task Run(IServiceProvider serviceProvider, CancellationToken cancellationToken)
         {
             using var scope = serviceProvider.CreateScope();
-            var startTime = DateTimeOffset.Now;
             var uow = scope.ServiceProvider.GetService<IUnitOfWork>();
             var jobName = this.GetType().Name;
             try
@@ -41,19 +39,11 @@ namespace Geex.Extensions.BackgroundJob
 
                 await this.Run(scope.ServiceProvider, jobState as TState, cancellationToken);
                 var endTime = DateTimeOffset.Now;
-                var executionHistory = new JobExecutionHistory
-                {
-                    JobName = jobName,
-                    ExecutionStartTime = startTime,
-                    IsSuccess = true,
-                    ExecutionEndTime = endTime,
-                };
-                uow.Attach(executionHistory);
                 jobState.LastExecutionTime = endTime;
                 jobState.NextExecutionTime = Cron.GetNextOccurrence(endTime, TimeZoneInfo.Utc);
                 await uow.SaveChanges(cancellationToken);
             }
-            catch (Exception e)
+            catch
             {
                 var endTime = DateTimeOffset.Now;
                 var jobState = uow.Query<TState>().FirstOrDefault(x => x.JobName == jobName)
@@ -65,21 +55,8 @@ namespace Geex.Extensions.BackgroundJob
                                    NextExecutionTime = Cron.GetNextOccurrence(endTime, TimeZoneInfo.Utc)
                                });
 
-                var executionHistory = new JobExecutionHistory
-                {
-                    JobName = jobName,
-                    ExecutionStartTime = startTime,
-                    IsSuccess = false,
-                    Message = e.ToString(),
-                    ExecutionEndTime = endTime
-                };
-                uow.Attach(executionHistory);
                 await uow.SaveChanges(cancellationToken);
                 throw;
-            }
-            finally
-            {
-                scope.Dispose();
             }
         }
 
