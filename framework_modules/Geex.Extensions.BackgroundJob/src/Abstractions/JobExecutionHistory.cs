@@ -3,16 +3,14 @@ using System;
 using Geex.Storage;
 
 using MongoDB.Bson.Serialization;
-using MongoDB.Driver;
 
 namespace Geex.Extensions.BackgroundJob.Gql.Types;
 
 public class JobExecutionHistory : Entity<JobExecutionHistory>
 {
     public string JobName { get; set; }
-    /// <summary>
-    /// 任务归属分组（任务实现类的完整命名空间，如 Kufosoft.Pims.AiManagement.Core.Jobs），存量历史数据无此字段，反序列化为 null
-    /// </summary>
+
+    /// <summary>任务实现类的完整命名空间。旧历史记录可能没有此字段。</summary>
     public string? JobGroup { get; set; }
     public DateTimeOffset ExecutionStartTime { get; set; }
     public DateTimeOffset? ExecutionEndTime { get; set; }
@@ -33,7 +31,6 @@ public class JobExecutionHistory : Entity<JobExecutionHistory>
             indexConfig.MapIndex(x => x.Descending(o => o.ExecutionStartTime));
             indexConfig.MapIndex(x => x.Descending(o => o.ExecutionEndTime));
             indexConfig.MapIndex(x => x.Hashed(o => o.JobName));
-            indexConfig.MapIndex(x => x.Ascending(o => o.JobName).Descending(o => o.ExecutionStartTime));
         }
     }
 }

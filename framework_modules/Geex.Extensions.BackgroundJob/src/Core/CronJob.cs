@@ -6,12 +6,14 @@ using System.Timers;
 
 using Cronos;
 
-using EasyCronJob.Abstractions;
 using Geex.Extensions.BackgroundJob.Gql.Types;
+
+using EasyCronJob.Abstractions;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
-using MongoDB.Entities;
+
+using MongoDB.Driver;
 
 namespace Geex.Extensions.BackgroundJob.Core
 {
@@ -23,6 +25,7 @@ namespace Geex.Extensions.BackgroundJob.Core
         {
             services.AddHostedService<TImplementation>(x => Activator.CreateInstance(typeof(TImplementation), new object[] { x, cron }).As<TImplementation>());
         }
+        private const int RetainedExecutionCount = 200;
         private readonly ILogger<CronJobService> _logger;
 
         /// <summary>
@@ -86,7 +89,14 @@ namespace Geex.Extensions.BackgroundJob.Core
                 {
                     return;
                 }
-                await DoWork(cancellationToken);
+                try
+                {
+                    await DoWork(cancellationToken);
+                }
+                catch (Exception exception)
+                {
+                    _logger.LogError(exception, "Scheduled job error: [{JobName}]", typeof(TImplementation).Name);
+                }
                 if (!cancellationToken.IsCancellationRequested)
                 {
                     await ScheduleJob(cancellationToken);
@@ -138,84 +148,73 @@ namespace Geex.Extensions.BackgroundJob.Core
                 return;
             }
             IsBusy = true;
-            var startTime = DateTimeOffset.Now;
+            var startedOn = DateTimeOffset.UtcNow;
+            Exception? failure = null;
             try
             {
                 _logger.LogInformation("Job processing: [{JobName}]", typeof(TImplementation).Name);
                 await this.Run(this.ServiceProvider, cancellationToken);
                 _logger.LogInformation("Job processed: [{JobName}]", typeof(TImplementation).Name);
-                await RecordExecutionHistory(startTime, DateTimeOffset.Now, true, null);
             }
             catch (Exception e)
             {
+                failure = e;
                 _logger.LogError(e, "Job failed: [{JobName}]", typeof(TImplementation).Name);
-                await RecordExecutionHistory(startTime, DateTimeOffset.Now, false, e.ToString());
                 await this.OnException(e);
             }
             finally
             {
-                IsBusy = false;
+                try
+                {
+                    await RecordExecutionAsync(startedOn, DateTimeOffset.UtcNow, failure);
+                }
+                finally
+                {
+                    IsBusy = false;
+                }
             }
         }
 
-        /// <summary>
-        /// 每个任务保留的执行历史条数，超出部分在写入后裁剪
-        /// </summary>
-        private const int MaxExecutionHistoryPerJob = 200;
-
-        /// <summary>
-        /// 统一执行记录：每次执行后写入 <see cref="JobExecutionHistory"/> 并按 JobName 裁剪。
-        /// 记录与裁剪失败仅记日志，不向外抛出，不影响调度循环。
-        /// </summary>
-        private async Task RecordExecutionHistory(DateTimeOffset startTime, DateTimeOffset endTime, bool isSuccess, string? message)
+        private async Task RecordExecutionAsync(DateTimeOffset startedOn, DateTimeOffset endedOn, Exception? failure)
         {
+            var implementation = GetType();
             try
             {
-                using var scope = this.ServiceProvider.CreateScope();
-                var uow = scope.ServiceProvider.GetService<IUnitOfWork>();
-                if (uow is null)
-                {
-                    return;
-                }
-                var jobName = this.GetType().Name;
+                using var scope = ServiceProvider.CreateScope();
+                var uow = scope.ServiceProvider.GetRequiredService<IUnitOfWork>();
                 uow.Attach(new JobExecutionHistory
                 {
-                    JobName = jobName,
-                    JobGroup = typeof(TImplementation).Namespace,
-                    ExecutionStartTime = startTime,
-                    ExecutionEndTime = endTime,
-                    IsSuccess = isSuccess,
-                    Message = message,
+                    JobName = implementation.Name,
+                    JobGroup = implementation.Namespace,
+                    ExecutionStartTime = startedOn,
+                    ExecutionEndTime = endedOn,
+                    IsSuccess = failure is null,
+                    Message = failure?.ToString()
                 });
-                await uow.SaveChanges(CancellationToken.None);
-                await TrimExecutionHistories(uow, jobName);
-            }
-            catch (Exception e)
-            {
-                _logger.LogWarning(e, "Job execution history failed to record: [{JobName}]", typeof(TImplementation).Name);
-            }
-        }
+                // Keep the attempted execution visible even when its own cancellation token has been canceled.
+                await uow.SaveChanges();
 
-        /// <summary>
-        /// 按 JobName 裁剪执行历史，仅保留最近 <see cref="MaxExecutionHistoryPerJob"/> 条。
-        /// 以第 200 条（含）的执行开始时间为水位，删除更早的记录（同一水位时间的记录一并保留）。
-        /// 注：查询提供程序的 Skip 语义不可靠，这里用 Take 取窗口后取末位水位；
-        /// 删除走静态 DB 通道，避免存量大数据量首次裁剪时按 id 逐条堆积领域事件。
-        /// </summary>
-        private static async Task TrimExecutionHistories(IUnitOfWork uow, string jobName)
-        {
-            var recentStartTimes = uow.Query<JobExecutionHistory>()
-                .Where(x => x.JobName == jobName)
-                .OrderByDescending(x => x.ExecutionStartTime)
-                .Take(MaxExecutionHistoryPerJob)
-                .Select(x => x.ExecutionStartTime)
-                .ToList();
-            if (recentStartTimes.Count < MaxExecutionHistoryPerJob)
-            {
-                return;
+                var history = uow.DbContext.Collection<JobExecutionHistory>();
+                var recent = await history.Find(x => x.JobName == implementation.Name)
+                    .SortByDescending(x => x.ExecutionStartTime)
+                    .ThenByDescending(x => x.Id)
+                    .Limit(RetainedExecutionCount + 1)
+                    .Project(x => new { x.Id, x.ExecutionStartTime })
+                    .ToListAsync();
+                if (recent.Count > RetainedExecutionCount)
+                {
+                    var boundary = recent[RetainedExecutionCount - 1];
+                    var filter = Builders<JobExecutionHistory>.Filter;
+                    // Delete only rows older than the retained window, including a stable order within one timestamp.
+                    await history.DeleteManyAsync(filter.Eq(x => x.JobName, implementation.Name) &
+                        (filter.Lt(x => x.ExecutionStartTime, boundary.ExecutionStartTime) |
+                         (filter.Eq(x => x.ExecutionStartTime, boundary.ExecutionStartTime) & filter.Lt(x => x.Id, boundary.Id))));
+                }
             }
-            var cutoff = recentStartTimes[recentStartTimes.Count - 1];
-            await DB.DeleteAsync<JobExecutionHistory>(x => x.JobName == jobName && x.ExecutionStartTime < cutoff, cancellation: CancellationToken.None);
+            catch (Exception exception)
+            {
+                _logger.LogError(exception, "Job execution history could not be recorded or trimmed: [{JobName}]", implementation.Name);
+            }
         }
 
         protected virtual Task OnException(Exception exception)
