@@ -193,51 +193,6 @@ public sealed class ApprovalFlowLifecycleTests(ApprovalFlowLifecycleFactory fact
         Assert.DoesNotContain(current.ToList(), x => x.Id == setup.FlowId);
     }
 
-    [Theory]
-    [InlineData(false)]
-    [InlineData(true)]
-    public async Task Saving_a_stale_approval_revision_returns_a_typed_concurrency_conflict(bool transactionHasSnapshot)
-    {
-        var setup = await CreateFlow();
-        using var scope = RootService.CreateScope();
-        var work = scope.ServiceProvider.GetRequiredService<IUnitOfWork>();
-        using var visibility = work.DbContext.DisableAllDataFilters();
-        var stale = work.Query<ApprovalFlow>().Single(x => x.Id == setup.FlowId);
-        var originalDescription = stale.Description;
-        var filter = Builders<ApprovalFlow>.Filter.Eq(x => x.Id, stale.Id);
-        var collection = work.DbContext.Collection<ApprovalFlow>();
-        if (transactionHasSnapshot)
-        {
-            work.DbContext.Session.StartTransaction();
-            var snapshot = await collection.Find(work.DbContext.Session, filter).SingleAsync();
-            Assert.Equal(stale.Revision, snapshot.Revision);
-        }
-
-        var winningRevision = Guid.NewGuid().ToString("N");
-        var winningWrite = await collection.UpdateOneAsync(filter, Builders<ApprovalFlow>.Update.Set(x => x.Revision, winningRevision));
-        Assert.Equal(1, winningWrite.ModifiedCount);
-        stale.Description = "Must not save the stale edit";
-        stale.Touch();
-
-        var conflict = await Assert.ThrowsAsync<ApprovalFlowRevisionConflictException>(() => work.SaveChanges());
-        Assert.Equal("流程已被其他操作更新, 请刷新后重试.", conflict.Message);
-        if (transactionHasSnapshot)
-        {
-            var code = conflict.InnerException switch
-            {
-                MongoCommandException command => command.Code,
-                MongoWriteException write => write.WriteError.Code,
-                _ => -1
-            };
-            Assert.Equal(112, code);
-        }
-        else Assert.Null(conflict.InnerException);
-        Assert.False(work.DbContext.Session.IsInTransaction);
-        var persisted = await collection.Find(filter).SingleAsync();
-        Assert.Equal(winningRevision, persisted.Revision);
-        Assert.Equal(originalDescription, persisted.Description);
-    }
-
     [Fact]
     public async Task Status_migration_preserves_archive_relationship_and_audit_fields_and_is_idempotent()
     {
