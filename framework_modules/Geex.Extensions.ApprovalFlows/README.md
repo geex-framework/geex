@@ -20,6 +20,8 @@
 
 关联对象只保留一个尚未被替代的流程. 状态为 `Closed` 且尚未关联替代流程时可重新发起, 并允许选择新模板. 新流程创建与旧流程关联在同一事务中完成, 旧流程保留 `Closed` 状态, 保留已有归档时间或在衔接时填写归档时间, 并记录替代流程. `ApprovalFlowAssociation` 使用对象键及前序流程 ID 的唯一索引约束首次创建和后续重报的竞争. 流程/节点保存时同时校验版本, 数据库需要支持事务.
 
+保存流程或节点时, 版本已过期或版本条件写入遇到 MongoDB 写冲突, 服务端调用方会收到 `ApprovalFlowRevisionConflictException`. 当前事务回滚, 再次办理前应在新的工作单元中读取最新状态.
+
 参与人须为启用用户, 普通用户按当前租户及流程组织校验. 内置 host 管理员按固定 ID 查询, 查询期间临时关闭租户过滤, 完成后恢复原过滤范围.
 
 前端 `StartApprovalFlowService.open(context)` 接受标题/提示/实体上下文/预选模板及创建回调. 弹窗内完成模板筛选/表单填写/创建结果, 按模板保留返回上一步的草稿. 业务页面通过 `approvalFlowByEntity` 查询 `ArchivedAt` 为空的流程, 然后进入审批事项详情. 审批事项列表通过 `QueryApprovalFlowRequest.Status` 和 `Archived` 分别筛选流程结果与归档情况.
