@@ -59,7 +59,11 @@ namespace MongoDB.Entities
         /// <param name="entities">The entities to persist</param>
         /// <param name="dbContext">An optional DbContext if using within a transaction</param>
         /// <param name="cancellation">And optional cancellation token</param>
-        public static async Task<BulkWriteResult<T>> SaveAsync<T>(IEnumerable<T> entities, DbContext dbContext = null, CancellationToken cancellation = default) where T : IEntityBase
+        public static Task<BulkWriteResult<T>> SaveAsync<T>(IEnumerable<T> entities, DbContext dbContext = null, CancellationToken cancellation = default) where T : IEntityBase
+            => SaveBatchAsync(entities, dbContext, cancellation, runInterceptors: true);
+
+        private static async Task<BulkWriteResult<T>> SaveBatchAsync<T>(IEnumerable<T> entities, DbContext dbContext,
+            CancellationToken cancellation, bool runInterceptors) where T : IEntityBase
         {
             // 按实际类型分组，以减少重复的类型信息获取
             var models = entities is ICollection<T> collection ? new List<WriteModel<T>>(collection.Count) : new List<WriteModel<T>>(64);
@@ -71,7 +75,7 @@ namespace MongoDB.Entities
                 var entitiesOfSameType = typeGroup;
 
                 // 对相同类型的实体批量处理
-                var typeModels = await PrepareForSaveBatchActualType<T>(entitiesOfSameType, entityType, dbContext);
+                var typeModels = await PrepareForSaveBatchActualType<T>(entitiesOfSameType, entityType, dbContext, runInterceptors);
                 models.AddRange(typeModels);
             }
 
@@ -225,8 +229,10 @@ namespace MongoDB.Entities
         /// <param name="entities">相同类型的实体数组</param>
         /// <param name="entityType">实体的实际类型</param>
         /// <param name="dbContext">数据库上下文</param>
+        /// <param name="runInterceptors">直接保存时执行实体拦截器. 跟踪保存已在计算差异前执行.</param>
         /// <returns>写入模型集合</returns>
-        private static async Task<IEnumerable<WriteModel<T>>> PrepareForSaveBatchActualType<T>(IEnumerable<T> entities, Type entityType, DbContext dbContext) where T : IEntityBase
+        private static async Task<IEnumerable<WriteModel<T>>> PrepareForSaveBatchActualType<T>(IEnumerable<T> entities,
+            Type entityType, DbContext dbContext, bool runInterceptors) where T : IEntityBase
         {
             var models = entities is ICollection<T> collection ? new List<WriteModel<T>>(collection.Count) : new List<WriteModel<T>>(64);
 
@@ -249,7 +255,7 @@ namespace MongoDB.Entities
                 }
 
                 var snapshot = dbContext?.DbDataCache[rootType].GetOrDefault(entity.Id);
-                if (entity is ISaveIntercepted intercepted)
+                if (runInterceptors && entity is ISaveIntercepted intercepted)
                 {
                     await intercepted.InterceptOnSave(snapshot);
                 }

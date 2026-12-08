@@ -12,12 +12,11 @@ using Geex.Gql.Attributes;
 using Geex.Storage;
 using Microsoft.Extensions.DependencyInjection;
 using MongoDB.Entities;
-using MongoDB.Entities.Interceptors;
 using Volo.Abp;
 
 namespace Geex.Extensions.ApprovalFlows.Core.Entities;
 
-public partial class ApprovalFlowNode : Entity<ApprovalFlowNode>, ISaveIntercepted
+public partial class ApprovalFlowNode : Entity<ApprovalFlowNode>, IRevisioned
 {
     protected ApprovalFlowNode()
     {
@@ -230,12 +229,6 @@ public partial class ApprovalFlowNode : Entity<ApprovalFlowNode>, ISaveIntercept
     {
         Revision = Guid.NewGuid().ToString("N");
         ApprovalFlow.Value.Touch();
-    }
-
-    async Task ISaveIntercepted.InterceptOnSave(IEntityBase originalValue)
-    {
-        if (originalValue is ApprovalFlowNode previous)
-            await ApprovalFlowConcurrency.Guard<ApprovalFlowNode>(Uow, Id, previous.Revision, Revision, x => x.Revision);
     }
 
     private void CheckActive()

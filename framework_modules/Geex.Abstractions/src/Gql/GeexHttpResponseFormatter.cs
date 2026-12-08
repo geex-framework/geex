@@ -40,6 +40,9 @@ namespace Geex.Gql
                     return HttpStatusCode.BadRequest;
                 }
 
+                if (result.Errors.All(e => e.Code == GeexExceptionType.Conflict.Value))
+                    return HttpStatusCode.Conflict;
+
                 if (result.Errors.All(x => x.Code is ErrorCodes.Execution.NonNullViolation or ErrorCodes.Execution.CannotResolveAbstractType or ValidateRule.ValidationErrorCode))
                 {
                     return HttpStatusCode.OK;

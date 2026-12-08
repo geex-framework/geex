@@ -13,12 +13,11 @@ using Geex.Storage;
 using Geex.Gql.Attributes;
 using Microsoft.Extensions.DependencyInjection;
 using MongoDB.Entities;
-using MongoDB.Entities.Interceptors;
 using Volo.Abp;
 
 namespace Geex.Extensions.ApprovalFlows.Core.Entities;
 
-public partial class ApprovalFlow : Entity<ApprovalFlow>, ITenantFilteredEntity, IOrgFilteredEntity, ISaveIntercepted
+public partial class ApprovalFlow : Entity<ApprovalFlow>, ITenantFilteredEntity, IOrgFilteredEntity, IRevisioned
 {
     public ApprovalFlow(IApprovalFlowDate data, IUnitOfWork uow = default)
         : this()
@@ -236,7 +235,6 @@ public partial class ApprovalFlow : Entity<ApprovalFlow>, ITenantFilteredEntity,
             (x.NodeStatus & (ApprovalFlowNodeStatus.Approved | ApprovalFlowNodeStatus.Rejected | ApprovalFlowNodeStatus.Transferred)) == 0))
             throw new UserFriendlyException("全部有效节点通过后才能完成流程.");
         this.Status = ApprovalFlowStatus.Finished;
-        Touch();
         if (this.AssociatedEntityId != default)
         {
             if (!Uow.DbContext.SupportTransaction)
@@ -287,7 +285,6 @@ public partial class ApprovalFlow : Entity<ApprovalFlow>, ITenantFilteredEntity,
             await AssociatedEntityType!.OnClose(associated);
         Status = ApprovalFlowStatus.Closed;
         ArchivedAt = DateTimeOffset.UtcNow;
-        Touch();
         Uow.Create(node.Id, ApprovalFlowNodeLogType.FlowClosed,
             ServiceProvider.GetRequiredService<ICurrentUser>().UserId, "", "关闭审批流程并归档");
         AddDomainEvent(new ApprovalFlowClosedEvent(this, Id));
@@ -301,19 +298,12 @@ public partial class ApprovalFlow : Entity<ApprovalFlow>, ITenantFilteredEntity,
             throw new UserFriendlyException("请指定有效的替代流程.");
         ArchivedAt ??= DateTimeOffset.UtcNow;
         ReplacedByFlowId = replacementId;
-        Touch();
         Uow.Create((ActiveNode ?? Nodes.First()).Id, ApprovalFlowNodeLogType.FlowArchived,
             ServiceProvider.GetRequiredService<ICurrentUser>().UserId, "", "重新上报后归档, 替代流程: " + replacementId);
     }
 
     [HotChocolate.GraphQLIgnore]
     public void Touch() => Revision = Guid.NewGuid().ToString("N");
-
-    async Task ISaveIntercepted.InterceptOnSave(IEntityBase originalValue)
-    {
-        if (originalValue is ApprovalFlow previous)
-            await ApprovalFlowConcurrency.Guard<ApprovalFlow>(Uow, Id, previous.Revision, Revision, x => x.Revision);
-    }
 
     public ApprovalFlow InsertNode(int index, ApprovalFlowNode approvalflowNode)
     {

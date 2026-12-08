@@ -1,5 +1,6 @@
 ﻿using HotChocolate;
 using Microsoft.Extensions.Logging;
+using MongoDB.Entities.Exceptions;
 
 namespace Geex
 {
@@ -27,7 +28,9 @@ namespace Geex
                     logger.LogException(error.Exception);
                 }
             }
-            return error;
+            return error.Exception is RevisionConflictException conflict
+                ? error.RemoveExtensions().WithMessage(conflict.Message).WithCode(GeexExceptionType.Conflict.Value)
+                : error;
         }
     }
 }

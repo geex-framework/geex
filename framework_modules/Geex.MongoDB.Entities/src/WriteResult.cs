@@ -52,6 +52,16 @@ namespace MongoDB.Entities
 
         public long ModifiedCount { get; private set; }
 
+        internal void AddRevisionWrites(long inserted, long updated)
+        {
+            if (inserted == 0 && updated == 0) return;
+            IsAcknowledged = true;
+            Upserts ??= [];
+            InsertedCount += inserted;
+            MatchedCount += updated;
+            ModifiedCount += updated;
+        }
+
         public static implicit operator BulkWriteResult<T>(MongoDB.Driver.BulkWriteResult baseResult)
         {
             if (baseResult.IsAcknowledged)
