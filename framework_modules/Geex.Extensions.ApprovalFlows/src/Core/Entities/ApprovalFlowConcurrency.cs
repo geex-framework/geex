@@ -9,8 +9,6 @@ namespace Geex.Extensions.ApprovalFlows.Core.Entities;
 
 internal static class ApprovalFlowConcurrency
 {
-    private const int MongoWriteConflict = 112;
-
     internal static async Task Guard<T>(IUnitOfWork uow, string id, string previous, string next,
         Expression<Func<T, string>> revision) where T : IEntityBase
     {
@@ -21,18 +19,9 @@ internal static class ApprovalFlowConcurrency
         var expected = filter.Eq(revision, previous);
         if (string.IsNullOrEmpty(previous)) expected |= filter.Exists(nameof(ApprovalFlow.Revision), false);
         // 在保存事务内取得条件写锁, 将办理前提与后续实体更新绑定到同一版本.
-        UpdateResult result;
-        try
-        {
-            result = await uow.DbContext.Collection<T>().UpdateOneAsync(uow.DbContext.Session,
-                filter.Eq(x => x.Id, id) & expected, Builders<T>.Update.Set(revision, next));
-        }
-        catch (MongoException error) when (error is MongoCommandException { Code: MongoWriteConflict }
-            or MongoWriteException { WriteError.Code: MongoWriteConflict })
-        {
-            throw new ApprovalFlowRevisionConflictException(error);
-        }
+        var result = await uow.DbContext.Collection<T>().UpdateOneAsync(uow.DbContext.Session,
+            filter.Eq(x => x.Id, id) & expected, Builders<T>.Update.Set(revision, next));
         if (result.MatchedCount != 1)
-            throw new ApprovalFlowRevisionConflictException();
+            throw new UserFriendlyException("流程已被其他操作更新, 请刷新后重试.");
     }
 }
