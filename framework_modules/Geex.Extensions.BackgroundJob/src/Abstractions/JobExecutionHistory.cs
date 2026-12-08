@@ -9,9 +9,6 @@ namespace Geex.Extensions.BackgroundJob.Gql.Types;
 public class JobExecutionHistory : Entity<JobExecutionHistory>
 {
     public string JobName { get; set; }
-
-    /// <summary>任务实现类的完整命名空间。旧历史记录可能没有此字段。</summary>
-    public string? JobGroup { get; set; }
     public DateTimeOffset ExecutionStartTime { get; set; }
     public DateTimeOffset? ExecutionEndTime { get; set; }
     public bool IsSuccess { get; set; }
