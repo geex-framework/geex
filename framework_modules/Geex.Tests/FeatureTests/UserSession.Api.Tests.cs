@@ -1,3 +1,11 @@
+using System.Net;
+using System.Security.Cryptography;
+using System.Text;
+using Geex.Extensions.BlobStorage;
+using Geex.Extensions.BlobStorage.Requests;
+using HotChocolate.Types;
+using Microsoft.AspNetCore.WebUtilities;
+using OpenIddict.Abstractions;
 using Geex.Abstractions;
 using Geex.Extensions.Authentication;
 using Geex.Extensions.Authentication.Core.Entities;
@@ -15,12 +23,139 @@ namespace Geex.Tests.FeatureTests;
 [Collection(nameof(TestsCollection))]
 public class UserSessionApiTests : TestsBase
 {
+    private readonly TestApplicationFactory _factory;
+
     public UserSessionApiTests(TestApplicationFactory factory) : base(factory)
     {
+        _factory = factory;
     }
 
     public new HttpClient AnonymousClient => Record(base.AnonymousClient);
     public new HttpClient SuperAdminClient => Record(base.SuperAdminClient);
+
+    [Fact]
+    public async Task Download_cookie_follows_the_session_through_revocation_and_new_login()
+    {
+        var (userId, username, password) = await CreateTestUserAsync();
+        var bytes = new byte[] { 0, 91, 255, 10 };
+        string path;
+        using (var scope = RootService.CreateScope())
+        {
+            var work = scope.ServiceProvider.GetRequiredService<IUnitOfWork>();
+            var blob = await work.Request(new CreateBlobObjectRequest
+            {
+                File = new StreamFile("session.bin", () => new MemoryStream(bytes)),
+                StorageType = BlobStorageType.Db
+            });
+            await work.SaveChanges();
+            path = $"/download?fileId={blob.Id}";
+        }
+
+        var applications = ScopedService.GetRequiredService<IOpenIddictApplicationManager>();
+        var clientId = $"download-test-{ObjectId.GenerateNewId()}";
+        var redirectUri = new Uri("https://localhost/callback");
+        var application = await applications.CreateAsync(new OpenIddictApplicationDescriptor
+        {
+            ClientId = clientId,
+            ClientType = OpenIddictConstants.ClientTypes.Public,
+            RedirectUris = { redirectUri },
+            Permissions =
+            {
+                OpenIddictConstants.Permissions.Endpoints.Authorization,
+                OpenIddictConstants.Permissions.GrantTypes.AuthorizationCode,
+                OpenIddictConstants.Permissions.ResponseTypes.Code
+            }
+        });
+        using var account = _factory.Server.CreateClient();
+        try
+        {
+            using var firstBrowser = _factory.Server.CreateClient();
+            var initial = await Login(password);
+            await SetLoginCookie(firstBrowser, clientId, redirectUri, initial.Token);
+            await AssertDownloaded(firstBrowser);
+
+            var renewed = await Login(password);
+            Assert.Equal(initial.Id, renewed.Id);
+            Assert.False(string.Equals(initial.Token, renewed.Token, StringComparison.Ordinal));
+            await AssertDownloaded(firstBrowser);
+
+            using var reauthorizedBrowser = _factory.Server.CreateClient();
+            var originalCookie = firstBrowser.DefaultRequestHeaders.GetValues("Cookie").Single();
+            reauthorizedBrowser.DefaultRequestHeaders.Add("Cookie", originalCookie);
+            await SetLoginCookie(reauthorizedBrowser, clientId, redirectUri);
+            Assert.False(string.Equals(originalCookie, reauthorizedBrowser.DefaultRequestHeaders.GetValues("Cookie").Single(), StringComparison.Ordinal));
+            await AssertDownloaded(reauthorizedBrowser);
+
+            var newPassword = "UpdatedPassword123!".ToMd5();
+            using var admin = base.SuperAdminClient;
+            var (reset, _) = await admin.PostGqlRequest("""
+                mutation($request: ResetUserPasswordRequest!) { resetUserPassword(request: $request) { id } }
+                """, new { request = new { userId, password = newPassword } });
+            Assert.Equal(userId, reset["data"]!["resetUserPassword"]!["id"]!.GetValue<string>());
+            using var afterReset = await firstBrowser.GetAsync(path);
+            Assert.Equal(HttpStatusCode.Unauthorized, afterReset.StatusCode);
+            using var reauthorizedAfterReset = await reauthorizedBrowser.GetAsync(path);
+            Assert.Equal(HttpStatusCode.Unauthorized, reauthorizedAfterReset.StatusCode);
+
+            using var nextBrowser = _factory.Server.CreateClient();
+            var replacement = await Login(newPassword);
+            Assert.NotEqual(initial.Id, replacement.Id);
+            await SetLoginCookie(nextBrowser, clientId, redirectUri, replacement.Token);
+            using var afterLogin = await firstBrowser.GetAsync(path);
+            Assert.Equal(HttpStatusCode.Unauthorized, afterLogin.StatusCode);
+            await AssertDownloaded(nextBrowser);
+        }
+        finally
+        {
+            await applications.DeleteAsync(application);
+        }
+
+        async Task<(string Id, string Token)> Login(string credential)
+        {
+            var (response, _) = await account.PostGqlRequest("""
+                mutation($id: String!, $password: String!) {
+                    authenticate(request: { userIdentifier: $id, password: $password }) { id token }
+                }
+                """, new { id = username, password = credential });
+            var session = response["data"]!["authenticate"]!;
+            return (session["id"]!.GetValue<string>(), session["token"]!.GetValue<string>());
+        }
+
+        async Task AssertDownloaded(HttpClient browser)
+        {
+            using var response = await browser.GetAsync(path);
+            Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+            Assert.Equal(bytes, await response.Content.ReadAsByteArrayAsync());
+        }
+    }
+
+    private static async Task SetLoginCookie(HttpClient browser, string clientId, Uri redirectUri, string? token = null)
+    {
+        var verifier = WebEncoders.Base64UrlEncode(RandomNumberGenerator.GetBytes(32));
+        var parameters = new Dictionary<string, string>
+        {
+            ["client_id"] = clientId,
+            ["redirect_uri"] = redirectUri.AbsoluteUri,
+            ["response_type"] = "code",
+            ["scope"] = OpenIddictConstants.Scopes.OpenId,
+            ["code_challenge_method"] = "S256",
+            ["code_challenge"] = WebEncoders.Base64UrlEncode(SHA256.HashData(Encoding.ASCII.GetBytes(verifier)))
+        };
+        if (token != null) parameters["access_token"] = token;
+        using var form = new FormUrlEncodedContent(parameters);
+        browser.BaseAddress = new Uri("https://localhost/");
+        using var authorization = await browser.PostAsync("/idsvr/authorize", form);
+        Assert.Equal(HttpStatusCode.Redirect, authorization.StatusCode);
+        Assert.NotNull(authorization.Headers.Location);
+        Assert.True(QueryHelpers.ParseQuery(authorization.Headers.Location.Query).ContainsKey("code"));
+        var issued = new CookieContainer();
+        foreach (var header in authorization.Headers.GetValues("Set-Cookie"))
+            issued.SetCookies(browser.BaseAddress, header);
+        var cookies = issued.GetCookieHeader(new Uri(browser.BaseAddress, "/download"));
+        Assert.False(string.IsNullOrEmpty(cookies));
+        browser.DefaultRequestHeaders.Remove("Cookie");
+        browser.DefaultRequestHeaders.Add("Cookie", cookies);
+    }
 
     [Fact]
     public async Task Authenticate_ShouldBeginSession()

@@ -418,7 +418,7 @@ namespace Geex.Extensions.Authentication
                 .AddScheme<JwtBearerOptions, LocalAuthHandler>(LocalAuthHandler.SchemeName, LocalAuthHandler.SchemeName, ConfigJwtBearerOptions)
                 .AddScheme<AuthenticationSchemeOptions, SuperAdminAuthHandler>(SuperAdminAuthHandler.SchemeName, SuperAdminAuthHandler.SchemeName, x => { })
                 .AddJwtBearer()
-                .AddCookie();
+                .AddCookie(options => options.Events.OnValidatePrincipal = GeexCookieSession.ValidatePrincipalAsync);
 
             services.AddSingleton<UserTokenGenerateOptions>(serviceProvider =>
             {

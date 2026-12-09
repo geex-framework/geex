@@ -1,24 +1,19 @@
 using System;
-using System.Linq;
 using System.Net.Http.Headers;
 using System.Security.Claims;
 using System.Text.Encodings.Web;
 using System.Threading.Tasks;
-
-using Geex.Extensions.Authentication.Core.Entities;
 
 using JetBrains.Annotations;
 
 using Microsoft.AspNetCore;
 using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.Authentication.JwtBearer;
-using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 using Microsoft.IdentityModel.Tokens;
 
-using StackExchange.Redis.Extensions.Core;
-using StackExchange.Redis.Extensions.Core.Abstractions;
+using MongoDB.Driver;
 
 namespace Geex.Extensions.Authentication.Core.Utils
 {
@@ -81,22 +76,17 @@ namespace Geex.Extensions.Authentication.Core.Utils
             }
 
             var provider = result.ClaimsIdentity.GetLoginProvider();
-            var session = await ResolveSessionAsync(userId, provider, accessToken);
+            var session = await GeexCookieSession.GetSessionCollection(Context)
+                .Find(x => x.UserId == userId && x.LoginProvider == provider)
+                .Project(x => new { x.Id, x.Token }).FirstOrDefaultAsync(Context.RequestAborted);
             if (session == null || !string.Equals(session.Token, accessToken, StringComparison.Ordinal))
             {
                 return AuthenticateResult.Fail("Session is invalid or expired.");
             }
 
-            return AuthenticateResult.Success(new AuthenticationTicket(principal, SchemeName));
-        }
-
-        private Task<UserSession?> ResolveSessionAsync(string userId, LoginProviderEnum provider, string accessToken)
-        {
-            var services = Context.RequestServices;
-            var uow = services.GetRequiredService<IUnitOfWork>();
-            // 会话存在性以已提交数据为准, 使撤销与并发缓存回填无关.
-            return Task.FromResult(uow.Query<UserSession>()
-                .FirstOrDefault(x => x.UserId == userId && x.LoginProvider == provider));
+            var properties = new AuthenticationProperties();
+            properties.SetString(GeexCookieSession.SessionIdKey, session.Id);
+            return AuthenticateResult.Success(new AuthenticationTicket(principal, properties, SchemeName));
         }
 
         /// <inheritdoc />

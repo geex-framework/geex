@@ -20,12 +20,12 @@ namespace Geex.Extensions.Authentication.Core.Utils
         {
             var request = context.GetOpenIddictServerRequest() ??
                 throw new InvalidOperationException("The OpenID Connect request cannot be retrieved.");
-            // Retrieve the user principal stored in the authentication cookie.
-            //var cliamsTrans = context.RequestServices.GetRequiredService<IClaimsTransformation>();
-
-            if (!request.AccessToken.IsNullOrEmpty())
+            var hasLocalToken = !request.AccessToken.IsNullOrEmpty();
+            var result = hasLocalToken
+                ? await context.AuthenticateAsync(LocalAuthHandler.SchemeName)
+                : await context.AuthenticateAsync();
+            if (hasLocalToken)
             {
-                var result = await context.AuthenticateAsync(LocalAuthHandler.SchemeName);
                 if (!result.Succeeded)
                 {
                     await Challenge(context);
@@ -40,9 +40,9 @@ namespace Geex.Extensions.Authentication.Core.Utils
                 // Set requested scopes for the validated principal
                 existedClaimsPrincipal.SetScopes(request.GetScopes());
 
-                // Sign in to both OpenIddict and Cookie schemes to maintain login state
                 await context.SignInAsync(OpenIddictServerAspNetCoreDefaults.AuthenticationScheme, existedClaimsPrincipal);
-                await context.SignInAsync(CookieAuthenticationDefaults.AuthenticationScheme, existedClaimsPrincipal);
+                if (GeexCookieSession.BoundProperties(result) is { } properties)
+                    await context.SignInAsync(CookieAuthenticationDefaults.AuthenticationScheme, existedClaimsPrincipal, properties);
                 return;
             }
             await Challenge(context);
@@ -107,9 +107,10 @@ namespace Geex.Extensions.Authentication.Core.Utils
             // Retrieve the user principal stored in the authentication cookie
             var result = await context.AuthenticateAsync();
 
-            if (!result.Succeeded)
+            if (GeexCookieSession.BoundProperties(result) is not { } properties)
             {
                 await Challenge(context);
+                return;
             }
 
             // Create a new claims principal with existing claims
@@ -123,7 +124,7 @@ namespace Geex.Extensions.Authentication.Core.Utils
             claimsPrincipal.SetScopes(request.GetScopes());
 
             // Sign in the user
-            await context.SignInAsync(CookieAuthenticationDefaults.AuthenticationScheme, claimsPrincipal);
+            await context.SignInAsync(CookieAuthenticationDefaults.AuthenticationScheme, claimsPrincipal, properties);
         }
 
         private async Task Logout(HttpContext context, RequestDelegate next)

@@ -30,6 +30,8 @@ MD5 和文件大小来自上传控件处理后的 `postFile`, 上传请求也提
 
 `IBlobObject.Url` 返回配置的下载路径和 `fileId`. 任意已登录用户都可以用该 URL 下载文件. API 请求沿用宿主的认证身份. 浏览器直接打开链接或加载图片时, 下载端点也接受标准 Geex 登录签发的 Cookie. 下载地址需在该 Cookie 的发送范围内.
 
+Geex 登录 Cookie 绑定签发时的用户会话. 同一条会话更新 Local token 后, Cookie 在票据有效期内仍可使用. 删除会话后, 对应 Cookie 随即失效. 升级前签发的 Cookie 需重新登录.
+
 匿名请求在查询文件之前返回 HTTP 401. 已登录用户请求不存在的文件返回 HTTP 404. 下载响应使用 `Cache-Control: private, no-store`. 已通过共享缓存提供过下载的部署, 切换时应清理旧下载响应.
 
 ## 附件移除与资源删除
