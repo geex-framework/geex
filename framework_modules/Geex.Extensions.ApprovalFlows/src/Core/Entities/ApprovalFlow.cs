@@ -304,9 +304,6 @@ public partial class ApprovalFlow : Entity<ApprovalFlow>, ITenantFilteredEntity,
             ServiceProvider.GetRequiredService<ICurrentUser>().UserId, "", "重新上报后归档, 替代流程: " + replacementId);
     }
 
-    [HotChocolate.GraphQLIgnore]
-    public void Touch() => this.MarkRevisionChanged();
-
     public ApprovalFlow InsertNode(int index, ApprovalFlowNode approvalflowNode)
     {
         foreach (var node in this.Nodes.Where(x => x.Index > index))

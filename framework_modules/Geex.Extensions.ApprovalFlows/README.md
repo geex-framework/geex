@@ -22,6 +22,8 @@
 
 流程和节点都实现 `IRevisioned`. 自身持久化字段变化在保存时自动推进版本, 相同节点配置重复编辑会保留当前版本. 节点配置变更/查阅或新增流程参与人还会标记父流程, 以使旧的流程版本失效. 保存相同表单仍会新增办理日志, 重复启动节点仍会发出启动事件, 这些动作也参与版本校验. 版本冲突时, 服务端抛出 `RevisionConflictException`, GraphQL 返回 HTTP 409 及 `errors[].extensions.code = "Conflict"`. 当前事务回滚, 再次办理前应读取最新状态.
 
+升级时, 直接调用 `ApprovalFlow.Touch()` 的 .NET 扩展需要重新编译. 若修改的是流程自身字段, 删除该调用即可. 若只修改关联记录或写日志且需要使旧流程版本失效, 引入 `MongoDB.Entities` 并对已跟踪的流程调用 `flow.MarkRevisionChanged()`.
+
 参与人须为启用用户, 普通用户按当前租户及流程组织校验. 内置 host 管理员按固定 ID 查询, 查询期间临时关闭租户过滤, 完成后恢复原过滤范围.
 
 前端 `StartApprovalFlowService.open(context)` 接受标题/提示/实体上下文/预选模板及创建回调. 弹窗内完成模板筛选/表单填写/创建结果, 按模板保留返回上一步的草稿. 业务页面通过 `approvalFlowByEntity` 查询 `ArchivedAt` 为空的流程, 然后进入审批事项详情. 审批事项列表通过 `QueryApprovalFlowRequest.Status` 和 `Archived` 分别筛选流程结果与归档情况.
