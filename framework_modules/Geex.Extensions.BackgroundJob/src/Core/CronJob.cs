@@ -149,7 +149,8 @@ namespace Geex.Extensions.BackgroundJob.Core
             catch (Exception e)
             {
                 _logger.LogError(e, "Job failed: [{JobName}]", typeof(TImplementation).Name);
-                await RecordExecutionHistory(startTime, DateTimeOffset.Now, false, e.ToString());
+                // 库里只留一行摘要（类型: 消息，截断防爆），完整堆栈只进上方 LogError 日志——后台 job 设计预期即可能反复异常，避免堆栈写入放大
+                await RecordExecutionHistory(startTime, DateTimeOffset.Now, false, Summarize(e));
                 await this.OnException(e);
             }
             finally
@@ -216,6 +217,13 @@ namespace Geex.Extensions.BackgroundJob.Core
             }
             var cutoff = recentStartTimes[recentStartTimes.Count - 1];
             await DB.DeleteAsync<JobExecutionHistory>(x => x.JobName == jobName && x.ExecutionStartTime < cutoff, cancellation: CancellationToken.None);
+        }
+
+        private static string Summarize(Exception exception)
+        {
+            var summary = $"{exception.GetType().Name}: {exception.Message}";
+            const int maxLength = 500;
+            return summary.Length > maxLength ? summary[..maxLength] : summary;
         }
 
         protected virtual Task OnException(Exception exception)
