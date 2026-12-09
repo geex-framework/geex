@@ -8,7 +8,7 @@
 
 ## 给跟踪更新追加条件
 
-实体可以实现 `ITrackedSaveInterceptor`, 或在已有的 `ISaveIntercepted` 上实现下面的重载. 例如预约只允许在数据库中的状态仍为 `Pending` 时更新.
+实体通过 `ISaveIntercepted` 实现自己的保存回调. 下面的双参数重载要求预约在数据库中的状态仍为 `Pending` 时才允许更新.
 
 ```csharp
 public Task InterceptOnSave(IEntityBase? originalValue, TrackedSaveContext context)
@@ -36,7 +36,7 @@ public class Reservation : EntityBase<Reservation>, IRevisioned
 ```
 
 - 在工作单元中创建并保存实体时, 框架生成首个版本. 更新已有实体时, 应先在同一工作单元中查询它.
-- `IRevisioned` 自带的跟踪保存拦截器通过 `AddUpdateFilter` 追加快照中的旧版本. 实体自己的业务钩子仍可准备字段或追加条件. 业务字段/新版本/`ModifiedOn` 在同一条更新中写入. 无持久化改动时保留当前版本. 同一工作单元再次保存时使用上次成功写入的快照.
+- `IRevisioned` 只声明版本属性. 跟踪保存将这类实体交给独立的 `RevisionSaveInterceptor`, 由它通过 `AddUpdateFilter` 追加快照旧版本. 同一实体实现 `ISaveIntercepted` 时, 它的业务钩子也可以准备字段或追加条件. 业务字段/新版本/`ModifiedOn` 在同一条更新中写入. 无持久化改动时保留当前版本. 同一工作单元再次保存时使用上次成功写入的快照.
 - 版本缺失/为 null/为空字符串的历史数据在第一次实际更新时获得版本. 并发更新中只有一个能取得该版本. 已被删除的记录在更新时也产生冲突.
 - 工作单元写入版本实体需要 MongoDB 副本集或分片集群的事务支持. 版本过期和条件更新产生的 MongoDB 写冲突 112 都抛出 `RevisionConflictException`. 异常包含实体类型/ID/期望版本, 驱动错误保留为内部异常. 事务回滚后, 调用方应在新工作单元中重新读取并判断是否继续操作.
 

@@ -354,7 +354,7 @@ public class RevisionedNote : EntityBase<RevisionedNote>, IRevisioned, ISaveInte
     }
 }
 
-public class GuardedNote : EntityBase<GuardedNote>, ITrackedSaveInterceptor
+public class GuardedNote : EntityBase<GuardedNote>, ISaveIntercepted
 {
     [BsonElement("stage")] public int Stage { get; set; }
     public string Name { get; set; } = "";

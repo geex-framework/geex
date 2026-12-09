@@ -585,16 +585,18 @@ namespace MongoDB.Entities
             while (true)
             {
                 var pending = MemoryDataCache.TypedCacheDictionary.Values.SelectMany(group => group.Values)
-                    .Where(entity => entity is ITrackedSaveInterceptor && visited.Add(entity)).ToArray();
+                    .Where(entity => entity is (ISaveIntercepted or IRevisioned) && visited.Add(entity)).ToArray();
                 if (pending.Length == 0) break;
                 foreach (var entity in pending)
                 {
                     DbDataCache[entity.GetType()].TryGetValue(entity.Id, out var original);
                     var save = new TrackedSaveContext(entity, original);
-                    var interceptor = (ITrackedSaveInterceptor)entity;
-                    if (interceptor.FrameworkSaveInterceptor is { } rule) await rule.InterceptOnSave(original, save);
-                    if (entity is ISaveIntercepted intercepted) await intercepted.InterceptOnSave(original);
-                    await interceptor.InterceptOnSave(original, save);
+                    if (entity is IRevisioned revisioned) RevisionSaveInterceptor.InterceptOnSave(revisioned, save);
+                    if (entity is ISaveIntercepted intercepted)
+                    {
+                        await intercepted.InterceptOnSave(original);
+                        await intercepted.InterceptOnSave(original, save);
+                    }
                     if (save.Revision != null || save.HasFilters) guarded.Add(entity, save);
                 }
             }
