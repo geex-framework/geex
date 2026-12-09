@@ -87,6 +87,14 @@ namespace MongoDB.Entities.Exceptions
             TheirModifiedOn = theirModifiedOn;
         }
 
+        internal OptimisticConcurrencyException(Type entityType, string entityId, Exception? cause = null)
+            : base($"A tracked update condition did not match for {entityType.Name} [{entityId}].", cause)
+        {
+            EntityType = entityType;
+            EntityId = entityId;
+            ConflictingFields = [];
+        }
+
         public OptimisticConcurrencyException(string message) : base(message)
         {
         }
