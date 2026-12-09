@@ -16,6 +16,98 @@ namespace MongoDB.Entities.Tests;
 public class TestRevisionedSave
 {
     [TestMethod]
+    public async Task Marking_only_the_revision_serializes_business_fields_once_for_the_new_snapshot()
+    {
+        using var context = new DbContext();
+        var note = context.Attach(new RevisionedNote { Name = "before" });
+        var collection = context.Collection<RevisionedNote>();
+        try
+        {
+            await context.SaveChanges();
+            var previous = note.Revision;
+            var serializations = 0;
+            note.OnSerializingName = () => serializations++;
+            context.MarkRevisionChanged(note);
+
+            (await context.SaveChanges()).ModifiedCount.ShouldBe(1);
+            serializations.ShouldBe(1);
+            note.Revision.ShouldNotBe(previous);
+            var stored = await collection.Find(x => x.Id == note.Id).SingleAsync();
+            stored.Name.ShouldBe("before");
+            stored.Revision.ShouldBe(note.Revision);
+            (await context.SaveChanges()).ModifiedCount.ShouldBe(0);
+            serializations.ShouldBe(1);
+
+            previous = note.Revision;
+            context.MarkRevisionChanged(note);
+            note.Name = "after";
+            (await context.SaveChanges()).ModifiedCount.ShouldBe(1);
+            stored = await collection.Find(x => x.Id == note.Id).SingleAsync();
+            stored.Name.ShouldBe("after");
+            stored.Revision.ShouldBe(note.Revision);
+            stored.Revision.ShouldNotBe(previous);
+        }
+        finally
+        {
+            await collection.DeleteOneAsync(x => x.Id == note.Id);
+        }
+    }
+
+    [TestMethod]
+    public async Task Changing_the_original_revision_in_a_business_hook_cannot_overwrite_a_newer_version()
+    {
+        using var owner = new DbContext();
+        var winner = owner.Attach(new RevisionedNote { Name = "initial" });
+        var collection = owner.Collection<RevisionedNote>();
+        try
+        {
+            await owner.SaveChanges();
+            using var editor = new DbContext();
+            var stale = editor.Query<RevisionedNote>().Single(x => x.Id == winner.Id);
+            var expected = stale.Revision;
+            winner.Name = "winner";
+            await owner.SaveChanges();
+            string? originalRevision = null;
+            stale.OnSavingOriginal = original =>
+            {
+                originalRevision = original.Revision;
+                original.Revision = winner.Revision;
+            };
+            stale.Name = "stale";
+
+            var error = await Should.ThrowAsync<RevisionConflictException>(() => editor.SaveChanges());
+            originalRevision.ShouldBe(expected);
+            error.ExpectedRevision.ShouldBe(expected);
+            var stored = await collection.Find(x => x.Id == winner.Id).SingleAsync();
+            stored.Name.ShouldBe("winner");
+            stored.Revision.ShouldBe(winner.Revision);
+        }
+        finally
+        {
+            await collection.DeleteOneAsync(x => x.Id == winner.Id);
+        }
+    }
+
+    [TestMethod]
+    public async Task Saving_an_entity_with_an_unmapped_revision_fails_before_insert()
+    {
+        using var context = new DbContext();
+        var note = context.Attach(new UnmappedRevisionNote());
+        var collection = context.Collection<UnmappedRevisionNote>();
+        try
+        {
+            var error = await Should.ThrowAsync<InvalidOperationException>(() => context.SaveChanges());
+            error.Message.ShouldContain(nameof(UnmappedRevisionNote));
+            error.Message.ShouldContain(nameof(IRevisioned.Revision));
+            (await collection.CountDocumentsAsync(x => x.Id == note.Id)).ShouldBe(0);
+        }
+        finally
+        {
+            await collection.DeleteOneAsync(x => x.Id == note.Id);
+        }
+    }
+
+    [TestMethod]
     public async Task Save_tracks_new_versions_and_runs_existing_hooks_once_per_save()
     {
         using var context = new DbContext();
@@ -338,10 +430,19 @@ public class RevisionedNote : EntityBase<RevisionedNote>, IRevisioned, ISaveInte
     [BsonIgnore] public int Saves { get; private set; }
     [BsonIgnore] public int TrackedSaves { get; private set; }
     [BsonIgnore] public string? RequiredName { get; set; }
+    [BsonIgnore] public Action? OnSerializingName { get; set; }
+    [BsonIgnore] public Action<IRevisioned>? OnSavingOriginal { get; set; }
+
+    public bool ShouldSerializeName()
+    {
+        OnSerializingName?.Invoke();
+        return true;
+    }
 
     public Task InterceptOnSave(IEntityBase originalValue)
     {
         Saves++;
+        if (originalValue is IRevisioned original) OnSavingOriginal?.Invoke(original);
         if (PendingName != null) Name = PendingName;
         return Task.CompletedTask;
     }
@@ -352,6 +453,11 @@ public class RevisionedNote : EntityBase<RevisionedNote>, IRevisioned, ISaveInte
         if (RequiredName != null) context.AddUpdateFilter(Builders<RevisionedNote>.Filter.Eq(x => x.Name, RequiredName));
         return Task.CompletedTask;
     }
+}
+
+public class UnmappedRevisionNote : EntityBase<UnmappedRevisionNote>, IRevisioned
+{
+    [BsonIgnore] public string Revision { get; set; } = "";
 }
 
 public class GuardedNote : EntityBase<GuardedNote>, ISaveIntercepted

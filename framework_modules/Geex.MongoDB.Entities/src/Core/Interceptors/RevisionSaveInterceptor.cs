@@ -1,18 +1,16 @@
 using System;
-using System.Linq;
 using MongoDB.Bson;
 
 namespace MongoDB.Entities.Interceptors;
 
 internal static class RevisionSaveInterceptor
 {
-    internal static void InterceptOnSave(TrackedSaveContext context)
+    internal static void InterceptOnSave(TrackedSaveContext context, string revisionField, bool inTransaction)
     {
-        context.RevisionField = context.Type.MemberMaps.FirstOrDefault(map =>
-            map.MemberName == nameof(IRevisioned.Revision) && map.MemberType == typeof(string))?.ElementName
-            ?? throw new InvalidOperationException($"{context.Type.EntityType.Name} must map its Revision property to a BSON string field.");
+        if (!inTransaction)
+            throw new InvalidOperationException("Saving changes to revisioned entities requires a MongoDB transaction.");
         if (context.Original != null)
-            context.AddUpdateFilter<IRevisioned>(Match(context.RevisionField, context.ExpectedRevision));
+            context.AddUpdateFilter<IRevisioned>(Match(revisionField, context.ExpectedRevision));
     }
 
     // BSON null also matches documents written before the revision field existed.

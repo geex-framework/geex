@@ -605,21 +605,24 @@ namespace MongoDB.Entities
                     if (!IsCurrent(entity) || !visited.Add(entity)) continue;
                     DbDataCache[entity.GetType()].TryGetValue(entity.Id, out var original);
                     var save = new TrackedSaveContext(entity, original);
-                    if (entity is IRevisioned) RevisionSaveInterceptor.InterceptOnSave(save);
                     if (entity is ISaveIntercepted intercepted)
                     {
                         await intercepted.InterceptOnSave(original);
                         if (!IsCurrent(entity)) continue;
                         await intercepted.InterceptOnSave(original, save);
                     }
-                    if (save.RevisionField != null || save.HasFilters) guarded.Add(entity, save);
+                    if (entity is IRevisioned || save.HasFilters) guarded.Add(entity, save);
                 }
                 if (visited.Count == visitedBefore) break;
             }
             // A later business hook can still edit or detach a previously visited entity.
             foreach (var (entity, save) in guarded)
-                if (IsCurrent(entity))
-                    save.PrepareWrite(Session.IsInTransaction, entity is IRevisioned revisioned && _changedRevisions?.Contains(revisioned) == true);
+            {
+                if (!IsCurrent(entity)) continue;
+                save.PrepareWrite(entity is IRevisioned revisioned && _changedRevisions?.Contains(revisioned) == true);
+                if (save.NeedsWrite && save.Type.RevisionElementName is { } revisionField)
+                    RevisionSaveInterceptor.InterceptOnSave(save, revisionField, Session.IsInTransaction);
+            }
             return guarded;
         }
 

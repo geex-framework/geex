@@ -76,21 +76,22 @@ public static partial class DB
         TrackedSaveContext save, CancellationToken cancellation) where T : IEntityBase
     {
         var entity = (T)save.Entity;
-        var revisionField = save.RevisionField;
+        var revisionField = save.Type.RevisionElementName;
         var nextRevision = revisionField == null ? null : Guid.NewGuid().ToString("N");
         var modifiedOn = DateTimeOffset.Now;
-        var document = entity.ToBsonDocument(save.Type.EntityType);
+        BsonDocument? document = null;
         var set = new BsonDocument();
         var unset = new BsonDocument();
         if (save.Original!.GetType() != save.Type.EntityType) set["_t"] = save.Type.Discriminators;
         foreach (var field in save.Changes!.Differences.Keys)
         {
             if (field == revisionField) continue;
+            document ??= entity.ToBsonDocument(save.Type.EntityType);
             if (document.TryGetValue(field, out var value)) set[field] = value;
             else unset[field] = 1;
         }
         if (revisionField != null) set[revisionField] = nextRevision;
-        var update = Builders<T>.Update.Set(e => e.ModifiedOn, modifiedOn);
+        var update = Builders<T>.Update.Set(Cache<T>.ModifiedOnField, modifiedOn);
         if (set.ElementCount > 0) update = Builders<T>.Update.Combine(update, new BsonDocument("$set", set));
         if (unset.ElementCount > 0) update = Builders<T>.Update.Combine(update, new BsonDocument("$unset", unset));
         UpdateResult result;
@@ -111,7 +112,7 @@ public static partial class DB
             if (revisionField != null)
             {
                 var versionStillMatches = save.HasMultipleFilters && await collection.Find(context.Session,
-                    Builders<T>.Filter.Eq(e => e.Id, entity.Id) & RevisionSaveInterceptor.Match(revisionField, save.ExpectedRevision)).AnyAsync(cancellation);
+                    Builders<T>.Filter.Eq(Cache<T>.IdField, entity.Id) & RevisionSaveInterceptor.Match(revisionField, save.ExpectedRevision)).AnyAsync(cancellation);
                 if (!versionStillMatches) throw new RevisionConflictException(save.Type.EntityType, entity.Id, save.ExpectedRevision);
             }
             throw new OptimisticConcurrencyException(save.Type.EntityType, entity.Id);

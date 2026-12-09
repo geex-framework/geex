@@ -17,19 +17,20 @@ public sealed class TrackedSaveContext
         Original = original;
         ExpectedRevision = (original as IRevisioned)?.Revision;
         Type = DB.GetCacheInfo(entity.GetType());
+        if (entity is IRevisioned && Type.RevisionElementName == null)
+            throw new InvalidOperationException($"{Type.EntityType.Name} must map its Revision property to a BSON string field.");
     }
 
     public IEntityBase Entity { get; }
     internal IEntityBase? Original { get; }
     internal CacheInfo Type { get; }
     internal string? ExpectedRevision { get; }
-    internal string? RevisionField { get; set; }
     internal BsonDiffResult? Changes { get; private set; }
     internal bool NeedsWrite { get; private set; }
     internal bool HasFilters => _filters is { Count: > 0 };
     internal bool HasMultipleFilters => _filters is { Count: > 1 };
 
-    internal void PrepareWrite(bool inTransaction, bool revisionChanged)
+    internal void PrepareWrite(bool revisionChanged)
     {
         if (Original == null && Entity.ModifiedOn != default)
             throw new InvalidOperationException($"Load {Type.EntityType.Name} [{Entity.Id}] in this unit of work before editing it.");
@@ -37,8 +38,6 @@ public sealed class TrackedSaveContext
         if (Original != null && Original.GetType() != Type.EntityType)
             RequireOriginalDiscriminator(DB.GetCacheInfo(Original.GetType()));
         NeedsWrite = revisionChanged || Changes?.AreEqual != true;
-        if (RevisionField != null && NeedsWrite && !inTransaction)
-            throw new InvalidOperationException("Saving changes to revisioned entities requires a MongoDB transaction.");
     }
 
     private void RequireOriginalDiscriminator(CacheInfo source)
@@ -66,7 +65,7 @@ public sealed class TrackedSaveContext
 
     internal FilterDefinition<T> FilterFor<T>(T entity) where T : IEntityBase
     {
-        var filter = Builders<T>.Filter.Eq(x => x.Id, entity.Id);
+        var filter = Builders<T>.Filter.Eq(Cache<T>.IdField, entity.Id);
         if (_filters == null) return filter;
         foreach (var condition in _filters)
             filter &= condition;
