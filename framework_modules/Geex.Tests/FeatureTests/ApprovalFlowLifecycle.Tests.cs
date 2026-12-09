@@ -294,6 +294,57 @@ public sealed class ApprovalFlowLifecycleTests(ApprovalFlowLifecycleFactory fact
             .Find(x => x.ApprovalFlowNodeId == setup.NodeId && x.LogType == ApprovalFlowNodeLogType.View).AnyAsync());
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Editing_a_node_advances_the_parent_version_only_when_the_configuration_changes(bool legacyNullRecipients)
+    {
+        var setup = await CreateFlow();
+        using var scope = RootService.CreateScope();
+        var work = scope.ServiceProvider.GetRequiredService<IUnitOfWork>();
+        using var visibility = work.DbContext.DisableAllDataFilters();
+        if (legacyNullRecipients)
+        {
+            var changed = await work.DbContext.Collection<ApprovalFlowNode>().UpdateOneAsync(x => x.Id == setup.NodeId,
+                Builders<ApprovalFlowNode>.Update.Set(x => x.CarbonCopyUserIds, null!));
+            Assert.Equal(1, changed.ModifiedCount);
+        }
+        var node = work.Query<ApprovalFlowNode>().Single(x => x.Id == setup.NodeId);
+        Assert.Empty(node.CarbonCopyUserIds);
+        var flow = node.ApprovalFlow.Value;
+        var nodeRevision = node.Revision;
+        var flowRevision = flow.Revision;
+        var edit = new ApprovalFlowNodeData
+        {
+            AuditRole = node.AuditRole,
+            AuditUserId = node.AuditUserId,
+            Name = node.Name,
+            Description = node.Description,
+            CarbonCopyUserIds = [.. node.CarbonCopyUserIds],
+        };
+
+        node.Edit(edit);
+        await work.SaveChanges();
+        Assert.Equal(nodeRevision, node.Revision);
+        Assert.Equal(flowRevision, flow.Revision);
+
+        node.Edit(edit with { Name = "Updated review" });
+        Assert.Equal(nodeRevision, node.Revision);
+        Assert.Equal(flowRevision, flow.Revision);
+        await work.SaveChanges();
+        Assert.NotEqual(nodeRevision, node.Revision);
+        Assert.NotEqual(flowRevision, flow.Revision);
+
+        var savedNode = await work.DbContext.Collection<ApprovalFlowNode>().Find(x => x.Id == node.Id).SingleAsync();
+        var savedFlow = await work.DbContext.Collection<ApprovalFlow>().Find(x => x.Id == flow.Id).SingleAsync();
+        Assert.Equal("Updated review", savedNode.Name);
+        Assert.Equal(node.Revision, savedNode.Revision);
+        Assert.Equal(flow.Revision, savedFlow.Revision);
+        await work.SaveChanges();
+        Assert.Equal(savedNode.Revision, node.Revision);
+        Assert.Equal(savedFlow.Revision, flow.Revision);
+    }
+
     [Fact]
     public async Task Viewing_a_node_invalidates_a_concurrent_edit_to_its_parent_flow()
     {

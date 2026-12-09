@@ -272,6 +272,9 @@ namespace MongoDB.Entities.Core.Comparers
                 return context.Result;
             }
 
+            // A target subtype can introduce fields which have no getter on the stored snapshot.
+            var baseMaps = baseType == typeCache.EntityType ? null : DB.GetCacheInfo(baseType).MemberMaps.ToDictionary(map => map.ElementName);
+            var newMaps = newType == typeCache.EntityType ? null : DB.GetCacheInfo(newType).MemberMaps.ToDictionary(map => map.ElementName);
             foreach (var memberMap in memberMapsToCompare)
             {
                 if (!context.ShouldContinue) break;
@@ -279,8 +282,23 @@ namespace MongoDB.Entities.Core.Comparers
                 try
                 {
 
-                    var baseValue = memberMap.Getter(baseObj);
-                    var newValue = memberMap.Getter(newObj);
+                    var oldMember = baseMaps == null ? memberMap : baseMaps.GetValueOrDefault(memberMap.ElementName);
+                    var newMember = newMaps == null ? memberMap : newMaps.GetValueOrDefault(memberMap.ElementName);
+                    if (oldMember == null && newMember == null) continue;
+                    var baseValue = oldMember?.Getter(baseObj);
+                    var newValue = newMember?.Getter(newObj);
+                    if (oldMember == null || newMember == null)
+                    {
+                        context.Result.AddDifference(new BsonMemberDifference
+                        {
+                            FieldName = memberMap.ElementName,
+                            FieldType = memberMap.MemberType,
+                            MemberMap = memberMap,
+                            BaseValue = baseValue,
+                            NewValue = newValue,
+                        });
+                        continue;
+                    }
 
                     // 快速基础检查
                     var basicCheckResult = BasicCompare(baseObj, newObj);

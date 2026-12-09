@@ -225,7 +225,9 @@ public partial class ApprovalFlow : Entity<ApprovalFlow>, ITenantFilteredEntity,
             return existing;
         }
 
-        return Uow.Attach(new ApprovalFlowUserRef(this.Id, userId!, ownershipType));
+        var stakeholder = Uow.Attach(new ApprovalFlowUserRef(this.Id, userId!, ownershipType));
+        Touch();
+        return stakeholder;
     }
 
     public async Task Finish()
@@ -303,7 +305,7 @@ public partial class ApprovalFlow : Entity<ApprovalFlow>, ITenantFilteredEntity,
     }
 
     [HotChocolate.GraphQLIgnore]
-    public void Touch() => Revision = Guid.NewGuid().ToString("N");
+    public void Touch() => DbContext.MarkRevisionChanged(this);
 
     public ApprovalFlow InsertNode(int index, ApprovalFlowNode approvalflowNode)
     {
@@ -336,18 +338,17 @@ public partial class ApprovalFlow : Entity<ApprovalFlow>, ITenantFilteredEntity,
         if (request.Nodes.Any(x => string.IsNullOrWhiteSpace(x.AuditUserId) || string.IsNullOrWhiteSpace(x.Name)))
             throw new UserFriendlyException("请确定各节点审批人.");
         ApprovalFormValidation.Users(Uow, request.Nodes.Select(x => x.AuditUserId).Concat(request.Nodes.SelectMany(x => x.CarbonCopyUserIds ?? [])), OrgCode);
-            Touch();
-            this.Name = request.Name;
-            this.Description = request.Description;
-            if ((request.AssociatedEntityType != null && request.AssociatedEntityType != AssociatedEntityType)
-                || (request.AssociatedEntityId != null && request.AssociatedEntityId != AssociatedEntityId))
-                throw new UserFriendlyException("流程创建后关联对象保持固定.");
-            foreach (var (node, requestNode) in nodes.Join(request.Nodes, l => l.Id, r => r.Id, (l, r) => (node: l, requestNode: r)))
-            {
-                node.Edit(requestNode);
-                EnsureStakeholder(node.AuditUserId, ApprovalFlowOwnershipType.Participate);
-                foreach (var userId in node.CarbonCopyUserIds) EnsureStakeholder(userId, ApprovalFlowOwnershipType.CarbonCopy);
-            }
+        if ((request.AssociatedEntityType != null && request.AssociatedEntityType != AssociatedEntityType)
+            || (request.AssociatedEntityId != null && request.AssociatedEntityId != AssociatedEntityId))
+            throw new UserFriendlyException("流程创建后关联对象保持固定.");
+        this.Name = request.Name;
+        this.Description = request.Description;
+        foreach (var (node, requestNode) in nodes.Join(request.Nodes, l => l.Id, r => r.Id, (l, r) => (node: l, requestNode: r)))
+        {
+            node.Edit(requestNode);
+            EnsureStakeholder(node.AuditUserId, ApprovalFlowOwnershipType.Participate);
+            foreach (var userId in node.CarbonCopyUserIds) EnsureStakeholder(userId, ApprovalFlowOwnershipType.CarbonCopy);
+        }
     }
 }
 

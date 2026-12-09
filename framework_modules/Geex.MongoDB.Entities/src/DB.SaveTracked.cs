@@ -5,7 +5,6 @@ using System.Threading;
 using System.Threading.Tasks;
 using MongoDB.Bson;
 using MongoDB.Driver;
-using MongoDB.Entities.Core.Comparers;
 using MongoDB.Entities.Exceptions;
 using MongoDB.Entities.Interceptors;
 
@@ -14,31 +13,37 @@ namespace MongoDB.Entities;
 public static partial class DB
 {
     internal static async Task<IBulkWriteResult> SaveTrackedAsync<T>(IEnumerable<IEntityBase> tracked,
-        Dictionary<IEntityBase, TrackedSaveContext> writes, DbContext context, CancellationToken cancellation) where T : IEntityBase
+        Dictionary<IEntityBase, TrackedSaveContext> writes, DbContext context, CancellationToken cancellation,
+        bool deferOrdinarySnapshots) where T : IEntityBase
     {
-        if (writes.Count == 0) return await SaveBatchAsync(tracked.Cast<T>(), context, cancellation, runInterceptors: false);
+        var collection = context.Collection<T>();
+        if (writes.Count == 0)
+            return await SaveBatchAsync(tracked.Cast<T>(), context, cancellation, runInterceptors: false,
+                targetCollection: collection, updateSnapshot: !deferOrdinarySnapshots);
         var ordinary = new List<T>();
         var conditional = new List<TrackedSaveContext>();
         foreach (var entity in tracked)
         {
             if (!writes.TryGetValue(entity, out var write)) ordinary.Add((T)entity);
-            else if (write.Changes?.AreEqual != true) conditional.Add(write);
+            else if (write.NeedsWrite) conditional.Add(write);
         }
-        var result = await SaveBatchAsync(ordinary, context, cancellation, runInterceptors: false);
+        var result = await SaveBatchAsync(ordinary, context, cancellation, runInterceptors: false,
+            targetCollection: collection, updateSnapshot: !deferOrdinarySnapshots);
         long inserted = 0, matched = 0, modified = 0;
         foreach (var save in conditional)
         {
             var entity = (T)save.Entity;
             if (save.Changes == null)
             {
-                await InsertConditionalAsync(context, entity, save.Revision, cancellation);
+                await InsertConditionalAsync(collection, context, entity, cancellation);
                 inserted++;
             }
             else
             {
-                if (save.Revision == null)
-                    await CheckChanges(save.Type.ToTyped<T>(), context, save.Original!, entity, save.Type.MemberMapsWithoutSpecial, save.Changes);
-                var update = await UpdateConditionalAsync(context, entity, save, save.Changes, cancellation);
+                if (entity is not IRevisioned)
+                    await CheckChanges(save.Type.ToTyped<T>(), context, save.Original!, entity, save.Type.MemberMapsWithoutSpecial,
+                        save.Changes, collection);
+                var update = await UpdateConditionalAsync(collection, context, save, cancellation);
                 matched += update.MatchedCount;
                 modified += update.ModifiedCount;
             }
@@ -48,44 +53,46 @@ public static partial class DB
         return result;
     }
 
-    private static async Task InsertConditionalAsync<T>(DbContext context, T entity, RevisionUpdate? revision,
+    private static async Task InsertConditionalAsync<T>(IMongoCollection<T> collection, DbContext context, T entity,
         CancellationToken cancellation) where T : IEntityBase
     {
-        var originalRevision = revision?.Entity.Revision;
-        if (revision != null) revision.Entity.Revision = Guid.NewGuid().ToString("N");
+        var revisioned = entity as IRevisioned;
+        var originalRevision = revisioned?.Revision;
+        if (revisioned != null) revisioned.Revision = Guid.NewGuid().ToString("N");
         entity.ModifiedOn = DateTimeOffset.Now;
         try
         {
-            await context.Collection<T>().InsertOneAsync(context.Session, entity, cancellationToken: cancellation);
+            await collection.InsertOneAsync(context.Session, entity, cancellationToken: cancellation);
         }
         catch
         {
-            if (revision != null) revision.Entity.Revision = originalRevision!;
+            if (revisioned != null) revisioned.Revision = originalRevision!;
             entity.ModifiedOn = default;
             throw;
         }
     }
 
-    private static async Task<UpdateResult> UpdateConditionalAsync<T>(DbContext context, T entity, TrackedSaveContext save,
-        BsonDiffResult changes, CancellationToken cancellation) where T : IEntityBase
+    private static async Task<UpdateResult> UpdateConditionalAsync<T>(IMongoCollection<T> collection, DbContext context,
+        TrackedSaveContext save, CancellationToken cancellation) where T : IEntityBase
     {
-        var revision = save.Revision;
-        var nextRevision = revision == null ? null : Guid.NewGuid().ToString("N");
+        var entity = (T)save.Entity;
+        var revisionField = save.RevisionField;
+        var nextRevision = revisionField == null ? null : Guid.NewGuid().ToString("N");
         var modifiedOn = DateTimeOffset.Now;
         var document = entity.ToBsonDocument(save.Type.EntityType);
         var set = new BsonDocument();
         var unset = new BsonDocument();
-        foreach (var field in changes.Differences.Keys)
+        if (save.Original!.GetType() != save.Type.EntityType) set["_t"] = save.Type.Discriminators;
+        foreach (var field in save.Changes!.Differences.Keys)
         {
-            if (field == revision?.Field) continue;
+            if (field == revisionField) continue;
             if (document.TryGetValue(field, out var value)) set[field] = value;
             else unset[field] = 1;
         }
-        if (revision != null) set[revision.Field] = nextRevision;
+        if (revisionField != null) set[revisionField] = nextRevision;
         var update = Builders<T>.Update.Set(e => e.ModifiedOn, modifiedOn);
         if (set.ElementCount > 0) update = Builders<T>.Update.Combine(update, new BsonDocument("$set", set));
         if (unset.ElementCount > 0) update = Builders<T>.Update.Combine(update, new BsonDocument("$unset", unset));
-        var collection = context.Collection<T>();
         UpdateResult result;
         try
         {
@@ -95,21 +102,21 @@ public static partial class DB
         catch (MongoException error) when (error is MongoCommandException { Code: 112 }
             or MongoWriteException { WriteError.Code: 112 })
         {
-            if (revision != null) throw new RevisionConflictException(save.Type.EntityType, entity.Id, revision.Expected, error);
+            if (revisionField != null) throw new RevisionConflictException(save.Type.EntityType, entity.Id, save.ExpectedRevision, error);
             throw new OptimisticConcurrencyException(save.Type.EntityType, entity.Id, error);
         }
         if (result.MatchedCount == 0)
         {
             // With several conditions, a matching version identifies a business-condition failure.
-            if (revision != null)
+            if (revisionField != null)
             {
                 var versionStillMatches = save.HasMultipleFilters && await collection.Find(context.Session,
-                    Builders<T>.Filter.Eq(e => e.Id, entity.Id) & revision.Filter).AnyAsync(cancellation);
-                if (!versionStillMatches) throw new RevisionConflictException(save.Type.EntityType, entity.Id, revision.Expected);
+                    Builders<T>.Filter.Eq(e => e.Id, entity.Id) & RevisionSaveInterceptor.Match(revisionField, save.ExpectedRevision)).AnyAsync(cancellation);
+                if (!versionStillMatches) throw new RevisionConflictException(save.Type.EntityType, entity.Id, save.ExpectedRevision);
             }
             throw new OptimisticConcurrencyException(save.Type.EntityType, entity.Id);
         }
-        if (revision != null) revision.Entity.Revision = nextRevision!;
+        if (entity is IRevisioned revisioned) revisioned.Revision = nextRevision!;
         entity.ModifiedOn = modifiedOn;
         return result;
     }

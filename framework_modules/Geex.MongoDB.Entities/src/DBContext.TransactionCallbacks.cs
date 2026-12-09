@@ -24,6 +24,12 @@ public partial class DbContext
 
     public async Task CommitTransactionAsync(CancellationToken cancellationToken = default)
     {
+        await CommitMongoTransactionAsync(cancellationToken);
+        await RunAfterCommitAsync();
+    }
+
+    private async Task CommitMongoTransactionAsync(CancellationToken cancellationToken)
+    {
         cancellationToken.ThrowIfCancellationRequested();
         ThrowIfTransactionAborted();
         for (var attempt = 0; ; attempt++)
@@ -35,6 +41,10 @@ public partial class DbContext
             }
             catch (MongoException error) when (attempt < 2 && error.HasErrorLabel("UnknownTransactionCommitResult")) { }
         }
+    }
+
+    private async Task RunAfterCommitAsync()
+    {
         IsInExplicitTransaction = false;
         var callbacks = _afterCommit.Values.ToArray();
         _afterCommit.Clear();

@@ -63,7 +63,8 @@ namespace MongoDB.Entities
             => SaveBatchAsync(entities, dbContext, cancellation, runInterceptors: true);
 
         private static async Task<BulkWriteResult<T>> SaveBatchAsync<T>(IEnumerable<T> entities, DbContext dbContext,
-            CancellationToken cancellation, bool runInterceptors) where T : IEntityBase
+            CancellationToken cancellation, bool runInterceptors, IMongoCollection<T>? targetCollection = null,
+            bool updateSnapshot = true) where T : IEntityBase
         {
             // 按实际类型分组，以减少重复的类型信息获取
             var models = entities is ICollection<T> collection ? new List<WriteModel<T>>(collection.Count) : new List<WriteModel<T>>(64);
@@ -75,7 +76,7 @@ namespace MongoDB.Entities
                 var entitiesOfSameType = typeGroup;
 
                 // 对相同类型的实体批量处理
-                var typeModels = await PrepareForSaveBatchActualType<T>(entitiesOfSameType, entityType, dbContext, runInterceptors);
+                var typeModels = await PrepareForSaveBatchActualType(entitiesOfSameType, entityType, dbContext, runInterceptors, targetCollection);
                 models.AddRange(typeModels);
             }
 
@@ -84,10 +85,11 @@ namespace MongoDB.Entities
                 return default;
             }
 
+            targetCollection ??= Collection<T>();
             var result = dbContext?.Session == null
-                   ? await Collection<T>().BulkWriteAsync(models, unOrdBlkOpts, cancellation)
-                   : await Collection<T>().BulkWriteAsync(dbContext.Session, models, unOrdBlkOpts, cancellation);
-            dbContext?.UpdateDbDataCache(entities);
+                   ? await targetCollection.BulkWriteAsync(models, unOrdBlkOpts, cancellation)
+                   : await targetCollection.BulkWriteAsync(dbContext.Session, models, unOrdBlkOpts, cancellation);
+            if (updateSnapshot) dbContext?.UpdateDbDataCache(entities);
             return result;
         }
 
@@ -232,7 +234,7 @@ namespace MongoDB.Entities
         /// <param name="runInterceptors">直接保存时执行实体拦截器. 跟踪保存已在计算差异前执行.</param>
         /// <returns>写入模型集合</returns>
         private static async Task<IEnumerable<WriteModel<T>>> PrepareForSaveBatchActualType<T>(IEnumerable<T> entities,
-            Type entityType, DbContext dbContext, bool runInterceptors) where T : IEntityBase
+            Type entityType, DbContext dbContext, bool runInterceptors, IMongoCollection<T>? targetCollection) where T : IEntityBase
         {
             var models = entities is ICollection<T> collection ? new List<WriteModel<T>>(collection.Count) : new List<WriteModel<T>>(64);
 
@@ -263,7 +265,8 @@ namespace MongoDB.Entities
                 // 设置ModifiedOn时间
                 if (!isNewEntity)
                 {
-                    var bsonDiffResult = await CheckChanges<T>(typeCache, dbContext, snapshot, entity, typeCache.MemberMapsWithoutSpecial);
+                    var bsonDiffResult = await CheckChanges(typeCache, dbContext, snapshot, entity, typeCache.MemberMapsWithoutSpecial,
+                        targetCollection: targetCollection);
 
                     if (bsonDiffResult.AreEqual)
                     {
@@ -560,7 +563,8 @@ namespace MongoDB.Entities
         /// <param name="memberMapsToUpdate"></param>
         /// <returns>可以自动合并的变更字典，键为实体ID，值为他们的变更</returns>
         private static async Task<BsonDiffResult> CheckChanges<T>(CacheInfo<T> typeCache, DbContext? dbContext,
-            IEntityBase snapshot, T ourEntity, IEnumerable<BsonMemberMap> memberMapsToUpdate, BsonDiffResult? ourChanges = null) where T : IEntityBase
+            IEntityBase snapshot, T ourEntity, IEnumerable<BsonMemberMap> memberMapsToUpdate, BsonDiffResult? ourChanges = null,
+            IMongoCollection<T>? targetCollection = null) where T : IEntityBase
         {
             var rootType = typeCache.RootEntityType;
 
@@ -573,9 +577,10 @@ namespace MongoDB.Entities
 
             var filter = Builders<T>.Filter.Eq(x => x.Id, ourEntity.Id);
             // 同一事务内重复保存时, 并发检查必须能看到本事务尚未提交的写入.
+            targetCollection ??= Collection<T>();
             var current = dbContext?.Session is { IsInTransaction: true } session
-                ? Collection<T>().Find(session, filter)
-                : Collection<T>().Find(filter);
+                ? targetCollection.Find(session, filter)
+                : targetCollection.Find(filter);
             var touch = await current
                 .Project(typeCache.ProjectionIdAndModifiedOn)
                 .FirstOrDefaultAsync();

@@ -125,7 +125,7 @@ public partial class ApprovalFlowNode : Entity<ApprovalFlowNode>, IRevisioned
     public DateTime? ApprovalTime { get; set; }
     public string? AuditRole { get; set; }
     public string? AuditUserId { get; set; }
-    public List<string> CarbonCopyUserIds { get; set; } = new List<string>();
+    public List<string> CarbonCopyUserIds { get; set => field = value ?? []; } = [];
     public string? ConsultUserId { get; set; }
     public string? Description { get; set; }
     public int Index { get; set; }
@@ -227,7 +227,8 @@ public partial class ApprovalFlowNode : Entity<ApprovalFlowNode>, IRevisioned
 
     private void Touch()
     {
-        Revision = Guid.NewGuid().ToString("N");
+        // 日志和领域事件也属于本次办理, 即使节点字段最终相同, 仍须校验节点和流程.
+        DbContext.MarkRevisionChanged(this);
         ApprovalFlow.Value.Touch();
     }
 
@@ -316,12 +317,16 @@ public partial class ApprovalFlowNode : Entity<ApprovalFlowNode>, IRevisioned
 
     public void Edit(IApprovalFlowNodeData approvalFlowNodeData)
     {
-        Touch();
+        var recipients = approvalFlowNodeData.CarbonCopyUserIds ?? [];
+        if (AuditRole == approvalFlowNodeData.AuditRole && AuditUserId == approvalFlowNodeData.AuditUserId
+            && Description == approvalFlowNodeData.Description && Name == approvalFlowNodeData.Name
+            && CarbonCopyUserIds.SequenceEqual(recipients)) return;
         this.AuditRole = approvalFlowNodeData.AuditRole;
         this.AuditUserId = approvalFlowNodeData.AuditUserId;
         this.Description = approvalFlowNodeData.Description;
         this.Name = approvalFlowNodeData.Name;
-        this.CarbonCopyUserIds = approvalFlowNodeData.CarbonCopyUserIds;
+        this.CarbonCopyUserIds = recipients;
+        ApprovalFlow.Value.Touch();
     }
 
     public void MarkAsViewed()
