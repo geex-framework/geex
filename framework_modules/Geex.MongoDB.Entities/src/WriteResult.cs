@@ -52,14 +52,14 @@ namespace MongoDB.Entities
 
         public long ModifiedCount { get; private set; }
 
-        internal void AddRevisionWrites(long inserted, long updated)
+        internal void AddConditionalWrites(long inserted, long matched, long modified)
         {
-            if (inserted == 0 && updated == 0) return;
+            if (inserted == 0 && matched == 0) return;
             IsAcknowledged = true;
             Upserts ??= [];
             InsertedCount += inserted;
-            MatchedCount += updated;
-            ModifiedCount += updated;
+            MatchedCount += matched;
+            ModifiedCount += modified;
         }
 
         public static implicit operator BulkWriteResult<T>(MongoDB.Driver.BulkWriteResult baseResult)

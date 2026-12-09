@@ -560,11 +560,11 @@ namespace MongoDB.Entities
         /// <param name="memberMapsToUpdate"></param>
         /// <returns>可以自动合并的变更字典，键为实体ID，值为他们的变更</returns>
         private static async Task<BsonDiffResult> CheckChanges<T>(CacheInfo<T> typeCache, DbContext? dbContext,
-            IEntityBase snapshot, T ourEntity, IEnumerable<BsonMemberMap> memberMapsToUpdate) where T : IEntityBase
+            IEntityBase snapshot, T ourEntity, IEnumerable<BsonMemberMap> memberMapsToUpdate, BsonDiffResult? ourChanges = null) where T : IEntityBase
         {
             var rootType = typeCache.RootEntityType;
 
-            var ourChanges = BsonDataDiffer.DiffEntity(typeCache, snapshot, ourEntity, BsonDiffMode.Full, memberMapsToUpdate);
+            ourChanges ??= BsonDataDiffer.DiffEntity(typeCache, snapshot, ourEntity, BsonDiffMode.Full, memberMapsToUpdate);
 
             if (ourChanges.AreEqual || snapshot == null)
             {

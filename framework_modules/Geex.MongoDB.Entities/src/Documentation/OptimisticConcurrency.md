@@ -6,6 +6,22 @@
 
 保存时比较快照与本地实体的持久化字段. 如果数据库中的 `ModifiedOn` 更新, 框架比较数据库和本地各自改动的字段. 不同字段可合并. 同一字段有不同改动时抛出 `OptimisticConcurrencyException`, 其中的 `ConflictingFields` 包含字段名及其原值/本地值/数据库值.
 
+## 给跟踪更新追加条件
+
+实体可以实现 `ITrackedSaveInterceptor`, 或在已有的 `ISaveIntercepted` 上实现下面的重载. 例如预约只允许在数据库中的状态仍为 `Pending` 时更新.
+
+```csharp
+public Task InterceptOnSave(IEntityBase? originalValue, TrackedSaveContext context)
+{
+    context.AddUpdateFilter(Builders<Reservation>.Filter.Eq(x => x.Status, "Pending"));
+    return Task.CompletedTask;
+}
+```
+
+每次 `SaveChanges()` 都为每个拦截实体创建独立上下文. 原有单参数业务钩子和新增的双参数钩子各执行一次. 所有钩子执行完后才计算字段差异. 有实际修改时, 框架将 ID 和本次追加的所有条件以 AND 合并到写入业务字段的同一条 MongoDB 更新, 并关闭 upsert. 普通实体继续按字段检查并发改动. 业务条件未命中会抛出带实体类型和 ID 的 `OptimisticConcurrencyException`. 仅追加条件不会触发写入. 有条件的新实体使用插入, ID 已存在时返回驱动的重复键错误.
+
+`SaveOnlyAsync`/`SaveExceptAsync` 的单条和批量调用以及 `DB.SaveAsync` 继续使用原有单参数业务钩子. 双参数钩子只参与跟踪保存.
+
 ## 需要整体一致的实体
 
 在实体上实现 `MongoDB.Entities.IRevisioned`, 将 `Revision` 映射为 BSON 字符串.
@@ -15,11 +31,12 @@ public class Reservation : EntityBase<Reservation>, IRevisioned
 {
     public string Revision { get; set; } = "";
     public string Assignee { get; set; } = "";
+    public string Status { get; set; } = "Pending";
 }
 ```
 
 - 在工作单元中创建并保存实体时, 框架生成首个版本. 更新已有实体时, 应先在同一工作单元中查询它.
-- 工作单元的 `PreSaveChanges` 和实体已有的 `ISaveIntercepted` 都可以准备业务改动. 实际保存时, 框架用 ID 和快照版本作为 MongoDB 更新条件, 将业务字段/新版本/`ModifiedOn` 一起写入. 无持久化改动时保留当前版本. 同一工作单元再次保存时使用上次成功写入的快照.
+- `IRevisioned` 自带的跟踪保存拦截器通过 `AddUpdateFilter` 追加快照中的旧版本. 实体自己的业务钩子仍可准备字段或追加条件. 业务字段/新版本/`ModifiedOn` 在同一条更新中写入. 无持久化改动时保留当前版本. 同一工作单元再次保存时使用上次成功写入的快照.
 - 版本缺失/为 null/为空字符串的历史数据在第一次实际更新时获得版本. 并发更新中只有一个能取得该版本. 已被删除的记录在更新时也产生冲突.
 - 工作单元写入版本实体需要 MongoDB 副本集或分片集群的事务支持. 版本过期和条件更新产生的 MongoDB 写冲突 112 都抛出 `RevisionConflictException`. 异常包含实体类型/ID/期望版本, 驱动错误保留为内部异常. 事务回滚后, 调用方应在新工作单元中重新读取并判断是否继续操作.
 

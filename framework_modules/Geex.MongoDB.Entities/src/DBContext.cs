@@ -578,20 +578,31 @@ namespace MongoDB.Entities
 
         private static readonly MethodInfo SaveTrackedMethod = typeof(DB).GetMethod(nameof(DB.SaveTrackedAsync), BindingFlags.NonPublic | BindingFlags.Static)!;
 
-        private async Task RunTrackedSaveInterceptorsAsync()
+        private async Task<Dictionary<IEntityBase, TrackedSaveContext>> RunTrackedSaveInterceptorsAsync()
         {
-            var visited = new HashSet<ISaveIntercepted>(ReferenceEqualityComparer.Instance);
+            var visited = new HashSet<IEntityBase>(ReferenceEqualityComparer.Instance);
+            var guarded = new Dictionary<IEntityBase, TrackedSaveContext>(ReferenceEqualityComparer.Instance);
             while (true)
             {
-                var pending = MemoryDataCache.TypedCacheDictionary.Values
-                    .SelectMany(group => group.Values.OfType<ISaveIntercepted>()).Where(visited.Add).ToArray();
-                if (pending.Length == 0) return;
+                var pending = MemoryDataCache.TypedCacheDictionary.Values.SelectMany(group => group.Values)
+                    .Where(entity => entity is ITrackedSaveInterceptor && visited.Add(entity)).ToArray();
+                if (pending.Length == 0) break;
                 foreach (var entity in pending)
                 {
                     DbDataCache[entity.GetType()].TryGetValue(entity.Id, out var original);
-                    await entity.InterceptOnSave(original);
+                    var save = new TrackedSaveContext(entity, original);
+                    var interceptor = (ITrackedSaveInterceptor)entity;
+                    if (interceptor.FrameworkSaveInterceptor is { } rule) await rule.InterceptOnSave(original, save);
+                    if (entity is ISaveIntercepted intercepted) await intercepted.InterceptOnSave(original);
+                    await interceptor.InterceptOnSave(original, save);
+                    if (save.Revision != null || save.HasFilters) guarded.Add(entity, save);
                 }
             }
+            // A later business hook can still edit or detach a previously visited entity.
+            foreach (var (entity, save) in guarded)
+                if (MemoryDataCache[save.Type.RootEntityType].TryGetValue(entity.Id, out var tracked) && ReferenceEquals(entity, tracked))
+                    save.PrepareWrite(Session.IsInTransaction);
+            return guarded;
         }
 
         /// <summary>
@@ -626,13 +637,12 @@ namespace MongoDB.Entities
                 if (PersistingTransaction != null)
                     foreach (Func<CancellationToken, Task> callback in PersistingTransaction.GetInvocationList())
                         await callback(cancellation);
-                await RunTrackedSaveInterceptorsAsync();
-                var revisions = DB.PrepareRevisionWrites(this);
+                var writes = await RunTrackedSaveInterceptorsAsync();
                 foreach (var (rootType, keyedEntities) in this.MemoryDataCache.TypedCacheDictionary)
                 {
                     if (keyedEntities.IsEmpty) continue;
                     var task = (Task<IBulkWriteResult>)SaveTrackedMethod.MakeGenericMethodFast(rootType)
-                        .Invoke(null, [keyedEntities.Values, revisions[rootType], this, cancellation])!;
+                        .Invoke(null, [keyedEntities.Values, writes, this, cancellation])!;
                     result += await task.ConfigureAwait(false);
                 }
             }

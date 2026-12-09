@@ -27,12 +27,14 @@ public class TestRevisionedSave
 
         (await context.SaveChanges()).ModifiedCount.ShouldBe(0);
         note.Revision.ShouldBe(first);
+        note.RequiredName = "first";
         context.PreSaveChanges += () => { note.PendingName = "second"; return Task.CompletedTask; };
         var updated = await context.SaveChanges();
         updated.ModifiedCount.ShouldBe(1);
         updated.Results[typeof(RevisionedNote)].MatchedCount.ShouldBe(1);
         note.Revision.ShouldNotBe(first);
         note.Saves.ShouldBe(3);
+        note.TrackedSaves.ShouldBe(3);
         (await context.Collection<RevisionedNote>().Find(x => x.Id == note.Id).FirstOrDefaultAsync()).ShouldBeNull();
         await context.CommitExplicitTransaction();
 
@@ -136,15 +138,171 @@ public class TestRevisionedSave
     }
 
     [TestMethod]
+    [DataRow(1, false)]
+    [DataRow(4, true)]
+    [DataRow(8, false)]
+    public async Task Contextual_filters_check_the_stored_fields_and_only_update_the_target(int storedStage, bool matches)
+    {
+        using var context = new DbContext();
+        var note = context.Attach(new GuardedNote { Stage = 4, Name = "original" });
+        var other = context.Attach(new GuardedNote { Stage = 4, Name = "other" });
+        await context.SaveChanges();
+        var collection = context.Collection<GuardedNote>();
+        await collection.UpdateOneAsync(x => x.Id == note.Id, Builders<GuardedNote>.Update.Set(x => x.Stage, storedStage));
+        note.Configure = save =>
+        {
+            save.AddUpdateFilter(Builders<GuardedNote>.Filter.Gte(x => x.Stage, 2));
+            save.AddUpdateFilter(Builders<GuardedNote>.Filter.Lte(x => x.Stage, 6));
+        };
+        note.Name = "updated";
+        if (matches)
+            (await context.SaveChanges()).ModifiedCount.ShouldBe(1);
+        else
+        {
+            var error = await Should.ThrowAsync<OptimisticConcurrencyException>(() => context.SaveChanges());
+            error.EntityId.ShouldBe(note.Id);
+        }
+        var stored = await collection.Find(x => x.Id == note.Id).SingleAsync();
+        stored.Name.ShouldBe(matches ? "updated" : "original");
+        stored.Stage.ShouldBe(storedStage);
+        (await collection.Find(x => x.Id == other.Id).SingleAsync()).Name.ShouldBe("other");
+    }
+
+    [TestMethod]
+    [DataRow(true)]
+    [DataRow(false)]
+    public async Task A_business_filter_preserves_ordinary_field_conflict_and_merge_rules(bool sameField)
+    {
+        using var first = new DbContext();
+        var current = first.Attach(new GuardedNote { Stage = 4, Name = "original" });
+        await first.SaveChanges();
+        using var second = new DbContext();
+        var other = second.Query<GuardedNote>().Single(x => x.Id == current.Id);
+        other.Configure = save => save.AddUpdateFilter(Builders<GuardedNote>.Filter.Eq(x => x.Stage, 5));
+        (await second.SaveChanges()).ModifiedCount.ShouldBe(0);
+        await first.Collection<GuardedNote>().UpdateOneAsync(x => x.Id == current.Id,
+            Builders<GuardedNote>.Update.Set(x => x.Stage, 5).Set(x => x.ModifiedOn, other.ModifiedOn.AddSeconds(1)));
+        if (sameField)
+        {
+            other.Stage = 6;
+            var error = await Should.ThrowAsync<OptimisticConcurrencyException>(() => second.SaveChanges());
+            error.ConflictingFields.Single().FieldName.ShouldBe("stage");
+        }
+        else
+        {
+            other.Name = "merged";
+            (await second.SaveChanges()).ModifiedCount.ShouldBe(1);
+        }
+        var stored = await first.Collection<GuardedNote>().Find(x => x.Id == current.Id).SingleAsync();
+        stored.Stage.ShouldBe(5);
+        stored.Name.ShouldBe(sameField ? "original" : "merged");
+    }
+
+    [TestMethod]
+    public async Task A_new_entity_with_an_update_filter_cannot_replace_an_existing_id()
+    {
+        using var owner = new DbContext();
+        var original = owner.Attach(new GuardedNote { Name = "original", Stage = 1 });
+        await owner.SaveChanges();
+        using var other = new DbContext();
+        var candidate = other.Attach(new GuardedNote { Id = original.Id, Name = "replacement" });
+        candidate.Configure = save => save.AddUpdateFilter(Builders<GuardedNote>.Filter.Eq(x => x.Stage, 2));
+        var error = await Should.ThrowAsync<MongoWriteException>(() => other.SaveChanges());
+        error.WriteError.Code.ShouldBe(11000);
+        candidate.ModifiedOn.ShouldBe(default);
+        (await owner.Collection<GuardedNote>().Find(x => x.Id == original.Id).SingleAsync()).Name.ShouldBe("original");
+    }
+
+    [TestMethod]
+    [DataRow(true)]
+    [DataRow(false)]
+    public async Task A_business_filter_and_the_revision_filter_both_guard_the_same_update(bool staleRevision)
+    {
+        using var owner = new DbContext();
+        var current = owner.Attach(new RevisionedNote { Name = "original" });
+        await owner.SaveChanges();
+        using var editor = new DbContext();
+        var note = editor.Query<RevisionedNote>().Single(x => x.Id == current.Id);
+        var expected = note.Revision;
+        if (staleRevision)
+        {
+            current.Value = 5;
+            await owner.SaveChanges();
+        }
+        note.RequiredName = staleRevision ? "original" : "unmatched";
+        note.PendingName = "business edit";
+        if (staleRevision)
+            (await Should.ThrowAsync<RevisionConflictException>(() => editor.SaveChanges())).ExpectedRevision.ShouldBe(expected);
+        else
+            (await Should.ThrowAsync<OptimisticConcurrencyException>(() => editor.SaveChanges())).EntityId.ShouldBe(note.Id);
+        note.Saves.ShouldBe(1);
+        note.TrackedSaves.ShouldBe(1);
+        note.Revision.ShouldBe(expected);
+        var stored = await owner.Collection<RevisionedNote>().Find(x => x.Id == current.Id).SingleAsync();
+        stored.Name.ShouldBe("original");
+        stored.Value.ShouldBe(current.Value);
+        stored.Revision.ShouldBe(current.Revision);
+    }
+
+    [TestMethod]
+    [DataRow(false, false)]
+    [DataRow(false, true)]
+    [DataRow(true, false)]
+    [DataRow(true, true)]
+    public async Task Partial_saves_apply_only_the_original_business_hook(bool batch, bool exclude)
+    {
+        using var context = new DbContext();
+        var note = context.Attach(new RevisionedNote { Name = "original", Value = 3 });
+        await context.SaveChanges();
+        var revision = note.Revision;
+        note.RequiredName = "unmatched";
+        note.PendingName = "partial edit";
+        note.Value = 9;
+        if (batch && exclude) await context.SaveExceptAsync<RevisionedNote>([note], x => new { x.Value });
+        else if (batch) await context.SaveOnlyAsync<RevisionedNote>([note], x => new { x.Name });
+        else if (exclude) await context.SaveExceptAsync(note, x => new { x.Value });
+        else await context.SaveOnlyAsync(note, x => new { x.Name });
+
+        note.Saves.ShouldBe(2);
+        note.TrackedSaves.ShouldBe(1);
+        var stored = await context.Collection<RevisionedNote>().Find(x => x.Id == note.Id).SingleAsync();
+        stored.Name.ShouldBe("partial edit");
+        stored.Value.ShouldBe(3);
+        stored.Revision.ShouldBe(revision);
+    }
+
+    [TestMethod]
+    [DataRow(false)]
+    [DataRow(true)]
+    public async Task Direct_saves_still_use_only_the_original_business_hook(bool batch)
+    {
+        using var context = new DbContext();
+        var note = context.Attach(new RevisionedNote { Name = "original" });
+        await context.SaveChanges();
+        var revision = note.Revision;
+        note.PendingName = "direct edit";
+        note.RequiredName = "unmatched";
+        if (batch) await DB.SaveAsync<RevisionedNote>([note], context);
+        else await DB.SaveAsync(note, context);
+        note.Saves.ShouldBe(2);
+        note.TrackedSaves.ShouldBe(1);
+        var stored = await context.Collection<RevisionedNote>().Find(x => x.Id == note.Id).SingleAsync();
+        stored.Name.ShouldBe("direct edit");
+        stored.Revision.ShouldBe(revision);
+    }
+
+    [TestMethod]
     public async Task Inserting_an_existing_id_preserves_the_original_document_and_driver_error()
     {
         using var first = new DbContext();
         var original = first.Attach(new RevisionedNote { Name = "original" });
         await first.SaveChanges();
         using var second = new DbContext();
-        second.Attach(new RevisionedNote { Id = original.Id, Name = "duplicate" });
+        var duplicate = second.Attach(new RevisionedNote { Id = original.Id, Name = "duplicate" });
         var error = await Should.ThrowAsync<MongoWriteException>(() => second.SaveChanges());
         error.WriteError.Code.ShouldBe(11000);
+        duplicate.Revision.ShouldBe("");
+        duplicate.ModifiedOn.ShouldBe(default);
         var stored = await first.Collection<RevisionedNote>().Find(x => x.Id == original.Id).SingleAsync();
         stored.Name.ShouldBe(original.Name);
         stored.Revision.ShouldBe(original.Revision);
@@ -178,11 +336,33 @@ public class RevisionedNote : EntityBase<RevisionedNote>, IRevisioned, ISaveInte
     public int Value { get; set; }
     [BsonIgnore] public string? PendingName { get; set; }
     [BsonIgnore] public int Saves { get; private set; }
+    [BsonIgnore] public int TrackedSaves { get; private set; }
+    [BsonIgnore] public string? RequiredName { get; set; }
 
     public Task InterceptOnSave(IEntityBase originalValue)
     {
         Saves++;
         if (PendingName != null) Name = PendingName;
+        return Task.CompletedTask;
+    }
+
+    public Task InterceptOnSave(IEntityBase? originalValue, TrackedSaveContext context)
+    {
+        TrackedSaves++;
+        if (RequiredName != null) context.AddUpdateFilter(Builders<RevisionedNote>.Filter.Eq(x => x.Name, RequiredName));
+        return Task.CompletedTask;
+    }
+}
+
+public class GuardedNote : EntityBase<GuardedNote>, ITrackedSaveInterceptor
+{
+    [BsonElement("stage")] public int Stage { get; set; }
+    public string Name { get; set; } = "";
+    [BsonIgnore] public Action<TrackedSaveContext>? Configure { get; set; }
+
+    public Task InterceptOnSave(IEntityBase? originalValue, TrackedSaveContext context)
+    {
+        Configure?.Invoke(context);
         return Task.CompletedTask;
     }
 }
