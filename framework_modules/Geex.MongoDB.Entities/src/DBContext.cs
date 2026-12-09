@@ -579,10 +579,8 @@ namespace MongoDB.Entities
         private static readonly MethodInfo SaveTrackedMethod = typeof(DB).GetMethod(nameof(DB.SaveTrackedAsync), BindingFlags.NonPublic | BindingFlags.Static)!;
         private HashSet<IRevisioned>? _changedRevisions;
 
-        /// <summary>Advances a tracked aggregate's revision on its next save, even if only a related entity changed.</summary>
-        public void MarkRevisionChanged(IRevisioned entity)
+        internal void MarkRevisionChanged(IRevisioned entity)
         {
-            ArgumentNullException.ThrowIfNull(entity);
             ThrowIfTransactionAborted();
             if (entity.Id == null || !MemoryDataCache[entity.GetType()].TryGetValue(entity.Id, out var tracked) || !ReferenceEquals(tracked, entity))
                 throw new InvalidOperationException("The entity must be tracked by this unit of work.");

@@ -13,6 +13,23 @@ namespace MongoDB.Entities.Tests;
 public class TestTrackedDetach
 {
     [TestMethod]
+    public void Marking_a_revision_requires_the_current_tracked_instance()
+    {
+        using var context = new DbContext();
+        IRevisioned note = new RevisionOnlyNote();
+        Should.Throw<InvalidOperationException>(() => note.MarkRevisionChanged());
+
+        context.Attach(note);
+        var untracked = context.AttachNoTracking(new RevisionOnlyNote { Id = note.Id });
+        Should.Throw<InvalidOperationException>(() => untracked.MarkRevisionChanged());
+
+        context.Detach(typeof(RevisionOnlyNote), [note.Id]);
+        var current = context.Attach(new RevisionOnlyNote { Id = note.Id });
+        Should.Throw<InvalidOperationException>(() => note.MarkRevisionChanged());
+        current.MarkRevisionChanged();
+    }
+
+    [TestMethod]
     public async Task Batch_detach_clears_revision_marks_only_for_the_detached_instances()
     {
         using var context = new DbContext();
@@ -23,9 +40,9 @@ public class TestTrackedDetach
         var firstRevision = first.Revision;
         var secondRevision = second.Revision;
         var keptRevision = kept.Revision;
-        context.MarkRevisionChanged(first);
-        context.MarkRevisionChanged(second);
-        context.MarkRevisionChanged(kept);
+        first.MarkRevisionChanged();
+        second.MarkRevisionChanged();
+        kept.MarkRevisionChanged();
 
         context.Detach<IEntityBase>([first, second]);
         context.MemoryDataCache[typeof(RevisionOnlyNote)].ContainsKey(first.Id).ShouldBeFalse();

@@ -207,7 +207,7 @@ public partial class ApprovalFlow : Entity<ApprovalFlow>, ITenantFilteredEntity,
                 throw new UserFriendlyException($"{field.Name} 在创建后只读.");
         }
         FormValues = validated;
-        Touch();
+        this.MarkRevisionChanged();
         var node = ActiveNode ?? Nodes.First();
         Uow.Create(node.Id, ApprovalFlowNodeLogType.Edit, CreatorUserId, "", "更新流程表单");
     }
@@ -226,7 +226,7 @@ public partial class ApprovalFlow : Entity<ApprovalFlow>, ITenantFilteredEntity,
         }
 
         var stakeholder = Uow.Attach(new ApprovalFlowUserRef(this.Id, userId!, ownershipType));
-        Touch();
+        this.MarkRevisionChanged();
         return stakeholder;
     }
 
@@ -305,7 +305,7 @@ public partial class ApprovalFlow : Entity<ApprovalFlow>, ITenantFilteredEntity,
     }
 
     [HotChocolate.GraphQLIgnore]
-    public void Touch() => DbContext.MarkRevisionChanged(this);
+    public void Touch() => this.MarkRevisionChanged();
 
     public ApprovalFlow InsertNode(int index, ApprovalFlowNode approvalflowNode)
     {

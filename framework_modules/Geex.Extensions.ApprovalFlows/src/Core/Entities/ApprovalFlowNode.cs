@@ -142,7 +142,6 @@ public partial class ApprovalFlowNode : Entity<ApprovalFlowNode>, IRevisioned
         ApprovalFormValidation.Values(FormFields, FormValues, true);
         ApprovalFormValidation.References(Uow, FormFields, FormValues);
         this.NodeStatus |= ApprovalFlowNodeStatus.Approved;
-        Touch();
         Uow.Create(this.Id, ApprovalFlowNodeLogType.Approve, CurrentUser.UserId, "", message);
         if (this.NextNode == default)
         {
@@ -166,7 +165,6 @@ public partial class ApprovalFlowNode : Entity<ApprovalFlowNode>, IRevisioned
         CheckIntegrity();
         CheckAuditUser();
         this.NodeStatus |= ApprovalFlowNodeStatus.Rejected;
-        Touch();
         this.ApprovalComment = message;
         var curIndex = this.ApprovalFlow.Value.ActiveIndex;
         var targetNode = this.ApprovalFlow.Value.Nodes.First(x => x.Id == targetNodeId);
@@ -198,7 +196,7 @@ public partial class ApprovalFlowNode : Entity<ApprovalFlowNode>, IRevisioned
         this.ApprovalFlow.Value.EnsureStakeholder(userId, ApprovalFlowOwnershipType.CarbonCopy);
 
         this.CarbonCopyUserIds = [.. this.CarbonCopyUserIds, userId];
-        Touch();
+        ApprovalFlow.Value.MarkRevisionChanged();
         Uow.Create(this.Id, ApprovalFlowNodeLogType.CarbonCopy, this.AuditUserId, userId, "");
         var user = CurrentUser.User;
         var messageEntity = await this.Uow.Request(new CreateMessageRequest()
@@ -221,15 +219,10 @@ public partial class ApprovalFlowNode : Entity<ApprovalFlowNode>, IRevisioned
         var validated = ApprovalFormValidation.Values(FormFields, values, false);
         ApprovalFormValidation.References(Uow, FormFields, validated);
         FormValues = validated;
-        Touch();
+        // 即使表单值相同, 新增的办理日志也需要校验节点和流程版本.
+        this.MarkRevisionChanged();
+        ApprovalFlow.Value.MarkRevisionChanged();
         Uow.Create(Id, ApprovalFlowNodeLogType.Edit, CurrentUser.UserId, "", "更新节点表单");
-    }
-
-    private void Touch()
-    {
-        // 日志和领域事件也属于本次办理, 即使节点字段最终相同, 仍须校验节点和流程.
-        DbContext.MarkRevisionChanged(this);
-        ApprovalFlow.Value.Touch();
     }
 
     private void CheckActive()
@@ -293,7 +286,7 @@ public partial class ApprovalFlowNode : Entity<ApprovalFlowNode>, IRevisioned
         }
         this.ConsultUserId = recipients[0];
         this.NodeStatus |= ApprovalFlowNodeStatus.Consulting;
-        Touch();
+        ApprovalFlow.Value.MarkRevisionChanged();
         var user = CurrentUser.User;
         var messageEntity = await this.Uow.Request(new CreateMessageRequest()
         {
@@ -326,14 +319,14 @@ public partial class ApprovalFlowNode : Entity<ApprovalFlowNode>, IRevisioned
         this.Description = approvalFlowNodeData.Description;
         this.Name = approvalFlowNodeData.Name;
         this.CarbonCopyUserIds = recipients;
-        ApprovalFlow.Value.Touch();
+        ApprovalFlow.Value.MarkRevisionChanged();
     }
 
     public void MarkAsViewed()
     {
         if (!CanOperate || NodeStatus.HasFlag(ApprovalFlowNodeStatus.Viewed)) return;
-        Touch();
         this.NodeStatus |= ApprovalFlowNodeStatus.Viewed;
+        ApprovalFlow.Value.MarkRevisionChanged();
         if (this.ChatLogs.ToList().All(x => x.LogType != ApprovalFlowNodeLogType.View))
         {
             Uow.Create(this.Id, ApprovalFlowNodeLogType.View, CurrentUser.UserId, "", "");
@@ -366,7 +359,7 @@ public partial class ApprovalFlowNode : Entity<ApprovalFlowNode>, IRevisioned
                 consultation.RepliedAt = DateTimeOffset.UtcNow;
             }
             this.ConsultUserId = Consultations.FirstOrDefault(x => x.RepliedAt == null)?.UserId;
-            Touch();
+            ApprovalFlow.Value.MarkRevisionChanged();
             if (ConsultUserId == null) this.NodeStatus &= ~ApprovalFlowNodeStatus.Consulting;
             Uow.Create(this.Id, ApprovalFlowNodeLogType.ConsultChat, CurrentUser.UserId, "", message);
             this.AddDomainEvent(new ApprovalFlowNodeConsultRepliedEvent(this, userId));
@@ -379,8 +372,9 @@ public partial class ApprovalFlowNode : Entity<ApprovalFlowNode>, IRevisioned
 
     public async Task Start()
     {
-        Touch();
+        if (NodeStatus.HasFlag(ApprovalFlowNodeStatus.Started)) this.MarkRevisionChanged();
         this.NodeStatus |= ApprovalFlowNodeStatus.Started;
+        ApprovalFlow.Value.MarkRevisionChanged();
         this.AddDomainEvent(new ApprovalFlowNodeStartEvent(this));
     }
 
@@ -395,7 +389,6 @@ public partial class ApprovalFlowNode : Entity<ApprovalFlowNode>, IRevisioned
         ApprovalFormValidation.Users(Uow, [userId], ApprovalFlow.Value.OrgCode);
         var originUserId = AuditUserId;
         this.NodeStatus |= ApprovalFlowNodeStatus.Transferred;
-        Touch();
         this.ApprovalFlow.Value.EnsureStakeholder(userId, ApprovalFlowOwnershipType.Participate);
         Uow.Create(this.Id, ApprovalFlowNodeLogType.Transfer, this.AuditUserId, userId, "");
         var newNode = Uow.Create(this);
@@ -419,7 +412,6 @@ public partial class ApprovalFlowNode : Entity<ApprovalFlowNode>, IRevisioned
             throw new UserFriendlyException($"下一节点已被审批人查阅, 无法撤回.");
         }
         this.NodeStatus &= ~ApprovalFlowNodeStatus.Approved;
-        Touch();
         this.ApprovalComment = "已撤回";
         Uow.Create(this.Id, ApprovalFlowNodeLogType.Withdraw, CurrentUser.UserId, "", "");
         this.ApprovalFlow.Value.ActiveIndex -= 1;

@@ -27,7 +27,7 @@ public class TestRevisionedSave
             var previous = note.Revision;
             var serializations = 0;
             note.OnSerializingName = () => serializations++;
-            context.MarkRevisionChanged(note);
+            note.MarkRevisionChanged();
 
             (await context.SaveChanges()).ModifiedCount.ShouldBe(1);
             serializations.ShouldBe(1);
@@ -39,7 +39,7 @@ public class TestRevisionedSave
             serializations.ShouldBe(1);
 
             previous = note.Revision;
-            context.MarkRevisionChanged(note);
+            note.MarkRevisionChanged();
             note.Name = "after";
             (await context.SaveChanges()).ModifiedCount.ShouldBe(1);
             stored = await collection.Find(x => x.Id == note.Id).SingleAsync();
@@ -184,6 +184,7 @@ public class TestRevisionedSave
         error.EntityId.ShouldBe(stale.Id);
         context.Session.IsInTransaction.ShouldBeFalse();
         (await context.Collection<RevisionedNote>().CountDocumentsAsync(x => x.Id == stale.Id || x.Id == other.Id)).ShouldBe(0);
+        Should.Throw<InvalidOperationException>(() => stale.MarkRevisionChanged());
         await Should.ThrowAsync<InvalidOperationException>(() => context.SaveChanges());
     }
 
