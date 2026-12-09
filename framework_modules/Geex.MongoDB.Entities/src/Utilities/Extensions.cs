@@ -202,6 +202,14 @@ namespace MongoDB.Entities
             return res;
         }
 
+        /// <summary>Advances a tracked aggregate's revision on its next save, even if only a related entity changed.</summary>
+        public static void MarkRevisionChanged(this IRevisioned entity)
+        {
+            ArgumentNullException.ThrowIfNull(entity);
+            var context = entity.DbContext ?? throw new InvalidOperationException("The entity must be attached to a unit of work to mark its revision.");
+            context.MarkRevisionChanged(entity);
+        }
+
         /// <summary>
         /// Saves a complete entity replacing an existing entity or creating a new one if it does not exist.
         /// If Id value is null, a new entity is created. If Id has a value, then existing entity is replaced.

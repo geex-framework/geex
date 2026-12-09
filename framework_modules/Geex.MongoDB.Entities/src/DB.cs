@@ -295,7 +295,7 @@ namespace MongoDB.Entities
             var dbNameProperty = cacheType.GetProperty(nameof(Cache<>.DBName), BindingFlags.NonPublic | BindingFlags.Static);
             var collectionNameProperty = cacheType.GetProperty(nameof(Cache<>.CollectionName), BindingFlags.NonPublic | BindingFlags.Static);
             var classMapProperty = cacheType.GetProperty(nameof(Cache<>.ClassMap), BindingFlags.Public | BindingFlags.Static);
-            var memberMapsProperty = cacheType.GetProperty(nameof(Cache<>.MemberMaps), BindingFlags.Public | BindingFlags.Static);
+            var memberMaps = (BsonMemberMap[])cacheType.GetProperty(nameof(Cache<>.MemberMaps), BindingFlags.Public | BindingFlags.Static)!.GetValue(null)!;
             var bsonDiscriminatorsProperty = cacheType.GetProperty(nameof(Cache<>.Discriminators), BindingFlags.Public | BindingFlags.Static);
             var rootEntityTypeProperty = cacheType.GetProperty(nameof(Cache<>.RootEntityType), BindingFlags.Public | BindingFlags.Static);
             var rootClassMapProperty = cacheType.GetProperty(nameof(Cache<>.RootClassMap), BindingFlags.Public | BindingFlags.Static);
@@ -309,7 +309,10 @@ namespace MongoDB.Entities
                 DBName = (string)dbNameProperty?.GetValue(null),
                 CollectionName = (string)collectionNameProperty?.GetValue(null),
                 ClassMap = (BsonClassMap)classMapProperty?.GetValue(null),
-                MemberMaps = (BsonMemberMap[])memberMapsProperty?.GetValue(null),
+                MemberMaps = memberMaps,
+                RevisionElementName = typeof(IRevisioned).IsAssignableFrom(entityType)
+                    ? memberMaps.FirstOrDefault(map => map.MemberName == nameof(IRevisioned.Revision) && map.MemberType == typeof(string))?.ElementName
+                    : null,
                 Discriminators = (BsonValue)bsonDiscriminatorsProperty?.GetValue(null),
                 RootEntityType = (Type)rootEntityTypeProperty?.GetValue(null),
                 RootClassMap = (BsonClassMap)rootClassMapProperty?.GetValue(null),
@@ -335,6 +338,7 @@ namespace MongoDB.Entities
         public string CollectionName { get; set; }
         public BsonClassMap ClassMap { get; set; }
         public BsonMemberMap[] MemberMaps { get; set; }
+        internal string? RevisionElementName { get; init; }
         public BsonValue Discriminators { get; set; }
         public Type RootEntityType { get; set; }
         public BsonClassMap RootClassMap { get; set; }
@@ -356,6 +360,7 @@ namespace MongoDB.Entities
                 CollectionName = this.CollectionName,
                 ClassMap = this.ClassMap,
                 MemberMaps = this.MemberMaps,
+                RevisionElementName = this.RevisionElementName,
                 Discriminators = this.Discriminators,
                 RootEntityType = this.RootEntityType,
                 RootClassMap = this.RootClassMap,
@@ -432,6 +437,9 @@ namespace MongoDB.Entities
         public static BsonMemberMap[] MemberMapsWithoutId { get; private set; }
         public static BsonMemberMap[] MemberMapsWithoutModifiedOn { get; private set; }
         public static BsonMemberMap[] MemberMapsWithoutSpecial { get; private set; }
+
+        internal static readonly FieldDefinition<T, string> IdField = new ExpressionFieldDefinition<T, string>(x => x.Id);
+        internal static readonly FieldDefinition<T, DateTimeOffset> ModifiedOnField = new ExpressionFieldDefinition<T, DateTimeOffset>(x => x.ModifiedOn);
 
         public static ProjectionDefinition<T, DateTimeOffset> ProjectionModifiedOn { get; private set; } = Builders<T>.Projection.Include(x => x.ModifiedOn);
         public static ProjectionDefinition<T, string> ProjectionId { get; private set; } = Builders<T>.Projection.Include(x => x.Id);
