@@ -1,9 +1,8 @@
-import { Component, inject } from "@angular/core";
+import { Component } from "@angular/core";
 import { STColumn } from "@delon/abc/st";
 import { geex, ListPageLayoutComponent, RoutedListComponent, RouteParamsMappings } from "@geexcode/geex-angular";
-import { NzMessageService } from "ng-zorro-antd/message";
 import { SharedModule } from "@/shared/shared.module";
-import type { AuditLogBrief } from "../graphql/operations.gql";
+import type { AuditLogItem } from "@geexcode/geex-extensions-audit-logs";
 
 export interface AuditLogsListParams {
   pi: number;
@@ -16,10 +15,8 @@ export interface AuditLogsListParams {
   imports: [SharedModule, ListPageLayoutComponent],
   templateUrl: "./audit-logs-list.page.html",
 })
-export class AuditLogsListPage extends RoutedListComponent<AuditLogsListParams, AuditLogBrief> {
-  private readonly message = inject(NzMessageService);
-
-  override columns?: Array<STColumn<AuditLogBrief>> = [
+export class AuditLogsListPage extends RoutedListComponent<AuditLogsListParams, AuditLogItem> {
+  override columns?: Array<STColumn<AuditLogItem>> = [
     {
       title: "",
       width: 30,
@@ -52,13 +49,12 @@ export class AuditLogsListPage extends RoutedListComponent<AuditLogsListParams, 
     this.total.set(result.totalCount);
   }
 
-  async batchDelete(): Promise<void> {
-    const ids = this.selectedData().map(item => item.id).filter((id): id is string => !!id);
-    if (!ids.length) {
-      return;
-    }
-    await geex.auditLogs.deleteAuditLogs(ids);
-    this.message.success(this.I18N.AuditLogs.deleteSuccess);
-    await this.refresh();
+  batchDelete() {
+    return this.batchOperation(
+      "delete",
+      geex.auditLogs.documents.deleteAuditLogs,
+      (data, count) => Number(data.deleteAuditLogs) === count,
+      { title: this.I18N.AuditLogs.confirmDelete },
+    );
   }
 }

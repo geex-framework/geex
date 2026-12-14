@@ -21,19 +21,21 @@ export function createCaptchaModule(injector: Injector): CaptchaModule {
       const res = await firstValueFrom(
         apollo().mutate<{ generateCaptcha: Captcha }>({
           mutation: GQL_GENERATE_CAPTCHA,
+          errorPolicy: "none",
           variables: { request },
         }),
       );
-      return res.data?.generateCaptcha ?? null;
+      return res.data?.generateCaptcha?.key ? res.data.generateCaptcha : null;
     },
     async validateCaptcha(request: ValidateCaptchaRequest): Promise<boolean> {
       const res = await firstValueFrom(
         apollo().mutate<{ validateCaptcha: boolean }>({
           mutation: GQL_VALIDATE_CAPTCHA,
+          errorPolicy: "none",
           variables: { request },
         }),
       );
-      return !!res.data?.validateCaptcha;
+      return res.data?.validateCaptcha === true;
     },
     init: async () => undefined,
   };

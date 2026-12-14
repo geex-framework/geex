@@ -1,0 +1,10 @@
+mutation createMockWechatProfile($request: CreateMockWechatProfileRequest!) {
+  createMockWechatProfile(request: $request) {
+    id
+    openId
+    nickname
+    unionId
+    avatar
+    enabled
+  }
+}

@@ -74,7 +74,7 @@ export class RoleListComponent extends RoutedListComponent<RoleParams, RoleBrief
         {
           icon: "delete",
           text: this.I18N.Common.action.delete,
-          click: item => this.delete(item),
+          click: item => this.batchDelete(item),
           acl: AppPermission.identity_mutation_editRole,
         },
       ],
@@ -122,15 +122,7 @@ export class RoleListComponent extends RoutedListComponent<RoleParams, RoleBrief
     this.router.navigate(["edit"], { relativeTo: this.route });
   }
   async setRoleDefault(id: string): Promise<any> {
-    await this.apollo
-      .mutate({
-        mutation: setRoleDefault,
-        variables: {
-          roleId: id,
-        },
-        refetchQueries: [roleLists],
-      })
-      .firstValuePromise();
+    if (!(await this.mutation.run(setRoleDefault, { roleId: id }, data => data.setRoleDefault === true))) return;
     this.refresh();
   }
   async sync() {
@@ -138,19 +130,10 @@ export class RoleListComponent extends RoutedListComponent<RoleParams, RoleBrief
     return;
   }
 
-  private async delete(item: RoleBrief) {
-    this.nzModalSrv.confirm({
-      nzTitle: this.I18N.Identity.role.confirmDelete.replace("{name}", item.name),
-      nzOnOk: async () => {
-        await this.apollo.mutate({ mutation: deleteRole, variables: { ids: [item.id] }, refetchQueries: [roleLists] }).firstValuePromise();
-        this.refresh();
-      },
+  batchDelete(item?: RoleBrief) {
+    return this.batchOperation("delete", deleteRole, data => data.deleteRole === true, {
+      rows: item ? [item] : undefined,
+      title: item ? this.I18N.Identity.role.confirmDelete.replace("{name}", item.name) : undefined,
     });
   }
-
-  async batchDelete() {
-    await this.batchOperation("delete", "Role");
-  }
 }
-
-

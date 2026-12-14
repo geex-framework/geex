@@ -3,11 +3,11 @@ import { AbstractControl, FormBuilder, FormGroup, Validators } from "@angular/fo
 import { ActivatedRoute, Router } from "@angular/router";
 
 import { OAuthErrorEvent, OAuthService } from "angular-oauth2-oidc";
-import { Apollo } from "apollo-angular";
 import { NzMessageService } from "ng-zorro-antd/message";
 import { NzTabChangeEvent } from "ng-zorro-antd/tabs";
 
-import { geex, GEEX_I18N } from "@geexcode/geex-angular";
+import { geex, GEEX_I18N, GeexMutation } from "@geexcode/geex-angular";
+import { CaptchaProvider } from "@geexcode/geex-extensions-captcha";
 import { ACLService } from "@delon/acl";
 import { _HttpClient, ModalHelper, SettingsService } from "@delon/theme";
 import { CookieService } from "@delon/util";
@@ -16,7 +16,7 @@ import { authenticate } from "../graphql/operations.gql";
 import type { Tenant } from "@geexcode/geex-extensions-identity";
 import { SharedModule } from "@/shared/shared.module";
 
-import { TenantSwitcherComponent } from "@/modules/tenant/components/tenant-switcher/tenant-switcher.component";
+import { TenantSwitcherComponent } from "@/modules/multi-tenant/components/tenant-switcher/tenant-switcher.component";
 import SparkMD5 from "spark-md5";
 
 @Component({
@@ -30,9 +30,12 @@ import SparkMD5 from "spark-md5";
 export class UserLoginComponent implements OnInit, OnDestroy {
   readonly I18N = inject(GEEX_I18N);
   geex = geex;
+  readonly mutation = new GeexMutation();
   submitting = signal(false);
   oauthLoading = signal(false);
-  verificationImgUrl = "";
+  captchaLoading = signal(false);
+  captchaKey = "";
+  captchaImageBase64 = "";
   isMobile = geex.ui.isMobile;
   wechatEnabled = !!environment.auth.wechatWeb?.appId;
 
@@ -46,21 +49,18 @@ export class UserLoginComponent implements OnInit, OnDestroy {
     private modalHelper: ModalHelper,
     public http: _HttpClient,
     public msg: NzMessageService,
-    public apollo: Apollo,
     private cookie: CookieService,
     private oauthService: OAuthService,
   ) {
     this.form = fb.group({
       userName: ["superAdmin", [Validators.required]],
       password: ["superAdmin", [Validators.required]],
-      // mobile: [null, [Validators.required, Validators.pattern(/^1\d{10}$/)]],
-      // captcha: [null, [Validators.required]],
+      captcha: [null, [Validators.required]],
       remember: [true],
     });
     this.tenant$ = geex.multiTenant.current;
   }
 
-  // #region fields
   tenant$: Signal<Tenant>;
   get userName(): AbstractControl {
     return this.form.controls.userName;
@@ -68,22 +68,12 @@ export class UserLoginComponent implements OnInit, OnDestroy {
   get password(): AbstractControl {
     return this.form.controls.password;
   }
-  get mobile(): AbstractControl {
-    return this.form.controls.mobile;
-  }
   get captcha(): AbstractControl {
     return this.form.controls.captcha;
   }
   form: FormGroup;
   error = "";
   type = 0;
-
-  // #region get captcha
-
-  count = 0;
-  interval$: any;
-
-  // #endregion
 
   switch({ index }: NzTabChangeEvent): void {
     this.type = index!;
@@ -93,6 +83,7 @@ export class UserLoginComponent implements OnInit, OnDestroy {
   }
 
   async ngOnInit(): Promise<void> {
+    void this.refreshImageCaptcha();
     try {
       const queryParamMap = this.route.snapshot.queryParamMap;
       const state = queryParamMap.get("state") ?? "";
@@ -110,7 +101,6 @@ export class UserLoginComponent implements OnInit, OnDestroy {
             code,
           });
           if (result.isLinked && result.session?.token) {
-            // Leave page for IdP; OIDC callback is handled once by GeexStartupService.load().
             geex.authenticationWechat.establishSession({
               token: result.session.token,
               returnUrl: this.route.snapshot.queryParamMap.get("redirect_uri") ?? "/",
@@ -130,24 +120,39 @@ export class UserLoginComponent implements OnInit, OnDestroy {
         }
       }
 
-      if (queryParamMap.has("code")) {
+      if (!isWechatCallback) {
         try {
-          // OIDC callback session is already established by GeexStartupService.load().
-          if (!this.oauthService.hasValidAccessToken()) {
-            this.msg.error(this.I18N.Auth.login.sessionNotEstablished);
-            return;
+          let user: unknown;
+          try {
+            user = geex.authentication.user();
+          } catch {
+            user = undefined;
           }
-          const oauthState = this.oauthService.state;
-          if (oauthState) {
-            const target = decodeURIComponent(oauthState);
-            if (target.startsWith("http")) {
-              location.href = target;
-            } else {
-              await this.router.navigate([target]);
+          const hasToken = this.oauthService.hasValidAccessToken();
+          if (hasToken && user) {
+            this.oauthLoading.set(true);
+            const oauthState = this.oauthService.state;
+            if (oauthState) {
+              const target = decodeURIComponent(oauthState);
+              if (target.startsWith("http")) {
+                location.href = target;
+              } else {
+                await this.router.navigate([target]);
+              }
+              return;
             }
+            await this.router.navigate(["/"]);
             return;
           }
-          await this.router.navigate(["/"]);
+          if (hasToken && !user) {
+            this.oauthService.logOut(true);
+            this.msg.error(this.I18N.Authentication.login.sessionNotEstablished);
+            return;
+          }
+          if (queryParamMap.has("code")) {
+            this.msg.error(this.I18N.Authentication.login.sessionNotEstablished);
+            return;
+          }
         } finally {
           this.oauthLoading.set(false);
         }
@@ -182,7 +187,7 @@ export class UserLoginComponent implements OnInit, OnDestroy {
           });
         }
       } else {
-        this.msg.error((err as any)?.message ?? this.I18N.Auth.login.loginFailed);
+        this.msg.error((err as any)?.message ?? this.I18N.Authentication.login.loginFailed);
       }
     }
   }
@@ -198,7 +203,7 @@ export class UserLoginComponent implements OnInit, OnDestroy {
       this.normalizeWechatQrSvg();
     } catch (e) {
       console.error(e);
-      this.msg.error(this.I18N.Auth.login.wechatLoadFailed);
+      this.msg.error(this.I18N.Authentication.login.wechatLoadFailed);
     }
   }
 
@@ -217,50 +222,65 @@ export class UserLoginComponent implements OnInit, OnDestroy {
     svg.setAttribute("preserveAspectRatio", "xMidYMid meet");
   }
 
-  getCaptcha(): void {
-    if (this.mobile.invalid) {
-      this.mobile.markAsDirty({ onlySelf: true });
-      this.mobile.updateValueAndValidity({ onlySelf: true });
-      return;
+  async refreshImageCaptcha(): Promise<void> {
+    if (this.captchaLoading()) return;
+    this.captchaLoading.set(true);
+    try {
+      const captcha = await geex.captcha.generateCaptcha({
+        captchaProvider: CaptchaProvider.Image,
+      });
+      this.captchaKey = captcha?.key ?? "";
+      this.captchaImageBase64 = captcha?.imageBase64
+        ? `data:image/png;base64,${captcha.imageBase64}`
+        : "";
+      this.captcha.reset();
+    } catch (e) {
+      console.error(e);
+      this.msg.error(this.I18N.Authentication.login.captchaLoadFailed);
+    } finally {
+      this.captchaLoading.set(false);
     }
-    this.count = 59;
-    this.interval$ = setInterval(() => {
-      this.count -= 1;
-      if (this.count <= 0) {
-        clearInterval(this.interval$);
-      }
-    }, 1000);
   }
 
-  // #endregion
-
   async submit() {
+    if (this.submitting()) return;
     this.submitting.set(true);
     this.error = "";
+    Object.keys(this.form.controls).forEach(key => {
+      this.form.controls[key].markAsDirty();
+      this.form.controls[key].updateValueAndValidity();
+    });
+    if (this.form.invalid) {
+      this.submitting.set(false);
+      return;
+    }
+
     try {
-      const res = await this.apollo
-        .mutate({
-          mutation: authenticate,
-          variables: {
-            request: {
-              userIdentifier: this.userName.value.trim(),
-              password: SparkMD5.hash(this.password.value.trim()),
-              // tenantCode,
-            },
-          },
-        })
-        .firstValuePromise();
-      const authResult = res.data.authenticate;
-      if (!authResult.token) {
-        this.error = res.error?.message;
+      const valid = await geex.captcha.validateCaptcha({
+        captchaProvider: CaptchaProvider.Image,
+        captchaKey: this.captchaKey,
+        captchaCode: this.captcha.value,
+      });
+      if (!valid) {
+        this.error = this.I18N.Authentication.login.captchaInvalid;
+        await this.refreshImageCaptcha();
         return;
-      } else {
-        const redirect_uri = this.route.snapshot.queryParamMap.get("redirect_uri") ?? "/";
-        // 设置用户Token信息,过期时间
-        this.oauthService.initCodeFlow(redirect_uri, { access_token: authResult.token });
       }
+
+      const result = await this.mutation.run(
+        authenticate,
+        { request: { userIdentifier: this.userName.value.trim(), password: SparkMD5.hash(this.password.value.trim()) } },
+        data => !!data.authenticate?.token,
+      );
+      if (!result) {
+        await this.refreshImageCaptcha();
+        return;
+      }
+      const redirect = this.route.snapshot.queryParamMap.get("redirect_uri") ?? "/";
+      this.oauthService.initCodeFlow(redirect, { access_token: result.authenticate.token });
     } catch (error) {
       this.error = error;
+      await this.refreshImageCaptcha();
     } finally {
       setTimeout(() => {
         this.submitting.set(false);
@@ -268,47 +288,8 @@ export class UserLoginComponent implements OnInit, OnDestroy {
     }
   }
 
-  ngOnDestroy(): void {
-    if (this.interval$) {
-      clearInterval(this.interval$);
-    }
-  }
+  ngOnDestroy(): void {}
 
-  // #region 验证码功能
-  onKey(e: KeyboardEvent): any {
-    // if (e.key === "Tab") {
-    //   this.initImg();
-    // }
-  }
-  initImg(): void {
-    // const userName = this.loginService.authenticateModel.userNameOrEmailAddress;
-    // if (!userName || userName === "" || this.verificationImgUrl !== "") {
-    //   return;
-    // }
-    // this.clearimg();
-  }
-
-  clearimg(): void {
-    // const userName = this.loginService.authenticateModel.userNameOrEmailAddress;
-    // if (!userName || userName === '') {
-    //   // 未输入账号
-    //   return;
-    // }
-    // let tid: any = this.appSession.tenantId;
-    // if (!tid) {
-    //   tid = '';
-    // }
-    // const timestamp = new Date().getTime();
-    // this.verificationImgUrl =
-    //   environment.remoteServiceBaseUrl +
-    //   '/api/TokenAuth/GenerateVerification' +
-    //   '?name=' +
-    //   userName +
-    //   '&tid=' +
-    //   tid +
-    //   '&t=' +
-    //   timestamp;
-  }
   async showTenantSwitcher() {
     const modal = this.modalHelper.create(TenantSwitcherComponent);
     await modal.firstValuePromise();

@@ -59,7 +59,7 @@
   "scripts": {
     "clean": "rimraf dist",
     "build": "ng-packagr -p ng-package.json -c tsconfig.lib.json && node scripts/copy-plugin.cjs",
-    "test": "node --test src/module-contribution.node-test.mjs src/provide-geex-common.node-test.mjs src/provide-geex-apollo.node-test.mjs src/startup/geex-startup.service.node-test.mjs src/i18n/geex-i18n.node-test.mjs src/environment-overrides.node-test.mjs src/http/geex-http.interceptor.node-test.mjs src/delon/delon-boundary.node-test.mjs src/rison/rison.node-test.mjs",
+    "test": "node --test src/module-contribution.node-test.mjs src/provide-geex-common.node-test.mjs src/provide-geex-apollo.node-test.mjs src/mutation.node-test.mjs src/startup/geex-startup.service.node-test.mjs src/i18n/geex-i18n.node-test.mjs src/environment-overrides.node-test.mjs src/http/geex-http.interceptor.node-test.mjs src/delon/delon-boundary.node-test.mjs src/rison/rison.node-test.mjs",
     "prepublishOnly": "npm run build",
     "publish:public": "npm publish ./dist --access public",
     "release": "standard-version"

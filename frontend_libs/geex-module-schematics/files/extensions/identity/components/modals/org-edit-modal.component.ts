@@ -1,3 +1,4 @@
+import { GeexMutation, changedFields } from "@geexcode/geex-angular";
 import { Component, OnInit, Input, inject } from "@angular/core";
 import { Apollo } from "apollo-angular";
 import { NzNotificationService } from "ng-zorro-antd/notification";
@@ -41,6 +42,7 @@ import { SharedModule } from "@/shared/shared.module";
   styles: [],
 })
 export class OrgEditModalComponent extends ModalComponentBase implements OnInit {
+  readonly mutation = new GeexMutation();
   @Input() org: Partial<CreateOrgRequest & { id?: string; parentCode?: string }>;
 
   readonly I18N = inject(GEEX_I18N);
@@ -52,52 +54,34 @@ export class OrgEditModalComponent extends ModalComponentBase implements OnInit 
   private apollo = inject(Apollo);
   private notify = inject(NzNotificationService);
 
+  private originalName?: string;
+
   ngOnInit(): void {
+    this.originalName = this.org?.name;
     this.title = this.isEditMode ? this.I18N.Identity.org.editTitle : this.I18N.Identity.org.createTitle;
   }
   async submit() {
     try {
       if (this.isEditMode) {
-        await this.apollo
-          .mutate({
-            mutation: UpdateOrgGql,
-            variables: {
-              request: {
-                id: this.org.id,
-                name: this.org.name,
-              } as UpdateOrgRequest,
-            },
-            refetchQueries: [
-              {
-                query: OrgsGql,
-              },
-              {
-                query: OrgsCacheGql,
-              },
-            ],
-          })
-          .firstValuePromise();
+        if (!(await this.mutation.run(
+          UpdateOrgGql,
+          { request: { id: this.org.id!, ...changedFields({ name: this.originalName }, { name: this.org.name }) } },
+          data => data.updateOrg?.id === this.org.id,
+        ))) return;
+        await this.apollo.client.refetchQueries({ include: [OrgsGql, OrgsCacheGql] });
       } else {
-        await this.apollo
-          .mutate({
-            mutation: CreateOrgGql,
-            variables: {
-              request: {
-                name: this.org.name,
-                code: this.org.code,
-                parentCode: this.org.parentCode,
-              } as CreateOrgRequest,
-            },
-            refetchQueries: [
-              {
-                query: OrgsGql,
-              },
-              {
-                query: OrgsCacheGql,
-              },
-            ],
-          })
-          .firstValuePromise();
+        if (!(await this.mutation.run(
+          CreateOrgGql,
+          {
+            request: {
+              name: this.org.name,
+              code: this.org.code,
+              parentCode: this.org.parentCode,
+            } as CreateOrgRequest,
+          },
+          data => !!data.createOrg?.id,
+        ))) return;
+        await this.apollo.client.refetchQueries({ include: [OrgsGql, OrgsCacheGql] });
       }
       
       this.success(true);

@@ -91,7 +91,7 @@ namespace Geex.Analyzer.Analyzers
 
         // 查询方法集合，避免重复创建
         private static readonly ImmutableHashSet<string> QueryMethods = ImmutableHashSet.Create(
-            "Where", "Select", "SelectMany", "OrderBy", "OrderByDescending",
+            "Where", "WhereIf", "Select", "SelectMany", "OrderBy", "OrderByDescending",
             "ThenBy", "ThenByDescending", "GroupBy", "Join", "Count", "Any",
             "All", "First", "FirstOrDefault", "Single", "SingleOrDefault",
             "Sum", "Min", "Max", "Average", "Take", "Skip", "Distinct"
@@ -119,6 +119,13 @@ namespace Geex.Analyzer.Analyzers
 
             if (!queryContext.IsInQuery) return;
 
+            if (context.SemanticModel.GetSymbolInfo(invocation).Symbol is not IMethodSymbol method) return;
+            if (method.Name == "ReferenceEquals" && method.ContainingType.SpecialType == SpecialType.System_Object)
+            {
+                if (DependsOnEntity(invocation.ArgumentList, context.SemanticModel))
+                    ReportDiagnostic(context, NotSupportedQueryExpressionRule, invocation.GetLocation(), method.Name, UnsupportedMethods[method.Name]);
+                return;
+            }
             if (invocation.Expression is not MemberAccessExpressionSyntax memberAccess) return;
 
             var methodName = memberAccess.Name.Identifier.ValueText;
@@ -126,7 +133,9 @@ namespace Geex.Analyzer.Analyzers
             // 检查通用不支持的方法
             if (UnsupportedMethods.TryGetValue(methodName, out var suggestion))
             {
-                if (IsEntityBaseInvocation(memberAccess.Expression, context.SemanticModel))
+                if (DependsOnEntity(memberAccess.Expression, context.SemanticModel) &&
+                    (methodName != "AddYears" && methodName != "AddMonths" ||
+                     DependsOnEntity(invocation.ArgumentList, context.SemanticModel)))
                 {
                     ReportDiagnostic(context, NotSupportedQueryExpressionRule, invocation.GetLocation(), methodName, suggestion);
                 }
@@ -155,7 +164,7 @@ namespace Geex.Analyzer.Analyzers
             // 特殊处理：DateTime/DateTimeOffset属性在$match阶段（Where子句）的限制
             if (queryContext.IsInWhere && IsDateTimeType(containingTypeName))
             {
-                if (IsEntityBaseProperty(memberAccess.Expression, context.SemanticModel))
+                if (DependsOnEntity(memberAccess.Expression, context.SemanticModel))
                 {
                     ReportDiagnostic(context, NotSupportedDateTimePropertyInMatchRule,
                         memberAccess.GetLocation(), $"{containingTypeName}.{propertyName}");
@@ -163,7 +172,11 @@ namespace Geex.Analyzer.Analyzers
                 }
             }
 
-            // 检查不支持的属性
+            // Report the first unsupported date access only, e.g. timestamp.Offset in timestamp.Offset.Hours.
+            if (queryContext.IsInWhere && memberAccess.Expression is MemberAccessExpressionSyntax inner &&
+                context.SemanticModel.GetSymbolInfo(inner).Symbol is IPropertySymbol parent &&
+                IsDateTimeType(parent.ContainingType.ToDisplayString())) return;
+
             CheckUnsupportedProperty(context, memberAccess, containingTypeName, propertyName, queryContext.IsInWhere);
         }
 
@@ -186,7 +199,7 @@ namespace Geex.Analyzer.Analyzers
                     if (QueryMethods.Contains(methodName))
                     {
                         var isQueryable = IsQueryableOfEntityBase(memberAccess.Expression, context.SemanticModel);
-                        return (isQueryable, isQueryable && methodName == "Where");
+                        return (isQueryable, isQueryable && (methodName == "Where" || methodName == "WhereIf"));
                     }
                 }
                 current = current.Parent;
@@ -205,11 +218,11 @@ namespace Geex.Analyzer.Analyzers
 
             if (!StringMethodsWithParameterConstraints.Contains(methodName)) return;
 
-            // 检查参数是否为常量
+            // Captured search values can be evaluated before translating the query.
             if (invocation.ArgumentList.Arguments.Count > 0)
             {
                 var firstArg = invocation.ArgumentList.Arguments[0].Expression;
-                if (firstArg is not LiteralExpressionSyntax)
+                if (DependsOnEntity(firstArg, context.SemanticModel))
                 {
                     var suggestion = $"在Where子句中，{methodName}只支持常量字符串参数";
                     ReportDiagnostic(context, NotSupportedQueryExpressionRule, invocation.GetLocation(),
@@ -231,7 +244,7 @@ namespace Geex.Analyzer.Analyzers
             if (IsPropertySupportedInCurrentContext(containingTypeName, propertyName, isInWhere)) return;
 
             // 检查是否在EntityBase类型的查询中
-            if (!IsEntityBaseProperty(memberAccess.Expression, context.SemanticModel)) return;
+            if (!DependsOnEntity(memberAccess.Expression, context.SemanticModel)) return;
 
             var suggestion = GetPropertySuggestion(containingTypeName, propertyName);
             ReportDiagnostic(context, NotSupportedPropertyRule, memberAccess.GetLocation(),
@@ -268,50 +281,18 @@ namespace Geex.Analyzer.Analyzers
             context.ReportDiagnostic(diagnostic);
         }
 
-        /// <summary>
-        /// 检查表达式是否为EntityBase类型的调用
-        /// </summary>
-        private static bool IsEntityBaseInvocation(ExpressionSyntax expression, SemanticModel semanticModel)
+        private static bool DependsOnEntity(SyntaxNode expression, SemanticModel model)
         {
-            var symbolInfo = semanticModel.GetSymbolInfo(expression);
-            return symbolInfo.Symbol switch
-            {
-                IPropertySymbol property => IsEntityBaseType(property.ContainingType) || HasEntityBaseInPropertyChain(property),
-                IParameterSymbol parameter => IsEntityBaseType(parameter.Type),
-                _ => false
-            };
-        }
-
-        /// <summary>
-        /// 检查表达式是否为EntityBase类型的属性
-        /// </summary>
-        private static bool IsEntityBaseProperty(ExpressionSyntax expression, SemanticModel semanticModel)
-        {
-            var symbolInfo = semanticModel.GetSymbolInfo(expression);
-            return symbolInfo.Symbol switch
-            {
-                IPropertySymbol property => IsEntityBaseType(property.ContainingType) || HasEntityBaseInPropertyChain(property),
-                IParameterSymbol parameter => IsEntityBaseType(parameter.Type),
-                _ => false
-            };
+            return expression.DescendantNodesAndSelf().OfType<IdentifierNameSyntax>().Any(name =>
+                model.GetSymbolInfo(name).Symbol is IParameterSymbol parameter &&
+                parameter.ContainingSymbol is IMethodSymbol { MethodKind: MethodKind.AnonymousFunction } &&
+                IsEntityBaseType(parameter.Type));
         }
 
         private static bool IsEntityBaseType(ITypeSymbol type)
         {
-            return type?.AllInterfaces.Any(i =>
-                i.ToDisplayString() == "MongoDB.Entities.IEntityBase" || i.Name == "IEntityBase") ?? false;
-        }
-
-        private static bool HasEntityBaseInPropertyChain(IPropertySymbol property)
-        {
-            var currentType = property.ContainingType;
-            while (currentType != null)
-            {
-                if (IsEntityBaseType(currentType))
-                    return true;
-                currentType = currentType.BaseType;
-            }
-            return false;
+            return type.ToDisplayString() == "MongoDB.Entities.IEntityBase" ||
+                   type.AllInterfaces.Any(i => i.ToDisplayString() == "MongoDB.Entities.IEntityBase");
         }
 
         private static string GetPropertySuggestion(string typeName, string propertyName)

@@ -1,3 +1,4 @@
+import { GeexMutation } from "@geexcode/geex-angular";
 import { Component, inject, OnInit, signal } from "@angular/core";
 import { Router } from "@angular/router";
 import type { STChange, STColumn } from "@delon/abc/st";
@@ -5,7 +6,7 @@ import { Apollo } from "apollo-angular";
 import { NzMessageService } from "ng-zorro-antd/message";
 import { GEEX_I18N } from "@geexcode/geex-angular";
 import { SharedModule } from "@/shared/shared.module";
-import { blobObjects, deleteBlobObject, type BlobObjectBrief } from "../../graphql/operations.gql";
+import { blobObjects, deleteBlobObject, type BlobListItem } from "../../graphql/operations.gql";
 
 @Component({
   selector: "app-blob-storage-list",
@@ -14,17 +15,18 @@ import { blobObjects, deleteBlobObject, type BlobObjectBrief } from "../../graph
   templateUrl: "./list.page.html",
 })
 export class BlobStorageListPage implements OnInit {
+  readonly mutation = new GeexMutation();
   readonly I18N = inject(GEEX_I18N);
   private readonly apollo = inject(Apollo);
   private readonly message = inject(NzMessageService);
   private readonly router = inject(Router);
   readonly loading = signal(false);
-  readonly data = signal<BlobObjectBrief[]>([]);
+  readonly data = signal<BlobListItem[]>([]);
   readonly total = signal(0);
   filterText = "";
   pageIndex = 1;
   pageSize = 10;
-  readonly columns: Array<STColumn<BlobObjectBrief>> = [
+  readonly columns: Array<STColumn<BlobListItem>> = [
     { title: this.I18N.BlobStorage.fileName, index: "fileName" },
     { title: this.I18N.BlobStorage.fileSize, index: "fileSize", type: "number" },
     { title: this.I18N.BlobStorage.mimeType, index: "mimeType" },
@@ -57,7 +59,7 @@ export class BlobStorageListPage implements OnInit {
           fetchPolicy: "no-cache",
         })
         .firstValuePromise();
-      this.data.set((result.data.blobObjects?.items ?? []).filter((item): item is BlobObjectBrief => item != null));
+      this.data.set((result.data.blobObjects?.items ?? []).filter((item): item is BlobListItem => item != null));
       this.total.set(result.data.blobObjects?.totalCount ?? 0);
     } finally {
       this.loading.set(false);
@@ -76,13 +78,12 @@ export class BlobStorageListPage implements OnInit {
     void this.router.navigate(["/blob-storage/edit"]);
   }
 
-  async delete(item: BlobObjectBrief): Promise<void> {
-    await this.apollo
-      .mutate({
-        mutation: deleteBlobObject,
-        variables: { request: { ids: [item.id], storageType: item.storageType } },
-      })
-      .firstValuePromise();
+  async delete(item: BlobListItem): Promise<void> {
+    if (!(await this.mutation.run(
+      deleteBlobObject,
+      { request: { ids: [item.id], storageType: item.storageType } },
+      data => data.deleteBlobObject === true,
+    ))) return;
     this.message.success(this.I18N.BlobStorage.deleteSuccess);
     await this.load();
   }

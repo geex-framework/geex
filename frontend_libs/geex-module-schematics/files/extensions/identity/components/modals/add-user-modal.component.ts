@@ -119,16 +119,7 @@ export class AddUserModalComponent extends BusinessComponentBase {
       const newOrgs = [...orgs, this.orgCode];
       return { userId, orgCodes: newOrgs };
     });
-    await this.apollo
-      .mutate({
-        mutation: AssignOrgsGql,
-        variables: {
-          request: {
-            userOrgsMap: maps,
-          },
-        },
-      })
-      .firstValuePromise();
+    if (!(await this.mutation.run(AssignOrgsGql, { request: { userOrgsMap: maps } }, data => data.assignOrgs === true))) return;
     this.success(this.selectedData.map(x => x.id));
   }
 }

@@ -1,24 +1,11 @@
 import { Component, OnInit, inject, signal } from "@angular/core";
 import { FormsModule } from "@angular/forms";
 import { Apollo } from "apollo-angular";
-import { gql } from "graphql-tag";
+import { createMockWechatProfile } from "../graphql/operations.gql";
 import { firstValueFrom } from "rxjs";
 import { MOCK_WECHAT_PROFILES } from "@geexcode/geex-extensions-mocking";
-import { GEEX_I18N } from "@geexcode/geex-angular";
+import { GEEX_I18N, GeexMutation } from "@geexcode/geex-angular";
 import { SharedModule } from "@/shared/shared.module";
-
-const CREATE_PROFILE = gql`
-  mutation createMockWechatProfile($request: CreateMockWechatProfileRequest!) {
-    createMockWechatProfile(request: $request) {
-      id
-      openId
-      nickname
-      unionId
-      avatar
-      enabled
-    }
-  }
-`;
 
 type MockWechatProfileRow = {
   id: string;
@@ -95,6 +82,7 @@ type MockWechatProfileRow = {
 export class MockingWechatProfilesPage implements OnInit {
   I18N = inject(GEEX_I18N);
   private readonly apollo = inject(Apollo);
+  readonly mutation = new GeexMutation();
 
   profiles = signal<MockWechatProfileRow[]>([]);
   loading = signal(false);
@@ -129,19 +117,19 @@ export class MockingWechatProfilesPage implements OnInit {
   async create(): Promise<void> {
     this.error.set("");
     try {
-      await firstValueFrom(
-        this.apollo.mutate({
-          mutation: CREATE_PROFILE,
-          variables: {
-            request: {
-              openId: this.openId,
-              nickname: this.nickname,
-              unionId: this.unionId || null,
-              enabled: true,
-            },
+      const result = await this.mutation.run(
+        createMockWechatProfile,
+        {
+          request: {
+            openId: this.openId,
+            nickname: this.nickname,
+            unionId: this.unionId || null,
+            enabled: true,
           },
-        }),
+        },
+        data => !!data.createMockWechatProfile?.id,
       );
+      if (!result) return;
       this.openId = "";
       this.nickname = "";
       this.unionId = "";

@@ -64,7 +64,7 @@ namespace Geex.Extensions.Identity.Core.Handlers
         public virtual async Task<IRole> Handle(UpdateRoleRequest request, CancellationToken cancellationToken)
         {
             var role = await Uow.Query<Role>().OneAsync(request.Id, cancellationToken: cancellationToken);
-            role.UpdateRole(request.Name, request.Code, request.Description, request.IsDefault, request.IsStatic, request.IsEnabled);
+            role.UpdateRole(request);
             return role;
         }
 

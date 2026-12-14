@@ -1,3 +1,4 @@
+import { GeexMutation } from "@geexcode/geex-angular";
 import { Component, inject, OnInit, signal } from "@angular/core";
 import type { STChange, STColumn } from "@delon/abc/st";
 import { Apollo } from "apollo-angular";
@@ -22,6 +23,7 @@ import {
   templateUrl: "./payments-list.page.html",
 })
 export class PaymentsListPage implements OnInit {
+  readonly mutation = new GeexMutation();
   readonly I18N = inject(GEEX_I18N);
   private readonly apollo = inject(Apollo);
   private readonly message = inject(NzMessageService);
@@ -145,7 +147,7 @@ export class PaymentsListPage implements OnInit {
     if (!clientSn) {
       return;
     }
-    await this.apollo.mutate({ mutation, variables: { request: { clientSn } } }).firstValuePromise();
+    if (!(await this.mutation.run(mutation, { request: { clientSn } }, data => data.payment?.clientSn === clientSn))) return;
     this.message.success(this.I18N.Payments.actionSuccess);
     await this.loadPayments();
   }
@@ -154,9 +156,11 @@ export class PaymentsListPage implements OnInit {
     if (!refundRequestNo) {
       return;
     }
-    await this.apollo
-      .mutate({ mutation: syncPaymentRefund, variables: { request: { refundRequestNo } } })
-      .firstValuePromise();
+    if (!(await this.mutation.run(
+      syncPaymentRefund,
+      { request: { refundRequestNo } },
+      data => data.syncPaymentRefund?.refundRequestNo === refundRequestNo,
+    ))) return;
     this.message.success(this.I18N.Payments.actionSuccess);
     await this.loadRefunds();
   }

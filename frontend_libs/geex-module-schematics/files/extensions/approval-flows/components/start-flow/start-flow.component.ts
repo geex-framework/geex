@@ -1,5 +1,6 @@
 import { ChangeDetectorRef, Component, inject, Injectable, OnInit, ViewChild } from "@angular/core";
 import { FormControl, FormGroup, Validators } from "@angular/forms";
+import { GeexMutation } from "@geexcode/geex-angular";
 import { Apollo } from "apollo-angular";
 import { NzEmptyModule } from "ng-zorro-antd/empty";
 import { NzMessageService } from "ng-zorro-antd/message";
@@ -141,14 +142,14 @@ export class StartApprovalFlowService {
     </div>
     <div class="mt-lg" style="display:flex;justify-content:flex-end;gap:8px">
       @if (step < 2) {
-        <button nz-button (click)="close()" [disabled]="saving">取消</button>
+        <button nz-button (click)="close()" [disabled]="saving()">取消</button>
       }
       @if (step === 0) {
         <button nz-button nzType="primary" [disabled]="!selectedId || loading" (click)="next()">下一步, 填写表单</button>
       }
       @if (step === 1) {
-        <button nz-button [disabled]="saving" (click)="back()">上一步</button>
-        <button nz-button nzType="primary" [nzLoading]="saving" (click)="submit()">提交并创建流程</button>
+        <button nz-button [disabled]="saving()" (click)="back()">上一步</button>
+        <button nz-button nzType="primary" [nzLoading]="saving()" (click)="submit()">提交并创建流程</button>
       }
       @if (step === 2) {
         <button nz-button nzType="primary" (click)="close()">完成</button>
@@ -169,7 +170,8 @@ export class StartApprovalFlowComponent implements OnInit {
   });
   step = 0;
   loading = false;
-  saving = false;
+  readonly mutation = new GeexMutation();
+  readonly saving = this.mutation.pending;
   search = "";
   tag?: string;
   tags: string[] = [];
@@ -247,38 +249,36 @@ export class StartApprovalFlowComponent implements OnInit {
   }
 
   async submit(): Promise<void> {
-    if (this.saving || !this.selected) return;
+    if (this.saving() || !this.selected) return;
     if (!this.dynamicForm?.filesReady()) return;
     this.form.markAllAsTouched();
     if (!this.form.valid || !this.dynamicForm?.validate() || this.draft.auditors.some(id => !id)) {
       this.message.warning("请完善流程表单及各节点审批人");
       return;
     }
-    this.saving = true;
     try {
-      const result = await this.apollo
-        .mutate({
-          mutation: createApprovalFlow,
-          variables: {
-            request: {
-              ...this.form.getRawValue(),
-              templateId: this.selected.id,
-              orgCode: this.selected.orgCode,
-              associatedEntityType: this.context.entityType,
-              associatedEntityId: this.context.entityId,
-              formValues: cleanValues(this.dynamicForm.readValues()),
-              nodes: this.selected.nodes.map((node, index) => ({
-                name: node.name,
-                index,
-                auditUserId: this.draft.auditors[index],
-                auditRole: node.auditRole,
-                carbonCopyUserIds: node.carbonCopyUserIds ?? [],
-              })),
-            },
+      const result = await this.mutation.run(
+        createApprovalFlow,
+        {
+          request: {
+            ...this.form.getRawValue(),
+            templateId: this.selected.id,
+            orgCode: this.selected.orgCode,
+            associatedEntityType: this.context.entityType,
+            associatedEntityId: this.context.entityId,
+            formValues: cleanValues(this.dynamicForm.readValues()),
+            nodes: this.selected.nodes.map((node, index) => ({
+              name: node.name,
+              index,
+              auditUserId: this.draft.auditors[index],
+              auditRole: node.auditRole,
+              carbonCopyUserIds: node.carbonCopyUserIds ?? [],
+            })),
           },
-        })
-        .firstValuePromise();
-      const flow = result.data?.createApprovalFlow;
+        },
+        data => !!data.createApprovalFlow?.id,
+      );
+      const flow = result?.createApprovalFlow;
       if (flow) {
         this.createdId = flow.id;
         this.createdName = flow.name;
@@ -286,12 +286,11 @@ export class StartApprovalFlowComponent implements OnInit {
         this.context.onCreated?.(flow.id);
       }
     } finally {
-      this.saving = false;
       this.cdr.markForCheck();
     }
   }
 
   close(): void {
-    if (!this.saving) this.modal.close(this.createdId);
+    if (!this.saving()) this.modal.close(this.createdId);
   }
 }

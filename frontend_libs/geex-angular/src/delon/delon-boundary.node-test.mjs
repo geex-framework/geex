@@ -51,8 +51,8 @@ describe("delon override hooks", () => {
     assert.match(src, /onTableCheckbox/);
     assert.match(src, /onTablePage/);
     assert.match(src, /onTableSort/);
-    assert.match(src, /filterBatchIds/);
-    assert.match(src, /buildBatchMutation/);
+    assert.match(src, /TypedDocumentNode/);
+    assert.doesNotMatch(src, /buildBatchMutation|gql\(/);
     assert.match(src, /confirmBatch/);
   });
 

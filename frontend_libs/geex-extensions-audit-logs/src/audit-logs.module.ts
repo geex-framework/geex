@@ -29,9 +29,10 @@ export function createAuditLogsModule(injector: Injector): AuditLogsModule {
     },
     async deleteAuditLogs(ids: string[]) {
       const res = await firstValueFrom(
-        apollo().mutate<{ deleteAuditLogs: number }>({
+        apollo().mutate({
           mutation: GQL_DELETE_AUDIT_LOGS,
-          variables: { request: { ids } },
+          errorPolicy: "none",
+          variables: { ids },
         }),
       );
       return res.data?.deleteAuditLogs ?? 0;

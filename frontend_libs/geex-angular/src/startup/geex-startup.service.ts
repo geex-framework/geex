@@ -150,9 +150,6 @@ export class GeexStartupService {
     type SettingRow = { name?: string; value?: unknown };
     const settingsModule = this.geex["settings"] as { settings: () => SettingRow[] } | undefined;
     const settings = settingsModule?.settings?.() ?? [];
-    if (!settings.length) {
-      return;
-    }
     const appName = settings.find(x => x?.name == GEEX_APP_NAME_SETTING)?.value;
     if (appName) {
       this.settingsService.setApp({ name: appName as string });
@@ -206,7 +203,8 @@ export class GeexStartupService {
     this.menuService.add([...menus, ...contributedGroups]);
     this.menuService.resume();
     const i18n = this.resolveI18nAdapter();
-    i18n?.merge(settings.find(x => x?.name == GEEX_LOCALIZATION_DATA_SETTING)?.value as object);
+    const translations = settings.find(x => x?.name == GEEX_LOCALIZATION_DATA_SETTING)?.value;
+    if (translations && typeof translations === "object") i18n?.merge(translations);
     const backendLang = settings.find(x => x?.name == GEEX_LOCALIZATION_LANGUAGE_SETTING)?.value as string | undefined;
     if (backendLang) {
       this.settingsService.setLayout("lang", backendLang);

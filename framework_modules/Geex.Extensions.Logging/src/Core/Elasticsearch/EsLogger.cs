@@ -84,7 +84,7 @@ namespace Geex.Extensions.Logging.Elasticsearch
                 jsonData["data"] = state;
             }
 
-            _provider.AddMessage(timestamp, JsonSerializer.Serialize(jsonData, _serializerSettings));
+            _provider.AddMessage(timestamp, LogRedaction.Json(JsonSerializer.Serialize(jsonData, _serializerSettings)));
         }
 
         private void WriteException(List<ExceptionModel> exceptionList, Exception exception, int depth)

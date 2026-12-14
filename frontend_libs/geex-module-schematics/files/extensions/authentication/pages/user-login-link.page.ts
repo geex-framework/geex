@@ -1,15 +1,14 @@
 import { Component, inject, OnInit, signal, Signal, ViewEncapsulation } from "@angular/core";
 import { FormBuilder, FormGroup, Validators } from "@angular/forms";
 import { ActivatedRoute, Router } from "@angular/router";
-import { Apollo } from "apollo-angular";
 import { NzMessageService } from "ng-zorro-antd/message";
 import { NzTabChangeEvent } from "ng-zorro-antd/tabs";
 import SparkMD5 from "spark-md5";
 import type { Tenant } from "@geexcode/geex-extensions-identity";
-import { geex, GEEX_I18N, rison } from "@geexcode/geex-angular";
+import { geex, GEEX_I18N, rison, GeexMutation } from "@geexcode/geex-angular";
 import { ModalHelper } from "@delon/theme";
 import { SharedModule } from "@/shared/shared.module";
-import { TenantSwitcherComponent } from "@/modules/tenant/components/tenant-switcher/tenant-switcher.component";
+import { TenantSwitcherComponent } from "@/modules/multi-tenant/components/tenant-switcher/tenant-switcher.component";
 import { authenticate } from "../graphql/operations.gql";
 
 @Component({
@@ -26,6 +25,7 @@ export class UserLoginLinkPage implements OnInit {
   tenant$: Signal<Tenant>;
   userLoginLinkToken = "";
   displayName = "";
+  readonly mutation = new GeexMutation();
   submitting = signal(false);
   error = "";
   type = 0;
@@ -36,7 +36,6 @@ export class UserLoginLinkPage implements OnInit {
     fb: FormBuilder,
     private route: ActivatedRoute,
     private router: Router,
-    private apollo: Apollo,
     private msg: NzMessageService,
     private modalHelper: ModalHelper,
   ) {
@@ -59,7 +58,7 @@ export class UserLoginLinkPage implements OnInit {
     );
     this.displayName = rison.decode_query_param(this.route.snapshot.queryParamMap.get("displayName"));
     if (!this.userLoginLinkToken) {
-      this.msg.error(this.I18N.Auth.linkAccount.missingToken);
+      this.msg.error(this.I18N.Authentication.linkAccount.missingToken);
       void this.router.navigate(["/authentication/login"]);
     }
   }
@@ -74,6 +73,7 @@ export class UserLoginLinkPage implements OnInit {
   }
 
   async linkExisting(): Promise<void> {
+    if (this.submitting()) return;
     if (this.linkForm.invalid) {
       Object.values(this.linkForm.controls).forEach(c => {
         c.markAsDirty();
@@ -84,20 +84,19 @@ export class UserLoginLinkPage implements OnInit {
     this.submitting.set(true);
     this.error = "";
     try {
-      const authRes = await this.apollo
-        .mutate({
-          mutation: authenticate,
-          variables: {
-            request: {
-              userIdentifier: this.linkForm.value.userName.trim(),
-              password: SparkMD5.hash(this.linkForm.value.password.trim()),
-            },
+      const authRes = await this.mutation.run(
+        authenticate,
+        {
+          request: {
+            userIdentifier: this.linkForm.value.userName.trim(),
+            password: SparkMD5.hash(this.linkForm.value.password.trim()),
           },
-        })
-        .firstValuePromise();
-      const localToken = authRes.data?.authenticate?.token;
+        },
+        data => !!data.authenticate?.token,
+      );
+      const localToken = authRes?.authenticate?.token;
       if (!localToken) {
-        this.error = this.I18N.Auth.linkAccount.localLoginFailed;
+        this.error = this.I18N.Authentication.linkAccount.localLoginFailed;
         return;
       }
 
@@ -107,7 +106,7 @@ export class UserLoginLinkPage implements OnInit {
         },
       });
       if (!session?.token) {
-        this.error = this.I18N.Auth.linkAccount.linkFailed;
+        this.error = this.I18N.Authentication.linkAccount.linkFailed;
         return;
       }
       // Leave page for IdP; return trip bootstraps session via GeexStartupService.load().
@@ -120,6 +119,7 @@ export class UserLoginLinkPage implements OnInit {
   }
 
   async registerAndLink(): Promise<void> {
+    if (this.submitting()) return;
     if (this.registerForm.invalid) {
       Object.values(this.registerForm.controls).forEach(c => {
         c.markAsDirty();
@@ -138,8 +138,8 @@ export class UserLoginLinkPage implements OnInit {
         phoneNumber: this.registerForm.value.phoneNumber?.trim() || undefined,
         nickname: this.displayName || undefined,
       });
-      if (!session.token) {
-        this.error = this.I18N.Auth.linkAccount.registerLinkFailed;
+      if (!session?.token) {
+        this.error = this.I18N.Authentication.linkAccount.registerLinkFailed;
         return;
       }
       geex.authenticationWechat.establishSession({ token: session.token, returnUrl: "/" });

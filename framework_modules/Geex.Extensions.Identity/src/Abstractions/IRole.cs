@@ -1,4 +1,5 @@
-﻿using System.Collections.Generic;
+﻿using Geex.Extensions.Identity.Requests;
+using System.Collections.Generic;
 using System.Linq;
 using Geex.MultiTenant;
 
@@ -18,13 +19,7 @@ namespace Geex.Extensions.Identity
         /// <summary>
         ///     更新角色信息
         /// </summary>
-        /// <param name="name">角色名称</param>
-        /// <param name="code">角色编码</param>
-        /// <param name="description">角色描述</param>
-        /// <param name="isDefault">是否默认角色</param>
-        /// <param name="isStatic">是否静态角色</param>
-        /// <param name="isEnabled">是否启用</param>
-        void UpdateRole(string? name = null, string? code = null, string? description = null, bool? isDefault = null, bool? isStatic = null, bool? isEnabled = null);
+        void UpdateRole(UpdateRoleRequest request);
 
         /// <summary>
         ///     复制角色权限

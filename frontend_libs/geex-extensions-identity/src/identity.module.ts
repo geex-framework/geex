@@ -66,7 +66,6 @@ export function createIdentityModule(injector: Injector, deps: IdentityModuleDep
     init: (force = false) => {
       if (force) {
         _initPromise = null;
-        _initialized = false;
       }
       if (!_initPromise) {
         _initPromise = (async () => {
@@ -86,7 +85,7 @@ export function createIdentityModule(injector: Injector, deps: IdentityModuleDep
             }
             type OrgsCacheResponse = { data?: { orgsCache?: Org[] | null } | null };
             const res = (await firstValueFrom(
-              apollo.query<OrgsCacheResponse>({ query: GQL_ORGS_CACHE }),
+              apollo.query<OrgsCacheResponse>({ query: GQL_ORGS_CACHE, fetchPolicy: force ? "network-only" : "cache-first" }),
             )) as unknown as OrgsCacheResponse;
             await warmUsersCache(apollo);
             const orgs = deepCopy(res.data?.orgsCache ?? []) as Org[];

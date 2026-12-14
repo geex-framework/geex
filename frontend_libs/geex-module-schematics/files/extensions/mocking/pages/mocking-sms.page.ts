@@ -3,7 +3,7 @@ import { FormsModule } from "@angular/forms";
 import { Apollo } from "apollo-angular";
 import { firstValueFrom } from "rxjs";
 import { CLEAR_MOCK_SMS_MESSAGES, MOCK_SMS_MESSAGES } from "@geexcode/geex-extensions-mocking";
-import { GEEX_I18N } from "@geexcode/geex-angular";
+import { GEEX_I18N, GeexMutation } from "@geexcode/geex-angular";
 import { SharedModule } from "@/shared/shared.module";
 
 type MockSmsMessageRow = {
@@ -77,6 +77,7 @@ type MockSmsMessageRow = {
 export class MockingSmsPage implements OnInit {
   I18N = inject(GEEX_I18N);
   private readonly apollo = inject(Apollo);
+  readonly mutation = new GeexMutation();
 
   messages = signal<MockSmsMessageRow[]>([]);
   loading = signal(false);
@@ -110,12 +111,12 @@ export class MockingSmsPage implements OnInit {
   async clear(): Promise<void> {
     this.error.set("");
     try {
-      await firstValueFrom(
-        this.apollo.mutate({
-          mutation: CLEAR_MOCK_SMS_MESSAGES,
-          variables: { request: { phoneNumber: this.phoneNumber || null } },
-        }),
+      const result = await this.mutation.run(
+        CLEAR_MOCK_SMS_MESSAGES,
+        { request: { phoneNumber: this.phoneNumber || null } },
+        data => data.clearMockSmsMessages === true,
       );
+      if (!result) return;
       await this.reload();
     } catch (err: any) {
       this.error.set(err?.message ?? this.I18N.Mocking.sms.clearFailed);

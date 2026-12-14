@@ -1,3 +1,4 @@
+import { GeexMutation } from "@geexcode/geex-angular";
 import { ChangeDetectorRef, Component, inject, OnInit } from "@angular/core";
 import { Apollo } from "apollo-angular";
 import { NzMessageService } from "ng-zorro-antd/message";
@@ -39,6 +40,7 @@ import { SharedModule } from "@/shared/shared.module";
   `,
 })
 export class ApprovalTagsPage implements OnInit {
+  readonly mutation = new GeexMutation();
   private readonly apollo = inject(Apollo);
   private readonly message = inject(NzMessageService);
   private readonly cdr = inject(ChangeDetectorRef);
@@ -65,7 +67,7 @@ export class ApprovalTagsPage implements OnInit {
     }
     this.saving = true;
     try {
-      await this.apollo.mutate({ mutation: saveApprovalFlowTags, variables: { tags } }).firstValuePromise();
+      if (!(await this.mutation.run(saveApprovalFlowTags, { tags }, data => data.saveApprovalFlowTags != null))) return;
       this.tags = tags;
       this.message.success("流程分类已保存");
     } finally {

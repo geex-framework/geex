@@ -91,6 +91,21 @@ describe("sync-module schematic", () => {
     assert.equal(synced.exists("src/app/modules/mocking/pages/mocking-home.page.ts"), true);
   });
 
+  it("rejects missing and unknown templates before copying blank files, even with force", async () => {
+    for (const template of ["tenant", "auth", undefined]) {
+      const { runner, tree } = await addModule("multi-tenant");
+      const manifest = JSON.parse(tree.readText(".geex/modules.json"));
+      manifest.modules["multi-tenant"].template = template;
+      tree.overwrite(".geex/modules.json", JSON.stringify(manifest));
+      const before = tree.files.slice().sort();
+      await assert.rejects(
+        () => runner.runSchematic("sync-module", { all: true, force: true }, tree),
+        /Unknown template.*multi-tenant.*modules.json/,
+      );
+      assert.deepEqual(tree.files.slice().sort(), before);
+    }
+  });
+
   it("uses the template recorded in the manifest", async () => {
     const { runner, tree: installed } = await addModule("custom-module");
     const manifest = JSON.parse(installed.read(".geex/modules.json").toString("utf8"));

@@ -6,12 +6,14 @@ import { Apollo } from "apollo-angular";
 import { NzMessageService } from "ng-zorro-antd/message";
 import { NzModalService } from "ng-zorro-antd/modal";
 
+import { GeexMutation } from "../../mutation";
 import { GEEX_APP_PERMISSION, GEEX_I18N, GEEX_I18N_SERVICE, type GeexAppPermission, type GeexI18n } from "../tokens";
 
 @Injectable()
 export abstract class BusinessComponentBase<TParam = any> {
   protected acl = inject(ACLService);
   protected apollo = inject(Apollo);
+  readonly mutation = new GeexMutation();
   protected i18n = inject(GEEX_I18N_SERVICE, { optional: true });
   protected modal = inject(ModalHelper);
   protected msgSrv = inject(NzMessageService);

@@ -189,7 +189,7 @@ export class UserListPage extends RoutedListComponent<UserListParams, UserList> 
     this.nzModalSrv.confirm({
       nzTitle: this.I18N.Identity.user.confirmDelete.replace("{username}", item.username),
       nzOnOk: async () => {
-        await this.apollo.mutate({ mutation: deleteUser, variables: { ids: [item.id] }, refetchQueries: [userLists] }).firstValuePromise();
+        if (!(await this.mutation.run(deleteUser, { ids: [item.id] }, data => data.deleteUser === true))) return;
         this.refresh();
       },
     });

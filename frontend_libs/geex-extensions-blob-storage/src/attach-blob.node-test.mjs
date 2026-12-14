@@ -191,5 +191,7 @@ for (const [label, file] of [["source", new URL("./blob-storage.module.ts", impo
     await storage.list({ filter: {} });
     assert.equal(queries[0].fetchPolicy, "no-cache");
     assert.equal(queries[0].errorPolicy, "none");
+    await assert.rejects(storage.delete({ request: {} }), /not confirmed/);
+    assert.equal(mutations[1].errorPolicy, "none");
   });
 }

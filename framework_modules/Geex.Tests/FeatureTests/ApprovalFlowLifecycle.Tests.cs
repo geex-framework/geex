@@ -106,7 +106,8 @@ public sealed class ApprovalFlowLifecycleTests(ApprovalFlowLifecycleFactory fact
             $"mutation {{ closeApprovalFlow(nodeId: \"{setup.NodeId}\") }}");
         Assert.NotNull(response["errors"]);
         Assert.Contains(response["errors"]!.AsArray(), error =>
-            error!["extensions"]?["message"]?.GetValue<string>() == "仅当前激活节点的审批人可关闭流程.");
+            error!["message"]?.GetValue<string>() == "仅当前激活节点的审批人可关闭流程." &&
+            error["extensions"]?["code"]?.GetValue<string>() == Geex.Validation.ValidateRule.ValidationErrorCode);
         using var scope = RootService.CreateScope();
         var work = scope.ServiceProvider.GetRequiredService<IUnitOfWork>();
         using var filters = work.DbContext.DisableAllDataFilters();

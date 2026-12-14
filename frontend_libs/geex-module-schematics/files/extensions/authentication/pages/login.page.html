@@ -8,8 +8,8 @@
       <div class="spinner-ring"></div>
     </div>
     <div class="loading-text">
-      <div class="loading-title">{{ I18N.Auth.login.loading.title }}</div>
-      <div class="loading-subtitle">{{ I18N.Auth.login.loading.subtitle }}</div>
+      <div class="loading-title">{{ I18N.Authentication.login.loading.title }}</div>
+      <div class="loading-subtitle">{{ I18N.Authentication.login.loading.subtitle }}</div>
     </div>
   </div>
 </div>
@@ -23,19 +23,19 @@
       <img ngSrc="./assets/logo.png"
            width="64"
            height="64"
-           [alt]="I18N.Auth.brand.alt"
+           [alt]="I18N.Authentication.brand.alt"
            class="brand-logo">
-      <h1 class="brand-title">{{ I18N.Auth.brand.title }}</h1>
+      <h1 class="brand-title">{{ I18N.Authentication.brand.title }}</h1>
     </div>
     } @else {
     <div class="logo-desktop">
       <img ngSrc="./assets/logo.png"
            width="64"
            height="64"
-           [alt]="I18N.Auth.brand.alt"
+           [alt]="I18N.Authentication.brand.alt"
            class="brand-logo">
-      <h1 class="brand-title">{{ I18N.Auth.brand.title }}</h1>
-      <div class="brand-subtitle">{{ I18N.Auth.brand.subtitle }}</div>
+      <h1 class="brand-title">{{ I18N.Authentication.brand.title }}</h1>
+      <div class="brand-subtitle">{{ I18N.Authentication.brand.subtitle }}</div>
     </div>
     }
   </div>
@@ -46,7 +46,7 @@
       <!-- 租户信息 -->
       <div class="tenant-info">
         <div class="tenant-display">
-          <span class="tenant-label">{{ I18N.Auth.tenant.label }}</span>
+          <span class="tenant-label">{{ I18N.Authentication.tenant.label }}</span>
           <span class="tenant-code">{{(geex.init() | async) && tenant$()?.code}}</span>
         </div>
         <button nz-button
@@ -57,7 +57,7 @@
           <i nz-icon
              nzType="swap"
              nzTheme="outline"></i>
-          {{ I18N.Auth.tenant.switch }}
+          {{ I18N.Authentication.tenant.switch }}
         </button>
       </div>
 
@@ -67,7 +67,7 @@
                class="tech-tabs">
 
         <!-- 用户登录标签页 -->
-        <nz-tab [nzTitle]="I18N.Auth.login.tabAccount">
+        <nz-tab [nzTitle]="I18N.Authentication.login.tabAccount">
           <form nz-form
                 [formGroup]="form"
                 (ngSubmit)="submit()"
@@ -76,13 +76,13 @@
 
             <!-- 用户名输入 -->
             <div class="form-group">
-              <label class="input-label">{{ I18N.Auth.fields.userName }}</label>
+              <label class="input-label">{{ I18N.Authentication.fields.userName }}</label>
               <nz-input-group nzPrefixIcon="user"
                               nzSize="large"
                               class="tech-input">
                 <input nz-input
                        formControlName="userName"
-                       [placeholder]="I18N.Auth.fields.userNamePlaceholder"
+                       [placeholder]="I18N.Authentication.fields.userNamePlaceholder"
                        autocomplete="username"
                        maxlength="255" />
               </nz-input-group>
@@ -90,17 +90,52 @@
 
             <!-- 密码输入 -->
             <div class="form-group">
-              <label class="input-label">{{ I18N.Auth.fields.password }}</label>
+              <label class="input-label">{{ I18N.Authentication.fields.password }}</label>
               <nz-input-group nzPrefixIcon="lock"
                               nzSize="large"
                               class="tech-input">
                 <input nz-input
                        formControlName="password"
-                       [placeholder]="I18N.Auth.fields.passwordPlaceholder"
+                       [placeholder]="I18N.Authentication.fields.passwordPlaceholder"
                        type="password"
                        autocomplete="current-password"
                        maxlength="32" />
               </nz-input-group>
+            </div>
+
+            <!-- 图形验证码 (与注册页短信验证码同一布局: input-group + nz-button) -->
+            <div class="form-group">
+              <label class="input-label">{{ I18N.Authentication.fields.captcha }}</label>
+              <div class="captcha-row">
+                <div class="captcha-input">
+                  <nz-input-group nzPrefixIcon="safety-certificate"
+                                  nzSize="large"
+                                  class="tech-input">
+                    <input nz-input
+                           formControlName="captcha"
+                           [placeholder]="I18N.Authentication.fields.captchaPlaceholder"
+                           autocomplete="off"
+                           maxlength="8" />
+                  </nz-input-group>
+                </div>
+                <button type="button"
+                        nz-button
+                        nzType="default"
+                        nzSize="large"
+                        class="captcha-button"
+                        (click)="refreshImageCaptcha()"
+                        [nzLoading]="captchaLoading()"
+                        [disabled]="captchaLoading()"
+                        [attr.title]="I18N.Authentication.login.refreshCaptcha"
+                        [attr.aria-label]="I18N.Authentication.login.refreshCaptcha">
+                  @if (captchaImageBase64) {
+                  <img [src]="captchaImageBase64"
+                       [alt]="I18N.Authentication.fields.captcha" />
+                  } @else {
+                  <span class="button-content">{{ I18N.Authentication.login.refreshCaptcha }}</span>
+                  }
+                </button>
+              </div>
             </div>
 
             <!-- 选项行 -->
@@ -108,11 +143,11 @@
               <label nz-checkbox
                      formControlName="remember"
                      class="remember-checkbox">
-                <span>{{ I18N.Auth.login.remember }}</span>
+                <span>{{ I18N.Authentication.login.remember }}</span>
               </label>
-              <a (click)="msg.error(I18N.Auth.login.notSupported)"
+              <a (click)="msg.error(I18N.Authentication.login.notSupported)"
                  class="forgot-password">
-                {{ I18N.Auth.login.forgotPassword }}
+                {{ I18N.Authentication.login.forgotPassword }}
               </a>
             </div>
 
@@ -129,7 +164,7 @@
                    style="display: inline-block;"
                    nzType="login"
                    nzTheme="outline"></i>
-                <span>{{ I18N.Auth.login.submit }}</span>
+                <span>{{ I18N.Authentication.login.submit }}</span>
               </span>
             </button>
 
@@ -147,7 +182,7 @@
 
         <!-- 微信登录 -->
         @if (wechatEnabled) {
-        <nz-tab [nzTitle]="I18N.Auth.login.tabWechat">
+        <nz-tab [nzTitle]="I18N.Authentication.login.tabWechat">
           <div class="login-tab-body login-tab-body--wechat">
             <div id="wechat_login_container" class="wechat-login-container"></div>
           </div>
@@ -164,10 +199,10 @@
       <i nz-icon
          nzType="info-circle"
          nzTheme="outline"></i>
-      <span>{{ I18N.Auth.footer.docsHint }}</span>
+      <span>{{ I18N.Authentication.footer.docsHint }}</span>
       <a href="https://docs.geexcode.com/"
          target="_blank"
-         class="docs-link">{{ I18N.Auth.footer.docsLink }}</a>
+         class="docs-link">{{ I18N.Authentication.footer.docsLink }}</a>
     </div>
     <div class="hint-line"></div>
   </div>

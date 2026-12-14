@@ -31,7 +31,8 @@ export class GeexAuthLogout {
 
   async logout(): Promise<void> {
     const mutation = this.cancelDocument ?? cancelAuthenticationMutation;
-    await firstValueFrom(this.apollo.mutate({ mutation }));
+    const result = await firstValueFrom(this.apollo.mutate<{ cancelAuthentication: boolean }>({ mutation, errorPolicy: "none" }));
+    if (result.data?.cancelAuthentication !== true) throw new Error("退出登录未成功, 请重试.");
     this.settings.setUser({});
     this.acl.set({});
     this.oauth.logOut();

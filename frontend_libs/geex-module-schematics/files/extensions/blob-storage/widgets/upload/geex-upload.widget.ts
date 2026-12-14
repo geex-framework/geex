@@ -159,10 +159,8 @@ export class GeexUploadWidget extends ControlUIWidget<GeexUploadWidgetSchema> {
               if (!(postFile instanceof Blob)) {
                 return Subscription.EMPTY;
               }
-              args.onProgress?.({ percent: 0 }, args.file);
               return attachBlob(blobStorage, postFile, args.file.name, storageType ?? defaultStorageType).subscribe({
                 next: blob => {
-                  args.onProgress?.({ percent: 100 }, args.file);
                   args.onSuccess?.(blob, args.file, null);
                 },
                 error: error => args.onError?.(error, args.file),
@@ -269,20 +267,19 @@ export class GeexUploadWidget extends ControlUIWidget<GeexUploadWidgetSchema> {
   handleRemove = (file: NzUploadFile): Observable<boolean> =>
     from(
       (async () => {
+        const deleteRemote = this.ui.deleteRemoteFile;
+        if (deleteRemote && (await deleteRemote.firstValuePromise()) === true) {
+          if (!file.uid) return false;
+          try {
+            await geex.blobStorage.delete({
+              request: { ids: [file.uid], storageType: this.ui.storageType ?? this.defaultStorageType },
+            });
+          } catch {
+            return false;
+          }
+        }
         this.fileList = this.fileList.filter(f => f.uid !== file.uid);
         this._setValue(this.fileList);
-        let isDelete = false;
-        if (this.ui.deleteRemoteFile) {
-          isDelete = (await this.ui.deleteRemoteFile.firstValuePromise()) === true;
-        }
-        if (isDelete && file.uid) {
-          await geex.blobStorage.delete({
-            request: {
-              ids: [file.uid],
-              storageType: this.ui.storageType ?? this.defaultStorageType,
-            },
-          });
-        }
         return true;
       })(),
     );

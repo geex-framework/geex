@@ -9,7 +9,8 @@ using Geex.Extensions.Messaging;
 using Geex.Extensions.Messaging.ClientNotification;
 using Geex.Notifications;
 using Geex.Requests;
-using HotChocolate.Subscriptions;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging;
 
 using MediatX;
 
@@ -26,15 +27,13 @@ namespace Geex.Extensions.Identity.Core.Handlers
         IRequestHandler<ImportOrgRequest, IEnumerable<IOrg>>,
         IRequestHandler<FixUserOrgRequest, bool>,
         IEventHandler<OrgCodeChangedEvent>,
-        IEventHandler<EntityCreatedEvent<IOrg>>,
-        IEventHandler<EntityDeletedEvent<IOrg>>
+        IEventHandler<EntityCreatedEvent<Org>>,
+        IEventHandler<EntityDeletedEvent<Org>>
     {
-        private readonly ITopicEventSender _topicEventSender;
         public IUnitOfWork Uow { get; }
 
-        public OrgHandler(IUnitOfWork uow, ITopicEventSender topicEventSender)
+        public OrgHandler(IUnitOfWork uow)
         {
-            _topicEventSender = topicEventSender;
             Uow = uow;
         }
 
@@ -123,7 +122,9 @@ namespace Geex.Extensions.Identity.Core.Handlers
         public virtual async Task<IOrg> Handle(UpdateOrgRequest request, CancellationToken cancellationToken)
         {
             var org = await Uow.Query<Org>().OneAsync(request.Id, cancellationToken: cancellationToken);
-            org.UpdateOrg(request.Name, request.Code, request.OrgType);
+            var code = org.Code;
+            org.UpdateOrg(request);
+            if (org.Code == code) await NotifyAfterSave();
             return org;
         }
 
@@ -153,7 +154,8 @@ namespace Geex.Extensions.Identity.Core.Handlers
                 if (existingOrg != null)
                 {
                     // 更新现有组织
-                    existingOrg.UpdateOrg(orgItem.Name, orgItem.Code, orgItem.OrgType);
+                    existingOrg.UpdateOrg(UpdateOrgRequest.New(existingOrg.Id, orgItem.Name, orgItem.Code, orgItem.OrgType));
+                    await NotifyAfterSave();
                     createdOrgs.Add(existingOrg);
                 }
                 else
@@ -175,27 +177,31 @@ namespace Geex.Extensions.Identity.Core.Handlers
             return createdOrgs;
         }
 
-        /// <inheritdoc />
-        public virtual async Task Handle(OrgCodeChangedEvent notification, CancellationToken cancellationToken)
+        public Task Handle(OrgCodeChangedEvent notification, CancellationToken cancellationToken) => NotifyAfterSave();
+
+        public Task Handle(EntityCreatedEvent<Org> notification, CancellationToken cancellationToken) => NotifyAfterSave();
+
+        public Task Handle(EntityDeletedEvent<Org> notification, CancellationToken cancellationToken) => NotifyAfterSave();
+
+        private Task NotifyAfterSave()
         {
-            await this.NotifyCacheDataChange(DataChangeType.Org);
+            Uow.PostSaveChanges -= PublishChange;
+            Uow.PostSaveChanges += PublishChange;
+            return Task.CompletedTask;
         }
 
-        /// <inheritdoc />
-        public virtual async Task Handle(EntityCreatedEvent<IOrg> @event, CancellationToken cancellationToken)
+        private async Task PublishChange()
         {
-            await this.NotifyCacheDataChange(DataChangeType.Org);
-        }
-
-        /// <inheritdoc />
-        public virtual async Task Handle(EntityDeletedEvent<IOrg> @event, CancellationToken cancellationToken)
-        {
-            await this.NotifyCacheDataChange(DataChangeType.Org);
-        }
-
-        private async Task NotifyCacheDataChange(DataChangeType type)
-        {
-            await Uow.ClientNotify(new DataChangeClientNotify(type));
+            Uow.PostSaveChanges -= PublishChange;
+            try
+            {
+                using var timeout = new CancellationTokenSource(System.TimeSpan.FromSeconds(5));
+                await Uow.ClientNotify(new DataChangeClientNotify(DataChangeType.Org), timeout.Token);
+            }
+            catch (System.Exception error)
+            {
+                Uow.ServiceProvider.GetService<ILogger<OrgHandler>>()?.LogWarning(error, "Organization saved but realtime delivery failed.");
+            }
         }
     }
 }

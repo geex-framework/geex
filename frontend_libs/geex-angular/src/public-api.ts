@@ -1,6 +1,7 @@
 export * from "./provide-geex";
 export * from "./provide-geex-common";
 export * from "./provide-geex-apollo";
+export * from "./mutation";
 export * from "./startup";
 export * from "./i18n";
 export * from "./auth";

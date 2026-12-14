@@ -92,7 +92,7 @@ export class OrgListComponent extends RoutedListComponent<OrgListParams, OrgBrie
     this.nzModalSrv.confirm({
       nzTitle: this.I18N.Identity.org.confirmDelete.replace("{name}", item.name),
       nzOnOk: async () => {
-        await this.apollo.mutate({ mutation: deleteOrg, variables: { ids: [item.id] }, refetchQueries: [orgs] }).firstValuePromise();
+        if (!(await this.mutation.run(deleteOrg, { ids: [item.id] }, data => data.deleteOrg === true))) return;
         this.refresh();
       },
     });

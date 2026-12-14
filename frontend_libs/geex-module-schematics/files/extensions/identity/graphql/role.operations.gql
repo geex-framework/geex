@@ -49,6 +49,13 @@ mutation createRole($request: CreateRoleRequest!) {
     permissions
   }
 }
+mutation updateRole($request: UpdateRoleRequest!) {
+  updateRole(request: $request) {
+    id
+    name
+  }
+}
+
 # 给角色添加组织权限
 mutation authorize($request: AuthorizeRequest!) {
   authorize(request: $request)

@@ -1,7 +1,7 @@
+import { GeexMutation } from "@geexcode/geex-angular";
 import { Component, inject } from "@angular/core";
 import { FormControl, FormGroup, Validators } from "@angular/forms";
 import { Router } from "@angular/router";
-import { Apollo } from "apollo-angular";
 import { NzMessageService } from "ng-zorro-antd/message";
 import { BlobStorageType } from "@/gql";
 import { SharedModule } from "@/shared/shared.module";
@@ -14,7 +14,7 @@ import { createBlobObject } from "../../graphql/operations.gql";
   templateUrl: "./edit.page.html",
 })
 export class BlobStorageEditPage {
-  private readonly apollo = inject(Apollo);
+  readonly mutation = new GeexMutation();
   private readonly message = inject(NzMessageService);
   readonly router = inject(Router);
   readonly storageTypes = Object.values(BlobStorageType);
@@ -29,11 +29,16 @@ export class BlobStorageEditPage {
 
   async submit(): Promise<void> {
     if (this.form.invalid || !this.form.controls.file.value) return;
-    await this.apollo.mutate({
-      mutation: createBlobObject,
-      variables: { request: { file: this.form.controls.file.value as never, storageType: this.form.controls.storageType.value } },
-      context: { useMultipart: true },
-    }).firstValuePromise();
+    if (!(await this.mutation.run(
+      createBlobObject,
+      {
+        request: {
+          file: this.form.controls.file.value as never,
+          storageType: this.form.controls.storageType.value,
+        },
+      },
+      data => !!data.createBlobObject?.id,
+    ))) return;
     this.message.success("File uploaded");
     await this.router.navigate(["/blob-storage"]);
   }

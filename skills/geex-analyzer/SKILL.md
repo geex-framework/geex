@@ -9,8 +9,8 @@ description: 维护 Geex.Analyzer 的 Roslyn 诊断/CodeFix/增量源生成器, 
 
 从一段可复现的 C# 调用和编译结果出发. 记录项目/目标框架/诊断文本与位置, 或缺失的生成符号. 对照 [Analyzer 工程](../../framework_modules/Geex.Analyzer/src/Geex.Analyzer.csproj) 和调用工程的引用, 核实本次编译加载的分析器路径及版本.
 
-- 当遇到 `GEEX003` 时, 对照 [查询分析器](../../framework_modules/Geex.Analyzer/src/Analyzers/NotSupportedQueryAnalyzer.cs) 和 [ValidateAttribute 分析器](../../framework_modules/Geex.Analyzer/src/Analyzers/ValidateAttributeAnalyzer.cs) 的描述符和触发语法.
-- 当遇到 `GEEX004` 或 `GEEX005` 时, 根据消息和符号区分查询规则与 [权限声明规则](../../framework_modules/Geex.Analyzer/src/Analyzers/PermissionStringAnalyzer.cs). 修改编号或抑制配置前查同编号的其他规则和消费方配置.
+- `GEEX001` 和 `GEEX002` 提示 MediatX 命名空间和类型用法, 默认级别为 Info. `GEEX003` 至 `GEEX005` 见[查询分析器](../../framework_modules/Geex.Analyzer/src/Analyzers/NotSupportedQueryAnalyzer.cs).
+- `GEEX008` 见[校验规则](../../framework_modules/Geex.Analyzer/src/Analyzers/ValidateAttributeAnalyzer.cs), `GEEX009` 和 `GEEX010` 见[权限声明规则](../../framework_modules/Geex.Analyzer/src/Analyzers/PermissionStringAnalyzer.cs). 升级到 v11 时按规则含义更新诊断抑制和严重性配置.
 - 当诊断标题是 `Invalid permission string format` 时, 追踪构造函数到 `base` 的前缀拼接和最终键值. 按[权限夹具](../../framework_modules/Geex.Analyzer.TestCode/PermissionTests)和[诊断用例](../../framework_modules/Geex.Analyzer.Tests/PermissionStringAnalyzerTests.cs)对照合法声明与重复前缀, 区分分析器对插值的占位值和运行时实际权限键.
 - 当定位其他诊断时, 在 [Analyzers](../../framework_modules/Geex.Analyzer/src/Analyzers) 中核对实际启用的 `DiagnosticAnalyzer`/`SupportedDiagnostics` 和注册回调. 沿语法节点追到语义模型解析的类型/成员, 用同名但不适用的符号检验误报.
 

@@ -1,0 +1,142 @@
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import { describe, it } from "node:test";
+import vm from "node:vm";
+import ts from "typescript";
+import { signal } from "@angular/core";
+import { isEqual } from "lodash-es";
+import { firstValueFrom, of, Subject, throwError } from "rxjs";
+
+const source = fs.readFileSync(new URL("./mutation.ts", import.meta.url), "utf8");
+const javascript = ts.transpileModule(source, {
+  compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS },
+}).outputText;
+
+function setup() {
+  const calls = [];
+  const messages = [];
+  const apollo = {
+    mutate(options) {
+      calls.push(options);
+      return this.result;
+    },
+  };
+  const modal = {
+    create(options) {
+      this.options = options;
+      return this;
+    },
+    updateConfig(options) { this.options = { ...this.options, ...options }; },
+    confirm(options) {
+      this.options = options;
+      this.afterClose = new Subject();
+      return this;
+    },
+    async close(ok) {
+      if (ok) await this.options.nzOnOk();
+      this.afterClose.next();
+      this.afterClose.complete();
+    },
+  };
+  const modules = {
+    "@angular/core": { inject: service => service, signal },
+    "apollo-angular": { Apollo: apollo },
+    "ng-zorro-antd/message": { NzMessageService: { warning: s => messages.push(s), error: s => messages.push(s) } },
+    "ng-zorro-antd/modal": { NzModalService: modal },
+    "lodash-es": { isEqual },
+    rxjs: { firstValueFrom },
+  };
+  const exports = {};
+  vm.runInNewContext(javascript, { exports, require: name => modules[name] });
+  return { action: new exports.GeexMutation(), changedFields: exports.changedFields, calls, messages, apollo, modal };
+}
+
+describe("enterprise form submissions", () => {
+  it("compares only editable fields and preserves explicit values", () => {
+    const { changedFields } = setup();
+    const original = { claims: ["hidden"], roles: ["a"], orgs: ["b"], avatar: "a", text: "hi", enabled: true, amount: 5 };
+    const current = { roles: [], orgs: ["b"], avatar: null, text: "", enabled: false, amount: 0, absent: undefined };
+    const patch = changedFields(original, current);
+    assert.deepEqual({ ...patch }, { roles: [], avatar: null, text: "", enabled: false, amount: 0 });
+    assert.deepEqual(original.claims, ["hidden"]);
+  });
+
+  it("rejects missing, partial, failed and transport results and permits retry", async () => {
+    const { action, apollo } = setup();
+    for (const result of [of({}), of({ data: { save: true }, error: new Error("rollback") }),
+      of({ data: { save: false } }), throwError(() => new Error("offline"))]) {
+      apollo.result = result;
+      assert.equal(await action.run({}, {}, data => data.save === true), undefined);
+      assert.equal(action.pending(), false);
+    }
+    apollo.result = of({ data: { enabled: false } });
+    assert.equal((await action.run({}, {}, data => data.enabled === false)).enabled, false);
+  });
+
+  it("confirms module results before closing the form, including exact counts and boolean states", async () => {
+    const { action, messages } = setup();
+    for (const value of [null, undefined, 0, 1, 3]) {
+      assert.equal(await action.run(async () => value, count => count === 2), undefined);
+    }
+    assert.equal(await action.run(async () => false, sent => sent === true), undefined);
+    assert.equal(messages.length, 6);
+    assert.equal(await action.run(async () => { throw new Error("offline"); }, () => true), undefined);
+    assert.equal(action.pending(), false);
+    assert.equal(await action.run(async () => false, state => state === false), false);
+    let calls = 0;
+    const submit = () => action.run(async () => { calls++; return 2; }, count => count === 2);
+    assert.deepEqual(await Promise.all([submit(), submit()]), [2, undefined]);
+    assert.equal(calls, 1);
+  });
+
+  it("releases the dialog footer for a retry without closing an unconfirmed form", async () => {
+    const { action, modal } = setup();
+    let attempt = 0;
+    action.openForm({ submit: async () => ++attempt === 2 });
+    for (const expected of [false, true]) {
+      modal.options.nzOkLoading = true;
+      assert.equal(await modal.options.nzOnOk(), expected);
+      assert.equal(modal.options.nzOkLoading, false);
+    }
+  });
+
+  it("ignores duplicate clicks while a request is pending", async () => {
+    const { action, apollo, calls } = setup();
+    apollo.result = new Subject();
+    const submit = () => action.run({}, {}, data => data.saved);
+    const first = submit();
+    assert.equal(action.pending(), true);
+    assert.equal(await submit(), undefined);
+    assert.equal(calls.length, 1);
+    assert.equal(calls[0].errorPolicy, "none");
+    apollo.result.next({ data: { saved: true } });
+    assert.equal((await first).saved, true);
+    assert.equal(action.pending(), false);
+  });
+
+  it("uses one document for single and batch, rejects invalid selection, cancellation and short counts", async () => {
+    const { action, apollo, modal, calls } = setup();
+    const document = { kind: "Document" };
+    const submit = rows => action.confirmBatch("delete", rows, document, (data, count) => data.deleted === count, "Delete?");
+    for (const selection of [[], [{}], [{ id: "one" }, { id: "two", approveStatus: "Submitted" }]]) {
+      assert.equal(await submit(selection), false);
+    }
+    const cancelled = submit([{ id: "one" }]);
+    await modal.close(false);
+    assert.equal(await cancelled, false);
+    assert.equal(calls.length, 0);
+    for (const [ids, count, ok] of [[["one"], 1, true], [["one", "two"], 1, false], [["one", "two"], 2, true]]) {
+      apollo.result = of({ data: { deleted: count } });
+      const pending = submit(ids.map(id => ({ id })));
+      assert.equal(await submit([{ id: "other" }]), false);
+      await modal.close(true);
+      assert.equal(await pending, ok);
+      assert.equal(calls.at(-1).mutation, document);
+      assert.deepEqual([...calls.at(-1).variables.ids], ids);
+    }
+    apollo.result = throwError(() => new Error("offline"));
+    const failed = submit([{ id: "one" }]);
+    await modal.close(true);
+    assert.equal(await failed, false);
+  });
+});

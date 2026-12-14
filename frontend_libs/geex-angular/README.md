@@ -67,7 +67,42 @@ bootstrapApplication(AppComponent, {
 
 `provideGeexApollo` defaults `query.fetchPolicy` to `no-cache`: each query reads from the network without writing its result to the Apollo cache. `watchQuery` defaults to `cache-first`. Callers can override either policy per operation.
 
-The default `errorPolicy` is `ignore` for query/watchQuery/mutate. Operations that must reject partial GraphQL errors should explicitly use `errorPolicy: "none"`; the BlobStorage list/create operations apply this policy. See the [BlobStorage contract](../../framework_modules/Geex.Extensions.BlobStorage/README.md) for attachment lookup and reuse behavior.
+Mutation operations use `errorPolicy: "none"`. A response containing GraphQL errors rejects the write even when it includes data. Queries and watched queries default to `"ignore"`. Request `"none"` on a query that needs a complete result. See the [BlobStorage contract](../../framework_modules/Geex.Extensions.BlobStorage/README.md) for attachment lookup and reuse.
+
+## Saving and confirming changes in 11.0.0
+
+Use the `mutation` instance on the business component base. Standalone components can create `readonly mutation = new GeexMutation()` in an Angular injection context. Bind the save button to `mutation.pending()`. Only a confirmed result should clear input, navigate or report success.
+
+```ts
+const request = { id, ...changedFields(original, editableFields) };
+const saved = await this.mutation.run(editUser, { request }, data => data.editUser?.id === id);
+if (!saved) return;
+await this.back(true);
+```
+
+Pass snapshots of editable fields in their API representation. Omitted or `undefined` fields stay unchanged. Use `null` for clearable scalars, `[]` for an empty collection and literal `false` or `0` to set those values. Success depends on the operation contract. For example, disabling a tenant returns `false`.
+
+When an installed module owns the operation and its local state, pass its typed method to the same `run` method. Use a callback so duplicate clicks cannot start another request. A rejected request or an unconfirmed result returns `undefined`. Check for `undefined` explicitly when `false` or `0` can be a valid result.
+
+```ts
+const marked = await this.mutation.run(() => geex.messaging.markMessagesRead(ids, userId), ok => ok === true);
+if (marked === undefined) return;
+await this.refresh();
+```
+
+Use `mutation.openForm({ nzTitle, nzContent, submit })` for a modal form. The async `submit` callback validates the form and calls `mutation.run`. Resolve to `true` to close the dialog or `false` to keep the input and release the submit button for retry.
+
+The former string-based batch API has been removed. Use a generated document with `ids` and optionally `remark`. A single row and the current selection share the same mutation and confirmation rule.
+
+```ts
+delete(row?: RoleBrief) {
+  return this.batchOperation("delete", deleteRole, data => data.deleteRole === true, {
+    rows: row ? [row] : undefined,
+  });
+}
+```
+
+For mutations that report an affected count, confirm with `(data, count) => Number(data.deleteTodoItem) === count`. A cancelled dialog or an unconfirmed result preserves the selection. A confirmed operation clears the selection and refreshes the list.
 
 ## Delon surface
 
@@ -113,6 +148,8 @@ Host must provide blob GraphQL documents via `GEEX_BLOB_CREATE_DOCUMENT`, `GEEX_
 Business UI (`modules/*`) and identity widgets stay in the app source.
 
 ## 标签路由
+
+左侧菜单只列独立业务入口. 例如任务管理对应 `/todo`, 新增和编辑由列表操作打开 `/todo/edit` 和 `/todo/edit/:id`. 详情页从记录进入. 路由及操作权限仍按各自的业务契约定义. 服务端配置菜单时沿用相同原则.
 
 `provideGeexDelonBase` 提供共享标签策略. 精确对应菜单的页面默认按实际path复用, 其他页面默认full. 页面可用 `data.tab` 覆盖:
 

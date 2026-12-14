@@ -72,51 +72,38 @@ namespace Geex.Extensions.Identity.Core.Handlers
                 Uow.DbContext.Session.StartTransaction();
             var user = await Uow.Query<IUser>().OneAsync(request.Id.ToString(), cancellationToken);
             var before = History.Capture(user);
-            if (request.OrgCodes != null && Uow.Query<IOrg>().Count(x => request.OrgCodes.Contains(x.Code)) != request.OrgCodes.Distinct().Count())
+            if (request.Username.HasValue && string.IsNullOrWhiteSpace(request.Username.Value) ||
+                request.IsEnable is { HasValue: true, Value: null } ||
+                request.Claims is { HasValue: true, Value: null } ||
+                request.RoleIds is { HasValue: true, Value: null } ||
+                request.OrgCodes is { HasValue: true, Value: null })
+                throw new BusinessException(GeexExceptionType.ValidationFailed, message: "用户名/启用状态/声明/角色/组织不能为 null, 清空集合请传 [].");
+
+            var orgCodes = request.OrgCodes.HasValue ? request.OrgCodes.Value : null;
+            var roleIds = request.RoleIds.HasValue ? request.RoleIds.Value : null;
+            if (orgCodes != null && Uow.Query<IOrg>().Count(x => orgCodes.Contains(x.Code)) != orgCodes.Distinct().Count())
                 throw new BusinessException(GeexExceptionType.ValidationFailed, message: "部分组织架构不存在或不可访问, 请刷新后重试.");
-            if (request.RoleIds != null && Uow.Query<IRole>().Count(x => request.RoleIds.Contains(x.Id)) != request.RoleIds.Distinct().Count())
+            if (roleIds != null && Uow.Query<IRole>().Count(x => roleIds.Contains(x.Id)) != roleIds.Distinct().Count())
                 throw new BusinessException(GeexExceptionType.ValidationFailed, message: "部分角色不存在或不可访问, 请刷新后重试.");
-            if (request.Claims != default)
-            {
-                user.Claims = request.Claims;
-            }
 
-            if (request.AvatarFileId != default)
-            {
-                user.AvatarFileId = request.AvatarFileId;
-            }
+            if (request.Claims.HasValue) user.Claims = request.Claims.Value!;
+            if (request.AvatarFileId.HasValue) user.AvatarFileId = request.AvatarFileId.Value;
+            if (request.Email.HasValue) user.Email = request.Email.Value;
+            if (request.PhoneNumber.HasValue) user.PhoneNumber = request.PhoneNumber.Value;
+            if (request.Username.HasValue) user.Username = request.Username.Value!;
+            if (request.Nickname.HasValue) user.Nickname = request.Nickname.Value;
 
-            if (request.Email != default)
+            if (request.IsEnable is { HasValue: true, Value: bool enabled } && enabled != user.IsEnable)
             {
-                user.Email = request.Email;
-            }
-
-            if (request.IsEnable.HasValue && request.IsEnable.Value != user.IsEnable)
-            {
-                user.IsEnable = request.IsEnable.Value;
+                user.IsEnable = enabled;
                 await user.RevokeSessionsAsync(cancellationToken);
             }
 
             if (!user.IsEnable) ((User)user).ScheduleDeactivation(null, Now);
             else if (request.DeactivationDate.HasValue) ((User)user).ScheduleDeactivation(request.DeactivationDate.Value, Now);
 
-            if (request.PhoneNumber != default)
-            {
-                user.PhoneNumber = request.PhoneNumber;
-            }
-
-            if (request.Username != default)
-            {
-                user.Username = request.Username;
-            }
-
-            if (request.Nickname != default)
-            {
-                user.Nickname = request.Nickname;
-            }
-
-            if (request.RoleIds != null) await user.AssignRoles(request.RoleIds);
-            if (request.OrgCodes != null) await user.AssignOrgs(request.OrgCodes);
+            if (roleIds != null) await user.AssignRoles(roleIds);
+            if (orgCodes != null) await user.AssignOrgs(orgCodes);
             History.Record(user, before, "编辑用户");
             return user;
         }

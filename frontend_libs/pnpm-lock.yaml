@@ -840,6 +840,9 @@ importers:
       '@angular-devkit/schematics-cli':
         specifier: ^20.0.0
         version: 20.3.32(chokidar@4.0.3)
+      typescript:
+        specifier: ~5.8.3
+        version: 5.8.3
 
 packages:
 

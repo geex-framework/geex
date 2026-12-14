@@ -6,7 +6,7 @@ const {
   mergeWith,
   SchematicsException,
 } = require("@angular-devkit/schematics");
-const { packageVersion, selectTemplate, templateSource } = require("../template-utils");
+const { packageVersion, OVERLAY_TEMPLATES, templateSource } = require("../template-utils");
 
 function readManifest(tree) {
   const manifestPath = ".geex/modules.json";
@@ -39,7 +39,12 @@ function syncOneModule(options, name) {
       throw new SchematicsException(`Module not found at ${targetPath}. Run add-module first.`);
     }
 
-    const selectedTemplate = selectTemplate(manifestEntry.template);
+    const selectedTemplate = manifestEntry.template;
+    if (selectedTemplate !== "blank" && !OVERLAY_TEMPLATES.has(selectedTemplate)) {
+      throw new SchematicsException(
+        `Unknown template '${selectedTemplate}' for '${name}' in ${manifestPath}. Set the template to its installed extension name or 'blank'.`,
+      );
+    }
     const shouldOverwrite = options.force || options.overwrite;
     const shouldInclude = filePath => {
       const normalized = String(filePath).replace(/^\//, "");

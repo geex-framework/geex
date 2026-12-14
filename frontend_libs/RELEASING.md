@@ -28,7 +28,10 @@ each upload, allowing npm to authenticate through OIDC. NuGet continues to use
 its existing OIDC setup. See the [npm trusted publishing documentation](https://docs.npmjs.com/trusted-publishers/).
 
 CI installs the committed pnpm lockfile, sets every public package's version and
-internal peer/dependency versions and repository metadata, then builds in dependency order. It checks
+internal peer/dependency versions and repository metadata, then builds in dependency order.
+Internal development dependencies use `workspace:<version>` during the build so pnpm builds
+Favorites before Approval Flows even on a clean checkout. pnpm resolves them to the exact
+release version when packing. The workflow checks
 the archive contents and versions of every package before starting npm uploads.
 Packages are published from their roots, preserving the existing `dist/` entry
 paths. Schematics ships its source/templates and CLI entry without a build step.

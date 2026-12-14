@@ -1,3 +1,4 @@
+import { firstValueFrom } from "rxjs";
 import { Component, computed } from "@angular/core";
 
 import type { ITenant } from "@geexcode/geex-extensions-identity";
@@ -21,8 +22,8 @@ type TenantListParams = {
 })
 export class TenantListComponent extends RoutedListComponent<TenantListParams, ITenant> {
   override columns = computed<STColumn<ITenant>[]>(() => [
-    { title: this.I18N.Tenant.list.columnCode, index: "code" },
-    { title: this.I18N.Tenant.list.columnName, index: "name" },
+    { title: this.I18N.MultiTenant.list.columnCode, index: "code" },
+    { title: this.I18N.MultiTenant.list.columnName, index: "name" },
     {
       title: this.I18N.Common.list.actions,
       buttons: [
@@ -66,27 +67,24 @@ export class TenantListComponent extends RoutedListComponent<TenantListParams, I
   }
 
   async add() {
-    let changed: boolean = await this.modal.create(TenantEditComponent, {}).firstValuePromise();
+    const changed = await firstValueFrom(this.modal.create(TenantEditComponent, {}), { defaultValue: false });
     if (changed) {
       this.refresh();
     }
   }
 
   async toggleAvailability(code: string) {
-    await this.apollo
-      .mutate({
-        mutation: toggleTenantAvailability,
-        variables: {
-          code: code,
-        },
-      })
-      .firstValuePromise();
+    if (!(await this.mutation.run(
+      toggleTenantAvailability,
+      { code: code },
+      data => data.toggleTenantAvailability != null,
+    ))) return;
     this.msgSrv.success(this.I18N.Common.message.operationSuccess);
     await this.refresh();
   }
 
   async edit(tenant: Hint<ITenant>) {
-    let changed: boolean = await this.modal.create(TenantEditComponent, { code: tenant.code, name: tenant.name }).firstValuePromise();
+    const changed = await firstValueFrom(this.modal.create(TenantEditComponent, { code: tenant.code, name: tenant.name }), { defaultValue: false });
     if (changed) {
       await this.refresh();
     }

@@ -21,7 +21,7 @@ public class HttpLogger : IHttpClientLogger
             "Sending '{Request.Method}' request to '{Request.Host}{Request.Path}'",
             request.Method,
             request.RequestUri?.GetComponents(UriComponents.SchemeAndServer, UriFormat.Unescaped),
-            request.RequestUri!.PathAndQuery);
+            LogRedaction.Text(request.RequestUri!.PathAndQuery));
         return null;
     }
 
@@ -46,7 +46,7 @@ public class HttpLogger : IHttpClientLogger
             exception,
             "Request towards '{Request.Host}{Request.Path}' failed after {Response.ElapsedMilliseconds}ms",
             request.RequestUri?.GetComponents(UriComponents.SchemeAndServer, UriFormat.Unescaped),
-            request.RequestUri!.PathAndQuery,
+            LogRedaction.Text(request.RequestUri!.PathAndQuery),
             elapsed.TotalMilliseconds.ToString("F1"));
     }
 }

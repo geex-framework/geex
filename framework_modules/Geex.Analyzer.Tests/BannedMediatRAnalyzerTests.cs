@@ -1,6 +1,7 @@
 using System.Threading.Tasks;
 using Geex.Analyzer.Analyzers;
 using Xunit;
+using Microsoft.CodeAnalysis.Testing;
 
 namespace Geex.Analyzer.Tests
 {
@@ -12,46 +13,46 @@ namespace Geex.Analyzer.Tests
     /// </summary>
     public class BannedMediatRAnalyzerTests
     {
-        [Fact(Skip = "todo")]
+        [Fact]
         public async Task UsingMediatRNamespace_ShouldReportDiagnostic()
         {
             // 测试使用 MediatR 命名空间应该报告 GEEX001 诊断
-            var expected = DiagnosticResultBuilder.Create("GEEX001")
-                .WithSpan(4, 1, 4, 16) // using MediatR; 的位置
+            var expected = new DiagnosticResult(BannedMediatRAnalyzer.MediatRUsageRule)
+                .WithSpan(3, 1, 3, 15)
                 .WithArguments("MediatR");
 
             await AnalyzerVerifier.VerifyAnalyzerAsync("MediatRTests/UsingMediatRNamespace.cs", expected);
         }
 
-        [Fact(Skip = "todo")]
+        [Fact]
         public async Task UsingBannedMediatRTypes_ShouldReportDiagnostics()
         {
             // 测试使用被禁止的 MediatR 类型应该报告 GEEX002 诊断
             var expectedDiagnostics = new[]
             {
                 // IMediator 字段声明
-                DiagnosticResultBuilder.Create("GEEX002")
+                new DiagnosticResult(BannedMediatRAnalyzer.MediatRTypeUsageRule)
                     .WithArguments("MediatR.IMediator", "MediatX.IMediator"),
 
                 // IMediator 构造函数参数
-                DiagnosticResultBuilder.Create("GEEX002")
+                new DiagnosticResult(BannedMediatRAnalyzer.MediatRTypeUsageRule)
                     .WithArguments("MediatR.IMediator", "MediatX.IMediator"),
 
                 // IRequest 接口实现
-                DiagnosticResultBuilder.Create("GEEX002")
+                new DiagnosticResult(BannedMediatRAnalyzer.MediatRTypeUsageRule)
                     .WithArguments("MediatR.IRequest", "MediatX.IRequest"),
 
                 // IRequestHandler 接口实现
-                DiagnosticResultBuilder.Create("GEEX002")
+                new DiagnosticResult(BannedMediatRAnalyzer.MediatRTypeUsageRule)
                     .WithArguments("MediatR.IRequestHandler", "MediatX.IRequestHandler"),
 
                 // INotification 接口实现
-                DiagnosticResultBuilder.Create("GEEX002")
+                new DiagnosticResult(BannedMediatRAnalyzer.MediatRTypeUsageRule)
                     .WithArguments("MediatR.INotification", "MediatX.IEvent"),
 
                 // INotificationHandler 接口实现
-                DiagnosticResultBuilder.Create("GEEX002")
-                    .WithArguments("MediatR.INotificationHandler", "MediatX.IEventHandlerr")
+                new DiagnosticResult(BannedMediatRAnalyzer.MediatRTypeUsageRule)
+                    .WithArguments("MediatR.INotificationHandler", "MediatX.IEventHandler")
             };
 
             await AnalyzerVerifier.VerifyAnalyzerAsync("MediatRTests/UsingBannedMediatRTypes.cs", expectedDiagnostics);
@@ -71,27 +72,28 @@ namespace Geex.Analyzer.Tests
             await AnalyzerVerifier.VerifyNoAnalyzerDiagnosticsAsync("MediatRTests/EmptyFile.cs");
         }
 
-        [Fact(Skip = "todo")]
+        [Fact]
         public async Task ComplexMediatRUsage_ShouldReportMultipleDiagnostics()
         {
             // 测试复杂的 MediatR 使用场景应该报告多个诊断
             var expectedDiagnostics = new[]
             {
                 // using MediatR; 语句
-                DiagnosticResultBuilder.Create("GEEX001")
+                new DiagnosticResult(BannedMediatRAnalyzer.MediatRUsageRule)
                     .WithArguments("MediatR"),
 
-                // 各种 MediatR 类型的使用
-                DiagnosticResultBuilder.Create("GEEX002")
+                new DiagnosticResult(BannedMediatRAnalyzer.MediatRTypeUsageRule)
                     .WithArguments("MediatR.IMediator", "MediatX.IMediator"),
-                DiagnosticResultBuilder.Create("GEEX002")
+                new DiagnosticResult(BannedMediatRAnalyzer.MediatRTypeUsageRule)
+                    .WithArguments("MediatR.IMediator", "MediatX.IMediator"),
+                new DiagnosticResult(BannedMediatRAnalyzer.MediatRTypeUsageRule)
                     .WithArguments("MediatR.IRequest", "MediatX.IRequest"),
-                DiagnosticResultBuilder.Create("GEEX002")
+                new DiagnosticResult(BannedMediatRAnalyzer.MediatRTypeUsageRule)
                     .WithArguments("MediatR.IRequestHandler", "MediatX.IRequestHandler"),
-                DiagnosticResultBuilder.Create("GEEX002")
+                new DiagnosticResult(BannedMediatRAnalyzer.MediatRTypeUsageRule)
                     .WithArguments("MediatR.INotification", "MediatX.IEvent"),
-                DiagnosticResultBuilder.Create("GEEX002")
-                    .WithArguments("MediatR.INotificationHandler", "MediatX.IEventHandlerr")
+                new DiagnosticResult(BannedMediatRAnalyzer.MediatRTypeUsageRule)
+                    .WithArguments("MediatR.INotificationHandler", "MediatX.IEventHandler")
             };
 
             await AnalyzerVerifier.VerifyAnalyzerAsync("MediatRTests/ComplexMediatRUsage.cs", expectedDiagnostics);

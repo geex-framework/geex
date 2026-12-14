@@ -34,12 +34,12 @@ export function createMultiTenantModule(injector: Injector): MultiTenantModule {
       return _initPromise;
     },
     current: guardedSignal(_current, () => _initialized),
-    async loadTenantData(code: string): Promise<Tenant> {
-      type CheckTenantResponse = { data: { checkTenant: Tenant } };
-      const res = (await firstValueFrom(
-        injector.get(Apollo).mutate<CheckTenantResponse>({ mutation: GQL_CHECK_TENANT, variables: { code } }),
-      )) as unknown as CheckTenantResponse;
-      return res.data.checkTenant;
+    async loadTenantData(code: string): Promise<Tenant | null> {
+      type CheckTenantResponse = { checkTenant: Tenant | null };
+      const res = await firstValueFrom(
+        injector.get(Apollo).mutate<CheckTenantResponse>({ mutation: GQL_CHECK_TENANT, variables: { code }, errorPolicy: "none" }),
+      );
+      return res.data?.checkTenant ?? null;
     },
     switchTenant(targetTenantCode: string) {
       const domainParts = location.hostname.split(".");

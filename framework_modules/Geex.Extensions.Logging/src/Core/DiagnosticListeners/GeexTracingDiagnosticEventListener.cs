@@ -43,9 +43,17 @@ namespace Geex.Extensions.Logging.DiagnosticListeners
             if (!this.IsEnabled(context.ContextData) || context.Operation.Definition.Directives.Any(x => x.Name.Value == "noLog"))
                 return EmptyScope;
             DateTime startTime = this._timestampProvider.UtcNow();
-            var logEntry = new { QueryId = context.Request.QueryId, Query = context.GetOperationDetails(), OperationName = context.Request.OperationName, Variables = context.Request.VariableValues };
+            var logData = new GraphQlLogData(context.Document!, context.Operation.Definition);
+            var logEntry = logData.Protect(new
+            {
+                context.Request.QueryId,
+                Query = context.Request.OperationName?.Contains("introspection") == true ? "[Schema Query]" : logData.Query,
+                context.Request.OperationName,
+                Variables = context.Request.VariableValues
+            });
             this.logger.LogInformationWithData(new EventId((nameof(GeexTracingOperationScope) + "Start").GetHashCode(), nameof(GeexTracingOperationScope) + "Start"), $"Request started.", logEntry);
             GeexTracingResultBuilder builder = CreateBuilder(context, logger);
+            builder.LogData = logData;
             return new GeexTracingOperationScope(context, logger, startTime, builder, this._timestampProvider);
         }
 
@@ -225,6 +233,8 @@ namespace Geex.Extensions.Logging.DiagnosticListeners
         private ObjectResult? _validationResult;
         private ISpan? _request_span;
 
+        internal GraphQlLogData LogData { get; set; } = null!;
+
         public GeexTracingResultBuilder(ILogger<GeexTracingDiagnosticEventListener> logger)
         {
             this.logger = logger;
@@ -263,7 +273,13 @@ namespace Geex.Extensions.Logging.DiagnosticListeners
                 var resultMap = this.Build();
                 this.logger.LogTraceWithData(GeexboxEventId.ApolloTracing, null, resultMap);
                 // 此处需要跳过introspection查询结果
-                this.logger.LogDebugWithData(new EventId((nameof(GeexTracingOperationScope) + "End").GetHashCode(), nameof(GeexTracingOperationScope) + "End"), "Request ended.", new { QueryId = context.Request.QueryId, Data = (object)(context.Request.OperationName?.Contains("introspection") == true ? "[Schema Doc]" : result.Data)!, Error = result.Errors });
+                this.logger.LogDebugWithData(new EventId((nameof(GeexTracingOperationScope) + "End").GetHashCode(), nameof(GeexTracingOperationScope) + "End"), "Request ended.",
+                    LogData.Protect(new
+                    {
+                        context.Request.QueryId,
+                        Data = context.Request.OperationName?.Contains("introspection") == true ? (object)"[Schema Doc]" : result.Data,
+                        Error = result.Errors?.Select(e => new { e.Code, e.Message, e.Path, e.Locations, e.Extensions })
+                    }));
                 context.Result = QueryResultBuilder.FromResult(result).AddExtension("tracing", resultMap).Create();
             }
         }

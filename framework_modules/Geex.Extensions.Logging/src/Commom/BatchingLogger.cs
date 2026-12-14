@@ -50,7 +50,7 @@ namespace Geex.Extensions.Logging.Commom
                 builder.AppendLine(exception.ToString());
             }
 
-            _provider.AddMessage(timestamp, builder.ToString());
+            _provider.AddMessage(timestamp, LogRedaction.Text(builder.ToString()));
         }
     }
 }

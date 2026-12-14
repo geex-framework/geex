@@ -170,17 +170,11 @@ export class MyProfilePage extends RoutedComponent<{}> {
   }
 
   async handleOk() {
-    await this.apollo
-      .mutate({
-        mutation: changePassword,
-        variables: {
-          request: {
-            originPassword: this.data.originPassword,
-            newPassword: this.data.newPassword,
-          },
-        },
-      })
-      .firstValuePromise();
+    if (!(await this.mutation.run(
+      changePassword,
+      { request: { originPassword: this.data.originPassword, newPassword: this.data.newPassword } },
+      data => data.changePassword === true,
+    ))) return;
     this.msgSrv.success(this.I18N.Identity.profile.updateSuccess);
     this.confirmPassword = undefined;
     this.data.originPassword = undefined;
@@ -202,24 +196,14 @@ export class MyProfilePage extends RoutedComponent<{}> {
   }
 
   async handleGenerateToken() {
-    try {
-      const result = await this.apollo
-        .mutate({
-          mutation: generatePersonalAccessToken,
-          variables: {
-            req: {
-              expireInSeconds: this.tokenExpireDays$() * 24 * 60 * 60,
-            },
-          },
-        })
-        .firstValuePromise();
-
-      this.generatedToken$.set(result?.data?.generatePersonalAccessToken?.token || "");
-      this.msgSrv.success(this.I18N.Identity.profile.tokenGenerateSuccess);
-    } catch (error) {
-      this.msgSrv.error(this.I18N.Identity.profile.tokenGenerateFailed);
-      console.error(error);
-    }
+    const result = await this.mutation.run(
+      generatePersonalAccessToken,
+      { req: { expireInSeconds: this.tokenExpireDays$() * 24 * 60 * 60 } },
+      data => !!data.generatePersonalAccessToken?.token,
+    );
+    if (!result) return;
+    this.generatedToken$.set(result.generatePersonalAccessToken.token);
+    this.msgSrv.success(this.I18N.Identity.profile.tokenGenerateSuccess);
   }
 
   handleTokenModalCancel(): void {
@@ -262,7 +246,7 @@ export class MyProfilePage extends RoutedComponent<{}> {
     if (!messaging || !ids.length || !userId) {
       return;
     }
-    await messaging.markMessagesRead(ids, userId);
+    if (!(await this.mutation.run(() => messaging.markMessagesRead(ids, userId), ok => ok === true))) return;
     this.notifyMessage.success(this.I18N.Messaging?.markReadSuccess ?? "已标记为已读");
     this.unreadSelectedIds.set([]);
   }

@@ -53,8 +53,9 @@ export function createBlobStorageModule(
     },
     delete: async (variables, context) => {
       const result = await firstValueFrom(
-        apollo().mutate({ mutation: GQL_DELETE_BLOB_OBJECT, variables, context }),
+        apollo().mutate<{ deleteBlobObject: boolean }>({ mutation: GQL_DELETE_BLOB_OBJECT, variables, context, errorPolicy: "none" }),
       );
+      if (result.data?.deleteBlobObject !== true) throw new Error("Blob deletion was not confirmed.");
       return result.data;
     },
     init: async () => undefined,

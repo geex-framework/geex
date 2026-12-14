@@ -44,6 +44,7 @@ describe("GeexStartupService", () => {
   it("reads menus and well-known setting names", () => {
     const source = fs.readFileSync(path.join(__dirname, "geex-startup.service.ts"), "utf8");
     assert.match(source, /GEEX_DEFAULT_MENUS/);
+    assert.doesNotMatch(source, /if\s*\(!settings\.length\)\s*\{?\s*return/);
     assert.match(source, /GEEX_APP_NAME_SETTING/);
     assert.match(source, /GEEX_APP_MENU_SETTING/);
     assert.match(source, /GEEX_LOCALIZATION_DATA_SETTING/);

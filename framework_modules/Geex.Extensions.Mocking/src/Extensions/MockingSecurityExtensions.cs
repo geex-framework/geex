@@ -11,7 +11,7 @@ public static class MockingSecurityExtensions
     {
         if (!currentUser.IsSuperAdmin)
         {
-            throw new BusinessException(GeexExceptionType.OnPurpose, message: "AUTH_NOT_AUTHORIZED");
+            throw new BusinessException(GeexExceptionType.Forbidden, message: "仅超级管理员可管理模拟规则.");
         }
     }
 

@@ -23,7 +23,7 @@ export type userByIdResult = { __typename?: 'Query', users?: { __typename?: 'Use
 export type usersCacheVariables = Types.Exact<{ [key: string]: never; }>;
 
 
-export type usersCacheResult = { __typename?: 'Query', usersCache?: Array<{ __typename?: 'User', id: string, username: string, nickname?: string | null } | null> | null };
+export type usersCacheResult = { __typename?: 'Query', usersCache: Array<{ __typename?: 'User', id: string, username: string, nickname?: string | null }> };
 
 export type editUserVariables = Types.Exact<{
   request: Types.EditUserRequest;

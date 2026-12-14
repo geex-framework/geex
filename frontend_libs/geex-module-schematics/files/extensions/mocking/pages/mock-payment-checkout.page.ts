@@ -1,3 +1,4 @@
+import { GeexMutation } from "@geexcode/geex-angular";
 import { Component, OnInit, inject, signal } from "@angular/core";
 import { CommonModule } from "@angular/common";
 import { ActivatedRoute } from "@angular/router";
@@ -36,6 +37,7 @@ import { CONFIRM_MOCK_PAYMENT_TRANSACTION, GET_MOCK_PAYMENT_TRANSACTION } from "
 export class MockPaymentCheckoutPage implements OnInit {
   private readonly route = inject(ActivatedRoute);
   private readonly apollo = inject(Apollo);
+  readonly mutation = new GeexMutation();
 
   token = "";
   tx = signal<any>(null);
@@ -70,12 +72,12 @@ export class MockPaymentCheckoutPage implements OnInit {
   async confirm(status: string): Promise<void> {
     this.error.set("");
     try {
-      await firstValueFrom(
-        this.apollo.mutate({
-          mutation: CONFIRM_MOCK_PAYMENT_TRANSACTION,
-          variables: { request: { token: this.token, status } },
-        }),
+      const result = await this.mutation.run(
+        CONFIRM_MOCK_PAYMENT_TRANSACTION,
+        { request: { token: this.token, status } },
+        data => data.confirmMockPaymentTransaction?.token === this.token,
       );
+      if (!result) return;
       await this.reload();
     } catch (err: any) {
       this.error.set(err?.message ?? "Confirm failed");
