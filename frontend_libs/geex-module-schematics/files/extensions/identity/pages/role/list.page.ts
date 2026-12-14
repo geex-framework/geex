@@ -93,7 +93,7 @@ export class RoleListComponent extends RoutedListComponent<RoleParams, RoleBrief
       };
     }
     let res = await this.apollo
-      .query<any>({
+      .query({
         query: roleLists,
         variables: {
           skip: (params.pi - 1) * params.ps,
@@ -103,8 +103,7 @@ export class RoleListComponent extends RoutedListComponent<RoleParams, RoleBrief
         fetchPolicy: "no-cache",
       })
       .firstValuePromise();
-    this.total.set(res.data["roles"].totalCount);
-    this.data.set(res.data["roles"].items);
+    this.setPage(params, res.data["roles"]);
   }
   override routeParamsMappings: RouteParamsMappings<RoleParams> = {
     pi: { position: "queryParams", default: 1 },

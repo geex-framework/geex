@@ -1,43 +1,16 @@
-@if (params()) {
-<page-header [title]="I18N.Settings.title"
-  [content]="phContentTpl"
-  [tab]="phTab"
-  [extra]="phExtra"
-  [action]="phActionTpl">
-  <ng-template #phContentTpl>
-    {{ I18N.Settings.editTitle }}
-  </ng-template>
-  <ng-template #phExtra>
-    <!-- <button nz-button
-    nzType="primary">
-    <i nz-icon
-    nzType="edit"></i>
-  编辑</button> -->
-</ng-template>
-<ng-template #phTab>
-  <!-- <nz-tabs>
-  <nz-tab nzTitle="Tab 1"></nz-tab>
-  <nz-tab nzTitle="Tab 2"></nz-tab>
-  <nz-tab nzTitle="Tab 3"></nz-tab>
-</nz-tabs> -->
-</ng-template>
-<ng-template #phActionTpl>
-  @if (entity?.canRestoreTenantInheritance) {
-    <button nz-button type="button" (click)="restoreInheritance()">{{ I18N.Settings.restoreInheritance }}</button>
-  }
-</ng-template>
-</page-header>
-<nz-card>
-  <nz-spin [nzSpinning]="loading()"
-    class="modal-spin">
-    @if (entity) {
-      <sf #sf
-        [schema]="schema"
-        [mode]="'edit'"
-        [formData]="entity"
-        [ui]="ui"
-      (formSubmit)="submit($event)"></sf>
-    }
-  </nz-spin>
-</nz-card>
+@if (entity && !loading()) {
+  <edit-page-layout [title]="title()!" [disabled]="!sf.valid" [saving]="mutation.pending()"
+                    (back)="close()" (save)="submit(sf.value)">
+    <ng-template #headerAction>
+      @if (entity.canRestoreTenantInheritance) {
+        <button nz-button type="button" [disabled]="mutation.pending()" (click)="restoreInheritance()">
+          {{ I18N.Settings.restoreInheritance }}
+        </button>
+      }
+    </ng-template>
+    <sf #sf [schema]="schema" mode="edit" [formData]="entity" [ui]="ui" [button]="null" (formSubmit)="submit($event)" />
+    <button editActions nz-button type="button" [disabled]="mutation.pending()" (click)="resetValue()">
+      <i nz-icon nzType="undo"></i>{{ I18N.Common.action.reset }}
+    </button>
+  </edit-page-layout>
 }

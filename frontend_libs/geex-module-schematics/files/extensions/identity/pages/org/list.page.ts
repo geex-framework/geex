@@ -61,7 +61,7 @@ export class OrgListComponent extends RoutedListComponent<OrgListParams, OrgBrie
     if (params.name) {
       filter = { name: { contains: params.name } } as IOrgFilterInput;
     }
-    const res: any = await this.apollo
+    const res = await this.apollo
       .query({
         query: orgs,
         variables: { filter },
@@ -69,8 +69,7 @@ export class OrgListComponent extends RoutedListComponent<OrgListParams, OrgBrie
       })
       .firstValuePromise();
     const items = res.data.orgs.items ?? [];
-    this.data.set(items);
-    this.total.set(items.length);
+    this.setPage(params, { items });
   }
 
   add() {

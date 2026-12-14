@@ -70,7 +70,7 @@ export class SettingListComponent extends RoutedListComponent<SettingListParams,
   override async onRouted(params: SettingListParams) {
     this.title.set(this.I18N.Settings.listTitle);
     let res = await this.apollo
-      .query<any>({
+      .query({
         query: settings,
         variables: {
           request: { filterByName: params.name },
@@ -81,9 +81,7 @@ export class SettingListComponent extends RoutedListComponent<SettingListParams,
         fetchPolicy: "no-cache",
       })
       .firstValuePromise();
-    this.selectedData.set([]);
-    this.data.set(res.data["settings"].items);
-    this.total.set(res.data["settings"].totalCount);
+    this.setPage(params, res.data["settings"]);
   }
 
   selectChange(data: SettingBrief[]): void {

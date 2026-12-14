@@ -1,0 +1,17 @@
+{
+  "project": "GeexOrgGeex",
+  "module": "Suppliers",
+  "entity": "Supplier",
+  "title": "供应商",
+  "fields": [
+    {
+      "name": "Name",
+      "label": "供应商名称",
+      "type": "string",
+      "create": "required",
+      "edit": "required",
+      "list": true,
+      "filter": true
+    }
+  ]
+}

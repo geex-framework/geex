@@ -1,0 +1,20 @@
+{
+  "$schema": "http://json-schema.org/schema",
+  "$id": "GeexGenerate",
+  "title": "Generate a Geex business module",
+  "type": "object",
+  "properties": {
+    "contract": {
+      "type": "string",
+      "description": "Project-relative contract JSON path",
+      "$default": {
+        "$source": "argv",
+        "index": 0
+      }
+    }
+  },
+  "required": [
+    "contract"
+  ],
+  "additionalProperties": false
+}

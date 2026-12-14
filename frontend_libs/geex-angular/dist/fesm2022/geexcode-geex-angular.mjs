@@ -19,11 +19,11 @@ import { OAuthService, OAuthErrorEvent } from 'angular-oauth2-oidc';
 import { NzModalService, NzModalRef } from 'ng-zorro-antd/modal';
 import { NzNotificationService } from 'ng-zorro-antd/notification';
 import * as _ from 'lodash-es';
-import { isEqual, merge, flatMapDeep as flatMapDeep$1 } from 'lodash-es';
+import { isEqual, merge, flatMapDeep as flatMapDeep$1, cloneDeep } from 'lodash-es';
 import { NzMessageService } from 'ng-zorro-antd/message';
 import { ACLService } from '@delon/acl';
 import { CookieService, deepCopy } from '@delon/util';
-import { registerLocaleData, Location } from '@angular/common';
+import { registerLocaleData, Location, NgTemplateOutlet } from '@angular/common';
 import ngEn from '@angular/common/locales/en';
 import ngZh from '@angular/common/locales/zh';
 import { TranslateService, TranslateModule, TranslateLoader } from '@ngx-translate/core';
@@ -48,6 +48,14 @@ import { NzDividerModule } from 'ng-zorro-antd/divider';
 import * as i6 from 'ng-zorro-antd/icon';
 import { NzIconModule } from 'ng-zorro-antd/icon';
 import { DelonFormModule } from '@delon/form';
+import * as i2$1 from '@delon/abc/footer-toolbar';
+import { FooterToolbarModule } from '@delon/abc/footer-toolbar';
+import * as i3$1 from 'ng-zorro-antd/button';
+import { NzButtonModule } from 'ng-zorro-antd/button';
+import * as i8 from 'ng-zorro-antd/tooltip';
+import { NzToolTipModule } from 'ng-zorro-antd/tooltip';
+import * as i4$1 from 'ng-zorro-antd/core/transition-patch';
+import * as i5$1 from 'ng-zorro-antd/core/wave';
 import { List } from 'linqts-camelcase';
 import { addYears, addMonths, addWeeks, addDays, addHours, addMinutes, addSeconds, addMilliseconds } from 'date-fns';
 import SparkMD5 from 'spark-md5';
@@ -212,6 +220,7 @@ const GEEX_DEFAULT_HTTP_STATUS_MESSAGES = {
     403: "当前登录的用户没有对应的权限。",
     404: "请求针对的记录不存在。",
     406: "请求的格式不受支持。",
+    409: "请求与当前数据冲突, 请核对最新记录后重试.",
     410: "请求的资源已被永久删除。",
     422: "当创建一个对象时，发生一个验证错误。",
     500: "服务器发生错误，如有疑问，请联系管理员。",
@@ -311,7 +320,8 @@ class GeexHttpInterceptor {
             return;
         }
         if (ev instanceof HttpErrorResponse) {
-            const errorText = ev.error?.errors?.[0]?.extensions?.message || this.statusMessages[ev.status];
+            const error = ev.error?.errors?.[0];
+            const errorText = error?.extensions?.message || (ev.status === 409 && error?.message) || this.statusMessages[ev.status];
             this.notifyHttpError(ev.status, errorText);
         }
     }
@@ -2007,7 +2017,7 @@ rison.parser.prototype.next = function () {
     return c;
 };
 
-function geexIsEqual$1(a, b) {
+function geexIsEqual(a, b) {
     if (Object.is(a, b)) {
         return true;
     }
@@ -2103,7 +2113,9 @@ class RoutedComponent extends BusinessComponentBase {
     }
     refresh() {
         const { pathParams, queryParams, fragment } = this.paramsToRouteParams(this.paramsForm.value);
-        this.router.navigate([".", pathParams], {
+        // Existing path parameters are already part of the URL. Repeating them creates matrix parameters.
+        const changed = Object.entries(pathParams ?? {}).some(([key, value]) => String(value) !== this.route.snapshot.paramMap.get(key));
+        this.router.navigate(changed ? [".", pathParams] : ["."], {
             relativeTo: this.route,
             queryParams,
             fragment,
@@ -2133,7 +2145,7 @@ class RoutedComponent extends BusinessComponentBase {
         return routeParams;
     }
     isEqualToDefault(value, defaultValue) {
-        return geexIsEqual$1(value, defaultValue);
+        return geexIsEqual(value, defaultValue);
     }
     static ɵfac = i0.ɵɵngDeclareFactory({ minVersion: "12.0.0", version: "20.3.0", ngImport: i0, type: RoutedComponent, deps: [], target: i0.ɵɵFactoryTarget.Injectable });
     static ɵprov = i0.ɵɵngDeclareInjectable({ minVersion: "12.0.0", version: "20.3.0", ngImport: i0, type: RoutedComponent });
@@ -2153,18 +2165,30 @@ class RoutedListComponent extends RoutedComponent {
     total = signal(0, ...(ngDevMode ? [{ debugName: "total" }] : []));
     selectedData = signal([], ...(ngDevMode ? [{ debugName: "selectedData" }] : []));
     allSelected = computed(() => {
-        return this.selectedData().length > 0 && this.data()?.length == this.selectedData().length;
+        const selected = new Set(this.selectedData().map(row => row.id ?? row));
+        return this.data().length > 0 && this.data().every(row => selected.has(row.id ?? row));
     }, ...(ngDevMode ? [{ debugName: "allSelected" }] : []));
+    /** Only the request for the active route may replace rows or clear selection. */
+    setPage(params, page) {
+        if (params !== this.params())
+            return;
+        this.selectedData.set([]);
+        const items = (page.items ?? []).filter((item) => item != null);
+        this.total.set(page.totalCount ?? items.length);
+        this.data.set(items);
+    }
+    search() {
+        this.paramsForm.get("pi")?.setValue(1);
+        this.refresh();
+    }
     onAllChecked(value) {
-        this.selectedData.set(value ? this.data() : []);
+        this.selectedData.set(value ? [...this.data()] : []);
     }
     onItemChecked(data, checked) {
-        if (checked) {
-            this.selectedData.update(selectedData => [...selectedData, data]);
-        }
-        else {
-            this.selectedData.update(selectedData => selectedData.filter(x => x.id !== data.id));
-        }
+        this.selectedData.update(rows => {
+            const others = rows.filter(row => (row.id ?? row) !== (data.id ?? data));
+            return checked ? [...others, data] : others;
+        });
     }
     async tableChange(args) {
         if (args.type == "loaded") {
@@ -2176,6 +2200,7 @@ class RoutedListComponent extends RoutedComponent {
         }
         if (args.type == "pi" || args.type == "ps") {
             this.onTablePage(args);
+            return;
         }
         if (args.sort?.column?.index) {
             this.onTableSort(args);
@@ -2186,7 +2211,7 @@ class RoutedListComponent extends RoutedComponent {
     }
     onTablePage(args) {
         if (args.pi !== this.paramsForm.value.pi || args.ps !== this.paramsForm.value.ps) {
-            this.paramsForm.patchValue({ pi: args.pi, ps: args.ps });
+            this.paramsForm.patchValue({ pi: args.type === "ps" ? 1 : args.pi, ps: args.ps });
             this.refresh();
         }
     }
@@ -2201,7 +2226,7 @@ class RoutedListComponent extends RoutedComponent {
         sorts = sorts.filter((x) => x != undefined && x[0] != "");
         const sortsForm = new FormGroup(Object.fromEntries(sorts.map((x) => [x[0], new FormControl(x[1])])));
         this.paramsForm.setControl("sort", sortsForm);
-        this.refresh();
+        this.search();
     }
     async batchOperation(operation, document, confirmed, options = {}) {
         const common = this.I18N.Common;
@@ -2358,22 +2383,15 @@ i0.ɵɵngDeclareClassMetadata({ minVersion: "12.0.0", version: "20.3.0", ngImpor
             args: [{ providedIn: "root" }]
         }], ctorParameters: () => [] });
 
-function geexIsEqual(a, b) {
-    if (Object.is(a, b)) {
-        return true;
-    }
-    try {
-        return JSON.stringify(a) === JSON.stringify(b);
-    }
-    catch {
-        return false;
-    }
-}
 class RoutedEditComponent extends RoutedComponent {
     tabs = inject(GeexTabService);
     entity;
     entityForm;
     originalValue;
+    bindForm(form) {
+        this.entityForm = form;
+        this.originalValue = cloneDeep(form.value);
+    }
     async close() {
         if (await this.closableCheck()) {
             await this.back();
@@ -2387,7 +2405,7 @@ class RoutedEditComponent extends RoutedComponent {
             this.nzModalSrv.confirm({
                 nzTitle: this.unsavedConfirmTitle(),
                 nzOnOk: async () => {
-                    this.entityForm?.reset(this.originalValue);
+                    this.entityForm?.reset(cloneDeep(this.originalValue));
                     this.entityForm?.markAsPristine();
                     resolve(true);
                 },
@@ -2398,13 +2416,15 @@ class RoutedEditComponent extends RoutedComponent {
         });
     }
     isEntityDirty() {
-        return !geexIsEqual(this.entityForm?.value, this.originalValue);
+        return !isEqual(this.entityForm?.value, this.originalValue);
     }
     unsavedConfirmTitle() {
         return "当前页面内容未保存，确定离开？";
     }
     async back(reload = false) {
         if (reload) {
+            this.originalValue = cloneDeep(this.entityForm?.value);
+            this.entityForm?.markAsPristine();
             const fallback = this.router.createUrlTree([this.params().id ? "../../" : "../"], { relativeTo: this.route });
             await this.tabs.closeCurrent({ fallbackUrl: this.router.serializeUrl(fallback), refreshOrigin: true });
         }
@@ -2814,15 +2834,16 @@ class ListPageLayoutComponent {
     }
     static ɵfac = i0.ɵɵngDeclareFactory({ minVersion: "12.0.0", version: "20.3.0", ngImport: i0, type: ListPageLayoutComponent, deps: [], target: i0.ɵɵFactoryTarget.Component });
     static ɵcmp = i0.ɵɵngDeclareComponent({ minVersion: "17.0.0", version: "20.3.0", type: ListPageLayoutComponent, isStandalone: true, selector: "list-page-layout", inputs: { title: { classPropertyName: "title", publicName: "title", isSignal: true, isRequired: true, transformFunction: null }, loading: { classPropertyName: "loading", publicName: "loading", isSignal: true, isRequired: false, transformFunction: null }, total: { classPropertyName: "total", publicName: "total", isSignal: true, isRequired: false, transformFunction: null }, data: { classPropertyName: "data", publicName: "data", isSignal: true, isRequired: false, transformFunction: null }, columns: { classPropertyName: "columns", publicName: "columns", isSignal: true, isRequired: false, transformFunction: null }, pi: { classPropertyName: "pi", publicName: "pi", isSignal: true, isRequired: false, transformFunction: null }, ps: { classPropertyName: "ps", publicName: "ps", isSignal: true, isRequired: false, transformFunction: null }, selectedCount: { classPropertyName: "selectedCount", publicName: "selectedCount", isSignal: true, isRequired: false, transformFunction: null }, multiSort: { classPropertyName: "multiSort", publicName: "multiSort", isSignal: true, isRequired: false, transformFunction: null }, filtersInHeader: { classPropertyName: "filtersInHeader", publicName: "filtersInHeader", isSignal: true, isRequired: false, transformFunction: null } }, outputs: { tableChange: "tableChange", refresh: "refresh" }, queries: [{ propertyName: "headerExtraTpl", first: true, predicate: ["headerExtra"], descendants: true, isSignal: true }, { propertyName: "headerTabTpl", first: true, predicate: ["headerTab"], descendants: true, isSignal: true }, { propertyName: "headerActionTpl", first: true, predicate: ["headerAction"], descendants: true, isSignal: true }], ngImport: i0, template: `
+    <ng-template #filters><ng-content select="[filters]" /></ng-template>
     <page-header [title]="title()" [tab]="headerTabTpl()" [extra]="headerExtraTpl()" [action]="headerActionTpl()">
       @if (filtersInHeader()) {
-        <ng-content select="[filters]" />
+        <ng-container [ngTemplateOutlet]="filters" />
       }
     </page-header>
 
     <nz-card>
       @if (!filtersInHeader()) {
-        <ng-content select="[filters]" />
+        <ng-container [ngTemplateOutlet]="filters" />
       }
       <nz-alert class="mb-sm" nzType="info" nzShowIcon [nzMessage]="selectionMessage">
         <ng-template #selectionMessage>
@@ -2847,24 +2868,25 @@ class ListPageLayoutComponent {
         (change)="tableChange.emit($event)"
       />
     </nz-card>
-  `, isInline: true, dependencies: [{ kind: "ngmodule", type: PageHeaderModule }, { kind: "component", type: i1.PageHeaderComponent, selector: "page-header", inputs: ["title", "titleSub", "loading", "wide", "home", "homeLink", "homeI18n", "autoBreadcrumb", "autoTitle", "syncTitle", "fixed", "fixedOffsetTop", "breadcrumb", "recursiveBreadcrumb", "logo", "action", "content", "extra", "tab"], exportAs: ["pageHeader"] }, { kind: "ngmodule", type: STModule }, { kind: "component", type: i2.STComponent, selector: "st", inputs: ["req", "res", "page", "data", "delay", "columns", "contextmenu", "ps", "pi", "total", "loading", "loadingDelay", "loadingIndicator", "bordered", "size", "scroll", "drag", "singleSort", "multiSort", "rowClassName", "clickRowClassName", "widthMode", "widthConfig", "resizable", "header", "showHeader", "footer", "bodyHeader", "body", "expandRowByClick", "expandAccordion", "expand", "expandIcon", "noResult", "responsive", "responsiveHideHeaderFooter", "virtualScroll", "virtualItemSize", "virtualMaxBufferPx", "virtualMinBufferPx", "customRequest", "virtualForTrackBy", "trackBy"], outputs: ["error", "change"], exportAs: ["st"] }, { kind: "ngmodule", type: NzCardModule }, { kind: "component", type: i3.NzCardComponent, selector: "nz-card", inputs: ["nzBordered", "nzLoading", "nzHoverable", "nzBodyStyle", "nzCover", "nzActions", "nzType", "nzSize", "nzTitle", "nzExtra"], exportAs: ["nzCard"] }, { kind: "ngmodule", type: NzAlertModule }, { kind: "component", type: i4.NzAlertComponent, selector: "nz-alert", inputs: ["nzAction", "nzCloseText", "nzIconType", "nzMessage", "nzDescription", "nzType", "nzCloseable", "nzShowIcon", "nzBanner", "nzNoAnimation", "nzIcon"], outputs: ["nzOnClose"], exportAs: ["nzAlert"] }, { kind: "ngmodule", type: NzDividerModule }, { kind: "component", type: i5.NzDividerComponent, selector: "nz-divider", inputs: ["nzText", "nzType", "nzOrientation", "nzVariant", "nzDashed", "nzPlain"], exportAs: ["nzDivider"] }, { kind: "ngmodule", type: NzIconModule }, { kind: "directive", type: i6.NzIconDirective, selector: "nz-icon,[nz-icon]", inputs: ["nzSpin", "nzRotate", "nzType", "nzTheme", "nzTwotoneColor", "nzIconfont"], exportAs: ["nzIcon"] }] });
+  `, isInline: true, dependencies: [{ kind: "directive", type: NgTemplateOutlet, selector: "[ngTemplateOutlet]", inputs: ["ngTemplateOutletContext", "ngTemplateOutlet", "ngTemplateOutletInjector"] }, { kind: "ngmodule", type: PageHeaderModule }, { kind: "component", type: i1.PageHeaderComponent, selector: "page-header", inputs: ["title", "titleSub", "loading", "wide", "home", "homeLink", "homeI18n", "autoBreadcrumb", "autoTitle", "syncTitle", "fixed", "fixedOffsetTop", "breadcrumb", "recursiveBreadcrumb", "logo", "action", "content", "extra", "tab"], exportAs: ["pageHeader"] }, { kind: "ngmodule", type: STModule }, { kind: "component", type: i2.STComponent, selector: "st", inputs: ["req", "res", "page", "data", "delay", "columns", "contextmenu", "ps", "pi", "total", "loading", "loadingDelay", "loadingIndicator", "bordered", "size", "scroll", "drag", "singleSort", "multiSort", "rowClassName", "clickRowClassName", "widthMode", "widthConfig", "resizable", "header", "showHeader", "footer", "bodyHeader", "body", "expandRowByClick", "expandAccordion", "expand", "expandIcon", "noResult", "responsive", "responsiveHideHeaderFooter", "virtualScroll", "virtualItemSize", "virtualMaxBufferPx", "virtualMinBufferPx", "customRequest", "virtualForTrackBy", "trackBy"], outputs: ["error", "change"], exportAs: ["st"] }, { kind: "ngmodule", type: NzCardModule }, { kind: "component", type: i3.NzCardComponent, selector: "nz-card", inputs: ["nzBordered", "nzLoading", "nzHoverable", "nzBodyStyle", "nzCover", "nzActions", "nzType", "nzSize", "nzTitle", "nzExtra"], exportAs: ["nzCard"] }, { kind: "ngmodule", type: NzAlertModule }, { kind: "component", type: i4.NzAlertComponent, selector: "nz-alert", inputs: ["nzAction", "nzCloseText", "nzIconType", "nzMessage", "nzDescription", "nzType", "nzCloseable", "nzShowIcon", "nzBanner", "nzNoAnimation", "nzIcon"], outputs: ["nzOnClose"], exportAs: ["nzAlert"] }, { kind: "ngmodule", type: NzDividerModule }, { kind: "component", type: i5.NzDividerComponent, selector: "nz-divider", inputs: ["nzText", "nzType", "nzOrientation", "nzVariant", "nzDashed", "nzPlain"], exportAs: ["nzDivider"] }, { kind: "ngmodule", type: NzIconModule }, { kind: "directive", type: i6.NzIconDirective, selector: "nz-icon,[nz-icon]", inputs: ["nzSpin", "nzRotate", "nzType", "nzTheme", "nzTwotoneColor", "nzIconfont"], exportAs: ["nzIcon"] }] });
 }
 i0.ɵɵngDeclareClassMetadata({ minVersion: "12.0.0", version: "20.3.0", ngImport: i0, type: ListPageLayoutComponent, decorators: [{
             type: Component,
             args: [{
                     selector: "list-page-layout",
                     standalone: true,
-                    imports: [PageHeaderModule, STModule, NzCardModule, NzAlertModule, NzDividerModule, NzIconModule],
+                    imports: [NgTemplateOutlet, PageHeaderModule, STModule, NzCardModule, NzAlertModule, NzDividerModule, NzIconModule],
                     template: `
+    <ng-template #filters><ng-content select="[filters]" /></ng-template>
     <page-header [title]="title()" [tab]="headerTabTpl()" [extra]="headerExtraTpl()" [action]="headerActionTpl()">
       @if (filtersInHeader()) {
-        <ng-content select="[filters]" />
+        <ng-container [ngTemplateOutlet]="filters" />
       }
     </page-header>
 
     <nz-card>
       @if (!filtersInHeader()) {
-        <ng-content select="[filters]" />
+        <ng-container [ngTemplateOutlet]="filters" />
       }
       <nz-alert class="mb-sm" nzType="info" nzShowIcon [nzMessage]="selectionMessage">
         <ng-template #selectionMessage>
@@ -2907,6 +2929,78 @@ function provideGeexDelonBase(options = {}) {
         importProvidersFrom(AlainThemeModule.forRoot(), DelonFormModule.forRoot()),
     ];
 }
+
+class EditPageLayoutComponent {
+    labels = inject(GEEX_I18N, { optional: true })?.Common?.action;
+    title = input.required(...(ngDevMode ? [{ debugName: "title" }] : []));
+    saving = input(false, ...(ngDevMode ? [{ debugName: "saving" }] : []));
+    disabled = input(false, ...(ngDevMode ? [{ debugName: "disabled" }] : []));
+    disabledHint = input(...(ngDevMode ? [undefined, { debugName: "disabledHint" }] : []));
+    showSave = input(true, ...(ngDevMode ? [{ debugName: "showSave" }] : []));
+    backText = input(...(ngDevMode ? [undefined, { debugName: "backText" }] : []));
+    saveText = input(...(ngDevMode ? [undefined, { debugName: "saveText" }] : []));
+    fixedActions = input(false, ...(ngDevMode ? [{ debugName: "fixedActions" }] : []));
+    back = output();
+    save = output();
+    headerExtra = contentChild("headerExtra", ...(ngDevMode ? [{ debugName: "headerExtra" }] : []));
+    headerAction = contentChild("headerAction", ...(ngDevMode ? [{ debugName: "headerAction" }] : []));
+    static ɵfac = i0.ɵɵngDeclareFactory({ minVersion: "12.0.0", version: "20.3.0", ngImport: i0, type: EditPageLayoutComponent, deps: [], target: i0.ɵɵFactoryTarget.Component });
+    static ɵcmp = i0.ɵɵngDeclareComponent({ minVersion: "17.0.0", version: "20.3.0", type: EditPageLayoutComponent, isStandalone: true, selector: "edit-page-layout", inputs: { title: { classPropertyName: "title", publicName: "title", isSignal: true, isRequired: true, transformFunction: null }, saving: { classPropertyName: "saving", publicName: "saving", isSignal: true, isRequired: false, transformFunction: null }, disabled: { classPropertyName: "disabled", publicName: "disabled", isSignal: true, isRequired: false, transformFunction: null }, disabledHint: { classPropertyName: "disabledHint", publicName: "disabledHint", isSignal: true, isRequired: false, transformFunction: null }, showSave: { classPropertyName: "showSave", publicName: "showSave", isSignal: true, isRequired: false, transformFunction: null }, backText: { classPropertyName: "backText", publicName: "backText", isSignal: true, isRequired: false, transformFunction: null }, saveText: { classPropertyName: "saveText", publicName: "saveText", isSignal: true, isRequired: false, transformFunction: null }, fixedActions: { classPropertyName: "fixedActions", publicName: "fixedActions", isSignal: true, isRequired: false, transformFunction: null } }, outputs: { back: "back", save: "save" }, queries: [{ propertyName: "headerExtra", first: true, predicate: ["headerExtra"], descendants: true, isSignal: true }, { propertyName: "headerAction", first: true, predicate: ["headerAction"], descendants: true, isSignal: true }], ngImport: i0, template: `
+    <page-header [title]="title()" [extra]="headerExtra()" [action]="headerAction()" />
+    <nz-card [class.fixed]="fixedActions()">
+      <ng-content />
+      @if (!fixedActions()) {
+        <div class="edit-actions"><ng-container [ngTemplateOutlet]="actions" /></div>
+      }
+    </nz-card>
+    @if (fixedActions()) {
+      <footer-toolbar><ng-container [ngTemplateOutlet]="actions" /></footer-toolbar>
+    }
+    <ng-template #actions>
+      <button nz-button type="button" [disabled]="saving()" (click)="back.emit()">
+        <i nz-icon nzType="rollback"></i>{{ backText() ?? labels?.back ?? "返回" }}
+      </button>
+      @if (showSave()) {
+        <span nz-tooltip [nzTooltipTitle]="disabledHint()">
+          <button nz-button type="button" nzType="primary" [disabled]="disabled() || saving()"
+                  [nzLoading]="saving()" (click)="save.emit()">
+            <i nz-icon nzType="save"></i>{{ saveText() ?? labels?.save ?? "保存" }}
+          </button>
+        </span>
+      }
+      <ng-content select="[editActions]" />
+    </ng-template>
+  `, isInline: true, styles: [".edit-actions{display:flex;justify-content:center;align-items:center;flex-wrap:wrap;gap:10px}.fixed{margin-bottom:72px}\n"], dependencies: [{ kind: "directive", type: NgTemplateOutlet, selector: "[ngTemplateOutlet]", inputs: ["ngTemplateOutletContext", "ngTemplateOutlet", "ngTemplateOutletInjector"] }, { kind: "ngmodule", type: PageHeaderModule }, { kind: "component", type: i1.PageHeaderComponent, selector: "page-header", inputs: ["title", "titleSub", "loading", "wide", "home", "homeLink", "homeI18n", "autoBreadcrumb", "autoTitle", "syncTitle", "fixed", "fixedOffsetTop", "breadcrumb", "recursiveBreadcrumb", "logo", "action", "content", "extra", "tab"], exportAs: ["pageHeader"] }, { kind: "ngmodule", type: FooterToolbarModule }, { kind: "component", type: i2$1.FooterToolbarComponent, selector: "footer-toolbar", inputs: ["errorCollect", "extra"], exportAs: ["footerToolbar"] }, { kind: "ngmodule", type: NzButtonModule }, { kind: "component", type: i3$1.NzButtonComponent, selector: "button[nz-button], a[nz-button]", inputs: ["nzBlock", "nzGhost", "nzSearch", "nzLoading", "nzDanger", "disabled", "tabIndex", "nzType", "nzShape", "nzSize"], exportAs: ["nzButton"] }, { kind: "directive", type: i4$1.ɵNzTransitionPatchDirective, selector: "[nz-button], [nz-icon], nz-icon, [nz-menu-item], [nz-submenu], nz-select-top-control, nz-select-placeholder, nz-input-group", inputs: ["hidden"] }, { kind: "directive", type: i5$1.NzWaveDirective, selector: "[nz-wave],button[nz-button]:not([nzType=\"link\"]):not([nzType=\"text\"])", inputs: ["nzWaveExtraNode"], exportAs: ["nzWave"] }, { kind: "ngmodule", type: NzCardModule }, { kind: "component", type: i3.NzCardComponent, selector: "nz-card", inputs: ["nzBordered", "nzLoading", "nzHoverable", "nzBodyStyle", "nzCover", "nzActions", "nzType", "nzSize", "nzTitle", "nzExtra"], exportAs: ["nzCard"] }, { kind: "ngmodule", type: NzIconModule }, { kind: "directive", type: i6.NzIconDirective, selector: "nz-icon,[nz-icon]", inputs: ["nzSpin", "nzRotate", "nzType", "nzTheme", "nzTwotoneColor", "nzIconfont"], exportAs: ["nzIcon"] }, { kind: "ngmodule", type: NzToolTipModule }, { kind: "directive", type: i8.NzTooltipDirective, selector: "[nz-tooltip]", inputs: ["nzTooltipTitle", "nzTooltipTitleContext", "nz-tooltip", "nzTooltipTrigger", "nzTooltipPlacement", "nzTooltipOrigin", "nzTooltipVisible", "nzTooltipMouseEnterDelay", "nzTooltipMouseLeaveDelay", "nzTooltipOverlayClassName", "nzTooltipOverlayStyle", "nzTooltipArrowPointAtCenter", "cdkConnectedOverlayPush", "nzTooltipColor"], outputs: ["nzTooltipVisibleChange"], exportAs: ["nzTooltip"] }] });
+}
+i0.ɵɵngDeclareClassMetadata({ minVersion: "12.0.0", version: "20.3.0", ngImport: i0, type: EditPageLayoutComponent, decorators: [{
+            type: Component,
+            args: [{ selector: "edit-page-layout", standalone: true, imports: [NgTemplateOutlet, PageHeaderModule, FooterToolbarModule, NzButtonModule, NzCardModule, NzIconModule, NzToolTipModule], template: `
+    <page-header [title]="title()" [extra]="headerExtra()" [action]="headerAction()" />
+    <nz-card [class.fixed]="fixedActions()">
+      <ng-content />
+      @if (!fixedActions()) {
+        <div class="edit-actions"><ng-container [ngTemplateOutlet]="actions" /></div>
+      }
+    </nz-card>
+    @if (fixedActions()) {
+      <footer-toolbar><ng-container [ngTemplateOutlet]="actions" /></footer-toolbar>
+    }
+    <ng-template #actions>
+      <button nz-button type="button" [disabled]="saving()" (click)="back.emit()">
+        <i nz-icon nzType="rollback"></i>{{ backText() ?? labels?.back ?? "返回" }}
+      </button>
+      @if (showSave()) {
+        <span nz-tooltip [nzTooltipTitle]="disabledHint()">
+          <button nz-button type="button" nzType="primary" [disabled]="disabled() || saving()"
+                  [nzLoading]="saving()" (click)="save.emit()">
+            <i nz-icon nzType="save"></i>{{ saveText() ?? labels?.save ?? "保存" }}
+          </button>
+        </span>
+      }
+      <ng-content select="[editActions]" />
+    </ng-template>
+  `, styles: [".edit-actions{display:flex;justify-content:center;align-items:center;flex-wrap:wrap;gap:10px}.fixed{margin-bottom:72px}\n"] }]
+        }] });
 
 // @ts-nocheck
 Array.prototype.add = function add(element) {
@@ -3476,5 +3570,5 @@ function bindGeexGlobal() {
  * Generated bundle index. Do not edit.
  */
 
-export { BusinessComponentBase, DebuggerBlockerService, ExtensionModule, GEEX_AFTER_LOGIN_NAVIGATE, GEEX_API_BASE_URL, GEEX_APOLLO_CACHE, GEEX_APOLLO_TYPE_POLICY_CONTRIBUTIONS, GEEX_APP_MENU_SETTING, GEEX_APP_NAME_SETTING, GEEX_APP_PERMISSION, GEEX_BLOCK_DEBUGGER, GEEX_CANCEL_AUTHENTICATION_DOCUMENT, GEEX_DEFAULT_HTTP_STATUS_MESSAGES, GEEX_DEFAULT_MENUS, GEEX_EXCEPTION_403_PROFILE_LABEL, GEEX_EXCEPTION_403_PROFILE_PATH, GEEX_EXCEPTION_500_PATH, GEEX_EXCEPTION_LOGIN_PATH, GEEX_HTTP_STATUS_MESSAGES, GEEX_I18N, GEEX_I18N_PACKS, GEEX_I18N_SERVICE, GEEX_LOCALIZATION_DATA_SETTING, GEEX_LOCALIZATION_LANGUAGE_SETTING, GEEX_LOGIN_PATH, GEEX_MENU_CONTRIBUTIONS, GEEX_MOBILE_PATH_SUFFIX, GEEX_MODULE_CONTRIBUTIONS, GEEX_PROFILE_LABEL, GEEX_PROFILE_PATH, GEEX_SESSION_TERMINATED_COPY, GEEX_STARTUP_OPTIONS, GEEX_SUPER_ADMIN_USER_ID, GEEX_TAB_DEFAULTS, Geex, GeexAuthLogout, GeexHttpInterceptor, GeexI18nService, GeexMutation, GeexReuseTabService, GeexReuseTabStrategy, GeexRouter, GeexStartupService, GeexSubscriptionConnection, GeexTabMenuDirective, GeexTabPolicy, GeexTabService, GeexTabsDirective, GeexTranslateLoader, I18N, GeexI18nService as I18NService, ListPageLayoutComponent, ListPageParams, ModalComponentBase, RoutedComponent, RoutedEditComponent, RoutedListComponent, SILENT_REQUEST, SilentApollo, TreeTableComponentBase, applyEnvironmentOverrides, assert, assertIsArray, assertIsDefined, assertIsNotArray, bindGeexGlobal, cancelAuthenticationMutation, changedFields, computedAsync, configGeex, createGeexGraphqlErrorLink, createGeexHttpApolloOptions, createGeexInMemoryCache, createGeexSilentContextLink, createGeexUploadHttpLink, createGeexUriLink, createGeexWsApolloOptions, createUiModule, deepProxy, deepSignal, extract, geex, geexApolloDefaultOptions, geexDefaultTypePolicies, geexTabKey, geexTabPath, guardedSignal, isGeexSilentOperation, isRecord, loadEnvironmentOverrides, mergeGeexI18nPacks, provideGeex, provideGeexApollo, provideGeexApolloTypePolicies, provideGeexCommon, provideGeexDelonBase, provideGeexExtensions, provideGeexHttp, provideGeexI18n, provideGeexMenus, provideGeexModuleContribution, provideGeexStartup, exports$1 as rison };
+export { BusinessComponentBase, DebuggerBlockerService, EditPageLayoutComponent, ExtensionModule, GEEX_AFTER_LOGIN_NAVIGATE, GEEX_API_BASE_URL, GEEX_APOLLO_CACHE, GEEX_APOLLO_TYPE_POLICY_CONTRIBUTIONS, GEEX_APP_MENU_SETTING, GEEX_APP_NAME_SETTING, GEEX_APP_PERMISSION, GEEX_BLOCK_DEBUGGER, GEEX_CANCEL_AUTHENTICATION_DOCUMENT, GEEX_DEFAULT_HTTP_STATUS_MESSAGES, GEEX_DEFAULT_MENUS, GEEX_EXCEPTION_403_PROFILE_LABEL, GEEX_EXCEPTION_403_PROFILE_PATH, GEEX_EXCEPTION_500_PATH, GEEX_EXCEPTION_LOGIN_PATH, GEEX_HTTP_STATUS_MESSAGES, GEEX_I18N, GEEX_I18N_PACKS, GEEX_I18N_SERVICE, GEEX_LOCALIZATION_DATA_SETTING, GEEX_LOCALIZATION_LANGUAGE_SETTING, GEEX_LOGIN_PATH, GEEX_MENU_CONTRIBUTIONS, GEEX_MOBILE_PATH_SUFFIX, GEEX_MODULE_CONTRIBUTIONS, GEEX_PROFILE_LABEL, GEEX_PROFILE_PATH, GEEX_SESSION_TERMINATED_COPY, GEEX_STARTUP_OPTIONS, GEEX_SUPER_ADMIN_USER_ID, GEEX_TAB_DEFAULTS, Geex, GeexAuthLogout, GeexHttpInterceptor, GeexI18nService, GeexMutation, GeexReuseTabService, GeexReuseTabStrategy, GeexRouter, GeexStartupService, GeexSubscriptionConnection, GeexTabMenuDirective, GeexTabPolicy, GeexTabService, GeexTabsDirective, GeexTranslateLoader, I18N, GeexI18nService as I18NService, ListPageLayoutComponent, ListPageParams, ModalComponentBase, RoutedComponent, RoutedEditComponent, RoutedListComponent, SILENT_REQUEST, SilentApollo, TreeTableComponentBase, applyEnvironmentOverrides, assert, assertIsArray, assertIsDefined, assertIsNotArray, bindGeexGlobal, cancelAuthenticationMutation, changedFields, computedAsync, configGeex, createGeexGraphqlErrorLink, createGeexHttpApolloOptions, createGeexInMemoryCache, createGeexSilentContextLink, createGeexUploadHttpLink, createGeexUriLink, createGeexWsApolloOptions, createUiModule, deepProxy, deepSignal, extract, geex, geexApolloDefaultOptions, geexDefaultTypePolicies, geexTabKey, geexTabPath, guardedSignal, isGeexSilentOperation, isRecord, loadEnvironmentOverrides, mergeGeexI18nPacks, provideGeex, provideGeexApollo, provideGeexApolloTypePolicies, provideGeexCommon, provideGeexDelonBase, provideGeexExtensions, provideGeexHttp, provideGeexI18n, provideGeexMenus, provideGeexModuleContribution, provideGeexStartup, exports$1 as rison };
 //# sourceMappingURL=geexcode-geex-angular.mjs.map

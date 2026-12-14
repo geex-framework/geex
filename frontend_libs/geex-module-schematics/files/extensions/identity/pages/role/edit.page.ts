@@ -1,6 +1,6 @@
 import { Component } from "@angular/core";
 
-import { RoutedComponent, RouteParamsMappings } from "@geexcode/geex-angular";
+import { EditPageLayoutComponent, RoutedComponent, RouteParamsMappings } from "@geexcode/geex-angular";
 import { SharedModule } from "@/shared/shared.module";
 
 import { AppPermission, AuthorizeTargetType } from "@/gql";
@@ -18,7 +18,7 @@ export type RoleEditComponentParams = {
   selector: "app-role-edit",
   templateUrl: "./edit.page.html",
   standalone: true,
-  imports: [SharedModule],
+  imports: [SharedModule, EditPageLayoutComponent],
 })
 export class RoleEditComponent extends RoutedComponent<RoleEditComponentParams> {
   allowedPermissions: string[];
@@ -32,6 +32,7 @@ export class RoleEditComponent extends RoutedComponent<RoleEditComponentParams> 
   };
 
   override async onRouted(params: RoleEditComponentParams) {
+    this.title.set(params.id ? this.I18N.Identity.role.editTitle : this.I18N.Identity.role.createTitle);
     this.id = params.id;
     if (params.id) {
       let res = await this.apollo

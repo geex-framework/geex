@@ -44,9 +44,7 @@ export class AuditLogsListPage extends RoutedListComponent<AuditLogsListParams, 
       skip: (params.pi - 1) * params.ps,
       take: params.ps,
     });
-    this.selectedData.set([]);
-    this.data.set(result.items);
-    this.total.set(result.totalCount);
+    this.setPage(params, result);
   }
 
   batchDelete() {

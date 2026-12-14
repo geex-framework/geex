@@ -15,7 +15,7 @@ const {
 } = require("../template-utils");
 
 function updateRegistry(tree, options, context) {
-  const registryPath = "src/app/modules/module-registry.ts";
+  const registryPath = options.registryPath ?? "src/app/modules/module-registry.ts";
   if (!tree.exists(registryPath)) {
     context.logger.warn(`Skip registry update: ${registryPath} not found`);
     return;
@@ -73,7 +73,7 @@ function updateRegistry(tree, options, context) {
       ts.isSpreadElement(element) && element.expression.name?.text === "menuContribution" &&
       element.expression.expression?.text === id);
     if (!menus.some(menu => contributes(children(menu), alias))) {
-      const group = menus.find(menu => property(menu, "i18n")?.initializer?.text === "Common.menu.systemConfig")
+      const group = menus.find(menu => property(menu, "i18n")?.initializer?.text === (options.menuGroup ?? "Common.menu.systemConfig"))
         ?? menus.find(menu => contributes(children(menu), "identity"));
       append(children(group), `...${alias}.menuContribution`, "defaultMenus / Common.menu.systemConfig.children");
     }
@@ -159,5 +159,6 @@ function addModule(options) {
   };
 }
 
+exports.updateRegistry = updateRegistry;
 exports.addModule = addModule;
 exports.toCamelAlias = toCamelAlias;

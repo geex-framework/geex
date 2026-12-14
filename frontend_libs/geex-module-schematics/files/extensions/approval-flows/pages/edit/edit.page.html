@@ -1,9 +1,7 @@
-<page-header
-  [title]="id ? I18N.ApprovalFlows.editTitle : I18N.ApprovalFlows.createTitle"
-  [autoBreadcrumb]="true"
-/>
-<nz-card style="margin-bottom: 72px">
-  <form nz-form [formGroup]="form" nzLayout="vertical">
+<edit-page-layout [title]="id ? I18N.ApprovalFlows.editTitle : I18N.ApprovalFlows.createTitle" [fixedActions]="true"
+                  [backText]="I18N.Common.action.cancel" [disabled]="form.invalid || !nodes.length"
+                  [saving]="saving()" (back)="cancel()" (save)="submit()">
+  <form nz-form [formGroup]="form">
     <div nz-row [nzGutter]="16">
       <div nz-col [nzXs]="24" [nzMd]="12" [nzLg]="8">
         <nz-form-item>
@@ -51,19 +49,4 @@
       (valueChange)="form.controls.formFields.setValue($event); form.markAsDirty()" />
     <app-approval-flow-nodes-editor [nodes]="nodes" mode="template" />
   </form>
-</nz-card>
-
-<footer-toolbar>
-  <button nz-button type="button" (click)="cancel()">{{ I18N.Common.action.cancel }}</button>
-  <button
-    nz-button
-    nzType="primary"
-    type="button"
-    class="ml-sm"
-    [disabled]="form.invalid || !nodes.length"
-    [nzLoading]="saving()"
-    (click)="submit()"
-  >
-    {{ I18N.Common.action.save }}
-  </button>
-</footer-toolbar>
+</edit-page-layout>

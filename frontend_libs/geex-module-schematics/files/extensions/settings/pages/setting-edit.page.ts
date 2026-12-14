@@ -2,7 +2,7 @@ import { Component, ViewChild } from "@angular/core";
 import { SFComponent, SFSchema, SFUISchema } from "@delon/form";
 
 import { FormControl } from "@angular/forms";
-import { geex, RoutedEditComponent, RouteParamsMappings } from "@geexcode/geex-angular";
+import { EditPageLayoutComponent, geex, RoutedEditComponent, RouteParamsMappings } from "@geexcode/geex-angular";
 import { SharedModule } from "@/shared/shared.module";
 import type { EditSettingRequest } from "@/gql";
 import { SettingDefinition } from "@/gql";
@@ -27,7 +27,7 @@ type SettingEditFormSchema = Pick<EditSettingRequest, "scope" | "scopedKey" | "v
       }
     `,
   ],
-  imports: [SharedModule, NzCodeEditorModule],
+  imports: [SharedModule, EditPageLayoutComponent, NzCodeEditorModule],
 })
 export class SettingEditComponent extends RoutedEditComponent<
   { id?: string; name?: SettingDefinition },
@@ -36,8 +36,9 @@ export class SettingEditComponent extends RoutedEditComponent<
 > {
   override async onRouted(params: { name?: SettingDefinition }) {
     this.name = params.name;
+    this.title.set(this.I18N.Settings.editTitle);
     if (params.name) {
-      let res = await this.apollo
+      const res = await this.apollo
         .query({
           query: settings,
           variables: {
@@ -52,14 +53,14 @@ export class SettingEditComponent extends RoutedEditComponent<
           fetchPolicy: "no-cache",
         })
         .firstValuePromise();
-      let setting = res.data.settings.items[0];
-      let controls = {
+      if (params !== this.params()) return;
+      const setting = res.data.settings.items[0];
+      const controls = {
         scope: new FormControl(setting.scope),
         scopedKey: new FormControl(setting.scopedKey),
         value: new FormControl(setting.value),
       };
-      const entityForm = this.fb.build(controls);
-      this.entityForm = entityForm;
+      this.bindForm(this.fb.build(controls));
       this.entity = setting;
     }
   }
@@ -90,6 +91,7 @@ export class SettingEditComponent extends RoutedEditComponent<
           ui: {
             widget: "code-editor",
             language: "json",
+            change: (text: string) => this.entityForm?.controls.value.setValue(text),
           },
         },
       } as { [key in keyof EditSettingRequest]: SFSchema },
@@ -97,8 +99,24 @@ export class SettingEditComponent extends RoutedEditComponent<
     };
   }
 
+  resetValue(): void {
+    this.sf.reset();
+    this.entityForm?.reset(this.originalValue);
+  }
+
   async submit(value: Partial<EditSettingRequest>): Promise<void> {
     if (!this.entity) return;
+    const original = this.entity.value;
+    let next = value.value;
+    if (original == null && next === "") next = null;
+    if (original != null && typeof original !== "string" && typeof next === "string") {
+      try {
+        next = JSON.parse(next);
+      } catch {
+        this.msgSrv.error(this.I18N.Settings.invalidJson);
+        return;
+      }
+    }
     const tenantCode = geex.multiTenant.current()?.code;
     const tenantOverride = tenantCode && this.entity.validScopes.includes(SettingScopeEnumeration.Tenant);
     const result = await this.mutation.run(
@@ -108,7 +126,7 @@ export class SettingEditComponent extends RoutedEditComponent<
           name: this.entity.name,
           scope: tenantOverride ? SettingScopeEnumeration.Tenant : this.entity.scope,
           scopedKey: tenantOverride ? tenantCode : this.entity.scopedKey,
-          value: value.value,
+          value: next,
         },
       },
       data => data.editSetting != null,

@@ -1,4 +1,4 @@
-import { changedFields } from "@geexcode/geex-angular";
+import { EditPageLayoutComponent, changedFields } from "@geexcode/geex-angular";
 import { Component, inject, Injector, Signal, signal, ViewChild } from "@angular/core";
 
 import { SFComponent, SFSchema, SFSelectWidgetSchema, SFUISchema } from "@delon/form";
@@ -30,7 +30,7 @@ function editableUserFields(value: UserForm) {
   selector: "app-user-edit",
   templateUrl: "./edit.page.html",
   standalone: true,
-  imports: [SharedModule],
+  imports: [SharedModule, EditPageLayoutComponent],
 })
 export class UserEditPage extends RoutedComponent<{ id?: string }> {
   private original?: ReturnType<typeof editableUserFields>;
@@ -41,13 +41,14 @@ export class UserEditPage extends RoutedComponent<{ id?: string }> {
   override async onRouted(params: { id?: string }): Promise<any> {
     this.id.set(params.id);
     const id = this.id();
+    this.title.set(id ? this.I18N.Identity.user.editTitle : this.I18N.Identity.user.createUser);
     this.original = undefined;
     this.createOrEditRequest.set(undefined);
     this.schema.properties!.username.readOnly = !!id;
     this.schema.required = id ? ["username"] : ["password", "roleIds", "username"];
     if (id) {
       this.resetUserPasswordRequest.userId = id;
-      let res: any = await this.apollo
+      const res = await this.apollo
         .query({
           query: userById,
           variables: {
@@ -203,5 +204,3 @@ export class UserEditPage extends RoutedComponent<{ id?: string }> {
     this.isVisible.set(false);
   }
 }
-
-

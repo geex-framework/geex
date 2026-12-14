@@ -33,6 +33,7 @@ export default {
     resetFailed: "重置失败",
   },
   role: {
+    createTitle: "新增角色",
     listTitle: "角色管理",
     editTitle: "编辑角色",
     columnIsDefault: "默认角色",

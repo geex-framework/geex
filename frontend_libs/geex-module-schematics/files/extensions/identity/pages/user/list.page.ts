@@ -89,7 +89,7 @@ export class UserListPage extends RoutedListComponent<UserListParams, UserList> 
       };
     }
 
-    let res: any = await this.apollo
+    const res = await this.apollo
       .query({
         query: userLists,
         variables: {
@@ -101,9 +101,7 @@ export class UserListPage extends RoutedListComponent<UserListParams, UserList> 
         fetchPolicy: "no-cache",
       })
       .firstValuePromise();
-    this.selectedData.set([]);
-    this.total.set(res.data.users.totalCount);
-    this.data.set(res.data.users.items);
+    this.setPage(params, res.data.users);
   }
   override columns? = computed<STColumn<UserList>[]>(() => [
     {

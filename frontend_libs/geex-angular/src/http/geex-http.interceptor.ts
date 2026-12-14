@@ -117,7 +117,8 @@ export class GeexHttpInterceptor implements HttpInterceptor {
       return;
     }
     if (ev instanceof HttpErrorResponse) {
-      const errorText = ev.error?.errors?.[0]?.extensions?.message || this.statusMessages[ev.status];
+      const error = ev.error?.errors?.[0];
+      const errorText = error?.extensions?.message || (ev.status === 409 && error?.message) || this.statusMessages[ev.status];
       this.notifyHttpError(ev.status, errorText);
     }
   }
