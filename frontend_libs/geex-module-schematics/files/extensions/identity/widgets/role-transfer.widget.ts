@@ -1,4 +1,5 @@
-import { Component, OnInit, ViewEncapsulation } from "@angular/core";
+import { Component, DestroyRef, inject, OnInit, ViewEncapsulation } from "@angular/core";
+import { takeUntilDestroyed } from "@angular/core/rxjs-interop";
 import { ControlUIWidget, SFSchemaEnum, SFValue, getData, SFSchemaEnumType, SFUISchemaItem } from "@delon/form";
 import { Apollo } from "apollo-angular";
 import type { NzSafeAny } from "ng-zorro-antd/core/types";
@@ -44,6 +45,7 @@ export type RoleTransferWidgetSchema = SFTransferWidgetSchema & SFUISchemaItem;
 export class RoleTransferWidget extends ControlUIWidget<RoleTransferWidgetSchema> implements OnInit {
   /* 用于注册小部件 KEY 值 */
   static readonly KEY = "role-transfer";
+  private readonly lifetime = inject(DestroyRef);
   list: SFSchemaEnum[] = [];
   private _data: SFSchemaEnum[] = [];
 
@@ -75,7 +77,7 @@ export class RoleTransferWidget extends ControlUIWidget<RoleTransferWidgetSchema
   }
 
   override reset(value: SFValue): void {
-    getData(this.schema, this.ui, null).subscribe(list => {
+    getData(this.schema, this.ui, null).pipe(takeUntilDestroyed(this.lifetime)).subscribe(list => {
       let formData = value;
       if (!Array.isArray(formData)) {
         formData = [formData];
@@ -87,7 +89,6 @@ export class RoleTransferWidget extends ControlUIWidget<RoleTransferWidgetSchema
       });
       this.list = list;
       this._data = list.filter(w => w.direction === "right");
-      this.notify();
       this.detectChanges();
     });
   }

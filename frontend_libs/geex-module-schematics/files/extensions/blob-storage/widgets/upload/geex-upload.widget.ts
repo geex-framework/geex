@@ -159,10 +159,8 @@ export class GeexUploadWidget extends ControlUIWidget<GeexUploadWidgetSchema> {
               if (!(postFile instanceof Blob)) {
                 return Subscription.EMPTY;
               }
-              args.onProgress?.({ percent: 0 }, args.file);
               return attachBlob(blobStorage, postFile, args.file.name, storageType ?? defaultStorageType).subscribe({
                 next: blob => {
-                  args.onProgress?.({ percent: 100 }, args.file);
                   args.onSuccess?.(blob, args.file, null);
                 },
                 error: error => args.onError?.(error, args.file),

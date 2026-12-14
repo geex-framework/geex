@@ -41,8 +41,7 @@ namespace Geex.Extensions.Identity.Core.Entities
             this.IsEnable = request.IsEnable;
             IUserCreationValidator userCreationValidator = uow.ServiceProvider.GetService<IUserCreationValidator>();
             userCreationValidator.Check(this);
-            IPasswordHasher<IUser> passwordHasher = uow.ServiceProvider.GetService<IPasswordHasher<IUser>>();
-            this.Password = passwordHasher.HashPassword(this, request.Password);
+            Password = HashPassword(uow.ServiceProvider, request.Password);
             uow?.Attach(this);
         }
         /// <summary>
@@ -103,7 +102,6 @@ namespace Geex.Extensions.Identity.Core.Entities
         {
             var normalizedPassword = password.ToUpperInvariant();
             var passwordHasher = this.ServiceProvider.GetService<IPasswordHasher<IUser>>();
-            //passwordHasher.HashPassword(this, password)
             return passwordHasher!.VerifyHashedPassword(this, Password, normalizedPassword) != PasswordVerificationResult.Failed;
         }
 
@@ -188,10 +186,12 @@ namespace Geex.Extensions.Identity.Core.Entities
 
         public IQueryable<IRole> Roles => DbContext.Query<Role>().Where(x => this.RoleIds.Contains(x.Id));
 
+        private string HashPassword(IServiceProvider services, string? password) =>
+            services.GetRequiredService<IPasswordHasher<IUser>>().HashPassword(this, password?.ToUpperInvariant());
+
         public virtual IUser SetPassword(string? password)
         {
-            var normalizedPassword = password.ToUpperInvariant();
-            Password = ServiceProvider.GetService<IPasswordHasher<IUser>>().HashPassword(this, normalizedPassword);
+            Password = HashPassword(ServiceProvider, password);
             return this;
         }
 

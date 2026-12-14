@@ -229,6 +229,7 @@ export function createGeexUploadHttpLink(
   const isExtractable = options?.isExtractableFile ?? isExtractableFile;
   return httpLink.create({
     withCredentials: options?.withCredentials ?? true,
+    useMultipart: true,
     extractFiles: body => extractFilesFn(body, isExtractable),
   });
 }

@@ -27,7 +27,7 @@ import type {
 
 export function createMessagingModule(
   injector: Injector,
-  deps?: () => Pick<GeexModule, "init"> | undefined,
+  deps?: () => (Pick<GeexModule, "init"> & { refreshOrgs?: () => Promise<unknown> }) | undefined,
 ): MessagingModule {
   const privateNotifications = new Subject<MessagingNotify>();
   const unreadSignal = signal<MessagingMessage[]>([]);
@@ -64,7 +64,9 @@ export function createMessagingModule(
     documents,
     unreadMessages: guardedSignal(unreadSignal, () => _initialized),
     onPublicNotify(notify: MessagingNotify) {
-      console.log("Public notify", notify);
+      if (notify.__typename === "DataChangeClientNotify" && notify.dataChangeType === "Org") {
+        void deps?.()?.refreshOrgs?.().catch(error => console.error("Organization refresh failed", error));
+      }
     },
     watchPrivateNotifications: listener => privateNotifications.subscribe(listener),
     onPrivateNotify(notify: MessagingNotify) {

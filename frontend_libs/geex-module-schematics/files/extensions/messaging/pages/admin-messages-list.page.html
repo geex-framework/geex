@@ -42,7 +42,30 @@
     <nz-form-item>
       <nz-form-label nzRequired>{{ I18N.Messaging.fieldUserIds }}</nz-form-label>
       <nz-form-control>
-        <input nz-input formControlName="userIds" placeholder="id1,id2" />
+        <nz-select
+          formControlName="userIds"
+          user-select
+          nzMode="multiple"
+          style="width: 100%"
+          [nzPlaceHolder]="I18N.Identity.widget.selectUser"
+        ></nz-select>
+      </nz-form-control>
+    </nz-form-item>
+  </form>
+</ng-template>
+
+<ng-template #revokeTpl>
+  <form nz-form [formGroup]="revokeForm" nzLayout="vertical">
+    <nz-form-item>
+      <nz-form-label nzRequired>{{ I18N.Messaging.fieldUserIds }}</nz-form-label>
+      <nz-form-control>
+        <nz-select
+          formControlName="userIds"
+          user-select
+          nzMode="multiple"
+          style="width: 100%"
+          [nzPlaceHolder]="I18N.Identity.widget.selectUser"
+        ></nz-select>
       </nz-form-control>
     </nz-form-item>
   </form>

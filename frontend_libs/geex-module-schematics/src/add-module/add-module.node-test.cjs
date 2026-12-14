@@ -65,7 +65,7 @@ describe("generated attachment upload flows", () => {
       assert.equal(returned, probe.subscription);
       assert.deepEqual(probe.calls, [[probe.storage, transformed, "original.png", "FileSystem"]]);
       assert.deepEqual(completions, [[selected, original, null]]);
-      assert.deepEqual(progress, [0, 100]);
+      assert.deepEqual(progress, [], "completion must not emit artificial progress before NzUpload tracks the file");
     });
 
     it(`${kind} uses module storage defaults and forwards lookup or upload errors`, async () => {

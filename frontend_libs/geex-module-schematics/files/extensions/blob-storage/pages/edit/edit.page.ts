@@ -2,7 +2,6 @@ import { GeexMutation } from "@geexcode/geex-angular";
 import { Component, inject } from "@angular/core";
 import { FormControl, FormGroup, Validators } from "@angular/forms";
 import { Router } from "@angular/router";
-import { Apollo } from "apollo-angular";
 import { NzMessageService } from "ng-zorro-antd/message";
 import { BlobStorageType } from "@/gql";
 import { SharedModule } from "@/shared/shared.module";
@@ -16,7 +15,6 @@ import { createBlobObject } from "../../graphql/operations.gql";
 })
 export class BlobStorageEditPage {
   readonly mutation = new GeexMutation();
-  private readonly apollo = inject(Apollo);
   private readonly message = inject(NzMessageService);
   readonly router = inject(Router);
   readonly storageTypes = Object.values(BlobStorageType);

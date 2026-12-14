@@ -38,6 +38,13 @@ export type createRoleVariables = Types.Exact<{
 
 export type createRoleResult = { __typename?: 'Mutation', createRole: { __typename?: 'Role', id: string, createdOn: any, name: string, permissions: Array<string>, users: Array<{ __typename?: 'User', permissions: Array<string>, id: string, username: string, email?: string | null, phoneNumber?: string | null }> } };
 
+export type updateRoleVariables = Types.Exact<{
+  request: Types.UpdateRoleRequest;
+}>;
+
+
+export type updateRoleResult = { __typename?: 'Mutation', updateRole: { __typename?: 'Role', id: string, name: string } };
+
 export type authorizeVariables = Types.Exact<{
   request: Types.AuthorizeRequest;
 }>;
@@ -148,6 +155,14 @@ export const createRole = gql`
   }
 }
     ` as unknown as DocumentNode<createRoleResult, createRoleVariables>;
+export const updateRole = gql`
+    mutation updateRole($request: UpdateRoleRequest!) {
+  updateRole(request: $request) {
+    id
+    name
+  }
+}
+    ` as unknown as DocumentNode<updateRoleResult, updateRoleVariables>;
 export const authorize = gql`
     mutation authorize($request: AuthorizeRequest!) {
   authorize(request: $request)

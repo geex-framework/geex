@@ -42,6 +42,7 @@ export class UserEditPage extends RoutedComponent<{ id?: string }> {
     this.id.set(params.id);
     const id = this.id();
     this.original = undefined;
+    this.createOrEditRequest.set(undefined);
     this.schema.properties!.username.readOnly = !!id;
     this.schema.required = id ? ["username"] : ["password", "roleIds", "username"];
     if (id) {
@@ -86,7 +87,7 @@ export class UserEditPage extends RoutedComponent<{ id?: string }> {
   };
   isChecked = signal(false);
   isVisible = signal(false);
-  createOrEditRequest = signal<{ [key in keyof (Partial<EditUserRequest> | Partial<CreateUserRequest>)]: any }>({});
+  createOrEditRequest = signal<UserForm | undefined>(undefined);
   schema: SFSchema = this.buildSchema();
   ui: SFUISchema = {
     "*": {

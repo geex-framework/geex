@@ -70,20 +70,20 @@ namespace Geex.Extensions.Logging
             // Add the message
             if (!string.IsNullOrEmpty(message))
             {
-                writer.WriteLine(message);
+                writer.WriteLine(LogRedaction.Text(message));
             }
 
             if (logEntry.State is object[] state)
             {
                 if (state.Length == 1)
                 {
-                    writer.WriteLine(state[0].ToJsonSafe());
+                    writer.WriteLine(LogRedaction.Serialize(state[0]));
                 }
                 else
                 {
                     foreach (var o in state)
                     {
-                        writer.WriteLine(o.ToJsonSafe());
+                        writer.WriteLine(LogRedaction.Serialize(o));
                     }
                 }
             }
@@ -92,7 +92,7 @@ namespace Geex.Extensions.Logging
             if (logEntry.Exception != null)
             {
                 writer.Write(Environment.NewLine);
-                writer.WriteLine(logEntry.Exception.ToString());
+                writer.WriteLine(LogRedaction.Text(logEntry.Exception.ToString()));
             }
         }
 

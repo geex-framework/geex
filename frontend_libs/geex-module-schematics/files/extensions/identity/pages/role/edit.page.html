@@ -1,4 +1,4 @@
-@if (params()) {
+@if (params() && !loading() && (!id || entity)) {
 <page-header [title]="I18N.Identity.role.editTitle">
 </page-header>
 @if (paramsForm) {
@@ -34,7 +34,8 @@
           <button nz-button
             type="submit"
             nzType="primary"
-            [disabled]="entity?.isStatic"
+            [disabled]="entity?.isStatic || mutation.pending()"
+            [nzLoading]="mutation.pending()"
             (click)="submit()">
             <i nz-icon
               nzType="save"

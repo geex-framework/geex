@@ -35,6 +35,10 @@ namespace Geex
                     error.RemoveExtensions().WithMessage(validation.Message).WithCode(ValidateRule.ValidationErrorCode),
                 RevisionConflictException conflict =>
                     error.RemoveExtensions().WithMessage(conflict.Message).WithCode(GeexExceptionType.Conflict.Value),
+                Volo.Abp.UserFriendlyException validation =>
+                    error.RemoveExtensions().WithMessage(validation.Message).WithCode(ValidateRule.ValidationErrorCode),
+                BusinessException denied when denied.ExceptionCode == GeexExceptionType.Forbidden.Value =>
+                    error.RemoveExtensions().WithMessage(denied.Message).WithCode(ErrorCodes.Authentication.NotAuthorized),
                 _ => error
             };
         }

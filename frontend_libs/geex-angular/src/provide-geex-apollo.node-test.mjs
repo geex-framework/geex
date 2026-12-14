@@ -80,6 +80,7 @@ describe("provide-geex-apollo", () => {
     assert.match(source, /export function createGeexSilentContextLink/);
     assert.match(source, /export function createGeexWsApolloOptions/);
     assert.match(source, /export function createGeexUploadHttpLink/);
+    assert.match(source, /useMultipart: true,\s+extractFiles:/);
     assert.match(source, /export function provideGeexApollo/);
     assert.match(source, /extract-files\/extractFiles\.mjs/);
     assert.match(source, /enableUpload/);

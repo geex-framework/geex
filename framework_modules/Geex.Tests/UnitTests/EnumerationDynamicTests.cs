@@ -4,6 +4,7 @@ using System.Text.Json;
 using System.Collections.Concurrent;
 using Geex.Bson;
 using Geex.Utilities;
+using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 using MongoDB.Bson;
 using MongoDB.Bson.IO;
@@ -172,7 +173,7 @@ public sealed class EnumerationDynamicTests
     [Fact]
     public void OrdinaryNameValueEnumeration_DoesNotWarnForDynamicCreation()
     {
-        using var logging = new LoggerScope<ParameterlessEnum>();
+        using var logging = new LoggerScope();
         _ = ParameterlessEnum.FromValue(UniqueValue());
         Assert.Empty(logging.Logger.Levels);
     }
@@ -180,7 +181,7 @@ public sealed class EnumerationDynamicTests
     [Fact]
     public void MissingDetails_UseDeclaredDefaultsAndWarnOnlyOnce()
     {
-        using var logging = new LoggerScope<DetailsEnum<UnknownDetailsCase>>();
+        using var logging = new LoggerScope();
         var value = UniqueValue();
         var instance = DetailsEnum<UnknownDetailsCase>.FromValue(value);
 
@@ -205,7 +206,7 @@ public sealed class EnumerationDynamicTests
     [Fact]
     public void ConstructorCanDeriveCompleteDetails_WithoutWarning()
     {
-        using var logging = new LoggerScope<DerivedDetailsEnum>();
+        using var logging = new LoggerScope();
         var value = UniqueValue();
         var instance = DerivedDetailsEnum.FromValue(value);
 
@@ -217,7 +218,7 @@ public sealed class EnumerationDynamicTests
     [Fact]
     public void DefineFirst_PublishesCompleteDetailsWithoutUnknownWarning()
     {
-        using var logging = new LoggerScope<DetailsEnum<DefineFirstCase>>();
+        using var logging = new LoggerScope();
         var name = UniqueValue();
         var value = UniqueValue();
         var details = new Details("complete", 7);
@@ -553,23 +554,11 @@ public sealed class EnumerationDynamicTests
     {
         var value = UniqueValue();
         var child = CompatibleLookupRoot.FromValue<CompatibleLookupChild>(value);
-        var loggerField = typeof(Enumeration<CompatibleLookupRoot>)
-            .GetField("_logger", BindingFlags.NonPublic | BindingFlags.Static)!;
-        var originalLogger = loggerField.GetValue(null);
-        var logger = new RecordingEnumerationLogger();
-        loggerField.SetValue(null, logger);
-
-        try
-        {
-            Assert.Same(child, CompatibleLookupRoot.FromValue(value));
-            Assert.Same(child, CompatibleLookupRoot.FromNameAndValue(value, value));
-            Assert.Contains(logger.Levels, level => level == LogLevel.Warning);
-            Assert.Single(CompatibleLookupRoot.List, item => item.Value == value);
-        }
-        finally
-        {
-            loggerField.SetValue(null, originalLogger);
-        }
+        using var logging = new LoggerScope();
+        Assert.Same(child, CompatibleLookupRoot.FromValue(value));
+        Assert.Same(child, CompatibleLookupRoot.FromNameAndValue(value, value));
+        Assert.Contains(logging.Logger.Levels, level => level == LogLevel.Warning);
+        Assert.Single(CompatibleLookupRoot.List, item => item.Value == value);
     }
 
     [Fact]
@@ -908,7 +897,7 @@ public sealed class EnumerationDynamicTests
     [Fact]
     public async Task ConcurrentDefineThenLookup_NeverPublishesAnUnknownSnapshot()
     {
-        using var logging = new LoggerScope<BlockedDetailsEnum<DefinitionFirstCase>>();
+        using var logging = new LoggerScope();
         var value = UniqueValue();
         var define = Task.Run(() => BlockedDetailsEnum<DefinitionFirstCase>.Define(value, value, new Details("complete", 8)));
         Task<(BlockedDetailsEnum<DefinitionFirstCase> Instance, EnumerationDefinition<Details> Snapshot)>? lookup = null;
@@ -1321,20 +1310,23 @@ public sealed class EnumerationDynamicTests
         static LaterStoredMemberEnum() { }
         private LaterStoredMemberEnum(string name, string value) : base(name, value) { }
     }
-    private sealed class LoggerScope<TEnum> : IDisposable where TEnum : class, IEnumeration
+    private sealed class LoggerScope : IDisposable
     {
-        private readonly FieldInfo _field = typeof(Enumeration<TEnum>)
-            .GetField("_logger", BindingFlags.NonPublic | BindingFlags.Static)!;
-        private readonly object? _original;
+        private readonly IServiceProvider _original = ServiceLocator.Global;
+        private readonly ServiceProvider _provider;
         public RecordingEnumerationLogger Logger { get; } = new();
 
         public LoggerScope()
         {
-            _original = _field.GetValue(null);
-            _field.SetValue(null, Logger);
+            _provider = new ServiceCollection().AddSingleton<ILogger<Enumeration>>(Logger).BuildServiceProvider();
+            ServiceLocator.Global = _provider;
         }
 
-        public void Dispose() => _field.SetValue(null, _original);
+        public void Dispose()
+        {
+            ServiceLocator.Global = _original;
+            _provider.Dispose();
+        }
     }
 
     private static readonly Details UnknownDetails = new("unknown", -1);

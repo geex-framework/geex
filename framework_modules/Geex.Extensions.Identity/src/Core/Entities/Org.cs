@@ -92,10 +92,11 @@ public partial class Org : Entity<Org>, ITenantFilteredEntity, IOrg
     public void SetCode(string newOrgCode)
     {
         var originCode = Code;
-
+        if (originCode == newOrgCode) return;
         var subOrgs = DirectSubOrgs.ToList();
-        this.Code = newOrgCode;
-        foreach (var subOrg in subOrgs) subOrg.SetCode(subOrg.Code.Replace(originCode, newOrgCode));
+        Code = newOrgCode;
+        AddDomainEvent(new OrgCodeChangedEvent(originCode, newOrgCode));
+        foreach (var subOrg in subOrgs) subOrg.SetCode(newOrgCode + subOrg.Code[originCode.Length..]);
     }
 
     /// <param name="cancellation"></param>

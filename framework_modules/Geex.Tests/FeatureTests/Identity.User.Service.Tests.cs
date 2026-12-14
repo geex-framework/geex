@@ -59,7 +59,7 @@ namespace Geex.Tests.FeatureTests
         public async Task PasswordHashingShouldWork()
         {
             // Arrange
-            var plainPassword = "Password123!";
+            var digest = "Password123!".ToMd5().ToLowerInvariant();
             var testUsername = $"hashtest_{ObjectId.GenerateNewId()}";
 
             // Act
@@ -72,7 +72,7 @@ namespace Geex.Tests.FeatureTests
                 {
                     Username = testUsername,
                     Email = $"{testUsername}@test.com",
-                    Password = plainPassword,
+                    Password = digest,
                     Nickname = "Test User",
                     IsEnable = true,
                     RoleIds = new List<string>(),
@@ -83,8 +83,11 @@ namespace Geex.Tests.FeatureTests
                 await uow.SaveChanges();
 
                 // Assert
-                (user as User).Password.ShouldNotBe(plainPassword);
-                var verificationResult = passwordHasher.VerifyHashedPassword(user, (user as User).Password, plainPassword);
+                (user as User).Password.ShouldNotBe(digest);
+                user.CheckPassword(digest).ShouldBeTrue();
+                user.CheckPassword(digest.ToUpperInvariant()).ShouldBeTrue();
+                user.CheckPassword("different".ToMd5()).ShouldBeFalse();
+                var verificationResult = passwordHasher.VerifyHashedPassword(user, (user as User).Password, digest.ToUpperInvariant());
                 verificationResult.ShouldNotBe(PasswordVerificationResult.Failed);
             }
         }

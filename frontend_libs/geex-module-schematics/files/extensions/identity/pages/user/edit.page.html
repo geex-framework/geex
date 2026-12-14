@@ -5,12 +5,12 @@
 <nz-card>
   <nz-spin [nzSpinning]="loading()"
     class="modal-spin">
-    @if (this.createOrEditRequest) {
+    @if (createOrEditRequest(); as formData) {
       <sf #sf
         [autocomplete]="'off'"
         [schema]="schema"
         [mode]="'edit'"
-        [formData]="this.createOrEditRequest()"
+        [formData]="formData"
         [ui]="ui"
         [button]="null">
         <div style="text-align: center;">

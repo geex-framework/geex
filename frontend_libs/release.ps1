@@ -28,11 +28,13 @@ try {
         url = 'git+https://github.com/geex-framework/geex.git'
         directory = "frontend_libs/$(Split-Path $package.path -Leaf)"
       }
-      # Pin internal dependencies before pnpm rewrites workspace ranges in nondeterministic order.
+      # Keep the workspace dependency graph available to pnpm during the clean build.
       foreach ($section in @('dependencies', 'optionalDependencies', 'peerDependencies', 'devDependencies')) {
         if ($manifest[$section]) {
           foreach ($name in @($manifest[$section].Keys)) {
-            if ($names -contains $name) { $manifest[$section][$name] = $Version }
+            if ($names -contains $name) {
+              $manifest[$section][$name] = if ($section -eq 'devDependencies') { "workspace:$Version" } else { $Version }
+            }
           }
         }
       }

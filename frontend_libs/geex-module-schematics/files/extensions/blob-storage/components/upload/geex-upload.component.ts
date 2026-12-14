@@ -188,11 +188,9 @@ export class GeexUploadComponent implements ControlValueAccessor {
     if (!(postFile instanceof Blob)) {
       return Subscription.EMPTY;
     }
-    args.onProgress?.({ percent: 0 }, args.file);
     return attachBlob(this.blobStorage, postFile, args.file.name, this.storageType ?? this.blobStorage.defaultStorageType)
       .subscribe({
         next: blob => {
-          args.onProgress?.({ percent: 100 }, args.file);
           args.onSuccess?.(blob, args.file, null);
         },
         error: error => args.onError?.(error, args.file),

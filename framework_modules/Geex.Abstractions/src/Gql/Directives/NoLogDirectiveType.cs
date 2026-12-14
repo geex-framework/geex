@@ -11,7 +11,7 @@ namespace Geex.Gql.Directives
             protected override void Configure(IDirectiveTypeDescriptor<NoLogDirectiveType> descriptor)
             {
                 descriptor.Name("noLog");
-                descriptor.Location(DirectiveLocation.FieldDefinition);
+                descriptor.Location(DirectiveLocation.Query | DirectiveLocation.Mutation | DirectiveLocation.Subscription);
                 base.Configure(descriptor);
             }
         }
