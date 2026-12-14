@@ -7,6 +7,7 @@ using Geex.Extensions.ApprovalFlows.Requests;
 using Geex.Extensions.Authentication;
 using Geex.Extensions.Identity;
 using Geex.Extensions.Identity.Requests;
+using Geex.Extensions.Messaging.Core.Entities;
 using Geex.Storage;
 using System.Net;
 using System.Net.Http.Json;
@@ -85,6 +86,26 @@ public sealed class ApprovalFlowLifecycleFactory : WebApplicationFactory<Program
 [Collection(ApprovalFlowLifecycleCollection.Name)]
 public sealed class ApprovalFlowLifecycleTests(ApprovalFlowLifecycleFactory factory) : TestsBase(factory)
 {
+    [Fact]
+    public async Task Carbon_copy_records_the_approver_nickname_in_the_recipient_notification()
+    {
+        var setup = await CreateFlow();
+        var result = await Execute(UserClient(setup.Approver),
+            $"mutation {{ carbonCopyApprovalFlowNode(nodeId: \"{setup.NodeId}\", userId: \"{setup.CreatorId}\") {{ id }} }}",
+            expectedStatus: HttpStatusCode.OK);
+        Assert.Null(result["errors"]);
+        Assert.Equal(setup.NodeId, result["data"]!["carbonCopyApprovalFlowNode"]!["id"]!.GetValue<string>());
+
+        using var scope = RootService.CreateScope();
+        var work = scope.ServiceProvider.GetRequiredService<IUnitOfWork>();
+        using var visibility = work.DbContext.DisableAllDataFilters();
+        var flow = work.Query<ApprovalFlow>().Single(x => x.Id == setup.FlowId);
+        var approver = work.Query<IUser>().Single(x => x.Id == setup.ApproverId);
+        var notification = work.Query<Message>().Single(x => x.Title.Contains(flow.Name) && x.Title.Contains("抄送"));
+        Assert.Contains(setup.CreatorId, notification.ToUserIds);
+        Assert.Contains($"审批人 {approver.Nickname} 抄送了", notification.Title);
+    }
+
     [Fact]
     public async Task Cancel_mutation_is_rejected_by_the_public_schema()
     {

@@ -26,3 +26,7 @@ Install `@geexcode/geex-extensions-mocking`, call `provideGeexMocking()` after `
 - `/mocking/sms` SMS inbox
 - `/mocking/wechat/authorize/{token}` public confirm page
 - `/mocking/payments/{token}` public checkout page
+
+## 开发期检查
+
+当 `mockingCapabilities` 返回可用渠道时, 用 `mockSmsMessages` 核对模拟发送记录. 模拟执行结果只代表本地渠道. [模块契约和诊断](https://docs.geexcode.com/docs/main/advanced/extensions/mocking) / [项目检查](https://docs.geexcode.com/docs/main/getting-started/environment-setup#geex-cli).

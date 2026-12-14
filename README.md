@@ -30,6 +30,14 @@ Geex 是一个模块化、业务友好、以绝佳开发体验为终极目标的
 
 详细教程请参考我们的[🔗官方文档](https://docs.geexcode.com/), 或者观看我们的[🔗视频教程](https://www.bilibili.com/video/BV1QF4m1u7iB/)
 
+## 项目检查与诊断
+
+在应用的 `client/admin/ClientApp` 中执行 [`pnpm exec geex doctor` 和 `pnpm exec geex check`](frontend_libs/geex-module-schematics/README.md#project-commands). 前者核对开发环境和 API 就绪状态, 后者检查依赖/模块和强类型客户端. 当更新契约时, 用 `pnpm exec geex check --write` 同步生成物. 加 `--json` 即可在自动化检查中读取同一结果.
+
+### 查询和工作单元
+
+在 Development 中启用 Logging 的 GraphQL Tracing 后, 按操作名和 traceId 查找 `Geex.Data` (事件 3101). `query` 记录 MongoDB 读命令/批量加载计划和是否停用跟踪. `unitOfWork` 区分保存结果/作用域/写命令/数据库确认的提交与中止. 操作携带 `@noLog` 时跳过本次诊断. [字段说明](https://docs.geexcode.com/docs/main/advanced/extensions/logging#operation-diagnostics)
+
 ## 11.0.0 破坏性变更
 
 - 升级身份模块时, 客户端继续提交密码摘要. 创建/注册/重设密码和登录校验统一将摘要转为大写. 如果旧账号曾使用未规范化的摘要入库且无法登录, 需由管理员重设密码. 升级过程保留原有加盐哈希.

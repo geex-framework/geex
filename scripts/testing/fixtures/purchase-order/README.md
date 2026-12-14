@@ -20,7 +20,7 @@ try {
 
 [生成器](../../../../frontend_libs/geex-module-schematics/README.md) 依次处理 suppliers.json 和 purchasing.json. 夹具扩展订单的状态/明细/附件/权限与动作后, 用 purchasing-note.json 追加备注并验证定制代码仍在. 每次生成使用新的隔离副本.
 
-启动刚构建的宿主, 将管理端的 GraphQL Code Generator 和登录回调指向对应的隔离环境. 在模板管理端完成依赖安装, 执行 `pnpm run gqlgen` 和 `pnpm run build`. 从构建结果启动管理端, 在独立浏览器上下文登录测试管理员.
+启动刚构建的宿主, 将管理端的 GraphQL Code Generator 和登录回调指向对应的隔离环境. 在模板管理端完成依赖安装, 执行 `pnpm exec geex check --write` 和 `pnpm run build`. 从构建结果启动管理端, 在独立浏览器上下文登录测试管理员.
 
 ## 执行
 
