@@ -1,0 +1,40 @@
+---
+name: geex-analyzer
+description: 维护 Geex.Analyzer 的 Roslyn 诊断/CodeFix/增量源生成器, 排查 GEEX 误报漏报或生成方法缺失, 核验测试夹具和 NuGet 消费工程实际加载的分析器.
+---
+
+# Geex Analyzer
+
+## 定位实际执行的规则
+
+从一段可复现的 C# 调用和编译结果出发. 记录项目/目标框架/诊断文本与位置, 或缺失的生成符号. 对照 [Analyzer 工程](../../framework_modules/Geex.Analyzer/src/Geex.Analyzer.csproj) 和调用工程的引用, 核实本次编译加载的分析器路径及版本.
+
+- 当遇到 `GEEX003` 时, 对照 [查询分析器](../../framework_modules/Geex.Analyzer/src/Analyzers/NotSupportedQueryAnalyzer.cs) 和 [ValidateAttribute 分析器](../../framework_modules/Geex.Analyzer/src/Analyzers/ValidateAttributeAnalyzer.cs) 的描述符和触发语法.
+- 当遇到 `GEEX004` 或 `GEEX005` 时, 根据消息和符号区分查询规则与 [权限声明规则](../../framework_modules/Geex.Analyzer/src/Analyzers/PermissionStringAnalyzer.cs). 修改编号或抑制配置前查同编号的其他规则和消费方配置.
+- 当诊断标题是 `Invalid permission string format` 时, 追踪构造函数到 `base` 的前缀拼接和最终键值. 按[权限夹具](../../framework_modules/Geex.Analyzer.TestCode/PermissionTests)和[诊断用例](../../framework_modules/Geex.Analyzer.Tests/PermissionStringAnalyzerTests.cs)对照合法声明与重复前缀, 区分分析器对插值的占位值和运行时实际权限键.
+- 当定位其他诊断时, 在 [Analyzers](../../framework_modules/Geex.Analyzer/src/Analyzers) 中核对实际启用的 `DiagnosticAnalyzer`/`SupportedDiagnostics` 和注册回调. 沿语法节点追到语义模型解析的类型/成员, 用同名但不适用的符号检验误报.
+
+## 按产物选择验证方式
+
+**诊断**. 在 [TestCode](../../framework_modules/Geex.Analyzer.TestCode) 放最小触发样例和合法对照, 从 [Tests](../../framework_modules/Geex.Analyzer.Tests) 用 [ProjectBasedAnalyzerVerifier](../../framework_modules/Geex.Analyzer.Tests/ProjectBasedAnalyzerVerifier.cs) 读取相对路径. 核对诊断 ID/级别/参数和数量. 位置影响修复或高亮时显式断言范围, [GeexVerifier](../../framework_modules/Geex.Analyzer.Tests/GeexVerifier.cs) 允许省略位置. 夹具从测试工作目录向上找 `*.sln`, 使用自定义输出目录时检查它能否找到同级的 `Geex.Analyzer.TestCode`.
+
+**代码修复**. 从实际诊断追到 `FixableDiagnosticIds`/诊断属性/定位范围. 例如 [GEEX007](../../framework_modules/Geex.Analyzer/src/Analyzers/AutoBatchLoadDependsOnAnalyzer.cs) 通过 `NavigationPropertyName` 将导航名交给 [修复器](../../framework_modules/Geex.Analyzer/src/CodeFixProviders/AutoBatchLoadDependsOnCodeFixProvider.cs). 同时验证[应报与免报](../../framework_modules/Geex.Analyzer.Tests/AutoBatchLoadDependsOnAnalyzerTests.cs)和[修复后源码](../../framework_modules/Geex.Analyzer.Tests/AutoBatchLoadDependsOnCodeFixProviderTests.cs). 对多处命中核对只改目标成员, 再次分析确认目标诊断消失且未重复添加特性.
+
+**增量生成器**. 从输入类型追到 `AddSource` 的文件名和公开符号, 对照本次生成源码, 并在消费工程编译实际调用. 分析器夹具会跳过部分生成代码检查, 仅跑诊断用例无法证明生成结果可用.
+
+| 生成器 | 开发者应核对的输入与输出 |
+| --- | --- |
+| [IUnitOfWorkCreateMethodGenerator](../../framework_modules/Geex.Analyzer/src/SourceGenerator/IUnitOfWorkCreateMethodGenerator.cs) | 对照 Entity 继承链/公开实例构造函数/末参 `IUnitOfWork` 与生成的 `Create` 重载. 变更类型收集时覆盖 partial 和不同命名空间下的同名类型, 检查缺失或重复生成. |
+| [EnumerationConstantsGenerator](../../framework_modules/Geex.Analyzer/src/SourceGenerator/EnumerationConstantsGenerator.cs) | 对照 Enumeration 派生类型/返回自身类型的公开静态属性/可提取的值和生成的 `Enumerations` 常量. 变更提取逻辑时验证字面量/常量引用与不符合条件的成员. |
+
+## 执行与交付
+
+从仓库根使用 PowerShell 7. 下例运行分析器测试工程, 命令自带构建. 聚焦特定规则时按实际测试类选择筛选式, 核对发现数和执行数.
+
+```powershell
+$results = ".test-evidence/$([guid]::NewGuid().ToString('N'))/runner/analyzer"
+dotnet test ./framework_modules/Geex.Analyzer.Tests/Geex.Analyzer.Tests.csproj -c Release --logger trx --results-directory $results
+if ($LASTEXITCODE) { throw 'Analyzer 构建或测试失败' }
+```
+
+当变更涉及包交付或加载问题时, 开发者应检查本次 `.nupkg` 的 `analyzers/dotnet/cs/Geex.Analyzer.dll` 与构建产物是否一致. 使用隔离消费工程显式引用本次包版本, 核对还原结果和编译器的 `/analyzer:` 输入, 再用触发样例及合法对照重验. [测试工程](../../framework_modules/Geex.Analyzer.Tests/Geex.Analyzer.Tests.csproj) 直接引用源码工程, [BlobStorage](../../framework_modules/Geex.Extensions.BlobStorage/src/Geex.Extensions.BlobStorage.csproj) 则使用包引用. 分开报告诊断/修复/生成调用和包加载的实测范围.
