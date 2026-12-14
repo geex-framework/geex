@@ -43,7 +43,7 @@ namespace Geex.Extensions.BackgroundJob
                 jobState.NextExecutionTime = Cron.GetNextOccurrence(endTime, TimeZoneInfo.Utc);
                 await uow.SaveChanges(cancellationToken);
             }
-            catch (Exception)
+            catch
             {
                 var endTime = DateTimeOffset.Now;
                 var jobState = uow.Query<TState>().FirstOrDefault(x => x.JobName == jobName)
@@ -57,10 +57,6 @@ namespace Geex.Extensions.BackgroundJob
 
                 await uow.SaveChanges(cancellationToken);
                 throw;
-            }
-            finally
-            {
-                scope.Dispose();
             }
         }
 
