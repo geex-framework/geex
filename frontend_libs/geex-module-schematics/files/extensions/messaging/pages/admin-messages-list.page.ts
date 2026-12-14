@@ -1,11 +1,10 @@
 import { Component, inject, OnInit, signal, TemplateRef, viewChild } from "@angular/core";
 import { FormBuilder, Validators } from "@angular/forms";
 import type { STChange, STColumn } from "@delon/abc/st";
-import { geex, GEEX_I18N } from "@geexcode/geex-angular";
+import { geex, GEEX_I18N, GeexMutation } from "@geexcode/geex-angular";
 import { NzMessageService } from "ng-zorro-antd/message";
-import { NzModalService } from "ng-zorro-antd/modal";
 import { SharedModule } from "@/shared/shared.module";
-import type { MessagingBrief } from "../graphql/operations.gql";
+import type { MessagingMessage } from "@geexcode/geex-extensions-messaging";
 
 @Component({
   selector: "app-messaging-admin-list",
@@ -14,14 +13,14 @@ import type { MessagingBrief } from "../graphql/operations.gql";
   templateUrl: "./admin-messages-list.page.html",
 })
 export class MessagingAdminListPage implements OnInit {
+  readonly mutation = new GeexMutation();
   readonly I18N = inject(GEEX_I18N);
   private readonly message = inject(NzMessageService);
-  private readonly modal = inject(NzModalService);
   private readonly fb = inject(FormBuilder);
   private readonly createTpl = viewChild.required<TemplateRef<unknown>>("createTpl");
   private readonly sendTpl = viewChild.required<TemplateRef<unknown>>("sendTpl");
   readonly loading = signal(false);
-  readonly data = signal<MessagingBrief[]>([]);
+  readonly data = signal<MessagingMessage[]>([]);
   readonly total = signal(0);
   pageIndex = 1;
   pageSize = 10;
@@ -33,9 +32,8 @@ export class MessagingAdminListPage implements OnInit {
   readonly sendForm = this.fb.nonNullable.group({
     userIds: ["", Validators.required],
   });
-  private sendTarget: MessagingBrief | null = null;
 
-  readonly columns: Array<STColumn<MessagingBrief>> = [
+  readonly columns: Array<STColumn<MessagingMessage>> = [
     { title: this.I18N.Messaging.columnText, index: "title" },
     { title: this.I18N.Messaging.columnType, index: "messageType" },
     { title: this.I18N.Messaging.columnSeverity, index: "severity" },
@@ -77,16 +75,19 @@ export class MessagingAdminListPage implements OnInit {
 
   openCreate(): void {
     this.createForm.reset({ text: "", severity: "Info" });
-    this.modal.create({
+    this.mutation.openForm({
       nzTitle: this.I18N.Messaging.createModalTitle,
       nzContent: this.createTpl(),
-      nzOnOk: async () => {
+      submit: async () => {
         if (this.createForm.invalid) {
           this.createForm.markAllAsTouched();
           return false;
         }
         const { text, severity } = this.createForm.getRawValue();
-        await geex.messaging.createMessage({ text: text.trim(), severity });
+        const created = await this.mutation.run(
+          () => geex.messaging.createMessage({ text: text.trim(), severity }), message => !!message.id,
+        );
+        if (!created) return false;
         this.message.success(this.I18N.Messaging.createSuccess);
         await this.load();
         return true;
@@ -94,14 +95,13 @@ export class MessagingAdminListPage implements OnInit {
     });
   }
 
-  openSend(item: MessagingBrief): void {
-    this.sendTarget = item;
+  openSend(item: MessagingMessage): void {
     this.sendForm.reset({ userIds: "" });
-    this.modal.create({
+    this.mutation.openForm({
       nzTitle: this.I18N.Messaging.sendModalTitle,
       nzContent: this.sendTpl(),
-      nzOnOk: async () => {
-        if (this.sendForm.invalid || !this.sendTarget) {
+      submit: async () => {
+        if (this.sendForm.invalid) {
           this.sendForm.markAllAsTouched();
           return false;
         }
@@ -113,15 +113,15 @@ export class MessagingAdminListPage implements OnInit {
         if (!toUserIds.length) {
           return false;
         }
-        await geex.messaging.sendMessage({ messageId: this.sendTarget.id, toUserIds });
+        if (!(await this.mutation.run(() => geex.messaging.sendMessage({ messageId: item.id, toUserIds }), ok => ok === true))) return false;
         this.message.success(this.I18N.Messaging.sendSuccess);
         return true;
       },
     });
   }
 
-  async remove(item: MessagingBrief): Promise<void> {
-    await geex.messaging.deleteMessage(item.id);
+  async remove(item: MessagingMessage): Promise<void> {
+    if (!(await this.mutation.run(() => geex.messaging.deleteMessage(item.id), ok => ok === true))) return;
     this.message.success(this.I18N.Messaging.deleteSuccess);
     await this.load();
   }

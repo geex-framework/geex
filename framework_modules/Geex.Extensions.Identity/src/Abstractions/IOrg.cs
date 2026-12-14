@@ -1,5 +1,6 @@
 ﻿using System.Collections.Generic;
 using System.Linq;
+using Geex.Extensions.Identity.Requests;
 using Geex.MultiTenant;
 
 namespace Geex.Extensions.Identity
@@ -87,10 +88,7 @@ namespace Geex.Extensions.Identity
         /// <summary>
         ///     更新组织信息
         /// </summary>
-        /// <param name="name">组织名称</param>
-        /// <param name="code">组织编码</param>
-        /// <param name="orgType">组织类型</param>
-        void UpdateOrg(string? name = null, string? code = null, OrgTypeEnum? orgType = null);
+        void UpdateOrg(UpdateOrgRequest request);
 
         /// <summary>
         ///     移动组织到新的父级

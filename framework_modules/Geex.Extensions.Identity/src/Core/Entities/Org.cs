@@ -4,6 +4,7 @@ using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 
+using Geex.Extensions.Identity.Requests;
 using Geex.MultiTenant;
 using Geex.Storage;
 using Geex.Validation;
@@ -119,19 +120,16 @@ public partial class Org : Entity<Org>, ITenantFilteredEntity, IOrg
     /// <summary>
     ///     更新组织信息
     /// </summary>
-    /// <param name="name">组织名称</param>
-    /// <param name="code">组织编码</param>
-    /// <param name="orgType">组织类型</param>
-    public void UpdateOrg(string? name = null, string? code = null, OrgTypeEnum? orgType = null)
+    public void UpdateOrg(UpdateOrgRequest request)
     {
-        if (!name.IsNullOrEmpty())
-            Name = name;
+        if (request.Name.HasValue && string.IsNullOrWhiteSpace(request.Name.Value) ||
+            request.Code.HasValue && string.IsNullOrWhiteSpace(request.Code.Value) ||
+            request.OrgType is { HasValue: true, Value: null })
+            throw new BusinessException(GeexExceptionType.ValidationFailed, message: "组织名称/编码/类型不能为空.");
 
-        if (!code.IsNullOrEmpty() && code != Code)
-            SetCode(code);
-
-        if (orgType != null)
-            OrgType = orgType;
+        if (request.Name.HasValue) Name = request.Name.Value!;
+        if (request.Code.HasValue && request.Code.Value != Code) SetCode(request.Code.Value!);
+        if (request.OrgType.HasValue) OrgType = request.OrgType.Value!;
     }
 
     /// <summary>

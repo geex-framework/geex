@@ -24,6 +24,7 @@
               nzTheme="outline"></i>{{ I18N.Identity.user.resetPassword }}</button>
             }
             <nz-modal [(nzVisible)]="isVisible"
+              [nzOkLoading]="mutation.pending()"
               [nzTitle]="I18N.Identity.user.resetPassword"
               (nzOnOk)="handleOk()"
               (nzOnCancel)="handleCancel()">
@@ -44,7 +45,8 @@
         <button nz-button
           type="submit"
           nzType="primary"
-          [disabled]="!sf.valid"
+          [disabled]="!sf.valid || mutation.pending()"
+          [nzLoading]="mutation.pending() && !isVisible()"
           (click)="submit(sf.value)"><i nz-icon
           nzType="save"
         nzTheme="outline"></i>{{ I18N.Common.action.save }}</button>

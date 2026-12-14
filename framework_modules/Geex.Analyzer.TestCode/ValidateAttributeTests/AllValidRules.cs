@@ -7,6 +7,10 @@ namespace Geex.Analyzer.TestCode.ValidateAttributeTests
     // 测试所有支持的有效验证规则
     public class AllValidRulesTest
     {
+        [Validate(nameof(ValidateRule.ObjectId))]
+        [Validate("ObjectId")]
+        public string ReferenceId { get; set; }
+
         // 字符串验证规则
         [Validate(nameof(ValidateRule.Email))]
         public string Email { get; set; }

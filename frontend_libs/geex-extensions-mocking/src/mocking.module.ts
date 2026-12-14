@@ -99,12 +99,13 @@ export function createMockingModule(injector: Injector): MockingModule {
           createMockWechatAuthorization: { token: string; qrSvg: string; redirectUri: string; state: string };
         }>({
           mutation: CREATE_MOCK_WECHAT_AUTHORIZATION,
+          errorPolicy: "none",
           variables: { request: { redirectUri, state } },
         }),
       );
 
       const auth = created.data?.createMockWechatAuthorization;
-      if (!auth) {
+      if (!auth?.token || !auth.qrSvg) {
         throw new Error("Failed to create mock WeChat authorization.");
       }
 

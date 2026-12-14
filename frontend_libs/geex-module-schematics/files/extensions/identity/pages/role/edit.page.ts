@@ -69,35 +69,32 @@ export class RoleEditComponent extends RoutedComponent<RoleEditComponentParams> 
   }
 
   async submit(): Promise<void> {
-    if (!!!this.id) {
-      const newRole = await this.apollo
-        .mutate({
-          mutation: createRole,
-          variables: {
-            request: {
-              roleName: this.paramsForm.value.roleName,
-              roleCode: this.paramsForm.value.roleName,
-            } as CreateRoleRequest,
-          },
-          refetchQueries: [roleLists],
-        })
-        .firstValuePromise();
-      this.paramsForm.controls.id.setValue(newRole.data.createRole.id);
+    if (!this.paramsForm.value.id) {
+      const newRole = await this.mutation.run(
+        createRole,
+        {
+          request: {
+            roleName: this.paramsForm.value.roleName,
+            roleCode: this.paramsForm.value.roleName,
+          } as CreateRoleRequest,
+        },
+        data => !!data.createRole?.id,
+      );
+      if (!newRole) return;
+      this.paramsForm.controls.id.setValue(newRole.createRole.id);
     }
 
-    await this.apollo
-      .mutate({
-        mutation: authorize,
-        variables: {
-          request: {
-            authorizeTargetType: AuthorizeTargetType.Role,
-            target: this.paramsForm.value.id,
-            allowedPermissions: this.allowedPermissions as AppPermission[],
-          },
-          // severity: value.severity,
+    if (!(await this.mutation.run(
+      authorize,
+      {
+        request: {
+          authorizeTargetType: AuthorizeTargetType.Role,
+          target: this.paramsForm.value.id,
+          allowedPermissions: this.allowedPermissions as AppPermission[],
         },
-      })
-      .firstValuePromise();
+      },
+      data => data.authorize === true,
+    ))) return;
     this.msgSrv.success(this.I18N.Identity.role.updateSuccess);
     // await this.router.navigate(["/identity/role"], { relativeTo: this.route });
     await this.router.navigate(["/identity/role"], { relativeTo: this.route, replaceUrl: true, forceReload: true });

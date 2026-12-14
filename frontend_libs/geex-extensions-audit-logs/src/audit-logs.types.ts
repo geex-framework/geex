@@ -1,4 +1,5 @@
 import type { GeexModule } from "@geexcode/geex-angular";
+import type { GQL_DELETE_AUDIT_LOGS } from "./graphql";
 import type { DocumentNode } from "graphql";
 
 export interface AuditLogItem {
@@ -20,7 +21,7 @@ export interface AuditLogsModule extends GeexModule<{
   deleteAuditLogs(ids: string[]): Promise<number>;
   readonly documents: {
     auditLogs: DocumentNode;
-    deleteAuditLogs: DocumentNode;
+    deleteAuditLogs: typeof GQL_DELETE_AUDIT_LOGS;
   };
 }> {}
 

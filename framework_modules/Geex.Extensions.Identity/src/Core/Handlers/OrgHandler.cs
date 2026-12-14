@@ -123,7 +123,7 @@ namespace Geex.Extensions.Identity.Core.Handlers
         public virtual async Task<IOrg> Handle(UpdateOrgRequest request, CancellationToken cancellationToken)
         {
             var org = await Uow.Query<Org>().OneAsync(request.Id, cancellationToken: cancellationToken);
-            org.UpdateOrg(request.Name, request.Code, request.OrgType);
+            org.UpdateOrg(request);
             return org;
         }
 
@@ -153,7 +153,7 @@ namespace Geex.Extensions.Identity.Core.Handlers
                 if (existingOrg != null)
                 {
                     // 更新现有组织
-                    existingOrg.UpdateOrg(orgItem.Name, orgItem.Code, orgItem.OrgType);
+                    existingOrg.UpdateOrg(UpdateOrgRequest.New(existingOrg.Id, orgItem.Name, orgItem.Code, orgItem.OrgType));
                     createdOrgs.Add(existingOrg);
                 }
                 else

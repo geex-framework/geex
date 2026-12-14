@@ -116,7 +116,7 @@ namespace Geex.Extensions.Identity.Core.Entities
         [HotChocolate.GraphQLIgnore]
         public void ScheduleDeactivation(string? date, DateTimeOffset now)
         {
-            if (string.IsNullOrEmpty(date))
+            if (date == null)
             {
                 DeactivationDate = null;
                 DeactivationAt = null;

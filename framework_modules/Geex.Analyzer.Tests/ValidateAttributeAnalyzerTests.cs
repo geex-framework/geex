@@ -22,13 +22,13 @@ namespace Geex.Analyzer.Tests
         [Fact]
         public async Task InvalidValidateRule_ShouldReportDiagnostic()
         {
-            // 测试无效的 ValidateRule 应该报告 GEEX003 诊断
+            // 测试无效的 ValidateRule 应该报告 GEEX008 诊断
             var expectedDiagnostics = new[]
             {
-                DiagnosticResultBuilder.Create("GEEX003")
+                DiagnosticResultBuilder.Create("GEEX008")
                     .WithArguments("Null"),
 
-                DiagnosticResultBuilder.Create("GEEX003")
+                DiagnosticResultBuilder.Create("GEEX008")
                     .WithArguments("RuleKey")
             };
 
@@ -45,22 +45,22 @@ namespace Geex.Analyzer.Tests
         [Fact]
         public async Task StringLiteralValidateRule_InvalidRule_ShouldReportDiagnostic()
         {
-            // 测试无效的字符串字面量验证规则应该报告 GEEX003 诊断
+            // 测试无效的字符串字面量验证规则应该报告 GEEX008 诊断
             var expectedDiagnostics = new[]
             {
-                DiagnosticResultBuilder.Create("GEEX003")
+                DiagnosticResultBuilder.Create("GEEX008")
                     .WithArguments("InvalidRule"),
 
-                DiagnosticResultBuilder.Create("GEEX003")
+                DiagnosticResultBuilder.Create("GEEX008")
                     .WithArguments("InvalidRule"),
 
-                DiagnosticResultBuilder.Create("GEEX003")
+                DiagnosticResultBuilder.Create("GEEX008")
                     .WithArguments("AnotherInvalidRule"),
 
-                DiagnosticResultBuilder.Create("GEEX003")
+                DiagnosticResultBuilder.Create("GEEX008")
                     .WithArguments("NotExistingRule"),
 
-                DiagnosticResultBuilder.Create("GEEX003")
+                DiagnosticResultBuilder.Create("GEEX008")
                     .WithArguments("WrongRuleName")
             };
 
@@ -80,10 +80,10 @@ namespace Geex.Analyzer.Tests
             // 测试混合使用有效和无效规则，只有无效规则应该报告诊断
             var expectedDiagnostics = new[]
             {
-                DiagnosticResultBuilder.Create("GEEX003")
+                DiagnosticResultBuilder.Create("GEEX008")
                     .WithArguments("Null"),
 
-                DiagnosticResultBuilder.Create("GEEX003")
+                DiagnosticResultBuilder.Create("GEEX008")
                     .WithArguments("AnotherInvalidRule")
             };
 
@@ -97,11 +97,11 @@ namespace Geex.Analyzer.Tests
             var expectedDiagnostics = new[]
             {
                 // 空字符串规则
-                DiagnosticResultBuilder.Create("GEEX003")
+                DiagnosticResultBuilder.Create("GEEX008")
                     .WithArguments(""),
 
                 // 只有参数没有规则名
-                DiagnosticResultBuilder.Create("GEEX003")
+                DiagnosticResultBuilder.Create("GEEX008")
                     .WithArguments("")
             };
 
@@ -129,33 +129,33 @@ namespace Geex.Analyzer.Tests
             var expectedDiagnostics = new[]
             {
                 // nameof 方式的无效规则
-                DiagnosticResultBuilder.Create("GEEX003")
+                DiagnosticResultBuilder.Create("GEEX008")
                     .WithArguments("Null"),
 
-                DiagnosticResultBuilder.Create("GEEX003")
+                DiagnosticResultBuilder.Create("GEEX008")
                     .WithArguments("RuleKey"),
 
                 // 字符串字面量方式的无效规则
-                DiagnosticResultBuilder.Create("GEEX003")
+                DiagnosticResultBuilder.Create("GEEX008")
                     .WithArguments("InvalidRule"),
 
-                DiagnosticResultBuilder.Create("GEEX003")
+                DiagnosticResultBuilder.Create("GEEX008")
                     .WithArguments("InvalidRule"),
 
-                DiagnosticResultBuilder.Create("GEEX003")
+                DiagnosticResultBuilder.Create("GEEX008")
                     .WithArguments("AnotherInvalidRule"),
 
-                DiagnosticResultBuilder.Create("GEEX003")
+                DiagnosticResultBuilder.Create("GEEX008")
                     .WithArguments("NotExistingRule"),
 
-                DiagnosticResultBuilder.Create("GEEX003")
+                DiagnosticResultBuilder.Create("GEEX008")
                     .WithArguments("WrongRuleName"),
 
                 // 空字符串和只有参数的无效规则
-                DiagnosticResultBuilder.Create("GEEX003")
+                DiagnosticResultBuilder.Create("GEEX008")
                     .WithArguments(""),
 
-                DiagnosticResultBuilder.Create("GEEX003")
+                DiagnosticResultBuilder.Create("GEEX008")
                     .WithArguments("")
             };
 

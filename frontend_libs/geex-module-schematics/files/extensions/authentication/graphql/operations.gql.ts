@@ -106,4 +106,3 @@ export const validateSmsCaptcha = gql`
   )
 }
     ` as unknown as DocumentNode<validateSmsCaptchaResult, validateSmsCaptchaVariables>;
-

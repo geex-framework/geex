@@ -1,3 +1,4 @@
+import { GeexMutation } from "@geexcode/geex-angular";
 import { ChangeDetectorRef, Component, inject, OnInit, signal } from "@angular/core";
 import { FormArray, FormControl, FormGroup, Validators } from "@angular/forms";
 import { ActivatedRoute, Router } from "@angular/router";
@@ -18,6 +19,7 @@ import { SharedModule } from "@/shared/shared.module";
   templateUrl: "./edit.page.html",
 })
 export class InboxEditPage implements OnInit {
+  readonly mutation = new GeexMutation();
   readonly I18N = inject(GEEX_I18N);
   private readonly apollo = inject(Apollo);
   private readonly route = inject(ActivatedRoute);
@@ -109,27 +111,26 @@ export class InboxEditPage implements OnInit {
     const value = this.form.getRawValue();
     this.saving.set(true);
     try {
-      await this.apollo
-        .mutate({
-          mutation: editApprovalFlow,
-          variables: {
-            request: {
-              id: this.id,
-              name: value.name,
-              description: value.description,
-              nodes: value.nodes.map((node: ApprovalFlowNodeFormValue, index: number) => ({
-                id: node.id,
-                name: node.name,
-                description: node.description,
-                auditUserId: node.auditUserId,
-                auditRole: node.auditRole || null,
-                index,
-                carbonCopyUserIds: node.carbonCopyUserIds ?? [],
-              })),
-            },
+      if (!(await this.mutation.run(
+        editApprovalFlow,
+        {
+          request: {
+            id: this.id,
+            name: value.name,
+            description: value.description,
+            nodes: value.nodes.map((node: ApprovalFlowNodeFormValue, index: number) => ({
+              id: node.id,
+              name: node.name,
+              description: node.description,
+              auditUserId: node.auditUserId,
+              auditRole: node.auditRole || null,
+              index,
+              carbonCopyUserIds: node.carbonCopyUserIds ?? [],
+            })),
           },
-        })
-        .firstValuePromise();
+        },
+        data => !!data.editApprovalFlow?.id,
+      ))) return;
       this.form.markAsPristine();
       this.message.success(this.I18N.ApprovalFlows.saveSuccess);
       await this.router.navigate(["/approval-flows/inbox", this.id], { queryParamsHandling: "preserve" });

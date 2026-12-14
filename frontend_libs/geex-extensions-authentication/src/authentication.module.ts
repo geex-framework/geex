@@ -109,6 +109,7 @@ export function createAuthenticationModule(injector: Injector): AuthenticationMo
             .get(Apollo)
             .mutate<FederateAuthResponse>({
               mutation: GQL_FEDERATE_AUTH,
+              errorPolicy: "none",
               variables: {
                 code: oAuthService.getAccessToken(),
                 loginProvider: profile.login_provider,

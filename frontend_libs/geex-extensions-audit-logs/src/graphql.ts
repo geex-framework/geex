@@ -1,3 +1,4 @@
+import type { TypedDocumentNode } from "apollo-angular";
 import gql from "graphql-tag";
 
 export const GQL_AUDIT_LOGS = gql`
@@ -17,8 +18,8 @@ export const GQL_AUDIT_LOGS = gql`
   }
 `;
 
-export const GQL_DELETE_AUDIT_LOGS = gql`
-  mutation deleteAuditLogs($request: DeleteAuditLogsRequest!) {
-    deleteAuditLogs(request: $request)
+export const GQL_DELETE_AUDIT_LOGS: TypedDocumentNode<{ deleteAuditLogs: number }, { ids: string[] }> = gql`
+  mutation deleteAuditLogs($ids: [String!]!) {
+    deleteAuditLogs(request: { ids: $ids })
   }
 `;

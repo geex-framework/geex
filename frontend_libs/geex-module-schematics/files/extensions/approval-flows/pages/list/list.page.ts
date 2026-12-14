@@ -1,3 +1,4 @@
+import { GeexMutation } from "@geexcode/geex-angular";
 import { ChangeDetectorRef, Component, inject, OnInit, signal } from "@angular/core";
 import { Router } from "@angular/router";
 import type { STChange, STColumn } from "@delon/abc/st";
@@ -23,6 +24,7 @@ import { SharedModule } from "@/shared/shared.module";
   templateUrl: "./list.page.html",
 })
 export class ApprovalFlowTemplateListPage implements OnInit {
+  readonly mutation = new GeexMutation();
   readonly I18N = inject(GEEX_I18N);
   private readonly apollo = inject(Apollo);
   private readonly message = inject(NzMessageService);
@@ -110,7 +112,11 @@ export class ApprovalFlowTemplateListPage implements OnInit {
   }
 
   async delete(id: string): Promise<void> {
-    await this.apollo.mutate({ mutation: deleteApprovalFlowTemplate, variables: { ids: [id] } }).firstValuePromise();
+    if (!(await this.mutation.run(
+      deleteApprovalFlowTemplate,
+      { ids: [id] },
+      data => data.deleteApprovalFlowTemplate === true,
+    ))) return;
     this.message.success(this.I18N.ApprovalFlows.deleteSuccess);
     await this.load();
   }

@@ -30,6 +30,13 @@ Geex 是一个模块化、业务友好、以绝佳开发体验为终极目标的
 
 详细教程请参考我们的[🔗官方文档](https://docs.geexcode.com/), 或者观看我们的[🔗视频教程](https://www.bilibili.com/video/BV1QF4m1u7iB/)
 
+## 11.0.0 破坏性变更
+
+- 编辑用户/角色/组织/消息时, 用 `HotChocolate.Optional<T?>` 表达可省略的字段. 当调用方省略字段时, 实体保留原值. 可清空的标量接受 `null`, 集合用 `[]` 清空. 非空字段和集合显式传入 `null` 时返回校验错误. GraphQL 将业务校验异常 `ValidationFailed` 映射到 HTTP 400 和 `errors[].extensions.code` 中的 `VALIDATION_ERROR`. `false` 和 `0` 是有效输入. 创建/整项替换和独立指令沿用各自的业务契约.
+- 角色和组织的多参数更新分别改为 `IRole.UpdateRole(UpdateRoleRequest request)` 和 `IOrg.UpdateOrg(UpdateOrgRequest request)`. 本次变更不调整实体的持久化结构. 迁移项目时检查调用方, 从更新后的宿主 Schema 重新生成操作类型.
+- 当管理端提交 Mutation 时, Apollo 默认拒绝带 GraphQL 错误的结果. 将字符串批量调用迁移到[类型化操作与业务确认](frontend_libs/geex-angular/README.md#saving-and-confirming-changes-in-1100), 并核对[模块注册表和模板名称](frontend_libs/geex-module-schematics/README.md).
+- MediatX 用法提示 `GEEX001`/`GEEX002` 默认为 Info. 校验规则名为 `GEEX008`, 权限格式/权限声明为 `GEEX009`/`GEEX010`. 对诊断编号有显式配置的项目需同步核对.
+
 ## 仓库文档
 
 - 开发指南: [项目结构与实体 partial 约定](private/platform_v2/client/docs/ClientApp/docs/getting-started/project-structure.md).

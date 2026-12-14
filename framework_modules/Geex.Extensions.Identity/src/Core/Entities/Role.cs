@@ -1,4 +1,5 @@
-﻿using System;
+﻿using Geex.Extensions.Identity.Requests;
+using System;
 using System.Collections.Generic;
 using Geex.Validation;
 using System.Linq;
@@ -56,31 +57,21 @@ namespace Geex.Extensions.Identity.Core.Entities
         /// <summary>
         ///     更新角色信息
         /// </summary>
-        /// <param name="name">角色名称</param>
-        /// <param name="code">角色编码</param>
-        /// <param name="description">角色描述</param>
-        /// <param name="isDefault">是否默认角色</param>
-        /// <param name="isStatic">是否静态角色</param>
-        /// <param name="isEnabled">是否启用</param>
-        public void UpdateRole(string? name = null, string? code = null, string? description = null, bool? isDefault = null, bool? isStatic = null, bool? isEnabled = null)
+        public void UpdateRole(UpdateRoleRequest request)
         {
-            if (!name.IsNullOrEmpty())
-                Name = name;
+            if (request.Name.HasValue && string.IsNullOrWhiteSpace(request.Name.Value) ||
+                request.Code.HasValue && string.IsNullOrWhiteSpace(request.Code.Value) ||
+                request.IsDefault is { HasValue: true, Value: null } ||
+                request.IsStatic is { HasValue: true, Value: null } ||
+                request.IsEnabled is { HasValue: true, Value: null })
+                throw new BusinessException(GeexExceptionType.ValidationFailed, message: "角色名称/编码/状态不能为空.");
 
-            if (!code.IsNullOrEmpty())
-                Code = code;
-
-            if (description != null)
-                Description = description;
-
-            if (isDefault.HasValue)
-                IsDefault = isDefault.Value;
-
-            if (isStatic.HasValue)
-                IsStatic = isStatic.Value;
-
-            if (isEnabled.HasValue)
-                IsEnabled = isEnabled.Value;
+            if (request.Name.HasValue) Name = request.Name.Value!;
+            if (request.Code.HasValue) Code = request.Code.Value!;
+            if (request.Description.HasValue) Description = request.Description.Value;
+            if (request.IsDefault is { HasValue: true, Value: bool isDefault }) IsDefault = isDefault;
+            if (request.IsStatic is { HasValue: true, Value: bool isStatic }) IsStatic = isStatic;
+            if (request.IsEnabled is { HasValue: true, Value: bool isEnabled }) IsEnabled = isEnabled;
         }
 
         /// <summary>

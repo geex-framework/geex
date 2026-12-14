@@ -105,3 +105,22 @@ describe("provide-geex-apollo", () => {
     assert.match(api, /identity-claims/);
   });
 });
+
+for (const [label, file] of [
+  ["source", path.join(__dirname, "provide-geex-apollo.ts")],
+  ["built package", path.join(__dirname, "../dist/fesm2022/geexcode-geex-angular.mjs")],
+]) {
+  it(`${label} rejects a mutation with partial data and GraphQL errors`, async () => {
+    const defaultOptions = loadDefaultOptions(file);
+    assert.equal(defaultOptions.query.errorPolicy, "ignore");
+    assert.equal(defaultOptions.watchQuery.errorPolicy, "ignore");
+    const client = new ApolloClient({
+      cache: new InMemoryCache(), defaultOptions,
+      link: new ApolloLink(() => new Observable(observer => {
+        observer.next({ data: { save: true }, errors: [{ message: "rollback" }] });
+        observer.complete();
+      })),
+    });
+    await assert.rejects(client.mutate({ mutation: gql`mutation Save { save }` }), /rollback/);
+  });
+}

@@ -8,5 +8,5 @@ export default {
   columnClientIp: "Client IP",
   columnCreatedOn: "Created",
   batchDelete: "Batch delete",
-  deleteSuccess: "Deleted",
+  confirmDelete: "Delete the selected audit logs?",
 };

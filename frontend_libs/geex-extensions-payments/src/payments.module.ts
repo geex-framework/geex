@@ -69,55 +69,61 @@ export function createPaymentsModule(injector: Injector): PaymentsModule {
       const res = await firstValueFrom(
         apollo().mutate<{ closePayment: PaymentItem }>({
           mutation: GQL_CLOSE_PAYMENT,
+          errorPolicy: "none",
           variables: { request: { clientSn } },
         }),
       );
-      return res.data?.closePayment ?? null;
+      return res.data?.closePayment?.id ? res.data.closePayment : null;
     },
     async revokePayment(clientSn: string) {
       const res = await firstValueFrom(
         apollo().mutate<{ revokePayment: PaymentItem }>({
           mutation: GQL_REVOKE_PAYMENT,
+          errorPolicy: "none",
           variables: { request: { clientSn } },
         }),
       );
-      return res.data?.revokePayment ?? null;
+      return res.data?.revokePayment?.id ? res.data.revokePayment : null;
     },
     async syncPayment(clientSn: string) {
       const res = await firstValueFrom(
         apollo().mutate<{ syncPayment: PaymentItem }>({
           mutation: GQL_SYNC_PAYMENT,
+          errorPolicy: "none",
           variables: { request: { clientSn } },
         }),
       );
-      return res.data?.syncPayment ?? null;
+      return res.data?.syncPayment?.id ? res.data.syncPayment : null;
     },
     async createPayment(input: CreatePaymentInput) {
       const res = await firstValueFrom(
         apollo().mutate<{ createPayment: { payment: PaymentItem; prepay?: { outTradeNo?: string | null; codeUrl?: string | null } } }>({
           mutation: GQL_CREATE_PAYMENT,
+          errorPolicy: "none",
           variables: { request: input },
         }),
       );
-      return res.data?.createPayment ?? null;
+      return res.data?.createPayment?.payment?.id ? res.data.createPayment : null;
     },
     async createPaymentRefund(clientSn: string, amount: number) {
       const res = await firstValueFrom(
         apollo().mutate<{ createPaymentRefund: PaymentRefundItem }>({
           mutation: GQL_CREATE_PAYMENT_REFUND,
+          errorPolicy: "none",
           variables: { request: { clientSn, amount } },
         }),
       );
-      return res.data?.createPaymentRefund ?? null;
+      return res.data?.createPaymentRefund?.id ? res.data.createPaymentRefund : null;
     },
     async syncPaymentRefund(refundRequestNo: string) {
       const res = await firstValueFrom(
         apollo().mutate<{ syncPaymentRefund: PaymentRefundItem }>({
           mutation: GQL_SYNC_PAYMENT_REFUND,
+          errorPolicy: "none",
           variables: { request: { refundRequestNo } },
         }),
       );
-      return res.data?.syncPaymentRefund ?? null;
+      return res.data?.syncPaymentRefund?.id ? res.data.syncPaymentRefund : null;
     },
     init: async () => undefined,
   };

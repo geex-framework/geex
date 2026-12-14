@@ -49,6 +49,9 @@ namespace Geex.Analyzer.Tests
         {
             var additionalReferences = new List<MetadataReference>
             {
+                MetadataReference.CreateFromFile(typeof(MediatX.IMediator).Assembly.Location),
+                MetadataReference.CreateFromFile(typeof(MediatR.IMediator).Assembly.Location),
+                MetadataReference.CreateFromFile(typeof(MediatR.IRequest).Assembly.Location),
                 MetadataReference.CreateFromFile(typeof(ValidateRule).Assembly.Location),
                 MetadataReference.CreateFromFile(typeof(EntityBase<>).Assembly.Location),
                 MetadataReference.CreateFromFile(typeof(UseAutoBatchLoadExtensions).Assembly.Location),

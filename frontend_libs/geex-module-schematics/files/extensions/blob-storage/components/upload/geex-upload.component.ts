@@ -16,8 +16,7 @@ import {
   UploadFilter,
 } from "ng-zorro-antd/upload";
 import { NzUploadModule } from "ng-zorro-antd/upload";
-import { Observable, Subscription } from "rxjs";
-import { switchMap } from "rxjs/operators";
+import { from, Observable, Subscription } from "rxjs";
 
 import { GEEX_I18N, geex } from "@geexcode/geex-angular";
 import { attachBlob } from "@geexcode/geex-extensions-blob-storage";
@@ -142,29 +141,25 @@ export class GeexUploadComponent implements ControlValueAccessor {
     return _.get(file.response, this.resReName, file.response);
   }
 
-  handleRemove = (file: NzUploadFile): boolean | Observable<boolean> => {
-    this.fileList = this.fileList.filter(f => f.uid !== file.uid);
-    this.onChange(this.pureValue(this.fileList));
-    if (this.deleteRemoteFile) {
-      return this.deleteRemoteFile.pipe(
-        switchMap(isDelete => {
-          if (isDelete === true) {
-            const ids = [file.uid];
-            return geex.blobStorage
-              .delete({
-                request: {
-                  ids,
-                  storageType: this.storageType ?? this.blobStorage.defaultStorageType,
-                },
-              })
-              .then(() => true);
+  handleRemove = (file: NzUploadFile): Observable<boolean> =>
+    from(
+      (async () => {
+        const deleteRemote = this.deleteRemoteFile;
+        if (deleteRemote && (await deleteRemote.firstValuePromise()) === true) {
+          if (!file.uid) return false;
+          try {
+            await geex.blobStorage.delete({
+              request: { ids: [file.uid], storageType: this.storageType ?? this.blobStorage.defaultStorageType },
+            });
+          } catch {
+            return false;
           }
-          return Promise.resolve(true);
-        }),
-      );
-    }
-    return true;
-  };
+        }
+        this.fileList = this.fileList.filter(f => f.uid !== file.uid);
+        this.onChange(this.pureValue(this.fileList));
+        return true;
+      })(),
+    );
 
   handlePreview = (file: NzUploadFile): void => {
     const _url = file.thumbUrl || file.url;

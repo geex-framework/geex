@@ -94,24 +94,32 @@ describe("generated attachment upload flows", () => {
 });
 
 describe("generated upload component removal", () => {
-  for (const decision of [undefined, false, true]) {
+  for (const decision of [undefined, false, true, "failed"]) {
     it(`only deletes the resource for explicit true (decision: ${decision})`, async () => {
       const runner = new SchematicTestRunner("geex-module-schematics", collectionPath);
       const tree = await runner.runSchematic("add-module", { name: "blob-storage", path: "src/app/modules" }, createAppTree());
       const source = tree.read("src/app/modules/blob-storage/components/upload/geex-upload.component.ts").toString("utf8");
       const callback = source.slice(source.indexOf("  handleRemove ="), source.indexOf("  handlePreview ="))
-        .replace("(file: NzUploadFile): boolean | Observable<boolean>", "(file)");
+        .replace("(file: NzUploadFile): Observable<boolean>", "(file)");
       const deletions = [];
-      const storage = { defaultStorageType: "Db", delete: async request => deletions.push(request) };
-      const context = { geex: { blobStorage: storage }, switchMap: project => project };
+      const storage = { defaultStorageType: "Db", delete: async request => {
+        if (decision === "failed") throw new Error("not confirmed");
+        deletions.push(request);
+      } };
+      const context = { geex: { blobStorage: storage }, from: promise => promise };
       vm.runInNewContext(`class Upload { ${callback} }\nglobalThis.Upload = Upload;`, context);
       const instance = new context.Upload();
       instance.blobStorage = storage;
       instance.fileList = [{ uid: "shared" }, { uid: "other" }];
       instance.pureValue = files => files.map(file => file.uid);
       instance.onChange = value => { instance.value = value; };
-      instance.deleteRemoteFile = decision === undefined ? undefined : { pipe: project => project(decision) };
-      assert.equal(await instance.handleRemove({ uid: "shared" }), true);
+      instance.deleteRemoteFile = decision === undefined ? undefined : { firstValuePromise: async () => decision === "failed" || decision };
+      assert.equal(await instance.handleRemove({ uid: "shared" }), decision !== "failed");
+      if (decision === "failed") {
+        assert.equal(instance.fileList.length, 2);
+        assert.equal(instance.value, undefined);
+        return;
+      }
       assert.deepEqual(Array.from(instance.value), ["other"]);
       assert.equal(deletions.length, decision === true ? 1 : 0);
     });
@@ -215,6 +223,45 @@ export const moduleI18nZhCN = pickModuleI18n("zh-CN");`);
     assert.match(generated.read("src/app/modules/module-registry.ts").toString("utf8"), /Favorites: favorites\.i18n\[locale\]/);
   });
 
+  it("repairs a partial registration in the correct multiline menu exactly once", async () => {
+    const runner = new SchematicTestRunner("geex-module-schematics", collectionPath);
+    const path = "src/app/modules/module-registry.ts";
+    const app = createAppTree();
+    app.overwrite(path, `import * as tasks from './tasking';
+export const installedModules = { tasks } as const;
+export const authenticatedModuleChildren: Routes = [];
+export const defaultMenus: Menu[] = [
+  { children: [...examples.menuContribution] },
+  {
+    i18n: 'Common.menu.systemConfig',
+    children: [
+      ...settings.menuContribution, // keep this comment
+      ...identity.menuContribution
+    ]
+  }
+];
+function pickModuleI18n(language) { return { Settings: settings.i18n[language] }; }`);
+    const options = { name: "tasking", path: "src/app/modules", force: true };
+    const first = await runner.runSchematic("add-module", options, app);
+    const registered = first.readText(path);
+    assert.match(registered, /systemConfig[\s\S]*keep this comment[\s\S]*identity\.menuContribution,\s*\.\.\.tasks\.menuContribution,/);
+    assert.match(registered, /path: "tasking"/);
+    assert.match(registered, /Tasking: tasks\.i18n\[language\]/);
+    const second = await runner.runSchematic("add-module", options, first);
+    assert.equal(second.readText(path), registered);
+  });
+
+  it("reports an unrecognized menu before creating module files", async () => {
+    const runner = new SchematicTestRunner("geex-module-schematics", collectionPath);
+    const tree = createAppTree();
+    const path = "src/app/modules/module-registry.ts";
+    const unchanged = tree.readText(path).replace("identity.menuContribution", "examples.menuContribution");
+    tree.overwrite(path, unchanged);
+    await assert.rejects(() => runner.runSchematic("add-module", { name: "tasking" }, tree), /defaultMenus/);
+    assert.equal(tree.exists("src/app/modules/tasking/index.ts"), false);
+    assert.equal(tree.readText(path), unchanged);
+  });
+
   it("computes camel aliases for module names", () => {
     assert.equal(toCamelAlias("settings"), "settings");
     assert.equal(toCamelAlias("geex-mod-geex"), "geexModGeex");
@@ -315,4 +362,38 @@ export const moduleI18nZhCN = pickModuleI18n("zh-CN");`);
       assert.match(registry, new RegExp(`\\s${toCamelAlias(name)},`));
     });
   }
+});
+
+describe("built-in module menus", () => {
+  const fs = require("node:fs");
+  const extensions = path.join(__dirname, "../../files/extensions");
+  it("keeps only independent destinations in the sidebar, once per link", () => {
+    const links = fs.readdirSync(extensions, { recursive: true })
+      .filter(file => file.endsWith(".menu.ts"))
+      .flatMap(file => [...fs.readFileSync(path.join(extensions, file), "utf8").matchAll(/\blink:\s*["']([^"']+)["']/g)].map(match => match[1]));
+    assert.deepEqual(links.sort(), [
+      "/approval-flows", "/approval-flows/inbox", "/approval-flows/tags",
+      "/audit-logs", "/background-job", "/blob-storage", "/backups",
+      "/identity/me", "/identity/org", "/identity/role", "/identity/user",
+      "/messaging/admin", "/messaging/unread", "/mocking", "/multi-tenant", "/payments", "/settings",
+    ].sort());
+  });
+
+  it("registers a single list link for a newly generated module", async () => {
+    const runner = new SchematicTestRunner("geex-module-schematics", collectionPath);
+    const tree = await runner.runSchematic("add-module", { name: "tasks", path: "src/app/modules" }, createAppTree());
+    const menu = tree.readText("src/app/modules/tasks/tasks.menu.ts");
+    assert.deepEqual([...menu.matchAll(/\blink:\s*["']([^"']+)["']/g)].map(match => match[1]), ["/tasks"]);
+  });
+});
+
+describe("audit log list actions", () => {
+  it("projects the authorized delete action into the list toolbar and confirms the exact count", () => {
+    const fs = require("node:fs");
+    const file = path.join(__dirname, "../../files/extensions/audit-logs/pages/audit-logs-list.page");
+    const view = fs.readFileSync(file + ".html", "utf8");
+    assert.match(view, /<ng-container toolbar>[\s\S]*can\(AppPermission\.AuditLogs_mutation_deleteAuditLogs\)[\s\S]*batchDelete\(\)/);
+    const page = fs.readFileSync(file + ".ts", "utf8");
+    assert.match(page, /batchOperation\([\s\S]*documents\.deleteAuditLogs[\s\S]*Number\(data\.deleteAuditLogs\) === count/);
+  });
 });

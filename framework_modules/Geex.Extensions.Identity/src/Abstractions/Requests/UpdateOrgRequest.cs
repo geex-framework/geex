@@ -1,3 +1,4 @@
+using HotChocolate;
 using MediatX;
 
 namespace Geex.Extensions.Identity.Requests
@@ -5,11 +6,11 @@ namespace Geex.Extensions.Identity.Requests
     public record UpdateOrgRequest : IRequest<IOrg>
     {
         public string Id { get; set; }
-        public string? Name { get; set; }
-        public string? Code { get; set; }
-        public OrgTypeEnum? OrgType { get; set; }
+        public Optional<string?> Name { get; set; }
+        public Optional<string?> Code { get; set; }
+        public Optional<OrgTypeEnum?> OrgType { get; set; }
 
-        public static UpdateOrgRequest New(string id, string? name = null, string? code = null, OrgTypeEnum? orgType = null)
+        public static UpdateOrgRequest New(string id, Optional<string?> name = default, Optional<string?> code = default, Optional<OrgTypeEnum?> orgType = default)
         {
             return new UpdateOrgRequest
             {

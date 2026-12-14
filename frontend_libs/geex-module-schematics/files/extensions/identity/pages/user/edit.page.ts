@@ -1,3 +1,4 @@
+import { changedFields } from "@geexcode/geex-angular";
 import { Component, inject, Injector, Signal, signal, ViewChild } from "@angular/core";
 
 import { SFComponent, SFSchema, SFSelectWidgetSchema, SFUISchema } from "@delon/form";
@@ -11,6 +12,20 @@ import { GeexUploadWidgetSchema } from "@/modules/blob-storage/widgets/upload";
 import { OrgTreeSelectWidgetSchema } from "@/modules/identity/widgets/org-tree";
 import SparkMD5 from "spark-md5";
 
+type UserForm = Omit<Partial<CreateUserRequest>, "avatarFileId"> & { avatarFileId?: string | string[] | null };
+
+function editableUserFields(value: UserForm) {
+  const avatar = Array.isArray(value.avatarFileId) ? value.avatarFileId[0] : value.avatarFileId;
+  return {
+    avatarFileId: value.avatarFileId === undefined ? undefined : avatar || null,
+    email: value.email === undefined ? undefined : value.email || null,
+    phoneNumber: value.phoneNumber === undefined ? undefined : value.phoneNumber || null,
+    isEnable: value.isEnable,
+    orgCodes: value.orgCodes?.slice(),
+    roleIds: value.roleIds?.slice(),
+  };
+}
+
 @Component({
   selector: "app-user-edit",
   templateUrl: "./edit.page.html",
@@ -18,6 +33,7 @@ import SparkMD5 from "spark-md5";
   imports: [SharedModule],
 })
 export class UserEditPage extends RoutedComponent<{ id?: string }> {
+  private original?: ReturnType<typeof editableUserFields>;
   private mh = inject(ModalHelper);
   override routeParamsMappings: RouteParamsMappings<{ id?: string }> = {
     id: { position: "pathParams" },
@@ -25,6 +41,9 @@ export class UserEditPage extends RoutedComponent<{ id?: string }> {
   override async onRouted(params: { id?: string }): Promise<any> {
     this.id.set(params.id);
     const id = this.id();
+    this.original = undefined;
+    this.schema.properties!.username.readOnly = !!id;
+    this.schema.required = id ? ["username"] : ["password", "roleIds", "username"];
     if (id) {
       this.resetUserPasswordRequest.userId = id;
       let res: any = await this.apollo
@@ -35,8 +54,9 @@ export class UserEditPage extends RoutedComponent<{ id?: string }> {
           },
         })
         .firstValuePromise();
-      this.schema.properties.username.readOnly = true;
-      let entity = res.data.users.items[0];
+      const entity = res.data?.users?.items?.[0];
+      if (!entity) return;
+      this.original = editableUserFields(entity);
       this.createOrEditRequest.set({
         id: entity.id,
         isEnable: entity.isEnable,
@@ -46,7 +66,6 @@ export class UserEditPage extends RoutedComponent<{ id?: string }> {
         roleIds: entity.roleIds,
         orgCodes: entity.orgCodes,
         username: entity.username,
-        // password: entity.password,
       } as Partial<EditUserRequest>);
     } else {
       this.createOrEditRequest.set({
@@ -54,7 +73,6 @@ export class UserEditPage extends RoutedComponent<{ id?: string }> {
         orgCodes: [],
         phoneNumber: undefined,
         roleIds: [],
-        claims: [],
         avatarFileId: undefined,
         isEnable: true,
         username: undefined,
@@ -150,81 +168,34 @@ export class UserEditPage extends RoutedComponent<{ id?: string }> {
     }
   }
 
-  async submit(value: { [key in keyof Partial<CreateUserRequest>]: any }): Promise<void> {
-    if (!!!this.id()) {
-      let res: any = await this.apollo
-        .mutate({
-          mutation: createUser,
-          variables: {
-            request: {
-              email: value.email,
-              orgCodes: value.orgCodes,
-              username: value.username,
-              phoneNumber: value.phoneNumber,
-              password: value.password,
-              roleIds: value.roleIds,
-              claims: [],
-              isEnable: value.isEnable,
-              avatarFileId: value.avatarFileId.firstOrDefault(),
-            },
-            // severity: value.severity,
-          },
-        })
-        .firstValuePromise();
-      if (res.data.createUser) {
-        this.msgSrv.success(this.I18N.Identity.user.createSuccess);
-        await this.router.navigate(["/identity/user"], { replaceUrl: true, forceReload: true });
-      }
+  async submit(value: UserForm): Promise<void> {
+    const id = this.id();
+    const fields = editableUserFields(value);
+    if (id) {
+      if (!this.original) return;
+      const request: EditUserRequest = { id, ...changedFields(this.original, fields) };
+      if (!(await this.mutation.run(editUser, { request }, data => data.editUser?.id === id))) return;
+      this.msgSrv.success(this.I18N.Identity.user.updateSuccess);
     } else {
-      let res = await this.apollo
-        .mutate({
-          mutation: editUser,
-          variables: {
-            request: {
-              id: this.id(),
-              nickname: value.nickname ?? value.username,
-              email: value.email,
-              orgCodes: value.orgCodes,
-              phoneNumber: value.phoneNumber,
-              roleIds: value.roleIds,
-              username: value.username,
-              claims: [],
-              isEnable: value.isEnable,
-              avatarFileId: value.avatarFileId.firstOrDefault(),
-            },
-          },
-        })
-        .firstValuePromise();
-      if (res.data.editUser) {
-        this.msgSrv.success(this.I18N.Identity.user.updateSuccess);
-        await this.router.navigate(["/identity/user"], { replaceUrl: true, forceReload: true });
-      }
+      const request: CreateUserRequest = { ...fields, username: value.username!, password: value.password };
+      if (!(await this.mutation.run(createUser, { request }, data => !!data.createUser?.id))) return;
+      this.msgSrv.success(this.I18N.Identity.user.createSuccess);
     }
+    await this.router.navigate(["/identity/user"], { replaceUrl: true, forceReload: true });
   }
+
   showModal() {
     this.isVisible.set(true);
   }
 
   async handleOk() {
-    var req = this.resetUserPasswordRequest;
-    const res = await this.apollo
-      .mutate({
-        mutation: resetUserPassword,
-        variables: {
-          request: { userId: req.userId, password: SparkMD5.hash(req.password) || undefined } as ResetUserPasswordRequest,
-        },
-      })
-      .firstValuePromise();
+    const { userId, password } = this.resetUserPasswordRequest;
+    if (!userId || !password) return;
+    const request: ResetUserPasswordRequest = { userId, password: SparkMD5.hash(password) };
+    if (!(await this.mutation.run(resetUserPassword, { request }, data => data.resetUserPassword?.id === userId))) return;
     this.resetUserPasswordRequest.password = undefined;
     this.isVisible.set(false);
-    setTimeout(async () => {
-      if (res.data.resetUserPassword.id) {
-        this.msgSrv.success(this.I18N.Identity.user.resetSuccess);
-      }
-      else {
-        this.msgSrv.error(this.I18N.Identity.user.resetFailed);
-      }
-    }, 100);
+    this.msgSrv.success(this.I18N.Identity.user.resetSuccess);
   }
 
   handleCancel(): void {

@@ -1,3 +1,4 @@
+import { GeexMutation } from "@geexcode/geex-angular";
 import { Component, inject, OnInit } from "@angular/core";
 import { Apollo } from "apollo-angular";
 import { NzModalRef } from "ng-zorro-antd/modal";
@@ -14,6 +15,7 @@ import { SharedModule } from "@/shared/shared.module";
   imports: [SharedModule],
 })
 export class TenantEditComponent implements OnInit {
+  readonly mutation = new GeexMutation();
   readonly I18N = inject(GEEX_I18N);
   constructor(
     private modalRef: NzModalRef,
@@ -31,25 +33,9 @@ export class TenantEditComponent implements OnInit {
   }
   async submit() {
     if (this.isCreate) {
-      await this.apollo
-        .mutate({
-          mutation: createTenant,
-          variables: {
-            code: this.code,
-            name: this.name,
-          },
-        })
-        .firstValuePromise();
+      if (!(await this.mutation.run(createTenant, { code: this.code, name: this.name }, data => !!data.createTenant?.id))) return;
     } else {
-      await this.apollo
-        .mutate({
-          mutation: editTenant,
-          variables: {
-            code: this.code,
-            name: this.name,
-          },
-        })
-        .firstValuePromise();
+      if (!(await this.mutation.run(editTenant, { code: this.code, name: this.name }, data => !!data.editTenant?.id))) return;
     }
     this.modalRef.close(true);
   }

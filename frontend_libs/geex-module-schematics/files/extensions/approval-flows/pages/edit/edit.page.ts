@@ -1,3 +1,4 @@
+import { GeexMutation } from "@geexcode/geex-angular";
 import { ChangeDetectorRef, Component, inject, OnInit, signal } from "@angular/core";
 import { FormArray, FormControl, FormGroup, Validators } from "@angular/forms";
 import { ActivatedRoute, Router } from "@angular/router";
@@ -26,6 +27,7 @@ import { SharedModule } from "@/shared/shared.module";
   templateUrl: "./edit.page.html",
 })
 export class ApprovalFlowTemplateEditPage implements OnInit {
+  readonly mutation = new GeexMutation();
   readonly I18N = inject(GEEX_I18N);
   private readonly apollo = inject(Apollo);
   private readonly route = inject(ActivatedRoute);
@@ -138,38 +140,42 @@ export class ApprovalFlowTemplateEditPage implements OnInit {
     this.saving.set(true);
     try {
       if (this.id) {
-        await this.apollo
-          .mutate({
-            mutation: editApprovalFlowTemplate,
-            variables: {
-              request: {
-                id: this.id,
-                name: value.name,
-                description: value.description,
-                orgCode,
-                approvalFlowNodeTemplates: nodes,
-                tags: value.tags,
-                formFields: cleanFields(value.formFields, true).map(field => ({ ...field, allowEdit: !!field.allowEdit })),
-              },
+        if (!(await this.mutation.run(
+          editApprovalFlowTemplate,
+          {
+            request: {
+              id: this.id,
+              name: value.name,
+              description: value.description,
+              orgCode,
+              approvalFlowNodeTemplates: nodes,
+              tags: value.tags,
+              formFields: cleanFields(value.formFields, true).map(field => ({
+                ...field,
+                allowEdit: !!field.allowEdit,
+              })),
             },
-          })
-          .firstValuePromise();
+          },
+          data => !!data.editApprovalFlowTemplate?.id,
+        ))) return;
       } else {
-        await this.apollo
-          .mutate({
-            mutation: createApprovalFlowTemplate,
-            variables: {
-              request: {
-                name: value.name,
-                description: value.description,
-                orgCode,
-                approvalFlowNodeTemplates: nodes,
-                tags: value.tags,
-                formFields: cleanFields(value.formFields, true).map(field => ({ ...field, allowEdit: !!field.allowEdit })),
-              },
+        if (!(await this.mutation.run(
+          createApprovalFlowTemplate,
+          {
+            request: {
+              name: value.name,
+              description: value.description,
+              orgCode,
+              approvalFlowNodeTemplates: nodes,
+              tags: value.tags,
+              formFields: cleanFields(value.formFields, true).map(field => ({
+                ...field,
+                allowEdit: !!field.allowEdit,
+              })),
             },
-          })
-          .firstValuePromise();
+          },
+          data => !!data.createApprovalFlowTemplate?.id,
+        ))) return;
       }
       this.form.markAsPristine();
       this.message.success(this.I18N.ApprovalFlows.saveSuccess);

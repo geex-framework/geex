@@ -5,10 +5,10 @@ import { GeexSubscriptionConnection } from "@geexcode/geex-angular";
 import { Component, computed, inject, OnInit, signal } from "@angular/core";
 import { GeexMessageActions } from "@geexcode/geex-extensions-messaging";
 import type { STChange, STColumn } from "@delon/abc/st";
-import { geex, GEEX_I18N } from "@geexcode/geex-angular";
+import { geex, GEEX_I18N, GeexMutation } from "@geexcode/geex-angular";
 import { NzMessageService } from "ng-zorro-antd/message";
 import { SharedModule } from "@/shared/shared.module";
-import { type MessagingBrief } from "../graphql/operations.gql";
+import type { MessagingMessage } from "@geexcode/geex-extensions-messaging";
 
 @Component({
   selector: "app-messaging-unread-list",
@@ -17,6 +17,7 @@ import { type MessagingBrief } from "../graphql/operations.gql";
   templateUrl: "./unread-list.page.html",
 })
 export class MessagingUnreadListPage implements OnInit {
+  readonly mutation = new GeexMutation();
   readonly I18N = inject(GEEX_I18N);
   private readonly message = inject(NzMessageService);
   private readonly actions = inject(GeexMessageActions);
@@ -28,13 +29,13 @@ export class MessagingUnreadListPage implements OnInit {
   readonly selectedIds = signal<string[]>([]);
   readonly data = computed(() => {
     try {
-      return (geex.messaging.unreadMessages() ?? []) as MessagingBrief[];
+      return (geex.messaging.unreadMessages() ?? []) as MessagingMessage[];
     } catch {
-      return [] as MessagingBrief[];
+      return [] as MessagingMessage[];
     }
   });
   readonly total = computed(() => this.data().length);
-  readonly columns: Array<STColumn<MessagingBrief>> = [
+  readonly columns: Array<STColumn<MessagingMessage>> = [
     {
       title: "",
       width: 30,
@@ -76,7 +77,7 @@ export class MessagingUnreadListPage implements OnInit {
     }
   }
 
-  async executeAction(key: string, item: MessagingBrief): Promise<void> {
+  async executeAction(key: string, item: MessagingMessage): Promise<void> {
     try {
       if (await this.actions.execute(key, item, geex.authentication.user()?.id)) return;
     } catch { }
@@ -92,7 +93,7 @@ export class MessagingUnreadListPage implements OnInit {
     if (!userId) {
       return;
     }
-    await geex.messaging.markMessagesRead(ids, userId);
+    if (!(await this.mutation.run(() => geex.messaging.markMessagesRead(ids, userId), ok => ok === true))) return;
     this.message.success(this.I18N.Messaging.markReadSuccess);
     this.selectedIds.set([]);
   }

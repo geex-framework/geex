@@ -1,4 +1,4 @@
-<list-page-layout [title]="I18N.Tenant.listTitle"
+<list-page-layout [title]="I18N.MultiTenant.listTitle"
                   [loading]="loading()"
                   [total]="total()"
                   [data]="data()"
@@ -18,7 +18,7 @@
         <nz-form-control>
           <input nz-input
                  [formControl]="paramsForm.controls.filter"
-                 [placeholder]="I18N.Tenant.list.filterPlaceholder" />
+                 [placeholder]="I18N.MultiTenant.list.filterPlaceholder" />
         </nz-form-control>
       </nz-form-item>
       <nz-form-item>

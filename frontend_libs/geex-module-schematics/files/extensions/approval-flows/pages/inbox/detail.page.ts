@@ -1,3 +1,4 @@
+import { GeexMutation } from "@geexcode/geex-angular";
 import { Component, computed, inject, OnInit, QueryList, signal, ViewChildren } from "@angular/core";
 import { ActivatedRoute, Router } from "@angular/router";
 import { GEEX_I18N } from "@geexcode/geex-angular";
@@ -37,6 +38,7 @@ type NodeAction = "approve" | "reject" | "transfer" | "consult" | "reply" | "clo
   templateUrl: "./detail.page.html",
 })
 export class InboxDetailPage implements OnInit {
+  readonly mutation = new GeexMutation();
   @ViewChildren(ApprovalDynamicFormComponent) forms?: QueryList<ApprovalDynamicFormComponent>;
   readonly I18N = inject(GEEX_I18N);
   private readonly apollo = inject(Apollo);
@@ -82,7 +84,11 @@ export class InboxDetailPage implements OnInit {
       const result = await this.apollo.query({ query: approvalFlowById, variables: { id }, fetchPolicy: "no-cache" }).firstValuePromise();
       const flow = result.data.approvalFlowById ?? null;
       if (flow?.activeNode?.canOperate && !flow.activeNode.nodeStatus?.isViewed) {
-        await this.apollo.mutate({ mutation: markApprovalFlowNodeViewed, variables: { nodeId: flow.activeNode.id } }).firstValuePromise();
+        if (!(await this.mutation.run(
+          markApprovalFlowNodeViewed,
+          { nodeId: flow.activeNode.id },
+          data => data.markApprovalFlowNodeViewed === true,
+        ))) return;
         await this.load(preserveDrafts);
         return;
       }
@@ -155,9 +161,11 @@ export class InboxDetailPage implements OnInit {
     if (!this.flow() || !form.validate() || this.saving || !this.filesReady()) return;
     this.saving = true;
     try {
-      await this.apollo
-        .mutate({ mutation: saveApprovalFlowForm, variables: { id: this.flow()!.id, values: form.readValues() } })
-        .firstValuePromise();
+      if (!(await this.mutation.run(
+        saveApprovalFlowForm,
+        { id: this.flow()!.id, values: form.readValues() },
+        data => !!data.saveApprovalFlowForm?.id,
+      ))) return;
       this.message.success("流程表单已保存");
       await this.load();
     } finally {
@@ -169,9 +177,11 @@ export class InboxDetailPage implements OnInit {
     if (this.saving || !this.filesReady()) return;
     this.saving = true;
     try {
-      await this.apollo
-        .mutate({ mutation: saveApprovalFlowNodeForm, variables: { nodeId: node.id, values: cleanValues(this.nodeValues[node.id]) } })
-        .firstValuePromise();
+      if (!(await this.mutation.run(
+        saveApprovalFlowNodeForm,
+        { nodeId: node.id, values: cleanValues(this.nodeValues[node.id]) },
+        data => !!data.saveApprovalFlowNodeForm?.id,
+      ))) return;
       this.message.success("节点表单已保存");
       await this.load();
     } finally {
@@ -195,10 +205,12 @@ export class InboxDetailPage implements OnInit {
     let completed = false;
     try {
       for (const userId of additions) {
-        const result = await this.apollo
-          .mutate({ mutation: carbonCopyApprovalFlowNode, variables: { nodeId: node.id, userId }, errorPolicy: "none" })
-          .firstValuePromise();
-        if (result.data?.carbonCopyApprovalFlowNode?.id !== node.id) throw new Error("抄送结果未确认");
+        const result = await this.mutation.run(
+          carbonCopyApprovalFlowNode,
+          { nodeId: node.id, userId },
+          data => data.carbonCopyApprovalFlowNode?.id === node.id,
+        );
+        if (!result) return;
         this.flow.update(current => {
           if (!current) return current;
           const nodes = current.nodes.map(item =>
@@ -255,34 +267,48 @@ export class InboxDetailPage implements OnInit {
       switch (action) {
         case "approve":
           if (this.actionNode?.canEditForm)
-            await this.apollo
-              .mutate({ mutation: saveApprovalFlowNodeForm, variables: { nodeId, values: cleanValues(this.nodeValues[nodeId]) } })
-              .firstValuePromise();
-          await this.apollo.mutate({ mutation: approveApprovalFlowNode, variables: { nodeId, message } }).firstValuePromise();
+            if (!(await this.mutation.run(
+              saveApprovalFlowNodeForm,
+              { nodeId, values: cleanValues(this.nodeValues[nodeId]) },
+              data => !!data.saveApprovalFlowNodeForm?.id,
+            ))) return;
+          if (!(await this.mutation.run(
+            approveApprovalFlowNode,
+            { nodeId, message },
+            data => !!data.approveApprovalFlowNode?.id,
+          ))) return;
           break;
         case "reject":
-          await this.apollo
-            .mutate({ mutation: rejectApprovalFlowNode, variables: { nodeId, message, targetNodeId: this.targetNodeId } })
-            .firstValuePromise();
+          if (!(await this.mutation.run(
+            rejectApprovalFlowNode,
+            { nodeId, message, targetNodeId: this.targetNodeId },
+            data => !!data.rejectApprovalFlowNode?.id,
+          ))) return;
           break;
         case "transfer":
-          await this.apollo
-            .mutate({ mutation: transferApprovalFlowNode, variables: { nodeId, userId: this.selectedUser } })
-            .firstValuePromise();
+          if (!(await this.mutation.run(
+            transferApprovalFlowNode,
+            { nodeId, userId: this.selectedUser },
+            data => !!data.transferApprovalFlowNode?.id,
+          ))) return;
           break;
         case "consult":
-          await this.apollo
-            .mutate({ mutation: consultApprovalFlowNodeUsers, variables: { nodeId, userIds: this.selectedUsers, message } })
-            .firstValuePromise();
+          if (!(await this.mutation.run(
+            consultApprovalFlowNodeUsers,
+            { nodeId, userIds: this.selectedUsers, message },
+            data => !!data.consultApprovalFlowNodeUsers?.id,
+          ))) return;
           break;
         case "reply":
-          await this.apollo.mutate({ mutation: replyApprovalFlowNode, variables: { nodeId, message } }).firstValuePromise();
+          if (!(await this.mutation.run(
+            replyApprovalFlowNode,
+            { nodeId, message },
+            data => !!data.replyApprovalFlowNode?.id,
+          ))) return;
           break;
         case "close": {
-          const result = await this.apollo
-            .mutate({ mutation: closeApprovalFlow, variables: { nodeId }, errorPolicy: "none" })
-            .firstValuePromise();
-          if (!result.data?.closeApprovalFlow) throw new Error("关闭结果未确认");
+          const result = await this.mutation.run(closeApprovalFlow, { nodeId }, data => data.closeApprovalFlow === true);
+          if (!result) return;
           break;
         }
       }

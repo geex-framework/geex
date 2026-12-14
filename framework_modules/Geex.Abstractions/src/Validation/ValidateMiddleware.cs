@@ -120,6 +120,11 @@ namespace Geex.Validation
             foreach (var inputField in inputFields)
             {
                 var fieldValue = inputField.Property?.GetValue(inputObject);
+                if (fieldValue is HotChocolate.IOptional optional)
+                {
+                    if (!optional.HasValue) continue;
+                    fieldValue = optional.Value;
+                }
                 var fieldPath = $"{parentPath}.{inputField.Name}";
 
                 var validateDirectives = inputField.Directives

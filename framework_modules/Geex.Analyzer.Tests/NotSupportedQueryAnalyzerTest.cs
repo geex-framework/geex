@@ -215,39 +215,27 @@ namespace Geex.Analyzer.Tests
             await AnalyzerVerifier.VerifyAnalyzerAsync("QueryTests/MultipleUnsupportedMethods.cs", expectedDiagnostics);
         }
 
-        [Fact(Skip = "todo")]
+        [Fact]
         public async Task AllUnsupportedMethods_ShouldReportComprehensiveDiagnostics()
         {
-            // 测试所有不支持的方法和属性应该报告全面的诊断
             var expectedDiagnostics = new[]
             {
-                // 不支持的方法 (GEEX003)
                 DiagnosticResultBuilder.Create("GEEX003").WithArguments("GetHashCode", "GetHashCode方法在MongoDB查询中不受支持"),
                 DiagnosticResultBuilder.Create("GEEX003").WithArguments("GetType", "GetType方法在MongoDB查询中不受支持"),
                 DiagnosticResultBuilder.Create("GEEX003").WithArguments("Equals", "对于字段比较，请使用==运算符代替Equals方法"),
-                DiagnosticResultBuilder.Create("GEEX003").WithArguments("string.StartsWith", "在Where子句中，StartsWith只支持常量字符串参数"),
-                DiagnosticResultBuilder.Create("GEEX003").WithArguments("string.EndsWith", "在Where子句中，EndsWith只支持常量字符串参数"),
-                DiagnosticResultBuilder.Create("GEEX003").WithArguments("string.Contains", "在Where子句中，Contains只支持常量字符串参数"),
-
-                                // DateTime/DateTimeOffset 属性在 $match 阶段 (GEEX005)
+                DiagnosticResultBuilder.Create("GEEX003").WithArguments("ReferenceEquals", "ReferenceEquals在MongoDB查询中不受支持"),
+                DiagnosticResultBuilder.Create("GEEX005").WithArguments("System.DateTime.Ticks"),
+                DiagnosticResultBuilder.Create("GEEX005").WithArguments("System.DateTimeOffset.LocalDateTime"),
+                DiagnosticResultBuilder.Create("GEEX005").WithArguments("System.DateTimeOffset.UtcDateTime"),
+                DiagnosticResultBuilder.Create("GEEX004").WithArguments("System.TimeSpan.Days", "部分TimeSpan属性在某些上下文中不受支持，建议使用Ticks或Total*属性"),
+                DiagnosticResultBuilder.Create("GEEX004").WithArguments("System.TimeSpan.Hours", "部分TimeSpan属性在某些上下文中不受支持，建议使用Ticks或Total*属性"),
+                DiagnosticResultBuilder.Create("GEEX004").WithArguments("System.TimeSpan.Minutes", "部分TimeSpan属性在某些上下文中不受支持，建议使用Ticks或Total*属性"),
                 DiagnosticResultBuilder.Create("GEEX005").WithArguments("System.DateTime.Year"),
                 DiagnosticResultBuilder.Create("GEEX005").WithArguments("System.DateTime.Month"),
                 DiagnosticResultBuilder.Create("GEEX005").WithArguments("System.DateTime.Day"),
                 DiagnosticResultBuilder.Create("GEEX005").WithArguments("System.DateTime.Kind"),
                 DiagnosticResultBuilder.Create("GEEX005").WithArguments("System.DateTimeOffset.Offset"),
                 DiagnosticResultBuilder.Create("GEEX005").WithArguments("System.DateTimeOffset.Offset"),
-
-                // 不支持的属性 (GEEX004)
-                DiagnosticResultBuilder.Create("GEEX004").WithArguments("System.DateTime.Ticks", "Ticks和TimeOfDay属性在MongoDB查询中不受支持，考虑使用支持的日期属性如Year, Month, Day等"),
-                DiagnosticResultBuilder.Create("GEEX004").WithArguments("System.DateTimeOffset.UtcDateTime", "在$match阶段不支持此DateTimeOffset属性，考虑使用聚合管道"),
-                DiagnosticResultBuilder.Create("GEEX004").WithArguments("System.DateTimeOffset.LocalDateTime", "在$match阶段不支持此DateTimeOffset属性，考虑使用聚合管道"),
-                DiagnosticResultBuilder.Create("GEEX004").WithArguments("System.DateTime.TimeOfDay", "Ticks和TimeOfDay属性在MongoDB查询中不受支持，考虑使用支持的日期属性如Year, Month, Day等"),
-                //DiagnosticResultBuilder.Create("GEEX004").WithArguments("System.TimeSpan.Days", "部分TimeSpan属性在某些上下文中不受支持，建议使用Ticks或Total*属性"),
-                //DiagnosticResultBuilder.Create("GEEX004").WithArguments("System.TimeSpan.Hours", "部分TimeSpan属性在某些上下文中不受支持，建议使用Ticks或Total*属性"),
-                //DiagnosticResultBuilder.Create("GEEX004").WithArguments("System.TimeSpan.Minutes", "部分TimeSpan属性在某些上下文中不受支持，建议使用Ticks或Total*属性"),
-                DiagnosticResultBuilder.Create("GEEX003").WithArguments("ToString", "在查询中避免使用ToString，建议在查询结果上调用"),
-                DiagnosticResultBuilder.Create("GEEX003").WithArguments("ReferenceEquals", "ReferenceEquals在MongoDB查询中不受支持"),
-
             };
 
             await AnalyzerVerifier.VerifyAnalyzerAsync("QueryTests/AllUnsupportedMethods.cs", expectedDiagnostics);

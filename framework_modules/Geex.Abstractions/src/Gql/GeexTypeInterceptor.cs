@@ -155,18 +155,20 @@ namespace Geex.Gql
 
                 foreach (var field in definition.Fields)
                 {
-                    if (field.Property?.GetValue(instance) != field.RuntimeDefaultValue)
+                    var value = field.Property?.GetValue(instance);
+                    // An omitted Optional<T> must not become a GraphQL default literal.
+                    if (value is IOptional optional)
+                    {
+                        if (!optional.HasValue) continue;
+                        value = optional.Value;
+                    }
+
+                    if (value != field.RuntimeDefaultValue)
                     {
                         field.Type = completionContext.TypeInspector.MarkTypeRefNullable(field.Type);
 
-                        if (field.DefaultValue == null)
-                        {
-                            var value = field.Property?.GetValue(instance);
-                            if (value != null)
-                            {
-                                field.DefaultValue = Utils.CreateValueNode(value);
-                            }
-                        }
+                        if (field.DefaultValue == null && value != null)
+                            field.DefaultValue = Utils.CreateValueNode(value);
                     }
                 }
             }

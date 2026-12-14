@@ -47,6 +47,7 @@ export const GQL_PAYMENT_REFUNDS = gql`
 export const GQL_CLOSE_PAYMENT = gql`
   mutation closePayment($request: ClosePaymentRequest!) {
     closePayment(request: $request) {
+      id
       clientSn
       status
     }
@@ -56,6 +57,7 @@ export const GQL_CLOSE_PAYMENT = gql`
 export const GQL_REVOKE_PAYMENT = gql`
   mutation revokePayment($request: RevokePaymentRequest!) {
     revokePayment(request: $request) {
+      id
       clientSn
       status
     }
@@ -65,6 +67,7 @@ export const GQL_REVOKE_PAYMENT = gql`
 export const GQL_SYNC_PAYMENT = gql`
   mutation syncPayment($request: SyncPaymentRequest!) {
     syncPayment(request: $request) {
+      id
       clientSn
       status
     }
@@ -93,6 +96,7 @@ export const GQL_CREATE_PAYMENT = gql`
 export const GQL_CREATE_PAYMENT_REFUND = gql`
   mutation createPaymentRefund($request: CreatePaymentRefundRequest!) {
     createPaymentRefund(request: $request) {
+      id
       refundRequestNo
       clientSn
       amount
@@ -104,6 +108,7 @@ export const GQL_CREATE_PAYMENT_REFUND = gql`
 export const GQL_SYNC_PAYMENT_REFUND = gql`
   mutation syncPaymentRefund($request: SyncPaymentRefundRequest!) {
     syncPaymentRefund(request: $request) {
+      id
       refundRequestNo
       clientSn
       amount

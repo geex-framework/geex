@@ -4,14 +4,14 @@
       <img ngSrc="./assets/logo.png"
            width="64"
            height="64"
-           [alt]="I18N.Auth.brand.alt"
+           [alt]="I18N.Authentication.brand.alt"
            class="brand-logo">
-      <h1 class="brand-title">{{ I18N.Auth.linkAccount.title }}</h1>
+      <h1 class="brand-title">{{ I18N.Authentication.linkAccount.title }}</h1>
       <div class="brand-subtitle">
         @if (displayName) {
-        {{ I18N.Auth.linkAccount.wechatUser }} {{ displayName }} {{ I18N.Auth.linkAccount.notLinkedSuffix }}
+        {{ I18N.Authentication.linkAccount.wechatUser }} {{ displayName }} {{ I18N.Authentication.linkAccount.notLinkedSuffix }}
         } @else {
-        {{ I18N.Auth.linkAccount.externalNotLinked }}
+        {{ I18N.Authentication.linkAccount.externalNotLinked }}
         }
       </div>
     </div>
@@ -21,7 +21,7 @@
     <div class="card-content">
       <div class="tenant-info">
         <div class="tenant-display">
-          <span class="tenant-label">{{ I18N.Auth.tenant.label }}</span>
+          <span class="tenant-label">{{ I18N.Authentication.tenant.label }}</span>
           <span class="tenant-code">{{ (geex.init() | async) && tenant$()?.code }}</span>
         </div>
         <button nz-button
@@ -32,7 +32,7 @@
           <i nz-icon
              nzType="swap"
              nzTheme="outline"></i>
-          {{ I18N.Auth.tenant.switch }}
+          {{ I18N.Authentication.tenant.switch }}
         </button>
       </div>
 
@@ -40,31 +40,31 @@
                nzCentered
                nzSize="large"
                class="tech-tabs">
-        <nz-tab [nzTitle]="I18N.Auth.linkAccount.tabLinkExisting">
+        <nz-tab [nzTitle]="I18N.Authentication.linkAccount.tabLinkExisting">
           <form nz-form
                 [formGroup]="linkForm"
                 (ngSubmit)="linkExisting()"
                 class="auth-form">
             <div class="form-group">
-              <label class="input-label">{{ I18N.Auth.fields.userName }}</label>
+              <label class="input-label">{{ I18N.Authentication.fields.userName }}</label>
               <nz-input-group nzPrefixIcon="user"
                               nzSize="large"
                               class="tech-input">
                 <input nz-input
                        formControlName="userName"
-                       [placeholder]="I18N.Auth.fields.userNamePlaceholder"
+                       [placeholder]="I18N.Authentication.fields.userNamePlaceholder"
                        autocomplete="username" />
               </nz-input-group>
             </div>
             <div class="form-group">
-              <label class="input-label">{{ I18N.Auth.fields.password }}</label>
+              <label class="input-label">{{ I18N.Authentication.fields.password }}</label>
               <nz-input-group nzPrefixIcon="lock"
                               nzSize="large"
                               class="tech-input">
                 <input nz-input
                        type="password"
                        formControlName="password"
-                       [placeholder]="I18N.Auth.fields.passwordPlaceholder"
+                       [placeholder]="I18N.Authentication.fields.passwordPlaceholder"
                        autocomplete="current-password" />
               </nz-input-group>
             </div>
@@ -87,59 +87,59 @@
                 <i nz-icon
                    nzType="link"
                    nzTheme="outline"></i>
-                <span>{{ I18N.Auth.linkAccount.linkSubmit }}</span>
+                <span>{{ I18N.Authentication.linkAccount.linkSubmit }}</span>
               </span>
             </button>
           </form>
         </nz-tab>
 
-        <nz-tab [nzTitle]="I18N.Auth.linkAccount.tabRegisterNew">
+        <nz-tab [nzTitle]="I18N.Authentication.linkAccount.tabRegisterNew">
           <form nz-form
                 [formGroup]="registerForm"
                 (ngSubmit)="registerAndLink()"
                 class="auth-form">
             <div class="form-group">
-              <label class="input-label">{{ I18N.Auth.fields.userName }}</label>
+              <label class="input-label">{{ I18N.Authentication.fields.userName }}</label>
               <nz-input-group nzPrefixIcon="user"
                               nzSize="large"
                               class="tech-input">
                 <input nz-input
                        formControlName="userName"
-                       [placeholder]="I18N.Auth.fields.userNameOnlyPlaceholder"
+                       [placeholder]="I18N.Authentication.fields.userNameOnlyPlaceholder"
                        autocomplete="username" />
               </nz-input-group>
             </div>
             <div class="form-group">
-              <label class="input-label">{{ I18N.Auth.fields.password }}</label>
+              <label class="input-label">{{ I18N.Authentication.fields.password }}</label>
               <nz-input-group nzPrefixIcon="lock"
                               nzSize="large"
                               class="tech-input">
                 <input nz-input
                        type="password"
                        formControlName="password"
-                       [placeholder]="I18N.Auth.fields.passwordMinPlaceholder"
+                       [placeholder]="I18N.Authentication.fields.passwordMinPlaceholder"
                        autocomplete="new-password" />
               </nz-input-group>
             </div>
             <div class="form-group">
-              <label class="input-label">{{ I18N.Auth.fields.emailOptional }}</label>
+              <label class="input-label">{{ I18N.Authentication.fields.emailOptional }}</label>
               <nz-input-group nzPrefixIcon="mail"
                               nzSize="large"
                               class="tech-input">
                 <input nz-input
                        formControlName="email"
-                       [placeholder]="I18N.Auth.fields.optional"
+                       [placeholder]="I18N.Authentication.fields.optional"
                        autocomplete="email" />
               </nz-input-group>
             </div>
             <div class="form-group">
-              <label class="input-label">{{ I18N.Auth.fields.phoneOptional }}</label>
+              <label class="input-label">{{ I18N.Authentication.fields.phoneOptional }}</label>
               <nz-input-group nzPrefixIcon="mobile"
                               nzSize="large"
                               class="tech-input">
                 <input nz-input
                        formControlName="phoneNumber"
-                       [placeholder]="I18N.Auth.fields.optional"
+                       [placeholder]="I18N.Authentication.fields.optional"
                        autocomplete="tel" />
               </nz-input-group>
             </div>
@@ -162,7 +162,7 @@
                 <i nz-icon
                    nzType="user-add"
                    nzTheme="outline"></i>
-                <span>{{ I18N.Auth.linkAccount.registerSubmit }}</span>
+                <span>{{ I18N.Authentication.linkAccount.registerSubmit }}</span>
               </span>
             </button>
           </form>

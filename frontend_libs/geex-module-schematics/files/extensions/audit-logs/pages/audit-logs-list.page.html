@@ -9,10 +9,13 @@
                   [columns]="columns"
                   (refresh)="refresh()"
                   (tableChange)="tableChange($event)">
-  <div actions>
-    <button nz-button nzType="primary" nzDanger [disabled]="!selectedData().length" (click)="batchDelete()">
-      {{ I18N.AuditLogs.batchDelete }}
-    </button>
-  </div>
+  <ng-container toolbar>
+    @if (can(AppPermission.AuditLogs_mutation_deleteAuditLogs)) {
+      <button nz-button nzType="primary" nzDanger [disabled]="!selectedData().length"
+              [nzLoading]="mutation.pending()" (click)="batchDelete()">
+        {{ I18N.AuditLogs.batchDelete }}
+      </button>
+    }
+  </ng-container>
 </list-page-layout>
 }

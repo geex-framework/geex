@@ -1,3 +1,4 @@
+import { GeexMutation } from "@geexcode/geex-angular";
 import { Component, OnInit, inject, signal } from "@angular/core";
 import { CommonModule } from "@angular/common";
 import { ActivatedRoute } from "@angular/router";
@@ -56,6 +57,7 @@ type AuthorizeProfile = {
 export class MockWechatAuthorizePage implements OnInit {
   private readonly route = inject(ActivatedRoute);
   private readonly apollo = inject(Apollo);
+  readonly mutation = new GeexMutation();
 
   token = "";
   profiles = signal<AuthorizeProfile[]>([]);
@@ -109,12 +111,12 @@ export class MockWechatAuthorizePage implements OnInit {
   async confirm(profileId: string): Promise<void> {
     this.error.set("");
     try {
-      await firstValueFrom(
-        this.apollo.mutate({
-          mutation: CONFIRM_MOCK_WECHAT_AUTHORIZATION,
-          variables: { request: { token: this.token, profileId } },
-        }),
+      const result = await this.mutation.run(
+        CONFIRM_MOCK_WECHAT_AUTHORIZATION,
+        { request: { token: this.token, profileId } },
+        data => data.confirmMockWechatAuthorization?.token === this.token,
       );
+      if (!result) return;
       this.done.set(true);
     } catch (err: any) {
       this.error.set(err?.message ?? "Confirm failed");

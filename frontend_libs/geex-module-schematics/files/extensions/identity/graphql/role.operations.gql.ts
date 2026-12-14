@@ -15,7 +15,7 @@ export type roleListsResult = { __typename?: 'Query', roles?: { __typename?: 'Ro
 export type rolesCacheVariables = Types.Exact<{ [key: string]: never; }>;
 
 
-export type rolesCacheResult = { __typename?: 'Query', rolesCache?: Array<{ __typename?: 'Role', id: string, name: string } | null> | null };
+export type rolesCacheResult = { __typename?: 'Query', rolesCache: Array<{ __typename?: 'Role', id: string, name: string }> };
 
 export type roleByNameVariables = Types.Exact<{
   name?: Types.InputMaybe<Types.Scalars['String']['input']>;

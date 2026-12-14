@@ -101,24 +101,28 @@ export class SettingEditComponent extends RoutedEditComponent<
     if (!this.entity) return;
     const tenantCode = geex.multiTenant.current()?.code;
     const tenantOverride = tenantCode && this.entity.validScopes.includes(SettingScopeEnumeration.Tenant);
-    const result = await this.apollo.mutate({
-      mutation: editSetting,
-      variables: { request: {
-        name: this.entity.name,
-        scope: tenantOverride ? SettingScopeEnumeration.Tenant : this.entity.scope,
-        scopedKey: tenantOverride ? tenantCode : this.entity.scopedKey,
-        value: value.value,
-      } },
-    }).firstValuePromise();
-    if (result.data.editSetting) await this.finishSave();
+    const result = await this.mutation.run(
+      editSetting,
+      {
+        request: {
+          name: this.entity.name,
+          scope: tenantOverride ? SettingScopeEnumeration.Tenant : this.entity.scope,
+          scopedKey: tenantOverride ? tenantCode : this.entity.scopedKey,
+          value: value.value,
+        },
+      },
+      data => data.editSetting != null,
+    );
+    if (result) await this.finishSave();
   }
 
   async restoreInheritance(): Promise<void> {
-    const result = await this.apollo.mutate({
-      mutation: restoreTenantSettingInheritance,
-      variables: { name: this.name, tenantCode: geex.multiTenant.current()?.code },
-    }).firstValuePromise();
-    if (result.data.restoreTenantSettingInheritance) await this.finishSave();
+    const result = await this.mutation.run(
+      restoreTenantSettingInheritance,
+      { name: this.name, tenantCode: geex.multiTenant.current()?.code },
+      data => data.restoreTenantSettingInheritance === true,
+    );
+    if (result) await this.finishSave();
   }
 
   private async finishSave(): Promise<void> {

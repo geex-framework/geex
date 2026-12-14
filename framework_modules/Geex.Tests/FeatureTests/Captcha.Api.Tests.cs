@@ -50,7 +50,7 @@ public class CaptchaApiTests : TestsBase
         cached!.Code.ShouldNotBeNullOrEmpty();
         cached.Code.Length.ShouldBe(5);
         cached.CaptchaType.ShouldBe(CaptchaType.NumberAndLetter);
-        responseData["data"]["generateCaptcha"]["captchaType"].GetValue<string>().ShouldBe("NUMBER_AND_LETTER");
+        responseData["data"]["generateCaptcha"]["captchaType"].GetValue<string>().ShouldBe(nameof(CaptchaType.NumberAndLetter));
 
         using var expectedStream = cached.Bitmap;
         Convert.ToBase64String(expectedStream.ToArray()).ShouldBe(imageBase64);

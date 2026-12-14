@@ -23,13 +23,13 @@ try {
     $manifest = Get-Content -LiteralPath $manifestPath -Raw | ConvertFrom-Json -AsHashtable
     if ($Mode -eq 'Prepare') {
       $manifest.version = $Version
-      $manifest.repository = @{
+      $manifest.repository = [ordered]@{
         type = 'git'
         url = 'git+https://github.com/geex-framework/geex.git'
         directory = "frontend_libs/$(Split-Path $package.path -Leaf)"
       }
-      # Exact internal peers also allow prereleases to resolve to this same release.
-      foreach ($section in @('dependencies', 'optionalDependencies', 'peerDependencies')) {
+      # Pin internal dependencies before pnpm rewrites workspace ranges in nondeterministic order.
+      foreach ($section in @('dependencies', 'optionalDependencies', 'peerDependencies', 'devDependencies')) {
         if ($manifest[$section]) {
           foreach ($name in @($manifest[$section].Keys)) {
             if ($names -contains $name) { $manifest[$section][$name] = $Version }

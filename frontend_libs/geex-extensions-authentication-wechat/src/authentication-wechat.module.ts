@@ -27,7 +27,7 @@ async function mutate<T>(
   client: ApolloLike,
   options: { mutation: unknown; variables: Record<string, unknown>; context?: Record<string, unknown> },
 ): Promise<T> {
-  const result = (client as Apollo).mutate<T>(options as never) as unknown;
+  const result = (client as Apollo).mutate<T>({ ...options, errorPolicy: "none" } as never) as unknown;
   if (isObservable(result)) {
     const response = await firstValueFrom(result as import("rxjs").Observable<{ data: T }>);
     return response.data;

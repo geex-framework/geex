@@ -118,55 +118,60 @@ export function createMessagingModule(
           variables: { request: { messageIds, userId } },
         }),
       );
-      if (res.data?.markMessagesRead) {
+      if (res.data?.markMessagesRead === true) {
         unreadSignal.update(list => list.filter(item => !messageIds.includes(item.id)));
       }
-      return !!res.data?.markMessagesRead;
+      return res.data?.markMessagesRead === true;
     },
     async createMessage(input: CreateMessageInput) {
       const res = await firstValueFrom(
         injector.get(Apollo).mutate<{ createMessage: MessagingMessage }>({
           mutation: GQL_CREATE_MESSAGE,
+          errorPolicy: "none",
           variables: { request: input },
         }),
       );
-      return res.data?.createMessage ?? null;
+      return res.data?.createMessage?.id ? res.data.createMessage : null;
     },
     async sendMessage(input: SendMessageInput) {
       const res = await firstValueFrom(
         injector.get(Apollo).mutate<{ sendMessage: boolean }>({
           mutation: GQL_SEND_MESSAGE,
+          errorPolicy: "none",
           variables: { request: input },
         }),
       );
-      return !!res.data?.sendMessage;
+      return res.data?.sendMessage === true;
     },
     async editMessage(input: EditMessageInput) {
       const res = await firstValueFrom(
         injector.get(Apollo).mutate<{ editMessage: boolean }>({
           mutation: GQL_EDIT_MESSAGE,
+          errorPolicy: "none",
           variables: { request: input },
         }),
       );
-      return !!res.data?.editMessage;
+      return res.data?.editMessage === true;
     },
     async deleteMessage(messageId: string) {
       const res = await firstValueFrom(
         injector.get(Apollo).mutate<{ deleteMessage: boolean }>({
           mutation: GQL_DELETE_MESSAGE,
+          errorPolicy: "none",
           variables: { request: { messageId } },
         }),
       );
-      return !!res.data?.deleteMessage;
+      return res.data?.deleteMessage === true;
     },
     async deleteMessageDistributions(messageId: string, userIds: string[]) {
       const res = await firstValueFrom(
         injector.get(Apollo).mutate<{ deleteMessageDistributions: boolean }>({
           mutation: GQL_DELETE_MESSAGE_DISTRIBUTIONS,
+          errorPolicy: "none",
           variables: { request: { messageId, userIds } },
         }),
       );
-      return !!res.data?.deleteMessageDistributions;
+      return res.data?.deleteMessageDistributions === true;
     },
     init: (force = false) => {
       if (force) {

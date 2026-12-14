@@ -13,7 +13,7 @@ namespace Geex.Analyzer.Analyzers
     public class PermissionStringAnalyzer : DiagnosticAnalyzer
     {
         public static readonly DiagnosticDescriptor InvalidPermissionFormatRule = new DiagnosticDescriptor(
-            "GEEX004",
+            "GEEX009",
             "Invalid permission string format",
             "权限字符串格式错误 '{0}'。base构造函数接收的最终权限字符串格式应为: <prefix>_<gqlObjectName>_<gqlFieldName>，如: identity_mutation_createUser",
             "Usage",
@@ -22,7 +22,7 @@ namespace Geex.Analyzer.Analyzers
             description: "Permission strings passing to base constructor must follow the format: <prefix>_<gqlObjectName>_<gqlFieldName>");
 
         public static readonly DiagnosticDescriptor PermissionFieldNotAllowedRule = new DiagnosticDescriptor(
-            "GEEX005",
+            "GEEX010",
             "Permission strings must be declared as properties",
             "权限字符串 '{0}' 不允许使用字段声明，必须使用属性声明",
             "Usage",
@@ -547,8 +547,7 @@ namespace Geex.Analyzer.Analyzers
             var baseType = typeSymbol.BaseType;
             while (baseType != null)
             {
-                if (baseType.Name == "AppPermission" ||
-                    (baseType.IsGenericType && baseType.Name == "AppPermission"))
+                if (baseType.Name == "AppPermission" && baseType.ContainingNamespace.ToDisplayString() == "Geex" && baseType.ContainingType == null)
                 {
                     return true;
                 }

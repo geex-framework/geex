@@ -1,16 +1,17 @@
 import * as i0 from '@angular/core';
 import { WritableSignal, Signal, Injector, Provider, InjectionToken, EnvironmentProviders, ChangeDetectorRef, OnInit, OnDestroy, TemplateRef, Type, ExtendedSignal, CreateSignalOptions } from '@angular/core';
 import { HttpContextToken, HttpInterceptor, HttpRequest, HttpResponseBase, HttpHandler, HttpHeaders, HttpEvent } from '@angular/common/http';
-import { TypePolicies, ApolloLink, InMemoryCache, ApolloClient } from '@apollo/client';
-import { ApolloBase, Apollo } from 'apollo-angular';
+import { InMemoryCache, TypePolicies, ApolloLink, ApolloClient, OperationVariables, TypedDocumentNode } from '@apollo/client';
+import { ApolloBase, Apollo, TypedDocumentNode as TypedDocumentNode$1 } from 'apollo-angular';
 import { HttpLink } from 'apollo-angular/http';
 import * as rxjs from 'rxjs';
 import { Observable, ObservableInput, ObservedValueOf } from 'rxjs';
+import * as ng_zorro_antd_modal from 'ng-zorro-antd/modal';
+import { ModalOptions, NzModalService, NzModalRef } from 'ng-zorro-antd/modal';
 import { AuthConfig, OAuthService } from 'angular-oauth2-oidc';
 import { TranslateLoader, TranslationObject } from '@ngx-translate/core';
 import { AlainI18NService, ModalHelper, TitleService } from '@delon/theme';
 import { DocumentNode } from 'graphql';
-import { NzModalService, NzModalRef } from 'ng-zorro-antd/modal';
 import { NzNotificationService } from 'ng-zorro-antd/notification';
 import { FormGroup, FormControl, FormBuilder, FormArray, AbstractControlOptions } from '@angular/forms';
 import { Router, Params, ActivatedRoute, NavigationExtras, UrlTree, ActivatedRouteSnapshot, DetachedRouteHandle, RouteReuseStrategy, Data, Route, NavigationEnd } from '@angular/router';
@@ -102,7 +103,7 @@ declare const geexApolloDefaultOptions: {
     };
     mutate: {
         fetchPolicy: "no-cache";
-        errorPolicy: "ignore";
+        errorPolicy: "none";
     };
     watchQuery: {
         fetchPolicy: "cache-first";
@@ -157,6 +158,33 @@ interface ProvideGeexApolloOptions {
     errorHandler?: GeexGraphqlErrorHandler;
 }
 declare function provideGeexApollo(options: ProvideGeexApolloOptions): Provider[];
+
+/** Compare only editable fields, after converting widget values to their API representation. */
+declare function changedFields<T extends object>(original: Partial<T>, current: T): Partial<T>;
+type BatchOperationName = "delete" | "approve" | "submit" | "unApprove" | "unSubmit";
+/** One instance per form or independent action. The caller defines what confirms the business operation. */
+declare class GeexMutation {
+    private readonly apollo;
+    private readonly message;
+    private readonly busy;
+    readonly pending: i0.Signal<boolean>;
+    run<TData, TVariables extends OperationVariables>(mutation: TypedDocumentNode<TData, TVariables>, variables: NoInfer<TVariables>, confirmed: (data: NonNullable<Apollo.MutateResult<TData>["data"]>) => boolean): Promise<NonNullable<Apollo.MutateResult<TData>["data"]> | undefined>;
+    run<T>(execute: () => Promise<T>, confirmed: (value: NonNullable<T>) => boolean): Promise<NonNullable<T> | undefined>;
+    private execute;
+    private confirming;
+    private readonly modal;
+    openForm({ submit, ...options }: Pick<ModalOptions, "nzTitle" | "nzContent" | "nzOkText" | "nzCancelText"> & {
+        submit: () => Promise<boolean>;
+    }): ng_zorro_antd_modal.NzModalRef<any, any>;
+    confirmBatch<T>(operation: BatchOperationName, rows: ReadonlyArray<{
+        id?: string;
+        approveStatus?: string;
+    }>, document: TypedDocumentNode<T, {
+        ids: string[];
+        remark?: string;
+    }>, confirmed: (data: NonNullable<Apollo.MutateResult<T>["data"]>, count: number) => boolean, title: string, remark?: string): Promise<boolean>;
+    private filterBatchIds;
+}
 
 /** Startup-only orchestration. Module-owned keys live on their provideGeex* entrypoints. */
 interface GeexStartupOptions {
@@ -554,6 +582,7 @@ type GeexTypedFormGroup<TValue> = FormGroup & {
 declare abstract class BusinessComponentBase<TParam = any> {
     protected acl: ACLService;
     protected apollo: Apollo;
+    readonly mutation: GeexMutation;
     protected i18n: unknown;
     protected modal: ModalHelper;
     protected msgSrv: NzMessageService;
@@ -612,7 +641,6 @@ declare abstract class RoutedComponent<TParams extends {}> extends BusinessCompo
     static ɵprov: i0.ɵɵInjectableDeclaration<RoutedComponent<any>>;
 }
 
-type BatchOperationName = "delete" | "approve" | "submit" | "unApprove" | "unSubmit";
 declare class ListPageParams<T> {
     pi?: number;
     ps?: number;
@@ -633,13 +661,14 @@ declare abstract class RoutedListComponent<TParams extends ListPageParams<TDto>,
     protected onTableCheckbox(args: STChange): void;
     protected onTablePage(args: STChange): void;
     protected onTableSort(args: STChange): void;
-    batchOperation(operation: BatchOperationName, entityType: string, remark?: string): Promise<boolean>;
-    protected filterBatchIds(operation: BatchOperationName, selectedData: Array<GeexHint<TDto>>): {
-        ids: any[];
-        error?: string;
-    };
-    protected buildBatchMutation(operation: BatchOperationName, entityType: string): string;
-    protected confirmBatch(operation: BatchOperationName, apiName: string, ids: any[], remark?: string): Promise<boolean>;
+    protected batchOperation<T>(operation: BatchOperationName, document: TypedDocumentNode$1<T, {
+        ids: string[];
+        remark?: string;
+    }>, confirmed: (data: NonNullable<Apollo.MutateResult<T>["data"]>, count: number) => boolean, options?: {
+        rows?: TDto[];
+        title?: string;
+        remark?: string;
+    }): Promise<boolean>;
     static ɵfac: i0.ɵɵFactoryDeclaration<RoutedListComponent<any, any>, never>;
     static ɵcmp: i0.ɵɵComponentDeclaration<RoutedListComponent<any, any>, "ng-component", never, {}, {}, never, never, true, never>;
 }
@@ -1116,8 +1145,8 @@ declare global {
  */
 declare function bindGeexGlobal(): void;
 
-declare const exports: Record<string, any>;
+declare const exports$1: Record<string, any>;
 
-export { BusinessComponentBase, DebuggerBlockerService, ExtensionModule, GEEX_AFTER_LOGIN_NAVIGATE, GEEX_API_BASE_URL, GEEX_APOLLO_CACHE, GEEX_APOLLO_TYPE_POLICY_CONTRIBUTIONS, GEEX_APP_MENU_SETTING, GEEX_APP_NAME_SETTING, GEEX_APP_PERMISSION, GEEX_BLOCK_DEBUGGER, GEEX_CANCEL_AUTHENTICATION_DOCUMENT, GEEX_DEFAULT_HTTP_STATUS_MESSAGES, GEEX_DEFAULT_MENUS, GEEX_EXCEPTION_403_PROFILE_LABEL, GEEX_EXCEPTION_403_PROFILE_PATH, GEEX_EXCEPTION_500_PATH, GEEX_EXCEPTION_LOGIN_PATH, GEEX_HTTP_STATUS_MESSAGES, GEEX_I18N, GEEX_I18N_PACKS, GEEX_I18N_SERVICE, GEEX_LOCALIZATION_DATA_SETTING, GEEX_LOCALIZATION_LANGUAGE_SETTING, GEEX_LOGIN_PATH, GEEX_MENU_CONTRIBUTIONS, GEEX_MOBILE_PATH_SUFFIX, GEEX_MODULE_CONTRIBUTIONS, GEEX_PROFILE_LABEL, GEEX_PROFILE_PATH, GEEX_SESSION_TERMINATED_COPY, GEEX_STARTUP_OPTIONS, GEEX_SUPER_ADMIN_USER_ID, GEEX_TAB_DEFAULTS, Geex, GeexAuthLogout, GeexHttpInterceptor, GeexI18nService, GeexReuseTabService, GeexReuseTabStrategy, GeexRouter, GeexStartupService, GeexSubscriptionConnection, GeexTabMenuDirective, GeexTabPolicy, GeexTabService, GeexTabsDirective, GeexTranslateLoader, I18N, GeexI18nService as I18NService, ListPageLayoutComponent, ListPageParams, ModalComponentBase, RoutedComponent, RoutedEditComponent, RoutedListComponent, SILENT_REQUEST, SilentApollo, TreeTableComponentBase, applyEnvironmentOverrides, assert, assertIsArray, assertIsDefined, assertIsNotArray, bindGeexGlobal, cancelAuthenticationMutation, computedAsync, configGeex, createGeexGraphqlErrorLink, createGeexHttpApolloOptions, createGeexInMemoryCache, createGeexSilentContextLink, createGeexUploadHttpLink, createGeexUriLink, createGeexWsApolloOptions, createUiModule, deepProxy, deepSignal, extract, geex, geexApolloDefaultOptions, geexDefaultTypePolicies, geexTabKey, geexTabPath, guardedSignal, isGeexSilentOperation, isRecord, loadEnvironmentOverrides, mergeGeexI18nPacks, provideGeex, provideGeexApollo, provideGeexApolloTypePolicies, provideGeexCommon, provideGeexDelonBase, provideGeexExtensions, provideGeexHttp, provideGeexI18n, provideGeexMenus, provideGeexModuleContribution, provideGeexStartup, exports as rison };
+export { BusinessComponentBase, DebuggerBlockerService, ExtensionModule, GEEX_AFTER_LOGIN_NAVIGATE, GEEX_API_BASE_URL, GEEX_APOLLO_CACHE, GEEX_APOLLO_TYPE_POLICY_CONTRIBUTIONS, GEEX_APP_MENU_SETTING, GEEX_APP_NAME_SETTING, GEEX_APP_PERMISSION, GEEX_BLOCK_DEBUGGER, GEEX_CANCEL_AUTHENTICATION_DOCUMENT, GEEX_DEFAULT_HTTP_STATUS_MESSAGES, GEEX_DEFAULT_MENUS, GEEX_EXCEPTION_403_PROFILE_LABEL, GEEX_EXCEPTION_403_PROFILE_PATH, GEEX_EXCEPTION_500_PATH, GEEX_EXCEPTION_LOGIN_PATH, GEEX_HTTP_STATUS_MESSAGES, GEEX_I18N, GEEX_I18N_PACKS, GEEX_I18N_SERVICE, GEEX_LOCALIZATION_DATA_SETTING, GEEX_LOCALIZATION_LANGUAGE_SETTING, GEEX_LOGIN_PATH, GEEX_MENU_CONTRIBUTIONS, GEEX_MOBILE_PATH_SUFFIX, GEEX_MODULE_CONTRIBUTIONS, GEEX_PROFILE_LABEL, GEEX_PROFILE_PATH, GEEX_SESSION_TERMINATED_COPY, GEEX_STARTUP_OPTIONS, GEEX_SUPER_ADMIN_USER_ID, GEEX_TAB_DEFAULTS, Geex, GeexAuthLogout, GeexHttpInterceptor, GeexI18nService, GeexMutation, GeexReuseTabService, GeexReuseTabStrategy, GeexRouter, GeexStartupService, GeexSubscriptionConnection, GeexTabMenuDirective, GeexTabPolicy, GeexTabService, GeexTabsDirective, GeexTranslateLoader, I18N, GeexI18nService as I18NService, ListPageLayoutComponent, ListPageParams, ModalComponentBase, RoutedComponent, RoutedEditComponent, RoutedListComponent, SILENT_REQUEST, SilentApollo, TreeTableComponentBase, applyEnvironmentOverrides, assert, assertIsArray, assertIsDefined, assertIsNotArray, bindGeexGlobal, cancelAuthenticationMutation, changedFields, computedAsync, configGeex, createGeexGraphqlErrorLink, createGeexHttpApolloOptions, createGeexInMemoryCache, createGeexSilentContextLink, createGeexUploadHttpLink, createGeexUriLink, createGeexWsApolloOptions, createUiModule, deepProxy, deepSignal, extract, geex, geexApolloDefaultOptions, geexDefaultTypePolicies, geexTabKey, geexTabPath, guardedSignal, isGeexSilentOperation, isRecord, loadEnvironmentOverrides, mergeGeexI18nPacks, provideGeex, provideGeexApollo, provideGeexApolloTypePolicies, provideGeexCommon, provideGeexDelonBase, provideGeexExtensions, provideGeexHttp, provideGeexI18n, provideGeexMenus, provideGeexModuleContribution, provideGeexStartup, exports$1 as rison };
 export type { BatchOperationName, DeepSignal, GeexApolloCacheOptions, GeexApolloLinkOptions, GeexApolloTypePolicyContribution, GeexAppPermission, GeexCloseTabOptions, GeexDelonProvideOptions, GeexEnvironmentOverridesOptions, GeexExtensions, GeexGraphqlErrorHandler, GeexHint, GeexHttpProvideOptions, GeexI18n, GeexI18nProvideOptions, GeexMenuContribution, GeexMenuContributionContext, GeexMenuItem, GeexModule, GeexModuleContribution, GeexModuleContributionContext, GeexModuleMap, GeexModules, GeexOverrides, GeexReuseTabOptions, GeexSessionTerminatedCopy, GeexStartupI18nAdapter, GeexStartupOptions, GeexTabCached, GeexTabDefaults, GeexTabOptions, GeexTabReuse, GeexTypePolicies, GeexTypedFormGroup, IdentityClaims, LangObject, PropertyAccessType, ProvideGeexApolloOptions, RouteParams, RouteParamsMappings, SubscriptionConnectionState, UiModule, WritableDeepSignal };
 //# sourceMappingURL=index.d.ts.map

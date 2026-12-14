@@ -113,18 +113,13 @@ namespace Geex.Extensions.Messaging.Core.Handlers
         public async Task Handle(EditMessageRequest request, CancellationToken cancellationToken)
         {
             var message = await Uow.Query<Message>().OneAsync(request.Id);
-            if (!string.IsNullOrEmpty(request.Text))
-            {
-                message.Title = request.Text;
-            }
-            if (request.Severity.HasValue)
-            {
-                message.Severity = request.Severity.Value;
-            }
-            if (request.MessageType.HasValue)
-            {
-                message.MessageType = request.MessageType.Value;
-            }
+            if (request.Text.HasValue && string.IsNullOrWhiteSpace(request.Text.Value) ||
+                request.Severity is { HasValue: true, Value: null } ||
+                request.MessageType is { HasValue: true, Value: null })
+                throw new BusinessException(GeexExceptionType.ValidationFailed, message: "消息标题/级别/类型不能为空.");
+            if (request.Text.HasValue) message.Title = request.Text.Value!;
+            if (request.Severity is { HasValue: true, Value: MessageSeverityType severity }) message.Severity = severity;
+            if (request.MessageType is { HasValue: true, Value: MessageType type }) message.MessageType = type;
         }
     }
 }

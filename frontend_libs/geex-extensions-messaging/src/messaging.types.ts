@@ -32,8 +32,9 @@ export interface SendMessageInput {
 
 export interface EditMessageInput {
   id: string;
-  text?: string | null;
-  severity?: string | null;
+  text?: string;
+  severity?: string;
+  messageType?: string;
 }
 
 export interface MessagingModule extends GeexModule<{

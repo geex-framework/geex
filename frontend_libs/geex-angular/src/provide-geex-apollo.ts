@@ -63,7 +63,7 @@ export const geexApolloDefaultOptions = {
   },
   mutate: {
     fetchPolicy: "no-cache" as const,
-    errorPolicy: "ignore" as const,
+    errorPolicy: "none" as const,
   },
   watchQuery: {
     fetchPolicy: "cache-first" as const,

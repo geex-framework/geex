@@ -1,3 +1,4 @@
+const ts = require("typescript");
 const { strings } = require("@angular-devkit/core");
 const { ensureFavoritesDependency } = require("../favorites-dependency");
 const {
@@ -20,67 +21,82 @@ function updateRegistry(tree, options, context) {
     return;
   }
 
+  const source = tree.readText(registryPath);
+  const file = ts.createSourceFile(registryPath, source, ts.ScriptTarget.Latest, true);
   const name = strings.dasherize(options.name);
-  const alias = toCamelAlias(name);
-  let source = tree.read(registryPath).toString("utf8");
+  const imports = file.statements.filter(ts.isImportDeclaration);
+  const existing = imports.find(node => node.moduleSpecifier.text === `./${name}`);
+  const alias = existing?.importClause?.namedBindings?.name?.text ?? toCamelAlias(name);
+  const edits = [];
+  const newline = source.includes("\r\n") ? "\r\n" : "\n";
 
-  if (source.includes(`from "./${name}"`)) {
-    context.logger.info(`Registry already imports ./ ${name}`);
-    return;
+  function invalid(anchor) {
+    throw new SchematicsException(`Cannot register '${name}' in ${registryPath}. Check ${anchor}.`);
+  }
+  function initializer(key) {
+    const value = file.statements.filter(ts.isVariableStatement)
+      .flatMap(statement => [...statement.declarationList.declarations])
+      .find(declaration => declaration.name.getText(file) === key)?.initializer;
+    return value && ts.isAsExpression(value) ? value.expression : value;
+  }
+  function property(object, key) {
+    return object?.properties?.find(p => p.name?.text === key);
+  }
+  function append(node, entry, anchor) {
+    const items = node?.properties ?? node?.elements;
+    if (!items) invalid(anchor);
+    const closing = node.getEnd() - 1;
+    const indent = source.slice(source.lastIndexOf("\n", closing) + 1, closing);
+    const multiline = /^\s*$/.test(indent);
+    if (items.length && !items.hasTrailingComma) edits.push([items.end, ","]);
+    edits.push([closing, multiline ? `  ${entry},${newline}${indent}` : ` ${entry},`]);
   }
 
-  const importLine = `import * as ${alias} from "./${name}";\n`;
-  const importMatches = [...source.matchAll(/^import .*;\r?\n/gm)];
-  const lastImport = importMatches.at(-1);
-  if (lastImport) {
-    const insertAt = lastImport.index + lastImport[0].length;
-    source = `${source.slice(0, insertAt)}${importLine}${source.slice(insertAt)}`;
+  if (!ts.isIdentifierText(alias, ts.ScriptTarget.Latest) || (existing && !existing.importClause?.namedBindings?.name)) {
+    invalid("namespace import");
+  }
+  if (!existing) {
+    const pos = imports.at(-1)?.end ?? 0;
+    edits.push([pos, `${pos ? newline : ""}import * as ${alias} from "./${name}";${pos ? "" : newline}`]);
+  }
+
+  const modules = initializer("installedModules");
+  if (!property(modules, alias)) append(modules, alias, "installedModules");
+  if (name !== "authentication" && name !== "favorites") {
+    const routes = initializer("authenticatedModuleChildren");
+    if (!routes?.elements?.some(route => property(route, "path")?.initializer?.text === name)) {
+      append(routes, `{ path: "${name}", loadChildren: () => import("./${name}/${name}.routes").then(m => m.${toCamelAlias(name)}Routes) }`, "authenticatedModuleChildren");
+    }
+    const menus = initializer("defaultMenus")?.elements ?? [];
+    const children = group => property(group, "children")?.initializer;
+    const contributes = (array, id) => array?.elements?.some(element =>
+      ts.isSpreadElement(element) && element.expression.name?.text === "menuContribution" &&
+      element.expression.expression?.text === id);
+    if (!menus.some(menu => contributes(children(menu), alias))) {
+      const group = menus.find(menu => property(menu, "i18n")?.initializer?.text === "Common.menu.systemConfig")
+        ?? menus.find(menu => contributes(children(menu), "identity"));
+      append(children(group), `...${alias}.menuContribution`, "defaultMenus / Common.menu.systemConfig.children");
+    }
+  }
+
+  const key = strings.classify(name);
+  const factory = file.statements.find(node => ts.isFunctionDeclaration(node) && node.name?.text === "pickModuleI18n");
+  const addLocale = (object, locale, anchor) => {
+    if (!property(object, key)) append(object, `${key}: ${alias}.i18n[${locale}]`, anchor);
+  };
+  if (factory) {
+    addLocale(factory.body?.statements.find(ts.isReturnStatement)?.expression, factory.parameters[0]?.name.getText(file), "pickModuleI18n");
   } else {
-    source = `${importLine}${source}`;
+    addLocale(initializer("moduleI18nZhCN"), '"zh-CN"', "moduleI18nZhCN");
+    addLocale(initializer("moduleI18nEnUS"), '"en-US"', "moduleI18nEnUS");
   }
 
-  source = source.replace(
-    /(export const installedModules = \{[\s\S]*?)(\r?\n\} as const;)/,
-    `$1\n  ${alias},$2`,
-  );
-
-  // authentication is mounted outside authenticated shell via authenticationLoadChildren
-  if (name !== "authentication" && name !== "favorites" && !source.includes(`path: "${name}"`)) {
-    const routeEntry = `  { path: "${name}", loadChildren: () => import("./${name}/${name}.routes").then(m => m.${alias}Routes) },\n`;
-    source = source.replace(
-      /(export const authenticatedModuleChildren: Routes = \[[\s\S]*?)(\];)/,
-      `$1${routeEntry}$2`,
-    );
+  // Apply offsets in reverse, retaining the host's comments and formatting.
+  let updated = source;
+  for (const [position, text] of edits.reverse().sort(([a], [b]) => b - a)) {
+    updated = updated.slice(0, position) + text + updated.slice(position);
   }
-
-  // Place menu contribution into 系统及配置 group children by default
-  if (name !== "mocking" && name !== "authentication" && name !== "favorites" && !source.includes(`...${alias}.menuContribution`)) {
-    source = source.replace(
-      /(\[\.\.\.identity\.menuContribution, \.\.\.settings\.menuContribution, \.\.\.multiTenant\.menuContribution)/,
-      `[...identity.menuContribution, ...settings.menuContribution, ...multiTenant.menuContribution, ...${alias}.menuContribution`,
-    );
-  }
-
-  const i18nKey = strings.classify(name);
-  if (source.includes("function pickModuleI18n") && !source.includes(`${i18nKey}: ${alias}.i18n[locale]`)) {
-    source = source.replace(/(function pickModuleI18n[\s\S]*?return \{)/, `$1\n    ${i18nKey}: ${alias}.i18n[locale],`);
-  }
-  if (name !== "authentication" && name !== "identity" && name !== "multi-tenant") {
-    if (!source.includes(`${i18nKey}: ${alias}.i18n["zh-CN"]`)) {
-      source = source.replace(
-        /(export const moduleI18nZhCN = \{[\s\S]*?)(\r?\n\};)/,
-        `$1\n  ${i18nKey}: ${alias}.i18n["zh-CN"],$2`,
-      );
-    }
-    if (!source.includes(`${i18nKey}: ${alias}.i18n["en-US"]`)) {
-      source = source.replace(
-        /(export const moduleI18nEnUS = \{[\s\S]*?)(\r?\n\};)/,
-        `$1\n  ${i18nKey}: ${alias}.i18n["en-US"],$2`,
-      );
-    }
-  }
-
-  tree.overwrite(registryPath, source);
+  if (updated !== source) tree.overwrite(registryPath, updated);
 }
 
 function updateModulesJson(tree, options, template) {
@@ -120,7 +136,7 @@ function addModule(options) {
     }
 
     const mergeStrategy = shouldOverwrite ? MergeStrategy.Overwrite : MergeStrategy.Default;
-    const rules = [];
+    const rules = [t => { updateRegistry(t, { ...options, name }, context); return t; }];
     if (selectedTemplate === "blank") {
       rules.push(mergeWith(templateSource("blank", options, name, targetPath), mergeStrategy));
     } else {
@@ -132,8 +148,7 @@ function addModule(options) {
       );
     }
     rules.push(
-      (t, ctx) => {
-        updateRegistry(t, { ...options, name }, ctx);
+      t => {
         ensureFavoritesDependency(t, name);
         updateModulesJson(t, { ...options, name }, selectedTemplate);
         return t;

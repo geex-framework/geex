@@ -1,0 +1,77 @@
+fragment PaymentBrief on IPayment {
+  id
+  clientSn
+  status
+  amount
+  subject
+  provider
+}
+
+fragment PaymentRefundBrief on IPaymentRefund {
+  id
+  refundRequestNo
+  clientSn
+  status
+  amount
+}
+
+query payments($skip: Int, $take: Int) {
+  payments(skip: $skip, take: $take) {
+    totalCount
+    items { ...PaymentBrief }
+  }
+}
+
+query paymentRefunds($skip: Int, $take: Int) {
+  paymentRefunds(skip: $skip, take: $take) {
+    totalCount
+    items { ...PaymentRefundBrief }
+  }
+}
+
+mutation closePayment($request: ClosePaymentRequest!) {
+  payment: closePayment(request: $request) {
+    clientSn
+    status
+  }
+}
+
+mutation revokePayment($request: RevokePaymentRequest!) {
+  payment: revokePayment(request: $request) {
+    clientSn
+    status
+  }
+}
+
+mutation syncPayment($request: SyncPaymentRequest!) {
+  payment: syncPayment(request: $request) {
+    clientSn
+    status
+  }
+}
+
+mutation syncPaymentRefund($request: SyncPaymentRefundRequest!) {
+  syncPaymentRefund(request: $request) {
+    refundRequestNo
+    status
+  }
+}
+
+mutation createPayment($request: CreatePaymentRequest!) {
+  createPayment(request: $request) {
+    payment { ...PaymentBrief }
+    prepay {
+      outTradeNo
+      codeUrl
+    }
+  }
+}
+
+mutation createPaymentRefund($request: CreatePaymentRefundRequest!) {
+  createPaymentRefund(request: $request) {
+    refundRequestNo
+    clientSn
+    amount
+    status
+  }
+}

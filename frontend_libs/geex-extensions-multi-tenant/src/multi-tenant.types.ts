@@ -15,7 +15,7 @@ export type ITenant = Tenant;
 
 export interface MultiTenantModule extends GeexModule<{
   current: WritableSignal<Tenant | null>;
-  loadTenantData(code: string): Promise<Tenant>;
+  loadTenantData(code: string): Promise<Tenant | null>;
   switchTenant(targetTenantCode: string): void;
 }> {}
 
