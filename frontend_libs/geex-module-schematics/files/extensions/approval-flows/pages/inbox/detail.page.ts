@@ -53,14 +53,16 @@ export class InboxDetailPage implements OnInit {
       .flatMap(node => node.chatLogs.map(log => ({ ...log, nodeId: node.id, nodeName: node.name, nodeIndex: node.index })))
       .sort((a, b) => new Date(b.creationTime).getTime() - new Date(a.creationTime).getTime()),
   );
-  readonly titles: Record<NodeAction, string> = {
-    approve: "通过审批",
-    reject: "驳回",
-    transfer: "转交",
-    consult: "征询",
-    reply: "回复征询",
-    close: "关闭流程",
-  };
+  get titles(): Record<NodeAction, string> {
+    return {
+      approve: this.I18N.ApprovalFlows.detail.approve,
+      reject: this.I18N.ApprovalFlows.approve.reject,
+      transfer: this.I18N.ApprovalFlows.detail.transfer,
+      consult: this.I18N.ApprovalFlows.detail.consult,
+      reply: this.I18N.ApprovalFlows.detail.reply,
+      close: this.I18N.ApprovalFlows.detail.close,
+    };
+  }
   flowValues: ApprovalUiValue[] = [];
   nodeValues: Record<string, ApprovalUiValue[]> = {};
   carbonCopyValues: Record<string, string[]> = {};
@@ -120,20 +122,20 @@ export class InboxDetailPage implements OnInit {
 
   statusLabel(status: ApprovalFlowStatus | string): string {
     return (
-      ({ Processing: "审批中", Finished: "已完成", Closed: "已关闭" } as Record<string, string>)[status] ?? status
+      ({ Processing: this.I18N.ApprovalFlows.detail.processing, Finished: this.I18N.ApprovalFlows.statusFinished, Closed: this.I18N.ApprovalFlows.statusClosed } as Record<string, string>)[status] ?? status
     );
   }
 
   entityStatusLabel(status: string): string {
-    return ({ Default: "待上报", Submitted: "已上报", Approved: "已审核" } as Record<string, string>)[status] ?? status;
+    return ({ Default: this.I18N.ApprovalFlows.detail.draft, Submitted: this.I18N.ApprovalFlows.detail.submitted, Approved: this.I18N.ApprovalFlows.detail.approved } as Record<string, string>)[status] ?? status;
   }
 
   nodeStatusLabel(node: ApprovalFlowNodeDetail): string {
-    if (node.nodeStatus?.isTransferred) return "已转交";
-    if (node.nodeStatus?.isRejected) return "已驳回";
-    if (node.nodeStatus?.isApproved) return "已通过";
-    if (node.nodeStatus?.isConsulting) return "征询中";
-    return node.nodeStatus?.isStarted ? "待审批" : "未激活";
+    if (node.nodeStatus?.isTransferred) return this.I18N.ApprovalFlows.detail.transferred;
+    if (node.nodeStatus?.isRejected) return this.I18N.ApprovalFlows.rejectSuccess;
+    if (node.nodeStatus?.isApproved) return this.I18N.ApprovalFlows.nodeApproved;
+    if (node.nodeStatus?.isConsulting) return this.I18N.ApprovalFlows.detail.consulting;
+    return node.nodeStatus?.isStarted ? this.I18N.ApprovalFlows.detail.pending : this.I18N.ApprovalFlows.detail.inactive;
   }
 
   userLabel(user?: { username: string; nickname?: string | null } | null, id?: string | null): string {
@@ -171,7 +173,7 @@ export class InboxDetailPage implements OnInit {
         { id: this.flow()!.id, values: form.readValues() },
         data => !!data.saveApprovalFlowForm?.id,
       ))) return;
-      this.message.success("流程表单已保存");
+      this.message.success(this.I18N.ApprovalFlows.detail.flowSaved);
       await this.load();
     } finally {
       this.saving = false;
@@ -187,7 +189,7 @@ export class InboxDetailPage implements OnInit {
         { nodeId: node.id, values: cleanValues(this.nodeValues[node.id]) },
         data => !!data.saveApprovalFlowNodeForm?.id,
       ))) return;
-      this.message.success("节点表单已保存");
+      this.message.success(this.I18N.ApprovalFlows.detail.nodeSaved);
       await this.load();
     } finally {
       this.saving = false;
@@ -226,7 +228,7 @@ export class InboxDetailPage implements OnInit {
       }
       completed = true;
     } catch {
-      this.message.warning("抄送未全部完成, 已保存的抄送人会保留, 请检查后重试.");
+      this.message.warning(this.I18N.ApprovalFlows.detail.copyIncomplete);
     } finally {
       try {
         await this.load(true);
@@ -234,7 +236,7 @@ export class InboxDetailPage implements OnInit {
         this.saving = false;
       }
     }
-    if (completed) this.message.success("抄送已保存");
+    if (completed) this.message.success(this.I18N.ApprovalFlows.detail.copySaved);
   }
 
   openAction(action: NodeAction, node?: ApprovalFlowNodeDetail): void {
@@ -252,19 +254,19 @@ export class InboxDetailPage implements OnInit {
     const nodeId = this.actionNode?.id ?? "";
     const message = this.actionMessage.trim();
     if ((["reject", "consult", "reply"] as NodeAction[]).includes(action) && !message) {
-      this.message.warning("请填写内容");
+      this.message.warning(this.I18N.ApprovalFlows.detail.messageRequired);
       return;
     }
     if (action === "transfer" && !this.selectedUser) {
-      this.message.warning("请选择用户");
+      this.message.warning(this.I18N.ApprovalFlows.detail.selectUser);
       return;
     }
     if (action === "consult" && !this.selectedUsers.length) {
-      this.message.warning("请选择征询对象");
+      this.message.warning(this.I18N.ApprovalFlows.detail.selectConsultants);
       return;
     }
     if (action === "reject" && !this.targetNodeId) {
-      this.message.warning("请选择驳回节点");
+      this.message.warning(this.I18N.ApprovalFlows.detail.selectTarget);
       return;
     }
     this.saving = true;
@@ -318,10 +320,10 @@ export class InboxDetailPage implements OnInit {
         }
       }
       this.nodeAction = null;
-      this.message.success("操作成功");
+      this.message.success(this.I18N.Common.message.operationSuccess);
       await this.load();
     } catch {
-      this.message.error("操作未完成, 请刷新流程状态后重试.");
+      this.message.error(this.I18N.ApprovalFlows.detail.incomplete);
     } finally {
       this.saving = false;
     }

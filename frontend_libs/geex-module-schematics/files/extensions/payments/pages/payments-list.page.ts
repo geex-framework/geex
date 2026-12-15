@@ -1,4 +1,4 @@
-import { Component, TemplateRef, viewChild } from "@angular/core";
+import { computed, Component, TemplateRef, viewChild } from "@angular/core";
 import { Validators } from "@angular/forms";
 import type { STColumn } from "@delon/abc/st";
 import { geex, ListPageLayoutComponent, RoutedListComponent, type RouteParamsMappings } from "@geexcode/geex-angular";
@@ -29,7 +29,7 @@ export class PaymentsListPage extends RoutedListComponent<Params, PaymentItem | 
   };
   private readonly createPaymentTpl = viewChild.required<TemplateRef<unknown>>("createPaymentTpl");
   private readonly createRefundTpl = viewChild.required<TemplateRef<unknown>>("createRefundTpl");
-  get columns() { return this.params().refund ? this.refundColumns : this.paymentColumns; }
+  readonly columns = computed(() => this.params().refund ? this.refundColumns() : this.paymentColumns());
   readonly createPaymentForm = this.fb.nonNullable.group({
     amount: [0, Validators.required],
     subject: [""],
@@ -40,7 +40,7 @@ export class PaymentsListPage extends RoutedListComponent<Params, PaymentItem | 
     amount: [0, Validators.required],
   });
 
-  readonly paymentColumns: Array<STColumn<PaymentItem>> = [
+  readonly paymentColumns = computed<STColumn<PaymentItem>[]>(() => [
     { title: this.I18N.Payments.columnClientSn, index: "clientSn" },
     { title: this.I18N.Payments.columnStatus, index: "status" },
     { title: this.I18N.Payments.columnAmount, index: "amount", type: "number" },
@@ -62,9 +62,9 @@ export class PaymentsListPage extends RoutedListComponent<Params, PaymentItem | 
         },
       ],
     },
-  ];
+  ]);
 
-  readonly refundColumns: Array<STColumn<PaymentRefundItem>> = [
+  readonly refundColumns = computed<STColumn<PaymentRefundItem>[]>(() => [
     { title: this.I18N.Payments.columnRefundNo, index: "refundRequestNo" },
     { title: this.I18N.Payments.columnClientSn, index: "clientSn" },
     { title: this.I18N.Payments.columnStatus, index: "status" },
@@ -78,7 +78,7 @@ export class PaymentsListPage extends RoutedListComponent<Params, PaymentItem | 
         },
       ],
     },
-  ];
+  ]);
 
   override async onRouted(params: Params) {
     this.title.set(this.I18N.Payments.listTitle);

@@ -59,7 +59,13 @@ In 11.0, migrate `provideGeex` calls to `provideGeexCommon`. Register HTTP, loca
 
 保存字典根引用, 在显示提示时再读取词条. 这样缓存的标签页也能在下一次操作时使用新语言. 文案的语序由各语言包中的完整句子决定. 业务代码应避免按 locale 分支选择文案, 也应避免直接使用 `TranslateService` / `translate` 管道 / `fanyi()` 取词.
 
-框架随包提供 `Geex.editDraft` 的中英文默认值. 宿主可在对应语言包中仅覆盖所需的键. 例如下列配置只改中文保存提示, 其余词条继续使用默认值.
+列定义等派生数据用 `computed(() => [{ title: this.I18N.Common.list.refresh }])` 读取当前词条. 需要简写模块前缀时使用 getter, 例如 `get labels() { return this.I18N.ApprovalFlows; }`. 这样语言切换和运行时合并词条都会使派生数据重新计算. 菜单配置的 `i18n` 填词条路径, `text` 是菜单数据要求的默认值. 枚举值/权限码和 GraphQL 变量保留原始值, 在渲染时翻译对应标签.
+
+升级宿主时, 在应用和需要框架提示的独立测试中注册 `provideGeexI18n(packs)`. 个人中心入口的 `GEEX_PROFILE_LABEL` 和 `GEEX_EXCEPTION_403_PROFILE_LABEL` 仅用于显式覆盖, 使用 `inject(token, { optional: true }) ?? this.I18N.Common.menu.profile` 读取. `GEEX_HTTP_STATUS_MESSAGES` 仅提供宿主显式覆盖的状态码, 其余状态码由拦截器读取 `I18N.Geex.http.status`.
+
+`ListPageLayoutComponent` 通过 `I18N.Geex.pagination` 显示分页范围和总数. 直接使用 Delon `st` 时, 通过 `[page]="{ total: I18N.Geex.pagination }"` 绑定当前词条. 分页文案保留 Delon 规定的 `{{range[0]}}` / `{{range[1]}}` / `{{total}}` 占位符.
+
+框架随包提供 `Geex` 下的中英文默认值, 包括草稿/会话/批量操作和 HTTP 提示. 宿主可在对应语言包中仅覆盖所需的键. 例如下列配置只改中文保存提示, 其余词条继续使用默认值.
 
 ```ts
 provideGeexI18n({

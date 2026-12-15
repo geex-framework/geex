@@ -1,4 +1,4 @@
-import { AfterViewInit, Component, inject, signal, TemplateRef, viewChild } from "@angular/core";
+import { Component, computed, inject, TemplateRef, viewChild } from "@angular/core";
 import type { STColumn } from "@delon/abc/st";
 import { ListPageLayoutComponent, RoutedListComponent, type RouteParamsMappings } from "@geexcode/geex-angular";
 import { FavoriteButtonComponent } from "@geexcode/geex-extensions-favorites";
@@ -25,7 +25,7 @@ type Params = {
   imports: [SharedModule, ListPageLayoutComponent, FavoriteButtonComponent],
   templateUrl: "./list.page.html",
 })
-export class InboxListPage extends RoutedListComponent<Params, ApprovalFlowBrief> implements AfterViewInit {
+export class InboxListPage extends RoutedListComponent<Params, ApprovalFlowBrief> {
   override routeParamsMappings: RouteParamsMappings<Params> = {
     pi: { position: "queryParams", default: 1 },
     ps: { position: "queryParams", default: 10 },
@@ -36,32 +36,16 @@ export class InboxListPage extends RoutedListComponent<Params, ApprovalFlowBrief
     filterArchived: { position: "queryParams", default: null },
   };
   private readonly startFlow = inject(StartApprovalFlowService);
-  private readonly progressTpl = viewChild.required<TemplateRef<{ $implicit: ApprovalFlowBrief; index: number }>>("progressTpl");
-  private readonly nameTpl = viewChild.required<TemplateRef<{ $implicit: ApprovalFlowBrief; index: number }>>("nameTpl");
-  readonly columns = signal<Array<STColumn<ApprovalFlowBrief>>>([]);
-  tags: string[] = [];
-  readonly statusOptions = [
-    { label: ApprovalFlowStatus.Processing, value: ApprovalFlowStatus.Processing },
-    { label: ApprovalFlowStatus.Finished, value: ApprovalFlowStatus.Finished },
-    { label: ApprovalFlowStatus.Closed, value: ApprovalFlowStatus.Closed },
-  ];
-
-  override async ngOnInit(): Promise<void> {
-    await super.ngOnInit();
-    void this.apollo
-      .query({ query: approvalFlowTags, fetchPolicy: "no-cache" })
-      .firstValuePromise()
-      .then(result => {
-        this.tags = result.data.approvalFlowTags;
-        this.cdr.markForCheck();
-      });
-  }
-
-  ngAfterViewInit(): void {
-    this.columns.set([
-      { title: this.I18N.ApprovalFlows.name, index: "name", render: this.nameTpl() },
+  private readonly progressTpl = viewChild<TemplateRef<{ $implicit: ApprovalFlowBrief; index: number }>>("progressTpl");
+  private readonly nameTpl = viewChild<TemplateRef<{ $implicit: ApprovalFlowBrief; index: number }>>("nameTpl");
+  readonly columns = computed<STColumn<ApprovalFlowBrief>[]>(() => {
+    const name = this.nameTpl();
+    const progress = this.progressTpl();
+    if (!name || !progress) return [];
+    return [
+      { title: this.I18N.ApprovalFlows.name, index: "name", render: name },
       { title: this.I18N.ApprovalFlows.description, index: "description" },
-      { title: "流程分类", format: item => item.tags.join(" / ") },
+      { title: this.I18N.ApprovalFlows.tags.label, format: item => item.tags.join(" / ") },
       { title: this.I18N.ApprovalFlows.orgCode, index: "orgCode" },
       {
         title: this.I18N.ApprovalFlows.inboxStatus,
@@ -70,7 +54,7 @@ export class InboxListPage extends RoutedListComponent<Params, ApprovalFlowBrief
       },
       {
         title: this.I18N.ApprovalFlows.progress,
-        render: this.progressTpl(),
+        render: progress,
         width: 180,
       },
       {
@@ -92,7 +76,24 @@ export class InboxListPage extends RoutedListComponent<Params, ApprovalFlowBrief
           },
         ],
       },
-    ]);
+    ];
+  });
+  tags: string[] = [];
+  readonly statusOptions = [
+    { label: ApprovalFlowStatus.Processing, value: ApprovalFlowStatus.Processing },
+    { label: ApprovalFlowStatus.Finished, value: ApprovalFlowStatus.Finished },
+    { label: ApprovalFlowStatus.Closed, value: ApprovalFlowStatus.Closed },
+  ];
+
+  override async ngOnInit(): Promise<void> {
+    await super.ngOnInit();
+    void this.apollo
+      .query({ query: approvalFlowTags, fetchPolicy: "no-cache" })
+      .firstValuePromise()
+      .then(result => {
+        this.tags = result.data.approvalFlowTags;
+        this.cdr.markForCheck();
+      });
   }
 
   progressPercent(item: ApprovalFlowBrief): number {
@@ -119,7 +120,9 @@ export class InboxListPage extends RoutedListComponent<Params, ApprovalFlowBrief
 
   progressTooltip(item: ApprovalFlowBrief): string {
     const statusLabel = this.statusLabel(item.status);
-    return `${this.I18N.ApprovalFlows.inboxStatus}: ${statusLabel} (${this.progressPercent(item)}%)`;
+    return this.I18N.ApprovalFlows.progressTooltip
+      .replace("{status}", () => statusLabel)
+      .replace("{percent}", String(this.progressPercent(item)));
   }
 
   statusLabel(status: ApprovalFlowStatus | string): string {

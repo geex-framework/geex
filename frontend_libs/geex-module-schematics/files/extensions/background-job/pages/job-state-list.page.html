@@ -1,10 +1,10 @@
 <list-page-layout [title]="I18N.BackgroundJob.listTitle" [loading]="loading()" [data]="data()" [total]="total()"
-                  [pi]="params().pi" [ps]="params().ps" [columns]="columns" [multiSort]="false"
+                  [pi]="params().pi" [ps]="params().ps" [columns]="columns()" [multiSort]="false"
                   (refresh)="refresh()" (tableChange)="tableChange($event)">
 </list-page-layout>
 
 @if (expandedJob(); as job) {
 <nz-card class="mt-md" [nzTitle]="I18N.BackgroundJob.historiesTitle + ' - ' + job.jobName" [nzBordered]="false">
-  <st [columns]="historyColumns" [data]="histories()" [page]="{ front: false, show: false }" />
+  <st [columns]="historyColumns()" [data]="histories()" [page]="{ front: false, show: false }" />
 </nz-card>
 }

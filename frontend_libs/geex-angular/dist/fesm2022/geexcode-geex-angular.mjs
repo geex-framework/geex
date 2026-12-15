@@ -1,5 +1,5 @@
 import * as i0 from '@angular/core';
-import { signal, InjectionToken, runInInjectionContext, makeEnvironmentProviders, Injector, inject, Injectable, provideAppInitializer, importProvidersFrom, ChangeDetectorRef, effect, computed, Component, DestroyRef, Directive, input, output, contentChild, untracked, isSignal } from '@angular/core';
+import { signal, InjectionToken, runInInjectionContext, makeEnvironmentProviders, Injector, inject, Injectable, provideAppInitializer, provideEnvironmentInitializer, importProvidersFrom, ChangeDetectorRef, effect, computed, Component, DestroyRef, Directive, input, output, contentChild, untracked, isSignal } from '@angular/core';
 import { fromEvent, BehaviorSubject, Subject, Observable, throwError, of, firstValueFrom, interval, filter, map, takeUntil, timer, from, isObservable, lastValueFrom, switchMap as switchMap$1 } from 'rxjs';
 import { debounceTime, switchMap, exhaustMap, mergeMap, catchError, finalize, filter as filter$1 } from 'rxjs/operators';
 import { toSignal, takeUntilDestroyed } from '@angular/core/rxjs-interop';
@@ -191,6 +191,155 @@ i0.ɵɵngDeclareClassMetadata({ minVersion: "12.0.0", version: "20.3.0", ngImpor
             args: [{ providedIn: "root" }]
         }] });
 
+/**
+ * Host provides AlainI18NService-compatible instance (e.g. `GeexI18nService`).
+ */
+const GEEX_I18N_SERVICE = new InjectionToken("GEEX_I18N_SERVICE");
+/**
+ * Typed kiwi/i18n dictionary (augment `GeexI18n` in the host app).
+ */
+const GEEX_I18N = new InjectionToken("GEEX_I18N");
+/**
+ * Typed AppPermission enum/map (augment `GeexAppPermission` in the host app).
+ */
+const GEEX_APP_PERMISSION = new InjectionToken("GEEX_APP_PERMISSION");
+
+const zhCN = {
+    Geex: {
+        approvalStatus: { Default: "待上报", Approved: "已审批", Submitted: "已上报" },
+        systemConfig: "系统及配置",
+        create: "新增",
+        save: "保存",
+        back: "返回",
+        refresh: "刷新",
+        selection: "已选择{count}项",
+        pagination: "当前 {{range[0]}}-{{range[1]}} 条，共 {{total}} 条记录",
+        confirm: "确认",
+        session: {
+            changed: "检测到账号切换, 请重新登入",
+            expired: "当前登录会话已失效或超时，是否重新登录？",
+            logoutFailed: "退出登录未成功, 请重试.",
+        },
+        mutation: {
+            unconfirmed: "操作结果未确认, 请刷新后重试.",
+            missingId: "选中记录缺少标识",
+            selectOne: "至少选择一项",
+            requireDefault: "只能操作未上报状态的数据",
+            requireSubmitted: "只能操作已上报状态的数据",
+            requireApproved: "只能操作已审核状态的数据",
+            confirm: {
+                delete: "确认删除吗?",
+                submit: "确认上报吗?",
+                approve: "确认审核吗?",
+                unApprove: "确认取消审核吗?",
+                unSubmit: "确认取消上报吗?",
+            },
+            success: "操作成功",
+        },
+        http: {
+            error: "请求错误 {status}",
+            warning: "请求警告 {status}",
+            graphqlError: "GraphQL 返回错误",
+            graphqlPartial: "GraphQL 部分错误",
+            unknown: "请求失败, 请稍后重试.",
+            status: {
+                200: "服务器成功返回请求的数据。",
+                201: "新建或修改数据成功。",
+                202: "一个请求已经进入后台排队（异步任务）。",
+                204: "删除数据成功。",
+                400: "发出的请求有错误，服务器拒绝处理。",
+                401: "用户没有权限（令牌、用户名、密码错误）。",
+                403: "当前登录的用户没有对应的权限。",
+                404: "请求针对的记录不存在。",
+                406: "请求的格式不受支持。",
+                409: "请求与当前数据冲突, 请核对最新记录后重试.",
+                410: "请求的资源已被永久删除。",
+                422: "当创建一个对象时，发生一个验证错误。",
+                500: "服务器发生错误，如有疑问，请联系管理员。",
+                502: "网关错误。",
+                503: "服务不可用，服务器暂时过载或维护。",
+                504: "网关超时。",
+            },
+        },
+        editDraft: {
+            saving: "正在保存, 请稍候.",
+            currentPage: "当前页面",
+            unsavedTitle: "{page}有尚未保存的更改",
+            discardWarning: "放弃更改后, 已填写的内容将丢失.",
+            keepEditing: "继续编辑",
+            discardChanges: "放弃更改",
+        },
+    },
+};
+const enUS = {
+    Geex: {
+        approvalStatus: { Default: "Pending submission", Approved: "Approved", Submitted: "Submitted" },
+        systemConfig: "System configuration",
+        create: "Add",
+        save: "Save",
+        back: "Back",
+        refresh: "Refresh",
+        selection: "{count} selected",
+        pagination: "{{range[0]}}-{{range[1]}} of {{total}} records",
+        confirm: "Confirm",
+        session: {
+            changed: "Account changed. Please sign in again.",
+            expired: "Your session has expired. Sign in again?",
+            logoutFailed: "Sign out failed. Please try again.",
+        },
+        mutation: {
+            unconfirmed: "The result could not be confirmed. Refresh and try again.",
+            missingId: "A selected record has no ID.",
+            selectOne: "Select at least one record.",
+            requireDefault: "Only unsubmitted records are eligible.",
+            requireSubmitted: "Only submitted records are eligible.",
+            requireApproved: "Only approved records are eligible.",
+            confirm: {
+                delete: "Delete the selected records?",
+                submit: "Submit the selected records?",
+                approve: "Approve the selected records?",
+                unApprove: "Undo approval for the selected records?",
+                unSubmit: "Withdraw the selected records?",
+            },
+            success: "Operation successful",
+        },
+        http: {
+            error: "Request error {status}",
+            warning: "Request warning {status}",
+            graphqlError: "GraphQL request failed.",
+            graphqlPartial: "GraphQL returned partial data.",
+            unknown: "Request failed. Please try again later.",
+            status: {
+                200: "The request succeeded.",
+                201: "The record was created or updated.",
+                202: "The request was queued.",
+                204: "The record was deleted.",
+                400: "The request is invalid.",
+                401: "Sign in to continue.",
+                403: "You do not have permission to perform this action.",
+                404: "The requested record does not exist.",
+                406: "Unsupported request format.",
+                409: "The record has changed. Check the latest version and try again.",
+                410: "This resource is no longer available.",
+                422: "Validation failed. Check the data and try again.",
+                500: "Server error. Contact an administrator if the problem persists.",
+                502: "Bad gateway.",
+                503: "The service is temporarily unavailable.",
+                504: "Gateway timeout.",
+            },
+        },
+        editDraft: {
+            saving: "Saving changes. Please wait.",
+            currentPage: "This page",
+            unsavedTitle: "{page} has unsaved changes",
+            discardWarning: "Discarding these changes will erase your input.",
+            keepEditing: "Keep editing",
+            discardChanges: "Discard changes",
+        },
+    },
+};
+const geexI18nPacks = { "zh-cn": zhCN, "en-us": enUS };
+
 function clearHistory() {
     history.pushState(null, "", location.href);
     window.onpopstate = function () {
@@ -201,26 +350,12 @@ window.clearHistory = clearHistory;
 
 /** Mark HTTP / GraphQL ops that should not show error UI. */
 const SILENT_REQUEST = new HttpContextToken(() => false);
-const GEEX_DEFAULT_HTTP_STATUS_MESSAGES = {
-    200: "服务器成功返回请求的数据。",
-    201: "新建或修改数据成功。",
-    202: "一个请求已经进入后台排队（异步任务）。",
-    204: "删除数据成功。",
-    400: "发出的请求有错误，服务器拒绝处理。",
-    401: "用户没有权限（令牌、用户名、密码错误）。",
-    403: "当前登录的用户没有对应的权限。",
-    404: "请求针对的记录不存在。",
-    406: "请求的格式不受支持。",
-    409: "请求与当前数据冲突, 请核对最新记录后重试.",
-    410: "请求的资源已被永久删除。",
-    422: "当创建一个对象时，发生一个验证错误。",
-    500: "服务器发生错误，如有疑问，请联系管理员。",
-    502: "网关错误。",
-    503: "服务不可用，服务器暂时过载或维护。",
-    504: "网关超时。",
-};
-/** Override status → message map (defaults to GEEX_DEFAULT_HTTP_STATUS_MESSAGES). */
-const GEEX_HTTP_STATUS_MESSAGES = new InjectionToken("GEEX_HTTP_STATUS_MESSAGES", { providedIn: "root", factory: () => GEEX_DEFAULT_HTTP_STATUS_MESSAGES });
+const GEEX_DEFAULT_HTTP_STATUS_MESSAGES = geexI18nPacks["zh-cn"].Geex.http.status;
+/** Host overrides for individual status codes. */
+const GEEX_HTTP_STATUS_MESSAGES = new InjectionToken("GEEX_HTTP_STATUS_MESSAGES", {
+    providedIn: "root",
+    factory: () => ({}),
+});
 /** Login route after 401 (default `/authentication/login`). */
 const GEEX_LOGIN_PATH = new InjectionToken("GEEX_LOGIN_PATH", {
     providedIn: "root",
@@ -235,13 +370,14 @@ const GEEX_AFTER_LOGIN_NAVIGATE = new InjectionToken("GEEX_AFTER_LOGIN_NAVIGATE"
 const GEEX_API_BASE_URL = new InjectionToken("GEEX_API_BASE_URL");
 
 /**
- * Default Geex HTTP interceptor (zh-CN messages, `/authentication/login`, tenant/Bearer headers).
+ * Default Geex HTTP interceptor (localized messages, `/authentication/login`, tenant/Bearer headers).
  * Override via tokens or protected hooks; host may `extends` or provide callbacks.
  */
 class GeexHttpInterceptor {
     injector = inject(Injector);
     oauthService = inject(OAuthService);
     modalSrv = inject(NzModalService);
+    I18N = inject(GEEX_I18N);
     statusMessages = inject(GEEX_HTTP_STATUS_MESSAGES);
     loginPath = inject(GEEX_LOGIN_PATH);
     afterLoginNavigate = inject(GEEX_AFTER_LOGIN_NAVIGATE);
@@ -282,7 +418,7 @@ class GeexHttpInterceptor {
         return this.injector.get(NzNotificationService);
     }
     buildLoginConfirmOptions() {
-        return { nzTitle: "当前登录会话已失效或超时，是否重新登录？" };
+        return { nzTitle: this.I18N.Geex.session.expired };
     }
     goTo(url) {
         this.injector
@@ -299,7 +435,7 @@ class GeexHttpInterceptor {
         return true;
     }
     notifyHttpError(status, text) {
-        this.notification.error(`请求错误 ${status}`, text, {
+        this.notification.error(this.I18N.Geex.http.error.replace("{status}", String(status)), text, {
             nzKey: status.toString(),
         });
     }
@@ -312,7 +448,8 @@ class GeexHttpInterceptor {
         }
         if (ev instanceof HttpErrorResponse) {
             const error = ev.error?.errors?.[0];
-            const errorText = error?.extensions?.message || (ev.status === 409 && error?.message) || this.statusMessages[ev.status];
+            const errorText = error?.extensions?.message || (ev.status === 409 && error?.message) || this.statusMessages[ev.status]
+                || this.I18N.Geex.http.status.get(String(ev.status), this.I18N.Geex.http.unknown);
             this.notifyHttpError(ev.status, errorText);
         }
     }
@@ -392,15 +529,15 @@ class GeexHttpInterceptor {
         const messages = graphQLErrors
             .map(err => err?.message)
             .filter(m => !!m)
-            .join("；");
+            .join("\n");
         const hasNoData = !response || response.data == null;
         if (hasNoData) {
-            this.notification.error("请求错误 200", messages || "GraphQL 返回错误", {
+            this.notification.error(this.I18N.Geex.http.error.replace("{status}", "200"), messages || this.I18N.Geex.http.graphqlError, {
                 nzKey: "graphql-200-error",
             });
         }
         else {
-            this.notification.warning("请求警告 200", messages || "GraphQL 部分错误", {
+            this.notification.warning(this.I18N.Geex.http.warning.replace("{status}", "200"), messages || this.I18N.Geex.http.graphqlPartial, {
                 nzKey: "graphql-200-warn",
             });
         }
@@ -660,6 +797,7 @@ function changedFields(original, current) {
 }
 /** One instance per form or independent action. The caller defines what confirms the business operation. */
 class GeexMutation {
+    I18N = inject(GEEX_I18N);
     apollo = inject(Apollo);
     message = inject(NzMessageService);
     busy = signal(false, ...(ngDevMode ? [{ debugName: "busy" }] : []));
@@ -693,7 +831,7 @@ class GeexMutation {
             return;
         }
         if (value == null || !confirmed(value)) {
-            this.message.error("操作结果未确认, 请刷新后重试.");
+            this.message.error(this.I18N.Geex.mutation.unconfirmed);
             return;
         }
         return value;
@@ -739,19 +877,20 @@ class GeexMutation {
         }
     }
     filterBatchIds(operation, rows) {
+        const labels = this.I18N.Geex.mutation;
         if (!rows.length || rows.some(row => !row.id)) {
-            this.message.warning(rows.length ? "选中记录缺少标识" : "至少选择一项");
+            this.message.warning(rows.length ? labels.missingId : labels.selectOne);
             return;
         }
         const [status, hint] = {
-            delete: ["Default", "未上报"],
-            submit: ["Default", "未上报"],
-            approve: ["Submitted", "已上报"],
-            unSubmit: ["Submitted", "已上报"],
-            unApprove: ["Approved", "已审核"],
+            delete: ["Default", labels.requireDefault],
+            submit: ["Default", labels.requireDefault],
+            approve: ["Submitted", labels.requireSubmitted],
+            unSubmit: ["Submitted", labels.requireSubmitted],
+            unApprove: ["Approved", labels.requireApproved],
         }[operation];
         if (rows.some(row => row.approveStatus != null && row.approveStatus !== status)) {
-            this.message.warning(`只能操作${hint}状态的数据`);
+            this.message.warning(hint);
             return;
         }
         return [...new Set(rows.map(row => row.id))];
@@ -826,19 +965,6 @@ function provideGeexMenus(menus) {
     return [{ provide: GEEX_DEFAULT_MENUS, useValue: menus }];
 }
 
-/**
- * Host provides AlainI18NService-compatible instance (e.g. `GeexI18nService`).
- */
-const GEEX_I18N_SERVICE = new InjectionToken("GEEX_I18N_SERVICE");
-/**
- * Typed kiwi/i18n dictionary (augment `GeexI18n` in the host app).
- */
-const GEEX_I18N = new InjectionToken("GEEX_I18N");
-/**
- * Typed AppPermission enum/map (augment `GeexAppPermission` in the host app).
- */
-const GEEX_APP_PERMISSION = new InjectionToken("GEEX_APP_PERMISSION");
-
 /** Per-language ngx-translate dictionaries keyed by locale code (e.g. `zh-cn`). */
 const GEEX_I18N_PACKS = new InjectionToken("GEEX_I18N_PACKS");
 /** Well-known setting names for post-login localization (aligned with SettingDefinition). */
@@ -881,6 +1007,7 @@ class GeexStartupService {
     afterLoginNavigate = inject(GEEX_AFTER_LOGIN_NAVIGATE);
     superAdminUserId = inject(GEEX_SUPER_ADMIN_USER_ID);
     exception500Url = inject(GEEX_EXCEPTION_500_PATH);
+    I18N = inject(GEEX_I18N);
     sessionTerminatedCopy = inject(GEEX_SESSION_TERMINATED_COPY);
     defaultMenus = inject(GEEX_DEFAULT_MENUS);
     debuggerBlocker = inject(DebuggerBlockerService);
@@ -1022,7 +1149,7 @@ class GeexStartupService {
                         group: true,
                         hideInBreadcrumb: true,
                         open: true,
-                        text: "系统及配置",
+                        text: this.I18N.Geex.systemConfig,
                         i18n: "Common.menu.systemConfig",
                         children: [leaf],
                     });
@@ -1074,7 +1201,6 @@ class GeexStartupService {
     findSystemConfigGroup(menus) {
         return menus.find(m => m.i18n === "Common.menu.systemConfig" ||
             m.i18n === "menu.systemConfig" ||
-            m.text === "系统及配置" ||
             m.children?.some(c => c.link === "/settings" ||
                 c.link === "/tenant" ||
                 c.link === "/blob-storage" ||
@@ -1149,8 +1275,8 @@ class GeexStartupService {
             if (e.type == "session_terminated") {
                 console.error(e);
                 this.modalService.info({
-                    nzTitle: modalCopy.title ?? "检测到账号切换, 请重新登入",
-                    nzOkText: modalCopy.okText ?? "确认",
+                    nzTitle: modalCopy.title ?? this.I18N.Geex.session.changed,
+                    nzOkText: modalCopy.okText ?? this.I18N.Geex.confirm,
                     nzOnOk: async () => {
                         this.settingsService.setUser({});
                         this.aclService.set({});
@@ -1200,6 +1326,16 @@ i0.ɵɵngDeclareClassMetadata({ minVersion: "12.0.0", version: "20.3.0", ngImpor
             args: [{ providedIn: "root" }]
         }] });
 
+const currentDictionary = signal(geexI18nPacks["zh-cn"], ...(ngDevMode ? [{ debugName: "currentDictionary" }] : []));
+// Reading the signal inside the proxy also invalidates computed columns and zoneless views.
+const I18N = new Proxy({}, {
+    get(_target, prop) {
+        const dictionary = currentDictionary();
+        const value = Reflect.get(dictionary, prop);
+        return typeof value === "function" ? value.bind(dictionary) : value;
+    },
+});
+
 const DEFAULT = "zh-cn";
 const LANGS = {
     "zh-cn": {
@@ -1219,11 +1355,9 @@ const LANGS = {
         abbr: "🇺🇸",
     },
 };
-/** Mutable kiwi dictionary; host may re-export as `I18N`. */
-let I18N;
 function attachGetter([key, value]) {
     const parentKey = key;
-    if (value instanceof Object) {
+    if (value !== null && typeof value === "object") {
         const langObj = value;
         Object.entries(value).forEach(([childKey, childValue]) => attachGetter([`${key}.${childKey}`, childValue]));
         langObj.get = function (childKey, notFoundValue) {
@@ -1231,7 +1365,7 @@ function attachGetter([key, value]) {
             if (result != undefined) {
                 return result;
             }
-            if (notFoundValue != undefined || notFoundValue != null) {
+            if (notFoundValue != null) {
                 return notFoundValue;
             }
             return `${parentKey}.${childKey}`;
@@ -1263,12 +1397,12 @@ class GeexI18nService {
     constructor() {
         this.kiwiLangs = this.packs ?? {};
         attachGettersToPacks(this.kiwiLangs);
-        I18N = kiwiIntl.init(DEFAULT, this.kiwiLangs);
         const lans = this._langs.map(item => item.code);
         this.translate.addLangs(lans);
         const defaultLan = this.getDefaultLang().toLowerCase();
         this._default = lans.includes(defaultLan) ? defaultLan : DEFAULT;
-        this.use(this._default);
+        this.updateLangData(this._default);
+        this.translate.use(this._default).subscribe(() => this.change$.next(this._default));
     }
     /** Current kiwi dictionary (also mirrored by module `I18N`). */
     get dictionary() {
@@ -1286,16 +1420,20 @@ class GeexI18nService {
         this.nzI18nService.setLocale(item.zorro);
         this.nzI18nService.setDateLocale(item.date);
         this.delonLocaleService.setLocale(item.delon);
-        I18N = kiwiIntl.init(lang, this.kiwiLangs);
+        currentDictionary.set(kiwiIntl.init(lang, this.kiwiLangs));
     }
     get change() {
         return this.change$.asObservable().pipe(filter$1(w => w != null));
     }
     merge(translations) {
         merge(this.kiwiLangs, translations);
+        attachGettersToPacks(this.kiwiLangs);
+        currentDictionary.set(kiwiIntl.init(this.currentLang, this.kiwiLangs));
     }
     use(lang) {
-        lang = lang || this.translate.getDefaultLang() || this._default;
+        lang = (lang || this.translate.getDefaultLang() || this._default).toLowerCase();
+        if (!Object.hasOwn(LANGS, lang))
+            lang = DEFAULT;
         if (this.currentLang === lang) {
             return;
         }
@@ -1326,53 +1464,6 @@ i0.ɵɵngDeclareClassMetadata({ minVersion: "12.0.0", version: "20.3.0", ngImpor
         }], ctorParameters: () => [] });
 
 /**
- * Stable DI surface for `GEEX_I18N` that tracks module `I18N` reassignments
- * without depending on `GeexI18nService` (avoids TranslateService cycle).
- */
-function createGeexI18nDictionaryProxy() {
-    const proxy = new Proxy({}, {
-        get(_target, prop, receiver) {
-            const dict = I18N;
-            if (dict == null) {
-                return undefined;
-            }
-            const value = Reflect.get(dict, prop, receiver);
-            if (typeof value === "function") {
-                return value.bind(dict);
-            }
-            return value;
-        },
-    });
-    return proxy;
-}
-
-const zhCN = {
-    Geex: {
-        editDraft: {
-            saving: "正在保存, 请稍候.",
-            currentPage: "当前页面",
-            unsavedTitle: "{page}有尚未保存的更改",
-            discardWarning: "放弃更改后, 已填写的内容将丢失.",
-            keepEditing: "继续编辑",
-            discardChanges: "放弃更改",
-        },
-    },
-};
-const enUS = {
-    Geex: {
-        editDraft: {
-            saving: "Saving changes. Please wait.",
-            currentPage: "This page",
-            unsavedTitle: "{page} has unsaved changes",
-            discardWarning: "Discarding these changes will erase your input.",
-            keepEditing: "Keep editing",
-            discardChanges: "Discard changes",
-        },
-    },
-};
-const geexI18nPacks = { "zh-cn": zhCN, "en-us": enUS };
-
-/**
  * Register kiwi packs + GeexI18nService + Alain/ngx-translate wiring.
  */
 function provideGeexI18n(packs, options = {}) {
@@ -1380,10 +1471,8 @@ function provideGeexI18n(packs, options = {}) {
         { provide: GEEX_I18N_PACKS, useValue: mergeGeexI18nPacks(geexI18nPacks, packs) },
         GeexI18nService,
         { provide: GEEX_I18N_SERVICE, useExisting: GeexI18nService },
-        {
-            provide: GEEX_I18N,
-            useFactory: () => createGeexI18nDictionaryProxy(),
-        },
+        { provide: GEEX_I18N, useValue: I18N },
+        provideEnvironmentInitializer(() => { inject(GeexI18nService); }),
         { provide: ALAIN_I18N_TOKEN, useExisting: GeexI18nService },
         importProvidersFrom(TranslateModule.forRoot({
             loader: {
@@ -1401,11 +1490,8 @@ const GEEX_PROFILE_PATH = new InjectionToken("GEEX_PROFILE_PATH", {
     providedIn: "root",
     factory: () => "/identity/me",
 });
-/** Header profile menu label (default 个人中心). */
-const GEEX_PROFILE_LABEL = new InjectionToken("GEEX_PROFILE_LABEL", {
-    providedIn: "root",
-    factory: () => "个人中心",
-});
+/** Header profile menu label override. */
+const GEEX_PROFILE_LABEL = new InjectionToken("GEEX_PROFILE_LABEL");
 
 const cancelAuthenticationMutation = gql `
   mutation cancelAuthenticate {
@@ -1413,6 +1499,7 @@ const cancelAuthenticationMutation = gql `
   }
 `;
 class GeexAuthLogout {
+    I18N = inject(GEEX_I18N);
     apollo = inject(Apollo);
     oauth = inject(OAuthService);
     settings = inject(SettingsService);
@@ -1425,7 +1512,7 @@ class GeexAuthLogout {
         const mutation = this.cancelDocument ?? cancelAuthenticationMutation;
         const result = await firstValueFrom(this.apollo.mutate({ mutation, errorPolicy: "none" }));
         if (result.data?.cancelAuthentication !== true)
-            throw new Error("退出登录未成功, 请重试.");
+            throw new Error(this.I18N.Geex.session.logoutFailed);
         this.settings.setUser({});
         this.acl.set({});
         this.oauth.logOut();
@@ -2466,12 +2553,12 @@ class RoutedListComponent extends RoutedComponent {
         this.search();
     }
     async batchOperation(operation, document, confirmed, options = {}) {
-        const common = this.I18N.Common;
-        const ok = await this.mutation.confirmBatch(operation, options.rows ?? this.selectedData(), document, confirmed, options.title ?? `确认${common?.action?.get?.(operation) ?? operation}吗?`, options.remark);
+        const ok = await this.mutation.confirmBatch(operation, options.rows ?? this.selectedData(), document, confirmed, options.title ?? this.I18N.Geex.mutation.confirm[operation], options.remark);
         if (!ok)
             return false;
         this.selectedData.set([]);
-        this.msgSrv.success(common?.message?.get?.(operation) ?? "操作成功");
+        const common = this.I18N.Common;
+        this.msgSrv.success(common?.message?.get(operation, this.I18N.Geex.mutation.success) ?? this.I18N.Geex.mutation.success);
         await this.refresh();
         return true;
     }
@@ -2597,7 +2684,7 @@ i0.ɵɵngDeclareClassMetadata({ minVersion: "12.0.0", version: "20.3.0", ngImpor
  * NzModalRef is required; only use for modal-hosted components.
  */
 class ModalComponentBase {
-    title = "新增";
+    title = inject(GEEX_I18N).Geex.create;
     loading = false;
     nzModalRef = inject(NzModalRef);
     success(result = true) {
@@ -2973,7 +3060,7 @@ i0.ɵɵngDeclareClassMetadata({ minVersion: "12.0.0", version: "20.3.0", ngImpor
         }] });
 
 class ListPageLayoutComponent {
-    i18n = inject(GEEX_I18N, { optional: true });
+    I18N = inject(GEEX_I18N);
     title = input.required(...(ngDevMode ? [{ debugName: "title" }] : []));
     loading = input(false, ...(ngDevMode ? [{ debugName: "loading" }] : []));
     total = input(0, ...(ngDevMode ? [{ debugName: "total" }] : []));
@@ -2989,14 +3076,11 @@ class ListPageLayoutComponent {
     headerExtraTpl = contentChild("headerExtra", ...(ngDevMode ? [{ debugName: "headerExtraTpl" }] : []));
     headerTabTpl = contentChild("headerTab", ...(ngDevMode ? [{ debugName: "headerTabTpl" }] : []));
     headerActionTpl = contentChild("headerAction", ...(ngDevMode ? [{ debugName: "headerActionTpl" }] : []));
-    get selectedLabel() {
-        return this.i18n?.Common?.list?.selected ?? "";
-    }
-    get selectedUnitLabel() {
-        return this.i18n?.Common?.list?.selectedUnit ?? "";
+    get selectionMessageText() {
+        return this.I18N.Geex.selection.replace("{count}", String(this.selectedCount()));
     }
     get refreshLabel() {
-        return this.i18n?.Common?.list?.refresh ?? "Refresh";
+        return this.I18N.Common?.list?.refresh ?? this.I18N.Geex.refresh;
     }
     static ɵfac = i0.ɵɵngDeclareFactory({ minVersion: "12.0.0", version: "20.3.0", ngImport: i0, type: ListPageLayoutComponent, deps: [], target: i0.ɵɵFactoryTarget.Component });
     static ɵcmp = i0.ɵɵngDeclareComponent({ minVersion: "17.0.0", version: "20.3.0", type: ListPageLayoutComponent, isStandalone: true, selector: "list-page-layout", inputs: { title: { classPropertyName: "title", publicName: "title", isSignal: true, isRequired: true, transformFunction: null }, loading: { classPropertyName: "loading", publicName: "loading", isSignal: true, isRequired: false, transformFunction: null }, total: { classPropertyName: "total", publicName: "total", isSignal: true, isRequired: false, transformFunction: null }, data: { classPropertyName: "data", publicName: "data", isSignal: true, isRequired: false, transformFunction: null }, columns: { classPropertyName: "columns", publicName: "columns", isSignal: true, isRequired: false, transformFunction: null }, pi: { classPropertyName: "pi", publicName: "pi", isSignal: true, isRequired: false, transformFunction: null }, ps: { classPropertyName: "ps", publicName: "ps", isSignal: true, isRequired: false, transformFunction: null }, selectedCount: { classPropertyName: "selectedCount", publicName: "selectedCount", isSignal: true, isRequired: false, transformFunction: null }, multiSort: { classPropertyName: "multiSort", publicName: "multiSort", isSignal: true, isRequired: false, transformFunction: null }, filtersInHeader: { classPropertyName: "filtersInHeader", publicName: "filtersInHeader", isSignal: true, isRequired: false, transformFunction: null } }, outputs: { tableChange: "tableChange", refresh: "refresh" }, queries: [{ propertyName: "headerExtraTpl", first: true, predicate: ["headerExtra"], descendants: true, isSignal: true }, { propertyName: "headerTabTpl", first: true, predicate: ["headerTab"], descendants: true, isSignal: true }, { propertyName: "headerActionTpl", first: true, predicate: ["headerAction"], descendants: true, isSignal: true }], ngImport: i0, template: `
@@ -3013,7 +3097,7 @@ class ListPageLayoutComponent {
       }
       <nz-alert class="mb-sm" nzType="info" nzShowIcon [nzMessage]="selectionMessage">
         <ng-template #selectionMessage>
-          <span>{{ selectedLabel }}{{ selectedCount() }}{{ selectedUnitLabel }}</span>
+          <span>{{ selectionMessageText }}</span>
           <nz-divider nzType="vertical" />
           <a (click)="refresh.emit()">
             <i nz-icon nzType="reload"></i>
@@ -3027,6 +3111,7 @@ class ListPageLayoutComponent {
         [multiSort]="multiSort()"
         [loading]="loading()"
         [total]="total()"
+        [page]="{ total: I18N.Geex.pagination }"
         [data]="data()"
         [pi]="pi()"
         [ps]="ps()"
@@ -3056,7 +3141,7 @@ i0.ɵɵngDeclareClassMetadata({ minVersion: "12.0.0", version: "20.3.0", ngImpor
       }
       <nz-alert class="mb-sm" nzType="info" nzShowIcon [nzMessage]="selectionMessage">
         <ng-template #selectionMessage>
-          <span>{{ selectedLabel }}{{ selectedCount() }}{{ selectedUnitLabel }}</span>
+          <span>{{ selectionMessageText }}</span>
           <nz-divider nzType="vertical" />
           <a (click)="refresh.emit()">
             <i nz-icon nzType="reload"></i>
@@ -3070,6 +3155,7 @@ i0.ɵɵngDeclareClassMetadata({ minVersion: "12.0.0", version: "20.3.0", ngImpor
         [multiSort]="multiSort()"
         [loading]="loading()"
         [total]="total()"
+        [page]="{ total: I18N.Geex.pagination }"
         [data]="data()"
         [pi]="pi()"
         [ps]="ps()"
@@ -3097,7 +3183,10 @@ function provideGeexDelonBase(options = {}) {
 }
 
 class EditPageLayoutComponent {
-    labels = inject(GEEX_I18N, { optional: true })?.Common?.action;
+    I18N = inject(GEEX_I18N);
+    get labels() {
+        return this.I18N.Common?.action;
+    }
     title = input.required(...(ngDevMode ? [{ debugName: "title" }] : []));
     saving = input(false, ...(ngDevMode ? [{ debugName: "saving" }] : []));
     disabled = input(false, ...(ngDevMode ? [{ debugName: "disabled" }] : []));
@@ -3124,13 +3213,13 @@ class EditPageLayoutComponent {
     }
     <ng-template #actions>
       <button nz-button type="button" [disabled]="saving()" (click)="back.emit()">
-        <i nz-icon nzType="rollback"></i>{{ backText() ?? labels?.back ?? "返回" }}
+        <i nz-icon nzType="rollback"></i>{{ backText() ?? labels?.back ?? I18N.Geex.back }}
       </button>
       @if (showSave()) {
         <span nz-tooltip [nzTooltipTitle]="disabledHint()">
           <button nz-button type="button" nzType="primary" [disabled]="disabled() || saving()"
                   [nzLoading]="saving()" (click)="save.emit()">
-            <i nz-icon nzType="save"></i>{{ saveText() ?? labels?.save ?? "保存" }}
+            <i nz-icon nzType="save"></i>{{ saveText() ?? labels?.save ?? I18N.Geex.save }}
           </button>
         </span>
       }
@@ -3153,13 +3242,13 @@ i0.ɵɵngDeclareClassMetadata({ minVersion: "12.0.0", version: "20.3.0", ngImpor
     }
     <ng-template #actions>
       <button nz-button type="button" [disabled]="saving()" (click)="back.emit()">
-        <i nz-icon nzType="rollback"></i>{{ backText() ?? labels?.back ?? "返回" }}
+        <i nz-icon nzType="rollback"></i>{{ backText() ?? labels?.back ?? I18N.Geex.back }}
       </button>
       @if (showSave()) {
         <span nz-tooltip [nzTooltipTitle]="disabledHint()">
           <button nz-button type="button" nzType="primary" [disabled]="disabled() || saving()"
                   [nzLoading]="saving()" (click)="save.emit()">
-            <i nz-icon nzType="save"></i>{{ saveText() ?? labels?.save ?? "保存" }}
+            <i nz-icon nzType="save"></i>{{ saveText() ?? labels?.save ?? I18N.Geex.save }}
           </button>
         </span>
       }
@@ -3702,10 +3791,7 @@ const GEEX_EXCEPTION_403_PROFILE_PATH = new InjectionToken("GEEX_EXCEPTION_403_P
     providedIn: "root",
     factory: () => "/identity/me",
 });
-const GEEX_EXCEPTION_403_PROFILE_LABEL = new InjectionToken("GEEX_EXCEPTION_403_PROFILE_LABEL", {
-    providedIn: "root",
-    factory: () => "个人中心",
-});
+const GEEX_EXCEPTION_403_PROFILE_LABEL = new InjectionToken("GEEX_EXCEPTION_403_PROFILE_LABEL");
 const GEEX_EXCEPTION_LOGIN_PATH = new InjectionToken("GEEX_EXCEPTION_LOGIN_PATH", {
     providedIn: "root",
     factory: () => "/authentication/login",

@@ -65,8 +65,8 @@ mutation ${actionName(verb)}($request: ${verb}PurchaseOrderRequest!) {
 `).join(""));
 fs.writeFileSync(client + "/pages/status.ts", source("client/status.ts"));
 patch(client + "/pages/list.page.ts", 'import { Component, computed }', 'import { statusLabel } from "./status";\nimport { Component, computed }');
-patch(client + "/pages/list.page.ts", "    // <geex:columns>", `    { title: "状态", index: "status", format: item => statusLabel[item.status] },
-    { title: "金额", index: "total" },
+patch(client + "/pages/list.page.ts", "    // <geex:columns>", `    { title: this.labels.order.status, index: "status", format: item => statusLabel[item.status] },
+    { title: this.labels.order.amount, index: "total" },
     // <geex:columns>`);
 
 // Extend an already customized order. The earlier state logic and operation selections must survive.
@@ -78,6 +78,8 @@ assert.match(read(operations), /\n  note\n/);
 
 for (const [locale, labels] of [["zh-CN", ["提交采购订单", "撤回采购订单", "通过采购订单", "驳回采购订单"]],
   ["en-US", ["Submit order", "Withdraw order", "Approve order", "Reject order"]]]) {
+  fs.writeFileSync(client + "/i18n/order-" + locale + ".ts", source("client/i18n/" + locale + ".ts"));
+  patch(client + "/i18n/" + locale + ".ts", "export default {", `import order from "./order-${locale}";\n\nexport default {\n  order,`);
   const entries = actions.map((verb, i) => "    purchasing_mutation_" + actionName(verb) + ": " + JSON.stringify(labels[i]) + ",");
   patch(client + "/i18n/" + locale + ".ts", "  permissionLabels: {", ["  permissionLabels: {", ...entries].join("\n"));
 }
@@ -88,7 +90,7 @@ patch(editor, 'import { FormControl', source("client/imports.ts") + '\nimport { 
 patch(editor, "  // <geex:fields>", "  lines: PurchaseLineInput[];\n  attachmentIds: string[];\n  // <geex:fields>");
 patch(editor, "    // <geex:editable>", "    lines: value.lines, attachmentIds: value.attachmentIds,\n    // <geex:editable>");
 patch(editor, "imports: [SharedModule, EditPageLayoutComponent]", "imports: [SharedModule, EditPageLayoutComponent, GeexUploadComponent]");
-patch(editor, "  readonly labels", source("client/actions.ts") + "\n  readonly labels");
+patch(editor, "  get labels()", source("client/actions.ts") + "\n  get labels()");
 patch(editor, "    this.entity = item;", `    await this.loadSuppliers("", item?.supplierId);
     if (params !== this.params()) return;
     this.entity = item;`);

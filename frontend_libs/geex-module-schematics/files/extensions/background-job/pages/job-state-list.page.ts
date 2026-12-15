@@ -1,4 +1,4 @@
-import { Component, signal } from "@angular/core";
+import { computed, Component, signal } from "@angular/core";
 import type { STColumn } from "@delon/abc/st";
 import { geex, ListPageLayoutComponent, RoutedListComponent, type RouteParamsMappings } from "@geexcode/geex-angular";
 import { SharedModule } from "@/shared/shared.module";
@@ -21,7 +21,7 @@ export class BackgroundJobListPage extends RoutedListComponent<Params, JobStateI
     ps: { position: "queryParams", default: 10 },
   };
   readonly expandedJob = signal<JobStateItem | null>(null);
-  readonly columns: Array<STColumn<JobStateItem>> = [
+  readonly columns = computed<STColumn<JobStateItem>[]>(() => [
     { title: this.I18N.BackgroundJob.columnJobName, index: "jobName" },
     { title: this.I18N.BackgroundJob.columnCron, index: "cron" },
     { title: this.I18N.BackgroundJob.columnLastExecution, index: "lastExecutionTime", type: "date" },
@@ -30,14 +30,14 @@ export class BackgroundJobListPage extends RoutedListComponent<Params, JobStateI
       title: this.I18N.BackgroundJob.historiesTitle,
       buttons: [{ text: this.I18N.Common.action.view, click: item => this.expandedJob.set(item) }],
     },
-  ];
-  readonly historyColumns: Array<STColumn<JobExecutionHistory>> = [
+  ]);
+  readonly historyColumns = computed<STColumn<JobExecutionHistory>[]>(() => [
     { title: this.I18N.BackgroundJob.columnJobName, index: "jobName" },
     { title: this.I18N.BackgroundJob.columnSuccess, index: "isSuccess", type: "yn" },
     { title: this.I18N.BackgroundJob.columnStartedOn, index: "executionStartTime", type: "date" },
     { title: this.I18N.BackgroundJob.columnFinishedOn, index: "executionEndTime", type: "date" },
     { title: this.I18N.BackgroundJob.columnError, index: "message" },
-  ];
+  ]);
 
   override async onRouted(params: Params) {
     this.title.set(this.I18N.BackgroundJob.listTitle);

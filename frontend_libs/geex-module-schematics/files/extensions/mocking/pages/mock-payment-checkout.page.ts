@@ -1,4 +1,4 @@
-import { GeexMutation } from "@geexcode/geex-angular";
+import { GEEX_I18N, GeexMutation } from "@geexcode/geex-angular";
 import { Component, OnInit, inject, signal } from "@angular/core";
 import { CommonModule } from "@angular/common";
 import { ActivatedRoute } from "@angular/router";
@@ -11,23 +11,23 @@ import { CONFIRM_MOCK_PAYMENT_TRANSACTION, GET_MOCK_PAYMENT_TRANSACTION, type Mo
   imports: [CommonModule],
   template: `
     <div style="padding:16px;font-family:sans-serif;max-width:480px;margin:0 auto">
-      <h2>Mock Payment Checkout</h2>
+      <h2>{{ I18N.Mocking.checkout.title }}</h2>
       @if (loading()) {
-        <p>Loading payment...</p>
+        <p>{{ I18N.Mocking.checkout.loading }}</p>
       }
       @if (error()) {
         <p style="color:red">{{ error() }}</p>
       }
       @if (tx(); as payment) {
-        <p>Order: {{ payment.clientSn }}</p>
-        <p>Subject: {{ payment.subject }}</p>
-        <p>Amount: {{ payment.amount }} {{ payment.currency }}</p>
-        <p>Status: {{ payment.status }}</p>
+        <p>{{ I18N.Mocking.checkout.order.replace('{value}', payment.clientSn) }}</p>
+        <p>{{ I18N.Mocking.checkout.subject.replace('{value}', payment.subject) }}</p>
+        <p>{{ I18N.Mocking.checkout.amount.replace('{value}', '' + payment.amount).replace('{currency}', payment.currency) }}</p>
+        <p>{{ I18N.Mocking.checkout.status.replace('{value}', I18N.Mocking.checkout.states.get(payment.status, payment.status)) }}</p>
         @if (payment.status === "Paying") {
           <div style="display:flex;flex-direction:column;gap:8px">
-            <button type="button" (click)="confirm('Succeeded')">Confirm success</button>
-            <button type="button" (click)="confirm('Failed')">Fail payment</button>
-            <button type="button" (click)="confirm('Closed')">Cancel payment</button>
+            <button type="button" (click)="confirm('Succeeded')">{{ I18N.Mocking.checkout.confirm }}</button>
+            <button type="button" (click)="confirm('Failed')">{{ I18N.Mocking.checkout.fail }}</button>
+            <button type="button" (click)="confirm('Closed')">{{ I18N.Mocking.checkout.cancel }}</button>
           </div>
         }
       }
@@ -35,6 +35,7 @@ import { CONFIRM_MOCK_PAYMENT_TRANSACTION, GET_MOCK_PAYMENT_TRANSACTION, type Mo
   `,
 })
 export class MockPaymentCheckoutPage implements OnInit {
+  readonly I18N = inject(GEEX_I18N);
   private readonly route = inject(ActivatedRoute);
   private readonly apollo = inject(Apollo);
   readonly mutation = new GeexMutation();
@@ -62,7 +63,7 @@ export class MockPaymentCheckoutPage implements OnInit {
       );
       this.tx.set(result.data?.mockPaymentTransaction ?? null);
     } catch (err: any) {
-      this.error.set(err?.message ?? "Invalid payment token");
+      this.error.set(err?.message ?? this.I18N.Mocking.checkout.invalidToken);
       this.tx.set(null);
     } finally {
       this.loading.set(false);
@@ -80,7 +81,7 @@ export class MockPaymentCheckoutPage implements OnInit {
       if (!result) return;
       await this.reload();
     } catch (err: any) {
-      this.error.set(err?.message ?? "Confirm failed");
+      this.error.set(err?.message ?? this.I18N.Mocking.checkout.failed);
     }
   }
 }

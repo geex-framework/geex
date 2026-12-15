@@ -1,4 +1,4 @@
-import { Component, TemplateRef, viewChild } from "@angular/core";
+import { computed, Component, TemplateRef, viewChild } from "@angular/core";
 import { Validators } from "@angular/forms";
 import type { STColumn } from "@delon/abc/st";
 import { changedFields, geex, ListPageLayoutComponent, RoutedListComponent, type RouteParamsMappings } from "@geexcode/geex-angular";
@@ -36,7 +36,7 @@ export class MessagingAdminListPage extends RoutedListComponent<Params, Messagin
     userIds: [[] as string[], [Validators.required, Validators.minLength(1)]],
   });
 
-  readonly columns: Array<STColumn<MessagingMessage>> = [
+  readonly columns = computed<STColumn<MessagingMessage>[]>(() => [
     { title: this.I18N.Messaging.columnText, index: "title" },
     { title: this.I18N.Messaging.columnType, index: "messageType" },
     { title: this.I18N.Messaging.columnSeverity, index: "severity" },
@@ -50,7 +50,7 @@ export class MessagingAdminListPage extends RoutedListComponent<Params, Messagin
         { text: this.I18N.Messaging.delete, type: "del", click: item => this.remove(item) },
       ],
     },
-  ];
+  ]);
 
   override async onRouted(params: Params) {
     this.title.set(this.I18N.Messaging.adminTitle);

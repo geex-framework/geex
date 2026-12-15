@@ -1,6 +1,6 @@
 import { ChangeDetectorRef, Component, inject, Injectable, OnInit, ViewChild } from "@angular/core";
 import { FormControl, FormGroup, Validators } from "@angular/forms";
-import { GeexMutation } from "@geexcode/geex-angular";
+import { GEEX_I18N, GeexMutation } from "@geexcode/geex-angular";
 import { Apollo } from "apollo-angular";
 import { NzEmptyModule } from "ng-zorro-antd/empty";
 import { NzMessageService } from "ng-zorro-antd/message";
@@ -42,10 +42,11 @@ interface FlowDraft {
 
 @Injectable({ providedIn: "root" })
 export class StartApprovalFlowService {
+  readonly I18N = inject(GEEX_I18N);
   private readonly modal = inject(NzModalService);
   open(context: StartApprovalFlowContext = {}): NzModalRef {
     return this.modal.create({
-      nzTitle: context.title ?? "发起审批",
+      nzTitle: context.title ?? this.I18N.ApprovalFlows.start.open,
       nzContent: StartApprovalFlowComponent,
       nzData: context,
       nzWidth: 920,
@@ -61,7 +62,7 @@ export class StartApprovalFlowService {
   imports: [SharedModule, NzStepsModule, NzResultModule, NzEmptyModule, NzRadioModule, NzPaginationModule, ApprovalDynamicFormComponent],
   template: `
     <nz-steps [nzCurrent]="step" nzSize="small" class="mb-lg">
-      <nz-step nzTitle="选择审批流模板" /><nz-step nzTitle="填写流程表单" /><nz-step nzTitle="创建完成" />
+      <nz-step [nzTitle]="I18N.ApprovalFlows.start.choose" /><nz-step [nzTitle]="I18N.ApprovalFlows.start.fill" /><nz-step [nzTitle]="I18N.ApprovalFlows.start.done" />
     </nz-steps>
     @if (context.information) {
       <nz-alert nzType="info" [nzMessage]="context.information!" nzShowIcon class="mb-md" />
@@ -71,27 +72,27 @@ export class StartApprovalFlowService {
         <div nz-row [nzGutter]="16" class="mb-md">
           <div nz-col [nzXs]="24" [nzMd]="12"
             ><nz-form-item
-              ><nz-form-label>模板名称</nz-form-label
+              ><nz-form-label>{{ I18N.ApprovalFlows.start.templateName }}</nz-form-label
               ><nz-form-control>
                 <input
                   nz-input
                   [(ngModel)]="search"
-                  placeholder="按模板名称模糊搜索"
+                  [placeholder]="I18N.ApprovalFlows.start.searchHint"
                   (keyup.enter)="loadTemplates(true)"
                 /> </nz-form-control></nz-form-item
           ></div>
           <div nz-col [nzXs]="24" [nzMd]="12"
             ><nz-form-item
-              ><nz-form-label>流程分类</nz-form-label
+              ><nz-form-label>{{ I18N.ApprovalFlows.tags.label }}</nz-form-label
               ><nz-form-control>
-                <nz-select [(ngModel)]="tag" nzAllowClear nzPlaceHolder="全部分类" style="width:100%" (ngModelChange)="loadTemplates(true)">
+                <nz-select [(ngModel)]="tag" nzAllowClear [nzPlaceHolder]="I18N.ApprovalFlows.tags.all" style="width:100%" (ngModelChange)="loadTemplates(true)">
                   @for (item of tags; track item) {
                     <nz-option [nzLabel]="item" [nzValue]="item" />
                   }
                 </nz-select> </nz-form-control></nz-form-item
           ></div>
         </div>
-        <button nz-button (click)="loadTemplates(true)" [nzLoading]="loading" class="mb-md">查询</button>
+        <button nz-button (click)="loadTemplates(true)" [nzLoading]="loading" class="mb-md">{{ I18N.ApprovalFlows.start.search }}</button>
         <nz-radio-group [(ngModel)]="selectedId" style="width:100%">
           @for (template of templates; track template.id) {
             <nz-card class="mb-sm" nzSize="small" (click)="selectedId = template.id" style="cursor:pointer">
@@ -102,10 +103,10 @@ export class StartApprovalFlowService {
               @for (tag of template.tags; track tag) {
                 <nz-tag nzColor="purple">{{ tag }}</nz-tag>
               }
-              <span>{{ template.formFields.length }} 个流程字段 / {{ template.nodes.length }} 个节点</span>
+              <span>{{ I18N.ApprovalFlows.start.summary.replace("{fields}", "" + template.formFields.length).replace("{nodes}", "" + template.nodes.length) }}</span>
             </nz-card>
           } @empty {
-            <nz-empty nzNotFoundContent="未找到符合条件的模板" />
+            <nz-empty [nzNotFoundContent]="I18N.ApprovalFlows.start.empty" />
           }
         </nz-radio-group>
         <nz-pagination [nzPageIndex]="page" [nzTotal]="total" [nzPageSize]="10" (nzPageIndexChange)="page = $event; loadTemplates()" />
@@ -114,50 +115,51 @@ export class StartApprovalFlowService {
         <h3>{{ selected.name }}</h3>
         <form nz-form [formGroup]="form" nzLayout="vertical">
           <nz-form-item
-            ><nz-form-label nzRequired>流程名称</nz-form-label
-            ><nz-form-control nzErrorTip="请填写流程名称"> <input nz-input formControlName="name" /> </nz-form-control
+            ><nz-form-label nzRequired>{{ I18N.ApprovalFlows.start.name }}</nz-form-label
+            ><nz-form-control [nzErrorTip]="I18N.ApprovalFlows.start.nameRequired"> <input nz-input formControlName="name" /> </nz-form-control
           ></nz-form-item>
           <nz-form-item
-            ><nz-form-label>流程说明</nz-form-label
+            ><nz-form-label>{{ I18N.ApprovalFlows.start.description }}</nz-form-label
             ><nz-form-control>
               <textarea nz-input formControlName="description" rows="2"></textarea></nz-form-control
           ></nz-form-item>
         </form>
-        <nz-divider nzText="流程表单" />
+        <nz-divider [nzText]="I18N.ApprovalFlows.form.title" />
         <approval-dynamic-form [fields]="selected.formFields" [(values)]="draft.values" [editable]="true" [creating]="true" [flow]="true" />
-        <nz-divider nzText="审批节点" />
+        <nz-divider [nzText]="I18N.ApprovalFlows.nodes" />
         @for (node of selected.nodes; track node.id; let i = $index) {
           <nz-form-item
             ><nz-form-label nzRequired>{{ i + 1 }}. {{ node.name }}</nz-form-label
             ><nz-form-control>
-              <nz-select [(ngModel)]="draft.auditors[i]" user-select style="width:100%" nzPlaceHolder="请选择节点审批人" />
-              <small>{{ node.formFields.length }} 个节点字段, 由节点审批人维护</small>
+              <nz-select [(ngModel)]="draft.auditors[i]" user-select style="width:100%" [nzPlaceHolder]="I18N.ApprovalFlows.start.chooseAuditor" />
+              <small>{{ I18N.ApprovalFlows.start.nodeSummary.replace("{count}", "" + node.formFields.length) }}</small>
             </nz-form-control></nz-form-item
           >
         }
       }
       @if (step === 2) {
-        <nz-result nzStatus="success" nzTitle="审批流程已创建" [nzSubTitle]="createdName" />
+        <nz-result nzStatus="success" [nzTitle]="I18N.ApprovalFlows.start.created" [nzSubTitle]="createdName" />
       }
     </div>
     <div class="mt-lg" style="display:flex;justify-content:flex-end;gap:8px">
       @if (step < 2) {
-        <button nz-button (click)="close()" [disabled]="saving()">取消</button>
+        <button nz-button (click)="close()" [disabled]="saving()">{{ I18N.Common.action.cancel }}</button>
       }
       @if (step === 0) {
-        <button nz-button nzType="primary" [disabled]="!selectedId || loading" (click)="next()">下一步, 填写表单</button>
+        <button nz-button nzType="primary" [disabled]="!selectedId || loading" (click)="next()">{{ I18N.ApprovalFlows.start.next }}</button>
       }
       @if (step === 1) {
-        <button nz-button [disabled]="saving()" (click)="back()">上一步</button>
-        <button nz-button nzType="primary" [nzLoading]="saving()" (click)="submit()">提交并创建流程</button>
+        <button nz-button [disabled]="saving()" (click)="back()">{{ I18N.ApprovalFlows.start.previous }}</button>
+        <button nz-button nzType="primary" [nzLoading]="saving()" (click)="submit()">{{ I18N.ApprovalFlows.start.submit }}</button>
       }
       @if (step === 2) {
-        <button nz-button nzType="primary" (click)="close()">完成</button>
+        <button nz-button nzType="primary" (click)="close()">{{ I18N.ApprovalFlows.start.finish }}</button>
       }
     </div>
   `,
 })
 export class StartApprovalFlowComponent implements OnInit {
+  readonly I18N = inject(GEEX_I18N);
   readonly context = inject<StartApprovalFlowContext>(NZ_MODAL_DATA);
   private readonly apollo = inject(Apollo);
   private readonly modal = inject(NzModalRef);
@@ -222,7 +224,7 @@ export class StartApprovalFlowComponent implements OnInit {
       .firstValuePromise();
     const template = result.data.approvalFlowTemplateById;
     if (!template) {
-      this.message.error("审批流模板不存在");
+      this.message.error(this.I18N.ApprovalFlows.start.missing);
       return;
     }
     this.selected = template;
@@ -253,7 +255,7 @@ export class StartApprovalFlowComponent implements OnInit {
     if (!this.dynamicForm?.filesReady()) return;
     this.form.markAllAsTouched();
     if (!this.form.valid || !this.dynamicForm?.validate() || this.draft.auditors.some(id => !id)) {
-      this.message.warning("请完善流程表单及各节点审批人");
+      this.message.warning(this.I18N.ApprovalFlows.start.incomplete);
       return;
     }
     try {

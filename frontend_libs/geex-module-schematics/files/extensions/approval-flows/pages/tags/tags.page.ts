@@ -1,4 +1,4 @@
-import { GeexMutation } from "@geexcode/geex-angular";
+import { GEEX_I18N, GeexMutation } from "@geexcode/geex-angular";
 import { ChangeDetectorRef, Component, inject, OnInit } from "@angular/core";
 import { Apollo } from "apollo-angular";
 import { NzMessageService } from "ng-zorro-antd/message";
@@ -13,18 +13,18 @@ import { SharedModule } from "@/shared/shared.module";
   standalone: true,
   imports: [SharedModule],
   template: `
-    <page-header title="流程分类配置" />
+    <page-header [title]="I18N.ApprovalFlows.tags.title" />
     <nz-card [nzLoading]="loading">
       <form nz-form nzLayout="vertical">
         <nz-form-item>
-          <nz-form-label>流程分类</nz-form-label>
-          <nz-form-control nzExtra="输入分类名称后按回车添加, 点击标签上的叉号移除, 完成后统一保存.">
+          <nz-form-label>{{ I18N.ApprovalFlows.tags.label }}</nz-form-label>
+          <nz-form-control [nzExtra]="I18N.ApprovalFlows.tags.help">
             <nz-select
               name="tags"
               nzMode="tags"
               [(ngModel)]="tags"
               [nzDisabled]="saving"
-              nzPlaceHolder="输入分类名称后按回车添加"
+              [nzPlaceHolder]="I18N.ApprovalFlows.tags.placeholder"
               style="width:100%"
             >
               @for (tag of tags; track tag) {
@@ -33,13 +33,14 @@ import { SharedModule } from "@/shared/shared.module";
             </nz-select>
           </nz-form-control>
         </nz-form-item>
-        <p>流程模板和审批事项可关联这些分类, 并按分类筛选.</p>
-        <button nz-button nzType="primary" type="button" [acl]="permission" [nzLoading]="saving" (click)="save()">保存</button>
+        <p>{{ I18N.ApprovalFlows.tags.usage }}</p>
+        <button nz-button nzType="primary" type="button" [acl]="permission" [nzLoading]="saving" (click)="save()">{{ I18N.Common.action.save }}</button>
       </form>
     </nz-card>
   `,
 })
 export class ApprovalTagsPage implements OnInit {
+  readonly I18N = inject(GEEX_I18N);
   readonly mutation = new GeexMutation();
   private readonly apollo = inject(Apollo);
   private readonly message = inject(NzMessageService);
@@ -62,14 +63,14 @@ export class ApprovalTagsPage implements OnInit {
     if (this.saving) return;
     const tags = this.tags.map(x => x.trim()).filter(Boolean);
     if (new Set(tags).size !== tags.length) {
-      this.message.warning("流程分类不能重复");
+      this.message.warning(this.I18N.ApprovalFlows.tags.duplicate);
       return;
     }
     this.saving = true;
     try {
       if (!(await this.mutation.run(saveApprovalFlowTags, { tags }, data => data.saveApprovalFlowTags != null))) return;
       this.tags = tags;
-      this.message.success("流程分类已保存");
+      this.message.success(this.I18N.ApprovalFlows.tags.saved);
     } finally {
       this.saving = false;
       this.cdr.markForCheck();

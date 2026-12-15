@@ -109,7 +109,7 @@ type Params = ListPageParams<${E}Brief> & Query${E}Request;
   templateUrl: "./list.page.html",
 })
 export class ${E}ListPage extends RoutedListComponent<Params, ${E}Brief> {
-  readonly labels = this.I18N.${M};
+  get labels() { return this.I18N.${M}; }
   readonly createPermission = ${permissions.create};
   override routeParamsMappings: RouteParamsMappings<Params> = {
     pi: { position: "queryParams", default: 1 },
@@ -182,7 +182,7 @@ ${section("editable", edit.map(f => `${f.key}: ${normalize(f)},`), "    ")}
 
 @Component({ standalone: true, imports: [SharedModule, EditPageLayoutComponent], templateUrl: "./edit.page.html" })
 export class ${E}EditPage extends RoutedEditComponent<Params, ${E}Detail, FormValue> {
-  readonly labels = this.I18N.${M};
+  get labels() { return this.I18N.${M}; }
   override routeParamsMappings: RouteParamsMappings<Params> = { id: { position: "pathParams" } };
 
   override async onRouted(params: Params) {

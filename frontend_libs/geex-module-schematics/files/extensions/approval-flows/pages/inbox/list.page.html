@@ -11,8 +11,8 @@
   (tableChange)="tableChange($event)"
 >
   <form filters [formGroup]="paramsForm" nz-form nzLayout="inline">
-    <nz-form-item><nz-form-label>流程分类</nz-form-label><nz-form-control>
-      <nz-select formControlName="tag" nzAllowClear nzPlaceHolder="全部分类" style="min-width:160px">
+    <nz-form-item><nz-form-label>{{ I18N.ApprovalFlows.tags.label }}</nz-form-label><nz-form-control>
+      <nz-select formControlName="tag" nzAllowClear [nzPlaceHolder]="I18N.ApprovalFlows.tags.all" style="min-width:160px">
         @for (item of tags; track item) { <nz-option [nzLabel]="item" [nzValue]="item" /> }
       </nz-select>
     </nz-form-control></nz-form-item>
@@ -65,7 +65,7 @@
       </button>
     </nz-form-item>
   </form>
-  <ng-template #headerExtra><button nz-button nzType="primary" (click)="start()">发起审批</button></ng-template>
+  <ng-template #headerExtra><button nz-button nzType="primary" (click)="start()">{{ I18N.ApprovalFlows.start.open }}</button></ng-template>
 </list-page-layout>
 
 <ng-template #nameTpl let-item>

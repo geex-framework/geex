@@ -1,4 +1,4 @@
-import { GeexMutation } from "@geexcode/geex-angular";
+import { GEEX_I18N, GeexMutation } from "@geexcode/geex-angular";
 import { Component, OnInit, inject, signal } from "@angular/core";
 import { CommonModule } from "@angular/common";
 import { ActivatedRoute } from "@angular/router";
@@ -14,15 +14,15 @@ type AuthorizeProfile = mockWechatAuthorizeProfilesResult["mockWechatAuthorizePr
   imports: [CommonModule],
   template: `
     <div style="padding:16px;font-family:sans-serif;max-width:480px;margin:0 auto">
-      <h2>Confirm Mock WeChat Login</h2>
+      <h2>{{ I18N.Mocking.authorize.title }}</h2>
       @if (loading()) {
-        <p>Loading profiles...</p>
+        <p>{{ I18N.Mocking.authorize.loading }}</p>
       }
       @if (error()) {
         <p style="color:red">{{ error() }}</p>
       }
       @if (done()) {
-        <p style="color:green">Confirmed. Return to the desktop browser.</p>
+        <p style="color:green">{{ I18N.Mocking.authorize.confirmed }}</p>
       }
       @if (!done() && !loading()) {
         @for (p of profiles(); track p.id) {
@@ -39,6 +39,7 @@ type AuthorizeProfile = mockWechatAuthorizeProfilesResult["mockWechatAuthorizePr
   `,
 })
 export class MockWechatAuthorizePage implements OnInit {
+  readonly I18N = inject(GEEX_I18N);
   private readonly route = inject(ActivatedRoute);
   private readonly apollo = inject(Apollo);
   readonly mutation = new GeexMutation();
@@ -59,7 +60,7 @@ export class MockWechatAuthorizePage implements OnInit {
     this.error.set("");
     try {
       if (!this.token) {
-        this.error.set("Missing authorization token");
+        this.error.set(this.I18N.Mocking.authorize.noToken);
         return;
       }
 
@@ -82,10 +83,10 @@ export class MockWechatAuthorizePage implements OnInit {
       const list = result.data?.mockWechatAuthorizeProfiles ?? [];
       this.profiles.set(list);
       if (!list.length) {
-        this.error.set("No enabled mock WeChat profiles. Create one at /mocking/wechat as SuperAdmin.");
+        this.error.set(this.I18N.Mocking.authorize.noProfiles);
       }
     } catch (err: any) {
-      this.error.set(err?.message ?? "Unable to load authorization");
+      this.error.set(err?.message ?? this.I18N.Mocking.authorize.loadFailed);
       this.profiles.set([]);
     } finally {
       this.loading.set(false);
@@ -103,7 +104,7 @@ export class MockWechatAuthorizePage implements OnInit {
       if (!result) return;
       this.done.set(true);
     } catch (err: any) {
-      this.error.set(err?.message ?? "Confirm failed");
+      this.error.set(err?.message ?? this.I18N.Mocking.authorize.failed);
     }
   }
 }

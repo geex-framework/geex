@@ -1,4 +1,4 @@
-import { Directive, OnInit, SimpleChange, inject } from "@angular/core";
+import { effect, Directive, OnInit, SimpleChange, inject } from "@angular/core";
 import { Apollo } from "apollo-angular";
 import { GEEX_I18N } from "@geexcode/geex-angular";
 import { NzSelectComponent, type NzSelectOptionInterface } from "ng-zorro-antd/select";
@@ -23,7 +23,14 @@ export class RoleSelectDirective implements OnInit {
     this.host.nzAllowClear = true;
     this.host.nzShowSearch = true;
     if (!this.host.nzPlaceHolder) {
-      this.host.nzPlaceHolder = this.i18n.Identity?.widget?.selectRole ?? "Select role";
+      let previous: string | undefined;
+      effect(() => {
+        const placeholder = this.i18n.Identity.widget.selectRole;
+        if (!this.host.nzPlaceHolder || this.host.nzPlaceHolder === previous) {
+          this.host.nzPlaceHolder = placeholder;
+          previous = placeholder;
+        }
+      });
     }
   }
 

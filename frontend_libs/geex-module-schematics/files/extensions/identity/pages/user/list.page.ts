@@ -113,7 +113,7 @@ export class UserListPage extends RoutedListComponent<UserListParams, UserList> 
       className: ["text-center"],
     },
     {
-      title: "Id",
+      title: this.I18N.Identity.user.columnId,
       index: "id",
       className: ["text-center"],
       sort: { key: "id", default: this.params().sort?.id },

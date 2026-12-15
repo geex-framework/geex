@@ -1,3 +1,4 @@
+import { GEEX_I18N } from "@geexcode/geex-angular";
 import { Component, EventEmitter, Input, Output, inject } from "@angular/core";
 import { NzMessageService } from "ng-zorro-antd/message";
 
@@ -14,7 +15,7 @@ import { SharedModule } from "@/shared/shared.module";
           <input
             nz-input
             class="option-text"
-            [attr.aria-label]="'选项 ' + (i + 1)"
+            [attr.aria-label]="I18N.ApprovalFlows.form.option.replace('{number}', '' + (i + 1))"
             [style.width.em]="option.length + 1"
             [ngModel]="option"
             (ngModelChange)="edit(i, $event)"
@@ -27,18 +28,18 @@ import { SharedModule } from "@/shared/shared.module";
       <input
         nz-input
         class="new-option"
-        aria-label="新增选项"
-        placeholder="输入选项后按回车"
+        [attr.aria-label]="I18N.ApprovalFlows.form.newOption"
+        [placeholder]="I18N.ApprovalFlows.form.optionHint"
         [(ngModel)]="draft"
         [ngModelOptions]="standalone"
         (keydown.enter)="addOnEnter($event)"
         (blur)="add()"
       />
-      <button nz-button nzType="dashed" type="button" (click)="add()"><i nz-icon nzType="plus"></i>添加选项</button>
+      <button nz-button nzType="dashed" type="button" (click)="add()"><i nz-icon nzType="plus"></i>{{ I18N.ApprovalFlows.form.addOption }}</button>
     </div>
-    <div class="ant-form-item-extra">点击标签文字可修改, 点击叉号可删除.</div>
+    <div class="ant-form-item-extra">{{ I18N.ApprovalFlows.form.optionHelp }}</div>
     @if (invalid) {
-      <div class="ant-form-item-explain-error" role="alert">选项不能为空或重复.</div>
+      <div class="ant-form-item-explain-error" role="alert">{{ I18N.ApprovalFlows.form.invalidOption }}</div>
     }
   `,
   styles: `
@@ -69,6 +70,7 @@ import { SharedModule } from "@/shared/shared.module";
   `,
 })
 export class ApprovalOptionTagsComponent {
+  readonly I18N = inject(GEEX_I18N);
   @Input() value: string[] = [];
   @Output() readonly valueChange = new EventEmitter<string[]>();
   private readonly message = inject(NzMessageService);
@@ -93,7 +95,7 @@ export class ApprovalOptionTagsComponent {
     const option = this.draft.trim();
     if (!option) return;
     if (this.value.includes(option)) {
-      this.message.warning("选项已存在");
+      this.message.warning(this.I18N.ApprovalFlows.form.duplicateOption);
       return;
     }
     this.emit([...this.value, option]);

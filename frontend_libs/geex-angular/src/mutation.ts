@@ -6,6 +6,8 @@ import { NzMessageService } from "ng-zorro-antd/message";
 import { type ModalOptions, NzModalService } from "ng-zorro-antd/modal";
 import { firstValueFrom } from "rxjs";
 
+import { GEEX_I18N } from "./delon/tokens";
+
 /** Compare only editable fields, after converting widget values to their API representation. */
 export function changedFields<T extends object>(original: Partial<T>, current: T): Partial<T> {
   const changes: Partial<T> = {};
@@ -21,6 +23,7 @@ export type BatchOperationName = "delete" | "approve" | "submit" | "unApprove" |
 
 /** One instance per form or independent action. The caller defines what confirms the business operation. */
 export class GeexMutation {
+  private readonly I18N = inject(GEEX_I18N);
   private readonly apollo = inject(Apollo);
   private readonly message = inject(NzMessageService);
   private readonly busy = signal(false);
@@ -62,7 +65,7 @@ export class GeexMutation {
       return;
     }
     if (value == null || !confirmed(value)) {
-      this.message.error("操作结果未确认, 请刷新后重试.");
+      this.message.error(this.I18N.Geex.mutation.unconfirmed);
       return;
     }
     return value;
@@ -117,19 +120,20 @@ export class GeexMutation {
   }
 
   private filterBatchIds(operation: BatchOperationName, rows: ReadonlyArray<{ id?: string; approveStatus?: string }>) {
+    const labels = this.I18N.Geex.mutation;
     if (!rows.length || rows.some(row => !row.id)) {
-      this.message.warning(rows.length ? "选中记录缺少标识" : "至少选择一项");
+      this.message.warning(rows.length ? labels.missingId : labels.selectOne);
       return;
     }
     const [status, hint] = {
-      delete: ["Default", "未上报"],
-      submit: ["Default", "未上报"],
-      approve: ["Submitted", "已上报"],
-      unSubmit: ["Submitted", "已上报"],
-      unApprove: ["Approved", "已审核"],
+      delete: ["Default", labels.requireDefault],
+      submit: ["Default", labels.requireDefault],
+      approve: ["Submitted", labels.requireSubmitted],
+      unSubmit: ["Submitted", labels.requireSubmitted],
+      unApprove: ["Approved", labels.requireApproved],
     }[operation];
     if (rows.some(row => row.approveStatus != null && row.approveStatus !== status)) {
-      this.message.warning(`只能操作${hint}状态的数据`);
+      this.message.warning(hint);
       return;
     }
     return [...new Set(rows.map(row => row.id!))];

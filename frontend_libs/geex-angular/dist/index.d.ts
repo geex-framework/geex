@@ -157,6 +157,7 @@ declare function changedFields<T extends object>(original: Partial<T>, current: 
 type BatchOperationName = "delete" | "approve" | "submit" | "unApprove" | "unSubmit";
 /** One instance per form or independent action. The caller defines what confirms the business operation. */
 declare class GeexMutation {
+    private readonly I18N;
     private readonly apollo;
     private readonly message;
     private readonly busy;
@@ -227,6 +228,7 @@ declare class GeexStartupService {
     private readonly afterLoginNavigate;
     private readonly superAdminUserId;
     private readonly exception500Url;
+    private readonly I18N;
     private readonly sessionTerminatedCopy;
     private readonly defaultMenus;
     private readonly debuggerBlocker;
@@ -285,8 +287,179 @@ declare class GeexTranslateLoader implements TranslateLoader {
     static ɵprov: i0.ɵɵInjectableDeclaration<GeexTranslateLoader>;
 }
 
-/** Mutable kiwi dictionary; host may re-export as `I18N`. */
-declare let I18N: LangObject<any>;
+declare const geexI18nPacks: {
+    "zh-cn": {
+        Geex: {
+            approvalStatus: {
+                Default: string;
+                Approved: string;
+                Submitted: string;
+            };
+            systemConfig: string;
+            create: string;
+            save: string;
+            back: string;
+            refresh: string;
+            selection: string;
+            pagination: string;
+            confirm: string;
+            session: {
+                changed: string;
+                expired: string;
+                logoutFailed: string;
+            };
+            mutation: {
+                unconfirmed: string;
+                missingId: string;
+                selectOne: string;
+                requireDefault: string;
+                requireSubmitted: string;
+                requireApproved: string;
+                confirm: {
+                    delete: string;
+                    submit: string;
+                    approve: string;
+                    unApprove: string;
+                    unSubmit: string;
+                };
+                success: string;
+            };
+            http: {
+                error: string;
+                warning: string;
+                graphqlError: string;
+                graphqlPartial: string;
+                unknown: string;
+                status: {
+                    200: string;
+                    201: string;
+                    202: string;
+                    204: string;
+                    400: string;
+                    401: string;
+                    403: string;
+                    404: string;
+                    406: string;
+                    409: string;
+                    410: string;
+                    422: string;
+                    500: string;
+                    502: string;
+                    503: string;
+                    504: string;
+                };
+            };
+            editDraft: {
+                saving: string;
+                currentPage: string;
+                unsavedTitle: string;
+                discardWarning: string;
+                keepEditing: string;
+                discardChanges: string;
+            };
+        };
+    };
+    "en-us": {
+        Geex: {
+            approvalStatus: {
+                Default: string;
+                Approved: string;
+                Submitted: string;
+            };
+            systemConfig: string;
+            create: string;
+            save: string;
+            back: string;
+            refresh: string;
+            selection: string;
+            pagination: string;
+            confirm: string;
+            session: {
+                changed: string;
+                expired: string;
+                logoutFailed: string;
+            };
+            mutation: {
+                unconfirmed: string;
+                missingId: string;
+                selectOne: string;
+                requireDefault: string;
+                requireSubmitted: string;
+                requireApproved: string;
+                confirm: {
+                    delete: string;
+                    submit: string;
+                    approve: string;
+                    unApprove: string;
+                    unSubmit: string;
+                };
+                success: string;
+            };
+            http: {
+                error: string;
+                warning: string;
+                graphqlError: string;
+                graphqlPartial: string;
+                unknown: string;
+                status: {
+                    200: string;
+                    201: string;
+                    202: string;
+                    204: string;
+                    400: string;
+                    401: string;
+                    403: string;
+                    404: string;
+                    406: string;
+                    409: string;
+                    410: string;
+                    422: string;
+                    500: string;
+                    502: string;
+                    503: string;
+                    504: string;
+                };
+            };
+            editDraft: {
+                saving: string;
+                currentPage: string;
+                unsavedTitle: string;
+                discardWarning: string;
+                keepEditing: string;
+                discardChanges: string;
+            };
+        };
+    };
+};
+
+/**
+ * Host-augmentable i18n dictionary shape.
+ * Apps should `declare module "@geexcode/geex-angular" { interface GeexI18n extends ... {} }`
+ * (typically in module-registry) so `inject(GEEX_I18N)` / `BusinessComponentBase.I18N` stay typed.
+ */
+interface GeexI18n extends LangObject<typeof geexI18nPacks["zh-cn"]> {
+}
+/**
+ * Host provides AlainI18NService-compatible instance (e.g. `GeexI18nService`).
+ */
+declare const GEEX_I18N_SERVICE: InjectionToken<unknown>;
+/**
+ * Host-augmentable AppPermission map / enum object.
+ * Apps should augment `GeexAppPermission` from generated `AppPermission`.
+ */
+interface GeexAppPermission {
+}
+/**
+ * Typed kiwi/i18n dictionary (augment `GeexI18n` in the host app).
+ */
+declare const GEEX_I18N: InjectionToken<GeexI18n>;
+/**
+ * Typed AppPermission enum/map (augment `GeexAppPermission` in the host app).
+ */
+declare const GEEX_APP_PERMISSION: InjectionToken<GeexAppPermission>;
+
+declare const I18N: GeexI18n;
+
 /**
  * Alain + kiwi i18n runtime. Packs come from `GEEX_I18N_PACKS` (host zh-CN/en-US assembly).
  */
@@ -331,11 +504,12 @@ declare function provideGeexI18n(packs: Record<string, Record<string, unknown>>,
 declare const GEEX_CANCEL_AUTHENTICATION_DOCUMENT: InjectionToken<DocumentNode>;
 /** Header profile route (default `/identity/me`). */
 declare const GEEX_PROFILE_PATH: InjectionToken<string>;
-/** Header profile menu label (default 个人中心). */
+/** Header profile menu label override. */
 declare const GEEX_PROFILE_LABEL: InjectionToken<string>;
 
 declare const cancelAuthenticationMutation: DocumentNode;
 declare class GeexAuthLogout {
+    private readonly I18N;
     private readonly apollo;
     private readonly oauth;
     private readonly settings;
@@ -374,13 +548,9 @@ declare global {
 
 /** Mark HTTP / GraphQL ops that should not show error UI. */
 declare const SILENT_REQUEST: HttpContextToken<boolean>;
-declare const GEEX_DEFAULT_HTTP_STATUS_MESSAGES: {
-    [key: number]: string;
-};
-/** Override status → message map (defaults to GEEX_DEFAULT_HTTP_STATUS_MESSAGES). */
-declare const GEEX_HTTP_STATUS_MESSAGES: InjectionToken<{
-    [key: number]: string;
-}>;
+declare const GEEX_DEFAULT_HTTP_STATUS_MESSAGES: Record<number, string>;
+/** Host overrides for individual status codes. */
+declare const GEEX_HTTP_STATUS_MESSAGES: InjectionToken<Record<number, string>>;
 /** Login route after 401 (default `/authentication/login`). */
 declare const GEEX_LOGIN_PATH: InjectionToken<string>;
 /** Called after navigating to login. Defaults to `window.clearHistory`. */
@@ -389,16 +559,15 @@ declare const GEEX_AFTER_LOGIN_NAVIGATE: InjectionToken<() => void>;
 declare const GEEX_API_BASE_URL: InjectionToken<string>;
 
 /**
- * Default Geex HTTP interceptor (zh-CN messages, `/authentication/login`, tenant/Bearer headers).
+ * Default Geex HTTP interceptor (localized messages, `/authentication/login`, tenant/Bearer headers).
  * Override via tokens or protected hooks; host may `extends` or provide callbacks.
  */
 declare class GeexHttpInterceptor implements HttpInterceptor {
     protected injector: Injector;
     protected oauthService: OAuthService;
     protected modalSrv: NzModalService;
-    protected statusMessages: {
-        [key: number]: string;
-    };
+    private readonly I18N;
+    protected statusMessages: Record<number, string>;
     protected loginPath: string;
     protected afterLoginNavigate: () => void;
     protected apiBaseUrl: string;
@@ -535,59 +704,6 @@ declare module "angular-oauth2-oidc" {
         getIdentityClaims(this: this): IdentityClaims;
     }
 }
-
-declare const geexI18nPacks: {
-    "zh-cn": {
-        Geex: {
-            editDraft: {
-                saving: string;
-                currentPage: string;
-                unsavedTitle: string;
-                discardWarning: string;
-                keepEditing: string;
-                discardChanges: string;
-            };
-        };
-    };
-    "en-us": {
-        Geex: {
-            editDraft: {
-                saving: string;
-                currentPage: string;
-                unsavedTitle: string;
-                discardWarning: string;
-                keepEditing: string;
-                discardChanges: string;
-            };
-        };
-    };
-};
-
-/**
- * Host-augmentable i18n dictionary shape.
- * Apps should `declare module "@geexcode/geex-angular" { interface GeexI18n extends ... {} }`
- * (typically in module-registry) so `inject(GEEX_I18N)` / `BusinessComponentBase.I18N` stay typed.
- */
-interface GeexI18n extends LangObject<typeof geexI18nPacks["zh-cn"]> {
-}
-/**
- * Host provides AlainI18NService-compatible instance (e.g. `GeexI18nService`).
- */
-declare const GEEX_I18N_SERVICE: InjectionToken<unknown>;
-/**
- * Host-augmentable AppPermission map / enum object.
- * Apps should augment `GeexAppPermission` from generated `AppPermission`.
- */
-interface GeexAppPermission {
-}
-/**
- * Typed kiwi/i18n dictionary (augment `GeexI18n` in the host app).
- */
-declare const GEEX_I18N: InjectionToken<GeexI18n>;
-/**
- * Typed AppPermission enum/map (augment `GeexAppPermission` in the host app).
- */
-declare const GEEX_APP_PERMISSION: InjectionToken<GeexAppPermission>;
 
 /** Loose entity / DTO shape used by page bases (host `Hint<T>`-compatible). */
 type GeexHint<T> = T & Record<string, any>;
@@ -893,7 +1009,7 @@ declare class GeexTabsDirective implements OnInit, OnDestroy {
 }
 
 declare class ListPageLayoutComponent {
-    private i18n;
+    protected readonly I18N: GeexI18n;
     title: i0.InputSignal<string>;
     loading: i0.InputSignal<boolean>;
     total: i0.InputSignal<number>;
@@ -909,8 +1025,7 @@ declare class ListPageLayoutComponent {
     headerExtraTpl: i0.Signal<TemplateRef<void> | undefined>;
     headerTabTpl: i0.Signal<TemplateRef<void> | undefined>;
     headerActionTpl: i0.Signal<TemplateRef<void> | undefined>;
-    get selectedLabel(): string;
-    get selectedUnitLabel(): string;
+    get selectionMessageText(): string;
     get refreshLabel(): string;
     static ɵfac: i0.ɵɵFactoryDeclaration<ListPageLayoutComponent, never>;
     static ɵcmp: i0.ɵɵComponentDeclaration<ListPageLayoutComponent, "list-page-layout", never, { "title": { "alias": "title"; "required": true; "isSignal": true; }; "loading": { "alias": "loading"; "required": false; "isSignal": true; }; "total": { "alias": "total"; "required": false; "isSignal": true; }; "data": { "alias": "data"; "required": false; "isSignal": true; }; "columns": { "alias": "columns"; "required": false; "isSignal": true; }; "pi": { "alias": "pi"; "required": false; "isSignal": true; }; "ps": { "alias": "ps"; "required": false; "isSignal": true; }; "selectedCount": { "alias": "selectedCount"; "required": false; "isSignal": true; }; "multiSort": { "alias": "multiSort"; "required": false; "isSignal": true; }; "filtersInHeader": { "alias": "filtersInHeader"; "required": false; "isSignal": true; }; }, { "tableChange": "tableChange"; "refresh": "refresh"; }, ["headerExtraTpl", "headerTabTpl", "headerActionTpl"], ["[filters]", "[toolbar]"], true, never>;
@@ -931,7 +1046,8 @@ interface GeexDelonProvideOptions {
 declare function provideGeexDelonBase(options?: GeexDelonProvideOptions): Array<Provider | EnvironmentProviders>;
 
 declare class EditPageLayoutComponent {
-    protected readonly labels: {
+    protected readonly I18N: GeexI18n;
+    protected get labels(): {
         back?: string;
         save?: string;
     } | undefined;

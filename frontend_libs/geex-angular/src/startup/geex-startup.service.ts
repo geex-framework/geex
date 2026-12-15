@@ -12,7 +12,7 @@ import { DebuggerBlockerService } from "../debugger-blocker.service";
 import { Geex } from "../geex";
 import { GEEX_AFTER_LOGIN_NAVIGATE, GEEX_LOGIN_PATH } from "../http/tokens";
 import { GEEX_DEFAULT_MENUS, GEEX_MENU_CONTRIBUTIONS } from "../menu-contribution";
-import { GEEX_I18N_SERVICE } from "../delon/tokens";
+import { GEEX_I18N, GEEX_I18N_SERVICE } from "../delon/tokens";
 import { GEEX_LOCALIZATION_DATA_SETTING, GEEX_LOCALIZATION_LANGUAGE_SETTING } from "../i18n/tokens";
 import { GEEX_APP_MENU_SETTING, GEEX_APP_NAME_SETTING } from "../settings-setting-names";
 import { GEEX_SUPER_ADMIN_USER_ID } from "../tokens/identity.tokens";
@@ -47,6 +47,7 @@ export class GeexStartupService {
   private readonly afterLoginNavigate = inject(GEEX_AFTER_LOGIN_NAVIGATE);
   private readonly superAdminUserId = inject(GEEX_SUPER_ADMIN_USER_ID);
   private readonly exception500Url = inject(GEEX_EXCEPTION_500_PATH);
+  private readonly I18N = inject(GEEX_I18N);
   private readonly sessionTerminatedCopy = inject(GEEX_SESSION_TERMINATED_COPY);
   private readonly defaultMenus = inject(GEEX_DEFAULT_MENUS);
   private readonly debuggerBlocker = inject(DebuggerBlockerService);
@@ -193,7 +194,7 @@ export class GeexStartupService {
             group: true,
             hideInBreadcrumb: true,
             open: true,
-            text: "系统及配置",
+            text: this.I18N.Geex.systemConfig,
             i18n: "Common.menu.systemConfig",
             children: [leaf],
           });
@@ -248,7 +249,6 @@ export class GeexStartupService {
       m =>
         m.i18n === "Common.menu.systemConfig" ||
         m.i18n === "menu.systemConfig" ||
-        m.text === "系统及配置" ||
         m.children?.some(
           c =>
             c.link === "/settings" ||
@@ -338,8 +338,8 @@ export class GeexStartupService {
       if (e.type == "session_terminated") {
         console.error(e);
         this.modalService.info({
-          nzTitle: modalCopy.title ?? "检测到账号切换, 请重新登入",
-          nzOkText: modalCopy.okText ?? "确认",
+          nzTitle: modalCopy.title ?? this.I18N.Geex.session.changed,
+          nzOkText: modalCopy.okText ?? this.I18N.Geex.confirm,
           nzOnOk: async () => {
             this.settingsService.setUser({});
             this.aclService.set({});

@@ -6,7 +6,7 @@
                   [pi]="params().pi"
                   [ps]="params().ps"
                   [selectedCount]="selectedData().length"
-                  [columns]="columns"
+                  [columns]="columns()"
                   (refresh)="refresh()"
                   (tableChange)="tableChange($event)">
   @if (paramsForm) {

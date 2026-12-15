@@ -1,4 +1,5 @@
-import { Component, EventEmitter, Input, Output } from "@angular/core";
+import { GEEX_I18N } from "@geexcode/geex-angular";
+import { inject, Component, EventEmitter, Input, Output } from "@angular/core";
 
 import { approvalFieldTypes, ApprovalUiField } from "./form-model";
 import { ApprovalOptionTagsComponent } from "./option-tags.component";
@@ -12,20 +13,20 @@ import { SharedModule } from "@/shared/shared.module";
   imports: [SharedModule, ApprovalOptionTagsComponent],
   template: `
     @for (field of value; track field.key; let i = $index) {
-      <nz-card class="mb-sm" nzSize="small" [nzTitle]="'字段 ' + (i + 1)" [nzExtra]="actions">
+      <nz-card class="mb-sm" nzSize="small" [nzTitle]="I18N.ApprovalFlows.form.field.replace('{number}', '' + (i + 1))" [nzExtra]="actions">
         <ng-template #actions>
-          <button nz-button nzType="text" type="button" [disabled]="i === 0" (click)="move(i, -1)" aria-label="上移字段"
+          <button nz-button nzType="text" type="button" [disabled]="i === 0" (click)="move(i, -1)" [attr.aria-label]="I18N.ApprovalFlows.form.moveUp"
             ><i nz-icon nzType="arrow-up"></i
           ></button>
-          <button nz-button nzType="text" type="button" [disabled]="i === value.length - 1" (click)="move(i, 1)" aria-label="下移字段"
+          <button nz-button nzType="text" type="button" [disabled]="i === value.length - 1" (click)="move(i, 1)" [attr.aria-label]="I18N.ApprovalFlows.form.moveDown"
             ><i nz-icon nzType="arrow-down"></i
           ></button>
-          <button nz-button nzType="text" nzDanger type="button" (click)="remove(i)">删除</button>
+          <button nz-button nzType="text" nzDanger type="button" (click)="remove(i)">{{ I18N.Common.action.delete }}</button>
         </ng-template>
         <div nz-row [nzGutter]="16">
           <div nz-col [nzXs]="24" [nzMd]="12" [nzLg]="8">
             <nz-form-item
-              ><nz-form-label nzRequired>字段名称</nz-form-label
+              ><nz-form-label nzRequired>{{ I18N.ApprovalFlows.form.name }}</nz-form-label
               ><nz-form-control>
                 <input
                   nz-input
@@ -37,7 +38,7 @@ import { SharedModule } from "@/shared/shared.module";
           </div>
           <div nz-col [nzXs]="24" [nzMd]="12" [nzLg]="8">
             <nz-form-item
-              ><nz-form-label>控件类型</nz-form-label
+              ><nz-form-label>{{ I18N.ApprovalFlows.form.control }}</nz-form-label
               ><nz-form-control>
                 <nz-select
                   [ngModel]="field.type"
@@ -46,17 +47,17 @@ import { SharedModule } from "@/shared/shared.module";
                   style="width:100%"
                 >
                   @for (type of types; track type.value) {
-                    <nz-option [nzValue]="type.value" [nzLabel]="type.label" />
+                    <nz-option [nzValue]="type.value" [nzLabel]="I18N.ApprovalFlows.form.types[type.label]" />
                   }
                 </nz-select> </nz-form-control
             ></nz-form-item>
           </div>
           <div nz-col [nzXs]="24" [nzMd]="12" [nzLg]="8">
             <nz-form-item>
-              <nz-form-label>字段设置</nz-form-label>
+              <nz-form-label>{{ I18N.ApprovalFlows.form.settings }}</nz-form-label>
               <nz-form-control>
                 <label nz-checkbox [ngModel]="field.required" (ngModelChange)="update(i, 'required', $event)" [ngModelOptions]="standalone"
-                  >必填</label
+                  >{{ I18N.ApprovalFlows.form.required }}</label
                 >
                 @if (flow) {
                   <label
@@ -64,7 +65,7 @@ import { SharedModule } from "@/shared/shared.module";
                     [ngModel]="field.allowEdit"
                     (ngModelChange)="update(i, 'allowEdit', $event)"
                     [ngModelOptions]="standalone"
-                    >允许修改</label
+                    >{{ I18N.ApprovalFlows.form.editable }}</label
                   >
                 }
               </nz-form-control>
@@ -73,7 +74,7 @@ import { SharedModule } from "@/shared/shared.module";
           @if (field.type === kind.Select || field.type === kind.MultiSelect) {
             <div nz-col [nzSpan]="24"
               ><nz-form-item
-                ><nz-form-label nzRequired>选项</nz-form-label
+                ><nz-form-label nzRequired>{{ I18N.ApprovalFlows.form.options }}</nz-form-label
                 ><nz-form-control>
                   <approval-option-tags
                     [value]="field.options"
@@ -83,10 +84,11 @@ import { SharedModule } from "@/shared/shared.module";
         </div>
       </nz-card>
     }
-    <button nz-button type="button" (click)="add()"><i nz-icon nzType="plus"></i>添加字段</button>
+    <button nz-button type="button" (click)="add()"><i nz-icon nzType="plus"></i>{{ I18N.ApprovalFlows.form.add }}</button>
   `,
 })
 export class ApprovalFieldEditorComponent {
+  readonly I18N = inject(GEEX_I18N);
   @Input() value: ApprovalUiField[] = [];
   @Input() flow = false;
   @Output() readonly valueChange = new EventEmitter<ApprovalUiField[]>();

@@ -1,4 +1,4 @@
-import { Component, Injector } from "@angular/core";
+import { computed, Component, Injector } from "@angular/core";
 import { STColumn } from "@delon/abc/st";
 import { _HttpClient } from "@delon/theme";
 
@@ -22,7 +22,7 @@ export interface SettingListParams {
   imports: [SharedModule, ListPageLayoutComponent],
 })
 export class SettingListComponent extends RoutedListComponent<SettingListParams, SettingBrief> {
-  override columns?: Array<STColumn<SettingBrief>> = [
+  override readonly columns = computed<STColumn<SettingBrief>[]>(() => [
     {
       title: "",
       width: 30,
@@ -61,7 +61,7 @@ export class SettingListComponent extends RoutedListComponent<SettingListParams,
         },
       ],
     },
-  ];
+  ]);
   override routeParamsMappings: RouteParamsMappings<SettingListParams> = {
     pi: { position: "queryParams", default: 1 },
     ps: { position: "queryParams", default: 10 },

@@ -1,4 +1,4 @@
-import { Component, EventEmitter, inject, Input, OnInit, Output } from "@angular/core";
+import { Component, EventEmitter, inject, Input, computed, Output } from "@angular/core";
 import { FormsModule } from "@angular/forms";
 import { ArrayService } from "@delon/util";
 import { NzFormatEmitEvent, NzTreeNode, NzTreeNodeOptions } from "ng-zorro-antd/tree";
@@ -23,7 +23,7 @@ import { GEEX_PERMISSION_FILTER } from "@geexcode/geex-extensions-identity";
   standalone: true,
   imports: [FormsModule, NzTreeModule, NzInputModule, NzIconModule],
 })
-export class PermissionsComponent implements OnInit {
+export class PermissionsComponent {
   @Input() permissions!: string[];
   @Output() readonly permissionsChange = new EventEmitter<string[]>();
 
@@ -33,11 +33,10 @@ export class PermissionsComponent implements OnInit {
 
   defaultExpandedKeys = ["all"];
   searchValue = "";
-  nodes: NzTreeNodeOptions[] = [];
 
   constructor(private arrSrv: ArrayService) {}
 
-  async ngOnInit(): Promise<void> {
+  readonly nodes = computed<NzTreeNodeOptions[]>(() => {
     const allPermissions = this.permissionFilter(Object.values(this.appPermission));
     const parentNodeKeys: string[] = [];
     const parentNodes: NzTreeNodeOptions[] = [];
@@ -60,7 +59,7 @@ export class PermissionsComponent implements OnInit {
         parentName: "all",
       });
     });
-    this.nodes = this.arrSrv.arrToTreeNode(
+    return this.arrSrv.arrToTreeNode(
       [
         {
           title: this.I18N.Identity.widget.permissionsAll,
@@ -75,12 +74,12 @@ export class PermissionsComponent implements OnInit {
         idMapName: "key",
       },
     );
-  }
+  });
 
   nzClick(_event: NzFormatEmitEvent): void {}
 
   nzCheck(_event: NzFormatEmitEvent): void {
-    const checkedKeys: string[] = this.arrSrv.getKeysByTreeNode(this.nodes as NzTreeNode[]);
+    const checkedKeys: string[] = this.arrSrv.getKeysByTreeNode(this.nodes() as NzTreeNode[]);
     const values = checkedKeys.filter(x => x.includes("_"));
     this.permissionsChange.emit(values);
   }

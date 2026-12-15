@@ -1,3 +1,4 @@
+import { GEEX_I18N } from "../delon/tokens";
 import {
   HttpContext,
   HttpErrorResponse,
@@ -27,7 +28,7 @@ import {
 } from "./tokens";
 
 /**
- * Default Geex HTTP interceptor (zh-CN messages, `/authentication/login`, tenant/Bearer headers).
+ * Default Geex HTTP interceptor (localized messages, `/authentication/login`, tenant/Bearer headers).
  * Override via tokens or protected hooks; host may `extends` or provide callbacks.
  */
 @Injectable()
@@ -35,6 +36,7 @@ export class GeexHttpInterceptor implements HttpInterceptor {
   protected injector = inject(Injector);
   protected oauthService = inject(OAuthService);
   protected modalSrv = inject(NzModalService);
+  private readonly I18N = inject(GEEX_I18N);
   protected statusMessages = inject(GEEX_HTTP_STATUS_MESSAGES);
   protected loginPath = inject(GEEX_LOGIN_PATH);
   protected afterLoginNavigate = inject(GEEX_AFTER_LOGIN_NAVIGATE);
@@ -82,7 +84,7 @@ export class GeexHttpInterceptor implements HttpInterceptor {
   }
 
   protected buildLoginConfirmOptions(): { nzTitle: string } {
-    return { nzTitle: "当前登录会话已失效或超时，是否重新登录？" };
+    return { nzTitle: this.I18N.Geex.session.expired };
   }
 
   protected goTo(url: string): void {
@@ -103,7 +105,7 @@ export class GeexHttpInterceptor implements HttpInterceptor {
   }
 
   protected notifyHttpError(status: number, text: string): void {
-    this.notification.error(`请求错误 ${status}`, text, {
+    this.notification.error(this.I18N.Geex.http.error.replace("{status}", String(status)), text, {
       nzKey: status.toString(),
     });
   }
@@ -118,7 +120,8 @@ export class GeexHttpInterceptor implements HttpInterceptor {
     }
     if (ev instanceof HttpErrorResponse) {
       const error = ev.error?.errors?.[0];
-      const errorText = error?.extensions?.message || (ev.status === 409 && error?.message) || this.statusMessages[ev.status];
+      const errorText = error?.extensions?.message || (ev.status === 409 && error?.message) || this.statusMessages[ev.status]
+        || this.I18N.Geex.http.status.get(String(ev.status), this.I18N.Geex.http.unknown);
       this.notifyHttpError(ev.status, errorText);
     }
   }
@@ -215,15 +218,15 @@ export class GeexHttpInterceptor implements HttpInterceptor {
     const messages = graphQLErrors
       .map(err => err?.message)
       .filter(m => !!m)
-      .join("；");
+      .join("\n");
 
     const hasNoData = !response || (response as any).data == null;
     if (hasNoData) {
-      this.notification.error("请求错误 200", messages || "GraphQL 返回错误", {
+      this.notification.error(this.I18N.Geex.http.error.replace("{status}", "200"), messages || this.I18N.Geex.http.graphqlError, {
         nzKey: "graphql-200-error",
       });
     } else {
-      this.notification.warning("请求警告 200", messages || "GraphQL 部分错误", {
+      this.notification.warning(this.I18N.Geex.http.warning.replace("{status}", "200"), messages || this.I18N.Geex.http.graphqlPartial, {
         nzKey: "graphql-200-warn",
       });
     }

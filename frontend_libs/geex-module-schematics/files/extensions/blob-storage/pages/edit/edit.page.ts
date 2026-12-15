@@ -12,7 +12,8 @@ import { SharedModule } from "@/shared/shared.module";
   templateUrl: "./edit.page.html",
 })
 export class BlobStorageEditPage {
-  readonly labels = inject(GEEX_I18N).BlobStorage;
+  private readonly I18N = inject(GEEX_I18N);
+  get labels() { return this.I18N.BlobStorage; }
   readonly mutation = new GeexMutation();
   private readonly message = inject(NzMessageService);
   readonly tabs = inject(GeexTabService);

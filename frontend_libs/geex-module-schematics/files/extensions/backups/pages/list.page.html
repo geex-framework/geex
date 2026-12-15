@@ -61,7 +61,7 @@
   </div>
   <div class="backup-table-scroll">
     <st data-testid="backup-table" [loading]="loading()" [total]="total()" [data]="data()" [pi]="pageIndex" [ps]="pageSize"
-      [columns]="columns" [multiSort]="false" [page]="{ front: false, showSize: true, toTop: false }"
+      [columns]="columns()" [multiSort]="false" [page]="{ total: I18N.Geex.pagination, front: false, showSize: true, toTop: false }"
       [scroll]="{ x: '1205px' }" [trackBy]="trackBackup" [noResult]="empty" (change)="onTableChange($event)">
       <ng-template st-row="database" let-item>
         <strong class="database-name" [attr.data-backup-id]="item.id" [attr.data-testid]="'backup-row-' + item.id">{{ item.databaseName }}</strong>

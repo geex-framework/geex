@@ -1,4 +1,4 @@
-import { ChangeDetectorRef, Directive, Input, OnInit, SimpleChange, inject } from "@angular/core";
+import { effect, ChangeDetectorRef, Directive, Input, OnInit, SimpleChange, inject } from "@angular/core";
 import { GEEX_I18N } from "@geexcode/geex-angular";
 import { Apollo } from "apollo-angular";
 import { NzSelectComponent, type NzSelectOptionInterface } from "ng-zorro-antd/select";
@@ -31,7 +31,14 @@ export class UserSelectDirective implements OnInit {
     this.host.nzAllowClear = true;
     this.host.nzShowSearch = true;
     if (!this.host.nzPlaceHolder) {
-      this.host.nzPlaceHolder = this.i18n.Identity?.widget?.selectUser ?? "Select user";
+      let previous: string | undefined;
+      effect(() => {
+        const placeholder = this.i18n.Identity.widget.selectUser;
+        if (!this.host.nzPlaceHolder || this.host.nzPlaceHolder === previous) {
+          this.host.nzPlaceHolder = placeholder;
+          previous = placeholder;
+        }
+      });
     }
   }
 

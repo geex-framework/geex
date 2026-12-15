@@ -7,6 +7,10 @@ import { signal } from "@angular/core";
 import { isEqual } from "lodash-es";
 import { firstValueFrom, of, Subject, throwError } from "rxjs";
 
+const pack = fs.readFileSync(new URL("./i18n/geex-i18n-packs.ts", import.meta.url), "utf8");
+const dict = {};
+vm.runInNewContext(ts.transpileModule(pack, { compilerOptions: { module: ts.ModuleKind.CommonJS } }).outputText, { exports: dict });
+
 const source = fs.readFileSync(new URL("./mutation.ts", import.meta.url), "utf8");
 const javascript = ts.transpileModule(source, {
   compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS },
@@ -39,6 +43,7 @@ function setup() {
     },
   };
   const modules = {
+    "./delon/tokens": { GEEX_I18N: dict.geexI18nPacks["zh-cn"] },
     "@angular/core": { inject: service => service, signal },
     "apollo-angular": { Apollo: apollo },
     "ng-zorro-antd/message": { NzMessageService: { warning: s => messages.push(s), error: s => messages.push(s) } },

@@ -1,5 +1,5 @@
 <list-page-layout [title]="I18N.Payments.listTitle" [loading]="loading()" [data]="data()" [total]="total()"
-                  [pi]="params().pi" [ps]="params().ps" [columns]="columns" [multiSort]="false"
+                  [pi]="params().pi" [ps]="params().ps" [columns]="columns()" [multiSort]="false"
                   (refresh)="refresh()" (tableChange)="tableChange($event)">
   <ng-template #headerExtra>
     <button nz-button nzType="primary" (click)="openCreatePayment()">{{ I18N.Payments.createPayment }}</button>

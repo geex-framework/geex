@@ -1,4 +1,4 @@
-import { Component } from "@angular/core";
+import { computed, Component } from "@angular/core";
 import type { STColumn } from "@delon/abc/st";
 import { ListPageLayoutComponent, RoutedListComponent, type RouteParamsMappings } from "@geexcode/geex-angular";
 import { SharedModule } from "@/shared/shared.module";
@@ -22,7 +22,7 @@ export class BlobStorageListPage extends RoutedListComponent<Params, BlobAttachm
     ps: { position: "queryParams", default: 10 },
     filterText: { position: "queryParams", default: "" },
   };
-  readonly columns: Array<STColumn<BlobAttachment>> = [
+  readonly columns = computed<STColumn<BlobAttachment>[]>(() => [
     { title: this.I18N.BlobStorage.fileName, index: "fileName" },
     { title: this.I18N.BlobStorage.fileSize, index: "fileSize", type: "number" },
     { title: this.I18N.BlobStorage.mimeType, index: "mimeType" },
@@ -35,7 +35,7 @@ export class BlobStorageListPage extends RoutedListComponent<Params, BlobAttachm
         { text: this.I18N.BlobStorage.delete, type: "del", click: item => this.delete(item) },
       ],
     },
-  ];
+  ]);
 
   override async onRouted(params: Params) {
     this.title.set(this.I18N.BlobStorage.title);

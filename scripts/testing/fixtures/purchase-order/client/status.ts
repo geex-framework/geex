@@ -1,8 +1,9 @@
+import { I18N } from "@geexcode/geex-angular";
 import { PurchaseStatus } from "@/gql";
 
 export const statusLabel: Record<PurchaseStatus, string> = {
-  [PurchaseStatus.Draft]: "草稿",
-  [PurchaseStatus.Submitted]: "待审批",
-  [PurchaseStatus.Rejected]: "已驳回",
-  [PurchaseStatus.Approved]: "已通过",
+  get [PurchaseStatus.Draft]() { return I18N.Purchasing.order.states.Draft; },
+  get [PurchaseStatus.Submitted]() { return I18N.Purchasing.order.states.Submitted; },
+  get [PurchaseStatus.Rejected]() { return I18N.Purchasing.order.states.Rejected; },
+  get [PurchaseStatus.Approved]() { return I18N.Purchasing.order.states.Approved; },
 };
