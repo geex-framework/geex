@@ -4,8 +4,10 @@ import { TranslateLoader, TranslateModule } from "@ngx-translate/core";
 
 import { GEEX_I18N, GEEX_I18N_SERVICE } from "../delon/tokens";
 import { createGeexI18nDictionaryProxy } from "./geex-i18n-dictionary";
+import { geexI18nPacks } from "./geex-i18n-packs";
 import { GeexI18nService } from "./geex-i18n.service";
 import { GeexTranslateLoader } from "./geex-translate-loader";
+import { mergeGeexI18nPacks } from "./merge-i18n-packs";
 import { GEEX_I18N_PACKS } from "./tokens";
 
 export interface GeexI18nProvideOptions {
@@ -20,7 +22,7 @@ export function provideGeexI18n(
   options: GeexI18nProvideOptions = {},
 ): Array<Provider | EnvironmentProviders> {
   return [
-    { provide: GEEX_I18N_PACKS, useValue: packs },
+    { provide: GEEX_I18N_PACKS, useValue: mergeGeexI18nPacks(geexI18nPacks, packs) },
     GeexI18nService,
     { provide: GEEX_I18N_SERVICE, useExisting: GeexI18nService },
     {

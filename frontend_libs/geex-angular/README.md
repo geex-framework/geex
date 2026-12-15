@@ -42,7 +42,33 @@ bootstrapApplication(AppComponent, {
 });
 ```
 
-In 11.0, migrate `provideGeex` calls to `provideGeexCommon`. Register HTTP, localization, startup and Apollo once. Remove duplicate interceptors, translation aliases, startup initializers and local copies of list layouts. The host supplies dictionaries, menus, the OAuth configuration for its client, routes and the generated permission type. Use `GeexI18nService` directly. Interceptors use the configured login path. The default Apollo link supports multipart uploads.
+In 11.0, migrate `provideGeex` calls to `provideGeexCommon`. Register HTTP, localization, startup and Apollo once. Remove duplicate interceptors, translation aliases, startup initializers and local copies of list layouts. The host supplies business dictionaries, menus, the OAuth configuration for its client, routes and the generated permission type. Interceptors use the configured login path. The default Apollo link supports multipart uploads.
+
+## I18N
+
+宿主在启动时注册一次 `provideGeexI18n(i18nPacks)`. 模块在 `i18n/zh-CN.ts` 和 `i18n/en-US.ts` 中提供同名词条, 由 `module-registry.ts` 汇入宿主的 `"zh-cn"` 和 `"en-us"` 语言包. 宿主通过声明合并扩展 `GeexI18n`, 让编辑器能检查词条路径. `GeexI18nService.use(lang)` 负责切换语言.
+
+页面和提示统一从 `I18N` 读取文案. 继承 `BusinessComponentBase` 的页面使用 `this.I18N`, 模板直接使用 `I18N`. 独立组件和服务使用 `readonly I18N = inject(GEEX_I18N)`. 在 Angular 注入上下文之外, 从 `@geexcode/geex-angular` 导入 `I18N`.
+
+| 场景 | 写法 |
+| --- | --- |
+| 固定键 | `this.I18N.Common.list.refresh` |
+| 运行时才确定的键 | `this.I18N.permissions.get(permissionName)` |
+| 带参数的完整句子 | `this.I18N.Geex.editDraft.unsavedTitle.replaceAll("{page}", () => page)` |
+| 模块自定义确认标题 | `new GeexEditDraft<FormValue>(() => this.I18N.ApprovalFlows.unsavedLeaveConfirm)` |
+
+保存字典根引用, 在显示提示时再读取词条. 这样缓存的标签页也能在下一次操作时使用新语言. 文案的语序由各语言包中的完整句子决定. 业务代码应避免按 locale 分支选择文案, 也应避免直接使用 `TranslateService` / `translate` 管道 / `fanyi()` 取词.
+
+框架随包提供 `Geex.editDraft` 的中英文默认值. 宿主可在对应语言包中仅覆盖所需的键. 例如下列配置只改中文保存提示, 其余词条继续使用默认值.
+
+```ts
+provideGeexI18n({
+  "zh-cn": { ...zhCN, Geex: { editDraft: { saving: "正在同步, 请稍候." } } },
+  "en-us": enUS,
+})
+```
+
+单独测试 `GeexEditDraft` 时, 将 `provideGeexI18n(i18nPacks)` 加入 TestBed 的 providers. 验证文案前, 通过 `TestBed.inject(GeexI18nService).use("en-us")` 选定语言.
 
 ## Apollo cache policy
 
@@ -132,7 +158,7 @@ Override: subclass `protected` hooks (`handleRouteReload`, `onTableSort`, `filte
 
 ## Host-only (not in Core)
 
-- i18n **packs** (`zh-CN` / `en-US` with permissions / module-registry merge) — provide via `provideGeexI18n`
+- Host and module [I18N](#i18n) entries, including permission labels
 - `environment` values and generated `introspection.possibleTypes`
 - optional `clearHistory` via `GEEX_AFTER_LOGIN_NAVIGATE`
 - peer `extract-files` installed in host (used by Core default upload link)

@@ -27,7 +27,7 @@ import { registerLocaleData, Location, NgTemplateOutlet } from '@angular/common'
 import ngEn from '@angular/common/locales/en';
 import ngZh from '@angular/common/locales/zh';
 import { TranslateService, TranslateModule, TranslateLoader } from '@ngx-translate/core';
-import { enUS, zhCN } from 'date-fns/locale';
+import { enUS as enUS$1, zhCN as zhCN$1 } from 'date-fns/locale';
 import kiwiIntl from 'kiwi-intl';
 import { en_US as en_US$1, zh_CN as zh_CN$1, NzI18nService } from 'ng-zorro-antd/i18n';
 import gql from 'graphql-tag';
@@ -1206,7 +1206,7 @@ const LANGS = {
         text: "简体中文",
         ng: ngZh,
         zorro: zh_CN$1,
-        date: zhCN,
+        date: zhCN$1,
         delon: zh_CN,
         abbr: "🇨🇳",
     },
@@ -1214,7 +1214,7 @@ const LANGS = {
         text: "English",
         ng: ngEn,
         zorro: en_US$1,
-        date: enUS,
+        date: enUS$1,
         delon: en_US,
         abbr: "🇺🇸",
     },
@@ -1346,12 +1346,38 @@ function createGeexI18nDictionaryProxy() {
     return proxy;
 }
 
+const zhCN = {
+    Geex: {
+        editDraft: {
+            saving: "正在保存, 请稍候.",
+            currentPage: "当前页面",
+            unsavedTitle: "{page}有尚未保存的更改",
+            discardWarning: "放弃更改后, 已填写的内容将丢失.",
+            keepEditing: "继续编辑",
+            discardChanges: "放弃更改",
+        },
+    },
+};
+const enUS = {
+    Geex: {
+        editDraft: {
+            saving: "Saving changes. Please wait.",
+            currentPage: "This page",
+            unsavedTitle: "{page} has unsaved changes",
+            discardWarning: "Discarding these changes will erase your input.",
+            keepEditing: "Keep editing",
+            discardChanges: "Discard changes",
+        },
+    },
+};
+const geexI18nPacks = { "zh-cn": zhCN, "en-us": enUS };
+
 /**
  * Register kiwi packs + GeexI18nService + Alain/ngx-translate wiring.
  */
 function provideGeexI18n(packs, options = {}) {
     return [
-        { provide: GEEX_I18N_PACKS, useValue: packs },
+        { provide: GEEX_I18N_PACKS, useValue: mergeGeexI18nPacks(geexI18nPacks, packs) },
         GeexI18nService,
         { provide: GEEX_I18N_SERVICE, useExisting: GeexI18nService },
         {
@@ -2465,7 +2491,7 @@ class GeexEditDraft {
     tabs = inject(GeexTabService);
     lists = inject(ListInvalidation);
     reuse = inject(ReuseTabService, { optional: true });
-    i18n = inject(NzI18nService);
+    I18N = inject(GEEX_I18N);
     message = inject(NzMessageService);
     modal = inject(NzModalService);
     lifetime = inject(DestroyRef);
@@ -2487,22 +2513,22 @@ class GeexEditDraft {
         return !!this.binding && !isEqual(this.binding.read(), this.binding.baseline);
     }
     async canLeave() {
-        const english = this.i18n.getLocale().locale.startsWith("en");
         if (this.pending()) {
-            this.message.info(english ? "Saving changes. Please wait." : "正在保存, 请稍候.");
+            this.message.info(this.I18N.Geex.editDraft.saving);
             return false;
         }
         if (!this.dirty)
             return true;
         // Discard by destroying the tab only after navigation succeeds.
         this.confirmation ??= new Promise(resolve => {
+            const labels = this.I18N.Geex.editDraft;
             const title = this.reuse?.get(this.router.url)?.title.text;
-            const page = title && title !== this.router.url ? title : (english ? "This page" : "当前页面");
+            const page = title && title !== this.router.url ? title : labels.currentPage;
             this.modal.confirm({
-                nzTitle: escape(this.unsavedConfirmTitle?.() ?? (english ? `${page} has unsaved changes` : `${page}有尚未保存的更改`)),
-                nzContent: english ? "Discarding these changes will erase your input." : "放弃更改后, 已填写的内容将丢失.",
-                nzCancelText: english ? "Keep editing" : "继续编辑",
-                nzOkText: english ? "Discard changes" : "放弃更改",
+                nzTitle: escape(this.unsavedConfirmTitle?.() ?? labels.unsavedTitle.replaceAll("{page}", () => page)),
+                nzContent: labels.discardWarning,
+                nzCancelText: labels.keepEditing,
+                nzOkText: labels.discardChanges,
                 nzOkDanger: true,
                 nzCentered: true,
                 nzAutofocus: "cancel",

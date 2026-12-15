@@ -16,12 +16,15 @@ function load(file, stubs) {
   return exports;
 }
 
-function page(kind, invalidation) {
+const { geexI18nPacks } = load("../../i18n/geex-i18n-packs.ts");
+
+function page(kind, invalidation, dictionary = geexI18nPacks["zh-cn"]) {
   const exports = load(`./routed-${kind}.component.base.ts`, {
     RoutedComponent: class {}, signal, computed, cloneDeep, escape, isEqual,
     Component: () => type => type, takeUntilDestroyed: () => {},
-    ListInvalidation: "list", GeexTabPolicy: "policy",
-    inject: token => token === "list" ? invalidation ?? { saved: { pipe: () => ({ subscribe() {} }) } }
+    ListInvalidation: "list", GeexTabPolicy: "policy", GEEX_I18N: "dictionary",
+    inject: token => token === "dictionary" ? dictionary
+      : token === "list" ? invalidation ?? { saved: { pipe: () => ({ subscribe() {} }) } }
       : token === "policy" ? { key: url => url.split("?")[0] } : {},
   });
   const Page = exports.RoutedListComponent ?? exports.RoutedEditComponent;
@@ -30,7 +33,6 @@ function page(kind, invalidation) {
     const root = { firstChild: instance.draft.route };
     instance.draft.router = { routerState: { root }, currentNavigation: () => null };
     instance.draft.reuse = { get: () => ({ title: { text: "新建任务" } }) };
-    instance.draft.i18n = { getLocale: () => ({ locale: "zh-cn" }) };
     instance.closed = [];
     instance.draft.tabs = { closeCurrent: options => instance.closed.push(options) };
   }
@@ -78,8 +80,8 @@ it("resets pagination for a search or page size change, preserving the filter on
   assert.deepEqual(requests.map(r => [r.pi, r.ps, r.name]), [[1,10,"Supplier"], [4,10,"Supplier"], [1,25,"Supplier"]]);
 });
 
-function editorWithForm() {
-  const editor = page("edit");
+function editorWithForm(dictionary) {
+  const editor = page("edit", undefined, dictionary);
   const form = { value: { lines: [{ qty: 1 }] }, marked: 0, markAsPristine() { this.marked++; } };
   editor.bindForm(form);
   form.value.lines[0].qty = 2;
@@ -204,6 +206,45 @@ it("can prompt a standalone draft without a tab provider", async () => {
     dialog.nzOnCancel();
   } };
   assert.equal(await draft.canLeave(), false);
+});
+
+it("reads the current dictionary again when reopening the same draft confirmation", async () => {
+  let pack = geexI18nPacks["zh-cn"];
+  const { draft } = editorWithForm({ get Geex() { return pack.Geex; } });
+  draft.reuse = null;
+  const dialogs = [];
+  draft.modal = { confirm: dialog => { dialogs.push(dialog); dialog.nzOnCancel(); } };
+  await draft.canLeave();
+  pack = geexI18nPacks["en-us"];
+  await draft.canLeave();
+  assert.equal(dialogs[0].nzTitle, "当前页面有尚未保存的更改");
+  assert.equal(dialogs[1].nzTitle, "This page has unsaved changes");
+  assert.equal(dialogs[1].nzContent, "Discarding these changes will erase your input.");
+  assert.equal(dialogs[1].nzCancelText, "Keep editing");
+  assert.equal(dialogs[1].nzOkText, "Discard changes");
+});
+
+it("keeps tab names literal when the host moves the page placeholder", async () => {
+  const labels = { ...geexI18nPacks["en-us"].Geex.editDraft, unsavedTitle: "Unsaved changes in {page}" };
+  const { draft } = editorWithForm({ Geex: { editDraft: labels } });
+  draft.reuse = { get: () => ({ title: { text: "<Plan> $&" } }) };
+  draft.modal = { confirm: dialog => {
+    assert.equal(dialog.nzTitle, "Unsaved changes in &lt;Plan&gt; $&amp;");
+    dialog.nzOnCancel();
+  } };
+  assert.equal(await draft.canLeave(), false);
+});
+
+it("reads the host's pending message while a save is running", async () => {
+  const { draft } = editorWithForm({ Geex: { editDraft: { saving: "同步中" } } });
+  const messages = [];
+  draft.message = { info: text => messages.push(text) };
+  const done = Promise.withResolvers();
+  const request = draft.save(() => done.promise, "/list");
+  assert.equal(await draft.canLeave(), false);
+  done.resolve(false);
+  await request;
+  assert.deepEqual(messages, ["同步中"]);
 });
 
 it("commits only the submitted snapshot and keeps changes made during a pending save", async () => {

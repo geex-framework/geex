@@ -1,11 +1,13 @@
 import { InjectionToken } from "@angular/core";
+import type { geexI18nPacks } from "../i18n/geex-i18n-packs";
+import type { LangObject } from "../i18n/types";
 
 /**
  * Host-augmentable i18n dictionary shape.
  * Apps should `declare module "@geexcode/geex-angular" { interface GeexI18n extends ... {} }`
  * (typically in module-registry) so `inject(GEEX_I18N)` / `BusinessComponentBase.I18N` stay typed.
  */
-export interface GeexI18n {}
+export interface GeexI18n extends LangObject<typeof geexI18nPacks["zh-cn"]> {}
 
 /**
  * Host provides AlainI18NService-compatible instance (e.g. `GeexI18nService`).

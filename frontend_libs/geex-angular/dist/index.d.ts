@@ -536,12 +536,39 @@ declare module "angular-oauth2-oidc" {
     }
 }
 
+declare const geexI18nPacks: {
+    "zh-cn": {
+        Geex: {
+            editDraft: {
+                saving: string;
+                currentPage: string;
+                unsavedTitle: string;
+                discardWarning: string;
+                keepEditing: string;
+                discardChanges: string;
+            };
+        };
+    };
+    "en-us": {
+        Geex: {
+            editDraft: {
+                saving: string;
+                currentPage: string;
+                unsavedTitle: string;
+                discardWarning: string;
+                keepEditing: string;
+                discardChanges: string;
+            };
+        };
+    };
+};
+
 /**
  * Host-augmentable i18n dictionary shape.
  * Apps should `declare module "@geexcode/geex-angular" { interface GeexI18n extends ... {} }`
  * (typically in module-registry) so `inject(GEEX_I18N)` / `BusinessComponentBase.I18N` stay typed.
  */
-interface GeexI18n {
+interface GeexI18n extends LangObject<typeof geexI18nPacks["zh-cn"]> {
 }
 /**
  * Host provides AlainI18NService-compatible instance (e.g. `GeexI18nService`).
@@ -600,7 +627,7 @@ declare class GeexEditDraft<T extends object> {
     private readonly tabs;
     private readonly lists;
     private readonly reuse;
-    private readonly i18n;
+    private readonly I18N;
     private readonly message;
     private readonly modal;
     private readonly lifetime;

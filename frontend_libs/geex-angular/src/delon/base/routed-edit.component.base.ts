@@ -2,10 +2,10 @@ import { Component, DestroyRef, inject, signal } from "@angular/core";
 import { ActivatedRoute, Router } from "@angular/router";
 import { ReuseTabService } from "@delon/abc/reuse-tab";
 import { cloneDeep, escape, isEqual } from "lodash-es";
-import { NzI18nService } from "ng-zorro-antd/i18n";
 import { NzMessageService } from "ng-zorro-antd/message";
 import { NzModalService } from "ng-zorro-antd/modal";
 import { GeexTabService, ListInvalidation } from "../router/geex-tab.service";
+import { GEEX_I18N } from "../tokens";
 import { GeexHint, GeexTypedFormGroup } from "../types";
 import { RoutedComponent } from "./routed.component.base";
 
@@ -16,7 +16,7 @@ export class GeexEditDraft<T extends object> {
   private readonly tabs = inject(GeexTabService);
   private readonly lists = inject(ListInvalidation);
   private readonly reuse = inject(ReuseTabService, { optional: true });
-  private readonly i18n = inject(NzI18nService);
+  private readonly I18N = inject(GEEX_I18N);
   private readonly message = inject(NzMessageService);
   private readonly modal = inject(NzModalService);
   private readonly lifetime = inject(DestroyRef);
@@ -41,21 +41,21 @@ export class GeexEditDraft<T extends object> {
   }
 
   async canLeave(): Promise<boolean> {
-    const english = this.i18n.getLocale().locale.startsWith("en");
     if (this.pending()) {
-      this.message.info(english ? "Saving changes. Please wait." : "正在保存, 请稍候.");
+      this.message.info(this.I18N.Geex.editDraft.saving);
       return false;
     }
     if (!this.dirty) return true;
     // Discard by destroying the tab only after navigation succeeds.
     this.confirmation ??= new Promise<boolean>(resolve => {
+      const labels = this.I18N.Geex.editDraft;
       const title = this.reuse?.get(this.router.url)?.title.text;
-      const page = title && title !== this.router.url ? title : (english ? "This page" : "当前页面");
+      const page = title && title !== this.router.url ? title : labels.currentPage;
       this.modal.confirm({
-        nzTitle: escape(this.unsavedConfirmTitle?.() ?? (english ? `${page} has unsaved changes` : `${page}有尚未保存的更改`)),
-        nzContent: english ? "Discarding these changes will erase your input." : "放弃更改后, 已填写的内容将丢失.",
-        nzCancelText: english ? "Keep editing" : "继续编辑",
-        nzOkText: english ? "Discard changes" : "放弃更改",
+        nzTitle: escape(this.unsavedConfirmTitle?.() ?? labels.unsavedTitle.replaceAll("{page}", () => page)),
+        nzContent: labels.discardWarning,
+        nzCancelText: labels.keepEditing,
+        nzOkText: labels.discardChanges,
         nzOkDanger: true,
         nzCentered: true,
         nzAutofocus: "cancel",
