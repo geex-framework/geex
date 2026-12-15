@@ -1,6 +1,9 @@
 import { Component, DestroyRef, inject, signal } from "@angular/core";
 import { ActivatedRoute, Router } from "@angular/router";
-import { cloneDeep, isEqual } from "lodash-es";
+import { ReuseTabService } from "@delon/abc/reuse-tab";
+import { cloneDeep, escape, isEqual } from "lodash-es";
+import { NzI18nService } from "ng-zorro-antd/i18n";
+import { NzMessageService } from "ng-zorro-antd/message";
 import { NzModalService } from "ng-zorro-antd/modal";
 import { GeexTabService, ListInvalidation } from "../router/geex-tab.service";
 import { GeexHint, GeexTypedFormGroup } from "../types";
@@ -12,6 +15,9 @@ export class GeexEditDraft<T extends object> {
   private readonly router = inject(Router);
   private readonly tabs = inject(GeexTabService);
   private readonly lists = inject(ListInvalidation);
+  private readonly reuse = inject(ReuseTabService, { optional: true });
+  private readonly i18n = inject(NzI18nService);
+  private readonly message = inject(NzMessageService);
   private readonly modal = inject(NzModalService);
   private readonly lifetime = inject(DestroyRef);
   private readonly saving = signal(false);
@@ -19,7 +25,7 @@ export class GeexEditDraft<T extends object> {
   private binding?: { read: () => T; baseline: T; pristine?: () => void };
   private confirmation?: Promise<boolean>;
 
-  constructor(private readonly unsavedConfirmTitle = () => "当前页面内容未保存, 确定离开?") {}
+  constructor(private readonly unsavedConfirmTitle?: () => string) {}
 
   bind(read: () => T, pristine?: () => void): void {
     this.binding = { read, pristine, baseline: cloneDeep(read()) };
@@ -35,12 +41,24 @@ export class GeexEditDraft<T extends object> {
   }
 
   async canLeave(): Promise<boolean> {
-    if (this.pending()) return false;
+    const english = this.i18n.getLocale().locale.startsWith("en");
+    if (this.pending()) {
+      this.message.info(english ? "Saving changes. Please wait." : "正在保存, 请稍候.");
+      return false;
+    }
     if (!this.dirty) return true;
     // Discard by destroying the tab only after navigation succeeds.
     this.confirmation ??= new Promise<boolean>(resolve => {
+      const title = this.reuse?.get(this.router.url)?.title.text;
+      const page = title && title !== this.router.url ? title : (english ? "This page" : "当前页面");
       this.modal.confirm({
-        nzTitle: this.unsavedConfirmTitle(),
+        nzTitle: escape(this.unsavedConfirmTitle?.() ?? (english ? `${page} has unsaved changes` : `${page}有尚未保存的更改`)),
+        nzContent: english ? "Discarding these changes will erase your input." : "放弃更改后, 已填写的内容将丢失.",
+        nzCancelText: english ? "Keep editing" : "继续编辑",
+        nzOkText: english ? "Discard changes" : "放弃更改",
+        nzOkDanger: true,
+        nzCentered: true,
+        nzAutofocus: "cancel",
         nzOnOk: () => resolve(true),
         nzOnCancel: () => resolve(false),
       });

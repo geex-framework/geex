@@ -1,7 +1,7 @@
 import { DestroyRef, inject, Injectable, Injector } from "@angular/core";
 import { takeUntilDestroyed } from "@angular/core/rxjs-interop";
 import { ActivatedRouteSnapshot, DetachedRouteHandle, NavigationCancel, NavigationError, NavigationEnd, Router } from "@angular/router";
-import { REUSE_TAB_CACHED_MANAGER, ReuseTabCached, ReuseTabService } from "@delon/abc/reuse-tab";
+import { REUSE_TAB_CACHED_MANAGER, ReuseTabCached, ReuseTabMatchMode, ReuseTabService } from "@delon/abc/reuse-tab";
 import { cachedEditor } from "./geex-tab.service";
 import { GeexTabOptions, GeexTabPolicy, geexTabKey } from "./geex-tab-policy";
 
@@ -77,8 +77,11 @@ export class GeexReuseTabService extends ReuseTabService {
     item.tabKey = geexTabKey(url, item.tabPolicy);
   }
 
-  override shouldDetach(route: ActivatedRouteSnapshot): boolean {
-    return this.policy.resolve(this.getUrl(route), route).reuse !== "none" && super.shouldDetach(route);
+  override can(route: ActivatedRouteSnapshot): boolean {
+    const url = this.getUrl(route);
+    if (this.policy.resolve(url, route).reuse === "none") return false;
+    // Geex removes a tab after navigation. Delon's last closed URL can refer to an editor opened again.
+    return this.mode === ReuseTabMatchMode.URL ? !this.isExclude(url) : super.can(route);
   }
 
   override shouldAttach(route: ActivatedRouteSnapshot): boolean {

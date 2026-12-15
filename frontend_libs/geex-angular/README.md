@@ -183,6 +183,12 @@ await this.tabs.open(["/identity/user/edit", user.id]);
 
 `open`记录来源完整URL到history.state. `closeCurrent`在守卫允许并成功返回后移除当前标签, `refreshOrigin`使来源页面重新加载. 直接访问没有来源的页面时使用fallbackUrl. `openMenu`的纯路径入口恢复已有标签最新URL, 传入query/fragment时使用指定地址. 普通Router导航及浏览器前进/后退按请求地址执行.
 
-在标签栏使用 `<reuse-tab geexTabs>`. 编辑页路由配置 `canDeactivate: [canLeaveGeexEdit]`. 切换可复用标签时保留草稿. 单独关闭/批量关闭/浏览器返回时检查未保存内容. 对保存中的草稿, 关闭操作等待用户在请求结束后重试. 使用 `urlUpdateStrategy: "deferred"` 和 `canceledNavigationResolution: "computed"` 保持取消导航时的地址一致.
+在标签栏使用 `<reuse-tab geexTabs>`. 编辑页路由配置 `canDeactivate: [canLeaveGeexEdit]`. 使用 `urlUpdateStrategy: "deferred"` 和 `canceledNavigationResolution: "computed"` 保持取消导航时的地址一致.
+
+- 切换可复用标签时, 框架保留草稿. 关闭未修改的后台标签时, 当前页面保持不变.
+- 关闭有未保存更改的后台标签时, 框架先显示对应编辑页, 再提示是否放弃更改. 默认聚焦"继续编辑". 选择继续编辑时, 编辑页保留输入. 选择"放弃更改"时, 框架返回发起关闭的页面, 成功后才移除草稿.
+- 批量关闭时, 框架按标签顺序逐个确认. 取消时停止处理后续标签. 已关闭的标签保持关闭.
+- 保存期间尝试关闭时, 框架提示正在保存并保留标签. 请求结束后可以重试.
+- 关闭当前编辑页或通过浏览器返回时, 路由守卫检查未保存的内容.
 
 扩展标题解析时继承 `GeexReuseTabService`. 组件的title更新使用Router当前地址确定归属; 缓存页面仅在活动且参数变化或明确forceReload时重新加载.

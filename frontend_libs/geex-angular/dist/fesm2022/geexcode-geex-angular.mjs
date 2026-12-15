@@ -19,7 +19,7 @@ import { OAuthService, OAuthErrorEvent } from 'angular-oauth2-oidc';
 import { NzModalService, NzModalRef } from 'ng-zorro-antd/modal';
 import { NzNotificationService } from 'ng-zorro-antd/notification';
 import * as _ from 'lodash-es';
-import { isEqual, merge, flatMapDeep as flatMapDeep$1, cloneDeep } from 'lodash-es';
+import { isEqual, merge, flatMapDeep as flatMapDeep$1, cloneDeep, escape } from 'lodash-es';
 import { NzMessageService } from 'ng-zorro-antd/message';
 import { ACLService } from '@delon/acl';
 import { CookieService, deepCopy } from '@delon/util';
@@ -33,7 +33,7 @@ import { en_US as en_US$1, zh_CN as zh_CN$1, NzI18nService } from 'ng-zorro-antd
 import gql from 'graphql-tag';
 import SparkMD5 from 'spark-md5';
 import { FormBuilder, FormControl, FormGroup, AbstractControl } from '@angular/forms';
-import { ReuseTabService, ReuseTabStrategy, REUSE_TAB_CACHED_MANAGER, ReuseTabComponent, provideReuseTabConfig, ReuseTabMatchMode } from '@delon/abc/reuse-tab';
+import { ReuseTabService, ReuseTabStrategy, REUSE_TAB_CACHED_MANAGER, ReuseTabMatchMode, ReuseTabComponent, provideReuseTabConfig } from '@delon/abc/reuse-tab';
 import { LoadingService } from '@delon/abc/loading';
 import { match } from 'ts-pattern';
 import * as i1 from '@delon/abc/page-header';
@@ -2123,7 +2123,10 @@ class GeexTabService {
         return this.router.navigateByUrl(tree, { ...extras, info: switchTab, state: { ...extras.state, geexTab: { url, origin } } });
     }
     async activate(url) {
-        return this.router.navigateByUrl(url, { info: switchTab, state: this.contextFor(url) });
+        return this.switchTo(url, false);
+    }
+    switchTo(url, replaceUrl) {
+        return this.router.navigateByUrl(url, { info: switchTab, replaceUrl, state: this.contextFor(url) });
     }
     async openMenu(url) {
         const requested = typeof url === "string" ? url : this.router.serializeUrl(url);
@@ -2150,7 +2153,8 @@ class GeexTabService {
         const item = this.reuse.get(url);
         if (!item || (!includeNonCloseable && !item.closable))
             return false;
-        if (this.policy.key(item.url, item._snapshot) === this.currentKey()) {
+        const key = this.policy.key(item.url, item._snapshot);
+        if (key === this.currentKey()) {
             const index = this.reuse.index(url);
             const adjacent = this.reuse.items[index + 1] ?? this.reuse.items[index - 1];
             if (!adjacent)
@@ -2158,21 +2162,33 @@ class GeexTabService {
             return this.closeCurrent({ fallbackUrl: adjacent.url });
         }
         const draft = cachedEditor(item._handle);
-        if (draft && (!await draft.canLeave() || this.reuse.get(url) !== item))
-            return false;
-        this.origins.delete(this.policy.key(item.url, item._snapshot));
+        if (draft?.pending())
+            return draft.canLeave();
+        if (draft?.dirty) {
+            // Reattaching replaces the cached handle. Only discard the same draft after a successful return.
+            const returnUrl = this.router.url;
+            if (!await this.switchTo(item.url, true) || this.currentKey() !== key)
+                return false;
+            if (!await draft.canLeave() || this.currentKey() !== key)
+                return false;
+            if (!await this.switchTo(returnUrl, true) || this.router.url !== returnUrl)
+                return false;
+            if (cachedEditor(this.reuse.get(url)?._handle) !== draft || draft.pending())
+                return false;
+        }
+        this.origins.delete(key);
         return this.reuse.close(item.url, includeNonCloseable);
     }
     async closeOthers(url, rightOnly, includeNonCloseable = false) {
         const index = this.reuse.index(url);
-        const candidates = this.reuse.items.filter((item, i) => item.url !== url && (!rightOnly || i > index));
+        if (index < 0)
+            return false;
+        const candidates = this.reuse.items.filter((item, i) => i !== index && (!rightOnly || i > index) && (includeNonCloseable || item.closable));
         if (candidates.some(item => this.policy.key(item.url, item._snapshot) === this.currentKey())) {
             if (!await this.activate(url))
                 return false;
         }
         for (const item of candidates) {
-            if (!includeNonCloseable && !item.closable)
-                continue;
             if (!await this.close(item.url, includeNonCloseable))
                 return false;
         }
@@ -2448,13 +2464,16 @@ class GeexEditDraft {
     router = inject(Router);
     tabs = inject(GeexTabService);
     lists = inject(ListInvalidation);
+    reuse = inject(ReuseTabService, { optional: true });
+    i18n = inject(NzI18nService);
+    message = inject(NzMessageService);
     modal = inject(NzModalService);
     lifetime = inject(DestroyRef);
     saving = signal(false, ...(ngDevMode ? [{ debugName: "saving" }] : []));
     pending = this.saving.asReadonly();
     binding;
     confirmation;
-    constructor(unsavedConfirmTitle = () => "当前页面内容未保存, 确定离开?") {
+    constructor(unsavedConfirmTitle) {
         this.unsavedConfirmTitle = unsavedConfirmTitle;
     }
     bind(read, pristine) {
@@ -2468,14 +2487,25 @@ class GeexEditDraft {
         return !!this.binding && !isEqual(this.binding.read(), this.binding.baseline);
     }
     async canLeave() {
-        if (this.pending())
+        const english = this.i18n.getLocale().locale.startsWith("en");
+        if (this.pending()) {
+            this.message.info(english ? "Saving changes. Please wait." : "正在保存, 请稍候.");
             return false;
+        }
         if (!this.dirty)
             return true;
         // Discard by destroying the tab only after navigation succeeds.
         this.confirmation ??= new Promise(resolve => {
+            const title = this.reuse?.get(this.router.url)?.title.text;
+            const page = title && title !== this.router.url ? title : (english ? "This page" : "当前页面");
             this.modal.confirm({
-                nzTitle: this.unsavedConfirmTitle(),
+                nzTitle: escape(this.unsavedConfirmTitle?.() ?? (english ? `${page} has unsaved changes` : `${page}有尚未保存的更改`)),
+                nzContent: english ? "Discarding these changes will erase your input." : "放弃更改后, 已填写的内容将丢失.",
+                nzCancelText: english ? "Keep editing" : "继续编辑",
+                nzOkText: english ? "Discard changes" : "放弃更改",
+                nzOkDanger: true,
+                nzCentered: true,
+                nzAutofocus: "cancel",
                 nzOnOk: () => resolve(true),
                 nzOnCancel: () => resolve(false),
             });
@@ -2773,8 +2803,12 @@ class GeexReuseTabService extends ReuseTabService {
         item.tabPolicy = this.policy.resolve(url, snapshot);
         item.tabKey = geexTabKey(url, item.tabPolicy);
     }
-    shouldDetach(route) {
-        return this.policy.resolve(this.getUrl(route), route).reuse !== "none" && super.shouldDetach(route);
+    can(route) {
+        const url = this.getUrl(route);
+        if (this.policy.resolve(url, route).reuse === "none")
+            return false;
+        // Geex removes a tab after navigation. Delon's last closed URL can refer to an editor opened again.
+        return this.mode === ReuseTabMatchMode.URL ? !this.isExclude(url) : super.can(route);
     }
     shouldAttach(route) {
         if (!route.routeConfig || route.routeConfig.children || route.routeConfig.loadChildren)

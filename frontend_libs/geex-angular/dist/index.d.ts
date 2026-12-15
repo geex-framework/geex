@@ -594,18 +594,21 @@ declare abstract class BusinessComponentBase<TParam = any> {
 
 /** Bind after loading the record. The reader must include non-form state such as permission selections. */
 declare class GeexEditDraft<T extends object> {
-    private readonly unsavedConfirmTitle;
+    private readonly unsavedConfirmTitle?;
     private readonly route;
     private readonly router;
     private readonly tabs;
     private readonly lists;
+    private readonly reuse;
+    private readonly i18n;
+    private readonly message;
     private readonly modal;
     private readonly lifetime;
     private readonly saving;
     readonly pending: i0.Signal<boolean>;
     private binding?;
     private confirmation?;
-    constructor(unsavedConfirmTitle?: () => string);
+    constructor(unsavedConfirmTitle?: (() => string) | undefined);
     bind(read: () => T, pristine?: () => void): void;
     get original(): T | undefined;
     get dirty(): boolean;
@@ -646,6 +649,7 @@ declare class GeexTabService {
     private contextFor;
     open(commands: any[], extras?: NavigationExtras): Promise<boolean>;
     activate(url: string): Promise<boolean>;
+    private switchTo;
     openMenu(url: string | UrlTree): Promise<boolean>;
     closeCurrent(options: GeexCloseTabOptions): Promise<boolean>;
     close(url: string, includeNonCloseable?: boolean): Promise<boolean>;
@@ -835,7 +839,7 @@ declare class GeexReuseTabService extends ReuseTabService {
     index(url: string): number;
     get(url?: string): GeexTabCached | null;
     saveCache(snapshot: ActivatedRouteSnapshot, handle: any, pos?: number): void;
-    shouldDetach(route: ActivatedRouteSnapshot): boolean;
+    can(route: ActivatedRouteSnapshot): boolean;
     shouldAttach(route: ActivatedRouteSnapshot): boolean;
     retrieve(route: ActivatedRouteSnapshot): DetachedRouteHandle | null;
     shouldReuseRoute(future: ActivatedRouteSnapshot, current: ActivatedRouteSnapshot): boolean;
