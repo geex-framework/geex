@@ -10,11 +10,11 @@
     <button nz-button class="ml-sm" (click)="load()">{{ I18N.Common.action.refresh }}</button>
   </div>
   <st
-    [columns]="columns"
+    [columns]="columns()"
     [data]="data()"
     [loading]="loading()"
     [total]="total()"
-    [page]="{ front: true, show: true }"
+    [page]="{ total: I18N.Geex.pagination, front: true, show: true }"
     (change)="onTableChange($event)"
   />
 </nz-card>

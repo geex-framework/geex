@@ -20,69 +20,82 @@ Peers (excerpt): `@angular/*`, `@delon/abc|acl|form|theme|util`, `ng-zorro-antd`
 
 ```ts
 import {
-  provideGeexCommon,
-  provideGeexDelonBase,
-  provideGeexApollo,
-  provideGeexI18n,
-  provideGeexStartup,
-  GeexI18nService,
-  GeexStartupService,
-  GeexHttpInterceptor,
-  GeexTranslateLoader,
-  loadEnvironmentOverrides,
-  GEEX_APP_PERMISSION,
-  GEEX_API_BASE_URL,
-  GEEX_AFTER_LOGIN_NAVIGATE,
+  provideGeexApollo, provideGeexCommon, provideGeexDelonBase, provideGeexHttp,
+  provideGeexI18n, provideGeexMenus, provideGeexStartup, loadEnvironmentOverrides,
 } from "@geexcode/geex-angular";
-import { ALAIN_I18N_TOKEN } from "@delon/theme";
 
 await loadEnvironmentOverrides(environment);
-
 bootstrapApplication(AppComponent, {
   providers: [
     provideGeexCommon(),
-    ...provideGeexI18n(hostI18nPacks),
-    { provide: ALAIN_I18N_TOKEN, useExisting: GeexI18nService },
-    { provide: GEEX_APP_PERMISSION, useValue: AppPermission },
-    { provide: GEEX_API_BASE_URL, useValue: environment.api.baseUrl },
-    { provide: GEEX_AFTER_LOGIN_NAVIGATE, useValue: () => window.clearHistory() },
-    GeexHttpInterceptor,
-    { provide: HTTP_INTERCEPTORS, useExisting: GeexHttpInterceptor, multi: true },
-    ...provideGeexStartup({ /* getOAuthConfig, defaultMenus, settingKeys, onDebuggerInit */ }),
-    provideAppInitializer(() => inject(GeexStartupService).load()),
-    ...provideGeexDelonBase({ reuseTab: { /* ... */ } }),
-    ...provideGeexApollo({
+    provideGeexHttp({ apiBaseUrl: environment.api.baseUrl }),
+    provideGeexI18n(i18nPacks),
+    provideGeexMenus(defaultMenus),
+    provideGeexStartup({ oauth: { getConfig: () => environment.auth.geex } }),
+    provideGeexDelonBase({ appPermission: AppPermission }),
+    provideGeexApollo({
       baseUrl: environment.api.baseUrl,
       possibleTypes: introspection.possibleTypes,
     }),
+    // Add the providers for the host's installed extensions here.
   ],
 });
 ```
 
-- `provideGeexCommon()` — headless modules only.
-- `provideGeexI18n(packs)` — `GeexI18nService` + `GEEX_I18N` / `GEEX_I18N_PACKS`; host owns zh-CN/en-US dictionary data; also wire `ALAIN_I18N_TOKEN` → `GeexI18nService` and `TranslateLoader` → `GeexTranslateLoader`.
-- `provideGeexStartup` / `GeexStartupService` — inject Core service directly (no host facade).
-- `provideGeexDelonBase()` — `GeexRouter` + `GeexReuseTabStrategy` + shared tab policy, configured with `reuseTab`.
-- `GeexHttpInterceptor` — default zh-CN status messages + `/authentication/login`; override via `GEEX_HTTP_STATUS_MESSAGES` / `GEEX_LOGIN_PATH` / hooks.
-- `provideGeexApollo` — default typePolicies + error/silent/WS links + **multipart upload** (`extract-files`); host must pass `baseUrl` + `possibleTypes`. Opt out: `enableUpload: false` or custom `createHttpLinkInstance`.
-- `loadEnvironmentOverrides` — merges `/assets/environment.override.js` into host `environment`.
+In 11.0, migrate `provideGeex` calls to `provideGeexCommon`. Register HTTP, localization, startup and Apollo once. Remove duplicate interceptors, translation aliases, startup initializers and local copies of list layouts. The host supplies business dictionaries, menus, the OAuth configuration for its client, routes and the generated permission type. Interceptors use the configured login path. The default Apollo link supports multipart uploads.
+
+## I18N
+
+宿主在启动时注册一次 `provideGeexI18n(i18nPacks)`. 模块在 `i18n/zh-CN.ts` 和 `i18n/en-US.ts` 中提供同名词条, 由 `module-registry.ts` 汇入宿主的 `"zh-cn"` 和 `"en-us"` 语言包. 宿主通过声明合并扩展 `GeexI18n`, 让编辑器能检查词条路径. `GeexI18nService.use(lang)` 负责切换语言.
+
+页面和提示统一从 `I18N` 读取文案. 继承 `BusinessComponentBase` 的页面使用 `this.I18N`, 模板直接使用 `I18N`. 独立组件和服务使用 `readonly I18N = inject(GEEX_I18N)`. 在 Angular 注入上下文之外, 从 `@geexcode/geex-angular` 导入 `I18N`.
+
+| 场景 | 写法 |
+| --- | --- |
+| 固定键 | `this.I18N.Common.list.refresh` |
+| 运行时才确定的键 | `this.I18N.permissions.get(permissionName)` |
+| 带参数的完整句子 | `this.I18N.Geex.editDraft.unsavedTitle.replaceAll("{page}", () => page)` |
+| 模块自定义确认标题 | `new GeexEditDraft<FormValue>(() => this.I18N.ApprovalFlows.unsavedLeaveConfirm)` |
+
+保存字典根引用, 在显示提示时再读取词条. 这样缓存的标签页也能在下一次操作时使用新语言. 文案的语序由各语言包中的完整句子决定. 业务代码应避免按 locale 分支选择文案, 也应避免直接使用 `TranslateService` / `translate` 管道 / `fanyi()` 取词.
+
+列定义等派生数据用 `computed(() => [{ title: this.I18N.Common.list.refresh }])` 读取当前词条. 需要简写模块前缀时使用 getter, 例如 `get labels() { return this.I18N.ApprovalFlows; }`. 这样语言切换和运行时合并词条都会使派生数据重新计算. 菜单配置的 `i18n` 填词条路径, `text` 是菜单数据要求的默认值. 枚举值/权限码和 GraphQL 变量保留原始值, 在渲染时翻译对应标签.
+
+升级宿主时, 在应用和需要框架提示的独立测试中注册 `provideGeexI18n(packs)`. 个人中心入口的 `GEEX_PROFILE_LABEL` 和 `GEEX_EXCEPTION_403_PROFILE_LABEL` 仅用于显式覆盖, 使用 `inject(token, { optional: true }) ?? this.I18N.Common.menu.profile` 读取. `GEEX_HTTP_STATUS_MESSAGES` 仅提供宿主显式覆盖的状态码, 其余状态码由拦截器读取 `I18N.Geex.http.status`.
+
+`ListPageLayoutComponent` 通过 `I18N.Geex.pagination` 显示分页范围和总数. 直接使用 Delon `st` 时, 通过 `[page]="{ total: I18N.Geex.pagination }"` 绑定当前词条. 分页文案保留 Delon 规定的 `{{range[0]}}` / `{{range[1]}}` / `{{total}}` 占位符.
+
+框架随包提供 `Geex` 下的中英文默认值, 包括草稿/会话/批量操作和 HTTP 提示. 宿主可在对应语言包中仅覆盖所需的键. 例如下列配置只改中文保存提示, 其余词条继续使用默认值.
+
+```ts
+provideGeexI18n({
+  "zh-cn": { ...zhCN, Geex: { editDraft: { saving: "正在同步, 请稍候." } } },
+  "en-us": enUS,
+})
+```
+
+单独测试 `GeexEditDraft` 时, 将 `provideGeexI18n(i18nPacks)` 加入 TestBed 的 providers. 验证文案前, 通过 `TestBed.inject(GeexI18nService).use("en-us")` 选定语言.
 
 ## Apollo cache policy
 
 `provideGeexApollo` defaults `query.fetchPolicy` to `no-cache`: each query reads from the network without writing its result to the Apollo cache. `watchQuery` defaults to `cache-first`. Callers can override either policy per operation.
 
-Mutation operations use `errorPolicy: "none"`. A response containing GraphQL errors rejects the write even when it includes data. Queries and watched queries default to `"ignore"`. Request `"none"` on a query that needs a complete result. See the [BlobStorage contract](../../framework_modules/Geex.Extensions.BlobStorage/README.md) for attachment lookup and reuse.
+Mutation operations use `errorPolicy: "none"`. A response containing GraphQL errors rejects the write even when it includes data. Queries and watched queries default to `"ignore"`. Request `"none"` on a query that needs a complete result. See the [BlobStorage contract](https://github.com/geex-framework/geex/blob/main/framework_modules/Geex.Extensions.BlobStorage/README.md) for attachment lookup and reuse.
 
 ## Saving and confirming changes in 11.0.0
 
-Use the `mutation` instance on the business component base. Standalone components can create `readonly mutation = new GeexMutation()` in an Angular injection context. Bind the save button to `mutation.pending()`. Only a confirmed result should clear input, navigate or report success.
+Bind each routed editor to its draft. The edit form can use `this.bindForm(form)` on `RoutedEditComponent`. A standalone editor can bind a `GeexEditDraft` to a reader that includes selections outside the form. Connect the save button to `draft.pending()`. Use `GeexMutation` for each independently pending operation.
 
 ```ts
-const request = { id, ...changedFields(original, editableFields) };
-const saved = await this.mutation.run(editUser, { request }, data => data.editUser?.id === id);
-if (!saved) return;
-await this.back(true);
+await this.draft.save(async (value, original) => {
+  const changes = changedFields(toEditInput(original), toEditInput(value));
+  const request = { id, ...changes };
+  const saved = await this.mutation.run(editUser, { request }, data => data.editUser?.id === id);
+  return !!saved;
+}, this.fallbackUrl);
 ```
+
+Replace `back(true)` and manual pristine resets with `draft.save`. Return true only after confirming the operation. When a create succeeds, retain its ID for any subsequent edit. A successful response moves the baseline to the submitted snapshot. Newer input stays dirty. A background save refreshes the originating list without taking focus. Rebinding a form invalidates the previous completion. A failed save preserves the baseline and permits another attempt.
 
 Pass snapshots of editable fields in their API representation. Omitted or `undefined` fields stay unchanged. Use `null` for clearable scalars, `[]` for an empty collection and literal `false` or `0` to set those values. Success depends on the operation contract. For example, disabling a tenant returns `false`.
 
@@ -112,12 +125,12 @@ For mutations that report an affected count, confirm with `(data, count) => Numb
 
 When a user applies filters, call `search()` to start at page 1. Use `refresh()` to reload the current page. Pass the original route parameters and the typed offset page to `this.setPage(params, result)`. The list ignores responses for an earlier route and clears selection as it installs new rows. Missing items produce an empty page. `ListPageLayoutComponent` projects filters once, in the header or the card according to `filtersInHeader`.
 
-In `RoutedEditComponent<Params, Detail, FormValue>`, declare the form input independently of query results. Computed totals can stay in `Detail`. Call `this.bindForm(form)` once after loading or resetting controls. It captures an independent baseline for nested lines and attachments. Normalize both snapshots before calling `changedFields`. Call `back(true)` only after the server confirms success. A failed save keeps the original baseline and the current inputs.
+In `RoutedEditComponent<Params, Detail, FormValue>`, declare the form input independently of query results. Computed totals can stay in `Detail`. Call `this.bindForm(form)` once after loading or resetting controls. It captures an independent baseline for nested lines and attachments. Normalize both snapshots before calling `changedFields`. Use `draft.save` for the entire save lifecycle.
 
 For a routed editor, import `EditPageLayoutComponent` and give the page a localized title for the current action. Project the horizontal form into the card. Use `editActions` for actions such as resetting a setting. Use `[fixedActions]="true"` for long approval forms. The page owns validation, permissions, submission and navigation.
 
 ~~~html
-<edit-page-layout [title]="title()!" [saving]="saving()" [disabled]="entityForm.invalid"
+<edit-page-layout [title]="title()!" [saving]="draft.pending()" [disabled]="entityForm.invalid"
                   [showSave]="canSave()" (back)="close()" (save)="save()">
   <form nz-form nzLayout="horizontal" [formGroup]="entityForm" (ngSubmit)="save()">
     <nz-form-item>
@@ -137,33 +150,21 @@ For a routed editor, import `EditPageLayoutComponent` and give the page a locali
 | `GeexRouter` / `GeexReuseTabStrategy` | Router + reuse-tab harden |
 | `ListPageLayoutComponent` | Generic list layout |
 | `rison` | Query-param encoding |
-| `GEEX_*` tokens | Host i18n / permission / HTTP / blob / org / exception injection |
+| `GEEX_*` tokens | Host i18n / permission / HTTP injection |
 
 Override: subclass `protected` hooks (`handleRouteReload`, `onTableSort`, `filterBatchIds`, `afterClose`, `getNodeKey`, ...). No Page-Token ladder.
 
-### Tenant type
+### Extension contracts in 11.0
 
-Hosts should use Core `Tenant` from `@geexcode/geex-angular`. For legacy `ITenant` imports, `export type ITenant = Tenant` is available from the package.
-
-### P2 UI (provide-layer)
-
-| Area | Exports |
-|------|---------|
-| Approve | `ApproveButtonComponent`, `ApproveBadge`, `GEEX_APPROVE_STATUS_OPTIONS` |
-| Permissions | `PermissionTransferWidget`, `PermissionsComponent`, `GEEX_PERMISSION_FILTER` |
-| Org tree | `OrgTreeSelectWidget`, `OrgTreeSelectPickerDirective`, `GEEX_ORG_OWNERSHIP_FILTER`, `GEEX_SUPER_ADMIN_USER_ID` |
-| Upload | `GeexUploadComponent`, `GeexUploadWidget`, `GEEX_BLOB_*` tokens |
-| Guards | `CurrentPlatformRedirectGuard`, `GEEX_MOBILE_PATH_SUFFIX` |
-| Exception | `Exception403/404/500Component`, `geexExceptionRoutes`, `provideGeexExceptionRoutes()` |
-| Header chrome | `HeaderUserComponent` (`GeexAuthLogout` + `GEEX_PROFILE_PATH` / `GEEX_PROFILE_LABEL`), `HeaderI18nComponent`, fullscreen/search/clear-storage |
-| i18n | `GeexI18nService`, `LangObject`, `provideGeexI18n`, `GeexTranslateLoader` |
-
-Host must provide blob GraphQL documents via `GEEX_BLOB_CREATE_DOCUMENT`, `GEEX_BLOB_LIST_DOCUMENT`, `GEEX_BLOB_DELETE_DOCUMENT` (from generated `mutations.gql` / `queries.gql`).
+- Import `Tenant` from `@geexcode/geex-extensions-multi-tenant`. Register authorization guards from the authorization package.
+- Use `passwordDigest` at each password request boundary, including creation, registration, login, linking, reset and change. Pass the original text exactly once. This preserves the existing server representation.
+- For attachments, register `provideGeexBlobStorage()` and call `attachBlob(geex.blobStorage, file, fileName, storageType)`. For an explicit new upload call `geex.blobStorage.create`. Use the extension's typed `list` and `delete` methods. Remove host-owned Blob documents, document tokens and duplicated upload queries. Unbinding an attachment alone keeps the object.
+- Register the payments provider and use `geex.payments` for the list, refunds and state transitions. Check the operation's client serial number and expected state before updating the page.
+- Business-specific operations remain in the owning module's GraphQL source. Generate each document with its result and variable types. Remove duplicate host queries, handwritten Apollo type arguments and generated files whose source has been retired. A source sync preserves independent files, so review these deletions explicitly.
 
 ## Host-only (not in Core)
 
-- **debugger-blocker** (product policy + `eval`) — keep in app `shared/services`
-- i18n **packs** (`zh-CN` / `en-US` with permissions / module-registry merge) — provide via `provideGeexI18n`
+- Host and module [I18N](#i18n) entries, including permission labels
 - `environment` values and generated `introspection.possibleTypes`
 - optional `clearHistory` via `GEEX_AFTER_LOGIN_NAVIGATE`
 - peer `extract-files` installed in host (used by Core default upload link)
@@ -185,8 +186,7 @@ provideGeexDelonBase({
 
 const routes: GeexRoutes = [
   { path: "org", component: OrgPage },
-  { path: "edit/:id", component: EditPage, data: { tab: { reuse: "none" } },
-    canDeactivate: [page => page.canLeave()] },
+  { path: "edit/:id", component: EditPage, canDeactivate: [canLeaveGeexEdit] },
   { path: "details/:id", component: DetailsPage,
     data: { tab: { reuse: "query", queryKeys: ["version"] } } },
 ];
@@ -210,14 +210,17 @@ const routes: GeexRoutes = [
 ```
 
 ```ts
-private readonly tabs = inject(GeexTabService);
-
-this.tabs.open(["/identity/user/edit", user.id]);
-await this.tabs.closeCurrent({ fallbackUrl: "/identity/user", refreshOrigin: true });
+await this.tabs.open(["/identity/user/edit", user.id]);
 ```
 
 `open`记录来源完整URL到history.state. `closeCurrent`在守卫允许并成功返回后移除当前标签, `refreshOrigin`使来源页面重新加载. 直接访问没有来源的页面时使用fallbackUrl. `openMenu`的纯路径入口恢复已有标签最新URL, 传入query/fragment时使用指定地址. 普通Router导航及浏览器前进/后退按请求地址执行.
 
-返回固定业务目标的入口可用 `router.navigate(commands, { closeCurrentTab: true, replaceUrl: true, forceReload: true })`. 关闭意图与浏览器历史替换分别配置. 带canDeactivate且未显式设置runGuardsAndResolvers的路由统一使用always, 涵盖query/fragment切换. 主应用使用urlUpdateStrategy: "deferred"和canceledNavigationResolution: "computed", 地址在守卫通过后提交, 浏览器历史由Angular管理.
+在标签栏使用 `<reuse-tab geexTabs>`. 编辑页路由配置 `canDeactivate: [canLeaveGeexEdit]`. 使用 `urlUpdateStrategy: "deferred"` 和 `canceledNavigationResolution: "computed"` 保持取消导航时的地址一致.
+
+- 切换可复用标签时, 框架保留草稿. 关闭未修改的后台标签时, 当前页面保持不变.
+- 关闭有未保存更改的后台标签时, 框架先显示对应编辑页, 再提示是否放弃更改. 默认聚焦"继续编辑". 选择继续编辑时, 编辑页保留输入. 选择"放弃更改"时, 框架返回发起关闭的页面, 成功后才移除草稿.
+- 批量关闭时, 框架按标签顺序逐个确认. 取消时停止处理后续标签. 已关闭的标签保持关闭.
+- 保存期间尝试关闭时, 框架提示正在保存并保留标签. 请求结束后可以重试.
+- 关闭当前编辑页或通过浏览器返回时, 路由守卫检查未保存的内容.
 
 扩展标题解析时继承 `GeexReuseTabService`. 组件的title更新使用Router当前地址确定归属; 缓存页面仅在活动且参数变化或明确forceReload时重新加载.

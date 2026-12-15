@@ -1,11 +1,11 @@
 import { Injector, signal } from "@angular/core";
-import { Apollo, gql } from "apollo-angular";
+import { Apollo, gql, type TypedDocumentNode } from "apollo-angular";
 import { CookieService } from "@delon/util";
 import { firstValueFrom } from "rxjs";
 import { guardedSignal } from "@geexcode/geex-angular";
 import type { Tenant, MultiTenantModule } from "./multi-tenant.types";
 
-const GQL_CHECK_TENANT = gql`mutation checkTenant($code: String!) { checkTenant(code: $code) { id code name isEnabled createdOn } }`;
+const GQL_CHECK_TENANT: TypedDocumentNode<{ checkTenant: Tenant | null }, { code: string }> = gql`mutation checkTenant($code: String!) { checkTenant(code: $code) { id code name isEnabled createdOn } }`;
 
 export function createMultiTenantModule(injector: Injector): MultiTenantModule {
   const _current = signal<Tenant | null>(null);
@@ -35,11 +35,11 @@ export function createMultiTenantModule(injector: Injector): MultiTenantModule {
     },
     current: guardedSignal(_current, () => _initialized),
     async loadTenantData(code: string): Promise<Tenant | null> {
-      type CheckTenantResponse = { checkTenant: Tenant | null };
       const res = await firstValueFrom(
-        injector.get(Apollo).mutate<CheckTenantResponse>({ mutation: GQL_CHECK_TENANT, variables: { code }, errorPolicy: "none" }),
+        injector.get(Apollo).mutate({ mutation: GQL_CHECK_TENANT, variables: { code }, errorPolicy: "none" }),
       );
-      return res.data?.checkTenant ?? null;
+      const tenant = res.data?.checkTenant;
+      return tenant?.code === code ? tenant : null;
     },
     switchTenant(targetTenantCode: string) {
       const domainParts = location.hostname.split(".");

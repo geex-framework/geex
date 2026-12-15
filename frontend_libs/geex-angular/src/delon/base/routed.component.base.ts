@@ -8,6 +8,7 @@ import { TitleService } from "@delon/theme";
 import { match } from "ts-pattern";
 import rison from "../../rison";
 
+import { GeexTabService } from "../router/geex-tab.service";
 import { BusinessComponentBase } from "./business.component.base";
 import { GeexTypedFormGroup } from "../types";
 
@@ -52,7 +53,9 @@ export abstract class RoutedComponent<TParams extends {}> extends BusinessCompon
   protected reuseTabSrv = inject(ReuseTabService);
   protected route = inject(ActivatedRoute);
   protected titleSrv = inject(TitleService);
-  private loadedUrl?: string;
+  protected readonly tabs = inject(GeexTabService);
+  private loadId = 0;
+  protected loadedUrl?: string;
 
   async ngOnInit(): Promise<void> {
     this.defaultParams = Object.fromEntries(
@@ -80,6 +83,7 @@ export abstract class RoutedComponent<TParams extends {}> extends BusinessCompon
     if (!activeRoutes.length) return;
     const url = this.router.url;
     if (this.loadedUrl === url && !navigation?.extras?.forceReload) return;
+    const load = ++this.loadId;
     this.loadedUrl = url;
     this.loading.set(true);
     try {
@@ -89,16 +93,24 @@ export abstract class RoutedComponent<TParams extends {}> extends BusinessCompon
         fragment: await (this.route.fragment as any).firstValuePromise(),
       };
       const params = await this.resolve(routeParams);
+      if (load !== this.loadId) return;
       this.paramsForm.reset(params, { emitEvent: false });
       this.params.set(params);
       await this.beforeOnRouted(params);
+      if (load !== this.loadId) return;
       await this.onRouted(params);
+      if (load !== this.loadId) return;
       await this.afterOnRouted(params);
       const title = this.title();
       if (title && this.router.url === url) this.reuseTabSrv.title = title;
+    } catch (error) {
+      if (load === this.loadId) this.loadedUrl = undefined;
+      throw error;
     } finally {
-      this.loading.set(false);
-      this.cdr.detectChanges();
+      if (load === this.loadId) {
+        this.loading.set(false);
+        this.cdr.markForCheck();
+      }
     }
   }
 
@@ -140,7 +152,7 @@ export abstract class RoutedComponent<TParams extends {}> extends BusinessCompon
     const { pathParams, queryParams, fragment } = this.paramsToRouteParams(this.paramsForm.value as TParams);
     // Existing path parameters are already part of the URL. Repeating them creates matrix parameters.
     const changed = Object.entries(pathParams ?? {}).some(([key, value]) => String(value) !== this.route.snapshot.paramMap.get(key));
-    this.router.navigate(changed ? [".", pathParams] : ["."], {
+    return this.router.navigate(changed ? [".", pathParams] : ["."], {
       relativeTo: this.route,
       queryParams,
       fragment,

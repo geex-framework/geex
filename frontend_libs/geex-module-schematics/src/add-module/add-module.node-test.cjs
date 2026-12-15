@@ -188,6 +188,16 @@ export const moduleI18nEnUS = {
 }
 
 describe("add-module schematic", () => {
+  it("uses the installed template and host version to add required packages", async () => {
+    const runner = new SchematicTestRunner("geex-module-schematics", collectionPath);
+    const app = createAppTree();
+    app.create("package.json", JSON.stringify({ dependencies: { "@geexcode/geex-angular": "11.0.0" } }));
+    const added = await runner.runSchematic("add-module", { name: "blob-storage", path: "src/app/modules" }, app);
+    const deps = JSON.parse(added.read("package.json").toString("utf8")).dependencies;
+    assert.equal(deps["@geexcode/geex-extensions-blob-storage"], "11.0.0");
+    assert.equal(deps["@geexcode/geex-extensions-payments"], undefined);
+  });
+
   it("installs favorites translations and dependency without a route or menu", async () => {
     const runner = new SchematicTestRunner("geex-module-schematics", collectionPath);
     const appTree = createAppTree();
@@ -323,7 +333,7 @@ function pickModuleI18n(language) { return { Settings: settings.i18n[language] }
     ],
     "blob-storage": [
       "blob-storage.routes.ts",
-      "graphql/operations.gql.ts",
+      "pages/list/list.page.ts",
       "pages/edit/edit.page.ts",
       "components/upload/geex-upload.component.ts",
       "widgets/upload/geex-upload.widget.ts",

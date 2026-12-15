@@ -1,4 +1,4 @@
-import { Component, inject, Injector } from "@angular/core";
+import { computed, Component, inject, Injector } from "@angular/core";
 import { STChange, STColumn } from "@delon/abc/st";
 import { _HttpClient } from "@delon/theme";
 import { NzModalRef } from "ng-zorro-antd/modal";
@@ -7,8 +7,6 @@ import { NzTreeNode } from "ng-zorro-antd/tree";
 import type {
   UserBrief as UserBriefFragment,
   UserList as UserListFragment,
-  userListsResult as UserListsQuery,
-  userListsVariables as UserListsQueryVariables,
 } from "@/modules/identity/graphql/user.operations.gql";
 import { userLists as UserListsGql, assignOrgs as AssignOrgsGql } from "@/modules/identity/graphql/user.operations.gql";
 import { BusinessComponentBase } from "@geexcode/geex-angular";
@@ -23,11 +21,11 @@ import { SharedModule } from "@/shared/shared.module";
     </div>
     <nz-alert style="margin: 10px 0;" nzType="info" [nzMessage]="message" nzShowIcon>
       <ng-template #message>
-        <span>{{ I18N.Common.list.selected }}{{ selectedData.length }}{{ I18N.Common.list.selectedUnit }}</span>
+        <span>{{ I18N.Geex.selection.replace('{count}', '' + selectedData.length) }}</span>
         <a (click)="st.clearStatus(); st.reset($event)"> {{ I18N.Common.list.clearSelection }}</a>
       </ng-template>
     </nz-alert>
-    <st #st [data]="users" [columns]="columns" (change)="change($event)"></st>
+    <st #st [data]="users" [columns]="columns()" [page]="{ total: I18N.Geex.pagination }" (change)="change($event)"></st>
     <div class="modal-footer">
       <button nz-button [nzType]="'default'" (click)="close()"> {{ I18N.Common.action.cancel }} </button>
       <button nz-button [nzType]="'primary'" (click)="save()"> {{ I18N.Common.action.confirm }} </button>
@@ -39,7 +37,30 @@ export class AddUserModalComponent extends BusinessComponentBase {
   pageSize = 10;
   activatedNode?: NzTreeNode;
   nodes: NzTreeNode[];
-  columns: Array<STColumn<UserBriefFragment>>;
+  readonly columns = computed<STColumn<UserBriefFragment>[]>(() => [
+    {
+      width: 35,
+      type: "checkbox",
+      index: "checked",
+      className: "text-center",
+    },
+    {
+      title: this.I18N.Identity.user.columnUsername,
+      index: "username",
+      className: "text-center",
+    },
+    {
+      title: this.I18N.Identity.user.columnEmail,
+      index: "email",
+      className: "text-center",
+    },
+    {
+      title: this.I18N.Identity.user.columnCreatedOn,
+      index: "createdOn",
+      type: "date",
+      className: "text-center",
+    },
+  ]);
   orgCode: string;
   users: UserListFragment[];
   total = 0;
@@ -47,36 +68,12 @@ export class AddUserModalComponent extends BusinessComponentBase {
   private nzModalRef = inject(NzModalRef);
   constructor() {
     super();
-    this.columns = [
-      {
-        width: 35,
-        type: "checkbox",
-        index: "checked",
-        className: "text-center",
-      },
-      {
-        title: this.I18N.Identity.user.columnUsername,
-        index: "username",
-        className: "text-center",
-      },
-      {
-        title: this.I18N.Identity.user.columnEmail,
-        index: "email",
-        className: "text-center",
-      },
-      {
-        title: this.I18N.Identity.user.columnCreatedOn,
-        index: "createdOn",
-        type: "date",
-        className: "text-center",
-      },
-    ];
     this.prepare();
   }
 
   async prepare() {
     let res = await this.apollo
-      .query<UserListsQuery, UserListsQueryVariables>({
+      .query({
         query: UserListsGql,
         variables: {},
       })

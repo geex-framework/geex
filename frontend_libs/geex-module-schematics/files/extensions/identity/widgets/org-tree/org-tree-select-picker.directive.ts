@@ -59,7 +59,14 @@ export class OrgTreeSelectPickerDirective implements OnInit {
 
     const nativeElement = this.el.nativeElement;
     if (!nativeElement.hasAttribute("nzPlaceHolder")) {
-      this.host.nzPlaceHolder = this.i18n.Identity.widget.selectOrg;
+      let previous: string | undefined;
+      effect(() => {
+        const placeholder = this.i18n.Identity.widget.selectOrg;
+        if (!this.host.nzPlaceHolder || this.host.nzPlaceHolder === previous) {
+          this.host.nzPlaceHolder = placeholder;
+          previous = placeholder;
+        }
+      });
     }
     if (!nativeElement.hasAttribute("nzDropdownMatchSelectWidth")) {
       this.host.nzDropdownMatchSelectWidth = false;

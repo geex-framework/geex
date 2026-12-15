@@ -55,6 +55,7 @@ export class SettingEditComponent extends RoutedEditComponent<
         .firstValuePromise();
       if (params !== this.params()) return;
       const setting = res.data.settings.items[0];
+      if (!setting) return this.close();
       const controls = {
         scope: new FormControl(setting.scope),
         scopedKey: new FormControl(setting.scopedKey),
@@ -99,9 +100,11 @@ export class SettingEditComponent extends RoutedEditComponent<
     };
   }
 
+  protected override get fallbackUrl(): string { return "/settings"; }
+
   resetValue(): void {
     this.sf.reset();
-    this.entityForm?.reset(this.originalValue);
+    this.entityForm?.reset(this.draft.original);
   }
 
   async submit(value: Partial<EditSettingRequest>): Promise<void> {
@@ -119,35 +122,39 @@ export class SettingEditComponent extends RoutedEditComponent<
     }
     const tenantCode = geex.multiTenant.current()?.code;
     const tenantOverride = tenantCode && this.entity.validScopes.includes(SettingScopeEnumeration.Tenant);
-    const result = await this.mutation.run(
-      editSetting,
-      {
-        request: {
-          name: this.entity.name,
-          scope: tenantOverride ? SettingScopeEnumeration.Tenant : this.entity.scope,
-          scopedKey: tenantOverride ? tenantCode : this.entity.scopedKey,
-          value: next,
+    const entity = this.entity;
+    const name = entity.name;
+    await this.draft.save(async () => {
+      const result = await this.mutation.run(
+        editSetting,
+        {
+          request: {
+            name: name,
+            scope: tenantOverride ? SettingScopeEnumeration.Tenant : entity.scope,
+            scopedKey: tenantOverride ? tenantCode : entity.scopedKey,
+            value: next,
+          },
         },
-      },
-      data => data.editSetting != null,
-    );
-    if (result) await this.finishSave();
+        data => data.editSetting?.name === name,
+      );
+      if (!result) return false;
+      this.msgSrv.success(this.I18N.Settings.editSuccess);
+      await geex.settings.init(true);
+      return true;
+    }, this.fallbackUrl);
   }
 
   async restoreInheritance(): Promise<void> {
-    const result = await this.mutation.run(
-      restoreTenantSettingInheritance,
-      { name: this.name, tenantCode: geex.multiTenant.current()?.code },
-      data => data.restoreTenantSettingInheritance === true,
-    );
-    if (result) await this.finishSave();
-  }
-
-  private async finishSave(): Promise<void> {
-    this.msgSrv.success(this.I18N.Settings.editSuccess);
-    await Promise.all([
-      geex.settings.init(true),
-      this.router.navigate(["/settings"], { relativeTo: this.route, replaceUrl: true, closeCurrentTab: true, forceReload: true }),
-    ]);
+    await this.draft.save(async () => {
+      const result = await this.mutation.run(
+        restoreTenantSettingInheritance,
+        { name: this.name, tenantCode: geex.multiTenant.current()?.code },
+        data => data.restoreTenantSettingInheritance === true,
+      );
+      if (!result) return false;
+      this.msgSrv.success(this.I18N.Settings.editSuccess);
+      await geex.settings.init(true);
+      return true;
+    }, this.fallbackUrl);
   }
 }

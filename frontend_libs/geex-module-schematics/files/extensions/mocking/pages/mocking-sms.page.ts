@@ -2,17 +2,9 @@ import { Component, OnInit, inject, signal } from "@angular/core";
 import { FormsModule } from "@angular/forms";
 import { Apollo } from "apollo-angular";
 import { firstValueFrom } from "rxjs";
-import { CLEAR_MOCK_SMS_MESSAGES, MOCK_SMS_MESSAGES } from "@geexcode/geex-extensions-mocking";
+import { CLEAR_MOCK_SMS_MESSAGES, MOCK_SMS_MESSAGES, type MockSmsMessage } from "@geexcode/geex-extensions-mocking";
 import { GEEX_I18N, GeexMutation } from "@geexcode/geex-angular";
 import { SharedModule } from "@/shared/shared.module";
-
-type MockSmsMessageRow = {
-  phoneNumber: string;
-  templateParams?: unknown;
-  captchaCandidate?: string | null;
-  success: boolean;
-  sentAt?: string | null;
-};
 
 @Component({
   standalone: true,
@@ -79,7 +71,7 @@ export class MockingSmsPage implements OnInit {
   private readonly apollo = inject(Apollo);
   readonly mutation = new GeexMutation();
 
-  messages = signal<MockSmsMessageRow[]>([]);
+  messages = signal<MockSmsMessage[]>([]);
   loading = signal(false);
   error = signal("");
   phoneNumber = "";
@@ -93,7 +85,7 @@ export class MockingSmsPage implements OnInit {
     this.error.set("");
     try {
       const result = await firstValueFrom(
-        this.apollo.query<{ mockSmsMessages: MockSmsMessageRow[] }>({
+        this.apollo.query({
           query: MOCK_SMS_MESSAGES,
           variables: { phoneNumber: this.phoneNumber || null },
           fetchPolicy: "network-only",

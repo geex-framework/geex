@@ -8,3 +8,12 @@ mutation createMockWechatProfile($request: CreateMockWechatProfileRequest!) {
     enabled
   }
 }
+
+query mockWechatAuthorizeProfiles($token: String!) {
+  mockWechatAuthorizeProfiles(token: $token) {
+    id
+    openId
+    nickname
+    avatar
+  }
+}

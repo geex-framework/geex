@@ -35,7 +35,7 @@ export class MessagingUnreadListPage implements OnInit {
     }
   });
   readonly total = computed(() => this.data().length);
-  readonly columns: Array<STColumn<MessagingMessage>> = [
+  readonly columns = computed<STColumn<MessagingMessage>[]>(() => [
     {
       title: "",
       width: 30,
@@ -56,7 +56,7 @@ export class MessagingUnreadListPage implements OnInit {
         click: item => this.executeAction(action.key, item),
       })),
     },
-  ];
+  ]);
 
   ngOnInit(): void {
     void this.load();

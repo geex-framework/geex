@@ -1,32 +1,28 @@
-import { GeexMutation } from "@geexcode/geex-angular";
-import { Component, inject, OnInit, signal } from "@angular/core";
-import { Router } from "@angular/router";
-import type { STChange, STColumn } from "@delon/abc/st";
-import { Apollo } from "apollo-angular";
-import { NzMessageService } from "ng-zorro-antd/message";
-import { GEEX_I18N } from "@geexcode/geex-angular";
+import { computed, Component } from "@angular/core";
+import type { STColumn } from "@delon/abc/st";
+import { ListPageLayoutComponent, RoutedListComponent, type RouteParamsMappings } from "@geexcode/geex-angular";
 import { SharedModule } from "@/shared/shared.module";
-import { blobObjects, deleteBlobObject, type BlobListItem } from "../../graphql/operations.gql";
+import type { BlobAttachment } from "@geexcode/geex-extensions-blob-storage";
+
+type Params = {
+  pi: number;
+  ps: number;
+  filterText: string;
+};
 
 @Component({
   selector: "app-blob-storage-list",
   standalone: true,
-  imports: [SharedModule],
+  imports: [SharedModule, ListPageLayoutComponent],
   templateUrl: "./list.page.html",
 })
-export class BlobStorageListPage implements OnInit {
-  readonly mutation = new GeexMutation();
-  readonly I18N = inject(GEEX_I18N);
-  private readonly apollo = inject(Apollo);
-  private readonly message = inject(NzMessageService);
-  private readonly router = inject(Router);
-  readonly loading = signal(false);
-  readonly data = signal<BlobListItem[]>([]);
-  readonly total = signal(0);
-  filterText = "";
-  pageIndex = 1;
-  pageSize = 10;
-  readonly columns: Array<STColumn<BlobListItem>> = [
+export class BlobStorageListPage extends RoutedListComponent<Params, BlobAttachment> {
+  override routeParamsMappings: RouteParamsMappings<Params> = {
+    pi: { position: "queryParams", default: 1 },
+    ps: { position: "queryParams", default: 10 },
+    filterText: { position: "queryParams", default: "" },
+  };
+  readonly columns = computed<STColumn<BlobAttachment>[]>(() => [
     { title: this.I18N.BlobStorage.fileName, index: "fileName" },
     { title: this.I18N.BlobStorage.fileSize, index: "fileSize", type: "number" },
     { title: this.I18N.BlobStorage.mimeType, index: "mimeType" },
@@ -39,52 +35,28 @@ export class BlobStorageListPage implements OnInit {
         { text: this.I18N.BlobStorage.delete, type: "del", click: item => this.delete(item) },
       ],
     },
-  ];
+  ]);
 
-  ngOnInit(): void {
-    void this.load();
-  }
-
-  async load(): Promise<void> {
-    this.loading.set(true);
-    try {
-      const result = await this.apollo
-        .query({
-          query: blobObjects,
-          variables: {
-            filter: this.filterText ? { fileName: { contains: this.filterText } } : undefined,
-            skip: (this.pageIndex - 1) * this.pageSize,
-            take: this.pageSize,
-          },
-          fetchPolicy: "no-cache",
-        })
-        .firstValuePromise();
-      this.data.set((result.data.blobObjects?.items ?? []).filter((item): item is BlobListItem => item != null));
-      this.total.set(result.data.blobObjects?.totalCount ?? 0);
-    } finally {
-      this.loading.set(false);
-    }
-  }
-
-  onTableChange(change: STChange): void {
-    if (change.type === "pi" || change.type === "ps") {
-      this.pageIndex = change.pi ?? this.pageIndex;
-      this.pageSize = change.ps ?? this.pageSize;
-      void this.load();
-    }
+  override async onRouted(params: Params) {
+    this.title.set(this.I18N.BlobStorage.title);
+    const { blobObjects } = await geex.blobStorage.list({
+      filter: params.filterText ? { fileName: { contains: params.filterText } } : undefined,
+      skip: (params.pi - 1) * params.ps,
+      take: params.ps,
+    });
+    this.setPage(params, blobObjects);
   }
 
   add(): void {
-    void this.router.navigate(["/blob-storage/edit"]);
+    void this.tabs.open(["/blob-storage/edit"]);
   }
 
-  async delete(item: BlobListItem): Promise<void> {
+  async delete(item: BlobAttachment): Promise<void> {
     if (!(await this.mutation.run(
-      deleteBlobObject,
-      { request: { ids: [item.id], storageType: item.storageType } },
+      () => geex.blobStorage.delete({ request: { ids: [item.id], storageType: item.storageType } }),
       data => data.deleteBlobObject === true,
     ))) return;
-    this.message.success(this.I18N.BlobStorage.deleteSuccess);
-    await this.load();
+    this.msgSrv.success(this.I18N.BlobStorage.deleteSuccess);
+    await this.refresh();
   }
 }

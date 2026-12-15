@@ -1,5 +1,6 @@
-import { GeexMutation } from "@geexcode/geex-angular";
+import { GEEX_I18N, GeexEditDraft, GeexMutation } from "@geexcode/geex-angular";
 import { ChangeDetectorRef, Component, inject, OnInit } from "@angular/core";
+import { ACLService } from "@delon/acl";
 import { Apollo } from "apollo-angular";
 import { NzMessageService } from "ng-zorro-antd/message";
 
@@ -13,18 +14,18 @@ import { SharedModule } from "@/shared/shared.module";
   standalone: true,
   imports: [SharedModule],
   template: `
-    <page-header title="流程分类配置" />
+    <page-header [title]="I18N.ApprovalFlows.tags.title" />
     <nz-card [nzLoading]="loading">
       <form nz-form nzLayout="vertical">
         <nz-form-item>
-          <nz-form-label>流程分类</nz-form-label>
-          <nz-form-control nzExtra="输入分类名称后按回车添加, 点击标签上的叉号移除, 完成后统一保存.">
+          <nz-form-label>{{ I18N.ApprovalFlows.tags.label }}</nz-form-label>
+          <nz-form-control [nzExtra]="I18N.ApprovalFlows.tags.help">
             <nz-select
               name="tags"
               nzMode="tags"
               [(ngModel)]="tags"
-              [nzDisabled]="saving"
-              nzPlaceHolder="输入分类名称后按回车添加"
+              [nzDisabled]="!loaded || !acl.can(permission) || draft.pending()"
+              [nzPlaceHolder]="I18N.ApprovalFlows.tags.placeholder"
               style="width:100%"
             >
               @for (tag of tags; track tag) {
@@ -33,46 +34,51 @@ import { SharedModule } from "@/shared/shared.module";
             </nz-select>
           </nz-form-control>
         </nz-form-item>
-        <p>流程模板和审批事项可关联这些分类, 并按分类筛选.</p>
-        <button nz-button nzType="primary" type="button" [acl]="permission" [nzLoading]="saving" (click)="save()">保存</button>
+        <p>{{ I18N.ApprovalFlows.tags.usage }}</p>
+        <button nz-button nzType="primary" type="button" [acl]="permission" [nzLoading]="draft.pending()" [disabled]="!loaded" (click)="save()">{{ I18N.Common.action.save }}</button>
       </form>
     </nz-card>
   `,
 })
 export class ApprovalTagsPage implements OnInit {
+  readonly I18N = inject(GEEX_I18N);
+  readonly acl = inject(ACLService);
+  readonly draft = new GeexEditDraft<string[]>();
   readonly mutation = new GeexMutation();
   private readonly apollo = inject(Apollo);
   private readonly message = inject(NzMessageService);
   private readonly cdr = inject(ChangeDetectorRef);
   readonly permission = AppPermission.settings_mutation_editSetting;
   loading = false;
-  saving = false;
+  loaded = false;
   tags: string[] = [];
+
   async ngOnInit(): Promise<void> {
     this.loading = true;
     try {
       const result = await this.apollo.query({ query: approvalFlowTags, fetchPolicy: "no-cache" }).firstValuePromise();
-      this.tags = result.data.approvalFlowTags;
+      this.tags = [...result.data.approvalFlowTags];
+      this.draft.bind(() => this.tags);
+      this.loaded = true;
     } finally {
       this.loading = false;
       this.cdr.markForCheck();
     }
   }
+
   async save(): Promise<void> {
-    if (this.saving) return;
-    const tags = this.tags.map(x => x.trim()).filter(Boolean);
-    if (new Set(tags).size !== tags.length) {
-      this.message.warning("流程分类不能重复");
-      return;
-    }
-    this.saving = true;
-    try {
-      if (!(await this.mutation.run(saveApprovalFlowTags, { tags }, data => data.saveApprovalFlowTags != null))) return;
-      this.tags = tags;
-      this.message.success("流程分类已保存");
-    } finally {
-      this.saving = false;
-      this.cdr.markForCheck();
-    }
+    await this.draft.save(async submitted => {
+      const tags = submitted.map(tag => tag.trim());
+      if (tags.some(tag => !tag) || new Set(tags).size !== tags.length) {
+        this.message.warning(this.I18N.ApprovalFlows.tags.invalid);
+        return false;
+      }
+      const result = await this.mutation.run(saveApprovalFlowTags, { tags }, data =>
+        data.saveApprovalFlowTags?.length === tags.length && tags.every((tag, index) => data.saveApprovalFlowTags[index] === tag),
+      );
+      if (!result) return false;
+      this.message.success(this.I18N.ApprovalFlows.tags.saved);
+      return true;
+    }, "/approval-flows");
   }
 }

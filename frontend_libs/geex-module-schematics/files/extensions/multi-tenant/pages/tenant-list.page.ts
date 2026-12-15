@@ -1,12 +1,13 @@
 import { firstValueFrom } from "rxjs";
 import { Component, computed } from "@angular/core";
 
-import type { ITenant } from "@geexcode/geex-extensions-identity";
-import { tenants, toggleTenantAvailability } from "../graphql/operations.gql";
+import { type tenantsResult, tenants, toggleTenantAvailability } from "../graphql/operations.gql";
 import { TenantEditComponent } from "../components/tenant-edit/tenant-edit.component";
 import { RoutedListComponent, RouteParamsMappings } from "@geexcode/geex-angular";
 import { SharedModule } from "@/shared/shared.module";
 import { STColumn } from "@delon/abc/st";
+
+type TenantRow = NonNullable<NonNullable<tenantsResult["tenants"]>["items"]>[number];
 
 type TenantListParams = {
   pi: number;
@@ -20,23 +21,25 @@ type TenantListParams = {
   standalone: true,
   imports: [SharedModule],
 })
-export class TenantListComponent extends RoutedListComponent<TenantListParams, ITenant> {
-  override columns = computed<STColumn<ITenant>[]>(() => [
+export class TenantListComponent extends RoutedListComponent<TenantListParams, TenantRow> {
+  override columns = computed<STColumn<TenantRow>[]>(() => [
     { title: this.I18N.MultiTenant.list.columnCode, index: "code" },
     { title: this.I18N.MultiTenant.list.columnName, index: "name" },
     {
       title: this.I18N.Common.list.actions,
       buttons: [
-        { text: this.I18N.Common.action.edit, click: item => this.edit(item) },
+        { text: this.I18N.Common.action.edit, acl: this.AppPermission.multiTenant_mutation_editTenant, click: item => this.edit(item) },
         {
           text: this.I18N.Common.action.disable,
+          acl: this.AppPermission.multiTenant_mutation_editTenant,
           iif: item => !!item.isEnabled,
-          click: item => this.toggleAvailability(item.code),
+          click: item => this.toggleAvailability(item),
         },
         {
           text: this.I18N.Common.action.enable,
+          acl: this.AppPermission.multiTenant_mutation_editTenant,
           iif: item => !item.isEnabled,
-          click: item => this.toggleAvailability(item.code),
+          click: item => this.toggleAvailability(item),
         },
       ],
     },
@@ -67,22 +70,22 @@ export class TenantListComponent extends RoutedListComponent<TenantListParams, I
   async add() {
     const changed = await firstValueFrom(this.modal.create(TenantEditComponent, {}), { defaultValue: false });
     if (changed) {
-      this.refresh();
+      await this.refresh();
     }
   }
 
-  async toggleAvailability(code: string) {
+  async toggleAvailability(tenant: TenantRow) {
     if (!(await this.mutation.run(
       toggleTenantAvailability,
-      { code: code },
-      data => data.toggleTenantAvailability != null,
+      { code: tenant.code },
+      data => data.toggleTenantAvailability === !tenant.isEnabled,
     ))) return;
     this.msgSrv.success(this.I18N.Common.message.operationSuccess);
     await this.refresh();
   }
 
-  async edit(tenant: Hint<ITenant>) {
-    const changed = await firstValueFrom(this.modal.create(TenantEditComponent, { code: tenant.code, name: tenant.name }), { defaultValue: false });
+  async edit(tenant: TenantRow) {
+    const changed = await firstValueFrom(this.modal.create(TenantEditComponent, { tenant }), { defaultValue: false });
     if (changed) {
       await this.refresh();
     }

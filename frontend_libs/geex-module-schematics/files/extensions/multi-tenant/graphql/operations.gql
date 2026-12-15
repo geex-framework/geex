@@ -21,6 +21,8 @@ mutation toggleTenantAvailability($code: String!) {
 mutation editTenant($code: String!, $name: String!) {
   editTenant(request: { code: $code, name: $name }) {
     id
+    code
+    name
   }
 }
 mutation createTenant($code: String!, $name: String!) {

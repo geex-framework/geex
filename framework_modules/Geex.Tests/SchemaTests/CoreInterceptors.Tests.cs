@@ -1,4 +1,7 @@
-﻿using Geex.Gql.Types;
+﻿using Geex.Gql;
+using Geex.Gql.Types;
+using HotChocolate.Execution;
+using Microsoft.Extensions.Logging.Abstractions;
 using Geex.Tests.SchemaTests.TestEntities;
 
 using HotChocolate;
@@ -16,7 +19,9 @@ namespace Geex.Tests.SchemaTests
         protected override void Configure(IObjectTypeDescriptor<CoreTestMutation> descriptor)
         {
             base.Configure(descriptor);
-        }        public TestEntity CoreTestDirectMutation(string arg1) => throw new NotImplementedException();
+        }
+
+        public TestEntity CoreTestDirectMutation(string arg1) => throw new NotImplementedException();
         public Lazy<TestEntity> CoreTestLazyMutation(string arg1) => throw new NotImplementedException();
         public IQueryable<TestEntity> CoreTestIQueryableMutation(string arg1) => throw new NotImplementedException();
     }
@@ -26,18 +31,20 @@ namespace Geex.Tests.SchemaTests
     {
         public class TestOneOfConfig
         {
-            public string CommonField { get; set; }
+            public string? CommonField { get; set; }
         }
 
-        public class TestOneOfType1
+        public class TestOneOfType1 : TestOneOfConfig
         {
             public string Type1Field { get; set; }
         }
 
-        public class TestOneOfType2
+        public class TestOneOfType2 : TestOneOfConfig
         {
             public string Type2Field { get; set; }
-        }        public CoreInterceptorsTests(TestApplicationFactory factory) : base(factory)
+        }
+
+        public CoreInterceptorsTests(TestApplicationFactory factory) : base(factory)
         {
         }
 
@@ -93,25 +100,30 @@ namespace Geex.Tests.SchemaTests
             entityType.NamedType().As<ObjectType>().Fields.TryGetField("validate", out var entityNameField).ShouldBeFalse();
         }
 
-        [Fact(Skip = "todo")]
+        [Fact]
         public async Task OneOfConfigsShouldWork()
         {
-            // Arrange
+            try
+            {
+                var schema = await new ServiceCollection().AddGraphQLServer()
+                    .ModifyOptions(options => options.EnableOneOf = true)
+                    .AddQueryType(d => d.Name("Query").Field("ready").Type<BooleanType>().Resolve(true))
+                    .AddType(new InputObjectType<TestOneOfType1>(d => d.IsOneOf<TestOneOfType1, TestOneOfConfig>()))
+                    .AddType(new InputObjectType<TestOneOfType2>(d => d.IsOneOf<TestOneOfType2, TestOneOfConfig>()))
+                    .AddType<InputObjectType<TestOneOfConfig>>()
+                    .ConfigureSchema(d => d.TryAddTypeInterceptor(new GeexTypeInterceptor(NullLogger<GeexTypeInterceptor>.Instance)))
+                    .BuildSchemaAsync();
 
-            var schema = ScopedService.GetService<ISchema>();
-
-            // Act
-            var inputTypes = schema.Types.OfType<InputObjectType>().ToList();
-            var testOneOfConfigType = inputTypes.FirstOrDefault(x => x.Name == nameof(TestOneOfConfig).ToCamelCase());
-
-            // Assert
-            testOneOfConfigType.ShouldNotBeNull();
-            testOneOfConfigType.Fields.TryGetField("commonField", out var commonField).ShouldBeTrue();
-            testOneOfConfigType.Fields.TryGetField("testOneOfType1", out var type1Field).ShouldBeTrue();
-            testOneOfConfigType.Fields.TryGetField("testOneOfType2", out var type2Field).ShouldBeTrue();
-
-            // 检查oneOf指令是否已添加
-            testOneOfConfigType.Directives.Any(d => d.Type.Name == "oneOf").ShouldBeTrue();
+                var input = schema.Types.OfType<InputObjectType>().Single(t => t.RuntimeType == typeof(TestOneOfConfig));
+                input.Fields.TryGetField("commonField", out _).ShouldBeTrue();
+                input.Fields["testOneOfType1"].Type.NamedType().ShouldBeOfType<InputObjectType<TestOneOfType1>>();
+                input.Fields["testOneOfType2"].Type.NamedType().ShouldBeOfType<InputObjectType<TestOneOfType2>>();
+                input.Directives.Any(d => d.Type.Name == "oneOf").ShouldBeTrue();
+            }
+            finally
+            {
+                GeexTypeInterceptor.OneOfConfigs.RemoveWhere(pair => pair.Key == typeof(TestOneOfConfig));
+            }
         }
     }
 }

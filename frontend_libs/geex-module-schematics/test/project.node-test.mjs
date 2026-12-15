@@ -6,6 +6,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { test } from "node:test";
 import { project } from "../bin/project.mjs";
+import { registeredSource } from "../src/add-module/index.js";
 import { checkModules } from "../bin/modules.mjs";
 import { checkGraphql, ready } from "../bin/graphql.mjs";
 import { createServer } from "node:http";
@@ -63,7 +64,7 @@ test("check distinguishes missing packages, unsupported template, missing source
   const registry = "export const installedModules = {};";
   const settings = template => save(modules, JSON.stringify({ modules: { identity: { path: "src/app/modules/identity", template } } }));
   save(source, registry);
-  settings("blank");
+  settings("unknown");
   assert.match(inspect()[0].message, /template/);
   settings("identity");
   assert.match(inspect()[0].message, /source path/);
@@ -82,6 +83,7 @@ test("check preserves local SDL, compares without writing and regenerates only o
   save(path.join(admin, "node_modules/@graphql-codegen/cli/index.js"), `
     const fs = require("node:fs");
     exports.loadCodegenConfig = () => ({ config: { schema: ["local.gql", "https://unused.invalid/graphql"] } });
+    exports.CodegenContext = class { constructor({config}) { Object.assign(this, config); } };
     exports.generate = (config, write) => {
       const content = config.schema.join(";");
       if (write) fs.writeFileSync("client.gql.ts", content);
@@ -110,4 +112,95 @@ test("an HTTP success with GraphQL errors is not ready", async t => {
   assert.equal(await ready(url), false);
   ok = true;
   assert.equal(await ready(url), true);
+});
+
+test("check resolves a custom module by name and its installed template independently", t => {
+  const { admin, save } = fixture(t);
+  const registration = registeredSource([
+    "export const installedModules = {} as const;",
+    "export const authenticatedModuleChildren = [];",
+    'export const defaultMenus = [{ i18n: "Common.menu.systemConfig", children: [] }];',
+    "function pickModuleI18n(locale) { return {}; }",
+  ].join("\n"), { name: "custom-module" });
+  const base = "src/app/modules/custom-module";
+  const file = path.join(admin, "src/app/modules/module-registry.ts");
+  save(path.join(admin, ".geex/modules.json"), JSON.stringify({
+    modules: { "custom-module": { path: base, template: "approval-flows" } },
+  }));
+  save(path.join(admin, base, "index.ts"), "export const i18n = {}; export const menuContribution = [];");
+  save(path.join(admin, base, "custom-module.routes.ts"), "export const customModuleRoutes = [];");
+  const check = registry => {
+    save(file, registry);
+    const result = [];
+    checkModules(project(admin), (id, ok) => { if (id === "module.custom-module") result.push(ok); });
+    assert.equal(fs.readFileSync(file, "utf8"), registry);
+    return result;
+  };
+  assert.deepEqual(check(registration), [true]);
+  for (const entry of ["./custom-module", "./custom-module/custom-module.routes", "customModuleRoutes",
+    "customModule.menuContribution", "customModule.i18n[locale]"]) {
+    assert.ok(registration.includes(entry));
+    assert.deepEqual(check(registration.replace(entry, "wrong")), [false], entry);
+  }
+});
+
+test("check reports unowned operation clients and prevents partial writes", async t => {
+  const { admin, save } = fixture(t);
+  const dir = path.join(admin, "src");
+  const generated = path.join(dir, "user.gql.ts");
+  const orphan = path.join(dir, "old/removed.gql.ts");
+  save(orphan, "obsolete");
+  save(generated, "previous");
+  save(path.join(dir, "handwritten.ts"), "keep");
+  save(path.join(admin, "node_modules/@graphql-codegen/cli/index.js"), [
+    "exports.loadCodegenConfig = () => ({config:{schema:['local.gql'],generates:{",
+    "'src/':{preset:'near-operation-file',presetConfig:{extension:'.gql.ts'}}}}});",
+    "exports.CodegenContext = class {};",
+    "exports.generate = () => [{filename:'src/user.gql.ts',content:'current'}];",
+  ].join("\n"));
+  const reports = [];
+  const run = write => checkGraphql(admin, undefined, write, (id, ok, message) => reports.push({ id, ok, message }));
+  await run(false);
+  await run(true);
+  assert.equal(reports.length, 2);
+  for (const result of reports) {
+    assert.equal(result.ok, false);
+    assert.match(result.message, /removed\.gql\.ts/);
+  }
+  assert.equal(fs.readFileSync(generated, "utf8"), "previous");
+  assert.equal(fs.readFileSync(orphan, "utf8"), "obsolete");
+  fs.unlinkSync(orphan);
+  await run(true);
+  assert.equal(reports.at(-1).ok, true);
+  assert.equal(fs.readFileSync(generated, "utf8"), "current");
+  assert.equal(fs.readFileSync(path.join(dir, "handwritten.ts"), "utf8"), "keep");
+});
+
+test("near-operation check uses loaded document paths and reports excluded sources and old GraphQL clients", async t => {
+  const { admin, save } = fixture(t);
+  const file = name => path.join(admin, "src/graphql", name);
+  save(file("task.gql"), "query Task { id }");
+  save(file("task.graphql"), "query DuplicateName { id }");
+  save(file("old.gql"), "fragment Detail on Task { id }");
+  save(file("schema.graphql"), "type Query { id: ID }");
+  save(file(".generated/type.ts"), "legacy");
+  save(file(".generated/current.ts"), "generated");
+  save(file("task.gql.ts"), "stale");
+  save(path.join(admin, "node_modules/@graphql-codegen/cli/index.js"), [
+    "exports.loadCodegenConfig = () => ({config: {schema: ['src/graphql/schema.graphql'], generates: {",
+    "  src: {preset: 'near-operation-file', presetConfig: {extension: '.gql.ts'}}}}});",
+    "exports.CodegenContext = class { async loadDocuments() { return [{ location: 'src/graphql/task.gql' }]; } };",
+    "exports.generate = async context => { await context.loadDocuments(); return [",
+    "  {filename: 'src/graphql/task.gql.ts', content: 'new'}, {filename: 'src/graphql/.generated/current.ts', content: 'generated'}]; };",
+  ].join("\n"));
+  for (const write of [false, true]) {
+    const reports = [];
+    await checkGraphql(admin, undefined, write, (id, ok, message) => reports.push({ id, ok, message }));
+    const msg = reports.map(x => x.message).join(" ");
+    assert.match(msg, /task\.graphql/);
+    assert.match(msg, /old\.gql/);
+    assert.match(msg, /\.generated[/\\]type\.ts/);
+    assert.doesNotMatch(msg, /schema\.graphql|current\.ts|task\.gql\b/);
+    assert.equal(fs.readFileSync(file("task.gql.ts"), "utf8"), "stale");
+  }
 });

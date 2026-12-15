@@ -1,3 +1,4 @@
+import { passwordDigest } from "@geexcode/geex-angular";
 import { toSignal } from "@angular/core/rxjs-interop";
 import { GeexSubscriptionConnection } from "@geexcode/geex-angular";
 import { Component, Signal, computed, inject, signal } from "@angular/core";
@@ -70,7 +71,28 @@ export class MyProfilePage extends RoutedComponent<{}> {
       return [] as UnreadMessageBrief[];
     }
   });
-  readonly unreadColumns: Array<STColumn<UnreadMessageBrief>>;
+  readonly unreadColumns = computed<STColumn<UnreadMessageBrief>[]>(() => [
+    {
+      title: "",
+      width: 30,
+      type: "checkbox",
+      index: "checked",
+      fixed: "left",
+      className: ["text-center"],
+    },
+    { title: this.I18N.Messaging.columnText, index: "title" },
+    { title: this.I18N.Messaging.columnType, index: "messageType" },
+    { title: this.I18N.Messaging.columnSeverity, index: "severity" },
+    { title: this.I18N.Messaging.columnCreatedOn, index: "createdOn", type: "date" },
+    {
+      title: this.I18N.Messaging.columnActions,
+      buttons: this.messageActions.registered.map(action => ({
+        text: this.messageActions.label(action),
+        iif: item => this.messageActions.available(action, item),
+        click: item => this.executeMessageAction(action.key, item),
+      })),
+    },
+  ]);
 
   get user(): User {
     return this.settings.user;
@@ -98,28 +120,6 @@ export class MyProfilePage extends RoutedComponent<{}> {
 
   constructor() {
     super();
-    this.unreadColumns = [
-      {
-        title: "",
-        width: 30,
-        type: "checkbox",
-        index: "checked",
-        fixed: "left",
-        className: ["text-center"],
-      },
-      { title: this.I18N.Messaging?.columnText ?? this.I18N.Identity.profile.unreadMessagesTitle, index: "title" },
-      { title: this.I18N.Messaging?.columnType ?? "Type", index: "messageType" },
-      { title: this.I18N.Messaging?.columnSeverity ?? "Severity", index: "severity" },
-      { title: this.I18N.Messaging?.columnCreatedOn ?? "Created", index: "createdOn", type: "date" },
-      {
-        title: this.I18N.Messaging?.columnActions ?? "Actions",
-        buttons: this.messageActions.registered.map(action => ({
-          text: this.messageActions.label(action),
-          iif: item => this.messageActions.available(action, item),
-          click: item => this.executeMessageAction(action.key, item),
-        })),
-      },
-    ];
     this.orgs$ = geex.identity.orgs;
     this.userData$ = geex.authentication.user;
     this.nodes$ = computed(() => {
@@ -170,9 +170,11 @@ export class MyProfilePage extends RoutedComponent<{}> {
   }
 
   async handleOk() {
+    const { originPassword, newPassword } = this.data;
+    if (!originPassword || !newPassword || newPassword !== this.confirmPassword) return;
     if (!(await this.mutation.run(
       changePassword,
-      { request: { originPassword: this.data.originPassword, newPassword: this.data.newPassword } },
+      { request: { originPassword: passwordDigest(originPassword), newPassword: passwordDigest(newPassword) } },
       data => data.changePassword === true,
     ))) return;
     this.msgSrv.success(this.I18N.Identity.profile.updateSuccess);
@@ -247,7 +249,7 @@ export class MyProfilePage extends RoutedComponent<{}> {
       return;
     }
     if (!(await this.mutation.run(() => messaging.markMessagesRead(ids, userId), ok => ok === true))) return;
-    this.notifyMessage.success(this.I18N.Messaging?.markReadSuccess ?? "已标记为已读");
+    this.notifyMessage.success(this.I18N.Messaging.markReadSuccess);
     this.unreadSelectedIds.set([]);
   }
 
@@ -255,6 +257,6 @@ export class MyProfilePage extends RoutedComponent<{}> {
     try {
       if (await this.messageActions.execute(key, item, geex.authentication.user()?.id)) return;
     } catch { }
-    this.notifyMessage.error(this.I18N.Messaging?.actionFailed ?? "Action failed. Please retry.");
+    this.notifyMessage.error(this.I18N.Messaging.actionFailed);
   }
 }

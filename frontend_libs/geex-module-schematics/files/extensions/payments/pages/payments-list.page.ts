@@ -1,44 +1,46 @@
-import { GeexMutation } from "@geexcode/geex-angular";
-import { Component, inject, OnInit, signal } from "@angular/core";
-import type { STChange, STColumn } from "@delon/abc/st";
-import { Apollo } from "apollo-angular";
-import { GEEX_I18N } from "@geexcode/geex-angular";
-import { NzMessageService } from "ng-zorro-antd/message";
+import { computed, Component, TemplateRef, viewChild } from "@angular/core";
+import { Validators } from "@angular/forms";
+import type { STColumn } from "@delon/abc/st";
+import { geex, ListPageLayoutComponent, RoutedListComponent, type RouteParamsMappings } from "@geexcode/geex-angular";
 import { SharedModule } from "@/shared/shared.module";
-import {
-  closePayment,
-  paymentRefunds,
-  payments,
-  revokePayment,
-  syncPayment,
-  syncPaymentRefund,
-  type PaymentBrief,
-  type PaymentRefundBrief,
-} from "../graphql/operations.gql";
+import type { PaymentItem, PaymentRefundItem } from "@geexcode/geex-extensions-payments";
+
+type Params = {
+  pi: number;
+  ps: number;
+  refund: boolean;
+  otherPi: number;
+  otherPs: number;
+};
 
 @Component({
   selector: "app-payments-list",
   standalone: true,
-  imports: [SharedModule],
+  imports: [SharedModule, ListPageLayoutComponent],
   templateUrl: "./payments-list.page.html",
 })
-export class PaymentsListPage implements OnInit {
-  readonly mutation = new GeexMutation();
-  readonly I18N = inject(GEEX_I18N);
-  private readonly apollo = inject(Apollo);
-  private readonly message = inject(NzMessageService);
-  readonly loading = signal(false);
-  readonly tabIndex = signal(0);
-  readonly paymentData = signal<PaymentBrief[]>([]);
-  readonly paymentTotal = signal(0);
-  readonly refundData = signal<PaymentRefundBrief[]>([]);
-  readonly refundTotal = signal(0);
-  paymentPageIndex = 1;
-  paymentPageSize = 10;
-  refundPageIndex = 1;
-  refundPageSize = 10;
+export class PaymentsListPage extends RoutedListComponent<Params, PaymentItem | PaymentRefundItem> {
+  override routeParamsMappings: RouteParamsMappings<Params> = {
+    pi: { position: "queryParams", default: 1 },
+    ps: { position: "queryParams", default: 10 },
+    refund: { position: "queryParams", default: false },
+    otherPi: { position: "queryParams", default: 1 },
+    otherPs: { position: "queryParams", default: 10 },
+  };
+  private readonly createPaymentTpl = viewChild.required<TemplateRef<unknown>>("createPaymentTpl");
+  private readonly createRefundTpl = viewChild.required<TemplateRef<unknown>>("createRefundTpl");
+  readonly columns = computed(() => this.params().refund ? this.refundColumns() : this.paymentColumns());
+  readonly createPaymentForm = this.fb.nonNullable.group({
+    amount: [0, Validators.required],
+    subject: [""],
+    businessOrderId: [""],
+  });
+  readonly createRefundForm = this.fb.nonNullable.group({
+    clientSn: ["", Validators.required],
+    amount: [0, Validators.required],
+  });
 
-  readonly paymentColumns: Array<STColumn<PaymentBrief>> = [
+  readonly paymentColumns = computed<STColumn<PaymentItem>[]>(() => [
     { title: this.I18N.Payments.columnClientSn, index: "clientSn" },
     { title: this.I18N.Payments.columnStatus, index: "status" },
     { title: this.I18N.Payments.columnAmount, index: "amount", type: "number" },
@@ -47,14 +49,22 @@ export class PaymentsListPage implements OnInit {
     {
       title: this.I18N.Payments.columnActions,
       buttons: [
-        { text: this.I18N.Payments.sync, click: item => this.runPaymentAction(syncPayment, item.clientSn) },
-        { text: this.I18N.Payments.close, click: item => this.runPaymentAction(closePayment, item.clientSn) },
-        { text: this.I18N.Payments.revoke, click: item => this.runPaymentAction(revokePayment, item.clientSn) },
+        { text: this.I18N.Payments.sync, click: item => this.runPaymentAction("syncPayment", item.clientSn) },
+        {
+          text: this.I18N.Payments.close,
+          pop: { title: this.I18N.Payments.confirmClose },
+          click: item => this.runPaymentAction("closePayment", item.clientSn),
+        },
+        {
+          text: this.I18N.Payments.revoke,
+          pop: { title: this.I18N.Payments.confirmRevoke },
+          click: item => this.runPaymentAction("revokePayment", item.clientSn),
+        },
       ],
     },
-  ];
+  ]);
 
-  readonly refundColumns: Array<STColumn<PaymentRefundBrief>> = [
+  readonly refundColumns = computed<STColumn<PaymentRefundItem>[]>(() => [
     { title: this.I18N.Payments.columnRefundNo, index: "refundRequestNo" },
     { title: this.I18N.Payments.columnClientSn, index: "clientSn" },
     { title: this.I18N.Payments.columnStatus, index: "status" },
@@ -68,100 +78,85 @@ export class PaymentsListPage implements OnInit {
         },
       ],
     },
-  ];
+  ]);
 
-  ngOnInit(): void {
-    void this.loadPayments();
+  override async onRouted(params: Params) {
+    this.title.set(this.I18N.Payments.listTitle);
+    const variables = { skip: (params.pi - 1) * params.ps, take: params.ps };
+    const page = params.refund
+      ? await geex.payments.loadPaymentRefunds(variables)
+      : await geex.payments.loadPayments(variables);
+    this.setPage(params, page);
   }
 
-  onTabChange(index: number): void {
-    this.tabIndex.set(index);
-    if (index === 0) {
-      void this.loadPayments();
-    } else {
-      void this.loadRefunds();
-    }
+  async onTabChange(index: number) {
+    const { refund, pi, ps, otherPi, otherPs } = this.params();
+    if (refund === (index === 1)) return;
+    this.paramsForm.patchValue({ refund: !refund, pi: otherPi, ps: otherPs, otherPi: pi, otherPs: ps });
+    await this.refresh();
   }
 
-  async loadPayments(): Promise<void> {
-    this.loading.set(true);
-    try {
-      const result = await this.apollo
-        .query<{
-          payments?: { items?: PaymentBrief[]; totalCount?: number };
-        }>({
-          query: payments,
-          variables: {
-            skip: (this.paymentPageIndex - 1) * this.paymentPageSize,
-            take: this.paymentPageSize,
-          },
-          fetchPolicy: "no-cache",
-        })
-        .firstValuePromise();
-      this.paymentData.set(result.data?.payments?.items ?? []);
-      this.paymentTotal.set(result.data?.payments?.totalCount ?? 0);
-    } finally {
-      this.loading.set(false);
-    }
+  openCreatePayment(): void {
+    this.createPaymentForm.reset({ amount: 0, subject: "", businessOrderId: "" });
+    this.mutation.openForm({
+      nzTitle: this.I18N.Payments.createPaymentModalTitle,
+      nzContent: this.createPaymentTpl(),
+      submit: async () => {
+        if (this.createPaymentForm.invalid) {
+          this.createPaymentForm.markAllAsTouched();
+          return false;
+        }
+        const { amount, subject, businessOrderId } = this.createPaymentForm.getRawValue();
+        if (!(await this.mutation.run(
+          () => geex.payments.createPayment({
+            amount,
+            subject: subject.trim() || undefined,
+            businessOrderId: businessOrderId.trim() || undefined,
+          }),
+          created => !!created.payment.id,
+        ))) return false;
+        this.msgSrv.success(this.I18N.Payments.createPaymentSuccess);
+        if (this.params().refund) await this.onTabChange(0);
+        else await this.refresh();
+        return true;
+      },
+    });
   }
 
-  async loadRefunds(): Promise<void> {
-    this.loading.set(true);
-    try {
-      const result = await this.apollo
-        .query<{
-          paymentRefunds?: { items?: PaymentRefundBrief[]; totalCount?: number };
-        }>({
-          query: paymentRefunds,
-          variables: {
-            skip: (this.refundPageIndex - 1) * this.refundPageSize,
-            take: this.refundPageSize,
-          },
-          fetchPolicy: "no-cache",
-        })
-        .firstValuePromise();
-      this.refundData.set(result.data?.paymentRefunds?.items ?? []);
-      this.refundTotal.set(result.data?.paymentRefunds?.totalCount ?? 0);
-    } finally {
-      this.loading.set(false);
-    }
+  openCreateRefund(): void {
+    this.createRefundForm.reset({ clientSn: "", amount: 0 });
+    this.mutation.openForm({
+      nzTitle: this.I18N.Payments.createRefundModalTitle,
+      nzContent: this.createRefundTpl(),
+      submit: async () => {
+        if (this.createRefundForm.invalid) {
+          this.createRefundForm.markAllAsTouched();
+          return false;
+        }
+        const { clientSn, amount } = this.createRefundForm.getRawValue();
+        if (!(await this.mutation.run(
+          () => geex.payments.createPaymentRefund(clientSn.trim(), amount),
+          refund => !!refund.id,
+        ))) return false;
+        this.msgSrv.success(this.I18N.Payments.createRefundSuccess);
+        if (this.params().refund) await this.refresh();
+        else await this.onTabChange(1);
+        return true;
+      },
+    });
   }
 
-  onPaymentTableChange(change: STChange): void {
-    if (change.type === "pi" || change.type === "ps") {
-      this.paymentPageIndex = change.pi ?? this.paymentPageIndex;
-      this.paymentPageSize = change.ps ?? this.paymentPageSize;
-      void this.loadPayments();
-    }
+  async runPaymentAction(action: "closePayment" | "revokePayment" | "syncPayment", clientSn: string): Promise<void> {
+    if (!clientSn || !await this.mutation.run(() => geex.payments[action](clientSn), payment => !!payment.id)) return;
+    this.msgSrv.success(this.I18N.Payments.actionSuccess);
+    await this.refresh();
   }
 
-  onRefundTableChange(change: STChange): void {
-    if (change.type === "pi" || change.type === "ps") {
-      this.refundPageIndex = change.pi ?? this.refundPageIndex;
-      this.refundPageSize = change.ps ?? this.refundPageSize;
-      void this.loadRefunds();
-    }
-  }
-
-  async runPaymentAction(mutation: typeof syncPayment, clientSn?: string | null): Promise<void> {
-    if (!clientSn) {
-      return;
-    }
-    if (!(await this.mutation.run(mutation, { request: { clientSn } }, data => data.payment?.clientSn === clientSn))) return;
-    this.message.success(this.I18N.Payments.actionSuccess);
-    await this.loadPayments();
-  }
-
-  async runRefundSync(refundRequestNo?: string | null): Promise<void> {
-    if (!refundRequestNo) {
-      return;
-    }
-    if (!(await this.mutation.run(
-      syncPaymentRefund,
-      { request: { refundRequestNo } },
-      data => data.syncPaymentRefund?.refundRequestNo === refundRequestNo,
-    ))) return;
-    this.message.success(this.I18N.Payments.actionSuccess);
-    await this.loadRefunds();
+  async runRefundSync(refundRequestNo: string): Promise<void> {
+    if (!refundRequestNo || !await this.mutation.run(
+      () => geex.payments.syncPaymentRefund(refundRequestNo), refund => !!refund.id,
+    )) return;
+    this.msgSrv.success(this.I18N.Payments.actionSuccess);
+    await this.refresh();
   }
 }

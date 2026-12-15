@@ -23,12 +23,6 @@ query settings($request: GetSettingsRequest!, $skip: Int, $take: Int, $filter: I
   }
 }
 
-query activeSettings {
-  activeSettings {
-      ...SettingBrief
-  }
-}
-
 fragment SettingBrief on Setting {
   id
   name

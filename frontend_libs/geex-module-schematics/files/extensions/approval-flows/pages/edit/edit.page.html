@@ -25,7 +25,7 @@
       </div>
       <div nz-col [nzXs]="24" [nzMd]="12" [nzLg]="8">
         <nz-form-item>
-          <nz-form-label>流程分类</nz-form-label>
+          <nz-form-label>{{ I18N.ApprovalFlows.tags.label }}</nz-form-label>
           <nz-form-control>
             <nz-select formControlName="tags" nzMode="multiple" style="width:100%">
               @for (tag of tags; track tag) { <nz-option [nzValue]="tag" [nzLabel]="tag" /> }
@@ -43,8 +43,8 @@
       </div>
     </div>
 
-    <nz-divider nzText="流程表单" />
-    <p>允许修改的字段由发起人在流程办理期间维护, 其余字段仅在创建时填写.</p>
+    <nz-divider [nzText]="I18N.ApprovalFlows.form.title" />
+    <p>{{ I18N.ApprovalFlows.form.help }}</p>
     <approval-field-editor [flow]="true" [value]="form.controls.formFields.value"
       (valueChange)="form.controls.formFields.setValue($event); form.markAsDirty()" />
     <app-approval-flow-nodes-editor [nodes]="nodes" mode="template" />

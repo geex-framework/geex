@@ -5,6 +5,7 @@ export default {
     createUser: "新增用户",
     filterCreateDate: "创建日期",
     filterOrg: "组织筛选",
+    columnId: "Id",
     columnUsername: "用户名",
     columnNickname: "昵称",
     columnEmail: "邮箱",

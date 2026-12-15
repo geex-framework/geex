@@ -16,45 +16,25 @@
   <div class="auth-card">
     <div class="card-content">
       <form nz-form
-            [formGroup]="form"
+            [formGroup]="form" [attr.inert]="submitting() ? '' : null"
             (ngSubmit)="submit()"
             class="auth-form"
             role="form">
         <!-- 表单标题 -->
         <div class="form-title">{{ I18N.Authentication.register.formTitle }}</div>
 
-        <!-- 错误信息 -->
-        @if (error) {
-        <div class="error-message">
-          <i nz-icon
-             nzType="exclamation-circle"
-             nzTheme="outline"></i>
-          <span>{{ error }}</span>
-        </div>
-        }
-
-        <!-- 邮箱 -->
         <div class="form-group">
-          <label class="input-label">{{ I18N.Authentication.fields.email }}</label>
+          <label class="input-label">{{ I18N.Authentication.fields.emailOptional }}</label>
           <nz-form-item>
-            <nz-form-control [nzErrorTip]="mailErrorTip">
-              <nz-input-group nzSuffixIcon="user"
+            <nz-form-control [nzErrorTip]="I18N.Authentication.register.validation.emailInvalid">
+              <nz-input-group nzSuffixIcon="mail"
                               nzSize="large"
                               class="tech-input">
                 <input nz-input
-                       formControlName="mail"
+                       type="email" formControlName="email"
                        [placeholder]="I18N.Authentication.fields.emailPlaceholder"
                        autocomplete="email" />
               </nz-input-group>
-              <ng-template #mailErrorTip
-                           let-i>
-                @if (i.errors?.required) {
-                {{ I18N.Authentication.register.validation.emailRequired }}
-                }
-                @if (i.errors?.email) {
-                {{ I18N.Authentication.register.validation.emailInvalid }}
-                }
-              </ng-template>
             </nz-form-control>
           </nz-form-item>
         </div>
@@ -130,7 +110,7 @@
                 @if (i.errors?.required) {
                 {{ I18N.Authentication.register.validation.confirmRequired }}
                 }
-                @if (i.errors?.equar) {
+                @if (i.errors?.mismatch) {
                 {{ I18N.Authentication.register.validation.confirmMismatch }}
                 }
               </ng-template>
@@ -143,19 +123,10 @@
           <label class="input-label">{{ I18N.Authentication.fields.phoneNumber }}</label>
           <nz-form-item>
             <nz-form-control [nzErrorTip]="mobileErrorTip">
-              <nz-input-group [nzAddOnBefore]="addOnBeforeTemplate"
+              <nz-input-group nzAddOnBefore="+86"
                               nzSize="large"
                               class="tech-input">
-                <ng-template #addOnBeforeTemplate>
-                  <nz-select formControlName="mobilePrefix"
-                             style="width: 100px">
-                    <nz-option [nzLabel]="'+86'"
-                               [nzValue]="'+86'"></nz-option>
-                    <nz-option [nzLabel]="'+87'"
-                               [nzValue]="'+87'"></nz-option>
-                  </nz-select>
-                </ng-template>
-                <input formControlName="mobile"
+                <input formControlName="phoneNumber"
                        nz-input
                        [placeholder]="I18N.Authentication.fields.phonePlaceholder"
                        autocomplete="tel" />
@@ -175,18 +146,18 @@
 
         <!-- 验证码 -->
         <div class="form-group">
-          <label class="input-label">{{ I18N.Authentication.fields.emailCaptcha }}</label>
+          <label class="input-label">{{ I18N.Authentication.fields.smsCaptcha }}</label>
           <nz-form-item>
             <nz-form-control [nzErrorTip]="I18N.Authentication.register.validation.captchaRequired">
               <div class="captcha-row">
                 <div class="captcha-input">
-                  <nz-input-group nzSuffixIcon="mail"
+                  <nz-input-group nzSuffixIcon="message"
                                   nzSize="large"
                                   class="tech-input">
                     <input nz-input
                            formControlName="captcha"
                            [placeholder]="I18N.Authentication.fields.captchaPlaceholder"
-                           autocomplete="off" />
+                           autocomplete="one-time-code" />
                   </nz-input-group>
                 </div>
                 <button type="button"
@@ -194,11 +165,11 @@
                         class="captcha-button"
                         nzType="default"
                         (click)="getCaptcha()"
-                        [disabled]="count > 0"
+                        [disabled]="count() > 0 || submitting()"
                         [nzLoading]="mutation.pending() && !submitting()">
                   <span class="button-content">
-                    @if (count > 0) {
-                    {{ count }}s
+                    @if (count() > 0) {
+                    {{ I18N.Authentication.register.resendIn.replace("{seconds}", count().toString()) }}
                     } @else {
                     {{ I18N.Authentication.register.getCaptcha }}
                     }
@@ -216,7 +187,7 @@
                   nzType="primary"
                   type="submit"
                   nzSize="large"
-                  [nzLoading]="submitting()">
+                  [disabled]="mutation.pending()" [nzLoading]="submitting()">
             <span class="button-content">
               <i nz-icon
                  nzType="user-add"

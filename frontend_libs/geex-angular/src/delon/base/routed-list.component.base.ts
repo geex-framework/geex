@@ -1,4 +1,7 @@
-import { Component, computed, signal } from "@angular/core";
+import { Component, computed, inject, signal } from "@angular/core";
+import { takeUntilDestroyed } from "@angular/core/rxjs-interop";
+import { GeexTabPolicy } from "../router/geex-tab-policy";
+import { ListInvalidation } from "../router/geex-tab.service";
 import { FormControl, FormGroup } from "@angular/forms";
 import { STChange } from "@delon/abc/st";
 import type { Apollo, TypedDocumentNode } from "apollo-angular";
@@ -28,6 +31,16 @@ export abstract class RoutedListComponent<
     const selected = new Set(this.selectedData().map(row => row.id ?? row));
     return this.data().length > 0 && this.data().every(row => selected.has(row.id ?? row));
   });
+
+  constructor() {
+    super();
+    const policy = inject(GeexTabPolicy);
+    inject(ListInvalidation).saved.pipe(takeUntilDestroyed()).subscribe(key => {
+      if (!this.loadedUrl || policy.key(this.loadedUrl, this.route.snapshot) !== key) return;
+      this.loadedUrl = undefined;
+      void this.handleRouteReload();
+    });
+  }
 
   /** Only the request for the active route may replace rows or clear selection. */
   protected setPage(params: TParams, page: { items?: readonly (TDto | null)[] | null; totalCount?: number | null }): void {
@@ -105,14 +118,14 @@ export abstract class RoutedListComponent<
     confirmed: (data: NonNullable<Apollo.MutateResult<T>["data"]>, count: number) => boolean,
     options: { rows?: TDto[]; title?: string; remark?: string } = {},
   ): Promise<boolean> {
-    const common = (this.I18N as { Common?: { action?: { get?(k: string): string }; message?: { get?(k: string): string } } }).Common;
     const ok = await this.mutation.confirmBatch(
       operation, options.rows ?? this.selectedData(), document, confirmed,
-      options.title ?? `确认${common?.action?.get?.(operation) ?? operation}吗?`, options.remark,
+      options.title ?? this.I18N.Geex.mutation.confirm[operation], options.remark,
     );
     if (!ok) return false;
     this.selectedData.set([]);
-    this.msgSrv.success(common?.message?.get?.(operation) ?? "操作成功");
+    const common = (this.I18N as { Common?: { message?: { get(key: string, fallback: string): string } } }).Common;
+    this.msgSrv.success(common?.message?.get(operation, this.I18N.Geex.mutation.success) ?? this.I18N.Geex.mutation.success);
     await this.refresh();
     return true;
   }

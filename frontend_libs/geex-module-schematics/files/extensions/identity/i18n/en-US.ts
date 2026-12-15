@@ -5,6 +5,7 @@ export default {
     createUser: "Create user",
     filterCreateDate: "Created date",
     filterOrg: "Organization filter",
+    columnId: "ID",
     columnUsername: "Username",
     columnNickname: "Nickname",
     columnEmail: "Email",

@@ -19,7 +19,15 @@ For `check`, `--schema <path-or-url>` replaces the one remote entry in `.graphql
 
 The application test host drops collections on teardown. Before `test`, set `GeexCoreModuleOptions__ConnectionString` to a disposable database and configure isolated Redis and file storage. Check the command plan with `--dry-run` on init/dev/test.
 
-All five commands support `--json`. The single stdout object contains `command`, `ok`, `dryRun` and `checks[]` with `id`, `ok` and `message`. Child build logs go to stderr. Exit codes are 0 for success, 1 for failed checks or execution and 2 for invalid arguments. A check failure is independent of compilation.
+The project commands support `--json`. The single stdout object contains `command`, `ok`, `dryRun` and `checks[]` with `id`, `ok` and `message`. Child build logs go to stderr. Exit codes are 0 for success, 1 for failed checks or execution and 2 for invalid arguments. A check failure is independent of compilation.
+
+## Geex 11.0 migration and checks
+
+A generated module records its contract in `.geex/business`. Keep the module name, project reference, module dependency and authorization attributes aligned with that contract. `geex check` follows the server action through the matching GraphQL operation and variable types, the registry imports, the lazy routes, the menu and the localized permission names. Use `canLeaveGeexEdit` on editor routes. A contract check reports the affected file or binding. It runs independently of the TypeScript and C# compilers.
+
+Keep required fields separate for creation and editing. A blank optional field can be omitted when creating. Editing a clearable value sends `null` only when it changed. Preserve zero and false. The generated list uses `setPage` and opens an editor through `tabs.open`. The editor records the submitted snapshot with `draft.save`.
+
+When changing templates, keep the recorded template name even if the installed module has a different name. Both sync and check resolve the recorded template. For near-operation generation, check compares executable operations and fragments in `.gql` and `.graphql` files with the sources loaded by Codegen. Local schema definitions remain separate. Review unlisted sources and obsolete clients, including the former `graphql/.generated` directory, before removing them. `check --write` refuses to write when unowned clients or invalid contracts remain. Re-run the read-only check with the same schema after regeneration. These changes require no database conversion.
 
 ## Source modules
 
@@ -42,7 +50,13 @@ pnpm geex sync --all
 - `sync --force` replaces matching files. Review the application-specific changes before applying it. Run the host's GraphQL generation and build after syncing.
 - Updates `templateVersion` / `syncedAt` on `sync`
 
-Favorites contributes translations for the shared favorites components in the personal center and approval flow pages. See the [favorites integration guide](../../framework_modules/Geex.Extensions.Favorites/README.md). The `identity` / `approval-flows` / `favorites` installers add the favorites package dependency; run `pnpm install` after generation.
+Favorites contributes translations for the shared favorites components in the personal center and approval flow pages. See the [favorites integration guide](../../framework_modules/Geex.Extensions.Favorites/README.md). Add and sync use the recorded template to declare missing extension packages at the host’s Angular package version. Explicit dependencies are preserved. Run `pnpm install` and register the corresponding providers after installing a new extension.
+
+## 内置模块升级
+
+- 在 `authentication` 的注册页输入手机号和短信验证码, 邮箱为可选联系信息. 注册和认证都成功后, 页面沿用登录页的 OAuth 授权码流程. 已安装模块升级时, 将旧锁屏入口改为退出登录, 移除 `lock` 和 `register-result` 子路由及对应页面. 检查本地定制后再清理文件, `sync` 会保留宿主已有源码.
+- `settings` 列表沿用宿主登录限制. 删除菜单上已失效的 `settings_query_settings` 字符串. 编辑按钮和两条编辑路由使用生成的 `AppPermission.settings_mutation_editSetting`.
+- `approval-flows` 的流程分类页加载完成后用 `draft.bind` 记录分类列表, 通过 `draft.save` 保存. 路由通过 `canLeaveGeexEdit` 处理离开确认.
 
 ## 生成业务模块和追加字段
 

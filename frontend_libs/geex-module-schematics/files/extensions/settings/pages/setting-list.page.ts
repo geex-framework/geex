@@ -1,9 +1,9 @@
-import { Component, Injector } from "@angular/core";
+import { computed, Component } from "@angular/core";
 import { STColumn } from "@delon/abc/st";
-import { _HttpClient } from "@delon/theme";
 
 import { RoutedListComponent } from "@geexcode/geex-angular";
 import { RouteParamsMappings } from "@geexcode/geex-angular";
+import { AppPermission } from "@/gql";
 import { SharedModule } from "@/shared/shared.module";
 import { ListPageLayoutComponent } from "@geexcode/geex-angular";
 import { settings } from "../graphql/operations.gql";
@@ -22,7 +22,7 @@ export interface SettingListParams {
   imports: [SharedModule, ListPageLayoutComponent],
 })
 export class SettingListComponent extends RoutedListComponent<SettingListParams, SettingBrief> {
-  override columns?: Array<STColumn<SettingBrief>> = [
+  override readonly columns = computed<STColumn<SettingBrief>[]>(() => [
     {
       title: "",
       width: 30,
@@ -56,12 +56,13 @@ export class SettingListComponent extends RoutedListComponent<SettingListParams,
       buttons: [
         {
           icon: "edit",
+          acl: AppPermission.settings_mutation_editSetting,
           text: this.I18N.Common.action.edit,
-          click: (item: SettingBrief) => this.router.navigate(["edit", item.name], { relativeTo: this.route }),
+          click: (item: SettingBrief) => this.tabs.open(["edit", item.name], { relativeTo: this.route }),
         },
       ],
     },
-  ];
+  ]);
   override routeParamsMappings: RouteParamsMappings<SettingListParams> = {
     pi: { position: "queryParams", default: 1 },
     ps: { position: "queryParams", default: 10 },
@@ -91,6 +92,6 @@ export class SettingListComponent extends RoutedListComponent<SettingListParams,
   batchApprove(approvePassOrCancel: boolean) {}
 
   add(): void {
-    this.router.navigate(["edit"], { relativeTo: this.route });
+    this.tabs.open(["edit"], { relativeTo: this.route });
   }
 }

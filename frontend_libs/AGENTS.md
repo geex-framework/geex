@@ -11,6 +11,20 @@
 7. 当操作失败时, 页面应保留用户可继续使用的输入和操作上下文.
 8. 当模块注册左侧菜单时, 开发者应只提供独立业务入口. 创建/编辑/详情等二级页面由列表或业务操作打开, 保留直接路由及各自的权限检查.
 
+9. 当编辑页允许用户切换标签时, 开发者应通过 `draft.save` 管理异步提交快照.
+10. 当配置编辑路由时, 开发者应使用 `canLeaveGeexEdit` 检查未保存的输入.
+
+## 国际化
+
+1. 当新增用户可见文案时, 开发者应在所属框架或业务模块的中英文词典中维护同名词条.
+2. 当渲染页面或显示提示时, 开发者应按 [Geex I18N](geex-angular/README.md#i18n) 从当前 `I18N` 字典读取文案, 避免按 locale 分支选择硬编码文本.
+   - 当新增词条时, 作者应在中英文包中使用相同的键路径和具名占位符.
+   - 当组件缓存由文案生成的列或选项时, 作者应使用依赖当前词典的 `computed` 让文案随语言更新.
+3. 当词条键固定时, 开发者应直接访问类型化的词条属性.
+4. 仅当键由运行时数据决定时, 开发者才应在对应词典节点调用 `.get(key)`.
+5. 当文案包含动态值时, 开发者应在各语言包中用相同的占位符表达完整句子.
+6. 当修改公共交互文案时, 开发者应验证切换语言后同一页面再次触发操作所显示的文案.
+
 ## 模板与代码生成
 
 1. 当提供模块模板或业务示例时, 作者应采用该场景当前推荐的实现.
@@ -45,3 +59,9 @@ if ($LASTEXITCODE) { throw '收藏包测试失败' }
 - 当验证备份页面时, 执行者应按 [前端执行步骤](../scripts/testing/test-backups.ps1) 构建 Backups 和 Messaging 及其依赖, 再执行 `build:page` 和测试. [页面编译配置](geex-extensions-backups/tsconfig.page.json) 直接引用模板和各包产物.
 - 当验证模板安装或 CLI 时, 执行者应从 [Schematics 包](geex-module-schematics/package.json) 运行 `pnpm --dir frontend_libs --filter '@geexcode/geex-module-schematics' test`. 该包直接执行 JavaScript, 无单独构建步骤.
 - 当验证发包内容时, 执行者应按 [发布说明](RELEASING.md) 在隔离检出中核对 [发布脚本](release.ps1) 枚举的非私有包. `Prepare` 会改写清单, 构建后用 `Verify` 核对归档入口与版本. 发布授权见[根约定](../AGENTS.md).
+
+## 框架实践一致性
+
+当修改推荐实践或生成器时, 开发者应从仓库根运行 [一致性检查](../scripts/testing/test-practices.ps1). 该脚本构建 Angular 库并运行库和 CLI 的测试. PR 工作流使用此入口检查仓库自带的代码和模板.
+
+当验证实际接入时, 执行者应指定已安装依赖的宿主根目录和该宿主导出的 Schema. `TemplateRoot` 使用正式模板, `PlatformRoot` 使用消费候选包的 Platform, `PurchaseOrderRoot` 使用按[采购单说明](../scripts/testing/fixtures/purchase-order/README.md)新生成的宿主. 每个根目录与同名前缀的 `Schema` 参数成对传入. 输出位于 `.test-evidence/<RunId>`. 执行脚本后, 开发者应按宿主说明验证实际构建和业务流程.

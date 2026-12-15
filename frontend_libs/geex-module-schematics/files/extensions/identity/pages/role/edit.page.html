@@ -1,5 +1,5 @@
 @if (params() && paramsForm && !loading() && (!id || entity)) {
-  <edit-page-layout [title]="title()!" [disabled]="!!entity?.isStatic" [saving]="mutation.pending()"
+  <edit-page-layout [title]="title()!" [disabled]="!!entity?.isStatic || !paramsForm.value.roleName?.trim()" [saving]="draft.pending()"
                     [disabledHint]="entity?.isStatic ? I18N.Identity.role.staticRoleTooltip : ''"
                     (back)="close()" (save)="submit()">
     <form nz-form [formGroup]="paramsForm" autocomplete="off">

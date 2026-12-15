@@ -24,8 +24,6 @@ import { ArrayService } from "@delon/util/array";
 
 import { usersCache as UsersCacheGql } from "../graphql/user.operations.gql";
 import type {
-  usersCacheResult as UsersCacheQuery,
-  usersCacheVariables as UsersCacheQueryVariables,
   UserMinimal as UserMinimalFragment,
 } from "../graphql/user.operations.gql";
 
@@ -147,7 +145,7 @@ export class UserSelectWidget extends ControlUIWidget<SFSelectWidgetSchema> impl
     this.ui.asyncData = () => {
       return this.injector
         .get(Apollo)
-        .query<UsersCacheQuery, UsersCacheQueryVariables>({
+        .query({
           query: UsersCacheGql,
           variables: {},
         })

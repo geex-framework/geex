@@ -27,7 +27,7 @@ import { GEEX_I18N } from "../tokens";
       }
       <nz-alert class="mb-sm" nzType="info" nzShowIcon [nzMessage]="selectionMessage">
         <ng-template #selectionMessage>
-          <span>{{ selectedLabel }}{{ selectedCount() }}{{ selectedUnitLabel }}</span>
+          <span>{{ selectionMessageText }}</span>
           <nz-divider nzType="vertical" />
           <a (click)="refresh.emit()">
             <i nz-icon nzType="reload"></i>
@@ -41,6 +41,7 @@ import { GEEX_I18N } from "../tokens";
         [multiSort]="multiSort()"
         [loading]="loading()"
         [total]="total()"
+        [page]="{ total: I18N.Geex.pagination }"
         [data]="data()"
         [pi]="pi()"
         [ps]="ps()"
@@ -51,7 +52,7 @@ import { GEEX_I18N } from "../tokens";
   `,
 })
 export class ListPageLayoutComponent {
-  private i18n = inject(GEEX_I18N, { optional: true });
+  protected readonly I18N = inject(GEEX_I18N);
 
   title = input.required<string>();
   loading = input(false);
@@ -71,13 +72,10 @@ export class ListPageLayoutComponent {
   headerTabTpl = contentChild<TemplateRef<void>>("headerTab");
   headerActionTpl = contentChild<TemplateRef<void>>("headerAction");
 
-  get selectedLabel() {
-    return (this.i18n as { Common?: { list?: { selected?: string } } } | null)?.Common?.list?.selected ?? "";
-  }
-  get selectedUnitLabel() {
-    return (this.i18n as { Common?: { list?: { selectedUnit?: string } } } | null)?.Common?.list?.selectedUnit ?? "";
+  get selectionMessageText() {
+    return this.I18N.Geex.selection.replace("{count}", String(this.selectedCount()));
   }
   get refreshLabel() {
-    return (this.i18n as { Common?: { list?: { refresh?: string } } } | null)?.Common?.list?.refresh ?? "Refresh";
+    return (this.I18N as { Common?: { list?: { refresh?: string } } }).Common?.list?.refresh ?? this.I18N.Geex.refresh;
   }
 }

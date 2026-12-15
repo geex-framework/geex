@@ -1,5 +1,5 @@
 <edit-page-layout [title]="labels.upload" [saveText]="labels.upload" [disabled]="form.invalid"
-                  [saving]="mutation.pending()" (back)="router.navigate(['/blob-storage'])" (save)="submit()">
+                  [saving]="draft.pending()" (back)="tabs.closeCurrent({ fallbackUrl: '/blob-storage' })" (save)="submit()">
   <form nz-form [formGroup]="form" (ngSubmit)="submit()">
     <nz-form-item>
       <nz-form-label nzRequired nzFor="uploadFile">{{ labels.fileName }}</nz-form-label>

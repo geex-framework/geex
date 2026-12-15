@@ -120,6 +120,8 @@ function register(tree, context, spec) {
   updateRegistry(tree, { name: route, registryPath, menuGroup: "Common.menu.systemModules" }, context);
 }
 
+exports.validate = validate;
+exports.render = render;
 exports.generate = ({ contract }) => (tree, context) => {
   check(typeof contract === "string" && /^[\w./-]+\.json$/.test(contract) && !contract.startsWith("/") &&
     !contract.split("/").includes(".."), "Pass a project-relative contract.json.");

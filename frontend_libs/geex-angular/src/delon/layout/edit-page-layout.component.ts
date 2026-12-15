@@ -30,13 +30,13 @@ import { GEEX_I18N } from "../tokens";
     }
     <ng-template #actions>
       <button nz-button type="button" [disabled]="saving()" (click)="back.emit()">
-        <i nz-icon nzType="rollback"></i>{{ backText() ?? labels?.back ?? "返回" }}
+        <i nz-icon nzType="rollback"></i>{{ backText() ?? labels?.back ?? I18N.Geex.back }}
       </button>
       @if (showSave()) {
         <span nz-tooltip [nzTooltipTitle]="disabledHint()">
           <button nz-button type="button" nzType="primary" [disabled]="disabled() || saving()"
                   [nzLoading]="saving()" (click)="save.emit()">
-            <i nz-icon nzType="save"></i>{{ saveText() ?? labels?.save ?? "保存" }}
+            <i nz-icon nzType="save"></i>{{ saveText() ?? labels?.save ?? I18N.Geex.save }}
           </button>
         </span>
       }
@@ -45,7 +45,10 @@ import { GEEX_I18N } from "../tokens";
   `,
 })
 export class EditPageLayoutComponent {
-  protected readonly labels = (inject(GEEX_I18N, { optional: true }) as { Common?: { action?: { back?: string; save?: string } } } | null)?.Common?.action;
+  protected readonly I18N = inject(GEEX_I18N);
+  protected get labels() {
+    return (this.I18N as { Common?: { action?: { back?: string; save?: string } } }).Common?.action;
+  }
 
   readonly title = input.required<string>();
   readonly saving = input(false);

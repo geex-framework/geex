@@ -1,17 +1,8 @@
-<label for="code">{{ I18N.MultiTenant.edit.code }}</label>
-@if (isCreate) {
-  <input nz-input
-    [(ngModel)]="code"
-    name="code"
-    placeholder="">
+@if (!tenant) {
+  <label for="code">{{ I18N.MultiTenant.edit.code }}</label>
+  <input nz-input id="code" name="code" [formControl]="code" [readOnly]="mutation.pending()" />
 }
 <label for="name">{{ I18N.MultiTenant.edit.name }}</label>
-<input nz-input
-  [(ngModel)]="name"
-  name="name"
-  placeholder="">
-  <button nz-button
-    nzType="primary"
-    nzSize="small"
-    (click)="submit()"
-  nzSearch>{{ I18N.Common.action.confirm }}</button>
+<input nz-input id="name" name="name" [formControl]="name" [readOnly]="mutation.pending()" />
+<button nz-button nzType="primary" nzSize="small" [nzLoading]="mutation.pending()"
+        [disabled]="code.invalid || name.invalid" (click)="submit()">{{ I18N.Common.action.confirm }}</button>

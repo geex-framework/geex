@@ -19,7 +19,7 @@ export function createCaptchaModule(injector: Injector): CaptchaModule {
     },
     async generateCaptcha(request: GenerateCaptchaRequest): Promise<Captcha | null> {
       const res = await firstValueFrom(
-        apollo().mutate<{ generateCaptcha: Captcha }>({
+        apollo().mutate({
           mutation: GQL_GENERATE_CAPTCHA,
           errorPolicy: "none",
           variables: { request },
@@ -29,7 +29,7 @@ export function createCaptchaModule(injector: Injector): CaptchaModule {
     },
     async validateCaptcha(request: ValidateCaptchaRequest): Promise<boolean> {
       const res = await firstValueFrom(
-        apollo().mutate<{ validateCaptcha: boolean }>({
+        apollo().mutate({
           mutation: GQL_VALIDATE_CAPTCHA,
           errorPolicy: "none",
           variables: { request },

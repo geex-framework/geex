@@ -1,4 +1,4 @@
-import { Component } from "@angular/core";
+import { computed, Component } from "@angular/core";
 import { STColumn } from "@delon/abc/st";
 import { geex, ListPageLayoutComponent, RoutedListComponent, RouteParamsMappings } from "@geexcode/geex-angular";
 import { SharedModule } from "@/shared/shared.module";
@@ -16,7 +16,7 @@ export interface AuditLogsListParams {
   templateUrl: "./audit-logs-list.page.html",
 })
 export class AuditLogsListPage extends RoutedListComponent<AuditLogsListParams, AuditLogItem> {
-  override columns?: Array<STColumn<AuditLogItem>> = [
+  override readonly columns = computed<STColumn<AuditLogItem>[]>(() => [
     {
       title: "",
       width: 30,
@@ -31,7 +31,7 @@ export class AuditLogsListPage extends RoutedListComponent<AuditLogsListParams, 
     { title: this.I18N.AuditLogs.columnOperator, index: "operatorId" },
     { title: this.I18N.AuditLogs.columnClientIp, index: "clientIp" },
     { title: this.I18N.AuditLogs.columnCreatedOn, index: "createdOn", type: "date" },
-  ];
+  ]);
 
   override routeParamsMappings: RouteParamsMappings<AuditLogsListParams> = {
     pi: { position: "queryParams", default: 1 },

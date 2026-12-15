@@ -1,6 +1,6 @@
 const ts = require("typescript");
 const { strings } = require("@angular-devkit/core");
-const { ensureFavoritesDependency } = require("../favorites-dependency");
+const { ensureExtensionDependencies } = require("../extension-dependencies");
 const {
   chain,
   MergeStrategy,
@@ -45,7 +45,9 @@ function registeredSource(source, options, registryPath = "src/app/modules/modul
     return value && ts.isAsExpression(value) ? value.expression : value;
   }
   function property(object, key) {
-    return object?.properties?.find(p => p.name?.text === key);
+    const matches = object?.properties?.filter(p => p.name?.text === key);
+    if (matches?.length > 1) invalid("duplicate " + key);
+    return matches?.[0];
   }
   function append(node, entry, anchor) {
     const items = node?.properties ?? node?.elements;
@@ -66,10 +68,30 @@ function registeredSource(source, options, registryPath = "src/app/modules/modul
   }
 
   const modules = initializer("installedModules");
-  if (!property(modules, alias)) append(modules, alias, "installedModules");
+  const installed = property(modules, alias);
+  if (!installed) append(modules, alias, "installedModules");
+  else if (!ts.isShorthandPropertyAssignment(installed) && installed.initializer?.getText(file) !== alias) {
+    invalid("installedModules." + alias);
+  }
+  function checkLoader(loader, anchor) {
+    const then = loader?.body;
+    const call = then?.expression?.expression;
+    const pick = then?.arguments?.[0];
+    if (then?.expression?.name?.text !== "then" || call?.expression?.kind !== ts.SyntaxKind.ImportKeyword ||
+        call.arguments[0]?.text !== "./" + name + "/" + name + ".routes" ||
+        !pick?.parameters?.length || pick.body?.expression?.text !== pick.parameters[0].name.text ||
+        pick.body?.name?.text !== toCamelAlias(name) + "Routes") invalid(anchor + ".loadChildren");
+  }
+  if (name === "authentication" && options.check) {
+    checkLoader(initializer("authenticationLoadChildren"), "authenticationLoadChildren");
+  }
   if (name !== "authentication" && name !== "favorites") {
     const routes = initializer("authenticatedModuleChildren");
-    if (!routes?.elements?.some(route => property(route, "path")?.initializer?.text === name)) {
+    const matching = routes?.elements?.filter(route => property(route, "path")?.initializer?.text === name);
+    if (matching?.length > 1) invalid("duplicate route " + name);
+    if (matching?.length) {
+      checkLoader(property(matching[0], "loadChildren")?.initializer, "authenticatedModuleChildren");
+    } else {
       append(routes, `{ path: "${name}", loadChildren: () => import("./${name}/${name}.routes").then(m => m.${toCamelAlias(name)}Routes) }`, "authenticatedModuleChildren");
     }
     const menus = initializer("defaultMenus")?.elements ?? [];
@@ -87,7 +109,13 @@ function registeredSource(source, options, registryPath = "src/app/modules/modul
   const key = strings.classify(name);
   const factory = file.statements.find(node => ts.isFunctionDeclaration(node) && node.name?.text === "pickModuleI18n");
   const addLocale = (object, locale, anchor) => {
-    if (!property(object, key)) append(object, `${key}: ${alias}.i18n[${locale}]`, anchor);
+    const entry = property(object, key);
+    if (!entry) append(object, `${key}: ${alias}.i18n[${locale}]`, anchor);
+    else {
+      const lookup = entry.initializer;
+      if (lookup?.expression?.expression?.text !== alias || lookup.expression.name?.text !== "i18n" ||
+          lookup.argumentExpression?.text !== locale.replace(/"/g, "")) invalid(anchor + "." + key);
+    }
   };
   if (factory) {
     addLocale(factory.body?.statements.find(ts.isReturnStatement)?.expression, factory.parameters[0]?.name.getText(file), "pickModuleI18n");
@@ -154,7 +182,7 @@ function addModule(options) {
     }
     rules.push(
       t => {
-        ensureFavoritesDependency(t, name);
+        ensureExtensionDependencies(t, selectedTemplate);
         updateModulesJson(t, { ...options, name }, selectedTemplate);
         return t;
       },

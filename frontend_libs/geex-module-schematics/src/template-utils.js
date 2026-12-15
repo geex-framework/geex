@@ -30,6 +30,10 @@ function selectTemplate(name) {
   return OVERLAY_TEMPLATES.has(name) ? name : "blank";
 }
 
+function isInstalledTemplate(template) {
+  return template === "blank" || OVERLAY_TEMPLATES.has(template);
+}
+
 function templateVariables(options, name) {
   const camelAlias = toCamelAlias(name);
   return {
@@ -56,6 +60,7 @@ function templateSource(directory, options, name, targetPath, shouldInclude) {
 
 module.exports = {
   OVERLAY_TEMPLATES,
+  isInstalledTemplate,
   packageVersion,
   selectTemplate,
   templateSource,

@@ -259,7 +259,7 @@
       <nz-card [nzTitle]="I18N.Identity.profile.unreadMessagesTitle"
         [nzExtra]="unreadExtra">
         @if (subscriptionState() !== "connected") {
-          <nz-alert nzType="warning" nzShowIcon [nzMessage]="I18N.Messaging?.disconnected ?? 'Live notifications disconnected.'" />
+          <nz-alert nzType="warning" nzShowIcon [nzMessage]="I18N.Messaging.disconnected" />
         }
         <ng-template #unreadExtra>
           <button nz-button
@@ -267,7 +267,7 @@
             nzSize="small"
             [disabled]="!unreadSelectedIds().length"
             (click)="markUnreadRead()">
-            {{ I18N.Messaging?.markRead ?? "标记已读" }}
+            {{ I18N.Messaging.markRead }}
           </button>
           <button nz-button
             nzSize="small"
@@ -277,11 +277,11 @@
           </button>
         </ng-template>
         <st
-          [columns]="unreadColumns"
+          [columns]="unreadColumns()"
           [data]="unreadMessages()"
           [loading]="unreadLoading()"
           [total]="unreadMessages().length"
-          [page]="{ front: true, show: true }"
+          [page]="{ total: I18N.Geex.pagination, front: true, show: true }"
           (change)="onUnreadTableChange($event)"
         />
       </nz-card>

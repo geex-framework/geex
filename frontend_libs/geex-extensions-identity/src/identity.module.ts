@@ -1,13 +1,19 @@
 import { Injector, signal } from "@angular/core";
-import { Apollo, gql } from "apollo-angular";
+import { Apollo, gql, type TypedDocumentNode } from "apollo-angular";
 import { deepCopy } from "@delon/util";
 import { guardedSignal } from "@geexcode/geex-angular";
 import { firstValueFrom } from "rxjs";
 import { GEEX_DEFAULT_SUPER_ADMIN_USER_ID } from "./types";
 import type { IdentityAuthenticationDeps, IdentityModule, IdentityModuleDepsFactory, Org, User } from "./types";
 
-const GQL_ORGS_CACHE = gql`query orgsCache { orgsCache { id orgType code name parentOrgCode } }`;
-const GQL_USERS_CACHE = gql`
+const GQL_ORGS_CACHE: TypedDocumentNode<{ orgsCache: Org[] }, Record<string, never>> = gql`query orgsCache { orgsCache { id orgType code name parentOrgCode } }`;
+type CachedUser = Pick<User, "id" | "username" | "isEnable" | "roleNames" | "roleIds"> & {
+  nickname?: string | null;
+  phoneNumber?: string | null;
+  email?: string | null;
+  avatarFile?: { url: string } | null;
+};
+const GQL_USERS_CACHE: TypedDocumentNode<{ usersCache: CachedUser[] }, Record<string, never>> = gql`
   query usersCache {
     usersCache {
       id
@@ -83,12 +89,11 @@ export function createIdentityModule(injector: Injector, deps: IdentityModuleDep
               _initialized = true;
               return;
             }
-            type OrgsCacheResponse = { data?: { orgsCache?: Org[] | null } | null };
-            const res = (await firstValueFrom(
-              apollo.query<OrgsCacheResponse>({ query: GQL_ORGS_CACHE, fetchPolicy: force ? "network-only" : "cache-first" }),
-            )) as unknown as OrgsCacheResponse;
+            const res = await firstValueFrom(
+              apollo.query({ query: GQL_ORGS_CACHE, fetchPolicy: force ? "network-only" : "cache-first" }),
+            );
             await warmUsersCache(apollo);
-            const orgs = deepCopy(res.data?.orgsCache ?? []) as Org[];
+            const orgs = deepCopy(res.data?.orgsCache ?? []);
             _orgsSignal.set(orgs);
             let allOwned: Org[] = [];
             if (orgs?.length && userData) {

@@ -28,7 +28,7 @@
 
 - 当用例使用 [TestApplicationFactory](Geex.Tests/TestApplicationFactory.cs) 时, 执行者应先读 [IntegrationTestDataCleaner](Geex.Tests/IntegrationTestDataCleaner.cs). 初始化时清理器从输出目录的 `appsettings.json`/`appsettings.Test.json` 和环境变量依次取值, 可删除配置的 MongoDB 库/清空 Redis 逻辑库/递归删除 Blob 目录. 启动前逐项确认实际实例/库名或库号/目录绝对路径和清理权限.
 - 当 `PIMS_TEST_DATABASE` 为 `pims-flow-api` 时, 清理器跳过上述操作. 执行者应核实资源确由 PIMS 固定执行器准备和回收.
-- 当用例使用独立工厂或直接创建客户端时, 执行者应另查其连接与清理路径. [审批工厂](Geex.Tests/FeatureTests/ApprovalFlowLifecycle.Tests.cs) 使用独立的 MongoDB 和 Redis 配置, [SessionTest](Geex.Tests/FeatureTests/UnitOfWork.Tests.cs) 会删除默认连接上 `tests` 库的 `collection1` 集合.
+- 当用例使用独立工厂或直接创建客户端时, 执行者应另查其连接与清理路径. [审批工厂](Geex.Tests/FeatureTests/ApprovalFlowLifecycle.Tests.cs) 使用独立的 MongoDB 和 Redis 配置, [事务用例](Geex.Tests/FeatureTests/UnitOfWork.Tests.cs) 会在测试宿主数据库内清理 `SessionTest` 和 `TestEntity` 集合.
 - 如果无法确认隔离或共享资源的使用及清理授权, 执行者应暂停依赖该资源的用例, 记录阻塞, 继续不依赖该资源的验证.
 
 ## 按行为选择回归
@@ -41,3 +41,14 @@
 | 下载认证/响应 | 在 [Backups 测试工程](Geex.Extensions.Backups/tests/Geex.Extensions.Backups.Tests.csproj) 用 `FullyQualifiedName~DownloadResponseTests` 单独选择[下载回归](Geex.Extensions.Backups/tests/DownloadResponseTests.cs). 该组以回环 HTTP/测试会话/替身查询验证响应, 应用登录及图片预览另从宿主验证. |
 | 备份生命周期 | 按 [Backups 测试说明](Geex.Extensions.Backups/TESTING.md) 和 [执行脚本](../scripts/testing/test-backups.ps1) 选择后端/前端或两端. 发布工作流只运行其中一部分后端用例. |
 | 收藏接口/前端操作 | 按 [Favorites 验证说明](Geex.Extensions.Favorites/README.md) 从本次宿主导出 Schema, 交给 [前端契约测试](../frontend_libs/AGENTS.md) 使用. |
+
+## 两个测试宿主的执行顺序
+
+当运行 Geex.Tests 的默认工厂和审批工厂时, 执行者应为每个工厂启动独立的测试进程. 两个宿主使用独立的模块注册和数据库, 同一进程中的 MongoDB 类型映射会相互影响. 在已构建 Release 且已确认两套隔离数据源后, 从仓库根分开运行以下命令.
+
+```powershell
+dotnet test framework_modules/Geex.Tests/Geex.Tests.csproj -c Release --no-build --no-restore --filter 'FullyQualifiedName!~ApprovalFlowLifecycleTests&FullyQualifiedName!~FavoritesTests'
+dotnet test framework_modules/Geex.Tests/Geex.Tests.csproj -c Release --no-build --no-restore --filter 'FullyQualifiedName~ApprovalFlowLifecycleTests|FullyQualifiedName~FavoritesTests'
+```
+
+当测试范围排除性能时, 执行者应在第一条命令的筛选表达式中追加 `&Category!=Performance`. 大文件上传的内容回读保留在常规验证中.

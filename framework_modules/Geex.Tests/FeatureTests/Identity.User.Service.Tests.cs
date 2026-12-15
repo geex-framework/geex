@@ -1,5 +1,6 @@
 using Geex.Extensions.Identity;
 using Geex.Extensions.Identity.Requests;
+using Geex.Extensions.Requests.Accounting;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.Extensions.DependencyInjection;
 using Shouldly;
@@ -15,6 +16,47 @@ namespace Geex.Tests.FeatureTests
     {
         public IdentityUserServiceTests(TestApplicationFactory factory) : base(factory)
         {
+        }
+
+        [Theory]
+        [InlineData(false)]
+        [InlineData(true)]
+        public async Task PhoneRegistrationPreservesOptionalContactEmail(bool includeEmail)
+        {
+            var phone = $"139{Random.Shared.Next(10000000, 100000000)}";
+            var email = includeEmail ? $"{phone}@example.org" : null;
+            using (var scope = ScopedService.CreateScope())
+            {
+                var uow = scope.ServiceProvider.GetRequiredService<IUnitOfWork>();
+                await uow.Request(new RegisterUserRequest
+                {
+                    Username = phone,
+                    PhoneNumber = phone,
+                    Password = "Password123!".ToMd5(),
+                    Email = email,
+                });
+                await uow.SaveChanges();
+            }
+
+            using var verify = ScopedService.CreateScope();
+            var user = verify.ServiceProvider.GetRequiredService<IUnitOfWork>().Query<User>().Single(x => x.Username == phone);
+            user.Email.ShouldBe(email);
+            user.PhoneNumber.ShouldBe(phone);
+            user.IsEnable.ShouldBeTrue();
+        }
+
+        [Fact]
+        public async Task CreatingAnAccountWithOnlyAUsernameLeavesContactInformationEmpty()
+        {
+            using var scope = ScopedService.CreateScope();
+            var uow = scope.ServiceProvider.GetRequiredService<IUnitOfWork>();
+            var user = await uow.Request(new CreateUserRequest
+            {
+                Username = $"local_{ObjectId.GenerateNewId()}",
+                Password = "Password123!".ToMd5(),
+            });
+            user.Email.ShouldBeNull();
+            user.PhoneNumber.ShouldBeNull();
         }
 
         [Fact]

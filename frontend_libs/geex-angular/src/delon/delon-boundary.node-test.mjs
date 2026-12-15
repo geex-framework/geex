@@ -58,8 +58,8 @@ describe("delon override hooks", () => {
 
   it("RoutedEditComponent exposes dirty / confirm hooks", () => {
     const src = fs.readFileSync(path.join(__dirname, "base/routed-edit.component.base.ts"), "utf8");
-    assert.match(src, /isEntityDirty/);
-    assert.match(src, /unsavedConfirmTitle/);
+    assert.match(src, /GeexEditDraft/);
+    assert.match(src, /canLeave/);
   });
 
   it("ModalComponentBase exposes afterClose", () => {

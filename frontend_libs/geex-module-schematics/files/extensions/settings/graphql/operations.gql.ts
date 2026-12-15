@@ -29,11 +29,6 @@ export type settingsVariables = Types.Exact<{
 
 export type settingsResult = { __typename?: 'Query', settings?: { __typename?: 'SettingsCollectionSegment', totalCount: number, items?: Array<{ __typename?: 'Setting', id: string, name: Types.SettingDefinition, value?: any | null, scope: Types.SettingScopeEnumeration, scopedKey?: string | null, validScopes: Array<Types.SettingScopeEnumeration>, canRestoreTenantInheritance: boolean } | null> | null, pageInfo: { __typename?: 'CollectionSegmentInfo', hasPreviousPage: boolean, hasNextPage: boolean } } | null };
 
-export type activeSettingsVariables = Types.Exact<{ [key: string]: never; }>;
-
-
-export type activeSettingsResult = { __typename?: 'Query', activeSettings: Array<{ __typename?: 'Setting', id: string, name: Types.SettingDefinition, value?: any | null }> };
-
 export type SettingBrief = { __typename?: 'Setting', id: string, name: Types.SettingDefinition, value?: any | null };
 
 export type SettingDetail = { __typename?: 'Setting', scope: Types.SettingScopeEnumeration, scopedKey?: string | null, validScopes: Array<Types.SettingScopeEnumeration>, canRestoreTenantInheritance: boolean };
@@ -82,10 +77,3 @@ export const settings = gql`
     ${SettingBrief}
 ${SettingDetail}
 ${PageInfo}` as unknown as DocumentNode<settingsResult, settingsVariables>;
-export const activeSettings = gql`
-    query activeSettings {
-  activeSettings {
-    ...SettingBrief
-  }
-}
-    ${SettingBrief}` as unknown as DocumentNode<activeSettingsResult, activeSettingsVariables>;

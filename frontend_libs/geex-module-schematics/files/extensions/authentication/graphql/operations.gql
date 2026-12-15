@@ -11,12 +11,6 @@ mutation authenticate($request: AuthenticateRequest!) {
   }
 }
 
-mutation federateAuthenticate($code: String!, $loginProvider: LoginProviderEnum!) {
-  federateAuthenticate(request: { code: $code, loginProvider: $loginProvider }) {
-    ...AuthenticateResultFragment
-  }
-}
-
 mutation registerAndSignIn($registerRequest: RegisterUserRequest!, $authenticateRequest: AuthenticateRequest!) {
   register(request: $registerRequest)
   authenticate(request: $authenticateRequest) {
@@ -37,18 +31,4 @@ mutation registerAndSignIn($registerRequest: RegisterUserRequest!, $authenticate
     }
     token
   }
-}
-
-mutation sendSmsCaptcha($phoneOrEmail: ChinesePhoneNumber!) {
-  generateCaptcha(request: { captchaProvider: Sms, smsCaptchaPhoneNumber: $phoneOrEmail }) {
-    captchaType
-    key
-  }
-}
-input ValidateSmsCaptchaRequest {
-  captchaKey: String!
-  captchaCode: String!
-}
-mutation validateSmsCaptcha($captchaKey: String!, $captchaCode: String!) {
-  validateCaptcha(request: { captchaProvider: Sms, captchaKey: $captchaKey, captchaCode: $captchaCode })
 }

@@ -9,8 +9,5 @@ export const GEEX_PROFILE_PATH = new InjectionToken<string>("GEEX_PROFILE_PATH",
   factory: () => "/identity/me",
 });
 
-/** Header profile menu label (default 个人中心). */
-export const GEEX_PROFILE_LABEL = new InjectionToken<string>("GEEX_PROFILE_LABEL", {
-  providedIn: "root",
-  factory: () => "个人中心",
-});
+/** Header profile menu label override. */
+export const GEEX_PROFILE_LABEL = new InjectionToken<string>("GEEX_PROFILE_LABEL");

@@ -1,29 +1,54 @@
-<page-header [title]="I18N.Payments.listTitle" [autoBreadcrumb]="true" />
-<nz-card [nzBordered]="false">
-  <nz-tabset [nzSelectedIndex]="tabIndex()" (nzSelectedIndexChange)="onTabChange($event)">
-    <nz-tab [nzTitle]="I18N.Payments.tabPayments">
-      <st
-        [columns]="paymentColumns"
-        [data]="paymentData()"
-        [loading]="loading()"
-        [total]="paymentTotal()"
-        [pi]="paymentPageIndex"
-        [ps]="paymentPageSize"
-        [page]="{ front: false }"
-        (change)="onPaymentTableChange($event)"
-      />
-    </nz-tab>
-    <nz-tab [nzTitle]="I18N.Payments.tabRefunds">
-      <st
-        [columns]="refundColumns"
-        [data]="refundData()"
-        [loading]="loading()"
-        [total]="refundTotal()"
-        [pi]="refundPageIndex"
-        [ps]="refundPageSize"
-        [page]="{ front: false }"
-        (change)="onRefundTableChange($event)"
-      />
-    </nz-tab>
-  </nz-tabset>
-</nz-card>
+<list-page-layout [title]="I18N.Payments.listTitle" [loading]="loading()" [data]="data()" [total]="total()"
+                  [pi]="params().pi" [ps]="params().ps" [columns]="columns()" [multiSort]="false"
+                  (refresh)="refresh()" (tableChange)="tableChange($event)">
+  <ng-template #headerExtra>
+    <button nz-button nzType="primary" (click)="openCreatePayment()">{{ I18N.Payments.createPayment }}</button>
+    <button nz-button class="ml-sm" (click)="openCreateRefund()">{{ I18N.Payments.createRefund }}</button>
+  </ng-template>
+  <ng-template #headerTab>
+    <nz-tabset [nzSelectedIndex]="params().refund ? 1 : 0" (nzSelectedIndexChange)="onTabChange($event)">
+      <nz-tab [nzTitle]="I18N.Payments.tabPayments" />
+      <nz-tab [nzTitle]="I18N.Payments.tabRefunds" />
+    </nz-tabset>
+  </ng-template>
+</list-page-layout>
+
+<ng-template #createPaymentTpl>
+  <form nz-form [formGroup]="createPaymentForm" nzLayout="vertical">
+    <nz-form-item>
+      <nz-form-label nzRequired>{{ I18N.Payments.fieldAmount }}</nz-form-label>
+      <nz-form-control>
+        <input nz-input type="number" formControlName="amount" />
+      </nz-form-control>
+    </nz-form-item>
+    <nz-form-item>
+      <nz-form-label>{{ I18N.Payments.fieldSubject }}</nz-form-label>
+      <nz-form-control>
+        <input nz-input formControlName="subject" />
+      </nz-form-control>
+    </nz-form-item>
+    <nz-form-item>
+      <nz-form-label>{{ I18N.Payments.fieldBusinessOrderId }}</nz-form-label>
+      <nz-form-control>
+        <input nz-input formControlName="businessOrderId" />
+      </nz-form-control>
+    </nz-form-item>
+  </form>
+</ng-template>
+
+<ng-template #createRefundTpl>
+  <form nz-form [formGroup]="createRefundForm" nzLayout="vertical">
+    <nz-form-item>
+      <nz-form-label nzRequired>{{ I18N.Payments.fieldClientSn }}</nz-form-label>
+      <nz-form-control>
+        <input nz-input formControlName="clientSn" />
+      </nz-form-control>
+    </nz-form-item>
+    <nz-form-item>
+      <nz-form-label nzRequired>{{ I18N.Payments.fieldAmount }}</nz-form-label>
+      <nz-form-control>
+        <input nz-input type="number" formControlName="amount" />
+      </nz-form-control>
+    </nz-form-item>
+  </form>
+</ng-template>

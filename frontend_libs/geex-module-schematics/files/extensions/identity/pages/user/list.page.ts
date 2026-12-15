@@ -113,7 +113,7 @@ export class UserListPage extends RoutedListComponent<UserListParams, UserList> 
       className: ["text-center"],
     },
     {
-      title: "Id",
+      title: this.I18N.Identity.user.columnId,
       index: "id",
       className: ["text-center"],
       sort: { key: "id", default: this.params().sort?.id },
@@ -164,7 +164,7 @@ export class UserListPage extends RoutedListComponent<UserListParams, UserList> 
         {
           icon: "edit",
           text: this.I18N.Common.action.edit,
-          click: item => this.router.navigate(["edit", item.id], { relativeTo: this.route }),
+          click: item => this.tabs.open(["edit", item.id], { relativeTo: this.route }),
           acl: AppPermission.identity_mutation_editUser,
         },
         {
@@ -177,10 +177,9 @@ export class UserListPage extends RoutedListComponent<UserListParams, UserList> 
       className: ["text-center"],
     },
   ]);
-  override selectedData = signal<UserList[]>([]);
 
   createUser() {
-    this.router.navigate(["edit"], { relativeTo: this.route });
+    this.tabs.open(["edit"], { relativeTo: this.route });
   }
 
   private async delete(item: UserList) {

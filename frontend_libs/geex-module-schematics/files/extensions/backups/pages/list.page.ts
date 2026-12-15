@@ -1,4 +1,4 @@
-import { Component, DestroyRef, inject, OnInit, signal, TemplateRef, ViewChild } from "@angular/core";
+import { computed, Component, DestroyRef, inject, OnInit, signal, TemplateRef, ViewChild } from "@angular/core";
 import { Router, NavigationEnd } from "@angular/router";
 import { OAuthService } from "angular-oauth2-oidc";
 import { Subscription } from "rxjs";
@@ -21,7 +21,6 @@ import { NzDatePickerModule } from "ng-zorro-antd/date-picker";
 import { NzTagModule } from "ng-zorro-antd/tag";
 import { NzAlertModule } from "ng-zorro-antd/alert";
 import { NzEmptyModule } from "ng-zorro-antd/empty";
-import type zhCN from "../i18n/zh-CN";
 
 type BackupQuery = { filter: Record<string, unknown>; pageIndex: number; pageSize: number };
 type BackupAction = { kind: "start" | "expire"; id?: string; force?: boolean };
@@ -35,7 +34,8 @@ type BackupAction = { kind: "start" | "expire"; id?: string; force?: boolean };
   styleUrl: "./list.page.less",
 })
 export class BackupsListPage implements OnInit {
-  readonly text = (inject(GEEX_I18N) as { Backups: typeof zhCN }).Backups;
+  readonly I18N = inject(GEEX_I18N);
+  get text() { return this.I18N.Backups; }
   readonly acl = inject(ACLService);
   private readonly message = inject(NzMessageService);
   private readonly modal = inject(NzModalService);
@@ -80,7 +80,7 @@ export class BackupsListPage implements OnInit {
   readonly statusColors: Record<BackupStatus, string> = {
     Running: "processing", Succeeded: "success", Failed: "error", Cancelled: "warning", Expired: "default",
   };
-  readonly columns: STColumn<Backup>[] = [
+  readonly columns = computed<STColumn<Backup>[]>(() => [
     { title: this.text.database, render: "database", width: 160 },
     { title: this.text.source, render: "source", width: 120 },
     { title: this.text.status, render: "status", width: 180 },
@@ -88,7 +88,7 @@ export class BackupsListPage implements OnInit {
     { title: this.text.execution, render: "execution", width: 220 },
     { title: this.text.archive, render: "archive", width: 150 },
     { title: this.text.actions, render: "actions", width: 200 },
-  ];
+  ]);
 
   ngOnInit(): void {
     this.subscriptions.add(this.router.events.subscribe(event => {

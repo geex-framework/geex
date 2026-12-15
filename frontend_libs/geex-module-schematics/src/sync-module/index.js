@@ -1,12 +1,12 @@
 const { strings } = require("@angular-devkit/core");
-const { ensureFavoritesDependency } = require("../favorites-dependency");
+const { ensureExtensionDependencies } = require("../extension-dependencies");
 const {
   chain,
   MergeStrategy,
   mergeWith,
   SchematicsException,
 } = require("@angular-devkit/schematics");
-const { packageVersion, OVERLAY_TEMPLATES, templateSource } = require("../template-utils");
+const { packageVersion, isInstalledTemplate, templateSource } = require("../template-utils");
 
 function readManifest(tree) {
   const manifestPath = ".geex/modules.json";
@@ -40,7 +40,7 @@ function syncOneModule(options, name) {
     }
 
     const selectedTemplate = manifestEntry.template;
-    if (selectedTemplate !== "blank" && !OVERLAY_TEMPLATES.has(selectedTemplate)) {
+    if (!isInstalledTemplate(selectedTemplate)) {
       throw new SchematicsException(
         `Unknown template '${selectedTemplate}' for '${name}' in ${manifestPath}. Set the template to its installed extension name or 'blank'.`,
       );
@@ -69,7 +69,7 @@ function syncOneModule(options, name) {
       );
     }
     rules.push(t => {
-      ensureFavoritesDependency(t, name);
+      ensureExtensionDependencies(t, selectedTemplate);
       const nextManifest = JSON.parse(t.read(manifestPath).toString("utf8"));
       nextManifest.modules[name] = {
         ...nextManifest.modules[name],

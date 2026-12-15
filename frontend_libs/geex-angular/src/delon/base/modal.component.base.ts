@@ -1,3 +1,4 @@
+import { GEEX_I18N } from "../tokens";
 import { inject } from "@angular/core";
 import { NzModalRef } from "ng-zorro-antd/modal";
 
@@ -6,7 +7,7 @@ import { NzModalRef } from "ng-zorro-antd/modal";
  * NzModalRef is required; only use for modal-hosted components.
  */
 export abstract class ModalComponentBase {
-  title = "新增";
+  title = inject(GEEX_I18N).Geex.create;
   loading = false;
   protected nzModalRef = inject(NzModalRef);
 

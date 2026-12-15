@@ -18,6 +18,7 @@ import { en_US as zorroEnUS, NzI18nService, zh_CN as zorroZhCN } from "ng-zorro-
 import { BehaviorSubject, Observable } from "rxjs";
 import { filter } from "rxjs/operators";
 
+import { currentDictionary, I18N } from "./geex-i18n-dictionary";
 import { GEEX_I18N_PACKS } from "./tokens";
 import type { LangObject } from "./types";
 
@@ -51,12 +52,11 @@ const LANGS: { [key: string]: LangData } = {
   },
 };
 
-/** Mutable kiwi dictionary; host may re-export as `I18N`. */
-export let I18N: LangObject<any>;
+export { I18N };
 
 function attachGetter([key, value]: [string, unknown]): unknown {
   const parentKey = key;
-  if (value instanceof Object) {
+  if (value !== null && typeof value === "object") {
     const langObj = value as LangObject<object>;
     Object.entries(value as object).forEach(([childKey, childValue]) =>
       attachGetter([`${key}.${childKey}`, childValue]),
@@ -66,7 +66,7 @@ function attachGetter([key, value]: [string, unknown]): unknown {
       if (result != undefined) {
         return result as string;
       }
-      if (notFoundValue != undefined || notFoundValue != null) {
+      if (notFoundValue != null) {
         return notFoundValue;
       }
       return `${parentKey}.${childKey}`;
@@ -104,14 +104,14 @@ export class GeexI18nService implements AlainI18NService {
   constructor() {
     this.kiwiLangs = this.packs ?? {};
     attachGettersToPacks(this.kiwiLangs);
-    I18N = kiwiIntl.init(DEFAULT, this.kiwiLangs as any);
 
     const lans = this._langs.map(item => item.code);
     this.translate.addLangs(lans);
 
     const defaultLan = this.getDefaultLang().toLowerCase();
     this._default = lans.includes(defaultLan) ? defaultLan : DEFAULT;
-    this.use(this._default);
+    this.updateLangData(this._default);
+    this.translate.use(this._default).subscribe(() => this.change$.next(this._default));
   }
 
   /** Current kiwi dictionary (also mirrored by module `I18N`). */
@@ -132,7 +132,7 @@ export class GeexI18nService implements AlainI18NService {
     this.nzI18nService.setLocale(item.zorro);
     this.nzI18nService.setDateLocale(item.date);
     this.delonLocaleService.setLocale(item.delon);
-    I18N = kiwiIntl.init(lang, this.kiwiLangs as any);
+    currentDictionary.set(kiwiIntl.init(lang, this.kiwiLangs as any));
   }
 
   get change(): Observable<string> {
@@ -141,10 +141,13 @@ export class GeexI18nService implements AlainI18NService {
 
   merge(translations: object): void {
     merge(this.kiwiLangs, translations);
+    attachGettersToPacks(this.kiwiLangs);
+    currentDictionary.set(kiwiIntl.init(this.currentLang, this.kiwiLangs as any));
   }
 
   use(lang: string): void {
-    lang = lang || this.translate.getDefaultLang() || this._default;
+    lang = (lang || this.translate.getDefaultLang() || this._default).toLowerCase();
+    if (!Object.hasOwn(LANGS, lang)) lang = DEFAULT;
     if (this.currentLang === lang) {
       return;
     }
@@ -172,6 +175,3 @@ export class GeexI18nService implements AlainI18NService {
     return this.translate.currentLang || this.translate.getDefaultLang() || this._default;
   }
 }
-
-/** Host-compatible alias. */
-export { GeexI18nService as I18NService };

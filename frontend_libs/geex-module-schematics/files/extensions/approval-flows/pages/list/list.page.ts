@@ -1,6 +1,6 @@
-import { Component, inject } from "@angular/core";
+import { computed, Component, inject } from "@angular/core";
 import type { STColumn } from "@delon/abc/st";
-import { GeexTabService, ListPageLayoutComponent, RoutedListComponent, type RouteParamsMappings } from "@geexcode/geex-angular";
+import { ListPageLayoutComponent, RoutedListComponent, type RouteParamsMappings } from "@geexcode/geex-angular";
 
 import { StartApprovalFlowService } from "../../components/start-flow/start-flow.component";
 import {
@@ -28,7 +28,6 @@ interface TemplateListParams {
   templateUrl: "./list.page.html",
 })
 export class ApprovalFlowTemplateListPage extends RoutedListComponent<TemplateListParams, ApprovalFlowTemplateDetail> {
-  private readonly tabs = inject(GeexTabService);
   private readonly startFlow = inject(StartApprovalFlowService);
   tags: string[] = [];
   override routeParamsMappings: RouteParamsMappings<TemplateListParams> = {
@@ -39,22 +38,22 @@ export class ApprovalFlowTemplateListPage extends RoutedListComponent<TemplateLi
     filterOrgCodes: { position: "queryParams", default: [] },
   };
 
-  override readonly columns: Array<STColumn<ApprovalFlowTemplateDetail>> = [
+  override readonly columns = computed<STColumn<ApprovalFlowTemplateDetail>[]>(() => [
     { title: this.I18N.ApprovalFlows.name, index: "name" },
     { title: this.I18N.ApprovalFlows.description, index: "description" },
-    { title: "流程分类", format: item => item.tags.join(" / ") },
+    { title: this.I18N.ApprovalFlows.tags.label, format: item => item.tags.join(" / ") },
     { title: this.I18N.ApprovalFlows.orgCode, index: "orgCode" },
     { title: this.I18N.ApprovalFlows.nodes, index: "nodes.length", type: "number" },
     { title: this.I18N.ApprovalFlows.createdOn, index: "createdOn", type: "date" },
     {
       title: this.I18N.ApprovalFlows.actions,
       buttons: [
-        { text: "发起审批", click: item => this.startFlow.open({ templateId: item.id }) },
+        { text: this.I18N.ApprovalFlows.start.open, click: item => this.startFlow.open({ templateId: item.id }) },
         { text: this.I18N.Common.action.edit, click: item => this.tabs.open(["/approval-flows/edit", item.id]) },
         { text: this.I18N.Common.action.delete, type: "del", click: item => this.delete(item.id) },
       ],
     },
-  ];
+  ]);
 
   override async ngOnInit(): Promise<void> {
     await super.ngOnInit();
