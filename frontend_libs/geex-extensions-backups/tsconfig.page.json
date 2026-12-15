@@ -35,6 +35,7 @@
     }
   },
   "files": [
+    "tests/page-host.d.ts",
     "../geex-module-schematics/files/extensions/backups/pages/list.page.ts"
   ],
   "include": []

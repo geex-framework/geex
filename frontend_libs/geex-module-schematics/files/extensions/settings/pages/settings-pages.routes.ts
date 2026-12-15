@@ -18,7 +18,7 @@ const initSfCodeEditorWidget = {
 const editSettingRoute = {
   component: SettingEditComponent,
   canActivate: [aclCanActivate],
-  data: { guard: AppPermission.settings_mutation_editSetting, guard_url: "/exception/403" },
+  data: { pageIcon: "edit", guard: AppPermission.settings_mutation_editSetting, guard_url: "/exception/403" },
   canDeactivate: [canLeaveGeexEdit],
   resolve: initSfCodeEditorWidget,
 };
@@ -28,6 +28,6 @@ export const settingsPagesRoutes: Routes = [
     path: "",
     component: SettingListComponent,
   },
-  { path: "edit", ...editSettingRoute },
+  { path: "edit", redirectTo: "", pathMatch: "full" },
   { path: "edit/:name", ...editSettingRoute },
 ];

@@ -1,4 +1,4 @@
-<list-page-layout [title]="I18N.BlobStorage.title"
+<list-page-layout [selection]="selection" [title]="I18N.BlobStorage.title"
                   [loading]="loading()"
                   [total]="total()"
                   [data]="data()"
@@ -8,30 +8,19 @@
                   [multiSort]="false"
                   (refresh)="refresh()"
                   (tableChange)="tableChange($event)">
-  <form filters [formGroup]="paramsForm"
-        nz-form
-        nzLayout="inline">
-    <nz-form-item>
-      <nz-form-label>{{ I18N.BlobStorage.fileName }}</nz-form-label>
-      <nz-form-control>
-        <input nz-input
-               formControlName="filterText"
-               [placeholder]="I18N.BlobStorage.fileName"
-               (keyup.enter)="search()" />
-      </nz-form-control>
-    </nz-form-item>
-    <nz-form-item>
-      <button nz-button
-              nzType="primary"
-              type="button"
-              (click)="search()">
-        <i nz-icon
-           nzType="search"
-           nzTheme="outline"></i>{{ I18N.Common.action.search }}
-      </button>
-    </nz-form-item>
+  <form filters nz-form nzLayout="inline" [formGroup]="paramsForm" (ngSubmit)="search()">
+    <geex-filter-bar (resetFilters)="reset()">
+      <nz-form-item>
+        <nz-form-label>{{ I18N.BlobStorage.fileName }}</nz-form-label>
+        <nz-form-control>
+          <input nz-input
+                 formControlName="filterText"
+                 [placeholder]="I18N.BlobStorage.fileName" />
+        </nz-form-control>
+      </nz-form-item>
+    </geex-filter-bar>
   </form>
-  <ng-template #headerExtra>
+  <ng-template #headerAction>
     <button nz-button
             nzType="primary"
             type="button"

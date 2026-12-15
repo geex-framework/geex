@@ -1,5 +1,5 @@
-import * as i0 from '@angular/core';
-import { WritableSignal, Signal, Injector, Provider, InjectionToken, EnvironmentProviders, ChangeDetectorRef, OnInit, OnDestroy, TemplateRef, Type, ExtendedSignal, CreateSignalOptions } from '@angular/core';
+import * as _angular_core from '@angular/core';
+import { WritableSignal, Signal, Injector, Provider, InjectionToken, EnvironmentProviders, ChangeDetectorRef, OnInit, OnDestroy, Type, TemplateRef, ExtendedSignal, CreateSignalOptions } from '@angular/core';
 import { HttpContextToken, HttpInterceptor, HttpRequest, HttpResponseBase, HttpHandler, HttpHeaders, HttpEvent } from '@angular/common/http';
 import { InMemoryCache, TypePolicies, ApolloLink, ApolloClient, OperationVariables, TypedDocumentNode } from '@apollo/client';
 import { ApolloBase, Apollo, TypedDocumentNode as TypedDocumentNode$1 } from 'apollo-angular';
@@ -8,19 +8,20 @@ import * as rxjs from 'rxjs';
 import { Observable, ObservableInput, ObservedValueOf } from 'rxjs';
 import * as ng_zorro_antd_modal from 'ng-zorro-antd/modal';
 import { ModalOptions, NzModalService, NzModalRef } from 'ng-zorro-antd/modal';
+import { AbstractControl, FormGroup, FormControl, FormBuilder, FormArray, AbstractControlOptions } from '@angular/forms';
 import { AuthConfig, OAuthService } from 'angular-oauth2-oidc';
 import { TranslateLoader, TranslationObject } from '@ngx-translate/core';
+import * as _delon_theme from '@delon/theme';
 import { AlainI18NService, ModalHelper, TitleService } from '@delon/theme';
 import { DocumentNode } from 'graphql';
 import { NzNotificationService } from 'ng-zorro-antd/notification';
-import { FormGroup, FormControl, FormBuilder, FormArray, AbstractControlOptions } from '@angular/forms';
 import { Router, NavigationExtras, UrlTree, CanDeactivateFn, Params, ActivatedRoute, ActivatedRouteSnapshot, DetachedRouteHandle, RouteReuseStrategy, Data, Route, NavigationEnd } from '@angular/router';
 import { ACLService, ACLCanType } from '@delon/acl';
 import { NzMessageService } from 'ng-zorro-antd/message';
 import { Location } from '@angular/common';
-import { ReuseTabService, ReuseTabStrategy, ReuseTabCached, provideReuseTabConfig } from '@delon/abc/reuse-tab';
+import { ReuseTabService, ReuseTabStrategy, ReuseTabCached, ReuseItem, provideReuseTabConfig } from '@delon/abc/reuse-tab';
 import { LoadingService } from '@delon/abc/loading';
-import { STChange, STData, STColumn, STExportOptions } from '@delon/abc/st';
+import { STChange, STData, STColumn, STPage, STExportOptions } from '@delon/abc/st';
 import { List } from 'linqts-camelcase';
 import { ToSignalOptions } from '@angular/core/rxjs-interop';
 import { Maybe } from 'graphql/jsutils/Maybe';
@@ -54,8 +55,8 @@ declare class GeexSubscriptionConnection {
     private readonly state;
     readonly changes: rxjs.Observable<SubscriptionConnectionState>;
     update(state: SubscriptionConnectionState): void;
-    static ɵfac: i0.ɵɵFactoryDeclaration<GeexSubscriptionConnection, never>;
-    static ɵprov: i0.ɵɵInjectableDeclaration<GeexSubscriptionConnection>;
+    static ɵfac: _angular_core.ɵɵFactoryDeclaration<GeexSubscriptionConnection, never>;
+    static ɵprov: _angular_core.ɵɵInjectableDeclaration<GeexSubscriptionConnection>;
 }
 
 type GeexTypePolicies = TypePolicies | Record<string, unknown>;
@@ -161,13 +162,14 @@ declare class GeexMutation {
     private readonly apollo;
     private readonly message;
     private readonly busy;
-    readonly pending: i0.Signal<boolean>;
+    readonly pending: _angular_core.Signal<boolean>;
     run<TData, TVariables extends OperationVariables>(mutation: TypedDocumentNode<TData, TVariables>, variables: NoInfer<TVariables>, confirmed: (data: NonNullable<Apollo.MutateResult<TData>["data"]>) => boolean): Promise<NonNullable<Apollo.MutateResult<TData>["data"]> | undefined>;
     run<T>(execute: () => Promise<T>, confirmed: (value: NonNullable<T>) => boolean): Promise<NonNullable<T> | undefined>;
     private execute;
     private confirming;
     private readonly modal;
-    openForm({ submit, ...options }: Pick<ModalOptions, "nzTitle" | "nzContent" | "nzOkText" | "nzCancelText"> & {
+    openForm({ form, submit, ...options }: Pick<ModalOptions, "nzTitle" | "nzContent" | "nzOkText" | "nzCancelText"> & {
+        form?: AbstractControl;
         submit: () => Promise<boolean>;
     }): ng_zorro_antd_modal.NzModalRef<any, any>;
     confirmBatch<T>(operation: BatchOperationName, rows: ReadonlyArray<{
@@ -255,8 +257,8 @@ declare class GeexStartupService {
     private resolveAuthUser;
     private trySwitchTenant;
     private ensureSessionWatch;
-    static ɵfac: i0.ɵɵFactoryDeclaration<GeexStartupService, never>;
-    static ɵprov: i0.ɵɵInjectableDeclaration<GeexStartupService>;
+    static ɵfac: _angular_core.ɵɵFactoryDeclaration<GeexStartupService, never>;
+    static ɵprov: _angular_core.ɵɵInjectableDeclaration<GeexStartupService>;
 }
 
 declare function provideGeexStartup(options: GeexStartupOptions): Array<Provider | EnvironmentProviders>;
@@ -283,8 +285,8 @@ declare function mergeGeexI18nPacks<T extends Record<string, unknown>>(base: T, 
 declare class GeexTranslateLoader implements TranslateLoader {
     private readonly packs;
     getTranslation(lang: string): Observable<TranslationObject>;
-    static ɵfac: i0.ɵɵFactoryDeclaration<GeexTranslateLoader, never>;
-    static ɵprov: i0.ɵɵInjectableDeclaration<GeexTranslateLoader>;
+    static ɵfac: _angular_core.ɵɵFactoryDeclaration<GeexTranslateLoader, never>;
+    static ɵprov: _angular_core.ɵɵInjectableDeclaration<GeexTranslateLoader>;
 }
 
 declare const geexI18nPacks: {
@@ -300,7 +302,22 @@ declare const geexI18nPacks: {
             save: string;
             back: string;
             refresh: string;
+            selectAll: string;
+            selectAllHint: string;
+            crossSelection: string;
+            pickFailed: string;
+            export: string;
+            exportFailed: string;
+            query: string;
+            resetFilters: string;
+            activeFilters: string;
+            yes: string;
+            no: string;
             selection: string;
+            clearSelection: string;
+            expandFilters: string;
+            collapseFilters: string;
+            cancel: string;
             pagination: string;
             confirm: string;
             session: {
@@ -371,7 +388,22 @@ declare const geexI18nPacks: {
             save: string;
             back: string;
             refresh: string;
+            selectAll: string;
+            selectAllHint: string;
+            crossSelection: string;
+            pickFailed: string;
+            export: string;
+            exportFailed: string;
+            query: string;
+            resetFilters: string;
+            activeFilters: string;
+            yes: string;
+            no: string;
             selection: string;
+            clearSelection: string;
+            expandFilters: string;
+            collapseFilters: string;
+            cancel: string;
             pagination: string;
             confirm: string;
             session: {
@@ -489,8 +521,8 @@ declare class GeexI18nService implements AlainI18NService {
     fanyi(key: string, interpolateParams?: {}): any;
     get defaultLang(): string;
     get currentLang(): string;
-    static ɵfac: i0.ɵɵFactoryDeclaration<GeexI18nService, never>;
-    static ɵprov: i0.ɵɵInjectableDeclaration<GeexI18nService>;
+    static ɵfac: _angular_core.ɵɵFactoryDeclaration<GeexI18nService, never>;
+    static ɵprov: _angular_core.ɵɵInjectableDeclaration<GeexI18nService>;
 }
 
 interface GeexI18nProvideOptions {
@@ -519,8 +551,8 @@ declare class GeexAuthLogout {
     private readonly afterLoginNavigate;
     private readonly cancelDocument;
     logout(): Promise<void>;
-    static ɵfac: i0.ɵɵFactoryDeclaration<GeexAuthLogout, never>;
-    static ɵprov: i0.ɵɵInjectableDeclaration<GeexAuthLogout>;
+    static ɵfac: _angular_core.ɵɵFactoryDeclaration<GeexAuthLogout, never>;
+    static ɵprov: _angular_core.ɵɵInjectableDeclaration<GeexAuthLogout>;
 }
 
 /** Convert the exact user input once at the Identity / Authentication request boundary. */
@@ -604,8 +636,8 @@ declare class GeexHttpInterceptor implements HttpInterceptor {
     }): void;
     handleGraphQLNetworkError(networkError: unknown): void;
     intercept(req: HttpRequest<any>, next: HttpHandler): Observable<HttpEvent<any>>;
-    static ɵfac: i0.ɵɵFactoryDeclaration<GeexHttpInterceptor, never>;
-    static ɵprov: i0.ɵɵInjectableDeclaration<GeexHttpInterceptor>;
+    static ɵfac: _angular_core.ɵɵFactoryDeclaration<GeexHttpInterceptor, never>;
+    static ɵprov: _angular_core.ɵɵInjectableDeclaration<GeexHttpInterceptor>;
 }
 
 interface GeexHttpProvideOptions {
@@ -670,8 +702,8 @@ declare class DebuggerBlockerService {
     init(): void;
     private blockDebugger;
     private disableDevToolsShortcuts;
-    static ɵfac: i0.ɵɵFactoryDeclaration<DebuggerBlockerService, never>;
-    static ɵprov: i0.ɵɵInjectableDeclaration<DebuggerBlockerService>;
+    static ɵfac: _angular_core.ɵɵFactoryDeclaration<DebuggerBlockerService, never>;
+    static ɵprov: _angular_core.ɵɵInjectableDeclaration<DebuggerBlockerService>;
 }
 
 interface IdentityClaims {
@@ -731,8 +763,8 @@ declare abstract class BusinessComponentBase<TParam = any> {
     I18N: GeexI18n;
     AppPermission: GeexAppPermission;
     can(permission: ACLCanType): boolean;
-    static ɵfac: i0.ɵɵFactoryDeclaration<BusinessComponentBase<any>, never>;
-    static ɵprov: i0.ɵɵInjectableDeclaration<BusinessComponentBase<any>>;
+    static ɵfac: _angular_core.ɵɵFactoryDeclaration<BusinessComponentBase<any>, never>;
+    static ɵprov: _angular_core.ɵɵInjectableDeclaration<BusinessComponentBase<any>>;
 }
 
 /** Bind after loading the record. The reader must include non-form state such as permission selections. */
@@ -748,7 +780,7 @@ declare class GeexEditDraft<T extends object> {
     private readonly modal;
     private readonly lifetime;
     private readonly saving;
-    readonly pending: i0.Signal<boolean>;
+    readonly pending: _angular_core.Signal<boolean>;
     private binding?;
     private confirmation?;
     constructor(unsavedConfirmTitle?: (() => string) | undefined);
@@ -769,8 +801,8 @@ declare abstract class RoutedEditComponent<TParams extends GeexHint<{
     protected bindForm(form: GeexTypedFormGroup<TEditSchema>): void;
     protected get fallbackUrl(): string;
     close(): Promise<void>;
-    static ɵfac: i0.ɵɵFactoryDeclaration<RoutedEditComponent<any, any, any>, never>;
-    static ɵcmp: i0.ɵɵComponentDeclaration<RoutedEditComponent<any, any, any>, "ng-component", never, {}, {}, never, never, true, never>;
+    static ɵfac: _angular_core.ɵɵFactoryDeclaration<RoutedEditComponent<any, any, any>, never>;
+    static ɵcmp: _angular_core.ɵɵComponentDeclaration<RoutedEditComponent<any, any, any>, "ng-component", never, {}, {}, never, never, true, never>;
 }
 
 type EditPage = {
@@ -797,8 +829,8 @@ declare class GeexTabService {
     closeCurrent(options: GeexCloseTabOptions): Promise<boolean>;
     close(url: string, includeNonCloseable?: boolean): Promise<boolean>;
     closeOthers(url: string, rightOnly: boolean, includeNonCloseable?: boolean): Promise<boolean>;
-    static ɵfac: i0.ɵɵFactoryDeclaration<GeexTabService, never>;
-    static ɵprov: i0.ɵɵInjectableDeclaration<GeexTabService>;
+    static ɵfac: _angular_core.ɵɵFactoryDeclaration<GeexTabService, never>;
+    static ɵprov: _angular_core.ɵɵInjectableDeclaration<GeexTabService>;
 }
 
 type ParamMappingValue<TValue> = {
@@ -818,10 +850,10 @@ declare abstract class RoutedComponent<TParams extends {}> extends BusinessCompo
     defaultParams: TParams;
     paramsForm: GeexTypedFormGroup<TParams>;
     params: WritableSignal<TParams>;
-    title: i0.ExtendedWritableSignal<string | undefined>;
+    title: _angular_core.ExtendedWritableSignal<string | undefined>;
     protected cdr: ChangeDetectorRef;
     protected fb: FormBuilder;
-    protected loading: i0.ExtendedWritableSignal<boolean>;
+    protected loading: _angular_core.ExtendedWritableSignal<boolean>;
     protected loadingSrv: LoadingService;
     protected location: Location;
     protected reuseTabSrv: ReuseTabService;
@@ -844,8 +876,39 @@ declare abstract class RoutedComponent<TParams extends {}> extends BusinessCompo
     abstract onRouted(params: TParams): void | Promise<void>;
     paramsToRouteParams(params: TParams): RouteParams;
     protected isEqualToDefault(value: any, defaultValue: any): boolean;
-    static ɵfac: i0.ɵɵFactoryDeclaration<RoutedComponent<any>, never>;
-    static ɵprov: i0.ɵɵInjectableDeclaration<RoutedComponent<any>>;
+    static ɵfac: _angular_core.ɵɵFactoryDeclaration<RoutedComponent<any>, never>;
+    static ɵprov: _angular_core.ɵɵInjectableDeclaration<RoutedComponent<any>>;
+}
+
+interface GeexListPage<T> {
+    items?: readonly (T | null)[] | null;
+    totalCount?: number | null;
+}
+/** One selection per applied query. ST only reports the checked rows on the displayed page. */
+declare class GeexListSelection<T extends {
+    id?: string;
+} = any> {
+    private readonly loadPage?;
+    readonly key: (row: T) => unknown;
+    readonly rows: _angular_core.ExtendedWritableSignal<T[]>;
+    readonly busy: _angular_core.ExtendedWritableSignal<boolean>;
+    readonly ids: _angular_core.Signal<Set<unknown>>;
+    private readonly visible;
+    readonly acrossPages: _angular_core.Signal<boolean>;
+    private scope?;
+    private revision;
+    constructor(loadPage?: ((pi: number, ps: number) => Promise<GeexListPage<T>>) | undefined, key?: (row: T) => unknown);
+    summary(labels: {
+        selection: string;
+        crossSelection: string;
+    }): string;
+    apply(params: object): void;
+    show(page: T[], total?: number): void;
+    check(page: T[], checked: T[]): void;
+    clear(): void;
+    private cancel;
+    /** Commit only a complete, unique result. Never expose partially loaded IDs to a batch command. */
+    selectAll(data: T[], total: number, ps: number): Promise<void>;
 }
 
 declare class ListPageParams<T> {
@@ -857,17 +920,18 @@ declare class ListPageParams<T> {
 declare abstract class RoutedListComponent<TParams extends ListPageParams<TDto>, TDto extends GeexHint<{
     id?: string;
 }>> extends RoutedComponent<TParams> {
-    data: i0.ExtendedWritableSignal<GeexHint<TDto>[]>;
+    data: _angular_core.ExtendedWritableSignal<GeexHint<TDto>[]>;
     abstract columns?: any;
-    total: i0.ExtendedWritableSignal<number>;
-    selectedData: i0.ExtendedWritableSignal<GeexHint<TDto>[]>;
-    readonly allSelected: i0.Signal<boolean>;
+    total: _angular_core.ExtendedWritableSignal<number>;
+    readonly selection: GeexListSelection<GeexHint<TDto>>;
+    readonly selectedData: _angular_core.ExtendedWritableSignal<GeexHint<TDto>[]>;
+    readonly allSelected: _angular_core.Signal<boolean>;
     constructor();
-    /** Only the request for the active route may replace rows or clear selection. */
-    protected setPage(params: TParams, page: {
-        items?: readonly (TDto | null)[] | null;
-        totalCount?: number | null;
-    }): void;
+    protected abstract loadPage(params: TParams): Promise<GeexListPage<TDto>>;
+    protected beforeOnRouted(params: TParams): void;
+    onRouted(params: TParams): Promise<void>;
+    protected setPage(params: TParams, page: GeexListPage<TDto>): void;
+    reset(): void;
     search(): void;
     onAllChecked(value: boolean): void;
     onItemChecked(data: TDto, checked: boolean): void;
@@ -883,8 +947,8 @@ declare abstract class RoutedListComponent<TParams extends ListPageParams<TDto>,
         title?: string;
         remark?: string;
     }): Promise<boolean>;
-    static ɵfac: i0.ɵɵFactoryDeclaration<RoutedListComponent<any, any>, never>;
-    static ɵcmp: i0.ɵɵComponentDeclaration<RoutedListComponent<any, any>, "ng-component", never, {}, {}, never, never, true, never>;
+    static ɵfac: _angular_core.ɵɵFactoryDeclaration<RoutedListComponent<any, any>, never>;
+    static ɵcmp: _angular_core.ɵɵComponentDeclaration<RoutedListComponent<any, any>, "ng-component", never, {}, {}, never, never, true, never>;
 }
 
 /**
@@ -892,9 +956,34 @@ declare abstract class RoutedListComponent<TParams extends ListPageParams<TDto>,
  * NzModalRef is required; only use for modal-hosted components.
  */
 declare abstract class ModalComponentBase {
+    static readonly formOptions: {
+        size: number;
+        exact: boolean;
+        modalOptions: {
+            nzClassName: string;
+            nzCentered: boolean;
+            nzMaskClosable: boolean;
+            nzClosable: boolean;
+            nzBodyStyle: {
+                padding: string;
+            };
+        };
+    };
+    private readonly injector;
+    private readonly modalLabels;
+    private readonly dialogs;
     title: string;
     loading: boolean;
     protected nzModalRef: NzModalRef<any, any>;
+    /** Configure the native footer once ModalHelper has supplied the record. */
+    protected configureForm(options: {
+        title: string;
+        saveText?: string;
+        dirty: () => boolean;
+        saving: () => boolean;
+        disabled: () => boolean;
+        save: () => Promise<void>;
+    }): void;
     success(result?: any): void;
     close(_$event?: MouseEvent): void;
     /** Hook after modal closes; override for cleanup / analytics. */
@@ -913,15 +1002,15 @@ declare abstract class TreeTableComponentBase<ITreeNode = any> {
     visitNode(node: ITreeNode, hashMap: {
         [key: string]: boolean;
     }, array: ITreeNode[]): void;
-    static ɵfac: i0.ɵɵFactoryDeclaration<TreeTableComponentBase<any>, never>;
-    static ɵcmp: i0.ɵɵComponentDeclaration<TreeTableComponentBase<any>, "ng-component", never, {}, {}, never, never, true, never>;
+    static ɵfac: _angular_core.ɵɵFactoryDeclaration<TreeTableComponentBase<any>, never>;
+    static ɵcmp: _angular_core.ɵɵComponentDeclaration<TreeTableComponentBase<any>, "ng-component", never, {}, {}, never, never, true, never>;
 }
 
 declare class GeexRouter extends Router {
     constructor(injector: Injector);
     createUrlTree(commands: any[], navigationExtras?: NavigationExtras): UrlTree;
-    static ɵfac: i0.ɵɵFactoryDeclaration<GeexRouter, never>;
-    static ɵprov: i0.ɵɵInjectableDeclaration<GeexRouter>;
+    static ɵfac: _angular_core.ɵɵFactoryDeclaration<GeexRouter, never>;
+    static ɵprov: _angular_core.ɵɵInjectableDeclaration<GeexRouter>;
 }
 
 /**
@@ -933,8 +1022,8 @@ declare class GeexReuseTabStrategy extends ReuseTabStrategy {
     shouldDetach(route: ActivatedRouteSnapshot): boolean;
     retrieve(route: ActivatedRouteSnapshot): DetachedRouteHandle | null;
     shouldAttach(route: ActivatedRouteSnapshot): boolean;
-    static ɵfac: i0.ɵɵFactoryDeclaration<GeexReuseTabStrategy, never>;
-    static ɵprov: i0.ɵɵInjectableDeclaration<GeexReuseTabStrategy>;
+    static ɵfac: _angular_core.ɵɵFactoryDeclaration<GeexReuseTabStrategy, never>;
+    static ɵprov: _angular_core.ɵɵInjectableDeclaration<GeexReuseTabStrategy>;
 }
 
 type GeexTabReuse = "none" | "path" | "query" | "full";
@@ -956,8 +1045,8 @@ declare class GeexTabPolicy {
     private readonly defaults;
     resolve(url: string, snapshot?: ActivatedRouteSnapshot): GeexTabOptions;
     key(url: string, snapshot?: ActivatedRouteSnapshot): string;
-    static ɵfac: i0.ɵɵFactoryDeclaration<GeexTabPolicy, never>;
-    static ɵprov: i0.ɵɵInjectableDeclaration<GeexTabPolicy>;
+    static ɵfac: _angular_core.ɵɵFactoryDeclaration<GeexTabPolicy, never>;
+    static ɵprov: _angular_core.ɵɵInjectableDeclaration<GeexTabPolicy>;
 }
 declare module "@angular/router" {
     interface RouteData {
@@ -988,47 +1077,28 @@ declare class GeexReuseTabService extends ReuseTabService {
     shouldReuseRoute(future: ActivatedRouteSnapshot, current: ActivatedRouteSnapshot): boolean;
     init(): void;
     private synchronize;
-    static ɵfac: i0.ɵɵFactoryDeclaration<GeexReuseTabService, never>;
-    static ɵprov: i0.ɵɵInjectableDeclaration<GeexReuseTabService>;
+    static ɵfac: _angular_core.ɵɵFactoryDeclaration<GeexReuseTabService, never>;
+    static ɵprov: _angular_core.ɵɵInjectableDeclaration<GeexReuseTabService>;
 }
 
 declare class GeexTabMenuDirective {
-    static ɵfac: i0.ɵɵFactoryDeclaration<GeexTabMenuDirective, never>;
-    static ɵdir: i0.ɵɵDirectiveDeclaration<GeexTabMenuDirective, "layout-default-nav[geexTabMenu]", never, {}, {}, never, never, true, never>;
+    static ɵfac: _angular_core.ɵɵFactoryDeclaration<GeexTabMenuDirective, never>;
+    static ɵdir: _angular_core.ɵɵDirectiveDeclaration<GeexTabMenuDirective, "layout-default-nav[geexTabMenu]", never, {}, {}, never, never, true, never>;
 }
 declare class GeexTabsDirective implements OnInit, OnDestroy {
     private readonly host;
+    private readonly router;
+    private readonly reuse;
     private readonly tabs;
     private originalClose?;
     private readonly originalContextMenu;
     private readonly originalTo;
+    constructor();
+    icon(item: ReuseItem): string | undefined;
     ngOnInit(): void;
     ngOnDestroy(): void;
-    static ɵfac: i0.ɵɵFactoryDeclaration<GeexTabsDirective, never>;
-    static ɵdir: i0.ɵɵDirectiveDeclaration<GeexTabsDirective, "reuse-tab[geexTabs]", never, {}, {}, never, never, true, never>;
-}
-
-declare class ListPageLayoutComponent {
-    protected readonly I18N: GeexI18n;
-    title: i0.InputSignal<string>;
-    loading: i0.InputSignal<boolean>;
-    total: i0.InputSignal<number>;
-    data: i0.InputSignal<STData[]>;
-    columns: i0.InputSignal<STColumn<any>[]>;
-    pi: i0.InputSignal<number>;
-    ps: i0.InputSignal<number>;
-    selectedCount: i0.InputSignal<number>;
-    multiSort: i0.InputSignal<boolean>;
-    filtersInHeader: i0.InputSignal<boolean>;
-    tableChange: i0.OutputEmitterRef<STChange<any>>;
-    refresh: i0.OutputEmitterRef<void>;
-    headerExtraTpl: i0.Signal<TemplateRef<void> | undefined>;
-    headerTabTpl: i0.Signal<TemplateRef<void> | undefined>;
-    headerActionTpl: i0.Signal<TemplateRef<void> | undefined>;
-    get selectionMessageText(): string;
-    get refreshLabel(): string;
-    static ɵfac: i0.ɵɵFactoryDeclaration<ListPageLayoutComponent, never>;
-    static ɵcmp: i0.ɵɵComponentDeclaration<ListPageLayoutComponent, "list-page-layout", never, { "title": { "alias": "title"; "required": true; "isSignal": true; }; "loading": { "alias": "loading"; "required": false; "isSignal": true; }; "total": { "alias": "total"; "required": false; "isSignal": true; }; "data": { "alias": "data"; "required": false; "isSignal": true; }; "columns": { "alias": "columns"; "required": false; "isSignal": true; }; "pi": { "alias": "pi"; "required": false; "isSignal": true; }; "ps": { "alias": "ps"; "required": false; "isSignal": true; }; "selectedCount": { "alias": "selectedCount"; "required": false; "isSignal": true; }; "multiSort": { "alias": "multiSort"; "required": false; "isSignal": true; }; "filtersInHeader": { "alias": "filtersInHeader"; "required": false; "isSignal": true; }; }, { "tableChange": "tableChange"; "refresh": "refresh"; }, ["headerExtraTpl", "headerTabTpl", "headerActionTpl"], ["[filters]", "[toolbar]"], true, never>;
+    static ɵfac: _angular_core.ɵɵFactoryDeclaration<GeexTabsDirective, never>;
+    static ɵdir: _angular_core.ɵɵDirectiveDeclaration<GeexTabsDirective, "reuse-tab[geexTabs]", ["geexTabs"], {}, {}, never, never, true, never>;
 }
 
 type GeexReuseTabOptions = NonNullable<Parameters<typeof provideReuseTabConfig>[0]> & {
@@ -1045,26 +1115,128 @@ interface GeexDelonProvideOptions {
  */
 declare function provideGeexDelonBase(options?: GeexDelonProvideOptions): Array<Provider | EnvironmentProviders>;
 
-declare class EditPageLayoutComponent {
+declare abstract class GeexPageLayout {
+    readonly title: _angular_core.InputSignal<string>;
+    readonly parentUrl: _angular_core.InputSignal<string | undefined>;
+    readonly headerTags: _angular_core.Signal<TemplateRef<void> | undefined>;
+    readonly headerAction: _angular_core.Signal<TemplateRef<void> | undefined>;
+    readonly headerInfo: _angular_core.Signal<TemplateRef<void> | undefined>;
+    readonly headerTab: _angular_core.Signal<TemplateRef<void> | undefined>;
+    static ɵfac: _angular_core.ɵɵFactoryDeclaration<GeexPageLayout, never>;
+    static ɵdir: _angular_core.ɵɵDirectiveDeclaration<GeexPageLayout, never, never, { "title": { "alias": "title"; "required": true; "isSignal": true; }; "parentUrl": { "alias": "parentUrl"; "required": false; "isSignal": true; }; }, {}, ["headerTags", "headerAction", "headerInfo", "headerTab"], never, true, never>;
+}
+declare class GeexPageHeaderComponent {
+    readonly title: _angular_core.InputSignal<string>;
+    readonly parentUrl: _angular_core.InputSignal<string | undefined>;
+    readonly recordName: _angular_core.InputSignal<string | null | undefined>;
+    readonly recordUrl: _angular_core.InputSignal<string | undefined>;
+    readonly tags: _angular_core.InputSignal<TemplateRef<void> | undefined>;
+    readonly action: _angular_core.InputSignal<TemplateRef<void> | undefined>;
+    readonly info: _angular_core.InputSignal<TemplateRef<void> | undefined>;
+    readonly tab: _angular_core.InputSignal<TemplateRef<void> | undefined>;
+    readonly showBack: _angular_core.InputSignal<boolean>;
+    readonly backDisabled: _angular_core.InputSignal<boolean>;
+    readonly backText: _angular_core.InputSignal<string | undefined>;
+    readonly back: _angular_core.OutputEmitterRef<void>;
+    protected readonly displayTitle: _angular_core.Signal<string>;
+    protected readonly i18n: _delon_theme.AlainI18NService;
+    protected readonly labels: GeexI18n;
+    private readonly menus;
+    private readonly router;
+    private readonly route;
+    private readonly titles;
+    private readonly tabs;
+    private readonly path;
+    private readonly menuChanges;
+    protected readonly ancestors: _angular_core.Signal<_delon_theme.Menu[]>;
+    constructor();
+    static ɵfac: _angular_core.ɵɵFactoryDeclaration<GeexPageHeaderComponent, never>;
+    static ɵcmp: _angular_core.ɵɵComponentDeclaration<GeexPageHeaderComponent, "geex-page-header", never, { "title": { "alias": "title"; "required": true; "isSignal": true; }; "parentUrl": { "alias": "parentUrl"; "required": false; "isSignal": true; }; "recordName": { "alias": "recordName"; "required": false; "isSignal": true; }; "recordUrl": { "alias": "recordUrl"; "required": false; "isSignal": true; }; "tags": { "alias": "tags"; "required": false; "isSignal": true; }; "action": { "alias": "action"; "required": false; "isSignal": true; }; "info": { "alias": "info"; "required": false; "isSignal": true; }; "tab": { "alias": "tab"; "required": false; "isSignal": true; }; "showBack": { "alias": "showBack"; "required": false; "isSignal": true; }; "backDisabled": { "alias": "backDisabled"; "required": false; "isSignal": true; }; "backText": { "alias": "backText"; "required": false; "isSignal": true; }; }, { "back": "back"; }, never, ["*"], true, never>;
+}
+
+declare class ListPageLayoutComponent extends GeexPageLayout {
+    protected readonly I18N: GeexI18n;
+    loading: _angular_core.InputSignal<boolean>;
+    total: _angular_core.InputSignal<number>;
+    data: _angular_core.InputSignal<STData[]>;
+    columns: _angular_core.InputSignal<STColumn<any>[]>;
+    pi: _angular_core.InputSignal<number>;
+    ps: _angular_core.InputSignal<number>;
+    readonly selection: _angular_core.InputSignal<GeexListSelection<any>>;
+    readonly selectedCount: _angular_core.Signal<number>;
+    protected readonly canAct: _angular_core.Signal<boolean>;
+    multiSort: _angular_core.InputSignal<boolean>;
+    private readonly builtIn;
+    private readonly projected;
+    private readonly table;
+    private readonly messages;
+    private readonly xlsx;
+    readonly page: _angular_core.InputSignal<STPage | undefined>;
+    readonly scroll: _angular_core.InputSignal<{
+        x?: string;
+        y?: string;
+    }>;
+    readonly tableColumns: _angular_core.Signal<STColumn<any>[]>;
+    readonly tableRows: _angular_core.Signal<{
+        checked: boolean;
+        disabled?: boolean;
+        expand?: boolean;
+        showExpand?: boolean;
+        className?: string;
+    }[]>;
+    tableChange: _angular_core.OutputEmitterRef<STChange<any>>;
+    refresh: _angular_core.OutputEmitterRef<void>;
+    onChange(event: STChange): void;
+    selectAll(): Promise<void>;
+    exportSelected(): Promise<void>;
+    get selectionMessageText(): string;
+    get refreshLabel(): string;
+    static ɵfac: _angular_core.ɵɵFactoryDeclaration<ListPageLayoutComponent, never>;
+    static ɵcmp: _angular_core.ɵɵComponentDeclaration<ListPageLayoutComponent, "list-page-layout", never, { "loading": { "alias": "loading"; "required": false; "isSignal": true; }; "total": { "alias": "total"; "required": false; "isSignal": true; }; "data": { "alias": "data"; "required": false; "isSignal": true; }; "columns": { "alias": "columns"; "required": false; "isSignal": true; }; "pi": { "alias": "pi"; "required": false; "isSignal": true; }; "ps": { "alias": "ps"; "required": false; "isSignal": true; }; "selection": { "alias": "selection"; "required": false; "isSignal": true; }; "multiSort": { "alias": "multiSort"; "required": false; "isSignal": true; }; "page": { "alias": "page"; "required": false; "isSignal": true; }; "scroll": { "alias": "scroll"; "required": false; "isSignal": true; }; }, { "tableChange": "tableChange"; "refresh": "refresh"; }, ["projected"], ["[filters]", "[listNotice]", "[tableSummary]", "[selectedActions]", "[tableActions]", "st,nz-table", "[listExtra]"], true, never>;
+}
+
+declare class EditPageLayoutComponent extends GeexPageLayout {
     protected readonly I18N: GeexI18n;
     protected get labels(): {
         back?: string;
         save?: string;
     } | undefined;
-    readonly title: i0.InputSignal<string>;
-    readonly saving: i0.InputSignal<boolean>;
-    readonly disabled: i0.InputSignal<boolean>;
-    readonly disabledHint: i0.InputSignal<string | undefined>;
-    readonly showSave: i0.InputSignal<boolean>;
-    readonly backText: i0.InputSignal<string | undefined>;
-    readonly saveText: i0.InputSignal<string | undefined>;
-    readonly fixedActions: i0.InputSignal<boolean>;
-    readonly back: i0.OutputEmitterRef<void>;
-    readonly save: i0.OutputEmitterRef<void>;
-    readonly headerExtra: i0.Signal<TemplateRef<void> | undefined>;
-    readonly headerAction: i0.Signal<TemplateRef<void> | undefined>;
-    static ɵfac: i0.ɵɵFactoryDeclaration<EditPageLayoutComponent, never>;
-    static ɵcmp: i0.ɵɵComponentDeclaration<EditPageLayoutComponent, "edit-page-layout", never, { "title": { "alias": "title"; "required": true; "isSignal": true; }; "saving": { "alias": "saving"; "required": false; "isSignal": true; }; "disabled": { "alias": "disabled"; "required": false; "isSignal": true; }; "disabledHint": { "alias": "disabledHint"; "required": false; "isSignal": true; }; "showSave": { "alias": "showSave"; "required": false; "isSignal": true; }; "backText": { "alias": "backText"; "required": false; "isSignal": true; }; "saveText": { "alias": "saveText"; "required": false; "isSignal": true; }; "fixedActions": { "alias": "fixedActions"; "required": false; "isSignal": true; }; }, { "back": "back"; "save": "save"; }, ["headerExtra", "headerAction"], ["*", "[editActions]"], true, never>;
+    readonly recordName: _angular_core.InputSignal<string | null | undefined>;
+    readonly recordUrl: _angular_core.InputSignal<string | undefined>;
+    readonly showBack: _angular_core.InputSignal<boolean>;
+    readonly loading: _angular_core.InputSignal<boolean>;
+    readonly saving: _angular_core.InputSignal<boolean>;
+    readonly disabled: _angular_core.InputSignal<boolean>;
+    readonly disabledHint: _angular_core.InputSignal<string | undefined>;
+    readonly showSave: _angular_core.InputSignal<boolean>;
+    readonly backText: _angular_core.InputSignal<string | undefined>;
+    readonly saveText: _angular_core.InputSignal<string | undefined>;
+    readonly fixedActions: _angular_core.InputSignal<boolean>;
+    readonly back: _angular_core.OutputEmitterRef<void>;
+    readonly save: _angular_core.OutputEmitterRef<void>;
+    static ɵfac: _angular_core.ɵɵFactoryDeclaration<EditPageLayoutComponent, never>;
+    static ɵcmp: _angular_core.ɵɵComponentDeclaration<EditPageLayoutComponent, "edit-page-layout", never, { "recordName": { "alias": "recordName"; "required": false; "isSignal": true; }; "recordUrl": { "alias": "recordUrl"; "required": false; "isSignal": true; }; "showBack": { "alias": "showBack"; "required": false; "isSignal": true; }; "loading": { "alias": "loading"; "required": false; "isSignal": true; }; "saving": { "alias": "saving"; "required": false; "isSignal": true; }; "disabled": { "alias": "disabled"; "required": false; "isSignal": true; }; "disabledHint": { "alias": "disabledHint"; "required": false; "isSignal": true; }; "showSave": { "alias": "showSave"; "required": false; "isSignal": true; }; "backText": { "alias": "backText"; "required": false; "isSignal": true; }; "saveText": { "alias": "saveText"; "required": false; "isSignal": true; }; "fixedActions": { "alias": "fixedActions"; "required": false; "isSignal": true; }; }, { "back": "back"; "save": "save"; }, never, ["*", "[editActions]"], true, never>;
+}
+
+declare class DetailPageLayoutComponent extends GeexPageLayout {
+    private readonly heading;
+    constructor();
+    readonly showBack: _angular_core.InputSignal<boolean>;
+    readonly backText: _angular_core.InputSignal<string | undefined>;
+    readonly back: _angular_core.OutputEmitterRef<void>;
+    static ɵfac: _angular_core.ɵɵFactoryDeclaration<DetailPageLayoutComponent, never>;
+    static ɵcmp: _angular_core.ɵɵComponentDeclaration<DetailPageLayoutComponent, "detail-page-layout", never, { "showBack": { "alias": "showBack"; "required": false; "isSignal": true; }; "backText": { "alias": "backText"; "required": false; "isSignal": true; }; }, { "back": "back"; }, never, ["*", "[sidebar]"], true, never>;
+}
+
+/** Place inside the owning inline form so both rows share submission and reset. */
+declare class GeexFilterBarComponent {
+    readonly resetFilters: _angular_core.OutputEmitterRef<void>;
+    readonly summary: _angular_core.InputSignal<readonly string[]>;
+    protected readonly labels: GeexI18n;
+    protected readonly expanded: _angular_core.ExtendedWritableSignal<boolean>;
+    protected readonly extended: _angular_core.Signal<TemplateRef<void> | undefined>;
+    static ɵfac: _angular_core.ɵɵFactoryDeclaration<GeexFilterBarComponent, never>;
+    static ɵcmp: _angular_core.ɵɵComponentDeclaration<GeexFilterBarComponent, "geex-filter-bar", never, { "summary": { "alias": "summary"; "required": false; "isSignal": true; }; }, { "resetFilters": "resetFilters"; }, ["extended"], ["*", "[filterActions]"], true, never>;
 }
 
 declare global {
@@ -1261,6 +1433,10 @@ declare module "@angular/forms" {
 }
 
 declare module "@delon/abc/st" {
+    interface STColumn<T extends STData = any> {
+        /** Full business value of a custom cell, without buttons or markup. */
+        exportValue?: (row: T) => string | number;
+    }
     interface STComponent {
         exportAll: (opt?: STExportOptions) => Promise<void>;
         $exportData: Observable<any[]>;
@@ -1341,6 +1517,6 @@ declare function bindGeexGlobal(): void;
 
 declare const exports$1: Record<string, any>;
 
-export { BusinessComponentBase, DebuggerBlockerService, EditPageLayoutComponent, ExtensionModule, GEEX_AFTER_LOGIN_NAVIGATE, GEEX_API_BASE_URL, GEEX_APOLLO_CACHE, GEEX_APOLLO_TYPE_POLICY_CONTRIBUTIONS, GEEX_APP_MENU_SETTING, GEEX_APP_NAME_SETTING, GEEX_APP_PERMISSION, GEEX_BLOCK_DEBUGGER, GEEX_CANCEL_AUTHENTICATION_DOCUMENT, GEEX_DEFAULT_HTTP_STATUS_MESSAGES, GEEX_DEFAULT_MENUS, GEEX_EXCEPTION_403_PROFILE_LABEL, GEEX_EXCEPTION_403_PROFILE_PATH, GEEX_EXCEPTION_500_PATH, GEEX_EXCEPTION_LOGIN_PATH, GEEX_HTTP_STATUS_MESSAGES, GEEX_I18N, GEEX_I18N_PACKS, GEEX_I18N_SERVICE, GEEX_LOCALIZATION_DATA_SETTING, GEEX_LOCALIZATION_LANGUAGE_SETTING, GEEX_LOGIN_PATH, GEEX_MENU_CONTRIBUTIONS, GEEX_MOBILE_PATH_SUFFIX, GEEX_MODULE_CONTRIBUTIONS, GEEX_PROFILE_LABEL, GEEX_PROFILE_PATH, GEEX_SESSION_TERMINATED_COPY, GEEX_STARTUP_OPTIONS, GEEX_SUPER_ADMIN_USER_ID, GEEX_TAB_DEFAULTS, Geex, GeexAuthLogout, GeexEditDraft, GeexHttpInterceptor, GeexI18nService, GeexMutation, GeexReuseTabService, GeexReuseTabStrategy, GeexRouter, GeexStartupService, GeexSubscriptionConnection, GeexTabMenuDirective, GeexTabPolicy, GeexTabService, GeexTabsDirective, GeexTranslateLoader, I18N, ListPageLayoutComponent, ListPageParams, ModalComponentBase, RoutedComponent, RoutedEditComponent, RoutedListComponent, SILENT_REQUEST, SilentApollo, TreeTableComponentBase, applyEnvironmentOverrides, assert, assertIsArray, assertIsDefined, assertIsNotArray, bindGeexGlobal, canLeaveGeexEdit, cancelAuthenticationMutation, changedFields, computedAsync, configGeex, createGeexGraphqlErrorLink, createGeexHttpApolloOptions, createGeexInMemoryCache, createGeexSilentContextLink, createGeexUploadHttpLink, createGeexUriLink, createGeexWsApolloOptions, createUiModule, deepProxy, deepSignal, extract, geex, geexApolloDefaultOptions, geexDefaultTypePolicies, geexTabKey, geexTabPath, guardedSignal, isGeexSilentOperation, isRecord, loadEnvironmentOverrides, mergeGeexI18nPacks, passwordDigest, provideGeexApollo, provideGeexApolloTypePolicies, provideGeexCommon, provideGeexDelonBase, provideGeexExtensions, provideGeexHttp, provideGeexI18n, provideGeexMenus, provideGeexModuleContribution, provideGeexStartup, exports$1 as rison };
-export type { BatchOperationName, DeepSignal, GeexApolloCacheOptions, GeexApolloLinkOptions, GeexApolloTypePolicyContribution, GeexAppPermission, GeexCloseTabOptions, GeexDelonProvideOptions, GeexEnvironmentOverridesOptions, GeexExtensions, GeexGraphqlErrorHandler, GeexHint, GeexHttpProvideOptions, GeexI18n, GeexI18nProvideOptions, GeexMenuContribution, GeexMenuContributionContext, GeexMenuItem, GeexModule, GeexModuleContribution, GeexModuleContributionContext, GeexModuleMap, GeexModules, GeexOverrides, GeexReuseTabOptions, GeexSessionTerminatedCopy, GeexStartupI18nAdapter, GeexStartupOptions, GeexTabCached, GeexTabDefaults, GeexTabOptions, GeexTabReuse, GeexTypePolicies, GeexTypedFormGroup, IdentityClaims, LangObject, PropertyAccessType, ProvideGeexApolloOptions, RouteParams, RouteParamsMappings, SubscriptionConnectionState, UiModule, WritableDeepSignal };
+export { BusinessComponentBase, DebuggerBlockerService, DetailPageLayoutComponent, EditPageLayoutComponent, ExtensionModule, GEEX_AFTER_LOGIN_NAVIGATE, GEEX_API_BASE_URL, GEEX_APOLLO_CACHE, GEEX_APOLLO_TYPE_POLICY_CONTRIBUTIONS, GEEX_APP_MENU_SETTING, GEEX_APP_NAME_SETTING, GEEX_APP_PERMISSION, GEEX_BLOCK_DEBUGGER, GEEX_CANCEL_AUTHENTICATION_DOCUMENT, GEEX_DEFAULT_HTTP_STATUS_MESSAGES, GEEX_DEFAULT_MENUS, GEEX_EXCEPTION_403_PROFILE_LABEL, GEEX_EXCEPTION_403_PROFILE_PATH, GEEX_EXCEPTION_500_PATH, GEEX_EXCEPTION_LOGIN_PATH, GEEX_HTTP_STATUS_MESSAGES, GEEX_I18N, GEEX_I18N_PACKS, GEEX_I18N_SERVICE, GEEX_LOCALIZATION_DATA_SETTING, GEEX_LOCALIZATION_LANGUAGE_SETTING, GEEX_LOGIN_PATH, GEEX_MENU_CONTRIBUTIONS, GEEX_MOBILE_PATH_SUFFIX, GEEX_MODULE_CONTRIBUTIONS, GEEX_PROFILE_LABEL, GEEX_PROFILE_PATH, GEEX_SESSION_TERMINATED_COPY, GEEX_STARTUP_OPTIONS, GEEX_SUPER_ADMIN_USER_ID, GEEX_TAB_DEFAULTS, Geex, GeexAuthLogout, GeexEditDraft, GeexFilterBarComponent, GeexHttpInterceptor, GeexI18nService, GeexListSelection, GeexMutation, GeexPageHeaderComponent, GeexReuseTabService, GeexReuseTabStrategy, GeexRouter, GeexStartupService, GeexSubscriptionConnection, GeexTabMenuDirective, GeexTabPolicy, GeexTabService, GeexTabsDirective, GeexTranslateLoader, I18N, ListPageLayoutComponent, ListPageParams, ModalComponentBase, RoutedComponent, RoutedEditComponent, RoutedListComponent, SILENT_REQUEST, SilentApollo, TreeTableComponentBase, applyEnvironmentOverrides, assert, assertIsArray, assertIsDefined, assertIsNotArray, bindGeexGlobal, canLeaveGeexEdit, cancelAuthenticationMutation, changedFields, computedAsync, configGeex, createGeexGraphqlErrorLink, createGeexHttpApolloOptions, createGeexInMemoryCache, createGeexSilentContextLink, createGeexUploadHttpLink, createGeexUriLink, createGeexWsApolloOptions, createUiModule, deepProxy, deepSignal, extract, geex, geexApolloDefaultOptions, geexDefaultTypePolicies, geexTabKey, geexTabPath, guardedSignal, isGeexSilentOperation, isRecord, loadEnvironmentOverrides, mergeGeexI18nPacks, passwordDigest, provideGeexApollo, provideGeexApolloTypePolicies, provideGeexCommon, provideGeexDelonBase, provideGeexExtensions, provideGeexHttp, provideGeexI18n, provideGeexMenus, provideGeexModuleContribution, provideGeexStartup, exports$1 as rison };
+export type { BatchOperationName, DeepSignal, GeexApolloCacheOptions, GeexApolloLinkOptions, GeexApolloTypePolicyContribution, GeexAppPermission, GeexCloseTabOptions, GeexDelonProvideOptions, GeexEnvironmentOverridesOptions, GeexExtensions, GeexGraphqlErrorHandler, GeexHint, GeexHttpProvideOptions, GeexI18n, GeexI18nProvideOptions, GeexListPage, GeexMenuContribution, GeexMenuContributionContext, GeexMenuItem, GeexModule, GeexModuleContribution, GeexModuleContributionContext, GeexModuleMap, GeexModules, GeexOverrides, GeexReuseTabOptions, GeexSessionTerminatedCopy, GeexStartupI18nAdapter, GeexStartupOptions, GeexTabCached, GeexTabDefaults, GeexTabOptions, GeexTabReuse, GeexTypePolicies, GeexTypedFormGroup, IdentityClaims, LangObject, PropertyAccessType, ProvideGeexApolloOptions, RouteParams, RouteParamsMappings, SubscriptionConnectionState, UiModule, WritableDeepSignal };
 //# sourceMappingURL=index.d.ts.map

@@ -1,5 +1,5 @@
 @if (entity && !loading()) {
-  <edit-page-layout [title]="title()!" [saving]="draft.pending()"
+  <edit-page-layout [title]="I18N.Settings.editTitle" [recordName]="I18N.Settings.settingDefinition.get(entity.name) || entity.name" [saving]="draft.pending()"
                     (back)="close()" (save)="sf.validator() && submit(sf.value)">
     <ng-template #headerAction>
       @if (entity.canRestoreTenantInheritance) {
@@ -8,7 +8,7 @@
         </button>
       }
     </ng-template>
-    <sf #sf [schema]="schema" mode="edit" [formData]="entity" [ui]="ui" [button]="null" (formSubmit)="submit($event)" />
+    <sf #sf [schema]="schema" mode="edit" [formData]="entity" [ui]="ui" button="none" (formSubmit)="submit($event)" />
     <button editActions nz-button type="button" [disabled]="draft.pending()" (click)="resetValue()">
       <i nz-icon nzType="undo"></i>{{ I18N.Common.action.reset }}
     </button>

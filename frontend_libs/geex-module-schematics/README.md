@@ -82,7 +82,9 @@ pnpm --dir client/admin/ClientApp geex generate contracts/inventory.json
 
 首次生成时, CLI 注册 Core 工程引用和模块依赖, 写入实体及 Convention/创建和编辑请求/分页与详情查询/Mutation/权限, 并在管理端注册列表菜单/路由/操作文档和中英文文案. 在目标宿主启动后运行 `pnpm --dir client/admin/ClientApp exec geex check --write`, 再编译管理端. 列表/详情使用查询权限, 新建和编辑使用对应的独立权限. 模块语言包的 `permissionLabels` 向角色授权树提供组名和操作名, 键与 Schema 的 `AppPermission` 对应. 附加业务动作由项目按业务语义实现.
 
-生成的独立编辑页使用 `EditPageLayoutComponent`. 新建和编辑分别读取模块语言包中的标题. 横向表单投影到卡片内, 返回和保存按钮由布局居中显示. 在自定义区添加带 `editActions` 的按钮可扩展同一操作区. 页面负责校验/权限/提交和返回.
+生成的列表页通过 `#headerAction` 提供有权限的新建入口. `form[filters]` 内的 `geex-filter-bar` 提供查询/重置. 生成的 `loadPage(params)` 返回分页数据. `list-page-layout` 通过 `[selection]` 共用表头本页勾选/跨页全选/清空选择和所选行 XLSX 导出. 独立编辑页使用 `EditPageLayoutComponent`, 返回位于页头右侧, 保存和 `editActions` 位于表单下方. 页面负责校验/权限/提交和返回.
+
+现有模块按[标准页面迁移说明](../geex-angular/README.md#standard-pages-in-v11)调整宿主维护的 HTML 和路由. `sync` 保留已有文件. 编辑页将操作名传给 `title`, 将已保存记录的名称传给 `recordName`. 页头按上级菜单 > 编辑操作 > 记录名排列, 末项作为标题. 生成的编辑页依次采用字符串字段 `name`/`title` 和记录 ID. 有详情路由时通过 `recordUrl` 链接到详情. 对照[审批事项](files/extensions/approval-flows/pages/inbox/list.page.html)接入扩展筛选和状态 Tab, 对照[审批详情](files/extensions/approval-flows/pages/inbox/detail.page.html)接入浮动进度栏. 简单表单参见[租户编辑](files/extensions/multi-tenant/components/tenant-edit/tenant-edit.component.html).
 
 | 声明 | 行为 |
 | --- | --- |

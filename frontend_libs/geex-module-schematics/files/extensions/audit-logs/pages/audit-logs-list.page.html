@@ -1,17 +1,16 @@
 @defer (when params()) {
-<list-page-layout [title]="I18N.AuditLogs.listTitle"
+<list-page-layout [selection]="selection" [title]="I18N.AuditLogs.listTitle"
                   [loading]="loading()"
                   [total]="total()"
                   [data]="data()"
                   [pi]="params().pi"
                   [ps]="params().ps"
-                  [selectedCount]="selectedData().length"
                   [columns]="columns()"
                   (refresh)="refresh()"
                   (tableChange)="tableChange($event)">
-  <ng-container toolbar>
+  <ng-container selectedActions>
     @if (can(AppPermission.AuditLogs_mutation_deleteAuditLogs)) {
-      <button nz-button nzType="primary" nzDanger [disabled]="!selectedData().length"
+      <button nz-button nzSize="small" nzDanger [disabled]="!selectedData().length"
               [nzLoading]="mutation.pending()" (click)="batchDelete()">
         {{ I18N.AuditLogs.batchDelete }}
       </button>

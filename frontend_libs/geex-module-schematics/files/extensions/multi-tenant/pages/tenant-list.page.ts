@@ -3,7 +3,7 @@ import { Component, computed } from "@angular/core";
 
 import { type tenantsResult, tenants, toggleTenantAvailability } from "../graphql/operations.gql";
 import { TenantEditComponent } from "../components/tenant-edit/tenant-edit.component";
-import { RoutedListComponent, RouteParamsMappings } from "@geexcode/geex-angular";
+import { GeexFilterBarComponent, RoutedListComponent, RouteParamsMappings } from "@geexcode/geex-angular";
 import { SharedModule } from "@/shared/shared.module";
 import { STColumn } from "@delon/abc/st";
 
@@ -19,7 +19,7 @@ type TenantListParams = {
   templateUrl: "./tenant-list.page.html",
   styles: [],
   standalone: true,
-  imports: [SharedModule],
+  imports: [GeexFilterBarComponent, SharedModule],
 })
 export class TenantListComponent extends RoutedListComponent<TenantListParams, TenantRow> {
   override columns = computed<STColumn<TenantRow>[]>(() => [
@@ -51,7 +51,7 @@ export class TenantListComponent extends RoutedListComponent<TenantListParams, T
     filter: { position: "queryParams", default: "" },
   };
 
-  async onRouted(params: TenantListParams) {
+  protected override async loadPage(params: TenantListParams) {
     let res = await this.apollo
       .query({
         query: tenants,
@@ -64,11 +64,11 @@ export class TenantListComponent extends RoutedListComponent<TenantListParams, T
         },
       })
       .firstValuePromise();
-    this.setPage(params, res.data.tenants);
+    return res.data.tenants;
   }
 
   async add() {
-    const changed = await firstValueFrom(this.modal.create(TenantEditComponent, {}), { defaultValue: false });
+    const changed = await firstValueFrom(this.modal.create(TenantEditComponent, {}, TenantEditComponent.formOptions), { defaultValue: false });
     if (changed) {
       await this.refresh();
     }
@@ -85,7 +85,7 @@ export class TenantListComponent extends RoutedListComponent<TenantListParams, T
   }
 
   async edit(tenant: TenantRow) {
-    const changed = await firstValueFrom(this.modal.create(TenantEditComponent, { tenant }), { defaultValue: false });
+    const changed = await firstValueFrom(this.modal.create(TenantEditComponent, { tenant }, TenantEditComponent.formOptions), { defaultValue: false });
     if (changed) {
       await this.refresh();
     }

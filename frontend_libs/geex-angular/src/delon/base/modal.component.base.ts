@@ -1,15 +1,48 @@
+import { afterNextRender, inject, Injector } from "@angular/core";
+import { escape } from "lodash-es";
+import { NzModalRef, NzModalService } from "ng-zorro-antd/modal";
 import { GEEX_I18N } from "../tokens";
-import { inject } from "@angular/core";
-import { NzModalRef } from "ng-zorro-antd/modal";
+import { confirmDiscard, formOptions } from "./form-modal";
 
 /**
  * Base for components opened inside nz-modal.
  * NzModalRef is required; only use for modal-hosted components.
  */
 export abstract class ModalComponentBase {
-  title = inject(GEEX_I18N).Geex.create;
+  static readonly formOptions = formOptions;
+  private readonly injector = inject(Injector);
+  private readonly modalLabels = inject(GEEX_I18N).Geex;
+  private readonly dialogs = inject(NzModalService);
+  title = this.modalLabels.create;
   loading = false;
   protected nzModalRef = inject(NzModalRef);
+
+  /** Configure the native footer once ModalHelper has supplied the record. */
+  protected configureForm(options: {
+    title: string;
+    saveText?: string;
+    dirty: () => boolean;
+    saving: () => boolean;
+    disabled: () => boolean;
+    save: () => Promise<void>;
+  }): void {
+    this.title = options.title;
+    // The child form initializes while Angular is checking its parent NzModalContainer.
+    afterNextRender(() => this.nzModalRef.updateConfig({
+      nzTitle: escape(this.title),
+      nzFooter: [
+        { label: this.modalLabels.cancel, disabled: options.saving, onClick: () => this.nzModalRef.triggerCancel() },
+        { label: options.saveText ?? this.modalLabels.save, type: "primary", autoLoading: false, loading: options.saving,
+          disabled: () => options.saving() || options.disabled(), onClick: options.save },
+      ],
+      nzOnCancel: async () => {
+        if (options.saving()) return false;
+        if (options.dirty() && !await confirmDiscard(this.dialogs, this.modalLabels.editDraft, this.title)) return false;
+        // Only a saved record returns true to the opener.
+        return undefined;
+      },
+    }), { injector: this.injector });
+  }
 
   success(result: any = true): void {
     if (result) {

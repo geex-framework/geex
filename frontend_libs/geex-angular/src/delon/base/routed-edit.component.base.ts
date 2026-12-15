@@ -1,13 +1,16 @@
 import { Component, DestroyRef, inject, signal } from "@angular/core";
 import { ActivatedRoute, Router } from "@angular/router";
 import { ReuseTabService } from "@delon/abc/reuse-tab";
-import { cloneDeep, escape, isEqual } from "lodash-es";
+import { cloneDeep, isEqual } from "lodash-es";
 import { NzMessageService } from "ng-zorro-antd/message";
 import { NzModalService } from "ng-zorro-antd/modal";
 import { GeexTabService, ListInvalidation } from "../router/geex-tab.service";
 import { GEEX_I18N } from "../tokens";
 import { GeexHint, GeexTypedFormGroup } from "../types";
+import { confirmDiscard } from "./form-modal";
 import { RoutedComponent } from "./routed.component.base";
+
+export { confirmDiscard } from "./form-modal";
 
 /** Bind after loading the record. The reader must include non-form state such as permission selections. */
 export class GeexEditDraft<T extends object> {
@@ -47,22 +50,11 @@ export class GeexEditDraft<T extends object> {
     }
     if (!this.dirty) return true;
     // Discard by destroying the tab only after navigation succeeds.
-    this.confirmation ??= new Promise<boolean>(resolve => {
-      const labels = this.I18N.Geex.editDraft;
-      const title = this.reuse?.get(this.router.url)?.title.text;
-      const page = title && title !== this.router.url ? title : labels.currentPage;
-      this.modal.confirm({
-        nzTitle: escape(this.unsavedConfirmTitle?.() ?? labels.unsavedTitle.replaceAll("{page}", () => page)),
-        nzContent: labels.discardWarning,
-        nzCancelText: labels.keepEditing,
-        nzOkText: labels.discardChanges,
-        nzOkDanger: true,
-        nzCentered: true,
-        nzAutofocus: "cancel",
-        nzOnOk: () => resolve(true),
-        nzOnCancel: () => resolve(false),
-      });
-    }).finally(() => this.confirmation = undefined);
+    const labels = this.I18N.Geex.editDraft;
+    const title = this.reuse?.get(this.router.url)?.title.text;
+    const page = title && title !== this.router.url ? title : labels.currentPage;
+    this.confirmation ??= confirmDiscard(this.modal, labels, page, this.unsavedConfirmTitle?.())
+      .finally(() => this.confirmation = undefined);
     return this.confirmation;
   }
 

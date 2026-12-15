@@ -11,6 +11,11 @@ const pack = fs.readFileSync(new URL("./i18n/geex-i18n-packs.ts", import.meta.ur
 const dict = {};
 vm.runInNewContext(ts.transpileModule(pack, { compilerOptions: { module: ts.ModuleKind.CommonJS } }).outputText, { exports: dict });
 
+const forms = {};
+const modalSource = fs.readFileSync(new URL("./delon/base/form-modal.ts", import.meta.url), "utf8");
+vm.runInNewContext(ts.transpileModule(modalSource, { compilerOptions: { module: ts.ModuleKind.CommonJS } }).outputText,
+  { exports: forms, require: () => ({ escape: s => s }) });
+
 const source = fs.readFileSync(new URL("./mutation.ts", import.meta.url), "utf8");
 const javascript = ts.transpileModule(source, {
   compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS },
@@ -43,6 +48,7 @@ function setup() {
     },
   };
   const modules = {
+    "./delon/base/form-modal": forms,
     "./delon/tokens": { GEEX_I18N: dict.geexI18nPacks["zh-cn"] },
     "@angular/core": { inject: service => service, signal },
     "apollo-angular": { Apollo: apollo },
@@ -92,6 +98,28 @@ describe("enterprise form submissions", () => {
     const submit = () => action.run(async () => { calls++; return 2; }, count => count === 2);
     assert.deepEqual(await Promise.all([submit(), submit()]), [2, undefined]);
     assert.equal(calls, 1);
+  });
+
+  it("shares the compact form layout, validates before submit and guards unsaved edits", async () => {
+    const { action, modal } = setup();
+    let touched = false;
+    const form = { valid: false, dirty: false, markAllAsTouched: () => { touched = true; } };
+    action.openForm({ form, nzTitle: "Draft", nzOkText: "Send", submit: async () => true });
+    const dialog = modal.options;
+    assert.equal(dialog.nzClassName, "geex-form-modal");
+    assert.equal(dialog.nzWidth, 520);
+    assert.equal(dialog.nzCentered, true);
+    assert.equal(dialog.nzMaskClosable, false);
+    assert.equal(dialog.nzOkText, "Send");
+    assert.equal(await dialog.nzOnOk(), false);
+    assert.equal(touched, true);
+    assert.equal(await dialog.nzOnCancel(), undefined);
+    form.dirty = true;
+    const stay = dialog.nzOnCancel();
+    modal.options.nzOnCancel();
+    assert.equal(await stay, false);
+    form.valid = true;
+    assert.equal(await dialog.nzOnOk(), true);
   });
 
   it("releases the dialog footer for a retry without closing an unconfirmed form", async () => {

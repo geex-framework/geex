@@ -1,7 +1,8 @@
 import { computed, Component, inject } from "@angular/core";
 import type { STColumn } from "@delon/abc/st";
-import { ListPageLayoutComponent, RoutedListComponent, type RouteParamsMappings } from "@geexcode/geex-angular";
+import { GeexFilterBarComponent, ListPageLayoutComponent, RoutedListComponent, type RouteParamsMappings } from "@geexcode/geex-angular";
 
+import { approvalListFilter } from "../list-filter";
 import { StartApprovalFlowService } from "../../components/start-flow/start-flow.component";
 import {
   approvalFlowTags,
@@ -24,7 +25,7 @@ interface TemplateListParams {
 @Component({
   selector: "app-approval-flow-template-list",
   standalone: true,
-  imports: [SharedModule, ListPageLayoutComponent],
+  imports: [GeexFilterBarComponent, SharedModule, ListPageLayoutComponent],
   templateUrl: "./list.page.html",
 })
 export class ApprovalFlowTemplateListPage extends RoutedListComponent<TemplateListParams, ApprovalFlowTemplateDetail> {
@@ -62,18 +63,18 @@ export class ApprovalFlowTemplateListPage extends RoutedListComponent<TemplateLi
     this.cdr.markForCheck();
   }
 
-  override async onRouted(params: TemplateListParams): Promise<void> {
+  override async onRouted(params: TemplateListParams) {
     this.title.set(this.I18N.ApprovalFlows.listTitle || this.I18N.ApprovalFlows.title);
-    const orgCode = params.filterOrgCodes?.[0];
+    await super.onRouted(params);
+  }
+
+  protected override async loadPage(params: TemplateListParams) {
     const result = await this.apollo
       .query({
         query: approvalFlowTemplates,
         variables: {
-          filter: params.filterText || orgCode ? {
-            name: params.filterText ? { contains: params.filterText } : undefined,
-            orgCode: orgCode ? { eq: orgCode } : undefined,
-          } : undefined,
-          request: { orgCode, tag: params.tag },
+          filter: approvalListFilter(params),
+          request: { tag: params.tag },
           skip: (params.pi - 1) * params.ps,
           take: params.ps,
           sort: [{ createdOn: SortEnumType.descend }],
@@ -81,11 +82,17 @@ export class ApprovalFlowTemplateListPage extends RoutedListComponent<TemplateLi
         fetchPolicy: "no-cache",
       })
       .firstValuePromise();
-    this.setPage(params, result.data.approvalFlowTemplate);
+    return result.data.approvalFlowTemplate;
   }
 
   add(): void {
     void this.tabs.open(["/approval-flows/edit"]);
+  }
+
+  batchDelete() {
+    return this.batchOperation("delete", deleteApprovalFlowTemplate, data => data.deleteApprovalFlowTemplate === true, {
+      title: this.I18N.ApprovalFlows.confirmBatchDelete,
+    });
   }
 
   async delete(id: string): Promise<void> {
@@ -95,6 +102,7 @@ export class ApprovalFlowTemplateListPage extends RoutedListComponent<TemplateLi
       data => data.deleteApprovalFlowTemplate === true,
     ))) return;
     this.msgSrv.success(this.I18N.ApprovalFlows.deleteSuccess);
+    this.selection.clear();
     this.refresh();
   }
 }

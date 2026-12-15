@@ -1,7 +1,8 @@
+import { firstValueFrom } from "rxjs";
 import { Component, signal, computed, inject } from "@angular/core";
 import { STColumn } from "@delon/abc/st";
 import { SharedModule } from "@/shared/shared.module";
-import { RoutedListComponent } from "@geexcode/geex-angular";
+import { GeexFilterBarComponent, RoutedListComponent } from "@geexcode/geex-angular";
 import { RouteParamsMappings } from "@geexcode/geex-angular";
 import type { IOrgFilterInput } from "@/gql";
 import { orgs, deleteOrg } from "../../graphql/org.operations.gql";
@@ -20,7 +21,7 @@ export type OrgListParams = {
   selector: "app-org-list",
   templateUrl: "./list.page.html",
   standalone: true,
-  imports: [SharedModule],
+  imports: [GeexFilterBarComponent, SharedModule],
 })
 export class OrgListComponent extends RoutedListComponent<OrgListParams, OrgBrief> {
   private modalSrv = inject(ModalHelper);
@@ -42,7 +43,7 @@ export class OrgListComponent extends RoutedListComponent<OrgListParams, OrgBrie
         {
           icon: "delete",
           text: this.I18N.Common.action.delete,
-          click: item => this.delete(item),
+          click: item => this.batchDelete(item),
           acl: AppPermission.identity_mutation_editOrg,
         },
       ],
@@ -56,7 +57,7 @@ export class OrgListComponent extends RoutedListComponent<OrgListParams, OrgBrie
     name: { position: "queryParams", default: "" },
   };
 
-  override async onRouted(params: OrgListParams) {
+  protected override async loadPage(params: OrgListParams) {
     let filter: IOrgFilterInput = undefined;
     if (params.name) {
       filter = { name: { contains: params.name } } as IOrgFilterInput;
@@ -64,12 +65,11 @@ export class OrgListComponent extends RoutedListComponent<OrgListParams, OrgBrie
     const res = await this.apollo
       .query({
         query: orgs,
-        variables: { filter },
+        variables: { filter, skip: (params.pi - 1) * params.ps, take: params.ps },
         fetchPolicy: "no-cache",
       })
       .firstValuePromise();
-    const items = res.data.orgs.items ?? [];
-    this.setPage(params, { items });
+    return res.data.orgs;
   }
 
   add() {
@@ -78,24 +78,20 @@ export class OrgListComponent extends RoutedListComponent<OrgListParams, OrgBrie
 
   private async createOrg(parentCode?: string) {
     const org = { name: undefined, code: undefined, parentCode };
-    const res = await this.modalSrv.createStatic(OrgEditModalComponent, { org }, { size: 500, exact: true }).lastValuePromise();
+    const res = await firstValueFrom(this.modalSrv.createStatic(OrgEditModalComponent, { org }, OrgEditModalComponent.formOptions), { defaultValue: false });
     if (res) { this.refresh(); }
   }
 
   private async edit(item: OrgBrief) {
-    const res = await this.modalSrv.createStatic(OrgEditModalComponent, { org: item }, { size: 500, exact: true }).lastValuePromise();
+    const res = await firstValueFrom(this.modalSrv.createStatic(OrgEditModalComponent, { org: item }, OrgEditModalComponent.formOptions), { defaultValue: false });
     if (res) { this.refresh(); }
   }
 
-  private async delete(item: OrgBrief) {
-    this.nzModalSrv.confirm({
-      nzTitle: this.I18N.Identity.org.confirmDelete.replace("{name}", item.name),
-      nzOnOk: async () => {
-        if (!(await this.mutation.run(deleteOrg, { ids: [item.id] }, data => data.deleteOrg === true))) return;
-        this.refresh();
-      },
+  batchDelete(item?: OrgBrief) {
+    const labels = this.I18N.Identity.org;
+    return this.batchOperation("delete", deleteOrg, data => data.deleteOrg === true, {
+      rows: item ? [item] : undefined,
+      title: item ? labels.confirmDelete.replace("{name}", () => item.name) : labels.confirmBatchDelete,
     });
   }
 }
-
-

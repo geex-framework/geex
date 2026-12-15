@@ -1,6 +1,16 @@
 import assert from "node:assert/strict";
 
 async function verifyEditSpacing(page) {
+  const heading = page.locator("edit-page-layout geex-page-header");
+  assert.equal(await heading.locator("h1 .geex-page-title").innerText(), "新建采购订单");
+  const back = heading.getByRole("button", { name: "返回", exact: true });
+  const save = page.locator("edit-page-layout .ant-card-body").getByRole("button", { name: "保存", exact: true });
+  await back.waitFor();
+  await save.waitFor();
+  const backBox = await back.boundingBox();
+  const titleBox = await heading.locator("h1").boundingBox();
+  assert.ok(backBox.x >= titleBox.x + titleBox.width);
+  assert.ok(Math.abs(backBox.y - titleBox.y) <= 1);
   const edges = await page.locator("edit-page-layout .ant-card-body").first().evaluate(body => {
     const rect = selector => body.querySelector(selector).getBoundingClientRect();
     const form = rect("form");
@@ -92,7 +102,12 @@ export async function verifyBrowser({ page, actors, openReviewer, checkpoint = a
     await p.goto(detail, { waitUntil: "domcontentloaded" });
     await visible(p, state);
     await p.locator(".cs-loader").waitFor({ state: "hidden" });
-    const summary = p.getByText(state, { exact: true }).first();
+    const summary = p.locator("geex-page-header").getByText(state, { exact: true }).first();
+    const header = p.locator("geex-page-header");
+    const path = await header.locator("nz-breadcrumb-item, .geex-page-title").allTextContents();
+    const editable = state === "草稿" || state === "已驳回";
+    assert.deepEqual(path.map(text => text.trim()), editable ? ["采购订单", "编辑采购订单", tag] : ["采购订单", tag]);
+    assert.equal(await header.locator(".geex-page-title").innerText(), tag);
     assert.ok(await summary.evaluate(el => {
       const rect = el.getBoundingClientRect();
       return el.contains(document.elementFromPoint(rect.left + rect.width / 2, rect.top + rect.height / 2));

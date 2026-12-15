@@ -4,10 +4,12 @@ import { TypedDocumentNode as DocumentNode } from '@graphql-typed-document-node/
 import gql from 'graphql-tag';
 export type orgsVariables = Types.Exact<{
   filter?: Types.InputMaybe<Types.IOrgFilterInput>;
+  skip?: Types.InputMaybe<Types.Scalars['Int']['input']>;
+  take?: Types.InputMaybe<Types.Scalars['Int']['input']>;
 }>;
 
 
-export type orgsResult = { __typename?: 'Query', orgs?: { __typename?: 'OrgsCollectionSegment', items?: Array<{ __typename?: 'Org', code: string, name: string, orgType: Types.OrgTypeEnum, parentOrgCode: string, id: string } | null> | null } | null };
+export type orgsResult = { __typename?: 'Query', orgs?: { __typename?: 'OrgsCollectionSegment', totalCount: number, items?: Array<{ __typename?: 'Org', code: string, name: string, orgType: Types.OrgTypeEnum, parentOrgCode: string, id: string } | null> | null } | null };
 
 export type createOrgVariables = Types.Exact<{
   request: Types.CreateOrgRequest;
@@ -112,8 +114,9 @@ export const OrgRecursiveParent = gql`
 }
     ${OrgBrief}` as unknown as DocumentNode<OrgRecursiveParent, unknown>;
 export const orgs = gql`
-    query orgs($filter: IOrgFilterInput) {
-  orgs(skip: 0, take: 999, filter: $filter) {
+    query orgs($filter: IOrgFilterInput, $skip: Int = 0, $take: Int = 999) {
+  orgs(skip: $skip, take: $take, filter: $filter) {
+    totalCount
     items {
       ...OrgBrief
     }

@@ -1,4 +1,5 @@
 export default {
+  help: "备份范围和保留规则",
   forceStart: "强制备份", forceConfirm: "强制开始新的备份?",
   forceScope: "将尝试取消正在执行的备份并立即开始新备份. 旧备份尚未退出时, 两者可能同时运行.",
 
@@ -9,7 +10,7 @@ export default {
   retention: "滚动清理仅针对自动备份. 手动备份和未记录来源的旧备份需手动清理.",
   startedAt: "开始", finishedAt: "结束", fileSize: "文件大小",
   execution: "执行时间", archive: "归档文件", archiveFormat: "GZIP 压缩归档", archiveRemoved: "归档已清理",
-  history: "备份记录", records: "条记录",
+  history: "备份记录",
   localTime: "浏览器本地时间; 自动备份按计划时间, 手动备份按提交时间.", databasePlaceholder: "输入数据库名称",
   enabled: "自动备份已启用", disabledLabel: "自动备份未启用",
   staleData: "当前保留相同查询条件下上次加载的记录, 数据可能已发生变化.", retryHint: "请点击查询重新加载备份记录.",

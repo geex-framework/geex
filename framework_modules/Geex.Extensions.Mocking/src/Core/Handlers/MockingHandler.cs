@@ -25,7 +25,7 @@ public class MockingHandler :
     IRequestHandler<GetMockPaymentTransactionByTokenRequest, MockPaymentTransaction>,
     IRequestHandler<ConfirmMockPaymentTransactionRequest, MockPaymentTransaction>,
     IRequestHandler<GetMockSmsMessagesRequest, IQueryable<MockSmsMessage>>,
-    IRequestHandler<ClearMockSmsMessagesRequest, bool>
+    IRequestHandler<DeleteMockSmsMessagesRequest, bool>
 {
     private readonly IUnitOfWork _uow;
     private readonly ICurrentUser _currentUser;
@@ -206,16 +206,18 @@ public class MockingHandler :
         return Task.FromResult(query.OrderByDescending(x => x.SentAt).AsQueryable());
     }
 
-    public async Task<bool> Handle(ClearMockSmsMessagesRequest request, CancellationToken cancellationToken)
+    public async Task<bool> Handle(DeleteMockSmsMessagesRequest request, CancellationToken cancellationToken)
     {
         _currentUser.EnsureSuperAdmin();
-        var query = _uow.Query<MockSmsMessage>();
-        if (!string.IsNullOrWhiteSpace(request.PhoneNumber))
-        {
-            query = query.Where(x => x.PhoneNumber == request.PhoneNumber);
-        }
+        var ids = request.Ids.Distinct().ToArray();
+        if (ids.Length == 0 || ids.Any(string.IsNullOrWhiteSpace))
+            throw new BusinessException(GeexExceptionType.ValidationFailed, message: "Select at least one SMS message.");
 
-        foreach (var message in query.ToList())
+        var messages = _uow.Query<MockSmsMessage>().Where(x => ids.Contains(x.Id)).ToList();
+        if (messages.Count != ids.Length)
+            throw new BusinessException(GeexExceptionType.NotFound, message: "Some selected SMS messages no longer exist.");
+
+        foreach (var message in messages)
         {
             await message.DeleteAsync(cancellationToken);
         }

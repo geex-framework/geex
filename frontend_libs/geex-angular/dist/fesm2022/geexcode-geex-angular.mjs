@@ -1,5 +1,5 @@
 import * as i0 from '@angular/core';
-import { signal, InjectionToken, runInInjectionContext, makeEnvironmentProviders, Injector, inject, Injectable, provideAppInitializer, provideEnvironmentInitializer, importProvidersFrom, ChangeDetectorRef, effect, computed, Component, DestroyRef, Directive, input, output, contentChild, untracked, isSignal } from '@angular/core';
+import { signal, InjectionToken, runInInjectionContext, makeEnvironmentProviders, Injector, inject, Injectable, provideAppInitializer, provideEnvironmentInitializer, importProvidersFrom, ChangeDetectorRef, effect, computed, Component, DestroyRef, afterNextRender, Directive, isDevMode, NgZone, input, contentChild, output, ViewEncapsulation, viewChild, ElementRef, untracked, isSignal } from '@angular/core';
 import { fromEvent, BehaviorSubject, Subject, Observable, throwError, of, firstValueFrom, interval, filter, map, takeUntil, timer, from, isObservable, lastValueFrom, switchMap as switchMap$1 } from 'rxjs';
 import { debounceTime, switchMap, exhaustMap, mergeMap, catchError, finalize, filter as filter$1 } from 'rxjs/operators';
 import { toSignal, takeUntilDestroyed } from '@angular/core/rxjs-interop';
@@ -13,17 +13,17 @@ import extractFiles from 'extract-files/extractFiles.mjs';
 import isExtractableFile from 'extract-files/isExtractableFile.mjs';
 import { createClient } from 'graphql-ws';
 import json5 from 'json5';
-import { Router, DefaultUrlSerializer, UrlTree, RouteReuseStrategy, NavigationEnd, ActivatedRoute, NavigationStart, RoutesRecognized, NavigationCancel, NavigationError, ActivatedRouteSnapshot } from '@angular/router';
+import { Router, DefaultUrlSerializer, UrlTree, RouteReuseStrategy, NavigationEnd, ActivatedRoute, NavigationStart, RoutesRecognized, NavigationCancel, NavigationError, RouterLink, ActivatedRouteSnapshot } from '@angular/router';
 import { ALAIN_I18N_TOKEN, SettingsService, MenuService, en_US, zh_CN, DelonLocaleService, ModalHelper, TitleService, AlainThemeModule } from '@delon/theme';
 import { OAuthService, OAuthErrorEvent } from 'angular-oauth2-oidc';
 import { NzModalService, NzModalRef } from 'ng-zorro-antd/modal';
 import { NzNotificationService } from 'ng-zorro-antd/notification';
 import * as _ from 'lodash-es';
-import { isEqual, merge, flatMapDeep as flatMapDeep$1, cloneDeep, escape } from 'lodash-es';
+import { escape, isEqual, merge, flatMapDeep as flatMapDeep$1, cloneDeep } from 'lodash-es';
 import { NzMessageService } from 'ng-zorro-antd/message';
 import { ACLService } from '@delon/acl';
-import { CookieService, deepCopy } from '@delon/util';
-import { registerLocaleData, Location, NgTemplateOutlet } from '@angular/common';
+import { CookieService, deepGet, deepCopy } from '@delon/util';
+import { registerLocaleData, Location, DOCUMENT, formatDate, NgTemplateOutlet } from '@angular/common';
 import ngEn from '@angular/common/locales/en';
 import ngZh from '@angular/common/locales/zh';
 import { TranslateService, TranslateModule, TranslateLoader } from '@ngx-translate/core';
@@ -36,27 +36,28 @@ import { FormBuilder, FormControl, FormGroup, AbstractControl } from '@angular/f
 import { ReuseTabService, ReuseTabStrategy, REUSE_TAB_CACHED_MANAGER, ReuseTabMatchMode, ReuseTabComponent, provideReuseTabConfig } from '@delon/abc/reuse-tab';
 import { LoadingService } from '@delon/abc/loading';
 import { match } from 'ts-pattern';
-import * as i1 from '@delon/abc/page-header';
-import { PageHeaderModule } from '@delon/abc/page-header';
-import * as i2 from '@delon/abc/st';
-import { STModule, STComponent } from '@delon/abc/st';
-import * as i4 from 'ng-zorro-antd/alert';
+import { DelonFormModule } from '@delon/form';
+import * as i1$1 from '@delon/abc/st';
+import { STComponent, STModule } from '@delon/abc/st';
+import { XlsxService } from '@delon/abc/xlsx';
+import * as i7 from 'ng-zorro-antd/tooltip';
+import { NzToolTipModule } from 'ng-zorro-antd/tooltip';
+import * as i2$1 from 'ng-zorro-antd/alert';
 import { NzAlertModule } from 'ng-zorro-antd/alert';
-import * as i3 from 'ng-zorro-antd/card';
+import * as i3 from 'ng-zorro-antd/button';
+import { NzButtonModule } from 'ng-zorro-antd/button';
+import * as i3$1 from 'ng-zorro-antd/card';
 import { NzCardModule } from 'ng-zorro-antd/card';
-import * as i5 from 'ng-zorro-antd/divider';
-import { NzDividerModule } from 'ng-zorro-antd/divider';
 import * as i6 from 'ng-zorro-antd/icon';
 import { NzIconModule } from 'ng-zorro-antd/icon';
-import { DelonFormModule } from '@delon/form';
-import * as i2$1 from '@delon/abc/footer-toolbar';
+import * as i1 from '@delon/abc/page-header';
+import { PageHeaderModule } from '@delon/abc/page-header';
+import * as i2 from 'ng-zorro-antd/breadcrumb';
+import { NzBreadCrumbModule } from 'ng-zorro-antd/breadcrumb';
+import * as i4 from 'ng-zorro-antd/core/transition-patch';
+import * as i1$2 from '@delon/abc/footer-toolbar';
 import { FooterToolbarModule } from '@delon/abc/footer-toolbar';
-import * as i3$1 from 'ng-zorro-antd/button';
-import { NzButtonModule } from 'ng-zorro-antd/button';
-import * as i8 from 'ng-zorro-antd/tooltip';
-import { NzToolTipModule } from 'ng-zorro-antd/tooltip';
-import * as i4$1 from 'ng-zorro-antd/core/transition-patch';
-import * as i5$1 from 'ng-zorro-antd/core/wave';
+import * as i4$1 from 'ng-zorro-antd/core/wave';
 import { List } from 'linqts-camelcase';
 import { addYears, addMonths, addWeeks, addDays, addHours, addMinutes, addSeconds, addMilliseconds } from 'date-fns';
 
@@ -212,7 +213,22 @@ const zhCN = {
         save: "保存",
         back: "返回",
         refresh: "刷新",
-        selection: "已选择{count}项",
+        selectAll: "全选",
+        selectAllHint: "选择当前查询条件下所有页的记录",
+        crossSelection: "已跨页选择 {count} 项",
+        pickFailed: "未能获取全部记录, 请刷新后重试",
+        export: "导出",
+        exportFailed: "导出失败, 请重试",
+        query: "查询",
+        resetFilters: "重置",
+        activeFilters: "已用 {count} 项",
+        yes: "是",
+        no: "否",
+        selection: "已选择 {count} 项",
+        clearSelection: "清空选择",
+        expandFilters: "展开筛选",
+        collapseFilters: "收起筛选",
+        cancel: "取消",
         pagination: "当前 {{range[0]}}-{{range[1]}} 条，共 {{total}} 条记录",
         confirm: "确认",
         session: {
@@ -279,7 +295,22 @@ const enUS = {
         save: "Save",
         back: "Back",
         refresh: "Refresh",
+        selectAll: "Select all",
+        selectAllHint: "Select all matching records across pages",
+        crossSelection: "{count} selected across pages",
+        pickFailed: "Could not load all records. Refresh and try again.",
+        export: "Export",
+        exportFailed: "Export failed. Try again.",
+        query: "Search",
+        resetFilters: "Reset",
+        activeFilters: "{count} applied",
+        yes: "Yes",
+        no: "No",
         selection: "{count} selected",
+        clearSelection: "Clear selection",
+        expandFilters: "More filters",
+        collapseFilters: "Fewer filters",
+        cancel: "Cancel",
         pagination: "{{range[0]}}-{{range[1]}} of {{total}} records",
         confirm: "Confirm",
         session: {
@@ -785,6 +816,33 @@ function provideGeexApollo(options) {
     ];
 }
 
+const formOptions = {
+    size: 520,
+    exact: true,
+    modalOptions: {
+        nzClassName: "geex-form-modal",
+        nzCentered: true,
+        nzMaskClosable: false,
+        nzClosable: true,
+        nzBodyStyle: { padding: "16px" },
+    },
+};
+function confirmDiscard(modal, labels, page, title) {
+    return new Promise(resolve => {
+        modal.confirm({
+            nzTitle: escape(title ?? labels.unsavedTitle.replaceAll("{page}", () => page)),
+            nzContent: labels.discardWarning,
+            nzCancelText: labels.keepEditing,
+            nzOkText: labels.discardChanges,
+            nzOkDanger: true,
+            nzCentered: true,
+            nzAutofocus: "cancel",
+            nzOnOk: () => resolve(true),
+            nzOnCancel: () => resolve(false),
+        });
+    });
+}
+
 /** Compare only editable fields, after converting widget values to their API representation. */
 function changedFields(original, current) {
     const changes = {};
@@ -838,11 +896,27 @@ class GeexMutation {
     }
     confirming = false;
     modal = inject(NzModalService);
-    openForm({ submit, ...options }) {
+    openForm({ form, submit, ...options }) {
         const dialog = this.modal.create({
+            nzWidth: formOptions.size,
+            ...formOptions.modalOptions,
+            nzOkText: this.I18N.Geex.save,
+            nzCancelText: this.I18N.Geex.cancel,
             ...options,
+            nzOnCancel: async () => {
+                if (this.pending())
+                    return false;
+                const title = typeof options.nzTitle === "string" ? options.nzTitle : this.I18N.Geex.confirm;
+                if (form?.dirty && !await confirmDiscard(this.modal, this.I18N.Geex.editDraft, title))
+                    return false;
+                return undefined;
+            },
             nzOnOk: async () => {
                 try {
+                    if (form && !form.valid) {
+                        form.markAllAsTouched();
+                        return false;
+                    }
                     return await submit();
                 }
                 finally {
@@ -2468,6 +2542,89 @@ i0.ɵɵngDeclareClassMetadata({ minVersion: "12.0.0", version: "20.3.0", ngImpor
             type: Injectable
         }], ctorParameters: () => [] });
 
+/** One selection per applied query. ST only reports the checked rows on the displayed page. */
+class GeexListSelection {
+    loadPage;
+    key;
+    rows = signal([], ...(ngDevMode ? [{ debugName: "rows" }] : []));
+    busy = signal(false, ...(ngDevMode ? [{ debugName: "busy" }] : []));
+    ids = computed(() => new Set(this.rows().map(this.key)), ...(ngDevMode ? [{ debugName: "ids" }] : []));
+    visible = signal(new Set(), ...(ngDevMode ? [{ debugName: "visible" }] : []));
+    acrossPages = computed(() => this.rows().some(row => !this.visible().has(this.key(row))), ...(ngDevMode ? [{ debugName: "acrossPages" }] : []));
+    scope;
+    revision = 0;
+    constructor(loadPage, key = row => row.id ?? row) {
+        this.loadPage = loadPage;
+        this.key = key;
+    }
+    summary(labels) {
+        return (this.acrossPages() ? labels.crossSelection : labels.selection).replace("{count}", String(this.rows().length));
+    }
+    apply(params) {
+        const { pi, ps, sort, ...scope } = params;
+        if (!isEqual(this.scope, scope))
+            this.clear();
+        this.scope = scope;
+    }
+    // ST reports visible rows alone. A server page also supplies the total for reconciling saved selections.
+    show(page, total) {
+        const current = new Map(page.map(row => [this.key(row), row]));
+        this.visible.set(new Set(current.keys()));
+        if (total == null || !this.rows().length)
+            return;
+        const complete = current.size === total;
+        this.rows.update(rows => rows
+            .filter(row => !complete || current.has(this.key(row)))
+            .map(row => current.get(this.key(row)) ?? row));
+    }
+    check(page, checked) {
+        this.cancel();
+        const ids = new Set(page.map(this.key));
+        this.visible.set(ids);
+        this.rows.update(rows => [...rows.filter(row => !ids.has(this.key(row))), ...checked]);
+    }
+    clear() {
+        this.cancel();
+        this.rows.set([]);
+    }
+    cancel() {
+        this.revision++;
+        this.busy.set(false);
+    }
+    /** Commit only a complete, unique result. Never expose partially loaded IDs to a batch command. */
+    async selectAll(data, total, ps) {
+        const revision = ++this.revision;
+        this.busy.set(true);
+        try {
+            const selected = new Map();
+            const add = (rows) => {
+                for (const row of rows)
+                    if (row != null)
+                        selected.set(this.key(row), row);
+            };
+            if (data.length === total)
+                add(data);
+            else if (this.loadPage && ps > 0) {
+                for (let pi = 1; pi <= Math.ceil(total / ps); pi++) {
+                    const page = await this.loadPage(pi, ps);
+                    if (revision !== this.revision)
+                        return;
+                    if (page.totalCount != null && page.totalCount !== total)
+                        break;
+                    add(page.items ?? []);
+                }
+            }
+            if (selected.size !== total)
+                throw new Error("List changed while selecting all pages");
+            this.rows.set([...selected.values()]);
+        }
+        finally {
+            if (revision === this.revision)
+                this.busy.set(false);
+        }
+    }
+}
+
 class ListPageParams {
     pi;
     ps;
@@ -2477,7 +2634,8 @@ class ListPageParams {
 class RoutedListComponent extends RoutedComponent {
     data = signal([], ...(ngDevMode ? [{ debugName: "data" }] : []));
     total = signal(0, ...(ngDevMode ? [{ debugName: "total" }] : []));
-    selectedData = signal([], ...(ngDevMode ? [{ debugName: "selectedData" }] : []));
+    selection = new GeexListSelection((pi, ps) => this.loadPage({ ...this.params(), pi, ps }));
+    selectedData = this.selection.rows;
     allSelected = computed(() => {
         const selected = new Set(this.selectedData().map(row => row.id ?? row));
         return this.data().length > 0 && this.data().every(row => selected.has(row.id ?? row));
@@ -2488,31 +2646,68 @@ class RoutedListComponent extends RoutedComponent {
         inject(ListInvalidation).saved.pipe(takeUntilDestroyed()).subscribe(key => {
             if (!this.loadedUrl || policy.key(this.loadedUrl, this.route.snapshot) !== key)
                 return;
+            this.selection.clear();
             this.loadedUrl = undefined;
             void this.handleRouteReload();
         });
     }
-    /** Only the request for the active route may replace rows or clear selection. */
+    beforeOnRouted(params) {
+        this.selection.apply(params);
+    }
+    async onRouted(params) {
+        const sourceUrl = this.loadedUrl;
+        let page;
+        try {
+            page = await this.loadPage(params);
+        }
+        catch (error) {
+            if (params !== this.params() || sourceUrl !== this.loadedUrl)
+                return;
+            this.selection.clear();
+            this.setPage(params, { items: [], totalCount: 0 });
+            throw error;
+        }
+        if (params !== this.params() || sourceUrl !== this.loadedUrl)
+            return;
+        const { pi = 1, ps } = params;
+        if (ps && ps > 0 && page.totalCount != null) {
+            const lastPage = Math.max(1, Math.ceil(page.totalCount / ps));
+            if (pi > lastPage) {
+                if (sourceUrl !== this.router.url) {
+                    // Retry on reactivation. Navigating from a cached list would steal focus from the active tab.
+                    this.loadedUrl = undefined;
+                    return;
+                }
+                this.paramsForm.get("pi")?.setValue(lastPage);
+                await this.refresh();
+                return;
+            }
+        }
+        this.setPage(params, page);
+    }
     setPage(params, page) {
         if (params !== this.params())
             return;
-        this.selectedData.set([]);
+        this.selection.apply(params);
         const items = (page.items ?? []).filter((item) => item != null);
         this.total.set(page.totalCount ?? items.length);
+        this.selection.show(items, this.total());
         this.data.set(items);
+    }
+    reset() {
+        this.paramsForm.reset({ ...this.defaultParams, ps: this.params().ps }, { emitEvent: false });
+        this.search();
     }
     search() {
         this.paramsForm.get("pi")?.setValue(1);
         this.refresh();
     }
     onAllChecked(value) {
-        this.selectedData.set(value ? [...this.data()] : []);
+        this.selection.check(this.data(), value ? this.data() : []);
     }
     onItemChecked(data, checked) {
-        this.selectedData.update(rows => {
-            const others = rows.filter(row => (row.id ?? row) !== (data.id ?? data));
-            return checked ? [...others, data] : others;
-        });
+        this.selection.check([data], checked ? [data] : []);
+        this.selection.show(this.data());
     }
     async tableChange(args) {
         if (args.type == "loaded") {
@@ -2531,7 +2726,7 @@ class RoutedListComponent extends RoutedComponent {
         }
     }
     onTableCheckbox(args) {
-        this.selectedData.set(args.checkbox);
+        this.selection.check(this.data(), (args.checkbox ?? []));
     }
     onTablePage(args) {
         if (args.pi !== this.paramsForm.value.pi || args.ps !== this.paramsForm.value.ps) {
@@ -2553,10 +2748,14 @@ class RoutedListComponent extends RoutedComponent {
         this.search();
     }
     async batchOperation(operation, document, confirmed, options = {}) {
-        const ok = await this.mutation.confirmBatch(operation, options.rows ?? this.selectedData(), document, confirmed, options.title ?? this.I18N.Geex.mutation.confirm[operation], options.remark);
+        if (this.selection.busy())
+            return false;
+        const rows = options.rows ?? this.selectedData();
+        const title = options.title ?? this.I18N.Geex.mutation.confirm[operation];
+        const ok = await this.mutation.confirmBatch(operation, rows, document, confirmed, options.rows ? title : title + " (" + this.selection.summary(this.I18N.Geex) + ")", options.remark);
         if (!ok)
             return false;
-        this.selectedData.set([]);
+        this.selection.clear();
         const common = this.I18N.Common;
         this.msgSrv.success(common?.message?.get(operation, this.I18N.Geex.mutation.success) ?? this.I18N.Geex.mutation.success);
         await this.refresh();
@@ -2607,22 +2806,11 @@ class GeexEditDraft {
         if (!this.dirty)
             return true;
         // Discard by destroying the tab only after navigation succeeds.
-        this.confirmation ??= new Promise(resolve => {
-            const labels = this.I18N.Geex.editDraft;
-            const title = this.reuse?.get(this.router.url)?.title.text;
-            const page = title && title !== this.router.url ? title : labels.currentPage;
-            this.modal.confirm({
-                nzTitle: escape(this.unsavedConfirmTitle?.() ?? labels.unsavedTitle.replaceAll("{page}", () => page)),
-                nzContent: labels.discardWarning,
-                nzCancelText: labels.keepEditing,
-                nzOkText: labels.discardChanges,
-                nzOkDanger: true,
-                nzCentered: true,
-                nzAutofocus: "cancel",
-                nzOnOk: () => resolve(true),
-                nzOnCancel: () => resolve(false),
-            });
-        }).finally(() => this.confirmation = undefined);
+        const labels = this.I18N.Geex.editDraft;
+        const title = this.reuse?.get(this.router.url)?.title.text;
+        const page = title && title !== this.router.url ? title : labels.currentPage;
+        this.confirmation ??= confirmDiscard(this.modal, labels, page, this.unsavedConfirmTitle?.())
+            .finally(() => this.confirmation = undefined);
         return this.confirmation;
     }
     async save(execute, fallbackUrl) {
@@ -2684,9 +2872,34 @@ i0.ɵɵngDeclareClassMetadata({ minVersion: "12.0.0", version: "20.3.0", ngImpor
  * NzModalRef is required; only use for modal-hosted components.
  */
 class ModalComponentBase {
-    title = inject(GEEX_I18N).Geex.create;
+    static formOptions = formOptions;
+    injector = inject(Injector);
+    modalLabels = inject(GEEX_I18N).Geex;
+    dialogs = inject(NzModalService);
+    title = this.modalLabels.create;
     loading = false;
     nzModalRef = inject(NzModalRef);
+    /** Configure the native footer once ModalHelper has supplied the record. */
+    configureForm(options) {
+        this.title = options.title;
+        // The child form initializes while Angular is checking its parent NzModalContainer.
+        afterNextRender(() => this.nzModalRef.updateConfig({
+            nzTitle: escape(this.title),
+            nzFooter: [
+                { label: this.modalLabels.cancel, disabled: options.saving, onClick: () => this.nzModalRef.triggerCancel() },
+                { label: options.saveText ?? this.modalLabels.save, type: "primary", autoLoading: false, loading: options.saving,
+                    disabled: () => options.saving() || options.disabled(), onClick: options.save },
+            ],
+            nzOnCancel: async () => {
+                if (options.saving())
+                    return false;
+                if (options.dirty() && !await confirmDiscard(this.dialogs, this.modalLabels.editDraft, this.title))
+                    return false;
+                // Only a saved record returns true to the opener.
+                return undefined;
+            },
+        }), { injector: this.injector });
+    }
     success(result = true) {
         if (result) {
             this.nzModalRef.close(result);
@@ -2979,6 +3192,66 @@ i0.ɵɵngDeclareClassMetadata({ minVersion: "12.0.0", version: "20.3.0", ngImpor
             type: Injectable
         }], ctorParameters: () => [] });
 
+/** Technical names used while inspecting a development build. */
+function pageRegion(target) {
+    if (target.closest("td, th, .ant-table-row, .ant-table-placeholder"))
+        return;
+    if (target.closest("reuse-tab"))
+        return "多页签";
+    if (target.closest(".geex-form-modal")) {
+        if (target.closest(".ant-modal-close"))
+            return "弹窗.页头.关闭按钮";
+        if (target.closest(".ant-modal-header"))
+            return "弹窗.页头.标题栏.标题文本";
+        if (target.closest(".ant-modal-footer"))
+            return "弹窗.页脚.操作栏";
+        return "弹窗.页体.表单区域";
+    }
+    const slot = target.closest("[data-geex-region]")?.getAttribute("data-geex-region");
+    if (slot === "页体.主要内容区域" || slot === "页体.右侧浮动内容区域") {
+        const card = target.closest("nz-card");
+        if (card) {
+            const part = target.closest(".ant-card-head-title") ? "标题文本" :
+                target.closest(".ant-card-extra .ant-tag") ? "标签文本" :
+                    target.closest(".ant-card-extra") ? "交互区域" : "内容区域";
+            return `${slot}.卡片.${part}`;
+        }
+    }
+    return slot ?? (target.closest("geex-page-header") ? "页头" : undefined);
+}
+function inspectPageRegions(doc) {
+    let restore;
+    const clear = () => { restore?.(); restore = undefined; };
+    const hover = (event) => {
+        clear();
+        if (!event.altKey || !(event.target instanceof HTMLElement))
+            return;
+        const target = event.target;
+        const name = pageRegion(target);
+        if (!name)
+            return;
+        const original = target.getAttribute("title");
+        target.title = name;
+        restore = () => {
+            if (target.title !== name)
+                return;
+            if (original == null)
+                target.removeAttribute("title");
+            else
+                target.title = original;
+        };
+    };
+    doc.addEventListener("mouseover", hover);
+    doc.addEventListener("mouseout", clear);
+    doc.addEventListener("keyup", clear);
+    return () => {
+        clear();
+        doc.removeEventListener("mouseover", hover);
+        doc.removeEventListener("mouseout", clear);
+        doc.removeEventListener("keyup", clear);
+    };
+}
+
 class GeexTabMenuDirective {
     static ɵfac = i0.ɵɵngDeclareFactory({ minVersion: "12.0.0", version: "20.3.0", ngImport: i0, type: GeexTabMenuDirective, deps: [], target: i0.ɵɵFactoryTarget.Directive });
     static ɵdir = i0.ɵɵngDeclareDirective({ minVersion: "14.0.0", version: "20.3.0", type: GeexTabMenuDirective, isStandalone: true, selector: "layout-default-nav[geexTabMenu]", providers: [{ provide: Router, useFactory: () => {
@@ -3011,10 +3284,23 @@ i0.ɵɵngDeclareClassMetadata({ minVersion: "12.0.0", version: "20.3.0", ngImpor
         }] });
 class GeexTabsDirective {
     host = inject(ReuseTabComponent);
+    router = inject(Router);
+    reuse = inject(ReuseTabService);
     tabs = inject(GeexTabService);
     originalClose;
     originalContextMenu = this.host.contextMenuChange;
     originalTo = this.host._to;
+    constructor() {
+        if (isDevMode()) {
+            const doc = inject(DOCUMENT);
+            const dispose = inject(NgZone).runOutsideAngular(() => inspectPageRegions(doc));
+            inject(DestroyRef).onDestroy(dispose);
+        }
+    }
+    icon(item) {
+        const snapshot = item.url === this.router.url ? this.router.routerState.snapshot.root : this.reuse.get(item.url)?._snapshot;
+        return snapshot && this.reuse.getTruthRoute(snapshot).data["pageIcon"];
+    }
     ngOnInit() {
         this.originalClose = this.host.canClose;
         this.host.canClose = options => from((async () => {
@@ -3052,120 +3338,12 @@ class GeexTabsDirective {
         this.host._to = this.originalTo;
     }
     static ɵfac = i0.ɵɵngDeclareFactory({ minVersion: "12.0.0", version: "20.3.0", ngImport: i0, type: GeexTabsDirective, deps: [], target: i0.ɵɵFactoryTarget.Directive });
-    static ɵdir = i0.ɵɵngDeclareDirective({ minVersion: "14.0.0", version: "20.3.0", type: GeexTabsDirective, isStandalone: true, selector: "reuse-tab[geexTabs]", ngImport: i0 });
+    static ɵdir = i0.ɵɵngDeclareDirective({ minVersion: "14.0.0", version: "20.3.0", type: GeexTabsDirective, isStandalone: true, selector: "reuse-tab[geexTabs]", exportAs: ["geexTabs"], ngImport: i0 });
 }
 i0.ɵɵngDeclareClassMetadata({ minVersion: "12.0.0", version: "20.3.0", ngImport: i0, type: GeexTabsDirective, decorators: [{
             type: Directive,
-            args: [{ selector: "reuse-tab[geexTabs]", standalone: true }]
-        }] });
-
-class ListPageLayoutComponent {
-    I18N = inject(GEEX_I18N);
-    title = input.required(...(ngDevMode ? [{ debugName: "title" }] : []));
-    loading = input(false, ...(ngDevMode ? [{ debugName: "loading" }] : []));
-    total = input(0, ...(ngDevMode ? [{ debugName: "total" }] : []));
-    data = input([], ...(ngDevMode ? [{ debugName: "data" }] : []));
-    columns = input([], ...(ngDevMode ? [{ debugName: "columns" }] : []));
-    pi = input(1, ...(ngDevMode ? [{ debugName: "pi" }] : []));
-    ps = input(10, ...(ngDevMode ? [{ debugName: "ps" }] : []));
-    selectedCount = input(0, ...(ngDevMode ? [{ debugName: "selectedCount" }] : []));
-    multiSort = input(true, ...(ngDevMode ? [{ debugName: "multiSort" }] : []));
-    filtersInHeader = input(true, ...(ngDevMode ? [{ debugName: "filtersInHeader" }] : []));
-    tableChange = output();
-    refresh = output();
-    headerExtraTpl = contentChild("headerExtra", ...(ngDevMode ? [{ debugName: "headerExtraTpl" }] : []));
-    headerTabTpl = contentChild("headerTab", ...(ngDevMode ? [{ debugName: "headerTabTpl" }] : []));
-    headerActionTpl = contentChild("headerAction", ...(ngDevMode ? [{ debugName: "headerActionTpl" }] : []));
-    get selectionMessageText() {
-        return this.I18N.Geex.selection.replace("{count}", String(this.selectedCount()));
-    }
-    get refreshLabel() {
-        return this.I18N.Common?.list?.refresh ?? this.I18N.Geex.refresh;
-    }
-    static ɵfac = i0.ɵɵngDeclareFactory({ minVersion: "12.0.0", version: "20.3.0", ngImport: i0, type: ListPageLayoutComponent, deps: [], target: i0.ɵɵFactoryTarget.Component });
-    static ɵcmp = i0.ɵɵngDeclareComponent({ minVersion: "17.0.0", version: "20.3.0", type: ListPageLayoutComponent, isStandalone: true, selector: "list-page-layout", inputs: { title: { classPropertyName: "title", publicName: "title", isSignal: true, isRequired: true, transformFunction: null }, loading: { classPropertyName: "loading", publicName: "loading", isSignal: true, isRequired: false, transformFunction: null }, total: { classPropertyName: "total", publicName: "total", isSignal: true, isRequired: false, transformFunction: null }, data: { classPropertyName: "data", publicName: "data", isSignal: true, isRequired: false, transformFunction: null }, columns: { classPropertyName: "columns", publicName: "columns", isSignal: true, isRequired: false, transformFunction: null }, pi: { classPropertyName: "pi", publicName: "pi", isSignal: true, isRequired: false, transformFunction: null }, ps: { classPropertyName: "ps", publicName: "ps", isSignal: true, isRequired: false, transformFunction: null }, selectedCount: { classPropertyName: "selectedCount", publicName: "selectedCount", isSignal: true, isRequired: false, transformFunction: null }, multiSort: { classPropertyName: "multiSort", publicName: "multiSort", isSignal: true, isRequired: false, transformFunction: null }, filtersInHeader: { classPropertyName: "filtersInHeader", publicName: "filtersInHeader", isSignal: true, isRequired: false, transformFunction: null } }, outputs: { tableChange: "tableChange", refresh: "refresh" }, queries: [{ propertyName: "headerExtraTpl", first: true, predicate: ["headerExtra"], descendants: true, isSignal: true }, { propertyName: "headerTabTpl", first: true, predicate: ["headerTab"], descendants: true, isSignal: true }, { propertyName: "headerActionTpl", first: true, predicate: ["headerAction"], descendants: true, isSignal: true }], ngImport: i0, template: `
-    <ng-template #filters><ng-content select="[filters]" /></ng-template>
-    <page-header [title]="title()" [tab]="headerTabTpl()" [extra]="headerExtraTpl()" [action]="headerActionTpl()">
-      @if (filtersInHeader()) {
-        <ng-container [ngTemplateOutlet]="filters" />
-      }
-    </page-header>
-
-    <nz-card>
-      @if (!filtersInHeader()) {
-        <ng-container [ngTemplateOutlet]="filters" />
-      }
-      <nz-alert class="mb-sm" nzType="info" nzShowIcon [nzMessage]="selectionMessage">
-        <ng-template #selectionMessage>
-          <span>{{ selectionMessageText }}</span>
-          <nz-divider nzType="vertical" />
-          <a (click)="refresh.emit()">
-            <i nz-icon nzType="reload"></i>
-            {{ refreshLabel }}
-          </a>
-          <ng-content select="[toolbar]" />
-        </ng-template>
-      </nz-alert>
-      <st
-        class="mt-sm"
-        [multiSort]="multiSort()"
-        [loading]="loading()"
-        [total]="total()"
-        [page]="{ total: I18N.Geex.pagination }"
-        [data]="data()"
-        [pi]="pi()"
-        [ps]="ps()"
-        [columns]="columns()"
-        (change)="tableChange.emit($event)"
-      />
-    </nz-card>
-  `, isInline: true, dependencies: [{ kind: "directive", type: NgTemplateOutlet, selector: "[ngTemplateOutlet]", inputs: ["ngTemplateOutletContext", "ngTemplateOutlet", "ngTemplateOutletInjector"] }, { kind: "ngmodule", type: PageHeaderModule }, { kind: "component", type: i1.PageHeaderComponent, selector: "page-header", inputs: ["title", "titleSub", "loading", "wide", "home", "homeLink", "homeI18n", "autoBreadcrumb", "autoTitle", "syncTitle", "fixed", "fixedOffsetTop", "breadcrumb", "recursiveBreadcrumb", "logo", "action", "content", "extra", "tab"], exportAs: ["pageHeader"] }, { kind: "ngmodule", type: STModule }, { kind: "component", type: i2.STComponent, selector: "st", inputs: ["req", "res", "page", "data", "delay", "columns", "contextmenu", "ps", "pi", "total", "loading", "loadingDelay", "loadingIndicator", "bordered", "size", "scroll", "drag", "singleSort", "multiSort", "rowClassName", "clickRowClassName", "widthMode", "widthConfig", "resizable", "header", "showHeader", "footer", "bodyHeader", "body", "expandRowByClick", "expandAccordion", "expand", "expandIcon", "noResult", "responsive", "responsiveHideHeaderFooter", "virtualScroll", "virtualItemSize", "virtualMaxBufferPx", "virtualMinBufferPx", "customRequest", "virtualForTrackBy", "trackBy"], outputs: ["error", "change"], exportAs: ["st"] }, { kind: "ngmodule", type: NzCardModule }, { kind: "component", type: i3.NzCardComponent, selector: "nz-card", inputs: ["nzBordered", "nzLoading", "nzHoverable", "nzBodyStyle", "nzCover", "nzActions", "nzType", "nzSize", "nzTitle", "nzExtra"], exportAs: ["nzCard"] }, { kind: "ngmodule", type: NzAlertModule }, { kind: "component", type: i4.NzAlertComponent, selector: "nz-alert", inputs: ["nzAction", "nzCloseText", "nzIconType", "nzMessage", "nzDescription", "nzType", "nzCloseable", "nzShowIcon", "nzBanner", "nzNoAnimation", "nzIcon"], outputs: ["nzOnClose"], exportAs: ["nzAlert"] }, { kind: "ngmodule", type: NzDividerModule }, { kind: "component", type: i5.NzDividerComponent, selector: "nz-divider", inputs: ["nzText", "nzType", "nzOrientation", "nzVariant", "nzDashed", "nzPlain"], exportAs: ["nzDivider"] }, { kind: "ngmodule", type: NzIconModule }, { kind: "directive", type: i6.NzIconDirective, selector: "nz-icon,[nz-icon]", inputs: ["nzSpin", "nzRotate", "nzType", "nzTheme", "nzTwotoneColor", "nzIconfont"], exportAs: ["nzIcon"] }] });
-}
-i0.ɵɵngDeclareClassMetadata({ minVersion: "12.0.0", version: "20.3.0", ngImport: i0, type: ListPageLayoutComponent, decorators: [{
-            type: Component,
-            args: [{
-                    selector: "list-page-layout",
-                    standalone: true,
-                    imports: [NgTemplateOutlet, PageHeaderModule, STModule, NzCardModule, NzAlertModule, NzDividerModule, NzIconModule],
-                    template: `
-    <ng-template #filters><ng-content select="[filters]" /></ng-template>
-    <page-header [title]="title()" [tab]="headerTabTpl()" [extra]="headerExtraTpl()" [action]="headerActionTpl()">
-      @if (filtersInHeader()) {
-        <ng-container [ngTemplateOutlet]="filters" />
-      }
-    </page-header>
-
-    <nz-card>
-      @if (!filtersInHeader()) {
-        <ng-container [ngTemplateOutlet]="filters" />
-      }
-      <nz-alert class="mb-sm" nzType="info" nzShowIcon [nzMessage]="selectionMessage">
-        <ng-template #selectionMessage>
-          <span>{{ selectionMessageText }}</span>
-          <nz-divider nzType="vertical" />
-          <a (click)="refresh.emit()">
-            <i nz-icon nzType="reload"></i>
-            {{ refreshLabel }}
-          </a>
-          <ng-content select="[toolbar]" />
-        </ng-template>
-      </nz-alert>
-      <st
-        class="mt-sm"
-        [multiSort]="multiSort()"
-        [loading]="loading()"
-        [total]="total()"
-        [page]="{ total: I18N.Geex.pagination }"
-        [data]="data()"
-        [pi]="pi()"
-        [ps]="ps()"
-        [columns]="columns()"
-        (change)="tableChange.emit($event)"
-      />
-    </nz-card>
-  `,
-                }]
-        }] });
+            args: [{ selector: "reuse-tab[geexTabs]", exportAs: "geexTabs", standalone: true }]
+        }], ctorParameters: () => [] });
 
 /**
  * Delon-coupled Core providers (Router subclass + ReuseTab + optional AppPermission).
@@ -3182,12 +3360,399 @@ function provideGeexDelonBase(options = {}) {
     ];
 }
 
-class EditPageLayoutComponent {
+/** Receive ST's resolved columns so ACL, visibility and column order match the displayed table. */
+function listSheet(columns, rows, labels) {
+    const fields = columns.filter(col => col.exported !== false && !col.buttons?.length && col.type !== "checkbox" && col.type !== "radio" &&
+        (col.index || col.format || col.exportValue));
+    const header = fields.map(col => typeof col.title === "string" ? col.title : col.title?.text ?? "");
+    const body = rows.map((row, index) => fields.map(col => {
+        if (col.exportValue)
+            return col.exportValue(row);
+        if (col.format)
+            return String(col.format(row, col, index) ?? "");
+        const value = deepGet(row, Array.isArray(col.index) ? col.index : String(col.index));
+        if (value == null)
+            return "";
+        if (col.type === "yn")
+            return value === (col.yn?.truth ?? true) ? labels.yes : labels.no;
+        if (col.type === "date")
+            return formatDate(value, col.dateFormat ?? "yyyy-MM-dd HH:mm", "en-US");
+        if (Array.isArray(value))
+            return value.join(", ");
+        return typeof value === "number" ? value : String(value);
+    }));
+    return [header, ...body];
+}
+
+class GeexPageLayout {
+    title = input.required(...(ngDevMode ? [{ debugName: "title" }] : []));
+    parentUrl = input(...(ngDevMode ? [undefined, { debugName: "parentUrl" }] : []));
+    headerTags = contentChild("headerTags", ...(ngDevMode ? [{ debugName: "headerTags" }] : []));
+    headerAction = contentChild("headerAction", ...(ngDevMode ? [{ debugName: "headerAction" }] : []));
+    headerInfo = contentChild("headerInfo", ...(ngDevMode ? [{ debugName: "headerInfo" }] : []));
+    headerTab = contentChild("headerTab", ...(ngDevMode ? [{ debugName: "headerTab" }] : []));
+    static ɵfac = i0.ɵɵngDeclareFactory({ minVersion: "12.0.0", version: "20.3.0", ngImport: i0, type: GeexPageLayout, deps: [], target: i0.ɵɵFactoryTarget.Directive });
+    static ɵdir = i0.ɵɵngDeclareDirective({ minVersion: "17.2.0", version: "20.3.0", type: GeexPageLayout, isStandalone: true, inputs: { title: { classPropertyName: "title", publicName: "title", isSignal: true, isRequired: true, transformFunction: null }, parentUrl: { classPropertyName: "parentUrl", publicName: "parentUrl", isSignal: true, isRequired: false, transformFunction: null } }, queries: [{ propertyName: "headerTags", first: true, predicate: ["headerTags"], descendants: true, isSignal: true }, { propertyName: "headerAction", first: true, predicate: ["headerAction"], descendants: true, isSignal: true }, { propertyName: "headerInfo", first: true, predicate: ["headerInfo"], descendants: true, isSignal: true }, { propertyName: "headerTab", first: true, predicate: ["headerTab"], descendants: true, isSignal: true }], ngImport: i0 });
+}
+i0.ɵɵngDeclareClassMetadata({ minVersion: "12.0.0", version: "20.3.0", ngImport: i0, type: GeexPageLayout, decorators: [{
+            type: Directive
+        }] });
+class GeexPageHeaderComponent {
+    title = input.required(...(ngDevMode ? [{ debugName: "title" }] : []));
+    parentUrl = input(...(ngDevMode ? [undefined, { debugName: "parentUrl" }] : []));
+    recordName = input(...(ngDevMode ? [undefined, { debugName: "recordName" }] : []));
+    recordUrl = input(...(ngDevMode ? [undefined, { debugName: "recordUrl" }] : []));
+    tags = input(...(ngDevMode ? [undefined, { debugName: "tags" }] : []));
+    action = input(...(ngDevMode ? [undefined, { debugName: "action" }] : []));
+    info = input(...(ngDevMode ? [undefined, { debugName: "info" }] : []));
+    tab = input(...(ngDevMode ? [undefined, { debugName: "tab" }] : []));
+    showBack = input(false, ...(ngDevMode ? [{ debugName: "showBack" }] : []));
+    backDisabled = input(false, ...(ngDevMode ? [{ debugName: "backDisabled" }] : []));
+    backText = input(...(ngDevMode ? [undefined, { debugName: "backText" }] : []));
+    back = output();
+    displayTitle = computed(() => this.recordName() || this.title(), ...(ngDevMode ? [{ debugName: "displayTitle" }] : []));
+    i18n = inject(ALAIN_I18N_TOKEN);
+    labels = inject(GEEX_I18N);
+    menus = inject(MenuService);
+    router = inject(Router);
+    route = inject(ActivatedRoute);
+    titles = inject(TitleService);
+    tabs = inject(ReuseTabService, { optional: true });
+    path = "/" + this.route.snapshot.pathFromRoot.flatMap(route => route.url.map(segment => segment.path)).join("/");
+    menuChanges = toSignal(this.menus.change);
+    ancestors = computed(() => {
+        this.menuChanges();
+        const parent = this.parentUrl();
+        return this.menus.getPathByUrl(parent || this.path, true)
+            .filter(item => !item.hideInBreadcrumb && (item.i18n || item.text) && (!item.link || geexTabPath(item.link) !== this.path));
+    }, ...(ngDevMode ? [{ debugName: "ancestors" }] : []));
+    constructor() {
+        effect(() => {
+            const title = this.displayTitle();
+            // A slow response from a detached page must not rename the active tab.
+            if (!title)
+                return;
+            let active = this.router.routerState.root;
+            while (active !== this.route && active.firstChild)
+                active = active.firstChild;
+            if (active !== this.route)
+                return;
+            this.titles.setTitle(title);
+            if (this.tabs)
+                this.tabs.title = title;
+        });
+    }
+    static ɵfac = i0.ɵɵngDeclareFactory({ minVersion: "12.0.0", version: "20.3.0", ngImport: i0, type: GeexPageHeaderComponent, deps: [], target: i0.ɵɵFactoryTarget.Component });
+    static ɵcmp = i0.ɵɵngDeclareComponent({ minVersion: "17.0.0", version: "20.3.0", type: GeexPageHeaderComponent, isStandalone: true, selector: "geex-page-header", inputs: { title: { classPropertyName: "title", publicName: "title", isSignal: true, isRequired: true, transformFunction: null }, parentUrl: { classPropertyName: "parentUrl", publicName: "parentUrl", isSignal: true, isRequired: false, transformFunction: null }, recordName: { classPropertyName: "recordName", publicName: "recordName", isSignal: true, isRequired: false, transformFunction: null }, recordUrl: { classPropertyName: "recordUrl", publicName: "recordUrl", isSignal: true, isRequired: false, transformFunction: null }, tags: { classPropertyName: "tags", publicName: "tags", isSignal: true, isRequired: false, transformFunction: null }, action: { classPropertyName: "action", publicName: "action", isSignal: true, isRequired: false, transformFunction: null }, info: { classPropertyName: "info", publicName: "info", isSignal: true, isRequired: false, transformFunction: null }, tab: { classPropertyName: "tab", publicName: "tab", isSignal: true, isRequired: false, transformFunction: null }, showBack: { classPropertyName: "showBack", publicName: "showBack", isSignal: true, isRequired: false, transformFunction: null }, backDisabled: { classPropertyName: "backDisabled", publicName: "backDisabled", isSignal: true, isRequired: false, transformFunction: null }, backText: { classPropertyName: "backText", publicName: "backText", isSignal: true, isRequired: false, transformFunction: null } }, outputs: { back: "back" }, ngImport: i0, template: `
+    <page-header class="geex-header" [title]="heading" [action]="action() || showBack() ? actions : null"
+      [tab]="tab() ? tabs : null" [autoBreadcrumb]="false" [autoTitle]="false" [syncTitle]="false">
+      @if (info()) {
+        <div class="geex-page-info" data-geex-region="页头.信息栏"><ng-container [ngTemplateOutlet]="info()" /></div>
+      }
+      <ng-content />
+    </page-header>
+    <ng-template #heading>
+      <span class="geex-page-heading" data-geex-region="页头.标题栏">
+        @if (ancestors().length || recordName()) {
+          <nz-breadcrumb data-geex-region="页头.面包屑" [nzSeparator]="separator">
+            @for (item of ancestors(); track $index) {
+              <nz-breadcrumb-item>
+                @if (item.link) {
+                  <a [routerLink]="item.link">{{ item.i18n ? i18n.fanyi(item.i18n) : item.text }}</a>
+                } @else {
+                  {{ item.i18n ? i18n.fanyi(item.i18n) : item.text }}
+                }
+              </nz-breadcrumb-item>
+            }
+            @if (recordName()) {
+              <nz-breadcrumb-item>{{ title() }}</nz-breadcrumb-item>
+            }
+          </nz-breadcrumb>
+          <ng-container [ngTemplateOutlet]="separator" />
+        }
+        <span class="geex-page-title" data-geex-region="页头.标题栏.标题文本" [title]="displayTitle()">
+          @if (recordName() && recordUrl(); as url) {
+            <a [routerLink]="url">{{ displayTitle() }}</a>
+          } @else {
+            {{ displayTitle() }}
+          }
+        </span>
+        @if (tags()) {
+          <span data-geex-region="页头.标题栏.标签文本"><ng-container [ngTemplateOutlet]="tags()" /></span>
+        }
+      </span>
+    </ng-template>
+    <ng-template #separator><i nz-icon nzType="right" class="geex-path-separator"></i></ng-template>
+    <ng-template #actions>
+      <div class="geex-page-actions" data-geex-region="页头.标题栏.交互区域">
+        <ng-container [ngTemplateOutlet]="action()" />
+        @if (showBack()) {
+          <button type="button" nz-button nzType="text" data-geex-region="页头.返回按钮" [disabled]="backDisabled()" (click)="back.emit()">
+            <i nz-icon nzType="arrow-left"></i>{{ backText() || labels.Geex.back }}
+          </button>
+        }
+      </div>
+    </ng-template>
+    <ng-template #tabs><div class="geex-page-tabs" data-geex-region="页头.Tab栏"><ng-container [ngTemplateOutlet]="tab()" /></div></ng-template>
+  `, isInline: true, styles: ["geex-page-header{display:block;margin-bottom:12px}geex-page-header .geex-header .page-header{margin:0;padding:8px 12px}geex-page-header .page-header__desc{margin:0}@media(min-width:961px)and (min-height:600px){geex-page-header{position:sticky;top:var(--geex-sticky-top, auto);z-index:5}}geex-page-header .geex-header .page-header:has(.geex-page-tabs){padding-bottom:0}geex-page-header .page-header__main,geex-page-header .page-header__title,geex-page-header .page-header__desc{min-width:0}geex-page-header .page-header__row{align-items:center;flex-wrap:wrap;gap:8px 12px}geex-page-header .page-header__title{flex:1 1 260px;margin:0;font-size:18px;line-height:28px}geex-page-header .page-header__action{flex:0 1 auto;margin:0 0 0 auto;min-width:0}geex-page-header .geex-page-heading,geex-page-header .geex-page-actions,geex-page-header .geex-page-info{display:flex;align-items:center;gap:6px 8px}geex-page-header .geex-page-actions{flex-wrap:wrap;justify-content:flex-end}geex-page-header .geex-page-info{color:inherit;opacity:.8;margin-top:6px;flex-wrap:wrap;column-gap:16px}geex-page-header .geex-page-heading .ant-breadcrumb{margin:0;font-size:12px;font-weight:400}geex-page-header .geex-page-heading .ant-breadcrumb ol{flex-wrap:nowrap;white-space:nowrap}geex-page-header .geex-page-title a:not(:hover):not(:focus){color:inherit}geex-page-header .geex-path-separator{opacity:.45;font-size:10px}geex-page-header .geex-page-title{max-width:100%;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:3em;font-weight:600}geex-page-header .geex-page-tabs{margin:4px 0 0}geex-page-header .geex-page-tabs .ant-tabs,geex-page-header .geex-page-tabs .ant-tabs-nav{margin:0}geex-page-header .geex-page-tabs .ant-tabs-nav .ant-tabs-tab{padding:4px 0;line-height:20px;font-size:12px}geex-page-header .geex-page-tabs .ant-tabs-tab+.ant-tabs-tab{margin-inline-start:16px}geex-page-header .geex-page-tabs .ant-tabs-nav:before{border:0}geex-page-header .geex-page-tabs .ant-tabs-tab-btn{padding:0;line-height:inherit}geex-page-header .geex-page-tabs .ant-tabs-content-holder{display:none}geex-page-header .geex-page-filters:not(:empty){margin-top:6px}geex-page-header .geex-page-filters .ant-form-inline{gap:8px 12px;align-items:center}geex-page-header .geex-page-filters .ant-form-inline .ant-form-item{margin:0}geex-page-header .geex-page-filters .ant-form-item-control-input{min-height:28px}geex-page-header .geex-page-filters .ant-form-item-label>label{height:28px}geex-page-header .geex-page-filters .ant-form-item-control{align-self:center}@media(max-width:640px){geex-page-header .geex-page-heading{flex-wrap:wrap}geex-page-header .geex-header .page-header__row{display:flex}geex-page-header .geex-header .page-header__title{flex-basis:180px}geex-page-header .geex-page-filters .ant-form-item{min-width:0;max-width:100%}geex-page-header .geex-page-heading .ant-breadcrumb{max-width:calc(100% - 20px);overflow:auto}}\n"], dependencies: [{ kind: "directive", type: NgTemplateOutlet, selector: "[ngTemplateOutlet]", inputs: ["ngTemplateOutletContext", "ngTemplateOutlet", "ngTemplateOutletInjector"] }, { kind: "ngmodule", type: PageHeaderModule }, { kind: "component", type: i1.PageHeaderComponent, selector: "page-header", inputs: ["title", "titleSub", "loading", "wide", "home", "homeLink", "homeI18n", "autoBreadcrumb", "autoTitle", "syncTitle", "fixed", "fixedOffsetTop", "breadcrumb", "recursiveBreadcrumb", "logo", "action", "content", "extra", "tab"], exportAs: ["pageHeader"] }, { kind: "directive", type: RouterLink, selector: "[routerLink]", inputs: ["target", "queryParams", "fragment", "queryParamsHandling", "state", "info", "relativeTo", "preserveFragment", "skipLocationChange", "replaceUrl", "routerLink"] }, { kind: "ngmodule", type: NzBreadCrumbModule }, { kind: "component", type: i2.NzBreadCrumbComponent, selector: "nz-breadcrumb", inputs: ["nzAutoGenerate", "nzSeparator", "nzRouteLabel", "nzRouteLabelFn", "nzRouteFn"], exportAs: ["nzBreadcrumb"] }, { kind: "component", type: i2.NzBreadCrumbItemComponent, selector: "nz-breadcrumb-item", inputs: ["nzOverlay"], exportAs: ["nzBreadcrumbItem"] }, { kind: "ngmodule", type: NzButtonModule }, { kind: "component", type: i3.NzButtonComponent, selector: "button[nz-button], a[nz-button]", inputs: ["nzBlock", "nzGhost", "nzSearch", "nzLoading", "nzDanger", "disabled", "tabIndex", "nzType", "nzShape", "nzSize"], exportAs: ["nzButton"] }, { kind: "directive", type: i4.ɵNzTransitionPatchDirective, selector: "[nz-button], [nz-icon], nz-icon, [nz-menu-item], [nz-submenu], nz-select-top-control, nz-select-placeholder, nz-input-group", inputs: ["hidden"] }, { kind: "ngmodule", type: NzIconModule }, { kind: "directive", type: i6.NzIconDirective, selector: "nz-icon,[nz-icon]", inputs: ["nzSpin", "nzRotate", "nzType", "nzTheme", "nzTwotoneColor", "nzIconfont"], exportAs: ["nzIcon"] }], encapsulation: i0.ViewEncapsulation.None });
+}
+i0.ɵɵngDeclareClassMetadata({ minVersion: "12.0.0", version: "20.3.0", ngImport: i0, type: GeexPageHeaderComponent, decorators: [{
+            type: Component,
+            args: [{ selector: "geex-page-header", standalone: true, imports: [NgTemplateOutlet, PageHeaderModule, RouterLink, NzBreadCrumbModule, NzButtonModule, NzIconModule], encapsulation: ViewEncapsulation.None, template: `
+    <page-header class="geex-header" [title]="heading" [action]="action() || showBack() ? actions : null"
+      [tab]="tab() ? tabs : null" [autoBreadcrumb]="false" [autoTitle]="false" [syncTitle]="false">
+      @if (info()) {
+        <div class="geex-page-info" data-geex-region="页头.信息栏"><ng-container [ngTemplateOutlet]="info()" /></div>
+      }
+      <ng-content />
+    </page-header>
+    <ng-template #heading>
+      <span class="geex-page-heading" data-geex-region="页头.标题栏">
+        @if (ancestors().length || recordName()) {
+          <nz-breadcrumb data-geex-region="页头.面包屑" [nzSeparator]="separator">
+            @for (item of ancestors(); track $index) {
+              <nz-breadcrumb-item>
+                @if (item.link) {
+                  <a [routerLink]="item.link">{{ item.i18n ? i18n.fanyi(item.i18n) : item.text }}</a>
+                } @else {
+                  {{ item.i18n ? i18n.fanyi(item.i18n) : item.text }}
+                }
+              </nz-breadcrumb-item>
+            }
+            @if (recordName()) {
+              <nz-breadcrumb-item>{{ title() }}</nz-breadcrumb-item>
+            }
+          </nz-breadcrumb>
+          <ng-container [ngTemplateOutlet]="separator" />
+        }
+        <span class="geex-page-title" data-geex-region="页头.标题栏.标题文本" [title]="displayTitle()">
+          @if (recordName() && recordUrl(); as url) {
+            <a [routerLink]="url">{{ displayTitle() }}</a>
+          } @else {
+            {{ displayTitle() }}
+          }
+        </span>
+        @if (tags()) {
+          <span data-geex-region="页头.标题栏.标签文本"><ng-container [ngTemplateOutlet]="tags()" /></span>
+        }
+      </span>
+    </ng-template>
+    <ng-template #separator><i nz-icon nzType="right" class="geex-path-separator"></i></ng-template>
+    <ng-template #actions>
+      <div class="geex-page-actions" data-geex-region="页头.标题栏.交互区域">
+        <ng-container [ngTemplateOutlet]="action()" />
+        @if (showBack()) {
+          <button type="button" nz-button nzType="text" data-geex-region="页头.返回按钮" [disabled]="backDisabled()" (click)="back.emit()">
+            <i nz-icon nzType="arrow-left"></i>{{ backText() || labels.Geex.back }}
+          </button>
+        }
+      </div>
+    </ng-template>
+    <ng-template #tabs><div class="geex-page-tabs" data-geex-region="页头.Tab栏"><ng-container [ngTemplateOutlet]="tab()" /></div></ng-template>
+  `, styles: ["geex-page-header{display:block;margin-bottom:12px}geex-page-header .geex-header .page-header{margin:0;padding:8px 12px}geex-page-header .page-header__desc{margin:0}@media(min-width:961px)and (min-height:600px){geex-page-header{position:sticky;top:var(--geex-sticky-top, auto);z-index:5}}geex-page-header .geex-header .page-header:has(.geex-page-tabs){padding-bottom:0}geex-page-header .page-header__main,geex-page-header .page-header__title,geex-page-header .page-header__desc{min-width:0}geex-page-header .page-header__row{align-items:center;flex-wrap:wrap;gap:8px 12px}geex-page-header .page-header__title{flex:1 1 260px;margin:0;font-size:18px;line-height:28px}geex-page-header .page-header__action{flex:0 1 auto;margin:0 0 0 auto;min-width:0}geex-page-header .geex-page-heading,geex-page-header .geex-page-actions,geex-page-header .geex-page-info{display:flex;align-items:center;gap:6px 8px}geex-page-header .geex-page-actions{flex-wrap:wrap;justify-content:flex-end}geex-page-header .geex-page-info{color:inherit;opacity:.8;margin-top:6px;flex-wrap:wrap;column-gap:16px}geex-page-header .geex-page-heading .ant-breadcrumb{margin:0;font-size:12px;font-weight:400}geex-page-header .geex-page-heading .ant-breadcrumb ol{flex-wrap:nowrap;white-space:nowrap}geex-page-header .geex-page-title a:not(:hover):not(:focus){color:inherit}geex-page-header .geex-path-separator{opacity:.45;font-size:10px}geex-page-header .geex-page-title{max-width:100%;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:3em;font-weight:600}geex-page-header .geex-page-tabs{margin:4px 0 0}geex-page-header .geex-page-tabs .ant-tabs,geex-page-header .geex-page-tabs .ant-tabs-nav{margin:0}geex-page-header .geex-page-tabs .ant-tabs-nav .ant-tabs-tab{padding:4px 0;line-height:20px;font-size:12px}geex-page-header .geex-page-tabs .ant-tabs-tab+.ant-tabs-tab{margin-inline-start:16px}geex-page-header .geex-page-tabs .ant-tabs-nav:before{border:0}geex-page-header .geex-page-tabs .ant-tabs-tab-btn{padding:0;line-height:inherit}geex-page-header .geex-page-tabs .ant-tabs-content-holder{display:none}geex-page-header .geex-page-filters:not(:empty){margin-top:6px}geex-page-header .geex-page-filters .ant-form-inline{gap:8px 12px;align-items:center}geex-page-header .geex-page-filters .ant-form-inline .ant-form-item{margin:0}geex-page-header .geex-page-filters .ant-form-item-control-input{min-height:28px}geex-page-header .geex-page-filters .ant-form-item-label>label{height:28px}geex-page-header .geex-page-filters .ant-form-item-control{align-self:center}@media(max-width:640px){geex-page-header .geex-page-heading{flex-wrap:wrap}geex-page-header .geex-header .page-header__row{display:flex}geex-page-header .geex-header .page-header__title{flex-basis:180px}geex-page-header .geex-page-filters .ant-form-item{min-width:0;max-width:100%}geex-page-header .geex-page-heading .ant-breadcrumb{max-width:calc(100% - 20px);overflow:auto}}\n"] }]
+        }], ctorParameters: () => [] });
+
+class ListPageLayoutComponent extends GeexPageLayout {
+    I18N = inject(GEEX_I18N);
+    loading = input(false, ...(ngDevMode ? [{ debugName: "loading" }] : []));
+    total = input(0, ...(ngDevMode ? [{ debugName: "total" }] : []));
+    data = input([], ...(ngDevMode ? [{ debugName: "data" }] : []));
+    columns = input([], ...(ngDevMode ? [{ debugName: "columns" }] : []));
+    pi = input(1, ...(ngDevMode ? [{ debugName: "pi" }] : []));
+    ps = input(10, ...(ngDevMode ? [{ debugName: "ps" }] : []));
+    selection = input(new GeexListSelection(), ...(ngDevMode ? [{ debugName: "selection" }] : []));
+    selectedCount = computed(() => this.selection().rows().length, ...(ngDevMode ? [{ debugName: "selectedCount" }] : []));
+    canAct = computed(() => this.selectedCount() > 0 && !this.loading() && !this.selection().busy(), ...(ngDevMode ? [{ debugName: "canAct" }] : []));
+    multiSort = input(true, ...(ngDevMode ? [{ debugName: "multiSort" }] : []));
+    builtIn = viewChild(STComponent, ...(ngDevMode ? [{ debugName: "builtIn" }] : []));
+    projected = contentChild(STComponent, ...(ngDevMode ? [{ debugName: "projected" }] : []));
+    table = computed(() => this.projected() ?? this.builtIn(), ...(ngDevMode ? [{ debugName: "table" }] : []));
+    messages = inject(NzMessageService);
+    xlsx = inject(XlsxService);
+    page = input(...(ngDevMode ? [undefined, { debugName: "page" }] : []));
+    scroll = input({}, ...(ngDevMode ? [{ debugName: "scroll" }] : []));
+    tableColumns = computed(() => {
+        const columns = this.columns();
+        if (columns.some(column => column.type === "checkbox"))
+            return columns;
+        return [{ type: "checkbox", index: "checked", width: 32 }, ...columns];
+    }, ...(ngDevMode ? [{ debugName: "tableColumns" }] : []));
+    tableRows = computed(() => {
+        const { ids, key } = this.selection();
+        const checked = ids();
+        return this.data().map(row => ({ ...row, checked: checked.has(key(row)) }));
+    }, ...(ngDevMode ? [{ debugName: "tableRows" }] : []));
+    tableChange = output();
+    refresh = output();
+    onChange(event) {
+        const page = this.table()?.list ?? this.data();
+        if (event.type === "checkbox") {
+            this.selection().check(page, event.checkbox ?? []);
+            return;
+        }
+        if (event.type === "loaded")
+            this.selection().show(page);
+        this.tableChange.emit(event);
+    }
+    async selectAll() {
+        try {
+            await this.selection().selectAll(this.data(), this.total(), this.ps());
+        }
+        catch {
+            this.messages.error(this.I18N.Geex.pickFailed);
+        }
+    }
+    async exportSelected() {
+        if (!this.canAct())
+            return;
+        try {
+            // Delon's XlsxService looks for a global before attempting its CDN fallback.
+            const runtime = globalThis;
+            runtime.XLSX ??= await import('xlsx');
+            if (!this.canAct())
+                return;
+            const data = listSheet(this.table()._columns, this.selection().rows(), this.I18N.Geex);
+            await this.xlsx.export({ filename: this.title() + ".xlsx", sheets: [{ data }] });
+        }
+        catch {
+            this.messages.error(this.I18N.Geex.exportFailed);
+        }
+    }
+    get selectionMessageText() {
+        return this.selection().summary(this.I18N.Geex);
+    }
+    get refreshLabel() {
+        return this.I18N.Common?.list?.refresh ?? this.I18N.Geex.refresh;
+    }
+    static ɵfac = i0.ɵɵngDeclareFactory({ minVersion: "12.0.0", version: "20.3.0", ngImport: i0, type: ListPageLayoutComponent, deps: null, target: i0.ɵɵFactoryTarget.Component });
+    static ɵcmp = i0.ɵɵngDeclareComponent({ minVersion: "17.2.0", version: "20.3.0", type: ListPageLayoutComponent, isStandalone: true, selector: "list-page-layout", inputs: { loading: { classPropertyName: "loading", publicName: "loading", isSignal: true, isRequired: false, transformFunction: null }, total: { classPropertyName: "total", publicName: "total", isSignal: true, isRequired: false, transformFunction: null }, data: { classPropertyName: "data", publicName: "data", isSignal: true, isRequired: false, transformFunction: null }, columns: { classPropertyName: "columns", publicName: "columns", isSignal: true, isRequired: false, transformFunction: null }, pi: { classPropertyName: "pi", publicName: "pi", isSignal: true, isRequired: false, transformFunction: null }, ps: { classPropertyName: "ps", publicName: "ps", isSignal: true, isRequired: false, transformFunction: null }, selection: { classPropertyName: "selection", publicName: "selection", isSignal: true, isRequired: false, transformFunction: null }, multiSort: { classPropertyName: "multiSort", publicName: "multiSort", isSignal: true, isRequired: false, transformFunction: null }, page: { classPropertyName: "page", publicName: "page", isSignal: true, isRequired: false, transformFunction: null }, scroll: { classPropertyName: "scroll", publicName: "scroll", isSignal: true, isRequired: false, transformFunction: null } }, outputs: { tableChange: "tableChange", refresh: "refresh" }, queries: [{ propertyName: "projected", first: true, predicate: STComponent, descendants: true, isSignal: true }], viewQueries: [{ propertyName: "builtIn", first: true, predicate: STComponent, descendants: true, isSignal: true }], usesInheritance: true, ngImport: i0, template: `
+    <geex-page-header [title]="title()" [parentUrl]="parentUrl()" [tags]="headerTags()" [action]="headerAction()"
+      [tab]="headerTab()" [info]="headerInfo()">
+      <div class="geex-page-filters" data-geex-region="页头.筛选栏"><ng-content select="[filters]" /></div>
+    </geex-page-header>
+    <section data-geex-region="页体">
+      <nz-card nzSize="small" class="geex-list-panel" data-geex-region="页体.主要内容区域">
+        <ng-content select="[listNotice]" />
+        <nz-alert class="toolbar" data-geex-region="页体.工具栏" nzType="info" nzShowIcon
+          [nzMessage]="selectionMessage" [nzAction]="actions" />
+        <ng-template #selectionMessage>
+          <div class="selection-group">
+            <ng-content select="[tableSummary]" />
+            <div class="selection" data-geex-region="页体.工具栏.选择管理区域">
+              <span role="status">{{ selectionMessageText }}</span>
+              <button type="button" nz-button nzType="link" nzSize="small" nz-tooltip [nzTooltipTitle]="I18N.Geex.selectAllHint"
+                [nzLoading]="selection().busy()" [disabled]="loading() || !total() || selectedCount() === total()" (click)="selectAll()">
+                {{ I18N.Geex.selectAll }}
+              </button>
+              <button type="button" nz-button nzType="link" nzSize="small" [disabled]="!selectedCount() && !selection().busy()" (click)="selection().clear()">
+                {{ I18N.Geex.clearSelection }}
+              </button>
+            </div>
+            <div class="selected-actions" [attr.inert]="canAct() ? null : ''" data-geex-region="页体.工具栏.已选项操作区域">
+              <ng-content select="[selectedActions]" />
+              <button type="button" nz-button nzType="link" nzSize="small" [disabled]="!canAct()" (click)="exportSelected()">
+                <i nz-icon nzType="download"></i>{{ I18N.Geex.export }}
+              </button>
+            </div>
+          </div>
+        </ng-template>
+        <ng-template #actions>
+          <div class="table-actions" data-geex-region="页体.工具栏.全表操作区域">
+            <ng-content select="[tableActions]" />
+            <button type="button" nz-button nzType="text" nzSize="small" [disabled]="loading()" (click)="refresh.emit()">
+              <i nz-icon nzType="reload"></i>{{ refreshLabel }}
+            </button>
+          </div>
+        </ng-template>
+        <ng-content select="st,nz-table">
+          <st size="small"
+            [scroll]="scroll()"
+            [multiSort]="multiSort()"
+            [loading]="loading()"
+            [total]="total()"
+            [page]="page() ?? { total: I18N.Geex.pagination }"
+            [data]="tableRows()"
+            [pi]="pi()"
+            [ps]="ps()"
+            [columns]="tableColumns()"
+            (change)="onChange($event)"
+          />
+        </ng-content>
+      </nz-card>
+      <ng-content select="[listExtra]" />
+    </section>
+  `, isInline: true, styles: ["list-page-layout{display:block;min-width:0}list-page-layout .geex-list-panel>.ant-card-body{padding:8px 12px 12px}list-page-layout .toolbar{display:block;margin-bottom:8px}list-page-layout .toolbar .ant-alert{padding:3px 8px;min-height:32px}list-page-layout .toolbar .selection-group,list-page-layout .toolbar .selection,list-page-layout .toolbar .table-actions,list-page-layout .toolbar .selected-actions{display:flex;align-items:center;gap:4px 6px;flex-wrap:wrap}list-page-layout .toolbar .selection{white-space:nowrap}list-page-layout .toolbar .selection button{padding-inline:3px}list-page-layout .toolbar .selected-actions:empty{display:none}list-page-layout .toolbar .selected-actions[inert]>:not(:disabled){opacity:.5}list-page-layout .toolbar .ant-alert-action{margin-inline-start:auto}@media(max-width:767px){list-page-layout .ant-table-rep .ant-table colgroup{display:none}list-page-layout .ant-table-rep .ant-table :is(table,tbody,tr.ant-table-row){display:block}list-page-layout .ant-table-rep .ant-table td>:not(.ant-table-rep__title){min-width:0}list-page-layout .toolbar .ant-alert{flex-wrap:wrap;gap:4px}list-page-layout .toolbar .ant-alert-content{flex:1 1 min-content}}\n"], dependencies: [{ kind: "component", type: GeexPageHeaderComponent, selector: "geex-page-header", inputs: ["title", "parentUrl", "recordName", "recordUrl", "tags", "action", "info", "tab", "showBack", "backDisabled", "backText"], outputs: ["back"] }, { kind: "ngmodule", type: STModule }, { kind: "component", type: i1$1.STComponent, selector: "st", inputs: ["req", "res", "page", "data", "delay", "columns", "contextmenu", "ps", "pi", "total", "loading", "loadingDelay", "loadingIndicator", "bordered", "size", "scroll", "drag", "singleSort", "multiSort", "rowClassName", "clickRowClassName", "widthMode", "widthConfig", "resizable", "header", "showHeader", "footer", "bodyHeader", "body", "expandRowByClick", "expandAccordion", "expand", "expandIcon", "noResult", "responsive", "responsiveHideHeaderFooter", "virtualScroll", "virtualItemSize", "virtualMaxBufferPx", "virtualMinBufferPx", "customRequest", "virtualForTrackBy", "trackBy"], outputs: ["error", "change"], exportAs: ["st"] }, { kind: "ngmodule", type: NzAlertModule }, { kind: "component", type: i2$1.NzAlertComponent, selector: "nz-alert", inputs: ["nzAction", "nzCloseText", "nzIconType", "nzMessage", "nzDescription", "nzType", "nzCloseable", "nzShowIcon", "nzBanner", "nzNoAnimation", "nzIcon"], outputs: ["nzOnClose"], exportAs: ["nzAlert"] }, { kind: "ngmodule", type: NzCardModule }, { kind: "component", type: i3$1.NzCardComponent, selector: "nz-card", inputs: ["nzBordered", "nzLoading", "nzHoverable", "nzBodyStyle", "nzCover", "nzActions", "nzType", "nzSize", "nzTitle", "nzExtra"], exportAs: ["nzCard"] }, { kind: "ngmodule", type: NzButtonModule }, { kind: "component", type: i3.NzButtonComponent, selector: "button[nz-button], a[nz-button]", inputs: ["nzBlock", "nzGhost", "nzSearch", "nzLoading", "nzDanger", "disabled", "tabIndex", "nzType", "nzShape", "nzSize"], exportAs: ["nzButton"] }, { kind: "directive", type: i4.ɵNzTransitionPatchDirective, selector: "[nz-button], [nz-icon], nz-icon, [nz-menu-item], [nz-submenu], nz-select-top-control, nz-select-placeholder, nz-input-group", inputs: ["hidden"] }, { kind: "ngmodule", type: NzIconModule }, { kind: "directive", type: i6.NzIconDirective, selector: "nz-icon,[nz-icon]", inputs: ["nzSpin", "nzRotate", "nzType", "nzTheme", "nzTwotoneColor", "nzIconfont"], exportAs: ["nzIcon"] }, { kind: "ngmodule", type: NzToolTipModule }, { kind: "directive", type: i7.NzTooltipDirective, selector: "[nz-tooltip]", inputs: ["nzTooltipTitle", "nzTooltipTitleContext", "nz-tooltip", "nzTooltipTrigger", "nzTooltipPlacement", "nzTooltipOrigin", "nzTooltipVisible", "nzTooltipMouseEnterDelay", "nzTooltipMouseLeaveDelay", "nzTooltipOverlayClassName", "nzTooltipOverlayStyle", "nzTooltipArrowPointAtCenter", "cdkConnectedOverlayPush", "nzTooltipColor"], outputs: ["nzTooltipVisibleChange"], exportAs: ["nzTooltip"] }], encapsulation: i0.ViewEncapsulation.None });
+}
+i0.ɵɵngDeclareClassMetadata({ minVersion: "12.0.0", version: "20.3.0", ngImport: i0, type: ListPageLayoutComponent, decorators: [{
+            type: Component,
+            args: [{ selector: "list-page-layout", standalone: true, imports: [GeexPageHeaderComponent, STModule, NzAlertModule, NzCardModule, NzButtonModule, NzIconModule, NzToolTipModule], encapsulation: ViewEncapsulation.None, template: `
+    <geex-page-header [title]="title()" [parentUrl]="parentUrl()" [tags]="headerTags()" [action]="headerAction()"
+      [tab]="headerTab()" [info]="headerInfo()">
+      <div class="geex-page-filters" data-geex-region="页头.筛选栏"><ng-content select="[filters]" /></div>
+    </geex-page-header>
+    <section data-geex-region="页体">
+      <nz-card nzSize="small" class="geex-list-panel" data-geex-region="页体.主要内容区域">
+        <ng-content select="[listNotice]" />
+        <nz-alert class="toolbar" data-geex-region="页体.工具栏" nzType="info" nzShowIcon
+          [nzMessage]="selectionMessage" [nzAction]="actions" />
+        <ng-template #selectionMessage>
+          <div class="selection-group">
+            <ng-content select="[tableSummary]" />
+            <div class="selection" data-geex-region="页体.工具栏.选择管理区域">
+              <span role="status">{{ selectionMessageText }}</span>
+              <button type="button" nz-button nzType="link" nzSize="small" nz-tooltip [nzTooltipTitle]="I18N.Geex.selectAllHint"
+                [nzLoading]="selection().busy()" [disabled]="loading() || !total() || selectedCount() === total()" (click)="selectAll()">
+                {{ I18N.Geex.selectAll }}
+              </button>
+              <button type="button" nz-button nzType="link" nzSize="small" [disabled]="!selectedCount() && !selection().busy()" (click)="selection().clear()">
+                {{ I18N.Geex.clearSelection }}
+              </button>
+            </div>
+            <div class="selected-actions" [attr.inert]="canAct() ? null : ''" data-geex-region="页体.工具栏.已选项操作区域">
+              <ng-content select="[selectedActions]" />
+              <button type="button" nz-button nzType="link" nzSize="small" [disabled]="!canAct()" (click)="exportSelected()">
+                <i nz-icon nzType="download"></i>{{ I18N.Geex.export }}
+              </button>
+            </div>
+          </div>
+        </ng-template>
+        <ng-template #actions>
+          <div class="table-actions" data-geex-region="页体.工具栏.全表操作区域">
+            <ng-content select="[tableActions]" />
+            <button type="button" nz-button nzType="text" nzSize="small" [disabled]="loading()" (click)="refresh.emit()">
+              <i nz-icon nzType="reload"></i>{{ refreshLabel }}
+            </button>
+          </div>
+        </ng-template>
+        <ng-content select="st,nz-table">
+          <st size="small"
+            [scroll]="scroll()"
+            [multiSort]="multiSort()"
+            [loading]="loading()"
+            [total]="total()"
+            [page]="page() ?? { total: I18N.Geex.pagination }"
+            [data]="tableRows()"
+            [pi]="pi()"
+            [ps]="ps()"
+            [columns]="tableColumns()"
+            (change)="onChange($event)"
+          />
+        </ng-content>
+      </nz-card>
+      <ng-content select="[listExtra]" />
+    </section>
+  `, styles: ["list-page-layout{display:block;min-width:0}list-page-layout .geex-list-panel>.ant-card-body{padding:8px 12px 12px}list-page-layout .toolbar{display:block;margin-bottom:8px}list-page-layout .toolbar .ant-alert{padding:3px 8px;min-height:32px}list-page-layout .toolbar .selection-group,list-page-layout .toolbar .selection,list-page-layout .toolbar .table-actions,list-page-layout .toolbar .selected-actions{display:flex;align-items:center;gap:4px 6px;flex-wrap:wrap}list-page-layout .toolbar .selection{white-space:nowrap}list-page-layout .toolbar .selection button{padding-inline:3px}list-page-layout .toolbar .selected-actions:empty{display:none}list-page-layout .toolbar .selected-actions[inert]>:not(:disabled){opacity:.5}list-page-layout .toolbar .ant-alert-action{margin-inline-start:auto}@media(max-width:767px){list-page-layout .ant-table-rep .ant-table colgroup{display:none}list-page-layout .ant-table-rep .ant-table :is(table,tbody,tr.ant-table-row){display:block}list-page-layout .ant-table-rep .ant-table td>:not(.ant-table-rep__title){min-width:0}list-page-layout .toolbar .ant-alert{flex-wrap:wrap;gap:4px}list-page-layout .toolbar .ant-alert-content{flex:1 1 min-content}}\n"] }]
+        }] });
+
+class EditPageLayoutComponent extends GeexPageLayout {
     I18N = inject(GEEX_I18N);
     get labels() {
         return this.I18N.Common?.action;
     }
-    title = input.required(...(ngDevMode ? [{ debugName: "title" }] : []));
+    recordName = input(...(ngDevMode ? [undefined, { debugName: "recordName" }] : []));
+    recordUrl = input(...(ngDevMode ? [undefined, { debugName: "recordUrl" }] : []));
+    showBack = input(true, ...(ngDevMode ? [{ debugName: "showBack" }] : []));
+    loading = input(false, ...(ngDevMode ? [{ debugName: "loading" }] : []));
     saving = input(false, ...(ngDevMode ? [{ debugName: "saving" }] : []));
     disabled = input(false, ...(ngDevMode ? [{ debugName: "disabled" }] : []));
     disabledHint = input(...(ngDevMode ? [undefined, { debugName: "disabledHint" }] : []));
@@ -3197,24 +3762,21 @@ class EditPageLayoutComponent {
     fixedActions = input(false, ...(ngDevMode ? [{ debugName: "fixedActions" }] : []));
     back = output();
     save = output();
-    headerExtra = contentChild("headerExtra", ...(ngDevMode ? [{ debugName: "headerExtra" }] : []));
-    headerAction = contentChild("headerAction", ...(ngDevMode ? [{ debugName: "headerAction" }] : []));
-    static ɵfac = i0.ɵɵngDeclareFactory({ minVersion: "12.0.0", version: "20.3.0", ngImport: i0, type: EditPageLayoutComponent, deps: [], target: i0.ɵɵFactoryTarget.Component });
-    static ɵcmp = i0.ɵɵngDeclareComponent({ minVersion: "17.0.0", version: "20.3.0", type: EditPageLayoutComponent, isStandalone: true, selector: "edit-page-layout", inputs: { title: { classPropertyName: "title", publicName: "title", isSignal: true, isRequired: true, transformFunction: null }, saving: { classPropertyName: "saving", publicName: "saving", isSignal: true, isRequired: false, transformFunction: null }, disabled: { classPropertyName: "disabled", publicName: "disabled", isSignal: true, isRequired: false, transformFunction: null }, disabledHint: { classPropertyName: "disabledHint", publicName: "disabledHint", isSignal: true, isRequired: false, transformFunction: null }, showSave: { classPropertyName: "showSave", publicName: "showSave", isSignal: true, isRequired: false, transformFunction: null }, backText: { classPropertyName: "backText", publicName: "backText", isSignal: true, isRequired: false, transformFunction: null }, saveText: { classPropertyName: "saveText", publicName: "saveText", isSignal: true, isRequired: false, transformFunction: null }, fixedActions: { classPropertyName: "fixedActions", publicName: "fixedActions", isSignal: true, isRequired: false, transformFunction: null } }, outputs: { back: "back", save: "save" }, queries: [{ propertyName: "headerExtra", first: true, predicate: ["headerExtra"], descendants: true, isSignal: true }, { propertyName: "headerAction", first: true, predicate: ["headerAction"], descendants: true, isSignal: true }], ngImport: i0, template: `
-    <page-header [title]="title()" [extra]="headerExtra()" [action]="headerAction()" />
-    <nz-card [class.fixed]="fixedActions()">
+    static ɵfac = i0.ɵɵngDeclareFactory({ minVersion: "12.0.0", version: "20.3.0", ngImport: i0, type: EditPageLayoutComponent, deps: null, target: i0.ɵɵFactoryTarget.Component });
+    static ɵcmp = i0.ɵɵngDeclareComponent({ minVersion: "17.0.0", version: "20.3.0", type: EditPageLayoutComponent, isStandalone: true, selector: "edit-page-layout", inputs: { recordName: { classPropertyName: "recordName", publicName: "recordName", isSignal: true, isRequired: false, transformFunction: null }, recordUrl: { classPropertyName: "recordUrl", publicName: "recordUrl", isSignal: true, isRequired: false, transformFunction: null }, showBack: { classPropertyName: "showBack", publicName: "showBack", isSignal: true, isRequired: false, transformFunction: null }, loading: { classPropertyName: "loading", publicName: "loading", isSignal: true, isRequired: false, transformFunction: null }, saving: { classPropertyName: "saving", publicName: "saving", isSignal: true, isRequired: false, transformFunction: null }, disabled: { classPropertyName: "disabled", publicName: "disabled", isSignal: true, isRequired: false, transformFunction: null }, disabledHint: { classPropertyName: "disabledHint", publicName: "disabledHint", isSignal: true, isRequired: false, transformFunction: null }, showSave: { classPropertyName: "showSave", publicName: "showSave", isSignal: true, isRequired: false, transformFunction: null }, backText: { classPropertyName: "backText", publicName: "backText", isSignal: true, isRequired: false, transformFunction: null }, saveText: { classPropertyName: "saveText", publicName: "saveText", isSignal: true, isRequired: false, transformFunction: null }, fixedActions: { classPropertyName: "fixedActions", publicName: "fixedActions", isSignal: true, isRequired: false, transformFunction: null } }, outputs: { back: "back", save: "save" }, usesInheritance: true, ngImport: i0, template: `
+    <geex-page-header [title]="title()" [parentUrl]="parentUrl()" [recordName]="recordName()" [recordUrl]="recordUrl()" [tags]="headerTags()" [info]="headerInfo()"
+      [action]="headerAction()" [tab]="headerTab()" [showBack]="showBack()" [backDisabled]="saving()"
+      [backText]="backText() ?? labels?.back" (back)="back.emit()" />
+    <nz-card nzSize="small" [nzLoading]="loading()" data-geex-region="页体.主要内容区域" [class.fixed]="fixedActions()">
       <ng-content />
       @if (!fixedActions()) {
-        <div class="edit-actions"><ng-container [ngTemplateOutlet]="actions" /></div>
+        <div class="edit-actions" data-geex-region="页体.操作栏"><ng-container [ngTemplateOutlet]="actions" /></div>
       }
     </nz-card>
     @if (fixedActions()) {
-      <footer-toolbar><ng-container [ngTemplateOutlet]="actions" /></footer-toolbar>
+      <footer-toolbar data-geex-region="页脚.操作栏"><ng-container [ngTemplateOutlet]="actions" /></footer-toolbar>
     }
     <ng-template #actions>
-      <button nz-button type="button" [disabled]="saving()" (click)="back.emit()">
-        <i nz-icon nzType="rollback"></i>{{ backText() ?? labels?.back ?? I18N.Geex.back }}
-      </button>
       @if (showSave()) {
         <span nz-tooltip [nzTooltipTitle]="disabledHint()">
           <button nz-button type="button" nzType="primary" [disabled]="disabled() || saving()"
@@ -3225,25 +3787,24 @@ class EditPageLayoutComponent {
       }
       <ng-content select="[editActions]" />
     </ng-template>
-  `, isInline: true, styles: [".edit-actions{display:flex;justify-content:center;align-items:center;flex-wrap:wrap;gap:10px}.fixed{margin-bottom:72px}\n"], dependencies: [{ kind: "directive", type: NgTemplateOutlet, selector: "[ngTemplateOutlet]", inputs: ["ngTemplateOutletContext", "ngTemplateOutlet", "ngTemplateOutletInjector"] }, { kind: "ngmodule", type: PageHeaderModule }, { kind: "component", type: i1.PageHeaderComponent, selector: "page-header", inputs: ["title", "titleSub", "loading", "wide", "home", "homeLink", "homeI18n", "autoBreadcrumb", "autoTitle", "syncTitle", "fixed", "fixedOffsetTop", "breadcrumb", "recursiveBreadcrumb", "logo", "action", "content", "extra", "tab"], exportAs: ["pageHeader"] }, { kind: "ngmodule", type: FooterToolbarModule }, { kind: "component", type: i2$1.FooterToolbarComponent, selector: "footer-toolbar", inputs: ["errorCollect", "extra"], exportAs: ["footerToolbar"] }, { kind: "ngmodule", type: NzButtonModule }, { kind: "component", type: i3$1.NzButtonComponent, selector: "button[nz-button], a[nz-button]", inputs: ["nzBlock", "nzGhost", "nzSearch", "nzLoading", "nzDanger", "disabled", "tabIndex", "nzType", "nzShape", "nzSize"], exportAs: ["nzButton"] }, { kind: "directive", type: i4$1.ɵNzTransitionPatchDirective, selector: "[nz-button], [nz-icon], nz-icon, [nz-menu-item], [nz-submenu], nz-select-top-control, nz-select-placeholder, nz-input-group", inputs: ["hidden"] }, { kind: "directive", type: i5$1.NzWaveDirective, selector: "[nz-wave],button[nz-button]:not([nzType=\"link\"]):not([nzType=\"text\"])", inputs: ["nzWaveExtraNode"], exportAs: ["nzWave"] }, { kind: "ngmodule", type: NzCardModule }, { kind: "component", type: i3.NzCardComponent, selector: "nz-card", inputs: ["nzBordered", "nzLoading", "nzHoverable", "nzBodyStyle", "nzCover", "nzActions", "nzType", "nzSize", "nzTitle", "nzExtra"], exportAs: ["nzCard"] }, { kind: "ngmodule", type: NzIconModule }, { kind: "directive", type: i6.NzIconDirective, selector: "nz-icon,[nz-icon]", inputs: ["nzSpin", "nzRotate", "nzType", "nzTheme", "nzTwotoneColor", "nzIconfont"], exportAs: ["nzIcon"] }, { kind: "ngmodule", type: NzToolTipModule }, { kind: "directive", type: i8.NzTooltipDirective, selector: "[nz-tooltip]", inputs: ["nzTooltipTitle", "nzTooltipTitleContext", "nz-tooltip", "nzTooltipTrigger", "nzTooltipPlacement", "nzTooltipOrigin", "nzTooltipVisible", "nzTooltipMouseEnterDelay", "nzTooltipMouseLeaveDelay", "nzTooltipOverlayClassName", "nzTooltipOverlayStyle", "nzTooltipArrowPointAtCenter", "cdkConnectedOverlayPush", "nzTooltipColor"], outputs: ["nzTooltipVisibleChange"], exportAs: ["nzTooltip"] }] });
+  `, isInline: true, styles: [":host{display:block}.edit-actions{display:flex;justify-content:flex-end;align-items:center;flex-wrap:wrap;gap:8px;margin-top:12px}.fixed{margin-bottom:72px}\n"], dependencies: [{ kind: "directive", type: NgTemplateOutlet, selector: "[ngTemplateOutlet]", inputs: ["ngTemplateOutletContext", "ngTemplateOutlet", "ngTemplateOutletInjector"] }, { kind: "component", type: GeexPageHeaderComponent, selector: "geex-page-header", inputs: ["title", "parentUrl", "recordName", "recordUrl", "tags", "action", "info", "tab", "showBack", "backDisabled", "backText"], outputs: ["back"] }, { kind: "ngmodule", type: FooterToolbarModule }, { kind: "component", type: i1$2.FooterToolbarComponent, selector: "footer-toolbar", inputs: ["errorCollect", "extra"], exportAs: ["footerToolbar"] }, { kind: "ngmodule", type: NzButtonModule }, { kind: "component", type: i3.NzButtonComponent, selector: "button[nz-button], a[nz-button]", inputs: ["nzBlock", "nzGhost", "nzSearch", "nzLoading", "nzDanger", "disabled", "tabIndex", "nzType", "nzShape", "nzSize"], exportAs: ["nzButton"] }, { kind: "directive", type: i4.ɵNzTransitionPatchDirective, selector: "[nz-button], [nz-icon], nz-icon, [nz-menu-item], [nz-submenu], nz-select-top-control, nz-select-placeholder, nz-input-group", inputs: ["hidden"] }, { kind: "directive", type: i4$1.NzWaveDirective, selector: "[nz-wave],button[nz-button]:not([nzType=\"link\"]):not([nzType=\"text\"])", inputs: ["nzWaveExtraNode"], exportAs: ["nzWave"] }, { kind: "ngmodule", type: NzCardModule }, { kind: "component", type: i3$1.NzCardComponent, selector: "nz-card", inputs: ["nzBordered", "nzLoading", "nzHoverable", "nzBodyStyle", "nzCover", "nzActions", "nzType", "nzSize", "nzTitle", "nzExtra"], exportAs: ["nzCard"] }, { kind: "ngmodule", type: NzIconModule }, { kind: "directive", type: i6.NzIconDirective, selector: "nz-icon,[nz-icon]", inputs: ["nzSpin", "nzRotate", "nzType", "nzTheme", "nzTwotoneColor", "nzIconfont"], exportAs: ["nzIcon"] }, { kind: "ngmodule", type: NzToolTipModule }, { kind: "directive", type: i7.NzTooltipDirective, selector: "[nz-tooltip]", inputs: ["nzTooltipTitle", "nzTooltipTitleContext", "nz-tooltip", "nzTooltipTrigger", "nzTooltipPlacement", "nzTooltipOrigin", "nzTooltipVisible", "nzTooltipMouseEnterDelay", "nzTooltipMouseLeaveDelay", "nzTooltipOverlayClassName", "nzTooltipOverlayStyle", "nzTooltipArrowPointAtCenter", "cdkConnectedOverlayPush", "nzTooltipColor"], outputs: ["nzTooltipVisibleChange"], exportAs: ["nzTooltip"] }] });
 }
 i0.ɵɵngDeclareClassMetadata({ minVersion: "12.0.0", version: "20.3.0", ngImport: i0, type: EditPageLayoutComponent, decorators: [{
             type: Component,
-            args: [{ selector: "edit-page-layout", standalone: true, imports: [NgTemplateOutlet, PageHeaderModule, FooterToolbarModule, NzButtonModule, NzCardModule, NzIconModule, NzToolTipModule], template: `
-    <page-header [title]="title()" [extra]="headerExtra()" [action]="headerAction()" />
-    <nz-card [class.fixed]="fixedActions()">
+            args: [{ selector: "edit-page-layout", standalone: true, imports: [NgTemplateOutlet, GeexPageHeaderComponent, FooterToolbarModule, NzButtonModule, NzCardModule, NzIconModule, NzToolTipModule], template: `
+    <geex-page-header [title]="title()" [parentUrl]="parentUrl()" [recordName]="recordName()" [recordUrl]="recordUrl()" [tags]="headerTags()" [info]="headerInfo()"
+      [action]="headerAction()" [tab]="headerTab()" [showBack]="showBack()" [backDisabled]="saving()"
+      [backText]="backText() ?? labels?.back" (back)="back.emit()" />
+    <nz-card nzSize="small" [nzLoading]="loading()" data-geex-region="页体.主要内容区域" [class.fixed]="fixedActions()">
       <ng-content />
       @if (!fixedActions()) {
-        <div class="edit-actions"><ng-container [ngTemplateOutlet]="actions" /></div>
+        <div class="edit-actions" data-geex-region="页体.操作栏"><ng-container [ngTemplateOutlet]="actions" /></div>
       }
     </nz-card>
     @if (fixedActions()) {
-      <footer-toolbar><ng-container [ngTemplateOutlet]="actions" /></footer-toolbar>
+      <footer-toolbar data-geex-region="页脚.操作栏"><ng-container [ngTemplateOutlet]="actions" /></footer-toolbar>
     }
     <ng-template #actions>
-      <button nz-button type="button" [disabled]="saving()" (click)="back.emit()">
-        <i nz-icon nzType="rollback"></i>{{ backText() ?? labels?.back ?? I18N.Geex.back }}
-      </button>
       @if (showSave()) {
         <span nz-tooltip [nzTooltipTitle]="disabledHint()">
           <button nz-button type="button" nzType="primary" [disabled]="disabled() || saving()"
@@ -3254,7 +3815,108 @@ i0.ɵɵngDeclareClassMetadata({ minVersion: "12.0.0", version: "20.3.0", ngImpor
       }
       <ng-content select="[editActions]" />
     </ng-template>
-  `, styles: [".edit-actions{display:flex;justify-content:center;align-items:center;flex-wrap:wrap;gap:10px}.fixed{margin-bottom:72px}\n"] }]
+  `, styles: [":host{display:block}.edit-actions{display:flex;justify-content:flex-end;align-items:center;flex-wrap:wrap;gap:8px;margin-top:12px}.fixed{margin-bottom:72px}\n"] }]
+        }] });
+
+class DetailPageLayoutComponent extends GeexPageLayout {
+    heading = viewChild.required(GeexPageHeaderComponent, { read: (ElementRef) });
+    constructor() {
+        super();
+        const host = inject(ElementRef).nativeElement;
+        const destroy = inject(DestroyRef);
+        // The title, actions and metadata can wrap independently of the viewport.
+        afterNextRender(() => {
+            const observer = new ResizeObserver(([entry]) => {
+                host.style.setProperty("--geex-header-height", `${entry.borderBoxSize[0].blockSize}px`);
+            });
+            observer.observe(this.heading().nativeElement);
+            destroy.onDestroy(() => observer.disconnect());
+        });
+    }
+    showBack = input(true, ...(ngDevMode ? [{ debugName: "showBack" }] : []));
+    backText = input(...(ngDevMode ? [undefined, { debugName: "backText" }] : []));
+    back = output();
+    static ɵfac = i0.ɵɵngDeclareFactory({ minVersion: "12.0.0", version: "20.3.0", ngImport: i0, type: DetailPageLayoutComponent, deps: [], target: i0.ɵɵFactoryTarget.Component });
+    static ɵcmp = i0.ɵɵngDeclareComponent({ minVersion: "17.2.0", version: "20.3.0", type: DetailPageLayoutComponent, isStandalone: true, selector: "detail-page-layout", inputs: { showBack: { classPropertyName: "showBack", publicName: "showBack", isSignal: true, isRequired: false, transformFunction: null }, backText: { classPropertyName: "backText", publicName: "backText", isSignal: true, isRequired: false, transformFunction: null } }, outputs: { back: "back" }, viewQueries: [{ propertyName: "heading", first: true, predicate: GeexPageHeaderComponent, descendants: true, read: ElementRef, isSignal: true }], usesInheritance: true, ngImport: i0, template: `
+    <geex-page-header [title]="title()" [parentUrl]="parentUrl()" [tags]="headerTags()" [info]="headerInfo()"
+      [action]="headerAction()" [tab]="headerTab()" [showBack]="showBack()" [backText]="backText()" (back)="back.emit()" />
+    <div class="detail" data-geex-region="页体">
+      <div class="main" data-geex-region="页体.主要内容区域"><ng-content /></div>
+      <aside data-geex-region="页体.右侧浮动内容区域"><ng-content select="[sidebar]" /></aside>
+    </div>
+  `, isInline: true, styles: [":host{display:block}.detail{--side-top: var(--geex-sticky-top, 12px);display:flex;gap:12px;align-items:flex-start}.main{flex:1;min-width:0;overflow-wrap:anywhere}aside{width:clamp(248px,24%,320px);position:sticky;top:var(--side-top);max-height:calc(100dvh - var(--side-top) - 12px);overflow:auto;overflow-wrap:anywhere}@media(min-width:961px)and (min-height:600px){.detail{--side-top: calc(var(--geex-sticky-top, 0px) + var(--geex-header-height, 0px) + 12px)}}aside:empty{display:none}@media(max-width:960px){.detail{display:block}aside{width:auto;position:static;margin-top:12px;max-height:none}}\n"], dependencies: [{ kind: "component", type: GeexPageHeaderComponent, selector: "geex-page-header", inputs: ["title", "parentUrl", "recordName", "recordUrl", "tags", "action", "info", "tab", "showBack", "backDisabled", "backText"], outputs: ["back"] }] });
+}
+i0.ɵɵngDeclareClassMetadata({ minVersion: "12.0.0", version: "20.3.0", ngImport: i0, type: DetailPageLayoutComponent, decorators: [{
+            type: Component,
+            args: [{ selector: "detail-page-layout", standalone: true, imports: [GeexPageHeaderComponent], template: `
+    <geex-page-header [title]="title()" [parentUrl]="parentUrl()" [tags]="headerTags()" [info]="headerInfo()"
+      [action]="headerAction()" [tab]="headerTab()" [showBack]="showBack()" [backText]="backText()" (back)="back.emit()" />
+    <div class="detail" data-geex-region="页体">
+      <div class="main" data-geex-region="页体.主要内容区域"><ng-content /></div>
+      <aside data-geex-region="页体.右侧浮动内容区域"><ng-content select="[sidebar]" /></aside>
+    </div>
+  `, styles: [":host{display:block}.detail{--side-top: var(--geex-sticky-top, 12px);display:flex;gap:12px;align-items:flex-start}.main{flex:1;min-width:0;overflow-wrap:anywhere}aside{width:clamp(248px,24%,320px);position:sticky;top:var(--side-top);max-height:calc(100dvh - var(--side-top) - 12px);overflow:auto;overflow-wrap:anywhere}@media(min-width:961px)and (min-height:600px){.detail{--side-top: calc(var(--geex-sticky-top, 0px) + var(--geex-header-height, 0px) + 12px)}}aside:empty{display:none}@media(max-width:960px){.detail{display:block}aside{width:auto;position:static;margin-top:12px;max-height:none}}\n"] }]
+        }], ctorParameters: () => [] });
+
+/** Place inside the owning inline form so both rows share submission and reset. */
+class GeexFilterBarComponent {
+    resetFilters = output();
+    summary = input([], ...(ngDevMode ? [{ debugName: "summary" }] : []));
+    labels = inject(GEEX_I18N);
+    expanded = signal(false, ...(ngDevMode ? [{ debugName: "expanded" }] : []));
+    extended = contentChild("extendedFilters", ...(ngDevMode ? [{ debugName: "extended" }] : []));
+    static ɵfac = i0.ɵɵngDeclareFactory({ minVersion: "12.0.0", version: "20.3.0", ngImport: i0, type: GeexFilterBarComponent, deps: [], target: i0.ɵɵFactoryTarget.Component });
+    static ɵcmp = i0.ɵɵngDeclareComponent({ minVersion: "17.0.0", version: "20.3.0", type: GeexFilterBarComponent, isStandalone: true, selector: "geex-filter-bar", inputs: { summary: { classPropertyName: "summary", publicName: "summary", isSignal: true, isRequired: false, transformFunction: null } }, outputs: { resetFilters: "resetFilters" }, queries: [{ propertyName: "extended", first: true, predicate: ["extendedFilters"], descendants: true, isSignal: true }], ngImport: i0, template: `
+    <ng-content />
+    <div class="actions" data-geex-region="页头.筛选栏.交互区域">
+      <ng-content select="[filterActions]">
+        <button nz-button nzType="primary" type="submit"><i nz-icon nzType="search"></i>{{ labels.Geex.query }}</button>
+        <button nz-button type="button" (click)="resetFilters.emit()">{{ labels.Geex.resetFilters }}</button>
+      </ng-content>
+      @if (extended()) {
+        <button nz-button nzType="link" type="button" nz-tooltip [nzTooltipTitle]="expanded() ? null : summary().join(' / ') || null"
+          [attr.aria-expanded]="expanded()" (click)="expanded.set(!expanded())">
+          {{ expanded() ? labels.Geex.collapseFilters : labels.Geex.expandFilters }}
+          @if (!expanded() && summary().length) {
+            ({{ labels.Geex.activeFilters.replace('{count}', '' + summary().length) }})
+          }
+          <i nz-icon [nzType]="expanded() ? 'up' : 'down'"></i>
+        </button>
+      }
+    </div>
+    @if (extended()) {
+      <div class="extended" data-geex-region="页头.筛选栏.扩展筛选栏" [hidden]="!expanded()">
+        <ng-container [ngTemplateOutlet]="extended()" />
+      </div>
+    }
+  `, isInline: true, styles: [":host,.extended,.actions{display:flex;flex-wrap:wrap;align-items:center;gap:8px 12px}:host{width:100%;min-width:0}.extended{flex-basis:100%}.extended[hidden]{display:none}.actions{gap:8px}\n"], dependencies: [{ kind: "directive", type: NgTemplateOutlet, selector: "[ngTemplateOutlet]", inputs: ["ngTemplateOutletContext", "ngTemplateOutlet", "ngTemplateOutletInjector"] }, { kind: "ngmodule", type: NzButtonModule }, { kind: "component", type: i3.NzButtonComponent, selector: "button[nz-button], a[nz-button]", inputs: ["nzBlock", "nzGhost", "nzSearch", "nzLoading", "nzDanger", "disabled", "tabIndex", "nzType", "nzShape", "nzSize"], exportAs: ["nzButton"] }, { kind: "directive", type: i4.ɵNzTransitionPatchDirective, selector: "[nz-button], [nz-icon], nz-icon, [nz-menu-item], [nz-submenu], nz-select-top-control, nz-select-placeholder, nz-input-group", inputs: ["hidden"] }, { kind: "directive", type: i4$1.NzWaveDirective, selector: "[nz-wave],button[nz-button]:not([nzType=\"link\"]):not([nzType=\"text\"])", inputs: ["nzWaveExtraNode"], exportAs: ["nzWave"] }, { kind: "ngmodule", type: NzIconModule }, { kind: "directive", type: i6.NzIconDirective, selector: "nz-icon,[nz-icon]", inputs: ["nzSpin", "nzRotate", "nzType", "nzTheme", "nzTwotoneColor", "nzIconfont"], exportAs: ["nzIcon"] }, { kind: "ngmodule", type: NzToolTipModule }, { kind: "directive", type: i7.NzTooltipDirective, selector: "[nz-tooltip]", inputs: ["nzTooltipTitle", "nzTooltipTitleContext", "nz-tooltip", "nzTooltipTrigger", "nzTooltipPlacement", "nzTooltipOrigin", "nzTooltipVisible", "nzTooltipMouseEnterDelay", "nzTooltipMouseLeaveDelay", "nzTooltipOverlayClassName", "nzTooltipOverlayStyle", "nzTooltipArrowPointAtCenter", "cdkConnectedOverlayPush", "nzTooltipColor"], outputs: ["nzTooltipVisibleChange"], exportAs: ["nzTooltip"] }] });
+}
+i0.ɵɵngDeclareClassMetadata({ minVersion: "12.0.0", version: "20.3.0", ngImport: i0, type: GeexFilterBarComponent, decorators: [{
+            type: Component,
+            args: [{ selector: "geex-filter-bar", standalone: true, imports: [NgTemplateOutlet, NzButtonModule, NzIconModule, NzToolTipModule], template: `
+    <ng-content />
+    <div class="actions" data-geex-region="页头.筛选栏.交互区域">
+      <ng-content select="[filterActions]">
+        <button nz-button nzType="primary" type="submit"><i nz-icon nzType="search"></i>{{ labels.Geex.query }}</button>
+        <button nz-button type="button" (click)="resetFilters.emit()">{{ labels.Geex.resetFilters }}</button>
+      </ng-content>
+      @if (extended()) {
+        <button nz-button nzType="link" type="button" nz-tooltip [nzTooltipTitle]="expanded() ? null : summary().join(' / ') || null"
+          [attr.aria-expanded]="expanded()" (click)="expanded.set(!expanded())">
+          {{ expanded() ? labels.Geex.collapseFilters : labels.Geex.expandFilters }}
+          @if (!expanded() && summary().length) {
+            ({{ labels.Geex.activeFilters.replace('{count}', '' + summary().length) }})
+          }
+          <i nz-icon [nzType]="expanded() ? 'up' : 'down'"></i>
+        </button>
+      }
+    </div>
+    @if (extended()) {
+      <div class="extended" data-geex-region="页头.筛选栏.扩展筛选栏" [hidden]="!expanded()">
+        <ng-container [ngTemplateOutlet]="extended()" />
+      </div>
+    }
+  `, styles: [":host,.extended,.actions{display:flex;flex-wrap:wrap;align-items:center;gap:8px 12px}:host{width:100%;min-width:0}.extended{flex-basis:100%}.extended[hidden]{display:none}.actions{gap:8px}\n"] }]
         }] });
 
 // @ts-nocheck
@@ -3822,5 +4484,5 @@ function bindGeexGlobal() {
  * Generated bundle index. Do not edit.
  */
 
-export { BusinessComponentBase, DebuggerBlockerService, EditPageLayoutComponent, ExtensionModule, GEEX_AFTER_LOGIN_NAVIGATE, GEEX_API_BASE_URL, GEEX_APOLLO_CACHE, GEEX_APOLLO_TYPE_POLICY_CONTRIBUTIONS, GEEX_APP_MENU_SETTING, GEEX_APP_NAME_SETTING, GEEX_APP_PERMISSION, GEEX_BLOCK_DEBUGGER, GEEX_CANCEL_AUTHENTICATION_DOCUMENT, GEEX_DEFAULT_HTTP_STATUS_MESSAGES, GEEX_DEFAULT_MENUS, GEEX_EXCEPTION_403_PROFILE_LABEL, GEEX_EXCEPTION_403_PROFILE_PATH, GEEX_EXCEPTION_500_PATH, GEEX_EXCEPTION_LOGIN_PATH, GEEX_HTTP_STATUS_MESSAGES, GEEX_I18N, GEEX_I18N_PACKS, GEEX_I18N_SERVICE, GEEX_LOCALIZATION_DATA_SETTING, GEEX_LOCALIZATION_LANGUAGE_SETTING, GEEX_LOGIN_PATH, GEEX_MENU_CONTRIBUTIONS, GEEX_MOBILE_PATH_SUFFIX, GEEX_MODULE_CONTRIBUTIONS, GEEX_PROFILE_LABEL, GEEX_PROFILE_PATH, GEEX_SESSION_TERMINATED_COPY, GEEX_STARTUP_OPTIONS, GEEX_SUPER_ADMIN_USER_ID, GEEX_TAB_DEFAULTS, Geex, GeexAuthLogout, GeexEditDraft, GeexHttpInterceptor, GeexI18nService, GeexMutation, GeexReuseTabService, GeexReuseTabStrategy, GeexRouter, GeexStartupService, GeexSubscriptionConnection, GeexTabMenuDirective, GeexTabPolicy, GeexTabService, GeexTabsDirective, GeexTranslateLoader, I18N, ListPageLayoutComponent, ListPageParams, ModalComponentBase, RoutedComponent, RoutedEditComponent, RoutedListComponent, SILENT_REQUEST, SilentApollo, TreeTableComponentBase, applyEnvironmentOverrides, assert, assertIsArray, assertIsDefined, assertIsNotArray, bindGeexGlobal, canLeaveGeexEdit, cancelAuthenticationMutation, changedFields, computedAsync, configGeex, createGeexGraphqlErrorLink, createGeexHttpApolloOptions, createGeexInMemoryCache, createGeexSilentContextLink, createGeexUploadHttpLink, createGeexUriLink, createGeexWsApolloOptions, createUiModule, deepProxy, deepSignal, extract, geex, geexApolloDefaultOptions, geexDefaultTypePolicies, geexTabKey, geexTabPath, guardedSignal, isGeexSilentOperation, isRecord, loadEnvironmentOverrides, mergeGeexI18nPacks, passwordDigest, provideGeexApollo, provideGeexApolloTypePolicies, provideGeexCommon, provideGeexDelonBase, provideGeexExtensions, provideGeexHttp, provideGeexI18n, provideGeexMenus, provideGeexModuleContribution, provideGeexStartup, exports$1 as rison };
+export { BusinessComponentBase, DebuggerBlockerService, DetailPageLayoutComponent, EditPageLayoutComponent, ExtensionModule, GEEX_AFTER_LOGIN_NAVIGATE, GEEX_API_BASE_URL, GEEX_APOLLO_CACHE, GEEX_APOLLO_TYPE_POLICY_CONTRIBUTIONS, GEEX_APP_MENU_SETTING, GEEX_APP_NAME_SETTING, GEEX_APP_PERMISSION, GEEX_BLOCK_DEBUGGER, GEEX_CANCEL_AUTHENTICATION_DOCUMENT, GEEX_DEFAULT_HTTP_STATUS_MESSAGES, GEEX_DEFAULT_MENUS, GEEX_EXCEPTION_403_PROFILE_LABEL, GEEX_EXCEPTION_403_PROFILE_PATH, GEEX_EXCEPTION_500_PATH, GEEX_EXCEPTION_LOGIN_PATH, GEEX_HTTP_STATUS_MESSAGES, GEEX_I18N, GEEX_I18N_PACKS, GEEX_I18N_SERVICE, GEEX_LOCALIZATION_DATA_SETTING, GEEX_LOCALIZATION_LANGUAGE_SETTING, GEEX_LOGIN_PATH, GEEX_MENU_CONTRIBUTIONS, GEEX_MOBILE_PATH_SUFFIX, GEEX_MODULE_CONTRIBUTIONS, GEEX_PROFILE_LABEL, GEEX_PROFILE_PATH, GEEX_SESSION_TERMINATED_COPY, GEEX_STARTUP_OPTIONS, GEEX_SUPER_ADMIN_USER_ID, GEEX_TAB_DEFAULTS, Geex, GeexAuthLogout, GeexEditDraft, GeexFilterBarComponent, GeexHttpInterceptor, GeexI18nService, GeexListSelection, GeexMutation, GeexPageHeaderComponent, GeexReuseTabService, GeexReuseTabStrategy, GeexRouter, GeexStartupService, GeexSubscriptionConnection, GeexTabMenuDirective, GeexTabPolicy, GeexTabService, GeexTabsDirective, GeexTranslateLoader, I18N, ListPageLayoutComponent, ListPageParams, ModalComponentBase, RoutedComponent, RoutedEditComponent, RoutedListComponent, SILENT_REQUEST, SilentApollo, TreeTableComponentBase, applyEnvironmentOverrides, assert, assertIsArray, assertIsDefined, assertIsNotArray, bindGeexGlobal, canLeaveGeexEdit, cancelAuthenticationMutation, changedFields, computedAsync, configGeex, createGeexGraphqlErrorLink, createGeexHttpApolloOptions, createGeexInMemoryCache, createGeexSilentContextLink, createGeexUploadHttpLink, createGeexUriLink, createGeexWsApolloOptions, createUiModule, deepProxy, deepSignal, extract, geex, geexApolloDefaultOptions, geexDefaultTypePolicies, geexTabKey, geexTabPath, guardedSignal, isGeexSilentOperation, isRecord, loadEnvironmentOverrides, mergeGeexI18nPacks, passwordDigest, provideGeexApollo, provideGeexApolloTypePolicies, provideGeexCommon, provideGeexDelonBase, provideGeexExtensions, provideGeexHttp, provideGeexI18n, provideGeexMenus, provideGeexModuleContribution, provideGeexStartup, exports$1 as rison };
 //# sourceMappingURL=geexcode-geex-angular.mjs.map

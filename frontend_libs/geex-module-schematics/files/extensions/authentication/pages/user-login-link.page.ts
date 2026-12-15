@@ -68,7 +68,7 @@ export class UserLoginLinkPage implements OnInit {
   }
 
   async showTenantSwitcher() {
-    const modal = this.modalHelper.create(TenantSwitcherComponent);
+    const modal = this.modalHelper.create(TenantSwitcherComponent, {}, TenantSwitcherComponent.formOptions);
     await modal.firstValuePromise();
   }
 

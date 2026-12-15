@@ -107,7 +107,7 @@ if (marked === undefined) return;
 await this.refresh();
 ```
 
-Use `mutation.openForm({ nzTitle, nzContent, submit })` for a modal form. The async `submit` callback validates the form and calls `mutation.run`. Resolve to `true` to close the dialog or `false` to keep the input and release the submit button for retry.
+Use `mutation.openForm({ nzTitle, nzContent, form, submit })` for a reactive template form. The shared dialog checks validity, marks invalid fields touched, protects unsaved input and uses the same compact native modal as `ModalComponentBase.formOptions`. The async `submit` callback calls `mutation.run`. Set `nzOkText` for a specific action. Resolve to `true` to close the dialog or `false` to keep the input and release the submit button for retry.
 
 The former string-based batch API has been removed. Use a generated document with `ids` and optionally `remark`. A single row and the current selection share the same mutation and confirmation rule.
 
@@ -123,14 +123,14 @@ For mutations that report an affected count, confirm with `(data, count) => Numb
 
 ## Routed lists and editors in 11.0.0
 
-When a user applies filters, call `search()` to start at page 1. Use `refresh()` to reload the current page. Pass the original route parameters and the typed offset page to `this.setPage(params, result)`. The list ignores responses for an earlier route and clears selection as it installs new rows. Missing items produce an empty page. `ListPageLayoutComponent` projects filters once, in the header or the card according to `filtersInHeader`.
+Implement `protected override async loadPage(params: Params)` on a routed list. Return the typed offset page with `items` and `totalCount`. The base `onRouted` installs the latest result. Move the query from an existing `onRouted` override to `loadPage` and call `await super.onRouted(params)` if the override also sets page state. Each query must use its argument for filters, sorting and pagination. Search starts at page 1. Reset restores filter defaults and keeps the page size. Refresh reloads the current page. If that page no longer exists, the active list navigates to the last available page. A background list retries when its tab becomes active. A failed query clears stale rows and selections before a retry. A full result reconciles the selection against the remaining record IDs.
 
 In `RoutedEditComponent<Params, Detail, FormValue>`, declare the form input independently of query results. Computed totals can stay in `Detail`. Call `this.bindForm(form)` once after loading or resetting controls. It captures an independent baseline for nested lines and attachments. Normalize both snapshots before calling `changedFields`. Use `draft.save` for the entire save lifecycle.
 
-For a routed editor, import `EditPageLayoutComponent` and give the page a localized title for the current action. Project the horizontal form into the card. Use `editActions` for actions such as resetting a setting. Use `[fixedActions]="true"` for long approval forms. The page owns validation, permissions, submission and navigation.
+For a routed editor, import `EditPageLayoutComponent`. Set `title` to the localized action. With `recordName`, the breadcrumb shows the action before the saved name. The name is the final heading and the workspace tab title, for example `Identity > Roles > Edit role > user`. Without a record name, the action is the heading. Supply `recordUrl` when the record has a detail route. Reserve status tags for business state. Project the horizontal form into the card. Use `editActions` for actions such as resetting a setting. Use `[fixedActions]="true"` for long approval forms. The page owns validation, permissions, submission and navigation.
 
 ~~~html
-<edit-page-layout [title]="title()!" [saving]="draft.pending()" [disabled]="entityForm.invalid"
+<edit-page-layout [title]="entity ? labels.editTitle : labels.createTitle" [recordName]="entity?.name" [saving]="draft.pending()" [disabled]="entityForm.invalid"
                   [showSave]="canSave()" (back)="close()" (save)="save()">
   <form nz-form nzLayout="horizontal" [formGroup]="entityForm" (ngSubmit)="save()">
     <nz-form-item>
@@ -141,6 +141,56 @@ For a routed editor, import `EditPageLayoutComponent` and give the page a locali
 </edit-page-layout>
 ~~~
 
+### Standard pages in v11
+
+The list, detail and edit layouts share `GeexPageHeaderComponent`. Ancestors come from the current menu. Pass `parentUrl` for a detail or edit route whose parent menu cannot be inferred. Place status in `#headerTags`, page commands in `#headerAction`, and short metadata in `#headerInfo`. For a top-level configuration page use `[showBack]="false"`. Place a secondary table in `[listExtra]` within the list body. The return button sits at the right end of the heading. Use `#headerTab` only when switching views of this page. Bind a small native `nz-tabs` to the same state as the content and keep secondary actions with that content.
+
+~~~html
+<list-page-layout [title]="labels.title" [data]="data()" [columns]="columns()" [total]="total()"
+    [pi]="params().pi" [ps]="params().ps" [loading]="loading()" [selection]="selection"
+    (refresh)="refresh()" (tableChange)="tableChange($event)">
+  <ng-template #headerAction><button nz-button nzType="primary" (click)="create()">{{ labels.create }}</button></ng-template>
+  <form filters nz-form nzLayout="inline" [formGroup]="paramsForm" (ngSubmit)="search()">
+    <geex-filter-bar [summary]="appliedSummary()" (resetFilters)="reset()">
+      <input nz-input formControlName="name" />
+      <ng-template #extendedFilters><input nz-input formControlName="code" /></ng-template>
+    </geex-filter-bar>
+  </form>
+  <button selectedActions nz-button [disabled]="!selectedData().length" (click)="archive()">{{ labels.archive }}</button>
+</list-page-layout>
+~~~
+
+Use `GeexFilterBarComponent` inside the filter form. Use a select for status. Supply `summary` with one string per active extended filter from the applied parameters. The collapsed control shows the count and a tooltip. A custom `filterActions` slot replaces the default query and reset buttons.
+
+Replace `[selectedCount]` with `[selection]="selection"`. The layout adds a checkbox column when needed. The ST header toggles the current page. Select all loads every matching page into one selection keyed by record ID. A change of query scope clears the selection. Bind business commands to `selectedActions` and whole-table commands to `tableActions`. The built-in export writes only selected rows to XLSX, in visible business column order. Use `exportValue` for custom cells and `exported: false` to exclude a column. For a complete local array use `new GeexListSelection<Row>()` and `[page]="{ front: true }"`.
+
+Place connection warnings in `[listNotice]` and a short summary in `[tableSummary]`. A projected `st` can supply custom row templates. Give the layout a `#layout` reference and bind `[data]="layout.tableRows()"`, `[columns]="layout.tableColumns()"` and `(change)="layout.onChange($event)"` on that ST.
+
+~~~html
+<detail-page-layout [title]="record.name" parentUrl="/orders" (back)="back()">
+  <ng-template #headerTags><nz-tag>{{ record.status }}</nz-tag></ng-template>
+  <ng-template #headerInfo>{{ record.reference }}</ng-template>
+  <nz-card nzSize="small" [nzTitle]="labels.summary">{{ record.description }}</nz-card>
+  <nz-card sidebar nzSize="small" [nzTitle]="labels.progress">{{ record.progress }}</nz-card>
+</detail-page-layout>
+~~~
+
+Set `--geex-sticky-top` to the offset below the shell and route tabs. On desktop, the optional sidebar follows the measured page header. On small screens it stacks below the main content. Keep sticky elements in the page scroll container. For short create and edit forms, extend `ModalComponentBase` and open the component with `modal.create(Editor, { record }, Editor.formOptions)`. Keep `nz-form` in the component template. After reading the input record, call the shared configuration method.
+
+~~~ts
+this.configureForm({
+  title: this.record ? this.text.editTitle : this.text.createTitle,
+  dirty: () => this.form.dirty,
+  saving: this.mutation.pending,
+  disabled: () => this.form.invalid,
+  save: () => this.submit(),
+});
+~~~
+
+The native nz-modal footer calls the same submit method as the form. Work on a local value and call `this.success()` only after validating the mutation result. Closing a changed form prompts for confirmation.
+
+Migrate `#headerExtra` commands to `#headerAction` and delete `filtersInHeader`. Split `[toolbar]` by scope into `[selectedActions]` and `[tableActions]`. Move record creation to `#headerAction`. Remove per-page clear links. Bind `#tabs="geexTabs" [titleRender]="tabTitle" [tabMaxWidth]="196"` on `reuse-tab[geexTabs]`. Use `<ng-template #tabTitle let-item>@if (tabs.icon(item); as icon) { <i nz-icon [nzType]="icon"></i> } {{ item.title }}</ng-template>` for the native tab label. Route `data.pageIcon` accepts an ng-zorro icon name such as `file-text` or `edit`. In a development build, hold Alt while hovering a structural region to inspect its full name. Table cells keep their business tooltips.
+
 ## Delon surface
 
 | Export | Role |
@@ -148,7 +198,9 @@ For a routed editor, import `EditPageLayoutComponent` and give the page a locali
 | `BusinessComponentBase` / `RoutedComponent` / `RoutedListComponent` / `RoutedEditComponent` | Page bases (Template Method hooks for override) |
 | `ModalComponentBase` / `TreeTableComponentBase` | Modal / tree-table bases |
 | `GeexRouter` / `GeexReuseTabStrategy` | Router + reuse-tab harden |
-| `ListPageLayoutComponent` | Generic list layout |
+| `ListPageLayoutComponent` / `DetailPageLayoutComponent` / `EditPageLayoutComponent` | List, detail and routed editor |
+| `GeexPageHeaderComponent` / `GeexFilterBarComponent` / `GeexTabsDirective` | Compact header, expandable filters and tab title |
+| `ModalComponentBase.configureForm` | Native nz-modal actions for short forms |
 | `rison` | Query-param encoding |
 | `GEEX_*` tokens | Host i18n / permission / HTTP injection |
 

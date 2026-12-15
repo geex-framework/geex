@@ -40,6 +40,8 @@ Geex 是一个模块化、业务友好、以绝佳开发体验为终极目标的
 
 ## 11.0.0 破坏性变更
 
+- 管理端使用[标准页面布局](frontend_libs/geex-angular/README.md#standard-pages-in-v11). 将 `#headerExtra` 中的页面操作移入 `#headerAction`, 移除 `filtersInHeader`, 将 `toolbar` 按作用范围拆为 `selectedActions` 和 `tableActions`. 内置模块和新生成页面已使用这些入口. 已安装的宿主需同步更新布局和模板.
+
 - 新建账号时, 身份模块只保存实际提供的联系方式. 短信注册要求手机号, 邮箱可选. 通过用户名创建账号时可以省略两种联系方式. 下游应按可空字段读取邮箱. 存量账号的邮箱保持原值, 清理旧占位地址前需核实该地址的归属.
 - 升级身份模块时, 客户端继续提交密码摘要. 创建/注册/重设密码和登录校验统一将摘要转为大写. 如果旧账号曾使用未规范化的摘要入库且无法登录, 需由管理员重设密码. 升级过程保留原有加盐哈希.
 - GraphQL 在业务校验失败或抛出 `UserFriendlyException` 时, 通过 `errors[].message` 和 `errors[].extensions.code` 返回原因与错误码. 普通用户访问管理员模拟规则返回 HTTP 403. 版本冲突仍返回 HTTP 409.

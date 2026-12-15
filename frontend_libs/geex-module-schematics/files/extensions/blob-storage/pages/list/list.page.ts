@@ -1,6 +1,6 @@
 import { computed, Component } from "@angular/core";
 import type { STColumn } from "@delon/abc/st";
-import { ListPageLayoutComponent, RoutedListComponent, type RouteParamsMappings } from "@geexcode/geex-angular";
+import { GeexFilterBarComponent, ListPageLayoutComponent, RoutedListComponent, type RouteParamsMappings } from "@geexcode/geex-angular";
 import { SharedModule } from "@/shared/shared.module";
 import type { BlobAttachment } from "@geexcode/geex-extensions-blob-storage";
 
@@ -13,7 +13,7 @@ type Params = {
 @Component({
   selector: "app-blob-storage-list",
   standalone: true,
-  imports: [SharedModule, ListPageLayoutComponent],
+  imports: [GeexFilterBarComponent, SharedModule, ListPageLayoutComponent],
   templateUrl: "./list.page.html",
 })
 export class BlobStorageListPage extends RoutedListComponent<Params, BlobAttachment> {
@@ -39,12 +39,16 @@ export class BlobStorageListPage extends RoutedListComponent<Params, BlobAttachm
 
   override async onRouted(params: Params) {
     this.title.set(this.I18N.BlobStorage.title);
+    await super.onRouted(params);
+  }
+
+  protected override async loadPage(params: Params) {
     const { blobObjects } = await geex.blobStorage.list({
       filter: params.filterText ? { fileName: { contains: params.filterText } } : undefined,
       skip: (params.pi - 1) * params.ps,
       take: params.ps,
     });
-    this.setPage(params, blobObjects);
+    return blobObjects;
   }
 
   add(): void {
@@ -57,6 +61,7 @@ export class BlobStorageListPage extends RoutedListComponent<Params, BlobAttachm
       data => data.deleteBlobObject === true,
     ))) return;
     this.msgSrv.success(this.I18N.BlobStorage.deleteSuccess);
+    this.selection.clear();
     await this.refresh();
   }
 }

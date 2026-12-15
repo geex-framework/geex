@@ -23,7 +23,7 @@ public sealed class MockingMutation : MutationExtension<MockingMutation>
         descriptor.Field(x => x.CreateMockWechatProfile(default!)).Authorize();
         descriptor.Field(x => x.EditMockWechatProfile(default!)).Authorize();
         descriptor.Field(x => x.DeleteMockWechatProfile(default!)).Authorize();
-        descriptor.Field(x => x.ClearMockSmsMessages(default!)).Authorize();
+        descriptor.Field(x => x.DeleteMockSmsMessages(default!)).Authorize();
         base.Configure(descriptor);
     }
 
@@ -45,5 +45,5 @@ public sealed class MockingMutation : MutationExtension<MockingMutation>
     public async Task<MockPaymentTransaction> ConfirmMockPaymentTransaction(ConfirmMockPaymentTransactionRequest request)
         => await _uow.Request(request);
 
-    public async Task<bool> ClearMockSmsMessages(ClearMockSmsMessagesRequest request) => await _uow.Request(request);
+    public async Task<bool> DeleteMockSmsMessages(string[] ids) => await _uow.Request(new DeleteMockSmsMessagesRequest(ids));
 }

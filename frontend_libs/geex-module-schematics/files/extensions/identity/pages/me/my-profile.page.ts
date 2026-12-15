@@ -1,3 +1,4 @@
+import { GeexPageHeaderComponent } from "@geexcode/geex-angular";
 import { passwordDigest } from "@geexcode/geex-angular";
 import { toSignal } from "@angular/core/rxjs-interop";
 import { GeexSubscriptionConnection } from "@geexcode/geex-angular";
@@ -31,7 +32,7 @@ type UnreadMessageBrief = {
   selector: "app-my-profile",
   templateUrl: "./my-profile.page.html",
   standalone: true,
-  imports: [SharedModule, FavoritesSectionComponent],
+  imports: [GeexPageHeaderComponent, SharedModule, FavoritesSectionComponent],
 })
 export class MyProfilePage extends RoutedComponent<{}> {
   override routeParamsMappings: {} = {};

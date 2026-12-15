@@ -7,6 +7,8 @@ export default {
     batchDelete: "批量删除",
   },
   edit: {
+    createTitle: "新建租户",
+    updateTitle: "编辑租户",
     code: "编码",
     name: "名称",
   },

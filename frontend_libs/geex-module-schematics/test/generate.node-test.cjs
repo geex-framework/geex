@@ -51,7 +51,9 @@ test("installs a single business menu, protected children, operations and the ho
   assert.match(edit, /EditPageLayoutComponent/);
   assert.ok(edit.includes("params.id ? this.labels.editTitle : this.labels.createTitle"));
   const markup = tree.readText(root + "/inventory/pages/edit.page.html");
-  assert.match(markup, /<edit-page-layout/);
+  assert.match(edit, /this\.title\.set\(item\.name \|\| item\.id\)/);
+  assert.ok(markup.includes('<edit-page-layout [title]="entity ? labels.editTitle : labels.createTitle"'));
+  assert.ok(markup.includes('[recordName]="entity ? title() : null"'));
   assert.match(markup, /\(save\)="submit\(\)"/);
   assert.doesNotMatch(markup, /<nz-card|nzLayout="vertical"/);
   assert.ok(edit.includes("Validators.pattern(/\\S/)"));

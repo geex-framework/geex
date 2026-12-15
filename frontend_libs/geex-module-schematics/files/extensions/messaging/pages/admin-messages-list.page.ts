@@ -54,11 +54,15 @@ export class MessagingAdminListPage extends RoutedListComponent<Params, Messagin
 
   override async onRouted(params: Params) {
     this.title.set(this.I18N.Messaging.adminTitle);
+    await super.onRouted(params);
+  }
+
+  protected override async loadPage(params: Params) {
     const result = await geex.messaging.loadMessages({
       skip: (params.pi - 1) * params.ps,
       take: params.ps,
     });
-    this.setPage(params, result);
+    return result;
   }
 
   openCreate(): void {
@@ -66,11 +70,8 @@ export class MessagingAdminListPage extends RoutedListComponent<Params, Messagin
     this.mutation.openForm({
       nzTitle: this.I18N.Messaging.createModalTitle,
       nzContent: this.createTpl(),
+      form: this.createForm,
       submit: async () => {
-        if (this.createForm.invalid) {
-          this.createForm.markAllAsTouched();
-          return false;
-        }
         const { text, severity } = this.createForm.getRawValue();
         const created = await this.mutation.run(
           () => geex.messaging.createMessage({ text: text.trim(), severity }), message => !!message.id,
@@ -92,11 +93,8 @@ export class MessagingAdminListPage extends RoutedListComponent<Params, Messagin
     this.mutation.openForm({
       nzTitle: this.I18N.Messaging.editModalTitle,
       nzContent: this.createTpl(),
+      form: this.createForm,
       submit: async () => {
-        if (this.createForm.invalid) {
-          this.createForm.markAllAsTouched();
-          return false;
-        }
         const { text, severity } = this.createForm.getRawValue();
         const changes = changedFields(original, { text: text.trim(), severity });
         if (!Object.keys(changes).length) return true;
@@ -113,11 +111,9 @@ export class MessagingAdminListPage extends RoutedListComponent<Params, Messagin
     this.mutation.openForm({
       nzTitle: this.I18N.Messaging.sendModalTitle,
       nzContent: this.sendTpl(),
+      form: this.sendForm,
+      nzOkText: this.I18N.Messaging.send,
       submit: async () => {
-        if (this.sendForm.invalid) {
-          this.sendForm.markAllAsTouched();
-          return false;
-        }
         const toUserIds = this.sendForm.getRawValue().userIds.filter(Boolean);
         if (!toUserIds.length) {
           return false;
@@ -134,11 +130,9 @@ export class MessagingAdminListPage extends RoutedListComponent<Params, Messagin
     this.mutation.openForm({
       nzTitle: this.I18N.Messaging.revokeModalTitle,
       nzContent: this.revokeTpl(),
+      form: this.revokeForm,
+      nzOkText: this.I18N.Messaging.revoke,
       submit: async () => {
-        if (this.revokeForm.invalid) {
-          this.revokeForm.markAllAsTouched();
-          return false;
-        }
         const userIds = this.revokeForm.getRawValue().userIds.filter(Boolean);
         if (!userIds.length) {
           return false;
@@ -153,6 +147,7 @@ export class MessagingAdminListPage extends RoutedListComponent<Params, Messagin
   async remove(item: MessagingMessage): Promise<void> {
     if (!(await this.mutation.run(() => geex.messaging.deleteMessage(item.id), ok => ok === true))) return;
     this.msgSrv.success(this.I18N.Messaging.deleteSuccess);
+    this.selection.clear();
     await this.refresh();
   }
 }

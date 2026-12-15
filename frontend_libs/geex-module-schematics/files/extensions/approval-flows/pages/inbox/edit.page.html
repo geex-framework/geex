@@ -1,6 +1,21 @@
-<edit-page-layout [title]="I18N.ApprovalFlows.inboxEditTitle" [fixedActions]="true"
-                  [backText]="I18N.Common.action.cancel" [disabled]="form.invalid || !nodes.length"
+<edit-page-layout [title]="I18N.ApprovalFlows.inboxEditTitle" [recordName]="flow?.name"
+                  [recordUrl]="'/approval-flows/inbox/' + id" parentUrl="/approval-flows/inbox" [fixedActions]="true"
+                  [disabled]="form.invalid || !nodes.length"
                   [saving]="saving()" (back)="cancel()" (save)="submit()">
+  <ng-template #headerTags>
+    @if (flow; as current) {
+      @let status = headerStatus(current.status, I18N.ApprovalFlows);
+      <nz-tag [nzColor]="status.color">{{ status.label }}</nz-tag>
+    }
+  </ng-template>
+  <ng-template #headerInfo>
+    @if (flow; as current) {
+      <span>{{ I18N.ApprovalFlows.detail.id }} {{ current.id }}</span>
+      <span>{{ I18N.ApprovalFlows.detail.initiator }} {{ current.creatorUser?.nickname || current.creatorUser?.username || current.creatorUserId }}</span>
+      <span>{{ I18N.ApprovalFlows.createdOn }} {{ current.createdOn | date:'yyyy-MM-dd HH:mm' }}</span>
+      @if (current.activeNode) { <span>{{ I18N.ApprovalFlows.detail.currentNode }} {{ current.activeNode.name }}</span> }
+    }
+  </ng-template>
   <form nz-form [formGroup]="form">
     <div nz-row [nzGutter]="16">
       <div nz-col [nzXs]="24" [nzMd]="12">

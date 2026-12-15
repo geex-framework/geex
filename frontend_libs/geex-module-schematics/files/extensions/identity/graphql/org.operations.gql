@@ -1,6 +1,6 @@
-# 获取全量的组织
-query orgs($filter: IOrgFilterInput) {
-  orgs(skip: 0, take: 999, filter: $filter) {
+query orgs($filter: IOrgFilterInput, $skip: Int = 0, $take: Int = 999) {
+  orgs(skip: $skip, take: $take, filter: $filter) {
+    totalCount
     items {
       ...OrgBrief
     }

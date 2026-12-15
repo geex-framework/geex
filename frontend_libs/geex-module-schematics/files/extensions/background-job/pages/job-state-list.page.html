@@ -1,10 +1,11 @@
-<list-page-layout [title]="I18N.BackgroundJob.listTitle" [loading]="loading()" [data]="data()" [total]="total()"
+<list-page-layout [selection]="selection" [title]="I18N.BackgroundJob.listTitle" [loading]="loading()" [data]="data()" [total]="total()"
                   [pi]="params().pi" [ps]="params().ps" [columns]="columns()" [multiSort]="false"
                   (refresh)="refresh()" (tableChange)="tableChange($event)">
+  <ng-container listExtra>
+    @if (expandedJob(); as job) {
+      <nz-card class="mt-sm" nzSize="small" data-geex-region="页体.执行历史" [nzTitle]="I18N.BackgroundJob.historiesTitle + ' - ' + job.jobName" [nzBordered]="false">
+        <st [columns]="historyColumns()" [data]="histories()" [page]="{ front: false, show: false }" />
+      </nz-card>
+    }
+  </ng-container>
 </list-page-layout>
-
-@if (expandedJob(); as job) {
-<nz-card class="mt-md" [nzTitle]="I18N.BackgroundJob.historiesTitle + ' - ' + job.jobName" [nzBordered]="false">
-  <st [columns]="historyColumns()" [data]="histories()" [page]="{ front: false, show: false }" />
-</nz-card>
-}

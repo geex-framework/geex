@@ -1,7 +1,7 @@
 import { computed, Component } from "@angular/core";
 import { STColumn } from "@delon/abc/st";
 
-import { RoutedListComponent } from "@geexcode/geex-angular";
+import { GeexFilterBarComponent, RoutedListComponent } from "@geexcode/geex-angular";
 import { RouteParamsMappings } from "@geexcode/geex-angular";
 import { AppPermission } from "@/gql";
 import { SharedModule } from "@/shared/shared.module";
@@ -19,7 +19,7 @@ export interface SettingListParams {
   selector: "app-setting-list",
   templateUrl: "./setting-list.page.html",
   standalone: true,
-  imports: [SharedModule, ListPageLayoutComponent],
+  imports: [GeexFilterBarComponent, SharedModule, ListPageLayoutComponent],
 })
 export class SettingListComponent extends RoutedListComponent<SettingListParams, SettingBrief> {
   override readonly columns = computed<STColumn<SettingBrief>[]>(() => [
@@ -42,8 +42,9 @@ export class SettingListComponent extends RoutedListComponent<SettingListParams,
     {
       title: this.I18N.Settings.columnValue,
       index: "value",
+      exportValue: item => JSON.stringify(item.value, null, 2) ?? "",
       format(item, col, index) {
-        const itemValueJsonString = JSON.stringify(item.value, null, 2);
+        const itemValueJsonString = JSON.stringify(item.value, null, 2) ?? "";
         if (itemValueJsonString.length <= 100) {
           return itemValueJsonString;
         }
@@ -70,6 +71,10 @@ export class SettingListComponent extends RoutedListComponent<SettingListParams,
   };
   override async onRouted(params: SettingListParams) {
     this.title.set(this.I18N.Settings.listTitle);
+    await super.onRouted(params);
+  }
+
+  protected override async loadPage(params: SettingListParams) {
     let res = await this.apollo
       .query({
         query: settings,
@@ -82,16 +87,11 @@ export class SettingListComponent extends RoutedListComponent<SettingListParams,
         fetchPolicy: "no-cache",
       })
       .firstValuePromise();
-    this.setPage(params, res.data["settings"]);
+    return res.data["settings"];
   }
 
   selectChange(data: SettingBrief[]): void {
     //console.log(data);
   }
 
-  batchApprove(approvePassOrCancel: boolean) {}
-
-  add(): void {
-    this.tabs.open(["edit"], { relativeTo: this.route });
-  }
 }

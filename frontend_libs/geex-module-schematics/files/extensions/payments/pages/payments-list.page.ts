@@ -82,11 +82,15 @@ export class PaymentsListPage extends RoutedListComponent<Params, PaymentItem | 
 
   override async onRouted(params: Params) {
     this.title.set(this.I18N.Payments.listTitle);
+    await super.onRouted(params);
+  }
+
+  protected override async loadPage(params: Params) {
     const variables = { skip: (params.pi - 1) * params.ps, take: params.ps };
     const page = params.refund
       ? await geex.payments.loadPaymentRefunds(variables)
       : await geex.payments.loadPayments(variables);
-    this.setPage(params, page);
+    return page;
   }
 
   async onTabChange(index: number) {
@@ -101,11 +105,8 @@ export class PaymentsListPage extends RoutedListComponent<Params, PaymentItem | 
     this.mutation.openForm({
       nzTitle: this.I18N.Payments.createPaymentModalTitle,
       nzContent: this.createPaymentTpl(),
+      form: this.createPaymentForm,
       submit: async () => {
-        if (this.createPaymentForm.invalid) {
-          this.createPaymentForm.markAllAsTouched();
-          return false;
-        }
         const { amount, subject, businessOrderId } = this.createPaymentForm.getRawValue();
         if (!(await this.mutation.run(
           () => geex.payments.createPayment({
@@ -128,11 +129,8 @@ export class PaymentsListPage extends RoutedListComponent<Params, PaymentItem | 
     this.mutation.openForm({
       nzTitle: this.I18N.Payments.createRefundModalTitle,
       nzContent: this.createRefundTpl(),
+      form: this.createRefundForm,
       submit: async () => {
-        if (this.createRefundForm.invalid) {
-          this.createRefundForm.markAllAsTouched();
-          return false;
-        }
         const { clientSn, amount } = this.createRefundForm.getRawValue();
         if (!(await this.mutation.run(
           () => geex.payments.createPaymentRefund(clientSn.trim(), amount),

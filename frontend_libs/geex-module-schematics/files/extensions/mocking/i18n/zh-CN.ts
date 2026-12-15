@@ -19,6 +19,7 @@ export default {
     },
   },
   wechat: {
+    createTitle: "创建微信模拟档案",
     title: "微信模拟档案",
     openId: "OpenId",
     nickname: "昵称",
@@ -29,6 +30,7 @@ export default {
     createFailed: "创建档案失败",
   },
   sms: {
+    confirmDelete: "确认删除选中的模拟短信吗?",
     title: "短信收件箱",
     phoneFilter: "按手机号筛选",
     phone: "手机号",
@@ -37,7 +39,6 @@ export default {
     success: "成功",
     sentAt: "发送时间",
     loadFailed: "加载短信失败",
-    clearFailed: "清空短信失败",
   },
   payments: {
     title: "支付模拟",

@@ -105,14 +105,10 @@ export type MockSmsMessagesResult = {
   mockSmsMessages: MockSmsMessage[];
 };
 
-export type ClearMockSmsMessagesVariables = {
-  request: {
-    phoneNumber?: string | null;
-  };
-};
+export type DeleteMockSmsMessagesVariables = { ids: string[] };
 
-export type ClearMockSmsMessagesResult = {
-  clearMockSmsMessages: boolean;
+export type DeleteMockSmsMessagesResult = {
+  deleteMockSmsMessages: boolean;
 };
 
 export type MockPaymentTransaction = {
@@ -247,9 +243,9 @@ export const MOCK_SMS_MESSAGES: DocumentNode<MockSmsMessagesResult, MockSmsMessa
   }
 `;
 
-export const CLEAR_MOCK_SMS_MESSAGES: DocumentNode<ClearMockSmsMessagesResult, ClearMockSmsMessagesVariables> = gql`
-  mutation clearMockSmsMessages($request: ClearMockSmsMessagesRequest!) {
-    clearMockSmsMessages(request: $request)
+export const DELETE_MOCK_SMS_MESSAGES: DocumentNode<DeleteMockSmsMessagesResult, DeleteMockSmsMessagesVariables> = gql`
+  mutation deleteMockSmsMessages($ids: [String!]!) {
+    deleteMockSmsMessages(ids: $ids)
   }
 `;
 

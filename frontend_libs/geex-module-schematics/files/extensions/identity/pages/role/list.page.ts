@@ -10,7 +10,7 @@ import type { RoleBrief } from "../../graphql/role.operations.gql";
 import { RouteParamsMappings } from "@geexcode/geex-angular";
 import { SharedModule } from "@/shared/shared.module";
 import { ListPageLayoutComponent } from "@geexcode/geex-angular";
-import { RoutedListComponent } from "@geexcode/geex-angular";
+import { GeexFilterBarComponent, RoutedListComponent } from "@geexcode/geex-angular";
 
 export type RoleParams = {
   pi: number;
@@ -22,7 +22,7 @@ export type RoleParams = {
   selector: "app-role-list",
   templateUrl: "./list.page.html",
   standalone: true,
-  imports: [SharedModule, ListPageLayoutComponent],
+  imports: [GeexFilterBarComponent, SharedModule, ListPageLayoutComponent],
 })
 export class RoleListComponent extends RoutedListComponent<RoleParams, RoleBrief> {
   override columns? = computed<Array<STColumn<RoleBrief>>>(() => [
@@ -82,7 +82,7 @@ export class RoleListComponent extends RoutedListComponent<RoleParams, RoleBrief
     },
   ]);
 
-  override async onRouted(params: RoleParams) {
+  protected override async loadPage(params: RoleParams) {
     let filter = undefined as IRoleFilterInput;
     if (params.name) {
       filter = {
@@ -103,7 +103,7 @@ export class RoleListComponent extends RoutedListComponent<RoleParams, RoleBrief
         fetchPolicy: "no-cache",
       })
       .firstValuePromise();
-    this.setPage(params, res.data["roles"]);
+    return res.data["roles"];
   }
   override routeParamsMappings: RouteParamsMappings<RoleParams> = {
     pi: { position: "queryParams", default: 1 },
@@ -132,7 +132,7 @@ export class RoleListComponent extends RoutedListComponent<RoleParams, RoleBrief
   batchDelete(item?: RoleBrief) {
     return this.batchOperation("delete", deleteRole, data => data.deleteRole === true, {
       rows: item ? [item] : undefined,
-      title: item ? this.I18N.Identity.role.confirmDelete.replace("{name}", item.name) : undefined,
+      title: item ? this.I18N.Identity.role.confirmDelete.replace("{name}", item.name) : this.I18N.Identity.role.confirmBatchDelete,
     });
   }
 }

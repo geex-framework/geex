@@ -3,7 +3,11 @@
   <form nz-form [formGroup]="form" (ngSubmit)="submit()">
     <nz-form-item>
       <nz-form-label nzRequired nzFor="uploadFile">{{ labels.fileName }}</nz-form-label>
-      <nz-form-control><input id="uploadFile" type="file" (change)="selectFile($event)" /></nz-form-control>
+      <nz-form-control>
+        <input #filePicker type="file" hidden (change)="selectFile($event)" />
+        <button nz-button type="button" id="uploadFile" (click)="filePicker.click()">{{ labels.chooseFile }}</button>
+        <span class="ml-sm">{{ form.controls.file.value?.name }}</span>
+      </nz-form-control>
     </nz-form-item>
     <nz-form-item>
       <nz-form-label nzRequired>{{ labels.storageType }}</nz-form-label>

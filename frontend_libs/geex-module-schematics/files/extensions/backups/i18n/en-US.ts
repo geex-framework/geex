@@ -1,4 +1,5 @@
 export default {
+  help: "Backup scope and retention",
   forceStart: "Force backup", forceConfirm: "Force a new backup?",
   forceScope: "Requests cancellation of active backups and starts a new one immediately. Backups may overlap until earlier processes stop.",
 
@@ -9,7 +10,7 @@ export default {
   retention: "Rolling retention applies only to automatic backups. Manual backups and older backups with no recorded source require manual cleanup.",
   startedAt: "Started", finishedAt: "Finished", fileSize: "File size",
   execution: "Execution time", archive: "Archive", archiveFormat: "GZIP archive", archiveRemoved: "Archive removed",
-  history: "Backup history", records: "records",
+  history: "Backup history",
   localTime: "Browser local time. Automatic backups use their scheduled time; manual backups use their submission time.", databasePlaceholder: "Enter database name",
   enabled: "Automatic backups enabled", disabledLabel: "Automatic backups disabled",
   staleData: "Showing previously loaded records for the same query. They may be out of date.", retryHint: "Select Search to load backup records again.",

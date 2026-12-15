@@ -59,6 +59,22 @@ test("login, registration, link, create, reset and password change use the same 
   });
 });
 
+test("approval inbox and template filters include all chosen organizations", async () => {
+  const dir = path.join(templates, "approval-flows/pages");
+  const source = read(path.join(dir, "list-filter.ts"));
+  const js = ts.transpile(source, { module: ts.ModuleKind.ESNext, target: ts.ScriptTarget.ES2022 });
+  const { approvalListFilter } = await import("data:text/javascript," + encodeURIComponent(js));
+  assert.equal(approvalListFilter({ filterText: "", filterOrgCodes: [] }), undefined);
+  assert.deepEqual(approvalListFilter({ filterText: "test", filterOrgCodes: ["AA", "BB"] }), {
+    name: { contains: "test" }, orgCode: { in: ["AA", "BB"] },
+  });
+  for (const page of ["inbox", "list"]) {
+    const text = read(path.join(dir, page, "list.page.ts"));
+    assert.match(text, /filter: approvalListFilter\(params\)/);
+    assert.doesNotMatch(text, /request:\s*\{[^}]*\borgCode\b/);
+  }
+});
+
 test("flow categories bind their loaded list and save through the guarded draft", () => {
   const calls = new Set();
   walk(path.join(templates, "approval-flows/pages/tags/tags.page.ts"), node => {
@@ -83,7 +99,8 @@ test("settings use the schema edit permission only for write actions", () => {
   const routes = read(path.join(root, "pages/settings-pages.routes.ts"));
   assert.match(routes, /guard: AppPermission\.settings_mutation_editSetting/);
   assert.match(routes, /canActivate: \[aclCanActivate\]/);
-  assert.deepEqual([...routes.matchAll(/path: "([^"]+)", \.\.\.editSettingRoute/g)].map(match => match[1]), ["edit", "edit/:name"]);
+  assert.deepEqual([...routes.matchAll(/path: "([^"]+)", \.\.\.editSettingRoute/g)].map(match => match[1]), ["edit/:name"]);
+  assert.ok(routes.includes('{ path: "edit", redirectTo: "", pathMatch: "full" }'));
 });
 
 test("installed modules never depend on an operation left over from an earlier sync", () => {

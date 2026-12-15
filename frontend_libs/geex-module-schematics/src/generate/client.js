@@ -13,6 +13,7 @@ function control(field, filter) {
 }
 
 exports.clientFiles = ({ module: M, entity: E, alias, operation: op, fields, route, title }) => {
+  const recordField = ["name", "title"].find(key => fields.some(f => f.key === key && f.type === "string"));
   const filter = fields.filter(f => f.filter);
   const edit = fields.filter(f => f.edit !== "omit");
   const list = fields.filter(f => f.list);
@@ -61,8 +62,8 @@ const requireAccess = (permission: AppPermission) => () =>
 
 export const ${alias}Routes: Routes = [
   { path: "", component: ${E}ListPage, canActivate: [requireAccess(${permissions.read})] },
-  { path: "edit", component: ${E}EditPage, canDeactivate: [canLeaveGeexEdit], canActivate: [requireAccess(${permissions.create})] },
-  { path: "edit/:id", component: ${E}EditPage, canDeactivate: [canLeaveGeexEdit], canActivate: [requireAccess(${permissions.read}), requireAccess(${permissions.edit})] },
+  { path: "edit", data: { pageIcon: "edit" }, component: ${E}EditPage, canDeactivate: [canLeaveGeexEdit], canActivate: [requireAccess(${permissions.create})] },
+  { path: "edit/:id", data: { pageIcon: "edit" }, component: ${E}EditPage, canDeactivate: [canLeaveGeexEdit], canActivate: [requireAccess(${permissions.read}), requireAccess(${permissions.edit})] },
 ];`;
 
   result["graphql/operations.gql"] = `fragment ${E}Brief on ${E} {
@@ -96,7 +97,7 @@ mutation edit${E}($request: Edit${E}Request!) {
 }`;
   result["pages/list.page.ts"] = `import { Component, computed } from "@angular/core";
 import type { STColumn } from "@delon/abc/st";
-import { ListPageLayoutComponent, RoutedListComponent, type ListPageParams, type RouteParamsMappings } from "@geexcode/geex-angular";
+import { GeexFilterBarComponent, ListPageLayoutComponent, RoutedListComponent, type ListPageParams, type RouteParamsMappings } from "@geexcode/geex-angular";
 import { AppPermission, type Query${E}Request } from "@/gql";
 import { SharedModule } from "@/shared/shared.module";
 import { ${op} as listQuery, type ${E}Brief } from "../graphql/operations.gql";
@@ -105,7 +106,7 @@ type Params = ListPageParams<${E}Brief> & Query${E}Request;
 
 @Component({
   standalone: true,
-  imports: [SharedModule, ListPageLayoutComponent],
+  imports: [SharedModule, GeexFilterBarComponent, ListPageLayoutComponent],
   templateUrl: "./list.page.html",
 })
 export class ${E}ListPage extends RoutedListComponent<Params, ${E}Brief> {
@@ -125,6 +126,10 @@ ${section("columns", list.map(f => `{ title: this.labels.fields.${f.key}, index:
 
   override async onRouted(params: Params) {
     this.title.set(this.labels.title);
+    await super.onRouted(params);
+  }
+
+  protected override async loadPage(params: Params) {
     const request: Query${E}Request = {
 ${section("request", filter.map(f => `${f.key}: params.${f.key} ?? undefined,`), "      ")}
     };
@@ -132,7 +137,7 @@ ${section("request", filter.map(f => `${f.key}: params.${f.key} ?? undefined,`),
       query: listQuery, fetchPolicy: "no-cache",
       variables: { request, skip: (params.pi! - 1) * params.ps!, take: params.ps! },
     }).firstValuePromise();
-    this.setPage(params, page.data.${op});
+    return page.data.${op};
   }
 
   open(id?: string) {
@@ -141,16 +146,19 @@ ${section("request", filter.map(f => `${f.key}: params.${f.key} ?? undefined,`),
 }`;
 
   result["pages/list.page.html"] = `@if (paramsForm) {
-  <list-page-layout [title]="labels.title" [loading]="loading()" [data]="data()" [total]="total()"
+  <list-page-layout [selection]="selection" [title]="labels.title" [loading]="loading()" [data]="data()" [total]="total()"
       [pi]="params().pi" [ps]="params().ps" [columns]="columns()" [multiSort]="false"
       (refresh)="refresh()" (tableChange)="tableChange($event)">
     <form filters nz-form nzLayout="inline" [formGroup]="paramsForm" (ngSubmit)="search()">
+      <geex-filter-bar (resetFilters)="reset()">
 ${section("filters", filter.map(f => `<nz-form-item><nz-form-label>{{ labels.fields.${f.key} }}</nz-form-label><nz-form-control>${control(f, true)}</nz-form-control></nz-form-item>`), "      ", "<!--")}
-      <button nz-button nzType="primary" type="submit">{{ labels.search }}</button>
+      </geex-filter-bar>
     </form>
-    @if (can(createPermission)) {
-      <button toolbar nz-button nzType="primary" type="button" (click)="open()">{{ labels.create }}</button>
-    }
+    <ng-template #headerAction>
+      @if (can(createPermission)) {
+        <button nz-button nzType="primary" type="button" (click)="open()">{{ labels.create }}</button>
+      }
+    </ng-template>
   </list-page-layout>
 }`;
 
@@ -193,6 +201,7 @@ export class ${E}EditPage extends RoutedEditComponent<Params, ${E}Detail, FormVa
     if (params !== this.params()) return;
     if (params.id && !item) return this.close();
     this.entity = item;
+    if (item) this.title.set(${recordField ? `item.${recordField} || ` : ""}item.id);
     this.bindForm(this.fb.build({
 ${section("controls", fields.map(f => {
     const validator = f.type === "string" ? "[Validators.required, Validators.pattern(/\\S/)]" : "[Validators.required]";
@@ -228,7 +237,8 @@ ${section("create", fields.map(f => `${f.key}: (${normalize(f)})${f.create === "
   }
 }`;
   result["pages/edit.page.html"] = `@if (entityForm) {
-  <edit-page-layout [title]="title()!" [disabled]="!entityForm.valid" [saving]="draft.pending()"
+  <edit-page-layout [title]="entity ? labels.editTitle : labels.createTitle" [recordName]="entity ? title() : null"
+                    [disabled]="!entityForm.valid" [saving]="draft.pending()"
                     [backText]="labels.back" [saveText]="labels.save" (back)="close()" (save)="submit()">
     <form nz-form autocomplete="off" [formGroup]="entityForm" (ngSubmit)="submit()">
 ${section("controls", fields.map(f => {
