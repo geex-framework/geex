@@ -1,3 +1,5 @@
+using System.Net;
+using System.Net.Http.Json;
 using Geex.Extensions.Authorization;
 using Geex.Extensions.BackgroundJob;
 using Geex.Extensions.BackgroundJob.Gql.Types;
@@ -46,8 +48,7 @@ namespace Geex.Tests.FeatureTests
         public async Task JobStateHistoryRequiresTheBackgroundJobQueryPermission()
         {
             var username = "job_reader_" + Guid.NewGuid().ToString("N");
-            var jobName = "D7PermissionProbe_" + username;
-            const string jobGroup = "Geex.Tests.FeatureTests";
+            var jobName = "JobPermissions_" + username;
             string userId;
             using (var scope = RootService.CreateScope())
             {
@@ -61,7 +62,6 @@ namespace Geex.Tests.FeatureTests
                 uow.Attach(new JobExecutionHistory
                 {
                     JobName = jobName,
-                    JobGroup = jobGroup,
                     ExecutionStartTime = DateTimeOffset.UtcNow,
                     IsSuccess = true
                 });
@@ -72,31 +72,45 @@ namespace Geex.Tests.FeatureTests
             const string query = """
                 query ($jobName: String!) {
                   jobState(skip: 0, take: 1, filter: {jobName: {eq: $jobName}}) {
-                    items { jobName executionHistories { items { jobGroup } } }
+                    items { jobName executionHistories { items { jobName isSuccess } } }
                   }
                 }
                 """;
-            using var client = UserClient(username);
-            var (denied, _) = await client.PostGqlRequest(query, new { jobName }, ignoreError: true);
-            Assert.NotNull(denied["errors"]);
-            Assert.Contains(denied["errors"]!.AsArray(), error =>
-                error?["extensions"]?["code"]?.GetValue<string>() is "AUTH_NOT_AUTHORIZED" or "AUTH_NOT_AUTHENTICATED");
-            Assert.Null(denied["data"]?["jobState"]);
-
-            using (var scope = RootService.CreateScope())
+            async Task AssertDenied(HttpClient client, HttpStatusCode status)
             {
-                var permission = BackgroundJobPermission.QueryJobStates.Value;
-                permission.ShouldBe("BackgroundJob_query_jobState");
-                await scope.ServiceProvider.GetRequiredService<IRbacEnforcer>().SetPermissionsAsync(userId, [permission]);
+                using var response = await client.PostAsJsonAsync("/graphql", new { query, variables = new { jobName } });
+                Assert.Equal(status, response.StatusCode);
+                var (denied, _) = await response.ParseGraphQLResponse(ignoreError: true);
+                Assert.Contains(denied["errors"]!.AsArray(), error =>
+                    error?["extensions"]?["code"]?.GetValue<string>() is "AUTH_NOT_AUTHORIZED" or "AUTH_NOT_AUTHENTICATED");
+                Assert.Null(denied["data"]?["jobState"]);
+            }
+
+            async Task SetPermissions(params string[] permissions)
+            {
+                using var scope = RootService.CreateScope();
+                await scope.ServiceProvider.GetRequiredService<IRbacEnforcer>().SetPermissionsAsync(userId, permissions);
                 await scope.ServiceProvider.GetRequiredService<IUnitOfWork>().SaveChanges();
             }
 
+            using var anonymous = AnonymousClient;
+            await AssertDenied(anonymous, HttpStatusCode.Unauthorized);
+            using var client = UserClient(username);
+            await AssertDenied(client, HttpStatusCode.Forbidden);
+
+            var permission = BackgroundJobPermission.QueryJobStates.Value;
+            Assert.Equal("BackgroundJob_query_jobState", permission);
+            await SetPermissions(permission);
             var (allowed, _) = await client.PostGqlRequest(query, new { jobName });
             Assert.Null(allowed["errors"]);
             var item = Assert.Single(allowed["data"]!["jobState"]!["items"]!.AsArray());
             item!["jobName"]!.GetValue<string>().ShouldBe(jobName);
             var history = Assert.Single(item["executionHistories"]!["items"]!.AsArray());
-            history!["jobGroup"]!.GetValue<string>().ShouldBe(jobGroup);
+            Assert.Equal(jobName, history!["jobName"]!.GetValue<string>());
+            Assert.True(history["isSuccess"]!.GetValue<bool>());
+
+            await SetPermissions();
+            await AssertDenied(client, HttpStatusCode.Forbidden);
         }
 
         [Fact]

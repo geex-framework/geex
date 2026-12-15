@@ -189,7 +189,7 @@ namespace Geex.Extensions.BackgroundJob.Core
                     ExecutionStartTime = startedOn,
                     ExecutionEndTime = endedOn,
                     IsSuccess = failure is null,
-                    Message = failure?.ToString()
+                    Message = failure is null ? null : Summarize(failure)
                 });
                 // Keep the attempted execution visible even when its own cancellation token has been canceled.
                 await uow.SaveChanges();
@@ -215,6 +215,13 @@ namespace Geex.Extensions.BackgroundJob.Core
             {
                 _logger.LogError(exception, "Job execution history could not be recorded or trimmed: [{JobName}]", implementation.Name);
             }
+        }
+
+        private static string Summarize(Exception exception)
+        {
+            const int maxLength = 500;
+            var summary = $"{exception.GetType().Name}: {exception.Message.ReplaceLineEndings(" ")}";
+            return summary.Length > maxLength ? summary[..maxLength] : summary;
         }
 
         protected virtual Task OnException(Exception exception)

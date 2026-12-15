@@ -7,7 +7,6 @@ using System.Runtime.CompilerServices;
 using System.Threading;
 using System.Threading.Tasks;
 using MongoDB.Bson;
-using MongoDB.Bson.IO;
 using MongoDB.Bson.Serialization;
 using MongoDB.Bson.Serialization.Attributes;
 using MongoDB.Entities.Utilities;
@@ -103,22 +102,24 @@ namespace MongoDB.Entities
                 {
                     return castedEntity;
                 }
-                if (this.DbContext != null)
+                var sourceType = GetType();
+                var document = this.ToBsonDocument(sourceType);
+                if (typeof(TChild).IsSubclassOf(sourceType))
+                    document.Remove(BsonSerializer.LookupDiscriminatorConvention(typeof(TChild)).ElementName);
+                var child = BsonSerializer.Deserialize<TChild>(document);
+                if (DbContext is not { } uow) return child;
+
+                // The CLR instance changes, but the database snapshot still belongs to this document.
+                var tracked = uow.MemoryDataCache[sourceType];
+                if (tracked.TryGetValue(Id, out var current) && ReferenceEquals(this, current))
                 {
-                    var uow = (this.DbContext);
+                    var snapshots = uow.DbDataCache[sourceType];
+                    snapshots.TryGetValue(Id, out var original);
                     uow.Detach(this);
-                    var bsonDocument = new BsonDocument();
-                    BsonSerializer.LookupSerializer(this.GetType()).Serialize(BsonSerializationContext.CreateRoot(new BsonDocumentWriter(bsonDocument)), this);
-                    var child = BsonSerializer.LookupSerializer<TChild>().Deserialize(BsonDeserializationContext.CreateRoot(new BsonDocumentReader(bsonDocument)));
-                    return uow.Attach(child);
+                    if (original != null) snapshots[Id] = original;
                 }
-                else
-                {
-                    var bsonDocument = new BsonDocument();
-                    BsonSerializer.LookupSerializer(this.GetType()).Serialize(BsonSerializationContext.CreateRoot(new BsonDocumentWriter(bsonDocument)), this);
-                    var child = BsonSerializer.LookupSerializer<TChild>().Deserialize(BsonDeserializationContext.CreateRoot(new BsonDocumentReader(bsonDocument)));
-                    return child;
-                }
+                else DbContext = null;
+                return uow.Attach(child);
             }
             catch (Exception e)
             {

@@ -34,8 +34,8 @@ export default {
     lockPasswordPlaceholder: "请输入您的密码",
   },
   footer: {
-    docsHint: "为获得最佳开发体验，建议先阅读",
-    docsLink: "开发文档",
+    docsHint: "科技，让一切变得更简单",
+    docsLink: "All in AI",
     termsPrefix: "注册即表示您同意我们的",
     termsOfService: "服务条款",
     and: "和",

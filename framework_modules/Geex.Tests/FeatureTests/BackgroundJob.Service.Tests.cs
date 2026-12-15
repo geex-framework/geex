@@ -101,8 +101,11 @@ namespace Geex.Tests.FeatureTests
             var failure = await DB.Collection<JobExecutionHistory>().Find(x => x.JobName == nameof(TestExceptionCronJob)).SingleAsync();
             failure.IsSuccess.ShouldBeFalse();
             failure.ExecutionEndTime.ShouldNotBeNull();
-            failure.Message.ShouldContain("Test exception");
-            failure.Message.ShouldContain(nameof(TestExceptionCronJob));
+            failure.Message.ShouldNotBeNull();
+            failure.Message.ShouldStartWith("InvalidOperationException: Test exception ");
+            failure.Message.Length.ShouldBe(500);
+            failure.Message.ShouldNotContain("\r");
+            failure.Message.ShouldNotContain("\n");
         }
 
         [Fact]
@@ -387,7 +390,7 @@ namespace Geex.Tests.FeatureTests
         public override async Task Run(IServiceProvider serviceProvider, CancellationToken cancellationToken)
         {
             await Task.Delay(10, cancellationToken);
-            throw new InvalidOperationException("Test exception");
+            throw new InvalidOperationException("Test exception\r\n" + new string('x', 600));
         }
 
         protected override async Task OnException(Exception exception)
