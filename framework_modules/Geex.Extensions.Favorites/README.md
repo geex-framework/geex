@@ -105,3 +105,7 @@ public sealed class ApplicationFavoriteEntityType(string value, Type entityType)
 后端行为用例位于 `Geex.Tests/FeatureTests/Favorites.Tests.cs`, 使用本机独立 MongoDB 副本集和 Redis. 构建 `Geex.Tests.csproj` 成功后, 设置 `GEEX_APPROVAL_TEST_MONGO` / `GEEX_APPROVAL_TEST_REDIS_PORT`, 运行 `FullyQualifiedName~FavoritesTests` 筛选. 数据库名必须以 `geex_approval_` 开始. `GEEX_FAVORITES_TEST_EVIDENCE` 可指定 schema 导出目录.
 
 前端先构建 `geex-angular` 和 `geex-extensions-favorites`, 再运行收藏包的 `pnpm test`. 设置 `GEEX_FAVORITES_SCHEMA` 可校验所有收藏操作与导出的真实 schema. Schematics 直接运行 JavaScript, 使用其 `pnpm test`.
+
+## 开发期检查
+
+当用户执行 `addFavorite` 或 `removeFavorite` 后, 用同一用户重新查询 `favoriteStatuses`, 核实目标对象的收藏状态. [模块契约和诊断](https://docs.geexcode.com/docs/main/advanced/extensions/favorites) / [项目检查](https://docs.geexcode.com/docs/main/getting-started/environment-setup#geex-cli).

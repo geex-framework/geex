@@ -10,6 +10,7 @@
 - 流程结束后表单只读. 多人征询保存每个人的请求和回复, 全部回复后继续办理. 转交和驳回复制节点表单快照及已有值.
 - 流程状态为 `Processing`/`Finished`/`Closed`, 分别表示审批中/正常完成/主动关闭. `ArchivedAt` 独立记录归档时间, 归档保留流程结果.
 - 当前激活且已开始节点的实际审批人可调用 `closeApprovalFlow(nodeId)` 关闭流程, 征询期间也可关闭. 关闭权限由节点审批人身份确定. 关闭后状态为 `Closed` 并立即归档, 保留表单/征询/日志快照, 通知显示已关闭并归档.
+- 当节点审批人执行抄送时, 消息标题应显示审批人昵称和流程名称.
 - 详情集中展示节点表单/抄送/征询和流程日志. 当前节点默认展开.
 
 ## 业务集成
@@ -33,3 +34,7 @@
 开发验证使用 `Geex.Tests` 中的 `ApprovalFlowLifecycleTests`. 运行前构建测试项目, 将 `GEEX_APPROVAL_TEST_MONGO` 指向独立的本地 MongoDB 副本集数据库 (库名以 `geex_approval_` 开头), 将 `GEEX_APPROVAL_TEST_REDIS_PORT` 指向独立 Redis, 并将 `ASPNETCORE_TEST_CONTENTROOT_GEEX_TESTS` 设为测试构建输出目录. `GEEX_APPROVAL_TEST_EVIDENCE` 可指定接口请求/响应记录目录. 测试数据由该独立环境的创建方统一回收, 单次验证结果保存在 `.test-evidence/<runId>/`.
 
 PIMS 合同集成及验收边界见 PIMS 的 `docs/requirements/baselines/审批流扩展与合同接入.md` 和 `M-DEV-AF-001` 记录.
+
+## 开发期检查
+
+当审批人提交意见后, 通过 `approvalFlowById` 回读节点状态. 若 `withdrawApprovalFlowNode` 被拒绝, 核对后续节点是否已经查阅及诊断中的 `unitOfWork.scope`. [模块契约和诊断](https://docs.geexcode.com/docs/main/advanced/extensions/approval-flows) / [项目检查](https://docs.geexcode.com/docs/main/getting-started/environment-setup#geex-cli).

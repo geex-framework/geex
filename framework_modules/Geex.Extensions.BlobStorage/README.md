@@ -45,3 +45,7 @@ MD5 和文件大小来自上传控件处理后的 `postFile`, 上传请求也提
 业务项目中的上传 widget/独立组件需要与公共生成模板保持一致, 并使用包含 `attachBlob` 的前端扩展包. 模板同步方式见 [Geex 模块生成工具](../../frontend_libs/geex-module-schematics/README.md).
 
 验证入口见 [执行脚本](../../scripts/testing/test-patch-extraction.ps1). 测试实现位于 [后端测试目录](tests) 和 [前端扩展源码目录](../../frontend_libs/geex-extensions-blob-storage/src).
+
+## 开发期检查
+
+当管理端提交 `createBlobObject` 后, 按文件名查询 `blobObjects` 并重新下载核对字节. `writeCommands` 只统计数据库写请求. [模块契约和诊断](https://docs.geexcode.com/docs/main/advanced/extensions/blob-storage) / [项目检查](https://docs.geexcode.com/docs/main/getting-started/environment-setup#geex-cli).

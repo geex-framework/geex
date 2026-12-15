@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Linq;
 using System.Linq.Expressions;
 using System.Threading.Tasks;
@@ -12,6 +12,9 @@ namespace MongoDB.Entities.Tests
     [TestClass]
     public class TestFilters
     {
+        [TestCleanup]
+        public void RemoveTestFilter() => DbContext.RemoveDataFiltersForAll(typeof(InterceptedAndFiltered));
+
         [TestMethod]
         public async Task should_register_data_filter()
         {

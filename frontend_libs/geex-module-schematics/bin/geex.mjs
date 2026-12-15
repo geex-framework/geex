@@ -31,6 +31,12 @@ export function buildInvocation(argv, resolvedCollection = collection, dependenc
     return {
       exitCode: command ? 0 : 1,
       message: `Usage:
+  geex init [--dry-run] [--json]             Install workspace dependencies and restore the server
+  geex dev [--dry-run] [--json]              Start server, wait for GraphQL, then start admin
+  geex doctor [--json]                       Inspect SDKs, services and development certificates
+  geex check [--schema <file|url>] [--write] [--json]
+                                             Check modules and GraphQL, optionally regenerate clients
+  geex test [--dry-run] [--json]             Run the isolated server and admin tests
   geex generate <contract.json> [--dry-run]
   geex add <name> [--path=src/app/modules] [--force]
   geex sync [<name>|--all] [--path=src/app/modules] [--force]
@@ -98,5 +104,11 @@ export function runCli(argv, dependencies = {}) {
 }
 
 if (isExecutedAsCli()) {
-  process.exitCode = runCli(process.argv.slice(2));
+  const args = process.argv.slice(2);
+  if (["init", "dev", "doctor", "check", "test"].includes(args[0])) {
+    const { runProject } = await import("./project.mjs");
+    process.exitCode = await runProject(args);
+  } else {
+    process.exitCode = runCli(args);
+  }
 }

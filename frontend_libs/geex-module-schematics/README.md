@@ -1,5 +1,28 @@
 # @geexcode/geex-module-schematics
 
+Use the project CLI from the repository root or a subdirectory. The CLI discovers one `server/<name>.Server` and `client/admin/ClientApp`. In a new project with the released packages, run `pnpm dlx @geexcode/geex-module-schematics@11.0.0 init` from the root. In a source checkout, install workspace dependencies first.
+
+## Project commands
+
+Run these from `client/admin/ClientApp` with the local CLI.
+
+| Command | Observable result |
+| --- | --- |
+| `pnpm exec geex init` | Installs the frozen pnpm workspace and restores the server project. Prepare certificates and service containers with the host's workspace script. |
+| `pnpm exec geex dev` | Starts the API, waits up to 120 seconds for a successful GraphQL query at the configured URL, then starts the admin UI. Stop with Ctrl+C. |
+| `pnpm exec geex doctor` | Checks Node/.NET/pnpm/PowerShell, Docker and Compose, development certificate paths and the GraphQL endpoint. |
+| `pnpm exec geex check` | Checks installed packages, the source module manifest and registry, validates operations, then compares generated output without writing it. |
+| `pnpm exec geex check --write` | Regenerates the configured client outputs after module checks pass. Review the resulting diff. |
+| `pnpm exec geex test` | Runs the host test project, builds the admin UI, then runs its Node suite or Angular tests in single-run mode. |
+
+For `check`, `--schema <path-or-url>` replaces the one remote entry in `.graphqlrc.yml` while keeping local SDL, document globs and presets. Resolve a relative path from the invoking directory. Use the schema produced by the same host and module selection. Fix invalid source operations before regenerating. When the schema uses a development CA, make it available to Node via `NODE_EXTRA_CA_CERTS`.
+
+The application test host drops collections on teardown. Before `test`, set `GeexCoreModuleOptions__ConnectionString` to a disposable database and configure isolated Redis and file storage. Check the command plan with `--dry-run` on init/dev/test.
+
+All five commands support `--json`. The single stdout object contains `command`, `ok`, `dryRun` and `checks[]` with `id`, `ok` and `message`. Child build logs go to stderr. Exit codes are 0 for success, 1 for failed checks or execution and 2 for invalid arguments. A check failure is independent of compilation.
+
+## Source modules
+
 Install Geex admin UI modules as **source** under `src/app/modules/<name>`.
 
 ```bash
@@ -43,7 +66,7 @@ pnpm --dir client/admin/ClientApp geex generate contracts/inventory.json --dry-r
 pnpm --dir client/admin/ClientApp geex generate contracts/inventory.json
 ```
 
-首次生成时, CLI 注册 Core 工程引用和模块依赖, 写入实体及 Convention/创建和编辑请求/分页与详情查询/Mutation/权限, 并在管理端注册列表菜单/路由/操作文档和中英文文案. 在目标宿主启动后运行 `pnpm --dir client/admin/ClientApp run gqlgen`, 再编译管理端. 列表/详情使用查询权限, 新建和编辑使用对应的独立权限. 模块语言包的 `permissionLabels` 向角色授权树提供组名和操作名, 键与 Schema 的 `AppPermission` 对应. 附加业务动作由项目按业务语义实现.
+首次生成时, CLI 注册 Core 工程引用和模块依赖, 写入实体及 Convention/创建和编辑请求/分页与详情查询/Mutation/权限, 并在管理端注册列表菜单/路由/操作文档和中英文文案. 在目标宿主启动后运行 `pnpm --dir client/admin/ClientApp exec geex check --write`, 再编译管理端. 列表/详情使用查询权限, 新建和编辑使用对应的独立权限. 模块语言包的 `permissionLabels` 向角色授权树提供组名和操作名, 键与 Schema 的 `AppPermission` 对应. 附加业务动作由项目按业务语义实现.
 
 生成的独立编辑页使用 `EditPageLayoutComponent`. 新建和编辑分别读取模块语言包中的标题. 横向表单投影到卡片内, 返回和保存按钮由布局居中显示. 在自定义区添加带 `editActions` 的按钮可扩展同一操作区. 页面负责校验/权限/提交和返回.
 

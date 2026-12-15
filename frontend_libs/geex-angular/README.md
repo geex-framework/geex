@@ -1,5 +1,9 @@
 # @geexcode/geex-angular
 
+For Geex 11 applications, run [`pnpm exec geex check`](https://docs.geexcode.com/docs/main/getting-started/environment-setup#geex-cli) from the admin project after editing GraphQL operations. Use `--write` to regenerate the client, then build the host. For request-level diagnostics correlate the operation name and trace ID with [Geex.Data](https://docs.geexcode.com/docs/main/advanced/extensions/logging#operation-diagnostics).
+
+The esbuild plugin resolves `.gql` imports to generated `.gql.ts` files using the host's TypeScript paths. In Geex 11, replace custom plugin copies with `module.exports = require("@geexcode/geex-angular/esbuild/gql-redirect.plugin");` and remove the `autoGqlGen` option. Use `pnpm exec geex check --write` before building. The plugin leaves the GraphQL configuration unchanged.
+
 Geex Angular **Core**: headless signal modules + **Delon page bases**.
 
 Delon / ng-zorro are **required peer dependencies** (not an optional side package). Align versions with the admin template (Delon / ng-zorro 20.x).

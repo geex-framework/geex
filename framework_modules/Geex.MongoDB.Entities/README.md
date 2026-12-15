@@ -8,6 +8,12 @@ A light-weight .net standard library which simplifies access to mongodb by abstr
 
 `ExpressionSimplifier` translates array-backed `MemoryExtensions.Contains` calls to `Enumerable.Contains`. The three-argument overload is translated when the comparer is explicitly `null`, preserving default equality for .NET 10 enumeration queries. Calls with an explicit comparer retain their original expression.
 
+## Entity discriminators
+
+Geex registers the BSON discriminator for every mapped `IEntityBase` type when the driver creates its class map. Serializing a root entity directly now writes `_t` as well. Derived entities retain their type when read through the root type. See [the inheritance round trip](test/TestCacheT.cs).
+
+The Geex save path already writes `_t`. This change leaves existing documents untouched. If you import raw BSON, preserve the discriminator when a collection contains several concrete types. A missing discriminator alone cannot identify which derived type to restore.
+
 ## Lazy navigation and BatchLoad
 
 Configure navigation properties with `ConfigLazyQuery` in the entity's parameterless constructor. Public, protected and private constructors are supported. The framework initializes missing navigation metadata when a manual `BatchLoad` or GraphQL automatic batch load first plans a query, including mapped interfaces and inherited navigation properties. Entity static constructors and startup warm-up instances are unnecessary.

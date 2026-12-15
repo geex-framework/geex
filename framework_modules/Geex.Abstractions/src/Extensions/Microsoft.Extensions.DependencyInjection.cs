@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Reflection;
@@ -16,6 +16,9 @@ using HotChocolate.Execution.Configuration;
 using HotChocolate.Types;
 
 using MediatX;
+using Microsoft.AspNetCore.Hosting;
+using Microsoft.Extensions.Hosting;
+using Volo.Abp.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Logging;
 using MongoDB.Driver;
@@ -35,9 +38,17 @@ namespace Microsoft.Extensions.DependencyInjection
             var mongoUrl = new MongoUrl(commonModuleOptions.ConnectionString) { };
             var mongoSettings = MongoClientSettings.FromUrl(mongoUrl);
             mongoSettings.LinqProvider = LinqProvider.V2;
-            if (commonModuleOptions.EnableDataLogging)
+            if (builder.GetSingletonInstanceOrNull<IWebHostEnvironment>()?.IsDevelopment() == true)
             {
                 mongoSettings.ClusterConfigurator = cb =>
+                {
+                    cb.Subscribe<CommandStartedEvent>(e => OperationDiagnostics.Current?.CommandStarted(e.CommandName));
+                    cb.Subscribe<CommandSucceededEvent>(e => OperationDiagnostics.Current?.CommandSucceeded(e.CommandName));
+                };
+            }
+            if (commonModuleOptions.EnableDataLogging)
+            {
+                mongoSettings.ClusterConfigurator += cb =>
                 {
                     ILogger<IMongoDatabase> logger = default;
                     cb.Subscribe<CommandStartedEvent>(e =>

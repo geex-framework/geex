@@ -113,7 +113,30 @@ namespace Geex.Storage
         private bool _requiredDomainEventSaveFailed;
 
         /// <inheritdoc />
-        public override async Task<MergedBulkWriteResult> SaveChanges(CancellationToken cancellation = default)
+        public override Task<MergedBulkWriteResult> SaveChanges(CancellationToken cancellation = default)
+        {
+            return OperationDiagnostics.Current is { } trace
+                ? MeasureSave(trace, cancellation)
+                : SaveWithDomainEvents(cancellation);
+        }
+
+        private async Task<MergedBulkWriteResult> MeasureSave(OperationDiagnostics trace, CancellationToken cancellation)
+        {
+            var start = Stopwatch.GetTimestamp();
+            var success = false;
+            try
+            {
+                var result = await SaveWithDomainEvents(cancellation);
+                success = true;
+                return result;
+            }
+            finally
+            {
+                trace.Saved(start, success);
+            }
+        }
+
+        private async Task<MergedBulkWriteResult> SaveWithDomainEvents(CancellationToken cancellation)
         {
             ThrowIfTransactionAborted();
             if (_requiredDomainEventSaveFailed)

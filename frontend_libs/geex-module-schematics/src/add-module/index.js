@@ -22,6 +22,11 @@ function updateRegistry(tree, options, context) {
   }
 
   const source = tree.readText(registryPath);
+  const updated = registeredSource(source, options, registryPath);
+  if (updated !== source) tree.overwrite(registryPath, updated);
+}
+
+function registeredSource(source, options, registryPath = "src/app/modules/module-registry.ts") {
   const file = ts.createSourceFile(registryPath, source, ts.ScriptTarget.Latest, true);
   const name = strings.dasherize(options.name);
   const imports = file.statements.filter(ts.isImportDeclaration);
@@ -96,7 +101,7 @@ function updateRegistry(tree, options, context) {
   for (const [position, text] of edits.reverse().sort(([a], [b]) => b - a)) {
     updated = updated.slice(0, position) + text + updated.slice(position);
   }
-  if (updated !== source) tree.overwrite(registryPath, updated);
+  return updated;
 }
 
 function updateModulesJson(tree, options, template) {
@@ -159,6 +164,7 @@ function addModule(options) {
   };
 }
 
+exports.registeredSource = registeredSource;
 exports.updateRegistry = updateRegistry;
 exports.addModule = addModule;
 exports.toCamelAlias = toCamelAlias;

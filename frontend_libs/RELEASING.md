@@ -1,7 +1,7 @@
 # Frontend releases
 
 The repository's `.github/workflows/publish.yml` publishes NuGet packages and all
-17 public frontend workspace packages from the same Git tag. This includes
+18 public frontend workspace packages from the same Git tag. This includes
 `@geexcode/geex-module-schematics`.
 
 - Push `vMAJOR.MINOR.PATCH`, for example `v10.0.10`, for a stable release.
