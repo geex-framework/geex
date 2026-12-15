@@ -6,6 +6,5 @@ export const menuContribution: Menu[] = [
     i18n: "Common.menu.settings",
     icon: "anticon-tool",
     link: "/settings",
-    acl: "settings_query_settings",
   },
 ];

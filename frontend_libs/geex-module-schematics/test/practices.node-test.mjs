@@ -59,6 +59,33 @@ test("login, registration, link, create, reset and password change use the same 
   });
 });
 
+test("flow categories bind their loaded list and save through the guarded draft", () => {
+  const calls = new Set();
+  walk(path.join(templates, "approval-flows/pages/tags/tags.page.ts"), node => {
+    if (ts.isCallExpression(node)) calls.add(node.expression.getText());
+  });
+  for (const call of ["this.draft.bind", "this.draft.save"]) assert.ok(calls.has(call), call);
+  const routes = read(path.join(templates, "approval-flows/pages/approval-flows-pages.routes.ts"));
+  assert.match(routes, /component:\s*ApprovalTagsPage,\s*canDeactivate:\s*\[canLeaveGeexEdit\]/);
+});
+
+test("authentication routes expose registration and sign in without placeholder screens", () => {
+  const routes = read(path.join(templates, "authentication/pages/authentication.routes.ts"));
+  assert.match(routes, /path: "register", component: UserRegisterComponent/);
+  assert.match(routes, /path: "login", component: UserLoginComponent/);
+  assert.doesNotMatch(routes, /path: "(?:lock|register-result)"/);
+});
+
+test("settings use the schema edit permission only for write actions", () => {
+  const root = path.join(templates, "settings");
+  assert.doesNotMatch(read(path.join(root, "settings.menu.ts")), /\bacl:/);
+  assert.match(read(path.join(root, "pages/setting-list.page.ts")), /acl: AppPermission\.settings_mutation_editSetting/);
+  const routes = read(path.join(root, "pages/settings-pages.routes.ts"));
+  assert.match(routes, /guard: AppPermission\.settings_mutation_editSetting/);
+  assert.match(routes, /canActivate: \[aclCanActivate\]/);
+  assert.deepEqual([...routes.matchAll(/path: "([^"]+)", \.\.\.editSettingRoute/g)].map(match => match[1]), ["edit", "edit/:name"]);
+});
+
 test("installed modules never depend on an operation left over from an earlier sync", () => {
   const paths = files(templates);
   for (const file of paths.filter(file => file.endsWith(".gql") || file.endsWith(".gql.ts"))) {

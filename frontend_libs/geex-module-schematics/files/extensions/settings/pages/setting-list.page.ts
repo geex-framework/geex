@@ -1,9 +1,9 @@
-import { computed, Component, Injector } from "@angular/core";
+import { computed, Component } from "@angular/core";
 import { STColumn } from "@delon/abc/st";
-import { _HttpClient } from "@delon/theme";
 
 import { RoutedListComponent } from "@geexcode/geex-angular";
 import { RouteParamsMappings } from "@geexcode/geex-angular";
+import { AppPermission } from "@/gql";
 import { SharedModule } from "@/shared/shared.module";
 import { ListPageLayoutComponent } from "@geexcode/geex-angular";
 import { settings } from "../graphql/operations.gql";
@@ -56,6 +56,7 @@ export class SettingListComponent extends RoutedListComponent<SettingListParams,
       buttons: [
         {
           icon: "edit",
+          acl: AppPermission.settings_mutation_editSetting,
           text: this.I18N.Common.action.edit,
           click: (item: SettingBrief) => this.tabs.open(["edit", item.name], { relativeTo: this.route }),
         },

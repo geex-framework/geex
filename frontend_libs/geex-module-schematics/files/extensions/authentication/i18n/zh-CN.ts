@@ -5,8 +5,6 @@ export default {
     alt: "Geex Admin",
     createAccountTitle: "创建账户",
     createAccountSubtitle: "注册新账户，开始您的旅程",
-    welcomeTitle: "欢迎加入",
-    welcomeSubtitle: "您的账户已创建成功",
     tagline: "武林中最有影响力的《九阳神功》",
     modernStack: "现代化技术栈",
     readyToUse: "开箱即用 + 灵活扩展",
@@ -24,11 +22,10 @@ export default {
   fields: {
     userName: "用户名",
     password: "密码",
-    email: "邮箱地址",
     confirmPassword: "确认密码",
     phoneNumber: "手机号码",
     captcha: "验证码",
-    emailCaptcha: "邮箱验证码",
+    smsCaptcha: "短信验证码",
     emailOptional: "邮箱(可选)",
     phoneOptional: "手机号(可选)",
     optional: "可选",
@@ -40,7 +37,6 @@ export default {
     confirmPasswordPlaceholder: "请再次输入密码",
     phonePlaceholder: "请输入手机号码",
     captchaPlaceholder: "请输入验证码",
-    lockPasswordPlaceholder: "请输入您的密码",
   },
   footer: {
     docsHint: "为获得最佳开发体验，建议先阅读",
@@ -49,10 +45,6 @@ export default {
     termsOfService: "服务条款",
     and: "和",
     privacyPolicy: "隐私政策",
-    needHelp: "需要帮助？查看",
-    registerGuide: "注册指南",
-    forgotPasswordContact: "忘记密码？请联系",
-    systemAdmin: "系统管理员",
   },
   login: {
     loading: {
@@ -78,6 +70,7 @@ export default {
     hasAccount: "已有账户？",
     signIn: "立即登录",
     getCaptcha: "获取验证码",
+    resendIn: "{seconds} 秒后重发",
     passwordStrength: {
       strong: "强度：强",
       medium: "强度：中",
@@ -88,7 +81,6 @@ export default {
       suggestion: "建议包含数字、字母和特殊字符",
     },
     validation: {
-      emailRequired: "请输入邮箱地址！",
       emailInvalid: "邮箱地址格式错误！",
       passwordRequired: "请输入密码！",
       confirmRequired: "请确认密码！",
@@ -96,30 +88,8 @@ export default {
       phoneRequired: "请输入手机号！",
       phoneInvalid: "手机号格式错误！",
       captchaRequired: "请输入验证码！",
-    },
-  },
-  registerResult: {
-    successTitle: "注册成功！",
-    successSubtitle: "您的账户已经创建完成，请查看您的邮箱以激活账户",
-    steps: {
-      checkEmail: {
-        title: "查看邮箱",
-        desc: "我们已发送激活链接到您的邮箱",
-      },
-      clickActivate: {
-        title: "点击激活",
-        desc: "点击邮件中的激活链接完成验证",
-      },
-      getStarted: {
-        title: "开始使用",
-        desc: "激活后即可登录系统",
-      },
-    },
-    checkEmail: "查看邮箱",
-    goToLogin: "前往登录",
-    hints: {
-      noEmail: "没有收到邮件？请检查垃圾邮件文件夹",
-      expiry: "激活链接将在24小时后过期",
+      requestCode: "请先获取短信验证码.",
+      invalidCode: "短信验证码错误或已过期.",
     },
   },
   linkAccount: {
@@ -135,13 +105,5 @@ export default {
     localLoginFailed: "本地登录失败",
     linkFailed: "关联登录失败",
     registerLinkFailed: "注册并关联失败",
-  },
-  lock: {
-    title: "屏幕已锁定",
-    subtitle: "请输入您的密码以继续",
-    defaultUserName: "用户",
-    switchUser: "切换用户",
-    unlock: "解锁",
-    passwordRequired: "请输入密码！",
   },
 };

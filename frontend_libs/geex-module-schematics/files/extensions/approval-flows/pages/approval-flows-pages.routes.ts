@@ -10,7 +10,7 @@ import { ApprovalFlowTemplateListPage } from "./list/list.page";
 import { ApprovalTagsPage } from "./tags/tags.page";
 
 export const approvalFlowsPagesRoutes: Routes = [
-  { path: "tags", component: ApprovalTagsPage },
+  { path: "tags", component: ApprovalTagsPage, canDeactivate: [canLeaveGeexEdit] },
   { path: "", component: ApprovalFlowTemplateListPage },
   { path: "edit", component: ApprovalFlowTemplateEditPage, canDeactivate: [canLeaveGeexEdit] },
   { path: "edit/:id", component: ApprovalFlowTemplateEditPage, canDeactivate: [canLeaveGeexEdit] },

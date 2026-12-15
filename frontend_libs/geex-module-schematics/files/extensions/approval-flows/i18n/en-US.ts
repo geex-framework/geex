@@ -88,7 +88,7 @@ export default {
     help: "Press Enter to add each category. Click the cross on a tag to remove it. Save when finished.",
     placeholder: "Type a category and press Enter",
     usage: "Use categories to organize and filter templates and approval requests.",
-    duplicate: "Each category must be unique",
+    invalid: "Categories must be non-empty and unique.",
     saved: "Categories saved",
   },
   start: {

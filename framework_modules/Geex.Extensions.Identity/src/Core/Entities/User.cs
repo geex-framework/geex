@@ -34,7 +34,7 @@ namespace Geex.Extensions.Identity.Core.Entities
         public User(ICreateUserRequest request, IUnitOfWork? uow = default) : this()
         {
             this.Username = request.Username;
-            this.Email = request.Email ?? request.Username + "@geexorggeex.com";
+            this.Email = request.Email;
             this.PhoneNumber = request.PhoneNumber;
             this.Nickname = request.Nickname;
             this.AvatarFileId = request.AvatarFileId;

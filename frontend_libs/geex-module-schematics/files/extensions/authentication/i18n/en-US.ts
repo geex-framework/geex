@@ -5,8 +5,6 @@ export default {
     alt: "Geex Admin",
     createAccountTitle: "Create account",
     createAccountSubtitle: "Register a new account to get started",
-    welcomeTitle: "Welcome",
-    welcomeSubtitle: "Your account has been created",
     tagline: "The most influential martial arts manual",
     modernStack: "Modern tech stack",
     readyToUse: "Ready to use + flexible extension",
@@ -24,11 +22,10 @@ export default {
   fields: {
     userName: "Username",
     password: "Password",
-    email: "Email",
     confirmPassword: "Confirm password",
     phoneNumber: "Phone number",
     captcha: "Captcha",
-    emailCaptcha: "Email verification code",
+    smsCaptcha: "SMS verification code",
     emailOptional: "Email (optional)",
     phoneOptional: "Phone (optional)",
     optional: "Optional",
@@ -40,7 +37,6 @@ export default {
     confirmPasswordPlaceholder: "Re-enter password",
     phonePlaceholder: "Enter phone number",
     captchaPlaceholder: "Enter verification code",
-    lockPasswordPlaceholder: "Enter your password",
   },
   footer: {
     docsHint: "For the best experience, read the",
@@ -49,10 +45,6 @@ export default {
     termsOfService: "Terms of Service",
     and: "and",
     privacyPolicy: "Privacy Policy",
-    needHelp: "Need help? See the",
-    registerGuide: "registration guide",
-    forgotPasswordContact: "Forgot password? Contact",
-    systemAdmin: "system administrator",
   },
   login: {
     loading: {
@@ -78,6 +70,7 @@ export default {
     hasAccount: "Already have an account?",
     signIn: "Sign in",
     getCaptcha: "Get code",
+    resendIn: "Resend in {seconds}s",
     passwordStrength: {
       strong: "Strength: strong",
       medium: "Strength: medium",
@@ -88,7 +81,6 @@ export default {
       suggestion: "Include numbers, letters, and special characters",
     },
     validation: {
-      emailRequired: "Email is required",
       emailInvalid: "Invalid email format",
       passwordRequired: "Password is required",
       confirmRequired: "Please confirm your password",
@@ -96,30 +88,8 @@ export default {
       phoneRequired: "Phone number is required",
       phoneInvalid: "Invalid phone number format",
       captchaRequired: "Verification code is required",
-    },
-  },
-  registerResult: {
-    successTitle: "Registration successful",
-    successSubtitle: "Your account has been created. Check your email to activate it.",
-    steps: {
-      checkEmail: {
-        title: "Check your email",
-        desc: "We sent an activation link to your inbox",
-      },
-      clickActivate: {
-        title: "Activate",
-        desc: "Click the activation link in the email",
-      },
-      getStarted: {
-        title: "Get started",
-        desc: "Sign in after activation",
-      },
-    },
-    checkEmail: "Check email",
-    goToLogin: "Go to sign in",
-    hints: {
-      noEmail: "Did not receive the email? Check your spam folder",
-      expiry: "The activation link expires in 24 hours",
+      requestCode: "Request an SMS code first.",
+      invalidCode: "The SMS code is invalid or has expired.",
     },
   },
   linkAccount: {
@@ -135,13 +105,5 @@ export default {
     localLoginFailed: "Local sign-in failed",
     linkFailed: "Account linking failed",
     registerLinkFailed: "Register and link failed",
-  },
-  lock: {
-    title: "Screen locked",
-    subtitle: "Enter your password to continue",
-    defaultUserName: "User",
-    switchUser: "Switch user",
-    unlock: "Unlock",
-    passwordRequired: "Password is required",
   },
 };

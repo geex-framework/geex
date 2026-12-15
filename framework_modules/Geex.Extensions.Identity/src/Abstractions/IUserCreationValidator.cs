@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Linq;
 using System.Text.RegularExpressions;
 using Geex.Extensions.Identity.Core.Entities;
@@ -14,11 +14,6 @@ namespace Geex.Extensions.Identity
         {
             var emailEmpty = user.Email.IsNullOrEmpty();
             var phoneEmpty = user.PhoneNumber.IsNullOrEmpty();
-            if (emailEmpty && phoneEmpty)
-            {
-                throw new Exception("either phoneNumber or email is needed");
-            }
-
             if (!phoneEmpty && !user.PhoneNumber.IsValidPhoneNumber())
             {
                 throw new Exception("invalid input for phoneNumber");
@@ -40,7 +35,7 @@ namespace Geex.Extensions.Identity
                     throw new BusinessException(GeexExceptionType.Conflict, message: "用户名已存在, 如有疑问, 请联系管理员.");
                 }
             }
-            if (!user.Email.IsNullOrEmpty())
+            if (!emailEmpty)
             {
                 var emailConflict = DbContext.Query<User>().Any(o => o.Email == user.Email);
                 if (emailConflict)
@@ -48,7 +43,7 @@ namespace Geex.Extensions.Identity
                     throw new BusinessException(GeexExceptionType.Conflict, message: "注册的邮箱已存在, 如有疑问, 请联系管理员.");
                 }
             }
-            if (!user.PhoneNumber.IsNullOrEmpty())
+            if (!phoneEmpty)
             {
                 var phoneConflict = DbContext.Query<User>().Any(o => o.PhoneNumber == user.PhoneNumber);
                 if (phoneConflict)

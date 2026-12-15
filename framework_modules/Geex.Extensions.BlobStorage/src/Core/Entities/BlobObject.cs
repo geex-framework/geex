@@ -11,15 +11,11 @@ using Geex.Extensions.BlobStorage.Requests;
 using Geex.Storage;
 using Geex.Validation;
 
-using HotChocolate.Types;
-
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 
 using MimeKit;
 
-using MongoDB.Bson;
-using MongoDB.Bson.Serialization;
 using MongoDB.Driver;
 using MongoDB.Entities;
 
@@ -28,7 +24,7 @@ namespace Geex.Extensions.BlobStorage.Core.Entities
     /// <summary>
     /// Represents a blob object in the storage system
     /// </summary>
-    public class BlobObject : Entity<BlobObject>, IBlobObject
+    public partial class BlobObject : Entity<BlobObject>, IBlobObject
     {
         private readonly Task? _streamToStorageTask = null;
 
@@ -74,7 +70,6 @@ namespace Geex.Extensions.BlobStorage.Core.Entities
                 }
             };
         }
-
 
 
         [Obsolete("for internal use only.", false)]
@@ -423,36 +418,6 @@ namespace Geex.Extensions.BlobStorage.Core.Entities
         public override async Task<ValidationResult> Validate(CancellationToken cancellation = default)
         {
             return ValidationResult.Success;
-        }
-
-        public class BlobObjectBsonConfig : BsonConfig<BlobObject>
-        {
-            protected override void Map(BsonClassMap<BlobObject> map, BsonIndexConfig<BlobObject> indexConfig)
-            {
-                map.Inherit<IBlobObject>();
-                map.AutoMap();
-                indexConfig.MapEntityDefaultIndex();
-                indexConfig.MapIndex(x => x.Hashed(y => y.Md5), options =>
-                {
-                    options.Background = true;
-                });
-                indexConfig.MapIndex(x => x.Ascending(y => y.ExpireAt), options =>
-                {
-                    options.ExpireAfter = TimeSpan.FromSeconds(0);
-                });
-            }
-        }
-
-
-        public class BlobObjectGqlConfig : GqlConfig.Object<BlobObject>
-        {
-            /// <inheritdoc />
-            protected override void Configure(IObjectTypeDescriptor<BlobObject> descriptor)
-            {
-                descriptor.Implements<InterfaceType<IBlobObject>>();
-                descriptor.BindFieldsImplicitly();
-                descriptor.ConfigEntity();
-            }
         }
     }
 }

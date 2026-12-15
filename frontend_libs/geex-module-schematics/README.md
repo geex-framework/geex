@@ -52,6 +52,12 @@ pnpm geex sync --all
 
 Favorites contributes translations for the shared favorites components in the personal center and approval flow pages. See the [favorites integration guide](../../framework_modules/Geex.Extensions.Favorites/README.md). Add and sync use the recorded template to declare missing extension packages at the host’s Angular package version. Explicit dependencies are preserved. Run `pnpm install` and register the corresponding providers after installing a new extension.
 
+## 内置模块升级
+
+- 在 `authentication` 的注册页输入手机号和短信验证码, 邮箱为可选联系信息. 注册和认证都成功后, 页面沿用登录页的 OAuth 授权码流程. 已安装模块升级时, 将旧锁屏入口改为退出登录, 移除 `lock` 和 `register-result` 子路由及对应页面. 检查本地定制后再清理文件, `sync` 会保留宿主已有源码.
+- `settings` 列表沿用宿主登录限制. 删除菜单上已失效的 `settings_query_settings` 字符串. 编辑按钮和两条编辑路由使用生成的 `AppPermission.settings_mutation_editSetting`.
+- `approval-flows` 的流程分类页加载完成后用 `draft.bind` 记录分类列表, 通过 `draft.save` 保存. 路由通过 `canLeaveGeexEdit` 处理离开确认.
+
 ## 生成业务模块和追加字段
 
 在已安装管理端依赖的 Geex 工程中, 把下列契约保存为工程根目录的 `contracts/inventory.json`. 将 `Acme` 换成 `server/Acme.Core` 对应的项目命名空间. 每个契约描述一个模块及其根实体. 模块名和实体名转为小驼峰后应能用作 TypeScript 变量. 实体名应避开生成的成员名, 如 `Edit`. 列表使用 `pi` 和 `ps` 分页, 筛选字段应避开 `Pi` 和 `Ps`. 当名称冲突时, 生成器在写入前报告冲突位置.
