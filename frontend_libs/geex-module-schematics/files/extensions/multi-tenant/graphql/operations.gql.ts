@@ -25,7 +25,7 @@ export type editTenantVariables = Types.Exact<{
 }>;
 
 
-export type editTenantResult = { __typename?: 'Mutation', editTenant: { __typename?: 'Tenant', id: string } };
+export type editTenantResult = { __typename?: 'Mutation', editTenant: { __typename?: 'Tenant', id: string, code: string, name: string } };
 
 export type createTenantVariables = Types.Exact<{
   code: Types.Scalars['String']['input'];
@@ -62,6 +62,8 @@ export const editTenant = gql`
     mutation editTenant($code: String!, $name: String!) {
   editTenant(request: {code: $code, name: $name}) {
     id
+    code
+    name
   }
 }
     ` as unknown as DocumentNode<editTenantResult, editTenantVariables>;

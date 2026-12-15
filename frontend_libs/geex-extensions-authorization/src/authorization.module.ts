@@ -1,7 +1,7 @@
 import { Injector } from "@angular/core";
 import { ActivatedRouteSnapshot, Router, RouterStateSnapshot, UrlTree } from "@angular/router";
 import { OAuthService } from "angular-oauth2-oidc";
-import { geex, GEEX_SUPER_ADMIN_USER_ID, type IdentityClaims } from "@geexcode/geex-angular";
+import { geex, GEEX_LOGIN_PATH, GEEX_SUPER_ADMIN_USER_ID, type IdentityClaims } from "@geexcode/geex-angular";
 import json5 from "json5";
 import type { AuthorizationAclData, AuthorizationModule } from "./authorization.types";
 
@@ -23,7 +23,7 @@ export function createAuthorizationModule(injector: Injector): AuthorizationModu
   const module: AuthorizationModule = {
     canActivate: async (_route: ActivatedRouteSnapshot, state: RouterStateSnapshot): Promise<boolean | UrlTree> => {
       if (!oauth().hasValidAccessToken()) {
-        return router().parseUrl(`/authentication/login?redirect_uri=${encodeURIComponent(state.url)}`);
+        return router().parseUrl(`${injector.get(GEEX_LOGIN_PATH)}?redirect_uri=${encodeURIComponent(state.url)}`);
       }
 
       const claims = oauth().getIdentityClaims() as IdentityClaims | null;

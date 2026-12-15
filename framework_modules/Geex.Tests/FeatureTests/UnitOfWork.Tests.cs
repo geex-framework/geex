@@ -33,21 +33,21 @@ namespace Geex.Tests.FeatureTests
         [Fact]
         public async Task SessionTest()
         {
-            var client = new MongoClient();
-            await client.GetDatabase("tests").DropCollectionAsync("collection1");
-            var session1 = await client.StartSessionAsync(DbContext.DefaultSessionOptions);
-            var session2 = await client.StartSessionAsync(DbContext.DefaultSessionOptions);
+            var database = DB.DefaultDb;
+            var collection = database.GetCollection<BsonDocument>(nameof(SessionTest));
+            await database.DropCollectionAsync(collection.CollectionNamespace.CollectionName);
+            using var session1 = await database.Client.StartSessionAsync(DbContext.DefaultSessionOptions);
+            using var session2 = await database.Client.StartSessionAsync(DbContext.DefaultSessionOptions);
             session1.StartTransaction();
-            var collection1 = session1.Client.GetDatabase("tests").GetCollection<BsonDocument>("collection1");
-            await collection1.InsertOneAsync(session1, new BsonDocument("_id", 1));
-            var result1 = collection1.Find(session1, new BsonDocument()).ToList();
+            await collection.InsertOneAsync(session1, new BsonDocument("_id", 1));
+            var result1 = collection.Find(session1, new BsonDocument()).ToList();
             result1.Count.ShouldBe(1);
-            var result2 = collection1.Find(session2, new BsonDocument()).ToList();
+            var result2 = collection.Find(session2, new BsonDocument()).ToList();
             result2.Count.ShouldBe(0);
             await session1.CommitTransactionAsync();
 
             session2.StartTransaction();
-            var result3 = collection1.Find(session2, new BsonDocument()).ToList();
+            var result3 = collection.Find(session2, new BsonDocument()).ToList();
             result3.Count.ShouldBe(1);
             await session2.CommitTransactionAsync();
         }
@@ -56,7 +56,7 @@ namespace Geex.Tests.FeatureTests
         public async Task UnitOfWorkShouldWork()
         {
             // Arrange
-            var client = new MongoClient();
+            var persisted = DB.DefaultDb.GetCollection<TestEntity>(nameof(TestEntity));
             await DB.DefaultDb.DropCollectionAsync(nameof(TestEntity));
 
             string entity1Id, entity2Id;
@@ -90,10 +90,10 @@ namespace Geex.Tests.FeatureTests
 
                 uow2.Query<TestEntity>().Count().ShouldBe(2);
                 // entity attached but not saved to db
-                client.GetDatabase("tests").GetCollection<TestEntity>(nameof(TestEntity)).Find(new BsonDocument()).ToList().Count.ShouldBe(1);
+                persisted.CountDocuments(FilterDefinition<TestEntity>.Empty).ShouldBe(1);
                 await uow2.SaveChanges();
                 // entity saved to db
-                client.GetDatabase("tests").GetCollection<TestEntity>(nameof(TestEntity)).Find(new BsonDocument()).ToList().Count.ShouldBe(2);
+                persisted.CountDocuments(FilterDefinition<TestEntity>.Empty).ShouldBe(2);
             }
 
             // Verify final state
@@ -101,7 +101,7 @@ namespace Geex.Tests.FeatureTests
             {
                 var verifyUow = verifyScope.ServiceProvider.GetService<IUnitOfWork>();
                 verifyUow.Query<TestEntity>().Count().ShouldBe(2);
-                client.GetDatabase("tests").GetCollection<TestEntity>(nameof(TestEntity)).Find(new BsonDocument()).ToList().Count.ShouldBe(2);
+                persisted.CountDocuments(FilterDefinition<TestEntity>.Empty).ShouldBe(2);
             }
 
             // Cleanup

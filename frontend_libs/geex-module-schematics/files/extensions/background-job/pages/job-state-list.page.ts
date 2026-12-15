@@ -1,24 +1,27 @@
-import { Component, inject, OnInit, signal } from "@angular/core";
-import type { STChange, STColumn } from "@delon/abc/st";
-import { geex, GEEX_I18N } from "@geexcode/geex-angular";
+import { Component, signal } from "@angular/core";
+import type { STColumn } from "@delon/abc/st";
+import { geex, ListPageLayoutComponent, RoutedListComponent, type RouteParamsMappings } from "@geexcode/geex-angular";
 import { SharedModule } from "@/shared/shared.module";
-import type { JobExecutionHistoryBrief, JobStateBrief } from "../graphql/operations.gql";
+import type { JobExecutionHistory, JobStateItem } from "@geexcode/geex-extensions-background-job";
+
+type Params = {
+  pi: number;
+  ps: number;
+};
 
 @Component({
   selector: "app-background-job-list",
   standalone: true,
-  imports: [SharedModule],
+  imports: [SharedModule, ListPageLayoutComponent],
   templateUrl: "./job-state-list.page.html",
 })
-export class BackgroundJobListPage implements OnInit {
-  readonly I18N = inject(GEEX_I18N);
-  readonly loading = signal(false);
-  readonly data = signal<JobStateBrief[]>([]);
-  readonly total = signal(0);
-  readonly expandedJob = signal<JobStateBrief | null>(null);
-  pageIndex = 1;
-  pageSize = 10;
-  readonly columns: Array<STColumn<JobStateBrief>> = [
+export class BackgroundJobListPage extends RoutedListComponent<Params, JobStateItem> {
+  override routeParamsMappings: RouteParamsMappings<Params> = {
+    pi: { position: "queryParams", default: 1 },
+    ps: { position: "queryParams", default: 10 },
+  };
+  readonly expandedJob = signal<JobStateItem | null>(null);
+  readonly columns: Array<STColumn<JobStateItem>> = [
     { title: this.I18N.BackgroundJob.columnJobName, index: "jobName" },
     { title: this.I18N.BackgroundJob.columnCron, index: "cron" },
     { title: this.I18N.BackgroundJob.columnLastExecution, index: "lastExecutionTime", type: "date" },
@@ -28,7 +31,7 @@ export class BackgroundJobListPage implements OnInit {
       buttons: [{ text: this.I18N.Common.action.view, click: item => this.expandedJob.set(item) }],
     },
   ];
-  readonly historyColumns: Array<STColumn<JobExecutionHistoryBrief>> = [
+  readonly historyColumns: Array<STColumn<JobExecutionHistory>> = [
     { title: this.I18N.BackgroundJob.columnJobName, index: "jobName" },
     { title: this.I18N.BackgroundJob.columnSuccess, index: "isSuccess", type: "yn" },
     { title: this.I18N.BackgroundJob.columnStartedOn, index: "executionStartTime", type: "date" },
@@ -36,33 +39,17 @@ export class BackgroundJobListPage implements OnInit {
     { title: this.I18N.BackgroundJob.columnError, index: "message" },
   ];
 
-  ngOnInit(): void {
-    void this.load();
+  override async onRouted(params: Params) {
+    this.title.set(this.I18N.BackgroundJob.listTitle);
+    const result = await geex.backgroundJob.loadJobStates({
+      skip: (params.pi - 1) * params.ps,
+      take: params.ps,
+    });
+    this.setPage(params, result);
+    if (params === this.params()) this.expandedJob.set(this.data().find(row => row.id === this.expandedJob()?.id) ?? null);
   }
 
-  async load(): Promise<void> {
-    this.loading.set(true);
-    try {
-      const result = await geex.backgroundJob.loadJobStates({
-        skip: (this.pageIndex - 1) * this.pageSize,
-        take: this.pageSize,
-      });
-      this.data.set(result.items);
-      this.total.set(result.totalCount);
-    } finally {
-      this.loading.set(false);
-    }
-  }
-
-  onTableChange(change: STChange): void {
-    if (change.type === "pi" || change.type === "ps") {
-      this.pageIndex = change.pi ?? this.pageIndex;
-      this.pageSize = change.ps ?? this.pageSize;
-      void this.load();
-    }
-  }
-
-  histories(): JobExecutionHistoryBrief[] {
+  histories(): JobExecutionHistory[] {
     return this.expandedJob()?.executionHistories?.items ?? [];
   }
 }

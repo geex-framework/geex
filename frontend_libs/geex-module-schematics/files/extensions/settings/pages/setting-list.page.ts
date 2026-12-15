@@ -57,7 +57,7 @@ export class SettingListComponent extends RoutedListComponent<SettingListParams,
         {
           icon: "edit",
           text: this.I18N.Common.action.edit,
-          click: (item: SettingBrief) => this.router.navigate(["edit", item.name], { relativeTo: this.route }),
+          click: (item: SettingBrief) => this.tabs.open(["edit", item.name], { relativeTo: this.route }),
         },
       ],
     },
@@ -91,6 +91,6 @@ export class SettingListComponent extends RoutedListComponent<SettingListParams,
   batchApprove(approvePassOrCancel: boolean) {}
 
   add(): void {
-    this.router.navigate(["edit"], { relativeTo: this.route });
+    this.tabs.open(["edit"], { relativeTo: this.route });
   }
 }

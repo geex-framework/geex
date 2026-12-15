@@ -1,4 +1,4 @@
-import { GeexMutation } from "@geexcode/geex-angular";
+import { GeexMutation, GeexTabService } from "@geexcode/geex-angular";
 import { Component, computed, inject, OnInit, QueryList, signal, ViewChildren } from "@angular/core";
 import { ActivatedRoute, Router } from "@angular/router";
 import { GEEX_I18N } from "@geexcode/geex-angular";
@@ -43,6 +43,7 @@ export class InboxDetailPage implements OnInit {
   readonly I18N = inject(GEEX_I18N);
   private readonly apollo = inject(Apollo);
   private readonly route = inject(ActivatedRoute);
+  private readonly tabs = inject(GeexTabService);
   private readonly router = inject(Router);
   private readonly message = inject(NzMessageService);
   readonly loading = signal(false);
@@ -331,10 +332,12 @@ export class InboxDetailPage implements OnInit {
   }
 
   edit(): void {
-    void this.router.navigate(["/approval-flows/inbox", this.flow()?.id, "edit"], { queryParamsHandling: "preserve" });
+    void this.tabs.open(["/approval-flows/inbox", this.flow()?.id, "edit"], { queryParamsHandling: "preserve" });
   }
   back(): void {
     const returnTo = this.route.snapshot.queryParamMap.get("returnTo");
-    void this.router.navigateByUrl(returnTo?.startsWith("/") && !returnTo.startsWith("//") ? returnTo : "/approval-flows/inbox");
+    void this.tabs.closeCurrent({
+      fallbackUrl: returnTo?.startsWith("/") && !returnTo.startsWith("//") ? returnTo : "/approval-flows/inbox",
+    });
   }
 }

@@ -834,6 +834,9 @@ importers:
       '@angular-devkit/schematics-cli':
         specifier: ^20.0.0
         version: 20.3.32(chokidar@4.0.3)
+      graphql:
+        specifier: ^16.9.0
+        version: 16.14.2
       typescript:
         specifier: ~5.8.3
         version: 5.8.3

@@ -3,7 +3,7 @@ import { FormBuilder, FormGroup, Validators } from "@angular/forms";
 import { ActivatedRoute, Router } from "@angular/router";
 import { NzMessageService } from "ng-zorro-antd/message";
 import { NzTabChangeEvent } from "ng-zorro-antd/tabs";
-import SparkMD5 from "spark-md5";
+import { passwordDigest } from "@geexcode/geex-angular";
 import type { Tenant } from "@geexcode/geex-extensions-identity";
 import { geex, GEEX_I18N, rison, GeexMutation } from "@geexcode/geex-angular";
 import { ModalHelper } from "@delon/theme";
@@ -89,7 +89,7 @@ export class UserLoginLinkPage implements OnInit {
         {
           request: {
             userIdentifier: this.linkForm.value.userName.trim(),
-            password: SparkMD5.hash(this.linkForm.value.password.trim()),
+            password: passwordDigest(this.linkForm.value.password),
           },
         },
         data => !!data.authenticate?.token,
@@ -133,7 +133,7 @@ export class UserLoginLinkPage implements OnInit {
       const session = await geex.authenticationWechat.registerAndLinkLogin({
         userLoginLinkToken: this.userLoginLinkToken,
         username: this.registerForm.value.userName.trim(),
-        password: SparkMD5.hash(this.registerForm.value.password.trim()),
+        password: passwordDigest(this.registerForm.value.password),
         email: this.registerForm.value.email?.trim() || undefined,
         phoneNumber: this.registerForm.value.phoneNumber?.trim() || undefined,
         nickname: this.displayName || undefined,

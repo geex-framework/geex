@@ -8,10 +8,6 @@ import { Observable, of } from "rxjs";
 import { map } from "rxjs/operators";
 
 import { rolesCache as RolesCacheGql } from "../graphql/role.operations.gql";
-import {
-  rolesCacheResult as RolesCacheQuery,
-  rolesCacheVariables as RolesCacheQueryVariables,
-} from "../graphql/role.operations.gql";
 import { SFTransferWidgetSchema } from "@delon/form/widgets/transfer";
 import { GEEX_I18N } from "@geexcode/geex-angular";
 
@@ -61,7 +57,7 @@ export class RoleTransferWidget extends ControlUIWidget<RoleTransferWidgetSchema
       asyncData: () => {
         return this.injector
           .get(Apollo)
-          .query<RolesCacheQuery, RolesCacheQueryVariables>({
+          .query({
             query: RolesCacheGql,
             variables: {},
           })

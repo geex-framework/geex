@@ -1,16 +1,17 @@
 import fs from "node:fs";
 import path from "node:path";
 import { createRequire } from "node:module";
+import { Kind, parse } from "graphql";
 
 const remote = source => typeof source === "string" && /^https?:\/\//.test(source);
 
 export async function configuration(admin) {
   const require = createRequire(path.join(admin, "package.json"));
-  const { loadCodegenConfig, generate } = require("@graphql-codegen/cli");
+  const { loadCodegenConfig, generate, CodegenContext } = require("@graphql-codegen/cli");
   const { config } = await loadCodegenConfig({ configFilePath: path.join(admin, ".graphqlrc.yml") });
   const sources = [config.schema].flat();
   const endpoint = sources.find(remote);
-  return { generate, config, sources, endpoint };
+  return { generate, CodegenContext, config, sources, endpoint };
 }
 
 export async function ready(endpoint) {
@@ -28,13 +29,44 @@ export async function ready(endpoint) {
   }
 }
 
+function unownedFiles(admin, config, results, loaded) {
+  const owned = new Set(results.map(result => path.resolve(admin, result.filename)));
+  const leftovers = new Set();
+  for (const [folder, options] of Object.entries(config.generates ?? {})) {
+    if (options.preset !== "near-operation-file") continue;
+    const extension = options.presetConfig?.extension ?? ".generated.ts";
+    const root = path.resolve(admin, folder);
+    if (!fs.existsSync(root)) continue;
+    function visit(dir) {
+      for (const item of fs.readdirSync(dir, { withFileTypes: true })) {
+        const file = path.join(dir, item.name);
+        if (item.isDirectory() && !["node_modules", ".git"].includes(item.name)) visit(file);
+        if (!item.isFile() || owned.has(file)) continue;
+        const relative = path.relative(admin, file);
+        if (/\.(gql|graphql)$/i.test(file) && !loaded.has(file)) {
+          const text = fs.readFileSync(file, "utf8");
+          if (!text.replace(/#.*/g, "").trim()) continue;
+          const { definitions } = parse(text);
+          if (definitions.some(def => def.kind === Kind.OPERATION_DEFINITION || def.kind === Kind.FRAGMENT_DEFINITION)) {
+            leftovers.add(relative);
+          }
+        } else if (item.name.endsWith(extension) || /(?:^|\/)graphql\/\.generated\/.+\.ts$/.test(relative.replaceAll("\\", "/"))) {
+          leftovers.add(relative);
+        }
+      }
+    }
+    visit(root);
+  }
+  return [...leftovers].sort();
+}
+
 // Codegen resolves presets, plugins and globs from the host working directory.
 export async function checkGraphql(admin, schema, write, record) {
   const original = process.cwd();
   const override = schema && !remote(schema) ? path.resolve(original, schema) : schema;
   process.chdir(admin);
   try {
-    const { generate, config, sources, endpoint } = await configuration(admin);
+    const { generate, CodegenContext, config, sources, endpoint } = await configuration(admin);
     if (override && sources.filter(remote).length !== 1) {
       throw new Error("Expected one remote schema in .graphqlrc.yml for --schema");
     }
@@ -47,17 +79,42 @@ export async function checkGraphql(admin, schema, write, record) {
       record("graphql.schema", false, "Schema file not found. Check --schema");
       return;
     }
-    const results = await generate({
+    const resolved = {
       ...config, silent: true, watch: false, hooks: {}, allowPartialOutputs: false,
       schema: sources.map(source => remote(source) && override ? override : source),
-    }, write);
-    const normalize = text => text.replaceAll("\r\n", "\n");
-    const changed = results.filter(({ filename, content }) =>
-      !fs.existsSync(filename) || normalize(fs.readFileSync(filename, "utf8")) !== normalize(content));
+    };
+    // Distinct input files can share the same generated filename. Track the paths loaded by Codegen.
+    const loaded = new Set();
+    class ProjectContext extends CodegenContext {
+      async loadDocuments(pointer) {
+        const documents = await super.loadDocuments(pointer);
+        for (const doc of documents) {
+          if (doc.location) loaded.add(path.resolve(admin, doc.location));
+        }
+        return documents;
+      }
+    }
+    const results = await generate(new ProjectContext({ config: resolved }), false);
     if (!results.length) throw new Error("No generated files. Check .graphqlrc.yml generates and documents");
-    record("graphql.generated", !changed.length, changed.length
+    const unowned = unownedFiles(admin, config, results, loaded);
+    if (unowned.length) {
+      record("graphql.unowned", false, "Include operation sources in documents or remove obsolete files after reviewing their consumers: " + unowned.join(", "));
+      return;
+    }
+    const normalize = text => text.replaceAll("\r\n", "\n");
+    const differs = ({ filename, content }) =>
+      !fs.existsSync(filename) || normalize(fs.readFileSync(filename, "utf8")) !== normalize(content);
+    const changed = results.filter(differs);
+    if (write && changed.length) {
+      for (const { filename, content } of changed) {
+        fs.mkdirSync(path.dirname(filename), { recursive: true });
+        fs.writeFileSync(filename, content);
+      }
+    }
+    const stale = write ? changed.filter(differs) : changed;
+    record("graphql.generated", !stale.length, stale.length
       ? "Run geex check --write with the same schema. Changed files: " +
-        changed.map(x => path.relative(admin, x.filename)).join(", ")
+        stale.map(x => path.relative(admin, x.filename)).join(", ")
       : results.length + " generated files verified");
   } finally {
     process.chdir(original);

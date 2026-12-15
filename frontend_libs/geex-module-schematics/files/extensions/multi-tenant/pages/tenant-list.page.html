@@ -33,7 +33,8 @@
     </form>
   }
   <ng-template #headerExtra>
-    <button (click)="add()"
+    <button [acl]="AppPermission.multiTenant_mutation_createTenant"
+            (click)="add()"
             nz-button
             nzType="primary">
       <i nz-icon

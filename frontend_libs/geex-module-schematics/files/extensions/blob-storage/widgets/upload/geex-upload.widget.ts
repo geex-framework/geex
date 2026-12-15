@@ -216,7 +216,7 @@ export class GeexUploadWidget extends ControlUIWidget<GeexUploadWidgetSchema> {
           },
         })
         .then(data => {
-          const blobs = (data as { blobObjects: { items: Array<Record<string, unknown>> } }).blobObjects.items;
+          const blobs = data.blobObjects.items;
           fileList = blobs.map(y => ({
             name: String(y.fileName),
             uid: String(y.id),

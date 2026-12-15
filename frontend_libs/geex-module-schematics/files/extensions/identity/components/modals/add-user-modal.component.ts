@@ -7,8 +7,6 @@ import { NzTreeNode } from "ng-zorro-antd/tree";
 import type {
   UserBrief as UserBriefFragment,
   UserList as UserListFragment,
-  userListsResult as UserListsQuery,
-  userListsVariables as UserListsQueryVariables,
 } from "@/modules/identity/graphql/user.operations.gql";
 import { userLists as UserListsGql, assignOrgs as AssignOrgsGql } from "@/modules/identity/graphql/user.operations.gql";
 import { BusinessComponentBase } from "@geexcode/geex-angular";
@@ -76,7 +74,7 @@ export class AddUserModalComponent extends BusinessComponentBase {
 
   async prepare() {
     let res = await this.apollo
-      .query<UserListsQuery, UserListsQueryVariables>({
+      .query({
         query: UserListsGql,
         variables: {},
       })

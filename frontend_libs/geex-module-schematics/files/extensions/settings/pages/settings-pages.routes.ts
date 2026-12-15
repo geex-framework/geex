@@ -1,3 +1,4 @@
+import { canLeaveGeexEdit } from "@geexcode/geex-angular";
 import { inject } from "@angular/core";
 import { Routes } from "@angular/router";
 import { WidgetRegistry } from "@delon/form";
@@ -19,12 +20,12 @@ export const settingsPagesRoutes: Routes = [
   },
   {
     path: "edit",
-    component: SettingEditComponent,
+    component: SettingEditComponent, canDeactivate: [canLeaveGeexEdit],
     resolve: initSfCodeEditorWidget,
   },
   {
     path: "edit/:name",
-    component: SettingEditComponent,
+    component: SettingEditComponent, canDeactivate: [canLeaveGeexEdit],
     resolve: initSfCodeEditorWidget,
   },
 ];

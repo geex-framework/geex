@@ -3,27 +3,11 @@ import { Component, OnInit, inject, signal } from "@angular/core";
 import { CommonModule } from "@angular/common";
 import { ActivatedRoute } from "@angular/router";
 import { Apollo } from "apollo-angular";
-import { gql } from "graphql-tag";
+import { mockWechatAuthorizeProfiles, type mockWechatAuthorizeProfilesResult } from "../graphql/operations.gql";
 import { firstValueFrom } from "rxjs";
 import { CONFIRM_MOCK_WECHAT_AUTHORIZATION, GET_MOCK_WECHAT_AUTHORIZATION_STATUS } from "@geexcode/geex-extensions-mocking";
 
-const AUTHORIZE_PROFILES = gql`
-  query mockWechatAuthorizeProfiles($token: String!) {
-    mockWechatAuthorizeProfiles(token: $token) {
-      id
-      openId
-      nickname
-      avatar
-    }
-  }
-`;
-
-type AuthorizeProfile = {
-  id: string;
-  openId: string;
-  nickname: string;
-  avatar?: string | null;
-};
+type AuthorizeProfile = mockWechatAuthorizeProfilesResult["mockWechatAuthorizeProfiles"][number];
 
 @Component({
   standalone: true,
@@ -88,8 +72,8 @@ export class MockWechatAuthorizePage implements OnInit {
       );
 
       const result = await firstValueFrom(
-        this.apollo.query<{ mockWechatAuthorizeProfiles: AuthorizeProfile[] }>({
-          query: AUTHORIZE_PROFILES,
+        this.apollo.query({
+          query: mockWechatAuthorizeProfiles,
           variables: { token: this.token },
           fetchPolicy: "network-only",
         }),

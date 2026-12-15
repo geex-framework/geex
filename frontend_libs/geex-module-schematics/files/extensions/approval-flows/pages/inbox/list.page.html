@@ -3,16 +3,16 @@
   [loading]="loading()"
   [total]="total()"
   [data]="data()"
-  [pi]="pageIndex"
-  [ps]="pageSize"
+  [pi]="params().pi"
+  [ps]="params().ps"
   [columns]="columns()"
   [multiSort]="false"
-  (refresh)="load()"
-  (tableChange)="onTableChange($event)"
+  (refresh)="refresh()"
+  (tableChange)="tableChange($event)"
 >
-  <form filters nz-form nzLayout="inline">
+  <form filters [formGroup]="paramsForm" nz-form nzLayout="inline">
     <nz-form-item><nz-form-label>流程分类</nz-form-label><nz-form-control>
-      <nz-select [(ngModel)]="tag" name="tag" nzAllowClear nzPlaceHolder="全部分类" style="min-width:160px">
+      <nz-select formControlName="tag" nzAllowClear nzPlaceHolder="全部分类" style="min-width:160px">
         @for (item of tags; track item) { <nz-option [nzLabel]="item" [nzValue]="item" /> }
       </nz-select>
     </nz-form-control></nz-form-item>
@@ -21,10 +21,9 @@
       <nz-form-control>
         <input
           nz-input
-          [(ngModel)]="filterText"
-          name="filterText"
+          formControlName="filterText"
           [placeholder]="I18N.ApprovalFlows.name"
-          (keyup.enter)="load()"
+          (keyup.enter)="search()"
         />
       </nz-form-control>
     </nz-form-item>
@@ -32,8 +31,7 @@
       <nz-form-label>{{ I18N.ApprovalFlows.orgCode }}</nz-form-label>
       <nz-form-control>
         <nz-tree-select
-          [(ngModel)]="filterOrgCodes"
-          name="filterOrgCodes"
+          formControlName="filterOrgCodes"
           org-tree-select-picker
           style="min-width: 220px"
           [nzPlaceHolder]="I18N.Identity.widget.selectOrg"
@@ -44,8 +42,7 @@
       <nz-form-label>{{ I18N.ApprovalFlows.inboxStatus }}</nz-form-label>
       <nz-form-control>
         <nz-select
-          [(ngModel)]="filterStatus"
-          name="filterStatus"
+          formControlName="filterStatus"
           style="min-width: 160px"
           nzAllowClear
           [nzPlaceHolder]="I18N.ApprovalFlows.inboxStatus"
@@ -57,13 +54,13 @@
       </nz-form-control>
     </nz-form-item>
     <nz-form-item><nz-form-label>{{ I18N.ApprovalFlows.archiveStatus }}</nz-form-label><nz-form-control>
-      <nz-select [(ngModel)]="filterArchived" name="filterArchived" nzAllowClear [nzPlaceHolder]="I18N.ApprovalFlows.archiveAll" style="min-width:120px">
+      <nz-select formControlName="filterArchived" nzAllowClear [nzPlaceHolder]="I18N.ApprovalFlows.archiveAll" style="min-width:120px">
         <nz-option [nzValue]="false" [nzLabel]="I18N.ApprovalFlows.notArchived" />
         <nz-option [nzValue]="true" [nzLabel]="I18N.ApprovalFlows.archived" />
       </nz-select>
     </nz-form-control></nz-form-item>
     <nz-form-item>
-      <button nz-button nzType="primary" type="button" (click)="pageIndex = 1; load()">
+      <button nz-button nzType="primary" type="button" (click)="search()">
         <i nz-icon nzType="search" nzTheme="outline"></i>{{ I18N.Common.action.search }}
       </button>
     </nz-form-item>

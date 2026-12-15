@@ -1,7 +1,8 @@
 import type { TypedDocumentNode } from "apollo-angular";
 import gql from "graphql-tag";
+import type { AuditLogItem } from "./audit-logs.types";
 
-export const GQL_AUDIT_LOGS = gql`
+export const GQL_AUDIT_LOGS: TypedDocumentNode<{ auditLogs: { items: AuditLogItem[]; totalCount: number } }, { skip: number; take: number }> = gql`
   query auditLogs($skip: Int, $take: Int) {
     auditLogs(skip: $skip, take: $take) {
       totalCount

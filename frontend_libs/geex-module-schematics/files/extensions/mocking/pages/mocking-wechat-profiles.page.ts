@@ -3,17 +3,9 @@ import { FormsModule } from "@angular/forms";
 import { Apollo } from "apollo-angular";
 import { createMockWechatProfile } from "../graphql/operations.gql";
 import { firstValueFrom } from "rxjs";
-import { MOCK_WECHAT_PROFILES } from "@geexcode/geex-extensions-mocking";
+import { MOCK_WECHAT_PROFILES, type MockWechatProfile } from "@geexcode/geex-extensions-mocking";
 import { GEEX_I18N, GeexMutation } from "@geexcode/geex-angular";
 import { SharedModule } from "@/shared/shared.module";
-
-type MockWechatProfileRow = {
-  id: string;
-  openId: string;
-  nickname: string;
-  unionId?: string | null;
-  enabled: boolean;
-};
 
 @Component({
   standalone: true,
@@ -84,7 +76,7 @@ export class MockingWechatProfilesPage implements OnInit {
   private readonly apollo = inject(Apollo);
   readonly mutation = new GeexMutation();
 
-  profiles = signal<MockWechatProfileRow[]>([]);
+  profiles = signal<MockWechatProfile[]>([]);
   loading = signal(false);
   error = signal("");
   openId = "";
@@ -100,7 +92,7 @@ export class MockingWechatProfilesPage implements OnInit {
     this.error.set("");
     try {
       const result = await firstValueFrom(
-        this.apollo.query<{ mockWechatProfiles: MockWechatProfileRow[] }>({
+        this.apollo.query({
           query: MOCK_WECHAT_PROFILES,
           fetchPolicy: "network-only",
         }),

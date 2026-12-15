@@ -80,9 +80,7 @@ export function createMessagingModule(
       const currentGeneration = generation;
       refresh = (async () => {
         const res = await firstValueFrom(
-          injector.get(Apollo).query<{
-            unreadMessages: { items: MessagingMessage[]; totalCount: number };
-          }>({ query: GQL_UNREAD_MESSAGES, variables: { skip: 0, take: 50 }, fetchPolicy: "no-cache", errorPolicy: "none" }),
+          injector.get(Apollo).query({ query: GQL_UNREAD_MESSAGES, variables: { skip: 0, take: 50 }, fetchPolicy: "no-cache", errorPolicy: "none" }),
         );
         const items = res.data?.unreadMessages?.items ?? [];
         if (currentGeneration === generation) unreadSignal.set(items);
@@ -99,9 +97,7 @@ export function createMessagingModule(
     },
     async loadMessages(options = {}) {
       const res = await firstValueFrom(
-        injector.get(Apollo).query<{
-          messages: { items: MessagingMessage[]; totalCount: number };
-        }>({
+        injector.get(Apollo).query({
           query: GQL_MESSAGES,
           variables: { skip: options.skip ?? 0, take: options.take ?? 20 },
           fetchPolicy: "no-cache",
@@ -114,7 +110,7 @@ export function createMessagingModule(
     },
     async markMessagesRead(messageIds: string[], userId: string) {
       const res = await firstValueFrom(
-        injector.get(Apollo).mutate<{ markMessagesRead: boolean }>({
+        injector.get(Apollo).mutate({
           mutation: GQL_MARK_MESSAGES_READ,
           errorPolicy: "none",
           variables: { request: { messageIds, userId } },
@@ -127,7 +123,7 @@ export function createMessagingModule(
     },
     async createMessage(input: CreateMessageInput) {
       const res = await firstValueFrom(
-        injector.get(Apollo).mutate<{ createMessage: MessagingMessage }>({
+        injector.get(Apollo).mutate({
           mutation: GQL_CREATE_MESSAGE,
           errorPolicy: "none",
           variables: { request: input },
@@ -137,7 +133,7 @@ export function createMessagingModule(
     },
     async sendMessage(input: SendMessageInput) {
       const res = await firstValueFrom(
-        injector.get(Apollo).mutate<{ sendMessage: boolean }>({
+        injector.get(Apollo).mutate({
           mutation: GQL_SEND_MESSAGE,
           errorPolicy: "none",
           variables: { request: input },
@@ -147,7 +143,7 @@ export function createMessagingModule(
     },
     async editMessage(input: EditMessageInput) {
       const res = await firstValueFrom(
-        injector.get(Apollo).mutate<{ editMessage: boolean }>({
+        injector.get(Apollo).mutate({
           mutation: GQL_EDIT_MESSAGE,
           errorPolicy: "none",
           variables: { request: input },
@@ -157,7 +153,7 @@ export function createMessagingModule(
     },
     async deleteMessage(messageId: string) {
       const res = await firstValueFrom(
-        injector.get(Apollo).mutate<{ deleteMessage: boolean }>({
+        injector.get(Apollo).mutate({
           mutation: GQL_DELETE_MESSAGE,
           errorPolicy: "none",
           variables: { request: { messageId } },
@@ -167,7 +163,7 @@ export function createMessagingModule(
     },
     async deleteMessageDistributions(messageId: string, userIds: string[]) {
       const res = await firstValueFrom(
-        injector.get(Apollo).mutate<{ deleteMessageDistributions: boolean }>({
+        injector.get(Apollo).mutate({
           mutation: GQL_DELETE_MESSAGE_DISTRIBUTIONS,
           errorPolicy: "none",
           variables: { request: { messageId, userIds } },
@@ -188,7 +184,7 @@ export function createMessagingModule(
             if (injector.get(OAuthService).hasValidAccessToken()) {
               const subClient = injector.get(Apollo).use("subscription");
               listeners.add(subClient
-                .subscribe<{ onPublicNotify: MessagingNotify }>({
+                .subscribe({
                   query: GQL_ON_PUBLIC_NOTIFY,
                   fetchPolicy: "no-cache",
                 })
@@ -202,7 +198,7 @@ export function createMessagingModule(
                   error: err => console.error("onPublicNotify subscription error", err),
                 }));
               listeners.add(subClient
-                .subscribe<{ onPrivateNotify: MessagingNotify }>({
+                .subscribe({
                   query: GQL_ON_PRIVATE_NOTIFY,
                   fetchPolicy: "no-cache",
                 })

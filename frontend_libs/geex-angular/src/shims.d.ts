@@ -37,6 +37,7 @@ declare module "spark-md5" {
     end(raw?: boolean): string;
   }
   const SparkMD5: {
+    hash(value: string): string;
     ArrayBuffer: new () => SparkMD5ArrayBuffer;
   };
   export default SparkMD5;

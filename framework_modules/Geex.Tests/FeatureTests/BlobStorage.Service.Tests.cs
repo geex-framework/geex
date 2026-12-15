@@ -41,7 +41,7 @@ namespace Geex.Tests.FeatureTests
             {
                 var verifyUow = verifyScope.ServiceProvider.GetService<IUnitOfWork>();
                 var file = verifyUow.Query<IBlobObject>().GetById(blobId);
-                var dataStream = await file.StreamFromStorage();
+                await using var dataStream = await file.StreamFromStorage();
                 dataStream.Length.ShouldBe(data.Length);
                 file.FileSize.ShouldBe(data.Length);
             }
@@ -188,7 +188,17 @@ namespace Geex.Tests.FeatureTests
         }
 
         [Fact]
-        public async Task LargeFileUploadShouldWork()
+        public async Task LargeFileUploadShouldWork() => await UploadAndVerifyLargeFile();
+
+        [Fact]
+        [Trait("Category", "Performance")]
+        public async Task LargeFileUploadShouldMeetTimeBudget()
+        {
+            var elapsed = await UploadAndVerifyLargeFile();
+            elapsed.ShouldBeLessThan(3000);
+        }
+
+        private async Task<long> UploadAndVerifyLargeFile()
         {
             // Arrange
             var testFileName = $"large_file_{ObjectId.GenerateNewId()}.txt";
@@ -228,7 +238,7 @@ namespace Geex.Tests.FeatureTests
                 var dataStream = await file.StreamFromStorage();
                 dataStream.Length.ShouldBe(largeData.Length);
             }
-            uploadTimeCost.ShouldBeLessThan(3000);
+            return uploadTimeCost;
         }
     }
 }

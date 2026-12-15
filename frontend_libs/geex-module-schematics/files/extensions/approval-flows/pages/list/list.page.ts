@@ -1,6 +1,6 @@
 import { Component, inject } from "@angular/core";
 import type { STColumn } from "@delon/abc/st";
-import { GeexTabService, ListPageLayoutComponent, RoutedListComponent, type RouteParamsMappings } from "@geexcode/geex-angular";
+import { ListPageLayoutComponent, RoutedListComponent, type RouteParamsMappings } from "@geexcode/geex-angular";
 
 import { StartApprovalFlowService } from "../../components/start-flow/start-flow.component";
 import {
@@ -28,7 +28,6 @@ interface TemplateListParams {
   templateUrl: "./list.page.html",
 })
 export class ApprovalFlowTemplateListPage extends RoutedListComponent<TemplateListParams, ApprovalFlowTemplateDetail> {
-  private readonly tabs = inject(GeexTabService);
   private readonly startFlow = inject(StartApprovalFlowService);
   tags: string[] = [];
   override routeParamsMappings: RouteParamsMappings<TemplateListParams> = {

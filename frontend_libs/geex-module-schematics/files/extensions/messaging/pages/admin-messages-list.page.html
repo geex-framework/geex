@@ -1,20 +1,8 @@
-<page-header [title]="I18N.Messaging.adminTitle" [autoBreadcrumb]="true" />
-<nz-card [nzBordered]="false">
-  <div class="mb-md">
-    <button nz-button nzType="primary" (click)="openCreate()">{{ I18N.Messaging.create }}</button>
-    <button nz-button class="ml-sm" (click)="load()">{{ I18N.Common.action.refresh }}</button>
-  </div>
-  <st
-    [columns]="columns"
-    [data]="data()"
-    [loading]="loading()"
-    [total]="total()"
-    [pi]="pageIndex"
-    [ps]="pageSize"
-    [page]="{ front: false }"
-    (change)="onTableChange($event)"
-  />
-</nz-card>
+<list-page-layout [title]="I18N.Messaging.adminTitle" [loading]="loading()" [data]="data()" [total]="total()"
+                  [pi]="params().pi" [ps]="params().ps" [columns]="columns" [multiSort]="false"
+                  (refresh)="refresh()" (tableChange)="tableChange($event)">
+  <ng-template #headerExtra><button nz-button nzType="primary" (click)="openCreate()">{{ I18N.Messaging.create }}</button></ng-template>
+</list-page-layout>
 
 <ng-template #createTpl>
   <form nz-form [formGroup]="createForm" nzLayout="vertical">

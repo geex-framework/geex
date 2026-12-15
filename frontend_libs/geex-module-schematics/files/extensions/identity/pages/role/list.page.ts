@@ -68,7 +68,7 @@ export class RoleListComponent extends RoutedListComponent<RoleParams, RoleBrief
           icon: "edit",
           text: this.I18N.Common.action.edit,
           iifBehavior: "disabled",
-          click: item => this.router.navigate(["edit", item.id], { relativeTo: this.route, queryParams: { roleName: item.name } }),
+          click: item => this.tabs.open(["edit", item.id], { relativeTo: this.route, queryParams: { roleName: item.name } }),
           acl: AppPermission.identity_mutation_editRole,
         },
         {
@@ -118,7 +118,7 @@ export class RoleListComponent extends RoutedListComponent<RoleParams, RoleBrief
   batchApprove(approvePassOrCancel: boolean) {}
 
   add(): void {
-    this.router.navigate(["edit"], { relativeTo: this.route });
+    this.tabs.open(["edit"], { relativeTo: this.route });
   }
   async setRoleDefault(id: string): Promise<any> {
     if (!(await this.mutation.run(setRoleDefault, { roleId: id }, data => data.setRoleDefault === true))) return;

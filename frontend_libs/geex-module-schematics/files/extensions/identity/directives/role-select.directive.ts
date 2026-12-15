@@ -5,7 +5,6 @@ import { NzSelectComponent, type NzSelectOptionInterface } from "ng-zorro-antd/s
 import { map } from "rxjs/operators";
 
 import { rolesCache } from "../graphql/role.operations.gql";
-import type { rolesCacheResult, rolesCacheVariables } from "../graphql/role.operations.gql";
 
 @Directive({
   selector: "[role-select]",
@@ -44,7 +43,7 @@ export class RoleSelectDirective implements OnInit {
     this.host.nzLoading = true;
     try {
       const options = await this.apollo
-        .query<rolesCacheResult, rolesCacheVariables>({
+        .query({
           query: rolesCache,
           variables: {},
           fetchPolicy: "cache-first",

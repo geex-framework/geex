@@ -49,6 +49,7 @@ ${section("labels", fields.map(f => `${f.key}: ${JSON.stringify(locale === "zh-C
 };`;
   }
   result[`${route}.routes.ts`] = `import { inject } from "@angular/core";
+import { canLeaveGeexEdit } from "@geexcode/geex-angular";
 import { Router, type Routes } from "@angular/router";
 import { ACLService } from "@delon/acl";
 import { AppPermission } from "@/gql";
@@ -60,8 +61,8 @@ const requireAccess = (permission: AppPermission) => () =>
 
 export const ${alias}Routes: Routes = [
   { path: "", component: ${E}ListPage, canActivate: [requireAccess(${permissions.read})] },
-  { path: "edit", component: ${E}EditPage, canActivate: [requireAccess(${permissions.create})] },
-  { path: "edit/:id", component: ${E}EditPage, canActivate: [requireAccess(${permissions.read}), requireAccess(${permissions.edit})] },
+  { path: "edit", component: ${E}EditPage, canDeactivate: [canLeaveGeexEdit], canActivate: [requireAccess(${permissions.create})] },
+  { path: "edit/:id", component: ${E}EditPage, canDeactivate: [canLeaveGeexEdit], canActivate: [requireAccess(${permissions.read}), requireAccess(${permissions.edit})] },
 ];`;
 
   result["graphql/operations.gql"] = `fragment ${E}Brief on ${E} {
@@ -87,18 +88,18 @@ query ${op}ById($id: String!) {
 }
 
 mutation create${E}($request: Create${E}Request!) {
-  create${E}(request: $request) { id }
+  create${E}(request: $request) { ...${E}Detail }
 }
 
 mutation edit${E}($request: Edit${E}Request!) {
-  edit${E}(request: $request) { id }
+  edit${E}(request: $request) { ...${E}Detail }
 }`;
   result["pages/list.page.ts"] = `import { Component, computed } from "@angular/core";
 import type { STColumn } from "@delon/abc/st";
 import { ListPageLayoutComponent, RoutedListComponent, type ListPageParams, type RouteParamsMappings } from "@geexcode/geex-angular";
 import { AppPermission, type Query${E}Request } from "@/gql";
 import { SharedModule } from "@/shared/shared.module";
-import { ${op}, type ${E}Brief } from "../graphql/operations.gql";
+import { ${op} as listQuery, type ${E}Brief } from "../graphql/operations.gql";
 
 type Params = ListPageParams<${E}Brief> & Query${E}Request;
 
@@ -128,14 +129,14 @@ ${section("columns", list.map(f => `{ title: this.labels.fields.${f.key}, index:
 ${section("request", filter.map(f => `${f.key}: params.${f.key} ?? undefined,`), "      ")}
     };
     const page = await this.apollo.query({
-      query: ${op}, fetchPolicy: "no-cache",
+      query: listQuery, fetchPolicy: "no-cache",
       variables: { request, skip: (params.pi! - 1) * params.ps!, take: params.ps! },
     }).firstValuePromise();
     this.setPage(params, page.data.${op});
   }
 
   open(id?: string) {
-    return this.router.navigate(id ? ["edit", id] : ["edit"], { relativeTo: this.route });
+    return this.tabs.open(id ? ["edit", id] : ["edit"], { relativeTo: this.route });
   }
 }`;
 
@@ -156,7 +157,9 @@ ${section("filters", filter.map(f => `<nz-form-item><nz-form-label>{{ labels.fie
   const required = (f, record) => {
     const create = f.create === "required";
     const edit = f.edit === "required";
-    return create === edit ? String(create) : edit ? "!!" + record : "!" + record;
+    if (create) return edit ? "true" : "!" + record;
+    // Required on edit constrains a supplied change. An untouched empty field is omitted.
+    return edit ? record + "?." + f.key + " != null" : "false";
   };
   const normalize = f => f.type === "string" ? `value.${f.key}?.trim() || null` : `value.${f.key} ?? null`;
   result["pages/edit.page.ts"] = `import { Component } from "@angular/core";
@@ -188,7 +191,7 @@ export class ${E}EditPage extends RoutedEditComponent<Params, ${E}Detail, FormVa
       query: ${op}ById, variables: { id: params.id }, fetchPolicy: "no-cache",
     }).firstValuePromise()).data.${op}ById : undefined;
     if (params !== this.params()) return;
-    if (params.id && !item) return this.back();
+    if (params.id && !item) return this.close();
     this.entity = item;
     this.bindForm(this.fb.build({
 ${section("controls", fields.map(f => {
@@ -201,26 +204,31 @@ ${section("controls", fields.map(f => {
 
   async submit() {
     if (!this.entityForm?.valid || this.mutation.pending()) return;
-    const value = this.entityForm.value;
-    const id = this.params().id;
-    if (id) {
-      const request: Edit${E}Request = {
-        id, revision: this.entity!.revision,
-        ...changedFields(editable(this.originalValue!), editable(value)),
-      };
-      if (!await this.mutation.run(edit${E}, { request }, data => data.edit${E}?.id === id)) return;
-    } else {
-      const request: Create${E}Request = {
-${section("create", fields.map(f => `${f.key}: (${normalize(f)})${f.create === "required" ? "!" : ""},`), "        ")}
-      };
-      if (!await this.mutation.run(create${E}, { request }, data => !!data.create${E}?.id)) return;
-    }
-    this.msgSrv.success(this.labels.saved);
-    await this.back(true);
+    await this.draft.save(async (value, original) => {
+      const id = this.entity?.id;
+      if (id) {
+        const request: Edit${E}Request = {
+          id, revision: this.entity!.revision,
+          ...changedFields(editable(original), editable(value)),
+        };
+        const result = await this.mutation.run(edit${E}, { request }, data => data.edit${E}?.id === id);
+        if (!result) return false;
+        this.entity = result.edit${E};
+      } else {
+        const request: Create${E}Request = {
+${section("create", fields.map(f => `${f.key}: (${normalize(f)})${f.create === "required" ? "!" : ""},`), "          ")}
+        };
+        const result = await this.mutation.run(create${E}, { request }, data => !!data.create${E}?.id);
+        if (!result) return false;
+        this.entity = result.create${E};
+      }
+      this.msgSrv.success(this.labels.saved);
+      return true;
+    }, this.fallbackUrl);
   }
 }`;
   result["pages/edit.page.html"] = `@if (entityForm) {
-  <edit-page-layout [title]="title()!" [disabled]="!entityForm.valid" [saving]="mutation.pending()"
+  <edit-page-layout [title]="title()!" [disabled]="!entityForm.valid" [saving]="draft.pending()"
                     [backText]="labels.back" [saveText]="labels.save" (back)="close()" (save)="submit()">
     <form nz-form autocomplete="off" [formGroup]="entityForm" (ngSubmit)="submit()">
 ${section("controls", fields.map(f => {

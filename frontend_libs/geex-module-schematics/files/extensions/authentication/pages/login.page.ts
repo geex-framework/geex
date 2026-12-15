@@ -17,7 +17,7 @@ import type { Tenant } from "@geexcode/geex-extensions-identity";
 import { SharedModule } from "@/shared/shared.module";
 
 import { TenantSwitcherComponent } from "@/modules/multi-tenant/components/tenant-switcher/tenant-switcher.component";
-import SparkMD5 from "spark-md5";
+import { passwordDigest } from "@geexcode/geex-angular";
 
 @Component({
   selector: "auth-login",
@@ -269,7 +269,7 @@ export class UserLoginComponent implements OnInit, OnDestroy {
 
       const result = await this.mutation.run(
         authenticate,
-        { request: { userIdentifier: this.userName.value.trim(), password: SparkMD5.hash(this.password.value.trim()) } },
+        { request: { userIdentifier: this.userName.value.trim(), password: passwordDigest(this.password.value) } },
         data => !!data.authenticate?.token,
       );
       if (!result) {

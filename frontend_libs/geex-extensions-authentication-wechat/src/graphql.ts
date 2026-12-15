@@ -38,7 +38,7 @@ export type RegisterAndLinkLoginResult = {
   registerAndLinkLogin: UserSessionResult;
 };
 
-export const RESOLVE_LOGIN = gql`
+export const RESOLVE_LOGIN: DocumentNode<ResolveLoginMutationResult, ResolveLoginVariables> = gql`
   mutation resolveLogin($loginProvider: LoginProviderEnum!, $code: String!) {
     resolveLogin(request: { loginProvider: $loginProvider, code: $code }) {
       isLinked
@@ -51,9 +51,9 @@ export const RESOLVE_LOGIN = gql`
       }
     }
   }
-` as unknown as DocumentNode<ResolveLoginMutationResult, ResolveLoginVariables>;
+`;
 
-export const LINK_LOGIN = gql`
+export const LINK_LOGIN: DocumentNode<LinkLoginResult, LinkLoginVariables> = gql`
   mutation linkLogin($userLoginLinkToken: String!) {
     linkLogin(request: { userLoginLinkToken: $userLoginLinkToken }) {
       token
@@ -61,9 +61,9 @@ export const LINK_LOGIN = gql`
       loginProvider
     }
   }
-` as unknown as DocumentNode<LinkLoginResult, LinkLoginVariables>;
+`;
 
-export const REGISTER_AND_LINK_LOGIN = gql`
+export const REGISTER_AND_LINK_LOGIN: DocumentNode<RegisterAndLinkLoginResult, RegisterAndLinkLoginVariables> = gql`
   mutation registerAndLinkLogin(
     $userLoginLinkToken: String!
     $username: String!
@@ -87,4 +87,4 @@ export const REGISTER_AND_LINK_LOGIN = gql`
       loginProvider
     }
   }
-` as unknown as DocumentNode<RegisterAndLinkLoginResult, RegisterAndLinkLoginVariables>;
+`;

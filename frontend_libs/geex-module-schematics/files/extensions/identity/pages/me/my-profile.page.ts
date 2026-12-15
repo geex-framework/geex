@@ -1,3 +1,4 @@
+import { passwordDigest } from "@geexcode/geex-angular";
 import { toSignal } from "@angular/core/rxjs-interop";
 import { GeexSubscriptionConnection } from "@geexcode/geex-angular";
 import { Component, Signal, computed, inject, signal } from "@angular/core";
@@ -170,9 +171,11 @@ export class MyProfilePage extends RoutedComponent<{}> {
   }
 
   async handleOk() {
+    const { originPassword, newPassword } = this.data;
+    if (!originPassword || !newPassword || newPassword !== this.confirmPassword) return;
     if (!(await this.mutation.run(
       changePassword,
-      { request: { originPassword: this.data.originPassword, newPassword: this.data.newPassword } },
+      { request: { originPassword: passwordDigest(originPassword), newPassword: passwordDigest(newPassword) } },
       data => data.changePassword === true,
     ))) return;
     this.msgSrv.success(this.I18N.Identity.profile.updateSuccess);

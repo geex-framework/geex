@@ -1,3 +1,4 @@
+import { canLeaveGeexEdit } from "@geexcode/geex-angular";
 import { Routes } from "@angular/router";
 import { resolveFavoriteTypes } from "@geexcode/geex-extensions-favorites";
 
@@ -11,9 +12,9 @@ import { ApprovalTagsPage } from "./tags/tags.page";
 export const approvalFlowsPagesRoutes: Routes = [
   { path: "tags", component: ApprovalTagsPage },
   { path: "", component: ApprovalFlowTemplateListPage },
-  { path: "edit", component: ApprovalFlowTemplateEditPage },
-  { path: "edit/:id", component: ApprovalFlowTemplateEditPage },
+  { path: "edit", component: ApprovalFlowTemplateEditPage, canDeactivate: [canLeaveGeexEdit] },
+  { path: "edit/:id", component: ApprovalFlowTemplateEditPage, canDeactivate: [canLeaveGeexEdit] },
   { path: "inbox", component: InboxListPage, resolve: { favoriteTypes: resolveFavoriteTypes } },
-  { path: "inbox/:id/edit", component: InboxEditPage },
+  { path: "inbox/:id/edit", component: InboxEditPage, canDeactivate: [canLeaveGeexEdit] },
   { path: "inbox/:id", component: InboxDetailPage, resolve: { favoriteTypes: resolveFavoriteTypes } },
 ];

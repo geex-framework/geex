@@ -1,4 +1,7 @@
-import { Component, computed, signal } from "@angular/core";
+import { Component, computed, inject, signal } from "@angular/core";
+import { takeUntilDestroyed } from "@angular/core/rxjs-interop";
+import { GeexTabPolicy } from "../router/geex-tab-policy";
+import { ListInvalidation } from "../router/geex-tab.service";
 import { FormControl, FormGroup } from "@angular/forms";
 import { STChange } from "@delon/abc/st";
 import type { Apollo, TypedDocumentNode } from "apollo-angular";
@@ -28,6 +31,16 @@ export abstract class RoutedListComponent<
     const selected = new Set(this.selectedData().map(row => row.id ?? row));
     return this.data().length > 0 && this.data().every(row => selected.has(row.id ?? row));
   });
+
+  constructor() {
+    super();
+    const policy = inject(GeexTabPolicy);
+    inject(ListInvalidation).saved.pipe(takeUntilDestroyed()).subscribe(key => {
+      if (!this.loadedUrl || policy.key(this.loadedUrl, this.route.snapshot) !== key) return;
+      this.loadedUrl = undefined;
+      void this.handleRouteReload();
+    });
+  }
 
   /** Only the request for the active route may replace rows or clear selection. */
   protected setPage(params: TParams, page: { items?: readonly (TDto | null)[] | null; totalCount?: number | null }): void {

@@ -13,7 +13,7 @@ import extractFiles from 'extract-files/extractFiles.mjs';
 import isExtractableFile from 'extract-files/isExtractableFile.mjs';
 import { createClient } from 'graphql-ws';
 import json5 from 'json5';
-import { Router, ActivatedRoute, DefaultUrlSerializer, UrlTree, NavigationEnd, NavigationStart, RoutesRecognized, NavigationCancel, NavigationError, RouteReuseStrategy, ActivatedRouteSnapshot } from '@angular/router';
+import { Router, DefaultUrlSerializer, UrlTree, RouteReuseStrategy, NavigationEnd, ActivatedRoute, NavigationStart, RoutesRecognized, NavigationCancel, NavigationError, ActivatedRouteSnapshot } from '@angular/router';
 import { ALAIN_I18N_TOKEN, SettingsService, MenuService, en_US, zh_CN, DelonLocaleService, ModalHelper, TitleService, AlainThemeModule } from '@delon/theme';
 import { OAuthService, OAuthErrorEvent } from 'angular-oauth2-oidc';
 import { NzModalService, NzModalRef } from 'ng-zorro-antd/modal';
@@ -31,6 +31,7 @@ import { enUS, zhCN } from 'date-fns/locale';
 import kiwiIntl from 'kiwi-intl';
 import { en_US as en_US$1, zh_CN as zh_CN$1, NzI18nService } from 'ng-zorro-antd/i18n';
 import gql from 'graphql-tag';
+import SparkMD5 from 'spark-md5';
 import { FormBuilder, FormControl, FormGroup, AbstractControl } from '@angular/forms';
 import { ReuseTabService, ReuseTabStrategy, REUSE_TAB_CACHED_MANAGER, ReuseTabComponent, provideReuseTabConfig, ReuseTabMatchMode } from '@delon/abc/reuse-tab';
 import { LoadingService } from '@delon/abc/loading';
@@ -58,7 +59,6 @@ import * as i4$1 from 'ng-zorro-antd/core/transition-patch';
 import * as i5$1 from 'ng-zorro-antd/core/wave';
 import { List } from 'linqts-camelcase';
 import { addYears, addMonths, addWeeks, addDays, addHours, addMinutes, addSeconds, addMilliseconds } from 'date-fns';
-import SparkMD5 from 'spark-md5';
 
 function guardedSignal(innerSignal, isInitialized) {
     const guard = (() => {
@@ -161,7 +161,7 @@ function provideGeexModuleContribution(contribution) {
     ]);
 }
 
-function provideGeex(overrides = {}, extensions = {}) {
+function provideGeexCommon(overrides = {}, extensions = {}) {
     return [
         {
             provide: Geex,
@@ -177,15 +177,6 @@ function provideGeex(overrides = {}, extensions = {}) {
             deps: [Injector],
         },
     ];
-}
-
-/**
- * Core meta-provide aligned with backend Geex.Common.
- * Installs geex signal modules. Delon page bases are opt-in via `provideGeexDelonBase()`.
- * Does not install admin business UI pages; use `geex add <name>` for source modules.
- */
-function provideGeexCommon(overrides = {}, extensions = {}) {
-    return provideGeex(overrides, extensions);
 }
 
 class GeexSubscriptionConnection {
@@ -1424,6 +1415,11 @@ i0.ɵɵngDeclareClassMetadata({ minVersion: "12.0.0", version: "20.3.0", ngImpor
             args: [{ providedIn: "root" }]
         }] });
 
+/** Convert the exact user input once at the Identity / Authentication request boundary. */
+function passwordDigest(value) {
+    return SparkMD5.hash(value);
+}
+
 function setByPath(target, path, value) {
     const parts = path.split(".");
     let cur = target;
@@ -2017,6 +2013,179 @@ rison.parser.prototype.next = function () {
     return c;
 };
 
+const GEEX_TAB_DEFAULTS = new InjectionToken("GEEX_TAB_DEFAULTS", {
+    providedIn: "root", factory: () => ({ menu: "path", other: "full" }),
+});
+const serializer = new DefaultUrlSerializer();
+function geexTabPath(url) {
+    const tree = serializer.parse(url);
+    return serializer.serialize(new UrlTree(tree.root));
+}
+function geexTabKey(url, policy) {
+    const tree = serializer.parse(url);
+    const query = {};
+    if (policy.reuse !== "path") {
+        const keys = policy.reuse === "query" && policy.queryKeys ? policy.queryKeys : Object.keys(tree.queryParams);
+        for (const key of [...new Set(keys)].sort()) {
+            if (Object.prototype.hasOwnProperty.call(tree.queryParams, key))
+                query[key] = tree.queryParams[key];
+        }
+    }
+    return serializer.serialize(new UrlTree(tree.root, query, policy.reuse === "full" || policy.reuse === "none" ? tree.fragment : null));
+}
+class GeexTabPolicy {
+    menus = inject(MenuService);
+    defaults = inject(GEEX_TAB_DEFAULTS);
+    resolve(url, snapshot) {
+        while (snapshot?.firstChild)
+            snapshot = snapshot.firstChild;
+        const data = snapshot?.routeConfig?.data;
+        if (data?.["tab"])
+            return data["tab"];
+        if (data?.["reuse"] === false)
+            return { reuse: "none" };
+        const path = geexTabPath(url);
+        const menu = this.menus.getPathByUrl(path, false)?.some(item => item.link && geexTabPath(item.link) === path);
+        return { reuse: menu ? this.defaults.menu : this.defaults.other };
+    }
+    key(url, snapshot) {
+        return geexTabKey(url, this.resolve(url, snapshot));
+    }
+    static ɵfac = i0.ɵɵngDeclareFactory({ minVersion: "12.0.0", version: "20.3.0", ngImport: i0, type: GeexTabPolicy, deps: [], target: i0.ɵɵFactoryTarget.Injectable });
+    static ɵprov = i0.ɵɵngDeclareInjectable({ minVersion: "12.0.0", version: "20.3.0", ngImport: i0, type: GeexTabPolicy, providedIn: "root" });
+}
+i0.ɵɵngDeclareClassMetadata({ minVersion: "12.0.0", version: "20.3.0", ngImport: i0, type: GeexTabPolicy, decorators: [{
+            type: Injectable,
+            args: [{ providedIn: "root" }]
+        }] });
+
+const switchTab = Symbol("geex.switchTab");
+const canLeaveGeexEdit = async (page, current) => {
+    const navigation = inject(Router).currentNavigation();
+    if (navigation?.extras.info === switchTab && inject(RouteReuseStrategy).shouldDetach(current))
+        return true;
+    if (!await page.draft.canLeave())
+        return false;
+    if (navigation)
+        navigation.extras.closeCurrentTab = true;
+    return true;
+};
+function cachedEditor(handle) {
+    const page = handle?.componentRef?.instance;
+    return typeof page?.draft?.canLeave === "function" ? page.draft : undefined;
+}
+/** The editor can finish after its list has already been reattached. */
+class ListInvalidation {
+    location = inject(Location);
+    saved = new Subject();
+    get originKey() {
+        return this.location.getState()?.geexTab?.origin?.key;
+    }
+    static ɵfac = i0.ɵɵngDeclareFactory({ minVersion: "12.0.0", version: "20.3.0", ngImport: i0, type: ListInvalidation, deps: [], target: i0.ɵɵFactoryTarget.Injectable });
+    static ɵprov = i0.ɵɵngDeclareInjectable({ minVersion: "12.0.0", version: "20.3.0", ngImport: i0, type: ListInvalidation, providedIn: "root" });
+}
+i0.ɵɵngDeclareClassMetadata({ minVersion: "12.0.0", version: "20.3.0", ngImport: i0, type: ListInvalidation, decorators: [{
+            type: Injectable,
+            args: [{ providedIn: "root" }]
+        }] });
+class GeexTabService {
+    router = inject(Router);
+    location = inject(Location);
+    reuse = inject(ReuseTabService);
+    policy = inject(GeexTabPolicy);
+    origins = new Map();
+    constructor() {
+        this.router.events.pipe(takeUntilDestroyed()).subscribe(event => {
+            if (!(event instanceof NavigationEnd))
+                return;
+            const context = this.location.getState()?.geexTab;
+            if (context?.url === this.router.url && context.origin?.url?.startsWith("/") && !context.origin.url.startsWith("//")) {
+                this.origins.set(this.currentKey(), context.origin);
+            }
+        });
+    }
+    currentKey() {
+        return this.policy.key(this.router.url, this.router.routerState.snapshot.root);
+    }
+    contextFor(url) {
+        const item = this.reuse.get(url);
+        const key = this.policy.key(url, item?._snapshot);
+        const origin = item ? this.origins.get(key) : undefined;
+        return origin ? { geexTab: { url, origin } } : {};
+    }
+    async open(commands, extras = {}) {
+        const tree = this.router.createUrlTree(commands, extras);
+        const url = this.router.serializeUrl(tree);
+        const item = this.reuse.get(url);
+        const key = this.policy.key(url, item?._snapshot);
+        const retained = item && this.policy.resolve(url, item._snapshot).reuse !== "none" ? this.origins.get(key) : undefined;
+        const origin = retained ?? { key: this.currentKey(), url: this.router.url };
+        return this.router.navigateByUrl(tree, { ...extras, info: switchTab, state: { ...extras.state, geexTab: { url, origin } } });
+    }
+    async activate(url) {
+        return this.router.navigateByUrl(url, { info: switchTab, state: this.contextFor(url) });
+    }
+    async openMenu(url) {
+        const requested = typeof url === "string" ? url : this.router.serializeUrl(url);
+        if (/[?#]/.test(requested))
+            return this.activate(requested);
+        return this.activate(this.reuse.get(requested)?.url ?? requested);
+    }
+    async closeCurrent(options) {
+        const closingUrl = this.router.url;
+        const closingKey = this.currentKey();
+        const restored = this.location.getState()?.geexTab;
+        const origin = restored?.url === closingUrl ? restored.origin : this.origins.get(closingKey);
+        const destination = origin?.key !== closingKey && origin?.url ? origin.url : options.fallbackUrl;
+        const succeeded = await this.router.navigateByUrl(destination, {
+            replaceUrl: true, forceReload: options.refreshOrigin, state: this.contextFor(destination),
+        });
+        if (!succeeded || this.currentKey() === closingKey)
+            return false;
+        this.reuse.close(closingUrl, true);
+        this.origins.delete(closingKey);
+        return true;
+    }
+    async close(url, includeNonCloseable = false) {
+        const item = this.reuse.get(url);
+        if (!item || (!includeNonCloseable && !item.closable))
+            return false;
+        if (this.policy.key(item.url, item._snapshot) === this.currentKey()) {
+            const index = this.reuse.index(url);
+            const adjacent = this.reuse.items[index + 1] ?? this.reuse.items[index - 1];
+            if (!adjacent)
+                return false;
+            return this.closeCurrent({ fallbackUrl: adjacent.url });
+        }
+        const draft = cachedEditor(item._handle);
+        if (draft && (!await draft.canLeave() || this.reuse.get(url) !== item))
+            return false;
+        this.origins.delete(this.policy.key(item.url, item._snapshot));
+        return this.reuse.close(item.url, includeNonCloseable);
+    }
+    async closeOthers(url, rightOnly, includeNonCloseable = false) {
+        const index = this.reuse.index(url);
+        const candidates = this.reuse.items.filter((item, i) => item.url !== url && (!rightOnly || i > index));
+        if (candidates.some(item => this.policy.key(item.url, item._snapshot) === this.currentKey())) {
+            if (!await this.activate(url))
+                return false;
+        }
+        for (const item of candidates) {
+            if (!includeNonCloseable && !item.closable)
+                continue;
+            if (!await this.close(item.url, includeNonCloseable))
+                return false;
+        }
+        return true;
+    }
+    static ɵfac = i0.ɵɵngDeclareFactory({ minVersion: "12.0.0", version: "20.3.0", ngImport: i0, type: GeexTabService, deps: [], target: i0.ɵɵFactoryTarget.Injectable });
+    static ɵprov = i0.ɵɵngDeclareInjectable({ minVersion: "12.0.0", version: "20.3.0", ngImport: i0, type: GeexTabService, providedIn: "root" });
+}
+i0.ɵɵngDeclareClassMetadata({ minVersion: "12.0.0", version: "20.3.0", ngImport: i0, type: GeexTabService, decorators: [{
+            type: Injectable,
+            args: [{ providedIn: "root" }]
+        }], ctorParameters: () => [] });
+
 function geexIsEqual(a, b) {
     if (Object.is(a, b)) {
         return true;
@@ -2041,6 +2210,8 @@ class RoutedComponent extends BusinessComponentBase {
     reuseTabSrv = inject(ReuseTabService);
     route = inject(ActivatedRoute);
     titleSrv = inject(TitleService);
+    tabs = inject(GeexTabService);
+    loadId = 0;
     loadedUrl;
     async ngOnInit() {
         this.defaultParams = Object.fromEntries(Object.entries(this.routeParamsMappings).map(([key, mapping]) => [key, mapping.default]));
@@ -2065,6 +2236,7 @@ class RoutedComponent extends BusinessComponentBase {
         const url = this.router.url;
         if (this.loadedUrl === url && !navigation?.extras?.forceReload)
             return;
+        const load = ++this.loadId;
         this.loadedUrl = url;
         this.loading.set(true);
         try {
@@ -2074,18 +2246,31 @@ class RoutedComponent extends BusinessComponentBase {
                 fragment: await this.route.fragment.firstValuePromise(),
             };
             const params = await this.resolve(routeParams);
+            if (load !== this.loadId)
+                return;
             this.paramsForm.reset(params, { emitEvent: false });
             this.params.set(params);
             await this.beforeOnRouted(params);
+            if (load !== this.loadId)
+                return;
             await this.onRouted(params);
+            if (load !== this.loadId)
+                return;
             await this.afterOnRouted(params);
             const title = this.title();
             if (title && this.router.url === url)
                 this.reuseTabSrv.title = title;
         }
+        catch (error) {
+            if (load === this.loadId)
+                this.loadedUrl = undefined;
+            throw error;
+        }
         finally {
-            this.loading.set(false);
-            this.cdr.detectChanges();
+            if (load === this.loadId) {
+                this.loading.set(false);
+                this.cdr.markForCheck();
+            }
         }
     }
     beforeOnRouted(_params) { }
@@ -2115,7 +2300,7 @@ class RoutedComponent extends BusinessComponentBase {
         const { pathParams, queryParams, fragment } = this.paramsToRouteParams(this.paramsForm.value);
         // Existing path parameters are already part of the URL. Repeating them creates matrix parameters.
         const changed = Object.entries(pathParams ?? {}).some(([key, value]) => String(value) !== this.route.snapshot.paramMap.get(key));
-        this.router.navigate(changed ? [".", pathParams] : ["."], {
+        return this.router.navigate(changed ? [".", pathParams] : ["."], {
             relativeTo: this.route,
             queryParams,
             fragment,
@@ -2168,6 +2353,16 @@ class RoutedListComponent extends RoutedComponent {
         const selected = new Set(this.selectedData().map(row => row.id ?? row));
         return this.data().length > 0 && this.data().every(row => selected.has(row.id ?? row));
     }, ...(ngDevMode ? [{ debugName: "allSelected" }] : []));
+    constructor() {
+        super();
+        const policy = inject(GeexTabPolicy);
+        inject(ListInvalidation).saved.pipe(takeUntilDestroyed()).subscribe(key => {
+            if (!this.loadedUrl || policy.key(this.loadedUrl, this.route.snapshot) !== key)
+                return;
+            this.loadedUrl = undefined;
+            void this.handleRouteReload();
+        });
+    }
     /** Only the request for the active route may replace rows or clear selection. */
     setPage(params, page) {
         if (params !== this.params())
@@ -2238,209 +2433,107 @@ class RoutedListComponent extends RoutedComponent {
         await this.refresh();
         return true;
     }
-    static ɵfac = i0.ɵɵngDeclareFactory({ minVersion: "12.0.0", version: "20.3.0", ngImport: i0, type: RoutedListComponent, deps: null, target: i0.ɵɵFactoryTarget.Component });
+    static ɵfac = i0.ɵɵngDeclareFactory({ minVersion: "12.0.0", version: "20.3.0", ngImport: i0, type: RoutedListComponent, deps: [], target: i0.ɵɵFactoryTarget.Component });
     static ɵcmp = i0.ɵɵngDeclareComponent({ minVersion: "14.0.0", version: "20.3.0", type: RoutedListComponent, isStandalone: true, selector: "ng-component", usesInheritance: true, ngImport: i0, template: "", isInline: true });
 }
 i0.ɵɵngDeclareClassMetadata({ minVersion: "12.0.0", version: "20.3.0", ngImport: i0, type: RoutedListComponent, decorators: [{
             type: Component,
             args: [{ template: "", standalone: true }]
-        }] });
-
-const GEEX_TAB_DEFAULTS = new InjectionToken("GEEX_TAB_DEFAULTS", {
-    providedIn: "root", factory: () => ({ menu: "path", other: "full" }),
-});
-const serializer = new DefaultUrlSerializer();
-function geexTabPath(url) {
-    const tree = serializer.parse(url);
-    return serializer.serialize(new UrlTree(tree.root));
-}
-function geexTabKey(url, policy) {
-    const tree = serializer.parse(url);
-    const query = {};
-    if (policy.reuse !== "path") {
-        const keys = policy.reuse === "query" && policy.queryKeys ? policy.queryKeys : Object.keys(tree.queryParams);
-        for (const key of [...new Set(keys)].sort()) {
-            if (Object.prototype.hasOwnProperty.call(tree.queryParams, key))
-                query[key] = tree.queryParams[key];
-        }
-    }
-    return serializer.serialize(new UrlTree(tree.root, query, policy.reuse === "full" || policy.reuse === "none" ? tree.fragment : null));
-}
-class GeexTabPolicy {
-    menus = inject(MenuService);
-    defaults = inject(GEEX_TAB_DEFAULTS);
-    resolve(url, snapshot) {
-        while (snapshot?.firstChild)
-            snapshot = snapshot.firstChild;
-        const data = snapshot?.routeConfig?.data;
-        if (data?.["tab"])
-            return data["tab"];
-        if (data?.["reuse"] === false)
-            return { reuse: "none" };
-        const path = geexTabPath(url);
-        const menu = this.menus.getPathByUrl(path, false)?.some(item => item.link && geexTabPath(item.link) === path);
-        return { reuse: menu ? this.defaults.menu : this.defaults.other };
-    }
-    key(url, snapshot) {
-        return geexTabKey(url, this.resolve(url, snapshot));
-    }
-    static ɵfac = i0.ɵɵngDeclareFactory({ minVersion: "12.0.0", version: "20.3.0", ngImport: i0, type: GeexTabPolicy, deps: [], target: i0.ɵɵFactoryTarget.Injectable });
-    static ɵprov = i0.ɵɵngDeclareInjectable({ minVersion: "12.0.0", version: "20.3.0", ngImport: i0, type: GeexTabPolicy, providedIn: "root" });
-}
-i0.ɵɵngDeclareClassMetadata({ minVersion: "12.0.0", version: "20.3.0", ngImport: i0, type: GeexTabPolicy, decorators: [{
-            type: Injectable,
-            args: [{ providedIn: "root" }]
-        }] });
-
-class GeexTabService {
-    router = inject(Router);
-    location = inject(Location);
-    reuse = inject(ReuseTabService);
-    policy = inject(GeexTabPolicy);
-    origins = new Map();
-    constructor() {
-        this.router.events.pipe(takeUntilDestroyed()).subscribe(event => {
-            if (!(event instanceof NavigationEnd))
-                return;
-            const context = this.location.getState()?.geexTab;
-            if (context?.url === this.router.url && context.origin?.url?.startsWith("/") && !context.origin.url.startsWith("//")) {
-                this.origins.set(this.currentKey(), context.origin);
-            }
-        });
-    }
-    currentKey() {
-        return this.policy.key(this.router.url, this.router.routerState.snapshot.root);
-    }
-    contextFor(url) {
-        const item = this.reuse.get(url);
-        const key = this.policy.key(url, item?._snapshot);
-        const origin = item ? this.origins.get(key) : undefined;
-        return origin ? { geexTab: { url, origin } } : {};
-    }
-    async open(commands, extras = {}) {
-        const tree = this.router.createUrlTree(commands, extras);
-        const url = this.router.serializeUrl(tree);
-        const item = this.reuse.get(url);
-        const key = this.policy.key(url, item?._snapshot);
-        const retained = item && this.policy.resolve(url, item._snapshot).reuse !== "none" ? this.origins.get(key) : undefined;
-        const origin = retained ?? { key: this.currentKey(), url: this.router.url };
-        return this.router.navigateByUrl(tree, { ...extras, state: { ...extras.state, geexTab: { url, origin } } });
-    }
-    async activate(url) {
-        return this.router.navigateByUrl(url, { state: this.contextFor(url) });
-    }
-    async openMenu(url) {
-        const requested = typeof url === "string" ? url : this.router.serializeUrl(url);
-        if (/[?#]/.test(requested))
-            return this.activate(requested);
-        return this.activate(this.reuse.get(requested)?.url ?? requested);
-    }
-    async closeCurrent(options) {
-        const closingUrl = this.router.url;
-        const closingKey = this.currentKey();
-        const restored = this.location.getState()?.geexTab;
-        const origin = restored?.url === closingUrl ? restored.origin : this.origins.get(closingKey);
-        const destination = origin?.key !== closingKey && origin?.url ? origin.url : options.fallbackUrl;
-        const succeeded = await this.router.navigateByUrl(destination, {
-            replaceUrl: true, forceReload: options.refreshOrigin, state: this.contextFor(destination),
-        });
-        if (!succeeded || this.currentKey() === closingKey)
-            return false;
-        this.reuse.close(closingUrl, true);
-        this.origins.delete(closingKey);
-        return true;
-    }
-    async close(url, includeNonCloseable = false) {
-        const item = this.reuse.get(url);
-        if (!item || (!includeNonCloseable && !item.closable))
-            return false;
-        if (this.policy.key(item.url, item._snapshot) === this.currentKey()) {
-            const index = this.reuse.index(url);
-            const adjacent = this.reuse.items[index + 1] ?? this.reuse.items[index - 1];
-            if (!adjacent)
-                return false;
-            return this.closeCurrent({ fallbackUrl: adjacent.url });
-        }
-        this.origins.delete(this.policy.key(item.url, item._snapshot));
-        return this.reuse.close(item.url, includeNonCloseable);
-    }
-    async closeOthers(url, rightOnly, includeNonCloseable = false) {
-        const index = this.reuse.index(url);
-        const candidates = this.reuse.items.filter((item, i) => item.url !== url && (!rightOnly || i > index));
-        if (candidates.some(item => this.policy.key(item.url, item._snapshot) === this.currentKey())) {
-            if (!await this.activate(url))
-                return false;
-        }
-        for (const item of candidates)
-            await this.close(item.url, includeNonCloseable);
-        return true;
-    }
-    static ɵfac = i0.ɵɵngDeclareFactory({ minVersion: "12.0.0", version: "20.3.0", ngImport: i0, type: GeexTabService, deps: [], target: i0.ɵɵFactoryTarget.Injectable });
-    static ɵprov = i0.ɵɵngDeclareInjectable({ minVersion: "12.0.0", version: "20.3.0", ngImport: i0, type: GeexTabService, providedIn: "root" });
-}
-i0.ɵɵngDeclareClassMetadata({ minVersion: "12.0.0", version: "20.3.0", ngImport: i0, type: GeexTabService, decorators: [{
-            type: Injectable,
-            args: [{ providedIn: "root" }]
         }], ctorParameters: () => [] });
 
-class RoutedEditComponent extends RoutedComponent {
+/** Bind after loading the record. The reader must include non-form state such as permission selections. */
+class GeexEditDraft {
+    unsavedConfirmTitle;
+    route = inject(ActivatedRoute);
+    router = inject(Router);
     tabs = inject(GeexTabService);
+    lists = inject(ListInvalidation);
+    modal = inject(NzModalService);
+    lifetime = inject(DestroyRef);
+    saving = signal(false, ...(ngDevMode ? [{ debugName: "saving" }] : []));
+    pending = this.saving.asReadonly();
+    binding;
+    confirmation;
+    constructor(unsavedConfirmTitle = () => "当前页面内容未保存, 确定离开?") {
+        this.unsavedConfirmTitle = unsavedConfirmTitle;
+    }
+    bind(read, pristine) {
+        this.binding = { read, pristine, baseline: cloneDeep(read()) };
+        pristine?.();
+    }
+    get original() {
+        return cloneDeep(this.binding?.baseline);
+    }
+    get dirty() {
+        return !!this.binding && !isEqual(this.binding.read(), this.binding.baseline);
+    }
+    async canLeave() {
+        if (this.pending())
+            return false;
+        if (!this.dirty)
+            return true;
+        // Discard by destroying the tab only after navigation succeeds.
+        this.confirmation ??= new Promise(resolve => {
+            this.modal.confirm({
+                nzTitle: this.unsavedConfirmTitle(),
+                nzOnOk: () => resolve(true),
+                nzOnCancel: () => resolve(false),
+            });
+        }).finally(() => this.confirmation = undefined);
+        return this.confirmation;
+    }
+    async save(execute, fallbackUrl) {
+        const binding = this.binding;
+        if (!binding || this.pending())
+            return;
+        const origin = this.lists.originKey;
+        const submitted = cloneDeep(binding.read());
+        this.saving.set(true);
+        try {
+            if (!await execute(cloneDeep(submitted), cloneDeep(binding.baseline)))
+                return;
+            if (origin)
+                this.lists.saved.next(origin);
+            if (this.lifetime.destroyed || binding !== this.binding)
+                return;
+            binding.baseline = submitted;
+            if (this.dirty)
+                return;
+            binding.pristine?.();
+        }
+        finally {
+            this.saving.set(false);
+        }
+        // A detached editor can finish in the background. Never navigate a different tab.
+        let active = this.router.routerState.root;
+        while (active && active !== this.route)
+            active = active.firstChild;
+        if (active && !this.router.currentNavigation()) {
+            await this.tabs.closeCurrent({ fallbackUrl, refreshOrigin: true });
+        }
+    }
+}
+class RoutedEditComponent extends RoutedComponent {
+    draft = new GeexEditDraft();
     entity;
     entityForm;
-    originalValue;
     bindForm(form) {
         this.entityForm = form;
-        this.originalValue = cloneDeep(form.value);
+        this.draft.bind(() => form.value, () => form.markAsPristine());
+    }
+    get fallbackUrl() {
+        const tree = this.router.createUrlTree([this.params().id ? "../../" : "../"], { relativeTo: this.route });
+        return this.router.serializeUrl(tree);
     }
     async close() {
-        if (await this.closableCheck()) {
-            await this.back();
-        }
-    }
-    closableCheck() {
-        if (!this.isEntityDirty()) {
-            return Promise.resolve(true);
-        }
-        return new Promise((resolve) => {
-            this.nzModalSrv.confirm({
-                nzTitle: this.unsavedConfirmTitle(),
-                nzOnOk: async () => {
-                    this.entityForm?.reset(cloneDeep(this.originalValue));
-                    this.entityForm?.markAsPristine();
-                    resolve(true);
-                },
-                nzOnCancel: () => {
-                    resolve(false);
-                },
-            });
-        });
-    }
-    isEntityDirty() {
-        return !isEqual(this.entityForm?.value, this.originalValue);
-    }
-    unsavedConfirmTitle() {
-        return "当前页面内容未保存，确定离开？";
-    }
-    async back(reload = false) {
-        if (reload) {
-            this.originalValue = cloneDeep(this.entityForm?.value);
-            this.entityForm?.markAsPristine();
-            const fallback = this.router.createUrlTree([this.params().id ? "../../" : "../"], { relativeTo: this.route });
-            await this.tabs.closeCurrent({ fallbackUrl: this.router.serializeUrl(fallback), refreshOrigin: true });
-        }
-        else {
-            this.location.back();
-        }
+        await this.tabs.closeCurrent({ fallbackUrl: this.fallbackUrl });
     }
     static ɵfac = i0.ɵɵngDeclareFactory({ minVersion: "12.0.0", version: "20.3.0", ngImport: i0, type: RoutedEditComponent, deps: null, target: i0.ɵɵFactoryTarget.Component });
     static ɵcmp = i0.ɵɵngDeclareComponent({ minVersion: "14.0.0", version: "20.3.0", type: RoutedEditComponent, isStandalone: true, selector: "ng-component", usesInheritance: true, ngImport: i0, template: "", isInline: true });
 }
 i0.ɵɵngDeclareClassMetadata({ minVersion: "12.0.0", version: "20.3.0", ngImport: i0, type: RoutedEditComponent, decorators: [{
             type: Component,
-            args: [{
-                    template: "",
-                    standalone: true,
-                }]
+            args: [{ template: "", standalone: true }]
         }] });
 
 /**
@@ -2662,7 +2755,20 @@ class GeexReuseTabService extends ReuseTabService {
                 }
             }
         }
-        super.saveCache(snapshot, handle, pos);
+        // Delon evicts the first closable tab at its cache limit without running route guards.
+        const protectedItems = this.items.filter(entry => {
+            const draft = cachedEditor(entry._handle);
+            return entry.closable && draft && (draft.pending() || draft.dirty);
+        });
+        try {
+            for (const entry of protectedItems)
+                entry.closable = false;
+            super.saveCache(snapshot, handle, pos);
+        }
+        finally {
+            for (const entry of protectedItems)
+                entry.closable = true;
+        }
         const item = this.get(url);
         item.tabPolicy = this.policy.resolve(url, snapshot);
         item.tabKey = geexTabKey(url, item.tabPolicy);
@@ -3570,5 +3676,5 @@ function bindGeexGlobal() {
  * Generated bundle index. Do not edit.
  */
 
-export { BusinessComponentBase, DebuggerBlockerService, EditPageLayoutComponent, ExtensionModule, GEEX_AFTER_LOGIN_NAVIGATE, GEEX_API_BASE_URL, GEEX_APOLLO_CACHE, GEEX_APOLLO_TYPE_POLICY_CONTRIBUTIONS, GEEX_APP_MENU_SETTING, GEEX_APP_NAME_SETTING, GEEX_APP_PERMISSION, GEEX_BLOCK_DEBUGGER, GEEX_CANCEL_AUTHENTICATION_DOCUMENT, GEEX_DEFAULT_HTTP_STATUS_MESSAGES, GEEX_DEFAULT_MENUS, GEEX_EXCEPTION_403_PROFILE_LABEL, GEEX_EXCEPTION_403_PROFILE_PATH, GEEX_EXCEPTION_500_PATH, GEEX_EXCEPTION_LOGIN_PATH, GEEX_HTTP_STATUS_MESSAGES, GEEX_I18N, GEEX_I18N_PACKS, GEEX_I18N_SERVICE, GEEX_LOCALIZATION_DATA_SETTING, GEEX_LOCALIZATION_LANGUAGE_SETTING, GEEX_LOGIN_PATH, GEEX_MENU_CONTRIBUTIONS, GEEX_MOBILE_PATH_SUFFIX, GEEX_MODULE_CONTRIBUTIONS, GEEX_PROFILE_LABEL, GEEX_PROFILE_PATH, GEEX_SESSION_TERMINATED_COPY, GEEX_STARTUP_OPTIONS, GEEX_SUPER_ADMIN_USER_ID, GEEX_TAB_DEFAULTS, Geex, GeexAuthLogout, GeexHttpInterceptor, GeexI18nService, GeexMutation, GeexReuseTabService, GeexReuseTabStrategy, GeexRouter, GeexStartupService, GeexSubscriptionConnection, GeexTabMenuDirective, GeexTabPolicy, GeexTabService, GeexTabsDirective, GeexTranslateLoader, I18N, GeexI18nService as I18NService, ListPageLayoutComponent, ListPageParams, ModalComponentBase, RoutedComponent, RoutedEditComponent, RoutedListComponent, SILENT_REQUEST, SilentApollo, TreeTableComponentBase, applyEnvironmentOverrides, assert, assertIsArray, assertIsDefined, assertIsNotArray, bindGeexGlobal, cancelAuthenticationMutation, changedFields, computedAsync, configGeex, createGeexGraphqlErrorLink, createGeexHttpApolloOptions, createGeexInMemoryCache, createGeexSilentContextLink, createGeexUploadHttpLink, createGeexUriLink, createGeexWsApolloOptions, createUiModule, deepProxy, deepSignal, extract, geex, geexApolloDefaultOptions, geexDefaultTypePolicies, geexTabKey, geexTabPath, guardedSignal, isGeexSilentOperation, isRecord, loadEnvironmentOverrides, mergeGeexI18nPacks, provideGeex, provideGeexApollo, provideGeexApolloTypePolicies, provideGeexCommon, provideGeexDelonBase, provideGeexExtensions, provideGeexHttp, provideGeexI18n, provideGeexMenus, provideGeexModuleContribution, provideGeexStartup, exports$1 as rison };
+export { BusinessComponentBase, DebuggerBlockerService, EditPageLayoutComponent, ExtensionModule, GEEX_AFTER_LOGIN_NAVIGATE, GEEX_API_BASE_URL, GEEX_APOLLO_CACHE, GEEX_APOLLO_TYPE_POLICY_CONTRIBUTIONS, GEEX_APP_MENU_SETTING, GEEX_APP_NAME_SETTING, GEEX_APP_PERMISSION, GEEX_BLOCK_DEBUGGER, GEEX_CANCEL_AUTHENTICATION_DOCUMENT, GEEX_DEFAULT_HTTP_STATUS_MESSAGES, GEEX_DEFAULT_MENUS, GEEX_EXCEPTION_403_PROFILE_LABEL, GEEX_EXCEPTION_403_PROFILE_PATH, GEEX_EXCEPTION_500_PATH, GEEX_EXCEPTION_LOGIN_PATH, GEEX_HTTP_STATUS_MESSAGES, GEEX_I18N, GEEX_I18N_PACKS, GEEX_I18N_SERVICE, GEEX_LOCALIZATION_DATA_SETTING, GEEX_LOCALIZATION_LANGUAGE_SETTING, GEEX_LOGIN_PATH, GEEX_MENU_CONTRIBUTIONS, GEEX_MOBILE_PATH_SUFFIX, GEEX_MODULE_CONTRIBUTIONS, GEEX_PROFILE_LABEL, GEEX_PROFILE_PATH, GEEX_SESSION_TERMINATED_COPY, GEEX_STARTUP_OPTIONS, GEEX_SUPER_ADMIN_USER_ID, GEEX_TAB_DEFAULTS, Geex, GeexAuthLogout, GeexEditDraft, GeexHttpInterceptor, GeexI18nService, GeexMutation, GeexReuseTabService, GeexReuseTabStrategy, GeexRouter, GeexStartupService, GeexSubscriptionConnection, GeexTabMenuDirective, GeexTabPolicy, GeexTabService, GeexTabsDirective, GeexTranslateLoader, I18N, ListPageLayoutComponent, ListPageParams, ModalComponentBase, RoutedComponent, RoutedEditComponent, RoutedListComponent, SILENT_REQUEST, SilentApollo, TreeTableComponentBase, applyEnvironmentOverrides, assert, assertIsArray, assertIsDefined, assertIsNotArray, bindGeexGlobal, canLeaveGeexEdit, cancelAuthenticationMutation, changedFields, computedAsync, configGeex, createGeexGraphqlErrorLink, createGeexHttpApolloOptions, createGeexInMemoryCache, createGeexSilentContextLink, createGeexUploadHttpLink, createGeexUriLink, createGeexWsApolloOptions, createUiModule, deepProxy, deepSignal, extract, geex, geexApolloDefaultOptions, geexDefaultTypePolicies, geexTabKey, geexTabPath, guardedSignal, isGeexSilentOperation, isRecord, loadEnvironmentOverrides, mergeGeexI18nPacks, passwordDigest, provideGeexApollo, provideGeexApolloTypePolicies, provideGeexCommon, provideGeexDelonBase, provideGeexExtensions, provideGeexHttp, provideGeexI18n, provideGeexMenus, provideGeexModuleContribution, provideGeexStartup, exports$1 as rison };
 //# sourceMappingURL=geexcode-geex-angular.mjs.map

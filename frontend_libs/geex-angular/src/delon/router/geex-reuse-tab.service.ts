@@ -2,6 +2,7 @@ import { DestroyRef, inject, Injectable, Injector } from "@angular/core";
 import { takeUntilDestroyed } from "@angular/core/rxjs-interop";
 import { ActivatedRouteSnapshot, DetachedRouteHandle, NavigationCancel, NavigationError, NavigationEnd, Router } from "@angular/router";
 import { REUSE_TAB_CACHED_MANAGER, ReuseTabCached, ReuseTabService } from "@delon/abc/reuse-tab";
+import { cachedEditor } from "./geex-tab.service";
 import { GeexTabOptions, GeexTabPolicy, geexTabKey } from "./geex-tab-policy";
 
 export interface GeexTabCached extends ReuseTabCached {
@@ -60,7 +61,17 @@ export class GeexReuseTabService extends ReuseTabService {
         }
       }
     }
-    super.saveCache(snapshot, handle, pos);
+    // Delon evicts the first closable tab at its cache limit without running route guards.
+    const protectedItems = this.items.filter(entry => {
+      const draft = cachedEditor(entry._handle);
+      return entry.closable && draft && (draft.pending() || draft.dirty);
+    });
+    try {
+      for (const entry of protectedItems) entry.closable = false;
+      super.saveCache(snapshot, handle, pos);
+    } finally {
+      for (const entry of protectedItems) entry.closable = true;
+    }
     const item = this.get(url)!;
     item.tabPolicy = this.policy.resolve(url, snapshot);
     item.tabKey = geexTabKey(url, item.tabPolicy);

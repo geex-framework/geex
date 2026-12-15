@@ -8,7 +8,7 @@ import { GEEX_I18N, geex, GeexMutation } from "@geexcode/geex-angular";
 import { CaptchaProvider } from "@geexcode/geex-extensions-captcha";
 import { SharedModule } from "@/shared/shared.module";
 import { registerAndSignIn } from "../graphql/operations.gql";
-import SparkMD5 from "spark-md5";
+import { passwordDigest } from "@geexcode/geex-angular";
 @Component({
   selector: "auth-register",
   templateUrl: "./register.page.html",
@@ -141,7 +141,7 @@ export class UserRegisterComponent implements OnDestroy {
     this.submitting.set(true);
     try {
       const phoneNumber = this.mobile.value;
-      const password = SparkMD5.hash(this.password.value);
+      const password = passwordDigest(this.password.value);
       const valid = await this.mutation.run(
         () => geex.captcha.validateCaptcha({
           captchaProvider: CaptchaProvider.Sms,

@@ -1,11 +1,10 @@
-import { EditPageLayoutComponent, GeexMutation } from "@geexcode/geex-angular";
-import { ChangeDetectorRef, Component, inject, OnInit, signal } from "@angular/core";
+import { EditPageLayoutComponent, GeexMutation, GeexEditDraft, GeexTabService } from "@geexcode/geex-angular";
+import { ChangeDetectorRef, Component, inject, OnInit } from "@angular/core";
 import { FormArray, FormControl, FormGroup, Validators } from "@angular/forms";
-import { ActivatedRoute, Router } from "@angular/router";
+import { ActivatedRoute } from "@angular/router";
 import { GEEX_I18N } from "@geexcode/geex-angular";
 import { Apollo } from "apollo-angular";
 import { NzMessageService } from "ng-zorro-antd/message";
-import { NzModalService } from "ng-zorro-antd/modal";
 
 import { ApprovalFlowNodesEditorComponent, ApprovalFlowNodeFormValue, createApprovalFlowNodeGroup } from "../../components/nodes-editor";
 import { approvalFlowById, editApprovalFlow } from "../../graphql/operations.gql";
@@ -24,16 +23,21 @@ export class InboxEditPage implements OnInit {
   private readonly apollo = inject(Apollo);
   private readonly route = inject(ActivatedRoute);
   private readonly message = inject(NzMessageService);
-  private readonly modal = inject(NzModalService);
   private readonly cdr = inject(ChangeDetectorRef);
-  readonly router = inject(Router);
-  readonly id = this.route.snapshot.paramMap.get("id");
-  readonly saving = signal(false);
+  private readonly tabs = inject(GeexTabService);
+  id = this.route.snapshot.paramMap.get("id");
   readonly form = new FormGroup({
     name: new FormControl("", { nonNullable: true, validators: Validators.required }),
     description: new FormControl("", { nonNullable: true, validators: Validators.required }),
     nodes: new FormArray<FormGroup>([]),
   });
+
+  readonly draft = new GeexEditDraft<ReturnType<typeof this.form.getRawValue>>(() => this.I18N.ApprovalFlows.unsavedLeaveConfirm);
+  readonly saving = this.draft.pending;
+
+  private bindDraft(): void {
+    this.draft.bind(() => this.form.getRawValue(), () => this.form.markAsPristine());
+  }
 
   get nodes(): FormArray {
     return this.form.controls.nodes;
@@ -41,7 +45,7 @@ export class InboxEditPage implements OnInit {
 
   async ngOnInit(): Promise<void> {
     if (!this.id) {
-      await this.router.navigate(["/approval-flows/inbox"]);
+      await this.tabs.closeCurrent({ fallbackUrl: "/approval-flows/inbox" });
       return;
     }
     const result = await this.apollo
@@ -54,12 +58,12 @@ export class InboxEditPage implements OnInit {
     const flow = result.data.approvalFlowById;
     if (!flow) {
       this.message.error(this.I18N.ApprovalFlows.notFound);
-      await this.router.navigate(["/approval-flows/inbox"]);
+      await this.tabs.closeCurrent({ fallbackUrl: "/approval-flows/inbox" });
       return;
     }
     if (!flow.canEdit || !flow.canEditForm) {
       this.message.error(this.I18N.ApprovalFlows.cannotEdit);
-      await this.returnToDetail();
+      await this.cancel();
       return;
     }
     this.form.patchValue({
@@ -89,24 +93,16 @@ export class InboxEditPage implements OnInit {
         );
       }
     }
-    this.form.markAsPristine();
+    this.bindDraft();
     this.cdr.markForCheck();
   }
 
-  private returnToDetail(refresh = false) {
-    return this.router.navigate(["/approval-flows/inbox", this.id], {
-      queryParamsHandling: "preserve",
-      replaceUrl: true,
-      closeCurrentTab: true,
-      forceReload: refresh,
-    });
+  private get fallbackUrl(): string {
+    return "/approval-flows/inbox/" + this.id;
   }
 
   async cancel(): Promise<void> {
-    if (!(await this.confirmLeaveIfDirty())) {
-      return;
-    }
-    await this.returnToDetail();
+    await this.tabs.closeCurrent({ fallbackUrl: this.fallbackUrl });
   }
 
   async submit(): Promise<void> {
@@ -117,14 +113,13 @@ export class InboxEditPage implements OnInit {
       }
       return;
     }
-    const value = this.form.getRawValue();
-    this.saving.set(true);
-    try {
+    const id = this.id;
+    await this.draft.save(async value => {
       if (!(await this.mutation.run(
         editApprovalFlow,
         {
           request: {
-            id: this.id,
+            id,
             name: value.name,
             description: value.description,
             nodes: value.nodes.map((node: ApprovalFlowNodeFormValue, index: number) => ({
@@ -138,26 +133,10 @@ export class InboxEditPage implements OnInit {
             })),
           },
         },
-        data => !!data.editApprovalFlow?.id,
-      ))) return;
-      this.form.markAsPristine();
+        data => data.editApprovalFlow?.id === id,
+      ))) return false;
       this.message.success(this.I18N.ApprovalFlows.saveSuccess);
-      await this.returnToDetail(true);
-    } finally {
-      this.saving.set(false);
-    }
-  }
-
-  private confirmLeaveIfDirty(): Promise<boolean> {
-    if (!this.form.dirty) {
-      return Promise.resolve(true);
-    }
-    return new Promise(resolve => {
-      this.modal.confirm({
-        nzTitle: this.I18N.ApprovalFlows.unsavedLeaveConfirm,
-        nzOnOk: () => resolve(true),
-        nzOnCancel: () => resolve(false),
-      });
-    });
+      return true;
+    }, this.fallbackUrl);
   }
 }

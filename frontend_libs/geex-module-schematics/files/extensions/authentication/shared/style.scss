@@ -328,6 +328,35 @@
   }
 }
 
+// ============== 验证码行 (登录图形码 / 注册短信码共用) ==============
+.captcha-row {
+  @include flex-between;
+  gap: $spacing-md;
+  align-items: stretch;
+
+  .captcha-input {
+    flex: 1;
+    min-width: 0;
+  }
+
+  .captcha-button.ant-btn {
+    flex-shrink: 0;
+    width: 140px;
+
+    &:has(img) {
+      padding: 0;
+      overflow: hidden;
+
+      img {
+        display: block;
+        width: 100%;
+        height: 100%;
+        object-fit: cover;
+      }
+    }
+  }
+}
+
 // ============== 通用按钮样式 ==============
 .auth-button {
   &.ant-btn {

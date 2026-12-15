@@ -44,7 +44,7 @@
     control.setValue(control.value.filter((_: unknown, i: number) => i !== index));
   }
 
-  get unsaved() { return this.isEntityDirty(); }
+  get unsaved() { return this.draft.dirty; }
 
   async transition(action: "submit" | "approve" | "reject" | "withdraw") {
     if (!this.entity || this.unsaved || this.mutation.pending()) return;
@@ -56,5 +56,5 @@
       reject: () => this.mutation.run(rejectPurchaseOrder, variables, d => d.rejectPurchaseOrder?.id === id && d.rejectPurchaseOrder.status === PurchaseStatus.Rejected),
       withdraw: () => this.mutation.run(withdrawPurchaseOrder, variables, d => d.withdrawPurchaseOrder?.id === id && d.withdrawPurchaseOrder.status === PurchaseStatus.Draft),
     })[action]();
-    if (result) this.refresh();
+    if (result && !this.unsaved) await this.refresh();
   }

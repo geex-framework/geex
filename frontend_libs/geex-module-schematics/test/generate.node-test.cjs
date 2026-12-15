@@ -138,3 +138,68 @@ test("extension page editors share the generated layout and preserve their actio
     if (file.startsWith("settings/")) assert.match(template, /<button editActions\b[^>]*\(click\)="resetValue\(\)"/, file);
   }
 });
+
+test("checks actual generated business bindings even when both permission names still occur", async t => {
+  const { checkModules } = await import("../bin/modules.mjs");
+  const tree = await run(host());
+  const dir = fs.mkdtempSync(path.join(require("node:os").tmpdir(), "geex-business-"));
+  t.after(() => fs.rmSync(dir, { force: true, recursive: true }));
+  for (const relative of tree.files) {
+    const target = path.join(dir, relative);
+    fs.mkdirSync(path.dirname(target), { recursive: true });
+    fs.writeFileSync(target, tree.read(relative));
+  }
+  const admin = path.join(dir, "client/admin/ClientApp");
+  const inspect = () => {
+    const checks = [];
+    checkModules({ root: dir, admin, manifest: {} }, (id, ok, message) => {
+      if (id === "business.inventory") checks.push({ ok, message });
+    });
+    assert.equal(checks.length, 1);
+    return checks[0];
+  };
+  assert.equal(inspect().ok, true, inspect().message);
+  const module = root + "/inventory/";
+  const key = "inventory_mutation_createProduct";
+  for (const [file, old, wrong, expected] of [
+    [root + "/module-registry.ts", 'from "./inventory"', 'from "./other"', /registry/],
+    [root + "/module-registry.ts", "m.inventoryRoutes", "m.otherRoutes", /loadChildren/],
+    [module + "inventory.routes.ts", key, "inventory_mutation_editProduct", /route/],
+    [module + "inventory.routes.ts", "canDeactivate: [canLeaveGeexEdit]", "canDeactivate: []", /guard/],
+    [module + "index.ts", 'link: "/inventory"', 'link: "/other"', /menu/],
+    [module + "i18n/en-US.ts", key, key + "_obsolete", /en-US/],
+    [module + "graphql/operations.gql", "skip: $skip, take: $take", "skip: $take, take: $skip", /skip/],
+    [module + "graphql/operations.gql", "createProduct(request:", "editProduct(request:", /createProduct/],
+    [server + "/Inventory.Permission.cs", "mutation_createProduct", "mutation_editProduct", /Permission.Create/],
+    [server + "/Gql/Product.Mutation.cs", "InventoryPermission.Edit", "InventoryPermission.Create", /EditProduct/],
+    [server + "/Gql/Product.Query.cs", "ProductById(default!)", "Product(default!)", /ProductById/],
+    ["server/Acme.Core/Core.Module.cs", "InventoryModule", "OtherModule", /DependsOn/],
+    ["server/Acme.Core/Acme.Core.csproj", "Acme.Inventory.Core.csproj", "Missing.csproj", /ProjectReference/],
+  ]) {
+    const target = path.join(dir, file);
+    const source = fs.readFileSync(target, "utf8");
+    assert.ok(source.includes(old), file + " / " + old);
+    const comment = file.endsWith(".gql") ? "# " + old : file.endsWith(".csproj") ? "<!--" + old + "-->" : "// " + old;
+    fs.writeFileSync(target, source.replace(old, wrong) + "\n" + comment);
+    const problem = inspect();
+    assert.equal(problem.ok, false, file + " / " + old);
+    assert.match(problem.message, expected);
+    fs.writeFileSync(target, source);
+  }
+});
+
+test("Page and optional nullable values use distinct query, draft and form bindings", async () => {
+  const tree = await run(host(), {
+    ...spec, entity: "Page", fields: [name, { ...name, name: "Comment", create: "optional", filter: false }],
+  });
+  const pages = root + "/inventory/pages/";
+  const list = tree.readText(pages + "list.page.ts");
+  assert.match(list, /page as listQuery/);
+  assert.match(list, /query: listQuery/);
+  assert.match(list, /this.tabs.open\(/);
+  const edit = tree.readText(pages + "edit.page.ts");
+  assert.match(edit, /this.draft.save\(/);
+  assert.match(edit, /changedFields\(editable\(original\), editable\(value\)\)/);
+  assert.match(edit, /item\?\.comment != null \? \[Validators.required/);
+  assert.match(tree.readText(pages + "edit.page.html"), /nzRequired\]="entity\?\.comment != null"/);
+});

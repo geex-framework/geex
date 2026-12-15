@@ -2,7 +2,7 @@ import { Injector } from "@angular/core";
 import { Apollo } from "apollo-angular";
 import { firstValueFrom } from "rxjs";
 import { GQL_JOB_STATE } from "./graphql";
-import type { BackgroundJobModule, JobStateItem } from "./background-job.types";
+import type { BackgroundJobModule } from "./background-job.types";
 
 export function createBackgroundJobModule(injector: Injector): BackgroundJobModule {
   const apollo = () => injector.get(Apollo);
@@ -14,9 +14,7 @@ export function createBackgroundJobModule(injector: Injector): BackgroundJobModu
     async loadJobStates(options = {}) {
       const filter = options.jobName ? { jobName: { eq: options.jobName } } : undefined;
       const res = await firstValueFrom(
-        apollo().query<{
-          jobState: { items: JobStateItem[]; totalCount: number };
-        }>({
+        apollo().query({
           query: GQL_JOB_STATE,
           variables: {
             skip: options.skip ?? 0,

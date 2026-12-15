@@ -5,7 +5,6 @@ import { NzSelectComponent, type NzSelectOptionInterface } from "ng-zorro-antd/s
 import { map } from "rxjs/operators";
 
 import { usersCache } from "../graphql/user.operations.gql";
-import type { usersCacheResult, usersCacheVariables } from "../graphql/user.operations.gql";
 
 @Directive({
   selector: "[user-select]",
@@ -52,7 +51,7 @@ export class UserSelectDirective implements OnInit {
     this.host.nzLoading = true;
     try {
       const options = await this.apollo
-        .query<usersCacheResult, usersCacheVariables>({
+        .query({
           query: usersCache,
           variables: {},
           fetchPolicy: "cache-first",

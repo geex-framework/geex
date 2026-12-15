@@ -207,11 +207,7 @@ export class GeexUploadComponent implements ControlValueAccessor {
       },
     });
 
-    const blobs = (data as { blobObjects: { items: Array<Record<string, unknown>> } } | undefined)?.blobObjects;
-    if (!blobs) {
-      return [];
-    }
-    return blobs.items.map(
+    return data.blobObjects.items.map(
       y =>
         ({
           name: String(y.fileName),

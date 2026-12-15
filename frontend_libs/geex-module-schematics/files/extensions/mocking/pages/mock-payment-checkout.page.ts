@@ -4,7 +4,7 @@ import { CommonModule } from "@angular/common";
 import { ActivatedRoute } from "@angular/router";
 import { Apollo } from "apollo-angular";
 import { firstValueFrom } from "rxjs";
-import { CONFIRM_MOCK_PAYMENT_TRANSACTION, GET_MOCK_PAYMENT_TRANSACTION } from "@geexcode/geex-extensions-mocking";
+import { CONFIRM_MOCK_PAYMENT_TRANSACTION, GET_MOCK_PAYMENT_TRANSACTION, type MockPaymentTransaction } from "@geexcode/geex-extensions-mocking";
 
 @Component({
   standalone: true,
@@ -40,7 +40,7 @@ export class MockPaymentCheckoutPage implements OnInit {
   readonly mutation = new GeexMutation();
 
   token = "";
-  tx = signal<any>(null);
+  tx = signal<MockPaymentTransaction | null>(null);
   error = signal("");
   loading = signal(true);
 
@@ -54,7 +54,7 @@ export class MockPaymentCheckoutPage implements OnInit {
     this.error.set("");
     try {
       const result = await firstValueFrom(
-        this.apollo.query<{ mockPaymentTransaction: any }>({
+        this.apollo.query({
           query: GET_MOCK_PAYMENT_TRANSACTION,
           variables: { token: this.token },
           fetchPolicy: "network-only",

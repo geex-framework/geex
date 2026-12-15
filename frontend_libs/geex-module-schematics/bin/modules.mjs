@@ -1,11 +1,12 @@
+import { checkBusiness } from "./business.mjs";
 import fs from "node:fs";
 import path from "node:path";
 import { registeredSource } from "../src/add-module/index.js";
-import { selectTemplate } from "../src/template-utils.js";
+import { isInstalledTemplate } from "../src/template-utils.js";
 
 function missingRegistration(source, name) {
   try {
-    if (registeredSource(source, { name }) !== source) {
+    if (registeredSource(source, { name, check: true }) !== source) {
       return "Incomplete registration in module-registry.ts. Check installedModules, routes, menus and i18n";
     }
   } catch (error) {
@@ -13,7 +14,7 @@ function missingRegistration(source, name) {
   }
 }
 
-export function checkModules({ admin, manifest }, record) {
+export function checkModules({ admin, manifest, root = path.resolve(admin, "../../..") }, record) {
   const packages = { ...manifest.dependencies, ...manifest.devDependencies };
   const entries = Object.entries(packages).filter(([name]) => name.startsWith("@geexcode/"));
   if (!entries.length) record("packages", false, "No Geex packages in client/admin/ClientApp/package.json");
@@ -28,10 +29,16 @@ export function checkModules({ admin, manifest }, record) {
 
   const config = path.join(admin, ".geex/modules.json");
   const file = path.join(admin, "src/app/modules/module-registry.ts");
+  const business = path.join(root, ".geex/business");
+  if (fs.existsSync(business)) {
+    const source = fs.existsSync(file) ? fs.readFileSync(file, "utf8") : "";
+    checkBusiness(root, business, source, missingRegistration, record);
+  }
   if (!fs.existsSync(config) && !fs.existsSync(file)) {
     record("modules", true, "No source overlays. Checked installed packages.");
     return;
   }
+  if (!fs.existsSync(config) && fs.existsSync(business)) return;
   if (!fs.existsSync(config) || !fs.existsSync(file)) {
     record("modules", false, "Check .geex/modules.json and src/app/modules/module-registry.ts");
     return;
@@ -44,7 +51,7 @@ export function checkModules({ admin, manifest }, record) {
   const source = fs.readFileSync(file, "utf8");
   for (const [name, entry] of Object.entries(modules)) {
     let error;
-    if (entry?.template !== selectTemplate(name)) error = "Check template in .geex/modules.json";
+    if (!isInstalledTemplate(entry?.template)) error = "Check template in .geex/modules.json";
     else if (typeof entry.path !== "string" || !fs.existsSync(path.join(admin, entry.path, "index.ts"))) {
       error = "Check source path in .geex/modules.json";
     } else {

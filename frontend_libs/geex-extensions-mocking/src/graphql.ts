@@ -149,7 +149,7 @@ export type ConfirmMockPaymentTransactionResult = {
   };
 };
 
-export const MOCKING_CAPABILITIES = gql`
+export const MOCKING_CAPABILITIES: DocumentNode<MockingCapabilitiesResult, MockingCapabilitiesVariables> = gql`
   query mockingCapabilities {
     mockingCapabilities {
       enabled
@@ -159,9 +159,9 @@ export const MOCKING_CAPABILITIES = gql`
       management
     }
   }
-` as unknown as DocumentNode<MockingCapabilitiesResult, MockingCapabilitiesVariables>;
+`;
 
-export const CREATE_MOCK_WECHAT_AUTHORIZATION = gql`
+export const CREATE_MOCK_WECHAT_AUTHORIZATION: DocumentNode<CreateMockWechatAuthorizationResult, CreateMockWechatAuthorizationVariables> = gql`
   mutation createMockWechatAuthorization($request: CreateMockWechatAuthorizationRequest!) {
     createMockWechatAuthorization(request: $request) {
       token
@@ -173,9 +173,9 @@ export const CREATE_MOCK_WECHAT_AUTHORIZATION = gql`
       code
     }
   }
-` as unknown as DocumentNode<CreateMockWechatAuthorizationResult, CreateMockWechatAuthorizationVariables>;
+`;
 
-export const GET_MOCK_WECHAT_AUTHORIZATION_STATUS = gql`
+export const GET_MOCK_WECHAT_AUTHORIZATION_STATUS: DocumentNode<GetMockWechatAuthorizationStatusResult, GetMockWechatAuthorizationStatusVariables> = gql`
   query mockWechatAuthorizationStatus($token: String!) {
     mockWechatAuthorizationStatus(token: $token) {
       token
@@ -187,9 +187,9 @@ export const GET_MOCK_WECHAT_AUTHORIZATION_STATUS = gql`
       profileId
     }
   }
-` as unknown as DocumentNode<GetMockWechatAuthorizationStatusResult, GetMockWechatAuthorizationStatusVariables>;
+`;
 
-export const CONFIRM_MOCK_WECHAT_AUTHORIZATION = gql`
+export const CONFIRM_MOCK_WECHAT_AUTHORIZATION: DocumentNode<ConfirmMockWechatAuthorizationResult, ConfirmMockWechatAuthorizationVariables> = gql`
   mutation confirmMockWechatAuthorization($request: ConfirmMockWechatAuthorizationRequest!) {
     confirmMockWechatAuthorization(request: $request) {
       token
@@ -200,9 +200,9 @@ export const CONFIRM_MOCK_WECHAT_AUTHORIZATION = gql`
       profileId
     }
   }
-` as unknown as DocumentNode<ConfirmMockWechatAuthorizationResult, ConfirmMockWechatAuthorizationVariables>;
+`;
 
-export const MOCK_WECHAT_PROFILES = gql`
+export const MOCK_WECHAT_PROFILES: DocumentNode<MockWechatProfilesResult, MockWechatProfilesVariables> = gql`
   query mockWechatProfiles {
     mockWechatProfiles {
       id
@@ -213,9 +213,9 @@ export const MOCK_WECHAT_PROFILES = gql`
       enabled
     }
   }
-` as unknown as DocumentNode<MockWechatProfilesResult, MockWechatProfilesVariables>;
+`;
 
-export const MOCK_RULES = gql`
+export const MOCK_RULES: DocumentNode<MockRulesResult, MockRulesVariables> = gql`
   query mockRules {
     mockRules {
       id
@@ -230,9 +230,9 @@ export const MOCK_RULES = gql`
       outcome
     }
   }
-` as unknown as DocumentNode<MockRulesResult, MockRulesVariables>;
+`;
 
-export const MOCK_SMS_MESSAGES = gql`
+export const MOCK_SMS_MESSAGES: DocumentNode<MockSmsMessagesResult, MockSmsMessagesVariables> = gql`
   query mockSmsMessages($phoneNumber: String) {
     mockSmsMessages(phoneNumber: $phoneNumber) {
       id
@@ -245,15 +245,15 @@ export const MOCK_SMS_MESSAGES = gql`
       captchaCandidate
     }
   }
-` as unknown as DocumentNode<MockSmsMessagesResult, MockSmsMessagesVariables>;
+`;
 
-export const CLEAR_MOCK_SMS_MESSAGES = gql`
+export const CLEAR_MOCK_SMS_MESSAGES: DocumentNode<ClearMockSmsMessagesResult, ClearMockSmsMessagesVariables> = gql`
   mutation clearMockSmsMessages($request: ClearMockSmsMessagesRequest!) {
     clearMockSmsMessages(request: $request)
   }
-` as unknown as DocumentNode<ClearMockSmsMessagesResult, ClearMockSmsMessagesVariables>;
+`;
 
-export const GET_MOCK_PAYMENT_TRANSACTION = gql`
+export const GET_MOCK_PAYMENT_TRANSACTION: DocumentNode<GetMockPaymentTransactionResult, GetMockPaymentTransactionVariables> = gql`
   query mockPaymentTransaction($token: String!) {
     mockPaymentTransaction(token: $token) {
       token
@@ -265,9 +265,9 @@ export const GET_MOCK_PAYMENT_TRANSACTION = gql`
       expiresAt
     }
   }
-` as unknown as DocumentNode<GetMockPaymentTransactionResult, GetMockPaymentTransactionVariables>;
+`;
 
-export const CONFIRM_MOCK_PAYMENT_TRANSACTION = gql`
+export const CONFIRM_MOCK_PAYMENT_TRANSACTION: DocumentNode<ConfirmMockPaymentTransactionResult, ConfirmMockPaymentTransactionVariables> = gql`
   mutation confirmMockPaymentTransaction($request: ConfirmMockPaymentTransactionRequest!) {
     confirmMockPaymentTransaction(request: $request) {
       token
@@ -276,4 +276,4 @@ export const CONFIRM_MOCK_PAYMENT_TRANSACTION = gql`
       clientSn
     }
   }
-` as unknown as DocumentNode<ConfirmMockPaymentTransactionResult, ConfirmMockPaymentTransactionVariables>;
+`;

@@ -1,12 +1,12 @@
 import { Injector, signal } from "@angular/core";
-import { Apollo, gql } from "apollo-angular";
+import { Apollo, gql, type TypedDocumentNode } from "apollo-angular";
 import { OAuthService } from "angular-oauth2-oidc";
 import type { User } from "@geexcode/geex-extensions-identity";
 import { firstValueFrom, map } from "rxjs";
 import { guardedSignal } from "@geexcode/geex-angular";
 import type { AuthenticationModule } from "./authentication.types";
 
-const GQL_FEDERATE_AUTH = gql`mutation federateAuthenticate(
+const GQL_FEDERATE_AUTH: TypedDocumentNode<{ federateAuthenticate: { user: User } }, { code: string; loginProvider: string }> = gql`mutation federateAuthenticate(
   $code: String!
   $loginProvider: LoginProviderEnum!
 ) {
@@ -103,11 +103,10 @@ export function createAuthenticationModule(injector: Injector): AuthenticationMo
         if (!profile?.login_provider) {
           return undefined;
         }
-        type FederateAuthResponse = { federateAuthenticate: { user: User } };
         return await firstValueFrom(
           injector
             .get(Apollo)
-            .mutate<FederateAuthResponse>({
+            .mutate({
               mutation: GQL_FEDERATE_AUTH,
               errorPolicy: "none",
               variables: {

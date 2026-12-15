@@ -1,8 +1,7 @@
 import { EditPageLayoutComponent, changedFields } from "@geexcode/geex-angular";
-import { Component, inject, Injector, Signal, signal, ViewChild } from "@angular/core";
+import { Component, signal, ViewChild } from "@angular/core";
 
 import { SFComponent, SFSchema, SFSelectWidgetSchema, SFUISchema } from "@delon/form";
-import { _HttpClient, ModalHelper } from "@delon/theme";
 import { RoutedComponent, RouteParamsMappings } from "@geexcode/geex-angular";
 import { SharedModule } from "@/shared/shared.module";
 import type { CreateUserRequest, EditUserRequest, ResetUserPasswordRequest } from "@/gql";
@@ -10,7 +9,7 @@ import { OrgTypeEnum } from "@/gql";
 import { userById, createUser, editUser, resetUserPassword } from "../../graphql/user.operations.gql";
 import { GeexUploadWidgetSchema } from "@/modules/blob-storage/widgets/upload";
 import { OrgTreeSelectWidgetSchema } from "@/modules/identity/widgets/org-tree";
-import SparkMD5 from "spark-md5";
+import { passwordDigest, GeexEditDraft } from "@geexcode/geex-angular";
 
 type UserForm = Omit<Partial<CreateUserRequest>, "avatarFileId"> & { avatarFileId?: string | string[] | null };
 
@@ -33,8 +32,8 @@ function editableUserFields(value: UserForm) {
   imports: [SharedModule, EditPageLayoutComponent],
 })
 export class UserEditPage extends RoutedComponent<{ id?: string }> {
-  private original?: ReturnType<typeof editableUserFields>;
-  private mh = inject(ModalHelper);
+  readonly draft = new GeexEditDraft<UserForm>();
+  @ViewChild("sf") private sf?: SFComponent;
   override routeParamsMappings: RouteParamsMappings<{ id?: string }> = {
     id: { position: "pathParams" },
   };
@@ -42,7 +41,6 @@ export class UserEditPage extends RoutedComponent<{ id?: string }> {
     this.id.set(params.id);
     const id = this.id();
     this.title.set(id ? this.I18N.Identity.user.editTitle : this.I18N.Identity.user.createUser);
-    this.original = undefined;
     this.createOrEditRequest.set(undefined);
     this.schema.properties!.username.readOnly = !!id;
     this.schema.required = id ? ["username"] : ["password", "roleIds", "username"];
@@ -50,15 +48,15 @@ export class UserEditPage extends RoutedComponent<{ id?: string }> {
       this.resetUserPasswordRequest.userId = id;
       const res = await this.apollo
         .query({
-          query: userById,
+          query: userById, fetchPolicy: "no-cache",
           variables: {
             id: id,
           },
         })
         .firstValuePromise();
       const entity = res.data?.users?.items?.[0];
-      if (!entity) return;
-      this.original = editableUserFields(entity);
+      if (params !== this.params()) return;
+      if (!entity) return this.close();
       this.createOrEditRequest.set({
         id: entity.id,
         isEnable: entity.isEnable,
@@ -80,13 +78,16 @@ export class UserEditPage extends RoutedComponent<{ id?: string }> {
         username: undefined,
       });
     }
+    this.draft.bind(() => {
+      const value: UserForm = this.sf?.value ?? this.createOrEditRequest()!;
+      return { ...editableUserFields(value), username: value.username, password: value.password };
+    });
   }
   id = signal<string>(undefined);
   resetUserPasswordRequest = {
     userId: undefined,
     password: undefined,
   };
-  isChecked = signal(false);
   isVisible = signal(false);
   createOrEditRequest = signal<UserForm | undefined>(undefined);
   schema: SFSchema = this.buildSchema();
@@ -105,7 +106,6 @@ export class UserEditPage extends RoutedComponent<{ id?: string }> {
         username: {
           type: "string",
           title: t.schemaUsername,
-          readOnly: this.isChecked,
           ui: {
             placeholder: t.schemaUsernamePlaceholder,
           },
@@ -157,33 +157,30 @@ export class UserEditPage extends RoutedComponent<{ id?: string }> {
     };
   }
 
-  close(): void {
-    if (this.paramsForm.dirty) {
-      this.nzModalSrv.confirm({
-        nzTitle: this.I18N.Identity.common.unsavedLeaveConfirm,
-        nzOnOk: () => {
-          this.location.back();
-        },
-      });
-    } else {
-      this.location.back();
-    }
+  async close(): Promise<void> {
+    await this.tabs.closeCurrent({ fallbackUrl: "/identity/user" });
   }
 
-  async submit(value: UserForm): Promise<void> {
-    const id = this.id();
-    const fields = editableUserFields(value);
-    if (id) {
-      if (!this.original) return;
-      const request: EditUserRequest = { id, ...changedFields(this.original, fields) };
-      if (!(await this.mutation.run(editUser, { request }, data => data.editUser?.id === id))) return;
-      this.msgSrv.success(this.I18N.Identity.user.updateSuccess);
-    } else {
-      const request: CreateUserRequest = { ...fields, username: value.username!, password: value.password };
-      if (!(await this.mutation.run(createUser, { request }, data => !!data.createUser?.id))) return;
-      this.msgSrv.success(this.I18N.Identity.user.createSuccess);
-    }
-    await this.router.navigate(["/identity/user"], { replaceUrl: true, forceReload: true });
+  async submit(): Promise<void> {
+    if (!this.sf?.valid || this.mutation.pending()) return;
+    await this.draft.save(async (value, original) => {
+      const id = this.id();
+      const fields = editableUserFields(value);
+      if (id) {
+        const request: EditUserRequest = { id, ...changedFields(editableUserFields(original), fields) };
+        if (!await this.mutation.run(editUser, { request }, data => data.editUser?.id === id)) return false;
+        this.msgSrv.success(this.I18N.Identity.user.updateSuccess);
+      } else {
+        if (!value.username || !value.password) return false;
+        const request: CreateUserRequest = { ...fields, username: value.username, password: passwordDigest(value.password) };
+        const result = await this.mutation.run(createUser, { request }, data => !!data.createUser?.id);
+        if (!result) return false;
+        this.id.set(result.createUser.id);
+        this.resetUserPasswordRequest.userId = result.createUser.id;
+        this.msgSrv.success(this.I18N.Identity.user.createSuccess);
+      }
+      return true;
+    }, "/identity/user");
   }
 
   showModal() {
@@ -193,7 +190,7 @@ export class UserEditPage extends RoutedComponent<{ id?: string }> {
   async handleOk() {
     const { userId, password } = this.resetUserPasswordRequest;
     if (!userId || !password) return;
-    const request: ResetUserPasswordRequest = { userId, password: SparkMD5.hash(password) };
+    const request: ResetUserPasswordRequest = { userId, password: passwordDigest(password) };
     if (!(await this.mutation.run(resetUserPassword, { request }, data => data.resetUserPassword?.id === userId))) return;
     this.resetUserPasswordRequest.password = undefined;
     this.isVisible.set(false);
@@ -201,6 +198,7 @@ export class UserEditPage extends RoutedComponent<{ id?: string }> {
   }
 
   handleCancel(): void {
+    this.resetUserPasswordRequest.password = undefined;
     this.isVisible.set(false);
   }
 }

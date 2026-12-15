@@ -2,30 +2,29 @@
                   [loading]="loading()"
                   [total]="total()"
                   [data]="data()"
-                  [pi]="pageIndex"
-                  [ps]="pageSize"
+                  [pi]="params().pi"
+                  [ps]="params().ps"
                   [columns]="columns"
                   [multiSort]="false"
-                  (refresh)="load()"
-                  (tableChange)="onTableChange($event)">
-  <form filters
+                  (refresh)="refresh()"
+                  (tableChange)="tableChange($event)">
+  <form filters [formGroup]="paramsForm"
         nz-form
         nzLayout="inline">
     <nz-form-item>
       <nz-form-label>{{ I18N.BlobStorage.fileName }}</nz-form-label>
       <nz-form-control>
         <input nz-input
-               [(ngModel)]="filterText"
-               name="filterText"
+               formControlName="filterText"
                [placeholder]="I18N.BlobStorage.fileName"
-               (keyup.enter)="load()" />
+               (keyup.enter)="search()" />
       </nz-form-control>
     </nz-form-item>
     <nz-form-item>
       <button nz-button
               nzType="primary"
               type="button"
-              (click)="load()">
+              (click)="search()">
         <i nz-icon
            nzType="search"
            nzTheme="outline"></i>{{ I18N.Common.action.search }}

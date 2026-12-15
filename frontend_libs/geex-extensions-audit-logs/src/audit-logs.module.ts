@@ -2,7 +2,7 @@ import { Injector } from "@angular/core";
 import { Apollo } from "apollo-angular";
 import { firstValueFrom } from "rxjs";
 import { GQL_AUDIT_LOGS, GQL_DELETE_AUDIT_LOGS } from "./graphql";
-import type { AuditLogItem, AuditLogsModule } from "./audit-logs.types";
+import type { AuditLogsModule } from "./audit-logs.types";
 
 export function createAuditLogsModule(injector: Injector): AuditLogsModule {
   const apollo = () => injector.get(Apollo);
@@ -14,9 +14,7 @@ export function createAuditLogsModule(injector: Injector): AuditLogsModule {
     },
     async loadAuditLogs(options = {}) {
       const res = await firstValueFrom(
-        apollo().query<{
-          auditLogs: { items: AuditLogItem[]; totalCount: number };
-        }>({
+        apollo().query({
           query: GQL_AUDIT_LOGS,
           variables: { skip: options.skip ?? 0, take: options.take ?? 20 },
           fetchPolicy: "no-cache",
