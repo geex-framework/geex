@@ -1,0 +1,47 @@
+# 采购订单端到端回归
+
+此夹具只向隔离的未替换命名空间的 Geex.TemplateGenerator 副本写入业务模块. 使用与被验收候选一致的 Geex 源码和 npm 依赖. 在模板 server/geex 放置该候选框架, 按模板说明配置独立的 MongoDB/Redis/文件目录/身份服务和浏览器上下文. 宿主会写入用户/供应商/订单/附件, 仅在本机隔离库执行.
+
+## 重建
+
+在 Geex 仓库根安装 frontend_libs 工作区依赖. 将下列路径指向独立的模板副本, 该副本需要保留 server/GeexOrgGeex.Core 和 client/admin/ClientApp.
+
+```powershell
+$fixture = (Resolve-Path scripts/testing/fixtures/purchase-order).Path
+Push-Location $isolatedTemplate
+try {
+  New-Item -ItemType File .geex-purchase-fixture -ErrorAction Stop
+  node "$fixture/setup.mjs"
+  if ($LASTEXITCODE) { throw '生成失败' }
+  dotnet build server/GeexOrgGeex.Server/GeexOrgGeex.Server.csproj -c Release
+  if ($LASTEXITCODE) { throw '宿主构建失败' }
+} finally { Pop-Location }
+```
+
+[生成器](../../../../frontend_libs/geex-module-schematics/README.md) 依次处理 suppliers.json 和 purchasing.json. 夹具扩展订单的状态/明细/附件/权限与动作后, 用 purchasing-note.json 追加备注并验证定制代码仍在. 每次生成使用新的隔离副本.
+
+启动刚构建的宿主, 将管理端的 GraphQL Code Generator 和登录回调指向对应的隔离环境. 在模板管理端完成依赖安装, 执行 `pnpm run gqlgen` 和 `pnpm run build`. 从构建结果启动管理端, 在独立浏览器上下文登录测试管理员.
+
+## 执行
+
+调用方提供本机 `endpoint` (以 /graphql 结尾)/管理员请求头 `authorization`/结果记录函数 `record`. 浏览器用例另需已登录的 Playwright `page`. `openReviewer` 用参数中的 username 和 password 在第二个浏览器上下文登录, 返回审批人的 Page. 两个会话均由调用方关闭. 账号口令和请求头仅在内存传递.
+
+```js
+import { verify } from "./verify.mjs";
+import { verifyBrowser } from "./browser.mjs";
+
+await verify({
+  endpoint, authorization, record,
+  withReviewer: actors => verifyBrowser({ page, actors, openReviewer, checkpoint }),
+});
+```
+
+- 当供应商缺失/明细为空/数量或单价非正/引用不存在时, 接口应拒绝创建, 列表回查应无订单.
+- 当两行金额各为 1.005 时, 订单应显示合计 2.02. 附件可省略.
+- 进入新建页时, 页头应显示新建采购订单. 供应商/明细/附件应位于卡片内, 带图标的返回和保存按钮应居中.
+- 当表单切换为双列或单列时, 采购单号标签应对齐卡片内容左边缘, 供应商/备注/明细表应对齐右边缘. 明细表与添加按钮之间应留 8px.
+- 点击可见的上传附件按钮时, 浏览器应打开文件选择器. 保存后重新进入详情应显示文件名. 订单通过后, 页面应隐藏上传和删除入口.
+- 当两个请求使用同一版本并发修改时, 接口应只接受其中一次, 回读值应与成功请求一致.
+- 当另一标签页保存过期版本时, 接口应返回 HTTP 409, 页面应保留该标签页输入.
+- 当草稿提交后, 发起人可在审批前撤回. 另一账号驳回后, 发起人可编辑并重提. 审批通过后, 发起人重新打开订单应只能查看.
+- 当调用方传入 `checkpoint(page, label)` 时, 浏览器用例应在关键状态调用该函数, 供本轮执行器采集证据.

@@ -1,6 +1,11 @@
 {
   "$schema": "../node_modules/@angular-devkit/schematics/collection-schema.json",
   "schematics": {
+    "generate": {
+      "description": "Generate or extend a full-stack Geex business module",
+      "factory": "./generate/index#generate",
+      "schema": "./generate/schema.json"
+    },
     "add-module": {
       "description": "Install a Geex UI module into src/app/modules/<name>",
       "factory": "./add-module/index#addModule",

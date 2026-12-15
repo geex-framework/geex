@@ -33,6 +33,7 @@ export default {
     resetFailed: "Password reset failed",
   },
   role: {
+    createTitle: "Create role",
     listTitle: "Roles",
     editTitle: "Edit role",
     columnIsDefault: "Default role",

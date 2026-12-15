@@ -1,0 +1,102 @@
+import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
+import fs from "node:fs";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+
+const here = path.dirname(fileURLToPath(import.meta.url));
+const cli = path.resolve(here, "../../../../frontend_libs/geex-module-schematics/bin/geex.mjs");
+const server = "server/modules/GeexOrgGeex.Purchasing/GeexOrgGeex.Purchasing.Core";
+const client = "client/admin/ClientApp/src/app/modules/purchasing";
+const model = server + "/Entities/PurchaseOrder.cs";
+const mutation = server + "/Gql/PurchaseOrder.Mutation.cs";
+const operations = client + "/graphql/operations.gql";
+const actions = ["Submit", "Withdraw", "Approve", "Reject"];
+const read = file => fs.readFileSync(file, "utf8").replaceAll("\r\n", "\n");
+const source = file => read(path.join(here, file));
+
+function patch(file, before, after) {
+  const original = read(file);
+  assert.equal(original.split(before).length, 2, `Ambiguous anchor in ${file}: ${before}`);
+  fs.writeFileSync(file, original.replace(before, () => after));
+}
+
+function generate(name) {
+  const contract = `.geex/fixtures/${name}.json`;
+  fs.mkdirSync(path.dirname(contract), { recursive: true });
+  fs.copyFileSync(path.join(here, name + ".json"), contract, fs.constants.COPYFILE_EXCL);
+  execFileSync(process.execPath, [cli, "generate", contract, "--dry-run=false"], { stdio: "inherit" });
+}
+
+assert.ok(fs.existsSync("server/GeexOrgGeex.Core/Core.Module.cs") && fs.existsSync(".geex-purchase-fixture"),
+  "Run only from an isolated copy of the unexpanded Geex template with a .geex-purchase-fixture marker.");
+assert.ok(!fs.existsSync(server) && !fs.existsSync(client) && !fs.existsSync(".geex/fixtures"), "Use a fresh fixture.");
+generate("suppliers");
+generate("purchasing");
+
+patch(server + "/GeexOrgGeex.Purchasing.Core.csproj", "  </ItemGroup>",
+  '    <ProjectReference Include="../../GeexOrgGeex.Suppliers/GeexOrgGeex.Suppliers.Core/GeexOrgGeex.Suppliers.Core.csproj" />\n  </ItemGroup>');
+patch(server + "/Purchasing.Module.cs", "typeof(GeexCommonModule)", "typeof(GeexCommonModule), typeof(GeexOrgGeex.Suppliers.Core.SuppliersModule)");
+patch(model, "        uow.Attach(this);", "        SetDetails(uow, SupplierId, request.Lines, request.AttachmentIds);\n        uow.Attach(this);");
+patch(model, "        CheckRevision(request.Revision);", "        CheckRevision(request.Revision);\n        CheckEdit(request);");
+fs.writeFileSync(server + "/Entities/PurchaseOrder.Operations.cs", source("domain/PurchaseOrder.Operations.cs"));
+fs.writeFileSync(server + "/Abstractions/Requests/OrderRequests.cs", source("domain/OrderRequests.cs"));
+
+const actionName = verb => verb[0].toLowerCase() + verb.slice(1) + "PurchaseOrder";
+patch(server + "/Purchasing.Permission.cs", "\n}", "\n" + actions.map(verb =>
+  `    public static PurchasingPermission ${verb} { get; } = new("mutation_${actionName(verb)}");`).join("\n") + "\n}");
+patch(mutation, "        base.Configure(descriptor);", actions.map(verb =>
+  `        descriptor.Field(x => x.${verb}PurchaseOrder(default!)).Authorize(PurchasingPermission.${verb});`).join("\n") +
+  "\n        base.Configure(descriptor);");
+patch(mutation, "\n}", actions.map(verb => `
+
+    public PurchaseOrder ${verb}PurchaseOrder(${verb}PurchaseOrderRequest request)
+    {
+        var entity = uow.Query<PurchaseOrder>().First(x => x.Id == request.Id);
+        entity.${verb}(request);
+        return entity;
+    }`).join("") + "\n}");
+patch(operations, "  # <geex:brief>", "  status\n  total\n  submittedById\n  # <geex:brief>");
+patch(operations, "  revision", "  revision\n  lines { description quantity unitPrice amount }\n  attachmentIds\n  decidedById");
+fs.appendFileSync(operations, actions.map(verb => `
+mutation ${actionName(verb)}($request: ${verb}PurchaseOrderRequest!) {
+  ${actionName(verb)}(request: $request) { id status }
+}
+`).join(""));
+fs.writeFileSync(client + "/pages/status.ts", source("client/status.ts"));
+patch(client + "/pages/list.page.ts", 'import { Component, computed }', 'import { statusLabel } from "./status";\nimport { Component, computed }');
+patch(client + "/pages/list.page.ts", "    // <geex:columns>", `    { title: "状态", index: "status", format: item => statusLabel[item.status] },
+    { title: "金额", index: "total" },
+    // <geex:columns>`);
+
+// Extend an already customized order. The earlier state logic and operation selections must survive.
+generate("purchasing-note");
+assert.match(read(model), /CheckEdit\(request\)/);
+assert.match(read(model), /request\.Note\.HasValue/);
+assert.match(read(operations), /lines \{ description/);
+assert.match(read(operations), /\n  note\n/);
+
+for (const [locale, labels] of [["zh-CN", ["提交采购订单", "撤回采购订单", "通过采购订单", "驳回采购订单"]],
+  ["en-US", ["Submit order", "Withdraw order", "Approve order", "Reject order"]]]) {
+  const entries = actions.map((verb, i) => "    purchasing_mutation_" + actionName(verb) + ": " + JSON.stringify(labels[i]) + ",");
+  patch(client + "/i18n/" + locale + ".ts", "  permissionLabels: {", ["  permissionLabels: {", ...entries].join("\n"));
+}
+
+const editor = client + "/pages/edit.page.ts";
+patch(editor, 'import { Component }', 'import { Component, signal }');
+patch(editor, 'import { FormControl', source("client/imports.ts") + '\nimport { FormControl');
+patch(editor, "  // <geex:fields>", "  lines: PurchaseLineInput[];\n  attachmentIds: string[];\n  // <geex:fields>");
+patch(editor, "    // <geex:editable>", "    lines: value.lines, attachmentIds: value.attachmentIds,\n    // <geex:editable>");
+patch(editor, "imports: [SharedModule, EditPageLayoutComponent]", "imports: [SharedModule, EditPageLayoutComponent, GeexUploadComponent]");
+patch(editor, "  readonly labels", source("client/actions.ts") + "\n  readonly labels");
+patch(editor, "    this.entity = item;", `    await this.loadSuppliers("", item?.supplierId);
+    if (params !== this.params()) return;
+    this.entity = item;`);
+patch(editor, "      // <geex:controls>", `      lines: new FormControl<PurchaseLineInput[]>(item?.lines.map(({description, quantity, unitPrice}) =>
+        ({ description, quantity, unitPrice })) ?? [{ description: "", quantity: 1, unitPrice: 1 }], { nonNullable: true }),
+      attachmentIds: new FormControl<string[]>(item?.attachmentIds ?? [], { nonNullable: true }),
+      // <geex:controls>`);
+patch(editor, "        // <geex:create>", "        lines: value.lines, attachmentIds: value.attachmentIds,\n        // <geex:create>");
+patch(editor, "    if (!this.entityForm?.valid", "    if (!this.editable || !this.validLines || !this.entityForm?.valid");
+patch(editor, "    }));\n  }", "    }));\n    if (!this.editable) this.entityForm.disable();\n  }");
+fs.writeFileSync(client + "/pages/edit.page.html", source("client/edit.page.html"));

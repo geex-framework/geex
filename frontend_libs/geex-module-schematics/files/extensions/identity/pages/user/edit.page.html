@@ -1,58 +1,21 @@
-@if (params()) {
-<page-header [title]="I18N.Identity.user.editTitle">
-
-</page-header>
-<nz-card>
-  <nz-spin [nzSpinning]="loading()"
-    class="modal-spin">
-    @if (createOrEditRequest(); as formData) {
-      <sf #sf
-        [autocomplete]="'off'"
-        [schema]="schema"
-        [mode]="'edit'"
-        [formData]="formData"
-        [ui]="ui"
-        [button]="null">
-        <div style="text-align: center;">
-          <span style="padding-right: 7px;">
-            @if (this.id()) {
-              <button
-                nz-button
-                type="button"
-                (click)="showModal()"><i nz-icon
-                nzType="undo"
-              nzTheme="outline"></i>{{ I18N.Identity.user.resetPassword }}</button>
-            }
-            <nz-modal [(nzVisible)]="isVisible"
-              [nzOkLoading]="mutation.pending()"
+@if (createOrEditRequest(); as formData) {
+  <edit-page-layout [title]="title()!" [disabled]="!sf.valid || mutation.pending()" [saving]="mutation.pending() && !isVisible()"
+                    (back)="close()" (save)="submit(sf.value)">
+    <sf #sf autocomplete="off" [schema]="schema" mode="edit" [formData]="formData" [ui]="ui" [button]="null" />
+    <ng-container editActions>
+      @if (id()) {
+        <button nz-button type="button" [disabled]="mutation.pending()" (click)="showModal()">
+          <i nz-icon nzType="undo"></i>{{ I18N.Identity.user.resetPassword }}
+        </button>
+      }
+    </ng-container>
+    <nz-modal [(nzVisible)]="isVisible" [nzOkLoading]="mutation.pending()"
               [nzTitle]="I18N.Identity.user.resetPassword"
-              (nzOnOk)="handleOk()"
-              (nzOnCancel)="handleCancel()">
-              <ng-container *nzModalContent>
-                {{ I18N.Identity.user.resetPasswordPrompt }}@if (resetUserPasswordRequest) {
-                <input nz-input
-                  [(ngModel)]="resetUserPasswordRequest.password"
-                  type="password">
-              }
-            </ng-container>
-          </nz-modal>
-        </span>
-        <button nz-button
-          type="button"
-          (click)="close()"><i nz-icon
-          nzType="rollback"
-        nzTheme="outline"></i>{{ I18N.Common.action.back }}</button>
-        <button nz-button
-          type="submit"
-          nzType="primary"
-          [disabled]="!sf.valid || mutation.pending()"
-          [nzLoading]="mutation.pending() && !isVisible()"
-          (click)="submit(sf.value)"><i nz-icon
-          nzType="save"
-        nzTheme="outline"></i>{{ I18N.Common.action.save }}</button>
-      </div>
-    </sf>
-  }
-</nz-spin>
-</nz-card>
+              (nzOnOk)="handleOk()" (nzOnCancel)="handleCancel()">
+      <ng-container *nzModalContent>
+        {{ I18N.Identity.user.resetPasswordPrompt }}
+        <input nz-input [(ngModel)]="resetUserPasswordRequest.password" type="password" />
+      </ng-container>
+    </nz-modal>
+  </edit-page-layout>
 }

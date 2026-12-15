@@ -1,4 +1,4 @@
-import { GeexMutation } from "@geexcode/geex-angular";
+import { EditPageLayoutComponent, GeexMutation } from "@geexcode/geex-angular";
 import { ChangeDetectorRef, Component, inject, OnInit, signal } from "@angular/core";
 import { FormArray, FormControl, FormGroup, Validators } from "@angular/forms";
 import { ActivatedRoute, Router } from "@angular/router";
@@ -15,7 +15,7 @@ import { SharedModule } from "@/shared/shared.module";
 @Component({
   selector: "app-approval-flow-inbox-edit",
   standalone: true,
-  imports: [SharedModule, ApprovalFlowNodesEditorComponent],
+  imports: [SharedModule, EditPageLayoutComponent, ApprovalFlowNodesEditorComponent],
   templateUrl: "./edit.page.html",
 })
 export class InboxEditPage implements OnInit {
@@ -59,7 +59,7 @@ export class InboxEditPage implements OnInit {
     }
     if (!flow.canEdit || !flow.canEditForm) {
       this.message.error(this.I18N.ApprovalFlows.cannotEdit);
-      await this.router.navigate(["/approval-flows/inbox", flow.id], { queryParamsHandling: "preserve" });
+      await this.returnToDetail();
       return;
     }
     this.form.patchValue({
@@ -93,11 +93,20 @@ export class InboxEditPage implements OnInit {
     this.cdr.markForCheck();
   }
 
+  private returnToDetail(refresh = false) {
+    return this.router.navigate(["/approval-flows/inbox", this.id], {
+      queryParamsHandling: "preserve",
+      replaceUrl: true,
+      closeCurrentTab: true,
+      forceReload: refresh,
+    });
+  }
+
   async cancel(): Promise<void> {
     if (!(await this.confirmLeaveIfDirty())) {
       return;
     }
-    await this.router.navigate(["/approval-flows/inbox", this.id], { queryParamsHandling: "preserve" });
+    await this.returnToDetail();
   }
 
   async submit(): Promise<void> {
@@ -133,7 +142,7 @@ export class InboxEditPage implements OnInit {
       ))) return;
       this.form.markAsPristine();
       this.message.success(this.I18N.ApprovalFlows.saveSuccess);
-      await this.router.navigate(["/approval-flows/inbox", this.id], { queryParamsHandling: "preserve" });
+      await this.returnToDetail(true);
     } finally {
       this.saving.set(false);
     }

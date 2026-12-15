@@ -1,7 +1,7 @@
-import { GeexMutation } from "@geexcode/geex-angular";
+import { EditPageLayoutComponent, GeexMutation, GeexTabService } from "@geexcode/geex-angular";
 import { ChangeDetectorRef, Component, inject, OnInit, signal } from "@angular/core";
 import { FormArray, FormControl, FormGroup, Validators } from "@angular/forms";
-import { ActivatedRoute, Router } from "@angular/router";
+import { ActivatedRoute } from "@angular/router";
 import { GEEX_I18N } from "@geexcode/geex-angular";
 import { Apollo } from "apollo-angular";
 import { NzMessageService } from "ng-zorro-antd/message";
@@ -23,7 +23,7 @@ import { SharedModule } from "@/shared/shared.module";
 @Component({
   selector: "app-approval-flow-template-edit",
   standalone: true,
-  imports: [SharedModule, ApprovalFlowNodesEditorComponent, ApprovalFieldEditorComponent],
+  imports: [SharedModule, EditPageLayoutComponent, ApprovalFlowNodesEditorComponent, ApprovalFieldEditorComponent],
   templateUrl: "./edit.page.html",
 })
 export class ApprovalFlowTemplateEditPage implements OnInit {
@@ -34,7 +34,7 @@ export class ApprovalFlowTemplateEditPage implements OnInit {
   private readonly message = inject(NzMessageService);
   private readonly modal = inject(NzModalService);
   private readonly cdr = inject(ChangeDetectorRef);
-  readonly router = inject(Router);
+  private readonly tabs = inject(GeexTabService);
   readonly id = this.route.snapshot.paramMap.get("id");
   readonly saving = signal(false);
   tags: string[] = [];
@@ -72,7 +72,7 @@ export class ApprovalFlowTemplateEditPage implements OnInit {
     const template = result.data.approvalFlowTemplateById;
     if (!template) {
       this.message.error(this.I18N.ApprovalFlows.notFound);
-      await this.router.navigate(["/approval-flows"]);
+      await this.tabs.closeCurrent({ fallbackUrl: "/approval-flows", refreshOrigin: true });
       return;
     }
     this.form.patchValue({
@@ -114,7 +114,7 @@ export class ApprovalFlowTemplateEditPage implements OnInit {
     if (!(await this.confirmLeaveIfDirty())) {
       return;
     }
-    await this.router.navigate(["/approval-flows"]);
+    await this.tabs.closeCurrent({ fallbackUrl: "/approval-flows" });
   }
 
   async submit(): Promise<void> {
@@ -179,7 +179,7 @@ export class ApprovalFlowTemplateEditPage implements OnInit {
       }
       this.form.markAsPristine();
       this.message.success(this.I18N.ApprovalFlows.saveSuccess);
-      await this.router.navigate(["/approval-flows"]);
+      await this.tabs.closeCurrent({ fallbackUrl: "/approval-flows", refreshOrigin: true });
     } finally {
       this.saving.set(false);
     }

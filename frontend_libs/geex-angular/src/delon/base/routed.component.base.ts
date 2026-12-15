@@ -138,7 +138,9 @@ export abstract class RoutedComponent<TParams extends {}> extends BusinessCompon
 
   refresh() {
     const { pathParams, queryParams, fragment } = this.paramsToRouteParams(this.paramsForm.value as TParams);
-    this.router.navigate([".", pathParams], {
+    // Existing path parameters are already part of the URL. Repeating them creates matrix parameters.
+    const changed = Object.entries(pathParams ?? {}).some(([key, value]) => String(value) !== this.route.snapshot.paramMap.get(key));
+    this.router.navigate(changed ? [".", pathParams] : ["."], {
       relativeTo: this.route,
       queryParams,
       fragment,

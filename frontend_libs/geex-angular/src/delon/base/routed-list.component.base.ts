@@ -24,20 +24,34 @@ export abstract class RoutedListComponent<
   abstract columns?: any;
   total = signal(0);
   selectedData = signal<Array<GeexHint<TDto>>>([]);
-  allSelected = computed(() => {
-    return this.selectedData().length > 0 && this.data()?.length == this.selectedData().length;
+  readonly allSelected = computed(() => {
+    const selected = new Set(this.selectedData().map(row => row.id ?? row));
+    return this.data().length > 0 && this.data().every(row => selected.has(row.id ?? row));
   });
 
+  /** Only the request for the active route may replace rows or clear selection. */
+  protected setPage(params: TParams, page: { items?: readonly (TDto | null)[] | null; totalCount?: number | null }): void {
+    if (params !== this.params()) return;
+    this.selectedData.set([]);
+    const items = (page.items ?? []).filter((item): item is TDto => item != null);
+    this.total.set(page.totalCount ?? items.length);
+    this.data.set(items);
+  }
+
+  search(): void {
+    this.paramsForm.get("pi")?.setValue(1);
+    this.refresh();
+  }
+
   onAllChecked(value: boolean): void {
-    this.selectedData.set(value ? this.data() : []);
+    this.selectedData.set(value ? [...this.data()] : []);
   }
 
   onItemChecked(data: TDto, checked: boolean): void {
-    if (checked) {
-      this.selectedData.update(selectedData => [...selectedData, data]);
-    } else {
-      this.selectedData.update(selectedData => selectedData.filter(x => x.id !== data.id));
-    }
+    this.selectedData.update(rows => {
+      const others = rows.filter(row => (row.id ?? row) !== (data.id ?? data));
+      return checked ? [...others, data] : others;
+    });
   }
 
   async tableChange(args: STChange) {
@@ -52,6 +66,7 @@ export abstract class RoutedListComponent<
 
     if (args.type == "pi" || args.type == "ps") {
       this.onTablePage(args);
+      return;
     }
 
     if (args.sort?.column?.index) {
@@ -65,7 +80,7 @@ export abstract class RoutedListComponent<
 
   protected onTablePage(args: STChange): void {
     if (args.pi !== this.paramsForm.value.pi || args.ps !== this.paramsForm.value.ps) {
-      this.paramsForm.patchValue({ pi: args.pi, ps: args.ps });
+      this.paramsForm.patchValue({ pi: args.type === "ps" ? 1 : args.pi, ps: args.ps });
       this.refresh();
     }
   }
@@ -81,7 +96,7 @@ export abstract class RoutedListComponent<
     sorts = sorts.filter((x: string[] | undefined) => x != undefined && x[0] != "");
     const sortsForm = new FormGroup(Object.fromEntries(sorts.map((x: string[]) => [x[0], new FormControl(x[1])])));
     this.paramsForm.setControl("sort", sortsForm as any);
-    this.refresh();
+    this.search();
   }
 
   protected async batchOperation<T>(

@@ -76,6 +76,10 @@ export class InboxDetailPage implements OnInit {
     void this.load();
   }
 
+  _onReuseInit(): void {
+    if (this.router.lastSuccessfulNavigation?.extras.forceReload) void this.load(true);
+  }
+
   async load(preserveDrafts = false): Promise<void> {
     const id = this.route.snapshot.paramMap.get("id");
     if (!id) return;

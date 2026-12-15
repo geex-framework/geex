@@ -1,4 +1,4 @@
-import { GeexMutation } from "@geexcode/geex-angular";
+import { EditPageLayoutComponent, GEEX_I18N, GeexMutation } from "@geexcode/geex-angular";
 import { Component, inject } from "@angular/core";
 import { FormControl, FormGroup, Validators } from "@angular/forms";
 import { Router } from "@angular/router";
@@ -10,10 +10,11 @@ import { createBlobObject } from "../../graphql/operations.gql";
 @Component({
   selector: "app-blob-storage-edit",
   standalone: true,
-  imports: [SharedModule],
+  imports: [SharedModule, EditPageLayoutComponent],
   templateUrl: "./edit.page.html",
 })
 export class BlobStorageEditPage {
+  readonly labels = inject(GEEX_I18N).BlobStorage;
   readonly mutation = new GeexMutation();
   private readonly message = inject(NzMessageService);
   readonly router = inject(Router);
@@ -39,7 +40,7 @@ export class BlobStorageEditPage {
       },
       data => !!data.createBlobObject?.id,
     ))) return;
-    this.message.success("File uploaded");
+    this.message.success(this.labels.uploadSuccess);
     await this.router.navigate(["/blob-storage"]);
   }
 }

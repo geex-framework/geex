@@ -1,3 +1,4 @@
+import { NgTemplateOutlet } from "@angular/common";
 import { Component, contentChild, inject, input, output, TemplateRef } from "@angular/core";
 import { PageHeaderModule } from "@delon/abc/page-header";
 import { STChange, STColumn, STData, STModule } from "@delon/abc/st";
@@ -11,17 +12,18 @@ import { GEEX_I18N } from "../tokens";
 @Component({
   selector: "list-page-layout",
   standalone: true,
-  imports: [PageHeaderModule, STModule, NzCardModule, NzAlertModule, NzDividerModule, NzIconModule],
+  imports: [NgTemplateOutlet, PageHeaderModule, STModule, NzCardModule, NzAlertModule, NzDividerModule, NzIconModule],
   template: `
+    <ng-template #filters><ng-content select="[filters]" /></ng-template>
     <page-header [title]="title()" [tab]="headerTabTpl()" [extra]="headerExtraTpl()" [action]="headerActionTpl()">
       @if (filtersInHeader()) {
-        <ng-content select="[filters]" />
+        <ng-container [ngTemplateOutlet]="filters" />
       }
     </page-header>
 
     <nz-card>
       @if (!filtersInHeader()) {
-        <ng-content select="[filters]" />
+        <ng-container [ngTemplateOutlet]="filters" />
       }
       <nz-alert class="mb-sm" nzType="info" nzShowIcon [nzMessage]="selectionMessage">
         <ng-template #selectionMessage>

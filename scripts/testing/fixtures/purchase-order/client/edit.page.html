@@ -1,0 +1,85 @@
+@if (entityForm) {
+  <edit-page-layout [title]="title()!" [showSave]="editable" [saving]="mutation.pending()"
+                    [disabled]="!entityForm.valid || !validLines" (back)="close()" (save)="submit()">
+    @if (entity) {
+      <p>
+        <nz-tag [nzColor]="entity.status === status.Approved ? 'success' : 'processing'">{{ statusLabel[entity.status] }}</nz-tag>
+        <strong>已保存金额 ¥{{ entity.total | number:'1.2-2' }}</strong>
+      </p>
+    }
+    <form nz-form autocomplete="off" [formGroup]="entityForm" (ngSubmit)="submit()">
+      <div nz-row [nzGutter]="24">
+        <div nz-col [nzXs]="24" [nzMd]="12">
+          <nz-form-item>
+            <nz-form-label nzRequired>采购单号</nz-form-label>
+            <nz-form-control><input nz-input formControlName="reference" /></nz-form-control>
+          </nz-form-item>
+        </div>
+        <div nz-col [nzXs]="24" [nzMd]="12">
+          <nz-form-item>
+            <nz-form-label nzRequired>供应商</nz-form-label>
+            <nz-form-control>
+              <nz-select nzShowSearch nzServerSearch formControlName="supplierId" nzPlaceHolder="按名称查询供应商"
+                         (nzOnSearch)="loadSuppliers($event)">
+                @for (option of suppliers(); track option.id) {
+                  <nz-option [nzValue]="option.id" [nzLabel]="option.name" />
+                }
+              </nz-select>
+            </nz-form-control>
+          </nz-form-item>
+        </div>
+      </div>
+      <nz-form-item>
+        <nz-form-label>备注</nz-form-label>
+        <nz-form-control><input nz-input formControlName="note" /></nz-form-control>
+      </nz-form-item>
+      <h3>采购明细</h3>
+      <nz-table #details [nzData]="entityForm.controls.lines.value" [nzShowPagination]="false" [nzFrontPagination]="false" nzSize="small">
+        <thead><tr><th>品名</th><th>数量</th><th>单价</th><th>已保存金额</th><th></th></tr></thead>
+        <tbody>
+          @for (line of details.data; track line; let i = $index) {
+            <tr>
+              <td><input nz-input aria-label="品名" [(ngModel)]="line.description" [ngModelOptions]="{ standalone: true }" [disabled]="!editable" /></td>
+              <td><input nz-input type="number" aria-label="数量" step="any" [(ngModel)]="line.quantity" [ngModelOptions]="{ standalone: true }" [disabled]="!editable" /></td>
+              <td><input nz-input type="number" aria-label="单价" step="any" [(ngModel)]="line.unitPrice" [ngModelOptions]="{ standalone: true }" [disabled]="!editable" /></td>
+              <td>@if (!unsaved && entity) { {{ entity.lines[i].amount | number:'1.2-2' }} } @else { — }</td>
+              <td>@if (editable) { <button nz-button nzType="link" type="button" nzDanger (click)="removeLine(i)">移除</button> }</td>
+            </tr>
+          }
+        </tbody>
+      </nz-table>
+      @if (editable) {
+        <div style="padding-top: 8px">
+          <button nz-button type="button" (click)="addLine()">添加明细</button>
+          @if (!validLines) { <span nz-typography nzType="danger">请至少添加一条数量和单价均大于零的明细.</span> }
+        </div>
+      }
+      <nz-form-item style="margin-top: 20px">
+        <nz-form-label>附件</nz-form-label>
+        <nz-form-control>
+          <geex-upload formControlName="attachmentIds" [nzMultiple]="true" [nzLimit]="0" [nzShowButton]="editable">
+            <ng-template #uploadButton><button nz-button type="button">上传附件</button></ng-template>
+          </geex-upload>
+        </nz-form-control>
+      </nz-form-item>
+    </form>
+    <ng-container editActions>
+      @if (editable) {
+        @if (entity && can(permission.purchasing_mutation_submitPurchaseOrder)) {
+          <button nz-button type="button" [disabled]="unsaved || mutation.pending()" (click)="transition('submit')">提交审批</button>
+          @if (unsaved) { <span>修改后请先保存.</span> }
+        }
+      } @else if (entity.status === status.Submitted) {
+        @if (initiator && can(permission.purchasing_mutation_withdrawPurchaseOrder)) {
+          <button nz-button type="button" [disabled]="mutation.pending()" (click)="transition('withdraw')">撤回</button>
+        }
+        @if (!initiator && can(permission.purchasing_mutation_approvePurchaseOrder)) {
+          <button nz-button type="button" nzType="primary" [disabled]="mutation.pending()" (click)="transition('approve')">通过</button>
+        }
+        @if (!initiator && can(permission.purchasing_mutation_rejectPurchaseOrder)) {
+          <button nz-button type="button" nzDanger [disabled]="mutation.pending()" (click)="transition('reject')">驳回</button>
+        }
+      }
+    </ng-container>
+  </edit-page-layout>
+}

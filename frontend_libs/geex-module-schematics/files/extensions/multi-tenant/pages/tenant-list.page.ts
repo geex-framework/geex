@@ -61,9 +61,7 @@ export class TenantListComponent extends RoutedListComponent<TenantListParams, I
         },
       })
       .firstValuePromise();
-    this.selectedData.set([]);
-    this.data.set(res.data.tenants.items);
-    this.total.set(res.data.tenants.totalCount);
+    this.setPage(params, res.data.tenants);
   }
 
   async add() {

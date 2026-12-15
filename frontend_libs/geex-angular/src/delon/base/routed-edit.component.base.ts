@@ -1,19 +1,9 @@
 import { Component, inject } from "@angular/core";
+import { cloneDeep, isEqual } from "lodash-es";
 import { GeexTabService } from "../router/geex-tab.service";
 
 import { GeexHint, GeexTypedFormGroup } from "../types";
 import { RoutedComponent } from "./routed.component.base";
-
-function geexIsEqual(a: unknown, b: unknown): boolean {
-  if (Object.is(a, b)) {
-    return true;
-  }
-  try {
-    return JSON.stringify(a) === JSON.stringify(b);
-  } catch {
-    return false;
-  }
-}
 
 @Component({
   template: "",
@@ -22,12 +12,17 @@ function geexIsEqual(a: unknown, b: unknown): boolean {
 export abstract class RoutedEditComponent<
   TParams extends GeexHint<{ id?: string }>,
   TEntity extends GeexHint<{ id?: string }>,
-  TEditSchema extends GeexHint<Partial<TEntity>>,
+  TEditSchema extends object,
 > extends RoutedComponent<TParams> {
   private readonly tabs = inject(GeexTabService);
   entity?: GeexHint<TEntity>;
   entityForm?: GeexTypedFormGroup<TEditSchema>;
-  originalValue?: TEditSchema;
+  protected originalValue?: TEditSchema;
+
+  protected bindForm(form: GeexTypedFormGroup<TEditSchema>): void {
+    this.entityForm = form;
+    this.originalValue = cloneDeep(form.value);
+  }
 
   async close() {
     if (await this.closableCheck()) {
@@ -43,7 +38,7 @@ export abstract class RoutedEditComponent<
       this.nzModalSrv.confirm({
         nzTitle: this.unsavedConfirmTitle(),
         nzOnOk: async () => {
-          this.entityForm?.reset(this.originalValue);
+          this.entityForm?.reset(cloneDeep(this.originalValue));
           this.entityForm?.markAsPristine();
           resolve(true);
         },
@@ -55,7 +50,7 @@ export abstract class RoutedEditComponent<
   }
 
   protected isEntityDirty(): boolean {
-    return !geexIsEqual(this.entityForm?.value, this.originalValue);
+    return !isEqual(this.entityForm?.value, this.originalValue);
   }
 
   protected unsavedConfirmTitle(): string {
@@ -64,6 +59,8 @@ export abstract class RoutedEditComponent<
 
   async back(reload: boolean = false) {
     if (reload) {
+      this.originalValue = cloneDeep(this.entityForm?.value);
+      this.entityForm?.markAsPristine();
       const fallback = this.router.createUrlTree([this.params().id ? "../../" : "../"], { relativeTo: this.route });
       await this.tabs.closeCurrent({ fallbackUrl: this.router.serializeUrl(fallback), refreshOrigin: true });
     } else {

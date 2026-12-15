@@ -104,6 +104,26 @@ delete(row?: RoleBrief) {
 
 For mutations that report an affected count, confirm with `(data, count) => Number(data.deleteTodoItem) === count`. A cancelled dialog or an unconfirmed result preserves the selection. A confirmed operation clears the selection and refreshes the list.
 
+## Routed lists and editors in 11.0.0
+
+When a user applies filters, call `search()` to start at page 1. Use `refresh()` to reload the current page. Pass the original route parameters and the typed offset page to `this.setPage(params, result)`. The list ignores responses for an earlier route and clears selection as it installs new rows. Missing items produce an empty page. `ListPageLayoutComponent` projects filters once, in the header or the card according to `filtersInHeader`.
+
+In `RoutedEditComponent<Params, Detail, FormValue>`, declare the form input independently of query results. Computed totals can stay in `Detail`. Call `this.bindForm(form)` once after loading or resetting controls. It captures an independent baseline for nested lines and attachments. Normalize both snapshots before calling `changedFields`. Call `back(true)` only after the server confirms success. A failed save keeps the original baseline and the current inputs.
+
+For a routed editor, import `EditPageLayoutComponent` and give the page a localized title for the current action. Project the horizontal form into the card. Use `editActions` for actions such as resetting a setting. Use `[fixedActions]="true"` for long approval forms. The page owns validation, permissions, submission and navigation.
+
+~~~html
+<edit-page-layout [title]="title()!" [saving]="saving()" [disabled]="entityForm.invalid"
+                  [showSave]="canSave()" (back)="close()" (save)="save()">
+  <form nz-form nzLayout="horizontal" [formGroup]="entityForm" (ngSubmit)="save()">
+    <nz-form-item>
+      <nz-form-label nzRequired>Name</nz-form-label>
+      <nz-form-control><input nz-input formControlName="name" /></nz-form-control>
+    </nz-form-item>
+  </form>
+</edit-page-layout>
+~~~
+
 ## Delon surface
 
 | Export | Role |

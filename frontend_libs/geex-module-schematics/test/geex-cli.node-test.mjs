@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import path from "node:path";
 import { describe, it } from "node:test";
 
 import { buildInvocation, isExecutedAsCli, runCli } from "../bin/geex.mjs";
@@ -34,6 +35,21 @@ describe("geex CLI", () => {
       "src/custom/modules",
       "--overwrite",
     ]);
+  });
+
+  it("runs full-stack generation from the host root with a project-relative contract", () => {
+    const root = path.resolve("host");
+    const result = runCli(["generate", "contracts/item.json", "--dry-run"], {
+      cwd: path.join(root, "client", "admin", "ClientApp"),
+      collection: "collection.json", schematicsCli: "schematics.js",
+      spawn(executable, args, options) {
+        assert.equal(options.cwd, root);
+        assert.deepEqual(args, ["schematics.js", "collection.json:generate", "contracts/item.json", "--dry-run"]);
+        return { status: 0 };
+      },
+    });
+    assert.equal(result, 0);
+    assert.equal(buildInvocation(["generate", "contract.json", "--force"]).exitCode, 1);
   });
 
   it("defaults bare sync to --all", () => {

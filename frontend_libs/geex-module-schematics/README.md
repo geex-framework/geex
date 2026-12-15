@@ -20,3 +20,40 @@ pnpm geex sync --all
 - Updates `templateVersion` / `syncedAt` on `sync`
 
 Favorites contributes translations for the shared favorites components in the personal center and approval flow pages. See the [favorites integration guide](../../framework_modules/Geex.Extensions.Favorites/README.md). The `identity` / `approval-flows` / `favorites` installers add the favorites package dependency; run `pnpm install` after generation.
+
+## 生成业务模块和追加字段
+
+在已安装管理端依赖的 Geex 工程中, 把下列契约保存为工程根目录的 `contracts/inventory.json`. 将 `Acme` 换成 `server/Acme.Core` 对应的项目命名空间. 每个契约描述一个模块及其根实体. 模块名和实体名转为小驼峰后应能用作 TypeScript 变量. 实体名应避开生成的成员名, 如 `Edit`. 列表使用 `pi` 和 `ps` 分页, 筛选字段应避开 `Pi` 和 `Ps`. 当名称冲突时, 生成器在写入前报告冲突位置.
+
+```json
+{
+  "project": "Acme",
+  "module": "Inventory",
+  "entity": "Product",
+  "title": "产品",
+  "fields": [
+    { "name": "Name", "type": "string", "label": "名称", "create": "required", "edit": "required", "list": true, "filter": true },
+    { "name": "Remark", "type": "string", "label": "备注", "create": "optional", "edit": "clearable", "list": false, "filter": false }
+  ]
+}
+```
+
+```powershell
+pnpm --dir client/admin/ClientApp geex generate contracts/inventory.json --dry-run
+pnpm --dir client/admin/ClientApp geex generate contracts/inventory.json
+```
+
+首次生成时, CLI 注册 Core 工程引用和模块依赖, 写入实体及 Convention/创建和编辑请求/分页与详情查询/Mutation/权限, 并在管理端注册列表菜单/路由/操作文档和中英文文案. 在目标宿主启动后运行 `pnpm --dir client/admin/ClientApp run gqlgen`, 再编译管理端. 列表/详情使用查询权限, 新建和编辑使用对应的独立权限. 模块语言包的 `permissionLabels` 向角色授权树提供组名和操作名, 键与 Schema 的 `AppPermission` 对应. 附加业务动作由项目按业务语义实现.
+
+生成的独立编辑页使用 `EditPageLayoutComponent`. 新建和编辑分别读取模块语言包中的标题. 横向表单投影到卡片内, 返回和保存按钮由布局居中显示. 在自定义区添加带 `editActions` 的按钮可扩展同一操作区. 页面负责校验/权限/提交和返回.
+
+| 声明 | 行为 |
+| --- | --- |
+| `type` | `string` / `int` / `decimal` / `bool`. 名称使用 PascalCase. |
+| `create` | `required` 要求创建时赋值, `optional` 允许省略. |
+| `edit` | 省略字段保留原值. `required` 在传入时校验非空, `clearable` 接受显式 `null`, `omit` 只在创建页输入. |
+| `list` / `filter` | 控制列表列和查询条件. 模块至少有一个列表列/一个可筛选字段和一个可编辑字段. |
+
+向 `fields` 末尾追加字段后执行同一命令. 将源契约和 `.geex/business/inventory.json` 一并提交. 生成器仅维护标记为 `geex:` 的字段区段, 项目在区段外维护业务逻辑. 当需要更新的区段有本地修改/锚点缺失或已有字段定义被改写时, 命令报告冲突, 本次操作不写入任何文件. 字段重命名/删除和存量数据迁移由项目显式处理. 新增必填字段时应先核对存量数据的取值来源.
+
+每次编辑使用详情返回的 `revision`. 发生 HTTP 409 时保留用户输入, 重新读取最新记录供用户核对. 保存后从宿主重新查询版本. 生成器不会为已有集合补写版本值.

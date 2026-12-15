@@ -1,0 +1,154 @@
+const { strings } = require("@angular-devkit/core");
+const { SchematicsException } = require("@angular-devkit/schematics");
+const { isDeepStrictEqual } = require("node:util");
+const ts = require("typescript");
+const { updateRegistry } = require("../add-module");
+const { toCamelAlias } = require("../template-utils");
+const { serverFiles } = require("./server");
+const { clientFiles } = require("./client");
+
+const client = "client/admin/ClientApp/src/app/modules";
+const id = /^[A-Z][a-z][A-Za-z0-9]*$/;
+const members = ["Edit", "CheckRevision", "Mapping", "GraphType", "Revision"];
+const reserved = [...members, "Id", "CreatedOn", "ModifiedOn", "Version", "Delete", "Validate", "Uow", "Constructor", "TypeName"];
+
+function check(condition, message) {
+  if (!condition) throw new SchematicsException(message);
+}
+
+function keys(value, allowed) {
+  check(value && typeof value === "object" && !Array.isArray(value), "Expected an object.");
+  for (const key of Object.keys(value)) check(allowed.includes(key), `Unknown contract property: ${key}`);
+}
+
+function validate(spec) {
+  keys(spec, ["project", "module", "entity", "title", "fields"]);
+  const { project, module, entity, fields, title } = spec;
+  check(typeof project === "string" && project.split(".").every(x => /^[A-Z][a-zA-Z0-9]*$/.test(x)), "Expected a project namespace.");
+  check([module, entity].every(x => typeof x === "string" && id.test(x) && strings.classify(strings.dasherize(x)) === x), "Use PascalCase for module and entity.");
+  for (const name of [module, entity]) {
+    const alias = strings.camelize(name);
+    const token = ts.createScanner(ts.ScriptTarget.Latest, true, ts.LanguageVariant.Standard, alias).scan();
+    const keyword = token >= ts.SyntaxKind.FirstKeyword && token <= ts.SyntaxKind.LastFutureReservedWord;
+    check(!keyword && token !== ts.SyntaxKind.AwaitKeyword && !["eval", "arguments"].includes(alias),
+      `Name ${name} produces a reserved TypeScript binding: ${alias}.`);
+  }
+  check(!members.includes(entity), `Entity ${entity} conflicts with a generated member.`);
+  check(!["Authentication", "Favorites", "Core"].includes(module), "Reserved Geex module.");
+  check(typeof title === "string" && title.trim(), "Expected a nonempty title.");
+  check(Array.isArray(fields) && fields.length, "Declare at least one field.");
+  const names = new Set([...reserved, entity].map(x => x.toLowerCase()));
+  for (const field of fields) {
+    keys(field, ["name", "type", "label", "create", "edit", "list", "filter"]);
+    const { name, type, label, create, edit, list, filter } = field;
+    check(typeof name === "string" && id.test(name) && strings.classify(strings.dasherize(name)) === name && !names.has(name.toLowerCase()), `Invalid, duplicate or reserved field: ${name}`);
+    check(!filter || !["Pi", "Ps"].includes(name), `Filter ${name} conflicts with list pagination.`);
+    names.add(name.toLowerCase());
+    check(typeof label === "string" && label.trim(), `Missing label for ${name}`);
+    check(["string", "decimal", "int", "bool"].includes(type), `Unsupported field type: ${name}`);
+    check(["required", "optional"].includes(create) && ["required", "clearable", "omit"].includes(edit),
+      `Specify create and edit semantics for ${name}`);
+    check(typeof list === "boolean" && typeof filter === "boolean", `Specify list and filter for ${name}`);
+  }
+  check(fields.some(f => f.filter), "Declare at least one query field.");
+  check(fields.some(f => f.list) && fields.some(f => f.edit !== "omit"), "A list column and an editable field are required.");
+}
+
+function render(spec, frameworkReference) {
+  const { project, module, entity } = spec;
+  const route = strings.dasherize(module);
+  const model = {
+    ...spec, route, frameworkReference, alias: toCamelAlias(route), operation: strings.camelize(entity),
+    fields: spec.fields.map(f => ({ ...f, key: strings.camelize(f.name) })),
+    namespace: `${project}.${module}.Core`,
+  };
+  const sources = {};
+  for (const [root, renderFiles] of [
+    [`server/modules/${project}.${module}/${model.namespace}`, serverFiles],
+    [`${client}/${route}`, clientFiles],
+  ]) {
+    for (const [file, text] of Object.entries(renderFiles(model))) sources[`${root}/${file}`] = text.trim() + "\n";
+  }
+  return sources;
+}
+
+// Only replace named field sections. Business code outside them belongs to the project.
+function sections(text) {
+  const result = new Map();
+  const blocks = /^([ \t]*(?:\/\/|#|<!--) <geex:(\w+)>(?: -->)?\n)[\s\S]*?^[ \t]*(?:\/\/|#|<!--) <\/geex:\2>(?: -->)?$/gm;
+  for (const match of text.matchAll(blocks)) result.set(match[2], match[0]);
+  return result;
+}
+
+function extend(tree, file, baseline, next) {
+  check(tree.exists(file), `Missing generated source: ${file}`);
+  const original = tree.readText(file);
+  let current = original.replaceAll("\r\n", "\n");
+  const replacements = sections(next);
+  for (const [name, before] of sections(baseline)) {
+    const after = replacements.get(name);
+    if (before === after) continue;
+    check(after && current.split(before).length === 2 && current.split(`<geex:${name}>`).length === 2,
+      `Local changes or missing anchor in ${file} <geex:${name}>. Reconcile before adding fields.`);
+    current = current.replace(before, () => after);
+  }
+  const result = original.includes("\r\n") ? current.replaceAll("\n", "\r\n") : current;
+  if (result !== original) tree.overwrite(file, result);
+}
+
+function register(tree, context, spec) {
+  const { project, module } = spec;
+  const host = `server/${project}.Core`;
+  const csproj = `${host}/${project}.Core.csproj`;
+  const startup = `${host}/Core.Module.cs`;
+  const registryPath = `${client}/module-registry.ts`;
+  for (const file of [csproj, startup, registryPath]) check(tree.exists(file), `Missing Geex host: ${file}`);
+  const projectFile = tree.readText(csproj);
+  const moduleFile = tree.readText(startup);
+  const moduleName = `${project}.${module}`;
+  const route = strings.dasherize(module);
+  check(!projectFile.includes(`${moduleName}.Core.csproj`) && !moduleFile.includes(`${moduleName}.Core.${module}Module`) &&
+    !tree.getDir(`${client}/${route}`).subfiles.length && !tree.readText(registryPath).includes(`"./${route}"`),
+    `Module ${module} already registered.`);
+  check(projectFile.split("</Project>").length === 2 && moduleFile.split("[DependsOn(").length === 2, "Expected one Core module and project.");
+  const nl = projectFile.includes("\r\n") ? "\r\n" : "\n";
+  const reference = `..\\modules\\${moduleName}\\${moduleName}.Core\\${moduleName}.Core.csproj`;
+  tree.overwrite(csproj, projectFile.replace("</Project>",
+    `  <ItemGroup>${nl}    <ProjectReference Include="${reference}" />${nl}  </ItemGroup>${nl}</Project>`));
+  tree.overwrite(startup, moduleFile.replace("[DependsOn(",
+    `[DependsOn(${moduleFile.includes("\r\n") ? "\r\n" : "\n"}        typeof(global::${moduleName}.Core.${module}Module),`));
+  updateRegistry(tree, { name: route, registryPath, menuGroup: "Common.menu.systemModules" }, context);
+}
+
+exports.generate = ({ contract }) => (tree, context) => {
+  check(typeof contract === "string" && /^[\w./-]+\.json$/.test(contract) && !contract.startsWith("/") &&
+    !contract.split("/").includes(".."), "Pass a project-relative contract.json.");
+  const spec = JSON.parse(tree.readText(contract));
+  validate(spec);
+  const state = `.geex/business/${strings.dasherize(spec.module)}.json`;
+  check(contract !== state, "Use a separate input contract.");
+  const draft = tree.branch();
+  const host = tree.readText(`server/${spec.project}.Core/${spec.project}.Core.csproj`);
+  const frameworkReference = host.includes("Geex.Common.csproj")
+    ? '<ProjectReference Include="../../../geex/framework_modules/Geex.Common/src/Geex.Common.csproj" />'
+    : host.match(/<PackageReference\s+Include="Geex\.Common"[^>]*\/>/)?.[0];
+  check(frameworkReference, "Missing Geex.Common reference in the host.");
+  const files = render(spec, frameworkReference);
+  if (tree.exists(state)) {
+    const previous = JSON.parse(tree.readText(state));
+    validate(previous);
+    check(isDeepStrictEqual(previous, { ...spec, fields: spec.fields.slice(0, previous.fields.length) }),
+      "Only append new fields. Migrate existing contracts and data explicitly.");
+    for (const file of Object.keys(files)) check(tree.exists(file), `Missing generated source: ${file}`);
+    if (previous.fields.length === spec.fields.length) return tree;
+    const baseline = render(previous, frameworkReference);
+    for (const [file, source] of Object.entries(files)) extend(draft, file, baseline[file], source);
+    draft.overwrite(state, JSON.stringify(spec, null, 2) + "\n");
+  } else {
+    for (const file of Object.keys(files)) check(!tree.exists(file), `File already exists: ${file}`);
+    register(draft, context, spec);
+    for (const [file, source] of Object.entries(files)) draft.create(file, source);
+    draft.create(state, JSON.stringify(spec, null, 2) + "\n");
+  }
+  return draft;
+};

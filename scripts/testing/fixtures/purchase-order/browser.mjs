@@ -1,0 +1,158 @@
+import assert from "node:assert/strict";
+
+async function verifyEditSpacing(page) {
+  const edges = await page.locator("edit-page-layout .ant-card-body").first().evaluate(body => {
+    const rect = selector => body.querySelector(selector).getBoundingClientRect();
+    const form = rect("form");
+    const table = rect("nz-table table");
+    const label = rect("nz-form-label");
+    const supplier = rect('[formControlName="supplierId"]');
+    const note = rect('[formControlName="note"]');
+    const add = [...body.querySelectorAll("button")].find(button => button.textContent.trim() === "添加明细");
+    return {
+      left: label.left - form.left,
+      right: [supplier.right, note.right, table.right].map(x => form.right - x),
+      gap: add.getBoundingClientRect().top - table.bottom,
+    };
+  });
+  assert.ok(Math.abs(edges.left) <= 1, "采购单号应贴齐卡片内容左边缘");
+  assert.ok(edges.right.every(offset => Math.abs(offset) <= 1), "供应商/备注/明细表右边缘应对齐");
+  assert.ok(Math.abs(edges.gap - 8) <= 1, "明细表与添加按钮间距应为 8px");
+}
+
+// Page creation, isolated login and optional recording belong to the caller.
+export async function verifyBrowser({ page, actors, openReviewer, checkpoint = async () => {} }) {
+  const base = new URL(page.url());
+  assert.ok(["localhost", "127.0.0.1"].includes(base.hostname));
+  const root = base.origin + "/purchasing";
+  const button = (p, name) => p.getByRole("button", { name, exact: true }).first();
+  const field = (p, name) => p.locator(`[formcontrolname="${name}"]`);
+  const visible = (p, name) => p.getByText(name, { exact: true }).first().waitFor({ state: "visible" });
+  const wait = (p, operation) => p.waitForResponse(r =>
+    new URL(r.url()).pathname === "/graphql/" + operation && r.request().method() === "POST");
+  const run = async (p, action, name, status = 200) => {
+    const operation = action + "PurchaseOrder";
+    const [response] = await Promise.all([wait(p, operation), button(p, name).click()]);
+    const result = await response.json();
+    assert.equal(response.status(), status, result.errors?.[0]?.message ?? operation);
+    if (status === 200) {
+      assert.ok(!result.errors);
+      assert.ok(result.data[operation].id);
+      return result.data[operation].id;
+    }
+    assert.match(result.errors[0].message, /记录已被其他操作更新/);
+  };
+
+  const tag = actors.username + "-UI";
+  await page.goto(root, { waitUntil: "domcontentloaded" });
+  await visible(page, "采购订单");
+  await button(page, "新建").waitFor();
+  await checkpoint(page, "采购订单列表");
+  await button(page, "新建").click();
+  await field(page, "reference").fill(tag);
+  await verifyEditSpacing(page);
+  const supplier = field(page, "supplierId");
+  await supplier.click();
+  await supplier.locator("input").fill(actors.username);
+  await page.getByText("供应商 " + actors.username, { exact: true }).first().click();
+  const cell = (label, index) => page.getByLabel(label, { exact: true }).nth(index);
+  await cell("品名", 0).fill("检测仪");
+  await cell("单价", 0).fill("1.005");
+  await button(page, "添加明细").click();
+  await cell("品名", 1).fill("标定费");
+  await cell("单价", 1).fill("1.005");
+  await cell("数量", 1).fill("0");
+  assert.equal(await button(page, "保存").isDisabled(), true);
+  await checkpoint(page, "零数量禁止保存");
+  await cell("数量", 1).fill("1");
+  const [chooser] = await Promise.all([
+    page.waitForEvent("filechooser"),
+    button(page, "上传附件").click(),
+  ]);
+  const [upload] = await Promise.all([
+    wait(page, "createBlobObject"),
+    chooser.setFiles({
+      name: "quotation.txt", mimeType: "text/plain", buffer: Buffer.from("PO:" + tag),
+    }),
+  ]);
+  assert.equal(upload.status(), 200);
+  assert.ok((await upload.json()).data.createBlobObject.id);
+  await button(page, "上传附件").waitFor();
+  await visible(page, "quotation.txt");
+  await checkpoint(page, "供应商/两行明细/附件");
+  const id = await run(page, "create", "保存");
+  const detail = root + "/edit/" + id;
+  await page.waitForURL(u => u.pathname === "/purchasing");
+  const row = page.locator("tr").filter({ hasText: tag }).first();
+  assert.match(await row.innerText(), /\b2\.02\b/);
+  await checkpoint(page, "逐行舍入后合计 2.02");
+  await row.getByText("编辑", { exact: true }).click();
+  await visible(page, "quotation.txt");
+  const open = async (p, state) => {
+    await p.goto(detail, { waitUntil: "domcontentloaded" });
+    await visible(p, state);
+    await p.locator(".cs-loader").waitFor({ state: "hidden" });
+    const summary = p.getByText(state, { exact: true }).first();
+    assert.ok(await summary.evaluate(el => {
+      const rect = el.getBoundingClientRect();
+      return el.contains(document.elementFromPoint(rect.left + rect.width / 2, rect.top + rect.height / 2));
+    }), "Order state is obscured");
+    await visible(p, "quotation.txt");
+    assert.equal(p.url(), detail);
+  };
+  const note = field(page, "note");
+  const [stale] = await Promise.all([
+    page.context().waitForEvent("page"),
+    page.evaluate(() => { window.open(location.href, "_blank"); }),
+  ]);
+  try {
+    await field(stale, "note").fill("另一份尚未提交的修改");
+    await checkpoint(stale, "同一版本的第二份输入");
+    await note.fill("已保存的备注");
+    await run(page, "edit", "保存");
+    await page.waitForURL(u => u.pathname === "/purchasing");
+    await run(stale, "edit", "保存", 409);
+    assert.equal(await field(stale, "note").inputValue(), "另一份尚未提交的修改");
+    await stale.locator(".ant-notification-notice").filter({ hasText: "记录已被其他操作更新" }).first().waitFor();
+    await checkpoint(stale, "版本冲突后保留输入");
+  } finally {
+    await stale.close();
+  }
+  await open(page, "草稿");
+  assert.equal(await note.inputValue(), "已保存的备注");
+  const act = async (p, action, name, state) => {
+    assert.equal(await run(p, action, name), id);
+    await visible(p, state);
+    assert.equal(p.url(), detail);
+    await checkpoint(p, name + "后回读 " + state);
+  };
+  await act(page, "submit", "提交审批", "待审批");
+  assert.equal(await field(page, "reference").isDisabled(), true);
+  await act(page, "withdraw", "撤回", "草稿");
+  assert.equal(await field(page, "reference").isDisabled(), false);
+  await act(page, "submit", "提交审批", "待审批");
+  const reviewer = await openReviewer(actors);
+  assert.notEqual(reviewer.context(), page.context());
+  await open(reviewer, "待审批");
+  await checkpoint(reviewer, "另一账号打开待审批订单");
+  await act(reviewer, "reject", "驳回", "已驳回");
+  await open(page, "已驳回");
+  await note.fill("修订后重新送审");
+  await checkpoint(page, "驳回后修改备注");
+  await run(page, "edit", "保存");
+  await page.waitForURL(u => u.pathname === "/purchasing");
+  await open(page, "已驳回");
+  assert.equal(await note.inputValue(), "修订后重新送审");
+  await act(page, "submit", "提交审批", "待审批");
+  await open(reviewer, "待审批");
+  assert.equal(await field(reviewer, "note").inputValue(), "修订后重新送审");
+  await checkpoint(reviewer, "重新送审的备注");
+  await act(reviewer, "approve", "通过", "已通过");
+  await open(page, "已通过");
+  assert.equal(await field(page, "reference").isDisabled(), true);
+  assert.equal(await button(page, "保存").count(), 0);
+  assert.equal(await button(page, "上传附件").count(), 0);
+  assert.equal(await page.locator("geex-upload .ant-upload-list-item-actions button:enabled").count(), 0);
+  await checkpoint(page, "通过后发起人只读");
+  return { id, reference: tag, url: detail };
+}

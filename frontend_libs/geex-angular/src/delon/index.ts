@@ -14,3 +14,4 @@ export * from "./router/geex-tab.service";
 export * from "./router/geex-tab.directive";
 export * from "./layout/list-page-layout.component";
 export * from "./provide-geex-delon";
+export * from "./layout/edit-page-layout.component";

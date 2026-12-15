@@ -22,7 +22,7 @@
         </nz-form-control>
       </nz-form-item>
       <nz-form-item>
-        <button (click)="refresh()"
+        <button (click)="search()"
                 nz-button
                 nzType="primary">
           <i nz-icon
@@ -44,7 +44,7 @@
   </ng-template>
   <ng-container toolbar>
     <nz-divider nzType="vertical" />
-    <a (click)="paramsForm.controls.filter.setValue(''); refresh()">
+    <a (click)="paramsForm.controls.filter.setValue(''); search()">
       <i nz-icon nzType="clear"></i>
       {{ I18N.Common.list.clearSelection }}
     </a>
