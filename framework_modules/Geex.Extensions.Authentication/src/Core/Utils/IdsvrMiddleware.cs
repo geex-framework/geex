@@ -20,9 +20,6 @@ namespace Geex.Extensions.Authentication.Core.Utils
         {
             var request = context.GetOpenIddictServerRequest() ??
                 throw new InvalidOperationException("The OpenID Connect request cannot be retrieved.");
-            // Retrieve the user principal stored in the authentication cookie.
-            //var cliamsTrans = context.RequestServices.GetRequiredService<IClaimsTransformation>();
-
             if (!request.AccessToken.IsNullOrEmpty())
             {
                 var result = await context.AuthenticateAsync(LocalAuthHandler.SchemeName);
@@ -34,15 +31,12 @@ namespace Geex.Extensions.Authentication.Core.Utils
                 context.User = result.Principal;
             }
 
-            if (context.User.Identity is { IsAuthenticated: true })
+            if (context.User.Identity is { IsAuthenticated: true } && context.User.HasClaim(c => c.Type == SessionBinding.ClaimType))
             {
-                var existedClaimsPrincipal = context.User;
-                // Set requested scopes for the validated principal
-                existedClaimsPrincipal.SetScopes(request.GetScopes());
-
-                // Sign in to both OpenIddict and Cookie schemes to maintain login state
-                await context.SignInAsync(OpenIddictServerAspNetCoreDefaults.AuthenticationScheme, existedClaimsPrincipal);
-                await context.SignInAsync(CookieAuthenticationDefaults.AuthenticationScheme, existedClaimsPrincipal);
+                var principal = SessionBinding.CreatePrincipal(context.User);
+                principal.SetScopes(request.GetScopes());
+                await context.SignInAsync(OpenIddictServerAspNetCoreDefaults.AuthenticationScheme, principal);
+                await context.SignInAsync(CookieAuthenticationDefaults.AuthenticationScheme, principal);
                 return;
             }
             await Challenge(context);
@@ -75,7 +69,7 @@ namespace Geex.Extensions.Authentication.Core.Utils
                     await this.Token(context, next);
                     break;
                 case OpenIddictServerEndpointType.Logout:
-                    await this.Logout(context, next);
+                    await Logout(context);
                     break;
                 case OpenIddictServerEndpointType.Configuration:
                     break;
@@ -107,66 +101,43 @@ namespace Geex.Extensions.Authentication.Core.Utils
             // Retrieve the user principal stored in the authentication cookie
             var result = await context.AuthenticateAsync();
 
-            if (!result.Succeeded)
+            if (!result.Succeeded || !result.Principal.HasClaim(c => c.Type == SessionBinding.ClaimType))
             {
                 await Challenge(context);
+                return;
             }
 
-            // Create a new claims principal with existing claims
-            var claims = result.Principal.Claims;
-            var claimsIdentity = new ClaimsIdentity(claims, OpenIddictServerAspNetCoreDefaults.AuthenticationScheme);
-            var claimsPrincipal = new ClaimsPrincipal(claimsIdentity);
-
-            var cliamsTrans = context.RequestServices.GetRequiredService<IClaimsTransformation>();
-            await cliamsTrans.TransformAsync(claimsPrincipal);
-            // Set requested scopes
+            var claimsPrincipal = SessionBinding.CreatePrincipal(result.Principal);
             claimsPrincipal.SetScopes(request.GetScopes());
 
             // Sign in the user
             await context.SignInAsync(CookieAuthenticationDefaults.AuthenticationScheme, claimsPrincipal);
         }
 
-        private async Task Logout(HttpContext context, RequestDelegate next)
+        private static async Task Logout(HttpContext context)
         {
-            var request = context.GetOpenIddictServerRequest() ??
-        throw new InvalidOperationException("The OpenID Connect request cannot be retrieved.");
-
-            // Revoke authentication cookie
+            var uow = context.RequestServices.GetRequiredService<IUnitOfWork>();
+            if (uow.GetCurrentUser()?.Session is { } session && await session.RevokeAsync(context.RequestAborted))
+                await uow.SaveChanges(context.RequestAborted);
             await context.SignOutAsync(CookieAuthenticationDefaults.AuthenticationScheme);
 
-            // Revoke OpenID tokens
             await context.SignOutAsync(OpenIddictServerAspNetCoreDefaults.AuthenticationScheme);
-
-            // Redirect to post_logout_redirect_uri if provided
-            if (request.PostLogoutRedirectUri != null)
-            {
-                var properties = new AuthenticationProperties
-                {
-                    RedirectUri = request.PostLogoutRedirectUri
-                };
-                context.Response.Redirect(request.PostLogoutRedirectUri);
-                return;
-            }
-
-            await next(context);
         }
 
         private async Task UserInfo(HttpContext context, RequestDelegate requestDelegate)
         {
-            ClaimsPrincipal? claimsPrincipal;
-            if (context.User.Identity?.IsAuthenticated == true && context.User.FindUserId() != null)
+            var result = await context.AuthenticateAsync(OpenIddictServerAspNetCoreDefaults.AuthenticationScheme);
+            if (!result.Succeeded || !await SessionBinding.IsCurrentAsync(context, result.Principal))
             {
-                claimsPrincipal = context.User;
+                await context.ChallengeAsync(OpenIddictServerAspNetCoreDefaults.AuthenticationScheme,
+                    new AuthenticationProperties
+                    {
+                        Items = { [OpenIddictServerAspNetCoreConstants.Properties.Error] = OpenIddictConstants.Errors.InvalidToken }
+                    });
+                return;
             }
-            else
-            {
-                claimsPrincipal = (await context.AuthenticateAsync(OpenIddictServerAspNetCoreDefaults.AuthenticationScheme)).Principal;
-            }
-
-            var claims = claimsPrincipal.Claims;
-            claimsPrincipal = await context.RequestServices.GetService<IClaimsTransformation>().TransformAsync(claimsPrincipal);
-
-            await context.Response.WriteAsJsonAsync(claimsPrincipal.Claims.GroupBy(x => x.Type).ToDictionary(x => x.Key, x => string.Join(',', x.Select(y => y.Value))));
+            await context.Response.WriteAsJsonAsync(result.Principal.Claims.Where(x => x.Type != SessionBinding.ClaimType)
+                .GroupBy(x => x.Type).ToDictionary(x => x.Key, x => string.Join(',', x.Select(y => y.Value))));
         }
 
         private async Task Token(HttpContext context, RequestDelegate requestDelegate)
@@ -174,7 +145,7 @@ namespace Geex.Extensions.Authentication.Core.Utils
             var request = context.GetOpenIddictServerRequest() ??
                           throw new InvalidOperationException("The OpenID Connect request cannot be retrieved.");
 
-            ClaimsPrincipal claimsPrincipal = ClaimsPrincipal.Current;
+            ClaimsPrincipal claimsPrincipal;
 
             if (request.IsClientCredentialsGrantType())
             {
@@ -186,24 +157,25 @@ namespace Geex.Extensions.Authentication.Core.Utils
                 // Subject (sub) is a required field, we use the client id as the subject identifier here.
                 identity.AddClaim(OpenIddictConstants.Claims.Subject, request.ClientId ?? throw new InvalidOperationException());
 
-                // Add some claim, don't forget to add destination otherwise it won't be added to the access token.
-                //identity.AddClaim(OpenIddictConstants.Claims., "some-value", OpenIddictConstants.Destinations.AccessToken);
+                identity.AddClaim(new Claim(SessionBinding.ClientClaim, request.ClientId)
+                    .SetDestinations(OpenIddictConstants.Destinations.AccessToken));
 
                 claimsPrincipal = new ClaimsPrincipal(identity);
                 claimsPrincipal.SetScopes(request.GetScopes());
             }
-            else if (request.IsAuthorizationCodeGrantType())
+            else
             {
-                claimsPrincipal = (await context.AuthenticateAsync(OpenIddictServerAspNetCoreDefaults.AuthenticationScheme)).Principal;
-
-                // Remove Cookie scheme sign-in: Token endpoint should not write browser cookies.
-            }
-            else if (request.IsRefreshTokenGrantType())
-            {
-                // Retrieve the claims principal stored in the refresh token.
-                claimsPrincipal = (await context.AuthenticateAsync(OpenIddictServerAspNetCoreDefaults.AuthenticationScheme)).Principal;
-
-                // Remove Cookie scheme sign-in: Token endpoint should not write browser cookies.
+                var result = await context.AuthenticateAsync(OpenIddictServerAspNetCoreDefaults.AuthenticationScheme);
+                if (!result.Succeeded || !await SessionBinding.IsCurrentAsync(context, result.Principal))
+                {
+                    await context.ForbidAsync(OpenIddictServerAspNetCoreDefaults.AuthenticationScheme,
+                        new AuthenticationProperties
+                        {
+                            Items = { [OpenIddictServerAspNetCoreConstants.Properties.Error] = OpenIddictConstants.Errors.InvalidGrant }
+                        });
+                    return;
+                }
+                claimsPrincipal = result.Principal;
             }
 
             // Use OpenIddict authentication scheme to generate and return tokens

@@ -61,8 +61,6 @@ export default {
     loginFailed: "Sign-in failed",
     wechatLoadFailed: "Failed to load WeChat sign-in widget",
     refreshCaptcha: "Click to refresh captcha",
-    captchaInvalid: "Invalid captcha, please try again",
-    captchaLoadFailed: "Failed to load captcha",
   },
   register: {
     formTitle: "Register",
@@ -89,7 +87,6 @@ export default {
       phoneInvalid: "Invalid phone number format",
       captchaRequired: "Verification code is required",
       requestCode: "Request an SMS code first.",
-      invalidCode: "The SMS code is invalid or has expired.",
     },
   },
   linkAccount: {

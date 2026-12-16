@@ -1,3 +1,6 @@
+using Geex.Extensions.Authentication;
+using Geex.Extensions.Captcha.Abstractions;
+using Geex.Extensions.Captcha.Abstractions.Requests;
 using Geex.Extensions.Identity;
 using Geex.Extensions.Identity.Requests;
 using Geex.Extensions.Requests.Accounting;
@@ -28,14 +31,23 @@ namespace Geex.Tests.FeatureTests
             using (var scope = ScopedService.CreateScope())
             {
                 var uow = scope.ServiceProvider.GetRequiredService<IUnitOfWork>();
-                await uow.Request(new RegisterUserRequest
+                var captcha = await uow.Request(new SendCaptchaRequest
+                {
+                    CaptchaProvider = CaptchaProvider.Sms,
+                    Purpose = CaptchaPurpose.Register,
+                    SmsCaptchaPhoneNumber = phone,
+                });
+                var session = await uow.Request(new RegisterUserRequest
                 {
                     Username = phone,
                     PhoneNumber = phone,
                     Password = "Password123!".ToMd5(),
                     Email = email,
+                    CaptchaKey = captcha.Key,
+                    CaptchaCode = captcha.Code,
                 });
                 await uow.SaveChanges();
+                session.Token.ShouldNotBeNullOrWhiteSpace();
             }
 
             using var verify = ScopedService.CreateScope();

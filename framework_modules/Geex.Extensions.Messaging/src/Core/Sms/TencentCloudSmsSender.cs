@@ -31,6 +31,10 @@ public class TencentCloudSmsSender : ISmsSender
             PhoneNumberSet = [$"+86{phoneNumber.TrimStart('+', '8', '6')}"],
             TemplateParamSet = templateParams.ToArray(),
         };
-        await client.SendSms(request);
+        var response = await client.SendSms(request);
+        if (response?.SendStatusSet is not [{ Code: "Ok" }])
+        {
+            throw new BusinessException(GeexExceptionType.ExternalError, message: "短信发送失败, 请重试.");
+        }
     }
 }

@@ -1,12 +1,11 @@
 import { Injector } from "@angular/core";
 import { Apollo } from "apollo-angular";
 import { firstValueFrom } from "rxjs";
-import { GQL_GENERATE_CAPTCHA, GQL_VALIDATE_CAPTCHA } from "./graphql";
+import { GQL_GENERATE_CAPTCHA } from "./graphql";
 import type {
   Captcha,
   CaptchaModule,
   GenerateCaptchaRequest,
-  ValidateCaptchaRequest,
 } from "./captcha.types";
 
 export function createCaptchaModule(injector: Injector): CaptchaModule {
@@ -15,7 +14,6 @@ export function createCaptchaModule(injector: Injector): CaptchaModule {
   return {
     documents: {
       generateCaptcha: GQL_GENERATE_CAPTCHA,
-      validateCaptcha: GQL_VALIDATE_CAPTCHA,
     },
     async generateCaptcha(request: GenerateCaptchaRequest): Promise<Captcha | null> {
       const res = await firstValueFrom(
@@ -26,16 +24,6 @@ export function createCaptchaModule(injector: Injector): CaptchaModule {
         }),
       );
       return res.data?.generateCaptcha?.key ? res.data.generateCaptcha : null;
-    },
-    async validateCaptcha(request: ValidateCaptchaRequest): Promise<boolean> {
-      const res = await firstValueFrom(
-        apollo().mutate({
-          mutation: GQL_VALIDATE_CAPTCHA,
-          errorPolicy: "none",
-          variables: { request },
-        }),
-      );
-      return res.data?.validateCaptcha === true;
     },
     init: async () => undefined,
   };

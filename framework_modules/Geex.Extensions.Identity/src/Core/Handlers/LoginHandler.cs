@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Security.Claims;
+using System.Security.Cryptography;
 using System.Threading;
 using System.Threading.Tasks;
 using Geex.Extensions.Authentication;
@@ -11,9 +12,10 @@ using Geex.Extensions.Authentication.Requests;
 using Geex.Extensions.Identity;
 using Geex.Extensions.Identity.Core.Entities;
 using Geex.Extensions.Identity.Requests;
+using Geex.Extensions.Requests.Accounting;
+using Geex.MultiTenant;
 using MediatX;
-using MongoDB.Bson;
-using StackExchange.Redis.Extensions.Core;
+using Microsoft.Extensions.DependencyInjection;
 using StackExchange.Redis.Extensions.Core.Abstractions;
 
 namespace Geex.Extensions.Identity.Core.Handlers
@@ -22,6 +24,7 @@ namespace Geex.Extensions.Identity.Core.Handlers
         IRequestHandler<FederateAuthenticateRequest, UserSession>,
         IRequestHandler<ResolveLoginRequest, ResolveLoginResult>,
         IRequestHandler<LinkLoginRequest, UserSession>,
+        IRequestHandler<RegisterUserRequest, UserSession>,
         IRequestHandler<RegisterAndLinkLoginRequest, UserSession>,
         IRequestHandler<EnsureLocalLoginRequest, bool>
     {
@@ -52,8 +55,8 @@ namespace Geex.Extensions.Identity.Core.Handlers
 
         public async Task<UserSession> Handle(FederateAuthenticateRequest request, CancellationToken cancellationToken)
         {
-            var identity = await GetProvider(request.LoginProvider).ResolveUserLoginIdentity(request.Code);
-            var user = await ResolveUserAsync(identity, cancellationToken)
+            var identity = await ResolveExternalIdentity(request.LoginProvider, request.Code);
+            var user = UserLogin.FindUser(_uow, identity.Provider, identity.LoginProviderId)
                 ?? throw new BusinessException(
                     GeexExceptionType.NotFound,
                     message: "账号尚未关联本地用户, 请使用 resolveLogin.");
@@ -63,8 +66,8 @@ namespace Geex.Extensions.Identity.Core.Handlers
 
         public async Task<ResolveLoginResult> Handle(ResolveLoginRequest request, CancellationToken cancellationToken)
         {
-            var identity = await GetProvider(request.LoginProvider).ResolveUserLoginIdentity(request.Code);
-            var user = await ResolveUserAsync(identity, cancellationToken);
+            var identity = await ResolveExternalIdentity(request.LoginProvider, request.Code);
+            var user = UserLogin.FindUser(_uow, identity.Provider, identity.LoginProviderId);
             if (user != null)
             {
                 var session = await BeginSessionAsync(user, identity.Provider, cancellationToken);
@@ -76,7 +79,7 @@ namespace Geex.Extensions.Identity.Core.Handlers
                 };
             }
 
-            var userLoginLinkToken = ObjectId.GenerateNewId().ToString();
+            var userLoginLinkToken = Convert.ToHexString(RandomNumberGenerator.GetBytes(32));
             var payload = new UserLoginLinkTokenPayload
             {
                 LoginProvider = identity.Provider.Value,
@@ -86,7 +89,7 @@ namespace Geex.Extensions.Identity.Core.Handlers
                     .GroupBy(x => x.Type, StringComparer.Ordinal)
                     .ToDictionary(g => g.Key, g => g.Last().Value),
             };
-            await _redis.SetNamedAsync(payload, keyOverride: userLoginLinkToken, expireIn: UserLoginLinkTokenLifetime, token: cancellationToken);
+            await _redis.Database.StringSetAsync(LinkTokenKey(userLoginLinkToken), _redis.Serializer.Serialize(payload), UserLoginLinkTokenLifetime);
 
             return new ResolveLoginResult
             {
@@ -104,26 +107,44 @@ namespace Geex.Extensions.Identity.Core.Handlers
                 return false;
             }
 
-            user.UpsertLogin(LoginProviderEnum.Local, user.Id);
-            await _uow.SaveChanges(cancellationToken);
+            await UserLogin.EnsureLocalAsync(_uow, user, cancellationToken);
             return true;
         }
 
         public async Task<UserSession> Handle(LinkLoginRequest request, CancellationToken cancellationToken)
         {
-            var user = _currentUser.User as IUser
-                ?? throw new BusinessException(GeexExceptionType.ValidationFailed, message: "请先登录本地账号后再关联登录.");
+            if (_currentUser.ClaimsIdentity is not { IsAuthenticated: true } identity ||
+                identity.GetLoginProvider() != LoginProviderEnum.Local || _currentUser.Session == null ||
+                _currentUser.User is not IUser user || (user.TenantCode ?? "") != TenantCode)
+                throw new BusinessException(GeexExceptionType.ValidationFailed, message: "请先登录本地账号后再关联登录.");
 
             var payload = await ConsumeUserLoginLinkTokenAsync(request.UserLoginLinkToken);
             var provider = LoginProviderEnum.FromValue(payload.LoginProvider);
             var claims = payload.Claims.Select(x => new Claim(x.Key, x.Value)).ToList();
             user.UpsertLogin(provider, payload.LoginProviderId, claims);
-            await _uow.SaveChanges(cancellationToken);
             return await BeginSessionAsync(user, provider, cancellationToken);
+        }
+
+        public async Task<UserSession> Handle(RegisterUserRequest request, CancellationToken cancellationToken)
+        {
+            await _uow.RequireCaptchaAsync(CaptchaPurpose.Register, request.PhoneNumber, request.CaptchaKey, request.CaptchaCode, cancellationToken);
+            var user = await _uow.Request(new CreateUserRequest
+            {
+                Username = request.Username,
+                Password = request.Password,
+                PhoneNumber = request.PhoneNumber,
+                Email = request.Email,
+            }, cancellationToken);
+            user.UpsertLogin(LoginProviderEnum.Local, user.Id);
+            return await BeginSessionAsync(user, LoginProviderEnum.Local, cancellationToken);
         }
 
         public async Task<UserSession> Handle(RegisterAndLinkLoginRequest request, CancellationToken cancellationToken)
         {
+            if (request.PhoneNumber != null)
+            {
+                await _uow.RequireCaptchaAsync(CaptchaPurpose.RegisterAndLinkLogin, request.PhoneNumber, request.CaptchaKey, request.CaptchaCode, cancellationToken);
+            }
             var payload = await ConsumeUserLoginLinkTokenAsync(request.UserLoginLinkToken);
             var provider = LoginProviderEnum.FromValue(payload.LoginProvider);
             var claims = payload.Claims.Select(x => new Claim(x.Key, x.Value)).ToList();
@@ -140,74 +161,37 @@ namespace Geex.Extensions.Identity.Core.Handlers
                 OrgCodes = [],
             }, cancellationToken);
             user.UpsertLogin(provider, payload.LoginProviderId, claims);
-            await _uow.SaveChanges(cancellationToken);
             return await BeginSessionAsync(user, provider, cancellationToken);
         }
 
-        private async Task<User?> ResolveUserAsync(UserLoginIdentity identity, CancellationToken cancellationToken)
-        {
-            var user = UserLogin.FindUser(_uow, identity.Provider, identity.LoginProviderId);
-            if (user != null)
-            {
-                return user;
-            }
-
-            if (identity.Provider != LoginProviderEnum.Local)
-            {
-                return null;
-            }
-
-            if (identity.LoginProviderId is GeexConstants.SuperAdminId)
-            {
-                _uow.DbContext.DisableAllDataFilters();
-            }
-
-            user = _uow.Query<IUser>().MatchUserIdentifier(identity.LoginProviderId) as User;
-            if (user == null)
-            {
-                return null;
-            }
-
-            user.UpsertLogin(LoginProviderEnum.Local, user.Id);
-            await _uow.SaveChanges(cancellationToken);
-            return user;
-        }
-
-        private ILoginProvider GetProvider(LoginProviderEnum loginProvider)
+        private async Task<UserLoginIdentity> ResolveExternalIdentity(LoginProviderEnum loginProvider, string code)
         {
             var loginProviderInstance = _loginProviders.FirstOrDefault(x => x.Provider == loginProvider);
-            if (loginProviderInstance == null)
-            {
-                throw new BusinessException(GeexExceptionType.NotFound, message: "不存在的登陆提供方.");
-            }
-
-            return loginProviderInstance;
+            if (loginProviderInstance == null || loginProvider == LoginProviderEnum.Local ||
+                loginProvider == LoginProviderEnum.PersonalAccessToken)
+                throw new BusinessException(GeexExceptionType.ValidationFailed, message: "请使用有效的外部登录提供方.");
+            var identity = await loginProviderInstance.ResolveUserLoginIdentity(code);
+            if (identity.Provider != loginProvider || string.IsNullOrWhiteSpace(identity.LoginProviderId))
+                throw new BusinessException(GeexExceptionType.ValidationFailed, message: "外部登录身份无效.");
+            return identity;
         }
+
+        private string TenantCode => _uow.ServiceProvider.GetService<ICurrentTenant>()?.Code ?? "";
+        private string LinkTokenKey(string token) => $"{nameof(UserLoginLinkTokenPayload)}:{TenantCode}:{token}";
 
         private async Task<UserLoginLinkTokenPayload> ConsumeUserLoginLinkTokenAsync(string userLoginLinkToken)
         {
-            if (string.IsNullOrWhiteSpace(userLoginLinkToken))
+            if (userLoginLinkToken is { Length: 64 } && userLoginLinkToken.All(Uri.IsHexDigit))
             {
-                throw new BusinessException(GeexExceptionType.ValidationFailed, message: "UserLoginLinkToken 无效或已过期.");
+                var payload = await _redis.Database.StringGetDeleteAsync(LinkTokenKey(userLoginLinkToken));
+                if (payload.HasValue && _redis.Serializer.Deserialize<UserLoginLinkTokenPayload>((byte[])payload!) is { } value)
+                    return value;
             }
-
-            var payload = await _redis.GetNamedAsync<UserLoginLinkTokenPayload>(userLoginLinkToken);
-            if (payload == null)
-            {
-                throw new BusinessException(GeexExceptionType.ValidationFailed, message: "UserLoginLinkToken 无效或已过期.");
-            }
-
-            await _redis.RemoveNamedAsync<UserLoginLinkTokenPayload>(userLoginLinkToken);
-            return payload;
+            throw new BusinessException(GeexExceptionType.ValidationFailed, message: "UserLoginLinkToken 无效或已过期.");
         }
 
         private async Task<UserSession> BeginSessionAsync(IAuthUser user, LoginProviderEnum provider, CancellationToken cancellationToken)
         {
-            if (!user.IsEnable)
-            {
-                throw new BusinessException(GeexExceptionType.ValidationFailed, message: "用户未激活无法登陆, 如有疑问, 请联系管理员.");
-            }
-
             var token = _tokenHandler.CreateEncodedJwt(new GeexSecurityTokenDescriptor(user.Id, provider, _userTokenGenerateOptions));
             return await user.BeginSessionAsync(provider, token, cancellationToken);
         }

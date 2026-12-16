@@ -7,5 +7,7 @@ namespace Geex.Extensions.Authentication.Requests
     {
         public string UserIdentifier { get; set; }
         public string Password { get; set; }
+        public string? CaptchaKey { get; set; }
+        public string? CaptchaCode { get; set; }
     }
 }

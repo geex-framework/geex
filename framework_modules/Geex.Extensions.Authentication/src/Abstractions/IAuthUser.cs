@@ -12,6 +12,8 @@ namespace Geex.Extensions.Authentication
         string? Nickname { get; set; }
         string? Email { get; set; }
         public bool IsEnable { get; set; }
+        [HotChocolate.GraphQLIgnore]
+        string? SessionStamp { get; }
         void ChangePassword(string originPassword, string newPassword);
         IAuthUser SetPassword(string? password);
         bool CheckPassword(string password);

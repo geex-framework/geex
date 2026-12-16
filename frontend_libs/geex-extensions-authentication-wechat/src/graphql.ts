@@ -1,6 +1,6 @@
 import { TypedDocumentNode as DocumentNode } from "@graphql-typed-document-node/core";
 import gql from "graphql-tag";
-import { ResolveLoginResult, WechatLoginProvider } from "./authentication-wechat.types";
+import type { RegisterAndLinkLoginRequest, ResolveLoginResult, WechatLoginProvider } from "./authentication-wechat.types";
 
 export type UserSessionResult = {
   token?: string | null;
@@ -25,14 +25,7 @@ export type LinkLoginResult = {
   linkLogin: UserSessionResult;
 };
 
-export type RegisterAndLinkLoginVariables = {
-  userLoginLinkToken: string;
-  username: string;
-  password: string;
-  phoneNumber?: string | null;
-  email?: string | null;
-  nickname?: string | null;
-};
+export type RegisterAndLinkLoginVariables = { request: RegisterAndLinkLoginRequest };
 
 export type RegisterAndLinkLoginResult = {
   registerAndLinkLogin: UserSessionResult;
@@ -64,24 +57,8 @@ export const LINK_LOGIN: DocumentNode<LinkLoginResult, LinkLoginVariables> = gql
 `;
 
 export const REGISTER_AND_LINK_LOGIN: DocumentNode<RegisterAndLinkLoginResult, RegisterAndLinkLoginVariables> = gql`
-  mutation registerAndLinkLogin(
-    $userLoginLinkToken: String!
-    $username: String!
-    $password: String!
-    $phoneNumber: String
-    $email: String
-    $nickname: String
-  ) {
-    registerAndLinkLogin(
-      request: {
-        userLoginLinkToken: $userLoginLinkToken
-        username: $username
-        password: $password
-        phoneNumber: $phoneNumber
-        email: $email
-        nickname: $nickname
-      }
-    ) {
+  mutation registerAndLinkLogin($request: RegisterAndLinkLoginRequest!) {
+    registerAndLinkLogin(request: $request) {
       token
       userId
       loginProvider

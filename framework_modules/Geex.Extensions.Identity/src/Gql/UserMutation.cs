@@ -1,5 +1,6 @@
 ﻿using System.Threading.Tasks;
 
+using Geex.Extensions.Authentication.Core.Entities;
 using Geex.Extensions.Identity.Core.Entities;
 using Geex.Extensions.Identity.Requests;
 using Geex.Extensions.Requests.Accounting;
@@ -40,10 +41,6 @@ namespace Geex.Extensions.Identity.Gql
             return true;
         }
 
-        public async Task<bool> Register(RegisterUserRequest request)
-        {
-            await _uow.Request(request);
-            return true;
-        }
+        public async Task<UserSession> Register(RegisterUserRequest request) => await _uow.Request(request);
     }
 }

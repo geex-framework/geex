@@ -1,7 +1,8 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Net;
+using System.Text.Json;
 using System.Threading;
 using System.Threading.Tasks;
 using ElasticSearch;
@@ -11,149 +12,75 @@ using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 
-namespace Geex.Extensions.Logging.Elasticsearch
+namespace Geex.Extensions.Logging.Elasticsearch;
+
+[ProviderAlias("Elasticsearch")]
+public class EsLoggerProvider : BatchingLoggerProvider
 {
-    [ProviderAlias("Elasticsearch")]
-    public class EsLoggerProvider : BatchingLoggerProvider
+    private readonly IHostEnvironment _env;
+    private static readonly string ServerIp = Dns.GetHostAddresses(Dns.GetHostName()).GetLocalIPv4()?.ToString() ?? string.Empty;
+    private readonly ElasticsearchHelper _esHelper;
+
+    public EsLoggerProvider(IOptionsMonitor<EsLoggerOptions> options, IHostEnvironment env) : base(options)
     {
-        private readonly IHostEnvironment _env;
-        private static string _serverIp;
-        private readonly ElasticsearchHelper _esHelper;
+        _env = env;
+        _esHelper = ElasticsearchHelper.Create(options.CurrentValue);
+    }
 
-        public EsLoggerProvider(IOptionsMonitor<EsLoggerOptions> options, IHostEnvironment env) : base(options)
+    public EsLoggerProvider(EsLoggerOptions options, IHostEnvironment env) : base(options)
+    {
+        _env = env;
+        _esHelper = ElasticsearchHelper.Create(options);
+    }
+
+    public override ILogger CreateLogger(string categoryName) =>
+        new EsLogger(this, categoryName, _env.EnvironmentName, _env.ApplicationName, ServerIp);
+
+    protected override async Task WriteMessagesAsync(IEnumerable<LogMessage> messages, CancellationToken token)
+    {
+        var batch = messages as IReadOnlyList<LogMessage> ?? messages.ToList();
+        try { await _esHelper.RegisterTemplateIfNeededAsync(token); }
+        catch (Exception error) when (!token.IsCancellationRequested)
         {
-            _env = env;
-            if (_serverIp == null)
-            {
-                IPHostEntry ipHost = Dns.GetHostEntry(Dns.GetHostName());
-                _serverIp = ipHost.AddressList.GetLocalIPv4().MapToIPv4().ToString();
-            }
-            var loggerOptions = options.CurrentValue;
-            if (!string.IsNullOrWhiteSpace(loggerOptions.TemplateName))
-            {
-                loggerOptions.AutoRegisterTemplate = true;
-            }
-            _esHelper = ElasticsearchHelper.Create(loggerOptions);
-            _esHelper.RegisterTemplateIfNeeded();
+            // The helper selects the dead-letter index until registration succeeds.
+            RecordError("template", error);
         }
 
-        public EsLoggerProvider(EsLoggerOptions options, IHostEnvironment env) : base(options)
+        var response = await PostToEsAsync<BytesResponse>(batch, token);
+        if (!response.Success)
+            throw response.OriginalException ?? new InvalidOperationException("Elasticsearch bulk request failed.");
+
+        using var json = JsonDocument.Parse(response.Body);
+        var items = json.RootElement.GetProperty("items");
+        if (items.GetArrayLength() != batch.Count)
+            throw new JsonException("Elasticsearch bulk response does not match the submitted batch.");
+
+        var rejected = new List<LogMessage>();
+        for (int index = 0; index < batch.Count; index++)
         {
-            _env = env;
-            if (_serverIp == null)
-            {
-                IPHostEntry ipHost = Dns.GetHostEntry(Dns.GetHostName());
-                _serverIp = ipHost.AddressList.GetLocalIPv4().MapToIPv4().ToString();
-            }
-            var loggerOptions = options;
-            if (!string.IsNullOrWhiteSpace(loggerOptions.TemplateName))
-            {
-                loggerOptions.AutoRegisterTemplate = true;
-            }
-            _esHelper = ElasticsearchHelper.Create(loggerOptions);
-            _esHelper.RegisterTemplateIfNeeded();
+            var item = items[index].GetProperty("index");
+            if (!item.TryGetProperty("status", out var status) || !status.TryGetInt32(out var code) ||
+                code is < 200 or >= 300 || item.TryGetProperty("error", out var error) && error.ValueKind != JsonValueKind.Null)
+                rejected.Add(batch[index]);
         }
+        if (rejected.Count > 0)
+            RecordWriteFailure(rejected, "elasticsearch_item", new InvalidOperationException("Elasticsearch rejected log items."));
+    }
 
-        public override ILogger CreateLogger(string categoryName)
+    protected virtual Task<T> PostToEsAsync<T>(IEnumerable<LogMessage> messages, CancellationToken token)
+        where T : class, IElasticsearchResponse, new()
+    {
+        var payload = new List<string>();
+        foreach (var message in messages)
         {
-            return new EsLogger(this, categoryName, _env.EnvironmentName,_env.ApplicationName, _serverIp);
+            var indexName = _esHelper.GetIndexForEvent(message, message.Timestamp.ToUniversalTime());
+            var pipeline = _esHelper.Options.PipelineNameDecider?.Invoke(message) ?? _esHelper.Options.PipelineName;
+            object action = string.IsNullOrWhiteSpace(pipeline)
+                ? new { index = new { _index = indexName } }
+                : new { index = new { _index = indexName, pipeline } };
+            payload.Add(_esHelper.Serialize(action));
+            payload.Add(message.Message);
         }
-
-        protected override async Task WriteMessagesAsync(IEnumerable<LogMessage> messages, CancellationToken cancellationToken)
-        {
-            DynamicResponse result;
-            try
-            {
-                result = await PostToEsAsync<DynamicResponse>(messages);
-            }
-            catch (Exception ex)
-            {
-                HandleException(ex, messages);
-                return;
-            }
-
-            // Handle the results from ES, check if there are any errors.
-            if (result.Success && result.Body?["errors"] == true)
-            {
-                var indexer = 0;
-                var items = result.Body["items"];
-                foreach (var obj in items)
-                {
-                    var item = (dynamic)obj;
-                    if (item["index"] != null && item["index"]["error"] != null)
-                    {
-                        var e = messages.ElementAt(indexer);
-
-                        if (_esHelper.Options.FailureCallback != null)
-                        {
-                            // Send to a failure callback
-                            try
-                            {
-                                _esHelper.Options.FailureCallback(e);
-                            }
-                            catch (Exception ex)
-                            {
-                                // We do not let this fail too
-                                Console.WriteLine("Caught exception while emitting to callback {1}: {0}", ex, _esHelper.Options.FailureCallback);
-                            }
-                        }
-
-                    }
-                    indexer++;
-                }
-            }
-            else if (result.Success == false && result.OriginalException != null)
-            {
-                HandleException(result.OriginalException, messages);
-            }
-        }
-
-        protected virtual async Task<T> PostToEsAsync<T>(IEnumerable<LogMessage> messages) where T : class, IElasticsearchResponse, new()
-        {
-            if (messages == null || !messages.Any())
-                return null;
-
-            var payload = new List<string>();
-            foreach (var e in messages)
-            {
-                var indexName = _esHelper.GetIndexForEvent(e, e.Timestamp.ToUniversalTime());
-                var action = default(object);
-
-                var pipelineName = _esHelper.Options.PipelineNameDecider?.Invoke(e) ?? _esHelper.Options.PipelineName;
-                if (string.IsNullOrWhiteSpace(pipelineName))
-                {
-                    action = new { index = new { _index = indexName } };
-                }
-                else
-                {
-                    action = new { index = new { _index = indexName , pipeline = pipelineName } };
-                }
-                var actionJson = _esHelper.Serialize(action);
-                payload.Add(actionJson);
-                payload.Add(e.Message);
-            }
-            return await _esHelper.Client.BulkAsync<T>(PostData.MultiJson(payload));
-        }
-
-        protected virtual void HandleException(Exception ex, IEnumerable<LogMessage> messages)
-        {
-            Console.WriteLine("Caught exception while preforming bulk operation to Elasticsearch: {0}", ex);
-            if (_esHelper.Options.FailureCallback != null)
-            {
-                // Send to a failure callback
-                try
-                {
-                    foreach (var e in messages)
-                    {
-                        _esHelper.Options.FailureCallback(e);
-                    }
-                }
-                catch (Exception exCallback)
-                {
-                    // We do not let this fail too
-                    Console.WriteLine("Caught exception while emitting to callback {1}: {0}", exCallback, _esHelper.Options.FailureCallback);
-                }
-            }
-        }
+        return _esHelper.Client.BulkAsync<T>(PostData.MultiJson(payload), null, token);
     }
 }

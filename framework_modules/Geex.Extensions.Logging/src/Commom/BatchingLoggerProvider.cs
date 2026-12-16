@@ -1,188 +1,153 @@
-﻿using System;
-using System.Collections.Concurrent;
+using System;
 using System.Collections.Generic;
+using System.Diagnostics.Metrics;
 using System.Threading;
+using System.Threading.Channels;
 using System.Threading.Tasks;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 
-namespace Geex.Extensions.Logging.Commom
+namespace Geex.Extensions.Logging.Commom;
+
+public abstract class BatchingLoggerProvider : ILoggerProvider
 {
-    public abstract class BatchingLoggerProvider : ILoggerProvider
+    private readonly Channel<LogMessage> _queue;
+    private readonly Task _worker;
+    private readonly CancellationTokenSource _shutdown = new();
+    private readonly TimeSpan _shutdownTimeout;
+    private readonly TimeSpan _flushPeriod;
+    private readonly int _batchSize;
+    private readonly IDisposable? _optionsChangeToken;
+    private readonly Action<LogMessage>? _failureCallback;
+    private readonly Meter _meter = new("Geex.Extensions.Logging");
+    private readonly KeyValuePair<string, object?> _provider;
+    private readonly Counter<long> _dropped;
+    private readonly Counter<long> _errors;
+    private long _pending;
+    private int _rejectedInBatch;
+    private volatile bool _enabled;
+    private int _disposed;
+
+    protected BatchingLoggerProvider(IOptionsMonitor<BatchingLoggerOptions> options) : this(options.CurrentValue)
     {
-        private readonly List<LogMessage> _currentBatch = new List<LogMessage>();
-        private readonly TimeSpan _interval;
-        private readonly int? _queueSize;
-        private readonly int? _batchSize;
-        private readonly IDisposable _optionsChangeToken;
+        _optionsChangeToken = options.OnChange(updated => _enabled = updated.IsEnabled);
+    }
 
-        private BlockingCollection<LogMessage> _messageQueue;
-        private Task _outputTask;
-        private CancellationTokenSource _cancellationTokenSource;
+    protected BatchingLoggerProvider(BatchingLoggerOptions options)
+    {
+        _enabled = options.IsEnabled;
+        _shutdownTimeout = options.ShutdownTimeout;
+        _flushPeriod = options.FlushPeriod;
+        _batchSize = options.BatchSize ?? int.MaxValue;
+        _failureCallback = options.FailureCallback;
+        _provider = new("provider", GetType().Name);
+        _meter.CreateObservableGauge("geex.logging.backlog",
+            () => new Measurement<long>(Interlocked.Read(ref _pending), _provider), "{message}");
+        _dropped = _meter.CreateCounter<long>("geex.logging.dropped", "{message}");
+        _errors = _meter.CreateCounter<long>("geex.logging.write.errors", "{error}");
 
-        protected BatchingLoggerProvider(IOptionsMonitor<BatchingLoggerOptions> options)
+        _queue = options.BackgroundQueueSize is int capacity
+            ? Channel.CreateBounded<LogMessage>(new BoundedChannelOptions(capacity) { SingleReader = true })
+            : Channel.CreateUnbounded<LogMessage>(new UnboundedChannelOptions { SingleReader = true });
+        _worker = ProcessLogQueue(_shutdown.Token);
+    }
+
+    public bool IsEnabled => _enabled && Volatile.Read(ref _disposed) == 0;
+    public virtual ILogger CreateLogger(string categoryName) => new BatchingLogger(this, categoryName);
+
+    protected abstract Task WriteMessagesAsync(IEnumerable<LogMessage> messages, CancellationToken token);
+
+    public void AddMessage(DateTimeOffset timestamp, string message)
+    {
+        if (!IsEnabled) return;
+        Interlocked.Increment(ref _pending);
+        if (!_queue.Writer.TryWrite(new LogMessage { Message = message, Timestamp = timestamp }))
         {
-            // NOTE: Only IsEnabled is monitored
-
-            var loggerOptions = options.CurrentValue;
-            if (loggerOptions.BatchSize <= 0)
-            {
-                throw new ArgumentOutOfRangeException(nameof(loggerOptions.BatchSize), $"{nameof(loggerOptions.BatchSize)} must be a positive number.");
-            }
-            if (loggerOptions.FlushPeriod <= TimeSpan.Zero)
-            {
-                throw new ArgumentOutOfRangeException(nameof(loggerOptions.FlushPeriod), $"{nameof(loggerOptions.FlushPeriod)} must be longer than zero.");
-            }
-
-            _interval = loggerOptions.FlushPeriod;
-            _batchSize = loggerOptions.BatchSize;
-            _queueSize = loggerOptions.BackgroundQueueSize;
-
-            _optionsChangeToken = options.OnChange(UpdateOptions);
-            UpdateOptions(options.CurrentValue);
+            Interlocked.Decrement(ref _pending);
+            RecordDrop(1, IsEnabled ? "queue_full" : "shutdown");
         }
+    }
 
-        protected BatchingLoggerProvider(BatchingLoggerOptions options)
+    private async Task ProcessLogQueue(CancellationToken token)
+    {
+        var batch = new List<LogMessage>();
+        var reader = _queue.Reader;
+        while (!token.IsCancellationRequested && await reader.WaitToReadAsync().ConfigureAwait(false))
         {
-            // NOTE: Only IsEnabled is monitored
-
-            var loggerOptions = options;
-            if (loggerOptions.BatchSize <= 0)
-            {
-                throw new ArgumentOutOfRangeException(nameof(loggerOptions.BatchSize), $"{nameof(loggerOptions.BatchSize)} must be a positive number.");
-            }
-            if (loggerOptions.FlushPeriod <= TimeSpan.Zero)
-            {
-                throw new ArgumentOutOfRangeException(nameof(loggerOptions.FlushPeriod), $"{nameof(loggerOptions.FlushPeriod)} must be longer than zero.");
-            }
-
-            _interval = loggerOptions.FlushPeriod;
-            _batchSize = loggerOptions.BatchSize;
-            _queueSize = loggerOptions.BackgroundQueueSize;
-
-        }
-
-        public bool IsEnabled { get; private set; }
-
-        private void UpdateOptions(BatchingLoggerOptions options)
-        {
-            var oldIsEnabled = IsEnabled;
-            IsEnabled = options.IsEnabled;
-            if (oldIsEnabled != IsEnabled)
-            {
-                if (IsEnabled)
-                {
-                    Start();
-                }
-                else
-                {
-                    Stop();
-                }
-            }
-
-        }
-
-        protected abstract Task WriteMessagesAsync(IEnumerable<LogMessage> messages, CancellationToken token);
-
-        private async Task ProcessLogQueue(object state)
-        {
-            while (!_cancellationTokenSource.IsCancellationRequested)
-            {
-                var limit = _batchSize ?? int.MaxValue;
-
-                while (limit > 0 && _messageQueue.TryTake(out var message))
-                {
-                    _currentBatch.Add(message);
-                    limit--;
-                }
-
-                if (_currentBatch.Count > 0)
-                {
-                    try
-                    {
-                        await WriteMessagesAsync(_currentBatch, _cancellationTokenSource.Token);
-                    }
-                    catch
-                    {
-                        // ignored
-                    }
-
-                    _currentBatch.Clear();
-                }
-
-                await IntervalAsync(_interval, _cancellationTokenSource.Token);
-            }
-        }
-
-        protected virtual Task IntervalAsync(TimeSpan interval, CancellationToken cancellationToken)
-        {
-            return Task.Delay(interval, cancellationToken);
-        }
-
-        public void AddMessage(DateTimeOffset timestamp, string message)
-        {
-            if (IsEnabled)
-            {
-                if (!_messageQueue.IsAddingCompleted)
-                {
-                    try
-                    {
-                        _messageQueue.Add(new LogMessage { Message = message, Timestamp = timestamp }, _cancellationTokenSource.Token);
-                    }
-                    catch
-                    {
-                        //cancellation token canceled or CompleteAdding called
-                    }
-                }
-            }
-            else
-            {
-                WriteMessagesAsync(new List<LogMessage> { new LogMessage { Message = message, Timestamp = timestamp } }, CancellationToken.None).Wait();
-            }
-        }
-
-        private void Start()
-        {
-            _messageQueue = _queueSize == null ?
-                new BlockingCollection<LogMessage>(new ConcurrentQueue<LogMessage>()) :
-                new BlockingCollection<LogMessage>(new ConcurrentQueue<LogMessage>(), _queueSize.Value);
-
-            _cancellationTokenSource = new CancellationTokenSource();
-            _outputTask = Task.Factory.StartNew<Task>(
-                ProcessLogQueue,
-                null,
-                TaskCreationOptions.LongRunning);
-        }
-
-        private void Stop()
-        {
-            _cancellationTokenSource.Cancel();
-            _messageQueue.CompleteAdding();
-
+            await ReadBatchAsync(reader, batch).ConfigureAwait(false);
+            if (token.IsCancellationRequested) return;
+            _rejectedInBatch = 0;
             try
             {
-                _outputTask.Wait(_interval);
+                await WriteMessagesAsync(batch, token).ConfigureAwait(false);
             }
-            catch (TaskCanceledException)
+            catch (Exception error)
             {
+                if (token.IsCancellationRequested) return;
+                RecordWriteFailure(batch, "write", error);
             }
-            catch (AggregateException ex) when (ex.InnerExceptions.Count == 1 && ex.InnerExceptions[0] is TaskCanceledException)
-            {
-            }
+            Interlocked.Add(ref _pending, _rejectedInBatch - batch.Count);
+            batch.Clear();
         }
+    }
 
-        public void Dispose()
+    private async Task ReadBatchAsync(ChannelReader<LogMessage> reader, List<LogMessage> batch)
+    {
+        using var window = new CancellationTokenSource(_flushPeriod);
+        try
         {
-            _optionsChangeToken?.Dispose();
-            if (IsEnabled)
+            do
             {
-                Stop();
+                if (reader.TryRead(out var item)) batch.Add(item);
+                if (batch.Count >= _batchSize || window.IsCancellationRequested) return;
             }
+            while (await reader.WaitToReadAsync(window.Token).ConfigureAwait(false));
         }
+        catch (OperationCanceledException) when (window.IsCancellationRequested) { }
+    }
 
-        public virtual ILogger CreateLogger(string categoryName)
+    // Sending diagnostics through ILogger here would feed the failing provider again.
+    protected void RecordError(string reason, Exception error) =>
+        _errors.Add(1, _provider, new("reason", reason), new("error.type", error.GetType().Name));
+
+    protected void RecordWriteFailure(IReadOnlyCollection<LogMessage> messages, string reason, Exception? error = null)
+    {
+        if (_shutdown.IsCancellationRequested) return;
+        // Resolve rejections before invoking user code so that a slow callback cannot double count a shutdown loss.
+        _rejectedInBatch += messages.Count;
+        Interlocked.Add(ref _pending, -messages.Count);
+        if (error != null) RecordError(reason, error);
+        RecordDrop(messages.Count, reason);
+        if (_failureCallback == null) return;
+        foreach (var item in messages)
         {
-            return new BatchingLogger(this, categoryName);
+            try { _failureCallback(item); }
+            catch (Exception callbackError) { RecordError("callback", callbackError); }
         }
+    }
+
+    private void RecordDrop(long count, string reason) => _dropped.Add(count, _provider, new("reason", reason));
+
+    public void Dispose()
+    {
+        if (Interlocked.Exchange(ref _disposed, 1) != 0) return;
+        _optionsChangeToken?.Dispose();
+        _queue.Writer.TryComplete();
+        if (_worker.Wait(_shutdownTimeout)) _shutdown.Dispose();
+        else
+        {
+            _ = CancelWriterAsync();
+            var unconfirmed = Interlocked.Read(ref _pending);
+            RecordError("shutdown", new TimeoutException());
+            if (unconfirmed > 0) RecordDrop(unconfirmed, "shutdown");
+        }
+        _meter.Dispose();
+    }
+
+    private async Task CancelWriterAsync()
+    {
+        await _shutdown.CancelAsync().ConfigureAwait(false);
+        await _worker.ConfigureAwait(false);
+        _shutdown.Dispose();
     }
 }

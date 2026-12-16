@@ -52,7 +52,7 @@ namespace Geex.Extensions.MultiTenant.Core.Handlers
         public Task<bool> Handle(SetTenantAvailabilityRequest request, CancellationToken cancellationToken)
         {
             var tenant = GetRequiredTenant(request.Code);
-            tenant.SetAvailability(request.IsEnabled);
+            tenant.IsEnabled = request.IsEnabled;
             return Task.FromResult(tenant.IsEnabled);
         }
 

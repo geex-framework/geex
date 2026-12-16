@@ -107,7 +107,18 @@ namespace Geex.Extensions.Identity.Core.Entities
 
         public List<UserClaim> Claims { get; set; } = new List<UserClaim>();
         public string? Email { get; set; }
-        public bool IsEnable { get; set; }
+        public bool IsEnable
+        {
+            get;
+            set
+            {
+                if (field != value && DbContext != null)
+                    SessionStamp = Guid.NewGuid().ToString("N");
+                field = value;
+            }
+        }
+        [HotChocolate.GraphQLIgnore]
+        public string? SessionStamp { get; private set; }
         public string? DeactivationDate { get; internal set; }
         public DateTimeOffset? DeactivationAt { get; internal set; }
 
@@ -192,6 +203,7 @@ namespace Geex.Extensions.Identity.Core.Entities
         public virtual IUser SetPassword(string? password)
         {
             Password = HashPassword(ServiceProvider, password);
+            SessionStamp = Guid.NewGuid().ToString("N");
             return this;
         }
 
@@ -208,10 +220,14 @@ namespace Geex.Extensions.Identity.Core.Entities
 
         public async Task RevokeSessionsAsync(CancellationToken cancellationToken = default)
         {
+            // A sign-in that began before revocation can commit after the session scan.
+            SessionStamp = Guid.NewGuid().ToString("N");
+            if (DbContext.SupportTransaction && !DbContext.Session.IsInTransaction)
+                DbContext.Session.StartTransaction();
             var sessions = DbContext.Query<UserSession>().Where(x => x.UserId == Id).ToList();
             foreach (var session in sessions)
             {
-                await session.InvalidateCacheAsync(cancellationToken);
+                session.InvalidateAfterSave();
                 await session.DeleteAsync(cancellationToken);
             }
         }

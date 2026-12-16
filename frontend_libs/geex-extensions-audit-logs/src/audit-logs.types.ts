@@ -8,13 +8,14 @@ export interface AuditLogItem {
   operationType?: string | null;
   isSuccess?: boolean | null;
   operatorId?: string | null;
+  traceId?: string | null;
   clientIp?: string | null;
   createdOn?: unknown;
   [key: string]: unknown;
 }
 
 export interface AuditLogsModule extends GeexModule<{
-  loadAuditLogs(options?: { skip?: number; take?: number }): Promise<{
+  loadAuditLogs(options?: { skip?: number; take?: number; traceId?: string }): Promise<{
     items: AuditLogItem[];
     totalCount: number;
   }>;

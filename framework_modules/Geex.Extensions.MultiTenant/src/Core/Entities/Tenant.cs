@@ -25,10 +25,21 @@ namespace Geex.Extensions.MultiTenant.Core.Aggregates.Tenants
 
         public string Code { get; set; }
         public string Name { get; set; }
-        public bool IsEnabled { get; set; }
+        public bool IsEnabled
+        {
+            get;
+            set
+            {
+                if (field != value && DbContext != null)
+                    SessionStamp = Guid.NewGuid().ToString("N");
+                field = value;
+            }
+        }
         public JsonNode? ExternalInfo { get; set; }
 
-        internal void SetAvailability(bool isEnabled) => IsEnabled = isEnabled;
+        [HotChocolate.GraphQLIgnore]
+        public string? SessionStamp { get; private set; }
+
 
         public override Task<ValidationResult> Validate(CancellationToken cancellation = default)
         {

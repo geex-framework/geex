@@ -130,7 +130,7 @@ export function createAuthenticationWechatModule(
     },
     registerAndLinkLogin: async params => {
       const { data } = await firstValueFrom(apollo().mutate({
-        mutation: REGISTER_AND_LINK_LOGIN, variables: params, errorPolicy: "none",
+        mutation: REGISTER_AND_LINK_LOGIN, variables: { request: params }, errorPolicy: "none",
       }));
       if (!data?.registerAndLinkLogin?.userId) throw new Error("Registration was not confirmed.");
       return data.registerAndLinkLogin;

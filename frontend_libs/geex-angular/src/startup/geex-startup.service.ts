@@ -129,8 +129,7 @@ export class GeexStartupService {
     }
     const user = await this.resolveAuthUser();
     if (!user) {
-      // Token without federateAuthenticate user is not a completed Geex login.
-      console.error("bindUiSession: access token present but geex.authentication.user() missing after federateAuthenticate");
+      console.error("bindUiSession: currentUser did not resolve the access token's user");
       this.oAuthService.logOut(true);
       return;
     }

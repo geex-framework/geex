@@ -1,5 +1,6 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
+using System.Diagnostics;
 using System.Text.Json;
 using Geex.Extensions.Logging.Commom;
 using Microsoft.Extensions.Logging;
@@ -13,24 +14,11 @@ namespace Geex.Extensions.Logging.Elasticsearch
         private readonly string _serviceName;
         private readonly string _serverIp;
         private readonly string _env;
-        private readonly JsonSerializerOptions _serializerSettings = new JsonSerializerOptions(JsonExtension.DefaultSerializeSettings)
+        private static readonly JsonSerializerOptions SerializerSettings = new(JsonExtension.DefaultSerializeSettings)
         {
-            IgnoreNullValues = true,
+            DefaultIgnoreCondition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull,
             WriteIndented = false
         };
-        //    new JsonSerializerOptions()
-        //{
-        //    ReferenceLoopHandling = ReferenceLoopHandling.Ignore,
-        //    Error = (sender, args) => args.ErrorContext.Handled = true,
-        //    Formatting = Formatting.None,
-        //    MissingMemberHandling = MissingMemberHandling.Ignore,
-        //    ContractResolver = new DefaultContractResolver
-        //    {
-        //        NamingStrategy = new CamelCaseNamingStrategy(),
-        //    },
-        //    NullValueHandling = NullValueHandling.Ignore
-        //};
-
 
         public EsLogger(BatchingLoggerProvider loggerProvider, string categoryName, string env, string serviceName,
             string serverIp)
@@ -42,25 +30,26 @@ namespace Geex.Extensions.Logging.Elasticsearch
             _env = env;
         }
 
-        public IDisposable BeginScope<TState>(TState state)
+        public IDisposable? BeginScope<TState>(TState state) where TState : notnull
         {
             return null;
         }
 
         public bool IsEnabled(LogLevel logLevel)
         {
-            return _provider.IsEnabled;
+            return logLevel != LogLevel.None && _provider.IsEnabled;
         }
 
-        public void Log<TState>(LogLevel logLevel, EventId eventId, TState state, Exception exception,
-            Func<TState, Exception, string> formatterOrDefaultMessage)
+        public void Log<TState>(LogLevel logLevel, EventId eventId, TState state, Exception? exception,
+            Func<TState, Exception?, string> formatterOrDefaultMessage)
         {
+            if (!IsEnabled(logLevel)) return;
             Log(DateTimeOffset.Now, logLevel, eventId, state as object[], exception,
                 formatterOrDefaultMessage(state, exception));
         }
 
-        public void Log(DateTimeOffset timestamp, LogLevel logLevel, EventId eventId, object[] state,
-            Exception exception, string formatterOrDefaultMessage)
+        public void Log(DateTimeOffset timestamp, LogLevel logLevel, EventId eventId, object[]? state,
+            Exception? exception, string formatterOrDefaultMessage)
         {
             var jsonData = new Dictionary<string, object>()
             {
@@ -73,10 +62,12 @@ namespace Geex.Extensions.Logging.Elasticsearch
                 {"eventId", eventId},
                 {"message", formatterOrDefaultMessage},
             };
+            if (Activity.Current is { } activity) jsonData["traceId"] = activity.TraceId.ToString();
             if (exception != null)
             {
-                jsonData["exceptions"] = new List<ExceptionModel>();
-                WriteException(jsonData["exceptions"] as List<ExceptionModel>, exception, 0);
+                var exceptions = new List<ExceptionModel>();
+                WriteException(exceptions, exception, 0);
+                jsonData["exceptions"] = exceptions;
             }
 
             if (state != default)
@@ -84,7 +75,7 @@ namespace Geex.Extensions.Logging.Elasticsearch
                 jsonData["data"] = state;
             }
 
-            _provider.AddMessage(timestamp, LogRedaction.Json(JsonSerializer.Serialize(jsonData, _serializerSettings)));
+            _provider.AddMessage(timestamp, LogRedaction.Json(JsonSerializer.Serialize(jsonData, SerializerSettings)));
         }
 
         private void WriteException(List<ExceptionModel> exceptionList, Exception exception, int depth)
@@ -109,9 +100,9 @@ namespace Geex.Extensions.Logging.Elasticsearch
         internal class ExceptionModel
         {
             public int depth { get; set; }
-            public string message { get; set; }
-            public string source { get; set; }
-            public string stackTrace { get; set; }
+            public string message { get; set; } = string.Empty;
+            public string? source { get; set; }
+            public string? stackTrace { get; set; }
             public int hResult { get; set; }
         }
     }

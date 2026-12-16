@@ -121,16 +121,13 @@ namespace Geex.Tests.FeatureTests
                 await uow.SaveChanges();
                 userId = user.Id;
 
-                var currentUser = scope.ServiceProvider.GetRequiredService<ICurrentUser>();
-                using (currentUser.Change(userId))
-                {
-                    var session = await uow.Request(new LinkLoginRequest
-                    {
-                        UserLoginLinkToken = UserLoginLinkToken,
-                    });
-                    session.UserId.ShouldBe(userId);
-                    session.LoginProvider.ShouldBe(TestLoginProviders.TestExternal);
-                }
+                using var local = UserClient(userId);
+                var (linked, _) = await local.PostGqlRequest(
+                    "mutation($token: String!) { linkLogin(request: { userLoginLinkToken: $token }) { userId loginProvider } }",
+                    new { token = UserLoginLinkToken });
+                linked["errors"].ShouldBeNull();
+                linked["data"]!["linkLogin"]!["userId"]!.GetValue<string>().ShouldBe(userId);
+                linked["data"]!["linkLogin"]!["loginProvider"]!.GetValue<string>().ShouldBe(TestLoginProviders.TestExternal.Name);
             }
 
             var code2 = TestLoginProvider.RegisterIdentity(openId, "to-link");
@@ -188,12 +185,12 @@ namespace Geex.Tests.FeatureTests
                 OrgCodes = [],
             });
             await uow.SaveChanges();
-            var currentUser = scope.ServiceProvider.GetRequiredService<ICurrentUser>();
-            using (currentUser.Change(user.Id))
-            {
-                await Should.ThrowAsync<BusinessException>(async () =>
-                    await uow.Request(new LinkLoginRequest { UserLoginLinkToken = "invalid-token" }));
-            }
+            using var local = UserClient(user.Id);
+            var (result, _) = await local.PostGqlRequest(
+                """mutation { linkLogin(request: { userLoginLinkToken: "invalid-token" }) { userId } }""",
+                ignoreError: true);
+            result["errors"]![0]!["extensions"]!["code"]!.GetValue<string>().ShouldBe("VALIDATION_ERROR");
+            result["errors"]![0]!["message"]!.GetValue<string>().ShouldContain("UserLoginLinkToken");
         }
 
         [Fact]
@@ -226,6 +223,7 @@ namespace Geex.Tests.FeatureTests
                     Email = $"{username}@test.com",
                     Nickname = "new-wx",
                 });
+                await uow.SaveChanges();
                 userId = session.UserId;
                 session.LoginProvider.ShouldBe(TestLoginProviders.TestExternal);
             }

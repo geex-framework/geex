@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
 using System.Linq;
 using Elasticsearch.Net;
@@ -68,7 +68,7 @@ namespace Geex.Extensions.Logging.Elasticsearch
 
         ///<summary>
         /// When using the <see cref="AutoRegisterTemplate"/> feature this allows you to override the default template name.
-        /// Defaults to: zero-logging-template
+        /// Defaults to geexbox-logging-template.
         /// </summary>
         public string TemplateName { get; set; }
 
@@ -153,7 +153,7 @@ namespace Geex.Extensions.Logging.Elasticsearch
         public IConnectionPool ConnectionPool { get; internal set; }
 
         /// <summary>
-        /// The connection timeout (in milliseconds) when sending bulk operations to elasticsearch (defaults to 5000).
+        /// Timeout for requests to Elasticsearch. Defaults to 60 seconds.
         /// </summary>
         public TimeSpan ConnectionTimeout { get; set; }
 
@@ -162,10 +162,6 @@ namespace Geex.Extensions.Logging.Elasticsearch
         /// </summary>
         public IElasticsearchSerializer Serializer { get; set; }
 
-        /// <summary>
-        /// A callback which can be used to handle logmessage which are not submitted to Elasticsearch like when it is unable to accept the events.
-        /// </summary>
-        public Action<LogMessage> FailureCallback { get; set; }
         /// <summary>
         /// username when use basic auth
         /// </summary>

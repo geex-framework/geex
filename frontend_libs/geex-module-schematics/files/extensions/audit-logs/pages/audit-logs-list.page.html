@@ -8,6 +8,18 @@
                   [columns]="columns()"
                   (refresh)="refresh()"
                   (tableChange)="tableChange($event)">
+  @if (paramsForm) {
+    <form filters nz-form nzLayout="inline" [formGroup]="paramsForm" (ngSubmit)="search()">
+      <geex-filter-bar (resetFilters)="reset()">
+        <nz-form-item>
+          <nz-form-label>{{ I18N.AuditLogs.traceId }}</nz-form-label>
+          <nz-form-control>
+            <input nz-input [formControl]="paramsForm.controls.traceId" [placeholder]="I18N.AuditLogs.traceId" />
+          </nz-form-control>
+        </nz-form-item>
+      </geex-filter-bar>
+    </form>
+  }
   <ng-container selectedActions>
     @if (can(AppPermission.AuditLogs_mutation_deleteAuditLogs)) {
       <button nz-button nzSize="small" nzDanger [disabled]="!selectedData().length"
