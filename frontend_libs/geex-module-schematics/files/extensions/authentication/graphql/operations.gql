@@ -16,3 +16,46 @@ mutation registerAndSignIn($request: RegisterUserRequest!) {
     token
   }
 }
+
+query smsPasswordRecoveryAvailable {
+  smsPasswordRecoveryAvailable
+}
+
+mutation resetPasswordBySms($request: ResetPasswordBySmsRequest!) {
+  resetPasswordBySms(request: $request)
+}
+
+query accountSecurity {
+  mySessions {
+    id
+    loginProvider
+    issuedAt
+    expiresAt
+    isCurrent
+  }
+  myRecentLogins {
+    signedInAt
+    loginProvider
+    clientIp
+  }
+  myLinkedLogins {
+    id
+    loginProvider
+    accountSuffix
+  }
+}
+
+mutation revokeMySession($id: String!) {
+  revokeMySession(id: $id)
+}
+
+mutation unlinkLogin($request: UnlinkLoginRequest!) {
+  unlinkLogin(request: $request)
+}
+
+mutation prepareWechatLink($code: String!) {
+  resolveLogin(request: { loginProvider: WechatWeb, code: $code, forLink: true }) {
+    userLoginLinkToken
+    displayName
+  }
+}

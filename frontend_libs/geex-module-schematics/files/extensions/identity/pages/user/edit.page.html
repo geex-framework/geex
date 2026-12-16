@@ -2,6 +2,25 @@
   <edit-page-layout [title]="id() ? I18N.Identity.user.editTitle : I18N.Identity.user.createUser" [recordName]="id() ? formData.username : null" [disabled]="mutation.pending()" [saving]="draft.pending()"
                     (back)="close()" (save)="sf.validator() && submit()">
     <sf #sf (formSubmit)="submit()" autocomplete="off" [schema]="schema" mode="edit" [formData]="formData" [ui]="ui" button="none" />
+    @if (id()) {
+      <nz-alert nzShowIcon [nzType]="handover()?.length || handover() === null ? 'warning' : 'info'"
+                [nzMessage]="handoverMessage" />
+      <ng-template #handoverMessage>
+        <strong class="mr-sm">{{ I18N.Identity.user.handover }}</strong>
+        @if (handover() === undefined) {
+          {{ I18N.Identity.user.handoverPending }}
+        } @else if (handover() === null) {
+          {{ I18N.Identity.user.handoverFailed }}
+        } @else {
+          @for (item of handover(); track $index) {
+            <nz-tag nzColor="orange">{{ item.label }} {{ item.count }}</nz-tag>
+          } @empty {
+            {{ I18N.Identity.user.handoverEmpty }}
+          }
+          @if (handover()?.length) { {{ I18N.Identity.user.handoverHelp }} }
+        }
+      </ng-template>
+    }
     <ng-container editActions>
       @if (id()) {
         <button nz-button type="button" [disabled]="mutation.pending()" (click)="showModal()">

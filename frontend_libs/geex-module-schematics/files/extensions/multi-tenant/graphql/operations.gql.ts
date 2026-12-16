@@ -28,9 +28,20 @@ export type editTenantVariables = Types.Exact<{
 
 export type editTenantResult = { __typename?: 'Mutation', editTenant: { __typename?: 'Tenant', id: string, code: string, name: string } };
 
-export type createTenantVariables = Types.Exact<{
+export type tenantAssignablePermissionsVariables = Types.Exact<{ [key: string]: never; }>;
+
+
+export type tenantAssignablePermissionsResult = { __typename?: 'Query', myPermissions: Array<string> };
+
+export type tenantImpactVariables = Types.Exact<{
   code: Types.Scalars['String']['input'];
-  name: Types.Scalars['String']['input'];
+}>;
+
+
+export type tenantImpactResult = { __typename?: 'Query', tenantImpact: { __typename?: 'TenantImpact', isEnabled: boolean, userCount: number, enabledUserCount: number, orgCount: number, roleCount: number } };
+
+export type createTenantVariables = Types.Exact<{
+  request: Types.CreateTenantRequest;
 }>;
 
 
@@ -68,9 +79,25 @@ export const editTenant = gql`
   }
 }
     ` as unknown as DocumentNode<editTenantResult, editTenantVariables>;
+export const tenantAssignablePermissions = gql`
+    query tenantAssignablePermissions {
+  myPermissions
+}
+    ` as unknown as DocumentNode<tenantAssignablePermissionsResult, tenantAssignablePermissionsVariables>;
+export const tenantImpact = gql`
+    query tenantImpact($code: String!) {
+  tenantImpact(code: $code) {
+    isEnabled
+    userCount
+    enabledUserCount
+    orgCount
+    roleCount
+  }
+}
+    ` as unknown as DocumentNode<tenantImpactResult, tenantImpactVariables>;
 export const createTenant = gql`
-    mutation createTenant($code: String!, $name: String!) {
-  createTenant(request: {code: $code, name: $name}) {
+    mutation createTenant($request: CreateTenantRequest!) {
+  createTenant(request: $request) {
     code
     isEnabled
     name

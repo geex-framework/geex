@@ -79,8 +79,9 @@ public partial class ApprovalFlowNode : Entity<ApprovalFlowNode>, IRevisioned
     public List<ApprovalFormValue> FormValues { get; set; } = [];
     public List<ApprovalFlowConsultation> Consultations { get; set; } = [];
     [AutoBatchLoadDependsOn(nameof(ApprovalFlow))]
-    public bool IsActive => ApprovalFlow.Value.Status == ApprovalFlowStatus.Processing
-        && ApprovalFlow.Value.ActiveIndex == Index
+    public bool IsActive => IsActiveIn(ApprovalFlow.Value);
+    internal bool IsActiveIn(ApprovalFlow flow) => flow.Status == ApprovalFlowStatus.Processing
+        && flow.ActiveIndex == Index
         && (NodeStatus & (ApprovalFlowNodeStatus.Approved | ApprovalFlowNodeStatus.Rejected | ApprovalFlowNodeStatus.Transferred)) == 0;
     [AutoBatchLoadDependsOn(nameof(ApprovalFlow))]
     public bool CanOperate => IsActive && !string.IsNullOrWhiteSpace(AuditUserId)

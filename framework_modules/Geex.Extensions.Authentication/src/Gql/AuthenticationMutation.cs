@@ -1,3 +1,4 @@
+using System.Linq;
 using System.Threading.Tasks;
 using Geex.Extensions.Authentication.Core.Entities;
 using Geex.Extensions.Authentication.Requests;
@@ -12,6 +13,9 @@ namespace Geex.Extensions.Authentication.Gql
         {
             base.Configure(descriptor);
             descriptor.Field(x => x.Authenticate(default));
+            descriptor.Field(x => x.ResetPasswordBySms(default!));
+            descriptor.Field(x => x.RevokeMySession(default!)).Authorize();
+            descriptor.Field(x => x.UnlinkLogin(default!)).Authorize();
             descriptor.Field(x => x.FederateAuthenticate(default));
             descriptor.Field(x => x.ResolveLogin(default));
             descriptor.Field(x => x.LinkLogin(default)).Authorize();
@@ -39,6 +43,16 @@ namespace Geex.Extensions.Authentication.Gql
 
         public async Task<UserSession> RegisterAndLinkLogin(RegisterAndLinkLoginRequest request) =>
             await _uow.Request(request);
+
+        public Task<bool> ResetPasswordBySms(ResetPasswordBySmsRequest request) => _uow.Request(request);
+
+        public Task<bool> UnlinkLogin(UnlinkLoginRequest request) => _uow.Request(request);
+
+        public async Task<bool> RevokeMySession(string id)
+        {
+            var (session, _) = AccountSession.ForCurrentUser(_uow).FirstOrDefault(x => x.View.Id == id);
+            return session != null && await session.RevokeAsync();
+        }
 
         public async Task<bool> CancelAuthentication()
         {

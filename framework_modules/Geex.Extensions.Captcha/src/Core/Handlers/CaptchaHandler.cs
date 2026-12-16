@@ -4,7 +4,9 @@ using System.Threading;
 using System.Threading.Tasks;
 using Geex.Extensions.Authentication;
 using Geex.Extensions.Captcha.Abstractions.Requests;
+using Geex.Extensions.Messaging;
 using Geex.Extensions.Messaging.Requests;
+using Microsoft.Extensions.DependencyInjection;
 using Geex.MultiTenant;
 using MediatX;
 using StackExchange.Redis;
@@ -20,6 +22,9 @@ public class CaptchaHandler(IRedisDatabase cache, IUnitOfWork uow, ICurrentTenan
     private readonly IDatabase _database = cache.Database;
     private string Tenant => currentTenant?.Code ?? string.Empty;
 
+    public Task<bool> CanSendSmsAsync(CancellationToken cancellationToken) =>
+        uow.ServiceProvider.GetService<ISmsSender>()?.IsAvailableAsync(cancellationToken) ?? Task.FromResult(false);
+
     public async Task<Captcha> Handle(SendCaptchaRequest request, CancellationToken cancellationToken)
     {
         cancellationToken.ThrowIfCancellationRequested();
@@ -27,7 +32,10 @@ public class CaptchaHandler(IRedisDatabase cache, IUnitOfWork uow, ICurrentTenan
         var tenant = Tenant;
         Captcha captcha = request.Purpose == CaptchaPurpose.PasswordLogin ? new ImageCaptcha() : new SmsCaptcha();
         var key = CacheKey(request.Purpose, captcha.Key);
-        var challenge = Challenge(tenant, request.Purpose, subject, captcha.Code);
+        var binding = request.Purpose == CaptchaPurpose.PasswordReset
+            ? PasswordRecovery.Subject(await PasswordRecovery.FindAccountAsync(uow, subject, cancellationToken))
+            : subject;
+        var challenge = Challenge(tenant, request.Purpose, binding, captcha.Code);
         if (captcha is not SmsCaptcha)
         {
             await StoreAsync(key, challenge);

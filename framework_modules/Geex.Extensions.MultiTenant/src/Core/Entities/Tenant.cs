@@ -43,10 +43,10 @@ namespace Geex.Extensions.MultiTenant.Core.Aggregates.Tenants
 
         public override Task<ValidationResult> Validate(CancellationToken cancellation = default)
         {
-            if (Code.IsNullOrEmpty())
+            if (string.IsNullOrWhiteSpace(Code))
                 return Task.FromResult(new ValidationResult("Invalid tenant code", [nameof(Code)]));
 
-            if (Name.IsNullOrEmpty())
+            if (string.IsNullOrWhiteSpace(Name))
                 return Task.FromResult(new ValidationResult("Invalid tenant name", [nameof(Name)]));
 
             if (ModifiedOn == default && Uow != null && Uow.Query<Tenant>().Any(x => x.Code == Code && x.Id != Id))

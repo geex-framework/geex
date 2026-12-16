@@ -20,7 +20,7 @@ using Shouldly;
 namespace Geex.Tests.FeatureTests;
 
 [Collection(nameof(TestsCollection))]
-public class SessionsTests(TestApplicationFactory factory) : TestsBase(factory)
+public partial class SessionsTests(TestApplicationFactory factory) : TestsBase(factory)
 {
     private static readonly string Password = "Password123!".ToMd5();
 
@@ -358,12 +358,12 @@ public class SessionsTests(TestApplicationFactory factory) : TestsBase(factory)
         return code;
     }
 
-    private async Task<string> CreateAccount(string? tenant = null)
+    private async Task<string> CreateAccount(string? tenant = null, string? phone = null, bool enabled = true)
     {
         using var scope = RootService.CreateScope();
         using var context = scope.ServiceProvider.GetRequiredService<ICurrentTenant>().Change(tenant);
         var uow = scope.ServiceProvider.GetRequiredService<IUnitOfWork>();
-        var user = await uow.Request(new CreateUserRequest { Username = $"session_{ObjectId.GenerateNewId()}", Password = Password });
+        var user = await uow.Request(new CreateUserRequest { Username = $"session_{ObjectId.GenerateNewId()}", Password = Password, PhoneNumber = phone, IsEnable = enabled });
         await uow.SaveChanges();
         return user.Id;
     }

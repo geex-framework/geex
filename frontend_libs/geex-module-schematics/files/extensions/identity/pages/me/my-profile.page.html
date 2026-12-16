@@ -46,7 +46,8 @@
               <button nz-button
                 type="button"
                 nzType="primary"
-              (click)="showTokenModal()">{{ I18N.Identity.profile.generateToken }}</button>
+              [disabled]="securityLoading() || !security()"
+              (click)="showTokenModal()">{{ hasPat() ? I18N.Authentication.security.rotate : I18N.Identity.profile.generateToken }}</button>
               <nz-modal [(nzVisible)]="isVisible"
                 [nzTitle]="I18N.Identity.profile.changePasswordTitle"
                 (nzOnOk)="handleOk()"
@@ -114,7 +115,7 @@
                     </nz-modal>
                     
                     <nz-modal [nzVisible]="isTokenModalVisible$()"
-                      [nzTitle]="I18N.Identity.profile.tokenModalTitle"
+                      [nzTitle]="hasPat() ? I18N.Authentication.security.rotate : I18N.Identity.profile.tokenModalTitle"
                       [nzFooter]="tokenModalFooter"
                       (nzOnCancel)="handleTokenModalCancel()"
                       (nzVisibleChange)="isTokenModalVisible$.set($event)"
@@ -125,7 +126,7 @@
                         @if (!generatedToken$()) {
                           <nz-alert nzType="warning"
                             [nzMessage]="I18N.Identity.profile.securityWarningTitle"
-                            [nzDescription]="I18N.Identity.profile.securityWarningDesc"
+                            [nzDescription]="hasPat() ? I18N.Authentication.security.rotateWarning : I18N.Identity.profile.securityWarningDesc"
                             nzShowIcon
                             style="margin-bottom: 16px;">
                           </nz-alert>
@@ -180,7 +181,9 @@
                             (click)="handleTokenModalCancel()">{{ I18N.Common.action.cancel }}</button>
                           <button nz-button
                             nzType="primary"
-                            (click)="handleGenerateToken()">{{ I18N.Identity.profile.generate }}</button>
+                            [nzLoading]="mutation.pending()"
+                            [disabled]="!validTokenLifetime()"
+                            (click)="handleGenerateToken()">{{ hasPat() ? I18N.Authentication.security.rotate : I18N.Identity.profile.generate }}</button>
                         }
                         @if (generatedToken$()) {
                           <button nz-button
@@ -248,6 +251,111 @@
         </div>
 
       </div>
+
+@let labels = I18N.Authentication.security;
+@let overview = security();
+<div nz-row [nzGutter]="16" id="account-security">
+  <div nz-col nzXs="24" nzXl="14" class="mt-md">
+    <nz-card [nzTitle]="labels.sessions" [nzExtra]="reloadSecurity" nzSize="small">
+      <ng-template #reloadSecurity>
+        <button nz-button nzType="link" nzSize="small" [nzLoading]="securityLoading()" (click)="loadSecurity()">
+          <i nz-icon nzType="reload"></i>{{ I18N.Common.action.refresh }}
+        </button>
+      </ng-template>
+      @if (!overview && !securityLoading()) {
+        <nz-alert nzShowIcon nzType="warning" [nzMessage]="labels.failed" />
+      } @else {
+        <nz-table #sessions nzSize="small" [nzShowPagination]="false" [nzFrontPagination]="false"
+          [nzLoading]="securityLoading()" [nzData]="overview?.mySessions ?? []" [nzScroll]="{ x: '520px' }">
+          <thead>
+            <tr>
+              <th nzAlign="center">{{ labels.channel }}</th>
+              <th nzAlign="center">{{ labels.issuedAt }}</th>
+              <th nzAlign="center">{{ labels.expiresAt }}</th>
+              <th nzAlign="center">{{ labels.actions }}</th>
+            </tr>
+          </thead>
+          <tbody>
+            @for (session of sessions.data; track session.id) {
+              <tr>
+                <td nzAlign="center">
+                  {{ providerLabel(session.loginProvider) }}
+                  @if (session.isCurrent) { <nz-tag nzColor="blue">{{ labels.current }}</nz-tag> }
+                </td>
+                <td nzAlign="center">{{ session.issuedAt | date: "yyyy-MM-dd HH:mm:ss" }}</td>
+                <td nzAlign="center">{{ session.expiresAt | date: "yyyy-MM-dd HH:mm:ss" }}</td>
+                <td nzAlign="center">
+                  <button nz-button nzType="link" nzDanger nzSize="small" [disabled]="mutation.pending() || securityLoading()"
+                    nz-popconfirm [nzPopconfirmTitle]="session.isCurrent ? labels.revokeCurrent : labels.revokeConfirm"
+                    (nzOnConfirm)="revokeSession(session)">{{ labels.revoke }}</button>
+                </td>
+              </tr>
+            }
+          </tbody>
+        </nz-table>
+      }
+    </nz-card>
+    @if (overview && (wechatEnabled || linkedWechat().length)) {
+      <nz-card nzSize="small" [nzTitle]="labels.wechat" class="mt-md" [nzExtra]="addWechat">
+        <ng-template #addWechat>
+          @if (wechatEnabled && localLogin()) {
+            <button nz-button nzSize="small" (click)="linkVisible.set(true)">{{ labels.bind }}</button>
+          }
+        </ng-template>
+        @if (wechatEnabled && !localLogin()) {
+          <p class="text-grey">{{ labels.requireLocal }}</p>
+        }
+        @for (link of linkedWechat(); track link.id) {
+          <div class="d-flex align-items-center justify-content-between">
+            <span>{{ providerLabel(link.loginProvider) }} {{ link.accountSuffix ? "****" + link.accountSuffix : "" }}</span>
+            <button nz-button nzType="link" nzSize="small" nzDanger (click)="unlinkTarget.set(link)">{{ labels.unlink }}</button>
+          </div>
+        } @empty {
+          <span class="text-grey">{{ labels.noWechat }}</span>
+        }
+      </nz-card>
+      <nz-modal [nzVisible]="linkVisible()" [nzFooter]="null" [nzTitle]="labels.bind" [nzWidth]="400"
+        (nzAfterOpen)="renderWechatLink()" (nzOnCancel)="closeWechatLink()" nzCentered>
+        <div *nzModalContent class="text-center">
+          <p>{{ labels.scan.replace("{name}", userData$()?.username ?? "") }}</p>
+          <div id="profile-wechat-qr"></div>
+        </div>
+      </nz-modal>
+      <nz-modal [nzVisible]="!!unlinkTarget()" [nzTitle]="labels.unlink" [nzOkText]="labels.unlink"
+        [nzOkDisabled]="!unlinkPassword" [nzOkLoading]="mutation.pending()" [nzOkDanger]="true"
+        (nzOnOk)="unlink()" (nzOnCancel)="cancelUnlink()" nzCentered>
+        <div *nzModalContent>
+          <p>{{ labels.unlinkPrompt.replace("{suffix}", unlinkTarget()?.accountSuffix ?? "") }}</p>
+          <label for="unlink-password">{{ I18N.Identity.profile.currentPassword }}</label>
+          <input nz-input type="password" id="unlink-password" [(ngModel)]="unlinkPassword" autocomplete="current-password" />
+        </div>
+      </nz-modal>
+    }
+  </div>
+  <div nz-col nzXs="24" nzXl="10" class="mt-md">
+    <nz-card [nzTitle]="labels.recent" nzSize="small">
+      <nz-table #logins nzSize="small" [nzLoading]="securityLoading()" [nzData]="overview?.myRecentLogins ?? []"
+        [nzPageSize]="5" [nzHideOnSinglePage]="true" [nzScroll]="{ x: '370px' }">
+        <thead>
+          <tr>
+            <th nzAlign="center">{{ labels.signedInAt }}</th>
+            <th nzAlign="center">{{ labels.channel }}</th>
+            <th nzAlign="center">{{ labels.address }}</th>
+          </tr>
+        </thead>
+        <tbody>
+          @for (login of logins.data; track $index) {
+            <tr>
+              <td nzAlign="center">{{ login.signedInAt | date: "yyyy-MM-dd HH:mm:ss" }}</td>
+              <td nzAlign="center">{{ providerLabel(login.loginProvider) }}</td>
+              <td nzAlign="left">{{ login.clientIp || "-" }}</td>
+            </tr>
+          }
+        </tbody>
+      </nz-table>
+    </nz-card>
+  </div>
+</div>
 
 @if (messagingEnabled()) {
   <div nz-row

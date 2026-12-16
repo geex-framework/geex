@@ -5,6 +5,7 @@ import { NzMessageService } from "ng-zorro-antd/message";
 import { NzToolTipModule } from "ng-zorro-antd/tooltip";
 import { GeexListSelection } from "../base/list-selection";
 import { listSheet } from "./list-export";
+import { loadXlsx } from "../xlsx";
 import { NzAlertModule } from "ng-zorro-antd/alert";
 import { NzButtonModule } from "ng-zorro-antd/button";
 import { NzCardModule } from "ng-zorro-antd/card";
@@ -139,9 +140,7 @@ export class ListPageLayoutComponent extends GeexPageLayout {
   async exportSelected(): Promise<void> {
     if (!this.canAct()) return;
     try {
-      // Delon's XlsxService looks for a global before attempting its CDN fallback.
-      const runtime = globalThis as typeof globalThis & { XLSX?: typeof import("xlsx") };
-      runtime.XLSX ??= await import("xlsx");
+      await loadXlsx();
       if (!this.canAct()) return;
       const data = listSheet(this.table()!._columns, this.selection().rows(), this.I18N.Geex);
       await this.xlsx.export({ filename: this.title() + ".xlsx", sheets: [{ data }] });

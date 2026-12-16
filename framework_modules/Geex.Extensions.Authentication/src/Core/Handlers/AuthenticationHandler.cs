@@ -8,7 +8,8 @@ using MediatX;
 namespace Geex.Extensions.Authentication.Core.Handlers
 {
     public class AuthenticationHandler :
-        IRequestHandler<AuthenticateRequest, UserSession>
+        IRequestHandler<AuthenticateRequest, UserSession>,
+        IRequestHandler<ResetPasswordBySmsRequest, bool>
     {
         private readonly IUnitOfWork _uow;
         private readonly GeexJwtSecurityTokenHandler _tokenHandler;
@@ -25,6 +26,19 @@ namespace Geex.Extensions.Authentication.Core.Handlers
             _tokenHandler = tokenHandler;
             _userTokenGenerateOptions = userTokenGenerateOptions;
             _options = options;
+        }
+
+        public async Task<bool> Handle(ResetPasswordBySmsRequest request, CancellationToken cancellationToken)
+        {
+            if (string.IsNullOrWhiteSpace(request.Password))
+                throw new BusinessException(GeexExceptionType.ValidationFailed, message: "请输入新密码.");
+
+            var user = await PasswordRecovery.FindAccountAsync(_uow, request.PhoneNumber, cancellationToken);
+            await _uow.RequireCaptchaAsync(CaptchaPurpose.PasswordReset, PasswordRecovery.Subject(user),
+                request.CaptchaKey, request.CaptchaCode, cancellationToken);
+            user.SetPassword(request.Password);
+            await user.RevokeSessionsAsync(cancellationToken);
+            return true;
         }
 
         public async Task<UserSession> Handle(AuthenticateRequest request, CancellationToken cancellationToken)

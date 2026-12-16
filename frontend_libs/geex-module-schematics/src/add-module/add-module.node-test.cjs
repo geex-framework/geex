@@ -406,7 +406,15 @@ describe("generated tenant availability actions", () => {
     const { outputText } = ts.transpileModule(source.slice(source.indexOf("export class TenantListComponent")), {
       compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS },
     });
-    const context = { exports: {}, RoutedListComponent: class {}, computed: value => value, setTenantAvailability: operation };
+    const preview = read("components/tenant-availability/tenant-availability.component.ts");
+    const compiled = ts.transpileModule(preview.slice(preview.indexOf("export class TenantAvailabilityComponent")), {
+      compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS },
+    });
+    const context = {
+      exports: {}, RoutedListComponent: class {}, ModalComponentBase: class {}, computed: value => value,
+      firstValueFrom: source => source, setTenantAvailability: operation,
+    };
+    vm.runInNewContext(compiled.outputText, context);
     vm.runInNewContext(outputText, context);
     const page = new context.exports.TenantListComponent();
     const actions = { disable: "disable", enable: "enable" };
@@ -415,12 +423,25 @@ describe("generated tenant availability actions", () => {
     Object.assign(page, {
       I18N: { MultiTenant: { list: {} }, Common: { action: actions, list: {}, message: {} } },
       AppPermission: { multiTenant_mutation_editTenant: "edit" },
-      mutation: { run: async (document, variables, confirm) => {
-        assert.equal(document, operation);
-        assert.equal(variables.code, "acme");
-        targets.push(variables.isEnabled);
-        assert.equal(confirm({ setTenantAvailability: !variables.isEnabled }), false);
-        return confirm({ setTenantAvailability: variables.isEnabled });
+      modal: { create: async (type, data) => {
+        assert.equal(type, context.exports.TenantAvailabilityComponent);
+        let confirmed = false;
+        const dialog = Object.assign(Object.create(type.prototype), data, {
+          impact: () => undefined,
+          success: () => { confirmed = true; },
+          mutation: { pending: () => false, run: async (document, variables, confirm) => {
+            assert.equal(document, operation);
+            assert.equal(variables.code, "acme");
+            targets.push(variables.isEnabled);
+            assert.equal(confirm({ setTenantAvailability: !variables.isEnabled }), false);
+            return confirm({ setTenantAvailability: variables.isEnabled });
+          } },
+        });
+        await dialog.submit();
+        assert.equal(confirmed, false);
+        dialog.impact = () => ({ isEnabled: data.isEnabled });
+        if (!data.tenant.cancel) await dialog.submit();
+        return confirmed;
       } },
       refresh: () => refreshes++,
       msgSrv: { success: () => successes++ },
@@ -432,6 +453,7 @@ describe("generated tenant availability actions", () => {
       const row = { code: "acme", isEnabled };
       assert.equal(button.iif(row), true);
       assert.equal(button.iif({ ...row, isEnabled: !isEnabled }), false);
+      await button.click({ ...row, cancel: true });
       await button.click(row);
       await button.click(row);
     }

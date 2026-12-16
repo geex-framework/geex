@@ -114,7 +114,7 @@ export class OrgTreeSelectWidget extends ControlUIWidget<OrgTreeSelectWidgetSche
     const arrSrv = this.injector.get(ArrayService);
     let allOwnedOrgs: Org[];
     if (userData.id === superAdminId) {
-      allOwnedOrgs = deepCopy(orgs);
+      allOwnedOrgs = deepCopy(this.ui.filter ? orgs.filter(this.ui.filter) : orgs);
     } else if (this.ui.filter == undefined) {
       allOwnedOrgs = ownershipFilter(orgs, userData);
     } else {

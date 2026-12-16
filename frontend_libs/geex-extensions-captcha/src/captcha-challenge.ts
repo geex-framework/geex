@@ -2,7 +2,7 @@ import { computed, DestroyRef, inject, signal } from "@angular/core";
 import { takeUntilDestroyed } from "@angular/core/rxjs-interop";
 import { geex, GeexMutation } from "@geexcode/geex-angular";
 import { catchError, distinctUntilChanged, map, type Observable, of, startWith, Subject, switchMap, timer } from "rxjs";
-import { type Captcha, CaptchaProvider, CaptchaPurpose } from "./captcha.types";
+import { type Captcha, CaptchaProvider, CaptchaPurpose, type SmsCaptchaPurpose } from "./captcha.types";
 
 /** Each identifier change invalidates the displayed challenge before the next request starts. */
 export class PasswordLoginCaptcha {
@@ -58,7 +58,7 @@ export class SmsCaptcha {
   readonly key = signal<string | undefined>(undefined);
 
   constructor(
-    private readonly purpose: CaptchaPurpose.Register | CaptchaPurpose.RegisterAndLinkLogin,
+    private readonly purpose: SmsCaptchaPurpose,
     phoneChanges: Observable<string | null>,
     private readonly clearCode: () => void,
   ) {

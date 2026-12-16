@@ -9,7 +9,6 @@ using Geex.Extensions.Identity.Requests;
 using MediatX;
 
 using Microsoft.AspNetCore.Identity;
-using Geex.Extensions.Authentication;
 
 using Volo.Abp;
 using Microsoft.Extensions.DependencyInjection;
@@ -21,6 +20,7 @@ namespace Geex.Extensions.Identity.Core.Handlers
         IRequestHandler<AssignOrgRequest, bool>,
         IRequestHandler<ChangeOrganizationMembersRequest, bool>,
         IRequestHandler<TransferOrganizationMembersRequest, bool>,
+        IRequestHandler<ImportUsersRequest, UserImportResult>,
         IRequestHandler<EditUserRequest, IUser>,
         IRequestHandler<ResetUserPasswordRequest, IUser>,
         IRequestHandler<DeleteUserRequest, bool>,
@@ -49,8 +49,10 @@ namespace Geex.Extensions.Identity.Core.Handlers
         /// <returns>Response from the request</returns>
         public virtual async Task<bool> Handle(AssignRoleRequest request, CancellationToken cancellationToken)
         {
-            var users = await Task.FromResult(Uow.Query<IUser>().Where(x => request.UserIds.Contains(x.Id)).ToList());
-            var roles = await Task.FromResult(Uow.Query<IRole>().Where(x => request.Roles.Contains(x.Id)).ToList());
+            var users = Uow.Query<IUser>().Where(x => request.UserIds.Contains(x.Id)).ToList();
+            if (users.Count != request.UserIds.Distinct().Count())
+                throw new BusinessException(GeexExceptionType.ValidationFailed, message: "部分用户不存在或不可访问, 请刷新后重试.");
+            var roles = Uow.RequireRoles(users.MemberTenant(), request.Roles);
             foreach (var user in users)
             {
                 var before = History.Capture(user);
@@ -77,12 +79,8 @@ namespace Geex.Extensions.Identity.Core.Handlers
                 request.OrgCodes is { HasValue: true, Value: null })
                 throw new BusinessException(GeexExceptionType.ValidationFailed, message: "用户名/启用状态/声明/角色/组织不能为 null, 清空集合请传 [].");
 
-            var orgCodes = request.OrgCodes.HasValue ? request.OrgCodes.Value : null;
-            var roleIds = request.RoleIds.HasValue ? request.RoleIds.Value : null;
-            if (orgCodes != null && Uow.Query<IOrg>().Count(x => orgCodes.Contains(x.Code)) != orgCodes.Distinct().Count())
-                throw new BusinessException(GeexExceptionType.ValidationFailed, message: "部分组织架构不存在或不可访问, 请刷新后重试.");
-            if (roleIds != null && Uow.Query<IRole>().Count(x => roleIds.Contains(x.Id)) != roleIds.Distinct().Count())
-                throw new BusinessException(GeexExceptionType.ValidationFailed, message: "部分角色不存在或不可访问, 请刷新后重试.");
+            var orgCodes = request.OrgCodes.HasValue ? Uow.RequireOrganizations(user.TenantCode, request.OrgCodes.Value!) : null;
+            var roleIds = request.RoleIds.HasValue ? Uow.RequireRoles(user.TenantCode, request.RoleIds.Value!) : null;
 
             if (request.Claims.HasValue) user.Claims = request.Claims.Value!;
             if (request.AvatarFileId.HasValue) user.AvatarFileId = request.AvatarFileId.Value;
@@ -116,7 +114,7 @@ namespace Geex.Extensions.Identity.Core.Handlers
             {
                 var user = await Uow.Query<IUser>().OneAsync(item.UserId, cancellationToken);
                 var before = History.Capture(user);
-                var orgs = Uow.Query<IOrg>().Where(x => item.OrgCodes.Contains(x.Code)).ToList();
+                var orgs = Uow.RequireOrganizations(user.TenantCode, item.OrgCodes);
                 await user.AssignOrgs(orgs);
                 History.Record(user, before, "组织分配");
             }
@@ -126,11 +124,12 @@ namespace Geex.Extensions.Identity.Core.Handlers
         public async Task<bool> Handle(ChangeOrganizationMembersRequest request, CancellationToken cancellationToken)
         {
             var ids = request.UserIds.Distinct().ToList();
-            if (ids.Count == 0 || ids.Count > 200 || !Uow.Query<IOrg>().Any(x => x.Code == request.OrgCode))
+            if (ids.Count == 0 || ids.Count > 200 || string.IsNullOrWhiteSpace(request.OrgCode))
                 throw new BusinessException(GeexExceptionType.ValidationFailed, message: "请选择有效组织及 1-200 名用户.");
             var users = Uow.Query<IUser>().Where(x => ids.Contains(x.Id)).ToList();
             if (users.Count != ids.Count)
                 throw new BusinessException(GeexExceptionType.ValidationFailed, message: "部分用户不存在或不可访问, 请刷新后重试.");
+            Uow.RequireOrganizations(users.MemberTenant(), [request.OrgCode]);
             foreach (var user in users)
             {
                 var before = History.Capture(user);
@@ -145,28 +144,47 @@ namespace Geex.Extensions.Identity.Core.Handlers
 
         public async Task<bool> Handle(TransferOrganizationMembersRequest request, CancellationToken cancellationToken)
         {
+            Uow.DbContext.RequireDomainEventSuccess = true;
+            if (Uow.DbContext.SupportTransaction && !Uow.DbContext.Session.IsInTransaction)
+                Uow.DbContext.Session.StartTransaction();
+            foreach (var (user, transfer) in PrepareTransfer(Uow, request))
+            {
+                var before = History.Capture(user);
+                await user.AssignOrgs(transfer.After);
+                History.Record(user, before, "转移组织成员");
+            }
+            return true;
+        }
+
+        internal static IEnumerable<(IUser User, OrganizationMemberTransfer Transfer)> PrepareTransfer(
+            IUnitOfWork uow, TransferOrganizationMembersRequest request)
+        {
             var ids = (request.UserIds ?? new List<string>()).Distinct().ToList();
             if (ids.Count == 0 || ids.Count > 200 || string.IsNullOrWhiteSpace(request.SourceOrgCode)
                 || string.IsNullOrWhiteSpace(request.TargetOrgCode) || request.SourceOrgCode == request.TargetOrgCode)
                 throw new BusinessException(GeexExceptionType.ValidationFailed, message: "请选择不同的来源和目标组织及 1-200 名用户.");
-            Uow.DbContext.RequireDomainEventSuccess = true;
-            if (Uow.DbContext.SupportTransaction && !Uow.DbContext.Session.IsInTransaction)
-                Uow.DbContext.Session.StartTransaction();
-            var orgs = Uow.Query<IOrg>().Where(x => x.Code == request.SourceOrgCode || x.Code == request.TargetOrgCode).ToList();
-            var source = orgs.Where(x => x.Code == request.SourceOrgCode).ToList();
-            var target = orgs.Where(x => x.Code == request.TargetOrgCode).ToList();
-            if (source.Count != 1 || target.Count != 1 || source[0].TenantCode != target[0].TenantCode)
-                throw new BusinessException(GeexExceptionType.ValidationFailed, message: "组织不存在或不可访问, 请刷新后重试.");
-            var users = Uow.Query<IUser>().Where(x => ids.Contains(x.Id)).ToList();
-            if (users.Count != ids.Count || users.Any(x => x.TenantCode != source[0].TenantCode || !x.OrgCodes.Contains(request.SourceOrgCode)))
+            var users = uow.VisibleUsers(uow.ServiceProvider.GetRequiredService<ICurrentUser>()).Where(x => ids.Contains(x.Id)).ToList();
+            if (users.Count != ids.Count || users.Any(x => !x.OrgCodes.Contains(request.SourceOrgCode)))
                 throw new BusinessException(GeexExceptionType.ValidationFailed, message: "所选成员已发生变化或不可访问, 请刷新后重试.");
+            uow.RequireOrganizations(users.MemberTenant(), [request.SourceOrgCode, request.TargetOrgCode]);
+            return users.Select(user => (user, new OrganizationMemberTransfer(user.Id, user.Username, [.. user.OrgCodes],
+                user.OrgCodes.Where(x => x != request.SourceOrgCode).Append(request.TargetOrgCode).Distinct().ToList())));
+        }
+
+        public async Task<UserImportResult> Handle(ImportUsersRequest request, CancellationToken cancellationToken)
+        {
+            if (!Uow.DbContext.SupportTransaction)
+                throw new BusinessException(GeexExceptionType.ValidationFailed, message: "批量导入需要数据库支持事务.");
+            Uow.DbContext.RequireDomainEventSuccess = true;
+            if (!Uow.DbContext.Session.IsInTransaction) Uow.DbContext.Session.StartTransaction();
+            var (users, errors) = UserImport.Prepare(Uow, request);
+            if (errors.Count > 0) return new(0, errors);
             foreach (var user in users)
             {
-                var before = History.Capture(user);
-                await user.AssignOrgs(user.OrgCodes.Where(x => x != request.SourceOrgCode).Append(request.TargetOrgCode).Distinct().ToList());
-                History.Record(user, before, "转移组织成员");
+                cancellationToken.ThrowIfCancellationRequested();
+                await Uow.Request(user, cancellationToken);
             }
-            return true;
+            return new(users.Count, []);
         }
 
         /// <summary>Handles a request</summary>
@@ -205,7 +223,7 @@ namespace Geex.Extensions.Identity.Core.Handlers
         /// <returns></returns>
         public virtual async Task Handle(OrgCodeChangedEvent notification, CancellationToken cancellationToken)
         {
-            var users = Uow.Query<IUser>().Where(x => x.OrgCodes.Contains(notification.OldOrgCode)).ToList();
+            var users = Uow.Query<IUser>().InTenant(notification.TenantCode).Where(x => x.OrgCodes.Contains(notification.OldOrgCode)).ToList();
             foreach (var user in users)
             {
                 // 替换被修改的orgCode
@@ -227,8 +245,10 @@ namespace Geex.Extensions.Identity.Core.Handlers
         {
             var user = Uow.Create(request);
             ((User)user).ScheduleDeactivation(request.DeactivationDate, Now);
-            await user.AssignRoles(request.RoleIds);
-            await user.AssignOrgs(request.OrgCodes);
+            var roleIds = Uow.RequireRoles(user.TenantCode, request.RoleIds ?? []);
+            var orgCodes = Uow.RequireOrganizations(user.TenantCode, request.OrgCodes ?? []);
+            await user.AssignRoles(roleIds);
+            await user.AssignOrgs(orgCodes);
             return user;
         }
 

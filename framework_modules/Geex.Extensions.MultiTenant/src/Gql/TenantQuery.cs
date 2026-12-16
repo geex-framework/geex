@@ -1,6 +1,8 @@
-﻿using System.Linq;
+using System.Linq;
 using System.Threading.Tasks;
+using Geex.Extensions.Identity;
 using Geex.Extensions.MultiTenant.Api;
+using Geex.Extensions.MultiTenant.Core;
 using Geex.Gql.Types;
 using Geex.MultiTenant;
 using Geex.Requests;
@@ -8,6 +10,8 @@ using HotChocolate.Types;
 
 namespace Geex.Extensions.MultiTenant.Gql.Schemas
 {
+    public sealed record TenantImpact(bool IsEnabled, int UserCount, int EnabledUserCount, int OrgCount, int RoleCount);
+
     public sealed class TenantQuery : QueryExtension<TenantQuery>
     {
         /// <inheritdoc />
@@ -17,6 +21,7 @@ namespace Geex.Extensions.MultiTenant.Gql.Schemas
                 .UseOffsetPaging()
                 .UseFiltering()
                 .Authorize(MultiTenantPermission.TenantPermission.Query);
+            descriptor.Field(x => x.TenantImpact(default!)).Authorize(MultiTenantPermission.TenantPermission.Edit);
             base.Configure(descriptor);
         }
         private readonly IUnitOfWork _uow;
@@ -34,6 +39,17 @@ namespace Geex.Extensions.MultiTenant.Gql.Schemas
         {
             var result = await _uow.Request(new QueryRequest<ITenant>());
             return result;
+        }
+
+        public TenantImpact TenantImpact(string code)
+        {
+            var tenant = _uow.Query<ITenant>().FirstOrDefault(x => x.Code == code)
+                ?? throw new BusinessException(GeexExceptionType.NotFound, message: $"租户不存在[{code}]");
+            using var scope = _uow.GetCurrentTenant()!.Change(tenant.Code);
+            var users = _uow.Query<IUser>().Where(x => x.TenantCode == code);
+            return new TenantImpact(tenant.IsEnabled, users.Count(), users.Count(x => x.IsEnable),
+                _uow.Query<IOrg>().Count(x => x.TenantCode == code),
+                _uow.Query<IRole>().Count(x => x.TenantCode == code));
         }
 
         /// <summary>

@@ -1,4 +1,9 @@
-import { GeexPageHeaderComponent } from "@geexcode/geex-angular";
+import { GeexPageHeaderComponent, GeexAuthLogout } from "@geexcode/geex-angular";
+import { LoginProviderEnum } from "@/gql";
+import { firstValueFrom } from "rxjs";
+import { environment } from "@/environment";
+import { accountSecurity, type accountSecurityResult, revokeMySession, unlinkLogin } from "@/modules/authentication/graphql/operations.gql";
+import { cancelWechatLink, startWechatLink } from "@/modules/authentication/shared/wechat-link";
 import { passwordDigest } from "@geexcode/geex-angular";
 import { toSignal } from "@angular/core/rxjs-interop";
 import { GeexSubscriptionConnection } from "@geexcode/geex-angular";
@@ -32,12 +37,13 @@ type UnreadMessageBrief = {
   selector: "app-my-profile",
   templateUrl: "./my-profile.page.html",
   standalone: true,
+  styles: [":host ::ng-deep #profile-wechat-qr > svg { max-width: 100%; height: auto; }"],
   imports: [GeexPageHeaderComponent, SharedModule, FavoritesSectionComponent],
 })
 export class MyProfilePage extends RoutedComponent<{}> {
   override routeParamsMappings: {} = {};
-  override onRouted(params: {}): void | Promise<void> {
-    return this.loadUnreadMessages();
+  override async onRouted(params: {}): Promise<void> {
+    await Promise.all([this.loadUnreadMessages(), this.loadSecurity()]);
   }
   userData$: Signal<User>;
   orgs$: Signal<Org[]>;
@@ -95,6 +101,97 @@ export class MyProfilePage extends RoutedComponent<{}> {
       })),
     },
   ]);
+
+  private readonly authLogout = inject(GeexAuthLogout);
+  readonly security = signal<accountSecurityResult | null>(null);
+  readonly securityLoading = signal(false);
+  readonly hasPat = computed(() => !!this.security()?.mySessions.some(item => item.loginProvider === LoginProviderEnum.PersonalAccessToken));
+  readonly validTokenLifetime = computed(() => {
+    const days = this.tokenExpireDays$();
+    return Number.isInteger(days) && days >= 1 && days <= 365;
+  });
+
+  async loadSecurity(): Promise<void> {
+    if (this.securityLoading()) return;
+    this.securityLoading.set(true);
+    try {
+      const { data } = await firstValueFrom(this.apollo.query({ query: accountSecurity, fetchPolicy: "no-cache" }));
+      this.security.set(data ?? null);
+    } catch {
+      this.security.set(null);
+    } finally {
+      this.securityLoading.set(false);
+    }
+  }
+
+  providerLabel(provider: LoginProviderEnum): string {
+    const labels = this.I18N.Authentication.security;
+    switch (provider) {
+      case LoginProviderEnum.Local: return labels.local;
+      case LoginProviderEnum.PersonalAccessToken: return labels.personalToken;
+      case LoginProviderEnum.WechatWeb: return labels.wechatWeb;
+      case LoginProviderEnum.WechatMiniProgram: return labels.wechatMini;
+      default: return provider;
+    }
+  }
+
+  async revokeSession(session: accountSecurityResult["mySessions"][number]): Promise<void> {
+    const result = await this.mutation.run(revokeMySession, { id: session.id }, data => data.revokeMySession === true);
+    if (!result) return;
+    this.msgSrv.success(this.I18N.Authentication.security.revoked);
+    if (session.isCurrent) await this.authLogout.finishLogout();
+    else await this.loadSecurity();
+  }
+
+  readonly wechatEnabled = !!environment.auth.wechatWeb?.appId;
+  readonly localLogin = computed(() => this.security()?.mySessions.some(item => item.isCurrent && item.loginProvider === LoginProviderEnum.Local));
+  readonly linkedWechat = computed(() => this.security()?.myLinkedLogins.filter(item =>
+    item.loginProvider === LoginProviderEnum.WechatWeb || item.loginProvider === LoginProviderEnum.WechatMiniProgram) ?? []);
+  readonly linkVisible = signal(false);
+  readonly unlinkTarget = signal<accountSecurityResult["myLinkedLogins"][number] | null>(null);
+  unlinkPassword = "";
+
+  async renderWechatLink(): Promise<void> {
+    const userId = this.userData$()?.id;
+    if (!userId || !this.localLogin()) return;
+    try {
+      await geex.authenticationWechat.renderQr({
+        containerId: "profile-wechat-qr",
+        state: startWechatLink(userId),
+      });
+    } catch {
+      this.closeWechatLink();
+      this.msgSrv.error(this.I18N.Authentication.login.wechatLoadFailed);
+    }
+  }
+
+  closeWechatLink(): void {
+    cancelWechatLink();
+    this.linkVisible.set(false);
+  }
+
+  cancelUnlink(): void {
+    this.unlinkPassword = "";
+    this.unlinkTarget.set(null);
+  }
+
+  async unlink(): Promise<void> {
+    const item = this.unlinkTarget();
+    if (!item || !this.unlinkPassword) return;
+    const result = await this.mutation.run(
+      unlinkLogin,
+      { request: { id: item.id, password: passwordDigest(this.unlinkPassword) } },
+      data => data.unlinkLogin === true,
+    );
+    if (!result) return;
+    this.cancelUnlink();
+    this.msgSrv.success(this.I18N.Authentication.security.unlinked);
+    if (this.security()?.mySessions.some(session => session.isCurrent && session.loginProvider === item.loginProvider)) {
+      await this.authLogout.finishLogout();
+    } else {
+      await this.loadSecurity();
+    }
+  }
 
   get user(): User {
     return this.settings.user;
@@ -185,6 +282,7 @@ export class MyProfilePage extends RoutedComponent<{}> {
     this.data.newPassword = undefined;
 
     this.isVisible = false;
+    await this.authLogout.finishLogout();
   }
 
   handleCancel(): void {
@@ -200,6 +298,7 @@ export class MyProfilePage extends RoutedComponent<{}> {
   }
 
   async handleGenerateToken() {
+    if (!this.validTokenLifetime()) return;
     const result = await this.mutation.run(
       generatePersonalAccessToken,
       { req: { expireInSeconds: this.tokenExpireDays$() * 24 * 60 * 60 } },
@@ -208,6 +307,7 @@ export class MyProfilePage extends RoutedComponent<{}> {
     if (!result) return;
     this.generatedToken$.set(result.generatePersonalAccessToken.token);
     this.msgSrv.success(this.I18N.Identity.profile.tokenGenerateSuccess);
+    await this.loadSecurity();
   }
 
   handleTokenModalCancel(): void {

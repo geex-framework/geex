@@ -7,6 +7,7 @@ using Geex.Extensions.Identity.Core.Entities;
 using Geex.Extensions.Identity.Requests;
 using Geex.Extensions.Messaging;
 using Geex.Extensions.Messaging.ClientNotification;
+using Geex.MultiTenant;
 using Geex.Notifications;
 using Geex.Requests;
 using Microsoft.Extensions.DependencyInjection;
@@ -58,12 +59,12 @@ namespace Geex.Extensions.Identity.Core.Handlers
             // 区域创建者自动拥有Org权限
             if (!userId.IsNullOrEmpty())
             {
-                var user = await Uow.Query<User>().OneAsync(userId, cancellationToken: cancellationToken);
+                var user = await Uow.Query<User>().InTenant(entity.TenantCode).OneAsync(userId, cancellationToken: cancellationToken);
                 await user.AddOrg(entity);
             }
 
             // 拥有上级Org权限的用户自动获得新增子Org的权限
-            var upperUsers = Uow.Query<User>().Where(x => x.OrgCodes.Contains(entity.ParentOrgCode)).ToList();
+            var upperUsers = Uow.Query<User>().InTenant(entity.TenantCode).Where(x => x.OrgCodes.Contains(entity.ParentOrgCode)).ToList();
             foreach (var upperUser in upperUsers)
             {
                 await upperUser.AddOrg(entity);
@@ -101,7 +102,7 @@ namespace Geex.Extensions.Identity.Core.Handlers
                     }
                     await user.AddOrg(entity);
                     // 拥有上级Org权限的用户自动获得新增子Org的权限
-                    var upperUsers = Uow.Query<User>().Where(x => x.OrgCodes.Contains(entity.ParentOrgCode)).ToList();
+                    var upperUsers = Uow.Query<User>().InTenant(entity.TenantCode).Where(x => x.OrgCodes.Contains(entity.ParentOrgCode)).ToList();
                     foreach (var upperUser in upperUsers)
                     {
                         await upperUser.AddOrg(entity);
@@ -146,11 +147,15 @@ namespace Geex.Extensions.Identity.Core.Handlers
         public virtual async Task<IEnumerable<IOrg>> Handle(ImportOrgRequest request, CancellationToken cancellationToken)
         {
             var createdOrgs = new List<IOrg>();
+            var tenantOrgs = Uow.Query<Org>().InTenant(Uow.ServiceProvider.GetService<ICurrentTenant>()?.Code);
             
             foreach (var orgItem in request.OrgItems)
             {
                 // 检查组织是否已存在
-                var existingOrg = Uow.Query<Org>().FirstOrDefault(x => x.Code == orgItem.Code);
+                var matches = tenantOrgs.Where(x => x.Code == orgItem.Code).Take(2).ToList();
+                if (matches.Count > 1)
+                    throw new BusinessException(GeexExceptionType.ValidationFailed, message: "组织编码重复, 请先核对组织.");
+                var existingOrg = matches.SingleOrDefault();
                 if (existingOrg != null)
                 {
                     // 更新现有组织

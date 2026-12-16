@@ -8,6 +8,7 @@
             this.NewOrgCode = newOrgCode;
             this.OldOrgCode = oldOrgCode;
         }
+        internal string? TenantCode { get; init; }
         public string OldOrgCode { get; set; }
         public string NewOrgCode { get; set; }
     }

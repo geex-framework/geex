@@ -144,7 +144,7 @@
                      class="remember-checkbox">
                 <span>{{ I18N.Authentication.login.remember }}</span>
               </label>
-              <a (click)="msg.error(I18N.Authentication.login.notSupported)"
+              <a routerLink="../forgot-password" queryParamsHandling="preserve"
                  class="forgot-password">
                 {{ I18N.Authentication.login.forgotPassword }}
               </a>

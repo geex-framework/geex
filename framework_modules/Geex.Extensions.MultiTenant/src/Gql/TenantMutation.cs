@@ -21,7 +21,8 @@ namespace Geex.Extensions.MultiTenant.Gql.Schemas
         protected override void Configure(IObjectTypeDescriptor<TenantMutation> descriptor)
         {
             descriptor.Field(x => x.SetTenantAvailability(default)).Authorize(MultiTenantPermission.TenantPermission.Edit);
-            descriptor.Field(x => x.DeleteTenant(default)).Authorize(MultiTenantPermission.TenantPermission.Delete);
+            descriptor.Field(x => x.CreateTenant(default)).Authorize(MultiTenantPermission.TenantPermission.Create);
+            descriptor.Field(x => x.EditTenant(default)).Authorize(MultiTenantPermission.TenantPermission.Edit);
             base.Configure(descriptor);
         }
 
@@ -62,10 +63,5 @@ namespace Geex.Extensions.MultiTenant.Gql.Schemas
             }
             return result;
         }
-
-        /// <summary>
-        /// 删除Tenant
-        /// </summary>
-        public async Task<bool> DeleteTenant(DeleteTenantRequest request) => await _uow.Request(request);
     }
 }

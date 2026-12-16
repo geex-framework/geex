@@ -1,9 +1,10 @@
-﻿using System;
+using System;
+using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Linq;
 using System.Text.RegularExpressions;
+using System.Threading;
 using System.Threading.Tasks;
-
 using Microsoft.Extensions.Logging;
 
 using MoreLinq;
@@ -29,39 +30,31 @@ namespace Geex.Extensions.Authorization.Core.Casbin
     public class RbacEnforcer : IRbacEnforcer
     {
         private readonly ILogger<RbacEnforcer> _logger;
-        private readonly Enforcer _innerEnforcer;
+        private volatile Enforcer _innerEnforcer;
+        private readonly SemaphoreSlim _refresh = new(1, 1);
+        private volatile bool _reloadPending;
         private readonly CasbinMongoAdapter _adapter;
-        private readonly HashSet<string> _pendingRoleRefresh = new();
+        private readonly ConcurrentDictionary<string, byte> _pendingRoleRefresh = new();
 
         public RbacEnforcer(CasbinMongoAdapter adapter, ILogger<RbacEnforcer> logger)
         {
             _logger = logger;
             _adapter = adapter;
-            _innerEnforcer = new Enforcer(Model, adapter);
-            _innerEnforcer.EnableCache(true);
-            _innerEnforcer.EnableAutoSave(true);
-            _innerEnforcer.AddFunction("fieldMatch", new FieldsSelectFunc());
-            _innerEnforcer.EnableAutoCleanEnforceCache(true);
+            _innerEnforcer = CreateEnforcer();
         }
-        /// <summary>
-        /// # defines
-        /// p, user.1, data.1, read
-        /// p, user.2, data.2, write
-        /// p, user_group.1, data_group.1, write
-        ///
-        /// g, user.1, user_group.1
-        /// g2, data.1, data_group.1
-        /// g2, data.2, data_group.1
-        ///
-        /// # requests
-        /// user.1, data.1, read : true
-        /// user.1, data.1, write : true
-        /// user.1, data.2, read : false
-        /// user.1, data.2, write : true
-        /// </summary>
-        /// todo: rearrange request_definition sub, mod, obj, act, fields
-        ///m = (p.sub == ""*"" || g(r.sub, p.sub)) && (r.mod == p.mod) && (p.obj == ""*"" || g2(r.obj, p.obj)) && (r.act == p.act) && fieldMatch(r.fields, p.fields)
-        public Model Model { get; } = Model.CreateDefaultFromText(@"
+
+        private Enforcer CreateEnforcer()
+        {
+            var enforcer = new Enforcer(Model.CreateDefaultFromText(ModelText), _adapter);
+            enforcer.EnableCache(true);
+            enforcer.EnableAutoSave(true);
+            enforcer.AddFunction("fieldMatch", new FieldsSelectFunc());
+            enforcer.EnableAutoCleanEnforceCache(true);
+            return enforcer;
+        }
+
+        public Model Model => _innerEnforcer.GetModel();
+        private const string ModelText = @"
 [request_definition]
 r = sub, mod, obj, fields
 
@@ -77,7 +70,7 @@ e = some(where (p.eft == allow))
 
 [matchers]
 m = (p.sub == ""*"" || g(r.sub, p.sub) || r.sub == p.sub) && r.obj == p.obj && (p.fields == ""*"" || r.fields == p.fields)
-");
+";
 
         public bool Enforce(string sub, string mod, string obj, string fields = "")
         {
@@ -109,7 +102,7 @@ m = (p.sub == ""*"" || g(r.sub, p.sub) || r.sub == p.sub) && r.obj == p.obj && (
         public async Task SetRoles(string sub, List<string> roles)
         {
             await this._innerEnforcer.DeleteRolesForUserAsync(sub);
-            //await _innerEnforcer.SavePolicyAsync();
+
             foreach (var newRole in roles)
             {
                 await this._innerEnforcer.AddRoleForUserAsync(sub, newRole);
@@ -118,22 +111,29 @@ m = (p.sub == ""*"" || g(r.sub, p.sub) || r.sub == p.sub) && r.obj == p.obj && (
 
         public async Task ReloadUserRoles(string sub)
         {
-            _pendingRoleRefresh.Add(sub);
-            var roles = await _adapter.GetRoleIdsAsync(sub);
-            _innerEnforcer.EnableAutoSave(false);
-            try { await SetRoles(sub, roles); _pendingRoleRefresh.Remove(sub); }
-            finally { _innerEnforcer.EnableAutoSave(true); }
+            await _refresh.WaitAsync();
+            try
+            {
+                _pendingRoleRefresh[sub] = 0;
+                var roles = await _adapter.GetRoleIdsAsync(sub);
+                _innerEnforcer.EnableAutoSave(false);
+                try { await SetRoles(sub, roles); }
+                finally { _innerEnforcer.EnableAutoSave(true); }
+                _pendingRoleRefresh.TryRemove(sub, out _);
+            }
+            finally { _refresh.Release(); }
         }
 
         private void EnsureCurrentRoles(string sub)
         {
-            if (_pendingRoleRefresh.Contains(sub)) ReloadUserRoles(sub).GetAwaiter().GetResult();
+            if (_reloadPending) Reload();
+            if (_pendingRoleRefresh.ContainsKey(sub)) ReloadUserRoles(sub).GetAwaiter().GetResult();
         }
 
         public async Task SetPermissionsAsync(string sub, IEnumerable<string> permissions)
         {
             await this._innerEnforcer.DeletePermissionsForUserAsync(sub);
-            //await _innerEnforcer.SavePolicyAsync();
+
             foreach (var permission in permissions)
             {
                 await this._innerEnforcer.AddPermissionForUserAsync(sub,
@@ -150,11 +150,23 @@ m = (p.sub == ""*"" || g(r.sub, p.sub) || r.sub == p.sub) && r.obj == p.obj && (
         /// <inheritdoc />
         public List<string> GetImplicitPermissionsForUser(string sub)
         {
-            var roles = this.GetImplicitRolesForUser(sub);
-            var subs = roles.Concat(new[] { sub });
-            _logger.LogInformation(nameof(GetImplicitPermissionsForUser) + "subs:" + subs.ToJsonSafe());
-            var permissions = subs.SelectMany(x => this._innerEnforcer.GetPermissionsForUser(x).Select(y => string.Join("_", y.Skip(1).ToArray()).Trim('_'))).Distinct().ToList();
-            return permissions;
+            EnsureCurrentRoles(sub);
+            return _innerEnforcer.GetImplicitPermissionsForUser(sub)
+                .Select(rule => string.Join("_", rule.Skip(1)).Trim('_')).Distinct().ToList();
+        }
+
+        public IReadOnlyDictionary<string, string[]> GetPermissionSources(string sub)
+        {
+            EnsureCurrentRoles(sub);
+            var enforcer = _innerEnforcer;
+            var grants = enforcer.GetImplicitPermissionsForUser(sub).Concat(enforcer.GetPermissionsForUser("*"))
+                .ToLookup(rule => (rule[2], rule[3]), rule => rule[0]);
+            // The matcher keys policies by object and field. A cached EnforceEx only returns its decision.
+            return AppPermission.DynamicValues
+                .Select(permission => (permission.Value, Sources: grants[(permission.Obj, permission.Field)]
+                    .Concat(grants[(permission.Obj, "*")]).Distinct().ToArray()))
+                .Where(item => item.Sources.Length != 0)
+                .ToDictionary(item => item.Value, item => item.Sources);
         }
 
         /// <inheritdoc />
@@ -167,6 +179,7 @@ m = (p.sub == ""*"" || g(r.sub, p.sub) || r.sub == p.sub) && r.obj == p.obj && (
         /// <inheritdoc />
         public List<string> GetUsersForRole(string sub)
         {
+            if (_reloadPending) Reload();
             return this._innerEnforcer.GetUsersForRole(sub);
         }
 
@@ -179,8 +192,21 @@ m = (p.sub == ""*"" || g(r.sub, p.sub) || r.sub == p.sub) && r.obj == p.obj && (
 
         public void Reload()
         {
-            this._innerEnforcer.LoadPolicy();
-            this._innerEnforcer.EnforceCache?.Clear();
+            _refresh.Wait();
+            try
+            {
+                // The previous model stays usable until the committed snapshot is ready.
+                if (_reloadPending) _logger.LogInformation("Retrying the committed permission refresh.");
+                _innerEnforcer = CreateEnforcer();
+                _reloadPending = false;
+            }
+            catch
+            {
+                // Transaction callbacks log errors after commit. Retry before the next decision.
+                _reloadPending = true;
+                throw;
+            }
+            finally { _refresh.Release(); }
         }
     }
 }

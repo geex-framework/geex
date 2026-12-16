@@ -22,7 +22,7 @@ public record SendCaptchaRequest : IRequest<Core.Captcha>
             return UserIdentifier.Trim();
         }
 
-        if ((Purpose == CaptchaPurpose.Register || Purpose == CaptchaPurpose.RegisterAndLinkLogin) &&
+        if ((Purpose == CaptchaPurpose.PasswordReset || Purpose == CaptchaPurpose.Register || Purpose == CaptchaPurpose.RegisterAndLinkLogin) &&
             CaptchaProvider == CaptchaProvider.Sms && UserIdentifier == null &&
             ChinesePhoneNumberType.IsValid(SmsCaptchaPhoneNumber))
         {
@@ -30,6 +30,6 @@ public record SendCaptchaRequest : IRequest<Core.Captcha>
         }
 
         throw new BusinessException(GeexExceptionType.ValidationFailed,
-            message: "登录图片验证码需要指定账号, 注册短信验证码需要指定有效手机号.");
+            message: "登录图片验证码需要指定账号, 短信验证码需要指定有效手机号.");
     }
 }

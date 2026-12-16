@@ -1,0 +1,57 @@
+@let labels = I18N.Identity.permission;
+<div class="d-flex align-items-center mb-md">
+  <strong class="mr-sm">{{ username }}</strong>
+  <small class="text-secondary">{{ userId }}</small>
+  <button type="button" nz-button nzSize="small" class="ml-auto" [nzLoading]="pending()" (click)="load()">
+    <i nz-icon nzType="reload"></i>{{ I18N.Geex.refresh }}
+  </button>
+</div>
+@if (failed()) {
+  <nz-alert nzType="error" nzShowIcon [nzMessage]="labels.loadFailed" />
+} @else {
+  <div class="d-flex mb-md">
+    <input nz-input type="search" [placeholder]="I18N.Identity.widget.permissionsSearchPlaceholder"
+           [ngModel]="search()" (ngModelChange)="search.set($event); page.set(1)" />
+    <nz-select class="ml-sm" style="min-width: 140px" [nzPlaceHolder]="labels.status" nzAllowClear
+               [ngModel]="granted()" (ngModelChange)="granted.set($event ?? null); page.set(1)">
+      <nz-option [nzValue]="true" [nzLabel]="labels.granted" />
+      <nz-option [nzValue]="false" [nzLabel]="labels.denied" />
+    </nz-select>
+  </div>
+  <nz-table #results nzSize="small" [nzData]="rows()" [nzLoading]="pending()" [nzPageSize]="8"
+            [(nzPageIndex)]="page" [nzHideOnSinglePage]="true" [nzNoResult]="labels.noMatch">
+    <thead>
+      <tr>
+        <th nzAlign="center">{{ labels.group }}</th>
+        <th nzAlign="center">{{ labels.permissionName }}</th>
+        <th nzAlign="center">{{ labels.status }}</th>
+        <th nzAlign="center">{{ labels.source }}</th>
+      </tr>
+    </thead>
+    <tbody>
+      @for (row of results.data; track row.permission) {
+        <tr>
+          <td nzAlign="left">{{ row.group }}</td>
+          <td nzAlign="left">
+            {{ row.title }}
+            @if (row.permission !== row.title) {
+              <div class="text-secondary text-xs">{{ row.permission }}</div>
+            }
+          </td>
+          <td nzAlign="center">
+            <nz-tag [nzColor]="row.granted ? 'success' : 'default'">{{ row.granted ? labels.granted : labels.denied }}</nz-tag>
+          </td>
+          <td nzAlign="left">
+            @if (row.superAdmin) { <nz-tag nzColor="purple">{{ labels.superAdmin }}</nz-tag> }
+            @if (row.global) { <nz-tag>{{ labels.global }}</nz-tag> }
+            @if (row.direct) { <nz-tag nzColor="blue">{{ labels.direct }}</nz-tag> }
+            @for (role of row.roles; track role.id) {
+              <nz-tag [title]="role.id">{{ labels.role }} {{ role.name }}</nz-tag>
+            }
+            @if (!row.granted) { <span class="text-secondary">-</span> }
+          </td>
+        </tr>
+      }
+    </tbody>
+  </nz-table>
+}

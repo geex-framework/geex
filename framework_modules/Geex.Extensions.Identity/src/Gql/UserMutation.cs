@@ -18,6 +18,7 @@ namespace Geex.Extensions.Identity.Gql
             base.Configure(descriptor);
             descriptor.Field(x => x.ChangeOrganizationMembers(default!)).Authorize(IdentityPermission.UserPermission.Edit);
             descriptor.Field(x => x.TransferOrganizationMembers(default!)).Authorize(IdentityPermission.UserPermission.Edit);
+            descriptor.Field(x => x.ImportUsers(default!)).Authorize(IdentityPermission.UserPermission.Create);
         }
 
         private readonly IUnitOfWork _uow;
@@ -28,6 +29,7 @@ namespace Geex.Extensions.Identity.Gql
         public async Task<bool> TransferOrganizationMembers(TransferOrganizationMembersRequest request) => await _uow.Request(request);
         public async Task<IUser> EditUser(EditUserRequest request) => await _uow.Request(request);
         public async Task<IUser> CreateUser(CreateUserRequest request) => await _uow.Request(request);
+        public Task<UserImportResult> ImportUsers(ImportUsersRequest request) => _uow.Request(request);
         public async Task<IUser> ResetUserPassword(ResetUserPasswordRequest request) => await _uow.Request(request);
 
         /// <summary>

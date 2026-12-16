@@ -6,7 +6,7 @@ import { firstValueFrom } from "rxjs";
 import { GEEX_DEFAULT_SUPER_ADMIN_USER_ID } from "./types";
 import type { IdentityAuthenticationDeps, IdentityModule, IdentityModuleDepsFactory, Org, User } from "./types";
 
-const GQL_ORGS_CACHE: TypedDocumentNode<{ orgsCache: Org[] }, Record<string, never>> = gql`query orgsCache { orgsCache { id orgType code name parentOrgCode } }`;
+const GQL_ORGS_CACHE: TypedDocumentNode<{ orgsCache: Org[] }, Record<string, never>> = gql`query orgsCache { orgsCache { id orgType code name parentOrgCode ... on Org { tenantCode } } }`;
 type CachedUser = Pick<User, "id" | "username" | "isEnable" | "roleNames" | "roleIds"> & {
   nickname?: string | null;
   phoneNumber?: string | null;

@@ -24,7 +24,7 @@ public partial class Org : Entity<Org>, ITenantFilteredEntity, IOrg
         OrgType = orgTypeEnum ?? OrgTypeEnum.Default;
     }
 
-    private IQueryable<Org> _allSubOrgsQuery => DbContext.Query<Org>().Where(x => x.Code.StartsWith(Code + "."));
+    private IQueryable<Org> _allSubOrgsQuery => DbContext.Query<Org>().InTenant(TenantCode).Where(x => x.Code.StartsWith(Code + "."));
 
     private IEnumerable<IOrg> _directSubOrgsQuery => _allSubOrgsQuery.AsEnumerable().Where(x => x.Code.Count(y => y == '.') == this.Code.Count(y => y == '.') + 1);
 
@@ -38,7 +38,7 @@ public partial class Org : Entity<Org>, ITenantFilteredEntity, IOrg
     /// <summary>
     ///     所有父组织
     /// </summary>
-    public IQueryable<IOrg> AllParentOrgs => DbContext.Query<Org>().Where(x => AllParentOrgCodes.Contains(x.Code));
+    public IQueryable<IOrg> AllParentOrgs => DbContext.Query<Org>().InTenant(TenantCode).Where(x => AllParentOrgCodes.Contains(x.Code));
 
     /// <summary>
     ///     所有子组织编码
@@ -63,7 +63,7 @@ public partial class Org : Entity<Org>, ITenantFilteredEntity, IOrg
     /// <summary>
     ///     父组织
     /// </summary>
-    public IOrg ParentOrg => DbContext.Query<Org>().FirstOrDefault(x => ParentOrgCode == x.Code);
+    public IOrg ParentOrg => DbContext.Query<Org>().InTenant(TenantCode).FirstOrDefault(x => ParentOrgCode == x.Code);
 
     /// <summary>
     ///     父组织编码
@@ -95,7 +95,7 @@ public partial class Org : Entity<Org>, ITenantFilteredEntity, IOrg
         if (originCode == newOrgCode) return;
         var subOrgs = DirectSubOrgs.ToList();
         Code = newOrgCode;
-        AddDomainEvent(new OrgCodeChangedEvent(originCode, newOrgCode));
+        AddDomainEvent(new OrgCodeChangedEvent(originCode, newOrgCode) { TenantCode = TenantCode });
         foreach (var subOrg in subOrgs) subOrg.SetCode(newOrgCode + subOrg.Code[originCode.Length..]);
     }
 
@@ -103,7 +103,7 @@ public partial class Org : Entity<Org>, ITenantFilteredEntity, IOrg
     /// <inheritdoc />
     public override async Task<long> DeleteAsync(CancellationToken cancellation = default)
     {
-        if (this.DbContext.Query<User>().Any(x => x.OrgCodes.Contains(this.Code)))
+        if (DbContext.Query<User>().InTenant(TenantCode).Any(x => x.OrgCodes.Contains(Code)))
         {
             throw new BusinessException($"组织{this.ToString()}中存在用户，不能删除, 请先移除用户");
         }

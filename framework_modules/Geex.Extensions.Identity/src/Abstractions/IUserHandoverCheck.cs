@@ -1,0 +1,13 @@
+using System.Collections.Generic;
+using System.Threading;
+using System.Threading.Tasks;
+
+namespace Geex.Extensions.Identity;
+
+/// <summary>业务模块按当前操作者的数据范围汇总待交接事项. 检查仅作提示, 不参与停用事务.</summary>
+public interface IUserHandoverCheck
+{
+    Task<IReadOnlyList<UserHandoverItem>> CheckAsync(IUser user, CancellationToken cancellationToken);
+}
+
+public sealed record UserHandoverItem(string Label, int Count);

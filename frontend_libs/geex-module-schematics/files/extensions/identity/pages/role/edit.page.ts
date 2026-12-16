@@ -1,14 +1,15 @@
-import { GeexEditDraft } from "@geexcode/geex-angular";
-import { Component } from "@angular/core";
-
-import { EditPageLayoutComponent, RoutedComponent, RouteParamsMappings } from "@geexcode/geex-angular";
+import { Component, signal, TemplateRef, ViewChild } from "@angular/core";
+import { firstValueFrom } from "rxjs";
+import { EditPageLayoutComponent, GeexEditDraft, RoutedComponent, type RouteParamsMappings } from "@geexcode/geex-angular";
 import { SharedModule } from "@/shared/shared.module";
+import { AppPermission, AuthorizeTargetType, type CreateRoleRequest } from "@/gql";
+import {
+  authorize, createRole, roleById, rolePermissionPreview, updateRole,
+  type RoleDetail, type rolePermissionPreviewResult,
+} from "../../graphql/role.operations.gql";
 
-import { AppPermission, AuthorizeTargetType } from "@/gql";
-import type { CreateRoleRequest } from "@/gql";
-import { roleById, createRole, updateRole } from "../../graphql/role.operations.gql";
-import type { RoleDetail } from "../../graphql/role.operations.gql";
-import { authorize } from "../../graphql/role.operations.gql";
+type PermissionPreview = rolePermissionPreviewResult["rolePermissionPreview"] & { roleName: string; changed: boolean };
+
 
 export type RoleEditComponentParams = {
   id: string;
@@ -23,6 +24,8 @@ export type RoleEditComponentParams = {
 })
 export class RoleEditComponent extends RoutedComponent<RoleEditComponentParams> {
   readonly draft = new GeexEditDraft<{ name: string; permissions: string[] }>();
+  @ViewChild("permissionPreview") private permissionPreview!: TemplateRef<unknown>;
+  readonly preview = signal<PermissionPreview | undefined>(undefined);
   allowedPermissions: string[];
   originalAllowedPermissions: string[];
   private savedName = "";
@@ -68,10 +71,44 @@ export class RoleEditComponent extends RoutedComponent<RoleEditComponentParams> 
     await this.tabs.closeCurrent({ fallbackUrl: "/identity/role" });
   }
 
+  private async confirmPermissions(roleId: string | null, roleName: string, permissions: string[]): Promise<boolean> {
+    let change: rolePermissionPreviewResult["rolePermissionPreview"];
+    try {
+      const { data } = await firstValueFrom(this.apollo.query({
+        query: rolePermissionPreview,
+        variables: { roleId, allowedPermissions: permissions as AppPermission[] },
+        fetchPolicy: "no-cache",
+      }));
+      change = data.rolePermissionPreview;
+    } catch {
+      this.msgSrv.error(this.I18N.Identity.permission.loadFailed);
+      return false;
+    }
+    this.preview.set({
+      ...change, roleName,
+      changed: ![...change.before].sort().sequenceEqual([...this.originalAllowedPermissions].sort()),
+    });
+    const dialog = this.nzModalSrv.create({
+      nzTitle: this.I18N.Identity.permission.preview,
+      nzContent: this.permissionPreview,
+      nzWidth: 800,
+      nzCentered: true,
+      nzBodyStyle: { maxHeight: "65vh", overflow: "auto" },
+      nzMaskClosable: false,
+      nzOkText: this.I18N.Identity.permission.confirm,
+      nzCancelText: this.I18N.Geex.cancel,
+      nzOnOk: () => true,
+    });
+    return await firstValueFrom(dialog.afterClose) === true;
+  }
+
+
   async submit(): Promise<void> {
     if (this.entity?.isStatic || !this.paramsForm.value.roleName?.trim()) return;
     await this.draft.save(async ({ name, permissions }) => {
       let id = this.paramsForm.value.id;
+      const permissionsChanged = !permissions.sequenceEqual([...this.originalAllowedPermissions].sort());
+      if (permissionsChanged && !await this.confirmPermissions(id || null, name, permissions)) return false;
       if (!id) {
         const request: CreateRoleRequest = { roleName: name, roleCode: name };
         const result = await this.mutation.run(createRole, { request }, data => !!data.createRole?.id);
@@ -85,7 +122,7 @@ export class RoleEditComponent extends RoutedComponent<RoleEditComponentParams> 
         if (!updated) return false;
         this.savedName = updated.updateRole.name;
       }
-      if (!permissions.sequenceEqual([...this.originalAllowedPermissions].sort())) {
+      if (permissionsChanged) {
         if (!await this.mutation.run(authorize, {
           request: { authorizeTargetType: AuthorizeTargetType.Role, target: id, allowedPermissions: permissions as AppPermission[] },
         }, data => data.authorize === true)) return false;

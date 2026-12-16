@@ -2,7 +2,8 @@ import { Component, inject, OnInit, signal, ViewEncapsulation } from "@angular/c
 import { FormBuilder, Validators } from "@angular/forms";
 import { ActivatedRoute, Router } from "@angular/router";
 import { ModalHelper } from "@delon/theme";
-import { geex, GEEX_I18N, GeexMutation, passwordDigest } from "@geexcode/geex-angular";
+import { geex, GEEX_I18N, GEEX_PROFILE_PATH, GeexMutation, passwordDigest } from "@geexcode/geex-angular";
+import { GeexOAuthStorage } from "@geexcode/geex-extensions-authentication";
 import { PasswordLoginCaptcha } from "@geexcode/geex-extensions-captcha";
 import { OAuthErrorEvent, OAuthService } from "angular-oauth2-oidc";
 import { NzMessageService } from "ng-zorro-antd/message";
@@ -12,7 +13,8 @@ import { startWith } from "rxjs";
 import { environment } from "@/environment";
 import { SharedModule } from "@/shared/shared.module";
 import { TenantSwitcherComponent } from "@/modules/multi-tenant/components/tenant-switcher/tenant-switcher.component";
-import { authenticate } from "../graphql/operations.gql";
+import { authenticate, prepareWechatLink } from "../graphql/operations.gql";
+import { consumeWechatLink, wechatLinkPrefix } from "../shared/wechat-link";
 
 @Component({
   selector: "auth-login",
@@ -34,7 +36,9 @@ export class UserLoginComponent implements OnInit {
   private readonly router = inject(Router);
   private readonly route = inject(ActivatedRoute);
   private readonly modalHelper = inject(ModalHelper);
+  private readonly profilePath = inject(GEEX_PROFILE_PATH);
   private readonly oauthService = inject(OAuthService);
+  private readonly oauthStorage = inject(GeexOAuthStorage);
   error = "";
 
   readonly form = inject(FormBuilder).nonNullable.group({
@@ -62,6 +66,26 @@ export class UserLoginComponent implements OnInit {
 
       if (queryParamMap.has("code") || queryParamMap.has("error")) {
         this.oauthLoading.set(true);
+      }
+
+      if (state.startsWith(wechatLinkPrefix)) {
+        try {
+          const userId = geex.authentication.user()?.id;
+          const code = queryParamMap.get("code");
+          if (!consumeWechatLink(userId ?? "", state) || !userId || !code) {
+            this.msg.error(this.I18N.Authentication.security.linkExpired);
+            return;
+          }
+          const prepared = await this.mutation.run(prepareWechatLink, { code }, data => !!data.resolveLogin.userLoginLinkToken);
+          const ticket = prepared?.resolveLogin.userLoginLinkToken;
+          if (!ticket) return;
+          const linked = await this.mutation.run(() => geex.authenticationWechat.linkLogin(ticket), session => session.userId === userId);
+          if (linked) this.msg.success(this.I18N.Authentication.security.linked);
+        } finally {
+          this.oauthLoading.set(false);
+          await this.router.navigateByUrl(this.profilePath, { replaceUrl: true });
+        }
+        return;
       }
 
       if (queryParamMap.has("code") && isWechatCallback) {
@@ -199,7 +223,7 @@ export class UserLoginComponent implements OnInit {
     this.submitting.set(true);
     this.error = "";
     try {
-      const { userName, password, captcha } = this.form.getRawValue();
+      const { userName, password, captcha, remember } = this.form.getRawValue();
       const result = await this.mutation.run(
         authenticate,
         { request: { userIdentifier: userName.trim(), password: passwordDigest(password), captchaKey, captchaCode: captcha } },
@@ -210,7 +234,7 @@ export class UserLoginComponent implements OnInit {
         return;
       }
       const redirect = this.route.snapshot.queryParamMap.get("redirect_uri") ?? "/";
-      this.oauthService.initCodeFlow(redirect, { access_token: result.authenticate.token });
+      this.oauthService.initCodeFlow(redirect, this.oauthStorage.loginParameters(remember, result.authenticate.token));
     } finally {
       this.submitting.set(false);
     }

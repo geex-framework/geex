@@ -21,6 +21,7 @@ public class ApprovalFlowModule : GeexModule<ApprovalFlowModule, ApprovalFlowMod
 {
     public override void ConfigureServices(ServiceConfigurationContext context)
     {
+        context.Services.AddScoped<IUserHandoverCheck, ApprovalFlowHandoverCheck>();
         SchemaBuilder.AddInterfaceType<IApproveEntity>(x =>
                 {
                     x.BindFieldsExplicitly();

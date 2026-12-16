@@ -24,6 +24,7 @@ namespace Geex.Extensions.Identity.Core.Handlers
         IRequestHandler<FederateAuthenticateRequest, UserSession>,
         IRequestHandler<ResolveLoginRequest, ResolveLoginResult>,
         IRequestHandler<LinkLoginRequest, UserSession>,
+        IRequestHandler<UnlinkLoginRequest, bool>,
         IRequestHandler<RegisterUserRequest, UserSession>,
         IRequestHandler<RegisterAndLinkLoginRequest, UserSession>,
         IRequestHandler<EnsureLocalLoginRequest, bool>
@@ -66,10 +67,13 @@ namespace Geex.Extensions.Identity.Core.Handlers
 
         public async Task<ResolveLoginResult> Handle(ResolveLoginRequest request, CancellationToken cancellationToken)
         {
+            var local = request.ForLink == true ? RequireLocalUser() : null;
             var identity = await ResolveExternalIdentity(request.LoginProvider, request.Code);
             var user = UserLogin.FindUser(_uow, identity.Provider, identity.LoginProviderId);
             if (user != null)
             {
+                if (local != null)
+                    throw new BusinessException(GeexExceptionType.ValidationFailed, message: "该登录已关联本地账号.");
                 var session = await BeginSessionAsync(user, identity.Provider, cancellationToken);
                 return new ResolveLoginResult
                 {
@@ -82,6 +86,7 @@ namespace Geex.Extensions.Identity.Core.Handlers
             var userLoginLinkToken = Convert.ToHexString(RandomNumberGenerator.GetBytes(32));
             var payload = new UserLoginLinkTokenPayload
             {
+                LocalUserId = local?.Id,
                 LoginProvider = identity.Provider.Value,
                 LoginProviderId = identity.LoginProviderId,
                 DisplayName = identity.DisplayName,
@@ -111,18 +116,48 @@ namespace Geex.Extensions.Identity.Core.Handlers
             return true;
         }
 
-        public async Task<UserSession> Handle(LinkLoginRequest request, CancellationToken cancellationToken)
+        private IUser RequireLocalUser()
         {
             if (_currentUser.ClaimsIdentity is not { IsAuthenticated: true } identity ||
                 identity.GetLoginProvider() != LoginProviderEnum.Local || _currentUser.Session == null ||
                 _currentUser.User is not IUser user || (user.TenantCode ?? "") != TenantCode)
                 throw new BusinessException(GeexExceptionType.ValidationFailed, message: "请先登录本地账号后再关联登录.");
+            return user;
+        }
 
-            var payload = await ConsumeUserLoginLinkTokenAsync(request.UserLoginLinkToken);
+        public async Task<UserSession> Handle(LinkLoginRequest request, CancellationToken cancellationToken)
+        {
+            var user = RequireLocalUser();
+            var payload = await ConsumeUserLoginLinkTokenAsync(request.UserLoginLinkToken, user.Id);
             var provider = LoginProviderEnum.FromValue(payload.LoginProvider);
             var claims = payload.Claims.Select(x => new Claim(x.Key, x.Value)).ToList();
             user.UpsertLogin(provider, payload.LoginProviderId, claims);
             return await BeginSessionAsync(user, provider, cancellationToken);
+        }
+
+        public async Task<bool> Handle(UnlinkLoginRequest request, CancellationToken cancellationToken)
+        {
+            if (_currentUser.User is not User user || _currentUser.Session == null ||
+                (user.TenantCode ?? "") != TenantCode || string.IsNullOrWhiteSpace(request.Password) ||
+                !user.CheckPassword(request.Password))
+                throw new BusinessException(GeexExceptionType.ValidationFailed, message: "本地账号密码不正确.");
+
+            if (_uow.DbContext.SupportTransaction && !_uow.DbContext.Session.IsInTransaction)
+                _uow.DbContext.Session.StartTransaction();
+            var login = _uow.Query<UserLogin>().FirstOrDefault(x => x.Id == request.Id && x.UserId == user.Id);
+            if (login == null || login.LoginProvider == LoginProviderEnum.Local ||
+                login.LoginProvider == LoginProviderEnum.PersonalAccessToken)
+                throw new BusinessException(GeexExceptionType.ValidationFailed, message: "该登录关联不存在或不可解除.");
+
+            await UserLogin.EnsureLocalAsync(_uow, user, cancellationToken);
+            var session = user.GetSessionFromDb(login.LoginProvider);
+            if (session != null)
+            {
+                session.InvalidateAfterSave();
+                await session.DeleteAsync(cancellationToken);
+            }
+            await login.DeleteAsync(cancellationToken);
+            return true;
         }
 
         public async Task<UserSession> Handle(RegisterUserRequest request, CancellationToken cancellationToken)
@@ -179,12 +214,13 @@ namespace Geex.Extensions.Identity.Core.Handlers
         private string TenantCode => _uow.ServiceProvider.GetService<ICurrentTenant>()?.Code ?? "";
         private string LinkTokenKey(string token) => $"{nameof(UserLoginLinkTokenPayload)}:{TenantCode}:{token}";
 
-        private async Task<UserLoginLinkTokenPayload> ConsumeUserLoginLinkTokenAsync(string userLoginLinkToken)
+        private async Task<UserLoginLinkTokenPayload> ConsumeUserLoginLinkTokenAsync(string userLoginLinkToken, string? localUserId = null)
         {
             if (userLoginLinkToken is { Length: 64 } && userLoginLinkToken.All(Uri.IsHexDigit))
             {
                 var payload = await _redis.Database.StringGetDeleteAsync(LinkTokenKey(userLoginLinkToken));
-                if (payload.HasValue && _redis.Serializer.Deserialize<UserLoginLinkTokenPayload>((byte[])payload!) is { } value)
+                if (payload.HasValue && _redis.Serializer.Deserialize<UserLoginLinkTokenPayload>((byte[])payload!) is { } value &&
+                    (value.LocalUserId == null || value.LocalUserId == localUserId))
                     return value;
             }
             throw new BusinessException(GeexExceptionType.ValidationFailed, message: "UserLoginLinkToken 无效或已过期.");
