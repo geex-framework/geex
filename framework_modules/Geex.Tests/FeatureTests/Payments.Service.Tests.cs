@@ -1,5 +1,7 @@
 using Geex.Extensions.Payments;
+using Geex.Extensions.Payments.Core.Entities;
 using Geex.Extensions.Payments.Core.Jobs;
+using Geex.Extensions.Payments.Events;
 using Geex.Extensions.Payments.Requests;
 using Geex.MultiTenant;
 using Microsoft.Extensions.DependencyInjection;
@@ -80,6 +82,104 @@ public class PaymentsServiceTests : TestsBase
         var closed = await closeUow.Request(new ClosePaymentRequest(clientSn));
         await closeUow.SaveChanges();
         closed.Status.ShouldBe(PaymentStatusEnum.Closed);
+    }
+
+    [Fact]
+    public async Task ClosePaymentShouldRaiseClosedEventOnce()
+    {
+        var businessOrderId = ObjectId.GenerateNewId().ToString();
+        string clientSn;
+        using (var scope = ScopedService.CreateScope())
+        {
+            var uow = scope.ServiceProvider.GetRequiredService<IUnitOfWork>();
+            var result = await uow.Request(new CreatePaymentRequest
+            {
+                Amount = 2m,
+                Subject = "close event test",
+                BusinessOrderId = businessOrderId,
+                Channel = PaymentChannelEnum.Precreate,
+            });
+            clientSn = result.Payment.ClientSn;
+            await uow.SaveChanges();
+        }
+
+        using (var closeScope = ScopedService.CreateScope())
+        {
+            var closeUow = closeScope.ServiceProvider.GetRequiredService<IUnitOfWork>();
+            await closeUow.Request(new ClosePaymentRequest(clientSn));
+            var closedEvent = closeUow.DbContext.DomainEvents.OfType<PaymentClosedEvent>().ShouldHaveSingleItem();
+            closedEvent.ClientSn.ShouldBe(clientSn);
+            closedEvent.BusinessOrderId.ShouldBe(businessOrderId);
+            closedEvent.Status.ShouldBe(PaymentStatusEnum.Closed);
+            await closeUow.SaveChanges();
+        }
+
+        using var againScope = ScopedService.CreateScope();
+        var againUow = againScope.ServiceProvider.GetRequiredService<IUnitOfWork>();
+        var closedAgain = await againUow.Request(new ClosePaymentRequest(clientSn));
+        closedAgain.Status.ShouldBe(PaymentStatusEnum.Closed);
+        againUow.DbContext.DomainEvents.OfType<PaymentClosedEvent>().ShouldBeEmpty();
+    }
+
+    [Fact]
+    public async Task RevokePaymentShouldRaiseClosedEvent()
+    {
+        string clientSn;
+        using (var scope = ScopedService.CreateScope())
+        {
+            var uow = scope.ServiceProvider.GetRequiredService<IUnitOfWork>();
+            var result = await uow.Request(new CreatePaymentRequest
+            {
+                Amount = 2m,
+                Subject = "revoke event test",
+                BusinessOrderId = ObjectId.GenerateNewId().ToString(),
+                Channel = PaymentChannelEnum.Precreate,
+            });
+            clientSn = result.Payment.ClientSn;
+            await uow.SaveChanges();
+        }
+
+        using var revokeScope = ScopedService.CreateScope();
+        var revokeUow = revokeScope.ServiceProvider.GetRequiredService<IUnitOfWork>();
+        var revoked = await revokeUow.Request(new RevokePaymentRequest(clientSn));
+        revoked.Status.ShouldBe(PaymentStatusEnum.Revoked);
+        revokeUow.DbContext.DomainEvents.OfType<PaymentClosedEvent>().ShouldHaveSingleItem().Status.ShouldBe(PaymentStatusEnum.Revoked);
+    }
+
+    [Fact]
+    public async Task SyncPayingPaymentShouldStayPaying()
+    {
+        string clientSn;
+        using (var scope = ScopedService.CreateScope())
+        {
+            var uow = scope.ServiceProvider.GetRequiredService<IUnitOfWork>();
+            var result = await uow.Request(new CreatePaymentRequest
+            {
+                Amount = 3m,
+                Subject = "paying sync test",
+                Channel = PaymentChannelEnum.Precreate,
+            });
+            clientSn = result.Payment.ClientSn;
+            await uow.SaveChanges();
+        }
+
+        using var syncScope = ScopedService.CreateScope();
+        var syncUow = syncScope.ServiceProvider.GetRequiredService<IUnitOfWork>();
+        var payment = await syncUow.Request(new SyncPaymentRequest(clientSn));
+        await syncUow.SaveChanges();
+        payment.Status.ShouldBe(PaymentStatusEnum.Paying);
+    }
+
+    [Fact]
+    public void ProcessingRefundShouldAcceptRepeatedProcessingStatus()
+    {
+        var payment = new Payment(new CreatePaymentRequest { Amount = 5m, Subject = "refund processing test" }, $"PAY{ObjectId.GenerateNewId()}", new PaymentsModuleOptions());
+        var refund = new PaymentRefund(payment, new CreatePaymentRefundRequest { ClientSn = payment.ClientSn, Amount = 5m }, $"REF{ObjectId.GenerateNewId()}");
+        refund.MarkProcessing();
+
+        refund.ApplyProviderStatus(PaymentRefundStatusEnum.Processing);
+
+        refund.Status.ShouldBe(PaymentRefundStatusEnum.Processing);
     }
 
     [Fact]
