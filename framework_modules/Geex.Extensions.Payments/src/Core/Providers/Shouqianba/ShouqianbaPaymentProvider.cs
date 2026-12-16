@@ -1,6 +1,7 @@
 using System.Text.Json;
 using Geex.Extensions.Payments.Infrastructure;
 using Geex.Extensions.Payments.Requests;
+using Geex.Extensions.Payments.Core.Handlers;
 using Microsoft.AspNetCore.Http;
 
 namespace Geex.Extensions.Payments.Core.Providers.Shouqianba;
@@ -65,6 +66,8 @@ public class ShouqianbaPaymentProvider : IPaymentProvider
         if (!IsSuccess(response.ResultCode) || data is null)
             throw new BusinessException(GeexExceptionType.OnPurpose, message: response.ErrorMessage ?? "Shouqianba query payment failed.");
 
+        if (data.ClientSn is not null && data.ClientSn != payment.ClientSn)
+            throw new BusinessException(GeexExceptionType.OnPurpose, message: "收钱吧返回的支付单号不匹配.");
         return new PaymentQueryResult
         {
             Status = ShouqianbaOrderStatusMapper.MapPaymentStatus(data.OrderStatus ?? data.Status),
@@ -109,17 +112,10 @@ public class ShouqianbaPaymentProvider : IPaymentProvider
             ["operator"] = "system",
         };
         var response = await _apiClient.PostAsync<ShouqianbaRefundData>("upay/v2/refund", body, credentials, cancellationToken);
-        var data = response.BizResponse;
-        return new PaymentRefundResult
-        {
-            Success = IsSuccess(response.ResultCode),
-            RefundTradeNo = data?.Sn,
-            TradeNo = data?.TradeNo,
-            Message = response.ErrorMessage,
-        };
+        return MapRefund(response, refund, query: false);
     }
 
-    public async Task<PaymentRefundQueryResult> QueryRefundAsync(IPayment payment, IPaymentRefund refund, CancellationToken cancellationToken = default)
+    public async Task<PaymentRefundResult> QueryRefundAsync(IPayment payment, IPaymentRefund refund, CancellationToken cancellationToken = default)
     {
         var credentials = await _credentialsProvider.GetCredentialsAsync(cancellationToken);
         var body = new Dictionary<string, object?>
@@ -129,11 +125,27 @@ public class ShouqianbaPaymentProvider : IPaymentProvider
             ["refund_request_no"] = refund.RefundRequestNo,
         };
         var response = await _apiClient.PostAsync<ShouqianbaRefundData>("upay/v2/query", body, credentials, cancellationToken);
-        return new PaymentRefundQueryResult
+        return MapRefund(response, refund, query: true);
+    }
+
+    private static PaymentRefundResult MapRefund(ShouqianbaBizResponse<ShouqianbaRefundData> response, IPaymentRefund refund, bool query)
+    {
+        var data = response.BizResponse;
+        if ((data?.ClientSn != null && data.ClientSn != refund.ClientSn)
+            || (data?.RefundRequestNo != null && data.RefundRequestNo != refund.RefundRequestNo))
+            throw new BusinessException(GeexExceptionType.OnPurpose, message: "收钱吧返回的退款单号不匹配.");
+        return new PaymentRefundResult
         {
-            Status = ShouqianbaOrderStatusMapper.MapRefundStatus(response.ResultCode),
-            RefundTradeNo = response.BizResponse?.Sn,
-            TradeNo = response.BizResponse?.TradeNo,
+            Status = response.ResultCode switch
+            {
+                "FAIL" when !query => PaymentRefundStatusEnum.Failed,
+                "SUCCESS" when query && data?.Status == "SUCCESS" && data.OrderStatus is "REFUNDED" or "PARTIAL_REFUNDED"
+                    => PaymentRefundStatusEnum.Succeeded,
+                "SUCCESS" when query => ShouqianbaOrderStatusMapper.MapRefundStatus(data?.Status),
+                _ => ShouqianbaOrderStatusMapper.MapRefundStatus(response.ResultCode),
+            },
+            RefundTradeNo = data?.Sn,
+            TradeNo = data?.TradeNo,
         };
     }
 
@@ -154,8 +166,7 @@ public class ShouqianbaPaymentProvider : IPaymentProvider
         var status = ShouqianbaOrderStatusMapper.MapPaymentStatus(payload.OrderStatus ?? payload.Status);
         if (status == PaymentStatusEnum.Succeeded)
         {
-            await _uow.Request(new CompletePaymentRequest(payload.ClientSn, payload.TradeNo ?? payload.Sn));
-            await _uow.SaveChanges();
+            await new PaymentAttempts(_uow).Receive(new CompletePaymentRequest(payload.ClientSn, payload.TradeNo ?? payload.Sn), cancellationToken);
         }
 
         return new PaymentCallbackResult { Success = true, ClientSn = payload.ClientSn, TransactionId = payload.TradeNo };
@@ -175,14 +186,14 @@ public class ShouqianbaPaymentProvider : IPaymentProvider
         if (payload?.RefundRequestNo is null)
             return FailCallback("invalid payload");
 
-        await _uow.Request(new CompletePaymentRefundRequest(payload.RefundRequestNo, payload.Sn ?? payload.TradeNo));
-        await _uow.SaveChanges();
+        var status = ShouqianbaOrderStatusMapper.MapRefundStatus(payload.Status ?? payload.OrderStatus);
+        await new PaymentAttempts(_uow).Receive(new CompletePaymentRefundRequest(payload.RefundRequestNo, payload.Sn ?? payload.TradeNo, status, payload.ClientSn), cancellationToken);
 
         return new PaymentCallbackResult { Success = true, ClientSn = payload.ClientSn };
     }
 
     private static bool IsSuccess(string? resultCode)
-        => string.Equals(resultCode, "200", StringComparison.OrdinalIgnoreCase)
+        => resultCode is "PRECREATE_SUCCESS" or "PAY_SUCCESS" or "PAY_IN_PROGRESS" or "CANCEL_SUCCESS" or "REVOKE_SUCCESS"
            || string.Equals(resultCode, "SUCCESS", StringComparison.OrdinalIgnoreCase);
 
     private static PaymentProviderResult MapProviderResult(ShouqianbaBizResponse<ShouqianbaPaymentData> response)

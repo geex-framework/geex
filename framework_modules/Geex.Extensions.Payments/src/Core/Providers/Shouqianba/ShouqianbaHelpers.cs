@@ -33,7 +33,7 @@ internal static class ShouqianbaOrderStatusMapper
         => resultCode switch
         {
             "REFUND_SUCCESS" => PaymentRefundStatusEnum.Succeeded,
-            "REFUND_ERROR" => PaymentRefundStatusEnum.Failed,
+            "REFUND_ERROR" or "REFUND_FAIL" => PaymentRefundStatusEnum.Failed,
             "REFUND_INPROGRESS" => PaymentRefundStatusEnum.Processing,
             _ => PaymentRefundStatusEnum.Processing,
         };

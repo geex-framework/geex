@@ -1,37 +1,36 @@
+using System.Security.Cryptography;
+using System.Text;
 using Geex.Extensions.Payments.Events;
 using Geex.Extensions.Payments.Requests;
 using Geex.MultiTenant;
 using Geex.Storage;
-using HotChocolate.Types;
-using MongoDB.Bson.Serialization;
 using MongoDB.Entities;
 
 namespace Geex.Extensions.Payments.Core.Entities;
 
-public partial class Payment : Entity<Payment>, ITenantFilteredEntity, IPayment
+public partial class Payment : Entity<Payment>, ITenantFilteredEntity, IPayment, IRevisioned
 {
     [Obsolete("for internal use only.", false)]
-    internal Payment()
-    {
-    }
+    internal Payment() { }
 
     public Payment(CreatePaymentRequest request, string clientSn, PaymentsModuleOptions options, IUnitOfWork? uow = null)
     {
-        uow?.Attach(this);
+        RequestNo = request.RequestNo;
         ClientSn = clientSn;
         BusinessOrderId = request.BusinessOrderId;
         Provider = request.Provider ?? (options.UseVirtualTransaction ? PaymentProviderEnum.Virtual : PaymentProviderEnum.Shouqianba);
         Channel = request.Channel;
-        Status = PaymentStatusEnum.Pending;
         Amount = request.Amount;
-        RefundedAmount = 0;
         Currency = options.DefaultCurrency;
         Subject = request.Subject;
+        AuthCodeDigest = Digest(request.AuthCode);
         ExpireAt = options.PaymentExpireMinutes <= 0
             ? DateTimeOffset.UtcNow.AddSeconds(-1)
             : DateTimeOffset.UtcNow.AddMinutes(options.PaymentExpireMinutes);
+        uow?.Attach(this);
     }
 
+    public string RequestNo { get; private set; } = string.Empty;
     public string ClientSn { get; private set; } = string.Empty;
     public string? BusinessOrderId { get; private set; }
     public PaymentProviderEnum Provider { get; private set; } = PaymentProviderEnum.Virtual;
@@ -39,32 +38,85 @@ public partial class Payment : Entity<Payment>, ITenantFilteredEntity, IPayment
     public PaymentStatusEnum Status { get; private set; } = PaymentStatusEnum.Pending;
     public decimal Amount { get; private set; }
     public decimal RefundedAmount { get; private set; }
+    public decimal ReservedRefundAmount { get; private set; }
+    public decimal RemainingRefundableAmount => Status == PaymentStatusEnum.Succeeded
+        ? Amount - RefundedAmount - ReservedRefundAmount : 0m;
     public string Currency { get; private set; } = "CNY";
     public string Subject { get; private set; } = string.Empty;
+    public string? CodeUrl { get; private set; }
     public string? PrepayId { get; private set; }
     public string? TradeNo { get; private set; }
     public string? TransactionId { get; private set; }
     public DateTimeOffset? PaidAt { get; private set; }
     public DateTimeOffset? ExpireAt { get; private set; }
+    public string? ReviewReason { get; private set; }
+    public DateTimeOffset? ReviewStartedAt { get; private set; }
+    public DateTimeOffset? ReviewConfirmedAt { get; private set; }
     public string TenantCode { get; set; } = string.Empty;
+    public string Revision { get; set; } = null!;
+    internal bool IsOpen => Status == PaymentStatusEnum.Pending || Status == PaymentStatusEnum.Paying;
 
-    public decimal RemainingRefundableAmount => Amount - RefundedAmount;
+    private static string? Digest(string? value) => value is null ? null
+        : Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(value)));
 
-    public void MarkPaying(string? prepayId, string? tradeNo = null)
+    internal void EnsureSameAttempt(CreatePaymentRequest request)
     {
-        if (Status != PaymentStatusEnum.Pending)
-            throw new BusinessException(GeexExceptionType.OnPurpose, message: $"Cannot mark paying from status {Status.Name}.");
-        Status = PaymentStatusEnum.Paying;
-        PrepayId = prepayId;
-        TradeNo = tradeNo;
+        if (request.Amount != Amount || request.Subject != Subject || request.BusinessOrderId != BusinessOrderId
+            || request.Channel != Channel || (request.Provider != null && request.Provider != Provider)
+            || Digest(request.AuthCode) != AuthCodeDigest)
+            throw new BusinessException(GeexExceptionType.OnPurpose, message: "支付请求号已用于其他支付参数.");
+    }
+
+    internal CreatePaymentResult Result() => new(this, new PaymentPrepayResult
+    {
+        OutTradeNo = ClientSn,
+        PrepayId = PrepayId,
+        TradeNo = PrepayTradeNo,
+        CodeUrl = CodeUrl,
+    });
+
+    public void MarkPaying(string? prepayId, string? tradeNo = null, string? codeUrl = null)
+    {
+        // 渠道成功通知可能早于预支付响应. 保留原凭证, 只推进未决状态.
+        if (Status == PaymentStatusEnum.Pending) Status = PaymentStatusEnum.Paying;
+        PrepayId ??= prepayId;
+        PrepayTradeNo ??= tradeNo;
+        TradeNo ??= tradeNo;
+        CodeUrl ??= codeUrl;
     }
 
     public void MarkSucceeded(string? transactionId, string? tradeNo = null)
     {
-        if (Status == PaymentStatusEnum.Succeeded)
+        if (Status == PaymentStatusEnum.Succeeded) return;
+        if (Status == PaymentStatusEnum.ReviewRequired)
+        {
+            TransactionId ??= transactionId;
             return;
-        if (Status != PaymentStatusEnum.Pending && Status != PaymentStatusEnum.Paying)
-            throw new BusinessException(GeexExceptionType.OnPurpose, message: $"Cannot mark succeeded from status {Status.Name}.");
+        }
+        if (!IsOpen)
+        {
+            ReviewReason = Status.Name;
+            ReviewStartedAt = DateTimeOffset.UtcNow;
+            TransactionId = transactionId;
+            TradeNo = tradeNo ?? TradeNo;
+            Status = PaymentStatusEnum.ReviewRequired;
+            return;
+        }
+        Complete(transactionId, tradeNo);
+    }
+
+    internal void ConfirmReview(PaymentQueryResult result)
+    {
+        if (Status != PaymentStatusEnum.ReviewRequired || result.Status != PaymentStatusEnum.Succeeded
+            || string.IsNullOrWhiteSpace(result.TransactionId)
+            || (TransactionId is not null && result.TransactionId != TransactionId))
+            throw new BusinessException(GeexExceptionType.OnPurpose, message: "渠道尚未确认同一笔扣款, 请核对交易单号.");
+        ReviewConfirmedAt = DateTimeOffset.UtcNow;
+        Complete(result.TransactionId, result.TradeNo);
+    }
+
+    private void Complete(string? transactionId, string? tradeNo)
+    {
         Status = PaymentStatusEnum.Succeeded;
         TransactionId = transactionId;
         TradeNo = tradeNo ?? TradeNo;
@@ -72,72 +124,38 @@ public partial class Payment : Entity<Payment>, ITenantFilteredEntity, IPayment
         this.AddDomainEvent(new PaymentSucceededEvent(ClientSn, BusinessOrderId, Amount, Provider));
     }
 
-    public void MarkFailed()
-    {
-        if (Status == PaymentStatusEnum.Succeeded)
-            throw new BusinessException(GeexExceptionType.OnPurpose, message: "Cannot mark failed on succeeded payment.");
-        Status = PaymentStatusEnum.Failed;
-    }
-
     public void MarkClosed()
     {
-        if (Status == PaymentStatusEnum.Succeeded)
-            throw new BusinessException(GeexExceptionType.OnPurpose, message: "Cannot close succeeded payment.");
-        Status = PaymentStatusEnum.Closed;
-    }
-
-    public void MarkRevoked()
-    {
-        if (Status == PaymentStatusEnum.Succeeded)
-            throw new BusinessException(GeexExceptionType.OnPurpose, message: "Cannot revoke succeeded payment.");
-        Status = PaymentStatusEnum.Revoked;
-    }
-
-    public void ApplyRefund(decimal refundAmount)
-    {
-        if (refundAmount <= 0)
-            throw new BusinessException(GeexExceptionType.OnPurpose, message: "Refund amount must be greater than zero.");
-        if (RefundedAmount + refundAmount > Amount)
-            throw new BusinessException(GeexExceptionType.OnPurpose, message: "Refund amount exceeds remaining refundable amount.");
-        RefundedAmount += refundAmount;
+        if (IsOpen) Status = PaymentStatusEnum.Closed;
     }
 
     public void ApplyProviderStatus(PaymentStatusEnum status, string? transactionId = null, string? tradeNo = null)
     {
         if (status == PaymentStatusEnum.Succeeded)
             MarkSucceeded(transactionId, tradeNo);
-        else if (status == PaymentStatusEnum.Failed)
-            MarkFailed();
-        else if (status == PaymentStatusEnum.Closed)
-            MarkClosed();
-        else if (status == PaymentStatusEnum.Revoked)
-            MarkRevoked();
-        else if (status == PaymentStatusEnum.Paying)
-            MarkPaying(PrepayId, tradeNo);
-    }
-
-    public class PaymentBsonConfig : BsonConfig<Payment>
-    {
-        protected override void Map(BsonClassMap<Payment> map, BsonIndexConfig<Payment> indexConfig)
+        else if (IsOpen && (status == PaymentStatusEnum.Failed || status == PaymentStatusEnum.Closed || status == PaymentStatusEnum.Revoked))
+            Status = status;
+        else if (status == PaymentStatusEnum.Paying && Status == PaymentStatusEnum.Pending)
         {
-            map.Inherit<IPayment>();
-            map.AutoMap();
-            indexConfig.MapEntityDefaultIndex();
-            indexConfig.MapIndex(x => x.Ascending(y => y.ClientSn), options =>
-            {
-                options.Unique = true;
-                options.Background = true;
-            });
+            Status = PaymentStatusEnum.Paying;
+            TradeNo ??= tradeNo;
         }
     }
 
-    public class PaymentGqlConfig : GqlConfig.Object<Payment>
+    internal void ReserveRefund(decimal amount)
     {
-        protected override void Configure(IObjectTypeDescriptor<Payment> descriptor)
-        {
-            descriptor.Implements<InterfaceType<IPayment>>();
-            descriptor.BindFieldsImplicitly();
-            descriptor.ConfigEntity();
-        }
+        if (Status != PaymentStatusEnum.Succeeded)
+            throw new BusinessException(GeexExceptionType.OnPurpose, message: "仅已成功支付的订单可退款.");
+        if (amount <= 0 || amount > RemainingRefundableAmount)
+            throw new BusinessException(GeexExceptionType.OnPurpose, message: "退款金额必须为正数且不能超过剩余可退金额.");
+        ReservedRefundAmount += amount;
+    }
+
+    internal void FinishRefund(decimal amount, bool succeeded)
+    {
+        if (amount <= 0 || amount > ReservedRefundAmount)
+            throw new BusinessException(GeexExceptionType.OnPurpose, message: "退款占额不足, 请核对退款记录.");
+        ReservedRefundAmount -= amount;
+        if (succeeded) RefundedAmount += amount;
     }
 }

@@ -48,8 +48,8 @@ export class MessagingUnreadListPage implements OnInit {
       className: ["text-center"],
     },
     { title: this.I18N.Messaging.columnText, index: "title" },
-    { title: this.I18N.Messaging.columnType, index: "messageType" },
-    { title: this.I18N.Messaging.columnSeverity, index: "severity" },
+    { title: this.I18N.Messaging.columnType, index: "messageType", className: "text-center" },
+    { title: this.I18N.Messaging.columnSeverity, index: "severity", className: "text-center" },
     { title: this.I18N.Messaging.columnCreatedOn, index: "createdOn", type: "date" },
     {
       title: this.I18N.Messaging.columnActions,

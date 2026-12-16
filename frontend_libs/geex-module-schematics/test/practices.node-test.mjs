@@ -25,12 +25,27 @@ function operations(root) {
   const documents = [];
   for (const relative of files(root).filter(file => file.endsWith(".ts"))) {
     const file = path.join(root, relative);
+    const fragments = new Map();
     walk(file, node => {
       if (!ts.isTaggedTemplateExpression(node) || node.tag.getText() !== "gql") return;
       const type = node.parent.type;
       assert.ok(type && ts.isTypeReferenceNode(type) && type.typeArguments?.length === 2, file);
-      assert.ok(ts.isNoSubstitutionTemplateLiteral(node.template), file);
-      const document = parse(node.template.text);
+      const template = node.template;
+      let source = ts.isTemplateExpression(template) ? template.head.text : template.text;
+      if (ts.isTemplateExpression(template)) {
+        for (const { expression, literal } of template.templateSpans) {
+          // 仅解析同一文件中已声明的静态片段, 保证校验的文档与发送的操作一致.
+          assert.ok(ts.isIdentifier(expression) && fragments.has(expression.text), file);
+          source += fragments.get(expression.text) + literal.text;
+        }
+      }
+      const document = parse(source);
+      if (document.definitions.every(def => def.kind === Kind.FRAGMENT_DEFINITION)) {
+        assert.ok(ts.isVariableDeclaration(node.parent) && ts.isIdentifier(node.parent.name), file);
+        assert.ok(node.parent.parent.flags & ts.NodeFlags.Const, file);
+        fragments.set(node.parent.name.text, source);
+        return;
+      }
       const names = document.definitions.filter(def => def.kind === Kind.OPERATION_DEFINITION).map(def => def.name?.value);
       assert.equal(names.length, 1, file);
       assert.ok(names[0], file);

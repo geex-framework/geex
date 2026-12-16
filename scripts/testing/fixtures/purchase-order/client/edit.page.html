@@ -43,10 +43,10 @@
           @for (line of details.data; track line; let i = $index) {
             <tr>
               <td><input nz-input [attr.aria-label]="labels.order.product" [(ngModel)]="line.description" [ngModelOptions]="{ standalone: true }" [disabled]="!editable" /></td>
-              <td><input nz-input type="number" [attr.aria-label]="labels.order.quantity" step="any" [(ngModel)]="line.quantity" [ngModelOptions]="{ standalone: true }" [disabled]="!editable" /></td>
-              <td><input nz-input type="number" [attr.aria-label]="labels.order.price" step="any" [(ngModel)]="line.unitPrice" [ngModelOptions]="{ standalone: true }" [disabled]="!editable" /></td>
-              <td>@if (!unsaved && entity) { {{ entity.lines[i].amount | number:'1.2-2' }} } @else { — }</td>
-              <td>@if (editable) { <button nz-button nzType="link" type="button" nzDanger (click)="removeLine(i)">{{ labels.order.remove }}</button> }</td>
+              <td><input nz-input class="text-right" type="number" [attr.aria-label]="labels.order.quantity" step="any" [(ngModel)]="line.quantity" [ngModelOptions]="{ standalone: true }" [disabled]="!editable" /></td>
+              <td><input nz-input class="text-right" type="number" [attr.aria-label]="labels.order.price" step="any" [(ngModel)]="line.unitPrice" [ngModelOptions]="{ standalone: true }" [disabled]="!editable" /></td>
+              <td class="text-right">@if (!unsaved && entity) { {{ entity.lines[i].amount | number:'1.2-2' }} } @else { — }</td>
+              <td class="text-center">@if (editable) { <button nz-button nzType="link" type="button" nzDanger (click)="removeLine(i)">{{ labels.order.remove }}</button> }</td>
             </tr>
           }
         </tbody>

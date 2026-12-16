@@ -1,0 +1,353 @@
+using System.Diagnostics;
+using Geex.ClientNotification;
+using Geex.Extensions.BackgroundJob;
+using Geex.Extensions.BackgroundJob.Core;
+using Geex.Extensions.BackgroundJob.Gql.Types;
+using Geex.Extensions.Identity.Core.Entities;
+using Geex.Extensions.Messaging;
+using Geex.Extensions.Messaging.ClientNotification;
+using Geex.Extensions.Messaging.Core.Entities;
+using Geex.Extensions.Messaging.Requests;
+using Geex.Extensions.Payments;
+using Geex.Extensions.Payments.Core.Entities;
+using Geex.Extensions.Payments.Core.Providers;
+using Geex.Extensions.Payments.Requests;
+using HotChocolate.Subscriptions;
+using Microsoft.Extensions.DependencyInjection;
+using MongoDB.Bson;
+using Shouldly;
+
+namespace Geex.Tests.FeatureTests;
+
+[Collection(nameof(TestsCollection))]
+public class BackgroundJobExecutionTests(TestApplicationFactory factory) : TestsBase(factory)
+{
+    private static readonly TimeSpan Timeout = TimeSpan.FromSeconds(20);
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task SavedTaskRunsOnlyAfterCommit(bool commit)
+    {
+        var work = ScopedService.GetRequiredService<IUnitOfWork>();
+        _ = work.StartExplicitTransaction();
+        var job = new Probe();
+        work.ScheduleFireAndForgetTask(job, afterSaveChange: true);
+        work.Attach(new Message("task marker", MessageSeverityType.Info));
+        await work.SaveChanges();
+        await work.SaveChanges();
+        try { await job.AssertNotStarted(); }
+        catch { await work.DbContext.AbortTransactionAsync(); throw; }
+        if (commit)
+        {
+            await work.CommitExplicitTransaction();
+            await job.Started.Task.WaitAsync(Timeout);
+            await work.SaveChanges();
+            await job.AssertNotRepeated();
+        }
+        else
+        {
+            await work.DbContext.AbortTransactionAsync();
+            await job.AssertNotStarted();
+        }
+    }
+
+    [Fact]
+    public async Task ExplicitCommitDoesNotDispatchUnsavedWork()
+    {
+        var work = ScopedService.GetRequiredService<IUnitOfWork>();
+        _ = work.StartExplicitTransaction();
+        await work.SaveChanges();
+        var job = new Probe();
+        work.ScheduleFireAndForgetTask(job, afterSaveChange: true);
+        await work.CommitExplicitTransaction();
+        await job.AssertNotStarted();
+        await work.SaveChanges();
+        await job.Started.Task.WaitAsync(Timeout);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task OrdinarySavesConsumeATaskOnlyOnce(bool supportsTransaction)
+    {
+        var work = ScopedService.GetRequiredService<IUnitOfWork>();
+        work.DbContext.SupportTransaction = supportsTransaction;
+        var job = new Probe();
+        work.ScheduleFireAndForgetTask(job, afterSaveChange: true);
+        await work.SaveChanges();
+        await job.Started.Task.WaitAsync(Timeout);
+        await work.SaveChanges();
+        await job.AssertNotRepeated();
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task NotificationsFollowCommittedChanges(bool org)
+    {
+        using var timeout = new CancellationTokenSource(Timeout);
+        var userId = ObjectId.GenerateNewId().ToString();
+        var topic = org ? nameof(ClientNotifySubscription.OnPublicNotify) : $"{nameof(ClientNotifySubscription.OnPrivateNotify)}:{userId}";
+        var receiver = ScopedService.GetRequiredService<ITopicEventReceiver>();
+        var sender = ScopedService.GetRequiredService<ITopicEventSender>();
+        await using var stream = await receiver.SubscribeAsync<ClientNotifyEnvelope>(topic, timeout.Token);
+        await using var events = stream.ReadEventsAsync().GetAsyncEnumerator(timeout.Token);
+        await CheckQueue();
+        await Exercise(commit: false);
+        await Exercise(commit: true);
+
+        async Task Exercise(bool commit)
+        {
+            using var scope = ScopedService.CreateScope();
+            var work = scope.ServiceProvider.GetRequiredService<IUnitOfWork>();
+            var message = work.Attach(new Message("commit marker", MessageSeverityType.Info));
+            await work.SaveChanges();
+            _ = work.StartExplicitTransaction();
+            try
+            {
+                if (org)
+                    work.Attach(new Org(userId, "Org " + userId));
+                else
+                    await work.Request(new SendNotificationMessageRequest { MessageId = message.Id, ToUserIds = [userId] });
+
+                await work.SaveChanges();
+                if (org) work.Attach(new Org(userId + "2", "Org 2 " + userId));
+                await work.SaveChanges();
+                await CheckQueue();
+                if (commit)
+                {
+                    await work.CommitExplicitTransaction();
+                    (await events.MoveNextAsync()).ShouldBeTrue();
+                    events.Current.Value.ShouldBe(org ? DataChangeType.Org.Value : message.Id);
+                    await work.SaveChanges();
+                }
+            }
+            finally
+            {
+                if (work.IsInExplicitTransaction) await work.DbContext.AbortTransactionAsync();
+            }
+
+            await CheckQueue();
+            using var check = ScopedService.CreateScope();
+            var reader = check.ServiceProvider.GetRequiredService<IUnitOfWork>();
+            if (org)
+                reader.Query<Org>().Any(x => x.Code == userId).ShouldBe(commit);
+            else
+                reader.Query<MessageDistribution>().Any(x => x.MessageId == message.Id && x.ToUserId == userId).ShouldBe(commit);
+        }
+
+        async Task CheckQueue()
+        {
+            // 同一订阅按发布顺序消费, 用标记检查此前是否有未提交或重复的通知.
+            var mark = Guid.NewGuid().ToString();
+            await sender.SendAsync(topic, new ClientNotifyEnvelope { Kind = "test", Value = mark }, timeout.Token);
+            (await events.MoveNextAsync()).ShouldBeTrue();
+            events.Current.Value.ShouldBe(mark);
+        }
+    }
+
+    [Fact]
+    public async Task CancellationRetainsIdUntilTaskExits()
+    {
+        var scheduler = ScopedService.GetRequiredService<FireAndForgetTaskScheduler>();
+        var finish = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var first = new Probe(finish: finish.Task);
+        var second = new Probe(first.Id);
+        try
+        {
+            await scheduler.Schedule(first);
+            var token = await first.Started.Task.WaitAsync(Timeout);
+            scheduler.Cancel(first.Id);
+            token.IsCancellationRequested.ShouldBeTrue();
+            await scheduler.Schedule(second);
+            await second.AssertNotStarted();
+        }
+        finally
+        {
+            finish.TrySetResult();
+        }
+    }
+
+    [Fact]
+    public async Task CancellingBeforeRunReleasesTheId()
+    {
+        var scheduler = ScopedService.GetRequiredService<FireAndForgetTaskScheduler>();
+        var first = new Probe();
+        var second = new Probe(first.Id);
+        (await scheduler.Schedule(first, TimeSpan.FromSeconds(30))).ShouldBeTrue();
+        scheduler.Cancel(first.Id);
+        using var timeout = new CancellationTokenSource(Timeout);
+        while (!await scheduler.Schedule(second))
+            await Task.Delay(10, timeout.Token);
+        await second.Started.Task.WaitAsync(timeout.Token);
+        first.Started.Task.IsCompleted.ShouldBeFalse();
+    }
+
+    [Fact]
+    public async Task VirtualCallbackUsesSeconds()
+    {
+        var work = ScopedService.GetRequiredService<IUnitOfWork>();
+        var sn = ObjectId.GenerateNewId().ToString();
+        var options = new PaymentsModuleOptions { UseVirtualTransaction = true, VirtualTransactionCallbackDelaySeconds = 1 };
+        var request = new CreatePaymentRequest { RequestNo = sn, Amount = 1m, Subject = "Delay", BusinessOrderId = sn };
+        var payment = new Payment(request, sn, options, work);
+        var provider = new VirtualTransactionPaymentProvider(work, options);
+        var prepay = await provider.CreatePaymentAsync(payment, payment.Channel, new PaymentCreateContext());
+        payment.MarkPaying(prepay.PrepayId, prepay.TradeNo);
+        var elapsed = Stopwatch.StartNew();
+        await work.SaveChanges();
+
+        using var timeout = new CancellationTokenSource(Timeout);
+        while (true)
+        {
+            using var check = ScopedService.CreateScope();
+            var saved = await check.ServiceProvider.GetRequiredService<IUnitOfWork>().Request(new GetPaymentRequest(sn));
+            if (saved!.Status == PaymentStatusEnum.Succeeded) break;
+            saved.Status.ShouldBe(PaymentStatusEnum.Paying);
+            await Task.Delay(30, timeout.Token);
+        }
+        elapsed.Elapsed.ShouldBeGreaterThanOrEqualTo(TimeSpan.FromMilliseconds(950));
+    }
+
+    [Fact]
+    public async Task FailedJobRecordsHistoryWithoutSavingDirtyState()
+    {
+        var job = new FailingJob(ScopedService);
+        var work = ScopedService.GetRequiredService<IUnitOfWork>();
+        var previous = work.Attach(new TestJobState { JobName = nameof(FailingJob), ExecutionCount = 5 });
+        await work.SaveChanges();
+
+        await Should.ThrowAsync<InvalidOperationException>(() => job.Run(ScopedService, CancellationToken.None));
+
+        using var check = ScopedService.CreateScope();
+        var reader = check.ServiceProvider.GetRequiredService<IUnitOfWork>();
+        var saved = reader.Query<TestJobState>().Single(x => x.Id == previous.Id);
+        saved.ExecutionCount.ShouldBe(5);
+        var history = reader.Query<JobExecutionHistory>().Single(x => x.JobName == nameof(FailingJob));
+        history.IsSuccess.ShouldBeFalse();
+        history.Message.ShouldNotBeNull().ShouldContain("failure");
+        history.Message.ShouldNotContain("\n");
+        history.Message.Length.ShouldBeLessThanOrEqualTo(500);
+        saved.LastExecutionTime.ShouldBe(history.ExecutionEndTime);
+        saved.NextExecutionTime.ShouldNotBeNull();
+
+        using var client = SuperAdminClient;
+        var (result, _) = await client.PostGqlRequest("""
+            query ($jobName: String!) {
+              jobState(take: 1, filter: { jobName: { eq: $jobName } }) {
+                items { executionHistories(take: 1) { items { isSuccess message } } }
+              }
+            }
+            """, new { jobName = nameof(FailingJob) });
+        var item = result["data"]!["jobState"]!["items"]![0]!["executionHistories"]!["items"]![0]!;
+        item["isSuccess"]!.GetValue<bool>().ShouldBeFalse();
+        item["message"]!.GetValue<string>().ShouldBe(history.Message);
+    }
+
+    [Fact]
+    public async Task ConcurrentSchedulesAcceptOnlyOneUntilCompletion()
+    {
+        var scheduler = ScopedService.GetRequiredService<FireAndForgetTaskScheduler>();
+        var finish = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var ready = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var job = new Probe(finish: finish.Task);
+        var attempts = Enumerable.Range(0, 32).Select(async _ =>
+        {
+            await ready.Task;
+            return await scheduler.Schedule(job);
+        }).ToArray();
+        ready.SetResult();
+        try
+        {
+            var admitted = await Task.WhenAll(attempts).WaitAsync(Timeout);
+            admitted.Count(x => x).ShouldBe(1);
+            await job.Started.Task.WaitAsync(Timeout);
+            await job.AssertNotRepeated();
+        }
+        finally
+        {
+            finish.TrySetResult();
+        }
+    }
+
+    [Fact]
+    public async Task StopWaitsForScheduledRunToObserveCancellation()
+    {
+        using var job = new StoppingJob(ScopedService);
+        using var timeout = new CancellationTokenSource(Timeout);
+        await job.StartAsync(timeout.Token);
+        await job.Started.Task.WaitAsync(timeout.Token);
+        await job.StopAsync(timeout.Token);
+        job.IsBusy.ShouldBeFalse();
+        job.Stopped.ShouldBeTrue();
+        job.ExecuteTask!.IsCompleted.ShouldBeTrue();
+    }
+
+    private sealed class StoppingJob(IServiceProvider sp) : CronJob<StoppingJob>(sp, "* * * * * *")
+    {
+        public override bool IsConcurrentAllowed => false;
+        public TaskCompletionSource Started { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        public bool Stopped { get; private set; }
+        public override async Task Run(IServiceProvider provider, CancellationToken token)
+        {
+            Started.SetResult();
+            try { await Task.Delay(System.Threading.Timeout.Infinite, token); }
+            finally { Stopped = token.IsCancellationRequested; }
+        }
+    }
+
+    [Fact]
+    public async Task BusyUntilLastConcurrentRunCompletes()
+    {
+        var job = new ConcurrentJob(ScopedService);
+        var running = job.DoWork(CancellationToken.None);
+        try
+        {
+            await job.DoWork(CancellationToken.None);
+            job.IsBusy.ShouldBeTrue();
+        }
+        finally
+        {
+            job.Finish.TrySetResult();
+            await running.WaitAsync(Timeout);
+        }
+        job.IsBusy.ShouldBeFalse();
+    }
+
+    private sealed class ConcurrentJob(IServiceProvider sp) : CronJob<ConcurrentJob>(sp, "* * * * *")
+    {
+        private int _runs;
+        public override bool IsConcurrentAllowed => true;
+        public TaskCompletionSource Finish { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        public override Task Run(IServiceProvider sp, CancellationToken token) =>
+            Interlocked.Increment(ref _runs) == 1 ? Finish.Task : Task.CompletedTask;
+    }
+
+    private sealed class FailingJob(IServiceProvider sp) : StatefulCronJob<TestJobState, FailingJob>(sp, "* * * * *")
+    {
+        public override bool IsConcurrentAllowed => false;
+
+        public override Task Run(IServiceProvider serviceProvider, TestJobState jobState, CancellationToken token)
+        {
+            jobState.ExecutionCount++;
+            throw new InvalidOperationException("failure\n" + new string('x', 1000));
+        }
+    }
+
+    private sealed class Probe(string? id = null, Task? finish = null) : FireAndForgetTask<string>(id ?? ObjectId.GenerateNewId().ToString())
+    {
+        public override string Id => Param;
+        public TaskCompletionSource<CancellationToken> Started { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        private readonly TaskCompletionSource _repeated = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        public override Task Run(CancellationToken token)
+        {
+            if (!Started.TrySetResult(token)) _repeated.TrySetResult();
+            return finish ?? Task.CompletedTask;
+        }
+
+        public Task AssertNotStarted() => Should.ThrowAsync<TimeoutException>(() => Started.Task.WaitAsync(TimeSpan.FromMilliseconds(200)));
+        public Task AssertNotRepeated() => Should.ThrowAsync<TimeoutException>(() => _repeated.Task.WaitAsync(TimeSpan.FromMilliseconds(200)));
+    }
+}

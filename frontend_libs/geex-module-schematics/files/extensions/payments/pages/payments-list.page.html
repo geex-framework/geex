@@ -11,6 +11,21 @@
       <nz-tab [nzTitle]="I18N.Payments.tabRefunds" />
     </nz-tabs>
   </ng-template>
+  @if (paramsForm && !params().refund) {
+    <form filters nz-form nzLayout="inline" [formGroup]="paramsForm" (ngSubmit)="search()">
+      <geex-filter-bar (resetFilters)="reset()">
+        <nz-form-item>
+          <nz-form-label>{{ I18N.Payments.columnStatus }}</nz-form-label>
+          <nz-form-control>
+            <nz-select formControlName="reviewOnly" style="min-width:160px">
+              <nz-option [nzValue]="false" [nzLabel]="I18N.Payments.allStatuses" />
+              <nz-option [nzValue]="true" [nzLabel]="I18N.Payments.reviewRequired" />
+            </nz-select>
+          </nz-form-control>
+        </nz-form-item>
+      </geex-filter-bar>
+    </form>
+  }
 </list-page-layout>
 
 <ng-template #createPaymentTpl>
@@ -22,7 +37,7 @@
       </nz-form-control>
     </nz-form-item>
     <nz-form-item>
-      <nz-form-label>{{ I18N.Payments.fieldSubject }}</nz-form-label>
+      <nz-form-label nzRequired>{{ I18N.Payments.fieldSubject }}</nz-form-label>
       <nz-form-control>
         <input nz-input formControlName="subject" />
       </nz-form-control>

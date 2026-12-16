@@ -63,6 +63,17 @@ test("installs a single business menu, protected children, operations and the ho
   }
 });
 
+test("aligns generated identifiers, quantities and flags without changing their displayed values", async () => {
+  const quantity = { ...amount, name: "Quantity", type: "int" };
+  const active = { ...name, name: "Active", type: "bool" };
+  const tree = await run(host(), { ...spec, fields: [name, amount, quantity, active] });
+  const list = tree.readText(root + "/inventory/pages/list.page.ts");
+  assert.match(list, /index: "name" }/);
+  assert.match(list, /index: "amount", className: "text-right" }/);
+  assert.match(list, /index: "quantity", className: "text-right" }/);
+  assert.match(list, /index: "active", className: "text-center" }/);
+});
+
 test("appending fields preserves business code and synchronizes query, display, clear and create-only inputs", async () => {
   const tree = await run(host());
   const entity = `${server}/Entities/Product.cs`;

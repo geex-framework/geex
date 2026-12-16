@@ -13,6 +13,8 @@ import { NzIconModule } from "ng-zorro-antd/icon";
 import { GEEX_I18N } from "../tokens";
 import { GeexPageHeaderComponent, GeexPageLayout } from "./page-header.component";
 
+const centeredColumnTypes = new Set<STColumn["type"]>(["checkbox", "radio", "yn", "badge", "tag", "enum"]);
+
 @Component({
   selector: "list-page-layout",
   standalone: true,
@@ -99,8 +101,13 @@ export class ListPageLayoutComponent extends GeexPageLayout {
   readonly scroll = input<{ x?: string; y?: string }>({});
   readonly tableColumns = computed<STColumn[]>(() => {
     const columns = this.columns();
-    if (columns.some(column => column.type === "checkbox")) return columns;
-    return [{ type: "checkbox", index: "checked", width: 32 }, ...columns];
+    const selectable: STColumn[] = columns.some(column => column.type === "checkbox")
+      ? columns
+      : [{ type: "checkbox", index: "checked", width: 32 }, ...columns];
+    return selectable.map(column => {
+      if (column.className != null || (!column.buttons && !centeredColumnTypes.has(column.type))) return column;
+      return { ...column, className: "text-center" };
+    });
   });
   readonly tableRows = computed(() => {
     const { ids, key } = this.selection();

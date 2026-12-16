@@ -9,5 +9,5 @@ export default {
   columnSuccess: "成功",
   columnStartedOn: "开始时间",
   columnFinishedOn: "结束时间",
-  columnError: "错误",
+  columnError: "失败摘要",
 };

@@ -2,9 +2,17 @@ import type { GeexModule } from "@geexcode/geex-angular";
 
 export interface PaymentItem {
   id: string;
+  requestNo: string;
   clientSn: string;
   status: string;
-  amount?: number | null;
+  amount: number;
+  refundedAmount: number;
+  reservedRefundAmount: number;
+  remainingRefundableAmount: number;
+  reviewReason?: string | null;
+  reviewStartedAt?: string | null;
+  reviewConfirmedAt?: string | null;
+  businessOrderId?: string | null;
   subject?: string | null;
   provider?: string | null;
 }
@@ -20,12 +28,19 @@ export interface PaymentRefundItem {
 }
 
 export interface CreatePaymentInput {
+  requestNo: string;
   amount: number;
-  subject?: string | null;
+  subject: string;
   businessOrderId?: string | null;
   authCode?: string | null;
   channel?: "Pay" | "Precreate" | null;
   provider?: "Shouqianba" | "Virtual" | null;
+}
+
+export interface CreatePaymentRefundInput {
+  refundRequestNo: string;
+  clientSn: string;
+  amount: number;
 }
 
 export interface CreatePaymentResult {
@@ -34,7 +49,7 @@ export interface CreatePaymentResult {
 }
 
 export interface PaymentsModule extends GeexModule<{
-  loadPayments(options?: { skip?: number; take?: number }): Promise<{
+  loadPayments(options?: { skip?: number; take?: number; reviewOnly?: boolean }): Promise<{
     items: PaymentItem[];
     totalCount: number;
   }>;
@@ -46,8 +61,9 @@ export interface PaymentsModule extends GeexModule<{
   closePayment(clientSn: string): Promise<PaymentState | null>;
   revokePayment(clientSn: string): Promise<PaymentState | null>;
   syncPayment(clientSn: string): Promise<PaymentState | null>;
+  confirmPaymentReview(clientSn: string): Promise<PaymentState | null>;
   createPayment(input: CreatePaymentInput): Promise<CreatePaymentResult | null>;
-  createPaymentRefund(clientSn: string, amount: number): Promise<PaymentRefundItem | null>;
+  createPaymentRefund(input: CreatePaymentRefundInput): Promise<PaymentRefundItem | null>;
   syncPaymentRefund(refundRequestNo: string): Promise<PaymentRefundItem | null>;
 }> {}
 

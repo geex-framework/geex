@@ -164,6 +164,17 @@ Use `GeexFilterBarComponent` inside the filter form. Use a select for status. Su
 
 Replace `[selectedCount]` with `[selection]="selection"`. The layout adds a checkbox column when needed. The ST header toggles the current page. Select all loads every matching page into one selection keyed by record ID. A change of query scope clears the selection. Bind business commands to `selectedActions` and whole-table commands to `tableActions`. The built-in export writes only selected rows to XLSX, in visible business column order. Use `exportValue` for custom cells and `exported: false` to exclude a column. For a complete local array use `new GeexListSelection<Row>()` and `[page]="{ front: true }"`.
 
+The list layout centers all column headers, including headers above numeric cells. Align body cells by their purpose.
+
+| Content | Body alignment | Column configuration |
+| --- | --- | --- |
+| IDs, names, codes, order references, messages and descriptions | Left | Leave the text column at its default, even if a particular value is short or contains only digits. |
+| Selection controls, status indicators and actions | Center | The layout centers `checkbox`, `radio`, `yn`, `badge`, `tag`, `enum` and `buttons` unless the column sets `className`. |
+| Dates, Cron expressions and other short values | Center | Use ST's `date` for dates and `className: "text-center"` for short text. |
+| Amounts, counts and sizes | Right | Use ST's `number` or `currency`, or `className: "text-right"` to keep custom formatting. |
+
+Standalone ST tables use the host theme for headers. Set the alignment of custom cells on their columns.
+
 Place connection warnings in `[listNotice]` and a short summary in `[tableSummary]`. A projected `st` can supply custom row templates. Give the layout a `#layout` reference and bind `[data]="layout.tableRows()"`, `[columns]="layout.tableColumns()"` and `(change)="layout.onChange($event)"` on that ST.
 
 ~~~html

@@ -1,7 +1,7 @@
 import { computed, Component, TemplateRef, viewChild } from "@angular/core";
 import { Validators } from "@angular/forms";
 import type { STColumn } from "@delon/abc/st";
-import { geex, ListPageLayoutComponent, RoutedListComponent, type RouteParamsMappings } from "@geexcode/geex-angular";
+import { geex, GeexFilterBarComponent, ListPageLayoutComponent, RoutedListComponent, type RouteParamsMappings } from "@geexcode/geex-angular";
 import { SharedModule } from "@/shared/shared.module";
 import type { PaymentItem, PaymentRefundItem } from "@geexcode/geex-extensions-payments";
 
@@ -9,6 +9,7 @@ type Params = {
   pi: number;
   ps: number;
   refund: boolean;
+  reviewOnly: boolean;
   otherPi: number;
   otherPs: number;
 };
@@ -16,7 +17,7 @@ type Params = {
 @Component({
   selector: "app-payments-list",
   standalone: true,
-  imports: [SharedModule, ListPageLayoutComponent],
+  imports: [SharedModule, GeexFilterBarComponent, ListPageLayoutComponent],
   templateUrl: "./payments-list.page.html",
 })
 export class PaymentsListPage extends RoutedListComponent<Params, PaymentItem | PaymentRefundItem> {
@@ -24,6 +25,7 @@ export class PaymentsListPage extends RoutedListComponent<Params, PaymentItem | 
     pi: { position: "queryParams", default: 1 },
     ps: { position: "queryParams", default: 10 },
     refund: { position: "queryParams", default: false },
+    reviewOnly: { position: "queryParams", default: false },
     otherPi: { position: "queryParams", default: 1 },
     otherPs: { position: "queryParams", default: 10 },
   };
@@ -31,32 +33,46 @@ export class PaymentsListPage extends RoutedListComponent<Params, PaymentItem | 
   private readonly createRefundTpl = viewChild.required<TemplateRef<unknown>>("createRefundTpl");
   readonly columns = computed(() => this.params().refund ? this.refundColumns() : this.paymentColumns());
   readonly createPaymentForm = this.fb.nonNullable.group({
-    amount: [0, Validators.required],
-    subject: [""],
+    amount: [0, [Validators.required, Validators.min(0.01)]],
+    subject: ["", [Validators.required, Validators.pattern(/\S/)]],
     businessOrderId: [""],
   });
   readonly createRefundForm = this.fb.nonNullable.group({
-    clientSn: ["", Validators.required],
-    amount: [0, Validators.required],
+    clientSn: ["", [Validators.required, Validators.pattern(/\S/)]],
+    amount: [0, [Validators.required, Validators.min(0.01)]],
   });
 
   readonly paymentColumns = computed<STColumn<PaymentItem>[]>(() => [
     { title: this.I18N.Payments.columnClientSn, index: "clientSn" },
-    { title: this.I18N.Payments.columnStatus, index: "status" },
+    { title: this.I18N.Payments.fieldBusinessOrderId, index: "businessOrderId" },
+    { title: this.I18N.Payments.columnStatus, className: "text-center", format: item => item.status === "ReviewRequired" ? this.I18N.Payments.reviewRequired : item.status },
+    { title: this.I18N.Payments.previousStatus, index: "reviewReason", className: "text-center" },
     { title: this.I18N.Payments.columnAmount, index: "amount", type: "number" },
+    { title: this.I18N.Payments.refunded, index: "refundedAmount", type: "number" },
+    { title: this.I18N.Payments.reserved, index: "reservedRefundAmount", type: "number" },
+    { title: this.I18N.Payments.remaining, index: "remainingRefundableAmount", type: "number" },
     { title: this.I18N.Payments.columnSubject, index: "subject" },
-    { title: this.I18N.Payments.columnProvider, index: "provider" },
+    { title: this.I18N.Payments.columnProvider, index: "provider", className: "text-center" },
     {
       title: this.I18N.Payments.columnActions,
       buttons: [
         { text: this.I18N.Payments.sync, click: item => this.runPaymentAction("syncPayment", item.clientSn) },
         {
+          text: this.I18N.Payments.verify,
+          acl: this.AppPermission.Payments_mutation_confirmPaymentReview,
+          iif: item => item.status === "ReviewRequired",
+          pop: { title: this.I18N.Payments.confirmReview },
+          click: item => this.runPaymentAction("confirmPaymentReview", item.clientSn),
+        },
+        {
           text: this.I18N.Payments.close,
+          iif: item => item.status === "Pending" || item.status === "Paying",
           pop: { title: this.I18N.Payments.confirmClose },
           click: item => this.runPaymentAction("closePayment", item.clientSn),
         },
         {
           text: this.I18N.Payments.revoke,
+          iif: item => item.status === "Pending" || item.status === "Paying",
           pop: { title: this.I18N.Payments.confirmRevoke },
           click: item => this.runPaymentAction("revokePayment", item.clientSn),
         },
@@ -67,7 +83,7 @@ export class PaymentsListPage extends RoutedListComponent<Params, PaymentItem | 
   readonly refundColumns = computed<STColumn<PaymentRefundItem>[]>(() => [
     { title: this.I18N.Payments.columnRefundNo, index: "refundRequestNo" },
     { title: this.I18N.Payments.columnClientSn, index: "clientSn" },
-    { title: this.I18N.Payments.columnStatus, index: "status" },
+    { title: this.I18N.Payments.columnStatus, index: "status", className: "text-center" },
     { title: this.I18N.Payments.columnAmount, index: "amount", type: "number" },
     {
       title: this.I18N.Payments.columnActions,
@@ -89,7 +105,7 @@ export class PaymentsListPage extends RoutedListComponent<Params, PaymentItem | 
     const variables = { skip: (params.pi - 1) * params.ps, take: params.ps };
     const page = params.refund
       ? await geex.payments.loadPaymentRefunds(variables)
-      : await geex.payments.loadPayments(variables);
+      : await geex.payments.loadPayments({ ...variables, reviewOnly: params.reviewOnly });
     return page;
   }
 
@@ -101,6 +117,7 @@ export class PaymentsListPage extends RoutedListComponent<Params, PaymentItem | 
   }
 
   openCreatePayment(): void {
+    const requestNo = crypto.randomUUID();
     this.createPaymentForm.reset({ amount: 0, subject: "", businessOrderId: "" });
     this.mutation.openForm({
       nzTitle: this.I18N.Payments.createPaymentModalTitle,
@@ -110,8 +127,9 @@ export class PaymentsListPage extends RoutedListComponent<Params, PaymentItem | 
         const { amount, subject, businessOrderId } = this.createPaymentForm.getRawValue();
         if (!(await this.mutation.run(
           () => geex.payments.createPayment({
+            requestNo,
             amount,
-            subject: subject.trim() || undefined,
+            subject: subject.trim(),
             businessOrderId: businessOrderId.trim() || undefined,
           }),
           created => !!created.payment.id,
@@ -125,6 +143,7 @@ export class PaymentsListPage extends RoutedListComponent<Params, PaymentItem | 
   }
 
   openCreateRefund(): void {
+    const refundRequestNo = Array.from(crypto.getRandomValues(new Uint8Array(10)), byte => byte.toString(16).padStart(2, "0")).join("");
     this.createRefundForm.reset({ clientSn: "", amount: 0 });
     this.mutation.openForm({
       nzTitle: this.I18N.Payments.createRefundModalTitle,
@@ -133,7 +152,7 @@ export class PaymentsListPage extends RoutedListComponent<Params, PaymentItem | 
       submit: async () => {
         const { clientSn, amount } = this.createRefundForm.getRawValue();
         if (!(await this.mutation.run(
-          () => geex.payments.createPaymentRefund(clientSn.trim(), amount),
+          () => geex.payments.createPaymentRefund({ refundRequestNo, clientSn: clientSn.trim(), amount }),
           refund => !!refund.id,
         ))) return false;
         this.msgSrv.success(this.I18N.Payments.createRefundSuccess);
@@ -144,7 +163,7 @@ export class PaymentsListPage extends RoutedListComponent<Params, PaymentItem | 
     });
   }
 
-  async runPaymentAction(action: "closePayment" | "revokePayment" | "syncPayment", clientSn: string): Promise<void> {
+  async runPaymentAction(action: "closePayment" | "revokePayment" | "syncPayment" | "confirmPaymentReview", clientSn: string): Promise<void> {
     if (!clientSn || !await this.mutation.run(() => geex.payments[action](clientSn), payment => !!payment.id)) return;
     this.msgSrv.success(this.I18N.Payments.actionSuccess);
     await this.refresh();

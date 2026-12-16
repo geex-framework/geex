@@ -59,16 +59,18 @@ export class InboxListPage extends RoutedListComponent<Params, ApprovalFlowBrief
       {
         title: this.I18N.ApprovalFlows.inboxStatus,
         index: "status", width: 66,
+        className: "text-center",
         format: item => this.statusLabel(item.status),
       },
       {
         title: this.I18N.ApprovalFlows.progress,
         render: progress,
+        className: "text-center",
         exportValue: item => this.progressPercent(item) + "%",
         width: 118,
       },
       {
-        title: this.I18N.ApprovalFlows.archiveStatus, width: 64,
+        title: this.I18N.ApprovalFlows.archiveStatus, width: 64, className: "text-center",
         format: item => item.archivedAt ? this.I18N.ApprovalFlows.archived : this.I18N.ApprovalFlows.notArchived,
       },
       { title: this.I18N.ApprovalFlows.createdOn, index: "createdOn", type: "date", width: 132 },

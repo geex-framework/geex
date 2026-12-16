@@ -93,6 +93,8 @@ pnpm --dir client/admin/ClientApp geex generate contracts/inventory.json
 | `edit` | 省略字段保留原值. `required` 在传入时校验非空, `clearable` 接受显式 `null`, `omit` 只在创建页输入. |
 | `list` / `filter` | 控制列表列和查询条件. 模块至少有一个列表列/一个可筛选字段和一个可编辑字段. |
 
+列表的表头由 `list-page-layout` 默认居中. 生成的 `string` 列沿用左对齐, 适合名称和单号等标识文本. `bool` 列使用 `className: "text-center"`, `int` 和 `decimal` 列使用 `className: "text-right"`, 保留原始显示格式. 已生成的模块在追加列前, 先核对 `pages/list.page.ts` 的 `geex:columns` 区段, 将已有布尔和数值列的 `className` 与对应类型的生成规则对齐.
+
 向 `fields` 末尾追加字段后执行同一命令. 将源契约和 `.geex/business/inventory.json` 一并提交. 生成器仅维护标记为 `geex:` 的字段区段, 项目在区段外维护业务逻辑. 当需要更新的区段有本地修改/锚点缺失或已有字段定义被改写时, 命令报告冲突, 本次操作不写入任何文件. 字段重命名/删除和存量数据迁移由项目显式处理. 新增必填字段时应先核对存量数据的取值来源.
 
 每次编辑使用详情返回的 `revision`. 发生 HTTP 409 时保留用户输入, 重新读取最新记录供用户核对. 保存后从宿主重新查询版本. 生成器不会为已有集合补写版本值.

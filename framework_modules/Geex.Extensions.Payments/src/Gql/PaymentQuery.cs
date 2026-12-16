@@ -24,6 +24,7 @@ public sealed class PaymentQuery : QueryExtension<PaymentQuery>
             {
                 x.BindFieldsExplicitly();
                 x.Field(y => y.Id);
+                x.Field(y => y.RequestNo);
                 x.Field(y => y.ClientSn);
                 x.Field(y => y.Status);
                 x.Field(y => y.Provider);

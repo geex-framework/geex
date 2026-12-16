@@ -4,6 +4,7 @@ namespace Geex.Extensions.Payments;
 
 public interface IPayment : IEntityBase
 {
+    string RequestNo { get; }
     string ClientSn { get; }
     string? BusinessOrderId { get; }
     PaymentProviderEnum Provider { get; }
@@ -11,8 +12,14 @@ public interface IPayment : IEntityBase
     PaymentStatusEnum Status { get; }
     decimal Amount { get; }
     decimal RefundedAmount { get; }
+    decimal ReservedRefundAmount { get; }
+    decimal RemainingRefundableAmount { get; }
     string Currency { get; }
     string Subject { get; }
+    string? ReviewReason { get; }
+    DateTimeOffset? ReviewStartedAt { get; }
+    DateTimeOffset? ReviewConfirmedAt { get; }
+    string? CodeUrl { get; }
     string? PrepayId { get; }
     string? TradeNo { get; }
     string? TransactionId { get; }

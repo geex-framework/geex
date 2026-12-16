@@ -80,14 +80,14 @@ public partial class MockRule : Entity<MockRule>
         }
     }
 
-    public TResponse DeserializeResponse<TResponse>()
+    public TResponse DeserializeResponse<TResponse>(JsonSerializerOptions? options = null)
     {
         if (Response is null)
         {
             throw new BusinessException(GeexExceptionType.ValidationFailed, message: $"Mock rule [{Name}] has empty response.");
         }
 
-        return Response.Deserialize<TResponse>()
+        return Response.Deserialize<TResponse>(options)
                ?? throw new BusinessException(GeexExceptionType.ValidationFailed, message: $"Mock rule [{Name}] response cannot deserialize to {typeof(TResponse).Name}.");
     }
 

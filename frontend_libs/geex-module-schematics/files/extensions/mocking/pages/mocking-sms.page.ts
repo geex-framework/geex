@@ -53,7 +53,7 @@ export class MockingSmsPage implements OnInit {
   readonly columns: STColumn<MockSmsMessage>[] = [
     { title: this.I18N.Mocking.sms.phone, index: "phoneNumber" },
     { title: this.I18N.Mocking.sms.params, format: row => JSON.stringify(row.templateParams ?? null) },
-    { title: this.I18N.Mocking.sms.captcha, index: "captchaCandidate" },
+    { title: this.I18N.Mocking.sms.captcha, index: "captchaCandidate", className: "text-center" },
     { title: this.I18N.Mocking.sms.success, index: "success", type: "yn" },
     { title: this.I18N.Mocking.sms.sentAt, index: "sentAt", type: "date" },
     { title: this.I18N.Common.list.actions, buttons: [

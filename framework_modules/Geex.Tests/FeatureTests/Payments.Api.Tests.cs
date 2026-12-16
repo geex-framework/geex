@@ -48,6 +48,7 @@ public class PaymentsApiTests : TestsBase
         {
             request = new
             {
+                requestNo = ObjectId.GenerateNewId().ToString(),
                 amount = 12.34m,
                 subject = $"api payment {ObjectId.GenerateNewId()}",
                 channel = PaymentChannelEnum.Precreate.Name,
@@ -70,6 +71,7 @@ public class PaymentsApiTests : TestsBase
             var uow = scope.ServiceProvider.GetRequiredService<IUnitOfWork>();
             var result = await uow.Request(new CreatePaymentRequest
             {
+                RequestNo = ObjectId.GenerateNewId().ToString(),
                 Amount = 8m,
                 Subject = "api close test",
                 Channel = PaymentChannelEnum.Precreate,
@@ -116,6 +118,7 @@ public class PaymentsApiTests : TestsBase
             var uow = scope.ServiceProvider.GetRequiredService<IUnitOfWork>();
             var result = await uow.Request(new CreatePaymentRequest
             {
+                RequestNo = ObjectId.GenerateNewId().ToString(),
                 Amount = 20m,
                 Subject = "api refund test",
                 Channel = PaymentChannelEnum.Precreate,
@@ -133,16 +136,17 @@ public class PaymentsApiTests : TestsBase
             }
             """;
 
+        var refundRequestNo = Guid.NewGuid().ToString("N")[..20];
         var (responseData, responseString) = await client.PostGqlRequest(mutation, new
         {
-            request = new { clientSn, amount = 5m },
+            request = new { clientSn, refundRequestNo, amount = 5m },
         });
         responseString.ShouldNotContain("errors");
         responseData["data"]["createPaymentRefund"]["status"].GetValue<string>().ShouldBe(PaymentRefundStatusEnum.Succeeded.Name);
         responseData["data"]["createPaymentRefund"]["amount"].GetValue<decimal>().ShouldBe(5m);
         await TestExtensions.WriteBusinessEvidence(nameof(CreatePaymentRefundMutationShouldWork), new
         {
-            endpoint = "/graphql", request = new { query = mutation, variables = new { request = new { clientSn, amount = 5m } } },
+            endpoint = "/graphql", request = new { query = mutation, variables = new { request = new { clientSn, refundRequestNo, amount = 5m } } },
             response = responseData
         });
     }

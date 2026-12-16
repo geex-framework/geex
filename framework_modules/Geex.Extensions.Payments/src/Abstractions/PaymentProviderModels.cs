@@ -24,17 +24,9 @@ public class PaymentProviderResult
 
 public class PaymentRefundResult
 {
-    public bool Success { get; set; }
-    public string? RefundTradeNo { get; set; }
-    public string? TradeNo { get; set; }
-    public string? Message { get; set; }
-}
-
-public class PaymentRefundQueryResult
-{
-    public PaymentRefundStatusEnum Status { get; set; } = PaymentRefundStatusEnum.Pending;
-    public string? RefundTradeNo { get; set; }
-    public string? TradeNo { get; set; }
+    public required PaymentRefundStatusEnum Status { get; init; }
+    public string? RefundTradeNo { get; init; }
+    public string? TradeNo { get; init; }
 }
 
 public class PaymentCallbackResult

@@ -1,35 +1,47 @@
 import type { TypedDocumentNode } from "apollo-angular";
 import gql from "graphql-tag";
-import type { CreatePaymentInput, CreatePaymentResult, PaymentItem, PaymentRefundItem, PaymentState } from "./payments.types";
+import type { CreatePaymentInput, CreatePaymentRefundInput, CreatePaymentResult, PaymentItem, PaymentRefundItem, PaymentState } from "./payments.types";
 
 type PageVariables = { skip: number; take: number };
 type ByClientSn = { request: { clientSn: string } };
 
-export const GQL_PAYMENTS: TypedDocumentNode<{ payments: { items: PaymentItem[]; totalCount: number } }, PageVariables> = gql`
-  query payments($skip: Int, $take: Int) {
-    payments(skip: $skip, take: $take) {
+const PAYMENT_FIELDS: TypedDocumentNode<PaymentItem, Record<string, never>> = gql`
+  fragment PaymentFields on IPayment {
+    id
+    requestNo
+    clientSn
+    businessOrderId
+    status
+    amount
+    refundedAmount
+    reservedRefundAmount
+    remainingRefundableAmount
+    reviewReason
+    reviewStartedAt
+    reviewConfirmedAt
+    subject
+    provider
+  }
+`;
+
+type PaymentPageVariables = PageVariables & { filter?: { status: { eq: "ReviewRequired" } } };
+export const GQL_PAYMENTS: TypedDocumentNode<{ payments: { items: PaymentItem[]; totalCount: number } }, PaymentPageVariables> = gql`
+  ${PAYMENT_FIELDS}
+  query payments($skip: Int, $take: Int, $filter: IPaymentFilterInput) {
+    payments(skip: $skip, take: $take, filter: $filter) {
       totalCount
       items {
-        id
-        clientSn
-        status
-        amount
-        subject
-        provider
+        ...PaymentFields
       }
     }
   }
 `;
 
 export const GQL_PAYMENT: TypedDocumentNode<{ payment: PaymentItem | null }, { clientSn: string }> = gql`
+  ${PAYMENT_FIELDS}
   query payment($clientSn: String!) {
     payment(clientSn: $clientSn) {
-      id
-      clientSn
-      status
-      amount
-      subject
-      provider
+      ...PaymentFields
     }
   }
 `;
@@ -79,16 +91,22 @@ export const GQL_SYNC_PAYMENT: TypedDocumentNode<{ syncPayment: PaymentState }, 
   }
 `;
 
+export const GQL_CONFIRM_PAYMENT_REVIEW: TypedDocumentNode<{ confirmPaymentReview: PaymentState }, { clientSn: string }> = gql`
+  mutation confirmPaymentReview($clientSn: String!) {
+    confirmPaymentReview(clientSn: $clientSn) {
+      id
+      clientSn
+      status
+    }
+  }
+`;
+
 export const GQL_CREATE_PAYMENT: TypedDocumentNode<{ createPayment: CreatePaymentResult }, { request: CreatePaymentInput }> = gql`
+  ${PAYMENT_FIELDS}
   mutation createPayment($request: CreatePaymentRequest!) {
     createPayment(request: $request) {
       payment {
-        id
-        clientSn
-        status
-        amount
-        subject
-        provider
+        ...PaymentFields
       }
       prepay {
         outTradeNo
@@ -98,7 +116,7 @@ export const GQL_CREATE_PAYMENT: TypedDocumentNode<{ createPayment: CreatePaymen
   }
 `;
 
-export const GQL_CREATE_PAYMENT_REFUND: TypedDocumentNode<{ createPaymentRefund: PaymentRefundItem }, { request: { clientSn: string; amount: number } }> = gql`
+export const GQL_CREATE_PAYMENT_REFUND: TypedDocumentNode<{ createPaymentRefund: PaymentRefundItem }, { request: CreatePaymentRefundInput }> = gql`
   mutation createPaymentRefund($request: CreatePaymentRefundRequest!) {
     createPaymentRefund(request: $request) {
       id

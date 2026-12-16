@@ -1,6 +1,7 @@
 using System.Threading.Tasks;
 using Geex.Extensions.Payments.Requests;
 using Geex.Gql.Types;
+using HotChocolate.Types;
 
 namespace Geex.Extensions.Payments.Gql;
 
@@ -12,6 +13,15 @@ public sealed class PaymentMutation : MutationExtension<PaymentMutation>
     {
         _uow = uow;
     }
+
+    protected override void Configure(IObjectTypeDescriptor<PaymentMutation> descriptor)
+    {
+        descriptor.Field(x => x.ConfirmPaymentReview(default!)).Authorize(PaymentsPermission.ConfirmReview);
+        base.Configure(descriptor);
+    }
+
+    public Task<IPayment> ConfirmPaymentReview(string clientSn)
+        => _uow.Request(new ConfirmPaymentReviewRequest(clientSn));
 
     public async Task<CreatePaymentResult> CreatePayment(CreatePaymentRequest request)
         => await _uow.Request(request);

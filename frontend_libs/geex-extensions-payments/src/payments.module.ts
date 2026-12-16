@@ -3,6 +3,7 @@ import { Apollo } from "apollo-angular";
 import { firstValueFrom } from "rxjs";
 import {
   GQL_CLOSE_PAYMENT,
+  GQL_CONFIRM_PAYMENT_REVIEW,
   GQL_CREATE_PAYMENT,
   GQL_CREATE_PAYMENT_REFUND,
   GQL_PAYMENT,
@@ -22,7 +23,11 @@ export function createPaymentsModule(injector: Injector): PaymentsModule {
       const res = await firstValueFrom(
         apollo().query({
           query: GQL_PAYMENTS,
-          variables: { skip: options.skip ?? 0, take: options.take ?? 20 },
+          variables: {
+            skip: options.skip ?? 0,
+            take: options.take ?? 20,
+            filter: options.reviewOnly ? { status: { eq: "ReviewRequired" } } : undefined,
+          },
           fetchPolicy: "no-cache",
         }),
       );
@@ -87,6 +92,17 @@ export function createPaymentsModule(injector: Injector): PaymentsModule {
       const payment = res.data?.syncPayment;
       return payment?.id && payment.clientSn === clientSn ? payment : null;
     },
+    async confirmPaymentReview(clientSn) {
+      const res = await firstValueFrom(
+        apollo().mutate({
+          mutation: GQL_CONFIRM_PAYMENT_REVIEW,
+          errorPolicy: "none",
+          variables: { clientSn },
+        }),
+      );
+      const payment = res.data?.confirmPaymentReview;
+      return payment?.id && payment.clientSn === clientSn && payment.status === "Succeeded" ? payment : null;
+    },
     async createPayment(input: CreatePaymentInput) {
       const res = await firstValueFrom(
         apollo().mutate({
@@ -96,18 +112,18 @@ export function createPaymentsModule(injector: Injector): PaymentsModule {
         }),
       );
       const created = res.data?.createPayment;
-      return created?.payment?.id && created.payment.clientSn ? created : null;
+      return created?.payment?.id && created.payment.clientSn && created.payment.requestNo === input.requestNo ? created : null;
     },
-    async createPaymentRefund(clientSn: string, amount: number) {
+    async createPaymentRefund(input) {
       const res = await firstValueFrom(
         apollo().mutate({
           mutation: GQL_CREATE_PAYMENT_REFUND,
           errorPolicy: "none",
-          variables: { request: { clientSn, amount } },
+          variables: { request: input },
         }),
       );
       const refund = res.data?.createPaymentRefund;
-      return refund?.id && refund.refundRequestNo && refund.clientSn === clientSn ? refund : null;
+      return refund?.id && refund.refundRequestNo === input.refundRequestNo && refund.clientSn === input.clientSn ? refund : null;
     },
     async syncPaymentRefund(refundRequestNo: string) {
       const res = await firstValueFrom(

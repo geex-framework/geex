@@ -47,12 +47,10 @@ export class AddUserModalComponent extends BusinessComponentBase {
     {
       title: this.I18N.Identity.user.columnUsername,
       index: "username",
-      className: "text-center",
     },
     {
       title: this.I18N.Identity.user.columnEmail,
       index: "email",
-      className: "text-center",
     },
     {
       title: this.I18N.Identity.user.columnCreatedOn,

@@ -1,10 +1,12 @@
 using Geex.Extensions.BackgroundJob;
 using Geex.Extensions.Payments.Requests;
+using Geex.Extensions.Payments.Core.Handlers;
+using Geex.MultiTenant;
 using Microsoft.Extensions.DependencyInjection;
 
 namespace Geex.Extensions.Payments.Core.Tasks;
 
-public record VirtualPaymentCallbackParam(string ClientSn, string TransactionId);
+public record VirtualPaymentCallbackParam(string ClientSn, string TransactionId, string? TenantCode = null);
 
 public class VirtualPaymentCallbackTask : FireAndForgetTask<VirtualPaymentCallbackParam>
 {
@@ -16,12 +18,12 @@ public class VirtualPaymentCallbackTask : FireAndForgetTask<VirtualPaymentCallba
     {
         using var scope = ServiceProvider.CreateScope();
         var uow = scope.ServiceProvider.GetRequiredService<IUnitOfWork>();
-        await uow.Request(new CompletePaymentRequest(Param.ClientSn, Param.TransactionId), token);
-        await uow.SaveChanges(token);
+        using var tenant = scope.ServiceProvider.GetRequiredService<ICurrentTenant>().Change(Param.TenantCode);
+        await new PaymentAttempts(uow).Receive(new CompletePaymentRequest(Param.ClientSn, Param.TransactionId), token);
     }
 }
 
-public record VirtualRefundCallbackParam(string RefundRequestNo, string? RefundTradeNo);
+public record VirtualRefundCallbackParam(string RefundRequestNo, string? RefundTradeNo, string? ClientSn = null, string? TenantCode = null);
 
 public class VirtualRefundCallbackTask : FireAndForgetTask<VirtualRefundCallbackParam>
 {
@@ -33,7 +35,7 @@ public class VirtualRefundCallbackTask : FireAndForgetTask<VirtualRefundCallback
     {
         using var scope = ServiceProvider.CreateScope();
         var uow = scope.ServiceProvider.GetRequiredService<IUnitOfWork>();
-        await uow.Request(new CompletePaymentRefundRequest(Param.RefundRequestNo, Param.RefundTradeNo), token);
-        await uow.SaveChanges(token);
+        using var tenant = scope.ServiceProvider.GetRequiredService<ICurrentTenant>().Change(Param.TenantCode);
+        await new PaymentAttempts(uow).Receive(new CompletePaymentRefundRequest(Param.RefundRequestNo, Param.RefundTradeNo, ClientSn: Param.ClientSn), token);
     }
 }

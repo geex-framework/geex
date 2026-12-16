@@ -17,6 +17,45 @@ public class MessagingApiTests : TestsBase
     }
 
     [Fact]
+    public async Task RevokeDistributionOnlyRemovesSelectedRecipientsOfTheTargetMessage()
+    {
+        var first = GeexConstants.SuperAdminId;
+        var second = ObjectId.GenerateNewId().ToString();
+        var uow = ScopedService.GetRequiredService<IUnitOfWork>();
+        var target = uow.Attach(new Message("Target", MessageSeverityType.Info));
+        var other = uow.Attach(new Message("Other", MessageSeverityType.Info));
+        await target.DistributeAsync(first, second);
+        await other.DistributeAsync(first, second);
+        await uow.SaveChanges();
+        using var admin = SuperAdminClient;
+        var (_, read) = await admin.PostGqlRequest("""
+            mutation($id: String!, $user: String!) {
+                markMessagesRead(request: { messageIds: [$id], userId: $user })
+            }
+            """, new { id = other.Id, user = first });
+        read.ShouldNotContain("errors");
+        for (var attempt = 0; attempt < 2; attempt++)
+        {
+            var (data, response) = await admin.PostGqlRequest("""
+                mutation($id: String!, $user: String!) {
+                    deleteMessageDistributions(request: { messageId: $id, userIds: [$user] })
+                }
+                """, new { id = target.Id, user = first });
+            response.ShouldNotContain("errors");
+            data["data"]!["deleteMessageDistributions"]!.GetValue<bool>().ShouldBeTrue();
+        }
+
+        using var check = RootService.CreateScope();
+        var saved = check.ServiceProvider.GetRequiredService<IUnitOfWork>();
+        var links = saved.Query<MessageDistribution>().Where(d => d.MessageId == target.Id || d.MessageId == other.Id).ToList();
+        links.Count.ShouldBe(3);
+        links.Single(d => d.MessageId == target.Id).ToUserId.ShouldBe(second);
+        links.Single(d => d.MessageId == other.Id && d.ToUserId == first).IsRead.ShouldBeTrue();
+        links.Single(d => d.MessageId == other.Id && d.ToUserId == second).IsRead.ShouldBeFalse();
+        saved.Query<Message>().Any(m => m.Id == target.Id).ShouldBeTrue();
+    }
+
+    [Fact]
     public async Task SendSmsVirtualShouldWork()
     {
         VirtualSmsStore.Sent.Clear();
@@ -89,7 +128,8 @@ public class MessagingApiTests : TestsBase
         using (var scope = ScopedService.CreateScope())
         {
             var uow = scope.ServiceProvider.GetRequiredService<IUnitOfWork>();
-            var message = await uow.Request(new CreateMessageRequest { Text = "delete me" });
+            var message = (Message)await uow.Request(new CreateMessageRequest { Text = "delete me" });
+            await message.DistributeAsync(GeexConstants.SuperAdminId, ObjectId.GenerateNewId().ToString());
             await uow.SaveChanges();
             messageId = message.Id;
             messageId.ShouldNotBeNull();
@@ -104,6 +144,10 @@ public class MessagingApiTests : TestsBase
         var (responseData, responseString) = await client.PostGqlRequest(mutation, new { id = messageId });
         responseString.ShouldNotContain("errors");
         ((bool)responseData["data"]!["deleteMessage"]!).ShouldBeTrue();
+        using var check = RootService.CreateScope();
+        var saved = check.ServiceProvider.GetRequiredService<IUnitOfWork>();
+        saved.Query<Message>().Any(m => m.Id == messageId).ShouldBeFalse();
+        saved.Query<MessageDistribution>().Any(d => d.MessageId == messageId).ShouldBeFalse();
     }
 
     [Fact]

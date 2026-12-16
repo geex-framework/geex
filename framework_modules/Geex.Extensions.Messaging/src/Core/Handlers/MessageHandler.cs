@@ -37,7 +37,8 @@ namespace Geex.Extensions.Messaging.Core.Handlers
 
         public async Task Handle(DeleteMessageDistributionsRequest request, CancellationToken cancellationToken)
         {
-            await Uow.DeleteAsync<MessageDistribution>(x => request.UserIds.Contains(x.ToUserId) && request.MessageId == request.MessageId, cancellationToken);
+            await Uow.DeleteAsync<MessageDistribution>(
+                x => x.MessageId == request.MessageId && request.UserIds.Contains(x.ToUserId), cancellationToken);
         }
 
         public async Task<bool> Handle(DeleteMessageRequest request, CancellationToken cancellationToken)
@@ -83,24 +84,22 @@ namespace Geex.Extensions.Messaging.Core.Handlers
         public async Task Handle(SendNotificationMessageRequest request, CancellationToken cancellationToken)
         {
             var message = Uow.Query<Message>().First(x => x.Id == request.MessageId);
-            await message.DistributeAsync(request.ToUserIds.ToArray());
+            var recipients = request.ToUserIds.Distinct().ToArray();
+            await message.DistributeAsync(recipients);
 
-            var published = false;
-            Uow.PostSaveChanges += async () =>
+            Uow.DbContext.AfterSave(new object(), async () =>
             {
-                if (published) return;
                 try
                 {
                     using var timeout = new CancellationTokenSource(System.TimeSpan.FromSeconds(5));
-                    await Uow.ClientNotify(new NewMessageClientNotify(message), timeout.Token, request.ToUserIds.ToArray());
-                    published = true;
+                    await Uow.ClientNotify(new NewMessageClientNotify(message), timeout.Token, recipients);
                 }
                 catch (System.Exception exception)
                 {
                     Uow.ServiceProvider.GetService<ILogger<MessageHandler>>()?.LogWarning(
                         exception, "Message {MessageId} saved but realtime delivery failed.", message.Id);
                 }
-            };
+            });
         }
 
         public async Task<IMessage> Handle(CreateMessageRequest request, CancellationToken cancellationToken)

@@ -12,12 +12,13 @@ export type tenantsVariables = Types.Exact<{
 
 export type tenantsResult = { __typename?: 'Query', tenants?: { __typename?: 'TenantsCollectionSegment', totalCount: number, items?: Array<{ __typename?: 'Tenant', code: string, name: string, isEnabled: boolean, id: string, createdOn: any }> | null, pageInfo: { __typename?: 'CollectionSegmentInfo', hasPreviousPage: boolean, hasNextPage: boolean } } | null };
 
-export type toggleTenantAvailabilityVariables = Types.Exact<{
+export type setTenantAvailabilityVariables = Types.Exact<{
   code: Types.Scalars['String']['input'];
+  isEnabled: Types.Scalars['Boolean']['input'];
 }>;
 
 
-export type toggleTenantAvailabilityResult = { __typename?: 'Mutation', toggleTenantAvailability: boolean };
+export type setTenantAvailabilityResult = { __typename?: 'Mutation', setTenantAvailability: boolean };
 
 export type editTenantVariables = Types.Exact<{
   code: Types.Scalars['String']['input'];
@@ -53,11 +54,11 @@ export const tenants = gql`
   }
 }
     ${PageInfo}` as unknown as DocumentNode<tenantsResult, tenantsVariables>;
-export const toggleTenantAvailability = gql`
-    mutation toggleTenantAvailability($code: String!) {
-  toggleTenantAvailability(request: {code: $code})
+export const setTenantAvailability = gql`
+    mutation setTenantAvailability($code: String!, $isEnabled: Boolean!) {
+  setTenantAvailability(request: {code: $code, isEnabled: $isEnabled})
 }
-    ` as unknown as DocumentNode<toggleTenantAvailabilityResult, toggleTenantAvailabilityVariables>;
+    ` as unknown as DocumentNode<setTenantAvailabilityResult, setTenantAvailabilityVariables>;
 export const editTenant = gql`
     mutation editTenant($code: String!, $name: String!) {
   editTenant(request: {code: $code, name: $name}) {
