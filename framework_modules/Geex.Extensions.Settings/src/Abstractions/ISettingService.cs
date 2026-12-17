@@ -15,7 +15,7 @@ namespace Geex.Extensions.Settings
         /// </summary>
         /// <param name="settingDefinition">Setting definition</param>
         /// <param name="scope">Setting scope</param>
-        /// <param name="scopedKey">Scoped key (tenant code or user id)</param>
+        /// <param name="scopedKey">User ID or tenant code for the selected scope.</param>
         /// <param name="value">Setting value</param>
         /// <returns>Setting entity</returns>
         Task<ISetting> SetAsync(SettingDefinition settingDefinition, SettingScopeEnumeration scope, string? scopedKey, JsonNode? value);
@@ -47,13 +47,13 @@ namespace Geex.Extensions.Settings
         Task<List<ISetting>> GetUserSettings();
 
         /// <summary>
-        /// Gets a specific setting or null if not found
+        /// Resolves a setting, falling back to its definition default if no stored value applies.
         /// </summary>
         /// <param name="settingDefinition">Setting definition</param>
-        /// <param name="settingScope">Setting scope</param>
-        /// <param name="scopedKey">Scoped key</param>
-        /// <returns>Setting entity or null</returns>
-        Task<ISetting> GetSetting(SettingDefinition settingDefinition, SettingScopeEnumeration settingScope = default, string? scopedKey = default);
+        /// <param name="settingScope">Start at this scope, or at the current user if omitted.</param>
+        /// <param name="scopedKey">User ID or tenant code for the selected scope.</param>
+        /// <returns>Effective setting</returns>
+        Task<ISetting> GetSetting(SettingDefinition settingDefinition, SettingScopeEnumeration? settingScope = default, string? scopedKey = default);
 
         /// <summary>
         /// Gets all available setting definitions

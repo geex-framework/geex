@@ -135,7 +135,7 @@ test("headless packages declare named, typed operations without duplicate owners
     assert.ok(!owners.has(name), [name, pkg, owners.get(name)].join(" "));
     owners.set(name, pkg);
   }
-  for (const name of ["createBlobObject", "createPayment", "checkTenant", "federateAuthenticate", "activeSettings"]) {
+  for (const name of ["createBlobObject", "createPayment", "checkTenant", "currentUser", "activeSettings", "generateCaptcha"]) {
     assert.ok(owners.has(name), name);
   }
 });

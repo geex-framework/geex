@@ -1,23 +1,18 @@
-import { Component, inject, Injector, OnDestroy, OnInit, signal, Signal, ViewEncapsulation } from "@angular/core";
-import { AbstractControl, FormBuilder, FormGroup, Validators } from "@angular/forms";
+import { Component, inject, OnInit, signal, ViewEncapsulation } from "@angular/core";
+import { FormBuilder, Validators } from "@angular/forms";
 import { ActivatedRoute, Router } from "@angular/router";
-
+import { ModalHelper } from "@delon/theme";
+import { geex, GEEX_I18N, GeexMutation, passwordDigest } from "@geexcode/geex-angular";
+import { PasswordLoginCaptcha } from "@geexcode/geex-extensions-captcha";
 import { OAuthErrorEvent, OAuthService } from "angular-oauth2-oidc";
 import { NzMessageService } from "ng-zorro-antd/message";
 import { NzTabChangeEvent } from "ng-zorro-antd/tabs";
+import { startWith } from "rxjs";
 
-import { geex, GEEX_I18N, GeexMutation } from "@geexcode/geex-angular";
-import { CaptchaProvider } from "@geexcode/geex-extensions-captcha";
-import { ACLService } from "@delon/acl";
-import { _HttpClient, ModalHelper, SettingsService } from "@delon/theme";
-import { CookieService } from "@delon/util";
 import { environment } from "@/environment";
-import { authenticate } from "../graphql/operations.gql";
-import type { Tenant } from "@geexcode/geex-extensions-identity";
 import { SharedModule } from "@/shared/shared.module";
-
 import { TenantSwitcherComponent } from "@/modules/multi-tenant/components/tenant-switcher/tenant-switcher.component";
-import { passwordDigest } from "@geexcode/geex-angular";
+import { authenticate } from "../graphql/operations.gql";
 
 @Component({
   selector: "auth-login",
@@ -27,63 +22,39 @@ import { passwordDigest } from "@geexcode/geex-angular";
   imports: [SharedModule],
   encapsulation: ViewEncapsulation.None,
 })
-export class UserLoginComponent implements OnInit, OnDestroy {
+export class UserLoginComponent implements OnInit {
   readonly I18N = inject(GEEX_I18N);
-  geex = geex;
+  readonly geex = geex;
   readonly mutation = new GeexMutation();
-  submitting = signal(false);
-  oauthLoading = signal(false);
-  captchaLoading = signal(false);
-  captchaKey = "";
-  captchaImageBase64 = "";
-  isMobile = geex.ui.isMobile;
-  wechatEnabled = !!environment.auth.wechatWeb?.appId;
-
-  constructor(
-    fb: FormBuilder,
-    private injector: Injector,
-    private router: Router,
-    private route: ActivatedRoute,
-    private settingsService: SettingsService,
-    private aclService: ACLService,
-    private modalHelper: ModalHelper,
-    public http: _HttpClient,
-    public msg: NzMessageService,
-    private cookie: CookieService,
-    private oauthService: OAuthService,
-  ) {
-    this.form = fb.group({
-      userName: ["superAdmin", [Validators.required]],
-      password: ["superAdmin", [Validators.required]],
-      captcha: [null, [Validators.required]],
-      remember: [true],
-    });
-    this.tenant$ = geex.multiTenant.current;
-  }
-
-  tenant$: Signal<Tenant>;
-  get userName(): AbstractControl {
-    return this.form.controls.userName;
-  }
-  get password(): AbstractControl {
-    return this.form.controls.password;
-  }
-  get captcha(): AbstractControl {
-    return this.form.controls.captcha;
-  }
-  form: FormGroup;
+  readonly submitting = signal(false);
+  readonly oauthLoading = signal(false);
+  readonly isMobile = geex.ui.isMobile;
+  readonly tenant$ = geex.multiTenant.current;
+  readonly msg = inject(NzMessageService);
+  private readonly router = inject(Router);
+  private readonly route = inject(ActivatedRoute);
+  private readonly modalHelper = inject(ModalHelper);
+  private readonly oauthService = inject(OAuthService);
   error = "";
-  type = 0;
+
+  readonly form = inject(FormBuilder).nonNullable.group({
+    userName: ["superAdmin", Validators.required],
+    password: ["superAdmin", Validators.required],
+    captcha: ["", Validators.required],
+    remember: [true],
+  });
+  readonly imageCaptcha = new PasswordLoginCaptcha(
+    this.form.controls.userName.valueChanges.pipe(startWith(this.form.controls.userName.value)),
+    () => this.form.controls.captcha.reset(),
+  );
+
+  readonly wechatEnabled = !!environment.auth.wechatWeb?.appId;
 
   switch({ index }: NzTabChangeEvent): void {
-    this.type = index!;
-    if (this.wechatEnabled && this.type === 1) {
-      void this.renderWechatQr();
-    }
+    if (this.wechatEnabled && index === 1) void this.renderWechatQr();
   }
 
   async ngOnInit(): Promise<void> {
-    void this.refreshImageCaptcha();
     try {
       const queryParamMap = this.route.snapshot.queryParamMap;
       const state = queryParamMap.get("state") ?? "";
@@ -137,7 +108,7 @@ export class UserLoginComponent implements OnInit, OnDestroy {
               if (target.startsWith("http")) {
                 location.href = target;
               } else {
-                await this.router.navigate([target]);
+                await this.router.navigateByUrl(target, { replaceUrl: true });
               }
               return;
             }
@@ -222,73 +193,28 @@ export class UserLoginComponent implements OnInit, OnDestroy {
     svg.setAttribute("preserveAspectRatio", "xMidYMid meet");
   }
 
-  async refreshImageCaptcha(): Promise<void> {
-    if (this.captchaLoading()) return;
-    this.captchaLoading.set(true);
-    try {
-      const captcha = await geex.captcha.generateCaptcha({
-        captchaProvider: CaptchaProvider.Image,
-      });
-      this.captchaKey = captcha?.key ?? "";
-      this.captchaImageBase64 = captcha?.imageBase64
-        ? `data:image/png;base64,${captcha.imageBase64}`
-        : "";
-      this.captcha.reset();
-    } catch (e) {
-      console.error(e);
-      this.msg.error(this.I18N.Authentication.login.captchaLoadFailed);
-    } finally {
-      this.captchaLoading.set(false);
-    }
-  }
-
-  async submit() {
-    if (this.submitting()) return;
+  async submit(): Promise<void> {
+    const captchaKey = this.imageCaptcha.key();
+    if (this.submitting() || this.form.invalid || !captchaKey) return;
     this.submitting.set(true);
     this.error = "";
-    Object.keys(this.form.controls).forEach(key => {
-      this.form.controls[key].markAsDirty();
-      this.form.controls[key].updateValueAndValidity();
-    });
-    if (this.form.invalid) {
-      this.submitting.set(false);
-      return;
-    }
-
     try {
-      const valid = await geex.captcha.validateCaptcha({
-        captchaProvider: CaptchaProvider.Image,
-        captchaKey: this.captchaKey,
-        captchaCode: this.captcha.value,
-      });
-      if (!valid) {
-        this.error = this.I18N.Authentication.login.captchaInvalid;
-        await this.refreshImageCaptcha();
-        return;
-      }
-
+      const { userName, password, captcha } = this.form.getRawValue();
       const result = await this.mutation.run(
         authenticate,
-        { request: { userIdentifier: this.userName.value.trim(), password: passwordDigest(this.password.value) } },
+        { request: { userIdentifier: userName.trim(), password: passwordDigest(password), captchaKey, captchaCode: captcha } },
         data => !!data.authenticate?.token,
       );
       if (!result) {
-        await this.refreshImageCaptcha();
+        this.imageCaptcha.reload();
         return;
       }
       const redirect = this.route.snapshot.queryParamMap.get("redirect_uri") ?? "/";
       this.oauthService.initCodeFlow(redirect, { access_token: result.authenticate.token });
-    } catch (error) {
-      this.error = error;
-      await this.refreshImageCaptcha();
     } finally {
-      setTimeout(() => {
-        this.submitting.set(false);
-      }, 2000);
+      this.submitting.set(false);
     }
   }
-
-  ngOnDestroy(): void {}
 
   async showTenantSwitcher() {
     const modal = this.modalHelper.create(TenantSwitcherComponent, {}, TenantSwitcherComponent.formOptions);

@@ -13,12 +13,11 @@ export type authenticateVariables = Types.Exact<{
 export type authenticateResult = { __typename?: 'Mutation', authenticate: { __typename?: 'UserSession', userId: string, token: string, user?: { __typename?: 'User', isEnable: boolean, permissions: Array<string>, orgCodes: Array<string>, avatarFileId?: string | null, id: string, username: string, nickname?: string | null, phoneNumber?: string | null, email?: string | null, roleNames: Array<string>, roleIds: Array<string>, avatarFile?: { __typename?: 'BlobObject', url?: string | null, id: string, createdOn: any, fileSize: any, mimeType?: string | null, storageType: Types.BlobStorageType, fileName?: string | null, md5?: string | null } | null, orgs: Array<{ __typename?: 'Org', name: string, code: string, allParentOrgs: Array<{ __typename?: 'Org', code: string, name: string }> }>, claims: Array<{ __typename?: 'UserClaim', claimType: string, claimValue: string }> } | null } };
 
 export type registerAndSignInVariables = Types.Exact<{
-  registerRequest: Types.RegisterUserRequest;
-  authenticateRequest: Types.AuthenticateRequest;
+  request: Types.RegisterUserRequest;
 }>;
 
 
-export type registerAndSignInResult = { __typename?: 'Mutation', register: boolean, authenticate: { __typename?: 'UserSession', userId: string, token: string, user?: { __typename?: 'User', roleNames: Array<string>, roleIds: Array<string>, permissions: Array<string>, id: string, phoneNumber?: string | null, email?: string | null, username: string, avatarFile?: { __typename?: 'BlobObject', url?: string | null } | null } | null } };
+export type registerAndSignInResult = { __typename?: 'Mutation', register: { __typename?: 'UserSession', token: string } };
 
 export const AuthenticateResultFragment = gql`
     fragment AuthenticateResultFragment on UserSession {
@@ -37,24 +36,8 @@ export const authenticate = gql`
 }
     ${AuthenticateResultFragment}` as unknown as DocumentNode<authenticateResult, authenticateVariables>;
 export const registerAndSignIn = gql`
-    mutation registerAndSignIn($registerRequest: RegisterUserRequest!, $authenticateRequest: AuthenticateRequest!) {
-  register(request: $registerRequest)
-  authenticate(request: $authenticateRequest) {
-    userId
-    user {
-      id
-      ... on User {
-        roleNames
-        roleIds
-        permissions
-        avatarFile {
-          url
-        }
-      }
-      phoneNumber
-      email
-      username
-    }
+    mutation registerAndSignIn($request: RegisterUserRequest!) {
+  register(request: $request) {
     token
   }
 }

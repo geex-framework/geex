@@ -56,6 +56,65 @@ public class AuditLogsApiTests : TestsBase
     }
 
     [Fact]
+    public async Task Request_trace_id_links_the_http_response_and_the_persisted_audit_fields()
+    {
+        var traceId = System.Diagnostics.ActivityTraceId.CreateRandom().ToString();
+        var operation = "auditTrace" + Guid.NewGuid().ToString("N");
+        using var client = SuperAdminClient;
+        client.DefaultRequestHeaders.Add("traceparent", $"00-{traceId}-0123456789abcdef-01");
+        var request = new
+        {
+            query = $"mutation {operation} {{ succeeded: auditWriteSuccess(marker: \"ok\") failed: auditWriteReportedFailure(marker: \"bad\") }}",
+        };
+        using var response = await client.PostAsJsonAsync("/graphql", request);
+        var body = JsonNode.Parse(await response.Content.ReadAsStringAsync())!;
+        Assert.Equal("ok", body["data"]!["succeeded"]!.GetValue<string>());
+        Assert.Equal("AUDIT_TEST_REPORTED_ERROR", body["errors"]![0]!["extensions"]!["code"]!.GetValue<string>());
+        Assert.Equal(traceId, Assert.Single(response.Headers.GetValues("X-Trace-Id")));
+        Assert.Equal(traceId, body["extensions"]!["tracing"]!["traceId"]!.GetValue<string>());
+
+        using var reader = SuperAdminClient;
+        var query = """
+            query ReadByTrace($traceId: String!) {
+                auditLogs(filter: { traceId: { eq: $traceId } }) {
+                    items { traceId operationName isSuccess }
+                    totalCount
+                }
+            }
+            """;
+        var (result, _) = await reader.PostGqlRequest(query, new { traceId });
+        Assert.Null(result["errors"]);
+        var records = result["data"]!["auditLogs"]!["items"]!.AsArray();
+        Assert.Equal(2, records.Count);
+        Assert.All(records, row =>
+        {
+            Assert.Equal(traceId, row!["traceId"]!.GetValue<string>());
+            Assert.Equal(operation, row["operationName"]!.GetValue<string>());
+        });
+        Assert.Equal([false, true], records.Select(row => row!["isSuccess"]!.GetValue<bool>()).Order().ToArray());
+        await WriteEvidence(nameof(Request_trace_id_links_the_http_response_and_the_persisted_audit_fields),
+            new { request, traceId, query }, result, ReadOperationLogs(operation));
+    }
+
+    [Fact]
+    public async Task NoLog_skips_tracing_but_keeps_the_request_id_and_audit_record()
+    {
+        using var client = SuperAdminClient;
+        var operation = "auditNoLog" + Guid.NewGuid().ToString("N");
+        var request = new { query = $"query {operation} @noLog {{ auditRead(marker: \"quiet\") }}" };
+        using var response = await client.PostAsJsonAsync("/graphql", request);
+        var body = JsonNode.Parse(await response.Content.ReadAsStringAsync())!;
+        Assert.Null(body["errors"]);
+        Assert.Null(body["extensions"]?["tracing"]);
+        Assert.Equal("quiet", body["data"]!["auditRead"]!.GetValue<string>());
+        var traceId = Assert.Single(response.Headers.GetValues("X-Trace-Id"));
+        Assert.Matches("^[0-9a-f]{32}$", traceId);
+        var logs = ReadOperationLogs(operation);
+        Assert.Equal(traceId, Assert.Single(logs).TraceId);
+        await WriteEvidence(nameof(NoLog_skips_tracing_but_keeps_the_request_id_and_audit_record), new { request, traceId }, body, logs);
+    }
+
+    [Fact]
     public async Task QueryAuditLogsShouldWork()
     {
         var logId = ObjectId.GenerateNewId().ToString();
@@ -78,7 +137,7 @@ public class AuditLogsApiTests : TestsBase
         var query = """
             query($id: String!) {
                 auditLogs(filter: { id: { eq: $id } }, take: 10) {
-                    items { id operationName isSuccess }
+                    items { id traceId operationName isSuccess }
                     totalCount
                 }
             }
@@ -88,6 +147,7 @@ public class AuditLogsApiTests : TestsBase
         responseString.ShouldNotContain("errors");
         responseData["data"]["auditLogs"]["totalCount"].GetValue<int>().ShouldBe(1);
         responseData["data"]["auditLogs"]["items"]!.AsArray().Single()!["id"]!.GetValue<string>().ShouldBe(logId);
+        Assert.Null(responseData["data"]!["auditLogs"]!["items"]![0]!["traceId"]);
         await WriteEvidence(nameof(QueryAuditLogsShouldWork), new { query, variables }, responseData, ReadOperationLogs(operation));
     }
 
@@ -252,7 +312,7 @@ public class AuditLogsApiTests : TestsBase
                 logCount = logs.Length,
                 logs = logs.Select(log => new
                 {
-                    log.Id, log.OperationName, operationType = log.OperationType.ToString(), log.IsSuccess,
+                    log.Id, log.TraceId, log.OperationName, operationType = log.OperationType.ToString(), log.IsSuccess,
                     log.Variables, log.Result,
                 }).ToArray(),
             },

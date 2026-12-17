@@ -11,24 +11,8 @@ mutation authenticate($request: AuthenticateRequest!) {
   }
 }
 
-mutation registerAndSignIn($registerRequest: RegisterUserRequest!, $authenticateRequest: AuthenticateRequest!) {
-  register(request: $registerRequest)
-  authenticate(request: $authenticateRequest) {
-    userId
-    user {
-      id
-      ... on User {
-        roleNames
-        roleIds
-        permissions
-        avatarFile {
-          url
-        }
-      }
-      phoneNumber
-      email
-      username
-    }
+mutation registerAndSignIn($request: RegisterUserRequest!) {
+  register(request: $request) {
     token
   }
 }

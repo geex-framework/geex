@@ -1,4 +1,5 @@
-﻿using System;
+using System;
+using System.Diagnostics;
 using System.Text.Json.Nodes;
 using System.Collections.Generic;
 using System.Linq;
@@ -30,10 +31,9 @@ namespace Geex.Extensions.AuditLogs
                 descriptor.Use((next, directive) => async context =>
                 {
                     var user = context.Service<ICurrentUser>();
+                    var traceId = Activity.Current?.TraceId.ToString();
                     var operationType = context.Operation.Type;
                     var operationName = context.Operation.Name;
-                    var operation = context.Operation.Document.ToString();
-                    var variables = context.Variables.ToJson();
                     var clientIp = context.Service<IHttpContextAccessor>()?.HttpContext?.Connection.RemoteIpAddress?.ToString();
                     var reportedErrors = new List<IError>();
                     var hadErrorState = context.LocalContextData.TryGetValue(AuditErrorListener.ContextKey, out var previousErrors);
@@ -57,16 +57,18 @@ namespace Geex.Extensions.AuditLogs
 
                     try
                     {
+                        var data = new GraphQlLogData(context.Operation.Document, context.Operation.Definition);
                         using var uow = new GeexDbContext(context.RequestServices);
                         var logEntry = new AuditLog
                         {
+                            TraceId = traceId,
                             OperationType = operationType,
                             OperationName = operationName,
                             OperatorId = user.UserId,
-                            Operation = operation,
-                            Variables = JsonNode.Parse(variables),
+                            Operation = data.Query,
+                            Variables = JsonNode.Parse(data.ProtectJson(context.Variables.ToJson())),
                             ClientIp = clientIp,
-                            Result = JsonNode.Parse(failure != null
+                            Result = JsonNode.Parse(data.ProtectJson(failure != null
                                 ? failure.ToExceptionModel().ToJson()
                                 : reportedErrors.Count > 0
                                     ? reportedErrors.Select(error => new
@@ -76,7 +78,7 @@ namespace Geex.Extensions.AuditLogs
                                         Path = error.Path?.ToString(),
                                         error.Extensions,
                                     }).ToJson()
-                                    : context.Result.ToJson()),
+                                    : context.Result.ToJson())),
                             IsSuccess = failure == null && !context.HasErrors,
                         };
                         uow.Attach(logEntry);
@@ -84,7 +86,7 @@ namespace Geex.Extensions.AuditLogs
                     }
                     catch (Exception error)
                     {
-                        context.Service<ILogger<AuditDirectiveType>>().LogError(error, "AuditLog failed with exception.");
+                        context.Service<ILogger<AuditDirectiveType>>().LogError(error, "AuditLog failed for {OperationName} on trace {TraceId}.", operationName, traceId);
                     }
                 });
 

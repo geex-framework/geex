@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Linq;
 using System.Security.Claims;
 using Geex.Extensions.Authentication.Core.Entities;
+using Geex.Extensions.Authentication.Core.Utils;
 using Microsoft.Extensions.DependencyInjection;
 using Volo.Abp;
 
@@ -57,7 +58,7 @@ namespace Geex.Extensions.Authentication
 
                 var session = _uow.Query<UserSession>()
                     .FirstOrDefault(x => x.UserId == UserId && x.LoginProvider == provider);
-                return _session = session == null ? null : _uow.Attach(session);
+                return _session = session != null && session.Matches(ClaimsIdentity) ? session : null;
             }
         }
 

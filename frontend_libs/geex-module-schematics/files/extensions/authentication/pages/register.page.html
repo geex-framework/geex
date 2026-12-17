@@ -165,11 +165,11 @@
                         class="captcha-button"
                         nzType="default"
                         (click)="getCaptcha()"
-                        [disabled]="count() > 0 || submitting()"
-                        [nzLoading]="mutation.pending() && !submitting()">
+                        [disabled]="sms.remaining() > 0 || submitting()"
+                        [nzLoading]="sms.pending()">
                   <span class="button-content">
-                    @if (count() > 0) {
-                    {{ I18N.Authentication.register.resendIn.replace("{seconds}", count().toString()) }}
+                    @if (sms.remaining() > 0) {
+                    {{ I18N.Authentication.register.resendIn.replace("{seconds}", sms.remaining().toString()) }}
                     } @else {
                     {{ I18N.Authentication.register.getCaptcha }}
                     }
@@ -187,7 +187,7 @@
                   nzType="primary"
                   type="submit"
                   nzSize="large"
-                  [disabled]="mutation.pending()" [nzLoading]="submitting()">
+                  [disabled]="sms.pending() || submitting()" [nzLoading]="submitting()">
             <span class="button-content">
               <i nz-icon
                  nzType="user-add"

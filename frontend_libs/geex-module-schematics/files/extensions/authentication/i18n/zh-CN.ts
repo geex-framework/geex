@@ -61,8 +61,6 @@ export default {
     loginFailed: "登录失败",
     wechatLoadFailed: "微信登录组件加载失败",
     refreshCaptcha: "点击刷新验证码",
-    captchaInvalid: "验证码错误, 请重试",
-    captchaLoadFailed: "验证码加载失败",
   },
   register: {
     formTitle: "用户注册",
@@ -89,7 +87,6 @@ export default {
       phoneInvalid: "手机号格式错误！",
       captchaRequired: "请输入验证码！",
       requestCode: "请先获取短信验证码.",
-      invalidCode: "短信验证码错误或已过期.",
     },
   },
   linkAccount: {

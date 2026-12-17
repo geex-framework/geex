@@ -31,19 +31,39 @@ public class LogRedactionTests
     public void ProtectsLiteralsVariableAliasesDefaultsAndFragmentResponses()
     {
         var doc = Utf8GraphQLParser.Parse("""
-            mutation Example($p: String = "sentinel-default") {
-              login: authenticate(request: {password: $p, label: "public"}) { ...Session }
-              validateCaptcha(request: {captchaCode: "sentinel-inline", captchaKey: "sentinel-key"})
+            mutation Example($p: String! = "sentinel-default") {
+              login: authenticate(request: {
+                userIdentifier: "sentinel-user",
+                password: $p,
+                captchaCode: "sentinel-inline",
+                captchaKey: "sentinel-key"
+              }) { ...Session }
             }
-            fragment Session on UserSession { alias: token name }
+            fragment Session on UserSession { alias: token name: userId }
             """);
         var log = new GraphQlLogData(doc, doc.Definitions.OfType<OperationDefinitionNode>().Single());
         var request = LogRedaction.Serialize(log.Protect(new { log.Query, variables = new { p = "sentinel-password" } }));
         var response = LogRedaction.Serialize(log.Protect(new { login = new { alias = "sentinel-token", name = "Alice" } }));
-        Assert.Contains("public", request);
+        Assert.Contains("authenticate", request);
         Assert.Contains("Alice", response);
         Assert.DoesNotContain("sentinel", request + response);
         Assert.Contains("sentinel-inline", doc.ToString());
+    }
+
+    [Fact]
+    public void CaptchaAndFederatedLoginCodesAreProtectedInAuditPayloads()
+    {
+        var doc = Utf8GraphQLParser.Parse("""
+            mutation Login($ticket: String!) {
+              federateAuthenticate(request: {code: $ticket}) { token }
+              generateCaptcha(request: {purpose: PASSWORD_LOGIN}) { key }
+            }
+            """);
+        var log = new GraphQlLogData(doc, doc.Definitions.OfType<OperationDefinitionNode>().Single());
+        Assert.DoesNotContain("sentinel", log.ProtectJson("""{"ticket":"sentinel-ticket"}"""));
+        var captcha = log.ProtectJson("""{"Key":"sentinel-key","Code":"sentinel-value","Purpose":"PasswordLogin"}""");
+        Assert.DoesNotContain("sentinel", captcha);
+        Assert.Contains("PasswordLogin", captcha);
     }
 
     [Fact]

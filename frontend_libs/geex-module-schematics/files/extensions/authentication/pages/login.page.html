@@ -69,7 +69,7 @@
         <!-- 用户登录标签页 -->
         <nz-tab [nzTitle]="I18N.Authentication.login.tabAccount">
           <form nz-form
-                [formGroup]="form"
+                [formGroup]="form" [attr.inert]="submitting() ? '' : null"
                 (ngSubmit)="submit()"
                 #loginForm="ngForm"
                 class="auth-form login-tab-body">
@@ -103,7 +103,6 @@
               </nz-input-group>
             </div>
 
-            <!-- 图形验证码 (与注册页短信验证码同一布局: input-group + nz-button) -->
             <div class="form-group">
               <label class="input-label">{{ I18N.Authentication.fields.captcha }}</label>
               <div class="captcha-row">
@@ -123,13 +122,13 @@
                         nzType="default"
                         nzSize="large"
                         class="captcha-button"
-                        (click)="refreshImageCaptcha()"
-                        [nzLoading]="captchaLoading()"
-                        [disabled]="captchaLoading()"
+                        (click)="imageCaptcha.reload()"
+                        [nzLoading]="imageCaptcha.loading()"
+                        [disabled]="submitting() || imageCaptcha.loading()"
                         [attr.title]="I18N.Authentication.login.refreshCaptcha"
                         [attr.aria-label]="I18N.Authentication.login.refreshCaptcha">
-                  @if (captchaImageBase64) {
-                  <img [src]="captchaImageBase64"
+                  @if (imageCaptcha.image()) {
+                  <img [src]="imageCaptcha.image()"
                        [alt]="I18N.Authentication.fields.captcha" />
                   } @else {
                   <span class="button-content">{{ I18N.Authentication.login.refreshCaptcha }}</span>
@@ -158,7 +157,7 @@
                     [nzLoading]="submitting()"
                     nzSize="large"
                     class="auth-button"
-                    [disabled]="!loginForm.form.valid">
+                    [disabled]="submitting() || !loginForm.form.valid || !imageCaptcha.key()">
               <span class="button-content">
                 <i nz-icon
                    style="display: inline-block;"

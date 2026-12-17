@@ -6,12 +6,12 @@ using System.Security.Cryptography;
 using System.Security.Cryptography.X509Certificates;
 using System.Threading.Tasks;
 
-using Geex.Extensions.Authentication.Core.Providers;
 using Geex.Extensions.Authentication.Core.Utils;
 
 using HotChocolate.AspNetCore;
 
 using Microsoft.AspNetCore.Authentication;
+using Microsoft.AspNetCore;
 using Microsoft.AspNetCore.Authentication.JwtBearer;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Identity;
@@ -24,6 +24,8 @@ using MongoDB.Driver;
 using MongoDB.Entities;
 
 using OpenIddict.Abstractions;
+using OpenIddict.Server;
+using OpenIddict.Validation;
 
 using Volo.Abp;
 using Volo.Abp.DependencyInjection;
@@ -179,6 +181,14 @@ namespace Geex.Extensions.Authentication
                     }
 
                     options.DisableAccessTokenEncryption();
+                    options.AddEventHandler<OpenIddictServerEvents.ValidateTokenContext>(handler =>
+                        handler.SetOrder(int.MaxValue).UseInlineHandler(async context =>
+                        {
+                            if (context.EndpointType == OpenIddictServerEndpointType.Introspection &&
+                                context.Principal != null && !SessionBinding.IsClient(context.Principal) &&
+                                !await SessionBinding.IsCurrentAsync(context.Transaction.GetHttpRequest()!.HttpContext, context.Principal))
+                                context.Reject(OpenIddictConstants.Errors.InvalidToken);
+                        }));
 
                     options.SetAccessTokenLifetime(TimeSpan.FromSeconds(moduleOptions.TokenExpireInSeconds));
                     options.Configure(x =>
@@ -194,6 +204,13 @@ namespace Geex.Extensions.Authentication
                 {
                     options.UseLocalServer();
                     options.UseAspNetCore();
+                    options.AddEventHandler<OpenIddictValidationEvents.ProcessAuthenticationContext>(handler =>
+                        handler.SetOrder(int.MaxValue).UseInlineHandler(async context =>
+                        {
+                            if (context.AccessTokenPrincipal is { } principal && !SessionBinding.IsClient(principal) &&
+                                !await SessionBinding.IsCurrentAsync(context.Transaction.GetHttpRequest()!.HttpContext, principal))
+                                context.Reject(OpenIddictConstants.Errors.InvalidToken);
+                        }));
                 });
 
             return (cert, signCredentials);
@@ -384,7 +401,6 @@ namespace Geex.Extensions.Authentication
         {
             services.AddScoped<ICurrentUser, CurrentUser>();
             services.AddScoped<IClaimsTransformation, GeexClaimsTransformation>();
-            services.AddTransient<ILoginProvider, LocalLoginProvider>();
 
             var tokenValidationParameters = new TokenValidationParameters();
             ConfigTokenValidationParameters(tokenValidationParameters, cert, moduleOptions, geexCoreModuleOptions);
@@ -418,7 +434,11 @@ namespace Geex.Extensions.Authentication
                 .AddScheme<JwtBearerOptions, LocalAuthHandler>(LocalAuthHandler.SchemeName, LocalAuthHandler.SchemeName, ConfigJwtBearerOptions)
                 .AddScheme<AuthenticationSchemeOptions, SuperAdminAuthHandler>(SuperAdminAuthHandler.SchemeName, SuperAdminAuthHandler.SchemeName, x => { })
                 .AddJwtBearer()
-                .AddCookie();
+                .AddCookie(options => options.Events.OnValidatePrincipal = async context =>
+                {
+                    if (!await SessionBinding.IsCurrentAsync(context.HttpContext, context.Principal))
+                        context.RejectPrincipal();
+                });
 
             services.AddSingleton<UserTokenGenerateOptions>(serviceProvider =>
             {

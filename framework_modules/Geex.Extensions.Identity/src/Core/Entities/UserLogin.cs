@@ -1,9 +1,15 @@
 using System.Collections.Generic;
 using System.Linq;
 using System.Security.Claims;
+using System;
+using System.Threading;
+using System.Threading.Tasks;
 using Geex.Extensions.Authentication;
 using Geex.MultiTenant;
 using Geex.Storage;
+using Microsoft.Extensions.DependencyInjection;
+using MongoDB.Bson.Serialization;
+using MongoDB.Driver;
 
 namespace Geex.Extensions.Identity.Core.Entities
 {
@@ -38,13 +44,34 @@ namespace Geex.Extensions.Identity.Core.Entities
             LoginProviderClaims = providerClaims.Select(x => new UserClaim(x.Type, x.Value)).ToList();
         }
 
+        internal static async Task EnsureLocalAsync(IUnitOfWork uow, User user, CancellationToken cancellationToken)
+        {
+            var now = DateTimeOffset.UtcNow;
+            var login = await uow.DbContext.Collection<UserLogin>().FindOneAndUpdateAsync(uow.DbContext.Session,
+                Builders<UserLogin>.Filter.Where(x => x.TenantCode == user.TenantCode && x.LoginProvider == LoginProviderEnum.Local && x.LoginProviderId == user.Id),
+                Builders<UserLogin>.Update
+                    .SetOnInsert(BsonSerializer.LookupDiscriminatorConvention(typeof(UserLogin)).ElementName,
+                        BsonClassMap.LookupClassMap(typeof(UserLogin)).Discriminator)
+                    .SetOnInsert(x => x.CreatedOn, now)
+                    .SetOnInsert(x => x.ModifiedOn, now)
+                    .SetOnInsert(x => x.UserId, user.Id)
+                    .SetOnInsert(x => x.LoginProviderClaims, []),
+                new FindOneAndUpdateOptions<UserLogin> { IsUpsert = true, ReturnDocument = ReturnDocument.After },
+                cancellationToken);
+            if (login.UserId != user.Id)
+                throw new BusinessException(GeexExceptionType.ValidationFailed, message: "该登录已绑定其他用户.");
+        }
+
         public static UserLogin? Find(
             IUnitOfWork uow,
             LoginProviderEnum provider,
             string loginProviderId)
         {
-            return uow.Query<UserLogin>()
-                .FirstOrDefault(x => x.LoginProvider == provider && x.LoginProviderId == loginProviderId);
+            var tenant = uow.ServiceProvider.GetService<ICurrentTenant>()?.Code;
+            var logins = uow.Query<UserLogin>().Where(x => x.LoginProvider == provider && x.LoginProviderId == loginProviderId);
+            return string.IsNullOrEmpty(tenant)
+                ? logins.FirstOrDefault(x => x.TenantCode == null || x.TenantCode == "")
+                : logins.FirstOrDefault(x => x.TenantCode == tenant);
         }
 
         public static User? FindUser(

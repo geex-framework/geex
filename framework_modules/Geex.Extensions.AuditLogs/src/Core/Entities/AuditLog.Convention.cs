@@ -1,4 +1,4 @@
-﻿using HotChocolate.Types;
+using HotChocolate.Types;
 using MongoDB.Bson.Serialization;
 
 namespace Geex.Extensions.AuditLogs.Core.Entities;
@@ -13,6 +13,7 @@ public partial class AuditLog
             map.AutoMap();
             indexConfig.MapEntityDefaultIndex();
             indexConfig.MapIndex(x => x.Descending(o => o.OperatorId));
+            indexConfig.MapIndex(x => x.Ascending(o => o.TraceId));
             indexConfig.MapIndex(x => x.Hashed(o => o.IsSuccess));
             indexConfig.MapIndex(x => x.Hashed(o => o.ClientIp));
             indexConfig.MapIndex(x => x.Hashed(o => o.OperationType));
@@ -28,6 +29,7 @@ public partial class AuditLog
             descriptor.ConfigEntity();
             descriptor.Field(x => x.OperatorId);
             descriptor.Field(x => x.OperationType);
+            descriptor.Field(x => x.TraceId);
             descriptor.Field(x => x.OperationName);
             descriptor.Field(x => x.Operation);
             descriptor.Field(x => x.Variables);

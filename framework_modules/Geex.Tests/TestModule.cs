@@ -4,6 +4,7 @@ using Geex.Extensions.Authentication;
 using Geex.Extensions.Authentication.Wechat;
 using Geex.Extensions.Authentication.Wechat.Core;
 using Geex.Extensions.Captcha;
+using Geex.Extensions.Messaging;
 using Geex.Extensions.MultiTenant;
 using Geex.Extensions.Payments;
 using Geex.Tests.FeatureTests;
@@ -39,6 +40,7 @@ public class TestModule : GeexEntryModule<TestModule>
         context.Services.AddSingleton<ISchema>((sp) => builder.BuildSchemaAsync().GetAwaiter().GetResult());
         context.Services.AddJob<TestStatefulCronJob>("* * * * * *");
         context.Services.AddScoped<ILoginProvider, TestLoginProvider>();
+        context.Services.DecorateRegistered<ISmsSender>((_, inner) => new TestSmsSender(inner));
         _ = TestLoginProviders.TestExternal;
 
         context.Services.RemoveAll<IWechatApiClient>();

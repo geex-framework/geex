@@ -13,10 +13,15 @@ export function createAuditLogsModule(injector: Injector): AuditLogsModule {
       deleteAuditLogs: GQL_DELETE_AUDIT_LOGS,
     },
     async loadAuditLogs(options = {}) {
+      const traceId = options.traceId?.trim();
       const res = await firstValueFrom(
         apollo().query({
           query: GQL_AUDIT_LOGS,
-          variables: { skip: options.skip ?? 0, take: options.take ?? 20 },
+          variables: {
+            skip: options.skip ?? 0,
+            take: options.take ?? 20,
+            filter: traceId ? { traceId: { eq: traceId } } : undefined,
+          },
           fetchPolicy: "no-cache",
         }),
       );

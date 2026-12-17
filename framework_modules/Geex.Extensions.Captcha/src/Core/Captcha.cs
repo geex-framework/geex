@@ -1,10 +1,7 @@
 using System;
-using System.Collections.Generic;
-using System.IO;
-using System.Linq;
+using System.Security.Cryptography;
 using System.Text;
 using HotChocolate.Types;
-using MongoDB.Bson;
 using Volo.Abp;
 
 namespace Geex.Extensions.Captcha.Core;
@@ -24,15 +21,13 @@ public abstract class Captcha
     public string Code { get; init; } = string.Empty;
     public CaptchaType CaptchaType { get; init; }
 
-    protected Captcha(string code, string key)
+    protected Captcha(string code)
     {
         Code = code;
-        Key = key;
     }
 
     protected Captcha(CaptchaType captchaType = CaptchaType.Number, int captchaLength = 4)
     {
-        Key = ObjectId.GenerateNewId().ToString();
         CaptchaType = captchaType;
         Code = captchaType switch
         {
@@ -43,18 +38,9 @@ public abstract class Captcha
         };
     }
 
-    public string Key { get; init; } = string.Empty;
+    public string Key { get; init; } = RandomNumberGenerator.GetHexString(32, lowercase: true);
 
-    protected static string GetRandomNums(int length)
-    {
-        var numArray = new int[length];
-        for (var index = 0; index < length; ++index)
-        {
-            numArray[index] = RandomHelper.GetRandom(0, 10);
-        }
-
-        return numArray.AsEnumerable().Select(x => x.ToString()).JoinAsString("");
-    }
+    protected static string GetRandomNums(int length) => RandomNumberGenerator.GetString("0123456789", length);
 
     protected string GetRandomLetters(int length)
     {

@@ -31,6 +31,17 @@ export type AuthenticationWechatRenderOverrides = Partial<GeexAuthenticationWech
   state?: string;
 };
 
+export type RegisterAndLinkLoginRequest = {
+  userLoginLinkToken: string;
+  username: string;
+  password: string;
+  email?: string;
+  nickname?: string;
+} & (
+  | { phoneNumber: string; captchaKey: string; captchaCode: string }
+  | { phoneNumber?: undefined; captchaKey?: undefined; captchaCode?: undefined }
+);
+
 export interface AuthenticationWechatModule extends GeexModule<{
   getConfig(overrides?: Partial<GeexAuthenticationWechatOptions>): GeexAuthenticationWechatOptions;
   buildAuthorizeUrl(overrides?: AuthenticationWechatRenderOverrides): string;
@@ -41,14 +52,7 @@ export interface AuthenticationWechatModule extends GeexModule<{
     userLoginLinkToken: string,
     context?: { headers?: Record<string, string> },
   ): Promise<{ token?: string | null; userId: string; loginProvider: string }>;
-  registerAndLinkLogin(params: {
-    userLoginLinkToken: string;
-    username: string;
-    password: string;
-    phoneNumber?: string;
-    email?: string;
-    nickname?: string;
-  }): Promise<{ token?: string | null; userId: string; loginProvider: string }>;
+  registerAndLinkLogin(params: RegisterAndLinkLoginRequest): Promise<{ token?: string | null; userId: string; loginProvider: string }>;
   establishSession(options: EstablishSessionOptions): void;
   loginWithMiniProgramCode(code: string, returnUrl?: string): Promise<ResolveLoginResult>;
 }> {}

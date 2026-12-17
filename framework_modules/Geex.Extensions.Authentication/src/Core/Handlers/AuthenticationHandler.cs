@@ -13,25 +13,33 @@ namespace Geex.Extensions.Authentication.Core.Handlers
         private readonly IUnitOfWork _uow;
         private readonly GeexJwtSecurityTokenHandler _tokenHandler;
         private readonly UserTokenGenerateOptions _userTokenGenerateOptions;
+        private readonly AuthenticationModuleOptions _options;
 
         public AuthenticationHandler(
             IUnitOfWork uow,
             GeexJwtSecurityTokenHandler tokenHandler,
-            UserTokenGenerateOptions userTokenGenerateOptions)
+            UserTokenGenerateOptions userTokenGenerateOptions,
+            AuthenticationModuleOptions options)
         {
             _uow = uow;
             _tokenHandler = tokenHandler;
             _userTokenGenerateOptions = userTokenGenerateOptions;
+            _options = options;
         }
 
         public async Task<UserSession> Handle(AuthenticateRequest request, CancellationToken cancellationToken)
         {
-            if (request.UserIdentifier is GeexConstants.SuperAdminId or GeexConstants.SuperAdminName)
+            var identifier = request.UserIdentifier?.Trim() ?? string.Empty;
+            if (_options.RequirePasswordLoginCaptcha)
+            {
+                await _uow.RequireCaptchaAsync(CaptchaPurpose.PasswordLogin, identifier, request.CaptchaKey, request.CaptchaCode, cancellationToken);
+            }
+            if (identifier is GeexConstants.SuperAdminId or GeexConstants.SuperAdminName)
             {
                 _uow.DbContext.DisableAllDataFilters();
             }
             var users = _uow.Query<IAuthUser>();
-            var user = users.MatchUserIdentifier(request.UserIdentifier?.Trim());
+            var user = users.MatchUserIdentifier(identifier);
             if (user == default || !user.CheckPassword(request.Password))
             {
                 throw new BusinessException(GeexExceptionType.NotFound, message: "用户名或者密码不正确");

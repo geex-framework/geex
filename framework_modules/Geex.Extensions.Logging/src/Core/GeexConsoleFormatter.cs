@@ -1,4 +1,5 @@
-﻿using System;
+using System;
+using System.Diagnostics;
 using System.Globalization;
 using System.IO;
 using Microsoft.Extensions.Logging;
@@ -49,7 +50,7 @@ namespace Geex.Extensions.Logging
             _ => DefaultForegroundColor
         };
 
-        public override void Write<TState>(in LogEntry<TState> logEntry, IExternalScopeProvider scopeProvider, TextWriter writer)
+        public override void Write<TState>(in LogEntry<TState> logEntry, IExternalScopeProvider? scopeProvider, TextWriter writer)
         {
             string message = logEntry.Formatter(logEntry.State, logEntry.Exception);
 
@@ -66,6 +67,8 @@ namespace Geex.Extensions.Logging
 
             // Add log level, UTC DateTime in ISO 8601 format and class name
             writer.Write($"{DateTime.Now.ToString("yyyy-MM-ddTHH:mm:ss.fff", CultureInfo.InvariantCulture)} [{logLevelString}] [{className}] ");
+
+            if (Activity.Current is { } activity) writer.Write($"[traceId={activity.TraceId}] ");
 
             // Add the message
             if (!string.IsNullOrEmpty(message))

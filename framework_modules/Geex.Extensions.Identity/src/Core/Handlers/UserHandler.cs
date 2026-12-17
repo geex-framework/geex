@@ -6,7 +6,6 @@ using System.Threading.Tasks;
 using Geex.Extensions.Authentication;
 using Geex.Extensions.Identity.Core.Entities;
 using Geex.Extensions.Identity.Requests;
-using Geex.Extensions.Requests.Accounting;
 using MediatX;
 
 using Microsoft.AspNetCore.Identity;
@@ -26,7 +25,6 @@ namespace Geex.Extensions.Identity.Core.Handlers
         IRequestHandler<ResetUserPasswordRequest, IUser>,
         IRequestHandler<DeleteUserRequest, bool>,
         IRequestHandler<ChangePasswordRequest, IUser>,
-        IRequestHandler<RegisterUserRequest, IUser>,
         IEventHandler<UserOrgChangedEvent>,
         IEventHandler<OrgCodeChangedEvent>,
         ICommonHandler<IUser, User>,
@@ -219,6 +217,7 @@ namespace Geex.Extensions.Identity.Core.Handlers
         public async Task<bool> Handle(DeleteUserRequest request, CancellationToken cancellationToken)
         {
             var user = Uow.Query<IUser>().GetById(request.Id);
+            await user.RevokeSessionsAsync(cancellationToken);
             await user.DeleteAsync();
             return true;
         }
@@ -248,28 +247,6 @@ namespace Geex.Extensions.Identity.Core.Handlers
             user.ChangePassword(request.OriginPassword, request.NewPassword);
             await user.RevokeSessionsAsync(cancellationToken);
             return user;
-        }
-
-
-
-        /// <summary>Handles a request</summary>
-        /// <param name="request">The request</param>
-        /// <param name="cancellationToken">Cancellation token</param>
-        /// <returns>Response from the request</returns>
-        public virtual async Task<IUser> Handle(RegisterUserRequest request, CancellationToken cancellationToken)
-        {
-            return await this.Uow.Request(new CreateUserRequest
-            {
-                Username = request.Username,
-                IsEnable = true,
-                Email = request.Email,
-                RoleIds = new List<string>(),
-                OrgCodes = new List<string>(),
-                AvatarFileId = null,
-                Claims = new List<UserClaim>(),
-                PhoneNumber = request.PhoneNumber,
-                Password = request.Password
-            }, cancellationToken);
         }
     }
 }

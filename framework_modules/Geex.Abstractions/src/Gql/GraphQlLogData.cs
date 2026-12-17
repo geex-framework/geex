@@ -13,6 +13,7 @@ internal sealed class GraphQlLogData
     private readonly Dictionary<string, string> _aliases = new(StringComparer.Ordinal);
     internal string Query { get; }
     internal LogRedaction.Payload Protect(object data) => new(data, _names, _aliases);
+    internal string ProtectJson(string json) => LogRedaction.Json(json, _names, aliases: _aliases);
 
     internal GraphQlLogData(DocumentNode document, OperationDefinitionNode operation)
     {
@@ -28,7 +29,8 @@ internal sealed class GraphQlLogData
                  || f.Value is EnumValueNode key && LogRedaction.IsSensitive(key.Value))))
                 foreach (var field in obj.Fields.Where(f => LogRedaction.IsValue(f.Name.Value))) pairedValues.Add(field);
         }
-        if (fields.Any(f => f.Name.Value is "resolveLogin" or "linkLogin" or "registerAndLinkLogin"))
+        if (fields.Any(f => f.Name.Value is "resolveLogin" or "linkLogin" or "registerAndLinkLogin"
+                or "federateAuthenticate" or "generateCaptcha"))
             _names.Add("code");
         if (fields.Any(f => f.Name.Value == "generateCaptcha"))
             _names.Add("key");

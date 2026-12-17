@@ -6,18 +6,9 @@ import { firstValueFrom, map } from "rxjs";
 import { guardedSignal } from "@geexcode/geex-angular";
 import type { AuthenticationModule } from "./authentication.types";
 
-const GQL_FEDERATE_AUTH: TypedDocumentNode<{ federateAuthenticate: { user: User } }, { code: string; loginProvider: string }> = gql`mutation federateAuthenticate(
-  $code: String!
-  $loginProvider: LoginProviderEnum!
-) {
-  federateAuthenticate(
-    request: { code: $code, loginProvider: $loginProvider }
-  ) {
-    token
-    loginProvider
-    userId
-    name
-    user {
+const GQL_CURRENT_USER: TypedDocumentNode<{ currentUser: User | null }, Record<string, never>> = gql`
+  query currentUser {
+    currentUser {
       id
       username
       nickname
@@ -56,7 +47,6 @@ const GQL_FEDERATE_AUTH: TypedDocumentNode<{ federateAuthenticate: { user: User 
       }
     }
   }
-}
 `;
 
 export function createAuthenticationModule(injector: Injector): AuthenticationModule {
@@ -93,28 +83,20 @@ export function createAuthenticationModule(injector: Injector): AuthenticationMo
     async loadUserData(): Promise<User | undefined> {
       const oAuthService = injector.get(OAuthService);
       try {
-        // Always discover: issuer alignment is required for id_token / userinfo, not only endpoint URLs.
         await oAuthService.loadDiscoveryDocument();
         if (!oAuthService.hasValidAccessToken()) {
           return undefined;
         }
         await oAuthService.loadUserProfile();
-        const profile = oAuthService.getIdentityClaims() as { login_provider?: string } | null;
-        if (!profile?.login_provider) {
-          return undefined;
-        }
         return await firstValueFrom(
           injector
             .get(Apollo)
-            .mutate({
-              mutation: GQL_FEDERATE_AUTH,
+            .query({
+              query: GQL_CURRENT_USER,
+              fetchPolicy: "no-cache",
               errorPolicy: "none",
-              variables: {
-                code: oAuthService.getAccessToken(),
-                loginProvider: profile.login_provider,
-              },
             })
-            .pipe(map(res => res?.data?.federateAuthenticate.user)),
+            .pipe(map(res => res.data?.currentUser ?? undefined)),
         );
       } catch (err) {
         console.error(err);

@@ -1,8 +1,10 @@
-﻿// Copyright (c) .NET Foundation. All rights reserved.
+// Copyright (c) .NET Foundation. All rights reserved.
 // Licensed under the Apache License, Version 2.0. See License.txt in https://github.com/aspnet/Logging for license information.
 // https://github.com/aspnet/Logging/blob/2d2f31968229eddb57b6ba3d34696ef366a6c71b/src/Microsoft.Extensions.Logging.AzureAppServices/Internal/FileLoggerProvider.cs
 
+using System;
 using System.Collections.Generic;
+using System.Text;
 using System.IO;
 using System.Linq;
 using System.Threading;
@@ -46,25 +48,40 @@ namespace Geex.Extensions.Logging
         {
             Directory.CreateDirectory(_path);
 
-            foreach (var group in messages.GroupBy(GetGrouping))
+            foreach (var group in messages.GroupBy(item => GetFullName(GetGrouping(item))))
             {
-                var fullName = GetFullName(group.Key);
-                var fileInfo = new FileInfo(fullName);
-                if (_maxFileSize > 0 && fileInfo.Exists && fileInfo.Length > _maxFileSize)
+                var pending = group.ToList();
+                try
                 {
-                    return;
-                }
-
-                using (var streamWriter = File.AppendText(fullName))
-                {
-                    foreach (var item in group)
+                    using var writer = File.AppendText(group.Key);
+                    if (_maxFileSize is { } limit)
                     {
-                        await streamWriter.WriteAsync(item.Message);
+                        long remaining = limit - writer.BaseStream.Length;
+                        var rejected = new List<LogMessage>();
+                        pending.RemoveAll(item =>
+                        {
+                            var bytes = Encoding.UTF8.GetByteCount(item.Message);
+                            if (bytes > remaining)
+                            {
+                                rejected.Add(item);
+                                return true;
+                            }
+                            remaining -= bytes;
+                            return false;
+                        });
+                        if (rejected.Count > 0) RecordWriteFailure(rejected, "file_size");
                     }
+                    foreach (var item in pending)
+                        await writer.WriteAsync(item.Message.AsMemory(), cancellationToken).ConfigureAwait(false);
+                }
+                catch (Exception error) when (!cancellationToken.IsCancellationRequested)
+                {
+                    RecordWriteFailure(pending, "file", error);
                 }
             }
 
-            RollFiles();
+            try { RollFiles(); }
+            catch (Exception error) { RecordError("retention", error); }
         }
 
         private string GetFullName((int Year, int Month, int Day, int Hour, int Minute) group)

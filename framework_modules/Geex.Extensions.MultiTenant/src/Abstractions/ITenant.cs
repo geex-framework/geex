@@ -10,6 +10,8 @@ namespace Geex.MultiTenant
         public string Code { get; set; }
         public string Name { get; set; }
         public bool IsEnabled { get; set; }
+        [HotChocolate.GraphQLIgnore]
+        string? SessionStamp { get; }
         public JsonNode? ExternalInfo { get; set; }
     }
 }

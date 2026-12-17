@@ -6,7 +6,10 @@ namespace Geex.Gql.Types.Scalars
 {
     public class ChinesePhoneNumberType : RegexType
     {
-        private const string _validationPattern = "^[1]([3-9])[0-9]{9}$";
+        private const string _validationPattern = @"^1[3-9][0-9]{9}\z";
+
+        public static bool IsValid(string? phoneNumber) =>
+            phoneNumber != null && Regex.IsMatch(phoneNumber, _validationPattern);
 
         public ChinesePhoneNumberType()
           : this((string)"ChinesePhoneNumber", _validationPattern)

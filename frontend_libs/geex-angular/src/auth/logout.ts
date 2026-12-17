@@ -37,7 +37,7 @@ export class GeexAuthLogout {
     if (result.data?.cancelAuthentication !== true) throw new Error(this.I18N.Geex.session.logoutFailed);
     this.settings.setUser({});
     this.acl.set({});
-    this.oauth.logOut();
+    this.oauth.logOut({ client_id: this.oauth.clientId });
     await this.router.navigateByUrl(this.loginPath).then(() => {
       this.afterLoginNavigate();
     });

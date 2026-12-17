@@ -21,30 +21,12 @@ namespace Geex.Extensions.Authentication
            .FirstOrDefault(x => x.UserId == user.Id && x.LoginProvider == provider);
     }
 
-    public static async Task<UserSession> BeginSessionAsync(
+    public static Task<UserSession> BeginSessionAsync(
         this IAuthUser user,
         LoginProviderEnum provider,
         string token,
         CancellationToken cancellationToken = default)
-    {
-      foreach (var guard in user.DbContext.As<IUnitOfWork>().ServiceProvider.GetServices<IUserSessionGuard>())
-      {
-        await guard.BeforeStartAsync(user, provider, cancellationToken);
-      }
-
-      var session = user.GetSessionFromDb(provider);
-      if (session == null)
-      {
-        session = user.DbContext.As<IUnitOfWork>().Create(user.Id, provider, token);
-      }
-      else
-      {
-        session.Renew(token);
-      }
-
-      await session.InvalidateCacheAsync(cancellationToken);
-      return session;
-    }
+        => UserSession.StartAsync(user, provider, token, cancellationToken);
 
     public static LoginProviderEnum GetLoginProvider(this ClaimsIdentity? identity)
     {

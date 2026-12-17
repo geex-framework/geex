@@ -43,14 +43,7 @@ namespace Geex.Extensions.Authentication.Gql
         public async Task<bool> CancelAuthentication()
         {
             var session = _uow.GetCurrentUser()?.Session;
-            if (session == null)
-            {
-                return false;
-            }
-
-            await session.InvalidateCacheAsync();
-            await session.DeleteAsync();
-            return true;
+            return session != null && await session.RevokeAsync();
         }
 
         public async Task<UserSession> GeneratePersonalAccessToken(GeneratePersonalAccessTokenRequest request) =>

@@ -6,6 +6,13 @@ import { fileURLToPath } from "node:url";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 
+describe("GeexAuthLogout", () => {
+  it("identifies the configured client for post-logout redirect validation after cancellation", () => {
+    const source = fs.readFileSync(path.join(__dirname, "../auth/logout.ts"), "utf8");
+    assert.match(source, /cancelAuthentication !== true\) throw[\s\S]+oauth\.logOut\(\{ client_id: this\.oauth\.clientId \}\)/);
+  });
+});
+
 describe("GeexStartupService", () => {
   it("initializes debugger blocker from startup options", () => {
     const source = fs.readFileSync(path.join(__dirname, "geex-startup.service.ts"), "utf8");
@@ -30,7 +37,7 @@ describe("GeexStartupService", () => {
     assert.match(source, /resolveAuthUser/);
     assert.match(source, /readAuthUser/);
     assert.match(source, /defaultValue:\s*undefined/);
-    assert.match(source, /federateAuthenticate did not produce a user|geex\.authentication\.user\(\) missing after federateAuthenticate/);
+    assert.match(source, /currentUser did not resolve/);
   });
 
   it("loads discovery before tryLogin on OIDC callback", () => {
