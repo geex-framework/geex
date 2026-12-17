@@ -1,6 +1,7 @@
-﻿using Geex.Extensions.Identity;
+using Geex.Extensions.Identity;
 using Geex.Extensions.MultiTenant.Core;
 using Geex.Extensions.MultiTenant.Core.Providers;
+using Geex.Extensions.MultiTenant.Gql;
 using Geex.MultiTenant;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
@@ -15,6 +16,7 @@ namespace Geex.Extensions.MultiTenant
         public override void ConfigureServices(ServiceConfigurationContext context)
         {
             context.Services.AddMultiTenant();
+            SchemaBuilder.AddErrorFilter<TenantCodeErrorFilter>();
             context.Services.TryAddTransient<IExternalTenantSyncProvider, NoOpExternalTenantSyncProvider>();
             base.ConfigureServices(context);
         }

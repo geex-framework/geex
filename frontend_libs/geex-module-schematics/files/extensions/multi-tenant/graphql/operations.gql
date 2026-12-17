@@ -14,8 +14,8 @@ query tenants($skip: Int, $take: Int, $filter: ITenantFilterInput) {
   }
 }
 
-mutation toggleTenantAvailability($code: String!) {
-  toggleTenantAvailability(request: { code: $code })
+mutation setTenantAvailability($code: String!, $isEnabled: Boolean!) {
+  setTenantAvailability(request: { code: $code, isEnabled: $isEnabled })
 }
 
 mutation editTenant($code: String!, $name: String!) {

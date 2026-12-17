@@ -1,7 +1,6 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
 
-using EasyCronJob.Abstractions;
 using Geex.Extensions.BackgroundJob;
 using Geex.Extensions.BackgroundJob.Core;
 
@@ -21,8 +20,7 @@ namespace Microsoft.Extensions.DependencyInjection
         /// <exception cref="Exception"></exception>
         public static void AddJob<T>(this IServiceCollection services, string? cronExp = default) where T : CronJob<T>
         {
-            var jobType = typeof(T);
-            var jobName = jobType.Name;
+            var jobName = typeof(T).Name;
             var backgroundJobModuleOptions = services.GetSingletonInstance<BackgroundJobModuleOptions>();
             if (backgroundJobModuleOptions.Disabled)
             {
@@ -34,8 +32,7 @@ namespace Microsoft.Extensions.DependencyInjection
                 throw new Exception($"[{jobName}]未配置, 查找配置结点: [{nameof(BackgroundJobModuleOptions)}:{nameof(BackgroundJobModuleOptions.JobConfigs)}:{jobName}]");
             }
 
-            var register = typeof(CronJob<>).MakeGenericType(jobType).GetMethod(nameof(CronJob<CronJobService>.Register));
-            register.Invoke(null, new object[] { services, cronExp });
+            CronJob<T>.Register(services, cronExp);
         }
     }
 }
@@ -45,19 +42,16 @@ namespace Geex
 {
     public static class UowExtensions
     {
-        public static void ScheduleFireAndForgetTask(this IUnitOfWork uow, IFireAndForgetTask task, bool afterSaveChange, int? delay = default)
+        public static void ScheduleFireAndForgetTask(this IUnitOfWork uow, IFireAndForgetTask task, bool afterSaveChange, TimeSpan delay = default)
         {
             var taskScheduler = uow.ServiceProvider.GetRequiredService<FireAndForgetTaskScheduler>();
             if (afterSaveChange)
             {
-                uow.PostSaveChanges += async () =>
-                {
-                    taskScheduler.Schedule(task, delay);
-                };
+                uow.DbContext.AfterSave((typeof(FireAndForgetTaskScheduler), task.Id), () => taskScheduler.Schedule(task, delay));
             }
             else
             {
-                taskScheduler.Schedule(task, delay);
+                _ = taskScheduler.Schedule(task, delay);
             }
         }
     }

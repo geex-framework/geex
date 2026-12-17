@@ -374,6 +374,73 @@ function pickModuleI18n(language) { return { Settings: settings.i18n[language] }
   }
 });
 
+it("opens the generated background job history in a dismissible modal", async () => {
+  const runner = new SchematicTestRunner("geex-module-schematics", collectionPath);
+  const tree = await runner.runSchematic("add-module", { name: "background-job", path: "src/app/modules" }, createAppTree());
+  const html = tree.read("src/app/modules/background-job/pages/job-state-list.page.html").toString("utf8");
+  const source = tree.read("src/app/modules/background-job/pages/job-state-list.page.ts").toString("utf8");
+  assert.doesNotMatch(source, /index: "jobName"[^}]*className: "text-center"/);
+  assert.match(source, /index: "cron"[^}]*className: "text-center"/);
+  assert.match(source, /index: "isSuccess"[^}]*className: "text-center"/);
+  assert.doesNotMatch(source, /index: "message"[^}]*className: "text-center"/);
+  const modal = html.match(/<nz-modal\b[\s\S]*?<\/nz-modal>/)?.[0];
+  assert.ok(modal, "missing execution history modal");
+  assert.match(modal, /\(nzOnCancel\)/);
+  assert.match(modal, /\*nzModalContent[\s\S]*historyColumns\(\)[\s\S]*item\.message/);
+  assert.doesNotMatch(html.replace(modal, ""), /historyColumns\(\)/);
+});
+
+describe("generated tenant availability actions", () => {
+  it("sends explicit targets on stale rows and confirms false only for disable", async () => {
+    const runner = new SchematicTestRunner("geex-module-schematics", collectionPath);
+    const tree = await runner.runSchematic("add-module", { name: "multi-tenant", path: "src/app/modules" }, createAppTree());
+    const read = file => tree.read("src/app/modules/multi-tenant/" + file).toString("utf8");
+    const { parse, print } = require("graphql");
+    const operation = parse(read("graphql/operations.gql")).definitions.find(d => d.name?.value === "setTenantAvailability");
+    assert.ok(operation);
+    assert.match(print(operation), /\$isEnabled: Boolean!/);
+    assert.match(print(operation), /setTenantAvailability\(request: \{code: \$code, isEnabled: \$isEnabled\}\)/);
+
+    const ts = require("typescript");
+    const source = read("pages/tenant-list.page.ts");
+    const { outputText } = ts.transpileModule(source.slice(source.indexOf("export class TenantListComponent")), {
+      compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS },
+    });
+    const context = { exports: {}, RoutedListComponent: class {}, computed: value => value, setTenantAvailability: operation };
+    vm.runInNewContext(outputText, context);
+    const page = new context.exports.TenantListComponent();
+    const actions = { disable: "disable", enable: "enable" };
+    const targets = [];
+    let refreshes = 0, successes = 0;
+    Object.assign(page, {
+      I18N: { MultiTenant: { list: {} }, Common: { action: actions, list: {}, message: {} } },
+      AppPermission: { multiTenant_mutation_editTenant: "edit" },
+      mutation: { run: async (document, variables, confirm) => {
+        assert.equal(document, operation);
+        assert.equal(variables.code, "acme");
+        targets.push(variables.isEnabled);
+        assert.equal(confirm({ setTenantAvailability: !variables.isEnabled }), false);
+        return confirm({ setTenantAvailability: variables.isEnabled });
+      } },
+      refresh: () => refreshes++,
+      msgSrv: { success: () => successes++ },
+    });
+    const buttons = page.columns().find(column => column.buttons).buttons;
+    for (const [name, isEnabled] of [["disable", true], ["enable", false]]) {
+      const button = buttons.find(b => b.text === name);
+      assert.equal(button.acl, "edit");
+      const row = { code: "acme", isEnabled };
+      assert.equal(button.iif(row), true);
+      assert.equal(button.iif({ ...row, isEnabled: !isEnabled }), false);
+      await button.click(row);
+      await button.click(row);
+    }
+    assert.deepEqual(targets, [false, false, true, true]);
+    assert.equal(refreshes, 4);
+    assert.equal(successes, 4);
+  });
+});
+
 describe("built-in list layouts", () => {
   for (const [name, views] of Object.entries({
     messaging: { "unread-list.page.html": /selectedActions[\s\S]*markRead\(\)/ },

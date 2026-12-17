@@ -1,4 +1,4 @@
-﻿using System.Linq;
+using System.Linq;
 using System.Threading.Tasks;
 using Geex.Extensions.MultiTenant.Api;
 using Geex.Extensions.Requests.MultiTenant;
@@ -20,6 +20,7 @@ namespace Geex.Extensions.MultiTenant.Gql.Schemas
 
         protected override void Configure(IObjectTypeDescriptor<TenantMutation> descriptor)
         {
+            descriptor.Field(x => x.SetTenantAvailability(default)).Authorize(MultiTenantPermission.TenantPermission.Edit);
             descriptor.Field(x => x.DeleteTenant(default)).Authorize(MultiTenantPermission.TenantPermission.Delete);
             base.Configure(descriptor);
         }
@@ -43,10 +44,10 @@ namespace Geex.Extensions.MultiTenant.Gql.Schemas
         public async Task<ITenant> EditTenant(EditTenantRequest request) => await _uow.Request(request);
 
         /// <summary>
-        /// 切换Tenant可用状态
+        /// 设置租户可用状态
         /// </summary>
         /// <returns>当前租户的可用性</returns>
-        public async Task<bool> ToggleTenantAvailability(ToggleTenantAvailabilityRequest request) => await _uow.Request(request);
+        public Task<bool> SetTenantAvailability(SetTenantAvailabilityRequest request) => _uow.Request(request);
 
         /// <summary>
         /// 校验Tenant可用性

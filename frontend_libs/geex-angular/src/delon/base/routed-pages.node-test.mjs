@@ -430,22 +430,50 @@ it("keeps the theme's info alert colors for the list toolbar regardless of selec
   }
 });
 
-it("adds a single checkbox column and reads the active dictionary", () => {
+function createListLayout() {
   const input = value => signal(value);
   input.required = () => signal(undefined);
   const labels = { ...geexI18nPacks["zh-cn"] };
   const { ListPageLayoutComponent } = load("../layout/list-page-layout.component.ts", {
     GeexListSelection, contentChild: () => signal(undefined), GeexPageLayout: class {}, Component: () => type => type, ViewEncapsulation, viewChild: () => signal(undefined), computed, input, output: () => ({}), inject: () => labels,
   });
-  const layout = new ListPageLayoutComponent();
+  return { layout: new ListPageLayoutComponent(), labels };
+}
+
+it("adds a single centered checkbox column and reads the active dictionary", () => {
+  const { layout, labels } = createListLayout();
   layout.columns.set([{ index: "name" }]);
   assert.equal(layout.tableColumns()[0].type, "checkbox");
+  assert.equal(layout.tableColumns()[0].className, "text-center");
   layout.columns.set([{ type: "checkbox" }]);
   assert.equal(layout.tableColumns().length, 1);
   layout.selection().check([1, 2, 3], [1, 2, 3]);
   assert.equal(layout.selectionMessageText, "已选择 3 项");
   labels.Geex = geexI18nPacks["en-us"].Geex;
   assert.equal(layout.selectionMessageText, "3 selected");
+});
+
+it("keeps headers centered when ST shares its text alignment classes across headers and cells", () => {
+  const css = fs.readFileSync(new URL("../layout/list-page-layout.component.css", import.meta.url), "utf8");
+  assert.match(css, /list-page-layout \.ant-table-thead > tr > th\s*\{[^}]*text-align:\s*center\s*!important/);
+});
+
+it("centers selection, status and action cells while preserving ST defaults and explicit classes", () => {
+  const { layout } = createListLayout();
+  const columns = [
+    { type: "checkbox", fixed: "left" }, { type: "radio" }, { type: "yn" },
+    { type: "badge" }, { type: "tag" }, { type: "enum" }, { buttons: [{ text: "View" }] },
+    { type: "number" }, { type: "currency" }, { type: "date" },
+    { index: "id" }, { index: "name" }, { index: "description" },
+    { type: "yn", className: ["text-left", "custom"] },
+  ].map(column => Object.freeze(column));
+  layout.columns.set(columns);
+  const result = layout.tableColumns();
+  assert.equal(result.length, columns.length);
+  assert.equal(result[0].fixed, "left");
+  for (const column of result.slice(0, 7)) assert.equal(column.className, "text-center");
+  for (const column of result.slice(7, -1)) assert.equal(column.className, undefined);
+  assert.equal(result.at(-1).className, columns.at(-1).className);
 });
 
 it("skips table data when inspecting regions and distinguishes a card from its sidebar", () => {

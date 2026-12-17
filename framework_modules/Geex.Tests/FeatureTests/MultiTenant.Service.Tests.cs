@@ -17,6 +17,56 @@ namespace Geex.Tests.FeatureTests
         }
 
         [Fact]
+        public async Task NestedTenantScopesShouldRestoreParentCodeAndDetailAfterException()
+        {
+            using var scope = ScopedService.CreateScope();
+            var uow = scope.ServiceProvider.GetRequiredService<IUnitOfWork>();
+            var current = scope.ServiceProvider.GetRequiredService<ICurrentTenant>();
+            var originalCode = current.Code;
+            var originalDetail = current.Detail;
+            var outer = await uow.Request(new CreateTenantRequest { Code = $"outer_{ObjectId.GenerateNewId()}", Name = "Outer" });
+            var inner = await uow.Request(new CreateTenantRequest { Code = $"inner_{ObjectId.GenerateNewId()}", Name = "Inner" });
+            await uow.SaveChanges();
+
+            using (current.Change(outer.Code))
+            {
+                current.Detail.ShouldNotBeNull().Code.ShouldBe(outer.Code);
+                Should.Throw<InvalidOperationException>(() =>
+                {
+                    using var nested = current.Change(inner.Code);
+                    current.Code.ShouldBe(inner.Code);
+                    current.Detail.ShouldNotBeNull().Code.ShouldBe(inner.Code);
+                    throw new InvalidOperationException();
+                });
+                current.Code.ShouldBe(outer.Code);
+                current.Detail.ShouldNotBeNull().Code.ShouldBe(outer.Code);
+            }
+
+            current.Code.ShouldBe(originalCode);
+            current.Detail.ShouldBeSameAs(originalDetail);
+        }
+
+        [Fact]
+        public async Task ConcurrentTenantCreatesShouldReportDuplicateCodeAtCommit()
+        {
+            var code = $"race_{ObjectId.GenerateNewId()}";
+            using var firstScope = ScopedService.CreateScope();
+            using var secondScope = ScopedService.CreateScope();
+            var first = firstScope.ServiceProvider.GetRequiredService<IUnitOfWork>();
+            var second = secondScope.ServiceProvider.GetRequiredService<IUnitOfWork>();
+
+            await first.Request(new CreateTenantRequest { Code = code, Name = "First" });
+            await second.Request(new CreateTenantRequest { Code = code, Name = "Second" });
+            await first.SaveChanges();
+            var error = await Should.ThrowAsync<BusinessException>(async () => await second.SaveChanges());
+            error.Message.ShouldContain("租户编码已存在");
+
+            using var readScope = ScopedService.CreateScope();
+            var reader = readScope.ServiceProvider.GetRequiredService<IUnitOfWork>();
+            reader.Query<Tenant>().Single(x => x.Code == code).Name.ShouldBe("First");
+        }
+
+        [Fact]
         public async Task CreateTenantServiceShouldWork()
         {
             // Arrange
@@ -94,94 +144,44 @@ namespace Geex.Tests.FeatureTests
         }
 
         [Fact]
-        public async Task ToggleTenantAvailabilityServiceShouldWork()
+        public async Task SetTenantAvailabilityShouldApplyTheSameTargetOnRetry()
         {
-            // Arrange
-            var testTenantCode = $"toggle_tenant_{ObjectId.GenerateNewId()}";
+            var code = $"availability_{ObjectId.GenerateNewId()}";
+            using var scope = ScopedService.CreateScope();
+            var uow = scope.ServiceProvider.GetRequiredService<IUnitOfWork>();
+            await uow.Request(new CreateTenantRequest { Code = code, Name = "Availability" });
+            await uow.SaveChanges();
 
-            // Create tenant
-            using (var setupScope = ScopedService.CreateScope())
+            foreach (var target in new[] { false, false, true, true })
             {
-                var setupUow = setupScope.ServiceProvider.GetService<IUnitOfWork>();
-                await setupUow.DbContext.Query<Tenant>().Where(x => x.Code == testTenantCode).DeleteAsync();
+                var result = await uow.Request(new SetTenantAvailabilityRequest(code, target));
+                await uow.SaveChanges();
+                result.ShouldBe(target);
 
-                var createRequest = new CreateTenantRequest
-                {
-                    Code = testTenantCode,
-                    Name = "Toggle Test Tenant",
-                    ExternalInfo = null
-                };
-
-                await setupUow.Request(createRequest);
-                await setupUow.SaveChanges();
-            }
-
-            // Act - Toggle availability
-            using (var toggleScope = ScopedService.CreateScope())
-            {
-                var toggleUow = toggleScope.ServiceProvider.GetService<IUnitOfWork>();
-
-                var toggleRequest = new ToggleTenantAvailabilityRequest
-                {
-                    Code = testTenantCode
-                };
-
-                var isEnabled = await toggleUow.Request(toggleRequest);
-                await toggleUow.SaveChanges();
-
-                // Assert - Should be disabled now (originally enabled)
-                isEnabled.ShouldBe(false);
-
-                // Toggle again
-                var isEnabledAgain = await toggleUow.Request(toggleRequest);
-                await toggleUow.SaveChanges();
-
-                // Assert - Should be enabled again
-                isEnabledAgain.ShouldBe(true);
+                using var read = ScopedService.CreateScope();
+                var reader = read.ServiceProvider.GetRequiredService<IUnitOfWork>();
+                reader.Query<Tenant>().Single(x => x.Code == code).IsEnabled.ShouldBe(target);
             }
         }
 
         [Fact]
         public async Task CreateTenantWithDuplicateCodeShouldThrow()
         {
-            // Arrange
-            var testTenantCode = $"duplicate_tenant_{ObjectId.GenerateNewId()}";
+            var code = $"duplicate_{ObjectId.GenerateNewId()}";
+            using var scope = ScopedService.CreateScope();
+            var uow = scope.ServiceProvider.GetRequiredService<IUnitOfWork>();
+            await uow.Request(new CreateTenantRequest { Code = code, Name = "First" });
+            await uow.SaveChanges();
 
-            // Create first tenant
-            using (var setupScope = ScopedService.CreateScope())
+            using var duplicate = ScopedService.CreateScope();
+            var second = duplicate.ServiceProvider.GetRequiredService<IUnitOfWork>();
+            var error = await Should.ThrowAsync<BusinessException>(async () =>
             {
-                var setupUow = setupScope.ServiceProvider.GetService<IUnitOfWork>();
-                await setupUow.DbContext.Query<Tenant>().Where(x => x.Code == testTenantCode).DeleteAsync();
-
-                var request = new CreateTenantRequest
-                {
-                    Code = testTenantCode,
-                    Name = "First Tenant",
-                    ExternalInfo = null
-                };
-
-                await setupUow.Request(request);
-                await setupUow.SaveChanges();
-            }
-
-            // Act & Assert - Try to create duplicate
-            using (var duplicateScope = ScopedService.CreateScope())
-            {
-                var duplicateUow = duplicateScope.ServiceProvider.GetService<IUnitOfWork>();
-
-                var duplicateRequest = new CreateTenantRequest
-                {
-                    Code = testTenantCode,
-                    Name = "Duplicate Tenant",
-                    ExternalInfo = null
-                };
-
-                Should.Throw<Exception>(async () =>
-                {
-                    await duplicateUow.Request(duplicateRequest);
-                    await duplicateUow.SaveChanges();
-                });
-            }
+                await second.Request(new CreateTenantRequest { Code = code, Name = "Second" });
+                await second.SaveChanges();
+            });
+            error.ExceptionCode.ShouldBe(GeexExceptionType.ValidationFailed.Value);
+            error.Message.ShouldContain("租户编码已存在");
         }
 
         [Fact]
@@ -207,24 +207,13 @@ namespace Geex.Tests.FeatureTests
         }
 
         [Fact]
-        public async Task ToggleNonExistentTenantShouldThrow()
+        public async Task SetAvailabilityForNonExistentTenantShouldThrow()
         {
-            // Arrange
-            var nonExistentCode = $"nonexistent_toggle_{ObjectId.GenerateNewId()}";
-
-            // Act & Assert
-            using (var scope = ScopedService.CreateScope())
-            {
-                var uow = scope.ServiceProvider.GetService<IUnitOfWork>();
-
-                var toggleRequest = new ToggleTenantAvailabilityRequest
-                {
-                    Code = nonExistentCode
-                };
-
-                Should.Throw<BusinessException>(async () =>
-                    await uow.Request(toggleRequest));
-            }
+            using var scope = ScopedService.CreateScope();
+            var uow = scope.ServiceProvider.GetRequiredService<IUnitOfWork>();
+            var request = new SetTenantAvailabilityRequest($"missing_{ObjectId.GenerateNewId()}", false);
+            var error = await Should.ThrowAsync<BusinessException>(() => uow.Request(request));
+            error.ExceptionCode.ShouldBe(GeexExceptionType.NotFound.Value);
         }
 
         [Fact]
@@ -255,12 +244,13 @@ namespace Geex.Tests.FeatureTests
             {
                 var currentTenant = scope.ServiceProvider.GetService<ICurrentTenant>();
 
+                var originalDetail = currentTenant.Detail;
                 using (currentTenant.Change(testTenantCode))
                 {
                     currentTenant.Code.ShouldBe(testTenantCode);
-                    currentTenant.Detail.ShouldNotBeNull();
-                    currentTenant.Detail.Code.ShouldBe(testTenantCode);
+                    currentTenant.Detail.ShouldNotBeNull().Code.ShouldBe(testTenantCode);
                 }
+                currentTenant.Detail.ShouldBeSameAs(originalDetail);
             }
         }
     }

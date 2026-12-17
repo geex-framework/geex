@@ -37,7 +37,6 @@ export class RoleListComponent extends RoutedListComponent<RoleParams, RoleBrief
     {
       title: this.I18N.Common.list.name,
       index: "name",
-      className: "text-center",
     },
     {
       title: this.I18N.Identity.role.columnIsDefault,

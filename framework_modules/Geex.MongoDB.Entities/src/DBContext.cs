@@ -696,6 +696,7 @@ namespace MongoDB.Entities
 
             try
             {
+                EnlistSaveCallbacks();
                 if (ownsTransaction && PersistingTransaction == null && !MemoryDataCache.TypedCacheDictionary.Values
                         .Any(group => group.Values.Any(entity => entity is ISaveIntercepted or IRevisioned)))
                     result = await WriteOrdinaryWithRetryAsync(cancellation);
@@ -709,6 +710,8 @@ namespace MongoDB.Entities
                     _changedRevisions?.Clear();
                     if (Session.IsInTransaction && !IsInExplicitTransaction)
                         await CommitTransactionAsync(cancellation).ConfigureAwait(false);
+                    else if (!SupportTransaction && !Session.IsInTransaction)
+                        await RunAfterCommitAsync().ConfigureAwait(false);
                 }
             }
             catch (Exception ex)

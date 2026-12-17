@@ -28,6 +28,12 @@ async function verifyEditSpacing(page) {
   assert.ok(Math.abs(edges.left) <= 1, "采购单号应贴齐卡片内容左边缘");
   assert.ok(edges.right.every(offset => Math.abs(offset) <= 1), "供应商/备注/明细表右边缘应对齐");
   assert.ok(Math.abs(edges.gap - 8) <= 1, "明细表与添加按钮间距应为 8px");
+  const details = page.locator("edit-page-layout nz-table");
+  const headers = await details.locator("thead th").evaluateAll(cells => cells.map(cell => getComputedStyle(cell).textAlign));
+  assert.deepEqual(headers, Array(5).fill("center"));
+  const cells = await details.locator("tbody tr").filter({ has: page.locator("input") }).first().locator("td").evaluateAll(row =>
+    row.map(cell => getComputedStyle(cell.querySelector("input") ?? cell).textAlign));
+  assert.deepEqual(cells.slice(1), ["right", "right", "right", "center"]);
 }
 
 // Page creation, isolated login and optional recording belong to the caller.

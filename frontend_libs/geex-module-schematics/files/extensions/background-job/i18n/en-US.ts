@@ -9,5 +9,5 @@ export default {
   columnSuccess: "Success",
   columnStartedOn: "Started",
   columnFinishedOn: "Finished",
-  columnError: "Error",
+  columnError: "Failure summary",
 };

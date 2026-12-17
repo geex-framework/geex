@@ -33,12 +33,17 @@ public class ShouqianbaApiClient
         request.Content = new StringContent(json, Encoding.UTF8, "application/json");
 
         using var response = await _httpClient.SendAsync(request, cancellationToken);
+        response.EnsureSuccessStatusCode();
         var responseBody = await response.Content.ReadAsStringAsync(cancellationToken);
-        var result = JsonSerializer.Deserialize<ShouqianbaBizResponse<TData>>(responseBody, JsonOptions)
-            ?? new ShouqianbaBizResponse<TData> { ResultCode = "FAIL", ErrorMessage = "Empty response." };
+        var envelope = JsonSerializer.Deserialize<Envelope<TData>>(responseBody, JsonOptions);
+        if (envelope?.ResultCode != "200" || envelope.BizResponse == null)
+            throw new BusinessException(GeexExceptionType.ExternalError, message: "收钱吧未返回有效业务回执, 请查询渠道结果.");
+        var result = envelope.BizResponse;
         result.RawBody = responseBody;
         return result;
     }
+
+    private sealed record Envelope<TData>(string ResultCode, ShouqianbaBizResponse<TData>? BizResponse);
 }
 
 public class ShouqianbaBizResponse<TData>
@@ -46,7 +51,7 @@ public class ShouqianbaBizResponse<TData>
     public string ResultCode { get; set; } = string.Empty;
     public string? ErrorCode { get; set; }
     public string? ErrorMessage { get; set; }
-    public TData? BizResponse { get; set; }
+    [JsonPropertyName("data")] public TData? BizResponse { get; set; }
     [JsonIgnore] public string? RawBody { get; set; }
 }
 
@@ -64,6 +69,9 @@ public class ShouqianbaPaymentData
 
 public class ShouqianbaRefundData
 {
+    public string? Status { get; set; }
+    public string? OrderStatus { get; set; }
+    public string? RefundRequestNo { get; set; }
     public string? Sn { get; set; }
     public string? ClientSn { get; set; }
     public string? TradeNo { get; set; }

@@ -26,7 +26,7 @@ export class BlobStorageListPage extends RoutedListComponent<Params, BlobAttachm
     { title: this.I18N.BlobStorage.fileName, index: "fileName" },
     { title: this.I18N.BlobStorage.fileSize, index: "fileSize", type: "number" },
     { title: this.I18N.BlobStorage.mimeType, index: "mimeType" },
-    { title: this.I18N.BlobStorage.storageType, index: "storageType" },
+    { title: this.I18N.BlobStorage.storageType, index: "storageType", className: "text-center" },
     { title: this.I18N.BlobStorage.createdOn, index: "createdOn", type: "date" },
     {
       title: this.I18N.BlobStorage.actions,

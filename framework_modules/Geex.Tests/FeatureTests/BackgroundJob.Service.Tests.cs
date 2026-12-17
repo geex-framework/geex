@@ -4,7 +4,6 @@ using Geex.Extensions.BackgroundJob.Core;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using Shouldly;
-using EasyCronJob.Abstractions;
 using MongoDB.Bson;
 
 namespace Geex.Tests.FeatureTests
@@ -25,7 +24,7 @@ namespace Geex.Tests.FeatureTests
 
             // Assert
             hostedServices.ShouldNotBeEmpty();
-            hostedServices.Any(x => x.GetType().IsSubclassOf(typeof(CronJobService))).ShouldBeTrue();
+            hostedServices.OfType<TestStatefulCronJob>().ShouldHaveSingleItem();
         }
 
         [Fact]

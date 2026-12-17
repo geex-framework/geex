@@ -115,33 +115,27 @@ export class UserListPage extends RoutedListComponent<UserListParams, UserList> 
     {
       title: this.I18N.Identity.user.columnId,
       index: "id",
-      className: ["text-center"],
       sort: { key: "id", default: this.params().sort?.id },
     },
     {
       title: this.I18N.Identity.user.columnUsername,
       index: "username",
-      className: ["text-center"],
     },
     {
       title: this.I18N.Identity.user.columnNickname,
       index: "nickname",
-      className: ["text-center"],
     },
     {
       title: this.I18N.Identity.user.columnEmail,
       index: "email",
-      className: ["text-center"],
     },
     {
       title: this.I18N.Identity.user.columnPhone,
       index: "phoneNumber",
-      className: ["text-center"],
     },
     {
       title: this.I18N.Identity.user.columnRoles,
       index: "roleNames",
-      className: ["text-center"],
     },
     {
       width: 60,

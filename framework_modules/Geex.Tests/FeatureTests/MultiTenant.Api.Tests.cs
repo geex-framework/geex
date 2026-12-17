@@ -1,3 +1,9 @@
+using Geex.Extensions.Authorization;
+using Geex.Extensions.Identity.Requests;
+using Geex.Extensions.MultiTenant.Api;
+using HotChocolate;
+using HotChocolate.Execution;
+using MongoDB.Driver;
 using Geex.Extensions.Requests.MultiTenant;
 using Microsoft.Extensions.DependencyInjection;
 using Shouldly;
@@ -13,6 +19,33 @@ namespace Geex.Tests.FeatureTests
     {
         public MultiTenantApiTests(TestApplicationFactory factory) : base(factory)
         {
+        }
+
+        [Theory]
+        [InlineData(false)]
+        [InlineData(true)]
+        public async Task DuplicateTenantCodeShouldReturnValidationError(bool concurrent)
+        {
+            var code = $"duplicate_{ObjectId.GenerateNewId()}";
+            var client = SuperAdminClient;
+            const string create = """
+                mutation($code: String!, $name: String!) {
+                    createTenant(request: { code: $code, name: $name }) { name }
+                }
+                """;
+            var first = client.PostGqlRequest(create, new { code, name = "First" }, ignoreError: true);
+            if (!concurrent) await first;
+            var second = client.PostGqlRequest(create, new { code, name = "Second" }, ignoreError: true);
+            var results = await Task.WhenAll(first, second);
+            var created = results.Single(x => x.responseData["errors"] == null).responseData["data"]["createTenant"];
+            var rejected = results.Single(x => x.responseData["errors"] != null);
+            var error = rejected.responseData["errors"][0];
+            ((string)error["extensions"]["code"]).ShouldBe("VALIDATION_ERROR");
+            ((string)error["message"]).ShouldContain("租户编码已存在");
+            rejected.responseString.ShouldNotContain("E11000");
+
+            var (saved, _) = await client.PostGqlRequest("query($code: String!) { tenant(code: $code) { name } }", new { code });
+            ((string)saved["data"]["tenant"]["name"]).ShouldBe((string)created["name"]);
         }
 
         [Fact]
@@ -164,46 +197,83 @@ namespace Geex.Tests.FeatureTests
             ((string)editedTenant["name"]).ShouldBe("Updated API Tenant");
         }
 
-        [Fact]
-        public async Task ToggleTenantAvailabilityMutationShouldWork()
-        {
-            // Arrange
-            var client = this.SuperAdminClient;
-            var testTenantCode = $"toggle_api_{ObjectId.GenerateNewId()}";
+        private const string SetAvailability = """
+            mutation($code: String!, $isEnabled: Boolean!) {
+                setTenantAvailability(request: { code: $code, isEnabled: $isEnabled })
+            }
+            """;
 
-            // Prepare data using separate scope
-            using (var scope = ScopedService.CreateScope())
+        [Fact]
+        public async Task SetTenantAvailabilityMutationShouldPersistTheRequestedStateOnRetry()
+        {
+            var code = $"availability_{ObjectId.GenerateNewId()}";
+            using var client = SuperAdminClient;
+            await client.PostGqlRequest("mutation($code: String!) { createTenant(request: { code: $code, name: \"Tenant\" }) { code } }", new { code });
+            foreach (var isEnabled in new[] { false, false, true, true })
             {
-                var setupUow = scope.ServiceProvider.GetService<IUnitOfWork>();
-                await setupUow.DbContext.Query<Tenant>().Where(x => x.Code == testTenantCode).DeleteAsync();
-                await setupUow.Request(new CreateTenantRequest
+                var (updated, _) = await client.PostGqlRequest(SetAvailability, new { code, isEnabled });
+                ((bool)updated["data"]["setTenantAvailability"]).ShouldBe(isEnabled);
+                var (saved, _) = await client.PostGqlRequest("mutation($code: String!) { checkTenant(code: $code) { isEnabled } }", new { code });
+                ((bool)saved["data"]["checkTenant"]["isEnabled"]).ShouldBe(isEnabled);
+            }
+        }
+
+        [Fact]
+        public async Task SetTenantAvailabilityRequiresExplicitStateAndTenantEditPermission()
+        {
+            var code = $"permission_{ObjectId.GenerateNewId()}";
+            var username = "tenant_editor_" + ObjectId.GenerateNewId();
+            string userId;
+            using (var setup = RootService.CreateScope())
+            {
+                var uow = setup.ServiceProvider.GetRequiredService<IUnitOfWork>();
+                var user = await uow.Request(new CreateUserRequest
                 {
-                    Code = testTenantCode,
-                    Name = "Toggle API Tenant",
-                    ExternalInfo = null
+                    Username = username, Nickname = username, Password = "TenantEditor123!",
+                    IsEnable = true, RoleIds = [], OrgCodes = []
                 });
-                await setupUow.SaveChanges();
+                await uow.Request(new CreateTenantRequest { Code = code, Name = "Tenant" });
+                await uow.SaveChanges();
+                userId = user.Id;
             }
 
-            var query = """
-                mutation($code: String!) {
-                    toggleTenantAvailability(request: { code: $code })
-                }
-                """;
+            using var client = UserClient(username);
+            var (denied, _) = await client.PostGqlRequest(SetAvailability, new { code, isEnabled = false }, ignoreError: true);
+            ((string)denied["errors"][0]["extensions"]["code"]).ShouldBe("AUTH_NOT_AUTHORIZED");
+            using (var grant = RootService.CreateScope())
+            {
+                await grant.ServiceProvider.GetRequiredService<IRbacEnforcer>()
+                    .SetPermissionsAsync(userId, [MultiTenantPermission.TenantPermission.Edit.Value]);
+                await grant.ServiceProvider.GetRequiredService<IUnitOfWork>().SaveChanges();
+            }
+            var (missing, _) = await client.PostGqlRequest("mutation($code: String!) { setTenantAvailability(request: { code: $code }) }", new { code }, ignoreError: true);
+            ((string)missing["errors"][0]["message"]).ShouldContain("isEnabled");
+            using var admin = SuperAdminClient;
+            var (unchanged, _) = await admin.PostGqlRequest("query($code: String!) { tenant(code: $code) { isEnabled } }", new { code });
+            ((bool)unchanged["data"]["tenant"]["isEnabled"]).ShouldBeTrue();
+            var (allowed, _) = await client.PostGqlRequest(SetAvailability, new { code, isEnabled = false });
+            ((bool)allowed["data"]["setTenantAvailability"]).ShouldBeFalse();
+        }
 
-            // Act - First toggle (should disable)
-            var (responseData1, responseString1) = await client.PostGqlRequest(query, new { code = testTenantCode });
-
-            // Assert - First toggle
-            bool firstToggleResult = (bool)responseData1["data"]["toggleTenantAvailability"];
-            firstToggleResult.ShouldBe(false);
-
-            // Act - Second toggle (should enable)
-            var (responseData2, responseString2) = await client.PostGqlRequest(query, new { code = testTenantCode });
-
-            // Assert - Second toggle
-            bool secondToggleResult = (bool)responseData2["data"]["toggleTenantAvailability"];
-            secondToggleResult.ShouldBe(true);
+        [Fact]
+        public async Task TenantUniqueIndexRaceShouldMapToGraphQLValidationError()
+        {
+            var code = $"concurrent_{ObjectId.GenerateNewId()}";
+            using var winner = RootService.CreateScope();
+            using var loser = RootService.CreateScope();
+            var first = winner.ServiceProvider.GetRequiredService<IUnitOfWork>();
+            var second = loser.ServiceProvider.GetRequiredService<IUnitOfWork>();
+            await first.Request(new CreateTenantRequest { Code = code, Name = "First" });
+            await second.Request(new CreateTenantRequest { Code = code, Name = "Second" });
+            // 让另一工作单元在业务校验后/索引写入前提交.
+            second.PreSaveChanges += () => first.SaveChanges();
+            var conflict = await Should.ThrowAsync<MongoBulkWriteException<Tenant>>(() => second.SaveChanges());
+            var executor = await RootService.GetRequiredService<IRequestExecutorResolver>().GetRequestExecutorAsync();
+            var handler = executor.Services.GetRequiredService<IErrorHandler>();
+            var error = handler.Handle(handler.CreateUnexpectedError(conflict).Build());
+            error.Code.ShouldBe("VALIDATION_ERROR");
+            error.Message.ShouldContain("租户编码已存在");
+            error.Message.ShouldNotContain("E11000");
         }
 
         [Fact]

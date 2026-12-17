@@ -5,6 +5,13 @@ function section(name, lines, indent = "  ", marker = "//") {
 }
 
 const tsType = f => ({ decimal: "number", int: "number", bool: "boolean", string: "string" })[f.type];
+
+function listColumn(field) {
+  const alignment = { number: "text-right", boolean: "text-center" }[tsType(field)];
+  const style = alignment ? `, className: "${alignment}"` : "";
+  return `{ title: this.labels.fields.${field.key}, index: "${field.key}"${style} },`;
+}
+
 function control(field, filter) {
   const ref = `[formControl]="${filter ? "paramsForm" : "entityForm"}.controls.${field.key}"`;
   if (field.type === "bool") return `<nz-select ${ref} nzAllowClear style="min-width: 100px"><nz-option [nzValue]="true" [nzLabel]="labels.yes" /><nz-option [nzValue]="false" [nzLabel]="labels.no" /></nz-select>`;
@@ -118,7 +125,7 @@ export class ${E}ListPage extends RoutedListComponent<Params, ${E}Brief> {
 ${section("params", filter.map(f => `${f.key}: { position: "queryParams", default: null },`), "    ")}
   };
   override columns = computed<STColumn<${E}Brief>[]>(() => [
-${section("columns", list.map(f => `{ title: this.labels.fields.${f.key}, index: "${f.key}" },`), "    ")}
+${section("columns", list.map(listColumn), "    ")}
     { title: "", buttons: [
       { text: this.labels.edit, acl: ${permissions.edit}, click: item => this.open(item.id) },
     ] },

@@ -1,6 +1,7 @@
 using Geex.Extensions.Payments.Core.Tasks;
 using Geex.Extensions.Payments.Infrastructure;
 using Geex.Extensions.Payments.Requests;
+using Geex.Extensions.Payments.Core.Handlers;
 using Microsoft.AspNetCore.Http;
 
 namespace Geex.Extensions.Payments.Core.Providers;
@@ -30,14 +31,16 @@ public class VirtualTransactionPaymentProvider : IPaymentProvider
         };
 
         if (_options.VirtualTransactionSimulateCallbacks)
-            SchedulePaymentCallback(payment.ClientSn, prepayId);
+            SchedulePaymentCallback(payment.ClientSn, prepayId, payment.TenantCode);
         return Task.FromResult(result);
     }
 
     public Task<PaymentQueryResult> QueryPaymentAsync(IPayment payment, CancellationToken cancellationToken = default)
         => Task.FromResult(new PaymentQueryResult
         {
-            Status = payment.Status,
+            Status = payment.Status == PaymentStatusEnum.ReviewRequired && payment.TransactionId is not null
+                ? PaymentStatusEnum.Succeeded
+                : payment.Status,
             TransactionId = payment.TransactionId ?? payment.TradeNo,
             TradeNo = payment.TradeNo,
         });
@@ -52,17 +55,17 @@ public class VirtualTransactionPaymentProvider : IPaymentProvider
     {
         var result = new PaymentRefundResult
         {
-            Success = true,
+            Status = PaymentRefundStatusEnum.Succeeded,
             RefundTradeNo = $"virtual-refund-{refund.RefundRequestNo}",
             TradeNo = payment.TradeNo,
         };
         if (_options.VirtualTransactionSimulateCallbacks)
-            ScheduleRefundCallback(refund.RefundRequestNo, result.RefundTradeNo);
+            ScheduleRefundCallback(refund, result.RefundTradeNo);
         return Task.FromResult(result);
     }
 
-    public Task<PaymentRefundQueryResult> QueryRefundAsync(IPayment payment, IPaymentRefund refund, CancellationToken cancellationToken = default)
-        => Task.FromResult(new PaymentRefundQueryResult
+    public Task<PaymentRefundResult> QueryRefundAsync(IPayment payment, IPaymentRefund refund, CancellationToken cancellationToken = default)
+        => Task.FromResult(new PaymentRefundResult
         {
             Status = refund.Status,
             RefundTradeNo = refund.RefundTradeNo,
@@ -77,8 +80,7 @@ public class VirtualTransactionPaymentProvider : IPaymentProvider
         if (payload?.ClientSn is null)
             return new PaymentCallbackResult { Success = false, ResponseBody = "invalid payload" };
 
-        await _uow.Request(new CompletePaymentRequest(payload.ClientSn, payload.TransactionId ?? $"virtual-tx-{payload.ClientSn}"));
-        await _uow.SaveChanges();
+        await new PaymentAttempts(_uow).Receive(new CompletePaymentRequest(payload.ClientSn, payload.TransactionId ?? $"virtual-tx-{payload.ClientSn}"), cancellationToken);
         return new PaymentCallbackResult { Success = true, ClientSn = payload.ClientSn };
     }
 
@@ -90,21 +92,29 @@ public class VirtualTransactionPaymentProvider : IPaymentProvider
         if (payload?.RefundRequestNo is null)
             return new PaymentCallbackResult { Success = false, ResponseBody = "invalid payload" };
 
-        await _uow.Request(new CompletePaymentRefundRequest(payload.RefundRequestNo, payload.RefundTradeNo ?? $"virtual-refund-tx-{payload.RefundRequestNo}"));
-        await _uow.SaveChanges();
+                var status = payload.Status switch
+        {
+            null or nameof(PaymentRefundStatusEnum.Succeeded) => PaymentRefundStatusEnum.Succeeded,
+            nameof(PaymentRefundStatusEnum.Failed) => PaymentRefundStatusEnum.Failed,
+            nameof(PaymentRefundStatusEnum.Processing) => PaymentRefundStatusEnum.Processing,
+            _ => null,
+        };
+        if (status is null)
+            return new PaymentCallbackResult { Success = false, ResponseBody = "invalid status" };
+        await new PaymentAttempts(_uow).Receive(new CompletePaymentRefundRequest(payload.RefundRequestNo, payload.RefundTradeNo, status, payload.ClientSn), cancellationToken);
         return new PaymentCallbackResult { Success = true };
     }
 
-    private void SchedulePaymentCallback(string clientSn, string transactionId)
+    private TimeSpan CallbackDelay => TimeSpan.FromSeconds(Math.Max(0, _options.VirtualTransactionCallbackDelaySeconds));
+
+    private void SchedulePaymentCallback(string clientSn, string transactionId, string tenantCode)
     {
-        var delaySeconds = Math.Max(0, _options.VirtualTransactionCallbackDelaySeconds);
-        _uow.ScheduleFireAndForgetTask(new VirtualPaymentCallbackTask(new VirtualPaymentCallbackParam(clientSn, transactionId)), afterSaveChange: true, delay: delaySeconds);
+        _uow.ScheduleFireAndForgetTask(new VirtualPaymentCallbackTask(new VirtualPaymentCallbackParam(clientSn, transactionId, tenantCode)), afterSaveChange: true, delay: CallbackDelay);
     }
 
-    private void ScheduleRefundCallback(string refundRequestNo, string? refundTradeNo)
+    private void ScheduleRefundCallback(IPaymentRefund refund, string? refundTradeNo)
     {
-        var delaySeconds = Math.Max(0, _options.VirtualTransactionCallbackDelaySeconds);
-        _uow.ScheduleFireAndForgetTask(new VirtualRefundCallbackTask(new VirtualRefundCallbackParam(refundRequestNo, refundTradeNo)), afterSaveChange: true, delay: delaySeconds);
+        _uow.ScheduleFireAndForgetTask(new VirtualRefundCallbackTask(new VirtualRefundCallbackParam(refund.RefundRequestNo, refundTradeNo, refund.ClientSn, refund.TenantCode)), afterSaveChange: true, delay: CallbackDelay);
     }
 
     private sealed class VirtualCallbackPayload
@@ -115,6 +125,8 @@ public class VirtualTransactionPaymentProvider : IPaymentProvider
 
     private sealed class VirtualRefundCallbackPayload
     {
+        public string? ClientSn { get; set; }
+        public string? Status { get; set; }
         public string? RefundRequestNo { get; set; }
         public string? RefundTradeNo { get; set; }
     }

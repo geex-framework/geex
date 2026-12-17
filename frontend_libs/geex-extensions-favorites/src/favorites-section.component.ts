@@ -1,4 +1,4 @@
-import { ChangeDetectionStrategy, Component, computed, effect, inject, input, signal, untracked } from "@angular/core";
+import { ChangeDetectionStrategy, Component, computed, effect, inject, input, signal, untracked, ViewEncapsulation } from "@angular/core";
 import { RouterLink } from "@angular/router";
 import { STModule, type STChange, type STColumn } from "@delon/abc/st";
 import { NzCardModule } from "ng-zorro-antd/card";
@@ -16,6 +16,15 @@ import type { FavoriteItem } from "./favorites.types";
   standalone: true,
   imports: [STModule, RouterLink, FavoriteButtonComponent, NzAlertModule, NzButtonModule],
   changeDetection: ChangeDetectionStrategy.OnPush,
+  encapsulation: ViewEncapsulation.None,
+  // ST nests the date filter inside the title. Give each control its own side of the label.
+  styles: [`
+    geex-favorites-table .ant-table-column-sorters { display: grid; grid-template-columns: 1fr auto 1fr; }
+    geex-favorites-table .ant-table-column-sorters > .ant-table-column-title { display: contents; }
+    geex-favorites-table .ant-table-column-sorters > .ant-table-column-title > span { z-index: 1; }
+    geex-favorites-table .st__filter { grid-area: 1 / 1; justify-self: start; z-index: 1; }
+    geex-favorites-table .ant-table-column-sorter { justify-self: end; }
+  `],
   template: `@if (failed()) {
     <nz-alert nzType="error" [nzMessage]="labels().failed" />
     <button nz-button type="button" (click)="load()">{{ labels().retry }}</button>
@@ -50,7 +59,7 @@ export class FavoritesTableComponent {
       sort: { key: "createdOn", default: this.queryState().sort, compare: null, directions: ["descend", "ascend"] },
       filter: { type: "date", date: { range: true }, menus: [{ value: this.queryState().dates.length ? this.queryState().dates : undefined }], fn: null },
     },
-    { title: this.labels().actions, render: "actions" },
+    { title: this.labels().actions, render: "actions", className: "text-center" },
   ]);
 
   constructor() {

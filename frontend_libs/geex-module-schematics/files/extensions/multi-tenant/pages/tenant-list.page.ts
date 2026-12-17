@@ -1,7 +1,7 @@
 import { firstValueFrom } from "rxjs";
 import { Component, computed } from "@angular/core";
 
-import { type tenantsResult, tenants, toggleTenantAvailability } from "../graphql/operations.gql";
+import { type tenantsResult, tenants, setTenantAvailability } from "../graphql/operations.gql";
 import { TenantEditComponent } from "../components/tenant-edit/tenant-edit.component";
 import { GeexFilterBarComponent, RoutedListComponent, RouteParamsMappings } from "@geexcode/geex-angular";
 import { SharedModule } from "@/shared/shared.module";
@@ -33,13 +33,13 @@ export class TenantListComponent extends RoutedListComponent<TenantListParams, T
           text: this.I18N.Common.action.disable,
           acl: this.AppPermission.multiTenant_mutation_editTenant,
           iif: item => !!item.isEnabled,
-          click: item => this.toggleAvailability(item),
+          click: item => this.setAvailability(item, false),
         },
         {
           text: this.I18N.Common.action.enable,
           acl: this.AppPermission.multiTenant_mutation_editTenant,
           iif: item => !item.isEnabled,
-          click: item => this.toggleAvailability(item),
+          click: item => this.setAvailability(item, true),
         },
       ],
     },
@@ -74,11 +74,11 @@ export class TenantListComponent extends RoutedListComponent<TenantListParams, T
     }
   }
 
-  async toggleAvailability(tenant: TenantRow) {
+  async setAvailability(tenant: TenantRow, isEnabled: boolean) {
     if (!(await this.mutation.run(
-      toggleTenantAvailability,
-      { code: tenant.code },
-      data => data.toggleTenantAvailability === !tenant.isEnabled,
+      setTenantAvailability,
+      { code: tenant.code, isEnabled },
+      data => data.setTenantAvailability === isEnabled,
     ))) return;
     this.msgSrv.success(this.I18N.Common.message.operationSuccess);
     await this.refresh();

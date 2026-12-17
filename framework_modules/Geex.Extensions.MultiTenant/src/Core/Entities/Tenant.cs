@@ -1,21 +1,20 @@
-﻿using System;
-using Geex.Validation;
+using System;
+using System.Linq;
 using System.Text.Json.Nodes;
 using System.Threading;
 using System.Threading.Tasks;
 using Geex.Extensions.Requests.MultiTenant;
 using Geex.MultiTenant;
 using Geex.Storage;
-
-using HotChocolate.Types;
-
-using MongoDB.Bson.Serialization;
+using Geex.Validation;
 
 namespace Geex.Extensions.MultiTenant.Core.Aggregates.Tenants
 {
-    public class Tenant : Entity<Tenant>, ITenant
+    public partial class Tenant : Entity<Tenant>, ITenant
     {
-        public Tenant(CreateTenantRequest request, IUnitOfWork uow = default)
+        internal const string DuplicateCodeMessage = "租户编码已存在";
+
+        public Tenant(CreateTenantRequest request, IUnitOfWork? uow = default)
         {
             Code = request.Code;
             Name = request.Name;
@@ -25,51 +24,24 @@ namespace Geex.Extensions.MultiTenant.Core.Aggregates.Tenants
         }
 
         public string Code { get; set; }
-        /// <inheritdoc />
         public string Name { get; set; }
         public bool IsEnabled { get; set; }
-
-        public override async Task<ValidationResult> Validate(CancellationToken cancellation = default)
-        {
-            if (this.Code.IsNullOrEmpty())
-            {
-                return new ValidationResult("Invalid tenant code", [nameof(Code)]);
-            }
-
-            if (this.Name.IsNullOrEmpty())
-            {
-                return new ValidationResult("Invalid tenant name", [nameof(Name)]);
-            }
-
-            return ValidationResult.Success;
-        }
-
-        /// <inheritdoc />
         public JsonNode? ExternalInfo { get; set; }
 
-        public class TenantBsonConfig : BsonConfig<Tenant>
+        internal void SetAvailability(bool isEnabled) => IsEnabled = isEnabled;
+
+        public override Task<ValidationResult> Validate(CancellationToken cancellation = default)
         {
-            protected override void Map(BsonClassMap<Tenant> map, BsonIndexConfig<Tenant> indexConfig)
-            {
-                map.Inherit<ITenant>();
-                map.AutoMap();
-                indexConfig.MapEntityDefaultIndex();
-                indexConfig.MapIndex(builder => builder.Ascending(x => x.Code), options =>
-                {
-                    options.Background = true;
-                    options.Sparse = true;
-                    options.Unique = true;
-                });
-            }
-        }
-        public class TenantGqlConfig : GqlConfig.Object<Tenant>
-        {
-            /// <inheritdoc />
-            protected override void Configure(IObjectTypeDescriptor<Tenant> descriptor)
-            {
-                descriptor.BindFieldsImplicitly();
-                descriptor.Implements<InterfaceType<ITenant>>();
-            }
+            if (Code.IsNullOrEmpty())
+                return Task.FromResult(new ValidationResult("Invalid tenant code", [nameof(Code)]));
+
+            if (Name.IsNullOrEmpty())
+                return Task.FromResult(new ValidationResult("Invalid tenant name", [nameof(Name)]));
+
+            if (ModifiedOn == default && Uow != null && Uow.Query<Tenant>().Any(x => x.Code == Code && x.Id != Id))
+                return Task.FromResult(new ValidationResult(DuplicateCodeMessage, [nameof(Code)]));
+
+            return Task.FromResult(ValidationResult.Success);
         }
     }
 }

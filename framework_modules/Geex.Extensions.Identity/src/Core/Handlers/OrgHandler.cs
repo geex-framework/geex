@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Threading;
@@ -124,7 +124,7 @@ namespace Geex.Extensions.Identity.Core.Handlers
             var org = await Uow.Query<Org>().OneAsync(request.Id, cancellationToken: cancellationToken);
             var code = org.Code;
             org.UpdateOrg(request);
-            if (org.Code == code) await NotifyAfterSave();
+            if (org.Code == code) await NotifyAfterCommit();
             return org;
         }
 
@@ -155,7 +155,7 @@ namespace Geex.Extensions.Identity.Core.Handlers
                 {
                     // 更新现有组织
                     existingOrg.UpdateOrg(UpdateOrgRequest.New(existingOrg.Id, orgItem.Name, orgItem.Code, orgItem.OrgType));
-                    await NotifyAfterSave();
+                    await NotifyAfterCommit();
                     createdOrgs.Add(existingOrg);
                 }
                 else
@@ -177,22 +177,20 @@ namespace Geex.Extensions.Identity.Core.Handlers
             return createdOrgs;
         }
 
-        public Task Handle(OrgCodeChangedEvent notification, CancellationToken cancellationToken) => NotifyAfterSave();
+        public Task Handle(OrgCodeChangedEvent notification, CancellationToken cancellationToken) => NotifyAfterCommit();
 
-        public Task Handle(EntityCreatedEvent<Org> notification, CancellationToken cancellationToken) => NotifyAfterSave();
+        public Task Handle(EntityCreatedEvent<Org> notification, CancellationToken cancellationToken) => NotifyAfterCommit();
 
-        public Task Handle(EntityDeletedEvent<Org> notification, CancellationToken cancellationToken) => NotifyAfterSave();
+        public Task Handle(EntityDeletedEvent<Org> notification, CancellationToken cancellationToken) => NotifyAfterCommit();
 
-        private Task NotifyAfterSave()
+        private Task NotifyAfterCommit()
         {
-            Uow.PostSaveChanges -= PublishChange;
-            Uow.PostSaveChanges += PublishChange;
+            Uow.DbContext.AfterSave(typeof(OrgHandler), PublishChange);
             return Task.CompletedTask;
         }
 
         private async Task PublishChange()
         {
-            Uow.PostSaveChanges -= PublishChange;
             try
             {
                 using var timeout = new CancellationTokenSource(System.TimeSpan.FromSeconds(5));

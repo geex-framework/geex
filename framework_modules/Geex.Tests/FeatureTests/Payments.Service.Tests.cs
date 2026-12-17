@@ -22,6 +22,7 @@ public class PaymentsServiceTests : TestsBase
         var uow = scope.ServiceProvider.GetRequiredService<IUnitOfWork>();
         var result = await uow.Request(new CreatePaymentRequest
         {
+            RequestNo = ObjectId.GenerateNewId().ToString(),
             Amount = 9.99m,
             Subject = "test payment",
             Channel = PaymentChannelEnum.Precreate,
@@ -43,6 +44,7 @@ public class PaymentsServiceTests : TestsBase
             var uow = scope.ServiceProvider.GetRequiredService<IUnitOfWork>();
             var result = await uow.Request(new CreatePaymentRequest
             {
+                RequestNo = ObjectId.GenerateNewId().ToString(),
                 Amount = 1m,
                 Subject = "query test",
                 Channel = PaymentChannelEnum.Precreate,
@@ -67,6 +69,7 @@ public class PaymentsServiceTests : TestsBase
             var uow = scope.ServiceProvider.GetRequiredService<IUnitOfWork>();
             var result = await uow.Request(new CreatePaymentRequest
             {
+                RequestNo = ObjectId.GenerateNewId().ToString(),
                 Amount = 2m,
                 Subject = "close test",
                 Channel = PaymentChannelEnum.Precreate,
@@ -80,6 +83,7 @@ public class PaymentsServiceTests : TestsBase
         var closed = await closeUow.Request(new ClosePaymentRequest(clientSn));
         await closeUow.SaveChanges();
         closed.Status.ShouldBe(PaymentStatusEnum.Closed);
+        closed.RemainingRefundableAmount.ShouldBe(0m);
     }
 
     [Fact]
@@ -91,6 +95,7 @@ public class PaymentsServiceTests : TestsBase
             var uow = scope.ServiceProvider.GetRequiredService<IUnitOfWork>();
             var result = await uow.Request(new CreatePaymentRequest
             {
+                RequestNo = ObjectId.GenerateNewId().ToString(),
                 Amount = 3m,
                 Subject = "callback test",
                 Channel = PaymentChannelEnum.Precreate,
@@ -126,6 +131,7 @@ public class PaymentsServiceTests : TestsBase
             var uow = scope.ServiceProvider.GetRequiredService<IUnitOfWork>();
             var result = await uow.Request(new CreatePaymentRequest
             {
+                RequestNo = ObjectId.GenerateNewId().ToString(),
                 Amount = 10m,
                 Subject = "refund test",
                 Channel = PaymentChannelEnum.Precreate,
@@ -141,6 +147,7 @@ public class PaymentsServiceTests : TestsBase
         var refund = await refundUow.Request(new CreatePaymentRefundRequest
         {
             ClientSn = clientSn,
+            RefundRequestNo = Guid.NewGuid().ToString("N")[..20],
             Amount = 4m,
         });
         await refundUow.SaveChanges();
@@ -162,6 +169,7 @@ public class PaymentsServiceTests : TestsBase
             var uow = scope.ServiceProvider.GetRequiredService<IUnitOfWork>();
             var result = await uow.Request(new CreatePaymentRequest
             {
+                RequestNo = ObjectId.GenerateNewId().ToString(),
                 Amount = 5m,
                 Subject = "sync test",
                 Channel = PaymentChannelEnum.Precreate,
@@ -189,6 +197,7 @@ public class PaymentsServiceTests : TestsBase
             uow.ServiceProvider.GetRequiredService<ICurrentTenant>().Change(tenantCode);
             var result = await uow.Request(new CreatePaymentRequest
             {
+                RequestNo = ObjectId.GenerateNewId().ToString(),
                 Amount = 4m,
                 Subject = "tenant test",
                 Channel = PaymentChannelEnum.Precreate,
@@ -214,6 +223,7 @@ public class PaymentsServiceTests : TestsBase
             var uow = scope.ServiceProvider.GetRequiredService<IUnitOfWork>();
             var result = await uow.Request(new CreatePaymentRequest
             {
+                RequestNo = ObjectId.GenerateNewId().ToString(),
                 Amount = 6m,
                 Subject = "timeout test",
                 Channel = PaymentChannelEnum.Precreate,

@@ -120,7 +120,8 @@ export class GeexHttpInterceptor implements HttpInterceptor {
     }
     if (ev instanceof HttpErrorResponse) {
       const error = ev.error?.errors?.[0];
-      const errorText = error?.extensions?.message || (ev.status === 409 && error?.message) || this.statusMessages[ev.status]
+      const showMessage = ev.status === 409 || (ev.status === 400 && error?.extensions?.code === "VALIDATION_ERROR");
+      const errorText = error?.extensions?.message || (showMessage && error?.message) || this.statusMessages[ev.status]
         || this.I18N.Geex.http.status.get(String(ev.status), this.I18N.Geex.http.unknown);
       this.notifyHttpError(ev.status, errorText);
     }

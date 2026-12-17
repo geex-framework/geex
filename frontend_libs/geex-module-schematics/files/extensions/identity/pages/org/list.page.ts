@@ -28,9 +28,9 @@ export class OrgListComponent extends RoutedListComponent<OrgListParams, OrgBrie
 
   override columns = computed<STColumn<OrgBrief>[]>(() => [
     { title: "", width: 30, type: "checkbox", index: "checked", fixed: "left", className: ["text-center"] },
-    { title: this.I18N.Identity.org.columnCode, index: "code", className: "text-center" },
-    { title: this.I18N.Common.list.name, index: "name", className: "text-center" },
-    { title: this.I18N.Identity.org.columnParentOrg, index: "parentOrgCode", className: "text-center" },
+    { title: this.I18N.Identity.org.columnCode, index: "code" },
+    { title: this.I18N.Common.list.name, index: "name" },
+    { title: this.I18N.Identity.org.columnParentOrg, index: "parentOrgCode" },
     {
       title: this.I18N.Common.list.actions,
       buttons: [

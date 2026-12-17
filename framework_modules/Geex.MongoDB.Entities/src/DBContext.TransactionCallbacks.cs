@@ -13,6 +13,7 @@ public partial class DbContext
     public event Func<CancellationToken, Task>? PersistingTransaction;
     public event Action? TransactionAborted;
     private readonly Dictionary<object, Func<Task>> _afterCommit = new();
+    private Dictionary<object, Func<Task>>? _afterSave;
     private bool _transactionAborted;
 
     protected void ThrowIfTransactionAborted()
@@ -20,7 +21,24 @@ public partial class DbContext
         if (_transactionAborted) throw new InvalidOperationException("This unit of work was rolled back. Retry in a new unit of work.");
     }
 
+    /// <summary>
+    /// Run once after commit, or after a successful save when transactions are unavailable.
+    /// A later registration for the same key replaces the pending action.
+    /// </summary>
     public void AfterCommit(object key, Func<Task> action) => _afterCommit[key] = action;
+
+    /// <summary>
+    /// Wait for the next SaveChanges and its commit. Committing without a save
+    /// does not publish changes that have only been made in memory.
+    /// </summary>
+    public void AfterSave(object key, Func<Task> action) => (_afterSave ??= new())[key] = action;
+
+    private void EnlistSaveCallbacks()
+    {
+        if (_afterSave is null) return;
+        foreach (var (key, callback) in _afterSave) AfterCommit(key, callback);
+        _afterSave = null;
+    }
 
     public async Task CommitTransactionAsync(CancellationToken cancellationToken = default)
     {
@@ -51,13 +69,14 @@ public partial class DbContext
         foreach (var action in callbacks)
         {
             try { await action(); }
-            catch (Exception error) { Logger.LogError(error, "A post-commit cache update failed."); }
+            catch (Exception error) { Logger.LogError(error, "A post-commit action failed."); }
         }
     }
 
     public async Task AbortTransactionAsync(CancellationToken cancellationToken = default)
     {
         _afterCommit.Clear();
+        _afterSave = null;
         _transactionAborted = true;
         IsInExplicitTransaction = false;
         if (Session.IsInTransaction) await Session.AbortTransactionAsync(cancellationToken);
