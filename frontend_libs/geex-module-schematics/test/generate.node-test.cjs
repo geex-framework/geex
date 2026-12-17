@@ -57,6 +57,8 @@ test("installs a single business menu, protected children, operations and the ho
   assert.ok(markup.includes('<edit-page-layout [title]="entity ? labels.editTitle : labels.createTitle"'));
   assert.ok(markup.includes('[recordName]="entity ? title() : null"'));
   assert.match(markup, /\(save\)="submit\(\)"/);
+  assert.match(markup, /\(back\)="close\(\)"/);
+  assert.doesNotMatch(markup, /fixedActions|<footer-toolbar/);
   assert.doesNotMatch(markup, /<nz-card|nzLayout="vertical"/);
   assert.ok(edit.includes("Validators.pattern(/\\S/)"));
   for (const file of tree.files.filter(file => file.endsWith(".ts"))) {
@@ -444,7 +446,7 @@ test("extension page editors share the generated layout and preserve their actio
     assert.match(template, /<edit-page-layout\b/, file);
     assert.match(template, /\(back\)=/, file);
     assert.match(template, /\(save\)=/, file);
-    if (file.startsWith("approval-flows/")) assert.match(template, /\[fixedActions\]="true"/, file);
+    assert.doesNotMatch(template, /fixedActions|<footer-toolbar/, file);
     if (file.startsWith("settings/")) {
       const actions = template.match(/<ng-container editActions>([\s\S]*?)<\/ng-container>/)?.[1] ?? "";
       assert.match(actions, /<button\b[^>]*\(click\)="resetValue\(\)"/, file);

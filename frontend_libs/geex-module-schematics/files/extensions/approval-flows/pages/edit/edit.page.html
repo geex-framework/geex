@@ -1,4 +1,4 @@
-<edit-page-layout [title]="id ? I18N.ApprovalFlows.editTitle : I18N.ApprovalFlows.createTitle" [recordName]="recordName" [fixedActions]="true"
+<edit-page-layout [title]="id ? I18N.ApprovalFlows.editTitle : I18N.ApprovalFlows.createTitle" [recordName]="recordName"
                   [loading]="loadState() === 'loading'" [disabled]="loadState() !== 'ready' || form.invalid || !nodes.length"
                   [saving]="saving()" (back)="cancel()" (save)="submit()">
   @if (loadState() === 'ready') {

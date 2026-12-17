@@ -1,5 +1,5 @@
 <edit-page-layout [title]="I18N.ApprovalFlows.inboxEditTitle" [recordName]="flow?.name"
-                  [recordUrl]="'/approval-flows/inbox/' + id" parentUrl="/approval-flows/inbox" [fixedActions]="true"
+                  [recordUrl]="'/approval-flows/inbox/' + id" parentUrl="/approval-flows/inbox"
                   [loading]="loadState() === 'loading'" [disabled]="loadState() !== 'ready' || form.invalid || !nodes.length"
                   [saving]="saving()" (back)="cancel()" (save)="submit()">
   <ng-template #headerTags>

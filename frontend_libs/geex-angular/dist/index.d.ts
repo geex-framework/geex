@@ -1224,6 +1224,7 @@ declare class EditPageLayoutComponent extends GeexPageLayout {
     protected get labels(): {
         back?: string;
         save?: string;
+        cancel?: string;
     } | undefined;
     readonly recordName: _angular_core.InputSignal<string | null | undefined>;
     readonly recordUrl: _angular_core.InputSignal<string | undefined>;
@@ -1238,6 +1239,8 @@ declare class EditPageLayoutComponent extends GeexPageLayout {
     readonly fixedActions: _angular_core.InputSignal<boolean>;
     readonly back: _angular_core.OutputEmitterRef<void>;
     readonly save: _angular_core.OutputEmitterRef<void>;
+    private readonly footer;
+    constructor();
     static ɵfac: _angular_core.ɵɵFactoryDeclaration<EditPageLayoutComponent, never>;
     static ɵcmp: _angular_core.ɵɵComponentDeclaration<EditPageLayoutComponent, "edit-page-layout", never, { "recordName": { "alias": "recordName"; "required": false; "isSignal": true; }; "recordUrl": { "alias": "recordUrl"; "required": false; "isSignal": true; }; "showBack": { "alias": "showBack"; "required": false; "isSignal": true; }; "loading": { "alias": "loading"; "required": false; "isSignal": true; }; "saving": { "alias": "saving"; "required": false; "isSignal": true; }; "disabled": { "alias": "disabled"; "required": false; "isSignal": true; }; "disabledHint": { "alias": "disabledHint"; "required": false; "isSignal": true; }; "showSave": { "alias": "showSave"; "required": false; "isSignal": true; }; "backText": { "alias": "backText"; "required": false; "isSignal": true; }; "saveText": { "alias": "saveText"; "required": false; "isSignal": true; }; "fixedActions": { "alias": "fixedActions"; "required": false; "isSignal": true; }; }, { "back": "back"; "save": "save"; }, never, ["*", "[editActions]"], true, never>;
 }

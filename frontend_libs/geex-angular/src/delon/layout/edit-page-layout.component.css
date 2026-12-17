@@ -1,0 +1,30 @@
+edit-page-layout { display: block; }
+
+edit-page-layout .geex-edit-actions,
+edit-page-layout .geex-edit-buttons {
+  display: flex;
+  justify-content: flex-end;
+  align-items: center;
+  gap: 8px;
+}
+
+edit-page-layout .geex-edit-actions { flex-wrap: wrap; }
+edit-page-layout > nz-card .geex-edit-actions { margin-top: 12px; }
+edit-page-layout .geex-edit-actions:empty,
+edit-page-layout > footer-toolbar:has(.geex-edit-actions:empty) { display: none; }
+
+edit-page-layout > footer-toolbar.footer-toolbar {
+  align-items: center;
+  height: auto;
+  min-height: 48px;
+  padding-block: 8px calc(8px + env(safe-area-inset-bottom));
+  line-height: normal;
+}
+edit-page-layout .footer-toolbar__right { min-width: 0; }
+
+/* The editor reserves the measured height, including when Delon's body margin would collapse. */
+.footer-toolbar__body .alain-default__content:has(edit-page-layout > footer-toolbar) { margin-bottom: 0; }
+
+/* Delon's mobile translateZ(0) makes the content the containing block for fixed descendants. */
+.alain-default__collapsed .alain-default__content:has(edit-page-layout > footer-toolbar) { transform: none; }
+.alain-default__collapsed edit-page-layout .footer-toolbar__left { margin-left: 0; }

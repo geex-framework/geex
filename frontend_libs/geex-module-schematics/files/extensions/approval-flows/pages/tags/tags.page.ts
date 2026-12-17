@@ -15,7 +15,7 @@ import { SharedModule } from "@/shared/shared.module";
   standalone: true,
   imports: [EditPageLayoutComponent, SharedModule],
   template: `
-    <edit-page-layout [title]="I18N.ApprovalFlows.tags.title" [showBack]="false" [loading]="loading"
+    <edit-page-layout [title]="I18N.ApprovalFlows.tags.title" [showBack]="false" [fixedActions]="false" [loading]="loading"
       [showSave]="acl.can(permission)" [disabled]="!loaded" [saving]="draft.pending()" (save)="save()">
       <form nz-form nzLayout="vertical">
         <nz-form-item>

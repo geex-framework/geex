@@ -1,5 +1,5 @@
 import * as i0 from '@angular/core';
-import { signal, InjectionToken, runInInjectionContext, makeEnvironmentProviders, Injector, inject, Injectable, provideAppInitializer, provideEnvironmentInitializer, importProvidersFrom, ChangeDetectorRef, effect, computed, Component, DestroyRef, afterNextRender, Directive, isDevMode, NgZone, input, contentChild, output, ViewEncapsulation, viewChild, ElementRef, untracked, isSignal } from '@angular/core';
+import { signal, InjectionToken, runInInjectionContext, makeEnvironmentProviders, Injector, inject, Injectable, provideAppInitializer, provideEnvironmentInitializer, importProvidersFrom, ChangeDetectorRef, effect, computed, Component, DestroyRef, afterNextRender, Directive, isDevMode, NgZone, input, contentChild, output, ViewEncapsulation, viewChild, ElementRef, afterRenderEffect, untracked, isSignal } from '@angular/core';
 import { fromEvent, BehaviorSubject, Subject, Observable, throwError, of, firstValueFrom, interval, filter, map as map$1, takeUntil, timer, from, isObservable, lastValueFrom, switchMap } from 'rxjs';
 import { debounceTime, map, exhaustMap, mergeMap, catchError, finalize, filter as filter$1 } from 'rxjs/operators';
 import { toSignal, takeUntilDestroyed } from '@angular/core/rxjs-interop';
@@ -3863,64 +3863,105 @@ class EditPageLayoutComponent extends GeexPageLayout {
     showSave = input(true, ...(ngDevMode ? [{ debugName: "showSave" }] : []));
     backText = input(...(ngDevMode ? [undefined, { debugName: "backText" }] : []));
     saveText = input(...(ngDevMode ? [undefined, { debugName: "saveText" }] : []));
-    fixedActions = input(false, ...(ngDevMode ? [{ debugName: "fixedActions" }] : []));
+    fixedActions = input(true, ...(ngDevMode ? [{ debugName: "fixedActions" }] : []));
     back = output();
     save = output();
-    static ɵfac = i0.ɵɵngDeclareFactory({ minVersion: "12.0.0", version: "20.3.0", ngImport: i0, type: EditPageLayoutComponent, deps: null, target: i0.ɵɵFactoryTarget.Component });
-    static ɵcmp = i0.ɵɵngDeclareComponent({ minVersion: "17.0.0", version: "20.3.0", type: EditPageLayoutComponent, isStandalone: true, selector: "edit-page-layout", inputs: { recordName: { classPropertyName: "recordName", publicName: "recordName", isSignal: true, isRequired: false, transformFunction: null }, recordUrl: { classPropertyName: "recordUrl", publicName: "recordUrl", isSignal: true, isRequired: false, transformFunction: null }, showBack: { classPropertyName: "showBack", publicName: "showBack", isSignal: true, isRequired: false, transformFunction: null }, loading: { classPropertyName: "loading", publicName: "loading", isSignal: true, isRequired: false, transformFunction: null }, saving: { classPropertyName: "saving", publicName: "saving", isSignal: true, isRequired: false, transformFunction: null }, disabled: { classPropertyName: "disabled", publicName: "disabled", isSignal: true, isRequired: false, transformFunction: null }, disabledHint: { classPropertyName: "disabledHint", publicName: "disabledHint", isSignal: true, isRequired: false, transformFunction: null }, showSave: { classPropertyName: "showSave", publicName: "showSave", isSignal: true, isRequired: false, transformFunction: null }, backText: { classPropertyName: "backText", publicName: "backText", isSignal: true, isRequired: false, transformFunction: null }, saveText: { classPropertyName: "saveText", publicName: "saveText", isSignal: true, isRequired: false, transformFunction: null }, fixedActions: { classPropertyName: "fixedActions", publicName: "fixedActions", isSignal: true, isRequired: false, transformFunction: null } }, outputs: { back: "back", save: "save" }, usesInheritance: true, ngImport: i0, template: `
+    footer = viewChild("footer", ...(ngDevMode ? [{ debugName: "footer", read: (ElementRef) }] : [{ read: (ElementRef) }]));
+    constructor() {
+        super();
+        const host = inject(ElementRef).nativeElement;
+        afterRenderEffect(onCleanup => {
+            const footer = this.footer()?.nativeElement;
+            if (!footer)
+                return;
+            // Projected business actions can wrap as the viewport or the record state changes.
+            const observer = new ResizeObserver(([entry]) => {
+                host.style.paddingBlockEnd = `${entry.borderBoxSize[0].blockSize}px`;
+            });
+            observer.observe(footer, { box: "border-box" });
+            onCleanup(() => {
+                observer.disconnect();
+                host.style.removeProperty("padding-block-end");
+            });
+        });
+    }
+    static ɵfac = i0.ɵɵngDeclareFactory({ minVersion: "12.0.0", version: "20.3.0", ngImport: i0, type: EditPageLayoutComponent, deps: [], target: i0.ɵɵFactoryTarget.Component });
+    static ɵcmp = i0.ɵɵngDeclareComponent({ minVersion: "17.0.0", version: "20.3.0", type: EditPageLayoutComponent, isStandalone: true, selector: "edit-page-layout", inputs: { recordName: { classPropertyName: "recordName", publicName: "recordName", isSignal: true, isRequired: false, transformFunction: null }, recordUrl: { classPropertyName: "recordUrl", publicName: "recordUrl", isSignal: true, isRequired: false, transformFunction: null }, showBack: { classPropertyName: "showBack", publicName: "showBack", isSignal: true, isRequired: false, transformFunction: null }, loading: { classPropertyName: "loading", publicName: "loading", isSignal: true, isRequired: false, transformFunction: null }, saving: { classPropertyName: "saving", publicName: "saving", isSignal: true, isRequired: false, transformFunction: null }, disabled: { classPropertyName: "disabled", publicName: "disabled", isSignal: true, isRequired: false, transformFunction: null }, disabledHint: { classPropertyName: "disabledHint", publicName: "disabledHint", isSignal: true, isRequired: false, transformFunction: null }, showSave: { classPropertyName: "showSave", publicName: "showSave", isSignal: true, isRequired: false, transformFunction: null }, backText: { classPropertyName: "backText", publicName: "backText", isSignal: true, isRequired: false, transformFunction: null }, saveText: { classPropertyName: "saveText", publicName: "saveText", isSignal: true, isRequired: false, transformFunction: null }, fixedActions: { classPropertyName: "fixedActions", publicName: "fixedActions", isSignal: true, isRequired: false, transformFunction: null } }, outputs: { back: "back", save: "save" }, viewQueries: [{ propertyName: "footer", first: true, predicate: ["footer"], descendants: true, read: ElementRef, isSignal: true }], usesInheritance: true, ngImport: i0, template: `
     <geex-page-header [title]="title()" [parentUrl]="parentUrl()" [recordName]="recordName()" [recordUrl]="recordUrl()" [tags]="headerTags()" [info]="headerInfo()"
       [action]="headerAction()" [tab]="headerTab()" [showBack]="showBack()" [backDisabled]="saving()"
       [backText]="backText() ?? labels?.back" (back)="back.emit()" />
-    <nz-card nzSize="small" [nzLoading]="loading()" data-geex-region="页体.主要内容区域" [class.fixed]="fixedActions()">
+    <nz-card nzSize="small" [nzLoading]="loading()" data-geex-region="页体.主要内容区域">
       <ng-content />
       @if (!fixedActions()) {
-        <div class="edit-actions" data-geex-region="页体.操作栏"><ng-container [ngTemplateOutlet]="actions" /></div>
+        <ng-container [ngTemplateOutlet]="actions" />
       }
     </nz-card>
     @if (fixedActions()) {
-      <footer-toolbar data-geex-region="页脚.操作栏"><ng-container [ngTemplateOutlet]="actions" /></footer-toolbar>
+      <footer-toolbar #footer data-geex-region="页脚.操作栏">
+        <ng-container [ngTemplateOutlet]="actions" />
+      </footer-toolbar>
     }
     <ng-template #actions>
-      @if (showSave()) {
-        <span nz-tooltip [nzTooltipTitle]="disabledHint()">
-          <button nz-button type="button" nzType="primary" [disabled]="disabled() || saving()"
-                  [nzLoading]="saving()" (click)="save.emit()">
-            <i nz-icon nzType="save"></i>{{ saveText() ?? labels?.save ?? I18N.Geex.save }}
-          </button>
-        </span>
-      }
-      <ng-content select="[editActions]" />
+      <div class="geex-edit-actions" [attr.data-geex-region]="fixedActions() ? null : '页体.操作栏'">
+        <ng-content select="[editActions]" />
+        @if (showSave()) {
+          <div class="geex-edit-buttons">
+            <span nz-tooltip [nzTooltipTitle]="disabledHint()">
+              <button nz-button type="button" nzType="primary" [disabled]="disabled() || saving()"
+                      [nzLoading]="saving()" (click)="save.emit()">
+                <i nz-icon nzType="save"></i>{{ saveText() ?? labels?.save ?? I18N.Geex.save }}
+              </button>
+            </span>
+            @if (showBack()) {
+              <button nz-button type="button" [disabled]="saving()" (click)="back.emit()">
+                <i nz-icon nzType="close"></i>{{ labels?.cancel ?? I18N.Geex.cancel }}
+              </button>
+            }
+          </div>
+        }
+      </div>
     </ng-template>
-  `, isInline: true, styles: [":host{display:block}.edit-actions{display:flex;justify-content:flex-end;align-items:center;flex-wrap:wrap;gap:8px;margin-top:12px}.fixed{margin-bottom:72px}\n"], dependencies: [{ kind: "directive", type: NgTemplateOutlet, selector: "[ngTemplateOutlet]", inputs: ["ngTemplateOutletContext", "ngTemplateOutlet", "ngTemplateOutletInjector"] }, { kind: "component", type: GeexPageHeaderComponent, selector: "geex-page-header", inputs: ["title", "parentUrl", "recordName", "recordUrl", "tags", "action", "info", "tab", "showBack", "backDisabled", "backText"], outputs: ["back"] }, { kind: "ngmodule", type: FooterToolbarModule }, { kind: "component", type: i1$2.FooterToolbarComponent, selector: "footer-toolbar", inputs: ["errorCollect", "extra"], exportAs: ["footerToolbar"] }, { kind: "ngmodule", type: NzButtonModule }, { kind: "component", type: i3.NzButtonComponent, selector: "button[nz-button], a[nz-button]", inputs: ["nzBlock", "nzGhost", "nzSearch", "nzLoading", "nzDanger", "disabled", "tabIndex", "nzType", "nzShape", "nzSize"], exportAs: ["nzButton"] }, { kind: "directive", type: i4.ɵNzTransitionPatchDirective, selector: "[nz-button], [nz-icon], nz-icon, [nz-menu-item], [nz-submenu], nz-select-top-control, nz-select-placeholder, nz-input-group", inputs: ["hidden"] }, { kind: "directive", type: i4$1.NzWaveDirective, selector: "[nz-wave],button[nz-button]:not([nzType=\"link\"]):not([nzType=\"text\"])", inputs: ["nzWaveExtraNode"], exportAs: ["nzWave"] }, { kind: "ngmodule", type: NzCardModule }, { kind: "component", type: i3$1.NzCardComponent, selector: "nz-card", inputs: ["nzBordered", "nzLoading", "nzHoverable", "nzBodyStyle", "nzCover", "nzActions", "nzType", "nzSize", "nzTitle", "nzExtra"], exportAs: ["nzCard"] }, { kind: "ngmodule", type: NzIconModule }, { kind: "directive", type: i6.NzIconDirective, selector: "nz-icon,[nz-icon]", inputs: ["nzSpin", "nzRotate", "nzType", "nzTheme", "nzTwotoneColor", "nzIconfont"], exportAs: ["nzIcon"] }, { kind: "ngmodule", type: NzToolTipModule }, { kind: "directive", type: i7.NzTooltipDirective, selector: "[nz-tooltip]", inputs: ["nzTooltipTitle", "nzTooltipTitleContext", "nz-tooltip", "nzTooltipTrigger", "nzTooltipPlacement", "nzTooltipOrigin", "nzTooltipVisible", "nzTooltipMouseEnterDelay", "nzTooltipMouseLeaveDelay", "nzTooltipOverlayClassName", "nzTooltipOverlayStyle", "nzTooltipArrowPointAtCenter", "cdkConnectedOverlayPush", "nzTooltipColor"], outputs: ["nzTooltipVisibleChange"], exportAs: ["nzTooltip"] }] });
+  `, isInline: true, styles: ["edit-page-layout{display:block}edit-page-layout .geex-edit-actions,edit-page-layout .geex-edit-buttons{display:flex;justify-content:flex-end;align-items:center;gap:8px}edit-page-layout .geex-edit-actions{flex-wrap:wrap}edit-page-layout>nz-card .geex-edit-actions{margin-top:12px}edit-page-layout .geex-edit-actions:empty,edit-page-layout>footer-toolbar:has(.geex-edit-actions:empty){display:none}edit-page-layout>footer-toolbar.footer-toolbar{align-items:center;height:auto;min-height:48px;padding-block:8px calc(8px + env(safe-area-inset-bottom));line-height:normal}edit-page-layout .footer-toolbar__right{min-width:0}.footer-toolbar__body .alain-default__content:has(edit-page-layout>footer-toolbar){margin-bottom:0}.alain-default__collapsed .alain-default__content:has(edit-page-layout>footer-toolbar){transform:none}.alain-default__collapsed edit-page-layout .footer-toolbar__left{margin-left:0}\n"], dependencies: [{ kind: "directive", type: NgTemplateOutlet, selector: "[ngTemplateOutlet]", inputs: ["ngTemplateOutletContext", "ngTemplateOutlet", "ngTemplateOutletInjector"] }, { kind: "component", type: GeexPageHeaderComponent, selector: "geex-page-header", inputs: ["title", "parentUrl", "recordName", "recordUrl", "tags", "action", "info", "tab", "showBack", "backDisabled", "backText"], outputs: ["back"] }, { kind: "ngmodule", type: FooterToolbarModule }, { kind: "component", type: i1$2.FooterToolbarComponent, selector: "footer-toolbar", inputs: ["errorCollect", "extra"], exportAs: ["footerToolbar"] }, { kind: "ngmodule", type: NzButtonModule }, { kind: "component", type: i3.NzButtonComponent, selector: "button[nz-button], a[nz-button]", inputs: ["nzBlock", "nzGhost", "nzSearch", "nzLoading", "nzDanger", "disabled", "tabIndex", "nzType", "nzShape", "nzSize"], exportAs: ["nzButton"] }, { kind: "directive", type: i4.ɵNzTransitionPatchDirective, selector: "[nz-button], [nz-icon], nz-icon, [nz-menu-item], [nz-submenu], nz-select-top-control, nz-select-placeholder, nz-input-group", inputs: ["hidden"] }, { kind: "directive", type: i4$1.NzWaveDirective, selector: "[nz-wave],button[nz-button]:not([nzType=\"link\"]):not([nzType=\"text\"])", inputs: ["nzWaveExtraNode"], exportAs: ["nzWave"] }, { kind: "ngmodule", type: NzCardModule }, { kind: "component", type: i3$1.NzCardComponent, selector: "nz-card", inputs: ["nzBordered", "nzLoading", "nzHoverable", "nzBodyStyle", "nzCover", "nzActions", "nzType", "nzSize", "nzTitle", "nzExtra"], exportAs: ["nzCard"] }, { kind: "ngmodule", type: NzIconModule }, { kind: "directive", type: i6.NzIconDirective, selector: "nz-icon,[nz-icon]", inputs: ["nzSpin", "nzRotate", "nzType", "nzTheme", "nzTwotoneColor", "nzIconfont"], exportAs: ["nzIcon"] }, { kind: "ngmodule", type: NzToolTipModule }, { kind: "directive", type: i7.NzTooltipDirective, selector: "[nz-tooltip]", inputs: ["nzTooltipTitle", "nzTooltipTitleContext", "nz-tooltip", "nzTooltipTrigger", "nzTooltipPlacement", "nzTooltipOrigin", "nzTooltipVisible", "nzTooltipMouseEnterDelay", "nzTooltipMouseLeaveDelay", "nzTooltipOverlayClassName", "nzTooltipOverlayStyle", "nzTooltipArrowPointAtCenter", "cdkConnectedOverlayPush", "nzTooltipColor"], outputs: ["nzTooltipVisibleChange"], exportAs: ["nzTooltip"] }], encapsulation: i0.ViewEncapsulation.None });
 }
 i0.ɵɵngDeclareClassMetadata({ minVersion: "12.0.0", version: "20.3.0", ngImport: i0, type: EditPageLayoutComponent, decorators: [{
             type: Component,
-            args: [{ selector: "edit-page-layout", standalone: true, imports: [NgTemplateOutlet, GeexPageHeaderComponent, FooterToolbarModule, NzButtonModule, NzCardModule, NzIconModule, NzToolTipModule], template: `
+            args: [{ selector: "edit-page-layout", standalone: true, imports: [NgTemplateOutlet, GeexPageHeaderComponent, FooterToolbarModule, NzButtonModule, NzCardModule, NzIconModule, NzToolTipModule], encapsulation: ViewEncapsulation.None, template: `
     <geex-page-header [title]="title()" [parentUrl]="parentUrl()" [recordName]="recordName()" [recordUrl]="recordUrl()" [tags]="headerTags()" [info]="headerInfo()"
       [action]="headerAction()" [tab]="headerTab()" [showBack]="showBack()" [backDisabled]="saving()"
       [backText]="backText() ?? labels?.back" (back)="back.emit()" />
-    <nz-card nzSize="small" [nzLoading]="loading()" data-geex-region="页体.主要内容区域" [class.fixed]="fixedActions()">
+    <nz-card nzSize="small" [nzLoading]="loading()" data-geex-region="页体.主要内容区域">
       <ng-content />
       @if (!fixedActions()) {
-        <div class="edit-actions" data-geex-region="页体.操作栏"><ng-container [ngTemplateOutlet]="actions" /></div>
+        <ng-container [ngTemplateOutlet]="actions" />
       }
     </nz-card>
     @if (fixedActions()) {
-      <footer-toolbar data-geex-region="页脚.操作栏"><ng-container [ngTemplateOutlet]="actions" /></footer-toolbar>
+      <footer-toolbar #footer data-geex-region="页脚.操作栏">
+        <ng-container [ngTemplateOutlet]="actions" />
+      </footer-toolbar>
     }
     <ng-template #actions>
-      @if (showSave()) {
-        <span nz-tooltip [nzTooltipTitle]="disabledHint()">
-          <button nz-button type="button" nzType="primary" [disabled]="disabled() || saving()"
-                  [nzLoading]="saving()" (click)="save.emit()">
-            <i nz-icon nzType="save"></i>{{ saveText() ?? labels?.save ?? I18N.Geex.save }}
-          </button>
-        </span>
-      }
-      <ng-content select="[editActions]" />
+      <div class="geex-edit-actions" [attr.data-geex-region]="fixedActions() ? null : '页体.操作栏'">
+        <ng-content select="[editActions]" />
+        @if (showSave()) {
+          <div class="geex-edit-buttons">
+            <span nz-tooltip [nzTooltipTitle]="disabledHint()">
+              <button nz-button type="button" nzType="primary" [disabled]="disabled() || saving()"
+                      [nzLoading]="saving()" (click)="save.emit()">
+                <i nz-icon nzType="save"></i>{{ saveText() ?? labels?.save ?? I18N.Geex.save }}
+              </button>
+            </span>
+            @if (showBack()) {
+              <button nz-button type="button" [disabled]="saving()" (click)="back.emit()">
+                <i nz-icon nzType="close"></i>{{ labels?.cancel ?? I18N.Geex.cancel }}
+              </button>
+            }
+          </div>
+        }
+      </div>
     </ng-template>
-  `, styles: [":host{display:block}.edit-actions{display:flex;justify-content:flex-end;align-items:center;flex-wrap:wrap;gap:8px;margin-top:12px}.fixed{margin-bottom:72px}\n"] }]
-        }] });
+  `, styles: ["edit-page-layout{display:block}edit-page-layout .geex-edit-actions,edit-page-layout .geex-edit-buttons{display:flex;justify-content:flex-end;align-items:center;gap:8px}edit-page-layout .geex-edit-actions{flex-wrap:wrap}edit-page-layout>nz-card .geex-edit-actions{margin-top:12px}edit-page-layout .geex-edit-actions:empty,edit-page-layout>footer-toolbar:has(.geex-edit-actions:empty){display:none}edit-page-layout>footer-toolbar.footer-toolbar{align-items:center;height:auto;min-height:48px;padding-block:8px calc(8px + env(safe-area-inset-bottom));line-height:normal}edit-page-layout .footer-toolbar__right{min-width:0}.footer-toolbar__body .alain-default__content:has(edit-page-layout>footer-toolbar){margin-bottom:0}.alain-default__collapsed .alain-default__content:has(edit-page-layout>footer-toolbar){transform:none}.alain-default__collapsed edit-page-layout .footer-toolbar__left{margin-left:0}\n"] }]
+        }], ctorParameters: () => [] });
 
 class DetailPageLayoutComponent extends GeexPageLayout {
     heading = viewChild.required(GeexPageHeaderComponent, { read: (ElementRef) });
