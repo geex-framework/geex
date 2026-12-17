@@ -24,16 +24,17 @@ type TenantListParams = {
 })
 export class TenantListComponent extends RoutedListComponent<TenantListParams, TenantRow> {
   override columns = computed<STColumn<TenantRow>[]>(() => [
-    { title: this.I18N.MultiTenant.list.columnCode, index: "code", safeType: "text" },
-    { title: this.I18N.MultiTenant.list.columnName, index: "name", safeType: "text" },
+    { title: this.I18N.MultiTenant.list.columnCode, index: "code", width: 184, fixed: "left", safeType: "text" },
+    { title: this.I18N.MultiTenant.list.columnName, index: "name", width: 260, safeType: "text" },
     {
       title: this.I18N.MultiTenant.list.status,
-      index: "isEnabled",
+      index: "isEnabled", width: 112,
       className: ["text-center"],
       format: item => item.isEnabled ? this.I18N.MultiTenant.list.enabled : this.I18N.MultiTenant.list.disabled,
     },
     {
       title: this.I18N.Common.list.actions,
+      width: 184,
       className: ["text-center"],
       buttons: [
         { text: this.I18N.Common.action.edit, acl: this.AppPermission.multiTenant_mutation_editTenant, click: item => this.edit(item) },

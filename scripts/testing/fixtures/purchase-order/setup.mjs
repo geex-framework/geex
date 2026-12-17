@@ -65,9 +65,9 @@ mutation ${actionName(verb)}($request: ${verb}PurchaseOrderRequest!) {
 `).join(""));
 fs.writeFileSync(client + "/pages/status.ts", source("client/status.ts"));
 patch(client + "/pages/list.page.ts", 'import { Component, computed }', 'import { statusLabel } from "./status";\nimport { Component, computed }');
-patch(client + "/pages/list.page.ts", "    // <geex:columns>", `    { title: this.labels.order.status, index: "status", className: "text-center", format: item => statusLabel[item.status] },
-    { title: this.labels.order.amount, index: "total", className: "text-right" },
-    // <geex:columns>`);
+patch(client + "/pages/list.page.ts", `    // </geex:columns>`, `    // </geex:columns>
+    { title: this.labels.order.status, index: "status", width: 124, className: "text-center", format: item => statusLabel[item.status] },
+    { title: this.labels.order.amount, index: "total", width: 144, className: "text-right" },`);
 
 // Extend an already customized order. The earlier state logic and operation selections must survive.
 generate("purchasing-note");

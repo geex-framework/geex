@@ -56,9 +56,9 @@ export class MockingWechatProfilesPage implements OnInit {
 
   readonly selection = new GeexListSelection<MockWechatProfile>();
   readonly columns = computed<STColumn<MockWechatProfile>[]>(() => [
-    { title: this.I18N.Mocking.wechat.openId, index: "openId" },
-    { title: this.I18N.Mocking.wechat.nickname, index: "nickname" },
-    { title: this.I18N.Mocking.wechat.unionId, index: "unionId" },
+    { title: this.I18N.Mocking.wechat.openId, index: "openId", width: 268, fixed: "left" },
+    { title: this.I18N.Mocking.wechat.nickname, index: "nickname", width: 172 },
+    { title: this.I18N.Mocking.wechat.unionId, index: "unionId", width: 268 },
     { title: this.I18N.Mocking.wechat.enabled, index: "enabled", type: "yn" },
   ]);
   profiles = signal<MockWechatProfile[]>([]);

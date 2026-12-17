@@ -853,6 +853,41 @@ it("adds a single centered checkbox column and reads the active dictionary", () 
   assert.equal(layout.selectionMessageText, "3 selected");
 });
 
+it("gives the list room for a full ID, time and value without editing the source columns", () => {
+  const { layout } = createListLayout();
+  const fields = [
+    { index: "id", fixed: "left" }, { index: "createdOn", type: "date" },
+    { index: "amount", type: "currency" }, { index: "name" }, { buttons: [{ text: "Edit" }, { text: "Delete" }] },
+  ].map(field => Object.freeze(field));
+  layout.columns.set(fields);
+  const columns = layout.tableColumns();
+  const [selection, id, date, amount, name, actions] = columns;
+  assert.equal(selection.fixed, "left");
+  assert.equal(id.fixed, "left");
+  assert.ok(id.width >= 208 && date.width >= 160 && amount.width >= 120);
+  assert.ok(name.width >= 160 && actions.width >= 144);
+  assert.equal(name.safeType, "text");
+  assert.equal(fields[0].width, undefined);
+  assert.equal(layout.tableScroll().x, columns.reduce((sum, c) => sum + c.width, 0) + "px");
+});
+
+it("preserves scrolling options and explicit widths, including flexible and grouped columns", () => {
+  const { layout } = createListLayout();
+  layout.columns.set([{ type: "checkbox", width: 36 }, { index: "title", width: "272px", fixed: "left" }]);
+  layout.scroll.set({ y: "45vh" });
+  assert.equal(layout.tableColumns()[0].fixed, "left");
+  assert.equal(layout.tableColumns()[1].width, "272px");
+  assert.equal(layout.tableScroll().x, "308px");
+  assert.equal(layout.tableScroll().y, "45vh");
+  layout.scroll.set({ x: "max-content" });
+  assert.equal(layout.tableScroll().x, "max-content");
+  layout.scroll.set({});
+  layout.columns.set([{ index: "name", width: "40%" }]);
+  assert.equal(layout.tableScroll().x, undefined);
+  layout.columns.set([{ title: "Order", children: [{ index: "total" }] }]);
+  assert.equal(layout.tableScroll().x, undefined);
+});
+
 it("keeps headers centered when ST shares its text alignment classes across headers and cells", () => {
   const css = fs.readFileSync(new URL("../layout/list-page-layout.component.css", import.meta.url), "utf8");
   assert.match(css, /list-page-layout \.ant-table-thead > tr > th\s*\{[^}]*text-align:\s*center\s*!important/);

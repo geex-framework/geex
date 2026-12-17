@@ -52,13 +52,13 @@ export class InboxListPage extends RoutedListComponent<Params, ApprovalFlowBrief
     if (!name || !progress || !description) return [];
     return [
       { title: "", type: "checkbox", width: 32, index: "checked", fixed: "left" },
-      { title: this.I18N.ApprovalFlows.name, index: "name", width: "21%", render: name },
-      { title: this.I18N.ApprovalFlows.description, index: "description", width: "19%", render: description },
-      { title: this.I18N.ApprovalFlows.tags.label, width: 82, format: item => item.tags.join(" / ") },
-      { title: this.I18N.ApprovalFlows.orgCode, index: "orgCode", width: 66 },
+      { title: this.I18N.ApprovalFlows.name, index: "name", width: 232, fixed: "left", render: name },
+      { title: this.I18N.ApprovalFlows.description, index: "description", width: 240, render: description },
+      { title: this.I18N.ApprovalFlows.tags.label, width: 144, format: item => item.tags.join(" / ") },
+      { title: this.I18N.ApprovalFlows.orgCode, index: "orgCode", width: 148 },
       {
         title: this.I18N.ApprovalFlows.inboxStatus,
-        index: "status", width: 66,
+        index: "status", width: 104,
         className: "text-center",
         format: item => this.statusLabel(item.status),
       },
@@ -67,15 +67,16 @@ export class InboxListPage extends RoutedListComponent<Params, ApprovalFlowBrief
         render: progress,
         className: "text-center",
         exportValue: item => this.progressPercent(item) + "%",
-        width: 118,
+        width: 132,
       },
       {
-        title: this.I18N.ApprovalFlows.archiveStatus, width: 64, className: "text-center",
+        title: this.I18N.ApprovalFlows.archiveStatus, width: 104, className: "text-center",
         format: item => item.archivedAt ? this.I18N.ApprovalFlows.archived : this.I18N.ApprovalFlows.notArchived,
       },
-      { title: this.I18N.ApprovalFlows.createdOn, index: "createdOn", type: "date", width: 132 },
+      { title: this.I18N.ApprovalFlows.createdOn, index: "createdOn", type: "date" },
       {
-        title: this.I18N.ApprovalFlows.actions, width: 66,
+        title: this.I18N.ApprovalFlows.actions, width: 104,
+        fixed: "right",
         buttons: [
           {
             text: this.I18N.Common.action.edit,

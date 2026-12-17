@@ -33,25 +33,27 @@ type Errors = previewUserImportResult["previewUserImport"]["errors"];
     @if (review().length) {
       <nz-alert [nzType]="invalid() ? 'warning' : 'success'" nzShowIcon
         [nzMessage]="(invalid() ? labels.importInvalid : labels.importReady).replace('{count}', '' + review().length)" />
-      <nz-table #table nzSize="small" [nzData]="review()" [nzPageSize]="8" [nzHideOnSinglePage]="true">
+      <nz-table nzTableLayout="fixed" [nzScroll]="{ x: '776px' }" #table nzSize="small" [nzData]="review()" [nzPageSize]="8" [nzHideOnSinglePage]="true">
         <thead><tr>
-          <th nzAlign="center">{{ labels.sheetRow }}</th>
-          <th nzAlign="center">{{ labels.columnUsername }}</th>
-          <th nzAlign="center">{{ labels.schemaOrgCodes }}</th>
-          <th nzAlign="center">{{ labels.columnRoles }}</th>
-          <th nzAlign="center">{{ labels.checkResult }}</th>
+          <th nzAlign="center" nzWidth="72px" nzLeft>{{ labels.sheetRow }}</th>
+          <th nzAlign="center" nzWidth="164px" nzLeft>{{ labels.columnUsername }}</th>
+          <th nzAlign="center" nzWidth="148px">{{ labels.schemaOrgCodes }}</th>
+          <th nzAlign="center" nzWidth="148px">{{ labels.columnRoles }}</th>
+          <th nzAlign="center" nzWidth="244px">{{ labels.checkResult }}</th>
         </tr></thead>
         <tbody>
           @for (row of table.data; track row.rowNumber) {
             <tr>
-              <td nzAlign="right">{{ row.rowNumber }}</td>
-              <td>{{ row.username || '-' }}</td>
-              <td>{{ row.orgCodes.join(', ') || '-' }}</td>
-              <td>{{ row.roleCodes.join(', ') || '-' }}</td>
-              <td [class.text-error]="row.errors.length" [nzAlign]="row.errors.length ? 'left' : 'center'">
-                @for (error of row.errors; track $index) { <div>{{ error }}</div> }
-                @empty { {{ labels.checkPassed }} }
-              </td>
+              @let username = row.username || '-';
+              @let orgCodes = row.orgCodes.join(', ') || '-';
+              @let roleCodes = row.roleCodes.join(', ') || '-';
+              @let result = row.errors.length ? row.errors.join(' / ') : labels.checkPassed;
+              <td nzLeft nzAlign="right">{{ row.rowNumber }}</td>
+              <td nzLeft nzAlign="left" [title]="username"><span class="d-block text-truncate">{{ username }}</span></td>
+              <td nzEllipsis [title]="orgCodes">{{ orgCodes }}</td>
+              <td nzEllipsis [title]="roleCodes">{{ roleCodes }}</td>
+              <td nzEllipsis nz-tooltip [nzTooltipTitle]="result" [class.text-error]="row.errors.length"
+                  [nzAlign]="row.errors.length ? 'left' : 'center'">{{ result }}</td>
             </tr>
           }
         </tbody>

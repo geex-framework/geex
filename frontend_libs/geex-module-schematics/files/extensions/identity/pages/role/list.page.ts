@@ -36,11 +36,11 @@ export class RoleListComponent extends RoutedListComponent<RoleParams, RoleBrief
     },
     {
       title: this.I18N.Common.list.name,
-      index: "name",
+      index: "name", width: 240, fixed: "left",
     },
     {
       title: this.I18N.Identity.role.columnIsDefault,
-      index: "isDefault",
+      index: "isDefault", width: 124,
       type: "yn",
       className: "text-center",
     },
@@ -52,6 +52,7 @@ export class RoleListComponent extends RoutedListComponent<RoleParams, RoleBrief
     },
     {
       title: this.I18N.Common.list.actions,
+      fixed: "right",
       buttons: [
         {
           icon: "edit",

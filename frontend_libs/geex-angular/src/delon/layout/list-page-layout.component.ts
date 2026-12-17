@@ -16,6 +16,17 @@ import { GeexPageHeaderComponent, GeexPageLayout } from "./page-header.component
 
 const centeredColumnTypes = new Set<STColumn["type"]>(["checkbox", "radio", "yn", "badge", "tag", "enum"]);
 
+function defaultColumnWidth(column: STColumn): number {
+  if (column.type === "checkbox" || column.type === "radio") return 32;
+  if (column.buttons) return Math.max(104, column.buttons.length * 88);
+  if (column.type === "date") return 168;
+  if (column.type === "number" || column.type === "currency") return 144;
+  if (column.type === "yn" || column.type === "no") return 96;
+  if (centeredColumnTypes.has(column.type)) return 128;
+  if (column.index === "id") return 224;
+  return 180;
+}
+
 @Component({
   selector: "list-page-layout",
   standalone: true,
@@ -63,7 +74,8 @@ const centeredColumnTypes = new Set<STColumn["type"]>(["checkbox", "radio", "yn"
         </ng-template>
         <ng-content select="st,nz-table">
           <st size="small"
-            [scroll]="scroll()"
+            [responsive]="false" [widthMode]="{ type: 'strict', strictBehavior: 'truncate' }"
+            [scroll]="tableScroll()"
             [multiSort]="multiSort()"
             [loading]="loading()"
             [total]="total()"
@@ -105,13 +117,28 @@ export class ListPageLayoutComponent extends GeexPageLayout {
     const selectable: STColumn[] = columns.some(column => column.type === "checkbox")
       ? columns
       : [{ type: "checkbox", index: "checked", width: 32 }, ...columns];
-    return selectable.map(column => {
-      if (!column.type && !column.buttons && !column.render && !column.cell && !column.children && column.safeType == null) {
-        return { ...column, safeType: "text" };
-      }
-      if (column.className != null || (!column.buttons && !centeredColumnTypes.has(column.type))) return column;
-      return { ...column, className: "text-center" };
+    return selectable.map((column, index) => {
+      const result = { ...column };
+      if (!result.children) result.width ??= defaultColumnWidth(column);
+      // Delon computes sticky offsets from a contiguous run of fixed columns.
+      if (index === 0 && column.type === "checkbox" && selectable[1]?.fixed === "left") result.fixed ??= "left";
+      if (!column.type && !column.buttons && !column.render && !column.cell && !column.children) result.safeType ??= "text";
+      if (column.buttons || centeredColumnTypes.has(column.type)) result.className ??= "text-center";
+      return result;
     });
+  });
+  readonly tableScroll = computed(() => {
+    const scroll = this.scroll();
+    if (scroll.x != null) return scroll;
+    let total = 0;
+    for (const column of this.tableColumns()) {
+      const { width } = column;
+      if (column.children || width == null) return scroll;
+      if (typeof width === "number") total += width;
+      else if (/^\d+(?:\.\d+)?px$/.test(width)) total += parseFloat(width);
+      else return scroll;
+    }
+    return total ? { ...scroll, x: total + "px" } : scroll;
   });
   readonly tableRows = computed(() => {
     const { ids, key } = this.selection();

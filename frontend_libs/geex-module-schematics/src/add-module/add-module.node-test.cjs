@@ -500,6 +500,28 @@ describe("generated tenant availability actions", () => {
 });
 
 describe("built-in list layouts", () => {
+  it("keeps identity list identifiers and history values readable after installation", async () => {
+    const runner = new SchematicTestRunner("geex-module-schematics", collectionPath);
+    const tree = await runner.runSchematic("add-module", { name: "identity" }, createAppTree());
+    const read = name => tree.readText("src/app/modules/identity/" + name);
+    assert.match(read("pages/user/list.page.ts"), /index: "id", fixed: "left"/);
+    const history = read("components/modals/user-history-modal.component.ts");
+    assert.match(history, /nzTableLayout="fixed".*\[nzScroll\]/);
+    assert.match(history, /nzWidth="168px" nzLeft>.*occurredAt/);
+    const tables = tree.files.filter(file => file.startsWith("/src/app/modules/identity/") && /\.(ts|html)$/.test(file))
+      .flatMap(file => [...tree.readText(file).matchAll(/<nz-table\s[\s\S]*?<\/thead>/g)]);
+    assert.ok(tables.length > 0);
+    for (const [table] of tables) {
+      const widths = [...table.matchAll(/<th\s[^>]*?nzWidth="(\d+)px"/g)].map(match => Number(match[1]));
+      assert.equal(widths.length, table.match(/<th\s/g).length, "Every column can shrink back to its declared width");
+      assert.ok(table.includes("x: '" + widths.reduce((total, width) => total + width, 0) + "px'"));
+    }
+    for (const value of ["before", "after"]) {
+      assert.ok(history.includes(`nzEllipsis nz-tooltip [nzTooltipTitle]="${value}"`));
+      assert.ok(history.includes(`change.${value}.join`));
+    }
+  });
+
   for (const [name, views] of Object.entries({
     messaging: { "unread-list.page.html": /selectedActions[\s\S]*markRead\(\)/ },
     mocking: {

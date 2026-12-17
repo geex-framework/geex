@@ -6,9 +6,9 @@
   <ng-container *nzModalTitle>{{ I18N.BackgroundJob.historiesTitle }} - {{ historyJob()?.jobName }}</ng-container>
   <ng-container *nzModalContent>
     <st data-geex-region="页体.执行历史" [columns]="historyColumns()" [data]="historyJob()?.executionHistories?.items ?? []"
-        [page]="{ front: false, show: false }">
+        [responsive]="false" [widthMode]="{ type: 'strict' }" [scroll]="{ x: '796px' }" [page]="{ front: false, show: false }">
       <ng-template st-row="failureSummary" let-item>
-        <span class="failure-summary">{{ item.message }}</span>
+        <span class="failure-summary" nz-tooltip [nzTooltipTitle]="item.message">{{ item.message }}</span>
       </ng-template>
     </st>
   </ng-container>

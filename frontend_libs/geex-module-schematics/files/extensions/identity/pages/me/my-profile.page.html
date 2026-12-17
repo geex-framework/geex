@@ -265,20 +265,20 @@
       @if (!overview && !securityLoading()) {
         <nz-alert nzShowIcon nzType="warning" [nzMessage]="labels.failed" />
       } @else {
-        <nz-table #sessions nzSize="small" [nzShowPagination]="false" [nzFrontPagination]="false"
-          [nzLoading]="securityLoading()" [nzData]="overview?.mySessions ?? []" [nzScroll]="{ x: '520px' }">
+        <nz-table nzTableLayout="fixed" [nzScroll]="{ x: '608px' }" #sessions nzSize="small" [nzShowPagination]="false" [nzFrontPagination]="false"
+          [nzLoading]="securityLoading()" [nzData]="overview?.mySessions ?? []">
           <thead>
             <tr>
-              <th nzAlign="center">{{ labels.channel }}</th>
-              <th nzAlign="center">{{ labels.issuedAt }}</th>
-              <th nzAlign="center">{{ labels.expiresAt }}</th>
-              <th nzAlign="center">{{ labels.actions }}</th>
+              <th nzAlign="center" nzWidth="184px">{{ labels.channel }}</th>
+              <th nzAlign="center" nzWidth="168px">{{ labels.issuedAt }}</th>
+              <th nzAlign="center" nzWidth="168px">{{ labels.expiresAt }}</th>
+              <th nzAlign="center" nzWidth="88px">{{ labels.actions }}</th>
             </tr>
           </thead>
           <tbody>
             @for (session of sessions.data; track session.id) {
               <tr>
-                <td nzAlign="center">
+                <td nzAlign="center" nzEllipsis [title]="providerLabel(session.loginProvider)">
                   {{ providerLabel(session.loginProvider) }}
                   @if (session.isCurrent) { <nz-tag nzColor="blue">{{ labels.current }}</nz-tag> }
                 </td>
@@ -334,21 +334,21 @@
   </div>
   <div nz-col nzXs="24" nzXl="10" class="mt-md">
     <nz-card [nzTitle]="labels.recent" nzSize="small">
-      <nz-table #logins nzSize="small" [nzLoading]="securityLoading()" [nzData]="overview?.myRecentLogins ?? []"
-        [nzPageSize]="5" [nzHideOnSinglePage]="true" [nzScroll]="{ x: '370px' }">
+      <nz-table nzTableLayout="fixed" [nzScroll]="{ x: '448px' }" #logins nzSize="small" [nzLoading]="securityLoading()" [nzData]="overview?.myRecentLogins ?? []"
+        [nzPageSize]="5" [nzHideOnSinglePage]="true">
         <thead>
           <tr>
-            <th nzAlign="center">{{ labels.signedInAt }}</th>
-            <th nzAlign="center">{{ labels.channel }}</th>
-            <th nzAlign="center">{{ labels.address }}</th>
+            <th nzAlign="center" nzWidth="168px">{{ labels.signedInAt }}</th>
+            <th nzAlign="center" nzWidth="116px">{{ labels.channel }}</th>
+            <th nzAlign="center" nzWidth="164px">{{ labels.address }}</th>
           </tr>
         </thead>
         <tbody>
           @for (login of logins.data; track $index) {
             <tr>
               <td nzAlign="center">{{ login.signedInAt | date: "yyyy-MM-dd HH:mm:ss" }}</td>
-              <td nzAlign="center">{{ providerLabel(login.loginProvider) }}</td>
-              <td nzAlign="left">{{ login.clientIp || "-" }}</td>
+              <td nzAlign="center" nzEllipsis [title]="providerLabel(login.loginProvider)">{{ providerLabel(login.loginProvider) }}</td>
+              <td nzAlign="left" nzEllipsis [title]="login.clientIp || '-'">{{ login.clientIp || "-" }}</td>
             </tr>
           }
         </tbody>
@@ -385,6 +385,7 @@
           </button>
         </ng-template>
         <st
+          [responsive]="false" [widthMode]="{ type: 'strict' }" [scroll]="{ x: '892px' }"
           [columns]="unreadColumns()"
           [data]="unreadMessages()"
           [loading]="unreadLoading()"

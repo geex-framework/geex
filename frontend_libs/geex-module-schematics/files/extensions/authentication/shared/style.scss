@@ -331,15 +331,17 @@
 // ============== 验证码行 (登录图形码 / 注册短信码共用) ==============
 .captcha-row {
   @include flex-between;
+  flex-wrap: wrap;
   gap: $spacing-md;
   align-items: stretch;
 
   .captcha-input {
-    flex: 1;
+    flex: 1 1 116px;
     min-width: 0;
   }
 
   .captcha-button.ant-btn {
+    margin-inline-start: auto;
     flex-shrink: 0;
     width: 140px;
 
@@ -648,7 +650,7 @@
 
 @media (max-width: 768px) {
   .auth-container {
-    padding: $spacing-lg;
+    padding: $spacing-lg 0;
   }
   
   .auth-card .card-content {

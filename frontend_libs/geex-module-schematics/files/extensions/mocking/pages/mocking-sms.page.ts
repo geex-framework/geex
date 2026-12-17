@@ -15,7 +15,7 @@ import { SharedModule } from "@/shared/shared.module";
     <list-page-layout [title]="I18N.Mocking.sms.title" [loading]="loading()" (refresh)="reload()"
       [selection]="selection" [data]="messages()" [total]="messages().length" [columns]="columns()"
       [pi]="pi" [ps]="ps" (tableChange)="pi = $event.pi; ps = $event.ps"
-      [page]="{ front: true, show: true, total: I18N.Geex.pagination }" [scroll]="{ x: '640px' }">
+      [page]="{ front: true, show: true, total: I18N.Geex.pagination }">
       <form filters nz-form nzLayout="inline" (ngSubmit)="search(phoneNumber)">
         <geex-filter-bar (resetFilters)="search('')">
           <nz-form-item>
@@ -51,9 +51,9 @@ export class MockingSmsPage implements OnInit {
   ps = 10;
   readonly selection = new GeexListSelection<MockSmsMessage>();
   readonly columns = computed<STColumn<MockSmsMessage>[]>(() => [
-    { title: this.I18N.Mocking.sms.phone, index: "phoneNumber", className: "text-center" },
-    { title: this.I18N.Mocking.sms.params, format: row => JSON.stringify(row.templateParams ?? null) },
-    { title: this.I18N.Mocking.sms.captcha, index: "captchaCandidate", className: "text-center" },
+    { title: this.I18N.Mocking.sms.phone, index: "phoneNumber", width: 136, fixed: "left", className: "text-center" },
+    { title: this.I18N.Mocking.sms.params, width: 300, format: row => JSON.stringify(row.templateParams ?? null) },
+    { title: this.I18N.Mocking.sms.captcha, index: "captchaCandidate", width: 104, className: "text-center" },
     { title: this.I18N.Mocking.sms.success, index: "success", type: "yn" },
     { title: this.I18N.Mocking.sms.sentAt, index: "sentAt", type: "date" },
     { title: this.I18N.Common.list.actions, buttons: [

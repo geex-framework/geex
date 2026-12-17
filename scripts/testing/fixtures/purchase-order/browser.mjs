@@ -14,7 +14,7 @@ async function verifyEditSpacing(page) {
   const edges = await page.locator("edit-page-layout .ant-card-body").first().evaluate(body => {
     const rect = selector => body.querySelector(selector).getBoundingClientRect();
     const form = rect("form");
-    const table = rect("nz-table table");
+    const table = rect("nz-table");
     const label = rect("nz-form-label");
     const supplier = rect('[formControlName="supplierId"]');
     const note = rect('[formControlName="note"]');
@@ -31,9 +31,33 @@ async function verifyEditSpacing(page) {
   const details = page.locator("edit-page-layout nz-table");
   const headers = await details.locator("thead th").evaluateAll(cells => cells.map(cell => getComputedStyle(cell).textAlign));
   assert.deepEqual(headers, Array(5).fill("center"));
+  const geometry = await details.evaluate(root => {
+    const viewport = root.querySelector(".ant-table-content");
+    const table = viewport.querySelector("table");
+    const singleLine = [...table.querySelectorAll("thead th")].every(cell => {
+      const range = document.createRange();
+      range.selectNodeContents(cell);
+      return new Set([...range.getClientRects()].filter(r => r.width).map(r => Math.round(r.top))).size <= 1;
+    });
+    return { viewport: viewport.clientWidth, table: table.offsetWidth, singleLine };
+  });
+  assert.ok(Math.abs(geometry.table - Math.max(780, geometry.viewport)) <= 1);
+  assert.ok(geometry.singleLine, "采购明细应单行展示表头");
   const cells = await details.locator("tbody tr").filter({ has: page.locator("input") }).first().locator("td").evaluateAll(row =>
     row.map(cell => getComputedStyle(cell.querySelector("input") ?? cell).textAlign));
   assert.deepEqual(cells.slice(1), ["right", "right", "right", "center"]);
+}
+
+async function verifyProductTitle(page) {
+  const product = page.getByLabel("品名", { exact: true }).first();
+  await product.scrollIntoViewIfNeeded();
+  const { title, value } = await product.evaluate(input => {
+    const rect = input.getBoundingClientRect();
+    const target = document.elementFromPoint(rect.left + rect.width / 2, rect.top + rect.height / 2);
+    return { title: target?.closest("[title]")?.title, value: input.value };
+  });
+  assert.ok(value);
+  assert.equal(title, value, "品名应在可编辑和只读状态下均可悬停查看全文");
 }
 
 // Page creation, isolated login and optional recording belong to the caller.
@@ -150,6 +174,7 @@ export async function verifyBrowser({ page, actors, openReviewer, checkpoint = a
     }), "Order state is obscured");
     await visible(p, "quotation.txt");
     assert.equal(p.url(), detail);
+    await verifyProductTitle(p);
   };
   const [stale] = await Promise.all([
     page.context().waitForEvent("page"),

@@ -43,28 +43,30 @@
       } @empty { <span class="text-secondary">-</span> }
     </div>
     @if (change.affectedUsers.length) {
-      <nz-table #users nzSize="small" [nzData]="change.affectedUsers" [nzPageSize]="6" [nzHideOnSinglePage]="true">
+      <nz-table nzTableLayout="fixed" [nzScroll]="{ x: '640px' }" #users nzSize="small" [nzData]="change.affectedUsers" [nzPageSize]="6" [nzHideOnSinglePage]="true">
         <thead>
           <tr>
-            <th nzAlign="center">{{ labels.affected }}</th>
-            <th nzAlign="center">{{ labels.added }}</th>
-            <th nzAlign="center">{{ labels.removed }}</th>
+            <th nzAlign="center" nzWidth="168px" nzLeft>{{ labels.affected }}</th>
+            <th nzAlign="center" nzWidth="236px">{{ labels.added }}</th>
+            <th nzAlign="center" nzWidth="236px">{{ labels.removed }}</th>
           </tr>
         </thead>
         <tbody>
           @for (user of users.data; track user.id) {
             <tr>
-              <td nzAlign="left" [title]="user.id">{{ user.username }}</td>
-              <td nzAlign="left">
-                @for (key of user.added; track key) {
-                  <div [title]="key">{{ I18N.permissions.get(key, key) }}</div>
-                } @empty { - }
-              </td>
-              <td nzAlign="left">
-                @for (key of user.removed; track key) {
-                  <div [title]="key">{{ I18N.permissions.get(key, key) }}</div>
-                } @empty { - }
-              </td>
+              <td nzLeft nzAlign="left" [title]="user.username + ' (' + user.id + ')'"><span class="d-block text-truncate">{{ user.username }}</span></td>
+              @for (keys of [user.added, user.removed]; track $index) {
+                <td nzAlign="left" nzEllipsis nz-tooltip [nzTooltipTitle]="keys.length ? permissions : null">
+                  @for (key of keys; track key) {
+                    {{ $first ? '' : ' / ' }}{{ I18N.permissions.get(key, key) }}
+                  } @empty { - }
+                  <ng-template #permissions>
+                    @for (key of keys; track key) {
+                      <div>{{ I18N.permissions.get(key, key) }} ({{ key }})</div>
+                    }
+                  </ng-template>
+                </td>
+              }
             </tr>
           }
         </tbody>

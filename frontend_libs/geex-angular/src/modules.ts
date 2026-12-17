@@ -1,6 +1,6 @@
 import { Injector, Signal, WritableSignal, signal } from "@angular/core";
 import { fromEvent } from "rxjs";
-import { debounceTime, switchMap } from "rxjs/operators";
+import { debounceTime, map } from "rxjs/operators";
 import { toSignal } from "@angular/core/rxjs-interop";
 import { guardedSignal } from "./guarded-signal";
 
@@ -29,17 +29,16 @@ export type GeexModules<TExtensionModules extends Record<string, GeexModule> = {
 
 export function createUiModule(_injector: Injector): UiModule {
   const _fullScreenSignal = signal<boolean>(false);
+  const isMobileViewport = () => window.innerHeight / window.innerWidth >= 1.5;
   const _isMobile = toSignal(
-    fromEvent(window, "resize").pipe(
-      debounceTime(200),
-      switchMap(async () => window.innerHeight / window.innerWidth >= 1.5),
-    ),
+    fromEvent(window, "resize").pipe(debounceTime(200), map(isMobileViewport)),
+    { initialValue: isMobileViewport() },
   );
   let _initialized = false;
   let _initPromise: Promise<void> | null = null;
   const module = {
     fullScreen: guardedSignal(_fullScreenSignal, () => _initialized),
-    isMobile: guardedSignal(_isMobile as Signal<boolean | undefined>, () => _initialized),
+    isMobile: guardedSignal(_isMobile, () => _initialized),
     activeRoutedComponent: undefined,
     init: (force = false) => {
       if (force) {

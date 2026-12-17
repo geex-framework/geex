@@ -43,18 +43,20 @@ export class PaymentsListPage extends RoutedListComponent<Params, PaymentItem | 
   });
 
   readonly paymentColumns = computed<STColumn<PaymentItem>[]>(() => [
-    { title: this.I18N.Payments.columnClientSn, index: "clientSn" },
-    { title: this.I18N.Payments.fieldBusinessOrderId, index: "businessOrderId" },
-    { title: this.I18N.Payments.columnStatus, className: "text-center", format: item => item.status === "ReviewRequired" ? this.I18N.Payments.reviewRequired : item.status },
-    { title: this.I18N.Payments.previousStatus, index: "reviewReason", className: "text-center" },
+    { title: this.I18N.Payments.columnClientSn, index: "clientSn", width: 232, fixed: "left" },
+    { title: this.I18N.Payments.fieldBusinessOrderId, index: "businessOrderId", width: 224 },
+    { title: this.I18N.Payments.columnStatus, width: 132, className: "text-center", format: item => item.status === "ReviewRequired" ? this.I18N.Payments.reviewRequired : item.status },
+    { title: this.I18N.Payments.previousStatus, index: "reviewReason", width: 156, className: "text-center" },
     { title: this.I18N.Payments.columnAmount, index: "amount", type: "number" },
     { title: this.I18N.Payments.refunded, index: "refundedAmount", type: "number" },
     { title: this.I18N.Payments.reserved, index: "reservedRefundAmount", type: "number" },
     { title: this.I18N.Payments.remaining, index: "remainingRefundableAmount", type: "number" },
-    { title: this.I18N.Payments.columnSubject, index: "subject" },
-    { title: this.I18N.Payments.columnProvider, index: "provider", className: "text-center" },
+    { title: this.I18N.Payments.columnSubject, index: "subject", width: 220 },
+    { title: this.I18N.Payments.columnProvider, index: "provider", width: 148, className: "text-center" },
     {
       title: this.I18N.Payments.columnActions,
+      fixed: "right",
+      width: 280,
       buttons: [
         { text: this.I18N.Payments.sync, click: item => this.runPaymentAction("syncPayment", item.clientSn) },
         {
@@ -81,12 +83,13 @@ export class PaymentsListPage extends RoutedListComponent<Params, PaymentItem | 
   ]);
 
   readonly refundColumns = computed<STColumn<PaymentRefundItem>[]>(() => [
-    { title: this.I18N.Payments.columnRefundNo, index: "refundRequestNo" },
-    { title: this.I18N.Payments.columnClientSn, index: "clientSn" },
-    { title: this.I18N.Payments.columnStatus, index: "status", className: "text-center" },
+    { title: this.I18N.Payments.columnRefundNo, index: "refundRequestNo", width: 252, fixed: "left" },
+    { title: this.I18N.Payments.columnClientSn, index: "clientSn", width: 232 },
+    { title: this.I18N.Payments.columnStatus, index: "status", width: 132, className: "text-center" },
     { title: this.I18N.Payments.columnAmount, index: "amount", type: "number" },
     {
       title: this.I18N.Payments.columnActions,
+      width: 144,
       buttons: [
         {
           text: this.I18N.Payments.syncRefund,

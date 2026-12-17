@@ -90,15 +90,15 @@ export class BackupsListPage implements OnInit {
     return value ? formatDate(value, pattern, "en-US") : "—";
   }
   readonly columns = computed<STColumn<Backup>[]>(() => [
-    { title: this.text.database, render: "database", index: "databaseName", width: 160 },
+    { title: this.text.database, render: "database", index: "databaseName", width: 204, fixed: "left" },
     { title: this.text.source, render: "source", className: "text-center", exportValue: row => this.sourceLabel(row.source), width: 120 },
     { title: this.text.status, render: "status", className: "text-center", exportValue: row => this.statusLabel(row.status), width: 180 },
     { title: this.text.scheduledAt, render: "scheduled", className: "text-center", exportValue: row => this.timestamp(row.scheduledAt), width: 175 },
     { title: this.text.execution, render: "execution", className: "text-center",
-      exportValue: row => this.text.startedAt + " " + this.timestamp(row.startedAt) + " / " + this.text.finishedAt + " " + this.timestamp(row.finishedAt), width: 220 },
+      exportValue: row => this.text.startedAt + " " + this.timestamp(row.startedAt) + " / " + this.text.finishedAt + " " + this.timestamp(row.finishedAt), width: 292 },
     { title: this.text.archive, render: "archive", className: "text-right",
-      exportValue: row => row.file ? this.formatSize(row.file.fileSize) + " " + this.text.archiveFormat : row.status === "Expired" ? this.text.archiveRemoved : "—", width: 150 },
-    { title: this.text.actions, render: "actions", className: "text-center", width: 200 },
+      exportValue: row => row.file ? this.formatSize(row.file.fileSize) + " " + this.text.archiveFormat : row.status === "Expired" ? this.text.archiveRemoved : "—", width: 164 },
+    { title: this.text.actions, render: "actions", fixed: "right", className: "text-center", width: 200 },
   ]);
 
   ngOnInit(): void {

@@ -185,9 +185,13 @@ The list layout centers all column headers, including headers above numeric cell
 | Dates, Cron expressions and other short values | Center | Use ST's `date` for dates and `className: "text-center"` for short text. |
 | Amounts, counts and sizes | Right | Use ST's `number` or `currency`, or `className: "text-right"` to keep custom formatting. |
 
+The built-in ST keeps its tabular layout on narrow screens. It keeps values on one line and shows full text on hover. Default widths include 224px for `index: "id"`, 168px for dates, 144px for numeric values and 180px for ordinary text. Set `width` to fit common values and the header. Use `{ title: labels.name, index: "name", width: 240, fixed: "left" }` for a primary identifier. The layout pins the leading checkbox with it. Set `fixed: "right"` on frequently used actions at the end of a wide table. On narrow cards the action column scrolls first, then the identifier, keeping the middle columns reachable.
+
+For a flat list of pixel widths the layout adds them to set the horizontal scroll width. An explicit `scroll.x` takes precedence. Set it yourself for grouped or percentage columns. Use a title or tooltip for long content in a custom template. Keep the original value available for export.
+
 Standalone ST tables use the host theme for headers. Set the alignment of custom cells on their columns.
 
-Place connection warnings in `[listNotice]` and a short summary in `[tableSummary]`. A projected `st` can supply custom row templates. Give the layout a `#layout` reference and bind `[data]="layout.tableRows()"`, `[columns]="layout.tableColumns()"` and `(change)="layout.onChange($event)"` on that ST.
+Place connection warnings in `[listNotice]` and a short summary in `[tableSummary]`. A projected `st` can supply custom row templates. Give the layout a `#layout` reference and bind `[data]="layout.tableRows()"`, `[columns]="layout.tableColumns()"`, `[scroll]="layout.tableScroll()"`, `[responsive]="false"`, `[widthMode]="{ type: 'strict' }"` and `(change)="layout.onChange($event)"` on that ST.
 
 ~~~html
 <detail-page-layout [title]="record.name" parentUrl="/orders" (back)="back()">
@@ -213,6 +217,8 @@ this.configureForm({
 The native nz-modal footer calls the same submit method as the form. Work on a local value and call `this.success()` only after validating the mutation result. Closing a changed form prompts for confirmation.
 
 Migrate `#headerExtra` commands to `#headerAction` and delete `filtersInHeader`. Split `[toolbar]` by scope into `[selectedActions]` and `[tableActions]`. Move record creation to `#headerAction`. Remove per-page clear links. Bind `#tabs="geexTabs" [titleRender]="tabTitle" [tabMaxWidth]="196"` on `reuse-tab[geexTabs]`. Use `<ng-template #tabTitle let-item>@if (tabs.icon(item); as icon) { <i nz-icon [nzType]="icon"></i> } {{ item.title }}</ng-template>` for the native tab label. Route `data.pageIcon` accepts an ng-zorro icon name such as `file-text` or `edit`. In a development build, hold Alt while hovering a structural region to inspect its full name. Table cells keep their business tooltips.
+
+After UI initialization, `geex.ui.isMobile()` reads the initial viewport and follows resize events. It uses a height to width ratio of at least 1.5. Size table columns against the available card width, which can also change when a sidebar opens.
 
 ## Delon surface
 

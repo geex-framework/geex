@@ -87,12 +87,12 @@ export class MyProfilePage extends RoutedComponent<{}> {
       fixed: "left",
       className: ["text-center"],
     },
-    { title: this.I18N.Messaging.columnText, index: "title" },
-    { title: this.I18N.Messaging.columnType, index: "messageType", className: "text-center" },
-    { title: this.I18N.Messaging.columnSeverity, index: "severity", className: "text-center" },
-    { title: this.I18N.Messaging.columnCreatedOn, index: "createdOn", type: "date" },
+    { title: this.I18N.Messaging.columnText, index: "title", width: 240, fixed: "left", safeType: "text" },
+    { title: this.I18N.Messaging.columnType, index: "messageType", width: 148, safeType: "text", className: "text-center" },
+    { title: this.I18N.Messaging.columnSeverity, index: "severity", width: 106, safeType: "text", className: "text-center" },
+    { title: this.I18N.Messaging.columnCreatedOn, index: "createdOn", width: 168, type: "date", className: "text-center" },
     {
-      title: this.I18N.Messaging.columnActions,
+      title: this.I18N.Messaging.columnActions, width: 200,
       className: "text-center",
       buttons: this.messageActions.registered.map(action => ({
         text: this.messageActions.label(action),

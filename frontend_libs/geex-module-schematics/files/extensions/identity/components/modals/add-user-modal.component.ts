@@ -25,7 +25,8 @@ import { SharedModule } from "@/shared/shared.module";
         <a (click)="st.clearStatus(); st.reset($event)"> {{ I18N.Common.list.clearSelection }}</a>
       </ng-template>
     </nz-alert>
-    <st #st [data]="users" [columns]="columns()" [page]="{ total: I18N.Geex.pagination }" (change)="change($event)"></st>
+    <st #st [responsive]="false" [widthMode]="{ type: 'strict' }" [scroll]="{ x: '587px' }"
+        [data]="users" [columns]="columns()" [page]="{ total: I18N.Geex.pagination }" (change)="change($event)"></st>
     <div class="modal-footer">
       <button nz-button [nzType]="'default'" (click)="close()"> {{ I18N.Common.action.cancel }} </button>
       <button nz-button [nzType]="'primary'" (click)="save()"> {{ I18N.Common.action.confirm }} </button>
@@ -39,22 +40,22 @@ export class AddUserModalComponent extends BusinessComponentBase {
   nodes: NzTreeNode[];
   readonly columns = computed<STColumn<UserBriefFragment>[]>(() => [
     {
-      width: 35,
+      width: 35, fixed: "left",
       type: "checkbox",
       index: "checked",
       className: "text-center",
     },
     {
       title: this.I18N.Identity.user.columnUsername,
-      index: "username",
+      index: "username", width: 160, fixed: "left", safeType: "text",
     },
     {
       title: this.I18N.Identity.user.columnEmail,
-      index: "email",
+      index: "email", width: 224, safeType: "text",
     },
     {
       title: this.I18N.Identity.user.columnCreatedOn,
-      index: "createdOn",
+      index: "createdOn", width: 168,
       type: "date",
       className: "text-center",
     },

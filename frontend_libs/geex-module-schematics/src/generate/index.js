@@ -107,6 +107,8 @@ function extend(tree, file, baseline, next) {
         legacy = before.replaceAll(` [attr.inert]="draft.pending() ? '' : null"`, "");
       if (name === "params" && file.endsWith("/list.page.ts"))
         legacy = before.replaceAll(', type: "string"', "");
+      if (name === "columns" && file.endsWith("/list.page.ts"))
+        legacy = before.replace(/, width: \d+(?:, fixed: "left")?, index:/g, ", index:");
       if (legacy !== before && current.split(legacy).length === 2) current = current.replace(legacy, () => before);
     }
     check(after && current.split(before).length === 2 && current.split(`<geex:${name}>`).length === 2,

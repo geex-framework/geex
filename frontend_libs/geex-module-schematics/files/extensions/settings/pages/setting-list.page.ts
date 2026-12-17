@@ -33,7 +33,8 @@ export class SettingListComponent extends RoutedListComponent<SettingListParams,
     },
     {
       title: this.I18N.Settings.columnName,
-      width: "10%",
+      width: 264,
+      fixed: "left",
       index: "name",
       format: item => {
         return this.I18N.Settings.settingDefinition.get(item.name);
@@ -42,18 +43,13 @@ export class SettingListComponent extends RoutedListComponent<SettingListParams,
     {
       title: this.I18N.Settings.columnValue,
       index: "value",
+      width: 424,
       exportValue: item => JSON.stringify(item.value, null, 2) ?? "",
-      format(item, col, index) {
-        const itemValueJsonString = JSON.stringify(item.value, null, 2) ?? "";
-        if (itemValueJsonString.length <= 100) {
-          return itemValueJsonString;
-        }
-        return itemValueJsonString.substring(0, 100) + "...";
-      },
+      format: item => JSON.stringify(item.value) ?? "",
     },
     {
       title: this.I18N.Settings.columnActions,
-      width: 200,
+      width: 108,
       buttons: [
         {
           icon: "edit",

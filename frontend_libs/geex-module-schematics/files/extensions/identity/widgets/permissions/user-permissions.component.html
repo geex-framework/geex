@@ -18,30 +18,38 @@
       <nz-option [nzValue]="false" [nzLabel]="labels.denied" />
     </nz-select>
   </div>
-  <nz-table #results nzSize="small" [nzData]="rows()" [nzLoading]="pending()" [nzPageSize]="8"
+  <nz-table nzTableLayout="fixed" [nzScroll]="{ x: '792px' }" #results nzSize="small" [nzData]="rows()" [nzLoading]="pending()" [nzPageSize]="8"
             [(nzPageIndex)]="page" [nzHideOnSinglePage]="true" [nzNoResult]="labels.noMatch">
     <thead>
       <tr>
-        <th nzAlign="center">{{ labels.group }}</th>
-        <th nzAlign="center">{{ labels.permissionName }}</th>
-        <th nzAlign="center">{{ labels.status }}</th>
-        <th nzAlign="center">{{ labels.source }}</th>
+        <th nzAlign="center" nzWidth="144px" nzLeft>{{ labels.group }}</th>
+        <th nzAlign="center" nzWidth="300px">{{ labels.permissionName }}</th>
+        <th nzAlign="center" nzWidth="104px">{{ labels.status }}</th>
+        <th nzAlign="center" nzWidth="244px">{{ labels.source }}</th>
       </tr>
     </thead>
     <tbody>
       @for (row of results.data; track row.permission) {
         <tr>
-          <td nzAlign="left">{{ row.group }}</td>
-          <td nzAlign="left">
+          <td nzLeft nzAlign="left" [title]="row.group"><span class="d-block text-truncate">{{ row.group }}</span></td>
+          <td nzAlign="left" nzEllipsis [title]="row.permission === row.title ? row.title : row.title + ' (' + row.permission + ')'">
             {{ row.title }}
             @if (row.permission !== row.title) {
-              <div class="text-secondary text-xs">{{ row.permission }}</div>
+              <span class="text-secondary text-xs"> {{ row.permission }}</span>
             }
           </td>
           <td nzAlign="center">
             <nz-tag [nzColor]="row.granted ? 'success' : 'default'">{{ row.granted ? labels.granted : labels.denied }}</nz-tag>
           </td>
-          <td nzAlign="left">
+          <td nzAlign="left" nzEllipsis nz-tooltip [nzTooltipTitle]="row.granted ? sources : null">
+            <ng-template #sources>
+              @if (row.superAdmin) { <div>{{ labels.superAdmin }}</div> }
+              @if (row.global) { <div>{{ labels.global }}</div> }
+              @if (row.direct) { <div>{{ labels.direct }}</div> }
+              @for (role of row.roles; track role.id) {
+                <div>{{ labels.role }} {{ role.name }} ({{ role.id }})</div>
+              }
+            </ng-template>
             @if (row.superAdmin) { <nz-tag nzColor="purple">{{ labels.superAdmin }}</nz-tag> }
             @if (row.global) { <nz-tag>{{ labels.global }}</nz-tag> }
             @if (row.direct) { <nz-tag nzColor="blue">{{ labels.direct }}</nz-tag> }

@@ -105,16 +105,16 @@ export class UserListPage extends RoutedListComponent<UserListParams, UserList> 
     },
     {
       title: this.I18N.Identity.user.columnId,
-      index: "id",
+      index: "id", fixed: "left",
       sort: { key: "id", default: this.params().sort?.id },
     },
     {
       title: this.I18N.Identity.user.columnUsername,
-      index: "username",
+      index: "username", width: 160,
     },
     {
       title: this.I18N.Identity.user.columnNickname,
-      index: "nickname",
+      index: "nickname", width: 176,
     },
     {
       width: 88,
@@ -134,16 +134,16 @@ export class UserListPage extends RoutedListComponent<UserListParams, UserList> 
     },
     {
       title: this.I18N.Identity.user.columnEmail,
-      index: "email",
+      index: "email", width: 216,
     },
     {
       title: this.I18N.Identity.user.columnPhone,
-      index: "phoneNumber",
+      index: "phoneNumber", width: 128,
       className: "text-center",
     },
     {
       title: this.I18N.Identity.user.columnRoles,
-      index: "roleNames",
+      index: "roleNames", width: 176,
     },
     {
       title: this.I18N.Identity.user.columnCreatedOn,

@@ -193,15 +193,32 @@ test("keeps text search distinct from zero and false in direct links and older f
   assert.equal((await run(tree, complete)).readText(file), current);
 });
 
-test("aligns generated identifiers, quantities and flags without changing their displayed values", async () => {
+test("sizes and aligns generated identifiers, quantities and flags without changing their displayed values", async () => {
   const quantity = { ...amount, name: "Quantity", type: "int" };
   const active = { ...name, name: "Active", type: "bool" };
   const tree = await run(host(), { ...spec, fields: [name, amount, quantity, active] });
   const list = tree.readText(root + "/inventory/pages/list.page.ts");
-  assert.match(list, /index: "name" }/);
-  assert.match(list, /index: "amount", className: "text-right" }/);
-  assert.match(list, /index: "quantity", className: "text-right" }/);
-  assert.match(list, /index: "active", className: "text-center" }/);
+  assert.match(list, /width: 180, fixed: "left", index: "name" }/);
+  assert.match(list, /width: 144, index: "amount", className: "text-right" }/);
+  assert.match(list, /width: 120, index: "quantity", className: "text-right" }/);
+  assert.match(list, /width: 104, index: "active", className: "text-center" }/);
+});
+
+test("extends untouched pre-width list columns and protects a customized layout", async () => {
+  const file = root + "/inventory/pages/list.page.ts";
+  const extended = { ...spec, fields: [name, amount] };
+  const tree = await run(host());
+  const source = tree.readText(file);
+  const legacy = source.replace(', width: 180, fixed: "left"', "");
+  assert.notEqual(legacy, source);
+  tree.overwrite(file, legacy + "\n// custom action\n");
+  const updated = (await run(tree, extended)).readText(file);
+  assert.match(updated, /width: 180, fixed: "left", index: "name"/);
+  assert.match(updated, /width: 144, index: "amount"/);
+  assert.match(updated, /custom action/);
+  const custom = await run(host());
+  custom.overwrite(file, source.replace("width: 180", "width: 230"));
+  await assert.rejects(run(custom, extended), /Local changes.*<geex:columns>/);
 });
 
 test("appending fields preserves business code and synchronizes query, display, clear and create-only inputs", async () => {

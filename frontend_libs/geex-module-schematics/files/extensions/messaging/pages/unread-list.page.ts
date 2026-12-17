@@ -44,12 +44,13 @@ export class MessagingUnreadListPage implements OnInit {
       fixed: "left",
       className: ["text-center"],
     },
-    { title: this.I18N.Messaging.columnText, index: "title" },
-    { title: this.I18N.Messaging.columnType, index: "messageType", className: "text-center" },
-    { title: this.I18N.Messaging.columnSeverity, index: "severity", className: "text-center" },
+    { title: this.I18N.Messaging.columnText, index: "title", width: 300, fixed: "left" },
+    { title: this.I18N.Messaging.columnType, index: "messageType", width: 148, className: "text-center" },
+    { title: this.I18N.Messaging.columnSeverity, index: "severity", width: 108, className: "text-center" },
     { title: this.I18N.Messaging.columnCreatedOn, index: "createdOn", type: "date" },
     {
       title: this.I18N.Messaging.columnActions,
+      fixed: "right",
       buttons: this.actions.registered.map(action => ({
         text: this.actions.label(action),
         iif: item => this.actions.available(action, item),

@@ -37,12 +37,19 @@
         <nz-form-control><input nz-input formControlName="note" /></nz-form-control>
       </nz-form-item>
       <h3>{{ labels.order.lines }}</h3>
-      <nz-table #details [nzData]="entityForm.controls.lines.value" [nzShowPagination]="false" [nzFrontPagination]="false" nzSize="small">
-        <thead><tr><th>{{ labels.order.product }}</th><th>{{ labels.order.quantity }}</th><th>{{ labels.order.price }}</th><th>{{ labels.order.savedTotal }}</th><th></th></tr></thead>
+      <nz-table #details nzTableLayout="fixed" [nzScroll]="{ x: '780px' }"
+        [nzData]="entityForm.controls.lines.value" [nzShowPagination]="false" [nzFrontPagination]="false" nzSize="small">
+        <thead><tr>
+          <th nzAlign="center" nzWidth="248px">{{ labels.order.product }}</th>
+          <th nzAlign="center" nzWidth="132px">{{ labels.order.quantity }}</th>
+          <th nzAlign="center" nzWidth="152px">{{ labels.order.price }}</th>
+          <th nzAlign="center" nzWidth="156px">{{ labels.order.savedTotal }}</th>
+          <th nzAlign="center" nzWidth="92px"></th>
+        </tr></thead>
         <tbody>
           @for (line of details.data; track line; let i = $index) {
             <tr>
-              <td><input nz-input [attr.aria-label]="labels.order.product" [(ngModel)]="line.description" [ngModelOptions]="{ standalone: true }" [disabled]="!editable" /></td>
+              <td [title]="line.description"><input nz-input style="text-overflow: ellipsis" [attr.aria-label]="labels.order.product" [(ngModel)]="line.description" [ngModelOptions]="{ standalone: true }" [disabled]="!editable" /></td>
               <td><input nz-input class="text-right" type="number" [attr.aria-label]="labels.order.quantity" step="any" [(ngModel)]="line.quantity" [ngModelOptions]="{ standalone: true }" [disabled]="!editable" /></td>
               <td><input nz-input class="text-right" type="number" [attr.aria-label]="labels.order.price" step="any" [(ngModel)]="line.unitPrice" [ngModelOptions]="{ standalone: true }" [disabled]="!editable" /></td>
               <td class="text-right">@if (!unsaved && entity) { {{ entity.lines[i].amount | number:'1.2-2' }} } @else { — }</td>

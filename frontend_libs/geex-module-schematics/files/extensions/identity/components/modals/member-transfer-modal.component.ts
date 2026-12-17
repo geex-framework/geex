@@ -45,15 +45,21 @@ import {
       <nz-alert nzType="warning" nzShowIcon [nzMessage]="labels.noSource" />
     }
     @if (rows().length) {
-      <nz-table #table nzSize="small" [nzData]="rows()" [nzPageSize]="8" [nzHideOnSinglePage]="true">
+      <nz-table nzTableLayout="fixed" [nzScroll]="{ x: '636px' }" #table nzSize="small" [nzData]="rows()" [nzPageSize]="8" [nzHideOnSinglePage]="true">
         <thead><tr>
-          <th nzAlign="center">{{ labels.columnUsername }}</th>
-          <th nzAlign="center">{{ labels.before }}</th>
-          <th nzAlign="center">{{ labels.after }}</th>
+          <th nzAlign="center" nzWidth="164px" nzLeft>{{ labels.columnUsername }}</th>
+          <th nzAlign="center" nzWidth="236px">{{ labels.before }}</th>
+          <th nzAlign="center" nzWidth="236px">{{ labels.after }}</th>
         </tr></thead>
         <tbody>
           @for (row of table.data; track row.userId) {
-            <tr><td>{{ row.username }}</td><td>{{ describe(row.before) }}</td><td>{{ describe(row.after) }}</td></tr>
+            @let before = describe(row.before);
+            @let after = describe(row.after);
+            <tr>
+              <td nzLeft nzAlign="left" [title]="row.username"><span class="d-block text-truncate">{{ row.username }}</span></td>
+              <td nzEllipsis nz-tooltip [nzTooltipTitle]="before">{{ before }}</td>
+              <td nzEllipsis nz-tooltip [nzTooltipTitle]="after">{{ after }}</td>
+            </tr>
           }
         </tbody>
       </nz-table>
