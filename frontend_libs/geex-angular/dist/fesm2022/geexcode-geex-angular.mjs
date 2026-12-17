@@ -1055,6 +1055,7 @@ const GEEX_SUPER_ADMIN_USER_ID = new InjectionToken("GEEX_SUPER_ADMIN_USER_ID", 
     factory: () => "000000000000000000000001",
 });
 
+const autoLoginTarget = "geex.authentication.autoLoginTarget";
 /**
  * Single bootstrap entry for app session.
  *
@@ -1107,11 +1108,12 @@ class GeexStartupService {
             this.debuggerBlocker.init();
             this.oAuthService.configure(this.options.oauth.getConfig());
             await this.trySwitchTenant();
-            await this.tryAutoOAuthLogin();
             await this.tryOidcCodeCallback();
             this.ensureSessionWatch();
             await this.geex.init();
             await this.bindUiSession();
+            // initCodeFlow schedules navigation asynchronously. Guards can run before the browser leaves.
+            await this.tryAutoOAuthLogin();
             this.bootstrapped = true;
         }
         catch (error) {
@@ -1121,13 +1123,25 @@ class GeexStartupService {
     }
     async tryOidcCodeCallback() {
         const url = new URL(location.href);
+        const state = url.searchParams.get("state");
         const code = url.searchParams.get("code");
-        if (!code) {
+        const error = url.searchParams.get("error");
+        if ((!code && !error) || state?.startsWith("WechatWeb"))
             return;
-        }
-        const state = url.searchParams.get("state") ?? "";
-        // WeChat QR callback uses the same ?code= param but is handled on the login page first.
-        if (state === "WechatWeb" || state.startsWith("WechatWeb")) {
+        // The OAuth client removes code and state before it validates them. Business routes own their query parameters.
+        const callback = new URL(this.oAuthService.redirectUri || this.loginPath, url.origin);
+        if (url.origin !== callback.origin || url.pathname !== callback.pathname)
+            return;
+        const pending = sessionStorage.getItem(autoLoginTarget);
+        sessionStorage.removeItem(autoLoginTarget);
+        if (!code) {
+            // An anonymous authorization challenge needs a local login. Only reuse this tab's own return path.
+            if (pending && (error === "access_denied" || error === "login_required") &&
+                state?.endsWith(this.oAuthService.nonceStateSeparator + encodeURIComponent(pending))) {
+                const login = new URL(this.loginPath, url.origin);
+                login.searchParams.set("redirect_uri", pending);
+                history.replaceState(history.state, "", this.oAuthService.hasValidAccessToken() ? url.origin + pending : login.href);
+            }
             return;
         }
         // Discovery aligns issuer/jwks before tryLogin (id_token validation). tokenEndpoint alone is not enough.
@@ -1250,13 +1264,13 @@ class GeexStartupService {
     }
     async tryAutoOAuthLogin() {
         const url = new URL(location.href);
-        const autoLogin = url.searchParams.get("_autoLogin");
-        if (autoLogin) {
-            url.searchParams.delete("_autoLogin");
-            this.oAuthService.redirectUri = url.href;
-            this.oAuthService.initCodeFlow();
-            throw new Error("starting auto login");
-        }
+        if (!url.searchParams.get("_autoLogin"))
+            return;
+        url.searchParams.delete("_autoLogin");
+        const target = url.pathname + url.search + url.hash;
+        history.replaceState(history.state, "", url.href);
+        sessionStorage.setItem(autoLoginTarget, target);
+        this.oAuthService.initCodeFlow(target);
     }
     findMenuByLink(menus, link) {
         for (const menu of menus) {
