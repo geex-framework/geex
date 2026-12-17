@@ -126,17 +126,25 @@ export async function verifyBrowser({ page, actors, openReviewer, checkpoint = a
   const retainedId = await saveWhileTyping("create", "连续保存");
   assert.equal(await saveWhileTyping("edit", "临时修改"), retainedId);
   await note.fill("连续保存");
+  const extra = page.locator("edit-page-layout .geex-edit-extra");
+  const dividerWidth = () => extra.evaluate(el => {
+    const divider = getComputedStyle(el, "::after");
+    return divider.content === "none" ? 0 : parseFloat(divider.borderInlineStartWidth);
+  });
+  assert.equal(await dividerWidth(), 1, "提交审批和保存之间应显示竖线");
   assert.equal(await run(page, "submit", "提交审批"), retainedId);
   await page.waitForURL(root + "/edit/" + retainedId);
   await visible(page, "待审批");
   assert.equal(await field(page, "reference").inputValue(), retainedTag);
   assert.equal(await note.inputValue(), "连续保存");
   assert.ok(await note.isDisabled());
+  assert.equal(await dividerWidth(), 0, "没有确认操作组时应隐藏竖线");
   await checkpoint(page, "新建后连续保存并提交同一订单");
 
   await page.goto(root, { waitUntil: "domcontentloaded" });
   await newOrder(tag);
   await verifyEditSpacing(page);
+  assert.equal(await extra.isVisible(), false, "只有保存和取消时应隐藏附加操作组");
   await button(page, "添加明细").click();
   await cell("品名", 1).fill("标定费");
   await cell("单价", 1).fill("1.005");

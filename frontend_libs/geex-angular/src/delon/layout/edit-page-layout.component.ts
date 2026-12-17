@@ -32,7 +32,7 @@ import { GEEX_I18N } from "../tokens";
     }
     <ng-template #actions>
       <div class="geex-edit-actions" [attr.data-geex-region]="fixedActions() ? null : '页体.操作栏'">
-        <ng-content select="[editActions]" />
+        <div class="geex-edit-extra"><ng-content select="[editActions]" /></div>
         @if (showSave()) {
           <div class="geex-edit-buttons">
             <span nz-tooltip [nzTooltipTitle]="disabledHint()">

@@ -1,6 +1,7 @@
 edit-page-layout { display: block; }
 
 edit-page-layout .geex-edit-actions,
+edit-page-layout .geex-edit-extra,
 edit-page-layout .geex-edit-buttons {
   display: flex;
   justify-content: flex-end;
@@ -8,10 +9,34 @@ edit-page-layout .geex-edit-buttons {
   gap: 8px;
 }
 
-edit-page-layout .geex-edit-actions { flex-wrap: wrap; }
+edit-page-layout .geex-edit-actions {
+  --divider-spacing: 10px;
+  flex-wrap: wrap;
+  column-gap: calc(2 * var(--divider-spacing));
+  /* When the groups wrap, the divider falls outside the row. Leave room for focus rings. */
+  overflow: clip;
+  overflow-clip-margin: 4px;
+}
+
+edit-page-layout .geex-edit-extra {
+  position: relative;
+  flex-wrap: wrap;
+}
+
+edit-page-layout .geex-edit-extra:has(+ .geex-edit-buttons)::after {
+  content: "";
+  position: absolute;
+  inset-inline-end: calc(-1 * var(--divider-spacing));
+  block-size: 1em;
+  border-inline-start: 1px solid currentColor;
+  opacity: 0.22;
+  pointer-events: none;
+}
+
 edit-page-layout > nz-card .geex-edit-actions { margin-top: 12px; }
-edit-page-layout .geex-edit-actions:empty,
-edit-page-layout > footer-toolbar:has(.geex-edit-actions:empty) { display: none; }
+edit-page-layout .geex-edit-extra:empty,
+edit-page-layout .geex-edit-actions:has(> .geex-edit-extra:only-child:empty),
+edit-page-layout > footer-toolbar:has(.geex-edit-extra:only-child:empty) { display: none; }
 
 edit-page-layout > footer-toolbar.footer-toolbar {
   align-items: center;
