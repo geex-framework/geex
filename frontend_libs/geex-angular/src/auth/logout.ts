@@ -35,6 +35,11 @@ export class GeexAuthLogout {
     const mutation = this.cancelDocument ?? cancelAuthenticationMutation;
     const result = await firstValueFrom(this.apollo.mutate<{ cancelAuthentication: boolean }>({ mutation, errorPolicy: "none" }));
     if (result.data?.cancelAuthentication !== true) throw new Error(this.I18N.Geex.session.logoutFailed);
+    await this.finishLogout();
+  }
+
+  /** Complete local and OIDC sign-out after the server has already revoked this session. */
+  async finishLogout(): Promise<void> {
     this.settings.setUser({});
     this.acl.set({});
     this.oauth.logOut({ client_id: this.oauth.clientId });

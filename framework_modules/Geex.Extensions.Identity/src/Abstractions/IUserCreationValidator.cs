@@ -16,17 +16,17 @@ namespace Geex.Extensions.Identity
             var phoneEmpty = user.PhoneNumber.IsNullOrEmpty();
             if (!phoneEmpty && !user.PhoneNumber.IsValidPhoneNumber())
             {
-                throw new Exception("invalid input for phoneNumber");
+                throw new BusinessException(GeexExceptionType.ValidationFailed, message: "手机号格式无效.");
             }
 
             if (!emailEmpty && !user.Email.IsValidEmail())
             {
-                throw new Exception("invalid input for email");
+                throw new BusinessException(GeexExceptionType.ValidationFailed, message: "邮箱格式无效.");
             }
 
             //数字\字母\下划线\@符号\.符号
-            if (!new Regex(@"\A[\w\d_@\.]+\z").IsMatch(user.Username))
-                throw new Exception("invalid input for username");
+            if (string.IsNullOrWhiteSpace(user.Username) || !Regex.IsMatch(user.Username, @"\A[\w\d_@\.]+\z"))
+                throw new BusinessException(GeexExceptionType.ValidationFailed, message: "用户名必填, 仅支持文字/数字/下划线/@/点.");
             if (!user.Username.IsNullOrEmpty())
             {
                 var emailConflict = DbContext.Query<User>().Any(o => o.Username == user.Username);

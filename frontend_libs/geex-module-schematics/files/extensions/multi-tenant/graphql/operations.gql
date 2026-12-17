@@ -25,8 +25,23 @@ mutation editTenant($code: String!, $name: String!) {
     name
   }
 }
-mutation createTenant($code: String!, $name: String!) {
-  createTenant(request: { code: $code, name: $name }) {
+
+query tenantAssignablePermissions {
+  myPermissions
+}
+
+query tenantImpact($code: String!) {
+  tenantImpact(code: $code) {
+    isEnabled
+    userCount
+    enabledUserCount
+    orgCount
+    roleCount
+  }
+}
+
+mutation createTenant($request: CreateTenantRequest!) {
+  createTenant(request: $request) {
     code
     isEnabled
     name

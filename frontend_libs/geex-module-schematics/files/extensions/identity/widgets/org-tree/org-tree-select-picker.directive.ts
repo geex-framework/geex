@@ -1,6 +1,6 @@
 
 
-import { Directive, effect, ElementRef, inject, Input, OnInit, Signal } from "@angular/core";
+import { Directive, effect, ElementRef, inject, input, Input, OnInit, Signal } from "@angular/core";
 import { ArrayService } from "@delon/util";
 import { NzTreeSelectComponent } from "ng-zorro-antd/tree-select";
 import { merge, Subscription } from "rxjs";
@@ -25,6 +25,7 @@ type OrgCacheItem = Org & {
 })
 export class OrgTreeSelectPickerDirective implements OnInit {
   @Input() directSelection = false;
+  readonly orgTenant = input<string | null>();
 
   private readonly i18n = inject(GEEX_I18N);
 
@@ -90,7 +91,9 @@ export class OrgTreeSelectPickerDirective implements OnInit {
   }
 
   private reloadNodes() {
-    const [orgs, userData] = [this.orgs$(), this.userData$()];
+    const userData = this.userData$();
+    const tenant = this.orgTenant() ?? geex.multiTenant?.current()?.code ?? "";
+    const orgs = this.orgs$().filter(org => (org.tenantCode ?? "") === tenant);
     const allOwnedOrgs = this.ownershipFilter(orgs, userData!);
     const data = allOwnedOrgs
       .orderBy(x => x.code)

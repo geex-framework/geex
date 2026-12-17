@@ -19,8 +19,9 @@ public sealed class UserChangeHistory(IUnitOfWork uow)
     public Dictionary<string, List<string>> Capture(IUser user)
     {
         List<string> Text(string? value) => string.IsNullOrEmpty(value) ? new() : new() { value };
-        var orgs = uow.Query<IOrg>().Where(x => user.OrgCodes.Contains(x.Code)).ToList().ToDictionary(x => x.Code);
-        var roles = uow.Query<IRole>().Where(x => user.RoleIds.Contains(x.Id)).ToList().ToDictionary(x => x.Id);
+        var orgs = uow.Query<IOrg>().InTenant(user.TenantCode).Where(x => user.OrgCodes.Contains(x.Code))
+            .ToList().GroupBy(x => x.Code).Where(g => g.Count() == 1).ToDictionary(g => g.Key, g => g.Single());
+        var roles = uow.Query<IRole>().InTenant(user.TenantCode).Where(x => user.RoleIds.Contains(x.Id)).ToList().ToDictionary(x => x.Id);
         return new()
         {
             ["username"] = Text(user.Username), ["nickname"] = Text(user.Nickname),

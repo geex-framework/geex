@@ -41,6 +41,13 @@ export class OrgListComponent extends RoutedListComponent<OrgListParams, OrgBrie
           acl: AppPermission.identity_mutation_editOrg,
         },
         {
+          text: this.I18N.Identity.user.members,
+          acl: AppPermission.identity_query_users,
+          click: item => this.tabs.open(["/identity/user"], {
+            queryParams: { org: [item.code], orgTenant: item.tenantCode ?? "" },
+          }),
+        },
+        {
           icon: "delete",
           text: this.I18N.Common.action.delete,
           click: item => this.batchDelete(item),

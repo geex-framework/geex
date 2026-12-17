@@ -15,6 +15,7 @@ export { GeexTabService, canLeaveGeexEdit, type GeexCloseTabOptions } from "./ro
 export * from "./router/geex-tab.directive";
 export * from "./provide-geex-delon";
 export * from "./layout/list-page-layout.component";
+export * from "./xlsx";
 export * from "./layout/edit-page-layout.component";
 export { GeexPageHeaderComponent } from "./layout/page-header.component";
 export * from "./layout/detail-page-layout.component";

@@ -7,11 +7,13 @@ import { TransferCanMove, TransferChange, TransferItem, TransferSearchChange, Tr
 import { Observable, of } from "rxjs";
 import { map } from "rxjs/operators";
 
-import { rolesCache as RolesCacheGql } from "../graphql/role.operations.gql";
+import { type RoleMinimal, rolesCache as RolesCacheGql } from "../graphql/role.operations.gql";
 import { SFTransferWidgetSchema } from "@delon/form/widgets/transfer";
 import { GEEX_I18N } from "@geexcode/geex-angular";
 
-export type RoleTransferWidgetSchema = SFTransferWidgetSchema & SFUISchemaItem;
+export type RoleTransferWidgetSchema = SFTransferWidgetSchema & SFUISchemaItem & {
+  filter?: (role: RoleMinimal) => boolean;
+};
 
 @Component({
   selector: "sf-role-transfer",
@@ -46,7 +48,7 @@ export class RoleTransferWidget extends ControlUIWidget<RoleTransferWidgetSchema
   private _data: SFSchemaEnum[] = [];
 
   async ngOnInit() {
-    const { titles, operations, itemUnit, itemsUnit, showSearch } = this.ui;
+    const { titles, operations, itemUnit, itemsUnit, showSearch, filter } = this.ui;
     const i18n = this.injector.get(GEEX_I18N);
     this.ui = {
       titles: titles || [i18n.Common.transfer.notOwned, i18n.Common.transfer.owned],
@@ -65,6 +67,7 @@ export class RoleTransferWidget extends ControlUIWidget<RoleTransferWidgetSchema
             map(x =>
               (x.data.rolesCache ?? [])
                 .filter((y): y is NonNullable<typeof y> => y != null)
+                .filter(role => !filter || filter(role))
                 .map(y => ({ title: y.name, value: y.id }) as SFSchemaEnumType),
             ),
           );
@@ -120,4 +123,3 @@ export class RoleTransferWidget extends ControlUIWidget<RoleTransferWidgetSchema
     this.detectChanges();
   }
 }
-

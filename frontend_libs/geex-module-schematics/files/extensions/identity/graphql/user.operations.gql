@@ -65,6 +65,8 @@ fragment UserBrief on User {
 # 用户列表
 fragment UserList on User {
   ...UserBrief
+  tenantCode
+  deactivationDate
   createdOn
   orgCodes
 }
@@ -83,7 +85,8 @@ fragment UserMinimal on User {
 # 用户详情
 fragment UserDetail on User {
   ...UserBrief
-  isEnable
+  tenantCode
+  deactivationDate
   permissions
   avatarFile {
     url
@@ -110,4 +113,55 @@ fragment UserDetail on User {
 # 组织上 添加或删除用户
 mutation assignOrgs($request: AssignOrgRequest!) {
   assignOrgs(request: $request)
+}
+
+query previewUserImport($request: ImportUsersRequest!) {
+  previewUserImport(request: $request) {
+    errors { rowNumber message }
+  }
+}
+
+mutation importUsers($request: ImportUsersRequest!) {
+  importUsers(request: $request) {
+    createdCount
+    errors { rowNumber message }
+  }
+}
+
+query previewOrganizationMemberTransfer($request: TransferOrganizationMembersRequest!) {
+  previewOrganizationMemberTransfer(request: $request) {
+    userId
+    username
+    before
+    after
+  }
+}
+
+mutation transferOrganizationMembers($request: TransferOrganizationMembersRequest!) {
+  transferOrganizationMembers(request: $request)
+}
+
+query userHandoverItems($userId: String!) {
+  userHandoverItems(userId: $userId) {
+    label
+    count
+  }
+}
+
+query userChangeRecords($userId: String!, $skip: Int!, $take: Int!) {
+  userChangeRecords(userId: $userId, skip: $skip, take: $take) {
+    totalCount
+    items {
+      id
+      occurredAt
+      actorName
+      source
+      changes {
+        key
+        label
+        before
+        after
+      }
+    }
+  }
 }

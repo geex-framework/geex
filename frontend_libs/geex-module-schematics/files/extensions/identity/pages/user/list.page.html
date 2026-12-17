@@ -5,6 +5,7 @@
                   [pi]="params().pi"
                   [ps]="params().ps"
                   [columns]="columns()"
+                  [scroll]="{ x: '1500px' }"
                   (refresh)="refresh()"
                   (tableChange)="tableChange($event)">
   @if (paramsForm) {
@@ -27,7 +28,7 @@
           <nz-form-label>{{ I18N.Identity.user.filterOrg }}</nz-form-label>
           <nz-form-control>
             <nz-tree-select [formControl]="paramsForm.controls.org"
-                            org-tree-select-picker>
+                            org-tree-select-picker [orgTenant]="params().orgTenant">
             </nz-tree-select>
           </nz-form-control>
         </nz-form-item>
@@ -35,6 +36,9 @@
     </form>
   }
   <ng-template #headerAction>
+    <button nz-button type="button" [acl]="AppPermission.identity_mutation_createUser" (click)="importUsers()">
+      <i nz-icon nzType="upload"></i>{{ I18N.Identity.user.importUsers }}
+    </button>
     <button (click)="createUser()"
             nzType="primary"
             nz-button
@@ -44,6 +48,10 @@
       {{ I18N.Identity.user.createUser }}
     </button>
   </ng-template>
+  <button selectedActions nz-button nzType="link" nzSize="small" type="button" [acl]="AppPermission.identity_mutation_editUser"
+    [disabled]="!selectedData().length" (click)="transfer()">
+    <i nz-icon nzType="swap"></i>{{ I18N.Identity.user.transfer }}
+  </button>
   <button selectedActions nz-button nzType="link" nzSize="small" nzDanger type="button" [acl]="AppPermission.identity_mutation_editUser"
     [disabled]="!selectedData().length" [nzLoading]="mutation.pending()" (click)="batchDelete()">
     <i nz-icon nzType="delete"></i>{{ I18N.Common.action.delete }}

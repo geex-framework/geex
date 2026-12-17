@@ -1,15 +1,16 @@
 import { EditPageLayoutComponent, changedFields } from "@geexcode/geex-angular";
 import { afterNextRender, Component, inject, Injector, signal, ViewChild } from "@angular/core";
 
-import { SFComponent, SFSchema, SFSelectWidgetSchema, SFUISchema } from "@delon/form";
+import { SFComponent, SFSchema, SFUISchema } from "@delon/form";
 import { RoutedComponent, RouteParamsMappings } from "@geexcode/geex-angular";
 import { SharedModule } from "@/shared/shared.module";
 import type { CreateUserRequest, EditUserRequest, ResetUserPasswordRequest } from "@/gql";
 import { OrgTypeEnum } from "@/gql";
-import { userById, createUser, editUser, resetUserPassword } from "../../graphql/user.operations.gql";
+import { userById, createUser, editUser, resetUserPassword, userHandoverItems, type userHandoverItemsResult } from "../../graphql/user.operations.gql";
 import { GeexUploadWidgetSchema } from "@/modules/blob-storage/widgets/upload";
 import { OrgTreeSelectWidgetSchema } from "@/modules/identity/widgets/org-tree";
-import { passwordDigest, GeexEditDraft } from "@geexcode/geex-angular";
+import type { RoleTransferWidgetSchema } from "@/modules/identity/widgets/role-transfer.widget";
+import { geex, passwordDigest, GeexEditDraft } from "@geexcode/geex-angular";
 
 type UserForm = Omit<Partial<CreateUserRequest>, "avatarFileId"> & { avatarFileId?: string | string[] | null };
 
@@ -20,6 +21,7 @@ function editableUserFields(value: UserForm) {
     email: value.email === undefined ? undefined : value.email || null,
     phoneNumber: value.phoneNumber === undefined ? undefined : value.phoneNumber || null,
     isEnable: value.isEnable,
+    deactivationDate: value.isEnable && value.deactivationDate ? value.deactivationDate : null,
     orgCodes: value.orgCodes?.slice(),
     roleIds: value.roleIds?.slice(),
   };
@@ -34,15 +36,22 @@ function editableUserFields(value: UserForm) {
 export class UserEditPage extends RoutedComponent<{ id?: string }> {
   private readonly formInjector = inject(Injector);
   readonly draft = new GeexEditDraft<UserForm>();
+  readonly handover = signal<userHandoverItemsResult["userHandoverItems"] | null | undefined>(undefined);
   @ViewChild("sf") private sf?: SFComponent;
   override routeParamsMappings: RouteParamsMappings<{ id?: string }> = {
     id: { position: "pathParams" },
   };
+  private tenantCode?: string | null;
+  private readonly sameTenant = (item: { tenantCode?: string | null }) =>
+    (item.tenantCode ?? "") === (this.tenantCode ?? "");
+
   override async onRouted(params: { id?: string }): Promise<any> {
     this.id.set(params.id);
+    this.tenantCode = geex.multiTenant?.current()?.code;
     const id = this.id();
     this.title.set(id ? this.I18N.Identity.user.editTitle : this.I18N.Identity.user.createUser);
     this.createOrEditRequest.set(undefined);
+    this.handover.set(undefined);
     this.schema.properties!.username.readOnly = !!id;
     this.schema.required = id ? ["username"] : ["password", "roleIds", "username"];
     if (id) {
@@ -58,10 +67,13 @@ export class UserEditPage extends RoutedComponent<{ id?: string }> {
       const entity = res.data?.users?.items?.[0];
       if (params !== this.params()) return;
       if (!entity) return this.close();
+      this.tenantCode = entity.tenantCode;
       this.title.set(entity.username);
+      void this.checkHandover(entity.id);
       this.createOrEditRequest.set({
         id: entity.id,
         isEnable: entity.isEnable,
+        deactivationDate: entity.deactivationDate,
         email: entity.email,
         avatarFileId: entity.avatarFileId,
         phoneNumber: entity.phoneNumber,
@@ -131,6 +143,14 @@ export class UserEditPage extends RoutedComponent<{ id?: string }> {
         phoneNumber: { type: "string", title: t.schemaPhone, format: "mobile", ui: { placeholder: t.schemaPhonePlaceholder } },
         email: { type: "string", title: t.schemaEmail, format: "email", ui: { placeholder: t.schemaEmailPlaceholder } },
         isEnable: { type: "boolean", title: t.schemaIsEnable },
+        deactivationDate: {
+          type: "string",
+          // SF emits an empty string when the date picker is cleared. The root schema validates it before submit.
+          anyOf: [{ const: "" }, { format: "date" }],
+          title: t.deactivationDate,
+          description: t.deactivationHelp,
+          ui: { widget: "date", format: "yyyy-MM-dd", visibleIf: { isEnable: [true] }, allowClear: true },
+        },
         orgCodes: {
           type: "string",
           title: t.schemaOrgCodes,
@@ -139,7 +159,7 @@ export class UserEditPage extends RoutedComponent<{ id?: string }> {
             multiple: true,
             checkable: true,
             orgType: [OrgTypeEnum.Default],
-            filter: x => true,
+            filter: this.sameTenant,
           } as OrgTreeSelectWidgetSchema,
         },
         avatarFileId: {
@@ -157,11 +177,23 @@ export class UserEditPage extends RoutedComponent<{ id?: string }> {
           title: t.schemaRoles,
           ui: {
             widget: "role-transfer",
-          } as SFSelectWidgetSchema,
+            filter: this.sameTenant,
+          } as RoleTransferWidgetSchema,
         },
       } as unknown as { [key in keyof EditUserRequest]: SFSchema },
       required: ["password", "roleIds", "username"],
     };
+  }
+
+  private async checkHandover(userId: string) {
+    try {
+      const { data } = await this.apollo.query({
+        query: userHandoverItems, variables: { userId }, fetchPolicy: "no-cache",
+      }).firstValuePromise();
+      if (this.id() === userId) this.handover.set(data.userHandoverItems);
+    } catch {
+      if (this.id() === userId) this.handover.set(null);
+    }
   }
 
   async close(): Promise<void> {

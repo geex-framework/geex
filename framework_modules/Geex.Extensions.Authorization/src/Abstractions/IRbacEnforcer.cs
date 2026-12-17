@@ -1,4 +1,4 @@
-﻿using System.Collections.Generic;
+using System.Collections.Generic;
 using System.Threading.Tasks;
 
 namespace Geex.Extensions.Authorization
@@ -12,6 +12,7 @@ namespace Geex.Extensions.Authorization
         Task SetPermissionsAsync(string sub, IEnumerable<string> permissions);
         Task<bool> AddRolesForUserAsync(string sub, IEnumerable<string> role);
         List<string> GetImplicitPermissionsForUser(string sub);
+        IReadOnlyDictionary<string, string[]> GetPermissionSources(string sub);
         bool Enforce(string sub, string mod, string obj, string fields = "");
         Task<bool> EnforceAsync(string sub, string mod, string obj, string fields = "");
         Task<bool> EnforceAsync(string sub, AppPermission permission);

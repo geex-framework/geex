@@ -1,7 +1,8 @@
 import { firstValueFrom } from "rxjs";
 import { Component, computed } from "@angular/core";
 
-import { type tenantsResult, tenants, setTenantAvailability } from "../graphql/operations.gql";
+import { type tenantsResult, tenants } from "../graphql/operations.gql";
+import { TenantAvailabilityComponent } from "../components/tenant-availability/tenant-availability.component";
 import { TenantEditComponent } from "../components/tenant-edit/tenant-edit.component";
 import { GeexFilterBarComponent, RoutedListComponent, RouteParamsMappings } from "@geexcode/geex-angular";
 import { SharedModule } from "@/shared/shared.module";
@@ -23,10 +24,17 @@ type TenantListParams = {
 })
 export class TenantListComponent extends RoutedListComponent<TenantListParams, TenantRow> {
   override columns = computed<STColumn<TenantRow>[]>(() => [
-    { title: this.I18N.MultiTenant.list.columnCode, index: "code" },
-    { title: this.I18N.MultiTenant.list.columnName, index: "name" },
+    { title: this.I18N.MultiTenant.list.columnCode, index: "code", safeType: "text" },
+    { title: this.I18N.MultiTenant.list.columnName, index: "name", safeType: "text" },
+    {
+      title: this.I18N.MultiTenant.list.status,
+      index: "isEnabled",
+      className: ["text-center"],
+      format: item => item.isEnabled ? this.I18N.MultiTenant.list.enabled : this.I18N.MultiTenant.list.disabled,
+    },
     {
       title: this.I18N.Common.list.actions,
+      className: ["text-center"],
       buttons: [
         { text: this.I18N.Common.action.edit, acl: this.AppPermission.multiTenant_mutation_editTenant, click: item => this.edit(item) },
         {
@@ -75,11 +83,11 @@ export class TenantListComponent extends RoutedListComponent<TenantListParams, T
   }
 
   async setAvailability(tenant: TenantRow, isEnabled: boolean) {
-    if (!(await this.mutation.run(
-      setTenantAvailability,
-      { code: tenant.code, isEnabled },
-      data => data.setTenantAvailability === isEnabled,
-    ))) return;
+    const changed = await firstValueFrom(
+      this.modal.create(TenantAvailabilityComponent, { tenant, isEnabled }, TenantAvailabilityComponent.formOptions),
+      { defaultValue: false },
+    );
+    if (!changed) return;
     this.msgSrv.success(this.I18N.Common.message.operationSuccess);
     await this.refresh();
   }

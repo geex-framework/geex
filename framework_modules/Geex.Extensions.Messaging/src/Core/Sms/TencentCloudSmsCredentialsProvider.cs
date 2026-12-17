@@ -28,7 +28,12 @@ public class TencentCloudSmsCredentialsProvider
     }
 
     public async Task<TencentCloudSmsCredentials> GetCredentialsAsync(CancellationToken cancellationToken = default)
+        => await TryGetCredentialsAsync(cancellationToken)
+            ?? throw new BusinessException(GeexExceptionType.OnPurpose, message: "腾讯云 SMS 凭证未为当前租户配置完整");
+
+    internal async Task<TencentCloudSmsCredentials?> TryGetCredentialsAsync(CancellationToken cancellationToken)
     {
+        cancellationToken.ThrowIfCancellationRequested();
         var tenantCode = _currentTenant.Code;
         var secretId = (await _settingService.GetSetting(MessagingSettings.SmsSecretId, SettingScopeEnumeration.Tenant, tenantCode)).Value?.ToString();
         var secretKey = (await _settingService.GetSetting(MessagingSettings.SmsSecretKey, SettingScopeEnumeration.Tenant, tenantCode)).Value?.ToString();
@@ -40,7 +45,7 @@ public class TencentCloudSmsCredentialsProvider
             string.IsNullOrWhiteSpace(sdkAppId) || string.IsNullOrWhiteSpace(signName) ||
             string.IsNullOrWhiteSpace(templateId))
         {
-            throw new BusinessException(GeexExceptionType.OnPurpose, message: "腾讯云 SMS 凭证未为当前租户配置完整");
+            return null;
         }
 
         return new TencentCloudSmsCredentials

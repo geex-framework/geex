@@ -1,0 +1,74 @@
+using System.Collections.Generic;
+using System.Linq;
+using Geex.Extensions.Authentication;
+using Geex.Extensions.Authorization;
+using Geex.Gql.Types;
+using HotChocolate.Types;
+
+namespace Geex.Extensions.Identity.Gql;
+
+public sealed record PermissionRole(string Id, string Name);
+public sealed record UserPermissionDetail(
+    string Permission, bool Granted, bool Direct, bool Global, bool SuperAdmin, List<PermissionRole> Roles);
+public sealed record PermissionAffectedUser(string Id, string Username, string[] Added, string[] Removed);
+public sealed record RolePermissionChange(
+    string[] Before, string[] Added, string[] Removed, int MemberCount, List<PermissionAffectedUser> AffectedUsers);
+
+public sealed class PermissionQuery(IUnitOfWork uow, ICurrentUser currentUser, IRbacEnforcer enforcer)
+    : QueryExtension<PermissionQuery>
+{
+    protected override void Configure(IObjectTypeDescriptor<PermissionQuery> descriptor)
+    {
+        descriptor.Field(x => x.UserPermissionDetails(default!)).Authorize(AuthorizationPermission.Authorize);
+        descriptor.Field(x => x.RolePermissionPreview(default, default!)).Authorize(AuthorizationPermission.Authorize);
+        base.Configure(descriptor);
+    }
+
+    public List<UserPermissionDetail> UserPermissionDetails(string userId)
+    {
+        var user = uow.FindVisibleUser(currentUser, userId);
+
+        var sources = enforcer.GetPermissionSources(userId);
+        var ids = sources.Values.SelectMany(x => x).Distinct().Where(x => x != userId && x != "*").ToArray();
+        var roles = uow.Query<IRole>().Where(x => ids.Contains(x.Id) && x.TenantCode == user.TenantCode)
+            .ToList().ToDictionary(x => x.Id, x => new PermissionRole(x.Id, x.Name));
+
+        return AppPermission.DynamicValues.OrderBy(x => x.Value).Select(permission =>
+        {
+            var owners = sources.GetValueOrDefault(permission.Value, []);
+            return new UserPermissionDetail(permission.Value, enforcer.Enforce(userId, permission),
+                owners.Contains(userId), owners.Contains("*"), userId == GeexConstants.SuperAdminId,
+                owners.Where(roles.ContainsKey).Select(id => roles[id]).OrderBy(role => role.Name).ToList());
+        }).ToList();
+    }
+
+    public RolePermissionChange RolePermissionPreview(string? roleId, List<AppPermission> allowedPermissions)
+    {
+        var after = allowedPermissions.Select(x => x.Value).Distinct().Order().ToArray();
+        if (roleId == null) return new([], after, [], 0, []);
+        var role = uow.Query<IRole>().SingleOrDefault(x => x.Id == roleId)
+            ?? throw new BusinessException(GeexExceptionType.ValidationFailed, message: "角色不存在或不可访问.");
+
+        var before = role.Permissions.Order().ToArray();
+        var added = after.Except(before).ToArray();
+        var removed = before.Except(after).ToArray();
+        var members = enforcer.GetUsersForRole(roleId);
+        var users = uow.VisibleUsers(currentUser).Where(x => members.Contains(x.Id) && x.TenantCode == role.TenantCode)
+            .Select(x => new { x.Id, x.Username }).ToList();
+        List<PermissionAffectedUser> affected = [];
+        if (added.Length == 0 && removed.Length == 0)
+            return new(before, added, removed, users.Count, affected);
+
+        foreach (var user in users.OrderBy(x => x.Username))
+        {
+            if (user.Id == GeexConstants.SuperAdminId) continue;
+            var sources = enforcer.GetPermissionSources(user.Id);
+            var gained = added.Where(key => !sources.ContainsKey(key)).ToArray();
+            var lost = removed.Where(key => sources.TryGetValue(key, out var owners)
+                && owners.Length == 1 && owners[0] == roleId).ToArray();
+            if (gained.Length != 0 || lost.Length != 0)
+                affected.Add(new(user.Id, user.Username, gained, lost));
+        }
+        return new(before, added, removed, users.Count, affected);
+    }
+}

@@ -13,6 +13,7 @@ public partial class AuditLog
             map.AutoMap();
             indexConfig.MapEntityDefaultIndex();
             indexConfig.MapIndex(x => x.Descending(o => o.OperatorId));
+            indexConfig.MapIndex(x => x.Combine(x.Ascending(o => o.LoginUserId), x.Descending(o => o.CreatedOn)));
             indexConfig.MapIndex(x => x.Ascending(o => o.TraceId));
             indexConfig.MapIndex(x => x.Hashed(o => o.IsSuccess));
             indexConfig.MapIndex(x => x.Hashed(o => o.ClientIp));

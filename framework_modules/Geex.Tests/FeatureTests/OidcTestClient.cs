@@ -43,7 +43,7 @@ internal sealed class OidcTestClient : IDisposable
         return tokens["access_token"]!.GetValue<string>();
     }
 
-    public async Task<string?> Authorize(bool withLocal)
+    public async Task<string?> Authorize(bool withLocal, bool tabOnly = false)
     {
         var challenge = WebEncoders.Base64UrlEncode(SHA256.HashData(Encoding.ASCII.GetBytes(_verifier)));
         var url = QueryHelpers.AddQueryString("/idsvr/authorize", new Dictionary<string, string?>
@@ -51,6 +51,7 @@ internal sealed class OidcTestClient : IDisposable
             ["client_id"] = _clientId, ["redirect_uri"] = Redirect, ["response_type"] = "code",
             ["scope"] = "openid profile offline_access", ["code_challenge"] = challenge, ["code_challenge_method"] = "S256"
         });
+        if (tabOnly) url = QueryHelpers.AddQueryString(url, "geex_tab_only", "1");
         using var response = await _browser.GetAsync(withLocal ? QueryHelpers.AddQueryString(url, "access_token", _localToken) : url);
         response.StatusCode.ShouldBe(HttpStatusCode.Redirect);
         var parameters = QueryHelpers.ParseQuery(response.Headers.Location!.Query);

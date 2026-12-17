@@ -28,10 +28,23 @@ namespace Geex.Extensions.Identity.Core.Entities
             IsEnable = true;
             ConfigLazyQuery(x => x.AvatarFile, blob => blob.Id == AvatarFileId, users => blob => users.SelectList(x => x.AvatarFileId).Contains(blob.Id));
             ConfigLazyQuery(x => x.Logins, el => el.UserId == Id, users => el => users.SelectList(x => x.Id).Contains(el.UserId));
-            ConfigLazyQuery(x => x.Orgs, org => OrgCodes.Contains(org.Code), users => org => users.SelectMany(x => x.OrgCodes).Contains(org.Code));
+            ConfigLazyQuery(x => x.Orgs,
+                org => OrgCodes.Contains(org.Code) && (org.TenantCode ?? "") == (TenantCode ?? ""),
+                users => org => users.SelectMany(x => x.OrgCodes).Contains(org.Code)
+                    && users.Select(x => x.TenantCode ?? "").Contains(org.TenantCode ?? ""));
         }
 
         public User(ICreateUserRequest request, IUnitOfWork? uow = default) : this()
+        {
+            ApplyCreation(request, uow.ServiceProvider.GetRequiredService<IUserCreationValidator>());
+            Password = HashPassword(uow.ServiceProvider, request.Password);
+            uow.Attach(this);
+        }
+
+        internal static void ValidateCreation(ICreateUserRequest request, IUserCreationValidator validator)
+            => new User().ApplyCreation(request, validator);
+
+        private void ApplyCreation(ICreateUserRequest request, IUserCreationValidator validator)
         {
             this.Username = request.Username;
             this.Email = request.Email;
@@ -39,10 +52,7 @@ namespace Geex.Extensions.Identity.Core.Entities
             this.Nickname = request.Nickname;
             this.AvatarFileId = request.AvatarFileId;
             this.IsEnable = request.IsEnable;
-            IUserCreationValidator userCreationValidator = uow.ServiceProvider.GetService<IUserCreationValidator>();
-            userCreationValidator.Check(this);
-            Password = HashPassword(uow.ServiceProvider, request.Password);
-            uow?.Attach(this);
+            validator.Check(this);
         }
         /// <summary>
         /// 注意：此处的 Password 是经过二次哈希处理的密码，前端会单独将密码进行哈希处理后传入, 数据库存储值为二次加盐哈希后的值。
@@ -195,7 +205,7 @@ namespace Geex.Extensions.Identity.Core.Entities
             }
         }
 
-        public IQueryable<IRole> Roles => DbContext.Query<Role>().Where(x => this.RoleIds.Contains(x.Id));
+        public IQueryable<IRole> Roles => DbContext.Query<Role>().InTenant(TenantCode).Where(x => RoleIds.Contains(x.Id));
 
         private string HashPassword(IServiceProvider services, string? password) =>
             services.GetRequiredService<IPasswordHasher<IUser>>().HashPassword(this, password?.ToUpperInvariant());

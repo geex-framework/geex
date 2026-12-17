@@ -1,0 +1,15 @@
+<nz-spin [nzSpinning]="fetching()">
+  @if (impact(); as summary) {
+    <nz-descriptions nzBordered nzSize="small" [nzColumn]="2">
+      <nz-descriptions-item [nzTitle]="I18N.MultiTenant.list.columnCode">{{ tenant.code }}</nz-descriptions-item>
+      <nz-descriptions-item [nzTitle]="I18N.MultiTenant.list.status">{{ summary.isEnabled ? I18N.MultiTenant.list.enabled : I18N.MultiTenant.list.disabled }}</nz-descriptions-item>
+      <nz-descriptions-item [nzTitle]="I18N.MultiTenant.impact.users">{{ summary.userCount }}</nz-descriptions-item>
+      <nz-descriptions-item [nzTitle]="I18N.MultiTenant.impact.enabledUsers">{{ summary.enabledUserCount }}</nz-descriptions-item>
+      <nz-descriptions-item [nzTitle]="I18N.MultiTenant.impact.orgs">{{ summary.orgCount }}</nz-descriptions-item>
+      <nz-descriptions-item [nzTitle]="I18N.MultiTenant.impact.roles">{{ summary.roleCount }}</nz-descriptions-item>
+    </nz-descriptions>
+    <p class="mt-md">{{ isEnabled ? I18N.MultiTenant.impact.enable : I18N.MultiTenant.impact.disable }}</p>
+  } @else if (!fetching()) {
+    <button nz-button type="button" (click)="loadImpact()">{{ I18N.MultiTenant.retry }}</button>
+  }
+</nz-spin>

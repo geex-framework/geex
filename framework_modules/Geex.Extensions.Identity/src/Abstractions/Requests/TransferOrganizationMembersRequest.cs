@@ -9,3 +9,6 @@ public sealed record TransferOrganizationMembersRequest : IRequest<bool>
     public string TargetOrgCode { get; set; } = "";
     public List<string> UserIds { get; set; } = new();
 }
+
+public sealed record OrganizationMemberTransfer(
+    string UserId, string Username, List<string> Before, List<string> After);

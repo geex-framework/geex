@@ -19,6 +19,7 @@ mutation deleteOrg($ids: [String!]!) {
 # 组织List
 fragment OrgBrief on Org {
   code
+  tenantCode
   name
   orgType
   parentOrgCode

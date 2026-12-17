@@ -7,12 +7,15 @@ namespace Geex.Extensions.Authentication;
 public sealed class CaptchaPurpose : Enumeration<CaptchaPurpose>
 {
     public static CaptchaPurpose PasswordLogin { get; } = FromValue(nameof(PasswordLogin));
+    public static CaptchaPurpose PasswordReset { get; } = FromValue(nameof(PasswordReset));
     public static CaptchaPurpose Register { get; } = FromValue(nameof(Register));
     public static CaptchaPurpose RegisterAndLinkLogin { get; } = FromValue(nameof(RegisterAndLinkLogin));
 }
 
 public interface ICaptchaVerifier
 {
+    Task<bool> CanSendSmsAsync(CancellationToken cancellationToken) => Task.FromResult(false);
+
     Task<bool> TryConsumeAsync(CaptchaPurpose purpose, string subject, string key, string code, CancellationToken cancellationToken);
 }
 

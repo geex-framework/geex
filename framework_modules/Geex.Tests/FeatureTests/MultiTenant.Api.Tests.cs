@@ -1,4 +1,6 @@
+using Geex.Extensions.Identity;
 using Geex.Extensions.Authorization;
+using Geex.Extensions.Authorization.Core.Casbin;
 using Geex.Extensions.Identity.Requests;
 using Geex.Extensions.MultiTenant.Api;
 using HotChocolate;
@@ -443,27 +445,140 @@ namespace Geex.Tests.FeatureTests
             ((string)responseData["data"]["tenant"]["code"]).ShouldBe(testTenantCode);
         }
 
-        [Fact]
-        public async Task DeleteTenantShouldWork()
-        {
-            var client = SuperAdminClient;
-            var testTenantCode = $"delete_{ObjectId.GenerateNewId()}";
-
-            using (var scope = ScopedService.CreateScope())
-            {
-                var setupUow = scope.ServiceProvider.GetRequiredService<IUnitOfWork>();
-                await setupUow.Request(new CreateTenantRequest { Code = testTenantCode, Name = "Delete Tenant" });
-                await setupUow.SaveChanges();
-            }
-
-            var mutation = """
-                mutation($code: String!) {
-                    deleteTenant(request: { code: $code })
+        private const string Initialize = """
+            mutation($code: String!, $username: String!, $permissions: [AppPermission!]!) {
+              createTenant(request: {
+                code: $code, name: "Demo", initialization: {
+                  adminUsername: $username, password: "test-tenant-password", allowedPermissions: $permissions
                 }
-                """;
-            var (responseData, responseString) = await client.PostGqlRequest(mutation, new { code = testTenantCode });
-            responseString.ShouldNotContain("errors");
-            ((bool)responseData["data"]["deleteTenant"]).ShouldBeTrue();
+              }) { code isEnabled }
+            }
+            """;
+
+        [Fact]
+        public async Task TenantInitializationCreatesSelectedAccessAndRetainsRecordsAcrossDisable()
+        {
+            var code = "init_" + ObjectId.GenerateNewId();
+            const string username = "admin";
+            var client = SuperAdminClient;
+            var (result, _) = await client.PostGqlRequest(Initialize,
+                new { code, username, permissions = new[] { "identity_query_users" } });
+            ((string)result["data"]["createTenant"]["code"]).ShouldBe(code);
+
+            using var scope = RootService.CreateScope();
+            var uow = scope.ServiceProvider.GetRequiredService<IUnitOfWork>();
+            var user = uow.Query<IUser>().Single(x => x.TenantCode == code);
+            user.Username.ShouldBe(username);
+            var role = uow.Query<IRole>().Single(x => x.TenantCode == code);
+            role.IsDefault.ShouldBeFalse();
+            user.RoleIds.Single().ShouldBe(role.Id);
+            user.OrgCodes.Single().ShouldBe(uow.Query<IOrg>().Single(x => x.TenantCode == code).Code);
+            var enforcer = scope.ServiceProvider.GetRequiredService<IRbacEnforcer>();
+            enforcer.GetImplicitPermissionsForUser(user.Id).ShouldBe(new[] { "identity_query_users" });
+            for (var step = 0; step < 3; step++)
+            {
+                var enabled = step != 1;
+                var (preview, _) = await client.PostGqlRequest("""
+                    query($code: String!) { tenantImpact(code: $code) {
+                        isEnabled userCount enabledUserCount orgCount roleCount
+                    } }
+                    """, new { code });
+                var impact = preview["data"]["tenantImpact"];
+                ((bool)impact["isEnabled"]).ShouldBe(enabled);
+                foreach (var field in new[] { "userCount", "enabledUserCount", "orgCount", "roleCount" })
+                    ((int)impact[field]).ShouldBe(1);
+                if (step == 2) break;
+                await client.PostGqlRequest(SetAvailability, new { code, isEnabled = !enabled });
+            }
+        }
+
+        [Theory]
+        [InlineData("   ", "Demo")]
+        [InlineData("tenantBlankName", "  ")]
+        public async Task TenantRejectsBlankIdentity(string code, string name)
+        {
+            var (response, _) = await SuperAdminClient.PostGqlRequest("""
+                mutation($code: String!, $name: String!) {
+                    createTenant(request: { code: $code, name: $name }) { code }
+                }
+                """, new { code, name }, ignoreError: true);
+            response["errors"].ShouldNotBeNull();
+            AssertTenantAbsent(code);
+        }
+
+        [Fact]
+        public async Task TenantInitializationRollsBackWithLaterMutationFailure()
+        {
+            var code = "rollback_" + ObjectId.GenerateNewId();
+            using var scope = RootService.CreateScope();
+            var rules = scope.ServiceProvider.GetRequiredService<IUnitOfWork>().DbContext.Collection<CasbinRule>();
+            var originalCount = await rules.CountDocumentsAsync(Builders<CasbinRule>.Filter.Empty);
+            var mutation = Initialize.Insert(Initialize.LastIndexOf('}'),
+                "stop: setTenantAvailability(request: { code: \"missing_" + code + "\", isEnabled: false }) ");
+            var (result, _) = await SuperAdminClient.PostGqlRequest(mutation,
+                new { code, username = "admin", permissions = new[] { "identity_query_roles" } }, ignoreError: true);
+            result["errors"][0]["path"][0].ToString().ShouldBe("stop");
+            (await rules.CountDocumentsAsync(Builders<CasbinRule>.Filter.Empty)).ShouldBe(originalCount);
+            AssertTenantAbsent(code);
+        }
+
+        [Fact]
+        public async Task TenantInitializationRequiresCreatePermissionAndExplicitDelegablePermissions()
+        {
+            var code = "auth_" + ObjectId.GenerateNewId();
+            var username = "restricted_" + ObjectId.GenerateNewId();
+            string id;
+            using (var scope = RootService.CreateScope())
+            {
+                var work = scope.ServiceProvider.GetRequiredService<IUnitOfWork>();
+                id = (await work.Request(new CreateUserRequest { Username = username, Password = "tenant-test" })).Id;
+                await work.SaveChanges();
+            }
+            using var client = UserClient(username);
+            var request = new { code, username = "admin", permissions = new[] { "identity_query_users" } };
+            var (denied, _) = await client.PostGqlRequest(Initialize, request, ignoreError: true);
+            denied["errors"][0]["extensions"]["code"].ToString().ShouldBe("AUTH_NOT_AUTHORIZED");
+            using (var scope = RootService.CreateScope())
+            {
+                await scope.ServiceProvider.GetRequiredService<IRbacEnforcer>()
+                    .SetPermissionsAsync(id, [MultiTenantPermission.TenantPermission.Create.Value]);
+            }
+            var (unavailable, _) = await client.PostGqlRequest(Initialize, request, ignoreError: true);
+            unavailable["errors"][0]["message"].ToString().ShouldContain("只能授予");
+            var (empty, _) = await client.PostGqlRequest(Initialize,
+                new { code, username = "admin", permissions = Array.Empty<string>() }, ignoreError: true);
+            empty["errors"][0]["extensions"]["code"].ToString().ShouldBe("VALIDATION_ERROR");
+            AssertTenantAbsent(code);
+            var (created, _) = await client.PostGqlRequest(
+                "mutation($code: String!) { createTenant(request: { code: $code, name: \"Empty\" }) { code } }", new { code });
+            created["data"]["createTenant"]["code"].ToString().ShouldBe(code);
+            using var read = RootService.CreateScope();
+            var uow = read.ServiceProvider.GetRequiredService<IUnitOfWork>();
+            uow.Query<IUser>().Any(x => x.TenantCode == code).ShouldBeFalse();
+            uow.Query<IRole>().Any(x => x.TenantCode == code).ShouldBeFalse();
+            uow.Query<IOrg>().Any(x => x.TenantCode == code).ShouldBeFalse();
+        }
+
+        private void AssertTenantAbsent(string code)
+        {
+            using var scope = RootService.CreateScope();
+            var uow = scope.ServiceProvider.GetRequiredService<IUnitOfWork>();
+            uow.Query<Tenant>().Any(x => x.Code == code).ShouldBeFalse();
+            uow.Query<IUser>().Any(x => x.TenantCode == code).ShouldBeFalse();
+            uow.Query<IRole>().Any(x => x.TenantCode == code).ShouldBeFalse();
+            uow.Query<IOrg>().Any(x => x.TenantCode == code).ShouldBeFalse();
+        }
+
+        [Fact]
+        public async Task TenantLifecycleUsesAvailabilityInsteadOfDeletion()
+        {
+            var (result, _) = await SuperAdminClient.PostGqlRequest("""
+                query { __schema { mutationType { fields { name } } }
+                  permissions: __type(name: "AppPermission") { enumValues { name } } }
+                """, new { });
+            result["data"]["__schema"]["mutationType"]["fields"].ToString().ShouldContain("setTenantAvailability");
+            result["data"]["__schema"]["mutationType"]["fields"].ToString().ShouldNotContain("deleteTenant");
+            result["data"]["permissions"].ToString().ShouldNotContain("multiTenant_mutation_deleteTenant");
         }
     }
 }

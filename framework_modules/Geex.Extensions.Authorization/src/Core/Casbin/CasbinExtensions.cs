@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using Microsoft.AspNetCore.Authentication.JwtBearer;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.Extensions.DependencyInjection;
@@ -17,7 +17,7 @@ namespace Geex.Extensions.Authorization.Core.Casbin
             // policy names (instead of using the default policy provider)
             services.AddSingleton(x => new CasbinMongoAdapter(() => DB.Collection<CasbinRule>()));
             services.AddSingleton<RbacEnforcer>();
-            services.AddSingleton<IRbacEnforcer, RbacEnforcer>();
+            services.AddSingleton<IRbacEnforcer>(provider => provider.GetRequiredService<RbacEnforcer>());
             services.AddSingleton<IAuthorizationPolicyProvider, CasbinAuthorizationPolicyProvider>();
 
             //// As always, handlers must be provided for the requirements of the authorization policies

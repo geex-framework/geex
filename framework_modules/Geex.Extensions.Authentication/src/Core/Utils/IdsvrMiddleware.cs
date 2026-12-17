@@ -36,7 +36,11 @@ namespace Geex.Extensions.Authentication.Core.Utils
                 var principal = SessionBinding.CreatePrincipal(context.User);
                 principal.SetScopes(request.GetScopes());
                 await context.SignInAsync(OpenIddictServerAspNetCoreDefaults.AuthenticationScheme, principal);
-                await context.SignInAsync(CookieAuthenticationDefaults.AuthenticationScheme, principal);
+                // 临时登录仅将授权码交给当前标签页. 同站点的其他标签页不能再通过 Cookie 换取授权码.
+                if (request.GetParameter("geex_tab_only")?.ToString() == "1")
+                    await context.SignOutAsync(CookieAuthenticationDefaults.AuthenticationScheme);
+                else
+                    await context.SignInAsync(CookieAuthenticationDefaults.AuthenticationScheme, principal);
                 return;
             }
             await Challenge(context);

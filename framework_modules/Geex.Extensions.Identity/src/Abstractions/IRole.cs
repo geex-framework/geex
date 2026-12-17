@@ -1,11 +1,11 @@
-﻿using Geex.Extensions.Identity.Requests;
+using Geex.Extensions.Identity.Requests;
 using System.Collections.Generic;
 using System.Linq;
-using Geex.MultiTenant;
+using Geex.Extensions.Authorization;
 
 namespace Geex.Extensions.Identity
 {
-    public interface IRole : ITenantFilteredEntity
+    public interface IRole : IAuthRole
     {
         string Name { get; set; }
         string Code { get; set; }

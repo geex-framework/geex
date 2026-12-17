@@ -6,13 +6,71 @@
       <nz-form-item>
         <nz-form-label nzFor="roleName">{{ I18N.Identity.role.roleLabel }}</nz-form-label>
         <nz-form-control>
-          <input nz-input id="roleName" [formControl]="paramsForm.controls.roleName" />
+          <input nz-input id="roleName" [readOnly]="!!entity?.isStatic || draft.pending()" [formControl]="paramsForm.controls.roleName" />
         </nz-form-control>
       </nz-form-item>
     </form>
     <nz-card [nzTitle]="I18N.Identity.role.permissionsTitle">
-      <app-permissions [permissions]="originalAllowedPermissions"
-                       (permissionsChange)="allowedPermissions = $event" />
+      <app-permissions [(permissions)]="allowedPermissions"
+                       [disabled]="!!entity?.isStatic || draft.pending() || !can(AppPermission.authorization_mutation_authorize)" />
     </nz-card>
   </edit-page-layout>
 }
+
+<ng-template #permissionPreview>
+  @let labels = I18N.Identity.permission;
+  @if (preview(); as change) {
+    @if (change.changed) {
+      <nz-alert nzType="warning" nzShowIcon class="mb-md" [nzMessage]="labels.changed" />
+    }
+    <div class="mb-md"><strong>{{ change.roleName }}</strong></div>
+    <div class="mb-md">
+      <span class="mr-lg">{{ labels.previous }} <strong>{{ change.before.length }}</strong></span>
+      <span class="mr-lg">{{ labels.next }} <strong>{{ change.before.length + change.added.length - change.removed.length }}</strong></span>
+      <span class="mr-lg">{{ labels.memberCount }} <strong>{{ change.memberCount }}</strong></span>
+      <span>{{ labels.affected }} <strong>{{ change.affectedUsers.length }}</strong></span>
+    </div>
+    <div class="mb-sm">
+      <span class="mr-sm">{{ labels.added }}</span>
+      @for (key of change.added; track key) {
+        <nz-tag nzColor="green" [title]="key">{{ I18N.permissions.get(key, key) }}</nz-tag>
+      } @empty { <span class="text-secondary">-</span> }
+    </div>
+    <div class="mb-md">
+      <span class="mr-sm">{{ labels.removed }}</span>
+      @for (key of change.removed; track key) {
+        <nz-tag nzColor="red" [title]="key">{{ I18N.permissions.get(key, key) }}</nz-tag>
+      } @empty { <span class="text-secondary">-</span> }
+    </div>
+    @if (change.affectedUsers.length) {
+      <nz-table #users nzSize="small" [nzData]="change.affectedUsers" [nzPageSize]="6" [nzHideOnSinglePage]="true">
+        <thead>
+          <tr>
+            <th nzAlign="center">{{ labels.affected }}</th>
+            <th nzAlign="center">{{ labels.added }}</th>
+            <th nzAlign="center">{{ labels.removed }}</th>
+          </tr>
+        </thead>
+        <tbody>
+          @for (user of users.data; track user.id) {
+            <tr>
+              <td nzAlign="left" [title]="user.id">{{ user.username }}</td>
+              <td nzAlign="left">
+                @for (key of user.added; track key) {
+                  <div [title]="key">{{ I18N.permissions.get(key, key) }}</div>
+                } @empty { - }
+              </td>
+              <td nzAlign="left">
+                @for (key of user.removed; track key) {
+                  <div [title]="key">{{ I18N.permissions.get(key, key) }}</div>
+                } @empty { - }
+              </td>
+            </tr>
+          }
+        </tbody>
+      </nz-table>
+    } @else {
+      <nz-alert nzType="info" [nzMessage]="labels.unchanged" nzShowIcon />
+    }
+  }
+</ng-template>

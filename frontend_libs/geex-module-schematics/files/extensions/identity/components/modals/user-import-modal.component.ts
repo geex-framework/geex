@@ -1,0 +1,144 @@
+import { Component, inject, OnInit, signal } from "@angular/core";
+import { XlsxService } from "@delon/abc/xlsx";
+import { ALAIN_I18N_TOKEN } from "@delon/theme";
+import { GEEX_I18N, GeexMutation, loadXlsx, ModalComponentBase } from "@geexcode/geex-angular";
+import { readUserImport, userImportHeaders } from "@geexcode/geex-extensions-identity";
+import { Apollo } from "apollo-angular";
+import { NzMessageService } from "ng-zorro-antd/message";
+
+import { SharedModule } from "@/shared/shared.module";
+import { importUsers, previewUserImport, type previewUserImportResult } from "../../graphql/user.operations.gql";
+
+type Rows = Awaited<ReturnType<typeof readUserImport>>;
+type Errors = previewUserImportResult["previewUserImport"]["errors"];
+
+@Component({
+  standalone: true,
+  imports: [SharedModule],
+  template: `
+    <nz-alert nzType="info" nzShowIcon [nzMessage]="labels.importHelp" />
+    <div class="my-md">
+      <button nz-button type="button" (click)="download()">
+        <i nz-icon nzType="download"></i>{{ labels.downloadTemplate }}
+      </button>
+      <input #file hidden type="file" accept=".xlsx" (change)="preview(file)" />
+      <button nz-button type="button" [nzLoading]="checking()" [disabled]="mutation.pending()" (click)="file.click()">
+        <i nz-icon nzType="upload"></i>{{ labels.chooseFile }}
+      </button>
+      {{ filename }}
+    </div>
+    @if (problem()) {
+      <nz-alert nzType="error" nzShowIcon [nzMessage]="problem()" />
+    }
+    @if (review().length) {
+      <nz-alert [nzType]="invalid() ? 'warning' : 'success'" nzShowIcon
+        [nzMessage]="(invalid() ? labels.importInvalid : labels.importReady).replace('{count}', '' + review().length)" />
+      <nz-table #table nzSize="small" [nzData]="review()" [nzPageSize]="8" [nzHideOnSinglePage]="true">
+        <thead><tr>
+          <th nzAlign="center">{{ labels.sheetRow }}</th>
+          <th nzAlign="center">{{ labels.columnUsername }}</th>
+          <th nzAlign="center">{{ labels.schemaOrgCodes }}</th>
+          <th nzAlign="center">{{ labels.columnRoles }}</th>
+          <th nzAlign="center">{{ labels.checkResult }}</th>
+        </tr></thead>
+        <tbody>
+          @for (row of table.data; track row.rowNumber) {
+            <tr>
+              <td nzAlign="right">{{ row.rowNumber }}</td>
+              <td>{{ row.username || '-' }}</td>
+              <td>{{ row.orgCodes.join(', ') || '-' }}</td>
+              <td>{{ row.roleCodes.join(', ') || '-' }}</td>
+              <td [class.text-error]="row.errors.length" [nzAlign]="row.errors.length ? 'left' : 'center'">
+                @for (error of row.errors; track $index) { <div>{{ error }}</div> }
+                @empty { {{ labels.checkPassed }} }
+              </td>
+            </tr>
+          }
+        </tbody>
+      </nz-table>
+    }
+  `,
+})
+export class UserImportModalComponent extends ModalComponentBase implements OnInit {
+  private readonly apollo = inject(Apollo);
+  private readonly xlsx = inject(XlsxService);
+  private readonly locale = inject(ALAIN_I18N_TOKEN);
+  private readonly messages = inject(NzMessageService);
+  readonly labels = inject(GEEX_I18N).Identity.user;
+  readonly mutation = new GeexMutation();
+  readonly checking = signal(false);
+  readonly invalid = signal(false);
+  readonly problem = signal("");
+  readonly review = signal<Array<Pick<Rows[number], "rowNumber" | "username" | "orgCodes" | "roleCodes"> & { errors: string[] }>>([]);
+  filename = "";
+  private rows: Rows = [];
+
+  ngOnInit() {
+    this.configureForm({
+      title: this.labels.importUsers, saveText: this.labels.confirmImport,
+      saving: () => this.mutation.pending() || this.checking(),
+      disabled: () => !this.review().length || this.invalid(),
+      dirty: () => false,
+      save: () => this.submit(),
+    });
+  }
+
+  async download() {
+    try {
+      await loadXlsx();
+      const data = [userImportHeaders(this.locale.currentLang)];
+      await this.xlsx.export({ filename: this.labels.templateName + ".xlsx", sheets: [{ data }] });
+    } catch {
+      this.messages.error(this.labels.downloadFailed);
+    }
+  }
+
+  async preview(input: HTMLInputElement) {
+    const file = input.files?.[0];
+    if (!file || this.checking() || this.mutation.pending()) return;
+    input.value = "";
+    this.checking.set(true);
+    this.filename = file.name;
+    this.review.set([]);
+    this.problem.set("");
+    this.rows = [];
+    try {
+      const rows = await readUserImport(file);
+      if (!rows.length) {
+        this.problem.set(this.labels.importEmpty);
+        return;
+      }
+      const { data } = await this.apollo.query({
+        query: previewUserImport, variables: { request: { rows } }, fetchPolicy: "no-cache",
+      }).firstValuePromise();
+      this.rows = rows;
+      this.showResults(data.previewUserImport.errors);
+    } catch {
+      this.problem.set(this.labels.importFailed);
+    } finally {
+      this.checking.set(false);
+    }
+  }
+
+  private showResults(errors: Errors) {
+    this.invalid.set(errors.length > 0);
+    const byRow = new Map<number, string[]>();
+    for (const error of errors) byRow.set(error.rowNumber, [...(byRow.get(error.rowNumber) ?? []), error.message]);
+    this.review.set(this.rows.map(({ rowNumber, username, orgCodes, roleCodes }) =>
+      ({ rowNumber, username, orgCodes, roleCodes, errors: byRow.get(rowNumber) ?? [] }))
+      .sort((a, b) => Number(!!b.errors.length) - Number(!!a.errors.length)));
+  }
+
+  private async submit() {
+    if (!this.review().length || this.invalid() || this.checking()) return;
+    const result = await this.mutation.run(importUsers, { request: { rows: this.rows } },
+      data => data.importUsers?.createdCount === this.rows.length || !!data.importUsers?.errors.length);
+    if (!result) return;
+    if (result.importUsers.errors.length) {
+      this.showResults(result.importUsers.errors);
+      return;
+    }
+    this.messages.success(this.labels.importSuccess.replace("{count}", String(result.importUsers.createdCount)));
+    this.success();
+  }
+}

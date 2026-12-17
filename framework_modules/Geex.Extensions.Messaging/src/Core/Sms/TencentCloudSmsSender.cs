@@ -18,6 +18,9 @@ public class TencentCloudSmsSender : ISmsSender
         _credentialsProvider = credentialsProvider;
     }
 
+    public async Task<bool> IsAvailableAsync(CancellationToken cancellationToken = default)
+        => await _credentialsProvider.TryGetCredentialsAsync(cancellationToken) != null;
+
     public async Task SendAsync(string phoneNumber, IReadOnlyList<string> templateParams, CancellationToken cancellationToken = default)
     {
         var credentials = await _credentialsProvider.GetCredentialsAsync(cancellationToken);

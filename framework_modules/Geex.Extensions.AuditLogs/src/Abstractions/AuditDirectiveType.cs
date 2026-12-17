@@ -6,6 +6,7 @@ using System.Linq;
 using Geex.Extensions.AuditLogs.Core.Entities;
 using Geex.Extensions.AuditLogs.Utils;
 using Geex.Extensions.Authentication;
+using Geex.Extensions.Authentication.Core.Entities;
 using Geex.Storage;
 using HotChocolate;
 using HotChocolate.Types;
@@ -59,12 +60,20 @@ namespace Geex.Extensions.AuditLogs
                     {
                         var data = new GraphQlLogData(context.Operation.Document, context.Operation.Definition);
                         using var uow = new GeexDbContext(context.RequestServices);
+                        var session = context.Result switch
+                        {
+                            ResolveLoginResult resolved => resolved.Session,
+                            UserSession signedIn when signedIn.LoginProvider != LoginProviderEnum.PersonalAccessToken => signedIn,
+                            _ => null
+                        };
                         var logEntry = new AuditLog
                         {
                             TraceId = traceId,
                             OperationType = operationType,
                             OperationName = operationName,
                             OperatorId = user.UserId,
+                            LoginUserId = session?.UserId,
+                            LoginProvider = session?.LoginProvider,
                             Operation = data.Query,
                             Variables = JsonNode.Parse(data.ProtectJson(context.Variables.ToJson())),
                             ClientIp = clientIp,

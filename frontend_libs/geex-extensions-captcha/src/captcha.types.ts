@@ -14,13 +14,16 @@ export interface Captcha {
 
 export enum CaptchaPurpose {
   PasswordLogin = "PasswordLogin",
+  PasswordReset = "PasswordReset",
   Register = "Register",
   RegisterAndLinkLogin = "RegisterAndLinkLogin",
 }
 
+export type SmsCaptchaPurpose = CaptchaPurpose.Register | CaptchaPurpose.RegisterAndLinkLogin | CaptchaPurpose.PasswordReset;
+
 export type GenerateCaptchaRequest =
   | { captchaProvider: CaptchaProvider.Image; purpose: CaptchaPurpose.PasswordLogin; userIdentifier: string }
-  | { captchaProvider: CaptchaProvider.Sms; purpose: CaptchaPurpose.Register | CaptchaPurpose.RegisterAndLinkLogin; smsCaptchaPhoneNumber: string };
+  | { captchaProvider: CaptchaProvider.Sms; purpose: SmsCaptchaPurpose; smsCaptchaPhoneNumber: string };
 
 export interface CaptchaModule extends GeexModule<{
   generateCaptcha(request: GenerateCaptchaRequest): Promise<Captcha | null>;

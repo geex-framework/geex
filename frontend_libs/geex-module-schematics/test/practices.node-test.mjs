@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
 import { test } from "node:test";
+import devkit from "@angular-devkit/core";
 import { buildSchema, extendSchema, Kind, parse, validate } from "graphql";
 import ts from "typescript";
 
@@ -70,9 +71,41 @@ test("login, registration, link, create, reset and password change use the same 
   passwords(templates, {
     "authentication/pages/login.page.ts": 1, "authentication/pages/register.page.ts": 1,
     "authentication/pages/user-login-link.page.ts": 2, "identity/pages/user/edit.page.ts": 2,
-    "identity/pages/me/my-profile.page.ts": 2,
+    "authentication/pages/forgot-password.page.ts": 1,
+    "identity/pages/me/my-profile.page.ts": 3,
+    "multi-tenant/components/tenant-edit/tenant-edit.component.ts": 1,
   });
 });
+
+async function checkDeactivationDate(file) {
+  let field, map;
+  walk(file, node => {
+    if (ts.isFunctionDeclaration(node) && node.name?.text === "editableUserFields") map = node.getText();
+    if (ts.isPropertyAssignment(node) && node.name.getText() === "deactivationDate" &&
+        ts.isObjectLiteralExpression(node.initializer)) {
+      field = node.initializer.properties.filter(p => !["title", "description"].includes(p.name.getText()))
+        .map(p => p.getText()).join(",");
+    }
+  });
+  assert.ok(field && map, file);
+  const js = ts.transpile(`export const date = { ${field} }; export ${map}`,
+    { module: ts.ModuleKind.ESNext, target: ts.ScriptTarget.ES2022 });
+  const { date: { ui, ...schema }, editableUserFields } = await import("data:text/javascript," + encodeURIComponent(js));
+  assert.equal(ui.widget, "date");
+  assert.equal(ui.format, "yyyy-MM-dd");
+  const validate = await new devkit.json.schema.CoreSchemaRegistry().compile({
+    type: "object", properties: { deactivationDate: schema },
+  });
+  for (const [date, expected] of [["2026-12-16", "2026-12-16"], ["", null]]) {
+    const form = { isEnable: true, deactivationDate: date };
+    assert.equal((await validate(form)).success, true, file);
+    assert.equal(editableUserFields(form).deactivationDate, expected);
+  }
+  assert.equal((await validate({ deactivationDate: "2026-02-30" })).success, false);
+}
+
+test("user editor validates a cleared date and sends an explicit cancellation", () =>
+  checkDeactivationDate(path.join(templates, "identity/pages/user/edit.page.ts")));
 
 test("approval inbox and template filters include all chosen organizations", async () => {
   const dir = path.join(templates, "approval-flows/pages");
@@ -175,9 +208,13 @@ for (const host of ["TEMPLATE", "PLATFORM"]) {
       }
     });
   } else {
+    test("Platform supports clearing the scheduled user deactivation", () =>
+      checkDeactivationDate(path.join(app, "features/identity/user/pages/user-edit.page.ts")));
     test("Platform identity keeps all account entry points on the shared conversion", () => {
       passwords(path.join(app, "features"), {
         "auth/pages/login.page.ts": 1, "auth/pages/register.page.ts": 1,
+        "auth/pages/forgot-password.page.ts": 1,
+        "tenant/components/tenant-edit/tenant-edit.component.ts": 1,
         "identity/user/pages/user-edit.page.ts": 2, "personal/pages/my-profile.page.ts": 2,
       });
     });

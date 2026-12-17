@@ -9,14 +9,14 @@ export type orgsVariables = Types.Exact<{
 }>;
 
 
-export type orgsResult = { __typename?: 'Query', orgs?: { __typename?: 'OrgsCollectionSegment', totalCount: number, items?: Array<{ __typename?: 'Org', code: string, name: string, orgType: Types.OrgTypeEnum, parentOrgCode: string, id: string } | null> | null } | null };
+export type orgsResult = { __typename?: 'Query', orgs?: { __typename?: 'OrgsCollectionSegment', totalCount: number, items?: Array<{ __typename?: 'Org', code: string, tenantCode?: string | null, name: string, orgType: Types.OrgTypeEnum, parentOrgCode: string, id: string } | null> | null } | null };
 
 export type createOrgVariables = Types.Exact<{
   request: Types.CreateOrgRequest;
 }>;
 
 
-export type createOrgResult = { __typename?: 'Mutation', createOrg: { __typename?: 'Org', code: string, name: string, orgType: Types.OrgTypeEnum, parentOrgCode: string, id: string } };
+export type createOrgResult = { __typename?: 'Mutation', createOrg: { __typename?: 'Org', code: string, tenantCode?: string | null, name: string, orgType: Types.OrgTypeEnum, parentOrgCode: string, id: string } };
 
 export type deleteOrgVariables = Types.Exact<{
   ids: Array<Types.Scalars['String']['input']> | Types.Scalars['String']['input'];
@@ -25,18 +25,18 @@ export type deleteOrgVariables = Types.Exact<{
 
 export type deleteOrgResult = { __typename?: 'Mutation', deleteOrg?: boolean | null };
 
-export type OrgBrief = { __typename?: 'Org', code: string, name: string, orgType: Types.OrgTypeEnum, parentOrgCode: string, id: string };
+export type OrgBrief = { __typename?: 'Org', code: string, tenantCode?: string | null, name: string, orgType: Types.OrgTypeEnum, parentOrgCode: string, id: string };
 
-export type OrgDetail = { __typename?: 'Org', code: string, name: string, orgType: Types.OrgTypeEnum, parentOrgCode: string, id: string, allSubOrgs: Array<{ __typename?: 'Org', name: string, code: string }>, directSubOrgs: Array<{ __typename?: 'Org', name: string, code: string }> };
+export type OrgDetail = { __typename?: 'Org', code: string, tenantCode?: string | null, name: string, orgType: Types.OrgTypeEnum, parentOrgCode: string, id: string, allSubOrgs: Array<{ __typename?: 'Org', name: string, code: string }>, directSubOrgs: Array<{ __typename?: 'Org', name: string, code: string }> };
 
-export type OrgRecursiveParent = { __typename?: 'Org', parentOrg: { __typename?: 'Org', code: string, name: string, orgType: Types.OrgTypeEnum, parentOrgCode: string, id: string, parentOrg: { __typename?: 'Org', code: string, name: string, orgType: Types.OrgTypeEnum, parentOrgCode: string, id: string, parentOrg: { __typename?: 'Org', code: string, name: string, orgType: Types.OrgTypeEnum, parentOrgCode: string, id: string, parentOrg: { __typename?: 'Org', code: string, name: string, orgType: Types.OrgTypeEnum, parentOrgCode: string, id: string, parentOrg: { __typename?: 'Org', code: string, name: string, orgType: Types.OrgTypeEnum, parentOrgCode: string, id: string, parentOrg: { __typename?: 'Org', code: string, name: string, orgType: Types.OrgTypeEnum, parentOrgCode: string, id: string, parentOrg: { __typename?: 'Org', code: string, name: string, orgType: Types.OrgTypeEnum, parentOrgCode: string, id: string, parentOrg: { __typename?: 'Org', code: string, name: string, orgType: Types.OrgTypeEnum, parentOrgCode: string, id: string, parentOrg: { __typename?: 'Org', code: string, name: string, orgType: Types.OrgTypeEnum, parentOrgCode: string, id: string, parentOrg: { __typename?: 'Org', code: string, name: string, orgType: Types.OrgTypeEnum, parentOrgCode: string, id: string } } } } } } } } } } };
+export type OrgRecursiveParent = { __typename?: 'Org', parentOrg: { __typename?: 'Org', code: string, tenantCode?: string | null, name: string, orgType: Types.OrgTypeEnum, parentOrgCode: string, id: string, parentOrg: { __typename?: 'Org', code: string, tenantCode?: string | null, name: string, orgType: Types.OrgTypeEnum, parentOrgCode: string, id: string, parentOrg: { __typename?: 'Org', code: string, tenantCode?: string | null, name: string, orgType: Types.OrgTypeEnum, parentOrgCode: string, id: string, parentOrg: { __typename?: 'Org', code: string, tenantCode?: string | null, name: string, orgType: Types.OrgTypeEnum, parentOrgCode: string, id: string, parentOrg: { __typename?: 'Org', code: string, tenantCode?: string | null, name: string, orgType: Types.OrgTypeEnum, parentOrgCode: string, id: string, parentOrg: { __typename?: 'Org', code: string, tenantCode?: string | null, name: string, orgType: Types.OrgTypeEnum, parentOrgCode: string, id: string, parentOrg: { __typename?: 'Org', code: string, tenantCode?: string | null, name: string, orgType: Types.OrgTypeEnum, parentOrgCode: string, id: string, parentOrg: { __typename?: 'Org', code: string, tenantCode?: string | null, name: string, orgType: Types.OrgTypeEnum, parentOrgCode: string, id: string, parentOrg: { __typename?: 'Org', code: string, tenantCode?: string | null, name: string, orgType: Types.OrgTypeEnum, parentOrgCode: string, id: string, parentOrg: { __typename?: 'Org', code: string, tenantCode?: string | null, name: string, orgType: Types.OrgTypeEnum, parentOrgCode: string, id: string } } } } } } } } } } };
 
 export type updateOrgVariables = Types.Exact<{
   request: Types.UpdateOrgRequest;
 }>;
 
 
-export type updateOrgResult = { __typename?: 'Mutation', updateOrg: { __typename?: 'Org', code: string, name: string, orgType: Types.OrgTypeEnum, parentOrgCode: string, id: string } };
+export type updateOrgResult = { __typename?: 'Mutation', updateOrg: { __typename?: 'Org', code: string, tenantCode?: string | null, name: string, orgType: Types.OrgTypeEnum, parentOrgCode: string, id: string } };
 
 export type moveOrgVariables = Types.Exact<{
   request: Types.MoveOrgRequest;
@@ -50,7 +50,7 @@ export type importOrgVariables = Types.Exact<{
 }>;
 
 
-export type importOrgResult = { __typename?: 'Mutation', importOrg: Array<{ __typename?: 'Org', code: string, name: string, orgType: Types.OrgTypeEnum, parentOrgCode: string, id: string }> };
+export type importOrgResult = { __typename?: 'Mutation', importOrg: Array<{ __typename?: 'Org', code: string, tenantCode?: string | null, name: string, orgType: Types.OrgTypeEnum, parentOrgCode: string, id: string }> };
 
 export type fixUserOrgVariables = Types.Exact<{ [key: string]: never; }>;
 
@@ -60,6 +60,7 @@ export type fixUserOrgResult = { __typename?: 'Mutation', fixUserOrg: boolean };
 export const OrgBrief = gql`
     fragment OrgBrief on Org {
   code
+  tenantCode
   name
   orgType
   parentOrgCode

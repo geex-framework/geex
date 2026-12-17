@@ -52,6 +52,7 @@ const GQL_CURRENT_USER: TypedDocumentNode<{ currentUser: User | null }, Record<s
 export function createAuthenticationModule(injector: Injector): AuthenticationModule {
   const _user = signal<User | null>(null);
   let _initialized = false;
+  let anonymous = false;
   let _initPromise: Promise<void> | null = null;
 
   const runInit = () => {
@@ -68,11 +69,14 @@ export function createAuthenticationModule(injector: Injector): AuthenticationMo
   };
 
   const module = {
-    init: () => {
-      if (_initPromise) {
-        return _initPromise;
+    init: async (): Promise<void> => {
+      const pending = _initPromise ?? runInit();
+      await pending;
+      // Other modules can start authentication before the OIDC callback finishes.
+      if (_initPromise === pending && anonymous && injector.get(OAuthService).hasValidAccessToken()) {
+        return runInit();
       }
-      return runInit();
+      return _initPromise ?? undefined;
     },
     reload: () => {
       _initialized = false;
@@ -84,7 +88,8 @@ export function createAuthenticationModule(injector: Injector): AuthenticationMo
       const oAuthService = injector.get(OAuthService);
       try {
         await oAuthService.loadDiscoveryDocument();
-        if (!oAuthService.hasValidAccessToken()) {
+        anonymous = !oAuthService.hasValidAccessToken();
+        if (anonymous) {
           return undefined;
         }
         await oAuthService.loadUserProfile();

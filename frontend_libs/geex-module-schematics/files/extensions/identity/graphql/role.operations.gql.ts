@@ -15,7 +15,7 @@ export type roleListsResult = { __typename?: 'Query', roles?: { __typename?: 'Ro
 export type rolesCacheVariables = Types.Exact<{ [key: string]: never; }>;
 
 
-export type rolesCacheResult = { __typename?: 'Query', rolesCache: Array<{ __typename?: 'Role', id: string, name: string }> };
+export type rolesCacheResult = { __typename?: 'Query', rolesCache: Array<{ __typename?: 'Role', id: string, tenantCode?: string | null, name: string }> };
 
 export type roleByNameVariables = Types.Exact<{
   name?: Types.InputMaybe<Types.Scalars['String']['input']>;
@@ -45,6 +45,21 @@ export type updateRoleVariables = Types.Exact<{
 
 export type updateRoleResult = { __typename?: 'Mutation', updateRole: { __typename?: 'Role', id: string, name: string } };
 
+export type userPermissionDetailsVariables = Types.Exact<{
+  userId: Types.Scalars['String']['input'];
+}>;
+
+
+export type userPermissionDetailsResult = { __typename?: 'Query', userPermissionDetails: Array<{ __typename?: 'UserPermissionDetail', permission: string, granted: boolean, direct: boolean, global: boolean, superAdmin: boolean, roles: Array<{ __typename?: 'PermissionRole', id: string, name: string }> }> };
+
+export type rolePermissionPreviewVariables = Types.Exact<{
+  roleId?: Types.InputMaybe<Types.Scalars['String']['input']>;
+  allowedPermissions: Array<Types.AppPermission> | Types.AppPermission;
+}>;
+
+
+export type rolePermissionPreviewResult = { __typename?: 'Query', rolePermissionPreview: { __typename?: 'RolePermissionChange', before: Array<string>, added: Array<string>, removed: Array<string>, memberCount: number, affectedUsers: Array<{ __typename?: 'PermissionAffectedUser', id: string, username: string, added: Array<string>, removed: Array<string> }> } };
+
 export type authorizeVariables = Types.Exact<{
   request: Types.AuthorizeRequest;
 }>;
@@ -70,7 +85,7 @@ export type RoleBrief = { __typename?: 'Role', createdOn: any, name: string, id:
 
 export type RoleDetail = { __typename?: 'Role', permissions: Array<string>, name: string, createdOn: any, id: string, isStatic: boolean, isDefault: boolean, users: Array<{ __typename?: 'User', id: string }> };
 
-export type RoleMinimal = { __typename?: 'Role', id: string, name: string };
+export type RoleMinimal = { __typename?: 'Role', id: string, tenantCode?: string | null, name: string };
 
 export const RoleBrief = gql`
     fragment RoleBrief on Role {
@@ -94,6 +109,7 @@ export const RoleDetail = gql`
 export const RoleMinimal = gql`
     fragment RoleMinimal on Role {
   id
+  tenantCode
   name
 }
     ` as unknown as DocumentNode<RoleMinimal, unknown>;
@@ -163,6 +179,37 @@ export const updateRole = gql`
   }
 }
     ` as unknown as DocumentNode<updateRoleResult, updateRoleVariables>;
+export const userPermissionDetails = gql`
+    query userPermissionDetails($userId: String!) {
+  userPermissionDetails(userId: $userId) {
+    permission
+    granted
+    direct
+    global
+    superAdmin
+    roles {
+      id
+      name
+    }
+  }
+}
+    ` as unknown as DocumentNode<userPermissionDetailsResult, userPermissionDetailsVariables>;
+export const rolePermissionPreview = gql`
+    query rolePermissionPreview($roleId: String, $allowedPermissions: [AppPermission!]!) {
+  rolePermissionPreview(roleId: $roleId, allowedPermissions: $allowedPermissions) {
+    before
+    added
+    removed
+    memberCount
+    affectedUsers {
+      id
+      username
+      added
+      removed
+    }
+  }
+}
+    ` as unknown as DocumentNode<rolePermissionPreviewResult, rolePermissionPreviewVariables>;
 export const authorize = gql`
     mutation authorize($request: AuthorizeRequest!) {
   authorize(request: $request)

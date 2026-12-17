@@ -24,6 +24,9 @@ public class PersonalAccessTokenHandler : IRequestHandler<GeneratePersonalAccess
 
     public async Task<UserSession> Handle(GeneratePersonalAccessTokenRequest request, CancellationToken cancellationToken)
     {
+        if (request.ExpireInSeconds <= 0)
+            throw new BusinessException(GeexExceptionType.ValidationFailed, message: "个人访问令牌有效期必须大于零.");
+
         var currentUser = _uow.GetCurrentUser();
         var user = currentUser?.User ?? throw new BusinessException(GeexExceptionType.ValidationFailed, message: "Current user is required.");
         var options = _tokenGenerateOptions.DeepClone();

@@ -1,4 +1,5 @@
-﻿using HotChocolate.Types;
+using Geex.Extensions.Authorization;
+using HotChocolate.Types;
 using MongoDB.Bson.Serialization;
 
 namespace Geex.Extensions.Identity.Core.Entities;
@@ -9,6 +10,7 @@ public partial class Role
     {
         protected override void Map(BsonClassMap<Role> map, BsonIndexConfig<Role> indexConfig)
         {
+            map.Inherit<IAuthRole>();
             map.Inherit<IRole>();
             map.AutoMap();
             indexConfig.MapEntityDefaultIndex();

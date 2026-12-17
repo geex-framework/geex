@@ -1,21 +1,25 @@
-import { Component, computed, inject, signal } from "@angular/core";
+import { Component, computed } from "@angular/core";
 import { STColumn } from "@delon/abc/st";
-import { ModalHelper, _HttpClient } from "@delon/theme";
+import { firstValueFrom } from "rxjs";
 
-import { GeexFilterBarComponent, RoutedListComponent } from "@geexcode/geex-angular";
+import { geex, GeexFilterBarComponent, RoutedListComponent } from "@geexcode/geex-angular";
 import { RouteParamsMappings } from "@geexcode/geex-angular";
 import { SharedModule } from "@/shared/shared.module";
 import { ListPageLayoutComponent } from "@geexcode/geex-angular";
 import { AppPermission, SortEnumType } from "@/gql";
 import type { IUserFilterInput } from "@/gql";
-import { userLists, deleteUser } from "../../graphql/user.operations.gql";
-import { UserList } from "../../graphql/user.operations.gql";
+import { userLists, deleteUser, type UserList } from "../../graphql/user.operations.gql";
+import { MemberTransferModalComponent } from "../../components/modals/member-transfer-modal.component";
+import { UserImportModalComponent } from "../../components/modals/user-import-modal.component";
+import { UserHistoryModalComponent } from "../../components/modals/user-history-modal.component";
+import { UserPermissionsComponent } from "../../widgets/permissions/user-permissions.component";
 export type UserListParams = {
   pi: number;
   ps: number;
   username: string;
   sort: { [key in keyof UserList]?: SortEnumType };
   org: string[];
+  orgTenant: string | null;
   createDate: Date[];
 };
 export interface orgInfo {
@@ -43,6 +47,7 @@ export class UserListPage extends RoutedListComponent<UserListParams, UserList> 
     username: { position: "queryParams", default: "" },
     sort: { position: "queryParams", default: null },
     org: { position: "queryParams", default: [] },
+    orgTenant: { position: "queryParams", default: null },
     createDate: {
       position: "queryParams",
       default: [],
@@ -60,8 +65,10 @@ export class UserListPage extends RoutedListComponent<UserListParams, UserList> 
     }
     const selectedOrgs = params.org;
     if (selectedOrgs && selectedOrgs.length > 0) {
+      const tenant = params.orgTenant ?? geex.multiTenant?.current()?.code;
       filter = {
         ...filter,
+        tenantCode: tenant ? { eq: tenant } : { in: [null, ""] },
         orgCodes: {
           some: {
             in: selectedOrgs,
@@ -126,19 +133,7 @@ export class UserListPage extends RoutedListComponent<UserListParams, UserList> 
       index: "nickname",
     },
     {
-      title: this.I18N.Identity.user.columnEmail,
-      index: "email",
-    },
-    {
-      title: this.I18N.Identity.user.columnPhone,
-      index: "phoneNumber",
-    },
-    {
-      title: this.I18N.Identity.user.columnRoles,
-      index: "roleNames",
-    },
-    {
-      width: 60,
+      width: 88,
       title: this.I18N.Identity.user.columnIsEnable,
       index: "isEnable",
       type: "widget",
@@ -147,19 +142,58 @@ export class UserListPage extends RoutedListComponent<UserListParams, UserList> 
       className: "text-center",
     },
     {
+      width: 120,
+      title: this.I18N.Identity.user.deactivationDate,
+      index: "deactivationDate",
+      className: "text-center",
+      format: item => item.deactivationDate || "-",
+    },
+    {
+      title: this.I18N.Identity.user.columnEmail,
+      index: "email",
+    },
+    {
+      title: this.I18N.Identity.user.columnPhone,
+      index: "phoneNumber",
+      className: "text-center",
+    },
+    {
+      title: this.I18N.Identity.user.columnRoles,
+      index: "roleNames",
+    },
+    {
       title: this.I18N.Identity.user.columnCreatedOn,
       index: "createdOn",
       sort: { key: "createdOn", default: this.params().sort?.createdOn },
       type: "date",
+      className: "text-center",
     },
     {
       title: this.I18N.Common.list.actions,
+      fixed: "right",
+      width: 310,
       buttons: [
         {
           icon: "edit",
           text: this.I18N.Common.action.edit,
           click: item => this.tabs.open(["edit", item.id], { relativeTo: this.route }),
           acl: AppPermission.identity_mutation_editUser,
+        },
+        {
+          text: this.I18N.Identity.user.history,
+          acl: AppPermission.identity_query_users,
+          click: item => {
+            this.modal.create(UserHistoryModalComponent, { userId: item.id, username: item.username },
+              { size: "lg", modalOptions: { nzTitle: this.I18N.Identity.user.history, nzFooter: null } }).subscribe();
+          },
+        },
+        {
+          text: this.I18N.Identity.permission.detail,
+          acl: AppPermission.authorization_mutation_authorize,
+          click: item => {
+            this.modal.create(UserPermissionsComponent, { userId: item.id, username: item.username },
+              { size: "lg", modalOptions: { nzTitle: this.I18N.Identity.permission.detail, nzFooter: null } }).subscribe();
+          },
         },
         {
           icon: "delete",
@@ -174,6 +208,30 @@ export class UserListPage extends RoutedListComponent<UserListParams, UserList> 
 
   createUser() {
     this.tabs.open(["edit"], { relativeTo: this.route });
+  }
+
+  async importUsers() {
+    const options = { ...UserImportModalComponent.formOptions, size: 860 };
+    const created = await firstValueFrom(this.modal.createStatic(UserImportModalComponent, {}, options), { defaultValue: false });
+    if (created) await this.refresh();
+  }
+
+  async transfer() {
+    const members = this.selectedData();
+    if (!members.length || members.length > 200) {
+      this.msgSrv.warning(this.I18N.Identity.user.transferLimit);
+      return;
+    }
+    if (members.some(member => member.tenantCode !== members[0].tenantCode)) {
+      this.msgSrv.warning(this.I18N.Identity.user.transferTenant);
+      return;
+    }
+    const options = { ...MemberTransferModalComponent.formOptions, size: 860 };
+    const saved = await firstValueFrom(this.modal.createStatic(MemberTransferModalComponent, { members }, options), { defaultValue: false });
+    if (!saved) return;
+    this.selection.clear();
+    this.msgSrv.success(this.I18N.Identity.user.transferSuccess);
+    await this.refresh();
   }
 
   batchDelete(item?: UserList) {

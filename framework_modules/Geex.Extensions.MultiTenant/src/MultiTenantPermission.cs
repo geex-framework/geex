@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 
 namespace Geex.Extensions.MultiTenant.Api
 {
@@ -17,7 +17,6 @@ namespace Geex.Extensions.MultiTenant.Api
             public static TenantPermission Query { get; } = new("query_tenants");
             public static TenantPermission Create { get; } = new("mutation_createTenant");
             public static TenantPermission Edit { get; } = new("mutation_editTenant");
-            public static TenantPermission Delete { get; } = new("mutation_deleteTenant");
 
             /// <inheritdoc />
             public TenantPermission(string value) : base(value)

@@ -13,5 +13,44 @@
       <input nz-input id="name" name="name" [formControl]="name" [readOnly]="mutation.pending()" />
     </nz-form-control>
   </nz-form-item>
+  @if (!tenant) {
+    <nz-form-item>
+      <nz-form-control [nzOffset]="5" [nzSpan]="19">
+        <label nz-checkbox [formControl]="initialize">{{ I18N.MultiTenant.edit.initialize }}</label>
+      </nz-form-control>
+    </nz-form-item>
+    @if (initialize.value) {
+      <nz-form-item>
+        <nz-form-label [nzSpan]="5" nzRequired nzFor="adminUsername">{{ I18N.MultiTenant.edit.admin }}</nz-form-label>
+        <nz-form-control [nzSpan]="19">
+          <input nz-input id="adminUsername" autocomplete="off" [formControl]="adminUsername" [readOnly]="mutation.pending()" />
+        </nz-form-control>
+      </nz-form-item>
+      <nz-form-item>
+        <nz-form-label [nzSpan]="5" nzRequired nzFor="adminPassword">{{ I18N.MultiTenant.edit.password }}</nz-form-label>
+        <nz-form-control [nzSpan]="19" [nzErrorTip]="I18N.MultiTenant.edit.passwordHint">
+          <input nz-input id="adminPassword" type="password" autocomplete="new-password" [formControl]="password" [readOnly]="mutation.pending()" />
+        </nz-form-control>
+      </nz-form-item>
+      <nz-form-item>
+        <nz-form-label [nzSpan]="5" nzRequired>{{ I18N.MultiTenant.edit.permissions }}</nz-form-label>
+        <nz-form-control [nzSpan]="19">
+          <nz-spin [nzSpinning]="loadingPermissions()">
+            @if (available(); as options) {
+              @if (options.length) {
+                <div style="max-height: 240px; overflow: auto">
+                  <app-permissions [availablePermissions]="options" [disabled]="mutation.pending()" [(permissions)]="selected" />
+                </div>
+              } @else {
+                {{ I18N.MultiTenant.edit.noPermissions }}
+              }
+            } @else if (!loadingPermissions()) {
+              <button type="button" nz-button (click)="loadPermissions()">{{ I18N.MultiTenant.retry }}</button>
+            }
+          </nz-spin>
+        </nz-form-control>
+      </nz-form-item>
+    }
+  }
   <button type="submit" hidden></button>
 </form>

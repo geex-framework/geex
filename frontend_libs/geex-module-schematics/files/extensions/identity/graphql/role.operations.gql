@@ -56,7 +56,36 @@ mutation updateRole($request: UpdateRoleRequest!) {
   }
 }
 
-# 给角色添加组织权限
+query userPermissionDetails($userId: String!) {
+  userPermissionDetails(userId: $userId) {
+    permission
+    granted
+    direct
+    global
+    superAdmin
+    roles {
+      id
+      name
+    }
+  }
+}
+
+query rolePermissionPreview($roleId: String, $allowedPermissions: [AppPermission!]!) {
+  rolePermissionPreview(roleId: $roleId, allowedPermissions: $allowedPermissions) {
+    before
+    added
+    removed
+    memberCount
+    affectedUsers {
+      id
+      username
+      added
+      removed
+    }
+  }
+}
+
+# 覆盖目标的直接授权
 mutation authorize($request: AuthorizeRequest!) {
   authorize(request: $request)
 }
@@ -87,5 +116,6 @@ fragment RoleDetail on Role {
 # 角色下拉菜单Dto
 fragment RoleMinimal on Role {
   id
+  tenantCode
   name
 }

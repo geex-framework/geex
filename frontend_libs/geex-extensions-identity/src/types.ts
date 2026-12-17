@@ -25,6 +25,7 @@ export type OrgTypeEnum = (typeof OrgTypeEnum)[keyof typeof OrgTypeEnum];
 
 export interface Org {
   id: string;
+  tenantCode?: string | null;
   orgType: OrgTypeEnum;
   code: string;
   name: string;
