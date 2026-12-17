@@ -42,6 +42,14 @@ import { injectFavoriteLabels } from "./favorites.i18n";
       font-size: 16px;
       vertical-align: middle;
     }
+    :host-context(.ant-table-small) .favorite-icon {
+      display: flex;
+      width: 1lh;
+      height: 1lh;
+      font-size: inherit;
+      line-height: inherit;
+    }
+    :host-context(.ant-table-small) .favorite-icon > [nz-icon] { font-size: 14px; }
     .favorite-icon[aria-pressed="false"] > [nz-icon] { opacity: .65; }
     .favorite-icon:hover, .favorite-icon:focus-visible {
       background-color: color-mix(in srgb, currentColor 8%, transparent);

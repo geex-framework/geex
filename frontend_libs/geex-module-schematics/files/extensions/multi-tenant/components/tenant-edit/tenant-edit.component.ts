@@ -1,7 +1,6 @@
 import { Component, inject, OnInit } from "@angular/core";
 import { FormControl, Validators } from "@angular/forms";
-import { GEEX_I18N, GeexMutation } from "@geexcode/geex-angular";
-import { NzModalRef } from "ng-zorro-antd/modal";
+import { ModalComponentBase, GEEX_I18N, GeexMutation } from "@geexcode/geex-angular";
 
 import { editTenant, createTenant, type editTenantResult } from "../../graphql/operations.gql";
 import { SharedModule } from "@/shared/shared.module";
@@ -12,8 +11,7 @@ import { SharedModule } from "@/shared/shared.module";
   standalone: true,
   imports: [SharedModule],
 })
-export class TenantEditComponent implements OnInit {
-  private readonly modal = inject(NzModalRef);
+export class TenantEditComponent extends ModalComponentBase implements OnInit {
   readonly I18N = inject(GEEX_I18N);
   readonly mutation = new GeexMutation();
   readonly code = new FormControl("", { nonNullable: true, validators: Validators.pattern(/\S/) });
@@ -24,10 +22,17 @@ export class TenantEditComponent implements OnInit {
     if (this.tenant) this.name.setValue(this.tenant.name);
     else this.code.addValidators(Validators.required);
     this.code.updateValueAndValidity();
+    this.configureForm({
+      title: this.tenant ? this.I18N.MultiTenant.edit.updateTitle : this.I18N.MultiTenant.edit.createTitle,
+      dirty: () => !!this.code.value || this.name.value !== (this.tenant?.name ?? ""),
+      saving: this.mutation.pending,
+      disabled: () => this.code.invalid || this.name.invalid,
+      save: () => this.submit(),
+    });
   }
 
   async submit(): Promise<void> {
-    if (this.code.invalid || this.name.invalid) return;
+    if (this.mutation.pending() || this.code.invalid || this.name.invalid) return;
     const tenant = this.tenant;
     const code = tenant?.code ?? this.code.value.trim();
     const name = this.name.value.trim();
@@ -36,6 +41,6 @@ export class TenantEditComponent implements OnInit {
           updated?.id === tenant.id && updated.code === code && updated.name === name)
       : await this.mutation.run(createTenant, { code, name }, ({ createTenant: created }) =>
           !!created?.id && created.code === code && created.name === name);
-    if (result) this.modal.close(true);
+    if (result) this.success();
   }
 }

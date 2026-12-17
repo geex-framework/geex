@@ -1,6 +1,6 @@
 export default {
   title: "后台任务",
-  listTitle: "任务状态",
+  listTitle: "后台任务",
   columnJobName: "任务名",
   columnCron: "Cron",
   columnLastExecution: "上次执行",

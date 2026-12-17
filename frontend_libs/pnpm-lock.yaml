@@ -25,6 +25,9 @@ importers:
       tslib:
         specifier: ^2.6.3
         version: 2.8.1
+      xlsx:
+        specifier: 0.18.5
+        version: 0.18.5
     devDependencies:
       '@angular/animations':
         specifier: 20.3.0

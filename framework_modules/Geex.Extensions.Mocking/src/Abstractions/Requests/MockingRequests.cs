@@ -97,7 +97,4 @@ public record GetMockSmsMessagesRequest : IRequest<IQueryable<Core.Entities.Mock
 {
     public string? PhoneNumber { get; set; }
 }
-public record ClearMockSmsMessagesRequest : IRequest<bool>
-{
-    public string? PhoneNumber { get; set; }
-}
+public record DeleteMockSmsMessagesRequest(string[] Ids) : IRequest<bool>;

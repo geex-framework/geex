@@ -1,7 +1,9 @@
-import { Directive, inject, OnDestroy, OnInit } from "@angular/core";
+import { DOCUMENT } from "@angular/common";
+import { DestroyRef, Directive, inject, isDevMode, NgZone, OnDestroy, OnInit } from "@angular/core";
 import { Router } from "@angular/router";
-import { ReuseTabComponent } from "@delon/abc/reuse-tab";
+import { ReuseItem, ReuseTabComponent, ReuseTabService } from "@delon/abc/reuse-tab";
 import { firstValueFrom, from } from "rxjs";
+import { inspectPageRegions } from "../layout/page-regions";
 import { GeexTabService } from "./geex-tab.service";
 
 @Directive({
@@ -19,13 +21,28 @@ import { GeexTabService } from "./geex-tab.service";
 })
 export class GeexTabMenuDirective {}
 
-@Directive({ selector: "reuse-tab[geexTabs]", standalone: true })
+@Directive({ selector: "reuse-tab[geexTabs]", exportAs: "geexTabs", standalone: true })
 export class GeexTabsDirective implements OnInit, OnDestroy {
   private readonly host = inject(ReuseTabComponent);
+  private readonly router = inject(Router);
+  private readonly reuse = inject(ReuseTabService);
   private readonly tabs = inject(GeexTabService);
   private originalClose?: ReuseTabComponent["canClose"];
   private readonly originalContextMenu = this.host.contextMenuChange;
   private readonly originalTo = this.host._to;
+
+  constructor() {
+    if (isDevMode()) {
+      const doc = inject(DOCUMENT);
+      const dispose = inject(NgZone).runOutsideAngular(() => inspectPageRegions(doc));
+      inject(DestroyRef).onDestroy(dispose);
+    }
+  }
+
+  icon(item: ReuseItem): string | undefined {
+    const snapshot = item.url === this.router.url ? this.router.routerState.snapshot.root : this.reuse.get(item.url)?._snapshot;
+    return snapshot && this.reuse.getTruthRoute(snapshot).data["pageIcon"];
+  }
 
   ngOnInit(): void {
     this.originalClose = this.host.canClose;

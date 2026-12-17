@@ -1,6 +1,6 @@
 export default {
   title: "支付",
-  listTitle: "支付管理",
+  listTitle: "支付",
   tabPayments: "支付单",
   tabRefunds: "退款单",
   columnClientSn: "商户单号",

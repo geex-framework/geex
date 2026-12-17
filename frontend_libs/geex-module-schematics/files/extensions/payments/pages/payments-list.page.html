@@ -1,15 +1,15 @@
-<list-page-layout [title]="I18N.Payments.listTitle" [loading]="loading()" [data]="data()" [total]="total()"
+<list-page-layout [selection]="selection" [title]="I18N.Payments.listTitle" [loading]="loading()" [data]="data()" [total]="total()"
                   [pi]="params().pi" [ps]="params().ps" [columns]="columns()" [multiSort]="false"
                   (refresh)="refresh()" (tableChange)="tableChange($event)">
-  <ng-template #headerExtra>
+  <ng-template #headerAction>
     <button nz-button nzType="primary" (click)="openCreatePayment()">{{ I18N.Payments.createPayment }}</button>
     <button nz-button class="ml-sm" (click)="openCreateRefund()">{{ I18N.Payments.createRefund }}</button>
   </ng-template>
   <ng-template #headerTab>
-    <nz-tabset [nzSelectedIndex]="params().refund ? 1 : 0" (nzSelectedIndexChange)="onTabChange($event)">
+    <nz-tabs nzSize="small" [nzAnimated]="false" [nzSelectedIndex]="params().refund ? 1 : 0" (nzSelectedIndexChange)="onTabChange($event)">
       <nz-tab [nzTitle]="I18N.Payments.tabPayments" />
       <nz-tab [nzTitle]="I18N.Payments.tabRefunds" />
-    </nz-tabset>
+    </nz-tabs>
   </ng-template>
 </list-page-layout>
 

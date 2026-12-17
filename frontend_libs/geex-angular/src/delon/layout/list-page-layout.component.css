@@ -1,0 +1,21 @@
+list-page-layout { display: block; min-width: 0; }
+list-page-layout .geex-list-panel > .ant-card-body { padding: 8px 12px 12px; }
+list-page-layout .toolbar { display: block; margin-bottom: 8px; }
+list-page-layout .toolbar .ant-alert { padding: 3px 8px; min-height: 32px; }
+list-page-layout .toolbar .selection-group, list-page-layout .toolbar .selection,
+list-page-layout .toolbar .table-actions, list-page-layout .toolbar .selected-actions {
+  display: flex; align-items: center; gap: 4px 6px; flex-wrap: wrap;
+}
+list-page-layout .toolbar .selection { white-space: nowrap; }
+list-page-layout .toolbar .selection button { padding-inline: 3px; }
+list-page-layout .toolbar .selected-actions:empty { display: none; }
+list-page-layout .toolbar .selected-actions[inert] > :not(:disabled) { opacity: .5; }
+list-page-layout .toolbar .ant-alert-action { margin-inline-start: auto; }
+@media (max-width: 767px) {
+  /* Delon's stacked rows need a definite width even when a cell contains long, non-wrapping text. */
+  list-page-layout .ant-table-rep .ant-table colgroup { display: none; }
+  list-page-layout .ant-table-rep .ant-table :is(table, tbody, tr.ant-table-row) { display: block; }
+  list-page-layout .ant-table-rep .ant-table td > :not(.ant-table-rep__title) { min-width: 0; }
+  list-page-layout .toolbar .ant-alert { flex-wrap: wrap; gap: 4px; }
+  list-page-layout .toolbar .ant-alert-content { flex: 1 1 min-content; }
+}

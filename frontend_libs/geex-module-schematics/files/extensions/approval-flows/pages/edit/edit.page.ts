@@ -34,6 +34,7 @@ export class ApprovalFlowTemplateEditPage implements OnInit {
   private readonly message = inject(NzMessageService);
   private readonly cdr = inject(ChangeDetectorRef);
   private readonly tabs = inject(GeexTabService);
+  recordName = "";
   id = this.route.snapshot.paramMap.get("id");
   tags: string[] = [];
   readonly form = new FormGroup({
@@ -80,6 +81,7 @@ export class ApprovalFlowTemplateEditPage implements OnInit {
       await this.tabs.closeCurrent({ fallbackUrl: "/approval-flows", refreshOrigin: true });
       return;
     }
+    this.recordName = template.name;
     this.form.patchValue({
       name: template.name,
       description: template.description,

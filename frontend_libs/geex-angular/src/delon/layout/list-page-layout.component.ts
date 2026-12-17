@@ -1,79 +1,150 @@
-import { NgTemplateOutlet } from "@angular/common";
-import { Component, contentChild, inject, input, output, TemplateRef } from "@angular/core";
-import { PageHeaderModule } from "@delon/abc/page-header";
-import { STChange, STColumn, STData, STModule } from "@delon/abc/st";
+import { Component, computed, contentChild, inject, input, output, viewChild, ViewEncapsulation } from "@angular/core";
+import { STChange, STColumn, STComponent, STData, STModule, STPage } from "@delon/abc/st";
+import { XlsxService } from "@delon/abc/xlsx";
+import { NzMessageService } from "ng-zorro-antd/message";
+import { NzToolTipModule } from "ng-zorro-antd/tooltip";
+import { GeexListSelection } from "../base/list-selection";
+import { listSheet } from "./list-export";
 import { NzAlertModule } from "ng-zorro-antd/alert";
+import { NzButtonModule } from "ng-zorro-antd/button";
 import { NzCardModule } from "ng-zorro-antd/card";
-import { NzDividerModule } from "ng-zorro-antd/divider";
 import { NzIconModule } from "ng-zorro-antd/icon";
 
 import { GEEX_I18N } from "../tokens";
+import { GeexPageHeaderComponent, GeexPageLayout } from "./page-header.component";
 
 @Component({
   selector: "list-page-layout",
   standalone: true,
-  imports: [NgTemplateOutlet, PageHeaderModule, STModule, NzCardModule, NzAlertModule, NzDividerModule, NzIconModule],
+  imports: [GeexPageHeaderComponent, STModule, NzAlertModule, NzCardModule, NzButtonModule, NzIconModule, NzToolTipModule],
+  encapsulation: ViewEncapsulation.None,
+  styleUrl: "./list-page-layout.component.css",
   template: `
-    <ng-template #filters><ng-content select="[filters]" /></ng-template>
-    <page-header [title]="title()" [tab]="headerTabTpl()" [extra]="headerExtraTpl()" [action]="headerActionTpl()">
-      @if (filtersInHeader()) {
-        <ng-container [ngTemplateOutlet]="filters" />
-      }
-    </page-header>
-
-    <nz-card>
-      @if (!filtersInHeader()) {
-        <ng-container [ngTemplateOutlet]="filters" />
-      }
-      <nz-alert class="mb-sm" nzType="info" nzShowIcon [nzMessage]="selectionMessage">
+    <geex-page-header [title]="title()" [parentUrl]="parentUrl()" [tags]="headerTags()" [action]="headerAction()"
+      [tab]="headerTab()" [info]="headerInfo()">
+      <div class="geex-page-filters" data-geex-region="页头.筛选栏"><ng-content select="[filters]" /></div>
+    </geex-page-header>
+    <section data-geex-region="页体">
+      <nz-card nzSize="small" class="geex-list-panel" data-geex-region="页体.主要内容区域">
+        <ng-content select="[listNotice]" />
+        <nz-alert class="toolbar" data-geex-region="页体.工具栏" nzType="info" nzShowIcon
+          [nzMessage]="selectionMessage" [nzAction]="actions" />
         <ng-template #selectionMessage>
-          <span>{{ selectionMessageText }}</span>
-          <nz-divider nzType="vertical" />
-          <a (click)="refresh.emit()">
-            <i nz-icon nzType="reload"></i>
-            {{ refreshLabel }}
-          </a>
-          <ng-content select="[toolbar]" />
+          <div class="selection-group">
+            <ng-content select="[tableSummary]" />
+            <div class="selection" data-geex-region="页体.工具栏.选择管理区域">
+              <span role="status">{{ selectionMessageText }}</span>
+              <button type="button" nz-button nzType="link" nzSize="small" nz-tooltip [nzTooltipTitle]="I18N.Geex.selectAllHint"
+                [nzLoading]="selection().busy()" [disabled]="loading() || !total() || selectedCount() === total()" (click)="selectAll()">
+                {{ I18N.Geex.selectAll }}
+              </button>
+              <button type="button" nz-button nzType="link" nzSize="small" [disabled]="!selectedCount() && !selection().busy()" (click)="selection().clear()">
+                {{ I18N.Geex.clearSelection }}
+              </button>
+            </div>
+            <div class="selected-actions" [attr.inert]="canAct() ? null : ''" data-geex-region="页体.工具栏.已选项操作区域">
+              <ng-content select="[selectedActions]" />
+              <button type="button" nz-button nzType="link" nzSize="small" [disabled]="!canAct()" (click)="exportSelected()">
+                <i nz-icon nzType="download"></i>{{ I18N.Geex.export }}
+              </button>
+            </div>
+          </div>
         </ng-template>
-      </nz-alert>
-      <st
-        class="mt-sm"
-        [multiSort]="multiSort()"
-        [loading]="loading()"
-        [total]="total()"
-        [page]="{ total: I18N.Geex.pagination }"
-        [data]="data()"
-        [pi]="pi()"
-        [ps]="ps()"
-        [columns]="columns()"
-        (change)="tableChange.emit($event)"
-      />
-    </nz-card>
+        <ng-template #actions>
+          <div class="table-actions" data-geex-region="页体.工具栏.全表操作区域">
+            <ng-content select="[tableActions]" />
+            <button type="button" nz-button nzType="text" nzSize="small" [disabled]="loading()" (click)="refresh.emit()">
+              <i nz-icon nzType="reload"></i>{{ refreshLabel }}
+            </button>
+          </div>
+        </ng-template>
+        <ng-content select="st,nz-table">
+          <st size="small"
+            [scroll]="scroll()"
+            [multiSort]="multiSort()"
+            [loading]="loading()"
+            [total]="total()"
+            [page]="page() ?? { total: I18N.Geex.pagination }"
+            [data]="tableRows()"
+            [pi]="pi()"
+            [ps]="ps()"
+            [columns]="tableColumns()"
+            (change)="onChange($event)"
+          />
+        </ng-content>
+      </nz-card>
+      <ng-content select="[listExtra]" />
+    </section>
   `,
 })
-export class ListPageLayoutComponent {
+export class ListPageLayoutComponent extends GeexPageLayout {
   protected readonly I18N = inject(GEEX_I18N);
 
-  title = input.required<string>();
   loading = input(false);
   total = input(0);
   data = input<STData[]>([]);
   columns = input<STColumn[]>([]);
   pi = input(1);
   ps = input(10);
-  selectedCount = input(0);
+  readonly selection = input(new GeexListSelection());
+  readonly selectedCount = computed(() => this.selection().rows().length);
+  protected readonly canAct = computed(() => this.selectedCount() > 0 && !this.loading() && !this.selection().busy());
   multiSort = input(true);
-  filtersInHeader = input(true);
+  private readonly builtIn = viewChild(STComponent);
+  private readonly projected = contentChild(STComponent);
+  private readonly table = computed(() => this.projected() ?? this.builtIn());
+  private readonly messages = inject(NzMessageService);
+  private readonly xlsx = inject(XlsxService);
+  readonly page = input<STPage>();
+  readonly scroll = input<{ x?: string; y?: string }>({});
+  readonly tableColumns = computed<STColumn[]>(() => {
+    const columns = this.columns();
+    if (columns.some(column => column.type === "checkbox")) return columns;
+    return [{ type: "checkbox", index: "checked", width: 32 }, ...columns];
+  });
+  readonly tableRows = computed(() => {
+    const { ids, key } = this.selection();
+    const checked = ids();
+    return this.data().map(row => ({ ...row, checked: checked.has(key(row)) }));
+  });
 
   tableChange = output<STChange>();
   refresh = output<void>();
 
-  headerExtraTpl = contentChild<TemplateRef<void>>("headerExtra");
-  headerTabTpl = contentChild<TemplateRef<void>>("headerTab");
-  headerActionTpl = contentChild<TemplateRef<void>>("headerAction");
+  onChange(event: STChange): void {
+    const page = this.table()?.list ?? this.data();
+    if (event.type === "checkbox") {
+      this.selection().check(page, event.checkbox ?? []);
+      return;
+    }
+    if (event.type === "loaded") this.selection().show(page);
+    this.tableChange.emit(event);
+  }
+
+  async selectAll(): Promise<void> {
+    try {
+      await this.selection().selectAll(this.data(), this.total(), this.ps());
+    } catch {
+      this.messages.error(this.I18N.Geex.pickFailed);
+    }
+  }
+
+  async exportSelected(): Promise<void> {
+    if (!this.canAct()) return;
+    try {
+      // Delon's XlsxService looks for a global before attempting its CDN fallback.
+      const runtime = globalThis as typeof globalThis & { XLSX?: typeof import("xlsx") };
+      runtime.XLSX ??= await import("xlsx");
+      if (!this.canAct()) return;
+      const data = listSheet(this.table()!._columns, this.selection().rows(), this.I18N.Geex);
+      await this.xlsx.export({ filename: this.title() + ".xlsx", sheets: [{ data }] });
+    } catch {
+      this.messages.error(this.I18N.Geex.exportFailed);
+    }
+  }
 
   get selectionMessageText() {
-    return this.I18N.Geex.selection.replace("{count}", String(this.selectedCount()));
+    return this.selection().summary(this.I18N.Geex);
   }
   get refreshLabel() {
     return (this.I18N as { Common?: { list?: { refresh?: string } } }).Common?.list?.refresh ?? this.I18N.Geex.refresh;

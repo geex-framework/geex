@@ -1,12 +1,6 @@
-<div class="modal-header">
-  <div class="modal-title">{{ I18N.MultiTenant.switcher.title }}</div>
-</div>
-<input nz-input
-       [(ngModel)]="this.tenantCode"
-       style="margin-bottom:20px ;">
-<button nz-button
-        nzType="primary"
-        type="button"
-        nzSize="small"
-        (click)="submit()"
-        nzSearch>{{ I18N.Common.action.confirm }}</button>
+<nz-form-item>
+  <nz-form-label nzFor="tenantCode">{{ I18N.MultiTenant.list.columnCode }}</nz-form-label>
+  <nz-form-control>
+    <input id="tenantCode" nz-input [(ngModel)]="tenantCode" />
+  </nz-form-control>
+</nz-form-item>

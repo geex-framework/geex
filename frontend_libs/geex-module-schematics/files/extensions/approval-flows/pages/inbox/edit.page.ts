@@ -7,8 +7,9 @@ import { Apollo } from "apollo-angular";
 import { NzMessageService } from "ng-zorro-antd/message";
 
 import { ApprovalFlowNodesEditorComponent, ApprovalFlowNodeFormValue, createApprovalFlowNodeGroup } from "../../components/nodes-editor";
-import { approvalFlowById, editApprovalFlow } from "../../graphql/operations.gql";
+import { type ApprovalFlowDetail, approvalFlowById, editApprovalFlow } from "../../graphql/operations.gql";
 
+import { flowHeaderStatus } from "./header-status";
 import { SharedModule } from "@/shared/shared.module";
 
 @Component({
@@ -25,6 +26,7 @@ export class InboxEditPage implements OnInit {
   private readonly message = inject(NzMessageService);
   private readonly cdr = inject(ChangeDetectorRef);
   private readonly tabs = inject(GeexTabService);
+  flow?: ApprovalFlowDetail;
   id = this.route.snapshot.paramMap.get("id");
   readonly form = new FormGroup({
     name: new FormControl("", { nonNullable: true, validators: Validators.required }),
@@ -42,6 +44,8 @@ export class InboxEditPage implements OnInit {
   get nodes(): FormArray {
     return this.form.controls.nodes;
   }
+
+  readonly headerStatus = flowHeaderStatus;
 
   async ngOnInit(): Promise<void> {
     if (!this.id) {
@@ -66,6 +70,7 @@ export class InboxEditPage implements OnInit {
       await this.cancel();
       return;
     }
+    this.flow = flow;
     this.form.patchValue({
       name: flow.name,
       description: flow.description ?? "",

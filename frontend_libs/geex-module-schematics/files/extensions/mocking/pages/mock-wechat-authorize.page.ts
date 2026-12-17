@@ -1,8 +1,9 @@
-import { GEEX_I18N, GeexMutation } from "@geexcode/geex-angular";
+import { GEEX_I18N, GeexMutation, SilentApollo } from "@geexcode/geex-angular";
 import { Component, OnInit, inject, signal } from "@angular/core";
+import { NzButtonModule } from "ng-zorro-antd/button";
+import { NzAlertModule } from "ng-zorro-antd/alert";
 import { CommonModule } from "@angular/common";
 import { ActivatedRoute } from "@angular/router";
-import { Apollo } from "apollo-angular";
 import { mockWechatAuthorizeProfiles, type mockWechatAuthorizeProfilesResult } from "../graphql/operations.gql";
 import { firstValueFrom } from "rxjs";
 import { CONFIRM_MOCK_WECHAT_AUTHORIZATION, GET_MOCK_WECHAT_AUTHORIZATION_STATUS } from "@geexcode/geex-extensions-mocking";
@@ -11,7 +12,7 @@ type AuthorizeProfile = mockWechatAuthorizeProfilesResult["mockWechatAuthorizePr
 
 @Component({
   standalone: true,
-  imports: [CommonModule],
+  imports: [CommonModule, NzAlertModule, NzButtonModule],
   template: `
     <div style="padding:16px;font-family:sans-serif;max-width:480px;margin:0 auto">
       <h2>{{ I18N.Mocking.authorize.title }}</h2>
@@ -19,16 +20,16 @@ type AuthorizeProfile = mockWechatAuthorizeProfilesResult["mockWechatAuthorizePr
         <p>{{ I18N.Mocking.authorize.loading }}</p>
       }
       @if (error()) {
-        <p style="color:red">{{ error() }}</p>
+        <nz-alert nzType="warning" nzShowIcon [nzMessage]="error()" />
       }
       @if (done()) {
-        <p style="color:green">{{ I18N.Mocking.authorize.confirmed }}</p>
+        <nz-alert nzType="success" nzShowIcon [nzMessage]="I18N.Mocking.authorize.confirmed" />
       }
       @if (!done() && !loading()) {
         @for (p of profiles(); track p.id) {
           <button
             type="button"
-            style="display:block;width:100%;margin:8px 0;padding:12px"
+            nz-button nzBlock class="mt-sm" [disabled]="mutation.pending()"
             (click)="confirm(p.id)"
           >
             {{ p.nickname }} ({{ p.openId }})
@@ -41,7 +42,7 @@ type AuthorizeProfile = mockWechatAuthorizeProfilesResult["mockWechatAuthorizePr
 export class MockWechatAuthorizePage implements OnInit {
   readonly I18N = inject(GEEX_I18N);
   private readonly route = inject(ActivatedRoute);
-  private readonly apollo = inject(Apollo);
+  private readonly apollo = inject(SilentApollo);
   readonly mutation = new GeexMutation();
 
   token = "";
@@ -64,19 +65,25 @@ export class MockWechatAuthorizePage implements OnInit {
         return;
       }
 
-      await firstValueFrom(
+      const session = await firstValueFrom(
         this.apollo.query({
           query: GET_MOCK_WECHAT_AUTHORIZATION_STATUS,
           variables: { token: this.token },
           fetchPolicy: "network-only",
+          errorPolicy: "none",
         }),
       );
 
+      if (!session.data?.mockWechatAuthorizationStatus) {
+        this.error.set(this.I18N.Mocking.authorize.loadFailed);
+        return;
+      }
       const result = await firstValueFrom(
         this.apollo.query({
           query: mockWechatAuthorizeProfiles,
           variables: { token: this.token },
           fetchPolicy: "network-only",
+          errorPolicy: "none",
         }),
       );
 
@@ -85,8 +92,8 @@ export class MockWechatAuthorizePage implements OnInit {
       if (!list.length) {
         this.error.set(this.I18N.Mocking.authorize.noProfiles);
       }
-    } catch (err: any) {
-      this.error.set(err?.message ?? this.I18N.Mocking.authorize.loadFailed);
+    } catch {
+      this.error.set(this.I18N.Mocking.authorize.loadFailed);
       this.profiles.set([]);
     } finally {
       this.loading.set(false);

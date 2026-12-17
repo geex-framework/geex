@@ -41,12 +41,16 @@ export class BackgroundJobListPage extends RoutedListComponent<Params, JobStateI
 
   override async onRouted(params: Params) {
     this.title.set(this.I18N.BackgroundJob.listTitle);
+    await super.onRouted(params);
+    if (params === this.params()) this.expandedJob.set(this.data().find(row => row.id === this.expandedJob()?.id) ?? null);
+  }
+
+  protected override async loadPage(params: Params) {
     const result = await geex.backgroundJob.loadJobStates({
       skip: (params.pi - 1) * params.ps,
       take: params.ps,
     });
-    this.setPage(params, result);
-    if (params === this.params()) this.expandedJob.set(this.data().find(row => row.id === this.expandedJob()?.id) ?? null);
+    return result;
   }
 
   histories(): JobExecutionHistory[] {

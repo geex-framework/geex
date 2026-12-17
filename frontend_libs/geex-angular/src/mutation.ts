@@ -1,4 +1,5 @@
 import { inject, signal } from "@angular/core";
+import type { AbstractControl } from "@angular/forms";
 import type { OperationVariables, TypedDocumentNode } from "@apollo/client";
 import { Apollo } from "apollo-angular";
 import { isEqual } from "lodash-es";
@@ -6,6 +7,7 @@ import { NzMessageService } from "ng-zorro-antd/message";
 import { type ModalOptions, NzModalService } from "ng-zorro-antd/modal";
 import { firstValueFrom } from "rxjs";
 
+import { confirmDiscard, formOptions } from "./delon/base/form-modal";
 import { GEEX_I18N } from "./delon/tokens";
 
 /** Compare only editable fields, after converting widget values to their API representation. */
@@ -74,13 +76,28 @@ export class GeexMutation {
   private confirming = false;
   private readonly modal = inject(NzModalService);
 
-  openForm({ submit, ...options }: Pick<ModalOptions, "nzTitle" | "nzContent" | "nzOkText" | "nzCancelText"> & {
+  openForm({ form, submit, ...options }: Pick<ModalOptions, "nzTitle" | "nzContent" | "nzOkText" | "nzCancelText"> & {
+    form?: AbstractControl;
     submit: () => Promise<boolean>;
   }) {
     const dialog = this.modal.create({
+      nzWidth: formOptions.size,
+      ...formOptions.modalOptions,
+      nzOkText: this.I18N.Geex.save,
+      nzCancelText: this.I18N.Geex.cancel,
       ...options,
+      nzOnCancel: async () => {
+        if (this.pending()) return false;
+        const title = typeof options.nzTitle === "string" ? options.nzTitle : this.I18N.Geex.confirm;
+        if (form?.dirty && !await confirmDiscard(this.modal, this.I18N.Geex.editDraft, title)) return false;
+        return undefined;
+      },
       nzOnOk: async () => {
         try {
+          if (form && !form.valid) {
+            form.markAllAsTouched();
+            return false;
+          }
           return await submit();
         } finally {
           // Notify the zoneless footer when the form stays open for another attempt.

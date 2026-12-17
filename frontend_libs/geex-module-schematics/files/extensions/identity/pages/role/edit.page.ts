@@ -49,6 +49,7 @@ export class RoleEditComponent extends RoutedComponent<RoleEditComponentParams> 
       if (params !== this.params()) return;
       const entity = res.data.roles.items[0];
       if (!entity) return this.close();
+      this.title.set(entity.name);
       this.savedName = entity.name;
       this.paramsForm.controls.roleName.setValue(entity.name, { emitEvent: false });
       this.originalAllowedPermissions = [...entity.permissions];

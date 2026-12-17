@@ -1,5 +1,5 @@
 import { EditPageLayoutComponent, changedFields } from "@geexcode/geex-angular";
-import { Component, signal, ViewChild } from "@angular/core";
+import { afterNextRender, Component, inject, Injector, signal, ViewChild } from "@angular/core";
 
 import { SFComponent, SFSchema, SFSelectWidgetSchema, SFUISchema } from "@delon/form";
 import { RoutedComponent, RouteParamsMappings } from "@geexcode/geex-angular";
@@ -32,6 +32,7 @@ function editableUserFields(value: UserForm) {
   imports: [SharedModule, EditPageLayoutComponent],
 })
 export class UserEditPage extends RoutedComponent<{ id?: string }> {
+  private readonly formInjector = inject(Injector);
   readonly draft = new GeexEditDraft<UserForm>();
   @ViewChild("sf") private sf?: SFComponent;
   override routeParamsMappings: RouteParamsMappings<{ id?: string }> = {
@@ -57,6 +58,7 @@ export class UserEditPage extends RoutedComponent<{ id?: string }> {
       const entity = res.data?.users?.items?.[0];
       if (params !== this.params()) return;
       if (!entity) return this.close();
+      this.title.set(entity.username);
       this.createOrEditRequest.set({
         id: entity.id,
         isEnable: entity.isEnable,
@@ -78,10 +80,15 @@ export class UserEditPage extends RoutedComponent<{ id?: string }> {
         username: undefined,
       });
     }
-    this.draft.bind(() => {
-      const value: UserForm = this.sf?.value ?? this.createOrEditRequest()!;
-      return { ...editableUserFields(value), username: value.username, password: value.password };
-    });
+    // SF normalizes empty controls while rendering the schema. Compare like-for-like snapshots.
+    afterNextRender(() => {
+      if (params !== this.params() || !this.sf) return;
+      const sf = this.sf;
+      this.draft.bind(() => {
+        const value: UserForm = sf.value;
+        return { ...editableUserFields(value), username: value.username, password: value.password };
+      });
+    }, { injector: this.formInjector });
   }
   id = signal<string>(undefined);
   resetUserPasswordRequest = {
@@ -94,7 +101,7 @@ export class UserEditPage extends RoutedComponent<{ id?: string }> {
   ui: SFUISchema = {
     "*": {
       spanLabelFixed: 100,
-      grid: { span: 12 },
+      grid: { xs: 24, md: 12 },
       class: "text-left",
     },
   };

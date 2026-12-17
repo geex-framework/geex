@@ -1,3 +1,4 @@
+import { EditPageLayoutComponent } from "@geexcode/geex-angular";
 import { GEEX_I18N, GeexEditDraft, GeexMutation } from "@geexcode/geex-angular";
 import { ChangeDetectorRef, Component, inject, OnInit } from "@angular/core";
 import { ACLService } from "@delon/acl";
@@ -12,10 +13,10 @@ import { SharedModule } from "@/shared/shared.module";
 @Component({
   selector: "approval-tags",
   standalone: true,
-  imports: [SharedModule],
+  imports: [EditPageLayoutComponent, SharedModule],
   template: `
-    <page-header [title]="I18N.ApprovalFlows.tags.title" />
-    <nz-card [nzLoading]="loading">
+    <edit-page-layout [title]="I18N.ApprovalFlows.tags.title" [showBack]="false" [loading]="loading"
+      [showSave]="acl.can(permission)" [disabled]="!loaded" [saving]="draft.pending()" (save)="save()">
       <form nz-form nzLayout="vertical">
         <nz-form-item>
           <nz-form-label>{{ I18N.ApprovalFlows.tags.label }}</nz-form-label>
@@ -35,9 +36,8 @@ import { SharedModule } from "@/shared/shared.module";
           </nz-form-control>
         </nz-form-item>
         <p>{{ I18N.ApprovalFlows.tags.usage }}</p>
-        <button nz-button nzType="primary" type="button" [acl]="permission" [nzLoading]="draft.pending()" [disabled]="!loaded" (click)="save()">{{ I18N.Common.action.save }}</button>
       </form>
-    </nz-card>
+    </edit-page-layout>
   `,
 })
 export class ApprovalTagsPage implements OnInit {

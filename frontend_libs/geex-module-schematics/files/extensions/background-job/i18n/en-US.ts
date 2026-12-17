@@ -1,6 +1,6 @@
 export default {
   title: "Background jobs",
-  listTitle: "Job states",
+  listTitle: "Background jobs",
   columnJobName: "Job",
   columnCron: "Cron",
   columnLastExecution: "Last run",

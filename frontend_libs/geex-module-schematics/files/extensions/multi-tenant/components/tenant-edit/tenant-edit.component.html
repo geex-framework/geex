@@ -1,8 +1,17 @@
-@if (!tenant) {
-  <label for="code">{{ I18N.MultiTenant.edit.code }}</label>
-  <input nz-input id="code" name="code" [formControl]="code" [readOnly]="mutation.pending()" />
-}
-<label for="name">{{ I18N.MultiTenant.edit.name }}</label>
-<input nz-input id="name" name="name" [formControl]="name" [readOnly]="mutation.pending()" />
-<button nz-button nzType="primary" nzSize="small" [nzLoading]="mutation.pending()"
-        [disabled]="code.invalid || name.invalid" (click)="submit()">{{ I18N.Common.action.confirm }}</button>
+<form nz-form (ngSubmit)="submit()">
+  @if (!tenant) {
+    <nz-form-item>
+      <nz-form-label [nzSpan]="5" nzRequired nzFor="code">{{ I18N.MultiTenant.edit.code }}</nz-form-label>
+      <nz-form-control [nzSpan]="19">
+        <input nz-input id="code" name="code" [formControl]="code" [readOnly]="mutation.pending()" />
+      </nz-form-control>
+    </nz-form-item>
+  }
+  <nz-form-item>
+    <nz-form-label [nzSpan]="5" nzRequired nzFor="name">{{ I18N.MultiTenant.edit.name }}</nz-form-label>
+    <nz-form-control [nzSpan]="19">
+      <input nz-input id="name" name="name" [formControl]="name" [readOnly]="mutation.pending()" />
+    </nz-form-control>
+  </nz-form-item>
+  <button type="submit" hidden></button>
+</form>

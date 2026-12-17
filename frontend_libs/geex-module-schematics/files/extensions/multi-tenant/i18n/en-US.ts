@@ -7,6 +7,8 @@ export default {
     batchDelete: "Batch delete",
   },
   edit: {
+    createTitle: "Create tenant",
+    updateTitle: "Edit tenant",
     code: "Code",
     name: "Name",
   },

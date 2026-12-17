@@ -1,12 +1,15 @@
 @if (entityForm) {
-  <edit-page-layout [title]="title()!" [showSave]="editable" [saving]="mutation.pending()"
+  <edit-page-layout [title]="entity ? (editable ? labels.editTitle : entity.reference) : labels.createTitle"
+                    [recordName]="editable ? entity?.reference : null" [showSave]="editable" [saving]="draft.pending() || mutation.pending()"
                     [disabled]="!entityForm.valid || !validLines" (back)="close()" (save)="submit()">
-    @if (entity) {
-      <p>
+    <ng-template #headerTags>
+      @if (entity) {
         <nz-tag [nzColor]="entity.status === status.Approved ? 'success' : 'processing'">{{ statusLabel[entity.status] }}</nz-tag>
-        <strong>{{ labels.order.savedTotal }} ¥{{ entity.total | number:'1.2-2' }}</strong>
-      </p>
-    }
+      }
+    </ng-template>
+    <ng-template #headerInfo>
+      @if (entity) { <strong>{{ labels.order.savedTotal }} ¥{{ entity.total | number:'1.2-2' }}</strong> }
+    </ng-template>
     <form nz-form autocomplete="off" [formGroup]="entityForm" (ngSubmit)="submit()">
       <div nz-row [nzGutter]="24">
         <div nz-col [nzXs]="24" [nzMd]="12">

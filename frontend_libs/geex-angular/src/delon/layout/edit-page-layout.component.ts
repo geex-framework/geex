@@ -1,7 +1,7 @@
 import { NgTemplateOutlet } from "@angular/common";
-import { Component, contentChild, inject, input, output, TemplateRef } from "@angular/core";
+import { Component, inject, input, output } from "@angular/core";
 import { FooterToolbarModule } from "@delon/abc/footer-toolbar";
-import { PageHeaderModule } from "@delon/abc/page-header";
+import { GeexPageHeaderComponent, GeexPageLayout } from "./page-header.component";
 import { NzButtonModule } from "ng-zorro-antd/button";
 import { NzCardModule } from "ng-zorro-antd/card";
 import { NzIconModule } from "ng-zorro-antd/icon";
@@ -12,26 +12,26 @@ import { GEEX_I18N } from "../tokens";
 @Component({
   selector: "edit-page-layout",
   standalone: true,
-  imports: [NgTemplateOutlet, PageHeaderModule, FooterToolbarModule, NzButtonModule, NzCardModule, NzIconModule, NzToolTipModule],
+  imports: [NgTemplateOutlet, GeexPageHeaderComponent, FooterToolbarModule, NzButtonModule, NzCardModule, NzIconModule, NzToolTipModule],
   styles: [`
-    .edit-actions { display: flex; justify-content: center; align-items: center; flex-wrap: wrap; gap: 10px; }
+    :host { display: block; }
+    .edit-actions { display: flex; justify-content: flex-end; align-items: center; flex-wrap: wrap; gap: 8px; margin-top: 12px; }
     .fixed { margin-bottom: 72px; }
   `],
   template: `
-    <page-header [title]="title()" [extra]="headerExtra()" [action]="headerAction()" />
-    <nz-card [class.fixed]="fixedActions()">
+    <geex-page-header [title]="title()" [parentUrl]="parentUrl()" [recordName]="recordName()" [recordUrl]="recordUrl()" [tags]="headerTags()" [info]="headerInfo()"
+      [action]="headerAction()" [tab]="headerTab()" [showBack]="showBack()" [backDisabled]="saving()"
+      [backText]="backText() ?? labels?.back" (back)="back.emit()" />
+    <nz-card nzSize="small" [nzLoading]="loading()" data-geex-region="页体.主要内容区域" [class.fixed]="fixedActions()">
       <ng-content />
       @if (!fixedActions()) {
-        <div class="edit-actions"><ng-container [ngTemplateOutlet]="actions" /></div>
+        <div class="edit-actions" data-geex-region="页体.操作栏"><ng-container [ngTemplateOutlet]="actions" /></div>
       }
     </nz-card>
     @if (fixedActions()) {
-      <footer-toolbar><ng-container [ngTemplateOutlet]="actions" /></footer-toolbar>
+      <footer-toolbar data-geex-region="页脚.操作栏"><ng-container [ngTemplateOutlet]="actions" /></footer-toolbar>
     }
     <ng-template #actions>
-      <button nz-button type="button" [disabled]="saving()" (click)="back.emit()">
-        <i nz-icon nzType="rollback"></i>{{ backText() ?? labels?.back ?? I18N.Geex.back }}
-      </button>
       @if (showSave()) {
         <span nz-tooltip [nzTooltipTitle]="disabledHint()">
           <button nz-button type="button" nzType="primary" [disabled]="disabled() || saving()"
@@ -44,13 +44,16 @@ import { GEEX_I18N } from "../tokens";
     </ng-template>
   `,
 })
-export class EditPageLayoutComponent {
+export class EditPageLayoutComponent extends GeexPageLayout {
   protected readonly I18N = inject(GEEX_I18N);
   protected get labels() {
     return (this.I18N as { Common?: { action?: { back?: string; save?: string } } }).Common?.action;
   }
 
-  readonly title = input.required<string>();
+  readonly recordName = input<string | null>();
+  readonly recordUrl = input<string>();
+  readonly showBack = input(true);
+  readonly loading = input(false);
   readonly saving = input(false);
   readonly disabled = input(false);
   readonly disabledHint = input<string>();
@@ -60,7 +63,4 @@ export class EditPageLayoutComponent {
   readonly fixedActions = input(false);
   readonly back = output<void>();
   readonly save = output<void>();
-
-  readonly headerExtra = contentChild<TemplateRef<void>>("headerExtra");
-  readonly headerAction = contentChild<TemplateRef<void>>("headerAction");
 }

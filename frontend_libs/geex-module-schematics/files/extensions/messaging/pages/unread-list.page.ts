@@ -1,11 +1,9 @@
 import { Router, NavigationEnd } from "@angular/router";
-import { takeUntilDestroyed } from "@angular/core/rxjs-interop";
-import { toSignal } from "@angular/core/rxjs-interop";
-import { GeexSubscriptionConnection } from "@geexcode/geex-angular";
-import { Component, computed, inject, OnInit, signal } from "@angular/core";
+import { takeUntilDestroyed, toSignal } from "@angular/core/rxjs-interop";
+import { Component, computed, inject, effect, OnInit, signal } from "@angular/core";
 import { GeexMessageActions } from "@geexcode/geex-extensions-messaging";
-import type { STChange, STColumn } from "@delon/abc/st";
-import { geex, GEEX_I18N, GeexMutation } from "@geexcode/geex-angular";
+import type { STColumn } from "@delon/abc/st";
+import { geex, GEEX_I18N, GeexMutation, GeexSubscriptionConnection, GeexListSelection, ListPageLayoutComponent } from "@geexcode/geex-angular";
 import { NzMessageService } from "ng-zorro-antd/message";
 import { SharedModule } from "@/shared/shared.module";
 import type { MessagingMessage } from "@geexcode/geex-extensions-messaging";
@@ -13,7 +11,7 @@ import type { MessagingMessage } from "@geexcode/geex-extensions-messaging";
 @Component({
   selector: "app-messaging-unread-list",
   standalone: true,
-  imports: [SharedModule],
+  imports: [ListPageLayoutComponent, SharedModule],
   templateUrl: "./unread-list.page.html",
 })
 export class MessagingUnreadListPage implements OnInit {
@@ -26,15 +24,20 @@ export class MessagingUnreadListPage implements OnInit {
     if (event instanceof NavigationEnd && event.urlAfterRedirects.split(/[?#]/)[0] === "/messaging/unread") void this.load();
   });
   readonly loading = signal(false);
-  readonly selectedIds = signal<string[]>([]);
   readonly data = computed(() => {
     try {
-      return (geex.messaging.unreadMessages() ?? []) as MessagingMessage[];
+      // ST stores checkbox state on each row. Keep that state out of the shared inbox.
+      return geex.messaging.unreadMessages().map(message => ({ ...message }));
     } catch {
       return [] as MessagingMessage[];
     }
   });
-  readonly total = computed(() => this.data().length);
+  readonly selection = new GeexListSelection<MessagingMessage>();
+  readonly selectedIds = computed(() => this.selection.rows().map(row => row.id));
+  private readonly syncSelection = effect(() => {
+    const ids = new Set(this.data().map(row => row.id));
+    this.selection.rows.update(rows => rows.filter(row => ids.has(row.id)));
+  });
   readonly columns = computed<STColumn<MessagingMessage>[]>(() => [
     {
       title: "",
@@ -71,12 +74,6 @@ export class MessagingUnreadListPage implements OnInit {
     }
   }
 
-  onTableChange(change: STChange): void {
-    if (change.type === "checkbox") {
-      this.selectedIds.set((change.checkbox ?? []).map(item => item.id));
-    }
-  }
-
   async executeAction(key: string, item: MessagingMessage): Promise<void> {
     try {
       if (await this.actions.execute(key, item, geex.authentication.user()?.id)) return;
@@ -95,6 +92,6 @@ export class MessagingUnreadListPage implements OnInit {
     }
     if (!(await this.mutation.run(() => geex.messaging.markMessagesRead(ids, userId), ok => ok === true))) return;
     this.message.success(this.I18N.Messaging.markReadSuccess);
-    this.selectedIds.set([]);
+    this.selection.clear();
   }
 }

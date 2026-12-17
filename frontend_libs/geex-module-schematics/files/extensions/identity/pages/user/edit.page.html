@@ -1,7 +1,7 @@
 @if (createOrEditRequest(); as formData) {
-  <edit-page-layout [title]="title()!" [disabled]="mutation.pending()" [saving]="draft.pending()"
+  <edit-page-layout [title]="id() ? I18N.Identity.user.editTitle : I18N.Identity.user.createUser" [recordName]="id() ? formData.username : null" [disabled]="mutation.pending()" [saving]="draft.pending()"
                     (back)="close()" (save)="sf.validator() && submit()">
-    <sf #sf (formSubmit)="submit()" autocomplete="off" [schema]="schema" mode="edit" [formData]="formData" [ui]="ui" [button]="null" />
+    <sf #sf (formSubmit)="submit()" autocomplete="off" [schema]="schema" mode="edit" [formData]="formData" [ui]="ui" button="none" />
     <ng-container editActions>
       @if (id()) {
         <button nz-button type="button" [disabled]="mutation.pending()" (click)="showModal()">

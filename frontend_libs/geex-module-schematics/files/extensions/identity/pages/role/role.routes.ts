@@ -6,6 +6,6 @@ import { RoleListComponent } from "./list.page";
 
 export const roleRoutes: Routes = [
   { path: "", component: RoleListComponent },
-  { path: "edit", component: RoleEditComponent, canDeactivate: [canLeaveGeexEdit] },
-  { path: "edit/:id", component: RoleEditComponent, canDeactivate: [canLeaveGeexEdit] },
+  { path: "edit", data: { pageIcon: "edit" }, component: RoleEditComponent, canDeactivate: [canLeaveGeexEdit] },
+  { path: "edit/:id", data: { pageIcon: "edit" }, component: RoleEditComponent, canDeactivate: [canLeaveGeexEdit] },
 ];

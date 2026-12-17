@@ -1,5 +1,5 @@
-import { GeexMutation, GeexTabService } from "@geexcode/geex-angular";
-import { Component, computed, inject, OnInit, QueryList, signal, ViewChildren } from "@angular/core";
+import { DetailPageLayoutComponent, GeexMutation, GeexTabService } from "@geexcode/geex-angular";
+import { afterNextRender, Component, computed, ElementRef, inject, Injector, OnInit, QueryList, signal, ViewChildren } from "@angular/core";
 import { ActivatedRoute, Router } from "@angular/router";
 import { GEEX_I18N } from "@geexcode/geex-angular";
 import { Apollo } from "apollo-angular";
@@ -26,7 +26,8 @@ import {
   type ApprovalFlowNodeDetail,
 } from "../../graphql/operations.gql";
 
-import { ApprovalFlowNodeLogType, ApprovalFlowStatus } from "@/gql";
+import { ApprovalFlowNodeLogType } from "@/gql";
+import { flowHeaderStatus } from "./header-status";
 import { SharedModule } from "@/shared/shared.module";
 
 type NodeAction = "approve" | "reject" | "transfer" | "consult" | "reply" | "close";
@@ -34,8 +35,18 @@ type NodeAction = "approve" | "reject" | "transfer" | "consult" | "reply" | "clo
 @Component({
   selector: "app-approval-flow-inbox-detail",
   standalone: true,
-  imports: [SharedModule, NzDescriptionsModule, NzEmptyModule, ApprovalDynamicFormComponent, FavoriteButtonComponent],
+  imports: [SharedModule, DetailPageLayoutComponent, NzDescriptionsModule, NzEmptyModule, ApprovalDynamicFormComponent, FavoriteButtonComponent],
   templateUrl: "./detail.page.html",
+  styles: [`
+    .flow-main { display: grid; gap: 12px; min-width: 0; grid-template-columns: minmax(0, 1fr); }
+    .flow-main[hidden] { display: none; }
+    .flow-main nz-card { margin-bottom: 0; }
+    .flow-main nz-collapse-panel { scroll-margin-top: var(--side-top); }
+    .node-link { height: auto; max-width: 100%; white-space: normal; text-align: left; padding: 0; }
+    .node-user { opacity: .75; }
+    .flow-progress nz-timeline { display: block; margin-top: 8px; }
+    .flow-description { white-space: pre-wrap; }
+  `],
 })
 export class InboxDetailPage implements OnInit {
   readonly mutation = new GeexMutation();
@@ -47,6 +58,15 @@ export class InboxDetailPage implements OnInit {
   private readonly router = inject(Router);
   private readonly message = inject(NzMessageService);
   readonly loading = signal(false);
+  readonly view = signal(0);
+  private readonly injector = inject(Injector);
+  @ViewChildren("nodePanel", { read: ElementRef }) private panels?: QueryList<ElementRef<HTMLElement>>;
+
+  showNode(id: string, index: number): void {
+    this.view.set(0);
+    this.expanded.add(id);
+    afterNextRender(() => this.panels?.get(index)?.nativeElement.scrollIntoView({ block: "start" }), { injector: this.injector });
+  }
   readonly flow = signal<ApprovalFlowDetail | null>(null);
   readonly timelineItems = computed(() =>
     (this.flow()?.nodes ?? [])
@@ -120,11 +140,7 @@ export class InboxDetailPage implements OnInit {
     }
   }
 
-  statusLabel(status: ApprovalFlowStatus | string): string {
-    return (
-      ({ Processing: this.I18N.ApprovalFlows.detail.processing, Finished: this.I18N.ApprovalFlows.statusFinished, Closed: this.I18N.ApprovalFlows.statusClosed } as Record<string, string>)[status] ?? status
-    );
-  }
+  readonly headerStatus = flowHeaderStatus;
 
   entityStatusLabel(status: string): string {
     return ({ Default: this.I18N.ApprovalFlows.detail.draft, Submitted: this.I18N.ApprovalFlows.detail.submitted, Approved: this.I18N.ApprovalFlows.detail.approved } as Record<string, string>)[status] ?? status;

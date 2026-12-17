@@ -16,27 +16,20 @@ import { SharedModule } from "@/shared/shared.module";
   standalone: true,
   imports: [SharedModule],
   template: `
-    <div class="modal-header">
-      <div class="modal-title">{{ title }}</div>
-    </div>
-    <form nz-form #validFrom="ngForm" (ngSubmit)="submit()">
+    <form nz-form (ngSubmit)="submit()">
       <nz-form-item>
         <nz-form-label [nzSpan]="5" nzRequired nzFor="code">{{ I18N.Identity.org.codeLabel }}</nz-form-label>
-        <nz-form-control [nzSpan]="12">
-          <input name="code" type="text" [(ngModel)]="org.code" nz-input [disabled]="isEditMode" />
+        <nz-form-control [nzSpan]="19">
+          <input id="code" name="code" required [(ngModel)]="org.code" nz-input [readOnly]="isEditMode || mutation.pending()" />
         </nz-form-control>
       </nz-form-item>
       <nz-form-item>
         <nz-form-label [nzSpan]="5" nzFor="name" nzRequired>{{ I18N.Common.list.name }}</nz-form-label>
-        <nz-form-control [nzSpan]="12">
-          <input name="name" type="text" nz-input [(ngModel)]="org.name" />
+        <nz-form-control [nzSpan]="19">
+          <input id="name" name="name" required nz-input [(ngModel)]="org.name" [readOnly]="mutation.pending()" />
         </nz-form-control>
       </nz-form-item>
-      <nz-form-item>
-        <nz-form-control [nzSpan]="12" [nzOffset]="5">
-          <button nz-button type="submit" nzType="primary" [disabled]="validFrom.invalid">{{ I18N.Identity.org.submit }}</button>
-        </nz-form-control>
-      </nz-form-item>
+      <button type="submit" hidden></button>
     </form>
   `,
   styles: [],
@@ -55,12 +48,30 @@ export class OrgEditModalComponent extends ModalComponentBase implements OnInit 
   private notify = inject(NzNotificationService);
 
   private originalName?: string;
+  private originalCode?: string;
+
+  get valid(): boolean {
+    return !!this.org.code?.trim() && !!this.org.name?.trim();
+  }
+
+  get dirty(): boolean {
+    return this.org.name !== this.originalName || this.org.code !== this.originalCode;
+  }
 
   ngOnInit(): void {
-    this.originalName = this.org?.name;
-    this.title = this.isEditMode ? this.I18N.Identity.org.editTitle : this.I18N.Identity.org.createTitle;
+    this.org = { ...this.org };
+    this.originalName = this.org.name;
+    this.originalCode = this.org.code;
+    this.configureForm({
+      title: this.isEditMode ? this.I18N.Identity.org.editTitle : this.I18N.Identity.org.createTitle,
+      dirty: () => this.dirty,
+      saving: this.mutation.pending,
+      disabled: () => !this.valid,
+      save: () => this.submit(),
+    });
   }
   async submit() {
+    if (!this.valid || this.mutation.pending()) return;
     try {
       if (this.isEditMode) {
         if (!(await this.mutation.run(
@@ -83,7 +94,7 @@ export class OrgEditModalComponent extends ModalComponentBase implements OnInit 
         ))) return;
         await this.apollo.client.refetchQueries({ include: [OrgsGql, OrgsCacheGql] });
       }
-      
+
       this.success(true);
       this.notify.success(this.isEditMode ? this.I18N.Identity.org.editSuccess : this.I18N.Identity.org.createSuccess, "");
     } catch (error) {

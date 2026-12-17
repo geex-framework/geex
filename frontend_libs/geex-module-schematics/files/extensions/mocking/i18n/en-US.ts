@@ -19,6 +19,7 @@ export default {
     },
   },
   wechat: {
+    createTitle: "Create WeChat profile",
     title: "WeChat profiles",
     openId: "OpenId",
     nickname: "Nickname",
@@ -29,6 +30,7 @@ export default {
     createFailed: "Failed to create profile",
   },
   sms: {
+    confirmDelete: "Delete the selected mock SMS messages?",
     title: "SMS inbox",
     phoneFilter: "Filter by phone",
     phone: "Phone",
@@ -37,7 +39,6 @@ export default {
     success: "Success",
     sentAt: "Sent at",
     loadFailed: "Failed to load SMS messages",
-    clearFailed: "Failed to clear SMS messages",
   },
   payments: {
     title: "Payments",

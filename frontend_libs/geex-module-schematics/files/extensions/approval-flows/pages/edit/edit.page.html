@@ -1,5 +1,5 @@
-<edit-page-layout [title]="id ? I18N.ApprovalFlows.editTitle : I18N.ApprovalFlows.createTitle" [fixedActions]="true"
-                  [backText]="I18N.Common.action.cancel" [disabled]="form.invalid || !nodes.length"
+<edit-page-layout [title]="id ? I18N.ApprovalFlows.editTitle : I18N.ApprovalFlows.createTitle" [recordName]="recordName" [fixedActions]="true"
+                  [disabled]="form.invalid || !nodes.length"
                   [saving]="saving()" (back)="cancel()" (save)="submit()">
   <form nz-form [formGroup]="form">
     <div nz-row [nzGutter]="16">

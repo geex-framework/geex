@@ -291,7 +291,7 @@ export class UserLoginComponent implements OnInit, OnDestroy {
   ngOnDestroy(): void {}
 
   async showTenantSwitcher() {
-    const modal = this.modalHelper.create(TenantSwitcherComponent);
+    const modal = this.modalHelper.create(TenantSwitcherComponent, {}, TenantSwitcherComponent.formOptions);
     await modal.firstValuePromise();
   }
 }

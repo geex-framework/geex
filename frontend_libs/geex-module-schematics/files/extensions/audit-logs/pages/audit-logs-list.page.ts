@@ -40,11 +40,15 @@ export class AuditLogsListPage extends RoutedListComponent<AuditLogsListParams, 
 
   override async onRouted(params: AuditLogsListParams) {
     this.title.set(this.I18N.AuditLogs.listTitle);
+    await super.onRouted(params);
+  }
+
+  protected override async loadPage(params: AuditLogsListParams) {
     const result = await geex.auditLogs.loadAuditLogs({
       skip: (params.pi - 1) * params.ps,
       take: params.ps,
     });
-    this.setPage(params, result);
+    return result;
   }
 
   batchDelete() {

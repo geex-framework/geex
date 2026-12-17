@@ -1,102 +1,148 @@
-<page-header [title]="flow()?.name || I18N.ApprovalFlows.detail.title" [autoBreadcrumb]="true" [action]="action">
-  <ng-template #action>
-    <geex-favorite-button class="mr-sm" entityType="ApprovalFlow" [entityId]="flow()?.id" />
-    @if (flow()?.canEdit && flow()?.canEditForm) { <button nz-button class="mr-sm" (click)="edit()">{{ I18N.ApprovalFlows.detail.edit }}</button> }
-    <button nz-button (click)="back()">{{ I18N.Common.action.back }}</button>
-  </ng-template>
-</page-header>
-@if (loading()) { <nz-card [nzLoading]="true" /> }
-@if (!loading() && flow(); as current) {
-  <nz-card [nzTitle]="I18N.ApprovalFlows.detail.info" [nzExtra]="flowTags">
-    <ng-template #flowTags>@for (tag of current.tags; track tag) { <nz-tag nzColor="purple">{{ tag }}</nz-tag> }</ng-template>
-    <nz-descriptions [nzColumn]="2">
-      <nz-descriptions-item [nzTitle]="I18N.ApprovalFlows.detail.id">{{ current.id }}</nz-descriptions-item>
-      <nz-descriptions-item [nzTitle]="I18N.ApprovalFlows.inboxStatus">{{ statusLabel(current.status) }}</nz-descriptions-item>
-      <nz-descriptions-item [nzTitle]="I18N.ApprovalFlows.detail.template">{{ current.templateName || '—' }}</nz-descriptions-item>
-      <nz-descriptions-item [nzTitle]="I18N.ApprovalFlows.detail.initiator">{{ userLabel(current.creatorUser, current.creatorUserId) }}</nz-descriptions-item>
-      <nz-descriptions-item [nzTitle]="I18N.ApprovalFlows.detail.org">{{ current.orgCode || '—' }}</nz-descriptions-item>
-      <nz-descriptions-item [nzTitle]="I18N.ApprovalFlows.detail.currentNode">{{ current.activeNode?.name || '—' }} / {{ I18N.ApprovalFlows.detail.position.replace("{index}", "" + (current.activeNode ? current.activeIndex + 1 : current.nodes.length)).replace("{total}", "" + current.nodes.length) }}</nz-descriptions-item>
-      <nz-descriptions-item [nzTitle]="I18N.ApprovalFlows.createdOn">{{ current.createdOn | date:'yyyy-MM-dd HH:mm' }}</nz-descriptions-item>
-      <nz-descriptions-item [nzTitle]="I18N.ApprovalFlows.detail.modified">{{ current.modifiedOn | date:'yyyy-MM-dd HH:mm' }}</nz-descriptions-item>
-      <nz-descriptions-item [nzTitle]="I18N.ApprovalFlows.detail.associated" [nzSpan]="2">
-        @if (current.associatedEntitySummary; as entity) {
-          <span>{{ entity.typeName }} / </span>
-          @if (entity.detailUrl) { <a [routerLink]="entity.detailUrl">{{ entity.name }}</a> } @else { {{ entity.name }} }
-          <span class="ml-sm">{{ entity.id }} / {{ entityStatusLabel(entity.approveStatus) }}</span>
-        } @else { {{ current.associatedEntityType || I18N.ApprovalFlows.detail.none }} {{ current.associatedEntityId }} }
-      </nz-descriptions-item>
-      <nz-descriptions-item [nzTitle]="I18N.ApprovalFlows.start.description" [nzSpan]="2">{{ current.description || '—' }}</nz-descriptions-item>
-      @if (current.archivedAt) { <nz-descriptions-item [nzTitle]="I18N.ApprovalFlows.detail.archivedAt">{{ current.archivedAt | date:'yyyy-MM-dd HH:mm' }}</nz-descriptions-item> }
-    </nz-descriptions>
-  </nz-card>
-  <nz-card [nzTitle]="I18N.ApprovalFlows.form.title" [nzExtra]="flowAccess" class="mt-md">
-    <ng-template #flowAccess><nz-tag [nzColor]="current.canEditForm ? 'green' : 'default'">{{ current.canEditForm ? I18N.ApprovalFlows.detail.access : I18N.ApprovalFlows.detail.readOnly }}</nz-tag></ng-template>
-    <approval-dynamic-form #flowForm [fields]="current.formFields" [(values)]="flowValues" [editable]="current.canEditForm" [flow]="true" />
-    @if (current.canEditForm && current.formFields.length) { <button nz-button (click)="saveFlow(flowForm)" [nzLoading]="saving">{{ I18N.ApprovalFlows.detail.saveFlow }}</button> }
-  </nz-card>
-  <nz-card [nzTitle]="I18N.ApprovalFlows.nodes" class="mt-md">
-    <nz-collapse>
-      @for (node of current.nodes; track node.id) {
-        <nz-collapse-panel [nzHeader]="nodeTitle" [nzActive]="expanded.has(node.id)" (nzActiveChange)="toggle(node.id, $event)">
-          <ng-template #nodeTitle><strong>{{ node.index + 1 }}. {{ node.name }}</strong><span class="ml-md">{{ userLabel(node.auditUser, node.auditUserId) }}</span><nz-tag class="ml-md">{{ nodeStatusLabel(node) }}</nz-tag></ng-template>
-          <nz-descriptions [nzColumn]="2">
-            <nz-descriptions-item [nzTitle]="I18N.ApprovalFlows.detail.approver">{{ userLabel(node.auditUser, node.auditUserId) }} / {{ node.auditRole || '—' }}</nz-descriptions-item>
-            <nz-descriptions-item [nzTitle]="I18N.ApprovalFlows.form.nodeDescription">{{ node.description || '—' }}</nz-descriptions-item>
-            <nz-descriptions-item [nzTitle]="I18N.ApprovalFlows.detail.opinion">{{ node.approvalComment || I18N.ApprovalFlows.detail.notSubmitted }}</nz-descriptions-item>
-            <nz-descriptions-item [nzTitle]="I18N.ApprovalFlows.detail.decisionTime">{{ (node.approvalTime | date:'yyyy-MM-dd HH:mm') || '—' }}</nz-descriptions-item>
-            <nz-descriptions-item [nzTitle]="I18N.ApprovalFlows.detail.nodeSource">{{ node.isFromTemplate ? I18N.ApprovalFlows.menuTemplates : I18N.ApprovalFlows.detail.routed }}</nz-descriptions-item>
-            <nz-descriptions-item [nzTitle]="I18N.ApprovalFlows.detail.readStatus">{{ node.nodeStatus?.isViewed ? I18N.ApprovalFlows.detail.read : I18N.ApprovalFlows.detail.unread }}</nz-descriptions-item>
-          </nz-descriptions>
-          <nz-divider [nzText]="I18N.ApprovalFlows.form.nodeTitle" nzOrientation="left" />
-          <approval-dynamic-form [fields]="node.formFields" [(values)]="nodeValues[node.id]" [editable]="node.canEditForm" />
-          @if (node.canEditForm && node.formFields.length) { <button nz-button (click)="saveNode(node)" [nzLoading]="saving">{{ I18N.ApprovalFlows.detail.saveNode }}</button><span class="ml-sm">{{ I18N.ApprovalFlows.detail.editBeforeApproval }}</span> }
-          <nz-divider [nzText]="I18N.ApprovalFlows.detail.copy" nzOrientation="left" />
-          <div class="carbon-copy-editor" style="display:flex;align-items:flex-start;gap:8px">
-            <nz-select user-select nzMode="multiple" [ngModel]="carbonCopyValues[node.id]"
-              (ngModelChange)="setCarbonCopy(node, $event)" [lockedUserIds]="node.carbonCopyUserIds"
-              [nzAllowClear]="false" [nzDisabled]="saving || !node.canOperate"
-              [nzPlaceHolder]="node.canOperate ? I18N.ApprovalFlows.detail.selectCopy : I18N.ApprovalFlows.detail.noCopy" style="flex:1;min-width:0" />
-            @if (node.canOperate) {
-              <button nz-button type="button" style="flex-shrink:0" [disabled]="saving || !newCarbonCopyIds(node).length"
-                [nzLoading]="saving" (click)="saveCarbonCopy(node)">{{ I18N.ApprovalFlows.detail.confirmCopy }}</button>
-            }
-          </div>
-          <nz-divider [nzText]="I18N.ApprovalFlows.detail.consult" nzOrientation="left" />
-          @for (consultation of node.consultations; track consultation.id) {
-            <nz-card nzSize="small" class="mb-sm">
-              <strong>{{ userLabel(null, consultation.userId) }}</strong><nz-tag class="ml-sm" [nzColor]="consultation.repliedAt ? 'green' : 'orange'">{{ consultation.repliedAt ? I18N.ApprovalFlows.detail.replied : I18N.ApprovalFlows.detail.awaiting }}</nz-tag>
-              <p class="mt-sm">{{ consultation.message }}</p>
-              <p>{{ I18N.ApprovalFlows.detail.requestedBy.replace("{user}", userLabel(null, consultation.fromUserId)) }} / {{ consultation.createdAt | date:'yyyy-MM-dd HH:mm' }}</p>
-              <blockquote>{{ consultation.reply || I18N.ApprovalFlows.detail.waiting }} @if (consultation.repliedAt) { <span class="ml-sm">{{ consultation.repliedAt | date:'yyyy-MM-dd HH:mm' }}</span> }</blockquote>
-            </nz-card>
-          } @empty { <p>{{ I18N.ApprovalFlows.detail.noRequests }}</p> }
-          @if (current.status === 'Processing' && node.nodeStatus?.isConsulting) { <nz-alert class="mb-md" nzType="warning" [nzMessage]="I18N.ApprovalFlows.detail.waitForAll" nzShowIcon /> }
-          @if (node.canReply) { <button nz-button nzType="primary" (click)="openAction('reply', node)">{{ I18N.ApprovalFlows.detail.reply }}</button> }
-          @if (node.canOperate) {
-            <div class="mt-md" style="display:flex;justify-content:flex-end;gap:8px;flex-wrap:wrap">
-              <button nz-button nzDanger [disabled]="saving" (click)="openAction('close', node)">{{ I18N.ApprovalFlows.detail.close }}</button>
-              <button nz-button [disabled]="node.nodeStatus?.isConsulting" (click)="openAction('transfer', node)">{{ I18N.ApprovalFlows.detail.transfer }}</button>
-              <button nz-button [disabled]="node.nodeStatus?.isConsulting" (click)="openAction('consult', node)">{{ I18N.ApprovalFlows.detail.consult }}</button>
-              <button nz-button nzDanger [disabled]="node.nodeStatus?.isConsulting" (click)="openAction('reject', node)">{{ I18N.ApprovalFlows.approve.reject }}</button>
-              <button nz-button nzType="primary" [disabled]="node.nodeStatus?.isConsulting" (click)="openAction('approve', node)">{{ I18N.ApprovalFlows.approve.pass }}</button>
-            </div>
-          }
-        </nz-collapse-panel>
+<detail-page-layout [title]="flow()?.name || I18N.ApprovalFlows.detail.title" parentUrl="/approval-flows/inbox"
+  [backText]="I18N.ApprovalFlows.inboxBack" (back)="back()">
+  <ng-template #headerAction>
+    @if (flow(); as current) {
+      <geex-favorite-button entityType="ApprovalFlow" [entityId]="current.id" />
+      @if (current.canEdit && current.canEditForm) {
+        <button type="button" nz-button nzType="primary" (click)="edit()">{{ I18N.ApprovalFlows.detail.edit }}</button>
       }
-    </nz-collapse>
-  </nz-card>
-  <nz-card [nzTitle]="I18N.ApprovalFlows.detail.log" class="mt-md">
-    <nz-timeline>
-      @for (item of timelineItems(); track item.id) {
-        <nz-timeline-item [nzColor]="logColor(item.logType)">
-          <strong>{{ logTypeLabel(item.logType) }} / {{ item.nodeName }}</strong>
-          <p>{{ userLabel(item.from, item.fromUserId) }} {{ item.message }}</p>
-          <span>{{ item.creationTime | date:'yyyy-MM-dd HH:mm:ss' }}</span>
-        </nz-timeline-item>
-      } @empty { <nz-empty [nzNotFoundContent]="I18N.ApprovalFlows.timelineEmpty" /> }
-    </nz-timeline>
-  </nz-card>
-} @else if (!loading()) { <nz-empty [nzNotFoundContent]="I18N.ApprovalFlows.detail.unavailable" /> }
+    }
+  </ng-template>
+  <ng-template #headerTags>
+    @if (flow(); as current) {
+      @let status = headerStatus(current.status, I18N.ApprovalFlows);
+      <nz-tag [nzColor]="status.color">{{ status.label }}</nz-tag>
+    }
+  </ng-template>
+  <ng-template #headerInfo>
+    @if (flow(); as current) {
+      <span>{{ I18N.ApprovalFlows.detail.id }} {{ current.id }}</span>
+      <span>{{ I18N.ApprovalFlows.detail.initiator }} {{ userLabel(current.creatorUser, current.creatorUserId) }}</span>
+      <span>{{ I18N.ApprovalFlows.createdOn }} {{ current.createdOn | date:'yyyy-MM-dd HH:mm' }}</span>
+      @if (current.activeNode) { <span>{{ I18N.ApprovalFlows.detail.currentNode }} {{ current.activeNode.name }}</span> }
+    }
+  </ng-template>
+  <ng-template #headerTab>
+    @if (flow()) {
+      <nz-tabs nzSize="small" [nzAnimated]="false"
+        [nzSelectedIndex]="view()" (nzSelectedIndexChange)="view.set($event)">
+        <nz-tab [nzTitle]="I18N.ApprovalFlows.inboxDetail" />
+        <nz-tab [nzTitle]="I18N.ApprovalFlows.detail.log" />
+      </nz-tabs>
+    }
+  </ng-template>
+  @if (loading()) { <nz-card [nzLoading]="true" /> }
+  @if (!loading() && flow(); as current) {
+    <div class="flow-main" [hidden]="view() !== 0">
+      <nz-card nzSize="small" [nzTitle]="I18N.ApprovalFlows.detail.info" [nzExtra]="flowTags">
+        <ng-template #flowTags>@for (tag of current.tags; track tag) { <nz-tag nzColor="purple">{{ tag }}</nz-tag> }</ng-template>
+        <nz-descriptions nzSize="small" [nzColumn]="2">
+          <nz-descriptions-item [nzTitle]="I18N.ApprovalFlows.detail.template">{{ current.templateName || '—' }}</nz-descriptions-item>
+          <nz-descriptions-item [nzTitle]="I18N.ApprovalFlows.detail.org">{{ current.orgCode || '—' }}</nz-descriptions-item>
+          <nz-descriptions-item [nzTitle]="I18N.ApprovalFlows.detail.modified">{{ current.modifiedOn | date:'yyyy-MM-dd HH:mm' }}</nz-descriptions-item>
+          <nz-descriptions-item [nzTitle]="I18N.ApprovalFlows.detail.associated" [nzSpan]="2">
+            @if (current.associatedEntitySummary; as entity) {
+              <span>{{ entity.typeName }} / </span>
+              @if (entity.detailUrl) { <a [routerLink]="entity.detailUrl">{{ entity.name }}</a> } @else { {{ entity.name }} }
+              <span class="ml-sm">{{ entity.id }} / {{ entityStatusLabel(entity.approveStatus) }}</span>
+            } @else { {{ current.associatedEntityType || I18N.ApprovalFlows.detail.none }} {{ current.associatedEntityId }} }
+          </nz-descriptions-item>
+          <nz-descriptions-item [nzTitle]="I18N.ApprovalFlows.start.description" [nzSpan]="2"><span class="flow-description">{{ current.description || '—' }}</span></nz-descriptions-item>
+          @if (current.archivedAt) { <nz-descriptions-item [nzTitle]="I18N.ApprovalFlows.detail.archivedAt">{{ current.archivedAt | date:'yyyy-MM-dd HH:mm' }}</nz-descriptions-item> }
+        </nz-descriptions>
+      </nz-card>
+      <nz-card nzSize="small" [nzTitle]="I18N.ApprovalFlows.form.title" [nzExtra]="flowAccess">
+        <ng-template #flowAccess><nz-tag [nzColor]="current.canEditForm ? 'green' : 'default'">{{ current.canEditForm ? I18N.ApprovalFlows.detail.access : I18N.ApprovalFlows.detail.readOnly }}</nz-tag></ng-template>
+        <approval-dynamic-form #flowForm [fields]="current.formFields" [(values)]="flowValues" [editable]="current.canEditForm" [flow]="true" />
+        @if (current.canEditForm && current.formFields.length) { <button nz-button (click)="saveFlow(flowForm)" [nzLoading]="saving">{{ I18N.ApprovalFlows.detail.saveFlow }}</button> }
+      </nz-card>
+      <nz-card nzSize="small" [nzTitle]="I18N.ApprovalFlows.nodes">
+        <nz-collapse>
+          @for (node of current.nodes; track node.id) {
+            <nz-collapse-panel #nodePanel [nzHeader]="nodeTitle" [nzActive]="expanded.has(node.id)" (nzActiveChange)="toggle(node.id, $event)">
+              <ng-template #nodeTitle><strong>{{ node.index + 1 }}. {{ node.name }}</strong><span class="ml-md">{{ userLabel(node.auditUser, node.auditUserId) }}</span><nz-tag class="ml-md">{{ nodeStatusLabel(node) }}</nz-tag></ng-template>
+              <nz-descriptions nzSize="small" [nzColumn]="2">
+                <nz-descriptions-item [nzTitle]="I18N.ApprovalFlows.detail.approver">{{ userLabel(node.auditUser, node.auditUserId) }} / {{ node.auditRole || '—' }}</nz-descriptions-item>
+                <nz-descriptions-item [nzTitle]="I18N.ApprovalFlows.form.nodeDescription">{{ node.description || '—' }}</nz-descriptions-item>
+                <nz-descriptions-item [nzTitle]="I18N.ApprovalFlows.detail.opinion">{{ node.approvalComment || I18N.ApprovalFlows.detail.notSubmitted }}</nz-descriptions-item>
+                <nz-descriptions-item [nzTitle]="I18N.ApprovalFlows.detail.decisionTime">{{ (node.approvalTime | date:'yyyy-MM-dd HH:mm') || '—' }}</nz-descriptions-item>
+                <nz-descriptions-item [nzTitle]="I18N.ApprovalFlows.detail.nodeSource">{{ node.isFromTemplate ? I18N.ApprovalFlows.menuTemplates : I18N.ApprovalFlows.detail.routed }}</nz-descriptions-item>
+                <nz-descriptions-item [nzTitle]="I18N.ApprovalFlows.detail.readStatus">{{ node.nodeStatus?.isViewed ? I18N.ApprovalFlows.detail.read : I18N.ApprovalFlows.detail.unread }}</nz-descriptions-item>
+              </nz-descriptions>
+              <nz-divider [nzText]="I18N.ApprovalFlows.form.nodeTitle" nzOrientation="left" />
+              <approval-dynamic-form [fields]="node.formFields" [(values)]="nodeValues[node.id]" [editable]="node.canEditForm" />
+              @if (node.canEditForm && node.formFields.length) { <button nz-button (click)="saveNode(node)" [nzLoading]="saving">{{ I18N.ApprovalFlows.detail.saveNode }}</button><span class="ml-sm">{{ I18N.ApprovalFlows.detail.editBeforeApproval }}</span> }
+              <nz-divider [nzText]="I18N.ApprovalFlows.detail.copy" nzOrientation="left" />
+              <div class="carbon-copy-editor" style="display:flex;align-items:flex-start;gap:8px">
+                <nz-select user-select nzMode="multiple" [ngModel]="carbonCopyValues[node.id]"
+                  (ngModelChange)="setCarbonCopy(node, $event)" [lockedUserIds]="node.carbonCopyUserIds"
+                  [nzAllowClear]="false" [nzDisabled]="saving || !node.canOperate"
+                  [nzPlaceHolder]="node.canOperate ? I18N.ApprovalFlows.detail.selectCopy : I18N.ApprovalFlows.detail.noCopy" style="flex:1;min-width:0" />
+                @if (node.canOperate) {
+                  <button nz-button type="button" style="flex-shrink:0" [disabled]="saving || !newCarbonCopyIds(node).length"
+                    [nzLoading]="saving" (click)="saveCarbonCopy(node)">{{ I18N.ApprovalFlows.detail.confirmCopy }}</button>
+                }
+              </div>
+              <nz-divider [nzText]="I18N.ApprovalFlows.detail.consult" nzOrientation="left" />
+              @for (consultation of node.consultations; track consultation.id) {
+                <nz-card nzSize="small" class="mb-sm">
+                  <strong>{{ userLabel(null, consultation.userId) }}</strong><nz-tag class="ml-sm" [nzColor]="consultation.repliedAt ? 'green' : 'orange'">{{ consultation.repliedAt ? I18N.ApprovalFlows.detail.replied : I18N.ApprovalFlows.detail.awaiting }}</nz-tag>
+                  <p class="mt-sm">{{ consultation.message }}</p>
+                  <p>{{ I18N.ApprovalFlows.detail.requestedBy.replace("{user}", userLabel(null, consultation.fromUserId)) }} / {{ consultation.createdAt | date:'yyyy-MM-dd HH:mm' }}</p>
+                  <blockquote>{{ consultation.reply || I18N.ApprovalFlows.detail.waiting }} @if (consultation.repliedAt) { <span class="ml-sm">{{ consultation.repliedAt | date:'yyyy-MM-dd HH:mm' }}</span> }</blockquote>
+                </nz-card>
+              } @empty { <p>{{ I18N.ApprovalFlows.detail.noRequests }}</p> }
+              @if (current.status === 'Processing' && node.nodeStatus?.isConsulting) { <nz-alert class="mb-md" nzType="warning" [nzMessage]="I18N.ApprovalFlows.detail.waitForAll" nzShowIcon /> }
+              @if (node.canReply) { <button nz-button nzType="primary" (click)="openAction('reply', node)">{{ I18N.ApprovalFlows.detail.reply }}</button> }
+              @if (node.canOperate) {
+                <div class="mt-md" style="display:flex;justify-content:flex-end;gap:8px;flex-wrap:wrap">
+                  <button nz-button nzDanger [disabled]="saving" (click)="openAction('close', node)">{{ I18N.ApprovalFlows.detail.close }}</button>
+                  <button nz-button [disabled]="node.nodeStatus?.isConsulting" (click)="openAction('transfer', node)">{{ I18N.ApprovalFlows.detail.transfer }}</button>
+                  <button nz-button [disabled]="node.nodeStatus?.isConsulting" (click)="openAction('consult', node)">{{ I18N.ApprovalFlows.detail.consult }}</button>
+                  <button nz-button nzDanger [disabled]="node.nodeStatus?.isConsulting" (click)="openAction('reject', node)">{{ I18N.ApprovalFlows.approve.reject }}</button>
+                  <button nz-button nzType="primary" [disabled]="node.nodeStatus?.isConsulting" (click)="openAction('approve', node)">{{ I18N.ApprovalFlows.approve.pass }}</button>
+                </div>
+              }
+            </nz-collapse-panel>
+          }
+        </nz-collapse>
+      </nz-card>
+    </div>
+    @if (view() === 1) {
+      <nz-card nzSize="small">
+        <nz-timeline>
+          @for (item of timelineItems(); track item.id) {
+            <nz-timeline-item [nzColor]="logColor(item.logType)">
+              <strong>{{ logTypeLabel(item.logType) }} / {{ item.nodeName }}</strong>
+              <p>{{ userLabel(item.from, item.fromUserId) }} {{ item.message }}</p>
+              <span>{{ item.creationTime | date:'yyyy-MM-dd HH:mm:ss' }}</span>
+            </nz-timeline-item>
+          } @empty { <nz-empty [nzNotFoundContent]="I18N.ApprovalFlows.timelineEmpty" /> }
+        </nz-timeline>
+      </nz-card>
+    }
+  } @else if (!loading()) { <nz-empty [nzNotFoundContent]="I18N.ApprovalFlows.detail.unavailable" /> }
+
+  <ng-container sidebar>
+    @if (flow(); as current) {
+      <nz-card class="flow-progress" nzSize="small" [nzTitle]="I18N.ApprovalFlows.progress" [nzExtra]="position">
+        <ng-template #position>
+          {{ I18N.ApprovalFlows.detail.position.replace("{index}", "" + (current.activeNode ? current.activeIndex + 1 : current.nodes.length)).replace("{total}", "" + current.nodes.length) }}
+        </ng-template>
+        <nz-timeline>
+          @for (node of current.nodes; track node.id) {
+            <nz-timeline-item [nzColor]="node.id === current.activeNode?.id ? 'blue' : 'gray'">
+              <button type="button" class="node-link" nz-button nzType="link" (click)="showNode(node.id, $index)">
+                {{ node.index + 1 }}. {{ node.name }}
+              </button>
+              <div class="node-user">{{ userLabel(node.auditUser, node.auditUserId) }} / {{ nodeStatusLabel(node) }}</div>
+            </nz-timeline-item>
+          }
+        </nz-timeline>
+      </nz-card>
+    }
+  </ng-container>
+</detail-page-layout>
 <nz-modal [nzVisible]="nodeAction !== null" [nzTitle]="nodeAction ? titles[nodeAction] : ''" [nzOkLoading]="saving" [nzMaskClosable]="false" (nzOnCancel)="nodeAction = null" (nzOnOk)="submitAction()">
   <ng-container *nzModalContent>
     @if (nodeAction === 'close') { <nz-alert nzType="warning" [nzMessage]="flow()?.associatedEntityId ? I18N.ApprovalFlows.detail.closeLinked : I18N.ApprovalFlows.detail.closeConfirm" nzShowIcon /> }

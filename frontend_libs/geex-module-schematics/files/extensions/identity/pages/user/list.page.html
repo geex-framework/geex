@@ -1,51 +1,40 @@
-<list-page-layout [title]="I18N.Identity.user.listTitle"
+<list-page-layout [selection]="selection" [title]="I18N.Identity.user.listTitle"
                   [loading]="loading()"
                   [total]="total()"
                   [data]="data()"
                   [pi]="params().pi"
                   [ps]="params().ps"
-                  [selectedCount]="selectedData().length"
                   [columns]="columns()"
                   (refresh)="refresh()"
                   (tableChange)="tableChange($event)">
   @if (paramsForm) {
-    <form filters
-          nz-form
-          [formGroup]="paramsForm"
-          nzLayout="inline">
-      <nz-form-item>
-        <nz-form-label>{{ I18N.Common.list.name }}</nz-form-label>
-        <nz-form-control>
-          <input nz-input
-                 [formControl]="paramsForm.controls.username" />
-        </nz-form-control>
-      </nz-form-item>
-      <nz-form-item>
-        <nz-form-label>{{ I18N.Identity.user.filterCreateDate }}</nz-form-label>
-        <nz-form-control>
-          <nz-range-picker [formControl]="paramsForm.controls.createDate"></nz-range-picker>
-        </nz-form-control>
-      </nz-form-item>
-      <nz-form-item>
-        <nz-form-label>{{ I18N.Identity.user.filterOrg }}</nz-form-label>
-        <nz-form-control>
-          <nz-tree-select [formControl]="paramsForm.controls.org"
-                          org-tree-select-picker>
-          </nz-tree-select>
-        </nz-form-control>
-      </nz-form-item>
-      <nz-form-item>
-        <button (click)="search()"
-                nz-button
-                nzType="primary">
-          <i nz-icon
-             nzType="search"
-             nzTheme="outline"></i>{{ I18N.Common.action.search }}
-        </button>
-      </nz-form-item>
+    <form filters nz-form nzLayout="inline" [formGroup]="paramsForm" (ngSubmit)="search()">
+      <geex-filter-bar (resetFilters)="reset()">
+        <nz-form-item>
+          <nz-form-label>{{ I18N.Common.list.name }}</nz-form-label>
+          <nz-form-control>
+            <input nz-input
+                   [formControl]="paramsForm.controls.username" />
+          </nz-form-control>
+        </nz-form-item>
+        <nz-form-item>
+          <nz-form-label>{{ I18N.Identity.user.filterCreateDate }}</nz-form-label>
+          <nz-form-control>
+            <nz-range-picker [formControl]="paramsForm.controls.createDate"></nz-range-picker>
+          </nz-form-control>
+        </nz-form-item>
+        <nz-form-item>
+          <nz-form-label>{{ I18N.Identity.user.filterOrg }}</nz-form-label>
+          <nz-form-control>
+            <nz-tree-select [formControl]="paramsForm.controls.org"
+                            org-tree-select-picker>
+            </nz-tree-select>
+          </nz-form-control>
+        </nz-form-item>
+      </geex-filter-bar>
     </form>
   }
-  <ng-template #headerExtra>
+  <ng-template #headerAction>
     <button (click)="createUser()"
             nzType="primary"
             nz-button
@@ -55,8 +44,8 @@
       {{ I18N.Identity.user.createUser }}
     </button>
   </ng-template>
-  <ng-container toolbar>
-    <nz-divider nzType="vertical" />
-    <a (click)="selectedData.set([])">{{ I18N.Common.list.clearSelection }}</a>
-  </ng-container>
+  <button selectedActions nz-button nzType="link" nzSize="small" nzDanger type="button" [acl]="AppPermission.identity_mutation_editUser"
+    [disabled]="!selectedData().length" [nzLoading]="mutation.pending()" (click)="batchDelete()">
+    <i nz-icon nzType="delete"></i>{{ I18N.Common.action.delete }}
+  </button>
 </list-page-layout>

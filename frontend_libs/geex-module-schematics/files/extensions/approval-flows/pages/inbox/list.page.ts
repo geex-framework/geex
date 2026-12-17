@@ -1,8 +1,10 @@
 import { Component, computed, inject, TemplateRef, viewChild } from "@angular/core";
 import type { STColumn } from "@delon/abc/st";
-import { ListPageLayoutComponent, RoutedListComponent, type RouteParamsMappings } from "@geexcode/geex-angular";
+import { GeexFilterBarComponent, ListPageLayoutComponent, RoutedListComponent, type RouteParamsMappings } from "@geexcode/geex-angular";
 import { FavoriteButtonComponent } from "@geexcode/geex-extensions-favorites";
 
+import { approvalListFilter } from "../list-filter";
+import { flowHeaderStatus } from "./header-status";
 import { StartApprovalFlowService } from "../../components/start-flow/start-flow.component";
 import { approvalFlowTags, approvalFlows, type ApprovalFlowBrief } from "../../graphql/operations.gql";
 
@@ -22,8 +24,12 @@ type Params = {
 @Component({
   selector: "app-approval-flow-inbox-list",
   standalone: true,
-  imports: [SharedModule, ListPageLayoutComponent, FavoriteButtonComponent],
+  imports: [SharedModule, GeexFilterBarComponent, ListPageLayoutComponent, FavoriteButtonComponent],
   templateUrl: "./list.page.html",
+  styles: [`
+    .flow-name { display: flex; gap: 6px; align-items: center; }
+    .flow-text { display: block; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  `],
 })
 export class InboxListPage extends RoutedListComponent<Params, ApprovalFlowBrief> {
   override routeParamsMappings: RouteParamsMappings<Params> = {
@@ -38,37 +44,37 @@ export class InboxListPage extends RoutedListComponent<Params, ApprovalFlowBrief
   private readonly startFlow = inject(StartApprovalFlowService);
   private readonly progressTpl = viewChild<TemplateRef<{ $implicit: ApprovalFlowBrief; index: number }>>("progressTpl");
   private readonly nameTpl = viewChild<TemplateRef<{ $implicit: ApprovalFlowBrief; index: number }>>("nameTpl");
+  private readonly descriptionTpl = viewChild<TemplateRef<{ $implicit: ApprovalFlowBrief; index: number }>>("descriptionTpl");
   readonly columns = computed<STColumn<ApprovalFlowBrief>[]>(() => {
     const name = this.nameTpl();
     const progress = this.progressTpl();
-    if (!name || !progress) return [];
+    const description = this.descriptionTpl();
+    if (!name || !progress || !description) return [];
     return [
-      { title: this.I18N.ApprovalFlows.name, index: "name", render: name },
-      { title: this.I18N.ApprovalFlows.description, index: "description" },
-      { title: this.I18N.ApprovalFlows.tags.label, format: item => item.tags.join(" / ") },
-      { title: this.I18N.ApprovalFlows.orgCode, index: "orgCode" },
+      { title: "", type: "checkbox", width: 32, index: "checked", fixed: "left" },
+      { title: this.I18N.ApprovalFlows.name, index: "name", width: "21%", render: name },
+      { title: this.I18N.ApprovalFlows.description, index: "description", width: "19%", render: description },
+      { title: this.I18N.ApprovalFlows.tags.label, width: 82, format: item => item.tags.join(" / ") },
+      { title: this.I18N.ApprovalFlows.orgCode, index: "orgCode", width: 66 },
       {
         title: this.I18N.ApprovalFlows.inboxStatus,
-        index: "status",
+        index: "status", width: 66,
         format: item => this.statusLabel(item.status),
       },
       {
         title: this.I18N.ApprovalFlows.progress,
         render: progress,
-        width: 180,
+        exportValue: item => this.progressPercent(item) + "%",
+        width: 118,
       },
       {
-        title: this.I18N.ApprovalFlows.archiveStatus,
+        title: this.I18N.ApprovalFlows.archiveStatus, width: 64,
         format: item => item.archivedAt ? this.I18N.ApprovalFlows.archived : this.I18N.ApprovalFlows.notArchived,
       },
-      { title: this.I18N.ApprovalFlows.createdOn, index: "createdOn", type: "date" },
+      { title: this.I18N.ApprovalFlows.createdOn, index: "createdOn", type: "date", width: 132 },
       {
-        title: this.I18N.ApprovalFlows.actions,
+        title: this.I18N.ApprovalFlows.actions, width: 66,
         buttons: [
-          {
-            text: this.I18N.ApprovalFlows.inboxDetail,
-            click: item => this.tabs.open(["/approval-flows/inbox", item.id]),
-          },
           {
             text: this.I18N.Common.action.edit,
             iif: item => !!item.canEdit,
@@ -79,11 +85,15 @@ export class InboxListPage extends RoutedListComponent<Params, ApprovalFlowBrief
     ];
   });
   tags: string[] = [];
-  readonly statusOptions = [
-    { label: ApprovalFlowStatus.Processing, value: ApprovalFlowStatus.Processing },
-    { label: ApprovalFlowStatus.Finished, value: ApprovalFlowStatus.Finished },
-    { label: ApprovalFlowStatus.Closed, value: ApprovalFlowStatus.Closed },
-  ];
+  readonly statusOptions = [ApprovalFlowStatus.Processing, ApprovalFlowStatus.Finished, ApprovalFlowStatus.Closed];
+  readonly filterSummary = computed(() => {
+    const { filterOrgCodes, filterArchived } = this.params();
+    const labels = this.I18N.ApprovalFlows;
+    const summary: string[] = [];
+    if (filterOrgCodes?.length) summary.push(labels.orgCode + " " + filterOrgCodes.join(", "));
+    if (filterArchived != null) summary.push(labels.archiveStatus + " " + (filterArchived ? labels.archived : labels.notArchived));
+    return summary;
+  });
 
   override async ngOnInit(): Promise<void> {
     await super.ngOnInit();
@@ -126,33 +136,20 @@ export class InboxListPage extends RoutedListComponent<Params, ApprovalFlowBrief
   }
 
   statusLabel(status: ApprovalFlowStatus | string): string {
-    switch (status) {
-      case ApprovalFlowStatus.Finished:
-        return this.I18N.ApprovalFlows.statusFinished;
-      case ApprovalFlowStatus.Closed:
-        return this.I18N.ApprovalFlows.statusClosed;
-      case ApprovalFlowStatus.Processing:
-        return this.I18N.ApprovalFlows.statusProcessing;
-      default:
-        return String(status);
-    }
+    return flowHeaderStatus(status, this.I18N.ApprovalFlows).label;
   }
 
   override async onRouted(params: Params) {
     this.title.set(this.I18N.ApprovalFlows.inboxTitle);
-    const orgCode = params.filterOrgCodes?.[0];
-    const filter: Record<string, unknown> = {};
-    if (params.filterText) {
-      filter["name"] = { contains: params.filterText };
-    }
-    if (orgCode) {
-      filter["orgCode"] = { eq: orgCode };
-    }
+    await super.onRouted(params);
+  }
+
+  protected override async loadPage(params: Params) {
     const result = await this.apollo
       .query({
         query: approvalFlows,
         variables: {
-          filter: Object.keys(filter).length ? filter : undefined,
+          filter: approvalListFilter(params),
           request: { status: params.filterStatus, archived: params.filterArchived, tag: params.tag },
           skip: (params.pi - 1) * params.ps,
           take: params.ps,
@@ -161,7 +158,11 @@ export class InboxListPage extends RoutedListComponent<Params, ApprovalFlowBrief
         fetchPolicy: "no-cache",
       })
       .firstValuePromise();
-    this.setPage(params, result.data.approvalFlow);
+    return result.data.approvalFlow;
+  }
+
+  openDetail(item: ApprovalFlowBrief) {
+    return this.tabs.open(["/approval-flows/inbox", item.id]);
   }
 
   start(): void {

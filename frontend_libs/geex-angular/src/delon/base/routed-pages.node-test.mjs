@@ -3,7 +3,7 @@ import fs from "node:fs";
 import { it } from "node:test";
 import vm from "node:vm";
 import ts from "typescript";
-import { signal, computed } from "@angular/core";
+import { signal, computed, ViewEncapsulation } from "@angular/core";
 import { cloneDeep, escape, isEqual } from "lodash-es";
 
 function load(file, stubs) {
@@ -18,9 +18,12 @@ function load(file, stubs) {
 
 const { geexI18nPacks } = load("../../i18n/geex-i18n-packs.ts");
 
+const { GeexListSelection } = load("./list-selection.ts", { signal, computed, isEqual });
+
 function page(kind, invalidation, dictionary = geexI18nPacks["zh-cn"]) {
+  const { confirmDiscard } = load("./form-modal.ts", { escape });
   const exports = load(`./routed-${kind}.component.base.ts`, {
-    RoutedComponent: class {}, signal, computed, cloneDeep, escape, isEqual,
+    RoutedComponent: class {}, GeexListSelection, signal, computed, cloneDeep, confirmDiscard, isEqual,
     Component: () => type => type, takeUntilDestroyed: () => {},
     ListInvalidation: "list", GeexTabPolicy: "policy", GEEX_I18N: "dictionary",
     inject: token => token === "dictionary" ? dictionary
@@ -39,7 +42,7 @@ function page(kind, invalidation, dictionary = geexI18nPacks["zh-cn"]) {
   return instance;
 }
 
-it("keeps the latest page, ignores a late response and clears selections only for a new result", () => {
+it("keeps the latest page, ignores a late response and keeps selections until the query changes", () => {
   const list = page("list");
   const first = { pi: 1 };
   list.params = signal(first);
@@ -53,16 +56,93 @@ it("keeps the latest page, ignores a late response and clears selections only fo
   const next = { pi: 2 };
   list.params.set(next);
   list.setPage(next, { items: [{ id: "c" }], totalCount: 23 });
-  assert.equal(list.selectedData().length, 0);
+  assert.equal(list.selectedData().length, 2);
+  assert.equal(list.selection.acrossPages(), true);
   list.onAllChecked(true);
   list.setPage(first, { items: [] });
   assert.equal(list.total(), 23);
   assert.equal(list.data()[0].id, "c");
-  assert.equal(list.selectedData()[0].id, "c");
+  assert.equal(list.selectedData()[2].id, "c");
+  list.onAllChecked(false);
+  assert.equal(list.selectedData().length, 2);
+  list.selection.apply({ pi: 1, status: false });
+  assert.equal(list.selectedData().length, 0);
   list.setPage(next, { items: [null, { id: "current" }] });
   assert.equal(list.total(), 1);
   list.setPage(next, { totalCount: 0 });
   assert.equal(list.data().length, 0);
+});
+
+it("clears rows and selection on query failure, ignores late failures and allows retry", async () => {
+  const list = page("list");
+  const first = { pi: 1, ps: 10, name: "a" };
+  list.params = signal(first);
+  list.setPage(first, { items: [{ id: "1" }], totalCount: 1 });
+  list.onAllChecked(true);
+  list.loadPage = async () => { throw new Error("offline"); };
+  await assert.rejects(list.onRouted(first), /offline/);
+  assert.equal(list.total(), 0);
+  assert.equal(list.data().length, 0);
+  assert.equal(list.selectedData().length, 0);
+
+  const stale = list.onRouted(first);
+  const next = { ...first, name: "b" };
+  list.params.set(next);
+  list.loadPage = async () => ({ items: [{ id: "2" }], totalCount: 1 });
+  await list.onRouted(next);
+  list.onAllChecked(true);
+  await stale;
+  assert.equal(list.data()[0].id, "2");
+  assert.equal(list.selectedData()[0].id, "2");
+});
+
+it("returns to the last available page when the current page disappears", async () => {
+  const list = page("list");
+  list.router = { url: "/list?pi=3" };
+  list.loadedUrl = list.router.url;
+  const params = { pi: 3, ps: 10, name: "a" };
+  list.params = signal(params);
+  const requests = [];
+  let pi;
+  list.paramsForm = { get: key => key === "pi" && { setValue: value => { pi = value; } } };
+  list.refresh = () => requests.push(pi);
+  list.loadPage = async () => ({ items: [], totalCount: 19 });
+  await list.onRouted(params);
+  list.loadPage = async () => ({ items: [], totalCount: 0 });
+  await list.onRouted(params);
+  list.params.set({ ...params, pi: 1 });
+  await list.onRouted(list.params());
+  assert.deepEqual(requests, [2, 1]);
+});
+
+it("defers page correction until the originating list is active again", async () => {
+  const list = page("list");
+  const params = { pi: 3, ps: 10 };
+  list.params = signal(params);
+  list.router = { url: "/list?pi=3" };
+  list.loadedUrl = list.router.url;
+  list.loadPage = async () => ({ items: [], totalCount: 11 });
+  list.refresh = () => assert.fail("a cached list cannot take focus");
+  const response = list.onRouted(params);
+  list.router.url = "/other";
+  await response;
+  assert.equal(list.loadedUrl, undefined);
+});
+
+it("prunes vanished records only when the complete result is visible", () => {
+  const list = page("list");
+  const params = { pi: 1, ps: 2 };
+  list.params = signal(params);
+  list.setPage(params, { items: [{ id: "1" }, { id: "2" }], totalCount: 3 });
+  list.onAllChecked(true);
+  list.setPage(params, { items: [{ id: "1", name: "new" }], totalCount: 3 });
+  assert.equal(list.selectedData().length, 2);
+  assert.equal(list.selectedData()[0].name, "new");
+  list.setPage(params, { items: [{ id: "1" }], totalCount: 1 });
+  assert.equal(list.selectedData().length, 1);
+  assert.equal(list.selection.acrossPages(), false);
+  list.setPage(params, { items: [], totalCount: 0 });
+  assert.equal(list.selectedData().length, 0);
 });
 
 it("resets pagination for a search or page size change, preserving the filter on refresh", async () => {
@@ -312,4 +392,73 @@ it("refreshes just the originating list after a confirmed background save, even 
   }, "/list");
   assert.deepEqual(affected, ["/list"]);
   assert.equal(draft.dirty, true);
+});
+
+it("commits all pages together and ignores a stale or incomplete selection", async () => {
+  const selection = new GeexListSelection(async pi => ({ items: [{ id: String(pi) }], totalCount: 3 }));
+  await selection.selectAll([], 3, 1);
+  assert.equal(selection.rows().map(row => row.id).join(), "1,2,3");
+  selection.check([{ id: "2" }], []);
+  assert.equal(selection.rows().map(row => row.id).join(), "1,3");
+  await assert.rejects(selection.selectAll([], 4, 1));
+  assert.equal(selection.rows().length, 2);
+  const pending = selection.selectAll([], 3, 1);
+  selection.clear();
+  await pending;
+  assert.equal(selection.rows().length, 0);
+  assert.equal(selection.busy(), false);
+});
+
+it("exports checked business values in table order including computed and rendered cells", () => {
+  const { listSheet } = load("../layout/list-export.ts", { deepGet: (row, key) => row[key] });
+  const result = listSheet([
+    { title: "", type: "checkbox", index: "checked" },
+    { title: { text: "名称" }, index: "name", render: "name" },
+    { title: "状态", format: row => row.active ? "开" : "关" },
+    { title: "进度", exportValue: row => row.rate + "%" },
+    { title: "隐藏", index: "secret", exported: false },
+    { title: "操作", index: "id", buttons: [{}] },
+  ], [{ name: "00123", active: false, rate: 40, secret: 42 }], {});
+  assert.deepEqual(JSON.parse(JSON.stringify(result)), [["名称", "状态", "进度"], ["00123", "关", "40%"]]);
+});
+
+it("keeps the theme's info alert colors for the list toolbar regardless of selection", () => {
+  const read = ext => fs.readFileSync(new URL(`../layout/list-page-layout.component.${ext}`, import.meta.url), "utf8");
+  assert.match(read("ts"), /<nz-alert\b[^>]*class="toolbar"[^>]*nzType="info"/);
+  for (const [, rules] of read("css").matchAll(/\.toolbar\b[^{]*\{([^}]*)\}/g)) {
+    assert.doesNotMatch(rules, /\b(?:color|background(?:-color)?|border(?:-color)?)\s*:/);
+  }
+});
+
+it("adds a single checkbox column and reads the active dictionary", () => {
+  const input = value => signal(value);
+  input.required = () => signal(undefined);
+  const labels = { ...geexI18nPacks["zh-cn"] };
+  const { ListPageLayoutComponent } = load("../layout/list-page-layout.component.ts", {
+    GeexListSelection, contentChild: () => signal(undefined), GeexPageLayout: class {}, Component: () => type => type, ViewEncapsulation, viewChild: () => signal(undefined), computed, input, output: () => ({}), inject: () => labels,
+  });
+  const layout = new ListPageLayoutComponent();
+  layout.columns.set([{ index: "name" }]);
+  assert.equal(layout.tableColumns()[0].type, "checkbox");
+  layout.columns.set([{ type: "checkbox" }]);
+  assert.equal(layout.tableColumns().length, 1);
+  layout.selection().check([1, 2, 3], [1, 2, 3]);
+  assert.equal(layout.selectionMessageText, "已选择 3 项");
+  labels.Geex = geexI18nPacks["en-us"].Geex;
+  assert.equal(layout.selectionMessageText, "3 selected");
+});
+
+it("skips table data when inspecting regions and distinguishes a card from its sidebar", () => {
+  const { pageRegion } = load("../layout/page-regions.ts");
+  const target = (slot, ...selectors) => ({
+    closest(selector) {
+      if (selector === "[data-geex-region]") return { getAttribute: () => slot };
+      return selector.split(", ").some(part => selectors.includes(part)) ? {} : null;
+    },
+  });
+  assert.equal(pageRegion(target("页体", "td")), undefined);
+  assert.equal(pageRegion(target("页体", "th")), undefined);
+  assert.equal(pageRegion(target("页头.筛选栏.扩展筛选栏")), "页头.筛选栏.扩展筛选栏");
+  assert.equal(pageRegion(target("页体.右侧浮动内容区域", "nz-card", ".ant-card-head-title")), "页体.右侧浮动内容区域.卡片.标题文本");
+  assert.equal(pageRegion(target("页体.主要内容区域", "nz-card", ".ant-card-extra")), "页体.主要内容区域.卡片.交互区域");
 });

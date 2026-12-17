@@ -6,7 +6,8 @@
   },
   "allowedNonPeerDependencies": [
     "tslib",
-    "graphql-tag"
+    "graphql-tag",
+    "xlsx"
   ],
   "assets": [
     "src/esbuild/**/*",

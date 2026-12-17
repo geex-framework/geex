@@ -12,9 +12,9 @@ import { ApprovalTagsPage } from "./tags/tags.page";
 export const approvalFlowsPagesRoutes: Routes = [
   { path: "tags", component: ApprovalTagsPage, canDeactivate: [canLeaveGeexEdit] },
   { path: "", component: ApprovalFlowTemplateListPage },
-  { path: "edit", component: ApprovalFlowTemplateEditPage, canDeactivate: [canLeaveGeexEdit] },
-  { path: "edit/:id", component: ApprovalFlowTemplateEditPage, canDeactivate: [canLeaveGeexEdit] },
+  { path: "edit", data: { pageIcon: "edit" }, component: ApprovalFlowTemplateEditPage, canDeactivate: [canLeaveGeexEdit] },
+  { path: "edit/:id", data: { pageIcon: "edit" }, component: ApprovalFlowTemplateEditPage, canDeactivate: [canLeaveGeexEdit] },
   { path: "inbox", component: InboxListPage, resolve: { favoriteTypes: resolveFavoriteTypes } },
-  { path: "inbox/:id/edit", component: InboxEditPage, canDeactivate: [canLeaveGeexEdit] },
-  { path: "inbox/:id", component: InboxDetailPage, resolve: { favoriteTypes: resolveFavoriteTypes } },
+  { path: "inbox/:id/edit", data: { pageIcon: "edit" }, component: InboxEditPage, canDeactivate: [canLeaveGeexEdit] },
+  { path: "inbox/:id", data: { pageIcon: "file-text" }, component: InboxDetailPage, resolve: { favoriteTypes: resolveFavoriteTypes } },
 ];

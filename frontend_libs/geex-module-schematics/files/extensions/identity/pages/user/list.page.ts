@@ -2,7 +2,7 @@ import { Component, computed, inject, signal } from "@angular/core";
 import { STColumn } from "@delon/abc/st";
 import { ModalHelper, _HttpClient } from "@delon/theme";
 
-import { RoutedListComponent } from "@geexcode/geex-angular";
+import { GeexFilterBarComponent, RoutedListComponent } from "@geexcode/geex-angular";
 import { RouteParamsMappings } from "@geexcode/geex-angular";
 import { SharedModule } from "@/shared/shared.module";
 import { ListPageLayoutComponent } from "@geexcode/geex-angular";
@@ -27,7 +27,7 @@ export interface orgInfo {
   selector: "app-user-list",
   templateUrl: "./list.page.html",
   standalone: true,
-  imports: [SharedModule, ListPageLayoutComponent],
+  imports: [GeexFilterBarComponent, SharedModule, ListPageLayoutComponent],
   styles: [
     `
       .danger-text {
@@ -48,7 +48,7 @@ export class UserListPage extends RoutedListComponent<UserListParams, UserList> 
       default: [],
     },
   };
-  override async onRouted(params: UserListParams) {
+  protected override async loadPage(params: UserListParams) {
     let filter = undefined as IUserFilterInput;
     if (params.username) {
       filter = {
@@ -101,7 +101,7 @@ export class UserListPage extends RoutedListComponent<UserListParams, UserList> 
         fetchPolicy: "no-cache",
       })
       .firstValuePromise();
-    this.setPage(params, res.data.users);
+    return res.data.users;
   }
   override columns? = computed<STColumn<UserList>[]>(() => [
     {
@@ -170,7 +170,7 @@ export class UserListPage extends RoutedListComponent<UserListParams, UserList> 
         {
           icon: "delete",
           text: this.I18N.Common.action.delete,
-          click: item => this.delete(item),
+          click: item => this.batchDelete(item),
           acl: AppPermission.identity_mutation_editUser,
         },
       ],
@@ -182,15 +182,11 @@ export class UserListPage extends RoutedListComponent<UserListParams, UserList> 
     this.tabs.open(["edit"], { relativeTo: this.route });
   }
 
-  private async delete(item: UserList) {
-    this.nzModalSrv.confirm({
-      nzTitle: this.I18N.Identity.user.confirmDelete.replace("{username}", item.username),
-      nzOnOk: async () => {
-        if (!(await this.mutation.run(deleteUser, { ids: [item.id] }, data => data.deleteUser === true))) return;
-        this.refresh();
-      },
+  batchDelete(item?: UserList) {
+    const labels = this.I18N.Identity.user;
+    return this.batchOperation("delete", deleteUser, data => data.deleteUser === true, {
+      rows: item ? [item] : undefined,
+      title: item ? labels.confirmDelete.replace("{username}", () => item.username) : labels.confirmBatchDelete,
     });
   }
 }
-
-

@@ -374,6 +374,31 @@ function pickModuleI18n(language) { return { Settings: settings.i18n[language] }
   }
 });
 
+describe("built-in list layouts", () => {
+  for (const [name, views] of Object.entries({
+    messaging: { "unread-list.page.html": /selectedActions[\s\S]*markRead\(\)/ },
+    mocking: {
+      "mocking-sms.page.ts": /selectedActions[\s\S]*batchDelete\(\)/,
+      "mocking-wechat-profiles.page.ts": /#headerAction[\s\S]*create\(\)/,
+    },
+    backups: { "list.page.html": /tableSummary[\s\S]*<st\s/ },
+  })) {
+    it(`installs ${name} lists with the shared toolbar and their own actions`, async () => {
+      const runner = new SchematicTestRunner("geex-module-schematics", collectionPath);
+      const tree = await runner.runSchematic("add-module", { name, path: "custom/modules" }, createAppTree());
+      for (const [file, content] of Object.entries(views)) {
+        const view = tree.read(`custom/modules/${name}/pages/${file}`).toString("utf8");
+        const layout = view.match(/<list-page-layout\b[\s\S]*?<\/list-page-layout>/)?.[0];
+        assert.ok(layout, file);
+        assert.match(layout, /\(refresh\)=/, file);
+        assert.match(layout, /\[selection\]="selection"/, file);
+        assert.match(layout, /\[columns\]=/, file);
+        assert.match(layout, content, file);
+      }
+    });
+  }
+});
+
 describe("built-in module menus", () => {
   const fs = require("node:fs");
   const extensions = path.join(__dirname, "../../files/extensions");
@@ -402,7 +427,7 @@ describe("audit log list actions", () => {
     const fs = require("node:fs");
     const file = path.join(__dirname, "../../files/extensions/audit-logs/pages/audit-logs-list.page");
     const view = fs.readFileSync(file + ".html", "utf8");
-    assert.match(view, /<ng-container toolbar>[\s\S]*can\(AppPermission\.AuditLogs_mutation_deleteAuditLogs\)[\s\S]*batchDelete\(\)/);
+    assert.match(view, /<ng-container selectedActions>[\s\S]*can\(AppPermission\.AuditLogs_mutation_deleteAuditLogs\)[\s\S]*batchDelete\(\)/);
     const page = fs.readFileSync(file + ".ts", "utf8");
     assert.match(page, /batchOperation\([\s\S]*documents\.deleteAuditLogs[\s\S]*Number\(data\.deleteAuditLogs\) === count/);
   });

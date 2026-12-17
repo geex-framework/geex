@@ -36,7 +36,7 @@ export class SettingEditComponent extends RoutedEditComponent<
 > {
   override async onRouted(params: { name?: SettingDefinition }) {
     this.name = params.name;
-    this.title.set(this.I18N.Settings.editTitle);
+    this.title.set(params.name ? this.I18N.Settings.settingDefinition.get(params.name) || params.name : this.I18N.Settings.editTitle);
     if (params.name) {
       const res = await this.apollo
         .query({
