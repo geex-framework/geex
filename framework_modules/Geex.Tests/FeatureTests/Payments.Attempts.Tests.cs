@@ -19,6 +19,7 @@ using Microsoft.AspNetCore.WebUtilities;
 using Microsoft.Extensions.DependencyInjection;
 using MongoDB.Bson;
 using MongoDB.Driver;
+using MongoDB.Entities.Exceptions;
 using Shouldly;
 
 namespace Geex.Tests.FeatureTests;
@@ -44,6 +45,98 @@ public partial class PaymentsLifecycleTests
         var saved = await Read(payment);
         saved.RefundedAmount.ShouldBe(7m);
         saved.ReservedRefundAmount.ShouldBe(0m);
+    }
+
+    [Theory]
+    [InlineData(false, true)]
+    [InlineData(true, false)]
+    public async Task StaleRefundCannotSettleUsingANewerPayment(bool sync, bool succeeded)
+    {
+        var (clientSn, requestNo) = await Reserve();
+        using var scope = ScopedService.CreateScope();
+        var handler = WithChannel(scope, new Channel { RefundState = PaymentRefundStatusEnum.Succeeded });
+        var lookup = new GetPaymentRefundRequest(requestNo);
+        var stale = (PaymentRefund)(await handler.Uow.Request(lookup))!;
+        stale.Status.ShouldBe(PaymentRefundStatusEnum.Processing);
+        var expected = succeeded ? PaymentRefundStatusEnum.Succeeded : PaymentRefundStatusEnum.Failed;
+        using (var winner = ScopedService.CreateScope())
+        {
+            var work = winner.ServiceProvider.GetRequiredService<IUnitOfWork>();
+            await work.Request(new CompletePaymentRefundRequest(requestNo, "winner", expected, clientSn));
+            await work.SaveChanges();
+        }
+
+        // 失败后另一个退款可以占用原额度, 迟到回执不能借用这笔占额.
+        if (!succeeded)
+            await Refund(new CreatePaymentRefundRequest { ClientSn = clientSn, RefundRequestNo = NextNo(), Amount = 7m }, new Channel());
+
+        var before = (Payment)(await Read(clientSn));
+        var error = await Record.ExceptionAsync(() => sync
+            ? handler.Handle(new SyncPaymentRefundRequest(requestNo), default)
+            : handler.Handle(new CompletePaymentRefundRequest(requestNo, "late", ClientSn: clientSn), default));
+        handler.Uow.DbContext.DomainEvents.OfType<PaymentRefundSucceededEvent>().ShouldBeEmpty();
+        handler.Uow.DbContext.DomainEvents.OfType<PaymentRefundFailedEvent>().ShouldBeEmpty();
+        var conflict = error.ShouldBeOfType<RevisionConflictException>();
+        conflict.EntityType.ShouldBe(typeof(PaymentRefund));
+        conflict.EntityId.ShouldBe(stale.Id);
+        conflict.ExpectedRevision.ShouldBe(stale.Revision);
+        stale.Status.ShouldBe(PaymentRefundStatusEnum.Processing);
+        await handler.Uow.DbContext.AbortTransactionAsync();
+
+        using var retry = ScopedService.CreateScope();
+        var next = retry.ServiceProvider.GetRequiredService<IUnitOfWork>();
+        var actual = await next.Request(new CompletePaymentRefundRequest(requestNo, "late", ClientSn: clientSn));
+        actual.Status.ShouldBe(expected);
+        actual.RefundTradeNo.ShouldBe("winner");
+        await next.SaveChanges();
+        var saved = (Payment)(await Read(clientSn));
+        saved.Revision.ShouldBe(before.Revision);
+        saved.ModifiedOn.ShouldBe(before.ModifiedOn);
+        saved.RefundedAmount.ShouldBe(succeeded ? 7m : 0m);
+        saved.ReservedRefundAmount.ShouldBe(succeeded ? 0m : 7m);
+    }
+
+    [Fact]
+    public async Task StalePaymentCannotReleaseANewerReservation()
+    {
+        var (clientSn, requestNo) = await Reserve();
+        using var scope = ScopedService.CreateScope();
+        var work = scope.ServiceProvider.GetRequiredService<IUnitOfWork>();
+        var stale = (Payment)(await work.Request(new GetPaymentRequest(clientSn)))!;
+        await Refund(new CreatePaymentRefundRequest { ClientSn = clientSn, RefundRequestNo = NextNo(), Amount = 2m }, new Channel());
+
+        var conflict = await Should.ThrowAsync<RevisionConflictException>(() =>
+            work.Request(new CompletePaymentRefundRequest(requestNo, "late", PaymentRefundStatusEnum.Failed, clientSn)));
+        conflict.EntityType.ShouldBe(typeof(Payment));
+        conflict.EntityId.ShouldBe(stale.Id);
+        work.DbContext.DomainEvents.OfType<PaymentRefundFailedEvent>().ShouldBeEmpty();
+        await work.DbContext.AbortTransactionAsync();
+
+        using var check = ScopedService.CreateScope();
+        var refund = await check.ServiceProvider.GetRequiredService<IUnitOfWork>().Request(new GetPaymentRefundRequest(requestNo));
+        refund!.Status.ShouldBe(PaymentRefundStatusEnum.Processing);
+        (await Read(clientSn)).ReservedRefundAmount.ShouldBe(9m);
+    }
+
+    [Fact]
+    public async Task InconsistentRefundReservationStillFailsWithoutSettling()
+    {
+        var (clientSn, requestNo) = await Reserve();
+        using var scope = ScopedService.CreateScope();
+        var work = scope.ServiceProvider.GetRequiredService<IUnitOfWork>();
+        await work.DbContext.Collection<Payment>().UpdateOneAsync(x => x.ClientSn == clientSn,
+            Builders<Payment>.Update.Set(x => x.ReservedRefundAmount, 0m));
+        var error = await Should.ThrowAsync<BusinessException>(() =>
+            work.Request(new CompletePaymentRefundRequest(requestNo, "receipt", ClientSn: clientSn)));
+        error.Message.ShouldContain("退款占额不足");
+        work.DbContext.DomainEvents.OfType<PaymentRefundSucceededEvent>().ShouldBeEmpty();
+        await work.DbContext.AbortTransactionAsync();
+
+        using var check = ScopedService.CreateScope();
+        var refund = await check.ServiceProvider.GetRequiredService<IUnitOfWork>().Request(new GetPaymentRefundRequest(requestNo));
+        refund!.Status.ShouldBe(PaymentRefundStatusEnum.Processing);
+        refund.FinishedAt.ShouldBeNull();
+        (await Read(clientSn)).RefundedAmount.ShouldBe(0m);
     }
 
     [Fact]
@@ -205,6 +298,142 @@ public partial class PaymentsLifecycleTests
         channel.Charges.ShouldBe(2);
     }
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task HostPaymentReplayPreservesLegacyRegistration(bool missing)
+    {
+        var request = Charge();
+        var tenant = NextNo();
+        var channel = new Channel();
+        var host = await Start(request, channel);
+        var other = await Start(request, channel, tenant);
+        using var scope = ScopedService.CreateScope();
+        var collection = scope.ServiceProvider.GetRequiredService<IUnitOfWork>().DbContext.Collection<Payment>();
+        await collection.UpdateOneAsync(x => x.Id == host.Payment.Id, missing
+            ? Builders<Payment>.Update.Unset(x => x.TenantCode)
+            : Builders<Payment>.Update.Set(x => x.TenantCode, null!));
+
+        var before = await collection.Find(x => x.Id == host.Payment.Id).SingleAsync();
+        var replay = await Start(request, channel);
+        var tenantReplay = await Start(request, channel, tenant);
+        var after = await collection.Find(x => x.Id == host.Payment.Id).SingleAsync();
+        after.Revision.ShouldBe(before.Revision, $"Stored owner changed from {before.TenantCode ?? "null"} to '{after.TenantCode}'");
+        var count = await collection.CountDocumentsAsync(x => x.RequestNo == request.RequestNo);
+        after.TenantCode.ShouldBe(before.TenantCode);
+        replay.Payment.Id.ShouldBe(host.Payment.Id, $"registrations={count}, channelCalls={channel.Charges}");
+        replay.Prepay.CodeUrl.ShouldBe(host.Prepay.CodeUrl);
+        tenantReplay.Payment.Id.ShouldBe(other.Payment.Id);
+        count.ShouldBe(2);
+        channel.Charges.ShouldBe(2);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task HostRefundUsesLegacyPayment(bool missing)
+    {
+        var clientSn = await Paid();
+        using var scope = ScopedService.CreateScope();
+        var collection = scope.ServiceProvider.GetRequiredService<IUnitOfWork>().DbContext.Collection<Payment>();
+        await collection.UpdateOneAsync(x => x.ClientSn == clientSn, missing
+            ? Builders<Payment>.Update.Unset(x => x.TenantCode)
+            : Builders<Payment>.Update.Set(x => x.TenantCode, null!));
+        var request = new CreatePaymentRefundRequest { ClientSn = clientSn, RefundRequestNo = NextNo(), Amount = 3m };
+        var channel = new Channel();
+        await Should.ThrowAsync<BusinessException>(() => Refund(request, channel, NextNo()));
+        var first = await Refund(request, channel);
+        (await Refund(request, channel)).Id.ShouldBe(first.Id);
+        channel.Refunds.ShouldBe(1);
+        (await Read(clientSn)).ReservedRefundAmount.ShouldBe(3m);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task HostRefundLookupAndReplayPreserveLegacyRegistration(bool missing)
+    {
+        var tenant = NextNo();
+        var hostSn = await Paid();
+        var otherSn = await Paid(tenant);
+        var request = new CreatePaymentRefundRequest { ClientSn = hostSn, RefundRequestNo = NextNo(), Amount = 3m };
+        var channel = new Channel();
+        var host = await Refund(request, channel);
+        var other = await Refund(request with { ClientSn = otherSn }, channel, tenant);
+        using var scope = ScopedService.CreateScope();
+        var work = scope.ServiceProvider.GetRequiredService<IUnitOfWork>();
+        var collection = work.DbContext.Collection<PaymentRefund>();
+        await collection.UpdateOneAsync(x => x.Id == host.Id, missing
+            ? Builders<PaymentRefund>.Update.Unset(x => x.TenantCode)
+            : Builders<PaymentRefund>.Update.Set(x => x.TenantCode, null!));
+
+        var lookup = new GetPaymentRefundRequest(request.RefundRequestNo);
+        var before = await collection.Find(x => x.Id == host.Id).SingleAsync();
+        var saved = await work.Request(lookup);
+        var replay = await Refund(request, channel);
+        var after = await collection.Find(x => x.Id == host.Id).SingleAsync();
+        after.Revision.ShouldBe(before.Revision, $"Stored owner changed from {before.TenantCode ?? "null"} to '{after.TenantCode}'");
+        var count = await collection.CountDocumentsAsync(x => x.RefundRequestNo == request.RefundRequestNo);
+        var balance = (await Read(hostSn)).ReservedRefundAmount;
+        after.TenantCode.ShouldBe(before.TenantCode);
+        saved.ShouldNotBeNull($"registrations={count}, channelCalls={channel.Refunds}, reserved={balance}");
+        saved.Id.ShouldBe(host.Id);
+        replay.Id.ShouldBe(host.Id);
+        count.ShouldBe(2);
+        channel.Refunds.ShouldBe(2);
+        balance.ShouldBe(3m);
+
+        await work.Request(new CompletePaymentRefundRequest(request.RefundRequestNo, "host", PaymentRefundStatusEnum.Succeeded, hostSn));
+        await work.SaveChanges();
+        (await Read(hostSn)).RefundedAmount.ShouldBe(3m);
+        using var check = ScopedService.CreateScope();
+        using var _ = check.ServiceProvider.GetRequiredService<ICurrentTenant>().Change(tenant);
+        var isolated = await check.ServiceProvider.GetRequiredService<IUnitOfWork>().Request(lookup);
+        isolated!.Id.ShouldBe(other.Id);
+        isolated.Status.ShouldBe(PaymentRefundStatusEnum.Processing);
+    }
+
+    [Fact]
+    public async Task AmbiguousHostPaymentRequestDoesNotChargeAgain()
+    {
+        var request = Charge();
+        var channel = new Channel();
+        await Start(request, channel);
+        var legacy = await Start(request with { RequestNo = NextNo() }, channel);
+        using var scope = ScopedService.CreateScope();
+        var payments = scope.ServiceProvider.GetRequiredService<IUnitOfWork>().DbContext.Collection<Payment>();
+        await payments.UpdateOneAsync(x => x.Id == legacy.Payment.Id, Builders<Payment>.Update
+            .Set(x => x.TenantCode, null!).Set(x => x.RequestNo, request.RequestNo));
+        var error = await Record.ExceptionAsync(() => Start(request, channel));
+        channel.Charges.ShouldBe(2);
+        (await payments.CountDocumentsAsync(x => x.RequestNo == request.RequestNo)).ShouldBe(2);
+        error.ShouldBeOfType<BusinessException>().Message.ShouldContain("支付请求号重复");
+    }
+
+    [Fact]
+    public async Task AmbiguousHostRefundRequestCannotBeReadOrSubmittedAgain()
+    {
+        var first = await Paid();
+        var second = await Paid();
+        var channel = new Channel();
+        var request = new CreatePaymentRefundRequest { ClientSn = first, RefundRequestNo = NextNo(), Amount = 3m };
+        await Refund(request, channel);
+        var legacy = await Refund(request with { ClientSn = second, RefundRequestNo = NextNo() }, channel);
+        using var scope = ScopedService.CreateScope();
+        var work = scope.ServiceProvider.GetRequiredService<IUnitOfWork>();
+        var refunds = work.DbContext.Collection<PaymentRefund>();
+        await refunds.UpdateOneAsync(x => x.Id == legacy.Id, Builders<PaymentRefund>.Update
+            .Set(x => x.TenantCode, null!).Set(x => x.RefundRequestNo, request.RefundRequestNo));
+        var lookup = await Record.ExceptionAsync(() => work.Request(new GetPaymentRefundRequest(request.RefundRequestNo)));
+        var replay = await Record.ExceptionAsync(() => Refund(request, channel));
+        channel.Refunds.ShouldBe(2);
+        (await refunds.CountDocumentsAsync(x => x.RefundRequestNo == request.RefundRequestNo)).ShouldBe(2);
+        (await Read(first)).ReservedRefundAmount.ShouldBe(3m);
+        (await Read(second)).ReservedRefundAmount.ShouldBe(3m);
+        lookup.ShouldBeOfType<BusinessException>().Message.ShouldContain("退款请求号重复");
+        replay.ShouldBeOfType<BusinessException>().Message.ShouldContain("退款请求号重复");
+    }
+
     [Fact]
     public async Task ChargeAndRefundRequestNosAreTenantScoped()
     {
@@ -220,6 +449,36 @@ public partial class PaymentsLifecycleTests
         await Should.ThrowAsync<BusinessException>(() => Refund(refund, channel, secondTenant));
         await Refund(refund with { ClientSn = second }, channel, secondTenant);
         channel.Refunds.ShouldBe(2);
+    }
+
+    [Fact]
+    public async Task PaymentReplayDoesNotRequireTheOriginalProviderToRemainRegistered()
+    {
+        var request = Charge() with { Provider = PaymentProviderEnum.Virtual };
+        var original = await Start(request, new Channel());
+        using var scope = ScopedService.CreateScope();
+        var handler = ActivatorUtilities.CreateInstance<PaymentHandler>(scope.ServiceProvider, (IEnumerable<IPaymentProvider>)Array.Empty<IPaymentProvider>());
+        var replay = await handler.Handle(request, default);
+        replay.Payment.Id.ShouldBe(original.Payment.Id);
+        replay.Prepay.CodeUrl.ShouldBe(original.Prepay.CodeUrl);
+        replay.Prepay.TradeNo.ShouldBe(original.Prepay.TradeNo);
+    }
+
+    [Fact]
+    public async Task MissingRefundProviderDoesNotConsumeTheRequestOrReserveFunds()
+    {
+        var clientSn = await Paid();
+        var request = new CreatePaymentRefundRequest { ClientSn = clientSn, RefundRequestNo = NextNo(), Amount = 7m };
+        using var scope = ScopedService.CreateScope();
+        var handler = ActivatorUtilities.CreateInstance<PaymentHandler>(scope.ServiceProvider, (IEnumerable<IPaymentProvider>)Array.Empty<IPaymentProvider>());
+        var error = await Should.ThrowAsync<BusinessException>(() => handler.Handle(request, default));
+        error.Message.ShouldContain("not registered");
+        (await Read(clientSn)).RemainingRefundableAmount.ShouldBe(10m);
+
+        var channel = new Channel();
+        await Refund(request, channel);
+        channel.Refunds.ShouldBe(1);
+        (await Read(clientSn)).ReservedRefundAmount.ShouldBe(7m);
     }
 
     [Fact]
@@ -427,7 +686,10 @@ public partial class PaymentsLifecycleTests
         var work = scope.ServiceProvider.GetRequiredService<IUnitOfWork>();
         var collection = work.DbContext.Collection<Payment>();
         await collection.UpdateOneAsync(x => x.ClientSn == clientSn, Builders<Payment>.Update
-            .Unset(x => x.RequestNo).Unset(x => x.ReservedRefundAmount).Set(x => x.RefundedAmount, 7m));
+            .Unset(x => x.RequestNo).Unset(x => x.ReservedRefundAmount).Set(x => x.RefundedAmount, 7m)
+            .Set(x => x.TenantCode, null!));
+        await work.DbContext.Collection<PaymentRefund>().UpdateOneAsync(x => x.ClientSn == clientSn,
+            Builders<PaymentRefund>.Update.Unset(x => x.TenantCode));
         var migration = new _639330080519938554_payment_attempts();
         await migration.UpgradeAsync(work);
         await migration.UpgradeAsync(work);

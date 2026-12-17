@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.IdentityModel.Tokens.Jwt;
 using System.Linq;
 using System.Security.Cryptography;
 using System.Text;
@@ -7,6 +8,7 @@ using System.Text.Json.Serialization;
 using System.Threading;
 using System.Threading.Tasks;
 
+using Geex.Extensions.Authentication.Core.Utils;
 using Geex.MultiTenant;
 
 using Geex.Storage;
@@ -124,12 +126,22 @@ public partial class UserSession : Entity<UserSession>
         return uow.Query<ITenant>().FirstOrDefault(x => x.Code == code);
     }
 
+    // 派生的授权码/Cookie 和访问令牌可能有更长的期限. 它们共同受原始会话的签发期限约束.
+    internal JwtSecurityToken? ReadActiveToken(GeexJwtSecurityTokenHandler handler)
+    {
+        if (!handler.CanReadToken(Token)) return null;
+        var token = handler.ReadJwtToken(Token);
+        return token.ValidTo > DateTime.UtcNow ? token : null;
+    }
+
     internal static async Task<bool> IsActiveAsync(
         IUnitOfWork uow, string userId, LoginProviderEnum provider, string binding, CancellationToken cancellationToken)
     {
         var session = await uow.DbContext.Collection<UserSession>().WithReadPreference(ReadPreference.Primary)
             .Find(x => x.UserId == userId && x.LoginProvider == provider).FirstOrDefaultAsync(cancellationToken);
-        if (session == null || TokenBinding(session.Token) != binding) return false;
+        if (session == null || TokenBinding(session.Token) != binding ||
+            session.ReadActiveToken(uow.ServiceProvider.GetRequiredService<GeexJwtSecurityTokenHandler>()) == null)
+            return false;
 
         using var filters = uow.DbContext.DisableAllDataFilters();
         var user = uow.Query<IAuthUser>().GetById(userId);

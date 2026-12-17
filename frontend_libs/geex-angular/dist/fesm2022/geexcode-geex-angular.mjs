@@ -32,10 +32,11 @@ import kiwiIntl from 'kiwi-intl';
 import { en_US as en_US$1, zh_CN as zh_CN$1, NzI18nService } from 'ng-zorro-antd/i18n';
 import gql from 'graphql-tag';
 import SparkMD5 from 'spark-md5';
-import { FormBuilder, FormControl, FormGroup, AbstractControl } from '@angular/forms';
+import { FormBuilder, FormControl, AbstractControl } from '@angular/forms';
 import { ReuseTabService, ReuseTabStrategy, REUSE_TAB_CACHED_MANAGER, ReuseTabMatchMode, ReuseTabComponent, provideReuseTabConfig } from '@delon/abc/reuse-tab';
 import { LoadingService } from '@delon/abc/loading';
 import { match } from 'ts-pattern';
+import { addDays, startOfDay, addYears, addMonths, addWeeks, addHours, addMinutes, addSeconds, addMilliseconds } from 'date-fns';
 import { DelonFormModule } from '@delon/form';
 import * as i1$1 from '@delon/abc/st';
 import { STComponent, STModule } from '@delon/abc/st';
@@ -59,7 +60,6 @@ import * as i1$2 from '@delon/abc/footer-toolbar';
 import { FooterToolbarModule } from '@delon/abc/footer-toolbar';
 import * as i4$1 from 'ng-zorro-antd/core/wave';
 import { List } from 'linqts-camelcase';
-import { addYears, addMonths, addWeeks, addDays, addHours, addMinutes, addSeconds, addMilliseconds } from 'date-fns';
 
 function guardedSignal(innerSignal, isInitialized) {
     const guard = (() => {
@@ -1700,8 +1700,8 @@ i0.ɵɵngDeclareClassMetadata({ minVersion: "12.0.0", version: "20.3.0", ngImpor
 /* eslint-disable */
 // Converted from UMD rison.js for ng-packagr bundling
 var risonRegex = /^\s*(?:\([^()]*:[^()]*\)|!\([^()]*\)|!t|!f|!n|-?(?:0|[1-9]\d*)(?:\.\d+)?(?:[eE]\d+)?|'(?:[^'!]|!(?:'|!))*'|[A-Za-z0-9_./~-]+)\s*$/;
-const exports = {};
-var rison = exports;
+const exports$1 = {};
+var rison = exports$1;
 //////////////////////////////////////////////////
 //
 //  the stringifier is based on
@@ -1799,9 +1799,7 @@ rison.quote = function (x) {
 //  hacked by nix for use in uris.
 //
 (function () {
-    var sq = {
-        "\"": true, '!': true
-    }, s = {
+    var s = {
         array: function (x) {
             var a = ['!('], b, f, i, l = x.length, v;
             for (i = 0; i < l; i += 1) {
@@ -1873,13 +1871,9 @@ rison.quote = function (x) {
         string: function (x) {
             if (x == "")
                 return "\"\"";
-            if (rison.id_ok.test(x))
+            if (rison.id_ok.test(x) && !x.includes('"'))
                 return x;
-            x = x.replace(/(['!])/g, function (a, b) {
-                if (sq[b])
-                    return '!' + b;
-                return b;
-            });
+            x = x.replace(/["!]/g, "!$&");
             return "\"" + x + "\"";
         },
         undefined: function (x) {
@@ -2138,7 +2132,7 @@ rison.parser.prototype.table = {
                 if (start < i - 1)
                     segments.push(s.slice(start, i - 1));
                 c = s.charAt(i++);
-                if ("!'".indexOf(c) >= 0) {
+                if ("!'\"".indexOf(c) >= 0) {
                     segments.push(c);
                 }
                 else {
@@ -2261,6 +2255,10 @@ const canLeaveGeexEdit = async (page, current) => {
         navigation.extras.closeCurrentTab = true;
     return true;
 };
+function isRouteActive(router, source) {
+    const contains = (route) => route === source || route.children.some(contains);
+    return contains(router.routerState.root);
+}
 function cachedEditor(handle) {
     const page = handle?.componentRef?.instance;
     return typeof page?.draft?.canLeave === "function" ? page.draft : undefined;
@@ -2326,6 +2324,16 @@ class GeexTabService {
         return this.activate(this.reuse.get(requested)?.url ?? requested);
     }
     async closeCurrent(options) {
+        const source = options.source;
+        if (source && !isRouteActive(this.router, source)) {
+            const item = this.reuse.items.find(candidate => candidate._handle && candidate._snapshot === source.snapshot);
+            if (!item || this.policy.key(item.url, item._snapshot) === this.currentKey())
+                return false;
+            const draft = cachedEditor(item._handle);
+            if (draft?.pending() || draft?.dirty)
+                return false;
+            return this.close(item.url);
+        }
         const closingUrl = this.router.url;
         const closingKey = this.currentKey();
         const restored = this.location.getState()?.geexTab;
@@ -2434,11 +2442,7 @@ class RoutedComponent extends BusinessComponentBase {
     /** Full route-reload pipeline; override to replace navigation side effects. */
     async handleRouteReload() {
         const navigation = this.router.navigationReload();
-        const activeRoutes = [this.router.routerState.root];
-        while (activeRoutes.length && activeRoutes[0] !== this.route) {
-            activeRoutes.push(...activeRoutes.shift().children);
-        }
-        if (!activeRoutes.length)
+        if (!isRouteActive(this.router, this.route))
             return;
         const url = this.router.url;
         if (this.loadedUrl === url && !navigation?.extras?.forceReload)
@@ -2465,7 +2469,7 @@ class RoutedComponent extends BusinessComponentBase {
                 return;
             await this.afterOnRouted(params);
             const title = this.title();
-            if (title && this.router.url === url)
+            if (title && this.router.url === url && isRouteActive(this.router, this.route))
                 this.reuseTabSrv.title = title;
         }
         catch (error) {
@@ -2485,8 +2489,12 @@ class RoutedComponent extends BusinessComponentBase {
     buildParamsForm(defaults) {
         return this.fb.group(Object.fromEntries(Object.entries(defaults).map(x => [x[0], new FormControl(x[1])])));
     }
-    decodeQueryParam(raw) {
-        return exports.decode(raw);
+    decodeQueryParam(raw, defaultValue, type) {
+        // Direct links can contain ordinary text. Only quoted strings need Rison unescaping.
+        if ((type === "string" || typeof defaultValue === "string") && typeof raw === "string") {
+            return raw.startsWith('"') && raw.endsWith('"') ? exports$1.decode_query_param(raw) : raw;
+        }
+        return exports$1.decode(raw);
     }
     async resolve({ pathParams, queryParams, fragment }) {
         const params = {};
@@ -2495,7 +2503,12 @@ class RoutedComponent extends BusinessComponentBase {
             mappings.forEach(([key, mappingValue]) => {
                 const value = match(mappingValue.position)
                     .with("pathParams", () => pathParams?.[key])
-                    .with("queryParams", () => (queryParams?.[key] ? this.decodeQueryParam(queryParams[key]) : undefined))
+                    .with("queryParams", () => {
+                    const raw = queryParams?.[key];
+                    if (raw == null || (raw === "" && mappingValue.type !== "string"))
+                        return undefined;
+                    return this.decodeQueryParam(raw, mappingValue.default, mappingValue.type);
+                })
                     .with("fragment", () => fragment)
                     .exhaustive();
                 params[key] = value ?? mappingValue.default;
@@ -2504,6 +2517,11 @@ class RoutedComponent extends BusinessComponentBase {
         return params;
     }
     refresh() {
+        // A list action can finish after switching tabs. Reload on reattachment without navigating away.
+        if (!isRouteActive(this.router, this.route)) {
+            this.loadedUrl = undefined;
+            return Promise.resolve(false);
+        }
         const { pathParams, queryParams, fragment } = this.paramsToRouteParams(this.paramsForm.value);
         // Existing path parameters are already part of the URL. Repeating them creates matrix parameters.
         const changed = Object.entries(pathParams ?? {}).some(([key, value]) => String(value) !== this.route.snapshot.paramMap.get(key));
@@ -2572,14 +2590,21 @@ class GeexListSelection {
     }
     // ST reports visible rows alone. A server page also supplies the total for reconciling saved selections.
     show(page, total) {
-        const current = new Map(page.map(row => [this.key(row), row]));
-        this.visible.set(new Set(current.keys()));
-        if (total == null || !this.rows().length)
-            return;
-        const complete = current.size === total;
-        this.rows.update(rows => rows
-            .filter(row => !complete || current.has(this.key(row)))
-            .map(row => current.get(this.key(row)) ?? row));
+        this.visible.set(new Set(page.map(this.key)));
+        if (total != null)
+            this.reconcile(page, total);
+    }
+    /** Refresh selected values without treating a local array as the displayed ST page. */
+    reconcile(data, total = data.length) {
+        this.rows.update(rows => {
+            if (!rows.length)
+                return rows;
+            const current = new Map(data.map(row => [this.key(row), row]));
+            const complete = current.size === total;
+            return rows
+                .filter(row => !complete || current.has(this.key(row)))
+                .map(row => current.get(this.key(row)) ?? row);
+        });
     }
     check(page, checked) {
         this.cancel();
@@ -2698,6 +2723,13 @@ class RoutedListComponent extends RoutedComponent {
         this.selection.show(items, this.total());
         this.data.set(items);
     }
+    /** Date-only pickers describe whole local days, including days that cross a clock change. */
+    dateRangeFilter([start, end]) {
+        return {
+            ...(start && { gte: startOfDay(start) }),
+            ...(end && { lt: addDays(startOfDay(end), 1) }),
+        };
+    }
     reset() {
         this.paramsForm.reset({ ...this.defaultParams, ps: this.params().ps }, { emitEvent: false });
         this.search();
@@ -2739,16 +2771,12 @@ class RoutedListComponent extends RoutedComponent {
         }
     }
     onTableSort(args) {
-        const thisSortName = args.sort.column["indexKey"];
-        let sorts = args.sort.map["sort"].split("-").map((x) => x.split("."));
-        const thisSort = sorts.find((x) => x[0] == thisSortName);
-        if (thisSort) {
-            sorts = sorts.filter((x) => x !== thisSort);
-        }
-        sorts.push(thisSort);
-        sorts = sorts.filter((x) => x != undefined && x[0] != "");
-        const sortsForm = new FormGroup(Object.fromEntries(sorts.map((x) => [x[0], new FormControl(x[1])])));
-        this.paramsForm.setControl("sort", sortsForm);
+        const map = args.sort?.map ?? {};
+        const entries = map["sort"] == null
+            ? Object.entries(map)
+            : map["sort"].split("-").filter(Boolean).map(pair => pair.split("."));
+        // Keep one control so route restoration can replace the entire set of sort keys.
+        this.paramsForm.get("sort")?.setValue(entries.length ? Object.fromEntries(entries) : this.defaultParams.sort);
         this.search();
     }
     async batchOperation(operation, document, confirmed, options = {}) {
@@ -2817,6 +2845,7 @@ class GeexEditDraft {
             .finally(() => this.confirmation = undefined);
         return this.confirmation;
     }
+    /** For a partially completed write, return the full confirmed snapshot to update the baseline without closing. */
     async save(execute, fallbackUrl) {
         const binding = this.binding;
         if (!binding || this.pending())
@@ -2825,25 +2854,25 @@ class GeexEditDraft {
         const submitted = cloneDeep(binding.read());
         this.saving.set(true);
         try {
-            if (!await execute(cloneDeep(submitted), cloneDeep(binding.baseline)))
+            const result = await execute(cloneDeep(submitted), cloneDeep(binding.baseline));
+            if (!result)
                 return;
             if (origin)
                 this.lists.saved.next(origin);
             if (this.lifetime.destroyed || binding !== this.binding)
                 return;
-            binding.baseline = submitted;
+            binding.baseline = result === true ? submitted : cloneDeep(result.saved);
             if (this.dirty)
                 return;
             binding.pristine?.();
+            if (result !== true)
+                return;
         }
         finally {
             this.saving.set(false);
         }
         // A detached editor can finish in the background. Never navigate a different tab.
-        let active = this.router.routerState.root;
-        while (active && active !== this.route)
-            active = active.firstChild;
-        if (active && !this.router.currentNavigation()) {
+        if (isRouteActive(this.router, this.route) && !this.router.currentNavigation()) {
             await this.tabs.closeCurrent({ fallbackUrl, refreshOrigin: true });
         }
     }
@@ -2861,7 +2890,7 @@ class RoutedEditComponent extends RoutedComponent {
         return this.router.serializeUrl(tree);
     }
     async close() {
-        await this.tabs.closeCurrent({ fallbackUrl: this.fallbackUrl });
+        await this.tabs.closeCurrent({ source: this.route, fallbackUrl: this.fallbackUrl });
     }
     static ɵfac = i0.ɵɵngDeclareFactory({ minVersion: "12.0.0", version: "20.3.0", ngImport: i0, type: RoutedEditComponent, deps: null, target: i0.ɵɵFactoryTarget.Component });
     static ɵcmp = i0.ɵɵngDeclareComponent({ minVersion: "14.0.0", version: "20.3.0", type: RoutedEditComponent, isStandalone: true, selector: "ng-component", usesInheritance: true, ngImport: i0, template: "", isInline: true });
@@ -3016,7 +3045,7 @@ class GeexRouter extends Router {
             for (const key in navigationExtras.queryParams) {
                 const value = navigationExtras.queryParams[key];
                 try {
-                    processedParams[key] = exports.encode(value);
+                    processedParams[key] = exports$1.encode(value);
                 }
                 catch (error) {
                     console.warn(error);
@@ -3377,6 +3406,10 @@ function listSheet(columns, rows, labels) {
         const value = deepGet(row, Array.isArray(col.index) ? col.index : String(col.index));
         if (value == null)
             return "";
+        if (col.type === "enum")
+            return col.enum?.[value] ?? "";
+        if (col.type === "badge" || col.type === "tag")
+            return col[col.type]?.[value]?.text ?? "";
         if (col.type === "yn")
             return value === (col.yn?.truth ?? true) ? labels.yes : labels.no;
         if (col.type === "date")
@@ -3440,12 +3473,8 @@ class GeexPageHeaderComponent {
         effect(() => {
             const title = this.displayTitle();
             // A slow response from a detached page must not rename the active tab.
-            if (!title)
-                return;
-            let active = this.router.routerState.root;
-            while (active !== this.route && active.firstChild)
-                active = active.firstChild;
-            if (active !== this.route)
+            this.router.navigationReload();
+            if (!title || !isRouteActive(this.router, this.route))
                 return;
             this.titles.setTitle(title);
             if (this.tabs)
@@ -3504,7 +3533,7 @@ class GeexPageHeaderComponent {
       </div>
     </ng-template>
     <ng-template #tabs><div class="geex-page-tabs" data-geex-region="页头.Tab栏"><ng-container [ngTemplateOutlet]="tab()" /></div></ng-template>
-  `, isInline: true, styles: ["geex-page-header{display:block;margin-bottom:12px}geex-page-header .geex-header .page-header{margin:0;padding:8px 12px}geex-page-header .page-header__desc{margin:0}@media (min-width: 961px) and (min-height: 600px){geex-page-header{position:sticky;top:var(--geex-sticky-top, auto);z-index:5}}geex-page-header .geex-header .page-header:has(.geex-page-tabs){padding-bottom:0}geex-page-header .page-header__main,geex-page-header .page-header__title,geex-page-header .page-header__desc{min-width:0}geex-page-header .page-header__row{align-items:center;flex-wrap:wrap;gap:8px 12px}geex-page-header .page-header__title{flex:1 1 260px;margin:0;font-size:18px;line-height:28px}geex-page-header .page-header__action{flex:0 1 auto;margin:0 0 0 auto;min-width:0}geex-page-header .geex-page-heading,geex-page-header .geex-page-actions,geex-page-header .geex-page-info{display:flex;align-items:center;gap:6px 8px}geex-page-header .geex-page-actions{flex-wrap:wrap;justify-content:flex-end}geex-page-header .geex-page-info{color:inherit;opacity:.8;margin-top:6px;flex-wrap:wrap;column-gap:16px}geex-page-header .geex-page-heading .ant-breadcrumb{margin:0;font-size:12px;font-weight:400}geex-page-header .geex-page-heading .ant-breadcrumb ol{flex-wrap:nowrap;white-space:nowrap}geex-page-header .geex-page-title a:not(:hover):not(:focus){color:inherit}geex-page-header .geex-path-separator{opacity:.45;font-size:10px}geex-page-header .geex-page-title{max-width:100%;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:3em;font-weight:600}geex-page-header .geex-page-tabs{margin:4px 0 0}geex-page-header .geex-page-tabs .ant-tabs,geex-page-header .geex-page-tabs .ant-tabs-nav{margin:0}geex-page-header .geex-page-tabs .ant-tabs-nav .ant-tabs-tab{padding:4px 0;line-height:20px;font-size:12px}geex-page-header .geex-page-tabs .ant-tabs-tab+.ant-tabs-tab{margin-inline-start:16px}geex-page-header .geex-page-tabs .ant-tabs-nav:before{border:0}geex-page-header .geex-page-tabs .ant-tabs-tab-btn{padding:0;line-height:inherit}geex-page-header .geex-page-tabs .ant-tabs-content-holder{display:none}geex-page-header .geex-page-filters:not(:empty){margin-top:6px}geex-page-header .geex-page-filters .ant-form-inline{gap:8px 12px;align-items:center}geex-page-header .geex-page-filters .ant-form-inline .ant-form-item{margin:0}geex-page-header .geex-page-filters .ant-form-item-control-input{min-height:28px}geex-page-header .geex-page-filters .ant-form-item-label>label{height:28px}geex-page-header .geex-page-filters .ant-form-item-control{align-self:center}@media (max-width: 640px){geex-page-header .geex-page-heading{flex-wrap:wrap}geex-page-header .geex-header .page-header__row{display:flex}geex-page-header .geex-header .page-header__title{flex-basis:180px}geex-page-header .geex-page-filters .ant-form-item{min-width:0;max-width:100%}geex-page-header .geex-page-heading .ant-breadcrumb{max-width:calc(100% - 20px);overflow:auto}}\n"], dependencies: [{ kind: "directive", type: NgTemplateOutlet, selector: "[ngTemplateOutlet]", inputs: ["ngTemplateOutletContext", "ngTemplateOutlet", "ngTemplateOutletInjector"] }, { kind: "ngmodule", type: PageHeaderModule }, { kind: "component", type: i1.PageHeaderComponent, selector: "page-header", inputs: ["title", "titleSub", "loading", "wide", "home", "homeLink", "homeI18n", "autoBreadcrumb", "autoTitle", "syncTitle", "fixed", "fixedOffsetTop", "breadcrumb", "recursiveBreadcrumb", "logo", "action", "content", "extra", "tab"], exportAs: ["pageHeader"] }, { kind: "directive", type: RouterLink, selector: "[routerLink]", inputs: ["target", "queryParams", "fragment", "queryParamsHandling", "state", "info", "relativeTo", "preserveFragment", "skipLocationChange", "replaceUrl", "routerLink"] }, { kind: "ngmodule", type: NzBreadCrumbModule }, { kind: "component", type: i2.NzBreadCrumbComponent, selector: "nz-breadcrumb", inputs: ["nzAutoGenerate", "nzSeparator", "nzRouteLabel", "nzRouteLabelFn", "nzRouteFn"], exportAs: ["nzBreadcrumb"] }, { kind: "component", type: i2.NzBreadCrumbItemComponent, selector: "nz-breadcrumb-item", inputs: ["nzOverlay"], exportAs: ["nzBreadcrumbItem"] }, { kind: "ngmodule", type: NzButtonModule }, { kind: "component", type: i3.NzButtonComponent, selector: "button[nz-button], a[nz-button]", inputs: ["nzBlock", "nzGhost", "nzSearch", "nzLoading", "nzDanger", "disabled", "tabIndex", "nzType", "nzShape", "nzSize"], exportAs: ["nzButton"] }, { kind: "directive", type: i4.ɵNzTransitionPatchDirective, selector: "[nz-button], [nz-icon], nz-icon, [nz-menu-item], [nz-submenu], nz-select-top-control, nz-select-placeholder, nz-input-group", inputs: ["hidden"] }, { kind: "ngmodule", type: NzIconModule }, { kind: "directive", type: i6.NzIconDirective, selector: "nz-icon,[nz-icon]", inputs: ["nzSpin", "nzRotate", "nzType", "nzTheme", "nzTwotoneColor", "nzIconfont"], exportAs: ["nzIcon"] }], encapsulation: i0.ViewEncapsulation.None });
+  `, isInline: true, styles: ["geex-page-header{display:block;margin-bottom:12px}geex-page-header .geex-header .page-header{margin:0;padding:8px 12px}geex-page-header .page-header__desc{margin:0}@media(min-width:961px)and (min-height:600px){geex-page-header{position:sticky;top:var(--geex-sticky-top, auto);z-index:5}}geex-page-header .geex-header .page-header:has(.geex-page-tabs){padding-bottom:0}geex-page-header .page-header__main,geex-page-header .page-header__title,geex-page-header .page-header__desc{min-width:0}geex-page-header .page-header__row{align-items:center;flex-wrap:wrap;gap:8px 12px}geex-page-header .page-header__title{flex:1 1 260px;margin:0;font-size:18px;line-height:28px}geex-page-header .page-header__action{flex:0 1 auto;margin:0 0 0 auto;min-width:0}geex-page-header .geex-page-heading,geex-page-header .geex-page-actions,geex-page-header .geex-page-info{display:flex;align-items:center;gap:6px 8px}geex-page-header .geex-page-actions{flex-wrap:wrap;justify-content:flex-end}geex-page-header .geex-page-info{color:inherit;opacity:.8;margin-top:6px;flex-wrap:wrap;column-gap:16px}geex-page-header .geex-page-heading .ant-breadcrumb{margin:0;font-size:12px;font-weight:400}geex-page-header .geex-page-heading .ant-breadcrumb ol{flex-wrap:nowrap;white-space:nowrap}geex-page-header .geex-page-title a:not(:hover):not(:focus){color:inherit}geex-page-header .geex-path-separator{opacity:.45;font-size:10px}geex-page-header .geex-page-title{max-width:100%;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:3em;font-weight:600}geex-page-header .geex-page-tabs{margin:4px 0 0}geex-page-header .geex-page-tabs .ant-tabs,geex-page-header .geex-page-tabs .ant-tabs-nav{margin:0}geex-page-header .geex-page-tabs .ant-tabs-nav .ant-tabs-tab{padding:4px 0;line-height:20px;font-size:12px}geex-page-header .geex-page-tabs .ant-tabs-tab+.ant-tabs-tab{margin-inline-start:16px}geex-page-header .geex-page-tabs .ant-tabs-nav:before{border:0}geex-page-header .geex-page-tabs .ant-tabs-tab-btn{padding:0;line-height:inherit}geex-page-header .geex-page-tabs .ant-tabs-content-holder{display:none}geex-page-header .geex-page-filters:not(:empty){margin-top:6px}geex-page-header .geex-page-filters .ant-form-inline{gap:8px 12px;align-items:center}geex-page-header .geex-page-filters .ant-form-inline .ant-form-item{margin:0}geex-page-header .geex-page-filters .ant-form-item-control-input{min-height:28px}geex-page-header .geex-page-filters .ant-form-item-label>label{height:28px}geex-page-header .geex-page-filters .ant-form-item-control{align-self:center}@media(max-width:640px){geex-page-header .geex-page-heading{flex-wrap:wrap}geex-page-header .geex-header .page-header__row{display:flex}geex-page-header .geex-header .page-header__title{flex-basis:180px}geex-page-header .geex-page-filters .ant-form-item{min-width:0;max-width:100%}geex-page-header .geex-page-heading .ant-breadcrumb{max-width:calc(100% - 20px);overflow:auto}}\n"], dependencies: [{ kind: "directive", type: NgTemplateOutlet, selector: "[ngTemplateOutlet]", inputs: ["ngTemplateOutletContext", "ngTemplateOutlet", "ngTemplateOutletInjector"] }, { kind: "ngmodule", type: PageHeaderModule }, { kind: "component", type: i1.PageHeaderComponent, selector: "page-header", inputs: ["title", "titleSub", "loading", "wide", "home", "homeLink", "homeI18n", "autoBreadcrumb", "autoTitle", "syncTitle", "fixed", "fixedOffsetTop", "breadcrumb", "recursiveBreadcrumb", "logo", "action", "content", "extra", "tab"], exportAs: ["pageHeader"] }, { kind: "directive", type: RouterLink, selector: "[routerLink]", inputs: ["target", "queryParams", "fragment", "queryParamsHandling", "state", "info", "relativeTo", "preserveFragment", "skipLocationChange", "replaceUrl", "routerLink"] }, { kind: "ngmodule", type: NzBreadCrumbModule }, { kind: "component", type: i2.NzBreadCrumbComponent, selector: "nz-breadcrumb", inputs: ["nzAutoGenerate", "nzSeparator", "nzRouteLabel", "nzRouteLabelFn", "nzRouteFn"], exportAs: ["nzBreadcrumb"] }, { kind: "component", type: i2.NzBreadCrumbItemComponent, selector: "nz-breadcrumb-item", inputs: ["nzOverlay"], exportAs: ["nzBreadcrumbItem"] }, { kind: "ngmodule", type: NzButtonModule }, { kind: "component", type: i3.NzButtonComponent, selector: "button[nz-button], a[nz-button]", inputs: ["nzBlock", "nzGhost", "nzSearch", "nzLoading", "nzDanger", "disabled", "tabIndex", "nzType", "nzShape", "nzSize"], exportAs: ["nzButton"] }, { kind: "directive", type: i4.ɵNzTransitionPatchDirective, selector: "[nz-button], [nz-icon], nz-icon, [nz-menu-item], [nz-submenu], nz-select-top-control, nz-select-placeholder, nz-input-group", inputs: ["hidden"] }, { kind: "ngmodule", type: NzIconModule }, { kind: "directive", type: i6.NzIconDirective, selector: "nz-icon,[nz-icon]", inputs: ["nzSpin", "nzRotate", "nzType", "nzTheme", "nzTwotoneColor", "nzIconfont"], exportAs: ["nzIcon"] }], encapsulation: i0.ViewEncapsulation.None });
 }
 i0.ɵɵngDeclareClassMetadata({ minVersion: "12.0.0", version: "20.3.0", ngImport: i0, type: GeexPageHeaderComponent, decorators: [{
             type: Component,
@@ -3559,7 +3588,7 @@ i0.ɵɵngDeclareClassMetadata({ minVersion: "12.0.0", version: "20.3.0", ngImpor
       </div>
     </ng-template>
     <ng-template #tabs><div class="geex-page-tabs" data-geex-region="页头.Tab栏"><ng-container [ngTemplateOutlet]="tab()" /></div></ng-template>
-  `, styles: ["geex-page-header{display:block;margin-bottom:12px}geex-page-header .geex-header .page-header{margin:0;padding:8px 12px}geex-page-header .page-header__desc{margin:0}@media (min-width: 961px) and (min-height: 600px){geex-page-header{position:sticky;top:var(--geex-sticky-top, auto);z-index:5}}geex-page-header .geex-header .page-header:has(.geex-page-tabs){padding-bottom:0}geex-page-header .page-header__main,geex-page-header .page-header__title,geex-page-header .page-header__desc{min-width:0}geex-page-header .page-header__row{align-items:center;flex-wrap:wrap;gap:8px 12px}geex-page-header .page-header__title{flex:1 1 260px;margin:0;font-size:18px;line-height:28px}geex-page-header .page-header__action{flex:0 1 auto;margin:0 0 0 auto;min-width:0}geex-page-header .geex-page-heading,geex-page-header .geex-page-actions,geex-page-header .geex-page-info{display:flex;align-items:center;gap:6px 8px}geex-page-header .geex-page-actions{flex-wrap:wrap;justify-content:flex-end}geex-page-header .geex-page-info{color:inherit;opacity:.8;margin-top:6px;flex-wrap:wrap;column-gap:16px}geex-page-header .geex-page-heading .ant-breadcrumb{margin:0;font-size:12px;font-weight:400}geex-page-header .geex-page-heading .ant-breadcrumb ol{flex-wrap:nowrap;white-space:nowrap}geex-page-header .geex-page-title a:not(:hover):not(:focus){color:inherit}geex-page-header .geex-path-separator{opacity:.45;font-size:10px}geex-page-header .geex-page-title{max-width:100%;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:3em;font-weight:600}geex-page-header .geex-page-tabs{margin:4px 0 0}geex-page-header .geex-page-tabs .ant-tabs,geex-page-header .geex-page-tabs .ant-tabs-nav{margin:0}geex-page-header .geex-page-tabs .ant-tabs-nav .ant-tabs-tab{padding:4px 0;line-height:20px;font-size:12px}geex-page-header .geex-page-tabs .ant-tabs-tab+.ant-tabs-tab{margin-inline-start:16px}geex-page-header .geex-page-tabs .ant-tabs-nav:before{border:0}geex-page-header .geex-page-tabs .ant-tabs-tab-btn{padding:0;line-height:inherit}geex-page-header .geex-page-tabs .ant-tabs-content-holder{display:none}geex-page-header .geex-page-filters:not(:empty){margin-top:6px}geex-page-header .geex-page-filters .ant-form-inline{gap:8px 12px;align-items:center}geex-page-header .geex-page-filters .ant-form-inline .ant-form-item{margin:0}geex-page-header .geex-page-filters .ant-form-item-control-input{min-height:28px}geex-page-header .geex-page-filters .ant-form-item-label>label{height:28px}geex-page-header .geex-page-filters .ant-form-item-control{align-self:center}@media (max-width: 640px){geex-page-header .geex-page-heading{flex-wrap:wrap}geex-page-header .geex-header .page-header__row{display:flex}geex-page-header .geex-header .page-header__title{flex-basis:180px}geex-page-header .geex-page-filters .ant-form-item{min-width:0;max-width:100%}geex-page-header .geex-page-heading .ant-breadcrumb{max-width:calc(100% - 20px);overflow:auto}}\n"] }]
+  `, styles: ["geex-page-header{display:block;margin-bottom:12px}geex-page-header .geex-header .page-header{margin:0;padding:8px 12px}geex-page-header .page-header__desc{margin:0}@media(min-width:961px)and (min-height:600px){geex-page-header{position:sticky;top:var(--geex-sticky-top, auto);z-index:5}}geex-page-header .geex-header .page-header:has(.geex-page-tabs){padding-bottom:0}geex-page-header .page-header__main,geex-page-header .page-header__title,geex-page-header .page-header__desc{min-width:0}geex-page-header .page-header__row{align-items:center;flex-wrap:wrap;gap:8px 12px}geex-page-header .page-header__title{flex:1 1 260px;margin:0;font-size:18px;line-height:28px}geex-page-header .page-header__action{flex:0 1 auto;margin:0 0 0 auto;min-width:0}geex-page-header .geex-page-heading,geex-page-header .geex-page-actions,geex-page-header .geex-page-info{display:flex;align-items:center;gap:6px 8px}geex-page-header .geex-page-actions{flex-wrap:wrap;justify-content:flex-end}geex-page-header .geex-page-info{color:inherit;opacity:.8;margin-top:6px;flex-wrap:wrap;column-gap:16px}geex-page-header .geex-page-heading .ant-breadcrumb{margin:0;font-size:12px;font-weight:400}geex-page-header .geex-page-heading .ant-breadcrumb ol{flex-wrap:nowrap;white-space:nowrap}geex-page-header .geex-page-title a:not(:hover):not(:focus){color:inherit}geex-page-header .geex-path-separator{opacity:.45;font-size:10px}geex-page-header .geex-page-title{max-width:100%;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:3em;font-weight:600}geex-page-header .geex-page-tabs{margin:4px 0 0}geex-page-header .geex-page-tabs .ant-tabs,geex-page-header .geex-page-tabs .ant-tabs-nav{margin:0}geex-page-header .geex-page-tabs .ant-tabs-nav .ant-tabs-tab{padding:4px 0;line-height:20px;font-size:12px}geex-page-header .geex-page-tabs .ant-tabs-tab+.ant-tabs-tab{margin-inline-start:16px}geex-page-header .geex-page-tabs .ant-tabs-nav:before{border:0}geex-page-header .geex-page-tabs .ant-tabs-tab-btn{padding:0;line-height:inherit}geex-page-header .geex-page-tabs .ant-tabs-content-holder{display:none}geex-page-header .geex-page-filters:not(:empty){margin-top:6px}geex-page-header .geex-page-filters .ant-form-inline{gap:8px 12px;align-items:center}geex-page-header .geex-page-filters .ant-form-inline .ant-form-item{margin:0}geex-page-header .geex-page-filters .ant-form-item-control-input{min-height:28px}geex-page-header .geex-page-filters .ant-form-item-label>label{height:28px}geex-page-header .geex-page-filters .ant-form-item-control{align-self:center}@media(max-width:640px){geex-page-header .geex-page-heading{flex-wrap:wrap}geex-page-header .geex-header .page-header__row{display:flex}geex-page-header .geex-header .page-header__title{flex-basis:180px}geex-page-header .geex-page-filters .ant-form-item{min-width:0;max-width:100%}geex-page-header .geex-page-heading .ant-breadcrumb{max-width:calc(100% - 20px);overflow:auto}}\n"] }]
         }], ctorParameters: () => [] });
 
 const centeredColumnTypes = new Set(["checkbox", "radio", "yn", "badge", "tag", "enum"]);
@@ -3588,6 +3617,9 @@ class ListPageLayoutComponent extends GeexPageLayout {
             ? columns
             : [{ type: "checkbox", index: "checked", width: 32 }, ...columns];
         return selectable.map(column => {
+            if (!column.type && !column.buttons && !column.render && !column.cell && !column.children && column.safeType == null) {
+                return { ...column, safeType: "text" };
+            }
             if (column.className != null || (!column.buttons && !centeredColumnTypes.has(column.type)))
                 return column;
             return { ...column, className: "text-center" };
@@ -3622,11 +3654,12 @@ class ListPageLayoutComponent extends GeexPageLayout {
         if (!this.canAct())
             return;
         try {
+            const filename = this.title() + ".xlsx";
+            const data = listSheet(this.table()._columns, this.selection().rows(), this.I18N.Geex);
             await loadXlsx();
             if (!this.canAct())
                 return;
-            const data = listSheet(this.table()._columns, this.selection().rows(), this.I18N.Geex);
-            await this.xlsx.export({ filename: this.title() + ".xlsx", sheets: [{ data }] });
+            await this.xlsx.export({ filename, sheets: [{ data }] });
         }
         catch {
             this.messages.error(this.I18N.Geex.exportFailed);
@@ -3695,7 +3728,7 @@ class ListPageLayoutComponent extends GeexPageLayout {
       </nz-card>
       <ng-content select="[listExtra]" />
     </section>
-  `, isInline: true, styles: ["list-page-layout{display:block;min-width:0}list-page-layout .ant-table-thead>tr>th{text-align:center!important}list-page-layout .ant-table-column-sorters{display:grid;grid-template-columns:1fr auto 1fr}list-page-layout .ant-table-column-sorters>.ant-table-column-title{grid-column:2}list-page-layout .ant-table-column-sorters>.ant-table-column-sorter{justify-self:end}list-page-layout .geex-list-panel>.ant-card-body{padding:8px 12px 12px}list-page-layout .toolbar{display:block;margin-bottom:8px}list-page-layout .toolbar .ant-alert{padding:3px 8px;min-height:32px}list-page-layout .toolbar .selection-group,list-page-layout .toolbar .selection,list-page-layout .toolbar .table-actions,list-page-layout .toolbar .selected-actions{display:flex;align-items:center;gap:4px 6px;flex-wrap:wrap}list-page-layout .toolbar .selection{white-space:nowrap}list-page-layout .toolbar .selection button{padding-inline:3px}list-page-layout .toolbar .selected-actions:empty{display:none}list-page-layout .toolbar .selected-actions[inert]>:not(:disabled){opacity:.5}list-page-layout .toolbar .ant-alert-action{margin-inline-start:auto}@media (max-width: 767px){list-page-layout .ant-table-rep .ant-table colgroup{display:none}list-page-layout .ant-table-rep .ant-table :is(table,tbody,tr.ant-table-row){display:block}list-page-layout .ant-table-rep .ant-table td>:not(.ant-table-rep__title){min-width:0}list-page-layout .toolbar .ant-alert{flex-wrap:wrap;gap:4px}list-page-layout .toolbar .ant-alert-content{flex:1 1 min-content}}\n"], dependencies: [{ kind: "component", type: GeexPageHeaderComponent, selector: "geex-page-header", inputs: ["title", "parentUrl", "recordName", "recordUrl", "tags", "action", "info", "tab", "showBack", "backDisabled", "backText"], outputs: ["back"] }, { kind: "ngmodule", type: STModule }, { kind: "component", type: i1$1.STComponent, selector: "st", inputs: ["req", "res", "page", "data", "delay", "columns", "contextmenu", "ps", "pi", "total", "loading", "loadingDelay", "loadingIndicator", "bordered", "size", "scroll", "drag", "singleSort", "multiSort", "rowClassName", "clickRowClassName", "widthMode", "widthConfig", "resizable", "header", "showHeader", "footer", "bodyHeader", "body", "expandRowByClick", "expandAccordion", "expand", "expandIcon", "noResult", "responsive", "responsiveHideHeaderFooter", "virtualScroll", "virtualItemSize", "virtualMaxBufferPx", "virtualMinBufferPx", "customRequest", "virtualForTrackBy", "trackBy"], outputs: ["error", "change"], exportAs: ["st"] }, { kind: "ngmodule", type: NzAlertModule }, { kind: "component", type: i2$1.NzAlertComponent, selector: "nz-alert", inputs: ["nzAction", "nzCloseText", "nzIconType", "nzMessage", "nzDescription", "nzType", "nzCloseable", "nzShowIcon", "nzBanner", "nzNoAnimation", "nzIcon"], outputs: ["nzOnClose"], exportAs: ["nzAlert"] }, { kind: "ngmodule", type: NzCardModule }, { kind: "component", type: i3$1.NzCardComponent, selector: "nz-card", inputs: ["nzBordered", "nzLoading", "nzHoverable", "nzBodyStyle", "nzCover", "nzActions", "nzType", "nzSize", "nzTitle", "nzExtra"], exportAs: ["nzCard"] }, { kind: "ngmodule", type: NzButtonModule }, { kind: "component", type: i3.NzButtonComponent, selector: "button[nz-button], a[nz-button]", inputs: ["nzBlock", "nzGhost", "nzSearch", "nzLoading", "nzDanger", "disabled", "tabIndex", "nzType", "nzShape", "nzSize"], exportAs: ["nzButton"] }, { kind: "directive", type: i4.ɵNzTransitionPatchDirective, selector: "[nz-button], [nz-icon], nz-icon, [nz-menu-item], [nz-submenu], nz-select-top-control, nz-select-placeholder, nz-input-group", inputs: ["hidden"] }, { kind: "ngmodule", type: NzIconModule }, { kind: "directive", type: i6.NzIconDirective, selector: "nz-icon,[nz-icon]", inputs: ["nzSpin", "nzRotate", "nzType", "nzTheme", "nzTwotoneColor", "nzIconfont"], exportAs: ["nzIcon"] }, { kind: "ngmodule", type: NzToolTipModule }, { kind: "directive", type: i7.NzTooltipDirective, selector: "[nz-tooltip]", inputs: ["nzTooltipTitle", "nzTooltipTitleContext", "nz-tooltip", "nzTooltipTrigger", "nzTooltipPlacement", "nzTooltipOrigin", "nzTooltipVisible", "nzTooltipMouseEnterDelay", "nzTooltipMouseLeaveDelay", "nzTooltipOverlayClassName", "nzTooltipOverlayStyle", "nzTooltipArrowPointAtCenter", "cdkConnectedOverlayPush", "nzTooltipColor"], outputs: ["nzTooltipVisibleChange"], exportAs: ["nzTooltip"] }], encapsulation: i0.ViewEncapsulation.None });
+  `, isInline: true, styles: ["list-page-layout{display:block;min-width:0}list-page-layout .ant-table-thead>tr>th{text-align:center!important}list-page-layout .ant-table-column-sorters{display:grid;grid-template-columns:1fr auto 1fr}list-page-layout .ant-table-column-sorters>.ant-table-column-title{grid-column:2}list-page-layout .ant-table-column-sorters>.ant-table-column-sorter{justify-self:end}list-page-layout .geex-list-panel>.ant-card-body{padding:8px 12px 12px}list-page-layout .toolbar{display:block;margin-bottom:8px}list-page-layout .toolbar .ant-alert{padding:3px 8px;min-height:32px}list-page-layout .toolbar .selection-group,list-page-layout .toolbar .selection,list-page-layout .toolbar .table-actions,list-page-layout .toolbar .selected-actions{display:flex;align-items:center;gap:4px 6px;flex-wrap:wrap}list-page-layout .toolbar .selection{white-space:nowrap}list-page-layout .toolbar .selection button{padding-inline:3px}list-page-layout .toolbar .selected-actions:empty{display:none}list-page-layout .toolbar .selected-actions[inert]>:not(:disabled){opacity:.5}list-page-layout .toolbar .ant-alert-action{margin-inline-start:auto}@media(max-width:767px){list-page-layout .ant-table-rep .ant-table colgroup{display:none}list-page-layout .ant-table-rep .ant-table :is(table,tbody,tr.ant-table-row){display:block}list-page-layout .ant-table-rep .ant-table td>:not(.ant-table-rep__title){min-width:0}list-page-layout .toolbar .ant-alert{flex-wrap:wrap;gap:4px}list-page-layout .toolbar .ant-alert-content{flex:1 1 min-content}}\n"], dependencies: [{ kind: "component", type: GeexPageHeaderComponent, selector: "geex-page-header", inputs: ["title", "parentUrl", "recordName", "recordUrl", "tags", "action", "info", "tab", "showBack", "backDisabled", "backText"], outputs: ["back"] }, { kind: "ngmodule", type: STModule }, { kind: "component", type: i1$1.STComponent, selector: "st", inputs: ["req", "res", "page", "data", "delay", "columns", "contextmenu", "ps", "pi", "total", "loading", "loadingDelay", "loadingIndicator", "bordered", "size", "scroll", "drag", "singleSort", "multiSort", "rowClassName", "clickRowClassName", "widthMode", "widthConfig", "resizable", "header", "showHeader", "footer", "bodyHeader", "body", "expandRowByClick", "expandAccordion", "expand", "expandIcon", "noResult", "responsive", "responsiveHideHeaderFooter", "virtualScroll", "virtualItemSize", "virtualMaxBufferPx", "virtualMinBufferPx", "customRequest", "virtualForTrackBy", "trackBy"], outputs: ["error", "change"], exportAs: ["st"] }, { kind: "ngmodule", type: NzAlertModule }, { kind: "component", type: i2$1.NzAlertComponent, selector: "nz-alert", inputs: ["nzAction", "nzCloseText", "nzIconType", "nzMessage", "nzDescription", "nzType", "nzCloseable", "nzShowIcon", "nzBanner", "nzNoAnimation", "nzIcon"], outputs: ["nzOnClose"], exportAs: ["nzAlert"] }, { kind: "ngmodule", type: NzCardModule }, { kind: "component", type: i3$1.NzCardComponent, selector: "nz-card", inputs: ["nzBordered", "nzLoading", "nzHoverable", "nzBodyStyle", "nzCover", "nzActions", "nzType", "nzSize", "nzTitle", "nzExtra"], exportAs: ["nzCard"] }, { kind: "ngmodule", type: NzButtonModule }, { kind: "component", type: i3.NzButtonComponent, selector: "button[nz-button], a[nz-button]", inputs: ["nzBlock", "nzGhost", "nzSearch", "nzLoading", "nzDanger", "disabled", "tabIndex", "nzType", "nzShape", "nzSize"], exportAs: ["nzButton"] }, { kind: "directive", type: i4.ɵNzTransitionPatchDirective, selector: "[nz-button], [nz-icon], nz-icon, [nz-menu-item], [nz-submenu], nz-select-top-control, nz-select-placeholder, nz-input-group", inputs: ["hidden"] }, { kind: "ngmodule", type: NzIconModule }, { kind: "directive", type: i6.NzIconDirective, selector: "nz-icon,[nz-icon]", inputs: ["nzSpin", "nzRotate", "nzType", "nzTheme", "nzTwotoneColor", "nzIconfont"], exportAs: ["nzIcon"] }, { kind: "ngmodule", type: NzToolTipModule }, { kind: "directive", type: i7.NzTooltipDirective, selector: "[nz-tooltip]", inputs: ["nzTooltipTitle", "nzTooltipTitleContext", "nz-tooltip", "nzTooltipTrigger", "nzTooltipPlacement", "nzTooltipOrigin", "nzTooltipVisible", "nzTooltipMouseEnterDelay", "nzTooltipMouseLeaveDelay", "nzTooltipOverlayClassName", "nzTooltipOverlayStyle", "nzTooltipArrowPointAtCenter", "cdkConnectedOverlayPush", "nzTooltipColor"], outputs: ["nzTooltipVisibleChange"], exportAs: ["nzTooltip"] }], encapsulation: i0.ViewEncapsulation.None });
 }
 i0.ɵɵngDeclareClassMetadata({ minVersion: "12.0.0", version: "20.3.0", ngImport: i0, type: ListPageLayoutComponent, decorators: [{
             type: Component,
@@ -3755,7 +3788,7 @@ i0.ɵɵngDeclareClassMetadata({ minVersion: "12.0.0", version: "20.3.0", ngImpor
       </nz-card>
       <ng-content select="[listExtra]" />
     </section>
-  `, styles: ["list-page-layout{display:block;min-width:0}list-page-layout .ant-table-thead>tr>th{text-align:center!important}list-page-layout .ant-table-column-sorters{display:grid;grid-template-columns:1fr auto 1fr}list-page-layout .ant-table-column-sorters>.ant-table-column-title{grid-column:2}list-page-layout .ant-table-column-sorters>.ant-table-column-sorter{justify-self:end}list-page-layout .geex-list-panel>.ant-card-body{padding:8px 12px 12px}list-page-layout .toolbar{display:block;margin-bottom:8px}list-page-layout .toolbar .ant-alert{padding:3px 8px;min-height:32px}list-page-layout .toolbar .selection-group,list-page-layout .toolbar .selection,list-page-layout .toolbar .table-actions,list-page-layout .toolbar .selected-actions{display:flex;align-items:center;gap:4px 6px;flex-wrap:wrap}list-page-layout .toolbar .selection{white-space:nowrap}list-page-layout .toolbar .selection button{padding-inline:3px}list-page-layout .toolbar .selected-actions:empty{display:none}list-page-layout .toolbar .selected-actions[inert]>:not(:disabled){opacity:.5}list-page-layout .toolbar .ant-alert-action{margin-inline-start:auto}@media (max-width: 767px){list-page-layout .ant-table-rep .ant-table colgroup{display:none}list-page-layout .ant-table-rep .ant-table :is(table,tbody,tr.ant-table-row){display:block}list-page-layout .ant-table-rep .ant-table td>:not(.ant-table-rep__title){min-width:0}list-page-layout .toolbar .ant-alert{flex-wrap:wrap;gap:4px}list-page-layout .toolbar .ant-alert-content{flex:1 1 min-content}}\n"] }]
+  `, styles: ["list-page-layout{display:block;min-width:0}list-page-layout .ant-table-thead>tr>th{text-align:center!important}list-page-layout .ant-table-column-sorters{display:grid;grid-template-columns:1fr auto 1fr}list-page-layout .ant-table-column-sorters>.ant-table-column-title{grid-column:2}list-page-layout .ant-table-column-sorters>.ant-table-column-sorter{justify-self:end}list-page-layout .geex-list-panel>.ant-card-body{padding:8px 12px 12px}list-page-layout .toolbar{display:block;margin-bottom:8px}list-page-layout .toolbar .ant-alert{padding:3px 8px;min-height:32px}list-page-layout .toolbar .selection-group,list-page-layout .toolbar .selection,list-page-layout .toolbar .table-actions,list-page-layout .toolbar .selected-actions{display:flex;align-items:center;gap:4px 6px;flex-wrap:wrap}list-page-layout .toolbar .selection{white-space:nowrap}list-page-layout .toolbar .selection button{padding-inline:3px}list-page-layout .toolbar .selected-actions:empty{display:none}list-page-layout .toolbar .selected-actions[inert]>:not(:disabled){opacity:.5}list-page-layout .toolbar .ant-alert-action{margin-inline-start:auto}@media(max-width:767px){list-page-layout .ant-table-rep .ant-table colgroup{display:none}list-page-layout .ant-table-rep .ant-table :is(table,tbody,tr.ant-table-row){display:block}list-page-layout .ant-table-rep .ant-table td>:not(.ant-table-rep__title){min-width:0}list-page-layout .toolbar .ant-alert{flex-wrap:wrap;gap:4px}list-page-layout .toolbar .ant-alert-content{flex:1 1 min-content}}\n"] }]
         }] });
 
 class EditPageLayoutComponent extends GeexPageLayout {
@@ -3858,7 +3891,7 @@ class DetailPageLayoutComponent extends GeexPageLayout {
       <div class="main" data-geex-region="页体.主要内容区域"><ng-content /></div>
       <aside data-geex-region="页体.右侧浮动内容区域"><ng-content select="[sidebar]" /></aside>
     </div>
-  `, isInline: true, styles: [":host{display:block}.detail{--side-top: var(--geex-sticky-top, 12px);display:flex;gap:12px;align-items:flex-start}.main{flex:1;min-width:0;overflow-wrap:anywhere}aside{width:clamp(248px,24%,320px);position:sticky;top:var(--side-top);max-height:calc(100dvh - var(--side-top) - 12px);overflow:auto;overflow-wrap:anywhere}@media (min-width: 961px) and (min-height: 600px){.detail{--side-top: calc(var(--geex-sticky-top, 0px) + var(--geex-header-height, 0px) + 12px)}}aside:empty{display:none}@media (max-width: 960px){.detail{display:block}aside{width:auto;position:static;margin-top:12px;max-height:none}}\n"], dependencies: [{ kind: "component", type: GeexPageHeaderComponent, selector: "geex-page-header", inputs: ["title", "parentUrl", "recordName", "recordUrl", "tags", "action", "info", "tab", "showBack", "backDisabled", "backText"], outputs: ["back"] }] });
+  `, isInline: true, styles: [":host{display:block}.detail{--side-top: var(--geex-sticky-top, 12px);display:flex;gap:12px;align-items:flex-start}.main{flex:1;min-width:0;overflow-wrap:anywhere}aside{width:clamp(248px,24%,320px);position:sticky;top:var(--side-top);max-height:calc(100dvh - var(--side-top) - 12px);overflow:auto;overflow-wrap:anywhere}@media(min-width:961px)and (min-height:600px){.detail{--side-top: calc(var(--geex-sticky-top, 0px) + var(--geex-header-height, 0px) + 12px)}}aside:empty{display:none}@media(max-width:960px){.detail{display:block}aside{width:auto;position:static;margin-top:12px;max-height:none}}\n"], dependencies: [{ kind: "component", type: GeexPageHeaderComponent, selector: "geex-page-header", inputs: ["title", "parentUrl", "recordName", "recordUrl", "tags", "action", "info", "tab", "showBack", "backDisabled", "backText"], outputs: ["back"] }] });
 }
 i0.ɵɵngDeclareClassMetadata({ minVersion: "12.0.0", version: "20.3.0", ngImport: i0, type: DetailPageLayoutComponent, decorators: [{
             type: Component,
@@ -3869,7 +3902,7 @@ i0.ɵɵngDeclareClassMetadata({ minVersion: "12.0.0", version: "20.3.0", ngImpor
       <div class="main" data-geex-region="页体.主要内容区域"><ng-content /></div>
       <aside data-geex-region="页体.右侧浮动内容区域"><ng-content select="[sidebar]" /></aside>
     </div>
-  `, styles: [":host{display:block}.detail{--side-top: var(--geex-sticky-top, 12px);display:flex;gap:12px;align-items:flex-start}.main{flex:1;min-width:0;overflow-wrap:anywhere}aside{width:clamp(248px,24%,320px);position:sticky;top:var(--side-top);max-height:calc(100dvh - var(--side-top) - 12px);overflow:auto;overflow-wrap:anywhere}@media (min-width: 961px) and (min-height: 600px){.detail{--side-top: calc(var(--geex-sticky-top, 0px) + var(--geex-header-height, 0px) + 12px)}}aside:empty{display:none}@media (max-width: 960px){.detail{display:block}aside{width:auto;position:static;margin-top:12px;max-height:none}}\n"] }]
+  `, styles: [":host{display:block}.detail{--side-top: var(--geex-sticky-top, 12px);display:flex;gap:12px;align-items:flex-start}.main{flex:1;min-width:0;overflow-wrap:anywhere}aside{width:clamp(248px,24%,320px);position:sticky;top:var(--side-top);max-height:calc(100dvh - var(--side-top) - 12px);overflow:auto;overflow-wrap:anywhere}@media(min-width:961px)and (min-height:600px){.detail{--side-top: calc(var(--geex-sticky-top, 0px) + var(--geex-header-height, 0px) + 12px)}}aside:empty{display:none}@media(max-width:960px){.detail{display:block}aside{width:auto;position:static;margin-top:12px;max-height:none}}\n"] }]
         }], ctorParameters: () => [] });
 
 /** Place inside the owning inline form so both rows share submission and reset. */
@@ -4498,5 +4531,5 @@ function bindGeexGlobal() {
  * Generated bundle index. Do not edit.
  */
 
-export { BusinessComponentBase, DebuggerBlockerService, DetailPageLayoutComponent, EditPageLayoutComponent, ExtensionModule, GEEX_AFTER_LOGIN_NAVIGATE, GEEX_API_BASE_URL, GEEX_APOLLO_CACHE, GEEX_APOLLO_TYPE_POLICY_CONTRIBUTIONS, GEEX_APP_MENU_SETTING, GEEX_APP_NAME_SETTING, GEEX_APP_PERMISSION, GEEX_BLOCK_DEBUGGER, GEEX_CANCEL_AUTHENTICATION_DOCUMENT, GEEX_DEFAULT_HTTP_STATUS_MESSAGES, GEEX_DEFAULT_MENUS, GEEX_EXCEPTION_403_PROFILE_LABEL, GEEX_EXCEPTION_403_PROFILE_PATH, GEEX_EXCEPTION_500_PATH, GEEX_EXCEPTION_LOGIN_PATH, GEEX_HTTP_STATUS_MESSAGES, GEEX_I18N, GEEX_I18N_PACKS, GEEX_I18N_SERVICE, GEEX_LOCALIZATION_DATA_SETTING, GEEX_LOCALIZATION_LANGUAGE_SETTING, GEEX_LOGIN_PATH, GEEX_MENU_CONTRIBUTIONS, GEEX_MOBILE_PATH_SUFFIX, GEEX_MODULE_CONTRIBUTIONS, GEEX_PROFILE_LABEL, GEEX_PROFILE_PATH, GEEX_SESSION_TERMINATED_COPY, GEEX_STARTUP_OPTIONS, GEEX_SUPER_ADMIN_USER_ID, GEEX_TAB_DEFAULTS, Geex, GeexAuthLogout, GeexEditDraft, GeexFilterBarComponent, GeexHttpInterceptor, GeexI18nService, GeexListSelection, GeexMutation, GeexPageHeaderComponent, GeexReuseTabService, GeexReuseTabStrategy, GeexRouter, GeexStartupService, GeexSubscriptionConnection, GeexTabMenuDirective, GeexTabPolicy, GeexTabService, GeexTabsDirective, GeexTranslateLoader, I18N, ListPageLayoutComponent, ListPageParams, ModalComponentBase, RoutedComponent, RoutedEditComponent, RoutedListComponent, SILENT_REQUEST, SilentApollo, TreeTableComponentBase, applyEnvironmentOverrides, assert, assertIsArray, assertIsDefined, assertIsNotArray, bindGeexGlobal, canLeaveGeexEdit, cancelAuthenticationMutation, changedFields, computedAsync, configGeex, createGeexGraphqlErrorLink, createGeexHttpApolloOptions, createGeexInMemoryCache, createGeexSilentContextLink, createGeexUploadHttpLink, createGeexUriLink, createGeexWsApolloOptions, createUiModule, deepProxy, deepSignal, extract, geex, geexApolloDefaultOptions, geexDefaultTypePolicies, geexTabKey, geexTabPath, guardedSignal, isGeexSilentOperation, isRecord, loadEnvironmentOverrides, loadXlsx, mergeGeexI18nPacks, passwordDigest, provideGeexApollo, provideGeexApolloTypePolicies, provideGeexCommon, provideGeexDelonBase, provideGeexExtensions, provideGeexHttp, provideGeexI18n, provideGeexMenus, provideGeexModuleContribution, provideGeexStartup, exports as rison };
+export { BusinessComponentBase, DebuggerBlockerService, DetailPageLayoutComponent, EditPageLayoutComponent, ExtensionModule, GEEX_AFTER_LOGIN_NAVIGATE, GEEX_API_BASE_URL, GEEX_APOLLO_CACHE, GEEX_APOLLO_TYPE_POLICY_CONTRIBUTIONS, GEEX_APP_MENU_SETTING, GEEX_APP_NAME_SETTING, GEEX_APP_PERMISSION, GEEX_BLOCK_DEBUGGER, GEEX_CANCEL_AUTHENTICATION_DOCUMENT, GEEX_DEFAULT_HTTP_STATUS_MESSAGES, GEEX_DEFAULT_MENUS, GEEX_EXCEPTION_403_PROFILE_LABEL, GEEX_EXCEPTION_403_PROFILE_PATH, GEEX_EXCEPTION_500_PATH, GEEX_EXCEPTION_LOGIN_PATH, GEEX_HTTP_STATUS_MESSAGES, GEEX_I18N, GEEX_I18N_PACKS, GEEX_I18N_SERVICE, GEEX_LOCALIZATION_DATA_SETTING, GEEX_LOCALIZATION_LANGUAGE_SETTING, GEEX_LOGIN_PATH, GEEX_MENU_CONTRIBUTIONS, GEEX_MOBILE_PATH_SUFFIX, GEEX_MODULE_CONTRIBUTIONS, GEEX_PROFILE_LABEL, GEEX_PROFILE_PATH, GEEX_SESSION_TERMINATED_COPY, GEEX_STARTUP_OPTIONS, GEEX_SUPER_ADMIN_USER_ID, GEEX_TAB_DEFAULTS, Geex, GeexAuthLogout, GeexEditDraft, GeexFilterBarComponent, GeexHttpInterceptor, GeexI18nService, GeexListSelection, GeexMutation, GeexPageHeaderComponent, GeexReuseTabService, GeexReuseTabStrategy, GeexRouter, GeexStartupService, GeexSubscriptionConnection, GeexTabMenuDirective, GeexTabPolicy, GeexTabService, GeexTabsDirective, GeexTranslateLoader, I18N, ListPageLayoutComponent, ListPageParams, ModalComponentBase, RoutedComponent, RoutedEditComponent, RoutedListComponent, SILENT_REQUEST, SilentApollo, TreeTableComponentBase, applyEnvironmentOverrides, assert, assertIsArray, assertIsDefined, assertIsNotArray, bindGeexGlobal, canLeaveGeexEdit, cancelAuthenticationMutation, changedFields, computedAsync, configGeex, createGeexGraphqlErrorLink, createGeexHttpApolloOptions, createGeexInMemoryCache, createGeexSilentContextLink, createGeexUploadHttpLink, createGeexUriLink, createGeexWsApolloOptions, createUiModule, deepProxy, deepSignal, extract, geex, geexApolloDefaultOptions, geexDefaultTypePolicies, geexTabKey, geexTabPath, guardedSignal, isGeexSilentOperation, isRecord, loadEnvironmentOverrides, loadXlsx, mergeGeexI18nPacks, passwordDigest, provideGeexApollo, provideGeexApolloTypePolicies, provideGeexCommon, provideGeexDelonBase, provideGeexExtensions, provideGeexHttp, provideGeexI18n, provideGeexMenus, provideGeexModuleContribution, provideGeexStartup, exports$1 as rison };
 //# sourceMappingURL=geexcode-geex-angular.mjs.map

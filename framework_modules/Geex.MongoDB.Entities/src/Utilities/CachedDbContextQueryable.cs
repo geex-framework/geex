@@ -65,11 +65,8 @@ namespace MongoDB.Entities.Utilities
                 {
                     var visitor = expression.ExtractQueryParts<T, TSelect>();
                     var dbQuery = this.InnerProvider.CreateQuery<T>(visitor.PreSelectExpression);
-                    var dbEntities = dbQuery.ToList();
-                    var attachedEntities = _dbContext.Attach(dbEntities).AsQueryable();
-
-                    var resultQueryExpression = visitor.PreSelectExpression.ReplaceSource(attachedEntities, ReplaceType.OriginSource);
-                    var entities = attachedEntities.Provider.CreateQuery<T>(resultQueryExpression);
+                    // The database already applied the filter, ordering and page before projection.
+                    var entities = _dbContext.AttachNoTracking(dbQuery).AsQueryable();
 
                     RunBatchLoad(entities);
 
@@ -188,7 +185,7 @@ namespace MongoDB.Entities.Utilities
 
         private void RunBatchLoad(IQueryable entities)
         {
-            if (!_skipBatchLoad) entities.BatchLoadLazyQueries(this.TypedProvider.BatchLoadConfig);
+            if (!_skipBatchLoad) entities.BatchLoadLazyQueries(TypedProvider.BatchLoadConfig, TypedProvider.EntityTrackingEnabled);
         }
 
         IEnumerator IEnumerable.GetEnumerator() => this.GetEnumerator();

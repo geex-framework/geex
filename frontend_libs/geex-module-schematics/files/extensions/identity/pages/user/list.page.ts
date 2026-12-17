@@ -47,7 +47,7 @@ export class UserListPage extends RoutedListComponent<UserListParams, UserList> 
     username: { position: "queryParams", default: "" },
     sort: { position: "queryParams", default: null },
     org: { position: "queryParams", default: [] },
-    orgTenant: { position: "queryParams", default: null },
+    orgTenant: { position: "queryParams", default: null, type: "string" },
     createDate: {
       position: "queryParams",
       default: [],
@@ -76,24 +76,8 @@ export class UserListPage extends RoutedListComponent<UserListParams, UserList> 
         },
       };
     }
-    const [start, end] = params.createDate;
-    if (start) {
-      filter = {
-        ...filter,
-        createdOn: {
-          gte: start,
-        },
-      };
-    }
-
-    if (end) {
-      filter = {
-        ...filter,
-        createdOn: {
-          ...filter.createdOn,
-          lte: end,
-        },
-      };
+    if (params.createDate?.length) {
+      filter = { ...filter, createdOn: this.dateRangeFilter(params.createDate) };
     }
 
     const res = await this.apollo
@@ -222,7 +206,8 @@ export class UserListPage extends RoutedListComponent<UserListParams, UserList> 
       this.msgSrv.warning(this.I18N.Identity.user.transferLimit);
       return;
     }
-    if (members.some(member => member.tenantCode !== members[0].tenantCode)) {
+    const tenantCode = members[0].tenantCode ?? "";
+    if (members.some(member => (member.tenantCode ?? "") !== tenantCode)) {
       this.msgSrv.warning(this.I18N.Identity.user.transferTenant);
       return;
     }

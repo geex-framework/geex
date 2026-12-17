@@ -8,6 +8,7 @@ using Geex.Extensions.Identity.Core;
 using Geex.Extensions.Identity.Core.Entities;
 using Geex.Extensions.Identity.Core.Handlers;
 using Geex.Extensions.Identity.Requests;
+using Geex.MultiTenant;
 using HotChocolate.Types;
 using Microsoft.Extensions.DependencyInjection;
 
@@ -105,7 +106,7 @@ namespace Geex.Extensions.Identity.Gql
         public IQueryable<UserChangeRecord> UserChangeRecords(string userId)
         {
             var user = _uow.FindVisibleUser(_currentUser, userId);
-            return _uow.Query<UserChangeRecord>().Where(x => x.UserId == user.Id && x.TenantCode == user.TenantCode)
+            return _uow.Query<UserChangeRecord>().InTenant(user.TenantCode).Where(x => x.UserId == user.Id)
                 .OrderByDescending(x => x.OccurredAt).ThenByDescending(x => x.Id);
         }
     }

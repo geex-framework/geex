@@ -1,4 +1,5 @@
 using System.Text.Json.Nodes;
+using Geex.Extensions.Identity.Requests;
 using Geex.Extensions.Messaging;
 using Geex.Extensions.Messaging.Requests;
 using Geex.Extensions.Messaging.Core.Entities;
@@ -119,6 +120,43 @@ public class MessagingApiTests : TestsBase
         var (responseData, responseString) = await client.PostGqlRequest(query);
         responseString.ShouldNotContain("errors");
         responseData["data"]["unreadMessages"]["totalCount"].GetValue<int>().ShouldBeGreaterThanOrEqualTo(0);
+    }
+
+    [Fact]
+    public async Task CreatorCanDeleteOwnUnsentMessage()
+    {
+        var username = "editor" + ObjectId.GenerateNewId();
+        using var scope = RootService.CreateScope();
+        var work = scope.ServiceProvider.GetRequiredService<IUnitOfWork>();
+        var author = await work.Request(new CreateUserRequest
+        {
+            Username = username, Nickname = username, Password = "Local-test-1"
+        });
+        var other = await work.Request(new CreateUserRequest
+        {
+            Username = username + "b", Nickname = username + "b", Password = "Local-test-2"
+        });
+        await work.SaveChanges();
+
+        using var client = UserClient(username);
+        var (created, _) = await client.PostGqlRequest("""
+            mutation { createMessage(request: { text: "Draft" }) { id fromUserId } }
+            """, new { });
+        var message = created["data"]!["createMessage"]!;
+        var id = message["id"]!.GetValue<string>();
+        const string delete = "mutation($id: String!) { deleteMessage(request: { messageId: $id }) }";
+        using var stranger = UserClient(other.Username);
+        var (denied, _) = await stranger.PostGqlRequest(delete, new { id }, ignoreError: true);
+        var (result, _) = await client.PostGqlRequest(delete, new { id }, ignoreError: true);
+        using var check = RootService.CreateScope();
+        var exists = check.ServiceProvider.GetRequiredService<IUnitOfWork>().Query<Message>().Any(x => x.Id == id);
+        await TestExtensions.WriteBusinessEvidence(nameof(CreatorCanDeleteOwnUnsentMessage),
+            new { author.Id, created, denied = denied["errors"] != null, result, exists });
+        message["fromUserId"].ShouldNotBeNull().GetValue<string>().ShouldBe(author.Id);
+        denied["errors"].ShouldNotBeNull();
+        result["errors"].ShouldBeNull();
+        result["data"]!["deleteMessage"]!.GetValue<bool>().ShouldBeTrue();
+        exists.ShouldBeFalse();
     }
 
     [Fact]

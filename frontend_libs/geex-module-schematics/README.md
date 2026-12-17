@@ -39,8 +39,8 @@ pnpm geex sync identity
 pnpm geex sync --all
 ```
 
-- Default path: `src/app/modules`
-- Refuses overwrite on `add` unless `--force`
+- Default path: `src/app/modules`. For a custom location, run `pnpm geex add purchases --path=src/app/plugins`. The registry resolves the module and lazy route relative to `module-registry.ts`. If an existing registration points elsewhere, align both imports with the directory in `.geex/modules.json` and run `geex check`.
+- When `add` encounters a conflicting source file, the installer should refuse the operation without changing the project, even if the module's `index.ts` is missing. Use `--force` only after reviewing local changes.
 - Overlay modules (including `identity`, `blob-storage`, `backups`, `approval-flows`, `favorites`, `mocking`) install/sync from `files/extensions/<name>` only (no blank scaffold merge)
 - `sync` skips existing files unless `--force`
 - `sync` without a name (or with `--all`) syncs every module in `.geex/modules.json`
@@ -60,7 +60,9 @@ Favorites contributes translations for the shared favorites components in the pe
 
 ## 生成业务模块和追加字段
 
-在已安装管理端依赖的 Geex 工程中, 把下列契约保存为工程根目录的 `contracts/inventory.json`. 将 `Acme` 换成 `server/Acme.Core` 对应的项目命名空间. 每个契约描述一个模块及其根实体. 模块名和实体名转为小驼峰后应能用作 TypeScript 变量. 实体名应避开生成的成员名, 如 `Edit`. 列表使用 `pi` 和 `ps` 分页, 筛选字段应避开 `Pi` 和 `Ps`. 当名称冲突时, 生成器在写入前报告冲突位置.
+在已安装管理端依赖的 Geex 工程中, 把下列契约保存为工程根目录的 `contracts/inventory.json`. 将 `Acme` 换成 `server/Acme.Core` 对应的项目命名空间. 每个契约描述一个模块及其根实体. 模块名和实体名转为小驼峰后应能用作 TypeScript 变量. 实体名应避开生成的成员名, 如 `Edit`. 筛选字段应避开列表的分页和排序参数 `Pi`/`Ps`/`Sort`. 列表展示字段应避开 Delon `STData` 的行状态和样式字段 `Checked`/`Disabled`/`Expand`/`ShowExpand`/`ClassName`. 例如业务字段 `Sort` 可以设置 `filter: false` 并在列表展示. 当名称冲突时, 生成器在写入前报告冲突位置.
+
+字符串筛选支持普通文本直链. 在已有列表的 `routeParamsMappings` 中, 默认值为空字符串时保留 `default: ""`. 若要区分缺省和空字符串, 则按生成页的写法配置 `code: { position: "queryParams", default: null, type: "string" }`. 例如 `?code=00123` 保留前导零, 省略 `code` 时不筛选. 布尔值和数值沿用原有类型.
 
 ```json
 {
@@ -82,9 +84,11 @@ pnpm --dir client/admin/ClientApp geex generate contracts/inventory.json
 
 首次生成时, CLI 注册 Core 工程引用和模块依赖, 写入实体及 Convention/创建和编辑请求/分页与详情查询/Mutation/权限, 并在管理端注册列表菜单/路由/操作文档和中英文文案. 在目标宿主启动后运行 `pnpm --dir client/admin/ClientApp exec geex check --write`, 再编译管理端. 列表/详情使用查询权限, 新建和编辑使用对应的独立权限. 模块语言包的 `permissionLabels` 向角色授权树提供组名和操作名, 键与 Schema 的 `AppPermission` 对应. 附加业务动作由项目按业务语义实现.
 
+当实体与模块同名或与系统类型重名时, 生成的创建/编辑请求和 GraphQL 查询/变更通过命名空间内的类型别名引用实体. 例如模块和实体都叫 `Product` 时, 已生成项目可在各文件的 `namespace Acme.Product.Core.Requests;` 或 `namespace Acme.Product.Core.Gql;` 下方添加 `using Product = global::Acme.Product.Core.Entities.Product;`. 保留 GraphQL 源码顶部的 `using Acme.Product.Core.Entities;` 以便调用 `uow.Create`. 追加字段时, CLI 保留这些区段外的源码.
+
 生成的列表页通过 `#headerAction` 提供有权限的新建入口. `form[filters]` 内的 `geex-filter-bar` 提供查询/重置. 生成的 `loadPage(params)` 返回分页数据. `list-page-layout` 通过 `[selection]` 共用表头本页勾选/跨页全选/清空选择和所选行 XLSX 导出. 独立编辑页使用 `EditPageLayoutComponent`, 返回位于页头右侧, 保存和 `editActions` 位于表单下方. 页面负责校验/权限/提交和返回.
 
-现有模块按[标准页面迁移说明](../geex-angular/README.md#standard-pages-in-v11)调整宿主维护的 HTML 和路由. `sync` 保留已有文件. 编辑页将操作名传给 `title`, 将已保存记录的名称传给 `recordName`. 页头按上级菜单 > 编辑操作 > 记录名排列, 末项作为标题. 生成的编辑页依次采用字符串字段 `name`/`title` 和记录 ID. 有详情路由时通过 `recordUrl` 链接到详情. 对照[审批事项](files/extensions/approval-flows/pages/inbox/list.page.html)接入扩展筛选和状态 Tab, 对照[审批详情](files/extensions/approval-flows/pages/inbox/detail.page.html)接入浮动进度栏. 简单表单参见[租户编辑](files/extensions/multi-tenant/components/tenant-edit/tenant-edit.component.html).
+现有模块按[标准页面迁移说明](../geex-angular/README.md#standard-pages-in-v11)调整宿主维护的 HTML 和路由. `sync` 保留已有文件. 编辑页将操作名传给 `title`, 将已保存记录的名称传给 `recordName`. 页头按上级菜单 > 编辑操作 > 记录名排列, 末项作为标题. 生成的编辑页按顺序取非空字符串 `name`/`title` 和记录 ID. 保存后若仍在编辑, 页面使用已保存的记录名和编辑校验规则, 保留提交后继续输入的内容. 创建专用字段在请求期间锁定. 追加字段后, `pages/edit.page.ts` 的 `geex:recordName` 区段与首次生成的取值顺序一致. 对缺少此标记的旧页面, CLI 只在原位置匹配到原生成的默认标题时补上标记并更新标题, 手工定制的标题由项目维护. 有详情路由时通过 `recordUrl` 链接到详情. 对照[审批事项](files/extensions/approval-flows/pages/inbox/list.page.html)接入扩展筛选和状态 Tab, 对照[审批详情](files/extensions/approval-flows/pages/inbox/detail.page.html)接入浮动进度栏. 简单表单参见[租户编辑](files/extensions/multi-tenant/components/tenant-edit/tenant-edit.component.html).
 
 | 声明 | 行为 |
 | --- | --- |
@@ -97,4 +101,8 @@ pnpm --dir client/admin/ClientApp geex generate contracts/inventory.json
 
 向 `fields` 末尾追加字段后执行同一命令. 将源契约和 `.geex/business/inventory.json` 一并提交. 生成器仅维护标记为 `geex:` 的字段区段, 项目在区段外维护业务逻辑. 当需要更新的区段有本地修改/锚点缺失或已有字段定义被改写时, 命令报告冲突, 本次操作不写入任何文件. 字段重命名/删除和存量数据迁移由项目显式处理. 新增必填字段时应先核对存量数据的取值来源.
 
-每次编辑使用详情返回的 `revision`. 发生 HTTP 409 时保留用户输入, 重新读取最新记录供用户核对. 保存后从宿主重新查询版本. 生成器不会为已有集合补写版本值.
+首次编辑提交详情加载时的 `revision`. 创建和编辑的响应可能早于事务提交, 其中的版本可能为空或仍是旧值. 写入成功后页面保留返回的记录和 ID. 只有留在同一页再次保存时, 才按 ID 跳过缓存读取最新详情. 若记录与上次写入返回的详情在版本以外的字段上保持一致, 页面才使用回读的版本继续编辑. 正常保存并退出无需额外查询权限.
+
+若回读失败/记录不存在/版本为空, 则页面保留草稿并停止提交. 核实查询权限和记录状态后可在当前页重试. 若回读的字段已变化或服务端返回 HTTP 409, 则页面保留输入并提示冲突. 请另开详情核对最新记录后再合并修改.
+
+已生成模块的 `pages/edit.page.ts` 在字段区段外由项目维护. 升级时对照新生成的页面, 在 `showRecord` 标记待回读的版本, 在编辑和其他带版本的业务动作前调用 `revisionFor`. 生成器不会为已有集合补写版本值.

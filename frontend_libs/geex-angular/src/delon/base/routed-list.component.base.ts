@@ -2,7 +2,7 @@ import { Component, computed, inject, signal } from "@angular/core";
 import { takeUntilDestroyed } from "@angular/core/rxjs-interop";
 import { GeexTabPolicy } from "../router/geex-tab-policy";
 import { ListInvalidation } from "../router/geex-tab.service";
-import { FormControl, FormGroup } from "@angular/forms";
+import { addDays, startOfDay } from "date-fns";
 import { STChange } from "@delon/abc/st";
 import type { Apollo, TypedDocumentNode } from "apollo-angular";
 import type { BatchOperationName } from "../../mutation";
@@ -92,6 +92,14 @@ export abstract class RoutedListComponent<
     this.data.set(items);
   }
 
+  /** Date-only pickers describe whole local days, including days that cross a clock change. */
+  protected dateRangeFilter([start, end]: readonly Date[]): { gte?: Date; lt?: Date } {
+    return {
+      ...(start && { gte: startOfDay(start) }),
+      ...(end && { lt: addDays(startOfDay(end), 1) }),
+    };
+  }
+
   override reset(): void {
     this.paramsForm.reset({ ...this.defaultParams, ps: this.params().ps }, { emitEvent: false });
     this.search();
@@ -143,16 +151,12 @@ export abstract class RoutedListComponent<
   }
 
   protected onTableSort(args: STChange): void {
-    const thisSortName = (args.sort!.column as any)["indexKey"];
-    let sorts = (args.sort!.map as any)["sort"].split("-").map((x: string) => x.split("."));
-    const thisSort = sorts.find((x: string[]) => x[0] == thisSortName);
-    if (thisSort) {
-      sorts = sorts.filter((x: string[]) => x !== thisSort);
-    }
-    sorts.push(thisSort);
-    sorts = sorts.filter((x: string[] | undefined) => x != undefined && x[0] != "");
-    const sortsForm = new FormGroup(Object.fromEntries(sorts.map((x: string[]) => [x[0], new FormControl(x[1])])));
-    this.paramsForm.setControl("sort", sortsForm as any);
+    const map = args.sort?.map ?? {};
+    const entries = map["sort"] == null
+      ? Object.entries(map)
+      : map["sort"].split("-").filter(Boolean).map(pair => pair.split("."));
+    // Keep one control so route restoration can replace the entire set of sort keys.
+    this.paramsForm.get("sort")?.setValue(entries.length ? Object.fromEntries(entries) : this.defaultParams.sort);
     this.search();
   }
 

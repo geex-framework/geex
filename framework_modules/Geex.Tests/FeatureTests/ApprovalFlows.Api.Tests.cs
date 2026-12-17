@@ -10,14 +10,69 @@ using Geex.Extensions.Messaging.Core.Entities;
 using Geex.MultiTenant;
 using Microsoft.Extensions.DependencyInjection;
 using Shouldly;
+using MediatX;
+using Volo.Abp.DependencyInjection;
 
 namespace Geex.Tests.FeatureTests;
+
+public sealed class ApprovalFinishFailure : IEventHandler<ApprovalFlowFinishEvent>, ITransientDependency
+{
+    public Task Handle(ApprovalFlowFinishEvent eventData, CancellationToken cancellationToken)
+        => eventData.ApprovalFlow.Name == nameof(ApprovalFinishFailure)
+            ? Task.FromException(new InvalidOperationException(nameof(ApprovalFinishFailure)))
+            : Task.CompletedTask;
+}
 
 [Collection(nameof(TestsCollection))]
 public class ApprovalFlowsApiTests : TestsBase
 {
     public ApprovalFlowsApiTests(TestApplicationFactory factory) : base(factory)
     {
+    }
+
+    [Fact]
+    public async Task AssociatedApprovalRollsBackWhenFinishEventFails()
+    {
+        string flowId;
+        string nodeId;
+        string entityId;
+        using (var setup = ScopedService.CreateScope())
+        {
+            using var actor = setup.ServiceProvider.GetRequiredService<ICurrentUser>().Change(GeexConstants.SuperAdminId);
+            var work = setup.ServiceProvider.GetRequiredService<IUnitOfWork>();
+            var entity = work.Attach(new LifecycleApprovalEntity());
+            entityId = entity.Id;
+            var flow = new ApprovalFlow(new CreateApprovalFlowRequest
+            {
+                Name = nameof(ApprovalFinishFailure),
+                AssociatedEntityId = entity.Id,
+                AssociatedEntityType = LifecycleAssociatedEntityType.Lifecycle,
+                Nodes = [new ApprovalFlowNodeData { Name = "Review", AuditUserId = GeexConstants.SuperAdminId }],
+            }, work);
+            await flow.Start();
+            await work.SaveChanges();
+            flowId = flow.Id;
+            nodeId = flow.ActiveNode!.Id;
+        }
+        using (var scope = ScopedService.CreateScope())
+        {
+            using var actor = scope.ServiceProvider.GetRequiredService<ICurrentUser>().Change(GeexConstants.SuperAdminId);
+            var work = scope.ServiceProvider.GetRequiredService<IUnitOfWork>();
+            await work.Query<ApprovalFlowNode>().Single(x => x.Id == nodeId).Approve("Approved");
+            var failure = await Assert.ThrowsAsync<InvalidOperationException>(() => work.SaveChanges());
+            failure.Message.ShouldBe(nameof(ApprovalFinishFailure));
+            await Assert.ThrowsAsync<InvalidOperationException>(() => work.SaveChanges());
+        }
+        using var check = ScopedService.CreateScope();
+        using var auditor = check.ServiceProvider.GetRequiredService<ICurrentUser>().Change(GeexConstants.SuperAdminId);
+        var saved = check.ServiceProvider.GetRequiredService<IUnitOfWork>();
+        var current = saved.Query<ApprovalFlow>().Single(x => x.Id == flowId);
+        current.Status.ShouldBe(ApprovalFlowStatus.Processing);
+        current.ActiveNode!.Id.ShouldBe(nodeId);
+        saved.Query<LifecycleApprovalEntity>().Single(x => x.Id == entityId).ApproveStatus.ShouldBe(ApproveStatus.Submitted);
+        saved.Query<ApprovalFlowNodeLog>().Any(x => x.ApprovalFlowNodeId == nodeId
+            && (x.LogType == ApprovalFlowNodeLogType.Approve || x.LogType == ApprovalFlowNodeLogType.FlowFinished)).ShouldBeFalse();
+        saved.Query<Message>().Any(x => x.Title.Contains(nameof(ApprovalFinishFailure)) && x.Title.Contains("审批完成")).ShouldBeFalse();
     }
 
     [Fact]

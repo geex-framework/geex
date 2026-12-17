@@ -63,6 +63,136 @@ test("installs a single business menu, protected children, operations and the ho
   }
 });
 
+async function productEditor() {
+  const code = { ...name, name: "Code", edit: "omit" };
+  const tree = await run(host(), { ...spec, fields: [name, { ...amount, create: "required" }, code] });
+  const source = tree.readText(root + "/inventory/pages/edit.page.ts");
+  const editor = source.slice(source.indexOf("function editable"), source.indexOf("@Component"))
+    + source.slice(source.indexOf("export class ProductEditPage"));
+  const script = ts.transpileModule(editor, {
+    compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 },
+  }).outputText;
+  class FormControl {
+    constructor(value, validators) { this.value = value; this.setValidators(validators); }
+    setValidators(validators) { this.validator = validators?.length ? validators : null; }
+    updateValueAndValidity() {}
+  }
+  const sandbox = {
+    exports: {}, RoutedEditComponent: class {}, FormControl, Validators: { required: "required", pattern: String },
+    createProduct: "create", editProduct: "edit", productById: "byId",
+    changedFields: (original, current) => Object.fromEntries(Object.entries(current).filter(([k, v]) => original[k] !== v)),
+  };
+  require("node:vm").runInNewContext(script, sandbox);
+  const page = new sandbox.exports.ProductEditPage();
+  const params = {}, saved = { id: "1", name: "First", amount: 10, code: "A", revision: "" };
+  let title, bound = 0;
+  Object.assign(page, {
+    I18N: { Inventory: { createTitle: "New" }, Geex: { http: { status: { 404: "Missing", 409: "Conflict" }, unknown: "Failed" } } },
+    params: () => params, title: { set: name => title = name },
+    fb: { build: controls => ({ controls, valid: true, updateValueAndValidity() {} }) },
+    bindForm: form => { page.entityForm = form; bound++; },
+    draft: { save: submit => submit(saved, saved) }, msgSrv: { success() {} },
+    apollo: { query: () => ({ firstValuePromise: async () => ({ data: { productById: { ...saved, revision: "r1" } } }) }) },
+    mutation: { pending: () => false, run: async () => {
+      page.entityForm.controls.name.value = "Next draft";
+      return { createProduct: { ...saved }, editProduct: { ...saved, name: "Second" } };
+    } },
+  });
+  return { page, params, saved, tree, title: () => title, bound: () => bound };
+}
+
+test("a successful save refreshes the record title and edit rules without resetting newer form values", async () => {
+  const { page, params, tree, title, bound } = await productEditor();
+  await page.onRouted(params);
+  assert.ok(page.entityForm.controls.amount.validator);
+  await page.submit();
+  assert.equal(title(), "First");
+  assert.equal(page.entityForm.controls.amount.validator, null);
+  assert.equal(page.entityForm.controls.code.validator, null);
+  assert.equal(page.entityForm.controls.name.value, "Next draft");
+  assert.equal(bound(), 1);
+  await page.submit();
+  assert.equal(title(), "Second");
+  assert.equal(bound(), 1);
+  assert.match(tree.readText(root + "/inventory/pages/edit.page.html"), /@if \(!entity\).*inert.*draft\.pending\(\)/);
+});
+
+test("a retained draft reads the committed revision only before its next edit", async () => {
+  const { page, params, saved } = await productEditor();
+  const writes = [], reads = [];
+  let original, value = saved, stored;
+  page.draft.save = async submit => { if (await submit(value, original)) original = value; };
+  page.apollo.query = options => {
+    reads.push([options.query, options.variables.id, options.fetchPolicy]);
+    return { firstValuePromise: async () => ({ data: { productById: stored } }) };
+  };
+  page.mutation.run = async (op, { request }) => {
+    writes.push([op, { ...request }]);
+    const result = { ...saved, ...stored, ...request };
+    stored = { ...result, revision: "r" + writes.length };
+    return { createProduct: result, editProduct: result };
+  };
+  await page.onRouted(params);
+  await page.submit();
+  assert.equal(page.entity.id, saved.id);
+  assert.deepEqual(reads, []);
+  value = { ...saved, name: "Second", amount: null };
+  await page.submit();
+  assert.deepEqual(writes[1], ["edit", { id: "1", revision: "r1", name: "Second", amount: null }]);
+  value = { ...value, amount: 0 };
+  await page.submit();
+  assert.deepEqual(writes[2], ["edit", { id: "1", revision: "r2", amount: 0 }]);
+  assert.deepEqual(reads, [["byId", "1", "no-cache"], ["byId", "1", "no-cache"]]);
+
+  params.id = "1";
+  await page.onRouted(params);
+  stored = { ...stored, revision: "concurrent" };
+  await page.submit();
+  assert.equal(writes[3][1].revision, "r3", "the first edit uses the routed detail's original version");
+  assert.equal(reads.length, 3);
+});
+
+test("a failed or conflicting read keeps the created record and draft for retry", async () => {
+  const { page, params, saved } = await productEditor();
+  await page.onRouted(params);
+  await page.submit();
+  const form = page.entityForm, writes = [], messages = [];
+  page.msgSrv.error = text => messages.push(text);
+  page.mutation.run = async (op, { request }) => { writes.push([op, request.revision]); };
+  const current = { ...saved, revision: "r1" };
+  for (const item of [new Error("forbidden"), null, saved, { ...current, code: "B" }, { ...current, amount: 0 }]) {
+    page.apollo.query = () => ({ firstValuePromise: async () => {
+      if (item instanceof Error) throw item;
+      return { data: { productById: item } };
+    } });
+    await page.submit();
+    assert.deepEqual(writes, []);
+    assert.equal(page.entity.id, "1");
+    assert.equal(page.entityForm, form);
+    assert.equal(form.controls.name.value, "Next draft");
+  }
+  assert.deepEqual(messages, ["Missing", "Failed", "Conflict", "Conflict"]);
+  page.apollo.query = () => ({ firstValuePromise: async () => ({ data: { productById: current } }) });
+  await page.submit();
+  assert.deepEqual(writes, [["edit", "r1"]]);
+});
+
+test("keeps text search distinct from zero and false in direct links and older filter sections", async () => {
+  const active = { ...name, name: "Active", type: "bool" };
+  const file = root + "/inventory/pages/list.page.ts";
+  const complete = { ...spec, fields: [name, amount, active] };
+  const current = (await run(host(), complete)).readText(file);
+  assert.match(current, /name: \{ position: "queryParams", default: null, type: "string" \}/);
+  for (const key of ["amount", "active"]) {
+    assert.ok(current.includes(`${key}: { position: "queryParams", default: null }`));
+    assert.ok(current.includes(`${key}: params.${key} ?? undefined,`));
+  }
+  const tree = await run(host(), { ...spec, fields: [name, amount] });
+  tree.overwrite(file, tree.readText(file)
+    .replace(', type: "string"', ''));
+  assert.equal((await run(tree, complete)).readText(file), current);
+});
+
 test("aligns generated identifiers, quantities and flags without changing their displayed values", async () => {
   const quantity = { ...amount, name: "Quantity", type: "int" };
   const active = { ...name, name: "Active", type: "bool" };
@@ -95,6 +225,68 @@ test("appending fields preserves business code and synchronizes query, display, 
   for (const file of result.files) assert.equal(again.readText(file), result.readText(file), file);
 });
 
+test("binds generated requests and GraphQL references to the entity inside the consuming namespace", async () => {
+  for (const entity of ["Inventory", "Type", "Task"]) {
+    const tree = await run(host(), { ...spec, entity });
+    for (const file of ["Abstractions/Requests/Create" + entity + ".Request.cs",
+      "Abstractions/Requests/Edit" + entity + ".Request.cs", "Gql/" + entity + ".Query.cs", "Gql/" + entity + ".Mutation.cs"]) {
+      const source = tree.readText(server + "/" + file);
+      const scope = file.startsWith("Gql/") ? "Gql" : "Requests";
+      const binding = "using " + entity + " = global::Acme.Inventory.Core.Entities." + entity + ";";
+      assert.ok(source.includes("namespace Acme.Inventory.Core." + scope + ";\n\n" + binding), file);
+      if (file.endsWith(".Mutation.cs")) assert.match(source, /using Acme\.Inventory\.Core\.Entities;/);
+    }
+  }
+});
+
+test("appending string titles matches a fresh editor and upgrades only the original unmarked title", async () => {
+  const file = root + "/inventory/pages/edit.page.ts";
+  const title = { ...name, name: "Title", create: "optional", edit: "clearable" };
+  const initial = { ...spec, fields: [amount] };
+  const withTitle = { ...spec, fields: [amount, title] };
+  const both = { ...spec, fields: [amount, title, name] };
+  const fresh = await run(host(), both);
+  const expected = fresh.readText(file);
+  assert.match(expected, /this\.title\.set\(item\.name \|\| item\.title \|\| item\.id\)/);
+  for (const mode of ["generated", "legacy", "custom"]) {
+    let tree = await run(host(), initial);
+    if (mode !== "generated") {
+      const source = tree.readText(file).replace(/^ *\/\/ <\/?geex:recordName>\n/gm, "");
+      tree.overwrite(file, mode === "custom" ? source.replace("this.title.set(item.id)", "this.title.set(display(item))") : source);
+    }
+    tree = await run(tree, withTitle);
+    if (mode !== "custom") assert.match(tree.readText(file), /this\.title\.set\(item\.title \|\| item\.id\)/);
+    tree = await run(tree, both);
+    if (mode === "custom") assert.match(tree.readText(file), /this\.title\.set\(display\(item\)\)/);
+    else assert.equal(tree.readText(file), expected);
+    assert.equal((await run(tree, both)).readText(file), tree.readText(file));
+  }
+});
+
+test("upgrades only unmodified creation controls when extending an earlier editor", async () => {
+  const file = root + "/inventory/pages/edit.page.html";
+  const code = { ...name, name: "Code", edit: "omit" };
+  const next = { ...spec, fields: [name, code, amount] };
+  const expected = (await run(host(), next)).readText(file);
+  for (const custom of [false, true]) {
+    const tree = await run(host(), { ...spec, fields: [name, code] });
+    const old = tree.readText(file).replace(` [attr.inert]="draft.pending() ? '' : null"`, "");
+    tree.overwrite(file, custom ? old.replace("<nz-form-item>", "<nz-form-item class=\"local\">") : old);
+    if (custom) await assert.rejects(run(tree, next), /Local changes/);
+    else assert.equal((await run(tree, next)).readText(file), expected);
+  }
+});
+
+test("refuses to partially apply fields over a customized generated record name", async () => {
+  const file = root + "/inventory/pages/edit.page.ts";
+  const tree = await run(host(), { ...spec, fields: [amount] });
+  tree.overwrite(file, tree.readText(file).replace("this.title.set(item.id)", "this.title.set(display(item))"));
+  const snapshot = () => tree.files.filter(f => f !== "/contract.json").map(f => [f, tree.readText(f)]);
+  const original = snapshot();
+  await assert.rejects(run(tree, { ...spec, fields: [amount, name] }), /edit\.page\.ts.*recordName/);
+  assert.deepEqual(snapshot(), original);
+});
+
 test("reports a conflict in a later file without partially updating the server", async () => {
   const tree = await run(host());
   const html = `${root}/inventory/pages/edit.page.html`;
@@ -121,6 +313,10 @@ test("rejects generated name collisions before writing and allows contextual Typ
     [{ entity: "Edit" }, /Edit.*member/],
     [{ fields: [{ ...name, name: "Pi" }] }, /Pi.*pagination/],
     [{ fields: [{ ...name, name: "Ps" }] }, /Ps.*pagination/],
+    [{ fields: [{ ...amount, name: "Sort" }] }, /Sort.*sort/],
+    ...["Checked", "Disabled", "Expand", "ShowExpand", "ClassName"].map(key => [
+      { fields: [{ ...name, name: key, filter: false }, amount] }, new RegExp(key + ".*STData"),
+    ]),
   ]) {
     const tree = host();
     const sources = () => {
@@ -133,7 +329,15 @@ test("rejects generated name collisions before writing and allows contextual Typ
     assert.deepEqual(sources(), previous);
     assert.doesNotMatch(tree.readText("server/Acme.Core/Core.Module.cs"), /Inventory/);
   }
-  const result = await run(host(), { ...spec, entity: "Type", fields: [name, { ...amount, name: "Pi", filter: false }] });
+  const result = await run(host(), {
+    ...spec, entity: "Type",
+    fields: [
+      name, { ...amount, name: "Pi", filter: false }, { ...amount, name: "Sort", filter: false },
+      { ...name, name: "Checked", list: false }, { ...name, name: "Disabled", list: false },
+    ],
+  });
+  assert.match(result.readText(`${root}/inventory/pages/list.page.ts`), /index: "sort"/);
+  assert.match(result.readText(`${root}/inventory/pages/edit.page.ts`), /disabled: new FormControl/);
   assert.match(result.readText(`${root}/inventory/pages/list.page.ts`), /index: "pi"/);
 });
 

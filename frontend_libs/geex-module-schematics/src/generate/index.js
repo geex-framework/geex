@@ -10,6 +10,7 @@ const { clientFiles } = require("./client");
 const client = "client/admin/ClientApp/src/app/modules";
 const id = /^[A-Z][a-z][A-Za-z0-9]*$/;
 const members = ["Edit", "CheckRevision", "Mapping", "GraphType", "Revision"];
+const tableMetadata = new Set(["Checked", "Disabled", "Expand", "ShowExpand", "ClassName"]);
 const reserved = [...members, "Id", "CreatedOn", "ModifiedOn", "Version", "Delete", "Validate", "Uow", "Constructor", "TypeName"];
 
 function check(condition, message) {
@@ -43,6 +44,8 @@ function validate(spec) {
     const { name, type, label, create, edit, list, filter } = field;
     check(typeof name === "string" && id.test(name) && strings.classify(strings.dasherize(name)) === name && !names.has(name.toLowerCase()), `Invalid, duplicate or reserved field: ${name}`);
     check(!filter || !["Pi", "Ps"].includes(name), `Filter ${name} conflicts with list pagination.`);
+    check(!filter || name !== "Sort", `Filter ${name} conflicts with list sorting.`);
+    check(!list || !tableMetadata.has(name), `Column ${name} conflicts with STData row metadata.`);
     names.add(name.toLowerCase());
     check(typeof label === "string" && label.trim(), `Missing label for ${name}`);
     check(["string", "decimal", "int", "bool"].includes(type), `Unsupported field type: ${name}`);
@@ -87,7 +90,25 @@ function extend(tree, file, baseline, next) {
   const replacements = sections(next);
   for (const [name, before] of sections(baseline)) {
     const after = replacements.get(name);
+    if (name === "recordName" && !current.includes("geex:recordName>")) {
+      // Earlier editors used a single unmarked field. Only adopt the exact generated assignment in its original context.
+      const title = before.split("\n")[1].replace("item.name || item.title", "item.name");
+      const context = line => `    this.entity = item;\n${line}\n`;
+      const anchor = context(title);
+      const following = current.split(anchor);
+      if (following.length === 2 && /^    (?:this\.bindForm\(this\.fb\.build\(\{|const controls = \{)\n/.test(following[1]))
+        current = current.replace(anchor, () => context(after));
+      continue;
+    }
     if (before === after) continue;
+    if (!current.includes(before)) {
+      let legacy = before;
+      if (name === "controls" && file.endsWith("/edit.page.html"))
+        legacy = before.replaceAll(` [attr.inert]="draft.pending() ? '' : null"`, "");
+      if (name === "params" && file.endsWith("/list.page.ts"))
+        legacy = before.replaceAll(', type: "string"', "");
+      if (legacy !== before && current.split(legacy).length === 2) current = current.replace(legacy, () => before);
+    }
     check(after && current.split(before).length === 2 && current.split(`<geex:${name}>`).length === 2,
       `Local changes or missing anchor in ${file} <geex:${name}>. Reconcile before adding fields.`);
     current = current.replace(before, () => after);

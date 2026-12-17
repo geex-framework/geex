@@ -26,6 +26,12 @@ namespace Geex.Tests.SchemaTests.TestEntities
         public int Age { get; set; }
     }
 
+    public class ValidateParentInput
+    {
+        public HotChocolate.Optional<ValidateTestInput?> Contact { get; set; }
+        public ValidateTestInput[]? Members { get; set; }
+    }
+
     public class ValidateTestInputType : InputObjectType<ValidateTestInput>
     {
         protected override void Configure(IInputObjectTypeDescriptor<ValidateTestInput> descriptor)

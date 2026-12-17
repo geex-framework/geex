@@ -14,6 +14,8 @@ import { geex, passwordDigest, GeexEditDraft } from "@geexcode/geex-angular";
 
 type UserForm = Omit<Partial<CreateUserRequest>, "avatarFileId"> & { avatarFileId?: string | string[] | null };
 
+type UserDraft = Omit<UserForm, "password"> & { needsInitialPassword: boolean };
+
 function editableUserFields(value: UserForm) {
   const avatar = Array.isArray(value.avatarFileId) ? value.avatarFileId[0] : value.avatarFileId;
   return {
@@ -35,7 +37,7 @@ function editableUserFields(value: UserForm) {
 })
 export class UserEditPage extends RoutedComponent<{ id?: string }> {
   private readonly formInjector = inject(Injector);
-  readonly draft = new GeexEditDraft<UserForm>();
+  readonly draft = new GeexEditDraft<UserDraft>();
   readonly handover = signal<userHandoverItemsResult["userHandoverItems"] | null | undefined>(undefined);
   @ViewChild("sf") private sf?: SFComponent;
   override routeParamsMappings: RouteParamsMappings<{ id?: string }> = {
@@ -52,10 +54,8 @@ export class UserEditPage extends RoutedComponent<{ id?: string }> {
     this.title.set(id ? this.I18N.Identity.user.editTitle : this.I18N.Identity.user.createUser);
     this.createOrEditRequest.set(undefined);
     this.handover.set(undefined);
-    this.schema.properties!.username.readOnly = !!id;
-    this.schema.required = id ? ["username"] : ["password", "roleIds", "username"];
+    this.resetUserPasswordRequest.userId = undefined;
     if (id) {
-      this.resetUserPasswordRequest.userId = id;
       const res = await this.apollo
         .query({
           query: userById, fetchPolicy: "no-cache",
@@ -68,10 +68,7 @@ export class UserEditPage extends RoutedComponent<{ id?: string }> {
       if (params !== this.params()) return;
       if (!entity) return this.close();
       this.tenantCode = entity.tenantCode;
-      this.title.set(entity.username);
-      void this.checkHandover(entity.id);
-      this.createOrEditRequest.set({
-        id: entity.id,
+      this.showUser(entity.id, entity.username, {
         isEnable: entity.isEnable,
         deactivationDate: entity.deactivationDate,
         email: entity.email,
@@ -79,9 +76,10 @@ export class UserEditPage extends RoutedComponent<{ id?: string }> {
         phoneNumber: entity.phoneNumber,
         roleIds: entity.roleIds,
         orgCodes: entity.orgCodes,
-        username: entity.username,
-      } as Partial<EditUserRequest>);
+      });
     } else {
+      this.schema.properties!.username.readOnly = false;
+      this.schema.required = ["password", "roleIds", "username"];
       this.createOrEditRequest.set({
         email: undefined,
         orgCodes: [],
@@ -98,7 +96,8 @@ export class UserEditPage extends RoutedComponent<{ id?: string }> {
       const sf = this.sf;
       this.draft.bind(() => {
         const value: UserForm = sf.value;
-        return { ...editableUserFields(value), username: value.username, password: value.password };
+        // A new account starts without a password. Its presence is enough to protect that draft.
+        return { ...editableUserFields(value), username: value.username, needsInitialPassword: !this.id() && !value.password };
       });
     }, { injector: this.formInjector });
   }
@@ -185,6 +184,16 @@ export class UserEditPage extends RoutedComponent<{ id?: string }> {
     };
   }
 
+  private showUser(id: string, username: string, fields: UserForm): void {
+    this.id.set(id);
+    this.resetUserPasswordRequest.userId = id;
+    this.schema.properties!.username.readOnly = true;
+    this.schema.required = ["username"];
+    this.title.set(username);
+    this.createOrEditRequest.set({ ...fields, username });
+    void this.checkHandover(id);
+  }
+
   private async checkHandover(userId: string) {
     try {
       const { data } = await this.apollo.query({
@@ -197,11 +206,15 @@ export class UserEditPage extends RoutedComponent<{ id?: string }> {
   }
 
   async close(): Promise<void> {
-    await this.tabs.closeCurrent({ fallbackUrl: "/identity/user" });
+    await this.tabs.closeCurrent({ source: this.route, fallbackUrl: "/identity/user" });
   }
 
   async submit(): Promise<void> {
-    if (!this.sf?.valid || this.mutation.pending()) return;
+    const sf = this.sf;
+    if (!sf?.valid || this.mutation.pending()) return;
+    const params = this.params();
+    const sourceUrl = this.router.url;
+    let createdAway = false;
     await this.draft.save(async (value, original) => {
       const id = this.id();
       const fields = editableUserFields(value);
@@ -210,16 +223,28 @@ export class UserEditPage extends RoutedComponent<{ id?: string }> {
         if (!await this.mutation.run(editUser, { request }, data => data.editUser?.id === id)) return false;
         this.msgSrv.success(this.I18N.Identity.user.updateSuccess);
       } else {
-        if (!value.username || !value.password) return false;
-        const request: CreateUserRequest = { ...fields, username: value.username, password: passwordDigest(value.password) };
-        const result = await this.mutation.run(createUser, { request }, data => !!data.createUser?.id);
-        if (!result) return false;
-        this.id.set(result.createUser.id);
-        this.resetUserPasswordRequest.userId = result.createUser.id;
-        this.msgSrv.success(this.I18N.Identity.user.createSuccess);
+        if (!value.username || !sf.value.password) return false;
+        const request: CreateUserRequest = { ...fields, username: value.username, password: passwordDigest(sf.value.password) };
+        sf.setDisabled("/username", true).setDisabled("/password", true);
+        try {
+          const result = await this.mutation.run(createUser, { request }, data => !!data.createUser?.id);
+          if (!result) return false;
+          if (this.sf !== sf || this.params() !== params) return true;
+          // SF rebuilds on formData changes. Preserve edits made after the submitted snapshot.
+          const { password: _, ...current } = sf.value;
+          this.showUser(result.createUser.id, value.username, current);
+          sf.setValue("/password", undefined);
+          createdAway = this.router.url !== sourceUrl;
+          this.msgSrv.success(this.I18N.Identity.user.createSuccess);
+        } finally {
+          if (!this.id() && this.sf === sf && this.params() === params) {
+            sf.setDisabled("/username", false).setDisabled("/password", false);
+          }
+        }
       }
       return true;
     }, "/identity/user");
+    if (createdAway && !this.draft.dirty) await this.close();
   }
 
   showModal() {

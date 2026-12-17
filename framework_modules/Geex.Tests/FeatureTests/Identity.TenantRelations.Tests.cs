@@ -1,8 +1,10 @@
+using Geex.Extensions.Authentication;
 using Geex.Extensions.Identity;
 using Geex.Extensions.Identity.Core.Entities;
 using Geex.Extensions.Identity.Requests;
 using Geex.MultiTenant;
 using Microsoft.Extensions.DependencyInjection;
+using MongoDB.Driver;
 using Shouldly;
 
 namespace Geex.Tests.FeatureTests;
@@ -41,6 +43,44 @@ public sealed class IdentityTenantRelationsTests(TestApplicationFactory factory)
         var saved = uow.Query<IUser>().Single(x => x.Id == member.Id);
         saved.OrgCodes.ShouldBe(codes);
         saved.RoleIds.ShouldBe([member.RoleId]);
+    }
+
+    [Fact]
+    public async Task NoHttpIdentityKeepsOrganizationAndTenantFilters()
+    {
+        async Task<string> Create(string tenantCode, string? orgCode)
+        {
+            using var scope = RootService.CreateScope();
+            using var tenant = scope.ServiceProvider.GetRequiredService<ICurrentTenant>().Change(tenantCode);
+            var work = scope.ServiceProvider.GetRequiredService<IUnitOfWork>();
+            var entity = work.Attach(new FlowSubmitTestEntity { OrgCode = orgCode });
+            await work.SaveChanges();
+            return entity.Id;
+        }
+
+        var local = Code();
+        var shared = await Create(local, null);
+        var restricted = await Create(local, Code());
+        var foreign = await Create(Code(), null);
+        var ids = new[] { shared, restricted, foreign };
+
+        using var read = RootService.CreateScope();
+        using var context = read.ServiceProvider.GetRequiredService<ICurrentTenant>().Change(local);
+        var user = read.ServiceProvider.GetRequiredService<ICurrentUser>();
+        var uow = read.ServiceProvider.GetRequiredService<IUnitOfWork>();
+        string[] VisibleIds() => uow.Query<FlowSubmitTestEntity>().Where(x => ids.Contains(x.Id))
+            .Select(x => x.Id).ToArray();
+
+        user.ClaimsIdentity.ShouldBeNull();
+        string[] asAdmin;
+        using (user.Change(GeexConstants.SuperAdminId))
+            asAdmin = VisibleIds();
+        var restored = VisibleIds();
+        await TestExtensions.WriteBusinessEvidence(nameof(NoHttpIdentityKeepsOrganizationAndTenantFilters),
+            new { shared, restricted, foreign, asAdmin, restored });
+        asAdmin.ShouldBe([shared, restricted], ignoreOrder: true);
+        restored.ShouldBe([shared]);
+        user.GetOrgCodes().ShouldBeEmpty();
     }
 
     [Fact]
@@ -223,5 +263,102 @@ public sealed class IdentityTenantRelationsTests(TestApplicationFactory factory)
         uow.Query<IOrg>().Single(o => o.Id == b.ChildId).Code.ShouldBe(code + ".leaf");
         Verify(a, next, next + ".leaf");
         Verify(b, code, code + ".leaf");
+    }
+
+    [Fact]
+    public async Task HostUserHistoryIncludesChangesWithoutTenantField()
+    {
+        var member = await Seed(Code(), "");
+        using var client = SuperAdminClient;
+        var (edited, _) = await client.PostGqlRequest("""
+            mutation($id: String!) { editUser(request: { id: $id, isEnable: false }) { id isEnable } }
+            """, new { id = member.Id });
+        edited["errors"].ShouldBeNull();
+        edited["data"]!["editUser"]!["isEnable"]!.GetValue<bool>().ShouldBeFalse();
+        using (var scope = RootService.CreateScope())
+        {
+            var db = scope.ServiceProvider.GetRequiredService<IUnitOfWork>().DbContext;
+            var changed = await db.Collection<UserChangeRecord>().UpdateOneAsync(x => x.UserId == member.Id,
+                Builders<UserChangeRecord>.Update.Unset(x => x.TenantCode));
+            changed.ModifiedCount.ShouldBe(1);
+        }
+
+        var (response, _) = await client.PostGqlRequest("""
+            query($id: String!) {
+                userChangeRecords(userId: $id) { totalCount items { userId changes { key } } }
+            }
+            """, new { id = member.Id });
+        response["errors"].ShouldBeNull();
+        var history = response["data"]!["userChangeRecords"]!;
+        await TestExtensions.WriteBusinessEvidence(nameof(HostUserHistoryIncludesChangesWithoutTenantField),
+            new { member.Id, history });
+        history["totalCount"]!.GetValue<int>().ShouldBe(1);
+        var item = history["items"]!.AsArray().Single()!;
+        item["userId"]!.GetValue<string>().ShouldBe(member.Id);
+        item["changes"]!.AsArray().Single()!["key"]!.GetValue<string>().ShouldBe("isEnable");
+    }
+
+    [Fact]
+    public async Task LegacyHostRoleCodeCannotBeCreatedTwice()
+    {
+        var roleCode = Code();
+        using (var scope = RootService.CreateScope())
+        {
+            var work = scope.ServiceProvider.GetRequiredService<IUnitOfWork>();
+            var role = work.Attach(new Role(roleCode));
+            await work.SaveChanges();
+            var changed = await work.DbContext.Collection<Role>().UpdateOneAsync(x => x.Id == role.Id,
+                Builders<Role>.Update.Unset(x => x.TenantCode));
+            changed.ModifiedCount.ShouldBe(1);
+        }
+
+        using var client = SuperAdminClient;
+        var (response, _) = await client.PostGqlRequest("""
+            mutation($roleCode: String!) { createRole(request: { roleCode: $roleCode, roleName: "Duplicate" }) { id } }
+            """, new { roleCode }, ignoreError: true);
+        using var read = RootService.CreateScope();
+        var names = read.ServiceProvider.GetRequiredService<IUnitOfWork>().Query<IRole>()
+            .Where(x => x.Code == roleCode).Select(x => x.Name).ToList();
+        var error = response["errors"]?[0];
+        await TestExtensions.WriteBusinessEvidence(nameof(LegacyHostRoleCodeCannotBeCreatedTwice),
+            new { roleCode, names, code = error?["extensions"]?["code"] });
+        names.ShouldBe([roleCode]);
+        error!["extensions"]!["code"]!.GetValue<string>().ShouldBe("VALIDATION_ERROR");
+        error["message"]!.GetValue<string>().ShouldContain("角色重复");
+    }
+
+    [Fact]
+    public async Task SettingDefaultRoleChangesOnlyTheSelectedTenant()
+    {
+        async Task<string> CreateRole(string tenant, bool isDefault)
+        {
+            using var scope = RootService.CreateScope();
+            using var tenantScope = scope.ServiceProvider.GetRequiredService<ICurrentTenant>().Change(tenant);
+            var work = scope.ServiceProvider.GetRequiredService<IUnitOfWork>();
+            var role = await work.Request(new CreateRoleRequest { RoleCode = Code(), RoleName = Code(), IsDefault = isDefault });
+            await work.SaveChanges();
+            return role.Id;
+        }
+
+        var tenant = Code();
+        var previous = await CreateRole(tenant, true);
+        var selected = await CreateRole(tenant, false);
+        var foreign = await CreateRole(Code(), true);
+        using var admin = SuperAdminClient;
+        var (response, _) = await admin.PostGqlRequest("""
+            mutation($roleId: String!) { setRoleDefault(request: { roleId: $roleId }) }
+            """, new { roleId = selected });
+        response["errors"].ShouldBeNull();
+        response["data"]!["setRoleDefault"]!.GetValue<bool>().ShouldBeTrue();
+
+        using var read = RootService.CreateScope();
+        var ids = new[] { previous, selected, foreign };
+        var roles = read.ServiceProvider.GetRequiredService<IUnitOfWork>().Query<IRole>()
+            .Where(x => ids.Contains(x.Id)).ToList().ToDictionary(x => x.Id, x => x.IsDefault);
+        await TestExtensions.WriteBusinessEvidence(nameof(SettingDefaultRoleChangesOnlyTheSelectedTenant),
+            new { previous, selected, foreign, roles });
+        roles[previous].ShouldBeFalse();
+        roles[selected].ShouldBeTrue();
+        roles[foreign].ShouldBeTrue();
     }
 }

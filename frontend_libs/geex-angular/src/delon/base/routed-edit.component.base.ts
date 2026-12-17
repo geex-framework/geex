@@ -4,7 +4,7 @@ import { ReuseTabService } from "@delon/abc/reuse-tab";
 import { cloneDeep, isEqual } from "lodash-es";
 import { NzMessageService } from "ng-zorro-antd/message";
 import { NzModalService } from "ng-zorro-antd/modal";
-import { GeexTabService, ListInvalidation } from "../router/geex-tab.service";
+import { GeexTabService, isRouteActive, ListInvalidation } from "../router/geex-tab.service";
 import { GEEX_I18N } from "../tokens";
 import { GeexHint, GeexTypedFormGroup } from "../types";
 import { confirmDiscard } from "./form-modal";
@@ -58,27 +58,28 @@ export class GeexEditDraft<T extends object> {
     return this.confirmation;
   }
 
-  async save(execute: (submitted: T, original: T) => Promise<boolean>, fallbackUrl: string): Promise<void> {
+  /** For a partially completed write, return the full confirmed snapshot to update the baseline without closing. */
+  async save(execute: (submitted: T, original: T) => Promise<boolean | { saved: T }>, fallbackUrl: string): Promise<void> {
     const binding = this.binding;
     if (!binding || this.pending()) return;
     const origin = this.lists.originKey;
     const submitted = cloneDeep(binding.read());
     this.saving.set(true);
     try {
-      if (!await execute(cloneDeep(submitted), cloneDeep(binding.baseline))) return;
+      const result = await execute(cloneDeep(submitted), cloneDeep(binding.baseline));
+      if (!result) return;
       if (origin) this.lists.saved.next(origin);
       if (this.lifetime.destroyed || binding !== this.binding) return;
-      binding.baseline = submitted;
+      binding.baseline = result === true ? submitted : cloneDeep(result.saved);
       if (this.dirty) return;
       binding.pristine?.();
+      if (result !== true) return;
     } finally {
       this.saving.set(false);
     }
 
     // A detached editor can finish in the background. Never navigate a different tab.
-    let active: ActivatedRoute | null = this.router.routerState.root;
-    while (active && active !== this.route) active = active.firstChild;
-    if (active && !this.router.currentNavigation()) {
+    if (isRouteActive(this.router, this.route) && !this.router.currentNavigation()) {
       await this.tabs.closeCurrent({ fallbackUrl, refreshOrigin: true });
     }
   }
@@ -105,6 +106,6 @@ export abstract class RoutedEditComponent<
   }
 
   async close(): Promise<void> {
-    await this.tabs.closeCurrent({ fallbackUrl: this.fallbackUrl });
+    await this.tabs.closeCurrent({ source: this.route, fallbackUrl: this.fallbackUrl });
   }
 }

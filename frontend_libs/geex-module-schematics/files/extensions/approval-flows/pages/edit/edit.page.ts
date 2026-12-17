@@ -1,6 +1,6 @@
 import { GeexEditDraft } from "@geexcode/geex-angular";
 import { EditPageLayoutComponent, GeexMutation, GeexTabService } from "@geexcode/geex-angular";
-import { ChangeDetectorRef, Component, inject, OnInit } from "@angular/core";
+import { Component, inject, OnInit, signal } from "@angular/core";
 import { FormArray, FormControl, FormGroup, Validators } from "@angular/forms";
 import { ActivatedRoute } from "@angular/router";
 import { GEEX_I18N } from "@geexcode/geex-angular";
@@ -32,7 +32,7 @@ export class ApprovalFlowTemplateEditPage implements OnInit {
   private readonly apollo = inject(Apollo);
   private readonly route = inject(ActivatedRoute);
   private readonly message = inject(NzMessageService);
-  private readonly cdr = inject(ChangeDetectorRef);
+  readonly loadState = signal<"loading" | "ready" | "failed">("loading");
   private readonly tabs = inject(GeexTabService);
   recordName = "";
   id = this.route.snapshot.paramMap.get("id");
@@ -53,6 +53,7 @@ export class ApprovalFlowTemplateEditPage implements OnInit {
 
   private bindDraft(): void {
     this.draft.bind(() => this.form.getRawValue(), () => this.form.markAsPristine());
+    this.loadState.set("ready");
   }
 
   get nodes(): FormArray {
@@ -60,12 +61,21 @@ export class ApprovalFlowTemplateEditPage implements OnInit {
   }
 
   async ngOnInit(): Promise<void> {
-    const tags = await this.apollo.query({ query: approvalFlowTags, fetchPolicy: "no-cache" }).firstValuePromise();
+    try {
+      await this.load();
+    } catch {
+      this.loadState.set("failed");
+    }
+  }
+
+  private async load(): Promise<void> {
+    const tags = await this.apollo
+      .query({ query: approvalFlowTags, fetchPolicy: "no-cache", errorPolicy: "none" })
+      .firstValuePromise();
     this.tags = tags.data.approvalFlowTags;
     if (!this.id) {
       this.nodes.push(createApprovalFlowNodeGroup("template"));
       this.bindDraft();
-      this.cdr.markForCheck();
       return;
     }
     const result = await this.apollo
@@ -73,12 +83,13 @@ export class ApprovalFlowTemplateEditPage implements OnInit {
         query: approvalFlowTemplateById,
         variables: { id: this.id },
         fetchPolicy: "no-cache",
+        errorPolicy: "none",
       })
       .firstValuePromise();
     const template = result.data.approvalFlowTemplateById;
     if (!template) {
       this.message.error(this.I18N.ApprovalFlows.notFound);
-      await this.tabs.closeCurrent({ fallbackUrl: "/approval-flows", refreshOrigin: true });
+      await this.tabs.closeCurrent({ source: this.route, fallbackUrl: "/approval-flows", refreshOrigin: true });
       return;
     }
     this.recordName = template.name;
@@ -114,14 +125,14 @@ export class ApprovalFlowTemplateEditPage implements OnInit {
       }
     }
     this.bindDraft();
-    this.cdr.markForCheck();
   }
 
   async cancel(): Promise<void> {
-    await this.tabs.closeCurrent({ fallbackUrl: "/approval-flows" });
+    await this.tabs.closeCurrent({ source: this.route, fallbackUrl: "/approval-flows" });
   }
 
   async submit(): Promise<void> {
+    if (this.loadState() !== "ready") return;
     if (this.saving() || this.form.invalid || !this.nodes.length) {
       this.form.markAllAsTouched();
       if (!this.saving()) {
@@ -155,6 +166,7 @@ export class ApprovalFlowTemplateEditPage implements OnInit {
         if (!result) return false;
         this.id = result.createApprovalFlowTemplate.id;
       }
+      this.recordName = value.name;
       this.message.success(this.I18N.ApprovalFlows.saveSuccess);
       return true;
     }, "/approval-flows");

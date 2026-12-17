@@ -1,5 +1,5 @@
 import { EditPageLayoutComponent, GeexMutation, GeexEditDraft, GeexTabService } from "@geexcode/geex-angular";
-import { ChangeDetectorRef, Component, inject, OnInit } from "@angular/core";
+import { Component, inject, OnInit, signal } from "@angular/core";
 import { FormArray, FormControl, FormGroup, Validators } from "@angular/forms";
 import { ActivatedRoute } from "@angular/router";
 import { GEEX_I18N } from "@geexcode/geex-angular";
@@ -24,7 +24,7 @@ export class InboxEditPage implements OnInit {
   private readonly apollo = inject(Apollo);
   private readonly route = inject(ActivatedRoute);
   private readonly message = inject(NzMessageService);
-  private readonly cdr = inject(ChangeDetectorRef);
+  readonly loadState = signal<"loading" | "ready" | "failed">("loading");
   private readonly tabs = inject(GeexTabService);
   flow?: ApprovalFlowDetail;
   id = this.route.snapshot.paramMap.get("id");
@@ -39,6 +39,7 @@ export class InboxEditPage implements OnInit {
 
   private bindDraft(): void {
     this.draft.bind(() => this.form.getRawValue(), () => this.form.markAsPristine());
+    this.loadState.set("ready");
   }
 
   get nodes(): FormArray {
@@ -48,8 +49,16 @@ export class InboxEditPage implements OnInit {
   readonly headerStatus = flowHeaderStatus;
 
   async ngOnInit(): Promise<void> {
+    try {
+      await this.load();
+    } catch {
+      this.loadState.set("failed");
+    }
+  }
+
+  private async load(): Promise<void> {
     if (!this.id) {
-      await this.tabs.closeCurrent({ fallbackUrl: "/approval-flows/inbox" });
+      await this.tabs.closeCurrent({ source: this.route, fallbackUrl: "/approval-flows/inbox" });
       return;
     }
     const result = await this.apollo
@@ -57,12 +66,13 @@ export class InboxEditPage implements OnInit {
         query: approvalFlowById,
         variables: { id: this.id },
         fetchPolicy: "no-cache",
+        errorPolicy: "none",
       })
       .firstValuePromise();
     const flow = result.data.approvalFlowById;
     if (!flow) {
       this.message.error(this.I18N.ApprovalFlows.notFound);
-      await this.tabs.closeCurrent({ fallbackUrl: "/approval-flows/inbox" });
+      await this.tabs.closeCurrent({ source: this.route, fallbackUrl: "/approval-flows/inbox" });
       return;
     }
     if (!flow.canEdit || !flow.canEditForm) {
@@ -99,7 +109,6 @@ export class InboxEditPage implements OnInit {
       }
     }
     this.bindDraft();
-    this.cdr.markForCheck();
   }
 
   private get fallbackUrl(): string {
@@ -107,10 +116,11 @@ export class InboxEditPage implements OnInit {
   }
 
   async cancel(): Promise<void> {
-    await this.tabs.closeCurrent({ fallbackUrl: this.fallbackUrl });
+    await this.tabs.closeCurrent({ source: this.route, fallbackUrl: this.fallbackUrl });
   }
 
   async submit(): Promise<void> {
+    if (this.loadState() !== "ready") return;
     if (this.saving() || !this.id || this.form.invalid || !this.nodes.length) {
       this.form.markAllAsTouched();
       if (!this.saving()) {
@@ -140,6 +150,7 @@ export class InboxEditPage implements OnInit {
         },
         data => data.editApprovalFlow?.id === id,
       ))) return false;
+      if (this.flow?.id === id) this.flow = { ...this.flow, name: value.name };
       this.message.success(this.I18N.ApprovalFlows.saveSuccess);
       return true;
     }, this.fallbackUrl);

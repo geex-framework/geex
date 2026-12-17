@@ -1,4 +1,3 @@
-using System;
 using Geex.Validation;
 using System.Diagnostics;
 using System.Text.Json.Nodes;
@@ -13,12 +12,6 @@ public partial class Setting : Entity<Setting>, ISetting
 {
     public Setting(SettingDefinition name, JsonNode? value, SettingScopeEnumeration scope, string? scopedKey = default)
     {
-        if (value is JsonValue jsonValue && jsonValue.TryGetValue<string>(out var strValue) &&
-            (strValue.StartsWith("{") || strValue.StartsWith("[")))
-        {
-            throw new InvalidOperationException("尝试存入字符串json?");
-        }
-
         Name = name;
         Value = value;
         Scope = scope;

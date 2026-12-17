@@ -6,6 +6,7 @@ const { SchematicTestRunner } = require("@angular-devkit/schematics/testing");
 const { toCamelAlias } = require("./index.js");
 const { version } = require("../../package.json");
 const vm = require("node:vm");
+const ts = require("typescript");
 
 const collectionPath = path.join(__dirname, "../collection.json");
 
@@ -17,13 +18,10 @@ describe("generated attachment upload flows", () => {
     const source = tree.read(`src/app/modules/blob-storage/${widget ? "widgets/upload/geex-upload.widget.ts" :
       "components/upload/geex-upload.component.ts"}`).toString("utf8");
     assert.match(source, /import \{ attachBlob \} from "@geexcode\/geex-extensions-blob-storage"/);
-    const callback = widget
-      ? source.slice(source.indexOf("  ngOnInit():"), source.indexOf("  private defaultStorageType"))
-        .replace("ngOnInit(): void", "ngOnInit()")
-        .replace(/ as GeexUploadWidgetSchema/g, "").replace(/: GeexUploadWidgetSchema/g, "")
-        .replace("args: NzUploadXHRArgs", "args")
-      : source.slice(source.indexOf("  uploadGeexBlobObject ="), source.indexOf("  private async fetchFilesByIds"))
-        .replace("(args: NzUploadXHRArgs): Subscription", "(args)");
+    const file = ts.createSourceFile("upload.ts", source, ts.ScriptTarget.Latest, true);
+    const memberName = widget ? "ngOnInit" : "uploadGeexBlobObject";
+    const callback = file.statements.find(ts.isClassDeclaration).members.find(member => member.name?.getText(file) === memberName);
+    assert.ok(callback, memberName);
     const calls = [], subscription = {}, empty = {};
     const storage = { defaultStorageType: "Db" };
     const context = {
@@ -38,7 +36,8 @@ describe("generated attachment upload flows", () => {
         } };
       },
     };
-    vm.runInNewContext(`class Upload { ${callback} }\nglobalThis.Upload = Upload;`, context);
+    const code = ts.transpile(`class Upload { ${callback.getText(file)} }\nglobalThis.Upload = Upload;`, { target: ts.ScriptTarget.ES2022 });
+    vm.runInNewContext(code, context);
     const instance = new context.Upload();
     let upload;
     if (widget) {
@@ -188,6 +187,25 @@ export const moduleI18nEnUS = {
 }
 
 describe("add-module schematic", () => {
+  it("protects customized overlay files when the module entry point is missing", async () => {
+    const runner = new SchematicTestRunner("geex-module-schematics", collectionPath);
+    const tree = createAppTree();
+    const registry = "src/app/modules/module-registry.ts";
+    const source = tree.readText(registry);
+    const labels = "src/app/modules/identity/i18n/zh-CN.ts";
+    const local = "export default { title: 'Custom' };";
+    tree.create(labels, local);
+    await assert.rejects(runner.runSchematic("add-module", { name: "identity" }, tree), /zh-CN\.ts/);
+    assert.equal(tree.readText(labels), local);
+    assert.equal(tree.readText(registry), source);
+    assert.equal(tree.exists(".geex/modules.json"), false);
+    assert.equal(tree.exists("src/app/modules/identity/index.ts"), false);
+
+    const forced = await runner.runSchematic("add-module", { name: "identity", overwrite: true }, tree);
+    assert.notEqual(forced.readText(labels), local);
+    assert.equal(forced.exists("src/app/modules/identity/index.ts"), true);
+  });
+
   it("uses the installed template and host version to add required packages", async () => {
     const runner = new SchematicTestRunner("geex-module-schematics", collectionPath);
     const app = createAppTree();
@@ -293,6 +311,23 @@ function pickModuleI18n(language) { return { Settings: settings.i18n[language] }
     assert.match(registry, /BlobStorage: blobStorage\.i18n\["en-US"\]/);
   });
 
+  it("registers a custom installation relative to the registry and preserves it on repeat", async () => {
+    const runner = new SchematicTestRunner("geex-module-schematics", collectionPath);
+    const options = { name: "purchases", path: "src/app/plugins" };
+    const tree = await runner.runSchematic("add-module", options, createAppTree());
+    const file = "src/app/modules/module-registry.ts";
+    const registry = tree.readText(file);
+    assert.ok(registry.includes('import * as purchases from "../plugins/purchases"'));
+    assert.ok(registry.includes('import("../plugins/purchases/purchases.routes")'));
+    assert.equal(tree.exists("src/app/plugins/purchases/purchases.routes.ts"), true);
+    const manifest = JSON.parse(tree.readText(".geex/modules.json"));
+    assert.equal(manifest.modules.purchases.path, "src/app/plugins/purchases");
+    const again = await runner.runSchematic("add-module", { ...options, overwrite: true }, tree);
+    assert.equal(again.readText(file), registry);
+    await assert.rejects(runner.runSchematic("add-module", { name: "purchases" }, again), /module-registry\.ts/);
+    assert.equal(again.readText(file), registry);
+  });
+
   it("installs blank fallback and preserves unrelated manifest data", async () => {
     const runner = new SchematicTestRunner("geex-module-schematics", collectionPath);
     const appTree = createAppTree();
@@ -335,6 +370,7 @@ function pickModuleI18n(language) { return { Settings: settings.i18n[language] }
       "blob-storage.routes.ts",
       "pages/list/list.page.ts",
       "pages/edit/edit.page.ts",
+      "components/upload/blob-upload.ts",
       "components/upload/geex-upload.component.ts",
       "widgets/upload/geex-upload.widget.ts",
     ],

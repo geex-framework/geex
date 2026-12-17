@@ -136,15 +136,16 @@ export class OrgTreeSelectWidget extends ControlUIWidget<OrgTreeSelectWidgetSche
       titleMapName: "name",
     });
 
-    this.schema.enum = this.nodes = treeNodes;
+    // Tree nodes are display options. An empty JSON Schema enum invalidates the entire form.
+    this.nodes = treeNodes;
     if (this.schema.default == undefined && (this.value == undefined || this.value == null || this.value == "")) {
       if (this.ui.multiple) {
-        const value = this.schema.enum
+        const value = this.nodes
           .flatMapDeep((x) => ((x as SFSchemaEnum).children ?? []) as SFSchemaEnum[])
           .map((x: SFSchemaEnum) => x.key);
         this.schema.default = value;
       } else {
-        const value = this.schema.enum
+        const value = this.nodes
           .flatMapDeep((x) => ((x as SFSchemaEnum).children ?? []) as SFSchemaEnum[])
           .map((x: SFSchemaEnum) => x.key)
           .firstOrDefault();
@@ -154,7 +155,7 @@ export class OrgTreeSelectWidget extends ControlUIWidget<OrgTreeSelectWidgetSche
   }
 
   override reset(value: SFValue): void {
-    getData(this.schema, this.ui, value).subscribe(list => {
+    getData({ ...this.schema, enum: this.nodes }, this.ui, value).subscribe(list => {
       this.nodes = list;
       this.setValue(value);
     });

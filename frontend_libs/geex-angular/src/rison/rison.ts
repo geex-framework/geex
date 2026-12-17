@@ -119,10 +119,7 @@ rison.quote = function(x) {
 //
 
 (function () {
-  var sq = { // url-ok but quoted in strings
-             "\"": true,  '!': true
-  },
-  s = {
+  var s = {
           array: function (x) {
               var a = ['!('], b, f, i, l = x.length, v;
               for (i = 0; i < l; i += 1) {
@@ -196,12 +193,9 @@ rison.quote = function(x) {
               if (x == "")
                   return "\"\"";
 
-              if (rison.id_ok.test(x))
+              if (rison.id_ok.test(x) && !x.includes('"'))
                   return x;
-              x = x.replace(/(['!])/g, function(a, b) {
-                  if (sq[b]) return '!'+b;
-                  return b;
-              });
+              x = x.replace(/["!]/g, "!$&");
               return "\"" + x + "\"";
           },
           undefined: function (x) {
@@ -478,7 +472,7 @@ rison.parser.prototype.table = {
               if (start < i-1)
                   segments.push(s.slice(start, i-1));
               c = s.charAt(i++);
-              if ("!'".indexOf(c) >= 0) {
+              if ("!'\"".indexOf(c) >= 0) {
                   segments.push(c);
               } else {
                   return this.error('invalid string escape: "!'+c+'"');

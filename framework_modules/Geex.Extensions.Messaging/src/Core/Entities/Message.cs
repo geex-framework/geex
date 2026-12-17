@@ -48,7 +48,7 @@ public class Message : Entity<Message>, IMessage
 
     private ILogger<Message> Logger => ServiceProvider.GetService<ILogger<Message>>();
     public IMessageContent Content { get; private set; }
-    public string? FromUserId { get; private set; }
+    public string? FromUserId { get; internal init; }
 
     public MessageType MessageType { get; set; }
     public MessageSeverityType Severity { get; set; }

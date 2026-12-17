@@ -24,13 +24,14 @@ exports.serverFiles = ({ namespace: ns, module, entity: E, alias, operation, fie
     Query: filter.map(f => `public ${f.type}? ${f.name} { get; init; }`),
   };
   const result = {};
+  // A namespace-scoped alias takes precedence over parent namespaces and implicit System imports.
+  const entityBinding = `using ${E} = global::${ns}.Entities.${E};`;
   for (const [kind, properties] of Object.entries(requests)) {
     result[`Abstractions/Requests/${kind}${E}.Request.cs`] = `using HotChocolate;
 using MediatX;
-using ${ns}.Entities;
 
 namespace ${ns}.Requests;
-
+${kind === "Query" ? "" : "\n" + entityBinding + "\n"}
 public sealed partial record ${kind}${E}Request${kind === "Query" ? "" : " : IRequest<" + E + ">"}
 {
 ${kind === "Edit" ? "    public required string Id { get; init; }\n    public required string Revision { get; init; }\n" : ""}${section("fields", properties)}
@@ -144,7 +145,9 @@ using HotChocolate.Types;
 using ${ns}.Entities;
 using ${ns}.Requests;
 
-namespace ${ns}.Gql;`;
+namespace ${ns}.Gql;
+
+${entityBinding}`;
   result[`Gql/${E}.Query.cs`] = `${imports}
 
 public class ${E}Query(IUnitOfWork uow) : QueryExtension<${E}Query>

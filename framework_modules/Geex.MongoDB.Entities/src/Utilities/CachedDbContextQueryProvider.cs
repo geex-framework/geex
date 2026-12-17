@@ -17,7 +17,12 @@ namespace MongoDB.Entities.Utilities
         public bool EntityTrackingEnabled { get; set; }
         public BatchLoadConfig BatchLoadConfig { get; }
     }
-    public class CachedDbContextQueryProvider<T> : ICachedDbContextQueryProvider where T : IEntityBase
+    internal interface INoTrackingQueryProvider
+    {
+        IQueryable<TElement> CreateNoTrackingQuery<TElement>(Expression expression);
+    }
+
+    public class CachedDbContextQueryProvider<T> : ICachedDbContextQueryProvider, INoTrackingQueryProvider where T : IEntityBase
     {
         public bool EntityTrackingEnabled { get; set; }
         public BatchLoadConfig BatchLoadConfig { get; } = new BatchLoadConfig();
@@ -34,6 +39,18 @@ namespace MongoDB.Entities.Utilities
             this.InnerProvider = innerProvider;
             this.EntityTrackingEnabled = dbContext?.EntityTrackingEnabled ?? false;
             this.DbContext = dbContext;
+        }
+
+        IQueryable<TElement> INoTrackingQueryProvider.CreateNoTrackingQuery<TElement>(Expression expression)
+        {
+            // Sibling queries share this provider. Keep the applied filters and copy the navigation plan.
+            var branch = new CachedDbContextQueryProvider<T>(InnerProvider, DbContext)
+            {
+                EntityTrackingEnabled = false,
+                PreFiltered = this.PreFiltered
+            };
+            branch.BatchLoadConfig.ApplySelectionBatchLoad(BatchLoadConfig);
+            return branch.CreateQuery<TElement>(expression);
         }
 
         public IQueryable CreateQuery(Expression expression) => this.CreateQuery<T>(expression);
@@ -89,9 +106,12 @@ namespace MongoDB.Entities.Utilities
                     if (!this.EntityTrackingEnabled)
                     {
                         var result = this.InnerProvider.Execute<TResult>(expression);
-                        if (resultType.IsAssignableFrom(sourceType) || sourceType.IsAssignableFrom(resultType))
+                        if (result is T entity)
                         {
-                            result = (TResult)(object)DbContext.AttachNoTracking((T)(object)result);
+                            entity = DbContext.AttachNoTracking(entity);
+                            if (BatchLoadConfig.SubBatchLoadConfigs.Count != 0)
+                                new[] { entity }.AsQueryable().BatchLoadLazyQueries(BatchLoadConfig, false);
+                            result = (TResult)(object)entity;
                         }
 
                         //Debug.WriteLine($"CachedDbContextQueryableProvider.Execute {sourceType}=>{resultType} finished, within {sw.ElapsedMilliseconds}ms.");

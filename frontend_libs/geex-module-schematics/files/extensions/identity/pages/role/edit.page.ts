@@ -29,16 +29,14 @@ export class RoleEditComponent extends RoutedComponent<RoleEditComponentParams> 
   allowedPermissions: string[];
   originalAllowedPermissions: string[];
   private savedName = "";
-  id?: string;
   entity?: Hint<RoleDetail>;
   routeParamsMappings: RouteParamsMappings<RoleEditComponentParams> = {
     id: { position: "pathParams", default: null },
-    roleName: { position: "queryParams", default: null },
+    roleName: { position: "queryParams", default: "" },
   };
 
   override async onRouted(params: RoleEditComponentParams) {
     this.title.set(params.id ? this.I18N.Identity.role.editTitle : this.I18N.Identity.role.createTitle);
-    this.id = params.id;
     if (params.id) {
       let res = await this.apollo
         .query({
@@ -68,7 +66,7 @@ export class RoleEditComponent extends RoutedComponent<RoleEditComponentParams> 
   }
 
   async close(): Promise<void> {
-    await this.tabs.closeCurrent({ fallbackUrl: "/identity/role" });
+    await this.tabs.closeCurrent({ source: this.route, fallbackUrl: "/identity/role" });
   }
 
   private async confirmPermissions(roleId: string | null, roleName: string, permissions: string[]): Promise<boolean> {
@@ -105,8 +103,9 @@ export class RoleEditComponent extends RoutedComponent<RoleEditComponentParams> 
 
   async submit(): Promise<void> {
     if (this.entity?.isStatic || !this.paramsForm.value.roleName?.trim()) return;
-    await this.draft.save(async ({ name, permissions }) => {
+    await this.draft.save(async ({ name, permissions }, original) => {
       let id = this.paramsForm.value.id;
+      const roleChanged = !id || name !== this.savedName;
       const permissionsChanged = !permissions.sequenceEqual([...this.originalAllowedPermissions].sort());
       if (permissionsChanged && !await this.confirmPermissions(id || null, name, permissions)) return false;
       if (!id) {
@@ -116,16 +115,19 @@ export class RoleEditComponent extends RoutedComponent<RoleEditComponentParams> 
         id = result.createRole.id;
         this.savedName = result.createRole.name;
         this.paramsForm.controls.id.setValue(id, { emitEvent: false });
-      } else if (name !== this.savedName) {
+      } else if (roleChanged) {
         const updated = await this.mutation.run(updateRole, { request: { id, name } },
           data => data.updateRole?.id === id && data.updateRole.name === name);
         if (!updated) return false;
         this.savedName = updated.updateRole.name;
       }
+      this.title.set(this.savedName);
       if (permissionsChanged) {
         if (!await this.mutation.run(authorize, {
           request: { authorizeTargetType: AuthorizeTargetType.Role, target: id, allowedPermissions: permissions as AppPermission[] },
-        }, data => data.authorize === true)) return false;
+        }, data => data.authorize === true)) {
+          return roleChanged ? { saved: { ...original, name: this.savedName } } : false;
+        }
         this.originalAllowedPermissions = permissions;
       }
       this.msgSrv.success(this.I18N.Identity.role.updateSuccess);

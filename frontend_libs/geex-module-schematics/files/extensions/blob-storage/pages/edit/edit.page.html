@@ -1,4 +1,4 @@
-<edit-page-layout [title]="labels.upload" [saveText]="labels.upload" [disabled]="form.invalid"
+<edit-page-layout [title]="labels.upload" [saveText]="labels.upload" [disabled]="form.invalid || !draft.dirty"
                   [saving]="draft.pending()" (back)="tabs.closeCurrent({ fallbackUrl: '/blob-storage' })" (save)="submit()">
   <form nz-form [formGroup]="form" (ngSubmit)="submit()">
     <nz-form-item>

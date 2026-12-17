@@ -1,6 +1,7 @@
 using System.Text.Json.Nodes;
 using Geex.Extensions.Authentication;
 using Geex.Extensions.Authentication.Core.Entities;
+using Geex.Extensions.Authentication.Core.Utils;
 using Geex.Extensions.Authentication.Wechat;
 using Geex.Extensions.Identity;
 using Geex.Extensions.Identity.Core.Entities;
@@ -10,6 +11,7 @@ using HotChocolate.Execution;
 using HotChocolate.Types;
 using Microsoft.Extensions.DependencyInjection;
 using MongoDB.Bson;
+using MongoDB.Driver;
 using Shouldly;
 using Geex.Extensions.Messaging.Core.Sms;
 
@@ -51,6 +53,36 @@ public partial class SessionsTests
     private const string Revoke = """
         mutation($id: String!) { revokeMySession(id: $id) }
         """;
+
+    [Fact]
+    public async Task AccountExpiredPersonalTokenDisappearsAndNoLongerAuthenticates()
+    {
+        var id = await CreateAccount();
+        var login = await Login(id);
+        using var scope = RootService.CreateScope();
+        var services = scope.ServiceProvider;
+        var uow = services.GetRequiredService<IUnitOfWork>();
+        var options = services.GetRequiredService<UserTokenGenerateOptions>();
+        var issued = DateTime.UtcNow.AddMinutes(-1);
+        var descriptor = new GeexSecurityTokenDescriptor(id, LoginProviderEnum.PersonalAccessToken, options)
+        {
+            IssuedAt = issued,
+            NotBefore = issued,
+            Expires = issued.AddSeconds(30)
+        };
+        var expired = services.GetRequiredService<GeexJwtSecurityTokenHandler>().CreateEncodedJwt(descriptor);
+        await uow.Query<User>().Single(x => x.Id == id).BeginSessionAsync(LoginProviderEnum.PersonalAccessToken, expired);
+        await uow.SaveChanges();
+
+        using var actor = Client(login);
+        var (overview, _) = await actor.PostGqlRequest(SecurityOverview);
+        var sessions = overview["data"]!["mySessions"]!.AsArray();
+        sessions.Single()!["loginProvider"]!.GetValue<string>().ShouldBe("Local");
+        (await CurrentUser(expired)).ShouldBeNull();
+        using var oidc = await OidcTestClient.CreateAsync(factory, expired);
+        (await oidc.Authorize(true)).ShouldBeNull();
+        (await CurrentUser(login)).ShouldBe(id);
+    }
 
     [Fact]
     public async Task AccountSessionListScopesHistoryAndRevokesOnlyTheSelectedToken()
@@ -181,6 +213,58 @@ public partial class SessionsTests
         }, ignoreError: true);
         error["errors"]![0]!["message"]!.GetValue<string>().ShouldContain("请联系管理员");
         VirtualSmsStore.Sent.Any(x => x.Phone == phone).ShouldBeFalse();
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task AccountSmsResetCountsHostAccountsWithoutTenantField(bool duplicate)
+    {
+        var phone = $"139{Random.Shared.Next(10000000, 99999999)}";
+        var legacy = await CreateAccount(phone: phone);
+        if (duplicate)
+        {
+            var second = await CreateAccount();
+            using var scope = RootService.CreateScope();
+            var uow = scope.ServiceProvider.GetRequiredService<IUnitOfWork>();
+            uow.Query<User>().Single(x => x.Id == second).PhoneNumber = phone;
+            await uow.SaveChanges();
+        }
+
+        using (var scope = RootService.CreateScope())
+        {
+            var db = scope.ServiceProvider.GetRequiredService<IUnitOfWork>().DbContext;
+            var result = await db.Collection<User>().UpdateOneAsync(
+                x => x.Id == legacy, Builders<User>.Update.Unset(x => x.TenantCode));
+            result.ModifiedCount.ShouldBe(1);
+        }
+
+        using var client = AnonymousClient;
+        var (response, _) = await client.PostGqlRequest(GenerateRecovery, new
+        {
+            request = new { captchaProvider = "Sms", purpose = "PasswordReset", smsCaptchaPhoneNumber = phone }
+        }, ignoreError: true);
+        if (duplicate)
+        {
+            response["errors"].ShouldNotBeNull();
+            response["errors"]![0]!["message"]!.GetValue<string>().ShouldContain("请联系管理员");
+            VirtualSmsStore.Sent.Any(x => x.Phone == phone).ShouldBeFalse();
+            return;
+        }
+
+        response["errors"].ShouldBeNull();
+        var (reset, _) = await client.PostGqlRequest(ResetBySms, new
+        {
+            request = new
+            {
+                phoneNumber = phone,
+                captchaKey = response["data"]!["generateCaptcha"]!["key"]!.GetValue<string>(),
+                captchaCode = VirtualSmsStore.Sent.Single(x => x.Phone == phone).Params.Single(),
+                password = "LegacyUpdated123!".ToMd5(),
+            }
+        });
+        reset["data"]!["resetPasswordBySms"]!.GetValue<bool>().ShouldBeTrue();
+        (await CurrentUser(await Login(legacy, password: "LegacyUpdated123!".ToMd5()))).ShouldBe(legacy);
     }
 
     [Fact]

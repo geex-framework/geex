@@ -24,14 +24,14 @@ try {
 
 ## 执行
 
-调用方提供本机 `endpoint` (以 /graphql 结尾)/管理员请求头 `authorization`/结果记录函数 `record`. 浏览器用例另需已登录的 Playwright `page`. `openReviewer` 用参数中的 username 和 password 在第二个浏览器上下文登录, 返回审批人的 Page. 两个会话均由调用方关闭. 账号口令和请求头仅在内存传递.
+调用方提供本机 `endpoint` (以 /graphql 结尾)/管理员请求头 `authorization`/结果记录函数 `record`. 调用方的 `loginReviewer({ username, password })` 在独立会话中完成宿主的图片验证码和 OAuth 授权码登录, 返回该会话访问 API 的完整 `Authorization` 请求头. 用例在授权前后分别登录并核对 `currentUser` 身份. 浏览器用例另需已登录的 Playwright `page`. `openReviewer` 用参数中的 username 和 password 在第二个浏览器上下文登录, 返回审批人的 Page. 两个会话均由调用方关闭. 账号口令和请求头仅在内存传递.
 
 ```js
 import { verify } from "./verify.mjs";
 import { verifyBrowser } from "./browser.mjs";
 
 await verify({
-  endpoint, authorization, record,
+  endpoint, authorization, loginReviewer, record,
   withReviewer: actors => verifyBrowser({ page, actors, openReviewer, checkpoint }),
 });
 ```
@@ -50,6 +50,9 @@ await verify({
 - 明细表应右对齐显示已保存金额.
 - 在明细可编辑期间, 明细表应居中显示移除操作.
 - 点击可见的上传附件按钮时, 浏览器应打开文件选择器. 保存后重新进入详情应显示文件名. 订单通过后, 页面应隐藏上传和删除入口.
+- 当用户在创建或编辑请求期间继续填写备注时, 页面应保留后续输入.
+- 当用户在保留的新建页再次保存时, 页面应使用回读的版本修改同一订单.
+- 当用户在保留的新建页提交审批时, 页面应打开已提交订单的只读详情.
 - 当两个请求使用同一版本并发修改时, 接口应只接受其中一次, 回读值应与成功请求一致.
 - 当另一标签页保存过期版本时, 接口应返回 HTTP 409, 页面应保留该标签页输入.
 - 当草稿提交后, 发起人可在审批前撤回. 另一账号驳回后, 发起人可编辑并重提. 审批通过后, 发起人重新打开订单应只能查看.

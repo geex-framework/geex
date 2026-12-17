@@ -4,6 +4,7 @@ using Geex.Extensions.ApprovalFlows;
 using Geex.Extensions.ApprovalFlows.Core.Entities;
 using Geex.Extensions.ApprovalFlows.Requests;
 using Geex.Extensions.Authentication;
+using Geex.Extensions.Authentication.Requests;
 using Geex.Extensions.Identity;
 using Geex.Extensions.Identity.Core;
 using Geex.Extensions.Identity.Core.Entities;
@@ -49,6 +50,118 @@ public sealed class PeopleLifecycleTests(TestApplicationFactory factory) : Tests
 
     private static JsonNode Request(params UserImportRow[] rows)
         => JsonSerializer.SerializeToNode(new { rows }, JsonSerializerOptions.Web)!;
+
+    [Theory]
+    [InlineData("existing")]
+    [InlineData("before")]
+    [InlineData("after")]
+    [InlineData("afterPreview")]
+    public async Task ImportUsernameCannotUseAnotherRowsOrExistingPhone(string source)
+    {
+        var phone = $"139{Random.Shared.Next(10000000, 100000000)}";
+        var claimant = Row(6) with { Username = phone };
+        var other = Row(source == "before" ? 2 : 8) with { PhoneNumber = phone };
+        var valid = Row(10);
+        var rows = source switch
+        {
+            "before" => new[] { other, claimant, valid },
+            "after" => [claimant, other, valid],
+            _ => [claimant, valid]
+        };
+        async Task AddOwner()
+        {
+            using var create = RootService.CreateScope();
+            var uow = create.ServiceProvider.GetRequiredService<IUnitOfWork>();
+            await uow.Request(new CreateUserRequest { Username = other.Username, PhoneNumber = phone, Password = other.Password });
+            await uow.SaveChanges();
+        }
+
+        if (source == "existing") await AddOwner();
+        using var client = SuperAdminClient;
+        var request = Request(rows);
+        var (preview, _) = await client.PostGqlRequest(Preview, new { request });
+        var initial = preview["data"]!["previewUserImport"]!["errors"]!.AsArray();
+        if (source == "afterPreview") await AddOwner();
+        var (result, _) = await client.PostGqlRequest(Import, new { request });
+        var imported = result["data"]!["importUsers"]!;
+        var final = imported["errors"]!.AsArray();
+        using var verify = RootService.CreateScope();
+        var users = verify.ServiceProvider.GetRequiredService<IUnitOfWork>().Query<IUser>();
+        var names = rows.Select(x => x.Username).ToArray();
+        var persisted = users.Count(x => names.Contains(x.Username));
+        await TestExtensions.WriteBusinessEvidence(nameof(ImportUsernameCannotUseAnotherRowsOrExistingPhone),
+            new { source, initial, final, persisted, created = (int)imported["createdCount"]! });
+        if (source == "afterPreview") initial.ShouldBeEmpty();
+        else JsonNode.DeepEquals(initial, final).ShouldBeTrue();
+        ((int)imported["createdCount"]!).ShouldBe(0);
+        persisted.ShouldBe(0);
+        var error = final.Single()!;
+        ((int)error["rowNumber"]!).ShouldBe(claimant.RowNumber);
+        ((string)error["message"]!).ShouldContain("手机号");
+    }
+
+    [Fact]
+    public async Task ImportRejectsReservedLoginIdentifierBeforeWritingAnyRows()
+    {
+        var valid = Row(2);
+        var request = Request(valid, Row(7) with { Username = GeexConstants.SuperAdminId });
+        using var client = SuperAdminClient;
+        var (preview, _) = await client.PostGqlRequest(Preview, new { request });
+        var (result, _) = await client.PostGqlRequest(Import, new { request });
+        var errors = preview["data"]!["previewUserImport"]!["errors"]!.AsArray();
+        var imported = result["data"]!["importUsers"]!;
+        using var scope = RootService.CreateScope();
+        var users = scope.ServiceProvider.GetRequiredService<IUnitOfWork>().Query<IUser>();
+        var persisted = users.Any(x => x.Username == valid.Username || x.Username == GeexConstants.SuperAdminId);
+        await TestExtensions.WriteBusinessEvidence(nameof(ImportRejectsReservedLoginIdentifierBeforeWritingAnyRows),
+            new { errors, imported, persisted });
+        persisted.ShouldBeFalse();
+        ((int)imported["createdCount"]!).ShouldBe(0);
+        JsonNode.DeepEquals(errors, imported["errors"]).ShouldBeTrue();
+        var error = errors.Single()!;
+        ((int)error["rowNumber"]!).ShouldBe(7);
+        ((string)error["message"]!).ShouldContain("保留");
+    }
+
+    [Fact]
+    public async Task ImportAllowsUsingOwnPhoneAsUsername()
+    {
+        var phone = $"139{Random.Shared.Next(10000000, 100000000)}";
+        var row = Row(4) with { Username = phone, PhoneNumber = phone };
+        var request = Request(row);
+        using var client = SuperAdminClient;
+        var (preview, _) = await client.PostGqlRequest(Preview, new { request });
+        preview["data"]!["previewUserImport"]!["errors"]!.AsArray().ShouldBeEmpty();
+        var (result, _) = await client.PostGqlRequest(Import, new { request });
+        ((int)result["data"]!["importUsers"]!["createdCount"]!).ShouldBe(1);
+        using var verify = RootService.CreateScope();
+        var saved = verify.ServiceProvider.GetRequiredService<IUnitOfWork>().Query<IUser>().Single(x => x.Username == phone);
+        saved.PhoneNumber.ShouldBe(phone);
+    }
+
+    [Fact]
+    public async Task ImportedUserWithObjectIdShapedNameCanLoginByUsernameAndById()
+    {
+        var row = Row(2) with { Username = Guid.NewGuid().ToString("N")[..24] };
+        using var client = SuperAdminClient;
+        var (result, response) = await client.PostGqlRequest(Import, new { request = Request(row) });
+        var imported = result["data"]!["importUsers"]!;
+        imported["errors"]!.AsArray().ShouldBeEmpty(response);
+        ((int)imported["createdCount"]!).ShouldBe(1);
+
+        using var read = ScopedService.CreateScope();
+        var users = read.ServiceProvider.GetRequiredService<IUnitOfWork>().Query<IUser>();
+        var id = users.Single(x => x.Username == row.Username).Id;
+        foreach (var identifier in new[] { row.Username, id })
+        {
+            using var login = ScopedService.CreateScope();
+            var uow = login.ServiceProvider.GetRequiredService<IUnitOfWork>();
+            var session = await uow.Request(new AuthenticateRequest { UserIdentifier = identifier, Password = row.Password });
+            session.UserId.ShouldBe(id);
+            (users.MatchUserIdentifier(identifier)?.Id).ShouldBe(id);
+            await uow.SaveChanges();
+        }
+    }
 
     private async Task<(string userId, string source, string other, string target)> CreateMember()
     {

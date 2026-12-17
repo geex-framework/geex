@@ -6,6 +6,7 @@ using System.Threading.Tasks;
 using Geex.Extensions.Authentication;
 using Geex.Extensions.Identity.Core.Entities;
 using Geex.Extensions.Identity.Requests;
+using Geex.MultiTenant;
 using MediatX;
 
 using Microsoft.AspNetCore.Identity;
@@ -78,6 +79,13 @@ namespace Geex.Extensions.Identity.Core.Handlers
                 request.RoleIds is { HasValue: true, Value: null } ||
                 request.OrgCodes is { HasValue: true, Value: null })
                 throw new BusinessException(GeexExceptionType.ValidationFailed, message: "用户名/启用状态/声明/角色/组织不能为 null, 清空集合请传 [].");
+
+            if (request.Username.HasValue && request.Username.Value != user.Username)
+            {
+                var username = request.Username.Value!;
+                User.CheckReservedUsername(username);
+                IUserCreationValidator.CheckUsername(Uow.Query<User>().InTenant(user.TenantCode), username);
+            }
 
             var orgCodes = request.OrgCodes.HasValue ? Uow.RequireOrganizations(user.TenantCode, request.OrgCodes.Value!) : null;
             var roleIds = request.RoleIds.HasValue ? Uow.RequireRoles(user.TenantCode, request.RoleIds.Value!) : null;

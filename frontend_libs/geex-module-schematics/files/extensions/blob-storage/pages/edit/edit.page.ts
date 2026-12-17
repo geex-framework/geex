@@ -30,11 +30,13 @@ export class BlobStorageEditPage {
   }
 
   selectFile(event: Event): void {
-    this.form.controls.file.setValue((event.target as HTMLInputElement).files?.item(0) ?? null);
+    const picker = event.target as HTMLInputElement;
+    this.form.controls.file.setValue(picker.files?.item(0) ?? null);
+    picker.value = "";
   }
 
   async submit(): Promise<void> {
-    if (this.form.invalid || !this.form.controls.file.value) return;
+    if (this.form.invalid || !this.draft.dirty) return;
     await this.draft.save(async ({ file, storageType }) => {
       if (!file) return false;
       const result = await this.mutation.run(

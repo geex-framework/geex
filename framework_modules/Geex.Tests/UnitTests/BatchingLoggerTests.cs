@@ -193,7 +193,7 @@ public class BatchingLoggerTests
                 .AddConfiguration(config.GetSection("Logging"))
                 .AddRollingFile().AddRollingFile()))
             {
-                factory.CreateLogger("test").LogInformation("event password=sentinel");
+                factory.CreateLogger("test").LogInformation("event password=sentinel, Authorization: Local {Value}", "sentinel-token");
             }
             var file = Assert.Single(directory.GetFiles("configured-*.log"));
             var row = Assert.Single(File.ReadAllLines(file.FullName));

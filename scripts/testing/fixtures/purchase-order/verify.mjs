@@ -2,10 +2,11 @@ import assert from "node:assert/strict";
 import { createHash, randomBytes } from "node:crypto";
 
 // The caller owns the isolated host and the authenticated administrator session.
-export async function verify({ endpoint, authorization, record, withReviewer }) {
+export async function verify({ endpoint, authorization, loginReviewer, record, withReviewer }) {
   const base = new URL(endpoint);
   assert.ok(["localhost", "127.0.0.1"].includes(base.hostname) && base.pathname === "/graphql");
   assert.ok(authorization);
+  assert.equal(typeof loginReviewer, "function", "Supply the isolated host's sign-in flow for the reviewer.");
   const tag = "po" + randomBytes(5).toString("hex");
   const password = randomBytes(12).toString("hex") + "Ab1!";
   const credential = createHash("md5").update(password).digest("hex");
@@ -39,9 +40,12 @@ export async function verify({ endpoint, authorization, record, withReviewer }) 
   const permissions = ["purchasing_query_purchaseOrder", "suppliers_query_supplier",
     ...["create", "edit", "submit", "approve", "reject", "withdraw"].map(action => "purchasing_mutation_" + action + "PurchaseOrder")];
   const authenticate = async () => {
-    const session = await mutate(client(null, "guest"), "authenticate", { userIdentifier: tag, password: credential }, "token userId");
-    assert.equal(session.userId, reviewer.id);
-    return client("Bearer " + session.token, "reviewer");
+    const header = await loginReviewer({ username: tag, password });
+    assert.ok(header);
+    const signedIn = client(header, "reviewer");
+    const user = await signedIn("currentUser", "query currentUser { currentUser { id } }", {});
+    assert.equal(user?.id, reviewer.id);
+    return signedIn;
   };
   const supplier = await mutate(admin, "createSupplier", { name: "供应商 " + tag });
   const line = { description: "样品", quantity: 1, unitPrice: 1.005 };

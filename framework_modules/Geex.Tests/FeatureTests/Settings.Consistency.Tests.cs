@@ -185,6 +185,25 @@ public class SettingsConsistencyTests(TestApplicationFactory factory) : TestsBas
              item.Name == TestModuleSettings.GlobalSetting && item.ScopedKey == _user)));
     }
 
+    [Theory]
+    [InlineData("{\"enabled\":true}")]
+    [InlineData("[1,2]")]
+    public async Task JsonLikeTextIsSavedAsText(string value)
+    {
+        using var tenant = SuperAdminClient;
+        tenant.DefaultRequestHeaders.Add("__tenant", _tenant);
+        const string edit = """
+            mutation($request: EditSettingRequest!) {
+                editSetting(request: $request) { name scope value }
+            }
+            """;
+
+        var (saved, _) = await tenant.PostGqlRequest(edit, new { request = new { name = Definition.Name, scope = "Tenant", value } });
+        Assert.Null(saved["errors"]);
+        Assert.Equal(value, saved["data"]!["editSetting"]!["value"]!.GetValue<string>());
+        await AssertInNewScope(value);
+    }
+
     [Fact]
     public async Task Default_json_is_detached_and_explicit_null_is_an_override()
     {

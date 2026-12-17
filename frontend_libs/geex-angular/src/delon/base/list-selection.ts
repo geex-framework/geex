@@ -33,13 +33,20 @@ export class GeexListSelection<T extends { id?: string } = any> {
 
   // ST reports visible rows alone. A server page also supplies the total for reconciling saved selections.
   show(page: T[], total?: number): void {
-    const current = new Map(page.map(row => [this.key(row), row]));
-    this.visible.set(new Set(current.keys()));
-    if (total == null || !this.rows().length) return;
-    const complete = current.size === total;
-    this.rows.update(rows => rows
-      .filter(row => !complete || current.has(this.key(row)))
-      .map(row => current.get(this.key(row)) ?? row));
+    this.visible.set(new Set(page.map(this.key)));
+    if (total != null) this.reconcile(page, total);
+  }
+
+  /** Refresh selected values without treating a local array as the displayed ST page. */
+  reconcile(data: readonly T[], total = data.length): void {
+    this.rows.update(rows => {
+      if (!rows.length) return rows;
+      const current = new Map(data.map(row => [this.key(row), row]));
+      const complete = current.size === total;
+      return rows
+        .filter(row => !complete || current.has(this.key(row)))
+        .map(row => current.get(this.key(row)) ?? row);
+    });
   }
 
   check(page: T[], checked: T[]): void {

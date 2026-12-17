@@ -1,6 +1,6 @@
 import type { STColumn } from "@delon/abc/st";
 import { GeexFilterBarComponent, GeexListSelection, ListPageLayoutComponent } from "@geexcode/geex-angular";
-import { Component, OnInit, inject, signal } from "@angular/core";
+import { Component, computed, OnInit, inject, signal } from "@angular/core";
 import { FormsModule } from "@angular/forms";
 import { Apollo } from "apollo-angular";
 import { firstValueFrom } from "rxjs";
@@ -13,7 +13,7 @@ import { SharedModule } from "@/shared/shared.module";
   imports: [GeexFilterBarComponent, ListPageLayoutComponent, SharedModule, FormsModule],
   template: `
     <list-page-layout [title]="I18N.Mocking.sms.title" [loading]="loading()" (refresh)="reload()"
-      [selection]="selection" [data]="messages()" [total]="messages().length" [columns]="columns"
+      [selection]="selection" [data]="messages()" [total]="messages().length" [columns]="columns()"
       [pi]="pi" [ps]="ps" (tableChange)="pi = $event.pi; ps = $event.ps"
       [page]="{ front: true, show: true, total: I18N.Geex.pagination }" [scroll]="{ x: '640px' }">
       <form filters nz-form nzLayout="inline" (ngSubmit)="search(phoneNumber)">
@@ -50,8 +50,8 @@ export class MockingSmsPage implements OnInit {
   pi = 1;
   ps = 10;
   readonly selection = new GeexListSelection<MockSmsMessage>();
-  readonly columns: STColumn<MockSmsMessage>[] = [
-    { title: this.I18N.Mocking.sms.phone, index: "phoneNumber" },
+  readonly columns = computed<STColumn<MockSmsMessage>[]>(() => [
+    { title: this.I18N.Mocking.sms.phone, index: "phoneNumber", className: "text-center" },
     { title: this.I18N.Mocking.sms.params, format: row => JSON.stringify(row.templateParams ?? null) },
     { title: this.I18N.Mocking.sms.captcha, index: "captchaCandidate", className: "text-center" },
     { title: this.I18N.Mocking.sms.success, index: "success", type: "yn" },
@@ -59,7 +59,7 @@ export class MockingSmsPage implements OnInit {
     { title: this.I18N.Common.list.actions, buttons: [
       { text: this.I18N.Common.action.copy, click: row => this.copy(row.captchaCandidate) },
     ] },
-  ];
+  ]);
 
   search(phone: string): void {
     this.appliedPhone = this.phoneNumber = phone.trim();

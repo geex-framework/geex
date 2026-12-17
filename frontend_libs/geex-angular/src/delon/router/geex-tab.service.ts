@@ -1,7 +1,7 @@
 import { Location } from "@angular/common";
 import { inject, Injectable } from "@angular/core";
 import { takeUntilDestroyed } from "@angular/core/rxjs-interop";
-import { CanDeactivateFn, NavigationEnd, RouteReuseStrategy, NavigationExtras, Router, UrlTree } from "@angular/router";
+import { ActivatedRoute, CanDeactivateFn, NavigationEnd, RouteReuseStrategy, NavigationExtras, Router, UrlTree } from "@angular/router";
 import { ReuseTabService } from "@delon/abc/reuse-tab";
 import { Subject } from "rxjs";
 import { GeexTabPolicy } from "./geex-tab-policy";
@@ -18,6 +18,11 @@ export const canLeaveGeexEdit: CanDeactivateFn<EditPage> = async (page, current)
   if (navigation) navigation.extras.closeCurrentTab = true;
   return true;
 };
+
+export function isRouteActive(router: Router, source: ActivatedRoute): boolean {
+  const contains = (route: ActivatedRoute): boolean => route === source || route.children.some(contains);
+  return contains(router.routerState.root);
+}
 
 export function cachedEditor(handle: unknown): EditPage["draft"] | undefined {
   const page = (handle as { componentRef?: { instance?: Partial<EditPage> } } | null)?.componentRef?.instance;
@@ -37,7 +42,12 @@ export class ListInvalidation {
   }
 }
 
-export interface GeexCloseTabOptions { fallbackUrl: string; refreshOrigin?: boolean; }
+export interface GeexCloseTabOptions {
+  fallbackUrl: string;
+  refreshOrigin?: boolean;
+  /** The page that initiated an asynchronous close. Its URL may already belong to a new instance. */
+  source?: ActivatedRoute;
+}
 
 @Injectable({ providedIn: "root" })
 export class GeexTabService {
@@ -93,6 +103,14 @@ export class GeexTabService {
   }
 
   async closeCurrent(options: GeexCloseTabOptions): Promise<boolean> {
+    const source = options.source;
+    if (source && !isRouteActive(this.router, source)) {
+      const item = this.reuse.items.find(candidate => candidate._handle && candidate._snapshot === source.snapshot);
+      if (!item || this.policy.key(item.url, item._snapshot) === this.currentKey()) return false;
+      const draft = cachedEditor(item._handle);
+      if (draft?.pending() || draft?.dirty) return false;
+      return this.close(item.url);
+    }
     const closingUrl = this.router.url;
     const closingKey = this.currentKey();
     const restored = (this.location.getState() as { geexTab?: TabContext })?.geexTab;

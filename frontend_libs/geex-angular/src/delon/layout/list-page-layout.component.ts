@@ -106,6 +106,9 @@ export class ListPageLayoutComponent extends GeexPageLayout {
       ? columns
       : [{ type: "checkbox", index: "checked", width: 32 }, ...columns];
     return selectable.map(column => {
+      if (!column.type && !column.buttons && !column.render && !column.cell && !column.children && column.safeType == null) {
+        return { ...column, safeType: "text" };
+      }
       if (column.className != null || (!column.buttons && !centeredColumnTypes.has(column.type))) return column;
       return { ...column, className: "text-center" };
     });
@@ -140,10 +143,11 @@ export class ListPageLayoutComponent extends GeexPageLayout {
   async exportSelected(): Promise<void> {
     if (!this.canAct()) return;
     try {
+      const filename = this.title() + ".xlsx";
+      const data = listSheet(this.table()!._columns, this.selection().rows(), this.I18N.Geex);
       await loadXlsx();
       if (!this.canAct()) return;
-      const data = listSheet(this.table()!._columns, this.selection().rows(), this.I18N.Geex);
-      await this.xlsx.export({ filename: this.title() + ".xlsx", sheets: [{ data }] });
+      await this.xlsx.export({ filename, sheets: [{ data }] });
     } catch {
       this.messages.error(this.I18N.Geex.exportFailed);
     }

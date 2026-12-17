@@ -36,13 +36,36 @@ namespace Geex.Extensions.Identity.Core.Entities
 
         public User(ICreateUserRequest request, IUnitOfWork? uow = default) : this()
         {
+            CheckReservedUsername(request.Username);
+            Initialize(request, uow!);
+        }
+
+        internal static void InitializeHostAdministrator(CreateUserRequest request, IUnitOfWork uow)
+        {
+            var admin = new User();
+            admin.Initialize(request with { Username = GeexConstants.SuperAdminName }, uow);
+            // Attach 依据空 ID 识别新实体, 完成跟踪后才能分配固定 ID.
+            admin.Id = GeexConstants.SuperAdminId;
+        }
+
+        private void Initialize(ICreateUserRequest request, IUnitOfWork uow)
+        {
             ApplyCreation(request, uow.ServiceProvider.GetRequiredService<IUserCreationValidator>());
             Password = HashPassword(uow.ServiceProvider, request.Password);
             uow.Attach(this);
         }
 
+        internal static void CheckReservedUsername(string username)
+        {
+            if (username is GeexConstants.SuperAdminId or GeexConstants.SuperAdminName)
+                throw new BusinessException(GeexExceptionType.ValidationFailed, message: "用户名不能使用宿主管理员的保留登录标识.");
+        }
+
         internal static void ValidateCreation(ICreateUserRequest request, IUserCreationValidator validator)
-            => new User().ApplyCreation(request, validator);
+        {
+            CheckReservedUsername(request.Username);
+            new User().ApplyCreation(request, validator);
+        }
 
         private void ApplyCreation(ICreateUserRequest request, IUserCreationValidator validator)
         {

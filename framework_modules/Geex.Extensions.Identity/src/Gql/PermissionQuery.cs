@@ -2,7 +2,9 @@ using System.Collections.Generic;
 using System.Linq;
 using Geex.Extensions.Authentication;
 using Geex.Extensions.Authorization;
+using Geex.Extensions.Identity.Core;
 using Geex.Gql.Types;
+using Geex.MultiTenant;
 using HotChocolate.Types;
 
 namespace Geex.Extensions.Identity.Gql;
@@ -30,7 +32,7 @@ public sealed class PermissionQuery(IUnitOfWork uow, ICurrentUser currentUser, I
 
         var sources = enforcer.GetPermissionSources(userId);
         var ids = sources.Values.SelectMany(x => x).Distinct().Where(x => x != userId && x != "*").ToArray();
-        var roles = uow.Query<IRole>().Where(x => ids.Contains(x.Id) && x.TenantCode == user.TenantCode)
+        var roles = uow.Query<IRole>().InTenant(user.TenantCode).Where(x => ids.Contains(x.Id))
             .ToList().ToDictionary(x => x.Id, x => new PermissionRole(x.Id, x.Name));
 
         return AppPermission.DynamicValues.OrderBy(x => x.Value).Select(permission =>
@@ -53,7 +55,7 @@ public sealed class PermissionQuery(IUnitOfWork uow, ICurrentUser currentUser, I
         var added = after.Except(before).ToArray();
         var removed = before.Except(after).ToArray();
         var members = enforcer.GetUsersForRole(roleId);
-        var users = uow.VisibleUsers(currentUser).Where(x => members.Contains(x.Id) && x.TenantCode == role.TenantCode)
+        var users = uow.VisibleUsers(currentUser).InTenant(role.TenantCode).Where(x => members.Contains(x.Id))
             .Select(x => new { x.Id, x.Username }).ToList();
         List<PermissionAffectedUser> affected = [];
         if (added.Length == 0 && removed.Length == 0)

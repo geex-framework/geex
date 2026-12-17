@@ -80,13 +80,14 @@ export class MemberTransferModalComponent extends ModalComponentBase implements 
     });
     this.checking.set(true);
     try {
+      const tenantCode = this.members[0].tenantCode ?? "";
       let skip = 0;
       while (true) {
         const { data } = await this.apollo.query({
           query: orgs, variables: { skip }, fetchPolicy: "no-cache",
         }).firstValuePromise();
         const items = (data.orgs?.items ?? []).filter(item => item != null);
-        this.orgs.push(...items.filter(org => org.tenantCode === this.members[0].tenantCode));
+        this.orgs.push(...items.filter(org => (org.tenantCode ?? "") === tenantCode));
         skip += items.length;
         if (!items.length || skip >= data.orgs.totalCount) break;
       }

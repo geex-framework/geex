@@ -56,16 +56,13 @@ export function createAuthenticationModule(injector: Injector): AuthenticationMo
   let _initPromise: Promise<void> | null = null;
 
   const runInit = () => {
-    _initPromise = (async () => {
-      try {
-        const userData = await module.loadUserData();
-        _user.set(userData ?? null);
-        _initialized = true;
-      } catch (err) {
-        console.error(err);
-      }
-    })();
-    return _initPromise;
+    const pending = module.loadUserData().then(userData => {
+      if (_initPromise !== pending) return;
+      _user.set(userData ?? null);
+      _initialized = true;
+    }).catch(err => console.error(err));
+    _initPromise = pending;
+    return pending;
   };
 
   const module = {
@@ -80,7 +77,6 @@ export function createAuthenticationModule(injector: Injector): AuthenticationMo
     },
     reload: () => {
       _initialized = false;
-      _initPromise = null;
       return runInit();
     },
     user: guardedSignal(_user, () => _initialized),

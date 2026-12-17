@@ -456,6 +456,51 @@ namespace Geex.Tests.FeatureTests
             """;
 
         [Fact]
+        public async Task RepeatedProvisioningReportsDuplicateTenantAndKeepsOriginalAdministrator()
+        {
+            var code = "repeat_" + ObjectId.GenerateNewId();
+            var request = new { code, username = "admin", permissions = new[] { "identity_query_users" } };
+            using var client = SuperAdminClient;
+            var (created, _) = await client.PostGqlRequest(Initialize, request);
+            created["errors"].ShouldBeNull();
+            var (repeated, _) = await client.PostGqlRequest(Initialize,
+                request with { permissions = new[] { "identity_query_roles" } }, ignoreError: true);
+            var error = repeated["errors"]!.AsArray().Single()!;
+            using var read = RootService.CreateScope();
+            var work = read.ServiceProvider.GetRequiredService<IUnitOfWork>();
+            var user = work.Query<IUser>().Single(x => x.TenantCode == code);
+            var role = work.Query<IRole>().Single(x => x.TenantCode == code);
+            var org = work.Query<IOrg>().Single(x => x.TenantCode == code);
+            var tenant = work.Query<Tenant>().Single(x => x.Code == code);
+            await TestExtensions.WriteBusinessEvidence(nameof(RepeatedProvisioningReportsDuplicateTenantAndKeepsOriginalAdministrator),
+                new { code, errorCode = error["extensions"]?["code"], errorMessage = error["message"], user.Id, user.Permissions });
+            tenant.IsEnabled.ShouldBeTrue();
+            user.RoleIds.ShouldBe([role.Id]);
+            user.OrgCodes.ShouldBe([org.Code]);
+            user.Permissions.ShouldBe(request.permissions);
+            error["extensions"]!["code"]!.GetValue<string>().ShouldBe("VALIDATION_ERROR");
+            error["message"]!.GetValue<string>().ShouldContain("租户编码已存在");
+        }
+
+        [Theory]
+        [InlineData(GeexConstants.SuperAdminId)]
+        [InlineData(GeexConstants.SuperAdminName)]
+        public async Task TenantInitializationRejectsReservedLoginIdentifiers(string username)
+        {
+            var code = "reserved_" + ObjectId.GenerateNewId();
+            using var client = SuperAdminClient;
+            var (result, _) = await client.PostGqlRequest(Initialize,
+                new { code, username, permissions = new[] { "identity_query_users" } }, ignoreError: true);
+
+            var error = result["errors"]?.AsArray().Single();
+            await TestExtensions.WriteBusinessEvidence(nameof(TenantInitializationRejectsReservedLoginIdentifiers),
+                new { username, code, error });
+            error.ShouldNotBeNull();
+            error["message"]!.GetValue<string>().ShouldContain("保留");
+            AssertTenantAbsent(code);
+        }
+
+        [Fact]
         public async Task TenantInitializationCreatesSelectedAccessAndRetainsRecordsAcrossDisable()
         {
             var code = "init_" + ObjectId.GenerateNewId();

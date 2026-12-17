@@ -36,7 +36,7 @@ export class InboxListPage extends RoutedListComponent<Params, ApprovalFlowBrief
     pi: { position: "queryParams", default: 1 },
     ps: { position: "queryParams", default: 10 },
     filterText: { position: "queryParams", default: "" },
-    tag: { position: "queryParams", default: null },
+    tag: { position: "queryParams", default: null, type: "string" },
     filterOrgCodes: { position: "queryParams", default: [] },
     filterStatus: { position: "queryParams", default: null },
     filterArchived: { position: "queryParams", default: null },

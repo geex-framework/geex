@@ -2,6 +2,7 @@ using Geex.Extensions.Authentication;
 using Geex.Extensions.Captcha.Abstractions;
 using Geex.Extensions.Captcha.Abstractions.Requests;
 using Geex.Extensions.Identity;
+using Geex.Extensions.Identity.Core;
 using Geex.Extensions.Identity.Requests;
 using Geex.Extensions.Requests.Accounting;
 using Microsoft.AspNetCore.Identity;
@@ -453,6 +454,55 @@ namespace Geex.Tests.FeatureTests
             superAdmin.SetTenant("default");
 
             superAdmin.TenantCode.ShouldBe(originalTenantCode);
+        }
+
+        private sealed class DeactivationClock : TimeProvider
+        {
+            public override DateTimeOffset GetUtcNow() => new(2090, 1, 2, 0, 0, 0, TimeSpan.FromHours(8));
+        }
+
+        [Fact]
+        public async Task ScheduledDeactivationWorksWithoutTenantServices()
+        {
+            async Task<string> Schedule(string tenant)
+            {
+                using var scope = RootService.CreateScope();
+                using var context = scope.ServiceProvider.GetRequiredService<ICurrentTenant>().Change(tenant);
+                var work = scope.ServiceProvider.GetRequiredService<IUnitOfWork>();
+                var user = await work.Request(new CreateUserRequest
+                {
+                    Username = "due_" + ObjectId.GenerateNewId(), Password = "Initial-1!".ToMd5(), DeactivationDate = "2090-01-01"
+                });
+                await work.SaveChanges();
+                return user.Id;
+            }
+
+            var hostId = await Schedule("");
+            var foreignId = await Schedule("tenant_" + ObjectId.GenerateNewId());
+            // Use the real test database and services, but expose no tenant resolver to the job.
+            using var services = new ServiceCollection()
+                .AddLogging()
+                .AddSingleton<TimeProvider>(new DeactivationClock())
+                .AddScoped(_ => RootService.CreateScope())
+                .AddScoped(sp => sp.GetRequiredService<IServiceScope>().ServiceProvider.GetRequiredService<IUnitOfWork>())
+                .AddScoped<UserChangeHistory>()
+                .AddScoped<UserDeactivationService>()
+                .BuildServiceProvider();
+            using var job = new UserDeactivationJob(services, "* * * * *");
+            await job.Run(services, default);
+
+            using var read = RootService.CreateScope();
+            var reader = read.ServiceProvider.GetRequiredService<IUnitOfWork>();
+            var host = reader.Query<User>().Single(x => x.Id == hostId);
+            var foreign = reader.Query<User>().Single(x => x.Id == foreignId);
+            var history = reader.Query<UserChangeRecord>().Where(x => x.UserId == hostId).Select(x => x.Source).ToList();
+            await TestExtensions.WriteBusinessEvidence(nameof(ScheduledDeactivationWorksWithoutTenantServices),
+                new { hostId, foreignId, host.IsEnable, host.DeactivationAt, foreignEnabled = foreign.IsEnable, history });
+            host.IsEnable.ShouldBeFalse();
+            host.DeactivationAt.ShouldBeNull();
+            history.ShouldBe(["定时取消激活"]);
+            foreign.IsEnable.ShouldBeTrue();
+            foreign.DeactivationDate.ShouldBe("2090-01-01");
         }
     }
 }

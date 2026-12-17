@@ -12,6 +12,7 @@ using Geex.Extensions.MultiTenant.Core.Providers;
 using MediatX;
 using Geex.Extensions.Requests.MultiTenant;
 using Geex.MultiTenant;
+using Geex.Validation;
 
 namespace Geex.Extensions.MultiTenant.Core.Handlers
 {
@@ -62,6 +63,11 @@ namespace Geex.Extensions.MultiTenant.Core.Handlers
                 Uow.DbContext.Session.StartTransaction();
 
             var tenant = Uow.Create(request);
+            // 在进入租户和创建关联对象前报告租户自身的校验错误.
+            var validation = await tenant.Validate(cancellationToken);
+            if (validation != ValidationResult.Success)
+                throw new BusinessException(GeexExceptionType.ValidationFailed, message: validation.ErrorMessage);
+
             using var scope = Uow.GetCurrentTenant()!.Change(tenant.Code);
             var org = await Uow.Request(new CreateOrgRequest { Code = "root", Name = tenant.Name }, cancellationToken);
             // The administrator role is assigned only to the named account, never to subsequent registrations.

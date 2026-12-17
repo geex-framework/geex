@@ -48,12 +48,14 @@ namespace Geex.Extensions.Identity.Core.Entities
         {
             var now = DateTimeOffset.UtcNow;
             var login = await uow.DbContext.Collection<UserLogin>().FindOneAndUpdateAsync(uow.DbContext.Session,
-                Builders<UserLogin>.Filter.Where(x => x.TenantCode == user.TenantCode && x.LoginProvider == LoginProviderEnum.Local && x.LoginProviderId == user.Id),
+                Builders<UserLogin>.Filter.Where(TenantScope.For<UserLogin>(user.TenantCode))
+                    & Builders<UserLogin>.Filter.Where(x => x.LoginProvider == LoginProviderEnum.Local && x.LoginProviderId == user.Id),
                 Builders<UserLogin>.Update
                     .SetOnInsert(BsonSerializer.LookupDiscriminatorConvention(typeof(UserLogin)).ElementName,
                         BsonClassMap.LookupClassMap(typeof(UserLogin)).Discriminator)
                     .SetOnInsert(x => x.CreatedOn, now)
                     .SetOnInsert(x => x.ModifiedOn, now)
+                    .SetOnInsert(x => x.TenantCode, user.TenantCode)
                     .SetOnInsert(x => x.UserId, user.Id)
                     .SetOnInsert(x => x.LoginProviderClaims, []),
                 new FindOneAndUpdateOptions<UserLogin> { IsUpsert = true, ReturnDocument = ReturnDocument.After },
@@ -68,10 +70,8 @@ namespace Geex.Extensions.Identity.Core.Entities
             string loginProviderId)
         {
             var tenant = uow.ServiceProvider.GetService<ICurrentTenant>()?.Code;
-            var logins = uow.Query<UserLogin>().Where(x => x.LoginProvider == provider && x.LoginProviderId == loginProviderId);
-            return string.IsNullOrEmpty(tenant)
-                ? logins.FirstOrDefault(x => x.TenantCode == null || x.TenantCode == "")
-                : logins.FirstOrDefault(x => x.TenantCode == tenant);
+            return uow.Query<UserLogin>().InTenant(tenant)
+                .FirstOrDefault(x => x.LoginProvider == provider && x.LoginProviderId == loginProviderId);
         }
 
         public static User? FindUser(

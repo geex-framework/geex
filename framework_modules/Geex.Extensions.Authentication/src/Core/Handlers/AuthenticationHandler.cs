@@ -2,6 +2,7 @@ using System.Threading;
 using System.Threading.Tasks;
 using Geex.Extensions.Authentication.Core.Entities;
 using Geex.Extensions.Authentication.Core.Utils;
+using Geex.MultiTenant;
 using Geex.Extensions.Authentication.Requests;
 using MediatX;
 
@@ -48,10 +49,6 @@ namespace Geex.Extensions.Authentication.Core.Handlers
             {
                 await _uow.RequireCaptchaAsync(CaptchaPurpose.PasswordLogin, identifier, request.CaptchaKey, request.CaptchaCode, cancellationToken);
             }
-            if (identifier is GeexConstants.SuperAdminId or GeexConstants.SuperAdminName)
-            {
-                _uow.DbContext.DisableAllDataFilters();
-            }
             var users = _uow.Query<IAuthUser>();
             var user = users.MatchUserIdentifier(identifier);
             if (user == default || !user.CheckPassword(request.Password))
@@ -66,6 +63,8 @@ namespace Geex.Extensions.Authentication.Core.Handlers
 
             var token = _tokenHandler.CreateEncodedJwt(new GeexSecurityTokenDescriptor(user.Id, LoginProviderEnum.Local, _userTokenGenerateOptions));
             var session = await user.BeginSessionAsync(LoginProviderEnum.Local, token, cancellationToken);
+            using var scope = user.Id == GeexConstants.SuperAdminId
+                ? _uow.DbContext.DisableDataFilters(typeof(ITenantFilteredEntity)) : null;
             await _uow.Request(new EnsureLocalLoginRequest { UserId = user.Id }, cancellationToken);
             return session;
         }

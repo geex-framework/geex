@@ -130,21 +130,16 @@ namespace Geex.Validation
                 var validateDirectives = inputField.Directives
                     .Where(d => d.Type.Name == ValidateDirective.DirectiveName)
                     .Select(d => d.AsValue<ValidateDirective>())
-                    .Where(d => d != null)
-                    .ToList();
+                    .Where(d => d != null);
 
-                if (validateDirectives.Any())
+                foreach (var validationDirective in validateDirectives)
                 {
-                    foreach (var validationDirective in validateDirectives)
-                    {
-                        await ValidateValue(context, fieldValue, validationDirective, fieldPath);
-                    }
+                    await ValidateValue(context, fieldValue, validationDirective, fieldPath);
+                }
 
-                    // 递归验证嵌套输入对象
-                    if (fieldValue != null && inputField.Type is IInputType nestedInputType)
-                    {
-                        await ValidateInputObjectRecursively(context, fieldValue, nestedInputType, fieldPath);
-                    }
+                if (fieldValue != null && inputField.Type.NamedType() is InputObjectType)
+                {
+                    await ValidateInputObjectRecursively(context, fieldValue, inputField.Type, fieldPath);
                 }
             }
         }

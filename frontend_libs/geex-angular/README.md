@@ -95,7 +95,13 @@ await this.draft.save(async (value, original) => {
 }, this.fallbackUrl);
 ```
 
-Replace `back(true)` and manual pristine resets with `draft.save`. Return true only after confirming the operation. When a create succeeds, retain its ID for any subsequent edit. A successful response moves the baseline to the submitted snapshot. Newer input stays dirty. A background save refreshes the originating list without taking focus. Rebinding a form invalidates the previous completion. A failed save preserves the baseline and permits another attempt.
+Replace `back(true)` and manual pristine resets with `draft.save`. Keep the new ID after creation so retries update the same record. The callback result determines the saved baseline.
+
+- Return `true` when the whole submission succeeds. The submitted snapshot becomes the baseline.
+- Return `false` when nothing was saved. The previous baseline remains in effect.
+- If one write succeeds and a later write fails, return `{ saved: T }` with the complete confirmed snapshot. For example, after a successful role rename and a failed permission grant, return `{ saved: { ...original, name: confirmedName } }`. The editor stays open and the pending permission changes remain dirty.
+
+A confirmed write refreshes the originating list without taking focus. Newer edits stay dirty. Rebinding a form protects its new baseline from the previous completion.
 
 Pass snapshots of editable fields in their API representation. Omitted or `undefined` fields stay unchanged. Use `null` for clearable scalars, `[]` for an empty collection and literal `false` or `0` to set those values. Success depends on the operation contract. For example, disabling a tenant returns `false`.
 
@@ -123,7 +129,11 @@ For mutations that report an affected count, confirm with `(data, count) => Numb
 
 ## Routed lists and editors in 11.0.0
 
-Implement `protected override async loadPage(params: Params)` on a routed list. Return the typed offset page with `items` and `totalCount`. The base `onRouted` installs the latest result. Move the query from an existing `onRouted` override to `loadPage` and call `await super.onRouted(params)` if the override also sets page state. Each query must use its argument for filters, sorting and pagination. Search starts at page 1. Reset restores filter defaults and keeps the page size. Refresh reloads the current page. If that page no longer exists, the active list navigates to the last available page. A background list retries when its tab becomes active. A failed query clears stale rows and selections before a retry. A full result reconciles the selection against the remaining record IDs.
+Implement `protected override async loadPage(params: Params)` on a routed list. Return the typed offset page with `items` and `totalCount`. The base `onRouted` installs the latest result. Move the query from an existing `onRouted` override to `loadPage` and call `await super.onRouted(params)` if the override also sets page state. Each query must use its argument for filters, sorting and pagination. Search starts at page 1. Reset restores filter defaults and keeps the page size. Refresh reloads the current page. If that page no longer exists, the active list navigates to the last available page. A background list retries when its tab becomes active. When an action finishes on a detached page, `refresh()` marks the page for a reload on reattachment and resolves to `false` without navigation. A failed query clears stale rows and selections before a retry. A full result reconciles the selection against the remaining record IDs.
+
+For text filters, set a string default in `routeParamsMappings`, for example `username: { position: "queryParams", default: "" }`. For nullable text, use `orgTenant: { position: "queryParams", default: null, type: "string" }`. Omitting the key keeps `null`, while an explicit empty value selects the host. Direct links such as `?username=robot%20demo` preserve spaces and numeric text keeps its leading zeroes. GeexRouter quotes and escapes strings when needed. A value enclosed in double quotes is read as an encoded string. Other parameter types keep their Rison encoding, including dates, booleans, arrays and sort objects.
+
+For a date-only range, use `this.dateRangeFilter(params.createDate)` on a non-empty range. It includes the start of the first local day (`gte`) and stops before the start of the day after the last one (`lt`). Use the original instants for filters that let the user pick a time.
 
 In `RoutedEditComponent<Params, Detail, FormValue>`, declare the form input independently of query results. Computed totals can stay in `Detail`. Call `this.bindForm(form)` once after loading or resetting controls. It captures an independent baseline for nested lines and attachments. Normalize both snapshots before calling `changedFields`. Use `draft.save` for the entire save lifecycle.
 
@@ -162,7 +172,9 @@ The list, detail and edit layouts share `GeexPageHeaderComponent`. Ancestors com
 
 Use `GeexFilterBarComponent` inside the filter form. Use a select for status. Supply `summary` with one string per active extended filter from the applied parameters. The collapsed control shows the count and a tooltip. A custom `filterActions` slot replaces the default query and reset buttons.
 
-Replace `[selectedCount]` with `[selection]="selection"`. The layout adds a checkbox column when needed. The ST header toggles the current page. Select all loads every matching page into one selection keyed by record ID. A change of query scope clears the selection. Bind business commands to `selectedActions` and whole-table commands to `tableActions`. The built-in export writes only selected rows to XLSX, in visible business column order. Use `exportValue` for custom cells and `exported: false` to exclude a column. For a complete local array use `new GeexListSelection<Row>()` and `[page]="{ front: true }"`.
+Replace `[selectedCount]` with `[selection]="selection"`. The layout adds a checkbox column when needed. The ST header toggles the current page. Select all loads every matching page into one selection keyed by record ID. A change of query scope clears the selection. Bind business commands to `selectedActions` and whole-table commands to `tableActions`. The built-in export captures the selected rows and visible business columns when clicked, then writes them to XLSX in table order. The built-in `enum`, `tag` and `badge` types export their displayed labels. Use `exportValue` for custom cells or to export a code. Set `exported: false` to exclude a column. For a complete local array use `new GeexListSelection<Row>()` and `[page]="{ front: true }"`. Call `selection.reconcile(rows)` after replacing the array to refresh selected values and remove vanished records while preserving the current page.
+
+The list layout displays ordinary text and untyped `format` results literally. For columns that intentionally render markup, set `safeType: "html"` or use an Angular template. Explicit `safeType`, custom renderers and typed columns keep their configured behavior.
 
 The list layout centers all column headers, including headers above numeric cells. Align body cells by their purpose.
 
@@ -280,6 +292,7 @@ await this.tabs.open(["/identity/user/edit", user.id]);
 
 在标签栏使用 `<reuse-tab geexTabs>`. 编辑页路由配置 `canDeactivate: [canLeaveGeexEdit]`. 使用 `urlUpdateStrategy: "deferred"` 和 `canceledNavigationResolution: "computed"` 保持取消导航时的地址一致.
 
+- 当异步查询发现记录不存在时, 路由编辑页应调用 `this.close()`. 直接使用标签服务的页面应调用 `this.tabs.closeCurrent({ source: this.route, fallbackUrl })`. 若来源页已经切到后台, 则服务只关闭该实例对应的无未保存更改且未在保存的标签.
 - 切换可复用标签时, 框架保留草稿. 关闭未修改的后台标签时, 当前页面保持不变.
 - 关闭有未保存更改的后台标签时, 框架先显示对应编辑页, 再提示是否放弃更改. 默认聚焦"继续编辑". 选择继续编辑时, 编辑页保留输入. 选择"放弃更改"时, 框架返回发起关闭的页面, 成功后才移除草稿.
 - 批量关闭时, 框架按标签顺序逐个确认. 取消时停止处理后续标签. 已关闭的标签保持关闭.

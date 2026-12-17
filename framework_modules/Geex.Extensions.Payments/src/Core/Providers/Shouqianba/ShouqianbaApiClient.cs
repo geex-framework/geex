@@ -76,6 +76,7 @@ public class ShouqianbaRefundData
     public string? ClientSn { get; set; }
     public string? TradeNo { get; set; }
     public string? RefundAmount { get; set; }
+    public string? SettlementAmount { get; set; }
     public string? NetAmount { get; set; }
 }
 

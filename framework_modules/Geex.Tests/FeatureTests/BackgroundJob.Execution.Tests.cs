@@ -148,6 +148,164 @@ public class BackgroundJobExecutionTests(TestApplicationFactory factory) : Tests
     }
 
     [Fact]
+    public async Task EmptyRecipientListDoesNotBroadcastMessage()
+    {
+        using var timeout = new CancellationTokenSource(Timeout);
+        var work = ScopedService.GetRequiredService<IUnitOfWork>();
+        var message = work.Attach(new Message("Private", MessageSeverityType.Info));
+        await work.SaveChanges();
+        const string topic = nameof(ClientNotifySubscription.OnPublicNotify);
+        var receiver = ScopedService.GetRequiredService<ITopicEventReceiver>();
+        var sender = ScopedService.GetRequiredService<ITopicEventSender>();
+        await using var stream = await receiver.SubscribeAsync<ClientNotifyEnvelope>(topic, timeout.Token);
+        await using var events = stream.ReadEventsAsync().GetAsyncEnumerator(timeout.Token);
+
+        await work.Request(new SendNotificationMessageRequest { MessageId = message.Id, ToUserIds = [] });
+        await work.SaveChanges();
+        var marker = Guid.NewGuid().ToString();
+        await sender.SendAsync(topic, new ClientNotifyEnvelope { Kind = "test", Value = marker }, timeout.Token);
+        (await events.MoveNextAsync()).ShouldBeTrue();
+        events.Current.Value.ShouldBe(marker);
+        using var scope = RootService.CreateScope();
+        scope.ServiceProvider.GetRequiredService<IUnitOfWork>().Query<MessageDistribution>()
+            .Any(row => row.MessageId == message.Id).ShouldBeFalse();
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task RevokeBeforeCommitNotifiesOnlyRemainingRecipients(bool saveBeforeRevoke)
+    {
+        using var timeout = new CancellationTokenSource(Timeout);
+        var work = ScopedService.GetRequiredService<IUnitOfWork>();
+        var message = work.Attach(new Message("Handover", MessageSeverityType.Info));
+        var removed = ObjectId.GenerateNewId().ToString();
+        var retained = ObjectId.GenerateNewId().ToString();
+        await work.SaveChanges();
+
+        var receiver = ScopedService.GetRequiredService<ITopicEventReceiver>();
+        var sender = ScopedService.GetRequiredService<ITopicEventSender>();
+        string Topic(string user) => $"{nameof(ClientNotifySubscription.OnPrivateNotify)}:{user}";
+        await using var removedStream = await receiver.SubscribeAsync<ClientNotifyEnvelope>(Topic(removed), timeout.Token);
+        await using var retainedStream = await receiver.SubscribeAsync<ClientNotifyEnvelope>(Topic(retained), timeout.Token);
+        await using var removedEvents = removedStream.ReadEventsAsync().GetAsyncEnumerator(timeout.Token);
+        await using var retainedEvents = retainedStream.ReadEventsAsync().GetAsyncEnumerator(timeout.Token);
+
+        _ = work.StartExplicitTransaction();
+        await work.Request(new SendNotificationMessageRequest { MessageId = message.Id, ToUserIds = [removed, retained] });
+        if (saveBeforeRevoke) await work.SaveChanges();
+        await work.Request(new DeleteMessageDistributionsRequest { MessageId = message.Id, UserIds = [removed] });
+        await work.SaveChanges();
+        await work.CommitExplicitTransaction();
+
+        using var check = RootService.CreateScope();
+        var saved = check.ServiceProvider.GetRequiredService<IUnitOfWork>();
+        var links = saved.Query<MessageDistribution>().Where(row => row.MessageId == message.Id).ToList();
+        links.ShouldHaveSingleItem().ToUserId.ShouldBe(retained);
+        (await retainedEvents.MoveNextAsync()).ShouldBeTrue();
+        retainedEvents.Current.Value.ShouldBe(message.Id);
+        var marker = Guid.NewGuid().ToString();
+        await sender.SendAsync(Topic(removed), new ClientNotifyEnvelope { Kind = "test", Value = marker }, timeout.Token);
+        (await removedEvents.MoveNextAsync()).ShouldBeTrue();
+        removedEvents.Current.Value.ShouldBe(marker);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task DeletingANewMessageDiscardsItAndAnyPendingDeliveries(bool send)
+    {
+        using var timeout = new CancellationTokenSource(Timeout);
+        var work = ScopedService.GetRequiredService<IUnitOfWork>();
+        var message = await work.Request(new CreateMessageRequest { Text = "Draft", Severity = MessageSeverityType.Info });
+        var recipient = ObjectId.GenerateNewId().ToString();
+        var topic = $"{nameof(ClientNotifySubscription.OnPrivateNotify)}:{recipient}";
+        var receiver = ScopedService.GetRequiredService<ITopicEventReceiver>();
+        var sender = ScopedService.GetRequiredService<ITopicEventSender>();
+        await using var stream = await receiver.SubscribeAsync<ClientNotifyEnvelope>(topic, timeout.Token);
+        await using var events = stream.ReadEventsAsync().GetAsyncEnumerator(timeout.Token);
+
+        if (send) await work.Request(new SendNotificationMessageRequest { MessageId = message.Id, ToUserIds = [recipient] });
+        (await work.Request(new DeleteMessageRequest(message.Id))).ShouldBeTrue();
+        await work.SaveChanges();
+
+        using var scope = RootService.CreateScope();
+        var saved = scope.ServiceProvider.GetRequiredService<IUnitOfWork>();
+        saved.Query<Message>().Any(row => row.Id == message.Id).ShouldBeFalse();
+        saved.Query<MessageDistribution>().Any(row => row.MessageId == message.Id).ShouldBeFalse();
+        var marker = Guid.NewGuid().ToString();
+        await sender.SendAsync(topic, new ClientNotifyEnvelope { Kind = "test", Value = marker }, timeout.Token);
+        (await events.MoveNextAsync()).ShouldBeTrue();
+        events.Current.Value.ShouldBe(marker);
+    }
+
+    [Theory]
+    [InlineData(false, false)]
+    [InlineData(false, true)]
+    [InlineData(true, false)]
+    [InlineData(true, true)]
+    public async Task ReadAndResendFollowCallOrderBeforeCommit(bool persisted, bool resend)
+    {
+        var work = ScopedService.GetRequiredService<IUnitOfWork>();
+        var message = await work.Request(new CreateMessageRequest { Text = "Mark read", Severity = MessageSeverityType.Info });
+        var recipient = ObjectId.GenerateNewId().ToString();
+        var other = ObjectId.GenerateNewId().ToString();
+        await work.Request(new SendNotificationMessageRequest { MessageId = message.Id, ToUserIds = [recipient, other] });
+        if (persisted) await work.SaveChanges();
+        await work.Request(new MarkMessagesReadRequest { MessageIds = [message.Id], UserId = recipient });
+        if (resend) await work.Request(new SendNotificationMessageRequest { MessageId = message.Id, ToUserIds = [recipient] });
+        await work.SaveChanges();
+
+        using var scope = RootService.CreateScope();
+        var saved = scope.ServiceProvider.GetRequiredService<IUnitOfWork>();
+        var deliveries = saved.Query<MessageDistribution>().Where(row => row.MessageId == message.Id).ToList();
+        deliveries.Count.ShouldBe(2);
+        deliveries.Single(row => row.ToUserId == recipient).IsRead.ShouldBe(!resend);
+        deliveries.Single(row => row.ToUserId == other).IsRead.ShouldBeFalse();
+    }
+
+    [Theory]
+    [InlineData(false, false, true)]
+    [InlineData(false, true, true)]
+    [InlineData(true, false, true)]
+    [InlineData(true, true, true)]
+    [InlineData(false, false, false)]
+    [InlineData(false, true, false)]
+    [InlineData(true, false, false)]
+    [InlineData(true, true, false)]
+    public async Task SavedDeliveriesAndBodyBecomeVisibleTogetherAfterRemoval(bool deleteMessage, bool commit, bool supportsTransaction)
+    {
+        var work = ScopedService.GetRequiredService<IUnitOfWork>();
+        work.DbContext.SupportTransaction = supportsTransaction;
+        var message = await work.Request(new CreateMessageRequest { Text = "Recall", Severity = MessageSeverityType.Info });
+        var recipient = ObjectId.GenerateNewId().ToString();
+        var other = ObjectId.GenerateNewId().ToString();
+        await work.Request(new SendNotificationMessageRequest { MessageId = message.Id, ToUserIds = [recipient, other] });
+        await work.SaveChanges();
+
+        (bool body, bool target, bool other) ReadSaved()
+        {
+            using var scope = RootService.CreateScope();
+            var reader = scope.ServiceProvider.GetRequiredService<IUnitOfWork>();
+            var body = reader.Query<Message>().Any(x => x.Id == message.Id);
+            var deliveries = reader.Query<MessageDistribution>().Where(x => x.MessageId == message.Id).ToList();
+            return (body, deliveries.Any(x => x.ToUserId == recipient), deliveries.Any(x => x.ToUserId == other));
+        }
+
+        ReadSaved().ShouldBe((true, true, true));
+        if (deleteMessage)
+            (await work.Request(new DeleteMessageRequest(message.Id))).ShouldBeTrue();
+        else
+            await work.Request(new DeleteMessageDistributionsRequest { MessageId = message.Id, UserIds = [recipient] });
+        var before = ReadSaved();
+        if (commit) await work.SaveChanges();
+        else if (work.DbContext.Session.IsInTransaction) await work.DbContext.AbortTransactionAsync();
+        var after = ReadSaved();
+        after.ShouldBe((!commit || !deleteMessage, !commit, !commit || !deleteMessage));
+        before.ShouldBe((true, true, true));
+    }
+
+    [Fact]
     public async Task CancellationRetainsIdUntilTaskExits()
     {
         var scheduler = ScopedService.GetRequiredService<FireAndForgetTaskScheduler>();

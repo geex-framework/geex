@@ -10,6 +10,7 @@ import { NzButtonModule } from "ng-zorro-antd/button";
 import { NzIconModule } from "ng-zorro-antd/icon";
 
 import { geexTabPath } from "../router/geex-tab-policy";
+import { isRouteActive } from "../router/geex-tab.service";
 import { GEEX_I18N } from "../tokens";
 
 @Directive()
@@ -117,10 +118,8 @@ export class GeexPageHeaderComponent {
     effect(() => {
       const title = this.displayTitle();
       // A slow response from a detached page must not rename the active tab.
-      if (!title) return;
-      let active = this.router.routerState.root;
-      while (active !== this.route && active.firstChild) active = active.firstChild;
-      if (active !== this.route) return;
+      this.router.navigationReload();
+      if (!title || !isRouteActive(this.router, this.route)) return;
       this.titles.setTitle(title);
       if (this.tabs) this.tabs.title = title;
     });

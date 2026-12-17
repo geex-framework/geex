@@ -43,6 +43,7 @@ export default {
   formInvalid: "Please complete the form before submitting",
   orgRequired: "Please select an organization",
   notFound: "Approval flow not found",
+  loadFailed: "Could not load the approval form. Go back and try again.",
   nodeTitle: "Node",
   nodeName: "Node name",
   nodeAuditRole: "Audit role",

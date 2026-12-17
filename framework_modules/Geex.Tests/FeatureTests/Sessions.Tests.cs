@@ -80,6 +80,34 @@ public partial class SessionsTests(TestApplicationFactory factory) : TestsBase(f
     }
 
     [Fact]
+    public async Task PersonalTokenUsesTheRestoredUserAfterTemporaryIdentityChanges()
+    {
+        var owner = await CreateAccount();
+        var other = await CreateAccount();
+        using var scope = RootService.CreateScope();
+        var uow = scope.ServiceProvider.GetRequiredService<IUnitOfWork>();
+        var actor = scope.ServiceProvider.GetRequiredService<ICurrentUser>();
+        var original = actor.UserId;
+        using (actor.Change(owner))
+        {
+            actor.User!.Id.ShouldBe(owner);
+            using (actor.Change(other))
+            {
+                actor.User!.Id.ShouldBe(other);
+            }
+
+            actor.UserId.ShouldBe(owner);
+            var pat = await uow.Request(new GeneratePersonalAccessTokenRequest(600));
+            pat.UserId.ShouldBe(owner);
+            await uow.SaveChanges();
+            (await CurrentUser(pat.Token)).ShouldBe(owner);
+        }
+
+        actor.UserId.ShouldBe(original);
+        actor.User?.Id.ShouldBe(original);
+    }
+
+    [Fact]
     public void JwtDescriptor_UsesOneInstantForIssueAndValidity()
     {
         var options = ScopedService.GetRequiredService<UserTokenGenerateOptions>();

@@ -12,7 +12,9 @@ using Geex.MultiTenant;
 using Geex.Storage;
 using Geex.Gql.Attributes;
 using Microsoft.Extensions.DependencyInjection;
+using MongoDB.Driver;
 using MongoDB.Entities;
+using MongoDB.Entities.Exceptions;
 using Volo.Abp;
 
 namespace Geex.Extensions.ApprovalFlows.Core.Entities;
@@ -230,6 +232,30 @@ public partial class ApprovalFlow : Entity<ApprovalFlow>, ITenantFilteredEntity,
         return stakeholder;
     }
 
+    private async Task ClaimAssociatedTransition(ApprovalFlowStatus next)
+    {
+        var work = Uow.DbContext;
+        var original = work.DbDataCache.Get<ApprovalFlow>(Id);
+        if (original is null) return;
+
+        // 关联回调可能在独立事务中发起退款. 在调用前取得流程写入权, 避免过期审批在保存时才发现已被关闭.
+        var filter = Builders<ApprovalFlow>.Filter;
+        var version = string.IsNullOrEmpty(original.Revision)
+            ? filter.Where(x => string.IsNullOrEmpty(x.Revision))
+            : filter.Eq(x => x.Revision, original.Revision);
+        var match = filter.Eq(x => x.Id, Id) & filter.Eq(x => x.Status, ApprovalFlowStatus.Processing) & version;
+        try
+        {
+            var result = await work.Collection<ApprovalFlow>().UpdateOneAsync(work.Session, match,
+                Builders<ApprovalFlow>.Update.Set(x => x.Status, next));
+            if (result.MatchedCount == 0) throw new RevisionConflictException(typeof(ApprovalFlow), Id, original.Revision);
+        }
+        catch (MongoException ex) when (ex is MongoCommandException { Code: 112 } or MongoWriteException { WriteError.Code: 112 })
+        {
+            throw new RevisionConflictException(typeof(ApprovalFlow), Id, original.Revision, ex);
+        }
+    }
+
     public async Task Finish()
     {
         var nodes = Nodes.ToList();
@@ -241,7 +267,9 @@ public partial class ApprovalFlow : Entity<ApprovalFlow>, ITenantFilteredEntity,
         {
             if (!Uow.DbContext.SupportTransaction)
                 throw new UserFriendlyException("关联流程需要数据库事务支持.");
+            Uow.DbContext.RequireDomainEventSuccess = true;
             if (!Uow.DbContext.Session.IsInTransaction) Uow.DbContext.Session.StartTransaction();
+            await ClaimAssociatedTransition(ApprovalFlowStatus.Finished);
             await this.AssociatedEntityType!.OnApprove(this.AssociatedEntity.Value
                 ?? throw new UserFriendlyException("关联对象不存在或无权访问."));
         }
@@ -284,7 +312,10 @@ public partial class ApprovalFlow : Entity<ApprovalFlow>, ITenantFilteredEntity,
         work.RequireDomainEventSuccess = true;
         if (!work.Session.IsInTransaction) work.Session.StartTransaction();
         if (associated != null)
+        {
+            await ClaimAssociatedTransition(ApprovalFlowStatus.Closed);
             await AssociatedEntityType!.OnClose(associated);
+        }
         Status = ApprovalFlowStatus.Closed;
         ArchivedAt = DateTimeOffset.UtcNow;
         Uow.Create(node.Id, ApprovalFlowNodeLogType.FlowClosed,

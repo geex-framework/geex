@@ -6,6 +6,8 @@ using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 using Geex.Extensions.Authorization;
+using Geex.Extensions.Authorization.Gql.Types;
+using Geex.Extensions.Authorization.Requests;
 using Geex.MultiTenant;
 using Geex.Storage;
 using Microsoft.Extensions.DependencyInjection;
@@ -79,24 +81,29 @@ namespace Geex.Extensions.Identity.Core.Entities
         /// </summary>
         /// <param name="fromRole">源角色</param>
         public void CopyPermissionsFrom(IRole fromRole)
+            => CopyPermissionsFromAsync(fromRole, default).GetAwaiter().GetResult();
+
+        internal Task CopyPermissionsFromAsync(IRole fromRole, CancellationToken cancellationToken)
         {
-            var enforcer = DbContext.ServiceProvider.GetService<IRbacEnforcer>();
-            if (enforcer == null) return;
-
-            // 获取源角色的权限
-            var permissions = enforcer.GetImplicitPermissionsForUser(fromRole.Id);
-
-            // 清除当前角色的权限并设置新权限
-            enforcer.SetPermissionsAsync(this.Id, permissions).Wait();
+            var permissions = DbContext.ServiceProvider.GetRequiredService<IRbacEnforcer>()
+                .GetImplicitPermissionsForUser(fromRole.Id);
+            return Uow.Request(new AuthorizeRequest
+            {
+                AuthorizeTargetType = AuthorizeTargetType.Role,
+                Target = Id,
+                // Casbin 可保存字段通配规则. 复制这些规则时保留原值, 避免注册新的可选权限.
+                AllowedPermissions = permissions.Select(value =>
+                    AppPermission.FromExistedValue(value, noException: true) ?? new AppPermission(value)).ToList()
+            }, cancellationToken);
         }
 
         public override async Task<ValidationResult> Validate(CancellationToken cancellation = default)
         {
-            var duplicateRole = this.DbContext.Query<Role>()
-                .FirstOrDefault(x => x.Code == this.Code && x.TenantCode == this.TenantCode && x.Id != this.Id);
+            var duplicateRole = DbContext.Query<Role>().InTenant(TenantCode)
+                .FirstOrDefault(x => x.Code == Code && x.Id != Id);
             if (duplicateRole != default)
             {
-                return new ValidationResult($"当前租户[{this.ServiceProvider.GetService<ICurrentTenant>()?.Code}]下角色重复:{this.Code}, [{this.Id} != {duplicateRole.Id}]");
+                return new ValidationResult($"当前租户[{TenantCode}]下角色重复:{this.Code}, [{this.Id} != {duplicateRole.Id}]");
             }
             return ValidationResult.Success;
         }

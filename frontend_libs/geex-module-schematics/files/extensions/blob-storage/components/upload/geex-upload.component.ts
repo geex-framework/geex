@@ -1,6 +1,6 @@
 
 
-import { Component, ContentChild, forwardRef, inject, Input, signal } from "@angular/core";
+import { Component, ContentChild, forwardRef, inject, Input } from "@angular/core";
 import { CommonModule } from "@angular/common";
 import { ControlValueAccessor, NG_VALUE_ACCESSOR } from "@angular/forms";
 import * as _ from "lodash-es";
@@ -20,6 +20,7 @@ import { from, Observable, Subscription } from "rxjs";
 
 import { GEEX_I18N, geex } from "@geexcode/geex-angular";
 import { attachBlob } from "@geexcode/geex-extensions-blob-storage";
+import { completedUploads, UploadFiles } from "./blob-upload";
 
 @Component({
   selector: "geex-upload",
@@ -75,29 +76,19 @@ export class GeexUploadComponent implements ControlValueAccessor {
   @Input() nzType?: NzUploadType;
 
   disabled = false;
-  private readonly files = signal<NzUploadFile[]>([]);
+  private readonly files = new UploadFiles();
   get fileList(): NzUploadFile[] {
-    return this.files();
+    return this.files.list();
   }
   set fileList(value: NzUploadFile[]) {
-    this.files.set(value);
+    this.files.list.set(value);
   }
-  private writeRevision = 0;
 
   onChange = (_: any) => {};
   onTouched = () => {};
 
   writeValue(obj: any): void {
-    const revision = ++this.writeRevision;
-    if (obj == null) {
-      this.fileList = [];
-    } else if (this.valueEmitType === "id") {
-      this.fetchFilesByIds(obj).then(fileList => {
-        if (revision === this.writeRevision) this.fileList = fileList;
-      });
-    } else {
-      this.fileList = obj;
-    }
+    this.files.reset(obj, this.valueEmitType === "id", this.nzMultiple);
   }
 
   registerOnChange(fn: any): void {
@@ -119,19 +110,8 @@ export class GeexUploadComponent implements ControlValueAccessor {
   }
 
   private pureValue(fileList: NzUploadFile[]): any[] {
-    fileList
-      .filter(file => file.status === "done" && file.response && !file.url)
-      .forEach(file => {
-        const url = _.get(file.response, this.urlReName);
-        const id = _.get(file.response, this.idReName);
-        if (typeof url === "string" && url) file.url = url;
-        if (typeof id === "string" && id) file.id = file.uid = id;
-      });
-    const res = fileList.filter(w => w.status === "done").map(file => this._getValue(file));
-    if (this.nzMultiple) {
-      return res;
-    }
-    return res.elementAtOrDefault(0);
+    const res = completedUploads(fileList, this.idReName, this.urlReName).map(file => this._getValue(file));
+    return this.nzMultiple ? res : res[0];
   }
 
   private _getValue(file: NzUploadFile): any {
@@ -197,28 +177,4 @@ export class GeexUploadComponent implements ControlValueAccessor {
       });
   };
 
-  private async fetchFilesByIds(ids: string[] | string): Promise<NzUploadFile[]> {
-    const idList = Array.isArray(ids) ? ids : [ids];
-    const data = await this.blobStorage.list({
-      filter: {
-        id: {
-          in: idList,
-        },
-      },
-    });
-
-    return data.blobObjects.items.map(
-      y =>
-        ({
-          name: String(y.fileName),
-          uid: String(y.id),
-          size: Number(y.fileSize),
-          url: String(y.url),
-          status: "done",
-          linkProps: {
-            download: String(y.url),
-          },
-        }) satisfies NzUploadFile,
-    );
-  }
 }

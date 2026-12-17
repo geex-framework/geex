@@ -29,7 +29,10 @@ public class AuthorizationHandler(IRbacEnforcer enforcer, IUnitOfWork uow, Trans
     public Task<IEnumerable<string>> Handle(GetSubjectPermissionsRequest request, CancellationToken cancellationToken)
         => Task.FromResult<IEnumerable<string>>(request.Subject == GeexConstants.SuperAdminId
             ? AppPermission.DynamicValues.Select(x => x.Value)
-            : enforcer.GetImplicitPermissionsForUser(request.Subject));
+            // 共用权限来源的匹配结果展开字段通配策略. 全局策略不属于角色或用户的授权集合.
+            : enforcer.GetPermissionSources(request.Subject)
+                .Where(entry => entry.Value.Any(owner => owner != "*" || owner == request.Subject))
+                .Select(entry => entry.Key));
 
     public async Task Handle(AuthorizeRequest request, CancellationToken cancellationToken)
     {

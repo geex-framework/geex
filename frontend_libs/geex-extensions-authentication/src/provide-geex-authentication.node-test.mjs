@@ -34,25 +34,42 @@ describe("provideGeexAuthentication", () => {
     assert.doesNotMatch(module, /tokenChanged/);
   });
 
-  it("loads the user once when the OIDC callback completes after anonymous initialization", async () => {
+  function createModule(oauth) {
     const source = fs.readFileSync(path.join(__dirname, "authentication.module.ts"), "utf8");
     const { outputText } = ts.transpileModule(source, {
       compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS },
     });
     const exports = {};
     const signal = value => Object.assign(() => value, { set: next => { value = next; } });
-    let valid = false, requests = 0;
-    const oauth = {
-      hasValidAccessToken: () => valid,
-      loadDiscoveryDocument: async () => undefined,
-      loadUserProfile: async () => { requests++; },
-    };
+
     vm.runInNewContext(outputText, {
       exports,
       require: () => ({ signal, guardedSignal: s => s, gql: () => ({}), OAuthService: oauth, map: fn => fn, firstValueFrom: async x => x }),
     });
-    const auth = exports.createAuthenticationModule({
+    return exports.createAuthenticationModule({
       get: token => token === oauth ? oauth : { query: () => ({ pipe: fn => fn({ data: { currentUser: { id: "u1" } } }) }) },
+    });
+  }
+
+  it("keeps the latest profile when an earlier account lookup finishes after reload", async () => {
+    const auth = createModule({ hasValidAccessToken: () => true });
+    let complete;
+    auth.loadUserData = () => new Promise(resolve => { complete = resolve; });
+    const earlier = auth.init();
+    auth.loadUserData = async () => ({ id: "current" });
+    await auth.reload();
+    assert.equal(auth.user().id, "current");
+    complete({ id: "previous" });
+    await earlier;
+    assert.equal(auth.user().id, "current");
+  });
+
+  it("loads the user once when the OIDC callback completes after anonymous initialization", async () => {
+    let valid = false, requests = 0;
+    const auth = createModule({
+      hasValidAccessToken: () => valid,
+      loadDiscoveryDocument: async () => undefined,
+      loadUserProfile: async () => { requests++; },
     });
     await auth.init();
     assert.equal(auth.user(), null);

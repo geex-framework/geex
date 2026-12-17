@@ -68,9 +68,14 @@ public class ShouqianbaPaymentProvider : IPaymentProvider
 
         if (data.ClientSn is not null && data.ClientSn != payment.ClientSn)
             throw new BusinessException(GeexExceptionType.OnPurpose, message: "收钱吧返回的支付单号不匹配.");
+        var status = ShouqianbaOrderStatusMapper.MapPaymentStatus(data.OrderStatus ?? data.Status);
+        if (payment.Status != PaymentStatusEnum.Succeeded && status == PaymentStatusEnum.Succeeded
+            && (data.ClientSn != payment.ClientSn || data.Status != "SUCCESS" || data.OrderStatus != "PAID"
+                || string.IsNullOrWhiteSpace(data.TradeNo) || data.TotalAmount != ShouqianbaAmount.ToFen(payment.Amount)))
+            throw new BusinessException(GeexExceptionType.OnPurpose, message: "收钱吧未确认同一笔足额扣款, 请核对支付单号/金额/交易号和退款状态.");
         return new PaymentQueryResult
         {
-            Status = ShouqianbaOrderStatusMapper.MapPaymentStatus(data.OrderStatus ?? data.Status),
+            Status = status,
             TransactionId = data.TradeNo ?? data.Sn,
             TradeNo = data.TradeNo ?? data.Sn,
         };
@@ -112,7 +117,7 @@ public class ShouqianbaPaymentProvider : IPaymentProvider
             ["operator"] = "system",
         };
         var response = await _apiClient.PostAsync<ShouqianbaRefundData>("upay/v2/refund", body, credentials, cancellationToken);
-        return MapRefund(response, refund, query: false);
+        return MapRefund(response, payment, refund, query: false);
     }
 
     public async Task<PaymentRefundResult> QueryRefundAsync(IPayment payment, IPaymentRefund refund, CancellationToken cancellationToken = default)
@@ -125,25 +130,33 @@ public class ShouqianbaPaymentProvider : IPaymentProvider
             ["refund_request_no"] = refund.RefundRequestNo,
         };
         var response = await _apiClient.PostAsync<ShouqianbaRefundData>("upay/v2/query", body, credentials, cancellationToken);
-        return MapRefund(response, refund, query: true);
+        return MapRefund(response, payment, refund, query: true);
     }
 
-    private static PaymentRefundResult MapRefund(ShouqianbaBizResponse<ShouqianbaRefundData> response, IPaymentRefund refund, bool query)
+    private static PaymentRefundResult MapRefund(ShouqianbaBizResponse<ShouqianbaRefundData> response, IPayment payment, IPaymentRefund refund, bool query)
     {
         var data = response.BizResponse;
         if ((data?.ClientSn != null && data.ClientSn != refund.ClientSn)
             || (data?.RefundRequestNo != null && data.RefundRequestNo != refund.RefundRequestNo))
             throw new BusinessException(GeexExceptionType.OnPurpose, message: "收钱吧返回的退款单号不匹配.");
+        var status = response.ResultCode switch
+        {
+            // 渠道报告该退款已处理时, 需按原请求号查单确认, 不能释放占额.
+            "FAIL" when !query && response.ErrorCode != "UPAY_REFUND_ORDER_NOOP" => PaymentRefundStatusEnum.Failed,
+            "SUCCESS" when query && data?.Status == "SUCCESS" && data.OrderStatus is "REFUNDED" or "PARTIAL_REFUNDED"
+                => PaymentRefundStatusEnum.Succeeded,
+            "SUCCESS" when query => ShouqianbaOrderStatusMapper.MapRefundStatus(data?.Status),
+            _ => ShouqianbaOrderStatusMapper.MapRefundStatus(response.ResultCode),
+        };
+        // settlement_amount 是单次退款金额. net_amount 是整笔付款余额, 多笔退款时不能用于匹配本次申请.
+        if (status == PaymentRefundStatusEnum.Succeeded
+            && (data?.ClientSn != refund.ClientSn || string.IsNullOrWhiteSpace(data.TradeNo)
+                || (payment.TransactionId != null && payment.TransactionId != data.TradeNo && payment.TransactionId != data.Sn)
+                || (data.SettlementAmount ?? data.RefundAmount) != ShouqianbaAmount.ToFen(refund.Amount)))
+            return new PaymentRefundResult { Status = PaymentRefundStatusEnum.Processing };
         return new PaymentRefundResult
         {
-            Status = response.ResultCode switch
-            {
-                "FAIL" when !query => PaymentRefundStatusEnum.Failed,
-                "SUCCESS" when query && data?.Status == "SUCCESS" && data.OrderStatus is "REFUNDED" or "PARTIAL_REFUNDED"
-                    => PaymentRefundStatusEnum.Succeeded,
-                "SUCCESS" when query => ShouqianbaOrderStatusMapper.MapRefundStatus(data?.Status),
-                _ => ShouqianbaOrderStatusMapper.MapRefundStatus(response.ResultCode),
-            },
+            Status = status,
             RefundTradeNo = data?.Sn,
             TradeNo = data?.TradeNo,
         };

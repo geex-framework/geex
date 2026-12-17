@@ -14,6 +14,8 @@ export function listSheet(columns: STColumn[], rows: STData[], labels: { yes: st
     if (col.format) return String(col.format(row, col, index) ?? "");
     const value = deepGet(row, Array.isArray(col.index) ? col.index : String(col.index));
     if (value == null) return "";
+    if (col.type === "enum") return col.enum?.[value] ?? "";
+    if (col.type === "badge" || col.type === "tag") return col[col.type]?.[value]?.text ?? "";
     if (col.type === "yn") return value === (col.yn?.truth ?? true) ? labels.yes : labels.no;
     if (col.type === "date") return formatDate(value, col.dateFormat ?? "yyyy-MM-dd HH:mm", "en-US");
     if (Array.isArray(value)) return value.join(", ");

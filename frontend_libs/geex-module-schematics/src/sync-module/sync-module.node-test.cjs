@@ -84,10 +84,12 @@ describe("sync-module schematic", () => {
     const { runner, tree } = await addModule("blob-storage");
     const second = await runner.runSchematic("add-module", { name: "mocking", path: "src/app/modules" }, tree);
     second.delete("src/app/modules/blob-storage/pages/edit/edit.page.html");
+    second.delete("src/app/modules/blob-storage/components/upload/blob-upload.ts");
     second.delete("src/app/modules/mocking/pages/mocking-home.page.ts");
 
     const synced = await runner.runSchematic("sync-module", { all: true, path: "src/app/modules" }, second);
     assert.equal(synced.exists("src/app/modules/blob-storage/pages/edit/edit.page.html"), true);
+    assert.equal(synced.exists("src/app/modules/blob-storage/components/upload/blob-upload.ts"), true);
     assert.equal(synced.exists("src/app/modules/mocking/pages/mocking-home.page.ts"), true);
   });
 

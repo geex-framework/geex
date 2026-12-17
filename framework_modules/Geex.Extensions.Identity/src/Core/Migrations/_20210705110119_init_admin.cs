@@ -29,15 +29,13 @@ namespace Geex.Core.Authentication.Migrations
 
         public override async Task  UpgradeAsync(IUnitOfWork uow)
         {
-            var superAdmin = uow.Create(new CreateUserRequest()
+            User.InitializeHostAdministrator(new CreateUserRequest()
             {
-                Username = "superAdmin",
                 Nickname = "superAdmin",
                 PhoneNumber = "15055555555",
                 Email = "superAdmin@geex.com",
                 Password = "superAdmin".ToMd5()
-            });
-            superAdmin.Id = "000000000000000000000001";
+            }, uow);
             var adminRole = new Role("admin")
             {
                 IsStatic = true

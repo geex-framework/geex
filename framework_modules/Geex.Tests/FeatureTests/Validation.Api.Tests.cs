@@ -25,6 +25,37 @@ namespace Geex.Tests.FeatureTests
         {
         }
 
+        [Theory]
+        [InlineData(false, "argument 'input'.contact.email")]
+        [InlineData(true, "argument 'input'.members[1].email")]
+        public async Task ValidatesNestedFieldsWhenParentHasNoDirectives(bool list, string expectedPath)
+        {
+            var valid = new { email = "test@example.com", password = "example", phone = "13800138000", age = 30 };
+            var invalid = valid with { email = "invalid" };
+            object input = list ? new { members = new[] { valid, invalid } } : new { contact = invalid };
+            var (response, _) = await SuperAdminClient.PostGqlRequest("""
+                mutation($input: ValidateParentInput!) {
+                    validateNestedInput(input: $input)
+                }
+                """, new { input }, true);
+
+            response["errors"].ShouldNotBeNull();
+            var error = response["errors"][0]["extensions"];
+            ((string)error["code"]).ShouldBe(ValidateRule.ValidationErrorCode);
+            ((string)error["fieldPath"]).ShouldBe(expectedPath);
+        }
+
+        [Theory]
+        [InlineData("{}")]
+        [InlineData("{ contact: null }")]
+        [InlineData("{ members: [] }")]
+        public async Task AcceptsAbsentNullableChildren(string input)
+        {
+            var (response, _) = await SuperAdminClient.PostGqlRequest(
+                $"mutation {{ validateNestedInput(input: {input}) }}", new { }, true);
+            ((bool)response["data"]["validateNestedInput"]).ShouldBeTrue();
+        }
+
         [Fact]
         public async Task QueryWithAttributeBasedValidation_ShouldWork()
         {

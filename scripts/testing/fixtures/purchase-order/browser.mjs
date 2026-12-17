@@ -64,16 +64,46 @@ export async function verifyBrowser({ page, actors, openReviewer, checkpoint = a
   await visible(page, "采购订单");
   await button(page, "新建").waitFor();
   await checkpoint(page, "采购订单列表");
-  await button(page, "新建").click();
-  await field(page, "reference").fill(tag);
-  await verifyEditSpacing(page);
-  const supplier = field(page, "supplierId");
-  await supplier.click();
-  await supplier.locator("input").fill(actors.username);
-  await page.getByText("供应商 " + actors.username, { exact: true }).first().click();
   const cell = (label, index) => page.getByLabel(label, { exact: true }).nth(index);
-  await cell("品名", 0).fill("检测仪");
-  await cell("单价", 0).fill("1.005");
+  const note = field(page, "note");
+  const newOrder = async reference => {
+    await button(page, "新建").click();
+    await field(page, "reference").fill(reference);
+    const supplier = field(page, "supplierId");
+    await supplier.click();
+    await supplier.locator("input").fill(actors.username);
+    await page.getByText("供应商 " + actors.username, { exact: true }).first().click();
+    await cell("品名", 0).fill("检测仪");
+    await cell("单价", 0).fill("1.005");
+  };
+  const saveWhileTyping = async (action, text) => {
+    await page.route(url => url.pathname === "/graphql/" + action + "PurchaseOrder", async route => {
+      const response = await route.fetch();
+      await note.fill(text);
+      await route.fulfill({ response });
+    }, { times: 1 });
+    const id = await run(page, action, "保存");
+    await visible(page, "修改后请先保存.");
+    assert.equal(await note.inputValue(), text);
+    return id;
+  };
+
+  const retainedTag = actors.username + "-continued";
+  await newOrder(retainedTag);
+  const retainedId = await saveWhileTyping("create", "连续保存");
+  assert.equal(await saveWhileTyping("edit", "临时修改"), retainedId);
+  await note.fill("连续保存");
+  assert.equal(await run(page, "submit", "提交审批"), retainedId);
+  await page.waitForURL(root + "/edit/" + retainedId);
+  await visible(page, "待审批");
+  assert.equal(await field(page, "reference").inputValue(), retainedTag);
+  assert.equal(await note.inputValue(), "连续保存");
+  assert.ok(await note.isDisabled());
+  await checkpoint(page, "新建后连续保存并提交同一订单");
+
+  await page.goto(root, { waitUntil: "domcontentloaded" });
+  await newOrder(tag);
+  await verifyEditSpacing(page);
   await button(page, "添加明细").click();
   await cell("品名", 1).fill("标定费");
   await cell("单价", 1).fill("1.005");
@@ -121,7 +151,6 @@ export async function verifyBrowser({ page, actors, openReviewer, checkpoint = a
     await visible(p, "quotation.txt");
     assert.equal(p.url(), detail);
   };
-  const note = field(page, "note");
   const [stale] = await Promise.all([
     page.context().waitForEvent("page"),
     page.evaluate(() => { window.open(location.href, "_blank"); }),

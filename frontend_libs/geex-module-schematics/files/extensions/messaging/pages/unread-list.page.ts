@@ -34,10 +34,7 @@ export class MessagingUnreadListPage implements OnInit {
   });
   readonly selection = new GeexListSelection<MessagingMessage>();
   readonly selectedIds = computed(() => this.selection.rows().map(row => row.id));
-  private readonly syncSelection = effect(() => {
-    const ids = new Set(this.data().map(row => row.id));
-    this.selection.rows.update(rows => rows.filter(row => ids.has(row.id)));
-  });
+  private readonly syncSelection = effect(() => this.selection.reconcile(this.data()));
   readonly columns = computed<STColumn<MessagingMessage>[]>(() => [
     {
       title: "",

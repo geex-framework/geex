@@ -1,6 +1,6 @@
 import type { STColumn } from "@delon/abc/st";
 import { GeexListSelection, ListPageLayoutComponent } from "@geexcode/geex-angular";
-import { Component, OnInit, TemplateRef, inject, signal, viewChild } from "@angular/core";
+import { Component, computed, OnInit, TemplateRef, inject, signal, viewChild } from "@angular/core";
 import { FormBuilder, ReactiveFormsModule, Validators } from "@angular/forms";
 import { Apollo } from "apollo-angular";
 import { createMockWechatProfile } from "../graphql/operations.gql";
@@ -14,7 +14,7 @@ import { SharedModule } from "@/shared/shared.module";
   imports: [ListPageLayoutComponent, SharedModule, ReactiveFormsModule],
   template: `
     <list-page-layout [title]="I18N.Mocking.wechat.title" [loading]="loading()" (refresh)="reload()"
-      [selection]="selection" [data]="profiles()" [total]="profiles().length" [columns]="columns"
+      [selection]="selection" [data]="profiles()" [total]="profiles().length" [columns]="columns()"
       [page]="{ front: true, show: true, total: I18N.Geex.pagination }">
       <ng-template #headerAction>
         <button nz-button nzType="primary" type="button" (click)="create()">
@@ -55,12 +55,12 @@ export class MockingWechatProfilesPage implements OnInit {
   readonly mutation = new GeexMutation();
 
   readonly selection = new GeexListSelection<MockWechatProfile>();
-  readonly columns: STColumn<MockWechatProfile>[] = [
+  readonly columns = computed<STColumn<MockWechatProfile>[]>(() => [
     { title: this.I18N.Mocking.wechat.openId, index: "openId" },
     { title: this.I18N.Mocking.wechat.nickname, index: "nickname" },
     { title: this.I18N.Mocking.wechat.unionId, index: "unionId" },
     { title: this.I18N.Mocking.wechat.enabled, index: "enabled", type: "yn" },
-  ];
+  ]);
   profiles = signal<MockWechatProfile[]>([]);
   loading = signal(false);
   error = signal("");

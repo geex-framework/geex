@@ -144,6 +144,36 @@ test("check resolves a custom module by name and its installed template independ
   }
 });
 
+test("check follows the recorded installation path for both imports and the actual route source", t => {
+  const { admin, save } = fixture(t);
+  const base = "src/app/plugins/purchases";
+  const file = path.join(admin, "src/app/modules/module-registry.ts");
+  const route = path.join(admin, base, "purchases.routes.ts");
+  const registry = [
+    'import * as purchases from "../plugins/purchases";',
+    "export const installedModules = { purchases } as const;",
+    'export const authenticatedModuleChildren = [{ path: "purchases", loadChildren: () => import("../plugins/purchases/purchases.routes").then(m => m.purchasesRoutes) }];',
+    "export const defaultMenus = [{ children: [...purchases.menuContribution] }];",
+    "function pickModuleI18n(locale) { return { Purchases: purchases.i18n[locale] }; }",
+  ].join("\n");
+  save(path.join(admin, ".geex/modules.json"), JSON.stringify({ modules: { purchases: { path: base, template: "blank" } } }));
+  save(path.join(admin, base, "index.ts"), "export const i18n = {}; export const menuContribution = [];");
+  const check = source => {
+    save(file, source);
+    const result = [];
+    checkModules(project(admin), (id, ok, message) => { if (id === "module.purchases") result.push({ ok, message }); });
+    assert.equal(fs.readFileSync(file, "utf8"), source);
+    assert.equal(result.length, 1);
+    return result[0];
+  };
+  assert.match(check(registry).message, /purchases\.routes/);
+  save(route, "export const purchasesRoutes = [];");
+  assert.equal(check(registry).ok, true);
+  assert.equal(check(registry.replace("../plugins/", "./")).ok, false);
+  assert.equal(check(registry.replace('import("../plugins/', 'import("./')).ok, false);
+  assert.equal(check(registry.replaceAll("../plugins/", "./")).ok, false);
+});
+
 test("check reports unowned operation clients and prevents partial writes", async t => {
   const { admin, save } = fixture(t);
   const dir = path.join(admin, "src");

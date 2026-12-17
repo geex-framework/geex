@@ -5,6 +5,7 @@ using MediatX;
 using Microsoft.Extensions.DependencyInjection;
 using MongoDB.Bson;
 using MongoDB.Driver;
+using MongoDB.Entities;
 using MongoDB.Entities.Exceptions;
 
 namespace Geex.Extensions.Payments.Core.Handlers;
@@ -20,17 +21,33 @@ internal sealed class PaymentAttempts(IUnitOfWork caller)
 
     private string? TenantCode => caller.ServiceProvider.GetRequiredService<ICurrentTenant>().Code;
 
-    internal Task<(Payment Payment, bool Created)> Start(CreatePaymentRequest request, PaymentsModuleOptions options, CancellationToken token)
-        => Save(work =>
+    // 历史宿主单的 null 与空串在联合唯一索引中是两个不同的键.
+    private static T? UniqueAttempt<T>(IQueryable<T> matches, string kind) where T : class
+        => matches.Take(2).ToList() switch
+        {
+            [] => null,
+            [var attempt] => attempt,
+            _ => throw new BusinessException(GeexExceptionType.OnPurpose, message: $"当前租户的{kind}请求号重复, 请核对历史交易记录."),
+        };
+
+    internal static PaymentRefund? FindRefund(IUnitOfWork work, string? tenant, string requestNo)
+        => UniqueAttempt(work.Query<PaymentRefund>().InTenant(tenant).Where(x => x.RefundRequestNo == requestNo), "退款");
+
+    internal Task<(Payment Payment, IPaymentProvider? Provider)> Start(CreatePaymentRequest request,
+        PaymentsModuleOptions options, Func<PaymentProviderEnum, IPaymentProvider> resolve, CancellationToken token)
+        => Save<(Payment, IPaymentProvider?)>(work =>
         {
             var tenant = TenantCode;
-            var existing = work.Query<Payment>().FirstOrDefault(x => x.TenantCode == tenant && x.RequestNo == request.RequestNo);
+            var existing = UniqueAttempt(work.Query<Payment>().InTenant(tenant).Where(x => x.RequestNo == request.RequestNo), "支付");
             if (existing is not null)
             {
                 existing.EnsureSameAttempt(request);
-                return (existing, false);
+                return (existing, null);
             }
-            return (new Payment(request, $"PAY{ObjectId.GenerateNewId()}", options, work), true);
+            var payment = new Payment(request, $"PAY{ObjectId.GenerateNewId()}", options);
+            payment.Provider.ValidateChannelAmount(payment.Amount);
+            var provider = resolve(payment.Provider);
+            return (work.Attach(payment), provider);
         }, token);
 
     internal Task<Payment> SavePrepay(string clientSn, PaymentPrepayResult result, CancellationToken token)
@@ -41,27 +58,31 @@ internal sealed class PaymentAttempts(IUnitOfWork caller)
             return payment;
         }, token);
 
-    internal Task<(Payment Payment, PaymentRefund Refund, bool Created)> Reserve(CreatePaymentRefundRequest request, CancellationToken token)
-        => Save(work =>
+    internal Task<(Payment Payment, PaymentRefund Refund, IPaymentProvider? Provider)> Reserve(CreatePaymentRefundRequest request,
+        Func<PaymentProviderEnum, IPaymentProvider> resolve, CancellationToken token)
+        => Save<(Payment, PaymentRefund, IPaymentProvider?)>(work =>
         {
             var tenant = TenantCode;
-            var payment = work.Query<Payment>().FirstOrDefault(x => x.TenantCode == tenant && x.ClientSn == request.ClientSn)
+            var payment = work.Query<Payment>().InTenant(tenant).SingleOrDefault(x => x.ClientSn == request.ClientSn)
                 ?? throw new BusinessException(GeexExceptionType.OnPurpose, message: "当前租户下未找到支付单.");
-            var existing = work.Query<PaymentRefund>().FirstOrDefault(x => x.TenantCode == tenant && x.RefundRequestNo == request.RefundRequestNo);
+            var existing = FindRefund(work, tenant, request.RefundRequestNo);
             if (existing is not null)
             {
                 existing.EnsureSameAttempt(request);
-                return (payment, existing, false);
+                return (payment, existing, null);
             }
             ValidateRequestNo(request.RefundRequestNo, 20);
-            return (payment, new PaymentRefund(payment, request, work), true);
+            payment.Provider.ValidateChannelAmount(request.Amount);
+            var provider = resolve(payment.Provider);
+            return (payment, new PaymentRefund(payment, request, work), provider);
         }, token);
 
     internal Task<(Payment Payment, PaymentRefund Refund)> Settle(string refundRequestNo, PaymentRefundResult result, CancellationToken token)
         => SaveAsync(async work =>
         {
             var tenant = TenantCode;
-            var refund = work.Query<PaymentRefund>().Single(x => x.TenantCode == tenant && x.RefundRequestNo == refundRequestNo);
+            var refund = FindRefund(work, tenant, refundRequestNo)
+                ?? throw new BusinessException(GeexExceptionType.OnPurpose, message: "当前租户下未找到退款单.");
             var payment = work.Query<Payment>().Single(x => x.Id == refund.PaymentId);
             await ApplyRefund(work, payment, refund, result.Status, result.RefundTradeNo, result.TradeNo, token);
             return (payment, refund);
@@ -75,25 +96,29 @@ internal sealed class PaymentAttempts(IUnitOfWork caller)
     {
         if (!refund.IsOpen) return;
         if (status == PaymentRefundStatusEnum.Succeeded || status == PaymentRefundStatusEnum.Failed)
+        {
+            // 退款和支付可能在另一请求结算的前后分别读出. 余额还可能已被其他退款重新占用.
             await GuardTransition(work, payment, token);
+            await GuardTransition(work, refund, token);
+        }
         refund.ApplyProviderStatus(payment, status, refundTradeNo, tradeNo);
     }
 
     // Geex 在保存实体前分发领域事件. 先在当前事务中按版本取得写入权, 避免并发回执重复触发履约.
-    internal static async Task GuardTransition(IUnitOfWork work, Payment payment, CancellationToken token)
+    internal static async Task GuardTransition<T>(IUnitOfWork work, T entity, CancellationToken token) where T : IRevisioned
     {
         var context = work.DbContext;
         context.RequireDomainEventSuccess = true;
         if (!context.Session.IsInTransaction) context.Session.StartTransaction();
-        var guard = Builders<Payment>.Filter.Eq(x => x.Id, payment.Id)
-            & Builders<Payment>.Filter.Eq(x => x.Revision, payment.Revision);
+        var guard = Builders<T>.Filter.Eq(x => x.Id, entity.Id)
+            & Builders<T>.Filter.Eq(x => x.Revision, entity.Revision);
         var now = DateTimeOffset.UtcNow;
-        if (now.ToUnixTimeMilliseconds() == payment.ModifiedOn.ToUnixTimeMilliseconds())
+        if (now.ToUnixTimeMilliseconds() == entity.ModifiedOn.ToUnixTimeMilliseconds())
             now = now.AddMilliseconds(1);
-        var result = await context.Collection<Payment>().UpdateOneAsync(context.Session, guard,
-            Builders<Payment>.Update.Set(x => x.ModifiedOn, now), cancellationToken: token);
+        var result = await context.Collection<T>().UpdateOneAsync(context.Session, guard,
+            Builders<T>.Update.Set(x => x.ModifiedOn, now), cancellationToken: token);
         if (result.MatchedCount == 0)
-            throw new RevisionConflictException(typeof(Payment), payment.Id, payment.Revision);
+            throw new RevisionConflictException(typeof(T), entity.Id, entity.Revision);
     }
 
     private Task<T> Save<T>(Func<IUnitOfWork, T> apply, CancellationToken token)
