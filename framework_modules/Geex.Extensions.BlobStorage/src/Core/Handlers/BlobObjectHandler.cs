@@ -26,7 +26,14 @@ namespace Geex.Extensions.BlobStorage.Core.Handlers
         public virtual async Task<IBlobObject> Handle(CreateBlobObjectRequest request, CancellationToken cancellationToken)
         {
             cancellationToken.ThrowIfCancellationRequested();
-            return Uow.Create(request);
+            if (request.IssueDownloadTicket && request.StorageType != BlobStorageType.Cache)
+                throw new InvalidOperationException("Temporary downloads require cache storage.");
+
+            var blob = Uow.Create(request);
+            if (request.IssueDownloadTicket)
+                await ((BlobObject)blob).IssueDownloadTicketAsync();
+
+            return blob;
         }
 
         public virtual Task<IQueryable<IBlobObject>> Handle(QueryRequest<IBlobObject> request, CancellationToken cancellationToken)

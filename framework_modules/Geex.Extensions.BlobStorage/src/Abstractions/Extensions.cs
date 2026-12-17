@@ -32,7 +32,8 @@ namespace Geex.Extensions.BlobStorage.Extensions
             try
             {
                 response.Headers.CacheControl = "private, no-store";
-                if (!await AuthenticateDownloadAsync(context))
+                var authenticated = await AuthenticateDownloadAsync(context);
+                if (!authenticated && !CacheDownloadTicket.Matches(context))
                 {
                     response.StatusCode = StatusCodes.Status401Unauthorized;
                     return;
@@ -43,6 +44,12 @@ namespace Geex.Extensions.BlobStorage.Extensions
                     return;
                 }
                 var blobObject = findBlob(fileId.ToString());
+                if (!authenticated && (blobObject?.StorageType != BlobStorageType.Cache ||
+                    blobObject.ExpireAt is not { } expiry || expiry <= DateTimeOffset.UtcNow))
+                {
+                    response.StatusCode = StatusCodes.Status401Unauthorized;
+                    return;
+                }
                 if (blobObject == null)
                 {
                     response.StatusCode = (int)HttpStatusCode.NotFound;

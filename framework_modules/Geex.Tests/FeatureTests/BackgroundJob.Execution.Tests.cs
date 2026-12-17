@@ -343,6 +343,22 @@ public class BackgroundJobExecutionTests(TestApplicationFactory factory) : Tests
     }
 
     [Fact]
+    public async Task VirtualPrepaymentDoesNotRequireADisabledScheduler()
+    {
+        using var services = new ServiceCollection()
+            .AddSingleton(new BackgroundJobModuleOptions { Enabled = false }).BuildServiceProvider();
+        using var work = new Geex.Storage.GeexDbContext(services);
+        var options = new PaymentsModuleOptions { UseVirtualTransaction = true };
+        var sn = ObjectId.GenerateNewId().ToString();
+        var request = new CreatePaymentRequest { RequestNo = sn, Amount = 1m, Subject = "Manual callback", BusinessOrderId = sn };
+        var payment = new Payment(request, sn, options);
+        var provider = new VirtualTransactionPaymentProvider(work, options);
+        var result = await provider.CreatePaymentAsync(payment, payment.Channel, new PaymentCreateContext());
+        result.OutTradeNo.ShouldBe(sn);
+        result.PrepayId.ShouldNotBeNullOrWhiteSpace();
+    }
+
+    [Fact]
     public async Task VirtualCallbackUsesSeconds()
     {
         var work = ScopedService.GetRequiredService<IUnitOfWork>();
@@ -452,6 +468,40 @@ public class BackgroundJobExecutionTests(TestApplicationFactory factory) : Tests
             Started.SetResult();
             try { await Task.Delay(System.Threading.Timeout.Infinite, token); }
             finally { Stopped = token.IsCancellationRequested; }
+        }
+    }
+
+    [Fact]
+    public async Task ConcurrentScheduleStartsAnotherRunAndDrainsBothOnStop()
+    {
+        using var job = new OverlappingJob(ScopedService);
+        await job.StartAsync(CancellationToken.None);
+        try
+        {
+            await job.Overlapped.Task.WaitAsync(TimeSpan.FromSeconds(5));
+            job.IsBusy.ShouldBeTrue();
+        }
+        finally
+        {
+            await job.StopAsync(CancellationToken.None).WaitAsync(Timeout);
+        }
+        job.Stopped.ShouldBeGreaterThanOrEqualTo(2);
+        job.IsBusy.ShouldBeFalse();
+    }
+
+    private sealed class OverlappingJob(IServiceProvider sp) : CronJob<OverlappingJob>(sp, "* * * * * *")
+    {
+        private int _started;
+        private int _stopped;
+        public int Stopped => Volatile.Read(ref _stopped);
+        public override bool IsConcurrentAllowed => true;
+        public TaskCompletionSource Overlapped { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        public override async Task Run(IServiceProvider provider, CancellationToken token)
+        {
+            if (Interlocked.Increment(ref _started) == 2) Overlapped.TrySetResult();
+            try { await Task.Delay(System.Threading.Timeout.Infinite, token); }
+            finally { Interlocked.Increment(ref _stopped); }
         }
     }
 

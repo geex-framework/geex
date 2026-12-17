@@ -3,7 +3,7 @@ using System.Threading.Tasks;
 using Geex.Extensions.Messaging.Core.Entities;
 using Geex.Extensions.Messaging.Requests;
 using Geex.Gql.Types;
-using Geex.Requests;
+using Geex.Extensions.Messaging.Core;
 using HotChocolate.Types;
 
 namespace Geex.Extensions.Messaging.Gql
@@ -13,6 +13,7 @@ namespace Geex.Extensions.Messaging.Gql
         protected override void Configure(IObjectTypeDescriptor<MessageQuery> descriptor)
         {
             descriptor.Field(x => x.Messages())
+            .Authorize()
             .UseOffsetPaging<ObjectType<Message>>()
             .UseFiltering<IMessage>(x =>
             {
@@ -36,7 +37,7 @@ namespace Geex.Extensions.Messaging.Gql
 
         public async Task<IQueryable<IMessage>> Messages()
         {
-            return await this._uow.Request(new QueryRequest<IMessage>());
+            return await _uow.ManageableMessages();
         }
 
         public async Task<IQueryable<Message>> UnreadMessages()

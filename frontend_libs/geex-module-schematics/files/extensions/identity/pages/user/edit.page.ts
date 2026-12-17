@@ -4,9 +4,10 @@ import { afterNextRender, Component, inject, Injector, signal, ViewChild } from 
 import { SFComponent, SFSchema, SFUISchema } from "@delon/form";
 import { RoutedComponent, RouteParamsMappings } from "@geexcode/geex-angular";
 import { SharedModule } from "@/shared/shared.module";
-import type { CreateUserRequest, EditUserRequest, ResetUserPasswordRequest } from "@/gql";
-import { OrgTypeEnum } from "@/gql";
-import { userById, createUser, editUser, resetUserPassword, userHandoverItems, type userHandoverItemsResult } from "../../graphql/user.operations.gql";
+import { ResetUserPasswordModalComponent } from "../../components/modals/reset-user-password-modal.component";
+import type { CreateUserRequest, EditUserRequest } from "@/gql";
+import { AppPermission, OrgTypeEnum } from "@/gql";
+import { userById, createUser, editUser, userHandoverItems, type userHandoverItemsResult } from "../../graphql/user.operations.gql";
 import { GeexUploadWidgetSchema } from "@/modules/blob-storage/widgets/upload";
 import { OrgTreeSelectWidgetSchema } from "@/modules/identity/widgets/org-tree";
 import type { RoleTransferWidgetSchema } from "@/modules/identity/widgets/role-transfer.widget";
@@ -49,12 +50,13 @@ export class UserEditPage extends RoutedComponent<{ id?: string }> {
 
   override async onRouted(params: { id?: string }): Promise<any> {
     this.id.set(params.id);
+    this.schema.properties!.orgCodes.readOnly = !this.can(AppPermission.identity_mutation_assignOrgs);
+    this.schema.properties!.roleIds.readOnly = !this.can(AppPermission.identity_mutation_assignRoles);
     this.tenantCode = geex.multiTenant?.current()?.code;
     const id = this.id();
     this.title.set(id ? this.I18N.Identity.user.editTitle : this.I18N.Identity.user.createUser);
     this.createOrEditRequest.set(undefined);
     this.handover.set(undefined);
-    this.resetUserPasswordRequest.userId = undefined;
     if (id) {
       const res = await this.apollo
         .query({
@@ -79,7 +81,7 @@ export class UserEditPage extends RoutedComponent<{ id?: string }> {
       });
     } else {
       this.schema.properties!.username.readOnly = false;
-      this.schema.required = ["password", "roleIds", "username"];
+      this.schema.required = ["password", "username"];
       this.createOrEditRequest.set({
         email: undefined,
         orgCodes: [],
@@ -102,11 +104,6 @@ export class UserEditPage extends RoutedComponent<{ id?: string }> {
     }, { injector: this.formInjector });
   }
   id = signal<string>(undefined);
-  resetUserPasswordRequest = {
-    userId: undefined,
-    password: undefined,
-  };
-  isVisible = signal(false);
   createOrEditRequest = signal<UserForm | undefined>(undefined);
   schema: SFSchema = this.buildSchema();
   ui: SFUISchema = {
@@ -179,14 +176,13 @@ export class UserEditPage extends RoutedComponent<{ id?: string }> {
             filter: this.sameTenant,
           } as RoleTransferWidgetSchema,
         },
-      } as unknown as { [key in keyof EditUserRequest]: SFSchema },
-      required: ["password", "roleIds", "username"],
+      } satisfies Partial<Record<keyof UserForm, SFSchema>>,
+      required: ["password", "username"],
     };
   }
 
   private showUser(id: string, username: string, fields: UserForm): void {
     this.id.set(id);
-    this.resetUserPasswordRequest.userId = id;
     this.schema.properties!.username.readOnly = true;
     this.schema.required = ["username"];
     this.title.set(username);
@@ -217,13 +213,16 @@ export class UserEditPage extends RoutedComponent<{ id?: string }> {
     let createdAway = false;
     await this.draft.save(async (value, original) => {
       const id = this.id();
-      const fields = editableUserFields(value);
+      const fields: Partial<ReturnType<typeof editableUserFields>> = editableUserFields(value);
+      if (!this.can(AppPermission.identity_mutation_assignOrgs)) delete fields.orgCodes;
+      if (!this.can(AppPermission.identity_mutation_assignRoles)) delete fields.roleIds;
       if (id) {
         const request: EditUserRequest = { id, ...changedFields(editableUserFields(original), fields) };
+        if (!this.can(AppPermission.identity_mutation_editUser)) return false;
         if (!await this.mutation.run(editUser, { request }, data => data.editUser?.id === id)) return false;
         this.msgSrv.success(this.I18N.Identity.user.updateSuccess);
       } else {
-        if (!value.username || !sf.value.password) return false;
+        if (!this.can(AppPermission.identity_mutation_createUser) || !value.username || !sf.value.password) return false;
         const request: CreateUserRequest = { ...fields, username: value.username, password: passwordDigest(sf.value.password) };
         sf.setDisabled("/username", true).setDisabled("/password", true);
         try {
@@ -247,22 +246,9 @@ export class UserEditPage extends RoutedComponent<{ id?: string }> {
     if (createdAway && !this.draft.dirty) await this.close();
   }
 
-  showModal() {
-    this.isVisible.set(true);
-  }
-
-  async handleOk() {
-    const { userId, password } = this.resetUserPasswordRequest;
-    if (!userId || !password) return;
-    const request: ResetUserPasswordRequest = { userId, password: passwordDigest(password) };
-    if (!(await this.mutation.run(resetUserPassword, { request }, data => data.resetUserPassword?.id === userId))) return;
-    this.resetUserPasswordRequest.password = undefined;
-    this.isVisible.set(false);
-    this.msgSrv.success(this.I18N.Identity.user.resetSuccess);
-  }
-
-  handleCancel(): void {
-    this.resetUserPasswordRequest.password = undefined;
-    this.isVisible.set(false);
+  showModal(): void {
+    const userId = this.id();
+    if (!userId || !this.can(AppPermission.identity_mutation_resetUserPassword)) return;
+    ResetUserPasswordModalComponent.open(this.modal, userId, this.title());
   }
 }

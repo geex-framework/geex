@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using System.Management;
 using System.Net;
 using System.Net.Sockets;
 using System.Reflection;
@@ -7,6 +8,7 @@ using Geex.Extensions.Backups.Core;
 using Geex.Extensions.Backups.Core.Entities;
 using Geex.Extensions.Backups.Core.Jobs;
 using Microsoft.Extensions.DependencyInjection;
+using MongoDB.Bson;
 using MongoDB.Driver;
 using MongoDB.Entities;
 using StackExchange.Redis;
@@ -124,21 +126,21 @@ public class BackupLockTests(BackupFixture fixture)
         var original = core.ConnectionString;
         using var listener = new TcpListener(IPAddress.Loopback, 0);
         listener.Start();
-        core.ConnectionString = $"mongodb://127.0.0.1:{((IPEndPoint)listener.LocalEndpoint).Port}/{fixture.DatabaseName}";
-        using var control = await ConnectionMultiplexer.ConnectAsync(new ConfigurationOptions
-        {
-            EndPoints = { { "127.0.0.1", fixture.RedisPort } }, AllowAdmin = true
-        });
+        using var control = await fixture.ConnectRedisControlAsync();
         var server = control.GetServer("127.0.0.1", fixture.RedisPort);
         var execution = new BackupsExecution(fixture.Services);
         Process? child = null;
+        var publishDenied = false;
         try
         {
+            core.ConnectionString = $"mongodb://127.0.0.1:{((IPEndPoint)listener.LocalEndpoint).Port}/{fixture.DatabaseName}";
             var previousId = await execution.TryStartManualWithIdAsync().WaitAsync(TimeSpan.FromSeconds(10));
             Assert.NotNull(previousId);
             child = await FindMongodump(previousId);
             core.ConnectionString = original;
+            await fixture.VerifyRedisInstanceAsync(server);
             await server.ExecuteAsync("ACL", "SETUSER", "default", "-publish");
+            publishDenied = true;
             var publishError = await Assert.ThrowsAsync<RedisServerException>(() => control.GetSubscriber()
                 .PublishAsync(RedisChannel.Literal("backup-test-cancellation-denied"), "cancel"));
             Assert.Contains("NOPERM", publishError.Message);
@@ -172,9 +174,19 @@ public class BackupLockTests(BackupFixture fixture)
         finally
         {
             core.ConnectionString = original;
-            await server.ExecuteAsync("ACL", "SETUSER", "default", "+publish");
-            await execution.StopAsync(CancellationToken.None);
-            child?.Dispose();
+            try
+            {
+                if (publishDenied)
+                {
+                    await fixture.VerifyRedisInstanceAsync(server);
+                    await server.ExecuteAsync("ACL", "SETUSER", "default", "+publish");
+                }
+            }
+            finally
+            {
+                child?.Dispose();
+                await execution.StopAsync(CancellationToken.None);
+            }
         }
         Assert.False(await Redis.KeyExistsAsync(BackupLock.Key));
     }
@@ -320,13 +332,26 @@ public class BackupLockTests(BackupFixture fixture)
     private static async Task<Process> FindMongodump(string backupId)
     {
         Process? found = null;
+        var archive = $"backup-{ObjectId.Parse(backupId)}.archive.gz";
         await WaitUntil(() =>
         {
+            if (OperatingSystem.IsWindows())
+            {
+                using var search = new ManagementObjectSearcher(
+                    $"SELECT ProcessId FROM Win32_Process WHERE Name = 'mongodump.exe' AND CommandLine LIKE '%{archive}%'");
+                using var results = search.Get();
+                foreach (ManagementBaseObject result in results)
+                {
+                    using (result) found = Process.GetProcessById((int)(uint)result["ProcessId"]);
+                    return true;
+                }
+                return false;
+            }
             foreach (var process in Process.GetProcessesByName("mongodump"))
             {
                 try
                 {
-                    if (File.ReadAllText($"/proc/{process.Id}/cmdline").Contains("backup-" + backupId + ".archive.gz", StringComparison.Ordinal))
+                    if (File.ReadAllText($"/proc/{process.Id}/cmdline").Contains(archive, StringComparison.Ordinal))
                     { found = process; return true; }
                 }
                 catch (IOException) { }

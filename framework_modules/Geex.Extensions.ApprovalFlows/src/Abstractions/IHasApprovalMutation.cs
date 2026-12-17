@@ -1,4 +1,5 @@
 ﻿using System;
+using System.Collections.Generic;
 using System.Linq;
 using System.Threading.Tasks;
 using HotChocolate;
@@ -32,25 +33,32 @@ public interface IHasApproveMutation<T> : IHasApproveMutation where T : IApprove
     }
     async Task<bool> UnSubmit(string[] ids, string? remark, [Service] IUnitOfWork uow = default)
     {
-        await MutateApproveEntities(uow, ids, entity => entity.UnSubmit<T>(remark));
+        await MutateApproveEntities(uow, ids, entity => entity.UnSubmit<T>(remark), ApproveStatus.Submitted);
         return true;
     }
 
     async Task<bool> UnApprove(string[] ids, string? remark, [Service] IUnitOfWork uow = default)
     {
-        await MutateApproveEntities(uow, ids, entity => entity.UnApprove<T>(remark));
+        await MutateApproveEntities(uow, ids, entity => entity.UnApprove<T>(remark), ApproveStatus.Approved);
         return true;
     }
 
-    private static async Task MutateApproveEntities(IUnitOfWork? uow, string[] ids, Func<T, Task> mutate)
+    protected void ValidateDirectApproval(IUnitOfWork work, IReadOnlyList<T> entities) { }
+
+    private async Task MutateApproveEntities(IUnitOfWork? uow, string[] ids, Func<T, Task> mutate,
+        ApproveStatus? requiredStatus = null)
     {
         if (uow == null) throw new ArgumentNullException(nameof(uow));
+        if (ids is not { Length: > 0 } || ids.Any(string.IsNullOrWhiteSpace))
+            throw new BusinessException(GeexExceptionType.ValidationFailed, message: "请选择要办理的记录.");
         var entities = uow.Query<T>().Where(x => ids.Contains(x.Id)).ToList();
-        if (!entities.Any())
-        {
+        if (entities.Count != ids.Distinct(StringComparer.Ordinal).Count())
             throw new BusinessException(GeexExceptionType.NotFound);
-        }
 
+        ValidateDirectApproval(uow, entities);
+        if (requiredStatus is { } expected && entities.Any(entity => entity.ApproveStatus != expected))
+            throw new BusinessException(GeexExceptionType.ValidationFailed, message: expected == ApproveStatus.Submitted
+                ? "仅已上报的记录可以撤回." : "仅已审批的记录可以反审批.");
         foreach (var entity in entities)
         {
             if (entity is { DbContext: null })

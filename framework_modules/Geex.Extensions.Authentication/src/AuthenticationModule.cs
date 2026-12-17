@@ -39,7 +39,7 @@ namespace Geex.Extensions.Authentication
     )]
     public class AuthenticationModule : GeexModule<AuthenticationModule, AuthenticationModuleOptions>
     {
-        public override void ConfigureServices(ServiceConfigurationContext context)
+        protected override void ConfigureModuleServices(ServiceConfigurationContext context)
         {
             IdentityModelEventSource.ShowPII = true;
             JwtSecurityTokenHandler.DefaultInboundClaimTypeMap.Clear();
@@ -59,8 +59,6 @@ namespace Geex.Extensions.Authentication
                 var (configuredCert, signingCredentials) = ConfigureOpenIddict(services, moduleOptions, geexCoreModuleOptions, cert);
                 ConfigureAuthentication(services, authenticationBuilder, configuredCert ?? cert, moduleOptions, geexCoreModuleOptions);
             }
-
-            base.ConfigureServices(context);
         }
 
         private X509Certificate2 LoadCertificate()
@@ -479,6 +477,7 @@ namespace Geex.Extensions.Authentication
 
         public override void OnPreApplicationInitialization(ApplicationInitializationContext context)
         {
+            if (!IsModuleEnabled) return;
             var app = context.GetApplicationBuilder();
             app.UseAuthentication();
             app.Map("/idsvr", x => x.UseMiddleware<IdsvrMiddleware>());
@@ -488,6 +487,7 @@ namespace Geex.Extensions.Authentication
 
         public override void OnPostApplicationInitialization(ApplicationInitializationContext context)
         {
+            if (!IsModuleEnabled) return;
             _ = context.ServiceProvider.GetService<SuperAdminAuthHandler>();
             base.OnPostApplicationInitialization(context);
         }

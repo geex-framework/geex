@@ -40,6 +40,7 @@ pnpm geex sync --all
 ```
 
 - Default path: `src/app/modules`. For a custom location, run `pnpm geex add purchases --path=src/app/plugins`. The registry resolves the module and lazy route relative to `module-registry.ts`. If an existing registration points elsewhere, align both imports with the directory in `.geex/modules.json` and run `geex check`.
+- Choose a module name whose camel-case alias is a valid TypeScript binding in the registry. For example, `locale` conflicts with the parameter of `pickModuleI18n(locale)`. Check the alias reported by `add` before retrying.
 - When `add` encounters a conflicting source file, the installer should refuse the operation without changing the project, even if the module's `index.ts` is missing. Use `--force` only after reviewing local changes.
 - Overlay modules (including `identity`, `blob-storage`, `backups`, `approval-flows`, `favorites`, `mocking`) install/sync from `files/extensions/<name>` only (no blank scaffold merge)
 - `sync` skips existing files unless `--force`
@@ -61,6 +62,10 @@ Favorites contributes translations for the shared favorites components in the pe
 ## 生成业务模块和追加字段
 
 在已安装管理端依赖的 Geex 工程中, 把下列契约保存为工程根目录的 `contracts/inventory.json`. 将 `Acme` 换成 `server/Acme.Core` 对应的项目命名空间. 每个契约描述一个模块及其根实体. 模块名和实体名转为小驼峰后应能用作 TypeScript 变量. 实体名应避开生成的成员名, 如 `Edit`. 筛选字段应避开列表的分页和排序参数 `Pi`/`Ps`/`Sort`. 列表展示字段应避开 Delon `STData` 的行状态和样式字段 `Checked`/`Disabled`/`Expand`/`ShowExpand`/`ClassName`. 例如业务字段 `Sort` 可以设置 `filter: false` 并在列表展示. 当名称冲突时, 生成器在写入前报告冲突位置.
+
+同一宿主中的业务模块共享 GraphQL 操作名. 例如 `Inventory` 已用 `Product` 生成 `product`/`productById`/`createProduct`/`editProduct`, 则 `Catalog` 应使用不同的根实体名, 如 `CatalogItem`. 生成前和 `geex check` 都会对照 `.geex/business` 检查重名操作. 生成器还会在预演和写入前检查 `client/admin/ClientApp/src` 下的 `.gql`/`.graphql` 文件. 若操作或片段与宿主中的同类名称冲突, 则生成器应报告冲突名称和来源文件, 保留原有注册表和业务文件.
+
+请求字段应避开 C# record 自动生成的成员名 `Clone`/`EqualityContract`/`Equals`/`GetHashCode`/`PrintMembers`/`ToString`. 字段也不能与包含它的请求类型同名. 例如 `Product` 的 `EditProductRequest` 字段只有在 `edit: "omit"` 时才可使用. 首次生成和追加字段都在写入前检查冲突.
 
 字符串筛选支持普通文本直链. 在已有列表的 `routeParamsMappings` 中, 默认值为空字符串时保留 `default: ""`. 若要区分缺省和空字符串, 则按生成页的写法配置 `code: { position: "queryParams", default: null, type: "string" }`. 例如 `?code=00123` 保留前导零, 省略 `code` 时不筛选. 布尔值和数值沿用原有类型.
 
@@ -102,6 +107,8 @@ pnpm --dir client/admin/ClientApp geex generate contracts/inventory.json
 已生成的模块在追加列前, 先核对 `pages/list.page.ts` 的 `geex:columns` 区段, 将已有布尔和数值列的 `className` 与对应类型的生成规则对齐. 追加字段时, 生成器可直接更新仅缺少宽度和固定位置的原始列定义. 若手动调整了托管列, 则生成器提示先核对该区段. 自定义业务列放在 `// </geex:columns>` 后.
 
 向 `fields` 末尾追加字段后执行同一命令. 将源契约和 `.geex/business/inventory.json` 一并提交. 生成器仅维护标记为 `geex:` 的字段区段, 项目在区段外维护业务逻辑. 当需要更新的区段有本地修改/锚点缺失或已有字段定义被改写时, 命令报告冲突, 本次操作不写入任何文件. 字段重命名/删除和存量数据迁移由项目显式处理. 新增必填字段时应先核对存量数据的取值来源.
+
+若编辑目标已不存在, 则生成的编辑方法抛出 `GeexExceptionType.NotFound` 对应的 `BusinessException`. 已生成的模块在 `Gql/<Entity>.Mutation.cs` 中按 ID 查询记录, 在调用实体的 `Edit` 前处理空结果.
 
 首次编辑提交详情加载时的 `revision`. 创建和编辑的响应可能早于事务提交, 其中的版本可能为空或仍是旧值. 写入成功后页面保留返回的记录和 ID. 只有留在同一页再次保存时, 才按 ID 跳过缓存读取最新详情. 若记录与上次写入返回的详情在版本以外的字段上保持一致, 页面才使用回读的版本继续编辑. 正常保存并退出无需额外查询权限.
 

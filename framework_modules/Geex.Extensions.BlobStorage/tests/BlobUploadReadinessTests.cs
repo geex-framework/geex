@@ -22,6 +22,36 @@ public class BlobUploadReadinessTests(BlobFixture fixture)
         return query.SingleOrDefault();
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task TheCacheDownloadTicketIsOnlyReturnedOnExplicitCreation(bool grant)
+    {
+        using var work = new GeexDbContext(fixture.Services);
+        var bytes = Guid.NewGuid().ToByteArray();
+        var file = new StreamFile("generated.zip", () => new MemoryStream(bytes), bytes.Length, "application/zip");
+        var request = grant ? CreateBlobObjectRequest.ForTemporaryDownload(file)
+            : new CreateBlobObjectRequest { File = file, StorageType = BlobStorageType.Cache };
+        var blob = (BlobObject)await new BlobObjectHandler(work).Handle(request, CancellationToken.None);
+        try
+        {
+            await work.SaveChanges();
+            var address = $"http://localhost/download?fileId={blob.Id}";
+            if (grant) Assert.StartsWith(address + "&ticket=", blob.Url);
+            else Assert.Equal(address, blob.Url);
+
+            var reloaded = await FindVisible(blob.Id);
+            Assert.NotNull(reloaded);
+            Assert.Equal(address, reloaded.Url);
+            Assert.True(reloaded.ExpireAt > DateTimeOffset.UtcNow);
+        }
+        finally
+        {
+            await blob.WaitForStorageAsync();
+            File.Delete(Path.Combine(Path.GetTempPath(), blob.Id));
+        }
+    }
+
     private static CreateBlobObjectRequest Request(byte[] bytes, Stream stream, string storage) => new()
     {
         File = new StreamFile(Guid.NewGuid() + ".txt", () => stream, bytes.Length, "text/plain"),

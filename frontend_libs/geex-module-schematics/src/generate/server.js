@@ -186,7 +186,8 @@ public class ${E}Mutation(IUnitOfWork uow) : MutationExtension<${E}Mutation>
 
     public ${E} Edit${E}(Edit${E}Request request)
     {
-        var entity = uow.Query<${E}>().First(x => x.Id == request.Id);
+        var entity = uow.Query<${E}>().GetById(request.Id)
+            ?? throw new BusinessException(GeexExceptionType.NotFound);
         entity.Edit(request);
         return entity;
     }

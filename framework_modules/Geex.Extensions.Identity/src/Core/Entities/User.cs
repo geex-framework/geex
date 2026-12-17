@@ -9,6 +9,7 @@ using System.Threading.Tasks;
 
 using Geex.Extensions.Authentication;
 using Geex.Extensions.Authentication.Core.Entities;
+using Geex.Extensions.Authorization.Gql.Types;
 using Geex.Extensions.Authorization.Requests;
 using Geex.Extensions.BlobStorage;
 using Geex.Extensions.Identity.Requests;
@@ -17,6 +18,8 @@ using Geex.Storage;
 
 using Microsoft.AspNetCore.Identity;
 using Microsoft.Extensions.DependencyInjection;
+using MongoDB.Driver;
+using MongoDB.Bson.Serialization.Attributes;
 
 namespace Geex.Extensions.Identity.Core.Entities
 {
@@ -53,6 +56,19 @@ namespace Geex.Extensions.Identity.Core.Entities
             ApplyCreation(request, uow.ServiceProvider.GetRequiredService<IUserCreationValidator>());
             Password = HashPassword(uow.ServiceProvider, request.Password);
             uow.Attach(this);
+            UsernameScope = TenantCode ?? string.Empty;
+            if (Username.IsValidPhoneNumber()) uow.DbContext.PersistingTransaction += CheckPhoneAtCommit;
+        }
+
+        // 用户名为手机号的用户可能晚于另一笔已通过预检的注册提交. 仅按创建方向核对既有手机号.
+        private async Task CheckPhoneAtCommit(CancellationToken cancellation)
+        {
+            if (DbContext == null) return;
+            DbContext.PersistingTransaction -= CheckPhoneAtCommit;
+            var filter = Builders<User>.Filter.Where(TenantScope.For<User>(TenantCode)) &
+                         Builders<User>.Filter.Eq(u => u.PhoneNumber, Username);
+            if (await DbContext.Collection<User>().Find(DbContext.Session, filter).AnyAsync(cancellation))
+                throw new BusinessException(GeexExceptionType.ValidationFailed, message: IUserCreationValidator.UsernameUsedByPhone);
         }
 
         internal static void CheckReservedUsername(string username)
@@ -74,6 +90,7 @@ namespace Geex.Extensions.Identity.Core.Entities
             this.PhoneNumber = request.PhoneNumber;
             this.Nickname = request.Nickname;
             this.AvatarFileId = request.AvatarFileId;
+            Claims = request.Claims?.ToList() ?? [];
             this.IsEnable = request.IsEnable;
             validator.Check(this);
         }
@@ -83,40 +100,67 @@ namespace Geex.Extensions.Identity.Core.Entities
         public string Password { get; internal set; }
         public string? TenantCode { get; set; }
 
-        public virtual async Task AddOrg(IOrg entity)
+        public virtual Task AddOrg(IOrg entity)
         {
-            this.OrgCodes.AddIfNotContains(entity.Code);
-            this.AddDomainEvent(new UserOrgChangedEvent(this.Id, this.OrgCodes.ToList()));
+            if (!OrgCodes.Contains(entity.Code))
+            {
+                OrgCodes.Add(entity.Code);
+                AddDomainEvent(new UserOrgChangedEvent(Id, [.. OrgCodes]));
+            }
+            return Task.CompletedTask;
         }
 
-        public virtual async Task AssignOrgs(IEnumerable<IOrg> orgs)
+        public virtual Task AssignOrgs(IEnumerable<IOrg> orgs) => AssignOrgs(orgs.Select(x => x.Code));
+
+        public virtual Task AssignOrgs(IEnumerable<string> orgs)
         {
-            this.OrgCodes = orgs.Select(x => x.Code).ToList();
-            this.AddDomainEvent(new UserOrgChangedEvent(this.Id, orgs.Select(x => x.Code).ToList()));
+            OrgCodes = orgs.Distinct().ToList();
+            AddDomainEvent(new UserOrgChangedEvent(Id, [.. OrgCodes]));
+            return Task.CompletedTask;
         }
 
-        public virtual async Task AssignOrgs(IEnumerable<string> orgs)
+        public virtual Task AssignRoles(IEnumerable<IRole> roles) => AssignRoles(roles.Select(x => x.Id));
+
+        public virtual Task AssignRoles(IEnumerable<string> roles)
         {
-            this.OrgCodes = orgs.ToList();
-            this.AddDomainEvent(new UserOrgChangedEvent(this.Id, orgs.ToList()));
+            RoleIds = roles.Distinct().ToList();
+            return Uow.Request(new UserRoleChangeRequest(Id, [.. RoleIds]));
         }
 
-        public virtual async Task AssignRoles(IEnumerable<IRole> roles)
-        {
-            await this.AssignRoles(roles.Select(x => x.Id).ToList());
-        }
+        public virtual Task AssignRoles(params string[] roles) => AssignRoles(roles.AsEnumerable());
 
-        public virtual async Task AssignRoles(IEnumerable<string> roles)
+        internal async Task EditAsync(EditUserRequest request, DateTimeOffset now, CancellationToken cancellationToken)
         {
-            this.RoleIds = roles.ToList();
-            var unitOfWork = this.ServiceProvider.GetService<IUnitOfWork>();
-            var request = new UserRoleChangeRequest(this.Id, roles.ToList());
-            await unitOfWork.Request(request);
-        }
+            if (request.IsEnable is { HasValue: true, Value: null } ||
+                request.Claims is { HasValue: true, Value: null } ||
+                request.RoleIds is { HasValue: true, Value: null } ||
+                request.OrgCodes is { HasValue: true, Value: null })
+                throw new BusinessException(GeexExceptionType.ValidationFailed,
+                    message: "启用状态/声明/角色/组织不能为 null, 清空集合请传 [].");
 
-        public virtual Task AssignRoles(params string[] roles)
-        {
-            return this.AssignRoles(roles.ToList());
+            var orgCodes = request.OrgCodes.HasValue ? Uow.RequireOrganizations(TenantCode, request.OrgCodes.Value!) : null;
+            var roleIds = request.RoleIds.HasValue ? Uow.RequireRoles(TenantCode, request.RoleIds.Value!) : null;
+            var enabled = request.IsEnable.HasValue ? request.IsEnable.Value!.Value : IsEnable;
+            if (!enabled || request.DeactivationDate.HasValue)
+                ScheduleDeactivation(enabled ? request.DeactivationDate.Value : null, now, enabled);
+
+            if (request.Claims.HasValue) Claims = [.. request.Claims.Value!];
+            if (request.AvatarFileId.HasValue) AvatarFileId = request.AvatarFileId.Value;
+            if (request.Email.HasValue) Email = request.Email.Value;
+            if (request.PhoneNumber.HasValue) PhoneNumber = request.PhoneNumber.Value;
+            if (request.Nickname.HasValue) Nickname = request.Nickname.Value;
+            if (enabled != IsEnable)
+            {
+                IsEnable = enabled;
+                await RevokeSessionsAsync(cancellationToken);
+            }
+            else if (request.Claims.HasValue)
+            {
+                foreach (var session in DbContext.Query<UserSession>().Where(x => x.UserId == Id).ToList())
+                    session.InvalidateAfterSave();
+            }
+            if (roleIds != null) await AssignRoles(roleIds);
+            if (orgCodes != null) await AssignOrgs(orgCodes);
         }
 
         public Lazy<IBlobObject?> AvatarFile => LazyQuery(() => AvatarFile);
@@ -156,7 +200,9 @@ namespace Geex.Extensions.Identity.Core.Entities
         public DateTimeOffset? DeactivationAt { get; internal set; }
 
         [HotChocolate.GraphQLIgnore]
-        public void ScheduleDeactivation(string? date, DateTimeOffset now)
+        public void ScheduleDeactivation(string? date, DateTimeOffset now) => ScheduleDeactivation(date, now, IsEnable);
+
+        private void ScheduleDeactivation(string? date, DateTimeOffset now, bool enabled)
         {
             if (date == null)
             {
@@ -164,7 +210,7 @@ namespace Geex.Extensions.Identity.Core.Entities
                 DeactivationAt = null;
                 return;
             }
-            if (!IsEnable || !DateOnly.TryParseExact(date, "yyyy-MM-dd", CultureInfo.InvariantCulture,
+            if (!enabled || !DateOnly.TryParseExact(date, "yyyy-MM-dd", CultureInfo.InvariantCulture,
                     DateTimeStyles.None, out var day) || day < DateOnly.FromDateTime(now.ToOffset(TimeSpan.FromHours(8)).DateTime)
                 || day == DateOnly.MaxValue)
                 throw new BusinessException(GeexExceptionType.ValidationFailed, message: "请选择已激活用户今天或以后的取消激活日期.");
@@ -240,7 +286,24 @@ namespace Geex.Extensions.Identity.Core.Entities
             return this;
         }
 
-        public string Username { get; set; }
+        public string Username { get; private set; }
+        [BsonElement, BsonIgnoreIfNull]
+        private string? UsernameScope { get; set; }
+
+        public override async Task<long> DeleteAsync(CancellationToken cancellation = default)
+        {
+            if (Id == GeexConstants.SuperAdminId && !ServiceProvider.GetRequiredService<ICurrentUser>().IsSuperAdmin)
+                throw new BusinessException(GeexExceptionType.ValidationFailed, message: "用户不存在或不可访问.");
+            await RevokeSessionsAsync(cancellation);
+            foreach (var login in Uow.Query<UserLogin>().InTenant(TenantCode).Where(x => x.UserId == Id).ToList())
+                await login.DeleteAsync(cancellation);
+            await AssignRoles(Array.Empty<string>());
+            await Uow.Request(new AuthorizeRequest
+            {
+                AuthorizeTargetType = AuthorizeTargetType.User, Target = Id, AllowedPermissions = []
+            }, cancellation);
+            return await base.DeleteAsync(cancellation);
+        }
 
         public async Task InvalidateSessionsCacheAsync(CancellationToken cancellationToken = default)
         {

@@ -15,13 +15,8 @@ namespace Geex.Extensions.Mocking;
 [DependsOn(typeof(GeexCoreModule), typeof(AuthenticationModule))]
 public class MockingModule : GeexModule<MockingModule, MockingModuleOptions>
 {
-    public override void ConfigureServices(ServiceConfigurationContext context)
+    protected override void ConfigureModuleServices(ServiceConfigurationContext context)
     {
-        if (!ModuleOptions.Enabled)
-        {
-            return;
-        }
-
         context.Services.AddHttpContextAccessor();
         context.Services.TryAddTransient(typeof(LazyService<>));
 
@@ -36,7 +31,5 @@ public class MockingModule : GeexModule<MockingModule, MockingModuleOptions>
 
         context.Services.DecorateRegistered<IExternalTenantSyncProvider>((sp, inner) =>
             new MockExternalTenantSyncProvider(inner, sp.GetRequiredService<IUnitOfWork>()));
-
-        base.ConfigureServices(context);
     }
 }

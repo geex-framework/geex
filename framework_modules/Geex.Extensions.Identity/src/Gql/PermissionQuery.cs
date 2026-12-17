@@ -58,7 +58,7 @@ public sealed class PermissionQuery(IUnitOfWork uow, ICurrentUser currentUser, I
         var users = uow.VisibleUsers(currentUser).InTenant(role.TenantCode).Where(x => members.Contains(x.Id))
             .Select(x => new { x.Id, x.Username }).ToList();
         List<PermissionAffectedUser> affected = [];
-        if (added.Length == 0 && removed.Length == 0)
+        if (!role.IsEnabled || added.Length == 0 && removed.Length == 0)
             return new(before, added, removed, users.Count, affected);
 
         foreach (var user in users.OrderBy(x => x.Username))

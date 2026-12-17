@@ -40,11 +40,7 @@ public interface IHasDeleteMutation<T> : IHasDeleteMutation where T : IEntityBas
         if (uow == null) throw new ArgumentNullException(nameof(uow));
 
         var entities = uow.Query<T>().Where(x => ids.Contains(x.Id)).ToArray();
-        await using var _ = uow.StartExplicitTransaction();
-        foreach (var entity in entities)
-        {
-            await entity.DeleteAsync();
-        }
+        await uow.DbContext.DeleteEntitiesOnSave(entities);
 
         return true;
     }

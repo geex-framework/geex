@@ -1,8 +1,10 @@
 # Backups
 
-`BackupsModule` depends on `BackgroundJobModule`, `BlobStorageModule` and `MessagingModule`. Add it to the application's module dependencies and reference the project/package. Manual backups are always available when the module is loaded. `BackupsModuleOptions.Enabled` defaults to false and controls only automatic Cron job registration. `BackgroundJobModuleOptions.Disabled` also suppresses automatic registration without disabling manual backups.
+`BackupsModule` depends on `BackgroundJobModule`, `BlobStorageModule` and `MessagingModule`. Add it to the application's module dependencies and reference the project/package. The default configuration allows manual backups. Set `BackupsModuleOptions.Enabled` to `false` to omit the backup services, GraphQL operations and scheduled job. Set `BackupsModuleOptions.AutomaticEnabled` to `true` and configure `BackupsJob` to run automatic backups. Scheduling also requires `BackgroundJobModuleOptions.Enabled` to be `true` and `BackgroundJobModuleOptions.Disabled` to be `false`. Manual backups remain available when scheduling is off.
 
 ## Configuration
+
+For upgrades, move the previous `BackupsModuleOptions.Enabled` value to `AutomaticEnabled`. Leave `Enabled` at its new default of `true` to keep the manual operations. The example enables both manual and daily backups.
 
 ```json
 {
@@ -13,12 +15,14 @@
   },
   "BackupsModuleOptions": {
     "Enabled": true,
+    "AutomaticEnabled": true,
     "WorkingDirectory": "App_Data/backup",
     "MongodumpPath": "mongodump",
     "RetentionCount": 7,
     "Timeout": "02:00:00"
   },
   "BackgroundJobModuleOptions": {
+    "Enabled": true,
     "Disabled": false,
     "JobConfigs": {
       "BackupsJob": "0 0 3 * * *"
@@ -31,7 +35,7 @@ The connection string must explicitly select the application's business database
 
 ## Entity lifecycle
 
-`BackupsExecution` is always registered as a singleton with a hosted shutdown lifecycle; it has no timer and starts no backups at application startup. `BackupsJob` is only registered when automatic scheduling is enabled and delegates scheduled occurrences to that same execution instance. The execution instance acquires the global Redis lock before constructing `Backup`. Construction and expiration are internal: applications start work through `BackupsExecution` or GraphQL so they cannot bypass execution locking and compensation. The constructor attaches the entity and starts one private asynchronous task. `PreSaveChanges` awaits that task and applies the successful result. Repeated saves do not start another export. Deserialization never starts a task.
+When the module is enabled, `BackupsExecution` runs as a singleton with a hosted shutdown lifecycle. It has no timer and starts no backups at application startup. `BackupsJob` is only registered when automatic scheduling is enabled and delegates scheduled occurrences to that same execution instance. The execution instance acquires the global Redis lock before constructing `Backup`. Construction and expiration are internal: applications start work through `BackupsExecution` or GraphQL so they cannot bypass execution locking and compensation. The constructor attaches the entity and starts one private asynchronous task. `PreSaveChanges` awaits that task and applies the successful result. Repeated saves do not start another export. Deserialization never starts a task.
 
 The task uses a separate scope for the running record and BlobObject, without recursively saving its caller's unit of work. A non-public constructor supports materialization. Query records with `uow.Query<Backup>()`.
 

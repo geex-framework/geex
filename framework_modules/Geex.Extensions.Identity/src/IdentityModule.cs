@@ -4,6 +4,7 @@ using Geex.Extensions.Authorization;
 using Geex.Extensions.BlobStorage;
 using Geex.Extensions.Identity.Core;
 using Geex.Extensions.Identity.Core.Handlers;
+using Geex.Extensions.Identity.Gql;
 using Geex.Extensions.Identity.Utils;
 using Geex.Extensions.Messaging;
 using Geex.Extensions.Settings;
@@ -25,6 +26,7 @@ namespace Geex.Extensions.Identity
             context.Services.AddScoped<IDataFilter<IOrgFilteredEntity>, OrgDataFilter>(x => new OrgDataFilter(x.GetService<ICurrentUser>()));
             context.Services.AddTransient<IPasswordHasher<IUser>, PasswordHasher<IUser>>();
             context.Services.AddTransient<IUserCreationValidator, UserCreationValidator>();
+            SchemaBuilder.AddErrorFilter<IdentityKeyErrorFilter>();
             context.Services.AddTransient<UserHandler>();
             context.Services.TryAddSingleton(TimeProvider.System);
             context.Services.AddScoped<UserChangeHistory>();

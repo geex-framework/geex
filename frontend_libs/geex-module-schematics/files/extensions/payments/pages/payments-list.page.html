@@ -2,8 +2,8 @@
                   [pi]="params().pi" [ps]="params().ps" [columns]="columns()" [multiSort]="false"
                   (refresh)="refresh()" (tableChange)="tableChange($event)">
   <ng-template #headerAction>
-    <button nz-button nzType="primary" (click)="openCreatePayment()">{{ I18N.Payments.createPayment }}</button>
-    <button nz-button class="ml-sm" (click)="openCreateRefund()">{{ I18N.Payments.createRefund }}</button>
+    <button nz-button nzType="primary" [acl]="AppPermission.Payments_admin_processPayments" (click)="openCreatePayment()">{{ I18N.Payments.createPayment }}</button>
+    <button nz-button class="ml-sm" [acl]="AppPermission.Payments_admin_processRefunds" (click)="openCreateRefund()">{{ I18N.Payments.createRefund }}</button>
   </ng-template>
   <ng-template #headerTab>
     <nz-tabs nzSize="small" [nzAnimated]="false" [nzSelectedIndex]="params().refund ? 1 : 0" (nzSelectedIndexChange)="onTabChange($event)">

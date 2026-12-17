@@ -40,6 +40,9 @@ Geex 是一个模块化、业务友好、以绝佳开发体验为终极目标的
 
 ## 11.0.0 破坏性变更
 
+- 自定义模块的选项类由 `GeexModuleOptions<TModule>` 改为继承 `GeexModuleOptions` 并提供公开无参构造. 在 `GeexModule<TModule, TModuleOptions>` 中指定选项类型, 通过 `BindSection` 指定配置节, 默认使用选项类型名. 将服务注册移入 `ConfigureModuleServices`, 自定义初始化钩子通过 `IsModuleEnabled` 判断是否执行. 备份定时开关迁移到 `BackupsModuleOptions.AutomaticEnabled`. [模块配置](https://docs.geexcode.com/docs/main/advanced/extensions/intro#module-activation)
+- 使用[实体审批](framework_modules/Geex.Extensions.ApprovalFlows/README.md)时, 分别为上报/审批/撤回/反审批声明权限. 客户端改用 `approveStatus` 和 `submittable`, 四个操作的 `ids` 变量类型统一为 `[String!]!`, 按实际 Schema 重新生成客户端.
+
 - 管理端使用[标准页面布局](frontend_libs/geex-angular/README.md#standard-pages-in-v11). 将 `#headerExtra` 中的页面操作移入 `#headerAction`, 移除 `filtersInHeader`, 将 `toolbar` 按作用范围拆为 `selectedActions` 和 `tableActions`. 内置模块和新生成页面已使用这些入口. 已安装的宿主需同步更新布局和模板.
 
 - 新建账号时, 身份模块只保存实际提供的联系方式. 短信注册要求手机号, 邮箱可选. 通过用户名创建账号时可以省略两种联系方式. 下游应按可空字段读取邮箱. 存量账号的邮箱保持原值, 清理旧占位地址前需核实该地址的归属.
@@ -54,12 +57,13 @@ Geex 是一个模块化、业务友好、以绝佳开发体验为终极目标的
 - 新增业务模块时, 使用 [`geex generate`](frontend_libs/geex-module-schematics/README.md) 生成创建/编辑/查询和权限契约. 追加字段沿用同一命令. [采购订单夹具](scripts/testing/fixtures/purchase-order/README.md) 演示在隔离宿主中扩展示例.
 - 列表筛选使用 `search()`, 查询完成后通过 `setPage(params, page)` 更新分页和选中项. 独立编辑页使用 `EditPageLayoutComponent` 显示页头/卡片/操作区, 用 `bindForm(form)` 保存独立快照, 详情和表单分别声明类型. [页面基类](frontend_libs/geex-angular/README.md#routed-lists-and-editors-in-1100)
 - GraphQL 递归检查已传入的子对象和列表元素上的 `[Validate]` 规则. 父字段无需重复标注. 若第二个成员的邮箱不符合规则, 则 `errors[].extensions.fieldPath` 指向 `argument 'input'.members[1].email`. 可选子对象省略时跳过子字段检查.
+- 泛型校验按输入的实际数值类型或列表元素类型绑定. 省略可选参数时采用规则工厂的默认值. 例如 `[Validate(nameof(ValidateRule.Range), [1, 10])]` 可分别校验整数和小数. `ValidateRule.ChinesePhone()` 与 `ChinesePhoneNumberType` 都要求 11 位 ASCII 数字和有效号段.
 - `GEEX011` 以 Info 提示直接使用 `Optional<T>.Value` 覆盖属性的写法. CodeFix 加上 `HasValue` 条件, 显式置空的校验仍由业务操作处理.
 - MediatX 用法提示 `GEEX001`/`GEEX002` 默认为 Info. 校验规则名为 `GEEX008`, 权限格式/权限声明为 `GEEX009`/`GEEX010`. 对诊断编号有显式配置的项目需同步核对.
 
 ## 仓库文档
 
-- 开发指南: [项目结构与实体 partial 约定](private/platform_v2/client/docs/ClientApp/docs/getting-started/project-structure.md).
+- 开发指南: [项目结构与实体 partial 约定](https://docs.geexcode.com/docs/main/getting-started/project-structure).
 - 公共能力: [Enumeration API](docs/enumeration.md) / [MongoDB 查询](framework_modules/Geex.MongoDB.Entities/README.md).
 - 模块与前端: [BlobStorage](framework_modules/Geex.Extensions.BlobStorage/README.md) / [Backups](framework_modules/Geex.Extensions.Backups/README.md) / [BackgroundJob](framework_modules/Geex.Extensions.BackgroundJob/README.md) / [Geex Angular](frontend_libs/geex-angular/README.md).
 - 开发验证: [测试规范](docs/Geex项目AI测试硬性规范.md) / [测试编写指南](scripts/testing/README.md).

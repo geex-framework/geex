@@ -24,14 +24,8 @@ export class MessagingUnreadListPage implements OnInit {
     if (event instanceof NavigationEnd && event.urlAfterRedirects.split(/[?#]/)[0] === "/messaging/unread") void this.load();
   });
   readonly loading = signal(false);
-  readonly data = computed(() => {
-    try {
-      // ST stores checkbox state on each row. Keep that state out of the shared inbox.
-      return geex.messaging.unreadMessages().map(message => ({ ...message }));
-    } catch {
-      return [] as MessagingMessage[];
-    }
-  });
+  // ST stores checkbox state on each row. Keep that state out of the shared inbox.
+  readonly data = computed(() => geex.messaging.unreadMessages().map(message => ({ ...message })));
   readonly selection = new GeexListSelection<MessagingMessage>();
   readonly selectedIds = computed(() => this.selection.rows().map(row => row.id));
   private readonly syncSelection = effect(() => this.selection.reconcile(this.data()));
@@ -67,6 +61,8 @@ export class MessagingUnreadListPage implements OnInit {
     this.loading.set(true);
     try {
       await geex.messaging.loadUnreadMessages();
+    } catch {
+      this.message.error(this.I18N.Messaging.unreadFailed);
     } finally {
       this.loading.set(false);
     }

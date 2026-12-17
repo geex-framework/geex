@@ -5,12 +5,12 @@ import { FormControl } from "@angular/forms";
 import { EditPageLayoutComponent, geex, RoutedEditComponent, RouteParamsMappings } from "@geexcode/geex-angular";
 import { SharedModule } from "@/shared/shared.module";
 import type { EditSettingRequest } from "@/gql";
-import { SettingDefinition } from "@/gql";
-import { SettingScopeEnumeration } from "@/gql";
+import { SettingDefinition, SettingScopeEnumeration } from "@/gql";
+import { settingWriteTarget } from "@geexcode/geex-extensions-settings";
 import { settings, editSetting, restoreTenantSettingInheritance } from "../graphql/operations.gql";
 import type { SettingBrief, SettingDetail } from "../graphql/operations.gql";
 import { NzCodeEditorModule } from "ng-zorro-antd/code-editor";
-type SettingEditFormSchema = Pick<EditSettingRequest, "scope" | "scopedKey" | "value">;
+type SettingEditFormSchema = Pick<EditSettingRequest, "value">;
 
 @Component({
   selector: "app-settings-edit",
@@ -56,29 +56,36 @@ export class SettingEditComponent extends RoutedEditComponent<
       if (params !== this.params()) return;
       const setting = res.data.settings.items[0];
       if (!setting) return this.close();
+      this.schema = this.buildSchema(setting.value);
       const controls = {
-        scope: new FormControl(setting.scope),
-        scopedKey: new FormControl(setting.scopedKey),
         value: new FormControl(setting.value),
       };
       this.bindForm(this.fb.build(controls));
-      this.entity = setting;
+      this.target = settingWriteTarget(setting, SettingScopeEnumeration, geex.multiTenant.current()?.code, geex.authentication.user()?.id);
+      // SF holds this formData reference for reset. Keep a writable copy outside the Apollo result.
+      this.entity = { ...setting };
     }
   }
   routeParamsMappings: RouteParamsMappings<{ name?: SettingDefinition }> = {
     name: { position: "pathParams", default: undefined },
   };
   name: SettingDefinition;
+  target?: ReturnType<typeof settingWriteTarget<SettingScopeEnumeration>>;
+  restoring = false;
   @ViewChild("sf")
   readonly sf!: SFComponent;
-  schema: SFSchema = this.buildSchema();
+  schema!: SFSchema;
   ui: SFUISchema = {
     "*": {
       spanLabel: 3,
     },
   };
 
-  private buildSchema(): SFSchema {
+  private isJsonValue(value: unknown): boolean {
+    return value != null && typeof value !== "string";
+  }
+
+  private buildSchema(value: unknown): SFSchema {
     return {
       properties: {
         name: {
@@ -91,12 +98,12 @@ export class SettingEditComponent extends RoutedEditComponent<
           title: this.I18N.Settings.columnValue,
           ui: {
             widget: "code-editor",
-            language: "json",
+            language: this.isJsonValue(value) ? "json" : "plaintext",
             change: (text: string) => this.entityForm?.controls.value.setValue(text),
           },
         },
-      } as { [key in keyof EditSettingRequest]: SFSchema },
-      required: ["name" /*'settingType', 'fullname'*/],
+      },
+      required: ["name"],
     };
   }
 
@@ -108,11 +115,12 @@ export class SettingEditComponent extends RoutedEditComponent<
   }
 
   async submit(value: Partial<EditSettingRequest>): Promise<void> {
-    if (!this.entity) return;
+    const target = this.target;
+    if (!this.entity || !target) return;
     const original = this.entity.value;
     let next = value.value;
     if (original == null && next === "") next = null;
-    if (original != null && typeof original !== "string" && typeof next === "string") {
+    if (this.isJsonValue(original) && typeof next === "string") {
       try {
         next = JSON.parse(next);
       } catch {
@@ -120,24 +128,21 @@ export class SettingEditComponent extends RoutedEditComponent<
         return;
       }
     }
-    const tenantCode = geex.multiTenant.current()?.code;
-    const tenantOverride = tenantCode && this.entity.validScopes.includes(SettingScopeEnumeration.Tenant);
     const entity = this.entity;
     const name = entity.name;
     await this.draft.save(async () => {
       const result = await this.mutation.run(
         editSetting,
         {
-          request: {
-            name: name,
-            scope: tenantOverride ? SettingScopeEnumeration.Tenant : entity.scope,
-            scopedKey: tenantOverride ? tenantCode : entity.scopedKey,
-            value: next,
-          },
+          request: { name, ...target, value: next },
         },
         data => data.editSetting?.name === name,
       );
       if (!result) return false;
+      entity.value = result.editSetting.value;
+      if (target.scope === SettingScopeEnumeration.Tenant && entity.validScopes.includes(SettingScopeEnumeration.Global)) {
+        entity.canRestoreTenantInheritance = true;
+      }
       this.msgSrv.success(this.I18N.Settings.editSuccess);
       await geex.settings.init(true);
       return true;
@@ -145,16 +150,25 @@ export class SettingEditComponent extends RoutedEditComponent<
   }
 
   async restoreInheritance(): Promise<void> {
-    await this.draft.save(async () => {
-      const result = await this.mutation.run(
-        restoreTenantSettingInheritance,
-        { name: this.name, tenantCode: geex.multiTenant.current()?.code },
-        data => data.restoreTenantSettingInheritance === true,
-      );
-      if (!result) return false;
-      this.msgSrv.success(this.I18N.Settings.editSuccess);
-      await geex.settings.init(true);
-      return true;
-    }, this.fallbackUrl);
+    const tenantCode = geex.multiTenant.current()?.code;
+    if (!tenantCode || !this.entity?.canRestoreTenantInheritance || this.draft.dirty || this.draft.pending()) return;
+    const params = this.params();
+    this.restoring = true;
+    try {
+      await this.draft.save(async () => {
+        const result = await this.mutation.run(
+          restoreTenantSettingInheritance,
+          { name: this.name, tenantCode },
+          data => data.restoreTenantSettingInheritance === true,
+        );
+        if (!result) return false;
+        this.msgSrv.success(this.I18N.Settings.editSuccess);
+        await geex.settings.init(true);
+        if (this.params() === params) await this.onRouted(params);
+        return true;
+      }, this.fallbackUrl);
+    } finally {
+      this.restoring = false;
+    }
   }
 }

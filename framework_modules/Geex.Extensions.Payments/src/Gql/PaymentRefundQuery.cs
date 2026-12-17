@@ -18,7 +18,9 @@ public sealed class PaymentRefundQuery : QueryExtension<PaymentRefundQuery>
 
     protected override void Configure(IObjectTypeDescriptor<PaymentRefundQuery> descriptor)
     {
+        descriptor.Field(x => x.PaymentRefund(default!)).Authorize(PaymentsPermission.Query);
         descriptor.Field(x => x.PaymentRefunds())
+            .Authorize(PaymentsPermission.Query)
             .UseOffsetPaging<InterfaceType<IPaymentRefund>>()
             .UseFiltering<IPaymentRefund>(x =>
             {

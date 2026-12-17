@@ -16,6 +16,12 @@ public sealed class PaymentMutation : MutationExtension<PaymentMutation>
 
     protected override void Configure(IObjectTypeDescriptor<PaymentMutation> descriptor)
     {
+        descriptor.Field(x => x.CreatePayment(default!)).Authorize(PaymentsPermission.ProcessPayments);
+        descriptor.Field(x => x.ClosePayment(default!)).Authorize(PaymentsPermission.ProcessPayments);
+        descriptor.Field(x => x.RevokePayment(default!)).Authorize(PaymentsPermission.ProcessPayments);
+        descriptor.Field(x => x.SyncPayment(default!)).Authorize(PaymentsPermission.ProcessPayments);
+        descriptor.Field(x => x.CreatePaymentRefund(default!)).Authorize(PaymentsPermission.ProcessRefunds);
+        descriptor.Field(x => x.SyncPaymentRefund(default!)).Authorize(PaymentsPermission.ProcessRefunds);
         descriptor.Field(x => x.ConfirmPaymentReview(default!)).Authorize(PaymentsPermission.ConfirmReview);
         base.Configure(descriptor);
     }

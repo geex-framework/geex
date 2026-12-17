@@ -29,7 +29,7 @@ import { SharedModule } from "@/shared/shared.module";
         [data]="users" [columns]="columns()" [page]="{ total: I18N.Geex.pagination }" (change)="change($event)"></st>
     <div class="modal-footer">
       <button nz-button [nzType]="'default'" (click)="close()"> {{ I18N.Common.action.cancel }} </button>
-      <button nz-button [nzType]="'primary'" (click)="save()"> {{ I18N.Common.action.confirm }} </button>
+      <button nz-button [nzType]="'primary'" [acl]="AppPermission.identity_mutation_assignOrgs" (click)="save()"> {{ I18N.Common.action.confirm }} </button>
     </div>
   `,
 })
@@ -105,6 +105,7 @@ export class AddUserModalComponent extends BusinessComponentBase {
     this.nzModalRef.close();
   }
   async save() {
+    if (!this.can(this.AppPermission.identity_mutation_assignOrgs)) return;
     if (!this.selectedData.any()) {
       this.msgSrv.warning(this.I18N.Identity.modal.selectAtLeastOne);
       return;

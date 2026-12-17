@@ -3,6 +3,7 @@ import { afterNextRender, Component, computed, ElementRef, inject, Injector, OnI
 import { ActivatedRoute, Router } from "@angular/router";
 import { GEEX_I18N } from "@geexcode/geex-angular";
 import { Apollo } from "apollo-angular";
+import { isEqual } from "lodash-es";
 import { FavoriteButtonComponent } from "@geexcode/geex-extensions-favorites";
 import { NzDescriptionsModule } from "ng-zorro-antd/descriptions";
 import { NzEmptyModule } from "ng-zorro-antd/empty";
@@ -103,12 +104,16 @@ export class InboxDetailPage implements OnInit {
     if (this.router.lastSuccessfulNavigation?.extras.forceReload) void this.load(true);
   }
 
-  async load(preserveDrafts = false): Promise<void> {
+  private loadSequence = 0;
+
+  async load(preserveDrafts = false, submitted?: { nodeId?: string; values: ApprovalUiValue[] }): Promise<void> {
     const id = this.route.snapshot.paramMap.get("id");
     if (!id) return;
+    const sequence = ++this.loadSequence;
     this.loading.set(true);
     try {
       const result = await this.apollo.query({ query: approvalFlowById, variables: { id }, fetchPolicy: "no-cache" }).firstValuePromise();
+      if (sequence !== this.loadSequence) return;
       const flow = result.data.approvalFlowById ?? null;
       if (flow?.activeNode?.canOperate && !flow.activeNode.nodeStatus?.isViewed) {
         if (!(await this.mutation.run(
@@ -116,27 +121,34 @@ export class InboxDetailPage implements OnInit {
           { nodeId: flow.activeNode.id },
           data => data.markApprovalFlowNodeViewed === true,
         ))) return;
-        await this.load(preserveDrafts);
+        if (sequence === this.loadSequence) await this.load(preserveDrafts, submitted);
         return;
       }
-      const previousActive = this.flow()?.activeNode?.id;
-      this.flow.set(flow);
-      if (!preserveDrafts) this.flowValues = cleanValues(flow?.formValues ?? []);
+      const previous = preserveDrafts && this.flow()?.id === flow?.id ? this.flow() : null;
+      const previousNodes = new Map(previous?.nodes.map(node => [node.id, node]));
+      const merge = (before: ApprovalUiValue[] | undefined, current: ApprovalUiValue[], draft: ApprovalUiValue[], nodeId?: string) => {
+        // A saved section and its siblings have different baselines while the request is pending.
+        const baseline = before && submitted && submitted.nodeId === nodeId ? submitted.values : before;
+        return baseline && draft && !isEqual(cleanValues(baseline), draft) ? draft : cleanValues(current);
+      };
+      this.flowValues = merge(flow?.canEditForm ? previous?.formValues : undefined, flow?.formValues ?? [], this.flowValues);
       this.nodeValues = Object.fromEntries(
         (flow?.nodes ?? []).map(node => [
           node.id,
-          preserveDrafts && this.nodeValues[node.id] ? this.nodeValues[node.id] : cleanValues(node.formValues),
+          merge(node.canEditForm ? previousNodes.get(node.id)?.formValues : undefined, node.formValues, this.nodeValues[node.id], node.id),
         ]),
       );
       this.carbonCopyValues = Object.fromEntries(
-        (flow?.nodes ?? []).map(node => [
-          node.id,
-          [...new Set([...node.carbonCopyUserIds, ...(preserveDrafts ? (this.carbonCopyValues[node.id] ?? []) : [])])],
-        ]),
+        (flow?.nodes ?? []).map(node => {
+          const old = previousNodes.get(node.id);
+          const drafts = old && node.canOperate ? this.newCarbonCopyIds(old) : [];
+          return [node.id, [...new Set([...node.carbonCopyUserIds, ...drafts])]];
+        }),
       );
-      if (flow?.activeNode && previousActive !== flow.activeNode.id) this.expanded.add(flow.activeNode.id);
+      if (flow?.activeNode && previous?.activeNode?.id !== flow.activeNode.id) this.expanded.add(flow.activeNode.id);
+      this.flow.set(flow);
     } finally {
-      this.loading.set(false);
+      if (sequence === this.loadSequence) this.loading.set(false);
     }
   }
 
@@ -184,13 +196,14 @@ export class InboxDetailPage implements OnInit {
     if (!this.flow() || !form.validate() || this.saving || !this.filesReady()) return;
     this.saving = true;
     try {
+      const values = form.readValues();
       if (!(await this.mutation.run(
         saveApprovalFlowForm,
-        { id: this.flow()!.id, values: form.readValues() },
+        { id: this.flow()!.id, values },
         data => !!data.saveApprovalFlowForm?.id,
       ))) return;
       this.message.success(this.I18N.ApprovalFlows.detail.flowSaved);
-      await this.load();
+      await this.load(true, { values });
     } finally {
       this.saving = false;
     }
@@ -200,13 +213,14 @@ export class InboxDetailPage implements OnInit {
     if (this.saving || !this.filesReady()) return;
     this.saving = true;
     try {
+      const values = cleanValues(this.nodeValues[node.id]);
       if (!(await this.mutation.run(
         saveApprovalFlowNodeForm,
-        { nodeId: node.id, values: cleanValues(this.nodeValues[node.id]) },
+        { nodeId: node.id, values },
         data => !!data.saveApprovalFlowNodeForm?.id,
       ))) return;
       this.message.success(this.I18N.ApprovalFlows.detail.nodeSaved);
-      await this.load();
+      await this.load(true, { nodeId: node.id, values });
     } finally {
       this.saving = false;
     }
@@ -337,7 +351,7 @@ export class InboxDetailPage implements OnInit {
       }
       this.nodeAction = null;
       this.message.success(this.I18N.Common.message.operationSuccess);
-      await this.load();
+      await this.load(true);
     } catch {
       this.message.error(this.I18N.ApprovalFlows.detail.incomplete);
     } finally {

@@ -65,6 +65,8 @@ In 11.0, migrate `provideGeex` calls to `provideGeexCommon`. Register HTTP, loca
 
 `ListPageLayoutComponent` 通过 `I18N.Geex.pagination` 显示分页范围和总数. 直接使用 Delon `st` 时, 通过 `[page]="{ total: I18N.Geex.pagination }"` 绑定当前词条. 分页文案保留 Delon 规定的 `{{range[0]}}` / `{{range[1]}}` / `{{total}}` 占位符.
 
+`GeexMutation.confirmBatch` 的标题接收纯文本. 插入记录名时使用 `labels.confirmDelete.replace("{name}", () => item.name)`, 由组件统一转义标题中的特殊字符.
+
 框架随包提供 `Geex` 下的中英文默认值, 包括草稿/会话/批量操作和 HTTP 提示. 宿主可在对应语言包中仅覆盖所需的键. 例如下列配置只改中文保存提示, 其余词条继续使用默认值.
 
 ```ts

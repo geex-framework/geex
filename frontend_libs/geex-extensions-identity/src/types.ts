@@ -35,6 +35,7 @@ export interface Org {
 
 export interface UserOrgMembership {
   code: string;
+  tenantCode?: string | null;
   name: string;
   allParentOrgs: Org[];
 }

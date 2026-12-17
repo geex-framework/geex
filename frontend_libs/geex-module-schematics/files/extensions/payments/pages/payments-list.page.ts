@@ -58,7 +58,11 @@ export class PaymentsListPage extends RoutedListComponent<Params, PaymentItem | 
       fixed: "right",
       width: 280,
       buttons: [
-        { text: this.I18N.Payments.sync, click: item => this.runPaymentAction("syncPayment", item.clientSn) },
+        {
+          text: this.I18N.Payments.sync,
+          acl: this.AppPermission.Payments_admin_processPayments,
+          click: item => this.runPaymentAction("syncPayment", item.clientSn),
+        },
         {
           text: this.I18N.Payments.verify,
           acl: this.AppPermission.Payments_mutation_confirmPaymentReview,
@@ -68,12 +72,14 @@ export class PaymentsListPage extends RoutedListComponent<Params, PaymentItem | 
         },
         {
           text: this.I18N.Payments.close,
+          acl: this.AppPermission.Payments_admin_processPayments,
           iif: item => item.status === "Pending" || item.status === "Paying",
           pop: { title: this.I18N.Payments.confirmClose },
           click: item => this.runPaymentAction("closePayment", item.clientSn),
         },
         {
           text: this.I18N.Payments.revoke,
+          acl: this.AppPermission.Payments_admin_processPayments,
           iif: item => item.status === "Pending" || item.status === "Paying",
           pop: { title: this.I18N.Payments.confirmRevoke },
           click: item => this.runPaymentAction("revokePayment", item.clientSn),
@@ -93,6 +99,7 @@ export class PaymentsListPage extends RoutedListComponent<Params, PaymentItem | 
       buttons: [
         {
           text: this.I18N.Payments.syncRefund,
+          acl: this.AppPermission.Payments_admin_processRefunds,
           click: item => this.runRefundSync(item.refundRequestNo),
         },
       ],
@@ -120,6 +127,7 @@ export class PaymentsListPage extends RoutedListComponent<Params, PaymentItem | 
   }
 
   openCreatePayment(): void {
+    if (!this.can(this.AppPermission.Payments_admin_processPayments)) return;
     const requestNo = crypto.randomUUID();
     this.createPaymentForm.reset({ amount: 0, subject: "", businessOrderId: "" });
     this.mutation.openForm({
@@ -127,6 +135,7 @@ export class PaymentsListPage extends RoutedListComponent<Params, PaymentItem | 
       nzContent: this.createPaymentTpl(),
       form: this.createPaymentForm,
       submit: async () => {
+        if (!this.can(this.AppPermission.Payments_admin_processPayments)) return false;
         const { amount, subject, businessOrderId } = this.createPaymentForm.getRawValue();
         if (!(await this.mutation.run(
           () => geex.payments.createPayment({
@@ -146,6 +155,7 @@ export class PaymentsListPage extends RoutedListComponent<Params, PaymentItem | 
   }
 
   openCreateRefund(): void {
+    if (!this.can(this.AppPermission.Payments_admin_processRefunds)) return;
     const refundRequestNo = Array.from(crypto.getRandomValues(new Uint8Array(10)), byte => byte.toString(16).padStart(2, "0")).join("");
     this.createRefundForm.reset({ clientSn: "", amount: 0 });
     this.mutation.openForm({
@@ -153,6 +163,7 @@ export class PaymentsListPage extends RoutedListComponent<Params, PaymentItem | 
       nzContent: this.createRefundTpl(),
       form: this.createRefundForm,
       submit: async () => {
+        if (!this.can(this.AppPermission.Payments_admin_processRefunds)) return false;
         const { clientSn, amount } = this.createRefundForm.getRawValue();
         if (!(await this.mutation.run(
           () => geex.payments.createPaymentRefund({ refundRequestNo, clientSn: clientSn.trim(), amount }),
@@ -167,12 +178,17 @@ export class PaymentsListPage extends RoutedListComponent<Params, PaymentItem | 
   }
 
   async runPaymentAction(action: "closePayment" | "revokePayment" | "syncPayment" | "confirmPaymentReview", clientSn: string): Promise<void> {
+    const permission = action === "confirmPaymentReview"
+      ? this.AppPermission.Payments_mutation_confirmPaymentReview
+      : this.AppPermission.Payments_admin_processPayments;
+    if (!this.can(permission)) return;
     if (!clientSn || !await this.mutation.run(() => geex.payments[action](clientSn), payment => !!payment.id)) return;
     this.msgSrv.success(this.I18N.Payments.actionSuccess);
     await this.refresh();
   }
 
   async runRefundSync(refundRequestNo: string): Promise<void> {
+    if (!this.can(this.AppPermission.Payments_admin_processRefunds)) return;
     if (!refundRequestNo || !await this.mutation.run(
       () => geex.payments.syncPaymentRefund(refundRequestNo), refund => !!refund.id,
     )) return;

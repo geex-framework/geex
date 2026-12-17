@@ -5,6 +5,7 @@ using Geex.Validation;
 using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
+using Geex.Extensions.Authentication.Core.Entities;
 using Geex.Extensions.Authorization;
 using Geex.Extensions.Authorization.Gql.Types;
 using Geex.Extensions.Authorization.Requests;
@@ -54,7 +55,43 @@ namespace Geex.Extensions.Identity.Core.Entities
         public string? TenantCode { get; set; }
         public bool IsDefault { get; set; }
         public bool IsStatic { get; set; }
-        public bool IsEnabled { get; set; } = true;
+        public bool IsEnabled
+        {
+            get;
+            set
+            {
+                if (field == value) return;
+                field = value;
+                if (DbContext == null) return;
+
+                DbContext.AfterSave(typeof(Role), () =>
+                {
+                    ServiceProvider.GetRequiredService<IRbacEnforcer>().Reload();
+                    return Task.CompletedTask;
+                });
+                var users = Uow.Query<IUser>().InTenant(TenantCode).Where(x => x.RoleIds.Contains(Id)).Select(x => x.Id).ToList();
+                foreach (var session in Uow.Query<UserSession>().Where(x => users.Contains(x.UserId)).ToList())
+                    session.InvalidateAfterSave();
+            }
+        } = true;
+
+        internal void MakeDefault()
+        {
+            var defaults = Uow.Query<IRole>().InTenant(TenantCode).Where(x => x.IsDefault && x.Id != Id);
+            foreach (var previous in defaults) previous.IsDefault = false;
+            IsDefault = true;
+        }
+
+        public override async Task<long> DeleteAsync(CancellationToken cancellation = default)
+        {
+            if (Uow.Query<IUser>().InTenant(TenantCode).Any(x => x.RoleIds.Contains(Id)) || Users.Any())
+                throw new BusinessException(GeexExceptionType.ValidationFailed, message: "角色仍有成员, 请先移除成员.");
+            await Uow.Request(new AuthorizeRequest
+            {
+                AuthorizeTargetType = AuthorizeTargetType.Role, Target = Id, AllowedPermissions = []
+            }, cancellation);
+            return await base.DeleteAsync(cancellation);
+        }
 
         /// <summary>
         ///     更新角色信息
@@ -71,7 +108,8 @@ namespace Geex.Extensions.Identity.Core.Entities
             if (request.Name.HasValue) Name = request.Name.Value!;
             if (request.Code.HasValue) Code = request.Code.Value!;
             if (request.Description.HasValue) Description = request.Description.Value;
-            if (request.IsDefault is { HasValue: true, Value: bool isDefault }) IsDefault = isDefault;
+            if (request.IsDefault is { HasValue: true, Value: true }) MakeDefault();
+            else if (request.IsDefault.HasValue) IsDefault = false;
             if (request.IsStatic is { HasValue: true, Value: bool isStatic }) IsStatic = isStatic;
             if (request.IsEnabled is { HasValue: true, Value: bool isEnabled }) IsEnabled = isEnabled;
         }

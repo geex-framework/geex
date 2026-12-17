@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
+using Geex.Extensions.Authentication;
 using Geex.Extensions.Identity.Core.Entities;
 using Geex.Extensions.Identity.Requests;
 using Geex.Extensions.Messaging;
@@ -53,13 +54,15 @@ namespace Geex.Extensions.Identity.Core.Handlers
         /// <returns>Response from the request</returns>
         public virtual async Task<IOrg> Handle(CreateOrgRequest request, CancellationToken cancellationToken)
         {
-            var entity = new Org(request.Code, request.Name, request.OrgType);
-            Uow.Attach(entity);
+            var tenant = Uow.ServiceProvider.GetService<ICurrentTenant>()?.Code;
+            var entity = Org.Create(Uow, tenant, request.Code, request.Name, request.OrgType);
             var userId = request.CreateUserId;
             // 区域创建者自动拥有Org权限
             if (!userId.IsNullOrEmpty())
             {
-                var user = await Uow.Query<User>().InTenant(entity.TenantCode).OneAsync(userId, cancellationToken: cancellationToken);
+                var user = Uow.VisibleUsers(Uow.ServiceProvider.GetRequiredService<ICurrentUser>())
+                    .InTenant(entity.TenantCode).SingleOrDefault(x => x.Id == userId)
+                    ?? throw new BusinessException(GeexExceptionType.ValidationFailed, message: "用户不存在或不可访问.");
                 await user.AddOrg(entity);
             }
 
@@ -79,39 +82,26 @@ namespace Geex.Extensions.Identity.Core.Handlers
         /// <returns>Response from the request</returns>
         public virtual async Task<bool> Handle(FixUserOrgRequest request, CancellationToken cancellationToken)
         {
-            try
-            {
-                using var _ = (Uow as DbContext).DisableAllDataFilters();
-                var userList = Uow.Query<User>().ToList();
-                foreach (var user in userList.Where(x => !x.OrgCodes.Any()))
-                {
-                    if (user.TenantCode.IsNullOrWhiteSpace())
-                    {
-                        continue;
-                    }
+            var current = Uow.ServiceProvider.GetRequiredService<ICurrentUser>();
+            if (!current.IsSuperAdmin || !string.IsNullOrEmpty(Uow.ServiceProvider.GetService<ICurrentTenant>()?.Code))
+                throw new BusinessException(GeexExceptionType.Forbidden, message: "仅宿主超级管理员可修复跨租户组织关系.");
 
-                    var entity = Uow.Query<IOrg>()
-                        .FirstOrDefault(x => x.TenantCode == user.TenantCode && x.Name == "集团总部");
-                    if (entity is null)
-                    {
-                        entity = new Org(user.TenantCode, "公司总部", OrgTypeEnum.Default)
-                        {
-                            TenantCode = user.TenantCode
-                        };
-                        Uow.Attach(entity);
-                    }
-                    await user.AddOrg(entity);
-                    // 拥有上级Org权限的用户自动获得新增子Org的权限
-                    var upperUsers = Uow.Query<User>().InTenant(entity.TenantCode).Where(x => x.OrgCodes.Contains(entity.ParentOrgCode)).ToList();
-                    foreach (var upperUser in upperUsers)
-                    {
-                        await upperUser.AddOrg(entity);
-                    }
-                }
-            }
-            catch (Exception e)
+            using var _ = Uow.DbContext.DisableAllDataFilters();
+            var unassigned = Uow.Query<User>().Where(x => !x.OrgCodes.Any() && !string.IsNullOrEmpty(x.TenantCode)).ToList();
+            foreach (var group in unassigned.GroupBy(x => x.TenantCode!))
             {
-                Console.WriteLine(e);
+                cancellationToken.ThrowIfCancellationRequested();
+                var tenant = group.Key;
+                var orgs = Uow.Query<Org>().InTenant(tenant);
+                var matches = orgs.Where(x => x.Code == tenant).Take(2).ToList();
+                if (matches.Count == 0)
+                    matches = orgs.Where(x => x.Name == "集团总部").Take(2).ToList();
+                if (matches.Count > 1)
+                    throw new BusinessException(GeexExceptionType.ValidationFailed, message: $"租户 {tenant} 的总部不唯一.");
+                var root = matches.SingleOrDefault() ?? Org.Create(Uow, tenant, tenant, "公司总部", OrgTypeEnum.Default);
+                Uow.RequireOrganizations(tenant, [root.Code]);
+                foreach (var user in group)
+                    await user.AddOrg(root);
             }
             return true;
         }
@@ -123,6 +113,7 @@ namespace Geex.Extensions.Identity.Core.Handlers
         public virtual async Task<IOrg> Handle(UpdateOrgRequest request, CancellationToken cancellationToken)
         {
             var org = await Uow.Query<Org>().OneAsync(request.Id, cancellationToken: cancellationToken);
+            if (org == null) throw new BusinessException(GeexExceptionType.NotFound);
             var code = org.Code;
             org.UpdateOrg(request);
             if (org.Code == code) await NotifyAfterCommit();
@@ -136,6 +127,7 @@ namespace Geex.Extensions.Identity.Core.Handlers
         public virtual async Task<bool> Handle(MoveOrgRequest request, CancellationToken cancellationToken)
         {
             var org = await Uow.Query<Org>().OneAsync(request.Id, cancellationToken: cancellationToken);
+            if (org == null) throw new BusinessException(GeexExceptionType.NotFound);
             org.MoveToParent(request.NewParentOrgCode);
             return true;
         }
@@ -147,38 +139,35 @@ namespace Geex.Extensions.Identity.Core.Handlers
         public virtual async Task<IEnumerable<IOrg>> Handle(ImportOrgRequest request, CancellationToken cancellationToken)
         {
             var createdOrgs = new List<IOrg>();
-            var tenantOrgs = Uow.Query<Org>().InTenant(Uow.ServiceProvider.GetService<ICurrentTenant>()?.Code);
-            
-            foreach (var orgItem in request.OrgItems)
+            var tenant = Uow.ServiceProvider.GetService<ICurrentTenant>()?.Code;
+            var tenantOrgs = Uow.Query<Org>().InTenant(tenant);
+            var imported = new HashSet<string>();
+
+            foreach (var item in request.OrgItems)
             {
-                // 检查组织是否已存在
-                var matches = tenantOrgs.Where(x => x.Code == orgItem.Code).Take(2).ToList();
-                if (matches.Count > 1)
-                    throw new BusinessException(GeexExceptionType.ValidationFailed, message: "组织编码重复, 请先核对组织.");
-                var existingOrg = matches.SingleOrDefault();
-                if (existingOrg != null)
+                cancellationToken.ThrowIfCancellationRequested();
+                var code = item.Code;
+                if (!string.IsNullOrEmpty(item.ParentOrgCode))
                 {
-                    // 更新现有组织
-                    existingOrg.UpdateOrg(UpdateOrgRequest.New(existingOrg.Id, orgItem.Name, orgItem.Code, orgItem.OrgType));
+                    Org.RequireUnambiguousParent(tenantOrgs, item.ParentOrgCode, required: true);
+                    code = item.ParentOrgCode + "." + code[(code.LastIndexOf('.') + 1)..];
+                }
+
+                var matches = tenantOrgs.Where(x => x.Code == code).Take(2).ToList();
+                if (!imported.Add(code) || matches.Count > 1)
+                    throw new BusinessException(GeexExceptionType.ValidationFailed, message: $"组织编码 {code} 重复, 请先核对组织.");
+                if (matches.SingleOrDefault() is { } existing)
+                {
+                    existing.UpdateOrg(UpdateOrgRequest.New(existing.Id, item.Name, code, item.OrgType));
                     await NotifyAfterCommit();
-                    createdOrgs.Add(existingOrg);
+                    createdOrgs.Add(existing);
                 }
                 else
                 {
-                    // 创建新组织
-                    var newOrg = new Org(orgItem.Code, orgItem.Name, orgItem.OrgType);
-                    Uow.Attach(newOrg);
-                    
-                    // 如果指定了父组织，则调整编码
-                    if (!orgItem.ParentOrgCode.IsNullOrEmpty())
-                    {
-                        newOrg.MoveToParent(orgItem.ParentOrgCode);
-                    }
-                    
-                    createdOrgs.Add(newOrg);
+                    createdOrgs.Add(Org.Create(Uow, tenant, code, item.Name, item.OrgType));
                 }
             }
-            
+
             return createdOrgs;
         }
 

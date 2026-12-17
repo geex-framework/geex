@@ -8,7 +8,7 @@ namespace Geex.Extensions.Authentication
     public interface IAuthUser : IEntityBase, ITenantFilteredEntity
     {
         string? PhoneNumber { get; set; }
-        string Username { get; set; }
+        string Username { get; }
         string? Nickname { get; set; }
         string? Email { get; set; }
         public bool IsEnable { get; set; }

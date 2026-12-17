@@ -3,7 +3,7 @@ import { GEEX_I18N, GeexMutation, ModalComponentBase } from "@geexcode/geex-angu
 import { Apollo } from "apollo-angular";
 
 import { SharedModule } from "@/shared/shared.module";
-import { orgs, type OrgBrief } from "../../graphql/org.operations.gql";
+import { orgsCache, type OrgCacheItem } from "@/shared/graphql/queries.gql";
 import {
   previewOrganizationMemberTransfer, transferOrganizationMembers,
   type previewOrganizationMemberTransferResult, type UserList,
@@ -71,11 +71,11 @@ export class MemberTransferModalComponent extends ModalComponentBase implements 
   private readonly apollo = inject(Apollo);
   private readonly mutation = new GeexMutation();
   readonly labels = inject(GEEX_I18N).Identity.user;
-  readonly orgs: OrgBrief[] = [];
+  readonly orgs: OrgCacheItem[] = [];
   readonly rows = signal<previewOrganizationMemberTransferResult["previewOrganizationMemberTransfer"]>([]);
   readonly checking = signal(false);
   readonly busy = () => this.checking() || this.mutation.pending();
-  sources: OrgBrief[] = [];
+  sources: OrgCacheItem[] = [];
   source?: string;
   target?: string;
 
@@ -87,16 +87,8 @@ export class MemberTransferModalComponent extends ModalComponentBase implements 
     this.checking.set(true);
     try {
       const tenantCode = this.members[0].tenantCode ?? "";
-      let skip = 0;
-      while (true) {
-        const { data } = await this.apollo.query({
-          query: orgs, variables: { skip }, fetchPolicy: "no-cache",
-        }).firstValuePromise();
-        const items = (data.orgs?.items ?? []).filter(item => item != null);
-        this.orgs.push(...items.filter(org => (org.tenantCode ?? "") === tenantCode));
-        skip += items.length;
-        if (!items.length || skip >= data.orgs.totalCount) break;
-      }
+      const { data } = await this.apollo.query({ query: orgsCache, fetchPolicy: "no-cache" }).firstValuePromise();
+      this.orgs.push(...data.orgsCache.filter(org => (org.tenantCode ?? "") === tenantCode));
       this.sources = this.orgs.filter(org => this.members.every(member => member.orgCodes.includes(org.code)));
       if (this.sources.length === 1) this.source = this.sources[0].code;
     } catch {

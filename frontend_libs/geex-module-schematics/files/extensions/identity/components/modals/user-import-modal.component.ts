@@ -4,6 +4,8 @@ import { ALAIN_I18N_TOKEN } from "@delon/theme";
 import { GEEX_I18N, GeexMutation, loadXlsx, ModalComponentBase } from "@geexcode/geex-angular";
 import { readUserImport, userImportHeaders } from "@geexcode/geex-extensions-identity";
 import { Apollo } from "apollo-angular";
+import { ACLService } from "@delon/acl";
+import { AppPermission } from "@/gql";
 import { NzMessageService } from "ng-zorro-antd/message";
 
 import { SharedModule } from "@/shared/shared.module";
@@ -62,6 +64,7 @@ type Errors = previewUserImportResult["previewUserImport"]["errors"];
   `,
 })
 export class UserImportModalComponent extends ModalComponentBase implements OnInit {
+  private readonly acl = inject(ACLService);
   private readonly apollo = inject(Apollo);
   private readonly xlsx = inject(XlsxService);
   private readonly locale = inject(ALAIN_I18N_TOKEN);
@@ -95,6 +98,20 @@ export class UserImportModalComponent extends ModalComponentBase implements OnIn
     }
   }
 
+  private canImport(rows: Rows): boolean {
+    if (!this.acl.can(AppPermission.identity_mutation_importUsers)) {
+      this.problem.set(this.labels.importDenied);
+    } else if (!this.acl.can(AppPermission.identity_mutation_assignRoles) && rows.some(row => row.roleCodes.length)) {
+      this.problem.set(this.labels.importRolesDenied);
+    } else if (!this.acl.can(AppPermission.identity_mutation_assignOrgs) && rows.some(row => row.orgCodes.length)) {
+      this.problem.set(this.labels.importOrgsDenied);
+    } else {
+      return true;
+    }
+    this.invalid.set(true);
+    return false;
+  }
+
   async preview(input: HTMLInputElement) {
     const file = input.files?.[0];
     if (!file || this.checking() || this.mutation.pending()) return;
@@ -110,6 +127,7 @@ export class UserImportModalComponent extends ModalComponentBase implements OnIn
         this.problem.set(this.labels.importEmpty);
         return;
       }
+      if (!this.canImport(rows)) return;
       const { data } = await this.apollo.query({
         query: previewUserImport, variables: { request: { rows } }, fetchPolicy: "no-cache",
       }).firstValuePromise();
@@ -132,7 +150,7 @@ export class UserImportModalComponent extends ModalComponentBase implements OnIn
   }
 
   private async submit() {
-    if (!this.review().length || this.invalid() || this.checking()) return;
+    if (!this.review().length || this.invalid() || this.checking() || !this.canImport(this.rows)) return;
     const result = await this.mutation.run(importUsers, { request: { rows: this.rows } },
       data => data.importUsers?.createdCount === this.rows.length || !!data.importUsers?.errors.length);
     if (!result) return;

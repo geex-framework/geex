@@ -30,6 +30,28 @@ namespace Geex.Tests.FeatureTests
             uow1.GetHashCode().ShouldNotBeSameAs(uow2.GetHashCode());
         }
 
+        [Theory]
+        [InlineData(false, false)]
+        [InlineData(false, true)]
+        [InlineData(true, true)]
+        public async Task OnlyTheOwningScopeCanCommitAnExplicitTransaction(bool commit, bool nested)
+        {
+            using var scope = RootService.CreateScope();
+            var work = scope.ServiceProvider.GetRequiredService<IUnitOfWork>();
+            var rows = DB.DefaultDb.GetCollection<BsonDocument>(nameof(OnlyTheOwningScopeCanCommitAnExplicitTransaction));
+            var id = ObjectId.GenerateNewId();
+            var match = Builders<BsonDocument>.Filter.Eq("_id", id);
+            await using (work.StartExplicitTransaction())
+            {
+                await rows.InsertOneAsync(work.DbContext.Session, new BsonDocument("_id", id));
+                if (nested) await work.StartExplicitTransaction().DisposeAsync();
+                (await rows.CountDocumentsAsync(match)).ShouldBe(0);
+                if (commit) await work.CommitExplicitTransaction();
+            }
+            work.IsInExplicitTransaction.ShouldBeFalse();
+            (await rows.CountDocumentsAsync(match)).ShouldBe(commit ? 1 : 0);
+        }
+
         [Fact]
         public async Task SessionTest()
         {

@@ -13,6 +13,12 @@
 - 当节点审批人执行抄送时, 消息标题应显示审批人昵称和流程名称.
 - 详情集中展示节点表单/抄送/征询和流程日志. 当前节点默认展开.
 
+## 直接审批
+
+实体实现 `IApproveEntity`, GraphQL 扩展实现 [IHasApproveMutation<T>](src/Abstractions/IHasApprovalMutation.cs). 通过 `descriptor.Field(x => x.Submit(default!, default)).Authorize(...)` 为每个直审字段绑定对应权限. 上报/审批/撤回/反审批分别对应 `Submit`/`Approve`/`UnSubmit`/`UnApprove`. 多条记录共用非空 `ids` 数组. 若其中存在不可访问的记录, 则整批操作应返回错误. 若选中尚未上报的记录, 则撤回应拒绝整批请求. 若选中未通过审批的记录, 则反审批应拒绝整批请求. 业务扩展可显式实现 `IHasApproveMutation<T>.ValidateDirectApproval`, 对已加载的整批记录执行领域校验.
+
+客户端使用 `approveStatus` 和 `submittable` 读取实体状态. 升级时将字段引用统一为小驼峰命名, 将四项操作的 ID 变量声明为 `[String!]!`, 从宿主 Schema 重新生成客户端.
+
 ## 业务集成
 
 通过 `AssociatedEntityType` 注册业务实体及回调. 实例创建时传入实体类型及 ID, `ResolveOrgCode` 从业务对象确定组织范围; 开始时调用实体的上报方法. 终审在同一数据库事务中调用 `OnApprove`, 默认执行实体审批, 业务扩展可在此同步执行必须成功的关联处理. 回调失败时返回错误并回滚.
@@ -22,6 +28,8 @@
 关闭调用 `OnClose`, 默认取消关联实体上报并发布对应业务类型的取消上报事件, 流程通过 `ApprovalFlowClosedEvent` 通知订阅方. 关联实体必须处于已上报状态. 关闭需要数据库事务支持, 回调在事务开启后执行; 保存时领域事件必须成功, 事件或保存失败时回滚, 该工作单元再次保存会被拒绝, 重试须使用新的工作单元.
 
 关联对象只保留一个尚未被替代的流程. 状态为 `Closed` 且尚未关联替代流程时可重新发起, 并允许选择新模板. 新流程创建与旧流程关联在同一事务中完成, 旧流程保留 `Closed` 状态, 保留已有归档时间或在衔接时填写归档时间, 并记录替代流程. `ApprovalFlowAssociation` 使用对象键及前序流程 ID 的唯一索引约束首次创建和后续重报的竞争. 流程/节点保存时同时校验版本, 数据库需要支持事务.
+
+[ApprovalFlow.Start](src/Core/Entities/ApprovalFlow.cs) 统一校验关联对象和前序流程. 当宿主通过 `createApprovalFlow` 关联指定了 `StartPermission` 的类型时, 服务端应校验该业务权限. 专用业务入口在自身字段声明权限. 当已完成流程关联的外部操作确实失败时, 业务类型可重写 `CanReplaceFinishedFlow` 核实原记录. 当后续申请提交成功时, 旧流程应保留 `Finished` 状态并通过 `ReplacedByFlowId` 指向后续流程. 若发现同一对象存在多个尚未替代的历史流程, 则服务端应拒绝新建并提示核对. 升级前按租户/类型/实体 ID 逐项核对这些历史关系.
 
 流程和节点都实现 `IRevisioned`. 自身持久化字段变化在保存时自动推进版本, 相同节点配置重复编辑会保留当前版本. 节点配置变更/查阅或新增流程参与人还会标记父流程, 以使旧的流程版本失效. 保存相同表单仍会新增办理日志, 重复启动节点仍会发出启动事件, 这些动作也参与版本校验. 版本冲突时, 服务端抛出 `RevisionConflictException`, GraphQL 返回 HTTP 409 及 `errors[].extensions.code = "Conflict"`. 当前事务回滚, 再次办理前应读取最新状态.
 

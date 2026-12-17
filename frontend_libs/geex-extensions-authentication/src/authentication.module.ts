@@ -23,7 +23,9 @@ const GQL_CURRENT_USER: TypedDocumentNode<{ currentUser: User | null }, Record<s
         orgCodes
         avatarFileId
         orgs {
+          ... on Org { tenantCode }
           allParentOrgs {
+            ... on Org { tenantCode }
             code
             name
           }

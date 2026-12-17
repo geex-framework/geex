@@ -1,4 +1,5 @@
 const { strings } = require("@angular-devkit/core");
+const ts = require("typescript");
 const { apply, applyTemplates, forEach, move, url } = require("@angular-devkit/schematics");
 
 const { version: packageVersion } = require("../package.json");
@@ -18,6 +19,13 @@ const OVERLAY_TEMPLATES = new Set([
   "background-job",
   "payments",
 ]);
+
+function isBindingName(alias) {
+  if (!ts.isIdentifierText(alias, ts.ScriptTarget.Latest)) return false;
+  const token = ts.createScanner(ts.ScriptTarget.Latest, true, ts.LanguageVariant.Standard, alias).scan();
+  const keyword = token >= ts.SyntaxKind.FirstKeyword && token <= ts.SyntaxKind.LastFutureReservedWord;
+  return !keyword && token !== ts.SyntaxKind.AwaitKeyword && !["eval", "arguments"].includes(alias);
+}
 
 function toCamelAlias(name) {
   const dashed = strings.dasherize(name);
@@ -60,6 +68,7 @@ function templateSource(directory, options, name, targetPath, shouldInclude) {
 
 module.exports = {
   OVERLAY_TEMPLATES,
+  isBindingName,
   isInstalledTemplate,
   packageVersion,
   selectTemplate,

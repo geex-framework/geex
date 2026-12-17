@@ -21,17 +21,8 @@ import type { ChangePasswordRequest } from "@/gql";
 import { changePassword } from "../../graphql/user.operations.gql";
 import type { User, Org } from "@geexcode/geex-extensions-identity";
 import { generatePersonalAccessToken } from "../../graphql/me.operations.gql";
-import { GeexMessageActions } from "@geexcode/geex-extensions-messaging";
+import { GeexMessageActions, type MessagingMessage, type MessagingModule } from "@geexcode/geex-extensions-messaging";
 import { FavoritesSectionComponent } from "@geexcode/geex-extensions-favorites";
-
-type UnreadMessageBrief = {
-  id: string;
-  title?: string | null;
-  messageType?: string | null;
-  severity?: string | null;
-  createdOn?: unknown;
-  meta?: unknown;
-};
 
 @Component({
   selector: "app-my-profile",
@@ -67,18 +58,8 @@ export class MyProfilePage extends RoutedComponent<{}> {
   readonly unreadLoading = signal(false);
   readonly unreadSelectedIds = signal<string[]>([]);
   readonly messagingEnabled = computed(() => this.messaging != null);
-  readonly unreadMessages = computed(() => {
-    const messaging = this.messaging;
-    if (!messaging) {
-      return [] as UnreadMessageBrief[];
-    }
-    try {
-      return (messaging.unreadMessages() ?? []) as UnreadMessageBrief[];
-    } catch {
-      return [] as UnreadMessageBrief[];
-    }
-  });
-  readonly unreadColumns = computed<STColumn<UnreadMessageBrief>[]>(() => [
+  readonly unreadMessages = computed(() => this.messaging?.unreadMessages().map(message => ({ ...message })) ?? []);
+  readonly unreadColumns = computed<STColumn<MessagingMessage>[]>(() => [
     {
       title: "",
       width: 30,
@@ -201,20 +182,8 @@ export class MyProfilePage extends RoutedComponent<{}> {
   private readonly messageActions = inject(GeexMessageActions);
   private readonly notifyMessage = inject(NzMessageService);
 
-  private get messaging():
-    | {
-        unreadMessages: () => UnreadMessageBrief[];
-        loadUnreadMessages: () => Promise<UnreadMessageBrief[]>;
-        markMessagesRead: (messageIds: string[], userId: string) => Promise<boolean>;
-      }
-    | undefined {
-    return (geex as Record<string, unknown>)["messaging"] as
-      | {
-          unreadMessages: () => UnreadMessageBrief[];
-          loadUnreadMessages: () => Promise<UnreadMessageBrief[]>;
-          markMessagesRead: (messageIds: string[], userId: string) => Promise<boolean>;
-        }
-      | undefined;
+  private get messaging(): MessagingModule | undefined {
+    return geex.messaging;
   }
 
   constructor() {
@@ -311,16 +280,20 @@ export class MyProfilePage extends RoutedComponent<{}> {
   }
 
   handleTokenModalCancel(): void {
+    if (this.mutation.pending()) return;
     this.isTokenModalVisible$.set(false);
     this.generatedToken$.set("");
     this.tokenExpireDays$.set(30);
   }
 
-  copyToken() {
+  async copyToken(): Promise<void> {
     const token = this.generatedToken$();
-    if (token) {
-      navigator.clipboard.writeText(token);
+    if (!token) return;
+    try {
+      await navigator.clipboard.writeText(token);
       this.msgSrv.success(this.I18N.Identity.profile.tokenCopied);
+    } catch {
+      this.msgSrv.error(this.I18N.Identity.profile.tokenCopyFailed);
     }
   }
 
@@ -332,6 +305,8 @@ export class MyProfilePage extends RoutedComponent<{}> {
     this.unreadLoading.set(true);
     try {
       await messaging.loadUnreadMessages();
+    } catch {
+      this.notifyMessage.error(this.I18N.Messaging.unreadFailed);
     } finally {
       this.unreadLoading.set(false);
     }
@@ -345,7 +320,8 @@ export class MyProfilePage extends RoutedComponent<{}> {
 
   async markUnreadRead(): Promise<void> {
     const messaging = this.messaging;
-    const ids = this.unreadSelectedIds();
+    const available = new Set(this.unreadMessages().map(message => message.id));
+    const ids = this.unreadSelectedIds().filter(id => available.has(id));
     const userId = geex.authentication.user()?.id;
     if (!messaging || !ids.length || !userId) {
       return;
@@ -355,7 +331,7 @@ export class MyProfilePage extends RoutedComponent<{}> {
     this.unreadSelectedIds.set([]);
   }
 
-  async executeMessageAction(key: string, item: UnreadMessageBrief): Promise<void> {
+  async executeMessageAction(key: string, item: MessagingMessage): Promise<void> {
     try {
       if (await this.messageActions.execute(key, item, geex.authentication.user()?.id)) return;
     } catch { }

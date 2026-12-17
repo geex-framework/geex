@@ -22,19 +22,11 @@
       </ng-template>
     }
     <ng-container editActions>
-      @if (id()) {
+      @if (id() && can(AppPermission.identity_mutation_resetUserPassword)) {
         <button nz-button type="button" [disabled]="mutation.pending()" (click)="showModal()">
           <i nz-icon nzType="undo"></i>{{ I18N.Identity.user.resetPassword }}
         </button>
       }
     </ng-container>
-    <nz-modal [(nzVisible)]="isVisible" [nzOkLoading]="mutation.pending()"
-              [nzTitle]="I18N.Identity.user.resetPassword"
-              (nzOnOk)="handleOk()" (nzOnCancel)="handleCancel()">
-      <ng-container *nzModalContent>
-        {{ I18N.Identity.user.resetPasswordPrompt }}
-        <input nz-input [(ngModel)]="resetUserPasswordRequest.password" type="password" />
-      </ng-container>
-    </nz-modal>
   </edit-page-layout>
 }

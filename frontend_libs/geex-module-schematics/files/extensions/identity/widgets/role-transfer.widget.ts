@@ -20,6 +20,7 @@ export type RoleTransferWidgetSchema = SFTransferWidgetSchema & SFUISchemaItem &
   template: `<sf-item-wrap [id]="id" [schema]="schema" [ui]="ui" [showError]="showError" [error]="error" [showTitle]="schema.title">
     <nz-transfer
       [nzDataSource]="$any(list)"
+      [nzDisabled]="disabled"
       [nzTitles]="ui.titles"
       [nzOperations]="ui.operations"
       [nzListStyle]="ui.listStyle!"
@@ -61,6 +62,7 @@ export class RoleTransferWidget extends ControlUIWidget<RoleTransferWidgetSchema
           .get(Apollo)
           .query({
             query: RolesCacheGql,
+            fetchPolicy: "no-cache",
             variables: {},
           })
           .pipe(
@@ -104,6 +106,7 @@ export class RoleTransferWidget extends ControlUIWidget<RoleTransferWidgetSchema
   };
 
   _change(options: TransferChange): void {
+    if (this.disabled) return;
     if (options.to === "right") {
       this._data = this._data.concat(...options.list);
     } else {

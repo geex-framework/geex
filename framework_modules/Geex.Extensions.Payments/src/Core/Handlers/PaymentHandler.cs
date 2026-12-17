@@ -57,6 +57,8 @@ public class PaymentHandler :
                 RefundNotifyUrl = _notifyUrlResolver.GetRefundNotifyUrl(),
             }, cancellationToken);
             payment = await _attempts.SavePrepay(payment.ClientSn, prepay, CancellationToken.None);
+            if (payment.Status == PaymentStatusEnum.Failed && prepay.FailureMessage is { } failure)
+                throw new BusinessException(GeexExceptionType.OnPurpose, message: failure);
         }
         var tracked = Uow.Attach(payment);
         if (ReferenceEquals(tracked, payment)) Uow.DbContext.UpdateDbDataCache(payment);
@@ -164,7 +166,7 @@ public class PaymentHandler :
 
     private Payment GetRequiredPayment(string clientSn)
         => Uow.Query<Payment>().FirstOrDefault(x => x.ClientSn == clientSn)
-           ?? throw new BusinessException(GeexExceptionType.OnPurpose, message: $"Payment '{clientSn}' not found.");
+           ?? throw new BusinessException(GeexExceptionType.NotFound, message: $"Payment '{clientSn}' not found.");
 
     private PaymentRefund? FindRefund(string refundRequestNo)
     {
@@ -174,7 +176,7 @@ public class PaymentHandler :
 
     private PaymentRefund GetRequiredRefund(string refundRequestNo)
         => FindRefund(refundRequestNo)
-           ?? throw new BusinessException(GeexExceptionType.OnPurpose, message: $"Payment refund '{refundRequestNo}' not found.");
+           ?? throw new BusinessException(GeexExceptionType.NotFound, message: $"Payment refund '{refundRequestNo}' not found.");
 
     private IPaymentProvider ResolveProvider(PaymentProviderEnum provider)
         => _providers.FirstOrDefault(x => x.Provider == provider)

@@ -895,30 +895,21 @@ namespace MongoDB.Entities
         /// </summary>
         public virtual IAsyncDisposable StartExplicitTransaction()
         {
-            if (!Session.IsInTransaction && this.SupportTransaction)
-            {
-                Session.StartTransaction();
-                this.IsInExplicitTransaction = true;
-            }
-            else
-            {
-                this.Logger.LogWarning("Failed to start explicit transaction, current session is already in a transaction or transaction is not supported.");
-            }
+            if (!SupportTransaction || Session.IsInTransaction)
+                return new AsyncDisposable(() => ValueTask.CompletedTask);
+
+            Session.StartTransaction();
+            IsInExplicitTransaction = true;
+            var owner = ++_explicitTransactionNumber;
             return new AsyncDisposable(async () =>
             {
-                try
-                {
-                    if (!Session.IsInTransaction) return;
-                    using var commitCts = new CancellationTokenSource(3000);
-                    await CommitTransactionAsync(commitCts.Token);
-                }
-                catch (Exception e)
-                {
-                    using var abortCts = new CancellationTokenSource(3000);
-                    await AbortTransactionAsync(abortCts.Token);
-                }
+                if (owner == _explicitTransactionNumber && IsInExplicitTransaction && Session.IsInTransaction)
+                    await AbortTransactionAsync();
             });
         }
+
+        private long _explicitTransactionNumber;
+
         /// <summary>
         /// 是否开启显式事务
         /// </summary>

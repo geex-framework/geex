@@ -12,16 +12,16 @@ namespace Geex.Extensions.Logging
     [DependsOn(typeof(GeexCoreModule))]
     public class LoggingModule : GeexModule<LoggingModule, LoggingModuleOptions>
     {
-        public override void ConfigureServices(ServiceConfigurationContext context)
+        protected override void ConfigureModuleServices(ServiceConfigurationContext context)
         {
             SchemaBuilder
                 .AddGeexTracing();
-            base.ConfigureServices(context);
         }
 
         /// <inheritdoc />
         public override void OnPreApplicationInitialization(ApplicationInitializationContext context)
         {
+            if (!IsModuleEnabled) return;
             var app = context.GetApplicationBuilder();
             app.Use(async (http, next) =>
             {

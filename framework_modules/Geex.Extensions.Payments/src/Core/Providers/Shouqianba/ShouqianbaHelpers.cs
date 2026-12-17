@@ -6,6 +6,14 @@ public class ShouqianbaCredentials
 {
     public string TerminalSn { get; init; } = string.Empty;
     public string TerminalKey { get; init; } = string.Empty;
+    public string? Operator { get; init; }
+    public string? PrecreatePayway { get; init; }
+
+    internal void ValidateOperator()
+    {
+        if (string.IsNullOrWhiteSpace(Operator) || Operator.Length > 32)
+            throw new BusinessException(GeexExceptionType.ValidationFailed, message: "请为当前租户配置 PaymentsOperator, 门店操作员须为 1 至 32 个字符.");
+    }
 }
 
 internal static class ShouqianbaAmount
@@ -22,9 +30,6 @@ internal static class ShouqianbaAmount
         Validate(amount);
         return decimal.ToInt64(amount * 100m).ToString(CultureInfo.InvariantCulture);
     }
-
-    public static decimal FromFen(string? fen)
-        => decimal.TryParse(fen, out var value) ? value / 100m : 0m;
 }
 
 internal static class ShouqianbaOrderStatusMapper
@@ -37,8 +42,7 @@ internal static class ShouqianbaOrderStatusMapper
             "REFUNDED" => PaymentStatusEnum.Succeeded,
             "PARTIAL_REFUNDED" => PaymentStatusEnum.Succeeded,
             "CANCELED" => PaymentStatusEnum.Revoked,
-            "PAY_ERROR" => PaymentStatusEnum.Failed,
-            "CREATED" => PaymentStatusEnum.Paying,
+            // PAY_ERROR 等结果尚未确定, 继续等待查单.
             _ => PaymentStatusEnum.Paying,
         };
 

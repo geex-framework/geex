@@ -82,8 +82,27 @@ namespace Geex.Extensions.BlobStorage.Core.Entities
 
         public string? FileName { get; set; }
         public string? Md5 { get; set; }
-        public string? Url =>
-            $"{ServiceProvider.GetService<GeexCoreModuleOptions>().Host.Trim('/')}/{ServiceProvider.GetService<BlobStorageModuleOptions>().FileDownloadPath.Trim('/')}?fileId={this.Id}";
+        public string? Url
+        {
+            get
+            {
+                var url = $"{ServiceProvider.GetRequiredService<GeexCoreModuleOptions>().Host.TrimEnd('/')}/{ServiceProvider.GetRequiredService<BlobStorageModuleOptions>().FileDownloadPath.Trim('/')}?fileId={Id}";
+                return _downloadTicket == null ? url : $"{url}&ticket={_downloadTicket}";
+            }
+        }
+
+        // 仅保留在此次创建的实体实例上. 重新加载时仍返回需登录的普通地址.
+        private string? _downloadTicket;
+
+        internal async Task IssueDownloadTicketAsync()
+        {
+            await WaitForStorageAsync();
+            if (StorageType != BlobStorageType.Cache || ExpireAt is not { } expiry || expiry <= DateTimeOffset.UtcNow)
+                throw new InvalidOperationException("The cached file is unavailable.");
+
+            _downloadTicket = CacheDownloadTicket.Issue(ServiceProvider, Id, expiry);
+        }
+
         public long FileSize { get; set; }
         public string? MimeType { get; set; }
         public BlobStorageType StorageType { get; set; }

@@ -64,8 +64,6 @@ export type UserBrief = { __typename?: 'User', id: string, username: string, nic
 
 export type UserList = { __typename?: 'User', tenantCode?: string | null, deactivationDate?: string | null, createdOn: any, orgCodes: Array<string>, id: string, username: string, nickname?: string | null, phoneNumber?: string | null, email?: string | null, isEnable: boolean, roleNames: Array<string>, roleIds: Array<string> };
 
-export type UserCacheDto = { __typename?: 'User', id: string, username: string, nickname?: string | null, phoneNumber?: string | null, email?: string | null, isEnable: boolean, roleNames: Array<string>, roleIds: Array<string>, avatarFile?: { __typename?: 'BlobObject', url?: string | null } | null };
-
 export type UserMinimal = { __typename?: 'User', id: string, username: string, nickname?: string | null };
 
 export type UserDetail = { __typename?: 'User', tenantCode?: string | null, deactivationDate?: string | null, permissions: Array<string>, orgCodes: Array<string>, avatarFileId?: string | null, id: string, username: string, nickname?: string | null, phoneNumber?: string | null, email?: string | null, isEnable: boolean, roleNames: Array<string>, roleIds: Array<string>, avatarFile?: { __typename?: 'BlobObject', url?: string | null, id: string, createdOn: any, fileSize: any, mimeType?: string | null, storageType: Types.BlobStorageType, fileName?: string | null, md5?: string | null } | null, orgs: Array<{ __typename?: 'Org', name: string, code: string, allParentOrgs: Array<{ __typename?: 'Org', code: string, name: string }> }>, claims: Array<{ __typename?: 'UserClaim', claimType: string, claimValue: string }> };
@@ -142,14 +140,6 @@ export const UserList = gql`
   orgCodes
 }
     ${UserBrief}` as unknown as DocumentNode<UserList, unknown>;
-export const UserCacheDto = gql`
-    fragment UserCacheDto on User {
-  ...UserBrief
-  avatarFile {
-    url
-  }
-}
-    ${UserBrief}` as unknown as DocumentNode<UserCacheDto, unknown>;
 export const UserMinimal = gql`
     fragment UserMinimal on User {
   id

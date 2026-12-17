@@ -9,6 +9,7 @@ const {
   SchematicsException,
 } = require("@angular-devkit/schematics");
 const {
+  isBindingName,
   packageVersion,
   selectTemplate,
   templateSource,
@@ -65,11 +66,18 @@ function registeredSource(source, options, registryPath = "src/app/modules/modul
     edits.push([closing, multiline ? `  ${entry},${newline}${indent}` : ` ${entry},`]);
   }
 
-  if (!ts.isIdentifierText(alias, ts.ScriptTarget.Latest) || (existing && !existing.importClause?.namedBindings?.name)) {
-    invalid("namespace import");
+  const functions = file.statements.filter(ts.isFunctionDeclaration);
+  const factory = functions.find(node => node.name?.text === "pickModuleI18n");
+  if (!isBindingName(alias) || (existing && !existing.importClause?.namedBindings?.name)) {
+    invalid("namespace import " + alias);
+  }
+  if (initializer(alias) || functions.some(node => node.name?.text === alias) ||
+      factory?.parameters.some(p => p.name.getText(file) === alias)) {
+    invalid("conflicting binding " + alias);
   }
   if (!existing) {
-    if (imports.some(node => node.importClause?.namedBindings?.name?.text === alias)) {
+    if (imports.some(({ importClause: clause }) => clause?.name?.text === alias ||
+      clause?.namedBindings?.name?.text === alias || clause?.namedBindings?.elements?.some(x => x.name.text === alias))) {
       invalid("namespace import " + alias + " from " + moduleImport);
     }
     const pos = imports.at(-1)?.end ?? 0;
@@ -116,7 +124,6 @@ function registeredSource(source, options, registryPath = "src/app/modules/modul
   }
 
   const key = strings.classify(name);
-  const factory = file.statements.find(node => ts.isFunctionDeclaration(node) && node.name?.text === "pickModuleI18n");
   const addLocale = (object, locale, anchor) => {
     const entry = property(object, key);
     if (!entry) append(object, `${key}: ${alias}.i18n[${locale}]`, anchor);

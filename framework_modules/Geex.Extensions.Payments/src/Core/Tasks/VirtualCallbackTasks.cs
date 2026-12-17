@@ -19,7 +19,8 @@ public class VirtualPaymentCallbackTask : FireAndForgetTask<VirtualPaymentCallba
         using var scope = ServiceProvider.CreateScope();
         var uow = scope.ServiceProvider.GetRequiredService<IUnitOfWork>();
         using var tenant = scope.ServiceProvider.GetRequiredService<ICurrentTenant>().Change(Param.TenantCode);
-        await new PaymentAttempts(uow).Receive(new CompletePaymentRequest(Param.ClientSn, Param.TransactionId), token);
+        var receipt = new CompletePaymentRequest(Param.ClientSn, Param.TransactionId);
+        await new PaymentAttempts(uow).ReceivePayment(receipt, PaymentProviderEnum.Virtual, token);
     }
 }
 
@@ -36,6 +37,7 @@ public class VirtualRefundCallbackTask : FireAndForgetTask<VirtualRefundCallback
         using var scope = ServiceProvider.CreateScope();
         var uow = scope.ServiceProvider.GetRequiredService<IUnitOfWork>();
         using var tenant = scope.ServiceProvider.GetRequiredService<ICurrentTenant>().Change(Param.TenantCode);
-        await new PaymentAttempts(uow).Receive(new CompletePaymentRefundRequest(Param.RefundRequestNo, Param.RefundTradeNo, ClientSn: Param.ClientSn), token);
+        var receipt = new CompletePaymentRefundRequest(Param.RefundRequestNo, Param.RefundTradeNo, ClientSn: Param.ClientSn);
+        await new PaymentAttempts(uow).ReceiveRefund(receipt, PaymentProviderEnum.Virtual, token);
     }
 }

@@ -9,7 +9,7 @@ description: 维护 Geex.Analyzer 的 Roslyn 诊断/CodeFix/增量源生成器, 
 
 从一段可复现的 C# 调用和编译结果出发. 记录项目/目标框架/诊断文本与位置, 或缺失的生成符号. 对照 [Analyzer 工程](../../framework_modules/Geex.Analyzer/src/Geex.Analyzer.csproj) 和调用工程的引用, 核实本次编译加载的分析器路径及版本.
 
-- `GEEX001` 和 `GEEX002` 提示 MediatX 命名空间和类型用法, 默认级别为 Info. `GEEX003` 至 `GEEX005` 见[查询分析器](../../framework_modules/Geex.Analyzer/src/Analyzers/NotSupportedQueryAnalyzer.cs).
+- `GEEX001` 和 `GEEX002` 提示 MediatX 命名空间和类型用法, 默认级别为 Info. `GEEX003` 至 `GEEX005` 见[查询分析器](../../framework_modules/Geex.Analyzer/src/Analyzers/NotSupportedQueryAnalyzer.cs). 核对 `GEEX005` 时, 将 [ORM 的日期表达式](../../framework_modules/Geex.MongoDB.Entities/README.md#geex-query-expressions) 与 [Where/Select 对照夹具](../../framework_modules/Geex.Analyzer.TestCode/QueryTests/SupportedDateTimeProperty.cs) 一起验证.
 - `GEEX011` 见 [Optional 赋值规则](../../framework_modules/Geex.Analyzer/src/Analyzers/OptionalAssignmentAnalyzer.cs) 和 [CodeFix](../../framework_modules/Geex.Analyzer/src/CodeFixProviders/OptionalAssignmentCodeFixProvider.cs). 该规则只检查方法体顶层首次直接读取参数属性的 `Value` 并赋给属性的写法. 当业务允许省略字段时, 使用修复添加 `HasValue` 条件.
 - `GEEX008` 见[校验规则](../../framework_modules/Geex.Analyzer/src/Analyzers/ValidateAttributeAnalyzer.cs), `GEEX009` 和 `GEEX010` 见[权限声明规则](../../framework_modules/Geex.Analyzer/src/Analyzers/PermissionStringAnalyzer.cs). 升级到 v11 时按规则含义更新诊断抑制和严重性配置.
 - 当诊断标题是 `Invalid permission string format` 时, 追踪构造函数到 `base` 的前缀拼接和最终键值. 按[权限夹具](../../framework_modules/Geex.Analyzer.TestCode/PermissionTests)和[诊断用例](../../framework_modules/Geex.Analyzer.Tests/PermissionStringAnalyzerTests.cs)对照合法声明与重复前缀, 区分分析器对插值的占位值和运行时实际权限键.

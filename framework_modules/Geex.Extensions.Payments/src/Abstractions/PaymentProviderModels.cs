@@ -2,6 +2,8 @@ namespace Geex.Extensions.Payments;
 
 public class PaymentPrepayResult
 {
+    internal PaymentStatusEnum? ConfirmedStatus { get; init; }
+    internal string? FailureMessage { get; init; }
     public string OutTradeNo { get; set; } = string.Empty;
     public string? PrepayId { get; set; }
     public string? CodeUrl { get; set; }

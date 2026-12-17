@@ -218,10 +218,13 @@ export class StartApprovalFlowComponent implements OnInit {
   }
 
   async next(): Promise<void> {
-    if (!this.selectedId) return;
+    const id = this.selectedId;
+    if (!id || this.step !== 0 || this.loading) return;
+    const sequence = ++this.loadSequence;
     const result = await this.apollo
-      .query({ query: approvalFlowTemplateById, variables: { id: this.selectedId }, fetchPolicy: "no-cache" })
+      .query({ query: approvalFlowTemplateById, variables: { id }, fetchPolicy: "no-cache" })
       .firstValuePromise();
+    if (sequence !== this.loadSequence || id !== this.selectedId) return;
     const template = result.data.approvalFlowTemplateById;
     if (!template) {
       this.message.error(this.I18N.ApprovalFlows.start.missing);

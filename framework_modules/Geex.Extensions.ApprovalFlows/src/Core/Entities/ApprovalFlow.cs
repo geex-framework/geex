@@ -28,6 +28,10 @@ public partial class ApprovalFlow : Entity<ApprovalFlow>, ITenantFilteredEntity,
         {
             throw new UserFriendlyException("工作流必须包含审批节点");
         }
+        if ((data.AssociatedEntityType == null) != string.IsNullOrWhiteSpace(data.AssociatedEntityId))
+            throw new UserFriendlyException("请同时提供关联对象类型和编号.");
+        if (data.AssociatedEntityType != null && !typeof(IApproveEntity).IsAssignableFrom(data.AssociatedEntityType.Type))
+            throw new UserFriendlyException("关联对象类型不支持审批.");
         this.TemplateId = data.TemplateId;
         this.OrgCode = data.OrgCode;
         this.Name = data.Name;
@@ -80,11 +84,44 @@ public partial class ApprovalFlow : Entity<ApprovalFlow>, ITenantFilteredEntity,
         if (AssociatedEntityType != null && !string.IsNullOrWhiteSpace(AssociatedEntityId))
         {
             var entity = this.AssociatedEntity.Value ?? throw new UserFriendlyException("关联对象不存在或无权访问.");
+            await LinkPreviousFlow(entity);
             await entity.Submit(this.AssociatedEntityType.Type, "审批流自动触发上报.");
         }
         await this.ActiveNode.Start();
         Uow.Create(ActiveNode.Id, ApprovalFlowNodeLogType.FlowCreated, CreatorUserId, "", "发起审批流程");
 
+    }
+
+    private async Task LinkPreviousFlow(IApproveEntity entity)
+    {
+        if (!Uow.DbContext.SupportTransaction)
+            throw new UserFriendlyException("关联流程需要数据库事务支持.");
+
+        // 已按调用者范围核实关联对象. 同一租户的前序流程可能属于其他组织.
+        List<ApprovalFlow> existing;
+        using (Uow.DbContext.DisableDataFilters(typeof(IOrgFilteredEntity)))
+            existing = Uow.Query<ApprovalFlow>().Where(x => x.Id != Id && x.AssociatedEntityType == AssociatedEntityType
+                && x.AssociatedEntityId == AssociatedEntityId && (x.ReplacedByFlowId == null || x.ReplacedByFlowId == ""))
+                .Take(2).ToList();
+        if (existing.Count > 1) throw new UserFriendlyException("该对象存在多个待衔接流程, 请先核对关联记录.");
+
+        var previous = existing.SingleOrDefault();
+        if (previous != null)
+        {
+            if (previous.Status == ApprovalFlowStatus.Finished &&
+                await AssociatedEntityType!.CanReplaceFinishedFlow(previous, entity))
+                previous.RecordReplacement(Id);
+            else
+                previous.Archive(Id);
+        }
+
+        // 首次发起和重新发起均通过同一个唯一索引裁决并发请求.
+        Uow.Attach(new ApprovalFlowAssociation
+        {
+            Key = $"{AssociatedEntityType!.Value}:{AssociatedEntityId}",
+            PreviousFlowId = previous?.Id ?? "",
+            FlowId = Id,
+        });
     }
 
     public ApprovalFlow(ApprovalFlowTemplate template, IUnitOfWork uow = default)
@@ -325,8 +362,15 @@ public partial class ApprovalFlow : Entity<ApprovalFlow>, ITenantFilteredEntity,
 
     public void Archive(string replacementId)
     {
-        if (Status != ApprovalFlowStatus.Closed || !string.IsNullOrEmpty(ReplacedByFlowId))
-            throw new UserFriendlyException("仅已关闭且无后续流程的记录可衔接重新上报.");
+        if (Status != ApprovalFlowStatus.Closed)
+            throw new UserFriendlyException("该对象已有关联审批流程.");
+        RecordReplacement(replacementId);
+    }
+
+    private void RecordReplacement(string replacementId)
+    {
+        if (!string.IsNullOrEmpty(ReplacedByFlowId))
+            throw new UserFriendlyException("该流程已有替代流程.");
         if (string.IsNullOrWhiteSpace(replacementId) || replacementId == Id)
             throw new UserFriendlyException("请指定有效的替代流程.");
         ArchivedAt ??= DateTimeOffset.UtcNow;
@@ -384,6 +428,8 @@ public class ApprovalFlowAssociatedEntityType : Enumeration<ApprovalFlowAssociat
 {
     public Type Type { get; }
 
+    public virtual AppPermission? StartPermission => null;
+    public virtual Task<bool> CanReplaceFinishedFlow(ApprovalFlow previous, IApproveEntity entity) => Task.FromResult(false);
     public virtual Task OnClose(IApproveEntity entity) => entity.UnSubmit(Type, "审批流程已关闭.");
     public virtual Task OnApprove(IApproveEntity entity) => entity.Approve(Type, "审批流自动触发审批通过");
     public virtual string? ResolveOrgCode(IApproveEntity entity, string? requestedOrgCode)

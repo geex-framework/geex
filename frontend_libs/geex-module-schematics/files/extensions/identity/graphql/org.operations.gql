@@ -25,54 +25,6 @@ fragment OrgBrief on Org {
   parentOrgCode
   id
 }
-# 组织详情
-fragment OrgDetail on Org {
-  ...OrgBrief
-  allSubOrgs {
-    name
-    code
-  }
-  directSubOrgs {
-    name
-    code
-  }
-}
-#递归查询org的父级(向上查询10级)
-fragment OrgRecursiveParent on Org {
-  parentOrg {
-    ...OrgBrief
-    parentOrg {
-      ...OrgBrief
-      parentOrg {
-        ...OrgBrief
-        parentOrg {
-          ...OrgBrief
-          parentOrg {
-            ...OrgBrief
-            parentOrg {
-              ...OrgBrief
-              parentOrg {
-                ...OrgBrief
-                parentOrg {
-                  ...OrgBrief
-                  parentOrg {
-                    ...OrgBrief
-                    parentOrg {
-                      ...OrgBrief
-                    }
-                  }
-                }
-              }
-            }
-          }
-        }
-      }
-    }
-  }
-}
-
-
-
 # 更新组织
 mutation updateOrg($request: UpdateOrgRequest!) {
   updateOrg(request: $request) {

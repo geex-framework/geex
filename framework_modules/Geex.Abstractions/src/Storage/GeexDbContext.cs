@@ -85,12 +85,38 @@ namespace Geex.Storage
             }
             else
             {
-                Detach(entity);
-                _deferredDeletes.Add((entity, cancellation => DeleteAsync<T>(entity.Id, cancellation)));
+                DeferDelete(entity);
             }
         }
 
-        private bool TryDiscardNew<T>(T entity) where T : class, IEntityBase
+        private void DeferDelete<T>(T entity) where T : IEntityBase
+        {
+            Detach(entity);
+            _deferredDeletes.Add((entity, cancellation => DeleteAsync<T>(entity.Id, cancellation)));
+        }
+
+        private bool _deferEntityDeletes;
+
+        internal async Task DeleteEntitiesOnSave<T>(T[] entities) where T : IEntityBase
+        {
+            if (entities.Length == 0) return;
+            // 同一次 GraphQL 请求的实体删除和关联写入应由外层工作单元一起提交.
+            if (SupportTransaction && !Session.IsInTransaction) Session.StartTransaction();
+            var previous = _deferEntityDeletes;
+            _deferEntityDeletes = !SupportTransaction;
+            try
+            {
+                // 同批中的先前实体可能已经级联删除了当前实体.
+                foreach (var entity in entities)
+                    if (ReferenceEquals(entity.DbContext, this)) await entity.DeleteAsync();
+            }
+            finally
+            {
+                _deferEntityDeletes = previous;
+            }
+        }
+
+        private bool TryDiscardNew<T>(T entity) where T : IEntityBase
         {
             var created = DomainEvents.OfType<EntityCreatedEvent<T>>().FirstOrDefault(item => ReferenceEquals(item.entity, entity));
             if (created == null) return false;
@@ -226,6 +252,12 @@ namespace Geex.Storage
         /// <inheritdoc />
         public override  async Task<long> DeleteAsync<T>(T entity, CancellationToken cancellation = default)
         {
+            if (_deferEntityDeletes)
+            {
+                cancellation.ThrowIfCancellationRequested();
+                if (!TryDiscardNew(entity)) DeferDelete(entity);
+                return 1;
+            }
             var result = await base.DeleteAsync<T>(entity, cancellation);
             if (result > 0)
             {

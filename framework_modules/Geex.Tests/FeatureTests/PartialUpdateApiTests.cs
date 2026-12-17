@@ -85,7 +85,7 @@ public class PartialUpdateApiTests(TestApplicationFactory factory) : TestsBase(f
             user.OrgCodes.ShouldBe([name]);
         }
 
-        foreach (var field in new[] { "roleIds", "orgCodes", "claims", "isEnable", "username" })
+        foreach (var field in new[] { "roleIds", "orgCodes", "claims", "isEnable" })
         {
             var request = new Dictionary<string, object?> { ["id"] = id, ["nickname"] = "Must not persist", [field] = null };
             var (rejected, _) = await client.PostGqlRequest(EditUser, new { request }, ignoreError: true);

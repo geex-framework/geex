@@ -5,6 +5,7 @@ import { firstValueFrom } from "rxjs";
 import { geex, GeexFilterBarComponent, RoutedListComponent } from "@geexcode/geex-angular";
 import { RouteParamsMappings } from "@geexcode/geex-angular";
 import { SharedModule } from "@/shared/shared.module";
+import { ResetUserPasswordModalComponent } from "../../components/modals/reset-user-password-modal.component";
 import { ListPageLayoutComponent } from "@geexcode/geex-angular";
 import { AppPermission, SortEnumType } from "@/gql";
 import type { IUserFilterInput } from "@/gql";
@@ -155,13 +156,18 @@ export class UserListPage extends RoutedListComponent<UserListParams, UserList> 
     {
       title: this.I18N.Common.list.actions,
       fixed: "right",
-      width: 310,
+      width: 420,
       buttons: [
         {
           icon: "edit",
           text: this.I18N.Common.action.edit,
           click: item => this.tabs.open(["edit", item.id], { relativeTo: this.route }),
           acl: AppPermission.identity_mutation_editUser,
+        },
+        {
+          text: this.I18N.Identity.user.resetPassword,
+          acl: AppPermission.identity_mutation_resetUserPassword,
+          click: item => ResetUserPasswordModalComponent.open(this.modal, item.id, item.username),
         },
         {
           text: this.I18N.Identity.user.history,
@@ -183,7 +189,7 @@ export class UserListPage extends RoutedListComponent<UserListParams, UserList> 
           icon: "delete",
           text: this.I18N.Common.action.delete,
           click: item => this.batchDelete(item),
-          acl: AppPermission.identity_mutation_editUser,
+          acl: AppPermission.identity_mutation_deleteUser,
         },
       ],
       className: ["text-center"],

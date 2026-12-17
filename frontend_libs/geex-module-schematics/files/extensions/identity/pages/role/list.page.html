@@ -30,7 +30,7 @@
     </button>
   </ng-template>
   <ng-container selectedActions>
-    @if (can(AppPermission.identity_mutation_editRole)) {
+    @if (can(AppPermission.identity_mutation_deleteRole)) {
       <a (click)="batchDelete()"><i nz-icon
            nzType="delete"></i>
         {{ I18N.Common.action.delete }}

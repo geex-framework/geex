@@ -22,13 +22,14 @@
   <ng-template #headerAction>
     <button nz-button
             nzType="primary"
+            [acl]="AppPermission.identity_mutation_createOrg"
             (click)="add()">
       <i nz-icon
          nzType="plus"></i>
       {{ I18N.Common.action.create }}
     </button>
   </ng-template>
-  <button selectedActions nz-button nzType="link" nzSize="small" nzDanger type="button" [acl]="AppPermission.identity_mutation_editOrg"
+  <button selectedActions nz-button nzType="link" nzSize="small" nzDanger type="button" [acl]="AppPermission.identity_mutation_deleteOrg"
     [disabled]="!selectedData().length" [nzLoading]="mutation.pending()" (click)="batchDelete()">
     <i nz-icon nzType="delete"></i>{{ I18N.Common.action.delete }}
   </button>

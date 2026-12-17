@@ -27,6 +27,10 @@ Install `@geexcode/geex-extensions-mocking`, call `provideGeexMocking()` after `
 - `/mocking/wechat/authorize/{token}` public confirm page
 - `/mocking/payments/{token}` public checkout page
 
+## 模拟支付
+
+默认模拟渠道独立保存支付票据/退款回执. 若业务调用方放弃工作单元, 则同号重试仍能回读原交易和收银台地址. 在收银台确认后调用 `syncPayment` 同步支付结果. 规则返回自定义结果时, 以规则提供的凭证为准.
+
 ## 开发期检查
 
 当 `mockingCapabilities` 返回可用渠道时, 用 `mockSmsMessages` 核对模拟发送记录. 模拟执行结果只代表本地渠道. [模块契约和诊断](https://docs.geexcode.com/docs/main/advanced/extensions/mocking) / [项目检查](https://docs.geexcode.com/docs/main/getting-started/environment-setup#geex-cli).

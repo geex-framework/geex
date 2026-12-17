@@ -1,15 +1,17 @@
-const { strings } = require("@angular-devkit/core");
+const { normalize, strings } = require("@angular-devkit/core");
 const { SchematicsException } = require("@angular-devkit/schematics");
 const { isDeepStrictEqual } = require("node:util");
-const ts = require("typescript");
+const { Kind, parse } = require("graphql");
 const { updateRegistry } = require("../add-module");
-const { toCamelAlias } = require("../template-utils");
+const { isBindingName, toCamelAlias } = require("../template-utils");
 const { serverFiles } = require("./server");
 const { clientFiles } = require("./client");
 
-const client = "client/admin/ClientApp/src/app/modules";
+const clientSource = "client/admin/ClientApp/src";
+const client = `${clientSource}/app/modules`;
 const id = /^[A-Z][a-z][A-Za-z0-9]*$/;
 const members = ["Edit", "CheckRevision", "Mapping", "GraphType", "Revision"];
+const recordMembers = new Set(["Clone", "EqualityContract", "Equals", "GetHashCode", "PrintMembers", "ToString"]);
 const tableMetadata = new Set(["Checked", "Disabled", "Expand", "ShowExpand", "ClassName"]);
 const reserved = [...members, "Id", "CreatedOn", "ModifiedOn", "Version", "Delete", "Validate", "Uow", "Constructor", "TypeName"];
 
@@ -22,16 +24,46 @@ function keys(value, allowed) {
   for (const key of Object.keys(value)) check(allowed.includes(key), `Unknown contract property: ${key}`);
 }
 
-function validate(spec) {
+function claimOperations({ entity, module }, owners) {
+  const query = strings.camelize(entity);
+  for (const name of [query, query + "ById", "create" + entity, "edit" + entity]) {
+    check(!owners.has(name), `GraphQL operation ${name} conflicts between ${owners.get(name)} and ${module}.`);
+    owners.set(name, module);
+  }
+}
+
+function documentNames(file, text) {
+  if (!text.replace(/#.*/g, "").trim()) return [];
+  try {
+    return parse(text).definitions.flatMap(({ kind, name }) => {
+      if (kind === Kind.OPERATION_DEFINITION && name) return ["operation " + name.value];
+      if (kind === Kind.FRAGMENT_DEFINITION) return ["fragment " + name.value];
+      return [];
+    });
+  } catch (error) {
+    throw new SchematicsException(`Invalid GraphQL document ${file}: ${error.message}`);
+  }
+}
+
+function checkHostDocuments(tree, spec, files) {
+  const target = `${client}/${strings.dasherize(spec.module)}/graphql/operations.gql`;
+  const names = new Set(documentNames(target, files[target]));
+  tree.getDir(clientSource).visit(path => {
+    if (path === "/" + target || !/\.(gql|graphql)$/i.test(path) || /\/(node_modules|\.git)\//.test(path)) return;
+    for (const name of documentNames(path, tree.readText(path))) {
+      check(!names.has(name), `GraphQL ${name} conflicts with ${path}.`);
+    }
+  });
+}
+
+function validate(spec, owners) {
   keys(spec, ["project", "module", "entity", "title", "fields"]);
   const { project, module, entity, fields, title } = spec;
   check(typeof project === "string" && project.split(".").every(x => /^[A-Z][a-zA-Z0-9]*$/.test(x)), "Expected a project namespace.");
   check([module, entity].every(x => typeof x === "string" && id.test(x) && strings.classify(strings.dasherize(x)) === x), "Use PascalCase for module and entity.");
   for (const name of [module, entity]) {
     const alias = strings.camelize(name);
-    const token = ts.createScanner(ts.ScriptTarget.Latest, true, ts.LanguageVariant.Standard, alias).scan();
-    const keyword = token >= ts.SyntaxKind.FirstKeyword && token <= ts.SyntaxKind.LastFutureReservedWord;
-    check(!keyword && token !== ts.SyntaxKind.AwaitKeyword && !["eval", "arguments"].includes(alias),
+    check(isBindingName(alias),
       `Name ${name} produces a reserved TypeScript binding: ${alias}.`);
   }
   check(!members.includes(entity), `Entity ${entity} conflicts with a generated member.`);
@@ -43,6 +75,9 @@ function validate(spec) {
     keys(field, ["name", "type", "label", "create", "edit", "list", "filter"]);
     const { name, type, label, create, edit, list, filter } = field;
     check(typeof name === "string" && id.test(name) && strings.classify(strings.dasherize(name)) === name && !names.has(name.toLowerCase()), `Invalid, duplicate or reserved field: ${name}`);
+    check(!recordMembers.has(name) && name !== `Create${entity}Request` &&
+      !(edit !== "omit" && name === `Edit${entity}Request`) && !(filter && name === `Query${entity}Request`),
+      `Field ${name} conflicts with a generated request record.`);
     check(!filter || !["Pi", "Ps"].includes(name), `Filter ${name} conflicts with list pagination.`);
     check(!filter || name !== "Sort", `Filter ${name} conflicts with list sorting.`);
     check(!list || !tableMetadata.has(name), `Column ${name} conflicts with STData row metadata.`);
@@ -55,6 +90,7 @@ function validate(spec) {
   }
   check(fields.some(f => f.filter), "Declare at least one query field.");
   check(fields.some(f => f.list) && fields.some(f => f.edit !== "omit"), "A list column and an editable field are required.");
+  if (owners) claimOperations(spec, owners);
 }
 
 function render(spec, frameworkReference) {
@@ -149,9 +185,15 @@ exports.generate = ({ contract }) => (tree, context) => {
   check(typeof contract === "string" && /^[\w./-]+\.json$/.test(contract) && !contract.startsWith("/") &&
     !contract.split("/").includes(".."), "Pass a project-relative contract.json.");
   const spec = JSON.parse(tree.readText(contract));
-  validate(spec);
-  const state = `.geex/business/${strings.dasherize(spec.module)}.json`;
-  check(contract !== state, "Use a separate input contract.");
+  const owners = new Map();
+  validate(spec, owners);
+  const folder = ".geex/business";
+  const state = `${folder}/${strings.dasherize(spec.module)}.json`;
+  check(normalize(contract) !== state, "Use a separate input contract.");
+  for (const file of tree.getDir(folder).subfiles) {
+    const sibling = folder + "/" + file;
+    if (file.endsWith(".json") && sibling !== state) claimOperations(JSON.parse(tree.readText(sibling)), owners);
+  }
   const draft = tree.branch();
   const host = tree.readText(`server/${spec.project}.Core/${spec.project}.Core.csproj`);
   const frameworkReference = host.includes("Geex.Common.csproj")
@@ -159,6 +201,7 @@ exports.generate = ({ contract }) => (tree, context) => {
     : host.match(/<PackageReference\s+Include="Geex\.Common"[^>]*\/>/)?.[0];
   check(frameworkReference, "Missing Geex.Common reference in the host.");
   const files = render(spec, frameworkReference);
+  checkHostDocuments(tree, spec, files);
   if (tree.exists(state)) {
     const previous = JSON.parse(tree.readText(state));
     validate(previous);

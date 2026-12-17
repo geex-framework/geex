@@ -28,9 +28,13 @@ MD5 和文件大小来自上传控件处理后的 `postFile`, 上传请求也提
 
 ## 下载与图片预览
 
-`IBlobObject.Url` 返回配置的下载路径和 `fileId`. 任意已登录用户都可以用该 URL 下载文件. API 请求沿用宿主的认证身份. 浏览器直接打开链接或加载图片时, 下载端点也接受标准 Geex 登录签发的 Cookie. 下载地址需在该 Cookie 的发送范围内.
+默认情况下, `IBlobObject.Url` 返回配置的下载路径和 `fileId`. 任意已登录用户都可以用该 URL 下载文件. API 请求沿用宿主的认证身份. 浏览器直接打开链接或加载图片时, 下载端点也接受标准 Geex 登录签发的 Cookie. 下载地址需在该 Cookie 的发送范围内.
 
-匿名请求在查询文件之前返回 HTTP 401. 已登录用户请求不存在的文件返回 HTTP 404. 下载响应使用 `Cache-Control: private, no-store`. 已通过共享缓存提供过下载的部署, 切换时应清理旧下载响应.
+缺少登录身份和有效下载凭证的请求在查询文件前返回 HTTP 401. 已登录用户请求不存在的文件返回 HTTP 404. 下载响应使用 `Cache-Control: private, no-store`. 已通过共享缓存提供过下载的部署, 切换时应清理旧下载响应.
+
+公开生成临时文件的服务端操作可以调用 `await uow.Request(CreateBlobObjectRequest.ForTemporaryDownload(file))`. 该操作创建独立的 `Cache` 文件. 当写入成功时, 创建结果的 `url` 应带有仅对该文件有效的 `ticket`. 客户端在 5 分钟缓存期内用完整地址发起 GET, 过期后重新生成. 凭证由 ASP.NET Core Data Protection 保护. 持有地址的人在有效期内可以下载该文件, 日志和提示中应省略完整地址.
+
+普通上传和文件回查仍返回需登录的链接. `createBlobObject` 的 GraphQL 输入沿用文件/存储类型/MD5 三个字段.
 
 ## 附件移除与资源删除
 

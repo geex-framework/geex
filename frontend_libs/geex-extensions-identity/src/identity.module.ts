@@ -4,6 +4,7 @@ import { deepCopy } from "@delon/util";
 import { guardedSignal } from "@geexcode/geex-angular";
 import { firstValueFrom } from "rxjs";
 import { GEEX_DEFAULT_SUPER_ADMIN_USER_ID } from "./types";
+import { isInOrgBranch } from "./org-hierarchy";
 import type { IdentityAuthenticationDeps, IdentityModule, IdentityModuleDepsFactory, Org, User } from "./types";
 
 const GQL_ORGS_CACHE: TypedDocumentNode<{ orgsCache: Org[] }, Record<string, never>> = gql`query orgsCache { orgsCache { id orgType code name parentOrgCode ... on Org { tenantCode } } }`;
@@ -100,8 +101,7 @@ export function createIdentityModule(injector: Injector, deps: IdentityModuleDep
               if (userData.id === GEEX_DEFAULT_SUPER_ADMIN_USER_ID) {
                 allOwned = deepCopy(orgs);
               } else {
-                const ownedCodes = userData.orgs.map(x => x.code);
-                allOwned = orgs.filter(o => ownedCodes.some(code => o.code.startsWith(code)));
+                allOwned = orgs.filter(org => userData.orgs.some(member => isInOrgBranch(member, org)));
               }
             }
             _userOwnedOrgsSignal.set(allOwned);

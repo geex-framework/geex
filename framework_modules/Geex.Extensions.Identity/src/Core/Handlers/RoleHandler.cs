@@ -41,20 +41,17 @@ namespace Geex.Extensions.Identity.Core.Handlers
         /// <returns>Response from the request</returns>
         public virtual async Task<IRole> Handle(CreateRoleRequest request, CancellationToken cancellationToken)
         {
-            var role = new Role(request.RoleCode, request.RoleName, request.IsStatic ?? false, request.IsDefault ?? false);
-            Uow.Attach(role);
+            var role = Uow.Attach(new Role(request.RoleCode, request.RoleName, request.IsStatic ?? false));
+            if (request.IsDefault == true) role.MakeDefault();
             return role;
         }
 
         /// <inheritdoc />
         public virtual async Task Handle(SetRoleDefaultRequest request, CancellationToken cancellationToken)
         {
-            var role = await Uow.Query<IRole>().OneAsync(request.RoleId, cancellationToken)
+            var role = await Uow.Query<Role>().OneAsync(request.RoleId, cancellationToken)
                 ?? throw new BusinessException(GeexExceptionType.ValidationFailed, message: "角色不存在或不可访问.");
-            var defaults = Uow.Query<IRole>().InTenant(role.TenantCode).Where(x => x.IsDefault && x.Id != role.Id);
-            foreach (var previous in defaults)
-                previous.IsDefault = false;
-            role.IsDefault = true;
+            role.MakeDefault();
         }
 
         /// <summary>Handles a request</summary>
@@ -63,7 +60,8 @@ namespace Geex.Extensions.Identity.Core.Handlers
         /// <returns>Response from the request</returns>
         public virtual async Task<IRole> Handle(UpdateRoleRequest request, CancellationToken cancellationToken)
         {
-            var role = await Uow.Query<Role>().OneAsync(request.Id, cancellationToken: cancellationToken);
+            var role = await Uow.Query<Role>().OneAsync(request.Id, cancellationToken: cancellationToken)
+                ?? throw new BusinessException(GeexExceptionType.NotFound);
             role.UpdateRole(request);
             return role;
         }

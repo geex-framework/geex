@@ -47,6 +47,11 @@ public partial class User
             map.SetIsRootClass(true);
             map.AutoMap();
             indexConfig.MapEntityDefaultIndex();
+            indexConfig.MapIndex(x => x.Ascending(u => u.UsernameScope).Ascending(u => u.Username), options =>
+            {
+                options.Unique = true;
+                options.PartialFilterExpression = Builders<User>.Filter.Exists(u => u.UsernameScope);
+            });
             indexConfig.MapIndex(x => x.Ascending(y => y.Email), options => { options.Background = true; });
             indexConfig.MapIndex(x => x.Ascending(y => y.Username), options => { options.Background = true; });
             indexConfig.MapIndex(x => x.Ascending(y => y.PhoneNumber), options => { options.Background = true; });

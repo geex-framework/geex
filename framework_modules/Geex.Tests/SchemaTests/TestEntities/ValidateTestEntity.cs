@@ -30,6 +30,18 @@ namespace Geex.Tests.SchemaTests.TestEntities
     {
         public HotChocolate.Optional<ValidateTestInput?> Contact { get; set; }
         public ValidateTestInput[]? Members { get; set; }
+
+        [Validate(nameof(ValidateRule.Range), [27, 83])]
+        public HotChocolate.Optional<int?> Score { get; set; }
+
+        [Validate(nameof(ValidateRule.Range), [27, 83])]
+        public HotChocolate.Optional<decimal?> Amount { get; set; }
+
+        [Validate(nameof(ValidateRule.ListSizeMin), [2])]
+        public HotChocolate.Optional<string[]?> Labels { get; set; }
+
+        [Validate(nameof(ValidateRule.StrongPassword), "Password does not meet complexity requirements")]
+        public HotChocolate.Optional<string?> Password { get; set; }
     }
 
     public class ValidateTestInputType : InputObjectType<ValidateTestInput>

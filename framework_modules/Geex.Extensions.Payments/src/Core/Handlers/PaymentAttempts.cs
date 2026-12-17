@@ -1,7 +1,6 @@
 using Geex.Extensions.Payments.Core.Entities;
 using Geex.Extensions.Payments.Requests;
 using Geex.MultiTenant;
-using MediatX;
 using Microsoft.Extensions.DependencyInjection;
 using MongoDB.Bson;
 using MongoDB.Driver;
@@ -35,7 +34,7 @@ internal sealed class PaymentAttempts(IUnitOfWork caller)
 
     internal Task<(Payment Payment, IPaymentProvider? Provider)> Start(CreatePaymentRequest request,
         PaymentsModuleOptions options, Func<PaymentProviderEnum, IPaymentProvider> resolve, CancellationToken token)
-        => Save<(Payment, IPaymentProvider?)>(work =>
+        => SaveAsync<(Payment, IPaymentProvider?)>(async work =>
         {
             var tenant = TenantCode;
             var existing = UniqueAttempt(work.Query<Payment>().InTenant(tenant).Where(x => x.RequestNo == request.RequestNo), "支付");
@@ -46,25 +45,29 @@ internal sealed class PaymentAttempts(IUnitOfWork caller)
             }
             var payment = new Payment(request, $"PAY{ObjectId.GenerateNewId()}", options);
             payment.Provider.ValidateChannelAmount(payment.Amount);
-            var provider = resolve(payment.Provider);
+            var provider = await resolve(payment.Provider).PreparePaymentAsync(request, token);
             return (work.Attach(payment), provider);
         }, token);
 
     internal Task<Payment> SavePrepay(string clientSn, PaymentPrepayResult result, CancellationToken token)
-        => Save(work =>
+        => SaveAsync(async work =>
         {
-            var payment = work.Query<Payment>().Single(x => x.ClientSn == clientSn);
+            var payment = work.Query<Payment>().InTenant(TenantCode).Single(x => x.ClientSn == clientSn);
+            if (result.ConfirmedStatus is not null && result.ConfirmedStatus == PaymentStatusEnum.Succeeded && payment.IsOpen)
+                await GuardTransition(work, payment, token);
             payment.MarkPaying(result.PrepayId, result.TradeNo, result.CodeUrl);
+            if (result.ConfirmedStatus is { } status)
+                payment.ApplyProviderStatus(status, result.TradeNo, result.TradeNo);
             return payment;
         }, token);
 
     internal Task<(Payment Payment, PaymentRefund Refund, IPaymentProvider? Provider)> Reserve(CreatePaymentRefundRequest request,
         Func<PaymentProviderEnum, IPaymentProvider> resolve, CancellationToken token)
-        => Save<(Payment, PaymentRefund, IPaymentProvider?)>(work =>
+        => SaveAsync<(Payment, PaymentRefund, IPaymentProvider?)>(async work =>
         {
             var tenant = TenantCode;
             var payment = work.Query<Payment>().InTenant(tenant).SingleOrDefault(x => x.ClientSn == request.ClientSn)
-                ?? throw new BusinessException(GeexExceptionType.OnPurpose, message: "当前租户下未找到支付单.");
+                ?? throw new BusinessException(GeexExceptionType.NotFound, message: "当前租户下未找到支付单.");
             var existing = FindRefund(work, tenant, request.RefundRequestNo);
             if (existing is not null)
             {
@@ -73,7 +76,7 @@ internal sealed class PaymentAttempts(IUnitOfWork caller)
             }
             ValidateRequestNo(request.RefundRequestNo, 20);
             payment.Provider.ValidateChannelAmount(request.Amount);
-            var provider = resolve(payment.Provider);
+            var provider = await resolve(payment.Provider).PrepareRefundAsync(request, token);
             return (payment, new PaymentRefund(payment, request, work), provider);
         }, token);
 
@@ -82,14 +85,32 @@ internal sealed class PaymentAttempts(IUnitOfWork caller)
         {
             var tenant = TenantCode;
             var refund = FindRefund(work, tenant, refundRequestNo)
-                ?? throw new BusinessException(GeexExceptionType.OnPurpose, message: "当前租户下未找到退款单.");
+                ?? throw new BusinessException(GeexExceptionType.NotFound, message: "当前租户下未找到退款单.");
             var payment = work.Query<Payment>().Single(x => x.Id == refund.PaymentId);
             await ApplyRefund(work, payment, refund, result.Status, result.RefundTradeNo, result.TradeNo, token);
             return (payment, refund);
         }, token);
 
-    internal Task<T> Receive<T>(IRequest<T> receipt, CancellationToken token)
-        => SaveAsync(work => work.Request(receipt, token), token);
+    internal Task<bool> ReceivePayment(CompletePaymentRequest receipt, PaymentProviderEnum provider,
+        CancellationToken token, Func<IPayment, bool>? matches = null)
+        => SaveAsync(async work =>
+        {
+            var payment = work.Query<Payment>().InTenant(TenantCode).SingleOrDefault(x => x.ClientSn == receipt.ClientSn);
+            if (payment is null || payment.Provider != provider || matches?.Invoke(payment) == false) return false;
+            await work.Request(receipt, token);
+            return true;
+        }, token);
+
+    internal Task<bool> ReceiveRefund(CompletePaymentRefundRequest receipt, PaymentProviderEnum provider, CancellationToken token)
+        => SaveAsync(async work =>
+        {
+            var refund = FindRefund(work, TenantCode, receipt.RefundRequestNo);
+            if (refund is null || receipt.ClientSn is not null && refund.ClientSn != receipt.ClientSn) return false;
+            var payment = work.Query<Payment>().InTenant(TenantCode).SingleOrDefault(x => x.Id == refund.PaymentId);
+            if (payment is null || payment.Provider != provider) return false;
+            await work.Request(receipt, token);
+            return true;
+        }, token);
 
     internal static async Task ApplyRefund(IUnitOfWork work, Payment payment, PaymentRefund refund,
         PaymentRefundStatusEnum status, string? refundTradeNo, string? tradeNo, CancellationToken token)
@@ -120,9 +141,6 @@ internal sealed class PaymentAttempts(IUnitOfWork caller)
         if (result.MatchedCount == 0)
             throw new RevisionConflictException(typeof(T), entity.Id, entity.Revision);
     }
-
-    private Task<T> Save<T>(Func<IUnitOfWork, T> apply, CancellationToken token)
-        => SaveAsync(work => Task.FromResult(apply(work)), token);
 
     private async Task<T> SaveAsync<T>(Func<IUnitOfWork, Task<T>> apply, CancellationToken token)
     {

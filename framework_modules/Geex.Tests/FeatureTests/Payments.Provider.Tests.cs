@@ -37,7 +37,7 @@ public partial class PaymentsLifecycleTests
             Amount = decimal.Parse(amount, CultureInfo.InvariantCulture),
             Provider = PaymentProviderEnum.Shouqianba,
         };
-        var reply = new LocalReply("""{"result_code":"200","biz_response":{"result_code":"PRECREATE_SUCCESS","data":{"sn":"order"}}}""");
+        var reply = new LocalReply("""{"result_code":"200","biz_response":{"result_code":"PRECREATE_SUCCESS","data":{"client_sn":"$clientSn$","total_amount":"9999999999","sn":"order"}}}""");
         using var http = new HttpClient(reply);
         var handler = ShouqianbaHandler(scope, http);
         var error = await Record.ExceptionAsync(() => handler.Handle(request, default));
@@ -322,16 +322,23 @@ public partial class PaymentsLifecycleTests
         return (clientSn, result);
     }
 
-    private static async Task ConfigureShouqianba(IUnitOfWork work, string tenant)
+    private static async Task ConfigureShouqianba(IUnitOfWork work, string tenant, bool setOperator = true, bool setPayway = true)
     {
         var settings = work.ServiceProvider.GetRequiredService<ISettingService>();
         await settings.SetAsync(PaymentsSettings.TerminalSn, SettingScopeEnumeration.Tenant, tenant, "local");
         await settings.SetAsync(PaymentsSettings.TerminalKey, SettingScopeEnumeration.Tenant, tenant, "test-only");
+        if (setOperator) await settings.SetAsync(PaymentsSettings.Operator, SettingScopeEnumeration.Tenant, tenant, "cashier");
+        if (setPayway) await settings.SetAsync(PaymentsSettings.PrecreatePayway, SettingScopeEnumeration.Tenant, tenant, "2");
     }
 
     private static PaymentHandler ShouqianbaHandler(IServiceScope scope, HttpClient http)
     {
-        var client = new ShouqianbaApiClient(http, new PaymentsModuleOptions { ApiDomain = "https://local.invalid" });
+        using var key = System.Security.Cryptography.RSA.Create(2048);
+        var client = new ShouqianbaApiClient(http, new PaymentsModuleOptions
+        {
+            ApiDomain = "https://local.invalid",
+            ShouqianbaPublicKey = Convert.ToBase64String(key.ExportSubjectPublicKeyInfo())
+        });
         var provider = ActivatorUtilities.CreateInstance<ShouqianbaPaymentProvider>(scope.ServiceProvider, client);
         return ActivatorUtilities.CreateInstance<PaymentHandler>(scope.ServiceProvider, (IEnumerable<IPaymentProvider>)[provider]);
     }
@@ -339,11 +346,18 @@ public partial class PaymentsLifecycleTests
     private sealed class LocalReply(string body) : HttpMessageHandler
     {
         public JsonNode? RequestBody { get; private set; }
+        public Uri? RequestUri { get; private set; }
+        public string? Authorization { get; private set; }
+        public string? RawBody { get; private set; }
 
         protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken token)
         {
-            RequestBody = JsonNode.Parse(await request.Content!.ReadAsStringAsync(token));
-            return new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent(body) };
+            RequestUri = request.RequestUri;
+            Authorization = request.Headers.Authorization?.ToString();
+            RawBody = await request.Content!.ReadAsStringAsync(token);
+            RequestBody = JsonNode.Parse(RawBody);
+            var response = body.Replace("$clientSn$", RequestBody?["client_sn"]?.GetValue<string>());
+            return new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent(response) };
         }
     }
 }

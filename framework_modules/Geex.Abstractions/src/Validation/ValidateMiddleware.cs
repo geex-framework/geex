@@ -33,12 +33,6 @@ namespace Geex.Validation
 
                 // 验证输入对象字段
                 await ValidateInputObjectFields(context);
-
-                if (context.HasErrors)
-                {
-                    context.Result = null;
-                    return;
-                }
             }
             catch (Exception ex)
             {
@@ -51,7 +45,12 @@ namespace Geex.Validation
                 context.ReportError(error);
             }
 
-            // 如果验证通过，继续执行
+            if (context.HasErrors)
+            {
+                context.Result = null;
+                return;
+            }
+
             await _next(context);
         }
 

@@ -54,8 +54,8 @@ namespace Geex.Extensions.Identity.Gql
             descriptor.Field(x => x.UsersCache()).AllowAnonymous();
             descriptor.Field(x => x.UserChangeRecords(default!)).UseOffsetPaging<UserChangeRecord.Graph>()
                 .Authorize(IdentityPermission.UserPermission.Query);
-            descriptor.Field(x => x.PreviewUserImport(default!)).Authorize(IdentityPermission.UserPermission.Create);
-            descriptor.Field(x => x.PreviewOrganizationMemberTransfer(default!)).Authorize(IdentityPermission.UserPermission.Edit);
+            descriptor.Field(x => x.PreviewUserImport(default!)).Authorize(IdentityPermission.UserPermission.Import);
+            descriptor.Field(x => x.PreviewOrganizationMemberTransfer(default!)).Authorize(IdentityPermission.UserPermission.AssignOrgs);
             descriptor.Field(x => x.UserHandoverItems(default!, default)).Authorize(IdentityPermission.UserPermission.Query);
             base.Configure(descriptor);
         }
@@ -88,8 +88,11 @@ namespace Geex.Extensions.Identity.Gql
             return user;
         }
 
-        public UserImportResult PreviewUserImport(ImportUsersRequest request)
-            => new(0, UserImport.Prepare(_uow, request).Errors);
+        public async Task<UserImportResult> PreviewUserImport(ImportUsersRequest request)
+        {
+            await _uow.RequireAssignmentPermissions(request);
+            return new(0, UserImport.Prepare(_uow, request).Errors);
+        }
 
         public List<OrganizationMemberTransfer> PreviewOrganizationMemberTransfer(TransferOrganizationMembersRequest request)
             => UserHandler.PrepareTransfer(_uow, request).Select(x => x.Transfer).ToList();

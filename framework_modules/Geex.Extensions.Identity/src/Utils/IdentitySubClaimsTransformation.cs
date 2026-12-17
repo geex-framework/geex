@@ -2,11 +2,12 @@
 using System.Security.Claims;
 using System.Threading.Tasks;
 using Geex.Extensions.Authentication;
+using Geex.Extensions.Authorization;
 using Geex.Extensions.Authentication.Core.Utils;
 
 namespace Geex.Extensions.Identity.Utils
 {
-    public class IdentitySubClaimsTransformation : ISubClaimsTransformation
+    public class IdentitySubClaimsTransformation(IRbacEnforcer enforcer) : ISubClaimsTransformation
     {
         /// <inheritdoc />
         public async Task<ClaimsPrincipal> TransformAsync(IUser user, ClaimsPrincipal claimsPrincipal)
@@ -18,7 +19,7 @@ namespace Geex.Extensions.Identity.Utils
                 claimsIdentity.AppendClaims(new Claim(GeexClaimType.Org, ownedOrgCode, valueType: "array"));
             }
 
-            foreach (var role in user.RoleIds ?? [])
+            foreach (var role in enforcer.GetRolesForUser(user.Id))
             {
                 claimsIdentity.AppendClaims(new Claim(GeexClaimType.Role, role, valueType: "array"));
             }

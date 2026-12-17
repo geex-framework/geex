@@ -162,8 +162,12 @@ namespace Geex.Extensions.Settings.Core.Handlers
         IRequestHandler<GetSettingsRequest, IQueryable<ISetting>>,
         IRequestHandler<GetActiveSettingsRequest, List<ISetting>>
     {
-        public Task<ISetting> Handle(EditSettingRequest request, CancellationToken cancellationToken) =>
-            settings.SetAsync(request.Name!, request.Scope!, request.ScopedKey, request.Value, cancellationToken);
+        public Task<ISetting> Handle(EditSettingRequest request, CancellationToken cancellationToken)
+        {
+            if (!request.Value.HasValue)
+                throw new BusinessException(GeexExceptionType.ValidationFailed, message: "请提供设置值, 显式传入 null 可清空允许为空的设置.");
+            return settings.SetAsync(request.Name, request.Scope, request.ScopedKey, request.Value.Value, cancellationToken);
+        }
 
         public async Task<List<ISetting>> Handle(GetActiveSettingsRequest request, CancellationToken cancellationToken) =>
             (await settings.GetActiveSettings()).Where(item => !item.Name.IsHiddenForClients).ToList();

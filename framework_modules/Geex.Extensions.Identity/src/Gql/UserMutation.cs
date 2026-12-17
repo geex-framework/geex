@@ -16,9 +16,9 @@ namespace Geex.Extensions.Identity.Gql
         protected override void Configure(IObjectTypeDescriptor<UserMutation> descriptor)
         {
             base.Configure(descriptor);
-            descriptor.Field(x => x.ChangeOrganizationMembers(default!)).Authorize(IdentityPermission.UserPermission.Edit);
-            descriptor.Field(x => x.TransferOrganizationMembers(default!)).Authorize(IdentityPermission.UserPermission.Edit);
-            descriptor.Field(x => x.ImportUsers(default!)).Authorize(IdentityPermission.UserPermission.Create);
+            descriptor.Field(x => x.ChangePassword(default!)).Authorize();
+            descriptor.Field(x => x.ChangeOrganizationMembers(default!)).Authorize(IdentityPermission.UserPermission.AssignOrgs);
+            descriptor.Field(x => x.TransferOrganizationMembers(default!)).Authorize(IdentityPermission.UserPermission.AssignOrgs);
         }
 
         private readonly IUnitOfWork _uow;
@@ -27,16 +27,26 @@ namespace Geex.Extensions.Identity.Gql
         public async Task<bool> AssignOrgs(AssignOrgRequest request) => await _uow.Request(request);
         public async Task<bool> ChangeOrganizationMembers(ChangeOrganizationMembersRequest request) => await _uow.Request(request);
         public async Task<bool> TransferOrganizationMembers(TransferOrganizationMembersRequest request) => await _uow.Request(request);
-        public async Task<IUser> EditUser(EditUserRequest request) => await _uow.Request(request);
-        public async Task<IUser> CreateUser(CreateUserRequest request) => await _uow.Request(request);
-        public Task<UserImportResult> ImportUsers(ImportUsersRequest request) => _uow.Request(request);
+        public async Task<IUser> EditUser(EditUserRequest request)
+        {
+            await _uow.RequireAssignmentPermissions(request.RoleIds.HasValue, request.OrgCodes.HasValue);
+            return await _uow.Request(request);
+        }
+
+        public async Task<IUser> CreateUser(CreateUserRequest request)
+        {
+            await _uow.RequireAssignmentPermissions(request.RoleIds?.Count > 0, request.OrgCodes?.Count > 0);
+            return await _uow.Request(request);
+        }
+
+        public async Task<UserImportResult> ImportUsers(ImportUsersRequest request)
+        {
+            await _uow.RequireAssignmentPermissions(request);
+            return await _uow.Request(request);
+        }
+
         public async Task<IUser> ResetUserPassword(ResetUserPasswordRequest request) => await _uow.Request(request);
 
-        /// <summary>
-        /// 更新设置
-        /// </summary>
-        /// <param name="request"></param>
-        /// <returns></returns>
         public async Task<bool> ChangePassword(ChangePasswordRequest request)
         {
             await _uow.Request(request);

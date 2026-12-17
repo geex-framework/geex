@@ -61,35 +61,9 @@ namespace MongoDB.Entities.Utilities
                     finalResult = PostFilter(finalResult);
                     return finalResult.GetEnumerator();
                 }
-                else if (this.TypedProvider.BatchLoadConfig.SubBatchLoadConfigs.Count != 0)
+                else if (!_skipBatchLoad && TypedProvider.ProjectBatch<TSelect>(expression) is { } projection)
                 {
-                    var visitor = expression.ExtractQueryParts<T, TSelect>();
-                    var dbQuery = this.InnerProvider.CreateQuery<T>(visitor.PreSelectExpression);
-                    // The database already applied the filter, ordering and page before projection.
-                    var entities = _dbContext.AttachNoTracking(dbQuery).AsQueryable();
-
-                    RunBatchLoad(entities);
-
-                    if (visitor.PostSelectExpression != null)
-                    {
-                        var postSelectExpression = visitor.PostSelectExpression.ReplaceSource(entities, ReplaceType.SelectSource);
-                        var finalResult = entities.Provider.CreateQuery<TSelect>(postSelectExpression);
-                        finalResult = PostFilter(finalResult);
-                        return finalResult.GetEnumerator();
-                    }
-                    else if (visitor.ExecuteExpression != null)
-                    {
-                        var result = entities.Provider.Execute<IEnumerable<TSelect>>(
-                            visitor.ExecuteExpression.ReplaceSource(entities, ReplaceType.OriginSource));
-                        result = PostFilter(result.AsQueryable());
-                        return result.GetEnumerator();
-                    }
-                    else
-                    {
-                        var finalResult = _selectType == _sourceType ? (IQueryable<TSelect>)entities : entities.Cast<TSelect>().AsQueryable();
-                        finalResult = PostFilter(finalResult);
-                        return finalResult.GetEnumerator();
-                    }
+                    return PostFilter(projection).GetEnumerator();
                 }
                 else
                 {

@@ -19,8 +19,8 @@ namespace Geex.Extensions.Authorization
             var services = context.Services;
             services.AddScoped<TransactionalRoleAssignments>();
             services.AddCasbinAuthorization(out var configureAction);
-            SchemaBuilder.AddAuthorization(configureAction);
             SchemaBuilder.TryAddTypeInterceptor<AuthorizationTypeInterceptor>();
+            SchemaBuilder.AddAuthorization(configureAction);
             base.ConfigureServices(context);
         }
 

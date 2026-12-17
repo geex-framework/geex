@@ -2,9 +2,10 @@ import { InjectionToken } from "@angular/core";
 import { inject } from "@angular/core";
 import { deepCopy } from "@delon/util";
 import { GEEX_SUPER_ADMIN_USER_ID } from "@geexcode/geex-angular";
-import type { User } from "../types";
+import type { Org, User } from "../types";
+import { isInOrgBranch } from "../org-hierarchy";
 
-export type GeexOrgOwnershipFilterFn = <T extends { code: string }>(orgs: T[], user: User | null) => T[];
+export type GeexOrgOwnershipFilterFn = <T extends Pick<Org, "code" | "tenantCode">>(orgs: T[], user: User | null) => T[];
 
 export function createDefaultGeexOrgOwnershipFilter(superAdminUserId: string): GeexOrgOwnershipFilterFn {
   return (orgs, user) => {
@@ -14,8 +15,7 @@ export function createDefaultGeexOrgOwnershipFilter(superAdminUserId: string): G
     if (user.id === superAdminUserId) {
       return deepCopy(orgs);
     }
-    const ownedOrgCodes = user.orgs?.map(x => x.code) ?? [];
-    return orgs.where(x => ownedOrgCodes.any(y => y!.startsWith(x!.code)));
+    return orgs.filter(ancestor => user.orgs?.some(member => isInOrgBranch(ancestor, member)));
   };
 }
 

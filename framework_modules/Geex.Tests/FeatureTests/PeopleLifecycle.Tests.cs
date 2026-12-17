@@ -413,8 +413,10 @@ public sealed class PeopleLifecycleTests(TestApplicationFactory factory) : Tests
         ((string)records["items"]![0]!["actorName"]!).ShouldBe("系统定时任务");
     }
 
-    [Fact]
-    public async Task OutstandingApprovalsAreAdvisoryAndRemainAssignedWhenDisabled()
+    [Theory]
+    [InlineData(null)]
+    [InlineData("")]
+    public async Task OutstandingApprovalsAreAdvisoryAndRemainAssignedWhenDisabled(string? tenantCode)
     {
         var (userId, _, _, _) = await CreateMember();
         using (var scope = ScopedService.CreateScope())
@@ -428,7 +430,7 @@ public sealed class PeopleLifecycleTests(TestApplicationFactory factory) : Tests
                     new ApprovalFlowNodeData { Name = "当前节点", AuditUserId = userId, Index = 0 },
                     new ApprovalFlowNodeData { Name = "后续节点", AuditUserId = userId, Index = 1 }
                 ]
-            }, uow);
+            }, uow) { TenantCode = tenantCode };
             await uow.SaveChanges();
         }
         using var client = SuperAdminClient;

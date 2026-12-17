@@ -207,6 +207,41 @@ public class BatchingLoggerTests
         }
     }
 
+    [Theory]
+    [InlineData(PeriodicityOptions.Monthly, "202601", "202602")]
+    [InlineData(PeriodicityOptions.Daily, "20260101", "20260201")]
+    [InlineData(PeriodicityOptions.Hourly, "2026010100", "2026020100")]
+    [InlineData(PeriodicityOptions.Minutely, "202601010000", "202602010000")]
+    public void Retention_only_removes_older_files_written_by_the_configured_period(
+        PeriodicityOptions period, string oldStamp, string latestStamp)
+    {
+        var directory = Directory.CreateTempSubdirectory("geex-log-retention-");
+        try
+        {
+            var otherPeriod = period == PeriodicityOptions.Hourly ? "20240229" : "2024022900";
+            string[] unrelated = [$"app-{oldStamp}.csv", "app-20230229.log", $"app-{otherPeriod}.log", "app-archive.log", $"app-{oldStamp}.log.bak"];
+            foreach (var name in unrelated)
+                File.WriteAllText(Path.Combine(directory.FullName, name), "other");
+            using (var file = new RollingFileLoggerProvider(new Monitor<RollingFileLoggerOptions>(new()
+            {
+                FileName = "app-", LogDirectory = directory.FullName, Periodicity = period, RetainedFileCountLimit = 1
+            })))
+            {
+                var first = new DateTimeOffset(2026, 1, 1, 0, 0, 0, TimeSpan.Zero);
+                file.AddMessage(first, "old");
+                file.AddMessage(first.AddMonths(1), "new");
+            }
+            Assert.False(File.Exists(Path.Combine(directory.FullName, $"app-{oldStamp}.log")));
+            Assert.Equal("new", File.ReadAllText(Path.Combine(directory.FullName, $"app-{latestStamp}.log")));
+            foreach (var name in unrelated)
+                Assert.Equal("other", File.ReadAllText(Path.Combine(directory.FullName, name)));
+        }
+        finally
+        {
+            directory.Delete(true);
+        }
+    }
+
     [Fact]
     public async Task File_write_failure_is_counted_and_a_later_write_recovers()
     {

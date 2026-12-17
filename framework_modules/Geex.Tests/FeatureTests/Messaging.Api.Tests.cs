@@ -1,5 +1,10 @@
 using System.Text.Json.Nodes;
 using Geex.Extensions.Identity.Requests;
+using Geex.Extensions.Authentication;
+using Geex.Extensions.Authorization.Gql.Types;
+using Geex.Extensions.Authorization.Requests;
+using Geex.Extensions.Messaging.Gql;
+using Geex.MultiTenant;
 using Geex.Extensions.Messaging;
 using Geex.Extensions.Messaging.Requests;
 using Geex.Extensions.Messaging.Core.Entities;
@@ -120,6 +125,140 @@ public class MessagingApiTests : TestsBase
         var (responseData, responseString) = await client.PostGqlRequest(query);
         responseString.ShouldNotContain("errors");
         responseData["data"]["unreadMessages"]["totalCount"].GetValue<int>().ShouldBeGreaterThanOrEqualTo(0);
+    }
+
+    [Theory]
+    [InlineData("read")]
+    [InlineData("withdraw")]
+    [InlineData("delete")]
+    [InlineData("edit")]
+    [InlineData("send")]
+    [InlineData("list")]
+    public async Task InboxParticipantCannotManageTheOtherRecipientsOrMessage(string operation)
+    {
+        var name = "inbox" + ObjectId.GenerateNewId();
+        using var setup = RootService.CreateScope();
+        var work = setup.ServiceProvider.GetRequiredService<IUnitOfWork>();
+        var recipient = await work.Request(new CreateUserRequest { Username = name, Password = "Local-test-1" });
+        var other = await work.Request(new CreateUserRequest { Username = name + "b", Password = "Local-test-2" });
+        var message = work.Attach(new Message("正文", MessageSeverityType.Info));
+        await message.DistributeAsync(recipient.Id, other.Id);
+        await work.SaveChanges();
+
+        using var client = UserClient(name);
+        var query = operation switch
+        {
+            "read" => "mutation { markMessagesRead(request: { messageIds: [\"MESSAGE\"], userId: \"OTHER\" }) }",
+            "withdraw" => "mutation { deleteMessageDistributions(request: { messageId: \"MESSAGE\", userIds: [\"OTHER\"] }) }",
+            "delete" => "mutation { deleteMessage(request: { messageId: \"MESSAGE\" }) }",
+            "edit" => "mutation { editMessage(request: { id: \"MESSAGE\", text: \"错误内容\" }) }",
+            "send" => "mutation { sendMessage(request: { messageId: \"MESSAGE\", toUserIds: [\"OTHER\"] }) }",
+            _ => "query { messages(filter: { id: { eq: \"MESSAGE\" } }) { totalCount } }"
+        };
+        var (result, _) = await client.PostGqlRequest(query.Replace("MESSAGE", message.Id).Replace("OTHER", other.Id),
+            new { }, ignoreError: true);
+        if (operation == "list") result["data"]!["messages"]!["totalCount"]!.GetValue<int>().ShouldBe(0);
+        else result["errors"].ShouldNotBeNull();
+
+        await client.PostGqlRequest("""
+            mutation($id: String!, $user: String!) { markMessagesRead(request: { messageIds: [$id], userId: $user }) }
+            """, new { id = message.Id, user = recipient.Id });
+
+        using var check = RootService.CreateScope();
+        var saved = check.ServiceProvider.GetRequiredService<IUnitOfWork>();
+        saved.Query<Message>().Single(x => x.Id == message.Id).Title.ShouldBe("正文");
+        var links = saved.Query<MessageDistribution>().Where(x => x.MessageId == message.Id).ToList();
+        links.Count.ShouldBe(2);
+        links.Single(x => x.ToUserId == recipient.Id).IsRead.ShouldBeTrue();
+        links.Single(x => x.ToUserId == other.Id).IsRead.ShouldBeFalse();
+    }
+
+    [Fact]
+    public async Task ManagingTenantMessagesAlsoPreservesAccessToOwnLegacyMessages()
+    {
+        var tenant = "legacy" + ObjectId.GenerateNewId();
+        using var setup = RootService.CreateScope();
+        using var current = setup.ServiceProvider.GetRequiredService<ICurrentTenant>().Change(tenant);
+        var work = setup.ServiceProvider.GetRequiredService<IUnitOfWork>();
+        var manager = await work.Request(new CreateUserRequest { Username = tenant, Password = "Local-test-1" });
+        await work.SaveChanges();
+        using var actor = setup.ServiceProvider.GetRequiredService<ICurrentUser>().Change(manager.Id);
+        var legacy = await work.Request(new CreateMessageRequest { Text = "历史消息", Severity = MessageSeverityType.Info });
+        ((Message)legacy).TenantCode = null;
+        var foreign = work.Attach(new Message("其他作者的宿主消息", MessageSeverityType.Info));
+        var local = work.Attach(new Message("当前租户", MessageSeverityType.Info) { TenantCode = tenant });
+        await work.SaveChanges();
+
+        async Task<List<string>> Visible()
+        {
+            using var read = RootService.CreateScope();
+            using var scope = read.ServiceProvider.GetRequiredService<ICurrentTenant>().Change(tenant);
+            using var user = read.ServiceProvider.GetRequiredService<ICurrentUser>().Change(manager.Id);
+            var messages = new MessageQuery(read.ServiceProvider.GetRequiredService<IUnitOfWork>());
+            return (await messages.Messages()).Select(x => x.Id).ToList();
+        }
+        (await Visible()).ShouldBe([legacy.Id]);
+        await work.Request(new AuthorizeRequest
+        {
+            AuthorizeTargetType = AuthorizeTargetType.User,
+            Target = manager.Id,
+            AllowedPermissions = [MessagingPermission.Manage]
+        });
+        await work.SaveChanges();
+        var visible = await Visible();
+        visible.ShouldContain(local.Id);
+        visible.ShouldContain(legacy.Id);
+        visible.ShouldNotContain(foreign.Id);
+    }
+
+    [Fact]
+    public async Task ManagementGrantExtendsMessageAccessOnlyWithinTheCurrentScope()
+    {
+        var username = "manager" + ObjectId.GenerateNewId();
+        using var setup = RootService.CreateScope();
+        var work = setup.ServiceProvider.GetRequiredService<IUnitOfWork>();
+        var manager = await work.Request(new CreateUserRequest { Username = username, Password = "Local-test-1" });
+        var local = work.Attach(new Message("宿主消息", MessageSeverityType.Info));
+        var foreign = work.Attach(new Message("其他租户", MessageSeverityType.Info) { TenantCode = "tenant" + username });
+        await work.SaveChanges();
+        using var client = UserClient(username);
+        const string query = "query($id: String!) { messages(filter: { id: { eq: $id } }) { totalCount } }";
+        const string edit = "mutation($id: String!) { editMessage(request: { id: $id, text: \"管理员修订\" }) }";
+        async Task<int> Count(string id)
+        {
+            var (result, _) = await client.PostGqlRequest(query, new { id });
+            return result["data"]!["messages"]!["totalCount"]!.GetValue<int>();
+        }
+
+        (await Count(local.Id)).ShouldBe(0);
+        using var admin = SuperAdminClient;
+        await admin.PostGqlRequest(
+            "mutation($request: AuthorizeRequest!) { authorize(request: $request) }",
+            new { request = new { target = manager.Id, authorizeTargetType = "User", allowedPermissions = new[] { "messaging_admin_manageMessages" } } });
+        (await Count(local.Id)).ShouldBe(1);
+        (await Count(foreign.Id)).ShouldBe(0);
+        await client.PostGqlRequest(edit, new { id = local.Id });
+        var (denied, _) = await client.PostGqlRequest(edit, new { id = foreign.Id }, ignoreError: true);
+        denied["errors"].ShouldNotBeNull();
+        var (all, _) = await admin.PostGqlRequest(query, new { id = foreign.Id });
+        all["data"]!["messages"]!["totalCount"]!.GetValue<int>().ShouldBe(1);
+
+        using var read = RootService.CreateScope();
+        var messages = read.ServiceProvider.GetRequiredService<IUnitOfWork>().Query<Message>();
+        messages.Single(message => message.Id == local.Id).Title.ShouldBe("管理员修订");
+        messages.Single(message => message.Id == foreign.Id).Title.ShouldBe("其他租户");
+    }
+
+    [Fact]
+    public async Task MessageEditorRejectsUnknownTargetsAndBlankTitles()
+    {
+        using var admin = SuperAdminClient;
+        var (missing, _) = await admin.PostGqlRequest("mutation($id: String!) { editMessage(request: { id: $id }) }",
+            new { id = ObjectId.GenerateNewId().ToString() }, ignoreError: true);
+        missing["errors"].ShouldNotBeNull();
+        var (blank, _) = await admin.PostGqlRequest("mutation { createMessage(request: { text: \"  \" }) { id } }",
+            new { }, ignoreError: true);
+        blank["errors"].ShouldNotBeNull();
     }
 
     [Fact]

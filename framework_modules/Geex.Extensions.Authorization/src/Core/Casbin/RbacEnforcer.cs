@@ -6,6 +6,8 @@ using System.Text.RegularExpressions;
 using System.Threading;
 using System.Threading.Tasks;
 using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.DependencyInjection;
+using MongoDB.Entities;
 
 using MoreLinq;
 
@@ -30,27 +32,41 @@ namespace Geex.Extensions.Authorization.Core.Casbin
     public class RbacEnforcer : IRbacEnforcer
     {
         private readonly ILogger<RbacEnforcer> _logger;
-        private volatile Enforcer _innerEnforcer;
+        private sealed record Snapshot(Enforcer Engine, IReadOnlySet<string> Disabled);
+        private volatile Snapshot _policy;
+        private Enforcer _innerEnforcer => _policy.Engine;
+        private readonly IServiceScopeFactory _scopes;
         private readonly SemaphoreSlim _refresh = new(1, 1);
         private volatile bool _reloadPending;
         private readonly CasbinMongoAdapter _adapter;
         private readonly ConcurrentDictionary<string, byte> _pendingRoleRefresh = new();
 
-        public RbacEnforcer(CasbinMongoAdapter adapter, ILogger<RbacEnforcer> logger)
+        public RbacEnforcer(CasbinMongoAdapter adapter, ILogger<RbacEnforcer> logger, IServiceScopeFactory scopes)
         {
+            _scopes = scopes;
             _logger = logger;
             _adapter = adapter;
-            _innerEnforcer = CreateEnforcer();
+            _policy = CreateEnforcer();
         }
 
-        private Enforcer CreateEnforcer()
+        private Snapshot CreateEnforcer()
         {
+            // 全局策略快照保留成员关系. 停用只影响权限继承, 管理端仍可查看成员和已分配的授权.
+            HashSet<string> disabled = [];
+            if (DB.InterfaceCache.ContainsKey(typeof(IAuthRole)))
+            {
+                using var scope = _scopes.CreateScope();
+                var work = scope.ServiceProvider.GetRequiredService<IUnitOfWork>();
+                using var _ = work.DbContext.DisableAllDataFilters();
+                disabled = work.Query<IAuthRole>().Where(role => role.IsEnabled == false).Select(role => role.Id).ToHashSet();
+            }
             var enforcer = new Enforcer(Model.CreateDefaultFromText(ModelText), _adapter);
             enforcer.EnableCache(true);
             enforcer.EnableAutoSave(true);
             enforcer.AddFunction("fieldMatch", new FieldsSelectFunc());
             enforcer.EnableAutoCleanEnforceCache(true);
-            return enforcer;
+            enforcer.AddFunction("roleEnabled", new Func<string, bool>(role => !disabled.Contains(role)));
+            return new Snapshot(enforcer, disabled);
         }
 
         public Model Model => _innerEnforcer.GetModel();
@@ -69,7 +85,7 @@ g2 = _, _
 e = some(where (p.eft == allow))
 
 [matchers]
-m = (p.sub == ""*"" || g(r.sub, p.sub) || r.sub == p.sub) && r.obj == p.obj && (p.fields == ""*"" || r.fields == p.fields)
+m = (p.sub == ""*"" || r.sub == p.sub || (g(r.sub, p.sub) && roleEnabled(p.sub))) && r.obj == p.obj && (p.fields == ""*"" || r.fields == p.fields)
 ";
 
         public bool Enforce(string sub, string mod, string obj, string fields = "")
@@ -151,15 +167,18 @@ m = (p.sub == ""*"" || g(r.sub, p.sub) || r.sub == p.sub) && r.obj == p.obj && (
         public List<string> GetImplicitPermissionsForUser(string sub)
         {
             EnsureCurrentRoles(sub);
-            return _innerEnforcer.GetImplicitPermissionsForUser(sub)
+            var snapshot = _policy;
+            return snapshot.Engine.GetImplicitPermissionsForUser(sub)
+                .Where(rule => rule[0] == sub || !snapshot.Disabled.Contains(rule[0]))
                 .Select(rule => string.Join("_", rule.Skip(1)).Trim('_')).Distinct().ToList();
         }
 
         public IReadOnlyDictionary<string, string[]> GetPermissionSources(string sub)
         {
             EnsureCurrentRoles(sub);
-            var enforcer = _innerEnforcer;
-            var grants = enforcer.GetImplicitPermissionsForUser(sub).Concat(enforcer.GetPermissionsForUser("*"))
+            var snapshot = _policy;
+            var grants = snapshot.Engine.GetImplicitPermissionsForUser(sub).Concat(snapshot.Engine.GetPermissionsForUser("*"))
+                .Where(rule => rule[0] == sub || !snapshot.Disabled.Contains(rule[0]))
                 .ToLookup(rule => (rule[2], rule[3]), rule => rule[0]);
             // The matcher keys policies by object and field. A cached EnforceEx only returns its decision.
             return AppPermission.DynamicValues
@@ -173,7 +192,8 @@ m = (p.sub == ""*"" || g(r.sub, p.sub) || r.sub == p.sub) && r.obj == p.obj && (
         public List<string> GetRolesForUser(string sub)
         {
             EnsureCurrentRoles(sub);
-            return this._innerEnforcer.GetRolesForUser(sub);
+            var snapshot = _policy;
+            return snapshot.Engine.GetRolesForUser(sub).Where(role => !snapshot.Disabled.Contains(role)).ToList();
         }
 
         /// <inheritdoc />
@@ -187,7 +207,8 @@ m = (p.sub == ""*"" || g(r.sub, p.sub) || r.sub == p.sub) && r.obj == p.obj && (
         public List<string> GetImplicitRolesForUser(string sub)
         {
             EnsureCurrentRoles(sub);
-            return this._innerEnforcer.GetImplicitRolesForUser(sub);
+            var snapshot = _policy;
+            return snapshot.Engine.GetImplicitRolesForUser(sub).Where(role => !snapshot.Disabled.Contains(role)).ToList();
         }
 
         public void Reload()
@@ -197,7 +218,7 @@ m = (p.sub == ""*"" || g(r.sub, p.sub) || r.sub == p.sub) && r.obj == p.obj && (
             {
                 // The previous model stays usable until the committed snapshot is ready.
                 if (_reloadPending) _logger.LogInformation("Retrying the committed permission refresh.");
-                _innerEnforcer = CreateEnforcer();
+                _policy = CreateEnforcer();
                 _reloadPending = false;
             }
             catch

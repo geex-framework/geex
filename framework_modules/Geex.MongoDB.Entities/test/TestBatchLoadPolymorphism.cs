@@ -411,6 +411,149 @@ public class TestBatchLoadPolymorphism
         fixture.Context.MemoryDataCache[typeof(PolyLeaf)].ShouldBeEmpty();
     }
 
+    [TestMethod]
+    public async Task no_tracking_batch_uses_the_registered_element_name_for_interface_queries()
+    {
+        if (!BsonClassMap.IsClassMapRegistered(typeof(MappedRow)))
+            BsonClassMap.RegisterClassMap<MappedRow>(map =>
+            {
+                map.AutoMap();
+                map.GetMemberMap(row => row.Label).SetElementName("saved_label");
+            });
+        DB.InterfaceCache[typeof(IMappedRow)] = BsonClassMap.LookupClassMap(typeof(MappedRow));
+        var collection = DB.Collection<MappedRow>();
+        var row = new MappedRow { Code = "external", Label = "visible" };
+        await collection.InsertOneAsync(row);
+        try
+        {
+            using var context = new DbContext();
+            var query = context.Query<IMappedRow>().AsNoTracking().Where(x => x.Id == row.Id);
+            query.Single().Code.ShouldBe("external");
+            var projected = query.Select(x => new { x.Code, x.Label }).ToList().Single();
+            projected.Code.ShouldBe("external");
+            projected.Label.ShouldBe("visible");
+            query.Where(x => x.Code == "external" && x.Label == "visible").Count().ShouldBe(1);
+            Should.Throw<NotSupportedException>(() => query.Select(x => x.Display).ToList());
+        }
+        finally
+        {
+            await collection.DeleteOneAsync(item => item.Id == row.Id);
+        }
+    }
+
+    [DataTestMethod]
+    [DataRow(false)]
+    [DataRow(true)]
+    public async Task no_tracking_batch_projects_navigations_before_single_row_operators(bool first)
+    {
+        await using var fixture = await Fixture.CreateAsync();
+        var context = fixture.Context;
+        var draft = context.Attach(new PolyChild { Key = "draft", ParentKey = "a1", Flavor = "common" });
+        var query = context.Query<IPolyRoot>().AsNoTracking().Where(root => root.Key == "a1")
+            .BatchLoad(root => root.Common).ThenBatchLoad(child => child.Leaves)
+            .Select(root => new { root.Key, Leaf = root.Common.Single().Leaves.Single().Key });
+
+        var row = first ? query.First() : query.Single();
+        row.Key.ShouldBe("a1");
+        row.Leaf.ShouldBe("a1-common-leaf");
+        QueryCount<PolyChild>().ShouldBe(1);
+        QueryCount<PolyLeaf>().ShouldBe(1);
+        context.MemoryDataCache[typeof(PolyRoot)].ShouldBeEmpty();
+        context.MemoryDataCache[typeof(PolyChild)].Values.Single().ShouldBeSameAs(draft);
+        context.MemoryDataCache[typeof(PolyLeaf)].ShouldBeEmpty();
+    }
+
+    [TestMethod]
+    public async Task no_tracking_batch_keeps_composed_projections_and_paging_in_order()
+    {
+        await using var fixture = await Fixture.CreateAsync();
+        var context = fixture.Context;
+        var query = context.Query<PolyRoot>().AsNoTracking().OrderBy(root => root.Key).Skip(1).Take(3)
+            .BatchLoad(root => root.Common)
+            .Select(root => new { root.Key, Child = root.Common.Single().Key })
+            .Where(row => row.Key != "b1").Select(row => row.Child);
+
+        query.ToList().ShouldBe(new[] { "a2-common", "b2-common" });
+        QueryCount<PolyChild>().ShouldBe(2);
+        context.MemoryDataCache[typeof(PolyRoot)].ShouldBeEmpty();
+        AssertRelatedEntitiesUntracked(context);
+    }
+
+    [TestMethod]
+    public async Task no_tracking_batch_limits_roots_before_a_direct_first_projection()
+    {
+        await using var fixture = await Fixture.CreateAsync();
+        var context = fixture.Context;
+        var query = context.Query<IPolyRoot>().AsNoTracking().OrderBy(root => root.Key)
+            .BatchLoad(root => root.Common)
+            .Select(root => root.Common.Single().Key);
+
+        query.FirstOrDefault().ShouldBe("a1-common");
+        QueryCount<PolyChild>().ShouldBe(1);
+        context.MemoryDataCache[typeof(PolyRoot)].ShouldBeEmpty();
+        AssertRelatedEntitiesUntracked(context);
+    }
+
+    [TestMethod]
+    public async Task no_tracking_batch_honors_projected_predicates_and_single_cardinality()
+    {
+        await using var fixture = await Fixture.CreateAsync();
+        var context = fixture.Context;
+        var query = context.Query<IPolyRoot>().AsNoTracking().OrderBy(root => root.Key)
+            .BatchLoad(root => root.Common)
+            .Select(root => new { root.Key, Child = root.Common.Single().Key });
+
+        query.Single(row => row.Child == "b2-common").Key.ShouldBe("b2");
+        query.SingleOrDefault(row => row.Child == "missing").ShouldBeNull();
+        Should.Throw<InvalidOperationException>(() => query.Single());
+        context.MemoryDataCache[typeof(PolyRoot)].ShouldBeEmpty();
+        AssertRelatedEntitiesUntracked(context);
+    }
+
+    [DataTestMethod]
+    [DataRow(false)]
+    [DataRow(true)]
+    public async Task no_tracking_batch_counts_projected_rows_without_loading_navigations(bool useLongCount)
+    {
+        await using var fixture = await Fixture.CreateAsync();
+        var context = fixture.Context;
+        context.Attach(new AlphaRoot { Key = "local" });
+        var query = context.Query<IPolyRoot>().AsNoTracking().OrderBy(root => root.Key).Skip(1).Take(3)
+            .BatchLoad(root => root.Common)
+            .Select(root => new { root.Key, Child = root.Common.Single().Key });
+
+        (useLongCount ? query.LongCount() : query.Count()).ShouldBe(3);
+        QueryCount<PolyChild>().ShouldBe(0);
+        AssertRelatedEntitiesUntracked(context);
+    }
+
+    [TestMethod]
+    public async Task interface_query_counts_multiple_object_ids_in_a_disjunction()
+    {
+        await using var fixture = await Fixture.CreateAsync();
+        var query = fixture.Context.Query<IPolyRoot>();
+        var first = query.AsNoTracking().Single(root => root.Key == "a1").Id;
+        var second = query.AsNoTracking().Single(root => root.Key == "b2").Id;
+
+        query.Count(root => root.Id == first || root.Id == second).ShouldBe(2);
+        query.AsNoTracking().LongCount(root => root.Id == first || root.Id == second).ShouldBe(2);
+    }
+
+    public interface IMappedRow : IEntityBase
+    {
+        string Code { get; }
+        string Label { get; }
+        string Display { get; }
+    }
+
+    public class MappedRow : EntityBase<MappedRow>, IMappedRow
+    {
+        [MongoDB.Bson.Serialization.Attributes.BsonElement("external_code")]
+        public string Code { get; set; } = "";
+        public string Label { get; set; } = "";
+        public string Display => Code + Label;
+    }
+
     private static void AssertRelatedEntitiesUntracked(DbContext context)
     {
         context.MemoryDataCache[typeof(PolyChild)].ShouldBeEmpty();

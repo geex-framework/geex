@@ -88,6 +88,32 @@ namespace MongoDB.Entities.Utilities
             return new CachedDbContextQueryable<T, TElement>(this, expression, skipBatchLoad);
         }
 
+        internal IQueryable<TResult>? ProjectBatch<TResult>(Expression expression)
+        {
+            if (BatchLoadConfig.SubBatchLoadConfigs.Count == 0) return null;
+
+            MethodCallExpression? first = null;
+            for (var stage = expression; stage is MethodCallExpression call && call.Method.DeclaringType == typeof(Queryable); stage = call.Arguments[0])
+            {
+                if (call.Method.Name == Q.GroupBy) return null;
+                if (call.Method.Name is Q.Select or Q.SelectMany) first = call;
+            }
+            if (first == null) return null;
+
+            var inputType = first.Method.GetGenericArguments()[0];
+            var source = first.Arguments[0];
+            // First/Single become Take(1/2). Only a direct Select preserves the number and order of rows.
+            if (first.Method.Name == Q.Select && expression is MethodCallExpression
+                { Method.Name: Q.Take, Arguments: [var projection, ConstantExpression { Value: int } limit] } && projection == first)
+                source = Expression.Call(typeof(Queryable), Q.Take, [inputType], source, limit);
+
+            var roots = InnerProvider.CreateQuery<T>(source);
+            IQueryable entities = DbContext.AttachNoTracking(roots).AsQueryable();
+            entities.BatchLoadLazyQueries(BatchLoadConfig, false);
+            if (!inputType.IsAssignableFrom(typeof(T))) entities = entities.OfType(inputType);
+            return entities.Provider.CreateQuery<TResult>(expression.ReplaceSource(entities, ReplaceType.SelectSource));
+        }
+
         object IQueryProvider.Execute(Expression expression) => (object)this.InnerProvider.Execute<T>(expression);
 
         public TResult Execute<TResult>(Expression expression)
@@ -105,6 +131,16 @@ namespace MongoDB.Entities.Utilities
                 {
                     if (!this.EntityTrackingEnabled)
                     {
+                        if (expression is MethodCallExpression
+                            { Method.Name: Q.First or Q.FirstOrDefault or Q.Single or Q.SingleOrDefault, Arguments: [var source] } terminal &&
+                            ProjectBatch<TResult>(source) is { } projection)
+                            return projection.Provider.Execute<TResult>(terminal.Update(null, [projection.Expression]));
+
+                        // A trailing Select cannot change the count. A Where or SelectMany must still run.
+                        while (BatchLoadConfig.SubBatchLoadConfigs.Count != 0 && expression is MethodCallExpression
+                               { Method.Name: Q.Count or Q.LongCount, Arguments: [MethodCallExpression { Method.Name: Q.Select } select] } count)
+                            expression = Expression.Call(typeof(Queryable), count.Method.Name, [select.Method.GetGenericArguments()[0]], select.Arguments[0]);
+
                         var result = this.InnerProvider.Execute<TResult>(expression);
                         if (result is T entity)
                         {

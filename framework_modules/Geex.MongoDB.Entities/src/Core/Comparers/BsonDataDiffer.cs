@@ -200,6 +200,8 @@ namespace MongoDB.Entities.Core.Comparers
             CompareReadOnly = false,
             CompareStaticFields = false,
             CompareStaticProperties = false,
+            // BSON DateTime 保留 UTC 毫秒. 先归一到 UTC, 再按比较器的毫秒精度判断变化.
+            IgnoreDateTimeOffsetTimezones = true,
             MaxStructDepth = 5,
             Caching = true,
             AutoClearCache = false,

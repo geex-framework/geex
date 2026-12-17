@@ -385,21 +385,24 @@ public class BackupIntegrationTests(BackupFixture fixture)
     }
 
     [Theory]
-    [InlineData(false, false)]
-    [InlineData(false, true)]
-    [InlineData(true, false)]
-    [InlineData(true, true)]
-    public async Task ManualBackupWorksRegardlessOfAutomaticSwitches(bool automaticEnabled, bool jobsDisabled)
+    [InlineData(false, true, false)]
+    [InlineData(false, true, true)]
+    [InlineData(true, true, false)]
+    [InlineData(true, true, true)]
+    [InlineData(false, false, false)]
+    [InlineData(true, false, false)]
+    public async Task ManualBackupWorksRegardlessOfAutomaticSwitches(bool automaticEnabled, bool jobsEnabled, bool jobsDisabled)
     {
+        var automatic = automaticEnabled && jobsEnabled && !jobsDisabled;
         var options = new BackupsModuleOptions
         {
-            Enabled = automaticEnabled,
+            AutomaticEnabled = automaticEnabled,
             WorkingDirectory = fixture.Options.WorkingDirectory,
             MongodumpPath = fixture.Options.MongodumpPath,
-            RetentionCount = automaticEnabled && !jobsDisabled ? 7 : 0
+            RetentionCount = automatic ? 7 : 0
         };
-        var jobs = new BackgroundJobModuleOptions { Disabled = jobsDisabled };
-        if (automaticEnabled && !jobsDisabled) jobs.JobConfigs[nameof(BackupsJob)] = "0 0 3 * * *";
+        var jobs = new BackgroundJobModuleOptions { Enabled = jobsEnabled, Disabled = jobsDisabled };
+        if (automatic) jobs.JobConfigs[nameof(BackupsJob)] = "0 0 3 * * *";
         var services = new ServiceCollection().AddLogging().AddSingleton(options).AddSingleton(jobs)
             .AddSingleton(fixture.Services.GetRequiredService<GeexCoreModuleOptions>())
             .AddSingleton(fixture.Services.GetRequiredService<IRedisDatabase>())
@@ -420,8 +423,8 @@ public class BackupIntegrationTests(BackupFixture fixture)
             Assert.Equal(BackupStatus.Succeeded, stored.Status);
             Assert.Equal(BackupSource.Manual, stored.Source);
             Assert.NotNull(stored.BlobObjectId);
-            Assert.Equal(automaticEnabled && !jobsDisabled, new BackupQuery(work, options, jobs).BackupsEnabled());
-            Assert.Equal(automaticEnabled && !jobsDisabled ? 1 : 0, provider.GetServices<IHostedService>().OfType<BackupsJob>().Count());
+            Assert.Equal(automatic, new BackupQuery(work, options, jobs).BackupsEnabled());
+            Assert.Equal(automatic ? 1 : 0, provider.GetServices<IHostedService>().OfType<BackupsJob>().Count());
         }
         finally { await execution.StopAsync(CancellationToken.None); }
     }
@@ -504,7 +507,8 @@ public class BackupIntegrationTests(BackupFixture fixture)
         var port = ((System.Net.IPEndPoint)listener.LocalEndpoint).Port;
         core.ConnectionString = $"mongodb://127.0.0.1:{port}/{fixture.DatabaseName}";
         var job = new BackupsExecution(fixture.Services);
-        var running = job.RunScheduledAsync(NextSlot(), CancellationToken.None);
+        var slot = NextSlot();
+        var running = job.RunScheduledAsync(slot, CancellationToken.None);
         try
         {
             using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(10));
@@ -512,7 +516,7 @@ public class BackupIntegrationTests(BackupFixture fixture)
             do
             {
                 await Task.Delay(20, deadline.Token);
-                record = await DB.Collection<Backup>().Find(x => x.Status == BackupStatus.Running)
+                record = await DB.Collection<Backup>().Find(x => x.ScheduledAt == slot && x.Status == BackupStatus.Running)
                     .FirstOrDefaultAsync(deadline.Token);
             } while (record == null);
             await job.StopAsync(deadline.Token);

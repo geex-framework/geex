@@ -34,6 +34,8 @@ function run(tree, input = spec) {
 test("installs a single business menu, protected children, operations and the host module", async () => {
   const tree = await run(host());
   assert.match(tree.readText("server/Acme.Core/Core.Module.cs"), /typeof\(global::Acme.Inventory.Core.InventoryModule\)/);
+  assert.match(tree.readText(`${server}/Gql/Product.Mutation.cs`),
+    /GetById\(request\.Id\)\s*\?\? throw new BusinessException\(GeexExceptionType\.NotFound\)/);
   assert.match(tree.readText(`${server}/Acme.Inventory.Core.csproj`), /Geex.Common" Version="11.0.0"/);
   const registry = tree.readText(`${root}/module-registry.ts`);
   assert.equal(registry.match(/inventory\.menuContribution/g).length, 1);
@@ -323,9 +325,83 @@ test("rejects invalid names, missing semantics and duplicate fields before regis
   }
 });
 
+test("rejects host operation and fragment collisions before registering the module", async () => {
+  for (const [file, text, key] of [
+    [root + "/identity/graphql/user.operations.gql", "query productById { viewer { id } }", "operation productById"],
+    [root + "/identity/graphql/edit.gql", "mutation editProduct { updateViewer { id } }", "operation editProduct"],
+    ["client/admin/ClientApp/src/app/shared/graphql/fragments.graphql", "fragment ProductBrief on User { id }", "fragment ProductBrief"],
+  ]) {
+    const tree = host();
+    tree.create(file, text);
+    const registry = tree.readText(root + "/module-registry.ts");
+    await assert.rejects(run(tree), e => e.message.includes("GraphQL " + key) && e.message.includes(file));
+    assert.equal(tree.readText(root + "/module-registry.ts"), registry);
+    assert.equal(tree.exists(".geex/business/inventory.json"), false);
+    assert.equal(tree.exists(root + "/inventory/graphql/operations.gql"), false);
+    assert.equal(tree.exists(server + "/Gql/Product.Mutation.cs"), false);
+  }
+});
+
+test("keeps operation and fragment namespaces separate when checking a host", async () => {
+  const tree = host();
+  tree.create(root + "/identity/other.gql", "fragment product on User { id } query ProductBrief { viewer { ...product } }");
+  tree.create(root + "/identity/blank.gql", "# fragment ProductBrief on User { id }");
+  const initial = await run(tree);
+  const next = await run(initial, { ...spec, fields: [name, amount] });
+  assert.match(next.readText(root + "/inventory/graphql/operations.gql"), /amount/);
+});
+
+test("keeps GraphQL names unique across modules and the input separate from the manifest", async () => {
+  const tree = await run(host());
+  const registry = root + "/module-registry.ts";
+  const before = tree.readText(registry);
+  for (const entity of ["Product", "ProductById", "CreateProduct", "EditProduct"]) {
+    await assert.rejects(run(tree, { ...spec, module: "Catalog", entity }), /GraphQL operation .*Catalog.*Inventory/);
+    assert.equal(tree.readText(registry), before);
+    assert.equal(tree.exists(".geex/business/catalog.json"), false);
+    assert.equal(tree.exists(root + "/catalog/index.ts"), false);
+  }
+  for (const contract of [".geex/business/inventory.json", "./.geex/business/inventory.json"]) {
+    await assert.rejects(runner.runSchematic("generate", { contract }, tree), /separate input contract/);
+  }
+  const catalog = await run(tree, { ...spec, module: "Catalog", entity: "CatalogItem" });
+  const extended = await run(catalog, { ...spec, fields: [name, amount] });
+  assert.match(extended.readText(registry), /catalog\.menuContribution/);
+  assert.match(extended.readText(server + "/Entities/Product.cs"), /Amount/);
+});
+
+test("rejects C# record collisions before initial generation or an incremental change", async () => {
+  for (const field of ["Clone", "EqualityContract", "Equals", "GetHashCode", "PrintMembers", "ToString",
+    "CreateProductRequest", "EditProductRequest", "QueryProductRequest"]) {
+    const input = { ...spec, fields: [name, { ...amount, name: field }] };
+    for (const tree of [host(), await run(host())]) {
+      const files = () => {
+        const content = {};
+        tree.visit(file => { if (file !== "/contract.json") content[file] = tree.readText(file); });
+        return content;
+      };
+      const before = files();
+      await assert.rejects(run(tree, input), new RegExp(field + ".*request record"));
+      assert.deepEqual(files(), before);
+    }
+  }
+});
+
+test("only rejects a type name on fields that belong to that request", async () => {
+  const tree = await run(host(), { ...spec, fields: [
+    name, { ...amount, name: "EditProductRequest", edit: "omit" },
+    { ...amount, name: "QueryProductRequest", filter: false }, { ...amount, name: "GetType" },
+  ] });
+  const request = kind => tree.readText(`${server}/Abstractions/Requests/${kind}Product.Request.cs`);
+  assert.match(request("Create"), /EditProductRequest \{ get;/);
+  assert.match(request("Edit"), /QueryProductRequest \{ get;/);
+  assert.doesNotMatch(request("Query"), / QueryProductRequest \{ get;/);
+});
+
 test("rejects generated name collisions before writing and allows contextual TypeScript names", async () => {
   for (const [input, conflict] of [
     [{ module: "Default" }, /Default.*default/],
+    [{ module: "Locale" }, /conflicting binding locale/],
     [{ entity: "Class" }, /Class.*class/],
     [{ entity: "Edit" }, /Edit.*member/],
     [{ fields: [{ ...name, name: "Pi" }] }, /Pi.*pagination/],
@@ -369,7 +445,10 @@ test("extension page editors share the generated layout and preserve their actio
     assert.match(template, /\(back\)=/, file);
     assert.match(template, /\(save\)=/, file);
     if (file.startsWith("approval-flows/")) assert.match(template, /\[fixedActions\]="true"/, file);
-    if (file.startsWith("settings/")) assert.match(template, /<button editActions\b[^>]*\(click\)="resetValue\(\)"/, file);
+    if (file.startsWith("settings/")) {
+      const actions = template.match(/<ng-container editActions>([\s\S]*?)<\/ng-container>/)?.[1] ?? "";
+      assert.match(actions, /<button\b[^>]*\(click\)="resetValue\(\)"/, file);
+    }
   }
 });
 
@@ -393,6 +472,14 @@ test("checks actual generated business bindings even when both permission names 
     return checks[0];
   };
   assert.equal(inspect().ok, true, inspect().message);
+  const duplicate = path.join(dir, ".geex/business/catalog.json");
+  fs.writeFileSync(duplicate, JSON.stringify({ ...spec, module: "Catalog" }));
+  const diagnostics = [];
+  checkModules({ root: dir, admin, manifest: {} }, (id, ok, message) => {
+    if (!ok && id.startsWith("business.")) diagnostics.push(message);
+  });
+  assert.ok(diagnostics.some(message => /GraphQL operation product conflicts/.test(message)));
+  fs.unlinkSync(duplicate);
   const module = root + "/inventory/";
   const key = "inventory_mutation_createProduct";
   for (const [file, old, wrong, expected] of [

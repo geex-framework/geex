@@ -187,6 +187,24 @@ export const moduleI18nEnUS = {
 }
 
 describe("add-module schematic", () => {
+  it("rejects unavailable namespace bindings in the current host before registering files", async () => {
+    const runner = new SchematicTestRunner("geex-module-schematics", collectionPath);
+    const file = "src/app/modules/module-registry.ts";
+    for (const name of ["default", "await", "default-menus", "locale", "pick-module-i18n", "widget", "theme"]) {
+      const tree = createAppTree();
+      const source = `import theme, { Widget as widget } from "./shared";
+${tree.readText(file)}
+function pickModuleI18n(locale) { return {}; }`;
+      tree.overwrite(file, source);
+      await assert.rejects(runner.runSchematic("add-module", { name }, tree), /namespace import|conflicting binding/);
+      assert.equal(tree.readText(file), source);
+      assert.equal(tree.exists(".geex/modules.json"), false);
+      assert.equal(tree.exists(`src/app/modules/${name}/index.ts`), false);
+    }
+    const otherHost = await runner.runSchematic("add-module", { name: "locale" }, createAppTree());
+    assert.match(otherHost.readText(file), /import \* as locale from/);
+  });
+
   it("protects customized overlay files when the module entry point is missing", async () => {
     const runner = new SchematicTestRunner("geex-module-schematics", collectionPath);
     const tree = createAppTree();

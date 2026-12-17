@@ -380,6 +380,8 @@ namespace Geex.Tests.FeatureTests
             {
                 var fixUow = fixScope.ServiceProvider.GetService<IUnitOfWork>();
 
+                using var admin = fixScope.ServiceProvider.GetRequiredService<Geex.Extensions.Authentication.ICurrentUser>()
+                    .Change(GeexConstants.SuperAdminId);
                 var request = new FixUserOrgRequest();
                 var result = await fixUow.Request(request);
                 await fixUow.SaveChanges();

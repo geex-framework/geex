@@ -1,8 +1,9 @@
 namespace Geex.Extensions.Payments;
 
-public class PaymentsModuleOptions : GeexModuleOptions<PaymentsModule>
+public class PaymentsModuleOptions : GeexModuleOptions
 {
-    public string ApiDomain { get; set; } = "https://api.shouqianba.com";
+    public string ApiDomain { get; set; } = "https://vsi-api.shouqianba.com";
+    public string? ShouqianbaPublicKey { get; set; }
     public string ShouqianbaNotifyPath { get; set; } = "/payments/notify/shouqianba";
     public string ShouqianbaRefundNotifyPath { get; set; } = "/payments/notify/shouqianba/refund";
     public string DefaultCurrency { get; set; } = "CNY";

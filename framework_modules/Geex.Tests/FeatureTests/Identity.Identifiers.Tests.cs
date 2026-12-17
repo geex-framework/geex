@@ -22,57 +22,99 @@ public sealed class IdentityIdentifierTests(TestApplicationFactory factory) : Te
     private static readonly string Password = "Initial-1!".ToMd5();
 
     [Theory]
-    [InlineData(GeexConstants.SuperAdminId)]
-    [InlineData(GeexConstants.SuperAdminName)]
-    public async Task RenameCannotShadowAReservedLoginIdentifier(string username)
+    [InlineData("sameUsername")]
+    [InlineData("existingPhone")]
+    [InlineData("existingUsername")]
+    public async Task ConcurrentAccountCreationChecksCommittedLoginNames(string order)
     {
-        var tenant = Code();
-        var original = Code();
-        var id = await Create(username: original, tenant: tenant);
-        using var scope = RootService.CreateScope();
-        using var current = scope.ServiceProvider.GetRequiredService<ICurrentTenant>().Change(tenant);
-        var work = scope.ServiceProvider.GetRequiredService<IUnitOfWork>();
-        var error = await Should.ThrowAsync<BusinessException>(() =>
-            work.Request(new EditUserRequest { Id = id, Username = username }));
-        error.Message.ShouldContain("保留");
-        work.Query<IUser>().Single(x => x.Id == id).Username.ShouldBe(original);
-        await CheckLogin(original, id, tenant);
+        var identifier = Phone();
+        var firstName = order == "existingPhone" ? Code() : identifier;
+        var secondName = order == "existingUsername" ? Code() : identifier;
+        using var a = RootService.CreateScope();
+        using var b = RootService.CreateScope();
+        var winner = a.ServiceProvider.GetRequiredService<IUnitOfWork>();
+        var other = b.ServiceProvider.GetRequiredService<IUnitOfWork>();
+        var first = await winner.Request(new CreateUserRequest
+        {
+            Username = firstName, PhoneNumber = order == "existingPhone" ? identifier : null, Password = Password
+        });
+        var second = await other.Request(new CreateUserRequest
+        {
+            Username = secondName, PhoneNumber = order == "existingUsername" ? identifier : null, Password = Password
+        });
+        other.PreSaveChanges += () => winner.SaveChanges();
+        if (order == "existingUsername") await other.SaveChanges();
+        else if (order == "existingPhone")
+        {
+            var failure = await Should.ThrowAsync<BusinessException>(() => other.SaveChanges());
+            failure.ExceptionCode.ShouldBe(GeexExceptionType.ValidationFailed.Value);
+        }
+        else
+        {
+            var conflict = await Should.ThrowAsync<MongoBulkWriteException<User>>(() => other.SaveChanges());
+            conflict.WriteErrors.Single().Category.ShouldBe(ServerErrorCategory.DuplicateKey);
+        }
+
+        using var read = RootService.CreateScope();
+        var users = read.ServiceProvider.GetRequiredService<IUnitOfWork>().Query<User>();
+        users.Single(u => u.Id == first.Id).Username.ShouldBe(firstName);
+        users.Any(u => u.Id == second.Id).ShouldBe(order == "existingUsername");
     }
 
-    [Theory]
-    [InlineData("spaces")]
-    [InlineData("reserved")]
-    [InlineData("duplicate")]
-    [InlineData("otherTenant")]
-    [InlineData("unchanged")]
-    public async Task EditUsernameKeepsTheAccountAddressable(string kind)
+    [Fact]
+    public async Task UsernameIsCreateOnlyAndUnknownEditInputDoesNotChangeTheAccount()
     {
-        var before = Code();
-        var id = await Create(before);
-        var existing = Code();
-        var owner = await Create(existing, tenant: kind == "otherTenant" ? Code() : null);
-        var username = kind switch
-        {
-            "spaces" => $" {Code()} ",
-            "reserved" => $" {GeexConstants.SuperAdminName} ",
-            "unchanged" => before,
-            _ => existing
-        };
-        var allowed = kind is "otherTenant" or "unchanged";
+        var original = Code();
+        var id = await Create(original);
         using var client = SuperAdminClient;
-        var (result, _) = await client.PostGqlRequest(
-            "mutation($request: EditUserRequest!) { editUser(request: $request) { id username } }",
-            new { request = new { id, username } }, ignoreError: true);
-        using var scope = RootService.CreateScope();
-        var users = scope.ServiceProvider.GetRequiredService<IUnitOfWork>().Query<IUser>();
-        var actual = users.Single(x => x.Id == id).Username;
-        var rejected = result["errors"] != null;
-        await TestExtensions.WriteBusinessEvidence(nameof(EditUsernameKeepsTheAccountAddressable),
-            new { kind, before, username, actual, rejected });
-        actual.ShouldBe(allowed ? username : before);
-        rejected.ShouldBe(!allowed);
-        if (kind == "duplicate") await CheckLogin(existing, owner);
-        await CheckLogin(actual, id);
+        const string edit = "mutation($request: EditUserRequest!) { editUser(request: $request) { id username } }";
+        var (schema, _) = await client.PostGqlRequest("""
+            query { __type(name: "EditUserRequest") { inputFields { name } } }
+            """);
+        var fields = schema["data"]!["__type"]!["inputFields"]!.AsArray().Select(x => x!["name"]!.GetValue<string>()).ToArray();
+        fields.ShouldContain("nickname");
+        fields.ShouldNotContain("username");
+
+        await client.PostGqlRequest(edit, new { request = new { id, username = Code() } }, ignoreError: true);
+        using (var check = RootService.CreateScope())
+            check.ServiceProvider.GetRequiredService<IUnitOfWork>().Query<IUser>().Single(x => x.Id == id).Username.ShouldBe(original);
+        var (saved, _) = await client.PostGqlRequest(edit, new { request = new { id, nickname = "只改昵称" } });
+        saved["data"]!["editUser"]!["username"]!.ToString().ShouldBe(original);
+        using var read = RootService.CreateScope();
+        var user = read.ServiceProvider.GetRequiredService<IUnitOfWork>().Query<IUser>().Single(x => x.Id == id);
+        user.Username.ShouldBe(original);
+        user.Nickname.ShouldBe("只改昵称");
+        using var query = new global::MongoDB.Entities.DbContext(read.ServiceProvider, entityTrackingEnabled: false);
+        var users = query.Query<IUser>().Where(x => x.Username == original);
+        users.Select(x => new { x.Id, x.Username }).ToList().Single().Username.ShouldBe(original);
+        Should.Throw<NotSupportedException>(() => users.Select(x => new { x.Id, x.RoleNames }).ToList());
+        await CheckLogin(original, id);
+    }
+
+    [Fact]
+    public async Task AdminSuppliedClaimsSurviveCreationAndPartialEdit()
+    {
+        string id;
+        using (var create = RootService.CreateScope())
+        {
+            var uow = create.ServiceProvider.GetRequiredService<IUnitOfWork>();
+            var user = await uow.Request(new CreateUserRequest
+            {
+                Username = Code(), Password = Password, Claims = [new UserClaim("department", "operations")]
+            });
+            id = user.Id;
+            await uow.SaveChanges();
+        }
+        using (var edit = RootService.CreateScope())
+        {
+            var uow = edit.ServiceProvider.GetRequiredService<IUnitOfWork>();
+            await uow.Request(new EditUserRequest { Id = id, Nickname = "新昵称" });
+            await uow.SaveChanges();
+        }
+        using var read = RootService.CreateScope();
+        var row = read.ServiceProvider.GetRequiredService<IUnitOfWork>().Query<User>().Single(x => x.Id == id);
+        row.Claims.ShouldHaveSingleItem().ClaimType.ShouldBe("department");
+        row.Claims.Single().ClaimValue.ShouldBe("operations");
     }
 
     private async Task<string> Create(string? username = null, string? phone = null, string? email = null,
@@ -140,8 +182,10 @@ public sealed class IdentityIdentifierTests(TestApplicationFactory factory) : Te
         {
             using var edit = RootService.CreateScope();
             var uow = edit.ServiceProvider.GetRequiredService<IUnitOfWork>();
-            await uow.Request(new EditUserRequest { Id = byName, Username = contact });
-            await uow.SaveChanges();
+            // 存量同名手机号由旧数据产生, 当前创建和编辑契约不能再构造该状态.
+            var legacy = await uow.DbContext.Collection<User>().UpdateOneAsync(x => x.Id == byName,
+                Builders<User>.Update.Set(x => x.Username, contact));
+            legacy.ModifiedCount.ShouldBe(1);
         }
 
         await CheckLogin(contact, byName);

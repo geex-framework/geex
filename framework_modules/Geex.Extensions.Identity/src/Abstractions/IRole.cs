@@ -14,7 +14,7 @@ namespace Geex.Extensions.Identity
         List<string> Permissions { get; }
         bool IsDefault { get; set; }
         bool IsStatic { get; set; }
-        bool IsEnabled { get; set; }
+        new bool IsEnabled { get; set; }
 
         /// <summary>
         ///     更新角色信息

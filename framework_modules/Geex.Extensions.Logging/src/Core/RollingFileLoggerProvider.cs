@@ -5,6 +5,7 @@
 using System;
 using System.Collections.Generic;
 using System.Text;
+using System.Globalization;
 using System.IO;
 using System.Linq;
 using System.Threading;
@@ -26,7 +27,7 @@ namespace Geex.Extensions.Logging
         private readonly string _extension;
         private readonly int? _maxFileSize;
         private readonly int? _maxRetainedFiles;
-        private readonly PeriodicityOptions _periodicity;
+        private readonly string _dateFormat;
 
         /// <summary>
         /// Creates an instance of the <see cref="RollingFileLoggerProvider" /> 
@@ -37,10 +38,17 @@ namespace Geex.Extensions.Logging
             var loggerOptions = options.CurrentValue;
             _path = loggerOptions.LogDirectory;
             _fileName = loggerOptions.FileName;
-            _extension = loggerOptions.Extension;
+            _extension = "." + loggerOptions.Extension;
             _maxFileSize = loggerOptions.FileSizeLimit;
             _maxRetainedFiles = loggerOptions.RetainedFileCountLimit;
-            _periodicity = loggerOptions.Periodicity;
+            _dateFormat = loggerOptions.Periodicity switch
+            {
+                PeriodicityOptions.Minutely => "yyyyMMddHHmm",
+                PeriodicityOptions.Hourly => "yyyyMMddHH",
+                PeriodicityOptions.Daily => "yyyyMMdd",
+                PeriodicityOptions.Monthly => "yyyyMM",
+                _ => throw new InvalidDataException("Invalid periodicity"),
+            };
         }
 
         /// <inheritdoc />
@@ -48,7 +56,7 @@ namespace Geex.Extensions.Logging
         {
             Directory.CreateDirectory(_path);
 
-            foreach (var group in messages.GroupBy(item => GetFullName(GetGrouping(item))))
+            foreach (var group in messages.GroupBy(item => GetFullName(item.Timestamp)))
             {
                 var pending = group.ToList();
                 try
@@ -84,24 +92,17 @@ namespace Geex.Extensions.Logging
             catch (Exception error) { RecordError("retention", error); }
         }
 
-        private string GetFullName((int Year, int Month, int Day, int Hour, int Minute) group)
-        {
-            switch (_periodicity) {
-                case PeriodicityOptions.Minutely:
-                    return Path.Combine(_path, $"{_fileName}{group.Year:0000}{group.Month:00}{group.Day:00}{group.Hour:00}{group.Minute:00}.{_extension}");
-                case PeriodicityOptions.Hourly:
-                    return Path.Combine(_path, $"{_fileName}{group.Year:0000}{group.Month:00}{group.Day:00}{group.Hour:00}.{_extension}");
-                case PeriodicityOptions.Daily:
-                    return Path.Combine(_path, $"{_fileName}{group.Year:0000}{group.Month:00}{group.Day:00}.{_extension}");
-                case PeriodicityOptions.Monthly:
-                    return Path.Combine(_path, $"{_fileName}{group.Year:0000}{group.Month:00}.{_extension}");
-            }
-            throw new InvalidDataException("Invalid periodicity");
-        }
+        private string GetFullName(DateTimeOffset timestamp)
+            => Path.Combine(_path, _fileName + timestamp.ToString(_dateFormat, CultureInfo.InvariantCulture) + _extension);
 
-        private (int Year, int Month, int Day, int Hour, int Minute) GetGrouping(LogMessage message)
+        private bool IsRollingFile(FileInfo file)
         {
-            return (message.Timestamp.Year, message.Timestamp.Month, message.Timestamp.Day, message.Timestamp.Hour, message.Timestamp.Minute);
+            var name = file.Name;
+            return name.Length == _fileName.Length + _dateFormat.Length + _extension.Length
+                && name.StartsWith(_fileName, StringComparison.Ordinal)
+                && name.EndsWith(_extension, StringComparison.Ordinal)
+                && DateTime.TryParseExact(name.AsSpan(_fileName.Length, _dateFormat.Length), _dateFormat,
+                    CultureInfo.InvariantCulture, DateTimeStyles.None, out _);
         }
 
         /// <summary>
@@ -112,8 +113,9 @@ namespace Geex.Extensions.Logging
             if (_maxRetainedFiles > 0)
             {
                 var files = new DirectoryInfo(_path)
-                    .GetFiles(_fileName + "*")
-                    .OrderByDescending(f => f.Name)
+                    .EnumerateFiles()
+                    .Where(IsRollingFile)
+                    .OrderByDescending(f => f.Name, StringComparer.Ordinal)
                     .Skip(_maxRetainedFiles.Value);
 
                 foreach (var item in files)

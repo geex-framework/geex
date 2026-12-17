@@ -11,6 +11,7 @@ namespace Geex.Extensions.Identity
     public interface IUserCreationValidator
     {
         public DbContext DbContext { get; }
+        internal const string UsernameUsedByPhone = "用户名不能与其他用户的手机号相同.";
 
         internal static void CheckUsername(IQueryable<User> users, string username)
         {
@@ -38,7 +39,7 @@ namespace Geex.Extensions.Identity
             var users = DbContext.Query<User>().InTenant(tenant);
             CheckUsername(users, user.Username);
             if (users.Any(o => o.PhoneNumber == user.Username))
-                throw new BusinessException(GeexExceptionType.ValidationFailed, message: "用户名不能与其他用户的手机号相同.");
+                throw new BusinessException(GeexExceptionType.ValidationFailed, message: UsernameUsedByPhone);
             if (!emailEmpty && users.Any(o => o.Email == user.Email))
                 throw new BusinessException(GeexExceptionType.Conflict, message: "注册的邮箱已存在, 如有疑问, 请联系管理员.");
             if (!phoneEmpty && users.Any(o => o.PhoneNumber == user.PhoneNumber))

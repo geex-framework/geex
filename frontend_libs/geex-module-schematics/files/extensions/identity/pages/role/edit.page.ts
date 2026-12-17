@@ -2,7 +2,7 @@ import { Component, signal, TemplateRef, ViewChild } from "@angular/core";
 import { firstValueFrom } from "rxjs";
 import { EditPageLayoutComponent, GeexEditDraft, RoutedComponent, type RouteParamsMappings } from "@geexcode/geex-angular";
 import { SharedModule } from "@/shared/shared.module";
-import { AppPermission, AuthorizeTargetType, type CreateRoleRequest } from "@/gql";
+import { AppPermission, AuthorizeTargetType, type CreateRoleRequest, type UpdateRoleRequest } from "@/gql";
 import {
   authorize, createRole, roleById, rolePermissionPreview, updateRole,
   type RoleDetail, type rolePermissionPreviewResult,
@@ -28,7 +28,6 @@ export class RoleEditComponent extends RoutedComponent<RoleEditComponentParams> 
   readonly preview = signal<PermissionPreview | undefined>(undefined);
   allowedPermissions: string[];
   originalAllowedPermissions: string[];
-  private savedName = "";
   entity?: Hint<RoleDetail>;
   routeParamsMappings: RouteParamsMappings<RoleEditComponentParams> = {
     id: { position: "pathParams", default: null },
@@ -51,18 +50,18 @@ export class RoleEditComponent extends RoutedComponent<RoleEditComponentParams> 
       const entity = res.data.roles.items[0];
       if (!entity) return this.close();
       this.title.set(entity.name);
-      this.savedName = entity.name;
       this.paramsForm.controls.roleName.setValue(entity.name, { emitEvent: false });
       this.originalAllowedPermissions = [...entity.permissions];
       this.allowedPermissions = [...entity.permissions];
       this.entity = entity;
     } else {
-      this.savedName = "";
       this.originalAllowedPermissions = [];
       this.allowedPermissions = [];
       this.entity = undefined;
     }
-    this.draft.bind(() => ({ name: this.paramsForm.value.roleName ?? "", permissions: [...this.allowedPermissions].sort() }));
+    this.draft.bind(() => ({
+      name: this.paramsForm.value.roleName ?? "", permissions: [...this.allowedPermissions].sort(),
+    }));
   }
 
   async close(): Promise<void> {
@@ -105,28 +104,31 @@ export class RoleEditComponent extends RoutedComponent<RoleEditComponentParams> 
     if (this.entity?.isStatic || !this.paramsForm.value.roleName?.trim()) return;
     await this.draft.save(async ({ name, permissions }, original) => {
       let id = this.paramsForm.value.id;
-      const roleChanged = !id || name !== this.savedName;
+      const roleChanged = !id || name !== original.name;
+      if (roleChanged && !this.can(id ? AppPermission.identity_mutation_editRole : AppPermission.identity_mutation_createRole)) return false;
       const permissionsChanged = !permissions.sequenceEqual([...this.originalAllowedPermissions].sort());
-      if (permissionsChanged && !await this.confirmPermissions(id || null, name, permissions)) return false;
+      if (permissionsChanged && (!this.can(AppPermission.authorization_mutation_authorize) || !await this.confirmPermissions(id || null, name, permissions))) return false;
+      let savedName = name;
       if (!id) {
         const request: CreateRoleRequest = { roleName: name, roleCode: name };
         const result = await this.mutation.run(createRole, { request }, data => !!data.createRole?.id);
         if (!result) return false;
         id = result.createRole.id;
-        this.savedName = result.createRole.name;
+        savedName = result.createRole.name;
         this.paramsForm.controls.id.setValue(id, { emitEvent: false });
       } else if (roleChanged) {
-        const updated = await this.mutation.run(updateRole, { request: { id, name } },
-          data => data.updateRole?.id === id && data.updateRole.name === name);
+        const request: UpdateRoleRequest = { id, name };
+        const updated = await this.mutation.run(updateRole, { request }, data =>
+          data.updateRole?.id === id && data.updateRole.name === name);
         if (!updated) return false;
-        this.savedName = updated.updateRole.name;
+        savedName = updated.updateRole.name;
       }
-      this.title.set(this.savedName);
+      this.title.set(savedName);
       if (permissionsChanged) {
         if (!await this.mutation.run(authorize, {
           request: { authorizeTargetType: AuthorizeTargetType.Role, target: id, allowedPermissions: permissions as AppPermission[] },
         }, data => data.authorize === true)) {
-          return roleChanged ? { saved: { ...original, name: this.savedName } } : false;
+          return roleChanged ? { saved: { ...original, name: savedName } } : false;
         }
         this.originalAllowedPermissions = permissions;
       }

@@ -4,7 +4,7 @@ import { describe, it } from "node:test";
 import vm from "node:vm";
 import ts from "typescript";
 import { signal } from "@angular/core";
-import { isEqual } from "lodash-es";
+import { escape, isEqual } from "lodash-es";
 import { firstValueFrom, of, Subject, throwError } from "rxjs";
 
 const pack = fs.readFileSync(new URL("./i18n/geex-i18n-packs.ts", import.meta.url), "utf8");
@@ -54,7 +54,7 @@ function setup() {
     "apollo-angular": { Apollo: apollo },
     "ng-zorro-antd/message": { NzMessageService: { warning: s => messages.push(s), error: s => messages.push(s) } },
     "ng-zorro-antd/modal": { NzModalService: modal },
-    "lodash-es": { isEqual },
+    "lodash-es": { escape, isEqual },
     rxjs: { firstValueFrom },
   };
   const exports = {};
@@ -145,6 +145,15 @@ describe("enterprise form submissions", () => {
     apollo.result.next({ data: { saved: true } });
     assert.equal((await first).saved, true);
     assert.equal(action.pending(), false);
+  });
+
+  it("presents the complete record name as text in the batch confirmation", async () => {
+    const { action, modal, calls } = setup();
+    const pending = action.confirmBatch("delete", [{ id: "one" }], {}, () => true, "删除 <QA>&$&B?");
+    assert.equal(modal.options.nzTitle, "删除 &lt;QA&gt;&amp;$&amp;B?");
+    await modal.close(false);
+    assert.equal(await pending, false);
+    assert.equal(calls.length, 0);
   });
 
   it("uses one document for single and batch, rejects invalid selection, cancellation and short counts", async () => {

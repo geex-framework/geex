@@ -5,6 +5,8 @@ using Geex.Extensions.Payments;
 using Geex.MultiTenant;
 using Geex.Storage;
 using Microsoft.AspNetCore.Http;
+using Microsoft.Extensions.DependencyInjection;
+using MongoDB.Entities;
 
 namespace Geex.Extensions.Mocking.Core.Decorators;
 
@@ -40,7 +42,7 @@ public class MockPaymentProvider : IPaymentProvider
 
         var origin = ResolveTrustedOrigin();
         var token = MockRule.CreateOpaqueToken();
-        var transaction = _uow.Attach(new MockPaymentTransaction(
+        var transaction = new MockPaymentTransaction(
             token,
             payment.ClientSn,
             origin,
@@ -50,7 +52,8 @@ public class MockPaymentProvider : IPaymentProvider
             payment.Provider,
             channel,
             DateTimeOffset.Now.AddMinutes(30),
-            _currentTenant?.Value?.Code));
+            _currentTenant?.Value?.Code ?? payment.TenantCode);
+        await SaveReceipt(transaction, payment.TenantCode, cancellationToken);
 
         return new PaymentPrepayResult
         {
@@ -111,8 +114,9 @@ public class MockPaymentProvider : IPaymentProvider
         if (await Match<PaymentRefundResult>(nameof(RefundAsync), input, cancellationToken) is { } result)
             return result;
 
-        var mockRefund = _uow.Attach(new MockPaymentRefund(payment.ClientSn, refund.RefundRequestNo, refund.Amount, payment.TradeNo));
+        var mockRefund = new MockPaymentRefund(payment.ClientSn, refund.RefundRequestNo, refund.Amount, payment.TradeNo);
         mockRefund.MarkSucceeded();
+        await SaveReceipt(mockRefund, payment.TenantCode, cancellationToken);
         return new PaymentRefundResult
         {
             Status = PaymentRefundStatusEnum.Succeeded,
@@ -147,6 +151,16 @@ public class MockPaymentProvider : IPaymentProvider
 
     public Task<PaymentCallbackResult> HandleRefundNotifyAsync(HttpRequest request, CancellationToken cancellationToken = default)
         => _inner.HandleRefundNotifyAsync(request, cancellationToken);
+
+    // 渠道结果独立于业务方的工作单元. 支付请求重试时仍需用原票据找到收银台.
+    private async Task SaveReceipt<T>(T receipt, string? tenantCode, CancellationToken cancellationToken) where T : IEntityBase
+    {
+        using var scope = _uow.ServiceProvider.CreateScope();
+        using var tenant = scope.ServiceProvider.GetService<ICurrentTenant>()?.Change(tenantCode);
+        var work = scope.ServiceProvider.GetRequiredService<IUnitOfWork>();
+        work.Attach(receipt);
+        await work.SaveChanges(cancellationToken);
+    }
 
     private async Task<T?> Match<T>(string operation, JsonNode? input, CancellationToken cancellationToken) where T : class
     {

@@ -2,7 +2,7 @@ import { inject, signal } from "@angular/core";
 import type { AbstractControl } from "@angular/forms";
 import type { OperationVariables, TypedDocumentNode } from "@apollo/client";
 import { Apollo } from "apollo-angular";
-import { isEqual } from "lodash-es";
+import { escape, isEqual } from "lodash-es";
 import { NzMessageService } from "ng-zorro-antd/message";
 import { type ModalOptions, NzModalService } from "ng-zorro-antd/modal";
 import { firstValueFrom } from "rxjs";
@@ -123,7 +123,7 @@ export class GeexMutation {
     try {
       let success = false;
       const dialog = this.modal.confirm({
-        nzTitle: title,
+        nzTitle: escape(title),
         nzOnOk: async () => {
           const data = await this.run(document, remark === undefined ? { ids } : { ids, remark }, data => confirmed(data, ids.length));
           success = data !== undefined;

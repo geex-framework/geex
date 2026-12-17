@@ -11,6 +11,12 @@ namespace MongoDB.Entities.Tests
     [TestClass]
     public class TestBatchLoad
     {
+        private static int CountCommands(params string[] collections)
+        {
+            var namespaces = collections.Select(collection => DB.DefaultDb.DatabaseNamespace.DatabaseName + "." + collection).ToArray();
+            return DB.GetProfilerLogs().AsQueryable().Count(log => namespaces.Contains(log.ns));
+        }
+
         [TestMethod]
         public async Task query_batch_load_should_work()
         {
@@ -29,8 +35,7 @@ namespace MongoDB.Entities.Tests
                 .ToList();
             result.TrueForAll(x => x.Children.All(child => child.ParentId == x.ThisId)).ShouldBe(true);
             result.Select(x => x.FirstChild).Where(x => x?.Value != default).ShouldNotBeEmpty();
-            var logs = DB.GetProfilerLogs().AsQueryable().Where(x => x.ns == "mongodb-entities-test.BatchLoadEntity");
-            logs.Count().ShouldBe(3);
+            CountCommands(nameof(BatchLoadEntity)).ShouldBe(3);
             result.Count.ShouldBe(3);
             result.SelectMany(x => x.Children).Count().ShouldBe(2);
             DB.StopProfiler();
@@ -53,8 +58,7 @@ namespace MongoDB.Entities.Tests
             var result = dbContext.Query<BatchLoadEntity>().BatchLoad(x => x.FirstChild).ToList();
             result.Select(x => x.FirstChild).Count(x => x?.Value != default).ShouldBe(2);
             result.Count(x => x.Children.Any()).ShouldBe(2);
-            var logs = DB.GetProfilerLogs().AsQueryable().Where(x => x.ns == "mongodb-entities-test.BatchLoadEntity");
-            logs.Count().ShouldBe(2 + 5);
+            CountCommands(nameof(BatchLoadEntity)).ShouldBe(2 + 5);
             result.Count.ShouldBe(5);
             DB.StopProfiler();
         }
@@ -76,8 +80,7 @@ namespace MongoDB.Entities.Tests
             var result = dbContext.Query<BatchLoadEntity>().ToList();
             result.Select(x => x.FirstChild).Count(x => x.Value != default).ShouldBe(2);
             result.Count(x => x.Children.Any()).ShouldBe(2);
-            var logs = DB.GetProfilerLogs().AsQueryable().Where(x => x.ns == "mongodb-entities-test.BatchLoadEntity");
-            logs.Count().ShouldBe(1 + 5 + 5);
+            CountCommands(nameof(BatchLoadEntity)).ShouldBe(1 + 5 + 5);
             result.Count.ShouldBe(5);
             DB.StopProfiler();
         }
@@ -108,15 +111,13 @@ namespace MongoDB.Entities.Tests
                 .ToList();
 
             result.Count.ShouldBe(1);
-            var logs = DB.GetProfilerLogs().AsQueryable().Where(x => x.ns == "mongodb-entities-test.RootEntity" || x.ns == "mongodb-entities-test.C1Entity" || x.ns == "mongodb-entities-test.C2Entity" || x.ns == "mongodb-entities-test.C3Entity");
-            logs.Count().ShouldBe(7);
+            CountCommands(nameof(RootEntity), nameof(RootEntity.C1Entity), nameof(RootEntity.C2Entity), nameof(RootEntity.C3Entity)).ShouldBe(7);
             result.First(x => x.ThisId == "1").C1.Count().ShouldBe(1);
             result.First(x => x.ThisId == "1").C1.First().C2.Count().ShouldBe(1);
             result.First(x => x.ThisId == "1").C1.First().ThisId.ShouldBe("1.1");
             result.First(x => x.ThisId == "1").C1.First().C2.First().ThisId.ShouldBe("1.1.1");
             result.First(x => x.ThisId == "1").C1.First().C2.First().C3.First().ThisId.ShouldBe("1.1.1.1");
-            logs = DB.GetProfilerLogs().AsQueryable().Where(x => x.ns == "mongodb-entities-test.RootEntity" || x.ns == "mongodb-entities-test.C1Entity" || x.ns == "mongodb-entities-test.C2Entity" || x.ns == "mongodb-entities-test.C3Entity");
-            logs.Count().ShouldBe(7);
+            CountCommands(nameof(RootEntity), nameof(RootEntity.C1Entity), nameof(RootEntity.C2Entity), nameof(RootEntity.C3Entity)).ShouldBe(7);
             DB.StopProfiler();
         }
 
@@ -141,15 +142,13 @@ namespace MongoDB.Entities.Tests
                 .ToList();
 
             result.Count.ShouldBe(3);
-            var logs = DB.GetProfilerLogs().AsQueryable().Where(x => x.ns == "mongodb-entities-test.BatchLoadEntity");
-            logs.Count().ShouldBe(3);
+            CountCommands(nameof(BatchLoadEntity)).ShouldBe(3);
             result.First(x => x.ThisId == "1").Children.Count().ShouldBe(1);
             result.First(x => x.ThisId == "1").Children.First().Children.Count().ShouldBe(1);
             result.First(x => x.ThisId == "1").Children.First().ThisId.ShouldBe("1.1");
             result.First(x => x.ThisId == "1").Children.First().FirstChild.Value.ThisId.ShouldBe("1.1.1");
             result.First(x => x.ThisId == "1").Children.First().Children.First().ThisId.ShouldBe("1.1.1");
-            logs = DB.GetProfilerLogs().AsQueryable().Where(x => x.ns == "mongodb-entities-test.BatchLoadEntity");
-            logs.Count().ShouldBe(3);
+            CountCommands(nameof(BatchLoadEntity)).ShouldBe(3);
             DB.StopProfiler();
         }
 
@@ -174,15 +173,13 @@ namespace MongoDB.Entities.Tests
                 .ToList();
 
             result.Count.ShouldBe(3);
-            var logs = DB.GetProfilerLogs().AsQueryable().Where(x => x.ns == "mongodb-entities-test.BatchLoadEntity");
-            logs.Count().ShouldBe(4);
+            CountCommands(nameof(BatchLoadEntity)).ShouldBe(4);
             result.First(x => x.ThisId == "1").Children.Count().ShouldBe(1);
             result.First(x => x.ThisId == "1").Children.First().Children.Count().ShouldBe(1);
             result.First(x => x.ThisId == "1").Children.First().ThisId.ShouldBe("1.1");
             result.First(x => x.ThisId == "1").Children.First().FirstChild.Value.ThisId.ShouldBe("1.1.1");
             result.First(x => x.ThisId == "1").Children.First().Children.First().ThisId.ShouldBe("1.1.1");
-            logs = DB.GetProfilerLogs().AsQueryable().Where(x => x.ns == "mongodb-entities-test.BatchLoadEntity");
-            logs.Count().ShouldBe(4);
+            CountCommands(nameof(BatchLoadEntity)).ShouldBe(4);
             DB.StopProfiler();
         }
     }

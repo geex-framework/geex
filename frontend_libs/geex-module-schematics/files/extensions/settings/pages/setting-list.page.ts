@@ -3,11 +3,15 @@ import { STColumn } from "@delon/abc/st";
 
 import { GeexFilterBarComponent, RoutedListComponent } from "@geexcode/geex-angular";
 import { RouteParamsMappings } from "@geexcode/geex-angular";
-import { AppPermission } from "@/gql";
+import { AppPermission, SettingScopeEnumeration } from "@/gql";
+import { geex } from "@geexcode/geex-angular";
+import { settingWriteTarget } from "@geexcode/geex-extensions-settings";
 import { SharedModule } from "@/shared/shared.module";
 import { ListPageLayoutComponent } from "@geexcode/geex-angular";
 import { settings } from "../graphql/operations.gql";
-import type { SettingBrief } from "../graphql/operations.gql";
+import type { SettingBrief, SettingDetail } from "../graphql/operations.gql";
+
+type SettingRow = SettingBrief & SettingDetail;
 
 export interface SettingListParams {
   pi: number;
@@ -21,8 +25,8 @@ export interface SettingListParams {
   standalone: true,
   imports: [GeexFilterBarComponent, SharedModule, ListPageLayoutComponent],
 })
-export class SettingListComponent extends RoutedListComponent<SettingListParams, SettingBrief> {
-  override readonly columns = computed<STColumn<SettingBrief>[]>(() => [
+export class SettingListComponent extends RoutedListComponent<SettingListParams, SettingRow> {
+  override readonly columns = computed<STColumn<SettingRow>[]>(() => [
     {
       title: "",
       width: 30,
@@ -55,6 +59,8 @@ export class SettingListComponent extends RoutedListComponent<SettingListParams,
           icon: "edit",
           acl: AppPermission.settings_mutation_editSetting,
           text: this.I18N.Common.action.edit,
+          iif: item => !!settingWriteTarget(item, SettingScopeEnumeration, geex.multiTenant.current()?.code, geex.authentication.user()?.id),
+          iifBehavior: "disabled",
           click: (item: SettingBrief) => this.tabs.open(["edit", item.name], { relativeTo: this.route }),
         },
       ],
@@ -78,7 +84,7 @@ export class SettingListComponent extends RoutedListComponent<SettingListParams,
           request: { filterByName: params.name },
           skip: (params.pi - 1) * params.ps,
           take: params.ps,
-          includeDetail: false,
+          includeDetail: true,
         },
         fetchPolicy: "no-cache",
       })

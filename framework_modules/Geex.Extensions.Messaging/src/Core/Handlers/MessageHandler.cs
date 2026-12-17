@@ -67,11 +67,7 @@ namespace Geex.Extensions.Messaging.Core.Handlers
 
         public async Task<bool> Handle(DeleteMessageRequest request, CancellationToken cancellationToken)
         {
-            var message = Uow.Query<Message>().FirstOrDefault(x => x.Id == request.MessageId
-                    && (CurrentUser.IsSuperAdmin
-                        || x.FromUserId == CurrentUser.UserId
-                        || Uow.Query<MessageDistribution>().Any(d => d.MessageId == request.MessageId && d.ToUserId == CurrentUser.UserId)))
-                ?? throw new BusinessException(GeexExceptionType.NotFound, message: "Message not found.");
+            var message = await Uow.RequireManagedMessage(request.MessageId);
 
             await DeleteDistributions(x => x.MessageId == request.MessageId, cancellationToken);
             await Uow.DbContext.RemoveOnSave(message, cancellationToken);
@@ -143,7 +139,8 @@ namespace Geex.Extensions.Messaging.Core.Handlers
         {
             var message = new Message(request.Text, request.Severity, request.Meta)
             {
-                FromUserId = CurrentUser.UserId
+                FromUserId = CurrentUser.UserId,
+                TenantCode = Uow.ServiceProvider.GetService<ICurrentTenant>()?.Code
             };
             Uow.Attach(message);
             return message;
@@ -151,14 +148,8 @@ namespace Geex.Extensions.Messaging.Core.Handlers
 
         public async Task Handle(EditMessageRequest request, CancellationToken cancellationToken)
         {
-            var message = await Uow.Query<Message>().OneAsync(request.Id);
-            if (request.Text.HasValue && string.IsNullOrWhiteSpace(request.Text.Value) ||
-                request.Severity is { HasValue: true, Value: null } ||
-                request.MessageType is { HasValue: true, Value: null })
-                throw new BusinessException(GeexExceptionType.ValidationFailed, message: "消息标题/级别/类型不能为空.");
-            if (request.Text.HasValue) message.Title = request.Text.Value!;
-            if (request.Severity is { HasValue: true, Value: MessageSeverityType severity }) message.Severity = severity;
-            if (request.MessageType is { HasValue: true, Value: MessageType type }) message.MessageType = type;
+            var message = await Uow.RequireManagedMessage(request.Id);
+            message.Edit(request);
         }
     }
 }
