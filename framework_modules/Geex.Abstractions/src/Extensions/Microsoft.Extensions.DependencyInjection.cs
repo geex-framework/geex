@@ -54,11 +54,11 @@ namespace Microsoft.Extensions.DependencyInjection
                     cb.Subscribe<CommandStartedEvent>(e =>
                     {
                         logger ??= builder.GetServiceProviderOrNull()?.GetService<ILogger<IMongoDatabase>>();
-                        logger?.LogInformation($"MongoDbCommandStartedEvent: {e.CommandName} - {e.Command.ToJson()}");
+                        logger?.LogInformation($"MongoDbCommandStartedEvent: {e.CommandName} - {e.Command.ToLogJson()}");
                     });
                     cb.Subscribe<CommandSucceededEvent>(e =>
                     {
-                        logger?.LogInformation($"MongoDbCommandStartedEvent: {e.CommandName} success in {e.Duration.TotalMilliseconds}ms. Result: {e.Reply.ToJson()}");
+                        logger?.LogInformation($"MongoDbCommandStartedEvent: {e.CommandName} success in {e.Duration.TotalMilliseconds}ms. Result: {e.Reply.ToLogJson()}");
                     });
                 };
             }
