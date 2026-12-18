@@ -1,7 +1,9 @@
-@if (createOrEditRequest(); as formData) {
-  <edit-page-layout [title]="id() ? I18N.Identity.user.editTitle : I18N.Identity.user.createUser" [recordName]="id() ? formData.username : null" [disabled]="mutation.pending()" [saving]="draft.pending()"
-                    (back)="close()" (save)="sf.validator() && submit()">
-    <sf #sf (formSubmit)="submit()" autocomplete="off" [schema]="schema" mode="edit" [formData]="formData" [ui]="ui" button="none" />
+@if (entityForm && createOrEditRequest(); as formData) {
+  <edit-page-layout #editor [title]="id() ? I18N.Identity.user.editTitle : I18N.Identity.user.createUser"
+                    [recordName]="id() ? formData.username : null" [form]="entityForm" [saveAction]="save"
+                    (back)="close()" (saved)="onSaved()">
+    <sf #sf (formChange)="userChanged()" (formSubmit)="editor.submit()" autocomplete="off"
+        [schema]="schema" mode="edit" [formData]="formData" [ui]="ui" button="none" />
     @if (id()) {
       <nz-alert nzShowIcon [nzType]="handover()?.length || handover() === null ? 'warning' : 'info'"
                 [nzMessage]="handoverMessage" />

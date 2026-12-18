@@ -1,7 +1,7 @@
 import { Injector, signal } from "@angular/core";
 import { Apollo, gql, type TypedDocumentNode } from "apollo-angular";
 import { firstValueFrom } from "rxjs";
-import { guardedSignal } from "@geexcode/geex-angular";
+import { Geex, guardedSignal, type GeexModule } from "@geexcode/geex-angular";
 import type { SettingItem, SettingsModule } from "./settings.types";
 
 const GQL_ACTIVE_SETTINGS: TypedDocumentNode<{ activeSettings: Array<SettingItem & { id: string }> }, Record<string, never>> = gql`query activeSettings { activeSettings { id name value } }`;
@@ -34,6 +34,15 @@ export function createSettingsModule(injector: Injector): SettingsModule {
         const request = ++generation;
         _initPromise = (async () => {
           try {
+            const authentication = injector.get(Geex)["authentication"] as GeexModule<{ user(): unknown }> | undefined;
+            await authentication?.init();
+            if (request !== generation) return;
+            if (!authentication?.user()) {
+              _settingsSignal.set([]);
+              _initialized = true;
+              _initPromise = null;
+              return;
+            }
             const res = await firstValueFrom(
               injector.get(Apollo).query({ query: GQL_ACTIVE_SETTINGS, fetchPolicy: "no-cache", errorPolicy: "none" }),
             );

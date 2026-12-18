@@ -16,7 +16,7 @@ namespace Geex.Extensions.Identity.Gql
         protected override void Configure(IObjectTypeDescriptor<UserMutation> descriptor)
         {
             base.Configure(descriptor);
-            descriptor.Field(x => x.ChangePassword(default!)).Authorize();
+            descriptor.Field(x => x.Register(default!)).AllowAnonymous();
             descriptor.Field(x => x.ChangeOrganizationMembers(default!)).Authorize(IdentityPermission.UserPermission.AssignOrgs);
             descriptor.Field(x => x.TransferOrganizationMembers(default!)).Authorize(IdentityPermission.UserPermission.AssignOrgs);
         }
@@ -36,7 +36,7 @@ namespace Geex.Extensions.Identity.Gql
         public async Task<IUser> CreateUser(CreateUserRequest request)
         {
             await _uow.RequireAssignmentPermissions(request.RoleIds?.Count > 0, request.OrgCodes?.Count > 0);
-            return await _uow.Request(request);
+            return _uow.Create(request);
         }
 
         public async Task<UserImportResult> ImportUsers(ImportUsersRequest request)

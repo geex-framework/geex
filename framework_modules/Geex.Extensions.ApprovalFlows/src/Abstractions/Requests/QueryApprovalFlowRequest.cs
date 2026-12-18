@@ -1,12 +1,10 @@
 
 using System;
-using System.Linq;
 using Geex.Extensions.ApprovalFlows.Core.Entities;
-using MediatX;
 
 namespace Geex.Extensions.ApprovalFlows.Requests;
 
-public record QueryApprovalFlowRequest : IRequest<IQueryable<ApprovalFlow>>
+public record QueryApprovalFlowRequest
 {
     public string? Tag { get; set; }
     public string? TemplateId { get; set; }
@@ -17,7 +15,7 @@ public record QueryApprovalFlowRequest : IRequest<IQueryable<ApprovalFlow>>
     public DateTimeOffset? EndTime { get; set; }
 }
 
-public record QueryApprovalFlowTemplateRequest : IRequest<IQueryable<ApprovalFlowTemplate>>
+public record QueryApprovalFlowTemplateRequest
 {
     public string? Name { get; set; }
     public string? Tag { get; set; }

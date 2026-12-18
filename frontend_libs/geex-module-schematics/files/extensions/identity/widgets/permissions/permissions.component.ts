@@ -1,5 +1,5 @@
-import { Component, computed, inject, input, model, signal } from "@angular/core";
-import { FormsModule } from "@angular/forms";
+import { Component, computed, forwardRef, inject, input, signal } from "@angular/core";
+import { type ControlValueAccessor, FormsModule, NG_VALUE_ACCESSOR } from "@angular/forms";
 import { NzIconModule } from "ng-zorro-antd/icon";
 import { NzInputModule } from "ng-zorro-antd/input";
 import { NzTreeModule, type NzFormatEmitEvent, type NzTreeNode, type NzTreeNodeOptions } from "ng-zorro-antd/tree";
@@ -9,15 +9,24 @@ import { GEEX_PERMISSION_FILTER } from "@geexcode/geex-extensions-identity";
 
 @Component({
   selector: "app-permissions",
+  providers: [{ provide: NG_VALUE_ACCESSOR, useExisting: forwardRef(() => PermissionsComponent), multi: true }],
   templateUrl: "./permissions.component.html",
   styles: [".permission-label { white-space: normal; overflow-wrap: anywhere; }"],
   standalone: true,
   imports: [FormsModule, NzTreeModule, NzInputModule, NzIconModule],
 })
-export class PermissionsComponent {
-  readonly permissions = model<string[]>([]);
+export class PermissionsComponent implements ControlValueAccessor {
+  readonly permissions = signal<string[]>([]);
   readonly availablePermissions = input<readonly string[]>();
-  readonly disabled = input(false);
+  readonly disabled = signal(false);
+  private onChange: (keys: string[]) => void = () => {};
+  private onTouched: () => void = () => {};
+
+  writeValue(keys: string[] | null): void { this.permissions.set(keys ?? []); }
+  registerOnChange(fn: (keys: string[]) => void): void { this.onChange = fn; }
+  registerOnTouched(fn: () => void): void { this.onTouched = fn; }
+  setDisabledState(disabled: boolean): void { this.disabled.set(disabled); }
+
   readonly search = signal("");
   readonly I18N = inject(GEEX_I18N);
   private readonly appPermission = inject(GEEX_APP_PERMISSION);
@@ -65,6 +74,11 @@ export class PermissionsComponent {
       else selected.delete(item.key);
     };
     apply(node);
-    this.permissions.set(this.options().filter(key => selected.has(key)));
+    // Role updates replace the entire grant set. Host filters only control which grants can be changed.
+    const available = this.availablePermissions();
+    const next = [...selected].filter(key => !available || available.includes(key)).sort();
+    this.permissions.set(next);
+    this.onChange(next);
+    this.onTouched();
   }
 }

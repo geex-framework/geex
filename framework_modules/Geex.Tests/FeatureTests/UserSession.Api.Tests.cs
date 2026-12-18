@@ -1,4 +1,4 @@
-using Geex.Abstractions;
+using Geex.Extensions.Identity.Core.Entities;
 using Geex.Extensions.AuditLogs.Core.Entities;
 using Geex.Extensions.Authentication;
 using Geex.Extensions.Authentication.Core.Entities;
@@ -439,11 +439,10 @@ public class UserSessionApiTests : TestsBase
             cached.SupplementaryClaims.ShouldBe(claims);
             cachedClaims = cached.SupplementaryClaims.ToArray();
 
-            var role = await uow.Request(new CreateRoleRequest
+            var role = uow.Create(new CreateRoleRequest
             {
                 RoleCode = $"cache_{ObjectId.GenerateNewId()}",
                 RoleName = "Session cache persistence regression",
-                IsStatic = false,
                 IsDefault = false
             });
             roleId = role.Id;
@@ -551,7 +550,7 @@ public class UserSessionApiTests : TestsBase
         using (var scope = ScopedService.CreateScope())
         {
             var uow = scope.ServiceProvider.GetRequiredService<IUnitOfWork>();
-            var user = await uow.Request(new CreateUserRequest
+            var user = uow.Create(new CreateUserRequest
             {
                 Username = username,
                 Email = $"{username}@test.com",
@@ -573,11 +572,10 @@ public class UserSessionApiTests : TestsBase
         var roleCode = $"sessionrole_{ObjectId.GenerateNewId()}";
         using var scope = ScopedService.CreateScope();
         var uow = scope.ServiceProvider.GetRequiredService<IUnitOfWork>();
-        var role = await uow.Request(new CreateRoleRequest
+        var role = uow.Create(new CreateRoleRequest
         {
             RoleCode = roleCode,
             RoleName = $"Session Role {ObjectId.GenerateNewId()}",
-            IsStatic = false,
             IsDefault = false
         });
         await uow.SaveChanges();

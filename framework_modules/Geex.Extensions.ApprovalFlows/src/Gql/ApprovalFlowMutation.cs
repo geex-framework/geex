@@ -9,7 +9,7 @@ using Geex.Extensions.Settings;
 using Geex.Extensions.Identity;
 using Microsoft.Extensions.DependencyInjection;
 using Volo.Abp;
-using Geex.Abstractions;
+using Geex.Gql;
 using Geex.Extensions.ApprovalFlows.Core.Entities;
 using Geex.Extensions.ApprovalFlows.Requests;
 using Geex.Gql.Types;
@@ -18,13 +18,11 @@ using HotChocolate.Types;
 
 namespace Geex.Extensions.ApprovalFlows.Gql;
 
-public class ApprovalFlowMutation : MutationExtension<ApprovalFlowMutation>
+public class ApprovalFlowMutation : MutationExtension<ApprovalFlowMutation>, IHasDeleteMutation<ApprovalFlowTemplate>
 {
     protected override void Configure(IObjectTypeDescriptor<ApprovalFlowMutation> descriptor)
     {
-        foreach (var method in typeof(ApprovalFlowMutation).GetMethods(System.Reflection.BindingFlags.Public
-            | System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.DeclaredOnly))
-            descriptor.Field(method).Authorize();
+        descriptor.Field(x => x.Delete(default!)).Authorize();
         descriptor.Field(x => x.SaveApprovalFlowTags(default)).Authorize(SettingsPermission.Edit);
         descriptor.Field(x => x.SaveFlowConfig(default!)).Authorize(ApprovalFlowPermission.SaveFlowConfig);
         base.Configure(descriptor);
@@ -141,13 +139,6 @@ public class ApprovalFlowMutation : MutationExtension<ApprovalFlowMutation>
         var entity = _uow.Query<ApprovalFlowTemplate>().GetById(request.Id);
         entity.Edit(request);
         return entity;
-    }
-
-    public async Task<bool> DeleteApprovalFlowTemplate(string[] ids)
-    {
-        var entities = _uow.Query<ApprovalFlowTemplate>().Where(x => ids.Contains(x.Id));
-        await entities.DeleteAsync();
-        return true;
     }
 
     public ApprovalFlow SaveApprovalFlowForm(string id, List<ApprovalFormValue> values)

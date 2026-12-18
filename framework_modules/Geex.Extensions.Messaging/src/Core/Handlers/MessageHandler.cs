@@ -50,18 +50,8 @@ namespace Geex.Extensions.Messaging.Core.Handlers
             if (pending.Length > 0)
             {
                 foreach (var row in pending.Where(match.Compile(preferInterpretation: true)))
-                    await Uow.DbContext.RemoveOnSave(row, token);
+                    await row.DeleteAsync(token);
             }
-            // 立即批量删除须加入正文所在的事务. 无事务时沿用工作单元的延迟删除.
-            if (!Uow.DbContext.SupportTransaction)
-            {
-                foreach (var row in Uow.Query<MessageDistribution>().Where(match).ToList())
-                    await Uow.DbContext.RemoveOnSave(row, token);
-                return;
-            }
-
-            var session = Uow.DbContext.Session;
-            if (!session.IsInTransaction) session.StartTransaction();
             await Uow.DeleteAsync(match, token);
         }
 
@@ -70,7 +60,7 @@ namespace Geex.Extensions.Messaging.Core.Handlers
             var message = await Uow.RequireManagedMessage(request.MessageId);
 
             await DeleteDistributions(x => x.MessageId == request.MessageId, cancellationToken);
-            await Uow.DbContext.RemoveOnSave(message, cancellationToken);
+            await message.DeleteAsync(cancellationToken);
             return true;
         }
 

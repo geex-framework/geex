@@ -191,7 +191,7 @@ namespace Geex
       var app = context.GetApplicationBuilder();
       app.UseEndpoints(endpoints =>
       {
-        endpoints.MapHealthChecks("/health");
+        endpoints.MapHealthChecks("/health").AllowAnonymous();
         endpoints.MapGraphQL().WithOptions(new GraphQLServerOptions()
         {
           EnableSchemaRequests = !coreModuleOptions.DisableIntrospection,
@@ -201,7 +201,7 @@ namespace Geex
               {
                         Enable = !coreModuleOptions.DisableIntrospection
               },
-        });
+        }).AllowAnonymous(); // 同一传输入口包含登录和受保护操作, 由根字段逐项鉴权.
       });
       coreModuleOptions.AutoMigration ??= !Env.IsProduction();
       if (coreModuleOptions.AutoMigration.Value)

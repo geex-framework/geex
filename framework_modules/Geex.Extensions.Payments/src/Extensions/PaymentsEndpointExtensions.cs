@@ -15,14 +15,14 @@ internal static class PaymentsEndpointExtensions
         {
             var provider = ResolveNotifyProvider(context.RequestServices, options);
             await WriteResultAsync(context, await provider.HandlePaymentNotifyAsync(context.Request, context.RequestAborted));
-        });
+        }).AllowAnonymous();
 
         if (!options.UseVirtualTransaction) return;
         endpoints.Map(options.ShouqianbaRefundNotifyPath, async context =>
         {
             var provider = ResolveNotifyProvider(context.RequestServices, options);
             await WriteResultAsync(context, await provider.HandleRefundNotifyAsync(context.Request, context.RequestAborted));
-        });
+        }).AllowAnonymous();
     }
 
     private static IPaymentProvider ResolveNotifyProvider(IServiceProvider services, PaymentsModuleOptions options)

@@ -479,9 +479,7 @@ namespace Geex.Extensions.Authentication
         {
             if (!IsModuleEnabled) return;
             var app = context.GetApplicationBuilder();
-            app.UseAuthentication();
             app.Map("/idsvr", x => x.UseMiddleware<IdsvrMiddleware>());
-            app.UseAuthorization();
             base.OnPreApplicationInitialization(context);
         }
 

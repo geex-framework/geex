@@ -74,9 +74,9 @@ export class RoleListComponent extends RoutedListComponent<RoleParams, RoleBrief
         {
           icon: "edit",
           text: this.I18N.Common.action.edit,
-          iifBehavior: "disabled",
+          iif: item => this.can(AppPermission.authorization_mutation_authorize) ||
+            (!item.isStatic && this.can(AppPermission.identity_mutation_editRole)),
           click: item => this.tabs.open(["edit", item.id], { relativeTo: this.route, queryParams: { roleName: item.name } }),
-          acl: AppPermission.identity_mutation_editRole,
         },
         {
           text: this.I18N.Common.action.enable,
@@ -93,6 +93,7 @@ export class RoleListComponent extends RoutedListComponent<RoleParams, RoleBrief
         {
           icon: "delete",
           text: this.I18N.Common.action.delete,
+          iif: item => !item.isStatic,
           click: item => this.batchDelete(item),
           acl: AppPermission.identity_mutation_deleteRole,
         },
@@ -170,7 +171,11 @@ export class RoleListComponent extends RoutedListComponent<RoleParams, RoleBrief
   }
 
   batchDelete(item?: RoleBrief) {
-    return this.batchOperation("delete", deleteRole, data => data.deleteRole === true, {
+    if (item ? item.isStatic : this.selectedData().some(role => role.isStatic)) {
+      this.msgSrv.warning(this.I18N.Identity.role.staticDelete);
+      return Promise.resolve(false);
+    }
+    return this.batchOperation(deleteRole, data => data.deleteRole === true, {
       rows: item ? [item] : undefined,
       title: item ? this.I18N.Identity.role.confirmDelete.replace("{name}", () => item.name) : this.I18N.Identity.role.confirmBatchDelete,
     });

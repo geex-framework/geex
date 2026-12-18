@@ -5,74 +5,20 @@ using System.Threading.Tasks;
 using Geex.Extensions.Identity.Core.Entities;
 using MediatX;
 using Geex.Extensions.Identity.Requests;
-using Geex.Requests;
+using Geex.Extensions.Authentication;
+using Geex.Extensions.Authorization;
 using Geex.MultiTenant;
 using Microsoft.Extensions.DependencyInjection;
 
 namespace Geex.Extensions.Identity.Core.Handlers
 {
-    public class RoleHandler :
-        IRequestHandler<QueryRequest<Role>, IQueryable<IRole>>,
-        IRequestHandler<CreateRoleRequest, IRole>,
-        IRequestHandler<UpdateRoleRequest, IRole>,
-        IRequestHandler<CopyRoleRequest, IRole>,
-        IRequestHandler<SetRoleDefaultRequest>,
-        ICommonHandler<IRole, Role>
+    public sealed class RoleHandler(IUnitOfWork work) : IRequestHandler<CopyRoleRequest, IRole>
     {
-        public IUnitOfWork Uow { get; }
-
-        public RoleHandler(IUnitOfWork uow)
+        public async Task<IRole> Handle(CopyRoleRequest request, CancellationToken cancellationToken)
         {
-            Uow = uow;
-        }
-
-        /// <summary>Handles a request</summary>
-        /// <param name="request">The request</param>
-        /// <param name="cancellationToken">Cancellation token</param>
-        /// <returns>Response from the request</returns>
-        public virtual async Task<IQueryable<IRole>> Handle(QueryRequest<Role> request, CancellationToken cancellationToken)
-        {
-            return Uow.Query<Role>().WhereIf(request.Filter != default, request.Filter);
-        }
-
-        /// <summary>Handles a request</summary>
-        /// <param name="request">The request</param>
-        /// <param name="cancellationToken">Cancellation token</param>
-        /// <returns>Response from the request</returns>
-        public virtual async Task<IRole> Handle(CreateRoleRequest request, CancellationToken cancellationToken)
-        {
-            var role = Uow.Attach(new Role(request.RoleCode, request.RoleName, request.IsStatic ?? false));
-            if (request.IsDefault == true) role.MakeDefault();
-            return role;
-        }
-
-        /// <inheritdoc />
-        public virtual async Task Handle(SetRoleDefaultRequest request, CancellationToken cancellationToken)
-        {
-            var role = await Uow.Query<Role>().OneAsync(request.RoleId, cancellationToken)
-                ?? throw new BusinessException(GeexExceptionType.ValidationFailed, message: "角色不存在或不可访问.");
-            role.MakeDefault();
-        }
-
-        /// <summary>Handles a request</summary>
-        /// <param name="request">The request</param>
-        /// <param name="cancellationToken">Cancellation token</param>
-        /// <returns>Response from the request</returns>
-        public virtual async Task<IRole> Handle(UpdateRoleRequest request, CancellationToken cancellationToken)
-        {
-            var role = await Uow.Query<Role>().OneAsync(request.Id, cancellationToken: cancellationToken)
-                ?? throw new BusinessException(GeexExceptionType.NotFound);
-            role.UpdateRole(request);
-            return role;
-        }
-
-        /// <summary>Handles a request</summary>
-        /// <param name="request">The request</param>
-        /// <param name="cancellationToken">Cancellation token</param>
-        /// <returns>Response from the request</returns>
-        public virtual async Task<IRole> Handle(CopyRoleRequest request, CancellationToken cancellationToken)
-        {
-            var roles = Uow.Query<Role>().InTenant(Uow.ServiceProvider.GetService<ICurrentTenant>()?.Code);
+            await work.RequirePermission(IdentityPermission.RolePermission.Copy);
+            await work.RequirePermission(AuthorizationPermission.Authorize);
+            var roles = work.Query<Role>().InTenant(work.ServiceProvider.GetService<ICurrentTenant>()?.Code);
             var fromRole = roles.FirstOrDefault(x => x.Code == request.FromRoleCode);
             if (fromRole == null)
                 throw new BusinessException($"源角色 {request.FromRoleCode} 不存在");
@@ -82,15 +28,17 @@ namespace Geex.Extensions.Identity.Core.Handlers
                 : roles.FirstOrDefault(x => x.Code == request.ToRoleCode);
             if (target == null)
             {
+                await work.RequirePermission(IdentityPermission.RolePermission.Create);
                 var code = request.ToRoleCode ?? $"{request.FromRoleCode}_Copy";
                 var name = request.ToRoleName ?? $"{fromRole.Name}_Copy";
-                target = Uow.Attach(new Role(code, name, fromRole.IsStatic, false)
+                target = work.Attach(new Role(code, name)
                 {
                     Description = fromRole.Description,
                     IsEnabled = fromRole.IsEnabled
                 });
             }
-            await target.CopyPermissionsFromAsync(fromRole, cancellationToken);
+            cancellationToken.ThrowIfCancellationRequested();
+            target.CopyPermissionsFrom(fromRole);
             return target;
         }
     }

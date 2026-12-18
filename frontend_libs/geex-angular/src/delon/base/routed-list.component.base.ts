@@ -5,7 +5,6 @@ import { ListInvalidation } from "../router/geex-tab.service";
 import { addDays, startOfDay } from "date-fns";
 import { STChange } from "@delon/abc/st";
 import type { Apollo, TypedDocumentNode } from "apollo-angular";
-import type { BatchOperationName } from "../../mutation";
 
 import { GeexHint } from "../types";
 import { GeexListPage, GeexListSelection } from "./list-selection";
@@ -161,22 +160,20 @@ export abstract class RoutedListComponent<
   }
 
   protected async batchOperation<T>(
-    operation: BatchOperationName,
-    document: TypedDocumentNode<T, { ids: string[]; remark?: string }>,
+    document: TypedDocumentNode<T, { ids: string[] }>,
     confirmed: (data: NonNullable<Apollo.MutateResult<T>["data"]>, count: number) => boolean,
-    options: { rows?: TDto[]; title?: string; remark?: string } = {},
+    options: { rows?: TDto[]; title: string },
   ): Promise<boolean> {
     if (this.selection.busy()) return false;
     const rows = options.rows ?? this.selectedData();
-    const title = options.title ?? this.I18N.Geex.mutation.confirm[operation];
+    const { title } = options;
     const ok = await this.mutation.confirmBatch(
-      operation, rows, document, confirmed,
-      options.rows ? title : title + " (" + this.selection.summary(this.I18N.Geex) + ")", options.remark,
+      rows, document, confirmed,
+      options.rows ? title : title + " (" + this.selection.summary(this.I18N.Geex) + ")",
     );
     if (!ok) return false;
     this.selection.clear();
-    const common = (this.I18N as { Common?: { message?: { get(key: string, fallback: string): string } } }).Common;
-    this.msgSrv.success(common?.message?.get(operation, this.I18N.Geex.mutation.success) ?? this.I18N.Geex.mutation.success);
+    this.msgSrv.success(this.I18N.Geex.mutation.success);
     await this.refresh();
     return true;
   }

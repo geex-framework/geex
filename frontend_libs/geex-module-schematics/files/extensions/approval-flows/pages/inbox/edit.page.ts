@@ -1,10 +1,6 @@
-import { EditPageLayoutComponent, GeexMutation, GeexEditDraft, GeexTabService } from "@geexcode/geex-angular";
-import { Component, inject, OnInit, signal } from "@angular/core";
+import { EditPageLayoutComponent, RoutedEditComponent, type RouteParamsMappings } from "@geexcode/geex-angular";
+import { Component, signal } from "@angular/core";
 import { FormArray, FormControl, FormGroup, Validators } from "@angular/forms";
-import { ActivatedRoute } from "@angular/router";
-import { GEEX_I18N } from "@geexcode/geex-angular";
-import { Apollo } from "apollo-angular";
-import { NzMessageService } from "ng-zorro-antd/message";
 
 import { ApprovalFlowNodesEditorComponent, ApprovalFlowNodeFormValue, createApprovalFlowNodeGroup } from "../../components/nodes-editor";
 import { type ApprovalFlowDetail, approvalFlowById, editApprovalFlow } from "../../graphql/operations.gql";
@@ -18,27 +14,23 @@ import { SharedModule } from "@/shared/shared.module";
   imports: [SharedModule, EditPageLayoutComponent, ApprovalFlowNodesEditorComponent],
   templateUrl: "./edit.page.html",
 })
-export class InboxEditPage implements OnInit {
-  readonly mutation = new GeexMutation();
-  readonly I18N = inject(GEEX_I18N);
-  private readonly apollo = inject(Apollo);
-  private readonly route = inject(ActivatedRoute);
-  private readonly message = inject(NzMessageService);
+export class InboxEditPage extends RoutedEditComponent {
+  override routeParamsMappings: RouteParamsMappings<{ id?: string }> = { id: { position: "pathParams" } };
   readonly loadState = signal<"loading" | "ready" | "failed">("loading");
-  private readonly tabs = inject(GeexTabService);
   flow?: ApprovalFlowDetail;
-  id = this.route.snapshot.paramMap.get("id");
+  id?: string;
   readonly form = new FormGroup({
     name: new FormControl("", { nonNullable: true, validators: Validators.required }),
     description: new FormControl("", { nonNullable: true, validators: Validators.required }),
     nodes: new FormArray<FormGroup>([]),
   });
 
-  readonly draft = new GeexEditDraft<ReturnType<typeof this.form.getRawValue>>(() => this.I18N.ApprovalFlows.unsavedLeaveConfirm);
-  readonly saving = this.draft.pending;
+  protected override get unsavedConfirmTitle(): string {
+    return this.I18N.ApprovalFlows.unsavedLeaveConfirm;
+  }
 
-  private bindDraft(): void {
-    this.draft.bind(() => this.form.getRawValue(), () => this.form.markAsPristine());
+  private ready(): void {
+    this.form.markAsPristine();
     this.loadState.set("ready");
   }
 
@@ -48,15 +40,17 @@ export class InboxEditPage implements OnInit {
 
   readonly headerStatus = flowHeaderStatus;
 
-  async ngOnInit(): Promise<void> {
+  override async onRouted(params: { id?: string }): Promise<void> {
+    this.loadState.set("loading");
+    this.id = params.id;
     try {
-      await this.load();
+      await this.load(params);
     } catch {
-      this.loadState.set("failed");
+      if (params === this.params()) this.loadState.set("failed");
     }
   }
 
-  private async load(): Promise<void> {
+  private async load(params: { id?: string }): Promise<void> {
     if (!this.id) {
       await this.tabs.closeCurrent({ source: this.route, fallbackUrl: "/approval-flows/inbox" });
       return;
@@ -69,15 +63,16 @@ export class InboxEditPage implements OnInit {
         errorPolicy: "none",
       })
       .firstValuePromise();
+    if (params !== this.params()) return;
     const flow = result.data.approvalFlowById;
     if (!flow) {
-      this.message.error(this.I18N.ApprovalFlows.notFound);
+      this.msgSrv.error(this.I18N.ApprovalFlows.notFound);
       await this.tabs.closeCurrent({ source: this.route, fallbackUrl: "/approval-flows/inbox" });
       return;
     }
     if (!flow.canEdit || !flow.canEditForm) {
-      this.message.error(this.I18N.ApprovalFlows.cannotEdit);
-      await this.cancel();
+      this.msgSrv.error(this.I18N.ApprovalFlows.cannotEdit);
+      await this.close();
       return;
     }
     this.flow = flow;
@@ -108,51 +103,44 @@ export class InboxEditPage implements OnInit {
         );
       }
     }
-    this.bindDraft();
+    this.ready();
   }
 
-  private get fallbackUrl(): string {
+  protected override get fallbackUrl(): string {
     return "/approval-flows/inbox/" + this.id;
   }
 
-  async cancel(): Promise<void> {
-    await this.tabs.closeCurrent({ source: this.route, fallbackUrl: this.fallbackUrl });
-  }
-
-  async submit(): Promise<void> {
-    if (this.loadState() !== "ready") return;
-    if (this.saving() || !this.id || this.form.invalid || !this.nodes.length) {
+  readonly save = async (): Promise<boolean> => {
+    if (this.loadState() !== "ready" || !this.id) return false;
+    if (!this.form.valid || !this.nodes.length) {
       this.form.markAllAsTouched();
-      if (!this.saving()) {
-        this.message.error(this.I18N.ApprovalFlows.formInvalid);
-      }
-      return;
+      this.msgSrv.error(this.I18N.ApprovalFlows.formInvalid);
+      return false;
     }
     const id = this.id;
-    await this.draft.save(async value => {
-      if (!(await this.mutation.run(
-        editApprovalFlow,
-        {
-          request: {
-            id,
-            name: value.name,
-            description: value.description,
-            nodes: value.nodes.map((node: ApprovalFlowNodeFormValue, index: number) => ({
-              id: node.id,
-              name: node.name,
-              description: node.description,
-              auditUserId: node.auditUserId,
-              auditRole: node.auditRole || null,
-              index,
-              carbonCopyUserIds: node.carbonCopyUserIds ?? [],
-            })),
-          },
+    const value = this.form.getRawValue();
+    if (!(await this.mutation.run(
+      editApprovalFlow,
+      {
+        request: {
+          id,
+          name: value.name,
+          description: value.description,
+          nodes: value.nodes.map((node: ApprovalFlowNodeFormValue, index: number) => ({
+            id: node.id,
+            name: node.name,
+            description: node.description,
+            auditUserId: node.auditUserId,
+            auditRole: node.auditRole || null,
+            index,
+            carbonCopyUserIds: node.carbonCopyUserIds ?? [],
+          })),
         },
-        data => data.editApprovalFlow?.id === id,
-      ))) return false;
-      if (this.flow?.id === id) this.flow = { ...this.flow, name: value.name };
-      this.message.success(this.I18N.ApprovalFlows.saveSuccess);
-      return true;
-    }, this.fallbackUrl);
-  }
+      },
+      data => data.editApprovalFlow?.id === id,
+    ))) return false;
+    if (this.flow?.id === id) this.flow = { ...this.flow, name: value.name };
+    this.msgSrv.success(this.I18N.ApprovalFlows.saveSuccess);
+    return true;
+  };
 }

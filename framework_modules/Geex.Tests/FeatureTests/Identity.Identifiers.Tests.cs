@@ -34,11 +34,11 @@ public sealed class IdentityIdentifierTests(TestApplicationFactory factory) : Te
         using var b = RootService.CreateScope();
         var winner = a.ServiceProvider.GetRequiredService<IUnitOfWork>();
         var other = b.ServiceProvider.GetRequiredService<IUnitOfWork>();
-        var first = await winner.Request(new CreateUserRequest
+        var first = winner.Create(new CreateUserRequest
         {
             Username = firstName, PhoneNumber = order == "existingPhone" ? identifier : null, Password = Password
         });
-        var second = await other.Request(new CreateUserRequest
+        var second = other.Create(new CreateUserRequest
         {
             Username = secondName, PhoneNumber = order == "existingUsername" ? identifier : null, Password = Password
         });
@@ -98,7 +98,7 @@ public sealed class IdentityIdentifierTests(TestApplicationFactory factory) : Te
         using (var create = RootService.CreateScope())
         {
             var uow = create.ServiceProvider.GetRequiredService<IUnitOfWork>();
-            var user = await uow.Request(new CreateUserRequest
+            var user = uow.Create(new CreateUserRequest
             {
                 Username = Code(), Password = Password, Claims = [new UserClaim("department", "operations")]
             });
@@ -123,12 +123,64 @@ public sealed class IdentityIdentifierTests(TestApplicationFactory factory) : Te
         using var scope = RootService.CreateScope();
         using var current = scope.ServiceProvider.GetRequiredService<ICurrentTenant>().Change(tenant);
         var uow = scope.ServiceProvider.GetRequiredService<IUnitOfWork>();
-        var user = await uow.Request(new CreateUserRequest
+        var user = uow.Create(new CreateUserRequest
         {
             Username = username ?? Code(), PhoneNumber = phone, Email = email, Password = password ?? Password
         });
         await uow.SaveChanges();
         return user.Id;
+    }
+
+    [Theory]
+    [InlineData("email", true)]
+    [InlineData("phoneNumber", true)]
+    [InlineData("email", false)]
+    [InlineData("phoneNumber", false)]
+    public async Task ContactEditsRejectDuplicatesAndMalformedValues(string field, bool duplicate)
+    {
+        var phone = Phone();
+        var email = Code() + "@example.org";
+        await Create(phone: phone, email: email);
+        var id = await Create();
+        using var client = SuperAdminClient;
+        var attempted = duplicate ? (field == "email" ? email : phone) : "invalid";
+        var request = new Dictionary<string, string> { ["id"] = id, [field] = attempted };
+        var (response, _) = await client.PostGqlRequest(
+            "mutation($request: EditUserRequest!) { editUser(request: $request) { id } }", new { request }, ignoreError: true);
+        response["errors"].ShouldNotBeNull();
+        using var read = RootService.CreateScope();
+        var saved = read.ServiceProvider.GetRequiredService<IUnitOfWork>().Query<User>().Single(x => x.Id == id);
+        saved.Email.ShouldBeNull();
+        saved.PhoneNumber.ShouldBeNull();
+    }
+
+    [Fact]
+    public async Task ContactEditsAllowAnotherTenantAndDistinguishOmissionFromClearing()
+    {
+        var phone = Phone();
+        var email = Code() + "@example.org";
+        var other = await Create(phone: phone, email: email, tenant: Code());
+        var id = await Create();
+        using var client = SuperAdminClient;
+        const string edit = "mutation($request: EditUserRequest!) { editUser(request: $request) { id } }";
+        await client.PostGqlRequest(edit, new { request = new { id, email, phoneNumber = phone } });
+        await client.PostGqlRequest(edit, new { request = new { id, email, phoneNumber = phone, nickname = "同值" } });
+        await client.PostGqlRequest(edit, new { request = new { id, phoneNumber = (string?)null } });
+        using (var read = RootService.CreateScope())
+        {
+            var saved = read.ServiceProvider.GetRequiredService<IUnitOfWork>().Query<User>().Single(x => x.Id == id);
+            saved.Email.ShouldBe(email);
+            saved.PhoneNumber.ShouldBeNull();
+            saved.Nickname.ShouldBe("同值");
+        }
+        await client.PostGqlRequest(edit, new { request = new { id, email = (string?)null } });
+        using var check = RootService.CreateScope();
+        var work = check.ServiceProvider.GetRequiredService<IUnitOfWork>();
+        work.Query<User>().Single(x => x.Id == id).Email.ShouldBeNull();
+        using var all = work.DbContext.DisableAllDataFilters();
+        var foreign = work.Query<User>().Single(x => x.Id == other);
+        foreign.PhoneNumber.ShouldBe(phone);
+        foreign.Email.ShouldBe(email);
     }
 
     private async Task CheckLogin(string identifier, string? expected, string? tenant = null)
@@ -314,8 +366,8 @@ public sealed class IdentityIdentifierTests(TestApplicationFactory factory) : Te
         }
         else
         {
-            error = await Should.ThrowAsync<BusinessException>(() =>
-                work.Request(new CreateUserRequest { Username = phone, Password = Password }));
+            error = Should.Throw<BusinessException>(() =>
+                work.Create(new CreateUserRequest { Username = phone, Password = Password }));
         }
 
         error.Message.ShouldContain("手机号");

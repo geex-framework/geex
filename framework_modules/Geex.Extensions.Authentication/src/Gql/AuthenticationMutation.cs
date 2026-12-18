@@ -12,16 +12,11 @@ namespace Geex.Extensions.Authentication.Gql
         protected override void Configure(IObjectTypeDescriptor<AuthenticationMutation> descriptor)
         {
             base.Configure(descriptor);
-            descriptor.Field(x => x.Authenticate(default));
-            descriptor.Field(x => x.ResetPasswordBySms(default!));
-            descriptor.Field(x => x.RevokeMySession(default!)).Authorize();
-            descriptor.Field(x => x.UnlinkLogin(default!)).Authorize();
-            descriptor.Field(x => x.FederateAuthenticate(default));
-            descriptor.Field(x => x.ResolveLogin(default));
-            descriptor.Field(x => x.LinkLogin(default)).Authorize();
-            descriptor.Field(x => x.RegisterAndLinkLogin(default));
-            descriptor.Field(x => x.CancelAuthentication());
-            descriptor.Field(x => x.GeneratePersonalAccessToken(default)).Authorize();
+            descriptor.Field(x => x.Authenticate(default)).AllowAnonymous();
+            descriptor.Field(x => x.ResetPasswordBySms(default!)).AllowAnonymous();
+            descriptor.Field(x => x.FederateAuthenticate(default)).AllowAnonymous();
+            descriptor.Field(x => x.ResolveLogin(default)).AllowAnonymous();
+            descriptor.Field(x => x.RegisterAndLinkLogin(default)).AllowAnonymous();
         }
 
         private readonly IUnitOfWork _uow;

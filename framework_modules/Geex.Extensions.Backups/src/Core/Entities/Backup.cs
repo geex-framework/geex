@@ -86,6 +86,10 @@ public partial class Backup : Entity<Backup>
     public string? ErrorMessage { get; private set; }
     public string? BlobObjectId { get; private set; }
 
+    // Blob 元数据先于物理文件删除. 保留清理地址, 以便在新的工作单元中重试.
+    [BsonElement, BsonIgnoreIfNull]
+    internal string? PendingCleanupMd5 { get; private set; }
+
     internal async Task<string> WaitForRecordAsync()
     {
         await Task.WhenAny(_recordCreated.Task, _backupTask!);
@@ -196,7 +200,8 @@ public partial class Backup : Entity<Backup>
                     .Set(x => x.FinishedAt, DateTimeOffset.UtcNow), cancellationToken: cleanupTimeout.Token);
             await RemoveFilesAsync(work, stored, cleanupTimeout.Token);
             await collection.UpdateOneAsync(x => x.Id == Id,
-                Builders<Backup>.Update.Set(x => x.BlobObjectId, null), cancellationToken: cleanupTimeout.Token);
+                Builders<Backup>.Update.Set(x => x.BlobObjectId, null).Unset(x => x.PendingCleanupMd5),
+                cancellationToken: cleanupTimeout.Token);
         }
         catch (Exception)
         {
@@ -210,9 +215,28 @@ public partial class Backup : Entity<Backup>
         if (backup.BlobObjectId == null) return;
         var blob = await work.DbContext.Collection<BlobObject>()
             .Find(x => x.Id == backup.BlobObjectId).FirstOrDefaultAsync(token);
-        if (blob == null) return;
-        await work.Attach(blob).DeleteAsync(token);
+        if (blob == null)
+        {
+            if (backup.PendingCleanupMd5 != null)
+                await BlobObject.CleanupFileAsync(work.DbContext, backup.BlobObjectId, backup.PendingCleanupMd5);
+            return;
+        }
+
+        if (blob.StorageType == BlobStorageType.FileSystem)
+        {
+            // 未写完的上传也需要按 Blob ID 清理临时文件.
+            var recorded = await work.DbContext.Collection<Backup>().UpdateOneAsync(
+                x => x.Id == backup.Id && x.BlobObjectId == blob.Id,
+                Builders<Backup>.Update.Set(x => x.PendingCleanupMd5, blob.Md5 ?? string.Empty), cancellationToken: token);
+            if (recorded.MatchedCount != 1)
+                throw new InvalidOperationException("Backup file association changed during cleanup.");
+        }
+
+        var attached = work.Attach(blob);
+        await attached.DeleteAsync(token);
         await work.SaveChanges(token);
+        if (attached.StorageType == BlobStorageType.FileSystem)
+            await (attached.FileCleanup ?? throw new InvalidOperationException("Archive cleanup did not run."));
     }
 
     internal async Task ExpireAsync(CancellationToken cancellationToken = default)
@@ -235,7 +259,7 @@ public partial class Backup : Entity<Backup>
             await RemoveFilesAsync(work, stored, cancellationToken);
             var completed = await collection.UpdateOneAsync(x => x.Id == Id && x.Status == BackupStatus.Succeeded,
                 Builders<Backup>.Update.Set(x => x.Status, BackupStatus.Expired).Set(x => x.BlobObjectId, null)
-                    .Set(x => x.ErrorMessage, null), cancellationToken: cancellationToken);
+                    .Unset(x => x.PendingCleanupMd5).Set(x => x.ErrorMessage, null), cancellationToken: cancellationToken);
             if (completed.MatchedCount != 1)
             {
                 var current = await collection.Find(x => x.Id == Id).FirstOrDefaultAsync(cancellationToken);

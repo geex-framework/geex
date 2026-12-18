@@ -157,7 +157,7 @@ describe("generated upload widget removal", () => {
   });
 
   it("an explicit true decision still invokes resource deletion", async () => {
-    assert.deepEqual(await removeWith(true), [{ request: { ids: ["shared"], storageType: "Db" } }]);
+    assert.deepEqual(await removeWith(true), [{ ids: ["shared"] }]);
   });
 });
 

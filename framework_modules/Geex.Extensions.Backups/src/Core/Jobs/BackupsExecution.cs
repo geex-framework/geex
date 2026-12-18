@@ -135,7 +135,7 @@ public sealed class BackupsExecution : IHostedService
         var work = scope.ServiceProvider.GetRequiredService<IUnitOfWork>();
         var expired = work.Query<Backup>().Where(x => x.DatabaseName == database &&
                 x.Source == BackupSource.Automatic && x.Status == BackupStatus.Succeeded &&
-                (x.ErrorMessage == null || x.ErrorMessage == ""))
+                (x.PendingCleanupMd5 ?? "") == "" && (x.ErrorMessage == null || x.ErrorMessage == ""))
             .OrderByDescending(x => x.ScheduledAt).Skip(retentionCount).ToList();
         foreach (var backup in expired)
         {

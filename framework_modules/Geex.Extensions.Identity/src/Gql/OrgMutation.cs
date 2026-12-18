@@ -19,7 +19,6 @@ namespace Geex.Extensions.Identity.Gql
             base.Configure(descriptor);
             descriptor.Field(x => x.UpdateOrg(default!)).Authorize(IdentityPermission.OrgPermission.Edit);
             descriptor.Field(x => x.MoveOrg(default!)).Authorize(IdentityPermission.OrgPermission.Edit);
-            descriptor.Field(x => x.FixUserOrg()).Authorize();
         }
 
         private readonly IUnitOfWork _uow;

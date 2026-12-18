@@ -1,10 +1,7 @@
 ﻿using System;
-using System.Linq;
-using System.Linq.Dynamic.Core;
 using System.Linq.Expressions;
 using System.Threading.Tasks;
 
-using Geex.Common.Requests;
 using Geex.Gql.Types;
 
 using HotChocolate;
@@ -39,8 +36,7 @@ public interface IHasDeleteMutation<T> : IHasDeleteMutation where T : IEntityBas
     {
         if (uow == null) throw new ArgumentNullException(nameof(uow));
 
-        var entities = uow.Query<T>().Where(x => ids.Contains(x.Id)).ToArray();
-        await uow.DbContext.DeleteEntitiesOnSave(entities);
+        await uow.DeleteAsync<T>(ids);
 
         return true;
     }

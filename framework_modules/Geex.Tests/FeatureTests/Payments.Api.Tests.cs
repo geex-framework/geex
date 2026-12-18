@@ -1,3 +1,4 @@
+using Geex.Extensions.Identity.Core.Entities;
 using Geex.Extensions.Identity.Requests;
 using Geex.Extensions.Authorization;
 using Geex.Extensions.Payments;
@@ -32,7 +33,7 @@ public class PaymentsApiTests : TestsBase
         var refund = ObjectId.GenerateNewId().ToString()[^20..];
         using var scope = RootService.CreateScope();
         var work = scope.ServiceProvider.GetRequiredService<IUnitOfWork>();
-        var user = await work.Request(new CreateUserRequest { Username = username, Password = "Local-test-1" });
+        var user = work.Create(new CreateUserRequest { Username = username, Password = "Local-test-1" });
         await work.SaveChanges();
         var payment = (await work.Request(new CreatePaymentRequest
         {

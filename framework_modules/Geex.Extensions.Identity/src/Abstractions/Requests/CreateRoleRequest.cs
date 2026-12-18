@@ -1,13 +1,13 @@
-﻿
-using MediatX;
+using System.Collections.Generic;
+using HotChocolate;
 
 namespace Geex.Extensions.Identity.Requests
 {
-    public record CreateRoleRequest : IRequest<IRole>
+    public sealed record CreateRoleRequest
     {
         public string RoleCode { get; set; }
         public string RoleName { get; set; }
         public bool? IsDefault { get; set; }
-        public bool? IsStatic { get; set; }
+        public Optional<List<AppPermission>?> AllowedPermissions { get; set; }
     }
 }

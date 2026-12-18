@@ -99,6 +99,6 @@ patch(editor, "      // <geex:controls>", `      lines: new FormControl<Purchase
         ({ description, quantity, unitPrice })) ?? [{ description: "", quantity: 1, unitPrice: 1 }], { nonNullable: true }),
       attachmentIds: new FormControl<string[]>(item?.attachmentIds ?? [], { nonNullable: true }),
       // <geex:controls>`);
-patch(editor, "          // <geex:create>", "          lines: value.lines, attachmentIds: value.attachmentIds,\n          // <geex:create>");
-patch(editor, "    if (!form?.valid", "    if (!this.editable || !this.validLines || !form?.valid");
+patch(editor, "        // <geex:create>", "        lines: value.lines, attachmentIds: value.attachmentIds,\n        // <geex:create>");
+patch(editor, "    const item = this.entity;", "    if (!this.editable || !this.validLines) return false;\n    const item = this.entity;");
 fs.writeFileSync(client + "/pages/edit.page.html", source("client/edit.page.html"));

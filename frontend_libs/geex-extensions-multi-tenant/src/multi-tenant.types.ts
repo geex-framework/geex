@@ -2,12 +2,9 @@ import type { WritableSignal } from "@angular/core";
 import type { GeexModule } from "@geexcode/geex-angular";
 
 export interface Tenant {
-  id: string;
   code: string;
   name: string;
   isEnabled: boolean;
-  createdOn: Date;
-  [key: string]: any;
 }
 
 /** @deprecated Use `Tenant`; alias for host `ITenant` compatibility. */

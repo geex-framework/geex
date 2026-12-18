@@ -13,8 +13,7 @@ namespace Geex.Extensions.BlobStorage.Core.Handlers
 {
     public class BlobObjectHandler :
         ICommonHandler<IBlobObject, BlobObject>,
-        IRequestHandler<CreateBlobObjectRequest, IBlobObject>,
-        IRequestHandler<DeleteBlobObjectRequest>
+        IRequestHandler<CreateBlobObjectRequest, IBlobObject>
     {
         public BlobObjectHandler(IUnitOfWork uow)
         {
@@ -45,16 +44,6 @@ namespace Geex.Extensions.BlobStorage.Core.Handlers
                 blobs = blobs.Where((Expression<Func<BlobObject, bool>>)request.Filter.CastParamType<BlobObject>());
             }
             return Task.FromResult<IQueryable<IBlobObject>>(blobs);
-        }
-
-        public virtual async Task Handle(DeleteBlobObjectRequest request, CancellationToken cancellationToken)
-        {
-            var blobObjects = Uow.Query<BlobObject>().Where(x => request.Ids.Contains(x.Id)).ToList();
-
-            foreach (var blobObject in blobObjects)
-            {
-                await blobObject.DeleteAsync(cancellationToken);
-            }
         }
     }
 }

@@ -34,20 +34,7 @@ query roleById($id: String) {
 # 新增角色
 mutation createRole($request: CreateRoleRequest!) {
   createRole(request: $request) {
-    id
-    isEnabled
-    createdOn
-    name
-    users {
-      id
-      username
-      email
-      phoneNumber
-      ... on User {
-        permissions
-      }
-    }
-    permissions
+    ...RoleDetail
   }
 }
 mutation updateRole($request: UpdateRoleRequest!) {
@@ -63,13 +50,16 @@ query userPermissionDetails($userId: String!) {
     permission
     granted
     direct
-    global
     superAdmin
     roles {
       id
       name
     }
   }
+}
+
+query roleAssignablePermissions($roleId: String) {
+  roleAssignablePermissions(roleId: $roleId)
 }
 
 query rolePermissionPreview($roleId: String, $allowedPermissions: [AppPermission!]!) {

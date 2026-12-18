@@ -1,3 +1,4 @@
+using Geex.Extensions.Identity.Core.Entities;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using Geex.Extensions.ApprovalFlows;
@@ -113,7 +114,7 @@ public class FlowSubmitConfigApiTests(TestApplicationFactory factory) : TestsBas
         using (var scope = ScopedService.CreateScope())
         {
             var uow = scope.ServiceProvider.GetRequiredService<IUnitOfWork>();
-            var user = await uow.Request(new CreateUserRequest
+            var user = uow.Create(new CreateUserRequest
             {
                 Username = username, Nickname = username, Password = "FlowReader123!", IsEnable = true,
                 RoleIds = [], OrgCodes = [],

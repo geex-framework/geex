@@ -1,8 +1,7 @@
-import { Component, ViewChild } from "@angular/core";
-import { SFComponent, SFSchema, SFUISchema } from "@delon/form";
-
+import { Component, signal, ViewChild } from "@angular/core";
 import { FormControl } from "@angular/forms";
-import { EditPageLayoutComponent, geex, RoutedEditComponent, RouteParamsMappings } from "@geexcode/geex-angular";
+import { SFComponent, SFSchema, SFUISchema } from "@delon/form";
+import { EditPageLayoutComponent, geex, type GeexTypedFormGroup, RoutedEditComponent, type RouteParamsMappings } from "@geexcode/geex-angular";
 import { SharedModule } from "@/shared/shared.module";
 import type { EditSettingRequest } from "@/gql";
 import { SettingDefinition, SettingScopeEnumeration } from "@/gql";
@@ -10,6 +9,7 @@ import { settingWriteTarget } from "@geexcode/geex-extensions-settings";
 import { settings, editSetting, restoreTenantSettingInheritance } from "../graphql/operations.gql";
 import type { SettingBrief, SettingDetail } from "../graphql/operations.gql";
 import { NzCodeEditorModule } from "ng-zorro-antd/code-editor";
+
 type SettingEditFormSchema = Pick<EditSettingRequest, "value">;
 
 @Component({
@@ -71,7 +71,7 @@ export class SettingEditComponent extends RoutedEditComponent<
   };
   name: SettingDefinition;
   target?: ReturnType<typeof settingWriteTarget<SettingScopeEnumeration>>;
-  restoring = false;
+  readonly restoring = signal(false);
   @ViewChild("sf")
   readonly sf!: SFComponent;
   schema!: SFSchema;
@@ -99,7 +99,12 @@ export class SettingEditComponent extends RoutedEditComponent<
           ui: {
             widget: "code-editor",
             language: this.isJsonValue(value) ? "json" : "plaintext",
-            change: (text: string) => this.entityForm?.controls.value.setValue(text),
+            change: (text: string) => {
+              const field = this.entityForm?.controls.value;
+              if (!field || field.value === text) return;
+              field.setValue(text);
+              field.markAsDirty();
+            },
           },
         },
       },
@@ -111,64 +116,60 @@ export class SettingEditComponent extends RoutedEditComponent<
 
   resetValue(): void {
     this.sf.reset();
-    this.entityForm?.reset(this.draft.original);
+    this.entityForm?.reset({ value: this.entity?.value });
   }
 
-  async submit(value: Partial<EditSettingRequest>): Promise<void> {
+  readonly save = async (form: GeexTypedFormGroup<SettingEditFormSchema>): Promise<boolean> => {
     const target = this.target;
-    if (!this.entity || !target) return;
+    if (!this.entity || !target || !this.sf?.validator()) return false;
     const original = this.entity.value;
-    let next = value.value;
+    let next = this.sf.value.value;
     if (original == null && next === "") next = null;
     if (this.isJsonValue(original) && typeof next === "string") {
       try {
         next = JSON.parse(next);
       } catch {
         this.msgSrv.error(this.I18N.Settings.invalidJson);
-        return;
+        return false;
       }
     }
     const entity = this.entity;
     const name = entity.name;
-    await this.draft.save(async () => {
-      const result = await this.mutation.run(
-        editSetting,
-        {
-          request: { name, ...target, value: next },
-        },
-        data => data.editSetting?.name === name,
-      );
-      if (!result) return false;
-      entity.value = result.editSetting.value;
-      if (target.scope === SettingScopeEnumeration.Tenant && entity.validScopes.includes(SettingScopeEnumeration.Global)) {
-        entity.canRestoreTenantInheritance = true;
-      }
-      this.msgSrv.success(this.I18N.Settings.editSuccess);
-      await geex.settings.init(true);
-      return true;
-    }, this.fallbackUrl);
-  }
+    const result = await this.mutation.run(
+      editSetting,
+      {
+        request: { name, ...target, value: next },
+      },
+      data => data.editSetting?.name === name,
+    );
+    if (!result) return false;
+    entity.value = result.editSetting.value;
+    form.controls.value.setValue(entity.value);
+    if (target.scope === SettingScopeEnumeration.Tenant && entity.validScopes.includes(SettingScopeEnumeration.Global)) {
+      entity.canRestoreTenantInheritance = true;
+    }
+    this.msgSrv.success(this.I18N.Settings.editSuccess);
+    await geex.settings.init(true);
+    return true;
+  };
 
   async restoreInheritance(): Promise<void> {
     const tenantCode = geex.multiTenant.current()?.code;
-    if (!tenantCode || !this.entity?.canRestoreTenantInheritance || this.draft.dirty || this.draft.pending()) return;
+    if (!tenantCode || !this.entity?.canRestoreTenantInheritance || this.dirty || this.saving || this.restoring()) return;
     const params = this.params();
-    this.restoring = true;
+    this.restoring.set(true);
     try {
-      await this.draft.save(async () => {
-        const result = await this.mutation.run(
-          restoreTenantSettingInheritance,
-          { name: this.name, tenantCode },
-          data => data.restoreTenantSettingInheritance === true,
-        );
-        if (!result) return false;
-        this.msgSrv.success(this.I18N.Settings.editSuccess);
-        await geex.settings.init(true);
-        if (this.params() === params) await this.onRouted(params);
-        return true;
-      }, this.fallbackUrl);
+      const result = await this.mutation.run(
+        restoreTenantSettingInheritance,
+        { name: this.name, tenantCode },
+        data => data.restoreTenantSettingInheritance === true,
+      );
+      if (!result) return;
+      this.msgSrv.success(this.I18N.Settings.editSuccess);
+      await geex.settings.init(true);
+      if (this.params() === params) await this.onRouted(params);
     } finally {
-      this.restoring = false;
+      this.restoring.set(false);
     }
   }
 }

@@ -313,20 +313,12 @@ namespace Geex.Tests.FeatureTests
         }
 
         [Fact]
-        public async Task QueryOrgsCache_AsAnonymous_ShouldReturnEmptyWithoutAuthError()
+        public async Task QueryOrgsCache_AsAnonymous_ShouldRequireAuthentication()
         {
-            var (responseData, responseString) = await AnonymousClient.PostGqlRequest(
-                """
-                query orgsCache {
-                    orgsCache {
-                        id
-                    }
-                }
-                """);
-
-            responseData["errors"].ShouldBeNull(responseString);
-            responseData["data"].ShouldNotBeNull(responseString);
-            responseData["data"]["orgsCache"].AsArray().Count.ShouldBe(0);
+            using var client = AnonymousClient;
+            var (result, _) = await client.PostGqlRequest("{ orgsCache { id } }", ignoreError: true);
+            result["errors"].ShouldNotBeNull()[0]!["extensions"]!["code"]!.GetValue<string>().ShouldBe("AUTH_NOT_AUTHORIZED");
+            (result["data"]?["orgsCache"]).ShouldBeNull();
         }
 
         [Fact]

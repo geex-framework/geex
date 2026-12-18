@@ -1,3 +1,4 @@
+using Geex.Extensions.Identity.Core.Entities;
 using Geex.Extensions.ApprovalFlows;
 using Geex.Extensions.ApprovalFlows.Core.Entities;
 using Geex.Extensions.ApprovalFlows.Core.EventHandlers;
@@ -28,6 +29,33 @@ public class ApprovalFlowsApiTests : TestsBase
 {
     public ApprovalFlowsApiTests(TestApplicationFactory factory) : base(factory)
     {
+    }
+
+    [Fact]
+    public async Task TemplateDeletionRollsBackWhenLaterMutationFails()
+    {
+        using var setup = RootService.CreateScope();
+        var work = setup.ServiceProvider.GetRequiredService<IUnitOfWork>();
+        var template = work.Create(new CreateApprovalFlowTemplateRequest
+        {
+            Name = "退回测试", Description = "删除后出错",
+            ApprovalFlowNodeTemplates = [new ApprovalFlowNodeTemplateData { Name = "审核", AuditUserId = GeexConstants.SuperAdminId }]
+        });
+        await work.SaveChanges();
+        using var client = SuperAdminClient;
+        var (data, _) = await client.PostGqlRequest("""
+            mutation($id: String!) {
+              deleteApprovalFlowTemplate(ids: [$id])
+              createOrg(request: { code: "", name: "无效" }) { id }
+            }
+            """, new { id = template.Id }, ignoreError: true);
+        data["errors"]!.ToString().ShouldContain("createOrg");
+        using (var read = RootService.CreateScope())
+            read.ServiceProvider.GetRequiredService<IUnitOfWork>().Query<ApprovalFlowTemplate>().Any(x => x.Id == template.Id).ShouldBeTrue();
+
+        await client.PostGqlRequest("mutation($id: String!) { deleteApprovalFlowTemplate(ids: [$id]) }", new { id = template.Id });
+        using var check = RootService.CreateScope();
+        check.ServiceProvider.GetRequiredService<IUnitOfWork>().Query<ApprovalFlowTemplate>().Any(x => x.Id == template.Id).ShouldBeFalse();
     }
 
     [Fact]
@@ -83,7 +111,7 @@ public class ApprovalFlowsApiTests : TestsBase
         {
             var uow = scope.ServiceProvider.GetRequiredService<IUnitOfWork>();
             uow.DbContext.DisableDataFilters(typeof(IOrgFilteredEntity), typeof(ITenantFilteredEntity));
-            var creator = await uow.Request(new CreateUserRequest
+            var creator = uow.Create(new CreateUserRequest
             {
                 Username = $"creator_{Guid.NewGuid():N}", IsEnable = true, Password = "Password123!"
             });

@@ -2,9 +2,9 @@ using System;
 using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Linq;
-using System.Text.RegularExpressions;
 using System.Threading;
 using System.Threading.Tasks;
+using Geex.MultiTenant;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.DependencyInjection;
 using MongoDB.Entities;
@@ -12,27 +12,15 @@ using MongoDB.Entities;
 using MoreLinq;
 
 using NetCasbin;
-using NetCasbin.Abstractions;
 using NetCasbin.Model;
 
 namespace Geex.Extensions.Authorization.Core.Casbin
 {
-    public class FieldsSelectFunc : AbstractFunction
-    {
-        public FieldsSelectFunc()
-          : base("fieldMatch")
-        {
-        }
-        private static readonly Regex fieldMatchRegex = new Regex(@"(?<!\w)_(?!\w)");
-
-
-        protected override Delegate GetFunc() => new Func<string, string, bool>((r, p) =>
-            (r.IsNullOrEmpty() && p == "_") || p == r);
-    }
     public class RbacEnforcer : IRbacEnforcer
     {
         private readonly ILogger<RbacEnforcer> _logger;
-        private sealed record Snapshot(Enforcer Engine, IReadOnlySet<string> Disabled);
+        private sealed record Snapshot(Enforcer Engine, IReadOnlySet<string> Disabled,
+            IReadOnlyDictionary<string, string> TenantVersions);
         private volatile Snapshot _policy;
         private Enforcer _innerEnforcer => _policy.Engine;
         private readonly IServiceScopeFactory _scopes;
@@ -51,22 +39,26 @@ namespace Geex.Extensions.Authorization.Core.Casbin
 
         private Snapshot CreateEnforcer()
         {
-            // 全局策略快照保留成员关系. 停用只影响权限继承, 管理端仍可查看成员和已分配的授权.
+            // 停用只影响权限继承, 管理端仍可查看成员和已分配的授权.
             HashSet<string> disabled = [];
-            if (DB.InterfaceCache.ContainsKey(typeof(IAuthRole)))
+            Dictionary<string, string> tenantVersions = [];
+            using (var scope = _scopes.CreateScope())
             {
-                using var scope = _scopes.CreateScope();
                 var work = scope.ServiceProvider.GetRequiredService<IUnitOfWork>();
                 using var _ = work.DbContext.DisableAllDataFilters();
-                disabled = work.Query<IAuthRole>().Where(role => role.IsEnabled == false).Select(role => role.Id).ToHashSet();
+                // Read versions first. A concurrent commit during the subsequent policy load will force a refresh.
+                if (DB.InterfaceCache.ContainsKey(typeof(ITenant)))
+                    tenantVersions = work.Query<ITenant>().Select(t => new { t.Code, t.Revision })
+                        .ToDictionary(t => t.Code, t => t.Revision);
+                if (DB.InterfaceCache.ContainsKey(typeof(IAuthRole)))
+                    disabled = work.Query<IAuthRole>().Where(role => !role.IsEnabled).Select(role => role.Id).ToHashSet();
             }
             var enforcer = new Enforcer(Model.CreateDefaultFromText(ModelText), _adapter);
             enforcer.EnableCache(true);
             enforcer.EnableAutoSave(true);
-            enforcer.AddFunction("fieldMatch", new FieldsSelectFunc());
             enforcer.EnableAutoCleanEnforceCache(true);
             enforcer.AddFunction("roleEnabled", new Func<string, bool>(role => !disabled.Contains(role)));
-            return new Snapshot(enforcer, disabled);
+            return new Snapshot(enforcer, disabled, tenantVersions);
         }
 
         public Model Model => _innerEnforcer.GetModel();
@@ -85,7 +77,7 @@ g2 = _, _
 e = some(where (p.eft == allow))
 
 [matchers]
-m = (p.sub == ""*"" || r.sub == p.sub || (g(r.sub, p.sub) && roleEnabled(p.sub))) && r.obj == p.obj && (p.fields == ""*"" || r.fields == p.fields)
+m = (r.sub == p.sub || (g(r.sub, p.sub) && roleEnabled(p.sub))) && r.obj == p.obj && (p.fields == ""*"" || r.fields == p.fields)
 ";
 
         public bool Enforce(string sub, string mod, string obj, string fields = "")
@@ -94,20 +86,16 @@ m = (p.sub == ""*"" || r.sub == p.sub || (g(r.sub, p.sub) && roleEnabled(p.sub))
             {
                 return true;
             }
-            EnsureCurrentRoles(sub);
-            return this._innerEnforcer.Enforce(sub, mod, obj, fields);
+            var (snapshot, scope) = CurrentPolicy(sub);
+            return scope.Allows(mod, obj, fields) && snapshot.Engine.Enforce(sub, mod, obj, fields);
         }
 
-        public async Task<bool> EnforceAsync(string sub, string mod, string obj, string fields = "")
-        {
-            return this.Enforce(sub, mod, obj, fields);
-        }
+        public Task<bool> EnforceAsync(string sub, string mod, string obj, string fields = "") =>
+            Task.FromResult(Enforce(sub, mod, obj, fields));
 
         /// <inheritdoc />
-        public async Task<bool> EnforceAsync(string sub, AppPermission permission)
-        {
-            return await this.EnforceAsync(sub, permission.Mod, permission.Obj, permission.Field);
-        }
+        public Task<bool> EnforceAsync(string sub, AppPermission permission) =>
+            EnforceAsync(sub, permission.Mod, permission.Obj, permission.Field);
 
         /// <inheritdoc />
         public bool Enforce(string sub, AppPermission permission)
@@ -115,8 +103,32 @@ m = (p.sub == ""*"" || r.sub == p.sub || (g(r.sub, p.sub) && roleEnabled(p.sub))
             return this.Enforce(sub, permission.Mod, permission.Obj, permission.Field);
         }
 
+        private PermissionScope ReadScope(string subject)
+        {
+            using var scope = _scopes.CreateScope();
+            var work = scope.ServiceProvider.GetRequiredService<IUnitOfWork>();
+            using var filters = work.DbContext.DisableAllDataFilters();
+            return PermissionScope.ForSubject(work, subject);
+        }
+
+        private (Snapshot Policy, PermissionScope Scope) CurrentPolicy(string subject)
+        {
+            EnsureCurrentRoles(subject);
+            var snapshot = _policy;
+            var scope = ReadScope(subject);
+            // A different host may have revoked and reopened the same key since our last policy load.
+            if (scope.Tenant is { } tenant && snapshot.TenantVersions.GetValueOrDefault(tenant.Code) != tenant.Revision)
+            {
+                Reload(snapshot);
+                snapshot = _policy;
+            }
+            return (snapshot, scope);
+        }
+
         public async Task SetRoles(string sub, List<string> roles)
         {
+            PermissionSubject.Require(sub);
+            roles.ForEach(PermissionSubject.Require);
             await this._innerEnforcer.DeleteRolesForUserAsync(sub);
 
             foreach (var newRole in roles)
@@ -148,9 +160,12 @@ m = (p.sub == ""*"" || r.sub == p.sub || (g(r.sub, p.sub) && roleEnabled(p.sub))
 
         public async Task SetPermissionsAsync(string sub, IEnumerable<string> permissions)
         {
+            PermissionSubject.Require(sub);
+            var keys = permissions.Distinct().ToList();
+            ReadScope(sub).Require(keys);
             await this._innerEnforcer.DeletePermissionsForUserAsync(sub);
 
-            foreach (var permission in permissions)
+            foreach (var permission in keys)
             {
                 await this._innerEnforcer.AddPermissionForUserAsync(sub,
                 permission.Split('_').Pad(3).Select(x => x ?? "_").ToList());
@@ -160,32 +175,29 @@ m = (p.sub == ""*"" || r.sub == p.sub || (g(r.sub, p.sub) && roleEnabled(p.sub))
         /// <inheritdoc />
         public async Task<bool> AddRolesForUserAsync(string sub, IEnumerable<string> role)
         {
-            return await this._innerEnforcer.AddRolesForUserAsync(sub, role);
+            PermissionSubject.Require(sub);
+            var roles = role.ToList();
+            roles.ForEach(PermissionSubject.Require);
+            return await _innerEnforcer.AddRolesForUserAsync(sub, roles);
         }
 
         /// <inheritdoc />
         public List<string> GetImplicitPermissionsForUser(string sub)
         {
-            EnsureCurrentRoles(sub);
-            var snapshot = _policy;
-            return snapshot.Engine.GetImplicitPermissionsForUser(sub)
-                .Where(rule => rule[0] == sub || !snapshot.Disabled.Contains(rule[0]))
-                .Select(rule => string.Join("_", rule.Skip(1)).Trim('_')).Distinct().ToList();
+            var (snapshot, scope) = CurrentPolicy(sub);
+            var rules = snapshot.Engine.GetImplicitPermissionsForUser(sub)
+                .Where(rule => rule[0] == sub || !snapshot.Disabled.Contains(rule[0]));
+            return scope.Restricted
+                ? PermissionSubject.Sources(rules.Select(rule => (rule[0], rule[2], rule[3])), scope).Keys.ToList()
+                : rules.Select(rule => string.Join("_", rule.Skip(1)).Trim('_')).Distinct().ToList();
         }
 
         public IReadOnlyDictionary<string, string[]> GetPermissionSources(string sub)
         {
-            EnsureCurrentRoles(sub);
-            var snapshot = _policy;
-            var grants = snapshot.Engine.GetImplicitPermissionsForUser(sub).Concat(snapshot.Engine.GetPermissionsForUser("*"))
+            var (snapshot, scope) = CurrentPolicy(sub);
+            return PermissionSubject.Sources(snapshot.Engine.GetImplicitPermissionsForUser(sub)
                 .Where(rule => rule[0] == sub || !snapshot.Disabled.Contains(rule[0]))
-                .ToLookup(rule => (rule[2], rule[3]), rule => rule[0]);
-            // The matcher keys policies by object and field. A cached EnforceEx only returns its decision.
-            return AppPermission.DynamicValues
-                .Select(permission => (permission.Value, Sources: grants[(permission.Obj, permission.Field)]
-                    .Concat(grants[(permission.Obj, "*")]).Distinct().ToArray()))
-                .Where(item => item.Sources.Length != 0)
-                .ToDictionary(item => item.Value, item => item.Sources);
+                .Select(rule => (rule[0], rule[2], rule[3])), scope);
         }
 
         /// <inheritdoc />
@@ -211,11 +223,14 @@ m = (p.sub == ""*"" || r.sub == p.sub || (g(r.sub, p.sub) && roleEnabled(p.sub))
             return snapshot.Engine.GetImplicitRolesForUser(sub).Where(role => !snapshot.Disabled.Contains(role)).ToList();
         }
 
-        public void Reload()
+        public void Reload() => Reload(null);
+
+        private void Reload(Snapshot? stale)
         {
             _refresh.Wait();
             try
             {
+                if (stale != null && !ReferenceEquals(stale, _policy)) return;
                 // The previous model stays usable until the committed snapshot is ready.
                 if (_reloadPending) _logger.LogInformation("Retrying the committed permission refresh.");
                 _policy = CreateEnforcer();

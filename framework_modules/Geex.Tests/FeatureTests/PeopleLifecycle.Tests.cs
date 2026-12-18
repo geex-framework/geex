@@ -72,7 +72,7 @@ public sealed class PeopleLifecycleTests(TestApplicationFactory factory) : Tests
         {
             using var create = RootService.CreateScope();
             var uow = create.ServiceProvider.GetRequiredService<IUnitOfWork>();
-            await uow.Request(new CreateUserRequest { Username = other.Username, PhoneNumber = phone, Password = other.Password });
+            uow.Create(new CreateUserRequest { Username = other.Username, PhoneNumber = phone, Password = other.Password });
             await uow.SaveChanges();
         }
 
@@ -172,7 +172,7 @@ public sealed class PeopleLifecycleTests(TestApplicationFactory factory) : Tests
         var target = Code();
         foreach (var org in new[] { source, other, target }) uow.Attach(new Org(org, org));
         await uow.SaveChanges();
-        var user = await uow.Request(new CreateUserRequest
+        var user = uow.Create(new CreateUserRequest
         {
             Username = Code(), Password = "Password123!".ToMd5(), OrgCodes = [source, other]
         });
@@ -194,7 +194,7 @@ public sealed class PeopleLifecycleTests(TestApplicationFactory factory) : Tests
             uow.Attach(new Org(foreignCode, "另一租户的目标组织"));
             uow.Attach(new Role(foreignCode));
             await uow.SaveChanges();
-            await uow.Request(new CreateUserRequest
+            uow.Create(new CreateUserRequest
             {
                 Username = Code(), Password = "Password123!".ToMd5(), OrgCodes = [source]
             });
@@ -290,7 +290,7 @@ public sealed class PeopleLifecycleTests(TestApplicationFactory factory) : Tests
         {
             var uow = scope.ServiceProvider.GetRequiredService<IUnitOfWork>();
             uow.Query<User>().Any(x => x.Username == first.Username || x.Username == second.Username).ShouldBeFalse();
-            await uow.Request(new CreateUserRequest { Username = second.Username, Password = second.Password });
+            uow.Create(new CreateUserRequest { Username = second.Username, Password = second.Password });
             await uow.SaveChanges();
         }
         var (result, _) = await client.PostGqlRequest(Import, new { request });

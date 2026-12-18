@@ -28,22 +28,12 @@ public class MockSmsSender : ISmsSender
         };
         var rule = _uow.FindMatchingRule(MockTargetEnum.SmsSender, nameof(SendAsync), input);
 
-        if (rule is null)
-        {
-            _uow.Attach(new MockSmsMessage(phoneNumber, templateParams, _currentTenant?.Value?.Code, success: true));
-            await _uow.SaveChanges(cancellationToken);
-            return;
-        }
-
-        await rule.ApplyDelayAsync(cancellationToken);
-        if (rule.Outcome == MockOutcomeEnum.Throw)
-        {
-            _uow.Attach(new MockSmsMessage(phoneNumber, templateParams, _currentTenant?.Value?.Code, success: false, errorMessage: rule.Response?.ToJsonString()));
-            await _uow.SaveChanges(cancellationToken);
-            throw rule.CreateThrowException();
-        }
-
-        _uow.Attach(new MockSmsMessage(phoneNumber, templateParams, _currentTenant?.Value?.Code, success: true));
-        await _uow.SaveChanges(cancellationToken);
+        if (rule != null) await rule.ApplyDelayAsync(cancellationToken);
+        var failed = rule?.Outcome == MockOutcomeEnum.Throw;
+        var tenant = _currentTenant?.Value?.Code;
+        var receipt = new MockSmsMessage(phoneNumber, templateParams, tenant, !failed,
+            failed ? rule!.Response?.ToJsonString() : null);
+        await _uow.SaveMockReceipt(receipt, tenant, cancellationToken);
+        if (failed) throw rule!.CreateThrowException();
     }
 }

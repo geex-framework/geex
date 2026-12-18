@@ -248,7 +248,7 @@ export class GeexUploadWidget extends ControlUIWidget<GeexUploadWidgetSchema> {
           if (!file.uid) return false;
           try {
             await geex.blobStorage.delete({
-              request: { ids: [file.uid], storageType: this.ui.storageType ?? this.defaultStorageType },
+              ids: [file.uid],
             });
           } catch {
             return false;

@@ -12,8 +12,7 @@ public sealed class AuthenticationQuery(IUnitOfWork uow) : QueryExtension<Authen
     protected override void Configure(IObjectTypeDescriptor<AuthenticationQuery> descriptor)
     {
         base.Configure(descriptor);
-        descriptor.Field(x => x.SmsPasswordRecoveryAvailable(default));
-        descriptor.Field(x => x.MySessions()).Authorize();
+        descriptor.Field(x => x.SmsPasswordRecoveryAvailable(default)).AllowAnonymous();
     }
 
     public Task<bool> SmsPasswordRecoveryAvailable(CancellationToken cancellationToken)

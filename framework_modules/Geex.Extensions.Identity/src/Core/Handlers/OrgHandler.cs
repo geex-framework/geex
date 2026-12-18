@@ -52,35 +52,27 @@ namespace Geex.Extensions.Identity.Core.Handlers
         /// <param name="request">The request</param>
         /// <param name="cancellationToken">Cancellation token</param>
         /// <returns>Response from the request</returns>
-        public virtual async Task<IOrg> Handle(CreateOrgRequest request, CancellationToken cancellationToken)
+        public virtual Task<IOrg> Handle(CreateOrgRequest request, CancellationToken cancellationToken)
         {
             var tenant = Uow.ServiceProvider.GetService<ICurrentTenant>()?.Code;
-            var entity = Org.Create(Uow, tenant, request.Code, request.Name, request.OrgType);
-            var userId = request.CreateUserId;
-            // 区域创建者自动拥有Org权限
-            if (!userId.IsNullOrEmpty())
+            IUser? creator = null;
+            if (!string.IsNullOrEmpty(request.CreateUserId))
             {
-                var user = Uow.VisibleUsers(Uow.ServiceProvider.GetRequiredService<ICurrentUser>())
-                    .InTenant(entity.TenantCode).SingleOrDefault(x => x.Id == userId)
+                creator = Uow.VisibleUsers(Uow.ServiceProvider.GetRequiredService<ICurrentUser>())
+                    .InTenant(tenant).SingleOrDefault(x => x.Id == request.CreateUserId)
                     ?? throw new BusinessException(GeexExceptionType.ValidationFailed, message: "用户不存在或不可访问.");
-                await user.AddOrg(entity);
             }
 
-            // 拥有上级Org权限的用户自动获得新增子Org的权限
-            var upperUsers = Uow.Query<User>().InTenant(entity.TenantCode).Where(x => x.OrgCodes.Contains(entity.ParentOrgCode)).ToList();
-            foreach (var upperUser in upperUsers)
-            {
-                await upperUser.AddOrg(entity);
-            }
-
-            return entity;
+            var entity = Org.Create(Uow, tenant, request.Code, request.Name, request.OrgType);
+            creator?.AddOrg(entity);
+            return Task.FromResult<IOrg>(entity);
         }
 
         /// <summary>Handles a request</summary>
         /// <param name="request">The request</param>
         /// <param name="cancellationToken">Cancellation token</param>
         /// <returns>Response from the request</returns>
-        public virtual async Task<bool> Handle(FixUserOrgRequest request, CancellationToken cancellationToken)
+        public virtual Task<bool> Handle(FixUserOrgRequest request, CancellationToken cancellationToken)
         {
             var current = Uow.ServiceProvider.GetRequiredService<ICurrentUser>();
             if (!current.IsSuperAdmin || !string.IsNullOrEmpty(Uow.ServiceProvider.GetService<ICurrentTenant>()?.Code))
@@ -88,22 +80,27 @@ namespace Geex.Extensions.Identity.Core.Handlers
 
             using var _ = Uow.DbContext.DisableAllDataFilters();
             var unassigned = Uow.Query<User>().Where(x => !x.OrgCodes.Any() && !string.IsNullOrEmpty(x.TenantCode)).ToList();
-            foreach (var group in unassigned.GroupBy(x => x.TenantCode!))
+            var repairs = unassigned.GroupBy(x => x.TenantCode!)
+                .Select(group => (Users: group, Root: FindRoot(group.Key))).ToArray();
+            foreach (var (users, existing) in repairs)
             {
                 cancellationToken.ThrowIfCancellationRequested();
-                var tenant = group.Key;
-                var orgs = Uow.Query<Org>().InTenant(tenant);
-                var matches = orgs.Where(x => x.Code == tenant).Take(2).ToList();
-                if (matches.Count == 0)
-                    matches = orgs.Where(x => x.Name == "集团总部").Take(2).ToList();
-                if (matches.Count > 1)
-                    throw new BusinessException(GeexExceptionType.ValidationFailed, message: $"租户 {tenant} 的总部不唯一.");
-                var root = matches.SingleOrDefault() ?? Org.Create(Uow, tenant, tenant, "公司总部", OrgTypeEnum.Default);
-                Uow.RequireOrganizations(tenant, [root.Code]);
-                foreach (var user in group)
-                    await user.AddOrg(root);
+                var root = existing ?? Org.Create(Uow, users.Key, Org.DefaultRootCode, "公司总部", OrgTypeEnum.Default);
+                foreach (var user in users) user.AddOrg(root);
             }
-            return true;
+            return Task.FromResult(true);
+
+            Org? FindRoot(string tenant)
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                var orgs = Uow.Query<Org>().InTenant(tenant);
+                var matches = orgs.Where(x => x.Code == Org.DefaultRootCode).Take(2).ToList();
+                if (matches.Count == 0)
+                    matches = orgs.Where(x => !x.Code.Contains(".")).Take(2).ToList();
+                if (matches.Count == 1) return matches[0];
+                if (matches.Count == 0 && !orgs.Any()) return null;
+                throw new BusinessException(GeexExceptionType.ValidationFailed, message: $"租户 {tenant} 无法确定唯一根组织, 请先核对组织结构.");
+            }
         }
 
         /// <summary>Handles a request</summary>

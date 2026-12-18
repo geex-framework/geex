@@ -18,16 +18,28 @@ mutation setTenantAvailability($code: String!, $isEnabled: Boolean!) {
   setTenantAvailability(request: { code: $code, isEnabled: $isEnabled })
 }
 
-mutation editTenant($code: String!, $name: String!) {
-  editTenant(request: { code: $code, name: $name }) {
+mutation editTenant($request: EditTenantRequest!) {
+  editTenant(request: $request) {
     id
     code
     name
   }
 }
 
-query tenantAssignablePermissions {
-  myPermissions
+query tenantPermissionOptions($code: String) {
+  tenantPermissionOptions(code: $code) {
+    availablePermissions
+    allowedPermissions
+    version
+    requiresConfirmation
+    roles {
+      code
+      name
+      isStatic
+      isEnabled
+      memberCount
+    }
+  }
 }
 
 query tenantImpact($code: String!) {

@@ -1,14 +1,3 @@
-﻿using MediatX;
+namespace Geex.Extensions.Identity.Requests;
 
-namespace Geex.Extensions.Identity.Requests
-{
-    public record SetRoleDefaultRequest : IRequest
-    {
-        public string RoleId { get; set; }
-
-        public SetRoleDefaultRequest(string roleId)
-        {
-            RoleId = roleId;
-        }
-    }
-}
+public sealed record SetRoleDefaultRequest(string RoleId);

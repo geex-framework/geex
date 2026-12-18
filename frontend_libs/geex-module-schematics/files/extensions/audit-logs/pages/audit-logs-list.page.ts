@@ -57,7 +57,6 @@ export class AuditLogsListPage extends RoutedListComponent<AuditLogsListParams, 
 
   batchDelete() {
     return this.batchOperation(
-      "delete",
       geex.auditLogs.documents.deleteAuditLogs,
       (data, count) => Number(data.deleteAuditLogs) === count,
       { title: this.I18N.AuditLogs.confirmDelete },

@@ -1,10 +1,10 @@
 namespace Geex.Extensions.Mocking;
 
-public class MockingCapabilities
+public sealed class MockingCapabilities
 {
-    public bool Enabled { get; set; }
-    public bool WechatWeb { get; set; }
-    public bool Payments { get; set; }
-    public bool Sms { get; set; }
-    public bool Management { get; set; }
+    public bool Enabled { get; init; }
+    public bool WechatWeb { get; init; }
+    public bool Payments { get; init; }
+    public bool Sms { get; init; }
+    public bool Management { get; init; }
 }

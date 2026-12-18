@@ -1,7 +1,7 @@
 using Geex.Extensions.Requests.MultiTenant;
 using Microsoft.Extensions.DependencyInjection;
 using Shouldly;
-using Geex.Abstractions;
+using MongoDB.Entities;
 using Geex.Extensions.MultiTenant.Core.Aggregates.Tenants;
 using Geex.MultiTenant;
 using MongoDB.Bson;
@@ -24,8 +24,8 @@ namespace Geex.Tests.FeatureTests
             var current = scope.ServiceProvider.GetRequiredService<ICurrentTenant>();
             var originalCode = current.Code;
             var originalDetail = current.Detail;
-            var outer = await uow.Request(new CreateTenantRequest { Code = $"outer_{ObjectId.GenerateNewId()}", Name = "Outer" });
-            var inner = await uow.Request(new CreateTenantRequest { Code = $"inner_{ObjectId.GenerateNewId()}", Name = "Inner" });
+            var outer = uow.Create(new CreateTenantRequest { Code = $"outer_{ObjectId.GenerateNewId()}", Name = "Outer" });
+            var inner = uow.Create(new CreateTenantRequest { Code = $"inner_{ObjectId.GenerateNewId()}", Name = "Inner" });
             await uow.SaveChanges();
 
             using (current.Change(outer.Code))
@@ -55,8 +55,8 @@ namespace Geex.Tests.FeatureTests
             var first = firstScope.ServiceProvider.GetRequiredService<IUnitOfWork>();
             var second = secondScope.ServiceProvider.GetRequiredService<IUnitOfWork>();
 
-            await first.Request(new CreateTenantRequest { Code = code, Name = "First" });
-            await second.Request(new CreateTenantRequest { Code = code, Name = "Second" });
+            first.Create(new CreateTenantRequest { Code = code, Name = "First" });
+            second.Create(new CreateTenantRequest { Code = code, Name = "Second" });
             await first.SaveChanges();
             var error = await Should.ThrowAsync<BusinessException>(async () => await second.SaveChanges());
             error.Message.ShouldContain("租户编码已存在");
@@ -86,7 +86,7 @@ namespace Geex.Tests.FeatureTests
                     ExternalInfo = JsonNode.Parse("{\"source\":\"test\"}")
                 };
 
-                var tenant = await uow.Request(request);
+                var tenant = uow.Create(request);
                 await uow.SaveChanges();
 
                 // Assert
@@ -119,7 +119,7 @@ namespace Geex.Tests.FeatureTests
                     ExternalInfo = null
                 };
 
-                await setupUow.Request(createRequest);
+                setupUow.Create(createRequest);
                 await setupUow.SaveChanges();
             }
 
@@ -149,7 +149,7 @@ namespace Geex.Tests.FeatureTests
             var code = $"availability_{ObjectId.GenerateNewId()}";
             using var scope = ScopedService.CreateScope();
             var uow = scope.ServiceProvider.GetRequiredService<IUnitOfWork>();
-            await uow.Request(new CreateTenantRequest { Code = code, Name = "Availability" });
+            uow.Create(new CreateTenantRequest { Code = code, Name = "Availability" });
             await uow.SaveChanges();
 
             foreach (var target in new[] { false, false, true, true })
@@ -170,14 +170,14 @@ namespace Geex.Tests.FeatureTests
             var code = $"duplicate_{ObjectId.GenerateNewId()}";
             using var scope = ScopedService.CreateScope();
             var uow = scope.ServiceProvider.GetRequiredService<IUnitOfWork>();
-            await uow.Request(new CreateTenantRequest { Code = code, Name = "First" });
+            uow.Create(new CreateTenantRequest { Code = code, Name = "First" });
             await uow.SaveChanges();
 
             using var duplicate = ScopedService.CreateScope();
             var second = duplicate.ServiceProvider.GetRequiredService<IUnitOfWork>();
             var error = await Should.ThrowAsync<BusinessException>(async () =>
             {
-                await second.Request(new CreateTenantRequest { Code = code, Name = "Second" });
+                second.Create(new CreateTenantRequest { Code = code, Name = "Second" });
                 await second.SaveChanges();
             });
             error.ExceptionCode.ShouldBe(GeexExceptionType.ValidationFailed.Value);
@@ -235,7 +235,7 @@ namespace Geex.Tests.FeatureTests
                     ExternalInfo = null
                 };
 
-                await setupUow.Request(request);
+                setupUow.Create(request);
                 await setupUow.SaveChanges();
             }
 

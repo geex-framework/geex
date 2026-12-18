@@ -40,6 +40,18 @@ Geex 是一个模块化、业务友好、以绝佳开发体验为终极目标的
 
 ## 11.0.0 破坏性变更
 
+- 后端业务接口默认要求认证. [v11 默认访问规则及匿名清单](https://docs.geexcode.com/docs/main/advanced/extensions/authorization#default-access)适用于 GraphQL 根字段和 ASP.NET Core 端点. 对登录/注册等公开入口逐项使用 `.AllowAnonymous()`. 原有具名权限和数据范围校验继续生效. 自定义注册改用 `services.AddCasbinAuthorization()`.
+- 登录后再加载 `activeSettings` / `usersCache` / `rolesCache` / `orgsCache`. 登录前的 `checkTenant` 返回 `TenantCheckResult`, 只提供 `code` / `name` / `isEnabled`. 更新选择集并按宿主 Schema 重新生成客户端. 本次访问规则变更无需迁移存量数据.
+
+- 授权主体为用户或角色. 读取权限时改用 `IRbacEnforcer.GetPermissions(subject)`. 存量主体为 `*` 的策略不再生效, 升级前请核对需要保留的权限并通过角色或用户分配. 超级管理员的判定方式不变. 用户权限详情移除 `global` 字段.
+- 用 `uow.Create(new CreateUserRequest { ... })` 创建用户, 用 `IUser.AssignRoles` / `IUser.AssignOrgs` 替换角色或组织. 移除 `UserRoleChangeRequest`. 新增子组织会继承父组织的成员, 已有组织不回填. 新建和改值时对同租户手机号/邮箱做业务预检, 并发请求仍可能写入重复值.
+- 创建角色改用 `uow.Create`. 当角色表单同时保存授权时, 在创建或编辑输入的 `allowedPermissions` 中提交权限, 省略表示保持原授权. 内置角色允许调整授权/成员/默认角色. 复制权限到现有角色需要复制与授权权限, 复制为新角色还需要创建权限.
+- GraphQL 沿用 `createTenant`. 将 `allowedPermissions` 从 `initialization` 移至请求顶层. 使用 `uow.Create(CreateTenantRequest)` 创建含静态 `admin` 和 `user` 的租户, 同时初始化管理员和组织时使用 `uow.Request(new ProvisionTenantRequest(tenant, initialization))`. 创建租户及保存权限上限需要支持事务的 MongoDB. 自定义 `ITenant` 实现需提供 `IRevisioned.Revision` 和可空的 `string[]? PermissionLimit`. 未配置的存量租户保留 `null`, 空数组会关闭所有受控业务权限.
+- 宿主通过 `tenantPermissionOptions` 读取[租户权限上限](https://docs.geexcode.com/docs/main/advanced/extensions/multi-tenant#permission-limit). 在 `editTenant` 的 `permissionLimit` 中提交版本和勾选项, 省略时保留原配置. 存量租户无需批量回填. 取消勾选将从所有用户和角色撤销权限, 重开时只追加给 `admin`. 已保存上限的租户需单独开放新增权限.
+- 角色编辑器通过 `roleAssignablePermissions` 读取可分配项. 模板与 Platform 已移除 `AppPermissions` 设置, 数据库旧值保留且不参与读取. 请按目标宿主 Schema 重新生成客户端.
+- 将挂接时的实体校验迁移到 `SaveChanges`. 工作单元异步调用 `IEntity.Validate` 检查最终状态. 即时业务限制放在构造函数或实体方法中. 使用接口挂接实体时, 创建事件按 `Entity<T>` 的实体类型订阅.
+- 单项删除调用实体的 `DeleteAsync`, 批量入口采用 `IHasDeleteMutation<T>` 或 `uow.DeleteAsync<T>(ids)`. 若选择中有缺失或不可见记录, 则服务端应拒绝整批操作. 附件和审计日志删除统一传入 `ids`. 需要多文档原子性时使用支持事务的 MongoDB.
+
 - 自定义模块的选项类由 `GeexModuleOptions<TModule>` 改为继承 `GeexModuleOptions` 并提供公开无参构造. 在 `GeexModule<TModule, TModuleOptions>` 中指定选项类型, 通过 `BindSection` 指定配置节, 默认使用选项类型名. 将服务注册移入 `ConfigureModuleServices`, 自定义初始化钩子通过 `IsModuleEnabled` 判断是否执行. 备份定时开关迁移到 `BackupsModuleOptions.AutomaticEnabled`. [模块配置](https://docs.geexcode.com/docs/main/advanced/extensions/intro#module-activation)
 - 使用[实体审批](framework_modules/Geex.Extensions.ApprovalFlows/README.md)时, 分别为上报/审批/撤回/反审批声明权限. 客户端改用 `approveStatus` 和 `submittable`, 四个操作的 `ids` 变量类型统一为 `[String!]!`, 按实际 Schema 重新生成客户端.
 
@@ -55,7 +67,7 @@ Geex 是一个模块化、业务友好、以绝佳开发体验为终极目标的
 - 角色和组织的多参数更新分别改为 `IRole.UpdateRole(UpdateRoleRequest request)` 和 `IOrg.UpdateOrg(UpdateOrgRequest request)`. 本次变更不调整实体的持久化结构. 迁移项目时检查调用方, 从更新后的宿主 Schema 重新生成操作类型.
 - 当管理端提交 Mutation 时, Apollo 默认拒绝带 GraphQL 错误的结果. 将字符串批量调用迁移到[类型化操作与业务确认](frontend_libs/geex-angular/README.md#saving-and-confirming-changes-in-1100), 并核对[模块注册表和模板名称](frontend_libs/geex-module-schematics/README.md).
 - 新增业务模块时, 使用 [`geex generate`](frontend_libs/geex-module-schematics/README.md) 生成创建/编辑/查询和权限契约. 追加字段沿用同一命令. [采购订单夹具](scripts/testing/fixtures/purchase-order/README.md) 演示在隔离宿主中扩展示例.
-- 列表筛选使用 `search()`, 查询完成后通过 `setPage(params, page)` 更新分页和选中项. 独立编辑页使用 `EditPageLayoutComponent` 显示页头/卡片/操作区, 用 `bindForm(form)` 保存独立快照, 详情和表单分别声明类型. [页面基类](frontend_libs/geex-angular/README.md#routed-lists-and-editors-in-1100)
+- 列表筛选使用 `search()`, 查询完成后通过 `setPage(params, page)` 更新分页和选中项. 独立编辑页分别声明详情与表单类型. 由 `EditPageLayoutComponent` 接收表单和保存函数, 按 `form.dirty` 保护未保存输入, 用 `form.getChanges()` 生成编辑差量. [页面基类](frontend_libs/geex-angular/README.md#routed-lists-and-editors-in-1100)
 - GraphQL 递归检查已传入的子对象和列表元素上的 `[Validate]` 规则. 父字段无需重复标注. 若第二个成员的邮箱不符合规则, 则 `errors[].extensions.fieldPath` 指向 `argument 'input'.members[1].email`. 可选子对象省略时跳过子字段检查.
 - 泛型校验按输入的实际数值类型或列表元素类型绑定. 省略可选参数时采用规则工厂的默认值. 例如 `[Validate(nameof(ValidateRule.Range), [1, 10])]` 可分别校验整数和小数. `ValidateRule.ChinesePhone()` 与 `ChinesePhoneNumberType` 都要求 11 位 ASCII 数字和有效号段.
 - `GEEX011` 以 Info 提示直接使用 `Optional<T>.Value` 覆盖属性的写法. CodeFix 加上 `HasValue` 条件, 显式置空的校验仍由业务操作处理.
@@ -63,6 +75,7 @@ Geex 是一个模块化、业务友好、以绝佳开发体验为终极目标的
 
 ## 仓库文档
 
+- [项目决策记录](docs/项目决策记录.md) 按主题说明技术选择/理由和适用版本.
 - 开发指南: [项目结构与实体 partial 约定](https://docs.geexcode.com/docs/main/getting-started/project-structure).
 - 公共能力: [Enumeration API](docs/enumeration.md) / [MongoDB 查询](framework_modules/Geex.MongoDB.Entities/README.md).
 - 模块与前端: [BlobStorage](framework_modules/Geex.Extensions.BlobStorage/README.md) / [Backups](framework_modules/Geex.Extensions.Backups/README.md) / [BackgroundJob](framework_modules/Geex.Extensions.BackgroundJob/README.md) / [Geex Angular](frontend_libs/geex-angular/README.md).

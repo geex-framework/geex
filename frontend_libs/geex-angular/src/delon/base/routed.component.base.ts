@@ -1,6 +1,6 @@
 import { Location } from "@angular/common";
 import { ChangeDetectorRef, Injectable, WritableSignal, effect, inject, signal } from "@angular/core";
-import { FormBuilder, FormControl } from "@angular/forms";
+import { FormBuilder, FormControl, type TypedFormGroup } from "@angular/forms";
 import { ActivatedRoute, Params } from "@angular/router";
 import { ReuseTabService } from "@delon/abc/reuse-tab";
 import { LoadingService } from "@delon/abc/loading";
@@ -10,7 +10,6 @@ import rison from "../../rison";
 
 import { GeexTabService, isRouteActive } from "../router/geex-tab.service";
 import { BusinessComponentBase } from "./business.component.base";
-import { GeexTypedFormGroup } from "../types";
 
 function geexIsEqual(a: unknown, b: unknown): boolean {
   if (Object.is(a, b)) {
@@ -44,7 +43,7 @@ export type RouteParams = {
 export abstract class RoutedComponent<TParams extends {}> extends BusinessComponentBase<TParams> {
   abstract routeParamsMappings: RouteParamsMappings<TParams>;
   defaultParams!: TParams;
-  paramsForm!: GeexTypedFormGroup<TParams>;
+  paramsForm!: TypedFormGroup<TParams>;
   declare params: WritableSignal<TParams>;
   title = signal<string | undefined>(undefined);
   protected cdr = inject(ChangeDetectorRef);
@@ -116,10 +115,10 @@ export abstract class RoutedComponent<TParams extends {}> extends BusinessCompon
 
   protected afterOnRouted(_params: TParams): void | Promise<void> {}
 
-  protected buildParamsForm(defaults: TParams): GeexTypedFormGroup<TParams> {
+  protected buildParamsForm(defaults: TParams): TypedFormGroup<TParams> {
     return this.fb.group(
       Object.fromEntries(Object.entries(defaults).map(x => [x[0], new FormControl(x[1])])),
-    ) as GeexTypedFormGroup<TParams>;
+    ) as TypedFormGroup<TParams>;
   }
 
   protected decodeQueryParam(raw: string, defaultValue?: unknown, type?: "string"): unknown {

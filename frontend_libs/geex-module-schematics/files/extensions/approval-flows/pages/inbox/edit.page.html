@@ -1,7 +1,7 @@
 <edit-page-layout [title]="I18N.ApprovalFlows.inboxEditTitle" [recordName]="flow?.name"
                   [recordUrl]="'/approval-flows/inbox/' + id" parentUrl="/approval-flows/inbox"
-                  [loading]="loadState() === 'loading'" [disabled]="loadState() !== 'ready' || form.invalid || !nodes.length"
-                  [saving]="saving()" (back)="cancel()" (save)="submit()">
+                  [loading]="loadState() === 'loading'" [disabled]="loadState() !== 'ready' || !nodes.length"
+                  [form]="form" [saveAction]="save" (back)="close()" (saved)="onSaved()">
   <ng-template #headerTags>
     @if (flow; as current) {
       @let status = headerStatus(current.status, I18N.ApprovalFlows);

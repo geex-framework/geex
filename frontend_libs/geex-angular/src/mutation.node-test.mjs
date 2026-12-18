@@ -16,6 +16,11 @@ const modalSource = fs.readFileSync(new URL("./delon/base/form-modal.ts", import
 vm.runInNewContext(ts.transpileModule(modalSource, { compilerOptions: { module: ts.ModuleKind.CommonJS } }).outputText,
   { exports: forms, require: () => ({ escape: s => s }) });
 
+const changes = {};
+const changesSource = fs.readFileSync(new URL("./extensions/form-changes.ts", import.meta.url), "utf8");
+vm.runInNewContext(ts.transpileModule(changesSource, { compilerOptions: { module: ts.ModuleKind.CommonJS } }).outputText,
+  { exports: changes, require: () => ({ isEqual }) });
+
 const source = fs.readFileSync(new URL("./mutation.ts", import.meta.url), "utf8");
 const javascript = ts.transpileModule(source, {
   compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS },
@@ -49,6 +54,7 @@ function setup() {
   };
   const modules = {
     "./delon/base/form-modal": forms,
+    "./extensions/form-changes": changes,
     "./delon/tokens": { GEEX_I18N: dict.geexI18nPacks["zh-cn"] },
     "@angular/core": { inject: service => service, signal },
     "apollo-angular": { Apollo: apollo },
@@ -149,18 +155,29 @@ describe("enterprise form submissions", () => {
 
   it("presents the complete record name as text in the batch confirmation", async () => {
     const { action, modal, calls } = setup();
-    const pending = action.confirmBatch("delete", [{ id: "one" }], {}, () => true, "删除 <QA>&$&B?");
+    const pending = action.confirmBatch([{ id: "one" }], {}, () => true, "删除 <QA>&$&B?");
     assert.equal(modal.options.nzTitle, "删除 &lt;QA&gt;&amp;$&amp;B?");
     await modal.close(false);
     assert.equal(await pending, false);
     assert.equal(calls.length, 0);
   });
 
+  it("does not infer a business rule from a column named approveStatus", async () => {
+    const { action, apollo, modal, calls } = setup();
+    apollo.result = of({ data: { deleted: true } });
+    const pending = action.confirmBatch([{ id: "one", approveStatus: "Submitted" }, { id: "one" }],
+      {}, (data, count) => data.deleted && count === 1, "Remove?");
+    assert.equal(modal.options?.nzTitle, "Remove?");
+    await modal.close(true);
+    assert.equal(await pending, true);
+    assert.deepEqual([...calls[0].variables.ids], ["one"]);
+  });
+
   it("uses one document for single and batch, rejects invalid selection, cancellation and short counts", async () => {
     const { action, apollo, modal, calls } = setup();
     const document = { kind: "Document" };
-    const submit = rows => action.confirmBatch("delete", rows, document, (data, count) => data.deleted === count, "Delete?");
-    for (const selection of [[], [{}], [{ id: "one" }, { id: "two", approveStatus: "Submitted" }]]) {
+    const submit = rows => action.confirmBatch(rows, document, (data, count) => data.deleted === count, "Delete?");
+    for (const selection of [[], [{}], [{ id: "one" }, { id: "  " }]]) {
       assert.equal(await submit(selection), false);
     }
     const cancelled = submit([{ id: "one" }]);

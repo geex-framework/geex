@@ -19,17 +19,32 @@ public class MockingModule : GeexModule<MockingModule, MockingModuleOptions>
     {
         context.Services.AddHttpContextAccessor();
         context.Services.TryAddTransient(typeof(LazyService<>));
+    }
 
-        context.Services.DecorateRegistered<IWechatApiClient>((sp, inner) =>
+    public override void PostConfigureServices(ServiceConfigurationContext context)
+    {
+        base.PostConfigureServices(context);
+        if (!IsModuleEnabled) return;
+
+        var wechat = context.Services.DecorateRegistered<IWechatApiClient>((sp, inner) =>
             new MockWechatApiClient(inner, sp.GetRequiredService<IUnitOfWork>()));
 
-        context.Services.DecorateRegistered<ISmsSender>((sp, inner) =>
+        var sms = context.Services.DecorateRegistered<ISmsSender>((sp, inner) =>
             new MockSmsSender(inner, sp.GetRequiredService<IUnitOfWork>(), sp.GetService<LazyService<ICurrentTenant>>()));
 
-        context.Services.DecorateRegistered<IPaymentProvider>((sp, inner) =>
+        var payments = context.Services.DecorateRegistered<IPaymentProvider>((sp, inner) =>
             new MockPaymentProvider(inner, sp.GetRequiredService<IUnitOfWork>(), sp.GetRequiredService<IHttpContextAccessor>(), sp.GetService<LazyService<ICurrentTenant>>()));
 
         context.Services.DecorateRegistered<IExternalTenantSyncProvider>((sp, inner) =>
             new MockExternalTenantSyncProvider(inner, sp.GetRequiredService<IUnitOfWork>()));
+
+        context.Services.AddSingleton(new MockingCapabilities
+        {
+            Enabled = true,
+            Management = true,
+            WechatWeb = wechat,
+            Sms = sms,
+            Payments = payments,
+        });
     }
 }

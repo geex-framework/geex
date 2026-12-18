@@ -4,8 +4,8 @@ import { it } from "node:test";
 import vm from "node:vm";
 import ts from "typescript";
 import "@angular/compiler";
-import { FormControl, FormGroup } from "@angular/forms";
-import { DefaultUrlSerializer } from "@angular/router";
+import { AbstractControl, FormBuilder, FormControl, FormGroup, Validators } from "@angular/forms";
+import { ActivatedRouteSnapshot, DefaultUrlSerializer } from "@angular/router";
 import { match } from "ts-pattern";
 import rison from "../../rison/rison.js";
 import { addDays, startOfDay } from "date-fns";
@@ -18,7 +18,7 @@ function load(file, stubs) {
     compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS, experimentalDecorators: true },
   });
   const exports = {};
-  vm.runInNewContext(outputText, { exports, require: () => stubs });
+  vm.runInNewContext(outputText, { exports, Object, require: () => stubs });
   return exports;
 }
 
@@ -27,10 +27,19 @@ const { geexI18nPacks } = load("../../i18n/geex-i18n-packs.ts");
 const { isRouteActive } = load("../router/geex-tab.service.ts", { Injectable: () => type => type });
 const { GeexListSelection } = load("./list-selection.ts", { signal, computed, isEqual });
 
+const changes = load("../../extensions/form-changes.ts", { cloneDeep, isEqual });
+load("../../extensions/angular.extension.ts", { ...changes, Router: class {}, signal, ActivatedRouteSnapshot, AbstractControl, FormBuilder, FormControl });
+const { EditPageLayoutComponent } = load("../layout/edit-page-layout.component.ts", {
+  ...changes, Component: () => type => type, GeexPageLayout: class {}, ViewEncapsulation,
+  inject: token => token ?? {}, viewChild: () => () => undefined, DestroyRef: { destroyed: false },
+  signal, computed, input: Object.assign(signal, { required: () => signal(undefined) }),
+  output: () => ({ emit() {} }), afterRenderEffect() {},
+});
+
 function page(kind, invalidation, dictionary = geexI18nPacks["zh-cn"]) {
   const { confirmDiscard } = load("./form-modal.ts", { escape });
   const exports = load(`./routed-${kind}.component.base.ts`, {
-    RoutedComponent: class {}, GeexListSelection, signal, computed, cloneDeep, confirmDiscard, isEqual, addDays, startOfDay, isRouteActive,
+    RoutedComponent: class {}, ...changes, viewChild: () => () => undefined, GeexListSelection, signal, computed, cloneDeep, confirmDiscard, isEqual, addDays, startOfDay, isRouteActive,
     Component: () => type => type, takeUntilDestroyed: () => {},
     ListInvalidation: "list", GeexTabPolicy: "policy", GEEX_I18N: "dictionary",
     inject: token => token === "dictionary" ? dictionary
@@ -39,12 +48,18 @@ function page(kind, invalidation, dictionary = geexI18nPacks["zh-cn"]) {
   });
   const Page = exports.RoutedListComponent ?? exports.RoutedEditComponent;
   const instance = new Page();
-  if (instance.draft) {
-    const root = { children: [instance.draft.route] };
-    instance.draft.router = { routerState: { root }, currentNavigation: () => null };
-    instance.draft.reuse = { get: () => ({ title: { text: "新建任务" } }) };
+  if (kind === "edit") {
+    instance.I18N = dictionary;
+    instance.route = { children: [] };
+    instance.router = {
+      routerState: { root: { children: [instance.route] } }, currentNavigation: () => null,
+      createUrlTree: ([path]) => path, serializeUrl: path => path,
+    };
+    instance.params = signal({});
+    instance.reuseTabSrv = { get: () => ({ title: { text: "新建任务" } }) };
     instance.closed = [];
-    instance.draft.tabs = { closeCurrent: options => instance.closed.push(options) };
+    instance.tabs = { closeCurrent: options => instance.closed.push(options) };
+    instance.beforeOnRouted();
   }
   return instance;
 }
@@ -333,12 +348,22 @@ it("keeps typed Rison booleans, numbers, objects, arrays and dates on a shared l
   assert.deepEqual({ ...restored }, filters);
 });
 
-function editorWithForm(dictionary) {
-  const editor = page("edit", undefined, dictionary);
-  const form = { value: { lines: [{ qty: 1 }] }, marked: 0, markAsPristine() { this.marked++; } };
+function layoutFor(editor, form) {
+  const layout = new EditPageLayoutComponent();
+  layout.form.set(form);
+  layout.saved.emit = () => editor.onSaved();
+  editor.layout = () => layout;
+  return layout;
+}
+
+function editorWithForm(dictionary, invalidation) {
+  const editor = page("edit", invalidation, dictionary);
+  const form = new FormBuilder().build({ lines: new FormControl([{ qty: 1 }]) });
   editor.bindForm(form);
   form.value.lines[0].qty = 2;
-  return { editor, draft: editor.draft, form };
+  form.controls.lines.markAsDirty();
+  const layout = layoutFor(editor, form);
+  return { editor, form, layout };
 }
 
 function tabWorkspace() {
@@ -365,12 +390,12 @@ function tabWorkspace() {
     Router: router, Location: { getState: () => ({}) }, ReuseTabService: reuse, GeexTabPolicy: { key: url => url }, inject: token => token,
   });
   function add(url, allow, dirty = true) {
-    const draft = { dirty, pending: () => false, canLeave: () => {
+    const editor = { dirty, saving: false, canLeave: () => {
       assert.equal(router.url, url);
       return allow;
     } };
-    items.push({ url, closable: true, _handle: { componentRef: { instance: { draft } } } });
-    return draft;
+    items.push({ url, closable: true, _handle: { componentRef: { instance: editor } } });
+    return editor;
   }
   return { tabs: new GeexTabService(), router, visits, origin, add, reuse };
 }
@@ -406,7 +431,7 @@ it("a late missing-record response closes only its clean detached editor", async
   assert.ok(reuse.get(origin));
 });
 
-it("leaves a new instance at the same URL and a modified detached draft untouched", async () => {
+it("leaves a new instance at the same URL and a modified detached form untouched", async () => {
   const { editor, router, origin, url, visits, reuse } = loadingEditor();
   router.routerState.root.children = [{ snapshot: {}, children: [] }];
   reuse.get(url)._snapshot = router.routerState.root.children[0].snapshot;
@@ -414,20 +439,22 @@ it("leaves a new instance at the same URL and a modified detached draft untouche
   assert.ok(reuse.get(url));
   router.url = origin;
   reuse.get(url)._snapshot = editor.route.snapshot;
-  const form = { name: "loaded" };
-  editor.draft.bind(() => form);
-  form.name = "changed";
+  const form = new FormBuilder().build({ name: "original" });
+  editor.bindForm(form);
+  form.controls.name.setValue("changed");
+  form.controls.name.markAsDirty();
   await editor.close();
   assert.ok(reuse.get(url));
-  assert.equal(editor.draft.dirty, true);
+  assert.equal(editor.dirty, true);
   assert.deepEqual(visits, []);
 });
 
 it("an automatic close leaves a clean background editor with an in-flight save alone", async () => {
   const { editor, router, origin, url, visits, reuse } = loadingEditor();
   const pending = Promise.withResolvers();
-  editor.draft.bind(() => ({ name: "loaded" }));
-  const saved = editor.draft.save(() => pending.promise, "/list");
+  const layout = layoutFor(editor, new FormBuilder().build({ name: "loaded" }));
+  layout.saveAction.set(() => pending.promise);
+  const saved = layout.submit();
   router.url = origin;
   router.routerState.root.children = [{ children: [] }];
   await editor.close();
@@ -437,17 +464,18 @@ it("an automatic close leaves a clean background editor with an in-flight save a
   await saved;
 });
 
-it("preserves an active draft after blocked back navigation and then returns to its exact origin", async () => {
+it("preserves an active form after blocked back navigation and then returns to its exact origin", async () => {
   const { tabs, editor, router, url, origin, visits, reuse } = loadingEditor();
   tabs.location = { getState: () => ({ geexTab: { url, origin: { key: origin, url: origin } } }) };
-  const form = { name: "original" };
-  editor.draft.bind(() => form);
-  form.name = "changed";
+  const form = new FormBuilder().build({ name: "original" });
+  editor.bindForm(form);
+  form.controls.name.setValue("changed");
+  form.controls.name.markAsDirty();
   router.blocked = origin;
   await editor.close();
   assert.equal(router.url, url);
   assert.ok(reuse.get(url));
-  assert.equal(editor.draft.dirty, true);
+  assert.equal(editor.dirty, true);
   router.blocked = undefined;
   await editor.close();
   assert.equal(router.url, origin);
@@ -493,7 +521,7 @@ it("keeps normal fallback navigation for an active editor with a missing record"
   assert.equal(reuse.get(url), undefined);
 });
 
-it("closes a clean tab in place and returns from a confirmed draft to the exact initiating URL", async () => {
+it("closes a clean tab in place and returns after a confirmed discard to the exact initiating URL", async () => {
   const { tabs, visits, origin, add, reuse } = tabWorkspace();
   add("/clean", false, false);
   add("/edit", true);
@@ -504,7 +532,7 @@ it("closes a clean tab in place and returns from a confirmed draft to the exact 
   assert.equal(reuse.get("/edit"), undefined);
 });
 
-it("stops bulk close on the first cancellation and keeps the remaining drafts", async () => {
+it("stops bulk close on the first cancellation and keeps the remaining forms", async () => {
   const { tabs, router, origin, add, reuse } = tabWorkspace();
   add("/a", true);
   add("/b", false);
@@ -512,6 +540,41 @@ it("stops bulk close on the first cancellation and keeps the remaining drafts", 
   assert.equal(await tabs.closeOthers(origin, true), false);
   assert.equal(router.url, "/b");
   assert.deepEqual(reuse.items.map(item => item.url), [origin, "/b", "/c"]);
+});
+
+it("only skips leave confirmation for a real switch to a reusable tab", async () => {
+  let navigation;
+  const router = {
+    url: "/edit", routerState: { snapshot: {} }, currentNavigation: () => navigation,
+    events: { pipe: () => ({ subscribe() {} }) },
+    async navigateByUrl(url, extras) { navigation = { extras }; return true; },
+  };
+  const bindings = {
+    Router: router, ReuseTabService: class {}, GeexTabPolicy: { key: url => url }, RouteReuseStrategy: { shouldDetach: x => x.cache },
+    Injectable: () => type => type, inject: token => token, takeUntilDestroyed() {}, geexTabKey: url => url,
+  };
+  const tab = load("../router/geex-tab.service.ts", bindings);
+  const service = new tab.GeexTabService();
+  service.reuse = { get: () => null };
+  await service.activate("/other");
+  const editor = { canLeave: () => false };
+  assert.equal(await tab.canLeaveGeexEdit(editor, { cache: true }), true);
+  assert.equal(await tab.canLeaveGeexEdit(editor, { cache: false }), false);
+  navigation = { extras: {} };
+  assert.equal(await tab.canLeaveGeexEdit(editor, { cache: true }), false);
+  editor.canLeave = () => true;
+  assert.equal(await tab.canLeaveGeexEdit(editor, { cache: true }), true);
+  assert.equal(navigation.extras.closeCurrentTab, true);
+  const { GeexReuseTabService } = load("../router/geex-reuse-tab.service.ts", { ...bindings, ...tab });
+  const reuse = Object.assign(Object.create(GeexReuseTabService.prototype), {
+    getUrl: snapshot => snapshot.url, policy: { resolve: () => ({ reuse: "full" }) },
+  });
+  const root = { component: class {}, routeConfig: null };
+  const from = { component: class {}, routeConfig: { path: "edit" }, url: "/edit" };
+  const record = { ...from, routeConfig: { path: "edit/:id" }, url: "/edit/id" };
+  assert.equal(reuse.shouldReuseRoute({ ...root }, root), true);
+  assert.equal(reuse.shouldReuseRoute(record, from), false);
+  assert.equal(reuse.shouldReuseRoute({ ...record, url: "/edit/other" }, record), false);
 });
 
 it("allows a newly opened editor at the last closed URL to detach while respecting exclusions", () => {
@@ -530,27 +593,27 @@ it("allows a newly opened editor at the last closed URL to detach while respecti
   assert.equal(service.can({ url: "/edit" }), false);
 });
 
-it("retains a draft if either navigation fails or a different editor takes its place", async () => {
+it("retains an editor if either navigation fails or a different editor takes its place", async () => {
   const { tabs, router, origin, add, reuse } = tabWorkspace();
-  const draft = add("/edit", true);
+  const editor = add("/edit", true);
   router.blocked = "/edit";
-  draft.canLeave = () => assert.fail("must activate before prompting");
+  editor.canLeave = () => assert.fail("must activate before prompting");
   assert.equal(await tabs.close("/edit"), false);
   router.blocked = origin;
-  draft.canLeave = () => true;
+  editor.canLeave = () => true;
   assert.equal(await tabs.close("/edit"), false);
   assert.ok(reuse.get("/edit"));
   router.blocked = undefined;
   router.url = origin;
-  draft.canLeave = () => { reuse.get("/edit")._handle = null; return true; };
+  editor.canLeave = () => { reuse.get("/edit")._handle = null; return true; };
   assert.equal(await tabs.close("/edit"), false);
   assert.ok(reuse.get("/edit"));
 });
 
 it("prompts once and retains nested edits until the router actually leaves", async () => {
-  const { draft, form } = editorWithForm();
+  const { editor, form } = editorWithForm();
   let prompts = 0;
-  draft.modal = { confirm: dialog => {
+  editor.nzModalSrv = { confirm: dialog => {
     prompts++;
     assert.equal(dialog.nzTitle, "新建任务有尚未保存的更改");
     assert.equal(dialog.nzContent, "放弃更改后, 已填写的内容将丢失.");
@@ -561,33 +624,33 @@ it("prompts once and retains nested edits until the router actually leaves", asy
     assert.equal(dialog.nzOkDanger, true);
     dialog.nzOnCancel();
   } };
-  assert.deepEqual(await Promise.all([draft.canLeave(), draft.canLeave()]), [false, false]);
+  assert.deepEqual(await Promise.all([editor.canLeave(), editor.canLeave()]), [false, false]);
   assert.equal(prompts, 1);
-  draft.modal = { confirm: dialog => dialog.nzOnOk() };
-  assert.equal(await draft.canLeave(), true);
+  editor.nzModalSrv = { confirm: dialog => dialog.nzOnOk() };
+  assert.equal(await editor.canLeave(), true);
   assert.equal(form.value.lines[0].qty, 2);
-  assert.equal(draft.original.lines[0].qty, 1);
+  assert.equal(form.getChanges().lines[0].qty, 2);
 });
 
-it("can prompt a standalone draft without a tab provider", async () => {
-  const { draft } = editorWithForm();
-  draft.reuse = null;
-  draft.modal = { confirm: dialog => {
+it("can prompt a standalone editor without a tab provider", async () => {
+  const { editor } = editorWithForm();
+  editor.reuseTabSrv = null;
+  editor.nzModalSrv = { confirm: dialog => {
     assert.equal(dialog.nzTitle, "当前页面有尚未保存的更改");
     dialog.nzOnCancel();
   } };
-  assert.equal(await draft.canLeave(), false);
+  assert.equal(await editor.canLeave(), false);
 });
 
-it("reads the current dictionary again when reopening the same draft confirmation", async () => {
+it("reads the current dictionary again when reopening the same editor confirmation", async () => {
   let pack = geexI18nPacks["zh-cn"];
-  const { draft } = editorWithForm({ get Geex() { return pack.Geex; } });
-  draft.reuse = null;
+  const { editor } = editorWithForm({ get Geex() { return pack.Geex; } });
+  editor.reuseTabSrv = null;
   const dialogs = [];
-  draft.modal = { confirm: dialog => { dialogs.push(dialog); dialog.nzOnCancel(); } };
-  await draft.canLeave();
+  editor.nzModalSrv = { confirm: dialog => { dialogs.push(dialog); dialog.nzOnCancel(); } };
+  await editor.canLeave();
   pack = geexI18nPacks["en-us"];
-  await draft.canLeave();
+  await editor.canLeave();
   assert.equal(dialogs[0].nzTitle, "当前页面有尚未保存的更改");
   assert.equal(dialogs[1].nzTitle, "This page has unsaved changes");
   assert.equal(dialogs[1].nzContent, "Discarding these changes will erase your input.");
@@ -597,119 +660,134 @@ it("reads the current dictionary again when reopening the same draft confirmatio
 
 it("keeps tab names literal when the host moves the page placeholder", async () => {
   const labels = { ...geexI18nPacks["en-us"].Geex.editDraft, unsavedTitle: "Unsaved changes in {page}" };
-  const { draft } = editorWithForm({ Geex: { editDraft: labels } });
-  draft.reuse = { get: () => ({ title: { text: "<Plan> $&" } }) };
-  draft.modal = { confirm: dialog => {
+  const { editor } = editorWithForm({ Geex: { editDraft: labels } });
+  editor.reuseTabSrv = { get: () => ({ title: { text: "<Plan> $&" } }) };
+  editor.nzModalSrv = { confirm: dialog => {
     assert.equal(dialog.nzTitle, "Unsaved changes in &lt;Plan&gt; $&amp;");
     dialog.nzOnCancel();
   } };
-  assert.equal(await draft.canLeave(), false);
+  assert.equal(await editor.canLeave(), false);
 });
 
-it("reads the host's pending message while a save is running", async () => {
-  const { draft } = editorWithForm({ Geex: { editDraft: { saving: "同步中" } } });
+it("uses Angular dirty for a reverted edit and compares only normalized, supplied fields", () => {
+  const form = new FormBuilder().build({ name: "A", note: "old", count: 2, done: true, optional: "previous" });
+  form.controls.name.setValue("B");
+  form.controls.name.markAsDirty();
+  form.controls.name.setValue("A");
+  assert.equal(form.dirty, true);
+  assert.deepEqual({ ...form.getChanges() }, {});
+  form.patchValue({ name: " A ", note: "", count: 0, done: false, optional: undefined });
+  const project = value => ({ ...value, name: value.name.trim(), note: value.note || null });
+  assert.deepEqual({ ...form.getChanges(project) }, { note: null, count: 0, done: false });
+  assert.equal(form.getChanges().name, " A ");
+  assert.equal(form.dirty, true);
+});
+
+it("blocks saving invalid or pending forms and keeps disabled controls unchanged", async () => {
+  const { form, layout, editor } = editorWithForm();
+  form.addControl("name", new FormControl("", Validators.required));
+  form.addControl("fixed", new FormControl({ value: 4, disabled: true }));
+  layout.saveAction.set(() => assert.fail("must not submit"));
+  await layout.submit();
+  form.controls.name.setValue("ok");
+  form.markAsPending();
+  await layout.submit();
+  form.updateValueAndValidity();
+  layout.disabled.set(true);
+  await layout.submit();
+  layout.disabled.set(false);
+  layout.saveAction.set(async () => true);
+  await layout.submit();
+  assert.equal(form.controls.fixed.disabled, true);
+  assert.equal(editor.closed.length, 1);
+});
+
+it("prevents duplicate saves and prompts with the active dictionary during the request", async () => {
+  const { editor, layout, form } = editorWithForm({ Geex: { editDraft: { saving: "同步中" } } });
   const messages = [];
-  draft.message = { info: text => messages.push(text) };
+  editor.msgSrv = { info: text => messages.push(text) };
   const done = Promise.withResolvers();
-  const request = draft.save(() => done.promise, "/list");
-  assert.equal(await draft.canLeave(), false);
+  let submissions = 0;
+  layout.saveAction.set(current => {
+    submissions++;
+    assert.equal(current, form);
+    return done.promise;
+  });
+  const request = layout.submit();
+  assert.equal(editor.saving, true);
+  await layout.submit();
+  assert.equal(submissions, 1);
+  assert.equal(await editor.canLeave(), false);
+  assert.deepEqual(messages, ["同步中"]);
   done.resolve(false);
   await request;
-  assert.deepEqual(messages, ["同步中"]);
-});
-
-it("commits only the submitted snapshot and keeps changes made during a pending save", async () => {
-  const { editor, draft, form } = editorWithForm();
-  const done = Promise.withResolvers();
-  const request = draft.save(async (value, original) => {
-    assert.equal(original.lines[0].qty, 1);
-    await done.promise;
-    assert.equal(value.lines[0].qty, 2);
-    return true;
-  }, "/list");
-  form.value.lines[0].qty++;
-  const messages = [];
-  draft.message = { info: text => messages.push(text) };
-  assert.equal(await draft.canLeave(), false);
-  assert.deepEqual(messages, ["正在保存, 请稍候."]);
-  await draft.save(() => assert.fail("double submission"), "/list");
-  done.resolve();
-  await request;
-  assert.equal(draft.original.lines[0].qty, 2);
-  assert.equal(draft.dirty, true);
-  assert.equal(form.marked, 1);
+  assert.equal(editor.saving, false);
+  assert.equal(editor.dirty, true);
+  assert.equal(form.getChanges().lines[0].qty, 2);
   assert.equal(editor.closed.length, 0);
-  await draft.save(async () => false, "/list");
-  assert.equal(draft.dirty, true);
-  await draft.save(async () => true, "/list");
-  assert.equal(editor.closed[0].fallbackUrl, "/list");
-  assert.equal(editor.closed[0].refreshOrigin, true);
-  assert.equal(draft.dirty, false);
-});
-
-it("commits only confirmed fields after a partial save and notifies the original list", async () => {
-  const { editor, draft, form } = editorWithForm();
-  const affected = [];
-  draft.lists = { originKey: "/roles", saved: { next: key => affected.push(key) } };
-  const done = Promise.withResolvers();
-  form.value.name = "new";
-  const request = draft.save(() => done.promise, "/list");
-  draft.lists.originKey = "/other";
-  form.value.lines[0].qty = 3;
-  const saved = { name: "new", lines: [{ qty: 1 }] };
-  done.resolve({ saved });
-  await request;
-  saved.lines[0].qty = 99;
-  assert.deepEqual(draft.original, { name: "new", lines: [{ qty: 1 }] });
-  assert.deepEqual(affected, ["/roles"]);
-  assert.equal(form.value.lines[0].qty, 3);
-  assert.equal(draft.dirty, true);
-  assert.equal(form.marked, 1);
-  assert.equal(draft.pending(), false);
+  layout.saveAction.set(async () => { throw new Error("transport"); });
+  await assert.rejects(layout.submit(), /transport/);
+  assert.equal(editor.saving, false);
+  assert.equal(editor.dirty, true);
   assert.equal(editor.closed.length, 0);
 });
 
-it("ignores a partial save for an editor rebound to a different record", async () => {
-  const { editor, draft } = editorWithForm();
-  const done = Promise.withResolvers();
-  const request = draft.save(() => done.promise, "/list");
-  const current = { name: "new record" };
-  draft.bind(() => current);
-  current.name = "unsaved";
-  done.resolve({ saved: { name: "previous record" } });
-  await request;
-  assert.equal(draft.original.name, "new record");
-  assert.equal(draft.dirty, true);
+for (const [id, fallback] of [[undefined, "../"], ["item", "../../"]]) {
+  it("shares the route fallback on cancel and success, refreshes only on success: " + fallback, async () => {
+    const { editor, layout, form } = editorWithForm();
+    editor.params.set({ id });
+    await editor.close();
+    assert.equal(editor.closed[0].fallbackUrl, fallback);
+    assert.equal(editor.closed[0].refreshOrigin, false);
+    layout.saveAction.set(async () => true);
+    const closed = Promise.withResolvers();
+    editor.tabs.closeCurrent = async options => {
+      assert.equal(editor.saving, false);
+      assert.equal(editor.dirty, false);
+      editor.closed.push(options);
+      closed.resolve(await editor.canLeave());
+    };
+    await layout.submit();
+    assert.equal(await closed.promise, true);
+    assert.deepEqual({ ...editor.closed[1] }, { source: editor.route, fallbackUrl: fallback, refreshOrigin: true });
+    assert.deepEqual({ ...form.getChanges() }, {});
+    form.value.lines[0].qty++;
+    assert.equal(form.getChanges().lines[0].qty, 3);
+  });
+}
+
+for (const condition of ["rebound", "destroyed"]) {
+  it("ignores a late response when the layout is " + condition, async () => {
+    const { editor, layout, form } = editorWithForm();
+    const done = Promise.withResolvers();
+    layout.saveAction.set(() => done.promise);
+    const pending = layout.submit();
+    const replacement = new FormBuilder().build({ name: "new" });
+    if (condition === "rebound") {
+      editor.bindForm(replacement);
+      layout.form.set(replacement);
+      replacement.controls.name.setValue("unsaved");
+      replacement.markAsDirty();
+    } else layout.lifetime.destroyed = true;
+    done.resolve(true);
+    await pending;
+    assert.equal(form.dirty, true);
+    assert.equal(editor.dirty, true);
+    assert.equal(editor.closed.length, 0);
+    layout.lifetime.destroyed = false;
+  });
+}
+
+it("does not interrupt navigation in progress when saving finishes", async () => {
+  const { editor, layout } = editorWithForm();
+  editor.router.currentNavigation = () => ({});
+  layout.saveAction.set(async () => true);
+  await layout.submit();
   assert.equal(editor.closed.length, 0);
+  assert.equal(editor.dirty, false);
 });
 
-it("keeps a partial save open when later input matches the confirmed snapshot", async () => {
-  const { editor, draft, form } = editorWithForm();
-  const done = Promise.withResolvers();
-  const request = draft.save(() => done.promise, "/list");
-  form.value.lines[0].qty = 1;
-  done.resolve({ saved: { lines: [{ qty: 1 }] } });
-  await request;
-  assert.equal(draft.dirty, false);
-  assert.equal(form.marked, 2);
-  assert.equal(editor.closed.length, 0);
-});
-
-it("never closes a sibling tab or marks a rebound form pristine", async () => {
-  const { editor, draft } = editorWithForm();
-  draft.router.routerState.root.children = [{ children: [] }];
-  await draft.save(async () => true, "/list");
-  assert.equal(editor.closed.length, 0);
-  assert.equal(draft.dirty, false);
-  draft.router.routerState.root.children = [draft.route];
-  const request = draft.save(async () => true, "/list");
-  draft.bind(() => ({ name: "new" }));
-  await request;
-  assert.equal(draft.original.name, "new");
-  assert.equal(editor.closed.length, 0);
-});
-
-it("refreshes just the originating list after a confirmed background save, even with newer edits", async () => {
+it("refreshes only the original list after a confirmed background save without navigating the current tab", async () => {
   const subscriptions = [];
   const saved = { pipe: () => ({ subscribe: cb => subscriptions.push(cb) }), next: key => subscriptions.forEach(cb => cb(key)) };
   const lists = { saved, originKey: "/list" };
@@ -720,17 +798,24 @@ it("refreshes just the originating list after a confirmed background save, even 
     list.route = {};
     list.handleRouteReload = () => affected.push(path);
   }
-  const { draft, form } = editorWithForm();
-  draft.lists = lists;
-  await draft.save(async () => false, "/list");
+  const { editor, layout } = editorWithForm(undefined, lists);
+  const { router, tabs, visits, add, reuse } = tabWorkspace();
+  editor.tabs = tabs;
+  add("/list/edit", true);
+  Object.assign(reuse.get("/list/edit"), { _snapshot: editor.route.snapshot = {}, _handle: { componentRef: { instance: editor } } });
+  router.routerState.root = { children: [] };
+  layout.saveAction.set(async () => false);
+  await layout.submit();
   assert.deepEqual(affected, []);
-  await draft.save(async () => {
+  layout.saveAction.set(async () => {
     lists.originKey = "/other";
-    form.value.lines[0].qty++;
     return true;
-  }, "/list");
+  });
+  await layout.submit();
   assert.deepEqual(affected, ["/list"]);
-  assert.equal(draft.dirty, true);
+  assert.equal(editor.dirty, false);
+  assert.deepEqual(visits, []);
+  assert.equal(reuse.get("/list/edit"), undefined);
 });
 
 it("commits all pages together and ignores a stale or incomplete selection", async () => {

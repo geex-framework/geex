@@ -23,7 +23,8 @@ namespace Geex.Extensions.BlobStorage.Extensions
         {
             endpoints.Map(endpoints.ServiceProvider.GetRequiredService<BlobStorageModuleOptions>().FileDownloadPath,
                 context => DownloadAsync(context, id => context.RequestServices.GetRequiredService<IUnitOfWork>()
-                    .Query<IBlobObject>().FirstOrDefault(x => x.Id == id)));
+                    .Query<IBlobObject>().FirstOrDefault(x => x.Id == id)))
+                .AllowAnonymous(); // DownloadAsync 同时支持请求身份/登录 Cookie/单文件下载票据.
         }
 
         internal static async Task DownloadAsync(HttpContext context, Func<string, IBlobObject?> findBlob)

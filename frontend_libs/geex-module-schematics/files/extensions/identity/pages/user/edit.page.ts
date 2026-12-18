@@ -1,21 +1,21 @@
-import { EditPageLayoutComponent, changedFields } from "@geexcode/geex-angular";
 import { afterNextRender, Component, inject, Injector, signal, ViewChild } from "@angular/core";
-
+import { FormControl } from "@angular/forms";
 import { SFComponent, SFSchema, SFUISchema } from "@delon/form";
-import { RoutedComponent, RouteParamsMappings } from "@geexcode/geex-angular";
+import {
+  EditPageLayoutComponent, geex, type GeexTypedFormGroup, passwordDigest, RoutedEditComponent, type RouteParamsMappings,
+} from "@geexcode/geex-angular";
+
 import { SharedModule } from "@/shared/shared.module";
 import { ResetUserPasswordModalComponent } from "../../components/modals/reset-user-password-modal.component";
-import type { CreateUserRequest, EditUserRequest } from "@/gql";
-import { AppPermission, OrgTypeEnum } from "@/gql";
+import { AppPermission, type CreateUserRequest, type EditUserRequest, OrgTypeEnum } from "@/gql";
 import { userById, createUser, editUser, userHandoverItems, type userHandoverItemsResult } from "../../graphql/user.operations.gql";
 import { GeexUploadWidgetSchema } from "@/modules/blob-storage/widgets/upload";
 import { OrgTreeSelectWidgetSchema } from "@/modules/identity/widgets/org-tree";
 import type { RoleTransferWidgetSchema } from "@/modules/identity/widgets/role-transfer.widget";
-import { geex, passwordDigest, GeexEditDraft } from "@geexcode/geex-angular";
 
 type UserForm = Omit<Partial<CreateUserRequest>, "avatarFileId"> & { avatarFileId?: string | string[] | null };
 
-type UserDraft = Omit<UserForm, "password"> & { needsInitialPassword: boolean };
+type UserFields = { fields: ReturnType<typeof editableUserFields> };
 
 function editableUserFields(value: UserForm) {
   const avatar = Array.isArray(value.avatarFileId) ? value.avatarFileId[0] : value.avatarFileId;
@@ -36,9 +36,8 @@ function editableUserFields(value: UserForm) {
   standalone: true,
   imports: [SharedModule, EditPageLayoutComponent],
 })
-export class UserEditPage extends RoutedComponent<{ id?: string }> {
+export class UserEditPage extends RoutedEditComponent<{ id?: string }, { id: string }, UserFields> {
   private readonly formInjector = inject(Injector);
-  readonly draft = new GeexEditDraft<UserDraft>();
   readonly handover = signal<userHandoverItemsResult["userHandoverItems"] | null | undefined>(undefined);
   @ViewChild("sf") private sf?: SFComponent;
   override routeParamsMappings: RouteParamsMappings<{ id?: string }> = {
@@ -55,6 +54,7 @@ export class UserEditPage extends RoutedComponent<{ id?: string }> {
     this.tenantCode = geex.multiTenant?.current()?.code;
     const id = this.id();
     this.title.set(id ? this.I18N.Identity.user.editTitle : this.I18N.Identity.user.createUser);
+    this.entityForm = undefined;
     this.createOrEditRequest.set(undefined);
     this.handover.set(undefined);
     if (id) {
@@ -92,17 +92,25 @@ export class UserEditPage extends RoutedComponent<{ id?: string }> {
         username: undefined,
       });
     }
-    // SF normalizes empty controls while rendering the schema. Compare like-for-like snapshots.
+    const form = this.fb.build({
+      fields: new FormControl(editableUserFields(this.createOrEditRequest()!), { nonNullable: true }),
+    });
+    this.entityForm = form;
+    // SF normalizes empty widgets while rendering. Only baseline the editable projection.
     afterNextRender(() => {
-      if (params !== this.params() || !this.sf) return;
-      const sf = this.sf;
-      this.draft.bind(() => {
-        const value: UserForm = sf.value;
-        // A new account starts without a password. Its presence is enough to protect that draft.
-        return { ...editableUserFields(value), username: value.username, needsInitialPassword: !this.id() && !value.password };
-      });
+      if (params !== this.params() || form !== this.entityForm || !this.sf) return;
+      form.controls.fields.setValue(editableUserFields(this.sf.value));
+      this.bindForm(form);
     }, { injector: this.formInjector });
   }
+
+  protected userChanged(): void {
+    // Username and password also count as input, but passwords never enter a form snapshot.
+    if (!this.sf || !this.entityForm) return;
+    this.entityForm.controls.fields.setValue(editableUserFields(this.sf.value));
+    this.entityForm.controls.fields.markAsDirty();
+  }
+
   id = signal<string>(undefined);
   createOrEditRequest = signal<UserForm | undefined>(undefined);
   schema: SFSchema = this.buildSchema();
@@ -136,12 +144,20 @@ export class UserEditPage extends RoutedComponent<{ id?: string }> {
             },
           },
         },
-        phoneNumber: { type: "string", title: t.schemaPhone, format: "mobile", ui: { placeholder: t.schemaPhonePlaceholder } },
-        email: { type: "string", title: t.schemaEmail, format: "email", ui: { placeholder: t.schemaEmailPlaceholder } },
+        // SF passes cleared controls to the root schema as empty strings.
+        phoneNumber: {
+          type: "string", title: t.schemaPhone,
+          anyOf: [{ const: "" }, { format: "mobile" }],
+          ui: { placeholder: t.schemaPhonePlaceholder },
+        },
+        email: {
+          type: "string", title: t.schemaEmail,
+          anyOf: [{ const: "" }, { format: "email" }],
+          ui: { placeholder: t.schemaEmailPlaceholder },
+        },
         isEnable: { type: "boolean", title: t.schemaIsEnable },
         deactivationDate: {
           type: "string",
-          // SF emits an empty string when the date picker is cleared. The root schema validates it before submit.
           anyOf: [{ const: "" }, { format: "date" }],
           title: t.deactivationDate,
           description: t.deactivationHelp,
@@ -201,50 +217,40 @@ export class UserEditPage extends RoutedComponent<{ id?: string }> {
     }
   }
 
-  async close(): Promise<void> {
-    await this.tabs.closeCurrent({ source: this.route, fallbackUrl: "/identity/user" });
+  protected get canEditRecord(): boolean {
+    return this.can(AppPermission.identity_query_users) && this.can(AppPermission.identity_mutation_editUser);
   }
 
-  async submit(): Promise<void> {
+  readonly save = async (form: GeexTypedFormGroup<UserFields>): Promise<boolean> => {
     const sf = this.sf;
-    if (!sf?.valid || this.mutation.pending()) return;
-    const params = this.params();
-    const sourceUrl = this.router.url;
-    let createdAway = false;
-    await this.draft.save(async (value, original) => {
-      const id = this.id();
-      const fields: Partial<ReturnType<typeof editableUserFields>> = editableUserFields(value);
-      if (!this.can(AppPermission.identity_mutation_assignOrgs)) delete fields.orgCodes;
-      if (!this.can(AppPermission.identity_mutation_assignRoles)) delete fields.roleIds;
-      if (id) {
-        const request: EditUserRequest = { id, ...changedFields(editableUserFields(original), fields) };
-        if (!this.can(AppPermission.identity_mutation_editUser)) return false;
-        if (!await this.mutation.run(editUser, { request }, data => data.editUser?.id === id)) return false;
-        this.msgSrv.success(this.I18N.Identity.user.updateSuccess);
-      } else {
-        if (!this.can(AppPermission.identity_mutation_createUser) || !value.username || !sf.value.password) return false;
-        const request: CreateUserRequest = { ...fields, username: value.username, password: passwordDigest(sf.value.password) };
-        sf.setDisabled("/username", true).setDisabled("/password", true);
-        try {
-          const result = await this.mutation.run(createUser, { request }, data => !!data.createUser?.id);
-          if (!result) return false;
-          if (this.sf !== sf || this.params() !== params) return true;
-          // SF rebuilds on formData changes. Preserve edits made after the submitted snapshot.
-          const { password: _, ...current } = sf.value;
-          this.showUser(result.createUser.id, value.username, current);
-          sf.setValue("/password", undefined);
-          createdAway = this.router.url !== sourceUrl;
-          this.msgSrv.success(this.I18N.Identity.user.createSuccess);
-        } finally {
-          if (!this.id() && this.sf === sf && this.params() === params) {
-            sf.setDisabled("/username", false).setDisabled("/password", false);
-          }
-        }
-      }
-      return true;
-    }, "/identity/user");
-    if (createdAway && !this.draft.dirty) await this.close();
-  }
+    if (!sf?.validator() || !sf.valid) return false;
+    const id = this.id();
+    const value: UserForm = sf.value;
+    form.controls.fields.setValue(editableUserFields(value));
+    const fields: Partial<UserFields["fields"]> = id
+      ? form.getChanges(input => input.fields)
+      : { ...form.value.fields };
+    if (!this.can(AppPermission.identity_mutation_assignOrgs)) delete fields.orgCodes;
+    if (!this.can(AppPermission.identity_mutation_assignRoles)) delete fields.roleIds;
+    if (id) {
+      if (!this.canEditRecord) return false;
+      const request: EditUserRequest = { id, ...fields };
+      if (!await this.mutation.run(editUser, { request }, data => data.editUser?.id === id)) return false;
+      this.msgSrv.success(this.I18N.Identity.user.updateSuccess);
+    } else {
+      if (!this.can(AppPermission.identity_mutation_createUser) || !value.username || !value.password) return false;
+      const request: CreateUserRequest = { ...fields, username: value.username, password: passwordDigest(value.password) };
+      const result = await this.mutation.run(createUser, { request }, data => !!data.createUser?.id);
+      if (!result) return false;
+      if (form !== this.entityForm || this.sf !== sf) return true;
+      const id = result.createUser.id;
+      sf.setValue("/password", undefined);
+      this.id.set(id);
+      if (this.canEditRecord) this.showUser(id, value.username, form.value.fields);
+      this.msgSrv.success(this.I18N.Identity.user.createSuccess);
+    }
+    return true;
+  };
 
   showModal(): void {
     const userId = this.id();

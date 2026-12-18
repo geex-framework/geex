@@ -1,8 +1,8 @@
+using Geex.Extensions.Identity.Core.Entities;
 using Geex.Extensions.Identity;
 using Geex.Extensions.Identity.Requests;
 using Microsoft.Extensions.DependencyInjection;
 using Shouldly;
-using Geex.Abstractions;
 using MongoDB.Bson;
 using MongoDB.Entities;
 
@@ -70,7 +70,7 @@ namespace Geex.Tests.FeatureTests
                 }
                 for (var index = 0; index < expectedCodes.Length; index++)
                 {
-                    await setupUow.Request(new CreateUserRequest
+                    setupUow.Create(new CreateUserRequest
                     {
                         Username = $"{prefix}_{index}",
                         Password = "Password123!",
@@ -137,7 +137,7 @@ namespace Geex.Tests.FeatureTests
             using (var scope = ScopedService.CreateScope())
             {
                 var setupUow = scope.ServiceProvider.GetService<IUnitOfWork>();
-                await setupUow.Request(new CreateUserRequest
+                setupUow.Create(new CreateUserRequest
                 {
                     Username = targetUsername,
                     Email = $"{targetUsername}@test.com",
@@ -239,14 +239,14 @@ namespace Geex.Tests.FeatureTests
             // Arrange
             var client = this.SuperAdminClient;
             var testUsername = $"editapi_{ObjectId.GenerateNewId()}";
-            var uniquePhoneNumber = $"156{ObjectId.GenerateNewId().ToString().Substring(0, 8)}";
+            var uniquePhoneNumber = $"156{System.Random.Shared.Next(10000000, 100000000)}";
             string userId;
 
             // Prepare data using separate scope
             using (var scope = ScopedService.CreateScope())
             {
                 var setupUow = scope.ServiceProvider.GetService<IUnitOfWork>();
-                var user = await setupUow.Request(new CreateUserRequest
+                var user = setupUow.Create(new CreateUserRequest
                 {
                     Username = testUsername,
                     Email = $"{testUsername}@test.com",
@@ -298,7 +298,7 @@ namespace Geex.Tests.FeatureTests
             using (var scope = ScopedService.CreateScope())
             {
                 var setupUow = scope.ServiceProvider.GetService<IUnitOfWork>();
-                var user = await setupUow.Request(new CreateUserRequest
+                var user = setupUow.Create(new CreateUserRequest
                 {
                     Username = testUsername,
                     Email = $"{testUsername}@test.com",
@@ -347,7 +347,7 @@ namespace Geex.Tests.FeatureTests
             {
                 var setupUow = scope.ServiceProvider.GetService<IUnitOfWork>();
                 await setupUow.Query<IUser>().Where(x => x.Username == testUsername).DeleteAsync();
-                await setupUow.Request(new CreateUserRequest
+                setupUow.Create(new CreateUserRequest
                 {
                     Username = testUsername,
                     Email = $"{testUsername}@test.com",
@@ -409,21 +409,12 @@ namespace Geex.Tests.FeatureTests
         }
 
         [Fact]
-        public async Task QueryUsersCache_AsAnonymous_ShouldReturnEmptyWithoutAuthError()
+        public async Task QueryUsersCache_AsAnonymous_ShouldRequireAuthentication()
         {
-            var (responseData, responseString) = await AnonymousClient.PostGqlRequest(
-                """
-                query usersCache {
-                    usersCache {
-                        id
-                    }
-                }
-                """);
-
-            responseData["errors"].ShouldBeNull(responseString);
-            responseData["data"].ShouldNotBeNull(responseString);
-            var items = responseData["data"]["usersCache"].AsArray();
-            items.Count.ShouldBe(0);
+            using var client = AnonymousClient;
+            var (result, _) = await client.PostGqlRequest("{ usersCache { id } }", ignoreError: true);
+            result["errors"].ShouldNotBeNull()[0]!["extensions"]!["code"]!.GetValue<string>().ShouldBe("AUTH_NOT_AUTHORIZED");
+            (result["data"]?["usersCache"]).ShouldBeNull();
         }
 
         [Fact]

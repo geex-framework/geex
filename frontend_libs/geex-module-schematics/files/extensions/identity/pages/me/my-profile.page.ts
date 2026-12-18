@@ -9,7 +9,6 @@ import { toSignal } from "@angular/core/rxjs-interop";
 import { GeexSubscriptionConnection } from "@geexcode/geex-angular";
 import { Component, Signal, computed, inject, signal } from "@angular/core";
 import { FormGroup } from "@angular/forms";
-import { SettingsService } from "@delon/theme";
 import { ArrayService } from "@delon/util";
 import type { STChange, STColumn } from "@delon/abc/st";
 import { NzFormatEmitEvent, NzTreeNode } from "ng-zorro-antd/tree";
@@ -19,7 +18,7 @@ import { RoutedComponent, geex } from "@geexcode/geex-angular";
 import { SharedModule } from "@/shared/shared.module";
 import type { ChangePasswordRequest } from "@/gql";
 import { changePassword } from "../../graphql/user.operations.gql";
-import type { User, Org } from "@geexcode/geex-extensions-identity";
+import type { User } from "@geexcode/geex-extensions-identity";
 import { generatePersonalAccessToken } from "../../graphql/me.operations.gql";
 import { GeexMessageActions, type MessagingMessage, type MessagingModule } from "@geexcode/geex-extensions-messaging";
 import { FavoritesSectionComponent } from "@geexcode/geex-extensions-favorites";
@@ -36,8 +35,7 @@ export class MyProfilePage extends RoutedComponent<{}> {
   override async onRouted(params: {}): Promise<void> {
     await Promise.all([this.loadUnreadMessages(), this.loadSecurity()]);
   }
-  userData$: Signal<User>;
-  orgs$: Signal<Org[]>;
+  readonly userData$: Signal<User | null> = geex.authentication.user;
   validateForm!: FormGroup;
   id: string;
   pageNo = 0;
@@ -174,10 +172,6 @@ export class MyProfilePage extends RoutedComponent<{}> {
     }
   }
 
-  get user(): User {
-    return this.settings.user;
-  }
-  private settings = inject(SettingsService);
   private arrService = inject(ArrayService);
   private readonly messageActions = inject(GeexMessageActions);
   private readonly notifyMessage = inject(NzMessageService);
@@ -188,15 +182,13 @@ export class MyProfilePage extends RoutedComponent<{}> {
 
   constructor() {
     super();
-    this.orgs$ = geex.identity.orgs;
-    this.userData$ = geex.authentication.user;
     this.nodes$ = computed(() => {
-      let userData = this.userData$();
+      const userData = this.userData$();
       if (userData == undefined) {
         return [];
       }
-      let orgs = userData.orgs.concat(userData.orgs.selectMany(x => x.allParentOrgs as any)).distinctBy(x => x.code);
-      let data = orgs.map(x => ({
+      const orgs = userData.orgs.flatMap(org => [org, ...org.allParentOrgs]).distinctBy(org => org.code);
+      const data = orgs.map(x => ({
         code: x.code,
         name: x.name,
         expanded: x.code.lastIndexOf(".") == -1,

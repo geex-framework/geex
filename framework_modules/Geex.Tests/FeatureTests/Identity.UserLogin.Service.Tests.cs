@@ -1,5 +1,5 @@
 using System.Security.Claims;
-using Geex.Abstractions;
+using MongoDB.Entities;
 using Geex.Extensions.Authentication.Requests;
 using Geex.Extensions.Identity;
 using Geex.Extensions.Identity.Core.Entities;
@@ -34,8 +34,8 @@ namespace Geex.Tests.FeatureTests
             using (var scope = ScopedService.CreateScope())
             {
                 var uow = scope.ServiceProvider.GetRequiredService<IUnitOfWork>();
-                await uow.Request(new CreateTenantRequest { Code = tenantA, Name = "Tenant A" });
-                await uow.Request(new CreateTenantRequest { Code = tenantB, Name = "Tenant B" });
+                uow.Create(new CreateTenantRequest { Code = tenantA, Name = "Tenant A" });
+                uow.Create(new CreateTenantRequest { Code = tenantB, Name = "Tenant B" });
                 await uow.SaveChanges();
             }
 
@@ -46,7 +46,7 @@ namespace Geex.Tests.FeatureTests
                 using (currentTenant.Change(tenantA))
                 {
                     var username = $"user_a_{ObjectId.GenerateNewId()}";
-                    var user = await uow.Request(new CreateUserRequest
+                    var user = uow.Create(new CreateUserRequest
                     {
                         Username = username,
                         Email = $"{username}@test.com",
@@ -71,7 +71,7 @@ namespace Geex.Tests.FeatureTests
                 using (currentTenant.Change(tenantB))
                 {
                     var username = $"user_b_{ObjectId.GenerateNewId()}";
-                    var user = await uow.Request(new CreateUserRequest
+                    var user = uow.Create(new CreateUserRequest
                     {
                         Username = username,
                         Email = $"{username}@test.com",
@@ -125,7 +125,7 @@ namespace Geex.Tests.FeatureTests
             using (var scope = ScopedService.CreateScope())
             {
                 var uow = scope.ServiceProvider.GetRequiredService<IUnitOfWork>();
-                await uow.Request(new CreateTenantRequest { Code = tenantCode, Name = "Tenant" });
+                uow.Create(new CreateTenantRequest { Code = tenantCode, Name = "Tenant" });
                 await uow.SaveChanges();
             }
 
@@ -136,7 +136,7 @@ namespace Geex.Tests.FeatureTests
                 using (currentTenant.Change(tenantCode))
                 {
                     var username1 = $"user1_{ObjectId.GenerateNewId()}";
-                    var user1 = await uow.Request(new CreateUserRequest
+                    var user1 = uow.Create(new CreateUserRequest
                     {
                         Username = username1,
                         Email = $"{username1}@test.com",
@@ -150,7 +150,7 @@ namespace Geex.Tests.FeatureTests
                     await uow.SaveChanges();
 
                     var username2 = $"user2_{ObjectId.GenerateNewId()}";
-                    var user2 = await uow.Request(new CreateUserRequest
+                    var user2 = uow.Create(new CreateUserRequest
                     {
                         Username = username2,
                         Email = $"{username2}@test.com",
@@ -183,10 +183,10 @@ namespace Geex.Tests.FeatureTests
             using (var setup = RootService.CreateScope())
             {
                 var work = setup.ServiceProvider.GetRequiredService<IUnitOfWork>();
-                await work.Request(new CreateTenantRequest { Code = tenant, Name = tenant });
+                work.Create(new CreateTenantRequest { Code = tenant, Name = tenant });
                 await work.SaveChanges();
                 using var context = setup.ServiceProvider.GetRequiredService<ICurrentTenant>().Change(tenant);
-                var user = await work.Request(new CreateUserRequest
+                var user = work.Create(new CreateUserRequest
                 {
                     Username = "local_" + ObjectId.GenerateNewId(), Password = password
                 });
@@ -237,7 +237,7 @@ namespace Geex.Tests.FeatureTests
             using (var setup = RootService.CreateScope())
             {
                 var work = setup.ServiceProvider.GetRequiredService<IUnitOfWork>();
-                var account = await work.Request(new CreateUserRequest
+                var account = work.Create(new CreateUserRequest
                 {
                     Username = "local_" + ObjectId.GenerateNewId(), Password = password
                 });

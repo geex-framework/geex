@@ -58,7 +58,7 @@ export class BlobStorageListPage extends RoutedListComponent<Params, BlobAttachm
 
   async delete(item: BlobAttachment): Promise<void> {
     if (!(await this.mutation.run(
-      () => geex.blobStorage.delete({ request: { ids: [item.id], storageType: item.storageType } }),
+      () => geex.blobStorage.delete({ ids: [item.id] }),
       data => data.deleteBlobObject === true,
     ))) return;
     this.msgSrv.success(this.I18N.BlobStorage.deleteSuccess);

@@ -24,7 +24,6 @@ public sealed class AuditLogQuery : QueryExtension<AuditLogQuery>
 
     protected override void Configure(IObjectTypeDescriptor<AuditLogQuery> descriptor)
     {
-        descriptor.Field(x => x.MyRecentLogins()).Authorize();
         descriptor.Field(x => x.AuditLogs())
             .UseOffsetPaging<ObjectType<AuditLog>>()
             .UseFiltering<AuditLog>(x =>

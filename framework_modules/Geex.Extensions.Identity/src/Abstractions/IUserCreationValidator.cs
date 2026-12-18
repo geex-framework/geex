@@ -23,27 +23,12 @@ namespace Geex.Extensions.Identity
 
         public void Check(User user)
         {
-            var emailEmpty = user.Email.IsNullOrEmpty();
-            var phoneEmpty = user.PhoneNumber.IsNullOrEmpty();
-            if (!phoneEmpty && !user.PhoneNumber.IsValidPhoneNumber())
-            {
-                throw new BusinessException(GeexExceptionType.ValidationFailed, message: "手机号格式无效.");
-            }
-
-            if (!emailEmpty && !user.Email.IsValidEmail())
-            {
-                throw new BusinessException(GeexExceptionType.ValidationFailed, message: "邮箱格式无效.");
-            }
-
             var tenant = DbContext.ServiceProvider.GetService<ICurrentTenant>()?.Code;
             var users = DbContext.Query<User>().InTenant(tenant);
             CheckUsername(users, user.Username);
             if (users.Any(o => o.PhoneNumber == user.Username))
                 throw new BusinessException(GeexExceptionType.ValidationFailed, message: UsernameUsedByPhone);
-            if (!emailEmpty && users.Any(o => o.Email == user.Email))
-                throw new BusinessException(GeexExceptionType.Conflict, message: "注册的邮箱已存在, 如有疑问, 请联系管理员.");
-            if (!phoneEmpty && users.Any(o => o.PhoneNumber == user.PhoneNumber))
-                throw new BusinessException(GeexExceptionType.Conflict, message: "注册的手机号已存在, 如有疑问, 请联系管理员.");
+            User.CheckContacts(users, user.Email, user.PhoneNumber);
         }
     }
 }

@@ -7,24 +7,21 @@ namespace Geex.Extensions.Identity
 {
     public interface IRole : IAuthRole
     {
-        string Name { get; set; }
-        string Code { get; set; }
+        string Name { get; }
+        string Code { get; }
         string? Description { get; set; }
         IQueryable<IUser> Users { get; }
         List<string> Permissions { get; }
-        bool IsDefault { get; set; }
-        bool IsStatic { get; set; }
-        new bool IsEnabled { get; set; }
+        bool IsDefault { get; }
+        bool IsStatic { get; }
+        // GraphQL exposes only fields declared on this interface.
+        new bool IsEnabled { get; }
 
         /// <summary>
         ///     更新角色信息
         /// </summary>
         void UpdateRole(UpdateRoleRequest request);
 
-        /// <summary>
-        ///     复制角色权限
-        /// </summary>
-        /// <param name="fromRole">源角色</param>
-        void CopyPermissionsFrom(IRole fromRole);
+        void MakeDefault();
     }
 }

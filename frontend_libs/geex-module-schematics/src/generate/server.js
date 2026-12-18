@@ -27,12 +27,9 @@ exports.serverFiles = ({ namespace: ns, module, entity: E, alias, operation, fie
   // A namespace-scoped alias takes precedence over parent namespaces and implicit System imports.
   const entityBinding = `using ${E} = global::${ns}.Entities.${E};`;
   for (const [kind, properties] of Object.entries(requests)) {
-    result[`Abstractions/Requests/${kind}${E}.Request.cs`] = `using HotChocolate;
-using MediatX;
+    result[`Abstractions/Requests/${kind}${E}.Request.cs`] = `${kind === "Edit" ? "using HotChocolate;\n\n" : ""}namespace ${ns}.Requests;
 
-namespace ${ns}.Requests;
-${kind === "Query" ? "" : "\n" + entityBinding + "\n"}
-public sealed partial record ${kind}${E}Request${kind === "Query" ? "" : " : IRequest<" + E + ">"}
+public sealed partial record ${kind}${E}Request
 {
 ${kind === "Edit" ? "    public required string Id { get; init; }\n    public required string Revision { get; init; }\n" : ""}${section("fields", properties)}
 }`;
@@ -50,7 +47,6 @@ ${kind === "Edit" ? "    public required string Id { get; init; }\n    public re
 </Project>`;
 
   result[`${module}.Module.cs`] = `using Geex;
-using Geex.Abstractions;
 using Geex.Common;
 using Volo.Abp.Modularity;
 
@@ -138,7 +134,6 @@ public partial class ${E}
 }`;
 
   const imports = `using Geex;
-using Geex.Abstractions;
 using Geex.Common;
 using Geex.Gql.Types;
 using HotChocolate.Types;

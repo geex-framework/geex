@@ -2,7 +2,6 @@
 using System.Collections.Generic;
 using System.Linq;
 using System.Security.Claims;
-using System.Threading.Tasks;
 using Geex.Extensions.Authentication;
 using Geex.Extensions.BlobStorage;
 using Geex.Extensions.Identity.Core.Entities;
@@ -13,7 +12,7 @@ namespace Geex.Extensions.Identity
     public interface IUser : IAuthUser, IEntity
     {
         List<string> RoleIds { get; }
-        List<string> OrgCodes { get; set; }
+        List<string> OrgCodes { get; }
         string? DeactivationDate { get; }
         public List<string> Permissions { get; }
         List<UserClaim> Claims { get; set; }
@@ -23,12 +22,9 @@ namespace Geex.Extensions.Identity
         string? AvatarFileId { get; set; }
         IQueryable<IRole> Roles { get; }
         List<string> RoleNames { get; }
-        Task AssignRoles(IEnumerable<IRole> roles);
-        Task AssignOrgs(IEnumerable<IOrg> orgs);
-        Task AssignRoles(IEnumerable<string> roles);
-        Task AssignOrgs(IEnumerable<string> orgs);
-        Task AssignRoles(params string[] roles);
-        Task AddOrg(IOrg entity);
+        void AssignRoles(params IEnumerable<string> roles);
+        void AssignOrgs(params IEnumerable<string> orgs);
+        void AddOrg(IOrg entity);
         UserLogin UpsertLogin(
             LoginProviderEnum provider,
             string loginProviderId,

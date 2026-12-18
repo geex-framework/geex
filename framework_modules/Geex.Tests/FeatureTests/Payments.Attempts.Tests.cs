@@ -1,3 +1,4 @@
+using Geex.Extensions.Identity.Core.Entities;
 using System.Net;
 using System.Net.Http.Json;
 using System.Text.Json.Nodes;
@@ -596,7 +597,7 @@ public partial class PaymentsLifecycleTests
         var clientSn = (await work.Request(Charge())).Payment.ClientSn;
         await work.Request(new ClosePaymentRequest(clientSn));
         var username = $"review_{NextNo()}";
-        var user = await work.Request(new CreateUserRequest
+        var user = work.Create(new CreateUserRequest
         {
             Username = username, Nickname = username, Password = "TestReview123!", IsEnable = true, RoleIds = [], OrgCodes = []
         });

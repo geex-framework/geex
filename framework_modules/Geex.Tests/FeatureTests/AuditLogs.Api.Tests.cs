@@ -5,7 +5,6 @@ using System.Text.Json.Nodes;
 using Path = System.IO.Path;
 using Geex.Extensions.AuditLogs;
 using Geex.Extensions.AuditLogs.Core.Entities;
-using Geex.Extensions.AuditLogs.Requests;
 using Geex.Gql.Types;
 using HotChocolate;
 using HotChocolate.Resolvers;
@@ -173,13 +172,17 @@ public class AuditLogsApiTests : TestsBase
         var client = SuperAdminClient;
         var mutation = """
             mutation($ids: [String!]!) {
-                deleteAuditLogs(request: { ids: $ids })
+                deleteAuditLogs(ids: $ids)
             }
             """;
-        var variables = new { ids = new[] { logId } };
+        var (rejected, _) = await client.PostGqlRequest(mutation,
+            new { ids = new[] { logId, global::MongoDB.Bson.ObjectId.GenerateNewId().ToString() } }, ignoreError: true);
+        rejected["errors"].ShouldNotBeNull();
+        ReadOperationLogs(operation).Count().ShouldBe(1);
+        var variables = new { ids = new[] { logId, logId } };
         var (responseData, responseString) = await client.PostGqlRequest(mutation, variables);
         responseString.ShouldNotContain("errors");
-        responseData["data"]["deleteAuditLogs"].GetValue<long>().ShouldBeGreaterThan(0);
+        responseData["data"]["deleteAuditLogs"].GetValue<long>().ShouldBe(1);
         var rows = ReadOperationLogs(operation);
         rows.ShouldBeEmpty();
         await WriteEvidence(nameof(DeleteAuditLogsShouldWork), new { query = mutation, variables }, responseData, rows);

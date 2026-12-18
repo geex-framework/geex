@@ -92,7 +92,7 @@ export class OrgListComponent extends RoutedListComponent<OrgListParams, OrgBrie
 
   async batchDelete(item?: OrgBrief) {
     const labels = this.I18N.Identity.org;
-    const deleted = await this.batchOperation("delete", deleteOrg, data => data.deleteOrg === true, {
+    const deleted = await this.batchOperation(deleteOrg, data => data.deleteOrg === true, {
       rows: item ? [item] : undefined,
       title: item ? labels.confirmDelete.replace("{name}", () => item.name) : labels.confirmBatchDelete,
     });

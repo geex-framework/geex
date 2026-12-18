@@ -48,10 +48,7 @@ namespace Geex.Extensions.Identity.Gql
                 x.BindFieldsExplicitly();
                 x.Field(y => y.Id);
                 x.Field(y => y.CreatedOn);
-            })
-            //.Authorize()
-            ;
-            descriptor.Field(x => x.UsersCache()).AllowAnonymous();
+            });
             descriptor.Field(x => x.UserChangeRecords(default!)).UseOffsetPaging<UserChangeRecord.Graph>()
                 .Authorize(IdentityPermission.UserPermission.Query);
             descriptor.Field(x => x.PreviewUserImport(default!)).Authorize(IdentityPermission.UserPermission.Import);

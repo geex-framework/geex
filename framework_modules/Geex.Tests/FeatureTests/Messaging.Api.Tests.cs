@@ -1,3 +1,4 @@
+using Geex.Extensions.Identity.Core.Entities;
 using System.Text.Json.Nodes;
 using Geex.Extensions.Identity.Requests;
 using Geex.Extensions.Authentication;
@@ -139,8 +140,8 @@ public class MessagingApiTests : TestsBase
         var name = "inbox" + ObjectId.GenerateNewId();
         using var setup = RootService.CreateScope();
         var work = setup.ServiceProvider.GetRequiredService<IUnitOfWork>();
-        var recipient = await work.Request(new CreateUserRequest { Username = name, Password = "Local-test-1" });
-        var other = await work.Request(new CreateUserRequest { Username = name + "b", Password = "Local-test-2" });
+        var recipient = work.Create(new CreateUserRequest { Username = name, Password = "Local-test-1" });
+        var other = work.Create(new CreateUserRequest { Username = name + "b", Password = "Local-test-2" });
         var message = work.Attach(new Message("正文", MessageSeverityType.Info));
         await message.DistributeAsync(recipient.Id, other.Id);
         await work.SaveChanges();
@@ -180,7 +181,7 @@ public class MessagingApiTests : TestsBase
         using var setup = RootService.CreateScope();
         using var current = setup.ServiceProvider.GetRequiredService<ICurrentTenant>().Change(tenant);
         var work = setup.ServiceProvider.GetRequiredService<IUnitOfWork>();
-        var manager = await work.Request(new CreateUserRequest { Username = tenant, Password = "Local-test-1" });
+        var manager = work.Create(new CreateUserRequest { Username = tenant, Password = "Local-test-1" });
         await work.SaveChanges();
         using var actor = setup.ServiceProvider.GetRequiredService<ICurrentUser>().Change(manager.Id);
         var legacy = await work.Request(new CreateMessageRequest { Text = "历史消息", Severity = MessageSeverityType.Info });
@@ -217,7 +218,7 @@ public class MessagingApiTests : TestsBase
         var username = "manager" + ObjectId.GenerateNewId();
         using var setup = RootService.CreateScope();
         var work = setup.ServiceProvider.GetRequiredService<IUnitOfWork>();
-        var manager = await work.Request(new CreateUserRequest { Username = username, Password = "Local-test-1" });
+        var manager = work.Create(new CreateUserRequest { Username = username, Password = "Local-test-1" });
         var local = work.Attach(new Message("宿主消息", MessageSeverityType.Info));
         var foreign = work.Attach(new Message("其他租户", MessageSeverityType.Info) { TenantCode = "tenant" + username });
         await work.SaveChanges();
@@ -267,11 +268,11 @@ public class MessagingApiTests : TestsBase
         var username = "editor" + ObjectId.GenerateNewId();
         using var scope = RootService.CreateScope();
         var work = scope.ServiceProvider.GetRequiredService<IUnitOfWork>();
-        var author = await work.Request(new CreateUserRequest
+        var author = work.Create(new CreateUserRequest
         {
             Username = username, Nickname = username, Password = "Local-test-1"
         });
-        var other = await work.Request(new CreateUserRequest
+        var other = work.Create(new CreateUserRequest
         {
             Username = username + "b", Nickname = username + "b", Password = "Local-test-2"
         });

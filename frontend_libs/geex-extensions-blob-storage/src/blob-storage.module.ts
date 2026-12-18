@@ -21,8 +21,8 @@ const GQL_CREATE_BLOB_OBJECT: TypedDocumentNode<{ createBlobObject: BlobAttachme
 `;
 
 const GQL_DELETE_BLOB_OBJECT: TypedDocumentNode<{ deleteBlobObject: boolean }, DeleteBlobVariables> = gql`
-  mutation deleteBlobObject($request: DeleteBlobObjectRequest!) {
-    deleteBlobObject(request: $request)
+  mutation deleteBlobObject($ids: [String!]!) {
+    deleteBlobObject(ids: $ids)
   }
 `;
 

@@ -9,6 +9,8 @@ using System.Threading.Tasks;
 
 using Geex.Extensions.Authentication;
 using Geex.Extensions.Authentication.Core.Entities;
+using Geex.Extensions.Authorization;
+using Geex.Extensions.Authorization.Core;
 using Geex.Extensions.Authorization.Gql.Types;
 using Geex.Extensions.Authorization.Requests;
 using Geex.Extensions.BlobStorage;
@@ -37,10 +39,10 @@ namespace Geex.Extensions.Identity.Core.Entities
                     && users.Select(x => x.TenantCode ?? "").Contains(org.TenantCode ?? ""));
         }
 
-        public User(ICreateUserRequest request, IUnitOfWork? uow = default) : this()
+        public User(CreateUserRequest request, IUnitOfWork uow) : this()
         {
             CheckReservedUsername(request.Username);
-            Initialize(request, uow!);
+            Initialize(request, uow);
         }
 
         internal static void InitializeHostAdministrator(CreateUserRequest request, IUnitOfWork uow)
@@ -51,12 +53,19 @@ namespace Geex.Extensions.Identity.Core.Entities
             admin.Id = GeexConstants.SuperAdminId;
         }
 
-        private void Initialize(ICreateUserRequest request, IUnitOfWork uow)
+        private void Initialize(CreateUserRequest request, IUnitOfWork uow)
         {
             ApplyCreation(request, uow.ServiceProvider.GetRequiredService<IUserCreationValidator>());
+            var tenant = uow.ServiceProvider.GetService<ICurrentTenant>()?.Code;
+            var roles = uow.RequireRoles(tenant, request.RoleIds ?? []);
+            var orgs = uow.RequireOrganizations(tenant, request.OrgCodes ?? []);
+            if (request.DeactivationDate != null)
+                ScheduleDeactivation(request.DeactivationDate, uow.ServiceProvider.GetRequiredService<TimeProvider>().GetUtcNow());
             Password = HashPassword(uow.ServiceProvider, request.Password);
             uow.Attach(this);
             UsernameScope = TenantCode ?? string.Empty;
+            if (roles.Count > 0) AssignRoles(roles);
+            if (orgs.Count > 0) AssignOrgs(orgs);
             if (Username.IsValidPhoneNumber()) uow.DbContext.PersistingTransaction += CheckPhoneAtCommit;
         }
 
@@ -77,13 +86,13 @@ namespace Geex.Extensions.Identity.Core.Entities
                 throw new BusinessException(GeexExceptionType.ValidationFailed, message: "用户名不能使用宿主管理员的保留登录标识.");
         }
 
-        internal static void ValidateCreation(ICreateUserRequest request, IUserCreationValidator validator)
+        internal static void ValidateCreation(CreateUserRequest request, IUserCreationValidator validator)
         {
             CheckReservedUsername(request.Username);
             new User().ApplyCreation(request, validator);
         }
 
-        private void ApplyCreation(ICreateUserRequest request, IUserCreationValidator validator)
+        private void ApplyCreation(CreateUserRequest request, IUserCreationValidator validator)
         {
             this.Username = request.Username;
             this.Email = request.Email;
@@ -100,34 +109,38 @@ namespace Geex.Extensions.Identity.Core.Entities
         public string Password { get; internal set; }
         public string? TenantCode { get; set; }
 
-        public virtual Task AddOrg(IOrg entity)
+        public void AddOrg(IOrg entity)
         {
             if (!OrgCodes.Contains(entity.Code))
             {
                 OrgCodes.Add(entity.Code);
                 AddDomainEvent(new UserOrgChangedEvent(Id, [.. OrgCodes]));
             }
-            return Task.CompletedTask;
         }
 
-        public virtual Task AssignOrgs(IEnumerable<IOrg> orgs) => AssignOrgs(orgs.Select(x => x.Code));
-
-        public virtual Task AssignOrgs(IEnumerable<string> orgs)
+        public void AssignOrgs(params IEnumerable<string> orgs)
         {
             OrgCodes = orgs.Distinct().ToList();
             AddDomainEvent(new UserOrgChangedEvent(Id, [.. OrgCodes]));
-            return Task.CompletedTask;
         }
 
-        public virtual Task AssignRoles(IEnumerable<IRole> roles) => AssignRoles(roles.Select(x => x.Id));
-
-        public virtual Task AssignRoles(IEnumerable<string> roles)
+        public void AssignRoles(params IEnumerable<string> roles)
         {
             RoleIds = roles.Distinct().ToList();
-            return Uow.Request(new UserRoleChangeRequest(Id, [.. RoleIds]));
+            ServiceProvider.GetRequiredService<TransactionalRoleAssignments>().Set(Id, RoleIds);
         }
 
-        public virtual Task AssignRoles(params string[] roles) => AssignRoles(roles.AsEnumerable());
+        internal static void CheckContacts(IQueryable<User> users, string? email, string? phone)
+        {
+            if (!string.IsNullOrEmpty(phone) && !phone.IsValidPhoneNumber())
+                throw new BusinessException(GeexExceptionType.ValidationFailed, message: "手机号格式无效.");
+            if (!string.IsNullOrEmpty(email) && !email.IsValidEmail())
+                throw new BusinessException(GeexExceptionType.ValidationFailed, message: "邮箱格式无效.");
+            if (!string.IsNullOrEmpty(email) && users.Any(x => x.Email == email))
+                throw new BusinessException(GeexExceptionType.Conflict, message: "邮箱已存在.");
+            if (!string.IsNullOrEmpty(phone) && users.Any(x => x.PhoneNumber == phone))
+                throw new BusinessException(GeexExceptionType.Conflict, message: "手机号已存在.");
+        }
 
         internal async Task EditAsync(EditUserRequest request, DateTimeOffset now, CancellationToken cancellationToken)
         {
@@ -137,6 +150,11 @@ namespace Geex.Extensions.Identity.Core.Entities
                 request.OrgCodes is { HasValue: true, Value: null })
                 throw new BusinessException(GeexExceptionType.ValidationFailed,
                     message: "启用状态/声明/角色/组织不能为 null, 清空集合请传 [].");
+
+            var email = request.Email.HasValue && request.Email.Value != Email ? request.Email.Value : null;
+            var phone = request.PhoneNumber.HasValue && request.PhoneNumber.Value != PhoneNumber ? request.PhoneNumber.Value : null;
+            if (email != null || phone != null)
+                CheckContacts(Uow.Query<User>().InTenant(TenantCode).Where(x => x.Id != Id), email, phone);
 
             var orgCodes = request.OrgCodes.HasValue ? Uow.RequireOrganizations(TenantCode, request.OrgCodes.Value!) : null;
             var roleIds = request.RoleIds.HasValue ? Uow.RequireRoles(TenantCode, request.RoleIds.Value!) : null;
@@ -159,8 +177,8 @@ namespace Geex.Extensions.Identity.Core.Entities
                 foreach (var session in DbContext.Query<UserSession>().Where(x => x.UserId == Id).ToList())
                     session.InvalidateAfterSave();
             }
-            if (roleIds != null) await AssignRoles(roleIds);
-            if (orgCodes != null) await AssignOrgs(orgCodes);
+            if (roleIds != null) AssignRoles(roleIds);
+            if (orgCodes != null) AssignOrgs(orgCodes);
         }
 
         public Lazy<IBlobObject?> AvatarFile => LazyQuery(() => AvatarFile);
@@ -257,10 +275,10 @@ namespace Geex.Extensions.Identity.Core.Entities
             return login;
         }
 
-        public List<string> OrgCodes { get; set; } = new List<string>();
+        public List<string> OrgCodes { get; private set; } = new List<string>();
         IQueryable<IOrg> IUser.Orgs => Orgs;
         public IQueryable<Org> Orgs => LazyQuery(() => Orgs);
-        public List<string> Permissions => DbContext.ServiceProvider.GetService<IUnitOfWork>().Request(new GetSubjectPermissionsRequest(this.Id)).Result.ToList();
+        public List<string> Permissions => ServiceProvider.GetRequiredService<IRbacEnforcer>().GetPermissions(Id);
         public string? PhoneNumber { get; set; }
 
         public List<string> RoleIds { get; internal set; } = new List<string>();
@@ -297,7 +315,7 @@ namespace Geex.Extensions.Identity.Core.Entities
             await RevokeSessionsAsync(cancellation);
             foreach (var login in Uow.Query<UserLogin>().InTenant(TenantCode).Where(x => x.UserId == Id).ToList())
                 await login.DeleteAsync(cancellation);
-            await AssignRoles(Array.Empty<string>());
+            AssignRoles(Array.Empty<string>());
             await Uow.Request(new AuthorizeRequest
             {
                 AuthorizeTargetType = AuthorizeTargetType.User, Target = Id, AllowedPermissions = []

@@ -96,7 +96,8 @@ export default {
     updateSuccess: "Updated successfully",
     roleLabel: "Role",
     permissionsTitle: "Permissions",
-    staticRoleTooltip: "Built-in system roles cannot be edited.",
+    staticRoleTooltip: "Built-in roles have a fixed name and availability.",
+    staticDelete: "Deselect built-in roles before deleting.",
   },
   org: {
     listTitle: "Organizations",
@@ -165,7 +166,6 @@ export default {
     denied: "Not granted",
     source: "Source",
     direct: "Direct grant",
-    global: "Global grant",
     superAdmin: "Super administrator",
     role: "Role",
     preview: "Review role permissions",

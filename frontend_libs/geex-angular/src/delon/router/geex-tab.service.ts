@@ -6,15 +6,19 @@ import { ReuseTabService } from "@delon/abc/reuse-tab";
 import { Subject } from "rxjs";
 import { GeexTabPolicy } from "./geex-tab-policy";
 
-import type { GeexEditDraft } from "../base/routed-edit.component.base";
-
 const switchTab = Symbol("geex.switchTab");
-type EditPage = { draft: Pick<GeexEditDraft<object>, "dirty" | "pending" | "canLeave"> };
+
+interface EditPage {
+  readonly dirty: boolean;
+  readonly saving: boolean;
+  canLeave(): Promise<boolean>;
+}
 
 export const canLeaveGeexEdit: CanDeactivateFn<EditPage> = async (page, current) => {
   const navigation = inject(Router).currentNavigation();
-  if (navigation?.extras.info === switchTab && inject(RouteReuseStrategy).shouldDetach(current)) return true;
-  if (!await page.draft.canLeave()) return false;
+  const info = navigation?.extras.info;
+  if (info === switchTab && inject(RouteReuseStrategy).shouldDetach(current)) return true;
+  if (!await page.canLeave()) return false;
   if (navigation) navigation.extras.closeCurrentTab = true;
   return true;
 };
@@ -24,9 +28,9 @@ export function isRouteActive(router: Router, source: ActivatedRoute): boolean {
   return contains(router.routerState.root);
 }
 
-export function cachedEditor(handle: unknown): EditPage["draft"] | undefined {
-  const page = (handle as { componentRef?: { instance?: Partial<EditPage> } } | null)?.componentRef?.instance;
-  return typeof page?.draft?.canLeave === "function" ? page.draft : undefined;
+export function cachedEditor(handle: unknown): EditPage | undefined {
+  const page = (handle as { componentRef?: { instance?: EditPage } } | null)?.componentRef?.instance;
+  return typeof page?.canLeave === "function" ? page : undefined;
 }
 
 interface TabOrigin { key: string; url: string; }
@@ -107,8 +111,8 @@ export class GeexTabService {
     if (source && !isRouteActive(this.router, source)) {
       const item = this.reuse.items.find(candidate => candidate._handle && candidate._snapshot === source.snapshot);
       if (!item || this.policy.key(item.url, item._snapshot) === this.currentKey()) return false;
-      const draft = cachedEditor(item._handle);
-      if (draft?.pending() || draft?.dirty) return false;
+      const editor = cachedEditor(item._handle);
+      if (editor?.saving || editor?.dirty) return false;
       return this.close(item.url);
     }
     const closingUrl = this.router.url;
@@ -135,15 +139,15 @@ export class GeexTabService {
       if (!adjacent) return false;
       return this.closeCurrent({ fallbackUrl: adjacent.url });
     }
-    const draft = cachedEditor(item._handle);
-    if (draft?.pending()) return draft.canLeave();
-    if (draft?.dirty) {
-      // Reattaching replaces the cached handle. Only discard the same draft after a successful return.
+    const editor = cachedEditor(item._handle);
+    if (editor?.saving) return editor.canLeave();
+    if (editor?.dirty) {
+      // Reattaching replaces the cached handle. Only discard the same editor after a successful return.
       const returnUrl = this.router.url;
       if (!await this.switchTo(item.url, true) || this.currentKey() !== key) return false;
-      if (!await draft.canLeave() || this.currentKey() !== key) return false;
+      if (!await editor.canLeave() || this.currentKey() !== key) return false;
       if (!await this.switchTo(returnUrl, true) || this.router.url !== returnUrl) return false;
-      if (cachedEditor(this.reuse.get(url)?._handle) !== draft || draft.pending()) return false;
+      if (cachedEditor(this.reuse.get(url)?._handle) !== editor || editor.saving) return false;
     }
     this.origins.delete(key);
     return this.reuse.close(item.url, includeNonCloseable);

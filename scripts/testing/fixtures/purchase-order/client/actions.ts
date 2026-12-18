@@ -37,21 +37,20 @@
   addLine() {
     const control = this.entityForm!.controls.lines;
     control.setValue([...control.value, { description: "", quantity: 1, unitPrice: 1 }]);
+    control.markAsDirty();
   }
 
   removeLine(index: number) {
     const control = this.entityForm!.controls.lines;
     control.setValue(control.value.filter((_: unknown, i: number) => i !== index));
+    control.markAsDirty();
   }
 
-  get unsaved() { return this.draft.dirty; }
-
   async transition(action: "submit" | "approve" | "reject" | "withdraw") {
-    if (!this.entity || this.unsaved || this.draft.pending() || this.mutation.pending()) return;
-    const source = this.router.url;
+    if (!this.entity || this.dirty || this.saving || this.mutation.pending()) return;
     const { id } = this.entity;
     const revision = await this.revisionFor(this.entity);
-    if (!revision || this.unsaved || this.draft.pending()) return;
+    if (!revision || this.dirty || this.saving) return;
     const variables = { request: { id, revision } };
     const result = await ({
       submit: () => this.mutation.run(submitPurchaseOrder, variables, d => d.submitPurchaseOrder?.id === id && d.submitPurchaseOrder.status === PurchaseStatus.Submitted),
@@ -59,11 +58,6 @@
       reject: () => this.mutation.run(rejectPurchaseOrder, variables, d => d.rejectPurchaseOrder?.id === id && d.rejectPurchaseOrder.status === PurchaseStatus.Rejected),
       withdraw: () => this.mutation.run(withdrawPurchaseOrder, variables, d => d.withdrawPurchaseOrder?.id === id && d.withdrawPurchaseOrder.status === PurchaseStatus.Draft),
     })[action]();
-    if (!result || this.unsaved || this.entity?.id !== id) return;
-    if (this.params().id) {
-      await this.refresh();
-    } else if (this.router.url === source && !this.router.currentNavigation()) {
-      // A retained create form has no route id to refresh.
-      await this.router.navigate([id], { relativeTo: this.route, replaceUrl: true });
-    }
+    if (!result || this.dirty || this.entity?.id !== id) return;
+    await this.refresh();
   }

@@ -14,6 +14,8 @@ namespace Geex.Extensions.Identity.Core.Entities;
 
 public partial class Org : Entity<Org>, ITenantFilteredEntity, IOrg
 {
+    public const string DefaultRootCode = "root";
+
     public Org()
     {
     }
@@ -108,7 +110,14 @@ public partial class Org : Entity<Org>, ITenantFilteredEntity, IOrg
             throw new BusinessException(GeexExceptionType.ValidationFailed, message: $"组织编码 {code} 已存在.");
         var parent = code.LastIndexOf('.');
         if (parent >= 0) RequireUnambiguousParent(organizations, code[..parent], required: false);
-        return work.Attach(new Org(code, name, type ?? OrgTypeEnum.Default) { TenantCode = tenantCode });
+        var org = work.Attach(new Org(code, name, type ?? OrgTypeEnum.Default) { TenantCode = tenantCode });
+        if (parent >= 0)
+        {
+            var parentCode = org.ParentOrgCode;
+            var members = work.Query<User>().InTenant(tenantCode).Where(x => x.OrgCodes.Contains(parentCode)).ToList();
+            foreach (var member in members) member.AddOrg(org);
+        }
+        return org;
     }
 
     private static void ValidateCode(string code)

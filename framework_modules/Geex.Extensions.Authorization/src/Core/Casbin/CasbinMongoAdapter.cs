@@ -21,7 +21,7 @@ namespace Geex.Extensions.Authorization.Core.Casbin
 
         public void LoadPolicy(Model model)
         {
-            var list = _collection.AsQueryable().ToList();
+            var list = _collection.AsQueryable().Where(rule => rule.V0 != "*").ToList();
             LoadPolicyData(model, Helper.LoadPolicyLine, list);
         }
 
@@ -32,7 +32,7 @@ namespace Geex.Extensions.Authorization.Core.Casbin
         }
 
         public async Task<List<string>> GetRoleIdsAsync(string userId) =>
-            await _collection.Find(x => x.PType == "g" && x.V0 == userId).Project(x => x.V1).ToListAsync();
+            await _collection.Find(x => x.PType == "g" && x.V0 == userId && x.V1 != "*").Project(x => x.V1).ToListAsync();
 
         public async Task RemoveFilteredPolicyAsync(
             string ptype,
@@ -177,7 +177,11 @@ namespace Geex.Extensions.Authorization.Core.Casbin
             IEnumerable<CasbinRule> rules)
         {
             foreach (var rule in rules)
+            {
+                if (!PermissionSubject.IsConcrete(rule.V0) ||
+                    rule.PType.StartsWith("g") && !PermissionSubject.IsConcrete(rule.V1)) continue;
                 handler(GetPolicyContent(rule), model);
+            }
         }
 
         private string GetPolicyContent(CasbinRule rule)
@@ -201,6 +205,8 @@ namespace Geex.Extensions.Authorization.Core.Casbin
 
         private async Task<CasbinRule> buildPolicyLine(string pType, IList<string> rule)
         {
+            PermissionSubject.Require(rule.ElementAtOrDefault(0));
+            if (pType.StartsWith("g")) PermissionSubject.Require(rule.ElementAtOrDefault(1));
             var casbinRule = new CasbinRule()
             {
                 CreatedOn = DateTimeOffset.Now,

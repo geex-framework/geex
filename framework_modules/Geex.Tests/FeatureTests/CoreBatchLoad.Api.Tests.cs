@@ -1,4 +1,5 @@
 using System.Linq;
+using System.Security.Claims;
 using System.Threading.Tasks;
 
 using Geex.Tests.SchemaTests.TestEntities;
@@ -554,6 +555,7 @@ namespace Geex.Tests.FeatureTests
                           }
                         }
                         """)
+                    .SetUser(new ClaimsPrincipal(new ClaimsIdentity("BatchLoadTest")))
                     .SetServices(ScopedService)
                     .Create());
 

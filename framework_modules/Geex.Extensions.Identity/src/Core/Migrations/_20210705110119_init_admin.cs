@@ -4,7 +4,6 @@ using System.Linq;
 using System.Text;
 using System.Threading.Tasks;
 
-using Geex.Abstractions;
 using Geex.Extensions.Authorization;
 using Geex.Extensions.Authorization.Events;
 using Geex.Extensions.Identity;
@@ -36,21 +35,7 @@ namespace Geex.Core.Authentication.Migrations
                 Email = "superAdmin@geex.com",
                 Password = "superAdmin".ToMd5()
             }, uow);
-            var adminRole = new Role("admin")
-            {
-                IsStatic = true
-            };
-            var userRole = new Role("user")
-            {
-                IsDefault = true,
-                IsStatic = true,
-            };
-            var roles = new List<Role>()
-            {
-                adminRole,
-                userRole
-            };
-            uow.Attach(roles);
+            var (adminRole, userRole) = Role.EnsureBuiltIns(uow, []);
 
             var orgs = new List<Org>()
             {
@@ -66,8 +51,8 @@ namespace Geex.Core.Authentication.Migrations
                 Email = "admin@geex.com",
                 Password = "admin".ToMd5()
             });
-            await admin.AssignOrgs(orgs);
-            await admin.AssignRoles(adminRole.Id);
+            admin.AssignOrgs(orgs.Select(x => x.Code));
+            admin.AssignRoles(adminRole.Id);
             var user = uow.Create(new CreateUserRequest()
             {
                 Username = "user",
@@ -76,8 +61,8 @@ namespace Geex.Core.Authentication.Migrations
                 Email = "user@geex.com",
                 Password = "user".ToMd5()
             });
-            await user.AssignRoles(userRole.Id);
-            await user.AssignOrgs(orgs);
+            user.AssignRoles(userRole.Id);
+            user.AssignOrgs(orgs.Select(x => x.Code));
             var permissions = AppPermission.List.Select(x => x.Value);
             await uow.ServiceProvider.GetService<IRbacEnforcer>().SetPermissionsAsync(adminRole.Id, permissions);
             await uow.ServiceProvider.GetService<IUnitOfWork>().Notify(new PermissionChangedEvent(adminRole.Id, permissions.ToArray()));

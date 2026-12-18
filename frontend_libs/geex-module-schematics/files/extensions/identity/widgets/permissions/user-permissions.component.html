@@ -44,14 +44,12 @@
           <td nzAlign="left" nzEllipsis nz-tooltip [nzTooltipTitle]="row.granted ? sources : null">
             <ng-template #sources>
               @if (row.superAdmin) { <div>{{ labels.superAdmin }}</div> }
-              @if (row.global) { <div>{{ labels.global }}</div> }
               @if (row.direct) { <div>{{ labels.direct }}</div> }
               @for (role of row.roles; track role.id) {
                 <div>{{ labels.role }} {{ role.name }} ({{ role.id }})</div>
               }
             </ng-template>
             @if (row.superAdmin) { <nz-tag nzColor="purple">{{ labels.superAdmin }}</nz-tag> }
-            @if (row.global) { <nz-tag>{{ labels.global }}</nz-tag> }
             @if (row.direct) { <nz-tag nzColor="blue">{{ labels.direct }}</nz-tag> }
             @for (role of row.roles; track role.id) {
               <nz-tag [title]="role.id">{{ labels.role }} {{ role.name }}</nz-tag>

@@ -139,8 +139,6 @@ function extend(tree, file, baseline, next) {
     if (before === after) continue;
     if (!current.includes(before)) {
       let legacy = before;
-      if (name === "controls" && file.endsWith("/edit.page.html"))
-        legacy = before.replaceAll(` [attr.inert]="draft.pending() ? '' : null"`, "");
       if (name === "params" && file.endsWith("/list.page.ts"))
         legacy = before.replaceAll(', type: "string"', "");
       if (name === "columns" && file.endsWith("/list.page.ts"))

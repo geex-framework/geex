@@ -1,6 +1,7 @@
 using System.Security.Cryptography;
 using System.Text.Json;
 using System.Text.Json.Nodes;
+using Geex.Extensions.Mocking.Requests;
 using Geex.Storage;
 using Geex.Validation;
 
@@ -8,6 +9,12 @@ namespace Geex.Extensions.Mocking.Core.Entities;
 
 public partial class MockRule : Entity<MockRule>
 {
+    public MockRule(CreateMockRuleRequest request, IUnitOfWork uow)
+        : this(request.Name, request.Target, request.Operation, request.Outcome, request.Match, request.Response, request.Priority, request.DelayMilliseconds, request.Enabled)
+    {
+        uow.Attach(this);
+    }
+
     public MockRule(string name, MockTargetEnum target, string operation, MockOutcomeEnum outcome, JsonNode? match = null, JsonNode? response = null, int priority = 0, int delayMilliseconds = 0, bool enabled = true)
     {
         Name = name;
@@ -31,7 +38,10 @@ public partial class MockRule : Entity<MockRule>
     public int DelayMilliseconds { get; private set; }
     public MockOutcomeEnum Outcome { get; private set; }
 
-    public void Update(string name, MockTargetEnum target, string operation, MockOutcomeEnum outcome, JsonNode? match, JsonNode? response, int priority, int delayMilliseconds, bool enabled)
+    public void Update(EditMockRuleRequest request) =>
+        Update(request.Name, request.Target, request.Operation, request.Outcome, request.Match, request.Response, request.Priority, request.DelayMilliseconds, request.Enabled);
+
+    private void Update(string name, MockTargetEnum target, string operation, MockOutcomeEnum outcome, JsonNode? match, JsonNode? response, int priority, int delayMilliseconds, bool enabled)
     {
         Name = name;
         Target = target;

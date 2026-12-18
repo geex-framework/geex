@@ -25,7 +25,7 @@ The project commands support `--json`. The single stdout object contains `comman
 
 A generated module records its contract in `.geex/business`. Keep the module name, project reference, module dependency and authorization attributes aligned with that contract. `geex check` follows the server action through the matching GraphQL operation and variable types, the registry imports, the lazy routes, the menu and the localized permission names. Use `canLeaveGeexEdit` on editor routes. A contract check reports the affected file or binding. It runs independently of the TypeScript and C# compilers.
 
-Keep required fields separate for creation and editing. A blank optional field can be omitted when creating. Editing a clearable value sends `null` only when it changed. Preserve zero and false. The generated list uses `setPage` and opens an editor through `tabs.open`. The editor records the submitted snapshot with `draft.save`.
+Keep required fields separate for creation and editing. A blank optional field can be omitted when creating. Editing a clearable value sends `null` only when it changed. Preserve zero and false. The generated list uses `setPage` and opens an editor through `tabs.open`. The editor binds `[form]` and `[saveAction]` to the shared layout. It uses `form.getChanges(editable)` to build the edit request and `(saved)="onSaved()"` to refresh the originating list.
 
 When changing templates, keep the recorded template name even if the installed module has a different name. Both sync and check resolve the recorded template. For near-operation generation, check compares executable operations and fragments in `.gql` and `.graphql` files with the sources loaded by Codegen. Local schema definitions remain separate. Review unlisted sources and obsolete clients, including the former `graphql/.generated` directory, before removing them. `check --write` refuses to write when unowned clients or invalid contracts remain. Re-run the read-only check with the same schema after regeneration. These changes require no database conversion.
 
@@ -57,7 +57,7 @@ Favorites contributes translations for the shared favorites components in the pe
 
 - 在 `authentication` 的注册页输入手机号和短信验证码, 邮箱为可选联系信息. 注册和认证都成功后, 页面沿用登录页的 OAuth 授权码流程. 已安装模块升级时, 将旧锁屏入口改为退出登录, 移除 `lock` 和 `register-result` 子路由及对应页面. 检查本地定制后再清理文件, `sync` 会保留宿主已有源码.
 - `settings` 列表沿用宿主登录限制. 删除菜单上已失效的 `settings_query_settings` 字符串. 编辑按钮和两条编辑路由使用生成的 `AppPermission.settings_mutation_editSetting`.
-- `approval-flows` 的流程分类页加载完成后用 `draft.bind` 记录分类列表, 通过 `draft.save` 保存. 路由通过 `canLeaveGeexEdit` 处理离开确认.
+- `approval-flows` 的流程分类页通过原生 `FormControl` 绑定分类列表, 在 `saveAction` 中验证并提交完整列表. 路由通过 `canLeaveGeexEdit` 检查未保存的表单输入.
 
 ## 生成业务模块和追加字段
 
@@ -93,7 +93,7 @@ pnpm --dir client/admin/ClientApp geex generate contracts/inventory.json
 
 生成的列表页通过 `#headerAction` 提供有权限的新建入口. `form[filters]` 内的 `geex-filter-bar` 提供查询/重置. 生成的 `loadPage(params)` 返回分页数据. `list-page-layout` 通过 `[selection]` 共用表头本页勾选/跨页全选/清空选择和所选行 XLSX 导出. 独立编辑页使用 `EditPageLayoutComponent`, 布局默认在右下角的固定底栏显示保存和取消. `editActions` 用于同栏附加操作. 取消和页头右侧返回共用 `back` 事件. 页面负责校验/权限/提交和返回.
 
-现有模块按[标准页面迁移说明](../geex-angular/README.md#standard-pages-in-v11)调整宿主维护的 HTML 和路由. `sync` 保留已有文件. 编辑页将操作名传给 `title`, 将已保存记录的名称传给 `recordName`. 页头按上级菜单 > 编辑操作 > 记录名排列, 末项作为标题. 生成的编辑页按顺序取非空字符串 `name`/`title` 和记录 ID. 保存后若仍在编辑, 页面使用已保存的记录名和编辑校验规则, 保留提交后继续输入的内容. 创建专用字段在请求期间锁定. 追加字段后, `pages/edit.page.ts` 的 `geex:recordName` 区段与首次生成的取值顺序一致. 对缺少此标记的旧页面, CLI 只在原位置匹配到原生成的默认标题时补上标记并更新标题, 手工定制的标题由项目维护. 有详情路由时通过 `recordUrl` 链接到详情. 对照[审批事项](files/extensions/approval-flows/pages/inbox/list.page.html)接入扩展筛选和状态 Tab, 对照[审批详情](files/extensions/approval-flows/pages/inbox/detail.page.html)接入浮动进度栏. 简单表单参见[租户编辑](files/extensions/multi-tenant/components/tenant-edit/tenant-edit.component.html).
+现有模块按[标准页面迁移说明](../geex-angular/README.md#standard-pages-in-v11)调整宿主维护的 HTML 和路由. `sync` 保留已有文件. 编辑页将操作名传给 `title`, 将已保存记录的名称传给 `recordName`. 页头按上级菜单 > 编辑操作 > 记录名排列, 末项作为标题. 生成的编辑页按顺序取非空字符串 `name`/`title` 和记录 ID. 保存期间由编辑布局锁定整张表单. 若保存成功后的导航被阻止, 则页面使用已保存的记录名和编辑校验规则, 再次提交时按记录 ID 执行编辑. 追加字段后, `pages/edit.page.ts` 的 `geex:recordName` 区段与首次生成的取值顺序一致. 对缺少此标记的旧页面, CLI 只在原位置匹配到原生成的默认标题时补上标记并更新标题, 手工定制的标题由项目维护. 有详情路由时通过 `recordUrl` 链接到详情. 对照[审批事项](files/extensions/approval-flows/pages/inbox/list.page.html)接入扩展筛选和状态 Tab, 对照[审批详情](files/extensions/approval-flows/pages/inbox/detail.page.html)接入浮动进度栏. 简单表单参见[租户编辑](files/extensions/multi-tenant/components/tenant-edit/tenant-edit.component.html).
 
 | 声明 | 行为 |
 | --- | --- |
@@ -112,6 +112,6 @@ pnpm --dir client/admin/ClientApp geex generate contracts/inventory.json
 
 首次编辑提交详情加载时的 `revision`. 创建和编辑的响应可能早于事务提交, 其中的版本可能为空或仍是旧值. 写入成功后页面保留返回的记录和 ID. 只有留在同一页再次保存时, 才按 ID 跳过缓存读取最新详情. 若记录与上次写入返回的详情在版本以外的字段上保持一致, 页面才使用回读的版本继续编辑. 正常保存并退出无需额外查询权限.
 
-若回读失败/记录不存在/版本为空, 则页面保留草稿并停止提交. 核实查询权限和记录状态后可在当前页重试. 若回读的字段已变化或服务端返回 HTTP 409, 则页面保留输入并提示冲突. 请另开详情核对最新记录后再合并修改.
+若回读失败/记录不存在/版本为空, 则页面保留表单输入并停止提交. 核实查询权限和记录状态后可在当前页重试. 若回读的字段已变化或服务端返回 HTTP 409, 则页面保留输入并提示冲突. 请另开详情核对最新记录后再合并修改.
 
 已生成模块的 `pages/edit.page.ts` 在字段区段外由项目维护. 升级时对照新生成的页面, 在 `showRecord` 标记待回读的版本, 在编辑和其他带版本的业务动作前调用 `revisionFor`. 生成器不会为已有集合补写版本值.

@@ -24,6 +24,7 @@ export class UserLoginLinkPage implements OnInit {
   readonly tenant$ = geex.multiTenant.current;
   userLoginLinkToken = "";
   displayName = "";
+  private returnUrl = "/";
   readonly mutation = new GeexMutation();
   submitting = signal(false);
   error = "";
@@ -60,6 +61,7 @@ export class UserLoginLinkPage implements OnInit {
       this.route.snapshot.queryParamMap.get("userLoginLinkToken"),
     );
     this.displayName = rison.decode_query_param(this.route.snapshot.queryParamMap.get("displayName"));
+    this.returnUrl = rison.decode_query_param(this.route.snapshot.queryParamMap.get("returnUrl")) || "/";
     if (!this.userLoginLinkToken) {
       this.msg.error(this.I18N.Authentication.linkAccount.missingToken);
       void this.router.navigate(["/authentication/login"]);
@@ -116,8 +118,7 @@ export class UserLoginLinkPage implements OnInit {
         this.error = this.I18N.Authentication.linkAccount.linkFailed;
         return;
       }
-      // Leave page for IdP; return trip bootstraps session via GeexStartupService.load().
-      geex.authenticationWechat.establishSession({ token: session.token, returnUrl: "/" });
+      geex.authenticationWechat.establishSession({ token: session.token, returnUrl: this.returnUrl });
     } catch (e: any) {
       this.error = e?.message ?? String(e);
     } finally {
@@ -168,7 +169,7 @@ export class UserLoginLinkPage implements OnInit {
         this.error = this.I18N.Authentication.linkAccount.registerLinkFailed;
         return;
       }
-      geex.authenticationWechat.establishSession({ token: session.token, returnUrl: "/" });
+      geex.authenticationWechat.establishSession({ token: session.token, returnUrl: this.returnUrl });
     } catch (e: any) {
       this.error = e?.message ?? String(e);
     } finally {

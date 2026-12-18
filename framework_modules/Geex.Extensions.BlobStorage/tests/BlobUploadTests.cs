@@ -116,8 +116,9 @@ public class BlobUploadTests(BlobFixture fixture)
         var blob = await Upload(Name(), Bytes(), storage);
         using var work = new GeexDbContext(fixture.Services);
         var sharedReference = work.Query<BlobObject>().Single(x => x.Id == blob.Id);
-        await new BlobObjectHandler(work).Handle(new DeleteBlobObjectRequest
-        { Ids = [blob.Id], StorageType = blob.StorageType }, CancellationToken.None);
+        await work.DeleteAsync<BlobObject>([blob.Id]);
+        Assert.Equal(1, await DB.Collection<BlobObject>().CountDocumentsAsync(x => x.Id == blob.Id));
+        await work.SaveChanges();
         Assert.Equal(0, await DB.Collection<BlobObject>().CountDocumentsAsync(x => x.Id == blob.Id));
         await Assert.ThrowsAnyAsync<Exception>(() => Read(sharedReference));
     }
@@ -132,8 +133,10 @@ public class BlobUploadTests(BlobFixture fixture)
         var second = await Upload(Name(), bytes, storage);
         using var work = new GeexDbContext(fixture.Services);
         await work.Attach(first).DeleteAsync();
+        await work.SaveChanges();
         Assert.Equal(bytes, await Read(second));
         await work.Attach(second).DeleteAsync();
+        await work.SaveChanges();
         await Assert.ThrowsAnyAsync<Exception>(() => Read(second));
     }
 
@@ -147,11 +150,31 @@ public class BlobUploadTests(BlobFixture fixture)
         var other = await Upload(Name(), bytes, storage == "Db" ? "FileSystem" : "Db");
         using var work = new GeexDbContext(fixture.Services);
         await work.Attach(first).DeleteAsync();
+        await work.SaveChanges();
         if (storage == "Db")
             Assert.Equal(0, await DB.Collection<DbFile>().CountDocumentsAsync(x => x.Md5 == first.Md5));
         else
             Assert.False(File.Exists(Path.Combine(fixture.BlobDirectory, first.Md5!)));
         Assert.Equal(bytes, await Read(other));
+    }
+
+    [Theory]
+    [InlineData("Db")]
+    [InlineData("FileSystem")]
+    public async Task RemovingAllReferencesInOneSaveCleansTheContent(string storage)
+    {
+        var bytes = Bytes();
+        var first = await Upload(Name(), bytes, storage);
+        var second = await Upload(Name(), bytes, storage);
+        using var work = new GeexDbContext(fixture.Services);
+        await work.Attach(first).DeleteAsync();
+        await work.Attach(second).DeleteAsync();
+        Assert.Equal(bytes, await Read(first));
+        await work.SaveChanges();
+        if (storage == "Db")
+            Assert.Equal(0, await DB.Collection<DbFile>().CountDocumentsAsync(x => x.Md5 == first.Md5));
+        else
+            Assert.False(File.Exists(Path.Combine(fixture.BlobDirectory, first.Md5!)));
     }
 
     [Fact]
@@ -164,6 +187,7 @@ public class BlobUploadTests(BlobFixture fixture)
         var blob = await Upload(Name(), bytes, "Db");
         Assert.Equal(2, await DB.Collection<DbFile>().CountDocumentsAsync(x => x.Md5 == blob.Md5));
         await work.Attach(blob).DeleteAsync();
+        await work.SaveChanges();
         Assert.Equal(0, await DB.Collection<DbFile>().CountDocumentsAsync(x => x.Md5 == blob.Md5));
         await Assert.ThrowsAnyAsync<Exception>(() => Read(blob));
     }

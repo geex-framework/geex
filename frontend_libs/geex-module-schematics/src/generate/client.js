@@ -182,8 +182,8 @@ ${section("filters", filter.map(f => `<nz-form-item><nz-form-label>{{ labels.fie
   const normalize = f => f.type === "string" ? `value.${f.key}?.trim() || null` : `value.${f.key} ?? null`;
   result["pages/edit.page.ts"] = `import { Component } from "@angular/core";
 import { FormControl, Validators } from "@angular/forms";
-import { changedFields, EditPageLayoutComponent, RoutedEditComponent, type RouteParamsMappings } from "@geexcode/geex-angular";
-import type { Create${E}Request, Edit${E}Request } from "@/gql";
+import { changedFields, EditPageLayoutComponent, type GeexTypedFormGroup, RoutedEditComponent, type RouteParamsMappings } from "@geexcode/geex-angular";
+import { AppPermission, type Create${E}Request, type Edit${E}Request } from "@/gql";
 import { SharedModule } from "@/shared/shared.module";
 import { ${op}ById, create${E}, edit${E}, type ${E}Detail } from "../graphql/operations.gql";
 
@@ -203,6 +203,10 @@ export class ${E}EditPage extends RoutedEditComponent<Params, ${E}Detail, FormVa
   get labels() { return this.I18N.${M}; }
   override routeParamsMappings: RouteParamsMappings<Params> = { id: { position: "pathParams" } };
 
+  protected get canEditRecord(): boolean {
+    return this.can(${permissions.read}) && this.can(${permissions.edit});
+  }
+
   private needsRevision = false;
 
   private async readRecord(id: string) {
@@ -221,9 +225,9 @@ export class ${E}EditPage extends RoutedEditComponent<Params, ${E}Detail, FormVa
     this.showRecord(item);
   }
 
-  private showRecord(item: ${E}Detail | undefined, draft?: typeof this.entityForm) {
+  private showRecord(item: ${E}Detail | undefined, form?: GeexTypedFormGroup<FormValue>) {
     // A mutation returns its detail before the transaction assigns the committed revision.
-    this.needsRevision = !!draft;
+    this.needsRevision = !!form;
     this.entity = item;
 ${section("recordName", [`if (item) this.title.set(${recordName});`], "    ")}
     const controls = {
@@ -233,15 +237,15 @@ ${section("controls", fields.map(f => {
     return `${f.key}: new FormControl<${tsType(f)} | null>(item?.${f.key} ?? null${when === "true" ? ", " + validator : when === "false" ? "" : ", " + when + " ? " + validator + " : []"}),`;
   }), "      ")}
     };
-    if (!draft) return this.bindForm(this.fb.build(controls));
+    if (!form) return this.bindForm(this.fb.build(controls));
 
-    // Keep edits made while the request was in flight and apply the saved record's edit rules.
+    // If navigation is cancelled, use the saved record's edit rules for the next submit.
     for (const key of Object.keys(controls) as (keyof FormValue)[]) {
-      const field = draft.controls[key];
+      const field = form.controls[key];
       field.setValidators(controls[key].validator);
       field.updateValueAndValidity({ onlySelf: true, emitEvent: false });
     }
-    draft.updateValueAndValidity({ emitEvent: false });
+    form.updateValueAndValidity({ emitEvent: false });
   }
 
   private async revisionFor(item: ${E}Detail) {
@@ -268,44 +272,41 @@ ${section("controls", fields.map(f => {
     return current.revision;
   }
 
-  async submit() {
-    const form = this.entityForm;
-    if (!form?.valid || this.mutation.pending()) return;
-    await this.draft.save(async (value, original) => {
-      const item = this.entity;
-      if (item?.id) {
-        const { id } = item;
-        const revision = await this.revisionFor(item);
-        if (!revision || form !== this.entityForm) return false;
-        const request: Edit${E}Request = {
-          id, revision,
-          ...changedFields(editable(original), editable(value)),
-        };
-        const result = await this.mutation.run(edit${E}, { request }, data => data.edit${E}?.id === id);
-        if (!result) return false;
-        if (form === this.entityForm) this.showRecord(result.edit${E}, form);
-      } else {
-        const request: Create${E}Request = {
-${section("create", fields.map(f => `${f.key}: (${normalize(f)})${f.create === "required" ? "!" : ""},`), "          ")}
-        };
-        const result = await this.mutation.run(create${E}, { request }, data => !!data.create${E}?.id);
-        if (!result) return false;
-        if (form === this.entityForm) this.showRecord(result.create${E}, form);
-      }
-      this.msgSrv.success(this.labels.saved);
-      return true;
-    }, this.fallbackUrl);
-  }
+  readonly save = async (form: GeexTypedFormGroup<FormValue>): Promise<boolean> => {
+    const item = this.entity;
+    if (item?.id ? !this.canEditRecord : !this.can(${permissions.create})) return false;
+    if (item?.id) {
+      const { id } = item;
+      const revision = await this.revisionFor(item);
+      if (!revision || form !== this.entityForm) return false;
+      const request: Edit${E}Request = {
+        id, revision,
+        ...form.getChanges(editable),
+      };
+      const result = await this.mutation.run(edit${E}, { request }, data => data.edit${E}?.id === id);
+      if (!result) return false;
+      if (form === this.entityForm) this.showRecord(result.edit${E}, form);
+    } else {
+      const value = form.value;
+      const request: Create${E}Request = {
+${section("create", fields.map(f => `${f.key}: (${normalize(f)})${f.create === "required" ? "!" : ""},`), "        ")}
+      };
+      const result = await this.mutation.run(create${E}, { request }, data => !!data.create${E}?.id);
+      if (!result) return false;
+      if (form === this.entityForm) this.showRecord(result.create${E}, form);
+    }
+    this.msgSrv.success(this.labels.saved);
+    return true;
+  };
 }`;
   result["pages/edit.page.html"] = `@if (entityForm) {
-  <edit-page-layout [title]="entity ? labels.editTitle : labels.createTitle" [recordName]="entity ? title() : null"
-                    [disabled]="!entityForm.valid" [saving]="draft.pending()"
-                    [backText]="labels.back" [saveText]="labels.save" (back)="close()" (save)="submit()">
-    <form nz-form autocomplete="off" [formGroup]="entityForm" (ngSubmit)="submit()">
+  <edit-page-layout #editor [title]="entity ? labels.editTitle : labels.createTitle" [recordName]="entity ? title() : null"
+                    [form]="entityForm" [saveAction]="save" (saved)="onSaved()"
+                    [backText]="labels.back" [saveText]="labels.save" (back)="close()">
+    <form nz-form autocomplete="off" [formGroup]="entityForm" (ngSubmit)="editor.submit()">
 ${section("controls", fields.map(f => {
     const createOnly = f.edit === "omit";
-    const inert = createOnly ? ` [attr.inert]="draft.pending() ? '' : null"` : "";
-    const row = `<nz-form-item${inert}><nz-form-label [nzRequired]="${required(f, "entity")}">{{ labels.fields.${f.key} }}</nz-form-label><nz-form-control>${control(f, false)}</nz-form-control></nz-form-item>`;
+    const row = `<nz-form-item><nz-form-label [nzRequired]="${required(f, "entity")}">{{ labels.fields.${f.key} }}</nz-form-label><nz-form-control>${control(f, false)}</nz-form-control></nz-form-item>`;
     return createOnly ? `@if (!entity) { ${row} }` : row;
   }), "      ", "<!--")}
     </form>

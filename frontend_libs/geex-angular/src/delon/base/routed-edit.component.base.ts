@@ -1,103 +1,58 @@
-import { Component, DestroyRef, inject, signal } from "@angular/core";
-import { ActivatedRoute, Router } from "@angular/router";
-import { ReuseTabService } from "@delon/abc/reuse-tab";
-import { cloneDeep, isEqual } from "lodash-es";
-import { NzMessageService } from "ng-zorro-antd/message";
-import { NzModalService } from "ng-zorro-antd/modal";
-import { GeexTabService, isRouteActive, ListInvalidation } from "../router/geex-tab.service";
-import { GEEX_I18N } from "../tokens";
+import { Component, inject, viewChild } from "@angular/core";
+import { acceptForm } from "../../extensions/form-changes";
+import { EditPageLayoutComponent } from "../layout/edit-page-layout.component";
+import { ListInvalidation } from "../router/geex-tab.service";
 import { GeexHint, GeexTypedFormGroup } from "../types";
 import { confirmDiscard } from "./form-modal";
 import { RoutedComponent } from "./routed.component.base";
 
-export { confirmDiscard } from "./form-modal";
-
-/** Bind after loading the record. The reader must include non-form state such as permission selections. */
-export class GeexEditDraft<T extends object> {
-  private readonly route = inject(ActivatedRoute);
-  private readonly router = inject(Router);
-  private readonly tabs = inject(GeexTabService);
+@Component({ template: "", standalone: true })
+export abstract class RoutedEditComponent<
+  TParams extends GeexHint<{ id?: string }> = { id?: string },
+  TEntity extends GeexHint<{ id?: string }> = { id?: string },
+  TEditSchema extends object = object,
+> extends RoutedComponent<TParams> {
+  entity?: GeexHint<TEntity>;
+  entityForm?: GeexTypedFormGroup<TEditSchema>;
+  private readonly layout = viewChild(EditPageLayoutComponent);
   private readonly lists = inject(ListInvalidation);
-  private readonly reuse = inject(ReuseTabService, { optional: true });
-  private readonly I18N = inject(GEEX_I18N);
-  private readonly message = inject(NzMessageService);
-  private readonly modal = inject(NzModalService);
-  private readonly lifetime = inject(DestroyRef);
-  private readonly saving = signal(false);
-  readonly pending = this.saving.asReadonly();
-  private binding?: { read: () => T; baseline: T; pristine?: () => void };
+  private originKey?: string;
   private confirmation?: Promise<boolean>;
 
-  constructor(private readonly unsavedConfirmTitle?: () => string) {}
-
-  bind(read: () => T, pristine?: () => void): void {
-    this.binding = { read, pristine, baseline: cloneDeep(read()) };
-    pristine?.();
+  protected override beforeOnRouted(): void {
+    // history.state belongs to a different tab if the request finishes in the background.
+    this.originKey = this.lists.originKey;
   }
 
-  get original(): T | undefined {
-    return cloneDeep(this.binding?.baseline);
+  protected bindForm(form: GeexTypedFormGroup<TEditSchema>): void {
+    acceptForm(form);
+    this.entityForm = form;
   }
 
   get dirty(): boolean {
-    return !!this.binding && !isEqual(this.binding.read(), this.binding.baseline);
+    return (this.layout()?.form() ?? this.entityForm)?.dirty ?? false;
+  }
+
+  get saving(): boolean {
+    return this.layout()?.saving() ?? false;
+  }
+
+  protected get unsavedConfirmTitle(): string | undefined {
+    return undefined;
   }
 
   async canLeave(): Promise<boolean> {
-    if (this.pending()) {
-      this.message.info(this.I18N.Geex.editDraft.saving);
+    const labels = this.I18N.Geex.editDraft;
+    if (this.saving) {
+      this.msgSrv.info(labels.saving);
       return false;
     }
     if (!this.dirty) return true;
-    // Discard by destroying the tab only after navigation succeeds.
-    const labels = this.I18N.Geex.editDraft;
-    const title = this.reuse?.get(this.router.url)?.title.text;
+    const title = this.reuseTabSrv?.get(this.router.url)?.title.text;
     const page = title && title !== this.router.url ? title : labels.currentPage;
-    this.confirmation ??= confirmDiscard(this.modal, labels, page, this.unsavedConfirmTitle?.())
+    this.confirmation ??= confirmDiscard(this.nzModalSrv, labels, page, this.unsavedConfirmTitle)
       .finally(() => this.confirmation = undefined);
     return this.confirmation;
-  }
-
-  /** For a partially completed write, return the full confirmed snapshot to update the baseline without closing. */
-  async save(execute: (submitted: T, original: T) => Promise<boolean | { saved: T }>, fallbackUrl: string): Promise<void> {
-    const binding = this.binding;
-    if (!binding || this.pending()) return;
-    const origin = this.lists.originKey;
-    const submitted = cloneDeep(binding.read());
-    this.saving.set(true);
-    try {
-      const result = await execute(cloneDeep(submitted), cloneDeep(binding.baseline));
-      if (!result) return;
-      if (origin) this.lists.saved.next(origin);
-      if (this.lifetime.destroyed || binding !== this.binding) return;
-      binding.baseline = result === true ? submitted : cloneDeep(result.saved);
-      if (this.dirty) return;
-      binding.pristine?.();
-      if (result !== true) return;
-    } finally {
-      this.saving.set(false);
-    }
-
-    // A detached editor can finish in the background. Never navigate a different tab.
-    if (isRouteActive(this.router, this.route) && !this.router.currentNavigation()) {
-      await this.tabs.closeCurrent({ fallbackUrl, refreshOrigin: true });
-    }
-  }
-}
-
-@Component({ template: "", standalone: true })
-export abstract class RoutedEditComponent<
-  TParams extends GeexHint<{ id?: string }>,
-  TEntity extends GeexHint<{ id?: string }>,
-  TEditSchema extends object,
-> extends RoutedComponent<TParams> {
-  readonly draft = new GeexEditDraft<TEditSchema>();
-  entity?: GeexHint<TEntity>;
-  entityForm?: GeexTypedFormGroup<TEditSchema>;
-
-  protected bindForm(form: GeexTypedFormGroup<TEditSchema>): void {
-    this.entityForm = form;
-    this.draft.bind(() => form.value, () => form.markAsPristine());
   }
 
   protected get fallbackUrl(): string {
@@ -105,7 +60,12 @@ export abstract class RoutedEditComponent<
     return this.router.serializeUrl(tree);
   }
 
-  async close(): Promise<void> {
-    await this.tabs.closeCurrent({ source: this.route, fallbackUrl: this.fallbackUrl });
+  async close(refreshOrigin = false): Promise<void> {
+    await this.tabs.closeCurrent({ source: this.route, fallbackUrl: this.fallbackUrl, refreshOrigin });
+  }
+
+  protected async onSaved(): Promise<void> {
+    if (this.originKey) this.lists.saved.next(this.originKey);
+    if (!this.router.currentNavigation()) await this.close(true);
   }
 }

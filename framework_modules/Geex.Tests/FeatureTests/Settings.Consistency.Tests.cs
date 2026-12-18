@@ -9,6 +9,8 @@ using Geex.Extensions.Settings.Core;
 using Geex.MultiTenant;
 using Microsoft.Extensions.DependencyInjection;
 using MongoDB.Bson;
+using MongoDB.Bson.Serialization;
+using MongoDB.Driver;
 using StackExchange.Redis.Extensions.Core.Abstractions;
 using static Geex.Extensions.Settings.SettingScopeEnumeration;
 
@@ -20,6 +22,35 @@ public class SettingsConsistencyTests(TestApplicationFactory factory) : TestsBas
     private static readonly SettingDefinition Definition = ConsistencySettings.Mode;
     private readonly string _tenant = "settings_" + ObjectId.GenerateNewId();
     private readonly string _user = ObjectId.GenerateNewId().ToString();
+
+    [Fact]
+    public async Task Retired_setting_is_ignored_before_materialization_and_preserved_in_storage()
+    {
+        var db = ScopedService.GetRequiredService<IUnitOfWork>().DbContext;
+        var collection = db.Collection<Setting>();
+        var raw = collection.Database.GetCollection<BsonDocument>(collection.CollectionNamespace.CollectionName);
+        var document = new Setting(Definition, "old", Global).ToBsonDocument();
+        var field = BsonClassMap.LookupClassMap(typeof(Setting)).GetMemberMap(nameof(Setting.Name)).ElementName;
+        document["_id"] = ObjectId.GenerateNewId();
+        var filter = Builders<BsonDocument>.Filter.Eq("_id", document["_id"]);
+        document[field] = "Retired" + document["_id"];
+        await raw.InsertOneAsync(document);
+        try
+        {
+            var stored = await raw.Find(filter).SingleAsync();
+            var settings = ScopedService.GetRequiredService<ISettingService>();
+            foreach (var list in new[] { await settings.GetActiveSettings(), await settings.GetGlobalSettings() })
+            {
+                Assert.Contains(list, item => item.Name == ConsistencySettings.Profile);
+                Assert.DoesNotContain(list, item => item.Name.Value == document[field].AsString);
+            }
+            Assert.Equal(stored, await raw.Find(filter).SingleAsync());
+        }
+        finally
+        {
+            await raw.DeleteOneAsync(filter);
+        }
+    }
 
     [Fact]
     public async Task Single_and_list_reads_ignore_a_stale_tenant_value_after_commit()

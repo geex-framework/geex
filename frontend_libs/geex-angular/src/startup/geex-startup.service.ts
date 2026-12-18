@@ -303,14 +303,9 @@ export class GeexStartupService {
     if (user) {
       return user;
     }
-    const auth = this.geex.authentication as { reload?: () => Promise<void> };
-    if (typeof auth.reload === "function") {
-      await auth.reload();
-      user = this.readAuthUser();
-      if (user) {
-        return user;
-      }
-    }
+    await this.geex.authentication.init(true);
+    user = this.readAuthUser();
+    if (user) return user;
     return firstValueFrom(
       interval(100).pipe(
         filter(() => this.readAuthUser() != undefined),

@@ -1,3 +1,4 @@
+using Geex.Extensions.Identity.Core.Entities;
 using System.Net.Http.Json;
 using System.Text.Json.Nodes;
 using Geex.Extensions.ApprovalFlows.Core.Entities;
@@ -478,7 +479,7 @@ public sealed class FavoritesTests(ApprovalFlowLifecycleFactory factory) : Tests
     {
         using var scope = RootService.CreateScope();
         var work = scope.ServiceProvider.GetRequiredService<IUnitOfWork>();
-        var user = await work.Request(new CreateUserRequest { Username = "favorite_" + ObjectId.GenerateNewId(),
+        var user = work.Create(new CreateUserRequest { Username = "favorite_" + ObjectId.GenerateNewId(),
             Password = "Favorites-test-123!", IsEnable = true, RoleIds = [], OrgCodes = [] });
         await work.SaveChanges();
         return user.Id;

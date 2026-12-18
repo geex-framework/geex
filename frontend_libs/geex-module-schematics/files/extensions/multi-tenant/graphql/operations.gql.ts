@@ -21,17 +21,18 @@ export type setTenantAvailabilityVariables = Types.Exact<{
 export type setTenantAvailabilityResult = { __typename?: 'Mutation', setTenantAvailability: boolean };
 
 export type editTenantVariables = Types.Exact<{
-  code: Types.Scalars['String']['input'];
-  name: Types.Scalars['String']['input'];
+  request: Types.EditTenantRequest;
 }>;
 
 
 export type editTenantResult = { __typename?: 'Mutation', editTenant: { __typename?: 'Tenant', id: string, code: string, name: string } };
 
-export type tenantAssignablePermissionsVariables = Types.Exact<{ [key: string]: never; }>;
+export type tenantPermissionOptionsVariables = Types.Exact<{
+  code?: Types.InputMaybe<Types.Scalars['String']['input']>;
+}>;
 
 
-export type tenantAssignablePermissionsResult = { __typename?: 'Query', myPermissions: Array<string> };
+export type tenantPermissionOptionsResult = { __typename?: 'Query', tenantPermissionOptions: { __typename?: 'TenantPermissionEditor', availablePermissions: Array<string>, allowedPermissions: Array<string>, version: string, requiresConfirmation: boolean, roles: Array<{ __typename?: 'TenantBuiltInRole', code: string, name: string, isStatic: boolean, isEnabled: boolean, memberCount: number }> } };
 
 export type tenantImpactVariables = Types.Exact<{
   code: Types.Scalars['String']['input'];
@@ -71,19 +72,31 @@ export const setTenantAvailability = gql`
 }
     ` as unknown as DocumentNode<setTenantAvailabilityResult, setTenantAvailabilityVariables>;
 export const editTenant = gql`
-    mutation editTenant($code: String!, $name: String!) {
-  editTenant(request: {code: $code, name: $name}) {
+    mutation editTenant($request: EditTenantRequest!) {
+  editTenant(request: $request) {
     id
     code
     name
   }
 }
     ` as unknown as DocumentNode<editTenantResult, editTenantVariables>;
-export const tenantAssignablePermissions = gql`
-    query tenantAssignablePermissions {
-  myPermissions
+export const tenantPermissionOptions = gql`
+    query tenantPermissionOptions($code: String) {
+  tenantPermissionOptions(code: $code) {
+    availablePermissions
+    allowedPermissions
+    version
+    requiresConfirmation
+    roles {
+      code
+      name
+      isStatic
+      isEnabled
+      memberCount
+    }
+  }
 }
-    ` as unknown as DocumentNode<tenantAssignablePermissionsResult, tenantAssignablePermissionsVariables>;
+    ` as unknown as DocumentNode<tenantPermissionOptionsResult, tenantPermissionOptionsVariables>;
 export const tenantImpact = gql`
     query tenantImpact($code: String!) {
   tenantImpact(code: $code) {

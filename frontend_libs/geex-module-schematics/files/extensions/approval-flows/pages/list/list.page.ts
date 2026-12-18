@@ -91,7 +91,7 @@ export class ApprovalFlowTemplateListPage extends RoutedListComponent<TemplateLi
   }
 
   batchDelete() {
-    return this.batchOperation("delete", deleteApprovalFlowTemplate, data => data.deleteApprovalFlowTemplate === true, {
+    return this.batchOperation(deleteApprovalFlowTemplate, data => data.deleteApprovalFlowTemplate === true, {
       title: this.I18N.ApprovalFlows.confirmBatchDelete,
     });
   }

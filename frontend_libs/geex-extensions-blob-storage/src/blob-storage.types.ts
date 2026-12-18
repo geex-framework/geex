@@ -18,7 +18,7 @@ export type BlobPage = {
   pageInfo: { hasNextPage: boolean; hasPreviousPage: boolean };
 };
 export type CreateBlobVariables = { request: { file: File; storageType: string; md5?: string | null } };
-export type DeleteBlobVariables = { request: { ids: string[]; storageType: string } };
+export type DeleteBlobVariables = { ids: string[] };
 
 export interface BlobStorageModule extends GeexModule<{
   defaultStorageType: string;

@@ -99,7 +99,7 @@ export class MockingSmsPage implements OnInit {
     const labels = this.I18N.Geex;
     const rows = this.selection.rows();
     const title = this.I18N.Mocking.sms.confirmDelete + " (" + this.selection.summary(labels) + ")";
-    if (await this.mutation.confirmBatch("delete", rows, DELETE_MOCK_SMS_MESSAGES, data => data.deleteMockSmsMessages === true, title)) {
+    if (await this.mutation.confirmBatch(rows, DELETE_MOCK_SMS_MESSAGES, data => data.deleteMockSmsMessages === true, title)) {
       this.pi = 1;
       await this.reload();
     }

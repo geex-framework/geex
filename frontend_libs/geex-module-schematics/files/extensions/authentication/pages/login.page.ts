@@ -14,7 +14,7 @@ import { environment } from "@/environment";
 import { SharedModule } from "@/shared/shared.module";
 import { TenantSwitcherComponent } from "@/modules/multi-tenant/components/tenant-switcher/tenant-switcher.component";
 import { authenticate, prepareWechatLink } from "../graphql/operations.gql";
-import { consumeWechatLink, wechatLinkPrefix } from "../shared/wechat-link";
+import { consumeWechatLink, consumeWechatLogin, startWechatLogin, wechatLinkPrefix } from "../shared/wechat-link";
 
 @Component({
   selector: "auth-login",
@@ -62,7 +62,7 @@ export class UserLoginComponent implements OnInit {
     try {
       const queryParamMap = this.route.snapshot.queryParamMap;
       const state = queryParamMap.get("state") ?? "";
-      const isWechatCallback = state === "WechatWeb" || state.startsWith("WechatWeb");
+      const isWechatCallback = state.startsWith("WechatWeb");
 
       if (queryParamMap.has("code") || queryParamMap.has("error")) {
         this.oauthLoading.set(true);
@@ -90,7 +90,12 @@ export class UserLoginComponent implements OnInit {
 
       if (queryParamMap.has("code") && isWechatCallback) {
         try {
-          const code = queryParamMap.get("code")!;
+          const code = queryParamMap.get("code");
+          const returnUrl = consumeWechatLogin(state);
+          if (!code || !returnUrl) {
+            this.msg.error(this.I18N.Authentication.login.sessionNotEstablished);
+            return;
+          }
           const result = await geex.authenticationWechat.resolveLogin({
             loginProvider: "WechatWeb",
             code,
@@ -98,7 +103,7 @@ export class UserLoginComponent implements OnInit {
           if (result.isLinked && result.session?.token) {
             geex.authenticationWechat.establishSession({
               token: result.session.token,
-              returnUrl: this.route.snapshot.queryParamMap.get("redirect_uri") ?? "/",
+              returnUrl,
             });
             return;
           }
@@ -107,6 +112,7 @@ export class UserLoginComponent implements OnInit {
             queryParams: {
               userLoginLinkToken: result.userLoginLinkToken,
               displayName: result.displayName,
+              returnUrl,
             },
           });
           return;
@@ -187,13 +193,17 @@ export class UserLoginComponent implements OnInit {
     }
   }
 
+  private get returnUrl(): string {
+    return this.route.snapshot.queryParamMap.get("redirect_uri") || "/";
+  }
+
   async renderWechatQr(): Promise<void> {
     try {
       await geex.authenticationWechat.renderQr({
         webAppId: environment.auth.wechatWeb!.appId,
         redirectUri: environment.auth.wechatWeb!.redirectUri,
         containerId: "wechat_login_container",
-        state: "WechatWeb",
+        state: startWechatLogin(this.returnUrl),
       });
       this.normalizeWechatQrSvg();
     } catch (e) {
@@ -233,8 +243,7 @@ export class UserLoginComponent implements OnInit {
         this.imageCaptcha.reload();
         return;
       }
-      const redirect = this.route.snapshot.queryParamMap.get("redirect_uri") ?? "/";
-      this.oauthService.initCodeFlow(redirect, this.oauthStorage.loginParameters(remember, result.authenticate.token));
+      this.oauthService.initCodeFlow(this.returnUrl, this.oauthStorage.loginParameters(remember, result.authenticate.token));
     } finally {
       this.submitting.set(false);
     }

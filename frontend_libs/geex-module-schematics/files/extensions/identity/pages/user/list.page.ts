@@ -227,7 +227,7 @@ export class UserListPage extends RoutedListComponent<UserListParams, UserList> 
 
   batchDelete(item?: UserList) {
     const labels = this.I18N.Identity.user;
-    return this.batchOperation("delete", deleteUser, data => data.deleteUser === true, {
+    return this.batchOperation(deleteUser, data => data.deleteUser === true, {
       rows: item ? [item] : undefined,
       title: item ? labels.confirmDelete.replace("{username}", () => item.username) : labels.confirmBatchDelete,
     });

@@ -6,10 +6,10 @@ using System.Linq.Expressions;
 using System.Threading;
 using System.Threading.Tasks;
 
-using Geex.Abstractions;
 using Geex.Migrations;
 using Geex.MongoDB.Entities.Utilities;
 using Geex.Notifications;
+using Geex.Validation;
 
 using KellermanSoftware.CompareNetObjects;
 
@@ -21,8 +21,6 @@ using Microsoft.Extensions.Logging;
 using MongoDB.Driver;
 using MongoDB.Entities;
 using MongoDB.Entities.Core.Comparers;
-
-using Nito.AsyncEx.Synchronous;
 
 namespace Geex.Storage
 {
@@ -48,72 +46,27 @@ namespace Geex.Storage
                 return default;
             }
 
-            if (entity is IEntity geexEntity)
-            {
-                if (entity.Id.IsNullOrEmpty())
-                {
-                    this.DomainEvents.Enqueue(new EntityCreatedEvent<T>((T)geexEntity));
-                    entity = base.Attach(entity);
-                    // todo: 区分innerAttach和外部attach, innerAttach不进行校验逻辑
-#pragma warning disable CS0618
-                    geexEntity.Validate().WaitAndUnwrapException();
-#pragma warning restore CS0618
-                }
-                else
-                {
-                    entity = base.Attach(entity);
-                }
-
-            }
-            else
-            {
-                entity = base.Attach(entity);
-            }
-
+            var created = entity.Id.IsNullOrEmpty();
+            entity = base.Attach(entity);
+            if (created && entity is IEntity geexEntity)
+                DomainEvents.Enqueue(geexEntity.CreatedEvent());
             return entity;
         }
 
         private readonly List<(IEntityBase Entity, Func<CancellationToken, Task> Delete)> _deferredDeletes = new();
 
-        public async Task RemoveOnSave<T>(T entity, CancellationToken token = default) where T : class, IEntityBase
+        public override async Task<long> DeleteAsync<T>(IEnumerable<T> entities, CancellationToken cancellation = default)
         {
-            if (TryDiscardNew(entity)) return;
-            if (SupportTransaction)
+            var targets = entities.ToArray();
+            if (targets.Any(entity => !ReferenceEquals(entity.DbContext, this)))
+                throw new InvalidOperationException("待删除的实体必须属于当前工作单元.");
+            var count = 0L;
+            foreach (var entity in targets)
             {
-                if (!Session.IsInTransaction) Session.StartTransaction();
-                await DeleteAsync(entity, token);
+                // 先前对象可能已级联删除当前对象.
+                if (ReferenceEquals(entity.DbContext, this)) count += await entity.DeleteAsync(cancellation);
             }
-            else
-            {
-                DeferDelete(entity);
-            }
-        }
-
-        private void DeferDelete<T>(T entity) where T : IEntityBase
-        {
-            Detach(entity);
-            _deferredDeletes.Add((entity, cancellation => DeleteAsync<T>(entity.Id, cancellation)));
-        }
-
-        private bool _deferEntityDeletes;
-
-        internal async Task DeleteEntitiesOnSave<T>(T[] entities) where T : IEntityBase
-        {
-            if (entities.Length == 0) return;
-            // 同一次 GraphQL 请求的实体删除和关联写入应由外层工作单元一起提交.
-            if (SupportTransaction && !Session.IsInTransaction) Session.StartTransaction();
-            var previous = _deferEntityDeletes;
-            _deferEntityDeletes = !SupportTransaction;
-            try
-            {
-                // 同批中的先前实体可能已经级联删除了当前实体.
-                foreach (var entity in entities)
-                    if (ReferenceEquals(entity.DbContext, this)) await entity.DeleteAsync();
-            }
-            finally
-            {
-                _deferEntityDeletes = previous;
-            }
+            return count;
         }
 
         private bool TryDiscardNew<T>(T entity) where T : IEntityBase
@@ -194,41 +147,47 @@ namespace Geex.Storage
 
         private async Task<MergedBulkWriteResult> SaveChangesCore(CancellationToken cancellation)
         {
-            var logger = ServiceProvider.GetService<ILogger<GeexDbContext>>();
+            await PublishDomainEvents(cancellation);
+            return await base.SaveChanges(cancellation);
+        }
 
-            var entities = MemoryDataCache.TypedCacheDictionary.Values.SelectMany(y => y.Values).OfType<IEntity>();
+        private async Task PublishDomainEvents(CancellationToken cancellation)
+        {
+            while (DomainEvents.TryDequeue(out var @event))
+            {
+                try
+                {
+                    if (RequireDomainEventSuccess)
+                    {
+                        if (Mediator == null) throw new InvalidOperationException("领域事件发布服务不可用.");
+                        await Mediator.PublishRequired(@event, cancellation);
+                    }
+                    else if (Mediator != null) await Mediator.Publish(@event, cancellation);
+                }
+                catch (Exception ex)
+                {
+                    ServiceProvider.GetService<ILogger<GeexDbContext>>()?.LogError(ex, "Domain event failed to process: {event}", @event.ToJson());
+                    if (RequireDomainEventSuccess) throw;
+                }
+            }
+        }
+
+        protected override async Task BeforeTrackedWritesAsync(CancellationToken cancellation)
+        {
+            // 保存钩子可能附加新实体. 校验本次写入的最终状态, 对数据库重试只执行一次.
+            await PublishDomainEvents(cancellation);
+            var entities = MemoryDataCache.TypedCacheDictionary.Values.SelectMany(group => group.Values).OfType<IEntity>().ToArray();
             foreach (var entity in entities)
             {
-                entity.ValidateOnAttach().WaitAndUnwrapException(cancellation);
+                cancellation.ThrowIfCancellationRequested();
+                var result = await entity.Validate(cancellation);
+                if (result != ValidationResult.Success)
+                    throw new BusinessException(GeexExceptionType.ValidationFailed, null,
+                        $"{result.ErrorMessage}{Environment.NewLine}{string.Join(",", result.MemberNames)}");
             }
 
             foreach (var pending in _deferredDeletes) await pending.Delete(cancellation);
             _deferredDeletes.Clear();
-
-            if (this.DomainEvents.Any())
-            {
-                while (this.DomainEvents.TryDequeue(out var @event))
-                {
-                    try
-                    {
-                        if (RequireDomainEventSuccess)
-                        {
-                            if (Mediator == null) throw new InvalidOperationException("领域事件发布服务不可用.");
-                            await Mediator.PublishRequired(@event, cancellation);
-                        }
-                        else await this.Mediator?.Publish(@event, cancellation);
-                    }
-                    catch (Exception ex)
-                    {
-                        logger?.LogError(ex, "Domain event failed to process: {event}", @event.ToJson());
-                        if (RequireDomainEventSuccess) throw;
-                    }
-                }
-            }
-
-            var result = await base.SaveChanges(cancellation);
-
-            return result;
         }
 
         public TResult RawCommand<TResult>(Command<TResult> command, ReadPreference readPreference = default,
@@ -238,81 +197,59 @@ namespace Geex.Storage
         }
 
         /// <inheritdoc />
-        public override async Task<long> DeleteAsync<T>(string id, CancellationToken cancellation = default)
-        {
-            var result = await base.DeleteAsync<T>(id, cancellation);
-            if (result > 0)
-            {
-                this.DomainEvents.Enqueue(new EntityDeletedEvent<T>(id));
-                return result;
-            }
-            return result;
-        }
+        public override Task<long> DeleteAsync<T>(string id, CancellationToken cancellation = default)
+            => DeleteAsync<T>([id], cancellation);
 
-        /// <inheritdoc />
-        public override  async Task<long> DeleteAsync<T>(T entity, CancellationToken cancellation = default)
+        protected internal override async Task<long> DeleteTrackedAsync<T>(T entity, CancellationToken cancellation = default)
         {
-            if (_deferEntityDeletes)
+            cancellation.ThrowIfCancellationRequested();
+            if (TryDiscardNew(entity)) return 0;
+
+            if (!SupportTransaction)
             {
-                cancellation.ThrowIfCancellationRequested();
-                if (!TryDiscardNew(entity)) DeferDelete(entity);
+                Detach(entity);
+                _deferredDeletes.Add((entity, token => DeleteDeferred(entity, token)));
+                DomainEvents.Enqueue(new EntityDeletedEvent<T>(entity.Id));
                 return 1;
             }
-            var result = await base.DeleteAsync<T>(entity, cancellation);
-            if (result > 0)
-            {
-                this.DomainEvents.Enqueue(new EntityDeletedEvent<T>(entity.Id));
-                return result;
-            }
+
+            if (!Session.IsInTransaction) Session.StartTransaction();
+            var result = await base.DeleteTrackedAsync(entity, cancellation);
+            if (result > 0) DomainEvents.Enqueue(new EntityDeletedEvent<T>(entity.Id));
             return result;
         }
 
-        /// <inheritdoc />
-        public async Task<long> DeleteAsync<T>(Expression<Func<T, bool>> expression, CancellationToken cancellation = default) where T : IEntityBase
+        private static BusinessException MissingDeleteTarget() =>
+            new(GeexExceptionType.ValidationFailed, message: "部分记录不存在或不可访问, 请刷新后重试.");
+
+        private async Task DeleteDeferred<T>(T entity, CancellationToken cancellation) where T : IEntityBase
         {
-            ThrowIfCancellationNotSupported(cancellation);
-
-            long deletedCount = 0;
-
-            var cursor = await new Find<T, string>(this)
-                               .Match(expression)
-                               .Project(e => e.Id)
-                               .Option(o => o.BatchSize = 100000)
-                               .ExecuteCursorAsync(cancellation)
-                               .ConfigureAwait(false);
-
-            using (cursor)
-            {
-                while (await cursor.MoveNextAsync(cancellation).ConfigureAwait(false))
-                {
-                    if (cursor.Current.Any())
-                    {
-                        var toDeletes = cursor.Current;
-                        var batchResult = await this.DeleteAsync<T>(toDeletes, cancellation);
-                        deletedCount += batchResult;
-                    }
-                }
-            }
-
-            return deletedCount;
+            if (await base.DeleteAsync<T>(entity.Id, cancellation) == 0)
+                throw MissingDeleteTarget();
         }
 
         /// <inheritdoc />
-        public override  async Task<long> DeleteTypedAsync<T>(CancellationToken cancellation = default)
+        public Task<long> DeleteAsync<T>(Expression<Func<T, bool>> expression, CancellationToken cancellation = default)
+            where T : IEntityBase
         {
-            var result = await base.DeleteTypedAsync<T>(cancellation);
-            return result;
+            cancellation.ThrowIfCancellationRequested();
+            if (SupportTransaction && !Session.IsInTransaction) Session.StartTransaction();
+            return DeleteAsync<T>(Query<T>().Where(expression), cancellation);
         }
 
         /// <inheritdoc />
-        public override  async Task<long> DeleteAsync<T>(IEnumerable<string> ids, CancellationToken cancellation = default)
+        public override Task<long> DeleteAsync<T>(IEnumerable<string> ids, CancellationToken cancellation = default)
         {
-            foreach (var id in ids)
-            {
-                this.DomainEvents.Enqueue(new EntityDeletedEvent<T>(id));
-            }
-            var result = await base.DeleteAsync<T>(ids, cancellation);
-            return result;
+            cancellation.ThrowIfCancellationRequested();
+            var targets = ids.Distinct().ToArray();
+            if (targets.Length == 0 || targets.Any(string.IsNullOrWhiteSpace))
+                throw new BusinessException(GeexExceptionType.ValidationFailed, message: "请选择要删除的记录.");
+
+            if (SupportTransaction && !Session.IsInTransaction) Session.StartTransaction();
+            var entities = Query<T>().Where(x => targets.Contains(x.Id)).ToArray();
+            if (entities.Length != targets.Length)
+                throw MissingDeleteTarget();
+            return DeleteAsync<T>(entities, cancellation);
         }
 
         /// <inheritdoc />

@@ -1,87 +1,151 @@
-import { Component, DestroyRef, inject, OnInit, signal } from "@angular/core";
-import { takeUntilDestroyed } from "@angular/core/rxjs-interop";
+import { Component, inject, OnInit, signal, TemplateRef, ViewChild } from "@angular/core";
 import { FormControl, Validators } from "@angular/forms";
 import { Apollo } from "apollo-angular";
+import { NzModalService } from "ng-zorro-antd/modal";
 import { firstValueFrom } from "rxjs";
 import { AppPermission } from "@/gql";
 import { ModalComponentBase, GEEX_I18N, GeexMutation, passwordDigest } from "@geexcode/geex-angular";
 
-import { editTenant, createTenant, tenantAssignablePermissions, type editTenantResult } from "../../graphql/operations.gql";
+import {
+  editTenant, createTenant, tenantPermissionOptions,
+  type editTenantResult, type tenantPermissionOptionsResult,
+} from "../../graphql/operations.gql";
 import { SharedModule } from "@/shared/shared.module";
+
+type PermissionOptions = tenantPermissionOptionsResult["tenantPermissionOptions"];
 
 @Component({
   selector: "app-tenant-edit",
   templateUrl: "./tenant-edit.component.html",
   standalone: true,
   imports: [SharedModule],
+  styles: [`
+    form { max-height: 68vh; overflow: auto; padding-inline: 2px 8px; }
+    .permission-heading, .role { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; }
+    .permission-heading { margin-bottom: 4px; }
+    .limit { margin-top: 12px; height: clamp(160px, 28vh, 310px); overflow: auto; }
+    .role, .change { overflow-wrap: anywhere; }
+    .confirm { margin-block: 10px; }
+  `],
 })
 export class TenantEditComponent extends ModalComponentBase implements OnInit {
   readonly I18N = inject(GEEX_I18N);
   readonly mutation = new GeexMutation();
   readonly code = new FormControl("", { nonNullable: true, validators: Validators.pattern(/\S/) });
   readonly name = new FormControl("", { nonNullable: true, validators: [Validators.required, Validators.pattern(/\S/)] });
-  private readonly apollo = inject(Apollo);
-  private readonly destroyRef = inject(DestroyRef);
   readonly initialize = new FormControl(false, { nonNullable: true });
   readonly adminUsername = new FormControl("", { nonNullable: true, validators: [Validators.required, Validators.pattern(/\S/)] });
   readonly password = new FormControl("", { nonNullable: true, validators: [Validators.required, Validators.minLength(6)] });
-  readonly available = signal<AppPermission[] | undefined>(undefined);
+  private readonly apollo = inject(Apollo);
+  private readonly modal = inject(NzModalService);
+  @ViewChild("revokePreview") private revokePreview!: TemplateRef<unknown>;
+  readonly options = signal<PermissionOptions | undefined>(undefined);
   readonly loadingPermissions = signal(false);
+  readonly confirming = signal(false);
+  readonly roleCodes = ["admin", "user"];
+  confirmed = false;
   selected: string[] = [];
   tenant?: editTenantResult["editTenant"];
 
   ngOnInit(): void {
     if (this.tenant) this.name.setValue(this.tenant.name);
-    else {
-      this.code.addValidators(Validators.required);
-      this.initialize.valueChanges.pipe(takeUntilDestroyed(this.destroyRef)).subscribe(() => void this.loadPermissions());
-    }
+    else this.code.addValidators(Validators.required);
     this.code.updateValueAndValidity();
     this.configureForm({
       title: this.tenant ? this.I18N.MultiTenant.edit.updateTitle : this.I18N.MultiTenant.edit.createTitle,
-      dirty: () => !!this.code.value || this.name.value !== (this.tenant?.name ?? "") || this.initialize.value,
-      saving: this.mutation.pending,
+      dirty: () => !!this.code.value || this.name.value !== (this.tenant?.name ?? "") || this.initialize.value ||
+        this.confirmed || this.added.length > 0 || this.removed.length > 0,
+      saving: () => this.busy,
       disabled: () => this.invalid,
       save: () => this.submit(),
     });
+    void this.loadPermissions();
+  }
+
+  get busy(): boolean { return this.mutation.pending() || this.confirming(); }
+
+  get added(): string[] {
+    const data = this.options();
+    return data ? this.selected.filter(key => !data.allowedPermissions.includes(key)) : [];
+  }
+
+  get removed(): string[] {
+    return this.options()?.allowedPermissions.filter(key => !this.selected.includes(key)) ?? [];
+  }
+
+  roles(code: string) {
+    return this.options()?.roles.filter(role => role.code === code) ?? [];
+  }
+
+  get blocked(): boolean {
+    return this.roleCodes.some(code => this.roles(code).length > 1 || this.roles(code).some(role => !role.isEnabled));
   }
 
   get invalid(): boolean {
-    return this.code.invalid || this.name.invalid || (this.initialize.value && (
-      this.adminUsername.invalid || this.password.invalid || this.loadingPermissions() ||
-      !this.available()?.some(key => this.selected.includes(key))
-    ));
+    if (this.code.invalid || this.name.invalid || this.loadingPermissions()) return true;
+    if (!this.tenant) return !this.options() || (this.initialize.value && (
+      this.adminUsername.invalid || this.password.invalid || !this.selected.some(key => this.options()!.availablePermissions.includes(key))));
+    if (this.added.length || this.removed.length) return !!this.options()?.requiresConfirmation && !this.confirmed;
+    return !this.confirmed && this.name.value.trim() === this.tenant.name;
   }
 
   async loadPermissions(): Promise<void> {
-    if (!this.initialize.value || this.available() || this.loadingPermissions()) return;
+    if (this.loadingPermissions() || this.options()) return;
     this.loadingPermissions.set(true);
     try {
-      const { data } = await firstValueFrom(this.apollo.query({ query: tenantAssignablePermissions, fetchPolicy: "no-cache" }));
-      const granted = new Set(data.myPermissions);
-      this.available.set(Object.values(AppPermission).filter(key => granted.has(key)));
+      const { data } = await firstValueFrom(this.apollo.query({
+        query: tenantPermissionOptions, variables: { code: this.tenant?.code }, fetchPolicy: "no-cache",
+      }));
+      const options = data.tenantPermissionOptions;
+      const keys = new Set<string>(Object.values(AppPermission));
+      if (options.availablePermissions.some(key => !keys.has(key))) return;
+      this.selected = [...options.allowedPermissions];
+      this.options.set(options);
     } catch {
-      this.available.set(undefined);
+      this.options.set(undefined);
     } finally {
       this.loadingPermissions.set(false);
     }
   }
 
+  private async confirmRevocation(): Promise<boolean> {
+    this.confirming.set(true);
+    try {
+      const labels = this.I18N.MultiTenant.edit;
+      const dialog = this.modal.create({
+        nzTitle: labels.confirmRevoke, nzContent: this.revokePreview,
+        nzBodyStyle: { maxHeight: "58vh", overflow: "auto" },
+        nzOkDanger: true, nzOkText: labels.revoke, nzCancelText: this.I18N.Geex.cancel,
+        nzCentered: true, nzMaskClosable: false, nzAutofocus: "cancel", nzOnOk: () => true,
+      });
+      return await firstValueFrom(dialog.afterClose) === true;
+    } finally {
+      this.confirming.set(false);
+    }
+  }
+
   async submit(): Promise<void> {
-    if (this.mutation.pending() || this.invalid) return;
+    if (this.busy || this.invalid) return;
     const tenant = this.tenant;
     const code = tenant?.code ?? this.code.value.trim();
     const name = this.name.value.trim();
-    const initialization = !tenant && this.initialize.value ? {
-      adminUsername: this.adminUsername.value.trim(),
-      password: passwordDigest(this.password.value),
-      allowedPermissions: this.available()!.filter(key => this.selected.includes(key)),
+    const options = this.options();
+    const allowedPermissions = Object.values(AppPermission).filter(key =>
+      options?.availablePermissions.includes(key) && this.selected.includes(key));
+    if (tenant) {
+      if (this.removed.length && !await this.confirmRevocation()) return;
+      const permissionLimit = options && (this.confirmed || this.added.length || this.removed.length)
+        ? { version: options.version, allowedPermissions } : undefined;
+      const result = await this.mutation.run(editTenant, { request: { code, name, permissionLimit } },
+        ({ editTenant: updated }) => updated?.id === tenant.id && updated.code === code && updated.name === name);
+      if (result) this.success();
+      return;
+    }
+    const initialization = this.initialize.value ? {
+      adminUsername: this.adminUsername.value.trim(), password: passwordDigest(this.password.value),
     } : undefined;
-    const result = tenant
-      ? await this.mutation.run(editTenant, { code, name }, ({ editTenant: updated }) =>
-          updated?.id === tenant.id && updated.code === code && updated.name === name)
-      : await this.mutation.run(createTenant, { request: { code, name, initialization } }, ({ createTenant: created }) =>
-          !!created?.id && created.code === code && created.name === name);
+    const result = await this.mutation.run(createTenant, { request: { code, name, allowedPermissions, initialization } },
+      ({ createTenant: created }) => !!created?.id && created.code === code && created.name === name);
     if (result) this.success();
   }
 }

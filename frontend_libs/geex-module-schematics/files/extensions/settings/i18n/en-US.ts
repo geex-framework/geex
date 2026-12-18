@@ -4,7 +4,6 @@ export default {
   settingDefinition: {
     AppAppMenu: "Application menu",
     AppAppName: "Application name",
-    AppPermissions: "Application permissions",
     ApprovalFlowsFlowSubmitConfig: "Approval submission",
     ApprovalFlowsTags: "Approval categories",
     BlobStorageModuleName: "File storage module name",

@@ -22,31 +22,30 @@ public interface IHasApproveMutation<T> : IHasApproveMutation where T : IApprove
 
     async Task<bool> Submit(string[] ids, string? remark, [Service] IUnitOfWork uow = default)
     {
-        await MutateApproveEntities(uow, ids, entity => entity.Submit<T>(remark));
+        await MutateApproveEntities(uow, ids, DirectApprovalAction.Submit, entity => entity.Submit<T>(remark));
         return true;
     }
 
     async Task<bool> Approve(string[] ids, string? remark, [Service] IUnitOfWork uow = default)
     {
-        await MutateApproveEntities(uow, ids, entity => entity.Approve<T>(remark));
+        await MutateApproveEntities(uow, ids, DirectApprovalAction.Approve, entity => entity.Approve<T>(remark));
         return true;
     }
     async Task<bool> UnSubmit(string[] ids, string? remark, [Service] IUnitOfWork uow = default)
     {
-        await MutateApproveEntities(uow, ids, entity => entity.UnSubmit<T>(remark), ApproveStatus.Submitted);
+        await MutateApproveEntities(uow, ids, DirectApprovalAction.UnSubmit, entity => entity.UnSubmit<T>(remark));
         return true;
     }
 
     async Task<bool> UnApprove(string[] ids, string? remark, [Service] IUnitOfWork uow = default)
     {
-        await MutateApproveEntities(uow, ids, entity => entity.UnApprove<T>(remark), ApproveStatus.Approved);
+        await MutateApproveEntities(uow, ids, DirectApprovalAction.UnApprove, entity => entity.UnApprove<T>(remark));
         return true;
     }
 
     protected void ValidateDirectApproval(IUnitOfWork work, IReadOnlyList<T> entities) { }
 
-    private async Task MutateApproveEntities(IUnitOfWork? uow, string[] ids, Func<T, Task> mutate,
-        ApproveStatus? requiredStatus = null)
+    private async Task MutateApproveEntities(IUnitOfWork? uow, string[] ids, DirectApprovalAction action, Func<T, Task> mutate)
     {
         if (uow == null) throw new ArgumentNullException(nameof(uow));
         if (ids is not { Length: > 0 } || ids.Any(string.IsNullOrWhiteSpace))
@@ -56,9 +55,7 @@ public interface IHasApproveMutation<T> : IHasApproveMutation where T : IApprove
             throw new BusinessException(GeexExceptionType.NotFound);
 
         ValidateDirectApproval(uow, entities);
-        if (requiredStatus is { } expected && entities.Any(entity => entity.ApproveStatus != expected))
-            throw new BusinessException(GeexExceptionType.ValidationFailed, message: expected == ApproveStatus.Submitted
-                ? "仅已上报的记录可以撤回." : "仅已审批的记录可以反审批.");
+        foreach (var entity in entities) entity.ValidateTransition(action);
         foreach (var entity in entities)
         {
             if (entity is { DbContext: null })

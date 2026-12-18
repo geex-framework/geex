@@ -96,7 +96,8 @@ export default {
     updateSuccess: "修改成功",
     roleLabel: "角色",
     permissionsTitle: "权限",
-    staticRoleTooltip: "系统内置角色不可编辑.",
+    staticRoleTooltip: "系统内置角色的名称和启用状态固定.",
+    staticDelete: "无法删除系统内置角色, 请取消勾选后重试.",
   },
   org: {
     listTitle: "组织架构",
@@ -165,7 +166,6 @@ export default {
     denied: "未授权",
     source: "授权来源",
     direct: "直接授权",
-    global: "全局授权",
     superAdmin: "超级管理员",
     role: "角色",
     preview: "确认角色权限变更",

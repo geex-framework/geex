@@ -55,7 +55,7 @@ In 11.0, migrate `provideGeex` calls to `provideGeexCommon`. Register HTTP, loca
 | 固定键 | `this.I18N.Common.list.refresh` |
 | 运行时才确定的键 | `this.I18N.permissions.get(permissionName)` |
 | 带参数的完整句子 | `this.I18N.Geex.editDraft.unsavedTitle.replaceAll("{page}", () => page)` |
-| 模块自定义确认标题 | `new GeexEditDraft<FormValue>(() => this.I18N.ApprovalFlows.unsavedLeaveConfirm)` |
+| 模块自定义确认标题 | `protected override get unsavedConfirmTitle() { return this.I18N.ApprovalFlows.unsavedLeaveConfirm; }` |
 
 保存字典根引用, 在显示提示时再读取词条. 这样缓存的标签页也能在下一次操作时使用新语言. 文案的语序由各语言包中的完整句子决定. 业务代码应避免按 locale 分支选择文案, 也应避免直接使用 `TranslateService` / `translate` 管道 / `fanyi()` 取词.
 
@@ -65,7 +65,7 @@ In 11.0, migrate `provideGeex` calls to `provideGeexCommon`. Register HTTP, loca
 
 `ListPageLayoutComponent` 通过 `I18N.Geex.pagination` 显示分页范围和总数. 直接使用 Delon `st` 时, 通过 `[page]="{ total: I18N.Geex.pagination }"` 绑定当前词条. 分页文案保留 Delon 规定的 `{{range[0]}}` / `{{range[1]}}` / `{{total}}` 占位符.
 
-`GeexMutation.confirmBatch` 的标题接收纯文本. 插入记录名时使用 `labels.confirmDelete.replace("{name}", () => item.name)`, 由组件统一转义标题中的特殊字符.
+在 V11 中, 列表调用 `batchOperation(document, confirmed, { title, rows })`, 独立操作调用 `GeexMutation.confirmBatch(rows, document, confirmed, title)`. 两个入口接收以 `{ ids }` 为变量的操作文档. 删除原调用中的操作名和备注参数. 若操作需要审批状态判断或备注, 则所属模块应使用自己的操作输入和 `GeexMutation.run` 提交. `GeexMutation.confirmBatch` 的标题接收纯文本. 插入记录名时使用 `labels.confirmDelete.replace("{name}", () => item.name)`, 由组件统一转义标题中的特殊字符.
 
 框架随包提供 `Geex` 下的中英文默认值, 包括草稿/会话/批量操作和 HTTP 提示. 宿主可在对应语言包中仅覆盖所需的键. 例如下列配置只改中文保存提示, 其余词条继续使用默认值.
 
@@ -76,7 +76,7 @@ provideGeexI18n({
 })
 ```
 
-单独测试 `GeexEditDraft` 时, 将 `provideGeexI18n(i18nPacks)` 加入 TestBed 的 providers. 验证文案前, 通过 `TestBed.inject(GeexI18nService).use("en-us")` 选定语言.
+单独测试编辑页的离开确认时, 将 `provideGeexI18n(i18nPacks)` 加入 TestBed 的 providers. 验证文案前, 通过 `TestBed.inject(GeexI18nService).use("en-us")` 选定语言.
 
 ## Apollo cache policy
 
@@ -86,26 +86,30 @@ Mutation operations use `errorPolicy: "none"`. A response containing GraphQL err
 
 ## Saving and confirming changes in 11.0.0
 
-Bind each routed editor to its draft. The edit form can use `this.bindForm(form)` on `RoutedEditComponent`. A standalone editor can bind a `GeexEditDraft` to a reader that includes selections outside the form. Connect the save button to `draft.pending()`. Use `GeexMutation` for each independently pending operation.
+Use Angular's `form.dirty` to decide whether leaving needs confirmation. If a user changes A to B and then back to A, the form stays dirty. The update payload can still be empty. Bind custom inputs such as a permission tree through `ControlValueAccessor`. When a user action changes controls programmatically, call `markAsDirty()` on the affected control. Loading, filtering and displaying options should leave the form pristine.
+
+`this.fb.build()` returns a `GeexTypedFormGroup`. Its `getChanges()` compares editable values against a deep copy of their initial values. Supply a projection to select fields and apply the same API conversion to both values.
 
 ```ts
-await this.draft.save(async (value, original) => {
-  const changes = changedFields(toEditInput(original), toEditInput(value));
-  const request = { id, ...changes };
-  const saved = await this.mutation.run(editUser, { request }, data => data.editUser?.id === id);
-  return !!saved;
-}, this.fallbackUrl);
+type FormValue = { name: string; description: string };
+const editable = (value: FormValue) => ({
+  name: value.name.trim(),
+  description: value.description || null,
+});
+
+// Inside a RoutedEditComponent
+readonly save = async (form: GeexTypedFormGroup<FormValue>): Promise<boolean> => {
+  const id = this.entity!.id;
+  const request = { id, ...form.getChanges(editable) };
+  return !!await this.mutation.run(editItem, { request }, data => data.editItem?.id === id);
+};
 ```
 
-Replace `back(true)` and manual pristine resets with `draft.save`. Keep the new ID after creation so retries update the same record. The callback result determines the saved baseline.
+Omitted or `undefined` fields stay unchanged. Use `null` for a clearable scalar, `[]` for an empty collection and literal `false` or `0` to set those values. Use `changedFields(original, current)` for two plain objects outside a form.
 
-- Return `true` when the whole submission succeeds. The submitted snapshot becomes the baseline.
-- Return `false` when nothing was saved. The previous baseline remains in effect.
-- If one write succeeds and a later write fails, return `{ saved: T }` with the complete confirmed snapshot. For example, after a successful role rename and a failed permission grant, return `{ saved: { ...original, name: confirmedName } }`. The editor stays open and the pending permission changes remain dirty.
+In V11, replace `GeexEditDraft`, its `save` callback and the layout's `(save)` / `[saving]` bindings with `[form]`, `[saveAction]` and `(saved)`. Use the same boolean result for creation and editing. Save the ID from a confirmed creation before returning `true`. If navigation is cancelled, a subsequent save requires edit access and targets the same record.
 
-A confirmed write refreshes the originating list without taking focus. Newer edits stay dirty. Rebinding a form protects its new baseline from the previous completion.
-
-Pass snapshots of editable fields in their API representation. Omitted or `undefined` fields stay unchanged. Use `null` for clearable scalars, `[]` for an empty collection and literal `false` or `0` to set those values. Success depends on the operation contract. For example, disabling a tenant returns `false`.
+The layout checks validity and locks input, extra actions, Save, Cancel and Back until the promise settles. A `false` result or exception keeps the values and baseline for retry. A `true` result makes the same form pristine, updates its baseline and emits `saved` after unlocking. A replaced or destroyed form ignores the late completion. Use the optional `[busy]="mutation.pending"` signal only for an independent action such as an approval. The layout reads it synchronously when a route guard runs.
 
 When an installed module owns the operation and its local state, pass its typed method to the same `run` method. Use a callback so duplicate clicks cannot start another request. A rejected request or an unconfirmed result returns `undefined`. Check for `undefined` explicitly when `false` or `0` can be a valid result.
 
@@ -121,7 +125,7 @@ The former string-based batch API has been removed. Use a generated document wit
 
 ```ts
 delete(row?: RoleBrief) {
-  return this.batchOperation("delete", deleteRole, data => data.deleteRole === true, {
+  return this.batchOperation(deleteRole, data => data.deleteRole === true, {
     rows: row ? [row] : undefined,
   });
 }
@@ -137,18 +141,19 @@ For text filters, set a string default in `routeParamsMappings`, for example `us
 
 For a date-only range, use `this.dateRangeFilter(params.createDate)` on a non-empty range. It includes the start of the first local day (`gte`) and stops before the start of the day after the last one (`lt`). Use the original instants for filters that let the user pick a time.
 
-In `RoutedEditComponent<Params, Detail, FormValue>`, declare the form input independently of query results. Computed totals can stay in `Detail`. Call `this.bindForm(form)` once after loading or resetting controls. It captures an independent baseline for nested lines and attachments. Normalize both snapshots before calling `changedFields`. Use `draft.save` for the entire save lifecycle.
+In `RoutedEditComponent<Params, Detail, FormValue>`, declare the form input independently of query results. Computed totals can stay in `Detail`. Call `this.bindForm(form)` once after loading or resetting controls. It captures an independent baseline for nested lines and attachments. Use `form.getChanges(editable)` to normalize both values before comparison. Native Angular groups also work with the layout when the operation submits all fields.
 
-For a routed editor, import `EditPageLayoutComponent`. Set `title` to the localized action. With `recordName`, the breadcrumb shows the action before the saved name. The name is the final heading and the workspace tab title, for example `Identity > Roles > Edit role > user`. Without a record name, the action is the heading. Supply `recordUrl` when the record has a detail route. Reserve status tags for business state. Project the horizontal form into the card. The page owns validation, permissions, submission and navigation.
+For a routed editor, import `EditPageLayoutComponent`. Set `title` to the localized action. With `recordName`, the breadcrumb shows the action before the saved name. The name is the final heading and the workspace tab title, for example `Identity > Roles > Edit role > user`. Without a record name, the action is the heading. Supply `recordUrl` when the record has a detail route. Reserve status tags for business state. Project the horizontal form into the card. The page owns business validation, permissions and the operation contract. The layout runs the save action. `RoutedEditComponent.onSaved()` refreshes the originating list and closes the source editor.
 
-The editor keeps Save and Cancel together at the bottom right of the viewport. Cancel and the header Back button both emit `back`. Connect this event to the same close handler and protect unsaved edits with `canLeaveGeexEdit`. Set `saving` while a request is pending to disable both exit buttons and Save. Use `disabled` for validation so the user can still cancel. Project additional actions through `editActions`. They remain available independently of the Save and Cancel pair when `showSave` is false.
+The editor keeps Save and Cancel together at the bottom right of the viewport. Cancel and the header Back button both emit `back`. Connect this event to the same close handler and protect unsaved edits with `canLeaveGeexEdit`. Invalid and pending forms cannot submit. Use `disabled` for additional business rules that still allow cancellation. Project additional actions through `editActions`. They remain available independently of the Save and Cancel pair when `showSave` is false.
 
 In v11, routed entity editors use the fixed footer by default. Remove explicit `fixedActions` bindings from those pages. A standalone configuration form without a return route can set `[showBack]="false" [fixedActions]="false"` to keep its action inside the card.
 
 ~~~html
-<edit-page-layout [title]="entity ? labels.editTitle : labels.createTitle" [recordName]="entity?.name" [saving]="draft.pending()" [disabled]="entityForm.invalid"
-                  [showSave]="canSave()" (back)="close()" (save)="save()">
-  <form nz-form nzLayout="horizontal" [formGroup]="entityForm" (ngSubmit)="save()">
+<edit-page-layout #editor [title]="entity ? labels.editTitle : labels.createTitle" [recordName]="entity?.name"
+                  [form]="entityForm" [saveAction]="save" [showSave]="canSave()"
+                  (back)="close()" (saved)="onSaved()">
+  <form nz-form nzLayout="horizontal" [formGroup]="entityForm" (ngSubmit)="editor.submit()">
     <nz-form-item>
       <nz-form-label nzRequired>Name</nz-form-label>
       <nz-form-control><input nz-input formControlName="name" /></nz-form-control>
@@ -305,8 +310,8 @@ await this.tabs.open(["/identity/user/edit", user.id]);
 在标签栏使用 `<reuse-tab geexTabs>`. 编辑页路由配置 `canDeactivate: [canLeaveGeexEdit]`. 使用 `urlUpdateStrategy: "deferred"` 和 `canceledNavigationResolution: "computed"` 保持取消导航时的地址一致.
 
 - 当异步查询发现记录不存在时, 路由编辑页应调用 `this.close()`. 直接使用标签服务的页面应调用 `this.tabs.closeCurrent({ source: this.route, fallbackUrl })`. 若来源页已经切到后台, 则服务只关闭该实例对应的无未保存更改且未在保存的标签.
-- 切换可复用标签时, 框架保留草稿. 关闭未修改的后台标签时, 当前页面保持不变.
-- 关闭有未保存更改的后台标签时, 框架先显示对应编辑页, 再提示是否放弃更改. 默认聚焦"继续编辑". 选择继续编辑时, 编辑页保留输入. 选择"放弃更改"时, 框架返回发起关闭的页面, 成功后才移除草稿.
+- 切换可复用标签时, 框架保留表单输入. 关闭未修改的后台标签时, 当前页面保持不变.
+- 关闭有未保存更改的后台标签时, 框架先显示对应编辑页, 再提示是否放弃更改. 默认聚焦"继续编辑". 选择继续编辑时, 编辑页保留输入. 选择"放弃更改"时, 框架返回发起关闭的页面, 成功后才移除对应页签.
 - 批量关闭时, 框架按标签顺序逐个确认. 取消时停止处理后续标签. 已关闭的标签保持关闭.
 - 保存期间尝试关闭时, 框架提示正在保存并保留标签. 请求结束后可以重试.
 - 关闭当前编辑页或通过浏览器返回时, 路由守卫检查未保存的内容.

@@ -1,3 +1,4 @@
+using Geex.Extensions.Identity.Core.Entities;
 using System.Net;
 using System.Net.Http.Json;
 using Geex.Extensions.Authorization;
@@ -53,7 +54,7 @@ namespace Geex.Tests.FeatureTests
             using (var scope = RootService.CreateScope())
             {
                 var uow = scope.ServiceProvider.GetRequiredService<IUnitOfWork>();
-                var user = await uow.Request(new CreateUserRequest
+                var user = uow.Create(new CreateUserRequest
                 {
                     Username = username, Nickname = username, Password = "TestReader123!",
                     IsEnable = true, RoleIds = [], OrgCodes = []

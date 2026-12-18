@@ -97,7 +97,10 @@ public class BlobUploadReadinessTests(BlobFixture fixture)
         Assert.Null(await FindVisible(blob.Id));
         var pending = await DB.Collection<BlobObject>().Find(x => x.Id == blob.Id).SingleAsync();
         Assert.True(pending.UploadPending);
-        await blob.DeleteAsync();
+        using var cleanup = new GeexDbContext(fixture.Services);
+        await cleanup.Attach(pending).DeleteAsync();
+        await cleanup.SaveChanges();
+        Assert.False(await DB.Collection<BlobObject>().Find(x => x.Id == blob.Id).AnyAsync());
     }
 
     [Fact]

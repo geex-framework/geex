@@ -1,6 +1,7 @@
 using System.Threading.Tasks;
 using Geex.Extensions.Captcha.Abstractions.Requests;
 using Geex.Gql.Types;
+using HotChocolate.Types;
 
 namespace Geex.Extensions.Captcha.Gql;
 
@@ -11,6 +12,12 @@ public sealed class CaptchaMutation : MutationExtension<CaptchaMutation>
     public CaptchaMutation(IUnitOfWork uow)
     {
         _uow = uow;
+    }
+
+    protected override void Configure(IObjectTypeDescriptor<CaptchaMutation> descriptor)
+    {
+        base.Configure(descriptor);
+        descriptor.Field(x => x.GenerateCaptcha(default!)).AllowAnonymous();
     }
 
     public async Task<Core.Captcha> GenerateCaptcha(SendCaptchaRequest request) => await _uow.Request(request);

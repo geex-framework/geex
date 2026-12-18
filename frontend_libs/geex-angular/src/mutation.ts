@@ -2,7 +2,7 @@ import { inject, signal } from "@angular/core";
 import type { AbstractControl } from "@angular/forms";
 import type { OperationVariables, TypedDocumentNode } from "@apollo/client";
 import { Apollo } from "apollo-angular";
-import { escape, isEqual } from "lodash-es";
+import { escape } from "lodash-es";
 import { NzMessageService } from "ng-zorro-antd/message";
 import { type ModalOptions, NzModalService } from "ng-zorro-antd/modal";
 import { firstValueFrom } from "rxjs";
@@ -10,18 +10,7 @@ import { firstValueFrom } from "rxjs";
 import { confirmDiscard, formOptions } from "./delon/base/form-modal";
 import { GEEX_I18N } from "./delon/tokens";
 
-/** Compare only editable fields, after converting widget values to their API representation. */
-export function changedFields<T extends object>(original: Partial<T>, current: T): Partial<T> {
-  const changes: Partial<T> = {};
-  for (const key of Object.keys(current) as Array<keyof T>) {
-    if (current[key] !== undefined && !isEqual(original[key], current[key])) {
-      changes[key] = current[key];
-    }
-  }
-  return changes;
-}
-
-export type BatchOperationName = "delete" | "approve" | "submit" | "unApprove" | "unSubmit";
+export { changedFields } from "./extensions/form-changes";
 
 /** One instance per form or independent action. The caller defines what confirms the business operation. */
 export class GeexMutation {
@@ -109,15 +98,13 @@ export class GeexMutation {
   }
 
   async confirmBatch<T>(
-    operation: BatchOperationName,
-    rows: ReadonlyArray<{ id?: string; approveStatus?: string }>,
-    document: TypedDocumentNode<T, { ids: string[]; remark?: string }>,
+    rows: ReadonlyArray<{ id?: string }>,
+    document: TypedDocumentNode<T, { ids: string[] }>,
     confirmed: (data: NonNullable<Apollo.MutateResult<T>["data"]>, count: number) => boolean,
     title: string,
-    remark?: string,
   ): Promise<boolean> {
     if (this.confirming || this.pending()) return false;
-    const ids = this.filterBatchIds(operation, rows);
+    const ids = this.batchIds(rows);
     if (!ids) return false;
     this.confirming = true;
     try {
@@ -125,7 +112,7 @@ export class GeexMutation {
       const dialog = this.modal.confirm({
         nzTitle: escape(title),
         nzOnOk: async () => {
-          const data = await this.run(document, remark === undefined ? { ids } : { ids, remark }, data => confirmed(data, ids.length));
+          const data = await this.run(document, { ids }, data => confirmed(data, ids.length));
           success = data !== undefined;
         },
       });
@@ -136,21 +123,10 @@ export class GeexMutation {
     }
   }
 
-  private filterBatchIds(operation: BatchOperationName, rows: ReadonlyArray<{ id?: string; approveStatus?: string }>) {
+  private batchIds(rows: ReadonlyArray<{ id?: string }>) {
     const labels = this.I18N.Geex.mutation;
-    if (!rows.length || rows.some(row => !row.id)) {
+    if (!rows.length || rows.some(row => !row.id?.trim())) {
       this.message.warning(rows.length ? labels.missingId : labels.selectOne);
-      return;
-    }
-    const [status, hint] = {
-      delete: ["Default", labels.requireDefault],
-      submit: ["Default", labels.requireDefault],
-      approve: ["Submitted", labels.requireSubmitted],
-      unSubmit: ["Submitted", labels.requireSubmitted],
-      unApprove: ["Approved", labels.requireApproved],
-    }[operation];
-    if (rows.some(row => row.approveStatus != null && row.approveStatus !== status)) {
-      this.message.warning(hint);
       return;
     }
     return [...new Set(rows.map(row => row.id!))];

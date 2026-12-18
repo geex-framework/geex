@@ -1,5 +1,4 @@
-﻿using Geex.Extensions.AuditLogs.Core.Handlers;
-using Geex.Extensions.AuditLogs.Core.Jobs;
+﻿using Geex.Extensions.AuditLogs.Core.Jobs;
 using Geex.Extensions.AuditLogs.Utils;
 using Geex.Extensions.Authentication;
 using Geex.Extensions.BackgroundJob;
@@ -19,7 +18,6 @@ namespace Geex.Extensions.AuditLogs
             SchemaBuilder.AddDirectiveType(typeof(AuditDirectiveType.Config));
             SchemaBuilder.TryAddTypeInterceptor(new AuditLogsTypeInterceptor(ModuleOptions));
             SchemaBuilder.AddDiagnosticEventListener<AuditErrorListener>();
-            context.Services.AddTransient<AuditLogHandler>();
             context.Services.AddJob<AuditLogRetentionJob>("0 0 3 * * *");
         }
     }

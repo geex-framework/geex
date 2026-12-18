@@ -3,8 +3,7 @@ using MediatX;
 
 namespace Geex.Extensions.Mocking.Requests;
 
-public record GetMockRulesRequest : IRequest<IQueryable<Core.Entities.MockRule>>;
-public record CreateMockRuleRequest : IRequest<Core.Entities.MockRule>
+public sealed record CreateMockRuleRequest
 {
     public string Name { get; set; } = string.Empty;
     public MockTargetEnum Target { get; set; } = MockTargetEnum.WechatApiClient;
@@ -16,7 +15,7 @@ public record CreateMockRuleRequest : IRequest<Core.Entities.MockRule>
     public int DelayMilliseconds { get; set; }
     public bool Enabled { get; set; } = true;
 }
-public record EditMockRuleRequest : IRequest<Core.Entities.MockRule>
+public sealed record EditMockRuleRequest
 {
     public string Id { get; set; } = string.Empty;
     public string Name { get; set; } = string.Empty;
@@ -29,18 +28,17 @@ public record EditMockRuleRequest : IRequest<Core.Entities.MockRule>
     public int DelayMilliseconds { get; set; }
     public bool Enabled { get; set; } = true;
 }
-public record DeleteMockRuleRequest : IRequest<bool>
+public sealed record DeleteMockRuleRequest
 {
     public string Id { get; set; } = string.Empty;
 }
-public record SetMockRuleEnabledRequest : IRequest<Core.Entities.MockRule>
+public sealed record SetMockRuleEnabledRequest
 {
     public string Id { get; set; } = string.Empty;
     public bool Enabled { get; set; }
 }
 
-public record GetMockWechatProfilesRequest : IRequest<IQueryable<Core.Entities.MockWechatProfile>>;
-public record CreateMockWechatProfileRequest : IRequest<Core.Entities.MockWechatProfile>
+public sealed record CreateMockWechatProfileRequest
 {
     public string OpenId { get; set; } = string.Empty;
     public string Nickname { get; set; } = string.Empty;
@@ -49,7 +47,7 @@ public record CreateMockWechatProfileRequest : IRequest<Core.Entities.MockWechat
     public JsonNode? Claims { get; set; }
     public bool Enabled { get; set; } = true;
 }
-public record EditMockWechatProfileRequest : IRequest<Core.Entities.MockWechatProfile>
+public sealed record EditMockWechatProfileRequest
 {
     public string Id { get; set; } = string.Empty;
     public string OpenId { get; set; } = string.Empty;
@@ -59,7 +57,7 @@ public record EditMockWechatProfileRequest : IRequest<Core.Entities.MockWechatPr
     public JsonNode? Claims { get; set; }
     public bool Enabled { get; set; } = true;
 }
-public record DeleteMockWechatProfileRequest : IRequest<bool>
+public sealed record DeleteMockWechatProfileRequest
 {
     public string Id { get; set; } = string.Empty;
 }
@@ -83,18 +81,8 @@ public record GetMockWechatAuthorizeProfilesRequest : IRequest<List<MockWechatPr
     public string Token { get; set; } = string.Empty;
 }
 
-public record GetMockPaymentTransactionByTokenRequest : IRequest<Core.Entities.MockPaymentTransaction>
-{
-    public string Token { get; set; } = string.Empty;
-}
-public record ConfirmMockPaymentTransactionRequest : IRequest<Core.Entities.MockPaymentTransaction>
+public sealed record ConfirmMockPaymentTransactionRequest
 {
     public string Token { get; set; } = string.Empty;
     public MockPaymentTransactionStatusEnum Status { get; set; } = MockPaymentTransactionStatusEnum.Succeeded;
 }
-
-public record GetMockSmsMessagesRequest : IRequest<IQueryable<Core.Entities.MockSmsMessage>>
-{
-    public string? PhoneNumber { get; set; }
-}
-public record DeleteMockSmsMessagesRequest(string[] Ids) : IRequest<bool>;

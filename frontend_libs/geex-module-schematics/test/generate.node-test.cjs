@@ -54,9 +54,10 @@ test("installs a single business menu, protected children, operations and the ho
   assert.ok(edit.includes("params.id ? this.labels.editTitle : this.labels.createTitle"));
   const markup = tree.readText(root + "/inventory/pages/edit.page.html");
   assert.match(edit, /this\.title\.set\(item\.name \|\| item\.id\)/);
-  assert.ok(markup.includes('<edit-page-layout [title]="entity ? labels.editTitle : labels.createTitle"'));
+  assert.ok(markup.includes('<edit-page-layout #editor [title]="entity ? labels.editTitle : labels.createTitle"'));
   assert.ok(markup.includes('[recordName]="entity ? title() : null"'));
-  assert.match(markup, /\(save\)="submit\(\)"/);
+  assert.ok(markup.includes('[form]="entityForm" [saveAction]="save" (saved)="onSaved()"'));
+  assert.ok(markup.includes('(ngSubmit)="editor.submit()"'));
   assert.match(markup, /\(back\)="close\(\)"/);
   assert.doesNotMatch(markup, /fixedActions|<footer-toolbar/);
   assert.doesNotMatch(markup, /<nz-card|nzLayout="vertical"/);
@@ -82,7 +83,7 @@ async function productEditor() {
     updateValueAndValidity() {}
   }
   const sandbox = {
-    exports: {}, RoutedEditComponent: class {}, FormControl, Validators: { required: "required", pattern: String },
+    exports: {}, RoutedEditComponent: class { can() { return true; } }, AppPermission: new Proxy({}, { get: (_, key) => key }), FormControl, Validators: { required: "required", pattern: String },
     createProduct: "create", editProduct: "edit", productById: "byId",
     changedFields: (original, current) => Object.fromEntries(Object.entries(current).filter(([k, v]) => original[k] !== v)),
   };
@@ -93,39 +94,84 @@ async function productEditor() {
   Object.assign(page, {
     I18N: { Inventory: { createTitle: "New" }, Geex: { http: { status: { 404: "Missing", 409: "Conflict" }, unknown: "Failed" } } },
     params: () => params, title: { set: name => title = name },
-    fb: { build: controls => ({ controls, valid: true, updateValueAndValidity() {} }) },
-    bindForm: form => { page.entityForm = form; bound++; },
-    draft: { save: submit => submit(saved, saved) }, msgSrv: { success() {} },
+    fb: { build: controls => {
+      const form = {
+        controls, valid: true, updateValueAndValidity() {},
+        get value() { return Object.fromEntries(Object.entries(controls).map(([key, c]) => [key, c.value])); },
+        getChanges(project) { return sandbox.changedFields(project(this.original), project(this.value)); },
+      };
+      form.original = form.value;
+      return form;
+    } },
+    bindForm: form => {
+      page.entityForm = form;
+      if (!page.entity) for (const key of Object.keys(form.controls)) form.controls[key].value = saved[key];
+      bound++;
+    },
+    msgSrv: { success() {} },
     apollo: { query: () => ({ firstValuePromise: async () => ({ data: { productById: { ...saved, revision: "r1" } } }) }) },
     mutation: { pending: () => false, run: async () => {
-      page.entityForm.controls.name.value = "Next draft";
       return { createProduct: { ...saved }, editProduct: { ...saved, name: "Second" } };
     } },
   });
   return { page, params, saved, tree, title: () => title, bound: () => bound };
 }
 
-test("a successful save refreshes the record title and edit rules without resetting newer form values", async () => {
+async function saveRecord(page) {
+  const form = page.entityForm;
+  const confirmed = await page.save(form);
+  if (confirmed) form.original = form.value;
+  return confirmed;
+}
+
+test("only full record access can edit after a confirmed create if navigation was blocked", async () => {
+  for (const extra of [[], ["inventory_query_product"], ["inventory_mutation_editProduct"], ["inventory_mutation_editProduct", "inventory_query_product"]]) {
+    const { page, params, tree, saved } = await productEditor();
+    const writes = [], reads = [];
+    const canEdit = extra.length === 2;
+    page.can = permission => permission === "inventory_mutation_createProduct" || extra.includes(permission);
+    await page.onRouted(params);
+    const html = tree.readText(root + "/inventory/pages/edit.page.html");
+    assert.ok(html.includes('[form]="entityForm" [saveAction]="save" (saved)="onSaved()"'));
+    assert.ok(html.includes('(ngSubmit)="editor.submit()"'));
+    const pending = Promise.withResolvers();
+    page.mutation.run = (op, input) => { writes.push([op, input]); return op === "create" ? pending.promise : { editProduct: saved }; };
+    page.apollo.query = () => {
+      reads.push("read");
+      return { firstValuePromise: async () => ({ data: { productById: { ...saved, revision: "r1" } } }) };
+    };
+    const saving = saveRecord(page);
+    assert.equal(page.entity, undefined);
+    pending.resolve({ createProduct: saved });
+    assert.equal(await saving, true);
+    assert.equal(page.entity.id, "1");
+    await saveRecord(page);
+    assert.deepEqual(reads, canEdit ? ["read"] : []);
+    assert.deepEqual(writes.map(([op]) => op), canEdit ? ["create", "edit"] : ["create"]);
+  }
+});
+
+test("a successful save refreshes the record title and edit rules before any later submission", async () => {
   const { page, params, tree, title, bound } = await productEditor();
   await page.onRouted(params);
   assert.ok(page.entityForm.controls.amount.validator);
-  await page.submit();
+  await saveRecord(page);
   assert.equal(title(), "First");
   assert.equal(page.entityForm.controls.amount.validator, null);
   assert.equal(page.entityForm.controls.code.validator, null);
-  assert.equal(page.entityForm.controls.name.value, "Next draft");
+  assert.equal(page.entityForm.controls.name.value, "First");
+  page.entityForm.controls.name.value = "Second";
   assert.equal(bound(), 1);
-  await page.submit();
+  await saveRecord(page);
   assert.equal(title(), "Second");
   assert.equal(bound(), 1);
-  assert.match(tree.readText(root + "/inventory/pages/edit.page.html"), /@if \(!entity\).*inert.*draft\.pending\(\)/);
+  assert.match(tree.readText(root + "/inventory/pages/edit.page.html"), /@if \(!entity\).*<nz-form-item>.*code/);
 });
 
-test("a retained draft reads the committed revision only before its next edit", async () => {
+test("a retained editor reads the committed revision only before its next edit", async () => {
   const { page, params, saved } = await productEditor();
   const writes = [], reads = [];
-  let original, value = saved, stored;
-  page.draft.save = async submit => { if (await submit(value, original)) original = value; };
+  let stored;
   page.apollo.query = options => {
     reads.push([options.query, options.variables.id, options.fetchPolicy]);
     return { firstValuePromise: async () => ({ data: { productById: stored } }) };
@@ -137,30 +183,32 @@ test("a retained draft reads the committed revision only before its next edit", 
     return { createProduct: result, editProduct: result };
   };
   await page.onRouted(params);
-  await page.submit();
+  await saveRecord(page);
   assert.equal(page.entity.id, saved.id);
   assert.deepEqual(reads, []);
-  value = { ...saved, name: "Second", amount: null };
-  await page.submit();
+  page.entityForm.controls.name.value = "Second";
+  page.entityForm.controls.amount.value = null;
+  await saveRecord(page);
   assert.deepEqual(writes[1], ["edit", { id: "1", revision: "r1", name: "Second", amount: null }]);
-  value = { ...value, amount: 0 };
-  await page.submit();
+  page.entityForm.controls.amount.value = 0;
+  await saveRecord(page);
   assert.deepEqual(writes[2], ["edit", { id: "1", revision: "r2", amount: 0 }]);
   assert.deepEqual(reads, [["byId", "1", "no-cache"], ["byId", "1", "no-cache"]]);
 
   params.id = "1";
   await page.onRouted(params);
   stored = { ...stored, revision: "concurrent" };
-  await page.submit();
+  await saveRecord(page);
   assert.equal(writes[3][1].revision, "r3", "the first edit uses the routed detail's original version");
   assert.equal(reads.length, 3);
 });
 
-test("a failed or conflicting read keeps the created record and draft for retry", async () => {
+test("a failed or conflicting read keeps the created record and form values for retry", async () => {
   const { page, params, saved } = await productEditor();
   await page.onRouted(params);
-  await page.submit();
+  await saveRecord(page);
   const form = page.entityForm, writes = [], messages = [];
+  form.controls.name.value = "Next edit";
   page.msgSrv.error = text => messages.push(text);
   page.mutation.run = async (op, { request }) => { writes.push([op, request.revision]); };
   const current = { ...saved, revision: "r1" };
@@ -169,15 +217,15 @@ test("a failed or conflicting read keeps the created record and draft for retry"
       if (item instanceof Error) throw item;
       return { data: { productById: item } };
     } });
-    await page.submit();
+    await saveRecord(page);
     assert.deepEqual(writes, []);
     assert.equal(page.entity.id, "1");
     assert.equal(page.entityForm, form);
-    assert.equal(form.controls.name.value, "Next draft");
+    assert.equal(form.controls.name.value, "Next edit");
   }
   assert.deepEqual(messages, ["Missing", "Failed", "Conflict", "Conflict"]);
   page.apollo.query = () => ({ firstValuePromise: async () => ({ data: { productById: current } }) });
-  await page.submit();
+  await saveRecord(page);
   assert.deepEqual(writes, [["edit", "r1"]]);
 });
 
@@ -246,15 +294,18 @@ test("appending fields preserves business code and synchronizes query, display, 
   for (const file of result.files) assert.equal(again.readText(file), result.readText(file), file);
 });
 
-test("binds generated requests and GraphQL references to the entity inside the consuming namespace", async () => {
+test("keeps entity inputs plain and binds only GraphQL references to the entity in the consuming namespace", async () => {
   for (const entity of ["Inventory", "Type", "Task"]) {
     const tree = await run(host(), { ...spec, entity });
-    for (const file of ["Abstractions/Requests/Create" + entity + ".Request.cs",
-      "Abstractions/Requests/Edit" + entity + ".Request.cs", "Gql/" + entity + ".Query.cs", "Gql/" + entity + ".Mutation.cs"]) {
+    for (const kind of ["Create", "Edit", "Query"]) {
+      const request = tree.readText(server + "/Abstractions/Requests/" + kind + entity + ".Request.cs");
+      assert.doesNotMatch(request, /IRequest|MediatX|\.Entities\./);
+      assert.ok(request.includes("public sealed partial record " + kind + entity + "Request"));
+    }
+    for (const file of ["Gql/" + entity + ".Query.cs", "Gql/" + entity + ".Mutation.cs"]) {
       const source = tree.readText(server + "/" + file);
-      const scope = file.startsWith("Gql/") ? "Gql" : "Requests";
       const binding = "using " + entity + " = global::Acme.Inventory.Core.Entities." + entity + ";";
-      assert.ok(source.includes("namespace Acme.Inventory.Core." + scope + ";\n\n" + binding), file);
+      assert.ok(source.includes("namespace Acme.Inventory.Core.Gql;\n\n" + binding), file);
       if (file.endsWith(".Mutation.cs")) assert.match(source, /using Acme\.Inventory\.Core\.Entities;/);
     }
   }
@@ -284,14 +335,14 @@ test("appending string titles matches a fresh editor and upgrades only the origi
   }
 });
 
-test("upgrades only unmodified creation controls when extending an earlier editor", async () => {
+test("updates only unmodified creation controls when extending an editor", async () => {
   const file = root + "/inventory/pages/edit.page.html";
   const code = { ...name, name: "Code", edit: "omit" };
   const next = { ...spec, fields: [name, code, amount] };
   const expected = (await run(host(), next)).readText(file);
   for (const custom of [false, true]) {
     const tree = await run(host(), { ...spec, fields: [name, code] });
-    const old = tree.readText(file).replace(` [attr.inert]="draft.pending() ? '' : null"`, "");
+    const old = tree.readText(file);
     tree.overwrite(file, custom ? old.replace("<nz-form-item>", "<nz-form-item class=\"local\">") : old);
     if (custom) await assert.rejects(run(tree, next), /Local changes/);
     else assert.equal((await run(tree, next)).readText(file), expected);
@@ -445,7 +496,9 @@ test("extension page editors share the generated layout and preserve their actio
     const template = fs.readFileSync(path.join(dir, file), "utf8");
     assert.match(template, /<edit-page-layout\b/, file);
     assert.match(template, /\(back\)=/, file);
-    assert.match(template, /\(save\)=/, file);
+    assert.match(template, /\[form\]=/, file);
+    assert.match(template, /\[saveAction\]="save"/, file);
+    assert.match(template, /\(saved\)=/, file);
     assert.doesNotMatch(template, /fixedActions|<footer-toolbar/, file);
     if (file.startsWith("settings/")) {
       const actions = template.match(/<ng-container editActions>([\s\S]*?)<\/ng-container>/)?.[1] ?? "";
@@ -511,7 +564,7 @@ test("checks actual generated business bindings even when both permission names 
   }
 });
 
-test("Page and optional nullable values use distinct query, draft and form bindings", async () => {
+test("Page and optional nullable values use typed query and edit bindings", async () => {
   const tree = await run(host(), {
     ...spec, entity: "Page", fields: [name, { ...name, name: "Comment", create: "optional", filter: false }],
   });
@@ -521,8 +574,8 @@ test("Page and optional nullable values use distinct query, draft and form bindi
   assert.match(list, /query: listQuery/);
   assert.match(list, /this.tabs.open\(/);
   const edit = tree.readText(pages + "edit.page.ts");
-  assert.match(edit, /this.draft.save\(/);
-  assert.match(edit, /changedFields\(editable\(original\), editable\(value\)\)/);
+  assert.match(edit, /save = async \(form: GeexTypedFormGroup<FormValue>\)/);
+  assert.match(edit, /form\.getChanges\(editable\)/);
   assert.match(edit, /item\?\.comment != null \? \[Validators.required/);
   assert.match(tree.readText(pages + "edit.page.html"), /nzRequired\]="entity\?\.comment != null"/);
 });

@@ -1,3 +1,4 @@
+using Geex.Extensions.Identity.Core.Entities;
 using Geex.Extensions.Identity;
 using Geex.Extensions.Identity.Requests;
 using Microsoft.Extensions.DependencyInjection;
@@ -327,7 +328,7 @@ namespace Geex.Tests.FeatureTests
                 userId = user.Id;
 
                 // Assign user to parent org
-                await user.AssignOrgs(new[] { parentOrg.Code });
+                user.AssignOrgs(new[] { parentOrg.Code });
                 await setupUow.SaveChanges();
             }
 
@@ -438,7 +439,7 @@ namespace Geex.Tests.FeatureTests
                 OrgCodes = new List<string>()
             };
 
-            return await uow.Request(request);
+            return uow.Create(request);
         }
     }
 }

@@ -7,7 +7,6 @@ import {
 } from "@geexcode/geex-angular";
 import { createIdentityModule } from "./identity.module";
 import {
-  GEEX_DEFAULT_SUPER_ADMIN_USER_ID,
   type IdentityModule,
   type IdentityModuleDeps,
   type IdentityModuleDepsFactory,
@@ -38,10 +37,7 @@ export function provideGeexIdentity(
 ): EnvironmentProviders {
   return makeEnvironmentProviders([
     { provide: GEEX_IDENTITY_OPTIONS, useValue: options },
-    {
-      provide: GEEX_SUPER_ADMIN_USER_ID,
-      useValue: options.superAdminUserId ?? GEEX_DEFAULT_SUPER_ADMIN_USER_ID,
-    },
+    ...(options.superAdminUserId ? [{ provide: GEEX_SUPER_ADMIN_USER_ID, useValue: options.superAdminUserId }] : []),
     provideGeexModuleContribution({
       createModules: ({ injector, modules }) => {
         const multiTenant = modules["multiTenant"];

@@ -67,7 +67,7 @@ namespace Geex.Tests.FeatureTests
             {
                 var uow = scope.ServiceProvider.GetRequiredService<IUnitOfWork>();
                 var username = $"wx_user_{ObjectId.GenerateNewId()}";
-                var user = await uow.Request(new CreateUserRequest
+                var user = uow.Create(new CreateUserRequest
                 {
                     Username = username,
                     Email = $"{username}@test.com",
@@ -117,7 +117,7 @@ namespace Geex.Tests.FeatureTests
             {
                 var uow = scope.ServiceProvider.GetRequiredService<IUnitOfWork>();
                 var username = $"wx_link_{ObjectId.GenerateNewId()}";
-                var user = await uow.Request(new CreateUserRequest
+                var user = uow.Create(new CreateUserRequest
                 {
                     Username = username,
                     Email = $"{username}@test.com",

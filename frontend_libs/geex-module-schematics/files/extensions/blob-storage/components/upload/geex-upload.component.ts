@@ -129,7 +129,7 @@ export class GeexUploadComponent implements ControlValueAccessor {
           if (!file.uid) return false;
           try {
             await geex.blobStorage.delete({
-              request: { ids: [file.uid], storageType: this.storageType ?? this.blobStorage.defaultStorageType },
+              ids: [file.uid],
             });
           } catch {
             return false;

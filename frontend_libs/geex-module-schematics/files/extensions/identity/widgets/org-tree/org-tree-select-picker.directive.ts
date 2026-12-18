@@ -55,7 +55,7 @@ export class OrgTreeSelectPickerDirective implements OnInit {
     private arrSrv: ArrayService,
     private el: ElementRef,
   ) {
-    this.userData$ = geex.authentication.user as Signal<User | null>;
+    this.userData$ = geex.authentication.user;
     this.orgs$ = geex.identity.orgs;
 
     const nativeElement = this.el.nativeElement;
@@ -94,7 +94,7 @@ export class OrgTreeSelectPickerDirective implements OnInit {
     const userData = this.userData$();
     const tenant = this.orgTenant() ?? geex.multiTenant?.current()?.code ?? "";
     const orgs = this.orgs$().filter(org => (org.tenantCode ?? "") === tenant);
-    const allOwnedOrgs = this.ownershipFilter(orgs, userData!);
+    const allOwnedOrgs = this.ownershipFilter(orgs, userData);
     const data = allOwnedOrgs
       .orderBy(x => x.code)
       .where(x => x?.orgType == OrgTypeEnum.Default)

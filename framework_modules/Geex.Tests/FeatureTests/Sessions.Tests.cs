@@ -1,3 +1,4 @@
+using Geex.Extensions.MultiTenant.Core.Aggregates.Tenants;
 using System.Net;
 using System.Net.Http.Headers;
 using System.Text.Json.Nodes;
@@ -381,7 +382,7 @@ public partial class SessionsTests(TestApplicationFactory factory) : TestsBase(f
         using var scope = RootService.CreateScope();
         var uow = scope.ServiceProvider.GetRequiredService<IUnitOfWork>();
         var code = $"session_{ObjectId.GenerateNewId()}";
-        await uow.Request(new CreateTenantRequest { Code = code, Name = code });
+        uow.Create(new CreateTenantRequest { Code = code, Name = code });
         await uow.SaveChanges();
         return code;
     }
@@ -391,7 +392,7 @@ public partial class SessionsTests(TestApplicationFactory factory) : TestsBase(f
         using var scope = RootService.CreateScope();
         using var context = scope.ServiceProvider.GetRequiredService<ICurrentTenant>().Change(tenant);
         var uow = scope.ServiceProvider.GetRequiredService<IUnitOfWork>();
-        var user = await uow.Request(new CreateUserRequest { Username = $"session_{ObjectId.GenerateNewId()}", Password = Password, PhoneNumber = phone, IsEnable = enabled });
+        var user = uow.Create(new CreateUserRequest { Username = $"session_{ObjectId.GenerateNewId()}", Password = Password, PhoneNumber = phone, IsEnable = enabled });
         await uow.SaveChanges();
         return user.Id;
     }

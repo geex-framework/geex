@@ -1,4 +1,7 @@
-﻿using System.Threading.Tasks;
+﻿using System.Collections.Generic;
+using System.Linq;
+using System.Threading.Tasks;
+using Geex.Extensions.Authorization;
 using Geex.Extensions.Authentication;
 using Geex.Extensions.Identity.Core.Entities;
 using Geex.Extensions.Identity.Requests;
@@ -26,21 +29,28 @@ namespace Geex.Extensions.Identity.Gql
         public async Task<IRole> CreateRole(CreateRoleRequest request)
         {
             if (request.IsDefault == true) await _uow.RequirePermission(IdentityPermission.RolePermission.SetDefault);
-            return await _uow.Request(request);
+            if (request.AllowedPermissions.HasValue) await _uow.RequirePermission(AuthorizationPermission.Authorize);
+            return _uow.Create(request);
         }
-        
+
         public async Task<IRole> UpdateRole(UpdateRoleRequest request)
         {
             if (request.IsDefault.HasValue) await _uow.RequirePermission(IdentityPermission.RolePermission.SetDefault);
-            return await _uow.Request(request);
+            if (request.AllowedPermissions.HasValue) await _uow.RequirePermission(AuthorizationPermission.Authorize);
+            var role = await RequireRole(request.Id);
+            role.UpdateRole(request);
+            return role;
         }
-        
-        public async Task<IRole> CopyRole(CopyRoleRequest request) => await _uow.Request(request);
 
-        public async Task<bool> SetRoleDefault(
-           SetRoleDefaultRequest request)
+        private async Task<Role> RequireRole(string id) =>
+            await _uow.Query<Role>().OneAsync(id)
+            ?? throw new BusinessException(GeexExceptionType.ValidationFailed, message: "角色不存在或不可访问.");
+
+        public Task<IRole> CopyRole(CopyRoleRequest request) => _uow.Request(request);
+
+        public async Task<bool> SetRoleDefault(SetRoleDefaultRequest request)
         {
-            await _uow.Request(request);
+            (await RequireRole(request.RoleId)).MakeDefault();
             return true;
         }
     }

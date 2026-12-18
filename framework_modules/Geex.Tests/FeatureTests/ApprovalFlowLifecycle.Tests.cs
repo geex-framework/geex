@@ -1,3 +1,4 @@
+using Geex.Extensions.Identity.Core.Entities;
 using Geex.Extensions.ApprovalFlows;
 using Geex.Extensions.ApprovalFlows.Core.Entities;
 using Geex.Extensions.ApprovalFlows.Core.Migrations;
@@ -557,7 +558,7 @@ public sealed class ApprovalFlowLifecycleTests(ApprovalFlowLifecycleFactory fact
         var username = "flow_" + ObjectId.GenerateNewId();
         using var scope = RootService.CreateScope();
         var work = scope.ServiceProvider.GetRequiredService<IUnitOfWork>();
-        await work.Request(new CreateUserRequest
+        work.Create(new CreateUserRequest
         {
             Username = username, Password = "Approval-test-123!", Nickname = username,
             IsEnable = true, RoleIds = [], OrgCodes = [],

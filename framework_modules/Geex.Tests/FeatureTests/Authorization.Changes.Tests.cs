@@ -1,5 +1,8 @@
+using System.Net;
+using System.Net.Http.Json;
 using System.Text.Json;
 using System.Text.Json.Nodes;
+using Geex.Extensions.Authentication;
 using Geex.Extensions.Authorization;
 using Geex.Extensions.Authorization.Core.Casbin;
 using Geex.Extensions.Authorization.Gql.Types;
@@ -27,8 +30,8 @@ public class AuthorizationChangesTests(TestApplicationFactory factory) : TestsBa
         using var scope = RootService.CreateScope();
         var work = scope.ServiceProvider.GetRequiredService<IUnitOfWork>();
         var name = "grants" + ObjectId.GenerateNewId();
-        var role = await work.Request(new CreateRoleRequest { RoleCode = name, RoleName = name });
-        var user = await work.Request(new CreateUserRequest
+        var role = work.Create(new CreateRoleRequest { RoleCode = name, RoleName = name });
+        var user = work.Create(new CreateUserRequest
         {
             Username = name, Nickname = name, Password = "Local-test-1", RoleIds = [role.Id]
         });
@@ -36,10 +39,230 @@ public class AuthorizationChangesTests(TestApplicationFactory factory) : TestsBa
         return (role.Id, user.Id, name);
     }
 
+    [Fact]
+    public async Task WildcardSubjectCannotGrantAccessEvenFromStoredRules()
+    {
+        var (roleId, userId, username) = await CreateMember();
+        using var scope = RootService.CreateScope();
+        var work = scope.ServiceProvider.GetRequiredService<IUnitOfWork>();
+        var enforcer = scope.ServiceProvider.GetRequiredService<IRbacEnforcer>();
+        var rules = work.DbContext.Collection<CasbinRule>();
+        var policy = new CasbinRule
+        {
+            PType = "p", V0 = "*", V1 = QueryUsers.Mod, V2 = QueryUsers.Obj, V3 = QueryUsers.Field,
+            CreatedOn = DateTimeOffset.UtcNow
+        };
+        var link = new CasbinRule { PType = "g", V0 = userId, V1 = "*", CreatedOn = DateTimeOffset.UtcNow };
+        await rules.InsertManyAsync([policy, link]);
+        try
+        {
+            enforcer.Reload();
+            enforcer.GetRolesForUser(userId).ShouldNotContain("*");
+            await enforcer.ReloadUserRoles(userId);
+            enforcer.GetRolesForUser(userId).ShouldNotContain("*");
+            using var member = UserClient(username);
+            var (me, _) = await member.PostGqlRequest("query { myPermissions currentUser { ... on IUser { permissions } } }");
+            var (response, _) = await SuperAdminClient.PostGqlRequest(Details, new { userId });
+            var detail = ReadDetails(response).Single(x => x.Permission == QueryUsers.Value);
+            var granted = enforcer.Enforce(userId, QueryUsers);
+            await TestExtensions.WriteBusinessEvidence(nameof(WildcardSubjectCannotGrantAccessEvenFromStoredRules),
+                new { roleId, userId, granted, detail, me });
+            granted.ShouldBeFalse();
+            detail.Granted.ShouldBeFalse();
+            detail.Direct.ShouldBeFalse();
+            detail.Roles.ShouldBeEmpty();
+            enforcer.GetPermissionSources(userId).ShouldNotContainKey(QueryUsers.Value);
+            me["data"]!["myPermissions"].Deserialize<string[]>()!.ShouldNotContain(QueryUsers.Value);
+            me["data"]!["currentUser"]!["permissions"].Deserialize<string[]>()!.ShouldNotContain(QueryUsers.Value);
+            enforcer.Enforce(GeexConstants.SuperAdminId, QueryUsers).ShouldBeTrue();
+            await Authorize(roleId, "Role", QueryUsers);
+            enforcer.Enforce(userId, QueryUsers).ShouldBeTrue();
+            enforcer.GetPermissionSources(userId)[QueryUsers.Value].ShouldBe([roleId]);
+            await Authorize(userId, "User", QueryUsers);
+            await Authorize(roleId, "Role");
+            enforcer.GetPermissionSources(userId)[QueryUsers.Value].ShouldBe([userId]);
+        }
+        finally
+        {
+            await rules.DeleteManyAsync(x => x.Id == policy.Id || x.Id == link.Id);
+            enforcer.Reload();
+        }
+    }
+
+    [Fact]
+    public async Task PermissionWritesRequireAConcreteSubject()
+    {
+        using var scope = RootService.CreateScope();
+        var work = scope.ServiceProvider.GetRequiredService<IUnitOfWork>();
+        var enforcer = scope.ServiceProvider.GetRequiredService<IRbacEnforcer>();
+        await Should.ThrowAsync<BusinessException>(() => work.Request(new AuthorizeRequest
+        {
+            Target = "*", AuthorizeTargetType = AuthorizeTargetType.Role, AllowedPermissions = [QueryUsers]
+        }));
+        await Should.ThrowAsync<BusinessException>(() => enforcer.SetPermissionsAsync("*", [QueryUsers.Value]));
+        await Should.ThrowAsync<BusinessException>(() => enforcer.SetRoles("*", []));
+        await Should.ThrowAsync<BusinessException>(() => enforcer.AddRolesForUserAsync(ObjectId.GenerateNewId().ToString(), ["*"]));
+    }
+
+    [Theory]
+    [InlineData("name: \"Renamed\"")]
+    [InlineData("code: \"newcode\"")]
+    [InlineData("isEnabled: false")]
+    [InlineData("delete")]
+    public async Task BuiltInRolesKeepIdentityAndAvailability(string patch)
+    {
+        var code = "sys" + ObjectId.GenerateNewId();
+        string id, ordinary;
+        using (var setup = RootService.CreateScope())
+        {
+            var uow = setup.ServiceProvider.GetRequiredService<IUnitOfWork>();
+            id = uow.Attach(new Role(code, code, isStatic: true)).Id;
+            ordinary = uow.Attach(new Role(code + "2")).Id;
+            await uow.SaveChanges();
+        }
+        await Authorize(id, "Role", QueryRoles);
+        using var admin = SuperAdminClient;
+        var mutation = patch == "delete"
+            ? $$"""mutation { deleteRole(ids: ["{{ordinary}}", "{{id}}"]) }"""
+            : $$"""mutation { updateRole(request: {id: "{{id}}", {{patch}} }) { id } }""";
+        var (result, _) = await admin.PostGqlRequest(mutation, ignoreError: true);
+        using var read = RootService.CreateScope();
+        var saved = read.ServiceProvider.GetRequiredService<IUnitOfWork>().Query<Role>()
+            .Where(x => x.Id == id || x.Id == ordinary).ToList();
+        await TestExtensions.WriteBusinessEvidence(nameof(BuiltInRolesKeepIdentityAndAvailability),
+            new { patch, result, roles = saved.Select(x => new { x.Id, x.Code, x.Name, x.IsEnabled, x.IsStatic }) });
+        result["errors"].ShouldNotBeNull();
+        ErrorCode(result).ShouldBe("VALIDATION_ERROR");
+        saved.Count.ShouldBe(2);
+        var role = saved.Single(x => x.Id == id);
+        role.Name.ShouldBe(code);
+        role.Code.ShouldBe(code);
+        role.IsStatic.ShouldBeTrue();
+        role.IsEnabled.ShouldBeTrue();
+        role.Permissions.ShouldBe([QueryRoles.Value]);
+    }
+
+    [Fact]
+    public async Task CopyOfBuiltInRoleCanBeEditedAndMembershipRemainsManageable()
+    {
+        var code = "sys" + ObjectId.GenerateNewId();
+        string id;
+        using (var setup = RootService.CreateScope())
+        {
+            var uow = setup.ServiceProvider.GetRequiredService<IUnitOfWork>();
+            id = uow.Attach(new Role(code, code, isStatic: true)).Id;
+            await uow.SaveChanges();
+        }
+        await Authorize(id, "Role", QueryRoles);
+        using var admin = SuperAdminClient;
+        var (copied, _) = await admin.PostGqlRequest("""
+            mutation($request: CopyRoleRequest!) { copyRole(request: $request) { id isStatic } }
+            """, new { request = new { fromRoleCode = code } });
+        var copyId = copied["data"]!["copyRole"]!["id"]!.GetValue<string>();
+        copied["data"]!["copyRole"]!["isStatic"]!.GetValue<bool>().ShouldBeFalse();
+        using var scope = RootService.CreateScope();
+        var work = scope.ServiceProvider.GetRequiredService<IUnitOfWork>();
+        work.Query<Role>().Single(x => x.Id == copyId).Permissions.ShouldBe([QueryRoles.Value]);
+        var user = work.Create(new CreateUserRequest { Username = code, Password = "Local-test-1", RoleIds = [id] });
+        await work.SaveChanges();
+        var enforcer = scope.ServiceProvider.GetRequiredService<IRbacEnforcer>();
+        enforcer.Enforce(user.Id, QueryRoles).ShouldBeTrue();
+        await Authorize(id, "Role");
+        enforcer.Enforce(user.Id, QueryRoles).ShouldBeFalse();
+        user.AssignRoles(copyId);
+        await work.SaveChanges();
+        enforcer.Enforce(user.Id, QueryRoles).ShouldBeTrue();
+    }
+
+    [Fact]
+    public async Task RoleAndPermissionContractsOnlyExposeSupportedFields()
+    {
+        var (schema, _) = await SuperAdminClient.PostGqlRequest("""
+            query {
+              create: __type(name: "CreateRoleRequest") { inputFields { name } }
+              update: __type(name: "UpdateRoleRequest") { inputFields { name } }
+              detail: __type(name: "UserPermissionDetail") { fields { name } }
+            }
+            """);
+        foreach (var name in new[] { "create", "update" })
+            schema["data"]![name]!["inputFields"]!.AsArray().Select(x => x!["name"]!.GetValue<string>()).ShouldNotContain("isStatic");
+        schema["data"]!["detail"]!["fields"]!.AsArray().Select(x => x!["name"]!.GetValue<string>()).ShouldNotContain("global");
+    }
+
+    [Fact]
+    public async Task LoginAloneDoesNotGrantIdentityOrTenantAdministration()
+    {
+        var (roleId, userId, username) = await CreateMember();
+        using var guest = AnonymousClient;
+        using var member = UserClient(username);
+        var (me, _) = await member.PostGqlRequest("{ currentUser { id } }");
+        me["data"]!["currentUser"]!["id"]!.GetValue<string>().ShouldBe(userId);
+
+        async Task Denied(string selection)
+        {
+            var operation = new { query = $"mutation {{ target: {selection} }}" };
+            using var unauthenticated = await guest.PostAsJsonAsync(GqlEndpoint, operation);
+            unauthenticated.StatusCode.ShouldBe(HttpStatusCode.Unauthorized, selection);
+            using var forbidden = await member.PostAsJsonAsync(GqlEndpoint, operation);
+            var (result, body) = await forbidden.ParseGraphQLResponse(ignoreError: true);
+            forbidden.StatusCode.ShouldBe(HttpStatusCode.Forbidden, $"{selection}: {body}");
+            ErrorCode(result).ShouldBe("AUTH_NOT_AUTHORIZED", selection);
+            (result["data"]?["target"]).ShouldBeNull(selection);
+        }
+
+        await Denied($$"""deleteUser(ids: ["{{userId}}"])""");
+        await Denied($$"""deleteRole(ids: ["{{roleId}}"])""");
+        await Denied("""deleteOrg(ids: ["org"])""");
+        await Denied("""updateOrg(request: { id: "org", name: "changed" }) { id }""");
+        await Denied($$"""updateRole(request: { id: "{{roleId}}", name: "changed" }) { id }""");
+        await Denied($$"""assignRoles(request: { roles: ["admin"], userIds: ["{{userId}}"] })""");
+        await Denied($$"""assignOrgs(request: { userOrgsMap: [{ userId: "{{userId}}", orgCodes: ["root"] }] })""");
+        await Denied($$"""copyRole(request: { fromRoleCode: "{{username}}", toRoleCode: "copied" }) { id }""");
+        await Denied($$"""setRoleDefault(request: { roleId: "{{roleId}}" })""");
+        await Denied($$"""resetUserPassword(request: { userId: "{{userId}}", password: "denied" }) { id }""");
+        await Denied("""importOrg(request: { orgItems: [{ code: "imported", name: "imported" }] }) { id }""");
+        await Denied("""moveOrg(request: { id: "org", newParentOrgCode: "root" })""");
+        await Denied("fixUserOrg");
+        await Denied("""setTenantAvailability(request: { code: "default", isEnabled: false })""");
+        await Denied($$"""changeOrganizationMembers(request: { orgCode: "root", userIds: ["{{userId}}"], add: true })""");
+        await Denied($$"""transferOrganizationMembers(request: { sourceOrgCode: "root", targetOrgCode: "target", userIds: ["{{userId}}"] })""");
+    }
+
+    [Fact]
+    public async Task HttpAndGraphqlRequireTheSameIdentityAndUserQueryPermission()
+    {
+        var (roleId, _, username) = await CreateMember();
+        using var member = UserClient(username);
+        using var anonymous = AnonymousClient;
+        using var invalid = AnonymousClient;
+        invalid.DefaultRequestHeaders.Add("Authorization", "Local invalid");
+
+        async Task CheckAccess(HttpClient client, HttpStatusCode baseline, HttpStatusCode named)
+        {
+            using var normal = await client.GetAsync("/test/default-access");
+            normal.StatusCode.ShouldBe(baseline);
+            using var restricted = await client.GetAsync("/test/query-users");
+            restricted.StatusCode.ShouldBe(named);
+            using var list = await client.PostAsJsonAsync(GqlEndpoint, new { query = "{ users(take: 1) { totalCount } }" });
+            list.StatusCode.ShouldBe(named);
+            var (json, _) = await list.ParseGraphQLResponse(ignoreError: true);
+            if (named == HttpStatusCode.OK)
+                json["data"]!["users"]!["totalCount"]!.GetValue<int>().ShouldBeGreaterThan(0);
+            else
+                ErrorCode(json).ShouldBe("AUTH_NOT_AUTHORIZED");
+        }
+
+        await CheckAccess(anonymous, HttpStatusCode.Unauthorized, HttpStatusCode.Unauthorized);
+        await CheckAccess(invalid, HttpStatusCode.Unauthorized, HttpStatusCode.Unauthorized);
+        await CheckAccess(member, HttpStatusCode.OK, HttpStatusCode.Forbidden);
+        await Authorize(roleId, "Role", QueryUsers);
+        await CheckAccess(member, HttpStatusCode.OK, HttpStatusCode.OK);
+    }
+
     private const string Details = """
         query($userId: String!) {
             userPermissionDetails(userId: $userId) {
-                permission granted direct superAdmin global roles { id name }
+                permission granted direct superAdmin roles { id name }
             }
         }
         """;
@@ -126,15 +349,15 @@ public class AuthorizationChangesTests(TestApplicationFactory factory) : TestsBa
             var work = scope.ServiceProvider.GetRequiredService<IUnitOfWork>();
             if (roles)
             {
-                first = (await work.Request(new CreateRoleRequest { RoleCode = one, RoleName = one })).Id;
-                second = (await work.Request(new CreateRoleRequest { RoleCode = two, RoleName = two })).Id;
+                first = work.Create(new CreateRoleRequest { RoleCode = one, RoleName = one }).Id;
+                second = work.Create(new CreateRoleRequest { RoleCode = two, RoleName = two }).Id;
             }
             else
             {
                 first = (await work.Request(CreateOrgRequest.New(one, one, OrgTypeEnum.Default))).Id;
                 second = (await work.Request(CreateOrgRequest.New(two, two, OrgTypeEnum.Default))).Id;
             }
-            userId = (await work.Request(new CreateUserRequest
+            userId = (work.Create(new CreateUserRequest
             {
                 Username = "member" + suffix, Password = "Member-1!",
                 RoleIds = roles ? [second] : [], OrgCodes = roles ? [] : [two]
@@ -414,7 +637,7 @@ public class AuthorizationChangesTests(TestApplicationFactory factory) : TestsBa
         using var scope = RootService.CreateScope();
         var work = scope.ServiceProvider.GetRequiredService<IUnitOfWork>();
         var user = work.Query<IUser>().Single(x => x.Id == userId);
-        await user.AssignRoles(roleId, other);
+        user.AssignRoles(roleId, other);
         await work.SaveChanges();
         await Authorize(roleId, "Role", QueryRoles);
         await Authorize(other, "Role", QueryRoles);
@@ -542,6 +765,119 @@ public class AuthorizationChangesTests(TestApplicationFactory factory) : TestsBa
         ErrorCode(denied).ShouldBe("AUTH_NOT_AUTHORIZED");
     }
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task CopyRoleChecksAuthorityToWritePermissions(bool existing)
+    {
+        var (_, actor, name) = await CreateMember();
+        var (source, _, fromRoleCode) = await CreateMember();
+        var (target, _, code) = await CreateMember();
+        var toRoleCode = existing ? code : "new" + ObjectId.GenerateNewId();
+        await Authorize(source, "Role", QueryUsers);
+        await Authorize(actor, "User", IdentityPermission.RolePermission.Copy);
+        using var member = UserClient(name);
+        const string mutation = "mutation($request: CopyRoleRequest!) { copyRole(request: $request) { id } }";
+        var args = new { request = new { fromRoleCode, toRoleCode } };
+        var (response, _) = await member.PostGqlRequest(mutation, args, ignoreError: true);
+        using var read = RootService.CreateScope();
+        var saved = read.ServiceProvider.GetRequiredService<IUnitOfWork>().Query<IRole>().SingleOrDefault(x => x.Code == toRoleCode);
+        var inherited = saved != null && RootService.GetRequiredService<IRbacEnforcer>().Enforce(saved.Id, QueryUsers);
+        inherited.ShouldBeFalse("copyRole without grant authority must not write permissions");
+        response["errors"].ShouldNotBeNull();
+        (saved?.Id).ShouldBe(existing ? target : null);
+        ErrorCode(response).ShouldBe("AUTH_NOT_AUTHORIZED");
+
+        await Authorize(actor, "User", IdentityPermission.RolePermission.Copy, AuthorizationPermission.Authorize);
+        if (!existing)
+        {
+            var (cannotCreate, _) = await member.PostGqlRequest(mutation, args, ignoreError: true);
+            ErrorCode(cannotCreate).ShouldBe("AUTH_NOT_AUTHORIZED");
+            await Authorize(actor, "User", IdentityPermission.RolePermission.Copy, AuthorizationPermission.Authorize,
+                IdentityPermission.RolePermission.Create);
+        }
+        var (allowed, _) = await member.PostGqlRequest(mutation, args);
+        var id = allowed["data"]!["copyRole"]!["id"]!.GetValue<string>();
+        if (existing) id.ShouldBe(target);
+        using var verify = RootService.CreateScope();
+        verify.ServiceProvider.GetRequiredService<IUnitOfWork>().Query<IRole>().Single(x => x.Code == toRoleCode).Id.ShouldBe(id);
+        RootService.GetRequiredService<IRbacEnforcer>().Enforce(id, QueryUsers).ShouldBeTrue();
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task SaveRoleAndPermissionsChecksEachGrantAndCommitsTogether(bool create)
+    {
+        var (_, actor, name) = await CreateMember();
+        var (roleId, _, originalName) = await CreateMember();
+        var updated = "changed" + ObjectId.GenerateNewId();
+        var basic = create ? IdentityPermission.RolePermission.Create : IdentityPermission.RolePermission.Edit;
+        var mutation = create
+            ? "mutation($input: CreateRoleRequest!) { save: createRole(request: $input) { id permissions } }"
+            : "mutation($input: UpdateRoleRequest!) { save: updateRole(request: $input) { id permissions } }";
+        var allowedPermissions = new[] { QueryUsers.Value };
+        var variables = new
+        {
+            input = create
+                ? (object)new { roleCode = updated, roleName = updated, allowedPermissions }
+                : new { id = roleId, name = updated, allowedPermissions }
+        };
+        await Authorize(actor, "User", basic);
+        using var client = UserClient(name);
+        var (denied, _) = await client.PostGqlRequest(mutation, variables, ignoreError: true);
+        ErrorCode(denied).ShouldBe("AUTH_NOT_AUTHORIZED");
+        void VerifyUnchanged()
+        {
+            using var check = RootService.CreateScope();
+            var roles = check.ServiceProvider.GetRequiredService<IUnitOfWork>().Query<IRole>();
+            roles.Any(x => x.Name == updated).ShouldBeFalse();
+            roles.Single(x => x.Id == roleId).Name.ShouldBe(originalName);
+            RootService.GetRequiredService<IRbacEnforcer>().Enforce(roleId, QueryUsers).ShouldBeFalse();
+        }
+        VerifyUnchanged();
+        await Authorize(actor, "User", basic, AuthorizationPermission.Authorize);
+        var failed = mutation[..mutation.LastIndexOf('}')] + " stop: updateRole(request: { id: \"000000000000000000000000\", name: \"Missing\" }) { id } }";
+        using (var admin = SuperAdminClient)
+        {
+            var (result, _) = await admin.PostGqlRequest(failed, variables, ignoreError: true);
+            result["errors"]![0]!["path"]![0]!.GetValue<string>().ShouldBe("stop");
+        }
+        VerifyUnchanged();
+
+        var (committed, _) = await client.PostGqlRequest(mutation, variables);
+        var id = committed["data"]!["save"]!["id"]!.GetValue<string>();
+        committed["data"]!["save"]!["permissions"]![0]!.GetValue<string>().ShouldBe(QueryUsers.Value);
+        using var read = RootService.CreateScope();
+        read.ServiceProvider.GetRequiredService<IUnitOfWork>().Query<IRole>().Single(x => x.Name == updated).Id.ShouldBe(id);
+        RootService.GetRequiredService<IRbacEnforcer>().Enforce(id, QueryUsers).ShouldBeTrue();
+    }
+
+    [Fact]
+    public async Task MissingRoleGrantsPreservePermissionsAndAnEmptyArrayClearsThem()
+    {
+        var (id, _, _) = await CreateMember();
+        await Authorize(id, "Role", QueryUsers);
+        using var client = SuperAdminClient;
+        var enforcer = RootService.GetRequiredService<IRbacEnforcer>();
+        const string mutation = """
+            mutation($request: UpdateRoleRequest!) {
+              updateRole(request: $request) { id permissions }
+            }
+            """;
+        await client.PostGqlRequest(mutation, new { request = new { id, name = "Renamed" } });
+        enforcer.Enforce(id, QueryUsers).ShouldBeTrue();
+        var (invalid, _) = await client.PostGqlRequest(mutation,
+            new { request = new { id, name = "Invalid", allowedPermissions = (string[]?)null } }, ignoreError: true);
+        invalid["errors"].ShouldNotBeNull();
+        enforcer.Enforce(id, QueryUsers).ShouldBeTrue();
+        var (cleared, _) = await client.PostGqlRequest(mutation, new { request = new { id, allowedPermissions = Array.Empty<string>() } });
+        cleared["data"]!["updateRole"]!["permissions"]!.AsArray().Count.ShouldBe(0);
+        enforcer.Enforce(id, QueryUsers).ShouldBeFalse();
+        using var read = RootService.CreateScope();
+        read.ServiceProvider.GetRequiredService<IUnitOfWork>().Query<IRole>().Single(x => x.Id == id).Name.ShouldBe("Renamed");
+    }
+
     [Fact]
     public async Task CopyRoleResolvesTheTargetInTheCurrentTenant()
     {
@@ -554,7 +890,7 @@ public class AuthorizationChangesTests(TestApplicationFactory factory) : TestsBa
         {
             using var tenantScope = scope.ServiceProvider.GetRequiredService<ICurrentTenant>().Change(tenant);
             var work = scope.ServiceProvider.GetRequiredService<IUnitOfWork>();
-            foreignId = (await work.Request(new CreateRoleRequest { RoleCode = toRoleCode, RoleName = toRoleCode })).Id;
+            foreignId = work.Create(new CreateRoleRequest { RoleCode = toRoleCode, RoleName = toRoleCode }).Id;
             await work.SaveChanges();
         }
         await Authorize(foreignId, "Role", QueryRoles);
@@ -628,6 +964,7 @@ public class AuthorizationChangesTests(TestApplicationFactory factory) : TestsBa
         await enforcer.SetPermissionsAsync(sourceId, [policy]);
         AppPermission.DynamicValues.Any(x => x.Value == policy).ShouldBeFalse();
 
+        using var admin = scope.ServiceProvider.GetRequiredService<ICurrentUser>().Change(GeexConstants.SuperAdminId);
         await work.Request(CopyRoleRequest.New(sourceCode, targetCode));
         await work.SaveChanges();
         var copied = enforcer.GetImplicitPermissionsForUser(targetId);
@@ -655,6 +992,7 @@ public class AuthorizationChangesTests(TestApplicationFactory factory) : TestsBa
         Task<List<string>> PersistedFields() => rules.Find(x => x.PType == "p" && x.V0 == targetId)
             .Project(x => x.V3).ToListAsync();
         _ = work.StartExplicitTransaction();
+        using var admin = scope.ServiceProvider.GetRequiredService<ICurrentUser>().Change(GeexConstants.SuperAdminId);
         var copied = await work.Request(CopyRoleRequest.New(sourceCode, targetCode));
         await work.SaveChanges();
         var before = await PersistedFields();

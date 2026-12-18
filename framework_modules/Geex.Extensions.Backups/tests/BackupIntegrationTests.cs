@@ -133,6 +133,8 @@ public class BackupIntegrationTests(BackupFixture fixture)
             Assert.Equal(blob.Id, stored.BlobObjectId);
             Assert.StartsWith("Archive cleanup:", stored.ErrorMessage);
             Assert.Equal(stored.ErrorMessage, backup.ErrorMessage);
+            Assert.Equal(blob.Md5, stored.PendingCleanupMd5);
+            Assert.False(await DB.Collection<BlobObject>().Find(x => x.Id == blob.Id).AnyAsync());
             Assert.True(File.Exists(filePath));
         }
         finally { Directory.Delete(blockedPath); }
@@ -144,7 +146,47 @@ public class BackupIntegrationTests(BackupFixture fixture)
         var completed = await DB.Collection<Backup>().Find(x => x.Id == backup.Id).SingleAsync();
         Assert.Equal(BackupStatus.Expired, completed.Status);
         Assert.Null(completed.ErrorMessage);
+        Assert.Null(completed.PendingCleanupMd5);
         Assert.False(File.Exists(filePath));
+    }
+
+    [Fact]
+    public async Task ExplicitRetryChecksNewSharedReferencesAfterBlobMetadataWasDeleted()
+    {
+        using var scope = fixture.Services.CreateScope();
+        var work = scope.ServiceProvider.GetRequiredService<IUnitOfWork>();
+        var backup = new Backup(work, NextSlot());
+        await work.SaveChanges();
+        var blob = Assert.IsType<BlobObject>(backup.File);
+        var path = blob.GetFilePath();
+        var blocked = Path.Combine(Path.GetDirectoryName(path)!, blob.Id + ".upload");
+        Directory.CreateDirectory(blocked);
+        try
+        {
+            await Assert.ThrowsAnyAsync<Exception>(() => backup.ExpireAsync());
+            Assert.False(await DB.Collection<BlobObject>().Find(x => x.Id == blob.Id).AnyAsync());
+        }
+        finally { Directory.Delete(blocked); }
+
+        using var retryScope = fixture.Services.CreateScope();
+        var retry = retryScope.ServiceProvider.GetRequiredService<IUnitOfWork>();
+        var contents = await File.ReadAllBytesAsync(path);
+        var other = new BlobObject(new CreateBlobObjectRequest
+        {
+            File = new StreamFile("shared.archive.gz", () => new MemoryStream(contents)),
+            StorageType = BlobStorageType.FileSystem
+        }, retry);
+        await retry.SaveChanges();
+        Assert.Equal(blob.Md5, other.Md5);
+        var mutation = new BackupMutation(retry, new BackupsExecution(fixture.Services));
+        Assert.True(await mutation.ExpireBackup(backup.Id, CancellationToken.None));
+        var completed = await DB.Collection<Backup>().Find(x => x.Id == backup.Id).SingleAsync();
+        Assert.Equal(BackupStatus.Expired, completed.Status);
+        Assert.Null(completed.PendingCleanupMd5);
+        Assert.True(File.Exists(path));
+        await other.DeleteAsync();
+        await retry.SaveChanges();
+        Assert.False(File.Exists(path));
     }
 
     [Fact]
@@ -492,8 +534,11 @@ public class BackupIntegrationTests(BackupFixture fixture)
         Assert.Equal(first.Md5, second.Md5);
         var path = second.GetFilePath();
         await ((BlobObject)first).DeleteAsync();
+        await work.SaveChanges();
         Assert.True(File.Exists(path));
         await ((BlobObject)second).DeleteAsync();
+        Assert.True(File.Exists(path));
+        await work.SaveChanges();
         Assert.False(File.Exists(path));
     }
 
@@ -599,7 +644,11 @@ public class BackupIntegrationTests(BackupFixture fixture)
         var blob = Assert.IsType<BlobObject>(backup.File);
         var path = blob.GetFilePath();
         if (deletionStage >= 1) File.Delete(path);
-        if (deletionStage >= 2) await blob.DeleteAsync();
+        if (deletionStage >= 2)
+        {
+            await blob.DeleteAsync();
+            await work.SaveChanges();
+        }
 
         await Backup.CleanupFailedAsync(fixture.Services, fixture.DatabaseName, CancellationToken.None);
         var unchanged = await DB.Collection<Backup>().Find(x => x.Id == backup.Id).SingleAsync();
@@ -707,6 +756,15 @@ public class BackupIntegrationTests(BackupFixture fixture)
             Assert.Equal(BackupStatus.Succeeded, unchanged.Status);
             Assert.True(File.Exists(blockedBlob.GetFilePath()));
             Assert.Equal(BackupStatus.Succeeded, (await DB.Collection<Backup>().Find(x => x.Id == backups[3].Id).SingleAsync()).Status);
+
+            // 模拟进程在元数据提交后, 写入错误信息前中断.
+            await DB.Collection<Backup>().UpdateOneAsync(x => x.Id == blocked.Id,
+                Builders<Backup>.Update.Set(x => x.ScheduledAt, blocked.ScheduledAt).Set(x => x.ErrorMessage, null));
+            await BackupsExecution.PruneAsync(fixture.Services, fixture.DatabaseName, 1, CancellationToken.None);
+            var interrupted = await DB.Collection<Backup>().Find(x => x.Id == blocked.Id).SingleAsync();
+            Assert.Equal(BackupStatus.Succeeded, interrupted.Status);
+            Assert.Equal(blockedBlob.Md5, interrupted.PendingCleanupMd5);
+            Assert.True(File.Exists(blockedBlob.GetFilePath()));
         }
         finally
         {
@@ -802,7 +860,8 @@ public class BackupIntegrationTests(BackupFixture fixture)
             Assert.Equal(BackupStatus.Succeeded, stored.Status);
             Assert.Equal(blob.Id, stored.BlobObjectId);
             Assert.Contains("simulated cleanup persistence failure", stored.ErrorMessage);
-            Assert.False(File.Exists(blob.GetFilePath()));
+            Assert.True(File.Exists(blob.GetFilePath()));
+            Assert.Equal(blob.Md5, stored.PendingCleanupMd5);
         }
         finally { failSave = false; }
         await backup.ExpireAsync();
@@ -810,6 +869,9 @@ public class BackupIntegrationTests(BackupFixture fixture)
         Assert.Equal(BackupStatus.Expired, completed.Status);
         Assert.Null(completed.BlobObjectId);
         Assert.Null(completed.ErrorMessage);
+        Assert.Null(completed.PendingCleanupMd5);
+        Assert.False(File.Exists(blob.GetFilePath()));
+        Assert.False(await DB.Collection<BlobObject>().Find(x => x.Id == blob.Id).AnyAsync());
     }
 
     [Fact]
@@ -860,6 +922,7 @@ public class BackupIntegrationTests(BackupFixture fixture)
             Assert.Equal(BackupStatus.Succeeded, stored.Status);
             Assert.Equal(blob.Id, stored.BlobObjectId);
             Assert.StartsWith("Archive cleanup:", stored.ErrorMessage);
+            Assert.Equal(blob.Md5, stored.PendingCleanupMd5);
             Assert.False(File.Exists(path));
             Assert.Null(await DB.Collection<BlobObject>().Find(x => x.Id == blob.Id).FirstOrDefaultAsync());
             var untouched = await DB.Collection<Backup>().Find(x => x.Id == older.Id).SingleAsync();

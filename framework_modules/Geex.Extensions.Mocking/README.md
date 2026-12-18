@@ -15,6 +15,8 @@ Install `@geexcode/geex-extensions-mocking`, call `provideGeexMocking()` after `
 
 ## Security
 
+When enabled, the login screen can discover `mockingCapabilities` and start `createMockWechatAuthorization` before sign-in. The authorization and checkout pages use their own tokens for the [public operations](https://docs.geexcode.com/docs/main/advanced/extensions/authorization#default-access).
+
 - Management GraphQL APIs require authenticated SuperAdmin (`sub == 000000000000000000000001`).
 - No additional permissions are introduced.
 - WeChat authorize and payment checkout use opaque short-lived tokens.

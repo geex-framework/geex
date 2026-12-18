@@ -3,8 +3,6 @@ using Geex.Extensions.Authorization.Core.Casbin;
 using Geex.Extensions.Authorization.Core.Utils;
 using Geex.Extensions.Authorization.Core;
 using Microsoft.Extensions.DependencyInjection;
-using Volo.Abp;
-using Volo.Abp.DependencyInjection;
 using Volo.Abp.Modularity;
 
 namespace Geex.Extensions.Authorization
@@ -18,16 +16,9 @@ namespace Geex.Extensions.Authorization
         {
             var services = context.Services;
             services.AddScoped<TransactionalRoleAssignments>();
-            services.AddCasbinAuthorization(out var configureAction);
+            services.AddCasbinAuthorization();
             SchemaBuilder.TryAddTypeInterceptor<AuthorizationTypeInterceptor>();
-            SchemaBuilder.AddAuthorization(configureAction);
             base.ConfigureServices(context);
-        }
-
-        public override void OnPreApplicationInitialization(ApplicationInitializationContext context)
-        {
-            var app = context.GetApplicationBuilder();
-            base.OnPreApplicationInitialization(context);
         }
     }
 }

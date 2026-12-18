@@ -3,7 +3,6 @@ using Geex.Extensions.Authentication;
 using Geex.Extensions.Messaging.Core;
 using Geex.Extensions.Messaging.Requests;
 using Geex.Gql.Types;
-using HotChocolate.Types;
 
 namespace Geex.Extensions.Messaging.Gql
 {
@@ -14,17 +13,6 @@ namespace Geex.Extensions.Messaging.Gql
         public MessageMutation(IUnitOfWork uow)
         {
             this._uow = uow;
-        }
-
-        protected override void Configure(IObjectTypeDescriptor<MessageMutation> descriptor)
-        {
-            descriptor.Field(x => x.CreateMessage(default!)).Authorize();
-            descriptor.Field(x => x.MarkMessagesRead(default!)).Authorize();
-            descriptor.Field(x => x.DeleteMessageDistributions(default!)).Authorize();
-            descriptor.Field(x => x.SendMessage(default!)).Authorize();
-            descriptor.Field(x => x.EditMessage(default!)).Authorize();
-            descriptor.Field(x => x.DeleteMessage(default!)).Authorize();
-            base.Configure(descriptor);
         }
 
         /// <summary>

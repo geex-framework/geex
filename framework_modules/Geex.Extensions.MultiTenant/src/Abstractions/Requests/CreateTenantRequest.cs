@@ -1,6 +1,7 @@
 using System.Collections.Generic;
 using System.Text.Json.Nodes;
 using Geex.MultiTenant;
+using HotChocolate;
 using MediatX;
 
 namespace Geex.Extensions.Requests.MultiTenant
@@ -9,14 +10,15 @@ namespace Geex.Extensions.Requests.MultiTenant
     {
         public required string AdminUsername { get; init; }
         public required string Password { get; init; }
-        public required List<AppPermission> AllowedPermissions { get; init; }
     }
 
-    public record CreateTenantRequest : IRequest<ITenant>
+    public sealed record CreateTenantRequest
     {
         public string Code { get; set; }
         public string Name { get; set; }
         public JsonNode? ExternalInfo { get; set; }
-        public TenantInitialization? Initialization { get; init; }
+        public Optional<List<AppPermission>?> AllowedPermissions { get; set; }
     }
+
+    public sealed record ProvisionTenantRequest(CreateTenantRequest Tenant, TenantInitialization Initialization) : IRequest<ITenant>;
 }

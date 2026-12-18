@@ -9,8 +9,6 @@ using Geex.Extensions.Identity.Requests;
 using Geex.MultiTenant;
 using MediatX;
 
-using Microsoft.AspNetCore.Identity;
-
 using Microsoft.Extensions.DependencyInjection;
 
 namespace Geex.Extensions.Identity.Core.Handlers
@@ -27,28 +25,19 @@ namespace Geex.Extensions.Identity.Core.Handlers
         IRequestHandler<ChangePasswordRequest, IUser>,
         IEventHandler<UserOrgChangedEvent>,
         IEventHandler<OrgCodeChangedEvent>,
-        ICommonHandler<IUser, User>,
-            IRequestHandler<CreateUserRequest, IUser>
+        ICommonHandler<IUser, User>
     {
         public IUnitOfWork Uow { get; }
-        public IUserCreationValidator UserCreationValidator { get; }
-        public IPasswordHasher<IUser> PasswordHasher { get; }
         private ICurrentUser Actor => Uow.ServiceProvider.GetRequiredService<ICurrentUser>();
         private UserChangeHistory History => Uow.ServiceProvider.GetRequiredService<UserChangeHistory>();
         private DateTimeOffset Now => Uow.ServiceProvider.GetRequiredService<TimeProvider>().GetUtcNow();
 
-        public UserHandler(IUnitOfWork uow,
-            IUserCreationValidator userCreationValidator, IPasswordHasher<IUser> passwordHasher)
-        {
-            Uow = uow;
-            UserCreationValidator = userCreationValidator;
-            PasswordHasher = passwordHasher;
-        }
+        public UserHandler(IUnitOfWork uow) => Uow = uow;
         /// <summary>Handles a request</summary>
         /// <param name="request">The request</param>
         /// <param name="cancellationToken">Cancellation token</param>
         /// <returns>Response from the request</returns>
-        public virtual async Task<bool> Handle(AssignRoleRequest request, CancellationToken cancellationToken)
+        public virtual Task<bool> Handle(AssignRoleRequest request, CancellationToken cancellationToken)
         {
             var users = Uow.VisibleUsers(Actor).Where(x => request.UserIds.Contains(x.Id)).ToList();
             if (users.Count != request.UserIds.Distinct().Count())
@@ -57,10 +46,10 @@ namespace Geex.Extensions.Identity.Core.Handlers
             foreach (var user in users)
             {
                 var before = History.Capture(user);
-                await user.AssignRoles(roles);
+                user.AssignRoles(roles);
                 History.Record(user, before, "角色分配");
             }
-            return true;
+            return Task.FromResult(true);
         }
 
         /// <summary>Handles a request</summary>
@@ -82,20 +71,20 @@ namespace Geex.Extensions.Identity.Core.Handlers
         /// <param name="request">The request</param>
         /// <param name="cancellationToken">Cancellation token</param>
         /// <returns>Response from the request</returns>
-        public virtual async Task<bool> Handle(AssignOrgRequest request, CancellationToken cancellationToken)
+        public virtual Task<bool> Handle(AssignOrgRequest request, CancellationToken cancellationToken)
         {
             foreach (var item in request.UserOrgsMap)
             {
                 var user = Uow.FindVisibleUser(Actor, item.UserId);
                 var before = History.Capture(user);
                 var orgs = Uow.RequireOrganizations(user.TenantCode, item.OrgCodes);
-                await user.AssignOrgs(orgs);
+                user.AssignOrgs(orgs);
                 History.Record(user, before, "组织分配");
             }
-            return true;
+            return Task.FromResult(true);
         }
 
-        public async Task<bool> Handle(ChangeOrganizationMembersRequest request, CancellationToken cancellationToken)
+        public Task<bool> Handle(ChangeOrganizationMembersRequest request, CancellationToken cancellationToken)
         {
             var ids = request.UserIds.Distinct().ToList();
             if (ids.Count == 0 || ids.Count > 200 || string.IsNullOrWhiteSpace(request.OrgCode))
@@ -110,13 +99,13 @@ namespace Geex.Extensions.Identity.Core.Handlers
                 var next = request.Add ? user.OrgCodes.Append(request.OrgCode).Distinct().ToList()
                     : user.OrgCodes.Where(x => x != request.OrgCode).ToList();
                 if (user.OrgCodes.SequenceEqual(next)) continue;
-                await user.AssignOrgs(next);
+                user.AssignOrgs(next);
                 History.Record(user, before, request.Add ? "添加组织成员" : "移出组织成员");
             }
-            return true;
+            return Task.FromResult(true);
         }
 
-        public async Task<bool> Handle(TransferOrganizationMembersRequest request, CancellationToken cancellationToken)
+        public Task<bool> Handle(TransferOrganizationMembersRequest request, CancellationToken cancellationToken)
         {
             Uow.DbContext.RequireDomainEventSuccess = true;
             if (Uow.DbContext.SupportTransaction && !Uow.DbContext.Session.IsInTransaction)
@@ -124,10 +113,10 @@ namespace Geex.Extensions.Identity.Core.Handlers
             foreach (var (user, transfer) in PrepareTransfer(Uow, request))
             {
                 var before = History.Capture(user);
-                await user.AssignOrgs(transfer.After);
+                user.AssignOrgs(transfer.After);
                 History.Record(user, before, "转移组织成员");
             }
-            return true;
+            return Task.FromResult(true);
         }
 
         internal static IEnumerable<(IUser User, OrganizationMemberTransfer Transfer)> PrepareTransfer(
@@ -145,20 +134,20 @@ namespace Geex.Extensions.Identity.Core.Handlers
                 user.OrgCodes.Where(x => x != request.SourceOrgCode).Append(request.TargetOrgCode).Distinct().ToList())));
         }
 
-        public async Task<UserImportResult> Handle(ImportUsersRequest request, CancellationToken cancellationToken)
+        public Task<UserImportResult> Handle(ImportUsersRequest request, CancellationToken cancellationToken)
         {
             if (!Uow.DbContext.SupportTransaction)
                 throw new BusinessException(GeexExceptionType.ValidationFailed, message: "批量导入需要数据库支持事务.");
             Uow.DbContext.RequireDomainEventSuccess = true;
             if (!Uow.DbContext.Session.IsInTransaction) Uow.DbContext.Session.StartTransaction();
             var (users, errors) = UserImport.Prepare(Uow, request);
-            if (errors.Count > 0) return new(0, errors);
+            if (errors.Count > 0) return Task.FromResult(new UserImportResult(0, errors));
             foreach (var user in users)
             {
                 cancellationToken.ThrowIfCancellationRequested();
-                await Uow.Request(user, cancellationToken);
+                Uow.Create(user);
             }
-            return new(users.Count, []);
+            return Task.FromResult(new UserImportResult(users.Count, []));
         }
 
         /// <summary>Handles a request</summary>
@@ -194,14 +183,15 @@ namespace Geex.Extensions.Identity.Core.Handlers
         /// <param name="notification"></param>
         /// <param name="cancellationToken"></param>
         /// <returns></returns>
-        public virtual async Task Handle(OrgCodeChangedEvent notification, CancellationToken cancellationToken)
+        public virtual Task Handle(OrgCodeChangedEvent notification, CancellationToken cancellationToken)
         {
             var users = Uow.Query<IUser>().InTenant(notification.TenantCode).Where(x => x.OrgCodes.Contains(notification.OldOrgCode)).ToList();
             foreach (var user in users)
             {
-                await user.AssignOrgs(user.OrgCodes.Select(code =>
+                user.AssignOrgs(user.OrgCodes.Select(code =>
                     code == notification.OldOrgCode ? notification.NewOrgCode : code));
             }
+            return Task.CompletedTask;
         }
 
         /// <inheritdoc />
@@ -210,18 +200,6 @@ namespace Geex.Extensions.Identity.Core.Handlers
             var user = Uow.FindVisibleUser(Actor, request.Id);
             await user.DeleteAsync(cancellationToken);
             return true;
-        }
-
-        /// <inheritdoc />
-        public virtual async Task<IUser> Handle(CreateUserRequest request, CancellationToken cancellationToken)
-        {
-            var user = Uow.Create(request);
-            ((User)user).ScheduleDeactivation(request.DeactivationDate, Now);
-            var roleIds = Uow.RequireRoles(user.TenantCode, request.RoleIds ?? []);
-            var orgCodes = Uow.RequireOrganizations(user.TenantCode, request.OrgCodes ?? []);
-            await user.AssignRoles(roleIds);
-            await user.AssignOrgs(orgCodes);
-            return user;
         }
 
         /// <summary>Handles a request</summary>

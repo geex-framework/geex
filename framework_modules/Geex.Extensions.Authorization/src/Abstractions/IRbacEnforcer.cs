@@ -1,4 +1,5 @@
 using System.Collections.Generic;
+using System.Linq;
 using System.Threading.Tasks;
 
 namespace Geex.Extensions.Authorization
@@ -13,6 +14,11 @@ namespace Geex.Extensions.Authorization
         Task<bool> AddRolesForUserAsync(string sub, IEnumerable<string> role);
         List<string> GetImplicitPermissionsForUser(string sub);
         IReadOnlyDictionary<string, string[]> GetPermissionSources(string sub);
+        /// <summary>Registered permission keys, with field wildcards expanded.</summary>
+        List<string> GetPermissions(string subject) => subject == GeexConstants.SuperAdminId
+            ? AppPermission.DynamicValues.Select(permission => permission.Value).ToList()
+            : GetPermissionSources(subject).Keys.ToList();
+
         bool Enforce(string sub, string mod, string obj, string fields = "");
         Task<bool> EnforceAsync(string sub, string mod, string obj, string fields = "");
         Task<bool> EnforceAsync(string sub, AppPermission permission);

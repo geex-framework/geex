@@ -109,23 +109,48 @@ export async function verifyBrowser({ page, actors, openReviewer, checkpoint = a
     await cell("品名", 0).fill("检测仪");
     await cell("单价", 0).fill("1.005");
   };
-  const saveWhileTyping = async (action, text) => {
+  const saveAndReopen = async (action, reference, text) => {
+    await note.fill(text);
+    const paused = Promise.withResolvers();
+    const release = Promise.withResolvers();
     await page.route(url => url.pathname === "/graphql/" + action + "PurchaseOrder", async route => {
-      const response = await route.fetch();
-      await note.fill(text);
-      await route.fulfill({ response });
+      paused.resolve();
+      await release.promise;
+      await route.continue();
     }, { times: 1 });
-    const id = await run(page, action, "保存");
-    await visible(page, "修改后请先保存.");
+    const pending = run(page, action, "保存");
+    try {
+      await Promise.race([paused.promise, pending.then(() => { throw new Error("The request was not held"); })]);
+      await page.locator("edit-page-layout [inert] [formcontrolname=note]").waitFor({ state: "attached" });
+      assert.ok(await button(page, "保存").isDisabled());
+      assert.ok(await button(page, "取消").isDisabled());
+      assert.equal(await note.evaluate(el => { el.focus(); return el === document.activeElement; }), false);
+      assert.equal(await note.inputValue(), text);
+      await checkpoint(page, action === "create" ? "新建保存期间锁定输入" : "编辑保存期间锁定输入");
+    } finally {
+      release.resolve();
+    }
+    const id = await pending;
+    await page.waitForURL(u => u.pathname === "/purchasing");
+    const row = page.locator("tr").filter({ hasText: reference }).first();
+    await row.getByText("编辑", { exact: true }).click();
+    await page.waitForURL(root + "/edit/" + id);
+    await note.waitFor();
     assert.equal(await note.inputValue(), text);
     return id;
   };
 
   const retainedTag = actors.username + "-continued";
   await newOrder(retainedTag);
-  const retainedId = await saveWhileTyping("create", "连续保存");
-  assert.equal(await saveWhileTyping("edit", "临时修改"), retainedId);
-  await note.fill("连续保存");
+  const retainedId = await saveAndReopen("create", retainedTag, "第一次保存");
+  const retainedPath = await page.locator("edit-page-layout geex-page-header").locator("nz-breadcrumb-item, .geex-page-title").allTextContents();
+  assert.deepEqual(retainedPath.map(text => text.trim()), ["采购订单", "编辑采购订单", retainedTag]);
+  assert.equal(await field(page, "reference").inputValue(), retainedTag);
+  await note.fill("临时修改");
+  await note.fill("第一次保存");
+  await visible(page, "修改后请先保存.");
+  assert.ok(await button(page, "提交审批").isDisabled());
+  assert.equal(await saveAndReopen("edit", retainedTag, "连续保存"), retainedId);
   const extra = page.locator("edit-page-layout .geex-edit-extra");
   const dividerWidth = () => extra.evaluate(el => {
     const divider = getComputedStyle(el, "::after");
@@ -139,7 +164,7 @@ export async function verifyBrowser({ page, actors, openReviewer, checkpoint = a
   assert.equal(await note.inputValue(), "连续保存");
   assert.ok(await note.isDisabled());
   assert.equal(await dividerWidth(), 0, "没有确认操作组时应隐藏竖线");
-  await checkpoint(page, "新建后连续保存并提交同一订单");
+  await checkpoint(page, "新建与编辑后回读并提交同一订单");
 
   await page.goto(root, { waitUntil: "domcontentloaded" });
   await newOrder(tag);

@@ -8,7 +8,7 @@ using Geex.Extensions.Requests.Accounting;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.Extensions.DependencyInjection;
 using Shouldly;
-using Geex.Abstractions;
+using MongoDB.Entities;
 using Geex.Extensions.Identity.Core.Entities;
 using Geex.MultiTenant;
 using MongoDB.Bson;
@@ -63,7 +63,7 @@ namespace Geex.Tests.FeatureTests
         {
             using var scope = ScopedService.CreateScope();
             var uow = scope.ServiceProvider.GetRequiredService<IUnitOfWork>();
-            var user = await uow.Request(new CreateUserRequest
+            var user = uow.Create(new CreateUserRequest
             {
                 Username = $"local_{ObjectId.GenerateNewId()}",
                 Password = "Password123!".ToMd5(),
@@ -97,7 +97,7 @@ namespace Geex.Tests.FeatureTests
                     OrgCodes = new List<string>()
                 };
 
-                var user = await uow.Request(request);
+                var user = uow.Create(request);
                 await uow.SaveChanges();
 
                 // Assert
@@ -134,7 +134,7 @@ namespace Geex.Tests.FeatureTests
                     OrgCodes = new List<string>()
                 };
 
-                var user = await uow.Request(request);
+                var user = uow.Create(request);
                 await uow.SaveChanges();
 
                 // Assert
@@ -159,7 +159,7 @@ namespace Geex.Tests.FeatureTests
             {
                 var uow = scope.ServiceProvider.GetService<IUnitOfWork>();
 
-                var user = await uow.Request(new CreateUserRequest
+                var user = uow.Create(new CreateUserRequest
                 {
                     Username = testUsername,
                     Email = $"{testUsername}@test.com",
@@ -189,7 +189,7 @@ namespace Geex.Tests.FeatureTests
             {
                 var uow = scope.ServiceProvider.GetService<IUnitOfWork>();
 
-                var user = await uow.Request(new CreateUserRequest
+                var user = uow.Create(new CreateUserRequest
                 {
                     Username = testUsername,
                     Email = $"{testUsername}@test.com",
@@ -221,7 +221,7 @@ namespace Geex.Tests.FeatureTests
             {
                 var uow = scope.ServiceProvider.GetService<IUnitOfWork>();
 
-                var user = await uow.Request(new CreateUserRequest
+                var user = uow.Create(new CreateUserRequest
                 {
                     Username = testUsername,
                     Email = $"{testUsername}@test.com",
@@ -243,16 +243,15 @@ namespace Geex.Tests.FeatureTests
         {
             // Arrange
             var testUsername = $"edituser_{ObjectId.GenerateNewId()}";
-            var uniquePhoneNumber = $"155{ObjectId.GenerateNewId().ToString().Substring(0, 8)}";
+            var uniquePhoneNumber = $"155{System.Random.Shared.Next(10000000, 100000000)}";
             string userId;
 
             // Create user
             using (var setupScope = ScopedService.CreateScope())
             {
                 var setupUow = setupScope.ServiceProvider.GetService<IUnitOfWork>();
-                await setupUow.DbContext.Query<User>().Where(x => x.PhoneNumber == uniquePhoneNumber).DeleteAsync();
 
-                var user = await setupUow.Request(new CreateUserRequest
+                var user = setupUow.Create(new CreateUserRequest
                 {
                     Username = testUsername,
                     Email = $"{testUsername}@test.com",
@@ -275,7 +274,7 @@ namespace Geex.Tests.FeatureTests
                 {
                     Id = userId,
                     Nickname = "Updated Nickname",
-                    Email = "updated@test.com",
+                    Email = $"{testUsername}.updated@test.com",
                     PhoneNumber = uniquePhoneNumber,
                     IsEnable = false
                 };
@@ -285,7 +284,7 @@ namespace Geex.Tests.FeatureTests
 
                 // Assert
                 editedUser.Nickname.ShouldBe("Updated Nickname");
-                editedUser.Email.ShouldBe("updated@test.com");
+                editedUser.Email.ShouldBe($"{testUsername}.updated@test.com");
                 editedUser.PhoneNumber.ShouldBe(uniquePhoneNumber);
                 editedUser.IsEnable.ShouldBe(false);
             }
@@ -303,7 +302,7 @@ namespace Geex.Tests.FeatureTests
             {
                 var setupUow = setupScope.ServiceProvider.GetService<IUnitOfWork>();
 
-                var user = await setupUow.Request(new CreateUserRequest
+                var user = setupUow.Create(new CreateUserRequest
                 {
                     Username = testUsername,
                     Email = $"{testUsername}@test.com",
@@ -351,7 +350,7 @@ namespace Geex.Tests.FeatureTests
             {
                 var setupUow = setupScope.ServiceProvider.GetService<IUnitOfWork>();
 
-                var user = await setupUow.Request(new CreateUserRequest
+                var user = setupUow.Create(new CreateUserRequest
                 {
                     Username = testUsername,
                     Email = $"{testUsername}@test.com",
@@ -396,7 +395,7 @@ namespace Geex.Tests.FeatureTests
             {
                 var uow = scope.ServiceProvider.GetService<IUnitOfWork>();
 
-                var user = await uow.Request(new CreateUserRequest
+                var user = uow.Create(new CreateUserRequest
                 {
                     Username = testUsername,
                     Email = $"{testUsername}@test.com",
@@ -426,7 +425,7 @@ namespace Geex.Tests.FeatureTests
             using var scope = ScopedService.CreateScope();
             var uow = scope.ServiceProvider.GetService<IUnitOfWork>();
 
-            var user = (User)await uow.Request(new CreateUserRequest
+            var user = uow.Create(new CreateUserRequest
             {
                 Username = testUsername,
                 Email = $"{testUsername}@test.com",
@@ -469,7 +468,7 @@ namespace Geex.Tests.FeatureTests
                 using var scope = RootService.CreateScope();
                 using var context = scope.ServiceProvider.GetRequiredService<ICurrentTenant>().Change(tenant);
                 var work = scope.ServiceProvider.GetRequiredService<IUnitOfWork>();
-                var user = await work.Request(new CreateUserRequest
+                var user = work.Create(new CreateUserRequest
                 {
                     Username = "due_" + ObjectId.GenerateNewId(), Password = "Initial-1!".ToMd5(), DeactivationDate = "2090-01-01"
                 });

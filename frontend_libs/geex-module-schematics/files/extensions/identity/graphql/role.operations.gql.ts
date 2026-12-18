@@ -36,7 +36,7 @@ export type createRoleVariables = Types.Exact<{
 }>;
 
 
-export type createRoleResult = { __typename?: 'Mutation', createRole: { __typename?: 'Role', id: string, isEnabled: boolean, createdOn: any, name: string, permissions: Array<string>, users: Array<{ __typename?: 'User', permissions: Array<string>, id: string, username: string, email?: string | null, phoneNumber?: string | null }> } };
+export type createRoleResult = { __typename?: 'Mutation', createRole: { __typename?: 'Role', permissions: Array<string>, name: string, createdOn: any, id: string, isStatic: boolean, isDefault: boolean, isEnabled: boolean, users: Array<{ __typename?: 'User', id: string }> } };
 
 export type updateRoleVariables = Types.Exact<{
   request: Types.UpdateRoleRequest;
@@ -50,7 +50,14 @@ export type userPermissionDetailsVariables = Types.Exact<{
 }>;
 
 
-export type userPermissionDetailsResult = { __typename?: 'Query', userPermissionDetails: Array<{ __typename?: 'UserPermissionDetail', permission: string, granted: boolean, direct: boolean, global: boolean, superAdmin: boolean, roles: Array<{ __typename?: 'PermissionRole', id: string, name: string }> }> };
+export type userPermissionDetailsResult = { __typename?: 'Query', userPermissionDetails: Array<{ __typename?: 'UserPermissionDetail', permission: string, granted: boolean, direct: boolean, superAdmin: boolean, roles: Array<{ __typename?: 'PermissionRole', id: string, name: string }> }> };
+
+export type roleAssignablePermissionsVariables = Types.Exact<{
+  roleId?: Types.InputMaybe<Types.Scalars['String']['input']>;
+}>;
+
+
+export type roleAssignablePermissionsResult = { __typename?: 'Query', roleAssignablePermissions: Array<string> };
 
 export type rolePermissionPreviewVariables = Types.Exact<{
   roleId?: Types.InputMaybe<Types.Scalars['String']['input']>;
@@ -156,23 +163,10 @@ export const roleById = gql`
 export const createRole = gql`
     mutation createRole($request: CreateRoleRequest!) {
   createRole(request: $request) {
-    id
-    isEnabled
-    createdOn
-    name
-    users {
-      id
-      username
-      email
-      phoneNumber
-      ... on User {
-        permissions
-      }
-    }
-    permissions
+    ...RoleDetail
   }
 }
-    ` as unknown as DocumentNode<createRoleResult, createRoleVariables>;
+    ${RoleDetail}` as unknown as DocumentNode<createRoleResult, createRoleVariables>;
 export const updateRole = gql`
     mutation updateRole($request: UpdateRoleRequest!) {
   updateRole(request: $request) {
@@ -188,7 +182,6 @@ export const userPermissionDetails = gql`
     permission
     granted
     direct
-    global
     superAdmin
     roles {
       id
@@ -197,6 +190,11 @@ export const userPermissionDetails = gql`
   }
 }
     ` as unknown as DocumentNode<userPermissionDetailsResult, userPermissionDetailsVariables>;
+export const roleAssignablePermissions = gql`
+    query roleAssignablePermissions($roleId: String) {
+  roleAssignablePermissions(roleId: $roleId)
+}
+    ` as unknown as DocumentNode<roleAssignablePermissionsResult, roleAssignablePermissionsVariables>;
 export const rolePermissionPreview = gql`
     query rolePermissionPreview($roleId: String, $allowedPermissions: [AppPermission!]!) {
   rolePermissionPreview(roleId: $roleId, allowedPermissions: $allowedPermissions) {

@@ -13,7 +13,6 @@ namespace Geex.Extensions.Messaging.Gql
         protected override void Configure(IObjectTypeDescriptor<MessageQuery> descriptor)
         {
             descriptor.Field(x => x.Messages())
-            .Authorize()
             .UseOffsetPaging<ObjectType<Message>>()
             .UseFiltering<IMessage>(x =>
             {
@@ -21,11 +20,9 @@ namespace Geex.Extensions.Messaging.Gql
                 x.Field(y => y.Id);
             });
             descriptor.Field(x => x.UnreadMessages())
-                .UseOffsetPaging<ObjectType<Message>>()
-                .Authorize();
+                .UseOffsetPaging<ObjectType<Message>>();
             descriptor.Field(x => x.ReadMessages())
-                .UseOffsetPaging<ObjectType<Message>>()
-                .Authorize();
+                .UseOffsetPaging<ObjectType<Message>>();
             base.Configure(descriptor);
         }
         private readonly IUnitOfWork _uow;

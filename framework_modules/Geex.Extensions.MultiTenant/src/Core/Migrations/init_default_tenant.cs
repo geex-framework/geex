@@ -23,11 +23,8 @@ namespace Geex.Extensions.MultiTenant.Core.Migrations
         /// <inheritdoc />
         public override async Task UpgradeAsync(IUnitOfWork uow)
         {
-            var tenant = uow.Create(new CreateTenantRequest()
-            {
-                Code = "default",
-                Name = "默认租户",
-            });
+            // This migration moves the existing host identities, including the two built-in roles.
+            var tenant = uow.Attach(new Tenant("default", "默认租户"));
 
             var users = uow.Query<IUser>().Where(x => x.Id != GeexConstants.SuperAdminId);
             foreach (var user in users)

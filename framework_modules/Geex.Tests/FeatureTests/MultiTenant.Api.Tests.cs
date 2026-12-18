@@ -1,3 +1,4 @@
+using Geex.Extensions.Identity.Core.Entities;
 using Geex.Extensions.Identity;
 using Geex.Extensions.Authorization;
 using Geex.Extensions.Authorization.Core.Casbin;
@@ -9,7 +10,7 @@ using MongoDB.Driver;
 using Geex.Extensions.Requests.MultiTenant;
 using Microsoft.Extensions.DependencyInjection;
 using Shouldly;
-using Geex.Abstractions;
+using MongoDB.Entities;
 using Geex.Extensions.MultiTenant.Core.Aggregates.Tenants;
 using MongoDB.Bson;
 using System.Text.Json.Nodes;
@@ -92,7 +93,7 @@ namespace Geex.Tests.FeatureTests
             {
                 var setupUow = scope.ServiceProvider.GetService<IUnitOfWork>();
                 await setupUow.DbContext.Query<Tenant>().Where(x => x.Code == targetTenantCode).DeleteAsync();
-                await setupUow.Request(new CreateTenantRequest
+                setupUow.Create(new CreateTenantRequest
                 {
                     Code = targetTenantCode,
                     Name = "Filter Test Tenant",
@@ -168,7 +169,7 @@ namespace Geex.Tests.FeatureTests
             {
                 var setupUow = scope.ServiceProvider.GetService<IUnitOfWork>();
                 await setupUow.DbContext.Query<Tenant>().Where(x => x.Code == testTenantCode).DeleteAsync();
-                await setupUow.Request(new CreateTenantRequest
+                setupUow.Create(new CreateTenantRequest
                 {
                     Code = testTenantCode,
                     Name = "Original API Tenant",
@@ -229,12 +230,12 @@ namespace Geex.Tests.FeatureTests
             using (var setup = RootService.CreateScope())
             {
                 var uow = setup.ServiceProvider.GetRequiredService<IUnitOfWork>();
-                var user = await uow.Request(new CreateUserRequest
+                var user = uow.Create(new CreateUserRequest
                 {
                     Username = username, Nickname = username, Password = "TenantEditor123!",
                     IsEnable = true, RoleIds = [], OrgCodes = []
                 });
-                await uow.Request(new CreateTenantRequest { Code = code, Name = "Tenant" });
+                uow.Create(new CreateTenantRequest { Code = code, Name = "Tenant" });
                 await uow.SaveChanges();
                 userId = user.Id;
             }
@@ -265,24 +266,31 @@ namespace Geex.Tests.FeatureTests
             using var loser = RootService.CreateScope();
             var first = winner.ServiceProvider.GetRequiredService<IUnitOfWork>();
             var second = loser.ServiceProvider.GetRequiredService<IUnitOfWork>();
-            await first.Request(new CreateTenantRequest { Code = code, Name = "First" });
-            await second.Request(new CreateTenantRequest { Code = code, Name = "Second" });
+            first.Create(new CreateTenantRequest { Code = code, Name = "First" });
+            second.Create(new CreateTenantRequest { Code = code, Name = "Second" });
             // 让另一工作单元在业务校验后/索引写入前提交.
-            second.PreSaveChanges += () => first.SaveChanges();
-            var conflict = await Should.ThrowAsync<MongoBulkWriteException<Tenant>>(() => second.SaveChanges());
-            var executor = await RootService.GetRequiredService<IRequestExecutorResolver>().GetRequestExecutorAsync();
-            var handler = executor.Services.GetRequiredService<IErrorHandler>();
-            var error = handler.Handle(handler.CreateUnexpectedError(conflict).Build());
-            error.Code.ShouldBe("VALIDATION_ERROR");
-            error.Message.ShouldContain("租户编码已存在");
-            error.Message.ShouldNotContain("E11000");
+            second.DbContext.PersistingTransaction += _ => first.SaveChanges();
+            var conflict = await Should.ThrowAsync<MongoException>(() => second.SaveChanges());
+            var http = RootService.GetRequiredService<Microsoft.AspNetCore.Http.IHttpContextAccessor>();
+            var previous = http.HttpContext;
+            http.HttpContext = new Microsoft.AspNetCore.Http.DefaultHttpContext { RequestServices = loser.ServiceProvider };
+            try
+            {
+                var executor = await RootService.GetRequiredService<IRequestExecutorResolver>().GetRequestExecutorAsync();
+                var handler = executor.Services.GetRequiredService<IErrorHandler>();
+                var error = handler.Handle(handler.CreateUnexpectedError(conflict).Build());
+                error.Code.ShouldBe("VALIDATION_ERROR");
+                error.Message.ShouldContain("租户编码已存在");
+                error.Message.ShouldNotContain("E11000");
+            }
+            finally { http.HttpContext = previous; }
         }
 
         [Fact]
-        public async Task CheckTenantMutationShouldWork()
+        public async Task AnonymousClientCanCheckTenantBeforeLogin()
         {
             // Arrange
-            var client = this.SuperAdminClient;
+            using var client = AnonymousClient;
             var testTenantCode = $"check_api_{ObjectId.GenerateNewId()}";
 
             // Prepare data using separate scope
@@ -290,7 +298,7 @@ namespace Geex.Tests.FeatureTests
             {
                 var setupUow = scope.ServiceProvider.GetService<IUnitOfWork>();
                 await setupUow.DbContext.Query<Tenant>().Where(x => x.Code == testTenantCode).DeleteAsync();
-                await setupUow.Request(new CreateTenantRequest
+                setupUow.Create(new CreateTenantRequest
                 {
                     Code = testTenantCode,
                     Name = "Check API Tenant",
@@ -323,7 +331,7 @@ namespace Geex.Tests.FeatureTests
         public async Task CheckNonExistentTenantShouldReturnNull()
         {
             // Arrange
-            var client = this.SuperAdminClient;
+            using var client = AnonymousClient;
             var nonExistentCode = $"nonexistent_{ObjectId.GenerateNewId()}";
 
             var query = """
@@ -404,7 +412,7 @@ namespace Geex.Tests.FeatureTests
             {
                 var setupUow = scope.ServiceProvider.GetRequiredService<IUnitOfWork>();
                 await setupUow.DbContext.Query<Tenant>().Where(x => x.Code == testTenantCode).DeleteAsync();
-                await setupUow.Request(new CreateTenantRequest
+                setupUow.Create(new CreateTenantRequest
                 {
                     Code = testTenantCode,
                     Name = "External Tenant",
@@ -432,7 +440,7 @@ namespace Geex.Tests.FeatureTests
             using (var scope = ScopedService.CreateScope())
             {
                 var setupUow = scope.ServiceProvider.GetRequiredService<IUnitOfWork>();
-                await setupUow.Request(new CreateTenantRequest { Code = testTenantCode, Name = "Single Tenant" });
+                setupUow.Create(new CreateTenantRequest { Code = testTenantCode, Name = "Single Tenant" });
                 await setupUow.SaveChanges();
             }
 
@@ -448,8 +456,8 @@ namespace Geex.Tests.FeatureTests
         private const string Initialize = """
             mutation($code: String!, $username: String!, $permissions: [AppPermission!]!) {
               createTenant(request: {
-                code: $code, name: "Demo", initialization: {
-                  adminUsername: $username, password: "test-tenant-password", allowedPermissions: $permissions
+                code: $code, name: "Demo", allowedPermissions: $permissions, initialization: {
+                  adminUsername: $username, password: "test-tenant-password"
                 }
               }) { code isEnabled }
             }
@@ -469,7 +477,7 @@ namespace Geex.Tests.FeatureTests
             using var read = RootService.CreateScope();
             var work = read.ServiceProvider.GetRequiredService<IUnitOfWork>();
             var user = work.Query<IUser>().Single(x => x.TenantCode == code);
-            var role = work.Query<IRole>().Single(x => x.TenantCode == code);
+            var role = work.Query<IRole>().Single(x => x.TenantCode == code && x.Code == Role.AdminCode);
             var org = work.Query<IOrg>().Single(x => x.TenantCode == code);
             var tenant = work.Query<Tenant>().Single(x => x.Code == code);
             await TestExtensions.WriteBusinessEvidence(nameof(RepeatedProvisioningReportsDuplicateTenantAndKeepsOriginalAdministrator),
@@ -514,8 +522,9 @@ namespace Geex.Tests.FeatureTests
             var uow = scope.ServiceProvider.GetRequiredService<IUnitOfWork>();
             var user = uow.Query<IUser>().Single(x => x.TenantCode == code);
             user.Username.ShouldBe(username);
-            var role = uow.Query<IRole>().Single(x => x.TenantCode == code);
+            var role = uow.Query<IRole>().Single(x => x.TenantCode == code && x.Code == Role.AdminCode);
             role.IsDefault.ShouldBeFalse();
+            role.IsStatic.ShouldBeTrue();
             user.RoleIds.Single().ShouldBe(role.Id);
             user.OrgCodes.Single().ShouldBe(uow.Query<IOrg>().Single(x => x.TenantCode == code).Code);
             var enforcer = scope.ServiceProvider.GetRequiredService<IRbacEnforcer>();
@@ -530,7 +539,8 @@ namespace Geex.Tests.FeatureTests
                     """, new { code });
                 var impact = preview["data"]["tenantImpact"];
                 ((bool)impact["isEnabled"]).ShouldBe(enabled);
-                foreach (var field in new[] { "userCount", "enabledUserCount", "orgCount", "roleCount" })
+                ((int)impact["roleCount"]).ShouldBe(2);
+                foreach (var field in new[] { "userCount", "enabledUserCount", "orgCount" })
                     ((int)impact[field]).ShouldBe(1);
                 if (step == 2) break;
                 await client.PostGqlRequest(SetAvailability, new { code, isEnabled = !enabled });
@@ -568,7 +578,7 @@ namespace Geex.Tests.FeatureTests
         }
 
         [Fact]
-        public async Task TenantInitializationRequiresCreatePermissionAndExplicitDelegablePermissions()
+        public async Task HostCreatorCanOpenBusinessPermissionsButCannotDelegateTenantManagement()
         {
             var code = "auth_" + ObjectId.GenerateNewId();
             var username = "restricted_" + ObjectId.GenerateNewId();
@@ -576,7 +586,7 @@ namespace Geex.Tests.FeatureTests
             using (var scope = RootService.CreateScope())
             {
                 var work = scope.ServiceProvider.GetRequiredService<IUnitOfWork>();
-                id = (await work.Request(new CreateUserRequest { Username = username, Password = "tenant-test" })).Id;
+                id = (work.Create(new CreateUserRequest { Username = username, Password = "tenant-test" })).Id;
                 await work.SaveChanges();
             }
             using var client = UserClient(username);
@@ -588,19 +598,31 @@ namespace Geex.Tests.FeatureTests
                 await scope.ServiceProvider.GetRequiredService<IRbacEnforcer>()
                     .SetPermissionsAsync(id, [MultiTenantPermission.TenantPermission.Create.Value]);
             }
-            var (unavailable, _) = await client.PostGqlRequest(Initialize, request, ignoreError: true);
-            unavailable["errors"][0]["message"].ToString().ShouldContain("只能授予");
+            var (unavailable, _) = await client.PostGqlRequest(Initialize,
+                request with { permissions = new[] { MultiTenantPermission.TenantPermission.Edit.Value } }, ignoreError: true);
+            unavailable["errors"][0]["message"].ToString().ShouldContain("只能选择");
             var (empty, _) = await client.PostGqlRequest(Initialize,
                 new { code, username = "admin", permissions = Array.Empty<string>() }, ignoreError: true);
             empty["errors"][0]["extensions"]["code"].ToString().ShouldBe("VALIDATION_ERROR");
             AssertTenantAbsent(code);
+            var (initialized, _) = await client.PostGqlRequest(Initialize, request with { code = code + "_initialized" });
+            initialized["errors"].ShouldBeNull();
             var (created, _) = await client.PostGqlRequest(
                 "mutation($code: String!) { createTenant(request: { code: $code, name: \"Empty\" }) { code } }", new { code });
             created["data"]["createTenant"]["code"].ToString().ShouldBe(code);
             using var read = RootService.CreateScope();
             var uow = read.ServiceProvider.GetRequiredService<IUnitOfWork>();
             uow.Query<IUser>().Any(x => x.TenantCode == code).ShouldBeFalse();
-            uow.Query<IRole>().Any(x => x.TenantCode == code).ShouldBeFalse();
+            var roles = uow.Query<IRole>().Where(x => x.TenantCode == code).ToList();
+            roles.Count.ShouldBe(2);
+            roles.All(x => x.IsStatic && x.IsEnabled).ShouldBeTrue();
+            roles.Single(x => x.IsDefault).Code.ShouldBe(Role.UserCode);
+            roles.Single(x => x.Code == Role.UserCode).Permissions.ShouldBeEmpty();
+            var expected = AppPermission.DynamicValues.Where(x => x.Mod != "multiTenant").Select(x => x.Value).Order().ToArray();
+            roles.Single(x => x.Code == Role.AdminCode).Permissions.Order().ShouldBe(expected);
+            uow.Query<Tenant>().Single(x => x.Code == code).PermissionLimit.ShouldBe(expected);
+            uow.Query<IRole>().Single(x => x.TenantCode == code + "_initialized" && x.Code == Role.AdminCode)
+                .Permissions.ShouldBe(request.permissions);
             uow.Query<IOrg>().Any(x => x.TenantCode == code).ShouldBeFalse();
         }
 
