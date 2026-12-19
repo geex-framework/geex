@@ -57,7 +57,7 @@ namespace Geex.Extensions.Identity
             context.Services.AddJob<UserDeactivationJob>("* * * * *");
             context.Services.AddTransient<OrgHandler>();
             context.Services.AddTransient<RoleHandler>();
-            context.Services.TryAddEnumerable(new ServiceDescriptor(typeof(ISubClaimsTransformation), typeof(IdentitySubClaimsTransformation), ServiceLifetime.Singleton));
+            context.Services.TryAddEnumerable(ServiceDescriptor.Scoped<ISubClaimsTransformation, IdentitySubClaimsTransformation>());
             base.ConfigureServices(context);
         }
     }

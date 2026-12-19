@@ -51,7 +51,10 @@ v11 完整项目模板随仓库提供后端/数据访问/GraphQL/授权/管理�
 - [Identity](framework_modules/Geex.Extensions.Identity/src/IdentityModule.cs) 自动发现已加载模块中实现 [IOrgFilteredEntity](framework_modules/Geex.Extensions.Identity/src/Abstractions/IOrgFilteredEntity.cs) 的具体实体. 组织移动或改码时, Identity 在同一事务内按租户和旧编码精确更新成员及这些实体的组织引用. 下游实体需提供可读写的 `string? OrgCode { get; set; }` 并重新编译. 组织归属通过 `ITenantFilteredEntity` 区分租户. 若匹配旧编码的实体缺少租户契约, 则本次改码失败并回滚. 已失效的历史引用需按租户和实际组织归属另行核对修正.
 - 审批模板按租户和可见组织过滤, 无组织的模板在本租户共享. 模板项目的示例订单与交易按租户隔离. 升级前按实际归属为存量租户模板和业务订单补齐 `TenantCode`, 核对关联人员/流程/交易. 空租户编码归宿主.
 
-- 授权主体为用户或角色. 读取权限时改用 `IRbacEnforcer.GetPermissions(subject)`. 存量主体为 `*` 的策略不再生效, 升级前请核对需要保留的权限并通过角色或用户分配. 超级管理员的判定方式不变. 用户权限详情移除 `global` 字段.
+- 从当前工作单元用 `uow.GetEnforcer()` 或在同一作用域注入 [IRbacEnforcer](framework_modules/Geex.Extensions.Authorization/src/Abstractions/IRbacEnforcer.cs). 迁移直接依赖 `TransactionalRoleAssignments` / `RbacEnforcer` 的代码和自定义实现时, 使用该接口. 单例服务需在业务作用域中解析它. `GetEnforcer()` 要求已注册授权服务.
+- 原 `SetPermissionsAsync` 改用 `await uow.Request(new AuthorizeRequest { ... })`. 用户成员关系通过 `user.AssignRoles(...)` 整体替换, 迁移 `AddRolesForUserAsync` 时先合并已有 `RoleIds`. 自定义用户实体调用同步的 `SetRoles` 替换策略关系. 这些写入由外层 `SaveChanges` 保存. 显式事务还需由所有者提交. `CasbinRule` 格式不变.
+- 角色详情和复制读取本工作单元最新的直接授权, 包括尚未保存的清空. 复制使用 `CopyRoleRequest`. `GetRolesForUser` / `GetUsersForRole` 查看当前分配, 含停用角色. 登录声明用 `GetEnabledRolesForUser`. 原 `GetImplicitPermissionsForUser` 的生效权限查询改用 `GetPermissions`. 鉴权/生效权限和声明在提交后更新, 刷新由框架负责.
+- `CasbinMongoAdapter` 与策略模型由授权模块内部管理. 迁移时移除手工调用 `Reload` / `ReloadUserRoles` 的代码. 存量主体为 `*` 的策略不再生效, 升级前请核对需要保留的权限并通过角色或用户分配. 超级管理员的判定方式不变. 用户权限详情移除 `global` 字段.
 - 用 `uow.Create(new CreateUserRequest { ... })` 创建用户, 用 `IUser.AssignRoles` / `IUser.AssignOrgs` 替换角色或组织. 移除 `UserRoleChangeRequest`. 新增子组织会继承父组织的成员, 已有组织不回填. 新建和改值时对同租户手机号/邮箱做业务预检, 并发请求仍可能写入重复值.
 - 创建角色改用 `uow.Create`. 当角色表单同时保存授权时, 在创建或编辑输入的 `allowedPermissions` 中提交权限, 省略表示保持原授权. 内置角色允许调整授权/成员/默认角色. 复制权限到现有角色需要复制与授权权限, 复制为新角色还需要创建权限.
 - GraphQL 沿用 `createTenant`. 将 `allowedPermissions` 从 `initialization` 移至请求顶层. 使用 `uow.Create(CreateTenantRequest)` 创建含静态 `admin` 和 `user` 的租户, 同时初始化管理员和组织时使用 `uow.Request(new ProvisionTenantRequest(tenant, initialization))`. 创建租户及保存权限上限需要支持事务的 MongoDB. 自定义 `ITenant` 实现需提供 `IRevisioned.Revision` 和可空的 `string[]? PermissionLimit`. 未配置的存量租户保留 `null`, 空数组会关闭所有受控业务权限.

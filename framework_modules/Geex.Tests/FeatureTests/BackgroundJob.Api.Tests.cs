@@ -1,7 +1,6 @@
 using Geex.Extensions.Identity.Core.Entities;
 using System.Net;
 using System.Net.Http.Json;
-using Geex.Extensions.Authorization;
 using Geex.Extensions.BackgroundJob;
 using Geex.Extensions.BackgroundJob.Gql.Types;
 using Geex.Extensions.Identity.Requests;
@@ -87,13 +86,6 @@ namespace Geex.Tests.FeatureTests
                 Assert.Null(denied["data"]?["jobState"]);
             }
 
-            async Task SetPermissions(params string[] permissions)
-            {
-                using var scope = RootService.CreateScope();
-                await scope.ServiceProvider.GetRequiredService<IRbacEnforcer>().SetPermissionsAsync(userId, permissions);
-                await scope.ServiceProvider.GetRequiredService<IUnitOfWork>().SaveChanges();
-            }
-
             using var anonymous = AnonymousClient;
             await AssertDenied(anonymous, HttpStatusCode.Unauthorized);
             using var client = UserClient(username);
@@ -101,7 +93,7 @@ namespace Geex.Tests.FeatureTests
 
             var permission = BackgroundJobPermission.QueryJobStates.Value;
             Assert.Equal("BackgroundJob_query_jobState", permission);
-            await SetPermissions(permission);
+            await SaveUserPermissions(userId, BackgroundJobPermission.QueryJobStates);
             var (allowed, _) = await client.PostGqlRequest(query, new { jobName });
             Assert.Null(allowed["errors"]);
             var item = Assert.Single(allowed["data"]!["jobState"]!["items"]!.AsArray());
@@ -110,7 +102,7 @@ namespace Geex.Tests.FeatureTests
             Assert.Equal(jobName, history!["jobName"]!.GetValue<string>());
             Assert.True(history["isSuccess"]!.GetValue<bool>());
 
-            await SetPermissions();
+            await SaveUserPermissions(userId);
             await AssertDenied(client, HttpStatusCode.Forbidden);
         }
 

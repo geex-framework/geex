@@ -1,5 +1,7 @@
 using Geex.Extensions.Authentication;
 using Geex.Extensions.Authentication.Core.Utils;
+using Geex.Extensions.Authorization.Gql.Types;
+using Geex.Extensions.Authorization.Requests;
 using Geex.Extensions.Identity;
 
 using Microsoft.AspNetCore.Mvc.Testing;
@@ -23,6 +25,17 @@ namespace Geex.Tests
 
         public IServiceProvider ScopedService { get; set; }
         public string GqlEndpoint { get; set; } = "/graphql";
+
+        protected async Task SaveUserPermissions(string userId, params AppPermission[] permissions)
+        {
+            using var scope = RootService.CreateScope();
+            var work = scope.ServiceProvider.GetRequiredService<IUnitOfWork>();
+            await work.Request(new AuthorizeRequest
+            {
+                Target = userId, AuthorizeTargetType = AuthorizeTargetType.User, AllowedPermissions = [.. permissions]
+            });
+            await work.SaveChanges();
+        }
 
         public HttpClient SuperAdminClient
         {

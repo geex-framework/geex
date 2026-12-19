@@ -19,7 +19,7 @@ namespace Geex.Extensions.Identity.Utils
                 claimsIdentity.AppendClaims(new Claim(GeexClaimType.Org, ownedOrgCode, valueType: "array"));
             }
 
-            foreach (var role in enforcer.GetRolesForUser(user.Id))
+            foreach (var role in enforcer.GetEnabledRolesForUser(user.Id))
             {
                 claimsIdentity.AppendClaims(new Claim(GeexClaimType.Role, role, valueType: "array"));
             }

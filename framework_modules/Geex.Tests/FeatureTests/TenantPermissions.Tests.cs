@@ -169,11 +169,14 @@ public class TenantPermissionsTests(TestApplicationFactory factory) : TestsBase(
             denied["errors"]![0]!["extensions"]!["code"]!.ToString().ShouldBeOneOf("VALIDATION_ERROR","AUTH_NOT_AUTHORIZED");
         }
         await Save(current, catalog, true, client: manager);
-        var enforcer = ScopedService.GetRequiredService<IRbacEnforcer>();
-        await Should.ThrowAsync<BusinessException>(() => enforcer.SetPermissionsAsync(role, [Users.Value]));
         using var read = RootService.CreateScope();
         var work = read.ServiceProvider.GetRequiredService<IUnitOfWork>();
         using var selected = read.ServiceProvider.GetRequiredService<ICurrentTenant>().Change(_code);
+        var enforcer = work.GetEnforcer();
+        Should.Throw<BusinessException>(() => enforcer.SetPermissions(new AuthorizeRequest
+        {
+            Target = role, AuthorizeTargetType = AuthorizeTargetType.Role, AllowedPermissions = [Users]
+        })).ExceptionCode.ShouldBe(GeexExceptionType.ValidationFailed.Value);
         work.Query<IRole>().Single(r => r.Id == role).Name.ShouldBe("Ordinary");
         work.Query<IRole>().InTenant(_code).Any(r => r.Code == "never").ShouldBeFalse();
         enforcer.Enforce(member, Users).ShouldBeFalse();
@@ -222,7 +225,14 @@ public class TenantPermissionsTests(TestApplicationFactory factory) : TestsBase(
         var (admin, member, _, _, administrator) = await CreateMembers();
         var db = ScopedService.GetRequiredService<IUnitOfWork>().DbContext;
         var enforcer = ScopedService.GetRequiredService<IRbacEnforcer>();
-        await enforcer.SetPermissionsAsync(admin, [Roles.Value]);
+        using (ScopedService.GetRequiredService<ICurrentTenant>().Change(_code))
+        {
+            enforcer.SetPermissions(new AuthorizeRequest
+            {
+                Target = admin, AuthorizeTargetType = AuthorizeTargetType.Role, AllowedPermissions = [Roles]
+            });
+            await ScopedService.GetRequiredService<IUnitOfWork>().SaveChanges();
+        }
         await SimulateLegacyTenant();
         var roles = db.Collection<Role>();
         await roles.UpdateOneAsync(r => r.Id == admin,
@@ -316,7 +326,8 @@ public class TenantPermissionsTests(TestApplicationFactory factory) : TestsBase(
     public async Task ReopeningCannotRestoreStaleGrantsOnAnotherEnforcer()
     {
         var (_, member, role, _, administrator) = await CreateMembers();
-        IRbacEnforcer other = ActivatorUtilities.CreateInstance<RbacEnforcer>(ScopedService);
+        var otherCache = ActivatorUtilities.CreateInstance<CasbinPolicyCache>(ScopedService);
+        IRbacEnforcer other = ActivatorUtilities.CreateInstance<RbacEnforcer>(ScopedService, otherCache);
         other.Enforce(member, Users).ShouldBeTrue();
         other.GetPermissions(role).ShouldContain(Users.Value);
         await Save(await ReadOptions(), [Roles.Value]);
@@ -327,7 +338,7 @@ public class TenantPermissionsTests(TestApplicationFactory factory) : TestsBase(
         other.Enforce(administrator, Users).ShouldBeTrue();
         other.Enforce(member, Users).ShouldBeFalse();
         other.GetPermissionSources(member).ShouldNotContainKey(Users.Value);
-        other.GetImplicitPermissionsForUser(role).ShouldBe([Roles.Value]);
+        other.GetPermissions(role).ShouldBe([Roles.Value]);
     }
 
     [Fact]
@@ -347,7 +358,7 @@ public class TenantPermissionsTests(TestApplicationFactory factory) : TestsBase(
         using var client = UserClient(name);
         var (denied, _) = await client.PostGqlRequest(Options, new { code = _code }, ignoreError: true);
         denied["errors"].ShouldNotBeNull();
-        await enforcer.SetPermissionsAsync(editor.Id, [Manage.Value]);
+        await SaveUserPermissions(editor.Id, Manage);
         enforcer.Enforce(editor.Id, Users).ShouldBeFalse();
         var (forCreate, _) = await client.PostGqlRequest(Options, ignoreError: true);
         forCreate["errors"].ShouldNotBeNull();
@@ -396,6 +407,30 @@ public class TenantPermissionsTests(TestApplicationFactory factory) : TestsBase(
     }
 
     [Fact]
+    public async Task RoleGrantUsingAnEarlierTenantVersionCannotRestoreRevokedAccess()
+    {
+        var (_, member, role, _, _) = await CreateMembers();
+        var work = ScopedService.GetRequiredService<IUnitOfWork>();
+        using var selected = ScopedService.GetRequiredService<ICurrentTenant>().Change(_code);
+        var original = work.Query<ITenant>().Single(x => x.Code == _code);
+        original.PermissionLimit.ShouldContain(Users.Value);
+        await Save(await ReadOptions(), [Roles.Value]);
+
+        var enforcer = work.GetEnforcer();
+        enforcer.SetPermissions(new AuthorizeRequest
+        {
+            Target = role, AuthorizeTargetType = AuthorizeTargetType.Role, AllowedPermissions = [Users]
+        });
+        var conflict = await Should.ThrowAsync<RevisionConflictException>(() => work.SaveChanges());
+        conflict.EntityType.ShouldBe(typeof(Tenant));
+        using var read = RootService.CreateScope();
+        var check = read.ServiceProvider.GetRequiredService<IUnitOfWork>();
+        (await check.DbContext.Collection<CasbinRule>().Find(x => x.V0 == role && x.PType == "p").SingleAsync())
+            .V3.ShouldBe(Roles.Field);
+        check.GetEnforcer().Enforce(member, Users).ShouldBeFalse();
+    }
+
+    [Fact]
     public async Task GrantsPreparedBeforeRevocationCannotCommitAfterTheLimitChanges()
     {
         var (_, member, _, _, _) = await CreateMembers();
@@ -425,11 +460,20 @@ public class TenantPermissionsTests(TestApplicationFactory factory) : TestsBase(
             new CasbinRule { PType = "p", V0 = role, V1 = Users.Mod, V2 = Users.Obj, V3 = "*", CreatedOn = DateTimeOffset.UtcNow },
             new CasbinRule { PType = "p", V0 = admin, V1 = Manage.Mod, V2 = Manage.Obj, V3 = Manage.Field, CreatedOn = DateTimeOffset.UtcNow }
         ]);
-        enforcer.Reload();
+        ScopedService.GetRequiredService<CasbinPolicyCache>().Reload();
         enforcer.Enforce(member, Users).ShouldBeFalse();
         enforcer.Enforce(member, Roles).ShouldBeTrue();
         enforcer.GetPermissions(role).ShouldBe([Roles.Value]);
-        enforcer.GetImplicitPermissionsForUser(role).ShouldBe([Roles.Value]);
+        using (ScopedService.GetRequiredService<ICurrentTenant>().Change(_code))
+        {
+            var source = work.Query<IRole>().Single(r => r.Id == role);
+            source.Permissions.ShouldBe([Roles.Value]);
+            var target = work.Create(new CreateRoleRequest { RoleCode = "copy", RoleName = "Copy" });
+            enforcer.CopyRolePermissions(role, target.Id);
+            target.Permissions.ShouldBe([Roles.Value]);
+            await work.SaveChanges();
+            (await rules.Find(r => r.PType == "p" && r.V0 == target.Id).SingleAsync()).V3.ShouldBe(Roles.Field);
+        }
         enforcer.Enforce(administrator, Manage).ShouldBeFalse();
         await Save(await ReadOptions(), [Roles.Value, Users.Value]);
         enforcer.Enforce(member, Users).ShouldBeFalse();

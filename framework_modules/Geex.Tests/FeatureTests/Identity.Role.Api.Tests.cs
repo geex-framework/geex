@@ -187,9 +187,8 @@ namespace Geex.Tests.FeatureTests
                     userIds[index] = user.Id;
                 }
 
+                uow.GetEnforcer().SetRoles(userIds[3], [roleIds[0]]);
                 await uow.SaveChanges();
-                await scope.ServiceProvider.GetRequiredService<IRbacEnforcer>()
-                    .SetRoles(userIds[3], [roleIds[0]]);
             }
 
             using var client = SuperAdminClient;

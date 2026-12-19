@@ -3,7 +3,6 @@ using System.Text.Json;
 using System.Text.Json.Nodes;
 using Geex.Extensions.ApprovalFlows;
 using Geex.Extensions.ApprovalFlows.Gql;
-using Geex.Extensions.Authorization;
 using Geex.Extensions.Identity;
 using Geex.Extensions.Identity.Requests;
 using Geex.Extensions.Settings;
@@ -128,12 +127,7 @@ public class FlowSubmitConfigApiTests(TestApplicationFactory factory) : TestsBas
         Assert.Equal("{}", runtime["data"]!["flowSubmitConfig"]!.GetValue<string>());
         var (deniedRead, _) = await client.PostGqlRequest("query{flowConfig}", ignoreError: true);
         AssertDenied(deniedRead);
-        using (var scope = ScopedService.CreateScope())
-        {
-            await scope.ServiceProvider.GetRequiredService<IRbacEnforcer>()
-                .SetPermissionsAsync(userId, [ApprovalFlowPermission.QueryFlowConfig.Value]);
-            await scope.ServiceProvider.GetRequiredService<IUnitOfWork>().SaveChanges();
-        }
+        await SaveUserPermissions(userId, ApprovalFlowPermission.QueryFlowConfig);
         var (managedRead, _) = await client.PostGqlRequest("query{flowConfig}");
         Assert.Null(managedRead["errors"]);
         Assert.Equal("{}", managedRead["data"]!["flowConfig"]!.GetValue<string>());

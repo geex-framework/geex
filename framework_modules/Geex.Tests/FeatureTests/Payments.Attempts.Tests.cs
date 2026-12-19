@@ -2,7 +2,6 @@ using Geex.Extensions.Identity.Core.Entities;
 using System.Net;
 using System.Net.Http.Json;
 using System.Text.Json.Nodes;
-using Geex.Extensions.Authorization;
 using Geex.Extensions.Identity.Requests;
 using Geex.Extensions.Mocking;
 using Geex.Extensions.Mocking.Core.Decorators;
@@ -666,13 +665,8 @@ public partial class PaymentsLifecycleTests
         denied.StatusCode.ShouldBe(HttpStatusCode.Forbidden);
         (await Read(clientSn)).Status.ShouldBe(PaymentStatusEnum.ReviewRequired);
 
-        using (var permissions = ScopedService.CreateScope())
-        {
-            var permission = PaymentsPermission.ConfirmReview.Value;
-            permission.ShouldBe("Payments_mutation_confirmPaymentReview");
-            await permissions.ServiceProvider.GetRequiredService<IRbacEnforcer>().SetPermissionsAsync(user.Id, [permission]);
-            await permissions.ServiceProvider.GetRequiredService<IUnitOfWork>().SaveChanges();
-        }
+        PaymentsPermission.ConfirmReview.Value.ShouldBe("Payments_mutation_confirmPaymentReview");
+        await SaveUserPermissions(user.Id, PaymentsPermission.ConfirmReview);
         var (allowed, _) = await actor.PostGqlRequest(mutation, variables);
         allowed["data"]!["confirmPaymentReview"]!["status"]!.GetValue<string>().ShouldBe("Succeeded");
         var confirmed = await Read(clientSn);

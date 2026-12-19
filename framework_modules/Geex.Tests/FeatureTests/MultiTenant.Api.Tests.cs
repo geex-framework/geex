@@ -244,12 +244,7 @@ namespace Geex.Tests.FeatureTests
             using var client = UserClient(username);
             var (denied, _) = await client.PostGqlRequest(SetAvailability, new { code, isEnabled = false }, ignoreError: true);
             ((string)denied["errors"][0]["extensions"]["code"]).ShouldBe("AUTH_NOT_AUTHORIZED");
-            using (var grant = RootService.CreateScope())
-            {
-                await grant.ServiceProvider.GetRequiredService<IRbacEnforcer>()
-                    .SetPermissionsAsync(userId, [MultiTenantPermission.TenantPermission.Edit.Value]);
-                await grant.ServiceProvider.GetRequiredService<IUnitOfWork>().SaveChanges();
-            }
+            await SaveUserPermissions(userId, MultiTenantPermission.TenantPermission.Edit);
             var (missing, _) = await client.PostGqlRequest("mutation($code: String!) { setTenantAvailability(request: { code: $code }) }", new { code }, ignoreError: true);
             ((string)missing["errors"][0]["message"]).ShouldContain("isEnabled");
             using var admin = SuperAdminClient;
@@ -535,7 +530,7 @@ namespace Geex.Tests.FeatureTests
             user.RoleIds.Single().ShouldBe(role.Id);
             user.OrgCodes.Single().ShouldBe(uow.Query<IOrg>().Single(x => x.TenantCode == code).Code);
             var enforcer = scope.ServiceProvider.GetRequiredService<IRbacEnforcer>();
-            enforcer.GetImplicitPermissionsForUser(user.Id).ShouldBe(new[] { "identity_query_users" });
+            enforcer.GetPermissions(user.Id).ShouldBe(new[] { "identity_query_users" });
             for (var step = 0; step < 3; step++)
             {
                 var enabled = step != 1;
@@ -600,11 +595,7 @@ namespace Geex.Tests.FeatureTests
             var request = new { code, username = "admin", permissions = new[] { "identity_query_users" } };
             var (denied, _) = await client.PostGqlRequest(Initialize, request, ignoreError: true);
             denied["errors"][0]["extensions"]["code"].ToString().ShouldBe("AUTH_NOT_AUTHORIZED");
-            using (var scope = RootService.CreateScope())
-            {
-                await scope.ServiceProvider.GetRequiredService<IRbacEnforcer>()
-                    .SetPermissionsAsync(id, [MultiTenantPermission.TenantPermission.Create.Value]);
-            }
+            await SaveUserPermissions(id, MultiTenantPermission.TenantPermission.Create);
             var (unavailable, _) = await client.PostGqlRequest(Initialize,
                 request with { permissions = new[] { MultiTenantPermission.TenantPermission.Edit.Value } }, ignoreError: true);
             unavailable["errors"][0]["message"].ToString().ShouldContain("只能选择");

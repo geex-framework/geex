@@ -25,7 +25,7 @@ Geex 11 移除了 `DbContext.PersistingTransaction`. 升级时移除该事件的
 | 保存成功后刷新缓存 | 使用 `AfterSave(key, action)` 关联下一次保存. 若动作直接属于已开启的事务, 则使用 `AfterCommit(key, action)`. 显式事务内的多次保存共用外层提交时点. |
 | 回滚时丢弃模块内待处理状态 | 订阅 `TransactionAborted`. 工作单元通过 `AbortTransactionAsync` 完成回滚时通知订阅者. 普通持久化内部的中间重试不会触发此通知. |
 
-[角色与权限](../../../Geex.Extensions.Authorization/src/Core/TransactionalRoleAssignments.cs) 按规则类型和授权对象合并本批次的变更, 在领域事件中比较已有规则和期望规则. 工作单元只新增缺少的规则并删除失效的规则. 未变化的记录保留原 ID, 存量数据无需批量迁移. 权限缓存随保存登记, 在事务提交后刷新.
+[角色与权限](../../../Geex.Extensions.Authorization/src/Core/Casbin/RbacEnforcer.cs) 按规则类型和授权对象合并本批次的变更, 在领域事件中比较已有规则和期望规则. 工作单元只新增缺少的规则并删除失效的规则. 未变化的记录保留原 ID, 存量数据无需批量迁移. 角色详情和复制优先读取当前工作单元的待保存规则. 未修改时通过当前 MongoDB 会话读取直接授权. 权限缓存随保存登记, 在事务提交后刷新. 回滚时丢弃待处理的变更.
 
 ## 普通实体
 

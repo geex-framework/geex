@@ -1,248 +1,258 @@
 using System;
-using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
+using Geex.Extensions.Authentication;
+using Geex.Extensions.Authentication.Core.Entities;
+using Geex.Extensions.Authorization.Events;
+using Geex.Extensions.Authorization.Gql.Types;
+using Geex.Extensions.Authorization.Requests;
 using Geex.MultiTenant;
-using Microsoft.Extensions.Logging;
-using Microsoft.Extensions.DependencyInjection;
-using MongoDB.Entities;
+using MediatX;
+using MongoDB.Driver;
 
-using MoreLinq;
+namespace Geex.Extensions.Authorization.Core.Casbin;
 
-using NetCasbin;
-using NetCasbin.Model;
-
-namespace Geex.Extensions.Authorization.Core.Casbin
+internal sealed class RbacEnforcer : IRbacEnforcer
 {
-    public class RbacEnforcer : IRbacEnforcer
+    private readonly IUnitOfWork _uow;
+    private readonly CasbinPolicyCache _cache;
+    private readonly Dictionary<(string Type, string Subject), CasbinRule[]> _pending = new();
+    private readonly HashSet<(string Type, string Subject)> _changed = new();
+
+    public RbacEnforcer(IUnitOfWork uow, CasbinPolicyCache cache)
     {
-        private readonly ILogger<RbacEnforcer> _logger;
-        private sealed record Snapshot(Enforcer Engine, IReadOnlySet<string> Disabled,
-            IReadOnlyDictionary<string, string> TenantVersions);
-        private volatile Snapshot _policy;
-        private Enforcer _innerEnforcer => _policy.Engine;
-        private readonly IServiceScopeFactory _scopes;
-        private readonly SemaphoreSlim _refresh = new(1, 1);
-        private volatile bool _reloadPending;
-        private readonly CasbinMongoAdapter _adapter;
-        private readonly ConcurrentDictionary<string, byte> _pendingRoleRefresh = new();
-
-        public RbacEnforcer(CasbinMongoAdapter adapter, ILogger<RbacEnforcer> logger, IServiceScopeFactory scopes)
+        _uow = uow;
+        _cache = cache;
+        uow.DbContext.TransactionAborted += () =>
         {
-            _scopes = scopes;
-            _logger = logger;
-            _adapter = adapter;
-            _policy = CreateEnforcer();
-        }
-
-        private Snapshot CreateEnforcer()
-        {
-            // 停用只影响权限继承, 管理端仍可查看成员和已分配的授权.
-            HashSet<string> disabled = [];
-            Dictionary<string, string> tenantVersions = [];
-            using (var scope = _scopes.CreateScope())
-            {
-                var work = scope.ServiceProvider.GetRequiredService<IUnitOfWork>();
-                using var _ = work.DbContext.DisableAllDataFilters();
-                // Read versions first. A concurrent commit during the subsequent policy load will force a refresh.
-                if (DB.InterfaceCache.ContainsKey(typeof(ITenant)))
-                    tenantVersions = work.Query<ITenant>().Select(t => new { t.Code, t.Revision })
-                        .ToDictionary(t => t.Code, t => t.Revision);
-                if (DB.InterfaceCache.ContainsKey(typeof(IAuthRole)))
-                    disabled = work.Query<IAuthRole>().Where(role => !role.IsEnabled).Select(role => role.Id).ToHashSet();
-            }
-            var enforcer = new Enforcer(Model.CreateDefaultFromText(ModelText), _adapter);
-            enforcer.EnableCache(true);
-            enforcer.EnableAutoSave(true);
-            enforcer.EnableAutoCleanEnforceCache(true);
-            enforcer.AddFunction("roleEnabled", new Func<string, bool>(role => !disabled.Contains(role)));
-            return new Snapshot(enforcer, disabled, tenantVersions);
-        }
-
-        public Model Model => _innerEnforcer.GetModel();
-        private const string ModelText = @"
-[request_definition]
-r = sub, mod, obj, fields
-
-[policy_definition]
-p = sub, mod, obj, fields
-
-[role_definition]
-g = _, _
-g2 = _, _
-
-[policy_effect]
-e = some(where (p.eft == allow))
-
-[matchers]
-m = (r.sub == p.sub || (g(r.sub, p.sub) && roleEnabled(p.sub))) && r.obj == p.obj && (p.fields == ""*"" || r.fields == p.fields)
-";
-
-        public bool Enforce(string sub, string mod, string obj, string fields = "")
-        {
-            if (sub == GeexConstants.SuperAdminId)
-            {
-                return true;
-            }
-            var (snapshot, scope) = CurrentPolicy(sub);
-            return scope.Allows(mod, obj, fields) && snapshot.Engine.Enforce(sub, mod, obj, fields);
-        }
-
-        public Task<bool> EnforceAsync(string sub, string mod, string obj, string fields = "") =>
-            Task.FromResult(Enforce(sub, mod, obj, fields));
-
-        /// <inheritdoc />
-        public Task<bool> EnforceAsync(string sub, AppPermission permission) =>
-            EnforceAsync(sub, permission.Mod, permission.Obj, permission.Field);
-
-        /// <inheritdoc />
-        public bool Enforce(string sub, AppPermission permission)
-        {
-            return this.Enforce(sub, permission.Mod, permission.Obj, permission.Field);
-        }
-
-        private PermissionScope ReadScope(string subject)
-        {
-            using var scope = _scopes.CreateScope();
-            var work = scope.ServiceProvider.GetRequiredService<IUnitOfWork>();
-            using var filters = work.DbContext.DisableAllDataFilters();
-            return PermissionScope.ForSubject(work, subject);
-        }
-
-        private (Snapshot Policy, PermissionScope Scope) CurrentPolicy(string subject)
-        {
-            EnsureCurrentRoles(subject);
-            var snapshot = _policy;
-            var scope = ReadScope(subject);
-            // A different host may have revoked and reopened the same key since our last policy load.
-            if (scope.Tenant is { } tenant && snapshot.TenantVersions.GetValueOrDefault(tenant.Code) != tenant.Revision)
-            {
-                Reload(snapshot);
-                snapshot = _policy;
-            }
-            return (snapshot, scope);
-        }
-
-        public async Task SetRoles(string sub, List<string> roles)
-        {
-            PermissionSubject.Require(sub);
-            roles.ForEach(PermissionSubject.Require);
-            await this._innerEnforcer.DeleteRolesForUserAsync(sub);
-
-            foreach (var newRole in roles)
-            {
-                await this._innerEnforcer.AddRoleForUserAsync(sub, newRole);
-            }
-        }
-
-        public async Task ReloadUserRoles(string sub)
-        {
-            await _refresh.WaitAsync();
-            try
-            {
-                _pendingRoleRefresh[sub] = 0;
-                var roles = await _adapter.GetRoleIdsAsync(sub);
-                _innerEnforcer.EnableAutoSave(false);
-                try { await SetRoles(sub, roles); }
-                finally { _innerEnforcer.EnableAutoSave(true); }
-                _pendingRoleRefresh.TryRemove(sub, out _);
-            }
-            finally { _refresh.Release(); }
-        }
-
-        private void EnsureCurrentRoles(string sub)
-        {
-            if (_reloadPending) Reload();
-            if (_pendingRoleRefresh.ContainsKey(sub)) ReloadUserRoles(sub).GetAwaiter().GetResult();
-        }
-
-        public async Task SetPermissionsAsync(string sub, IEnumerable<string> permissions)
-        {
-            PermissionSubject.Require(sub);
-            var keys = permissions.Distinct().ToList();
-            ReadScope(sub).Require(keys);
-            await this._innerEnforcer.DeletePermissionsForUserAsync(sub);
-
-            foreach (var permission in keys)
-            {
-                await this._innerEnforcer.AddPermissionForUserAsync(sub,
-                permission.Split('_').Pad(3).Select(x => x ?? "_").ToList());
-            }
-        }
-
-        /// <inheritdoc />
-        public async Task<bool> AddRolesForUserAsync(string sub, IEnumerable<string> role)
-        {
-            PermissionSubject.Require(sub);
-            var roles = role.ToList();
-            roles.ForEach(PermissionSubject.Require);
-            return await _innerEnforcer.AddRolesForUserAsync(sub, roles);
-        }
-
-        /// <inheritdoc />
-        public List<string> GetImplicitPermissionsForUser(string sub)
-        {
-            var (snapshot, scope) = CurrentPolicy(sub);
-            var rules = snapshot.Engine.GetImplicitPermissionsForUser(sub)
-                .Where(rule => rule[0] == sub || !snapshot.Disabled.Contains(rule[0]));
-            return scope.Restricted
-                ? PermissionSubject.Sources(rules.Select(rule => (rule[0], rule[2], rule[3])), scope).Keys.ToList()
-                : rules.Select(rule => string.Join("_", rule.Skip(1)).Trim('_')).Distinct().ToList();
-        }
-
-        public IReadOnlyDictionary<string, string[]> GetPermissionSources(string sub)
-        {
-            var (snapshot, scope) = CurrentPolicy(sub);
-            return PermissionSubject.Sources(snapshot.Engine.GetImplicitPermissionsForUser(sub)
-                .Where(rule => rule[0] == sub || !snapshot.Disabled.Contains(rule[0]))
-                .Select(rule => (rule[0], rule[2], rule[3])), scope);
-        }
-
-        /// <inheritdoc />
-        public List<string> GetRolesForUser(string sub)
-        {
-            EnsureCurrentRoles(sub);
-            var snapshot = _policy;
-            return snapshot.Engine.GetRolesForUser(sub).Where(role => !snapshot.Disabled.Contains(role)).ToList();
-        }
-
-        /// <inheritdoc />
-        public List<string> GetUsersForRole(string sub)
-        {
-            if (_reloadPending) Reload();
-            return this._innerEnforcer.GetUsersForRole(sub);
-        }
-
-        /// <inheritdoc />
-        public List<string> GetImplicitRolesForUser(string sub)
-        {
-            EnsureCurrentRoles(sub);
-            var snapshot = _policy;
-            return snapshot.Engine.GetImplicitRolesForUser(sub).Where(role => !snapshot.Disabled.Contains(role)).ToList();
-        }
-
-        public void Reload() => Reload(null);
-
-        private void Reload(Snapshot? stale)
-        {
-            _refresh.Wait();
-            try
-            {
-                if (stale != null && !ReferenceEquals(stale, _policy)) return;
-                // The previous model stays usable until the committed snapshot is ready.
-                if (_reloadPending) _logger.LogInformation("Retrying the committed permission refresh.");
-                _policy = CreateEnforcer();
-                _reloadPending = false;
-            }
-            catch
-            {
-                // Transaction callbacks log errors after commit. Retry before the next decision.
-                _reloadPending = true;
-                throw;
-            }
-            finally { _refresh.Release(); }
-        }
+            _pending.Clear();
+            _changed.Clear();
+        };
     }
+
+    public bool Enforce(string sub, string mod, string obj, string fields = "") =>
+        _cache.Enforce(sub, mod, obj, fields);
+
+    public IReadOnlyDictionary<string, string[]> GetPermissionSources(string subject) =>
+        _cache.GetPermissionSources(subject);
+
+    public List<string> GetEnabledRolesForUser(string userId) => _cache.GetRolesForUser(userId, enabledOnly: true);
+
+    public List<string> GetRolesForUser(string userId) =>
+        _pending.TryGetValue(("g", userId), out var rules)
+            ? rules.Select(rule => rule.V1).ToList()
+            : _cache.GetRolesForUser(userId, enabledOnly: false);
+
+    public List<string> GetUsersForRole(string roleId)
+    {
+        var users = _cache.GetUsersForRole(roleId).ToHashSet();
+        foreach (var (key, roles) in _pending)
+        {
+            if (key.Type != "g") continue;
+            if (roles.Any(role => role.V1 == roleId)) users.Add(key.Subject);
+            else users.Remove(key.Subject);
+        }
+        return users.ToList();
+    }
+
+    public void RoleAvailabilityChanged(List<string> memberIds)
+    {
+        ReloadAfterSave();
+        InvalidateSessionsAfterSave(memberIds);
+    }
+
+    private void ReloadAfterSave() => _uow.DbContext.AfterSave(_cache, () =>
+    {
+        _cache.Reload();
+        return Task.CompletedTask;
+    });
+
+    public void SetRoles(string userId, IEnumerable<string> roleIds)
+    {
+        PermissionSubject.Require(userId);
+        var roles = roleIds.Distinct().ToList();
+        roles.ForEach(PermissionSubject.Require);
+        Stage("g", userId, roles.Select(role => new CasbinRule
+        {
+            PType = "g", V0 = userId, V1 = role
+        }).ToArray());
+        InvalidateSessionsAfterSave([userId]);
+    }
+
+    private void InvalidateSessionsAfterSave(List<string> userIds)
+    {
+        if (userIds.Count == 0) return;
+        foreach (var session in _uow.Query<UserSession>().Where(x => userIds.Contains(x.UserId)).ToList())
+            session.InvalidateAfterSave();
+    }
+
+    private IAuthRole RequireRole(string id)
+    {
+        PermissionSubject.Require(id);
+        return _uow.Query<IAuthRole>().SingleOrDefault(x => x.Id == id)
+            ?? throw InvalidTarget();
+    }
+
+    private static BusinessException InvalidTarget() =>
+        new(GeexExceptionType.ValidationFailed, message: "授权对象不存在或不可访问.");
+
+    private IReadOnlyList<CasbinRule> DirectRules(string roleId)
+    {
+        PermissionSubject.Require(roleId);
+        if (_pending.TryGetValue(("p", roleId), out var rules)) return rules;
+        var db = _uow.DbContext;
+        return db.Collection<CasbinRule>().Find(db.Session, x => x.PType == "p" && x.V0 == roleId).ToList();
+    }
+
+    private static List<string> Expand(IEnumerable<CasbinRule> rules, PermissionScope scope) =>
+        PermissionSubject.Sources(rules.Select(rule => (rule.V0, rule.V2, rule.V3)), scope).Keys.ToList();
+
+    public List<string> GetRolePermissions(IAuthRole role) =>
+        Expand(DirectRules(role.Id), PermissionScope.ForTenant(_uow, role.TenantCode));
+
+    public void CopyRolePermissions(string sourceRoleId, string targetRoleId)
+    {
+        var source = RequireRole(sourceRoleId);
+        var target = RequireRole(targetRoleId);
+        if ((source.TenantCode ?? "") != (target.TenantCode ?? "")) throw InvalidTarget();
+
+        var scope = PermissionScope.ForTenant(_uow, target.TenantCode);
+        var rules = DirectRules(source.Id);
+        // Tenant grants must remain concrete after a permission is revoked and later reopened.
+        var keys = scope.Restricted ? Expand(rules, scope) : rules.Select(r => $"{r.V1}_{r.V2}_{r.V3}");
+        var permissions = keys.Select(key => AppPermission.FromExistedValue(key, noException: true) ?? new AppPermission(key));
+        SetPermissions(target, permissions, scope);
+    }
+
+    public void SetPermissions(AuthorizeRequest request)
+    {
+        var subject = request.Target;
+        ITenantFilteredEntity target;
+        if (request.AuthorizeTargetType == AuthorizeTargetType.Role)
+            target = RequireRole(subject);
+        else if (request.AuthorizeTargetType == AuthorizeTargetType.User &&
+                 (subject != GeexConstants.SuperAdminId || _uow.GetCurrentUser()?.IsSuperAdmin == true))
+        {
+            PermissionSubject.Require(subject);
+            target = _uow.Query<IAuthUser>().SingleOrDefault(x => x.Id == subject) ?? throw InvalidTarget();
+        }
+        else throw InvalidTarget();
+        SetPermissions(target, request.AllowedPermissions, PermissionScope.ForTenant(_uow, target.TenantCode));
+    }
+
+    private void SetPermissions(ITenantFilteredEntity target, IEnumerable<AppPermission> grants, PermissionScope scope)
+    {
+        var permissions = grants.DistinctBy(x => x.Value).ToArray();
+        scope.Require(permissions.Select(x => x.Value));
+        scope.TrackWrite();
+        Replace(target.Id, permissions);
+        InvalidateSessionsAfterSave(target is IAuthRole ? GetUsersForRole(target.Id) : [target.Id]);
+    }
+
+    private void Replace(string subject, AppPermission[] permissions)
+    {
+        Stage("p", subject, permissions.Select(permission => new CasbinRule
+        {
+            PType = "p", V0 = subject, V1 = permission.Mod, V2 = permission.Obj,
+            V3 = permission.Field
+        }).ToArray());
+        _uow.DbContext.DomainEvents.Enqueue(new PermissionChangedEvent(subject, permissions.Select(x => x.Value).ToArray()));
+    }
+
+    public async Task ApplyTenantLimit(ITenant tenant, string adminRoleId, IReadOnlyList<AppPermission> before,
+        CancellationToken cancellationToken)
+    {
+        var work = _uow;
+        var roleIds = work.Query<IAuthRole>().InTenant(tenant.Code).Select(x => x.Id).ToHashSet();
+        var users = work.Query<IAuthUser>().InTenant(tenant.Code).Select(x => x.Id).ToList();
+        if (!roleIds.Contains(adminRoleId))
+            throw new BusinessException(GeexExceptionType.ValidationFailed, message: "租户管理员角色不可用.");
+        var subjects = roleIds.Concat(users).ToList();
+        var db = work.DbContext;
+        var stored = await db.Collection<CasbinRule>()
+            .Find(db.Session, x => x.PType == "p" && subjects.Contains(x.V0)).ToListAsync(cancellationToken);
+        var direct = stored.GroupBy(x => x.V0).ToDictionary(group => group.Key, group => group.ToArray());
+        foreach (var id in subjects)
+            if (_pending.TryGetValue(("p", id), out var pending)) direct[id] = pending;
+
+        var previous = before.Select(x => x.Value).ToHashSet();
+        var allowed = TenantPermissions.Available(tenant);
+        var retained = allowed.Where(p => previous.Contains(p.Value)).ToArray();
+        var added = allowed.Where(p => !previous.Contains(p.Value)).ToArray();
+        // Rewrite only direct policies. Expanding a field wildcard prevents revoked access from returning on reopen.
+        foreach (var subject in direct.Keys.Append(adminRoleId).Distinct())
+        {
+            var rules = direct.GetValueOrDefault(subject, []);
+            var grants = rules.Select(x => (x.V2, x.V3)).ToHashSet();
+            var next = retained.Where(p => grants.Contains((p.Obj, p.Field)) || grants.Contains((p.Obj, "*")));
+            if (subject == adminRoleId) next = next.Concat(added);
+            var permissions = next.ToArray();
+            if (permissions.Length == rules.Length &&
+                permissions.Select(p => (p.Mod, p.Obj, p.Field)).ToHashSet()
+                    .SetEquals(rules.Select(r => (r.V1, r.V2, r.V3)))) continue;
+            Replace(subject, permissions);
+        }
+        InvalidateSessionsAfterSave(users);
+    }
+
+    private void Stage(string type, string subject, CasbinRule[] rules)
+    {
+        var context = _uow.DbContext;
+        var key = (type, subject);
+        // A later event in the same save can supersede additions already attached by an earlier round.
+        if (_pending.TryGetValue(key, out var previous))
+            foreach (var rule in previous)
+                if (rule.Id != null && rule.ModifiedOn == default) context.Detach(rule);
+
+        _pending[key] = rules;
+        context.RequireDomainEventSuccess = true;
+        if (_changed.Count == 0) context.DomainEvents.Enqueue(new RoleAssignmentsChanged());
+        _changed.Add(key);
+    }
+
+    internal async Task ApplyChanges(CancellationToken cancellationToken)
+    {
+        var context = _uow.DbContext;
+        var subjects = _changed.Select(key => key.Subject).Distinct().ToList();
+        // Read without tracking. Legacy policy rows can have a default ModifiedOn, which signals an insert.
+        var stored = await context.Collection<CasbinRule>().Find(context.Session,
+                rule => subjects.Contains(rule.V0) && (rule.PType == "g" || rule.PType == "p"))
+            .ToListAsync(cancellationToken);
+        var bySubject = stored.ToLookup(rule => (rule.PType, rule.V0));
+        foreach (var key in _changed)
+        {
+            var additions = _pending[key].ToDictionary(RuleKey);
+            foreach (var rule in bySubject[key])
+                if (!additions.Remove(RuleKey(rule)))
+                    await _uow.Attach(rule).DeleteAsync(cancellationToken);
+            foreach (var rule in additions.Values) _uow.Attach(rule);
+        }
+        _changed.Clear();
+
+        // Each explicit save can add subjects. Only the last saved snapshot belongs to this commit.
+        var saved = _pending.Keys.ToArray();
+        var permissionsChanged = saved.Any(key => key.Type == "p");
+        if (permissionsChanged) ReloadAfterSave();
+        context.AfterSave(this, () =>
+        {
+            foreach (var key in saved)
+                if (!_changed.Contains(key)) _pending.Remove(key);
+            if (!permissionsChanged) _cache.Reload(saved.Select(key => key.Subject).ToArray());
+            return Task.CompletedTask;
+        });
+    }
+
+    private static (string, string, string, string, string) RuleKey(CasbinRule rule) =>
+        (rule.V1, rule.V2, rule.V3, rule.V4, rule.V5);
+}
+
+internal sealed record RoleAssignmentsChanged : IEvent;
+
+internal sealed class RoleAssignmentsChangedHandler(RbacEnforcer enforcer)
+    : IEventHandler<RoleAssignmentsChanged>
+{
+    public Task Handle(RoleAssignmentsChanged notification, CancellationToken cancellationToken) =>
+        enforcer.ApplyChanges(cancellationToken);
 }

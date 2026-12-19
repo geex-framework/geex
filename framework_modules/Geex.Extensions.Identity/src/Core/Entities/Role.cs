@@ -5,15 +5,12 @@ using Geex.Validation;
 using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
-using Geex.Extensions.Authentication.Core.Entities;
 using Geex.Extensions.Authorization;
-using Geex.Extensions.Authorization.Core;
 using Geex.Extensions.Authorization.Gql.Types;
 using HotChocolate;
 using Geex.Extensions.Authorization.Requests;
 using Geex.MultiTenant;
 using Geex.Storage;
-using Microsoft.Extensions.DependencyInjection;
 
 namespace Geex.Extensions.Identity.Core.Entities
 {
@@ -57,12 +54,9 @@ namespace Geex.Extensions.Identity.Core.Entities
 
         public IQueryable<IUser> Users => LazyQuery(() => Users);
 
-        private List<string> GetUserIds() =>
-            DbContext.ServiceProvider.GetRequiredService<IRbacEnforcer>().GetUsersForRole(Id);
+        private List<string> GetUserIds() => Uow.GetEnforcer().GetUsersForRole(Id);
 
-        private TransactionalRoleAssignments Assignments => ServiceProvider.GetRequiredService<TransactionalRoleAssignments>();
-
-        public List<string> Permissions => Assignments.GetRolePermissions(Id);
+        public List<string> Permissions => Uow.GetEnforcer().GetRolePermissions(this);
 
         private static void ValidatePermissions(Optional<List<AppPermission>?> permissions)
         {
@@ -70,7 +64,7 @@ namespace Geex.Extensions.Identity.Core.Entities
                 throw new BusinessException(GeexExceptionType.ValidationFailed, message: "请选择权限, 清空授权请传空数组.");
         }
 
-        private void SetPermissions(List<AppPermission> permissions) => Assignments.SetPermissions(new AuthorizeRequest
+        private void SetPermissions(List<AppPermission> permissions) => Uow.GetEnforcer().SetPermissions(new AuthorizeRequest
         {
             AuthorizeTargetType = AuthorizeTargetType.Role, Target = Id, AllowedPermissions = permissions
         });
@@ -87,14 +81,8 @@ namespace Geex.Extensions.Identity.Core.Entities
                 field = value;
                 if (DbContext == null) return;
 
-                DbContext.AfterSave(typeof(Role), () =>
-                {
-                    ServiceProvider.GetRequiredService<IRbacEnforcer>().Reload();
-                    return Task.CompletedTask;
-                });
                 var users = Uow.Query<IUser>().InTenant(TenantCode).Where(x => x.RoleIds.Contains(Id)).Select(x => x.Id).ToList();
-                foreach (var session in Uow.Query<UserSession>().Where(x => users.Contains(x.UserId)).ToList())
-                    session.InvalidateAfterSave();
+                Uow.GetEnforcer().RoleAvailabilityChanged(users);
             }
         } = true;
 
@@ -139,14 +127,8 @@ namespace Geex.Extensions.Identity.Core.Entities
             if (request.AllowedPermissions.HasValue) SetPermissions(request.AllowedPermissions.Value!);
         }
 
-        internal void CopyPermissionsFrom(IRole fromRole)
-        {
-            var permissions = DbContext.ServiceProvider.GetRequiredService<IRbacEnforcer>()
-                .GetImplicitPermissionsForUser(fromRole.Id);
-            // Casbin 可保存字段通配规则. 复制时保留原值.
-            SetPermissions(permissions.Select(value =>
-                AppPermission.FromExistedValue(value, noException: true) ?? new AppPermission(value)).ToList());
-        }
+        internal void CopyPermissionsFrom(IRole fromRole) =>
+            Uow.GetEnforcer().CopyRolePermissions(fromRole.Id, Id);
 
         public override async Task<ValidationResult> Validate(CancellationToken cancellation = default)
         {

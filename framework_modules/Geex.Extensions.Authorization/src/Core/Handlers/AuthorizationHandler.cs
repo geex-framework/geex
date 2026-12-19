@@ -5,7 +5,7 @@ using MediatX;
 
 namespace Geex.Extensions.Authorization.Core.Handlers;
 
-public class AuthorizationHandler(IRbacEnforcer enforcer, TransactionalRoleAssignments assignments)
+public class AuthorizationHandler(IRbacEnforcer enforcer)
     : IRequestHandler<CheckSubjectPermissionRequest, bool>,
       IRequestHandler<AuthorizeRequest>
 {
@@ -15,7 +15,7 @@ public class AuthorizationHandler(IRbacEnforcer enforcer, TransactionalRoleAssig
     public Task Handle(AuthorizeRequest request, CancellationToken cancellationToken)
     {
         cancellationToken.ThrowIfCancellationRequested();
-        assignments.SetPermissions(request);
+        enforcer.SetPermissions(request);
         return Task.CompletedTask;
     }
 }

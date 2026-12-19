@@ -64,13 +64,13 @@ public class PaymentsApiTests : TestsBase
         };
         using var member = UserClient(username);
         var enforcer = scope.ServiceProvider.GetRequiredService<IRbacEnforcer>();
-        await enforcer.SetPermissionsAsync(user.Id, ["Payments_mutation_confirmPaymentReview"]);
+        await SaveUserPermissions(user.Id, PaymentsPermission.ConfirmReview);
         var (denied, _) = await member.PostGqlRequest(operation, new { }, ignoreError: true);
         var error = Assert.Single(denied["errors"].ShouldNotBeNull().AsArray());
         (error?["extensions"]?["code"]?.GetValue<string>()).ShouldBe("AUTH_NOT_AUTHORIZED");
         (denied["data"]?[field]).ShouldBeNull();
 
-        await enforcer.SetPermissionsAsync(user.Id, [permission]);
+        await SaveUserPermissions(user.Id, AppPermission.FromExistedValue(permission));
         var (granted, _) = await member.PostGqlRequest(operation);
         granted["data"]![field].ShouldNotBeNull();
         enforcer.Enforce(user.Id, PaymentsPermission.ConfirmReview).ShouldBeFalse();

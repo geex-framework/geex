@@ -10,7 +10,6 @@ using System.Threading.Tasks;
 using Geex.Extensions.Authentication;
 using Geex.Extensions.Authentication.Core.Entities;
 using Geex.Extensions.Authorization;
-using Geex.Extensions.Authorization.Core;
 using Geex.Extensions.Authorization.Gql.Types;
 using Geex.Extensions.Authorization.Requests;
 using Geex.Extensions.BlobStorage;
@@ -130,7 +129,7 @@ namespace Geex.Extensions.Identity.Core.Entities
         public void AssignRoles(params IEnumerable<string> roles)
         {
             RoleIds = roles.Distinct().ToList();
-            ServiceProvider.GetRequiredService<TransactionalRoleAssignments>().Set(Id, RoleIds);
+            Uow.GetEnforcer().SetRoles(Id, RoleIds);
         }
 
         internal static void CheckContacts(IQueryable<User> users, string? email, string? phone)
@@ -281,7 +280,7 @@ namespace Geex.Extensions.Identity.Core.Entities
         public List<string> OrgCodes { get; private set; } = new List<string>();
         IQueryable<IOrg> IUser.Orgs => Orgs;
         public IQueryable<Org> Orgs => LazyQuery(() => Orgs);
-        public List<string> Permissions => ServiceProvider.GetRequiredService<IRbacEnforcer>().GetPermissions(Id);
+        public List<string> Permissions => Uow.GetEnforcer().GetPermissions(Id);
         public string? PhoneNumber { get; set; }
 
         public List<string> RoleIds { get; internal set; } = new List<string>();

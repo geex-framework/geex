@@ -3,9 +3,8 @@ using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 using Geex.Extensions.Authentication;
-using Geex.Extensions.Authorization.Core;
+using Geex.Extensions.Authorization;
 using Geex.Extensions.MultiTenant.Api;
-using Microsoft.Extensions.DependencyInjection;
 using Geex.Extensions.Identity.Requests;
 using Geex.Extensions.MultiTenant.Core.Aggregates.Tenants;
 using Geex.Extensions.MultiTenant.Core.Providers;
@@ -93,8 +92,7 @@ namespace Geex.Extensions.MultiTenant.Core.Handlers
                 var (admin, _) = Role.EnsureBuiltIns(Uow, existing);
                 var before = TenantPermissions.Available(tenant);
                 tenant.SetPermissionLimit(change);
-                await Uow.ServiceProvider.GetRequiredService<TransactionalRoleAssignments>()
-                    .ApplyTenantLimit(tenant, admin.Id, before, cancellationToken);
+                await Uow.GetEnforcer().ApplyTenantLimit(tenant, admin.Id, before, cancellationToken);
             }
             tenant.Name = request.Name;
             return tenant;
