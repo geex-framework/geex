@@ -21,6 +21,23 @@ The application test host drops collections on teardown. Before `test`, set `Gee
 
 The project commands support `--json`. The single stdout object contains `command`, `ok`, `dryRun` and `checks[]` with `id`, `ok` and `message`. Child build logs go to stderr. Exit codes are 0 for success, 1 for failed checks or execution and 2 for invalid arguments. A check failure is independent of compilation.
 
+## Geex skills
+
+The v11 solution template includes six [project skills](files/skills/catalog.json). A fresh checkout already contains the instructions, references and scripts. [Codex discovers repository skills](https://learn.chatgpt.com/docs/build-skills) from `.agents/skills/` and loads the selected instructions on demand. The project’s `AGENTS.md` links each task to its local skill.
+
+Run the following commands from `client/admin/ClientApp` with the CLI matching the project. For a Git repository without the admin package, use the matching release from its root, for example `pnpm dlx @geexcode/geex-module-schematics@11.0.0 skills init` once that version is published.
+
+| Command | Result |
+| --- | --- |
+| `pnpm exec geex skills init` | Adds missing skills and a marked section to the root `AGENTS.md`. Adopts identical files. A repeat run leaves a matching installation unchanged. |
+| `pnpm exec geex skills check --json` | Reports the source and any missing, modified or outdated files without writing. Returns 1 on drift. |
+| `pnpm exec geex skills sync --dry-run` | Previews updates after a version change. |
+| `pnpm exec geex skills sync` | Updates managed files and the marked section. Removes retired managed files only if unchanged. |
+
+Commit the project’s `.agents/skills/`, `.geex/skills.json` and `AGENTS.md` together. The manifest records the CLI package version or the Git commit and SHA-256 hashes of the managed text with LF line endings. For a `server/geex` submodule, first initialize it and align its HEAD with the parent index. Skills come from that commit, including when the framework checkout has local changes. An unavailable pinned source stops the command. Other projects use the files shipped in the CLI package.
+
+Keep local workflows in separate skill directories and project-specific rules outside the `geex:skills` markers. If a managed file or the marked section was edited or deleted locally, review the reported paths, preserve custom instructions separately and restore the expected content before retrying. Resolve conflicting legacy links in existing project rules when migrating. All conflicts are checked before writing. The regular `geex sync` command manages application modules independently.
+
 ## Geex 11.0 migration and checks
 
 A generated module records its contract in `.geex/business`. Keep the module name, project reference, module dependency and authorization attributes aligned with that contract. `geex check` follows the server action through the matching GraphQL operation and variable types, the registry imports, the lazy routes, the menu and the localized permission names. Use `canLeaveGeexEdit` on editor routes. A contract check reports the affected file or binding. It runs independently of the TypeScript and C# compilers.

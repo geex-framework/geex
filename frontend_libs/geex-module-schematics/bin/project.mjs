@@ -8,25 +8,31 @@ import { checkModules } from "./modules.mjs";
 
 const exists = fs.existsSync;
 
-export function project(cwd) {
+function projectRoot(cwd, allowRepository = false) {
   for (let root = path.resolve(cwd); ; root = path.dirname(root)) {
-    const admin = path.join(root, "client/admin/ClientApp");
-    const json = path.join(admin, "package.json");
-    const server = path.join(root, "server");
-    if (exists(json) && exists(server)) {
-      const names = fs.readdirSync(server).filter(name =>
-        name.endsWith(".Server") && exists(path.join(server, name, name + ".csproj")));
-      if (names.length !== 1) throw new Error("Expected one host at server/<name>.Server/<name>.Server.csproj");
-      const name = names[0];
-      const tests = name.replace(/\.Server$/, ".Tests");
-      return {
-        root, admin, manifest: JSON.parse(fs.readFileSync(json, "utf8")),
-        api: path.join("server", name, name + ".csproj"),
-        tests: path.join("server", tests, tests + ".csproj"),
-      };
-    }
-    if (root === path.dirname(root)) throw new Error("Run from a Geex project containing server and client/admin/ClientApp");
+    if (allowRepository && exists(path.join(root, ".git"))) return root;
+    if (exists(path.join(root, "client/admin/ClientApp/package.json")) && exists(path.join(root, "server"))) return root;
+    if (root === path.dirname(root)) throw new Error(allowRepository
+      ? "Run geex skills in a Git repository or an extracted Geex project"
+      : "Run from a Geex project containing server and client/admin/ClientApp");
   }
+}
+
+export function project(cwd) {
+  const root = projectRoot(cwd);
+  const admin = path.join(root, "client/admin/ClientApp");
+  const json = path.join(admin, "package.json");
+  const server = path.join(root, "server");
+  const names = fs.readdirSync(server).filter(name =>
+    name.endsWith(".Server") && exists(path.join(server, name, name + ".csproj")));
+  if (names.length !== 1) throw new Error("Expected one host at server/<name>.Server/<name>.Server.csproj");
+  const name = names[0];
+  const tests = name.replace(/\.Server$/, ".Tests");
+  return {
+    root, admin, manifest: JSON.parse(fs.readFileSync(json, "utf8")),
+    api: path.join("server", name, name + ".csproj"),
+    tests: path.join("server", tests, tests + ".csproj"),
+  };
 }
 
 function pnpm(args) {
@@ -170,18 +176,28 @@ export async function runProject([command, ...args]) {
   try {
     const options = { json: { type: "boolean" } };
     if (command === "check") Object.assign(options, { schema: { type: "string" }, write: { type: "boolean" } });
-    if (["init", "dev", "test"].includes(command)) options["dry-run"] = { type: "boolean" };
-    const { values } = parseArgs({ args, options });
+    if (["init", "dev", "test", "skills"].includes(command)) options["dry-run"] = { type: "boolean" };
+    const { values, positionals } = parseArgs({ args, options, allowPositionals: command === "skills" });
     dry = !!values["dry-run"];
-    const host = project(process.cwd());
-    if (command === "check") {
-      checkModules(host, record);
-      if (!values.write || checks.every(c => c.ok)) {
-        await checkGraphql(host.admin, values.schema, !!values.write, record);
+    if (command === "skills") {
+      const { runSkills } = await import("./skills.mjs");
+      if (positionals.length !== 1 || !["init", "sync", "check"].includes(positionals[0])) {
+        invalid = true;
+        record("usage", false, "Expected geex skills <init|sync|check> [--dry-run] [--json]");
+      } else {
+        runSkills(projectRoot(process.cwd(), true), positionals[0], dry, record);
       }
-    } else if (command === "doctor") await doctor(host, record);
-    else if (command === "dev") await dev(host, { json, dry }, record);
-    else runSteps(host, command, { json, dry }, record);
+    } else {
+      const host = project(process.cwd());
+      if (command === "check") {
+        checkModules(host, record);
+        if (!values.write || checks.every(c => c.ok)) {
+          await checkGraphql(host.admin, values.schema, !!values.write, record);
+        }
+      } else if (command === "doctor") await doctor(host, record);
+      else if (command === "dev") await dev(host, { json, dry }, record);
+      else runSteps(host, command, { json, dry }, record);
+    }
   } catch (error) {
     invalid = error.code?.startsWith("ERR_PARSE_ARGS") ?? false;
     const details = error.errors?.map(e => e.message).join("\n") || error.message;

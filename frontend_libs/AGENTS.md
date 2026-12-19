@@ -42,6 +42,13 @@
 2. 当框架推荐的开发方式变化时, 开发者应同步调整对应模板及生成逻辑.
 3. 当设计生成能力时, 开发者应明确哪些文件由工具持续生成, 哪些源码在首次生成后由业务项目维护.
 
+## 业务项目技能
+
+- 当调整业务项目技能时, 作者应在 [Schematics 的技能目录](geex-module-schematics/files/skills)维护技能及其配套资源.
+- 当调整任务与技能的对应关系时, 作者应更新[分发清单](geex-module-schematics/files/skills/catalog.json).
+- 当技能内容或对应关系变化时, 模板维护者应使用同一候选包的 [geex skills sync](geex-module-schematics/README.md#geex-skills) 重新生成完整项目模板的技能/清单和任务说明.
+- 当验证模板时, 执行者应在生成的完整项目中运行 `geex skills check`.
+
 ## 定位源文件
 
 - 修改公共组件或服务时, 开发者应从目标包的 `ng-package.json` 定位源入口.

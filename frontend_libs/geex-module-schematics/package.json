@@ -12,7 +12,7 @@
     "files"
   ],
   "scripts": {
-    "test": "node --test src/add-module/add-module.node-test.cjs src/sync-module/sync-module.node-test.cjs test/geex-cli.node-test.mjs test/project.node-test.mjs test/generate.node-test.cjs test/practices.node-test.mjs"
+    "test": "node --test src/add-module/add-module.node-test.cjs src/sync-module/sync-module.node-test.cjs test/geex-cli.node-test.mjs test/project.node-test.mjs test/skills.node-test.mjs test/generate.node-test.cjs test/practices.node-test.mjs"
   },
   "dependencies": {
     "@angular-devkit/core": "^20.0.0",

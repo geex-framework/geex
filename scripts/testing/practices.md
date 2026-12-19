@@ -17,6 +17,8 @@ pnpm --dir frontend_libs install --frozen-lockfile
 ./scripts/testing/test-practices.ps1 -TemplateRoot $template -TemplateSchema $templateSchema -PlatformRoot $platform -PlatformSchema $platformSchema -PurchaseOrderRoot $purchaseOrder -PurchaseOrderSchema $purchaseOrderSchema
 ~~~
 
+当提供 `-TemplateRoot` 时, CLI 测试还会只读核对完整项目模板中的 Geex 技能/版本清单和 `AGENTS.md` 技能段落. 无需启动宿主时, 将 `GEEX_TEMPLATE_ROOT` 设为模板根目录的绝对路径, 单独执行 `node --test frontend_libs/geex-module-schematics/test/skills.node-test.mjs`.
+
 查看输出目录内的 hosts.json 和各步骤回执. geex check 对照已安装模板/清单/后端注册/前端路由/权限/操作来源和生成结果. 修复未归属的文档和生成文件后, 在宿主根目录执行 `pnpm --dir client/admin/ClientApp exec geex check --schema $schema --write`, 再运行只读检查及宿主的生产构建和业务测试. 选择有权和无权的角色验证操作结果.
 
 ## 独立验收的证据

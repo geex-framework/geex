@@ -91,7 +91,7 @@ Geex 是面向企业级管理后台的前沿全栈框架. 设计者应遵循 [Ge
 | 公开契约/跨模块行为/下游迁移影响 | 按 [geex-framework-maintenance](skills/geex-framework-maintenance/SKILL.md) 从变更的符号或操作追到实际消费版本及验证入口. |
 | Roslyn 诊断/代码修复/源生成器 | 按 [geex-analyzer](skills/geex-analyzer/SKILL.md) 核对规则实现/夹具和编译器实际加载的程序集. |
 
-- 环境提供通用技能时, 开发者可按任务复用 `geex-backend` (模块装配)/`geex-data-access` (查询与事务)/`geex-graphql` (操作与生成)/`geex-authorization` (主体与数据范围)/`geex-admin-pages` (宿主页面)/`geex-testing` (宿主与断言).
+- 当任务涉及 Geex 业务项目时, 开发者可按[业务技能清单](frontend_libs/geex-module-schematics/files/skills/catalog.json)选用同目录中的技能.
 - 选用技能时, 开发者应以本仓和被验应用的实际工程/命令/测试资源为准.
 
 ## 仓库边界

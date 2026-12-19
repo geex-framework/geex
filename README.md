@@ -30,6 +30,10 @@ Geex 是一个模块化、业务友好、以绝佳开发体验为终极目标的
 
 详细教程请参考我们的[🔗官方文档](https://docs.geexcode.com/), 或者观看我们的[🔗视频教程](https://www.bilibili.com/video/BV1QF4m1u7iB/)
 
+## Geex 项目技能
+
+v11 完整项目模板随仓库提供后端/数据访问/GraphQL/授权/管理端页面/测试 6 项技能. Codex 从 `.agents/skills/` 发现技能, 按根 `AGENTS.md` 中的任务分工选用. 现有项目可从管理端目录执行 `pnpm exec geex skills init`. 升级时使用 [技能检查与同步](frontend_libs/geex-module-schematics/README.md#geex-skills).
+
 ## 项目检查与诊断
 
 在应用的 `client/admin/ClientApp` 中执行 [`pnpm exec geex doctor` 和 `pnpm exec geex check`](frontend_libs/geex-module-schematics/README.md#project-commands). 前者核对开发环境和 API 就绪状态, 后者检查依赖/模块和强类型客户端. 当更新契约时, 用 `pnpm exec geex check --write` 同步生成物. 加 `--json` 即可在自动化检查中读取同一结果.

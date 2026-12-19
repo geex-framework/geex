@@ -1,0 +1,102 @@
+# 页面/表单/表格的组件范例
+
+示例采用提供标准布局的 Geex v11 和支持 signal 的 Angular. 页面主操作放在 `#headerAction`, 所选行操作放在 `selectedActions`, 整表操作放在 `tableActions`. 组件导入/列定义/路由和服务由宿主提供. 片段使用订单作为示例, 业务名称和提示按项目的国际化约定提供.
+
+## 查询列表
+
+```html
+<list-page-layout title="订单" [columns]="columns" [data]="rows()" [total]="total()"
+                  [selection]="selection"
+                  [pi]="params().pi" [ps]="params().ps" [loading]="loading()"
+                  (refresh)="refresh()" (tableChange)="tableChange($event)">
+  <form filters nz-form nzLayout="inline" [formGroup]="paramsForm" (ngSubmit)="search()">
+    <geex-filter-bar [summary]="appliedSummary()" (resetFilters)="reset()">
+      <nz-form-item>
+        <nz-form-label nzFor="order-query">订单名称</nz-form-label>
+        <nz-form-control><input nz-input id="order-query" formControlName="name"/></nz-form-control>
+      </nz-form-item>
+      <ng-template #extendedFilters>
+        <input nz-input formControlName="code" aria-label="订单编码" />
+      </ng-template>
+    </geex-filter-bar>
+  </form>
+  <ng-template #headerAction><button nz-button (click)="openCreate()">新建订单</button></ng-template>
+  <button selectedActions nz-button nzSize="small" type="button"
+          [disabled]="!selectedData().length" (click)="archive()">归档所选</button>
+</list-page-layout>
+```
+
+当已安装包提供 `GeexListSelection` 时, 路由列表应实现 `protected override async loadPage(params: Params)`, 按传入条件返回 `{ items, totalCount }`. 基类的 `onRouted` 负责更新当前页. 跨页全选会按相同的已提交条件再次调用 `loadPage`. 页面应使用稳定的记录 ID. 当登记批量命令时, 应使用 `selectedData()` 或基类的 `batchOperation`.
+
+ST 表头只勾选本页. 工具栏的全选覆盖查询结果. 内置导出使用同一份选择, 根据实际列顺序生成 XLSX. 渲染列可用 `exportValue: row => row.percent + "%"` 提供完整业务值. 从第二页取消一行后, 核对文件的列名/条数/单号前导零和批量操作确认范围.
+
+`appliedSummary()` 从已提交的 `params()` 提取有效扩展条件, 每项一个可读字符串. 收起后按钮显示条件数, 悬停可查看摘要. 状态等筛选项使用下拉框. 当点击重置时, 页面应保留每页条数并回到第一页.
+
+内置 ST 对完整本地集合可使用 `[page]="{ front: true }"`. 若投影原生 `st`, 则给布局声明 `#layout`, 在表格上接入 `[data]="layout.tableRows()"` / `[columns]="layout.tableColumns()"` / `(change)="layout.onChange($event)"`.
+
+### 路由与分页
+
+- 若继承 `RoutedListComponent`, 用 `routeParamsMappings` 对齐筛选项及 `pi`/`ps`/`sort` 默认值和 URL 位置. 在 `paramsForm` 初始化后渲染筛选表单. 应用筛选时先把页码改为 1 再调用 `refresh()`. 在通过导航刷新数据的版本中, 由 `onRouted` 接收参数并发起加载, 将 `tableChange` 交给基类处理, 避免重复发起请求.
+- 若用页面自管数据源, 在筛选和 `STChange` 到达时更新同一份参数, 区分翻页/排序/勾选/加载完成. 用取消旧请求或请求序号防止慢响应覆盖新筛选. 返回结果时同步行数据/总数和当前选择.
+- 对接偏移分页时, 从 1 起算的页码对应 `skip = (pi - 1) * ps` 和 `take = ps`. 若服务端按游标分页, 用实际游标契约. 排序名和值从目标 API 的操作类型获取.
+
+宿主配置 `st.page.front` 为 `false` 时, 传入当前页的 `rows` 和筛选后的总条数. 搜索或更改筛选时回到第 1 页. `list-page-layout` 内置的 ST 接受 `STColumn.render` 传入的 `TemplateRef`, 可在单元格中使用 `<a [routerLink]="...">{{ row.name }}</a>`. 将普通文本列配置为 `safeType: "text"`, 可逐字显示原文中的 `<` 和 `>`.
+
+用 21 条记录和每页 10 条复核. 第 3 页应只剩 1 条, 收窄到 2 条后应回到第 1 页并显示 2 条. 若服务响应正确但后续页为空, 检查宿主 ST 是否再次切片. 若相同筛选触发两次请求, 对照路由变化与按钮处理函数.
+
+## 编辑器
+
+编辑页使用 `[title]="labels.editTitle" [recordName]="entity?.name"`. 页头顺序为上级菜单 > 编辑操作 > 记录名, 例如 `用户身份管理 > 角色管理 > 编辑角色 > user`. 末项为标题. 有详情路由时可追加 `[recordUrl]="detailUrl"` 链接记录名. 标签用于业务状态. 已保存的名称用来区分多页签. 当 `openForm` 支持 `form` 时, 模板弹窗可使用 `mutation.openForm({ nzTitle, nzContent, form, submit })`. 窄屏下 SF 可用 `grid: { xs: 24, md: 12 }`, 外置保存栏时使用 `button="none"`.
+
+固定底栏中的取消和页头返回都触发 `back`. 通过 `[saving]="draft.pending()"` 表达提交中, `[disabled]="form.invalid"` 仅限制保存. 其他业务动作放在 `editActions`.
+
+在 `RoutedEditComponent` 初始化表单后调用 `this.bindForm(form)`. 在 `draft.save` 的回调中按编辑输入类型规范化两个快照, 用 `changedFields` 生成差异. 调用类型化的 `mutation.run` 并检查业务返回值. 只有确认成功时才返回 `true`. 当创建已成功且仍有新输入时, 保留服务端 ID 和未提交的差异. 再次保存走编辑权限和编辑操作.
+
+简单表单由 `modal.create(Editor, { record }, Editor.formOptions)` 打开. 在 `ModalComponentBase` 子类接收记录后初始化本地表单并配置原生页脚.
+
+```ts
+this.configureForm({
+  title: this.record ? this.text.editTitle : this.text.createTitle,
+  dirty: () => this.form.dirty,
+  saving: this.mutation.pending,
+  disabled: () => this.form.invalid,
+  save: () => this.submit(),
+});
+```
+
+保存成功时调用 `this.success()`. 验证取消/继续编辑/放弃/失败重试/成功后列表刷新. 对使用 Delon SF 的字段组可采用下面的配置.
+
+```typescript
+readonly schema: SFSchema = {
+  type: "object",
+  properties: {
+    title: { title: "标题", type: "string", minLength: 1, pattern: "\\S" },
+    note: { title: "说明", type: "string", ui: { widget: "textarea" } },
+  },
+  required: ["title"],
+};
+readonly buttons = { submit: "保存", reset: undefined };
+```
+
+```html
+<sf layout="vertical" [schema]="schema" [formData]="initial"
+    [button]="buttons" (formSubmit)="save($event)"/>
+```
+
+编辑已有数据时, 将 `initial` 绑定到本次打开记录的初值. 异步选项到达或父组件重算时保留已输入内容. 提交处理函数仍应核对业务前置条件. `sf` 的 `valid` 说明字段验证结果. `nz-select` 的表单标签通过 `nzId` 关联内部输入框. 普通输入框通过 `id` 和 `nzFor` 关联标签.
+
+## 步骤与详情
+
+```html
+<detail-page-layout [title]="order.name" parentUrl="/orders" (back)="back()">
+  <ng-template #headerInfo>v{{ order.revision }}</ng-template>
+  <nz-steps [nzCurrent]="viewedIndex" nzSize="small" (nzIndexChange)="openStage($event)">
+    @for (step of steps; track step.id) {
+      <nz-step [nzTitle]="step.title" [nzStatus]="step.status"/>
+    }
+  </nz-steps>
+  <nz-card sidebar nzSize="small" nzTitle="进度">{{ order.progress }}</nz-card>
+</detail-page-layout>
+```
+
+`viewedIndex` 表示用户查看的步骤, `step.status` 来自订单实际进度. `openStage` 只切换视图. 当详情同时展示明细和历史时, 在 `#headerTab` 中使用 `<nz-tabs nzSize="small">` 切换, 保留订单与视图参数. 需要区分同一订单的详情和编辑时, 核实 `reuse-tab[geexTabs]` / `titleRender` 和路由 `data.pageIcon` 的支持情况. 复核长标题省略后的悬停全名. 开发模式支持区域提示时按住 Alt 悬停, 单元格保留业务提示. [NG-ZORRO Steps](https://ng.ant.design/components/steps/en)

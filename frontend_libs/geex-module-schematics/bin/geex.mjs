@@ -37,6 +37,8 @@ export function buildInvocation(argv, resolvedCollection = collection, dependenc
   geex check [--schema <file|url>] [--write] [--json]
                                              Check modules and GraphQL, optionally regenerate clients
   geex test [--dry-run] [--json]             Run the isolated server and admin tests
+  geex skills <init|sync|check> [--dry-run] [--json]
+                                             Install, update or verify repository skills
   geex generate <contract.json> [--dry-run]
   geex add <name> [--path=src/app/modules] [--force]
   geex sync [<name>|--all] [--path=src/app/modules] [--force]
@@ -105,7 +107,7 @@ export function runCli(argv, dependencies = {}) {
 
 if (isExecutedAsCli()) {
   const args = process.argv.slice(2);
-  if (["init", "dev", "doctor", "check", "test"].includes(args[0])) {
+  if (["init", "dev", "doctor", "check", "test", "skills"].includes(args[0])) {
     const { runProject } = await import("./project.mjs");
     process.exitCode = await runProject(args);
   } else {
