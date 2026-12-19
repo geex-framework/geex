@@ -114,15 +114,18 @@ namespace Geex.Extensions.Identity.Core.Entities
             if (!OrgCodes.Contains(entity.Code))
             {
                 OrgCodes.Add(entity.Code);
-                AddDomainEvent(new UserOrgChangedEvent(Id, [.. OrgCodes]));
+                NotifyOrgChange();
             }
         }
 
         public void AssignOrgs(params IEnumerable<string> orgs)
         {
             OrgCodes = orgs.Distinct().ToList();
-            AddDomainEvent(new UserOrgChangedEvent(Id, [.. OrgCodes]));
+            NotifyOrgChange();
         }
+
+        private void NotifyOrgChange() =>
+            AddDomainEvent(new UserOrgChangedEvent(Id, [.. OrgCodes]) { TenantCode = TenantCode ?? string.Empty });
 
         public void AssignRoles(params IEnumerable<string> roles)
         {

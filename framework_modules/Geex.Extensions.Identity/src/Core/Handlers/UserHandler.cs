@@ -170,6 +170,7 @@ namespace Geex.Extensions.Identity.Core.Handlers
         /// <exception cref="NotImplementedException"></exception>
         public virtual async Task Handle(UserOrgChangedEvent notification, CancellationToken cancellationToken)
         {
+            using var tenant = notification.TenantCode is { } code ? Uow.ServiceProvider.GetService<ICurrentTenant>()?.Change(code) : null;
             var user = Uow.Query<User>().GetById(notification.UserId);
             if (user != null)
             {
@@ -185,6 +186,7 @@ namespace Geex.Extensions.Identity.Core.Handlers
         /// <returns></returns>
         public virtual Task Handle(OrgCodeChangedEvent notification, CancellationToken cancellationToken)
         {
+            using var tenant = Uow.ServiceProvider.GetService<ICurrentTenant>()?.Change(notification.TenantCode ?? string.Empty);
             var users = Uow.Query<IUser>().InTenant(notification.TenantCode).Where(x => x.OrgCodes.Contains(notification.OldOrgCode)).ToList();
             foreach (var user in users)
             {

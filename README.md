@@ -48,6 +48,7 @@ v11 完整项目模板随仓库提供后端/数据访问/GraphQL/授权/管理�
 - 登录后再加载 `activeSettings` / `usersCache` / `rolesCache` / `orgsCache`. 登录前的 `checkTenant` 返回 `TenantCheckResult`, 只提供 `code` / `name` / `isEnabled`. 更新选择集并按宿主 Schema 重新生成客户端. 本次访问规则变更无需迁移存量数据.
 - 租户过滤对全部身份生效. 宿主只匹配空租户数据. Superadmin 使用同一登录入口, 登录时不要求账号归属与所选租户相同. 切换时先退出, 在登录页选定目标租户再登录. `currentUser` 返回登录身份, `users` 和 `usersCache` 返回当前租户的用户.
 - `fixUserOrg` 由 Superadmin 在目标租户内执行. 宿主和租户的普通用户采用相同的组织成员规则. 发起审批需使用当前租户的成员账号.
+- [Identity](framework_modules/Geex.Extensions.Identity/src/IdentityModule.cs) 自动发现已加载模块中实现 [IOrgFilteredEntity](framework_modules/Geex.Extensions.Identity/src/Abstractions/IOrgFilteredEntity.cs) 的具体实体. 组织移动或改码时, Identity 在同一事务内按租户和旧编码精确更新成员及这些实体的组织引用. 下游实体需提供可读写的 `string? OrgCode { get; set; }` 并重新编译. 组织归属通过 `ITenantFilteredEntity` 区分租户. 若匹配旧编码的实体缺少租户契约, 则本次改码失败并回滚. 已失效的历史引用需按租户和实际组织归属另行核对修正.
 - 审批模板按租户和可见组织过滤, 无组织的模板在本租户共享. 模板项目的示例订单与交易按租户隔离. 升级前按实际归属为存量租户模板和业务订单补齐 `TenantCode`, 核对关联人员/流程/交易. 空租户编码归宿主.
 
 - 授权主体为用户或角色. 读取权限时改用 `IRbacEnforcer.GetPermissions(subject)`. 存量主体为 `*` 的策略不再生效, 升级前请核对需要保留的权限并通过角色或用户分配. 超级管理员的判定方式不变. 用户权限详情移除 `global` 字段.

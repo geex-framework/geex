@@ -41,6 +41,8 @@
 
 `ApprovalFlowTemplate` 按当前租户及可见组织过滤. 未指定组织的模板在本租户内共享. 指定组织后, 维护人和已指定的节点参与人须属于该组织. 当用户套用指定组织的模板时, 流程应沿用模板组织. 若关联对象或流程指定了其他组织, 则服务端应拒绝发起.
 
+`ApprovalFlowTemplate` 和 `ApprovalFlow` 实现 `IOrgFilteredEntity` 和 `ITenantFilteredEntity`, 由 [Identity](../Geex.Extensions.Identity/src/IdentityModule.cs) 自动发现. 当组织移动或改码时, Identity 在同一工作单元内按每个受影响组织的租户和原编码更新模板及所有状态流程的 `OrgCode`. 无组织的共享模板保持原样.
+
 升级前按实际归属为存量租户模板补齐 `TenantCode`, 并核对 `OrgCode` 和节点人员. 空租户编码归宿主. 跨租户复用相同流程时, 在各租户内分别配置模板及人员.
 
 前端 `StartApprovalFlowService.open(context)` 接受标题/提示/实体上下文/预选模板及创建回调. 弹窗内完成模板筛选/表单填写/创建结果, 按模板保留返回上一步的草稿. 业务页面通过 `approvalFlowByEntity` 查询 `ArchivedAt` 为空的流程, 然后进入审批事项详情. 审批事项列表通过 `QueryApprovalFlowRequest.Status` 和 `Archived` 分别筛选流程结果与归档情况.
