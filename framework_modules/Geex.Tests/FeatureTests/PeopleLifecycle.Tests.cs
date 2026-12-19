@@ -11,6 +11,7 @@ using Geex.Extensions.Identity.Core.Entities;
 using Geex.Extensions.Identity.Requests;
 using Geex.MultiTenant;
 using Microsoft.Extensions.DependencyInjection;
+using MongoDB.Driver;
 using Shouldly;
 
 namespace Geex.Tests.FeatureTests;
@@ -309,17 +310,28 @@ public sealed class PeopleLifecycleTests(TestApplicationFactory factory) : Tests
     public async Task TransactionFailureRollsBackEveryImportedRow()
     {
         var rows = new List<UserImportRow> { Row(2), Row(3) };
+        string winnerId;
         using (var scope = ScopedService.CreateScope())
         {
             var uow = scope.ServiceProvider.GetRequiredService<IUnitOfWork>();
             var result = await uow.Request(new ImportUsersRequest { Rows = rows });
             result.CreatedCount.ShouldBe(2);
-            uow.DbContext.PersistingTransaction += _ => throw new InvalidOperationException("simulated persistence failure");
-            await Should.ThrowAsync<InvalidOperationException>(async () => await uow.SaveChanges());
+            using var winner = RootService.CreateScope();
+            var other = winner.ServiceProvider.GetRequiredService<IUnitOfWork>();
+            winnerId = other.Create(new CreateUserRequest { Username = rows[1].Username, Password = rows[1].Password }).Id;
+            await other.SaveChanges();
+
+            var failure = await Should.ThrowAsync<MongoException>(() => uow.SaveChanges());
+            if (failure is MongoCommandException command)
+                command.Code.ShouldBe(112);
+            else
+                failure.ShouldBeOfType<MongoBulkWriteException<User>>().WriteErrors.Single().Category.ShouldBe(ServerErrorCategory.DuplicateKey);
+            uow.DbContext.Session.IsInTransaction.ShouldBeFalse();
         }
         using var read = ScopedService.CreateScope();
         var names = rows.Select(x => x.Username).ToList();
-        read.ServiceProvider.GetRequiredService<IUnitOfWork>().Query<User>().Any(x => names.Contains(x.Username)).ShouldBeFalse();
+        var saved = read.ServiceProvider.GetRequiredService<IUnitOfWork>().Query<User>().Where(x => names.Contains(x.Username));
+        saved.Single().Id.ShouldBe(winnerId);
     }
 
     [Fact]

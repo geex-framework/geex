@@ -2,13 +2,38 @@
 
 `IUnitOfWork.SaveChanges()` 和底层的 `DbContext.SaveChanges()` 使用工作单元中首次读取的实体快照. 按实体需要选择字段合并或整条记录的版本校验.
 
+## 保存顺序
+
+一次跟踪保存分为准备和持久化两个阶段.
+
+1. 准备期间, Geex 工作单元先发布已排队的领域事件, 再按注册顺序执行一次 `PreSaveChanges`. 此后每轮先处理队列中的领域事件, 再处理尚未拦截的跟踪实例. 当事件队列为空且没有待拦截的实例时, 工作单元确定本次保存的实体集合.
+2. Geex 工作单元对集合中的每个 `IEntity` 异步执行一次 `Validate(cancellation)`. 全部校验通过后, 框架按最终状态准备条件写入. 事件处理器新增的 `IRevisioned` 同样获得首个版本, 事件处理器加载并修改的版本实体同样检查旧版本.
+3. 持久化期间, 工作单元执行延迟删除, 再按已确定的集合写入. 无事务环境下, 版本写入所需的事务检查先于延迟删除.
+
+例如, A 的保存钩子发布事件, 处理器挂接 B, B 的钩子又发布事件修改 A. 本次保存只调用一次 A 的各个钩子, 并用修改后的 A 校验和计算差异. 同一 ID 的替换实例独立参与拦截.
+
+校验可以查询其他记录. 若在确定集合后新增待写入的实体, 或分离/替换集合中的实例, 则工作单元应抛出 `InvalidOperationException`.
+
+## 保存扩展迁移
+
+Geex 11 移除了 `DbContext.PersistingTransaction`. 升级时移除该事件的订阅, 按业务目的迁移回调并重新编译调用方.
+
+| 业务目的 | 推荐入口 |
+| --- | --- |
+| 校验最终状态 | 在实体的 `Validate(cancellation)` 中只读检查. 例如 [User](../../../Geex.Extensions.Identity/src/Core/Entities/User.cs) 仅在新建时复查同租户其他账号的手机号. |
+| 同步关联数据 | 在实体方法/保存拦截/领域事件处理器中使用同一工作单元跟踪新增和删除. 需要一起成功时, 在登记领域事件时设置 `work.DbContext.RequireDomainEventSuccess = true`. 该工作单元需要事务支持, 领域事件失败会阻止保存. |
+| 保存成功后刷新缓存 | 使用 `AfterSave(key, action)` 关联下一次保存. 若动作直接属于已开启的事务, 则使用 `AfterCommit(key, action)`. 显式事务内的多次保存共用外层提交时点. |
+| 回滚时丢弃模块内待处理状态 | 订阅 `TransactionAborted`. 工作单元通过 `AbortTransactionAsync` 完成回滚时通知订阅者. 普通持久化内部的中间重试不会触发此通知. |
+
+[角色与权限](../../../Geex.Extensions.Authorization/src/Core/TransactionalRoleAssignments.cs) 按规则类型和授权对象合并本批次的变更, 在领域事件中比较已有规则和期望规则. 工作单元只新增缺少的规则并删除失效的规则. 未变化的记录保留原 ID, 存量数据无需批量迁移. 权限缓存随保存登记, 在事务提交后刷新.
+
 ## 普通实体
 
 保存时比较快照与本地实体的持久化字段. 如果数据库中的 `ModifiedOn` 更新, 框架比较数据库和本地各自改动的字段. 不同字段可合并. 同一字段有不同改动时抛出 `OptimisticConcurrencyException`, 其中的 `ConflictingFields` 包含字段名及其原值/本地值/数据库值.
 
 跟踪保存通过 `DbContext.Collection<T>()` 为每个根类型选择集合, 同一组的并发读取和写入使用该集合. 已加载的基类实体通过 `CastEntity<TChild>()` 转换后保留原始快照. 条件更新也校验原 BSON 类型, 在同一条更新中写入新类型和业务字段.
 
-当 `SaveChanges()` 自行开启事务, 只保存普通实体且没有 `PersistingTransaction` 回调时, 写入或提交遇到明确的 `TransientTransactionError` 会在新事务中重试整次保存, 总计最多三次. `PreSaveChanges` 在这组尝试前执行一次. 提交成功后更新快照并执行 `AfterCommit` 回调. 提交结果未知时仅重试提交. 对显式或已开启的事务, 以及参与实体保存钩子或版本校验的工作单元, 调用方应在失败后按业务语义重新建立工作单元.
+当持久化阶段自行开启事务且本次保存没有实体保存拦截或版本控制时, 写入或提交遇到明确的 `TransientTransactionError` 会在新事务中重试持久化, 总计最多三次. 各次尝试共用准备阶段确定的集合, 领域事件/`PreSaveChanges`/校验都只处理一次. 提交成功后更新快照并执行 `AfterCommit` 回调. 提交结果未知时仅重试提交. 对显式事务/准备期间已开启的事务/涉及保存拦截或版本校验的工作单元, 调用方应在失败后按业务语义重新建立工作单元.
 
 ## 给跟踪更新追加条件
 

@@ -10,6 +10,7 @@ using Geex.Extensions.Authorization.Events;
 using Geex.Extensions.Authorization.Gql.Types;
 using Geex.Extensions.Authorization.Requests;
 using Geex.MultiTenant;
+using MediatX;
 using MongoDB.Driver;
 
 namespace Geex.Extensions.Authorization.Core;
@@ -19,13 +20,17 @@ public sealed class TransactionalRoleAssignments
     private readonly IUnitOfWork _uow;
     private readonly IRbacEnforcer _enforcer;
     private readonly Dictionary<(string Type, string Subject), CasbinRule[]> _pending = new();
+    private readonly HashSet<(string Type, string Subject)> _changed = new();
 
     public TransactionalRoleAssignments(IUnitOfWork uow, IRbacEnforcer enforcer)
     {
         _uow = uow;
         _enforcer = enforcer;
-        uow.DbContext.PersistingTransaction += Persist;
-        uow.DbContext.TransactionAborted += _pending.Clear;
+        uow.DbContext.TransactionAborted += () =>
+        {
+            _pending.Clear();
+            _changed.Clear();
+        };
     }
 
     public void Set(string userId, IEnumerable<string> roles)
@@ -33,10 +38,10 @@ public sealed class TransactionalRoleAssignments
         PermissionSubject.Require(userId);
         var roleIds = roles.Distinct().ToList();
         roleIds.ForEach(PermissionSubject.Require);
-        _pending[("g", userId)] = roleIds.Select(role => new CasbinRule
+        Stage("g", userId, roleIds.Select(role => new CasbinRule
         {
-            PType = "g", V0 = userId, V1 = role, CreatedOn = DateTimeOffset.UtcNow
-        }).ToArray();
+            PType = "g", V0 = userId, V1 = role
+        }).ToArray());
         InvalidateSessionsAfterSave([userId]);
     }
 
@@ -71,11 +76,11 @@ public sealed class TransactionalRoleAssignments
 
     private void Replace(string subject, AppPermission[] permissions)
     {
-        _pending[("p", subject)] = permissions.Select(permission => new CasbinRule
+        Stage("p", subject, permissions.Select(permission => new CasbinRule
         {
             PType = "p", V0 = subject, V1 = permission.Mod, V2 = permission.Obj,
-            V3 = permission.Field, CreatedOn = DateTimeOffset.UtcNow
-        }).ToArray();
+            V3 = permission.Field
+        }).ToArray());
         _uow.DbContext.DomainEvents.Enqueue(new PermissionChangedEvent(subject, permissions.Select(x => x.Value).ToArray()));
     }
 
@@ -120,28 +125,62 @@ public sealed class TransactionalRoleAssignments
             ? PermissionSubject.Sources(rules.Select(x => (x.V0, x.V2, x.V3))).Keys.ToList()
             : _enforcer.GetPermissions(roleId);
 
-    private async Task Persist(CancellationToken cancellationToken)
+    private void Stage(string type, string subject, CasbinRule[] rules)
     {
-        if (_pending.Count == 0) return;
         var context = _uow.DbContext;
-        if (!context.Session.IsInTransaction)
-            throw new InvalidOperationException("Role and permission assignments require a database transaction.");
-        var snapshot = _pending.ToArray();
-        var collection = context.Collection<CasbinRule>();
-        foreach (var ((type, subject), rules) in snapshot)
+        var key = (type, subject);
+        // A later event in the same save can supersede additions already attached by an earlier round.
+        if (_pending.TryGetValue(key, out var previous))
+            foreach (var rule in previous)
+                if (rule.Id != null && rule.ModifiedOn == default) context.Detach(rule);
+
+        _pending[key] = rules;
+        context.RequireDomainEventSuccess = true;
+        if (_changed.Count == 0) context.DomainEvents.Enqueue(new RoleAssignmentsChanged());
+        _changed.Add(key);
+    }
+
+    internal async Task ApplyChanges(CancellationToken cancellationToken)
+    {
+        var context = _uow.DbContext;
+        var subjects = _changed.Select(key => key.Subject).Distinct().ToList();
+        // Read without tracking. Legacy policy rows can have a default ModifiedOn, which signals an insert.
+        var stored = await context.Collection<CasbinRule>().Find(context.Session,
+                rule => subjects.Contains(rule.V0) && (rule.PType == "g" || rule.PType == "p"))
+            .ToListAsync(cancellationToken);
+        var bySubject = stored.ToLookup(rule => (rule.PType, rule.V0));
+        foreach (var key in _changed)
         {
-            await collection.DeleteManyAsync(context.Session,
-                x => x.PType == type && x.V0 == subject, cancellationToken: cancellationToken);
-            if (rules.Length != 0)
-                await collection.InsertManyAsync(context.Session, rules, cancellationToken: cancellationToken);
+            var additions = _pending[key].ToDictionary(RuleKey);
+            foreach (var rule in bySubject[key])
+                if (!additions.Remove(RuleKey(rule)))
+                    await _uow.Attach(rule).DeleteAsync(cancellationToken);
+            foreach (var rule in additions.Values) _uow.Attach(rule);
         }
-        context.AfterCommit(this, async () =>
+        _changed.Clear();
+
+        // Each explicit save can add subjects. Only the last saved snapshot belongs to this commit.
+        var saved = _pending.Keys.ToArray();
+        context.AfterSave(this, async () =>
         {
-            _pending.Clear();
-            if (snapshot.Any(x => x.Key.Type == "p"))
+            foreach (var key in saved)
+                if (!_changed.Contains(key)) _pending.Remove(key);
+            if (saved.Any(key => key.Type == "p"))
                 _enforcer.Reload();
             else
-                foreach (var entry in snapshot) await _enforcer.ReloadUserRoles(entry.Key.Subject);
+                foreach (var key in saved) await _enforcer.ReloadUserRoles(key.Subject);
         });
     }
+
+    private static (string, string, string, string, string) RuleKey(CasbinRule rule) =>
+        (rule.V1, rule.V2, rule.V3, rule.V4, rule.V5);
+}
+
+internal sealed record RoleAssignmentsChanged : IEvent;
+
+internal sealed class RoleAssignmentsChangedHandler(TransactionalRoleAssignments assignments)
+    : IEventHandler<RoleAssignmentsChanged>
+{
+    public Task Handle(RoleAssignmentsChanged notification, CancellationToken cancellationToken) =>
+        assignments.ApplyChanges(cancellationToken);
 }

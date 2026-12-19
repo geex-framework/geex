@@ -17,6 +17,7 @@ using Geex.Extensions.BlobStorage;
 using Geex.Extensions.Identity.Requests;
 using Geex.MultiTenant;
 using Geex.Storage;
+using Geex.Validation;
 
 using Microsoft.AspNetCore.Identity;
 using Microsoft.Extensions.DependencyInjection;
@@ -66,18 +67,17 @@ namespace Geex.Extensions.Identity.Core.Entities
             UsernameScope = TenantCode ?? string.Empty;
             if (roles.Count > 0) AssignRoles(roles);
             if (orgs.Count > 0) AssignOrgs(orgs);
-            if (Username.IsValidPhoneNumber()) uow.DbContext.PersistingTransaction += CheckPhoneAtCommit;
         }
 
-        // 用户名为手机号的用户可能晚于另一笔已通过预检的注册提交. 仅按创建方向核对既有手机号.
-        private async Task CheckPhoneAtCommit(CancellationToken cancellation)
+        public override async Task<ValidationResult> Validate(CancellationToken cancellation = default)
         {
-            if (DbContext == null) return;
-            DbContext.PersistingTransaction -= CheckPhoneAtCommit;
+            // 创建预检后, 另一笔注册可能已提交. 已有用户名不限制后续的手机号变更.
+            if (ModifiedOn != default || !Username.IsValidPhoneNumber()) return ValidationResult.Success;
             var filter = Builders<User>.Filter.Where(TenantScope.For<User>(TenantCode)) &
-                         Builders<User>.Filter.Eq(u => u.PhoneNumber, Username);
-            if (await DbContext.Collection<User>().Find(DbContext.Session, filter).AnyAsync(cancellation))
-                throw new BusinessException(GeexExceptionType.ValidationFailed, message: IUserCreationValidator.UsernameUsedByPhone);
+                         Builders<User>.Filter.Where(u => u.Id != Id && u.PhoneNumber == Username);
+            return await DbContext.Collection<User>().Find(DbContext.Session, filter).AnyAsync(cancellation)
+                ? new ValidationResult(IUserCreationValidator.UsernameUsedByPhone, [nameof(Username)])
+                : ValidationResult.Success;
         }
 
         internal static void CheckReservedUsername(string username)

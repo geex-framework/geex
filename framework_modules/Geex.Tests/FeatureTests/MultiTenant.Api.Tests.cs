@@ -269,8 +269,11 @@ namespace Geex.Tests.FeatureTests
             var second = loser.ServiceProvider.GetRequiredService<IUnitOfWork>();
             first.Create(new CreateTenantRequest { Code = code, Name = "First" });
             second.Create(new CreateTenantRequest { Code = code, Name = "Second" });
-            // 让另一工作单元在业务校验后/索引写入前提交.
-            second.DbContext.PersistingTransaction += _ => first.SaveChanges();
+            // 先建立不含竞争记录的事务快照, 让唯一索引处理后提交的冲突.
+            await using var transaction = second.StartExplicitTransaction();
+            var tenants = second.DbContext.Collection<Tenant>();
+            (await tenants.Find(second.DbContext.Session, x => x.Code == code).AnyAsync()).ShouldBeFalse();
+            await first.SaveChanges();
             var conflict = await Should.ThrowAsync<MongoException>(() => second.SaveChanges());
             var http = RootService.GetRequiredService<Microsoft.AspNetCore.Http.IHttpContextAccessor>();
             var previous = http.HttpContext;
@@ -283,6 +286,7 @@ namespace Geex.Tests.FeatureTests
                 error.Code.ShouldBe("VALIDATION_ERROR");
                 error.Message.ShouldContain("租户编码已存在");
                 error.Message.ShouldNotContain("E11000");
+                (await tenants.Find(x => x.Code == code).SingleAsync()).Name.ShouldBe("First");
             }
             finally { http.HttpContext = previous; }
         }

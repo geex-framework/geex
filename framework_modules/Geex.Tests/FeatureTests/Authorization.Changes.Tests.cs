@@ -40,6 +40,133 @@ public class AuthorizationChangesTests(TestApplicationFactory factory) : TestsBa
     }
 
     [Fact]
+    public async Task ReassigningRolesAndPermissionsPreservesUnchangedRuleIds()
+    {
+        var (role, user, _) = await CreateMember();
+        using var scope = RootService.CreateScope();
+        var work = scope.ServiceProvider.GetRequiredService<IUnitOfWork>();
+        var rules = work.DbContext.Collection<CasbinRule>();
+        var membership = await rules.Find(x => x.PType == "g" && x.V0 == user).SingleAsync();
+        // Existing policies written directly by the adapter can lack a modification timestamp.
+        var existing = new CasbinRule
+        {
+            PType = "p", V0 = role, V1 = QueryUsers.Mod, V2 = QueryUsers.Obj, V3 = QueryUsers.Field,
+            CreatedOn = DateTimeOffset.UtcNow
+        };
+        await rules.InsertOneAsync(existing);
+
+        work.Query<IUser>().Single(x => x.Id == user).AssignRoles(role);
+        await work.Request(new AuthorizeRequest
+        {
+            Target = role, AuthorizeTargetType = AuthorizeTargetType.Role, AllowedPermissions = [QueryUsers, QueryRoles]
+        });
+        await work.SaveChanges();
+
+        (await rules.Find(x => x.PType == "g" && x.V0 == user).SingleAsync()).Id.ShouldBe(membership.Id);
+        var saved = await rules.Find(x => x.PType == "p" && x.V0 == role).ToListAsync();
+        saved.Count.ShouldBe(2);
+        saved.Single(x => x.V3 == QueryUsers.Field && x.V2 == QueryUsers.Obj).Id.ShouldBe(existing.Id);
+        saved.ShouldContain(x => x.V3 == QueryRoles.Field && x.V2 == QueryRoles.Obj);
+    }
+
+    [Fact]
+    public async Task LastGrantWinsAcrossSavesAndCacheWaitsForCommit()
+    {
+        var (role, user, _) = await CreateMember();
+        using var scope = RootService.CreateScope();
+        var work = scope.ServiceProvider.GetRequiredService<IUnitOfWork>();
+        var enforcer = scope.ServiceProvider.GetRequiredService<IRbacEnforcer>();
+        var db = work.DbContext;
+        var rules = db.Collection<CasbinRule>();
+        Task Set(params AppPermission[] permissions) => work.Request(new AuthorizeRequest
+        {
+            Target = role, AuthorizeTargetType = AuthorizeTargetType.Role, AllowedPermissions = [.. permissions]
+        });
+
+        await using (work.StartExplicitTransaction())
+        {
+            await Set(QueryUsers);
+            await Set(QueryRoles);
+            await work.SaveChanges();
+            (await rules.Find(db.Session, x => x.PType == "p" && x.V0 == role).SingleAsync()).V2.ShouldBe(QueryRoles.Obj);
+            await Set();
+            await work.SaveChanges();
+            (await rules.Find(db.Session, x => x.PType == "p" && x.V0 == role).AnyAsync()).ShouldBeFalse();
+            await Set(QueryUsers);
+            await work.SaveChanges();
+            enforcer.Enforce(user, QueryUsers).ShouldBeFalse();
+            (await rules.Find(x => x.PType == "p" && x.V0 == role).AnyAsync()).ShouldBeFalse();
+            await Set(QueryRoles);
+            await work.CommitExplicitTransaction();
+        }
+
+        (await rules.Find(x => x.PType == "p" && x.V0 == role).SingleAsync()).V2.ShouldBe(QueryUsers.Obj);
+        enforcer.Enforce(user, QueryUsers).ShouldBeTrue();
+        enforcer.Enforce(user, QueryRoles).ShouldBeFalse();
+
+        await work.SaveChanges();
+        (await rules.Find(x => x.PType == "p" && x.V0 == role).SingleAsync()).V2.ShouldBe(QueryRoles.Obj);
+        enforcer.Enforce(user, QueryUsers).ShouldBeFalse();
+        enforcer.Enforce(user, QueryRoles).ShouldBeTrue();
+    }
+
+    [Fact]
+    public async Task LaterSaveHookCanReplaceAnAlreadyPreparedGrant()
+    {
+        var (role, user, _) = await CreateMember();
+        using var scope = RootService.CreateScope();
+        var work = scope.ServiceProvider.GetRequiredService<IUnitOfWork>();
+        Task Set(AppPermission grant) => work.Request(new AuthorizeRequest
+        {
+            Target = role, AuthorizeTargetType = AuthorizeTargetType.Role, AllowedPermissions = [grant]
+        });
+        await Set(QueryUsers);
+        work.PreSaveChanges += () => Set(QueryRoles);
+        await work.SaveChanges();
+
+        var rules = work.DbContext.Collection<CasbinRule>();
+        (await rules.Find(x => x.PType == "p" && x.V0 == role).SingleAsync()).V2.ShouldBe(QueryRoles.Obj);
+        var enforcer = scope.ServiceProvider.GetRequiredService<IRbacEnforcer>();
+        enforcer.Enforce(user, QueryUsers).ShouldBeFalse();
+        enforcer.Enforce(user, QueryRoles).ShouldBeTrue();
+    }
+
+    [Fact]
+    public async Task ClearingMembershipDuringSaveEnlistsTheChangeInATransaction()
+    {
+        var (_, user, _) = await CreateMember();
+        using var scope = RootService.CreateScope();
+        var work = scope.ServiceProvider.GetRequiredService<IUnitOfWork>();
+        var member = work.Query<IUser>().Single(x => x.Id == user);
+        var rules = work.DbContext.Collection<CasbinRule>();
+        work.PreSaveChanges += () =>
+        {
+            member.AssignRoles([]);
+            return Task.CompletedTask;
+        };
+        await work.SaveChanges();
+        (await rules.Find(x => x.PType == "g" && x.V0 == user).AnyAsync()).ShouldBeFalse();
+        using var read = RootService.CreateScope();
+        read.ServiceProvider.GetRequiredService<IUnitOfWork>().Query<IUser>().Single(x => x.Id == user).RoleIds.ShouldBeEmpty();
+    }
+
+    [Fact]
+    public async Task MembershipRequiresTransactionsEvenWhenRemovingAllRoles()
+    {
+        var (role, user, _) = await CreateMember();
+        using var other = RootService.CreateScope();
+        var unsupported = other.ServiceProvider.GetRequiredService<IUnitOfWork>();
+        unsupported.DbContext.SupportTransaction = false;
+        unsupported.Query<IUser>().Single(x => x.Id == user).AssignRoles([]);
+        await Should.ThrowAsync<InvalidOperationException>(() => unsupported.SaveChanges());
+        using var read = RootService.CreateScope();
+        var check = read.ServiceProvider.GetRequiredService<IUnitOfWork>();
+        var rules = check.DbContext.Collection<CasbinRule>();
+        (await rules.Find(x => x.PType == "g" && x.V0 == user).SingleAsync()).V1.ShouldBe(role);
+        check.Query<IUser>().Single(x => x.Id == user).RoleIds.ShouldBe([role]);
+    }
+
+    [Fact]
     public async Task WildcardSubjectCannotGrantAccessEvenFromStoredRules()
     {
         var (roleId, userId, username) = await CreateMember();

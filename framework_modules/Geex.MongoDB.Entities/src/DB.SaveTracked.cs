@@ -13,18 +13,18 @@ namespace MongoDB.Entities;
 public static partial class DB
 {
     internal static async Task<IBulkWriteResult> SaveTrackedAsync<T>(IEnumerable<IEntityBase> tracked,
-        Dictionary<IEntityBase, TrackedSaveContext> writes, DbContext context, CancellationToken cancellation,
+        Dictionary<IEntityBase, TrackedSaveContext> contexts, DbContext context, CancellationToken cancellation,
         bool deferOrdinarySnapshots) where T : IEntityBase
     {
         var collection = context.Collection<T>();
-        if (writes.Count == 0)
+        if (contexts.Count == 0)
             return await SaveBatchAsync(tracked.Cast<T>(), context, cancellation, runInterceptors: false,
                 targetCollection: collection, updateSnapshot: !deferOrdinarySnapshots);
         var ordinary = new List<T>();
         var conditional = new List<TrackedSaveContext>();
         foreach (var entity in tracked)
         {
-            if (!writes.TryGetValue(entity, out var write)) ordinary.Add((T)entity);
+            if (!contexts.TryGetValue(entity, out var write) || !write.RequiresConditionalWrite) ordinary.Add((T)entity);
             else if (write.NeedsWrite) conditional.Add(write);
         }
         var result = await SaveBatchAsync(ordinary, context, cancellation, runInterceptors: false,

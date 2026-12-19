@@ -62,6 +62,24 @@ public sealed class IdentityIdentifierTests(TestApplicationFactory factory) : Te
     }
 
     [Fact]
+    public async Task SavingAnExistingUserDoesNotRecheckALaterPhoneAssignment()
+    {
+        var phone = Phone();
+        using var scope = RootService.CreateScope();
+        var work = scope.ServiceProvider.GetRequiredService<IUnitOfWork>();
+        var named = work.Create(new CreateUserRequest { Username = phone, Password = Password });
+        await work.SaveChanges();
+        var contact = await Create(phone: phone);
+        named.Nickname = Code();
+        await work.SaveChanges();
+
+        using var read = RootService.CreateScope();
+        var users = read.ServiceProvider.GetRequiredService<IUnitOfWork>().Query<IUser>();
+        users.Single(x => x.Id == named.Id).Nickname.ShouldBe(named.Nickname);
+        users.Single(x => x.PhoneNumber == phone).Id.ShouldBe(contact);
+    }
+
+    [Fact]
     public async Task UsernameIsCreateOnlyAndUnknownEditInputDoesNotChangeTheAccount()
     {
         var original = Code();

@@ -15,6 +15,7 @@ using MongoDB.Bson;
 using MongoDB.Bson.Serialization;
 using MongoDB.Driver;
 using MongoDB.Driver.Core.Clusters;
+using MongoDB.Entities.Core.Comparers;
 using MongoDB.Entities.Exceptions;
 using MongoDB.Entities.Interceptors;
 using MongoDB.Entities.Utilities;
@@ -587,76 +588,118 @@ namespace MongoDB.Entities
             (_changedRevisions ??= new(ReferenceEqualityComparer.Instance)).Add(entity);
         }
 
+        internal virtual Task ProcessPendingChangesAsync(CancellationToken cancellation) => Task.CompletedTask;
+
         /// <summary>Runs once after business changes, before write preparation or retries.</summary>
         protected virtual Task BeforeTrackedWritesAsync(CancellationToken cancellation) => Task.CompletedTask;
 
-        private bool IsCurrent(IEntityBase entity) =>
-            MemoryDataCache[entity.GetType()].TryGetValue(entity.Id, out var tracked) && ReferenceEquals(entity, tracked);
+        internal virtual Task ValidateTrackedEntitiesAsync(IEnumerable<IEntityBase> entities, CancellationToken cancellation)
+            => Task.CompletedTask;
 
-        private async Task<Dictionary<IEntityBase, TrackedSaveContext>> RunTrackedSaveInterceptorsAsync()
+        internal virtual Task PersistDeferredDeletesAsync(CancellationToken cancellation) => Task.CompletedTask;
+
+        private sealed record PreparedSave(
+            Dictionary<Type, Dictionary<string, IEntityBase>> Groups,
+            Dictionary<IEntityBase, TrackedSaveContext> Contexts)
         {
-            var visited = new HashSet<IEntityBase>(ReferenceEqualityComparer.Instance);
-            var guarded = new Dictionary<IEntityBase, TrackedSaveContext>(ReferenceEqualityComparer.Instance);
+            internal IEnumerable<IEntityBase> Entities => Groups.Values.SelectMany(group => group.Values);
+        }
+
+        private async Task<Dictionary<IEntityBase, TrackedSaveContext>> RunTrackedSaveInterceptorsAsync(CancellationToken cancellation)
+        {
+            var contexts = new Dictionary<IEntityBase, TrackedSaveContext>(ReferenceEqualityComparer.Instance);
             while (true)
             {
-                var pending = MemoryDataCache.TypedCacheDictionary.Values.SelectMany(group => group.Values)
-                    .Where(entity => entity is (ISaveIntercepted or IRevisioned) && !visited.Contains(entity)).ToArray();
-                var visitedBefore = visited.Count;
-                foreach (var entity in pending)
+                cancellation.ThrowIfCancellationRequested();
+                await ProcessPendingChangesAsync(cancellation);
+                var pending = MemoryDataCache.TypedCacheDictionary.Values.SelectMany(group => group)
+                    .Where(item => item.Value is (ISaveIntercepted or IRevisioned) && !contexts.ContainsKey(item.Value))
+                    .ToArray();
+                if (pending.Length == 0) return contexts;
+
+                // Hooks may query inside the transaction. Plain validation must not start a snapshot.
+                if (SupportTransaction && !Session.IsInTransaction && !IsInExplicitTransaction)
+                    Session.StartTransaction();
+                foreach (var (key, entity) in pending)
                 {
-                    if (!IsCurrent(entity) || !visited.Add(entity)) continue;
+                    var tracked = MemoryDataCache[entity.GetType()];
+                    if (!ReferenceEquals(tracked.GetValueOrDefault(key), entity)) continue;
                     DbDataCache[entity.GetType()].TryGetValue(entity.Id, out var original);
-                    var save = new TrackedSaveContext(entity, original);
-                    if (entity is ISaveIntercepted intercepted)
-                    {
-                        await intercepted.InterceptOnSave(original);
-                        if (!IsCurrent(entity)) continue;
-                        await intercepted.InterceptOnSave(original, save);
-                    }
-                    if (entity is IRevisioned || save.HasFilters) guarded.Add(entity, save);
+                    var context = new TrackedSaveContext(entity, original);
+                    if (!contexts.TryAdd(entity, context) || entity is not ISaveIntercepted intercepted) continue;
+                    await intercepted.InterceptOnSave(original);
+                    if (!ReferenceEquals(tracked.GetValueOrDefault(key), entity)) continue;
+                    await intercepted.InterceptOnSave(original, context);
                 }
-                if (visited.Count == visitedBefore) break;
             }
-            return guarded;
         }
 
-        private void PrepareTrackedWrites(Dictionary<IEntityBase, TrackedSaveContext> guarded)
+        private async Task<PreparedSave> PrepareSaveChangesAsync(CancellationToken cancellation)
         {
-            // A later business hook can still edit or detach a previously visited entity.
-            foreach (var (entity, save) in guarded)
+            var contexts = await RunTrackedSaveInterceptorsAsync(cancellation);
+            // Tracking keys can differ from the final ID, e.g. when assigning a fixed ID after Attach.
+            var groups = MemoryDataCache.TypedCacheDictionary.Where(group => !group.Value.IsEmpty)
+                .ToDictionary(group => group.Key, group => new Dictionary<string, IEntityBase>(group.Value));
+            var save = new PreparedSave(groups, contexts);
+            await BeforeTrackedWritesAsync(cancellation);
+            await ValidateTrackedEntitiesAsync(save.Entities, cancellation);
+            EnsurePreparedGroups(groups);
+            foreach (var entity in save.Entities)
             {
-                if (!IsCurrent(entity)) continue;
-                save.PrepareWrite(entity is IRevisioned revisioned && _changedRevisions?.Contains(revisioned) == true);
-                if (save.NeedsWrite && save.Type.RevisionElementName is { } revisionField)
-                    RevisionSaveInterceptor.InterceptOnSave(save, revisionField, Session.IsInTransaction);
+                if (entity is not (ISaveIntercepted or IRevisioned)) continue;
+                if (!contexts.TryGetValue(entity, out var context))
+                    throw new InvalidOperationException($"{entity.GetType().Name} [{entity.Id}] has no tracked save context.");
+                if (!context.RequiresConditionalWrite) continue;
+                context.PrepareWrite(entity is IRevisioned revisioned && _changedRevisions?.Contains(revisioned) == true);
+                if (context.NeedsWrite && context.Type.RevisionElementName is { } revisionField)
+                    RevisionSaveInterceptor.InterceptOnSave(context, revisionField, Session.IsInTransaction);
+            }
+            return save;
+        }
+
+        private void EnsurePreparedGroups(Dictionary<Type, Dictionary<string, IEntityBase>> groups)
+        {
+            foreach (var (root, tracked) in MemoryDataCache.TypedCacheDictionary)
+            {
+                var prepared = groups.GetValueOrDefault(root) ?? [];
+                if (prepared.Any(item => !ReferenceEquals(tracked.GetValueOrDefault(item.Key), item.Value)))
+                    throw new InvalidOperationException($"A tracked {root.Name} was detached or replaced after save preparation.");
+                if (tracked.Count == prepared.Count) continue;
+
+                // Validation queries may track additional documents, but cannot add work to this save.
+                foreach (var (key, entity) in tracked)
+                {
+                    if (prepared.ContainsKey(key)) continue;
+                    if (!DbDataCache[root].TryGetValue(entity.Id, out var original) ||
+                        entity is IRevisioned revisioned && _changedRevisions?.Contains(revisioned) == true ||
+                        !BsonDataDiffer.DiffEntity(DB.GetCacheInfo(entity.GetType()), original, entity).AreEqual)
+                        throw new InvalidOperationException($"{entity.GetType().Name} [{entity.Id}] was added to the write set after save preparation.");
+                }
             }
         }
 
-        private async Task<MergedBulkWriteResult> WriteTrackedGroupsAsync(Dictionary<IEntityBase, TrackedSaveContext> writes,
+        private async Task<MergedBulkWriteResult> WriteTrackedGroupsAsync(PreparedSave save,
             bool deferOrdinarySnapshots, CancellationToken cancellation)
         {
             var result = new MergedBulkWriteResult();
-            foreach (var (rootType, group) in MemoryDataCache.TypedCacheDictionary)
+            foreach (var (rootType, group) in save.Groups)
             {
-                if (group.IsEmpty) continue;
                 var task = (Task<IBulkWriteResult>)SaveTrackedMethod.MakeGenericMethodFast(rootType)
-                    .Invoke(null, [group.Values, writes, this, cancellation, deferOrdinarySnapshots])!;
+                    .Invoke(null, [group.Values, save.Contexts, this, cancellation, deferOrdinarySnapshots])!;
                 result += await task.ConfigureAwait(false);
             }
             return result;
         }
 
-        private async Task<MergedBulkWriteResult> WriteOrdinaryWithRetryAsync(CancellationToken cancellation)
+        private async Task<MergedBulkWriteResult> WriteOrdinaryWithRetryAsync(PreparedSave save, CancellationToken cancellation)
         {
-            var inserts = MemoryDataCache.TypedCacheDictionary.Values.SelectMany(group => group.Values)
-                .Where(entity => entity.ModifiedOn == default).ToArray();
-            Dictionary<IEntityBase, TrackedSaveContext> writes = new(ReferenceEqualityComparer.Instance);
+            var inserts = save.Entities.Where(entity => entity.ModifiedOn == default).ToArray();
             for (var attempt = 1; ; attempt++)
             {
                 MergedBulkWriteResult result;
                 try
                 {
-                    result = await WriteTrackedGroupsAsync(writes, true, cancellation);
+                    result = await WriteTrackedGroupsAsync(save, true, cancellation);
                     await CommitMongoTransactionAsync(cancellation);
                 }
                 catch (MongoException ex) when (ex.HasErrorLabel("TransientTransactionError") && !ex.HasErrorLabel("UnknownTransactionCommitResult"))
@@ -671,10 +714,28 @@ namespace MongoDB.Entities
                 }
 
                 foreach (var (rootType, groupResult) in result.Results)
-                    if (groupResult.IsAcknowledged) UpdateDbDataCache(MemoryDataCache[rootType].Values, rootType);
+                    if (groupResult.IsAcknowledged) UpdateDbDataCache(save.Groups[rootType].Values, rootType);
                 await RunAfterCommitAsync();
                 return result;
             }
+        }
+
+        private async Task<MergedBulkWriteResult> PersistChangesAsync(PreparedSave save, CancellationToken cancellation)
+        {
+            var ownsTransaction = SupportTransaction && !Session.IsInTransaction && !IsInExplicitTransaction;
+            if (ownsTransaction) Session.StartTransaction();
+            EnlistSaveCallbacks();
+            await PersistDeferredDeletesAsync(cancellation);
+            if (ownsTransaction && save.Contexts.Count == 0)
+                return await WriteOrdinaryWithRetryAsync(save, cancellation);
+
+            var result = await WriteTrackedGroupsAsync(save, false, cancellation);
+            _changedRevisions?.Clear();
+            if (Session.IsInTransaction && !IsInExplicitTransaction)
+                await CommitTransactionAsync(cancellation).ConfigureAwait(false);
+            else if (!SupportTransaction && !Session.IsInTransaction)
+                await RunAfterCommitAsync().ConfigureAwait(false);
+            return result;
         }
 
         /// <summary>
@@ -699,34 +760,10 @@ namespace MongoDB.Entities
                 }
             }
             MergedBulkWriteResult result;
-            var ownsTransaction = !Session.IsInTransaction && SupportTransaction && !IsInExplicitTransaction;
-
             try
             {
-                var hasInterceptors = MemoryDataCache.TypedCacheDictionary.Values
-                    .Any(group => group.Values.Any(entity => entity is ISaveIntercepted or IRevisioned));
-                // Save interceptors can depend on an active transaction. Plain validation should not
-                // establish a snapshot before the write or change how unique-index races are reported.
-                if (hasInterceptors && ownsTransaction) Session.StartTransaction();
-                var writes = hasInterceptors ? await RunTrackedSaveInterceptorsAsync() : null;
-                await BeforeTrackedWritesAsync(cancellation);
-                if (ownsTransaction && !Session.IsInTransaction) Session.StartTransaction();
-                EnlistSaveCallbacks();
-                if (ownsTransaction && PersistingTransaction == null && writes == null)
-                    result = await WriteOrdinaryWithRetryAsync(cancellation);
-                else
-                {
-                    if (writes != null) PrepareTrackedWrites(writes);
-                    if (PersistingTransaction != null)
-                        foreach (Func<CancellationToken, Task> callback in PersistingTransaction.GetInvocationList())
-                            await callback(cancellation);
-                    result = await WriteTrackedGroupsAsync(writes ?? new(ReferenceEqualityComparer.Instance), false, cancellation);
-                    _changedRevisions?.Clear();
-                    if (Session.IsInTransaction && !IsInExplicitTransaction)
-                        await CommitTransactionAsync(cancellation).ConfigureAwait(false);
-                    else if (!SupportTransaction && !Session.IsInTransaction)
-                        await RunAfterCommitAsync().ConfigureAwait(false);
-                }
+                var save = await PrepareSaveChangesAsync(cancellation);
+                result = await PersistChangesAsync(save, cancellation);
             }
             catch (Exception ex)
             {

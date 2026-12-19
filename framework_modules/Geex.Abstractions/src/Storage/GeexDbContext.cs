@@ -120,21 +120,19 @@ namespace Geex.Storage
             ThrowIfTransactionAborted();
             if (_requiredDomainEventSaveFailed)
                 throw new InvalidOperationException("要求领域事件成功的工作单元已失败, 请在新工作单元中重试.");
-            if (!RequireDomainEventSuccess) return await SaveChangesCore(cancellation);
             try
             {
-                if (!SupportTransaction)
-                    throw new InvalidOperationException("要求领域事件成功的保存需要数据库事务支持.");
-                if (!Session.IsInTransaction) Session.StartTransaction();
-                return await SaveChangesCore(cancellation);
+                if (RequireDomainEventSuccess) EnsureDomainEventTransaction();
+                await ProcessPendingChangesAsync(cancellation);
+                return await base.SaveChanges(cancellation);
             }
-            catch
+            catch when (RequireDomainEventSuccess)
             {
                 // 失败事件已经出队, 重试需要使用新的工作单元.
                 _requiredDomainEventSaveFailed = true;
                 if (Session.IsInTransaction)
                 {
-                    try { await Session.AbortTransactionAsync(CancellationToken.None); }
+                    try { await AbortTransactionAsync(CancellationToken.None); }
                     catch (Exception rollbackError)
                     {
                         ServiceProvider.GetService<ILogger<GeexDbContext>>()?.LogError(rollbackError,
@@ -145,20 +143,25 @@ namespace Geex.Storage
             }
         }
 
-        private async Task<MergedBulkWriteResult> SaveChangesCore(CancellationToken cancellation)
+        private void EnsureDomainEventTransaction()
         {
-            await PublishDomainEvents(cancellation);
-            return await base.SaveChanges(cancellation);
+            if (!SupportTransaction)
+                throw new InvalidOperationException("要求领域事件成功的保存需要数据库事务支持.");
+            if (!Session.IsInTransaction) Session.StartTransaction();
         }
 
-        private async Task PublishDomainEvents(CancellationToken cancellation)
+        internal override async Task ProcessPendingChangesAsync(CancellationToken cancellation)
         {
-            while (DomainEvents.TryDequeue(out var @event))
+            while (DomainEvents.Count != 0)
             {
+                cancellation.ThrowIfCancellationRequested();
+                var @event = DomainEvents.Dequeue();
                 try
                 {
                     if (RequireDomainEventSuccess)
                     {
+                        // A save hook or an earlier event can introduce the first required event.
+                        if (!Session.IsInTransaction) EnsureDomainEventTransaction();
                         if (Mediator == null) throw new InvalidOperationException("领域事件发布服务不可用.");
                         await Mediator.PublishRequired(@event, cancellation);
                     }
@@ -166,18 +169,16 @@ namespace Geex.Storage
                 }
                 catch (Exception ex)
                 {
-                    ServiceProvider.GetService<ILogger<GeexDbContext>>()?.LogError(ex, "Domain event failed to process: {event}", @event.ToJson());
+                    ServiceProvider.GetService<ILogger<GeexDbContext>>()?.LogError(ex,
+                        "Failed to process domain event {EventType}.", @event.GetType().FullName);
                     if (RequireDomainEventSuccess) throw;
                 }
             }
         }
 
-        protected override async Task BeforeTrackedWritesAsync(CancellationToken cancellation)
+        internal override async Task ValidateTrackedEntitiesAsync(IEnumerable<IEntityBase> entities, CancellationToken cancellation)
         {
-            // 保存钩子可能附加新实体. 校验本次写入的最终状态, 对数据库重试只执行一次.
-            await PublishDomainEvents(cancellation);
-            var entities = MemoryDataCache.TypedCacheDictionary.Values.SelectMany(group => group.Values).OfType<IEntity>().ToArray();
-            foreach (var entity in entities)
+            foreach (var entity in entities.OfType<IEntity>())
             {
                 cancellation.ThrowIfCancellationRequested();
                 var result = await entity.Validate(cancellation);
@@ -185,7 +186,10 @@ namespace Geex.Storage
                     throw new BusinessException(GeexExceptionType.ValidationFailed, null,
                         $"{result.ErrorMessage}{Environment.NewLine}{string.Join(",", result.MemberNames)}");
             }
+        }
 
+        internal override async Task PersistDeferredDeletesAsync(CancellationToken cancellation)
+        {
             foreach (var pending in _deferredDeletes) await pending.Delete(cancellation);
             _deferredDeletes.Clear();
         }

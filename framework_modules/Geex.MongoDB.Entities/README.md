@@ -19,6 +19,8 @@ await using (work.StartExplicitTransaction())
 
 When upgrading to Geex 11, check every explicit transaction for a commit on the successful path. After a rollback, retry with a new unit of work. If an operation requires atomic writes across documents, use a deployment with transaction support.
 
+See [tracked saves and optimistic concurrency](src/Documentation/OptimisticConcurrency.md) for the order of domain events, save hooks, validation, and revision checks. The [Geex 11 migration guide](src/Documentation/OptimisticConcurrency.md#保存扩展迁移) covers related writes, cache refreshes, and rollback notifications.
+
 ## Tracked timestamps
 
 BSON dates store a UTC instant at millisecond precision. A tracked `DateTimeOffset` change that preserves the same UTC millisecond leaves the stored value and revision unchanged. Values with identical clock readings and different offsets represent different instants. The change tracker persists the new instant.
