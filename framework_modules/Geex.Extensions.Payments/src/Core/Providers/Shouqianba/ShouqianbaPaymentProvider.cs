@@ -79,7 +79,6 @@ public class ShouqianbaPaymentProvider(ShouqianbaApiClient apiClient, Shouqianba
             {
                 OutTradeNo = payment.ClientSn,
                 ConfirmedStatus = PaymentStatusEnum.Failed,
-                FailureMessage = response.ErrorMessage ?? "收钱吧确认本次支付失败.",
             };
         }
         var accepted = pay ? response.ResultCode is "PAY_SUCCESS" or "PAY_IN_PROGRESS" : response.ResultCode == "PRECREATE_SUCCESS";

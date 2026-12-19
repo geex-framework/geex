@@ -29,7 +29,8 @@ public partial class PaymentsLifecycleTests
     public async Task MissingChannelSettingsDoNotRegisterPaymentOrReserveRefund(bool refund)
     {
         using var scope = ScopedService.CreateScope();
-        using var tenant = scope.ServiceProvider.GetRequiredService<ICurrentTenant>().Change(NextNo());
+        var tenant = NextNo();
+        using var context = scope.ServiceProvider.GetRequiredService<ICurrentTenant>().Change(tenant);
         var work = scope.ServiceProvider.GetRequiredService<IUnitOfWork>();
         var request = Charge() with { Provider = PaymentProviderEnum.Shouqianba };
         var reply = new LocalReply("{}");
@@ -42,8 +43,9 @@ public partial class PaymentsLifecycleTests
             await work.SaveChanges();
             var attempt = new CreatePaymentRefundRequest { ClientSn = payment.ClientSn, RefundRequestNo = NextNo(), Amount = 3m };
             await Should.ThrowAsync<BusinessException>(() => handler.Handle(attempt, default));
-            (await Read(payment.ClientSn)).ReservedRefundAmount.ShouldBe(0m);
+            (await Read(payment.ClientSn, tenant)).ReservedRefundAmount.ShouldBe(0m);
             using var check = ScopedService.CreateScope();
+            using var current = check.ServiceProvider.GetRequiredService<ICurrentTenant>().Change(tenant);
             check.ServiceProvider.GetRequiredService<IUnitOfWork>().Query<PaymentRefund>()
                 .Any(x => x.RefundRequestNo == attempt.RefundRequestNo).ShouldBeFalse();
         }
@@ -51,6 +53,7 @@ public partial class PaymentsLifecycleTests
         {
             await Should.ThrowAsync<BusinessException>(() => handler.Handle(request, default));
             using var check = ScopedService.CreateScope();
+            using var current = check.ServiceProvider.GetRequiredService<ICurrentTenant>().Change(tenant);
             check.ServiceProvider.GetRequiredService<IUnitOfWork>().Query<Payment>()
                 .Any(x => x.RequestNo == request.RequestNo).ShouldBeFalse();
         }
@@ -109,7 +112,7 @@ public partial class PaymentsLifecycleTests
         (await Notify(order: "REFUNDED")).Success.ShouldBeFalse();
         (await Notify(status: "FAIL_CANCELED")).Success.ShouldBeFalse();
         (await Notify(terminal: "another")).Success.ShouldBeFalse();
-        (await Read(payment.ClientSn)).Status.ShouldBe(closed ? PaymentStatusEnum.Closed : PaymentStatusEnum.Paying);
+        (await Read(payment.ClientSn, tenant)).Status.ShouldBe(closed ? PaymentStatusEnum.Closed : PaymentStatusEnum.Paying);
 
         var accepted = await Notify();
         accepted.Success.ShouldBeTrue();
@@ -117,7 +120,7 @@ public partial class PaymentsLifecycleTests
         (await Notify(terminal: "local")).Success.ShouldBeTrue();
         (await Notify(trade: "conflicting")).Success.ShouldBeFalse();
         (await provider.HandleRefundNotifyAsync(new DefaultHttpContext().Request)).Success.ShouldBeFalse();
-        var saved = await Read(payment.ClientSn);
+        var saved = await Read(payment.ClientSn, tenant);
         saved.Status.ShouldBe(closed ? PaymentStatusEnum.ReviewRequired : PaymentStatusEnum.Succeeded);
         saved.TransactionId.ShouldBe("trade");
         saved.PaidAt.HasValue.ShouldBe(!closed);
@@ -144,12 +147,12 @@ public partial class PaymentsLifecycleTests
         })));
         await ShouqianbaHandler(scope, query).Handle(new SyncPaymentRequest(payment.ClientSn), default);
         await work.SaveChanges();
-        (await Read(payment.ClientSn)).Status.ShouldBe(PaymentStatusEnum.Paying);
+        (await Read(payment.ClientSn, tenant)).Status.ShouldBe(PaymentStatusEnum.Paying);
 
         using var cancel = new HttpClient(new LocalReply("""{"result_code":"200","biz_response":{"result_code":"CANCEL_ABORT_SUCCESS"}}"""));
         await ShouqianbaHandler(scope, cancel).Handle(new ClosePaymentRequest(payment.ClientSn), default);
         await work.SaveChanges();
-        (await Read(payment.ClientSn)).Status.ShouldBe(PaymentStatusEnum.Closed);
+        (await Read(payment.ClientSn, tenant)).Status.ShouldBe(PaymentStatusEnum.Closed);
     }
 
     [Theory]
@@ -221,7 +224,7 @@ public partial class PaymentsLifecycleTests
         reply.RequestUri!.AbsolutePath.ShouldBe("/upay/v2/cancel");
         var signature = Convert.ToHexStringLower(MD5.HashData(Encoding.UTF8.GetBytes(reply.RawBody + "test-only")));
         reply.Authorization.ShouldBe($"local {signature}");
-        (await Read(payment.ClientSn)).Status.ShouldBe(revoke ? PaymentStatusEnum.Revoked : PaymentStatusEnum.Closed);
+        (await Read(payment.ClientSn, tenant)).Status.ShouldBe(revoke ? PaymentStatusEnum.Revoked : PaymentStatusEnum.Closed);
     }
 
     [Theory]
@@ -245,6 +248,7 @@ public partial class PaymentsLifecycleTests
         var handler = ShouqianbaHandler(scope, http);
         var error = await Record.ExceptionAsync(() => handler.Handle(request, default));
         using var check = ScopedService.CreateScope();
+        using var current = check.ServiceProvider.GetRequiredService<ICurrentTenant>().Change(tenant);
         check.ServiceProvider.GetRequiredService<IUnitOfWork>().Query<Payment>()
             .Any(x => x.RequestNo == request.RequestNo).ShouldBeFalse();
         error.ShouldBeOfType<BusinessException>();
@@ -279,7 +283,7 @@ public partial class PaymentsLifecycleTests
         }));
         using var http = new HttpClient(reply);
         (await ShouqianbaHandler(scope, http).Handle(request, default)).Status.ShouldBe(PaymentRefundStatusEnum.Processing);
-        var saved = await Read(payment.ClientSn);
+        var saved = await Read(payment.ClientSn, tenant);
         saved.RefundedAmount.ShouldBe(0m);
         saved.ReservedRefundAmount.ShouldBe(2m);
     }
@@ -307,7 +311,7 @@ public partial class PaymentsLifecycleTests
         using var http = new HttpClient(reply);
         var result = await ShouqianbaHandler(scope, http).Handle(request, default);
         await work.SaveChanges();
-        var saved = await Read(result.Payment.ClientSn);
+        var saved = await Read(result.Payment.ClientSn, tenant);
         saved.Status.ShouldBe(pay ? PaymentStatusEnum.Succeeded : PaymentStatusEnum.Paying);
         reply.RequestUri!.AbsolutePath.ShouldBe(pay ? "/upay/v2/pay" : "/upay/v2/precreate");
         var body = reply.RequestBody!.AsObject();
@@ -343,6 +347,7 @@ public partial class PaymentsLifecycleTests
         error.Message.ShouldContain("PaymentsOperator");
         reply.RequestBody.ShouldBeNull();
         using var check = ScopedService.CreateScope();
+        using var current = check.ServiceProvider.GetRequiredService<ICurrentTenant>().Change(tenant);
         check.ServiceProvider.GetRequiredService<IUnitOfWork>().Query<Payment>().Any(x => x.RequestNo == request.RequestNo).ShouldBeFalse();
     }
 
@@ -366,8 +371,11 @@ public partial class PaymentsLifecycleTests
         var reply = new LocalReply(JsonSerializer.Serialize(new { result_code = "200", biz_response = new { result_code = resultCode } }));
         using var http = new HttpClient(reply);
         var handler = ShouqianbaHandler(scope, http);
-        await Should.ThrowAsync<BusinessException>(() => handler.Handle(request, default));
+        var rejected = await handler.Handle(request, default);
+        rejected.Payment.Status.ShouldBe(PaymentStatusEnum.Failed);
+        rejected.Payment.RequestNo.ShouldBe(request.RequestNo);
         using var check = ScopedService.CreateScope();
+        using var current = check.ServiceProvider.GetRequiredService<ICurrentTenant>().Change(tenant);
         var stored = check.ServiceProvider.GetRequiredService<IUnitOfWork>().Query<Payment>().Single(x => x.RequestNo == request.RequestNo);
         stored.Status.ShouldBe(PaymentStatusEnum.Failed);
         stored.PaidAt.ShouldBeNull();
@@ -382,7 +390,7 @@ public partial class PaymentsLifecycleTests
         var (clientSn, refund) = await RequestShouqianbaRefund(
             """{"result_code":"REFUND_IN_PROGRESS"}""", "FAIL_CANCELED", "PAID", "700", "unrelated");
         refund.Status.ShouldBe(PaymentRefundStatusEnum.Processing);
-        (await Read(clientSn)).ReservedRefundAmount.ShouldBe(7m);
+        (await Read(clientSn, refund.TenantCode)).ReservedRefundAmount.ShouldBe(7m);
     }
 
     [Theory]
@@ -406,6 +414,7 @@ public partial class PaymentsLifecycleTests
         error.Message.ShouldContain("ShouqianbaPublicKey");
         reply.RequestBody.ShouldBeNull();
         using var check = ScopedService.CreateScope();
+        using var current = check.ServiceProvider.GetRequiredService<ICurrentTenant>().Change(tenant);
         check.ServiceProvider.GetRequiredService<IUnitOfWork>().Query<Payment>().Any(x => x.RequestNo == request.RequestNo).ShouldBeFalse();
     }
 
@@ -426,7 +435,7 @@ public partial class PaymentsLifecycleTests
         var handler = ShouqianbaHandler(scope, http);
         await Should.ThrowAsync<BusinessException>(() => handler.Handle(request, default));
         reply.RequestBody.ShouldBeNull();
-        (await Read(payment.ClientSn)).ReservedRefundAmount.ShouldBe(0m);
+        (await Read(payment.ClientSn, tenant)).ReservedRefundAmount.ShouldBe(0m);
 
         var settings = work.ServiceProvider.GetRequiredService<ISettingService>();
         await settings.SetAsync(PaymentsSettings.Operator, SettingScopeEnumeration.Tenant, tenant, "refund-cashier");
@@ -437,7 +446,7 @@ public partial class PaymentsLifecycleTests
         await settings.SetAsync(PaymentsSettings.TerminalKey, SettingScopeEnumeration.Tenant, tenant, null);
         await work.SaveChanges();
         (await handler.Handle(request, default)).Id.ShouldBe(reserved.Id);
-        (await Read(payment.ClientSn)).ReservedRefundAmount.ShouldBe(3m);
+        (await Read(payment.ClientSn, tenant)).ReservedRefundAmount.ShouldBe(3m);
     }
 
     [Theory]
@@ -515,11 +524,11 @@ public partial class PaymentsLifecycleTests
         using var client = AnonymousClient;
         using var paymentResponse = await client.PostAsJsonAsync($"/payments/notify/shouqianba?__tenant={tenant}", new { open.ClientSn });
         paymentResponse.StatusCode.ShouldBe(HttpStatusCode.BadRequest);
-        (await Read(open.ClientSn)).Status.ShouldBe(PaymentStatusEnum.Paying);
+        (await Read(open.ClientSn, tenant)).Status.ShouldBe(PaymentStatusEnum.Paying);
         using var refundResponse = await client.PostAsJsonAsync($"/payments/notify/shouqianba/refund?__tenant={tenant}",
             new { payment.ClientSn, attempt.RefundRequestNo, status = "Succeeded" });
         refundResponse.StatusCode.ShouldBe(HttpStatusCode.BadRequest);
-        (await Read(payment.ClientSn)).ReservedRefundAmount.ShouldBe(1m);
+        (await Read(payment.ClientSn, tenant)).ReservedRefundAmount.ShouldBe(1m);
     }
 
     private sealed class PaymentHttpContext : IHttpContextAccessor

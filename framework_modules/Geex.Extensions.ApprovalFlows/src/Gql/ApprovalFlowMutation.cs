@@ -136,7 +136,7 @@ public class ApprovalFlowMutation : MutationExtension<ApprovalFlowMutation>, IHa
 
     public async Task<ApprovalFlowTemplate> EditApprovalFlowTemplate(EditApprovalFlowTemplateRequest request)
     {
-        var entity = _uow.Query<ApprovalFlowTemplate>().GetById(request.Id);
+        var entity = ApprovalFlowTemplate.RequireVisible(_uow, request.Id);
         entity.Edit(request);
         return entity;
     }

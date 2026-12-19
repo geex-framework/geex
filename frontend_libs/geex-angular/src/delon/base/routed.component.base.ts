@@ -1,5 +1,5 @@
 import { Location } from "@angular/common";
-import { ChangeDetectorRef, Injectable, WritableSignal, effect, inject, signal } from "@angular/core";
+import { ChangeDetectorRef, ErrorHandler, Injectable, WritableSignal, effect, inject, signal } from "@angular/core";
 import { FormBuilder, FormControl, type TypedFormGroup } from "@angular/forms";
 import { ActivatedRoute, Params } from "@angular/router";
 import { ReuseTabService } from "@delon/abc/reuse-tab";
@@ -8,6 +8,7 @@ import { TitleService } from "@delon/theme";
 import { match } from "ts-pattern";
 import rison from "../../rison";
 
+import { geexTabPath } from "../router/geex-tab-policy";
 import { GeexTabService, isRouteActive } from "../router/geex-tab.service";
 import { BusinessComponentBase } from "./business.component.base";
 
@@ -55,6 +56,7 @@ export abstract class RoutedComponent<TParams extends {}> extends BusinessCompon
   protected route = inject(ActivatedRoute);
   protected titleSrv = inject(TitleService);
   protected readonly tabs = inject(GeexTabService);
+  private readonly routeErrors = inject(ErrorHandler);
   private loadId = 0;
   protected loadedUrl?: string;
 
@@ -79,7 +81,13 @@ export abstract class RoutedComponent<TParams extends {}> extends BusinessCompon
     const navigation = this.router.navigationReload() as { extras?: { forceReload?: boolean } } | undefined;
     if (!isRouteActive(this.router, this.route)) return;
     const url = this.router.url;
-    if (this.loadedUrl === url && !navigation?.extras?.forceReload) return;
+    if (this.loadedUrl && !navigation?.extras?.forceReload) {
+      if (this.loadedUrl === url) return;
+      // A path-only editor must not rebind a dirty form when an obsolete query or fragment changes.
+      if (this.route.snapshot.routeConfig?.data?.["tab"]?.reuse === "path" &&
+          Object.keys(this.routeParamsMappings).every(key => this.routeParamsMappings[key as keyof TParams].position === "pathParams") &&
+          geexTabPath(this.loadedUrl) === geexTabPath(url)) return;
+    }
     const load = ++this.loadId;
     this.loadedUrl = url;
     this.loading.set(true);
@@ -101,8 +109,9 @@ export abstract class RoutedComponent<TParams extends {}> extends BusinessCompon
       const title = this.title();
       if (title && this.router.url === url && isRouteActive(this.router, this.route)) this.reuseTabSrv.title = title;
     } catch (error) {
-      if (load === this.loadId) this.loadedUrl = undefined;
-      throw error;
+      if (load !== this.loadId) return;
+      this.loadedUrl = undefined;
+      this.routeErrors.handleError(error);
     } finally {
       if (load === this.loadId) {
         this.loading.set(false);

@@ -3,7 +3,7 @@ import { Apollo } from "apollo-angular";
 import { OAuthService } from "angular-oauth2-oidc";
 import { firstValueFrom, Subject, Subscription } from "rxjs";
 import { map } from "rxjs/operators";
-import type { GeexModule } from "@geexcode/geex-angular";
+import { type GeexModule, requireListPage } from "@geexcode/geex-angular";
 import {
   GQL_CREATE_MESSAGE,
   GQL_DELETE_MESSAGE,
@@ -90,8 +90,7 @@ export function createMessagingModule(
             if (generation !== currentGeneration) return [];
             // Notifications and acknowledgements can shift every later offset.
             if (refreshAgain) break;
-            const page = res.data?.unreadMessages;
-            if (!page?.items) throw new Error("Missing unread messages.");
+            const page = requireListPage(res.data?.unreadMessages);
             for (const row of page.items) rows.set(row.id, row);
             skip += page.items.length;
             if (!page.items.length || skip >= page.totalCount) break;
@@ -115,12 +114,10 @@ export function createMessagingModule(
           query: GQL_MESSAGES,
           variables: { skip: options.skip ?? 0, take: options.take ?? 20 },
           fetchPolicy: "no-cache",
+          errorPolicy: "none",
         }),
       );
-      return {
-        items: res.data?.messages?.items ?? [],
-        totalCount: res.data?.messages?.totalCount ?? 0,
-      };
+      return requireListPage(res.data?.messages);
     },
     async markMessagesRead(messageIds: string[], userId: string) {
       const currentGeneration = generation;

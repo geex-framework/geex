@@ -4,6 +4,7 @@ using Geex.Extensions.Authorization;
 using Geex.Extensions.Authorization.Core.Casbin;
 using Geex.Extensions.Identity.Requests;
 using Geex.Extensions.MultiTenant.Api;
+using Geex.MultiTenant;
 using HotChocolate;
 using HotChocolate.Execution;
 using MongoDB.Driver;
@@ -476,6 +477,7 @@ namespace Geex.Tests.FeatureTests
             var error = repeated["errors"]!.AsArray().Single()!;
             using var read = RootService.CreateScope();
             var work = read.ServiceProvider.GetRequiredService<IUnitOfWork>();
+            using var current = read.ServiceProvider.GetRequiredService<ICurrentTenant>().Change(code);
             var user = work.Query<IUser>().Single(x => x.TenantCode == code);
             var role = work.Query<IRole>().Single(x => x.TenantCode == code && x.Code == Role.AdminCode);
             var org = work.Query<IOrg>().Single(x => x.TenantCode == code);
@@ -520,6 +522,7 @@ namespace Geex.Tests.FeatureTests
 
             using var scope = RootService.CreateScope();
             var uow = scope.ServiceProvider.GetRequiredService<IUnitOfWork>();
+            using var current = scope.ServiceProvider.GetRequiredService<ICurrentTenant>().Change(code);
             var user = uow.Query<IUser>().Single(x => x.TenantCode == code);
             user.Username.ShouldBe(username);
             var role = uow.Query<IRole>().Single(x => x.TenantCode == code && x.Code == Role.AdminCode);
@@ -612,6 +615,8 @@ namespace Geex.Tests.FeatureTests
             created["data"]["createTenant"]["code"].ToString().ShouldBe(code);
             using var read = RootService.CreateScope();
             var uow = read.ServiceProvider.GetRequiredService<IUnitOfWork>();
+            var tenant = read.ServiceProvider.GetRequiredService<ICurrentTenant>();
+            using var current = tenant.Change(code);
             uow.Query<IUser>().Any(x => x.TenantCode == code).ShouldBeFalse();
             var roles = uow.Query<IRole>().Where(x => x.TenantCode == code).ToList();
             roles.Count.ShouldBe(2);
@@ -621,8 +626,9 @@ namespace Geex.Tests.FeatureTests
             var expected = AppPermission.DynamicValues.Where(x => x.Mod != "multiTenant").Select(x => x.Value).Order().ToArray();
             roles.Single(x => x.Code == Role.AdminCode).Permissions.Order().ShouldBe(expected);
             uow.Query<Tenant>().Single(x => x.Code == code).PermissionLimit.ShouldBe(expected);
-            uow.Query<IRole>().Single(x => x.TenantCode == code + "_initialized" && x.Code == Role.AdminCode)
-                .Permissions.ShouldBe(request.permissions);
+            using (tenant.Change(code + "_initialized"))
+                uow.Query<IRole>().Single(x => x.TenantCode == code + "_initialized" && x.Code == Role.AdminCode)
+                    .Permissions.ShouldBe(request.permissions);
             uow.Query<IOrg>().Any(x => x.TenantCode == code).ShouldBeFalse();
         }
 
@@ -631,6 +637,7 @@ namespace Geex.Tests.FeatureTests
             using var scope = RootService.CreateScope();
             var uow = scope.ServiceProvider.GetRequiredService<IUnitOfWork>();
             uow.Query<Tenant>().Any(x => x.Code == code).ShouldBeFalse();
+            using var current = scope.ServiceProvider.GetRequiredService<ICurrentTenant>().Change(code);
             uow.Query<IUser>().Any(x => x.TenantCode == code).ShouldBeFalse();
             uow.Query<IRole>().Any(x => x.TenantCode == code).ShouldBeFalse();
             uow.Query<IOrg>().Any(x => x.TenantCode == code).ShouldBeFalse();

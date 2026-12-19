@@ -214,7 +214,7 @@ public partial class PaymentsLifecycleTests
         refundPath.ShouldBe("/payments/notify/shouqianba/refund");
         var refundRequestNo = NextNo();
         using var client = AnonymousClient;
-        async Task<(string ClientSn, string Url)> Prepare(string code)
+        async Task<(string ClientSn, string Url, string Code)> Prepare(string code)
         {
             using var _ = tenant.Change(code);
             var paymentUrl = new Uri(resolver.GetPaymentNotifyUrl());
@@ -225,18 +225,18 @@ public partial class PaymentsLifecycleTests
             using var receipt = await client.PostAsJsonAsync(paymentUrl.PathAndQuery, new { clientSn, transactionId = "paid" });
             receipt.StatusCode.ShouldBe(HttpStatusCode.OK);
             await Refund(new CreatePaymentRefundRequest { ClientSn = clientSn, Amount = 4m, RefundRequestNo = refundRequestNo }, new Channel(), code);
-            return (clientSn, refundUrl.PathAndQuery);
+            return (clientSn, refundUrl.PathAndQuery, code);
         }
         var one = await Prepare($"a +&{NextNo()}");
         var two = await Prepare($"b-{NextNo()}");
         using var success = await client.PostAsJsonAsync(one.Url, new { refundRequestNo, status = "Succeeded" });
         success.StatusCode.ShouldBe(HttpStatusCode.OK);
-        (await Read(one.ClientSn)).RefundedAmount.ShouldBe(4m);
-        (await Read(two.ClientSn)).ReservedRefundAmount.ShouldBe(4m);
+        (await Read(one.ClientSn, one.Code)).RefundedAmount.ShouldBe(4m);
+        (await Read(two.ClientSn, two.Code)).ReservedRefundAmount.ShouldBe(4m);
         using var failed = await client.PostAsJsonAsync(two.Url, new { refundRequestNo, status = "Failed" });
         failed.StatusCode.ShouldBe(HttpStatusCode.OK);
-        (await Read(two.ClientSn)).RemainingRefundableAmount.ShouldBe(10m);
-        (await Read(one.ClientSn)).RemainingRefundableAmount.ShouldBe(6m);
+        (await Read(two.ClientSn, two.Code)).RemainingRefundableAmount.ShouldBe(10m);
+        (await Read(one.ClientSn, one.Code)).RemainingRefundableAmount.ShouldBe(6m);
         resolver.GetRefundNotifyUrl().ShouldNotContain("__tenant");
     }
 
@@ -273,9 +273,10 @@ public partial class PaymentsLifecycleTests
         return payment.ClientSn;
     }
 
-    private async Task<IPayment> Read(string clientSn)
+    private async Task<IPayment> Read(string clientSn, string? tenant = null)
     {
         using var scope = ScopedService.CreateScope();
+        using var current = scope.ServiceProvider.GetRequiredService<ICurrentTenant>().Change(tenant);
         var payment = await scope.ServiceProvider.GetRequiredService<IUnitOfWork>().Request(new GetPaymentRequest(clientSn));
         return payment.ShouldNotBeNull();
     }
@@ -368,6 +369,28 @@ public partial class PaymentsLifecycleTests
             ? Builders<PaymentRefund>.Update.Unset(x => x.TenantCode)
             : Builders<PaymentRefund>.Update.Set(x => x.TenantCode, null!));
 
+        using var admin = SuperAdminClient;
+        var (rows, _) = await admin.PostGqlRequest("""
+            query Scope($no: String!, $sn: String!) {
+              paymentRefunds(filter: { refundRequestNo: { eq: $no } }) { totalCount items { id clientSn } }
+              paymentRefund(refundRequestNo: $no) { id }
+              payments(filter: { clientSn: { eq: $sn } }) { totalCount }
+              payment(clientSn: $sn) { id }
+            }
+            """, new { no = request.RefundRequestNo, sn = otherSn });
+        var result = rows["data"]!;
+        result["paymentRefunds"]!["totalCount"]!.GetValue<int>().ShouldBe(1);
+        result["paymentRefunds"]!["items"]![0]!["id"]!.GetValue<string>().ShouldBe(host.Id);
+        result["paymentRefund"]!["id"]!.GetValue<string>().ShouldBe(host.Id);
+        result["payments"]!["totalCount"]!.GetValue<int>().ShouldBe(0);
+        result["payment"].ShouldBeNull();
+        var (stale, _) = await admin.PostGqlRequest("""
+            mutation Sync($request: SyncPaymentRefundRequest!) {
+              syncPaymentRefund(request: $request) { id }
+            }
+            """, new { request = new { refundRequestNo = request.RefundRequestNo, expectedId = other.Id } }, ignoreError: true);
+        stale["errors"]![0]!["extensions"]!["code"]!.GetValue<string>().ShouldBe("VALIDATION_ERROR");
+
         var lookup = new GetPaymentRefundRequest(request.RefundRequestNo);
         var before = await collection.Find(x => x.Id == host.Id).SingleAsync();
         var saved = await work.Request(lookup);
@@ -386,6 +409,12 @@ public partial class PaymentsLifecycleTests
 
         await work.Request(new CompletePaymentRefundRequest(request.RefundRequestNo, "host", PaymentRefundStatusEnum.Succeeded, hostSn));
         await work.SaveChanges();
+        var (synced, _) = await admin.PostGqlRequest("""
+            mutation Sync($request: SyncPaymentRefundRequest!) {
+              syncPaymentRefund(request: $request) { id }
+            }
+            """, new { request = new { refundRequestNo = request.RefundRequestNo, expectedId = host.Id } });
+        synced["data"]!["syncPaymentRefund"]!["id"]!.GetValue<string>().ShouldBe(host.Id);
         (await Read(hostSn)).RefundedAmount.ShouldBe(3m);
         using var check = ScopedService.CreateScope();
         using var _ = check.ServiceProvider.GetRequiredService<ICurrentTenant>().Change(tenant);
@@ -656,6 +685,27 @@ public partial class PaymentsLifecycleTests
     }
 
     [Fact]
+    public async Task PaymentProviderCanConfirmADeclineOnCreationAndReplayIt()
+    {
+        using var scope = ScopedService.CreateScope();
+        var request = Charge();
+        var work = scope.ServiceProvider.GetRequiredService<IUnitOfWork>();
+        work.Attach(new MockRule("decline", MockTargetEnum.PaymentProvider, "CreatePaymentAsync", MockOutcomeEnum.Return,
+            match: new JsonObject { ["RequestNo"] = request.RequestNo },
+            response: JsonNode.Parse("""{"confirmedStatus":"Failed"}""")));
+        await work.SaveChanges();
+
+        var mock = new MockPaymentProvider(new Channel(), work, new HttpContextAccessor());
+        var result = await WithChannel(scope, mock).Handle(request, default);
+        result.Payment.Status.ShouldBe(PaymentStatusEnum.Failed);
+        var retry = new Channel();
+        var replay = await Start(request, retry);
+        replay.Payment.Id.ShouldBe(result.Payment.Id);
+        replay.Payment.Status.ShouldBe(PaymentStatusEnum.Failed);
+        retry.Charges.ShouldBe(0);
+    }
+
+    [Fact]
     public async Task MockRulesControlProcessingAndFailure()
     {
         var processing = new MockRule("hold", MockTargetEnum.PaymentProvider, "RefundAsync", MockOutcomeEnum.Return,
@@ -672,7 +722,7 @@ public partial class PaymentsLifecycleTests
             match: new JsonObject { ["RefundRequestNo"] = refund }, response: failed.Response));
         await work.SaveChanges();
         var mock = new MockPaymentProvider(new Channel(), work, new HttpContextAccessor());
-        var handler = ActivatorUtilities.CreateInstance<PaymentHandler>(scope.ServiceProvider, (IEnumerable<IPaymentProvider>)[mock]);
+        var handler = WithChannel(scope, mock);
         var result = await handler.Handle(new SyncPaymentRefundRequest(refund), default);
         await work.SaveChanges();
         result.Status.ShouldBe(PaymentRefundStatusEnum.Failed);

@@ -15,15 +15,6 @@ query rolesCache {
     ...RoleMinimal
   }
 }
-# 根据角色名称获取角色详情
-query roleByName($name: String) {
-  roles(skip: 0, take: 1, filter: { name: { eq: $name } }) {
-    items {
-      ...RoleDetail
-    }
-  }
-}
-# 根据角色id获取角色详情
 query roleById($id: String) {
   roles(skip: 0, take: 1, filter: { id: { eq: $id } }) {
     items {

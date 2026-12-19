@@ -477,7 +477,8 @@ namespace Geex.Tests.FeatureTests
             }
 
             var hostId = await Schedule("");
-            var foreignId = await Schedule("tenant_" + ObjectId.GenerateNewId());
+            var tenant = "tenant_" + ObjectId.GenerateNewId();
+            var foreignId = await Schedule(tenant);
             // Use the real test database and services, but expose no tenant resolver to the job.
             using var services = new ServiceCollection()
                 .AddLogging()
@@ -493,8 +494,10 @@ namespace Geex.Tests.FeatureTests
             using var read = RootService.CreateScope();
             var reader = read.ServiceProvider.GetRequiredService<IUnitOfWork>();
             var host = reader.Query<User>().Single(x => x.Id == hostId);
-            var foreign = reader.Query<User>().Single(x => x.Id == foreignId);
             var history = reader.Query<UserChangeRecord>().Where(x => x.UserId == hostId).Select(x => x.Source).ToList();
+            reader.Query<User>().Any(x => x.Id == foreignId).ShouldBeFalse();
+            using var current = read.ServiceProvider.GetRequiredService<ICurrentTenant>().Change(tenant);
+            var foreign = reader.Query<User>().Single(x => x.Id == foreignId);
             await TestExtensions.WriteBusinessEvidence(nameof(ScheduledDeactivationWorksWithoutTenantServices),
                 new { hostId, foreignId, host.IsEnable, host.DeactivationAt, foreignEnabled = foreign.IsEnable, history });
             host.IsEnable.ShouldBeFalse();

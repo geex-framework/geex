@@ -1,7 +1,7 @@
 import { Injector, signal } from "@angular/core";
 import { Apollo, gql, type TypedDocumentNode } from "apollo-angular";
 import { deepCopy } from "@delon/util";
-import { GEEX_SUPER_ADMIN_USER_ID, guardedSignal } from "@geexcode/geex-angular";
+import { guardedSignal } from "@geexcode/geex-angular";
 import { firstValueFrom } from "rxjs";
 import { isInOrgBranch } from "./org-hierarchy";
 import type { IdentityModule, IdentityModuleDepsFactory, Org, User } from "./types";
@@ -31,7 +31,6 @@ const GQL_USERS_CACHE: TypedDocumentNode<{ usersCache: CachedUser[] }, Record<st
 export function createIdentityModule(injector: Injector, deps: IdentityModuleDepsFactory): IdentityModule {
   const orgs = signal<Org[]>([]);
   const owned = signal<Org[]>([]);
-  const superAdminId = injector.get(GEEX_SUPER_ADMIN_USER_ID);
   let initialized = false;
   let current: User | null | undefined;
   let pending: Promise<void> | undefined;
@@ -56,8 +55,7 @@ export function createIdentityModule(injector: Injector, deps: IdentityModuleDep
     apollo.client.writeQuery({ query: GQL_ORGS_CACHE, data: { orgsCache: items } });
     apollo.client.writeQuery({ query: GQL_USERS_CACHE, data: { usersCache: users?.data?.usersCache ?? [] } });
     orgs.set(deepCopy(items));
-    owned.set(!user ? [] : user.id === superAdminId ? deepCopy(items)
-      : orgs().filter(org => user.orgs.some(member => isInOrgBranch(member, org))));
+    owned.set(user ? orgs().filter(org => user.orgs.some(member => isInOrgBranch(member, org))) : []);
     current = user;
     initialized = true;
   }

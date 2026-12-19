@@ -1,4 +1,4 @@
-import { computed, Component, TemplateRef, viewChild } from "@angular/core";
+import { computed, Component, signal, TemplateRef, viewChild } from "@angular/core";
 import { Validators } from "@angular/forms";
 import type { STColumn } from "@delon/abc/st";
 import { geex, GeexFilterBarComponent, ListPageLayoutComponent, RoutedListComponent, type RouteParamsMappings } from "@geexcode/geex-angular";
@@ -61,28 +61,28 @@ export class PaymentsListPage extends RoutedListComponent<Params, PaymentItem | 
         {
           text: this.I18N.Payments.sync,
           acl: this.AppPermission.Payments_admin_processPayments,
-          click: item => this.runPaymentAction("syncPayment", item.clientSn),
+          click: item => this.runPaymentAction("syncPayment", item),
         },
         {
           text: this.I18N.Payments.verify,
           acl: this.AppPermission.Payments_mutation_confirmPaymentReview,
           iif: item => item.status === "ReviewRequired",
           pop: { title: this.I18N.Payments.confirmReview },
-          click: item => this.runPaymentAction("confirmPaymentReview", item.clientSn),
+          click: item => this.runPaymentAction("confirmPaymentReview", item),
         },
         {
           text: this.I18N.Payments.close,
           acl: this.AppPermission.Payments_admin_processPayments,
           iif: item => item.status === "Pending" || item.status === "Paying",
           pop: { title: this.I18N.Payments.confirmClose },
-          click: item => this.runPaymentAction("closePayment", item.clientSn),
+          click: item => this.runPaymentAction("closePayment", item),
         },
         {
           text: this.I18N.Payments.revoke,
           acl: this.AppPermission.Payments_admin_processPayments,
           iif: item => item.status === "Pending" || item.status === "Paying",
           pop: { title: this.I18N.Payments.confirmRevoke },
-          click: item => this.runPaymentAction("revokePayment", item.clientSn),
+          click: item => this.runPaymentAction("revokePayment", item),
         },
       ],
     },
@@ -100,7 +100,7 @@ export class PaymentsListPage extends RoutedListComponent<Params, PaymentItem | 
         {
           text: this.I18N.Payments.syncRefund,
           acl: this.AppPermission.Payments_admin_processRefunds,
-          click: item => this.runRefundSync(item.refundRequestNo),
+          click: item => this.runRefundSync(item),
         },
       ],
     },
@@ -113,10 +113,9 @@ export class PaymentsListPage extends RoutedListComponent<Params, PaymentItem | 
 
   protected override async loadPage(params: Params) {
     const variables = { skip: (params.pi - 1) * params.ps, take: params.ps };
-    const page = params.refund
-      ? await geex.payments.loadPaymentRefunds(variables)
-      : await geex.payments.loadPayments({ ...variables, reviewOnly: params.reviewOnly });
-    return page;
+    return params.refund
+      ? geex.payments.loadPaymentRefunds(variables)
+      : geex.payments.loadPayments({ ...variables, reviewOnly: params.reviewOnly });
   }
 
   async onTabChange(index: number) {
@@ -126,73 +125,128 @@ export class PaymentsListPage extends RoutedListComponent<Params, PaymentItem | 
     await this.refresh();
   }
 
+  readonly failedRequestNo = signal("");
+  readonly requestNo = signal("");
+  private noticeId?: string;
+
+  private clearNotice(): void {
+    if (this.noticeId) this.msgSrv.remove(this.noticeId);
+    this.noticeId = undefined;
+  }
+
   openCreatePayment(): void {
     if (!this.can(this.AppPermission.Payments_admin_processPayments)) return;
-    const requestNo = crypto.randomUUID();
     this.createPaymentForm.reset({ amount: 0, subject: "", businessOrderId: "" });
-    this.mutation.openForm({
-      nzTitle: this.I18N.Payments.createPaymentModalTitle,
-      nzContent: this.createPaymentTpl(),
-      form: this.createPaymentForm,
-      submit: async () => {
-        if (!this.can(this.AppPermission.Payments_admin_processPayments)) return false;
-        const { amount, subject, businessOrderId } = this.createPaymentForm.getRawValue();
-        if (!(await this.mutation.run(
-          () => geex.payments.createPayment({
-            requestNo,
-            amount,
-            subject: subject.trim(),
-            businessOrderId: businessOrderId.trim() || undefined,
-          }),
-          created => !!created.payment.id,
-        ))) return false;
-        this.msgSrv.success(this.I18N.Payments.createPaymentSuccess);
-        if (this.params().refund) await this.onTabChange(0);
+    this.openAttempt("payment", async requestNo => {
+      const { amount, subject, businessOrderId } = this.createPaymentForm.getRawValue();
+      const created = await this.mutation.run(
+        () => geex.payments.createPayment({
+          requestNo, amount, subject: subject.trim(), businessOrderId: businessOrderId.trim() || undefined,
+        }),
+        result => !!result.payment.id && result.payment.requestNo === requestNo && !!result.payment.status,
+      );
+      return created?.payment.status;
+    });
+  }
+
+  openCreateRefund(): void {
+    if (!this.can(this.AppPermission.Payments_admin_processRefunds)) return;
+    this.createRefundForm.reset({ clientSn: "", amount: 0 });
+    this.openAttempt("refund", async refundRequestNo => {
+      const { clientSn, amount } = this.createRefundForm.getRawValue();
+      const created = await this.mutation.run(
+        () => geex.payments.createPaymentRefund({ refundRequestNo, clientSn: clientSn.trim(), amount }),
+        refund => !!refund.id && refund.refundRequestNo === refundRequestNo && !!refund.status,
+      );
+      return created?.status;
+    });
+  }
+
+  private openAttempt(kind: "payment" | "refund", send: (no: string) => Promise<string | undefined>) {
+    const refund = kind === "refund";
+    const permission = refund ? this.AppPermission.Payments_admin_processRefunds : this.AppPermission.Payments_admin_processPayments;
+    const nextNumber = () => refund
+      ? Array.from(crypto.getRandomValues(new Uint8Array(10)), byte => byte.toString(16).padStart(2, "0")).join("")
+      : crypto.randomUUID();
+    const submitText = () => refund ? this.I18N.Payments.createRefund : this.I18N.Payments.createPayment;
+    this.clearNotice();
+    this.requestNo.set(nextNumber());
+    this.failedRequestNo.set("");
+    const dialog = this.mutation.openForm({
+      nzTitle: refund ? this.I18N.Payments.createRefundModalTitle : this.I18N.Payments.createPaymentModalTitle,
+      nzContent: refund ? this.createRefundTpl() : this.createPaymentTpl(),
+      nzOkText: submitText(),
+      form: refund ? this.createRefundForm : this.createPaymentForm,
+      submit: async (): Promise<boolean> => {
+        if (!this.can(permission)) return false;
+        if (this.failedRequestNo()) {
+          this.requestNo.set(nextNumber());
+          this.failedRequestNo.set("");
+          dialog.updateConfig({ nzOkText: submitText() });
+        }
+        const status = await send(this.requestNo());
+        if (!status) return false;
+        const outcome = this.reportStatus(status, refund, "create");
+        if (outcome === "failed") {
+          this.failedRequestNo.set(this.requestNo());
+          dialog.updateConfig({ nzOkText: this.I18N.Payments.newAttempt });
+        }
+        if (outcome !== "accepted") return false;
+        if (this.params().refund !== refund) await this.onTabChange(refund ? 1 : 0);
         else await this.refresh();
         return true;
       },
     });
   }
 
-  openCreateRefund(): void {
-    if (!this.can(this.AppPermission.Payments_admin_processRefunds)) return;
-    const refundRequestNo = Array.from(crypto.getRandomValues(new Uint8Array(10)), byte => byte.toString(16).padStart(2, "0")).join("");
-    this.createRefundForm.reset({ clientSn: "", amount: 0 });
-    this.mutation.openForm({
-      nzTitle: this.I18N.Payments.createRefundModalTitle,
-      nzContent: this.createRefundTpl(),
-      form: this.createRefundForm,
-      submit: async () => {
-        if (!this.can(this.AppPermission.Payments_admin_processRefunds)) return false;
-        const { clientSn, amount } = this.createRefundForm.getRawValue();
-        if (!(await this.mutation.run(
-          () => geex.payments.createPaymentRefund({ refundRequestNo, clientSn: clientSn.trim(), amount }),
-          refund => !!refund.id,
-        ))) return false;
-        this.msgSrv.success(this.I18N.Payments.createRefundSuccess);
-        if (this.params().refund) await this.refresh();
-        else await this.onTabChange(1);
-        return true;
-      },
-    });
+  private reportStatus(status: string, refund: boolean, source: "create" | "sync") {
+    const labels = this.I18N.Payments;
+    switch (status) {
+      case "Failed": case "Closed": case "Revoked":
+        if (source === "sync") this.noticeId = this.msgSrv.error(refund ? labels.refundFailed : labels.paymentFailed).messageId;
+        return "failed";
+      case "Succeeded":
+        this.noticeId = this.msgSrv.success(refund ? labels.refundSucceeded : labels.paymentSucceeded).messageId;
+        break;
+      case "ReviewRequired":
+        this.noticeId = this.msgSrv.info(labels.reviewRequired).messageId;
+        break;
+      case "Pending": case "Paying": case "Processing":
+        this.noticeId = this.msgSrv.info(refund ? labels.refundPending : labels.paymentPending).messageId;
+        break;
+      default:
+        this.noticeId = this.msgSrv.error(this.I18N.Geex.mutation.unconfirmed).messageId;
+        return "unconfirmed";
+    }
+    return "accepted";
   }
 
-  async runPaymentAction(action: "closePayment" | "revokePayment" | "syncPayment" | "confirmPaymentReview", clientSn: string): Promise<void> {
+  async runPaymentAction(action: "closePayment" | "revokePayment" | "syncPayment" | "confirmPaymentReview", item: PaymentItem): Promise<void> {
+    const { id, clientSn } = item;
     const permission = action === "confirmPaymentReview"
       ? this.AppPermission.Payments_mutation_confirmPaymentReview
       : this.AppPermission.Payments_admin_processPayments;
     if (!this.can(permission)) return;
-    if (!clientSn || !await this.mutation.run(() => geex.payments[action](clientSn), payment => !!payment.id)) return;
-    this.msgSrv.success(this.I18N.Payments.actionSuccess);
+    if (!id || !clientSn) return;
+    this.clearNotice();
+    const payment = await this.mutation.run(() => geex.payments[action](clientSn), row => row.id === id && row.clientSn === clientSn);
+    if (!payment) return;
+    if (action === "syncPayment") this.reportStatus(payment.status, false, "sync");
+    else this.noticeId = this.msgSrv.success(this.I18N.Payments.actionSuccess).messageId;
     await this.refresh();
   }
 
-  async runRefundSync(refundRequestNo: string): Promise<void> {
+  async runRefundSync(item: PaymentRefundItem): Promise<void> {
     if (!this.can(this.AppPermission.Payments_admin_processRefunds)) return;
-    if (!refundRequestNo || !await this.mutation.run(
-      () => geex.payments.syncPaymentRefund(refundRequestNo), refund => !!refund.id,
-    )) return;
-    this.msgSrv.success(this.I18N.Payments.actionSuccess);
+    const { id, clientSn, refundRequestNo } = item;
+    if (!id || !clientSn || !refundRequestNo) return;
+    this.clearNotice();
+    const refund = await this.mutation.run(
+      () => geex.payments.syncPaymentRefund(refundRequestNo, id),
+      row => row.id === id && row.clientSn === clientSn && row.refundRequestNo === refundRequestNo,
+    );
+    if (!refund) return;
+    this.reportStatus(refund.status, true, "sync");
     await this.refresh();
   }
 }

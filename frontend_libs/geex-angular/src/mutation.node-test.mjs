@@ -14,7 +14,7 @@ vm.runInNewContext(ts.transpileModule(pack, { compilerOptions: { module: ts.Modu
 const forms = {};
 const modalSource = fs.readFileSync(new URL("./delon/base/form-modal.ts", import.meta.url), "utf8");
 vm.runInNewContext(ts.transpileModule(modalSource, { compilerOptions: { module: ts.ModuleKind.CommonJS } }).outputText,
-  { exports: forms, require: () => ({ escape: s => s }) });
+  { exports: forms, require: () => ({ escape: s => s, NzModalState: { OPEN: 0 } }) });
 
 const changes = {};
 const changesSource = fs.readFileSync(new URL("./extensions/form-changes.ts", import.meta.url), "utf8");
@@ -36,6 +36,9 @@ function setup() {
     },
   };
   const modal = {
+    element: { inert: false },
+    getElement() { return this.element; },
+    getState() { return this.state ?? 0; },
     create(options) {
       this.options = options;
       return this;
@@ -126,6 +129,48 @@ describe("enterprise form submissions", () => {
     assert.equal(await stay, false);
     form.valid = true;
     assert.equal(await dialog.nzOnOk(), true);
+  });
+
+  it("locks dialog inputs and cancellation for the complete submit callback, including refresh", async () => {
+    const { action, modal } = setup();
+    const waiting = Promise.withResolvers();
+    let calls = 0;
+    action.openForm({ submit: async () => {
+      calls++;
+      await action.run(async () => true, Boolean);
+      return waiting.promise;
+    } });
+    const first = modal.options.nzOnOk();
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(action.pending(), false);
+    assert.equal(modal.element.inert, true);
+    assert.equal(await modal.options.nzOnCancel(), false);
+    assert.equal(await modal.options.nzOnOk(), false);
+    assert.equal(calls, 1);
+    waiting.resolve(false);
+    assert.equal(await first, false);
+    assert.equal(modal.element.inert, false);
+    assert.equal(await modal.options.nzOnCancel(), undefined);
+
+    action.openForm({ submit: async () => { throw new Error("refresh failed"); } });
+    await assert.rejects(modal.options.nzOnOk(), /refresh failed/);
+    assert.equal(modal.element.inert, false);
+  });
+
+  it("keeps confirmed and self-closing forms inert until removed", async () => {
+    const { action, modal } = setup();
+    action.openForm({ submit: async () => true });
+    assert.equal(await modal.options.nzOnOk(), true);
+    assert.equal(modal.element.inert, true);
+    assert.equal(await modal.options.nzOnOk(), false);
+    assert.equal(await modal.options.nzOnCancel(), false);
+
+    const component = setup().modal;
+    await forms.submitModalForm(component, async () => { component.state = 1; });
+    assert.equal(component.element.inert, true);
+    const unconfirmed = setup().modal;
+    await forms.submitModalForm(unconfirmed, async () => {});
+    assert.equal(unconfirmed.element.inert, false);
   });
 
   it("releases the dialog footer for a retry without closing an unconfirmed form", async () => {

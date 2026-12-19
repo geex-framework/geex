@@ -201,13 +201,18 @@ public sealed class PeopleLifecycleTests(TestApplicationFactory factory) : Tests
             await uow.SaveChanges();
         }
         using var client = SuperAdminClient;
-        var (members, _) = await client.PostGqlRequest("""
+        const string membersQuery = """
             query($source: String!, $tenant: String!) {
                 users(filter: { orgCodes: { some: { eq: $source } }, tenantCode: { eq: $tenant } }) {
                     totalCount items { id tenantCode }
                 }
             }
-            """, new { source, tenant });
+            """;
+        var (outside, _) = await client.PostGqlRequest(membersQuery, new { source, tenant });
+        ((int)outside["data"]!["users"]!["totalCount"]!).ShouldBe(0);
+        using var selected = SuperAdminClient;
+        selected.DefaultRequestHeaders.Add("__tenant", tenant);
+        var (members, _) = await selected.PostGqlRequest(membersQuery, new { source, tenant });
         ((int)members["data"]!["users"]!["totalCount"]!).ShouldBe(1);
         ((string)members["data"]!["users"]!["items"]![0]!["tenantCode"]!).ShouldBe(tenant);
         var import = Request(Row(2) with { OrgCodes = [foreignCode], RoleCodes = [foreignCode] });

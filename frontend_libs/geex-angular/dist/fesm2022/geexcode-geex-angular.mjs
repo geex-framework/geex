@@ -1,5 +1,5 @@
 import * as i0 from '@angular/core';
-import { signal, InjectionToken, runInInjectionContext, makeEnvironmentProviders, Injector, inject, Injectable, provideAppInitializer, provideEnvironmentInitializer, importProvidersFrom, ChangeDetectorRef, effect, computed, Component, input, contentChild, Directive, output, ViewEncapsulation, DestroyRef, viewChild, ElementRef, afterRenderEffect, afterNextRender, isDevMode, NgZone, untracked, isSignal } from '@angular/core';
+import { signal, InjectionToken, runInInjectionContext, makeEnvironmentProviders, Injector, inject, Injectable, provideAppInitializer, provideEnvironmentInitializer, importProvidersFrom, ChangeDetectorRef, ErrorHandler, effect, computed, Component, input, contentChild, Directive, output, ViewEncapsulation, DestroyRef, viewChild, ElementRef, afterRenderEffect, afterNextRender, isDevMode, NgZone, untracked, isSignal } from '@angular/core';
 import { fromEvent, BehaviorSubject, Subject, Observable, throwError, of, firstValueFrom, interval, filter, map as map$1, takeUntil, timer, from, isObservable, lastValueFrom, switchMap } from 'rxjs';
 import { debounceTime, map, exhaustMap, mergeMap, catchError, finalize, filter as filter$1 } from 'rxjs/operators';
 import { toSignal, takeUntilDestroyed } from '@angular/core/rxjs-interop';
@@ -16,7 +16,7 @@ import json5 from 'json5';
 import { Router, DefaultUrlSerializer, UrlTree, RouteReuseStrategy, NavigationEnd, ActivatedRoute, RouterLink, NavigationStart, RoutesRecognized, NavigationCancel, NavigationError, ActivatedRouteSnapshot } from '@angular/router';
 import { ALAIN_I18N_TOKEN, SettingsService, MenuService, en_US, zh_CN, DelonLocaleService, ModalHelper, TitleService, AlainThemeModule } from '@delon/theme';
 import { OAuthService, OAuthErrorEvent } from 'angular-oauth2-oidc';
-import { NzModalService, NzModalRef } from 'ng-zorro-antd/modal';
+import { NzModalService, NzModalState, NzModalRef } from 'ng-zorro-antd/modal';
 import { NzNotificationService } from 'ng-zorro-antd/notification';
 import * as _ from 'lodash-es';
 import { escape, isEqual, cloneDeep, merge, flatMapDeep as flatMapDeep$1 } from 'lodash-es';
@@ -219,6 +219,7 @@ const zhCN = {
         selectAll: "全选",
         selectAllHint: "选择当前查询条件下所有页的记录",
         crossSelection: "已跨页选择 {count} 项",
+        listPageFailed: "列表数据不完整, 请刷新重试.",
         pickFailed: "未能获取全部记录, 请刷新后重试",
         export: "导出",
         exportFailed: "导出失败, 请重试",
@@ -292,6 +293,7 @@ const enUS = {
         selectAll: "Select all",
         selectAllHint: "Select all matching records across pages",
         crossSelection: "{count} selected across pages",
+        listPageFailed: "The list is incomplete. Refresh and try again.",
         pickFailed: "Could not load all records. Refresh and try again.",
         export: "Export",
         exportFailed: "Export failed. Try again.",
@@ -813,6 +815,22 @@ const formOptions = {
         nzBodyStyle: { padding: "16px" },
     },
 };
+/** Keep confirmed dialogs inert during the exit animation. Components may close their own dialog. */
+async function submitModalForm(dialog, submit) {
+    const element = dialog.getElement();
+    if (element.inert)
+        return false;
+    element.inert = true;
+    let confirmed = false;
+    try {
+        confirmed = (await submit()) === true;
+        return confirmed;
+    }
+    finally {
+        if (!confirmed && dialog.getState() === NzModalState.OPEN)
+            element.inert = false;
+    }
+}
 function confirmDiscard(modal, labels, page, title) {
     return new Promise(resolve => {
         modal.confirm({
@@ -909,7 +927,7 @@ class GeexMutation {
             nzCancelText: this.I18N.Geex.cancel,
             ...options,
             nzOnCancel: async () => {
-                if (this.pending())
+                if (dialog.getElement().inert || this.pending())
                     return false;
                 const title = typeof options.nzTitle === "string" ? options.nzTitle : this.I18N.Geex.confirm;
                 if (form?.dirty && !await confirmDiscard(this.modal, this.I18N.Geex.editDraft, title))
@@ -917,12 +935,14 @@ class GeexMutation {
                 return undefined;
             },
             nzOnOk: async () => {
+                if (dialog.getElement().inert || this.pending())
+                    return false;
                 try {
                     if (form && !form.valid) {
                         form.markAllAsTouched();
                         return false;
                     }
-                    return await submit();
+                    return await submitModalForm(dialog, submit);
                 }
                 finally {
                     // Notify the zoneless footer when the form stays open for another attempt.
@@ -2430,6 +2450,7 @@ class RoutedComponent extends BusinessComponentBase {
     route = inject(ActivatedRoute);
     titleSrv = inject(TitleService);
     tabs = inject(GeexTabService);
+    routeErrors = inject(ErrorHandler);
     loadId = 0;
     loadedUrl;
     async ngOnInit() {
@@ -2449,8 +2470,15 @@ class RoutedComponent extends BusinessComponentBase {
         if (!isRouteActive(this.router, this.route))
             return;
         const url = this.router.url;
-        if (this.loadedUrl === url && !navigation?.extras?.forceReload)
-            return;
+        if (this.loadedUrl && !navigation?.extras?.forceReload) {
+            if (this.loadedUrl === url)
+                return;
+            // A path-only editor must not rebind a dirty form when an obsolete query or fragment changes.
+            if (this.route.snapshot.routeConfig?.data?.["tab"]?.reuse === "path" &&
+                Object.keys(this.routeParamsMappings).every(key => this.routeParamsMappings[key].position === "pathParams") &&
+                geexTabPath(this.loadedUrl) === geexTabPath(url))
+                return;
+        }
         const load = ++this.loadId;
         this.loadedUrl = url;
         this.loading.set(true);
@@ -2477,9 +2505,10 @@ class RoutedComponent extends BusinessComponentBase {
                 this.reuseTabSrv.title = title;
         }
         catch (error) {
-            if (load === this.loadId)
-                this.loadedUrl = undefined;
-            throw error;
+            if (load !== this.loadId)
+                return;
+            this.loadedUrl = undefined;
+            this.routeErrors.handleError(error);
         }
         finally {
             if (load === this.loadId) {
@@ -2568,6 +2597,16 @@ i0.ɵɵngDeclareClassMetadata({ minVersion: "12.0.0", version: "20.3.0", ngImpor
             type: Injectable
         }], ctorParameters: () => [] });
 
+class IncompleteListPageError extends Error {
+}
+/** Validate the entire response before using its count for navigation or batch selection. */
+function requireListPage(page) {
+    if (!Array.isArray(page?.items) || page.totalCount == null ||
+        !Number.isSafeInteger(page.totalCount) || page.totalCount < 0)
+        throw new IncompleteListPageError("Incomplete list page.");
+    return page;
+}
+
 /** One selection per applied query. ST only reports the checked rows on the displayed page. */
 class GeexListSelection {
     loadPage;
@@ -2639,12 +2678,13 @@ class GeexListSelection {
                 add(data);
             else if (this.loadPage && ps > 0) {
                 for (let pi = 1; pi <= Math.ceil(total / ps); pi++) {
-                    const page = await this.loadPage(pi, ps);
+                    const result = await this.loadPage(pi, ps);
                     if (revision !== this.revision)
                         return;
-                    if (page.totalCount != null && page.totalCount !== total)
+                    const page = requireListPage(result);
+                    if (page.totalCount !== total)
                         break;
-                    add(page.items ?? []);
+                    add(page.items);
                 }
             }
             if (selected.size !== total)
@@ -2691,19 +2731,21 @@ class RoutedListComponent extends RoutedComponent {
         const sourceUrl = this.loadedUrl;
         let page;
         try {
-            page = await this.loadPage(params);
+            page = requireListPage(await this.loadPage(params));
         }
         catch (error) {
             if (params !== this.params() || sourceUrl !== this.loadedUrl)
                 return;
             this.selection.clear();
             this.setPage(params, { items: [], totalCount: 0 });
+            if (error instanceof IncompleteListPageError)
+                this.msgSrv.error(this.I18N.Geex.listPageFailed);
             throw error;
         }
         if (params !== this.params() || sourceUrl !== this.loadedUrl)
             return;
         const { pi = 1, ps } = params;
-        if (ps && ps > 0 && page.totalCount != null) {
+        if (ps && ps > 0) {
             const lastPage = Math.max(1, Math.ceil(page.totalCount / ps));
             if (pi > lastPage) {
                 if (sourceUrl !== this.router.url) {
@@ -3192,10 +3234,16 @@ class ModalComponentBase {
             nzFooter: [
                 { label: this.modalLabels.cancel, disabled: options.saving, onClick: () => this.nzModalRef.triggerCancel() },
                 { label: options.saveText ?? this.modalLabels.save, type: "primary", autoLoading: false, loading: options.saving,
-                    disabled: () => options.saving() || options.disabled(), onClick: options.save },
+                    disabled: () => options.saving() || options.disabled(), onClick: () => this.nzModalRef.triggerOk() },
             ],
+            nzOnOk: async () => {
+                if (!options.saving() && !options.disabled())
+                    await submitModalForm(this.nzModalRef, options.save);
+                // Only the component knows whether the business operation was confirmed and can close with its result.
+                return false;
+            },
             nzOnCancel: async () => {
-                if (options.saving())
+                if (this.nzModalRef.getElement().inert || options.saving())
                     return false;
                 if (options.dirty() && !await confirmDiscard(this.dialogs, this.modalLabels.editDraft, this.title))
                     return false;
@@ -4606,5 +4654,5 @@ function bindGeexGlobal() {
  * Generated bundle index. Do not edit.
  */
 
-export { BusinessComponentBase, DebuggerBlockerService, DetailPageLayoutComponent, EditPageLayoutComponent, ExtensionModule, GEEX_AFTER_LOGIN_NAVIGATE, GEEX_API_BASE_URL, GEEX_APOLLO_CACHE, GEEX_APOLLO_TYPE_POLICY_CONTRIBUTIONS, GEEX_APP_MENU_SETTING, GEEX_APP_NAME_SETTING, GEEX_APP_PERMISSION, GEEX_BLOCK_DEBUGGER, GEEX_CANCEL_AUTHENTICATION_DOCUMENT, GEEX_DEFAULT_HTTP_STATUS_MESSAGES, GEEX_DEFAULT_MENUS, GEEX_EXCEPTION_403_PROFILE_LABEL, GEEX_EXCEPTION_403_PROFILE_PATH, GEEX_EXCEPTION_500_PATH, GEEX_EXCEPTION_LOGIN_PATH, GEEX_HTTP_STATUS_MESSAGES, GEEX_I18N, GEEX_I18N_PACKS, GEEX_I18N_SERVICE, GEEX_LOCALIZATION_DATA_SETTING, GEEX_LOCALIZATION_LANGUAGE_SETTING, GEEX_LOGIN_PATH, GEEX_MENU_CONTRIBUTIONS, GEEX_MOBILE_PATH_SUFFIX, GEEX_MODULE_CONTRIBUTIONS, GEEX_PROFILE_LABEL, GEEX_PROFILE_PATH, GEEX_SESSION_TERMINATED_COPY, GEEX_STARTUP_OPTIONS, GEEX_SUPER_ADMIN_USER_ID, GEEX_TAB_DEFAULTS, Geex, GeexAuthLogout, GeexFilterBarComponent, GeexHttpInterceptor, GeexI18nService, GeexListSelection, GeexMutation, GeexPageHeaderComponent, GeexReuseTabService, GeexReuseTabStrategy, GeexRouter, GeexStartupService, GeexSubscriptionConnection, GeexTabMenuDirective, GeexTabPolicy, GeexTabService, GeexTabsDirective, GeexTranslateLoader, I18N, ListPageLayoutComponent, ListPageParams, ModalComponentBase, RoutedComponent, RoutedEditComponent, RoutedListComponent, SILENT_REQUEST, SilentApollo, TreeTableComponentBase, applyEnvironmentOverrides, assert, assertIsArray, assertIsDefined, assertIsNotArray, bindGeexGlobal, canLeaveGeexEdit, cancelAuthenticationMutation, changedFields, computedAsync, configGeex, createGeexGraphqlErrorLink, createGeexHttpApolloOptions, createGeexInMemoryCache, createGeexSilentContextLink, createGeexUploadHttpLink, createGeexUriLink, createGeexWsApolloOptions, createUiModule, deepProxy, deepSignal, extract, geex, geexApolloDefaultOptions, geexDefaultTypePolicies, geexTabKey, geexTabPath, guardedSignal, isGeexSilentOperation, isRecord, loadEnvironmentOverrides, loadXlsx, mergeGeexI18nPacks, passwordDigest, provideGeexApollo, provideGeexApolloTypePolicies, provideGeexCommon, provideGeexDelonBase, provideGeexExtensions, provideGeexHttp, provideGeexI18n, provideGeexMenus, provideGeexModuleContribution, provideGeexStartup, exports$1 as rison };
+export { BusinessComponentBase, DebuggerBlockerService, DetailPageLayoutComponent, EditPageLayoutComponent, ExtensionModule, GEEX_AFTER_LOGIN_NAVIGATE, GEEX_API_BASE_URL, GEEX_APOLLO_CACHE, GEEX_APOLLO_TYPE_POLICY_CONTRIBUTIONS, GEEX_APP_MENU_SETTING, GEEX_APP_NAME_SETTING, GEEX_APP_PERMISSION, GEEX_BLOCK_DEBUGGER, GEEX_CANCEL_AUTHENTICATION_DOCUMENT, GEEX_DEFAULT_HTTP_STATUS_MESSAGES, GEEX_DEFAULT_MENUS, GEEX_EXCEPTION_403_PROFILE_LABEL, GEEX_EXCEPTION_403_PROFILE_PATH, GEEX_EXCEPTION_500_PATH, GEEX_EXCEPTION_LOGIN_PATH, GEEX_HTTP_STATUS_MESSAGES, GEEX_I18N, GEEX_I18N_PACKS, GEEX_I18N_SERVICE, GEEX_LOCALIZATION_DATA_SETTING, GEEX_LOCALIZATION_LANGUAGE_SETTING, GEEX_LOGIN_PATH, GEEX_MENU_CONTRIBUTIONS, GEEX_MOBILE_PATH_SUFFIX, GEEX_MODULE_CONTRIBUTIONS, GEEX_PROFILE_LABEL, GEEX_PROFILE_PATH, GEEX_SESSION_TERMINATED_COPY, GEEX_STARTUP_OPTIONS, GEEX_SUPER_ADMIN_USER_ID, GEEX_TAB_DEFAULTS, Geex, GeexAuthLogout, GeexFilterBarComponent, GeexHttpInterceptor, GeexI18nService, GeexListSelection, GeexMutation, GeexPageHeaderComponent, GeexReuseTabService, GeexReuseTabStrategy, GeexRouter, GeexStartupService, GeexSubscriptionConnection, GeexTabMenuDirective, GeexTabPolicy, GeexTabService, GeexTabsDirective, GeexTranslateLoader, I18N, ListPageLayoutComponent, ListPageParams, ModalComponentBase, RoutedComponent, RoutedEditComponent, RoutedListComponent, SILENT_REQUEST, SilentApollo, TreeTableComponentBase, applyEnvironmentOverrides, assert, assertIsArray, assertIsDefined, assertIsNotArray, bindGeexGlobal, canLeaveGeexEdit, cancelAuthenticationMutation, changedFields, computedAsync, configGeex, createGeexGraphqlErrorLink, createGeexHttpApolloOptions, createGeexInMemoryCache, createGeexSilentContextLink, createGeexUploadHttpLink, createGeexUriLink, createGeexWsApolloOptions, createUiModule, deepProxy, deepSignal, extract, geex, geexApolloDefaultOptions, geexDefaultTypePolicies, geexTabKey, geexTabPath, guardedSignal, isGeexSilentOperation, isRecord, loadEnvironmentOverrides, loadXlsx, mergeGeexI18nPacks, passwordDigest, provideGeexApollo, provideGeexApolloTypePolicies, provideGeexCommon, provideGeexDelonBase, provideGeexExtensions, provideGeexHttp, provideGeexI18n, provideGeexMenus, provideGeexModuleContribution, provideGeexStartup, requireListPage, exports$1 as rison };
 //# sourceMappingURL=geexcode-geex-angular.mjs.map

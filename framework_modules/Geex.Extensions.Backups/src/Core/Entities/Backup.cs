@@ -27,7 +27,8 @@ public partial class Backup : Entity<Backup>
     internal Backup() { }
 
     internal Backup(IUnitOfWork uow, DateTimeOffset scheduledAt, CancellationToken cancellationToken = default,
-        bool cleanupFailed = false, BackupSource source = BackupSource.Manual, string? requestedByUserId = null)
+        bool cleanupFailed = false, BackupSource source = BackupSource.Manual, string? requestedByUserId = null,
+        string? requestedByTenantCode = null)
     {
         ArgumentNullException.ThrowIfNull(uow);
         var options = uow.ServiceProvider.GetRequiredService<BackupsModuleOptions>();
@@ -41,6 +42,7 @@ public partial class Backup : Entity<Backup>
         Source = source;
         RequestedByUserId = source == BackupSource.Manual ? requestedByUserId : null;
         ResultMessageId = string.IsNullOrWhiteSpace(RequestedByUserId) ? null : ObjectId.GenerateNewId().ToString();
+        RequestedByTenantCode = ResultMessageId == null ? null : requestedByTenantCode;
         _services = uow.ServiceProvider;
         uow.Attach(this);
 
@@ -57,6 +59,7 @@ public partial class Backup : Entity<Backup>
             Status = Status,
             Source = Source,
             RequestedByUserId = RequestedByUserId,
+            RequestedByTenantCode = RequestedByTenantCode,
             ResultMessageId = ResultMessageId
         };
         _abort = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
@@ -81,6 +84,7 @@ public partial class Backup : Entity<Backup>
     public BackupStatus Status { get; private set; }
     public BackupSource Source { get; private set; }
     public string? RequestedByUserId { get; private set; }
+    public string? RequestedByTenantCode { get; private set; }
     public string? ResultMessageId { get; private set; }
     public bool ResultNotificationSaved { get; private set; }
     public string? ErrorMessage { get; private set; }
@@ -389,12 +393,12 @@ public partial class Backup : Entity<Backup>
             {
                 ["actions"] = new JsonArray(new JsonObject { ["key"] = "backups.view", ["backupId"] = id }),
                 ["backupId"] = id, ["status"] = outcome.ToString()
-            });
+            }) { TenantCode = backup.RequestedByTenantCode };
 #pragma warning disable CS0618
             message.Id = backup.ResultMessageId;
             message.CreatedOn = message.ModifiedOn = messageTime;
             var distribution = new MessageDistribution(message.Id, backup.RequestedByUserId)
-            { Id = message.Id, CreatedOn = messageTime, ModifiedOn = messageTime };
+            { Id = message.Id, TenantCode = message.TenantCode, CreatedOn = messageTime, ModifiedOn = messageTime };
 #pragma warning restore CS0618
             // Stable IDs and insert-only writes survive partial saves without resetting IsRead.
             await work.DbContext.Collection<Message>().UpdateOneAsync(x => x.Id == message.Id,

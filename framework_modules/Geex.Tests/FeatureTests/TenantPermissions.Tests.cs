@@ -173,6 +173,7 @@ public class TenantPermissionsTests(TestApplicationFactory factory) : TestsBase(
         await Should.ThrowAsync<BusinessException>(() => enforcer.SetPermissionsAsync(role, [Users.Value]));
         using var read = RootService.CreateScope();
         var work = read.ServiceProvider.GetRequiredService<IUnitOfWork>();
+        using var selected = read.ServiceProvider.GetRequiredService<ICurrentTenant>().Change(_code);
         work.Query<IRole>().Single(r => r.Id == role).Name.ShouldBe("Ordinary");
         work.Query<IRole>().InTenant(_code).Any(r => r.Code == "never").ShouldBeFalse();
         enforcer.Enforce(member, Users).ShouldBeFalse();
@@ -339,7 +340,9 @@ public class TenantPermissionsTests(TestApplicationFactory factory) : TestsBase(
         var otherCode = _code + "_other";
         work.Create(new CreateTenantRequest { Code = otherCode, Name = "Other" });
         await work.SaveChanges();
-        var other = work.Query<Role>().InTenant(otherCode).Single(r => r.Code == Role.AdminCode);
+        Role other;
+        using (ScopedService.GetRequiredService<ICurrentTenant>().Change(otherCode))
+            other = work.Query<Role>().Single(r => r.Code == Role.AdminCode);
         var enforcer = ScopedService.GetRequiredService<IRbacEnforcer>();
         using var client = UserClient(name);
         var (denied, _) = await client.PostGqlRequest(Options, new { code = _code }, ignoreError: true);
@@ -356,16 +359,19 @@ public class TenantPermissionsTests(TestApplicationFactory factory) : TestsBase(
         enforcer.Enforce(member, Users).ShouldBeFalse();
         enforcer.Enforce(other.Id, Users).ShouldBeTrue();
         using var host = SuperAdminClient;
-        var (choices, _) = await host.PostGqlRequest("""
-            query($role: String!, $other: String!) {
-              first: roleAssignablePermissions(roleId: $role)
-              second: roleAssignablePermissions(roleId: $other)
-              host: roleAssignablePermissions
-            }
-            """, new { role, other = other.Id });
-        choices["data"]!["first"].Deserialize<string[]>().ShouldBe([Roles.Value]);
-        choices["data"]!["second"].Deserialize<string[]>().ShouldContain(Users.Value);
-        choices["data"]!["host"].Deserialize<string[]>().ShouldContain(Manage.Value);
+        const string query = "query($role: String) { roleAssignablePermissions(roleId: $role) }";
+        var (invisible, _) = await host.PostGqlRequest(query, new { role }, ignoreError: true);
+        invisible["errors"].ShouldNotBeNull();
+        var (catalog, _) = await host.PostGqlRequest(query);
+        catalog["data"]!["roleAssignablePermissions"].Deserialize<string[]>().ShouldContain(Manage.Value);
+        using var first = SuperAdminClient;
+        first.DefaultRequestHeaders.Add("__tenant", _code);
+        var (choices, _) = await first.PostGqlRequest(query, new { role });
+        choices["data"]!["roleAssignablePermissions"].Deserialize<string[]>().ShouldBe([Roles.Value]);
+        using var second = SuperAdminClient;
+        second.DefaultRequestHeaders.Add("__tenant", otherCode);
+        var (others, _) = await second.PostGqlRequest(query, new { role = other.Id });
+        others["data"]!["roleAssignablePermissions"].Deserialize<string[]>().ShouldContain(Users.Value);
         await Save(await ReadOptions(), [Roles.Value, Users.Value], client: client);
         enforcer.Enforce(admin, Users).ShouldBeTrue();
         enforcer.Enforce(member, Users).ShouldBeFalse();
@@ -373,10 +379,28 @@ public class TenantPermissionsTests(TestApplicationFactory factory) : TestsBase(
     }
 
     [Fact]
+    public async Task HostCannotAssignPermissionsToTenantSubjectsThroughDirectRequests()
+    {
+        var (_, member, role, _, _) = await CreateMembers();
+        var work = ScopedService.GetRequiredService<IUnitOfWork>();
+        foreach (var (id, type) in new[] { (member, AuthorizeTargetType.User), (role, AuthorizeTargetType.Role) })
+        {
+            var error = await Should.ThrowAsync<BusinessException>(() => work.Request(new AuthorizeRequest
+            {
+                Target = id, AuthorizeTargetType = type, AllowedPermissions = []
+            }));
+            error.ExceptionCode.ShouldBe(GeexExceptionType.ValidationFailed.Value);
+        }
+        await work.SaveChanges();
+        ScopedService.GetRequiredService<IRbacEnforcer>().Enforce(member, Users).ShouldBeTrue();
+    }
+
+    [Fact]
     public async Task GrantsPreparedBeforeRevocationCannotCommitAfterTheLimitChanges()
     {
         var (_, member, _, _, _) = await CreateMembers();
         var work = ScopedService.GetRequiredService<IUnitOfWork>();
+        using var selected = ScopedService.GetRequiredService<ICurrentTenant>().Change(_code);
         await work.Request(new AuthorizeRequest
         {
             Target = member, AuthorizeTargetType = AuthorizeTargetType.User, AllowedPermissions = [Users, Roles]
@@ -422,6 +446,7 @@ public class TenantPermissionsTests(TestApplicationFactory factory) : TestsBase(
         var error = Should.Throw<BusinessException>(() => work.Create(new CreateTenantRequest { Code = _code, Name = "Empty" }));
         error.Message.ShouldContain("事务");
         work.Query<Tenant>().Any(t => t.Code == _code).ShouldBeFalse();
+        using var selected = ScopedService.GetRequiredService<ICurrentTenant>().Change(_code);
         work.Query<Role>().InTenant(_code).Any().ShouldBeFalse();
     }
 }

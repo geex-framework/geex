@@ -73,6 +73,7 @@ export class ApprovalFlowTemplateListPage extends RoutedListComponent<TemplateLi
     const result = await this.apollo
       .query({
         query: approvalFlowTemplates,
+        errorPolicy: "none",
         variables: {
           filter: approvalListFilter(params),
           request: { tag: params.tag },

@@ -8,6 +8,8 @@
 
 GraphQL 字段 `jobState` 返回任务状态. 嵌套字段 `executionHistories` 按 `JobName` 查询执行时间/结果和错误信息. 使用任务管理页的普通用户或角色需要授予 `BackgroundJobPermission.QueryJobStates`, 权限值为 `BackgroundJob_query_jobState`.
 
+V11 中, 原先构造 `QueryJobExecutionHistoryRequest` 的调用方改为在 `jobState` 的 `items` 中选择 `executionHistories`. 服务端直接访问 [JobState.ExecutionHistories](src/Core/JobState.cs).
+
 匿名请求返回 HTTP 401. 已登录用户缺少有效授权时返回 HTTP 403. 权限覆盖全部任务状态和历史. Geex 的 RBAC 按操作和字段匹配授权, 配置角色时应一并检查已有的查询通配授权.
 
 在管理端打开 *后台任务*, 点击任务行的 *查看*, 在 *执行历史* 模态框内核对执行结果/起止时间/失败摘要. 点击右上角关闭按钮或按 Esc 返回原列表.

@@ -267,6 +267,27 @@ public sealed class IdentityIdentifierTests(TestApplicationFactory factory) : Te
     }
 
     [Fact]
+    public async Task SwitchedSessionResolvesItsOwnIdentityAndOnlyLocalBusinessUsers()
+    {
+        var tenant = Code();
+        var local = await Create(tenant: tenant);
+        using var admin = SuperAdminClient;
+        admin.DefaultRequestHeaders.Add("__tenant", tenant);
+        var (response, _) = await admin.PostGqlRequest("""
+            query SwitchedIdentity {
+              currentUser { id username }
+              users { totalCount items { id } }
+              usersCache { id }
+            }
+            """);
+        var data = response["data"]!;
+        ((string?)data["currentUser"]?["id"]).ShouldBe(GeexConstants.SuperAdminId);
+        ((int)data["users"]!["totalCount"]!).ShouldBe(1);
+        ((string?)data["users"]!["items"]![0]!["id"]).ShouldBe(local);
+        data["usersCache"]!.AsArray().Select(row => (string?)row!["id"]).ShouldBe([local]);
+    }
+
+    [Fact]
     public async Task HostLookupIncludesLegacyRowsAndExcludesOtherTenants()
     {
         var tenant = Code();
@@ -292,7 +313,7 @@ public sealed class IdentityIdentifierTests(TestApplicationFactory factory) : Te
     [InlineData("identity")]
     [InlineData("login")]
     [InlineData("wrongPassword")]
-    public async Task SuperAdminExceptionRestoresFiltersWithinTheSameUnitOfWork(string operation)
+    public async Task OnlyAuthenticationCanResolveTheReservedLoginOutsideTheHost(string operation)
     {
         var tenant = Code();
         var local = await Create(tenant: tenant);
@@ -308,9 +329,9 @@ public sealed class IdentityIdentifierTests(TestApplicationFactory factory) : Te
         {
             var request = new AuthenticateRequest { UserIdentifier = identifier, Password = GeexConstants.SuperAdminName.ToMd5() };
             if (operation == "auth")
-                (work.Query<IAuthUser>().MatchUserIdentifier(identifier)?.Id).ShouldBe(GeexConstants.SuperAdminId);
+                work.Query<IAuthUser>().MatchUserIdentifier(identifier).ShouldBeNull();
             else if (operation == "identity")
-                (work.Query<IUser>().MatchUserIdentifier(identifier)?.Id).ShouldBe(GeexConstants.SuperAdminId);
+                work.Query<IUser>().MatchUserIdentifier(identifier).ShouldBeNull();
             else if (operation == "wrongPassword")
                 await Should.ThrowAsync<BusinessException>(() => work.Request(request with { Password = Password }));
             else
@@ -321,7 +342,7 @@ public sealed class IdentityIdentifierTests(TestApplicationFactory factory) : Te
             }
 
             var after = Visible();
-            await TestExtensions.WriteBusinessEvidence(nameof(SuperAdminExceptionRestoresFiltersWithinTheSameUnitOfWork),
+            await TestExtensions.WriteBusinessEvidence(nameof(OnlyAuthenticationCanResolveTheReservedLoginOutsideTheHost),
                 new { operation, byId = identifier == GeexConstants.SuperAdminId, local, foreign, after });
             after.ShouldBe([local]);
             foreach (var filter in filters) Assert.Same(filter.Value, work.DbContext.DataFilters[filter.Key]);

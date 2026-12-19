@@ -42,6 +42,9 @@ Geex 是一个模块化、业务友好、以绝佳开发体验为终极目标的
 
 - 后端业务接口默认要求认证. [v11 默认访问规则及匿名清单](https://docs.geexcode.com/docs/main/advanced/extensions/authorization#default-access)适用于 GraphQL 根字段和 ASP.NET Core 端点. 对登录/注册等公开入口逐项使用 `.AllowAnonymous()`. 原有具名权限和数据范围校验继续生效. 自定义注册改用 `services.AddCasbinAuthorization()`.
 - 登录后再加载 `activeSettings` / `usersCache` / `rolesCache` / `orgsCache`. 登录前的 `checkTenant` 返回 `TenantCheckResult`, 只提供 `code` / `name` / `isEnabled`. 更新选择集并按宿主 Schema 重新生成客户端. 本次访问规则变更无需迁移存量数据.
+- 租户过滤对全部身份生效. 宿主只匹配空租户数据. Superadmin 使用同一登录入口, 登录时不要求账号归属与所选租户相同. 切换时先退出, 在登录页选定目标租户再登录. `currentUser` 返回登录身份, `users` 和 `usersCache` 返回当前租户的用户.
+- `fixUserOrg` 由 Superadmin 在目标租户内执行. 宿主和租户的普通用户采用相同的组织成员规则. 发起审批需使用当前租户的成员账号.
+- 审批模板按租户和可见组织过滤, 无组织的模板在本租户共享. 模板项目的示例订单与交易按租户隔离. 升级前按实际归属为存量租户模板和业务订单补齐 `TenantCode`, 核对关联人员/流程/交易. 空租户编码归宿主.
 
 - 授权主体为用户或角色. 读取权限时改用 `IRbacEnforcer.GetPermissions(subject)`. 存量主体为 `*` 的策略不再生效, 升级前请核对需要保留的权限并通过角色或用户分配. 超级管理员的判定方式不变. 用户权限详情移除 `global` 字段.
 - 用 `uow.Create(new CreateUserRequest { ... })` 创建用户, 用 `IUser.AssignRoles` / `IUser.AssignOrgs` 替换角色或组织. 移除 `UserRoleChangeRequest`. 新增子组织会继承父组织的成员, 已有组织不回填. 新建和改值时对同租户手机号/邮箱做业务预检, 并发请求仍可能写入重复值.
@@ -51,11 +54,15 @@ Geex 是一个模块化、业务友好、以绝佳开发体验为终极目标的
 - 角色编辑器通过 `roleAssignablePermissions` 读取可分配项. 模板与 Platform 已移除 `AppPermissions` 设置, 数据库旧值保留且不参与读取. 请按目标宿主 Schema 重新生成客户端.
 - 将挂接时的实体校验迁移到 `SaveChanges`. 工作单元异步调用 `IEntity.Validate` 检查最终状态. 即时业务限制放在构造函数或实体方法中. 使用接口挂接实体时, 创建事件按 `Entity<T>` 的实体类型订阅.
 - 单项删除调用实体的 `DeleteAsync`, 批量入口采用 `IHasDeleteMutation<T>` 或 `uow.DeleteAsync<T>(ids)`. 若选择中有缺失或不可见记录, 则服务端应拒绝整批操作. 附件和审计日志删除统一传入 `ids`. 需要多文档原子性时使用支持事务的 MongoDB.
+- 消息正文和投递均按 `TenantCode` 过滤. 空编码归宿主. 若历史记录实际属于业务租户, 则升级前应核实并补齐正文和投递的租户编码. 调用 `Message.DeleteAsync` 时会一并清理投递.
+- [支付与退款](frontend_libs/geex-extensions-payments/README.md)的明确拒绝返回 `Failed` 记录. 退款同步改用 `syncPaymentRefund(row.refundRequestNo, row.id)`. 收到未知结果时沿用原号核实.
+- [任务执行历史](framework_modules/Geex.Extensions.BackgroundJob/README.md#查询状态和执行历史)通过 `jobState` 的 `items.executionHistories` 查询.
 
 - 自定义模块的选项类由 `GeexModuleOptions<TModule>` 改为继承 `GeexModuleOptions` 并提供公开无参构造. 在 `GeexModule<TModule, TModuleOptions>` 中指定选项类型, 通过 `BindSection` 指定配置节, 默认使用选项类型名. 将服务注册移入 `ConfigureModuleServices`, 自定义初始化钩子通过 `IsModuleEnabled` 判断是否执行. 备份定时开关迁移到 `BackupsModuleOptions.AutomaticEnabled`. [模块配置](https://docs.geexcode.com/docs/main/advanced/extensions/intro#module-activation)
 - 使用[实体审批](framework_modules/Geex.Extensions.ApprovalFlows/README.md)时, 分别为上报/审批/撤回/反审批声明权限. 客户端改用 `approveStatus` 和 `submittable`, 四个操作的 `ids` 变量类型统一为 `[String!]!`, 按实际 Schema 重新生成客户端.
 
 - 管理端使用[标准页面布局](frontend_libs/geex-angular/README.md#standard-pages-in-v11). 将 `#headerExtra` 中的页面操作移入 `#headerAction`, 移除 `filtersInHeader`, 将 `toolbar` 按作用范围拆为 `selectedActions` 和 `tableActions`. 内置模块和新生成页面已使用这些入口. 已安装的宿主需同步更新布局和模板.
+- 路由列表按 `loadPage(params)` 查询完整的 `items` 和 `totalCount`. 使用 `errorPolicy: "none"` 并保留查询异常. 组件弹窗使用 `configureForm`, 模板表单使用 `mutation.openForm`. 角色编辑页按路径 ID 打开, 记录名由详情提供.
 
 - 新建账号时, 身份模块只保存实际提供的联系方式. 短信注册要求手机号, 邮箱可选. 通过用户名创建账号时可以省略两种联系方式. 下游应按可空字段读取邮箱. 存量账号的邮箱保持原值, 清理旧占位地址前需核实该地址的归属.
 - 升级身份模块时, 客户端继续提交密码摘要. 创建/注册/重设密码和登录校验统一将摘要转为大写. 如果旧账号曾使用未规范化的摘要入库且无法登录, 需由管理员重设密码. 升级过程保留原有加盐哈希.
@@ -64,7 +71,7 @@ Geex 是一个模块化、业务友好、以绝佳开发体验为终极目标的
 - 管理端默认 Apollo 链路遇到文件时自动使用 multipart. 迁移上传组件时, 从上传请求完成回调确认结果. 当界面销毁时, 停止回写表单控件.
 
 - 编辑用户/角色/组织/消息时, 用 `HotChocolate.Optional<T?>` 表达可省略的字段. 当调用方省略字段时, 实体保留原值. 可清空的标量接受 `null`, 集合用 `[]` 清空. 非空字段和集合显式传入 `null` 时返回校验错误. GraphQL 将业务校验异常 `ValidationFailed` 映射到 HTTP 400 和 `errors[].extensions.code` 中的 `VALIDATION_ERROR`. `false` 和 `0` 是有效输入. 创建/整项替换和独立指令沿用各自的业务契约.
-- 角色和组织的多参数更新分别改为 `IRole.UpdateRole(UpdateRoleRequest request)` 和 `IOrg.UpdateOrg(UpdateOrgRequest request)`. 本次变更不调整实体的持久化结构. 迁移项目时检查调用方, 从更新后的宿主 Schema 重新生成操作类型.
+- 角色和组织的多参数更新分别改为 `IRole.UpdateRole(UpdateRoleRequest request)` 和 `IOrg.UpdateOrg(UpdateOrgRequest request)`. 组织名称或类型变化由实体触发提交后的缓存刷新. 迁移项目时检查调用方, 从更新后的宿主 Schema 重新生成操作类型.
 - 当管理端提交 Mutation 时, Apollo 默认拒绝带 GraphQL 错误的结果. 将字符串批量调用迁移到[类型化操作与业务确认](frontend_libs/geex-angular/README.md#saving-and-confirming-changes-in-1100), 并核对[模块注册表和模板名称](frontend_libs/geex-module-schematics/README.md).
 - 新增业务模块时, 使用 [`geex generate`](frontend_libs/geex-module-schematics/README.md) 生成创建/编辑/查询和权限契约. 追加字段沿用同一命令. [采购订单夹具](scripts/testing/fixtures/purchase-order/README.md) 演示在隔离宿主中扩展示例.
 - 列表筛选使用 `search()`, 查询完成后通过 `setPage(params, page)` 更新分页和选中项. 独立编辑页分别声明详情与表单类型. 由 `EditPageLayoutComponent` 接收表单和保存函数, 按 `form.dirty` 保护未保存输入, 用 `form.getChanges()` 生成编辑差量. [页面基类](frontend_libs/geex-angular/README.md#routed-lists-and-editors-in-1100)

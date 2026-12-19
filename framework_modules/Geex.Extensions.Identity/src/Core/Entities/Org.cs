@@ -12,6 +12,8 @@ using MongoDB.Bson.Serialization.Attributes;
 
 namespace Geex.Extensions.Identity.Core.Entities;
 
+internal sealed record OrgDetailsChangedEvent(string OrgId) : MediatX.IEvent;
+
 public partial class Org : Entity<Org>, ITenantFilteredEntity, IOrg
 {
     public const string DefaultRootCode = "root";
@@ -197,7 +199,11 @@ public partial class Org : Entity<Org>, ITenantFilteredEntity, IOrg
             request.OrgType is { HasValue: true, Value: null })
             throw new BusinessException(GeexExceptionType.ValidationFailed, message: "组织名称/编码/类型不能为空.");
 
-        if (request.Code.HasValue && request.Code.Value != Code) SetCode(request.Code.Value!);
+        var codeChanged = request.Code.HasValue && request.Code.Value != Code;
+        if (codeChanged) SetCode(request.Code.Value!);
+        else if (request.Name.HasValue && request.Name.Value != Name ||
+                 request.OrgType.HasValue && request.OrgType.Value != OrgType)
+            AddDomainEvent(new OrgDetailsChangedEvent(Id));
         if (request.Name.HasValue) Name = request.Name.Value!;
         if (request.OrgType.HasValue) OrgType = request.OrgType.Value!;
     }

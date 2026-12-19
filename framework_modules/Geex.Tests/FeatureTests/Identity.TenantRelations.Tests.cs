@@ -22,7 +22,7 @@ public sealed class IdentityTenantRelationsTests(TestApplicationFactory factory)
     [InlineData(null, "root")]
     [InlineData("headquarters", "headquarters")]
     [InlineData("root", "root")]
-    public async Task OnlyHostAdministratorCanRepairTenantMembershipAndCreateMissingRoot(string? existingCode, string expected)
+    public async Task SuperAdministratorRepairsOnlyTheCurrentTenantAndCreatesMissingRoot(string? existingCode, string expected)
     {
         var code = Code();
         string userId;
@@ -51,13 +51,16 @@ public sealed class IdentityTenantRelationsTests(TestApplicationFactory factory)
             await work.SaveChanges();
         }
 
-        var denied = await Should.ThrowAsync<BusinessException>(() => Repair(code, GeexConstants.SuperAdminId));
+        var denied = await Should.ThrowAsync<BusinessException>(() => Repair(code, userId));
         denied.ExceptionCode.ShouldBe(GeexExceptionType.Forbidden.Value);
-        denied = await Should.ThrowAsync<BusinessException>(() => Repair(null, userId));
-        denied.ExceptionCode.ShouldBe(GeexExceptionType.Forbidden.Value);
-        await Repair(null, GeexConstants.SuperAdminId);
-        await Repair(null, GeexConstants.SuperAdminId);
+        await Repair(Code(), GeexConstants.SuperAdminId);
+        using (var check = RootService.CreateScope())
+        using (check.ServiceProvider.GetRequiredService<ICurrentTenant>().Change(code))
+            check.ServiceProvider.GetRequiredService<IUnitOfWork>().Query<User>().Single(x => x.Id == userId).OrgCodes.ShouldBeEmpty();
+        await Repair(code, GeexConstants.SuperAdminId);
+        await Repair(code, GeexConstants.SuperAdminId);
         using var read = RootService.CreateScope();
+        using var current = read.ServiceProvider.GetRequiredService<ICurrentTenant>().Change(code);
         var saved = read.ServiceProvider.GetRequiredService<IUnitOfWork>();
         saved.Query<User>().Single(x => x.Id == userId).OrgCodes.ShouldBe([expected]);
         var orgs = saved.Query<Org>().Where(x => x.TenantCode == code).ToList();
@@ -79,7 +82,7 @@ public sealed class IdentityTenantRelationsTests(TestApplicationFactory factory)
         try
         {
             using var scope = RootService.CreateScope();
-            using var host = scope.ServiceProvider.GetRequiredService<ICurrentTenant>().Change(null);
+            using var target = scope.ServiceProvider.GetRequiredService<ICurrentTenant>().Change(tenant);
             using var admin = scope.ServiceProvider.GetRequiredService<ICurrentUser>().Change(GeexConstants.SuperAdminId);
             var work = scope.ServiceProvider.GetRequiredService<IUnitOfWork>();
             var error = await Should.ThrowAsync<BusinessException>(() => work.Request(new FixUserOrgRequest()));
@@ -128,7 +131,7 @@ public sealed class IdentityTenantRelationsTests(TestApplicationFactory factory)
         Count().ShouldBe(blocked ? 2 : 0);
     }
 
-    private sealed record Member(string Id, string RootId, string ChildId, string RoleId, string ExtraCode);
+    private sealed record Member(string Id, string RootId, string ChildId, string RoleId, string ExtraCode, string? Tenant);
     private static string Code() => $"t{Guid.NewGuid():N}";
 
     private static Task SeedLegacyOrg(IUnitOfWork work, string code) =>
@@ -152,13 +155,14 @@ public sealed class IdentityTenantRelationsTests(TestApplicationFactory factory)
             Username = Code(), Password = "Password123!".ToMd5(), OrgCodes = [code, child.Code], RoleIds = [role.Id]
         });
         await uow.SaveChanges();
-        return new Member(user.Id, root.Id, child.Id, role.Id, extra.Code);
+        return new Member(user.Id, root.Id, child.Id, role.Id, extra.Code, tenant);
     }
 
     private void Verify(Member member, params string[] codes)
     {
         using var scope = ScopedService.CreateScope();
         var uow = scope.ServiceProvider.GetRequiredService<IUnitOfWork>();
+        using var current = scope.ServiceProvider.GetRequiredService<ICurrentTenant>().Change(member.Tenant);
         var saved = uow.Query<IUser>().Single(x => x.Id == member.Id);
         saved.OrgCodes.ShouldBe(codes);
         saved.RoleIds.ShouldBe([member.RoleId]);
@@ -370,7 +374,7 @@ public sealed class IdentityTenantRelationsTests(TestApplicationFactory factory)
         var restored = VisibleIds();
         await TestExtensions.WriteBusinessEvidence(nameof(NoHttpIdentityKeepsOrganizationAndTenantFilters),
             new { shared, restricted, foreign, asAdmin, restored });
-        asAdmin.ShouldBe([shared, restricted], ignoreOrder: true);
+        asAdmin.ShouldBe([shared]);
         restored.ShouldBe([shared]);
         user.GetOrgCodes().ShouldBeEmpty();
     }
@@ -380,16 +384,18 @@ public sealed class IdentityTenantRelationsTests(TestApplicationFactory factory)
     {
         var code = Code();
         var members = new[] { await Seed(code, null), await Seed(code, Code()), await Seed(code, Code()) };
-        using var client = SuperAdminClient;
-        var (response, _) = await client.PostGqlRequest("""
-            query($ids: [String!]!) {
-                users(filter: { id: { in: $ids } }) { items { id orgs { id directSubOrgs { id } } } }
-            }
-            """, new { ids = members.Select(m => m.Id).ToArray() });
-        var users = response["data"]!["users"]!["items"]!.AsArray();
         foreach (var member in members)
         {
-            var orgs = users.Single(x => (string)x!["id"]! == member.Id)!["orgs"]!.AsArray();
+            using var client = SuperAdminClient;
+            if (member.Tenant != null) client.DefaultRequestHeaders.Add("__tenant", member.Tenant);
+            var (response, _) = await client.PostGqlRequest("""
+                query($ids: [String!]!) {
+                    users(filter: { id: { in: $ids } }) { items { id orgs { id directSubOrgs { id } } } }
+                }
+                """, new { ids = members.Select(m => m.Id).ToArray() });
+            var user = response["data"]!["users"]!["items"]!.AsArray().Single()!;
+            user["id"]!.GetValue<string>().ShouldBe(member.Id);
+            var orgs = user["orgs"]!.AsArray();
             orgs.Select(o => (string)o!["id"]!).ShouldBe([member.RootId, member.ChildId], ignoreOrder: true);
             var root = orgs.Single(o => (string)o!["id"]! == member.RootId)!;
             root["directSubOrgs"]!.AsArray().Single()!["id"]!.GetValue<string>().ShouldBe(member.ChildId);
@@ -432,6 +438,7 @@ public sealed class IdentityTenantRelationsTests(TestApplicationFactory factory)
         var a = await Seed(code, Code());
         var b = await Seed(code, Code());
         using var client = SuperAdminClient;
+        client.DefaultRequestHeaders.Add("__tenant", a.Tenant);
         if (action == "editUser")
             await client.PostGqlRequest("mutation($request: EditUserRequest!) { editUser(request: $request) { id } }",
                 new { request = new { id = a.Id, orgCodes = new[] { code }, roleIds = new[] { a.RoleId } } });
@@ -473,6 +480,7 @@ public sealed class IdentityTenantRelationsTests(TestApplicationFactory factory)
             _ => "ChangeOrganizationMembersRequest"
         };
         using var client = SuperAdminClient;
+        client.DefaultRequestHeaders.Add("__tenant", a.Tenant);
         var (response, _) = await client.PostGqlRequest($"mutation($request: {inputType}!) {{ {operation} }}",
             new { request }, ignoreError: true);
         ((string)response["errors"]![0]!["extensions"]!["code"]!).ShouldBe("VALIDATION_ERROR");
@@ -508,6 +516,7 @@ public sealed class IdentityTenantRelationsTests(TestApplicationFactory factory)
         ((string)response["data"]!["importOrg"]![0]!["id"]!).ShouldNotBe(a.RootId);
         using var scope = ScopedService.CreateScope();
         var uow = scope.ServiceProvider.GetRequiredService<IUnitOfWork>();
+        using var current = scope.ServiceProvider.GetRequiredService<ICurrentTenant>().Change(a.Tenant);
         uow.Query<IOrg>().Single(o => o.Id == a.RootId).Name.ShouldBe("总部");
     }
 
@@ -749,12 +758,16 @@ public sealed class IdentityTenantRelationsTests(TestApplicationFactory factory)
         var a = await Seed(code, Code());
         var b = await Seed(code, Code());
         using var client = SuperAdminClient;
+        client.DefaultRequestHeaders.Add("__tenant", a.Tenant);
         await client.PostGqlRequest("mutation($request: UpdateOrgRequest!) { updateOrg(request: $request) { id } }",
             new { request = new { id = a.RootId, code = next } });
         using var scope = ScopedService.CreateScope();
         var uow = scope.ServiceProvider.GetRequiredService<IUnitOfWork>();
-        uow.Query<IOrg>().Single(o => o.Id == a.ChildId).Code.ShouldBe(next + ".leaf");
-        uow.Query<IOrg>().Single(o => o.Id == b.ChildId).Code.ShouldBe(code + ".leaf");
+        var current = scope.ServiceProvider.GetRequiredService<ICurrentTenant>();
+        using (current.Change(a.Tenant))
+            uow.Query<IOrg>().Single(o => o.Id == a.ChildId).Code.ShouldBe(next + ".leaf");
+        using (current.Change(b.Tenant))
+            uow.Query<IOrg>().Single(o => o.Id == b.ChildId).Code.ShouldBe(code + ".leaf");
         Verify(a, next, next + ".leaf");
         Verify(b, code, code + ".leaf");
     }
@@ -837,8 +850,10 @@ public sealed class IdentityTenantRelationsTests(TestApplicationFactory factory)
         var tenant = Code();
         var previous = await CreateRole(tenant, true);
         var selected = await CreateRole(tenant, false);
-        var foreign = await CreateRole(Code(), true);
+        var other = Code();
+        var foreign = await CreateRole(other, true);
         using var admin = SuperAdminClient;
+        admin.DefaultRequestHeaders.Add("__tenant", tenant);
         var (response, _) = await admin.PostGqlRequest("""
             mutation($roleId: String!) { setRoleDefault(request: { roleId: $roleId }) }
             """, new { roleId = selected });
@@ -847,8 +862,13 @@ public sealed class IdentityTenantRelationsTests(TestApplicationFactory factory)
 
         using var read = RootService.CreateScope();
         var ids = new[] { previous, selected, foreign };
-        var roles = read.ServiceProvider.GetRequiredService<IUnitOfWork>().Query<IRole>()
-            .Where(x => ids.Contains(x.Id)).ToList().ToDictionary(x => x.Id, x => x.IsDefault);
+        var current = read.ServiceProvider.GetRequiredService<ICurrentTenant>();
+        var work = read.ServiceProvider.GetRequiredService<IUnitOfWork>();
+        using var local = current.Change(tenant);
+        var roles = work.Query<IRole>().Where(x => ids.Contains(x.Id)).ToList().ToDictionary(x => x.Id, x => x.IsDefault);
+        roles.ContainsKey(foreign).ShouldBeFalse();
+        using (current.Change(other))
+            roles.Add(foreign, work.Query<IRole>().Single(x => x.Id == foreign).IsDefault);
         await TestExtensions.WriteBusinessEvidence(nameof(SettingDefaultRoleChangesOnlyTheSelectedTenant),
             new { previous, selected, foreign, roles });
         roles[previous].ShouldBeFalse();

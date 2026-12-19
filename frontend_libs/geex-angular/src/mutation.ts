@@ -7,7 +7,7 @@ import { NzMessageService } from "ng-zorro-antd/message";
 import { type ModalOptions, NzModalService } from "ng-zorro-antd/modal";
 import { firstValueFrom } from "rxjs";
 
-import { confirmDiscard, formOptions } from "./delon/base/form-modal";
+import { confirmDiscard, formOptions, submitModalForm } from "./delon/base/form-modal";
 import { GEEX_I18N } from "./delon/tokens";
 
 export { changedFields } from "./extensions/form-changes";
@@ -76,18 +76,19 @@ export class GeexMutation {
       nzCancelText: this.I18N.Geex.cancel,
       ...options,
       nzOnCancel: async () => {
-        if (this.pending()) return false;
+        if (dialog.getElement().inert || this.pending()) return false;
         const title = typeof options.nzTitle === "string" ? options.nzTitle : this.I18N.Geex.confirm;
         if (form?.dirty && !await confirmDiscard(this.modal, this.I18N.Geex.editDraft, title)) return false;
         return undefined;
       },
-      nzOnOk: async () => {
+      nzOnOk: async (): Promise<boolean> => {
+        if (dialog.getElement().inert || this.pending()) return false;
         try {
           if (form && !form.valid) {
             form.markAllAsTouched();
             return false;
           }
-          return await submit();
+          return await submitModalForm(dialog, submit);
         } finally {
           // Notify the zoneless footer when the form stays open for another attempt.
           dialog.updateConfig({ nzOkLoading: false });

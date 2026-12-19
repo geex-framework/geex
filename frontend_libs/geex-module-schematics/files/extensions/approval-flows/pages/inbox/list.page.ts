@@ -151,6 +151,7 @@ export class InboxListPage extends RoutedListComponent<Params, ApprovalFlowBrief
     const result = await this.apollo
       .query({
         query: approvalFlows,
+        errorPolicy: "none",
         variables: {
           filter: approvalListFilter(params),
           request: { status: params.filterStatus, archived: params.filterArchived, tag: params.tag },

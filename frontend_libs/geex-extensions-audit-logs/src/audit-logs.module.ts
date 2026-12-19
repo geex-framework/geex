@@ -1,5 +1,6 @@
 import { Injector } from "@angular/core";
 import { Apollo } from "apollo-angular";
+import { requireListPage } from "@geexcode/geex-angular";
 import { firstValueFrom } from "rxjs";
 import { GQL_AUDIT_LOGS, GQL_DELETE_AUDIT_LOGS } from "./graphql";
 import type { AuditLogsModule } from "./audit-logs.types";
@@ -23,12 +24,10 @@ export function createAuditLogsModule(injector: Injector): AuditLogsModule {
             filter: traceId ? { traceId: { eq: traceId } } : undefined,
           },
           fetchPolicy: "no-cache",
+          errorPolicy: "none",
         }),
       );
-      return {
-        items: res.data?.auditLogs?.items ?? [],
-        totalCount: res.data?.auditLogs?.totalCount ?? 0,
-      };
+      return requireListPage(res.data?.auditLogs);
     },
     async deleteAuditLogs(ids: string[]) {
       const res = await firstValueFrom(

@@ -77,13 +77,8 @@ namespace Geex.Extensions.Identity.Gql
             return await Users();
         }
 
-        public async Task<IUser?> CurrentUser()
-        {
-            var userId = _currentUser.UserId;
-            if (userId == null) return default;
-            var user = _uow.Query<IUser>().GetById(userId);
-            return user;
-        }
+        public Task<IUser?> CurrentUser()
+            => Task.FromResult(_currentUser.User as IUser);
 
         public async Task<UserImportResult> PreviewUserImport(ImportUsersRequest request)
         {

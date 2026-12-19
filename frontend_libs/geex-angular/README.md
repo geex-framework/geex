@@ -107,7 +107,7 @@ readonly save = async (form: GeexTypedFormGroup<FormValue>): Promise<boolean> =>
 
 Omitted or `undefined` fields stay unchanged. Use `null` for a clearable scalar, `[]` for an empty collection and literal `false` or `0` to set those values. Use `changedFields(original, current)` for two plain objects outside a form.
 
-In V11, replace `GeexEditDraft`, its `save` callback and the layout's `(save)` / `[saving]` bindings with `[form]`, `[saveAction]` and `(saved)`. Use the same boolean result for creation and editing. Save the ID from a confirmed creation before returning `true`. If navigation is cancelled, a subsequent save requires edit access and targets the same record.
+In V11, bind the editable fields with `[form]`, pass the save function through `[saveAction]` and handle navigation in `(saved)`. Use the same boolean result for creation and editing. Save the ID from a confirmed creation before returning `true`. If navigation is cancelled, a subsequent save requires edit access and targets the same record.
 
 The layout checks validity and locks input, extra actions, Save, Cancel and Back until the promise settles. A `false` result or exception keeps the values and baseline for retry. A `true` result makes the same form pristine, updates its baseline and emits `saved` after unlocking. A replaced or destroyed form ignores the late completion. Use the optional `[busy]="mutation.pending"` signal only for an independent action such as an approval. The layout reads it synchronously when a route guard runs.
 
@@ -120,6 +120,8 @@ await this.refresh();
 ```
 
 Use `mutation.openForm({ nzTitle, nzContent, form, submit })` for a reactive template form. The shared dialog checks validity, marks invalid fields touched, protects unsaved input and uses the same compact native modal as `ModalComponentBase.formOptions`. The async `submit` callback calls `mutation.run`. Set `nzOkText` for a specific action. Resolve to `true` to close the dialog or `false` to keep the input and release the submit button for retry.
+
+While `submit` is running, the dialog locks input and ignores cancellation and repeated submissions. Await the refresh in the callback if the original selection must remain fixed until refresh finishes. A component dialog gets the same protection from `configureForm`. Route any form submission through `nzModalRef.triggerOk()` to use its validation and save handler. For a custom multi-step dialog, bind the editable content's `inert` property and guard all close actions with the same pending state.
 
 The former string-based batch API has been removed. Use a generated document with `ids` and optionally `remark`. A single row and the current selection share the same mutation and confirmation rule.
 
@@ -136,6 +138,8 @@ For mutations that report an affected count, confirm with `(data, count) => Numb
 ## Routed lists and editors in 11.0.0
 
 Implement `protected override async loadPage(params: Params)` on a routed list. Return the typed offset page with `items` and `totalCount`. The base `onRouted` installs the latest result. Move the query from an existing `onRouted` override to `loadPage` and call `await super.onRouted(params)` if the override also sets page state. Each query must use its argument for filters, sorting and pagination. Search starts at page 1. Reset restores filter defaults and keeps the page size. Refresh reloads the current page. If that page no longer exists, the active list navigates to the last available page. A background list retries when its tab becomes active. When an action finishes on a detached page, `refresh()` marks the page for a reload on reattachment and resolves to `false` without navigation. A failed query clears stale rows and selections before a retry. A full result reconciles the selection against the remaining record IDs.
+
+Set `errorPolicy: "none"` on the page query. Use `return requireListPage(data.orders)` in a shared SDK to validate the response even for callers outside a routed list. The list and its cross-page selector expect an array and a nonnegative integer count. A successful empty result has `items: []` and `totalCount: 0`. On a failed query the list keeps the requested page so the user can retry.
 
 For text filters, set a string default in `routeParamsMappings`, for example `username: { position: "queryParams", default: "" }`. For nullable text, use `orgTenant: { position: "queryParams", default: null, type: "string" }`. Omitting the key keeps `null`, while an explicit empty value selects the host. Direct links such as `?username=robot%20demo` preserve spaces and numeric text keeps its leading zeroes. GeexRouter quotes and escapes strings when needed. A value enclosed in double quotes is read as an encoded string. Other parameter types keep their Rison encoding, including dates, booleans, arrays and sort objects.
 
@@ -278,7 +282,7 @@ provideGeexDelonBase({
 
 const routes: GeexRoutes = [
   { path: "org", component: OrgPage },
-  { path: "edit/:id", component: EditPage, canDeactivate: [canLeaveGeexEdit] },
+  { path: "edit/:id", component: EditPage, canDeactivate: [canLeaveGeexEdit], data: { tab: { reuse: "path" } } },
   { path: "details/:id", component: DetailsPage,
     data: { tab: { reuse: "query", queryKeys: ["version"] } } },
 ];
@@ -291,7 +295,7 @@ const routes: GeexRoutes = [
 | query | 实际路径和queryKeys; 省略queryKeys时包含所有查询参数 |
 | full | 实际路径/所有查询参数/fragment |
 
-查询参数名称排序后生成标签key, 完整URL独立记录最近一次成功导航. 菜单默认规则只作用于精确菜单目标, 编辑/详情子路径按各自规则处理.
+查询参数名称排序后生成标签key, 完整URL独立记录最近一次成功导航. 菜单默认规则只作用于精确菜单目标, 编辑/详情子路径按各自规则处理. 按实体 ID 编辑时, 将 ID 放在路径中并显式声明 `tab: { reuse: "path" }`. 当页面只声明路径参数时, 重新打开相同 ID 的链接应保留未提交的表单. 例如角色编辑页从详情查询读取记录名, 列表打开 `edit/:id`.
 
 布局接入 `GeexTabMenuDirective` 和 `GeexTabsDirective`:
 

@@ -1,10 +1,6 @@
 import { computed, signal } from "@angular/core";
 import { isEqual } from "lodash-es";
-
-export interface GeexListPage<T> {
-  items?: readonly (T | null)[] | null;
-  totalCount?: number | null;
-}
+import { GeexListPage, requireListPage } from "./list-page";
 
 /** One selection per applied query. ST only reports the checked rows on the displayed page. */
 export class GeexListSelection<T extends { id?: string } = any> {
@@ -78,10 +74,11 @@ export class GeexListSelection<T extends { id?: string } = any> {
       if (data.length === total) add(data);
       else if (this.loadPage && ps > 0) {
         for (let pi = 1; pi <= Math.ceil(total / ps); pi++) {
-          const page = await this.loadPage(pi, ps);
+          const result = await this.loadPage(pi, ps);
           if (revision !== this.revision) return;
-          if (page.totalCount != null && page.totalCount !== total) break;
-          add(page.items ?? []);
+          const page = requireListPage(result);
+          if (page.totalCount !== total) break;
+          add(page.items);
         }
       }
       if (selected.size !== total) throw new Error("List changed while selecting all pages");

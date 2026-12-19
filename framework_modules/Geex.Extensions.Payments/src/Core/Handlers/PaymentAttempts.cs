@@ -53,7 +53,7 @@ internal sealed class PaymentAttempts(IUnitOfWork caller)
         => SaveAsync(async work =>
         {
             var payment = work.Query<Payment>().InTenant(TenantCode).Single(x => x.ClientSn == clientSn);
-            if (result.ConfirmedStatus is not null && result.ConfirmedStatus == PaymentStatusEnum.Succeeded && payment.IsOpen)
+            if (PaymentStatusEnum.Succeeded == result.ConfirmedStatus && payment.IsOpen)
                 await GuardTransition(work, payment, token);
             payment.MarkPaying(result.PrepayId, result.TradeNo, result.CodeUrl);
             if (result.ConfirmedStatus is { } status)

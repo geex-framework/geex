@@ -11,7 +11,11 @@ function listColumn(field, index) {
   const fixed = index === 0 && field.type === "string" ? ', fixed: "left"' : "";
   const alignment = { number: "text-right", boolean: "text-center" }[tsType(field)];
   const style = alignment ? `, className: "${alignment}"` : "";
-  return `{ title: this.labels.fields.${field.key}, width: ${width}${fixed}, index: "${field.key}"${style} },`;
+  const boolean = field.type === "bool" ? ', type: "yn"' : "";
+  const format = boolean && (field.create === "optional" || field.edit === "clearable")
+    ? `, format: row => row.${field.key} == null ? "" : row.${field.key} ? this.labels.yes : this.labels.no`
+    : "";
+  return `{ title: this.labels.fields.${field.key}, width: ${width}${fixed}, index: "${field.key}"${boolean}${style}${format} },`;
 }
 
 function control(field, filter) {
@@ -144,7 +148,7 @@ ${section("columns", list.map(listColumn), "    ")}
 ${section("request", filter.map(f => `${f.key}: params.${f.key} ?? undefined,`), "      ")}
     };
     const page = await this.apollo.query({
-      query: listQuery, fetchPolicy: "no-cache",
+      query: listQuery, fetchPolicy: "no-cache", errorPolicy: "none",
       variables: { request, skip: (params.pi! - 1) * params.ps!, take: params.ps! },
     }).firstValuePromise();
     return page.data.${op};

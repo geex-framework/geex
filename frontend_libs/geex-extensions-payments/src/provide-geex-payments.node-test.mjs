@@ -25,8 +25,8 @@ describe("provideGeexPayments", () => {
   }
 
   it("keeps the attempt number on retries and rejects unrelated responses", async () => {
-    const payment = { id: "1", requestNo: "attempt", clientSn: "sn" };
-    const refund = { id: "2", refundRequestNo: "refund", clientSn: "sn" };
+    const payment = { id: "1", requestNo: "attempt", clientSn: "sn", status: "Paying" };
+    const refund = { id: "2", refundRequestNo: "refund", clientSn: "sn", status: "Processing" };
     const { payments, calls } = setup({ createPayment: { payment }, createPaymentRefund: refund });
     const input = { requestNo: "attempt", amount: 10, subject: "Order", businessOrderId: "order" };
     const request = { refundRequestNo: "refund", clientSn: "sn", amount: 1 };
@@ -40,9 +40,20 @@ describe("provideGeexPayments", () => {
     assert.equal(await payments.createPaymentRefund({ ...request, clientSn: "other" }), null);
   });
 
+  it("binds a refund sync to the selected row as well as the tenant-local number", async () => {
+    const refund = { id: "row", refundRequestNo: "no", clientSn: "sn", status: "Processing" };
+    const { payments, calls } = setup({ syncPaymentRefund: refund });
+    assert.equal(await payments.syncPaymentRefund("no", ""), null);
+    assert.equal(calls.length, 0);
+    assert.equal(await payments.syncPaymentRefund("no", "other"), null);
+    assert.equal(await payments.syncPaymentRefund("different", "row"), null);
+    assert.equal(await payments.syncPaymentRefund("no", "row"), refund);
+    assert.deepEqual(calls.at(-1).variables.request, { refundRequestNo: "no", expectedId: "row" });
+  });
+
   it("separates querying review cases from confirming a successful payment", async () => {
     const payment = { id: "1", clientSn: "sn", status: "ReviewRequired" };
-    const { payments, calls } = setup({ confirmPaymentReview: payment });
+    const { payments, calls } = setup({ payments: { items: [], totalCount: 0 }, confirmPaymentReview: payment });
     await payments.loadPayments({ reviewOnly: true });
     assert.deepEqual(calls[0].variables.filter, { status: { eq: "ReviewRequired" } });
     assert.equal(await payments.confirmPaymentReview("sn"), null);
@@ -52,17 +63,33 @@ describe("provideGeexPayments", () => {
     assert.deepEqual(calls.at(-1).variables, { clientSn: "sn" });
   });
 
+  it("requires complete pages and never converts a missing page to zero results", async () => {
+    const { payments, calls } = setup({ payments: null, paymentRefunds: { totalCount: 0 } });
+    await assert.rejects(payments.loadPayments());
+    await assert.rejects(payments.loadPaymentRefunds());
+    assert.ok(calls.every(call => call.errorPolicy === "none"));
+  });
+
+  it("rejects sync receipts without a transaction status", async () => {
+    const row = { id: "1", clientSn: "sn", refundRequestNo: "r" };
+    const { payments } = setup({ syncPayment: row, syncPaymentRefund: row });
+    assert.equal(await payments.syncPayment("sn"), null);
+    assert.equal(await payments.syncPaymentRefund("r", "1"), null);
+  });
+
   it("validates the operations sent by the SDK", { skip: !process.env.GEEX_PAYMENTS_SCHEMA }, async () => {
     const schema = buildSchema(fs.readFileSync(process.env.GEEX_PAYMENTS_SCHEMA, "utf8"), { assumeValid: true });
-    const { calls, payments } = setup({});
+    const empty = { items: [], totalCount: 0 };
+    const { calls, payments } = setup({ payments: empty, paymentRefunds: empty });
     await payments.loadPayments();
     await payments.loadPayment("sn");
     await payments.loadPaymentRefunds();
     await payments.createPayment({ requestNo: "attempt", subject: "Order", amount: 10 });
     await payments.createPaymentRefund({ refundRequestNo: "refund", clientSn: "sn", amount: 1 });
-    await payments.syncPaymentRefund("refund");
+    await payments.syncPaymentRefund("refund", "row");
     for (const action of ["syncPayment", "closePayment", "revokePayment", "confirmPaymentReview"])
       await payments[action]("sn");
+    assert.equal(calls.length, 10);
     for (const call of calls)
       assert.deepEqual(validate(schema, call.query ?? call.mutation).map(e => e.message), []);
   });

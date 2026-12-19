@@ -141,8 +141,11 @@ function extend(tree, file, baseline, next) {
       let legacy = before;
       if (name === "params" && file.endsWith("/list.page.ts"))
         legacy = before.replaceAll(', type: "string"', "");
-      if (name === "columns" && file.endsWith("/list.page.ts"))
-        legacy = before.replace(/, width: \d+(?:, fixed: "left")?, index:/g, ", index:");
+      if (name === "columns" && file.endsWith("/list.page.ts")) {
+        const plain = before.replaceAll(', type: "yn"', "")
+          .replace(/, format: row => row\.(\w+) == null \? "" : row\.\1 \? this\.labels\.yes : this\.labels\.no/g, "");
+        legacy = current.includes(plain) ? plain : plain.replace(/, width: \d+(?:, fixed: "left")?, index:/g, ", index:");
+      }
       if (legacy !== before && current.split(legacy).length === 2) current = current.replace(legacy, () => before);
     }
     check(after && current.split(before).length === 2 && current.split(`<geex:${name}>`).length === 2,

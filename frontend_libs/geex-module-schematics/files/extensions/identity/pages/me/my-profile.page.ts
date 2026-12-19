@@ -150,6 +150,7 @@ export class MyProfilePage extends RoutedComponent<{}> {
   }
 
   cancelUnlink(): void {
+    if (this.mutation.pending()) return;
     this.unlinkPassword = "";
     this.unlinkTarget.set(null);
   }
@@ -247,6 +248,7 @@ export class MyProfilePage extends RoutedComponent<{}> {
   }
 
   handleCancel(): void {
+    if (this.mutation.pending()) return;
     this.confirmPassword = undefined;
     this.data.originPassword = undefined;
     this.data.newPassword = undefined;

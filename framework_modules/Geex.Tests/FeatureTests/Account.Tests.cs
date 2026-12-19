@@ -306,6 +306,7 @@ public partial class SessionsTests
         using var scope = RootService.CreateScope();
         var read = scope.ServiceProvider.GetRequiredService<IUnitOfWork>();
         read.Query<UserSession>().Any(x => x.UserId == id).ShouldBeFalse();
+        using var current = scope.ServiceProvider.GetRequiredService<ICurrentTenant>().Change(tenant);
         read.Query<User>().Single(x => x.Id == id).CheckPassword(Password).ShouldBeFalse();
         (await CurrentUser(await Login(id, tenant, request.password))).ShouldBe(id);
         (await CurrentUser(await Login(other))).ShouldBe(other);

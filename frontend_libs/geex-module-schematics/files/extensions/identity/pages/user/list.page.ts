@@ -84,6 +84,7 @@ export class UserListPage extends RoutedListComponent<UserListParams, UserList> 
     const res = await this.apollo
       .query({
         query: userLists,
+        errorPolicy: "none",
         variables: {
           skip: Number(((params.pi ?? 1) - 1) * (params?.ps ?? 10)),
           take: Number(params.ps ?? params?.ps ?? 10),

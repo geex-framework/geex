@@ -48,7 +48,9 @@
                 nzType="primary"
               [disabled]="securityLoading() || !security()"
               (click)="showTokenModal()">{{ hasPat() ? I18N.Authentication.security.rotate : I18N.Identity.profile.generateToken }}</button>
-              <nz-modal [(nzVisible)]="isVisible"
+              <nz-modal [nzVisible]="isVisible"
+                [nzOkLoading]="mutation.pending()" [nzCancelDisabled]="mutation.pending()"
+                [nzClosable]="!mutation.pending()" [nzKeyboard]="!mutation.pending()"
                 [nzTitle]="I18N.Identity.profile.changePasswordTitle"
                 (nzOnOk)="handleOk()"
                 (nzOnCancel)="handleCancel()"
@@ -56,6 +58,7 @@
                 nzCentered>
                 <form nz-form
                   *nzModalContent
+                  [inert]="mutation.pending()"
                   #ChangePassword="ngForm">
                   <nz-form-item>
                     <nz-form-label nzRequired
@@ -326,8 +329,10 @@
       </nz-modal>
       <nz-modal [nzVisible]="!!unlinkTarget()" [nzTitle]="labels.unlink" [nzOkText]="labels.unlink"
         [nzOkDisabled]="!unlinkPassword" [nzOkLoading]="mutation.pending()" [nzOkDanger]="true"
+        [nzCancelDisabled]="mutation.pending()" [nzClosable]="!mutation.pending()"
+        [nzKeyboard]="!mutation.pending()" [nzMaskClosable]="false"
         (nzOnOk)="unlink()" (nzOnCancel)="cancelUnlink()" nzCentered>
-        <div *nzModalContent>
+        <div *nzModalContent [inert]="mutation.pending()">
           <p>{{ labels.unlinkPrompt.replace("{suffix}", unlinkTarget()?.accountSuffix ?? "") }}</p>
           <label for="unlink-password">{{ I18N.Identity.profile.currentPassword }}</label>
           <input nz-input type="password" id="unlink-password" [(ngModel)]="unlinkPassword" autocomplete="current-password" />

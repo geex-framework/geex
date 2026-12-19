@@ -64,7 +64,7 @@ export interface PaymentsModule extends GeexModule<{
   confirmPaymentReview(clientSn: string): Promise<PaymentState | null>;
   createPayment(input: CreatePaymentInput): Promise<CreatePaymentResult | null>;
   createPaymentRefund(input: CreatePaymentRefundInput): Promise<PaymentRefundItem | null>;
-  syncPaymentRefund(refundRequestNo: string): Promise<PaymentRefundItem | null>;
+  syncPaymentRefund(refundRequestNo: string, expectedId: string): Promise<PaymentRefundItem | null>;
 }> {}
 
 declare module "@geexcode/geex-angular" {

@@ -14,7 +14,6 @@ type RoleFields = { name: string; permissions: string[] };
 
 export type RoleEditComponentParams = {
   id: string;
-  roleName: string;
 };
 
 @Component({
@@ -30,7 +29,6 @@ export class RoleEditComponent extends RoutedEditComponent<RoleEditComponentPara
   readonly preview = signal<PermissionPreview | undefined>(undefined);
   routeParamsMappings: RouteParamsMappings<RoleEditComponentParams> = {
     id: { position: "pathParams", default: null },
-    roleName: { position: "queryParams", default: "" },
   };
 
   override async onRouted(params: RoleEditComponentParams) {
@@ -43,6 +41,7 @@ export class RoleEditComponent extends RoutedEditComponent<RoleEditComponentPara
             id: params.id,
           },
           fetchPolicy: "no-cache",
+          errorPolicy: "none",
         })
         .firstValuePromise();
       if (params !== this.params()) return;
@@ -60,7 +59,7 @@ export class RoleEditComponent extends RoutedEditComponent<RoleEditComponentPara
       if (params !== this.params()) return;
     }
     this.bindForm(this.fb.build({
-      name: new FormControl(this.entity?.name ?? params.roleName ?? "", {
+      name: new FormControl(this.entity?.name ?? "", {
         nonNullable: true, validators: [Validators.required, Validators.pattern(/\S/)],
       }),
       permissions: new FormControl({

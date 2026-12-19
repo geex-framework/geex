@@ -994,6 +994,42 @@ function checkAdminPages(root, platform = false) {
     assert.deepEqual(events, ["reset", "closed"]);
   });
 
+  test(prefix + " refuses to clear the password dialog while a submission is pending", () => {
+    const { MyProfilePage } = loadEditor(profile, editorFixture());
+    const page = Object.assign(Object.create(MyProfilePage.prototype), {
+      data: { originPassword: "old", newPassword: "input" }, confirmPassword: "input", isVisible: true,
+      mutation: { pending: () => true },
+    });
+    page.handleCancel();
+    assert.equal(page.isVisible, true);
+    assert.equal(page.data.newPassword, "input");
+    page.mutation.pending = () => false;
+    page.handleCancel();
+    assert.equal(page.isVisible, false);
+    assert.equal(page.data.newPassword, undefined);
+  });
+
+  test(prefix + " acknowledges exactly the users submitted for organization assignment", async () => {
+    const { AddUserModalComponent } = loadEditor(file("identity/components/modals/add-user-modal.component.ts"), {
+      ...editorFixture(), ModalComponentBase: class {}, Input: () => () => {},
+    });
+    const result = Promise.withResolvers();
+    const selected = [{ id: "alice", orgCodes: ["a"] }];
+    const modal = Object.assign(Object.create(AddUserModalComponent.prototype), {
+      orgCode: "b", acl: { can: () => true }, selectedData: selected,
+      success: ids => { modal.confirmed = [...ids]; }, mutation: { run: async (_, vars, ok) => {
+        assert.deepEqual([...vars.request.userOrgsMap[0].orgCodes], ["a", "b"]);
+        const data = await result.promise;
+        return ok(data) ? data : undefined;
+      } },
+    });
+    const save = modal.save();
+    modal.selectedData = [{ id: "bob", orgCodes: [] }];
+    result.resolve({ assignOrgs: true });
+    await save;
+    assert.deepEqual(modal.confirmed, ["alice"]);
+  });
+
   test(prefix + " keeps the token visible through a pending rotation and reports clipboard errors", async () => {
     const shared = editorFixture();
     const events = [];
@@ -1470,6 +1506,15 @@ function checkAdminPages(root, platform = false) {
 
 checkAdminPages(templates);
 
+test("Approval start cannot be dismissed during submission", () => {
+  const { StartApprovalFlowService } = loadEditor(path.join(templates, "approval-flows/components/start-flow/start-flow.component.ts"),
+    { ...editorFixture(), Injectable: () => type => type });
+  const service = Object.assign(Object.create(StartApprovalFlowService.prototype), { modal: { create: config => config } });
+  const config = service.open({ title: "start" });
+  assert.equal(config.nzOnCancel?.({ saving: () => true }), false);
+  assert.notEqual(config.nzOnCancel({ saving: () => false }), false);
+});
+
 test("Approval start ignores an older detail response after editing the new selection", async () => {
   const pending = { a: Promise.withResolvers(), b: Promise.withResolvers() };
   const { StartApprovalFlowComponent } = loadEditor(path.join(templates, "approval-flows/components/start-flow/start-flow.component.ts"), { ...editorFixture(), Injectable: () => type => type });
@@ -1569,6 +1614,7 @@ function unreadFixture() {
   const { guardedSignal } = loadEditor(path.join(libs, "geex-angular/src/guarded-signal.ts"), {});
   const { createMessagingModule } = loadEditor(path.join(libs, "geex-extensions-messaging/src/messaging.module.ts"), {
     guardedSignal, signal, firstValueFrom, Subscription, map, Subject,
+    ...loadEditor(path.join(libs, "geex-angular/src/delon/base/list-page.ts"), {}),
     Apollo: "apollo", OAuthService: "auth", DestroyRef: "destroy",
   });
   const events = new Subject(), notifications = new Subject(), queue = [];
@@ -1737,36 +1783,63 @@ function paymentPage(file, component) {
   const fixture = editorFixture();
   const angular = createRequire(path.join(libs, "geex-angular/package.json"));
   const { FormBuilder } = angular("@angular/forms");
-  const rights = new Set(), dialogs = [], calls = [];
+  const rights = new Set(), dialogs = [], calls = [], responses = [], messages = [];
+  const dismissed = [];
   const labels = new Proxy({}, { get: (_, key) => key });
-  const payments = new Proxy({}, { get: (_, name) => async request => {
-    calls.push({ name, request });
-    return { id: "p", payment: { id: "p" } };
+  const payments = new Proxy({}, { get: (_, name) => async (request, expectedId) => {
+    calls.push({ name, request, ...(expectedId && { expectedId }) });
+    const status = responses.length ? responses.shift() : "Succeeded";
+    if (!status) return;
+    const payment = { id: "p", status, requestNo: request.requestNo, clientSn: "pay" };
+    return { ...payment, refundRequestNo: name === "syncPaymentRefund" ? request : request.refundRequestNo, payment };
   } });
   const bindings = {
     ...fixture, geex: { payments }, computed: fn => fn, viewChild: { required: () => () => ({}) },
     createExampleEntityPayment: "createExampleEntityPayment", syncExampleEntityPayment: "syncExampleEntityPayment",
-    createExampleEntityRefund: "createExampleEntityRefund",
+    exampleEntityCheckout: "exampleEntityCheckout", createExampleEntityRefund: "createExampleEntityRefund",
     RoutedListComponent: class {
       AppPermission = fixture.AppPermission;
       I18N = { Payments: labels, Examples: { list: labels }, Common: { action: labels } };
       fb = new FormBuilder();
-      msgSrv = { success() {}, info() {} };
+      msgSrv = {
+        create(kind, value) { messages.push([kind, value]); return { messageId: String(messages.length) }; },
+        success(value) { return this.create("success", value); },
+        info(value) { return this.create("info", value); },
+        error(value) { return this.create("error", value); },
+        remove(id) { dismissed.push(id); },
+      };
       params = fixture.signal({ refund: false });
       can = permission => rights.has(permission);
+      apollo = { query: options => ({ firstValuePromise: async () => {
+        assert.equal(options.query, "exampleEntityCheckout");
+        assert.equal(options.fetchPolicy, "no-cache");
+        assert.equal(options.errorPolicy, "none");
+        assert.equal(options.variables.id, "order");
+        return { data: { exampleEntityCheckout: { clientSn: "current", requestNo: "current",
+          amount: 3, status: "Paying", codeUrl: "url" } } };
+      } }) };
       refresh = async () => {};
       mutation = {
-        pending: () => false, openForm: options => dialogs.push(options),
-        run: async (name, request) => {
-          if (typeof name === "function") return name();
+        pending: () => false, openForm: options => {
+          dialogs.push(options);
+          return { updateConfig: patch => Object.assign(options, patch) };
+        },
+        run: async (name, request, confirmed) => {
+          if (typeof name === "function") {
+            const value = await name();
+            return value && request(value) ? value : undefined;
+          }
           calls.push({ name, request });
-          return { [name]: { id: "f", payment: { clientSn: "p", status: "Succeeded" }, prepay: { codeUrl: "code" } } };
+          const status = responses.length ? responses.shift() : name === "createExampleEntityPayment" ? "Paying" : "Succeeded";
+          const result = { [name]: { id: "f", payment: { clientSn: "p", requestNo: request.request?.requestNo ?? "current", amount: 3, status },
+            prepay: { codeUrl: "code" } } };
+          return status && confirmed(result) ? result : undefined;
         },
       };
     },
   };
   const Page = loadEditor(file, bindings, [], { crypto: globalThis.crypto })[component];
-  return { page: new Page(), rights, dialogs, calls };
+  return { page: new Page(), rights, dialogs, calls, responses, messages, dismissed };
 }
 
 const paymentsRoot = path.join(templates, "payments");
@@ -1795,15 +1868,76 @@ test("Payments separate payment processing, refund processing and reconciliation
     close: ["closePayment", payment], revoke: ["revokePayment", payment], syncRefund: ["syncPaymentRefund", refund] };
   for (const [key, [action, permission]] of Object.entries(actions)) {
     const button = buttons.find(entry => entry.text === key);
-    const row = { clientSn: "pay", refundRequestNo: "refund" };
+    const row = { id: "p", clientSn: "pay", refundRequestNo: "refund" };
     await button.click(row);
     assert.equal(calls.length, 0, key + " without permission");
     assert.equal(button.acl, permission);
     rights.add(permission);
     await button.click(row);
-    assert.deepEqual(calls.pop(), { name: action, request: key === "syncRefund" ? "refund" : "pay" });
+    assert.deepEqual(calls.pop(), { name: action, request: key === "syncRefund" ? "refund" : "pay", ...(key === "syncRefund" && { expectedId: "p" }) });
     rights.delete(permission);
   }
+});
+
+for (const refund of [false, true]) {
+  test((refund ? "Refund" : "Payment") + " retries unknown results with the original number and replaces it only on explicit retry", async () => {
+    const { page, rights, dialogs, calls, responses, messages } = paymentPage(paymentsPage, "PaymentsListPage");
+    rights.add(refund ? "Payments_admin_processRefunds" : "Payments_admin_processPayments");
+    page.params.set({ refund });
+    if (refund) page.openCreateRefund();
+    else page.openCreatePayment();
+    const dialog = dialogs.pop();
+    dialog.form.patchValue(refund ? { amount: 3, clientSn: "pay" } : { amount: 3, subject: "order" });
+    const key = refund ? "refundRequestNo" : "requestNo";
+    responses.push(null, "Failed", "Succeeded");
+    assert.equal(await dialog.submit(), false);
+    const original = calls[0].request[key];
+    assert.ok(original);
+    assert.equal(await dialog.submit(), false);
+    assert.equal(calls[1].request[key], original);
+    assert.equal(page.failedRequestNo(), original);
+    assert.equal(dialog.nzOkText, "newAttempt");
+    assert.equal(messages.filter(([kind]) => kind === "success").length, 0);
+    assert.equal(await dialog.submit(), true);
+    assert.notEqual(calls[2].request[key], original);
+    assert.equal(calls[2].request.amount, 3);
+    assert.equal(messages.filter(([kind]) => kind === "success").length, 1);
+  });
+}
+
+test("Sync reports the actual status and ignores a different row with the same refund number", async () => {
+  const { page, rights, messages, responses } = paymentPage(paymentsPage, "PaymentsListPage");
+  rights.add("Payments_admin_processPayments");
+  rights.add("Payments_admin_processRefunds");
+  const row = { id: "p", clientSn: "pay", refundRequestNo: "r" };
+  responses.push("Succeeded", "Processing", "Failed", "Paying", "ReviewRequired", "Failed", "Succeeded");
+  await page.runRefundSync({ ...row, id: "other" });
+  assert.deepEqual(messages, []);
+  await page.runRefundSync(row);
+  await page.runRefundSync(row);
+  for (let i = 0; i < 4; i++) await page.runPaymentAction("syncPayment", row);
+  assert.deepEqual(messages, [
+    ["info", "refundPending"], ["error", "refundFailed"], ["info", "paymentPending"],
+    ["info", "reviewRequired"], ["error", "paymentFailed"], ["success", "paymentSucceeded"],
+  ]);
+});
+
+test("The next payment action clears only the preceding transaction notice before a failed refund", async () => {
+  const { page, rights, dialogs, messages, responses, dismissed } = paymentPage(paymentsPage, "PaymentsListPage");
+  rights.add("Payments_admin_processPayments");
+  rights.add("Payments_admin_processRefunds");
+  const row = { id: "p", clientSn: "pay" };
+  responses.push("Paying", "Succeeded", "Failed");
+  await page.runPaymentAction("syncPayment", row);
+  await page.runPaymentAction("syncPayment", row);
+  page.msgSrv.info("unrelated");
+  page.openCreateRefund();
+  const dialog = dialogs.pop();
+  dialog.form.patchValue({ amount: 3, clientSn: "pay" });
+  assert.equal(await dialog.submit(), false);
+  assert.deepEqual(dismissed, ["1", "2"]);
+  assert.deepEqual(messages, [["info", "paymentPending"], ["success", "paymentSucceeded"], ["info", "unrelated"]]);
+  assert.equal(dialog.nzOkText, "newAttempt");
 });
 
 test("Payments recheck the matching permission when submitting a pending form", async () => {
@@ -1834,10 +1968,57 @@ test("Payments recheck the matching permission when submitting a pending form", 
 
 function checkExamplePayments(app) {
   const file = path.join(app, "modules/examples/pages/list/list.page.ts");
-  const item = { id: "order", paymentStatus: "Unpaid", amount: 1, lastPaymentClientSn: "current", lastPaymentCodeUrl: "url" };
+  const item = { id: "order", paymentStatus: "Unpaid", amount: 1, lastPaymentClientSn: "current" };
   const create = "examples_mutation_createExampleEntityPayment";
   const sync = "examples_mutation_syncExampleEntityPayment";
   const refund = "examples_mutation_createExampleEntityRefund";
+
+  test("Template examples retain a failed payment and retry only when instructed", async () => {
+    const { page, rights, dialogs, calls, responses, messages } = paymentPage(file, "ExampleEntityListPage");
+    rights.add(create);
+    page.openCreatePayment(item);
+    const form = dialogs.pop();
+    form.form.patchValue({ amount: 3 });
+    responses.push(null, "Failed", "Pending");
+    assert.equal(await form.submit(), false);
+    assert.equal(await form.submit(), false);
+    assert.equal(dialogs.length, 0);
+    assert.equal(messages.length, 0);
+    const original = calls[0].request.request.requestNo;
+    assert.equal(calls[1].request.request.requestNo, original);
+    assert.equal(page.failedRequestNo(), original);
+    assert.equal(form.nzOkText, "newAttempt");
+    rights.delete(create);
+    assert.equal(await form.submit(), false);
+    assert.equal(calls.length, 2);
+    assert.equal(page.failedRequestNo(), original);
+    rights.add(create);
+    assert.equal(await form.submit(), true);
+    assert.notEqual(calls[2].request.request.requestNo, original);
+    assert.equal(calls[2].request.request.amount, 3);
+    assert.equal(page.checkout().codeUrl, "code");
+  });
+
+  test("Template examples keep failed checkout open and never reuse its payment link", async () => {
+    const { page, rights, dialogs, calls, responses, messages } = paymentPage(file, "ExampleEntityListPage");
+    rights.add(sync);
+    rights.add(create);
+    await page.viewCheckout(item);
+    const checkout = dialogs.pop();
+    responses.push("Failed");
+    assert.equal(await checkout.submit(), false);
+    assert.equal(page.failedRequestNo(), "current");
+    assert.equal(page.checkout().codeUrl, null);
+    assert.equal(messages.length, 0);
+    assert.equal(checkout.nzOkText, "newAttempt");
+    rights.delete(create);
+    assert.equal(await checkout.submit(), false);
+    rights.add(create);
+    assert.equal(await checkout.submit(), true);
+    const next = dialogs.pop();
+    assert.equal(next.form.getRawValue().amount, 3);
+    assert.equal(calls.length, 1);
+  });
 
   test("Template examples separate creating a payment from refreshing checkout", async () => {
     const { page, rights, dialogs, calls } = paymentPage(file, "ExampleEntityListPage");
@@ -1857,7 +2038,7 @@ function checkExamplePayments(app) {
     rights.add(create);
     assert.equal(await form.submit(), true);
     assert.equal(calls.pop().name, "createExampleEntityPayment");
-    assert.equal(page.checkoutCodeUrl(), "code");
+    assert.equal(page.checkout().codeUrl, "code");
     const checkout = dialogs.pop();
     assert.equal(checkout.nzOkText, null);
     assert.equal(await checkout.submit(), false);
@@ -1872,8 +2053,8 @@ function checkExamplePayments(app) {
     assert.ok(button);
     assert.ok(button.iif(item));
     assert.ok(!button.iif({ ...item, lastPaymentClientSn: null }));
-    button.click(item);
-    assert.equal(page.checkoutClientSn(), "current");
+    await button.click(item);
+    assert.equal(page.checkout().clientSn, "current");
     const checkout = dialogs.pop();
     assert.equal(checkout.nzOkText, "refreshPaymentStatus");
     rights.delete(sync);
@@ -1892,13 +2073,16 @@ function checkExamplePayments(app) {
     rights.add(create);
     rights.add(sync);
     let row = item;
-    page.refresh = async () => { row = { ...item, lastPaymentClientSn: "p", lastPaymentCodeUrl: "code" }; };
+    page.refresh = async () => { row = { ...item, lastPaymentClientSn: "p" }; };
     page.openCreatePayment(row);
     assert.equal(await dialogs.pop().submit(), true);
     const reopened = page.columns().at(-1).buttons.find(entry => entry.acl === sync);
-    reopened.click(row);
-    assert.equal(page.checkoutClientSn(), "p");
-    assert.equal(page.checkoutCodeUrl(), "code");
+    page.apollo.query = () => ({ firstValuePromise: async () => ({ data: {
+      exampleEntityCheckout: { clientSn: "p", status: "Paying", requestNo: "request", codeUrl: "latest" },
+    } }) });
+    await reopened.click(row);
+    assert.equal(page.checkout().clientSn, "p");
+    assert.equal(page.checkout().codeUrl, "latest");
   });
 
   test("Template examples never show an old URL with a different payment number", async () => {
@@ -1906,16 +2090,36 @@ function checkExamplePayments(app) {
     rights.add("examples_query_exampleEntity");
     rights.add(create);
     rights.add(sync);
-    page.openCheckout(item, { payment: { clientSn: "new" }, prepay: { codeUrl: null } });
-    assert.equal(page.checkoutCodeUrl(), "");
-    page.openCheckout(item);
-    assert.equal(page.checkoutCodeUrl(), item.lastPaymentCodeUrl);
+    await page.viewCheckout(item);
+    assert.equal(page.checkout().codeUrl, "url");
     page.mutation.run = async () => ({ syncExampleEntityPayment: {
-      payment: { clientSn: "new", status: "Pending" }, prepay: { codeUrl: null },
+      payment: { clientSn: "new", status: "Pending", requestNo: "other" }, prepay: { codeUrl: null },
     } });
-    assert.equal(await page.refreshCheckoutStatus(), true);
-    assert.equal(page.checkoutClientSn(), "new");
-    assert.equal(page.checkoutCodeUrl(), "");
+    assert.equal(await page.refreshCheckoutStatus(item.id), true);
+    assert.equal(page.checkout().clientSn, "new");
+    assert.equal(page.checkout().codeUrl, null);
+  });
+
+  test("Template examples reopen a declined checkout by order without calling the provider", async () => {
+    const { page, rights, dialogs, calls } = paymentPage(file, "ExampleEntityListPage");
+    rights.add(sync);
+    rights.add(create);
+    let reads = 0;
+    page.apollo.query = () => ({ firstValuePromise: async () => {
+      reads++;
+      return { data: { exampleEntityCheckout: { clientSn: "p", requestNo: "failed-no",
+        status: "Failed", amount: 6.25, codeUrl: "expired" } } };
+    } });
+    await Promise.all([page.viewCheckout(item), page.viewCheckout(item)]);
+    assert.equal(reads, 1);
+    assert.equal(dialogs.length, 1);
+    assert.equal(page.checkout().codeUrl, null);
+    assert.equal(page.failedRequestNo(), "failed-no");
+    const view = dialogs.pop();
+    assert.equal(view.nzOkText, "newAttempt");
+    assert.equal(await view.submit(), true);
+    assert.equal(dialogs.pop().form.getRawValue().amount, 6.25);
+    assert.deepEqual(calls, []);
   });
 
   test("Template examples only submit a refund with the example refund permission", async () => {
@@ -1965,10 +2169,10 @@ function orgFixture() {
   return {
     ids: items => Array.from(items, item => item.id),
     rows,
-    ancestors: createDefaultGeexOrgOwnershipFilter("root"),
+    ancestors: createDefaultGeexOrgOwnershipFilter(),
     async descendants(user) {
       const apollo = { query: () => of({ data: { orgsCache: rows, usersCache: [] } }), client: { writeQuery() {} } };
-      const module = createIdentityModule({ get: key => key === "admin" ? "root" : apollo }, () => ({
+      const module = createIdentityModule({ get: () => apollo }, () => ({
         multiTenant: { init: async () => {} }, authentication: { init: async () => {}, user: () => user },
       }));
       await module.init();
@@ -1985,7 +2189,8 @@ test("Organization membership exposes only the same tenant and exact or dotted d
     [{ code: "A", tenantCode: null }, ["host", "host1", "host2"]],
     [{ code: "A" }, ["host", "host1", "host2"]],
   ]) assert.deepEqual(ids(await descendants({ id: "member", orgs: [membership] })), expected);
-  assert.deepEqual(ids(await descendants({ id: "root", orgs: [] })), ids(rows));
+  assert.deepEqual(ids(await descendants({ id: "root", orgs: [] })), []);
+  assert.deepEqual(ids(await descendants({ id: "root", orgs: [rows[2]] })), ["t1", "t3"]);
 });
 
 test("Organization selectors show exact ancestors within a tenant without prefix collisions", () => {
@@ -1997,7 +2202,8 @@ test("Organization selectors show exact ancestors within a tenant without prefix
     [{ code: "A.2" }, ["host", "host2"]],
   ]) assert.deepEqual(ids(ancestors(rows, { id: "member", orgs: [membership] })), expected);
   assert.deepEqual(ids(ancestors(rows, null)), []);
-  assert.deepEqual(ids(ancestors(rows, { id: "root", orgs: [] })), ids(rows));
+  assert.deepEqual(ids(ancestors(rows, { id: "root", orgs: [] })), []);
+  assert.deepEqual(ids(ancestors(rows, { id: "root", orgs: [rows[2]] })), ["t", "t1"]);
 });
 
 test("Organization memberships and cached options select the tenant discriminator", () => {

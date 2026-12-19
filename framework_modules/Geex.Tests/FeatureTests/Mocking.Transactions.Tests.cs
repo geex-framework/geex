@@ -93,23 +93,30 @@ public sealed class MockingTransactionTests(TestApplicationFactory factory) : Te
     [InlineData(true)]
     public async Task SmsReceiptIsIndependentOfTheCallingUnitOfWork(bool fail)
     {
+        const string reason = "模拟短信发送失败.";
         var phone = $"sms_{ObjectId.GenerateNewId()}";
         using var scope = RootService.CreateScope();
         var work = scope.ServiceProvider.GetRequiredService<IUnitOfWork>();
         if (fail)
         {
             work.Attach(new MockRule(phone, MockTargetEnum.SmsSender, "SendAsync", MockOutcomeEnum.Throw,
-                new System.Text.Json.Nodes.JsonObject { ["phoneNumber"] = phone }));
+                new System.Text.Json.Nodes.JsonObject { ["phoneNumber"] = phone }, response: reason));
             await work.SaveChanges();
         }
         var org = work.Attach(new Org(phone, "未提交"));
         var sender = new MockSmsSender(scope.ServiceProvider.GetRequiredService<ISmsSender>(), work);
-        if (fail) await Should.ThrowAsync<BusinessException>(() => sender.SendAsync(phone, ["123456"]));
+        if (fail)
+        {
+            var failure = await Should.ThrowAsync<BusinessException>(() => sender.SendAsync(phone, ["123456"]));
+            failure.Message.ShouldBe(reason);
+        }
         else await sender.SendAsync(phone, ["123456"]);
 
         using var check = RootService.CreateScope();
         var reader = check.ServiceProvider.GetRequiredService<IUnitOfWork>();
-        reader.Query<MockSmsMessage>().Single(x => x.PhoneNumber == phone).Success.ShouldBe(!fail);
+        var receipt = reader.Query<MockSmsMessage>().Single(x => x.PhoneNumber == phone);
+        receipt.Success.ShouldBe(!fail);
+        receipt.ErrorMessage.ShouldBe(fail ? reason : null);
         reader.Query<Org>().Any(x => x.Id == org.Id).ShouldBeFalse();
     }
 }

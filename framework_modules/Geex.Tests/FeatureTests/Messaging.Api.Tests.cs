@@ -175,7 +175,7 @@ public class MessagingApiTests : TestsBase
     }
 
     [Fact]
-    public async Task ManagingTenantMessagesAlsoPreservesAccessToOwnLegacyMessages()
+    public async Task MessageOwnershipAndRecipientIdsNeverExpandTheTenantScope()
     {
         var tenant = "legacy" + ObjectId.GenerateNewId();
         using var setup = RootService.CreateScope();
@@ -184,11 +184,20 @@ public class MessagingApiTests : TestsBase
         var manager = work.Create(new CreateUserRequest { Username = tenant, Password = "Local-test-1" });
         await work.SaveChanges();
         using var actor = setup.ServiceProvider.GetRequiredService<ICurrentUser>().Change(manager.Id);
-        var legacy = await work.Request(new CreateMessageRequest { Text = "历史消息", Severity = MessageSeverityType.Info });
-        ((Message)legacy).TenantCode = null;
-        var foreign = work.Attach(new Message("其他作者的宿主消息", MessageSeverityType.Info));
-        var local = work.Attach(new Message("当前租户", MessageSeverityType.Info) { TenantCode = tenant });
+        var authored = await work.Request(new CreateMessageRequest { Text = "本租户本人消息", Severity = MessageSeverityType.Info });
+        var local = work.Attach(new Message("当前租户", MessageSeverityType.Info));
         await work.SaveChanges();
+        string hostId;
+        using (var host = RootService.CreateScope())
+        using (host.ServiceProvider.GetRequiredService<ICurrentTenant>().Change(""))
+        using (host.ServiceProvider.GetRequiredService<ICurrentUser>().Change(manager.Id))
+        {
+            var outside = host.ServiceProvider.GetRequiredService<IUnitOfWork>();
+            var message = (Message)await outside.Request(new CreateMessageRequest { Text = "宿主消息", Severity = MessageSeverityType.Info });
+            await message.DistributeAsync(manager.Id);
+            await outside.SaveChanges();
+            hostId = message.Id;
+        }
 
         async Task<List<string>> Visible()
         {
@@ -198,7 +207,12 @@ public class MessagingApiTests : TestsBase
             var messages = new MessageQuery(read.ServiceProvider.GetRequiredService<IUnitOfWork>());
             return (await messages.Messages()).Select(x => x.Id).ToList();
         }
-        (await Visible()).ShouldBe([legacy.Id]);
+        (await Visible()).ShouldBe([authored.Id]);
+        var inbox = new MessageQuery(work);
+        (await inbox.UnreadMessages()).Any(x => x.Id == hostId).ShouldBeFalse();
+        await work.Request(new MarkMessagesReadRequest { UserId = manager.Id, MessageIds = [hostId] });
+        await work.Request(new DeleteMessageDistributionsRequest { MessageId = hostId, UserIds = [manager.Id] });
+        await work.SaveChanges();
         await work.Request(new AuthorizeRequest
         {
             AuthorizeTargetType = AuthorizeTargetType.User,
@@ -208,8 +222,11 @@ public class MessagingApiTests : TestsBase
         await work.SaveChanges();
         var visible = await Visible();
         visible.ShouldContain(local.Id);
-        visible.ShouldContain(legacy.Id);
-        visible.ShouldNotContain(foreign.Id);
+        visible.ShouldContain(authored.Id);
+        visible.ShouldNotContain(hostId);
+        using var check = RootService.CreateScope();
+        check.ServiceProvider.GetRequiredService<IUnitOfWork>().Query<MessageDistribution>()
+            .Single(x => x.MessageId == hostId).IsRead.ShouldBeFalse();
     }
 
     [Fact]
@@ -220,7 +237,10 @@ public class MessagingApiTests : TestsBase
         var work = setup.ServiceProvider.GetRequiredService<IUnitOfWork>();
         var manager = work.Create(new CreateUserRequest { Username = username, Password = "Local-test-1" });
         var local = work.Attach(new Message("宿主消息", MessageSeverityType.Info));
-        var foreign = work.Attach(new Message("其他租户", MessageSeverityType.Info) { TenantCode = "tenant" + username });
+        var tenant = "tenant" + username;
+        Message foreign;
+        using (setup.ServiceProvider.GetRequiredService<ICurrentTenant>().Change(tenant))
+            foreign = work.Attach(new Message("其他租户", MessageSeverityType.Info));
         await work.SaveChanges();
         using var client = UserClient(username);
         const string query = "query($id: String!) { messages(filter: { id: { eq: $id } }) { totalCount } }";
@@ -242,12 +262,15 @@ public class MessagingApiTests : TestsBase
         var (denied, _) = await client.PostGqlRequest(edit, new { id = foreign.Id }, ignoreError: true);
         denied["errors"].ShouldNotBeNull();
         var (all, _) = await admin.PostGqlRequest(query, new { id = foreign.Id });
-        all["data"]!["messages"]!["totalCount"]!.GetValue<int>().ShouldBe(1);
+        all["data"]!["messages"]!["totalCount"]!.GetValue<int>().ShouldBe(0);
 
         using var read = RootService.CreateScope();
         var messages = read.ServiceProvider.GetRequiredService<IUnitOfWork>().Query<Message>();
         messages.Single(message => message.Id == local.Id).Title.ShouldBe("管理员修订");
-        messages.Single(message => message.Id == foreign.Id).Title.ShouldBe("其他租户");
+        messages.Any(message => message.Id == foreign.Id).ShouldBeFalse();
+        using var current = read.ServiceProvider.GetRequiredService<ICurrentTenant>().Change(tenant);
+        read.ServiceProvider.GetRequiredService<IUnitOfWork>().Query<Message>()
+            .Single(message => message.Id == foreign.Id).Title.ShouldBe("其他租户");
     }
 
     [Fact]
@@ -297,6 +320,30 @@ public class MessagingApiTests : TestsBase
         result["errors"].ShouldBeNull();
         result["data"]!["deleteMessage"]!.GetValue<bool>().ShouldBeTrue();
         exists.ShouldBeFalse();
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task EntityDeletionRemovesOnlyItsOwnSavedAndPendingDeliveries(bool persisted)
+    {
+        using var scope = RootService.CreateScope();
+        var work = scope.ServiceProvider.GetRequiredService<IUnitOfWork>();
+        var target = work.Attach(new Message("Target", MessageSeverityType.Info));
+        var other = work.Attach(new Message("Other", MessageSeverityType.Info));
+        var recipient = ObjectId.GenerateNewId().ToString();
+        await target.DistributeAsync(recipient);
+        await other.DistributeAsync(recipient);
+        if (persisted) await work.SaveChanges();
+        await target.DistributeAsync(ObjectId.GenerateNewId().ToString());
+        await target.DeleteAsync();
+        await work.SaveChanges();
+
+        using var read = RootService.CreateScope();
+        var saved = read.ServiceProvider.GetRequiredService<IUnitOfWork>();
+        saved.Query<Message>().Any(x => x.Id == target.Id).ShouldBeFalse();
+        saved.Query<MessageDistribution>().Any(x => x.MessageId == target.Id).ShouldBeFalse();
+        saved.Query<MessageDistribution>().Single(x => x.MessageId == other.Id).ToUserId.ShouldBe(recipient);
     }
 
     [Fact]

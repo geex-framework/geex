@@ -29,6 +29,7 @@ namespace Geex.Extensions.Identity.Core.Handlers
         IRequestHandler<ImportOrgRequest, IEnumerable<IOrg>>,
         IRequestHandler<FixUserOrgRequest, bool>,
         IEventHandler<OrgCodeChangedEvent>,
+        IEventHandler<OrgDetailsChangedEvent>,
         IEventHandler<EntityCreatedEvent<Org>>,
         IEventHandler<EntityDeletedEvent<Org>>
     {
@@ -74,33 +75,30 @@ namespace Geex.Extensions.Identity.Core.Handlers
         /// <returns>Response from the request</returns>
         public virtual Task<bool> Handle(FixUserOrgRequest request, CancellationToken cancellationToken)
         {
-            var current = Uow.ServiceProvider.GetRequiredService<ICurrentUser>();
-            if (!current.IsSuperAdmin || !string.IsNullOrEmpty(Uow.ServiceProvider.GetService<ICurrentTenant>()?.Code))
-                throw new BusinessException(GeexExceptionType.Forbidden, message: "仅宿主超级管理员可修复跨租户组织关系.");
+            if (!Uow.ServiceProvider.GetRequiredService<ICurrentUser>().IsSuperAdmin)
+                throw new BusinessException(GeexExceptionType.Forbidden, message: "仅超级管理员可修复当前租户的组织关系.");
 
-            using var _ = Uow.DbContext.DisableAllDataFilters();
-            var unassigned = Uow.Query<User>().Where(x => !x.OrgCodes.Any() && !string.IsNullOrEmpty(x.TenantCode)).ToList();
-            var repairs = unassigned.GroupBy(x => x.TenantCode!)
-                .Select(group => (Users: group, Root: FindRoot(group.Key))).ToArray();
-            foreach (var (users, existing) in repairs)
+            cancellationToken.ThrowIfCancellationRequested();
+            var tenant = Uow.ServiceProvider.GetService<ICurrentTenant>()?.Code;
+            var users = Uow.Query<User>().InTenant(tenant).Where(x => !x.OrgCodes.Any()).ToList();
+            if (users.Count == 0) return Task.FromResult(true);
+
+            var orgs = Uow.Query<Org>().InTenant(tenant);
+            var matches = orgs.Where(x => x.Code == Org.DefaultRootCode).Take(2).ToList();
+            if (matches.Count == 0)
+                matches = orgs.Where(x => !x.Code.Contains(".")).Take(2).ToList();
+            var root = matches switch
+            {
+                [var existing] => existing,
+                [] when !orgs.Any() => Org.Create(Uow, tenant, Org.DefaultRootCode, "公司总部", OrgTypeEnum.Default),
+                _ => throw new BusinessException(GeexExceptionType.ValidationFailed, message: "当前租户无法确定唯一根组织, 请先核对组织结构.")
+            };
+            foreach (var user in users)
             {
                 cancellationToken.ThrowIfCancellationRequested();
-                var root = existing ?? Org.Create(Uow, users.Key, Org.DefaultRootCode, "公司总部", OrgTypeEnum.Default);
-                foreach (var user in users) user.AddOrg(root);
+                user.AddOrg(root);
             }
             return Task.FromResult(true);
-
-            Org? FindRoot(string tenant)
-            {
-                cancellationToken.ThrowIfCancellationRequested();
-                var orgs = Uow.Query<Org>().InTenant(tenant);
-                var matches = orgs.Where(x => x.Code == Org.DefaultRootCode).Take(2).ToList();
-                if (matches.Count == 0)
-                    matches = orgs.Where(x => !x.Code.Contains(".")).Take(2).ToList();
-                if (matches.Count == 1) return matches[0];
-                if (matches.Count == 0 && !orgs.Any()) return null;
-                throw new BusinessException(GeexExceptionType.ValidationFailed, message: $"租户 {tenant} 无法确定唯一根组织, 请先核对组织结构.");
-            }
         }
 
         /// <summary>Handles a request</summary>
@@ -111,9 +109,7 @@ namespace Geex.Extensions.Identity.Core.Handlers
         {
             var org = await Uow.Query<Org>().OneAsync(request.Id, cancellationToken: cancellationToken);
             if (org == null) throw new BusinessException(GeexExceptionType.NotFound);
-            var code = org.Code;
             org.UpdateOrg(request);
-            if (org.Code == code) await NotifyAfterCommit();
             return org;
         }
 
@@ -133,7 +129,7 @@ namespace Geex.Extensions.Identity.Core.Handlers
         /// <param name="request">The request</param>
         /// <param name="cancellationToken">Cancellation token</param>
         /// <returns>Response from the request</returns>
-        public virtual async Task<IEnumerable<IOrg>> Handle(ImportOrgRequest request, CancellationToken cancellationToken)
+        public virtual Task<IEnumerable<IOrg>> Handle(ImportOrgRequest request, CancellationToken cancellationToken)
         {
             var createdOrgs = new List<IOrg>();
             var tenant = Uow.ServiceProvider.GetService<ICurrentTenant>()?.Code;
@@ -156,7 +152,6 @@ namespace Geex.Extensions.Identity.Core.Handlers
                 if (matches.SingleOrDefault() is { } existing)
                 {
                     existing.UpdateOrg(UpdateOrgRequest.New(existing.Id, item.Name, code, item.OrgType));
-                    await NotifyAfterCommit();
                     createdOrgs.Add(existing);
                 }
                 else
@@ -165,8 +160,10 @@ namespace Geex.Extensions.Identity.Core.Handlers
                 }
             }
 
-            return createdOrgs;
+            return Task.FromResult<IEnumerable<IOrg>>(createdOrgs);
         }
+
+        Task MediatR.INotificationHandler<OrgDetailsChangedEvent>.Handle(OrgDetailsChangedEvent notification, CancellationToken cancellationToken) => NotifyAfterCommit();
 
         public Task Handle(OrgCodeChangedEvent notification, CancellationToken cancellationToken) => NotifyAfterCommit();
 

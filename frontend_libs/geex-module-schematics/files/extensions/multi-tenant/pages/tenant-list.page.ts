@@ -64,6 +64,7 @@ export class TenantListComponent extends RoutedListComponent<TenantListParams, T
     let res = await this.apollo
       .query({
         query: tenants,
+        errorPolicy: "none",
         variables: {
           skip: (params.pi - 1) * params.ps,
           take: params.ps,

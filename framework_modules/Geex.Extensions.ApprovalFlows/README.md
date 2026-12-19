@@ -35,7 +35,13 @@
 
 升级时, 直接调用 `ApprovalFlow.Touch()` 的 .NET 扩展需要重新编译. 若修改的是流程自身字段, 删除该调用即可. 若只修改关联记录或写日志且需要使旧流程版本失效, 引入 `MongoDB.Entities` 并对已跟踪的流程调用 `flow.MarkRevisionChanged()`.
 
-参与人须为启用用户, 普通用户按当前租户及流程组织校验. 内置 host 管理员按固定 ID 查询, 查询期间临时关闭租户过滤, 完成后恢复原过滤范围.
+创建 `ApprovalFlow` 和 `ApprovalFlowTemplate` 时, 使用当前工作单元的 `uow.Create(request)` 校验人员和数据范围. 直接调用构造函数的 .NET 项目需改为传入当前 `IUnitOfWork`. 从模板创建流程时使用 `uow.Create(template)`.
+
+发起人/审批人/抄送人及表单人员必须是当前租户的启用用户. 若流程指定组织, 则服务端应校验发起人和节点参与人的组织成员关系. 流程模板保存和发起时分别检查所选人员. 在其他租户工作的 Superadmin 需要退出, 在登录页选择该租户并使用该租户的成员账号发起流程.
+
+`ApprovalFlowTemplate` 按当前租户及可见组织过滤. 未指定组织的模板在本租户内共享. 指定组织后, 维护人和已指定的节点参与人须属于该组织. 当用户套用指定组织的模板时, 流程应沿用模板组织. 若关联对象或流程指定了其他组织, 则服务端应拒绝发起.
+
+升级前按实际归属为存量租户模板补齐 `TenantCode`, 并核对 `OrgCode` 和节点人员. 空租户编码归宿主. 跨租户复用相同流程时, 在各租户内分别配置模板及人员.
 
 前端 `StartApprovalFlowService.open(context)` 接受标题/提示/实体上下文/预选模板及创建回调. 弹窗内完成模板筛选/表单填写/创建结果, 按模板保留返回上一步的草稿. 业务页面通过 `approvalFlowByEntity` 查询 `ArchivedAt` 为空的流程, 然后进入审批事项详情. 审批事项列表通过 `QueryApprovalFlowRequest.Status` 和 `Archived` 分别筛选流程结果与归档情况.
 

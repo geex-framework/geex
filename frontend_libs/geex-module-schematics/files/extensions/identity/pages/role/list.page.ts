@@ -76,7 +76,7 @@ export class RoleListComponent extends RoutedListComponent<RoleParams, RoleBrief
           text: this.I18N.Common.action.edit,
           iif: item => this.can(AppPermission.authorization_mutation_authorize) ||
             (!item.isStatic && this.can(AppPermission.identity_mutation_editRole)),
-          click: item => this.tabs.open(["edit", item.id], { relativeTo: this.route, queryParams: { roleName: item.name } }),
+          click: item => this.tabs.open(["edit", item.id], { relativeTo: this.route }),
         },
         {
           text: this.I18N.Common.action.enable,
@@ -115,6 +115,7 @@ export class RoleListComponent extends RoutedListComponent<RoleParams, RoleBrief
     let res = await this.apollo
       .query({
         query: roleLists,
+        errorPolicy: "none",
         variables: {
           skip: (params.pi - 1) * params.ps,
           take: params.ps,

@@ -57,8 +57,6 @@ public class PaymentHandler :
                 RefundNotifyUrl = _notifyUrlResolver.GetRefundNotifyUrl(),
             }, cancellationToken);
             payment = await _attempts.SavePrepay(payment.ClientSn, prepay, CancellationToken.None);
-            if (payment.Status == PaymentStatusEnum.Failed && prepay.FailureMessage is { } failure)
-                throw new BusinessException(GeexExceptionType.OnPurpose, message: failure);
         }
         var tracked = Uow.Attach(payment);
         if (ReferenceEquals(tracked, payment)) Uow.DbContext.UpdateDbDataCache(payment);
@@ -140,6 +138,8 @@ public class PaymentHandler :
     public async Task<IPaymentRefund> Handle(SyncPaymentRefundRequest request, CancellationToken cancellationToken)
     {
         var refund = GetRequiredRefund(request.RefundRequestNo);
+        if (request.ExpectedId != null && request.ExpectedId != refund.Id)
+            throw new BusinessException(GeexExceptionType.ValidationFailed, message: "退款记录与当前选择不一致, 请刷新后重试.");
         if (!refund.IsOpen) return refund;
         var payment = GetRequiredPayment(refund.ClientSn);
         var query = await ResolveProvider(payment.Provider).QueryRefundAsync(payment, refund, cancellationToken);

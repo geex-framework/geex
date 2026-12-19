@@ -284,8 +284,12 @@ public class AuthorizationChangesTests(TestApplicationFactory factory) : TestsBa
         response["errors"]![0]!["extensions"]!["code"]!.GetValue<string>();
 
     private async Task Authorize(string target, string authorizeTargetType, params AppPermission[] permissions)
+        => await AuthorizeInTenant(null, target, authorizeTargetType, permissions);
+
+    private async Task AuthorizeInTenant(string? tenant, string target, string authorizeTargetType, params AppPermission[] permissions)
     {
         using var admin = SuperAdminClient;
+        if (tenant != null) admin.DefaultRequestHeaders.Add("__tenant", tenant);
         var (data, _) = await admin.PostGqlRequest("mutation($request: AuthorizeRequest!) { authorize(request:$request) }",
             new { request = new { target, authorizeTargetType, allowedPermissions = permissions.Select(x => x.Value).ToArray() } });
         data["data"]!["authorize"]!.GetValue<bool>().ShouldBeTrue();
@@ -893,7 +897,7 @@ public class AuthorizationChangesTests(TestApplicationFactory factory) : TestsBa
             foreignId = work.Create(new CreateRoleRequest { RoleCode = toRoleCode, RoleName = toRoleCode }).Id;
             await work.SaveChanges();
         }
-        await Authorize(foreignId, "Role", QueryRoles);
+        await AuthorizeInTenant(tenant, foreignId, "Role", QueryRoles);
 
         using var admin = SuperAdminClient;
         var (response, _) = await admin.PostGqlRequest("""
@@ -902,7 +906,11 @@ public class AuthorizationChangesTests(TestApplicationFactory factory) : TestsBa
         response["errors"].ShouldBeNull();
         var copiedId = response["data"]!["copyRole"]!["id"]!.GetValue<string>();
         using var read = RootService.CreateScope();
-        var roles = read.ServiceProvider.GetRequiredService<IUnitOfWork>().Query<IRole>().Where(x => x.Code == toRoleCode).ToList();
+        var reader = read.ServiceProvider.GetRequiredService<IUnitOfWork>();
+        var roles = reader.Query<IRole>().Where(x => x.Code == toRoleCode).ToList();
+        roles.Single().Id.ShouldBe(copiedId);
+        using (read.ServiceProvider.GetRequiredService<ICurrentTenant>().Change(tenant))
+            roles.Add(reader.Query<IRole>().Single(x => x.Code == toRoleCode));
         await TestExtensions.WriteBusinessEvidence(nameof(CopyRoleResolvesTheTargetInTheCurrentTenant),
             new { sourceId, foreignId, copiedId, roles = roles.Select(x => new { x.Id, x.TenantCode, x.Permissions }) });
         copiedId.ShouldNotBe(foreignId);

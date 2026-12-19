@@ -1,6 +1,5 @@
 using System;
 using System.Linq;
-using System.Linq.Expressions;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 using System.Threading;
@@ -9,7 +8,6 @@ using Geex.Extensions.Authentication;
 using Geex.Extensions.Messaging.Core.Entities;
 using Geex.Extensions.Messaging.Requests;
 using Geex.MultiTenant;
-using Geex.Notifications;
 using MongoDB.Driver;
 using HotChocolate.Subscriptions;
 
@@ -40,26 +38,13 @@ namespace Geex.Extensions.Messaging.Core.Handlers
         }
 
         public Task Handle(DeleteMessageDistributionsRequest request, CancellationToken cancellationToken)
-            => DeleteDistributions(x => x.MessageId == request.MessageId && request.UserIds.Contains(x.ToUserId), cancellationToken);
-
-        private async Task DeleteDistributions(Expression<Func<MessageDistribution, bool>> match, CancellationToken token)
-        {
-            // 批量删除只命中已写入的投递. 同一工作单元尚未保存的投递也须撤回.
-            var pending = Uow.DbContext.DomainEvents.OfType<EntityCreatedEvent<MessageDistribution>>()
-                .Select(created => created.entity).ToArray();
-            if (pending.Length > 0)
-            {
-                foreach (var row in pending.Where(match.Compile(preferInterpretation: true)))
-                    await row.DeleteAsync(token);
-            }
-            await Uow.DeleteAsync(match, token);
-        }
+            => Uow.DeleteAsync<MessageDistribution>(
+                x => x.MessageId == request.MessageId && request.UserIds.Contains(x.ToUserId), cancellationToken);
 
         public async Task<bool> Handle(DeleteMessageRequest request, CancellationToken cancellationToken)
         {
             var message = await Uow.RequireManagedMessage(request.MessageId);
 
-            await DeleteDistributions(x => x.MessageId == request.MessageId, cancellationToken);
             await message.DeleteAsync(cancellationToken);
             return true;
         }
@@ -87,14 +72,8 @@ namespace Geex.Extensions.Messaging.Core.Handlers
                 .Where(x => x.IsRead == isRead && x.ToUserId == CurrentUser.UserId)
                 .Select(x => x.MessageId)
                 .ToList();
-            var messages = Uow.Query<Message>().Where(x => messageIds.Contains(x.Id));
-            var tenantCode = Uow.ServiceProvider.GetService<ICurrentTenant>()?.Code;
-            if (!string.IsNullOrEmpty(tenantCode))
-            {
-                // 原生消息允许空租户标签, 此时仍由精确收件人限定可见范围.
-                messages = messages.Where(x => x.TenantCode == null || x.TenantCode == "" || x.TenantCode == tenantCode);
-            }
-            return messages.OrderByDescending(x => x.CreatedOn).ThenByDescending(x => x.Id);
+            return Uow.Query<Message>().Where(x => messageIds.Contains(x.Id))
+                .OrderByDescending(x => x.CreatedOn).ThenByDescending(x => x.Id);
         }
 
         public async Task Handle(SendNotificationMessageRequest request, CancellationToken cancellationToken)
@@ -112,7 +91,9 @@ namespace Geex.Extensions.Messaging.Core.Handlers
                     using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(5));
                     var filter = Builders<MessageDistribution>.Filter;
                     var committed = await Uow.DbContext.Collection<MessageDistribution>()
-                        .Find(filter.Eq(row => row.MessageId, message.Id) & filter.In(row => row.ToUserId, recipients))
+                        .Find(filter.Where(TenantScope.For<MessageDistribution>(message.TenantCode))
+                            & filter.Eq(row => row.MessageId, message.Id)
+                            & filter.In(row => row.ToUserId, recipients))
                         .Project(row => row.ToUserId).ToListAsync(timeout.Token);
                     if (committed.Count > 0)
                         await Uow.ClientNotify(new NewMessageClientNotify(message), timeout.Token, committed.Distinct().ToArray());
@@ -129,8 +110,7 @@ namespace Geex.Extensions.Messaging.Core.Handlers
         {
             var message = new Message(request.Text, request.Severity, request.Meta)
             {
-                FromUserId = CurrentUser.UserId,
-                TenantCode = Uow.ServiceProvider.GetService<ICurrentTenant>()?.Code
+                FromUserId = CurrentUser.UserId
             };
             Uow.Attach(message);
             return message;

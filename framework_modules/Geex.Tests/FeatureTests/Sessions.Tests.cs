@@ -212,6 +212,7 @@ public partial class SessionsTests(TestApplicationFactory factory) : TestsBase(f
         (await CurrentUser(external)).ShouldBe(id);
         var password = "OtherPass456!".ToMd5();
         using var actor = resetByAdmin ? SuperAdminClient : Client(token);
+        if (resetByAdmin) actor.DefaultRequestHeaders.Add("__tenant", tenant);
         if (resetByAdmin)
         {
             var (result, _) = await actor.PostGqlRequest(
@@ -232,6 +233,7 @@ public partial class SessionsTests(TestApplicationFactory factory) : TestsBase(f
         using var scope = RootService.CreateScope();
         var read = scope.ServiceProvider.GetRequiredService<IUnitOfWork>();
         read.Query<UserSession>().Any(x => x.UserId == id).ShouldBeFalse();
+        using var current = scope.ServiceProvider.GetRequiredService<ICurrentTenant>().Change(tenant);
         read.Query<User>().Single(x => x.Id == id).CheckPassword(Password).ShouldBeFalse();
         (await CurrentUser(await Login(id, tenant, password))).ShouldBe(id);
     }
@@ -252,6 +254,7 @@ public partial class SessionsTests(TestApplicationFactory factory) : TestsBase(f
         {
             using var scope = RootService.CreateScope();
             var uow = scope.ServiceProvider.GetRequiredService<IUnitOfWork>();
+            using var current = tenant ? null : scope.ServiceProvider.GetRequiredService<ICurrentTenant>().Change(code);
             if (tenant) await uow.Request(new SetTenantAvailabilityRequest(code, enabled));
             else await uow.Request(new EditUserRequest { Id = id, IsEnable = enabled });
             await uow.SaveChanges();

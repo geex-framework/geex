@@ -6,7 +6,6 @@ using MongoDB.Entities;
 
 namespace Geex.Extensions.Authorization.Core;
 
-// Always resolve the owner of the target, including when a host member edits another tenant's role.
 public sealed class PermissionScope
 {
     internal ITenant? Tenant { get; }

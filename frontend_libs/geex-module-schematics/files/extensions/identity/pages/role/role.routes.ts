@@ -25,6 +25,7 @@ export const roleRoutes: Routes = [
     ],
     data: {
       pageIcon: "edit",
+      tab: { reuse: "path" },
       guard: AppPermission.identity_query_roles,
       guard_url: "/exception/403",
     },

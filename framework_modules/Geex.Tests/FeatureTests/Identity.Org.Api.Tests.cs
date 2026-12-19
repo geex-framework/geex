@@ -1,4 +1,5 @@
 using Geex.Extensions.Identity;
+using Geex.Extensions.Identity.Core.Entities;
 using Geex.Extensions.Identity.Requests;
 using Microsoft.Extensions.DependencyInjection;
 using Shouldly;
@@ -239,8 +240,13 @@ namespace Geex.Tests.FeatureTests
         [Fact]
         public async Task FixUserOrgMutationShouldWork()
         {
-            // Arrange & Act & Assert - GraphQL mutation
-            var client = this.SuperAdminClient;
+            using var seed = RootService.CreateScope();
+            var work = seed.ServiceProvider.GetRequiredService<IUnitOfWork>();
+            if (!work.Query<Org>().Any(x => x.Code == Org.DefaultRootCode))
+                work.Attach(new Org(Org.DefaultRootCode, "Host headquarters"));
+            var user = work.Create(new CreateUserRequest { Username = "repair_" + ObjectId.GenerateNewId(), Password = "Test-1234!" });
+            await work.SaveChanges();
+            using var client = SuperAdminClient;
             var query = """
                 mutation {
                     fixUserOrg
@@ -251,6 +257,9 @@ namespace Geex.Tests.FeatureTests
 
             bool fixResult = (bool)responseData["data"]["fixUserOrg"];
             fixResult.ShouldBeTrue();
+            using var read = RootService.CreateScope();
+            read.ServiceProvider.GetRequiredService<IUnitOfWork>().Query<IUser>()
+                .Single(x => x.Id == user.Id).OrgCodes.ShouldBe([Org.DefaultRootCode]);
         }
 
         [Fact]

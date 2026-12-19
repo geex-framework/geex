@@ -101,9 +101,12 @@ public partial class MockRule : Entity<MockRule>
                ?? throw new BusinessException(GeexExceptionType.ValidationFailed, message: $"Mock rule [{Name}] response cannot deserialize to {typeof(TResponse).Name}.");
     }
 
+    internal string? GetErrorMessage() =>
+        Response is JsonValue value && value.TryGetValue<string>(out var message) ? message : Response?.ToJsonString();
+
     public Exception CreateThrowException()
     {
-        var message = Response?.ToJsonString() ?? $"Mock rule [{Name}] threw.";
+        var message = GetErrorMessage() ?? $"Mock rule [{Name}] threw.";
         return new BusinessException(GeexExceptionType.ExternalError, message: message);
     }
 

@@ -14,13 +14,6 @@ namespace Geex.Extensions.Authentication
 
             var db = (users.Provider as ICachedDbContextQueryProvider)?.DbContext;
             var tenant = db?.ServiceProvider?.GetService<ICurrentTenant>();
-            if (userIdentifier is GeexConstants.SuperAdminId or GeexConstants.SuperAdminName)
-            {
-                // 查询构造时已附加租户过滤表达式. 仅在解析保留标识时切换上下文, 保留调用方的其他条件.
-                using var host = tenant?.Change(string.Empty);
-                return users.FirstOrDefault(x => x.Id == GeexConstants.SuperAdminId);
-            }
-
             users = users.InTenant(tenant?.Code);
             if (ObjectId.TryParse(userIdentifier, out var objectId))
             {

@@ -72,6 +72,7 @@ export class OrgListComponent extends RoutedListComponent<OrgListParams, OrgBrie
     const res = await this.apollo
       .query({
         query: orgs,
+        errorPolicy: "none",
         variables: { filter, skip: (params.pi - 1) * params.ps, take: params.ps },
         fetchPolicy: "no-cache",
       })

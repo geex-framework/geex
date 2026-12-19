@@ -1,5 +1,5 @@
 import { Component, inject, Input, OnInit, signal } from "@angular/core";
-import { GEEX_I18N } from "@geexcode/geex-angular";
+import { GEEX_I18N, requireListPage } from "@geexcode/geex-angular";
 import { Apollo } from "apollo-angular";
 
 import { SharedModule } from "@/shared/shared.module";
@@ -70,12 +70,14 @@ export class UserHistoryModalComponent implements OnInit {
     try {
       const { data } = await this.apollo.query({
         query: userChangeRecords,
+        errorPolicy: "none",
         variables: { userId: this.userId, skip: (page - 1) * this.size, take: this.size },
         fetchPolicy: "no-cache",
       }).firstValuePromise();
       if (this.page() !== page) return;
-      this.records.set((data.userChangeRecords?.items ?? []).filter(item => item != null));
-      this.total.set(data.userChangeRecords?.totalCount ?? 0);
+      const result = requireListPage(data.userChangeRecords);
+      this.records.set(result.items.filter(item => item != null));
+      this.total.set(result.totalCount);
     } catch {
       // The Apollo error link reports failed queries.
       if (this.page() === page) this.records.set([]);

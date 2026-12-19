@@ -3,14 +3,16 @@ using System.Collections.Generic;
 using System.Text.Json.Nodes;
 using Geex.Extensions.Messaging.Requests;
 using System.Linq;
+using System.Threading;
 using System.Threading.Tasks;
+using Geex.MultiTenant;
 using Geex.Storage;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 
 namespace Geex.Extensions.Messaging.Core.Entities;
 
-public partial class Message : Entity<Message>, IMessage
+public partial class Message : Entity<Message>, IMessage, ITenantFilteredEntity
 {
     protected Message()
     {
@@ -51,6 +53,12 @@ public partial class Message : Entity<Message>, IMessage
     public JsonNode? Meta { get; set; }
     public IList<string> ToUserIds => Distributions.ToList().Select(x => x.ToUserId).ToList();
     public string? TenantCode { get; set; }
+
+    public override async Task<long> DeleteAsync(CancellationToken cancellation = default)
+    {
+        await Uow.DeleteAsync<MessageDistribution>(x => x.MessageId == Id, cancellation);
+        return await base.DeleteAsync(cancellation);
+    }
 
     public async Task<Message> DistributeAsync(params string[] userIds)
     {

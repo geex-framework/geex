@@ -1,4 +1,4 @@
-<form nz-form (ngSubmit)="submit()">
+<form nz-form (ngSubmit)="nzModalRef.triggerOk()">
   @if (!tenant) {
     <nz-form-item>
       <nz-form-label [nzSpan]="5" nzRequired nzFor="code">{{ I18N.MultiTenant.edit.code }}</nz-form-label>

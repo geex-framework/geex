@@ -6,7 +6,9 @@ Headless Geex payments module aligned with `Geex.Extensions.Payments`.
 
 ## Confirming a payment
 
-Use the returned `payment.id` and `payment.clientSn` to open checkout. The creation response confirms a payment record. Show payment success after a status check for that payment returns `Succeeded`. A failed synchronization keeps checkout open. Match refund responses by `refundRequestNo`. See [Angular submission handling](../geex-angular/README.md#saving-and-confirming-changes-in-1100).
+Use the current tenant for creation, lookup and synchronization. Match a payment by `requestNo` and keep the returned `id` and `clientSn`. The V11 SDK takes both the refund number and the selected row ID in `syncPaymentRefund(row.refundRequestNo, row.id)`. Verify the returned payment reference (`clientSn`) before updating the row. The server checks `expectedId` before it calls the provider.
+
+When the result is `Failed`, keep the form and the original request number visible. Generate a fresh number only when the operator explicitly starts another attempt. Reuse the original number and parameters after an unknown outcome. Show pending attempts as processing and route `ReviewRequired` to review. Report completion only for `Succeeded`. See [Angular submission handling](../geex-angular/README.md#saving-and-confirming-changes-in-1100).
 
 ## 开发期检查
 

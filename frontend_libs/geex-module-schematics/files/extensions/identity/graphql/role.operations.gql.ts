@@ -17,13 +17,6 @@ export type rolesCacheVariables = Types.Exact<{ [key: string]: never; }>;
 
 export type rolesCacheResult = { __typename?: 'Query', rolesCache: Array<{ __typename?: 'Role', id: string, tenantCode?: string | null, name: string }> };
 
-export type roleByNameVariables = Types.Exact<{
-  name?: Types.InputMaybe<Types.Scalars['String']['input']>;
-}>;
-
-
-export type roleByNameResult = { __typename?: 'Query', roles?: { __typename?: 'RolesCollectionSegment', items?: Array<{ __typename?: 'Role', permissions: Array<string>, name: string, createdOn: any, id: string, isStatic: boolean, isDefault: boolean, isEnabled: boolean, users: Array<{ __typename?: 'User', id: string }> } | null> | null } | null };
-
 export type roleByIdVariables = Types.Exact<{
   id?: Types.InputMaybe<Types.Scalars['String']['input']>;
 }>;
@@ -142,15 +135,6 @@ export const rolesCache = gql`
   }
 }
     ${RoleMinimal}` as unknown as DocumentNode<rolesCacheResult, rolesCacheVariables>;
-export const roleByName = gql`
-    query roleByName($name: String) {
-  roles(skip: 0, take: 1, filter: {name: {eq: $name}}) {
-    items {
-      ...RoleDetail
-    }
-  }
-}
-    ${RoleDetail}` as unknown as DocumentNode<roleByNameResult, roleByNameVariables>;
 export const roleById = gql`
     query roleById($id: String) {
   roles(skip: 0, take: 1, filter: {id: {eq: $id}}) {

@@ -32,7 +32,7 @@ public class MockSmsSender : ISmsSender
         var failed = rule?.Outcome == MockOutcomeEnum.Throw;
         var tenant = _currentTenant?.Value?.Code;
         var receipt = new MockSmsMessage(phoneNumber, templateParams, tenant, !failed,
-            failed ? rule!.Response?.ToJsonString() : null);
+            failed ? rule!.GetErrorMessage() : null);
         await _uow.SaveMockReceipt(receipt, tenant, cancellationToken);
         if (failed) throw rule!.CreateThrowException();
     }

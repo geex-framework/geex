@@ -7,9 +7,9 @@ import { STChange } from "@delon/abc/st";
 import type { Apollo, TypedDocumentNode } from "apollo-angular";
 
 import { GeexHint } from "../types";
-import { GeexListPage, GeexListSelection } from "./list-selection";
+import { GeexListPage, IncompleteListPageError, requireListPage } from "./list-page";
+import { GeexListSelection } from "./list-selection";
 import { RoutedComponent } from "./routed.component.base";
-
 
 export class ListPageParams<T> {
   pi?: number;
@@ -54,19 +54,20 @@ export abstract class RoutedListComponent<
 
   override async onRouted(params: TParams): Promise<void> {
     const sourceUrl = this.loadedUrl;
-    let page: GeexListPage<TDto>;
+    let page;
     try {
-      page = await this.loadPage(params);
+      page = requireListPage(await this.loadPage(params));
     } catch (error) {
       if (params !== this.params() || sourceUrl !== this.loadedUrl) return;
       this.selection.clear();
       this.setPage(params, { items: [], totalCount: 0 });
+      if (error instanceof IncompleteListPageError) this.msgSrv.error(this.I18N.Geex.listPageFailed);
       throw error;
     }
     if (params !== this.params() || sourceUrl !== this.loadedUrl) return;
 
     const { pi = 1, ps } = params;
-    if (ps && ps > 0 && page.totalCount != null) {
+    if (ps && ps > 0) {
       const lastPage = Math.max(1, Math.ceil(page.totalCount / ps));
       if (pi > lastPage) {
         if (sourceUrl !== this.router.url) {

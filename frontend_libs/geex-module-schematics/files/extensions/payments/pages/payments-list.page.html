@@ -29,6 +29,10 @@
 </list-page-layout>
 
 <ng-template #createPaymentTpl>
+  @if (failedRequestNo()) {
+    <p class="text-error" role="alert">{{ I18N.Payments.paymentFailed }} {{ I18N.Payments.newAttemptHint }}</p>
+  }
+  <p>{{ I18N.Payments.requestNumber }} <code>{{ requestNo() }}</code></p>
   <form nz-form [formGroup]="createPaymentForm" nzLayout="vertical">
     <nz-form-item>
       <nz-form-label nzRequired>{{ I18N.Payments.fieldAmount }}</nz-form-label>
@@ -52,6 +56,10 @@
 </ng-template>
 
 <ng-template #createRefundTpl>
+  @if (failedRequestNo()) {
+    <p class="text-error" role="alert">{{ I18N.Payments.refundFailed }} {{ I18N.Payments.newAttemptHint }}</p>
+  }
+  <p>{{ I18N.Payments.requestNumber }} <code>{{ requestNo() }}</code></p>
   <form nz-form [formGroup]="createRefundForm" nzLayout="vertical">
     <nz-form-item>
       <nz-form-label nzRequired>{{ I18N.Payments.fieldClientSn }}</nz-form-label>

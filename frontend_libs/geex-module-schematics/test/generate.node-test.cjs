@@ -245,7 +245,7 @@ test("keeps text search distinct from zero and false in direct links and older f
   assert.equal((await run(tree, complete)).readText(file), current);
 });
 
-test("sizes and aligns generated identifiers, quantities and flags without changing their displayed values", async () => {
+test("sizes generated values and uses the localized boolean column and strict list query", async () => {
   const quantity = { ...amount, name: "Quantity", type: "int" };
   const active = { ...name, name: "Active", type: "bool" };
   const tree = await run(host(), { ...spec, fields: [name, amount, quantity, active] });
@@ -253,7 +253,31 @@ test("sizes and aligns generated identifiers, quantities and flags without chang
   assert.match(list, /width: 180, fixed: "left", index: "name" }/);
   assert.match(list, /width: 144, index: "amount", className: "text-right" }/);
   assert.match(list, /width: 120, index: "quantity", className: "text-right" }/);
-  assert.match(list, /width: 104, index: "active", className: "text-center" }/);
+  assert.match(list, /width: 104, index: "active", type: "yn", className: "text-center"/);
+  assert.match(list, /query: listQuery,[^\n]*errorPolicy: "none"/);
+});
+
+test("keeps nullable flags blank instead of displaying a negative value", async () => {
+  const active = { ...amount, name: "Active", type: "bool" };
+  const list = (await run(host(), { ...spec, fields: [name, active] })).readText(root + "/inventory/pages/list.page.ts");
+  assert.match(list, /format: row => row\.active == null \? "" : row\.active \? this\.labels\.yes : this\.labels\.no/);
+});
+
+test("upgrades original boolean columns without taking ownership of customized formatting", async () => {
+  const file = root + "/inventory/pages/list.page.ts";
+  const active = { ...name, name: "Active", type: "bool" };
+  const init = { ...spec, fields: [name, active] };
+  const extended = { ...spec, fields: [...init.fields, amount] };
+  for (const width of [true, false]) {
+    const tree = await run(host(), init);
+    const source = tree.readText(file).replace(', type: "yn"', "");
+    const legacy = width ? source : source.replace(/, width: \d+(?:, fixed: "left")?, index:/g, ", index:");
+    tree.overwrite(file, legacy);
+    assert.match((await run(tree, extended)).readText(file), /index: "active", type: "yn"/);
+  }
+  const custom = await run(host(), init);
+  custom.overwrite(file, custom.readText(file).replace('type: "yn"', 'format: row => String(row.active)'));
+  await assert.rejects(run(custom, extended), /Local changes.*<geex:columns>/);
 });
 
 test("extends untouched pre-width list columns and protects a customized layout", async () => {

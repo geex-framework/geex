@@ -80,6 +80,7 @@ export class SettingListComponent extends RoutedListComponent<SettingListParams,
     let res = await this.apollo
       .query({
         query: settings,
+        errorPolicy: "none",
         variables: {
           request: { filterByName: params.name },
           skip: (params.pi - 1) * params.ps,

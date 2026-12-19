@@ -3,7 +3,9 @@ using Geex.ClientNotification;
 using Geex.Extensions.BackgroundJob;
 using Geex.Extensions.BackgroundJob.Core;
 using Geex.Extensions.BackgroundJob.Gql.Types;
+using Geex.Extensions.Identity;
 using Geex.Extensions.Identity.Core.Entities;
+using Geex.Extensions.Identity.Requests;
 using Geex.Extensions.Messaging;
 using Geex.Extensions.Messaging.ClientNotification;
 using Geex.Extensions.Messaging.Core.Entities;
@@ -12,6 +14,7 @@ using Geex.Extensions.Payments;
 using Geex.Extensions.Payments.Core.Entities;
 using Geex.Extensions.Payments.Core.Providers;
 using Geex.Extensions.Payments.Requests;
+using Geex.MultiTenant;
 using HotChocolate.Subscriptions;
 using Microsoft.Extensions.DependencyInjection;
 using MongoDB.Bson;
@@ -96,6 +99,46 @@ public class BackgroundJobExecutionTests(TestApplicationFactory factory) : Tests
         await CheckQueue();
         await Exercise(commit: false);
         await Exercise(commit: true);
+        if (org)
+        {
+            await EditDetails(commit: false);
+            await EditDetails(commit: true);
+        }
+
+        async Task EditDetails(bool commit)
+        {
+            using var scope = ScopedService.CreateScope();
+            var work = scope.ServiceProvider.GetRequiredService<IUnitOfWork>();
+            var entity = work.Query<Org>().Single(x => x.Code == userId);
+            var name = "Edited " + userId;
+            _ = work.StartExplicitTransaction();
+            try
+            {
+                entity.UpdateOrg(UpdateOrgRequest.New(entity.Id, name));
+                await work.SaveChanges();
+                entity.UpdateOrg(UpdateOrgRequest.New(entity.Id, orgType: OrgTypeEnum.Company));
+                await work.SaveChanges();
+                await CheckQueue();
+                if (commit) await work.CommitExplicitTransaction();
+            }
+            finally
+            {
+                if (work.IsInExplicitTransaction) await work.DbContext.AbortTransactionAsync();
+            }
+
+            if (commit)
+            {
+                (await events.MoveNextAsync()).ShouldBeTrue();
+                events.Current.Value.ShouldBe(DataChangeType.Org.Value);
+                await work.Request(UpdateOrgRequest.New(entity.Id, name, entity.Code, entity.OrgType));
+                await work.SaveChanges();
+            }
+            await CheckQueue();
+            using var read = ScopedService.CreateScope();
+            var saved = read.ServiceProvider.GetRequiredService<IUnitOfWork>().Query<Org>().Single(x => x.Code == userId);
+            saved.Name.ShouldBe(commit ? name : "Org " + userId);
+            saved.OrgType.ShouldBe(commit ? OrgTypeEnum.Company : OrgTypeEnum.Default);
+        }
 
         async Task Exercise(bool commit)
         {
@@ -182,6 +225,14 @@ public class BackgroundJobExecutionTests(TestApplicationFactory factory) : Tests
         var removed = ObjectId.GenerateNewId().ToString();
         var retained = ObjectId.GenerateNewId().ToString();
         await work.SaveChanges();
+        // 即使其他租户有同一消息/收件人组合, 当前事务撤回的投递也不能触发通知.
+        using (var other = RootService.CreateScope())
+        using (other.ServiceProvider.GetRequiredService<ICurrentTenant>().Change("other-" + message.Id))
+        {
+            var foreign = other.ServiceProvider.GetRequiredService<IUnitOfWork>();
+            foreign.Attach(new MessageDistribution(message.Id, removed));
+            await foreign.SaveChanges();
+        }
 
         var receiver = ScopedService.GetRequiredService<ITopicEventReceiver>();
         var sender = ScopedService.GetRequiredService<ITopicEventSender>();

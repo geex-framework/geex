@@ -25,7 +25,8 @@ function load(file, stubs) {
 const { geexI18nPacks } = load("../../i18n/geex-i18n-packs.ts");
 
 const { isRouteActive } = load("../router/geex-tab.service.ts", { Injectable: () => type => type });
-const { GeexListSelection } = load("./list-selection.ts", { signal, computed, isEqual });
+const { requireListPage, IncompleteListPageError } = load("./list-page.ts");
+const { GeexListSelection } = load("./list-selection.ts", { signal, computed, isEqual, requireListPage });
 
 const changes = load("../../extensions/form-changes.ts", { cloneDeep, isEqual });
 load("../../extensions/angular.extension.ts", { ...changes, Router: class {}, signal, ActivatedRouteSnapshot, AbstractControl, FormBuilder, FormControl });
@@ -39,7 +40,7 @@ const { EditPageLayoutComponent } = load("../layout/edit-page-layout.component.t
 function page(kind, invalidation, dictionary = geexI18nPacks["zh-cn"]) {
   const { confirmDiscard } = load("./form-modal.ts", { escape });
   const exports = load(`./routed-${kind}.component.base.ts`, {
-    RoutedComponent: class {}, ...changes, viewChild: () => () => undefined, GeexListSelection, signal, computed, cloneDeep, confirmDiscard, isEqual, addDays, startOfDay, isRouteActive,
+    RoutedComponent: class {}, ...changes, viewChild: () => () => undefined, GeexListSelection, requireListPage, IncompleteListPageError, signal, computed, cloneDeep, confirmDiscard, isEqual, addDays, startOfDay, isRouteActive,
     Component: () => type => type, takeUntilDestroyed: () => {},
     ListInvalidation: "list", GeexTabPolicy: "policy", GEEX_I18N: "dictionary",
     inject: token => token === "dictionary" ? dictionary
@@ -116,6 +117,52 @@ it("clears rows and selection on query failure, ignores late failures and allows
   await stale;
   assert.equal(list.data()[0].id, "2");
   assert.equal(list.selectedData()[0].id, "2");
+});
+
+it("rejects incomplete pages before pagination can navigate or keep a stale selection", async () => {
+  const list = page("list");
+  const params = { pi: 3, ps: 10 };
+  list.params = signal(params);
+  const warnings = [];
+  list.I18N = geexI18nPacks["zh-cn"];
+  list.msgSrv = { error: message => warnings.push(message) };
+  for (const value of [null, undefined, {}, { totalCount: 0, items: null }, { items: [], totalCount: -1 }]) {
+    list.setPage(params, { items: [{ id: "old" }], totalCount: 21 });
+    list.onAllChecked(true);
+    list.loadPage = async () => value;
+    await assert.rejects(list.onRouted(params), IncompleteListPageError);
+    assert.equal(warnings.length, 1);
+    assert.equal(warnings.pop(), list.I18N.Geex.listPageFailed);
+    assert.equal(list.data().length, 0);
+    assert.equal(list.selectedData().length, 0);
+    assert.equal(list.params().pi, 3);
+  }
+});
+
+it("reports a route load failure once, releases loading and retries at the same URL", async () => {
+  const { RoutedComponent } = load("./routed.component.base.ts", {
+    Injectable: () => type => type, BusinessComponentBase: class {}, isRouteActive,
+  });
+  const field = { firstValuePromise: async () => ({}) };
+  const route = { params: field, queryParams: field, fragment: field, children: [] };
+  const router = { routerState: { root: route }, navigationReload: () => undefined, url: "/audit?pi=3" };
+  const error = new Error("offline");
+  const reported = [];
+  let count = 0;
+  const page = Object.assign(Object.create(RoutedComponent.prototype), {
+    route, router, loadId: 0, params: signal({}), paramsForm: { reset() {} }, title: signal(""),
+    loading: signal(false), cdr: { markForCheck() {} }, resolve: () => ({ pi: 3 }),
+    routeErrors: { handleError: cause => reported.push(cause) },
+    async onRouted() { if (++count === 1) throw error; },
+  });
+  await page.handleRouteReload();
+  assert.deepEqual(reported, [error]);
+  assert.equal(page.loadedUrl, undefined);
+  assert.equal(page.loading(), false);
+  await page.handleRouteReload();
+  assert.equal(count, 2);
+  assert.equal(page.loadedUrl, router.url);
+  assert.equal(page.params().pi, 3);
 });
 
 it("returns to the last available page when the current page disappears", async () => {

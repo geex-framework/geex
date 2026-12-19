@@ -3,6 +3,7 @@ export * from "./types";
 export * from "./base/business.component.base";
 export * from "./base/routed.component.base";
 export * from "./base/routed-list.component.base";
+export { type GeexListPage, requireListPage } from "./base/list-page";
 export * from "./base/list-selection";
 export { RoutedEditComponent } from "./base/routed-edit.component.base";
 export * from "./base/modal.component.base";

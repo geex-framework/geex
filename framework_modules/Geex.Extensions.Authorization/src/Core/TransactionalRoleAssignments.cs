@@ -51,8 +51,17 @@ public sealed class TransactionalRoleAssignments
     {
         var subject = request.Target;
         PermissionSubject.Require(subject);
+        ITenantFilteredEntity? target = null;
+        if (request.AuthorizeTargetType == AuthorizeTargetType.Role)
+            target = _uow.Query<IAuthRole>().SingleOrDefault(x => x.Id == subject);
+        else if (request.AuthorizeTargetType == AuthorizeTargetType.User &&
+                 (subject != GeexConstants.SuperAdminId || _uow.GetCurrentUser()?.IsSuperAdmin == true))
+            target = _uow.Query<IAuthUser>().SingleOrDefault(x => x.Id == subject);
+        if (target == null)
+            throw new BusinessException(GeexExceptionType.ValidationFailed, message: "授权对象不存在或不可访问.");
+
         var permissions = request.AllowedPermissions.DistinctBy(x => x.Value).ToArray();
-        var scope = PermissionScope.ForSubject(_uow, subject);
+        var scope = PermissionScope.ForTenant(_uow, target.TenantCode);
         scope.Require(permissions.Select(x => x.Value));
         scope.TrackWrite();
         Replace(subject, permissions);
