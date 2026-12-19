@@ -4,9 +4,9 @@ import path from "node:path";
 import { registeredSource } from "../src/add-module/index.js";
 import { isInstalledTemplate } from "../src/template-utils.js";
 
-function missingRegistration(source, name) {
+function missingRegistration(source, name, targetPath) {
   try {
-    if (registeredSource(source, { name, check: true }) !== source) {
+    if (registeredSource(source, { name, targetPath, check: true }) !== source) {
       return "Incomplete registration in module-registry.ts. Check installedModules, routes, menus and i18n";
     }
   } catch (error) {
@@ -55,7 +55,10 @@ export function checkModules({ admin, manifest, root = path.resolve(admin, "../.
     else if (typeof entry.path !== "string" || !fs.existsSync(path.join(admin, entry.path, "index.ts"))) {
       error = "Check source path in .geex/modules.json";
     } else {
-      error = missingRegistration(source, name);
+      error = missingRegistration(source, name, entry.path);
+      if (!error && name !== "favorites" && !fs.existsSync(path.join(admin, entry.path, name + ".routes.ts"))) {
+        error = "Missing route source " + entry.path + "/" + name + ".routes.ts";
+      }
     }
     record("module." + name, !error, error ?? entry.path);
   }

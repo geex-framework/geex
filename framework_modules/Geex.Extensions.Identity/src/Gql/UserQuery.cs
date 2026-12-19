@@ -8,6 +8,7 @@ using Geex.Extensions.Identity.Core;
 using Geex.Extensions.Identity.Core.Entities;
 using Geex.Extensions.Identity.Core.Handlers;
 using Geex.Extensions.Identity.Requests;
+using Geex.MultiTenant;
 using HotChocolate.Types;
 using Microsoft.Extensions.DependencyInjection;
 
@@ -47,14 +48,11 @@ namespace Geex.Extensions.Identity.Gql
                 x.BindFieldsExplicitly();
                 x.Field(y => y.Id);
                 x.Field(y => y.CreatedOn);
-            })
-            //.Authorize()
-            ;
-            descriptor.Field(x => x.UsersCache()).AllowAnonymous();
+            });
             descriptor.Field(x => x.UserChangeRecords(default!)).UseOffsetPaging<UserChangeRecord.Graph>()
                 .Authorize(IdentityPermission.UserPermission.Query);
-            descriptor.Field(x => x.PreviewUserImport(default!)).Authorize(IdentityPermission.UserPermission.Create);
-            descriptor.Field(x => x.PreviewOrganizationMemberTransfer(default!)).Authorize(IdentityPermission.UserPermission.Edit);
+            descriptor.Field(x => x.PreviewUserImport(default!)).Authorize(IdentityPermission.UserPermission.Import);
+            descriptor.Field(x => x.PreviewOrganizationMemberTransfer(default!)).Authorize(IdentityPermission.UserPermission.AssignOrgs);
             descriptor.Field(x => x.UserHandoverItems(default!, default)).Authorize(IdentityPermission.UserPermission.Query);
             base.Configure(descriptor);
         }
@@ -79,16 +77,14 @@ namespace Geex.Extensions.Identity.Gql
             return await Users();
         }
 
-        public async Task<IUser?> CurrentUser()
-        {
-            var userId = _currentUser.UserId;
-            if (userId == null) return default;
-            var user = _uow.Query<IUser>().GetById(userId);
-            return user;
-        }
+        public Task<IUser?> CurrentUser()
+            => Task.FromResult(_currentUser.User as IUser);
 
-        public UserImportResult PreviewUserImport(ImportUsersRequest request)
-            => new(0, UserImport.Prepare(_uow, request).Errors);
+        public async Task<UserImportResult> PreviewUserImport(ImportUsersRequest request)
+        {
+            await _uow.RequireAssignmentPermissions(request);
+            return new(0, UserImport.Prepare(_uow, request).Errors);
+        }
 
         public List<OrganizationMemberTransfer> PreviewOrganizationMemberTransfer(TransferOrganizationMembersRequest request)
             => UserHandler.PrepareTransfer(_uow, request).Select(x => x.Transfer).ToList();
@@ -105,7 +101,7 @@ namespace Geex.Extensions.Identity.Gql
         public IQueryable<UserChangeRecord> UserChangeRecords(string userId)
         {
             var user = _uow.FindVisibleUser(_currentUser, userId);
-            return _uow.Query<UserChangeRecord>().Where(x => x.UserId == user.Id && x.TenantCode == user.TenantCode)
+            return _uow.Query<UserChangeRecord>().InTenant(user.TenantCode).Where(x => x.UserId == user.Id)
                 .OrderByDescending(x => x.OccurredAt).ThenByDescending(x => x.Id);
         }
     }

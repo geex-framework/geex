@@ -16,7 +16,6 @@ namespace Geex.Extensions.Identity.Requests
         public Optional<string?> AvatarFileId { get; set; }
         public Optional<List<UserClaim>?> Claims { get; set; }
         public Optional<string?> PhoneNumber { get; set; }
-        public Optional<string?> Username { get; set; }
         public Optional<string?> Nickname { get; set; }
     }
 }

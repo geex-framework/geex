@@ -115,6 +115,28 @@ public class LogRedactionTests
     }
 
     [Theory]
+    [InlineData("Local")]
+    [InlineData("Bearer")]
+    [InlineData("Basic")]
+    public void AuthorizationHeaderProtectionIsStableAcrossLoggingProviders(string scheme)
+    {
+        var header = $"Authorization: {scheme} sentinel-token, trace=abc";
+        var scrubbed = LogRedaction.Text(header);
+        Assert.Equal("Authorization: [REDACTED], trace=abc", scrubbed);
+        Assert.Equal(scrubbed, LogRedaction.Text(scrubbed));
+        Assert.Equal("Local settings", LogRedaction.Text("Local settings"));
+    }
+
+    [Theory]
+    [InlineData("Cookie")]
+    [InlineData("Set-Cookie")]
+    public void MasksAllCookiesOnOneHeaderLineAndKeepsTheNextHeader(string header)
+    {
+        var text = $"{header}: ui=sentinel-1; session=sentinel-2\r\nX-Trace-Id: abc";
+        Assert.Equal($"{header}: [REDACTED]\r\nX-Trace-Id: abc", LogRedaction.Text(text));
+    }
+
+    [Theory]
     [InlineData("Bearer sentinel.token-value")]
     [InlineData("mongodb://db:sentinel@example.test/db")]
     [InlineData("callback?access_token=sentinel&take=2")]

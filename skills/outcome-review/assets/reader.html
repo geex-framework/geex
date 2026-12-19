@@ -1,0 +1,228 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>@@TITLE@@</title>
+<style>
+:root{color-scheme:light;--ink:#172f3b;--muted:#566974;--line:#dce4e6;--teal:#08685a;--tint:#e3f4ee}
+*{box-sizing:border-box}body{margin:0;background:#f4f7f7;color:var(--ink);font:16px/1.55 "Segoe UI","Microsoft YaHei",sans-serif}
+.wrap{max-width:1520px;margin:auto;padding:24px clamp(16px,3.8vw,60px) 60px}h1,h2,h3,p{margin:0 0 .6em}h1{font-size:clamp(22px,2.3vw,32px);line-height:1.25;margin-bottom:7px}h2{font-size:20px}h3{font-size:17px}
+h1,h2,h3,dd,.meta,nav a{overflow-wrap:anywhere}small,.meta,.gap,.muted,.kinds{color:var(--muted)}.meta{font-size:14px}
+.layout{display:grid;grid-template-columns:clamp(216px,21%,270px) minmax(0,1fr);gap:22px;margin-top:20px}
+main,.branch,article,figure{min-width:0}
+nav,section,aside,dialog{border:1px solid var(--line);background:white;border-radius:12px;padding:clamp(16px,2vw,28px)}
+nav{position:sticky;top:16px;align-self:start;max-height:calc(100dvh - 32px);overflow:auto;padding:14px}
+nav h2{display:flex;align-items:center;justify-content:space-between;font-size:16px;margin:2px 5px 12px}
+nav output{font-size:13px;color:var(--muted);font-weight:400}
+nav input,nav select{width:100%;min-width:0;border:1px solid #cad7da;border-radius:6px;background:white;padding:7px 8px;font:inherit;font-size:14px;color:inherit;margin:0 0 8px}
+nav a{display:grid;grid-template-columns:1fr auto;gap:3px 8px;padding:11px 12px;border-radius:7px;text-decoration:none;color:var(--ink);font-size:15px;margin-top:3px}
+nav a:hover,.chapters button:hover{background:#f0f5f6}
+nav a[aria-current=page]{background:var(--tint);box-shadow:inset 3px 0 var(--teal);color:#07554b;font-weight:650}
+.structured.limited tbody tr:not(.changed){display:none}
+[hidden]{display:none!important}nav small,.status{white-space:nowrap}.kinds{grid-column:1/-1;font-size:12px;font-weight:400}
+a{color:var(--teal);text-underline-offset:3px}a:focus-visible,button:focus-visible,summary:focus-visible,.codeblock:focus-visible,input:focus-visible,select:focus-visible{outline:3px solid #137b94;outline-offset:2px}
+.branch,aside{margin-bottom:16px}.branch header,dialog header,.jumps,figcaption{display:flex;align-items:center;gap:8px 12px;flex-wrap:wrap}
+.branch header>:first-child,dialog header>:first-child{margin:0 auto 0 0}
+.status,.jumps a{font-size:14px;font-weight:600;background:#eef3f5;border-radius:6px;padding:3px 10px}
+[data-status=通过] .status{background:var(--tint);color:#095b4b}
+[data-status=失败] .status,[data-status=阻塞] .status{background:#fff0e4;color:#963605}
+dl{display:grid;grid-template-columns:max-content minmax(0,1fr);gap:6px 18px;margin:15px 0 12px}dt{color:var(--muted)}dd{margin:0;white-space:pre-wrap}
+.jumps{margin:15px 0 0}.jumps a{text-decoration:none;font-weight:500}.jumps a:hover{background:var(--tint)}
+.media,article{border-top:1px solid var(--line);padding-top:18px;margin-top:20px;scroll-margin-top:14px}
+button{font:inherit;cursor:pointer;color:inherit}
+.media p>button,article header button,dialog button{padding:5px 12px;border:1px solid #c4d5d7;border-radius:6px;background:white;color:var(--teal);font-weight:600}
+.media p>button,article header button[aria-pressed=true],dialog button[aria-pressed=true]{background:var(--tint);border-color:#a5cec0}
+article header,dialog header,figcaption{font-size:14px}article header{margin-bottom:12px}
+.shots{display:grid;grid-auto-flow:column;grid-auto-columns:minmax(0,1fr);gap:15px}
+figure{margin:0}figcaption{justify-content:space-between;color:var(--muted);margin-bottom:6px}
+.zoom{display:block;width:100%;padding:0;background:#f6f8f8;border:1px solid var(--line);border-radius:8px;overflow:hidden;cursor:zoom-in}
+.zoom img{display:block;width:100%;height:auto}.zoom:hover{border-color:var(--teal)}
+dialog{width:96vw;height:94dvh;padding:16px;color:var(--ink);max-height:96dvh}dialog[open]{display:flex;flex-direction:column;gap:14px}
+dialog::backdrop{background:#0d2029bc}.canvas{flex:1;min-height:0;overflow:auto;display:flex;background:#e7eced;border-radius:6px}
+.canvas img{margin:auto;display:block;flex:none;max-width:100%;max-height:100%;cursor:zoom-in}.canvas.expanded img{max-width:none;max-height:none;cursor:zoom-out}
+.table-scroll{overflow:auto;max-height:68dvh;border:1px solid var(--line);border-radius:7px;margin:10px 0}
+table{border-collapse:separate;border-spacing:0;width:100%;font-size:14px;font-variant-numeric:tabular-nums}
+th,td{padding:9px 13px;border-bottom:1px solid var(--line);text-align:left;vertical-align:top;overflow-wrap:anywhere;white-space:pre-wrap;min-width:80px}
+thead th{background:#edf3f4;position:sticky;top:0}tbody th{font-weight:500;color:#395462}td{font-family:Consolas,"Microsoft YaHei",monospace}
+tr.changed{background:#fff6df}tr.changed th{box-shadow:inset 3px 0 #cd8c21}tr:last-child td,tr:last-child th{border:0}
+.chapters{list-style:none;padding:0}.chapters button{background:transparent;border:0;border-bottom:1px solid var(--border);width:100%;display:grid;grid-template-columns:44px minmax(0,1fr) auto;gap:10px;text-align:left;padding:7px 4px}.chapters time{color:var(--nav);font-variant-numeric:tabular-nums}.chapters button:hover,nav a:hover{background:#f0f5f6}
+summary{cursor:pointer}.anchors{display:flex;align-items:baseline;gap:8px;flex-wrap:wrap;margin:8px 0}.anchors a{font:14px/1.6 Consolas,monospace}.gap{margin:6px 0;font-size:13px}
+.codeblock{background:#162330;color:#e3eaf1;overflow:auto;border-radius:5px;padding:6px 0}.codeblock>div{min-width:100%;width:max-content}
+.line{display:grid;grid-template-columns:7ch 2.4ch auto;scroll-margin-top:20vh;font:14px/1.62 Consolas,"Cascadia Mono","Microsoft YaHei",monospace}
+.line code{font:inherit;white-space:pre;tab-size:4;padding-right:16px}.num{color:#adc2d1;text-align:right;border-right:1px solid #40505e;padding-right:1ch;user-select:none}.marker{text-align:center}
+.line.focus{background:#5b450d;color:#fff4bf;font-weight:700}.focus .num,.focus .marker{color:#ffdc76}.line:target{outline:2px solid #ffdc76;outline-offset:-2px}
+@media(max-width:750px){.layout{grid-template-columns:minmax(0,1fr)}nav{position:static;max-height:none}.shots{grid-auto-flow:row}.images header h3{width:100%}.layout:has(#review-player:not([hidden])) main{grid-row:1}.wrap{padding:16px}.chapters button{grid-template-columns:40px 1fr}.chapters small{grid-column:2}}
+.chapters button[data-highlight] span::before{content:"重点";font-size:12px;font-weight:650;color:#085d56;background:#d7f3e9;padding:2px 6px;border-radius:4px;margin-right:8px}
+.wrap:has(#review-player) {padding-top:18px}
+.wrap:has(#review-player) h1 {font-size:clamp(23px,2.5vw,32px);margin-bottom:10px}
+.layout:has(#review-player) {margin-top:16px}
+.layout:has(#review-player) main {min-width:0}
+@media(min-width:760px){
+  #review-player:not(:fullscreen):not(.review-expanded){height:min(84dvh,max(400px,100dvh - 138px))}
+}
+</style>
+</head>
+<body><div class="wrap"><header><h1>@@TITLE@@</h1><div class="meta">@@META@@</div></header>
+<div class="layout"><nav aria-label="验收分支"><h2>验收分支 <output aria-live="polite"></output></h2>
+<input type="search" placeholder="筛选分支或材料" aria-label="筛选分支或材料"><select aria-label="筛选状态"><option value="">全部状态</option></select>
+@@NAV@@<p hidden>无匹配分支</p></nav>
+<main>@@PLAYER@@@@PAGES@@@@LIMITS@@</main></div></div>
+<dialog aria-labelledby="preview-title">
+<header><strong id="preview-title"></strong><button type="button" data-toggle>隐藏标注</button>
+<button type="button" id="scale">原始尺寸</button><button type="button" id="close-preview">关闭</button></header>
+<div class="canvas"><img alt=""></div></dialog>
+<script>
+const branches=Array.from(document.querySelectorAll('.branch'));
+const entries=Array.from(document.querySelectorAll('.media[data-file]'));
+const stage=document.getElementById('review-player');
+const nav=document.querySelector('nav');
+const links=Array.from(nav.querySelectorAll('a[data-nav]'));
+const search=nav.querySelector('input');
+const statusFilter=nav.querySelector('select');
+const statuses=new Set(links.map(link=>link.dataset.status));
+for(const status of statuses)statusFilter.add(new Option(status,status));
+statusFilter.hidden=statuses.size<2;
+search.hidden=links.length<2;
+function filter(){
+  const q=search.value.trim().toLowerCase();
+  for(const link of links){
+    link.hidden=!!(statusFilter.value && link.dataset.status!==statusFilter.value) || !link.textContent.toLowerCase().includes(q);
+  }
+  const count=links.filter(link=>!link.hidden).length;
+  nav.querySelector('output').textContent=count===links.length?count:count+' / '+links.length;
+  nav.querySelector('p').hidden=count!==0;
+}
+search.addEventListener('input',filter);
+statusFilter.addEventListener('change',filter);
+filter();
+
+const preview=document.querySelector('dialog');
+const canvas=preview.querySelector('.canvas');
+const full=canvas.querySelector('img');
+const scale=document.getElementById('scale');
+const layer=preview.querySelector('[data-toggle]');
+let source;
+function toggleLayer(img,visible){
+  const button=img.closest('article').querySelector('[data-toggle]');
+  img.src=visible?img.dataset.annotated:img.dataset.original;
+  button.setAttribute('aria-pressed',String(visible));
+  button.textContent=visible?'隐藏标注':'显示标注';
+  if(preview.open && img===source){
+    full.src=img.src;
+    layer.textContent=button.textContent;
+    layer.setAttribute('aria-pressed',String(visible));
+  }
+}
+for(const img of document.querySelectorAll('img[data-annotated]')){
+  img.dataset.original=img.getAttribute('src');
+  toggleLayer(img,true);
+}
+function setScale(expanded){
+  canvas.classList.toggle('expanded',expanded);
+  scale.setAttribute('aria-pressed',String(expanded));
+  scale.textContent=expanded?'适应窗口':'原始尺寸';
+}
+function toggleZoom(){setScale(!canvas.classList.contains('expanded'))}
+scale.onclick=full.onclick=toggleZoom;
+document.getElementById('close-preview').onclick=()=>preview.close();
+preview.addEventListener('keydown',event=>event.stopPropagation());
+document.addEventListener('click',event=>{
+  const toggle=event.target.closest('[data-toggle]');
+  if(toggle){
+    const img=toggle===layer?source:toggle.closest('article').querySelector('img[data-annotated]');
+    toggleLayer(img,toggle.getAttribute('aria-pressed')!=='true');
+  }
+  const shot=event.target.closest('.zoom');
+  if(shot){
+    if(stage)stage.querySelector('video').pause();
+    source=shot.querySelector('img');
+    full.src=source.src;
+    full.alt=document.getElementById('preview-title').textContent=source.alt;
+    layer.hidden=!source.dataset.annotated;
+    if(!layer.hidden){
+      const button=shot.closest('article').querySelector('[data-toggle]');
+      layer.textContent=button.textContent;
+      layer.setAttribute('aria-pressed',button.getAttribute('aria-pressed'));
+    }
+    setScale(false);
+    preview.showModal();
+    canvas.scrollTo(0,0);
+  }
+  const diff=event.target.closest('[data-diff]');
+  if(diff){
+    const limited=diff.closest('article').classList.toggle('limited');
+    diff.textContent=limited?'查看全部':'仅看差异';
+    diff.setAttribute('aria-pressed',String(limited));
+  }
+});
+const branchFor=entry=>entry.closest('.branch');
+const chapterButtons=entry=>Array.from(entry.querySelectorAll('.chapters button'));
+const clips=entries.map(entry=>{
+  const branch=branchFor(entry);
+  const title=branch.querySelector('h2').textContent;
+  return {
+    title:branch.querySelectorAll('.media').length>1 ? title+' / '+entry.dataset.label : title,
+    file:entry.dataset.file,
+    realtime:entry.dataset.realtime==='true',
+    waits:JSON.parse(entry.dataset.waits||'[]'),
+    chapters:chapterButtons(entry).map(button=>({
+      time:Number(button.dataset.at),
+      highlight:button.dataset.highlight==='true',
+      label:button.querySelector('span').textContent,
+      role:button.querySelector('small').textContent
+    }))
+  };
+});
+let currentIndex=-1;
+let routing=true;
+function showBranch(branch){
+  for(const item of branches)item.hidden=item!==branch;
+  for(const link of document.querySelectorAll('nav a')){
+    if(link.dataset.nav===branch.id)link.setAttribute('aria-current','page');
+    else link.removeAttribute('aria-current');
+  }
+  if(stage)stage.hidden=!branch.querySelector('.media');
+}
+const player=clips.length ? mountReviewPlayer(clips,index=>{
+  currentIndex=index;
+  if(routing)return;
+  const branch=branchFor(entries[index]);
+  if(branch.hidden)showBranch(branch);
+  const hash='#'+entries[index].id;
+  if(location.hash!==hash)history.replaceState(null,'',hash);
+}) : null;
+function followHash(){
+  routing=true;
+  try{
+    const target=document.getElementById(location.hash.slice(1));
+    const branch=target?.closest('.branch')||branches[0];
+    showBranch(branch);
+    const playing=entries[currentIndex];
+    const entry=target?.closest('.media')||(branch.contains(playing)?playing:branch.querySelector('.media'));
+    if(entry){
+      const index=entries.indexOf(entry);
+      if(index!==currentIndex)player.select(index);
+    }else if(stage){
+      stage.querySelector('video').pause();
+    }
+    if(target?.closest('article'))target.scrollIntoView({block:target.closest('.line')?'nearest':'start'});
+    else if(stage&&!stage.hidden&&location.hash)stage.scrollIntoView({block:'nearest'});
+  }finally{routing=false;}
+}
+window.addEventListener('hashchange',followHash);
+followHash();
+// Native fragment navigation can scroll the chapter list into view after the initial paint.
+window.addEventListener('load',()=>{
+  if(location.hash) requestAnimationFrame(followHash);
+},{once:true});
+document.addEventListener('click',event=>{
+  const button=event.target.closest('button[data-player]');
+  if(!button)return;
+  const index=entries.indexOf(document.getElementById(button.dataset.player));
+  if(index<0)return;
+  player.select(index,{play:true,time:Number(button.dataset.at)});
+  player.video.focus({preventScroll:true});
+  stage.scrollIntoView({block:'nearest'});
+});
+</script></body></html>

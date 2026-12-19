@@ -39,7 +39,7 @@ namespace Geex.Tests.FeatureTests
                     Scope = SettingScopeEnumeration.Global,
                     ScopedKey = null,
                     Name = testSettingName,
-                    Value = testValue
+                    Value = JsonValue.Create(testValue)
                 });
                 await uow.SaveChanges();
 
@@ -70,7 +70,7 @@ namespace Geex.Tests.FeatureTests
                     Scope = SettingScopeEnumeration.Global,
                     ScopedKey = null,
                     Name = testSettingName,
-                    Value = testValue
+                    Value = JsonValue.Create(testValue)
                 });
                 await setupUow.SaveChanges();
             }
@@ -123,7 +123,7 @@ namespace Geex.Tests.FeatureTests
                     Scope = SettingScopeEnumeration.Global,
                     ScopedKey = null,
                     Name = testSettingName,
-                    Value = globalValue
+                    Value = JsonValue.Create(globalValue)
                 });
                 await globalUow.SaveChanges();
 
@@ -144,7 +144,7 @@ namespace Geex.Tests.FeatureTests
                     Scope = SettingScopeEnumeration.Tenant,
                     ScopedKey = tenantCode,
                     Name = testSettingName,
-                    Value = tenantValue
+                    Value = JsonValue.Create(tenantValue)
                 });
                 await tenantUow.SaveChanges();
 
@@ -165,7 +165,7 @@ namespace Geex.Tests.FeatureTests
                     Scope = SettingScopeEnumeration.User,
                     ScopedKey = userId,
                     Name = testSettingName,
-                    Value = userValue
+                    Value = JsonValue.Create(userValue)
                 });
                 await userUow.SaveChanges();
 
@@ -306,7 +306,7 @@ namespace Geex.Tests.FeatureTests
                     Scope = SettingScopeEnumeration.Global,
                     ScopedKey = null,
                     Name = testSettingName,
-                    Value = originalValue
+                    Value = JsonValue.Create(originalValue)
                 });
                 await setupUow.SaveChanges();
             }
@@ -323,7 +323,7 @@ namespace Geex.Tests.FeatureTests
                     Scope = SettingScopeEnumeration.Global,
                     ScopedKey = null,
                     Name = testSettingName,
-                    Value = updatedValue
+                    Value = JsonValue.Create(updatedValue)
                 });
                 await updateUow.SaveChanges();
 
@@ -372,7 +372,7 @@ namespace Geex.Tests.FeatureTests
                     Scope = SettingScopeEnumeration.Tenant,
                     ScopedKey = tenantCode,
                     Name = testSettingName,
-                    Value = testValue
+                    Value = JsonValue.Create(testValue)
                 });
                 await uow.SaveChanges();
 

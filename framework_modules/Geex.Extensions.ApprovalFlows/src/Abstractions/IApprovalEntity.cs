@@ -6,145 +6,64 @@ using MediatX;
 
 namespace Geex.Extensions.ApprovalFlows;
 
+internal enum DirectApprovalAction { Submit, Approve, UnSubmit, UnApprove }
+
 public interface IApproveEntity : IEntity
 {
-    /// <summary>
-    /// 对象审批状态
-    /// </summary>
-    public ApproveStatus ApproveStatus { get; set; }
-    /// <summary>
-    /// 审批操作备注文本
-    /// </summary>
-    public string? ApproveRemark { get; set; }
-    /// <summary>
-    /// 上报
-    /// </summary>
-    /// <typeparam name="TEntity"></typeparam>
-    /// <param name="remark"></param>
-    /// <returns></returns>
-    /// <exception cref="BusinessException"></exception>
-    async Task Submit<TEntity>(string? remark = default)
-    {
-        if (this.Submittable)
-        {
-            this.ApproveStatus |= ApproveStatus.Submitted;
-            this.ApproveRemark = remark;
-            (this as IEntity)?.AddDomainEvent(new EntitySubmittedEvent<TEntity>(this));
-        }
-        else
-        {
-            throw new BusinessException(GeexExceptionType.ValidationFailed, message: "不满足上报条件.");
-        }
-    }
-    /// <summary>
-    /// 审批
-    /// </summary>
-    /// <typeparam name="TEntity"></typeparam>
-    /// <param name="remark"></param>
-    /// <returns></returns>
-    /// <exception cref="BusinessException"></exception>
-    async Task Submit(Type entityType, string? remark = default)
-    {
-        if (this.Submittable)
-        {
-            this.ApproveStatus |= ApproveStatus.Submitted;
-            this.ApproveRemark = remark;
-            var entity = Activator.CreateInstance(typeof(EntitySubmittedEvent<IApproveEntity>).GetGenericTypeDefinition().MakeGenericType(entityType), [this]) as IEvent;
-            (this as IEntity)?.AddDomainEvent(entity);
-        }
-        else
-        {
-            throw new BusinessException(GeexExceptionType.ValidationFailed, message: "不满足上报条件.");
-        }
-    }
-    /// <summary>
-    /// 审批
-    /// </summary>
-    /// <typeparam name="TEntity"></typeparam>
-    /// <param name="remark"></param>
-    /// <returns></returns>
-    /// <exception cref="BusinessException"></exception>
-    async Task Approve<TEntity>(string? remark = default)
-    {
-        if (this.ApproveStatus == ApproveStatus.Submitted)
-        {
-            this.ApproveStatus |= ApproveStatus.Approved;
-            this.ApproveRemark = remark;
-            (this as IEntity)?.AddDomainEvent(new EntityApprovedEvent<TEntity>(this));
-        }
-        else
-        {
-            throw new BusinessException(GeexExceptionType.ValidationFailed, message: "不满足审批条件.");
-        }
-    }
-    /// <summary>
-    /// 审批
-    /// </summary>
-    /// <typeparam name="TEntity"></typeparam>
-    /// <param name="remark"></param>
-    /// <returns></returns>
-    /// <exception cref="BusinessException"></exception>
-    async Task Approve(Type entityType, string? remark = default)
-    {
-        if (this.ApproveStatus == ApproveStatus.Submitted)
-        {
-            this.ApproveStatus |= ApproveStatus.Approved;
-            this.ApproveRemark = remark;
-            var entity = Activator.CreateInstance(typeof(EntityApprovedEvent<IApproveEntity>).GetGenericTypeDefinition().MakeGenericType(entityType), [this]) as IEvent;
-            (this as IEntity)?.AddDomainEvent(entity);
-        }
-        else
-        {
-            throw new BusinessException(GeexExceptionType.ValidationFailed, message: "不满足审批条件.");
-        }
-    }
-    /// <summary>
-    /// 取消上报
-    /// </summary>
-    /// <typeparam name="TEntity"></typeparam>
-    /// <param name="remark"></param>
-    /// <returns></returns>
-    /// <exception cref="BusinessException"></exception>
-    Task UnSubmit<TEntity>(string? remark = default) => UnSubmit(typeof(TEntity), remark);
-
-    async Task UnSubmit(Type entityType, string? remark = default)
-    {
-        if (this.ApproveStatus == ApproveStatus.Submitted)
-        {
-            this.ApproveStatus ^= ApproveStatus.Submitted;
-            this.ApproveRemark = remark;
-            var notification = Activator.CreateInstance(typeof(EntityUnSubmittedEvent<>).MakeGenericType(entityType), [this]) as IEvent;
-            (this as IEntity)?.AddDomainEvent(notification);
-        }
-        else if (this.ApproveStatus == ApproveStatus.Approved)
-        {
-            throw new BusinessException(GeexExceptionType.ValidationFailed, message: "已审核，无法取消上报.");
-        }
-    }
-    /// <summary>
-    /// 取消审批
-    /// </summary>
-    /// <typeparam name="TEntity"></typeparam>
-    /// <param name="remark"></param>
-    /// <returns></returns>
-    async Task UnApprove<TEntity>(string? remark = default, bool backToSubmited = false)
-    {
-        if (this.ApproveStatus == ApproveStatus.Approved)
-        {
-            if (backToSubmited)
-            {
-                this.ApproveStatus = ApproveStatus.Submitted;
-            }
-            else
-            {
-                this.ApproveStatus ^= ApproveStatus.Approved;
-            }
-            this.ApproveRemark = remark;
-            (this as IEntity)?.AddDomainEvent(new EntityUnApprovedEvent<TEntity>(this));
-        }
-    }
-    /// <summary>
-    /// 是否满足提交条件
-    /// </summary>
+    ApproveStatus ApproveStatus { get; set; }
+    string? ApproveRemark { get; set; }
     bool Submittable { get; }
+
+    internal void ValidateTransition(DirectApprovalAction action)
+    {
+        var error = action switch
+        {
+            DirectApprovalAction.Submit when ApproveStatus != ApproveStatus.Default || !Submittable => "不满足上报条件.",
+            DirectApprovalAction.Approve when ApproveStatus != ApproveStatus.Submitted => "不满足审批条件.",
+            DirectApprovalAction.UnSubmit when ApproveStatus != ApproveStatus.Submitted => "仅已上报的记录可以撤回.",
+            DirectApprovalAction.UnApprove when ApproveStatus != ApproveStatus.Approved => "仅已审批的记录可以反审批.",
+            _ => null
+        };
+        if (error != null) throw new BusinessException(GeexExceptionType.ValidationFailed, message: error);
+    }
+
+    Task Submit<TEntity>(string? remark = default)
+        => ChangeStatus(DirectApprovalAction.Submit, remark, new EntitySubmittedEvent<TEntity>(this));
+
+    Task Approve<TEntity>(string? remark = default)
+        => ChangeStatus(DirectApprovalAction.Approve, remark, new EntityApprovedEvent<TEntity>(this));
+
+    Task UnSubmit<TEntity>(string? remark = default)
+        => ChangeStatus(DirectApprovalAction.UnSubmit, remark, new EntityUnSubmittedEvent<TEntity>(this));
+
+    Task UnApprove<TEntity>(string? remark = default, bool backToSubmitted = false)
+        => ChangeStatus(DirectApprovalAction.UnApprove, remark, new EntityUnApprovedEvent<TEntity>(this), backToSubmitted);
+
+    // 节点流程在运行时才知道关联实体类型.
+    internal Task Submit(Type entityType, string? remark = default)
+        => ChangeStatus(DirectApprovalAction.Submit, remark, Notification(typeof(EntitySubmittedEvent<>), entityType));
+
+    internal Task Approve(Type entityType, string? remark = default)
+        => ChangeStatus(DirectApprovalAction.Approve, remark, Notification(typeof(EntityApprovedEvent<>), entityType));
+
+    internal Task UnSubmit(Type entityType, string? remark = default)
+        => ChangeStatus(DirectApprovalAction.UnSubmit, remark, Notification(typeof(EntityUnSubmittedEvent<>), entityType));
+
+    private IEvent Notification(Type notification, Type entityType)
+        => (IEvent)Activator.CreateInstance(notification.MakeGenericType(entityType), this)!;
+
+    private Task ChangeStatus(DirectApprovalAction action, string? remark, IEvent notification, bool backToSubmitted = false)
+    {
+        ValidateTransition(action);
+        ApproveStatus = action switch
+        {
+            DirectApprovalAction.Submit => ApproveStatus.Submitted,
+            DirectApprovalAction.Approve => ApproveStatus.Approved,
+            DirectApprovalAction.UnApprove when backToSubmitted => ApproveStatus.Submitted,
+            _ => ApproveStatus.Default
+        };
+        ApproveRemark = remark;
+        AddDomainEvent(notification);
+        return Task.CompletedTask;
+    }
 }

@@ -16,7 +16,7 @@ export class UserSelectDirective implements OnInit {
   private readonly cdr = inject(ChangeDetectorRef);
   private readonly host = inject(NzSelectComponent);
   private readonly apollo = inject(Apollo);
-  private loaded = false;
+  private loadSequence = 0;
   private options: NzSelectOptionInterface[] = [];
   private lockedIds = new Set<string>();
 
@@ -52,16 +52,14 @@ export class UserSelectDirective implements OnInit {
   }
 
   private async ensureOptions(): Promise<void> {
-    if (this.loaded && (this.host.nzOptions?.length ?? 0) > 0) {
-      return;
-    }
+    const sequence = ++this.loadSequence;
     this.host.nzLoading = true;
     try {
       const options = await this.apollo
         .query({
           query: usersCache,
           variables: {},
-          fetchPolicy: "cache-first",
+          fetchPolicy: "no-cache",
         })
         .pipe(
           map(x =>
@@ -77,11 +75,13 @@ export class UserSelectDirective implements OnInit {
           ),
         )
         .firstValuePromise();
+      if (sequence !== this.loadSequence) return;
       this.options = options;
       this.applyOptions();
-      this.loaded = true;
+    } catch {
+      // The Apollo error link reports the failure. Reopening the selector retries the query.
     } finally {
-      this.host.nzLoading = false;
+      if (sequence === this.loadSequence) this.host.nzLoading = false;
       this.cdr.markForCheck();
     }
   }

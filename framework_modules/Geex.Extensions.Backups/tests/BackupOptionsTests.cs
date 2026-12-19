@@ -21,11 +21,12 @@ public class BackupOptionsTests
     }
 
     [Fact]
-    public void DefaultsAreOptInAndArgumentsAlwaysSelectOneDatabase()
+    public void DefaultsAllowOnlyManualBackupsAndArgumentsSelectOneDatabase()
     {
         var options = new BackupsModuleOptions();
         Assert.Equal("BackupsModuleOptions", options.BindSection);
-        Assert.False(options.Enabled);
+        Assert.True(options.Enabled);
+        Assert.False(options.AutomaticEnabled);
         Assert.Equal(7, options.RetentionCount);
         var start = MongodumpProcess.CreateStartInfo("mongodump", "pims", "directory with spaces/config.yml", "a.archive.gz");
         Assert.Equal(new[] { "--config", "directory with spaces/config.yml", "--db", "pims", "--archive=a.archive.gz", "--gzip" }, start.ArgumentList);
@@ -47,20 +48,30 @@ public class BackupOptionsTests
         Assert.Null(job.GetScheduledAt(expected.AddSeconds(-1)));
     }
 
-    [Theory]
-    [InlineData(false, false)]
-    [InlineData(false, true)]
-    [InlineData(true, false)]
-    [InlineData(true, true)]
-    public void SwitchesOnlyControlCronRegistration(bool automaticEnabled, bool jobsDisabled)
+    [Fact]
+    public void DisabledBackupsRegisterNeitherManualExecutionNorCron()
     {
-        var automatic = automaticEnabled && !jobsDisabled;
+        var services = new ServiceCollection();
+        BackupsModule.RegisterJobs(services, new BackupsModuleOptions { Enabled = false, AutomaticEnabled = true });
+        Assert.Empty(services);
+    }
+
+    [Theory]
+    [InlineData(false, true, false)]
+    [InlineData(false, true, true)]
+    [InlineData(true, true, false)]
+    [InlineData(true, true, true)]
+    [InlineData(false, false, false)]
+    [InlineData(true, false, false)]
+    public void SwitchesOnlyControlCronRegistration(bool automaticEnabled, bool jobsEnabled, bool jobsDisabled)
+    {
+        var automatic = automaticEnabled && jobsEnabled && !jobsDisabled;
         var options = new BackupsModuleOptions
         {
-            Enabled = automaticEnabled,
+            AutomaticEnabled = automaticEnabled,
             RetentionCount = automatic ? 7 : 0
         };
-        var jobs = new BackgroundJobModuleOptions { Disabled = jobsDisabled };
+        var jobs = new BackgroundJobModuleOptions { Enabled = jobsEnabled, Disabled = jobsDisabled };
         if (automatic) jobs.JobConfigs[nameof(BackupsJob)] = "0 0 3 * * *";
         var services = new ServiceCollection().AddLogging().AddSingleton(options).AddSingleton(jobs)
             .AddSingleton(new GeexCoreModuleOptions { ConnectionString = "mongodb://localhost/business" });

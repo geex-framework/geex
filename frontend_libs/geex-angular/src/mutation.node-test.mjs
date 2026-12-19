@@ -4,7 +4,7 @@ import { describe, it } from "node:test";
 import vm from "node:vm";
 import ts from "typescript";
 import { signal } from "@angular/core";
-import { isEqual } from "lodash-es";
+import { escape, isEqual } from "lodash-es";
 import { firstValueFrom, of, Subject, throwError } from "rxjs";
 
 const pack = fs.readFileSync(new URL("./i18n/geex-i18n-packs.ts", import.meta.url), "utf8");
@@ -14,7 +14,12 @@ vm.runInNewContext(ts.transpileModule(pack, { compilerOptions: { module: ts.Modu
 const forms = {};
 const modalSource = fs.readFileSync(new URL("./delon/base/form-modal.ts", import.meta.url), "utf8");
 vm.runInNewContext(ts.transpileModule(modalSource, { compilerOptions: { module: ts.ModuleKind.CommonJS } }).outputText,
-  { exports: forms, require: () => ({ escape: s => s }) });
+  { exports: forms, require: () => ({ escape: s => s, NzModalState: { OPEN: 0 } }) });
+
+const changes = {};
+const changesSource = fs.readFileSync(new URL("./extensions/form-changes.ts", import.meta.url), "utf8");
+vm.runInNewContext(ts.transpileModule(changesSource, { compilerOptions: { module: ts.ModuleKind.CommonJS } }).outputText,
+  { exports: changes, require: () => ({ isEqual }) });
 
 const source = fs.readFileSync(new URL("./mutation.ts", import.meta.url), "utf8");
 const javascript = ts.transpileModule(source, {
@@ -31,6 +36,9 @@ function setup() {
     },
   };
   const modal = {
+    element: { inert: false },
+    getElement() { return this.element; },
+    getState() { return this.state ?? 0; },
     create(options) {
       this.options = options;
       return this;
@@ -49,12 +57,13 @@ function setup() {
   };
   const modules = {
     "./delon/base/form-modal": forms,
+    "./extensions/form-changes": changes,
     "./delon/tokens": { GEEX_I18N: dict.geexI18nPacks["zh-cn"] },
     "@angular/core": { inject: service => service, signal },
     "apollo-angular": { Apollo: apollo },
     "ng-zorro-antd/message": { NzMessageService: { warning: s => messages.push(s), error: s => messages.push(s) } },
     "ng-zorro-antd/modal": { NzModalService: modal },
-    "lodash-es": { isEqual },
+    "lodash-es": { escape, isEqual },
     rxjs: { firstValueFrom },
   };
   const exports = {};
@@ -122,6 +131,48 @@ describe("enterprise form submissions", () => {
     assert.equal(await dialog.nzOnOk(), true);
   });
 
+  it("locks dialog inputs and cancellation for the complete submit callback, including refresh", async () => {
+    const { action, modal } = setup();
+    const waiting = Promise.withResolvers();
+    let calls = 0;
+    action.openForm({ submit: async () => {
+      calls++;
+      await action.run(async () => true, Boolean);
+      return waiting.promise;
+    } });
+    const first = modal.options.nzOnOk();
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(action.pending(), false);
+    assert.equal(modal.element.inert, true);
+    assert.equal(await modal.options.nzOnCancel(), false);
+    assert.equal(await modal.options.nzOnOk(), false);
+    assert.equal(calls, 1);
+    waiting.resolve(false);
+    assert.equal(await first, false);
+    assert.equal(modal.element.inert, false);
+    assert.equal(await modal.options.nzOnCancel(), undefined);
+
+    action.openForm({ submit: async () => { throw new Error("refresh failed"); } });
+    await assert.rejects(modal.options.nzOnOk(), /refresh failed/);
+    assert.equal(modal.element.inert, false);
+  });
+
+  it("keeps confirmed and self-closing forms inert until removed", async () => {
+    const { action, modal } = setup();
+    action.openForm({ submit: async () => true });
+    assert.equal(await modal.options.nzOnOk(), true);
+    assert.equal(modal.element.inert, true);
+    assert.equal(await modal.options.nzOnOk(), false);
+    assert.equal(await modal.options.nzOnCancel(), false);
+
+    const component = setup().modal;
+    await forms.submitModalForm(component, async () => { component.state = 1; });
+    assert.equal(component.element.inert, true);
+    const unconfirmed = setup().modal;
+    await forms.submitModalForm(unconfirmed, async () => {});
+    assert.equal(unconfirmed.element.inert, false);
+  });
+
   it("releases the dialog footer for a retry without closing an unconfirmed form", async () => {
     const { action, modal } = setup();
     let attempt = 0;
@@ -147,11 +198,31 @@ describe("enterprise form submissions", () => {
     assert.equal(action.pending(), false);
   });
 
+  it("presents the complete record name as text in the batch confirmation", async () => {
+    const { action, modal, calls } = setup();
+    const pending = action.confirmBatch([{ id: "one" }], {}, () => true, "删除 <QA>&$&B?");
+    assert.equal(modal.options.nzTitle, "删除 &lt;QA&gt;&amp;$&amp;B?");
+    await modal.close(false);
+    assert.equal(await pending, false);
+    assert.equal(calls.length, 0);
+  });
+
+  it("does not infer a business rule from a column named approveStatus", async () => {
+    const { action, apollo, modal, calls } = setup();
+    apollo.result = of({ data: { deleted: true } });
+    const pending = action.confirmBatch([{ id: "one", approveStatus: "Submitted" }, { id: "one" }],
+      {}, (data, count) => data.deleted && count === 1, "Remove?");
+    assert.equal(modal.options?.nzTitle, "Remove?");
+    await modal.close(true);
+    assert.equal(await pending, true);
+    assert.deepEqual([...calls[0].variables.ids], ["one"]);
+  });
+
   it("uses one document for single and batch, rejects invalid selection, cancellation and short counts", async () => {
     const { action, apollo, modal, calls } = setup();
     const document = { kind: "Document" };
-    const submit = rows => action.confirmBatch("delete", rows, document, (data, count) => data.deleted === count, "Delete?");
-    for (const selection of [[], [{}], [{ id: "one" }, { id: "two", approveStatus: "Submitted" }]]) {
+    const submit = rows => action.confirmBatch(rows, document, (data, count) => data.deleted === count, "Delete?");
+    for (const selection of [[], [{}], [{ id: "one" }, { id: "  " }]]) {
       assert.equal(await submit(selection), false);
     }
     const cancelled = submit([{ id: "one" }]);

@@ -18,10 +18,9 @@ public record AccountSession(string Id, LoginProviderEnum LoginProvider, DateTim
         var sessions = uow.Query<UserSession>().Where(x => x.UserId == current.UserId).ToList();
         foreach (var session in sessions.OrderByDescending(x => x.LastUpdatedOn))
         {
-            if (session.UserStamp != current.UserStamp || session.TenantStamp != current.TenantStamp ||
-                !handler.CanReadToken(session.Token)) continue;
-            var jwt = handler.ReadJwtToken(session.Token);
-            if (jwt.ValidTo <= DateTime.UtcNow || string.IsNullOrEmpty(jwt.Id)) continue;
+            if (session.UserStamp != current.UserStamp || session.TenantStamp != current.TenantStamp) continue;
+            var jwt = session.ReadActiveToken(handler);
+            if (jwt == null || string.IsNullOrEmpty(jwt.Id)) continue;
             // 同一渠道重新登录会复用数据库记录. 对外使用本次签发的 jti, 防止旧页面撤销新会话.
             yield return (session, new AccountSession(jwt.Id, session.LoginProvider, jwt.IssuedAt, jwt.ValidTo,
                 session.Token == current.Token));

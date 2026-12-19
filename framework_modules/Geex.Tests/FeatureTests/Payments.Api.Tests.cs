@@ -1,3 +1,6 @@
+using Geex.Extensions.Identity.Core.Entities;
+using Geex.Extensions.Identity.Requests;
+using Geex.Extensions.Authorization;
 using Geex.Extensions.Payments;
 using Geex.Extensions.Payments.Requests;
 using Microsoft.Extensions.DependencyInjection;
@@ -11,6 +14,82 @@ public class PaymentsApiTests : TestsBase
 {
     public PaymentsApiTests(TestApplicationFactory factory) : base(factory)
     {
+    }
+
+    [Theory]
+    [InlineData("payments", "Payments_query_payments")]
+    [InlineData("payment", "Payments_query_payments")]
+    [InlineData("paymentRefunds", "Payments_query_payments")]
+    [InlineData("paymentRefund", "Payments_query_payments")]
+    [InlineData("createPayment", "Payments_admin_processPayments")]
+    [InlineData("syncPayment", "Payments_admin_processPayments")]
+    [InlineData("closePayment", "Payments_admin_processPayments")]
+    [InlineData("revokePayment", "Payments_admin_processPayments")]
+    [InlineData("createPaymentRefund", "Payments_admin_processRefunds")]
+    [InlineData("syncPaymentRefund", "Payments_admin_processRefunds")]
+    public async Task PaymentOperationsRequireOnlyTheirOwnGroup(string field, string permission)
+    {
+        var username = "payments_" + ObjectId.GenerateNewId();
+        var refund = ObjectId.GenerateNewId().ToString()[^20..];
+        using var scope = RootService.CreateScope();
+        var work = scope.ServiceProvider.GetRequiredService<IUnitOfWork>();
+        var user = work.Create(new CreateUserRequest { Username = username, Password = "Local-test-1" });
+        await work.SaveChanges();
+        var payment = (await work.Request(new CreatePaymentRequest
+        {
+            RequestNo = ObjectId.GenerateNewId().ToString(), Subject = "权限测试", Amount = 12m
+        })).Payment;
+        await work.SaveChanges();
+        var sn = payment.ClientSn;
+        if (field.Contains("Refund"))
+        {
+            await work.Request(new CompletePaymentRequest(sn, "tx-" + refund));
+            await work.SaveChanges();
+            if (field != "createPaymentRefund")
+            {
+                await work.Request(new CreatePaymentRefundRequest { ClientSn = sn, RefundRequestNo = refund, Amount = 2m });
+                await work.SaveChanges();
+            }
+        }
+
+        var operation = field switch
+        {
+            "payments" or "paymentRefunds" => $"query {{ {field}(take: 1) {{ totalCount }} }}",
+            "payment" => $"query {{ payment(clientSn: \"{sn}\") {{ clientSn }} }}",
+            "paymentRefund" => $"query {{ paymentRefund(refundRequestNo: \"{refund}\") {{ refundRequestNo }} }}",
+            "createPayment" => $$"""mutation { createPayment(request: { requestNo: "{{refund}}", subject: "授权支付", amount: 2, channel: Precreate }) { payment { id } } }""",
+            "createPaymentRefund" => $$"""mutation { createPaymentRefund(request: { clientSn: "{{sn}}", refundRequestNo: "{{refund}}", amount: 2 }) { id } }""",
+            "syncPaymentRefund" => $$"""mutation { syncPaymentRefund(request: { refundRequestNo: "{{refund}}" }) { id } }""",
+            _ => $$"""mutation { {{field}}(request: { clientSn: "{{sn}}" }) { id } }"""
+        };
+        using var member = UserClient(username);
+        var enforcer = scope.ServiceProvider.GetRequiredService<IRbacEnforcer>();
+        await SaveUserPermissions(user.Id, PaymentsPermission.ConfirmReview);
+        var (denied, _) = await member.PostGqlRequest(operation, new { }, ignoreError: true);
+        var error = Assert.Single(denied["errors"].ShouldNotBeNull().AsArray());
+        (error?["extensions"]?["code"]?.GetValue<string>()).ShouldBe("AUTH_NOT_AUTHORIZED");
+        (denied["data"]?[field]).ShouldBeNull();
+
+        await SaveUserPermissions(user.Id, AppPermission.FromExistedValue(permission));
+        var (granted, _) = await member.PostGqlRequest(operation);
+        granted["data"]![field].ShouldNotBeNull();
+        enforcer.Enforce(user.Id, PaymentsPermission.ConfirmReview).ShouldBeFalse();
+    }
+
+    [Fact]
+    public async Task SyncMissingPaymentReturnsNotFound()
+    {
+        using var client = SuperAdminClient;
+        var clientSn = ObjectId.GenerateNewId().ToString();
+        var (result, _) = await client.PostGqlRequest("""
+            mutation Sync($clientSn: String!) {
+                syncPayment(request: {clientSn: $clientSn}) { clientSn }
+            }
+            """, new { clientSn }, ignoreError: true);
+        var error = Assert.Single(result["errors"]!.AsArray())!;
+        error["path"]![0]!.GetValue<string>().ShouldBe("syncPayment");
+        (error["extensions"]?["code"]?.GetValue<string>()).ShouldBe(GeexExceptionType.NotFound.Value);
+        error["message"]!.GetValue<string>().ShouldContain(clientSn);
     }
 
     [Fact]

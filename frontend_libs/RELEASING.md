@@ -35,6 +35,9 @@ release version when packing. The workflow checks
 the archive contents and versions of every package before starting npm uploads.
 Packages are published from their roots, preserving the existing `dist/` entry
 paths. Schematics ships its source/templates and CLI entry without a build step.
+`Verify` checks that the CLI's [business skill files](geex-module-schematics/files/skills/catalog.json)
+are included in the package. Use the prepared package to [sync the solution template](geex-module-schematics/README.md#geex-skills)
+and check the generated project against that same release.
 
 Version updates happen only in the CI checkout; they are not committed back.
 The frontend job uses pnpm's recursive publish to skip versions already on npm,

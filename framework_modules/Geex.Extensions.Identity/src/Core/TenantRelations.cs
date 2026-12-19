@@ -6,12 +6,6 @@ namespace Geex.Extensions.Identity.Core;
 
 internal static class TenantRelations
 {
-    // 宿主可同时读取多个租户, 关联关系仍以所属记录的租户为准.
-    public static IQueryable<T> InTenant<T>(this IQueryable<T> query, string? tenantCode) where T : ITenantFilteredEntity
-        => string.IsNullOrEmpty(tenantCode)
-            ? query.Where(x => x.TenantCode == null || x.TenantCode == "")
-            : query.Where(x => x.TenantCode == tenantCode);
-
     public static string? MemberTenant(this List<IUser> users)
     {
         var tenantCode = users.FirstOrDefault()?.TenantCode;

@@ -1,3 +1,4 @@
+using Geex.Extensions.Identity.Core.Entities;
 using System.Net.Http.Json;
 using System.Text.Json.Nodes;
 using Geex.Extensions.ApprovalFlows.Core.Entities;
@@ -9,7 +10,6 @@ using Geex.Extensions.Favorites.Core;
 using Geex.Extensions.Identity.Requests;
 using Geex.Extensions.Settings;
 using Geex.Extensions.Settings.Core;
-using Geex.Extensions.Authorization;
 using Geex.MultiTenant;
 using HotChocolate.Execution;
 using Microsoft.Extensions.DependencyInjection;
@@ -400,8 +400,7 @@ public sealed class FavoritesTests(ApprovalFlowLifecycleFactory factory) : Tests
             .SetAsync(FavoritesSettings.EntityTypes, SettingScopeEnumeration.Tenant, key, new JsonArray());
         await Assert.ThrowsAsync<BusinessException>(() => As(user, null, work => Set(work, tenant)));
         await Assert.ThrowsAsync<BusinessException>(() => As(user, tenant, work => Set(work, "other")));
-        using var scope = RootService.CreateScope();
-        await scope.ServiceProvider.GetRequiredService<IRbacEnforcer>().SetPermissionsAsync(user, [SettingsPermission.Edit.Value]);
+        await SaveUserPermissions(user, SettingsPermission.Edit);
         await As(user, null, work => Set(work, tenant));
         Assert.Empty(await As(user, tenant, work => FavoritesSettings.EntityTypes.GetEffectiveTypes(work)));
         await As(user, null, work => work.GetSettingService()!.RestoreTenantInheritanceAsync(FavoritesSettings.EntityTypes, tenant));
@@ -478,7 +477,7 @@ public sealed class FavoritesTests(ApprovalFlowLifecycleFactory factory) : Tests
     {
         using var scope = RootService.CreateScope();
         var work = scope.ServiceProvider.GetRequiredService<IUnitOfWork>();
-        var user = await work.Request(new CreateUserRequest { Username = "favorite_" + ObjectId.GenerateNewId(),
+        var user = work.Create(new CreateUserRequest { Username = "favorite_" + ObjectId.GenerateNewId(),
             Password = "Favorites-test-123!", IsEnable = true, RoleIds = [], OrgCodes = [] });
         await work.SaveChanges();
         return user.Id;

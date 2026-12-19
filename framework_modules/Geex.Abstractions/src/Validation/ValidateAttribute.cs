@@ -1,5 +1,4 @@
 using System;
-using System.Linq;
 
 namespace Geex.Validation
 {
@@ -16,10 +15,8 @@ namespace Geex.Validation
         // Constructor for rule key based validation
         public ValidateAttribute(string ruleKey, object[] parameters, string message = null)
         {
-            ruleKey += parameters is { Length: > 0 }
-                ? "?" + string.Join("&", parameters.Select(p => p.ToJsonSafe()))
-                : "";
-            RuleKey = ruleKey ?? throw new ArgumentNullException(nameof(ruleKey));
+            ArgumentNullException.ThrowIfNull(ruleKey);
+            RuleKey = ValidateRule.GenerateRuleKey(ruleKey, parameters);
             Message = message;
         }
 

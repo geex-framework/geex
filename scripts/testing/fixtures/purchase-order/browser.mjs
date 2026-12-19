@@ -4,9 +4,18 @@ async function verifyEditSpacing(page) {
   const heading = page.locator("edit-page-layout geex-page-header");
   assert.equal(await heading.locator("h1 .geex-page-title").innerText(), "新建采购订单");
   const back = heading.getByRole("button", { name: "返回", exact: true });
-  const save = page.locator("edit-page-layout .ant-card-body").getByRole("button", { name: "保存", exact: true });
+  const footer = page.locator("edit-page-layout footer-toolbar");
+  const save = footer.getByRole("button", { name: "保存", exact: true });
+  const cancel = footer.getByRole("button", { name: "取消", exact: true });
   await back.waitFor();
   await save.waitFor();
+  await cancel.waitFor();
+  const [toolbar, primary, secondary] = await Promise.all([footer, save, cancel].map(control => control.boundingBox()));
+  const viewport = await page.evaluate(() => ({ width: document.documentElement.clientWidth, height: window.innerHeight }));
+  assert.ok(Math.abs(toolbar.y + toolbar.height - viewport.height) <= 1, "操作栏应固定在视口底部");
+  assert.ok(primary.x + primary.width < secondary.x && Math.abs(primary.y - secondary.y) <= 1);
+  assert.ok(Math.abs(secondary.x + secondary.width - viewport.width) <= 24, "保存和取消应靠右排列");
+  assert.equal(await cancel.isEnabled(), true);
   const backBox = await back.boundingBox();
   const titleBox = await heading.locator("h1").boundingBox();
   assert.ok(backBox.x >= titleBox.x + titleBox.width);
@@ -14,7 +23,7 @@ async function verifyEditSpacing(page) {
   const edges = await page.locator("edit-page-layout .ant-card-body").first().evaluate(body => {
     const rect = selector => body.querySelector(selector).getBoundingClientRect();
     const form = rect("form");
-    const table = rect("nz-table table");
+    const table = rect("nz-table");
     const label = rect("nz-form-label");
     const supplier = rect('[formControlName="supplierId"]');
     const note = rect('[formControlName="note"]');
@@ -31,9 +40,33 @@ async function verifyEditSpacing(page) {
   const details = page.locator("edit-page-layout nz-table");
   const headers = await details.locator("thead th").evaluateAll(cells => cells.map(cell => getComputedStyle(cell).textAlign));
   assert.deepEqual(headers, Array(5).fill("center"));
+  const geometry = await details.evaluate(root => {
+    const viewport = root.querySelector(".ant-table-content");
+    const table = viewport.querySelector("table");
+    const singleLine = [...table.querySelectorAll("thead th")].every(cell => {
+      const range = document.createRange();
+      range.selectNodeContents(cell);
+      return new Set([...range.getClientRects()].filter(r => r.width).map(r => Math.round(r.top))).size <= 1;
+    });
+    return { viewport: viewport.clientWidth, table: table.offsetWidth, singleLine };
+  });
+  assert.ok(Math.abs(geometry.table - Math.max(780, geometry.viewport)) <= 1);
+  assert.ok(geometry.singleLine, "采购明细应单行展示表头");
   const cells = await details.locator("tbody tr").filter({ has: page.locator("input") }).first().locator("td").evaluateAll(row =>
     row.map(cell => getComputedStyle(cell.querySelector("input") ?? cell).textAlign));
   assert.deepEqual(cells.slice(1), ["right", "right", "right", "center"]);
+}
+
+async function verifyProductTitle(page) {
+  const product = page.getByLabel("品名", { exact: true }).first();
+  await product.scrollIntoViewIfNeeded();
+  const { title, value } = await product.evaluate(input => {
+    const rect = input.getBoundingClientRect();
+    const target = document.elementFromPoint(rect.left + rect.width / 2, rect.top + rect.height / 2);
+    return { title: target?.closest("[title]")?.title, value: input.value };
+  });
+  assert.ok(value);
+  assert.equal(title, value, "品名应在可编辑和只读状态下均可悬停查看全文");
 }
 
 // Page creation, isolated login and optional recording belong to the caller.
@@ -64,16 +97,79 @@ export async function verifyBrowser({ page, actors, openReviewer, checkpoint = a
   await visible(page, "采购订单");
   await button(page, "新建").waitFor();
   await checkpoint(page, "采购订单列表");
-  await button(page, "新建").click();
-  await field(page, "reference").fill(tag);
-  await verifyEditSpacing(page);
-  const supplier = field(page, "supplierId");
-  await supplier.click();
-  await supplier.locator("input").fill(actors.username);
-  await page.getByText("供应商 " + actors.username, { exact: true }).first().click();
   const cell = (label, index) => page.getByLabel(label, { exact: true }).nth(index);
-  await cell("品名", 0).fill("检测仪");
-  await cell("单价", 0).fill("1.005");
+  const note = field(page, "note");
+  const newOrder = async reference => {
+    await button(page, "新建").click();
+    await field(page, "reference").fill(reference);
+    const supplier = field(page, "supplierId");
+    await supplier.click();
+    await supplier.locator("input").fill(actors.username);
+    await page.getByText("供应商 " + actors.username, { exact: true }).first().click();
+    await cell("品名", 0).fill("检测仪");
+    await cell("单价", 0).fill("1.005");
+  };
+  const saveAndReopen = async (action, reference, text) => {
+    await note.fill(text);
+    const paused = Promise.withResolvers();
+    const release = Promise.withResolvers();
+    await page.route(url => url.pathname === "/graphql/" + action + "PurchaseOrder", async route => {
+      paused.resolve();
+      await release.promise;
+      await route.continue();
+    }, { times: 1 });
+    const pending = run(page, action, "保存");
+    try {
+      await Promise.race([paused.promise, pending.then(() => { throw new Error("The request was not held"); })]);
+      await page.locator("edit-page-layout [inert] [formcontrolname=note]").waitFor({ state: "attached" });
+      assert.ok(await button(page, "保存").isDisabled());
+      assert.ok(await button(page, "取消").isDisabled());
+      assert.equal(await note.evaluate(el => { el.focus(); return el === document.activeElement; }), false);
+      assert.equal(await note.inputValue(), text);
+      await checkpoint(page, action === "create" ? "新建保存期间锁定输入" : "编辑保存期间锁定输入");
+    } finally {
+      release.resolve();
+    }
+    const id = await pending;
+    await page.waitForURL(u => u.pathname === "/purchasing");
+    const row = page.locator("tr").filter({ hasText: reference }).first();
+    await row.getByText("编辑", { exact: true }).click();
+    await page.waitForURL(root + "/edit/" + id);
+    await note.waitFor();
+    assert.equal(await note.inputValue(), text);
+    return id;
+  };
+
+  const retainedTag = actors.username + "-continued";
+  await newOrder(retainedTag);
+  const retainedId = await saveAndReopen("create", retainedTag, "第一次保存");
+  const retainedPath = await page.locator("edit-page-layout geex-page-header").locator("nz-breadcrumb-item, .geex-page-title").allTextContents();
+  assert.deepEqual(retainedPath.map(text => text.trim()), ["采购订单", "编辑采购订单", retainedTag]);
+  assert.equal(await field(page, "reference").inputValue(), retainedTag);
+  await note.fill("临时修改");
+  await note.fill("第一次保存");
+  await visible(page, "修改后请先保存.");
+  assert.ok(await button(page, "提交审批").isDisabled());
+  assert.equal(await saveAndReopen("edit", retainedTag, "连续保存"), retainedId);
+  const extra = page.locator("edit-page-layout .geex-edit-extra");
+  const dividerWidth = () => extra.evaluate(el => {
+    const divider = getComputedStyle(el, "::after");
+    return divider.content === "none" ? 0 : parseFloat(divider.borderInlineStartWidth);
+  });
+  assert.equal(await dividerWidth(), 1, "提交审批和保存之间应显示竖线");
+  assert.equal(await run(page, "submit", "提交审批"), retainedId);
+  await page.waitForURL(root + "/edit/" + retainedId);
+  await visible(page, "待审批");
+  assert.equal(await field(page, "reference").inputValue(), retainedTag);
+  assert.equal(await note.inputValue(), "连续保存");
+  assert.ok(await note.isDisabled());
+  assert.equal(await dividerWidth(), 0, "没有确认操作组时应隐藏竖线");
+  await checkpoint(page, "新建与编辑后回读并提交同一订单");
+
+  await page.goto(root, { waitUntil: "domcontentloaded" });
+  await newOrder(tag);
+  await verifyEditSpacing(page);
+  assert.equal(await extra.isVisible(), false, "只有保存和取消时应隐藏附加操作组");
   await button(page, "添加明细").click();
   await cell("品名", 1).fill("标定费");
   await cell("单价", 1).fill("1.005");
@@ -120,8 +216,8 @@ export async function verifyBrowser({ page, actors, openReviewer, checkpoint = a
     }), "Order state is obscured");
     await visible(p, "quotation.txt");
     assert.equal(p.url(), detail);
+    await verifyProductTitle(p);
   };
-  const note = field(page, "note");
   const [stale] = await Promise.all([
     page.context().waitForEvent("page"),
     page.evaluate(() => { window.open(location.href, "_blank"); }),

@@ -38,6 +38,8 @@ internal static class UserImport
                 || row.Password.Equals(EmptyPasswordDigest, StringComparison.OrdinalIgnoreCase))
                 Error("请填写有效的初始密码.");
             if (usernames[row.Username].Count() > 1) Error("文件内用户名重复.");
+            if (!string.IsNullOrEmpty(row.Username) && phones[row.Username].Any(other => other.RowNumber != row.RowNumber))
+                Error("用户名不能与文件中其他用户的手机号相同.");
             if (!string.IsNullOrEmpty(row.PhoneNumber) && phones[row.PhoneNumber].Count() > 1) Error("文件内手机号重复.");
             if (!string.IsNullOrEmpty(row.Email) && emails[row.Email].Count() > 1) Error("文件内邮箱重复.");
             var user = new CreateUserRequest

@@ -1,5 +1,6 @@
 import { Injector } from "@angular/core";
 import { Apollo } from "apollo-angular";
+import { requireListPage } from "@geexcode/geex-angular";
 import { firstValueFrom } from "rxjs";
 import {
   GQL_CLOSE_PAYMENT,
@@ -29,12 +30,10 @@ export function createPaymentsModule(injector: Injector): PaymentsModule {
             filter: options.reviewOnly ? { status: { eq: "ReviewRequired" } } : undefined,
           },
           fetchPolicy: "no-cache",
+          errorPolicy: "none",
         }),
       );
-      return {
-        items: res.data?.payments?.items ?? [],
-        totalCount: res.data?.payments?.totalCount ?? 0,
-      };
+      return requireListPage(res.data?.payments);
     },
     async loadPayment(clientSn: string) {
       const res = await firstValueFrom(
@@ -42,6 +41,7 @@ export function createPaymentsModule(injector: Injector): PaymentsModule {
           query: GQL_PAYMENT,
           variables: { clientSn },
           fetchPolicy: "no-cache",
+          errorPolicy: "none",
         }),
       );
       return res.data?.payment ?? null;
@@ -52,12 +52,10 @@ export function createPaymentsModule(injector: Injector): PaymentsModule {
           query: GQL_PAYMENT_REFUNDS,
           variables: { skip: options.skip ?? 0, take: options.take ?? 20 },
           fetchPolicy: "no-cache",
+          errorPolicy: "none",
         }),
       );
-      return {
-        items: res.data?.paymentRefunds?.items ?? [],
-        totalCount: res.data?.paymentRefunds?.totalCount ?? 0,
-      };
+      return requireListPage(res.data?.paymentRefunds);
     },
     async closePayment(clientSn: string) {
       const res = await firstValueFrom(
@@ -90,7 +88,7 @@ export function createPaymentsModule(injector: Injector): PaymentsModule {
         }),
       );
       const payment = res.data?.syncPayment;
-      return payment?.id && payment.clientSn === clientSn ? payment : null;
+      return payment?.id && payment.clientSn === clientSn && payment.status ? payment : null;
     },
     async confirmPaymentReview(clientSn) {
       const res = await firstValueFrom(
@@ -112,7 +110,7 @@ export function createPaymentsModule(injector: Injector): PaymentsModule {
         }),
       );
       const created = res.data?.createPayment;
-      return created?.payment?.id && created.payment.clientSn && created.payment.requestNo === input.requestNo ? created : null;
+      return created?.payment?.id && created.payment.clientSn && created.payment.status && created.payment.requestNo === input.requestNo ? created : null;
     },
     async createPaymentRefund(input) {
       const res = await firstValueFrom(
@@ -123,18 +121,19 @@ export function createPaymentsModule(injector: Injector): PaymentsModule {
         }),
       );
       const refund = res.data?.createPaymentRefund;
-      return refund?.id && refund.refundRequestNo === input.refundRequestNo && refund.clientSn === input.clientSn ? refund : null;
+      return refund?.id && refund.status && refund.refundRequestNo === input.refundRequestNo && refund.clientSn === input.clientSn ? refund : null;
     },
-    async syncPaymentRefund(refundRequestNo: string) {
+    async syncPaymentRefund(refundRequestNo: string, expectedId: string) {
+      if (!expectedId || !refundRequestNo) return null;
       const res = await firstValueFrom(
         apollo().mutate({
           mutation: GQL_SYNC_PAYMENT_REFUND,
           errorPolicy: "none",
-          variables: { request: { refundRequestNo } },
+          variables: { request: { refundRequestNo, expectedId } },
         }),
       );
       const refund = res.data?.syncPaymentRefund;
-      return refund?.id && refund.refundRequestNo === refundRequestNo ? refund : null;
+      return refund?.id === expectedId && refund.status && refund.refundRequestNo === refundRequestNo ? refund : null;
     },
     init: async () => undefined,
   };

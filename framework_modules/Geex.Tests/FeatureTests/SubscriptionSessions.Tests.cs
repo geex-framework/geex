@@ -1,3 +1,5 @@
+using Geex.Extensions.MultiTenant.Core.Aggregates.Tenants;
+using Geex.Extensions.Identity.Core.Entities;
 using System.Net.Http.Headers;
 using System.Net.WebSockets;
 using System.Text.Json;
@@ -45,10 +47,10 @@ public class SubscriptionSessionTests(TestApplicationFactory factory) : TestsBas
     {
         var tenant = $"ws_{ObjectId.GenerateNewId()}";
         var uow = ScopedService.GetRequiredService<IUnitOfWork>();
-        await uow.Request(new CreateTenantRequest { Code = tenant, Name = tenant });
+        uow.Create(new CreateTenantRequest { Code = tenant, Name = tenant });
         await uow.SaveChanges();
         using var current = ScopedService.GetRequiredService<ICurrentTenant>().Change(tenant);
-        var user = await uow.Request(new CreateUserRequest { Username = tenant, Password = Password });
+        var user = uow.Create(new CreateUserRequest { Username = tenant, Password = Password });
         await uow.SaveChanges();
         using var oidc = await OidcTestClient.CreateAsync(factory, await Login(tenant, user.Id));
         return (tenant, user.Id, await oidc.GetAccessTokenAsync());

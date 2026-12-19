@@ -1,3 +1,4 @@
+const { posix } = require("node:path");
 const ts = require("typescript");
 const { strings } = require("@angular-devkit/core");
 const { ensureExtensionDependencies } = require("../extension-dependencies");
@@ -8,6 +9,7 @@ const {
   SchematicsException,
 } = require("@angular-devkit/schematics");
 const {
+  isBindingName,
   packageVersion,
   selectTemplate,
   templateSource,
@@ -29,8 +31,13 @@ function updateRegistry(tree, options, context) {
 function registeredSource(source, options, registryPath = "src/app/modules/module-registry.ts") {
   const file = ts.createSourceFile(registryPath, source, ts.ScriptTarget.Latest, true);
   const name = strings.dasherize(options.name);
+  const relative = options.targetPath
+    ? posix.relative(posix.dirname(registryPath), options.targetPath.replaceAll("\\", "/"))
+    : name;
+  const moduleImport = relative.startsWith("../") ? relative : "./" + relative;
+  const routesImport = moduleImport + "/" + name + ".routes";
   const imports = file.statements.filter(ts.isImportDeclaration);
-  const existing = imports.find(node => node.moduleSpecifier.text === `./${name}`);
+  const existing = imports.find(node => node.moduleSpecifier.text === moduleImport);
   const alias = existing?.importClause?.namedBindings?.name?.text ?? toCamelAlias(name);
   const edits = [];
   const newline = source.includes("\r\n") ? "\r\n" : "\n";
@@ -59,12 +66,22 @@ function registeredSource(source, options, registryPath = "src/app/modules/modul
     edits.push([closing, multiline ? `  ${entry},${newline}${indent}` : ` ${entry},`]);
   }
 
-  if (!ts.isIdentifierText(alias, ts.ScriptTarget.Latest) || (existing && !existing.importClause?.namedBindings?.name)) {
-    invalid("namespace import");
+  const functions = file.statements.filter(ts.isFunctionDeclaration);
+  const factory = functions.find(node => node.name?.text === "pickModuleI18n");
+  if (!isBindingName(alias) || (existing && !existing.importClause?.namedBindings?.name)) {
+    invalid("namespace import " + alias);
+  }
+  if (initializer(alias) || functions.some(node => node.name?.text === alias) ||
+      factory?.parameters.some(p => p.name.getText(file) === alias)) {
+    invalid("conflicting binding " + alias);
   }
   if (!existing) {
+    if (imports.some(({ importClause: clause }) => clause?.name?.text === alias ||
+      clause?.namedBindings?.name?.text === alias || clause?.namedBindings?.elements?.some(x => x.name.text === alias))) {
+      invalid("namespace import " + alias + " from " + moduleImport);
+    }
     const pos = imports.at(-1)?.end ?? 0;
-    edits.push([pos, `${pos ? newline : ""}import * as ${alias} from "./${name}";${pos ? "" : newline}`]);
+    edits.push([pos, `${pos ? newline : ""}import * as ${alias} from ${JSON.stringify(moduleImport)};${pos ? "" : newline}`]);
   }
 
   const modules = initializer("installedModules");
@@ -78,7 +95,7 @@ function registeredSource(source, options, registryPath = "src/app/modules/modul
     const call = then?.expression?.expression;
     const pick = then?.arguments?.[0];
     if (then?.expression?.name?.text !== "then" || call?.expression?.kind !== ts.SyntaxKind.ImportKeyword ||
-        call.arguments[0]?.text !== "./" + name + "/" + name + ".routes" ||
+        call.arguments[0]?.text !== routesImport ||
         !pick?.parameters?.length || pick.body?.expression?.text !== pick.parameters[0].name.text ||
         pick.body?.name?.text !== toCamelAlias(name) + "Routes") invalid(anchor + ".loadChildren");
   }
@@ -92,7 +109,7 @@ function registeredSource(source, options, registryPath = "src/app/modules/modul
     if (matching?.length) {
       checkLoader(property(matching[0], "loadChildren")?.initializer, "authenticatedModuleChildren");
     } else {
-      append(routes, `{ path: "${name}", loadChildren: () => import("./${name}/${name}.routes").then(m => m.${toCamelAlias(name)}Routes) }`, "authenticatedModuleChildren");
+      append(routes, `{ path: "${name}", loadChildren: () => import(${JSON.stringify(routesImport)}).then(m => m.${toCamelAlias(name)}Routes) }`, "authenticatedModuleChildren");
     }
     const menus = initializer("defaultMenus")?.elements ?? [];
     const children = group => property(group, "children")?.initializer;
@@ -107,7 +124,6 @@ function registeredSource(source, options, registryPath = "src/app/modules/modul
   }
 
   const key = strings.classify(name);
-  const factory = file.statements.find(node => ts.isFunctionDeclaration(node) && node.name?.text === "pickModuleI18n");
   const addLocale = (object, locale, anchor) => {
     const entry = property(object, key);
     if (!entry) append(object, `${key}: ${alias}.i18n[${locale}]`, anchor);
@@ -132,16 +148,15 @@ function registeredSource(source, options, registryPath = "src/app/modules/modul
   return updated;
 }
 
-function updateModulesJson(tree, options, template) {
+function updateModulesJson(tree, name, targetPath, template) {
   const manifestPath = ".geex/modules.json";
-  const name = strings.dasherize(options.name);
   let manifest = { modules: {} };
   if (tree.exists(manifestPath)) {
     manifest = JSON.parse(tree.read(manifestPath).toString("utf8"));
   }
   manifest.modules = manifest.modules || {};
   manifest.modules[name] = {
-    path: `${options.path}/${name}`,
+    path: targetPath,
     template,
     templateVersion: packageVersion,
     installedAt: new Date().toISOString(),
@@ -159,7 +174,7 @@ function addModule(options) {
       throw new SchematicsException("Option 'name' is required.");
     }
     const name = strings.dasherize(options.name);
-    const targetPath = `${options.path}/${name}`;
+    const targetPath = posix.join(options.path.replaceAll("\\", "/"), name);
     const selectedTemplate = selectTemplate(name);
     const shouldOverwrite = options.force || options.overwrite;
     if (tree.exists(`${targetPath}/index.ts`) && !shouldOverwrite) {
@@ -169,26 +184,16 @@ function addModule(options) {
     }
 
     const mergeStrategy = shouldOverwrite ? MergeStrategy.Overwrite : MergeStrategy.Default;
-    const rules = [t => { updateRegistry(t, { ...options, name }, context); return t; }];
-    if (selectedTemplate === "blank") {
-      rules.push(mergeWith(templateSource("blank", options, name, targetPath), mergeStrategy));
-    } else {
-      rules.push(
-        mergeWith(
-          templateSource(`extensions/${selectedTemplate}`, options, name, targetPath),
-          MergeStrategy.Overwrite,
-        ),
-      );
-    }
-    rules.push(
+    const directory = selectedTemplate === "blank" ? "blank" : `extensions/${selectedTemplate}`;
+    return chain([
+      t => { updateRegistry(t, { ...options, name, targetPath }, context); return t; },
+      mergeWith(templateSource(directory, options, name, targetPath), mergeStrategy),
       t => {
         ensureExtensionDependencies(t, selectedTemplate);
-        updateModulesJson(t, { ...options, name }, selectedTemplate);
+        updateModulesJson(t, name, targetPath, selectedTemplate);
         return t;
       },
-    );
-
-    return chain(rules)(tree, context);
+    ])(tree.branch(), context);
   };
 }
 

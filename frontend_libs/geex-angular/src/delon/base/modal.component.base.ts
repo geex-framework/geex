@@ -2,7 +2,7 @@ import { afterNextRender, inject, Injector } from "@angular/core";
 import { escape } from "lodash-es";
 import { NzModalRef, NzModalService } from "ng-zorro-antd/modal";
 import { GEEX_I18N } from "../tokens";
-import { confirmDiscard, formOptions } from "./form-modal";
+import { confirmDiscard, formOptions, submitModalForm } from "./form-modal";
 
 /**
  * Base for components opened inside nz-modal.
@@ -33,10 +33,15 @@ export abstract class ModalComponentBase {
       nzFooter: [
         { label: this.modalLabels.cancel, disabled: options.saving, onClick: () => this.nzModalRef.triggerCancel() },
         { label: options.saveText ?? this.modalLabels.save, type: "primary", autoLoading: false, loading: options.saving,
-          disabled: () => options.saving() || options.disabled(), onClick: options.save },
+          disabled: () => options.saving() || options.disabled(), onClick: () => this.nzModalRef.triggerOk() },
       ],
+      nzOnOk: async () => {
+        if (!options.saving() && !options.disabled()) await submitModalForm(this.nzModalRef, options.save);
+        // Only the component knows whether the business operation was confirmed and can close with its result.
+        return false;
+      },
       nzOnCancel: async () => {
-        if (options.saving()) return false;
+        if (this.nzModalRef.getElement().inert || options.saving()) return false;
         if (options.dirty() && !await confirmDiscard(this.dialogs, this.modalLabels.editDraft, this.title)) return false;
         // Only a saved record returns true to the opener.
         return undefined;

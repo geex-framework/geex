@@ -3,7 +3,7 @@ import { GEEX_I18N, GeexMutation, ModalComponentBase } from "@geexcode/geex-angu
 import { Apollo } from "apollo-angular";
 
 import { SharedModule } from "@/shared/shared.module";
-import { orgs, type OrgBrief } from "../../graphql/org.operations.gql";
+import { orgsCache, type OrgCacheItem } from "@/shared/graphql/queries.gql";
 import {
   previewOrganizationMemberTransfer, transferOrganizationMembers,
   type previewOrganizationMemberTransferResult, type UserList,
@@ -45,15 +45,21 @@ import {
       <nz-alert nzType="warning" nzShowIcon [nzMessage]="labels.noSource" />
     }
     @if (rows().length) {
-      <nz-table #table nzSize="small" [nzData]="rows()" [nzPageSize]="8" [nzHideOnSinglePage]="true">
+      <nz-table nzTableLayout="fixed" [nzScroll]="{ x: '636px' }" #table nzSize="small" [nzData]="rows()" [nzPageSize]="8" [nzHideOnSinglePage]="true">
         <thead><tr>
-          <th nzAlign="center">{{ labels.columnUsername }}</th>
-          <th nzAlign="center">{{ labels.before }}</th>
-          <th nzAlign="center">{{ labels.after }}</th>
+          <th nzAlign="center" nzWidth="164px" nzLeft>{{ labels.columnUsername }}</th>
+          <th nzAlign="center" nzWidth="236px">{{ labels.before }}</th>
+          <th nzAlign="center" nzWidth="236px">{{ labels.after }}</th>
         </tr></thead>
         <tbody>
           @for (row of table.data; track row.userId) {
-            <tr><td>{{ row.username }}</td><td>{{ describe(row.before) }}</td><td>{{ describe(row.after) }}</td></tr>
+            @let before = describe(row.before);
+            @let after = describe(row.after);
+            <tr>
+              <td nzLeft nzAlign="left" [title]="row.username"><span class="d-block text-truncate">{{ row.username }}</span></td>
+              <td nzEllipsis nz-tooltip [nzTooltipTitle]="before">{{ before }}</td>
+              <td nzEllipsis nz-tooltip [nzTooltipTitle]="after">{{ after }}</td>
+            </tr>
           }
         </tbody>
       </nz-table>
@@ -65,11 +71,11 @@ export class MemberTransferModalComponent extends ModalComponentBase implements 
   private readonly apollo = inject(Apollo);
   private readonly mutation = new GeexMutation();
   readonly labels = inject(GEEX_I18N).Identity.user;
-  readonly orgs: OrgBrief[] = [];
+  readonly orgs: OrgCacheItem[] = [];
   readonly rows = signal<previewOrganizationMemberTransferResult["previewOrganizationMemberTransfer"]>([]);
   readonly checking = signal(false);
   readonly busy = () => this.checking() || this.mutation.pending();
-  sources: OrgBrief[] = [];
+  sources: OrgCacheItem[] = [];
   source?: string;
   target?: string;
 
@@ -80,16 +86,9 @@ export class MemberTransferModalComponent extends ModalComponentBase implements 
     });
     this.checking.set(true);
     try {
-      let skip = 0;
-      while (true) {
-        const { data } = await this.apollo.query({
-          query: orgs, variables: { skip }, fetchPolicy: "no-cache",
-        }).firstValuePromise();
-        const items = (data.orgs?.items ?? []).filter(item => item != null);
-        this.orgs.push(...items.filter(org => org.tenantCode === this.members[0].tenantCode));
-        skip += items.length;
-        if (!items.length || skip >= data.orgs.totalCount) break;
-      }
+      const tenantCode = this.members[0].tenantCode ?? "";
+      const { data } = await this.apollo.query({ query: orgsCache, fetchPolicy: "no-cache" }).firstValuePromise();
+      this.orgs.push(...data.orgsCache.filter(org => (org.tenantCode ?? "") === tenantCode));
       this.sources = this.orgs.filter(org => this.members.every(member => member.orgCodes.includes(org.code)));
       if (this.sources.length === 1) this.source = this.sources[0].code;
     } catch {

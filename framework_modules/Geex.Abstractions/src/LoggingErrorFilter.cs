@@ -1,6 +1,8 @@
-﻿using Geex.Validation;
+using Geex.Validation;
 using HotChocolate;
 using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Logging.Abstractions;
+using MongoDB.Driver;
 using MongoDB.Entities.Exceptions;
 
 namespace Geex
@@ -9,30 +11,28 @@ namespace Geex
     {
         public LoggingErrorFilter(ILoggerFactory? loggerFactory)
         {
-            LoggerFactory = loggerFactory;
+            LoggerFactory = loggerFactory ?? NullLoggerFactory.Instance;
         }
 
         public ILoggerFactory LoggerFactory { get; }
 
         public IError OnError(IError error)
         {
-            if (error.Exception != default)
+            if (error.Exception is { } exception)
             {
-                if (error.Exception?.TargetSite?.DeclaringType != default)
-                {
-                    var logger = LoggerFactory.CreateLogger(error.Exception.TargetSite.DeclaringType.FullName);
-                    logger.LogException(error.Exception);
-                }
-                else
-                {
-                    var logger = LoggerFactory.CreateLogger("Null");
-                    logger.LogException(error.Exception);
-                }
+                var category = exception.TargetSite?.DeclaringType?.FullName ?? "Null";
+                LoggerFactory.CreateLogger(category).LogException(exception);
             }
             return error.Exception switch
             {
                 BusinessException validation when validation.ExceptionCode == GeexExceptionType.ValidationFailed.Value =>
                     error.RemoveExtensions().WithMessage(validation.Message).WithCode(ValidateRule.ValidationErrorCode),
+                BusinessException missing when missing.ExceptionCode == GeexExceptionType.NotFound.Value =>
+                    error.RemoveExtensions().WithMessage(missing.LogMessage).WithCode(missing.ExceptionCode),
+                BusinessException conflict when conflict.ExceptionCode == GeexExceptionType.Conflict.Value =>
+                    error.RemoveExtensions().WithMessage(conflict.LogMessage).WithCode(conflict.ExceptionCode),
+                MongoCommandException { Code: 112 } or MongoWriteException { WriteError.Code: 112 } or OptimisticConcurrencyException =>
+                    error.RemoveExtensions().WithMessage("数据已发生变化, 请刷新后重试.").WithCode(GeexExceptionType.Conflict.Value),
                 RevisionConflictException conflict =>
                     error.RemoveExtensions().WithMessage(conflict.Message).WithCode(GeexExceptionType.Conflict.Value),
                 Volo.Abp.UserFriendlyException validation =>

@@ -70,13 +70,6 @@ fragment UserList on User {
   createdOn
   orgCodes
 }
-# 用户 缓存数据Dto cacheStore
-fragment UserCacheDto on User {
-  ...UserBrief
-  avatarFile {
-    url
-  }
-}
 fragment UserMinimal on User {
   id
   username

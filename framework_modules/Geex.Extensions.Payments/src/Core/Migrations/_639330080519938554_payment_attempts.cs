@@ -27,7 +27,8 @@ public class _639330080519938554_payment_attempts : DbMigration
                 var paid = history.Where(x => x.Status == PaymentRefundStatusEnum.Succeeded).Sum(x => x.Amount);
                 var reserved = history.Where(x => x.IsOpen).Sum(x => x.Amount);
                 if (paid + reserved > payment.Amount || history.Sum(x => x.Amount) < payment.RefundedAmount
-                    || history.Any(x => x.Amount <= 0 || x.TenantCode != payment.TenantCode || x.ClientSn != payment.ClientSn))
+                    || history.Any(x => x.Amount <= 0 || (x.TenantCode ?? "") != (payment.TenantCode ?? "")
+                        || x.ClientSn != payment.ClientSn))
                     throw new InvalidOperationException($"支付单 {payment.ClientSn} 的历史金额或关联关系不一致, 请核账后重新执行迁移.");
                 var update = Builders<Payment>.Update
                     .Set(x => x.RequestNo, payment.ClientSn)

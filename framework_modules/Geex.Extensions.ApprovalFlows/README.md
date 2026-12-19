@@ -13,19 +13,37 @@
 - 当节点审批人执行抄送时, 消息标题应显示审批人昵称和流程名称.
 - 详情集中展示节点表单/抄送/征询和流程日志. 当前节点默认展开.
 
+## 直接审批
+
+实体实现 `IApproveEntity`, GraphQL 扩展实现 [IHasApproveMutation<T>](src/Abstractions/IHasApprovalMutation.cs). 通过 `descriptor.Field(x => x.Submit(default!, default)).Authorize(...)` 为每个直审字段绑定对应权限. 上报/审批/撤回/反审批分别对应 `Submit`/`Approve`/`UnSubmit`/`UnApprove`. 多条记录共用非空 `ids` 数组. 若其中存在不可访问的记录, 则整批操作应返回错误. 若选中尚未上报的记录, 则撤回应拒绝整批请求. 若选中未通过审批的记录, 则反审批应拒绝整批请求. 业务扩展可显式实现 `IHasApproveMutation<T>.ValidateDirectApproval`, 对已加载的整批记录执行领域校验.
+
+客户端使用 `approveStatus` 和 `submittable` 读取实体状态. 升级时将字段引用统一为小驼峰命名, 将四项操作的 ID 变量声明为 `[String!]!`, 从宿主 Schema 重新生成客户端.
+
 ## 业务集成
 
 通过 `AssociatedEntityType` 注册业务实体及回调. 实例创建时传入实体类型及 ID, `ResolveOrgCode` 从业务对象确定组织范围; 开始时调用实体的上报方法. 终审在同一数据库事务中调用 `OnApprove`, 默认执行实体审批, 业务扩展可在此同步执行必须成功的关联处理. 回调失败时返回错误并回滚.
+
+关联流程的终审在保存时发布 `ApprovalFlowFinishEvent`. 若处理失败, 则工作单元应回滚本次审批和关联实体的修改, 保留原活动节点. 重新办理前, 使用新工作单元读取当前状态. 外部渠道或独立事务中的操作有自己的提交结果. 业务处理器应使用稳定的业务请求号核实这些结果, 重试时复用同一请求号.
 
 关闭调用 `OnClose`, 默认取消关联实体上报并发布对应业务类型的取消上报事件, 流程通过 `ApprovalFlowClosedEvent` 通知订阅方. 关联实体必须处于已上报状态. 关闭需要数据库事务支持, 回调在事务开启后执行; 保存时领域事件必须成功, 事件或保存失败时回滚, 该工作单元再次保存会被拒绝, 重试须使用新的工作单元.
 
 关联对象只保留一个尚未被替代的流程. 状态为 `Closed` 且尚未关联替代流程时可重新发起, 并允许选择新模板. 新流程创建与旧流程关联在同一事务中完成, 旧流程保留 `Closed` 状态, 保留已有归档时间或在衔接时填写归档时间, 并记录替代流程. `ApprovalFlowAssociation` 使用对象键及前序流程 ID 的唯一索引约束首次创建和后续重报的竞争. 流程/节点保存时同时校验版本, 数据库需要支持事务.
 
+[ApprovalFlow.Start](src/Core/Entities/ApprovalFlow.cs) 统一校验关联对象和前序流程. 当宿主通过 `createApprovalFlow` 关联指定了 `StartPermission` 的类型时, 服务端应校验该业务权限. 专用业务入口在自身字段声明权限. 当已完成流程关联的外部操作确实失败时, 业务类型可重写 `CanReplaceFinishedFlow` 核实原记录. 当后续申请提交成功时, 旧流程应保留 `Finished` 状态并通过 `ReplacedByFlowId` 指向后续流程. 若发现同一对象存在多个尚未替代的历史流程, 则服务端应拒绝新建并提示核对. 升级前按租户/类型/实体 ID 逐项核对这些历史关系.
+
 流程和节点都实现 `IRevisioned`. 自身持久化字段变化在保存时自动推进版本, 相同节点配置重复编辑会保留当前版本. 节点配置变更/查阅或新增流程参与人还会标记父流程, 以使旧的流程版本失效. 保存相同表单仍会新增办理日志, 重复启动节点仍会发出启动事件, 这些动作也参与版本校验. 版本冲突时, 服务端抛出 `RevisionConflictException`, GraphQL 返回 HTTP 409 及 `errors[].extensions.code = "Conflict"`. 当前事务回滚, 再次办理前应读取最新状态.
 
 升级时, 直接调用 `ApprovalFlow.Touch()` 的 .NET 扩展需要重新编译. 若修改的是流程自身字段, 删除该调用即可. 若只修改关联记录或写日志且需要使旧流程版本失效, 引入 `MongoDB.Entities` 并对已跟踪的流程调用 `flow.MarkRevisionChanged()`.
 
-参与人须为启用用户, 普通用户按当前租户及流程组织校验. 内置 host 管理员按固定 ID 查询, 查询期间临时关闭租户过滤, 完成后恢复原过滤范围.
+创建 `ApprovalFlow` 和 `ApprovalFlowTemplate` 时, 使用当前工作单元的 `uow.Create(request)` 校验人员和数据范围. 直接调用构造函数的 .NET 项目需改为传入当前 `IUnitOfWork`. 从模板创建流程时使用 `uow.Create(template)`.
+
+发起人/审批人/抄送人及表单人员必须是当前租户的启用用户. 若流程指定组织, 则服务端应校验发起人和节点参与人的组织成员关系. 流程模板保存和发起时分别检查所选人员. 在其他租户工作的 Superadmin 需要退出, 在登录页选择该租户并使用该租户的成员账号发起流程.
+
+`ApprovalFlowTemplate` 按当前租户及可见组织过滤. 未指定组织的模板在本租户内共享. 指定组织后, 维护人和已指定的节点参与人须属于该组织. 当用户套用指定组织的模板时, 流程应沿用模板组织. 若关联对象或流程指定了其他组织, 则服务端应拒绝发起.
+
+`ApprovalFlowTemplate` 和 `ApprovalFlow` 实现 `IOrgFilteredEntity` 和 `ITenantFilteredEntity`, 由 [Identity](../Geex.Extensions.Identity/src/IdentityModule.cs) 自动发现. 当组织移动或改码时, Identity 在同一工作单元内按每个受影响组织的租户和原编码更新模板及所有状态流程的 `OrgCode`. 无组织的共享模板保持原样.
+
+升级前按实际归属为存量租户模板补齐 `TenantCode`, 并核对 `OrgCode` 和节点人员. 空租户编码归宿主. 跨租户复用相同流程时, 在各租户内分别配置模板及人员.
 
 前端 `StartApprovalFlowService.open(context)` 接受标题/提示/实体上下文/预选模板及创建回调. 弹窗内完成模板筛选/表单填写/创建结果, 按模板保留返回上一步的草稿. 业务页面通过 `approvalFlowByEntity` 查询 `ArchivedAt` 为空的流程, 然后进入审批事项详情. 审批事项列表通过 `QueryApprovalFlowRequest.Status` 和 `Archived` 分别筛选流程结果与归档情况.
 

@@ -1,3 +1,4 @@
+using Geex.Extensions.MultiTenant.Core.Aggregates.Tenants;
 using System.Net;
 using System.Net.Http.Headers;
 using System.Text.Json.Nodes;
@@ -77,6 +78,34 @@ public partial class SessionsTests(TestApplicationFactory factory) : TestsBase(f
         await oidc.Redeem(unusedCode, false, false);
         await oidc.Redeem(refreshed["refresh_token"]!.GetValue<string>(), true, false);
         if (latest != null) (await CurrentUser(latest)).ShouldBe(id);
+    }
+
+    [Fact]
+    public async Task PersonalTokenUsesTheRestoredUserAfterTemporaryIdentityChanges()
+    {
+        var owner = await CreateAccount();
+        var other = await CreateAccount();
+        using var scope = RootService.CreateScope();
+        var uow = scope.ServiceProvider.GetRequiredService<IUnitOfWork>();
+        var actor = scope.ServiceProvider.GetRequiredService<ICurrentUser>();
+        var original = actor.UserId;
+        using (actor.Change(owner))
+        {
+            actor.User!.Id.ShouldBe(owner);
+            using (actor.Change(other))
+            {
+                actor.User!.Id.ShouldBe(other);
+            }
+
+            actor.UserId.ShouldBe(owner);
+            var pat = await uow.Request(new GeneratePersonalAccessTokenRequest(600));
+            pat.UserId.ShouldBe(owner);
+            await uow.SaveChanges();
+            (await CurrentUser(pat.Token)).ShouldBe(owner);
+        }
+
+        actor.UserId.ShouldBe(original);
+        actor.User?.Id.ShouldBe(original);
     }
 
     [Fact]
@@ -183,6 +212,7 @@ public partial class SessionsTests(TestApplicationFactory factory) : TestsBase(f
         (await CurrentUser(external)).ShouldBe(id);
         var password = "OtherPass456!".ToMd5();
         using var actor = resetByAdmin ? SuperAdminClient : Client(token);
+        if (resetByAdmin) actor.DefaultRequestHeaders.Add("__tenant", tenant);
         if (resetByAdmin)
         {
             var (result, _) = await actor.PostGqlRequest(
@@ -203,6 +233,7 @@ public partial class SessionsTests(TestApplicationFactory factory) : TestsBase(f
         using var scope = RootService.CreateScope();
         var read = scope.ServiceProvider.GetRequiredService<IUnitOfWork>();
         read.Query<UserSession>().Any(x => x.UserId == id).ShouldBeFalse();
+        using var current = scope.ServiceProvider.GetRequiredService<ICurrentTenant>().Change(tenant);
         read.Query<User>().Single(x => x.Id == id).CheckPassword(Password).ShouldBeFalse();
         (await CurrentUser(await Login(id, tenant, password))).ShouldBe(id);
     }
@@ -223,6 +254,7 @@ public partial class SessionsTests(TestApplicationFactory factory) : TestsBase(f
         {
             using var scope = RootService.CreateScope();
             var uow = scope.ServiceProvider.GetRequiredService<IUnitOfWork>();
+            using var current = tenant ? null : scope.ServiceProvider.GetRequiredService<ICurrentTenant>().Change(code);
             if (tenant) await uow.Request(new SetTenantAvailabilityRequest(code, enabled));
             else await uow.Request(new EditUserRequest { Id = id, IsEnable = enabled });
             await uow.SaveChanges();
@@ -353,7 +385,7 @@ public partial class SessionsTests(TestApplicationFactory factory) : TestsBase(f
         using var scope = RootService.CreateScope();
         var uow = scope.ServiceProvider.GetRequiredService<IUnitOfWork>();
         var code = $"session_{ObjectId.GenerateNewId()}";
-        await uow.Request(new CreateTenantRequest { Code = code, Name = code });
+        uow.Create(new CreateTenantRequest { Code = code, Name = code });
         await uow.SaveChanges();
         return code;
     }
@@ -363,7 +395,7 @@ public partial class SessionsTests(TestApplicationFactory factory) : TestsBase(f
         using var scope = RootService.CreateScope();
         using var context = scope.ServiceProvider.GetRequiredService<ICurrentTenant>().Change(tenant);
         var uow = scope.ServiceProvider.GetRequiredService<IUnitOfWork>();
-        var user = await uow.Request(new CreateUserRequest { Username = $"session_{ObjectId.GenerateNewId()}", Password = Password, PhoneNumber = phone, IsEnable = enabled });
+        var user = uow.Create(new CreateUserRequest { Username = $"session_{ObjectId.GenerateNewId()}", Password = Password, PhoneNumber = phone, IsEnable = enabled });
         await uow.SaveChanges();
         return user.Id;
     }

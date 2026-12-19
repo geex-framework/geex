@@ -32,12 +32,12 @@ namespace Geex.Analyzer.Analyzers
 
         public static readonly DiagnosticDescriptor NotSupportedDateTimePropertyInMatchRule = new DiagnosticDescriptor(
             "GEEX005",
-            "不支持在$match阶段访问DateTime属性",
-            "在MongoDB的$match阶段不支持访问DateTime/DateTimeOffset属性 '{0}'，会导致运行时异常。",
+            "查询条件包含不支持的日期属性",
+            "Geex 无法将查询条件中的日期属性 '{0}' 翻译为 MongoDB 表达式",
             "Query",
             DiagnosticSeverity.Warning,
             isEnabledByDefault: true,
-            description: "在MongoDB的$match阶段（Where子句）中不支持访问DateTime属性，会导致运行时异常。");
+            description: "Where 和 WhereIf 中的实体日期属性应使用 Geex 支持的 MongoDB 日期表达式.");
 
         // 不支持的方法名称映射到建议信息
         private static readonly ImmutableDictionary<string, string> UnsupportedMethods =
@@ -81,7 +81,7 @@ namespace Geex.Analyzer.Analyzers
                     ImmutableArray.Create("Days", "Hours", "Minutes", "Seconds", "Milliseconds")) // 这些在某些上下文中不支持
             });
 
-        // 支持的DateTime属性（在Select中支持）
+        // Where 和 Select 共用 MongoPipeline.BuildMongoSelectExpression.
         private static readonly ImmutableHashSet<string> SupportedDateTimeProperties =
             ImmutableHashSet.Create("Year", "Month", "Day", "Hour", "Minute", "Second", "Millisecond", "DayOfWeek", "DayOfYear", "Date");
 
@@ -160,8 +160,8 @@ namespace Geex.Analyzer.Analyzers
 
             var containingTypeName = property.ContainingType.ToDisplayString();
             var propertyName = property.Name;
+            if (IsPropertySupportedInCurrentContext(containingTypeName, propertyName, queryContext.IsInWhere)) return;
 
-            // 特殊处理：DateTime/DateTimeOffset属性在$match阶段（Where子句）的限制
             if (queryContext.IsInWhere && IsDateTimeType(containingTypeName))
             {
                 if (DependsOnEntity(memberAccess.Expression, context.SemanticModel))
@@ -177,7 +177,7 @@ namespace Geex.Analyzer.Analyzers
                 context.SemanticModel.GetSymbolInfo(inner).Symbol is IPropertySymbol parent &&
                 IsDateTimeType(parent.ContainingType.ToDisplayString())) return;
 
-            CheckUnsupportedProperty(context, memberAccess, containingTypeName, propertyName, queryContext.IsInWhere);
+            CheckUnsupportedProperty(context, memberAccess, containingTypeName, propertyName);
         }
 
         /// <summary>
@@ -235,13 +235,10 @@ namespace Geex.Analyzer.Analyzers
         /// 检查不支持的属性访问
         /// </summary>
         private static void CheckUnsupportedProperty(SyntaxNodeAnalysisContext context,
-            MemberAccessExpressionSyntax memberAccess, string containingTypeName, string propertyName, bool isInWhere)
+            MemberAccessExpressionSyntax memberAccess, string containingTypeName, string propertyName)
         {
             if (!UnsupportedProperties.TryGetValue(containingTypeName, out var unsupportedProps) ||
                 !unsupportedProps.Contains(propertyName)) return;
-
-            // 检查特殊情况的支持性
-            if (IsPropertySupportedInCurrentContext(containingTypeName, propertyName, isInWhere)) return;
 
             // 检查是否在EntityBase类型的查询中
             if (!DependsOnEntity(memberAccess.Expression, context.SemanticModel)) return;
@@ -260,8 +257,7 @@ namespace Geex.Analyzer.Analyzers
             if (typeName == "System.String" && propertyName == "Length" && !isInWhere)
                 return true;
 
-            // DateTime属性在Select中的支持情况
-            if (typeName == "System.DateTime" && !isInWhere && SupportedDateTimeProperties.Contains(propertyName))
+            if (typeName == "System.DateTime" && SupportedDateTimeProperties.Contains(propertyName))
                 return true;
 
             // TimeSpan属性在Select中的支持情况

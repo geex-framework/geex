@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Linq;
 using Geex.Extensions.Authentication;
 using Geex.Extensions.Identity.Core.Entities;
+using Geex.MultiTenant;
 using Microsoft.Extensions.DependencyInjection;
 
 namespace Geex.Extensions.Identity.Core;

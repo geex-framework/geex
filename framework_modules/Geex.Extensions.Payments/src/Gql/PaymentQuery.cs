@@ -18,6 +18,7 @@ public sealed class PaymentQuery : QueryExtension<PaymentQuery>
 
     protected override void Configure(IObjectTypeDescriptor<PaymentQuery> descriptor)
     {
+        descriptor.Field(x => x.Payment(default!)).Authorize(PaymentsPermission.Query);
         descriptor.Field(x => x.Payments())
             .UseOffsetPaging<InterfaceType<IPayment>>()
             .UseFiltering<IPayment>(x =>

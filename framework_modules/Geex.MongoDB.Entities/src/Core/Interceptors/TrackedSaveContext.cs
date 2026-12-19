@@ -27,7 +27,7 @@ public sealed class TrackedSaveContext
     internal string? ExpectedRevision { get; }
     internal BsonDiffResult? Changes { get; private set; }
     internal bool NeedsWrite { get; private set; }
-    internal bool HasFilters => _filters is { Count: > 0 };
+    internal bool RequiresConditionalWrite => Entity is IRevisioned || _filters is { Count: > 0 };
     internal bool HasMultipleFilters => _filters is { Count: > 1 };
 
     internal void PrepareWrite(bool revisionChanged)

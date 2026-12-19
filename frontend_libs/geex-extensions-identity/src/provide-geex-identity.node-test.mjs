@@ -43,9 +43,10 @@ describe("provideGeexIdentity", () => {
     assert.match(moduleContract, /from "@geexcode\/geex-angular"/);
     assert.doesNotMatch(moduleContract, /type GeexModule.*=\s*\{/s);
   });
-  it("re-exports Tenant types from geex-extensions-multi-tenant for backward compat", () => {
+  it("exposes tenant types and a precise login projection", () => {
     const types = fs.readFileSync(path.join(__dirname, "types.ts"), "utf8");
     assert.match(types, /from "@geexcode\/geex-extensions-multi-tenant"/);
-    assert.match(types, /GEEX_DEFAULT_SUPER_ADMIN_USER_ID/);
+    assert.doesNotMatch(types, /loginProvider:|\[key: string\]: any/);
+    assert.match(types, /allParentOrgs: OrgSummary\[\]/);
   });
 });

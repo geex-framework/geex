@@ -10,12 +10,10 @@ namespace Geex.Extensions.Settings
     )]
     public class SettingsModule : GeexModule<SettingsModule, SettingsModuleOptions>
     {
-        public override void ConfigureServices(ServiceConfigurationContext context)
+        protected override void ConfigureModuleServices(ServiceConfigurationContext context)
         {
             context.Services.AddScoped<SettingHandler>();
             context.Services.AddScoped<ISettingService>(sp => sp.GetRequiredService<SettingHandler>());
-
-            base.ConfigureServices(context);
         }
     }
 }

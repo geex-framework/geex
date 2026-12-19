@@ -9,7 +9,6 @@ import { toSignal } from "@angular/core/rxjs-interop";
 import { GeexSubscriptionConnection } from "@geexcode/geex-angular";
 import { Component, Signal, computed, inject, signal } from "@angular/core";
 import { FormGroup } from "@angular/forms";
-import { SettingsService } from "@delon/theme";
 import { ArrayService } from "@delon/util";
 import type { STChange, STColumn } from "@delon/abc/st";
 import { NzFormatEmitEvent, NzTreeNode } from "ng-zorro-antd/tree";
@@ -19,19 +18,10 @@ import { RoutedComponent, geex } from "@geexcode/geex-angular";
 import { SharedModule } from "@/shared/shared.module";
 import type { ChangePasswordRequest } from "@/gql";
 import { changePassword } from "../../graphql/user.operations.gql";
-import type { User, Org } from "@geexcode/geex-extensions-identity";
+import type { User } from "@geexcode/geex-extensions-identity";
 import { generatePersonalAccessToken } from "../../graphql/me.operations.gql";
-import { GeexMessageActions } from "@geexcode/geex-extensions-messaging";
+import { GeexMessageActions, type MessagingMessage, type MessagingModule } from "@geexcode/geex-extensions-messaging";
 import { FavoritesSectionComponent } from "@geexcode/geex-extensions-favorites";
-
-type UnreadMessageBrief = {
-  id: string;
-  title?: string | null;
-  messageType?: string | null;
-  severity?: string | null;
-  createdOn?: unknown;
-  meta?: unknown;
-};
 
 @Component({
   selector: "app-my-profile",
@@ -45,8 +35,7 @@ export class MyProfilePage extends RoutedComponent<{}> {
   override async onRouted(params: {}): Promise<void> {
     await Promise.all([this.loadUnreadMessages(), this.loadSecurity()]);
   }
-  userData$: Signal<User>;
-  orgs$: Signal<Org[]>;
+  readonly userData$: Signal<User | null> = geex.authentication.user;
   validateForm!: FormGroup;
   id: string;
   pageNo = 0;
@@ -67,18 +56,8 @@ export class MyProfilePage extends RoutedComponent<{}> {
   readonly unreadLoading = signal(false);
   readonly unreadSelectedIds = signal<string[]>([]);
   readonly messagingEnabled = computed(() => this.messaging != null);
-  readonly unreadMessages = computed(() => {
-    const messaging = this.messaging;
-    if (!messaging) {
-      return [] as UnreadMessageBrief[];
-    }
-    try {
-      return (messaging.unreadMessages() ?? []) as UnreadMessageBrief[];
-    } catch {
-      return [] as UnreadMessageBrief[];
-    }
-  });
-  readonly unreadColumns = computed<STColumn<UnreadMessageBrief>[]>(() => [
+  readonly unreadMessages = computed(() => this.messaging?.unreadMessages().map(message => ({ ...message })) ?? []);
+  readonly unreadColumns = computed<STColumn<MessagingMessage>[]>(() => [
     {
       title: "",
       width: 30,
@@ -87,12 +66,12 @@ export class MyProfilePage extends RoutedComponent<{}> {
       fixed: "left",
       className: ["text-center"],
     },
-    { title: this.I18N.Messaging.columnText, index: "title" },
-    { title: this.I18N.Messaging.columnType, index: "messageType", className: "text-center" },
-    { title: this.I18N.Messaging.columnSeverity, index: "severity", className: "text-center" },
-    { title: this.I18N.Messaging.columnCreatedOn, index: "createdOn", type: "date" },
+    { title: this.I18N.Messaging.columnText, index: "title", width: 240, fixed: "left", safeType: "text" },
+    { title: this.I18N.Messaging.columnType, index: "messageType", width: 148, safeType: "text", className: "text-center" },
+    { title: this.I18N.Messaging.columnSeverity, index: "severity", width: 106, safeType: "text", className: "text-center" },
+    { title: this.I18N.Messaging.columnCreatedOn, index: "createdOn", width: 168, type: "date", className: "text-center" },
     {
-      title: this.I18N.Messaging.columnActions,
+      title: this.I18N.Messaging.columnActions, width: 200,
       className: "text-center",
       buttons: this.messageActions.registered.map(action => ({
         text: this.messageActions.label(action),
@@ -171,6 +150,7 @@ export class MyProfilePage extends RoutedComponent<{}> {
   }
 
   cancelUnlink(): void {
+    if (this.mutation.pending()) return;
     this.unlinkPassword = "";
     this.unlinkTarget.set(null);
   }
@@ -193,41 +173,23 @@ export class MyProfilePage extends RoutedComponent<{}> {
     }
   }
 
-  get user(): User {
-    return this.settings.user;
-  }
-  private settings = inject(SettingsService);
   private arrService = inject(ArrayService);
   private readonly messageActions = inject(GeexMessageActions);
   private readonly notifyMessage = inject(NzMessageService);
 
-  private get messaging():
-    | {
-        unreadMessages: () => UnreadMessageBrief[];
-        loadUnreadMessages: () => Promise<UnreadMessageBrief[]>;
-        markMessagesRead: (messageIds: string[], userId: string) => Promise<boolean>;
-      }
-    | undefined {
-    return (geex as Record<string, unknown>)["messaging"] as
-      | {
-          unreadMessages: () => UnreadMessageBrief[];
-          loadUnreadMessages: () => Promise<UnreadMessageBrief[]>;
-          markMessagesRead: (messageIds: string[], userId: string) => Promise<boolean>;
-        }
-      | undefined;
+  private get messaging(): MessagingModule | undefined {
+    return geex.messaging;
   }
 
   constructor() {
     super();
-    this.orgs$ = geex.identity.orgs;
-    this.userData$ = geex.authentication.user;
     this.nodes$ = computed(() => {
-      let userData = this.userData$();
+      const userData = this.userData$();
       if (userData == undefined) {
         return [];
       }
-      let orgs = userData.orgs.concat(userData.orgs.selectMany(x => x.allParentOrgs as any)).distinctBy(x => x.code);
-      let data = orgs.map(x => ({
+      const orgs = userData.orgs.flatMap(org => [org, ...org.allParentOrgs]).distinctBy(org => org.code);
+      const data = orgs.map(x => ({
         code: x.code,
         name: x.name,
         expanded: x.code.lastIndexOf(".") == -1,
@@ -286,6 +248,7 @@ export class MyProfilePage extends RoutedComponent<{}> {
   }
 
   handleCancel(): void {
+    if (this.mutation.pending()) return;
     this.confirmPassword = undefined;
     this.data.originPassword = undefined;
     this.data.newPassword = undefined;
@@ -311,16 +274,20 @@ export class MyProfilePage extends RoutedComponent<{}> {
   }
 
   handleTokenModalCancel(): void {
+    if (this.mutation.pending()) return;
     this.isTokenModalVisible$.set(false);
     this.generatedToken$.set("");
     this.tokenExpireDays$.set(30);
   }
 
-  copyToken() {
+  async copyToken(): Promise<void> {
     const token = this.generatedToken$();
-    if (token) {
-      navigator.clipboard.writeText(token);
+    if (!token) return;
+    try {
+      await navigator.clipboard.writeText(token);
       this.msgSrv.success(this.I18N.Identity.profile.tokenCopied);
+    } catch {
+      this.msgSrv.error(this.I18N.Identity.profile.tokenCopyFailed);
     }
   }
 
@@ -332,6 +299,8 @@ export class MyProfilePage extends RoutedComponent<{}> {
     this.unreadLoading.set(true);
     try {
       await messaging.loadUnreadMessages();
+    } catch {
+      this.notifyMessage.error(this.I18N.Messaging.unreadFailed);
     } finally {
       this.unreadLoading.set(false);
     }
@@ -345,7 +314,8 @@ export class MyProfilePage extends RoutedComponent<{}> {
 
   async markUnreadRead(): Promise<void> {
     const messaging = this.messaging;
-    const ids = this.unreadSelectedIds();
+    const available = new Set(this.unreadMessages().map(message => message.id));
+    const ids = this.unreadSelectedIds().filter(id => available.has(id));
     const userId = geex.authentication.user()?.id;
     if (!messaging || !ids.length || !userId) {
       return;
@@ -355,7 +325,7 @@ export class MyProfilePage extends RoutedComponent<{}> {
     this.unreadSelectedIds.set([]);
   }
 
-  async executeMessageAction(key: string, item: UnreadMessageBrief): Promise<void> {
+  async executeMessageAction(key: string, item: MessagingMessage): Promise<void> {
     try {
       if (await this.messageActions.execute(key, item, geex.authentication.user()?.id)) return;
     } catch { }

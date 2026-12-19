@@ -27,10 +27,6 @@ export type deleteOrgResult = { __typename?: 'Mutation', deleteOrg?: boolean | n
 
 export type OrgBrief = { __typename?: 'Org', code: string, tenantCode?: string | null, name: string, orgType: Types.OrgTypeEnum, parentOrgCode: string, id: string };
 
-export type OrgDetail = { __typename?: 'Org', code: string, tenantCode?: string | null, name: string, orgType: Types.OrgTypeEnum, parentOrgCode: string, id: string, allSubOrgs: Array<{ __typename?: 'Org', name: string, code: string }>, directSubOrgs: Array<{ __typename?: 'Org', name: string, code: string }> };
-
-export type OrgRecursiveParent = { __typename?: 'Org', parentOrg: { __typename?: 'Org', code: string, tenantCode?: string | null, name: string, orgType: Types.OrgTypeEnum, parentOrgCode: string, id: string, parentOrg: { __typename?: 'Org', code: string, tenantCode?: string | null, name: string, orgType: Types.OrgTypeEnum, parentOrgCode: string, id: string, parentOrg: { __typename?: 'Org', code: string, tenantCode?: string | null, name: string, orgType: Types.OrgTypeEnum, parentOrgCode: string, id: string, parentOrg: { __typename?: 'Org', code: string, tenantCode?: string | null, name: string, orgType: Types.OrgTypeEnum, parentOrgCode: string, id: string, parentOrg: { __typename?: 'Org', code: string, tenantCode?: string | null, name: string, orgType: Types.OrgTypeEnum, parentOrgCode: string, id: string, parentOrg: { __typename?: 'Org', code: string, tenantCode?: string | null, name: string, orgType: Types.OrgTypeEnum, parentOrgCode: string, id: string, parentOrg: { __typename?: 'Org', code: string, tenantCode?: string | null, name: string, orgType: Types.OrgTypeEnum, parentOrgCode: string, id: string, parentOrg: { __typename?: 'Org', code: string, tenantCode?: string | null, name: string, orgType: Types.OrgTypeEnum, parentOrgCode: string, id: string, parentOrg: { __typename?: 'Org', code: string, tenantCode?: string | null, name: string, orgType: Types.OrgTypeEnum, parentOrgCode: string, id: string, parentOrg: { __typename?: 'Org', code: string, tenantCode?: string | null, name: string, orgType: Types.OrgTypeEnum, parentOrgCode: string, id: string } } } } } } } } } } };
-
 export type updateOrgVariables = Types.Exact<{
   request: Types.UpdateOrgRequest;
 }>;
@@ -67,53 +63,6 @@ export const OrgBrief = gql`
   id
 }
     ` as unknown as DocumentNode<OrgBrief, unknown>;
-export const OrgDetail = gql`
-    fragment OrgDetail on Org {
-  ...OrgBrief
-  allSubOrgs {
-    name
-    code
-  }
-  directSubOrgs {
-    name
-    code
-  }
-}
-    ${OrgBrief}` as unknown as DocumentNode<OrgDetail, unknown>;
-export const OrgRecursiveParent = gql`
-    fragment OrgRecursiveParent on Org {
-  parentOrg {
-    ...OrgBrief
-    parentOrg {
-      ...OrgBrief
-      parentOrg {
-        ...OrgBrief
-        parentOrg {
-          ...OrgBrief
-          parentOrg {
-            ...OrgBrief
-            parentOrg {
-              ...OrgBrief
-              parentOrg {
-                ...OrgBrief
-                parentOrg {
-                  ...OrgBrief
-                  parentOrg {
-                    ...OrgBrief
-                    parentOrg {
-                      ...OrgBrief
-                    }
-                  }
-                }
-              }
-            }
-          }
-        }
-      }
-    }
-  }
-}
-    ${OrgBrief}` as unknown as DocumentNode<OrgRecursiveParent, unknown>;
 export const orgs = gql`
     query orgs($filter: IOrgFilterInput, $skip: Int = 0, $take: Int = 999) {
   orgs(skip: $skip, take: $take, filter: $filter) {

@@ -7,7 +7,6 @@ import {
   FormControl,
   FormGroup,
   FormArray,
-  TypedFormGroup,
   ValueOrTypedAbstractControl,
 } from "@angular/forms";
 import {
@@ -23,6 +22,8 @@ import {
 } from "@angular/router";
 import * as _ from "lodash-es";
 import { Observable } from "rxjs";
+import type { GeexTypedFormGroup } from "../delon/types";
+import { withChanges } from "./form-changes";
 
 function getResolvedUrl(this: ActivatedRouteSnapshot): string {
   return (this as any)["_routerState"].url;
@@ -110,7 +111,7 @@ declare module "@angular/forms" {
     [key in keyof T]: FormControl<T[key]> | ValueOrTypedAbstractControl<T[key]>;
   };
   export interface FormBuilder {
-    build<T>(controls: ValueOrTypedAbstractControl<T>, options?: AbstractControlOptions | null): TypedFormGroup<T>;
+    build<T>(controls: ValueOrTypedAbstractControl<T>, options?: AbstractControlOptions | null): GeexTypedFormGroup<T>;
   }
 }
 
@@ -145,7 +146,6 @@ FormBuilder.prototype.build = function <T>(
   this: FormBuilder,
   controls: ValueOrTypedAbstractControl<T>,
   options?: AbstractControlOptions | null,
-): TypedFormGroup<T> {
-  let updated = transformObjectToForm(this, controls, options ?? {});
-  return updated as TypedFormGroup<T>;
+): GeexTypedFormGroup<T> {
+  return withChanges<T>(transformObjectToForm(this, controls, options ?? {}));
 };

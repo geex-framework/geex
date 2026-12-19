@@ -1,5 +1,7 @@
 ﻿using System.Linq;
 using Geex.Extensions.Authentication;
+using Geex.Extensions.MultiTenant.Api;
+using Geex.MultiTenant;
 using MongoDB.Entities.Interceptors;
 
 namespace Geex.Extensions.Identity.Core
@@ -9,9 +11,14 @@ namespace Geex.Extensions.Identity.Core
     /// </summary>
     public class OrgDataFilter : ExpressionDataFilter<IOrgFilteredEntity>
     {
-        public OrgDataFilter(ICurrentUser currentUser) : base(PredicateBuilder.New<IOrgFilteredEntity>(entity => currentUser.UserId == GeexConstants.SuperAdminId || entity.OrgCode == null || (currentUser.GetOrgCodes().Contains(entity.OrgCode))), null)
+        public OrgDataFilter(ICurrentUser currentUser, LazyService<ICurrentTenant> tenant)
+            : base(PredicateBuilder.New<IOrgFilteredEntity>(entity =>
+                entity.OrgCode == null || VisibleCodes(currentUser, tenant.Value).Contains(entity.OrgCode)), null)
         {
-
         }
+
+        private static string[] VisibleCodes(ICurrentUser user, ICurrentTenant? tenant)
+            => (user.ClaimsIdentity?.FindTenantCode() ?? "") == (tenant?.Code ?? "")
+                ? user.GetOrgCodes() ?? [] : [];
     }
 }

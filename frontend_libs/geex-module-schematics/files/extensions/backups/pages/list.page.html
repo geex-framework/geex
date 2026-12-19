@@ -64,9 +64,9 @@
   </div>
   <st class="backup-table-scroll" data-testid="backup-table" [loading]="loading()" [total]="total()" [data]="layout.tableRows()" [pi]="pageIndex" [ps]="pageSize"
     [columns]="layout.tableColumns()" [multiSort]="false" [page]="{ total: I18N.Geex.pagination, front: false, showSize: true, toTop: false }"
-    [scroll]="{ x: '1205px' }" [trackBy]="trackBackup" [noResult]="empty" (change)="layout.onChange($event)">
+    [responsive]="false" [widthMode]="{ type: 'strict' }" [scroll]="layout.tableScroll()" [trackBy]="trackBackup" [noResult]="empty" (change)="layout.onChange($event)">
     <ng-template st-row="database" let-item>
-      <strong class="database-name" [attr.data-backup-id]="item.id" [attr.data-testid]="'backup-row-' + item.id">{{ item.databaseName }}</strong>
+      <strong class="database-name" [title]="item.databaseName" [attr.data-backup-id]="item.id" [attr.data-testid]="'backup-row-' + item.id">{{ item.databaseName }}</strong>
     </ng-template>
     <ng-template st-row="source" let-item>{{ sourceLabel(item.source) }}</ng-template>
     <ng-template st-row="status" let-item>
@@ -77,11 +77,11 @@
     </ng-template>
     <ng-template st-row="scheduled" let-item><span class="timestamp">{{ item.scheduledAt | date:'yyyy-MM-dd HH:mm:ss' }}</span></ng-template>
     <ng-template st-row="execution" let-item>
-      <div class="timestamp"><span class="secondary">{{ text.startedAt }}</span> {{ item.startedAt | date:'MM-dd HH:mm:ss' }}</div>
-      <div class="timestamp secondary">{{ text.finishedAt }} {{ item.finishedAt ? (item.finishedAt | date:'MM-dd HH:mm:ss') : '—' }}</div>
+      <span class="timestamp"><span class="secondary">{{ text.startedAt }}</span> {{ item.startedAt | date:'MM-dd HH:mm:ss' }}</span>
+      <span class="timestamp secondary">{{ text.finishedAt }} {{ item.finishedAt ? (item.finishedAt | date:'MM-dd HH:mm:ss') : '—' }}</span>
     </ng-template>
     <ng-template st-row="archive" let-item>
-      @if (item.file) { <span>{{ formatSize(item.file.fileSize) }}</span><div class="secondary">{{ text.archiveFormat }}</div> }
+      @if (item.file) { <span>{{ formatSize(item.file.fileSize) }}</span><span class="secondary">{{ text.archiveFormat }}</span> }
       @else { <span class="secondary">{{ item.status === 'Expired' ? text.archiveRemoved : '—' }}</span> }
     </ng-template>
     <ng-template st-row="actions" let-item>

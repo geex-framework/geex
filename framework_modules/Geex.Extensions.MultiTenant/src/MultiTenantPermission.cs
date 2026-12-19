@@ -1,11 +1,11 @@
-using System;
+using Geex.MultiTenant;
 
 namespace Geex.Extensions.MultiTenant.Api
 {
     public class MultiTenantPermission : AppPermission<MultiTenantPermission>
     {
         /// <inheritdoc />
-        public MultiTenantPermission(string value) : base($"{typeof(MultiTenantPermission).DomainName()}_{value}")
+        public MultiTenantPermission(string value) : base($"{TenantPermissions.ManagementModule}_{value}")
         {
         }
 

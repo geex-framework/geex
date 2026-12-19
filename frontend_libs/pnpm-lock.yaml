@@ -684,9 +684,6 @@ importers:
       '@geexcode/geex-extensions-authentication-wechat':
         specifier: workspace:*
         version: link:../geex-extensions-authentication-wechat
-      '@geexcode/geex-extensions-identity':
-        specifier: workspace:*
-        version: link:../geex-extensions-identity
       angular-oauth2-oidc:
         specifier: ^20.0.2
         version: 20.0.3(@angular/common@20.3.0(@angular/core@20.3.0(@angular/compiler@20.3.0)(rxjs@7.8.2))(rxjs@7.8.2))(@angular/core@20.3.0(@angular/compiler@20.3.0)(rxjs@7.8.2))

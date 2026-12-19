@@ -34,6 +34,8 @@ function run(tree, input = spec) {
 test("installs a single business menu, protected children, operations and the host module", async () => {
   const tree = await run(host());
   assert.match(tree.readText("server/Acme.Core/Core.Module.cs"), /typeof\(global::Acme.Inventory.Core.InventoryModule\)/);
+  assert.match(tree.readText(`${server}/Gql/Product.Mutation.cs`),
+    /GetById\(request\.Id\)\s*\?\? throw new BusinessException\(GeexExceptionType\.NotFound\)/);
   assert.match(tree.readText(`${server}/Acme.Inventory.Core.csproj`), /Geex.Common" Version="11.0.0"/);
   const registry = tree.readText(`${root}/module-registry.ts`);
   assert.equal(registry.match(/inventory\.menuContribution/g).length, 1);
@@ -52,9 +54,12 @@ test("installs a single business menu, protected children, operations and the ho
   assert.ok(edit.includes("params.id ? this.labels.editTitle : this.labels.createTitle"));
   const markup = tree.readText(root + "/inventory/pages/edit.page.html");
   assert.match(edit, /this\.title\.set\(item\.name \|\| item\.id\)/);
-  assert.ok(markup.includes('<edit-page-layout [title]="entity ? labels.editTitle : labels.createTitle"'));
+  assert.ok(markup.includes('<edit-page-layout #editor [title]="entity ? labels.editTitle : labels.createTitle"'));
   assert.ok(markup.includes('[recordName]="entity ? title() : null"'));
-  assert.match(markup, /\(save\)="submit\(\)"/);
+  assert.ok(markup.includes('[form]="entityForm" [saveAction]="save" (saved)="onSaved()"'));
+  assert.ok(markup.includes('(ngSubmit)="editor.submit()"'));
+  assert.match(markup, /\(back\)="close\(\)"/);
+  assert.doesNotMatch(markup, /fixedActions|<footer-toolbar/);
   assert.doesNotMatch(markup, /<nz-card|nzLayout="vertical"/);
   assert.ok(edit.includes("Validators.pattern(/\\S/)"));
   for (const file of tree.files.filter(file => file.endsWith(".ts"))) {
@@ -63,15 +68,233 @@ test("installs a single business menu, protected children, operations and the ho
   }
 });
 
-test("aligns generated identifiers, quantities and flags without changing their displayed values", async () => {
+async function productEditor() {
+  const code = { ...name, name: "Code", edit: "omit" };
+  const tree = await run(host(), { ...spec, fields: [name, { ...amount, create: "required" }, code] });
+  const source = tree.readText(root + "/inventory/pages/edit.page.ts");
+  const editor = source.slice(source.indexOf("function editable"), source.indexOf("@Component"))
+    + source.slice(source.indexOf("export class ProductEditPage"));
+  const script = ts.transpileModule(editor, {
+    compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 },
+  }).outputText;
+  class FormControl {
+    constructor(value, validators) { this.value = value; this.setValidators(validators); }
+    setValidators(validators) { this.validator = validators?.length ? validators : null; }
+    updateValueAndValidity() {}
+  }
+  const sandbox = {
+    exports: {}, RoutedEditComponent: class { can() { return true; } }, AppPermission: new Proxy({}, { get: (_, key) => key }), FormControl, Validators: { required: "required", pattern: String },
+    createProduct: "create", editProduct: "edit", productById: "byId",
+    changedFields: (original, current) => Object.fromEntries(Object.entries(current).filter(([k, v]) => original[k] !== v)),
+  };
+  require("node:vm").runInNewContext(script, sandbox);
+  const page = new sandbox.exports.ProductEditPage();
+  const params = {}, saved = { id: "1", name: "First", amount: 10, code: "A", revision: "" };
+  let title, bound = 0;
+  Object.assign(page, {
+    I18N: { Inventory: { createTitle: "New" }, Geex: { http: { status: { 404: "Missing", 409: "Conflict" }, unknown: "Failed" } } },
+    params: () => params, title: { set: name => title = name },
+    fb: { build: controls => {
+      const form = {
+        controls, valid: true, updateValueAndValidity() {},
+        get value() { return Object.fromEntries(Object.entries(controls).map(([key, c]) => [key, c.value])); },
+        getChanges(project) { return sandbox.changedFields(project(this.original), project(this.value)); },
+      };
+      form.original = form.value;
+      return form;
+    } },
+    bindForm: form => {
+      page.entityForm = form;
+      if (!page.entity) for (const key of Object.keys(form.controls)) form.controls[key].value = saved[key];
+      bound++;
+    },
+    msgSrv: { success() {} },
+    apollo: { query: () => ({ firstValuePromise: async () => ({ data: { productById: { ...saved, revision: "r1" } } }) }) },
+    mutation: { pending: () => false, run: async () => {
+      return { createProduct: { ...saved }, editProduct: { ...saved, name: "Second" } };
+    } },
+  });
+  return { page, params, saved, tree, title: () => title, bound: () => bound };
+}
+
+async function saveRecord(page) {
+  const form = page.entityForm;
+  const confirmed = await page.save(form);
+  if (confirmed) form.original = form.value;
+  return confirmed;
+}
+
+test("only full record access can edit after a confirmed create if navigation was blocked", async () => {
+  for (const extra of [[], ["inventory_query_product"], ["inventory_mutation_editProduct"], ["inventory_mutation_editProduct", "inventory_query_product"]]) {
+    const { page, params, tree, saved } = await productEditor();
+    const writes = [], reads = [];
+    const canEdit = extra.length === 2;
+    page.can = permission => permission === "inventory_mutation_createProduct" || extra.includes(permission);
+    await page.onRouted(params);
+    const html = tree.readText(root + "/inventory/pages/edit.page.html");
+    assert.ok(html.includes('[form]="entityForm" [saveAction]="save" (saved)="onSaved()"'));
+    assert.ok(html.includes('(ngSubmit)="editor.submit()"'));
+    const pending = Promise.withResolvers();
+    page.mutation.run = (op, input) => { writes.push([op, input]); return op === "create" ? pending.promise : { editProduct: saved }; };
+    page.apollo.query = () => {
+      reads.push("read");
+      return { firstValuePromise: async () => ({ data: { productById: { ...saved, revision: "r1" } } }) };
+    };
+    const saving = saveRecord(page);
+    assert.equal(page.entity, undefined);
+    pending.resolve({ createProduct: saved });
+    assert.equal(await saving, true);
+    assert.equal(page.entity.id, "1");
+    await saveRecord(page);
+    assert.deepEqual(reads, canEdit ? ["read"] : []);
+    assert.deepEqual(writes.map(([op]) => op), canEdit ? ["create", "edit"] : ["create"]);
+  }
+});
+
+test("a successful save refreshes the record title and edit rules before any later submission", async () => {
+  const { page, params, tree, title, bound } = await productEditor();
+  await page.onRouted(params);
+  assert.ok(page.entityForm.controls.amount.validator);
+  await saveRecord(page);
+  assert.equal(title(), "First");
+  assert.equal(page.entityForm.controls.amount.validator, null);
+  assert.equal(page.entityForm.controls.code.validator, null);
+  assert.equal(page.entityForm.controls.name.value, "First");
+  page.entityForm.controls.name.value = "Second";
+  assert.equal(bound(), 1);
+  await saveRecord(page);
+  assert.equal(title(), "Second");
+  assert.equal(bound(), 1);
+  assert.match(tree.readText(root + "/inventory/pages/edit.page.html"), /@if \(!entity\).*<nz-form-item>.*code/);
+});
+
+test("a retained editor reads the committed revision only before its next edit", async () => {
+  const { page, params, saved } = await productEditor();
+  const writes = [], reads = [];
+  let stored;
+  page.apollo.query = options => {
+    reads.push([options.query, options.variables.id, options.fetchPolicy]);
+    return { firstValuePromise: async () => ({ data: { productById: stored } }) };
+  };
+  page.mutation.run = async (op, { request }) => {
+    writes.push([op, { ...request }]);
+    const result = { ...saved, ...stored, ...request };
+    stored = { ...result, revision: "r" + writes.length };
+    return { createProduct: result, editProduct: result };
+  };
+  await page.onRouted(params);
+  await saveRecord(page);
+  assert.equal(page.entity.id, saved.id);
+  assert.deepEqual(reads, []);
+  page.entityForm.controls.name.value = "Second";
+  page.entityForm.controls.amount.value = null;
+  await saveRecord(page);
+  assert.deepEqual(writes[1], ["edit", { id: "1", revision: "r1", name: "Second", amount: null }]);
+  page.entityForm.controls.amount.value = 0;
+  await saveRecord(page);
+  assert.deepEqual(writes[2], ["edit", { id: "1", revision: "r2", amount: 0 }]);
+  assert.deepEqual(reads, [["byId", "1", "no-cache"], ["byId", "1", "no-cache"]]);
+
+  params.id = "1";
+  await page.onRouted(params);
+  stored = { ...stored, revision: "concurrent" };
+  await saveRecord(page);
+  assert.equal(writes[3][1].revision, "r3", "the first edit uses the routed detail's original version");
+  assert.equal(reads.length, 3);
+});
+
+test("a failed or conflicting read keeps the created record and form values for retry", async () => {
+  const { page, params, saved } = await productEditor();
+  await page.onRouted(params);
+  await saveRecord(page);
+  const form = page.entityForm, writes = [], messages = [];
+  form.controls.name.value = "Next edit";
+  page.msgSrv.error = text => messages.push(text);
+  page.mutation.run = async (op, { request }) => { writes.push([op, request.revision]); };
+  const current = { ...saved, revision: "r1" };
+  for (const item of [new Error("forbidden"), null, saved, { ...current, code: "B" }, { ...current, amount: 0 }]) {
+    page.apollo.query = () => ({ firstValuePromise: async () => {
+      if (item instanceof Error) throw item;
+      return { data: { productById: item } };
+    } });
+    await saveRecord(page);
+    assert.deepEqual(writes, []);
+    assert.equal(page.entity.id, "1");
+    assert.equal(page.entityForm, form);
+    assert.equal(form.controls.name.value, "Next edit");
+  }
+  assert.deepEqual(messages, ["Missing", "Failed", "Conflict", "Conflict"]);
+  page.apollo.query = () => ({ firstValuePromise: async () => ({ data: { productById: current } }) });
+  await saveRecord(page);
+  assert.deepEqual(writes, [["edit", "r1"]]);
+});
+
+test("keeps text search distinct from zero and false in direct links and older filter sections", async () => {
+  const active = { ...name, name: "Active", type: "bool" };
+  const file = root + "/inventory/pages/list.page.ts";
+  const complete = { ...spec, fields: [name, amount, active] };
+  const current = (await run(host(), complete)).readText(file);
+  assert.match(current, /name: \{ position: "queryParams", default: null, type: "string" \}/);
+  for (const key of ["amount", "active"]) {
+    assert.ok(current.includes(`${key}: { position: "queryParams", default: null }`));
+    assert.ok(current.includes(`${key}: params.${key} ?? undefined,`));
+  }
+  const tree = await run(host(), { ...spec, fields: [name, amount] });
+  tree.overwrite(file, tree.readText(file)
+    .replace(', type: "string"', ''));
+  assert.equal((await run(tree, complete)).readText(file), current);
+});
+
+test("sizes generated values and uses the localized boolean column and strict list query", async () => {
   const quantity = { ...amount, name: "Quantity", type: "int" };
   const active = { ...name, name: "Active", type: "bool" };
   const tree = await run(host(), { ...spec, fields: [name, amount, quantity, active] });
   const list = tree.readText(root + "/inventory/pages/list.page.ts");
-  assert.match(list, /index: "name" }/);
-  assert.match(list, /index: "amount", className: "text-right" }/);
-  assert.match(list, /index: "quantity", className: "text-right" }/);
-  assert.match(list, /index: "active", className: "text-center" }/);
+  assert.match(list, /width: 180, fixed: "left", index: "name" }/);
+  assert.match(list, /width: 144, index: "amount", className: "text-right" }/);
+  assert.match(list, /width: 120, index: "quantity", className: "text-right" }/);
+  assert.match(list, /width: 104, index: "active", type: "yn", className: "text-center"/);
+  assert.match(list, /query: listQuery,[^\n]*errorPolicy: "none"/);
+});
+
+test("keeps nullable flags blank instead of displaying a negative value", async () => {
+  const active = { ...amount, name: "Active", type: "bool" };
+  const list = (await run(host(), { ...spec, fields: [name, active] })).readText(root + "/inventory/pages/list.page.ts");
+  assert.match(list, /format: row => row\.active == null \? "" : row\.active \? this\.labels\.yes : this\.labels\.no/);
+});
+
+test("upgrades original boolean columns without taking ownership of customized formatting", async () => {
+  const file = root + "/inventory/pages/list.page.ts";
+  const active = { ...name, name: "Active", type: "bool" };
+  const init = { ...spec, fields: [name, active] };
+  const extended = { ...spec, fields: [...init.fields, amount] };
+  for (const width of [true, false]) {
+    const tree = await run(host(), init);
+    const source = tree.readText(file).replace(', type: "yn"', "");
+    const legacy = width ? source : source.replace(/, width: \d+(?:, fixed: "left")?, index:/g, ", index:");
+    tree.overwrite(file, legacy);
+    assert.match((await run(tree, extended)).readText(file), /index: "active", type: "yn"/);
+  }
+  const custom = await run(host(), init);
+  custom.overwrite(file, custom.readText(file).replace('type: "yn"', 'format: row => String(row.active)'));
+  await assert.rejects(run(custom, extended), /Local changes.*<geex:columns>/);
+});
+
+test("extends untouched pre-width list columns and protects a customized layout", async () => {
+  const file = root + "/inventory/pages/list.page.ts";
+  const extended = { ...spec, fields: [name, amount] };
+  const tree = await run(host());
+  const source = tree.readText(file);
+  const legacy = source.replace(', width: 180, fixed: "left"', "");
+  assert.notEqual(legacy, source);
+  tree.overwrite(file, legacy + "\n// custom action\n");
+  const updated = (await run(tree, extended)).readText(file);
+  assert.match(updated, /width: 180, fixed: "left", index: "name"/);
+  assert.match(updated, /width: 144, index: "amount"/);
+  assert.match(updated, /custom action/);
+  const custom = await run(host());
+  custom.overwrite(file, source.replace("width: 180", "width: 230"));
+  await assert.rejects(run(custom, extended), /Local changes.*<geex:columns>/);
 });
 
 test("appending fields preserves business code and synchronizes query, display, clear and create-only inputs", async () => {
@@ -95,6 +318,71 @@ test("appending fields preserves business code and synchronizes query, display, 
   for (const file of result.files) assert.equal(again.readText(file), result.readText(file), file);
 });
 
+test("keeps entity inputs plain and binds only GraphQL references to the entity in the consuming namespace", async () => {
+  for (const entity of ["Inventory", "Type", "Task"]) {
+    const tree = await run(host(), { ...spec, entity });
+    for (const kind of ["Create", "Edit", "Query"]) {
+      const request = tree.readText(server + "/Abstractions/Requests/" + kind + entity + ".Request.cs");
+      assert.doesNotMatch(request, /IRequest|MediatX|\.Entities\./);
+      assert.ok(request.includes("public sealed partial record " + kind + entity + "Request"));
+    }
+    for (const file of ["Gql/" + entity + ".Query.cs", "Gql/" + entity + ".Mutation.cs"]) {
+      const source = tree.readText(server + "/" + file);
+      const binding = "using " + entity + " = global::Acme.Inventory.Core.Entities." + entity + ";";
+      assert.ok(source.includes("namespace Acme.Inventory.Core.Gql;\n\n" + binding), file);
+      if (file.endsWith(".Mutation.cs")) assert.match(source, /using Acme\.Inventory\.Core\.Entities;/);
+    }
+  }
+});
+
+test("appending string titles matches a fresh editor and upgrades only the original unmarked title", async () => {
+  const file = root + "/inventory/pages/edit.page.ts";
+  const title = { ...name, name: "Title", create: "optional", edit: "clearable" };
+  const initial = { ...spec, fields: [amount] };
+  const withTitle = { ...spec, fields: [amount, title] };
+  const both = { ...spec, fields: [amount, title, name] };
+  const fresh = await run(host(), both);
+  const expected = fresh.readText(file);
+  assert.match(expected, /this\.title\.set\(item\.name \|\| item\.title \|\| item\.id\)/);
+  for (const mode of ["generated", "legacy", "custom"]) {
+    let tree = await run(host(), initial);
+    if (mode !== "generated") {
+      const source = tree.readText(file).replace(/^ *\/\/ <\/?geex:recordName>\n/gm, "");
+      tree.overwrite(file, mode === "custom" ? source.replace("this.title.set(item.id)", "this.title.set(display(item))") : source);
+    }
+    tree = await run(tree, withTitle);
+    if (mode !== "custom") assert.match(tree.readText(file), /this\.title\.set\(item\.title \|\| item\.id\)/);
+    tree = await run(tree, both);
+    if (mode === "custom") assert.match(tree.readText(file), /this\.title\.set\(display\(item\)\)/);
+    else assert.equal(tree.readText(file), expected);
+    assert.equal((await run(tree, both)).readText(file), tree.readText(file));
+  }
+});
+
+test("updates only unmodified creation controls when extending an editor", async () => {
+  const file = root + "/inventory/pages/edit.page.html";
+  const code = { ...name, name: "Code", edit: "omit" };
+  const next = { ...spec, fields: [name, code, amount] };
+  const expected = (await run(host(), next)).readText(file);
+  for (const custom of [false, true]) {
+    const tree = await run(host(), { ...spec, fields: [name, code] });
+    const old = tree.readText(file);
+    tree.overwrite(file, custom ? old.replace("<nz-form-item>", "<nz-form-item class=\"local\">") : old);
+    if (custom) await assert.rejects(run(tree, next), /Local changes/);
+    else assert.equal((await run(tree, next)).readText(file), expected);
+  }
+});
+
+test("refuses to partially apply fields over a customized generated record name", async () => {
+  const file = root + "/inventory/pages/edit.page.ts";
+  const tree = await run(host(), { ...spec, fields: [amount] });
+  tree.overwrite(file, tree.readText(file).replace("this.title.set(item.id)", "this.title.set(display(item))"));
+  const snapshot = () => tree.files.filter(f => f !== "/contract.json").map(f => [f, tree.readText(f)]);
+  const original = snapshot();
+  await assert.rejects(run(tree, { ...spec, fields: [amount, name] }), /edit\.page\.ts.*recordName/);
+  assert.deepEqual(snapshot(), original);
+});
+
 test("reports a conflict in a later file without partially updating the server", async () => {
   const tree = await run(host());
   const html = `${root}/inventory/pages/edit.page.html`;
@@ -114,13 +402,91 @@ test("rejects invalid names, missing semantics and duplicate fields before regis
   }
 });
 
+test("rejects host operation and fragment collisions before registering the module", async () => {
+  for (const [file, text, key] of [
+    [root + "/identity/graphql/user.operations.gql", "query productById { viewer { id } }", "operation productById"],
+    [root + "/identity/graphql/edit.gql", "mutation editProduct { updateViewer { id } }", "operation editProduct"],
+    ["client/admin/ClientApp/src/app/shared/graphql/fragments.graphql", "fragment ProductBrief on User { id }", "fragment ProductBrief"],
+  ]) {
+    const tree = host();
+    tree.create(file, text);
+    const registry = tree.readText(root + "/module-registry.ts");
+    await assert.rejects(run(tree), e => e.message.includes("GraphQL " + key) && e.message.includes(file));
+    assert.equal(tree.readText(root + "/module-registry.ts"), registry);
+    assert.equal(tree.exists(".geex/business/inventory.json"), false);
+    assert.equal(tree.exists(root + "/inventory/graphql/operations.gql"), false);
+    assert.equal(tree.exists(server + "/Gql/Product.Mutation.cs"), false);
+  }
+});
+
+test("keeps operation and fragment namespaces separate when checking a host", async () => {
+  const tree = host();
+  tree.create(root + "/identity/other.gql", "fragment product on User { id } query ProductBrief { viewer { ...product } }");
+  tree.create(root + "/identity/blank.gql", "# fragment ProductBrief on User { id }");
+  const initial = await run(tree);
+  const next = await run(initial, { ...spec, fields: [name, amount] });
+  assert.match(next.readText(root + "/inventory/graphql/operations.gql"), /amount/);
+});
+
+test("keeps GraphQL names unique across modules and the input separate from the manifest", async () => {
+  const tree = await run(host());
+  const registry = root + "/module-registry.ts";
+  const before = tree.readText(registry);
+  for (const entity of ["Product", "ProductById", "CreateProduct", "EditProduct"]) {
+    await assert.rejects(run(tree, { ...spec, module: "Catalog", entity }), /GraphQL operation .*Catalog.*Inventory/);
+    assert.equal(tree.readText(registry), before);
+    assert.equal(tree.exists(".geex/business/catalog.json"), false);
+    assert.equal(tree.exists(root + "/catalog/index.ts"), false);
+  }
+  for (const contract of [".geex/business/inventory.json", "./.geex/business/inventory.json"]) {
+    await assert.rejects(runner.runSchematic("generate", { contract }, tree), /separate input contract/);
+  }
+  const catalog = await run(tree, { ...spec, module: "Catalog", entity: "CatalogItem" });
+  const extended = await run(catalog, { ...spec, fields: [name, amount] });
+  assert.match(extended.readText(registry), /catalog\.menuContribution/);
+  assert.match(extended.readText(server + "/Entities/Product.cs"), /Amount/);
+});
+
+test("rejects C# record collisions before initial generation or an incremental change", async () => {
+  for (const field of ["Clone", "EqualityContract", "Equals", "GetHashCode", "PrintMembers", "ToString",
+    "CreateProductRequest", "EditProductRequest", "QueryProductRequest"]) {
+    const input = { ...spec, fields: [name, { ...amount, name: field }] };
+    for (const tree of [host(), await run(host())]) {
+      const files = () => {
+        const content = {};
+        tree.visit(file => { if (file !== "/contract.json") content[file] = tree.readText(file); });
+        return content;
+      };
+      const before = files();
+      await assert.rejects(run(tree, input), new RegExp(field + ".*request record"));
+      assert.deepEqual(files(), before);
+    }
+  }
+});
+
+test("only rejects a type name on fields that belong to that request", async () => {
+  const tree = await run(host(), { ...spec, fields: [
+    name, { ...amount, name: "EditProductRequest", edit: "omit" },
+    { ...amount, name: "QueryProductRequest", filter: false }, { ...amount, name: "GetType" },
+  ] });
+  const request = kind => tree.readText(`${server}/Abstractions/Requests/${kind}Product.Request.cs`);
+  assert.match(request("Create"), /EditProductRequest \{ get;/);
+  assert.match(request("Edit"), /QueryProductRequest \{ get;/);
+  assert.doesNotMatch(request("Query"), / QueryProductRequest \{ get;/);
+});
+
 test("rejects generated name collisions before writing and allows contextual TypeScript names", async () => {
   for (const [input, conflict] of [
     [{ module: "Default" }, /Default.*default/],
+    [{ module: "Locale" }, /conflicting binding locale/],
     [{ entity: "Class" }, /Class.*class/],
     [{ entity: "Edit" }, /Edit.*member/],
     [{ fields: [{ ...name, name: "Pi" }] }, /Pi.*pagination/],
     [{ fields: [{ ...name, name: "Ps" }] }, /Ps.*pagination/],
+    [{ fields: [{ ...amount, name: "Sort" }] }, /Sort.*sort/],
+    ...["Checked", "Disabled", "Expand", "ShowExpand", "ClassName"].map(key => [
+      { fields: [{ ...name, name: key, filter: false }, amount] }, new RegExp(key + ".*STData"),
+    ]),
   ]) {
     const tree = host();
     const sources = () => {
@@ -133,7 +499,15 @@ test("rejects generated name collisions before writing and allows contextual Typ
     assert.deepEqual(sources(), previous);
     assert.doesNotMatch(tree.readText("server/Acme.Core/Core.Module.cs"), /Inventory/);
   }
-  const result = await run(host(), { ...spec, entity: "Type", fields: [name, { ...amount, name: "Pi", filter: false }] });
+  const result = await run(host(), {
+    ...spec, entity: "Type",
+    fields: [
+      name, { ...amount, name: "Pi", filter: false }, { ...amount, name: "Sort", filter: false },
+      { ...name, name: "Checked", list: false }, { ...name, name: "Disabled", list: false },
+    ],
+  });
+  assert.match(result.readText(`${root}/inventory/pages/list.page.ts`), /index: "sort"/);
+  assert.match(result.readText(`${root}/inventory/pages/edit.page.ts`), /disabled: new FormControl/);
   assert.match(result.readText(`${root}/inventory/pages/list.page.ts`), /index: "pi"/);
 });
 
@@ -146,9 +520,14 @@ test("extension page editors share the generated layout and preserve their actio
     const template = fs.readFileSync(path.join(dir, file), "utf8");
     assert.match(template, /<edit-page-layout\b/, file);
     assert.match(template, /\(back\)=/, file);
-    assert.match(template, /\(save\)=/, file);
-    if (file.startsWith("approval-flows/")) assert.match(template, /\[fixedActions\]="true"/, file);
-    if (file.startsWith("settings/")) assert.match(template, /<button editActions\b[^>]*\(click\)="resetValue\(\)"/, file);
+    assert.match(template, /\[form\]=/, file);
+    assert.match(template, /\[saveAction\]="save"/, file);
+    assert.match(template, /\(saved\)=/, file);
+    assert.doesNotMatch(template, /fixedActions|<footer-toolbar/, file);
+    if (file.startsWith("settings/")) {
+      const actions = template.match(/<ng-container editActions>([\s\S]*?)<\/ng-container>/)?.[1] ?? "";
+      assert.match(actions, /<button\b[^>]*\(click\)="resetValue\(\)"/, file);
+    }
   }
 });
 
@@ -172,6 +551,14 @@ test("checks actual generated business bindings even when both permission names 
     return checks[0];
   };
   assert.equal(inspect().ok, true, inspect().message);
+  const duplicate = path.join(dir, ".geex/business/catalog.json");
+  fs.writeFileSync(duplicate, JSON.stringify({ ...spec, module: "Catalog" }));
+  const diagnostics = [];
+  checkModules({ root: dir, admin, manifest: {} }, (id, ok, message) => {
+    if (!ok && id.startsWith("business.")) diagnostics.push(message);
+  });
+  assert.ok(diagnostics.some(message => /GraphQL operation product conflicts/.test(message)));
+  fs.unlinkSync(duplicate);
   const module = root + "/inventory/";
   const key = "inventory_mutation_createProduct";
   for (const [file, old, wrong, expected] of [
@@ -201,7 +588,7 @@ test("checks actual generated business bindings even when both permission names 
   }
 });
 
-test("Page and optional nullable values use distinct query, draft and form bindings", async () => {
+test("Page and optional nullable values use typed query and edit bindings", async () => {
   const tree = await run(host(), {
     ...spec, entity: "Page", fields: [name, { ...name, name: "Comment", create: "optional", filter: false }],
   });
@@ -211,8 +598,8 @@ test("Page and optional nullable values use distinct query, draft and form bindi
   assert.match(list, /query: listQuery/);
   assert.match(list, /this.tabs.open\(/);
   const edit = tree.readText(pages + "edit.page.ts");
-  assert.match(edit, /this.draft.save\(/);
-  assert.match(edit, /changedFields\(editable\(original\), editable\(value\)\)/);
+  assert.match(edit, /save = async \(form: GeexTypedFormGroup<FormValue>\)/);
+  assert.match(edit, /form\.getChanges\(editable\)/);
   assert.match(edit, /item\?\.comment != null \? \[Validators.required/);
   assert.match(tree.readText(pages + "edit.page.html"), /nzRequired\]="entity\?\.comment != null"/);
 });

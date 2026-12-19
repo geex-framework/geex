@@ -54,6 +54,12 @@ try {
       $entries = @($manifest.main, $manifest.module, $manifest.typings, $manifest.schematics)
       if ($manifest.bin -is [System.Collections.IDictionary]) { $entries += @($manifest.bin.Values) }
       elseif ($manifest.bin) { $entries += $manifest.bin }
+      if ($manifest.name -eq '@geexcode/geex-module-schematics') {
+        $entries += @('bin/skills.mjs', 'bin/skill-source.mjs', 'files/skills/catalog.json')
+        $entries += Get-ChildItem -LiteralPath 'files/skills' -File -Recurse | ForEach-Object {
+          [IO.Path]::GetRelativePath($package.path, $_.FullName).Replace('\', '/')
+        }
+      }
       if ($manifest.exports) {
         $collect = {
           param($value)

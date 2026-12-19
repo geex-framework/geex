@@ -1,6 +1,8 @@
 using System.Linq;
 using System.Threading.Tasks;
+using Geex.Extensions.Authentication;
 using Geex.Extensions.Identity;
+using Geex.Extensions.MultiTenant.Core.Aggregates.Tenants;
 using Geex.Extensions.MultiTenant.Api;
 using Geex.Extensions.MultiTenant.Core;
 using Geex.Gql.Types;
@@ -17,6 +19,7 @@ namespace Geex.Extensions.MultiTenant.Gql.Schemas
         /// <inheritdoc />
         protected override void Configure(IObjectTypeDescriptor<TenantQuery> descriptor)
         {
+            descriptor.Field(x => x.Tenant(default!)).Authorize(MultiTenantPermission.TenantPermission.Query);
             descriptor.Field(x => x.Tenants())
                 .UseOffsetPaging()
                 .UseFiltering()
@@ -39,6 +42,15 @@ namespace Geex.Extensions.MultiTenant.Gql.Schemas
         {
             var result = await _uow.Request(new QueryRequest<ITenant>());
             return result;
+        }
+
+        public async Task<TenantPermissionEditor> TenantPermissionOptions(string? code)
+        {
+            await _uow.RequirePermission(code == null
+                ? MultiTenantPermission.TenantPermission.Create : MultiTenantPermission.TenantPermission.Edit);
+            var tenant = code == null ? null : _uow.Query<Tenant>().FirstOrDefault(x => x.Code == code)
+                ?? throw new BusinessException(GeexExceptionType.NotFound, message: $"租户不存在[{code}]");
+            return TenantPermissionEditor.Read(_uow, tenant);
         }
 
         public TenantImpact TenantImpact(string code)

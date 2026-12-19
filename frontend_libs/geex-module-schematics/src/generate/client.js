@@ -6,10 +6,16 @@ function section(name, lines, indent = "  ", marker = "//") {
 
 const tsType = f => ({ decimal: "number", int: "number", bool: "boolean", string: "string" })[f.type];
 
-function listColumn(field) {
+function listColumn(field, index) {
+  const width = { string: 180, decimal: 144, int: 120, bool: 104 }[field.type];
+  const fixed = index === 0 && field.type === "string" ? ', fixed: "left"' : "";
   const alignment = { number: "text-right", boolean: "text-center" }[tsType(field)];
   const style = alignment ? `, className: "${alignment}"` : "";
-  return `{ title: this.labels.fields.${field.key}, index: "${field.key}"${style} },`;
+  const boolean = field.type === "bool" ? ', type: "yn"' : "";
+  const format = boolean && (field.create === "optional" || field.edit === "clearable")
+    ? `, format: row => row.${field.key} == null ? "" : row.${field.key} ? this.labels.yes : this.labels.no`
+    : "";
+  return `{ title: this.labels.fields.${field.key}, width: ${width}${fixed}, index: "${field.key}"${boolean}${style}${format} },`;
 }
 
 function control(field, filter) {
@@ -20,7 +26,8 @@ function control(field, filter) {
 }
 
 exports.clientFiles = ({ module: M, entity: E, alias, operation: op, fields, route, title }) => {
-  const recordField = ["name", "title"].find(key => fields.some(f => f.key === key && f.type === "string"));
+  const recordFields = ["name", "title"].filter(key => fields.some(f => f.key === key && f.type === "string"));
+  const recordName = [...recordFields, "id"].map(key => "item." + key).join(" || ");
   const filter = fields.filter(f => f.filter);
   const edit = fields.filter(f => f.edit !== "omit");
   const list = fields.filter(f => f.list);
@@ -122,7 +129,7 @@ export class ${E}ListPage extends RoutedListComponent<Params, ${E}Brief> {
   override routeParamsMappings: RouteParamsMappings<Params> = {
     pi: { position: "queryParams", default: 1 },
     ps: { position: "queryParams", default: 10 },
-${section("params", filter.map(f => `${f.key}: { position: "queryParams", default: null },`), "    ")}
+${section("params", filter.map(f => `${f.key}: { position: "queryParams", default: null${f.type === "string" ? ', type: "string"' : ""} },`), "    ")}
   };
   override columns = computed<STColumn<${E}Brief>[]>(() => [
 ${section("columns", list.map(listColumn), "    ")}
@@ -141,7 +148,7 @@ ${section("columns", list.map(listColumn), "    ")}
 ${section("request", filter.map(f => `${f.key}: params.${f.key} ?? undefined,`), "      ")}
     };
     const page = await this.apollo.query({
-      query: listQuery, fetchPolicy: "no-cache",
+      query: listQuery, fetchPolicy: "no-cache", errorPolicy: "none",
       variables: { request, skip: (params.pi! - 1) * params.ps!, take: params.ps! },
     }).firstValuePromise();
     return page.data.${op};
@@ -179,8 +186,8 @@ ${section("filters", filter.map(f => `<nz-form-item><nz-form-label>{{ labels.fie
   const normalize = f => f.type === "string" ? `value.${f.key}?.trim() || null` : `value.${f.key} ?? null`;
   result["pages/edit.page.ts"] = `import { Component } from "@angular/core";
 import { FormControl, Validators } from "@angular/forms";
-import { changedFields, EditPageLayoutComponent, RoutedEditComponent, type RouteParamsMappings } from "@geexcode/geex-angular";
-import type { Create${E}Request, Edit${E}Request } from "@/gql";
+import { changedFields, EditPageLayoutComponent, type GeexTypedFormGroup, RoutedEditComponent, type RouteParamsMappings } from "@geexcode/geex-angular";
+import { AppPermission, type Create${E}Request, type Edit${E}Request } from "@/gql";
 import { SharedModule } from "@/shared/shared.module";
 import { ${op}ById, create${E}, edit${E}, type ${E}Detail } from "../graphql/operations.gql";
 
@@ -200,57 +207,111 @@ export class ${E}EditPage extends RoutedEditComponent<Params, ${E}Detail, FormVa
   get labels() { return this.I18N.${M}; }
   override routeParamsMappings: RouteParamsMappings<Params> = { id: { position: "pathParams" } };
 
+  protected get canEditRecord(): boolean {
+    return this.can(${permissions.read}) && this.can(${permissions.edit});
+  }
+
+  private needsRevision = false;
+
+  private async readRecord(id: string) {
+    const result = await this.apollo.query({
+      query: ${op}ById, variables: { id }, fetchPolicy: "no-cache", errorPolicy: "none",
+    }).firstValuePromise();
+    if (result?.error) throw result.error;
+    return result?.data?.${op}ById;
+  }
+
   override async onRouted(params: Params) {
     this.title.set(params.id ? this.labels.editTitle : this.labels.createTitle);
-    const item = params.id ? (await this.apollo.query({
-      query: ${op}ById, variables: { id: params.id }, fetchPolicy: "no-cache",
-    }).firstValuePromise()).data.${op}ById : undefined;
+    const item = params.id ? await this.readRecord(params.id) : undefined;
     if (params !== this.params()) return;
     if (params.id && !item) return this.close();
+    this.showRecord(item);
+  }
+
+  private showRecord(item: ${E}Detail | undefined, form?: GeexTypedFormGroup<FormValue>) {
+    // A mutation returns its detail before the transaction assigns the committed revision.
+    this.needsRevision = !!form;
     this.entity = item;
-    if (item) this.title.set(${recordField ? `item.${recordField} || ` : ""}item.id);
-    this.bindForm(this.fb.build({
+${section("recordName", [`if (item) this.title.set(${recordName});`], "    ")}
+    const controls = {
 ${section("controls", fields.map(f => {
     const validator = f.type === "string" ? "[Validators.required, Validators.pattern(/\\S/)]" : "[Validators.required]";
     const when = required(f, "item");
     return `${f.key}: new FormControl<${tsType(f)} | null>(item?.${f.key} ?? null${when === "true" ? ", " + validator : when === "false" ? "" : ", " + when + " ? " + validator + " : []"}),`;
   }), "      ")}
-    }));
+    };
+    if (!form) return this.bindForm(this.fb.build(controls));
+
+    // If navigation is cancelled, use the saved record's edit rules for the next submit.
+    for (const key of Object.keys(controls) as (keyof FormValue)[]) {
+      const field = form.controls[key];
+      field.setValidators(controls[key].validator);
+      field.updateValueAndValidity({ onlySelf: true, emitEvent: false });
+    }
+    form.updateValueAndValidity({ emitEvent: false });
   }
 
-  async submit() {
-    if (!this.entityForm?.valid || this.mutation.pending()) return;
-    await this.draft.save(async (value, original) => {
-      const id = this.entity?.id;
-      if (id) {
-        const request: Edit${E}Request = {
-          id, revision: this.entity!.revision,
-          ...changedFields(editable(original), editable(value)),
-        };
-        const result = await this.mutation.run(edit${E}, { request }, data => data.edit${E}?.id === id);
-        if (!result) return false;
-        this.entity = result.edit${E};
-      } else {
-        const request: Create${E}Request = {
-${section("create", fields.map(f => `${f.key}: (${normalize(f)})${f.create === "required" ? "!" : ""},`), "          ")}
-        };
-        const result = await this.mutation.run(create${E}, { request }, data => !!data.create${E}?.id);
-        if (!result) return false;
-        this.entity = result.create${E};
-      }
-      this.msgSrv.success(this.labels.saved);
-      return true;
-    }, this.fallbackUrl);
+  private async revisionFor(item: ${E}Detail) {
+    if (!this.needsRevision) return item.revision;
+    let current: ${E}Detail | null | undefined;
+    try {
+      current = await this.readRecord(item.id);
+    } catch {
+      // The Apollo error link reports query and transport failures.
+      return;
+    }
+    if (item !== this.entity) return;
+    const http = this.I18N.Geex.http;
+    if (!current?.revision) {
+      this.msgSrv.error(current ? http.unknown : http.status[404]);
+      return;
+    }
+    if (Object.keys(changedFields(current, item)).some(key => key !== "revision")) {
+      this.msgSrv.error(http.status[409]);
+      return;
+    }
+    this.entity = current;
+    this.needsRevision = false;
+    return current.revision;
   }
+
+  readonly save = async (form: GeexTypedFormGroup<FormValue>): Promise<boolean> => {
+    const item = this.entity;
+    if (item?.id ? !this.canEditRecord : !this.can(${permissions.create})) return false;
+    if (item?.id) {
+      const { id } = item;
+      const revision = await this.revisionFor(item);
+      if (!revision || form !== this.entityForm) return false;
+      const request: Edit${E}Request = {
+        id, revision,
+        ...form.getChanges(editable),
+      };
+      const result = await this.mutation.run(edit${E}, { request }, data => data.edit${E}?.id === id);
+      if (!result) return false;
+      if (form === this.entityForm) this.showRecord(result.edit${E}, form);
+    } else {
+      const value = form.value;
+      const request: Create${E}Request = {
+${section("create", fields.map(f => `${f.key}: (${normalize(f)})${f.create === "required" ? "!" : ""},`), "        ")}
+      };
+      const result = await this.mutation.run(create${E}, { request }, data => !!data.create${E}?.id);
+      if (!result) return false;
+      if (form === this.entityForm) this.showRecord(result.create${E}, form);
+    }
+    this.msgSrv.success(this.labels.saved);
+    return true;
+  };
 }`;
   result["pages/edit.page.html"] = `@if (entityForm) {
-  <edit-page-layout [title]="entity ? labels.editTitle : labels.createTitle" [recordName]="entity ? title() : null"
-                    [disabled]="!entityForm.valid" [saving]="draft.pending()"
-                    [backText]="labels.back" [saveText]="labels.save" (back)="close()" (save)="submit()">
-    <form nz-form autocomplete="off" [formGroup]="entityForm" (ngSubmit)="submit()">
+  <edit-page-layout #editor [title]="entity ? labels.editTitle : labels.createTitle" [recordName]="entity ? title() : null"
+                    [form]="entityForm" [saveAction]="save" (saved)="onSaved()"
+                    [backText]="labels.back" [saveText]="labels.save" (back)="close()">
+    <form nz-form autocomplete="off" [formGroup]="entityForm" (ngSubmit)="editor.submit()">
 ${section("controls", fields.map(f => {
+    const createOnly = f.edit === "omit";
     const row = `<nz-form-item><nz-form-label [nzRequired]="${required(f, "entity")}">{{ labels.fields.${f.key} }}</nz-form-label><nz-form-control>${control(f, false)}</nz-form-control></nz-form-item>`;
-    return f.edit === "omit" ? `@if (!entity) { ${row} }` : row;
+    return createOnly ? `@if (!entity) { ${row} }` : row;
   }), "      ", "<!--")}
     </form>
   </edit-page-layout>

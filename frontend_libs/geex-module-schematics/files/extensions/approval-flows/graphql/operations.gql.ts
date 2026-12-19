@@ -60,7 +60,7 @@ export type deleteApprovalFlowTemplateVariables = Types.Exact<{
 }>;
 
 
-export type deleteApprovalFlowTemplateResult = { __typename?: 'Mutation', deleteApprovalFlowTemplate: boolean };
+export type deleteApprovalFlowTemplateResult = { __typename?: 'Mutation', deleteApprovalFlowTemplate?: boolean | null };
 
 export type approvalFlowByIdVariables = Types.Exact<{
   id: Types.Scalars['String']['input'];

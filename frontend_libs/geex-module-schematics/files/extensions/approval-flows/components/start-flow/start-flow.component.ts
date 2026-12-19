@@ -1,6 +1,6 @@
 import { ChangeDetectorRef, Component, inject, Injectable, OnInit, ViewChild } from "@angular/core";
 import { FormControl, FormGroup, Validators } from "@angular/forms";
-import { GEEX_I18N, GeexMutation } from "@geexcode/geex-angular";
+import { GEEX_I18N, GeexMutation, requireListPage } from "@geexcode/geex-angular";
 import { Apollo } from "apollo-angular";
 import { NzEmptyModule } from "ng-zorro-antd/empty";
 import { NzMessageService } from "ng-zorro-antd/message";
@@ -45,19 +45,21 @@ export class StartApprovalFlowService {
   readonly I18N = inject(GEEX_I18N);
   private readonly modal = inject(NzModalService);
   open(context: StartApprovalFlowContext = {}): NzModalRef {
-    return this.modal.create({
+    return this.modal.create<StartApprovalFlowComponent>({
       nzTitle: context.title ?? this.I18N.ApprovalFlows.start.open,
       nzContent: StartApprovalFlowComponent,
       nzData: context,
       nzWidth: 920,
       nzFooter: null,
       nzMaskClosable: false,
+      nzOnCancel: component => !component.saving(),
     });
   }
 }
 
 @Component({
   selector: "approval-start-flow",
+  host: { "[inert]": "saving()" },
   standalone: true,
   imports: [SharedModule, NzStepsModule, NzResultModule, NzEmptyModule, NzRadioModule, NzPaginationModule, ApprovalDynamicFormComponent],
   template: `
@@ -204,13 +206,19 @@ export class StartApprovalFlowComponent implements OnInit {
       const result = await this.apollo
         .query({
           query: approvalFlowTemplates,
+          errorPolicy: "none",
           variables: { request: { name: this.search || null, tag: this.tag || null }, skip: (this.page - 1) * 10, take: 10 },
           fetchPolicy: "no-cache",
         })
         .firstValuePromise();
       if (sequence !== this.loadSequence) return;
-      this.templates = (result.data.approvalFlowTemplate?.items ?? []).filter((x): x is ApprovalFlowTemplateDetail => !!x);
-      this.total = result.data.approvalFlowTemplate?.totalCount ?? 0;
+      const page = requireListPage(result.data.approvalFlowTemplate);
+      this.templates = page.items.filter((x): x is ApprovalFlowTemplateDetail => !!x);
+      this.total = page.totalCount;
+    } catch {
+      if (sequence !== this.loadSequence) return;
+      this.templates = [];
+      this.selectedId = undefined;
     } finally {
       if (sequence === this.loadSequence) this.loading = false;
       this.cdr.markForCheck();
@@ -218,10 +226,13 @@ export class StartApprovalFlowComponent implements OnInit {
   }
 
   async next(): Promise<void> {
-    if (!this.selectedId) return;
+    const id = this.selectedId;
+    if (!id || this.step !== 0 || this.loading) return;
+    const sequence = ++this.loadSequence;
     const result = await this.apollo
-      .query({ query: approvalFlowTemplateById, variables: { id: this.selectedId }, fetchPolicy: "no-cache" })
+      .query({ query: approvalFlowTemplateById, variables: { id }, fetchPolicy: "no-cache", errorPolicy: "none" })
       .firstValuePromise();
+    if (sequence !== this.loadSequence || id !== this.selectedId) return;
     const template = result.data.approvalFlowTemplateById;
     if (!template) {
       this.message.error(this.I18N.ApprovalFlows.start.missing);

@@ -1,3 +1,4 @@
+using Geex.Extensions.Identity.Core.Entities;
 using Geex.Extensions.ApprovalFlows;
 using Geex.Extensions.ApprovalFlows.Core.Entities;
 using Geex.Extensions.ApprovalFlows.Core.EventHandlers;
@@ -10,14 +11,265 @@ using Geex.Extensions.Messaging.Core.Entities;
 using Geex.MultiTenant;
 using Microsoft.Extensions.DependencyInjection;
 using Shouldly;
+using MediatX;
+using Volo.Abp.DependencyInjection;
 
 namespace Geex.Tests.FeatureTests;
+
+public sealed class ApprovalFinishFailure : IEventHandler<ApprovalFlowFinishEvent>, ITransientDependency
+{
+    public Task Handle(ApprovalFlowFinishEvent eventData, CancellationToken cancellationToken)
+        => eventData.ApprovalFlow.Name == nameof(ApprovalFinishFailure)
+            ? Task.FromException(new InvalidOperationException(nameof(ApprovalFinishFailure)))
+            : Task.CompletedTask;
+}
 
 [Collection(nameof(TestsCollection))]
 public class ApprovalFlowsApiTests : TestsBase
 {
     public ApprovalFlowsApiTests(TestApplicationFactory factory) : base(factory)
     {
+    }
+
+    [Theory]
+    [InlineData("creator")]
+    [InlineData("approver")]
+    [InlineData("cc")]
+    [InlineData("template")]
+    [InlineData("empty")]
+    [InlineData("valid")]
+    public async Task FlowRequiresCurrentTenantMembershipForCreatorAndParticipants(string role)
+    {
+        var tenant = $"flow_{Guid.NewGuid():N}";
+        using var scope = RootService.CreateScope();
+        using var current = scope.ServiceProvider.GetRequiredService<ICurrentTenant>().Change(tenant);
+        var work = scope.ServiceProvider.GetRequiredService<IUnitOfWork>();
+        var creator = work.Create(new CreateUserRequest { Username = tenant, IsEnable = true, Password = "Password123!" });
+        var auditor = work.Create(new CreateUserRequest { Username = tenant + "b", IsEnable = true, Password = "Password123!" });
+        await work.SaveChanges();
+        var user = scope.ServiceProvider.GetRequiredService<ICurrentUser>();
+        using var actor = user.Change(role switch { "creator" => GeexConstants.SuperAdminId, "empty" => "", _ => creator.Id });
+        if (role == "template")
+        {
+            Should.Throw<Volo.Abp.UserFriendlyException>(() => new ApprovalFlowTemplate(new CreateApprovalFlowTemplateRequest
+            {
+                Name = tenant, ApprovalFlowNodeTemplates =
+                    [new ApprovalFlowNodeTemplateData { Name = "Review", AuditUserId = GeexConstants.SuperAdminId }]
+            }, work));
+            return;
+        }
+        var request = new CreateApprovalFlowRequest
+        {
+            Name = tenant, Nodes = [new ApprovalFlowNodeData
+            {
+                Name = "Review",
+                AuditUserId = role == "approver" ? GeexConstants.SuperAdminId : auditor.Id,
+                CarbonCopyUserIds = role == "cc" ? [GeexConstants.SuperAdminId] : []
+            }]
+        };
+        if (role != "valid")
+        {
+            Should.Throw<Volo.Abp.UserFriendlyException>(() => new ApprovalFlow(request, work));
+            return;
+        }
+
+        var flow = new ApprovalFlow(request, work);
+        await flow.Start();
+        await work.SaveChanges();
+        using (user.Change(auditor.Id))
+        {
+            await flow.ActiveNode!.Approve("Approved");
+            await work.SaveChanges();
+        }
+        using var read = RootService.CreateScope();
+        using var sameTenant = read.ServiceProvider.GetRequiredService<ICurrentTenant>().Change(tenant);
+        var stored = read.ServiceProvider.GetRequiredService<IUnitOfWork>().Query<ApprovalFlow>().Single(x => x.Id == flow.Id);
+        stored.Status.ShouldBe(ApprovalFlowStatus.Finished);
+        stored.CreatorUserId.ShouldBe(creator.Id);
+    }
+
+    [Fact]
+    public async Task SwitchedAdministratorUsesTheSameOrganizationFilter()
+    {
+        var tenant = $"org_{Guid.NewGuid():N}";
+        string id;
+        using (var scope = RootService.CreateScope())
+        {
+            using var active = scope.ServiceProvider.GetRequiredService<ICurrentTenant>().Change(tenant);
+            var work = scope.ServiceProvider.GetRequiredService<IUnitOfWork>();
+            var member = work.Create(new CreateUserRequest { Username = tenant, IsEnable = true, Password = "Password123!" });
+            await work.SaveChanges();
+            using var actor = scope.ServiceProvider.GetRequiredService<ICurrentUser>().Change(member.Id);
+            var flow = new ApprovalFlow(new CreateApprovalFlowRequest
+            {
+                Name = tenant, Nodes = [new ApprovalFlowNodeData { Name = "Review", AuditUserId = member.Id }]
+            }, work) { OrgCode = "outside" };
+            id = flow.Id;
+            await work.SaveChanges();
+        }
+        using var read = RootService.CreateScope();
+        using var sameTenant = read.ServiceProvider.GetRequiredService<ICurrentTenant>().Change(tenant);
+        using var admin = read.ServiceProvider.GetRequiredService<ICurrentUser>().Change(GeexConstants.SuperAdminId);
+        var query = read.ServiceProvider.GetRequiredService<IUnitOfWork>().Query<ApprovalFlow>();
+        query.Any(x => x.Id == id).ShouldBeFalse();
+    }
+
+    [Fact]
+    public async Task ApprovalTemplatesAreScopedToTheTenantAndVisibleOrganizations()
+    {
+        var tenant = $"flow_{Guid.NewGuid():N}";
+        var code = "Review";
+        using var setup = RootService.CreateScope();
+        using var origin = setup.ServiceProvider.GetRequiredService<ICurrentTenant>().Change(tenant);
+        var work = setup.ServiceProvider.GetRequiredService<IUnitOfWork>();
+        work.Attach(new Org(code, "审核部"));
+        var owner = work.Create(new CreateUserRequest { Username = tenant, Password = "Password123!", OrgCodes = [code] });
+        var peer = work.Create(new CreateUserRequest { Username = tenant + "b", Password = "Password123!" });
+        await work.SaveChanges();
+        using var writer = setup.ServiceProvider.GetRequiredService<ICurrentUser>().Change(owner.Id);
+        SetClaims(setup, tenant, code);
+        var shared = work.Create(Definition(null));
+        var restricted = work.Create(Definition(code));
+        await work.SaveChanges();
+
+        using (var read = RootService.CreateScope())
+        using (read.ServiceProvider.GetRequiredService<ICurrentTenant>().Change(tenant))
+        using (read.ServiceProvider.GetRequiredService<ICurrentUser>().Change(owner.Id))
+        {
+            SetClaims(read, tenant, code);
+            var source = read.ServiceProvider.GetRequiredService<IUnitOfWork>();
+            source.Query<ApprovalFlowTemplate>().Count(x => x.Name == tenant).ShouldBe(2);
+            var mismatch = FromTemplate(restricted.Id);
+            mismatch.OrgCode = "Other";
+            Should.Throw<Volo.Abp.UserFriendlyException>(() => new ApprovalFlow(mismatch, source));
+            var flow = new ApprovalFlow(FromTemplate(restricted.Id), source);
+            flow.OrgCode.ShouldBe(code);
+        }
+        using (var other = RootService.CreateScope())
+        using (other.ServiceProvider.GetRequiredService<ICurrentTenant>().Change(tenant))
+        using (other.ServiceProvider.GetRequiredService<ICurrentUser>().Change(peer.Id))
+        {
+            SetClaims(other, tenant);
+            var source = other.ServiceProvider.GetRequiredService<IUnitOfWork>();
+            var visible = source.Query<ApprovalFlowTemplate>().Where(x => x.Name == tenant).Single();
+            visible.Id.ShouldBe(shared.Id);
+            Should.Throw<Volo.Abp.UserFriendlyException>(() => new ApprovalFlow(FromTemplate(restricted.Id), source));
+            Should.Throw<Volo.Abp.UserFriendlyException>(() => new ApprovalFlowTemplate(Definition(code), source));
+            Should.Throw<Volo.Abp.UserFriendlyException>(() => visible.Edit(new EditApprovalFlowTemplateRequest
+            {
+                Id = visible.Id, Name = tenant, OrgCode = code, ApprovalFlowNodeTemplates = Definition(code).ApprovalFlowNodeTemplates
+            }));
+            visible.OrgCode.ShouldBeNull();
+        }
+
+        using var admin = SuperAdminClient;
+        var (pages, _) = await admin.PostGqlRequest("""
+            query($name: String!, $id: String!) {
+              approvalFlowTemplate(request: {name: $name}) { totalCount }
+              approvalFlowTemplateById(id: $id) { id }
+            }
+            """, new { name = tenant, id = shared.Id });
+        pages["errors"].ShouldBeNull();
+        pages["data"]!["approvalFlowTemplate"]!["totalCount"]!.GetValue<int>().ShouldBe(0);
+        pages["data"]!["approvalFlowTemplateById"].ShouldBeNull();
+        var (deleted, _) = await admin.PostGqlRequest(
+            "mutation($id: String!) { deleteApprovalFlowTemplate(ids: [$id]) }", new { id = shared.Id }, ignoreError: true);
+        deleted["errors"].ShouldNotBeNull();
+        admin.DefaultRequestHeaders.Add("__tenant", tenant);
+        var (inside, _) = await admin.PostGqlRequest("""
+            query($name: String!) { approvalFlowTemplate(request: {name: $name}) { items { id } } }
+            """, new { name = tenant });
+        inside["errors"].ShouldBeNull();
+        inside["data"]!["approvalFlowTemplate"]!["items"]!.AsArray().Single()!["id"]!.GetValue<string>().ShouldBe(shared.Id);
+
+        CreateApprovalFlowTemplateRequest Definition(string? org) => new()
+        {
+            Name = tenant, OrgCode = org, Description = "Review",
+            ApprovalFlowNodeTemplates = [new ApprovalFlowNodeTemplateData { Name = "Review", AuditUserId = owner.Id }]
+        };
+        CreateApprovalFlowRequest FromTemplate(string id) => new()
+        {
+            TemplateId = id, Name = tenant, Nodes = [new ApprovalFlowNodeData { Name = "Review" }]
+        };
+
+        static void SetClaims(IServiceScope scope, string tenantCode, params string[] orgs)
+        {
+            var claims = orgs.Select(org => new System.Security.Claims.Claim(GeexClaimType._Org, org))
+                .Append(new System.Security.Claims.Claim(GeexClaimType._Tenant, tenantCode));
+            ((CurrentUser)scope.ServiceProvider.GetRequiredService<ICurrentUser>())._claimsIdentity = new(claims, "Test");
+        }
+    }
+
+    [Fact]
+    public async Task TemplateDeletionRollsBackWhenLaterMutationFails()
+    {
+        using var setup = RootService.CreateScope();
+        var work = setup.ServiceProvider.GetRequiredService<IUnitOfWork>();
+        var template = work.Create(new CreateApprovalFlowTemplateRequest
+        {
+            Name = "退回测试", Description = "删除后出错",
+            ApprovalFlowNodeTemplates = [new ApprovalFlowNodeTemplateData { Name = "审核", AuditUserId = GeexConstants.SuperAdminId }]
+        });
+        await work.SaveChanges();
+        using var client = SuperAdminClient;
+        var (data, _) = await client.PostGqlRequest("""
+            mutation($id: String!) {
+              deleteApprovalFlowTemplate(ids: [$id])
+              createOrg(request: { code: "", name: "无效" }) { id }
+            }
+            """, new { id = template.Id }, ignoreError: true);
+        data["errors"]!.ToString().ShouldContain("createOrg");
+        using (var read = RootService.CreateScope())
+            read.ServiceProvider.GetRequiredService<IUnitOfWork>().Query<ApprovalFlowTemplate>().Any(x => x.Id == template.Id).ShouldBeTrue();
+
+        await client.PostGqlRequest("mutation($id: String!) { deleteApprovalFlowTemplate(ids: [$id]) }", new { id = template.Id });
+        using var check = RootService.CreateScope();
+        check.ServiceProvider.GetRequiredService<IUnitOfWork>().Query<ApprovalFlowTemplate>().Any(x => x.Id == template.Id).ShouldBeFalse();
+    }
+
+    [Fact]
+    public async Task AssociatedApprovalRollsBackWhenFinishEventFails()
+    {
+        string flowId;
+        string nodeId;
+        string entityId;
+        using (var setup = ScopedService.CreateScope())
+        {
+            using var actor = setup.ServiceProvider.GetRequiredService<ICurrentUser>().Change(GeexConstants.SuperAdminId);
+            var work = setup.ServiceProvider.GetRequiredService<IUnitOfWork>();
+            var entity = work.Attach(new LifecycleApprovalEntity());
+            entityId = entity.Id;
+            var flow = new ApprovalFlow(new CreateApprovalFlowRequest
+            {
+                Name = nameof(ApprovalFinishFailure),
+                AssociatedEntityId = entity.Id,
+                AssociatedEntityType = LifecycleAssociatedEntityType.Lifecycle,
+                Nodes = [new ApprovalFlowNodeData { Name = "Review", AuditUserId = GeexConstants.SuperAdminId }],
+            }, work);
+            await flow.Start();
+            await work.SaveChanges();
+            flowId = flow.Id;
+            nodeId = flow.ActiveNode!.Id;
+        }
+        using (var scope = ScopedService.CreateScope())
+        {
+            using var actor = scope.ServiceProvider.GetRequiredService<ICurrentUser>().Change(GeexConstants.SuperAdminId);
+            var work = scope.ServiceProvider.GetRequiredService<IUnitOfWork>();
+            await work.Query<ApprovalFlowNode>().Single(x => x.Id == nodeId).Approve("Approved");
+            var failure = await Assert.ThrowsAsync<InvalidOperationException>(() => work.SaveChanges());
+            failure.Message.ShouldBe(nameof(ApprovalFinishFailure));
+            await Assert.ThrowsAsync<InvalidOperationException>(() => work.SaveChanges());
+        }
+        using var check = ScopedService.CreateScope();
+        using var auditor = check.ServiceProvider.GetRequiredService<ICurrentUser>().Change(GeexConstants.SuperAdminId);
+        var saved = check.ServiceProvider.GetRequiredService<IUnitOfWork>();
+        var current = saved.Query<ApprovalFlow>().Single(x => x.Id == flowId);
+        current.Status.ShouldBe(ApprovalFlowStatus.Processing);
+        current.ActiveNode!.Id.ShouldBe(nodeId);
+        saved.Query<LifecycleApprovalEntity>().Single(x => x.Id == entityId).ApproveStatus.ShouldBe(ApproveStatus.Submitted);
+        saved.Query<ApprovalFlowNodeLog>().Any(x => x.ApprovalFlowNodeId == nodeId
+            && (x.LogType == ApprovalFlowNodeLogType.Approve || x.LogType == ApprovalFlowNodeLogType.FlowFinished)).ShouldBeFalse();
+        saved.Query<Message>().Any(x => x.Title.Contains(nameof(ApprovalFinishFailure)) && x.Title.Contains("审批完成")).ShouldBeFalse();
     }
 
     [Fact]
@@ -28,7 +280,7 @@ public class ApprovalFlowsApiTests : TestsBase
         {
             var uow = scope.ServiceProvider.GetRequiredService<IUnitOfWork>();
             uow.DbContext.DisableDataFilters(typeof(IOrgFilteredEntity), typeof(ITenantFilteredEntity));
-            var creator = await uow.Request(new CreateUserRequest
+            var creator = uow.Create(new CreateUserRequest
             {
                 Username = $"creator_{Guid.NewGuid():N}", IsEnable = true, Password = "Password123!"
             });

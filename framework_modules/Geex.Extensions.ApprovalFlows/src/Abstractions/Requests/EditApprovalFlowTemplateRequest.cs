@@ -1,11 +1,10 @@
 using System.Collections.Generic;
 using System.Linq;
 using Geex.Extensions.ApprovalFlows.Core.Entities;
-using MediatX;
 
 namespace Geex.Extensions.ApprovalFlows.Requests;
 
-public record EditApprovalFlowTemplateRequest : IRequest<ApprovalFlowTemplate>, IApprovalFlowTemplateDate
+public record EditApprovalFlowTemplateRequest : IApprovalFlowTemplateDate
 {
     public List<string> Tags { get; set; } = [];
     public List<ApprovalFlowFormField> FormFields { get; set; } = [];

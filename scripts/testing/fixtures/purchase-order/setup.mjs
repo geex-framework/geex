@@ -65,9 +65,9 @@ mutation ${actionName(verb)}($request: ${verb}PurchaseOrderRequest!) {
 `).join(""));
 fs.writeFileSync(client + "/pages/status.ts", source("client/status.ts"));
 patch(client + "/pages/list.page.ts", 'import { Component, computed }', 'import { statusLabel } from "./status";\nimport { Component, computed }');
-patch(client + "/pages/list.page.ts", "    // <geex:columns>", `    { title: this.labels.order.status, index: "status", className: "text-center", format: item => statusLabel[item.status] },
-    { title: this.labels.order.amount, index: "total", className: "text-right" },
-    // <geex:columns>`);
+patch(client + "/pages/list.page.ts", `    // </geex:columns>`, `    // </geex:columns>
+    { title: this.labels.order.status, index: "status", width: 124, className: "text-center", format: item => statusLabel[item.status] },
+    { title: this.labels.order.amount, index: "total", width: 144, className: "text-right" },`);
 
 // Extend an already customized order. The earlier state logic and operation selections must survive.
 generate("purchasing-note");
@@ -91,14 +91,14 @@ patch(editor, "  // <geex:fields>", "  lines: PurchaseLineInput[];\n  attachment
 patch(editor, "    // <geex:editable>", "    lines: value.lines, attachmentIds: value.attachmentIds,\n    // <geex:editable>");
 patch(editor, "imports: [SharedModule, EditPageLayoutComponent]", "imports: [SharedModule, EditPageLayoutComponent, GeexUploadComponent]");
 patch(editor, "  get labels()", source("client/actions.ts") + "\n  get labels()");
-patch(editor, "    this.entity = item;", `    await this.loadSuppliers("", item?.supplierId);
+patch(editor, "    this.showRecord(item);", `    await this.loadSuppliers("", item?.supplierId);
     if (params !== this.params()) return;
-    this.entity = item;`);
+    this.showRecord(item);
+    if (!this.editable) this.entityForm.disable();`);
 patch(editor, "      // <geex:controls>", `      lines: new FormControl<PurchaseLineInput[]>(item?.lines.map(({description, quantity, unitPrice}) =>
         ({ description, quantity, unitPrice })) ?? [{ description: "", quantity: 1, unitPrice: 1 }], { nonNullable: true }),
       attachmentIds: new FormControl<string[]>(item?.attachmentIds ?? [], { nonNullable: true }),
       // <geex:controls>`);
-patch(editor, "          // <geex:create>", "          lines: value.lines, attachmentIds: value.attachmentIds,\n          // <geex:create>");
-patch(editor, "    if (!this.entityForm?.valid", "    if (!this.editable || !this.validLines || !this.entityForm?.valid");
-patch(editor, "    }));\n  }", "    }));\n    if (!this.editable) this.entityForm.disable();\n  }");
+patch(editor, "        // <geex:create>", "        lines: value.lines, attachmentIds: value.attachmentIds,\n        // <geex:create>");
+patch(editor, "    const item = this.entity;", "    if (!this.editable || !this.validLines) return false;\n    const item = this.entity;");
 fs.writeFileSync(client + "/pages/edit.page.html", source("client/edit.page.html"));

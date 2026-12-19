@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Text.RegularExpressions;
+using Geex.Gql.Types.Scalars;
 
 namespace Geex.Validation;
 
@@ -90,14 +91,7 @@ public abstract partial class ValidateRule
         });
     }
 
-    private static readonly Regex ChinesePhoneRegex = new Regex(@"^1[3-9]\d{9}$", RegexOptions.Compiled);
-
-    public static ValidateRule<string> ChinesePhone()
-    {
-        return CreateRule<string>(value =>
-            !string.IsNullOrEmpty(value) &&
-            ChinesePhoneRegex.IsMatch(value));
-    }
+    public static ValidateRule<string> ChinesePhone() => CreateRule<string>(ChinesePhoneNumberType.IsValid);
 
     private static readonly Regex UrlRegex =
         new Regex(@"^https?://[^\s/$.?#].[^\s]*$", RegexOptions.Compiled | RegexOptions.IgnoreCase);

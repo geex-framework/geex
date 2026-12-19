@@ -13,8 +13,7 @@ namespace Geex.Extensions.BlobStorage.Core.Handlers
 {
     public class BlobObjectHandler :
         ICommonHandler<IBlobObject, BlobObject>,
-        IRequestHandler<CreateBlobObjectRequest, IBlobObject>,
-        IRequestHandler<DeleteBlobObjectRequest>
+        IRequestHandler<CreateBlobObjectRequest, IBlobObject>
     {
         public BlobObjectHandler(IUnitOfWork uow)
         {
@@ -26,7 +25,14 @@ namespace Geex.Extensions.BlobStorage.Core.Handlers
         public virtual async Task<IBlobObject> Handle(CreateBlobObjectRequest request, CancellationToken cancellationToken)
         {
             cancellationToken.ThrowIfCancellationRequested();
-            return Uow.Create(request);
+            if (request.IssueDownloadTicket && request.StorageType != BlobStorageType.Cache)
+                throw new InvalidOperationException("Temporary downloads require cache storage.");
+
+            var blob = Uow.Create(request);
+            if (request.IssueDownloadTicket)
+                await ((BlobObject)blob).IssueDownloadTicketAsync();
+
+            return blob;
         }
 
         public virtual Task<IQueryable<IBlobObject>> Handle(QueryRequest<IBlobObject> request, CancellationToken cancellationToken)
@@ -38,16 +44,6 @@ namespace Geex.Extensions.BlobStorage.Core.Handlers
                 blobs = blobs.Where((Expression<Func<BlobObject, bool>>)request.Filter.CastParamType<BlobObject>());
             }
             return Task.FromResult<IQueryable<IBlobObject>>(blobs);
-        }
-
-        public virtual async Task Handle(DeleteBlobObjectRequest request, CancellationToken cancellationToken)
-        {
-            var blobObjects = Uow.Query<BlobObject>().Where(x => request.Ids.Contains(x.Id)).ToList();
-
-            foreach (var blobObject in blobObjects)
-            {
-                await blobObject.DeleteAsync(cancellationToken);
-            }
         }
     }
 }

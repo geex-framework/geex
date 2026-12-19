@@ -5,6 +5,7 @@ using System.Runtime.CompilerServices;
 using Geex.Extensions.BlobStorage.Core.Entities;
 using Geex.Storage;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.AspNetCore.DataProtection;
 using MongoDB.Driver;
 using MongoDB.Driver.Core.Events;
 using MongoDB.Entities;
@@ -53,6 +54,7 @@ public sealed class BlobFixture : IAsyncLifetime
         ConfigureMap(new BlobObject.BlobObjectBsonConfig());
         ConfigureMap(new DbFile.DbFileEntityConfig());
         Services = new ServiceCollection().AddLogging()
+            .AddSingleton<IDataProtectionProvider>(new EphemeralDataProtectionProvider())
             .AddSingleton(new GeexCoreModuleOptions { ConnectionString = uri, Host = "http://localhost" })
             .AddSingleton(new BlobStorageModuleOptions { FileSystemStoragePath = BlobDirectory })
             .AddScoped<IUnitOfWork>(sp => new GeexDbContext(sp)).BuildServiceProvider();

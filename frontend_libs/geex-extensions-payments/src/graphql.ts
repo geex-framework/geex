@@ -128,7 +128,7 @@ export const GQL_CREATE_PAYMENT_REFUND: TypedDocumentNode<{ createPaymentRefund:
   }
 `;
 
-export const GQL_SYNC_PAYMENT_REFUND: TypedDocumentNode<{ syncPaymentRefund: PaymentRefundItem }, { request: { refundRequestNo: string } }> = gql`
+export const GQL_SYNC_PAYMENT_REFUND: TypedDocumentNode<{ syncPaymentRefund: PaymentRefundItem }, { request: { refundRequestNo: string; expectedId: string } }> = gql`
   mutation syncPaymentRefund($request: SyncPaymentRefundRequest!) {
     syncPaymentRefund(request: $request) {
       id

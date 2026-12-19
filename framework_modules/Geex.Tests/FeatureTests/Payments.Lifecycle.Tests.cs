@@ -117,7 +117,7 @@ public partial class PaymentsLifecycleTests(TestApplicationFactory factory) : Te
         return (payment.ClientSn, result.RefundRequestNo);
     }
 
-    private static PaymentHandler WithChannel(IServiceScope scope, Channel channel)
+    private static PaymentHandler WithChannel(IServiceScope scope, IPaymentProvider channel)
         => ActivatorUtilities.CreateInstance<PaymentHandler>(scope.ServiceProvider, (IEnumerable<IPaymentProvider>)[channel]);
 
     private sealed class Channel : IPaymentProvider

@@ -23,13 +23,14 @@ export class BlobStorageListPage extends RoutedListComponent<Params, BlobAttachm
     filterText: { position: "queryParams", default: "" },
   };
   readonly columns = computed<STColumn<BlobAttachment>[]>(() => [
-    { title: this.I18N.BlobStorage.fileName, index: "fileName" },
-    { title: this.I18N.BlobStorage.fileSize, index: "fileSize", type: "number" },
-    { title: this.I18N.BlobStorage.mimeType, index: "mimeType" },
-    { title: this.I18N.BlobStorage.storageType, index: "storageType", className: "text-center" },
+    { title: this.I18N.BlobStorage.fileName, index: "fileName", width: 236, fixed: "left" },
+    { title: this.I18N.BlobStorage.fileSize, index: "fileSize", width: 132, type: "number" },
+    { title: this.I18N.BlobStorage.mimeType, index: "mimeType", width: 260 },
+    { title: this.I18N.BlobStorage.storageType, index: "storageType", width: 128, className: "text-center" },
     { title: this.I18N.BlobStorage.createdOn, index: "createdOn", type: "date" },
     {
       title: this.I18N.BlobStorage.actions,
+      fixed: "right",
       buttons: [
         { text: this.I18N.Common.action.open, click: item => item.url && window.open(item.url, "_blank") },
         { text: this.I18N.BlobStorage.delete, type: "del", click: item => this.delete(item) },
@@ -57,7 +58,7 @@ export class BlobStorageListPage extends RoutedListComponent<Params, BlobAttachm
 
   async delete(item: BlobAttachment): Promise<void> {
     if (!(await this.mutation.run(
-      () => geex.blobStorage.delete({ request: { ids: [item.id], storageType: item.storageType } }),
+      () => geex.blobStorage.delete({ ids: [item.id] }),
       data => data.deleteBlobObject === true,
     ))) return;
     this.msgSrv.success(this.I18N.BlobStorage.deleteSuccess);

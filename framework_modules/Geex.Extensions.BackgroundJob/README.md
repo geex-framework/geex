@@ -1,14 +1,24 @@
 # 后台任务
 
+## 模块和调度开关
+
+`BackgroundJobModuleOptions.Enabled` 默认为 `true`. 设为 `false` 时, 宿主跳过任务查询/进程内调度器和所有 Cron 任务. 只需暂停定时任务时, 将 `BackgroundJobModuleOptions.Disabled` 设为 `true`, 保留进程内调度和任务查询. 这两个开关都在启动时生效. 暂停 Cron 调度期间, `AddJob<T>()` 跳过注册和表达式检查.
+
 ## 查询状态和执行历史
 
 GraphQL 字段 `jobState` 返回任务状态. 嵌套字段 `executionHistories` 按 `JobName` 查询执行时间/结果和错误信息. 使用任务管理页的普通用户或角色需要授予 `BackgroundJobPermission.QueryJobStates`, 权限值为 `BackgroundJob_query_jobState`.
+
+V11 中, 原先构造 `QueryJobExecutionHistoryRequest` 的调用方改为在 `jobState` 的 `items` 中选择 `executionHistories`. 服务端直接访问 [JobState.ExecutionHistories](src/Core/JobState.cs).
 
 匿名请求返回 HTTP 401. 已登录用户缺少有效授权时返回 HTTP 403. 权限覆盖全部任务状态和历史. Geex 的 RBAC 按操作和字段匹配授权, 配置角色时应一并检查已有的查询通配授权.
 
 在管理端打开 *后台任务*, 点击任务行的 *查看*, 在 *执行历史* 模态框内核对执行结果/起止时间/失败摘要. 点击右上角关闭按钮或按 Esc 返回原列表.
 
 有状态任务执行失败时, 基类会在新工作单元中更新执行时间和失败摘要, 保留上一次成功保存的业务状态. 摘要只显示首行, 最长 500 个 UTF-16 代码单元. 完整异常见任务日志. 存量历史无需迁移.
+
+## 定时任务并发
+
+`CronJob<T>.IsConcurrentAllowed` 控制同一实例能否重叠执行. 允许并发时, 到达下一次计划时间会启动新一轮, `IsBusy` 在最后一次执行退出后恢复为 `false`. 宿主停止时, 调度循环向各轮任务传递取消令牌并等待它们退出. `Run` 应将令牌传给可取消的异步操作.
 
 ## 提交后调度
 

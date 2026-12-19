@@ -1,4 +1,5 @@
 using Geex.Extensions.BlobStorage;
+using Geex.Extensions.BlobStorage.Core.Entities;
 using Geex.Extensions.BlobStorage.Requests;
 
 using Microsoft.Extensions.DependencyInjection;
@@ -104,7 +105,7 @@ namespace Geex.Tests.FeatureTests
             using (var deleteScope = ScopedService.CreateScope())
             {
                 var deleteUow = deleteScope.ServiceProvider.GetService<IUnitOfWork>();
-                await deleteUow.Request(new DeleteBlobObjectRequest() { Ids = [blobId], StorageType = BlobStorageType.Db });
+                await deleteUow.DeleteAsync<BlobObject>([blobId]);
                 await deleteUow.SaveChanges();
             }
 

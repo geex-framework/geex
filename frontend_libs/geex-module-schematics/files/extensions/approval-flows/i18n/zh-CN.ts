@@ -43,6 +43,7 @@ export default {
   formInvalid: "请完善表单后提交",
   orgRequired: "请选择组织",
   notFound: "未找到审批流",
+  loadFailed: "审批表单加载失败, 请返回后重试.",
   nodeTitle: "节点",
   nodeName: "节点名称",
   nodeAuditRole: "审批角色",

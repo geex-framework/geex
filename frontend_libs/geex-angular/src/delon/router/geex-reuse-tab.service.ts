@@ -63,8 +63,8 @@ export class GeexReuseTabService extends ReuseTabService {
     }
     // Delon evicts the first closable tab at its cache limit without running route guards.
     const protectedItems = this.items.filter(entry => {
-      const draft = cachedEditor(entry._handle);
-      return entry.closable && draft && (draft.pending() || draft.dirty);
+      const editor = cachedEditor(entry._handle);
+      return entry.closable && editor && (editor.saving || editor.dirty);
     });
     try {
       for (const entry of protectedItems) entry.closable = false;
@@ -95,7 +95,8 @@ export class GeexReuseTabService extends ReuseTabService {
 
   override shouldReuseRoute(future: ActivatedRouteSnapshot, current: ActivatedRouteSnapshot): boolean {
     if (future.routeConfig !== current.routeConfig) return false;
-    if (!future.component || future.routeConfig?.children || future.routeConfig?.loadChildren) return true;
+    // Angular visits the component-bearing root before it can compare any tab's leaf routes.
+    if (!future.routeConfig || !future.component || future.routeConfig.children || future.routeConfig.loadChildren) return true;
     const policy = this.policy.resolve(this.getUrl(future), future);
     return policy.reuse !== "none" && geexTabKey(this.getUrl(future), policy) === geexTabKey(this.getUrl(current), policy);
   }

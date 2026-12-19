@@ -20,6 +20,8 @@ public class TestTrackedSaveRetry
         var author = context.Attach(new Author { Name = "retry author" });
         var book = context.Attach(new Book { Title = "retry book" });
         var prepares = 0;
+        var aborted = 0;
+        context.TransactionAborted += () => aborted++;
         var committedCallbacks = 0;
         var sawSnapshots = false;
         var sawCommittedRows = false;
@@ -48,6 +50,7 @@ public class TestTrackedSaveRetry
             sawSnapshots.ShouldBeTrue();
             sawCommittedRows.ShouldBeTrue();
             context.FailuresInjected.ShouldBe(failures);
+            aborted.ShouldBe(0);
             context.Transactions.Distinct().Count().ShouldBe(failures + 1);
             result.InsertedCount.ShouldBe(2);
             result.ModifiedCount.ShouldBe(0);
@@ -70,7 +73,6 @@ public class TestTrackedSaveRetry
 
     [TestMethod]
     [DataRow("explicit", 1)]
-    [DataRow("persisting callback", 1)]
     [DataRow("entity callback", 1)]
     [DataRow("revision", 1)]
     [DataRow("retry limit", 3)]
@@ -82,8 +84,8 @@ public class TestTrackedSaveRetry
         var callbackCount = 0;
         var committedCallbacks = 0;
         context.AfterCommit(book.Id, () => { committedCallbacks++; return Task.CompletedTask; });
-        if (boundary == "persisting callback")
-            context.PersistingTransaction += _ => { callbackCount++; return Task.CompletedTask; };
+        var aborted = 0;
+        context.TransactionAborted += () => aborted++;
         var intercepted = boundary == "entity callback"
             ? context.Attach(new NoteBase { OnSaving = () => callbackCount++ }) : null;
         var revisioned = boundary == "revision" ? context.Attach(new RevisionOnlyNote()) : null;
@@ -93,7 +95,8 @@ public class TestTrackedSaveRetry
         error.HasErrorLabel("TransientTransactionError").ShouldBeTrue();
         context.Transactions.Distinct().Count().ShouldBe(attempts);
         context.FailuresInjected.ShouldBe(attempts);
-        callbackCount.ShouldBe(boundary is "entity callback" or "persisting callback" ? 1 : 0);
+        callbackCount.ShouldBe(boundary == "entity callback" ? 1 : 0);
+        aborted.ShouldBe(1);
         context.Session.IsInTransaction.ShouldBeFalse();
         committedCallbacks.ShouldBe(0);
         await Should.ThrowAsync<InvalidOperationException>(() => context.SaveChanges());

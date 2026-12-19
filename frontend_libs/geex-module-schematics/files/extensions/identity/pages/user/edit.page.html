@@ -1,7 +1,9 @@
-@if (createOrEditRequest(); as formData) {
-  <edit-page-layout [title]="id() ? I18N.Identity.user.editTitle : I18N.Identity.user.createUser" [recordName]="id() ? formData.username : null" [disabled]="mutation.pending()" [saving]="draft.pending()"
-                    (back)="close()" (save)="sf.validator() && submit()">
-    <sf #sf (formSubmit)="submit()" autocomplete="off" [schema]="schema" mode="edit" [formData]="formData" [ui]="ui" button="none" />
+@if (entityForm && createOrEditRequest(); as formData) {
+  <edit-page-layout #editor [title]="id() ? I18N.Identity.user.editTitle : I18N.Identity.user.createUser"
+                    [recordName]="id() ? formData.username : null" [form]="entityForm" [saveAction]="save"
+                    (back)="close()" (saved)="onSaved()">
+    <sf #sf (formChange)="userChanged()" (formSubmit)="editor.submit()" autocomplete="off"
+        [schema]="schema" mode="edit" [formData]="formData" [ui]="ui" button="none" />
     @if (id()) {
       <nz-alert nzShowIcon [nzType]="handover()?.length || handover() === null ? 'warning' : 'info'"
                 [nzMessage]="handoverMessage" />
@@ -22,19 +24,11 @@
       </ng-template>
     }
     <ng-container editActions>
-      @if (id()) {
+      @if (id() && can(AppPermission.identity_mutation_resetUserPassword)) {
         <button nz-button type="button" [disabled]="mutation.pending()" (click)="showModal()">
           <i nz-icon nzType="undo"></i>{{ I18N.Identity.user.resetPassword }}
         </button>
       }
     </ng-container>
-    <nz-modal [(nzVisible)]="isVisible" [nzOkLoading]="mutation.pending()"
-              [nzTitle]="I18N.Identity.user.resetPassword"
-              (nzOnOk)="handleOk()" (nzOnCancel)="handleCancel()">
-      <ng-container *nzModalContent>
-        {{ I18N.Identity.user.resetPasswordPrompt }}
-        <input nz-input [(ngModel)]="resetUserPasswordRequest.password" type="password" />
-      </ng-container>
-    </nz-modal>
   </edit-page-layout>
 }

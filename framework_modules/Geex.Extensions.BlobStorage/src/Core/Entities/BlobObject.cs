@@ -6,7 +6,6 @@ using System.Security.Cryptography;
 using System.Threading;
 using System.Threading.Tasks;
 
-using Geex.Abstractions;
 using Geex.Extensions.BlobStorage.Requests;
 using Geex.Storage;
 using Geex.Validation;
@@ -66,7 +65,9 @@ namespace Geex.Extensions.BlobStorage.Core.Entities
                 if (!_streamToStorageTask.IsCompletedSuccessfully)
                 {
                     using var scope = uow.ServiceProvider.CreateScope();
-                    await scope.ServiceProvider.GetService<IUnitOfWork>().Query<BlobObject>().GetById(this.Id).DeleteAsync();
+                    var cleanup = scope.ServiceProvider.GetRequiredService<IUnitOfWork>();
+                    await cleanup.Query<BlobObject>().GetById(Id).DeleteAsync();
+                    await cleanup.SaveChanges();
                 }
             };
         }
@@ -82,8 +83,27 @@ namespace Geex.Extensions.BlobStorage.Core.Entities
 
         public string? FileName { get; set; }
         public string? Md5 { get; set; }
-        public string? Url =>
-            $"{ServiceProvider.GetService<GeexCoreModuleOptions>().Host.Trim('/')}/{ServiceProvider.GetService<BlobStorageModuleOptions>().FileDownloadPath.Trim('/')}?fileId={this.Id}";
+        public string? Url
+        {
+            get
+            {
+                var url = $"{ServiceProvider.GetRequiredService<GeexCoreModuleOptions>().Host.TrimEnd('/')}/{ServiceProvider.GetRequiredService<BlobStorageModuleOptions>().FileDownloadPath.Trim('/')}?fileId={Id}";
+                return _downloadTicket == null ? url : $"{url}&ticket={_downloadTicket}";
+            }
+        }
+
+        // 仅保留在此次创建的实体实例上. 重新加载时仍返回需登录的普通地址.
+        private string? _downloadTicket;
+
+        internal async Task IssueDownloadTicketAsync()
+        {
+            await WaitForStorageAsync();
+            if (StorageType != BlobStorageType.Cache || ExpireAt is not { } expiry || expiry <= DateTimeOffset.UtcNow)
+                throw new InvalidOperationException("The cached file is unavailable.");
+
+            _downloadTicket = CacheDownloadTicket.Issue(ServiceProvider, Id, expiry);
+        }
+
         public long FileSize { get; set; }
         public string? MimeType { get; set; }
         public BlobStorageType StorageType { get; set; }
@@ -291,58 +311,49 @@ namespace Geex.Extensions.BlobStorage.Core.Entities
             .Match(f => f.Eq(x => x.Md5, Md5) & f.Eq(x => x.FileSize, FileSize) & f.Eq(x => x.UploadSuccessful, true))
             .ExecuteFirstAsync(cancellationToken);
 
-        /// <summary>
-        /// Overrides the base DeleteAsync method to handle storage cleanup
-        /// </summary>
-        /// <param name="cancellation"></param>
         public override async Task<long> DeleteAsync(CancellationToken cancellation = default)
         {
-            // 先执行存储清理
-            await this.TryDeleteStorageData(cancellation);
+            var context = DbContext ?? throw new InvalidOperationException("删除附件需要工作单元.");
+            var md5 = Md5;
+            var count = await base.DeleteAsync(cancellation);
+            if (count == 0) return 0;
 
-            // 然后调用基类方法删除实体
-            return await base.DeleteAsync(cancellation);
+            if (StorageType == BlobStorageType.FileSystem)
+            {
+                // 文件系统不能随 MongoDB 回滚. 提交后再检查同一存储内的引用.
+                var id = Id;
+                context.AfterCommit((typeof(BlobObject), id), () => FileCleanup = CleanupFileAsync(context, id, md5));
+            }
+            else if (StorageType == BlobStorageType.Db && !string.IsNullOrEmpty(md5))
+            {
+                if (context.Session.IsInTransaction)
+                    await DeleteUnreferencedFiles(context, md5, cancellation);
+                else
+                    context.AfterSave((typeof(DbFile), md5), () => DeleteUnreferencedFiles(context, md5));
+            }
+            return count;
         }
 
-        /// <summary>
-        /// Deletes the storage data associated with this blob object
-        /// </summary>
-        private async Task TryDeleteStorageData(CancellationToken cancellationToken = default)
+        // 提交回调会记录异常并继续. 需要确认物理清理结果的调用方可以在提交后等待同一任务.
+        internal Task? FileCleanup { get; private set; }
+
+        internal static async Task CleanupFileAsync(DbContext context, string id, string? md5)
         {
-            if (this.StorageType == BlobStorageType.FileSystem)
-            {
-                var options = this.DbContext.ServiceProvider.GetService<BlobStorageModuleOptions>();
-                File.Delete(Path.Combine(options.FileSystemStoragePath, this.Id + ".upload"));
-            }
-            if (this.StorageType == BlobStorageType.FileSystem && !string.IsNullOrEmpty(this.Md5))
-            {
-                // 检查是否有其他对象引用相同的MD5
-                var duplicateCount = await this.DbContext.CountAsync<BlobObject>(
-                    x => x.Md5 == this.Md5 && x.StorageType == this.StorageType, cancellationToken);
-                if (duplicateCount <= 1)
-                {
-                    var filePath = this.GetFilePath();
-                    if (File.Exists(filePath))
-                    {
-                        File.Delete(filePath);
-                    }
-                }
-            }
-            else if (this.StorageType == BlobStorageType.Db && !string.IsNullOrEmpty(this.Md5))
-            {
-                // 检查是否有其他对象引用相同的MD5
-                var duplicateCount = await this.DbContext.CountAsync<BlobObject>(
-                    x => x.Md5 == this.Md5 && x.StorageType == this.StorageType, cancellationToken);
-                if (duplicateCount <= 1)
-                {
-                    var dbFiles = await this.DbContext.Find<DbFile>()
-                        .Match(x => x.Md5 == this.Md5).ExecuteAsync(cancellationToken);
-                    foreach (var dbFile in dbFiles)
-                    {
-                        await dbFile.DeleteAsync(cancellationToken);
-                    }
-                }
-            }
+            var directory = context.ServiceProvider.GetRequiredService<BlobStorageModuleOptions>().FileSystemStoragePath;
+            File.Delete(Path.Combine(directory, id + ".upload"));
+            if (!string.IsNullOrEmpty(md5) && !await context.Collection<BlobObject>()
+                    .Find(x => x.Md5 == md5 && x.StorageType == BlobStorageType.FileSystem).AnyAsync())
+                File.Delete(Path.Combine(directory, md5));
+        }
+
+        private static async Task DeleteUnreferencedFiles(DbContext context, string md5, CancellationToken cancellation = default)
+        {
+            if (await context.Collection<BlobObject>().Find(context.Session,
+                    x => x.Md5 == md5 && x.StorageType == BlobStorageType.Db).AnyAsync(cancellation)) return;
+
+            var ids = await context.Collection<DbFile>().Find(context.Session, x => x.Md5 == md5)
+                .Project(file => file.Id).ToListAsync(cancellation);
+            if (ids.Count > 0) await DB.DeleteAsync<DbFile>(ids, context, cancellation);
         }
 
         /// <summary>

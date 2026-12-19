@@ -1,12 +1,10 @@
-import { GeexMutation, changedFields } from "@geexcode/geex-angular";
+import { GeexMutation, changedFields, geex } from "@geexcode/geex-angular";
 import { Component, OnInit, Input, inject } from "@angular/core";
-import { Apollo } from "apollo-angular";
 import { NzNotificationService } from "ng-zorro-antd/notification";
 import { GEEX_I18N } from "@geexcode/geex-angular";
 
-import type { CreateOrgRequest, UpdateOrgRequest } from "@/gql";
-import { createOrg as CreateOrgGql, updateOrg as UpdateOrgGql, orgs as OrgsGql, OrgBrief as OrgBriefFragment } from "@/modules/identity/graphql/org.operations.gql";
-import { orgsCache as OrgsCacheGql } from "@/shared/graphql/queries.gql";
+import type { CreateOrgRequest } from "@/gql";
+import { createOrg as CreateOrgGql, updateOrg as UpdateOrgGql } from "@/modules/identity/graphql/org.operations.gql";
 
 import { ModalComponentBase } from "@geexcode/geex-angular";
 import { SharedModule } from "@/shared/shared.module";
@@ -19,7 +17,7 @@ import { SharedModule } from "@/shared/shared.module";
     <form nz-form (ngSubmit)="submit()">
       <nz-form-item>
         <nz-form-label [nzSpan]="5" nzRequired nzFor="code">{{ I18N.Identity.org.codeLabel }}</nz-form-label>
-        <nz-form-control [nzSpan]="19">
+        <nz-form-control [nzSpan]="19" [nzExtra]="isEditMode ? null : I18N.Identity.org.codeHint">
           <input id="code" name="code" required [(ngModel)]="org.code" nz-input [readOnly]="isEditMode || mutation.pending()" />
         </nz-form-control>
       </nz-form-item>
@@ -36,7 +34,7 @@ import { SharedModule } from "@/shared/shared.module";
 })
 export class OrgEditModalComponent extends ModalComponentBase implements OnInit {
   readonly mutation = new GeexMutation();
-  @Input() org: Partial<CreateOrgRequest & { id?: string; parentCode?: string }>;
+  @Input() org!: Pick<CreateOrgRequest, "code" | "name"> & { id?: string };
 
   readonly I18N = inject(GEEX_I18N);
 
@@ -44,14 +42,13 @@ export class OrgEditModalComponent extends ModalComponentBase implements OnInit 
     return !!this.org?.id;
   }
 
-  private apollo = inject(Apollo);
   private notify = inject(NzNotificationService);
 
   private originalName?: string;
   private originalCode?: string;
 
   get valid(): boolean {
-    return !!this.org.code?.trim() && !!this.org.name?.trim();
+    return !!this.org.name?.trim() && (this.isEditMode || !!this.org.code?.split(".").every(part => part.trim()));
   }
 
   get dirty(): boolean {
@@ -73,28 +70,21 @@ export class OrgEditModalComponent extends ModalComponentBase implements OnInit 
   async submit() {
     if (!this.valid || this.mutation.pending()) return;
     try {
-      if (this.isEditMode) {
+      if (this.org.id) {
         if (!(await this.mutation.run(
           UpdateOrgGql,
-          { request: { id: this.org.id!, ...changedFields({ name: this.originalName }, { name: this.org.name }) } },
+          { request: { id: this.org.id, ...changedFields({ name: this.originalName }, { name: this.org.name }) } },
           data => data.updateOrg?.id === this.org.id,
         ))) return;
-        await this.apollo.client.refetchQueries({ include: [OrgsGql, OrgsCacheGql] });
       } else {
         if (!(await this.mutation.run(
           CreateOrgGql,
-          {
-            request: {
-              name: this.org.name,
-              code: this.org.code,
-              parentCode: this.org.parentCode,
-            } as CreateOrgRequest,
-          },
+          { request: { name: this.org.name, code: this.org.code } },
           data => !!data.createOrg?.id,
         ))) return;
-        await this.apollo.client.refetchQueries({ include: [OrgsGql, OrgsCacheGql] });
       }
 
+      await geex.identity.init(true);
       this.success(true);
       this.notify.success(this.isEditMode ? this.I18N.Identity.org.editSuccess : this.I18N.Identity.org.createSuccess, "");
     } catch (error) {

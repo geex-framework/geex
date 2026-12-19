@@ -27,5 +27,5 @@ public sealed class BackupQuery(IUnitOfWork work, BackupsModuleOptions options, 
     }
 
     public IQueryable<Backup> Backups() => work.Query<Backup>().OrderByDescending(x => x.ScheduledAt);
-    public bool BackupsEnabled() => options.Enabled && !jobs.Disabled;
+    public bool BackupsEnabled() => options.IsAutomaticEnabled(jobs);
 }

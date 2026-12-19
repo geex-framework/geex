@@ -1,11 +1,10 @@
 
 using System.Collections.Generic;
 using Geex.Extensions.ApprovalFlows.Core.Entities;
-using MediatX;
 
 namespace Geex.Extensions.ApprovalFlows.Requests;
 
-public record EditApprovalFlowRequest : IRequest<ApprovalFlow>
+public record EditApprovalFlowRequest
 {
     public string Id { get; set; }
     public string Name { get; set; }

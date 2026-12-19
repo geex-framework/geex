@@ -24,14 +24,12 @@ exports.serverFiles = ({ namespace: ns, module, entity: E, alias, operation, fie
     Query: filter.map(f => `public ${f.type}? ${f.name} { get; init; }`),
   };
   const result = {};
+  // A namespace-scoped alias takes precedence over parent namespaces and implicit System imports.
+  const entityBinding = `using ${E} = global::${ns}.Entities.${E};`;
   for (const [kind, properties] of Object.entries(requests)) {
-    result[`Abstractions/Requests/${kind}${E}.Request.cs`] = `using HotChocolate;
-using MediatX;
-using ${ns}.Entities;
+    result[`Abstractions/Requests/${kind}${E}.Request.cs`] = `${kind === "Edit" ? "using HotChocolate;\n\n" : ""}namespace ${ns}.Requests;
 
-namespace ${ns}.Requests;
-
-public sealed partial record ${kind}${E}Request${kind === "Query" ? "" : " : IRequest<" + E + ">"}
+public sealed partial record ${kind}${E}Request
 {
 ${kind === "Edit" ? "    public required string Id { get; init; }\n    public required string Revision { get; init; }\n" : ""}${section("fields", properties)}
 }`;
@@ -49,7 +47,6 @@ ${kind === "Edit" ? "    public required string Id { get; init; }\n    public re
 </Project>`;
 
   result[`${module}.Module.cs`] = `using Geex;
-using Geex.Abstractions;
 using Geex.Common;
 using Volo.Abp.Modularity;
 
@@ -137,14 +134,15 @@ public partial class ${E}
 }`;
 
   const imports = `using Geex;
-using Geex.Abstractions;
 using Geex.Common;
 using Geex.Gql.Types;
 using HotChocolate.Types;
 using ${ns}.Entities;
 using ${ns}.Requests;
 
-namespace ${ns}.Gql;`;
+namespace ${ns}.Gql;
+
+${entityBinding}`;
   result[`Gql/${E}.Query.cs`] = `${imports}
 
 public class ${E}Query(IUnitOfWork uow) : QueryExtension<${E}Query>
@@ -183,7 +181,8 @@ public class ${E}Mutation(IUnitOfWork uow) : MutationExtension<${E}Mutation>
 
     public ${E} Edit${E}(Edit${E}Request request)
     {
-        var entity = uow.Query<${E}>().First(x => x.Id == request.Id);
+        var entity = uow.Query<${E}>().GetById(request.Id)
+            ?? throw new BusinessException(GeexExceptionType.NotFound);
         entity.Edit(request);
         return entity;
     }

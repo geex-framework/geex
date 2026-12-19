@@ -7,10 +7,10 @@ import { fileURLToPath } from "node:url";
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 
 describe("provideGeexAuditLogs", () => {
-  it("uses the list ID variable and binds it to the audit request", () => {
+  it("uses the list ID variable for audit log deletion", () => {
     const query = fs.readFileSync(path.join(__dirname, "graphql.ts"), "utf8");
     assert.match(query, /mutation deleteAuditLogs\(\$ids: \[String!\]!\)/);
-    assert.match(query, /deleteAuditLogs\(request: \{ ids: \$ids \}\)/);
+    assert.match(query, /deleteAuditLogs\(ids: \$ids\)/);
     const service = fs.readFileSync(path.join(__dirname, "audit-logs.module.ts"), "utf8");
     assert.match(service, /variables: \{ ids \}/);
   });

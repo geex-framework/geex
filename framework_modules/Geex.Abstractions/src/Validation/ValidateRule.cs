@@ -18,38 +18,16 @@ namespace Geex.Validation
             Predicate = predicate;
         }
 
-        public static ValidateRule<T> Create(Func<T, bool> predicate,
-            string validatorName,
-            params object[] parameters)
+        private static readonly ConcurrentDictionary<string, ValidateRule<T>> Rules = new();
+
+        public static ValidateRule<T> Create(Func<T, bool> predicate, string validatorName, params object[] parameters)
         {
-            var ruleKey = GenerateRuleKey(validatorName, parameters);
-            return (ValidateRule<T>)_cache.GetOrAdd(ruleKey, _ => new ValidateRule<T>(ruleKey, predicate));
-        }
-
-        private static string GenerateRuleKey(string validatorName, params object[] parameters)
-        {
-            if (parameters?.Length == 0)
-                return validatorName;
-
-            var capacity = validatorName.Length + 1; // "?"
-            if (parameters != null)
-            {
-                capacity += parameters.Length * 10; // Rough estimate
-            }
-
-            var sb = new System.Text.StringBuilder(capacity);
-            sb.Append(validatorName);
-
-            if (parameters?.Length > 0)
-            {
-                sb.Append('?');
-                for (int i = 0; i < parameters.Length; i++)
-                {
-                    if (i > 0) sb.Append('&');
-                    sb.Append(parameters[i].ToJsonSafe());
-                }
-            }
-            return sb.ToString();
+            var key = GenerateRuleKey(validatorName, parameters);
+            var rule = Rules.GetOrAdd(key, _ => new ValidateRule<T>(key, predicate));
+            // Generic factories share a public key across CLR types. Resolve that key against each actual input.
+            if (!Factories.TryGetValue(validatorName, out var factory) || !factory.IsGenericMethodDefinition)
+                _cache.TryAdd(key, rule);
+            return rule;
         }
 
         public ValidationResult Validate(T value)
@@ -84,7 +62,7 @@ namespace Geex.Validation
 
             // Use a more structured approach with parentheses
             var ruleKey = $"And({first.RuleKey},{second.RuleKey})";
-            return (ValidateRule<T>)_cache.GetOrAdd(ruleKey, _ => new ValidateRule<T>(ruleKey, value => first.Predicate(value) && second.Predicate(value)));
+            return Rules.GetOrAdd(ruleKey, _ => new ValidateRule<T>(ruleKey, value => first.Predicate(value) && second.Predicate(value)));
         }
 
         public static ValidateRule<T> operator |(ValidateRule<T> first, ValidateRule<T> second)
@@ -94,7 +72,7 @@ namespace Geex.Validation
 
             // Use a more structured approach with parentheses
             var ruleKey = $"Or({first.RuleKey},{second.RuleKey})";
-            return (ValidateRule<T>)_cache.GetOrAdd(ruleKey, _ => new ValidateRule<T>(ruleKey, value => first.Predicate(value) || second.Predicate(value)));
+            return Rules.GetOrAdd(ruleKey, _ => new ValidateRule<T>(ruleKey, value => first.Predicate(value) || second.Predicate(value)));
         }
 
         /// <inheritdoc />
@@ -109,7 +87,13 @@ namespace Geex.Validation
         public const string ValidationErrorCode = "VALIDATION_ERROR";
         protected static readonly ConcurrentDictionary<string, ValidateRule> _cache = new();
         private static readonly ConcurrentDictionary<string, Regex> _regexCache = new();
-        private static readonly ConcurrentDictionary<string, MethodInfo> _methodCache = new();
+        internal static readonly IReadOnlyDictionary<string, MethodInfo> Factories = typeof(ValidateRule)
+            .GetMethods(BindingFlags.Public | BindingFlags.Static | BindingFlags.DeclaredOnly)
+            .Where(method => typeof(ValidateRule).IsAssignableFrom(method.ReturnType))
+            .ToDictionary(method => method.Name);
+
+        internal static string GenerateRuleKey(string name, object[]? parameters) =>
+            parameters is { Length: > 0 } ? name + "?" + string.Join("&", parameters.Select(p => p.ToJson())) : name;
 
         /// <inheritdoc />
         public override string ToString() => $"{nameof(ValidateRule)}/{this.RuleKey}";
@@ -126,57 +110,51 @@ namespace Geex.Validation
 
         internal static ValidateRule FromRuleKey(string ruleKey)
         {
-            if (_cache.TryGetValue(ruleKey, out var existed))
-            {
-                return existed;
-            }
+            if (_cache.TryGetValue(ruleKey, out var cached)) return cached;
+            if (ruleKey.StartsWith("And(") || ruleKey.StartsWith("Or(")) return ReconstructCompositeRule(ruleKey);
 
-            return ReconstructRuleFromKey(ruleKey);
-        }
-
-        private static ValidateRule ReconstructRuleFromKey(string ruleKey)
-        {
-            try
-            {
-                // Handle composite rules (And/Or operations)
-                if (ruleKey.StartsWith("And(") || ruleKey.StartsWith("Or("))
-                {
-                    return ReconstructCompositeRule(ruleKey);
-                }
-
-                // Parse the rule key: validatorName?param1&param2&...
-                var parts = ruleKey.Split('?', 2);
-                var validatorName = parts[0];
-                var parameters = new object[0];
-
-                if (parts.Length > 1 && !string.IsNullOrEmpty(parts[1]))
-                {
-                    var paramStrings = parts[1].Split('&');
-                    parameters = paramStrings.Select(DeserializeParameter).ToArray();
-                }
-
-                // Find and invoke the corresponding static method
-                var method = _methodCache.GetOrAdd(validatorName, methodName =>
-                    typeof(ValidateRule).GetMethod(methodName, BindingFlags.Public | BindingFlags.Static));
-
-                if (method != null)
-                {
-                    var rule = method.Invoke(null, parameters) as ValidateRule;
-                    if (rule != null)
-                    {
-                        _cache.TryAdd(ruleKey, rule);
-                        return rule;
-                    }
-                }
-
-                // If we can't reconstruct the rule, return a null rule
+            var parts = ruleKey.Split('?', 2);
+            if (!Factories.TryGetValue(parts[0], out var factory)) return Null;
+            var parameters = factory.GetParameters();
+            var arguments = parts.Length == 1 ? [] : parts[1].Split('&', Math.Max(1, parameters.Length));
+            if (arguments.Length > parameters.Length || parameters.Skip(arguments.Length).Any(p => !p.IsOptional))
                 return Null;
-            }
-            catch
+
+            ValidateRule Create(MethodInfo method)
             {
-                // Fallback to null rule on any error
-                return Null;
+                var inputs = method.GetParameters();
+                var values = new object?[inputs.Length];
+                for (var i = 0; i < inputs.Length; i++)
+                    values[i] = i < arguments.Length ? arguments[i].ToObject(inputs[i].ParameterType) : inputs[i].DefaultValue;
+                return (ValidateRule)method.Invoke(null, values)!;
             }
+
+            if (!factory.IsGenericMethodDefinition)
+            {
+                try { return _cache.GetOrAdd(ruleKey, _ => Create(factory)); }
+                catch (Exception error) when (error is System.Text.Json.JsonException or TargetInvocationException)
+                {
+                    return Null;
+                }
+            }
+
+            // The key has bounds or list sizes, but no numeric type or collection element type.
+            var input = factory.ReturnType.GenericTypeArguments[0];
+            var sequence = input.IsGenericType && input.GetGenericTypeDefinition() == typeof(IEnumerable<>);
+            var closed = new ConcurrentDictionary<Type, ValidateRule>();
+            return _cache.GetOrAdd(ruleKey, _ => new ValidateRule<object>(ruleKey, value =>
+            {
+                if (value == null && !sequence) return false;
+                var rule = closed.GetOrAdd(value?.GetType() ?? typeof(object[]), type =>
+                {
+                    var argument = sequence
+                        ? type.GetInterfaces().First(i => i.IsGenericType && i.GetGenericTypeDefinition() == typeof(IEnumerable<>)).GenericTypeArguments[0]
+                        : type;
+                    return Create(factory.MakeGenericMethod(argument));
+                });
+                // 空列表和 null 的含义由具体列表规则区分, 此处保留原值.
+                return rule.Validate(value!) == ValidationResult.Success;
+            }));
         }
 
         private static ValidateRule ReconstructCompositeRule(string ruleKey)
@@ -249,56 +227,6 @@ namespace Geex.Validation
             var rule = new DynamicCompositeRule(ruleKey, first, second, isAnd);
             _cache.TryAdd(ruleKey, rule);
             return rule;
-        }
-
-        private static object DeserializeParameter(string paramJson)
-        {
-            try
-            {
-                // Handle null or empty
-                if (string.IsNullOrEmpty(paramJson) || paramJson == "null")
-                    return null;
-
-                // Remove surrounding quotes if present
-                var trimmed = paramJson.Trim();
-                if (trimmed.StartsWith("\"") && trimmed.EndsWith("\""))
-                {
-                    trimmed = trimmed.Substring(1, trimmed.Length - 2);
-                }
-
-                // Try to parse as different types
-                if (int.TryParse(trimmed, out var intValue))
-                    return intValue;
-
-                if (decimal.TryParse(trimmed, out var decimalValue))
-                    return decimalValue;
-
-                if (double.TryParse(trimmed, out var doubleValue))
-                    return doubleValue;
-
-                if (bool.TryParse(trimmed, out var boolValue))
-                    return boolValue;
-
-                // Try to deserialize as JSON object using the extension method
-                try
-                {
-                    var objectValue = paramJson.ToObjectSafe<object>();
-                    if (objectValue != null)
-                        return objectValue;
-                }
-                catch
-                {
-                    // Fall through to string
-                }
-
-                // Default to string
-                return trimmed;
-            }
-            catch
-            {
-                // Fallback to the original string
-                return paramJson;
-            }
         }
     }
 

@@ -1,6 +1,6 @@
 import type { STColumn } from "@delon/abc/st";
 import { GeexFilterBarComponent, GeexListSelection, ListPageLayoutComponent } from "@geexcode/geex-angular";
-import { Component, OnInit, inject, signal } from "@angular/core";
+import { Component, computed, OnInit, inject, signal } from "@angular/core";
 import { FormsModule } from "@angular/forms";
 import { Apollo } from "apollo-angular";
 import { firstValueFrom } from "rxjs";
@@ -13,9 +13,9 @@ import { SharedModule } from "@/shared/shared.module";
   imports: [GeexFilterBarComponent, ListPageLayoutComponent, SharedModule, FormsModule],
   template: `
     <list-page-layout [title]="I18N.Mocking.sms.title" [loading]="loading()" (refresh)="reload()"
-      [selection]="selection" [data]="messages()" [total]="messages().length" [columns]="columns"
+      [selection]="selection" [data]="messages()" [total]="messages().length" [columns]="columns()"
       [pi]="pi" [ps]="ps" (tableChange)="pi = $event.pi; ps = $event.ps"
-      [page]="{ front: true, show: true, total: I18N.Geex.pagination }" [scroll]="{ x: '640px' }">
+      [page]="{ front: true, show: true, total: I18N.Geex.pagination }">
       <form filters nz-form nzLayout="inline" (ngSubmit)="search(phoneNumber)">
         <geex-filter-bar (resetFilters)="search('')">
           <nz-form-item>
@@ -50,16 +50,16 @@ export class MockingSmsPage implements OnInit {
   pi = 1;
   ps = 10;
   readonly selection = new GeexListSelection<MockSmsMessage>();
-  readonly columns: STColumn<MockSmsMessage>[] = [
-    { title: this.I18N.Mocking.sms.phone, index: "phoneNumber" },
-    { title: this.I18N.Mocking.sms.params, format: row => JSON.stringify(row.templateParams ?? null) },
-    { title: this.I18N.Mocking.sms.captcha, index: "captchaCandidate", className: "text-center" },
+  readonly columns = computed<STColumn<MockSmsMessage>[]>(() => [
+    { title: this.I18N.Mocking.sms.phone, index: "phoneNumber", width: 136, fixed: "left", className: "text-center" },
+    { title: this.I18N.Mocking.sms.params, width: 300, format: row => JSON.stringify(row.templateParams ?? null) },
+    { title: this.I18N.Mocking.sms.captcha, index: "captchaCandidate", width: 104, className: "text-center" },
     { title: this.I18N.Mocking.sms.success, index: "success", type: "yn" },
     { title: this.I18N.Mocking.sms.sentAt, index: "sentAt", type: "date" },
     { title: this.I18N.Common.list.actions, buttons: [
       { text: this.I18N.Common.action.copy, click: row => this.copy(row.captchaCandidate) },
     ] },
-  ];
+  ]);
 
   search(phone: string): void {
     this.appliedPhone = this.phoneNumber = phone.trim();
@@ -99,7 +99,7 @@ export class MockingSmsPage implements OnInit {
     const labels = this.I18N.Geex;
     const rows = this.selection.rows();
     const title = this.I18N.Mocking.sms.confirmDelete + " (" + this.selection.summary(labels) + ")";
-    if (await this.mutation.confirmBatch("delete", rows, DELETE_MOCK_SMS_MESSAGES, data => data.deleteMockSmsMessages === true, title)) {
+    if (await this.mutation.confirmBatch(rows, DELETE_MOCK_SMS_MESSAGES, data => data.deleteMockSmsMessages === true, title)) {
       this.pi = 1;
       await this.reload();
     }

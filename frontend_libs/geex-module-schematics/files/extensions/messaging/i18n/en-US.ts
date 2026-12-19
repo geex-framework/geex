@@ -2,6 +2,7 @@ export default {
   disconnected: "Live notifications disconnected. Messages will reload after reconnection; you can also refresh manually.",
   actionFailed: "The action or marking as read failed. Please retry.",
   title: "Messaging",
+  unreadFailed: "Could not load unread messages. Refresh to try again.",
   unreadTitle: "Unread",
   adminTitle: "Messages",
   columnText: "Text",

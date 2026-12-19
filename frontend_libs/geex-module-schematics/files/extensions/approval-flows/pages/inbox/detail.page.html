@@ -143,8 +143,10 @@
     }
   </ng-container>
 </detail-page-layout>
-<nz-modal [nzVisible]="nodeAction !== null" [nzTitle]="nodeAction ? titles[nodeAction] : ''" [nzOkLoading]="saving" [nzMaskClosable]="false" (nzOnCancel)="nodeAction = null" (nzOnOk)="submitAction()">
-  <ng-container *nzModalContent>
+<nz-modal [nzVisible]="nodeAction !== null" [nzTitle]="nodeAction ? titles[nodeAction] : ''" [nzOkLoading]="saving"
+  [nzMaskClosable]="false" [nzKeyboard]="!saving" [nzClosable]="!saving" [nzCancelDisabled]="saving"
+  (nzOnCancel)="!saving && (nodeAction = null)" (nzOnOk)="submitAction()">
+  <div *nzModalContent [inert]="saving">
     @if (nodeAction === 'close') { <nz-alert nzType="warning" [nzMessage]="flow()?.associatedEntityId ? I18N.ApprovalFlows.detail.closeLinked : I18N.ApprovalFlows.detail.closeConfirm" nzShowIcon /> }
     @if (nodeAction === 'transfer') { <nz-select user-select [(ngModel)]="selectedUser" [nzPlaceHolder]="I18N.ApprovalFlows.detail.selectUser" style="width:100%" /> }
     @if (nodeAction === 'consult') { <nz-select user-select [(ngModel)]="selectedUsers" nzMode="multiple" [nzPlaceHolder]="I18N.ApprovalFlows.detail.selectConsultants" style="width:100%" class="mb-md" /> }
@@ -154,5 +156,5 @@
       </nz-select>
     }
     @if (nodeAction === 'approve' || nodeAction === 'reject' || nodeAction === 'consult' || nodeAction === 'reply') { <textarea nz-input rows="4" [(ngModel)]="actionMessage" [placeholder]="nodeAction === 'approve' ? I18N.ApprovalFlows.detail.comment : I18N.ApprovalFlows.detail.messageRequired"></textarea> }
-  </ng-container>
+  </div>
 </nz-modal>

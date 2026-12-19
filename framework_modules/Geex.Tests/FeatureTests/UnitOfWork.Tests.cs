@@ -1,10 +1,13 @@
+using Geex.Storage;
 using Geex.Tests.FeatureTests.TestEntities;
+using Geex.Validation;
 
 using Microsoft.Extensions.DependencyInjection;
 
 using MongoDB.Bson;
 using MongoDB.Driver;
 using MongoDB.Entities;
+using MongoDB.Entities.Interceptors;
 
 using Shouldly;
 
@@ -15,6 +18,82 @@ namespace Geex.Tests.FeatureTests
     {
         public UnitOfWorkTests(TestApplicationFactory factory) : base(factory)
         {
+        }
+
+        private sealed class ValidationSample : Entity<ValidationSample>
+        {
+            public string? Name { get; set; }
+            internal List<CancellationToken> Checks { get; } = [];
+            public override Task<ValidationResult> Validate(CancellationToken cancellation = default)
+            {
+                Checks.Add(cancellation);
+                return Task.FromResult(string.IsNullOrWhiteSpace(Name)
+                    ? new ValidationResult("不能保存此样本") : ValidationResult.Success);
+            }
+        }
+
+        private sealed class FinalEdit : Entity<FinalEdit>, ISaveIntercepted
+        {
+            internal Action? Edit { get; init; }
+            public Task InterceptOnSave(IEntityBase originalValue)
+            {
+                Edit?.Invoke();
+                return Task.CompletedTask;
+            }
+        }
+
+        [Fact]
+        public async Task PreSaveCanCompleteAnAttachedEntity()
+        {
+            using var scope = ScopedService.CreateScope();
+            var work = scope.ServiceProvider.GetRequiredService<IUnitOfWork>();
+            var sample = work.Attach(new ValidationSample());
+            sample.Checks.ShouldBeEmpty();
+            work.PreSaveChanges += () =>
+            {
+                sample.Name = "补齐";
+                return Task.CompletedTask;
+            };
+            await work.SaveChanges();
+            sample.Checks.Count.ShouldBe(1);
+            using var read = ScopedService.CreateScope();
+            read.ServiceProvider.GetRequiredService<IUnitOfWork>().Query<ValidationSample>()
+                .Single(x => x.Id == sample.Id).Name.ShouldBe("补齐");
+        }
+
+        [Theory]
+        [InlineData(false)]
+        [InlineData(true)]
+        public async Task LateInvalidEditBlocksTrackedWritesAndDeletion(bool transactions)
+        {
+            using var scope = ScopedService.CreateScope();
+            var work = scope.ServiceProvider.GetRequiredService<IUnitOfWork>();
+            work.DbContext.SupportTransaction = transactions;
+            var existing = work.Attach(new ValidationSample { Name = "保留" });
+            await work.SaveChanges();
+            await existing.DeleteAsync();
+            var sample = work.Attach(new ValidationSample { Name = "初始" });
+            work.Attach(new FinalEdit { Edit = () => sample.Name = null });
+            await Should.ThrowAsync<BusinessException>(() => work.SaveChanges());
+            sample.Checks.Count.ShouldBe(1);
+
+            using var check = ScopedService.CreateScope();
+            var records = check.ServiceProvider.GetRequiredService<IUnitOfWork>().Query<ValidationSample>();
+            records.Any(x => x.Id == existing.Id).ShouldBeTrue();
+            records.Any(x => x.Id == sample.Id).ShouldBeFalse();
+        }
+
+        [Fact]
+        public async Task ValidateUsesTheSaveTokenAndChecksTheFinalStateOnce()
+        {
+            using var scope = ScopedService.CreateScope();
+            var work = scope.ServiceProvider.GetRequiredService<IUnitOfWork>();
+            using var source = new CancellationTokenSource();
+            var sample = work.Attach(new ValidationSample());
+            var failure = await Should.ThrowAsync<BusinessException>(() => work.SaveChanges(source.Token));
+            failure.Message.ShouldContain("不能保存此样本");
+            sample.Checks.Count.ShouldBe(1);
+            sample.Checks.Single().ShouldBe(source.Token);
         }
 
         [Fact]
@@ -28,6 +107,28 @@ namespace Geex.Tests.FeatureTests
             var uow2 = scope2.ServiceProvider.GetService<IUnitOfWork>();
 
             uow1.GetHashCode().ShouldNotBeSameAs(uow2.GetHashCode());
+        }
+
+        [Theory]
+        [InlineData(false, false)]
+        [InlineData(false, true)]
+        [InlineData(true, true)]
+        public async Task OnlyTheOwningScopeCanCommitAnExplicitTransaction(bool commit, bool nested)
+        {
+            using var scope = RootService.CreateScope();
+            var work = scope.ServiceProvider.GetRequiredService<IUnitOfWork>();
+            var rows = DB.DefaultDb.GetCollection<BsonDocument>(nameof(OnlyTheOwningScopeCanCommitAnExplicitTransaction));
+            var id = ObjectId.GenerateNewId();
+            var match = Builders<BsonDocument>.Filter.Eq("_id", id);
+            await using (work.StartExplicitTransaction())
+            {
+                await rows.InsertOneAsync(work.DbContext.Session, new BsonDocument("_id", id));
+                if (nested) await work.StartExplicitTransaction().DisposeAsync();
+                (await rows.CountDocumentsAsync(match)).ShouldBe(0);
+                if (commit) await work.CommitExplicitTransaction();
+            }
+            work.IsInExplicitTransaction.ShouldBeFalse();
+            (await rows.CountDocumentsAsync(match)).ShouldBe(commit ? 1 : 0);
         }
 
         [Fact]

@@ -26,12 +26,12 @@ export class AuditLogsListPage extends RoutedListComponent<AuditLogsListParams, 
       fixed: "left",
       className: ["text-center"],
     },
-    { title: this.I18N.AuditLogs.columnOperation, index: "operationName" },
-    { title: this.I18N.AuditLogs.columnType, index: "operationType", className: "text-center" },
+    { title: this.I18N.AuditLogs.columnOperation, index: "operationName", width: 244, fixed: "left" },
+    { title: this.I18N.AuditLogs.columnType, index: "operationType", width: 128, className: "text-center" },
     { title: this.I18N.AuditLogs.columnSuccess, index: "isSuccess", type: "yn" },
-    { title: this.I18N.AuditLogs.columnOperator, index: "operatorId" },
-    { title: this.I18N.AuditLogs.traceId, index: "traceId" },
-    { title: this.I18N.AuditLogs.columnClientIp, index: "clientIp" },
+    { title: this.I18N.AuditLogs.columnOperator, index: "operatorId", width: 224 },
+    { title: this.I18N.AuditLogs.traceId, index: "traceId", width: 276 },
+    { title: this.I18N.AuditLogs.columnClientIp, index: "clientIp", width: 156 },
     { title: this.I18N.AuditLogs.columnCreatedOn, index: "createdOn", type: "date" },
   ]);
 
@@ -57,7 +57,6 @@ export class AuditLogsListPage extends RoutedListComponent<AuditLogsListParams, 
 
   batchDelete() {
     return this.batchOperation(
-      "delete",
       geex.auditLogs.documents.deleteAuditLogs,
       (data, count) => Number(data.deleteAuditLogs) === count,
       { title: this.I18N.AuditLogs.confirmDelete },

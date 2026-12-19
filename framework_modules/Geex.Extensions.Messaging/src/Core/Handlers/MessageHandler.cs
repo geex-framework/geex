@@ -1,3 +1,4 @@
+using System;
 using System.Linq;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
@@ -7,6 +8,7 @@ using Geex.Extensions.Authentication;
 using Geex.Extensions.Messaging.Core.Entities;
 using Geex.Extensions.Messaging.Requests;
 using Geex.MultiTenant;
+using MongoDB.Driver;
 using HotChocolate.Subscriptions;
 
 using MediatX;
@@ -35,28 +37,27 @@ namespace Geex.Extensions.Messaging.Core.Handlers
             Sender = sender;
         }
 
-        public async Task Handle(DeleteMessageDistributionsRequest request, CancellationToken cancellationToken)
-        {
-            await Uow.DeleteAsync<MessageDistribution>(
+        public Task Handle(DeleteMessageDistributionsRequest request, CancellationToken cancellationToken)
+            => Uow.DeleteAsync<MessageDistribution>(
                 x => x.MessageId == request.MessageId && request.UserIds.Contains(x.ToUserId), cancellationToken);
-        }
 
         public async Task<bool> Handle(DeleteMessageRequest request, CancellationToken cancellationToken)
         {
-            _ = Uow.Query<Message>().FirstOrDefault(x => x.Id == request.MessageId
-                    && (CurrentUser.IsSuperAdmin
-                        || x.FromUserId == CurrentUser.UserId
-                        || Uow.Query<MessageDistribution>().Any(d => d.MessageId == request.MessageId && d.ToUserId == CurrentUser.UserId)))
-                ?? throw new BusinessException(GeexExceptionType.NotFound, message: "Message not found.");
+            var message = await Uow.RequireManagedMessage(request.MessageId);
 
-            await Uow.DeleteAsync<MessageDistribution>(x => x.MessageId == request.MessageId, cancellationToken);
-            await Uow.DeleteAsync<Message>(x => x.Id == request.MessageId, cancellationToken);
+            await message.DeleteAsync(cancellationToken);
             return true;
         }
 
-        public async Task Handle(MarkMessagesReadRequest request, CancellationToken cancellationToken)
+        public Task Handle(MarkMessagesReadRequest request, CancellationToken cancellationToken)
         {
-            await Uow.DbContext.Update<MessageDistribution>().Match(x => request.MessageIds.Contains(x.MessageId) && request.UserId == x.ToUserId).Modify(x => x.IsRead, true).ExecuteAsync(cancellationToken);
+            cancellationToken.ThrowIfCancellationRequested();
+            // 标记已读和再次投递必须修改同一工作单元中的同一条记录.
+            var deliveries = Uow.Query<MessageDistribution>()
+                .Where(x => x.ToUserId == request.UserId && request.MessageIds.Contains(x.MessageId));
+            foreach (var delivery in deliveries)
+                delivery.IsRead = true;
+            return Task.CompletedTask;
         }
 
         public Task<IQueryable<Message>> Handle(GetUnreadMessagesRequest request, CancellationToken cancellationToken)
@@ -71,30 +72,33 @@ namespace Geex.Extensions.Messaging.Core.Handlers
                 .Where(x => x.IsRead == isRead && x.ToUserId == CurrentUser.UserId)
                 .Select(x => x.MessageId)
                 .ToList();
-            var messages = Uow.Query<Message>().Where(x => messageIds.Contains(x.Id));
-            var tenantCode = Uow.ServiceProvider.GetService<ICurrentTenant>()?.Code;
-            if (!string.IsNullOrEmpty(tenantCode))
-            {
-                // 原生消息允许空租户标签, 此时仍由精确收件人限定可见范围.
-                messages = messages.Where(x => x.TenantCode == null || x.TenantCode == "" || x.TenantCode == tenantCode);
-            }
-            return messages.OrderByDescending(x => x.CreatedOn).ThenByDescending(x => x.Id);
+            return Uow.Query<Message>().Where(x => messageIds.Contains(x.Id))
+                .OrderByDescending(x => x.CreatedOn).ThenByDescending(x => x.Id);
         }
 
         public async Task Handle(SendNotificationMessageRequest request, CancellationToken cancellationToken)
         {
             var message = Uow.Query<Message>().First(x => x.Id == request.MessageId);
             var recipients = request.ToUserIds.Distinct().ToArray();
+            // ClientNotify 将空名单视为广播, 定向消息只通知实际收件人.
+            if (recipients.Length == 0) return;
             await message.DistributeAsync(recipients);
 
             Uow.DbContext.AfterSave(new object(), async () =>
             {
                 try
                 {
-                    using var timeout = new CancellationTokenSource(System.TimeSpan.FromSeconds(5));
-                    await Uow.ClientNotify(new NewMessageClientNotify(message), timeout.Token, recipients);
+                    using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+                    var filter = Builders<MessageDistribution>.Filter;
+                    var committed = await Uow.DbContext.Collection<MessageDistribution>()
+                        .Find(filter.Where(TenantScope.For<MessageDistribution>(message.TenantCode))
+                            & filter.Eq(row => row.MessageId, message.Id)
+                            & filter.In(row => row.ToUserId, recipients))
+                        .Project(row => row.ToUserId).ToListAsync(timeout.Token);
+                    if (committed.Count > 0)
+                        await Uow.ClientNotify(new NewMessageClientNotify(message), timeout.Token, committed.Distinct().ToArray());
                 }
-                catch (System.Exception exception)
+                catch (Exception exception)
                 {
                     Uow.ServiceProvider.GetService<ILogger<MessageHandler>>()?.LogWarning(
                         exception, "Message {MessageId} saved but realtime delivery failed.", message.Id);
@@ -104,21 +108,18 @@ namespace Geex.Extensions.Messaging.Core.Handlers
 
         public async Task<IMessage> Handle(CreateMessageRequest request, CancellationToken cancellationToken)
         {
-            var message = new Message(request.Text, request.Severity, request.Meta);
+            var message = new Message(request.Text, request.Severity, request.Meta)
+            {
+                FromUserId = CurrentUser.UserId
+            };
             Uow.Attach(message);
             return message;
         }
 
         public async Task Handle(EditMessageRequest request, CancellationToken cancellationToken)
         {
-            var message = await Uow.Query<Message>().OneAsync(request.Id);
-            if (request.Text.HasValue && string.IsNullOrWhiteSpace(request.Text.Value) ||
-                request.Severity is { HasValue: true, Value: null } ||
-                request.MessageType is { HasValue: true, Value: null })
-                throw new BusinessException(GeexExceptionType.ValidationFailed, message: "消息标题/级别/类型不能为空.");
-            if (request.Text.HasValue) message.Title = request.Text.Value!;
-            if (request.Severity is { HasValue: true, Value: MessageSeverityType severity }) message.Severity = severity;
-            if (request.MessageType is { HasValue: true, Value: MessageType type }) message.MessageType = type;
+            var message = await Uow.RequireManagedMessage(request.Id);
+            message.Edit(request);
         }
     }
 }

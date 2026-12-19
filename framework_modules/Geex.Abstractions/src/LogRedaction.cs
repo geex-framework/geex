@@ -89,18 +89,22 @@ internal static partial class LogRedaction
         return node;
     }
 
-    [GeneratedRegex("""(?i)\b(?<name>[\w-]*(?:password[\w-]*|secret[\w-]*|token|api[_-]?key|private[_-]?key|connection[_-]?string|terminal[_-]?key|vendor[_-]?key|phone[_-]?number|email|pwd|passphrase|authorization|cookie|captcha(?:[_-]?(?:code|key|candidate))?|imageBase64|verification[_-]?code|sms[_-]?code|auth[_-]?code|otp|pin|signature|credentials?|session[_-]?id|userIdentifier|cacheKey))["']?\s*[:=]\s*(?<value>"(?:\\.|[^"\\])*"|'[^']*'|(?:bearer|basic)\s+[^\s&,;]+|[^\s&;,)}\]]+)""", RegexOptions.CultureInvariant, 100)]
+    [GeneratedRegex("""(?i)\b(?<name>[\w-]*(?:password[\w-]*|secret[\w-]*|token|api[_-]?key|private[_-]?key|connection[_-]?string|terminal[_-]?key|vendor[_-]?key|phone[_-]?number|email|pwd|passphrase|authorization|cookie|captcha(?:[_-]?(?:code|key|candidate))?|imageBase64|verification[_-]?code|sms[_-]?code|auth[_-]?code|otp|pin|signature|credentials?|session[_-]?id|userIdentifier|cacheKey))["']?\s*[:=]\s*(?<value>"(?:\\.|[^"\\])*"|'[^']*'|\[REDACTED\]|(?:bearer|basic|local)[ \t]+[^\s&,;]+|[^\s&;,)}\]]+)""", RegexOptions.CultureInvariant, 100)]
     private static partial Regex Assignment();
 
     [GeneratedRegex("""(?i)\b(bearer|basic)\s+[a-z0-9_.~+/\-=]+|(?<=://)[^/\s@]+@""", RegexOptions.CultureInvariant, 100)]
     private static partial Regex Credentials();
+
+    [GeneratedRegex("""(?i)\b(?<prefix>(?:Set-)?Cookie[ \t]*:[ \t]*)[^\r\n]*""", RegexOptions.CultureInvariant, 100)]
+    private static partial Regex CookieHeader();
 
     internal static string Text(string text)
     {
         if (string.IsNullOrEmpty(text)) return text;
         try
         {
-            var scrubbed = Credentials().Replace(text, Mask);
+            var scrubbed = CookieHeader().Replace(text, "$1" + Mask);
+            scrubbed = Credentials().Replace(scrubbed, Mask);
             return Assignment().Replace(scrubbed, m =>
             {
                 if (!IsSensitive(m.Groups["name"].Value)) return m.Value;

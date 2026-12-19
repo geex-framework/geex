@@ -29,12 +29,13 @@ import type { FavoriteItem } from "./favorites.types";
     <nz-alert nzType="error" [nzMessage]="labels().failed" />
     <button nz-button type="button" (click)="load()">{{ labels().retry }}</button>
   }
-  <st [data]="items()" [columns]="columns()" [loading]="loading()" [total]="total()"
+  <st [responsive]="false" [widthMode]="{ type: 'strict' }" [scroll]="{ x: '520px' }"
+    [data]="items()" [columns]="columns()" [loading]="loading()" [total]="total()"
     [pi]="queryState().pageIndex" [ps]="queryState().pageSize" [page]="page" [multiSort]="false"
     [noResult]="labels().empty" (change)="tableChange($event)">
     <ng-template st-row="name" let-item>
-      @if (item.detailUrl) { <a [routerLink]="item.detailUrl">{{ item.displayValue }}</a> }
-      @else { {{ item.displayValue }} }
+      @if (item.detailUrl) { <a class="d-block text-truncate" [title]="item.displayValue" [routerLink]="item.detailUrl">{{ item.displayValue }}</a> }
+      @else { <span class="d-block text-truncate" [title]="item.displayValue">{{ item.displayValue }}</span> }
     </ng-template>
     <ng-template st-row="actions" let-item>
       <geex-favorite-button [entityType]="entityType()" [entityId]="item.entityId" appearance="link" />
@@ -53,13 +54,13 @@ export class FavoritesTableComponent {
   readonly page = { front: false, showSize: true };
   private request = 0;
   readonly columns = computed<Array<STColumn<FavoriteItem>>>(() => [
-    { title: this.labels().name, index: "displayValue", render: "name" },
+    { title: this.labels().name, index: "displayValue", render: "name", width: 226, fixed: "left" },
     {
-      title: this.labels().createdOn, index: "createdOn", type: "date",
+      title: this.labels().createdOn, index: "createdOn", type: "date", width: 190, className: "text-center",
       sort: { key: "createdOn", default: this.queryState().sort, compare: null, directions: ["descend", "ascend"] },
       filter: { type: "date", date: { range: true }, menus: [{ value: this.queryState().dates.length ? this.queryState().dates : undefined }], fn: null },
     },
-    { title: this.labels().actions, render: "actions", className: "text-center" },
+    { title: this.labels().actions, render: "actions", width: 104, className: "text-center" },
   ]);
 
   constructor() {

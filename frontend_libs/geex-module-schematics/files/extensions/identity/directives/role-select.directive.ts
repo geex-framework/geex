@@ -12,7 +12,7 @@ import { rolesCache } from "../graphql/role.operations.gql";
 })
 export class RoleSelectDirective implements OnInit {
   private readonly i18n = inject(GEEX_I18N);
-  private loaded = false;
+  private loadSequence = 0;
 
   constructor(
     private host: NzSelectComponent,
@@ -44,16 +44,14 @@ export class RoleSelectDirective implements OnInit {
   }
 
   private async ensureOptions(): Promise<void> {
-    if (this.loaded && (this.host.nzOptions?.length ?? 0) > 0) {
-      return;
-    }
+    const sequence = ++this.loadSequence;
     this.host.nzLoading = true;
     try {
       const options = await this.apollo
         .query({
           query: rolesCache,
           variables: {},
-          fetchPolicy: "cache-first",
+          fetchPolicy: "no-cache",
         })
         .pipe(
           map(x =>
@@ -69,10 +67,12 @@ export class RoleSelectDirective implements OnInit {
           ),
         )
         .firstValuePromise();
+      if (sequence !== this.loadSequence) return;
       this.applyOptions(options);
-      this.loaded = true;
+    } catch {
+      // The Apollo error link reports the failure. Reopening the selector retries the query.
     } finally {
-      this.host.nzLoading = false;
+      if (sequence === this.loadSequence) this.host.nzLoading = false;
     }
   }
 

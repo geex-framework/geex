@@ -50,7 +50,7 @@ namespace Geex.Extensions.Identity
         /// <summary>
         ///     以.作为分割线的编码
         /// </summary>
-        string Code { get; set; }
+        string Code { get; }
 
         string Name { get; set; }
 

@@ -1,10 +1,11 @@
 import { Component, computed, Injector, ViewChild } from "@angular/core";
 import { STChange, STColumn, STComponent } from "@delon/abc/st";
 import { _HttpClient } from "@delon/theme";
+import { escape } from "lodash-es";
 
 import { AppPermission } from "@/gql";
 import type { IRoleFilterInput } from "@/gql";
-import { roleLists, setRoleDefault, deleteRole } from "../../graphql/role.operations.gql";
+import { roleLists, setRoleDefault, updateRole, deleteRole } from "../../graphql/role.operations.gql";
 import type { RoleBrief } from "../../graphql/role.operations.gql";
 
 import { RouteParamsMappings } from "@geexcode/geex-angular";
@@ -36,11 +37,17 @@ export class RoleListComponent extends RoutedListComponent<RoleParams, RoleBrief
     },
     {
       title: this.I18N.Common.list.name,
-      index: "name",
+      index: "name", width: 240, fixed: "left",
+    },
+    {
+      title: this.I18N.Identity.role.status,
+      index: "isEnabled", width: 120,
+      format: item => item.isEnabled ? this.I18N.Identity.role.active : this.I18N.Identity.role.inactive,
+      className: "text-center",
     },
     {
       title: this.I18N.Identity.role.columnIsDefault,
-      index: "isDefault",
+      index: "isDefault", width: 124,
       type: "yn",
       className: "text-center",
     },
@@ -52,6 +59,7 @@ export class RoleListComponent extends RoutedListComponent<RoleParams, RoleBrief
     },
     {
       title: this.I18N.Common.list.actions,
+      fixed: "right", width: 432,
       buttons: [
         {
           icon: "edit",
@@ -61,20 +69,33 @@ export class RoleListComponent extends RoutedListComponent<RoleParams, RoleBrief
           },
           iifBehavior: "disabled",
           click: item => this.setRoleDefault(item.id),
-          acl: AppPermission.identity_mutation_editRole,
+          acl: AppPermission.identity_mutation_setRoleDefault,
         },
         {
           icon: "edit",
           text: this.I18N.Common.action.edit,
-          iifBehavior: "disabled",
-          click: item => this.tabs.open(["edit", item.id], { relativeTo: this.route, queryParams: { roleName: item.name } }),
+          iif: item => this.can(AppPermission.authorization_mutation_authorize) ||
+            (!item.isStatic && this.can(AppPermission.identity_mutation_editRole)),
+          click: item => this.tabs.open(["edit", item.id], { relativeTo: this.route }),
+        },
+        {
+          text: this.I18N.Common.action.enable,
+          iif: item => !item.isStatic && !item.isEnabled,
+          click: item => this.setAvailability(item, true),
+          acl: AppPermission.identity_mutation_editRole,
+        },
+        {
+          text: this.I18N.Common.action.disable,
+          iif: item => !item.isStatic && item.isEnabled,
+          click: item => this.setAvailability(item, false),
           acl: AppPermission.identity_mutation_editRole,
         },
         {
           icon: "delete",
           text: this.I18N.Common.action.delete,
+          iif: item => !item.isStatic,
           click: item => this.batchDelete(item),
-          acl: AppPermission.identity_mutation_editRole,
+          acl: AppPermission.identity_mutation_deleteRole,
         },
       ],
       className: "text-center",
@@ -94,6 +115,7 @@ export class RoleListComponent extends RoutedListComponent<RoleParams, RoleBrief
     let res = await this.apollo
       .query({
         query: roleLists,
+        errorPolicy: "none",
         variables: {
           skip: (params.pi - 1) * params.ps,
           take: params.ps,
@@ -119,6 +141,27 @@ export class RoleListComponent extends RoutedListComponent<RoleParams, RoleBrief
   add(): void {
     this.tabs.open(["edit"], { relativeTo: this.route });
   }
+  private setAvailability(role: RoleBrief, isEnabled: boolean): void {
+    if (role.isStatic || role.isEnabled === isEnabled || this.mutation.pending() || !this.can(AppPermission.identity_mutation_editRole)) return;
+    const labels = this.I18N.Identity.role;
+    this.nzModalSrv.confirm({
+      nzTitle: (isEnabled ? labels.confirmEnable : labels.confirmDisable).replace("{name}", () => escape(role.name)),
+      nzContent: isEnabled ? labels.enableHint : labels.disableHint,
+      nzOkText: isEnabled ? this.I18N.Common.action.enable : this.I18N.Common.action.disable,
+      nzCancelText: this.I18N.Geex.cancel,
+      nzOnCancel: () => !this.mutation.pending(),
+      nzOnOk: async () => {
+        if (!this.can(AppPermission.identity_mutation_editRole)) return false;
+        const result = await this.mutation.run(updateRole, { request: { id: role.id, isEnabled } },
+          data => data.updateRole?.id === role.id && data.updateRole.isEnabled === isEnabled);
+        if (!result) return false;
+        this.msgSrv.success(this.I18N.Common.message.operationSuccess);
+        await this.refresh();
+        return true;
+      },
+    });
+  }
+
   async setRoleDefault(id: string): Promise<any> {
     if (!(await this.mutation.run(setRoleDefault, { roleId: id }, data => data.setRoleDefault === true))) return;
     this.refresh();
@@ -129,9 +172,13 @@ export class RoleListComponent extends RoutedListComponent<RoleParams, RoleBrief
   }
 
   batchDelete(item?: RoleBrief) {
-    return this.batchOperation("delete", deleteRole, data => data.deleteRole === true, {
+    if (item ? item.isStatic : this.selectedData().some(role => role.isStatic)) {
+      this.msgSrv.warning(this.I18N.Identity.role.staticDelete);
+      return Promise.resolve(false);
+    }
+    return this.batchOperation(deleteRole, data => data.deleteRole === true, {
       rows: item ? [item] : undefined,
-      title: item ? this.I18N.Identity.role.confirmDelete.replace("{name}", item.name) : this.I18N.Identity.role.confirmBatchDelete,
+      title: item ? this.I18N.Identity.role.confirmDelete.replace("{name}", () => item.name) : this.I18N.Identity.role.confirmBatchDelete,
     });
   }
 }

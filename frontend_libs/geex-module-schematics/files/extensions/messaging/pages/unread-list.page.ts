@@ -24,20 +24,11 @@ export class MessagingUnreadListPage implements OnInit {
     if (event instanceof NavigationEnd && event.urlAfterRedirects.split(/[?#]/)[0] === "/messaging/unread") void this.load();
   });
   readonly loading = signal(false);
-  readonly data = computed(() => {
-    try {
-      // ST stores checkbox state on each row. Keep that state out of the shared inbox.
-      return geex.messaging.unreadMessages().map(message => ({ ...message }));
-    } catch {
-      return [] as MessagingMessage[];
-    }
-  });
+  // ST stores checkbox state on each row. Keep that state out of the shared inbox.
+  readonly data = computed(() => geex.messaging.unreadMessages().map(message => ({ ...message })));
   readonly selection = new GeexListSelection<MessagingMessage>();
   readonly selectedIds = computed(() => this.selection.rows().map(row => row.id));
-  private readonly syncSelection = effect(() => {
-    const ids = new Set(this.data().map(row => row.id));
-    this.selection.rows.update(rows => rows.filter(row => ids.has(row.id)));
-  });
+  private readonly syncSelection = effect(() => this.selection.reconcile(this.data()));
   readonly columns = computed<STColumn<MessagingMessage>[]>(() => [
     {
       title: "",
@@ -47,12 +38,13 @@ export class MessagingUnreadListPage implements OnInit {
       fixed: "left",
       className: ["text-center"],
     },
-    { title: this.I18N.Messaging.columnText, index: "title" },
-    { title: this.I18N.Messaging.columnType, index: "messageType", className: "text-center" },
-    { title: this.I18N.Messaging.columnSeverity, index: "severity", className: "text-center" },
+    { title: this.I18N.Messaging.columnText, index: "title", width: 300, fixed: "left" },
+    { title: this.I18N.Messaging.columnType, index: "messageType", width: 148, className: "text-center" },
+    { title: this.I18N.Messaging.columnSeverity, index: "severity", width: 108, className: "text-center" },
     { title: this.I18N.Messaging.columnCreatedOn, index: "createdOn", type: "date" },
     {
       title: this.I18N.Messaging.columnActions,
+      fixed: "right",
       buttons: this.actions.registered.map(action => ({
         text: this.actions.label(action),
         iif: item => this.actions.available(action, item),
@@ -69,6 +61,8 @@ export class MessagingUnreadListPage implements OnInit {
     this.loading.set(true);
     try {
       await geex.messaging.loadUnreadMessages();
+    } catch {
+      this.message.error(this.I18N.Messaging.unreadFailed);
     } finally {
       this.loading.set(false);
     }

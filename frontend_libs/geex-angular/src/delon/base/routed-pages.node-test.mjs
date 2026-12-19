@@ -3,6 +3,12 @@ import fs from "node:fs";
 import { it } from "node:test";
 import vm from "node:vm";
 import ts from "typescript";
+import "@angular/compiler";
+import { AbstractControl, FormBuilder, FormControl, FormGroup, Validators } from "@angular/forms";
+import { ActivatedRouteSnapshot, DefaultUrlSerializer } from "@angular/router";
+import { match } from "ts-pattern";
+import rison from "../../rison/rison.js";
+import { addDays, startOfDay } from "date-fns";
 import { signal, computed, ViewEncapsulation } from "@angular/core";
 import { cloneDeep, escape, isEqual } from "lodash-es";
 
@@ -12,18 +18,29 @@ function load(file, stubs) {
     compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS, experimentalDecorators: true },
   });
   const exports = {};
-  vm.runInNewContext(outputText, { exports, require: () => stubs });
+  vm.runInNewContext(outputText, { exports, Object, require: () => stubs });
   return exports;
 }
 
 const { geexI18nPacks } = load("../../i18n/geex-i18n-packs.ts");
 
-const { GeexListSelection } = load("./list-selection.ts", { signal, computed, isEqual });
+const { isRouteActive } = load("../router/geex-tab.service.ts", { Injectable: () => type => type });
+const { requireListPage, IncompleteListPageError } = load("./list-page.ts");
+const { GeexListSelection } = load("./list-selection.ts", { signal, computed, isEqual, requireListPage });
+
+const changes = load("../../extensions/form-changes.ts", { cloneDeep, isEqual });
+load("../../extensions/angular.extension.ts", { ...changes, Router: class {}, signal, ActivatedRouteSnapshot, AbstractControl, FormBuilder, FormControl });
+const { EditPageLayoutComponent } = load("../layout/edit-page-layout.component.ts", {
+  ...changes, Component: () => type => type, GeexPageLayout: class {}, ViewEncapsulation,
+  inject: token => token ?? {}, viewChild: () => () => undefined, DestroyRef: { destroyed: false },
+  signal, computed, input: Object.assign(signal, { required: () => signal(undefined) }),
+  output: () => ({ emit() {} }), afterRenderEffect() {},
+});
 
 function page(kind, invalidation, dictionary = geexI18nPacks["zh-cn"]) {
   const { confirmDiscard } = load("./form-modal.ts", { escape });
   const exports = load(`./routed-${kind}.component.base.ts`, {
-    RoutedComponent: class {}, GeexListSelection, signal, computed, cloneDeep, confirmDiscard, isEqual,
+    RoutedComponent: class {}, ...changes, viewChild: () => () => undefined, GeexListSelection, requireListPage, IncompleteListPageError, signal, computed, cloneDeep, confirmDiscard, isEqual, addDays, startOfDay, isRouteActive,
     Component: () => type => type, takeUntilDestroyed: () => {},
     ListInvalidation: "list", GeexTabPolicy: "policy", GEEX_I18N: "dictionary",
     inject: token => token === "dictionary" ? dictionary
@@ -32,12 +49,18 @@ function page(kind, invalidation, dictionary = geexI18nPacks["zh-cn"]) {
   });
   const Page = exports.RoutedListComponent ?? exports.RoutedEditComponent;
   const instance = new Page();
-  if (instance.draft) {
-    const root = { firstChild: instance.draft.route };
-    instance.draft.router = { routerState: { root }, currentNavigation: () => null };
-    instance.draft.reuse = { get: () => ({ title: { text: "新建任务" } }) };
+  if (kind === "edit") {
+    instance.I18N = dictionary;
+    instance.route = { children: [] };
+    instance.router = {
+      routerState: { root: { children: [instance.route] } }, currentNavigation: () => null,
+      createUrlTree: ([path]) => path, serializeUrl: path => path,
+    };
+    instance.params = signal({});
+    instance.reuseTabSrv = { get: () => ({ title: { text: "新建任务" } }) };
     instance.closed = [];
-    instance.draft.tabs = { closeCurrent: options => instance.closed.push(options) };
+    instance.tabs = { closeCurrent: options => instance.closed.push(options) };
+    instance.beforeOnRouted();
   }
   return instance;
 }
@@ -96,6 +119,52 @@ it("clears rows and selection on query failure, ignores late failures and allows
   assert.equal(list.selectedData()[0].id, "2");
 });
 
+it("rejects incomplete pages before pagination can navigate or keep a stale selection", async () => {
+  const list = page("list");
+  const params = { pi: 3, ps: 10 };
+  list.params = signal(params);
+  const warnings = [];
+  list.I18N = geexI18nPacks["zh-cn"];
+  list.msgSrv = { error: message => warnings.push(message) };
+  for (const value of [null, undefined, {}, { totalCount: 0, items: null }, { items: [], totalCount: -1 }]) {
+    list.setPage(params, { items: [{ id: "old" }], totalCount: 21 });
+    list.onAllChecked(true);
+    list.loadPage = async () => value;
+    await assert.rejects(list.onRouted(params), IncompleteListPageError);
+    assert.equal(warnings.length, 1);
+    assert.equal(warnings.pop(), list.I18N.Geex.listPageFailed);
+    assert.equal(list.data().length, 0);
+    assert.equal(list.selectedData().length, 0);
+    assert.equal(list.params().pi, 3);
+  }
+});
+
+it("reports a route load failure once, releases loading and retries at the same URL", async () => {
+  const { RoutedComponent } = load("./routed.component.base.ts", {
+    Injectable: () => type => type, BusinessComponentBase: class {}, isRouteActive,
+  });
+  const field = { firstValuePromise: async () => ({}) };
+  const route = { params: field, queryParams: field, fragment: field, children: [] };
+  const router = { routerState: { root: route }, navigationReload: () => undefined, url: "/audit?pi=3" };
+  const error = new Error("offline");
+  const reported = [];
+  let count = 0;
+  const page = Object.assign(Object.create(RoutedComponent.prototype), {
+    route, router, loadId: 0, params: signal({}), paramsForm: { reset() {} }, title: signal(""),
+    loading: signal(false), cdr: { markForCheck() {} }, resolve: () => ({ pi: 3 }),
+    routeErrors: { handleError: cause => reported.push(cause) },
+    async onRouted() { if (++count === 1) throw error; },
+  });
+  await page.handleRouteReload();
+  assert.deepEqual(reported, [error]);
+  assert.equal(page.loadedUrl, undefined);
+  assert.equal(page.loading(), false);
+  await page.handleRouteReload();
+  assert.equal(count, 2);
+  assert.equal(page.loadedUrl, router.url);
+  assert.equal(page.params().pi, 3);
+});
+
 it("returns to the last available page when the current page disappears", async () => {
   const list = page("list");
   list.router = { url: "/list?pi=3" };
@@ -113,6 +182,35 @@ it("returns to the last available page when the current page disappears", async 
   list.params.set({ ...params, pi: 1 });
   await list.onRouted(list.params());
   assert.deepEqual(requests, [2, 1]);
+});
+
+it("defers the refresh from a completed list action until the originating tab is active", async () => {
+  const { RoutedComponent } = load("./routed.component.base.ts", {
+    BusinessComponentBase: class {}, Injectable: () => type => type, isRouteActive,
+  });
+  const route = { children: [] };
+  const visits = [];
+  const router = {
+    routerState: { root: { children: [route] } },
+    navigate: async (commands, options) => { visits.push(options); return true; },
+  };
+  const list = Object.assign(Object.create(RoutedComponent.prototype), {
+    router, route, loadedUrl: "/list?pi=2", paramsForm: { value: { pi: 2 } },
+    paramsToRouteParams: value => ({ queryParams: value }),
+  });
+  const action = Promise.withResolvers();
+  const completed = action.promise.then(() => list.refresh());
+  router.routerState.root.children = [{ children: [] }];
+  action.resolve();
+  await completed;
+  assert.equal(visits.length, 0);
+  assert.equal(list.loadedUrl, undefined);
+  router.routerState.root.children = [{ children: [] }, route];
+  assert.equal(await list.refresh(), true);
+  assert.equal(visits.length, 1);
+  assert.deepEqual(visits[0].queryParams, { pi: 2 });
+  assert.equal(visits[0].relativeTo, route);
+  assert.equal(visits[0].forceReload, true);
 });
 
 it("defers page correction until the originating list is active again", async () => {
@@ -145,6 +243,19 @@ it("prunes vanished records only when the complete result is visible", () => {
   assert.equal(list.selectedData().length, 0);
 });
 
+it("refreshes changed selected rows without treating all local records as the visible page", () => {
+  const selection = new GeexListSelection();
+  const data = [{ id: "a", name: "before" }, { id: "b" }, { id: "c" }];
+  selection.check(data, data.slice(0, 2));
+  selection.show(data.slice(2));
+  selection.reconcile([{ id: "a", name: "after" }, data[2]]);
+  assert.equal(selection.rows().length, 1);
+  assert.equal(selection.rows()[0].name, "after");
+  assert.equal(selection.acrossPages(), true);
+  selection.reconcile([]);
+  assert.equal(selection.rows().length, 0);
+});
+
 it("resets pagination for a search or page size change, preserving the filter on refresh", async () => {
   const list = page("list");
   const value = { pi: 6, ps: 10, name: "Supplier" };
@@ -160,12 +271,146 @@ it("resets pagination for a search or page size change, preserving the filter on
   assert.deepEqual(requests.map(r => [r.pi, r.ps, r.name]), [[1,10,"Supplier"], [4,10,"Supplier"], [1,25,"Supplier"]]);
 });
 
-function editorWithForm(dictionary) {
-  const editor = page("edit", undefined, dictionary);
-  const form = { value: { lines: [{ qty: 1 }] }, marked: 0, markAsPristine() { this.marked++; } };
+it("a date-only range covers the first and last local days and preserves picker values", () => {
+  const list = page("list");
+  const start = new Date(2026, 2, 7, 15, 22);
+  const end = new Date(2026, 2, 8, 0, 0);
+  const { gte, lt } = list.dateRangeFilter([start, end]);
+  assert.equal(+gte, +new Date(2026, 2, 7));
+  assert.equal(+lt, +new Date(2026, 2, 9));
+  assert.equal(start.getHours(), 15);
+  assert.equal(end.getDate(), 8);
+  assert.equal(+list.dateRangeFilter([end, end]).lt, +new Date(2026, 2, 9));
+  assert.equal(list.dateRangeFilter([start]).lt, undefined);
+  assert.equal(list.dateRangeFilter([]).gte, undefined);
+});
+
+it("accepts single-sort maps and removes a cleared sort before querying page one", async () => {
+  const list = page("list");
+  list.defaultParams = { sort: {} };
+  list.paramsForm = new FormGroup({ pi: new FormControl(3), sort: new FormControl({}) });
+  const requests = [];
+  list.refresh = () => requests.push(JSON.parse(JSON.stringify(list.paramsForm.value)));
+  for (const map of [{ createdOn: "descend" }, {}]) {
+    await list.tableChange({ type: "sort", sort: { column: { index: ["createdOn"] }, map } });
+  }
+  assert.deepEqual(requests, [{ pi: 1, sort: { createdOn: "descend" } }, { pi: 1, sort: {} }]);
+});
+
+it("keeps sort as one query value when resetting and restoring different sort fields", async () => {
+  const list = page("list");
+  list.defaultParams = { pi: 1, ps: 10, sort: null };
+  list.params = signal(list.defaultParams);
+  list.paramsForm = new FormGroup({
+    pi: new FormControl(1), ps: new FormControl(10), sort: new FormControl(null),
+  });
+  const requests = [];
+  list.refresh = () => requests.push(JSON.parse(JSON.stringify(list.paramsForm.value)));
+  await list.tableChange({ type: "sort", sort: { column: { index: ["name"], indexKey: "name" }, map: { sort: "name.ascend" } } });
+  list.reset();
+  list.paramsForm.reset({ pi: 2, ps: 10, sort: { createdOn: "descend" } });
+  await list.tableChange({ type: "pi", pi: 3, ps: 10 });
+  assert.deepEqual(requests, [
+    { pi: 1, ps: 10, sort: { name: "ascend" } },
+    { pi: 1, ps: 10, sort: null },
+    { pi: 3, ps: 10, sort: { createdOn: "descend" } },
+  ]);
+});
+
+function queryPage() {
+  const serializer = new DefaultUrlSerializer();
+  const { RoutedComponent } = load("./routed.component.base.ts", {
+    Injectable: () => type => type, BusinessComponentBase: class {}, match, isRouteActive, default: rison,
+  });
+  const { GeexRouter } = load("../router/geex-router.ts", {
+    Injectable: () => type => type, default: rison,
+    Router: class {
+      createUrlTree([url], { queryParams }) {
+        const tree = serializer.parse(url);
+        tree.queryParams = queryParams;
+        return tree;
+      }
+    },
+  });
+  const route = { children: [] };
+  const router = Object.assign(Object.create(GeexRouter.prototype), {
+    routerState: { root: route },
+    navigate(_commands, options) {
+      return serializer.serialize(this.createUrlTree(["/identity/user"], options));
+    },
+  });
+  const defaultParams = { username: "", pi: 1, active: undefined, sort: null, org: [], created: [] };
+  const routeParamsMappings = Object.fromEntries(Object.entries(defaultParams).map(([key, value]) =>
+    [key, { position: "queryParams", default: value }]));
+  const paramsForm = new FormGroup(Object.fromEntries(Object.entries(defaultParams).map(([key, value]) =>
+    [key, new FormControl(value)])));
+  const list = Object.assign(Object.create(RoutedComponent.prototype), { router, route, defaultParams, routeParamsMappings, paramsForm });
+  return { list, resolve: url => list.resolve(serializer.parse(url)) };
+}
+
+it("distinguishes absent nullable text, the host code and numeric-looking string filters", async () => {
+  const { list, resolve } = queryPage();
+  list.defaultParams.orgTenant = null;
+  list.routeParamsMappings.orgTenant = { position: "queryParams", default: null, type: "string" };
+  list.paramsForm.addControl("orgTenant", new FormControl(null));
+  assert.equal((await resolve("/identity/user")).orgTenant, null);
+  for (const value of ["00123", "robot demo", "2026-12-16", "!t", ""]) {
+    const params = await resolve("/identity/user?active=!f&orgTenant=" + encodeURIComponent(value));
+    assert.equal(params.orgTenant, value);
+    assert.equal(params.active, false);
+    list.paramsForm.reset(params);
+    assert.equal((await resolve(list.refresh())).orgTenant, value);
+  }
+});
+
+it("restores direct text filters with spaces and leading zeroes through a refresh", async () => {
+  const { list, resolve } = queryPage();
+  for (const username of ["robot demo", "00123", "测试 + 01", "role:admin", "(!)", "O'Brien"]) {
+    const direct = await resolve("/identity/user?pi=2&username=" + encodeURIComponent(username));
+    assert.equal(direct.username, username);
+    assert.equal(direct.pi, 2);
+    list.paramsForm.reset(direct);
+    const restored = await resolve(list.refresh());
+    assert.equal(restored.username, username);
+    assert.equal(restored.pi, 2);
+  }
+});
+
+it("round-trips filter text containing double quotes and literal exclamation marks", async () => {
+  const { list, resolve } = queryPage();
+  for (const username of ['A "B"', '"quoted"', 'x"y!', '!t', 'A ! "B" + 新建']) {
+    list.paramsForm.patchValue({ username });
+    assert.equal((await resolve(list.refresh())).username, username);
+  }
+});
+
+it("keeps typed Rison booleans, numbers, objects, arrays and dates on a shared list URL", async () => {
+  const { list, resolve } = queryPage();
+  const filters = {
+    username: "robot demo", pi: 3, active: false, sort: { createdOn: "descend" },
+    org: ["00123", "A B"], created: [new Date(2026, 2, 8), new Date(2026, 2, 12)],
+  };
+  list.paramsForm.patchValue(filters);
+  const restored = await resolve(list.refresh());
+  assert.deepEqual({ ...restored }, filters);
+});
+
+function layoutFor(editor, form) {
+  const layout = new EditPageLayoutComponent();
+  layout.form.set(form);
+  layout.saved.emit = () => editor.onSaved();
+  editor.layout = () => layout;
+  return layout;
+}
+
+function editorWithForm(dictionary, invalidation) {
+  const editor = page("edit", invalidation, dictionary);
+  const form = new FormBuilder().build({ lines: new FormControl([{ qty: 1 }]) });
   editor.bindForm(form);
   form.value.lines[0].qty = 2;
-  return { editor, draft: editor.draft, form };
+  form.controls.lines.markAsDirty();
+  const layout = layoutFor(editor, form);
+  return { editor, form, layout };
 }
 
 function tabWorkspace() {
@@ -189,20 +434,141 @@ function tabWorkspace() {
   };
   const { GeexTabService } = load("../router/geex-tab.service.ts", {
     Injectable: () => type => type, takeUntilDestroyed: () => {},
-    Router: router, ReuseTabService: reuse, GeexTabPolicy: { key: url => url }, inject: token => token,
+    Router: router, Location: { getState: () => ({}) }, ReuseTabService: reuse, GeexTabPolicy: { key: url => url }, inject: token => token,
   });
   function add(url, allow, dirty = true) {
-    const draft = { dirty, pending: () => false, canLeave: () => {
+    const editor = { dirty, saving: false, canLeave: () => {
       assert.equal(router.url, url);
       return allow;
     } };
-    items.push({ url, closable: true, _handle: { componentRef: { instance: { draft } } } });
-    return draft;
+    items.push({ url, closable: true, _handle: { componentRef: { instance: editor } } });
+    return editor;
   }
   return { tabs: new GeexTabService(), router, visits, origin, add, reuse };
 }
 
-it("closes a clean tab in place and returns from a confirmed draft to the exact initiating URL", async () => {
+function loadingEditor() {
+  const workspace = tabWorkspace();
+  const { tabs, router, add, reuse } = workspace;
+  const editor = page("edit");
+  const url = "/list/edit/missing";
+  editor.tabs = tabs;
+  editor.route = { snapshot: { getResolvedUrl: () => url } };
+  Object.defineProperty(editor, "fallbackUrl", { value: "/list" });
+  add(url, true, false);
+  const item = reuse.get(url);
+  item._snapshot = editor.route.snapshot;
+  item._handle.componentRef.instance = editor;
+  router.url = url;
+  router.routerState.root = { children: [editor.route] };
+  return { ...workspace, editor, url };
+}
+
+it("a late missing-record response closes only its clean detached editor", async () => {
+  const { editor, router, origin, url, visits, reuse } = loadingEditor();
+  const response = Promise.withResolvers();
+  const result = response.promise.then(item => item ?? editor.close());
+  router.url = origin;
+  router.routerState.root.children = [{ children: [] }];
+  response.resolve(null);
+  await result;
+  assert.equal(router.url, origin);
+  assert.deepEqual(visits, []);
+  assert.equal(reuse.get(url), undefined);
+  assert.ok(reuse.get(origin));
+});
+
+it("leaves a new instance at the same URL and a modified detached form untouched", async () => {
+  const { editor, router, origin, url, visits, reuse } = loadingEditor();
+  router.routerState.root.children = [{ snapshot: {}, children: [] }];
+  reuse.get(url)._snapshot = router.routerState.root.children[0].snapshot;
+  await editor.close();
+  assert.ok(reuse.get(url));
+  router.url = origin;
+  reuse.get(url)._snapshot = editor.route.snapshot;
+  const form = new FormBuilder().build({ name: "original" });
+  editor.bindForm(form);
+  form.controls.name.setValue("changed");
+  form.controls.name.markAsDirty();
+  await editor.close();
+  assert.ok(reuse.get(url));
+  assert.equal(editor.dirty, true);
+  assert.deepEqual(visits, []);
+});
+
+it("an automatic close leaves a clean background editor with an in-flight save alone", async () => {
+  const { editor, router, origin, url, visits, reuse } = loadingEditor();
+  const pending = Promise.withResolvers();
+  const layout = layoutFor(editor, new FormBuilder().build({ name: "loaded" }));
+  layout.saveAction.set(() => pending.promise);
+  const saved = layout.submit();
+  router.url = origin;
+  router.routerState.root.children = [{ children: [] }];
+  await editor.close();
+  assert.ok(reuse.get(url));
+  assert.deepEqual(visits, []);
+  pending.resolve(false);
+  await saved;
+});
+
+it("preserves an active form after blocked back navigation and then returns to its exact origin", async () => {
+  const { tabs, editor, router, url, origin, visits, reuse } = loadingEditor();
+  tabs.location = { getState: () => ({ geexTab: { url, origin: { key: origin, url: origin } } }) };
+  const form = new FormBuilder().build({ name: "original" });
+  editor.bindForm(form);
+  form.controls.name.setValue("changed");
+  form.controls.name.markAsDirty();
+  router.blocked = origin;
+  await editor.close();
+  assert.equal(router.url, url);
+  assert.ok(reuse.get(url));
+  assert.equal(editor.dirty, true);
+  router.blocked = undefined;
+  await editor.close();
+  assert.equal(router.url, origin);
+  assert.deepEqual(visits, [origin, origin]);
+  assert.equal(reuse.get(url), undefined);
+});
+
+it("applies a delayed record title only when its own routed header is active", () => {
+  const route = { snapshot: { pathFromRoot: [] }, children: [] };
+  const router = { routerState: { root: { children: [route] } }, navigationReload: signal(undefined) };
+  const tabs = {};
+  const titles = [];
+  const input = value => signal(value);
+  input.required = () => signal();
+  let render;
+  const { GeexPageHeaderComponent } = load("../layout/page-header.component.ts", {
+    Component: () => type => type, Directive: () => type => type, ViewEncapsulation, computed, input, output: () => ({}),
+    toSignal: () => signal(), inject: token => token, effect: fn => { render = fn; },
+    isRouteActive, Router: router, ActivatedRoute: route, ReuseTabService: tabs, MenuService: {},
+    TitleService: { setTitle: text => titles.push(text) },
+  });
+  const header = new GeexPageHeaderComponent();
+  header.title.set("Edit task");
+  render();
+  router.routerState.root.children = [{ children: [] }];
+  tabs.title = "Another tab";
+  header.recordName.set("Delayed task");
+  render();
+  assert.equal(tabs.title, "Another tab");
+  assert.deepEqual(titles, ["Edit task"]);
+  router.routerState.root.children = [route];
+  router.navigationReload.set({});
+  render();
+  assert.equal(tabs.title, "Delayed task");
+  assert.deepEqual(titles, ["Edit task", "Delayed task"]);
+});
+
+it("keeps normal fallback navigation for an active editor with a missing record", async () => {
+  const { editor, router, url, visits, reuse } = loadingEditor();
+  await editor.close();
+  assert.equal(router.url, "/list");
+  assert.deepEqual(visits, ["/list"]);
+  assert.equal(reuse.get(url), undefined);
+});
+
+it("closes a clean tab in place and returns after a confirmed discard to the exact initiating URL", async () => {
   const { tabs, visits, origin, add, reuse } = tabWorkspace();
   add("/clean", false, false);
   add("/edit", true);
@@ -213,7 +579,7 @@ it("closes a clean tab in place and returns from a confirmed draft to the exact 
   assert.equal(reuse.get("/edit"), undefined);
 });
 
-it("stops bulk close on the first cancellation and keeps the remaining drafts", async () => {
+it("stops bulk close on the first cancellation and keeps the remaining forms", async () => {
   const { tabs, router, origin, add, reuse } = tabWorkspace();
   add("/a", true);
   add("/b", false);
@@ -221,6 +587,41 @@ it("stops bulk close on the first cancellation and keeps the remaining drafts", 
   assert.equal(await tabs.closeOthers(origin, true), false);
   assert.equal(router.url, "/b");
   assert.deepEqual(reuse.items.map(item => item.url), [origin, "/b", "/c"]);
+});
+
+it("only skips leave confirmation for a real switch to a reusable tab", async () => {
+  let navigation;
+  const router = {
+    url: "/edit", routerState: { snapshot: {} }, currentNavigation: () => navigation,
+    events: { pipe: () => ({ subscribe() {} }) },
+    async navigateByUrl(url, extras) { navigation = { extras }; return true; },
+  };
+  const bindings = {
+    Router: router, ReuseTabService: class {}, GeexTabPolicy: { key: url => url }, RouteReuseStrategy: { shouldDetach: x => x.cache },
+    Injectable: () => type => type, inject: token => token, takeUntilDestroyed() {}, geexTabKey: url => url,
+  };
+  const tab = load("../router/geex-tab.service.ts", bindings);
+  const service = new tab.GeexTabService();
+  service.reuse = { get: () => null };
+  await service.activate("/other");
+  const editor = { canLeave: () => false };
+  assert.equal(await tab.canLeaveGeexEdit(editor, { cache: true }), true);
+  assert.equal(await tab.canLeaveGeexEdit(editor, { cache: false }), false);
+  navigation = { extras: {} };
+  assert.equal(await tab.canLeaveGeexEdit(editor, { cache: true }), false);
+  editor.canLeave = () => true;
+  assert.equal(await tab.canLeaveGeexEdit(editor, { cache: true }), true);
+  assert.equal(navigation.extras.closeCurrentTab, true);
+  const { GeexReuseTabService } = load("../router/geex-reuse-tab.service.ts", { ...bindings, ...tab });
+  const reuse = Object.assign(Object.create(GeexReuseTabService.prototype), {
+    getUrl: snapshot => snapshot.url, policy: { resolve: () => ({ reuse: "full" }) },
+  });
+  const root = { component: class {}, routeConfig: null };
+  const from = { component: class {}, routeConfig: { path: "edit" }, url: "/edit" };
+  const record = { ...from, routeConfig: { path: "edit/:id" }, url: "/edit/id" };
+  assert.equal(reuse.shouldReuseRoute({ ...root }, root), true);
+  assert.equal(reuse.shouldReuseRoute(record, from), false);
+  assert.equal(reuse.shouldReuseRoute({ ...record, url: "/edit/other" }, record), false);
 });
 
 it("allows a newly opened editor at the last closed URL to detach while respecting exclusions", () => {
@@ -239,27 +640,27 @@ it("allows a newly opened editor at the last closed URL to detach while respecti
   assert.equal(service.can({ url: "/edit" }), false);
 });
 
-it("retains a draft if either navigation fails or a different editor takes its place", async () => {
+it("retains an editor if either navigation fails or a different editor takes its place", async () => {
   const { tabs, router, origin, add, reuse } = tabWorkspace();
-  const draft = add("/edit", true);
+  const editor = add("/edit", true);
   router.blocked = "/edit";
-  draft.canLeave = () => assert.fail("must activate before prompting");
+  editor.canLeave = () => assert.fail("must activate before prompting");
   assert.equal(await tabs.close("/edit"), false);
   router.blocked = origin;
-  draft.canLeave = () => true;
+  editor.canLeave = () => true;
   assert.equal(await tabs.close("/edit"), false);
   assert.ok(reuse.get("/edit"));
   router.blocked = undefined;
   router.url = origin;
-  draft.canLeave = () => { reuse.get("/edit")._handle = null; return true; };
+  editor.canLeave = () => { reuse.get("/edit")._handle = null; return true; };
   assert.equal(await tabs.close("/edit"), false);
   assert.ok(reuse.get("/edit"));
 });
 
 it("prompts once and retains nested edits until the router actually leaves", async () => {
-  const { draft, form } = editorWithForm();
+  const { editor, form } = editorWithForm();
   let prompts = 0;
-  draft.modal = { confirm: dialog => {
+  editor.nzModalSrv = { confirm: dialog => {
     prompts++;
     assert.equal(dialog.nzTitle, "新建任务有尚未保存的更改");
     assert.equal(dialog.nzContent, "放弃更改后, 已填写的内容将丢失.");
@@ -270,33 +671,33 @@ it("prompts once and retains nested edits until the router actually leaves", asy
     assert.equal(dialog.nzOkDanger, true);
     dialog.nzOnCancel();
   } };
-  assert.deepEqual(await Promise.all([draft.canLeave(), draft.canLeave()]), [false, false]);
+  assert.deepEqual(await Promise.all([editor.canLeave(), editor.canLeave()]), [false, false]);
   assert.equal(prompts, 1);
-  draft.modal = { confirm: dialog => dialog.nzOnOk() };
-  assert.equal(await draft.canLeave(), true);
+  editor.nzModalSrv = { confirm: dialog => dialog.nzOnOk() };
+  assert.equal(await editor.canLeave(), true);
   assert.equal(form.value.lines[0].qty, 2);
-  assert.equal(draft.original.lines[0].qty, 1);
+  assert.equal(form.getChanges().lines[0].qty, 2);
 });
 
-it("can prompt a standalone draft without a tab provider", async () => {
-  const { draft } = editorWithForm();
-  draft.reuse = null;
-  draft.modal = { confirm: dialog => {
+it("can prompt a standalone editor without a tab provider", async () => {
+  const { editor } = editorWithForm();
+  editor.reuseTabSrv = null;
+  editor.nzModalSrv = { confirm: dialog => {
     assert.equal(dialog.nzTitle, "当前页面有尚未保存的更改");
     dialog.nzOnCancel();
   } };
-  assert.equal(await draft.canLeave(), false);
+  assert.equal(await editor.canLeave(), false);
 });
 
-it("reads the current dictionary again when reopening the same draft confirmation", async () => {
+it("reads the current dictionary again when reopening the same editor confirmation", async () => {
   let pack = geexI18nPacks["zh-cn"];
-  const { draft } = editorWithForm({ get Geex() { return pack.Geex; } });
-  draft.reuse = null;
+  const { editor } = editorWithForm({ get Geex() { return pack.Geex; } });
+  editor.reuseTabSrv = null;
   const dialogs = [];
-  draft.modal = { confirm: dialog => { dialogs.push(dialog); dialog.nzOnCancel(); } };
-  await draft.canLeave();
+  editor.nzModalSrv = { confirm: dialog => { dialogs.push(dialog); dialog.nzOnCancel(); } };
+  await editor.canLeave();
   pack = geexI18nPacks["en-us"];
-  await draft.canLeave();
+  await editor.canLeave();
   assert.equal(dialogs[0].nzTitle, "当前页面有尚未保存的更改");
   assert.equal(dialogs[1].nzTitle, "This page has unsaved changes");
   assert.equal(dialogs[1].nzContent, "Discarding these changes will erase your input.");
@@ -306,71 +707,134 @@ it("reads the current dictionary again when reopening the same draft confirmatio
 
 it("keeps tab names literal when the host moves the page placeholder", async () => {
   const labels = { ...geexI18nPacks["en-us"].Geex.editDraft, unsavedTitle: "Unsaved changes in {page}" };
-  const { draft } = editorWithForm({ Geex: { editDraft: labels } });
-  draft.reuse = { get: () => ({ title: { text: "<Plan> $&" } }) };
-  draft.modal = { confirm: dialog => {
+  const { editor } = editorWithForm({ Geex: { editDraft: labels } });
+  editor.reuseTabSrv = { get: () => ({ title: { text: "<Plan> $&" } }) };
+  editor.nzModalSrv = { confirm: dialog => {
     assert.equal(dialog.nzTitle, "Unsaved changes in &lt;Plan&gt; $&amp;");
     dialog.nzOnCancel();
   } };
-  assert.equal(await draft.canLeave(), false);
+  assert.equal(await editor.canLeave(), false);
 });
 
-it("reads the host's pending message while a save is running", async () => {
-  const { draft } = editorWithForm({ Geex: { editDraft: { saving: "同步中" } } });
+it("uses Angular dirty for a reverted edit and compares only normalized, supplied fields", () => {
+  const form = new FormBuilder().build({ name: "A", note: "old", count: 2, done: true, optional: "previous" });
+  form.controls.name.setValue("B");
+  form.controls.name.markAsDirty();
+  form.controls.name.setValue("A");
+  assert.equal(form.dirty, true);
+  assert.deepEqual({ ...form.getChanges() }, {});
+  form.patchValue({ name: " A ", note: "", count: 0, done: false, optional: undefined });
+  const project = value => ({ ...value, name: value.name.trim(), note: value.note || null });
+  assert.deepEqual({ ...form.getChanges(project) }, { note: null, count: 0, done: false });
+  assert.equal(form.getChanges().name, " A ");
+  assert.equal(form.dirty, true);
+});
+
+it("blocks saving invalid or pending forms and keeps disabled controls unchanged", async () => {
+  const { form, layout, editor } = editorWithForm();
+  form.addControl("name", new FormControl("", Validators.required));
+  form.addControl("fixed", new FormControl({ value: 4, disabled: true }));
+  layout.saveAction.set(() => assert.fail("must not submit"));
+  await layout.submit();
+  form.controls.name.setValue("ok");
+  form.markAsPending();
+  await layout.submit();
+  form.updateValueAndValidity();
+  layout.disabled.set(true);
+  await layout.submit();
+  layout.disabled.set(false);
+  layout.saveAction.set(async () => true);
+  await layout.submit();
+  assert.equal(form.controls.fixed.disabled, true);
+  assert.equal(editor.closed.length, 1);
+});
+
+it("prevents duplicate saves and prompts with the active dictionary during the request", async () => {
+  const { editor, layout, form } = editorWithForm({ Geex: { editDraft: { saving: "同步中" } } });
   const messages = [];
-  draft.message = { info: text => messages.push(text) };
+  editor.msgSrv = { info: text => messages.push(text) };
   const done = Promise.withResolvers();
-  const request = draft.save(() => done.promise, "/list");
-  assert.equal(await draft.canLeave(), false);
+  let submissions = 0;
+  layout.saveAction.set(current => {
+    submissions++;
+    assert.equal(current, form);
+    return done.promise;
+  });
+  const request = layout.submit();
+  assert.equal(editor.saving, true);
+  await layout.submit();
+  assert.equal(submissions, 1);
+  assert.equal(await editor.canLeave(), false);
+  assert.deepEqual(messages, ["同步中"]);
   done.resolve(false);
   await request;
-  assert.deepEqual(messages, ["同步中"]);
-});
-
-it("commits only the submitted snapshot and keeps changes made during a pending save", async () => {
-  const { editor, draft, form } = editorWithForm();
-  const done = Promise.withResolvers();
-  const request = draft.save(async (value, original) => {
-    assert.equal(original.lines[0].qty, 1);
-    await done.promise;
-    assert.equal(value.lines[0].qty, 2);
-    return true;
-  }, "/list");
-  form.value.lines[0].qty++;
-  const messages = [];
-  draft.message = { info: text => messages.push(text) };
-  assert.equal(await draft.canLeave(), false);
-  assert.deepEqual(messages, ["正在保存, 请稍候."]);
-  await draft.save(() => assert.fail("double submission"), "/list");
-  done.resolve();
-  await request;
-  assert.equal(draft.original.lines[0].qty, 2);
-  assert.equal(draft.dirty, true);
-  assert.equal(form.marked, 1);
+  assert.equal(editor.saving, false);
+  assert.equal(editor.dirty, true);
+  assert.equal(form.getChanges().lines[0].qty, 2);
   assert.equal(editor.closed.length, 0);
-  await draft.save(async () => false, "/list");
-  assert.equal(draft.dirty, true);
-  await draft.save(async () => true, "/list");
-  assert.equal(editor.closed[0].fallbackUrl, "/list");
-  assert.equal(editor.closed[0].refreshOrigin, true);
-  assert.equal(draft.dirty, false);
-});
-
-it("never closes a sibling tab or marks a rebound form pristine", async () => {
-  const { editor, draft } = editorWithForm();
-  draft.router.routerState.root.firstChild = {};
-  await draft.save(async () => true, "/list");
-  assert.equal(editor.closed.length, 0);
-  assert.equal(draft.dirty, false);
-  draft.router.routerState.root.firstChild = draft.route;
-  const request = draft.save(async () => true, "/list");
-  draft.bind(() => ({ name: "new" }));
-  await request;
-  assert.equal(draft.original.name, "new");
+  layout.saveAction.set(async () => { throw new Error("transport"); });
+  await assert.rejects(layout.submit(), /transport/);
+  assert.equal(editor.saving, false);
+  assert.equal(editor.dirty, true);
   assert.equal(editor.closed.length, 0);
 });
 
-it("refreshes just the originating list after a confirmed background save, even with newer edits", async () => {
+for (const [id, fallback] of [[undefined, "../"], ["item", "../../"]]) {
+  it("shares the route fallback on cancel and success, refreshes only on success: " + fallback, async () => {
+    const { editor, layout, form } = editorWithForm();
+    editor.params.set({ id });
+    await editor.close();
+    assert.equal(editor.closed[0].fallbackUrl, fallback);
+    assert.equal(editor.closed[0].refreshOrigin, false);
+    layout.saveAction.set(async () => true);
+    const closed = Promise.withResolvers();
+    editor.tabs.closeCurrent = async options => {
+      assert.equal(editor.saving, false);
+      assert.equal(editor.dirty, false);
+      editor.closed.push(options);
+      closed.resolve(await editor.canLeave());
+    };
+    await layout.submit();
+    assert.equal(await closed.promise, true);
+    assert.deepEqual({ ...editor.closed[1] }, { source: editor.route, fallbackUrl: fallback, refreshOrigin: true });
+    assert.deepEqual({ ...form.getChanges() }, {});
+    form.value.lines[0].qty++;
+    assert.equal(form.getChanges().lines[0].qty, 3);
+  });
+}
+
+for (const condition of ["rebound", "destroyed"]) {
+  it("ignores a late response when the layout is " + condition, async () => {
+    const { editor, layout, form } = editorWithForm();
+    const done = Promise.withResolvers();
+    layout.saveAction.set(() => done.promise);
+    const pending = layout.submit();
+    const replacement = new FormBuilder().build({ name: "new" });
+    if (condition === "rebound") {
+      editor.bindForm(replacement);
+      layout.form.set(replacement);
+      replacement.controls.name.setValue("unsaved");
+      replacement.markAsDirty();
+    } else layout.lifetime.destroyed = true;
+    done.resolve(true);
+    await pending;
+    assert.equal(form.dirty, true);
+    assert.equal(editor.dirty, true);
+    assert.equal(editor.closed.length, 0);
+    layout.lifetime.destroyed = false;
+  });
+}
+
+it("does not interrupt navigation in progress when saving finishes", async () => {
+  const { editor, layout } = editorWithForm();
+  editor.router.currentNavigation = () => ({});
+  layout.saveAction.set(async () => true);
+  await layout.submit();
+  assert.equal(editor.closed.length, 0);
+  assert.equal(editor.dirty, false);
+});
+
+it("refreshes only the original list after a confirmed background save without navigating the current tab", async () => {
   const subscriptions = [];
   const saved = { pipe: () => ({ subscribe: cb => subscriptions.push(cb) }), next: key => subscriptions.forEach(cb => cb(key)) };
   const lists = { saved, originKey: "/list" };
@@ -381,17 +845,24 @@ it("refreshes just the originating list after a confirmed background save, even 
     list.route = {};
     list.handleRouteReload = () => affected.push(path);
   }
-  const { draft, form } = editorWithForm();
-  draft.lists = lists;
-  await draft.save(async () => false, "/list");
+  const { editor, layout } = editorWithForm(undefined, lists);
+  const { router, tabs, visits, add, reuse } = tabWorkspace();
+  editor.tabs = tabs;
+  add("/list/edit", true);
+  Object.assign(reuse.get("/list/edit"), { _snapshot: editor.route.snapshot = {}, _handle: { componentRef: { instance: editor } } });
+  router.routerState.root = { children: [] };
+  layout.saveAction.set(async () => false);
+  await layout.submit();
   assert.deepEqual(affected, []);
-  await draft.save(async () => {
+  layout.saveAction.set(async () => {
     lists.originKey = "/other";
-    form.value.lines[0].qty++;
     return true;
-  }, "/list");
+  });
+  await layout.submit();
   assert.deepEqual(affected, ["/list"]);
-  assert.equal(draft.dirty, true);
+  assert.equal(editor.dirty, false);
+  assert.deepEqual(visits, []);
+  assert.equal(reuse.get("/list/edit"), undefined);
 });
 
 it("commits all pages together and ignores a stale or incomplete selection", async () => {
@@ -422,6 +893,33 @@ it("exports checked business values in table order including computed and render
   assert.deepEqual(JSON.parse(JSON.stringify(result)), [["名称", "状态", "进度"], ["00123", "关", "40%"]]);
 });
 
+it("exports Delon enum, tag and badge captions including numeric zero and explicit overrides", () => {
+  const { listSheet } = load("../layout/list-export.ts", { deepGet: (row, key) => row[key] });
+  const sheet = listSheet([
+    { title: "State", index: "state", type: "enum", enum: { 0: "Pending" } },
+    { title: "Flag", index: "flag", type: "tag", tag: { A: { text: "Approved" } } },
+    { title: "Priority", index: "priority", type: "badge", badge: { L: { text: "Low" } } },
+    { title: "Code", index: "flag", type: "tag", tag: { A: { text: "Approved" } }, exportValue: row => row.flag },
+  ], [{ state: 0, flag: "A", priority: "L" }], {});
+  assert.deepEqual([...sheet[1]], ["Pending", "Approved", "Low", "A"]);
+});
+
+it("renders business text literally and preserves explicit HTML, custom cells and built-in types", () => {
+  const { layout } = createListLayout();
+  layout.columns.set([
+    { index: "name" }, { index: "message", className: "text-left" }, { index: "formatted", format: row => row.text },
+    { index: "markup", safeType: "html" }, { index: "custom", render: "name" },
+    { type: "link" }, { type: "currency" }, { type: "date" }, { type: "yn" }, { type: "tag" }, { buttons: [{}] },
+  ]);
+  const [checkbox, name, message, formatted, markup, ...others] = layout.tableColumns();
+  assert.equal(checkbox.safeType, undefined);
+  assert.equal(name.safeType, "text");
+  assert.equal(message.safeType, "text");
+  assert.equal(formatted.safeType, "text");
+  assert.equal(markup.safeType, "html");
+  for (const col of others) assert.equal(col.safeType, undefined);
+});
+
 it("keeps the theme's info alert colors for the list toolbar regardless of selection", () => {
   const read = ext => fs.readFileSync(new URL(`../layout/list-page-layout.component.${ext}`, import.meta.url), "utf8");
   assert.match(read("ts"), /<nz-alert\b[^>]*class="toolbar"[^>]*nzType="info"/);
@@ -430,15 +928,49 @@ it("keeps the theme's info alert colors for the list toolbar regardless of selec
   }
 });
 
-function createListLayout() {
+function createListLayout(loadXlsx = async () => {}) {
+  const { listSheet } = load("../layout/list-export.ts", { deepGet: (row, key) => row[key] });
   const input = value => signal(value);
   input.required = () => signal(undefined);
   const labels = { ...geexI18nPacks["zh-cn"] };
   const { ListPageLayoutComponent } = load("../layout/list-page-layout.component.ts", {
-    GeexListSelection, contentChild: () => signal(undefined), GeexPageLayout: class {}, Component: () => type => type, ViewEncapsulation, viewChild: () => signal(undefined), computed, input, output: () => ({}), inject: () => labels,
+    GeexListSelection, listSheet, loadXlsx, contentChild: () => signal(undefined), GeexPageLayout: class {}, Component: () => type => type, ViewEncapsulation, viewChild: () => signal(undefined), computed, input, output: () => ({}), inject: () => labels,
   });
   return { layout: new ListPageLayoutComponent(), labels };
 }
+
+it("exports the checked rows across pages without adding later selections while XLSX loads", async () => {
+  const pending = Promise.withResolvers();
+  const { layout } = createListLayout(() => pending.promise);
+  const rows = [{ id: "001" }, { id: "002" }, { id: "003" }];
+  const requests = [];
+  const saved = [];
+  layout.messages = { error: text => assert.fail(text) };
+  layout.xlsx = { export: options => saved.push(options) };
+  layout.title = signal("Tasks");
+  layout.columns.set([{ index: "id", title: "ID" }]);
+  layout.selection.set(new GeexListSelection(async (pi, ps) => {
+    requests.push([pi, ps]);
+    return { items: rows.slice((pi - 1) * ps, pi * ps), totalCount: rows.length };
+  }));
+  layout.ps.set(2);
+  layout.total.set(rows.length);
+  layout.data.set(rows.slice(0, 2));
+  await layout.selectAll();
+  assert.deepEqual(requests, [[1, 2], [2, 2]]);
+  layout.data.set(rows.slice(2));
+  layout.builtIn.set({ list: layout.tableRows(), _columns: layout.tableColumns() });
+  layout.onChange({ type: "checkbox", checkbox: [] });
+  assert.equal(layout.selection().acrossPages(), true);
+  assert.equal(layout.selectedCount(), 2);
+  const result = layout.exportSelected();
+  layout.onChange({ type: "checkbox", checkbox: rows.slice(2) });
+  pending.resolve();
+  await result;
+  assert.deepEqual(JSON.parse(JSON.stringify(saved)), [
+    { filename: "Tasks.xlsx", sheets: [{ data: [["ID"], ["001"], ["002"]] }] },
+  ]);
+});
 
 it("adds a single centered checkbox column and reads the active dictionary", () => {
   const { layout, labels } = createListLayout();
@@ -451,6 +983,41 @@ it("adds a single centered checkbox column and reads the active dictionary", () 
   assert.equal(layout.selectionMessageText, "已选择 3 项");
   labels.Geex = geexI18nPacks["en-us"].Geex;
   assert.equal(layout.selectionMessageText, "3 selected");
+});
+
+it("gives the list room for a full ID, time and value without editing the source columns", () => {
+  const { layout } = createListLayout();
+  const fields = [
+    { index: "id", fixed: "left" }, { index: "createdOn", type: "date" },
+    { index: "amount", type: "currency" }, { index: "name" }, { buttons: [{ text: "Edit" }, { text: "Delete" }] },
+  ].map(field => Object.freeze(field));
+  layout.columns.set(fields);
+  const columns = layout.tableColumns();
+  const [selection, id, date, amount, name, actions] = columns;
+  assert.equal(selection.fixed, "left");
+  assert.equal(id.fixed, "left");
+  assert.ok(id.width >= 208 && date.width >= 160 && amount.width >= 120);
+  assert.ok(name.width >= 160 && actions.width >= 144);
+  assert.equal(name.safeType, "text");
+  assert.equal(fields[0].width, undefined);
+  assert.equal(layout.tableScroll().x, columns.reduce((sum, c) => sum + c.width, 0) + "px");
+});
+
+it("preserves scrolling options and explicit widths, including flexible and grouped columns", () => {
+  const { layout } = createListLayout();
+  layout.columns.set([{ type: "checkbox", width: 36 }, { index: "title", width: "272px", fixed: "left" }]);
+  layout.scroll.set({ y: "45vh" });
+  assert.equal(layout.tableColumns()[0].fixed, "left");
+  assert.equal(layout.tableColumns()[1].width, "272px");
+  assert.equal(layout.tableScroll().x, "308px");
+  assert.equal(layout.tableScroll().y, "45vh");
+  layout.scroll.set({ x: "max-content" });
+  assert.equal(layout.tableScroll().x, "max-content");
+  layout.scroll.set({});
+  layout.columns.set([{ index: "name", width: "40%" }]);
+  assert.equal(layout.tableScroll().x, undefined);
+  layout.columns.set([{ title: "Order", children: [{ index: "total" }] }]);
+  assert.equal(layout.tableScroll().x, undefined);
 });
 
 it("keeps headers centered when ST shares its text alignment classes across headers and cells", () => {

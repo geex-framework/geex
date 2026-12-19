@@ -1,6 +1,6 @@
 ﻿namespace Geex.Extensions.BlobStorage
 {
-    public class BlobStorageModuleOptions : GeexModuleOptions<BlobStorageModule>
+    public class BlobStorageModuleOptions : GeexModuleOptions
     {
         /// <summary>
         /// File download path, default is "/download",

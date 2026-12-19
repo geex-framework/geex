@@ -2,7 +2,7 @@ import { firstValueFrom } from "rxjs";
 import { Component, signal, computed, inject } from "@angular/core";
 import { STColumn } from "@delon/abc/st";
 import { SharedModule } from "@/shared/shared.module";
-import { GeexFilterBarComponent, RoutedListComponent } from "@geexcode/geex-angular";
+import { GeexFilterBarComponent, RoutedListComponent, geex } from "@geexcode/geex-angular";
 import { RouteParamsMappings } from "@geexcode/geex-angular";
 import type { IOrgFilterInput } from "@/gql";
 import { orgs, deleteOrg } from "../../graphql/org.operations.gql";
@@ -28,9 +28,9 @@ export class OrgListComponent extends RoutedListComponent<OrgListParams, OrgBrie
 
   override columns = computed<STColumn<OrgBrief>[]>(() => [
     { title: "", width: 30, type: "checkbox", index: "checked", fixed: "left", className: ["text-center"] },
-    { title: this.I18N.Identity.org.columnCode, index: "code" },
-    { title: this.I18N.Common.list.name, index: "name" },
-    { title: this.I18N.Identity.org.columnParentOrg, index: "parentOrgCode" },
+    { title: this.I18N.Identity.org.columnCode, index: "code", width: 176, fixed: "left" },
+    { title: this.I18N.Common.list.name, index: "name", width: 232 },
+    { title: this.I18N.Identity.org.columnParentOrg, index: "parentOrgCode", width: 176 },
     {
       title: this.I18N.Common.list.actions,
       buttons: [
@@ -51,7 +51,7 @@ export class OrgListComponent extends RoutedListComponent<OrgListParams, OrgBrie
           icon: "delete",
           text: this.I18N.Common.action.delete,
           click: item => this.batchDelete(item),
-          acl: AppPermission.identity_mutation_editOrg,
+          acl: AppPermission.identity_mutation_deleteOrg,
         },
       ],
       className: "text-center",
@@ -72,6 +72,7 @@ export class OrgListComponent extends RoutedListComponent<OrgListParams, OrgBrie
     const res = await this.apollo
       .query({
         query: orgs,
+        errorPolicy: "none",
         variables: { filter, skip: (params.pi - 1) * params.ps, take: params.ps },
         fetchPolicy: "no-cache",
       })
@@ -79,12 +80,8 @@ export class OrgListComponent extends RoutedListComponent<OrgListParams, OrgBrie
     return res.data.orgs;
   }
 
-  add() {
-    this.createOrg();
-  }
-
-  private async createOrg(parentCode?: string) {
-    const org = { name: undefined, code: undefined, parentCode };
+  async add() {
+    const org = { name: "", code: "" };
     const res = await firstValueFrom(this.modalSrv.createStatic(OrgEditModalComponent, { org }, OrgEditModalComponent.formOptions), { defaultValue: false });
     if (res) { this.refresh(); }
   }
@@ -94,11 +91,13 @@ export class OrgListComponent extends RoutedListComponent<OrgListParams, OrgBrie
     if (res) { this.refresh(); }
   }
 
-  batchDelete(item?: OrgBrief) {
+  async batchDelete(item?: OrgBrief) {
     const labels = this.I18N.Identity.org;
-    return this.batchOperation("delete", deleteOrg, data => data.deleteOrg === true, {
+    const deleted = await this.batchOperation(deleteOrg, data => data.deleteOrg === true, {
       rows: item ? [item] : undefined,
       title: item ? labels.confirmDelete.replace("{name}", () => item.name) : labels.confirmBatchDelete,
     });
+    if (deleted) await geex.identity.init(true);
+    return deleted;
   }
 }

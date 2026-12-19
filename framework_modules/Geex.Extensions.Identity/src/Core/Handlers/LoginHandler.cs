@@ -163,13 +163,13 @@ namespace Geex.Extensions.Identity.Core.Handlers
         public async Task<UserSession> Handle(RegisterUserRequest request, CancellationToken cancellationToken)
         {
             await _uow.RequireCaptchaAsync(CaptchaPurpose.Register, request.PhoneNumber, request.CaptchaKey, request.CaptchaCode, cancellationToken);
-            var user = await _uow.Request(new CreateUserRequest
+            var user = _uow.Create(new CreateUserRequest
             {
                 Username = request.Username,
                 Password = request.Password,
                 PhoneNumber = request.PhoneNumber,
                 Email = request.Email,
-            }, cancellationToken);
+            });
             user.UpsertLogin(LoginProviderEnum.Local, user.Id);
             return await BeginSessionAsync(user, LoginProviderEnum.Local, cancellationToken);
         }
@@ -184,7 +184,7 @@ namespace Geex.Extensions.Identity.Core.Handlers
             var provider = LoginProviderEnum.FromValue(payload.LoginProvider);
             var claims = payload.Claims.Select(x => new Claim(x.Key, x.Value)).ToList();
             var nickname = request.Nickname ?? payload.DisplayName;
-            var user = await _uow.Request(new CreateUserRequest
+            var user = _uow.Create(new CreateUserRequest
             {
                 Username = request.Username,
                 Password = request.Password,
@@ -194,7 +194,7 @@ namespace Geex.Extensions.Identity.Core.Handlers
                 IsEnable = true,
                 RoleIds = [],
                 OrgCodes = [],
-            }, cancellationToken);
+            });
             user.UpsertLogin(provider, payload.LoginProviderId, claims);
             return await BeginSessionAsync(user, provider, cancellationToken);
         }

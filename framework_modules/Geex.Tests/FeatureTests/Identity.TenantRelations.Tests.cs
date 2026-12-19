@@ -1,8 +1,16 @@
+using Geex.Extensions.Authentication;
 using Geex.Extensions.Identity;
 using Geex.Extensions.Identity.Core.Entities;
 using Geex.Extensions.Identity.Requests;
 using Geex.MultiTenant;
+using Geex.Extensions.Identity.Gql;
+using Geex.Gql;
+using Geex.Validation;
+using HotChocolate;
+using HotChocolate.Execution;
 using Microsoft.Extensions.DependencyInjection;
+using MongoDB.Bson;
+using MongoDB.Driver;
 using Shouldly;
 
 namespace Geex.Tests.FeatureTests;
@@ -10,8 +18,124 @@ namespace Geex.Tests.FeatureTests;
 [Collection(nameof(TestsCollection))]
 public sealed class IdentityTenantRelationsTests(TestApplicationFactory factory) : TestsBase(factory)
 {
-    private sealed record Member(string Id, string RootId, string ChildId, string RoleId, string ExtraCode);
+    [Theory]
+    [InlineData(null, "root")]
+    [InlineData("headquarters", "headquarters")]
+    [InlineData("root", "root")]
+    public async Task SuperAdministratorRepairsOnlyTheCurrentTenantAndCreatesMissingRoot(string? existingCode, string expected)
+    {
+        var code = Code();
+        string userId;
+        using (var seed = RootService.CreateScope())
+        using (seed.ServiceProvider.GetRequiredService<ICurrentTenant>().Change(code))
+        {
+            var setup = seed.ServiceProvider.GetRequiredService<IUnitOfWork>();
+            if (existingCode != null)
+            {
+                setup.Attach(new Org(existingCode, "已有总部"));
+                setup.Attach(new Org(existingCode + ".sales", "销售"));
+            }
+            if (existingCode == "root") setup.Attach(new Org(code, "分公司"));
+            var member = setup.Create(new CreateUserRequest { Username = Code(), Password = "Password123!".ToMd5() });
+            userId = member.Id;
+            await setup.SaveChanges();
+        }
+
+        async Task Repair(string? tenant, string id)
+        {
+            using var scope = RootService.CreateScope();
+            using var current = scope.ServiceProvider.GetRequiredService<ICurrentTenant>().Change(tenant);
+            using var login = scope.ServiceProvider.GetRequiredService<ICurrentUser>().Change(id);
+            var work = scope.ServiceProvider.GetRequiredService<IUnitOfWork>();
+            await work.Request(new FixUserOrgRequest());
+            await work.SaveChanges();
+        }
+
+        var denied = await Should.ThrowAsync<BusinessException>(() => Repair(code, userId));
+        denied.ExceptionCode.ShouldBe(GeexExceptionType.Forbidden.Value);
+        await Repair(Code(), GeexConstants.SuperAdminId);
+        using (var check = RootService.CreateScope())
+        using (check.ServiceProvider.GetRequiredService<ICurrentTenant>().Change(code))
+            check.ServiceProvider.GetRequiredService<IUnitOfWork>().Query<User>().Single(x => x.Id == userId).OrgCodes.ShouldBeEmpty();
+        await Repair(code, GeexConstants.SuperAdminId);
+        await Repair(code, GeexConstants.SuperAdminId);
+        using var read = RootService.CreateScope();
+        using var current = read.ServiceProvider.GetRequiredService<ICurrentTenant>().Change(code);
+        var saved = read.ServiceProvider.GetRequiredService<IUnitOfWork>();
+        saved.Query<User>().Single(x => x.Id == userId).OrgCodes.ShouldBe([expected]);
+        var orgs = saved.Query<Org>().Where(x => x.TenantCode == code).ToList();
+        orgs.Single(x => x.Code == expected).Name.ShouldBe(existingCode == null ? "公司总部" : "已有总部");
+        orgs.Count.ShouldBe(existingCode switch { null => 1, "root" => 3, _ => 2 });
+    }
+
+    [Fact]
+    public async Task RepairRejectsAmbiguousHeadquartersWithoutChangingMembership()
+    {
+        var tenant = Code();
+        using var seed = RootService.CreateScope();
+        using var current = seed.ServiceProvider.GetRequiredService<ICurrentTenant>().Change(tenant);
+        var setup = seed.ServiceProvider.GetRequiredService<IUnitOfWork>();
+        var a = setup.Attach(new Org("a", "集团总部"));
+        setup.Attach(new Org("b", "其他"));
+        var member = setup.Create(new CreateUserRequest { Username = Code(), Password = "Local-test-1" });
+        await setup.SaveChanges();
+        try
+        {
+            using var scope = RootService.CreateScope();
+            using var target = scope.ServiceProvider.GetRequiredService<ICurrentTenant>().Change(tenant);
+            using var admin = scope.ServiceProvider.GetRequiredService<ICurrentUser>().Change(GeexConstants.SuperAdminId);
+            var work = scope.ServiceProvider.GetRequiredService<IUnitOfWork>();
+            var error = await Should.ThrowAsync<BusinessException>(() => work.Request(new FixUserOrgRequest()));
+            error.ExceptionCode.ShouldBe(GeexExceptionType.ValidationFailed.Value);
+            work.Query<User>().Single(x => x.Id == member.Id).OrgCodes.ShouldBeEmpty();
+        }
+        finally
+        {
+            member.AssignOrgs(a.Code);
+            await setup.SaveChanges();
+        }
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task StandaloneOrganizationDeletionIsDeferredUntilAllEntitiesAreChecked(bool blocked)
+    {
+        var code = Code();
+        using var seed = RootService.CreateScope();
+        var setup = seed.ServiceProvider.GetRequiredService<IUnitOfWork>();
+        var empty = setup.Attach(new Org(code, "空组织"));
+        var second = setup.Attach(new Org(code + "B", "其他组织"));
+        if (blocked) setup.Create(new CreateUserRequest
+        {
+            Username = Code(), Password = "Password123!".ToMd5(), OrgCodes = [second.Code]
+        });
+        await setup.SaveChanges();
+        var ids = new[] { empty.Id, second.Id };
+        int Count()
+        {
+            using var check = RootService.CreateScope();
+            return check.ServiceProvider.GetRequiredService<IUnitOfWork>().Query<Org>().Count(x => ids.Contains(x.Id));
+        }
+
+        using var edit = RootService.CreateScope();
+        var work = edit.ServiceProvider.GetRequiredService<IUnitOfWork>();
+        work.DbContext.SupportTransaction = false;
+        IHasDeleteMutation<Org> mutation = new OrgMutation(work);
+        if (blocked)
+            await Should.ThrowAsync<BusinessException>(() => mutation.Delete(ids, work));
+        else
+            (await mutation.Delete(ids, work)).ShouldBeTrue();
+        Count().ShouldBe(2);
+        if (!blocked) await work.SaveChanges();
+        Count().ShouldBe(blocked ? 2 : 0);
+    }
+
+    private sealed record Member(string Id, string RootId, string ChildId, string RoleId, string ExtraCode, string? Tenant);
     private static string Code() => $"t{Guid.NewGuid():N}";
+
+    private static Task SeedLegacyOrg(IUnitOfWork work, string code) =>
+        work.DbContext.Collection<Org>().InsertOneAsync(new Org(code, "历史编码") { Id = ObjectId.GenerateNewId().ToString() });
 
     private async Task<Member> Seed(string code, string? tenant)
     {
@@ -26,21 +150,233 @@ public sealed class IdentityTenantRelationsTests(TestApplicationFactory factory)
         uow.Attach(child);
         uow.Attach(extra);
         uow.Attach(role);
-        var user = await uow.Request(new CreateUserRequest
+        var user = uow.Create(new CreateUserRequest
         {
             Username = Code(), Password = "Password123!".ToMd5(), OrgCodes = [code, child.Code], RoleIds = [role.Id]
         });
         await uow.SaveChanges();
-        return new Member(user.Id, root.Id, child.Id, role.Id, extra.Code);
+        return new Member(user.Id, root.Id, child.Id, role.Id, extra.Code, tenant);
     }
 
     private void Verify(Member member, params string[] codes)
     {
         using var scope = ScopedService.CreateScope();
         var uow = scope.ServiceProvider.GetRequiredService<IUnitOfWork>();
+        using var current = scope.ServiceProvider.GetRequiredService<ICurrentTenant>().Change(member.Tenant);
         var saved = uow.Query<IUser>().Single(x => x.Id == member.Id);
         saved.OrgCodes.ShouldBe(codes);
         saved.RoleIds.ShouldBe([member.RoleId]);
+    }
+
+    [Theory]
+    [InlineData("create")]
+    [InlineData("pending")]
+    [InlineData("self")]
+    [InlineData("descendant")]
+    [InlineData("missingParent")]
+    [InlineData("subtree")]
+    [InlineData("moveCollision")]
+    [InlineData("ambiguousRoot")]
+    [InlineData("ambiguousChild")]
+    [InlineData("ambiguousParent")]
+    public async Task InvalidOrganizationChangeKeepsTheWholeTree(string kind)
+    {
+        var code = Code();
+        var other = Code();
+        var member = await Seed(code, null);
+        using (var seed = ScopedService.CreateScope())
+        {
+            var work = seed.ServiceProvider.GetRequiredService<IUnitOfWork>();
+            work.Attach(new Org(other, "目标"));
+            var occupied = kind switch
+            {
+                "ambiguousRoot" => code,
+                "ambiguousChild" => code + ".leaf",
+                "ambiguousParent" => other,
+                "subtree" => other + ".new.leaf",
+                "moveCollision" => other + "." + code + ".leaf",
+                _ => null
+            };
+            await work.SaveChanges();
+            if (occupied != null)
+                await SeedLegacyOrg(work, occupied);
+        }
+
+        using var scope = ScopedService.CreateScope();
+        var uow = scope.ServiceProvider.GetRequiredService<IUnitOfWork>();
+        var root = uow.Query<Org>().Single(x => x.Id == member.RootId);
+        var child = uow.Query<Org>().Single(x => x.Id == member.ChildId);
+        var pending = Code();
+        if (kind == "pending") await uow.Request(CreateOrgRequest.New(pending, "初次创建", OrgTypeEnum.Default));
+
+        await Should.ThrowAsync<BusinessException>(async () =>
+        {
+            switch (kind)
+            {
+                case "pending":
+                case "create":
+                    await uow.Request(CreateOrgRequest.New(kind == "pending" ? pending : code, "重复", OrgTypeEnum.Default));
+                    break;
+                case "ambiguousRoot":
+                case "ambiguousChild":
+                case "subtree":
+                    await uow.Request(UpdateOrgRequest.New(root.Id, "无效改名", other + ".new"));
+                    break;
+                default:
+                    var parent = kind switch
+                    {
+                        "self" => code,
+                        "descendant" => child.Code,
+                        "missingParent" => Code(),
+                        _ => other
+                    };
+                    await uow.Request(MoveOrgRequest.New(root.Id, parent));
+                    break;
+            }
+        });
+        root.Code.ShouldBe(code);
+        root.Name.ShouldBe("总部");
+        child.Code.ShouldBe(code + ".leaf");
+        Verify(member, code, code + ".leaf");
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task ConcurrentOrgCreationAndMoveCannotOverwriteOccupiedCodes(bool move)
+    {
+        var source = Code();
+        var next = Code();
+        var target = move ? next + "." + source + ".leaf" : next;
+        var sourceChild = source + ".leaf";
+        using var setup = RootService.CreateScope();
+        var initial = setup.ServiceProvider.GetRequiredService<IUnitOfWork>();
+        var root = initial.Attach(new Org(source, source));
+        var leaf = initial.Attach(new Org(sourceChild, sourceChild));
+        if (move) initial.Attach(new Org(next, next));
+        await initial.SaveChanges();
+
+        using var firstScope = RootService.CreateScope();
+        using var secondScope = RootService.CreateScope();
+        var first = firstScope.ServiceProvider.GetRequiredService<IUnitOfWork>();
+        var second = secondScope.ServiceProvider.GetRequiredService<IUnitOfWork>();
+        var occupied = await first.Request(CreateOrgRequest.New(target, "先提交", OrgTypeEnum.Default));
+        if (move) await second.Request(MoveOrgRequest.New(root.Id, next));
+        else await second.Request(CreateOrgRequest.New(target, "后提交", OrgTypeEnum.Default));
+        second.PreSaveChanges += () => first.SaveChanges();
+        var conflict = await Should.ThrowAsync<MongoException>(() => second.SaveChanges());
+        var executor = await RootService.GetRequiredService<IRequestExecutorResolver>().GetRequestExecutorAsync();
+        var handler = executor.Services.GetRequiredService<IErrorHandler>();
+        var error = handler.Handle(handler.CreateUnexpectedError(conflict).Build());
+        if (conflict is MongoCommandException command)
+        {
+            command.Code.ShouldBe(112);
+            error.Code.ShouldBe(GeexExceptionType.Conflict.Value);
+            error.Message.ShouldContain("重试");
+        }
+        else
+        {
+            conflict.ShouldBeAssignableTo<MongoBulkWriteException<Org>>().WriteErrors.Single().Category.ShouldBe(ServerErrorCategory.DuplicateKey);
+            error.Code.ShouldBe(ValidateRule.ValidationErrorCode);
+            error.Message.ShouldContain("组织编码");
+        }
+
+        using var read = RootService.CreateScope();
+        var saved = read.ServiceProvider.GetRequiredService<IUnitOfWork>().Query<Org>();
+        saved.Single(o => o.Code == target).Id.ShouldBe(occupied.Id);
+        saved.Single(o => o.Id == root.Id).Code.ShouldBe(source);
+        saved.Single(o => o.Id == leaf.Id).Code.ShouldBe(sourceChild);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task DeletingBothAncestorAndDescendantOnlyVisitsTheSubtreeOnce(bool parentFirst)
+    {
+        var code = Code();
+        using var scope = RootService.CreateScope();
+        var setup = scope.ServiceProvider.GetRequiredService<IUnitOfWork>();
+        var root = setup.Attach(new Org(code, "父节点"));
+        var child = setup.Attach(new Org(code + ".1", "子节点"));
+        var neighbor = setup.Attach(new Org(code + "1", "相邻组织"));
+        setup.Attach(new Org(code + ".1.2", "未选中的孙节点"));
+        await setup.SaveChanges();
+
+        string[] ids = parentFirst ? [root.Id, child.Id] : [child.Id, root.Id];
+        using var client = SuperAdminClient;
+        var (result, _) = await client.PostGqlRequest("mutation($ids: [String!]!) { deleteOrg(ids: $ids) }", new { ids });
+        result["data"]!["deleteOrg"]!.GetValue<bool>().ShouldBeTrue();
+        using var read = RootService.CreateScope();
+        var remaining = read.ServiceProvider.GetRequiredService<IUnitOfWork>().Query<Org>();
+        remaining.Single(o => o.Code.StartsWith(code)).Id.ShouldBe(neighbor.Id);
+    }
+
+    [Fact]
+    public async Task MoveRewritesAllDescendantsIncludingLegacyGapsAndOnlyLocalReferences()
+    {
+        var code = Code();
+        var parent = Code();
+        var member = await Seed(code, null);
+        var foreign = await Seed(code, Code());
+        using (var setup = ScopedService.CreateScope())
+        {
+            var work = setup.ServiceProvider.GetRequiredService<IUnitOfWork>();
+            work.Attach(new Org(parent, "目标"));
+            work.Attach(new Org(code + ".gap.leaf", "旧分部"));
+            await work.SaveChanges();
+        }
+        using (var scope = ScopedService.CreateScope())
+        {
+            var work = scope.ServiceProvider.GetRequiredService<IUnitOfWork>();
+            await work.Request(MoveOrgRequest.New(member.RootId, parent));
+            await work.SaveChanges();
+        }
+
+        var target = parent + "." + code;
+        Verify(member, target, target + ".leaf");
+        Verify(foreign, code, code + ".leaf");
+        using var read = ScopedService.CreateScope();
+        var uow = read.ServiceProvider.GetRequiredService<IUnitOfWork>();
+        uow.Query<IOrg>().Any(x => x.Code == target + ".gap.leaf").ShouldBeTrue();
+        uow.Query<IOrg>().Any(x => x.Code == code + ".gap.leaf").ShouldBeFalse();
+    }
+
+    [Fact]
+    public async Task NoHttpIdentityKeepsOrganizationAndTenantFilters()
+    {
+        async Task<string> Create(string tenantCode, string? orgCode)
+        {
+            using var scope = RootService.CreateScope();
+            using var tenant = scope.ServiceProvider.GetRequiredService<ICurrentTenant>().Change(tenantCode);
+            var work = scope.ServiceProvider.GetRequiredService<IUnitOfWork>();
+            var entity = work.Attach(new FlowSubmitTestEntity { OrgCode = orgCode });
+            await work.SaveChanges();
+            return entity.Id;
+        }
+
+        var local = Code();
+        var shared = await Create(local, null);
+        var restricted = await Create(local, Code());
+        var foreign = await Create(Code(), null);
+        var ids = new[] { shared, restricted, foreign };
+
+        using var read = RootService.CreateScope();
+        using var context = read.ServiceProvider.GetRequiredService<ICurrentTenant>().Change(local);
+        var user = read.ServiceProvider.GetRequiredService<ICurrentUser>();
+        var uow = read.ServiceProvider.GetRequiredService<IUnitOfWork>();
+        string[] VisibleIds() => uow.Query<FlowSubmitTestEntity>().Where(x => ids.Contains(x.Id))
+            .Select(x => x.Id).ToArray();
+
+        user.ClaimsIdentity.ShouldBeNull();
+        string[] asAdmin;
+        using (user.Change(GeexConstants.SuperAdminId))
+            asAdmin = VisibleIds();
+        var restored = VisibleIds();
+        await TestExtensions.WriteBusinessEvidence(nameof(NoHttpIdentityKeepsOrganizationAndTenantFilters),
+            new { shared, restricted, foreign, asAdmin, restored });
+        asAdmin.ShouldBe([shared]);
+        restored.ShouldBe([shared]);
+        user.GetOrgCodes().ShouldBeEmpty();
     }
 
     [Fact]
@@ -48,16 +384,18 @@ public sealed class IdentityTenantRelationsTests(TestApplicationFactory factory)
     {
         var code = Code();
         var members = new[] { await Seed(code, null), await Seed(code, Code()), await Seed(code, Code()) };
-        using var client = SuperAdminClient;
-        var (response, _) = await client.PostGqlRequest("""
-            query($ids: [String!]!) {
-                users(filter: { id: { in: $ids } }) { items { id orgs { id directSubOrgs { id } } } }
-            }
-            """, new { ids = members.Select(m => m.Id).ToArray() });
-        var users = response["data"]!["users"]!["items"]!.AsArray();
         foreach (var member in members)
         {
-            var orgs = users.Single(x => (string)x!["id"]! == member.Id)!["orgs"]!.AsArray();
+            using var client = SuperAdminClient;
+            if (member.Tenant != null) client.DefaultRequestHeaders.Add("__tenant", member.Tenant);
+            var (response, _) = await client.PostGqlRequest("""
+                query($ids: [String!]!) {
+                    users(filter: { id: { in: $ids } }) { items { id orgs { id directSubOrgs { id } } } }
+                }
+                """, new { ids = members.Select(m => m.Id).ToArray() });
+            var user = response["data"]!["users"]!["items"]!.AsArray().Single()!;
+            user["id"]!.GetValue<string>().ShouldBe(member.Id);
+            var orgs = user["orgs"]!.AsArray();
             orgs.Select(o => (string)o!["id"]!).ShouldBe([member.RootId, member.ChildId], ignoreOrder: true);
             var root = orgs.Single(o => (string)o!["id"]! == member.RootId)!;
             root["directSubOrgs"]!.AsArray().Single()!["id"]!.GetValue<string>().ShouldBe(member.ChildId);
@@ -75,7 +413,7 @@ public sealed class IdentityTenantRelationsTests(TestApplicationFactory factory)
         {
             using var host = scope.ServiceProvider.GetRequiredService<ICurrentTenant>().Change("");
             var uow = scope.ServiceProvider.GetRequiredService<IUnitOfWork>();
-            var user = await uow.Request(new CreateUserRequest
+            var user = uow.Create(new CreateUserRequest
             {
                 Username = Code(), Password = "Password123!".ToMd5(), OrgCodes = [code], RoleIds = [a.RoleId]
             });
@@ -100,6 +438,7 @@ public sealed class IdentityTenantRelationsTests(TestApplicationFactory factory)
         var a = await Seed(code, Code());
         var b = await Seed(code, Code());
         using var client = SuperAdminClient;
+        client.DefaultRequestHeaders.Add("__tenant", a.Tenant);
         if (action == "editUser")
             await client.PostGqlRequest("mutation($request: EditUserRequest!) { editUser(request: $request) { id } }",
                 new { request = new { id = a.Id, orgCodes = new[] { code }, roleIds = new[] { a.RoleId } } });
@@ -141,6 +480,7 @@ public sealed class IdentityTenantRelationsTests(TestApplicationFactory factory)
             _ => "ChangeOrganizationMembersRequest"
         };
         using var client = SuperAdminClient;
+        client.DefaultRequestHeaders.Add("__tenant", a.Tenant);
         var (response, _) = await client.PostGqlRequest($"mutation($request: {inputType}!) {{ {operation} }}",
             new { request }, ignoreError: true);
         ((string)response["errors"]![0]!["extensions"]!["code"]!).ShouldBe("VALIDATION_ERROR");
@@ -156,8 +496,7 @@ public sealed class IdentityTenantRelationsTests(TestApplicationFactory factory)
         using (var scope = ScopedService.CreateScope())
         {
             var uow = scope.ServiceProvider.GetRequiredService<IUnitOfWork>();
-            uow.Attach(new Org(a.ExtraCode, "重复编码"));
-            await uow.SaveChanges();
+            await SeedLegacyOrg(uow, a.ExtraCode);
         }
         using var client = SuperAdminClient;
         var (response, _) = await client.PostGqlRequest("mutation($request: EditUserRequest!) { editUser(request: $request) { id } }",
@@ -177,6 +516,7 @@ public sealed class IdentityTenantRelationsTests(TestApplicationFactory factory)
         ((string)response["data"]!["importOrg"]![0]!["id"]!).ShouldNotBe(a.RootId);
         using var scope = ScopedService.CreateScope();
         var uow = scope.ServiceProvider.GetRequiredService<IUnitOfWork>();
+        using var current = scope.ServiceProvider.GetRequiredService<ICurrentTenant>().Change(a.Tenant);
         uow.Query<IOrg>().Single(o => o.Id == a.RootId).Name.ShouldBe("总部");
     }
 
@@ -194,17 +534,220 @@ public sealed class IdentityTenantRelationsTests(TestApplicationFactory factory)
         uow.Query<IUser>().Any(u => u.Username == username).ShouldBeFalse();
     }
 
-    [Fact]
-    public async Task NewChildAddsOnlyMembersOfTheCurrentTenantParent()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task NewChildAddsOnlyMembersOfTheCurrentTenantParent(bool import)
     {
         var code = Code();
         var a = await Seed(code, null);
         var b = await Seed(code, Code());
         using var client = SuperAdminClient;
-        await client.PostGqlRequest("mutation($request: CreateOrgRequest!) { createOrg(request: $request) { id } }",
-            new { request = new { code = code + ".other", name = "新分部" } });
+        if (import)
+            await client.PostGqlRequest("mutation($request: ImportOrgRequest!) { importOrg(request: $request) { id } }",
+                new { request = new { orgItems = new[] { new { parentOrgCode = code, code = "other", name = "新分部" } } } });
+        else
+            await client.PostGqlRequest("mutation($request: CreateOrgRequest!) { createOrg(request: $request) { id } }",
+                new { request = new { code = code + ".other", name = "新分部" } });
         Verify(a, code, code + ".leaf", code + ".other");
         Verify(b, code, code + ".leaf");
+    }
+
+    [Fact]
+    public async Task ImportInheritsMembershipThroughNewIntermediateParents()
+    {
+        var code = Code();
+        var member = await Seed(code, null);
+        using var client = SuperAdminClient;
+        var orgItems = new[]
+        {
+            new { parentOrgCode = code, code = "other", name = "分部" },
+            new { parentOrgCode = code + ".other", code = "child", name = "小组" }
+        };
+        await client.PostGqlRequest("mutation($request: ImportOrgRequest!) { importOrg(request: $request) { id } }",
+            new { request = new { orgItems } });
+        Verify(member, code, code + ".leaf", code + ".other", code + ".other.child");
+    }
+
+    [Fact]
+    public async Task ReimportDoesNotBackfillAnExistingChild()
+    {
+        var code = Code();
+        var member = await Seed(code, null);
+        using (var scope = RootService.CreateScope())
+        {
+            var work = scope.ServiceProvider.GetRequiredService<IUnitOfWork>();
+            work.Query<User>().Single(x => x.Id == member.Id).AssignOrgs([code]);
+            await work.SaveChanges();
+        }
+        using var client = SuperAdminClient;
+        await client.PostGqlRequest("mutation($request: ImportOrgRequest!) { importOrg(request: $request) { id } }",
+            new { request = new { orgItems = new[] { new { code = code + ".leaf", name = "已有分部" } } } });
+        Verify(member, code);
+    }
+
+    [Fact]
+    public async Task EntityCreationPersistsAssignmentsAndDeactivation()
+    {
+        var code = Code();
+        var member = await Seed(code, null);
+        var day = DateTimeOffset.UtcNow.AddDays(7).ToString("yyyy-MM-dd");
+        string id;
+        using (var scope = RootService.CreateScope())
+        {
+            var work = scope.ServiceProvider.GetRequiredService<IUnitOfWork>();
+            var user = work.Create(new CreateUserRequest
+            {
+                Username = Code(), Password = "Password123!".ToMd5(),
+                RoleIds = [member.RoleId], OrgCodes = [code], DeactivationDate = day
+            });
+            id = user.Id;
+            await work.SaveChanges();
+        }
+        Verify(member with { Id = id }, code);
+        using var read = RootService.CreateScope();
+        var fresh = read.ServiceProvider.GetRequiredService<IUnitOfWork>();
+        fresh.Query<User>().Single(x => x.Id == id).DeactivationDate.ShouldBe(day);
+        read.ServiceProvider.GetRequiredService<Geex.Extensions.Authorization.IRbacEnforcer>().GetRolesForUser(id).ShouldContain(member.RoleId);
+    }
+
+    [Theory]
+    [InlineData("missing")]
+    [InlineData("mixed")]
+    [InlineData("empty")]
+    [InlineData("duplicate")]
+    public async Task BatchDeletionRequiresAllDistinctTargets(string selection)
+    {
+        using var setup = RootService.CreateScope();
+        var work = setup.ServiceProvider.GetRequiredService<IUnitOfWork>();
+        var org = work.Attach(new Org(Code(), "待删除"));
+        await work.SaveChanges();
+        var missing = ObjectId.GenerateNewId().ToString();
+        string[] ids = selection switch
+        {
+            "empty" => [],
+            "missing" => [missing],
+            "mixed" => [org.Id, missing],
+            _ => [org.Id, org.Id]
+        };
+        using var client = SuperAdminClient;
+        var (result, _) = await client.PostGqlRequest("mutation($ids: [String!]!) { deleteOrg(ids: $ids) }",
+            new { ids }, ignoreError: true);
+        if (selection == "duplicate")
+            result["data"]!["deleteOrg"]!.GetValue<bool>().ShouldBeTrue();
+        else
+            result["errors"].ShouldNotBeNull();
+        using var read = RootService.CreateScope();
+        read.ServiceProvider.GetRequiredService<IUnitOfWork>().Query<Org>()
+            .Any(x => x.Id == org.Id).ShouldBe(selection != "duplicate");
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task DiscardUnsavedOrganizationProducesNeitherCreateNorDeleteEvent(bool byInterface)
+    {
+        using var scope = RootService.CreateScope();
+        var work = scope.ServiceProvider.GetRequiredService<IUnitOfWork>();
+        var draft = new Org(Code(), "取消新增");
+        IOrg org = byInterface ? work.Attach<IOrg>(draft) : work.Attach(draft);
+        work.DbContext.DomainEvents.OfType<Geex.Notifications.EntityCreatedEvent<Org>>()
+            .Count(x => x.entity == draft).ShouldBe(1);
+        await org.DeleteAsync();
+        work.DbContext.DomainEvents.OfType<Geex.Notifications.EntityCreatedEvent<IOrg>>()
+            .ShouldNotContain(x => x.entity == org);
+        work.DbContext.DomainEvents.OfType<Geex.Notifications.EntityCreatedEvent<Org>>()
+            .ShouldNotContain(x => x.entity == org);
+        work.DbContext.DomainEvents.OfType<Geex.Notifications.EntityDeletedEvent<Org>>()
+            .ShouldNotContain(x => x.EntityId == org.Id);
+        await work.SaveChanges();
+        using var read = RootService.CreateScope();
+        read.ServiceProvider.GetRequiredService<IUnitOfWork>().Query<Org>().Any(x => x.Id == org.Id).ShouldBeFalse();
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task TrackedDeletionIsInvisibleToOtherReadersUntilSave(bool transactions)
+    {
+        using var scope = RootService.CreateScope();
+        var work = scope.ServiceProvider.GetRequiredService<IUnitOfWork>();
+        var org = work.Attach(new Org(Code(), "等待提交"));
+        await work.SaveChanges();
+        work.DbContext.SupportTransaction = transactions;
+        await org.DeleteAsync();
+        work.Query<Org>().Any(x => x.Id == org.Id).ShouldBeFalse();
+        using (var read = RootService.CreateScope())
+            read.ServiceProvider.GetRequiredService<IUnitOfWork>().Query<Org>().Any(x => x.Id == org.Id).ShouldBeTrue();
+        await work.SaveChanges();
+        using var saved = RootService.CreateScope();
+        saved.ServiceProvider.GetRequiredService<IUnitOfWork>().Query<Org>().Any(x => x.Id == org.Id).ShouldBeFalse();
+    }
+
+    [Theory]
+    [InlineData("collection")]
+    [InlineData("mixed")]
+    [InlineData("ids")]
+    [InlineData("standalone")]
+    [InlineData("expression")]
+    public async Task EachDeletionEntryUsesTheTrackedEntitiesAndTheirRules(string entry)
+    {
+        using var scope = RootService.CreateScope();
+        var work = scope.ServiceProvider.GetRequiredService<IUnitOfWork>();
+        var org = work.Attach(new Org(Code(), "删除入口"));
+        if (entry == "expression") work.Create(new CreateUserRequest
+        {
+            Username = Code(), Password = "Password123!".ToMd5(), OrgCodes = [org.Code]
+        });
+        await work.SaveChanges();
+        switch (entry)
+        {
+            case "mixed":
+                using (var other = RootService.CreateScope())
+                {
+                    var foreign = other.ServiceProvider.GetRequiredService<IUnitOfWork>().Attach(new Org(Code(), "另一工作单元"));
+                    await Should.ThrowAsync<InvalidOperationException>(() =>
+                        global::MongoDB.Entities.Extensions.DeleteAsync(new[] { org, foreign }));
+                }
+                break;
+            case "collection":
+                (await global::MongoDB.Entities.Extensions.DeleteAsync(new[] { org, org })).ShouldBe(1);
+                break;
+            case "standalone":
+                work.DbContext.SupportTransaction = false;
+                (await work.DeleteAsync<Org>(org.Id)).ShouldBe(1);
+                break;
+            case "ids":
+                await Should.ThrowAsync<BusinessException>(() => work.DeleteAsync<Org>([org.Id, ObjectId.GenerateNewId().ToString()]));
+                break;
+            case "expression":
+                await Should.ThrowAsync<BusinessException>(() => work.DeleteAsync<Org>(x => x.Id == org.Id));
+                break;
+        }
+        using (var check = RootService.CreateScope())
+            check.ServiceProvider.GetRequiredService<IUnitOfWork>().Query<Org>().Any(x => x.Id == org.Id).ShouldBeTrue();
+
+        await work.SaveChanges();
+        using var saved = RootService.CreateScope();
+        saved.ServiceProvider.GetRequiredService<IUnitOfWork>().Query<Org>().Any(x => x.Id == org.Id)
+            .ShouldBe(entry is "mixed" or "ids" or "expression");
+    }
+
+    [Fact]
+    public async Task DeletionRegistersOneEventForAnAttachedEntity()
+    {
+        var code = Code();
+        var member = await Seed(code, null);
+        using var scope = RootService.CreateScope();
+        var work = scope.ServiceProvider.GetRequiredService<IUnitOfWork>();
+        var org = work.Query<Org>().Single(x => x.Code == member.ExtraCode);
+        IHasDeleteMutation<Org> mutation = new OrgMutation(work);
+        await mutation.Delete([org.Id], work);
+        work.DbContext.DomainEvents.OfType<Geex.Notifications.EntityDeletedEvent<Org>>()
+            .Count(x => x.EntityId == org.Id).ShouldBe(1);
+        await work.SaveChanges();
+        using var check = RootService.CreateScope();
+        check.ServiceProvider.GetRequiredService<IUnitOfWork>().Query<Org>().Any(x => x.Id == org.Id).ShouldBeFalse();
     }
 
     [Fact]
@@ -215,13 +758,121 @@ public sealed class IdentityTenantRelationsTests(TestApplicationFactory factory)
         var a = await Seed(code, Code());
         var b = await Seed(code, Code());
         using var client = SuperAdminClient;
+        client.DefaultRequestHeaders.Add("__tenant", a.Tenant);
         await client.PostGqlRequest("mutation($request: UpdateOrgRequest!) { updateOrg(request: $request) { id } }",
             new { request = new { id = a.RootId, code = next } });
         using var scope = ScopedService.CreateScope();
         var uow = scope.ServiceProvider.GetRequiredService<IUnitOfWork>();
-        uow.Query<IOrg>().Single(o => o.Id == a.ChildId).Code.ShouldBe(next + ".leaf");
-        uow.Query<IOrg>().Single(o => o.Id == b.ChildId).Code.ShouldBe(code + ".leaf");
+        var current = scope.ServiceProvider.GetRequiredService<ICurrentTenant>();
+        using (current.Change(a.Tenant))
+            uow.Query<IOrg>().Single(o => o.Id == a.ChildId).Code.ShouldBe(next + ".leaf");
+        using (current.Change(b.Tenant))
+            uow.Query<IOrg>().Single(o => o.Id == b.ChildId).Code.ShouldBe(code + ".leaf");
         Verify(a, next, next + ".leaf");
         Verify(b, code, code + ".leaf");
+    }
+
+    [Fact]
+    public async Task HostUserHistoryIncludesChangesWithoutTenantField()
+    {
+        var member = await Seed(Code(), "");
+        using var client = SuperAdminClient;
+        var (edited, _) = await client.PostGqlRequest("""
+            mutation($id: String!) { editUser(request: { id: $id, isEnable: false }) { id isEnable } }
+            """, new { id = member.Id });
+        edited["errors"].ShouldBeNull();
+        edited["data"]!["editUser"]!["isEnable"]!.GetValue<bool>().ShouldBeFalse();
+        using (var scope = RootService.CreateScope())
+        {
+            var db = scope.ServiceProvider.GetRequiredService<IUnitOfWork>().DbContext;
+            var changed = await db.Collection<UserChangeRecord>().UpdateOneAsync(x => x.UserId == member.Id,
+                Builders<UserChangeRecord>.Update.Unset(x => x.TenantCode));
+            changed.ModifiedCount.ShouldBe(1);
+        }
+
+        var (response, _) = await client.PostGqlRequest("""
+            query($id: String!) {
+                userChangeRecords(userId: $id) { totalCount items { userId changes { key } } }
+            }
+            """, new { id = member.Id });
+        response["errors"].ShouldBeNull();
+        var history = response["data"]!["userChangeRecords"]!;
+        await TestExtensions.WriteBusinessEvidence(nameof(HostUserHistoryIncludesChangesWithoutTenantField),
+            new { member.Id, history });
+        history["totalCount"]!.GetValue<int>().ShouldBe(1);
+        var item = history["items"]!.AsArray().Single()!;
+        item["userId"]!.GetValue<string>().ShouldBe(member.Id);
+        item["changes"]!.AsArray().Single()!["key"]!.GetValue<string>().ShouldBe("isEnable");
+    }
+
+    [Fact]
+    public async Task LegacyHostRoleCodeCannotBeCreatedTwice()
+    {
+        var roleCode = Code();
+        using (var scope = RootService.CreateScope())
+        {
+            var work = scope.ServiceProvider.GetRequiredService<IUnitOfWork>();
+            var role = work.Attach(new Role(roleCode));
+            await work.SaveChanges();
+            var changed = await work.DbContext.Collection<Role>().UpdateOneAsync(x => x.Id == role.Id,
+                Builders<Role>.Update.Unset(x => x.TenantCode));
+            changed.ModifiedCount.ShouldBe(1);
+        }
+
+        using var client = SuperAdminClient;
+        var (response, _) = await client.PostGqlRequest("""
+            mutation($roleCode: String!) { createRole(request: { roleCode: $roleCode, roleName: "Duplicate" }) { id } }
+            """, new { roleCode }, ignoreError: true);
+        using var read = RootService.CreateScope();
+        var names = read.ServiceProvider.GetRequiredService<IUnitOfWork>().Query<IRole>()
+            .Where(x => x.Code == roleCode).Select(x => x.Name).ToList();
+        var error = response["errors"]?[0];
+        await TestExtensions.WriteBusinessEvidence(nameof(LegacyHostRoleCodeCannotBeCreatedTwice),
+            new { roleCode, names, code = error?["extensions"]?["code"] });
+        names.ShouldBe([roleCode]);
+        error!["extensions"]!["code"]!.GetValue<string>().ShouldBe("VALIDATION_ERROR");
+        error["message"]!.GetValue<string>().ShouldContain("角色重复");
+    }
+
+    [Fact]
+    public async Task SettingDefaultRoleChangesOnlyTheSelectedTenant()
+    {
+        async Task<string> CreateRole(string tenant, bool isDefault)
+        {
+            using var scope = RootService.CreateScope();
+            using var tenantScope = scope.ServiceProvider.GetRequiredService<ICurrentTenant>().Change(tenant);
+            var work = scope.ServiceProvider.GetRequiredService<IUnitOfWork>();
+            var role = work.Create(new CreateRoleRequest { RoleCode = Code(), RoleName = Code(), IsDefault = isDefault });
+            await work.SaveChanges();
+            return role.Id;
+        }
+
+        var tenant = Code();
+        var previous = await CreateRole(tenant, true);
+        var selected = await CreateRole(tenant, false);
+        var other = Code();
+        var foreign = await CreateRole(other, true);
+        using var admin = SuperAdminClient;
+        admin.DefaultRequestHeaders.Add("__tenant", tenant);
+        var (response, _) = await admin.PostGqlRequest("""
+            mutation($roleId: String!) { setRoleDefault(request: { roleId: $roleId }) }
+            """, new { roleId = selected });
+        response["errors"].ShouldBeNull();
+        response["data"]!["setRoleDefault"]!.GetValue<bool>().ShouldBeTrue();
+
+        using var read = RootService.CreateScope();
+        var ids = new[] { previous, selected, foreign };
+        var current = read.ServiceProvider.GetRequiredService<ICurrentTenant>();
+        var work = read.ServiceProvider.GetRequiredService<IUnitOfWork>();
+        using var local = current.Change(tenant);
+        var roles = work.Query<IRole>().Where(x => ids.Contains(x.Id)).ToList().ToDictionary(x => x.Id, x => x.IsDefault);
+        roles.ContainsKey(foreign).ShouldBeFalse();
+        using (current.Change(other))
+            roles.Add(foreign, work.Query<IRole>().Single(x => x.Id == foreign).IsDefault);
+        await TestExtensions.WriteBusinessEvidence(nameof(SettingDefaultRoleChangesOnlyTheSelectedTenant),
+            new { previous, selected, foreign, roles });
+        roles[previous].ShouldBeFalse();
+        roles[selected].ShouldBeTrue();
+        roles[foreign].ShouldBeTrue();
     }
 }

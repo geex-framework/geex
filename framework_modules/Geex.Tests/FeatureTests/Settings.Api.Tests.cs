@@ -57,6 +57,51 @@ namespace Geex.Tests.FeatureTests
         }
 
         [Fact]
+        public async Task EditSettingDistinguishesMissingValueAndExplicitNull()
+        {
+            var definition = TestModuleSettings.GlobalSetting;
+            var value = ObjectId.GenerateNewId().ToString();
+            using var client = SuperAdminClient;
+            const string edit = "mutation($request: EditSettingRequest!) { editSetting(request: $request) { id value } }";
+            var (created, _) = await client.PostGqlRequest(edit, new { request = new { name = definition.Name, scope = "Global", value } });
+            var id = created["data"]!["editSetting"]!["id"]!.GetValue<string>();
+            var (omitted, _) = await client.PostGqlRequest(edit,
+                new { request = new { name = definition.Name, scope = "Global" } }, ignoreError: true);
+            omitted["errors"].ShouldNotBeNull();
+            using (var check = RootService.CreateScope())
+                check.ServiceProvider.GetRequiredService<IUnitOfWork>().Query<ISetting>()
+                    .Single(x => x.Id == id).Value!.GetValue<string>().ShouldBe(value);
+            var (cleared, _) = await client.PostGqlRequest("""
+                mutation($name: SettingDefinition!) {
+                    editSetting(request: { name: $name, scope: Global, value: null }) { id value }
+                }
+                """, new { name = definition.Name });
+            cleared["data"]!["editSetting"]!["value"].ShouldBeNull();
+            using var read = RootService.CreateScope();
+            read.ServiceProvider.GetRequiredService<IUnitOfWork>().Query<ISetting>().Single(x => x.Id == id).Value.ShouldBeNull();
+        }
+
+        [Fact]
+        public async Task PersonalSettingMutationCanOnlyWriteTheCurrentUser()
+        {
+            var owner = GeexConstants.SuperAdminId;
+            var other = ObjectId.GenerateNewId().ToString();
+            using var client = SuperAdminClient;
+            const string write = """
+                mutation($name: SettingDefinition!, $id: String!) {
+                    editSetting(request: { name: $name, scope: User, scopedKey: $id, value: "本人" }) { scopedKey }
+                }
+                """;
+            var name = TestModuleSettings.UserSetting.Name;
+            var (saved, _) = await client.PostGqlRequest(write, new { name, id = owner });
+            saved["data"]!["editSetting"]!["scopedKey"]!.GetValue<string>().ShouldBe(owner);
+            var (denied, _) = await client.PostGqlRequest(write, new { name, id = other }, ignoreError: true);
+            denied["errors"].ShouldNotBeNull();
+            using var read = RootService.CreateScope();
+            read.ServiceProvider.GetRequiredService<IUnitOfWork>().Query<ISetting>().Any(x => x.ScopedKey == other).ShouldBeFalse();
+        }
+
+        [Fact]
         public async Task EditSettingMutationShouldWork()
         {
             // Arrange
@@ -94,7 +139,7 @@ namespace Geex.Tests.FeatureTests
                     Scope = SettingScopeEnumeration.Global,
                     ScopedKey = null,
                     Name = targetSettingName,
-                    Value = testValue
+                    Value = JsonValue.Create(testValue)
                 });
                 await setupUow.SaveChanges();
             }
@@ -201,7 +246,7 @@ namespace Geex.Tests.FeatureTests
                     Scope = SettingScopeEnumeration.Global,
                     ScopedKey = null,
                     Name = testSettingName,
-                    Value = testValue
+                    Value = JsonValue.Create(testValue)
                 });
                 await setupUow.SaveChanges();
             }

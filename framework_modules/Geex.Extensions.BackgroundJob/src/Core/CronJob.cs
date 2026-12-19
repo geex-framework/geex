@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Threading;
 using System.Threading.Tasks;
 
@@ -36,20 +37,40 @@ public abstract class CronJob<TImplementation> : BackgroundService where TImplem
 
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
-        while (!stoppingToken.IsCancellationRequested)
+        var running = new List<Task>();
+        try
         {
-            var next = Cron.GetNextOccurrence(DateTimeOffset.UtcNow, ScheduleTimeZone);
-            if (next is null) return;
-            _logger.LogInformation("Job scheduled: [{JobName}], next execution will be at {Next}",
-                typeof(TImplementation).Name, next.Value);
-            // 年度计划的间隔可能超过 Task.Delay 的上限.
-            while (next.Value > DateTimeOffset.UtcNow)
+            while (!stoppingToken.IsCancellationRequested)
             {
-                var remaining = next.Value - DateTimeOffset.UtcNow;
-                await Task.Delay(TimeSpan.FromMilliseconds(Math.Clamp(remaining.TotalMilliseconds, 1, TimeSpan.FromDays(1).TotalMilliseconds)), stoppingToken);
+                var next = Cron.GetNextOccurrence(DateTimeOffset.UtcNow, ScheduleTimeZone);
+                if (next is null) return;
+                _logger.LogInformation("Job scheduled: [{JobName}], next execution will be at {Next}",
+                    typeof(TImplementation).Name, next.Value);
+                // 年度计划的间隔可能超过 Task.Delay 的上限.
+                while (next.Value > DateTimeOffset.UtcNow)
+                {
+                    var remaining = next.Value - DateTimeOffset.UtcNow;
+                    await Task.Delay(TimeSpan.FromMilliseconds(Math.Clamp(remaining.TotalMilliseconds, 1, TimeSpan.FromDays(1).TotalMilliseconds)), stoppingToken);
+                }
+                stoppingToken.ThrowIfCancellationRequested();
+                if (!IsConcurrentAllowed)
+                {
+                    await DoWork(stoppingToken);
+                    continue;
+                }
+
+                for (var i = running.Count - 1; i >= 0; i--)
+                {
+                    if (!running[i].IsCompleted) continue;
+                    await running[i];
+                    running.RemoveAt(i);
+                }
+                running.Add(Task.Run(() => DoWork(stoppingToken), stoppingToken));
             }
-            stoppingToken.ThrowIfCancellationRequested();
-            await DoWork(stoppingToken);
+        }
+        finally
+        {
+            await Task.WhenAll(running);
         }
     }
 

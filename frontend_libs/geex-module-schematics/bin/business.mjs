@@ -78,8 +78,8 @@ function checkOperations(file, expected) {
   }
 }
 
-function checkModule(root, name, spec, registry, registration) {
-  validate(spec);
+function checkModule(root, name, spec, registry, registration, owners) {
+  validate(spec, owners);
   const { project, module, entity } = spec;
   if (strings.dasherize(module) !== name) throw new Error("Manifest name does not match " + module);
   const problem = registration(registry, name);
@@ -139,11 +139,12 @@ function checkModule(root, name, spec, registry, registration) {
 }
 
 export function checkBusiness(root, folder, registry, registration, record) {
+  const owners = new Map();
   for (const file of fs.readdirSync(folder).filter(x => x.endsWith(".json"))) {
     const name = path.basename(file, ".json");
     try {
       const spec = JSON.parse(read(path.join(folder, file)));
-      checkModule(root, name, spec, registry, registration);
+      checkModule(root, name, spec, registry, registration, owners);
       record("business." + name, true, spec.project + "." + spec.module + " / " + spec.entity);
     } catch (error) {
       record("business." + name, false, file + " - " + error.message);

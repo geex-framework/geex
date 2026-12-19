@@ -63,6 +63,8 @@ namespace Geex.Tests.SchemaTests
             approveEntityType.ShouldNotBeNull();
             approveEntityType.Fields.TryGetField("approveStatus", out var approveStatusField).ShouldBeTrue();
             approveEntityType.Fields.TryGetField("submittable", out var submittableField).ShouldBeTrue();
+            approveEntityType.Fields.TryGetField("ApproveStatus", out _).ShouldBeFalse();
+            approveEntityType.Fields.TryGetField("Submittable", out _).ShouldBeFalse();
         }
 
         [Fact]

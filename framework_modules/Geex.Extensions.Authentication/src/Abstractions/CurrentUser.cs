@@ -1,5 +1,4 @@
 ﻿using System;
-using System.Collections.Generic;
 using System.Linq;
 using System.Security.Claims;
 using Geex.Extensions.Authentication.Core.Entities;
@@ -12,7 +11,6 @@ namespace Geex.Extensions.Authentication
     public class CurrentUser : ICurrentUser
     {
         private readonly IUnitOfWork _uow;
-        private readonly Queue<string?> _parentScopes = new Queue<string?>();
         private string? _userId;
         private IAuthUser? _user;
         public ClaimsIdentity? _claimsIdentity;
@@ -62,20 +60,19 @@ namespace Geex.Extensions.Authentication
             }
         }
 
-        public IDisposable Change(string? userId) => SetCurrent(userId);
-
-        private IDisposable SetCurrent(string? userId)
+        public IDisposable Change(string? userId)
         {
-            _parentScopes.Enqueue(UserId);
+            var previous = _userId;
+            SetCurrent(userId);
+            return new DisposeAction(() => SetCurrent(previous));
+        }
+
+        private void SetCurrent(string? userId)
+        {
             _userId = userId;
             _user = null;
             _claimsIdentity = null;
             _session = null;
-            return new DisposeAction(() =>
-            {
-                _userId = _parentScopes.Dequeue();
-                _session = null;
-            });
         }
     }
 }

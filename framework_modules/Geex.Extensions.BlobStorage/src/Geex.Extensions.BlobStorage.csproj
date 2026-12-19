@@ -15,6 +15,7 @@
     </ItemGroup>
     <ItemGroup>
         <Folder Include="Gql\Types\" />
+        <InternalsVisibleTo Include="Geex.Extensions.Backups" />
         <InternalsVisibleTo Include="Geex.Extensions.Backups.Tests" />
     </ItemGroup>
 </Project>

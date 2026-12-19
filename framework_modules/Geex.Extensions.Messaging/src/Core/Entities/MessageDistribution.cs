@@ -1,11 +1,12 @@
 ﻿using Geex.Validation;
 using System.Threading;
 using System.Threading.Tasks;
+using Geex.MultiTenant;
 using Geex.Storage;
 
 namespace Geex.Extensions.Messaging.Core.Entities
 {
-    public class MessageDistribution : Entity<MessageDistribution>
+    public class MessageDistribution : Entity<MessageDistribution>, ITenantFilteredEntity
     {
         public MessageDistribution(string messageId, string toUserId)
         {
@@ -13,6 +14,7 @@ namespace Geex.Extensions.Messaging.Core.Entities
             this.ToUserId = toUserId;
         }
 
+        public string? TenantCode { get; set; }
         public string ToUserId { get; set; }
         public string MessageId { get; set; }
         /// <summary>

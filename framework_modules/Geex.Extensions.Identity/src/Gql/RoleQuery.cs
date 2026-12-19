@@ -1,8 +1,7 @@
 ﻿using System.Linq;
-using System.Threading.Tasks;
 using Geex.Extensions.Authentication;
 using Geex.Gql.Types;
-using Geex.Requests;
+using Geex.Extensions.Identity.Core.Entities;
 using HotChocolate.Types;
 
 namespace Geex.Extensions.Identity.Gql
@@ -29,26 +28,14 @@ namespace Geex.Extensions.Identity.Gql
                 x.Field(y => y.Code);
                 x.Field(y => y.Id);
                 x.Field(y => y.Users);
-            })
-            ;
-            descriptor.Field(x => x.RolesCache()).AllowAnonymous();
+            });
             base.Configure(descriptor);
         }
 
-        public async Task<IQueryable<IRole>> Roles(
-            )
-        {
-            return await _uow.Request(new QueryRequest<IRole>());
-        }
+        public IQueryable<IRole> Roles() => _uow.Query<Role>();
 
-        public async Task<IQueryable<IRole>> RolesCache()
-        {
-            if (string.IsNullOrEmpty(_currentUser.UserId))
-            {
-                return Enumerable.Empty<IRole>().AsQueryable();
-            }
-
-            return await Roles();
-        }
+        public IQueryable<IRole> RolesCache() => string.IsNullOrEmpty(_currentUser.UserId)
+            ? Enumerable.Empty<IRole>().AsQueryable()
+            : Roles();
     }
 }

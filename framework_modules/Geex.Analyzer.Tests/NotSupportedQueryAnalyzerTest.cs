@@ -54,29 +54,14 @@ namespace Geex.Analyzer.Tests
         [Fact]
         public async Task UnsupportedDateTimeProperty_InWhere_ShouldReportSpecialDiagnostic()
         {
-            // 测试在 Where 子句中使用 DateTime 属性应该报告特殊诊断 GEEX005
-            var expectedDiagnostics = new[]
-            {
-                DiagnosticResultBuilder.Create("GEEX005")
-                    .WithArguments("System.DateTime.Year"),
+            var expected = DiagnosticResultBuilder.Create("GEEX005", 18, 29, 18, 47, "System.DateTime.Kind");
 
-                DiagnosticResultBuilder.Create("GEEX005")
-                    .WithArguments("System.DateTime.Month"),
-
-                DiagnosticResultBuilder.Create("GEEX005")
-                    .WithArguments("System.DateTime.Day"),
-
-                DiagnosticResultBuilder.Create("GEEX005")
-                    .WithArguments("System.DateTime.Kind")
-            };
-
-            await AnalyzerVerifier.VerifyAnalyzerAsync("QueryTests/UnsupportedDateTimePropertyInWhere.cs", expectedDiagnostics);
+            await AnalyzerVerifier.VerifyAnalyzerAsync("QueryTests/UnsupportedDateTimePropertyInWhere.cs", expected);
         }
 
         [Fact]
-        public async Task SupportedDateTimeProperty_InSelect_ShouldNotReportDiagnostic()
+        public async Task SupportedDateTimeProperties_InWhereAndSelect_ShouldNotReportDiagnostic()
         {
-            // 测试在 Select 子句中使用支持的 DateTime 属性
             await AnalyzerVerifier.VerifyNoAnalyzerDiagnosticsAsync("QueryTests/SupportedDateTimeProperty.cs");
         }
 
@@ -230,9 +215,6 @@ namespace Geex.Analyzer.Tests
                 DiagnosticResultBuilder.Create("GEEX004").WithArguments("System.TimeSpan.Days", "部分TimeSpan属性在某些上下文中不受支持，建议使用Ticks或Total*属性"),
                 DiagnosticResultBuilder.Create("GEEX004").WithArguments("System.TimeSpan.Hours", "部分TimeSpan属性在某些上下文中不受支持，建议使用Ticks或Total*属性"),
                 DiagnosticResultBuilder.Create("GEEX004").WithArguments("System.TimeSpan.Minutes", "部分TimeSpan属性在某些上下文中不受支持，建议使用Ticks或Total*属性"),
-                DiagnosticResultBuilder.Create("GEEX005").WithArguments("System.DateTime.Year"),
-                DiagnosticResultBuilder.Create("GEEX005").WithArguments("System.DateTime.Month"),
-                DiagnosticResultBuilder.Create("GEEX005").WithArguments("System.DateTime.Day"),
                 DiagnosticResultBuilder.Create("GEEX005").WithArguments("System.DateTime.Kind"),
                 DiagnosticResultBuilder.Create("GEEX005").WithArguments("System.DateTimeOffset.Offset"),
                 DiagnosticResultBuilder.Create("GEEX005").WithArguments("System.DateTimeOffset.Offset"),

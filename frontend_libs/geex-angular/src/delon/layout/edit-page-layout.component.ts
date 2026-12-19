@@ -1,66 +1,123 @@
 import { NgTemplateOutlet } from "@angular/common";
-import { Component, inject, input, output } from "@angular/core";
+import { afterRenderEffect, Component, computed, DestroyRef, ElementRef, inject, input, output, signal, type Signal, viewChild, ViewEncapsulation } from "@angular/core";
+import type { FormGroup } from "@angular/forms";
 import { FooterToolbarModule } from "@delon/abc/footer-toolbar";
 import { GeexPageHeaderComponent, GeexPageLayout } from "./page-header.component";
 import { NzButtonModule } from "ng-zorro-antd/button";
 import { NzCardModule } from "ng-zorro-antd/card";
 import { NzIconModule } from "ng-zorro-antd/icon";
+import { NzSpinModule } from "ng-zorro-antd/spin";
 import { NzToolTipModule } from "ng-zorro-antd/tooltip";
 
+import { acceptForm } from "../../extensions/form-changes";
 import { GEEX_I18N } from "../tokens";
 
 @Component({
   selector: "edit-page-layout",
   standalone: true,
-  imports: [NgTemplateOutlet, GeexPageHeaderComponent, FooterToolbarModule, NzButtonModule, NzCardModule, NzIconModule, NzToolTipModule],
-  styles: [`
-    :host { display: block; }
-    .edit-actions { display: flex; justify-content: flex-end; align-items: center; flex-wrap: wrap; gap: 8px; margin-top: 12px; }
-    .fixed { margin-bottom: 72px; }
-  `],
+  imports: [NgTemplateOutlet, GeexPageHeaderComponent, FooterToolbarModule, NzButtonModule, NzCardModule, NzIconModule, NzSpinModule, NzToolTipModule],
+  encapsulation: ViewEncapsulation.None,
+  styleUrl: "./edit-page-layout.component.css",
   template: `
-    <geex-page-header [title]="title()" [parentUrl]="parentUrl()" [recordName]="recordName()" [recordUrl]="recordUrl()" [tags]="headerTags()" [info]="headerInfo()"
+    <geex-page-header [attr.inert]="saving() ? '' : null" [title]="title()" [parentUrl]="parentUrl()" [recordName]="recordName()" [recordUrl]="recordUrl()" [tags]="headerTags()" [info]="headerInfo()"
       [action]="headerAction()" [tab]="headerTab()" [showBack]="showBack()" [backDisabled]="saving()"
       [backText]="backText() ?? labels?.back" (back)="back.emit()" />
-    <nz-card nzSize="small" [nzLoading]="loading()" data-geex-region="页体.主要内容区域" [class.fixed]="fixedActions()">
-      <ng-content />
+    <nz-card nzSize="small" [nzLoading]="loading()" data-geex-region="页体.主要内容区域">
+      <nz-spin [nzSpinning]="saving()">
+        <div [attr.inert]="saving() ? '' : null"><ng-content /></div>
+      </nz-spin>
       @if (!fixedActions()) {
-        <div class="edit-actions" data-geex-region="页体.操作栏"><ng-container [ngTemplateOutlet]="actions" /></div>
+        <ng-container [ngTemplateOutlet]="actions" />
       }
     </nz-card>
     @if (fixedActions()) {
-      <footer-toolbar data-geex-region="页脚.操作栏"><ng-container [ngTemplateOutlet]="actions" /></footer-toolbar>
+      <footer-toolbar #footer data-geex-region="页脚.操作栏">
+        <ng-container [ngTemplateOutlet]="actions" />
+      </footer-toolbar>
     }
     <ng-template #actions>
-      @if (showSave()) {
-        <span nz-tooltip [nzTooltipTitle]="disabledHint()">
-          <button nz-button type="button" nzType="primary" [disabled]="disabled() || saving()"
-                  [nzLoading]="saving()" (click)="save.emit()">
-            <i nz-icon nzType="save"></i>{{ saveText() ?? labels?.save ?? I18N.Geex.save }}
-          </button>
-        </span>
-      }
-      <ng-content select="[editActions]" />
+      <div class="geex-edit-actions" [attr.data-geex-region]="fixedActions() ? null : '页体.操作栏'">
+        <div class="geex-edit-extra" [attr.inert]="saving() ? '' : null"><ng-content select="[editActions]" /></div>
+        @if (showSave()) {
+          <div class="geex-edit-buttons">
+            <span nz-tooltip [nzTooltipTitle]="disabledHint()">
+              <button nz-button type="button" nzType="primary" [disabled]="!canSave"
+                      [nzLoading]="saving()" (click)="submit()">
+                <i nz-icon nzType="save"></i>{{ saveText() ?? labels?.save ?? I18N.Geex.save }}
+              </button>
+            </span>
+            @if (showBack()) {
+              <button nz-button type="button" [disabled]="saving()" (click)="back.emit()">
+                <i nz-icon nzType="close"></i>{{ labels?.cancel ?? I18N.Geex.cancel }}
+              </button>
+            }
+          </div>
+        }
+      </div>
     </ng-template>
   `,
 })
-export class EditPageLayoutComponent extends GeexPageLayout {
+export class EditPageLayoutComponent<TForm extends FormGroup = FormGroup> extends GeexPageLayout {
   protected readonly I18N = inject(GEEX_I18N);
   protected get labels() {
-    return (this.I18N as { Common?: { action?: { back?: string; save?: string } } }).Common?.action;
+    return (this.I18N as { Common?: { action?: { back?: string; save?: string; cancel?: string } } }).Common?.action;
   }
 
   readonly recordName = input<string | null>();
   readonly recordUrl = input<string>();
   readonly showBack = input(true);
   readonly loading = input(false);
-  readonly saving = input(false);
+  readonly form = input.required<TForm>();
+  readonly saveAction = input.required<(form: NoInfer<TForm>) => Promise<boolean>>();
+  // A route guard can run before Angular propagates a parent template's next boolean value.
+  readonly busy = input<Signal<boolean>>();
+  private readonly submitting = signal(false);
+  readonly saving = computed(() => this.submitting() || !!this.busy()?.());
   readonly disabled = input(false);
   readonly disabledHint = input<string>();
   readonly showSave = input(true);
   readonly backText = input<string>();
   readonly saveText = input<string>();
-  readonly fixedActions = input(false);
+  readonly fixedActions = input(true);
   readonly back = output<void>();
-  readonly save = output<void>();
+  readonly saved = output<void>();
+  private readonly lifetime = inject(DestroyRef);
+
+  protected get canSave(): boolean {
+    return this.showSave() && !this.loading() && !this.disabled() && !this.saving() && this.form().valid;
+  }
+
+  async submit(): Promise<void> {
+    if (!this.canSave) return;
+    const form = this.form();
+    this.submitting.set(true);
+    try {
+      if (!await this.saveAction()(form) || this.lifetime.destroyed || this.form() !== form) return;
+      acceptForm(form);
+    } finally {
+      this.submitting.set(false);
+    }
+    // The route guard must see a pristine form and a completed request before navigation.
+    this.saved.emit();
+  }
+
+  private readonly footer = viewChild("footer", { read: ElementRef<HTMLElement> });
+
+  constructor() {
+    super();
+    const host = inject<ElementRef<HTMLElement>>(ElementRef).nativeElement;
+    afterRenderEffect(onCleanup => {
+      const footer = this.footer()?.nativeElement;
+      if (!footer) return;
+      // Projected business actions can wrap as the viewport or the record state changes.
+      const observer = new ResizeObserver(([entry]) => {
+        host.style.paddingBlockEnd = `${entry.borderBoxSize[0].blockSize}px`;
+      });
+      observer.observe(footer, { box: "border-box" });
+      onCleanup(() => {
+        observer.disconnect();
+        host.style.removeProperty("padding-block-end");
+      });
+    });
+  }
 }

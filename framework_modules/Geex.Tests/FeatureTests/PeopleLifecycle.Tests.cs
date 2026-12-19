@@ -4,12 +4,14 @@ using Geex.Extensions.ApprovalFlows;
 using Geex.Extensions.ApprovalFlows.Core.Entities;
 using Geex.Extensions.ApprovalFlows.Requests;
 using Geex.Extensions.Authentication;
+using Geex.Extensions.Authentication.Requests;
 using Geex.Extensions.Identity;
 using Geex.Extensions.Identity.Core;
 using Geex.Extensions.Identity.Core.Entities;
 using Geex.Extensions.Identity.Requests;
 using Geex.MultiTenant;
 using Microsoft.Extensions.DependencyInjection;
+using MongoDB.Driver;
 using Shouldly;
 
 namespace Geex.Tests.FeatureTests;
@@ -50,6 +52,118 @@ public sealed class PeopleLifecycleTests(TestApplicationFactory factory) : Tests
     private static JsonNode Request(params UserImportRow[] rows)
         => JsonSerializer.SerializeToNode(new { rows }, JsonSerializerOptions.Web)!;
 
+    [Theory]
+    [InlineData("existing")]
+    [InlineData("before")]
+    [InlineData("after")]
+    [InlineData("afterPreview")]
+    public async Task ImportUsernameCannotUseAnotherRowsOrExistingPhone(string source)
+    {
+        var phone = $"139{Random.Shared.Next(10000000, 100000000)}";
+        var claimant = Row(6) with { Username = phone };
+        var other = Row(source == "before" ? 2 : 8) with { PhoneNumber = phone };
+        var valid = Row(10);
+        var rows = source switch
+        {
+            "before" => new[] { other, claimant, valid },
+            "after" => [claimant, other, valid],
+            _ => [claimant, valid]
+        };
+        async Task AddOwner()
+        {
+            using var create = RootService.CreateScope();
+            var uow = create.ServiceProvider.GetRequiredService<IUnitOfWork>();
+            uow.Create(new CreateUserRequest { Username = other.Username, PhoneNumber = phone, Password = other.Password });
+            await uow.SaveChanges();
+        }
+
+        if (source == "existing") await AddOwner();
+        using var client = SuperAdminClient;
+        var request = Request(rows);
+        var (preview, _) = await client.PostGqlRequest(Preview, new { request });
+        var initial = preview["data"]!["previewUserImport"]!["errors"]!.AsArray();
+        if (source == "afterPreview") await AddOwner();
+        var (result, _) = await client.PostGqlRequest(Import, new { request });
+        var imported = result["data"]!["importUsers"]!;
+        var final = imported["errors"]!.AsArray();
+        using var verify = RootService.CreateScope();
+        var users = verify.ServiceProvider.GetRequiredService<IUnitOfWork>().Query<IUser>();
+        var names = rows.Select(x => x.Username).ToArray();
+        var persisted = users.Count(x => names.Contains(x.Username));
+        await TestExtensions.WriteBusinessEvidence(nameof(ImportUsernameCannotUseAnotherRowsOrExistingPhone),
+            new { source, initial, final, persisted, created = (int)imported["createdCount"]! });
+        if (source == "afterPreview") initial.ShouldBeEmpty();
+        else JsonNode.DeepEquals(initial, final).ShouldBeTrue();
+        ((int)imported["createdCount"]!).ShouldBe(0);
+        persisted.ShouldBe(0);
+        var error = final.Single()!;
+        ((int)error["rowNumber"]!).ShouldBe(claimant.RowNumber);
+        ((string)error["message"]!).ShouldContain("手机号");
+    }
+
+    [Fact]
+    public async Task ImportRejectsReservedLoginIdentifierBeforeWritingAnyRows()
+    {
+        var valid = Row(2);
+        var request = Request(valid, Row(7) with { Username = GeexConstants.SuperAdminId });
+        using var client = SuperAdminClient;
+        var (preview, _) = await client.PostGqlRequest(Preview, new { request });
+        var (result, _) = await client.PostGqlRequest(Import, new { request });
+        var errors = preview["data"]!["previewUserImport"]!["errors"]!.AsArray();
+        var imported = result["data"]!["importUsers"]!;
+        using var scope = RootService.CreateScope();
+        var users = scope.ServiceProvider.GetRequiredService<IUnitOfWork>().Query<IUser>();
+        var persisted = users.Any(x => x.Username == valid.Username || x.Username == GeexConstants.SuperAdminId);
+        await TestExtensions.WriteBusinessEvidence(nameof(ImportRejectsReservedLoginIdentifierBeforeWritingAnyRows),
+            new { errors, imported, persisted });
+        persisted.ShouldBeFalse();
+        ((int)imported["createdCount"]!).ShouldBe(0);
+        JsonNode.DeepEquals(errors, imported["errors"]).ShouldBeTrue();
+        var error = errors.Single()!;
+        ((int)error["rowNumber"]!).ShouldBe(7);
+        ((string)error["message"]!).ShouldContain("保留");
+    }
+
+    [Fact]
+    public async Task ImportAllowsUsingOwnPhoneAsUsername()
+    {
+        var phone = $"139{Random.Shared.Next(10000000, 100000000)}";
+        var row = Row(4) with { Username = phone, PhoneNumber = phone };
+        var request = Request(row);
+        using var client = SuperAdminClient;
+        var (preview, _) = await client.PostGqlRequest(Preview, new { request });
+        preview["data"]!["previewUserImport"]!["errors"]!.AsArray().ShouldBeEmpty();
+        var (result, _) = await client.PostGqlRequest(Import, new { request });
+        ((int)result["data"]!["importUsers"]!["createdCount"]!).ShouldBe(1);
+        using var verify = RootService.CreateScope();
+        var saved = verify.ServiceProvider.GetRequiredService<IUnitOfWork>().Query<IUser>().Single(x => x.Username == phone);
+        saved.PhoneNumber.ShouldBe(phone);
+    }
+
+    [Fact]
+    public async Task ImportedUserWithObjectIdShapedNameCanLoginByUsernameAndById()
+    {
+        var row = Row(2) with { Username = Guid.NewGuid().ToString("N")[..24] };
+        using var client = SuperAdminClient;
+        var (result, response) = await client.PostGqlRequest(Import, new { request = Request(row) });
+        var imported = result["data"]!["importUsers"]!;
+        imported["errors"]!.AsArray().ShouldBeEmpty(response);
+        ((int)imported["createdCount"]!).ShouldBe(1);
+
+        using var read = ScopedService.CreateScope();
+        var users = read.ServiceProvider.GetRequiredService<IUnitOfWork>().Query<IUser>();
+        var id = users.Single(x => x.Username == row.Username).Id;
+        foreach (var identifier in new[] { row.Username, id })
+        {
+            using var login = ScopedService.CreateScope();
+            var uow = login.ServiceProvider.GetRequiredService<IUnitOfWork>();
+            var session = await uow.Request(new AuthenticateRequest { UserIdentifier = identifier, Password = row.Password });
+            session.UserId.ShouldBe(id);
+            (users.MatchUserIdentifier(identifier)?.Id).ShouldBe(id);
+            await uow.SaveChanges();
+        }
+    }
+
     private async Task<(string userId, string source, string other, string target)> CreateMember()
     {
         using var scope = ScopedService.CreateScope();
@@ -59,7 +173,7 @@ public sealed class PeopleLifecycleTests(TestApplicationFactory factory) : Tests
         var target = Code();
         foreach (var org in new[] { source, other, target }) uow.Attach(new Org(org, org));
         await uow.SaveChanges();
-        var user = await uow.Request(new CreateUserRequest
+        var user = uow.Create(new CreateUserRequest
         {
             Username = Code(), Password = "Password123!".ToMd5(), OrgCodes = [source, other]
         });
@@ -81,20 +195,25 @@ public sealed class PeopleLifecycleTests(TestApplicationFactory factory) : Tests
             uow.Attach(new Org(foreignCode, "另一租户的目标组织"));
             uow.Attach(new Role(foreignCode));
             await uow.SaveChanges();
-            await uow.Request(new CreateUserRequest
+            uow.Create(new CreateUserRequest
             {
                 Username = Code(), Password = "Password123!".ToMd5(), OrgCodes = [source]
             });
             await uow.SaveChanges();
         }
         using var client = SuperAdminClient;
-        var (members, _) = await client.PostGqlRequest("""
+        const string membersQuery = """
             query($source: String!, $tenant: String!) {
                 users(filter: { orgCodes: { some: { eq: $source } }, tenantCode: { eq: $tenant } }) {
                     totalCount items { id tenantCode }
                 }
             }
-            """, new { source, tenant });
+            """;
+        var (outside, _) = await client.PostGqlRequest(membersQuery, new { source, tenant });
+        ((int)outside["data"]!["users"]!["totalCount"]!).ShouldBe(0);
+        using var selected = SuperAdminClient;
+        selected.DefaultRequestHeaders.Add("__tenant", tenant);
+        var (members, _) = await selected.PostGqlRequest(membersQuery, new { source, tenant });
         ((int)members["data"]!["users"]!["totalCount"]!).ShouldBe(1);
         ((string)members["data"]!["users"]!["items"]![0]!["tenantCode"]!).ShouldBe(tenant);
         var import = Request(Row(2) with { OrgCodes = [foreignCode], RoleCodes = [foreignCode] });
@@ -177,7 +296,7 @@ public sealed class PeopleLifecycleTests(TestApplicationFactory factory) : Tests
         {
             var uow = scope.ServiceProvider.GetRequiredService<IUnitOfWork>();
             uow.Query<User>().Any(x => x.Username == first.Username || x.Username == second.Username).ShouldBeFalse();
-            await uow.Request(new CreateUserRequest { Username = second.Username, Password = second.Password });
+            uow.Create(new CreateUserRequest { Username = second.Username, Password = second.Password });
             await uow.SaveChanges();
         }
         var (result, _) = await client.PostGqlRequest(Import, new { request });
@@ -191,17 +310,28 @@ public sealed class PeopleLifecycleTests(TestApplicationFactory factory) : Tests
     public async Task TransactionFailureRollsBackEveryImportedRow()
     {
         var rows = new List<UserImportRow> { Row(2), Row(3) };
+        string winnerId;
         using (var scope = ScopedService.CreateScope())
         {
             var uow = scope.ServiceProvider.GetRequiredService<IUnitOfWork>();
             var result = await uow.Request(new ImportUsersRequest { Rows = rows });
             result.CreatedCount.ShouldBe(2);
-            uow.DbContext.PersistingTransaction += _ => throw new InvalidOperationException("simulated persistence failure");
-            await Should.ThrowAsync<InvalidOperationException>(async () => await uow.SaveChanges());
+            using var winner = RootService.CreateScope();
+            var other = winner.ServiceProvider.GetRequiredService<IUnitOfWork>();
+            winnerId = other.Create(new CreateUserRequest { Username = rows[1].Username, Password = rows[1].Password }).Id;
+            await other.SaveChanges();
+
+            var failure = await Should.ThrowAsync<MongoException>(() => uow.SaveChanges());
+            if (failure is MongoCommandException command)
+                command.Code.ShouldBe(112);
+            else
+                failure.ShouldBeOfType<MongoBulkWriteException<User>>().WriteErrors.Single().Category.ShouldBe(ServerErrorCategory.DuplicateKey);
+            uow.DbContext.Session.IsInTransaction.ShouldBeFalse();
         }
         using var read = ScopedService.CreateScope();
         var names = rows.Select(x => x.Username).ToList();
-        read.ServiceProvider.GetRequiredService<IUnitOfWork>().Query<User>().Any(x => names.Contains(x.Username)).ShouldBeFalse();
+        var saved = read.ServiceProvider.GetRequiredService<IUnitOfWork>().Query<User>().Where(x => names.Contains(x.Username));
+        saved.Single().Id.ShouldBe(winnerId);
     }
 
     [Fact]
@@ -300,8 +430,10 @@ public sealed class PeopleLifecycleTests(TestApplicationFactory factory) : Tests
         ((string)records["items"]![0]!["actorName"]!).ShouldBe("系统定时任务");
     }
 
-    [Fact]
-    public async Task OutstandingApprovalsAreAdvisoryAndRemainAssignedWhenDisabled()
+    [Theory]
+    [InlineData(null)]
+    [InlineData("")]
+    public async Task OutstandingApprovalsAreAdvisoryAndRemainAssignedWhenDisabled(string? tenantCode)
     {
         var (userId, _, _, _) = await CreateMember();
         using (var scope = ScopedService.CreateScope())
@@ -315,7 +447,7 @@ public sealed class PeopleLifecycleTests(TestApplicationFactory factory) : Tests
                     new ApprovalFlowNodeData { Name = "当前节点", AuditUserId = userId, Index = 0 },
                     new ApprovalFlowNodeData { Name = "后续节点", AuditUserId = userId, Index = 1 }
                 ]
-            }, uow);
+            }, uow) { TenantCode = tenantCode };
             await uow.SaveChanges();
         }
         using var client = SuperAdminClient;

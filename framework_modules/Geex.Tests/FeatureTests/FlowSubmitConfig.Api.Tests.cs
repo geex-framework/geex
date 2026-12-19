@@ -1,8 +1,8 @@
+using Geex.Extensions.Identity.Core.Entities;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using Geex.Extensions.ApprovalFlows;
 using Geex.Extensions.ApprovalFlows.Gql;
-using Geex.Extensions.Authorization;
 using Geex.Extensions.Identity;
 using Geex.Extensions.Identity.Requests;
 using Geex.Extensions.Settings;
@@ -113,7 +113,7 @@ public class FlowSubmitConfigApiTests(TestApplicationFactory factory) : TestsBas
         using (var scope = ScopedService.CreateScope())
         {
             var uow = scope.ServiceProvider.GetRequiredService<IUnitOfWork>();
-            var user = await uow.Request(new CreateUserRequest
+            var user = uow.Create(new CreateUserRequest
             {
                 Username = username, Nickname = username, Password = "FlowReader123!", IsEnable = true,
                 RoleIds = [], OrgCodes = [],
@@ -127,12 +127,7 @@ public class FlowSubmitConfigApiTests(TestApplicationFactory factory) : TestsBas
         Assert.Equal("{}", runtime["data"]!["flowSubmitConfig"]!.GetValue<string>());
         var (deniedRead, _) = await client.PostGqlRequest("query{flowConfig}", ignoreError: true);
         AssertDenied(deniedRead);
-        using (var scope = ScopedService.CreateScope())
-        {
-            await scope.ServiceProvider.GetRequiredService<IRbacEnforcer>()
-                .SetPermissionsAsync(userId, [ApprovalFlowPermission.QueryFlowConfig.Value]);
-            await scope.ServiceProvider.GetRequiredService<IUnitOfWork>().SaveChanges();
-        }
+        await SaveUserPermissions(userId, ApprovalFlowPermission.QueryFlowConfig);
         var (managedRead, _) = await client.PostGqlRequest("query{flowConfig}");
         Assert.Null(managedRead["errors"]);
         Assert.Equal("{}", managedRead["data"]!["flowConfig"]!.GetValue<string>());

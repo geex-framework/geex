@@ -15,6 +15,13 @@ namespace Geex.Extensions.Authentication
     public static ICurrentUser? GetCurrentUser(this IUnitOfWork uow)
         => uow.ServiceProvider.GetService<ICurrentUser>();
 
+    public static async Task RequirePermission(this IUnitOfWork work, AppPermission permission)
+    {
+        var id = work.GetCurrentUser()?.UserId;
+        if (string.IsNullOrEmpty(id) || !await work.Request(new CheckSubjectPermissionRequest(id, permission)))
+            throw new BusinessException(GeexExceptionType.Forbidden, message: "当前账号没有执行该操作的权限.");
+    }
+
     public static UserSession? GetSessionFromDb(this IAuthUser user, LoginProviderEnum provider)
     {
       return user.DbContext.Query<UserSession>()

@@ -35,19 +35,20 @@ export class ApprovalFlowTemplateListPage extends RoutedListComponent<TemplateLi
     pi: { position: "queryParams", default: 1 },
     ps: { position: "queryParams", default: 10 },
     filterText: { position: "queryParams", default: "" },
-    tag: { position: "queryParams", default: null },
+    tag: { position: "queryParams", default: null, type: "string" },
     filterOrgCodes: { position: "queryParams", default: [] },
   };
 
   override readonly columns = computed<STColumn<ApprovalFlowTemplateDetail>[]>(() => [
-    { title: this.I18N.ApprovalFlows.name, index: "name" },
-    { title: this.I18N.ApprovalFlows.description, index: "description" },
-    { title: this.I18N.ApprovalFlows.tags.label, format: item => item.tags.join(" / ") },
-    { title: this.I18N.ApprovalFlows.orgCode, index: "orgCode" },
-    { title: this.I18N.ApprovalFlows.nodes, index: "nodes.length", type: "number" },
+    { title: this.I18N.ApprovalFlows.name, index: "name", width: 224, fixed: "left" },
+    { title: this.I18N.ApprovalFlows.description, index: "description", width: 264 },
+    { title: this.I18N.ApprovalFlows.tags.label, width: 156, format: item => item.tags.join(" / ") },
+    { title: this.I18N.ApprovalFlows.orgCode, index: "orgCode", width: 152 },
+    { title: this.I18N.ApprovalFlows.nodes, index: "nodes.length", width: 100, type: "number" },
     { title: this.I18N.ApprovalFlows.createdOn, index: "createdOn", type: "date" },
     {
       title: this.I18N.ApprovalFlows.actions,
+      fixed: "right",
       buttons: [
         { text: this.I18N.ApprovalFlows.start.open, click: item => this.startFlow.open({ templateId: item.id }) },
         { text: this.I18N.Common.action.edit, click: item => this.tabs.open(["/approval-flows/edit", item.id]) },
@@ -72,6 +73,7 @@ export class ApprovalFlowTemplateListPage extends RoutedListComponent<TemplateLi
     const result = await this.apollo
       .query({
         query: approvalFlowTemplates,
+        errorPolicy: "none",
         variables: {
           filter: approvalListFilter(params),
           request: { tag: params.tag },
@@ -90,7 +92,7 @@ export class ApprovalFlowTemplateListPage extends RoutedListComponent<TemplateLi
   }
 
   batchDelete() {
-    return this.batchOperation("delete", deleteApprovalFlowTemplate, data => data.deleteApprovalFlowTemplate === true, {
+    return this.batchOperation(deleteApprovalFlowTemplate, data => data.deleteApprovalFlowTemplate === true, {
       title: this.I18N.ApprovalFlows.confirmBatchDelete,
     });
   }

@@ -22,7 +22,7 @@ namespace Microsoft.Extensions.DependencyInjection
         {
             var jobName = typeof(T).Name;
             var backgroundJobModuleOptions = services.GetSingletonInstance<BackgroundJobModuleOptions>();
-            if (backgroundJobModuleOptions.Disabled)
+            if (!backgroundJobModuleOptions.CronEnabled)
             {
                 return;
             }

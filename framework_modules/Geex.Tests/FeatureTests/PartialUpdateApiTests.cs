@@ -1,5 +1,4 @@
 using System.Text.Json.Nodes;
-using Geex.Abstractions;
 using Geex.Validation;
 using Geex.Extensions.Authentication;
 using Geex.Extensions.Identity;
@@ -56,11 +55,11 @@ public class PartialUpdateApiTests(TestApplicationFactory factory) : TestsBase(f
         using (var setup = ScopedService.CreateScope())
         {
             var uow = setup.ServiceProvider.GetRequiredService<IUnitOfWork>();
-            var role = await uow.Request(new CreateRoleRequest { RoleName = name, RoleCode = name });
+            var role = uow.Create(new CreateRoleRequest { RoleName = name, RoleCode = name });
             roleId = role.Id;
             await uow.Request(CreateOrgRequest.New(name, name, OrgTypeEnum.Default));
             await uow.SaveChanges();
-            var user = await uow.Request(new CreateUserRequest
+            var user = uow.Create(new CreateUserRequest
             {
                 Username = name, Nickname = "Original", Email = $"{name}@test.com", IsEnable = true,
                 Password = "Password123!", RoleIds = [roleId], OrgCodes = [name]
@@ -85,7 +84,7 @@ public class PartialUpdateApiTests(TestApplicationFactory factory) : TestsBase(f
             user.OrgCodes.ShouldBe([name]);
         }
 
-        foreach (var field in new[] { "roleIds", "orgCodes", "claims", "isEnable", "username" })
+        foreach (var field in new[] { "roleIds", "orgCodes", "claims", "isEnable" })
         {
             var request = new Dictionary<string, object?> { ["id"] = id, ["nickname"] = "Must not persist", [field] = null };
             var (rejected, _) = await client.PostGqlRequest(EditUser, new { request }, ignoreError: true);
@@ -126,7 +125,7 @@ public class PartialUpdateApiTests(TestApplicationFactory factory) : TestsBase(f
         using (var setup = ScopedService.CreateScope())
         {
             var uow = setup.ServiceProvider.GetRequiredService<IUnitOfWork>();
-            var role = await uow.Request(new CreateRoleRequest { RoleCode = name, RoleName = name, IsStatic = true });
+            var role = uow.Create(new CreateRoleRequest { RoleCode = name, RoleName = name });
             role.Description = "previous";
             roleId = role.Id;
             orgId = (await uow.Request(CreateOrgRequest.New(name, name, OrgTypeEnum.Default))).Id;
@@ -139,7 +138,7 @@ public class PartialUpdateApiTests(TestApplicationFactory factory) : TestsBase(f
         var client = SuperAdminClient;
         foreach (var mutation in new[]
         {
-            $$"""updateRole(request: { id: "{{roleId}}", name: "", isStatic: false }) { id }""",
+            $$"""updateRole(request: { id: "{{roleId}}", name: "", isEnabled: false }) { id }""",
             $$"""updateRole(request: { id: "{{roleId}}", isEnabled: null }) { id }""",
             $$"""updateOrg(request: { id: "{{orgId}}", code: null }) { id }""",
             $$"""editMessage(request: { id: "{{messageId}}", text: null })"""
@@ -151,7 +150,7 @@ public class PartialUpdateApiTests(TestApplicationFactory factory) : TestsBase(f
 
         var (updated, _) = await client.PostGqlRequest($$"""
             mutation {
-              updateRole(request: { id: "{{roleId}}", description: null, isStatic: false }) { id }
+              updateRole(request: { id: "{{roleId}}", description: null, isEnabled: false }) { id }
               updateOrg(request: { id: "{{orgId}}", name: "Renamed" }) { id }
               editMessage(request: { id: "{{messageId}}", text: "Edited" })
             }
@@ -167,7 +166,7 @@ public class PartialUpdateApiTests(TestApplicationFactory factory) : TestsBase(f
         var savedRole = await read.Query<IRole>().OneAsync(roleId);
         savedRole.Name.ShouldBe(name);
         savedRole.Description.ShouldBeNull();
-        savedRole.IsStatic.ShouldBeFalse();
+        savedRole.IsEnabled.ShouldBeFalse();
         var savedOrg = await read.Query<IOrg>().OneAsync(orgId);
         savedOrg.Name.ShouldBe("Renamed");
         savedOrg.Code.ShouldBe(name);
@@ -175,6 +174,6 @@ public class PartialUpdateApiTests(TestApplicationFactory factory) : TestsBase(f
         savedMessage.Title.ShouldBe("Edited");
         savedMessage.Severity.ShouldBe(MessageSeverityType.Warn);
         await TestExtensions.WriteBusinessEvidence(nameof(RoleOrgAndMessageRejectInvalidPatchesAndPersistSuppliedValues),
-            new { roleId, orgId, messageId, savedRole.Description, savedRole.IsStatic, savedOrg.Name, savedMessage.Title });
+            new { roleId, orgId, messageId, savedRole.Description, savedRole.IsEnabled, savedOrg.Name, savedMessage.Title });
     }
 }

@@ -1,31 +1,31 @@
-using System;
 using System.Linq;
 using Geex.Extensions.MultiTenant.Core.Aggregates.Tenants;
 using Geex.Validation;
 using HotChocolate;
+using Microsoft.AspNetCore.Http;
+using Microsoft.Extensions.DependencyInjection;
 using MongoDB.Driver;
 
 namespace Geex.Extensions.MultiTenant.Gql;
 
-internal sealed class TenantCodeErrorFilter : IErrorFilter
+internal sealed class TenantCodeErrorFilter(IHttpContextAccessor http) : IErrorFilter
 {
     public IError OnError(IError error)
     {
-        // 并发创建可同时通过业务校验, 唯一索引在工作单元提交时裁决.
-        if (error.Exception is MongoBulkWriteException<Tenant> conflict
-            && conflict.WriteErrors.Count > 0 && conflict.WriteErrors.All(IsCodeConflict))
-            return error.RemoveExtensions().WithMessage(Tenant.DuplicateCodeMessage).WithCode(ValidateRule.ValidationErrorCode);
-
+        // An insert in a transaction can lose the unique-index race as a write conflict.
+        // Confirm a different committed tenant with the requested code outside the aborted session.
+        if (error.Exception is not (MongoCommandException { Code: 112 or 11000 }
+            or MongoWriteException { WriteError.Code: 112 or 11000 }
+            or MongoBulkWriteException<Tenant>)) return error;
+        var db = http.HttpContext?.RequestServices.GetService<IUnitOfWork>()?.DbContext;
+        if (db == null) return error;
+        foreach (var tenant in db.MemoryDataCache[typeof(Tenant)].Values.OfType<Tenant>())
+        {
+            if (tenant.ModifiedOn != default || db.DbDataCache[typeof(Tenant)].ContainsKey(tenant.Id)) continue;
+            if (db.Collection<Tenant>().WithReadPreference(ReadPreference.Primary)
+                .Find(x => x.Code == tenant.Code && x.Id != tenant.Id).Any())
+                return error.RemoveExtensions().WithMessage(Tenant.DuplicateCodeMessage).WithCode(ValidateRule.ValidationErrorCode);
+        }
         return error;
-    }
-
-    private static bool IsCodeConflict(BulkWriteError error)
-    {
-        if (error.Category != ServerErrorCategory.DuplicateKey) return false;
-        if (error.Details?.TryGetValue("keyPattern", out var key) == true && key.IsBsonDocument)
-            return key.AsBsonDocument.Contains(nameof(Tenant.Code));
-
-        // 部分驱动版本只在批量写入的消息中保留索引名.
-        return error.Message.Contains($" index: {nameof(Tenant.Code)}_1 dup key:", StringComparison.Ordinal);
     }
 }

@@ -4,6 +4,7 @@ using Geex.Extensions.Authentication;
 using Geex.Extensions.Authentication.Wechat;
 using Geex.Extensions.Authentication.Wechat.Core;
 using Geex.Extensions.Captcha;
+using Geex.Extensions.Identity;
 using Geex.Extensions.Messaging;
 using Geex.Extensions.MultiTenant;
 using Geex.Extensions.Payments;
@@ -11,9 +12,12 @@ using Geex.Tests.FeatureTests;
 using HotChocolate;
 using HotChocolate.Execution;
 using HotChocolate.Execution.Configuration;
+using Microsoft.AspNetCore.Builder;
+using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using Volo.Abp;
+using Volo.Abp.DependencyInjection;
 using Volo.Abp.Modularity;
 
 namespace Geex.Tests;
@@ -31,6 +35,17 @@ public class TestModule : GeexEntryModule<TestModule>
     {
         Console.WriteLine(Env.EnvironmentName);
         base.OnApplicationInitialization(context);
+    }
+
+    public override void OnPostApplicationInitialization(ApplicationInitializationContext context)
+    {
+        context.GetApplicationBuilder().UseEndpoints(endpoints =>
+        {
+            endpoints.MapGet("/test/default-access", () => Results.Ok());
+            endpoints.MapGet("/test/query-users", () => Results.Ok())
+                .RequireAuthorization(IdentityPermission.UserPermission.Query.Value);
+        });
+        base.OnPostApplicationInitialization(context);
     }
 
     public override void ConfigureServices(ServiceConfigurationContext context)

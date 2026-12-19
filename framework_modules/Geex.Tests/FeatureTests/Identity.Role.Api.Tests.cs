@@ -57,11 +57,10 @@ namespace Geex.Tests.FeatureTests
             using (var scope = ScopedService.CreateScope())
             {
                 var setupUow = scope.ServiceProvider.GetService<IUnitOfWork>();
-                await setupUow.Request(new CreateRoleRequest
+                setupUow.Create(new CreateRoleRequest
                 {
                     RoleCode = targetRoleCode,
                     RoleName = targetRoleName,
-                    IsStatic = false,
                     IsDefault = false
                 });
                 await setupUow.SaveChanges();
@@ -103,7 +102,6 @@ namespace Geex.Tests.FeatureTests
                     createRole(request: {
                         roleCode: $roleCode
                         roleName: $roleName
-                        isStatic: false
                         isDefault: false
                     }) {
                         id
@@ -135,11 +133,10 @@ namespace Geex.Tests.FeatureTests
             using (var scope = ScopedService.CreateScope())
             {
                 var setupUow = scope.ServiceProvider.GetService<IUnitOfWork>();
-                var role = await setupUow.Request(new CreateRoleRequest
+                var role = setupUow.Create(new CreateRoleRequest
                 {
                     RoleCode = testRoleCode,
                     RoleName = $"Default API Role {ObjectId.GenerateNewId()}",
-                    IsStatic = false,
                     IsDefault = false
                 });
                 await setupUow.SaveChanges();
@@ -170,7 +167,7 @@ namespace Geex.Tests.FeatureTests
                 var uow = scope.ServiceProvider.GetRequiredService<IUnitOfWork>();
                 for (var index = 0; index < roleIds.Length; index++)
                 {
-                    var role = await uow.Request(new CreateRoleRequest
+                    var role = uow.Create(new CreateRoleRequest
                     {
                         RoleCode = $"navigation_{ObjectId.GenerateNewId()}",
                         RoleName = $"Navigation role {index} {ObjectId.GenerateNewId()}"
@@ -181,7 +178,7 @@ namespace Geex.Tests.FeatureTests
                 string[][] memberships = [[roleIds[0]], [roleIds[1]], [roleIds[0], roleIds[1]], []];
                 for (var index = 0; index < userIds.Length; index++)
                 {
-                    var user = await uow.Request(new CreateUserRequest
+                    var user = uow.Create(new CreateUserRequest
                     {
                         Username = $"navigation_{ObjectId.GenerateNewId()}",
                         Password = "Password123!".ToMd5(),
@@ -190,9 +187,8 @@ namespace Geex.Tests.FeatureTests
                     userIds[index] = user.Id;
                 }
 
+                uow.GetEnforcer().SetRoles(userIds[3], [roleIds[0]]);
                 await uow.SaveChanges();
-                await scope.ServiceProvider.GetRequiredService<IRbacEnforcer>()
-                    .SetRoles(userIds[3], [roleIds[0]]);
             }
 
             using var client = SuperAdminClient;
@@ -293,20 +289,12 @@ namespace Geex.Tests.FeatureTests
         }
 
         [Fact]
-        public async Task QueryRolesCache_AsAnonymous_ShouldReturnEmptyWithoutAuthError()
+        public async Task QueryRolesCache_AsAnonymous_ShouldRequireAuthentication()
         {
-            var (responseData, responseString) = await AnonymousClient.PostGqlRequest(
-                """
-                query rolesCache {
-                    rolesCache {
-                        id
-                    }
-                }
-                """);
-
-            responseData["errors"].ShouldBeNull(responseString);
-            responseData["data"].ShouldNotBeNull(responseString);
-            responseData["data"]["rolesCache"].AsArray().Count.ShouldBe(0);
+            using var client = AnonymousClient;
+            var (result, _) = await client.PostGqlRequest("{ rolesCache { id } }", ignoreError: true);
+            result["errors"].ShouldNotBeNull()[0]!["extensions"]!["code"]!.GetValue<string>().ShouldBe("AUTH_NOT_AUTHORIZED");
+            (result["data"]?["rolesCache"]).ShouldBeNull();
         }
 
         [Fact]

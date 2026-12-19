@@ -2,6 +2,9 @@ namespace Geex.Extensions.Payments;
 
 public class PaymentPrepayResult
 {
+    /// <summary>渠道已确认的支付状态. 仅拿到预支付凭据时留空.</summary>
+    [HotChocolate.GraphQLIgnore]
+    public PaymentStatusEnum? ConfirmedStatus { get; init; }
     public string OutTradeNo { get; set; } = string.Empty;
     public string? PrepayId { get; set; }
     public string? CodeUrl { get; set; }

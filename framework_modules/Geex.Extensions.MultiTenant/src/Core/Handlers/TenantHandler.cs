@@ -1,14 +1,13 @@
+using Geex.Extensions.Identity.Core.Entities;
 using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 using Geex.Extensions.Authentication;
-using Geex.Extensions.Authorization.Gql.Types;
-using Geex.Extensions.Authorization.Requests;
-using Geex.Extensions.Identity;
+using Geex.Extensions.Authorization;
+using Geex.Extensions.MultiTenant.Api;
 using Geex.Extensions.Identity.Requests;
 using Geex.Extensions.MultiTenant.Core.Aggregates.Tenants;
 using Geex.Extensions.MultiTenant.Core.Providers;
-
 using MediatX;
 using Geex.Extensions.Requests.MultiTenant;
 using Geex.MultiTenant;
@@ -16,7 +15,7 @@ using Geex.MultiTenant;
 namespace Geex.Extensions.MultiTenant.Core.Handlers
 {
     public class TenantHandler : ICommonHandler<ITenant, Tenant>,
-        IRequestHandler<CreateTenantRequest, ITenant>,
+        IRequestHandler<ProvisionTenantRequest, ITenant>,
         IRequestHandler<EditTenantRequest, ITenant>,
         IRequestHandler<SetTenantAvailabilityRequest, bool>,
         IRequestHandler<SyncExternalTenantRequest, ITenant>
@@ -37,56 +36,64 @@ namespace Geex.Extensions.MultiTenant.Core.Handlers
             ?? throw new BusinessException(GeexExceptionType.NotFound, message: $"租户不存在[{code}]");
 
         /// <inheritdoc />
-        public async Task<ITenant> Handle(CreateTenantRequest request, CancellationToken cancellationToken)
+        public async Task<ITenant> Handle(ProvisionTenantRequest request, CancellationToken cancellationToken)
         {
-            if (request.Initialization is not { } initialization)
-                return Uow.Create(request);
+            var initialization = request.Initialization;
 
             if (string.IsNullOrWhiteSpace(initialization.AdminUsername) ||
                 string.IsNullOrWhiteSpace(initialization.Password) ||
-                initialization.AllowedPermissions is not { Count: > 0 })
+                request.Tenant.AllowedPermissions is { HasValue: true, Value: not { Count: > 0 } })
                 throw new BusinessException(GeexExceptionType.ValidationFailed, message: "请填写管理员账号和初始密码并选择权限.");
 
-            var currentUser = Uow.GetCurrentUser();
-            if (string.IsNullOrEmpty(currentUser.UserId))
-                throw new BusinessException(GeexExceptionType.ValidationFailed, message: "请登录后初始化租户.");
-            var available = (await Uow.Request(new GetSubjectPermissionsRequest(currentUser.UserId), cancellationToken)).ToHashSet();
-            var selected = initialization.AllowedPermissions.Distinct().ToList();
-            if (selected.Any(permission => !available.Contains(permission.Value)))
-                throw new BusinessException(GeexExceptionType.ValidationFailed, message: "只能授予当前账号已有的权限.");
-
-            if (!Uow.DbContext.SupportTransaction)
-                throw new BusinessException(GeexExceptionType.ValidationFailed, message: "租户初始化需要数据库事务支持.");
-            Uow.DbContext.RequireDomainEventSuccess = true;
+            await Uow.RequirePermission(MultiTenantPermission.TenantPermission.Create);
+            var tenant = Uow.Create(request.Tenant);
             if (!Uow.DbContext.Session.IsInTransaction)
                 Uow.DbContext.Session.StartTransaction();
+            tenant.EnsureNewCode();
 
-            var tenant = Uow.Create(request);
             using var scope = Uow.GetCurrentTenant()!.Change(tenant.Code);
-            var org = await Uow.Request(new CreateOrgRequest { Code = "root", Name = tenant.Name }, cancellationToken);
+            var org = await Uow.Request(new CreateOrgRequest { Code = Org.DefaultRootCode, Name = tenant.Name }, cancellationToken);
             // The administrator role is assigned only to the named account, never to subsequent registrations.
-            var role = await Uow.Request(new CreateRoleRequest { RoleCode = "admin", RoleName = "租户管理员" }, cancellationToken);
-            await Uow.Request(new CreateUserRequest
+            cancellationToken.ThrowIfCancellationRequested();
+            var role = Uow.Query<Role>().InTenant(tenant.Code).Single(r => r.Code == Role.AdminCode);
+            Uow.Create(new CreateUserRequest
             {
                 Username = initialization.AdminUsername.Trim(),
                 Nickname = initialization.AdminUsername.Trim(),
                 Password = initialization.Password,
                 RoleIds = [role.Id],
                 OrgCodes = [org.Code]
-            }, cancellationToken);
-            await Uow.Request(new AuthorizeRequest
-            {
-                AuthorizeTargetType = AuthorizeTargetType.Role,
-                Target = role.Id,
-                AllowedPermissions = selected
-            }, cancellationToken);
+            });
             return tenant;
         }
 
         /// <inheritdoc />
         public async Task<ITenant> Handle(EditTenantRequest request, CancellationToken cancellationToken)
         {
+            if (request.PermissionLimit.HasValue)
+            {
+                await Uow.RequirePermission(MultiTenantPermission.TenantPermission.Edit);
+                if (request.PermissionLimit.Value == null)
+                    throw new BusinessException(GeexExceptionType.ValidationFailed, message: "请提供租户权限配置或省略该字段.");
+                if (!Uow.DbContext.SupportTransaction)
+                    throw new BusinessException(GeexExceptionType.ValidationFailed, message: "修改租户权限需要数据库事务支持.");
+                Uow.DbContext.RequireDomainEventSuccess = true;
+                if (!Uow.DbContext.Session.IsInTransaction) Uow.DbContext.Session.StartTransaction();
+            }
             var tenant = GetRequiredTenant(request.Code);
+            if (request.PermissionLimit.HasValue)
+            {
+                var change = request.PermissionLimit.Value!;
+                var current = TenantPermissionEditor.Read(Uow, tenant);
+                if (change.Version != current.Version)
+                    throw new BusinessException(GeexExceptionType.ValidationFailed, message: "租户权限或内置角色已变更, 请刷新后重试.");
+                using var scope = Uow.GetCurrentTenant()!.Change(tenant.Code);
+                var existing = Uow.Query<Role>().InTenant(tenant.Code).ToList();
+                var (admin, _) = Role.EnsureBuiltIns(Uow, existing);
+                var before = TenantPermissions.Available(tenant);
+                tenant.SetPermissionLimit(change);
+                await Uow.GetEnforcer().ApplyTenantLimit(tenant, admin.Id, before, cancellationToken);
+            }
             tenant.Name = request.Name;
             return tenant;
         }

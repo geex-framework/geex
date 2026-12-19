@@ -16,6 +16,41 @@ namespace MongoDB.Entities.Tests;
 public class TestRevisionedSave
 {
     [TestMethod]
+    public async Task Tracked_dates_compare_the_persisted_utc_millisecond()
+    {
+        using var context = new DbContext();
+        var note = context.Attach(new RevisionedNote());
+        var date = new DateTimeOffset(2026, 5, 1, 12, 0, 0, 123, TimeSpan.Zero);
+        note.CreatedOn = date;
+        var collection = context.Collection<RevisionedNote>();
+        try
+        {
+            await context.SaveChanges();
+            var revision = note.Revision;
+
+            var persisted = (await collection.Find(x => x.Id == note.Id).SingleAsync()).CreatedOn;
+            var offset = persisted.Offset == TimeSpan.Zero ? TimeSpan.FromHours(3) : TimeSpan.Zero;
+            note.CreatedOn = date.ToOffset(offset).AddTicks(9999);
+            (await context.SaveChanges()).ModifiedCount.ShouldBe(0);
+            note.Revision.ShouldBe(revision);
+
+            note.CreatedOn = new DateTimeOffset(persisted.DateTime, offset);
+            (await context.SaveChanges()).ModifiedCount.ShouldBe(1);
+            note.Revision.ShouldNotBe(revision);
+            var saved = await collection.Find(x => x.Id == note.Id).SingleAsync();
+            saved.CreatedOn.ShouldBe(note.CreatedOn);
+
+            note.CreatedOn = note.CreatedOn.AddMilliseconds(1);
+            (await context.SaveChanges()).ModifiedCount.ShouldBe(1);
+            (await collection.Find(x => x.Id == note.Id).SingleAsync()).CreatedOn.ShouldBe(note.CreatedOn);
+        }
+        finally
+        {
+            await collection.DeleteOneAsync(x => x.Id == note.Id);
+        }
+    }
+
+    [TestMethod]
     public async Task Marking_only_the_revision_serializes_business_fields_once_for_the_new_snapshot()
     {
         using var context = new DbContext();

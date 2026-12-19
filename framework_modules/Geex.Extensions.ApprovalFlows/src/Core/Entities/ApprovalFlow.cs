@@ -12,28 +12,34 @@ using Geex.MultiTenant;
 using Geex.Storage;
 using Geex.Gql.Attributes;
 using Microsoft.Extensions.DependencyInjection;
+using MongoDB.Driver;
 using MongoDB.Entities;
+using MongoDB.Entities.Exceptions;
 using Volo.Abp;
 
 namespace Geex.Extensions.ApprovalFlows.Core.Entities;
 
 public partial class ApprovalFlow : Entity<ApprovalFlow>, ITenantFilteredEntity, IOrgFilteredEntity, IRevisioned
 {
-    public ApprovalFlow(IApprovalFlowDate data, IUnitOfWork uow = default)
+    public ApprovalFlow(IApprovalFlowDate data, IUnitOfWork uow)
         : this()
     {
         if (string.IsNullOrWhiteSpace(data.Name) || !data.Nodes.Any())
         {
             throw new UserFriendlyException("工作流必须包含审批节点");
         }
+        if ((data.AssociatedEntityType == null) != string.IsNullOrWhiteSpace(data.AssociatedEntityId))
+            throw new UserFriendlyException("请同时提供关联对象类型和编号.");
+        if (data.AssociatedEntityType != null && !typeof(IApproveEntity).IsAssignableFrom(data.AssociatedEntityType.Type))
+            throw new UserFriendlyException("关联对象类型不支持审批.");
         this.TemplateId = data.TemplateId;
         this.OrgCode = data.OrgCode;
         this.Name = data.Name;
         this.Description = data.Description;
         this.AssociatedEntityType = data.AssociatedEntityType;
         this.AssociatedEntityId = data.AssociatedEntityId;
-        uow?.Attach(this);
-        this.CreatorUserId = uow?.ServiceProvider.GetService<ICurrentUser>()?.UserId;
+        CreatorUserId = RequireCreator(uow);
+        uow.Attach(this);
         if (AssociatedEntityType != null && !string.IsNullOrWhiteSpace(AssociatedEntityId))
         {
             var associated = AssociatedEntity.Value ?? throw new UserFriendlyException("关联对象不存在或无权访问.");
@@ -62,7 +68,7 @@ public partial class ApprovalFlow : Entity<ApprovalFlow>, ITenantFilteredEntity,
         }).ToList();
 
         ApprovalFormValidation.Users(Uow, Nodes.Select(x => x.AuditUserId).Concat(Nodes.SelectMany(x => x.CarbonCopyUserIds)).Append(CreatorUserId), OrgCode);
-        this.EnsureStakeholder(uow?.ServiceProvider.GetService<ICurrentUser>()?.UserId, ApprovalFlowOwnershipType.Create);
+        EnsureStakeholder(CreatorUserId, ApprovalFlowOwnershipType.Create);
         foreach (var userId in this.Nodes.Select(x => x.AuditUserId).Where(x => !x.IsNullOrEmpty()).Distinct())
         {
             this.EnsureStakeholder(userId, ApprovalFlowOwnershipType.Participate);
@@ -73,11 +79,19 @@ public partial class ApprovalFlow : Entity<ApprovalFlow>, ITenantFilteredEntity,
         }
     }
 
+    private static string RequireCreator(IUnitOfWork work)
+    {
+        var id = work.GetCurrentUser()?.UserId;
+        if (string.IsNullOrWhiteSpace(id)) throw new UserFriendlyException("请登录当前租户的账号后发起审批.");
+        return id;
+    }
+
     public async Task Start()
     {
         if (AssociatedEntityType != null && !string.IsNullOrWhiteSpace(AssociatedEntityId))
         {
             var entity = this.AssociatedEntity.Value ?? throw new UserFriendlyException("关联对象不存在或无权访问.");
+            await LinkPreviousFlow(entity);
             await entity.Submit(this.AssociatedEntityType.Type, "审批流自动触发上报.");
         }
         await this.ActiveNode.Start();
@@ -85,25 +99,57 @@ public partial class ApprovalFlow : Entity<ApprovalFlow>, ITenantFilteredEntity,
 
     }
 
-    public ApprovalFlow(ApprovalFlowTemplate template, IUnitOfWork uow = default)
+    private async Task LinkPreviousFlow(IApproveEntity entity)
+    {
+        if (!Uow.DbContext.SupportTransaction)
+            throw new UserFriendlyException("关联流程需要数据库事务支持.");
+
+        // 已按调用者范围核实关联对象. 同一租户的前序流程可能属于其他组织.
+        List<ApprovalFlow> existing;
+        using (Uow.DbContext.DisableDataFilters(typeof(IOrgFilteredEntity)))
+            existing = Uow.Query<ApprovalFlow>().Where(x => x.Id != Id && x.AssociatedEntityType == AssociatedEntityType
+                && x.AssociatedEntityId == AssociatedEntityId && (x.ReplacedByFlowId == null || x.ReplacedByFlowId == ""))
+                .Take(2).ToList();
+        if (existing.Count > 1) throw new UserFriendlyException("该对象存在多个待衔接流程, 请先核对关联记录.");
+
+        var previous = existing.SingleOrDefault();
+        if (previous != null)
+        {
+            if (previous.Status == ApprovalFlowStatus.Finished &&
+                await AssociatedEntityType!.CanReplaceFinishedFlow(previous, entity))
+                previous.RecordReplacement(Id);
+            else
+                previous.Archive(Id);
+        }
+
+        // 首次发起和重新发起均通过同一个唯一索引裁决并发请求.
+        Uow.Attach(new ApprovalFlowAssociation
+        {
+            Key = $"{AssociatedEntityType!.Value}:{AssociatedEntityId}",
+            PreviousFlowId = previous?.Id ?? "",
+            FlowId = Id,
+        });
+    }
+
+    public ApprovalFlow(ApprovalFlowTemplate template, IUnitOfWork uow)
         : this()
     {
+        template = ApprovalFlowTemplate.RequireVisible(uow, template.Id);
         if (template.FormFields.Count != 0)
             throw new UserFriendlyException("该模板包含流程表单, 请使用支持填写流程表单的发起入口.");
-        var creatorId = uow.ServiceProvider.GetRequiredService<ICurrentUser>().UserId;
+        CreatorUserId = RequireCreator(uow);
         ApprovalFormValidation.Users(uow, template.Nodes.Select(x => x.AuditUserId)
-            .Concat(template.Nodes.SelectMany(x => x.CarbonCopyUserIds)).Append(creatorId), template.OrgCode);
+            .Concat(template.Nodes.SelectMany(x => x.CarbonCopyUserIds)).Append(CreatorUserId), template.OrgCode);
         this.Name = template.Name;
         this.Description = template.Description;
-        uow?.Attach(this);
-        this.CreatorUserId = uow?.ServiceProvider.GetService<ICurrentUser>()?.UserId;
+        uow.Attach(this);
         template.Nodes.Select((x) =>
         {
             var node = new ApprovalFlowNode(x, uow);
             node.ApprovalFlowId = this.Id;
             return node;
         }).ToList();
-        this.EnsureStakeholder(Uow.ServiceProvider.GetService<ICurrentUser>()?.UserId, ApprovalFlowOwnershipType.Create);
+        EnsureStakeholder(CreatorUserId, ApprovalFlowOwnershipType.Create);
         this.OrgCode = template.OrgCode;
         this.TemplateId = template.Id;
         this.TemplateName = template.Name;
@@ -182,8 +228,13 @@ public partial class ApprovalFlow : Entity<ApprovalFlow>, ITenantFilteredEntity,
             FormValues = ApprovalFormValidation.Values(FormFields, data.FormValues, true);
             return null;
         }
-        var template = Uow.Query<ApprovalFlowTemplate>().GetById(data.TemplateId)
-            ?? throw new UserFriendlyException("审批流模板不存在.");
+        var template = ApprovalFlowTemplate.RequireVisible(Uow, data.TemplateId);
+        if (!string.IsNullOrEmpty(template.OrgCode))
+        {
+            if (!string.IsNullOrEmpty(OrgCode) && OrgCode != template.OrgCode)
+                throw new UserFriendlyException("流程所属组织与模板不一致.");
+            OrgCode = template.OrgCode;
+        }
         if (template.Nodes.Count != data.Nodes.Count)
             throw new UserFriendlyException("审批节点与模板不一致, 请重新选择模板.");
         Tags = [.. template.Tags];
@@ -230,6 +281,30 @@ public partial class ApprovalFlow : Entity<ApprovalFlow>, ITenantFilteredEntity,
         return stakeholder;
     }
 
+    private async Task ClaimAssociatedTransition(ApprovalFlowStatus next)
+    {
+        var work = Uow.DbContext;
+        var original = work.DbDataCache.Get<ApprovalFlow>(Id);
+        if (original is null) return;
+
+        // 关联回调可能在独立事务中发起退款. 在调用前取得流程写入权, 避免过期审批在保存时才发现已被关闭.
+        var filter = Builders<ApprovalFlow>.Filter;
+        var version = string.IsNullOrEmpty(original.Revision)
+            ? filter.Where(x => string.IsNullOrEmpty(x.Revision))
+            : filter.Eq(x => x.Revision, original.Revision);
+        var match = filter.Eq(x => x.Id, Id) & filter.Eq(x => x.Status, ApprovalFlowStatus.Processing) & version;
+        try
+        {
+            var result = await work.Collection<ApprovalFlow>().UpdateOneAsync(work.Session, match,
+                Builders<ApprovalFlow>.Update.Set(x => x.Status, next));
+            if (result.MatchedCount == 0) throw new RevisionConflictException(typeof(ApprovalFlow), Id, original.Revision);
+        }
+        catch (MongoException ex) when (ex is MongoCommandException { Code: 112 } or MongoWriteException { WriteError.Code: 112 })
+        {
+            throw new RevisionConflictException(typeof(ApprovalFlow), Id, original.Revision, ex);
+        }
+    }
+
     public async Task Finish()
     {
         var nodes = Nodes.ToList();
@@ -241,7 +316,9 @@ public partial class ApprovalFlow : Entity<ApprovalFlow>, ITenantFilteredEntity,
         {
             if (!Uow.DbContext.SupportTransaction)
                 throw new UserFriendlyException("关联流程需要数据库事务支持.");
+            Uow.DbContext.RequireDomainEventSuccess = true;
             if (!Uow.DbContext.Session.IsInTransaction) Uow.DbContext.Session.StartTransaction();
+            await ClaimAssociatedTransition(ApprovalFlowStatus.Finished);
             await this.AssociatedEntityType!.OnApprove(this.AssociatedEntity.Value
                 ?? throw new UserFriendlyException("关联对象不存在或无权访问."));
         }
@@ -284,7 +361,10 @@ public partial class ApprovalFlow : Entity<ApprovalFlow>, ITenantFilteredEntity,
         work.RequireDomainEventSuccess = true;
         if (!work.Session.IsInTransaction) work.Session.StartTransaction();
         if (associated != null)
+        {
+            await ClaimAssociatedTransition(ApprovalFlowStatus.Closed);
             await AssociatedEntityType!.OnClose(associated);
+        }
         Status = ApprovalFlowStatus.Closed;
         ArchivedAt = DateTimeOffset.UtcNow;
         Uow.Create(node.Id, ApprovalFlowNodeLogType.FlowClosed,
@@ -294,8 +374,15 @@ public partial class ApprovalFlow : Entity<ApprovalFlow>, ITenantFilteredEntity,
 
     public void Archive(string replacementId)
     {
-        if (Status != ApprovalFlowStatus.Closed || !string.IsNullOrEmpty(ReplacedByFlowId))
-            throw new UserFriendlyException("仅已关闭且无后续流程的记录可衔接重新上报.");
+        if (Status != ApprovalFlowStatus.Closed)
+            throw new UserFriendlyException("该对象已有关联审批流程.");
+        RecordReplacement(replacementId);
+    }
+
+    private void RecordReplacement(string replacementId)
+    {
+        if (!string.IsNullOrEmpty(ReplacedByFlowId))
+            throw new UserFriendlyException("该流程已有替代流程.");
         if (string.IsNullOrWhiteSpace(replacementId) || replacementId == Id)
             throw new UserFriendlyException("请指定有效的替代流程.");
         ArchivedAt ??= DateTimeOffset.UtcNow;
@@ -353,6 +440,8 @@ public class ApprovalFlowAssociatedEntityType : Enumeration<ApprovalFlowAssociat
 {
     public Type Type { get; }
 
+    public virtual AppPermission? StartPermission => null;
+    public virtual Task<bool> CanReplaceFinishedFlow(ApprovalFlow previous, IApproveEntity entity) => Task.FromResult(false);
     public virtual Task OnClose(IApproveEntity entity) => entity.UnSubmit(Type, "审批流程已关闭.");
     public virtual Task OnApprove(IApproveEntity entity) => entity.Approve(Type, "审批流自动触发审批通过");
     public virtual string? ResolveOrgCode(IApproveEntity entity, string? requestedOrgCode)

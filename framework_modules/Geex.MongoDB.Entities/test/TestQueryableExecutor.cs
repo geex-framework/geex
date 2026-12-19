@@ -55,6 +55,32 @@ namespace MongoDB.Entities.Tests
         }
 
         [TestMethod]
+        public async Task disjunction_converts_only_constants_compared_to_object_id_fields()
+        {
+            string first, second;
+            using (var write = new DbContext())
+            {
+                var rows = write.Query<TestEntity>().OrderBy(row => row.Value).ToList();
+                first = rows[0].Id;
+                second = rows[1].Id;
+                rows[2].Name = second;
+                await write.SaveChanges();
+            }
+
+            using var read = new DbContext();
+            var query = read.Query<TestEntity>().AsNoTracking();
+            query.Count(row => row.Id == first || row.Name == second).ShouldBe(2);
+            query.Count(row => first == row.Id || second == row.Id).ShouldBe(2);
+            var ids = new[] { first, second };
+            query.Count(row => ids.Contains(row.Id) || row.Name == second).ShouldBe(3);
+            var list = ids.ToList();
+            query.Count(row => list.Contains(row.Id) || row.Name == second).ShouldBe(3);
+            query.Count(row => row.Id == null || row.Name == null).ShouldBe(0);
+            query.Where(row => row.Id != first && (row.Id == second || row.Name == second))
+                .Select(row => row.Value).OrderBy(value => value).ToList().ShouldBe(new[] { 2, 3 });
+        }
+
+        [TestMethod]
         public async Task firstOrDefault_should_work()
         {
             var dbContext = new DbContext();
@@ -1506,6 +1532,26 @@ namespace MongoDB.Entities.Tests
                 .Query<TestEntity>()
                 .Count(x => x.Data != null && x.Data.Length == 0);
             emptyArrayResult.ShouldBe(1); // 只有empty数组
+        }
+
+        [TestMethod]
+        public async Task where_translates_supported_datetime_properties()
+        {
+            var timestamp = new DateTime(2023, 6, 15, 14, 30, 45, 123, DateTimeKind.Utc);
+            using (var write = new DbContext())
+            {
+                write.Query<TestEntity>().Single(row => row.Name == "a1").DateTime = timestamp;
+                await write.SaveChanges();
+            }
+
+            using var read = new DbContext();
+            var rows = read.Query<TestEntity>().AsNoTracking()
+                .Where(row => row.DateTime.Year == 2023 && row.DateTime.Month == 6 && row.DateTime.Day == 15)
+                .Where(row => row.DateTime.Hour == 14 && row.DateTime.Minute == 30 && row.DateTime.Second == 45)
+                .Where(row => row.DateTime.Millisecond == 123 && row.DateTime.DayOfWeek == DayOfWeek.Thursday)
+                .Where(row => row.DateTime.DayOfYear == 166 && row.DateTime.Date == timestamp.Date);
+
+            rows.Single().Name.ShouldBe("a1");
         }
 
         [TestMethod]

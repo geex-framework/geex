@@ -1,5 +1,5 @@
 import { Component, inject, Input, OnInit, signal } from "@angular/core";
-import { GEEX_I18N } from "@geexcode/geex-angular";
+import { GEEX_I18N, requireListPage } from "@geexcode/geex-angular";
 import { Apollo } from "apollo-angular";
 
 import { SharedModule } from "@/shared/shared.module";
@@ -13,29 +13,31 @@ type HistoryRecord = NonNullable<NonNullable<HistoryPage["items"]>[number]>;
   imports: [SharedModule],
   template: `
     <strong>{{ username }}</strong>
-    <nz-table nzSize="small" [nzData]="records()" [nzLoading]="loading()" [nzFrontPagination]="false"
+    <nz-table nzTableLayout="fixed" [nzScroll]="{ x: '864px' }" nzSize="small" [nzData]="records()" [nzLoading]="loading()" [nzFrontPagination]="false"
       [nzPageSize]="size" [nzPageIndex]="page()" [nzTotal]="total()" [nzHideOnSinglePage]="true"
       (nzPageIndexChange)="load($event)">
       <thead><tr>
-        <th nzAlign="center">{{ labels.occurredAt }}</th>
-        <th nzAlign="center">{{ labels.actor }}</th>
-        <th nzAlign="center">{{ labels.source }}</th>
-        <th nzAlign="center">{{ labels.field }}</th>
-        <th nzAlign="center">{{ labels.before }}</th>
-        <th nzAlign="center">{{ labels.after }}</th>
+        <th nzAlign="center" nzWidth="168px" nzLeft>{{ labels.occurredAt }}</th>
+        <th nzAlign="center" nzWidth="120px">{{ labels.actor }}</th>
+        <th nzAlign="center" nzWidth="116px">{{ labels.source }}</th>
+        <th nzAlign="center" nzWidth="104px">{{ labels.field }}</th>
+        <th nzAlign="center" nzWidth="178px">{{ labels.before }}</th>
+        <th nzAlign="center" nzWidth="178px">{{ labels.after }}</th>
       </tr></thead>
       <tbody>
         @for (record of records(); track record.id) {
           @for (change of record.changes; track change.key) {
             <tr>
               @if ($first) {
-                <td nzAlign="center" [attr.rowspan]="record.changes.length">{{ record.occurredAt | date:'yyyy-MM-dd HH:mm:ss' }}</td>
-                <td [attr.rowspan]="record.changes.length">{{ record.actorName }}</td>
-                <td nzAlign="center" [attr.rowspan]="record.changes.length">{{ record.source }}</td>
+                <td nzLeft nzAlign="center" [attr.rowspan]="record.changes.length">{{ record.occurredAt | date:'yyyy-MM-dd HH:mm:ss' }}</td>
+                <td nzEllipsis [title]="record.actorName" [attr.rowspan]="record.changes.length">{{ record.actorName }}</td>
+                <td nzEllipsis [title]="record.source" nzAlign="center" [attr.rowspan]="record.changes.length">{{ record.source }}</td>
               }
-              <td nzAlign="center">{{ change.label }}</td>
-              <td [nzAlign]="alignment(change.key)">{{ change.before.join(', ') || '-' }}</td>
-              <td [nzAlign]="alignment(change.key)">{{ change.after.join(', ') || '-' }}</td>
+              <td nzEllipsis [title]="change.label" nzAlign="center">{{ change.label }}</td>
+              @let before = change.before.join(', ') || '-';
+              @let after = change.after.join(', ') || '-';
+              <td nzEllipsis nz-tooltip [nzTooltipTitle]="before" [nzAlign]="alignment(change.key)">{{ before }}</td>
+              <td nzEllipsis nz-tooltip [nzTooltipTitle]="after" [nzAlign]="alignment(change.key)">{{ after }}</td>
             </tr>
           }
         }
@@ -68,12 +70,14 @@ export class UserHistoryModalComponent implements OnInit {
     try {
       const { data } = await this.apollo.query({
         query: userChangeRecords,
+        errorPolicy: "none",
         variables: { userId: this.userId, skip: (page - 1) * this.size, take: this.size },
         fetchPolicy: "no-cache",
       }).firstValuePromise();
       if (this.page() !== page) return;
-      this.records.set((data.userChangeRecords?.items ?? []).filter(item => item != null));
-      this.total.set(data.userChangeRecords?.totalCount ?? 0);
+      const result = requireListPage(data.userChangeRecords);
+      this.records.set(result.items.filter(item => item != null));
+      this.total.set(result.totalCount);
     } catch {
       // The Apollo error link reports failed queries.
       if (this.page() === page) this.records.set([]);

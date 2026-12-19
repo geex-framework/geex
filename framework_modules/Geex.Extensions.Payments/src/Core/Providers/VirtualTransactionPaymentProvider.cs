@@ -1,8 +1,10 @@
+using Geex.Extensions.BackgroundJob;
 using Geex.Extensions.Payments.Core.Tasks;
 using Geex.Extensions.Payments.Infrastructure;
 using Geex.Extensions.Payments.Requests;
 using Geex.Extensions.Payments.Core.Handlers;
 using Microsoft.AspNetCore.Http;
+using Microsoft.Extensions.DependencyInjection;
 
 namespace Geex.Extensions.Payments.Core.Providers;
 
@@ -30,7 +32,7 @@ public class VirtualTransactionPaymentProvider : IPaymentProvider
             CodeUrl = channel == PaymentChannelEnum.Precreate ? $"virtual://pay/{payment.ClientSn}" : null,
         };
 
-        if (_options.VirtualTransactionSimulateCallbacks)
+        if (SimulateCallbacks)
             SchedulePaymentCallback(payment.ClientSn, prepayId, payment.TenantCode);
         return Task.FromResult(result);
     }
@@ -59,7 +61,7 @@ public class VirtualTransactionPaymentProvider : IPaymentProvider
             RefundTradeNo = $"virtual-refund-{refund.RefundRequestNo}",
             TradeNo = payment.TradeNo,
         };
-        if (_options.VirtualTransactionSimulateCallbacks)
+        if (SimulateCallbacks)
             ScheduleRefundCallback(refund, result.RefundTradeNo);
         return Task.FromResult(result);
     }
@@ -80,7 +82,9 @@ public class VirtualTransactionPaymentProvider : IPaymentProvider
         if (payload?.ClientSn is null)
             return new PaymentCallbackResult { Success = false, ResponseBody = "invalid payload" };
 
-        await new PaymentAttempts(_uow).Receive(new CompletePaymentRequest(payload.ClientSn, payload.TransactionId ?? $"virtual-tx-{payload.ClientSn}"), cancellationToken);
+        var receipt = new CompletePaymentRequest(payload.ClientSn, payload.TransactionId ?? $"virtual-tx-{payload.ClientSn}");
+        if (!await new PaymentAttempts(_uow).ReceivePayment(receipt, Provider, cancellationToken))
+            return new PaymentCallbackResult { Success = false, ResponseBody = "invalid payment" };
         return new PaymentCallbackResult { Success = true, ClientSn = payload.ClientSn };
     }
 
@@ -92,7 +96,7 @@ public class VirtualTransactionPaymentProvider : IPaymentProvider
         if (payload?.RefundRequestNo is null)
             return new PaymentCallbackResult { Success = false, ResponseBody = "invalid payload" };
 
-                var status = payload.Status switch
+        var status = payload.Status switch
         {
             null or nameof(PaymentRefundStatusEnum.Succeeded) => PaymentRefundStatusEnum.Succeeded,
             nameof(PaymentRefundStatusEnum.Failed) => PaymentRefundStatusEnum.Failed,
@@ -101,9 +105,14 @@ public class VirtualTransactionPaymentProvider : IPaymentProvider
         };
         if (status is null)
             return new PaymentCallbackResult { Success = false, ResponseBody = "invalid status" };
-        await new PaymentAttempts(_uow).Receive(new CompletePaymentRefundRequest(payload.RefundRequestNo, payload.RefundTradeNo, status, payload.ClientSn), cancellationToken);
+        var receipt = new CompletePaymentRefundRequest(payload.RefundRequestNo, payload.RefundTradeNo, status, payload.ClientSn);
+        if (!await new PaymentAttempts(_uow).ReceiveRefund(receipt, Provider, cancellationToken))
+            return new PaymentCallbackResult { Success = false, ResponseBody = "invalid refund" };
         return new PaymentCallbackResult { Success = true };
     }
+
+    private bool SimulateCallbacks => _options.VirtualTransactionSimulateCallbacks
+        && _uow.ServiceProvider.GetService<BackgroundJobModuleOptions>() is not { Enabled: false };
 
     private TimeSpan CallbackDelay => TimeSpan.FromSeconds(Math.Max(0, _options.VirtualTransactionCallbackDelaySeconds));
 

@@ -5,6 +5,8 @@ using Geex.Extensions.Payments;
 using Geex.MultiTenant;
 using Geex.Storage;
 using Microsoft.AspNetCore.Http;
+using Microsoft.Extensions.DependencyInjection;
+using MongoDB.Entities;
 
 namespace Geex.Extensions.Mocking.Core.Decorators;
 
@@ -40,7 +42,7 @@ public class MockPaymentProvider : IPaymentProvider
 
         var origin = ResolveTrustedOrigin();
         var token = MockRule.CreateOpaqueToken();
-        var transaction = _uow.Attach(new MockPaymentTransaction(
+        var transaction = new MockPaymentTransaction(
             token,
             payment.ClientSn,
             origin,
@@ -50,7 +52,8 @@ public class MockPaymentProvider : IPaymentProvider
             payment.Provider,
             channel,
             DateTimeOffset.Now.AddMinutes(30),
-            _currentTenant?.Value?.Code));
+            _currentTenant?.Value?.Code ?? payment.TenantCode);
+        await _uow.SaveMockReceipt(transaction, payment.TenantCode, cancellationToken);
 
         return new PaymentPrepayResult
         {
@@ -111,8 +114,9 @@ public class MockPaymentProvider : IPaymentProvider
         if (await Match<PaymentRefundResult>(nameof(RefundAsync), input, cancellationToken) is { } result)
             return result;
 
-        var mockRefund = _uow.Attach(new MockPaymentRefund(payment.ClientSn, refund.RefundRequestNo, refund.Amount, payment.TradeNo));
+        var mockRefund = new MockPaymentRefund(payment.ClientSn, refund.RefundRequestNo, refund.Amount, payment.TradeNo);
         mockRefund.MarkSucceeded();
+        await _uow.SaveMockReceipt(mockRefund, payment.TenantCode, cancellationToken);
         return new PaymentRefundResult
         {
             Status = PaymentRefundStatusEnum.Succeeded,

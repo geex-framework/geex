@@ -1,11 +1,6 @@
-import { GeexEditDraft } from "@geexcode/geex-angular";
-import { EditPageLayoutComponent, GeexMutation, GeexTabService } from "@geexcode/geex-angular";
-import { ChangeDetectorRef, Component, inject, OnInit } from "@angular/core";
+import { EditPageLayoutComponent, RoutedEditComponent, type RouteParamsMappings } from "@geexcode/geex-angular";
+import { Component, signal } from "@angular/core";
 import { FormArray, FormControl, FormGroup, Validators } from "@angular/forms";
-import { ActivatedRoute } from "@angular/router";
-import { GEEX_I18N } from "@geexcode/geex-angular";
-import { Apollo } from "apollo-angular";
-import { NzMessageService } from "ng-zorro-antd/message";
 
 import { ApprovalFieldEditorComponent } from "../../components/dynamic-form/field-editor.component";
 import { ApprovalUiField, cleanFields } from "../../components/dynamic-form/form-model";
@@ -26,16 +21,11 @@ import { SharedModule } from "@/shared/shared.module";
   imports: [SharedModule, EditPageLayoutComponent, ApprovalFlowNodesEditorComponent, ApprovalFieldEditorComponent],
   templateUrl: "./edit.page.html",
 })
-export class ApprovalFlowTemplateEditPage implements OnInit {
-  readonly mutation = new GeexMutation();
-  readonly I18N = inject(GEEX_I18N);
-  private readonly apollo = inject(Apollo);
-  private readonly route = inject(ActivatedRoute);
-  private readonly message = inject(NzMessageService);
-  private readonly cdr = inject(ChangeDetectorRef);
-  private readonly tabs = inject(GeexTabService);
+export class ApprovalFlowTemplateEditPage extends RoutedEditComponent {
+  override routeParamsMappings: RouteParamsMappings<{ id?: string }> = { id: { position: "pathParams" } };
+  readonly loadState = signal<"loading" | "ready" | "failed">("loading");
   recordName = "";
-  id = this.route.snapshot.paramMap.get("id");
+  id?: string;
   tags: string[] = [];
   readonly form = new FormGroup({
     name: new FormControl("", { nonNullable: true, validators: Validators.required }),
@@ -48,24 +38,40 @@ export class ApprovalFlowTemplateEditPage implements OnInit {
     formFields: new FormControl<ApprovalUiField[]>([], { nonNullable: true }),
   });
 
-  readonly draft = new GeexEditDraft<ReturnType<typeof this.form.getRawValue>>(() => this.I18N.ApprovalFlows.unsavedLeaveConfirm);
-  readonly saving = this.draft.pending;
+  protected override get unsavedConfirmTitle(): string {
+    return this.I18N.ApprovalFlows.unsavedLeaveConfirm;
+  }
 
-  private bindDraft(): void {
-    this.draft.bind(() => this.form.getRawValue(), () => this.form.markAsPristine());
+  private ready(): void {
+    this.form.markAsPristine();
+    this.loadState.set("ready");
   }
 
   get nodes(): FormArray {
     return this.form.controls.nodes;
   }
 
-  async ngOnInit(): Promise<void> {
-    const tags = await this.apollo.query({ query: approvalFlowTags, fetchPolicy: "no-cache" }).firstValuePromise();
+  override async onRouted(params: { id?: string }): Promise<void> {
+    this.loadState.set("loading");
+    this.id = params.id;
+    try {
+      await this.load(params);
+    } catch {
+      if (params === this.params()) this.loadState.set("failed");
+    }
+  }
+
+  private async load(params: { id?: string }): Promise<void> {
+    const tags = await this.apollo
+      .query({ query: approvalFlowTags, fetchPolicy: "no-cache", errorPolicy: "none" })
+      .firstValuePromise();
+    if (params !== this.params()) return;
     this.tags = tags.data.approvalFlowTags;
     if (!this.id) {
+      this.nodes.clear();
+      this.form.reset();
       this.nodes.push(createApprovalFlowNodeGroup("template"));
-      this.bindDraft();
-      this.cdr.markForCheck();
+      this.ready();
       return;
     }
     const result = await this.apollo
@@ -73,12 +79,14 @@ export class ApprovalFlowTemplateEditPage implements OnInit {
         query: approvalFlowTemplateById,
         variables: { id: this.id },
         fetchPolicy: "no-cache",
+        errorPolicy: "none",
       })
       .firstValuePromise();
+    if (params !== this.params()) return;
     const template = result.data.approvalFlowTemplateById;
     if (!template) {
-      this.message.error(this.I18N.ApprovalFlows.notFound);
-      await this.tabs.closeCurrent({ fallbackUrl: "/approval-flows", refreshOrigin: true });
+      this.msgSrv.error(this.I18N.ApprovalFlows.notFound);
+      await this.close(true);
       return;
     }
     this.recordName = template.name;
@@ -113,50 +121,44 @@ export class ApprovalFlowTemplateEditPage implements OnInit {
         );
       }
     }
-    this.bindDraft();
-    this.cdr.markForCheck();
+    this.ready();
   }
 
-  async cancel(): Promise<void> {
-    await this.tabs.closeCurrent({ fallbackUrl: "/approval-flows" });
-  }
-
-  async submit(): Promise<void> {
-    if (this.saving() || this.form.invalid || !this.nodes.length) {
+  readonly save = async (): Promise<boolean> => {
+    if (this.loadState() !== "ready") return false;
+    if (!this.form.valid || !this.nodes.length) {
       this.form.markAllAsTouched();
-      if (!this.saving()) {
-        this.message.error(this.I18N.ApprovalFlows.formInvalid);
-      }
-      return;
+      this.msgSrv.error(this.I18N.ApprovalFlows.formInvalid);
+      return false;
     }
-    await this.draft.save(async value => {
-      const orgCode = value.orgCodes?.[0] || undefined;
-      const nodes: ApprovalFlowNodeTemplateDataInput[] = value.nodes.map((node: ApprovalFlowNodeFormValue, index: number) => ({
-        id: node.id || "",
-        name: node.name,
-        auditRole: node.auditRole,
-        index,
-        carbonCopyUserIds: node.carbonCopyUserIds ?? [],
-        auditUserId: node.auditUserId || null,
-        description: node.description,
-        formFields: cleanFields(node.formFields ?? [], false),
-      }));
-      const fields = {
-        name: value.name, description: value.description, orgCode, approvalFlowNodeTemplates: nodes, tags: value.tags,
-        formFields: cleanFields(value.formFields, true).map(field => ({ ...field, allowEdit: !!field.allowEdit })),
-      };
-      const id = this.id;
-      if (id) {
-        if (!await this.mutation.run(editApprovalFlowTemplate, { request: { id, ...fields } },
-          data => data.editApprovalFlowTemplate?.id === id)) return false;
-      } else {
-        const result = await this.mutation.run(createApprovalFlowTemplate, { request: fields },
-          data => !!data.createApprovalFlowTemplate?.id);
-        if (!result) return false;
-        this.id = result.createApprovalFlowTemplate.id;
-      }
-      this.message.success(this.I18N.ApprovalFlows.saveSuccess);
-      return true;
-    }, "/approval-flows");
-  }
+    const value = this.form.getRawValue();
+    const orgCode = value.orgCodes?.[0] || undefined;
+    const nodes: ApprovalFlowNodeTemplateDataInput[] = value.nodes.map((node: ApprovalFlowNodeFormValue, index: number) => ({
+      id: node.id || "",
+      name: node.name,
+      auditRole: node.auditRole,
+      index,
+      carbonCopyUserIds: node.carbonCopyUserIds ?? [],
+      auditUserId: node.auditUserId || null,
+      description: node.description,
+      formFields: cleanFields(node.formFields ?? [], false),
+    }));
+    const fields = {
+      name: value.name, description: value.description, orgCode, approvalFlowNodeTemplates: nodes, tags: value.tags,
+      formFields: cleanFields(value.formFields, true).map(field => ({ ...field, allowEdit: !!field.allowEdit })),
+    };
+    const id = this.id;
+    if (id) {
+      if (!await this.mutation.run(editApprovalFlowTemplate, { request: { id, ...fields } },
+        data => data.editApprovalFlowTemplate?.id === id)) return false;
+    } else {
+      const result = await this.mutation.run(createApprovalFlowTemplate, { request: fields },
+        data => !!data.createApprovalFlowTemplate?.id);
+      if (!result) return false;
+      this.id = result.createApprovalFlowTemplate.id;
+    }
+    this.recordName = value.name;
+    this.msgSrv.success(this.I18N.ApprovalFlows.saveSuccess);
+    return true;
+  };
 }

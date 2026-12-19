@@ -1,7 +1,7 @@
 <edit-page-layout [title]="I18N.ApprovalFlows.inboxEditTitle" [recordName]="flow?.name"
-                  [recordUrl]="'/approval-flows/inbox/' + id" parentUrl="/approval-flows/inbox" [fixedActions]="true"
-                  [disabled]="form.invalid || !nodes.length"
-                  [saving]="saving()" (back)="cancel()" (save)="submit()">
+                  [recordUrl]="'/approval-flows/inbox/' + id" parentUrl="/approval-flows/inbox"
+                  [loading]="loadState() === 'loading'" [disabled]="loadState() !== 'ready' || !nodes.length"
+                  [form]="form" [saveAction]="save" (back)="close()" (saved)="onSaved()">
   <ng-template #headerTags>
     @if (flow; as current) {
       @let status = headerStatus(current.status, I18N.ApprovalFlows);
@@ -16,26 +16,30 @@
       @if (current.activeNode) { <span>{{ I18N.ApprovalFlows.detail.currentNode }} {{ current.activeNode.name }}</span> }
     }
   </ng-template>
-  <form nz-form [formGroup]="form">
-    <div nz-row [nzGutter]="16">
-      <div nz-col [nzXs]="24" [nzMd]="12">
-        <nz-form-item>
-          <nz-form-label nzRequired>{{ I18N.ApprovalFlows.name }}</nz-form-label>
-          <nz-form-control>
-            <input nz-input [formControl]="form.controls.name" />
-          </nz-form-control>
-        </nz-form-item>
+  @if (loadState() === 'ready') {
+    <form nz-form [formGroup]="form">
+      <div nz-row [nzGutter]="16">
+        <div nz-col [nzXs]="24" [nzMd]="12">
+          <nz-form-item>
+            <nz-form-label nzRequired>{{ I18N.ApprovalFlows.name }}</nz-form-label>
+            <nz-form-control>
+              <input nz-input [formControl]="form.controls.name" />
+            </nz-form-control>
+          </nz-form-item>
+        </div>
+        <div nz-col [nzSpan]="24">
+          <nz-form-item>
+            <nz-form-label nzRequired>{{ I18N.ApprovalFlows.description }}</nz-form-label>
+            <nz-form-control>
+              <textarea nz-input rows="3" [formControl]="form.controls.description"></textarea>
+            </nz-form-control>
+          </nz-form-item>
+        </div>
       </div>
-      <div nz-col [nzSpan]="24">
-        <nz-form-item>
-          <nz-form-label nzRequired>{{ I18N.ApprovalFlows.description }}</nz-form-label>
-          <nz-form-control>
-            <textarea nz-input rows="3" [formControl]="form.controls.description"></textarea>
-          </nz-form-control>
-        </nz-form-item>
-      </div>
-    </div>
 
-    <app-approval-flow-nodes-editor [nodes]="nodes" mode="runtime" />
-  </form>
+      <app-approval-flow-nodes-editor [nodes]="nodes" mode="runtime" />
+    </form>
+  } @else if (loadState() === 'failed') {
+    <nz-alert nzType="error" nzShowIcon [nzMessage]="I18N.ApprovalFlows.loadFailed" />
+  }
 </edit-page-layout>

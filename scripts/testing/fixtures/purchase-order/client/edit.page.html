@@ -1,7 +1,7 @@
 @if (entityForm) {
-  <edit-page-layout [title]="entity ? (editable ? labels.editTitle : entity.reference) : labels.createTitle"
-                    [recordName]="editable ? entity?.reference : null" [showSave]="editable" [saving]="draft.pending() || mutation.pending()"
-                    [disabled]="!entityForm.valid || !validLines" (back)="close()" (save)="submit()">
+  <edit-page-layout #editor [title]="entity ? (editable ? labels.editTitle : entity.reference) : labels.createTitle"
+                    [recordName]="editable ? entity?.reference : null" [showSave]="editable" [busy]="mutation.pending"
+                    [form]="entityForm" [saveAction]="save" (saved)="onSaved()" [disabled]="!validLines" (back)="close()">
     <ng-template #headerTags>
       @if (entity) {
         <nz-tag [nzColor]="entity.status === status.Approved ? 'success' : 'processing'">{{ statusLabel[entity.status] }}</nz-tag>
@@ -10,7 +10,7 @@
     <ng-template #headerInfo>
       @if (entity) { <strong>{{ labels.order.savedTotal }} ¥{{ entity.total | number:'1.2-2' }}</strong> }
     </ng-template>
-    <form nz-form autocomplete="off" [formGroup]="entityForm" (ngSubmit)="submit()">
+    <form nz-form autocomplete="off" [formGroup]="entityForm" (ngSubmit)="editor.submit()">
       <div nz-row [nzGutter]="24">
         <div nz-col [nzXs]="24" [nzMd]="12">
           <nz-form-item>
@@ -37,15 +37,22 @@
         <nz-form-control><input nz-input formControlName="note" /></nz-form-control>
       </nz-form-item>
       <h3>{{ labels.order.lines }}</h3>
-      <nz-table #details [nzData]="entityForm.controls.lines.value" [nzShowPagination]="false" [nzFrontPagination]="false" nzSize="small">
-        <thead><tr><th>{{ labels.order.product }}</th><th>{{ labels.order.quantity }}</th><th>{{ labels.order.price }}</th><th>{{ labels.order.savedTotal }}</th><th></th></tr></thead>
+      <nz-table #details nzTableLayout="fixed" [nzScroll]="{ x: '780px' }"
+        [nzData]="entityForm.controls.lines.value" [nzShowPagination]="false" [nzFrontPagination]="false" nzSize="small">
+        <thead><tr>
+          <th nzAlign="center" nzWidth="248px">{{ labels.order.product }}</th>
+          <th nzAlign="center" nzWidth="132px">{{ labels.order.quantity }}</th>
+          <th nzAlign="center" nzWidth="152px">{{ labels.order.price }}</th>
+          <th nzAlign="center" nzWidth="156px">{{ labels.order.savedTotal }}</th>
+          <th nzAlign="center" nzWidth="92px"></th>
+        </tr></thead>
         <tbody>
           @for (line of details.data; track line; let i = $index) {
             <tr>
-              <td><input nz-input [attr.aria-label]="labels.order.product" [(ngModel)]="line.description" [ngModelOptions]="{ standalone: true }" [disabled]="!editable" /></td>
-              <td><input nz-input class="text-right" type="number" [attr.aria-label]="labels.order.quantity" step="any" [(ngModel)]="line.quantity" [ngModelOptions]="{ standalone: true }" [disabled]="!editable" /></td>
-              <td><input nz-input class="text-right" type="number" [attr.aria-label]="labels.order.price" step="any" [(ngModel)]="line.unitPrice" [ngModelOptions]="{ standalone: true }" [disabled]="!editable" /></td>
-              <td class="text-right">@if (!unsaved && entity) { {{ entity.lines[i].amount | number:'1.2-2' }} } @else { — }</td>
+              <td [title]="line.description"><input nz-input style="text-overflow: ellipsis" [attr.aria-label]="labels.order.product" [(ngModel)]="line.description" (ngModelChange)="entityForm.controls.lines.markAsDirty()" [ngModelOptions]="{ standalone: true }" [disabled]="!editable" /></td>
+              <td><input nz-input class="text-right" type="number" [attr.aria-label]="labels.order.quantity" step="any" [(ngModel)]="line.quantity" (ngModelChange)="entityForm.controls.lines.markAsDirty()" [ngModelOptions]="{ standalone: true }" [disabled]="!editable" /></td>
+              <td><input nz-input class="text-right" type="number" [attr.aria-label]="labels.order.price" step="any" [(ngModel)]="line.unitPrice" (ngModelChange)="entityForm.controls.lines.markAsDirty()" [ngModelOptions]="{ standalone: true }" [disabled]="!editable" /></td>
+              <td class="text-right">@if (!dirty && entity) { {{ entity.lines[i].amount | number:'1.2-2' }} } @else { — }</td>
               <td class="text-center">@if (editable) { <button nz-button nzType="link" type="button" nzDanger (click)="removeLine(i)">{{ labels.order.remove }}</button> }</td>
             </tr>
           }
@@ -69,8 +76,8 @@
     <ng-container editActions>
       @if (editable) {
         @if (entity && can(permission.purchasing_mutation_submitPurchaseOrder)) {
-          <button nz-button type="button" [disabled]="unsaved || mutation.pending()" (click)="transition('submit')">{{ labels.order.submit }}</button>
-          @if (unsaved) { <span>{{ labels.order.unsaved }}</span> }
+          <button nz-button type="button" [disabled]="dirty || mutation.pending()" (click)="transition('submit')">{{ labels.order.submit }}</button>
+          @if (dirty) { <span>{{ labels.order.unsaved }}</span> }
         }
       } @else if (entity.status === status.Submitted) {
         @if (initiator && can(permission.purchasing_mutation_withdrawPurchaseOrder)) {

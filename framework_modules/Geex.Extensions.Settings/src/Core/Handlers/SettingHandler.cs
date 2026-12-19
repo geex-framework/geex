@@ -39,10 +39,17 @@ namespace Geex.Extensions.Settings.Core.Handlers
         public Task<List<ISetting>> GetActiveSettings() =>
             WithDefaults(EffectiveSettings(currentUser.UserId, tenant.Value?.Code), null, null);
 
+        // A retired definition cannot be deserialized. Restrict the query before materializing stored values.
+        private IQueryable<Setting> RegisteredSettings()
+        {
+            var definitions = SettingDefinitions.ToArray();
+            return work.Query<Setting>().Where(item => definitions.Contains(item.Name));
+        }
+
         // A single work-unit query includes tracked changes and respects pending deletes and the current transaction.
         private IEnumerable<Setting> EffectiveSettings(string? userId, string? tenantCode, SettingDefinition? definition = null)
         {
-            var query = work.Query<Setting>().Where(item =>
+            var query = RegisteredSettings().Where(item =>
                 item.Scope == Global && item.ScopedKey == null ||
                 !string.IsNullOrEmpty(tenantCode) && item.Scope == Tenant && item.ScopedKey == tenantCode ||
                 !string.IsNullOrEmpty(userId) && item.Scope == User && item.ScopedKey == userId);
@@ -61,7 +68,7 @@ namespace Geex.Extensions.Settings.Core.Handlers
         private Task<List<ISetting>> GetScopeSettings(SettingScopeEnumeration scope, string? key)
         {
             if (scope != Global && string.IsNullOrEmpty(key)) return Task.FromResult(new List<ISetting>());
-            var rows = work.Query<Setting>().Where(item => item.Scope == scope && item.ScopedKey == key);
+            var rows = RegisteredSettings().Where(item => item.Scope == scope && item.ScopedKey == key);
             return WithDefaults(rows.AsEnumerable().Where(item => item.Name.ValidScopes.Contains(scope)), scope, key);
         }
 
@@ -142,7 +149,7 @@ namespace Geex.Extensions.Settings.Core.Handlers
                 throw new BusinessException(GeexExceptionType.ValidationFailed, message: "该设置不支持继承全局值.");
             var key = await WriteScopeKey(Tenant, tenantCode, cancellationToken);
             if (FindOverride(definition, Tenant, key) is { } setting)
-                await work.DbContext.RemoveOnSave(setting, cancellationToken);
+                await setting.DeleteAsync(cancellationToken);
             return true;
         }
 
@@ -162,8 +169,12 @@ namespace Geex.Extensions.Settings.Core.Handlers
         IRequestHandler<GetSettingsRequest, IQueryable<ISetting>>,
         IRequestHandler<GetActiveSettingsRequest, List<ISetting>>
     {
-        public Task<ISetting> Handle(EditSettingRequest request, CancellationToken cancellationToken) =>
-            settings.SetAsync(request.Name!, request.Scope!, request.ScopedKey, request.Value, cancellationToken);
+        public Task<ISetting> Handle(EditSettingRequest request, CancellationToken cancellationToken)
+        {
+            if (!request.Value.HasValue)
+                throw new BusinessException(GeexExceptionType.ValidationFailed, message: "请提供设置值, 显式传入 null 可清空允许为空的设置.");
+            return settings.SetAsync(request.Name, request.Scope, request.ScopedKey, request.Value.Value, cancellationToken);
+        }
 
         public async Task<List<ISetting>> Handle(GetActiveSettingsRequest request, CancellationToken cancellationToken) =>
             (await settings.GetActiveSettings()).Where(item => !item.Name.IsHiddenForClients).ToList();

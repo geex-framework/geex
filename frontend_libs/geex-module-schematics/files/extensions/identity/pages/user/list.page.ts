@@ -5,6 +5,7 @@ import { firstValueFrom } from "rxjs";
 import { geex, GeexFilterBarComponent, RoutedListComponent } from "@geexcode/geex-angular";
 import { RouteParamsMappings } from "@geexcode/geex-angular";
 import { SharedModule } from "@/shared/shared.module";
+import { ResetUserPasswordModalComponent } from "../../components/modals/reset-user-password-modal.component";
 import { ListPageLayoutComponent } from "@geexcode/geex-angular";
 import { AppPermission, SortEnumType } from "@/gql";
 import type { IUserFilterInput } from "@/gql";
@@ -47,7 +48,7 @@ export class UserListPage extends RoutedListComponent<UserListParams, UserList> 
     username: { position: "queryParams", default: "" },
     sort: { position: "queryParams", default: null },
     org: { position: "queryParams", default: [] },
-    orgTenant: { position: "queryParams", default: null },
+    orgTenant: { position: "queryParams", default: null, type: "string" },
     createDate: {
       position: "queryParams",
       default: [],
@@ -76,29 +77,14 @@ export class UserListPage extends RoutedListComponent<UserListParams, UserList> 
         },
       };
     }
-    const [start, end] = params.createDate;
-    if (start) {
-      filter = {
-        ...filter,
-        createdOn: {
-          gte: start,
-        },
-      };
-    }
-
-    if (end) {
-      filter = {
-        ...filter,
-        createdOn: {
-          ...filter.createdOn,
-          lte: end,
-        },
-      };
+    if (params.createDate?.length) {
+      filter = { ...filter, createdOn: this.dateRangeFilter(params.createDate) };
     }
 
     const res = await this.apollo
       .query({
         query: userLists,
+        errorPolicy: "none",
         variables: {
           skip: Number(((params.pi ?? 1) - 1) * (params?.ps ?? 10)),
           take: Number(params.ps ?? params?.ps ?? 10),
@@ -121,16 +107,16 @@ export class UserListPage extends RoutedListComponent<UserListParams, UserList> 
     },
     {
       title: this.I18N.Identity.user.columnId,
-      index: "id",
+      index: "id", fixed: "left",
       sort: { key: "id", default: this.params().sort?.id },
     },
     {
       title: this.I18N.Identity.user.columnUsername,
-      index: "username",
+      index: "username", width: 160,
     },
     {
       title: this.I18N.Identity.user.columnNickname,
-      index: "nickname",
+      index: "nickname", width: 176,
     },
     {
       width: 88,
@@ -150,16 +136,16 @@ export class UserListPage extends RoutedListComponent<UserListParams, UserList> 
     },
     {
       title: this.I18N.Identity.user.columnEmail,
-      index: "email",
+      index: "email", width: 216,
     },
     {
       title: this.I18N.Identity.user.columnPhone,
-      index: "phoneNumber",
+      index: "phoneNumber", width: 128,
       className: "text-center",
     },
     {
       title: this.I18N.Identity.user.columnRoles,
-      index: "roleNames",
+      index: "roleNames", width: 176,
     },
     {
       title: this.I18N.Identity.user.columnCreatedOn,
@@ -171,13 +157,18 @@ export class UserListPage extends RoutedListComponent<UserListParams, UserList> 
     {
       title: this.I18N.Common.list.actions,
       fixed: "right",
-      width: 310,
+      width: 420,
       buttons: [
         {
           icon: "edit",
           text: this.I18N.Common.action.edit,
           click: item => this.tabs.open(["edit", item.id], { relativeTo: this.route }),
           acl: AppPermission.identity_mutation_editUser,
+        },
+        {
+          text: this.I18N.Identity.user.resetPassword,
+          acl: AppPermission.identity_mutation_resetUserPassword,
+          click: item => ResetUserPasswordModalComponent.open(this.modal, item.id, item.username),
         },
         {
           text: this.I18N.Identity.user.history,
@@ -199,7 +190,7 @@ export class UserListPage extends RoutedListComponent<UserListParams, UserList> 
           icon: "delete",
           text: this.I18N.Common.action.delete,
           click: item => this.batchDelete(item),
-          acl: AppPermission.identity_mutation_editUser,
+          acl: AppPermission.identity_mutation_deleteUser,
         },
       ],
       className: ["text-center"],
@@ -222,7 +213,8 @@ export class UserListPage extends RoutedListComponent<UserListParams, UserList> 
       this.msgSrv.warning(this.I18N.Identity.user.transferLimit);
       return;
     }
-    if (members.some(member => member.tenantCode !== members[0].tenantCode)) {
+    const tenantCode = members[0].tenantCode ?? "";
+    if (members.some(member => (member.tenantCode ?? "") !== tenantCode)) {
       this.msgSrv.warning(this.I18N.Identity.user.transferTenant);
       return;
     }
@@ -236,7 +228,7 @@ export class UserListPage extends RoutedListComponent<UserListParams, UserList> 
 
   batchDelete(item?: UserList) {
     const labels = this.I18N.Identity.user;
-    return this.batchOperation("delete", deleteUser, data => data.deleteUser === true, {
+    return this.batchOperation(deleteUser, data => data.deleteUser === true, {
       rows: item ? [item] : undefined,
       title: item ? labels.confirmDelete.replace("{username}", () => item.username) : labels.confirmBatchDelete,
     });

@@ -28,11 +28,13 @@ using System.Linq.Expressions;
 using System.Reflection;
 
 using Geex.MongoDB.Entities.InnerQuery;
+using Microsoft.Extensions.Primitives;
 
 using MongoDB.Bson;
 using MongoDB.Bson.IO;
 using MongoDB.Bson.Serialization;
 using MongoDB.Bson.Serialization.Attributes;
+using MongoDB.Bson.Serialization.Serializers;
 using MongoDB.Driver;
 using MongoDB.Entities.Utilities;
 
@@ -329,7 +331,10 @@ namespace MongoDB.Entities.InnerQuery
                         if (memberExp.Member.Name == "Length" && memberExp.Member.DeclaringType == typeof(string))
                             throw new InvalidQueryException("Can't use String.Length in a legacy $match expression");
 
-                        var finalFieldName = prefix + GetMongoFieldName(memberExp.Member);
+                        var mapped = memberExp.Member is PropertyInfo property
+                            ? QueryablePropertyVisitor.GetMappedProperty(memberExp.Expression?.Type, property)
+                            : null;
+                        var finalFieldName = prefix + (mapped?.ElementName ?? GetMongoFieldName(memberExp.Member));
                         if (_currentPipelineDocumentUsesResultHack)
                             finalFieldName = PIPELINE_DOCUMENT_RESULT_NAME + "." + finalFieldName;
                         return finalFieldName;
@@ -415,10 +420,20 @@ namespace MongoDB.Entities.InnerQuery
             _currentPipelineDocumentUsesResultHack = false;
         }
 
-        /// <summary>
-        /// Gets a bson value from a constant.  Handles int, long, bool, and treats all other types as string
-        /// </summary>
-        private BsonValue GetBsonValueFromObject(object obj)
+        // Convert at the BSON boundary. Changing constants inside a CLR predicate would invalidate string.op_Equality.
+        private BsonValue BuildComparisonOperand(Expression operand, Expression other)
+        {
+            if (operand is not ConstantExpression constant || other is not MemberExpression { Member: PropertyInfo property } member)
+                return BuildMongoSelectExpression(operand);
+
+            var serializer = QueryablePropertyVisitor.GetMappedProperty(member.Expression?.Type, property)?.GetSerializer();
+            var asObjectId = serializer is StringSerializer strings
+                ? strings.Representation == BsonType.ObjectId
+                : property.IsDefined(typeof(ObjectIdAttribute));
+            return GetBsonValueFromObject(constant.Value, asObjectId);
+        }
+
+        private BsonValue GetBsonValueFromObject(object? obj, bool asObjectId = false)
         {
             switch (obj)
             {
@@ -441,6 +456,10 @@ namespace MongoDB.Entities.InnerQuery
                     return BsonValue.Create(timeSpan.Ticks);
                 case null:
                     return BsonNull.Value;
+                case StringValues values when asObjectId:
+                    return GetBsonValueFromObject(values.ToString(), true);
+                case string id when asObjectId && ObjectId.TryParse(id, out var objectId):
+                    return new BsonObjectId(objectId);
                 case string s:
                     return new BsonString(s);
                 case IStringPresentation stringObj:
@@ -454,7 +473,7 @@ namespace MongoDB.Entities.InnerQuery
             {
                 var bsonArray = new BsonArray();
                 foreach (var element in (IEnumerable)obj)
-                    bsonArray.Add(GetBsonValueFromObject(element));
+                    bsonArray.Add(GetBsonValueFromObject(element, asObjectId));
 
                 return bsonArray;
             }
@@ -996,11 +1015,6 @@ namespace MongoDB.Entities.InnerQuery
         /// <param name="specialTreatmentForConst">TODO: Explain what this was for again...</param>
         public BsonValue BuildMongoSelectExpression(Expression expression, bool specialTreatmentForConst = false)
         {
-            // TODO: What about enums here?
-            var visitor = new FindStringAsObjectIdVisitor<TDocType>();
-            visitor.Visit(expression);
-            var isStringAsObjectId = visitor.IsStringAsObjectId;
-
             // c.Age
             if (expression is MemberExpression memberExpression)
             {
@@ -1155,14 +1169,9 @@ namespace MongoDB.Entities.InnerQuery
             {
                 var left = binExp.Left;
                 var right = binExp.Right;
-                if (isStringAsObjectId)
-                {
-                    left = new StringToObjectIdVisitor().Visit(left);
-                    right = new StringToObjectIdVisitor().Visit(right);
-                }
-
-                var leftValue = BuildMongoSelectExpression(left);
-                var rightValue = BuildMongoSelectExpression(right);
+                var equality = binExp.NodeType is ExpressionType.Equal or ExpressionType.NotEqual;
+                var leftValue = equality ? BuildComparisonOperand(left, right) : BuildMongoSelectExpression(left);
+                var rightValue = equality ? BuildComparisonOperand(right, left) : BuildMongoSelectExpression(right);
 
                 string mongoOperator = NodeToMongoBinaryOperatorDict[expression.NodeType];
 
@@ -1449,19 +1458,14 @@ namespace MongoDB.Entities.InnerQuery
                 {
                     BsonValue searchValue, arrayToSearch;
 
-                    var left = callExp.Arguments.Count == 1 ? callExp.Object : callExp.Arguments[0];
+                    var left = callExp.Arguments.Count == 1 ? callExp.Object! : callExp.Arguments[0];
                     var right = callExp.Arguments.Count == 1 ? callExp.Arguments[0] : callExp.Arguments[1];
                     // Case 1:
                     // list: c.SomeEnumerableProperty.Contains("someConst")
                     // array: Enumerable.Contains(c.SomeEnumerableProperty,"someConst")
                     // Case 2: new[] { 1,2,3}.Contains(c.SomeProperty)
-                    searchValue = BuildMongoSelectExpression(right);
-                    if (isStringAsObjectId)
-                    {
-                        left = new StringToObjectIdVisitor().Visit(left);
-                    }
-                    arrayToSearch = BuildMongoSelectExpression(left);
-
+                    searchValue = BuildComparisonOperand(right, left);
+                    arrayToSearch = BuildComparisonOperand(left, right);
 
                     return new BsonDocument("$in", new BsonArray([searchValue, arrayToSearch]));
                 }

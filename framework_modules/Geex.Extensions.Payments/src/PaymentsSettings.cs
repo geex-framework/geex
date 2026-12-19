@@ -13,6 +13,8 @@ public class PaymentsSettings : SettingDefinition
 
     public static PaymentsSettings TerminalSn { get; } = new(nameof(TerminalSn), new[] { SettingScopeEnumeration.Tenant }, "收钱吧终端号");
     public static PaymentsSettings TerminalKey { get; } = new(nameof(TerminalKey), new[] { SettingScopeEnumeration.Tenant }, "收钱吧终端密钥", isHiddenForClients: true);
+    public static PaymentsSettings PrecreatePayway { get; } = new(nameof(PrecreatePayway), new[] { SettingScopeEnumeration.Tenant }, "收钱吧预下单支付方式");
+    public static PaymentsSettings Operator { get; } = new(nameof(Operator), new[] { SettingScopeEnumeration.Tenant }, "收钱吧门店操作员");
     public static PaymentsSettings VendorSn { get; } = new(nameof(VendorSn), new[] { SettingScopeEnumeration.Tenant }, "收钱吧服务商序列号");
     public static PaymentsSettings VendorKey { get; } = new(nameof(VendorKey), new[] { SettingScopeEnumeration.Tenant }, "收钱吧服务商密钥", isHiddenForClients: true);
 }

@@ -47,9 +47,8 @@ public class PaymentHandler :
         PaymentAttempts.ValidateRequestNo(request.RequestNo, 64);
         if (request.Amount <= 0 || string.IsNullOrWhiteSpace(request.Subject))
             throw new BusinessException(GeexExceptionType.OnPurpose, message: "支付金额必须为正数且须填写支付主题.");
-        var provider = ResolveProvider(request.Provider ?? (_options.UseVirtualTransaction ? PaymentProviderEnum.Virtual : PaymentProviderEnum.Shouqianba));
-        var (payment, created) = await _attempts.Start(request, _options, cancellationToken);
-        if (created)
+        var (payment, provider) = await _attempts.Start(request, _options, ResolveProvider, cancellationToken);
+        if (provider is not null)
         {
             var prepay = await provider.CreatePaymentAsync(payment, request.Channel, new PaymentCreateContext
             {
@@ -126,10 +125,10 @@ public class PaymentHandler :
 
     public async Task<IPaymentRefund> Handle(CreatePaymentRefundRequest request, CancellationToken cancellationToken)
     {
-        var (payment, refund, created) = await _attempts.Reserve(request, cancellationToken);
-        if (created)
+        var (payment, refund, provider) = await _attempts.Reserve(request, ResolveProvider, cancellationToken);
+        if (provider is not null)
         {
-            var result = await ResolveProvider(payment.Provider).RefundAsync(payment, refund, cancellationToken);
+            var result = await provider.RefundAsync(payment, refund, cancellationToken);
             (payment, refund) = await _attempts.Settle(request.RefundRequestNo, result, CancellationToken.None);
         }
         Uow.DbContext.Detach(typeof(Payment), payment.Id);
@@ -139,6 +138,8 @@ public class PaymentHandler :
     public async Task<IPaymentRefund> Handle(SyncPaymentRefundRequest request, CancellationToken cancellationToken)
     {
         var refund = GetRequiredRefund(request.RefundRequestNo);
+        if (request.ExpectedId != null && request.ExpectedId != refund.Id)
+            throw new BusinessException(GeexExceptionType.ValidationFailed, message: "退款记录与当前选择不一致, 请刷新后重试.");
         if (!refund.IsOpen) return refund;
         var payment = GetRequiredPayment(refund.ClientSn);
         var query = await ResolveProvider(payment.Provider).QueryRefundAsync(payment, refund, cancellationToken);
@@ -165,17 +166,17 @@ public class PaymentHandler :
 
     private Payment GetRequiredPayment(string clientSn)
         => Uow.Query<Payment>().FirstOrDefault(x => x.ClientSn == clientSn)
-           ?? throw new BusinessException(GeexExceptionType.OnPurpose, message: $"Payment '{clientSn}' not found.");
+           ?? throw new BusinessException(GeexExceptionType.NotFound, message: $"Payment '{clientSn}' not found.");
 
     private PaymentRefund? FindRefund(string refundRequestNo)
     {
         var tenant = Uow.ServiceProvider.GetRequiredService<ICurrentTenant>().Code;
-        return Uow.Query<PaymentRefund>().FirstOrDefault(x => x.TenantCode == tenant && x.RefundRequestNo == refundRequestNo);
+        return PaymentAttempts.FindRefund(Uow, tenant, refundRequestNo);
     }
 
     private PaymentRefund GetRequiredRefund(string refundRequestNo)
         => FindRefund(refundRequestNo)
-           ?? throw new BusinessException(GeexExceptionType.OnPurpose, message: $"Payment refund '{refundRequestNo}' not found.");
+           ?? throw new BusinessException(GeexExceptionType.NotFound, message: $"Payment refund '{refundRequestNo}' not found.");
 
     private IPaymentProvider ResolveProvider(PaymentProviderEnum provider)
         => _providers.FirstOrDefault(x => x.Provider == provider)

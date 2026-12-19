@@ -1,5 +1,7 @@
+using Geex.Extensions.Identity.Core.Entities;
 using Geex.Extensions.Identity;
 using Geex.Extensions.Identity.Requests;
+using Geex.MultiTenant;
 using Microsoft.Extensions.DependencyInjection;
 using Shouldly;
 using MongoDB.Bson;
@@ -327,7 +329,7 @@ namespace Geex.Tests.FeatureTests
                 userId = user.Id;
 
                 // Assign user to parent org
-                await user.AssignOrgs(new[] { parentOrg.Code });
+                user.AssignOrgs(new[] { parentOrg.Code });
                 await setupUow.SaveChanges();
             }
 
@@ -362,10 +364,12 @@ namespace Geex.Tests.FeatureTests
             // Arrange
             var userUsername = $"fixuser_{ObjectId.GenerateNewId()}";
             string userId;
+            var tenant = "repair_" + ObjectId.GenerateNewId();
 
             // Create user and clear orgs
             using (var setupScope = ScopedService.CreateScope())
             {
+                using var current = setupScope.ServiceProvider.GetRequiredService<ICurrentTenant>().Change(tenant);
                 var setupUow = setupScope.ServiceProvider.GetService<IUnitOfWork>();
                 var user = await CreateTestUser(setupUow, userUsername);
                 await setupUow.SaveChanges();
@@ -378,8 +382,11 @@ namespace Geex.Tests.FeatureTests
             // Act
             using (var fixScope = ScopedService.CreateScope())
             {
+                using var current = fixScope.ServiceProvider.GetRequiredService<ICurrentTenant>().Change(tenant);
                 var fixUow = fixScope.ServiceProvider.GetService<IUnitOfWork>();
 
+                using var admin = fixScope.ServiceProvider.GetRequiredService<Geex.Extensions.Authentication.ICurrentUser>()
+                    .Change(GeexConstants.SuperAdminId);
                 var request = new FixUserOrgRequest();
                 var result = await fixUow.Request(request);
                 await fixUow.SaveChanges();
@@ -387,6 +394,10 @@ namespace Geex.Tests.FeatureTests
                 // Assert
                 result.ShouldBe(true);
             }
+            using var read = ScopedService.CreateScope();
+            using var readTenant = read.ServiceProvider.GetRequiredService<ICurrentTenant>().Change(tenant);
+            read.ServiceProvider.GetRequiredService<IUnitOfWork>().Query<IUser>()
+                .Single(x => x.Id == userId).OrgCodes.ShouldBe([Org.DefaultRootCode]);
         }
 
         [Fact]
@@ -436,7 +447,7 @@ namespace Geex.Tests.FeatureTests
                 OrgCodes = new List<string>()
             };
 
-            return await uow.Request(request);
+            return uow.Create(request);
         }
     }
 }

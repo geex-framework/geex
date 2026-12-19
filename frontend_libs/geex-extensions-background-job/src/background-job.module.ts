@@ -1,5 +1,6 @@
 import { Injector } from "@angular/core";
 import { Apollo } from "apollo-angular";
+import { requireListPage } from "@geexcode/geex-angular";
 import { firstValueFrom } from "rxjs";
 import { GQL_JOB_STATE } from "./graphql";
 import type { BackgroundJobModule } from "./background-job.types";
@@ -22,12 +23,10 @@ export function createBackgroundJobModule(injector: Injector): BackgroundJobModu
             filter,
           },
           fetchPolicy: "no-cache",
+          errorPolicy: "none",
         }),
       );
-      return {
-        items: res.data?.jobState?.items ?? [],
-        totalCount: res.data?.jobState?.totalCount ?? 0,
-      };
+      return requireListPage(res.data?.jobState);
     },
     init: async () => undefined,
   };

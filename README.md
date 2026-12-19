@@ -30,6 +30,10 @@ Geex 是一个模块化、业务友好、以绝佳开发体验为终极目标的
 
 详细教程请参考我们的[🔗官方文档](https://docs.geexcode.com/), 或者观看我们的[🔗视频教程](https://www.bilibili.com/video/BV1QF4m1u7iB/)
 
+## Geex 项目技能
+
+v11 完整项目模板随仓库提供后端/数据访问/GraphQL/授权/管理端页面/测试 6 项技能. Codex 从 `.agents/skills/` 发现技能, 按根 `AGENTS.md` 中的任务分工选用. 现有项目可从管理端目录执行 `pnpm exec geex skills init`. 升级时使用 [技能检查与同步](frontend_libs/geex-module-schematics/README.md#geex-skills).
+
 ## 项目检查与诊断
 
 在应用的 `client/admin/ClientApp` 中执行 [`pnpm exec geex doctor` 和 `pnpm exec geex check`](frontend_libs/geex-module-schematics/README.md#project-commands). 前者核对开发环境和 API 就绪状态, 后者检查依赖/模块和强类型客户端. 当更新契约时, 用 `pnpm exec geex check --write` 同步生成物. 加 `--json` 即可在自动化检查中读取同一结果.
@@ -40,7 +44,33 @@ Geex 是一个模块化、业务友好、以绝佳开发体验为终极目标的
 
 ## 11.0.0 破坏性变更
 
+- 后端业务接口默认要求认证. [v11 默认访问规则及匿名清单](https://docs.geexcode.com/docs/main/advanced/extensions/authorization#default-access)适用于 GraphQL 根字段和 ASP.NET Core 端点. 对登录/注册等公开入口逐项使用 `.AllowAnonymous()`. 原有具名权限和数据范围校验继续生效. 自定义注册改用 `services.AddCasbinAuthorization()`.
+- 登录后再加载 `activeSettings` / `usersCache` / `rolesCache` / `orgsCache`. 登录前的 `checkTenant` 返回 `TenantCheckResult`, 只提供 `code` / `name` / `isEnabled`. 更新选择集并按宿主 Schema 重新生成客户端. 本次访问规则变更无需迁移存量数据.
+- 租户过滤对全部身份生效. 宿主只匹配空租户数据. Superadmin 使用同一登录入口, 登录时不要求账号归属与所选租户相同. 切换时先退出, 在登录页选定目标租户再登录. `currentUser` 返回登录身份, `users` 和 `usersCache` 返回当前租户的用户.
+- `fixUserOrg` 由 Superadmin 在目标租户内执行. 宿主和租户的普通用户采用相同的组织成员规则. 发起审批需使用当前租户的成员账号.
+- [Identity](framework_modules/Geex.Extensions.Identity/src/IdentityModule.cs) 自动发现已加载模块中实现 [IOrgFilteredEntity](framework_modules/Geex.Extensions.Identity/src/Abstractions/IOrgFilteredEntity.cs) 的具体实体. 组织移动或改码时, Identity 在同一事务内按租户和旧编码精确更新成员及这些实体的组织引用. 下游实体需提供可读写的 `string? OrgCode { get; set; }` 并重新编译. 组织归属通过 `ITenantFilteredEntity` 区分租户. 若匹配旧编码的实体缺少租户契约, 则本次改码失败并回滚. 已失效的历史引用需按租户和实际组织归属另行核对修正.
+- 审批模板按租户和可见组织过滤, 无组织的模板在本租户共享. 模板项目的示例订单与交易按租户隔离. 升级前按实际归属为存量租户模板和业务订单补齐 `TenantCode`, 核对关联人员/流程/交易. 空租户编码归宿主.
+
+- 从当前工作单元用 `uow.GetEnforcer()` 或在同一作用域注入 [IRbacEnforcer](framework_modules/Geex.Extensions.Authorization/src/Abstractions/IRbacEnforcer.cs). 迁移直接依赖 `TransactionalRoleAssignments` / `RbacEnforcer` 的代码和自定义实现时, 使用该接口. 单例服务需在业务作用域中解析它. `GetEnforcer()` 要求已注册授权服务.
+- 原 `SetPermissionsAsync` 改用 `await uow.Request(new AuthorizeRequest { ... })`. 用户成员关系通过 `user.AssignRoles(...)` 整体替换, 迁移 `AddRolesForUserAsync` 时先合并已有 `RoleIds`. 自定义用户实体调用同步的 `SetRoles` 替换策略关系. 这些写入由外层 `SaveChanges` 保存. 显式事务还需由所有者提交. `CasbinRule` 格式不变.
+- 角色详情和复制读取本工作单元最新的直接授权, 包括尚未保存的清空. 复制使用 `CopyRoleRequest`. `GetRolesForUser` / `GetUsersForRole` 查看当前分配, 含停用角色. 登录声明用 `GetEnabledRolesForUser`. 原 `GetImplicitPermissionsForUser` 的生效权限查询改用 `GetPermissions`. 鉴权/生效权限和声明在提交后更新, 刷新由框架负责.
+- `CasbinMongoAdapter` 与策略模型由授权模块内部管理. 迁移时移除手工调用 `Reload` / `ReloadUserRoles` 的代码. 存量主体为 `*` 的策略不再生效, 升级前请核对需要保留的权限并通过角色或用户分配. 超级管理员的判定方式不变. 用户权限详情移除 `global` 字段.
+- 用 `uow.Create(new CreateUserRequest { ... })` 创建用户, 用 `IUser.AssignRoles` / `IUser.AssignOrgs` 替换角色或组织. 移除 `UserRoleChangeRequest`. 新增子组织会继承父组织的成员, 已有组织不回填. 新建和改值时对同租户手机号/邮箱做业务预检, 并发请求仍可能写入重复值.
+- 创建角色改用 `uow.Create`. 当角色表单同时保存授权时, 在创建或编辑输入的 `allowedPermissions` 中提交权限, 省略表示保持原授权. 内置角色允许调整授权/成员/默认角色. 复制权限到现有角色需要复制与授权权限, 复制为新角色还需要创建权限.
+- GraphQL 沿用 `createTenant`. 将 `allowedPermissions` 从 `initialization` 移至请求顶层. 使用 `uow.Create(CreateTenantRequest)` 创建含静态 `admin` 和 `user` 的租户, 同时初始化管理员和组织时使用 `uow.Request(new ProvisionTenantRequest(tenant, initialization))`. 创建租户及保存权限上限需要支持事务的 MongoDB. 自定义 `ITenant` 实现需提供 `IRevisioned.Revision` 和可空的 `string[]? PermissionLimit`. 未配置的存量租户保留 `null`, 空数组会关闭所有受控业务权限.
+- 宿主通过 `tenantPermissionOptions` 读取[租户权限上限](https://docs.geexcode.com/docs/main/advanced/extensions/multi-tenant#permission-limit). 在 `editTenant` 的 `permissionLimit` 中提交版本和勾选项, 省略时保留原配置. 存量租户无需批量回填. 取消勾选将从所有用户和角色撤销权限, 重开时只追加给 `admin`. 已保存上限的租户需单独开放新增权限.
+- 角色编辑器通过 `roleAssignablePermissions` 读取可分配项. 模板与 Platform 已移除 `AppPermissions` 设置, 数据库旧值保留且不参与读取. 请按目标宿主 Schema 重新生成客户端.
+- 将挂接时的实体校验迁移到 `SaveChanges`. 工作单元异步调用 `IEntity.Validate` 检查最终状态. 即时业务限制放在构造函数或实体方法中. 使用接口挂接实体时, 创建事件按 `Entity<T>` 的实体类型订阅.
+- 单项删除调用实体的 `DeleteAsync`, 批量入口采用 `IHasDeleteMutation<T>` 或 `uow.DeleteAsync<T>(ids)`. 若选择中有缺失或不可见记录, 则服务端应拒绝整批操作. 附件和审计日志删除统一传入 `ids`. 需要多文档原子性时使用支持事务的 MongoDB.
+- 消息正文和投递均按 `TenantCode` 过滤. 空编码归宿主. 若历史记录实际属于业务租户, 则升级前应核实并补齐正文和投递的租户编码. 调用 `Message.DeleteAsync` 时会一并清理投递.
+- [支付与退款](frontend_libs/geex-extensions-payments/README.md)的明确拒绝返回 `Failed` 记录. 退款同步改用 `syncPaymentRefund(row.refundRequestNo, row.id)`. 收到未知结果时沿用原号核实.
+- [任务执行历史](framework_modules/Geex.Extensions.BackgroundJob/README.md#查询状态和执行历史)通过 `jobState` 的 `items.executionHistories` 查询.
+
+- 自定义模块的选项类由 `GeexModuleOptions<TModule>` 改为继承 `GeexModuleOptions` 并提供公开无参构造. 在 `GeexModule<TModule, TModuleOptions>` 中指定选项类型, 通过 `BindSection` 指定配置节, 默认使用选项类型名. 将服务注册移入 `ConfigureModuleServices`, 自定义初始化钩子通过 `IsModuleEnabled` 判断是否执行. 备份定时开关迁移到 `BackupsModuleOptions.AutomaticEnabled`. [模块配置](https://docs.geexcode.com/docs/main/advanced/extensions/intro#module-activation)
+- 使用[实体审批](framework_modules/Geex.Extensions.ApprovalFlows/README.md)时, 分别为上报/审批/撤回/反审批声明权限. 客户端改用 `approveStatus` 和 `submittable`, 四个操作的 `ids` 变量类型统一为 `[String!]!`, 按实际 Schema 重新生成客户端.
+
 - 管理端使用[标准页面布局](frontend_libs/geex-angular/README.md#standard-pages-in-v11). 将 `#headerExtra` 中的页面操作移入 `#headerAction`, 移除 `filtersInHeader`, 将 `toolbar` 按作用范围拆为 `selectedActions` 和 `tableActions`. 内置模块和新生成页面已使用这些入口. 已安装的宿主需同步更新布局和模板.
+- 路由列表按 `loadPage(params)` 查询完整的 `items` 和 `totalCount`. 使用 `errorPolicy: "none"` 并保留查询异常. 组件弹窗使用 `configureForm`, 模板表单使用 `mutation.openForm`. 角色编辑页按路径 ID 打开, 记录名由详情提供.
 
 - 新建账号时, 身份模块只保存实际提供的联系方式. 短信注册要求手机号, 邮箱可选. 通过用户名创建账号时可以省略两种联系方式. 下游应按可空字段读取邮箱. 存量账号的邮箱保持原值, 清理旧占位地址前需核实该地址的归属.
 - 升级身份模块时, 客户端继续提交密码摘要. 创建/注册/重设密码和登录校验统一将摘要转为大写. 如果旧账号曾使用未规范化的摘要入库且无法登录, 需由管理员重设密码. 升级过程保留原有加盐哈希.
@@ -49,16 +79,19 @@ Geex 是一个模块化、业务友好、以绝佳开发体验为终极目标的
 - 管理端默认 Apollo 链路遇到文件时自动使用 multipart. 迁移上传组件时, 从上传请求完成回调确认结果. 当界面销毁时, 停止回写表单控件.
 
 - 编辑用户/角色/组织/消息时, 用 `HotChocolate.Optional<T?>` 表达可省略的字段. 当调用方省略字段时, 实体保留原值. 可清空的标量接受 `null`, 集合用 `[]` 清空. 非空字段和集合显式传入 `null` 时返回校验错误. GraphQL 将业务校验异常 `ValidationFailed` 映射到 HTTP 400 和 `errors[].extensions.code` 中的 `VALIDATION_ERROR`. `false` 和 `0` 是有效输入. 创建/整项替换和独立指令沿用各自的业务契约.
-- 角色和组织的多参数更新分别改为 `IRole.UpdateRole(UpdateRoleRequest request)` 和 `IOrg.UpdateOrg(UpdateOrgRequest request)`. 本次变更不调整实体的持久化结构. 迁移项目时检查调用方, 从更新后的宿主 Schema 重新生成操作类型.
+- 角色和组织的多参数更新分别改为 `IRole.UpdateRole(UpdateRoleRequest request)` 和 `IOrg.UpdateOrg(UpdateOrgRequest request)`. 组织名称或类型变化由实体触发提交后的缓存刷新. 迁移项目时检查调用方, 从更新后的宿主 Schema 重新生成操作类型.
 - 当管理端提交 Mutation 时, Apollo 默认拒绝带 GraphQL 错误的结果. 将字符串批量调用迁移到[类型化操作与业务确认](frontend_libs/geex-angular/README.md#saving-and-confirming-changes-in-1100), 并核对[模块注册表和模板名称](frontend_libs/geex-module-schematics/README.md).
 - 新增业务模块时, 使用 [`geex generate`](frontend_libs/geex-module-schematics/README.md) 生成创建/编辑/查询和权限契约. 追加字段沿用同一命令. [采购订单夹具](scripts/testing/fixtures/purchase-order/README.md) 演示在隔离宿主中扩展示例.
-- 列表筛选使用 `search()`, 查询完成后通过 `setPage(params, page)` 更新分页和选中项. 独立编辑页使用 `EditPageLayoutComponent` 显示页头/卡片/操作区, 用 `bindForm(form)` 保存独立快照, 详情和表单分别声明类型. [页面基类](frontend_libs/geex-angular/README.md#routed-lists-and-editors-in-1100)
+- 列表筛选使用 `search()`, 查询完成后通过 `setPage(params, page)` 更新分页和选中项. 独立编辑页分别声明详情与表单类型. 由 `EditPageLayoutComponent` 接收表单和保存函数, 按 `form.dirty` 保护未保存输入, 用 `form.getChanges()` 生成编辑差量. [页面基类](frontend_libs/geex-angular/README.md#routed-lists-and-editors-in-1100)
+- GraphQL 递归检查已传入的子对象和列表元素上的 `[Validate]` 规则. 父字段无需重复标注. 若第二个成员的邮箱不符合规则, 则 `errors[].extensions.fieldPath` 指向 `argument 'input'.members[1].email`. 可选子对象省略时跳过子字段检查.
+- 泛型校验按输入的实际数值类型或列表元素类型绑定. 省略可选参数时采用规则工厂的默认值. 例如 `[Validate(nameof(ValidateRule.Range), [1, 10])]` 可分别校验整数和小数. `ValidateRule.ChinesePhone()` 与 `ChinesePhoneNumberType` 都要求 11 位 ASCII 数字和有效号段.
 - `GEEX011` 以 Info 提示直接使用 `Optional<T>.Value` 覆盖属性的写法. CodeFix 加上 `HasValue` 条件, 显式置空的校验仍由业务操作处理.
 - MediatX 用法提示 `GEEX001`/`GEEX002` 默认为 Info. 校验规则名为 `GEEX008`, 权限格式/权限声明为 `GEEX009`/`GEEX010`. 对诊断编号有显式配置的项目需同步核对.
 
 ## 仓库文档
 
-- 开发指南: [项目结构与实体 partial 约定](private/platform_v2/client/docs/ClientApp/docs/getting-started/project-structure.md).
+- [项目决策记录](docs/项目决策记录.md) 按主题说明技术选择/理由和适用版本.
+- 开发指南: [项目结构与实体 partial 约定](https://docs.geexcode.com/docs/main/getting-started/project-structure).
 - 公共能力: [Enumeration API](docs/enumeration.md) / [MongoDB 查询](framework_modules/Geex.MongoDB.Entities/README.md).
 - 模块与前端: [BlobStorage](framework_modules/Geex.Extensions.BlobStorage/README.md) / [Backups](framework_modules/Geex.Extensions.Backups/README.md) / [BackgroundJob](framework_modules/Geex.Extensions.BackgroundJob/README.md) / [Geex Angular](frontend_libs/geex-angular/README.md).
 - 开发验证: [测试规范](docs/Geex项目AI测试硬性规范.md) / [测试编写指南](scripts/testing/README.md).

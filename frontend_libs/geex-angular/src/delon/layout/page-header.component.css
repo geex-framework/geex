@@ -6,9 +6,10 @@ geex-page-header .page-header__desc { margin: 0; }
 }
 geex-page-header .geex-header .page-header:has(.geex-page-tabs) { padding-bottom: 0; }
 geex-page-header .page-header__main, geex-page-header .page-header__title, geex-page-header .page-header__desc { min-width: 0; }
-geex-page-header .page-header__row { align-items: center; flex-wrap: wrap; gap: 8px 12px; }
+geex-page-header .page-header__row { display: flex; align-items: center; flex-wrap: wrap; gap: 8px 12px; }
 geex-page-header .page-header__title { flex: 1 1 260px; margin: 0; font-size: 18px; line-height: 28px; }
 geex-page-header .page-header__action { flex: 0 1 auto; margin: 0 0 0 auto; min-width: 0; }
+geex-page-header .page-header__action .ant-btn { margin-bottom: 0; }
 geex-page-header .geex-page-heading, geex-page-header .geex-page-actions, geex-page-header .geex-page-info {
   display: flex; align-items: center; gap: 6px 8px;
 }
@@ -34,7 +35,6 @@ geex-page-header .geex-page-filters .ant-form-item-label > label { height: 28px;
 geex-page-header .geex-page-filters .ant-form-item-control { align-self: center; }
 @media (max-width: 640px) {
   geex-page-header .geex-page-heading { flex-wrap: wrap; }
-  geex-page-header .geex-header .page-header__row { display: flex; }
   geex-page-header .geex-header .page-header__title { flex-basis: 180px; }
   geex-page-header .geex-page-filters .ant-form-item { min-width: 0; max-width: 100%; }
   geex-page-header .geex-page-heading .ant-breadcrumb { max-width: calc(100% - 20px); overflow: auto; }

@@ -37,18 +37,20 @@
   addLine() {
     const control = this.entityForm!.controls.lines;
     control.setValue([...control.value, { description: "", quantity: 1, unitPrice: 1 }]);
+    control.markAsDirty();
   }
 
   removeLine(index: number) {
     const control = this.entityForm!.controls.lines;
     control.setValue(control.value.filter((_: unknown, i: number) => i !== index));
+    control.markAsDirty();
   }
 
-  get unsaved() { return this.draft.dirty; }
-
   async transition(action: "submit" | "approve" | "reject" | "withdraw") {
-    if (!this.entity || this.unsaved || this.mutation.pending()) return;
-    const { id, revision } = this.entity;
+    if (!this.entity || this.dirty || this.saving || this.mutation.pending()) return;
+    const { id } = this.entity;
+    const revision = await this.revisionFor(this.entity);
+    if (!revision || this.dirty || this.saving) return;
     const variables = { request: { id, revision } };
     const result = await ({
       submit: () => this.mutation.run(submitPurchaseOrder, variables, d => d.submitPurchaseOrder?.id === id && d.submitPurchaseOrder.status === PurchaseStatus.Submitted),
@@ -56,5 +58,6 @@
       reject: () => this.mutation.run(rejectPurchaseOrder, variables, d => d.rejectPurchaseOrder?.id === id && d.rejectPurchaseOrder.status === PurchaseStatus.Rejected),
       withdraw: () => this.mutation.run(withdrawPurchaseOrder, variables, d => d.withdrawPurchaseOrder?.id === id && d.withdrawPurchaseOrder.status === PurchaseStatus.Draft),
     })[action]();
-    if (result && !this.unsaved) await this.refresh();
+    if (!result || this.dirty || this.entity?.id !== id) return;
+    await this.refresh();
   }

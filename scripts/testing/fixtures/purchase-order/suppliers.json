@@ -12,6 +12,15 @@
       "edit": "required",
       "list": true,
       "filter": true
+    },
+    {
+      "name": "Preferred",
+      "label": "优选供应商",
+      "type": "bool",
+      "create": "optional",
+      "edit": "clearable",
+      "list": true,
+      "filter": true
     }
   ]
 }

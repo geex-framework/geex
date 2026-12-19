@@ -84,6 +84,41 @@ namespace Geex.Tests.FeatureTests
             }
         }
 
+        [Theory]
+        [InlineData("FileSystem")]
+        [InlineData("Db")]
+        public async Task FailedMutationKeepsBlobMetadataAndContent(string storage)
+        {
+            var content = Encoding.UTF8.GetBytes("atomic-" + ObjectId.GenerateNewId());
+            string id;
+            using (var seed = RootService.CreateScope())
+            {
+                var work = seed.ServiceProvider.GetRequiredService<IUnitOfWork>();
+                var original = await work.Request(new CreateBlobObjectRequest
+                {
+                    File = new StreamFile("atomic.txt", () => new MemoryStream(content)),
+                    StorageType = storage == "Db" ? BlobStorageType.Db : BlobStorageType.FileSystem
+                });
+                await work.SaveChanges();
+                id = original.Id;
+            }
+            using var admin = SuperAdminClient;
+            var (result, _) = await admin.PostGqlRequest("""
+                mutation($id: String!, $missing: String!) {
+                  deleteBlobObject(ids: [$id])
+                  stop: updateRole(request: { id: $missing, name: "Missing" }) { id }
+                }
+                """, new { id, missing = ObjectId.GenerateNewId().ToString() }, ignoreError: true);
+            result["errors"]![0]!["path"]![0]!.GetValue<string>().ShouldBe("stop");
+
+            using var verify = RootService.CreateScope();
+            var blob = verify.ServiceProvider.GetRequiredService<IUnitOfWork>().Query<IBlobObject>().Single(x => x.Id == id);
+            await using var stream = await blob.StreamFromStorage();
+            using var actual = new MemoryStream();
+            await stream.CopyToAsync(actual);
+            actual.ToArray().ShouldBe(content);
+        }
+
         [Fact]
         public async Task DeleteBlobObjectMutationShouldWork()
         {
@@ -110,12 +145,17 @@ namespace Geex.Tests.FeatureTests
 
             var query = """
                 mutation($blobId: String!) {
-                    deleteBlobObject(request: { ids: [$blobId], storageType: Db })
+                    deleteBlobObject(ids: [$blobId])
                 }
                 """;
 
             // Act
-            var (responseData, _) = await client.PostGqlRequest( query, new { blobId });
+            var (rejected, _) = await client.PostGqlRequest(query.Replace("[$blobId]", "[$blobId, \"000000000000000000000000\"]"),
+                new { blobId }, ignoreError: true);
+            rejected["errors"].ShouldNotBeNull();
+            using (var check = RootService.CreateScope())
+                check.ServiceProvider.GetRequiredService<IUnitOfWork>().Query<IBlobObject>().Any(x => x.Id == blobId).ShouldBeTrue();
+            var (responseData, _) = await client.PostGqlRequest(query, new { blobId });
 
             // Assert
             bool deleteResult = (bool)responseData["data"]["deleteBlobObject"];

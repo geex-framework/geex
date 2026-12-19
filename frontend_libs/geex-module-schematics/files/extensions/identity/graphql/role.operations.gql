@@ -15,15 +15,6 @@ query rolesCache {
     ...RoleMinimal
   }
 }
-# 根据角色名称获取角色详情
-query roleByName($name: String) {
-  roles(skip: 0, take: 1, filter: { name: { eq: $name } }) {
-    items {
-      ...RoleDetail
-    }
-  }
-}
-# 根据角色id获取角色详情
 query roleById($id: String) {
   roles(skip: 0, take: 1, filter: { id: { eq: $id } }) {
     items {
@@ -34,24 +25,13 @@ query roleById($id: String) {
 # 新增角色
 mutation createRole($request: CreateRoleRequest!) {
   createRole(request: $request) {
-    id
-    createdOn
-    name
-    users {
-      id
-      username
-      email
-      phoneNumber
-      ... on User {
-        permissions
-      }
-    }
-    permissions
+    ...RoleDetail
   }
 }
 mutation updateRole($request: UpdateRoleRequest!) {
   updateRole(request: $request) {
     id
+    isEnabled
     name
   }
 }
@@ -61,13 +41,16 @@ query userPermissionDetails($userId: String!) {
     permission
     granted
     direct
-    global
     superAdmin
     roles {
       id
       name
     }
   }
+}
+
+query roleAssignablePermissions($roleId: String) {
+  roleAssignablePermissions(roleId: $roleId)
 }
 
 query rolePermissionPreview($roleId: String, $allowedPermissions: [AppPermission!]!) {
@@ -103,6 +86,7 @@ fragment RoleBrief on Role {
   id
   isStatic
   isDefault
+  isEnabled
 }
 # 角色详情
 fragment RoleDetail on Role {

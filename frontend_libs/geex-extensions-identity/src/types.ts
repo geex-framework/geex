@@ -1,19 +1,9 @@
-import type { WritableSignal } from "@angular/core";
+import type { Signal } from "@angular/core";
 import type { GeexModule } from "@geexcode/geex-angular";
 export type { UiModule } from "@geexcode/geex-angular";
 export type { SettingItem, SettingsModule } from "@geexcode/geex-extensions-settings";
 export type { Tenant, ITenant, MultiTenantModule } from "@geexcode/geex-extensions-multi-tenant";
 export type { MessagingModule } from "@geexcode/geex-extensions-messaging";
-
-export const GEEX_DEFAULT_SUPER_ADMIN_USER_ID = "000000000000000000000001";
-
-export const LoginProviderEnum: Record<string, string> & {
-  Local: "Local";
-} = {
-  Local: "Local",
-};
-
-export type LoginProviderEnum = (typeof LoginProviderEnum)[keyof typeof LoginProviderEnum];
 
 export const OrgTypeEnum: Record<string, string> & {
   Default: "Default";
@@ -30,13 +20,12 @@ export interface Org {
   code: string;
   name: string;
   parentOrgCode: string;
-  [key: string]: any;
 }
 
-export interface UserOrgMembership {
-  code: string;
-  name: string;
-  allParentOrgs: Org[];
+export type OrgSummary = Pick<Org, "code" | "name" | "tenantCode">;
+
+export interface UserOrgMembership extends OrgSummary {
+  allParentOrgs: OrgSummary[];
 }
 
 export interface User {
@@ -48,20 +37,33 @@ export interface User {
   username: string;
   claims: { claimType: string; claimValue: string }[];
   roleIds: string[];
-  loginProvider: LoginProviderEnum;
+  nickname: string | null;
+  phoneNumber: string | null;
+  email: string | null;
+  createdOn: string;
+  avatarFileId: string | null;
+  avatarFile: {
+    id: string;
+    createdOn: string;
+    fileSize: number;
+    mimeType: string | null;
+    storageType: string | null;
+    fileName: string | null;
+    md5: string | null;
+    url: string | null;
+  } | null;
   roleNames: string[];
-  [key: string]: any;
 }
 
 export interface IdentityModule extends GeexModule<{
-  orgs: WritableSignal<Org[]>;
-  userOwnedOrgs: WritableSignal<Org[]>;
+  orgs: Signal<Org[]>;
+  userOwnedOrgs: Signal<Org[]>;
 }> {}
 
 /** Authentication module dependency shape; kept structural to avoid depending on `@geexcode/geex-extensions-authentication`. */
 export interface IdentityAuthenticationDeps {
   init: (force?: boolean) => Promise<unknown>;
-  user: WritableSignal<User | null>;
+  user: Signal<User | null>;
 }
 
 export interface IdentityModuleDeps {

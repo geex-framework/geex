@@ -17,6 +17,7 @@ import { from, Observable, Subscription } from "rxjs";
 
 import { GEEX_I18N, geex } from "@geexcode/geex-angular";
 import { attachBlob } from "@geexcode/geex-extensions-blob-storage";
+import { completedUploads, UploadFiles } from "../../components/upload/blob-upload";
 
 export type GeexUploadWidgetSchema = SFUploadWidgetSchema & {
   valueEmitType?: "id" | "file";
@@ -83,7 +84,13 @@ export type GeexUploadWidgetSchema = SFUploadWidgetSchema & {
 export class GeexUploadWidget extends ControlUIWidget<GeexUploadWidgetSchema> {
   static readonly KEY = "geex-upload";
 
-  fileList: NzUploadFile[] = [];
+  private readonly files = new UploadFiles();
+  get fileList(): NzUploadFile[] {
+    return this.files.list();
+  }
+  set fileList(value: NzUploadFile[]) {
+    this.files.list.set(value);
+  }
   btnType = "";
 
   ngOnInit(): void {
@@ -193,47 +200,22 @@ export class GeexUploadWidget extends ControlUIWidget<GeexUploadWidgetSchema> {
   change(args: NzUploadChangeParam): void {
     if (this.ui.change) this.ui.change(args);
     if (args.type !== "success") return;
-    this._setValue(args.fileList);
+    this.fileList = args.fileList;
+    this._setValue(this.fileList);
   }
 
-  override reset(value: Array<string | NzUploadFile>): void {
-    if (value == null) {
-      this.setValue([]);
-      return;
-    }
-    let { fileList } = this.ui;
-    if (fileList?.any()) {
+  override reset(value: string | Array<string | NzUploadFile> | null): void {
+    if (this.ui.fileList?.length) {
       throw new Error("不支持通过filelist传值, 请根据valueEmitType直接设置formdata为blobObjectId或者file对象");
     }
-    const blobStorage = geex.blobStorage;
-    if (this.ui.valueEmitType == "id") {
-      blobStorage
-        .list({
-          filter: {
-            id: {
-              in: value as string[],
-            },
-          },
-        })
-        .then(data => {
-          const blobs = data.blobObjects.items;
-          fileList = blobs.map(y => ({
-            name: String(y.fileName),
-            uid: String(y.id),
-            size: Number(y.fileSize),
-            url: String(y.url),
-            status: "done" as const,
-            linkProps: {
-              download: String(y.url),
-            },
-          }));
-          this.fileList = fileList ?? [];
-          this.setValue(this.schema.transformIn ? this.schema.transformIn(value) : value);
-        });
+    const byId = this.ui.valueEmitType === "id";
+    this.files.reset(value, byId, !!this.ui.multiple);
+    if (value == null) {
+      this.setValue([]);
+    } else if (byId) {
+      if (this.schema.transformIn) this.setValue(this.schema.transformIn(value));
     } else {
-      fileList = value as NzUploadFile[];
-      this.fileList = fileList;
-      this.formProperty._value = this.pureValue(fileList);
+      this.formProperty._value = this.pureValue(this.fileList);
       this.formProperty.updateValueAndValidity({ onlySelf: true, emitValueEvent: false, emitValidator: false });
       this.detectChanges(true);
     }
@@ -247,13 +229,7 @@ export class GeexUploadWidget extends ControlUIWidget<GeexUploadWidgetSchema> {
   }
 
   private pureValue(fileList: NzUploadFile[]): any[] {
-    fileList
-      .filter(file => !file.url)
-      .forEach(file => {
-        file.url = deepGet(file.response, this.ui.urlReName);
-        file.id = file.uid = deepGet(file.response, this.ui.idReName);
-      });
-    const res = fileList.filter(w => w.status === "done").map(file => this._getValue(file));
+    const res = completedUploads(fileList, this.ui.idReName, this.ui.urlReName).map(file => this._getValue(file));
     if (this.schema.transformOut) {
       return this.schema.transformOut(res);
     }
@@ -272,7 +248,7 @@ export class GeexUploadWidget extends ControlUIWidget<GeexUploadWidgetSchema> {
           if (!file.uid) return false;
           try {
             await geex.blobStorage.delete({
-              request: { ids: [file.uid], storageType: this.ui.storageType ?? this.defaultStorageType },
+              ids: [file.uid],
             });
           } catch {
             return false;

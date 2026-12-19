@@ -3,7 +3,7 @@ using System.Threading.Tasks;
 using Geex.Extensions.Messaging.Core.Entities;
 using Geex.Extensions.Messaging.Requests;
 using Geex.Gql.Types;
-using Geex.Requests;
+using Geex.Extensions.Messaging.Core;
 using HotChocolate.Types;
 
 namespace Geex.Extensions.Messaging.Gql
@@ -20,11 +20,9 @@ namespace Geex.Extensions.Messaging.Gql
                 x.Field(y => y.Id);
             });
             descriptor.Field(x => x.UnreadMessages())
-                .UseOffsetPaging<ObjectType<Message>>()
-                .Authorize();
+                .UseOffsetPaging<ObjectType<Message>>();
             descriptor.Field(x => x.ReadMessages())
-                .UseOffsetPaging<ObjectType<Message>>()
-                .Authorize();
+                .UseOffsetPaging<ObjectType<Message>>();
             base.Configure(descriptor);
         }
         private readonly IUnitOfWork _uow;
@@ -36,7 +34,7 @@ namespace Geex.Extensions.Messaging.Gql
 
         public async Task<IQueryable<IMessage>> Messages()
         {
-            return await this._uow.Request(new QueryRequest<IMessage>());
+            return await _uow.ManageableMessages();
         }
 
         public async Task<IQueryable<Message>> UnreadMessages()

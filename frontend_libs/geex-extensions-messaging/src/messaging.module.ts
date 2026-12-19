@@ -3,7 +3,7 @@ import { Apollo } from "apollo-angular";
 import { OAuthService } from "angular-oauth2-oidc";
 import { firstValueFrom, Subject, Subscription } from "rxjs";
 import { map } from "rxjs/operators";
-import { guardedSignal, type GeexModule } from "@geexcode/geex-angular";
+import { type GeexModule, requireListPage } from "@geexcode/geex-angular";
 import {
   GQL_CREATE_MESSAGE,
   GQL_DELETE_MESSAGE,
@@ -35,7 +35,6 @@ export function createMessagingModule(
   let generation = 0;
   let refresh: Promise<MessagingMessage[]> | undefined;
   let refreshAgain = false;
-  let _initialized = false;
   let _initPromise: Promise<void> | null = null;
   const stop = () => {
     generation++;
@@ -44,7 +43,7 @@ export function createMessagingModule(
     unreadSignal.set([]);
     refreshAgain = false;
     _initPromise = null;
-    _initialized = false;
+    refresh = undefined;
   };
 
   const documents = {
@@ -60,9 +59,10 @@ export function createMessagingModule(
     deleteMessageDistributions: GQL_DELETE_MESSAGE_DISTRIBUTIONS,
   };
 
+  const refreshInbox = () => module.loadUnreadMessages().catch(err => console.error("Unread message refresh failed", err));
   const module: MessagingModule = {
     documents,
-    unreadMessages: guardedSignal(unreadSignal, () => _initialized),
+    unreadMessages: unreadSignal,
     onPublicNotify(notify: MessagingNotify) {
       if (notify.__typename === "DataChangeClientNotify" && notify.dataChangeType === "Org") {
         void deps?.()?.refreshOrgs?.().catch(error => console.error("Organization refresh failed", error));
@@ -72,27 +72,40 @@ export function createMessagingModule(
     onPrivateNotify(notify: MessagingNotify) {
       privateNotifications.next(notify);
       if (notify?.__typename === "SubscriptionReadyClientNotify" || notify?.__typename === "NewMessageClientNotify") {
-        void module.loadUnreadMessages().catch(err => console.error("Unread message refresh failed", err));
+        void refreshInbox();
       }
     },
     async loadUnreadMessages() {
       if (refresh) { refreshAgain = true; return refresh; }
       const currentGeneration = generation;
       refresh = (async () => {
-        const res = await firstValueFrom(
-          injector.get(Apollo).query({ query: GQL_UNREAD_MESSAGES, variables: { skip: 0, take: 50 }, fetchPolicy: "no-cache", errorPolicy: "none" }),
-        );
-        const items = res.data?.unreadMessages?.items ?? [];
-        if (currentGeneration === generation) unreadSignal.set(items);
-        return items;
+        do {
+          refreshAgain = false;
+          const rows = new Map<string, MessagingMessage>();
+          let skip = 0;
+          while (true) {
+            const res = await firstValueFrom(
+              injector.get(Apollo).query({ query: GQL_UNREAD_MESSAGES, variables: { skip, take: 50 }, fetchPolicy: "no-cache", errorPolicy: "none" }),
+            );
+            if (generation !== currentGeneration) return [];
+            // Notifications and acknowledgements can shift every later offset.
+            if (refreshAgain) break;
+            const page = requireListPage(res.data?.unreadMessages);
+            for (const row of page.items) rows.set(row.id, row);
+            skip += page.items.length;
+            if (!page.items.length || skip >= page.totalCount) break;
+          }
+          if (!refreshAgain) {
+            const items = [...rows.values()];
+            unreadSignal.set(items);
+            return items;
+          }
+        } while (currentGeneration === generation);
+        return [];
       })();
       try { return await refresh; }
       finally {
-        refresh = undefined;
-        if (refreshAgain && injector.get(OAuthService).hasValidAccessToken()) {
-          refreshAgain = false;
-          void module.loadUnreadMessages().catch(err => console.error("Unread message refresh failed", err));
-        }
+        if (currentGeneration === generation) refresh = undefined;
       }
     },
     async loadMessages(options = {}) {
@@ -101,14 +114,13 @@ export function createMessagingModule(
           query: GQL_MESSAGES,
           variables: { skip: options.skip ?? 0, take: options.take ?? 20 },
           fetchPolicy: "no-cache",
+          errorPolicy: "none",
         }),
       );
-      return {
-        items: res.data?.messages?.items ?? [],
-        totalCount: res.data?.messages?.totalCount ?? 0,
-      };
+      return requireListPage(res.data?.messages);
     },
     async markMessagesRead(messageIds: string[], userId: string) {
+      const currentGeneration = generation;
       const res = await firstValueFrom(
         injector.get(Apollo).mutate({
           mutation: GQL_MARK_MESSAGES_READ,
@@ -116,8 +128,11 @@ export function createMessagingModule(
           variables: { request: { messageIds, userId } },
         }),
       );
+      if (currentGeneration !== generation) return false;
       if (res.data?.markMessagesRead === true) {
-        unreadSignal.update(list => list.filter(item => !messageIds.includes(item.id)));
+        if (refresh) refreshAgain = true;
+        const read = new Set(messageIds);
+        unreadSignal.update(list => list.filter(item => !read.has(item.id)));
       }
       return res.data?.markMessagesRead === true;
     },
@@ -211,10 +226,10 @@ export function createMessagingModule(
                   },
                   error: err => console.error("onPrivateNotify subscription error", err),
                 }));
-              await module.loadUnreadMessages();
+              await refreshInbox();
             }
-            if (initGeneration === generation) _initialized = true;
           } catch (err) {
+            if (initGeneration === generation) stop();
             console.error(err);
           }
         })();

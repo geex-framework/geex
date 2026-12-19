@@ -1,5 +1,4 @@
 ﻿using System;
-using System.Collections.Generic;
 using System.Threading;
 using System.Threading.Tasks;
 
@@ -16,8 +15,9 @@ namespace Geex.Storage
     {
 
         public void AddDomainEvent(params IEvent[] events);
+        /// <summary>工作单元在保存前异步校验跟踪中的实体.</summary>
         public Task<ValidationResult> Validate(CancellationToken cancellation = default);
-        internal Task ValidateOnAttach();
+        internal IEvent CreatedEvent();
     }
     public abstract class Entity<T> : EntityBase<T>, IEntity, IHasId where T : class, IEntityBase
     {
@@ -35,33 +35,15 @@ namespace Geex.Storage
             }
         }
 
-
+        // Attach<IOrg> 和 Attach<Org> 必须通知同一组处理器. 事件类型由 Entity<T> 确定.
+        IEvent IEntity.CreatedEvent() => new EntityCreatedEvent<T>(this as T
+            ?? throw new InvalidOperationException($"Entity type must implement {typeof(T).Name}."));
 
         /// <inheritdoc />
         protected IUnitOfWork Uow => base.DbContext as IUnitOfWork;
 
-        /// <summary>校验对象合法性, 会在对象被Attach后立即触发</summary>
-        /// <returns>A collection that holds failed-validation information.</returns>
+        /// <inheritdoc />
         public virtual Task<ValidationResult> Validate(CancellationToken cancellation = default)
-        {
-            return Task.FromResult(ValidationResult.Success);
-        }
-
-        /// <inheritdoc />
-        public override async Task<long> DeleteAsync(CancellationToken cancellation = default)
-        {
-            (this as IEntity)?.AddDomainEvent(new EntityDeletedEvent<T>(this.Id));
-            return await base.DeleteAsync(cancellation);
-        }
-
-        /// <inheritdoc />
-        async Task IEntity.ValidateOnAttach()
-        {
-            var validationResult = (await this.Validate(CancellationToken.None));
-            if (validationResult != ValidationResult.Success)
-            {
-                throw new BusinessException(GeexExceptionType.ValidationFailed, null, $"{validationResult.ErrorMessage}{Environment.NewLine}{validationResult.MemberNames.JoinAsString(",")}");
-            }
-        }
+            => Task.FromResult(ValidationResult.Success);
     }
 }

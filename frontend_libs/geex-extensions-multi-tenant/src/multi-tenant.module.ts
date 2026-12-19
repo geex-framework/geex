@@ -5,7 +5,7 @@ import { firstValueFrom } from "rxjs";
 import { guardedSignal } from "@geexcode/geex-angular";
 import type { Tenant, MultiTenantModule } from "./multi-tenant.types";
 
-const GQL_CHECK_TENANT: TypedDocumentNode<{ checkTenant: Tenant | null }, { code: string }> = gql`mutation checkTenant($code: String!) { checkTenant(code: $code) { id code name isEnabled createdOn } }`;
+const GQL_CHECK_TENANT: TypedDocumentNode<{ checkTenant: Tenant | null }, { code: string }> = gql`mutation checkTenant($code: String!) { checkTenant(code: $code) { code name isEnabled } }`;
 
 export function createMultiTenantModule(injector: Injector): MultiTenantModule {
   const _current = signal<Tenant | null>(null);

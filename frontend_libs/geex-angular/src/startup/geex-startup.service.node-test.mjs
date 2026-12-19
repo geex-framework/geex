@@ -3,8 +3,107 @@ import { describe, it } from "node:test";
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import vm from "node:vm";
+import ts from "typescript";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
+
+function startup(href, redirectUri = "https://admin.example/auth/login") {
+  const { outputText } = ts.transpileModule(fs.readFileSync(new URL("geex-startup.service.ts", import.meta.url), "utf8"), {
+    compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS, experimentalDecorators: true },
+  });
+  const exports = {};
+  const location = { href };
+  const history = { replaceState: (_, __, next) => { location.href = String(next); } };
+  const items = new Map();
+  const sessionStorage = {
+    getItem: key => items.get(key) ?? null,
+    setItem: (key, value) => items.set(key, value),
+    removeItem: key => items.delete(key),
+  };
+  vm.runInNewContext(outputText, { URL, location, history, sessionStorage, exports, require: () => ({ Injectable: () => type => type }) });
+  const calls = [];
+  const service = Object.assign(Object.create(exports.GeexStartupService.prototype), {
+    loginPath: "/auth/login",
+    oAuthService: {
+      hasValidAccessToken: () => false,
+      nonceStateSeparator: ";",
+      redirectUri, tokenEndpoint: "https://api.example/idsvr/token",
+      loadDiscoveryDocument: async () => calls.push("discovery"),
+      tryLogin: async () => calls.push("exchange"),
+      initCodeFlow: target => calls.push(target),
+    },
+  });
+  return { service, calls, location };
+}
+
+describe("Authorization code routing", () => {
+  it("leaves code and state filters on a business route intact", async () => {
+    for (const search of ["?code=SP123", "?code=SP123&state=active"]) {
+      const { service, calls } = startup("https://admin.example/inventory" + search);
+      await service.tryOidcCodeCallback();
+      assert.deepEqual(calls, []);
+    }
+  });
+
+  it("uses the configured callback and leaves WeChat callbacks to the login page", async () => {
+    for (const endpoint of ["/auth/login", "/authentication/login", "/custom/login"]) {
+      const redirect = "https://admin.example" + endpoint;
+      const { service, calls } = startup(redirect + "?code=oidc&state=nonce", redirect);
+      await service.tryOidcCodeCallback();
+      assert.deepEqual(calls, ["discovery", "exchange"]);
+      const wechat = startup(redirect + "?code=qr&state=WechatWeb-link", redirect);
+      await wechat.service.tryOidcCodeCallback();
+      assert.deepEqual(wechat.calls, []);
+    }
+  });
+
+  it("initializes application modules and binds the session before starting automatic login", async () => {
+    const { service, calls, location } = startup("https://admin.example/inventory?_autoLogin=1&code=SP123#details");
+    Object.assign(service, {
+      debuggerBlocker: { init() {} },
+      options: { oauth: { getConfig: () => ({}) } },
+      trySwitchTenant: async () => {},
+      ensureSessionWatch() {},
+      geex: { init: async () => calls.push("init") },
+      bindUiSession: async () => calls.push("bind"),
+    });
+    service.oAuthService.configure = () => {};
+    await service.load();
+    await service.load();
+    assert.equal(location.href, "https://admin.example/inventory?code=SP123#details");
+    assert.equal(service.oAuthService.redirectUri, "https://admin.example/auth/login");
+    assert.deepEqual(calls, ["init", "bind", "/inventory?code=SP123#details"]);
+  });
+
+  it("keeps the tab's original route for manual login after a matching automatic challenge", async () => {
+    const target = "/inventory?code=SP123&state=active#details";
+    const { service, location } = startup("https://admin.example" + target.replace("#", "&_autoLogin=1#"));
+    await service.tryAutoOAuthLogin();
+    const callback = new URL(service.oAuthService.redirectUri);
+    callback.searchParams.set("error", "access_denied");
+    callback.searchParams.set("state", "nonce;" + encodeURIComponent(target));
+    location.href = callback.href;
+    await service.tryOidcCodeCallback();
+    const restored = new URL(location.href);
+    assert.equal(restored.pathname, "/auth/login");
+    assert.equal(restored.searchParams.get("redirect_uri"), target);
+    assert.equal(restored.searchParams.has("error"), false);
+    location.href = callback.href;
+    await service.tryOidcCodeCallback();
+    assert.equal(location.href, callback.href);
+  });
+
+  it("leaves errors for unrelated login attempts to the login page", async () => {
+    const { service, location, calls } = startup("https://admin.example/inventory?_autoLogin=1&code=SP123");
+    await service.tryAutoOAuthLogin();
+    const callback = service.oAuthService.redirectUri + "?error=access_denied&state=unrelated";
+    location.href = callback;
+    await service.tryOidcCodeCallback();
+    assert.equal(location.href, callback);
+    assert.deepEqual(calls, ["/inventory?code=SP123"]);
+  });
+});
 
 describe("GeexAuthLogout", () => {
   it("identifies the configured client for post-logout redirect validation after cancellation", () => {

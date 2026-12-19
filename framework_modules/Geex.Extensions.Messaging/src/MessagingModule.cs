@@ -10,7 +10,7 @@ namespace Geex.Extensions.Messaging
     [DependsOn(typeof(GeexCoreModule), typeof(SettingsModule), typeof(AuthenticationModule))]
     public class MessagingModule : GeexModule<MessagingModule, MessagingModuleOptions>
     {
-        public override void ConfigureServices(ServiceConfigurationContext context)
+        protected override void ConfigureModuleServices(ServiceConfigurationContext context)
         {
             context.Services.AddTransient<TencentCloudSmsCredentialsProvider>();
             context.Services.AddTransient<SmsHandler>();
@@ -21,8 +21,6 @@ namespace Geex.Extensions.Messaging
                     ? new VirtualSmsSender()
                     : new TencentCloudSmsSender(sp.GetRequiredService<TencentCloudSmsCredentialsProvider>());
             });
-
-            base.ConfigureServices(context);
         }
     }
 }

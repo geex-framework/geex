@@ -56,6 +56,8 @@ namespace Geex.Tests.SchemaTests
             [Validate(nameof(ValidateRule.Range), [1, 100], "Count must be between 1 and 100")] int count) => true;
 
         public bool ValidateCreateUserInput(ValidateTestInput input) => true;
+
+        public bool ValidateNestedInput(ValidateParentInput input) => true;
     }
 
     [Collection(nameof(TestsCollection))]

@@ -1,24 +1,16 @@
-using System;
-
 using Microsoft.Extensions.Configuration;
 
 namespace Geex
 {
-  [Obsolete("please use GeexModuleOptions without generic param instead.")]
-  public abstract class GeexModuleOptions<T> : GeexModuleOptions where T : GeexModule
-  {
-  }
-
   public class GeexModuleOptions
   {
     /// <summary>
-    /// Options读取的appsettings的配置节点, 默认<see cref="GetType().Name"/>
+    /// appsettings 中的配置节路径, 默认为选项类型名.
     /// </summary>
     public virtual string BindSection => this.GetType().Name;
 
     /// <summary>
-    /// When false, the module skips MediatR / GraphQL assembly registration in <see cref="GeexModule{TModule, TModuleOptions}.ConfigureServices"/>.
-    /// Default true.
+    /// Controls registration and initialization of built-in optional modules. Defaults to true.
     /// </summary>
     public bool Enabled { get; set; } = true;
 

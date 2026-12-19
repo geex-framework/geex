@@ -10,7 +10,7 @@ namespace MongoDB.Entities;
 
 public partial class DbContext
 {
-    public event Func<CancellationToken, Task>? PersistingTransaction;
+    /// <summary>Discard pending work after the unit of work rolls back. Internal write retries do not raise this event.</summary>
     public event Action? TransactionAborted;
     private readonly Dictionary<object, Func<Task>> _afterCommit = new();
     private Dictionary<object, Func<Task>>? _afterSave;

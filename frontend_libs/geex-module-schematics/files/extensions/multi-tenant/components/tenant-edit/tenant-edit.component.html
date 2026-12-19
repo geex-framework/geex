@@ -1,56 +1,105 @@
-<form nz-form (ngSubmit)="submit()">
+<form nz-form (ngSubmit)="nzModalRef.triggerOk()">
   @if (!tenant) {
     <nz-form-item>
       <nz-form-label [nzSpan]="5" nzRequired nzFor="code">{{ I18N.MultiTenant.edit.code }}</nz-form-label>
       <nz-form-control [nzSpan]="19">
-        <input nz-input id="code" name="code" [formControl]="code" [readOnly]="mutation.pending()" />
+        <input nz-input id="code" name="code" [formControl]="code" [readOnly]="busy" />
       </nz-form-control>
     </nz-form-item>
   }
   <nz-form-item>
     <nz-form-label [nzSpan]="5" nzRequired nzFor="name">{{ I18N.MultiTenant.edit.name }}</nz-form-label>
     <nz-form-control [nzSpan]="19">
-      <input nz-input id="name" name="name" [formControl]="name" [readOnly]="mutation.pending()" />
+      <input nz-input id="name" name="name" [formControl]="name" [readOnly]="busy" />
     </nz-form-control>
   </nz-form-item>
   @if (!tenant) {
     <nz-form-item>
       <nz-form-control [nzOffset]="5" [nzSpan]="19">
-        <label nz-checkbox [formControl]="initialize">{{ I18N.MultiTenant.edit.initialize }}</label>
+        <label nz-checkbox [formControl]="initialize" [nzDisabled]="busy">{{ I18N.MultiTenant.edit.initialize }}</label>
       </nz-form-control>
     </nz-form-item>
     @if (initialize.value) {
       <nz-form-item>
         <nz-form-label [nzSpan]="5" nzRequired nzFor="adminUsername">{{ I18N.MultiTenant.edit.admin }}</nz-form-label>
         <nz-form-control [nzSpan]="19">
-          <input nz-input id="adminUsername" autocomplete="off" [formControl]="adminUsername" [readOnly]="mutation.pending()" />
+          <input nz-input id="adminUsername" autocomplete="off" [formControl]="adminUsername" [readOnly]="busy" />
         </nz-form-control>
       </nz-form-item>
       <nz-form-item>
         <nz-form-label [nzSpan]="5" nzRequired nzFor="adminPassword">{{ I18N.MultiTenant.edit.password }}</nz-form-label>
         <nz-form-control [nzSpan]="19" [nzErrorTip]="I18N.MultiTenant.edit.passwordHint">
-          <input nz-input id="adminPassword" type="password" autocomplete="new-password" [formControl]="password" [readOnly]="mutation.pending()" />
-        </nz-form-control>
-      </nz-form-item>
-      <nz-form-item>
-        <nz-form-label [nzSpan]="5" nzRequired>{{ I18N.MultiTenant.edit.permissions }}</nz-form-label>
-        <nz-form-control [nzSpan]="19">
-          <nz-spin [nzSpinning]="loadingPermissions()">
-            @if (available(); as options) {
-              @if (options.length) {
-                <div style="max-height: 240px; overflow: auto">
-                  <app-permissions [availablePermissions]="options" [disabled]="mutation.pending()" [(permissions)]="selected" />
-                </div>
-              } @else {
-                {{ I18N.MultiTenant.edit.noPermissions }}
-              }
-            } @else if (!loadingPermissions()) {
-              <button type="button" nz-button (click)="loadPermissions()">{{ I18N.MultiTenant.retry }}</button>
-            }
-          </nz-spin>
+          <input nz-input id="adminPassword" type="password" autocomplete="new-password" [formControl]="password" [readOnly]="busy" />
         </nz-form-control>
       </nz-form-item>
     }
   }
+  @let labels = I18N.MultiTenant.edit;
+  <section aria-labelledby="limit-title">
+    <div class="permission-heading">
+      <strong id="limit-title">{{ labels.permissions }}</strong>
+      @if (options(); as data) {
+        <span class="text-secondary">{{ labels.selected }} {{ selected.length }} / {{ data.availablePermissions.length }}</span>
+      }
+    </div>
+    <nz-spin [nzSpinning]="loadingPermissions()">
+      @if (options(); as data) {
+        <div class="text-secondary">{{ tenant ? labels.editHint : labels.createHint }}</div>
+        @if (data.requiresConfirmation) {
+          <div class="confirm">
+            <nz-alert nzType="info" [nzMessage]="labels.firstSetup" />
+            @for (code of roleCodes; track code) {
+              @for (role of roles(code); track $index) {
+                <div class="role">
+                  <span><strong>{{ code }}</strong> / {{ role.name }}</span>
+                  <span>{{ role.isStatic ? labels.static : labels.ordinary }} /
+                    {{ role.isEnabled ? I18N.MultiTenant.list.enabled : I18N.MultiTenant.list.disabled }} /
+                    {{ labels.members }} {{ role.memberCount }}</span>
+                </div>
+              } @empty {
+                <div class="role"><strong>{{ code }}</strong> <span>{{ labels.missing }}</span></div>
+              }
+            }
+            @if (blocked) {
+              <nz-alert nzType="warning" [nzMessage]="labels.blocked" />
+            } @else {
+              <label nz-checkbox [(ngModel)]="confirmed" [ngModelOptions]="{ standalone: true }" [nzDisabled]="busy">
+                {{ labels.confirmRoles }}
+              </label>
+            }
+          </div>
+        }
+        @if (data.availablePermissions.length) {
+          <div class="limit">
+            <app-permissions [availablePermissions]="data.availablePermissions"
+                             [disabled]="busy || blocked" [(ngModel)]="selected" [ngModelOptions]="{ standalone: true }" />
+          </div>
+        } @else {
+          {{ labels.noPermissions }}
+        }
+        @if (initialize.value && !selected.length) {
+          <nz-alert nzType="warning" [nzMessage]="labels.needsSelection" />
+        }
+        @if (tenant && (added.length || removed.length)) {
+          <div class="mt-sm">{{ labels.added }} {{ added.length }} / {{ labels.removed }} {{ removed.length }}</div>
+        }
+      } @else if (!loadingPermissions()) {
+        <span class="mr-sm">{{ labels.loadFailed }}</span>
+        <button type="button" nz-button [disabled]="busy" (click)="loadPermissions()">{{ I18N.MultiTenant.retry }}</button>
+      }
+    </nz-spin>
+  </section>
   <button type="submit" hidden></button>
 </form>
+
+<ng-template #revokePreview>
+  <p>{{ tenant?.name }} ({{ tenant?.code }})</p>
+  <nz-alert nzType="warning" [nzMessage]="I18N.MultiTenant.edit.editHint" />
+  <ul class="mt-sm">
+    @for (key of removed; track key) {
+      <li class="change">{{ I18N.permissions.get(key, key) }}
+        @if (I18N.permissions.get(key, key) !== key) { <small class="text-secondary">{{ key }}</small> }
+      </li>
+    }
+  </ul>
+</ng-template>

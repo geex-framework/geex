@@ -24,35 +24,76 @@ describe("provideGeexAuthentication", () => {
     assert.match(types, /from "@geexcode\/geex-angular"/);
     assert.match(types, /from "@geexcode\/geex-extensions-identity"/);
     assert.match(types, /declare module "@geexcode\/geex-angular"/);
-    assert.match(types, /reload\(\)/);
+    assert.match(types, /Signal<User \| null>/);
   });
 
-  it("keeps auth init single-flight and exposes explicit reload", () => {
-    const module = fs.readFileSync(path.join(__dirname, "authentication.module.ts"), "utf8");
-    assert.match(module, /reload:\s*\(\)\s*=>/);
-    assert.doesNotMatch(module, /_initializedToken/);
-    assert.doesNotMatch(module, /tokenChanged/);
-  });
-
-  it("loads the user once when the OIDC callback completes after anonymous initialization", async () => {
+  function createModule(oauth, profile = () => ({ id: "u1" })) {
     const source = fs.readFileSync(path.join(__dirname, "authentication.module.ts"), "utf8");
     const { outputText } = ts.transpileModule(source, {
       compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS },
     });
     const exports = {};
     const signal = value => Object.assign(() => value, { set: next => { value = next; } });
+
+    vm.runInNewContext(outputText, {
+      exports,
+      require: () => ({ signal, guardedSignal: s => s, gql: () => ({}), OAuthService: oauth, firstValueFrom: async x => x }),
+    });
+    return exports.createAuthenticationModule({
+      get: token => token === oauth ? oauth : { query: () => ({ data: { currentUser: profile() } }) },
+    });
+  }
+
+  it("rejects failed loads, retries and shares a forced profile refresh", async () => {
+    let requests = 0;
+    const auth = createModule({
+      hasValidAccessToken: () => true,
+      loadDiscoveryDocument: async () => {},
+      loadUserProfile: async () => {
+        if (++requests === 1) throw new Error("offline");
+      },
+    }, () => ({ id: "user" + requests }));
+    await assert.rejects(auth.init(), /offline/);
+    await auth.init();
+    assert.equal(auth.user().id, "user2");
+    const pending = auth.init(true);
+    assert.equal(auth.user().id, "user2");
+    await Promise.all([pending, auth.init(true), auth.init()]);
+    assert.equal(auth.user().id, "user3");
+    assert.equal(requests, 3);
+  });
+
+  it("keeps the latest profile when an earlier account lookup finishes after a refresh", { timeout: 3000 }, async () => {
+    const late = Promise.withResolvers();
+    const started = Promise.withResolvers();
+    let first = true, id = "current";
+    const auth = createModule({
+      hasValidAccessToken: () => true,
+      loadDiscoveryDocument: async () => {},
+      loadUserProfile: async () => {
+        if (first) {
+          first = false;
+          started.resolve();
+          await late.promise;
+          id = "previous";
+        }
+      },
+    }, () => ({ id }));
+    const earlier = auth.init();
+    await started.promise;
+    await auth.init(true);
+    assert.equal(auth.user().id, "current");
+    late.resolve();
+    await earlier;
+    assert.equal(auth.user().id, "current");
+  });
+
+  it("loads the user once when the OIDC callback completes after anonymous initialization", async () => {
     let valid = false, requests = 0;
-    const oauth = {
+    const auth = createModule({
       hasValidAccessToken: () => valid,
       loadDiscoveryDocument: async () => undefined,
       loadUserProfile: async () => { requests++; },
-    };
-    vm.runInNewContext(outputText, {
-      exports,
-      require: () => ({ signal, guardedSignal: s => s, gql: () => ({}), OAuthService: oauth, map: fn => fn, firstValueFrom: async x => x }),
-    });
-    const auth = exports.createAuthenticationModule({
-      get: token => token === oauth ? oauth : { query: () => ({ pipe: fn => fn({ data: { currentUser: { id: "u1" } } }) }) },
     });
     await auth.init();
     assert.equal(auth.user(), null);

@@ -1,3 +1,4 @@
+using Geex.Extensions.Identity.Core.Entities;
 using Geex.Extensions.ApprovalFlows;
 using Geex.Extensions.ApprovalFlows.Core.Entities;
 using Geex.Extensions.ApprovalFlows.Core.Migrations;
@@ -8,6 +9,7 @@ using Geex.Extensions.Authentication;
 using Geex.Extensions.Identity;
 using Geex.Extensions.Identity.Requests;
 using Geex.Extensions.Messaging.Core.Entities;
+using Geex.MultiTenant;
 using Geex.Storage;
 using System.Net;
 using System.Net.Http.Json;
@@ -83,9 +85,146 @@ public sealed class ApprovalFlowLifecycleFactory : WebApplicationFactory<Program
     }
 }
 
+public sealed class UnscopedOrgRecord : Entity<UnscopedOrgRecord>, IOrgFilteredEntity
+{
+    public string? OrgCode { get; set; }
+}
+
 [Collection(ApprovalFlowLifecycleCollection.Name)]
 public sealed class ApprovalFlowLifecycleTests(ApprovalFlowLifecycleFactory factory) : TestsBase(factory)
 {
+    [Fact]
+    public async Task Unscoped_reference_blocks_recode_and_preserves_the_entire_tree()
+    {
+        var code = "block_" + ObjectId.GenerateNewId();
+        var child = code + ".child";
+        using var setup = RootService.CreateScope();
+        var work = setup.ServiceProvider.GetRequiredService<IUnitOfWork>();
+        var parent = work.Attach(new Org(code, code));
+        var descendant = work.Attach(new Org(child, child));
+        var member = work.Create(new CreateUserRequest { Username = code, Password = "Password123!", OrgCodes = [code] });
+        var business = work.Attach(new FlowSubmitTestEntity { OrgCode = code });
+        work.Attach(new UnscopedOrgRecord { OrgCode = child });
+        await work.SaveChanges();
+
+        using (var edit = RootService.CreateScope())
+        {
+            var update = edit.ServiceProvider.GetRequiredService<IUnitOfWork>();
+            update.Query<Org>().Single(x => x.Id == parent.Id).SetCode(code + "_new");
+            var error = await Assert.ThrowsAsync<BusinessException>(() => update.SaveChanges());
+            Assert.Equal(GeexExceptionType.ValidationFailed.Value, error.ExceptionCode);
+            Assert.Contains(typeof(IOrgFilteredEntity), update.DbContext.DataFilters.Keys);
+        }
+
+        using var read = RootService.CreateScope();
+        var source = read.ServiceProvider.GetRequiredService<IUnitOfWork>();
+        using var unfiltered = source.DbContext.DisableAllDataFilters();
+        Assert.Equal(code, source.Query<Org>().Single(x => x.Id == parent.Id).Code);
+        Assert.Equal(child, source.Query<Org>().Single(x => x.Id == descendant.Id).Code);
+        Assert.Equal(code, Assert.Single(source.Query<IUser>().Single(x => x.Id == member.Id).OrgCodes));
+        Assert.Equal(code, source.Query<FlowSubmitTestEntity>().Single(x => x.Id == business.Id).OrgCode);
+    }
+
+    [Theory]
+    [InlineData(null, false, false)]
+    [InlineData(null, true, false)]
+    [InlineData(null, true, true)]
+    [InlineData("root.renamed", false, false)]
+    public async Task Identity_discovers_org_references_and_preserves_member_access_after_move_or_recode(
+        string? renameTo, bool switchTenant, bool disableTenantFilter)
+    {
+        var tenant = "move_" + ObjectId.GenerateNewId();
+        const string oldCode = "root.a.child";
+        var newParentCode = renameTo ?? "root.b.a";
+        var newCode = newParentCode + ".child";
+        using var setup = RootService.CreateScope();
+        using var origin = setup.ServiceProvider.GetRequiredService<ICurrentTenant>().Change(tenant);
+        var work = setup.ServiceProvider.GetRequiredService<IUnitOfWork>();
+        foreach (var code in new[] { "root", "root.a", oldCode, "root.b" })
+            work.Attach(new Org(code, code));
+        var owner = work.Create(new CreateUserRequest { Username = tenant, Password = "Password123!", OrgCodes = [oldCode] });
+        var business = work.Attach(new FlowSubmitTestEntity { OrgCode = "root.a" });
+        var sibling = work.Attach(new FlowSubmitTestEntity { OrgCode = "root.ab" });
+        await work.SaveChanges();
+        var actor = (CurrentUser)setup.ServiceProvider.GetRequiredService<ICurrentUser>();
+        using var writer = actor.Change(owner.Id);
+        actor._claimsIdentity = new([new(GeexClaimType._Tenant, tenant), new(GeexClaimType._Org, oldCode)], "Test");
+        var template = work.Create(Definition(oldCode));
+        var shared = work.Create(Definition(null));
+        await work.SaveChanges();
+        var flow = await new ApprovalFlowMutation(work).CreateApprovalFlow(new CreateApprovalFlowRequest
+        {
+            Name = tenant, TemplateId = template.Id, Nodes = [new ApprovalFlowNodeData { Name = "Review" }]
+        });
+        await work.SaveChanges();
+        using var clientTenant = ScopedService.GetRequiredService<ICurrentTenant>().Change(tenant);
+        using var client = UserClient(tenant);
+        await AssertMemberAccess(oldCode);
+
+        using (var other = RootService.CreateScope())
+        using (other.ServiceProvider.GetRequiredService<ICurrentTenant>().Change(tenant + "2"))
+        {
+            var foreign = other.ServiceProvider.GetRequiredService<IUnitOfWork>();
+            foreign.Attach(new FlowSubmitTestEntity { OrgCode = "root.a" });
+            await foreign.SaveChanges();
+        }
+        using (var edit = RootService.CreateScope())
+        using (edit.ServiceProvider.GetRequiredService<ICurrentTenant>().Change(tenant))
+        {
+            var update = edit.ServiceProvider.GetRequiredService<IUnitOfWork>();
+            using var withoutTenantFilter = disableTenantFilter ? update.DbContext.DisableDataFilters(typeof(ITenantFilteredEntity)) : null;
+            Assert.False(update.Query<ApprovalFlowTemplate>().Any(x => x.Id == template.Id));
+            var parent = update.Query<Org>().InTenant(tenant).Single(x => x.Code == "root.a");
+            if (renameTo is null)
+                parent.MoveToParent("root.b");
+            else
+                parent.SetCode(renameTo);
+            var ambient = edit.ServiceProvider.GetRequiredService<ICurrentTenant>();
+            using (switchTenant ? ambient.Change(tenant + "2") : null)
+            {
+                await update.SaveChanges();
+                Assert.Equal(switchTenant ? tenant + "2" : tenant, ambient.Code);
+            }
+            Assert.False(update.Query<FlowSubmitTestEntity>().Any(x => x.Id == business.Id));
+        }
+
+        await AssertMemberAccess(newCode);
+        using var read = RootService.CreateScope();
+        var source = read.ServiceProvider.GetRequiredService<IUnitOfWork>();
+        using var unfiltered = source.DbContext.DisableAllDataFilters();
+        var saved = source.Query<IUser>().Single(x => x.Id == owner.Id);
+        Assert.Equal(newCode, Assert.Single(saved.OrgCodes));
+        var savedFlow = source.Query<ApprovalFlow>().Single(x => x.Id == flow.Id);
+        Assert.Equal(ApprovalFlowStatus.Processing, savedFlow.Status);
+        Assert.Equal(newCode, savedFlow.OrgCode);
+        Assert.Equal(newCode, source.Query<ApprovalFlowTemplate>().Single(x => x.Id == template.Id).OrgCode);
+        Assert.Null(source.Query<ApprovalFlowTemplate>().Single(x => x.Id == shared.Id).OrgCode);
+        Assert.Equal(newParentCode, source.Query<FlowSubmitTestEntity>().Single(x => x.Id == business.Id).OrgCode);
+        Assert.Equal("root.ab", source.Query<FlowSubmitTestEntity>().Single(x => x.Id == sibling.Id).OrgCode);
+        Assert.Equal("root.a", source.Query<FlowSubmitTestEntity>().Single(x => x.TenantCode == tenant + "2").OrgCode);
+
+        async Task AssertMemberAccess(string code)
+        {
+            var result = await Execute(client, """
+                query($template: String!, $flow: String!) {
+                  approvalFlowTemplateById(id: $template) { id orgCode }
+                  approvalFlowById(id: $flow) { id orgCode }
+                }
+                """, new { template = template.Id, flow = flow.Id }, HttpStatusCode.OK);
+            Assert.Null(result["errors"]);
+            Assert.Equal(template.Id, result["data"]!["approvalFlowTemplateById"]?["id"]?.GetValue<string>());
+            Assert.Equal(flow.Id, result["data"]!["approvalFlowById"]?["id"]?.GetValue<string>());
+            Assert.Equal(code, result["data"]!["approvalFlowTemplateById"]?["orgCode"]?.GetValue<string>());
+            Assert.Equal(code, result["data"]!["approvalFlowById"]?["orgCode"]?.GetValue<string>());
+        }
+
+        CreateApprovalFlowTemplateRequest Definition(string? code) => new()
+        {
+            Name = tenant, OrgCode = code, Description = "Review",
+            ApprovalFlowNodeTemplates = [new ApprovalFlowNodeTemplateData { Name = "Review", AuditUserId = owner.Id }]
+        };
+    }
+
     [Fact]
     public async Task Carbon_copy_records_the_approver_nickname_in_the_recipient_notification()
     {
@@ -557,7 +696,7 @@ public sealed class ApprovalFlowLifecycleTests(ApprovalFlowLifecycleFactory fact
         var username = "flow_" + ObjectId.GenerateNewId();
         using var scope = RootService.CreateScope();
         var work = scope.ServiceProvider.GetRequiredService<IUnitOfWork>();
-        await work.Request(new CreateUserRequest
+        work.Create(new CreateUserRequest
         {
             Username = username, Password = "Approval-test-123!", Nickname = username,
             IsEnable = true, RoleIds = [], OrgCodes = [],

@@ -45,45 +45,17 @@ namespace Geex.Extensions.ApprovalFlows
             foreach (var rootType in hasApproveMutationTypes)
             {
                 var runtimeType = rootType;
-                // Apply entity configuration using reflection to call the generic ConfigEntity method
-                //Type descriptorType = typeof(IObjectTypeDescriptor<>).MakeGenericType(runtimeType);
-                //var objectTypeDescriptor = Activator.CreateInstance(descriptorType).As<IObjectTypeDescriptor<IHasApproveMutation>>();
                 var approveMutationType = runtimeType.GetInterfaces().First(x => x.Name.StartsWith(
                     $"{nameof(IHasApproveMutation)}`1"));
                 var entityType = approveMutationType.GenericTypeArguments[0];
                 var entityName = entityType.Name;
-                if (entityName.StartsWith("I") && char.IsUpper(entityName[1]))
+                if (entityName.Length > 1 && entityName[0] == 'I' && char.IsUpper(entityName[1]))
                 {
                     entityName = entityName[1..];
                 }
                 PatchedEntities.TryAdd(approveMutationType, (runtimeType, entityName));
             }
             base.OnAfterMergeTypeExtensions();
-        }
-
-        /// <inheritdoc />
-        public override void OnBeforeCompleteType(ITypeCompletionContext completionContext, DefinitionBase definition)
-        {
-            if (definition is not ObjectTypeDefinition objectTypeDefinition)
-            {
-                base.OnBeforeCompleteType(completionContext, definition);
-                return;
-            }
-
-            var runtimeType = objectTypeDefinition.RuntimeType;
-            if (typeof(IApproveEntity).IsAssignableFrom(runtimeType))
-            {
-                objectTypeDefinition.Fields.Add(
-                    new ObjectFieldDefinition(nameof(IApproveEntity.ApproveStatus),
-                        type: completionContext.TypeInspector.GetTypeRef(typeof(ApproveStatus)),
-                        pureResolver: context => context.Parent<IApproveEntity>().ApproveStatus));
-                objectTypeDefinition.Fields.Add(
-                    new ObjectFieldDefinition(nameof(IApproveEntity.Submittable),
-                        type: TypeReference.Parse("Boolean"),
-                        pureResolver: context => context.Parent<IApproveEntity>().Submittable));
-            }
-
-            base.OnBeforeCompleteType(completionContext, definition);
         }
 
         private void ProcessApprovalMutations(ObjectTypeDefinition objectTypeDefinition)
@@ -117,7 +89,7 @@ namespace Geex.Extensions.ApprovalFlows
                             ]) as Task<bool>);
                         };
                     fieldDefinition.Arguments.Clear();
-                    fieldDefinition.Arguments.Add(new InputFieldDefinition("ids", type: TypeReference.Parse("[String!]")));
+                    fieldDefinition.Arguments.Add(new InputFieldDefinition("ids", type: TypeReference.Parse("[String!]!")));
                     fieldDefinition.Arguments.Add(new InputFieldDefinition("remark", type: TypeReference.Parse("String")));
                     fieldDefinition.ContextData[GeexTypeInterceptor.RootFieldDeclaringTypeKey] = implementation;
                 }

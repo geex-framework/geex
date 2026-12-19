@@ -26,6 +26,6 @@ export const GQL_AUDIT_LOGS: TypedDocumentNode<{ auditLogs: { items: AuditLogIte
 
 export const GQL_DELETE_AUDIT_LOGS: TypedDocumentNode<{ deleteAuditLogs: number }, { ids: string[] }> = gql`
   mutation deleteAuditLogs($ids: [String!]!) {
-    deleteAuditLogs(request: { ids: $ids })
+    deleteAuditLogs(ids: $ids)
   }
 `;

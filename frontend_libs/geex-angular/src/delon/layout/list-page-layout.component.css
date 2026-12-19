@@ -5,7 +5,31 @@ list-page-layout .ant-table-thead > tr > th { text-align: center !important; }
 list-page-layout .ant-table-column-sorters { display: grid; grid-template-columns: 1fr auto 1fr; }
 list-page-layout .ant-table-column-sorters > .ant-table-column-title { grid-column: 2; }
 list-page-layout .ant-table-column-sorters > .ant-table-column-sorter { justify-self: end; }
-list-page-layout .geex-list-panel > .ant-card-body { padding: 8px 12px 12px; }
+list-page-layout .geex-list-panel > .ant-card-body {
+  padding: 8px 12px 12px;
+  container-type: inline-size;
+}
+list-page-layout .ant-table-tbody > tr > td.text-truncate st-td > span[title] > br { display: none; }
+list-page-layout .ant-table-pagination > ul {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: inherit;
+  max-width: 100%;
+  row-gap: 4px;
+}
+@container (width < 420px) {
+  list-page-layout .ant-table-pagination .ant-pagination-total-text { flex-basis: 100%; margin-inline-end: 0; text-align: end; }
+}
+/* Sorter hit areas are positioned relative to their header even when pinning is off. */
+@container (width < 900px) {
+  list-page-layout .ant-table-cell-fix-right { position: relative !important; inset: auto !important; z-index: auto; }
+  list-page-layout .ant-table-cell-fix-right-first::after { display: none; }
+}
+@container (width < 680px) {
+  list-page-layout .ant-table-cell-fix-left { position: relative !important; inset: auto !important; z-index: auto; }
+  list-page-layout .ant-table-cell-fix-left-last::after { display: none; }
+}
 list-page-layout .toolbar { display: block; margin-bottom: 8px; }
 list-page-layout .toolbar .ant-alert { padding: 3px 8px; min-height: 32px; }
 list-page-layout .toolbar .selection-group, list-page-layout .toolbar .selection,
@@ -18,10 +42,7 @@ list-page-layout .toolbar .selected-actions:empty { display: none; }
 list-page-layout .toolbar .selected-actions[inert] > :not(:disabled) { opacity: .5; }
 list-page-layout .toolbar .ant-alert-action { margin-inline-start: auto; }
 @media (max-width: 767px) {
-  /* Delon's stacked rows need a definite width even when a cell contains long, non-wrapping text. */
-  list-page-layout .ant-table-rep .ant-table colgroup { display: none; }
-  list-page-layout .ant-table-rep .ant-table :is(table, tbody, tr.ant-table-row) { display: block; }
-  list-page-layout .ant-table-rep .ant-table td > :not(.ant-table-rep__title) { min-width: 0; }
+  list-page-layout st.st__width-strict .ant-table-content > table { table-layout: fixed !important; }
   list-page-layout .toolbar .ant-alert { flex-wrap: wrap; gap: 4px; }
   list-page-layout .toolbar .ant-alert-content { flex: 1 1 min-content; }
 }

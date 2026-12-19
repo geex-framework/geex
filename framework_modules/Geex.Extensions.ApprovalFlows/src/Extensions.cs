@@ -16,12 +16,12 @@ namespace Geex.Extensions.ApprovalFlows
             var hasApproveMutationType = typeof(TMutation).GetInterface($"{nameof(IHasApproveMutation)}`1");
             var entityType = hasApproveMutationType.GenericTypeArguments[0];
             var entityName = entityType.Name;
-            if (entityName.StartsWith("I") && char.IsUpper(entityName[1]))
+            if (entityName.Length > 1 && entityName[0] == 'I' && char.IsUpper(entityName[1]))
             {
                 entityName = entityName[1..];
             }
             var propName = propertyOrMethod.Body.As<MethodCallExpression>().Method.Name.ToCamelCase() + entityName;
-            return descriptor.Field(propName);
+            return descriptor.Field(propName).Type<BooleanType>();
         }
     }
 }

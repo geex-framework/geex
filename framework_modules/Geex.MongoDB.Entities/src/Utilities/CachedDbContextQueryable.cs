@@ -61,38 +61,9 @@ namespace MongoDB.Entities.Utilities
                     finalResult = PostFilter(finalResult);
                     return finalResult.GetEnumerator();
                 }
-                else if (this.TypedProvider.BatchLoadConfig.SubBatchLoadConfigs.Count != 0)
+                else if (!_skipBatchLoad && TypedProvider.ProjectBatch<TSelect>(expression) is { } projection)
                 {
-                    var visitor = expression.ExtractQueryParts<T, TSelect>();
-                    var dbQuery = this.InnerProvider.CreateQuery<T>(visitor.PreSelectExpression);
-                    var dbEntities = dbQuery.ToList();
-                    var attachedEntities = _dbContext.Attach(dbEntities).AsQueryable();
-
-                    var resultQueryExpression = visitor.PreSelectExpression.ReplaceSource(attachedEntities, ReplaceType.OriginSource);
-                    var entities = attachedEntities.Provider.CreateQuery<T>(resultQueryExpression);
-
-                    RunBatchLoad(entities);
-
-                    if (visitor.PostSelectExpression != null)
-                    {
-                        var postSelectExpression = visitor.PostSelectExpression.ReplaceSource(entities, ReplaceType.SelectSource);
-                        var finalResult = entities.Provider.CreateQuery<TSelect>(postSelectExpression);
-                        finalResult = PostFilter(finalResult);
-                        return finalResult.GetEnumerator();
-                    }
-                    else if (visitor.ExecuteExpression != null)
-                    {
-                        var result = entities.Provider.Execute<IEnumerable<TSelect>>(
-                            visitor.ExecuteExpression.ReplaceSource(entities, ReplaceType.OriginSource));
-                        result = PostFilter(result.AsQueryable());
-                        return result.GetEnumerator();
-                    }
-                    else
-                    {
-                        var finalResult = _selectType == _sourceType ? (IQueryable<TSelect>)entities : entities.Cast<TSelect>().AsQueryable();
-                        finalResult = PostFilter(finalResult);
-                        return finalResult.GetEnumerator();
-                    }
+                    return PostFilter(projection).GetEnumerator();
                 }
                 else
                 {
@@ -188,7 +159,7 @@ namespace MongoDB.Entities.Utilities
 
         private void RunBatchLoad(IQueryable entities)
         {
-            if (!_skipBatchLoad) entities.BatchLoadLazyQueries(this.TypedProvider.BatchLoadConfig);
+            if (!_skipBatchLoad) entities.BatchLoadLazyQueries(TypedProvider.BatchLoadConfig, TypedProvider.EntityTrackingEnabled);
         }
 
         IEnumerator IEnumerable.GetEnumerator() => this.GetEnumerator();

@@ -14,14 +14,15 @@ internal static class PaymentsEndpointExtensions
         endpoints.Map(options.ShouqianbaNotifyPath, async context =>
         {
             var provider = ResolveNotifyProvider(context.RequestServices, options);
-            await HandleNotifyAsync(context, ct => provider.HandlePaymentNotifyAsync(context.Request, ct));
-        });
+            await WriteResultAsync(context, await provider.HandlePaymentNotifyAsync(context.Request, context.RequestAborted));
+        }).AllowAnonymous();
 
+        if (!options.UseVirtualTransaction) return;
         endpoints.Map(options.ShouqianbaRefundNotifyPath, async context =>
         {
             var provider = ResolveNotifyProvider(context.RequestServices, options);
-            await HandleNotifyAsync(context, ct => provider.HandleRefundNotifyAsync(context.Request, ct));
-        });
+            await WriteResultAsync(context, await provider.HandleRefundNotifyAsync(context.Request, context.RequestAborted));
+        }).AllowAnonymous();
     }
 
     private static IPaymentProvider ResolveNotifyProvider(IServiceProvider services, PaymentsModuleOptions options)
@@ -33,9 +34,8 @@ internal static class PaymentsEndpointExtensions
                ?? providers.Values.First();
     }
 
-    private static async Task HandleNotifyAsync(HttpContext context, Func<CancellationToken, Task<PaymentCallbackResult>> handler)
+    private static async Task WriteResultAsync(HttpContext context, PaymentCallbackResult result)
     {
-        var result = await handler(context.RequestAborted);
         var response = context.Response;
         response.ContentType = result.ContentType;
         response.StatusCode = result.Success ? StatusCodes.Status200OK : StatusCodes.Status400BadRequest;

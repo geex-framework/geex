@@ -1,4 +1,5 @@
 using Geex.Extensions.Payments;
+using Geex.Extensions.Payments.Core.Handlers;
 using Geex.Extensions.Payments.Core.Jobs;
 using Geex.Extensions.Payments.Requests;
 using Geex.MultiTenant;
@@ -104,11 +105,12 @@ public class PaymentsServiceTests : TestsBase
             await uow.SaveChanges();
         }
 
-        await Task.Delay(200);
-
         using (var callbackScope = ScopedService.CreateScope())
         {
             var callbackUow = callbackScope.ServiceProvider.GetRequiredService<IUnitOfWork>();
+            var waiting = await callbackUow.Request(new GetPaymentRequest(clientSn));
+            waiting!.Status.ShouldBe(PaymentStatusEnum.Paying);
+            await RunPaymentTimeoutJob();
             await callbackUow.Request(new CompletePaymentRequest(clientSn, "tx-1"));
             await callbackUow.SaveChanges();
             await callbackUow.Request(new CompletePaymentRequest(clientSn, "tx-2"));
@@ -213,6 +215,13 @@ public class PaymentsServiceTests : TestsBase
         payment.ShouldBeNull();
     }
 
+    private async Task RunPaymentTimeoutJob()
+    {
+        using var scope = ScopedService.CreateScope();
+        var job = new PaymentTimeoutJob(scope.ServiceProvider, "*/10 * * * * *");
+        await job.Run(scope.ServiceProvider, CancellationToken.None);
+    }
+
     [Fact]
     public async Task PaymentTimeoutJobShouldCloseExpired()
     {
@@ -220,27 +229,24 @@ public class PaymentsServiceTests : TestsBase
         DateTimeOffset? expireAt;
         using (var scope = ScopedService.CreateScope())
         {
-            var uow = scope.ServiceProvider.GetRequiredService<IUnitOfWork>();
-            var result = await uow.Request(new CreatePaymentRequest
+            var handler = ActivatorUtilities.CreateInstance<PaymentHandler>(scope.ServiceProvider,
+                new PaymentsModuleOptions { UseVirtualTransaction = true, PaymentExpireMinutes = 0 });
+            var result = await handler.Handle(new CreatePaymentRequest
             {
                 RequestNo = ObjectId.GenerateNewId().ToString(),
                 Amount = 6m,
                 Subject = "timeout test",
                 Channel = PaymentChannelEnum.Precreate,
-            });
+            }, default);
             clientSn = result.Payment.ClientSn;
             expireAt = result.Payment.ExpireAt;
-            await uow.SaveChanges();
+            await handler.Uow.SaveChanges();
         }
 
         expireAt.ShouldNotBeNull();
         expireAt.Value.ShouldBeLessThanOrEqualTo(DateTimeOffset.UtcNow);
 
-        await Task.Delay(100);
-
-        using var jobScope = ScopedService.CreateScope();
-        var job = new PaymentTimeoutJob(jobScope.ServiceProvider, "*/10 * * * * *");
-        await job.Run(jobScope.ServiceProvider, CancellationToken.None);
+        await RunPaymentTimeoutJob();
 
         using var verifyScope = ScopedService.CreateScope();
         var verifyUow = verifyScope.ServiceProvider.GetRequiredService<IUnitOfWork>();

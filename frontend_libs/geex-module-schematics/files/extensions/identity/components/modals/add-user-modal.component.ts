@@ -1,120 +1,92 @@
-import { computed, Component, inject, Injector } from "@angular/core";
+import { Component, computed, inject, Input, OnInit, signal } from "@angular/core";
 import { STChange, STColumn } from "@delon/abc/st";
-import { _HttpClient } from "@delon/theme";
-import { NzModalRef } from "ng-zorro-antd/modal";
-import { NzTreeNode } from "ng-zorro-antd/tree";
+import { ACLService } from "@delon/acl";
+import { GEEX_I18N, GeexMutation, ModalComponentBase, requireListPage } from "@geexcode/geex-angular";
+import { Apollo } from "apollo-angular";
 
-import type {
-  UserBrief as UserBriefFragment,
-  UserList as UserListFragment,
-} from "@/modules/identity/graphql/user.operations.gql";
-import { userLists as UserListsGql, assignOrgs as AssignOrgsGql } from "@/modules/identity/graphql/user.operations.gql";
-import { BusinessComponentBase } from "@geexcode/geex-angular";
+import { AppPermission } from "@/gql";
 import { SharedModule } from "@/shared/shared.module";
+import { assignOrgs, userLists, type UserList } from "@/modules/identity/graphql/user.operations.gql";
 
 @Component({
   standalone: true,
   imports: [SharedModule],
   template: `
-    <div class="modal-header">
-      <div class="modal-title">{{ I18N.Identity.modal.selectUser }}</div>
-    </div>
-    <nz-alert style="margin: 10px 0;" nzType="info" [nzMessage]="message" nzShowIcon>
+    <nz-alert class="mb-md" nzType="info" [nzMessage]="message" nzShowIcon>
       <ng-template #message>
         <span>{{ I18N.Geex.selection.replace('{count}', '' + selectedData.length) }}</span>
-        <a (click)="st.clearStatus(); st.reset($event)"> {{ I18N.Common.list.clearSelection }}</a>
+        <a (click)="st.clearStatus(); selectedData = []"> {{ I18N.Common.list.clearSelection }}</a>
       </ng-template>
     </nz-alert>
-    <st #st [data]="users" [columns]="columns()" [page]="{ total: I18N.Geex.pagination }" (change)="change($event)"></st>
-    <div class="modal-footer">
-      <button nz-button [nzType]="'default'" (click)="close()"> {{ I18N.Common.action.cancel }} </button>
-      <button nz-button [nzType]="'primary'" (click)="save()"> {{ I18N.Common.action.confirm }} </button>
-    </div>
+    <st #st [responsive]="false" [widthMode]="{ type: 'strict' }" [scroll]="{ x: '587px' }"
+        [loading]="checking()" [data]="users()" [columns]="columns()" [page]="{ total: I18N.Geex.pagination }" (change)="change($event)"></st>
   `,
 })
-export class AddUserModalComponent extends BusinessComponentBase {
-  pageNo = 0;
-  pageSize = 10;
-  activatedNode?: NzTreeNode;
-  nodes: NzTreeNode[];
-  readonly columns = computed<STColumn<UserBriefFragment>[]>(() => [
+export class AddUserModalComponent extends ModalComponentBase implements OnInit {
+  @Input() orgCode!: string;
+  private readonly apollo = inject(Apollo);
+  private readonly acl = inject(ACLService);
+  private readonly mutation = new GeexMutation();
+  readonly I18N = inject(GEEX_I18N);
+  readonly checking = signal(false);
+  readonly users = signal<UserList[]>([]);
+  selectedData: UserList[] = [];
+  readonly columns = computed<STColumn<UserList>[]>(() => [
     {
-      width: 35,
+      width: 35, fixed: "left",
       type: "checkbox",
       index: "checked",
       className: "text-center",
     },
     {
       title: this.I18N.Identity.user.columnUsername,
-      index: "username",
+      index: "username", width: 160, fixed: "left", safeType: "text",
     },
     {
       title: this.I18N.Identity.user.columnEmail,
-      index: "email",
+      index: "email", width: 224, safeType: "text",
     },
     {
       title: this.I18N.Identity.user.columnCreatedOn,
-      index: "createdOn",
+      index: "createdOn", width: 168,
       type: "date",
       className: "text-center",
     },
   ]);
-  orgCode: string;
-  users: UserListFragment[];
-  total = 0;
-  selectedData: UserBriefFragment[] = [];
-  private nzModalRef = inject(NzModalRef);
-  constructor() {
-    super();
-    this.prepare();
-  }
 
-  async prepare() {
-    let res = await this.apollo
-      .query({
-        query: UserListsGql,
-        variables: {},
-      })
-      .firstValuePromise();
-    const notInOrg = res.data.users.items.where(x => ![...x.orgCodes].contains(this.orgCode));
-    this.selectedData = [];
-    this.users = notInOrg;
-    this.total = res.data.users.totalCount;
-  }
-  selectDropdown(): void {
-  }
-  change(args: STChange): void {
-    if (args.type === "pi" || args.type === "ps") {
-      this.pageSize = args.pi;
-      this.pageNo = args.ps;
-    }
-    if (args.type == "checkbox") {
-      this.selectedData = args.checkbox;
-    }
-  }
-  success(result: any = true): void {
-    if (result) {
-      this.nzModalRef.close(result);
-    } else {
-      this.close();
-    }
-  }
-
-  close($event?: MouseEvent): void {
-    this.nzModalRef.close();
-  }
-  async save() {
-    if (!this.selectedData.any()) {
-      this.msgSrv.warning(this.I18N.Identity.modal.selectAtLeastOne);
-      return;
-    }
-    let maps = this.selectedData.map((x: UserListFragment) => {
-      const userId = x.id;
-      const orgs = x.orgCodes;
-      const newOrgs = [...orgs, this.orgCode];
-      return { userId, orgCodes: newOrgs };
+  async ngOnInit() {
+    this.configureForm({
+      title: this.I18N.Identity.modal.selectUser,
+      saveText: this.I18N.Common.action.confirm,
+      saving: this.mutation.pending,
+      dirty: () => !!this.selectedData.length,
+      disabled: () => !this.selectedData.length || !this.acl.can(AppPermission.identity_mutation_assignOrgs),
+      save: () => this.save(),
     });
-    if (!(await this.mutation.run(AssignOrgsGql, { request: { userOrgsMap: maps } }, data => data.assignOrgs === true))) return;
-    this.success(this.selectedData.map(x => x.id));
+    this.checking.set(true);
+    try {
+      const { data } = await this.apollo.query({
+        query: userLists, variables: {}, fetchPolicy: "no-cache", errorPolicy: "none",
+      }).firstValuePromise();
+      const page = requireListPage(data.users);
+      this.users.set(page.items.filter((user): user is UserList => !!user && !user.orgCodes.includes(this.orgCode)));
+    } catch {
+      this.users.set([]);
+    } finally {
+      this.checking.set(false);
+    }
+  }
+
+  change(event: STChange): void {
+    if (event.type === "checkbox") this.selectedData = event.checkbox ?? [];
+  }
+
+  async save(): Promise<void> {
+    if (!this.selectedData.length || !this.acl.can(AppPermission.identity_mutation_assignOrgs)) return;
+    const userOrgsMap = this.selectedData.map(user => ({
+      userId: user.id, orgCodes: [...user.orgCodes, this.orgCode],
+    }));
+    if (!(await this.mutation.run(assignOrgs, { request: { userOrgsMap } }, data => data.assignOrgs === true))) return;
+    this.success(userOrgsMap.map(row => row.userId));
   }
 }

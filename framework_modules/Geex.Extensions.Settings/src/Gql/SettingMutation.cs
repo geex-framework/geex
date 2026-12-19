@@ -1,4 +1,5 @@
 ﻿using System.Threading.Tasks;
+using Geex.Extensions.Authentication;
 using Geex.Extensions.Settings.Requests;
 using System.Threading;
 using Geex.Gql.Types;
@@ -26,7 +27,12 @@ namespace Geex.Extensions.Settings.Gql
         /// </summary>
         /// <param name="request"></param>
         /// <returns></returns>
-        public async Task<ISetting> EditSetting(EditSettingRequest request) => await _uow.Request(request);
+        public Task<ISetting> EditSetting(EditSettingRequest request)
+        {
+            if (request.Scope == SettingScopeEnumeration.User && request.ScopedKey != _uow.GetCurrentUser()?.UserId)
+                throw new BusinessException(GeexExceptionType.Forbidden, message: "只能编辑本人的个人设置.");
+            return _uow.Request(request);
+        }
 
         public Task<bool> RestoreTenantSettingInheritance(SettingDefinition name, string? tenantCode, CancellationToken cancellationToken)
             => _uow.GetSettingService()!.RestoreTenantInheritanceAsync(name, tenantCode, cancellationToken);
