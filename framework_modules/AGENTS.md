@@ -5,9 +5,11 @@
 1. 当业务操作可由实体直接发起时, 开发者应优先在 ActiveEntity 中实现该行为.
 2. 当操作无法自然归属于单个实体时, 开发者应使用 Request + Handler 组织业务逻辑.
 3. 当多个场景复用查询逻辑时, 开发者应优先提取 `IQueryable<T>` 扩展方法.
-4. 当组织实体代码时, 开发者应将数据/行为/业务校验集中在实体主文件, 将存储映射/GraphQL 类型映射及索引配置放在 `<Entity>.Convention.cs`.
-5. 当设计输入参数时, 开发者应按操作明确各字段的必填性/可修改性/默认值, 区分省略字段和显式传入空值的含义.
-6. 当设计公共能力时, 开发者应优先复用 Geex 的模块/接口约定/依赖注入/工作单元及类型发现机制.
+4. 实体主文件应集中定义数据/行为/业务校验.
+5. `<Entity>.Convention.cs` 应集中定义存储映射/GraphQL 类型映射及索引配置.
+6. 每项操作的输入契约应明确各字段的必填性/可修改性/默认值.
+7. 输入契约应区分字段省略与显式传入空值的含义.
+8. 设计公共能力时, 开发者应优先复用 Geex 的模块/接口约定/依赖注入/工作单元及类型发现机制.
 
 ## Analyzer 设计
 
@@ -19,28 +21,47 @@
 
 ## 确定构建范围
 
-- 当修改模块装配时, 开发者应从宿主入口跟踪 `DependsOn`/模块选项及 [GeexModule](Geex.Abstractions/src/GeexModule.cs) 的程序集注册. 使用 [Geex.Tests 宿主](Geex.Tests/TestModule.cs) 时核对实际启用的模块与被替换的服务.
-- 当修改公共接口或持久化行为时, 开发者应按 [框架维护技能](../skills/geex-framework-maintenance/SKILL.md) 核对实现/扩展/真实调用方. 涉及诊断或生成方法时, 另按 [Analyzer 技能](../skills/geex-analyzer/SKILL.md) 核对编译输入.
-- 当选择构建目标时, 开发者应按 [SDK 配置](../global.json) 核对实际 SDK, 从 [主解决方案](framework_modules.sln) 和工程引用确认目标测试是否包含在本次构建中. 未覆盖的工程单独构建.
-- 当复核发布构建时, 开发者应按 [工作流](../.github/workflows/publish.yml) 先构建 `Geex.Analyzer`, 再以 Release 构建主解决方案. [NuGet 打包脚本](../scripts/pack-nuget.ps1) 使用 `--no-build`, 调用前须核对打包清单与本次 Release 产物.
+- 修改模块装配时, 开发者应从宿主入口跟踪 `DependsOn`/模块选项及 [GeexModule](Geex.Abstractions/src/GeexModule.cs) 的程序集注册.
+- 使用 [Geex.Tests 宿主](Geex.Tests/TestModule.cs) 时, 开发者应核对实际启用的模块与被替换的服务.
+- 修改公共接口或持久化行为时, 开发者应按[框架维护技能](../skills/geex-framework-maintenance/SKILL.md)核对实现/扩展/真实调用方.
+- 涉及诊断或生成方法时, 开发者应按 [Analyzer 技能](../skills/geex-analyzer/SKILL.md)核对编译输入.
+- 构建前, 开发者应按 [SDK 配置](../global.json) 核对实际 SDK.
+- 选择构建目标时, 开发者应从[主解决方案](framework_modules.sln)和工程引用确认本次构建是否包含目标测试.
+- 若本轮构建未包含目标工程且测试入口也不构建该工程, 则开发者应在测试前单独构建该工程.
+- 复核发布构建时, 开发者应按[工作流](../.github/workflows/publish.yml)以 Release 先构建 `Geex.Analyzer`, 再构建主解决方案.
+- 调用带 `--no-build` 的 [NuGet 打包脚本](../scripts/pack-nuget.ps1)前, 开发者须核对打包清单与本次 Release 产物.
 
 ## 运行有状态测试前
 
-- 当用例使用 [TestApplicationFactory](Geex.Tests/TestApplicationFactory.cs) 时, 执行者应先读 [IntegrationTestDataCleaner](Geex.Tests/IntegrationTestDataCleaner.cs). 初始化时清理器从输出目录的 `appsettings.json`/`appsettings.Test.json` 和环境变量依次取值, 可删除配置的 MongoDB 库/清空 Redis 逻辑库/递归删除 Blob 目录. 启动前逐项确认实际实例/库名或库号/目录绝对路径和清理权限.
-- 当 `PIMS_TEST_DATABASE` 为 `pims-flow-api` 时, 清理器跳过上述操作. 执行者应核实资源确由 PIMS 固定执行器准备和回收.
-- 当用例使用独立工厂或直接创建客户端时, 执行者应另查其连接与清理路径. [审批工厂](Geex.Tests/FeatureTests/ApprovalFlowLifecycle.Tests.cs) 使用独立的 MongoDB 和 Redis 配置, [事务用例](Geex.Tests/FeatureTests/UnitOfWork.Tests.cs) 会在测试宿主数据库内清理 `SessionTest` 和 `TestEntity` 集合.
-- 如果无法确认隔离或共享资源的使用及清理授权, 执行者应暂停依赖该资源的用例, 记录阻塞, 继续不依赖该资源的验证.
+- 使用 [TestApplicationFactory](Geex.Tests/TestApplicationFactory.cs) 时, 执行者应先读 [IntegrationTestDataCleaner](Geex.Tests/IntegrationTestDataCleaner.cs), 按输出目录的 `appsettings.json`/`appsettings.Test.json`/环境变量的顺序核对生效配置.
+- 当 `PIMS_TEST_DATABASE` 为 `pims-flow-api` 时, 清理器跳过下表操作, 执行者应确认资源由 PIMS 固定执行器准备和回收.
+- 对启用该清理器的其他配置, 启动宿主前, 执行者须确认下表中适用的目标和清理权限.
+
+| 清理器的操作 | 执行者须确认的范围 |
+| --- | --- |
+| 删除 MongoDB 库 | 实际实例/库名和删库权限 |
+| 清空 Redis 逻辑库 | 实际实例/库号和清空权限 |
+| 递归删除 Blob 目录 | 目录绝对路径和递归删除权限 |
+
+- 使用独立工厂或直接创建客户端时, 执行者应另查连接和清理路径.
+- 使用[审批工厂](Geex.Tests/FeatureTests/ApprovalFlowLifecycle.Tests.cs)时, 执行者应核对其独立的 MongoDB 和 Redis 配置.
+- 运行[事务用例](Geex.Tests/FeatureTests/UnitOfWork.Tests.cs)前, 执行者须核对测试宿主数据库内 `SessionTest` 和 `TestEntity` 集合的清理权限.
+- 若无法确认隔离或共享资源的使用及清理授权, 则执行者应暂停相关用例并记录阻塞.
+- 在阻塞期间, 执行者应在已授权范围内继续不依赖该资源的验证.
 
 ## 按行为选择回归
 
 | 受影响行为 | 执行者应核对的入口与覆盖范围 |
 | --- | --- |
-| 关联导航/批量加载 | [MongoDB 查询说明](Geex.MongoDB.Entities/README.md) 和 [隔离执行器](../scripts/testing/test-batchload.ps1). 脚本在隔离容器内从源码快照构建 ORM 与宿主测试, 核对发现与执行的用例. |
-| 动态枚举 | 按 [Enumeration 契约](../docs/enumeration.md) 运行 [动态枚举脚本](../scripts/testing/test-enumeration-dynamic.ps1), 用 `-Executor` 指明实际执行者. 生成常量的编译行为另查生成器. |
+| 关联导航/批量加载 | 按 [MongoDB 查询说明](Geex.MongoDB.Entities/README.md) 用[隔离执行器](../scripts/testing/test-batchload.ps1)从源码快照在隔离容器内构建 ORM 和宿主测试, 核对发现与执行的用例. |
+| 动态枚举 | 按 [Enumeration 契约](../docs/enumeration.md) 运行[动态枚举脚本](../scripts/testing/test-enumeration-dynamic.ps1), 用 `-Executor` 指明实际执行者. |
 | Blob 存储/共享文件 | [Blob 验证脚本](../scripts/testing/test-patch-extraction.ps1) 单独构建 [BlobStorage 测试工程](Geex.Extensions.BlobStorage/tests/Geex.Extensions.BlobStorage.Tests.csproj), 并筛选 Backups 的部分存储回归. |
-| 下载认证/响应 | 在 [Backups 测试工程](Geex.Extensions.Backups/tests/Geex.Extensions.Backups.Tests.csproj) 用 `FullyQualifiedName~DownloadResponseTests` 单独选择[下载回归](Geex.Extensions.Backups/tests/DownloadResponseTests.cs). 该组以回环 HTTP/测试会话/替身查询验证响应, 应用登录及图片预览另从宿主验证. |
-| 备份生命周期 | 按 [Backups 测试说明](Geex.Extensions.Backups/TESTING.md) 和 [执行脚本](../scripts/testing/test-backups.ps1) 选择后端/前端或两端. 发布工作流只运行其中一部分后端用例. |
-| 收藏接口/前端操作 | 按 [Favorites 验证说明](Geex.Extensions.Favorites/README.md) 从本次宿主导出 Schema, 交给 [前端契约测试](../frontend_libs/AGENTS.md) 使用. |
+| 下载认证/响应 | 在 [Backups 测试工程](Geex.Extensions.Backups/tests/Geex.Extensions.Backups.Tests.csproj) 用 `FullyQualifiedName~DownloadResponseTests` 单独选择[下载回归](Geex.Extensions.Backups/tests/DownloadResponseTests.cs), 以回环 HTTP/测试会话/替身查询验证响应. |
+| 备份生命周期 | 按 [Backups 测试说明](Geex.Extensions.Backups/TESTING.md) 和[执行脚本](../scripts/testing/test-backups.ps1)选择后端/前端或两端. 发布工作流仅覆盖部分后端用例. |
+| 收藏接口/前端操作 | 按 [Favorites 验证说明](Geex.Extensions.Favorites/README.md) 从本次宿主导出 Schema, 交给[前端契约测试](../frontend_libs/AGENTS.md)使用. |
+
+- 验证动态枚举生成常量的编译行为时, 执行者应另查生成器.
+- 验证应用登录及图片预览时, 执行者应从实际宿主操作.
 
 ## 两个测试宿主的执行顺序
 
