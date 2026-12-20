@@ -20,7 +20,7 @@ public partial class Payment : Entity<Payment>, ITenantFilteredEntity, IPayment
         uow?.Attach(this);
         ClientSn = clientSn;
         BusinessOrderId = request.BusinessOrderId;
-        Provider = request.Provider ?? (options.UseVirtualTransaction ? PaymentProviderEnum.Virtual : PaymentProviderEnum.Shouqianba);
+        Provider = request.Provider ?? (options.UseVirtualTransaction ? PaymentProviderEnum.Virtual : PaymentProviderEnum.Wechat);
         Channel = request.Channel;
         Status = PaymentStatusEnum.Pending;
         Amount = request.Amount;
@@ -63,7 +63,7 @@ public partial class Payment : Entity<Payment>, ITenantFilteredEntity, IPayment
     {
         if (Status == PaymentStatusEnum.Succeeded)
             return;
-        if (Status != PaymentStatusEnum.Pending && Status != PaymentStatusEnum.Paying)
+        if (Status != PaymentStatusEnum.Pending && Status != PaymentStatusEnum.Paying && Status != PaymentStatusEnum.Closed)
             throw new BusinessException(GeexExceptionType.OnPurpose, message: $"Cannot mark succeeded from status {Status.Name}.");
         Status = PaymentStatusEnum.Succeeded;
         TransactionId = transactionId;

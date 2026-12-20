@@ -51,8 +51,8 @@ public class PaymentHandler :
         var prepay = await provider.CreatePaymentAsync(payment, request.Channel, new PaymentCreateContext
         {
             AuthCode = request.AuthCode,
-            NotifyUrl = _notifyUrlResolver.GetPaymentNotifyUrl(),
-            RefundNotifyUrl = _notifyUrlResolver.GetRefundNotifyUrl(),
+            NotifyUrl = _notifyUrlResolver.GetPaymentNotifyUrl(payment.Provider),
+            RefundNotifyUrl = _notifyUrlResolver.GetRefundNotifyUrl(payment.Provider),
         }, cancellationToken);
         payment.MarkPaying(prepay.PrepayId, prepay.TradeNo);
         prepay.OutTradeNo = payment.ClientSn;
