@@ -34,6 +34,7 @@ describe("sync-module schematic", () => {
 
   for (const [name, ownedFile] of Object.entries({
     identity: "pages/user/list.page.ts",
+    messaging: "pages/admin-messages-list.page.ts",
     "blob-storage": "widgets/upload/geex-upload.widget.ts",
     "backups": "pages/list.page.ts",
     "approval-flows": "pages/edit/edit.page.html",

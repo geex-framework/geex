@@ -117,14 +117,19 @@ export class RoleEditComponent extends RoutedEditComponent<RoleEditComponentPara
     const name = form.value.name;
     const changes = form.getChanges();
     const roleChanged = !id || changes.name !== undefined;
-    if (roleChanged && (this.entity?.isStatic || !this.can(id ? AppPermission.identity_mutation_editRole : AppPermission.identity_mutation_createRole))) return false;
     const permissions = changes.permissions as AppPermission[] | undefined;
-    if (permissions) {
+    const permissionsChanged = permissions !== undefined;
+    if (!roleChanged && !permissionsChanged) {
+      this.msgSrv.info(this.I18N.Geex.editDraft.noChanges);
+      return false;
+    }
+    if (roleChanged && (this.entity?.isStatic || !this.can(id ? AppPermission.identity_mutation_editRole : AppPermission.identity_mutation_createRole))) return false;
+    if (permissionsChanged) {
       if (!this.can(AppPermission.authorization_mutation_authorize)) return false;
       const original = [...(this.entity?.permissions ?? [])].sort();
       if (!await this.confirmPermissions(id || null, name, permissions, original) || form !== this.entityForm) return false;
     }
-    const grants = permissions ? { allowedPermissions: permissions } : {};
+    const grants = permissionsChanged ? { allowedPermissions: permissions } : {};
     if (!id) {
       const request: CreateRoleRequest = { roleName: name, roleCode: name, ...grants };
       const result = await this.mutation.run(createRole, { request }, data => !!data.createRole?.id);
@@ -135,7 +140,7 @@ export class RoleEditComponent extends RoutedEditComponent<RoleEditComponentPara
       const updated = await this.mutation.run(updateRole, { request }, data =>
         data.updateRole?.id === id && data.updateRole.name === name);
       if (!updated) return false;
-    } else if (permissions) {
+    } else if (permissionsChanged) {
       if (!await this.mutation.run(authorize, {
         request: { authorizeTargetType: AuthorizeTargetType.Role, target: id, allowedPermissions: permissions },
       }, data => data.authorize === true)) return false;

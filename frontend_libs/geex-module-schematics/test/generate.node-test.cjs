@@ -125,6 +125,31 @@ async function saveRecord(page) {
   return confirmed;
 }
 
+test("an empty generated edit skips version reads and writes until an editable field changes", async () => {
+  const { page, params, saved } = await productEditor();
+  await page.onRouted(params);
+  assert.equal(await saveRecord(page), true);
+  const events = [];
+  page.I18N.Geex.editDraft = { noChanges: "Nothing changed" };
+  page.msgSrv = { info: text => events.push(text), success: () => events.push("success") };
+  page.apollo.query = () => {
+    events.push("read");
+    return { firstValuePromise: async () => ({ data: { productById: { ...saved, revision: "r1" } } }) };
+  };
+  page.mutation.run = async (_, { request }) => {
+    events.push({ ...request });
+    return { editProduct: { ...saved, ...request } };
+  };
+  page.entityForm.controls.code.value = "create-only";
+  assert.equal(await saveRecord(page), false);
+  assert.deepEqual(events, ["Nothing changed"]);
+  page.entityForm.controls.amount.value = 0;
+  assert.equal(await saveRecord(page), true);
+  assert.deepEqual(events.slice(1), ["read", { id: "1", revision: "r1", amount: 0 }, "success"]);
+  assert.equal(await saveRecord(page), false);
+  assert.deepEqual(events.slice(4), ["Nothing changed"]);
+});
+
 test("only full record access can edit after a confirmed create if navigation was blocked", async () => {
   for (const extra of [[], ["inventory_query_product"], ["inventory_mutation_editProduct"], ["inventory_mutation_editProduct", "inventory_query_product"]]) {
     const { page, params, tree, saved } = await productEditor();
@@ -146,6 +171,7 @@ test("only full record access can edit after a confirmed create if navigation wa
     pending.resolve({ createProduct: saved });
     assert.equal(await saving, true);
     assert.equal(page.entity.id, "1");
+    page.entityForm.controls.name.value = "Second";
     await saveRecord(page);
     assert.deepEqual(reads, canEdit ? ["read"] : []);
     assert.deepEqual(writes.map(([op]) => op), canEdit ? ["create", "edit"] : ["create"]);
@@ -199,6 +225,7 @@ test("a retained editor reads the committed revision only before its next edit",
   params.id = "1";
   await page.onRouted(params);
   stored = { ...stored, revision: "concurrent" };
+  page.entityForm.controls.name.value = "Third";
   await saveRecord(page);
   assert.equal(writes[3][1].revision, "r3", "the first edit uses the routed detail's original version");
   assert.equal(reads.length, 3);

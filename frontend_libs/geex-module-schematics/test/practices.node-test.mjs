@@ -98,7 +98,7 @@ function editorFixture() {
   angular("@angular/compiler");
   const { signal, computed, ViewEncapsulation } = angular("@angular/core");
   const { SFComponent } = angular("@delon/form");
-  const { FormControl, FormGroup, FormArray, Validators } = angular("@angular/forms");
+  const { FormBuilder, FormControl, FormGroup, FormArray, Validators } = angular("@angular/forms");
   const { cloneDeep, isEqual, escape } = angular("lodash-es");
   const shared = {
     AppPermission: new Proxy({}, { get: (_, key) => key }),
@@ -126,7 +126,7 @@ function editorFixture() {
     output: () => ({ emit() {} }),
   });
   const { RoutedEditComponent } = loadEditor(path.join(library, "delon/base/routed-edit.component.base.ts"), shared);
-  return { ...shared, EditPageLayoutComponent, RoutedEditComponent, SFComponent };
+  return { ...shared, EditPageLayoutComponent, RoutedEditComponent, SFComponent, FormBuilder };
 }
 
 function submitEditor(page) {
@@ -146,6 +146,34 @@ function changeField(control, value) {
   control.setValue(value);
   control.markAsDirty();
 }
+
+const { geexI18nPacks } = loadEditor(path.join(libs, "geex-angular/src/i18n/geex-i18n-packs.ts"), {});
+
+test("message edit keeps normalized empty changes open and accepts a subsequent edit", async () => {
+  const fixture = editorFixture();
+  const events = [];
+  const { MessagingAdminListPage } = loadEditor(path.join(templates, "messaging/pages/admin-messages-list.page.ts"), {
+    ...fixture, viewChild: { required: () => () => ({}) },
+    RoutedListComponent: class { fb = new fixture.FormBuilder(); },
+    geex: { messaging: { editMessage: input => { events.push({ ...input }); return true; } } },
+  });
+  let dialog;
+  const page = Object.assign(new MessagingAdminListPage(), {
+    I18N: { ...geexI18nPacks["en-us"], Messaging: {} },
+    mutation: { openForm: options => { dialog = options; }, run: (execute, confirm) => confirm(execute()) },
+    msgSrv: { info: text => events.push(text), success: () => events.push("success") },
+    refresh: () => events.push("refresh"),
+  });
+  page.openEdit({ id: "m", title: "Message", severity: "Warn" });
+  changeField(dialog.form.controls.text, " Message ");
+  assert.equal(await dialog.submit(), false);
+  assert.deepEqual(events, ["No changes to save."]);
+  assert.equal(dialog.form.dirty, true);
+  assert.equal(dialog.form.value.text, " Message ");
+  changeField(dialog.form.controls.severity, "Info");
+  assert.equal(await dialog.submit(), true);
+  assert.deepEqual(events.slice(1), [{ id: "m", severity: "Info" }, "success", "refresh"]);
+});
 
 async function checkOrgOptions(file) {
   const angular = createRequire(path.join(libs, "geex-angular/package.json"));
@@ -1190,6 +1218,33 @@ function checkAdminPages(root, platform = false) {
     }
   });
 
+  test(prefix + " keeps an unchanged organization open until a rename succeeds", async () => {
+    const events = [];
+    const { OrgEditModalComponent } = loadEditor(file("identity/components/modals/org-edit-modal.component.ts"), {
+      ...editorFixture(), Input: () => () => {}, updateOrg: "updateOrg",
+      GEEX_I18N: { ...geexI18nPacks["en-us"], Identity: { org: {} } },
+      NzMessageService: { info: message => events.push(message) },
+      ModalComponentBase: class {
+        configureForm(options) { this.options = options; }
+        success(value) { events.push(value); }
+      },
+    });
+    const page = Object.assign(new OrgEditModalComponent(), {
+      org: { id: "o", code: "A", name: "Branch" },
+      notify: { success: () => events.push("success"), error: () => events.push("error") },
+      mutation: { pending: () => false, run(action, { request }, confirm) {
+        events.push({ ...request });
+        return confirm({ [action]: { id: "o" } });
+      } },
+    });
+    page.ngOnInit();
+    await page.options.save();
+    assert.deepEqual(events, ["No changes to save."]);
+    page.org.name = "New";
+    await page.options.save();
+    assert.deepEqual(events.slice(1), [{ id: "o", name: "New" }, true, "success"]);
+  });
+
   test(prefix + " creates a child organization from its full code without a parent input", async () => {
     const requests = [];
     const fixture = editorFixture();
@@ -1294,6 +1349,43 @@ function checkAdminPages(root, platform = false) {
     return { page, calls, accept: () => { allowGrant = true; } };
   };
 
+  for (const reverted of [false, true]) {
+    test(prefix + " keeps the role editor open for " + (reverted ? "reverted" : "untouched") + " changes", async () => {
+      const { page, calls } = await roleEditor({ id: "r", name: "Operators", permissions: ["Read"] });
+      const events = [];
+      page.msgSrv = { info: text => events.push(text), success: () => events.push("success") };
+      page.confirmPermissions = async () => { events.push("preview"); return true; };
+      page.lists = { originKey: "/roles", saved: { next: () => events.push("refresh") } };
+      page.beforeOnRouted();
+      page.tabs.closeCurrent = () => events.push("close");
+      const form = page.entityForm;
+      if (reverted) {
+        changeField(form.controls.name, "Temp");
+        changeField(form.controls.name, "Operators");
+        changeField(form.controls.permissions, []);
+        changeField(form.controls.permissions, ["Read"]);
+      }
+      const { I18N, currentDictionary } = loadEditor(path.join(libs, "geex-angular/src/i18n/geex-i18n-dictionary.ts"),
+        { geexI18nPacks, signal: editorFixture().signal });
+      const identity = page.I18N.Identity;
+      page.I18N = I18N;
+      currentDictionary.set({ ...geexI18nPacks["zh-cn"], Identity: identity });
+      await submitEditor(page);
+      assert.deepEqual(calls, []);
+      assert.deepEqual(events, ["没有需要保存的更改."]);
+      assert.equal(page.entityForm, form);
+      assert.equal(page.dirty, reverted);
+      assert.equal(page.saving, false);
+      currentDictionary.set({ ...geexI18nPacks["en-us"], Identity: identity });
+      assert.equal(await page.save(form), false);
+      assert.deepEqual(events, ["没有需要保存的更改.", "No changes to save."]);
+      changeField(form.controls.name, "New");
+      await submitEditor(page);
+      assert.deepEqual(calls, [["update", { id: "r", name: "New" }]]);
+      assert.deepEqual(events.slice(2), ["success", "refresh", "close"]);
+    });
+  }
+
   test(prefix + " protects built-in role names while allowing separate grants", async () => {
     const { page, calls, accept } = await roleEditor({ id: "r", name: "System", isStatic: true, permissions: ["Read"] });
     page.can = key => key === "authorization_mutation_authorize";
@@ -1363,7 +1455,7 @@ function checkAdminPages(root, platform = false) {
 
   const roleList = () => {
     const { RoleListComponent } = loadEditor(file("identity/pages/role/list.page.ts", "identity/role/pages/role-list.page.ts"), {
-      ...editorFixture(), computed: fn => fn, updateRole: "update", RoutedListComponent: class {
+      ...editorFixture(), computed: fn => fn, updateRole: "update", deleteRole: "delete", RoutedListComponent: class {
         I18N = {
           Identity: { role: { active: "on", inactive: "off", confirmEnable: "Enable {name}", confirmDisable: "Disable {name}" }, user: {} },
           Common: { list: {}, action: { enable: "enable", disable: "disable" }, message: {} }, Geex: { cancel: "cancel" },
@@ -1387,6 +1479,30 @@ function checkAdminPages(root, platform = false) {
     return { page, dialogs, calls, actions, status: columns.find(column => column.index === "isEnabled"),
       buttons: actions.buttons.filter(button => ["enable", "disable"].includes(button.text)) };
   };
+
+  test(prefix + " validates target roles before delegating a single or selected delete", async () => {
+    const { page, calls } = roleList();
+    const item = { id: "r", name: "A$&" };
+    const system = { id: "s", isStatic: true };
+    const selection = [item, system];
+    page.can = permission => permission === "identity_mutation_deleteRole";
+    Object.assign(page.I18N.Identity.role, { staticDelete: "blocked", confirmDelete: "Delete {name}", confirmBatchDelete: "Delete selected" });
+    page.msgSrv.warning = text => calls.push(text);
+    page.selectedData = () => selection;
+    page.batchOperation = async (document, confirmed, { title, rows }) => {
+      calls.push([document, title, rows?.map(row => row.id).join()]);
+      assert.equal(confirmed({ deleteRole: false }), false);
+      return confirmed({ deleteRole: true });
+    };
+    assert.equal(await page.batchDelete(), false);
+    assert.equal(await page.batchDelete(system), false);
+    assert.deepEqual(calls, ["blocked", "blocked"]);
+    assert.deepEqual(selection, [item, system]);
+    assert.equal(await page.batchDelete(item), true);
+    selection.pop();
+    assert.equal(await page.batchDelete(), true);
+    assert.deepEqual(calls.slice(2), [["delete", "Delete A$&", "r"], ["delete", "Delete selected", undefined]]);
+  });
 
   test(prefix + " confirms role activation and deactivation separately, then refreshes verified state", async () => {
     for (const isEnabled of [true, false]) {
@@ -1443,6 +1559,36 @@ function checkAdminPages(root, platform = false) {
     page.response = { ...role, isEnabled: true };
     assert.equal(await confirm(), true);
     assert.deepEqual(calls.slice(-2), ["success", "refresh"]);
+  });
+
+  test(prefix + " ignores empty user changes after assignment filtering and preserves the baseline", async () => {
+    let render;
+    const { UserEditPage } = loadEditor(file("identity/pages/user/edit.page.ts", "identity/user/pages/user-edit.page.ts"), {
+      ...editorFixture(), afterNextRender: fn => { render = fn; }, OrgTypeEnum: {}, geex: {}, userById: "user",
+    });
+    const page = new UserEditPage();
+    const account = { id: "u1", username: "first", email: "first@example.com", orgCodes: ["A"], roleIds: ["r"] };
+    page.can = key => ["identity_query_users", "identity_mutation_editUser"].includes(key);
+    page.params.set({ id: account.id });
+    page.apollo = { query: ({ query }) => ({ firstValuePromise: async () => ({ data:
+      query === "user" ? { users: { items: [account] } } : { userHandoverItems: [] },
+    }) }) };
+    await page.onRouted(page.params());
+    page.sf = { validator: () => true, valid: true, value: { ...page.createOrEditRequest() } };
+    render();
+    const events = [];
+    page.I18N.Geex = geexI18nPacks["en-us"].Geex;
+    page.msgSrv = { info: text => events.push(text), success: () => events.push("success") };
+    page.mutation = { run: (_, { request }) => { events.push({ ...request }); return { editUser: account }; } };
+    Object.assign(page.sf.value, { roleIds: [], orgCodes: [] });
+    page.userChanged();
+    await submitEditor(page);
+    assert.deepEqual(events, ["No changes to save."]);
+    assert.equal(page.dirty, true);
+    assert.deepEqual({ ...page.entityForm.getChanges(input => input.fields) }, { roleIds: [], orgCodes: [] });
+    page.sf.value.email = "";
+    await submitEditor(page);
+    assert.deepEqual(events.slice(1), [{ id: account.id, email: null }, "success"]);
   });
 
   test(prefix + " keeps an existing username read-only and omits it from edit requests", async () => {

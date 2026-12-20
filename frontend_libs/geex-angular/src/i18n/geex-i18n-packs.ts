@@ -63,6 +63,7 @@ const zhCN = {
       },
     },
     editDraft: {
+      noChanges: "没有需要保存的更改.",
       saving: "正在保存, 请稍候.",
       currentPage: "当前页面",
       unsavedTitle: "{page}有尚未保存的更改",
@@ -138,6 +139,7 @@ const enUS: typeof zhCN = {
       },
     },
     editDraft: {
+      noChanges: "No changes to save.",
       saving: "Saving changes. Please wait.",
       currentPage: "This page",
       unsavedTitle: "{page} has unsaved changes",

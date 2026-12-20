@@ -65,7 +65,7 @@ In 11.0, migrate `provideGeex` calls to `provideGeexCommon`. Register HTTP, loca
 
 `ListPageLayoutComponent` 通过 `I18N.Geex.pagination` 显示分页范围和总数. 直接使用 Delon `st` 时, 通过 `[page]="{ total: I18N.Geex.pagination }"` 绑定当前词条. 分页文案保留 Delon 规定的 `{{range[0]}}` / `{{range[1]}}` / `{{total}}` 占位符.
 
-在 V11 中, 列表调用 `batchOperation(document, confirmed, { title, rows })`, 独立操作调用 `GeexMutation.confirmBatch(rows, document, confirmed, title)`. 两个入口接收以 `{ ids }` 为变量的操作文档. 删除原调用中的操作名和备注参数. 若操作需要审批状态判断或备注, 则所属模块应使用自己的操作输入和 `GeexMutation.run` 提交. `GeexMutation.confirmBatch` 的标题接收纯文本. 插入记录名时使用 `labels.confirmDelete.replace("{name}", () => item.name)`, 由组件统一转义标题中的特殊字符.
+[批量操作](#batch-operations-in-v11)的确认标题接收纯文本. 插入记录名时使用 `labels.confirmDelete.replace("{name}", () => item.name)`, 由组件统一转义标题中的特殊字符.
 
 框架随包提供 `Geex` 下的中英文默认值, 包括草稿/会话/批量操作和 HTTP 提示. 宿主可在对应语言包中仅覆盖所需的键. 例如下列配置只改中文保存提示, 其余词条继续使用默认值.
 
@@ -100,12 +100,19 @@ const editable = (value: FormValue) => ({
 // Inside a RoutedEditComponent
 readonly save = async (form: GeexTypedFormGroup<FormValue>): Promise<boolean> => {
   const id = this.entity!.id;
-  const request = { id, ...form.getChanges(editable) };
+  const changes = form.getChanges(editable);
+  if (!Object.keys(changes).length) {
+    this.msgSrv.info(this.I18N.Geex.editDraft.noChanges);
+    return false;
+  }
+  const request = { id, ...changes };
   return !!await this.mutation.run(editItem, { request }, data => data.editItem?.id === id);
 };
 ```
 
 Omitted or `undefined` fields stay unchanged. Use `null` for a clearable scalar, `[]` for an empty collection and literal `false` or `0` to set those values. Use `changedFields(original, current)` for two plain objects outside a form.
+
+For partial updates, check the normalized changes after filtering out fields the user cannot edit and before adding `id` or `revision`. If the result is empty, the editor should show `I18N.Geex.editDraft.noChanges` once and stop before any permission preview, version lookup or mutation. Return `false` from a routed save or an `openForm` submit callback. In a `configureForm` callback, return without calling `success()`. The editor stays open with its input, baseline and dirty state intact. Creation and actions that submit a complete form follow their own contracts.
 
 In V11, bind the editable fields with `[form]`, pass the save function through `[saveAction]` and handle navigation in `(saved)`. Use the same boolean result for creation and editing. Save the ID from a confirmed creation before returning `true`. If navigation is cancelled, a subsequent save requires edit access and targets the same record.
 
@@ -123,17 +130,34 @@ Use `mutation.openForm({ nzTitle, nzContent, form, submit })` for a reactive tem
 
 While `submit` is running, the dialog locks input and ignores cancellation and repeated submissions. Await the refresh in the callback if the original selection must remain fixed until refresh finishes. A component dialog gets the same protection from `configureForm`. Route any form submission through `nzModalRef.triggerOk()` to use its validation and save handler. For a custom multi-step dialog, bind the editable content's `inert` property and guard all close actions with the same pending state.
 
-The former string-based batch API has been removed. Use a generated document with `ids` and optionally `remark`. A single row and the current selection share the same mutation and confirmation rule.
+### Batch operations in V11
+
+| Previous usage | V11 migration |
+| --- | --- |
+| Override `filterBatchIds` | Validate the target rows in the module's action before opening the confirmation dialog. The module owns rules such as approval state and protected roles. |
+| Call `batchOperation("delete", "Role")` | Pass the generated document, a result check and a required plain-text `title` to `batchOperation`. |
+| Supply a remark or other business input | Define the typed operation in the module and submit it through `this.mutation.run` after business validation and confirmation. |
+
+Both the list's `batchOperation(document, confirmed, { title, rows })` and the standalone `this.mutation.confirmBatch(rows, document, confirmed, title)` send only `{ ids }`. They reject an empty selection or a missing ID and deduplicate IDs before submitting. The list adds the selection count and scope when `rows` is omitted. Pass `[item]` for a single row.
+
+In a routed role list, use the same action for the row button and the selection toolbar. If the selection includes a built-in role, the action should explain why the whole selection is blocked.
 
 ```ts
-delete(row?: RoleBrief) {
+batchDelete(item?: RoleBrief): Promise<boolean> {
+  const labels = this.I18N.Identity.role;
+  const rows = item ? [item] : this.selectedData();
+  if (rows.some(role => role.isStatic)) {
+    this.msgSrv.warning(labels.staticDelete);
+    return Promise.resolve(false);
+  }
   return this.batchOperation(deleteRole, data => data.deleteRole === true, {
-    rows: row ? [row] : undefined,
+    rows: item ? [item] : undefined,
+    title: item ? labels.confirmDelete.replace("{name}", () => item.name) : labels.confirmBatchDelete,
   });
 }
 ```
 
-For mutations that report an affected count, confirm with `(data, count) => Number(data.deleteTodoItem) === count`. A cancelled dialog or an unconfirmed result preserves the selection. A confirmed operation clears the selection and refreshes the list.
+For mutations that report an affected count, compare it with the number of unique IDs using `(data, count) => Number(data.deleteTodoItem) === count`. A cancelled dialog or an unconfirmed result preserves the selection. On confirmation, `batchOperation` clears the selection, shows success and refreshes the list. Standalone callers handle their own success feedback and refresh.
 
 ## Routed lists and editors in 11.0.0
 
@@ -248,7 +272,17 @@ After UI initialization, `geex.ui.isMobile()` reads the initial viewport and fol
 | `rison` | Query-param encoding |
 | `GEEX_*` tokens | Host i18n / permission / HTTP injection |
 
-Override: subclass `protected` hooks (`handleRouteReload`, `onTableSort`, `filterBatchIds`, `afterClose`, `getNodeKey`, ...). No Page-Token ladder.
+Implement `loadPage` on each routed list. Override the other protected methods only when the default behavior needs to change. See [batch operations](#batch-operations-in-v11) for per-operation validation.
+
+| Base class | Protected method | Purpose |
+| --- | --- | --- |
+| `RoutedComponent` | `handleRouteReload()` | Customize route reloads. |
+| `RoutedListComponent` | `loadPage(params)` (abstract) | Return the requested page and total count. |
+| `RoutedListComponent` | `onTableCheckbox(args)` | Reconcile visible checkboxes with the selection. |
+| `RoutedListComponent` | `onTablePage(args)` | Handle changes to the page or page size. |
+| `RoutedListComponent` | `onTableSort(args)` | Apply the table's sort order. |
+| `ModalComponentBase` | `afterClose(result)` | React to a component dialog closing. |
+| `TreeTableComponentBase` | `getNodeKey(node)` | Identify a tree node. |
 
 ### Extension contracts in 11.0
 

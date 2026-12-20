@@ -72,6 +72,8 @@ Favorites contributes translations for the shared favorites components in the pe
 
 ## 内置模块升级
 
+- 升级 `identity` 和 `messaging` 时, 将宿主的 Angular 库更新到含 `Geex.editDraft.noChanges` 的配套版本. 对照[差量保存示例](../geex-angular/README.md#saving-and-confirming-changes-in-1100)合并已安装的角色/用户/组织/消息编辑代码. 角色按名称与权限差量判断, 用户先排除无权分配的组织和角色, 组织比较名称, 消息先去除正文首尾空白. 若无可提交的更改, 则页面或弹窗应提示并保留当前输入. `sync` 默认保留宿主已有文件.
+- 升级自定义列表时, 按 [V11 批量操作](../geex-angular/README.md#batch-operations-in-v11)将业务校验移到单行和多选共用的操作方法. 对照[角色列表](files/extensions/identity/pages/role/list.page.ts)提供单行和批量确认标题.
 - 在 `authentication` 的注册页输入手机号和短信验证码, 邮箱为可选联系信息. 注册和认证都成功后, 页面沿用登录页的 OAuth 授权码流程. 已安装模块升级时, 将旧锁屏入口改为退出登录, 移除 `lock` 和 `register-result` 子路由及对应页面. 检查本地定制后再清理文件, `sync` 会保留宿主已有源码.
 - `settings` 列表沿用宿主登录限制. 删除菜单上已失效的 `settings_query_settings` 字符串. 编辑按钮和两条编辑路由使用生成的 `AppPermission.settings_mutation_editSetting`.
 - `approval-flows` 的流程分类页通过原生 `FormControl` 绑定分类列表, 在 `saveAction` 中验证并提交完整列表. 路由通过 `canLeaveGeexEdit` 检查未保存的表单输入.
@@ -129,8 +131,10 @@ pnpm --dir client/admin/ClientApp geex generate contracts/inventory.json
 
 若编辑目标已不存在, 则生成的编辑方法抛出 `GeexExceptionType.NotFound` 对应的 `BusinessException`. 已生成的模块在 `Gql/<Entity>.Mutation.cs` 中按 ID 查询记录, 在调用实体的 `Edit` 前处理空结果.
 
-首次编辑提交详情加载时的 `revision`. 创建和编辑的响应可能早于事务提交, 其中的版本可能为空或仍是旧值. 写入成功后页面保留返回的记录和 ID. 只有留在同一页再次保存时, 才按 ID 跳过缓存读取最新详情. 若记录与上次写入返回的详情在版本以外的字段上保持一致, 页面才使用回读的版本继续编辑. 正常保存并退出无需额外查询权限.
+生成页在编辑权限检查后调用 `form.getChanges(editable)`. 若差量为空, 则保存函数应提示 `I18N.Geex.editDraft.noChanges` 并返回 `false`. 此时保留下一次实际编辑所需的版本回读标记. 创建操作仍使用创建契约.
+
+首次编辑提交详情加载时的 `revision`. 创建和编辑的响应可能早于事务提交, 其中的版本可能为空或仍是旧值. 写入成功后页面保留返回的记录和 ID. 只有留在同一页再次提交有效差量时, 才按 ID 跳过缓存读取最新详情. 若记录与上次写入返回的详情在版本以外的字段上保持一致, 页面才使用回读的版本继续编辑. 正常保存并退出无需额外查询权限.
 
 若回读失败/记录不存在/版本为空, 则页面保留表单输入并停止提交. 核实查询权限和记录状态后可在当前页重试. 若回读的字段已变化或服务端返回 HTTP 409, 则页面保留输入并提示冲突. 请另开详情核对最新记录后再合并修改.
 
-已生成模块的 `pages/edit.page.ts` 在字段区段外由项目维护. 升级时对照新生成的页面, 在 `showRecord` 标记待回读的版本, 在编辑和其他带版本的业务动作前调用 `revisionFor`. 生成器不会为已有集合补写版本值.
+已生成模块的 `pages/edit.page.ts` 在字段区段外由项目维护. 升级时对照新生成的页面, 在 `showRecord` 标记待回读的版本. 在编辑分支中先检查差量, 再调用 `revisionFor`, 用同一份差量和 `id`/`revision` 组装请求. 其他带版本的业务动作仍按各自的契约调用 `revisionFor`. 生成器不会为已有集合补写版本值.

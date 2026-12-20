@@ -238,6 +238,10 @@ export class UserEditPage extends RoutedEditComponent<{ id?: string }, { id: str
     if (!this.can(AppPermission.identity_mutation_assignRoles)) delete fields.roleIds;
     if (id) {
       if (!this.canEditRecord) return false;
+      if (!Object.keys(fields).length) {
+        this.msgSrv.info(this.I18N.Geex.editDraft.noChanges);
+        return false;
+      }
       const request: EditUserRequest = { id, ...fields };
       if (!await this.mutation.run(editUser, { request }, data => data.editUser?.id === id)) return false;
       this.msgSrv.success(this.I18N.Identity.user.updateSuccess);

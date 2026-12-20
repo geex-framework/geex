@@ -81,9 +81,9 @@ v11 完整项目模板随仓库提供后端/数据访问/GraphQL/授权/管理�
 
 - 编辑用户/角色/组织/消息时, 用 `HotChocolate.Optional<T?>` 表达可省略的字段. 当调用方省略字段时, 实体保留原值. 可清空的标量接受 `null`, 集合用 `[]` 清空. 非空字段和集合显式传入 `null` 时返回校验错误. GraphQL 将业务校验异常 `ValidationFailed` 映射到 HTTP 400 和 `errors[].extensions.code` 中的 `VALIDATION_ERROR`. `false` 和 `0` 是有效输入. 创建/整项替换和独立指令沿用各自的业务契约.
 - 角色和组织的多参数更新分别改为 `IRole.UpdateRole(UpdateRoleRequest request)` 和 `IOrg.UpdateOrg(UpdateOrgRequest request)`. 组织名称或类型变化由实体触发提交后的缓存刷新. 迁移项目时检查调用方, 从更新后的宿主 Schema 重新生成操作类型.
-- 当管理端提交 Mutation 时, Apollo 默认拒绝带 GraphQL 错误的结果. 将字符串批量调用迁移到[类型化操作与业务确认](frontend_libs/geex-angular/README.md#saving-and-confirming-changes-in-1100), 并核对[模块注册表和模板名称](frontend_libs/geex-module-schematics/README.md).
+- 当管理端提交 Mutation 时, Apollo 默认拒绝带 GraphQL 错误的结果. 将字符串批量调用和 `filterBatchIds` 重写迁移到[类型化批量操作与模块校验](frontend_libs/geex-angular/README.md#batch-operations-in-v11), 并核对[模块注册表和模板名称](frontend_libs/geex-module-schematics/README.md).
 - 新增业务模块时, 使用 [`geex generate`](frontend_libs/geex-module-schematics/README.md) 生成创建/编辑/查询和权限契约. 追加字段沿用同一命令. [采购订单夹具](scripts/testing/fixtures/purchase-order/README.md) 演示在隔离宿主中扩展示例.
-- 列表筛选使用 `search()`, 查询完成后通过 `setPage(params, page)` 更新分页和选中项. 独立编辑页分别声明详情与表单类型. 由 `EditPageLayoutComponent` 接收表单和保存函数, 按 `form.dirty` 保护未保存输入, 用 `form.getChanges()` 生成编辑差量. [页面基类](frontend_libs/geex-angular/README.md#routed-lists-and-editors-in-1100)
+- [路由列表](frontend_libs/geex-angular/README.md#routed-lists-and-editors-in-1100)使用 `search()` 提交筛选, 实现 `loadPage(params)` 返回分页数据. 独立编辑页分别声明详情与表单类型. 由 `EditPageLayoutComponent` 接收表单和保存函数, 按 `form.dirty` 保护未保存输入, 用 `form.getChanges()` 生成[编辑差量](frontend_libs/geex-angular/README.md#saving-and-confirming-changes-in-1100). 若无可提交的更改, 则编辑页应提示并留在原页.
 - GraphQL 递归检查已传入的子对象和列表元素上的 `[Validate]` 规则. 父字段无需重复标注. 若第二个成员的邮箱不符合规则, 则 `errors[].extensions.fieldPath` 指向 `argument 'input'.members[1].email`. 可选子对象省略时跳过子字段检查.
 - 泛型校验按输入的实际数值类型或列表元素类型绑定. 省略可选参数时采用规则工厂的默认值. 例如 `[Validate(nameof(ValidateRule.Range), [1, 10])]` 可分别校验整数和小数. `ValidateRule.ChinesePhone()` 与 `ChinesePhoneNumberType` 都要求 11 位 ASCII 数字和有效号段.
 - `GEEX011` 以 Info 提示直接使用 `Optional<T>.Value` 覆盖属性的写法. CodeFix 加上 `HasValue` 条件, 显式置空的校验仍由业务操作处理.

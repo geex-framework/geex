@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "path";
 import { fileURLToPath } from "node:url";
+import ts from "typescript";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const srcRoot = path.resolve(__dirname, "..");
@@ -35,6 +36,57 @@ describe("delon core boundary", () => {
 });
 
 describe("delon override hooks", () => {
+  it("documents only supported override hooks in the Delon surface", () => {
+    const readme = fs.readFileSync(path.join(srcRoot, "../README.md"), "utf8");
+    const surface = readme.split("## Delon surface")[1].split("### Extension contracts")[0];
+    assert.doesNotMatch(surface, /filterBatchIds/);
+    const file = path.join(srcRoot, "../dist/index.d.ts");
+    const declarations = ts.createSourceFile(file, fs.readFileSync(file, "utf8"), ts.ScriptTarget.Latest);
+    const classes = declarations.statements.filter(ts.isClassDeclaration);
+    const hooks = [...surface.matchAll(/^\| `(\w+)` \| `(\w+)\(/gm)];
+    assert.ok(hooks.length, "missing protected methods table");
+    for (const [, owner, hook] of hooks) {
+      const base = classes.find(node => node.name?.text === owner);
+      assert.ok(base?.members.some(member => ts.isMethodDeclaration(member) && member.name.text === hook &&
+        member.modifiers?.some(modifier => modifier.kind === ts.SyntaxKind.ProtectedKeyword)), owner + "." + hook);
+    }
+  });
+
+  it("type-checks the shipped edit and batch examples against the public entry point", () => {
+    const readme = fs.readFileSync(path.join(srcRoot, "../dist/README.md"), "utf8").replaceAll("\r\n", "\n");
+    assert.equal(readme, fs.readFileSync(path.join(srcRoot, "../README.md"), "utf8").replaceAll("\r\n", "\n"));
+    const examples = [...readme.matchAll(/```ts\n([\s\S]*?)\n```/g)].map(match => match[1]);
+    const save = examples.find(code => code.includes("form.getChanges(editable)"));
+    const batch = examples.find(code => code.includes("this.batchOperation(deleteRole"));
+    assert.ok(save && batch);
+    const [fields, action] = save.split("// Inside a RoutedEditComponent");
+    assert.ok(action);
+    const consumer = `
+      import { RoutedEditComponent, RoutedListComponent, type GeexTypedFormGroup } from "@geexcode/geex-angular";
+      import type { TypedDocumentNode } from "apollo-angular";
+      type RoleBrief = { id: string; name: string; isStatic: boolean };
+      declare const deleteRole: TypedDocumentNode<{ deleteRole?: boolean | null }, { ids: string[] }>;
+      declare module "@geexcode/geex-angular" {
+        interface GeexI18n { Identity: { role: { staticDelete: string; confirmDelete: string; confirmBatchDelete: string } } }
+      }
+      abstract class Roles extends RoutedListComponent<{ pi: number }, RoleBrief> { ${batch} }
+      declare const editItem: TypedDocumentNode<{ editItem?: { id: string } }, {
+        request: { id: string; name?: string; description?: string | null }
+      }>;
+      ${fields}
+      abstract class Editor extends RoutedEditComponent<{ id: string }, { id: string }, FormValue> { ${action} }
+    `;
+    const file = path.join(srcRoot, "readme-consumer.ts");
+    const options = { strict: true, skipLibCheck: true, noEmit: true, types: [], target: ts.ScriptTarget.ES2022,
+      module: ts.ModuleKind.ESNext, moduleResolution: ts.ModuleResolutionKind.Bundler };
+    const host = ts.createCompilerHost(options);
+    const read = host.readFile;
+    host.readFile = name => path.resolve(name) === file ? consumer : read(name);
+    const program = ts.createProgram([file], options, host);
+    const errors = ts.getPreEmitDiagnostics(program);
+    assert.equal(errors.length, 0, ts.formatDiagnostics(errors, host));
+  });
+
   it("RoutedComponent exposes reload / form / decode hooks", () => {
     const src = fs.readFileSync(path.join(__dirname, "base/routed.component.base.ts"), "utf8");
     assert.match(src, /handleRouteReload/);

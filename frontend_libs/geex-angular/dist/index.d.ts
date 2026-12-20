@@ -366,6 +366,7 @@ declare const geexI18nPacks: {
                 };
             };
             editDraft: {
+                noChanges: string;
                 saving: string;
                 currentPage: string;
                 unsavedTitle: string;
@@ -444,6 +445,7 @@ declare const geexI18nPacks: {
                 };
             };
             editDraft: {
+                noChanges: string;
                 saving: string;
                 currentPage: string;
                 unsavedTitle: string;

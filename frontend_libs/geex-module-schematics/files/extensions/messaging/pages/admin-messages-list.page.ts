@@ -98,7 +98,10 @@ export class MessagingAdminListPage extends RoutedListComponent<Params, Messagin
       submit: async () => {
         const { text, severity } = this.createForm.getRawValue();
         const changes = changedFields(original, { text: text.trim(), severity });
-        if (!Object.keys(changes).length) return true;
+        if (!Object.keys(changes).length) {
+          this.msgSrv.info(this.I18N.Geex.editDraft.noChanges);
+          return false;
+        }
         if (!(await this.mutation.run(() => geex.messaging.editMessage({ id: item.id, ...changes }), ok => ok === true))) return false;
         this.msgSrv.success(this.I18N.Messaging.editSuccess);
         await this.refresh();

@@ -224,15 +224,23 @@ function pickModuleI18n(locale) { return {}; }`;
     assert.equal(forced.exists("src/app/modules/identity/index.ts"), true);
   });
 
-  it("uses the installed template and host version to add required packages", async () => {
-    const runner = new SchematicTestRunner("geex-module-schematics", collectionPath);
-    const app = createAppTree();
-    app.create("package.json", JSON.stringify({ dependencies: { "@geexcode/geex-angular": "11.0.0" } }));
-    const added = await runner.runSchematic("add-module", { name: "blob-storage", path: "src/app/modules" }, app);
-    const deps = JSON.parse(added.read("package.json").toString("utf8")).dependencies;
-    assert.equal(deps["@geexcode/geex-extensions-blob-storage"], "11.0.0");
-    assert.equal(deps["@geexcode/geex-extensions-payments"], undefined);
-  });
+  for (const [name, related] of Object.entries({
+    "blob-storage": [],
+    identity: ["authentication", "favorites", "messaging"],
+    messaging: ["authentication"],
+  })) {
+    it(`uses the host version for ${name} and its required packages`, async () => {
+      const runner = new SchematicTestRunner("geex-module-schematics", collectionPath);
+      const app = createAppTree();
+      app.create("package.json", JSON.stringify({ dependencies: { "@geexcode/geex-angular": "11.0.0" } }));
+      const added = await runner.runSchematic("add-module", { name, path: "src/app/modules" }, app);
+      const deps = JSON.parse(added.readText("package.json")).dependencies;
+      for (const dependency of [name, ...related]) {
+        assert.equal(deps["@geexcode/geex-extensions-" + dependency], "11.0.0");
+      }
+      assert.equal(deps["@geexcode/geex-extensions-payments"], undefined);
+    });
+  }
 
   it("installs favorites translations and dependency without a route or menu", async () => {
     const runner = new SchematicTestRunner("geex-module-schematics", collectionPath);
@@ -380,10 +388,14 @@ function pickModuleI18n(language) { return { Settings: settings.i18n[language] }
       "identity.routes.ts",
       "widgets/org-tree/org-tree-select.widget.ts",
       "pages/user/list.page.ts",
+      "pages/user/edit.page.ts",
+      "pages/role/edit.page.ts",
       "pages/user/user.routes.ts",
       "graphql/user.operations.gql.ts",
       "components/modals/add-user-modal.component.ts",
+      "components/modals/org-edit-modal.component.ts",
     ],
+    messaging: ["messaging.routes.ts", "pages/admin-messages-list.page.ts"],
     "blob-storage": [
       "blob-storage.routes.ts",
       "pages/list/list.page.ts",

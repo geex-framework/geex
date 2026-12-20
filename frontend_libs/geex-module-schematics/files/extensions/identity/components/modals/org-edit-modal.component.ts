@@ -1,12 +1,11 @@
-import { GeexMutation, changedFields } from "@geexcode/geex-angular";
+import { GEEX_I18N, GeexMutation, ModalComponentBase, changedFields } from "@geexcode/geex-angular";
 import { Component, OnInit, Input, inject } from "@angular/core";
+import { NzMessageService } from "ng-zorro-antd/message";
 import { NzNotificationService } from "ng-zorro-antd/notification";
-import { GEEX_I18N } from "@geexcode/geex-angular";
 
 import type { CreateOrgRequest } from "@/gql";
 import { createOrg as CreateOrgGql, updateOrg as UpdateOrgGql } from "@/modules/identity/graphql/org.operations.gql";
 
-import { ModalComponentBase } from "@geexcode/geex-angular";
 import { SharedModule } from "@/shared/shared.module";
 
 @Component({
@@ -42,6 +41,7 @@ export class OrgEditModalComponent extends ModalComponentBase implements OnInit 
     return !!this.org?.id;
   }
 
+  private readonly msgSrv = inject(NzMessageService);
   private notify = inject(NzNotificationService);
 
   private originalName?: string;
@@ -71,9 +71,14 @@ export class OrgEditModalComponent extends ModalComponentBase implements OnInit 
     if (!this.valid || this.mutation.pending()) return;
     try {
       if (this.org.id) {
+        const changes = changedFields({ name: this.originalName }, { name: this.org.name });
+        if (!Object.keys(changes).length) {
+          this.msgSrv.info(this.I18N.Geex.editDraft.noChanges);
+          return;
+        }
         if (!(await this.mutation.run(
           UpdateOrgGql,
-          { request: { id: this.org.id, ...changedFields({ name: this.originalName }, { name: this.org.name }) } },
+          { request: { id: this.org.id, ...changes } },
           data => data.updateOrg?.id === this.org.id,
         ))) return;
       } else {

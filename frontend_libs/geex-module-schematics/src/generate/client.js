@@ -281,12 +281,14 @@ ${section("controls", fields.map(f => {
     if (item?.id ? !this.canEditRecord : !this.can(${permissions.create})) return false;
     if (item?.id) {
       const { id } = item;
+      const changes = form.getChanges(editable);
+      if (!Object.keys(changes).length) {
+        this.msgSrv.info(this.I18N.Geex.editDraft.noChanges);
+        return false;
+      }
       const revision = await this.revisionFor(item);
       if (!revision || form !== this.entityForm) return false;
-      const request: Edit${E}Request = {
-        id, revision,
-        ...form.getChanges(editable),
-      };
+      const request: Edit${E}Request = { id, revision, ...changes };
       const result = await this.mutation.run(edit${E}, { request }, data => data.edit${E}?.id === id);
       if (!result) return false;
       if (form === this.entityForm) this.showRecord(result.edit${E}, form);
