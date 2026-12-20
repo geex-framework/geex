@@ -115,6 +115,12 @@ namespace Geex.Extensions.Identity.Core.Entities
                 ApplyValidatedOrgs([.. OrgCodes, entity.Code]);
         }
 
+        internal void ReplaceOrgCodes(IReadOnlyDictionary<string, string> destinations)
+        {
+            var codes = OrgCodes.Select(code => destinations.GetValueOrDefault(code, code)).Distinct().ToList();
+            if (!OrgCodes.SequenceEqual(codes)) ApplyValidatedOrgs(codes);
+        }
+
         public void AssignOrgs(params IEnumerable<string> orgs) =>
             ApplyValidatedOrgs(Uow.RequireOrganizations(TenantCode, orgs));
 

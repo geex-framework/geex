@@ -562,6 +562,109 @@ public sealed class IdentityTenantRelationsTests(TestApplicationFactory factory)
         Verify(member, renamed + ".leaf");
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task ChildInheritsRenamedParentMembersWithOrWithoutIntermediateSave(bool saveBeforeCreate)
+    {
+        var code = Code();
+        var renamed = Code();
+        var child = renamed + ".child";
+        var member = await Seed(code, Code());
+        var foreign = await Seed(code, Code());
+        using var scope = RootService.CreateScope();
+        using var tenant = scope.ServiceProvider.GetRequiredService<ICurrentTenant>().Change(member.Tenant);
+        var work = scope.ServiceProvider.GetRequiredService<IUnitOfWork>();
+        var user = work.Query<IUser>().Single(x => x.Id == member.Id);
+        work.Query<IOrg>().Single(x => x.Id == member.RootId).SetCode(renamed);
+        if (saveBeforeCreate) await work.SaveChanges();
+        else Verify(member, code, code + ".leaf");
+
+        await work.Request(CreateOrgRequest.New(child, "新分部", OrgTypeEnum.Default));
+        user.OrgCodes.ShouldBe([renamed, renamed + ".leaf", child]);
+        await work.SaveChanges();
+        Verify(member, renamed, renamed + ".leaf", child);
+        Verify(foreign, code, code + ".leaf");
+    }
+
+    [Fact]
+    public async Task MoveAndRecodeExposeCurrentMembershipToNestedImport()
+    {
+        var code = Code();
+        var member = await Seed(code, null);
+        using var scope = RootService.CreateScope();
+        var work = scope.ServiceProvider.GetRequiredService<IUnitOfWork>();
+        var root = work.Query<IOrg>().Single(x => x.Id == member.RootId);
+        var user = work.Query<IUser>().Single(x => x.Id == member.Id);
+        user.AssignOrgs(code, member.ExtraCode, code + ".leaf");
+        root.MoveToParent(member.ExtraCode);
+        var moved = member.ExtraCode + "." + code;
+        user.OrgCodes.ShouldBe([moved, member.ExtraCode, moved + ".leaf"]);
+        var renamed = Code();
+        root.SetCode(renamed);
+        user.OrgCodes.ShouldBe([renamed, member.ExtraCode, renamed + ".leaf"]);
+
+        var branch = renamed + ".leaf.branch";
+        var child = branch + ".child";
+        var result = await work.Request(ImportOrgRequest.New([
+            new ImportOrgItem { Code = child, Name = "小组" },
+            new ImportOrgItem { Code = branch, Name = "分部" }
+        ]));
+        result.Select(x => x.Code).ShouldBe([child, branch]);
+        user.OrgCodes.ShouldBe([renamed, member.ExtraCode, renamed + ".leaf", branch, child]);
+        await work.SaveChanges();
+        Verify(member, renamed, member.ExtraCode, renamed + ".leaf", branch, child);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task ReusingOldCodeKeepsNewAssignmentsSeparateFromOriginalOrg(bool discardOriginal)
+    {
+        var member = await Seed(Code(), null);
+        using var scope = RootService.CreateScope();
+        var work = scope.ServiceProvider.GetRequiredService<IUnitOfWork>();
+        var code = Code();
+        var original = await work.Request(CreateOrgRequest.New(code, "原组织", OrgTypeEnum.Default));
+        original.SetCode(Code());
+        var replacement = await work.Request(CreateOrgRequest.New(code, "新组织", OrgTypeEnum.Default));
+        var user = work.Query<IUser>().Single(x => x.Id == member.Id);
+        user.AssignOrgs(code);
+        if (discardOriginal) await original.DeleteAsync();
+        await work.SaveChanges();
+        Verify(member, code);
+        using var read = RootService.CreateScope();
+        var orgs = read.ServiceProvider.GetRequiredService<IUnitOfWork>().Query<IOrg>();
+        orgs.Single(x => x.Code == code).Id.ShouldBe(replacement.Id);
+        orgs.Any(x => x.Id == original.Id).ShouldBe(!discardOriginal);
+    }
+
+    [Fact]
+    public async Task TransferFromRenamedOrgRollsBackWithTheOuterTransaction()
+    {
+        var code = Code();
+        var renamed = Code();
+        var member = await Seed(code, null);
+        using (var scope = RootService.CreateScope())
+        {
+            using var admin = scope.ServiceProvider.GetRequiredService<ICurrentUser>().Change(GeexConstants.SuperAdminId);
+            var work = scope.ServiceProvider.GetRequiredService<IUnitOfWork>();
+            await using var transaction = work.StartExplicitTransaction();
+            work.Query<IOrg>().Single(x => x.Id == member.RootId).SetCode(renamed);
+            await work.Request(new TransferOrganizationMembersRequest
+            {
+                SourceOrgCode = renamed, TargetOrgCode = member.ExtraCode, UserIds = [member.Id]
+            });
+            await work.SaveChanges();
+            work.Query<IUser>().Single(x => x.Id == member.Id).OrgCodes.ShouldBe([renamed + ".leaf", member.ExtraCode]);
+            Verify(member, code, code + ".leaf");
+        }
+        Verify(member, code, code + ".leaf");
+        using var read = RootService.CreateScope();
+        read.ServiceProvider.GetRequiredService<IUnitOfWork>().Query<IOrg>().Single(x => x.Id == member.RootId)
+            .Code.ShouldBe(code);
+    }
+
     [Fact]
     public async Task DirectAssignmentWithSameMembershipKeepsStoredUserTimestamp()
     {
@@ -670,6 +773,50 @@ public sealed class IdentityTenantRelationsTests(TestApplicationFactory factory)
                 new { request = new { code = code + ".other", name = "新分部" } });
         Verify(a, code, code + ".leaf", code + ".other");
         Verify(b, code, code + ".leaf");
+    }
+
+    [Fact]
+    public async Task RenameAndCreateInOneMutationInheritOnlyCurrentParentMembers()
+    {
+        var code = Code();
+        var member = await Seed(code, null);
+        using var setup = RootService.CreateScope();
+        var work = setup.ServiceProvider.GetRequiredService<IUnitOfWork>();
+        var remaining = work.Create(new CreateUserRequest
+        {
+            Username = Code(), Password = "Password123!".ToMd5(), OrgCodes = [code]
+        });
+        await work.SaveChanges();
+        var renamed = Code();
+        var child = renamed + ".child";
+        using var client = SuperAdminClient;
+        const string mutation = """
+            mutation($rename: UpdateOrgRequest!, $remove: ChangeOrganizationMembersRequest!, $child: CreateOrgRequest!) {
+              updateOrg(request: $rename) { code }
+              changeOrganizationMembers(request: $remove)
+              createOrg(request: $child) { code }
+            }
+            """;
+        var variables = new
+        {
+            rename = new { id = member.RootId, code = renamed },
+            remove = new { orgCode = renamed, userIds = new[] { member.Id }, add = false },
+            child = new { code = child, name = "新分部" }
+        };
+        var (response, _) = await client.PostGqlRequest(mutation, variables);
+        response["errors"].ShouldBeNull();
+        var data = response["data"]!;
+        data["updateOrg"]!["code"]!.GetValue<string>().ShouldBe(renamed);
+        data["changeOrganizationMembers"]!.GetValue<bool>().ShouldBeTrue();
+        data["createOrg"]!["code"]!.GetValue<string>().ShouldBe(child);
+        using var read = RootService.CreateScope();
+        var saved = read.ServiceProvider.GetRequiredService<IUnitOfWork>();
+        var inherited = saved.Query<IUser>().Single(x => x.Id == remaining.Id).OrgCodes;
+        var removed = saved.Query<IUser>().Single(x => x.Id == member.Id).OrgCodes;
+        await TestExtensions.WriteBusinessEvidence(nameof(RenameAndCreateInOneMutationInheritOnlyCurrentParentMembers),
+            new { mutation, variables, response, code, remaining.Id, inherited, removed });
+        inherited.ShouldBe([renamed, child]);
+        removed.ShouldBe([renamed + ".leaf"]);
     }
 
     [Fact]

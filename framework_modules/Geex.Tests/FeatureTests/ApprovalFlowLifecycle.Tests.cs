@@ -188,10 +188,13 @@ public sealed class ApprovalFlowLifecycleTests(ApprovalFlowLifecycleFactory fact
         work.Attach(new UnscopedOrgRecord { OrgCode = child });
         await work.SaveChanges();
 
+        var added = code + "_new.branch";
         using (var edit = RootService.CreateScope())
         {
             var update = edit.ServiceProvider.GetRequiredService<IUnitOfWork>();
             update.Query<Org>().Single(x => x.Id == parent.Id).SetCode(code + "_new");
+            await update.Request(CreateOrgRequest.New(added, "新增分部", OrgTypeEnum.Default));
+            Assert.Contains(added, update.Query<IUser>().Single(x => x.Id == member.Id).OrgCodes);
             var error = await Assert.ThrowsAsync<BusinessException>(() => update.SaveChanges());
             Assert.Equal(GeexExceptionType.ValidationFailed.Value, error.ExceptionCode);
             Assert.Contains(typeof(IOrgFilteredEntity), update.DbContext.DataFilters.Keys);
@@ -202,6 +205,7 @@ public sealed class ApprovalFlowLifecycleTests(ApprovalFlowLifecycleFactory fact
         using var unfiltered = source.DbContext.DisableAllDataFilters();
         Assert.Equal(code, source.Query<Org>().Single(x => x.Id == parent.Id).Code);
         Assert.Equal(child, source.Query<Org>().Single(x => x.Id == descendant.Id).Code);
+        Assert.False(source.Query<Org>().Any(x => x.Code == added));
         Assert.Equal(code, Assert.Single(source.Query<IUser>().Single(x => x.Id == member.Id).OrgCodes));
         Assert.Equal(code, source.Query<FlowSubmitTestEntity>().Single(x => x.Id == business.Id).OrgCode);
     }

@@ -24,7 +24,6 @@ namespace Geex.Extensions.Identity.Core.Handlers
         IRequestHandler<DeleteUserRequest, bool>,
         IRequestHandler<ChangePasswordRequest, IUser>,
         IEventHandler<UserOrgChangedEvent>,
-        IEventHandler<OrgCodeChangedEvent>,
         ICommonHandler<IUser, User>
     {
         public IUnitOfWork Uow { get; }
@@ -182,25 +181,6 @@ namespace Geex.Extensions.Identity.Core.Handlers
             {
                 await user.InvalidateSessionsCacheAsync(cancellationToken);
             }
-        }
-
-        /// <summary>
-        /// 组织架构更新后更新所有用户已拥有的组织架构信息
-        /// </summary>
-        /// <param name="notification"></param>
-        /// <param name="cancellationToken"></param>
-        /// <returns></returns>
-        public virtual Task Handle(OrgCodeChangedEvent notification, CancellationToken cancellationToken)
-        {
-            using var tenant = Uow.ServiceProvider.GetService<ICurrentTenant>()?.Change(notification.TenantCode ?? string.Empty);
-            var users = Uow.Query<User>().InTenant(notification.TenantCode).Where(x => x.OrgCodes.Contains(notification.OldOrgCode)).ToList();
-            foreach (var user in users)
-            {
-                // 子树改码逐个分派事件, 同一用户的其余旧编码可能还在等待替换.
-                user.ApplyValidatedOrgs(user.OrgCodes.Select(code =>
-                    code == notification.OldOrgCode ? notification.NewOrgCode : code).Distinct().ToList());
-            }
-            return Task.CompletedTask;
         }
 
         /// <inheritdoc />

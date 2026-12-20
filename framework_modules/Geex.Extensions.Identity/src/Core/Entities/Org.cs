@@ -148,6 +148,9 @@ public partial class Org : Entity<Org>, ITenantFilteredEntity, IOrg
         return tree;
     }
 
+    private IQueryable<User> MembersOf(string[] codes) =>
+        Uow.Query<User>().InTenant(TenantCode).Where(user => user.OrgCodes.Any(code => codes.Contains(code)));
+
     public void SetCode(string newOrgCode)
     {
         ValidateCode(newOrgCode);
@@ -157,37 +160,47 @@ public partial class Org : Entity<Org>, ITenantFilteredEntity, IOrg
             throw new BusinessException(GeexExceptionType.ValidationFailed, message: "不能将组织移入自身或下级组织.");
 
         var tree = LoadTree();
-        var destinations = tree.ToDictionary(x => x.Id, x => newOrgCode + x.Code[original.Length..]);
+        var destinations = tree.ToDictionary(x => x.Code, x => newOrgCode + x.Code[original.Length..], StringComparer.Ordinal);
         var codes = destinations.Values.ToArray();
         var organizations = Uow.Query<Org>().InTenant(TenantCode);
         var parent = newOrgCode.LastIndexOf('.');
         if (parent >= 0) RequireUnambiguousParent(organizations, newOrgCode[..parent], required: false);
-        if (organizations.Where(x => codes.Contains(x.Code)).ToList().Any(x => !destinations.ContainsKey(x.Id)))
+        var occupied = organizations.Where(x => codes.Contains(x.Code)).ToList();
+        if (occupied.ExceptBy(tree.Select(x => x.Id), x => x.Id).Any())
             throw new BusinessException(GeexExceptionType.ValidationFailed, message: "目标组织或子组织编码已存在.");
+
+        // 后续操作立即读取改码后的成员关系. 成员查询沿用业务引用迁移所在的事务.
+        if (DbContext.SupportTransaction && !DbContext.Session.IsInTransaction)
+            DbContext.Session.StartTransaction();
+        using var tenant = ServiceProvider.GetService<ICurrentTenant>()?.Change(TenantCode ?? string.Empty);
+        var members = MembersOf(destinations.Keys.ToArray()).ToList();
 
         Uow.DbContext.RequireDomainEventSuccess = true;
         foreach (var org in tree.OrderBy(x => x.Code.Length))
         {
             var oldCode = org.Code;
-            org.Code = destinations[org.Id];
+            org.Code = destinations[oldCode];
             org.CodeScope = org.TenantCode ?? string.Empty;
             org.AddDomainEvent(new OrgCodeChangedEvent(oldCode, org.Code) { TenantCode = TenantCode });
         }
+        foreach (var member in members) member.ReplaceOrgCodes(destinations);
     }
 
     public override async Task<long> DeleteAsync(CancellationToken cancellation = default)
     {
         var tree = LoadTree();
-        // 改码事件在保存时才迁移成员和业务引用. 连续改码需从当前子树逆向追到所有待迁移的旧码.
-        var referencedCodes = tree.Select(x => x.Code).ToHashSet(StringComparer.Ordinal);
+        var currentCodes = tree.Select(x => x.Code).ToArray();
+        if (MembersOf(currentCodes).Any())
+            throw new BusinessException(GeexExceptionType.ValidationFailed, message: "组织或下级组织中存在用户, 请先移除用户.");
+
+        // 业务引用在保存时才迁移. 连续改码需从当前子树逆向追到所有待迁移的旧码.
+        var referencedCodes = currentCodes.ToHashSet(StringComparer.Ordinal);
         foreach (var change in Uow.DbContext.DomainEvents.OfType<OrgCodeChangedEvent>().Reverse())
         {
             if ((change.TenantCode ?? "") == (TenantCode ?? "") && referencedCodes.Contains(change.NewOrgCode))
                 referencedCodes.Add(change.OldOrgCode);
         }
         var codes = referencedCodes.ToArray();
-        if (Uow.Query<User>().InTenant(TenantCode).Any(x => x.OrgCodes.Any(code => codes.Contains(code))))
-            throw new BusinessException(GeexExceptionType.ValidationFailed, message: "组织或下级组织中存在用户, 请先移除用户.");
 
         // 删除完整子树前也要检查操作者不可见的业务引用. 租户范围由每个引用的归属契约限定.
         using (ServiceProvider.GetService<ICurrentTenant>()?.Change(TenantCode ?? string.Empty))
