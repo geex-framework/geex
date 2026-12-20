@@ -18,11 +18,59 @@ public class PartialUpdateApiTests(TestApplicationFactory factory) : TestsBase(f
 {
     private static void ShouldRejectPatch(JsonNode response, string operation)
     {
-        var error = response["errors"]!.AsArray().Single()!;
+        var error = response["errors"].ShouldNotBeNull().AsArray().Single()!;
         error["path"]![0]!.GetValue<string>().ShouldBe(operation);
         error["extensions"]!["code"]!.GetValue<string>().ShouldBe(ValidateRule.ValidationErrorCode);
         error["message"]!.GetValue<string>().ShouldNotBeNullOrWhiteSpace();
         (response["data"]?[operation]).ShouldBeNull();
+    }
+
+    [Theory]
+    [InlineData(null)]
+    [InlineData("")]
+    [InlineData(" \t ")]
+    public void RoleRejectsBlankIdentityBeforeChangingState(string? value)
+    {
+        Should.Throw<BusinessException>(() => new Role(value!));
+        Should.Throw<BusinessException>(() => new Role("valid", value!));
+        Should.Throw<BusinessException>(() => new Role(value!, "Valid"));
+        var role = new Role("original", "Original");
+        Should.Throw<BusinessException>(() => role.UpdateRole(new UpdateRoleRequest { Code = value, Name = "New" }));
+        Should.Throw<BusinessException>(() => role.UpdateRole(new UpdateRoleRequest { Name = value, IsEnabled = false }));
+        role.Code.ShouldBe("original");
+        role.Name.ShouldBe("Original");
+        role.IsEnabled.ShouldBeTrue();
+    }
+
+    [Theory]
+    [InlineData("createRole", "roleName", " ")]
+    [InlineData("createRole", "roleCode", "")]
+    [InlineData("copyRole", "toRoleCode", "")]
+    [InlineData("copyRole", "toRoleCode", "   ")]
+    [InlineData("copyRole", "toRoleName", " ")]
+    public async Task RoleWriteRejectsBlankIdentityWithoutPersisting(string operation, string field, string value)
+    {
+        var code = "role" + ObjectId.GenerateNewId();
+        var target = code + "Target";
+        using (var setup = RootService.CreateScope())
+        {
+            var work = setup.ServiceProvider.GetRequiredService<IUnitOfWork>();
+            work.Create(new CreateRoleRequest { RoleCode = code, RoleName = code });
+            await work.SaveChanges();
+        }
+        var copy = operation == "copyRole";
+        var request = copy
+            ? new JsonObject { ["fromRoleCode"] = code, ["toRoleCode"] = target }
+            : new JsonObject { ["roleCode"] = target, ["roleName"] = code };
+        request[field] = value;
+        var input = copy ? "CopyRoleRequest" : "CreateRoleRequest";
+        var (response, _) = await SuperAdminClient.PostGqlRequest(
+            $$"""mutation($request: {{input}}!) { {{operation}}(request: $request) { id } }""",
+            new { request }, ignoreError: true);
+        ShouldRejectPatch(response, operation);
+        using var verify = RootService.CreateScope();
+        var roles = verify.ServiceProvider.GetRequiredService<IUnitOfWork>().Query<IRole>();
+        roles.Any(x => x.Code == target || x.Code == "" || x.Code == "   " || x.Code == code + "_Copy").ShouldBeFalse();
     }
 
     [Fact]

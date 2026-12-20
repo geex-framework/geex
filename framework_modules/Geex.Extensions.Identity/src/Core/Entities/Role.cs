@@ -39,14 +39,12 @@ namespace Geex.Extensions.Identity.Core.Entities
             if (request.IsDefault == true) MakeDefault();
         }
 
-        public Role(string code) : this()
-        {
-            this.Name = code;
-            this.Code = code;
-        }
+        public Role(string code) : this(code, code) { }
 
-        public Role(string roleCode, string roleName, bool isStatic = false, bool isDefault = false) : this(roleCode)
+        public Role(string roleCode, string roleName, bool isStatic = false, bool isDefault = false) : this()
         {
+            EnsureIdentity(roleCode, roleName);
+            this.Code = roleCode;
             this.Name = roleName;
             this.IsStatic = isStatic;
             this.IsDefault = isDefault;
@@ -57,6 +55,24 @@ namespace Geex.Extensions.Identity.Core.Entities
         private List<string> GetUserIds() => Uow.GetEnforcer().GetUsersForRole(Id);
 
         public List<string> Permissions => Uow.GetEnforcer().GetRolePermissions(this);
+
+        private static string? CodeError(string? code) =>
+            string.IsNullOrWhiteSpace(code) ? "角色编码不能为空." : null;
+
+        private static string? IdentityError(string? code, string? name) =>
+            CodeError(code) ?? (string.IsNullOrWhiteSpace(name) ? "角色名称不能为空." : null);
+
+        internal static void EnsureCode(string? code)
+        {
+            if (CodeError(code) is { } error)
+                throw new BusinessException(GeexExceptionType.ValidationFailed, message: error);
+        }
+
+        private static void EnsureIdentity(string? code, string? name)
+        {
+            if (IdentityError(code, name) is { } error)
+                throw new BusinessException(GeexExceptionType.ValidationFailed, message: error);
+        }
 
         private static void ValidatePermissions(Optional<List<AppPermission>?> permissions)
         {
@@ -111,11 +127,10 @@ namespace Geex.Extensions.Identity.Core.Entities
         {
             if (IsStatic && (request.Name.HasValue || request.Code.HasValue || request.IsEnabled.HasValue))
                 throw new BusinessException(GeexExceptionType.ValidationFailed, message: "系统内置角色不可改名/改码或启停.");
-            if (request.Name.HasValue && string.IsNullOrWhiteSpace(request.Name.Value) ||
-                request.Code.HasValue && string.IsNullOrWhiteSpace(request.Code.Value) ||
-                request.IsDefault is { HasValue: true, Value: null } ||
+            EnsureIdentity(request.Code.HasValue ? request.Code.Value : Code, request.Name.HasValue ? request.Name.Value : Name);
+            if (request.IsDefault is { HasValue: true, Value: null } ||
                 request.IsEnabled is { HasValue: true, Value: null })
-                throw new BusinessException(GeexExceptionType.ValidationFailed, message: "角色名称/编码/状态不能为空.");
+                throw new BusinessException(GeexExceptionType.ValidationFailed, message: "角色状态不能为空.");
 
             ValidatePermissions(request.AllowedPermissions);
             if (request.Name.HasValue) Name = request.Name.Value!;
@@ -132,6 +147,8 @@ namespace Geex.Extensions.Identity.Core.Entities
 
         public override async Task<ValidationResult> Validate(CancellationToken cancellation = default)
         {
+            if (IdentityError(Code, Name) is { } error)
+                return new ValidationResult(error);
             var duplicateRole = DbContext.Query<Role>().InTenant(TenantCode)
                 .FirstOrDefault(x => x.Code == Code && x.Id != Id);
             if (duplicateRole != default)

@@ -12,6 +12,7 @@ using Geex.Extensions.Identity.Core.Entities;
 using Geex.Extensions.Identity.Gql;
 using Geex.Extensions.Identity.Requests;
 using Geex.MultiTenant;
+using HotChocolate.Execution;
 using Microsoft.Extensions.DependencyInjection;
 using MongoDB.Bson;
 using MongoDB.Driver;
@@ -288,7 +289,7 @@ public class AuthorizationChangesTests(TestApplicationFactory factory) : TestsBa
         using var admin = SuperAdminClient;
         var (copied, _) = await admin.PostGqlRequest("""
             mutation($request: CopyRoleRequest!) { copyRole(request: $request) { id isStatic } }
-            """, new { request = new { fromRoleCode = code } });
+            """, new { request = new { fromRoleCode = code, toRoleCode = code + "Copy" } });
         var copyId = copied["data"]!["copyRole"]!["id"]!.GetValue<string>();
         copied["data"]!["copyRole"]!["isStatic"]!.GetValue<bool>().ShouldBeFalse();
         using var scope = RootService.CreateScope();
@@ -308,15 +309,22 @@ public class AuthorizationChangesTests(TestApplicationFactory factory) : TestsBa
     [Fact]
     public async Task RoleAndPermissionContractsOnlyExposeSupportedFields()
     {
+        var executor = await RootService.GetRequiredService<IRequestExecutorResolver>().GetRequestExecutorAsync();
+        var schemaPath = Environment.GetEnvironmentVariable("GEEX_ROLE_SCHEMA");
+        if (!string.IsNullOrEmpty(schemaPath)) await File.WriteAllTextAsync(schemaPath, executor.Schema.ToString());
         var (schema, _) = await SuperAdminClient.PostGqlRequest("""
             query {
               create: __type(name: "CreateRoleRequest") { inputFields { name } }
               update: __type(name: "UpdateRoleRequest") { inputFields { name } }
+              copy: __type(name: "CopyRoleRequest") { inputFields { name type { kind } } }
               detail: __type(name: "UserPermissionDetail") { fields { name } }
             }
             """);
         foreach (var name in new[] { "create", "update" })
             schema["data"]![name]!["inputFields"]!.AsArray().Select(x => x!["name"]!.GetValue<string>()).ShouldNotContain("isStatic");
+        var copy = schema["data"]!["copy"]!["inputFields"]!.AsArray().ToDictionary(x => x!["name"]!.GetValue<string>());
+        copy["toRoleCode"]!["type"]!["kind"]!.GetValue<string>().ShouldBe("NON_NULL");
+        copy["toRoleName"]!["type"]!["kind"]!.GetValue<string>().ShouldBe("SCALAR");
         schema["data"]!["detail"]!["fields"]!.AsArray().Select(x => x!["name"]!.GetValue<string>()).ShouldNotContain("global");
     }
 
@@ -563,7 +571,7 @@ public class AuthorizationChangesTests(TestApplicationFactory factory) : TestsBa
     [InlineData("mutation { updateRole(request: { id: \"ROLE\", name: \"other\" }) { id } }")]
     [InlineData("mutation { deleteRole(ids: [\"ID\"]) }")]
     [InlineData("mutation { setRoleDefault(request: { roleId: \"ROLE\" }) }")]
-    [InlineData("mutation { copyRole(request: { fromRoleCode: \"NAME\" }) { id } }")]
+    [InlineData("mutation { copyRole(request: { fromRoleCode: \"NAME\", toRoleCode: \"target\" }) { id } }")]
     [InlineData("mutation { assignRoles(request: { userIds: [\"ID\"], roles: [] }) }")]
     [InlineData("mutation { assignOrgs(request: { userOrgsMap: [{ userId: \"ID\", orgCodes: [] }] }) }")]
     [InlineData("mutation { resetUserPassword(request: { userId: \"ID\", password: \"test-1!\" }) { id } }")]
@@ -935,8 +943,28 @@ public class AuthorizationChangesTests(TestApplicationFactory factory) : TestsBa
         var id = allowed["data"]!["copyRole"]!["id"]!.GetValue<string>();
         if (existing) id.ShouldBe(target);
         using var verify = RootService.CreateScope();
-        verify.ServiceProvider.GetRequiredService<IUnitOfWork>().Query<IRole>().Single(x => x.Code == toRoleCode).Id.ShouldBe(id);
+        var persisted = verify.ServiceProvider.GetRequiredService<IUnitOfWork>().Query<IRole>().Single(x => x.Code == toRoleCode);
+        persisted.Id.ShouldBe(id);
+        persisted.Name.ShouldBe(existing ? code : fromRoleCode + "_Copy");
         ScopedService.GetRequiredService<IRbacEnforcer>().Enforce(id, QueryUsers).ShouldBeTrue();
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task CopyRoleRequiresExplicitTargetCode(bool explicitNull)
+    {
+        var (_, _, code) = await CreateMember();
+        var request = new JsonObject { ["fromRoleCode"] = code };
+        if (explicitNull) request["toRoleCode"] = null;
+        var (response, _) = await SuperAdminClient.PostGqlRequest(
+            "mutation($request: CopyRoleRequest!) { copyRole(request: $request) { id } }",
+            new { request }, ignoreError: true);
+        response["errors"].ShouldNotBeNull();
+        (response["data"]?["copyRole"]).ShouldBeNull();
+        using var read = RootService.CreateScope();
+        read.ServiceProvider.GetRequiredService<IUnitOfWork>().Query<IRole>()
+            .Any(x => x.Code == code + "_Copy").ShouldBeFalse();
     }
 
     [Theory]

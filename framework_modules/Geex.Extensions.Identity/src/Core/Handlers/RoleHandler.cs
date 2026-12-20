@@ -23,15 +23,13 @@ namespace Geex.Extensions.Identity.Core.Handlers
             if (fromRole == null)
                 throw new BusinessException($"源角色 {request.FromRoleCode} 不存在");
 
-            var target = request.ToRoleCode.IsNullOrEmpty()
-                ? null
-                : roles.FirstOrDefault(x => x.Code == request.ToRoleCode);
+            Role.EnsureCode(request.ToRoleCode);
+            var target = roles.FirstOrDefault(x => x.Code == request.ToRoleCode);
             if (target == null)
             {
                 await work.RequirePermission(IdentityPermission.RolePermission.Create);
-                var code = request.ToRoleCode ?? $"{request.FromRoleCode}_Copy";
                 var name = request.ToRoleName ?? $"{fromRole.Name}_Copy";
-                target = work.Attach(new Role(code, name)
+                target = work.Attach(new Role(request.ToRoleCode, name)
                 {
                     Description = fromRole.Description,
                     IsEnabled = fromRole.IsEnabled
