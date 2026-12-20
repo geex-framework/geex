@@ -246,6 +246,8 @@ public class ApprovalFlowsApiTests : TestsBase
                 AssociatedEntityType = LifecycleAssociatedEntityType.Lifecycle,
                 Nodes = [new ApprovalFlowNodeData { Name = "Review", AuditUserId = GeexConstants.SuperAdminId }],
             }, work);
+            flow.ActiveNode!.FormFields = [new ApprovalFormField { Key = "reason", Name = "Reason", Required = true }];
+            flow.ActiveNode.FormValues = [new ApprovalFormValue { Key = "reason", Values = ["Draft"] }];
             await flow.Start();
             await work.SaveChanges();
             flowId = flow.Id;
@@ -255,7 +257,8 @@ public class ApprovalFlowsApiTests : TestsBase
         {
             using var actor = scope.ServiceProvider.GetRequiredService<ICurrentUser>().Change(GeexConstants.SuperAdminId);
             var work = scope.ServiceProvider.GetRequiredService<IUnitOfWork>();
-            await work.Query<ApprovalFlowNode>().Single(x => x.Id == nodeId).Approve("Approved");
+            List<ApprovalFormValue> values = [new() { Key = "reason", Values = ["Final"] }];
+            await work.Query<ApprovalFlowNode>().Single(x => x.Id == nodeId).Approve("Approved", values);
             var failure = await Assert.ThrowsAsync<InvalidOperationException>(() => work.SaveChanges());
             failure.Message.ShouldBe(nameof(ApprovalFinishFailure));
             await Assert.ThrowsAsync<InvalidOperationException>(() => work.SaveChanges());
@@ -266,9 +269,11 @@ public class ApprovalFlowsApiTests : TestsBase
         var current = saved.Query<ApprovalFlow>().Single(x => x.Id == flowId);
         current.Status.ShouldBe(ApprovalFlowStatus.Processing);
         current.ActiveNode!.Id.ShouldBe(nodeId);
+        Assert.Equal("Draft", Assert.Single(Assert.Single(current.ActiveNode.FormValues).Values));
         saved.Query<LifecycleApprovalEntity>().Single(x => x.Id == entityId).ApproveStatus.ShouldBe(ApproveStatus.Submitted);
         saved.Query<ApprovalFlowNodeLog>().Any(x => x.ApprovalFlowNodeId == nodeId
-            && (x.LogType == ApprovalFlowNodeLogType.Approve || x.LogType == ApprovalFlowNodeLogType.FlowFinished)).ShouldBeFalse();
+            && (x.LogType == ApprovalFlowNodeLogType.Approve || x.LogType == ApprovalFlowNodeLogType.FlowFinished
+                || x.LogType == ApprovalFlowNodeLogType.Edit)).ShouldBeFalse();
         saved.Query<Message>().Any(x => x.Title.Contains(nameof(ApprovalFinishFailure)) && x.Title.Contains("审批完成")).ShouldBeFalse();
     }
 

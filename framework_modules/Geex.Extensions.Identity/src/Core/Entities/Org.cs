@@ -8,6 +8,7 @@ using Geex.Extensions.Identity.Requests;
 using Geex.MultiTenant;
 using Geex.Storage;
 using Geex.Validation;
+using Microsoft.Extensions.DependencyInjection;
 using MongoDB.Bson.Serialization.Attributes;
 
 namespace Geex.Extensions.Identity.Core.Entities;
@@ -177,9 +178,29 @@ public partial class Org : Entity<Org>, ITenantFilteredEntity, IOrg
     public override async Task<long> DeleteAsync(CancellationToken cancellation = default)
     {
         var tree = LoadTree();
-        var codes = tree.Select(x => x.Code).ToArray();
+        // 改码事件在保存时才迁移成员和业务引用. 连续改码需从当前子树逆向追到所有待迁移的旧码.
+        var referencedCodes = tree.Select(x => x.Code).ToHashSet(StringComparer.Ordinal);
+        foreach (var change in Uow.DbContext.DomainEvents.OfType<OrgCodeChangedEvent>().Reverse())
+        {
+            if ((change.TenantCode ?? "") == (TenantCode ?? "") && referencedCodes.Contains(change.NewOrgCode))
+                referencedCodes.Add(change.OldOrgCode);
+        }
+        var codes = referencedCodes.ToArray();
         if (Uow.Query<User>().InTenant(TenantCode).Any(x => x.OrgCodes.Any(code => codes.Contains(code))))
             throw new BusinessException(GeexExceptionType.ValidationFailed, message: "组织或下级组织中存在用户, 请先移除用户.");
+
+        // 删除完整子树前也要检查操作者不可见的业务引用. 租户范围由每个引用的归属契约限定.
+        using (ServiceProvider.GetService<ICurrentTenant>()?.Change(TenantCode ?? string.Empty))
+        using (Uow.DbContext.DisableDataFilters(typeof(IOrgFilteredEntity)))
+        {
+            foreach (var reference in ServiceProvider.GetServices<IOrgReference>())
+            {
+                cancellation.ThrowIfCancellationRequested();
+                if (reference.ReferencesAny(TenantCode, codes))
+                    throw new BusinessException(GeexExceptionType.ValidationFailed,
+                        message: "组织或下级组织仍有业务记录引用, 无法删除.");
+            }
+        }
 
         long result = 0;
         foreach (var org in tree.OrderByDescending(x => x.Code.Length))

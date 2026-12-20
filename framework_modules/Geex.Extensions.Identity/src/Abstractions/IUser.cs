@@ -11,8 +11,8 @@ namespace Geex.Extensions.Identity
 {
     public interface IUser : IAuthUser, IEntity
     {
-        List<string> RoleIds { get; }
-        List<string> OrgCodes { get; }
+        IReadOnlyList<string> RoleIds { get; }
+        IReadOnlyList<string> OrgCodes { get; }
         string? DeactivationDate { get; }
         public List<string> Permissions { get; }
         List<UserClaim> Claims { get; set; }
@@ -24,7 +24,6 @@ namespace Geex.Extensions.Identity
         List<string> RoleNames { get; }
         void AssignRoles(params IEnumerable<string> roles);
         void AssignOrgs(params IEnumerable<string> orgs);
-        void AddOrg(IOrg entity);
         UserLogin UpsertLogin(
             LoginProviderEnum provider,
             string loginProviderId,

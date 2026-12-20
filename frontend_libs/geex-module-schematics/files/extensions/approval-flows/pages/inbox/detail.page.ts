@@ -12,7 +12,6 @@ import { NzMessageService } from "ng-zorro-antd/message";
 import { ApprovalDynamicFormComponent } from "../../components/dynamic-form/dynamic-form.component";
 import { ApprovalUiValue, cleanValues } from "../../components/dynamic-form/form-model";
 import {
-  approvalFlowById,
   approveApprovalFlowNode,
   rejectApprovalFlowNode,
   saveApprovalFlowForm,
@@ -29,6 +28,7 @@ import {
 
 import { ApprovalFlowNodeLogType } from "@/gql";
 import { flowHeaderStatus } from "./header-status";
+import { readApprovalFlow } from "./read-approval-flow";
 import { SharedModule } from "@/shared/shared.module";
 
 type NodeAction = "approve" | "reject" | "transfer" | "consult" | "reply" | "close";
@@ -59,6 +59,7 @@ export class InboxDetailPage implements OnInit {
   private readonly router = inject(Router);
   private readonly message = inject(NzMessageService);
   readonly loading = signal(false);
+  readonly loadFailed = signal(false);
   readonly view = signal(0);
   private readonly injector = inject(Injector);
   @ViewChildren("nodePanel", { read: ElementRef }) private panels?: QueryList<ElementRef<HTMLElement>>;
@@ -105,40 +106,43 @@ export class InboxDetailPage implements OnInit {
   }
 
   private loadSequence = 0;
+  private submitted?: { nodeId?: string; values: ApprovalUiValue[] };
 
-  async load(preserveDrafts = false, submitted?: { nodeId?: string; values: ApprovalUiValue[] }): Promise<void> {
+  async load(preserveDrafts = false): Promise<void> {
     const id = this.route.snapshot.paramMap.get("id");
     if (!id) return;
     const sequence = ++this.loadSequence;
     this.loading.set(true);
     try {
-      const result = await this.apollo.query({ query: approvalFlowById, variables: { id }, fetchPolicy: "no-cache" }).firstValuePromise();
+      const flow = await readApprovalFlow(this.apollo, id);
       if (sequence !== this.loadSequence) return;
-      const flow = result.data.approvalFlowById ?? null;
       if (flow?.activeNode?.canOperate && !flow.activeNode.nodeStatus?.isViewed) {
-        if (!(await this.mutation.run(
+        const viewed = await this.mutation.run(
           markApprovalFlowNodeViewed,
           { nodeId: flow.activeNode.id },
           data => data.markApprovalFlowNodeViewed === true,
-        ))) return;
-        if (sequence === this.loadSequence) await this.load(preserveDrafts, submitted);
+        );
+        if (sequence !== this.loadSequence) return;
+        if (viewed) await this.load(preserveDrafts);
+        else this.loadFailed.set(true);
         return;
       }
       const previous = preserveDrafts && this.flow()?.id === flow?.id ? this.flow() : null;
       const previousNodes = new Map(previous?.nodes.map(node => [node.id, node]));
+      const submitted = this.submitted;
       const merge = (before: ApprovalUiValue[] | undefined, current: ApprovalUiValue[], draft: ApprovalUiValue[], nodeId?: string) => {
         // A saved section and its siblings have different baselines while the request is pending.
         const baseline = before && submitted && submitted.nodeId === nodeId ? submitted.values : before;
         return baseline && draft && !isEqual(cleanValues(baseline), draft) ? draft : cleanValues(current);
       };
-      this.flowValues = merge(flow?.canEditForm ? previous?.formValues : undefined, flow?.formValues ?? [], this.flowValues);
-      this.nodeValues = Object.fromEntries(
+      const flowValues = merge(flow?.canEditForm ? previous?.formValues : undefined, flow?.formValues ?? [], this.flowValues);
+      const nodeValues = Object.fromEntries(
         (flow?.nodes ?? []).map(node => [
           node.id,
           merge(node.canEditForm ? previousNodes.get(node.id)?.formValues : undefined, node.formValues, this.nodeValues[node.id], node.id),
         ]),
       );
-      this.carbonCopyValues = Object.fromEntries(
+      const carbonCopyValues = Object.fromEntries(
         (flow?.nodes ?? []).map(node => {
           const old = previousNodes.get(node.id);
           const drafts = old && node.canOperate ? this.newCarbonCopyIds(old) : [];
@@ -146,7 +150,14 @@ export class InboxDetailPage implements OnInit {
         }),
       );
       if (flow?.activeNode && previous?.activeNode?.id !== flow.activeNode.id) this.expanded.add(flow.activeNode.id);
+      this.flowValues = flowValues;
+      this.nodeValues = nodeValues;
+      this.carbonCopyValues = carbonCopyValues;
       this.flow.set(flow);
+      this.submitted = undefined;
+      this.loadFailed.set(false);
+    } catch {
+      if (sequence === this.loadSequence) this.loadFailed.set(true);
     } finally {
       if (sequence === this.loadSequence) this.loading.set(false);
     }
@@ -193,34 +204,37 @@ export class InboxDetailPage implements OnInit {
   }
 
   async saveFlow(form: ApprovalDynamicFormComponent): Promise<void> {
-    if (!this.flow() || !form.validate() || this.saving || !this.filesReady()) return;
+    const flow = this.flow();
+    if (!flow || !form.validate() || !this.canSubmit()) return;
     this.saving = true;
     try {
       const values = form.readValues();
       if (!(await this.mutation.run(
         saveApprovalFlowForm,
-        { id: this.flow()!.id, values },
-        data => !!data.saveApprovalFlowForm?.id,
+        { id: flow.id, values },
+        data => data.saveApprovalFlowForm?.id === flow.id,
       ))) return;
+      this.submitted = { values };
       this.message.success(this.I18N.ApprovalFlows.detail.flowSaved);
-      await this.load(true, { values });
+      await this.load(true);
     } finally {
       this.saving = false;
     }
   }
 
   async saveNode(node: ApprovalFlowNodeDetail): Promise<void> {
-    if (this.saving || !this.filesReady()) return;
+    if (!this.canSubmit()) return;
     this.saving = true;
     try {
       const values = cleanValues(this.nodeValues[node.id]);
       if (!(await this.mutation.run(
         saveApprovalFlowNodeForm,
         { nodeId: node.id, values },
-        data => !!data.saveApprovalFlowNodeForm?.id,
+        data => data.saveApprovalFlowNodeForm?.id === node.id,
       ))) return;
+      this.submitted = { nodeId: node.id, values };
       this.message.success(this.I18N.ApprovalFlows.detail.nodeSaved);
-      await this.load(true, { nodeId: node.id, values });
+      await this.load(true);
     } finally {
       this.saving = false;
     }
@@ -235,11 +249,10 @@ export class InboxDetailPage implements OnInit {
   }
 
   async saveCarbonCopy(node: ApprovalFlowNodeDetail): Promise<void> {
-    if (!node.canOperate || this.saving || !this.filesReady()) return;
+    if (!node.canOperate || !this.canSubmit()) return;
     const additions = this.newCarbonCopyIds(node);
     if (!additions.length) return;
     this.saving = true;
-    let completed = false;
     try {
       for (const userId of additions) {
         const result = await this.mutation.run(
@@ -247,7 +260,11 @@ export class InboxDetailPage implements OnInit {
           { nodeId: node.id, userId },
           data => data.carbonCopyApprovalFlowNode?.id === node.id,
         );
-        if (!result) return;
+        if (!result) {
+          this.message.warning(this.I18N.ApprovalFlows.detail.copyIncomplete);
+          await this.load(true);
+          return;
+        }
         this.flow.update(current => {
           if (!current) return current;
           const nodes = current.nodes.map(item =>
@@ -256,17 +273,11 @@ export class InboxDetailPage implements OnInit {
           return { ...current, nodes, activeNode: nodes.find(item => item.id === current.activeNode?.id) ?? current.activeNode };
         });
       }
-      completed = true;
-    } catch {
-      this.message.warning(this.I18N.ApprovalFlows.detail.copyIncomplete);
+      this.message.success(this.I18N.ApprovalFlows.detail.copySaved);
+      await this.load(true);
     } finally {
-      try {
-        await this.load(true);
-      } finally {
-        this.saving = false;
-      }
+      this.saving = false;
     }
-    if (completed) this.message.success(this.I18N.ApprovalFlows.detail.copySaved);
   }
 
   openAction(action: NodeAction, node?: ApprovalFlowNodeDetail): void {
@@ -279,9 +290,9 @@ export class InboxDetailPage implements OnInit {
   }
 
   async submitAction(): Promise<void> {
-    if (!this.nodeAction || this.saving || !this.filesReady()) return;
+    if (!this.nodeAction || !this.actionNode || !this.canSubmit()) return;
     const action = this.nodeAction;
-    const nodeId = this.actionNode?.id ?? "";
+    const nodeId = this.actionNode.id;
     const message = this.actionMessage.trim();
     if ((["reject", "consult", "reply"] as NodeAction[]).includes(action) && !message) {
       this.message.warning(this.I18N.ApprovalFlows.detail.messageRequired);
@@ -302,45 +313,42 @@ export class InboxDetailPage implements OnInit {
     this.saving = true;
     try {
       switch (action) {
-        case "approve":
-          if (this.actionNode?.canEditForm)
-            if (!(await this.mutation.run(
-              saveApprovalFlowNodeForm,
-              { nodeId, values: cleanValues(this.nodeValues[nodeId]) },
-              data => !!data.saveApprovalFlowNodeForm?.id,
-            ))) return;
+        case "approve": {
+          const values = this.nodeValues[nodeId];
+          const changed = this.actionNode.canEditForm && !isEqual(cleanValues(this.actionNode.formValues), values);
           if (!(await this.mutation.run(
             approveApprovalFlowNode,
-            { nodeId, message },
-            data => !!data.approveApprovalFlowNode?.id,
+            { request: { nodeId, message, ...(changed ? { values: cleanValues(values) } : {}) } },
+            data => data.approveApprovalFlowNode?.id === nodeId,
           ))) return;
           break;
+        }
         case "reject":
           if (!(await this.mutation.run(
             rejectApprovalFlowNode,
             { nodeId, message, targetNodeId: this.targetNodeId },
-            data => !!data.rejectApprovalFlowNode?.id,
+            data => data.rejectApprovalFlowNode?.id === nodeId,
           ))) return;
           break;
         case "transfer":
           if (!(await this.mutation.run(
             transferApprovalFlowNode,
             { nodeId, userId: this.selectedUser },
-            data => !!data.transferApprovalFlowNode?.id,
+            data => data.transferApprovalFlowNode?.id === nodeId,
           ))) return;
           break;
         case "consult":
           if (!(await this.mutation.run(
             consultApprovalFlowNodeUsers,
             { nodeId, userIds: this.selectedUsers, message },
-            data => !!data.consultApprovalFlowNodeUsers?.id,
+            data => data.consultApprovalFlowNodeUsers?.id === nodeId,
           ))) return;
           break;
         case "reply":
           if (!(await this.mutation.run(
             replyApprovalFlowNode,
             { nodeId, message },
-            data => !!data.replyApprovalFlowNode?.id,
+            data => data.replyApprovalFlowNode?.id === nodeId,
           ))) return;
           break;
         case "close": {
@@ -352,15 +360,14 @@ export class InboxDetailPage implements OnInit {
       this.nodeAction = null;
       this.message.success(this.I18N.Common.message.operationSuccess);
       await this.load(true);
-    } catch {
-      this.message.error(this.I18N.ApprovalFlows.detail.incomplete);
     } finally {
       this.saving = false;
     }
   }
 
-  private filesReady(): boolean {
-    return this.forms?.toArray().every(form => form.filesReady()) ?? true;
+  private canSubmit(): boolean {
+    return !this.saving && !this.loading() && !this.loadFailed() &&
+      (this.forms?.toArray().every(form => form.filesReady()) ?? true);
   }
 
   edit(): void {

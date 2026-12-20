@@ -1,9 +1,13 @@
-﻿using Geex.Extensions.Authentication;
+using Geex.Extensions.Authentication;
 using Geex.Extensions.Authentication.Core.Utils;
 using Geex.Extensions.Authorization;
 using Geex.Extensions.BlobStorage;
 using Geex.Extensions.Identity.Core;
 using Geex.Extensions.Identity.Core.Handlers;
+using Geex.Extensions.Identity.Core.Entities;
+using MongoDB.Driver;
+using MongoDB.Entities;
+using Volo.Abp;
 using Geex.Extensions.Identity.Gql;
 using Geex.Extensions.Identity.Utils;
 using Geex.Extensions.Messaging;
@@ -40,8 +44,18 @@ namespace Geex.Extensions.Identity
             var handler = typeof(ITenantFilteredEntity).IsAssignableFrom(entityType)
                 ? typeof(OrgCodeReferenceHandler<>)
                 : typeof(UnscopedOrgReferenceHandler<>);
+            var implementation = handler.MakeGenericType(entityType);
             services.TryAddEnumerable(ServiceDescriptor.Transient(
-                typeof(MediatR.INotificationHandler<OrgCodeChangedEvent>), handler.MakeGenericType(entityType)));
+                typeof(MediatR.INotificationHandler<OrgCodeChangedEvent>), implementation));
+            services.TryAddEnumerable(ServiceDescriptor.Transient(typeof(IOrgReference), implementation));
+        }
+
+        public override void OnPreApplicationInitialization(ApplicationInitializationContext context)
+        {
+            base.OnPreApplicationInitialization(context);
+            // 唯一索引将缺失和 null 归为同一键, 与宿主实际使用的空串不同.
+            if (DB.Collection<Role>().Find(Builders<Role>.Filter.Eq(x => x.TenantCode, null)).Any())
+                throw new InvalidOperationException("角色存在缺失或为 null 的 TenantCode. 请先核对同租户重码并将宿主角色的 TenantCode 统一为空串.");
         }
 
         public override void ConfigureServices(ServiceConfigurationContext context)

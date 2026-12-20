@@ -18,7 +18,7 @@ const initSfCodeEditorWidget = {
 const editSettingRoute = {
   component: SettingEditComponent,
   canActivate: [aclCanActivate],
-  data: { pageIcon: "edit", guard: AppPermission.settings_mutation_editSetting, guard_url: "/exception/403" },
+  data: { pageIcon: "edit", tab: { reuse: "path" }, guard: AppPermission.settings_mutation_editSetting, guard_url: "/exception/403" },
   canDeactivate: [canLeaveGeexEdit],
   resolve: initSfCodeEditorWidget,
 };

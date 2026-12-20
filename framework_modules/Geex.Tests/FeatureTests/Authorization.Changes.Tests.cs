@@ -12,6 +12,7 @@ using Geex.Extensions.Identity.Core.Entities;
 using Geex.Extensions.Identity.Gql;
 using Geex.Extensions.Identity.Requests;
 using Geex.MultiTenant;
+using HotChocolate;
 using HotChocolate.Execution;
 using Microsoft.Extensions.DependencyInjection;
 using MongoDB.Bson;
@@ -25,6 +26,48 @@ public class AuthorizationChangesTests(TestApplicationFactory factory) : TestsBa
 {
     private static readonly AppPermission QueryUsers = IdentityPermission.UserPermission.Query;
     private static readonly AppPermission QueryRoles = IdentityPermission.RolePermission.Query;
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task ConcurrentRoleCodesAreUniqueWithinEachTenant(bool host)
+    {
+        var code = "unique_" + ObjectId.GenerateNewId();
+        var tenant = host ? "" : code;
+        using var first = RootService.CreateScope();
+        using var current = first.ServiceProvider.GetRequiredService<ICurrentTenant>().Change(tenant);
+        var winner = first.ServiceProvider.GetRequiredService<IUnitOfWork>();
+        var original = winner.Attach(new Role(code));
+        using var second = RootService.CreateScope();
+        using var same = second.ServiceProvider.GetRequiredService<ICurrentTenant>().Change(tenant);
+        var competing = second.ServiceProvider.GetRequiredService<IUnitOfWork>();
+        competing.DbContext.Session.StartTransaction();
+        var roles = competing.DbContext.Collection<Role>();
+        // Both requests have read the same empty snapshot before the first one commits.
+        (await roles.Find(competing.DbContext.Session, r => r.Code == code).AnyAsync()).ShouldBeFalse();
+        competing.Attach(new Role(code));
+        await winner.SaveChanges();
+        var conflict = await Should.ThrowAsync<MongoException>(() => competing.SaveChanges());
+        var executor = await RootService.GetRequiredService<IRequestExecutorResolver>().GetRequestExecutorAsync();
+        var handler = executor.Services.GetRequiredService<IErrorHandler>();
+        var error = handler.Handle(handler.CreateUnexpectedError(conflict).Build());
+        error.Code.ShouldBe(GeexExceptionType.Conflict.Value);
+        if (conflict is MongoCommandException command) command.Code.ShouldBe(112);
+        else
+        {
+            conflict.ShouldBeAssignableTo<MongoBulkWriteException<Role>>().WriteErrors.Single().Category
+                .ShouldBe(ServerErrorCategory.DuplicateKey);
+            error.Message.ShouldContain("角色编码");
+        }
+
+        using var other = RootService.CreateScope();
+        using var foreign = other.ServiceProvider.GetRequiredService<ICurrentTenant>().Change(code + "_other");
+        var work = other.ServiceProvider.GetRequiredService<IUnitOfWork>();
+        var independent = work.Attach(new Role(code));
+        await work.SaveChanges();
+        var saved = await roles.Find(r => r.Code == code).ToListAsync();
+        saved.Select(r => r.Id).Order().ShouldBe(new[] { original.Id, independent.Id }.Order());
+    }
 
     private async Task<(string roleId, string userId, string username)> CreateMember()
     {

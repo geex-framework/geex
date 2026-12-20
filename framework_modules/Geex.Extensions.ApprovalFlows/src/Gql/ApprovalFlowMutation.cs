@@ -43,7 +43,8 @@ public class ApprovalFlowMutation : MutationExtension<ApprovalFlowMutation>, IHa
 
     public async Task<ApprovalFlow> EditApprovalFlow(EditApprovalFlowRequest request)
     {
-        var entity = _uow.Query<ApprovalFlow>().GetById(request.Id);
+        var entity = _uow.Query<ApprovalFlow>().GetById(request.Id)
+            ?? throw new UserFriendlyException("审批流程不存在或无权访问.");
         EnsureCreator(entity);
         entity.Edit(request);
         return entity;
@@ -72,10 +73,11 @@ public class ApprovalFlowMutation : MutationExtension<ApprovalFlowMutation>, IHa
         return true;
     }
 
-    public async Task<ApprovalFlowNode> ApproveApprovalFlowNode(string nodeId, string message)
+    public async Task<ApprovalFlowNode> ApproveApprovalFlowNode(ApproveApprovalFlowNodeRequest request)
     {
-        var node = _uow.Query<ApprovalFlowNode>().GetById(nodeId);
-        await node.Approve(message);
+        var node = _uow.Query<ApprovalFlowNode>().GetById(request.NodeId)
+            ?? throw new UserFriendlyException("审批节点不存在或无权访问.");
+        await node.Approve(request.Message, request.Values);
         return node;
     }
 

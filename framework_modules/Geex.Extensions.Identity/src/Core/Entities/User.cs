@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Collections.Immutable;
 using System.Globalization;
 using System.Linq;
 using System.Security.Claims;
@@ -64,8 +65,8 @@ namespace Geex.Extensions.Identity.Core.Entities
             Password = HashPassword(uow.ServiceProvider, request.Password);
             uow.Attach(this);
             UsernameScope = TenantCode ?? string.Empty;
-            if (roles.Count > 0) AssignRoles(roles);
-            if (orgs.Count > 0) AssignOrgs(orgs);
+            if (roles.Count > 0) ApplyValidatedRoles(roles);
+            if (orgs.Count > 0) ApplyValidatedOrgs(orgs);
         }
 
         public override async Task<ValidationResult> Validate(CancellationToken cancellation = default)
@@ -108,28 +109,28 @@ namespace Geex.Extensions.Identity.Core.Entities
         public string Password { get; internal set; }
         public string? TenantCode { get; set; }
 
-        public void AddOrg(IOrg entity)
+        internal void AddOrg(Org entity)
         {
             if (!OrgCodes.Contains(entity.Code))
-            {
-                OrgCodes.Add(entity.Code);
-                NotifyOrgChange();
-            }
+                ApplyValidatedOrgs([.. OrgCodes, entity.Code]);
         }
 
-        public void AssignOrgs(params IEnumerable<string> orgs)
+        public void AssignOrgs(params IEnumerable<string> orgs) =>
+            ApplyValidatedOrgs(Uow.RequireOrganizations(TenantCode, orgs));
+
+        internal void ApplyValidatedOrgs(List<string> codes)
         {
-            OrgCodes = orgs.Distinct().ToList();
-            NotifyOrgChange();
-        }
-
-        private void NotifyOrgChange() =>
+            OrgCodes = codes;
             AddDomainEvent(new UserOrgChangedEvent(Id, [.. OrgCodes]) { TenantCode = TenantCode ?? string.Empty });
+        }
 
-        public void AssignRoles(params IEnumerable<string> roles)
+        public void AssignRoles(params IEnumerable<string> roles) =>
+            ApplyValidatedRoles(Uow.RequireRoles(TenantCode, roles));
+
+        internal void ApplyValidatedRoles(List<string> ids)
         {
-            RoleIds = roles.Distinct().ToList();
-            Uow.GetEnforcer().SetRoles(Id, RoleIds);
+            Uow.GetEnforcer().SetRoles(Id, ids);
+            RoleIds = ids;
         }
 
         internal static void CheckContacts(IQueryable<User> users, string? email, string? phone)
@@ -179,8 +180,8 @@ namespace Geex.Extensions.Identity.Core.Entities
                 foreach (var session in DbContext.Query<UserSession>().Where(x => x.UserId == Id).ToList())
                     session.InvalidateAfterSave();
             }
-            if (roleIds != null) AssignRoles(roleIds);
-            if (orgCodes != null) AssignOrgs(orgCodes);
+            if (roleIds != null) ApplyValidatedRoles(roleIds);
+            if (orgCodes != null) ApplyValidatedOrgs(orgCodes);
         }
 
         public Lazy<IBlobObject?> AvatarFile => LazyQuery(() => AvatarFile);
@@ -277,13 +278,13 @@ namespace Geex.Extensions.Identity.Core.Entities
             return login;
         }
 
-        public List<string> OrgCodes { get; private set; } = new List<string>();
+        public IReadOnlyList<string> OrgCodes { get; private set => field = value.ToImmutableArray(); } = ImmutableArray<string>.Empty;
         IQueryable<IOrg> IUser.Orgs => Orgs;
         public IQueryable<Org> Orgs => LazyQuery(() => Orgs);
         public List<string> Permissions => Uow.GetEnforcer().GetPermissions(Id);
         public string? PhoneNumber { get; set; }
 
-        public List<string> RoleIds { get; internal set; } = new List<string>();
+        public IReadOnlyList<string> RoleIds { get; private set => field = value.ToImmutableArray(); } = ImmutableArray<string>.Empty;
 
         public List<string> RoleNames
         {

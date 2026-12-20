@@ -299,21 +299,33 @@ public class TenantPermissionsTests(TestApplicationFactory factory) : TestsBase(
         enforcer.GetPermissions(admin.Id).ShouldBe([Users.Value]);
     }
 
-    [Theory]
-    [InlineData(true)]
-    [InlineData(false)]
-    public async Task DisabledOrAmbiguousBuiltInsRejectTheEntireChange(bool duplicate)
+    [Fact]
+    public async Task DuplicateBuiltInCodeIsRejectedBeforeItCanAffectTenantConfirmation()
     {
         var (admin, _, role, _, _) = await CreateMembers();
         await SimulateLegacyTenant();
+        var work = ScopedService.GetRequiredService<IUnitOfWork>();
+        var roles = work.DbContext.Collection<Role>();
+        var conflict = await Should.ThrowAsync<MongoWriteException>(() => roles.UpdateOneAsync(
+            r => r.Id == role, Builders<Role>.Update.Set(r => r.Code, Role.AdminCode)));
+        conflict.WriteError.Category.ShouldBe(ServerErrorCategory.DuplicateKey);
+        (await roles.Find(r => r.TenantCode == _code && r.Code == Role.AdminCode).SingleAsync()).Id.ShouldBe(admin);
+        var ambiguous = new[] { new Role(Role.AdminCode), new Role(Role.AdminCode) };
+        Should.Throw<BusinessException>(() => Role.EnsureBuiltIns(work, ambiguous)).Message.ShouldContain("admin");
+        (await ReadOptions())["requiresConfirmation"]!.GetValue<bool>().ShouldBeTrue();
+    }
+
+    [Fact]
+    public async Task DisabledBuiltInRejectsTheEntireChange()
+    {
+        var (admin, _, _, _, _) = await CreateMembers();
+        await SimulateLegacyTenant();
         var db = ScopedService.GetRequiredService<IUnitOfWork>().DbContext;
-        await db.Collection<Role>().UpdateOneAsync(r => r.Id == (duplicate ? role : admin), duplicate
-            ? Builders<Role>.Update.Set(r => r.Code, Role.AdminCode)
-            : Builders<Role>.Update.Set(r => r.IsStatic, false).Set(r => r.IsEnabled, false));
+        await db.Collection<Role>().UpdateOneAsync(r => r.Id == admin,
+            Builders<Role>.Update.Set(r => r.IsStatic, false).Set(r => r.IsEnabled, false));
         var info = await ReadOptions();
         var matches = info["roles"]!.AsArray().Where(r => r!["code"]!.ToString() == Role.AdminCode).ToList();
-        if (duplicate) matches.Count.ShouldBe(2);
-        else matches.Single()!["isEnabled"]!.GetValue<bool>().ShouldBeFalse();
+        matches.Single()!["isEnabled"]!.GetValue<bool>().ShouldBeFalse();
         var rejected = await Save(info, [], true);
         rejected["errors"]![0]!["message"]!.ToString().ShouldContain("admin");
         var tenant = await db.Collection<Tenant>().Find(t => t.Code == _code).SingleAsync();

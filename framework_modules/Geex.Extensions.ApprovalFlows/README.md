@@ -13,6 +13,32 @@
 - 当节点审批人执行抄送时, 消息标题应显示审批人昵称和流程名称.
 - 详情集中展示节点表单/抄送/征询和流程日志. 当前节点默认展开.
 
+### 提交节点表单
+
+审批人点击通过时, 客户端应只提交一次 `approveApprovalFlowNode`. 若需要同时提交表单, 则客户端应传入该节点的完整字段值. 单独保存草稿使用 `saveApprovalFlowNodeForm`, 允许暂缺必填项.
+
+升级时, 将原来的 `nodeId` 和 `message` 两个根参数移入必填的 `request` 对象. 例如 `{"request":{"nodeId":"...","message":"同意","values":[{"key":"reason","values":["已核实"]}]}}`.
+
+```graphql
+mutation ApproveNode($request: ApproveApprovalFlowNodeRequest!) {
+  approveApprovalFlowNode(request: $request) { id }
+}
+```
+
+- 若省略 `values`, 则节点应使用已保存的表单.
+- 当 `values` 为 `[]` 时, 节点应按空表单校验必填字段.
+- 若显式传入 `null`, 则节点应拒绝本次审批.
+- 当审批通过时, 工作单元应在同一事务内提交最终表单和审批结果. 办理记录只为这次操作记一条通过日志, 另行保存草稿才记编辑日志.
+- 若校验或关联业务回调失败, 则工作单元应保留上次已提交的表单及办理状态.
+
+.NET 扩展调用 `await node.Approve(message, values)` 时传入 `List<ApprovalFormValue>`. 使用已有草稿时调用 `await node.Approve(message)`. 更新依赖后重新编译调用方.
+
+### 编辑流程配置
+
+升级时, 在 `approvalFlowById` 的详情选集中加入 `revision`, 并按宿主 Schema 重新生成客户端. 发起人修改流程名称/描述或节点配置时, 客户端应将打开编辑页时读取的版本原样传入 `EditApprovalFlowRequest.revision` (`String!`). .NET 调用 `flow.Edit(request)` 同样需要提供 `Revision`. 历史记录缺失版本或版本为空时, 详情返回 `""`, 首次实际修改后才生成新版本.
+
+若编辑期间发生抄送等操作并推进了流程版本, 则服务端应以版本冲突拒绝旧配置. 客户端应保留输入供用户和最新详情核对. 再次编辑时从已提交的详情读取版本, 因为 Mutation 返回值可能早于事务提交.
+
 ## 直接审批
 
 实体实现 `IApproveEntity`, GraphQL 扩展实现 [IHasApproveMutation<T>](src/Abstractions/IHasApprovalMutation.cs). 通过 `descriptor.Field(x => x.Submit(default!, default)).Authorize(...)` 为每个直审字段绑定对应权限. 上报/审批/撤回/反审批分别对应 `Submit`/`Approve`/`UnSubmit`/`UnApprove`. 多条记录共用非空 `ids` 数组. 若其中存在不可访问的记录, 则整批操作应返回错误. 若选中尚未上报的记录, 则撤回应拒绝整批请求. 若选中未通过审批的记录, 则反审批应拒绝整批请求. 业务扩展可显式实现 `IHasApproveMutation<T>.ValidateDirectApproval`, 对已加载的整批记录执行领域校验.
@@ -42,6 +68,8 @@
 `ApprovalFlowTemplate` 按当前租户及可见组织过滤. 未指定组织的模板在本租户内共享. 指定组织后, 维护人和已指定的节点参与人须属于该组织. 当用户套用指定组织的模板时, 流程应沿用模板组织. 若关联对象或流程指定了其他组织, 则服务端应拒绝发起.
 
 `ApprovalFlowTemplate` 和 `ApprovalFlow` 实现 `IOrgFilteredEntity` 和 `ITenantFilteredEntity`, 由 [Identity](../Geex.Extensions.Identity/src/IdentityModule.cs) 自动发现. 当组织移动或改码时, Identity 在同一工作单元内按每个受影响组织的租户和原编码更新模板及所有状态流程的 `OrgCode`. 无组织的共享模板保持原样.
+
+若同租户的模板或任意状态的流程仍引用待删除组织或其下级组织, 则 Identity 应拒绝删除整棵子树. 这也适用于成员已转出的组织和已归档的流程. 移动组织或改码可保留原有归属. 若其他 `IOrgFilteredEntity` 实体引用了这些编码却缺少租户契约, 则 Identity 应拒绝删除, 直至可以确定引用的租户范围.
 
 升级前按实际归属为存量租户模板补齐 `TenantCode`, 并核对 `OrgCode` 和节点人员. 空租户编码归宿主. 跨租户复用相同流程时, 在各租户内分别配置模板及人员.
 

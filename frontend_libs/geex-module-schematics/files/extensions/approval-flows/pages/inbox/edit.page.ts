@@ -1,12 +1,25 @@
 import { EditPageLayoutComponent, RoutedEditComponent, type RouteParamsMappings } from "@geexcode/geex-angular";
 import { Component, signal } from "@angular/core";
 import { FormArray, FormControl, FormGroup, Validators } from "@angular/forms";
+import { isEqual } from "lodash-es";
 
 import { ApprovalFlowNodesEditorComponent, ApprovalFlowNodeFormValue, createApprovalFlowNodeGroup } from "../../components/nodes-editor";
-import { type ApprovalFlowDetail, approvalFlowById, editApprovalFlow } from "../../graphql/operations.gql";
+import { type ApprovalFlowDetail, type ApprovalFlowNodeDetail, editApprovalFlow } from "../../graphql/operations.gql";
 
 import { flowHeaderStatus } from "./header-status";
+import { readApprovalFlow } from "./read-approval-flow";
 import { SharedModule } from "@/shared/shared.module";
+
+function configuration(name: string, description: string, nodes: (ApprovalFlowNodeFormValue | ApprovalFlowNodeDetail)[]) {
+  return {
+    name, description,
+    nodes: nodes.map(node => ({
+      id: node.id, index: node.index, name: node.name, description: node.description ?? "",
+      auditUserId: node.auditUserId, auditRole: node.auditRole || null,
+      carbonCopyUserIds: [...(node.carbonCopyUserIds ?? [])],
+    })),
+  };
+}
 
 @Component({
   selector: "app-approval-flow-inbox-edit",
@@ -18,11 +31,12 @@ export class InboxEditPage extends RoutedEditComponent {
   override routeParamsMappings: RouteParamsMappings<{ id?: string }> = { id: { position: "pathParams" } };
   readonly loadState = signal<"loading" | "ready" | "failed">("loading");
   flow?: ApprovalFlowDetail;
+  private savedConfiguration?: ReturnType<typeof configuration>;
   id?: string;
   readonly form = new FormGroup({
     name: new FormControl("", { nonNullable: true, validators: Validators.required }),
     description: new FormControl("", { nonNullable: true, validators: Validators.required }),
-    nodes: new FormArray<FormGroup>([]),
+    nodes: new FormArray<ReturnType<typeof createApprovalFlowNodeGroup>>([]),
   });
 
   protected override get unsavedConfirmTitle(): string {
@@ -34,7 +48,7 @@ export class InboxEditPage extends RoutedEditComponent {
     this.loadState.set("ready");
   }
 
-  get nodes(): FormArray {
+  get nodes() {
     return this.form.controls.nodes;
   }
 
@@ -55,16 +69,8 @@ export class InboxEditPage extends RoutedEditComponent {
       await this.tabs.closeCurrent({ source: this.route, fallbackUrl: "/approval-flows/inbox" });
       return;
     }
-    const result = await this.apollo
-      .query({
-        query: approvalFlowById,
-        variables: { id: this.id },
-        fetchPolicy: "no-cache",
-        errorPolicy: "none",
-      })
-      .firstValuePromise();
+    const flow = await readApprovalFlow(this.apollo, this.id);
     if (params !== this.params()) return;
-    const flow = result.data.approvalFlowById;
     if (!flow) {
       this.msgSrv.error(this.I18N.ApprovalFlows.notFound);
       await this.tabs.closeCurrent({ source: this.route, fallbackUrl: "/approval-flows/inbox" });
@@ -76,6 +82,7 @@ export class InboxEditPage extends RoutedEditComponent {
       return;
     }
     this.flow = flow;
+    this.savedConfiguration = undefined;
     this.form.patchValue({
       name: flow.name,
       description: flow.description ?? "",
@@ -110,36 +117,49 @@ export class InboxEditPage extends RoutedEditComponent {
     return "/approval-flows/inbox/" + this.id;
   }
 
+  private async revisionFor(flow: ApprovalFlowDetail) {
+    if (!this.savedConfiguration) return flow.revision;
+    // The mutation result precedes commit. Only adopt a new revision if our saved configuration is still current.
+    let current: ApprovalFlowDetail | null | undefined;
+    try {
+      current = await readApprovalFlow(this.apollo, flow.id);
+    } catch {
+      this.msgSrv.error(this.I18N.ApprovalFlows.detail.refreshFailed);
+      return;
+    }
+    if (flow !== this.flow) return;
+    if (!current?.revision || !current.canEdit || !current.canEditForm ||
+      !isEqual(this.savedConfiguration, configuration(current.name, current.description ?? "",
+        [...current.nodes].sort((a, b) => a.index - b.index)))) {
+      this.msgSrv.error(this.I18N.Geex.http.status[409]);
+      return;
+    }
+    this.flow = current;
+    this.savedConfiguration = undefined;
+    return current.revision;
+  }
+
   readonly save = async (): Promise<boolean> => {
-    if (this.loadState() !== "ready" || !this.id) return false;
+    if (this.loadState() !== "ready" || !this.flow || this.flow.id !== this.id) return false;
     if (!this.form.valid || !this.nodes.length) {
       this.form.markAllAsTouched();
       this.msgSrv.error(this.I18N.ApprovalFlows.formInvalid);
       return false;
     }
-    const id = this.id;
+    const { id } = this.flow;
     const value = this.form.getRawValue();
+    const updated = configuration(value.name, value.description, value.nodes);
+    const revision = await this.revisionFor(this.flow);
+    if (revision == null || this.id !== id || this.loadState() !== "ready") return false;
     if (!(await this.mutation.run(
       editApprovalFlow,
-      {
-        request: {
-          id,
-          name: value.name,
-          description: value.description,
-          nodes: value.nodes.map((node: ApprovalFlowNodeFormValue, index: number) => ({
-            id: node.id,
-            name: node.name,
-            description: node.description,
-            auditUserId: node.auditUserId,
-            auditRole: node.auditRole || null,
-            index,
-            carbonCopyUserIds: node.carbonCopyUserIds ?? [],
-          })),
-        },
-      },
+      { request: { id, revision, ...updated } },
       data => data.editApprovalFlow?.id === id,
     ))) return false;
-    if (this.flow?.id === id) this.flow = { ...this.flow, name: value.name };
+    if (this.flow.id === id) {
+      this.savedConfiguration = updated;
+      this.flow = { ...this.flow, name: value.name };
+    }
     this.msgSrv.success(this.I18N.ApprovalFlows.saveSuccess);
     return true;
   };

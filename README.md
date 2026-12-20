@@ -48,16 +48,16 @@ v11 完整项目模板随仓库提供后端/数据访问/GraphQL/授权/管理�
 - 登录后再加载 `activeSettings` / `usersCache` / `rolesCache` / `orgsCache`. 登录前的 `checkTenant` 返回 `TenantCheckResult`, 只提供 `code` / `name` / `isEnabled`. 更新选择集并按宿主 Schema 重新生成客户端. 本次访问规则变更无需迁移存量数据.
 - 租户过滤对全部身份生效. 宿主只匹配空租户数据. Superadmin 使用同一登录入口, 登录时不要求账号归属与所选租户相同. 切换时先退出, 在登录页选定目标租户再登录. `currentUser` 返回登录身份, `users` 和 `usersCache` 返回当前租户的用户.
 - `fixUserOrg` 由 Superadmin 在目标租户内执行. 宿主和租户的普通用户采用相同的组织成员规则. 发起审批需使用当前租户的成员账号.
-- [Identity](framework_modules/Geex.Extensions.Identity/src/IdentityModule.cs) 自动发现已加载模块中实现 [IOrgFilteredEntity](framework_modules/Geex.Extensions.Identity/src/Abstractions/IOrgFilteredEntity.cs) 的具体实体. 组织移动或改码时, Identity 在同一事务内按租户和旧编码精确更新成员及这些实体的组织引用. 下游实体需提供可读写的 `string? OrgCode { get; set; }` 并重新编译. 组织归属通过 `ITenantFilteredEntity` 区分租户. 若匹配旧编码的实体缺少租户契约, 则本次改码失败并回滚. 已失效的历史引用需按租户和实际组织归属另行核对修正.
-- 审批模板按租户和可见组织过滤, 无组织的模板在本租户共享. 模板项目的示例订单与交易按租户隔离. 升级前按实际归属为存量租户模板和业务订单补齐 `TenantCode`, 核对关联人员/流程/交易. 空租户编码归宿主.
+- [Identity](framework_modules/Geex.Extensions.Identity/src/IdentityModule.cs) 自动发现已加载模块中实现 [IOrgFilteredEntity](framework_modules/Geex.Extensions.Identity/src/Abstractions/IOrgFilteredEntity.cs) 的具体实体. 组织移动或改码时, Identity 在同一事务内按租户和旧编码精确更新成员及这些实体的组织引用. 下游实体需提供可读写的 `string? OrgCode { get; set; }` 并重新编译. 组织归属通过 `ITenantFilteredEntity` 区分租户. 若匹配旧编码的实体缺少租户契约, 则本次改码失败并回滚. 若子树还有业务引用或存在无法确定租户的匹配引用, 则删除会被拒绝. 检查覆盖经办人不可见的历史审批流程和模板, 也覆盖同一工作单元内尚未迁移的旧编码. 已失效的历史引用需按租户和实际组织归属另行核对修正.
+- 审批通过改用 `approveApprovalFlowNode(request: $request)`, 节点表单随审批在同一事务提交. 编辑流程配置必须回传详情的 `revision`. 升级时同步[操作文档和调用方式](framework_modules/Geex.Extensions.ApprovalFlows/README.md#提交节点表单), 重新生成客户端. 审批模板按租户和可见组织过滤, 无组织的模板在本租户共享. 模板项目的示例订单与交易按租户隔离. 升级前按实际归属为存量租户模板和业务订单补齐 `TenantCode`, 核对关联人员/流程/交易. 空租户编码归宿主.
 
 - 从当前工作单元用 `uow.GetEnforcer()` 或在同一作用域注入 [IRbacEnforcer](framework_modules/Geex.Extensions.Authorization/src/Abstractions/IRbacEnforcer.cs). 迁移直接依赖 `TransactionalRoleAssignments` / `RbacEnforcer` 的代码和自定义实现时, 使用该接口. 单例服务需在业务作用域中解析它. `GetEnforcer()` 要求已注册授权服务.
 - 原 `SetPermissionsAsync` 改用 `await uow.Request(new AuthorizeRequest { ... })`. 用户成员关系通过 `user.AssignRoles(...)` 整体替换, 迁移 `AddRolesForUserAsync` 时先合并已有 `RoleIds`. 自定义用户实体调用同步的 `SetRoles` 替换策略关系. 这些写入由外层 `SaveChanges` 保存. 显式事务还需由所有者提交. `CasbinRule` 格式不变.
 - 角色详情和复制读取本工作单元最新的直接授权, 包括尚未保存的清空. 复制时通过 `CopyRoleRequest.New(fromRoleCode, toRoleCode, toRoleName)` 显式传目标编码. GraphQL 的 `copyRole` 要求 `toRoleCode: String!`, 调用方需补齐编码并重新生成客户端. 新角色省略名称或传 `null` 时使用源名称加 `_Copy`. 若目标已存在, 则只替换授权. `GetRolesForUser` / `GetUsersForRole` 查看当前分配, 含停用角色. 登录声明用 `GetEnabledRolesForUser`. 原 `GetImplicitPermissionsForUser` 的生效权限查询改用 `GetPermissions`. 鉴权/生效权限和声明在提交后更新, 刷新由框架负责.
 - `CasbinMongoAdapter` 与策略模型由授权模块内部管理. 迁移时移除手工调用 `Reload` / `ReloadUserRoles` 的代码. 存量主体为 `*` 的策略不再生效, 升级前请核对需要保留的权限并通过角色或用户分配. 超级管理员的判定方式不变. 用户权限详情移除 `global` 字段.
-- 用 `uow.Create(new CreateUserRequest { ... })` 创建用户, 用 `IUser.AssignRoles` / `IUser.AssignOrgs` 替换角色或组织. 移除 `UserRoleChangeRequest`. 新增子组织会继承父组织的成员, 已有组织不回填. 新建和改值时对同租户手机号/邮箱做业务预检, 并发请求仍可能写入重复值.
+- 用 `uow.Create(new CreateUserRequest { ... })` 创建用户, 用 `IUser.AssignRoles` / `IUser.AssignOrgs` 替换角色或组织. 移除 `UserRoleChangeRequest`. `IUser` 和 `User` 的 `RoleIds` / `OrgCodes` 为 `IReadOnlyList<string>`. 将原来的直接改集合或 `AddOrg` 调用改为 `user.AssignOrgs(user.OrgCodes.Append(code))`, 清空传 `[]`. 实体按用户租户校验关系, BSON 数组和 GraphQL 列表形状不变. 新增子组织会继承父组织的成员, 已有组织不回填. 同批导入按层级处理, 按输入顺序返回. 新建和改值时对同租户手机号/邮箱做业务预检, 并发请求仍可能写入重复值.
 - [组织管理](frontend_libs/geex-module-schematics/files/extensions/identity/pages/org/list.page.ts)通过弹窗的回车或保存按钮提交一次. 服务端确认后弹窗关闭, 列表刷新并同步组织和用户缓存. 若出现缓存提示, 点击"重新刷新缓存"即可更新选择器数据. 已安装模块需同步弹窗/列表及中英文词典.
-- 创建角色改用 `uow.Create`. 创建/编辑/复制新角色时, 角色名称和编码都必须包含非空白字符. 编辑时省略的字段保留原值. 存量数据不自动改写, 若名称或编码为空白, 请在下次保存时一并修正. 当角色表单同时保存授权时, 在创建或编辑输入的 `allowedPermissions` 中提交权限, 省略表示保持原授权. 内置角色允许调整授权/成员/默认角色. 复制权限到现有角色需要复制与授权权限, 复制为新角色还需要创建权限.
+- 升级前先完成[角色编码升级检查](#角色编码升级检查). 创建角色改用 `uow.Create`. 创建/编辑/复制新角色时, 角色名称和编码都必须包含非空白字符. 编辑时省略的字段保留原值. 存量数据不自动改写, 若名称或编码为空白, 请在下次保存时一并修正. 当角色表单同时保存授权时, 在创建或编辑输入的 `allowedPermissions` 中提交权限, 省略表示保持原授权. 内置角色允许调整授权/成员/默认角色. 复制权限到现有角色需要复制与授权权限, 复制为新角色还需要创建权限.
 - GraphQL 沿用 `createTenant`. 将 `allowedPermissions` 从 `initialization` 移至请求顶层. 使用 `uow.Create(CreateTenantRequest)` 创建含静态 `admin` 和 `user` 的租户, 同时初始化管理员和组织时使用 `uow.Request(new ProvisionTenantRequest(tenant, initialization))`. 创建租户及保存权限上限需要支持事务的 MongoDB. 自定义 `ITenant` 实现需提供 `IRevisioned.Revision` 和可空的 `string[]? PermissionLimit`. 未配置的存量租户保留 `null`, 空数组会关闭所有受控业务权限.
 - 宿主通过 `tenantPermissionOptions` 读取[租户权限上限](https://docs.geexcode.com/docs/main/advanced/extensions/multi-tenant#permission-limit). 在 `editTenant` 的 `permissionLimit` 中提交版本和勾选项, 省略时保留原配置. 存量租户无需批量回填. 取消勾选将从所有用户和角色撤销权限, 重开时只追加给 `admin`. 已保存上限的租户需单独开放新增权限.
 - 角色编辑器通过 `roleAssignablePermissions` 读取可分配项. 模板与 Platform 已移除 `AppPermissions` 设置, 数据库旧值保留且不参与读取. 请按目标宿主 Schema 重新生成客户端.
@@ -88,6 +88,23 @@ v11 完整项目模板随仓库提供后端/数据访问/GraphQL/授权/管理�
 - 泛型校验按输入的实际数值类型或列表元素类型绑定. 省略可选参数时采用规则工厂的默认值. 例如 `[Validate(nameof(ValidateRule.Range), [1, 10])]` 可分别校验整数和小数. `ValidateRule.ChinesePhone()` 与 `ChinesePhoneNumberType` 都要求 11 位 ASCII 数字和有效号段.
 - `GEEX011` 以 Info 提示直接使用 `Optional<T>.Value` 覆盖属性的写法. CodeFix 加上 `HasValue` 条件, 显式置空的校验仍由业务操作处理.
 - MediatX 用法提示 `GEEX001`/`GEEX002` 默认为 Info. 校验规则名为 `GEEX008`, 权限格式/权限声明为 `GEEX009`/`GEEX010`. 对诊断编号有显式配置的项目需同步核对.
+
+### 角色编码升级检查
+
+[角色索引](framework_modules/Geex.Extensions.Identity/src/Core/Entities/Role.Convention.cs)覆盖全部角色. 在升级窗口暂停写入, 在各目标数据库执行以下只读检查. 宿主角色的缺失租户字段/`null`/空串属于同一范围.
+
+```javascript
+db.Role.aggregate([
+  { $group: { _id: { tenant: { $ifNull: ["$TenantCode", ""] }, code: "$Code" },
+              ids: { $push: "$_id" }, count: { $sum: 1 } } },
+  { $match: { count: { $gt: 1 } } }
+])
+db.Role.countDocuments({ TenantCode: null })
+```
+
+1. 若聚合返回记录, 则维护者应先按角色 ID 核对成员/授权/内置角色及按编码调用的业务, 人工确定保留和改码的对象. 保留角色 ID. 重新执行聚合, 直至无重码.
+2. 若计数大于零, 则维护者应核实这些记录的实际归属. 对确认属于业务租户的记录补齐真实租户编码并再次查重. 当剩余记录全部确认属于宿主且没有重码时, 可在该库执行 `db.Role.updateMany({ TenantCode: null }, { $set: { TenantCode: "" } })`. 该条件同时匹配缺失字段. 期望回读计数为零.
+3. 启动候选并核对 `db.Role.getIndexes()` 中的 `TenantCode_1_Code_1` 已设置 `unique: true`. 若同租户仍有重码, 则 MongoDB 会拒绝创建唯一索引. 若宿主租户键仍未规范化, 则 Identity 会拒绝启动. 以上检查在自动业务迁移之前生效.
 
 ## 仓库文档
 

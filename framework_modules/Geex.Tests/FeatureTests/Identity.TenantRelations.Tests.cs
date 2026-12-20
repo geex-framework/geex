@@ -1,4 +1,5 @@
 using Geex.Extensions.Authentication;
+using Geex.Extensions.Authorization;
 using Geex.Extensions.Identity;
 using Geex.Extensions.Identity.Core.Entities;
 using Geex.Extensions.Identity.Requests;
@@ -488,6 +489,124 @@ public sealed class IdentityTenantRelationsTests(TestApplicationFactory factory)
         Verify(b, code, code + ".leaf");
     }
 
+    [Theory]
+    [InlineData("missingRole")]
+    [InlineData("foreignRole")]
+    [InlineData("missingOrg")]
+    [InlineData("foreignOrg")]
+    [InlineData("ambiguousOrg")]
+    public async Task DirectAssignmentRejectsInvalidReferencesBeforeChangingMembership(string kind)
+    {
+        var code = Code();
+        var member = await Seed(code, null);
+        var foreign = await Seed(code, Code());
+        using var scope = RootService.CreateScope();
+        var work = scope.ServiceProvider.GetRequiredService<IUnitOfWork>();
+        if (kind == "ambiguousOrg") await SeedLegacyOrg(work, member.ExtraCode);
+        var user = work.Query<IUser>().Single(x => x.Id == member.Id);
+        var error = Should.Throw<BusinessException>(() =>
+        {
+            switch (kind)
+            {
+                case "missingRole": user.AssignRoles(member.RoleId, ObjectId.GenerateNewId().ToString()); break;
+                case "foreignRole": user.AssignRoles(member.RoleId, foreign.RoleId); break;
+                case "missingOrg": user.AssignOrgs(code, Code()); break;
+                case "foreignOrg": user.AssignOrgs(code, foreign.ExtraCode); break;
+                case "ambiguousOrg": user.AssignOrgs(code, member.ExtraCode); break;
+            }
+        });
+        error.ExceptionCode.ShouldBe(GeexExceptionType.ValidationFailed.Value);
+        user.OrgCodes.ShouldBe([code, code + ".leaf"]);
+        user.RoleIds.ShouldBe([member.RoleId]);
+        work.GetEnforcer().GetRolesForUser(member.Id).ShouldBe([member.RoleId]);
+        await work.SaveChanges();
+        Verify(member, code, code + ".leaf");
+    }
+
+    [Fact]
+    public async Task DirectAssignmentResolvesTrackedReferencesAndReplacesMembershipOnce()
+    {
+        var member = await Seed(Code(), null);
+        using var scope = RootService.CreateScope();
+        var work = scope.ServiceProvider.GetRequiredService<IUnitOfWork>();
+        var user = work.Query<IUser>().Single(x => x.Id == member.Id);
+        var org = work.Attach(new Org(Code(), "待保存组织"));
+        var role = work.Attach(new Role(Code()));
+        user.AssignOrgs(org.Code, org.Code);
+        user.AssignRoles(role.Id, role.Id);
+        work.GetEnforcer().GetRolesForUser(user.Id).ShouldBe([role.Id]);
+        await work.SaveChanges();
+        Verify(member with { RoleId = role.Id }, org.Code);
+
+        using var check = RootService.CreateScope();
+        var read = check.ServiceProvider.GetRequiredService<IUnitOfWork>();
+        read.GetEnforcer().GetRolesForUser(user.Id).ShouldBe([role.Id]);
+        var saved = read.Query<IUser>().Single(x => x.Id == user.Id);
+        saved.Orgs.ToList().Single().Id.ShouldBe(org.Id);
+        saved.Roles.ToList().Single().Id.ShouldBe(role.Id);
+    }
+
+    [Fact]
+    public async Task DirectAssignmentUsesTheRenamedCodeBeforeCommit()
+    {
+        var code = Code();
+        var member = await Seed(code, null);
+        var renamed = Code();
+        using var scope = RootService.CreateScope();
+        var work = scope.ServiceProvider.GetRequiredService<IUnitOfWork>();
+        var user = work.Query<IUser>().Single(x => x.Id == member.Id);
+        work.Query<IOrg>().Single(x => x.Id == member.RootId).SetCode(renamed);
+        Should.Throw<BusinessException>(() => user.AssignOrgs(code)).ExceptionCode.ShouldBe(GeexExceptionType.ValidationFailed.Value);
+        user.AssignOrgs(renamed + ".leaf");
+        await work.SaveChanges();
+        Verify(member, renamed + ".leaf");
+    }
+
+    [Fact]
+    public async Task DirectAssignmentWithSameMembershipKeepsStoredUserTimestamp()
+    {
+        var code = Code();
+        var member = await Seed(code, null);
+        using var scope = RootService.CreateScope();
+        var work = scope.ServiceProvider.GetRequiredService<IUnitOfWork>();
+        var user = work.Query<IUser>().Single(x => x.Id == member.Id);
+        var before = user.ModifiedOn;
+        if (user.OrgCodes is IList<string> orgs) Should.Throw<NotSupportedException>(() => orgs.Clear());
+        if (user.RoleIds is IList<string> roles) Should.Throw<NotSupportedException>(() => roles.Clear());
+        user.AssignOrgs(code, code + ".leaf");
+        user.AssignRoles(member.RoleId);
+        await work.SaveChanges();
+
+        using var check = RootService.CreateScope();
+        var read = check.ServiceProvider.GetRequiredService<IUnitOfWork>();
+        var saved = read.Query<IUser>().Single(x => x.Id == member.Id);
+        saved.ModifiedOn.ShouldBe(before);
+        saved.OrgCodes.ShouldBe([code, code + ".leaf"]);
+        saved.RoleIds.ShouldBe([member.RoleId]);
+    }
+
+    [Fact]
+    public async Task InvalidLastOrganizationAssignmentDoesNotChangeFirstTrackedMember()
+    {
+        var code = Code();
+        var first = await Seed(code, null);
+        var second = await Seed(Code(), null);
+        using var scope = RootService.CreateScope();
+        var work = scope.ServiceProvider.GetRequiredService<IUnitOfWork>();
+        var request = new AssignOrgRequest
+        {
+            UserOrgsMap =
+            [
+                new() { UserId = first.Id, OrgCodes = [first.ExtraCode] },
+                new() { UserId = second.Id, OrgCodes = [Code()] }
+            ]
+        };
+        var error = await Should.ThrowAsync<BusinessException>(() => work.Request(request));
+        error.ExceptionCode.ShouldBe(GeexExceptionType.ValidationFailed.Value);
+        work.Query<IUser>().Single(x => x.Id == first.Id).OrgCodes.ShouldBe([code, code + ".leaf"]);
+        Verify(first, code, code + ".leaf");
+    }
+
     [Fact]
     public async Task DuplicateLocalCodeCannotMaskAMissingCode()
     {
@@ -567,6 +686,30 @@ public sealed class IdentityTenantRelationsTests(TestApplicationFactory factory)
         await client.PostGqlRequest("mutation($request: ImportOrgRequest!) { importOrg(request: $request) { id } }",
             new { request = new { orgItems } });
         Verify(member, code, code + ".leaf", code + ".other", code + ".other.child");
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task ImportChildFirstInheritsMembershipAndReturnsInputOrder(bool explicitParent)
+    {
+        var code = Code();
+        var member = await Seed(code, null);
+        var foreign = await Seed(code, Code());
+        var branch = code + ".other";
+        var child = branch + ".child";
+        var orgItems = new[]
+        {
+            new { parentOrgCode = explicitParent ? branch : null, code = explicitParent ? "child" : child, name = "小组" },
+            new { parentOrgCode = explicitParent ? code : null, code = explicitParent ? "other" : branch, name = "分部" }
+        };
+        using var client = SuperAdminClient;
+        var (response, _) = await client.PostGqlRequest("mutation($request: ImportOrgRequest!) { importOrg(request: $request) { code } }",
+            new { request = new { orgItems } });
+        response["data"]!["importOrg"]![0]!["code"]!.GetValue<string>().ShouldBe(child);
+        response["data"]!["importOrg"]![1]!["code"]!.GetValue<string>().ShouldBe(branch);
+        Verify(member, code, code + ".leaf", branch, child);
+        Verify(foreign, code, code + ".leaf");
     }
 
     [Fact]

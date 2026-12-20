@@ -56,7 +56,7 @@ namespace Geex.Extensions.Identity.Core.Handlers
         public virtual Task<IOrg> Handle(CreateOrgRequest request, CancellationToken cancellationToken)
         {
             var tenant = Uow.ServiceProvider.GetService<ICurrentTenant>()?.Code;
-            IUser? creator = null;
+            User? creator = null;
             if (!string.IsNullOrEmpty(request.CreateUserId))
             {
                 creator = Uow.VisibleUsers(Uow.ServiceProvider.GetRequiredService<ICurrentUser>())
@@ -131,36 +131,42 @@ namespace Geex.Extensions.Identity.Core.Handlers
         /// <returns>Response from the request</returns>
         public virtual Task<IEnumerable<IOrg>> Handle(ImportOrgRequest request, CancellationToken cancellationToken)
         {
-            var createdOrgs = new List<IOrg>();
             var tenant = Uow.ServiceProvider.GetService<ICurrentTenant>()?.Code;
             var tenantOrgs = Uow.Query<Org>().InTenant(tenant);
             var imported = new HashSet<string>();
-
-            foreach (var item in request.OrgItems)
+            var rows = request.OrgItems.Select((item, index) =>
             {
                 cancellationToken.ThrowIfCancellationRequested();
                 var code = item.Code;
                 if (!string.IsNullOrEmpty(item.ParentOrgCode))
-                {
-                    Org.RequireUnambiguousParent(tenantOrgs, item.ParentOrgCode, required: true);
                     code = item.ParentOrgCode + "." + code[(code.LastIndexOf('.') + 1)..];
-                }
+                if (!imported.Add(code))
+                    throw new BusinessException(GeexExceptionType.ValidationFailed, message: $"组织编码 {code} 重复, 请先核对组织.");
+                return (item, index, code);
+            }).ToList();
 
+            // 继承成员时父组织必须已挂接, 返回结果仍与输入行一一对应.
+            var result = new IOrg[rows.Count];
+            foreach (var (item, index, code) in rows.OrderBy(row => row.code.Count(c => c == '.')))
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                if (!string.IsNullOrEmpty(item.ParentOrgCode))
+                    Org.RequireUnambiguousParent(tenantOrgs, item.ParentOrgCode, required: true);
                 var matches = tenantOrgs.Where(x => x.Code == code).Take(2).ToList();
-                if (!imported.Add(code) || matches.Count > 1)
+                if (matches.Count > 1)
                     throw new BusinessException(GeexExceptionType.ValidationFailed, message: $"组织编码 {code} 重复, 请先核对组织.");
                 if (matches.SingleOrDefault() is { } existing)
                 {
                     existing.UpdateOrg(UpdateOrgRequest.New(existing.Id, item.Name, code, item.OrgType));
-                    createdOrgs.Add(existing);
+                    result[index] = existing;
                 }
                 else
                 {
-                    createdOrgs.Add(Org.Create(Uow, tenant, code, item.Name, item.OrgType));
+                    result[index] = Org.Create(Uow, tenant, code, item.Name, item.OrgType);
                 }
             }
 
-            return Task.FromResult<IEnumerable<IOrg>>(createdOrgs);
+            return Task.FromResult<IEnumerable<IOrg>>(result);
         }
 
         Task MediatR.INotificationHandler<OrgDetailsChangedEvent>.Handle(OrgDetailsChangedEvent notification, CancellationToken cancellationToken) => NotifyAfterCommit();

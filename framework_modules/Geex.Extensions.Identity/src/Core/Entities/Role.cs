@@ -85,7 +85,8 @@ namespace Geex.Extensions.Identity.Core.Entities
             AuthorizeTargetType = AuthorizeTargetType.Role, Target = Id, AllowedPermissions = permissions
         });
 
-        public string? TenantCode { get; set; }
+        // MongoDB 的唯一索引区分空串和 null, 宿主角色统一写入空串.
+        public string? TenantCode { get; set => field = value ?? string.Empty; } = string.Empty;
         public bool IsDefault { get; internal set; }
         public bool IsStatic { get; private set; }
         public bool IsEnabled

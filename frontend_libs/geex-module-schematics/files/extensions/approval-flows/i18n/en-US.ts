@@ -220,6 +220,6 @@ export default {
     nodeSaved: "Node form saved",
     copyIncomplete: "Some recipients could not be added. Saved recipients are retained. Check the list and retry.",
     copySaved: "CC recipients saved",
-    incomplete: "The operation did not finish. Refresh the flow and try again.",
+    refreshFailed: "Could not load the latest flow. Refresh before continuing.",
   },
 };

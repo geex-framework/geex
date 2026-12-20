@@ -74,6 +74,7 @@ fragment ApprovalFlowBrief on ApprovalFlow {
 
 fragment ApprovalFlowDetail on ApprovalFlow {
   ...ApprovalFlowBrief
+  revision
   templateId
   templateName
   associatedEntityType
@@ -157,8 +158,8 @@ query approvalFlowById($id: String!) {
   }
 }
 
-mutation approveApprovalFlowNode($nodeId: String!, $message: String!) {
-  approveApprovalFlowNode(nodeId: $nodeId, message: $message) { id name index }
+mutation approveApprovalFlowNode($request: ApproveApprovalFlowNodeRequest!) {
+  approveApprovalFlowNode(request: $request) { id }
 }
 
 mutation rejectApprovalFlowNode($nodeId: String!, $message: String!, $targetNodeId: String!) {

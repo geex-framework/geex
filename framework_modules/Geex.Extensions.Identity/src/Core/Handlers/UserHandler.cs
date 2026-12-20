@@ -46,7 +46,7 @@ namespace Geex.Extensions.Identity.Core.Handlers
             foreach (var user in users)
             {
                 var before = History.Capture(user);
-                user.AssignRoles(roles);
+                user.ApplyValidatedRoles(roles);
                 History.Record(user, before, "角色分配");
             }
             return Task.FromResult(true);
@@ -60,7 +60,7 @@ namespace Geex.Extensions.Identity.Core.Handlers
         {
             if (Uow.DbContext.SupportTransaction && !Uow.DbContext.Session.IsInTransaction)
                 Uow.DbContext.Session.StartTransaction();
-            var user = (User)Uow.FindVisibleUser(Actor, request.Id);
+            var user = Uow.FindVisibleUser(Actor, request.Id);
             var before = History.Capture(user);
             await user.EditAsync(request, Now, cancellationToken);
             History.Record(user, before, "编辑用户");
@@ -73,12 +73,18 @@ namespace Geex.Extensions.Identity.Core.Handlers
         /// <returns>Response from the request</returns>
         public virtual Task<bool> Handle(AssignOrgRequest request, CancellationToken cancellationToken)
         {
+            var ids = request.UserOrgsMap.Select(x => x.UserId).Distinct().ToList();
+            var users = Uow.VisibleUsers(Actor).Where(x => ids.Contains(x.Id)).ToList().ToDictionary(x => x.Id);
+            if (users.Count != ids.Count)
+                throw new BusinessException(GeexExceptionType.ValidationFailed, message: "部分用户不存在或不可访问, 请刷新后重试.");
+            foreach (var group in request.UserOrgsMap.GroupBy(x => users[x.UserId].TenantCode ?? ""))
+                Uow.RequireOrganizations(group.Key, group.SelectMany(x => x.OrgCodes));
+
             foreach (var item in request.UserOrgsMap)
             {
-                var user = Uow.FindVisibleUser(Actor, item.UserId);
+                var user = users[item.UserId];
                 var before = History.Capture(user);
-                var orgs = Uow.RequireOrganizations(user.TenantCode, item.OrgCodes);
-                user.AssignOrgs(orgs);
+                user.ApplyValidatedOrgs(item.OrgCodes.Distinct().ToList());
                 History.Record(user, before, "组织分配");
             }
             return Task.FromResult(true);
@@ -99,7 +105,7 @@ namespace Geex.Extensions.Identity.Core.Handlers
                 var next = request.Add ? user.OrgCodes.Append(request.OrgCode).Distinct().ToList()
                     : user.OrgCodes.Where(x => x != request.OrgCode).ToList();
                 if (user.OrgCodes.SequenceEqual(next)) continue;
-                user.AssignOrgs(next);
+                user.ApplyValidatedOrgs(next);
                 History.Record(user, before, request.Add ? "添加组织成员" : "移出组织成员");
             }
             return Task.FromResult(true);
@@ -113,13 +119,13 @@ namespace Geex.Extensions.Identity.Core.Handlers
             foreach (var (user, transfer) in PrepareTransfer(Uow, request))
             {
                 var before = History.Capture(user);
-                user.AssignOrgs(transfer.After);
+                user.ApplyValidatedOrgs(transfer.After);
                 History.Record(user, before, "转移组织成员");
             }
             return Task.FromResult(true);
         }
 
-        internal static IEnumerable<(IUser User, OrganizationMemberTransfer Transfer)> PrepareTransfer(
+        internal static IEnumerable<(User User, OrganizationMemberTransfer Transfer)> PrepareTransfer(
             IUnitOfWork uow, TransferOrganizationMembersRequest request)
         {
             var ids = (request.UserIds ?? new List<string>()).Distinct().ToList();
@@ -187,11 +193,12 @@ namespace Geex.Extensions.Identity.Core.Handlers
         public virtual Task Handle(OrgCodeChangedEvent notification, CancellationToken cancellationToken)
         {
             using var tenant = Uow.ServiceProvider.GetService<ICurrentTenant>()?.Change(notification.TenantCode ?? string.Empty);
-            var users = Uow.Query<IUser>().InTenant(notification.TenantCode).Where(x => x.OrgCodes.Contains(notification.OldOrgCode)).ToList();
+            var users = Uow.Query<User>().InTenant(notification.TenantCode).Where(x => x.OrgCodes.Contains(notification.OldOrgCode)).ToList();
             foreach (var user in users)
             {
-                user.AssignOrgs(user.OrgCodes.Select(code =>
-                    code == notification.OldOrgCode ? notification.NewOrgCode : code));
+                // 子树改码逐个分派事件, 同一用户的其余旧编码可能还在等待替换.
+                user.ApplyValidatedOrgs(user.OrgCodes.Select(code =>
+                    code == notification.OldOrgCode ? notification.NewOrgCode : code).Distinct().ToList());
             }
             return Task.CompletedTask;
         }

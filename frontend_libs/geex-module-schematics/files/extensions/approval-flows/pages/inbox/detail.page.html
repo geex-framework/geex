@@ -4,7 +4,7 @@
     @if (flow(); as current) {
       <geex-favorite-button entityType="ApprovalFlow" [entityId]="current.id" />
       @if (current.canEdit && current.canEditForm) {
-        <button type="button" nz-button nzType="primary" (click)="edit()">{{ I18N.ApprovalFlows.detail.edit }}</button>
+        <button type="button" nz-button nzType="primary" [disabled]="saving || loading() || loadFailed()" (click)="edit()">{{ I18N.ApprovalFlows.detail.edit }}</button>
       }
     }
   </ng-template>
@@ -32,8 +32,14 @@
     }
   </ng-template>
   @if (loading()) { <nz-card [nzLoading]="true" /> }
+  @if (loadFailed()) {
+    <nz-alert class="mb-md" nzType="warning" nzShowIcon [nzMessage]="I18N.ApprovalFlows.detail.refreshFailed" [nzAction]="retry" />
+    <ng-template #retry>
+      <button type="button" nz-button nzType="link" [nzLoading]="loading()" (click)="load(true)">{{ I18N.Geex.refresh }}</button>
+    </ng-template>
+  }
   @if (!loading() && flow(); as current) {
-    <div class="flow-main" [hidden]="view() !== 0">
+    <div class="flow-main" [hidden]="view() !== 0" [inert]="loadFailed() || saving">
       <nz-card nzSize="small" [nzTitle]="I18N.ApprovalFlows.detail.info" [nzExtra]="flowTags">
         <ng-template #flowTags>@for (tag of current.tags; track tag) { <nz-tag nzColor="purple">{{ tag }}</nz-tag> }</ng-template>
         <nz-descriptions nzSize="small" [nzColumn]="2">
@@ -121,7 +127,7 @@
         </nz-timeline>
       </nz-card>
     }
-  } @else if (!loading()) { <nz-empty [nzNotFoundContent]="I18N.ApprovalFlows.detail.unavailable" /> }
+  } @else if (!loading() && !loadFailed()) { <nz-empty [nzNotFoundContent]="I18N.ApprovalFlows.detail.unavailable" /> }
 
   <ng-container sidebar>
     @if (flow(); as current) {

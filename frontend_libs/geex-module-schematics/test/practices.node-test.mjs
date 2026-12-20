@@ -5,7 +5,7 @@ import { createRequire } from "node:module";
 import vm from "node:vm";
 import { test } from "node:test";
 import devkit from "@angular-devkit/core";
-import { buildSchema, extendSchema, Kind, parse, validate } from "graphql";
+import { buildSchema, extendSchema, getOperationAST, Kind, parse, separateOperations, validate, valueFromASTUntyped } from "graphql";
 import ts from "typescript";
 
 const libs = path.resolve(import.meta.dirname, "../..");
@@ -417,15 +417,21 @@ test("creating a role with grants retries both in one request", async () => {
   assert.equal(page.dirty, false);
 });
 
+const approvalOperations = separateOperations(parse(read(path.join(templates, "approval-flows/graphql/operations.gql"))));
+const approvalReader = loadEditor(path.join(templates, "approval-flows/pages/inbox/read-approval-flow.ts"), approvalOperations);
+
 function approvalEditor(dir, id) {
   const fixture = editorFixture();
   const inbox = dir === "inbox";
+  const { createApprovalFlowNodeGroup } = loadEditor(path.join(templates,
+    "approval-flows/components/nodes-editor/approval-flow-nodes-editor.component.ts"), { ...fixture, Input: () => () => {} });
   const editor = path.join(templates, "approval-flows/pages", dir, "edit.page");
   const classes = loadEditor(editor + ".ts", {
-    ...fixture, cleanFields: fields => fields, GEEX_I18N: { ApprovalFlows: {} },
+    ...fixture, ...approvalReader, cleanFields: fields => fields, GEEX_I18N: { ApprovalFlows: {} },
     ActivatedRoute: { snapshot: { paramMap: { get: () => id } } },
-    approvalFlowTags: "tags", approvalFlowById: "flow", approvalFlowTemplateById: "template",
-    createApprovalFlowNodeGroup: () => new fixture.FormGroup({ name: new fixture.FormControl("step") }),
+    approvalFlowTags: "tags", approvalFlowTemplateById: "template",
+    createApprovalFlowNodeGroup: (mode, node, index) => node ? createApprovalFlowNodeGroup(mode, node, index)
+      : new fixture.FormGroup({ name: new fixture.FormControl("step") }),
   });
   const page = new classes[inbox ? "InboxEditPage" : "ApprovalFlowTemplateEditPage"]();
   page.params.set({ id });
@@ -501,7 +507,7 @@ for (const dir of ["edit", "inbox"]) {
 test("approval editors lock until the confirmed name is displayed", async () => {
   for (const dir of ["edit", "inbox"]) {
     const { page } = approvalEditor(dir, dir === "edit" ? null : "a1");
-    const flow = { id: "a1", name: "Initial", description: "Approval", nodes: [], canEdit: true, canEditForm: true };
+    const flow = { id: "a1", revision: "first", name: "Initial", description: "Approval", nodes: [], canEdit: true, canEditForm: true };
     page.apollo = { query: () => ({
       firstValuePromise: async () => ({ data: { approvalFlowTags: [], approvalFlowById: flow } }),
     }) };
@@ -519,6 +525,62 @@ test("approval editors lock until the confirmed name is displayed", async () => 
     assert.equal(page.saving, false);
     assert.equal(page.dirty, false);
   }
+});
+
+test("Approval editor checks the original revision, then verifies its last write before another edit", async () => {
+  const { page } = approvalEditor("inbox", "a1");
+  const flow = {
+    id: "a1", name: "Initial", description: "Approval", revision: "v1", canEdit: true, canEditForm: true,
+    nodes: [{ id: "n", index: 0, name: "Step", auditUserId: "alice", carbonCopyUserIds: [] }],
+  };
+  const requests = [], errors = [];
+  page.I18N.Geex = { http: { status: { 409: "conflict" } } };
+  page.msgSrv.error = error => errors.push(error);
+  page.apollo = { query: options => ({ firstValuePromise: async () => {
+    assert.equal(options.errorPolicy, "none");
+    assert.equal(options.fetchPolicy, "no-cache");
+    return { data: { approvalFlowById: structuredClone(flow) } };
+  } }) };
+  page.mutation = { run: async (_, { request }) => {
+    requests.push(request);
+    return { editApprovalFlow: { id: "a1" } };
+  } };
+  await page.onRouted(page.params());
+  changeField(page.form.controls.name, "Saved");
+  assert.equal(await page.save(), true);
+  assert.equal(requests[0].revision, "v1");
+  flow.name = "Saved";
+  flow.revision = "v2";
+  changeField(page.form.controls.name, "Keep this draft");
+  flow.nodes[0].carbonCopyUserIds = ["bob"];
+  flow.revision = "v3";
+  assert.equal(await page.save(), false);
+  assert.deepEqual(errors, ["conflict"]);
+  assert.equal(requests.length, 1);
+  assert.equal(page.form.controls.name.value, "Keep this draft");
+  flow.nodes[0].carbonCopyUserIds = [];
+  flow.revision = "v4";
+  assert.equal(await page.save(), true);
+  assert.equal(requests[1].revision, "v4");
+});
+
+test("Approval editor keeps legacy revisions explicit and preserves the draft on conflict", async () => {
+  const { page } = approvalEditor("inbox", "a1");
+  const flow = {
+    id: "a1", revision: "", name: "Old", description: "Approval", canEdit: true, canEditForm: true,
+    nodes: [{ id: "n", index: 0, name: "Step", auditUserId: "alice", carbonCopyUserIds: [] }],
+  };
+  page.apollo = { query: () => ({ firstValuePromise: async () => ({ data: { approvalFlowById: structuredClone(flow) } }) }) };
+  await page.onRouted(page.params());
+  flow.revision = "another-writer";
+  changeField(page.form.controls.name, "Draft");
+  const revisions = [];
+  page.mutation = { run: async (_, { request }) => { revisions.push(request.revision); } };
+  await submitEditor(page);
+  assert.deepEqual(revisions, [""]);
+  assert.equal(page.flow.name, "Old");
+  assert.equal(page.form.controls.name.value, "Draft");
+  assert.equal(page.dirty, true);
 });
 
 function uploadCases(host, root, platform = false) {
@@ -896,6 +958,23 @@ function checkAdminPages(root, platform = false) {
   const file = (module, app = module) => path.join(root, platform ? app : module);
   const profile = file("identity/pages/me/my-profile.page.ts", "personal/pages/my-profile.page.ts");
   const prefix = platform ? "Platform" : "Template";
+
+  test(prefix + " reuses the same setting by name across obsolete query strings and fragments", () => {
+    const angular = createRequire(path.join(libs, "geex-angular/package.json"));
+    const fixture = editorFixture();
+    const { DefaultUrlSerializer, UrlTree } = angular("@angular/router");
+    const { GeexTabPolicy } = loadEditor(path.join(libs, "geex-angular/src/delon/router/geex-tab-policy.ts"), {
+      DefaultUrlSerializer, UrlTree, Injectable: () => type => type,
+      InjectionToken: class { constructor(_, options) { this.value = options.factory(); } },
+      inject: token => token?.value ?? { getPathByUrl: () => [] },
+    });
+    const routes = loadEditor(file("settings/pages/settings-pages.routes.ts", "settings/settings.routes.ts"),
+      { ...fixture, SFCodeEditorWidget: {} });
+    const routeConfig = (routes.settingsPagesRoutes ?? routes.settingsRoutes).find(route => route.path === "edit/:name");
+    const policy = new GeexTabPolicy();
+    assert.equal(policy.key("/settings/edit/foo?old=1#x", { routeConfig }), "/settings/edit/foo");
+    assert.equal(policy.key("/settings/edit/bar?old=2#y", { routeConfig }), "/settings/edit/bar");
+  });
 
   test(prefix + " reuses path-only record editors by ID", () => {
     const editors = [];
@@ -1796,23 +1875,159 @@ test("Approval start ignores an older detail response after editing the new sele
   assert.equal(page.form.value.name, "edited B");
 });
 
+async function approvalDetail() {
+  const fixture = editorFixture();
+  const { GeexMutation } = loadEditor(path.join(libs, "geex-angular/src/mutation.ts"), { ...fixture, firstValueFrom: result => result });
+  const { cleanValues } = loadEditor(path.join(templates, "approval-flows/components/dynamic-form/form-model.ts"), { ApprovalFormFieldType: {} });
+  const { InboxDetailPage } = loadEditor(path.join(templates, "approval-flows/pages/inbox/detail.page.ts"), {
+    ...fixture, ...approvalReader, ...approvalOperations, cleanValues, GeexMutation, ViewChildren: () => () => {},
+    GEEX_I18N: { Common: { message: { operationSuccess: "saved" } }, ApprovalFlows: { detail: {
+      copyIncomplete: "partial", copySaved: "copied",
+    } } },
+    ActivatedRoute: { snapshot: { paramMap: { get: () => "f" } } },
+  });
+  const value = text => [{ key: "note", values: [text] }];
+  const node = id => ({ id, canEditForm: true, canOperate: true, carbonCopyUserIds: [], formValues: value(id) });
+  const flow = { id: "f", canEditForm: true, formValues: value("f"), nodes: [node("n1"), node("n2")] };
+  const calls = [], notices = [];
+  const stub = {
+    query: () => ({ data: { approvalFlowById: structuredClone(flow) } }),
+    mutate: () => { throw Error("offline"); },
+  };
+  const page = Object.assign(new InboxDetailPage(), {
+    apollo: { query: options => ({ firstValuePromise: async () => stub.query(options) }) },
+    message: { success: text => notices.push(text), warning: text => notices.push(text), error: text => notices.push(text) },
+  });
+  page.mutation.apollo = { mutate: async ({ mutation, variables }) => {
+    const [field] = getOperationAST(mutation).selectionSet.selections;
+    const args = Object.fromEntries(field.arguments.map(arg => [arg.name.value, valueFromASTUntyped(arg.value, variables)]));
+    calls.push([field.name.value, structuredClone(args)]);
+    return stub.mutate(field.name.value, args);
+  } };
+  await page.load();
+  return { page, value, flow, cleanValues, calls, notices, stub };
+}
+
+test("Approval sends changed node values in a single operation and retains drafts on rejection", async () => {
+  const { page, calls, value, notices, stub } = await approvalDetail();
+  const node = page.flow().nodes[0];
+  page.openAction("approve", node);
+  page.actionMessage = "ok";
+  page.nodeValues.n1 = value("draft");
+  await page.submitAction();
+  const request = ["approveApprovalFlowNode", { request: { nodeId: "n1", message: "ok", values: value("draft") } }];
+  assert.deepEqual(calls, [request]);
+  assert.equal(page.nodeAction, "approve");
+  assert.deepEqual(page.nodeValues.n1, value("draft"));
+  page.mutation.I18N = { Geex: { mutation: { unconfirmed: "unconfirmed" } } };
+  page.mutation.message = page.message;
+  stub.mutate = () => ({ data: { approveApprovalFlowNode: { id: "different" } } });
+  await page.submitAction();
+  assert.deepEqual(notices, ["unconfirmed"]);
+  assert.equal(page.nodeAction, "approve");
+  assert.equal(page.actionMessage, "ok");
+  stub.mutate = () => ({ data: { approveApprovalFlowNode: { id: "n1" } } });
+  await page.submitAction();
+  assert.deepEqual(calls, [request, request, request]);
+  assert.equal(page.nodeAction, null);
+});
+
+test("Approval omits unchanged form values but explicitly sends clearing", async () => {
+  const { page, calls } = await approvalDetail();
+  const empty = page.flow().nodes[1];
+  empty.formFields = [];
+  empty.formValues = [];
+  page.nodeValues.n2 = [];
+  page.openAction("approve", empty);
+  await page.submitAction();
+  page.openAction("approve", page.flow().nodes[0]);
+  await page.submitAction();
+  page.nodeValues.n1 = [];
+  await page.submitAction();
+  assert.deepEqual(calls, [
+    ["approveApprovalFlowNode", { request: { nodeId: "n2", message: "" } }],
+    ["approveApprovalFlowNode", { request: { nodeId: "n1", message: "" } }],
+    ["approveApprovalFlowNode", { request: { nodeId: "n1", message: "", values: [] } }],
+  ]);
+});
+
+test("Approval refresh with a GraphQL error keeps all drafts and retries only the read after a confirmed write", async t => {
+  const { page, flow, calls, value, notices, stub } = await approvalDetail();
+  page.flowValues = value("draft");
+  page.nodeValues.n2 = value("later");
+  page.setCarbonCopy(flow.nodes[1], ["A"]);
+  page.openAction("transfer", page.flow().nodes[0]);
+  page.selectedUser = "new";
+  stub.mutate = () => ({ data: { transferApprovalFlowNode: { id: "n1" } } });
+  const query = stub.query;
+  let responseCount = 0;
+  const angular = createRequire(path.join(libs, "geex-angular/package.json"));
+  const { ApolloClient, ApolloLink, InMemoryCache } = angular("@apollo/client/core");
+  const { of } = angular("rxjs");
+  const { geexApolloDefaultOptions } = loadEditor(path.join(libs, "geex-angular/src/provide-geex-apollo.ts"),
+    { InjectionToken: class {} });
+  const client = new ApolloClient({
+    cache: new InMemoryCache(), defaultOptions: geexApolloDefaultOptions,
+    link: new ApolloLink(() => {
+      responseCount++;
+      return of({ data: { approvalFlowById: null }, errors: [{ message: "failed", path: ["approvalFlowById"] }] });
+    }),
+  });
+  t.after(() => client.stop());
+  stub.query = options => client.query(options);
+  await page.submitAction();
+  assert.equal(responseCount, 1);
+  assert.equal(page.flow()?.id, "f");
+  assert.deepEqual(notices, ["saved"]);
+  assert.equal(page.nodeAction, null);
+  assert.equal(page.loadFailed(), true);
+  assert.deepEqual(page.flowValues, value("draft"));
+  assert.deepEqual(page.nodeValues.n2, value("later"));
+  assert.deepEqual([...page.carbonCopyValues.n2], ["A"]);
+  await page.saveCarbonCopy(page.flow().nodes[1]);
+  assert.equal(calls.length, 1, "stale data cannot start a second write");
+  stub.query = query;
+  await page.load(true);
+  assert.equal(page.loadFailed(), false);
+  assert.equal(calls.length, 1);
+  assert.deepEqual([...page.carbonCopyValues.n2], ["A"]);
+});
+
+test("Approval discards incomplete responses and reports absence only after a successful query", async () => {
+  const { page, stub } = await approvalDetail();
+  for (const response of [{ data: {} }, { data: { approvalFlowById: { id: "other" } } }, { data: { approvalFlowById: null }, error: Error() }]) {
+    stub.query = () => response;
+    await page.load(true);
+    assert.equal(page.flow().id, "f");
+    assert.equal(page.loadFailed(), true);
+  }
+  stub.query = () => ({ data: { approvalFlowById: null } });
+  await page.load(true);
+  assert.equal(page.flow(), null);
+  assert.equal(page.loadFailed(), false);
+});
+
+test("Approval CC warns about partial success and retries only unsaved recipients", async () => {
+  const { page, flow, calls, notices, stub } = await approvalDetail();
+  page.setCarbonCopy(flow.nodes[0], ["A", "B"]);
+  stub.mutate = (_, { userId }) => {
+    if (calls.length === 2) throw Error("rejected");
+    flow.nodes[0].carbonCopyUserIds.push(userId);
+    return { data: { carbonCopyApprovalFlowNode: { id: "n1" } } };
+  };
+  await page.saveCarbonCopy(page.flow().nodes[0]);
+  assert.deepEqual(notices, ["partial"]);
+  assert.deepEqual([...page.newCarbonCopyIds(page.flow().nodes[0])], ["B"]);
+  await page.saveCarbonCopy(page.flow().nodes[0]);
+  assert.deepEqual(calls.map(([, args]) => args.userId), ["A", "B", "B"]);
+  assert.deepEqual(notices, ["partial", "copied"]);
+});
+
 for (const section of ["flow", "node"]) {
   test("Approval " + section + " save preserves later edits, sibling drafts and unsent copies", async () => {
-    const fixture = editorFixture();
-    const { cleanValues } = loadEditor(path.join(templates, "approval-flows/components/dynamic-form/form-model.ts"), { ApprovalFormFieldType: {} });
-    const { InboxDetailPage } = loadEditor(path.join(templates, "approval-flows/pages/inbox/detail.page.ts"), {
-      ...fixture, cleanValues, computed: fn => fn, ViewChildren: () => () => {},
-      GEEX_I18N: { ApprovalFlows: { detail: {} } }, ActivatedRoute: { snapshot: { paramMap: { get: () => "f" } } },
-    });
-    const value = text => [{ key: "note", values: [text] }];
-    const node = id => ({ id, canEditForm: true, canOperate: true, carbonCopyUserIds: [], formValues: value(id) });
-    const flow = { id: "f", canEditForm: true, formValues: value("f"), nodes: [node("n1"), node("n2")] };
+    const { page, value, flow, cleanValues } = await approvalDetail();
     const pending = Promise.withResolvers();
-    const page = Object.assign(new InboxDetailPage(), {
-      apollo: { query: () => ({ firstValuePromise: async () => ({ data: { approvalFlowById: structuredClone(flow) } }) }) },
-      mutation: { run: () => pending.promise }, message: { success() {} },
-    });
-    await page.load();
+    page.mutation = { run: () => pending.promise };
     page.flowValues = value("flow draft");
     page.nodeValues.n1 = value("node draft");
     page.nodeValues.n2 = value("other draft");

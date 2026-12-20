@@ -220,6 +220,6 @@ export default {
     nodeSaved: "节点表单已保存",
     copyIncomplete: "抄送未全部完成, 已保存的抄送人会保留, 请检查后重试.",
     copySaved: "抄送已保存",
-    incomplete: "操作未完成, 请刷新流程状态后重试.",
+    refreshFailed: "未能读取最新流程, 请刷新后再操作.",
   },
 };

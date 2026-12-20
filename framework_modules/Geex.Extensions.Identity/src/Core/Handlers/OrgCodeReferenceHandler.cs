@@ -7,9 +7,12 @@ using MediatX;
 
 namespace Geex.Extensions.Identity.Core.Handlers;
 
-internal sealed class OrgCodeReferenceHandler<T>(IUnitOfWork work) : IEventHandler<OrgCodeChangedEvent>
+internal sealed class OrgCodeReferenceHandler<T>(IUnitOfWork work) : IEventHandler<OrgCodeChangedEvent>, IOrgReference
     where T : class, IOrgFilteredEntity, ITenantFilteredEntity
 {
+    public bool ReferencesAny(string? tenantCode, string[] orgCodes) =>
+        work.Query<T>().InTenant(tenantCode).Any(x => orgCodes.Contains(x.OrgCode!));
+
     public Task Handle(OrgCodeChangedEvent change, CancellationToken cancellationToken)
     {
         using var tenant = work.ServiceProvider.GetService<ICurrentTenant>()?.Change(change.TenantCode ?? string.Empty);
@@ -28,9 +31,12 @@ internal sealed class OrgCodeReferenceHandler<T>(IUnitOfWork work) : IEventHandl
     }
 }
 
-internal sealed class UnscopedOrgReferenceHandler<T>(IUnitOfWork work) : IEventHandler<OrgCodeChangedEvent>
+internal sealed class UnscopedOrgReferenceHandler<T>(IUnitOfWork work) : IEventHandler<OrgCodeChangedEvent>, IOrgReference
     where T : class, IOrgFilteredEntity
 {
+    public bool ReferencesAny(string? tenantCode, string[] orgCodes) =>
+        work.Query<T>().Any(x => orgCodes.Contains(x.OrgCode!));
+
     public Task Handle(OrgCodeChangedEvent change, CancellationToken cancellationToken)
     {
         using var scope = work.DbContext.DisableDataFilters(typeof(IOrgFilteredEntity));

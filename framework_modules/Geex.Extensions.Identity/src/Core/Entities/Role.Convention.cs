@@ -1,6 +1,7 @@
 using Geex.Extensions.Authorization;
 using HotChocolate.Types;
 using MongoDB.Bson.Serialization;
+using MongoDB.Driver;
 
 namespace Geex.Extensions.Identity.Core.Entities;
 
@@ -14,6 +15,7 @@ public partial class Role
             map.Inherit<IRole>();
             map.AutoMap();
             indexConfig.MapEntityDefaultIndex();
+            indexConfig.MapIndex(x => x.Ascending(y => y.TenantCode).Ascending(y => y.Code), options => options.Unique = true);
             indexConfig.MapIndex(x => x.Ascending(y => y.Name), options => options.Background = true);
             indexConfig.MapIndex(x => x.Ascending(y => y.Code), options => options.Background = true);
         }

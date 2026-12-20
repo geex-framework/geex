@@ -10,6 +10,7 @@ using Geex.Extensions.Messaging;
 using Geex.Extensions.Messaging.Requests;
 using Geex.Gql.Attributes;
 using Geex.Storage;
+using HotChocolate;
 using Microsoft.Extensions.DependencyInjection;
 using MongoDB.Entities;
 using Volo.Abp;
@@ -134,14 +135,13 @@ public partial class ApprovalFlowNode : Entity<ApprovalFlowNode>, IRevisioned
     public string Name { get; set; }
     public ApprovalFlowNodeStatus NodeStatus { get; set; }
 
-    public async Task Approve(string message)
+    public async Task Approve(string message, Optional<List<ApprovalFormValue>?> values = default)
     {
         CheckActive();
         CheckIntegrity();
         CheckAuditUser();
         CheckNotConsulting();
-        ApprovalFormValidation.Values(FormFields, FormValues, true);
-        ApprovalFormValidation.References(Uow, FormFields, FormValues);
+        ApplyForm(values.HasValue ? values.Value : FormValues, requireComplete: true);
         this.NodeStatus |= ApprovalFlowNodeStatus.Approved;
         Uow.Create(this.Id, ApprovalFlowNodeLogType.Approve, CurrentUser.UserId, "", message);
         if (this.NextNode == default)
@@ -217,13 +217,19 @@ public partial class ApprovalFlowNode : Entity<ApprovalFlowNode>, IRevisioned
     public void SaveForm(List<ApprovalFormValue> values)
     {
         if (!CanEditForm) throw new UserFriendlyException("仅节点审批人可在节点通过前修改节点表单.");
-        var validated = ApprovalFormValidation.Values(FormFields, values, false);
-        ApprovalFormValidation.References(Uow, FormFields, validated);
-        FormValues = validated;
+        ApplyForm(values, requireComplete: false);
         // 即使表单值相同, 新增的办理日志也需要校验节点和流程版本.
         this.MarkRevisionChanged();
         ApprovalFlow.Value.MarkRevisionChanged();
         Uow.Create(Id, ApprovalFlowNodeLogType.Edit, CurrentUser.UserId, "", "更新节点表单");
+    }
+
+    private void ApplyForm(List<ApprovalFormValue>? values, bool requireComplete)
+    {
+        if (values == null) throw new UserFriendlyException("节点表单不能为 null, 清空请传 [].");
+        var validated = ApprovalFormValidation.Values(FormFields, values, requireComplete);
+        ApprovalFormValidation.References(Uow, FormFields, validated);
+        FormValues = validated;
     }
 
     private void CheckActive()

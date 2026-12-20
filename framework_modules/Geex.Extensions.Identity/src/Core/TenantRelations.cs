@@ -6,7 +6,7 @@ namespace Geex.Extensions.Identity.Core;
 
 internal static class TenantRelations
 {
-    public static string? MemberTenant(this List<IUser> users)
+    public static string? MemberTenant(this IReadOnlyCollection<IUser> users)
     {
         var tenantCode = users.FirstOrDefault()?.TenantCode;
         if (users.Any(x => (x.TenantCode ?? "") != (tenantCode ?? "")))

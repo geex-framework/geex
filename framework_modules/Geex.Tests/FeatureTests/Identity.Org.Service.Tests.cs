@@ -375,7 +375,7 @@ namespace Geex.Tests.FeatureTests
                 await setupUow.SaveChanges();
                 userId = user.Id;
 
-                user.OrgCodes.Clear();
+                user.AssignOrgs([]);
                 await setupUow.SaveChanges();
             }
 
