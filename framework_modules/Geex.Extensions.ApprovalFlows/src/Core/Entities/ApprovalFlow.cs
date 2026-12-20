@@ -24,59 +24,92 @@ public partial class ApprovalFlow : Entity<ApprovalFlow>, ITenantFilteredEntity,
     public ApprovalFlow(IApprovalFlowDate data, IUnitOfWork uow)
         : this()
     {
-        if (string.IsNullOrWhiteSpace(data.Name) || !data.Nodes.Any())
-        {
-            throw new UserFriendlyException("工作流必须包含审批节点");
-        }
-        if ((data.AssociatedEntityType == null) != string.IsNullOrWhiteSpace(data.AssociatedEntityId))
+        var inputs = data.Nodes;
+        SetDefinition(data.Name, data.Description, inputs.Count);
+        if ((data.AssociatedEntityType is null) != string.IsNullOrWhiteSpace(data.AssociatedEntityId))
             throw new UserFriendlyException("请同时提供关联对象类型和编号.");
         if (data.AssociatedEntityType != null && !typeof(IApproveEntity).IsAssignableFrom(data.AssociatedEntityType.Type))
             throw new UserFriendlyException("关联对象类型不支持审批.");
-        this.TemplateId = data.TemplateId;
-        this.OrgCode = data.OrgCode;
-        this.Name = data.Name;
-        this.Description = data.Description;
-        this.AssociatedEntityType = data.AssociatedEntityType;
-        this.AssociatedEntityId = data.AssociatedEntityId;
+
+        OrgCode = data.OrgCode;
+        AssociatedEntityType = data.AssociatedEntityType;
+        AssociatedEntityId = data.AssociatedEntityId;
         CreatorUserId = RequireCreator(uow);
-        uow.Attach(this);
-        if (AssociatedEntityType != null && !string.IsNullOrWhiteSpace(AssociatedEntityId))
+        if (AssociatedEntityType != null)
         {
-            var associated = AssociatedEntity.Value ?? throw new UserFriendlyException("关联对象不存在或无权访问.");
+            var associated = AssociatedEntitySource(uow).FirstOrDefault()
+                ?? throw new UserFriendlyException("关联对象不存在或无权访问.");
             AssociatedEntityId = associated.Id;
             OrgCode = AssociatedEntityType.ResolveOrgCode(associated, OrgCode);
         }
-        var template = InitializeSnapshot(data);
-        data.Nodes.Select((x, i) =>
-        {
-            x.ApprovalFlowId = this.Id;
-            x.Index = i;
-            if (template != null)
-            {
-                var definition = template.Nodes.OrderBy(n => n.Index).ElementAt(i);
-                x.Name = definition.Name;
-                x.Description = definition.Description;
-                x.AuditRole = definition.AuditRole;
-                x.AuditUserId = string.IsNullOrWhiteSpace(x.AuditUserId) ? definition.AuditUserId : x.AuditUserId;
-                x.CarbonCopyUserIds = [.. definition.CarbonCopyUserIds];
-                x.IsFromTemplate = true;
-            }
-            var node = uow.Create(x);
-            if (template != null)
-                node.FormFields = template.Nodes.OrderBy(n => n.Index).ElementAt(i).FormFields.Select(f => f.Copy()).ToList();
-            return node;
-        }).ToList();
 
-        ApprovalFormValidation.Users(Uow, Nodes.Select(x => x.AuditUserId).Concat(Nodes.SelectMany(x => x.CarbonCopyUserIds)).Append(CreatorUserId), OrgCode);
+        var nodes = string.IsNullOrWhiteSpace(data.TemplateId)
+            ? inputs.Select(input => new ApprovalFlowNode(input)).ToList()
+            : SnapshotTemplate(ApprovalFlowTemplate.RequireVisible(uow, data.TemplateId), inputs);
+        Initialize(uow, nodes, data.FormValues);
+    }
+
+    public ApprovalFlow(ApprovalFlowTemplate template, IUnitOfWork uow)
+        : this()
+    {
+        template = ApprovalFlowTemplate.RequireVisible(uow, template.Id);
+        if (template.FormFields.Count != 0)
+            throw new UserFriendlyException("该模板包含流程表单, 请使用支持填写流程表单的发起入口.");
+
+        SetDefinition(template.Name, template.Description, template.Nodes.Count);
+        CreatorUserId = RequireCreator(uow);
+        Initialize(uow, SnapshotTemplate(template), []);
+    }
+
+    private void SetDefinition(string? name, string? description, int nodeCount)
+    {
+        if (string.IsNullOrWhiteSpace(name) || nodeCount == 0)
+            throw new UserFriendlyException("工作流必须包含审批节点");
+        Name = name;
+        Description = description;
+    }
+
+    private List<ApprovalFlowNode> SnapshotTemplate(ApprovalFlowTemplate template,
+        IReadOnlyList<IApprovalFlowNodeData>? inputs = null)
+    {
+        if (!string.IsNullOrEmpty(template.OrgCode))
+        {
+            if (!string.IsNullOrEmpty(OrgCode) && OrgCode != template.OrgCode)
+                throw new UserFriendlyException("流程所属组织与模板不一致.");
+            OrgCode = template.OrgCode;
+        }
+        if (inputs != null && template.Nodes.Count != inputs.Count)
+            throw new UserFriendlyException("审批节点与模板不一致, 请重新选择模板.");
+
+        TemplateId = template.Id;
+        TemplateName = template.Name;
+        Tags = [.. template.Tags];
+        FormFields = template.FormFields.Select(x => x.Copy()).ToList();
+        return template.Nodes.OrderBy(x => x.Index)
+            .Select((definition, i) => new ApprovalFlowNode(definition, inputs?[i].AuditUserId))
+            .ToList();
+    }
+
+    private void Initialize(IUnitOfWork uow, IReadOnlyList<ApprovalFlowNode> nodes, List<ApprovalFormValue> values)
+    {
+        FormValues = ApprovalFormValidation.Values(FormFields, values, true);
+        ApprovalFormValidation.References(uow, FormFields, FormValues);
+        var approvers = nodes.Select(x => x.AuditUserId).Distinct().ToList();
+        var recipients = nodes.SelectMany(x => x.CarbonCopyUserIds)
+            .Where(id => !string.IsNullOrWhiteSpace(id)).Distinct().ToList();
+        ApprovalFormValidation.Users(uow, approvers.Concat(recipients).Append(CreatorUserId), OrgCode);
+
+        // 校验通过后再挂接, 避免调用方捕获异常后提交残缺的流程.
+        uow.Attach(this);
+        for (var i = 0; i < nodes.Count; i++)
+        {
+            nodes[i].ApprovalFlowId = Id;
+            nodes[i].Index = i;
+            uow.Attach(nodes[i]);
+        }
         EnsureStakeholder(CreatorUserId, ApprovalFlowOwnershipType.Create);
-        foreach (var userId in this.Nodes.Select(x => x.AuditUserId).Where(x => !x.IsNullOrEmpty()).Distinct())
-        {
-            this.EnsureStakeholder(userId, ApprovalFlowOwnershipType.Participate);
-        }
-        foreach (var userId in this.Nodes.SelectMany(x => x.CarbonCopyUserIds).Where(x => !x.IsNullOrEmpty()).Distinct())
-        {
-            this.EnsureStakeholder(userId, ApprovalFlowOwnershipType.CarbonCopy);
-        }
+        foreach (var id in approvers) EnsureStakeholder(id, ApprovalFlowOwnershipType.Participate);
+        foreach (var id in recipients) EnsureStakeholder(id, ApprovalFlowOwnershipType.CarbonCopy);
     }
 
     private static string RequireCreator(IUnitOfWork work)
@@ -131,52 +164,28 @@ public partial class ApprovalFlow : Entity<ApprovalFlow>, ITenantFilteredEntity,
         });
     }
 
-    public ApprovalFlow(ApprovalFlowTemplate template, IUnitOfWork uow)
-        : this()
-    {
-        template = ApprovalFlowTemplate.RequireVisible(uow, template.Id);
-        if (template.FormFields.Count != 0)
-            throw new UserFriendlyException("该模板包含流程表单, 请使用支持填写流程表单的发起入口.");
-        CreatorUserId = RequireCreator(uow);
-        ApprovalFormValidation.Users(uow, template.Nodes.Select(x => x.AuditUserId)
-            .Concat(template.Nodes.SelectMany(x => x.CarbonCopyUserIds)).Append(CreatorUserId), template.OrgCode);
-        this.Name = template.Name;
-        this.Description = template.Description;
-        uow.Attach(this);
-        template.Nodes.Select((x) =>
-        {
-            var node = new ApprovalFlowNode(x, uow);
-            node.ApprovalFlowId = this.Id;
-            return node;
-        }).ToList();
-        EnsureStakeholder(CreatorUserId, ApprovalFlowOwnershipType.Create);
-        this.OrgCode = template.OrgCode;
-        this.TemplateId = template.Id;
-        this.TemplateName = template.Name;
-        this.Tags = [.. template.Tags];
-        this.FormFields = template.FormFields.Select(x => x.Copy()).ToList();
-    }
-
     protected ApprovalFlow()
     {
         this.ConfigLazyQuery(x => x.CreatorUser, blob => blob.Id == CreatorUserId, users => blob => users.SelectList(x => x.CreatorUserId).Contains(blob.Id));
         this.ConfigLazyQuery(x => x.Nodes, node => node.ApprovalFlowId == Id, approvalFlows => node => approvalFlows.SelectList(x => x.Id).Contains(node.ApprovalFlowId));
         this.ConfigLazyQuery(x => x.Stakeholders, stakeholder => stakeholder.ApprovalFlowId == Id, approvalFlows => stakeholder => approvalFlows.SelectList(x => x.Id).Contains(stakeholder.ApprovalFlowId));
         this.ConfigLazyQuery(x => x.AssociatedEntity, approveEntity => approveEntity.Id == AssociatedEntityId, approvalFlows => approveEntity => approvalFlows.SelectList(x => x.AssociatedEntityId).Contains(approveEntity.Id),
-            () =>
-            {
-                var type = this.AssociatedEntityType?.Type;
-                if (type == null || string.IsNullOrWhiteSpace(AssociatedEntityId))
-                    return Enumerable.Empty<IApproveEntity>().AsQueryable();
-                var method = typeof(ApprovalFlow).GetMethod(nameof(QueryAssociatedEntity), BindingFlags.Instance | BindingFlags.NonPublic)!.MakeGenericMethod(type);
-                return (IQueryable<IApproveEntity>)method.Invoke(this, [])!;
-            });
+            () => AssociatedEntitySource(Uow));
     }
 
-    private IQueryable<IApproveEntity> QueryAssociatedEntity<T>() where T : IApproveEntity
+    private IQueryable<IApproveEntity> AssociatedEntitySource(IUnitOfWork uow)
+    {
+        var type = AssociatedEntityType?.Type;
+        if (type == null || string.IsNullOrWhiteSpace(AssociatedEntityId))
+            return Enumerable.Empty<IApproveEntity>().AsQueryable();
+        var method = typeof(ApprovalFlow).GetMethod(nameof(QueryAssociatedEntity), BindingFlags.Instance | BindingFlags.NonPublic)!.MakeGenericMethod(type);
+        return (IQueryable<IApproveEntity>)method.Invoke(this, [uow])!;
+    }
+
+    private IQueryable<IApproveEntity> QueryAssociatedEntity<T>(IUnitOfWork uow) where T : IApproveEntity
     {
         // 先按业务实体类型完成查询, 使多态反序列化使用该类型对应的映射.
-        return Uow.Query<T>().Where(entity => entity.Id == AssociatedEntityId)
+        return uow.Query<T>().Where(entity => entity.Id == AssociatedEntityId)
             .ToList().Cast<IApproveEntity>().AsQueryable();
     }
 
@@ -220,30 +229,6 @@ public partial class ApprovalFlow : Entity<ApprovalFlow>, ITenantFilteredEntity,
 
     public bool CanEditForm => Status == ApprovalFlowStatus.Processing && !string.IsNullOrWhiteSpace(CreatorUserId)
         && CreatorUserId == ServiceProvider.GetRequiredService<ICurrentUser>().UserId;
-
-    private ApprovalFlowTemplate? InitializeSnapshot(IApprovalFlowDate data)
-    {
-        if (string.IsNullOrWhiteSpace(data.TemplateId))
-        {
-            FormValues = ApprovalFormValidation.Values(FormFields, data.FormValues, true);
-            return null;
-        }
-        var template = ApprovalFlowTemplate.RequireVisible(Uow, data.TemplateId);
-        if (!string.IsNullOrEmpty(template.OrgCode))
-        {
-            if (!string.IsNullOrEmpty(OrgCode) && OrgCode != template.OrgCode)
-                throw new UserFriendlyException("流程所属组织与模板不一致.");
-            OrgCode = template.OrgCode;
-        }
-        if (template.Nodes.Count != data.Nodes.Count)
-            throw new UserFriendlyException("审批节点与模板不一致, 请重新选择模板.");
-        Tags = [.. template.Tags];
-        FormFields = template.FormFields.Select(x => x.Copy()).ToList();
-        FormValues = ApprovalFormValidation.Values(FormFields, data.FormValues, true);
-        ApprovalFormValidation.References(Uow, FormFields, FormValues);
-        TemplateName = template.Name;
-        return template;
-    }
 
     public void SaveForm(List<ApprovalFormValue> values)
     {

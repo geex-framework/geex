@@ -27,37 +27,41 @@ public partial class ApprovalFlowNode : Entity<ApprovalFlowNode>, IRevisioned
         ConfigLazyQuery(x => x.ApprovalFlow, user => user.Id == ApprovalFlowId, nodes => approvalFlow => nodes.SelectList(x => x.ApprovalFlowId).Contains(approvalFlow.Id));
     }
 
-    public ApprovalFlowNode(ApprovalFlowNodeTemplate data, IUnitOfWork uow = default)
+    public ApprovalFlowNode(ApprovalFlowNodeTemplate data, IUnitOfWork? uow = default)
+        : this(data, auditUserId: null)
+    {
+        uow?.Attach(this);
+    }
+
+    internal ApprovalFlowNode(ApprovalFlowNodeTemplate data, string? auditUserId)
         : this()
     {
+        AuditUserId = RequireApprover(string.IsNullOrWhiteSpace(auditUserId) ? data.AuditUserId : auditUserId);
         this.FormFields = data.FormFields.Select(x => x.Copy()).ToList();
-        this.AuditUserId = data.AuditUserId;
         this.Description = data.Description;
         this.IsFromTemplate = true;
         this.AuditRole = data.AuditRole;
         this.Name = data.Name;
         this.Index = data.Index;
         this.CarbonCopyUserIds = data.CarbonCopyUserIds.ToList();
-        uow?.Attach(this);
     }
 
-    public ApprovalFlowNode(IApprovalFlowNodeData data, IUnitOfWork uow = default)
+    public ApprovalFlowNode(IApprovalFlowNodeData data, IUnitOfWork? uow = default)
         : this()
     {
-        if (data.AuditUserId.IsNullOrEmpty())
-        {
-            throw new UserFriendlyException("工作流节点必须包含审核用户Id");
-        }
+        AuditUserId = RequireApprover(data.AuditUserId);
         this.IsFromTemplate = data.IsFromTemplate.GetValueOrDefault();
         this.AuditRole = data.AuditRole;
         this.Name = data.Name;
         this.Description = data.Description;
-        this.AuditUserId = data.AuditUserId;
         this.ApprovalFlowId = data.ApprovalFlowId;
         this.Index = data.Index.GetValueOrDefault();
         this.CarbonCopyUserIds = data.CarbonCopyUserIds?.ToList() ?? [];
         uow?.Attach(this);
     }
+
+    private static string RequireApprover(string? userId)
+        => string.IsNullOrWhiteSpace(userId) ? throw new UserFriendlyException("请确定各节点审批人.") : userId;
 
     public ApprovalFlowNode(ApprovalFlowNode data, IUnitOfWork uow = default)
         : this()

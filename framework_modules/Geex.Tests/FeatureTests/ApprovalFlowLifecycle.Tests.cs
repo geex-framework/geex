@@ -91,7 +91,7 @@ public sealed class UnscopedOrgRecord : Entity<UnscopedOrgRecord>, IOrgFilteredE
 }
 
 [Collection(ApprovalFlowLifecycleCollection.Name)]
-public sealed class ApprovalFlowLifecycleTests(ApprovalFlowLifecycleFactory factory) : TestsBase(factory)
+public sealed partial class ApprovalFlowLifecycleTests(ApprovalFlowLifecycleFactory factory) : TestsBase(factory)
 {
     [Theory]
     [InlineData("template")]

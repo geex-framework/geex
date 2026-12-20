@@ -76,7 +76,36 @@ mutation ApproveNode($request: ApproveApprovalFlowNodeRequest!) {
 
 升级时, 直接调用 `ApprovalFlow.Touch()` 的 .NET 扩展需要重新编译. 若修改的是流程自身字段, 删除该调用即可. 若只修改关联记录或写日志且需要使旧流程版本失效, 引入 `MongoDB.Entities` 并对已跟踪的流程调用 `flow.MarkRevisionChanged()`.
 
-创建 `ApprovalFlow` 和 `ApprovalFlowTemplate` 时, 使用当前工作单元的 `uow.Create(request)` 校验人员和数据范围. 直接调用构造函数的 .NET 项目需改为传入当前 `IUnitOfWork`. 从模板创建流程时使用 `uow.Create(template)`.
+### 创建流程实例
+
+使用当前工作单元的 `uow.Create(new CreateApprovalFlowTemplateRequest { ... })` 创建模板. 模板可以暂缺默认审批人. 创建实例时, [ApprovalFlow](src/Core/Entities/ApprovalFlow.cs) 按当前用户的可见范围重新读取模板.
+
+| .NET 入口 | 适用场景 | 节点审批人 |
+| --- | --- | --- |
+| `uow.Create(template)` | 沿用模板名称和描述, 无流程表单和关联对象. 节点表单可在办理时填写. | 每个节点都须有默认审批人. |
+| `uow.Create(request)` | 自定义流程, 或通过 `TemplateId` 套用模板. 可填写流程表单或关联业务对象. | 按节点顺序指定. 套用模板时, 未传或空白的审批人 ID 使用该节点默认值. |
+
+例如, 为两级模板指定第一位审批人并沿用第二位默认审批人.
+
+```csharp
+var flow = uow.Create(new CreateApprovalFlowRequest
+{
+    Name = template.Name,
+    TemplateId = template.Id,
+    Nodes = [new() { AuditUserId = reviewerId }, new()]
+});
+await flow.Start();
+await uow.SaveChanges();
+```
+
+- 当请求指定模板时, 调用方应按模板顺序提供相同数量的节点. 节点名称/角色/抄送人和节点表单定义取自模板.
+- 若任一节点的最终审批人 ID 为 `null`/空串/纯空白, 则流程应在挂接前拒绝创建. 升级后, 使用未配齐审批人的模板时, 请改用上例补齐人员或维护模板默认值.
+- 创建流程时, 工作单元应分别登记发起人 (`Create`)/各节点实际审批人 (`Participate`)/抄送人 (`CarbonCopy`). 同一用户的同一身份只登记一次, 不同身份分别保留.
+- 当流程关闭时, 系统应向全部已登记的参与人发送关闭通知, 每人一份.
+
+两种入口都在创建时复制快照. 调用方从返回的流程及其 `Nodes` 读取实际配置和 ID. .NET 调用方创建后调用 `Start()` 启动流程, GraphQL 的 `createApprovalFlow` 已包括此步骤. 直接调用流程或模板构造函数的 .NET 项目需传入当前 `IUnitOfWork`.
+
+### 人员与组织范围
 
 发起人/审批人/抄送人及表单人员必须是当前租户的启用用户. 若流程指定组织, 则服务端应校验发起人和节点参与人的组织成员关系. 流程模板保存和发起时分别检查所选人员. 在其他租户工作的 Superadmin 需要退出, 在登录页选择该租户并使用该租户的成员账号发起流程.
 
