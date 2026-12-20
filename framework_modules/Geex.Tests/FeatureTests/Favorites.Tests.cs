@@ -159,6 +159,59 @@ public sealed class FavoritesTests(ApprovalFlowLifecycleFactory factory) : Tests
         Assert.Single(await As(GeexConstants.SuperAdminId, null, work => FavoritesSettings.EntityTypes.GetEffectiveTypes(work)));
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Concurrent_first_edit_of_tenant_settings_returns_conflict_and_allows_an_explicit_retry(bool transactionHasSnapshot)
+    {
+        var tenant = "favorites_" + ObjectId.GenerateNewId();
+        using var client = SuperAdminClient;
+        client.DefaultRequestHeaders.Add("__tenant", tenant);
+        const string edit = "mutation { editSetting(request: { name: Favorites_EntityTypes, scope: Tenant, value: [] }) { id value } }";
+        using var first = RootService.CreateScope();
+        using var current = first.ServiceProvider.GetRequiredService<ICurrentTenant>().Change(tenant);
+        var work = first.ServiceProvider.GetRequiredService<IUnitOfWork>();
+        var expected = Configuration();
+        var winner = await work.GetSettingService()!.SetAsync(FavoritesSettings.EntityTypes, SettingScopeEnumeration.Tenant, tenant, expected);
+
+        // 在 GraphQL 已查找覆盖且尚未保存时, 提交另一个工作单元.
+        using (factory.WithCompetingWrite(async pending =>
+        {
+            if (transactionHasSnapshot)
+            {
+                if (!pending.Session.IsInTransaction) pending.Session.StartTransaction();
+                Assert.False(await pending.Collection<Setting>().Find(pending.Session,
+                    item => item.Name == FavoritesSettings.EntityTypes && item.Scope == SettingScopeEnumeration.Tenant &&
+                            item.ScopedKey == tenant).AnyAsync());
+            }
+            await work.SaveChanges();
+        }))
+        using (var response = await client.PostAsJsonAsync("/graphql", new { query = edit }))
+        {
+            var body = JsonNode.Parse(await response.Content.ReadAsStringAsync())!;
+            Assert.Equal(System.Net.HttpStatusCode.Conflict, response.StatusCode);
+            Assert.Null(body["data"]);
+            var error = Assert.Single(body["errors"]!.AsArray())!;
+            Assert.Equal("Conflict", error["extensions"]!["code"]!.GetValue<string>());
+            var message = error["message"]!.GetValue<string>();
+            const string duplicate = "该设置已被其他请求修改, 请刷新后重试.";
+            // 旧快照也可能先触发 MongoDB 写冲突, 由框架统一提示.
+            if (transactionHasSnapshot) Assert.Contains(message, new[] { duplicate, "数据已发生变化, 请刷新后重试." });
+            else Assert.Equal(duplicate, message);
+            Assert.Null(error["extensions"]!["stackTrace"]);
+            await TestExtensions.WriteBusinessEvidence(nameof(Concurrent_first_edit_of_tenant_settings_returns_conflict_and_allows_an_explicit_retry),
+                new { transactionHasSnapshot, tenant, status = (int)response.StatusCode, body });
+        }
+
+        var rows = DB.Collection<Setting>().Find(item => item.Name == FavoritesSettings.EntityTypes &&
+            item.Scope == SettingScopeEnumeration.Tenant && item.ScopedKey == tenant);
+        Assert.True(JsonNode.DeepEquals(expected, (await rows.SingleAsync()).Value));
+        var retry = await Execute(client, edit);
+        AssertSuccess(retry);
+        Assert.Equal(winner.Id, retry["data"]!["editSetting"]!["id"]!.GetValue<string>());
+        Assert.Empty((await rows.SingleAsync()).Value!.AsArray());
+    }
+
     [Fact]
     public async Task Settings_edits_update_one_record_and_survive_cache_eviction()
     {

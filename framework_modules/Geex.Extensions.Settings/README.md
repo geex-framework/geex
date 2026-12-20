@@ -17,6 +17,15 @@ await work.SaveChanges();
 
 GraphQL 使用 `editSetting(request)`. 省略 `value` 会被拒绝. JSON 对象/数组/布尔值直接传入, 形似 JSON 的字符串保持为字符串. 对允许空值的设置, 显式 `null` 表示覆盖值. 同时支持全局和租户的设置可用 `restoreTenantSettingInheritance` 删除租户覆盖并恢复继承.
 
+### 并发首次写入
+
+[设置存储](src/Core/Setting.Convention.cs)按 `Scope + ScopedKey + Name` 建立全量唯一索引. 每个作用域键下的同名设置最多有一条覆盖记录, 包括值为 `null` 的记录. 同名设置可以同时有全局/租户/个人覆盖.
+
+当两个工作单元都在首次提交前创建同一覆盖时, 数据库只接受其中一次提交. `SetAsync` 返回时仍可能尚未写入数据库.
+
+- GraphQL 由外层统一保存. 若仅发生此冲突, 则接口返回 HTTP 409 和 `errors[].extensions.code = "Conflict"`. 刷新该层设置, 核对已提交的值后再决定是否重新提交.
+- 直接使用工作单元时, 在 `SaveChanges` 处理重复键或事务写冲突. 显式事务由事务所有者负责最终提交. 失败后换新工作单元回读, 避免自动覆盖先提交的值.
+
 ## 自定义设置定义
 
 在所属模块重写 `ValidateAndNormalizeAsync`. 方法接收候选值/当前作用域的服务提供程序/取消令牌, 返回要保存的完整 JSON 值.
@@ -32,8 +41,33 @@ GraphQL 使用 `editSetting(request)`. 省略 `value` 会被拒绝. JSON 对象/
 
 - 将 `override Task ValidateAsync(...)` 改为 `override Task<JsonNode?> ValidateAndNormalizeAsync(...)`, 保留原参数并返回要保存的值. 重新编译自定义设置模块及宿主.
 - 将 `new Setting(...)` / `Setting.SetValue(...)` 迁移到 `ISettingService.SetAsync(...)`. `Value` 和 `DefaultValue` 返回独立快照. 编辑快照后需显式提交.
-- 存储键和 MongoDB 文档结构保持不变. 对收紧取值规则的设置, 升级前逐层核查存量数据. 参见[审批配置](../Geex.Extensions.ApprovalFlows/README.md#审批配置).
+- 对收紧取值规则的设置, 升级前逐层核查存量数据. 参见[审批配置](../Geex.Extensions.ApprovalFlows/README.md#审批配置).
+
+### 覆盖记录升级检查
+
+框架在[初始化实体映射](../Geex.Abstractions/src/GeexCoreModule.cs)时[创建索引](../Geex.Abstractions/src/BsonConfig.cs), 早于[自动业务迁移](../Geex.Abstractions/src/GeexModule.cs). 若已有重复键, 则 MongoDB 拒绝创建唯一索引, 宿主启动失败.
+
+1. 升级窗口内暂停所有实例对设置的写入. 在每个目标数据库执行以下只读检查. 索引覆盖整个集合, 包括已停用定义的历史记录.
+
+```javascript
+db.Setting.find({ $or: [
+  { Scope: "Global", ScopedKey: { $ne: null } },
+  { Scope: { $in: ["Tenant", "User"] }, ScopedKey: { $not: /\S/ } }
+] }, { Scope: 1, ScopedKey: 1, Name: 1 })
+
+db.Setting.aggregate([
+  { $group: {
+    _id: { Scope: "$Scope", ScopedKey: { $ifNull: ["$ScopedKey", null] }, Name: "$Name" },
+    count: { $sum: 1 }, ids: { $push: "$_id" }
+  } },
+  { $match: { count: { $gt: 1 } } }
+])
+```
+
+2. 全局键使用 `null`, 缺失字段与 `null` 按同一键处理. 空串是不同的索引键. 核对全局异常键的实际归属以及租户编码/用户 ID. 先按修正后的键核对可能合并的记录, 再由配置负责人根据业务内容确认保留值. 显式空值也可能有效. 完成修正后重跑两项检查, 预期均无结果.
+3. 启动候选宿主. 用 `db.Setting.getIndexes()` 确认 `Scope_1_ScopedKey_1_Name_1` 为 `unique: true`, 无稀疏或部分过滤条件, 再恢复写入.
+4. 旧库的 `Scope_hashed` / `ScopedKey_hashed` / `Name_hashed` 会保留. 结合实际查询计划和自定义调用评估后, 由数据库维护者移除不再需要的索引.
 
 ## 验证
 
-按[测试宿主隔离要求](../AGENTS.md#运行有状态测试前)准备独立数据源. 默认工厂覆盖 [SettingsConsistencyTests](../Geex.Tests/FeatureTests/Settings.Consistency.Tests.cs) 和 [ApprovalSettingTests](../Geex.Tests/FeatureTests/ApprovalSetting.Tests.cs). 在独立进程中运行审批工厂的 [FavoritesTests](../Geex.Tests/FeatureTests/Favorites.Tests.cs).
+按[测试宿主隔离要求](../AGENTS.md#运行有状态测试前)准备独立数据源. 默认工厂的 [SettingsConsistencyTests](../Geex.Tests/FeatureTests/Settings.Consistency.Tests.cs) 覆盖三层并发首次保存/不同键隔离/恢复继承后再写入. [ApprovalSettingTests](../Geex.Tests/FeatureTests/ApprovalSetting.Tests.cs) 覆盖通用和审批专用写入. 在独立进程中运行审批工厂的 [FavoritesTests](../Geex.Tests/FeatureTests/Favorites.Tests.cs), 核对 `editSetting` 冲突响应/已提交的覆盖值和显式重试.

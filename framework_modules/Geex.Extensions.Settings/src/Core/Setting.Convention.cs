@@ -1,6 +1,7 @@
 ﻿using HotChocolate.Types;
 
 using MongoDB.Bson.Serialization;
+using MongoDB.Driver;
 using Geex.Extensions.Settings.Core.Handlers;
 
 namespace Geex.Extensions.Settings.Core;
@@ -9,18 +10,15 @@ public partial class Setting
 {
     public class SettingBsonConfig : BsonConfig<Setting>
     {
+        internal static IndexKeysDefinition<Setting> OverrideKey(IndexKeysDefinitionBuilder<Setting> keys) =>
+            keys.Ascending(x => x.Scope).Ascending(x => x.ScopedKey).Ascending(x => x.Name);
+
         protected override void Map(BsonClassMap<Setting> map, BsonIndexConfig<Setting> indexConfig)
         {
             map.Inherit<ISetting>();
             map.AutoMap();
             indexConfig.MapEntityDefaultIndex();
-            indexConfig.MapIndex(x => x.Hashed(y => y.Scope), options => options.Background = true);
-            indexConfig.MapIndex(x => x.Hashed(y => y.Name), options => options.Background = true);
-            indexConfig.MapIndex(x => x.Hashed(y => y.ScopedKey), options =>
-            {
-                options.Background = true;
-                options.Sparse = true;
-            });
+            indexConfig.MapIndex(OverrideKey, options => options.Unique = true);
         }
     }
 

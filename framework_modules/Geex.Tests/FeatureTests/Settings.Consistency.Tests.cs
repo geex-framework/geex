@@ -23,6 +23,59 @@ public class SettingsConsistencyTests(TestApplicationFactory factory) : TestsBas
     private readonly string _tenant = "settings_" + ObjectId.GenerateNewId();
     private readonly string _user = ObjectId.GenerateNewId().ToString();
 
+    [Theory]
+    [InlineData(nameof(Global))]
+    [InlineData(nameof(Tenant))]
+    [InlineData(nameof(User))]
+    public async Task Concurrent_first_overrides_preserve_only_the_first_commit(string level)
+    {
+        var scope = SettingScopeEnumeration.List.Single(item => item.Name == level);
+        var key = scope == Global ? null : scope == Tenant ? _tenant : _user;
+        var definition = ConsistencySettings.FirstWrite;
+        var tenantCode = scope == Tenant ? _tenant : null;
+        using var tenant = ScopedService.GetRequiredService<ICurrentTenant>().Change(tenantCode);
+        using var other = RootService.CreateScope();
+        using var sameTenant = other.ServiceProvider.GetRequiredService<ICurrentTenant>().Change(tenantCode);
+        var first = ScopedService.GetRequiredService<IUnitOfWork>();
+        var second = other.ServiceProvider.GetRequiredService<IUnitOfWork>();
+
+        // 两次查找都先于首次提交, 让两个工作单元各自挂接一条新记录.
+        var winner = await first.GetSettingService()!.SetAsync(definition, scope, key, null);
+        var competing = await second.GetSettingService()!.SetAsync(definition, scope, key, "second");
+        Assert.NotEqual(winner.Id, competing.Id);
+        await first.SaveChanges();
+        var conflict = await Assert.ThrowsAsync<MongoBulkWriteException<Setting>>(() => second.SaveChanges());
+        Assert.Equal(ServerErrorCategory.DuplicateKey, Assert.Single(conflict.WriteErrors).Category);
+
+        using var reader = RootService.CreateScope();
+        var stored = reader.ServiceProvider.GetRequiredService<IUnitOfWork>().Query<Setting>()
+            .Single(item => item.Name == definition && item.Scope == scope && item.ScopedKey == key);
+        Assert.Equal(winner.Id, stored.Id);
+        Assert.Null(stored.Value);
+    }
+
+    [Fact]
+    public async Task Overrides_are_independent_across_names_scopes_and_keys()
+    {
+        var settings = ScopedService.GetRequiredService<ISettingService>();
+        using (ScopedService.GetRequiredService<ICurrentTenant>().Change(_user))
+        {
+            await settings.SetAsync(Definition, Tenant, null, "shared");
+            await settings.SetAsync(ConsistencySettings.Profile, Tenant, _user, "profile");
+            await settings.SetAsync(Definition, User, _user, "personal");
+        }
+        using (ScopedService.GetRequiredService<ICurrentTenant>().Change(_tenant))
+            await settings.SetAsync(Definition, Tenant, _tenant, "other");
+        await ScopedService.GetRequiredService<IUnitOfWork>().SaveChanges();
+
+        using var reader = RootService.CreateScope();
+        var saved = reader.ServiceProvider.GetRequiredService<ISettingService>();
+        Assert.Equal("shared", (await saved.GetSetting(Definition, Tenant, _user)).Value!.GetValue<string>());
+        Assert.Equal("profile", (await saved.GetSetting(ConsistencySettings.Profile, Tenant, _user)).Value!.GetValue<string>());
+        Assert.Equal("personal", (await saved.GetSetting(Definition, User, _user)).Value!.GetValue<string>());
+        Assert.Equal("other", (await saved.GetSetting(Definition, Tenant, _tenant)).Value!.GetValue<string>());
+    }
+
     [Fact]
     public async Task Retired_setting_is_ignored_before_materialization_and_preserved_in_storage()
     {
@@ -374,5 +427,6 @@ public sealed class ConsistencySettings(string name, JsonNode? defaultValue = nu
     : SettingDefinition(name, [Global, Tenant, User], defaultValue: defaultValue)
 {
     public static ConsistencySettings Mode { get; } = new("ConsistencyMode");
+    public static ConsistencySettings FirstWrite { get; } = new("ConsistencyFirstWrite");
     public static ConsistencySettings Profile { get; } = new("ConsistencyProfile", new JsonObject { ["theme"] = "light" });
 }
