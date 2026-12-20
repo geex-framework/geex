@@ -1,7 +1,6 @@
 using System.Linq;
 using System.Threading.Tasks;
 using System.Collections.Generic;
-using System;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using Geex.Extensions.Authentication;
@@ -23,7 +22,7 @@ public class ApprovalFlowMutation : MutationExtension<ApprovalFlowMutation>, IHa
     protected override void Configure(IObjectTypeDescriptor<ApprovalFlowMutation> descriptor)
     {
         descriptor.Field(x => x.Delete(default!)).Authorize();
-        descriptor.Field(x => x.SaveApprovalFlowTags(default)).Authorize(SettingsPermission.Edit);
+        descriptor.Field(x => x.SaveApprovalFlowTags(default!)).Authorize(SettingsPermission.Edit);
         descriptor.Field(x => x.SaveFlowConfig(default!)).Authorize(ApprovalFlowPermission.SaveFlowConfig);
         base.Configure(descriptor);
     }
@@ -166,46 +165,33 @@ public class ApprovalFlowMutation : MutationExtension<ApprovalFlowMutation>, IHa
 
     public async Task<List<string>> SaveApprovalFlowTags(List<string> tags)
     {
-        var normalized = tags.Select(x => x.Trim()).ToList();
-        if (normalized.Any(string.IsNullOrWhiteSpace) || normalized.Distinct().Count() != normalized.Count)
-            throw new UserFriendlyException("流程分类不能为空或重复.");
-        var tenant = _uow.ServiceProvider.GetService<ICurrentTenant>()?.Code;
-        var scopeKey = string.IsNullOrEmpty(tenant) ? null : tenant;
-        var settings = _uow.ServiceProvider.GetRequiredService<ISettingService>();
-        await settings.SetAsync(ApprovalFlowSettings.Tags,
-            scopeKey == null ? SettingScopeEnumeration.Global : SettingScopeEnumeration.Tenant,
-            scopeKey, JsonSerializer.SerializeToNode(normalized));
-        return normalized;
+        var setting = await SaveSetting(ApprovalFlowSettings.Tags, JsonSerializer.SerializeToNode(tags));
+        return setting.Value!.Deserialize<List<string>>()!;
     }
 
     public async Task<bool> SaveFlowConfig(string value)
     {
-        JsonObject config;
+        JsonNode? config;
         try
         {
-            config = JsonNode.Parse(value) as JsonObject
-                ?? throw new JsonException();
-            foreach (var entry in config)
-            {
-                if (string.IsNullOrWhiteSpace(entry.Key) || entry.Value is not JsonObject module
-                    || module["useFlow"] is not JsonValue useFlow || !useFlow.TryGetValue<bool>(out _)
-                    || (module["defaultTag"] != null
-                        && (module["defaultTag"] is not JsonValue tag || !tag.TryGetValue<string>(out _))))
-                    throw new JsonException();
-            }
+            config = JsonNode.Parse(value);
         }
         catch (JsonException)
         {
-            throw new UserFriendlyException("流程配置须为模块对象, useFlow 为布尔值, defaultTag 为文本或空值.");
+            throw ApprovalFlowSettings.InvalidFlowConfig();
         }
 
+        await SaveSetting(ApprovalFlowSettings.FlowSubmitConfig, config);
+        return true;
+    }
+
+    private Task<ISetting> SaveSetting(ApprovalFlowSettings definition, JsonNode? value)
+    {
         var tenant = _uow.ServiceProvider.GetService<ICurrentTenant>()?.Code;
         var scopeKey = string.IsNullOrEmpty(tenant) ? null : tenant;
-        await _uow.ServiceProvider.GetRequiredService<ISettingService>().SetAsync(
-            ApprovalFlowSettings.FlowSubmitConfig,
+        return _uow.ServiceProvider.GetRequiredService<ISettingService>().SetAsync(definition,
             scopeKey == null ? SettingScopeEnumeration.Global : SettingScopeEnumeration.Tenant,
-            scopeKey, config);
-        return true;
+            scopeKey, value);
     }
 
     private void EnsureCreator(ApprovalFlow flow)

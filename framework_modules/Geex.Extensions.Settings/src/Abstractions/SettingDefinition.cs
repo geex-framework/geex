@@ -11,17 +11,20 @@ namespace Geex.Extensions.Settings
         public string Description { get; }
         public SettingScopeEnumeration[] ValidScopes { get; }
         public bool IsHiddenForClients { get; }
-        public JsonNode DefaultValue { get; }
+        private readonly JsonNode? _defaultValue;
+        /// <summary>默认值的独立快照.</summary>
+        public JsonNode? DefaultValue => _defaultValue?.DeepClone();
 
-        public virtual Task ValidateAsync(JsonNode? value, IServiceProvider services, CancellationToken cancellationToken = default)
-            => Task.CompletedTask;
+        /// <summary>返回校验后可保存的完整值. 若输入无效, 则设置定义应抛出业务校验异常.</summary>
+        public virtual Task<JsonNode?> ValidateAndNormalizeAsync(JsonNode? value, IServiceProvider services, CancellationToken cancellationToken = default)
+            => Task.FromResult(value);
 
-        public SettingDefinition(string name, SettingScopeEnumeration[] validScopes = default, string? description = null, bool isHiddenForClients = false, JsonNode defaultValue = null) : base(name, name)
+        public SettingDefinition(string name, SettingScopeEnumeration[]? validScopes = default, string? description = null, bool isHiddenForClients = false, JsonNode? defaultValue = null) : base(name, name)
         {
             Description = description ?? name;
             ValidScopes = validScopes ?? new[] { SettingScopeEnumeration.Global, SettingScopeEnumeration.User, };
             IsHiddenForClients = isHiddenForClients;
-            DefaultValue = defaultValue;
+            _defaultValue = defaultValue?.DeepClone();
         }
     }
 }

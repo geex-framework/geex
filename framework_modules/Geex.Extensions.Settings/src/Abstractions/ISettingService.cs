@@ -17,7 +17,7 @@ namespace Geex.Extensions.Settings
         /// <param name="scope">Setting scope</param>
         /// <param name="scopedKey">User ID or tenant code for the selected scope.</param>
         /// <param name="value">Setting value</param>
-        /// <returns>Setting entity</returns>
+        /// <returns>The tracked setting with its validated and normalized value.</returns>
         Task<ISetting> SetAsync(SettingDefinition settingDefinition, SettingScopeEnumeration scope, string? scopedKey, JsonNode? value);
 
         Task<bool> RestoreTenantInheritanceAsync(SettingDefinition definition, string? tenantCode, CancellationToken cancellationToken = default);

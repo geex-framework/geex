@@ -12,8 +12,7 @@ public static class FlowSubmitGate
         var config = await GetConfiguration(uow);
         return config is JsonObject modules
             && modules[moduleKey] is JsonObject module
-            && module["useFlow"] is JsonValue value
-            && value.TryGetValue<bool>(out var enabled)
+            && ApprovalFlowSettings.TryReadUseFlow(module, out var enabled)
             && enabled;
     }
 

@@ -29,7 +29,7 @@ public class SettingsConsistencyTests(TestApplicationFactory factory) : TestsBas
         var db = ScopedService.GetRequiredService<IUnitOfWork>().DbContext;
         var collection = db.Collection<Setting>();
         var raw = collection.Database.GetCollection<BsonDocument>(collection.CollectionNamespace.CollectionName);
-        var document = new Setting(Definition, "old", Global).ToBsonDocument();
+        var document = new BsonDocument { ["_t"] = nameof(Setting), ["Scope"] = Global.Value, ["Value"] = "old" };
         var field = BsonClassMap.LookupClassMap(typeof(Setting)).GetMemberMap(nameof(Setting.Name)).ElementName;
         document["_id"] = ObjectId.GenerateNewId();
         var filter = Builders<BsonDocument>.Filter.Eq("_id", document["_id"]);
@@ -236,6 +236,32 @@ public class SettingsConsistencyTests(TestApplicationFactory factory) : TestsBas
     }
 
     [Fact]
+    public async Task Editing_input_or_returned_json_does_not_change_tracked_or_stored_values()
+    {
+        using var tenant = ScopedService.GetRequiredService<ICurrentTenant>().Change(_tenant);
+        var service = ScopedService.GetRequiredService<ISettingService>();
+        var work = ScopedService.GetRequiredService<IUnitOfWork>();
+        var definition = ConsistencySettings.Profile;
+        definition.DefaultValue!["theme"] = "modified";
+        Assert.Equal("light", (await service.GetSetting(definition)).Value!["theme"]!.GetValue<string>());
+
+        foreach (var theme in new[] { "dark", "light" })
+        {
+            var input = new JsonObject { ["options"] = new JsonObject { ["theme"] = theme } };
+            var setting = await service.SetAsync(definition, Tenant, _tenant, input);
+            input["options"]!["theme"] = "edited input";
+            setting.Value!["options"]!["theme"] = "edited response";
+            Assert.Equal(theme, setting.Value!["options"]!["theme"]!.GetValue<string>());
+            await work.SaveChanges();
+
+            using var reader = RootService.CreateScope();
+            using var context = reader.ServiceProvider.GetRequiredService<ICurrentTenant>().Change(_tenant);
+            var stored = await reader.ServiceProvider.GetRequiredService<ISettingService>().GetSetting(definition);
+            Assert.Equal(theme, stored.Value!["options"]!["theme"]!.GetValue<string>());
+        }
+    }
+
+    [Fact]
     public async Task Default_json_is_detached_and_explicit_null_is_an_override()
     {
         var service = ScopedService.GetRequiredService<ISettingService>();
@@ -321,8 +347,9 @@ public class SettingsConsistencyTests(TestApplicationFactory factory) : TestsBas
         var key = $"Setting:Tenant:{_tenant}:{Definition}";
         try
         {
-            Assert.True(await redis.AddAsync(key, new Setting(Definition, "stale", Tenant, _tenant)));
-            Assert.Equal("stale", (await redis.GetAsync<Setting>(key))!.Value!.GetValue<string>());
+            var stale = new { Name = Definition, Scope = Tenant, ScopedKey = _tenant, Value = "stale" };
+            Assert.True(await redis.AddAsync(key, stale));
+            Assert.Equal("stale", (await redis.GetAsync<JsonObject>(key))!["value"]!.GetValue<string>());
             await verify(reader.ServiceProvider.GetRequiredService<ISettingService>());
         }
         finally
@@ -344,7 +371,7 @@ public class SettingsConsistencyTests(TestApplicationFactory factory) : TestsBas
 }
 
 public sealed class ConsistencySettings(string name, JsonNode? defaultValue = null)
-    : SettingDefinition(name, [Global, Tenant, User], defaultValue: defaultValue!)
+    : SettingDefinition(name, [Global, Tenant, User], defaultValue: defaultValue)
 {
     public static ConsistencySettings Mode { get; } = new("ConsistencyMode");
     public static ConsistencySettings Profile { get; } = new("ConsistencyProfile", new JsonObject { ["theme"] = "light" });

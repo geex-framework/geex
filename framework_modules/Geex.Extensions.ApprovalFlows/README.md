@@ -1,6 +1,21 @@
 # 审批流
 
-流程模板配置流程字段/节点字段/默认审批人/抄送人及流程分类. 创建实例时复制模板快照, 同时确定关联实体. 流程分类配置依赖 Settings 模块, 通过 `ApprovalFlowSettings.Tags` 保存分类列表.
+流程模板配置流程字段/节点字段/默认审批人/抄送人及流程分类. 创建实例时复制模板快照, 同时确定关联实体.
+
+## 审批配置
+
+专用 Mutation / `editSetting` / `ISettingService.SetAsync` 共用 [ApprovalFlowSettings](src/ApprovalFlowSettings.cs) 的取值规则. 两项配置均支持全局和租户层. 租户覆盖整项替换全局值. 恢复继承使用 [Settings](../Geex.Extensions.Settings/README.md#读取与写入) 的独立操作.
+
+| 配置键 | 专用入口 | 通用入口的 `value` 示例 | 清空值 |
+| --- | --- | --- | --- |
+| `ApprovalFlowsTags` | `saveApprovalFlowTags(tags)` | `["财务","采购"]` | `[]` |
+| `ApprovalFlowsFlowSubmitConfig` | `saveFlowConfig(value)` | `{"assets":{"useFlow":true,"defaultTag":"采购"}}` | `{}` |
+
+分类按提交顺序保存. 每项须为字符串, 去除首尾空白后不能为空或重复, 比较时区分大小写. `saveApprovalFlowTags` 返回保存后的列表, `approvalFlowTags` 查询生效列表.
+
+上报配置以非空白模块名为键, 值为对象. 字段名区分大小写. 每个模块的 `useFlow` 必须是布尔值. `defaultTag` 可省略, 也可填写字符串或 `null`. 其他模块字段原样保留. 专用 `saveFlowConfig` 接收 JSON 文本, 通用入口直接提交 JSON 对象. 未配置的模块默认关闭.
+
+两个配置都拒绝根值 `null`. 升级前检查全局及各租户的存量值, 尤其是对象形式的分类和字符串形式的 `useFlow`. 依照实际业务决定重新提交有效配置. 写入校验不会自动修复历史数据.
 
 ## 表单与办理
 

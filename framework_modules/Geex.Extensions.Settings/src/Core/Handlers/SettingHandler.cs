@@ -33,7 +33,7 @@ namespace Geex.Extensions.Settings.Core.Handlers
 
             var stored = EffectiveSettings(userId, tenantCode, settingDefinition).FirstOrDefault();
             var key = User == settingScope ? userId : Tenant == settingScope ? tenantCode : null;
-            return Task.FromResult<ISetting>(stored ?? Default(settingDefinition, settingScope ?? Global, key));
+            return Task.FromResult<ISetting>(stored ?? Setting.FromDefault(settingDefinition, settingScope ?? Global, key));
         }
 
         public Task<List<ISetting>> GetActiveSettings() =>
@@ -78,15 +78,12 @@ namespace Geex.Extensions.Settings.Core.Handlers
             var stored = result.Select(item => item.Name).ToHashSet();
             foreach (var definition in SettingDefinitions)
             {
-                if (definition.DefaultValue == null || stored.Contains(definition)) continue;
+                if (stored.Contains(definition)) continue;
                 if (scope != null && !definition.ValidScopes.Contains(scope)) continue;
-                result.Add(Default(definition, scope ?? Global, key));
+                if (definition.DefaultValue != null) result.Add(Setting.FromDefault(definition, scope ?? Global, key));
             }
             return Task.FromResult(result);
         }
-
-        private static Setting Default(SettingDefinition definition, SettingScopeEnumeration scope, string? key) =>
-            new(definition, definition.DefaultValue?.DeepClone(), scope, key);
 
         private Setting? FindOverride(SettingDefinition definition, SettingScopeEnumeration scope, string? key) =>
             work.Query<Setting>().SingleOrDefault(item => item.Name == definition && item.Scope == scope && item.ScopedKey == key);
@@ -103,12 +100,11 @@ namespace Geex.Extensions.Settings.Core.Handlers
                 throw new BusinessException(GeexExceptionType.ValidationFailed, message: $"scope [{scope}] is not valid for setting [{settingDefinition}].");
 
             scopedKey = await WriteScopeKey(scope, scopedKey, cancellationToken);
-            await definition.ValidateAsync(value, work.ServiceProvider, cancellationToken);
             var setting = FindOverride(definition, scope, scopedKey);
             if (setting == null)
-                return work.Attach(new Setting(definition, value, scope, scopedKey));
+                return work.Attach(await Setting.CreateAsync(definition, scope, scopedKey, value, work.ServiceProvider, cancellationToken));
 
-            setting.SetValue(value);
+            await setting.SetValueAsync(value, work.ServiceProvider, cancellationToken);
             return setting;
         }
 

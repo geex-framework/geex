@@ -22,8 +22,11 @@ public sealed class FavoritesSettings : SettingDefinition
 
     public static FavoritesSettings EntityTypes { get; } = new();
 
-    public override async Task ValidateAsync(JsonNode? value, IServiceProvider services, CancellationToken cancellationToken = default)
-        => await Parse(value, services, true, cancellationToken);
+    public override async Task<JsonNode?> ValidateAndNormalizeAsync(JsonNode? value, IServiceProvider services, CancellationToken cancellationToken = default)
+    {
+        await Parse(value, services, true, cancellationToken);
+        return value;
+    }
 
     public async Task<IReadOnlyList<FavoriteTypeConfiguration>> GetEffectiveTypes(IUnitOfWork work, CancellationToken token = default)
     {

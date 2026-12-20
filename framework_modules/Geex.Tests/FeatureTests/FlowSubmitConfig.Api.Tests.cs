@@ -48,7 +48,7 @@ public class FlowSubmitConfigApiTests(TestApplicationFactory factory) : TestsBas
     {
         var definition = ApprovalFlowSettings.FlowSubmitConfig;
         Assert.Equal("ApprovalFlowsFlowSubmitConfig", definition.Name);
-        Assert.Equal("{}", definition.DefaultValue.ToJsonString());
+        Assert.Empty(Assert.IsType<JsonObject>(definition.DefaultValue));
         Assert.Equal(new[] { SettingScopeEnumeration.Global, SettingScopeEnumeration.Tenant }, definition.ValidScopes);
         var query = "query{flowConfig flowSubmitConfig}";
         var (response, _) = await SuperAdminClient.PostGqlRequest(query);
@@ -159,7 +159,7 @@ public class FlowSubmitConfigApiTests(TestApplicationFactory factory) : TestsBas
         Assert.False(await FlowSubmitGate.IsEnabled(uow, "workReports"));
         Assert.True(await FlowSubmitGate.IsEnabled(uow, "investReports"));
         var rows = uow.Query<ISetting>().Where(x => x.Name == ApprovalFlowSettings.FlowSubmitConfig).ToList();
-        var localRow = Assert.Single(rows.Where(x => x.Scope == SettingScopeEnumeration.Tenant && x.ScopedKey == tenantA));
+        var localRow = Assert.Single(rows, x => x.Scope == SettingScopeEnumeration.Tenant && x.ScopedKey == tenantA);
         Assert.True(JsonNode.DeepEquals(JsonNode.Parse(local), localRow.Value));
         Assert.DoesNotContain(rows, x => x.Scope == SettingScopeEnumeration.Tenant && x.ScopedKey == tenantB);
         await Evidence(nameof(TenantConfigurationOverridesWholeObjectWithoutChangingGlobalOrOtherTenant),

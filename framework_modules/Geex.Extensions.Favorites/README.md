@@ -8,6 +8,8 @@
 
 Setting 的持久化键和 GraphQL 枚举值均为 `Favorites_EntityTypes`. 支持 Global / Tenant, 租户配置整项覆盖全局配置. 个人中心按 JSON 数组顺序展示 tab.
 
+[FavoritesSettings.ValidateAndNormalizeAsync](src/FavoritesSettings.cs) 在[设置写入](../Geex.Extensions.Settings/README.md#自定义设置定义)时按当前 Schema 校验整个数组, 成功后返回原值. 若任一条目无效, 则整次写入失败, 保留原配置.
+
 ```json
 [
   {

@@ -44,6 +44,7 @@ v11 完整项目模板随仓库提供后端/数据访问/GraphQL/授权/管理�
 
 ## 11.0.0 破坏性变更
 
+- [设置定义](framework_modules/Geex.Extensions.Settings/README.md#升级)改用 `ValidateAndNormalizeAsync` 返回可保存的值. 直接创建或修改 `Setting` 的调用方请改用 `ISettingService.SetAsync` 并重新编译. 升级前核查[审批配置](framework_modules/Geex.Extensions.ApprovalFlows/README.md#审批配置)的全局值和租户覆盖.
 - 后端业务接口默认要求认证. [v11 默认访问规则及匿名清单](https://docs.geexcode.com/docs/main/advanced/extensions/authorization#default-access)适用于 GraphQL 根字段和 ASP.NET Core 端点. 对登录/注册等公开入口逐项使用 `.AllowAnonymous()`. 原有具名权限和数据范围校验继续生效. 自定义注册改用 `services.AddCasbinAuthorization()`.
 - 登录后再加载 `activeSettings` / `usersCache` / `rolesCache` / `orgsCache`. 登录前的 `checkTenant` 返回 `TenantCheckResult`, 只提供 `code` / `name` / `isEnabled`. 更新选择集并按宿主 Schema 重新生成客户端. 本次访问规则变更无需迁移存量数据.
 - 租户过滤对全部身份生效. 宿主只匹配空租户数据. Superadmin 使用同一登录入口, 登录时不要求账号归属与所选租户相同. 切换时先退出, 在登录页选定目标租户再登录. `currentUser` 返回登录身份, `users` 和 `usersCache` 返回当前租户的用户.
@@ -112,7 +113,7 @@ db.Role.countDocuments({ TenantCode: null })
 - [项目决策记录](docs/项目决策记录.md) 按主题说明技术选择/理由和适用版本.
 - 开发指南: [项目结构与实体 partial 约定](https://docs.geexcode.com/docs/main/getting-started/project-structure).
 - 公共能力: [Enumeration API](docs/enumeration.md) / [MongoDB 查询](framework_modules/Geex.MongoDB.Entities/README.md).
-- 模块与前端: [BlobStorage](framework_modules/Geex.Extensions.BlobStorage/README.md) / [Backups](framework_modules/Geex.Extensions.Backups/README.md) / [BackgroundJob](framework_modules/Geex.Extensions.BackgroundJob/README.md) / [Geex Angular](frontend_libs/geex-angular/README.md).
+- 模块与前端: [Settings](framework_modules/Geex.Extensions.Settings/README.md) / [ApprovalFlows](framework_modules/Geex.Extensions.ApprovalFlows/README.md) / [Favorites](framework_modules/Geex.Extensions.Favorites/README.md) / [BlobStorage](framework_modules/Geex.Extensions.BlobStorage/README.md) / [Backups](framework_modules/Geex.Extensions.Backups/README.md) / [BackgroundJob](framework_modules/Geex.Extensions.BackgroundJob/README.md) / [Geex Angular](frontend_libs/geex-angular/README.md).
 - 开发验证: [测试规范](docs/Geex项目AI测试硬性规范.md) / [测试编写指南](scripts/testing/README.md).
 
 文档按公共能力和模块维护当前 API/配置/使用约束. 普通修复按影响维护测试代码, 文档仅在所属契约/使用说明或通用编写方法变化时更新, 不按单次任务新增改动说明或测试专项文档. 本次验证范围/结果/缺陷保存在运行证据包中, 变更经过由提交记录或 PR 说明承载.

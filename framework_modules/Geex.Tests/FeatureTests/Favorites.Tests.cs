@@ -413,15 +413,21 @@ public sealed class FavoritesTests(ApprovalFlowLifecycleFactory factory) : Tests
         await Configure(Configuration());
         var user = await CreateUser();
         var tenant = "historical_" + ObjectId.GenerateNewId();
-        var stored = Configuration().AsArray();
-        stored.Insert(0, new JsonObject { ["EntityType"] = "Missing", ["NameField"] = "Name" });
-        var legacy = new Setting(FavoritesSettings.EntityTypes, new JsonArray(), SettingScopeEnumeration.User, user);
-        var partial = new Setting(FavoritesSettings.EntityTypes, stored, SettingScopeEnumeration.Tenant, tenant);
-        using var scope = RootService.CreateScope();
-        var work = scope.ServiceProvider.GetRequiredService<IUnitOfWork>();
-        work.Attach(legacy);
-        work.Attach(partial);
-        await work.SaveChanges();
+        // 历史记录包含当前写入契约已拒绝的作用域和类型.
+        var settings = DB.Collection<Setting>();
+        var raw = settings.Database.GetCollection<BsonDocument>(settings.CollectionNamespace.CollectionName);
+        var original = await raw.Find(new BsonDocument { ["Name"] = FavoritesSettings.EntityTypes.Name, ["Scope"] = "Global" }).SingleAsync();
+        var legacy = original.DeepClone().AsBsonDocument;
+        legacy["_id"] = ObjectId.GenerateNewId();
+        legacy["Scope"] = "User";
+        legacy["ScopedKey"] = user;
+        legacy["Value"] = new BsonArray();
+        var partial = original.DeepClone().AsBsonDocument;
+        partial["_id"] = ObjectId.GenerateNewId();
+        partial["Scope"] = "Tenant";
+        partial["ScopedKey"] = tenant;
+        partial["Value"].AsBsonArray.Insert(0, new BsonDocument { ["EntityType"] = "Missing", ["NameField"] = "Name" });
+        await raw.InsertManyAsync([legacy, partial]);
         await As(user, tenant, async context =>
         {
             var service = context.GetSettingService()!;
@@ -432,7 +438,8 @@ public sealed class FavoritesTests(ApprovalFlowLifecycleFactory factory) : Tests
             Assert.Equal(Type, Assert.Single(await FavoritesSettings.EntityTypes.GetEffectiveTypes(context)).EntityType);
             return true;
         });
-        Assert.Equal(1, await DB.Collection<Setting>().CountDocumentsAsync(item => item.Id == legacy.Id));
+        Assert.Equal(legacy, await raw.Find(new BsonDocument("_id", legacy["_id"])).SingleAsync());
+        Assert.Equal(partial, await raw.Find(new BsonDocument("_id", partial["_id"])).SingleAsync());
     }
 
     [Fact]
