@@ -337,4 +337,55 @@ public class PaymentsServiceTests : TestsBase
         var payment = await verifyUow.Request(new GetPaymentRequest(clientSn));
         payment!.Status.ShouldBe(PaymentStatusEnum.Closed);
     }
+
+    [Fact]
+    public void ClosedPaymentShouldAcceptSucceeded()
+    {
+        var payment = new Payment(new CreatePaymentRequest { Amount = 5m, Subject = "closed then paid" }, $"PAY{ObjectId.GenerateNewId()}", new PaymentsModuleOptions());
+        payment.MarkPaying("prepay");
+        payment.MarkClosed();
+        payment.MarkSucceeded("tx-late");
+        payment.Status.ShouldBe(PaymentStatusEnum.Succeeded);
+        payment.TransactionId.ShouldBe("tx-late");
+    }
+
+    [Fact]
+    public async Task CompletePaymentAfterCloseShouldSucceed()
+    {
+        string clientSn;
+        using (var scope = ScopedService.CreateScope())
+        {
+            var uow = scope.ServiceProvider.GetRequiredService<IUnitOfWork>();
+            var result = await uow.Request(new CreatePaymentRequest
+            {
+                Amount = 7m,
+                Subject = "close then complete",
+                Channel = PaymentChannelEnum.Precreate,
+            });
+            clientSn = result.Payment.ClientSn;
+            await uow.SaveChanges();
+        }
+
+        using (var closeScope = ScopedService.CreateScope())
+        {
+            var closeUow = closeScope.ServiceProvider.GetRequiredService<IUnitOfWork>();
+            await closeUow.Request(new ClosePaymentRequest(clientSn));
+            await closeUow.SaveChanges();
+        }
+
+        using (var completeScope = ScopedService.CreateScope())
+        {
+            var completeUow = completeScope.ServiceProvider.GetRequiredService<IUnitOfWork>();
+            var completed = await completeUow.Request(new CompletePaymentRequest(clientSn, "tx-after-close"));
+            await completeUow.SaveChanges();
+            completed.Status.ShouldBe(PaymentStatusEnum.Succeeded);
+            completed.TransactionId.ShouldBe("tx-after-close");
+        }
+
+        using var verifyScope = ScopedService.CreateScope();
+        var verifyUow = verifyScope.ServiceProvider.GetRequiredService<IUnitOfWork>();
+        var payment = await verifyUow.Request(new GetPaymentRequest(clientSn));
+        payment!.Status.ShouldBe(PaymentStatusEnum.Succeeded);
+        payment.TransactionId.ShouldBe("tx-after-close");
+    }
 }
