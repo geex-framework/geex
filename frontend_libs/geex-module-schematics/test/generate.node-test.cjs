@@ -41,6 +41,7 @@ test("installs a single business menu, protected children, operations and the ho
   assert.equal(registry.match(/inventory\.menuContribution/g).length, 1);
   assert.match(registry, /Inventory: inventory.i18n\[locale\]/);
   assert.match(tree.readText(`${root}/inventory/inventory.routes.ts`), /requireAccess\(AppPermission.inventory_mutation_editProduct\)/);
+  assert.match(tree.readText(`${root}/inventory/inventory.routes.ts`), /path: "edit\/:id"[^\n]*tab: \{ reuse: "path" \}/);
   for (const lang of ["zh-CN", "en-US"]) {
     const labels = tree.readText(root + "/inventory/i18n/" + lang + ".ts");
     assert.match(labels, /inventory_query_product:/);
@@ -566,6 +567,7 @@ test("checks actual generated business bindings even when both permission names 
     [root + "/module-registry.ts", "m.inventoryRoutes", "m.otherRoutes", /loadChildren/],
     [module + "inventory.routes.ts", key, "inventory_mutation_editProduct", /route/],
     [module + "inventory.routes.ts", "canDeactivate: [canLeaveGeexEdit]", "canDeactivate: []", /guard/],
+    [module + "inventory.routes.ts", 'reuse: "path"', 'reuse: "full"', /reuse/],
     [module + "index.ts", 'link: "/inventory"', 'link: "/other"', /menu/],
     [module + "i18n/en-US.ts", key, key + "_obsolete", /en-US/],
     [module + "graphql/operations.gql", "skip: $skip, take: $take", "skip: $take, take: $skip", /skip/],

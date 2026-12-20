@@ -869,6 +869,64 @@ function checkAdminPages(root, platform = false) {
   const profile = file("identity/pages/me/my-profile.page.ts", "personal/pages/my-profile.page.ts");
   const prefix = platform ? "Platform" : "Template";
 
+  test(prefix + " reuses path-only record editors by ID", () => {
+    const editors = [];
+    for (const relative of files(root).filter(f => f.endsWith(".routes.ts"))) {
+      walk(path.join(root, relative), node => {
+        if (!ts.isObjectLiteralExpression(node)) return;
+        const field = (object, key) => object?.properties?.find(p => p.name?.text === key)?.initializer;
+        const route = field(node, "path")?.text?.split("/");
+        if (!route?.includes(":id") || !route.includes("edit")) return;
+        const tab = field(field(node, "data"), "tab");
+        editors.push(field(node, "component")?.text);
+        assert.equal(field(tab, "reuse")?.text, "path", relative + " " + route.join("/"));
+      });
+    }
+    assert.ok(editors.includes("UserEditPage") && editors.includes("RoleEditComponent"));
+    if (!platform) assert.ok(editors.includes("InboxEditPage") && editors.includes("ApprovalFlowTemplateEditPage"));
+  });
+
+  for (const kind of ["users", "settings"]) {
+    test(prefix + " " + kind + " rejects partial details and closes only for a successful empty result", async () => {
+      const fixture = editorFixture();
+      const user = kind === "users";
+      const source = user ? file("identity/pages/user/edit.page.ts", "identity/user/pages/user-edit.page.ts")
+        : file("settings/pages/setting-edit.page.ts");
+      const editor = loadEditor(source, {
+        ...fixture, geex: {}, OrgTypeEnum: {}, SettingDefinition: {}, afterNextRender() {},
+        RoutedEditComponent: class extends fixture.RoutedEditComponent {
+          I18N = { ...this.I18N, Settings: { settingDefinition: { get: () => "key" } } };
+        },
+      });
+      const page = user ? new editor.UserEditPage() : new editor.SettingEditComponent();
+      const params = user ? { id: "u1" } : { name: "key" };
+      page.params.set(params);
+      let closed = 0;
+      page.close = () => closed++;
+      const failure = new Error("Missing field");
+      const result = { data: { [kind]: { items: [] } }, error: failure };
+      let policy;
+      page.apollo = { query: options => {
+        policy = options.errorPolicy;
+        return { firstValuePromise: async () => result };
+      } };
+      for (const items of [[], [{ id: "u1", name: "key" }]]) {
+        result.data[kind].items = items;
+        await assert.rejects(page.onRouted(params), error => error === failure);
+        assert.equal(policy, "none");
+        assert.equal(page.entityForm, undefined);
+        assert.equal(closed, 0);
+      }
+      delete result.error;
+      result.data[kind].items = null;
+      await assert.rejects(page.onRouted(params));
+      assert.equal(closed, 0);
+      result.data[kind].items = [];
+      await page.onRouted(params);
+      assert.equal(closed, 1);
+    });
+  }
+
   const settingsFixture = async (scope, allowed, tenant, owner = "me", value = "A") => {
     const fixture = editorFixture();
     const detail = { name: "key", value, scope, validScopes: allowed, scopedKey: scope === "User" ? owner : null };

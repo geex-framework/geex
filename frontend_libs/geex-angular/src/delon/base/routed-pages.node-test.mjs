@@ -5,7 +5,7 @@ import vm from "node:vm";
 import ts from "typescript";
 import "@angular/compiler";
 import { AbstractControl, FormBuilder, FormControl, FormGroup, Validators } from "@angular/forms";
-import { ActivatedRouteSnapshot, DefaultUrlSerializer } from "@angular/router";
+import { ActivatedRouteSnapshot, DefaultUrlSerializer, UrlTree } from "@angular/router";
 import { match } from "ts-pattern";
 import rison from "../../rison/rison.js";
 import { addDays, startOfDay } from "date-fns";
@@ -163,6 +163,41 @@ it("reports a route load failure once, releases loading and retries at the same 
   assert.equal(count, 2);
   assert.equal(page.loadedUrl, router.url);
   assert.equal(page.params().pi, 3);
+});
+
+it("retains a dirty path-only editor across query and fragment changes and loads different IDs", async () => {
+  const { geexTabPath, geexTabKey } = load("../router/geex-tab-policy.ts", {
+    DefaultUrlSerializer, UrlTree, Injectable: () => type => type, InjectionToken: class {},
+  });
+  const { RoutedComponent } = load("./routed.component.base.ts", {
+    Injectable: () => type => type, BusinessComponentBase: class {}, isRouteActive, geexTabPath, match,
+  });
+  const tab = { reuse: "path" };
+  const field = { firstValuePromise: async () => undefined };
+  const route = {
+    params: { firstValuePromise: async () => ({ id: geexTabPath(router.url).split("/").at(-1) }) },
+    queryParams: field, fragment: field, children: [], snapshot: { routeConfig: { data: { tab } } },
+  };
+  const router = { routerState: { root: route }, navigationReload: () => undefined, url: "/edit/42" };
+  const visits = [];
+  const page = Object.assign(Object.create(RoutedComponent.prototype), {
+    route, router, loadId: 0, params: signal({}), paramsForm: new FormGroup({ id: new FormControl() }),
+    routeParamsMappings: { id: { position: "pathParams" } }, title: signal(""), loading: signal(false),
+    cdr: { markForCheck() {} }, routeErrors: { handleError: error => assert.fail(error) },
+    onRouted({ id }) { visits.push(id); this.form = new FormControl(id); },
+  });
+  await page.handleRouteReload();
+  page.form.setValue("draft");
+  page.form.markAsDirty();
+  router.url = "/edit/42?from=list#name";
+  assert.equal(geexTabKey(router.url, tab), geexTabKey("/edit/42", tab));
+  await page.handleRouteReload();
+  assert.equal(page.form.value, "draft");
+  assert.equal(page.form.dirty, true);
+  router.url = "/edit/43";
+  assert.notEqual(geexTabKey(router.url, tab), geexTabKey("/edit/42", tab));
+  await page.handleRouteReload();
+  assert.deepEqual(visits, ["42", "43"]);
 });
 
 it("returns to the last available page when the current page disappears", async () => {

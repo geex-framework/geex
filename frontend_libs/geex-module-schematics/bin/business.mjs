@@ -44,6 +44,9 @@ function checkClient(folder, name, entity, permissions) {
     if (component === "EditPage" && !property(entries[0], "canDeactivate")?.elements?.some(g => g.text === "canLeaveGeexEdit")) {
       throw new Error("Check unsaved changes guard for " + name + "/" + url);
     }
+    if (url === "edit/:id" && property(property(property(entries[0], "data"), "tab"), "reuse")?.text !== "path") {
+      throw new Error("Check tab reuse by path for " + name + "/" + url);
+    }
   };
   checkRoute("", "ListPage", [permissions.query]);
   checkRoute("edit", "EditPage", [permissions.create]);

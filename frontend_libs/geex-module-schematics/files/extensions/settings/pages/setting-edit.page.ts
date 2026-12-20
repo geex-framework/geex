@@ -51,11 +51,16 @@ export class SettingEditComponent extends RoutedEditComponent<
             includeDetail: true,
           },
           fetchPolicy: "no-cache",
+          errorPolicy: "none",
         })
         .firstValuePromise();
       if (params !== this.params()) return;
-      const setting = res.data.settings.items[0];
-      if (!setting) return this.close();
+      if (res.error) throw res.error;
+      const items = res.data?.settings?.items;
+      if (!Array.isArray(items)) throw new Error("Missing settings.items");
+      if (!items.length) return this.close();
+      const setting = items[0];
+      if (setting?.name !== params.name) throw new Error("Unexpected setting detail");
       this.schema = this.buildSchema(setting.value);
       const controls = {
         value: new FormControl(setting.value),

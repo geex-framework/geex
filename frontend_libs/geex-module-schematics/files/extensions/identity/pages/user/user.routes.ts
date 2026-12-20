@@ -20,6 +20,7 @@ export const userRoutes: Routes = [
     path: "edit/:id", component: UserEditPage, canActivate: [aclCanActivate], canDeactivate: [canLeaveGeexEdit],
     data: {
       pageIcon: "edit",
+      tab: { reuse: "path" },
       guard: { mode: "allOf", role: [AppPermission.identity_query_users, AppPermission.identity_mutation_editUser] },
       guard_url: "/exception/403",
     },

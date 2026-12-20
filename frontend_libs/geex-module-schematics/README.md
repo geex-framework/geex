@@ -108,6 +108,8 @@ pnpm --dir client/admin/ClientApp geex generate contracts/inventory.json
 
 当实体与模块同名或与系统类型重名时, 生成的创建/编辑请求和 GraphQL 查询/变更通过命名空间内的类型别名引用实体. 例如模块和实体都叫 `Product` 时, 已生成项目可在各文件的 `namespace Acme.Product.Core.Requests;` 或 `namespace Acme.Product.Core.Gql;` 下方添加 `using Product = global::Acme.Product.Core.Entities.Product;`. 保留 GraphQL 源码顶部的 `using Acme.Product.Core.Entities;` 以便调用 `uow.Create`. 追加字段时, CLI 保留这些区段外的源码.
 
+生成的编辑路由 `edit/:id` 用 `data.tab.reuse = "path"` 标识页签. 当同一记录的查询串或片段变化时, 编辑页应保留草稿. 对已生成的业务模块, 在现有路由的 `data` 中补入 `tab: { reuse: "path" }` 并保留权限和离开守卫, 再运行 `geex check`. 详情查询用 `errorPolicy: "none"`, 只有成功读取的详情才能作为表单初值.
+
 生成的列表页通过 `#headerAction` 提供有权限的新建入口. `form[filters]` 内的 `geex-filter-bar` 提供查询/重置. 生成的 `loadPage(params)` 用 `errorPolicy: "none"` 查询 `items` 和 `totalCount`. 请求失败时由列表基类清空旧行和选择并保留原页码. `list-page-layout` 通过 `[selection]` 共用表头本页勾选/跨页全选/清空选择和所选行 XLSX 导出. 独立编辑页使用 `EditPageLayoutComponent`, 布局默认在右下角的固定底栏显示保存和取消. `editActions` 用于同栏附加操作. 取消和页头右侧返回共用 `back` 事件. 页面负责校验/权限/提交和返回.
 
 现有模块按[标准页面迁移说明](../geex-angular/README.md#standard-pages-in-v11)调整宿主维护的 HTML 和路由. `sync` 保留已有文件. 编辑页将操作名传给 `title`, 将已保存记录的名称传给 `recordName`. 页头按上级菜单 > 编辑操作 > 记录名排列, 末项作为标题. 生成的编辑页按顺序取非空字符串 `name`/`title` 和记录 ID. 保存期间由编辑布局锁定整张表单. 若保存成功后的导航被阻止, 则页面使用已保存的记录名和编辑校验规则, 再次提交时按记录 ID 执行编辑. 追加字段后, `pages/edit.page.ts` 的 `geex:recordName` 区段与首次生成的取值顺序一致. 对缺少此标记的旧页面, CLI 只在原位置匹配到原生成的默认标题时补上标记并更新标题, 手工定制的标题由项目维护. 有详情路由时通过 `recordUrl` 链接到详情. 对照[审批事项](files/extensions/approval-flows/pages/inbox/list.page.html)接入扩展筛选和状态 Tab, 对照[审批详情](files/extensions/approval-flows/pages/inbox/detail.page.html)接入浮动进度栏. 简单表单参见[租户编辑](files/extensions/multi-tenant/components/tenant-edit/tenant-edit.component.html).

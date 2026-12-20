@@ -77,7 +77,7 @@ const requireAccess = (permission: AppPermission) => () =>
 export const ${alias}Routes: Routes = [
   { path: "", component: ${E}ListPage, canActivate: [requireAccess(${permissions.read})] },
   { path: "edit", data: { pageIcon: "edit" }, component: ${E}EditPage, canDeactivate: [canLeaveGeexEdit], canActivate: [requireAccess(${permissions.create})] },
-  { path: "edit/:id", data: { pageIcon: "edit" }, component: ${E}EditPage, canDeactivate: [canLeaveGeexEdit], canActivate: [requireAccess(${permissions.read}), requireAccess(${permissions.edit})] },
+  { path: "edit/:id", data: { pageIcon: "edit", tab: { reuse: "path" } }, component: ${E}EditPage, canDeactivate: [canLeaveGeexEdit], canActivate: [requireAccess(${permissions.read}), requireAccess(${permissions.edit})] },
 ];`;
 
   result["graphql/operations.gql"] = `fragment ${E}Brief on ${E} {

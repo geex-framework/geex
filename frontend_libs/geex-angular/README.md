@@ -82,7 +82,7 @@ provideGeexI18n({
 
 `provideGeexApollo` defaults `query.fetchPolicy` to `no-cache`: each query reads from the network without writing its result to the Apollo cache. `watchQuery` defaults to `cache-first`. Callers can override either policy per operation.
 
-Mutation operations use `errorPolicy: "none"`. A response containing GraphQL errors rejects the write even when it includes data. Queries and watched queries default to `"ignore"`. Request `"none"` on a query that needs a complete result. See the [BlobStorage contract](https://github.com/geex-framework/geex/blob/main/framework_modules/Geex.Extensions.BlobStorage/README.md) for attachment lookup and reuse.
+Mutation operations use `errorPolicy: "none"`. A response containing GraphQL errors rejects the write even when it includes data. Queries and watched queries default to `"ignore"`. Set `errorPolicy: "none"` explicitly on queries that establish an editable form baseline. Only a successful lookup with no matching record can close the editor as missing. Propagate query errors to the route error handler so reopening the same URL retries the request. Bind the form only after the response matches the active route. See the [BlobStorage contract](https://github.com/geex-framework/geex/blob/main/framework_modules/Geex.Extensions.BlobStorage/README.md) for attachment lookup and reuse.
 
 ## Saving and confirming changes in 11.0.0
 

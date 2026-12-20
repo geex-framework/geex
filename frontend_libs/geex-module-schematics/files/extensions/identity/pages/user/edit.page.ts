@@ -60,15 +60,19 @@ export class UserEditPage extends RoutedEditComponent<{ id?: string }, { id: str
     if (id) {
       const res = await this.apollo
         .query({
-          query: userById, fetchPolicy: "no-cache",
+          query: userById, fetchPolicy: "no-cache", errorPolicy: "none",
           variables: {
             id: id,
           },
         })
         .firstValuePromise();
-      const entity = res.data?.users?.items?.[0];
       if (params !== this.params()) return;
-      if (!entity) return this.close();
+      if (res.error) throw res.error;
+      const items = res.data?.users?.items;
+      if (!Array.isArray(items)) throw new Error("Missing users.items");
+      if (!items.length) return this.close();
+      const entity = items[0];
+      if (entity?.id !== id) throw new Error("Unexpected user detail");
       this.tenantCode = entity.tenantCode;
       this.showUser(entity.id, entity.username, {
         isEnable: entity.isEnable,
