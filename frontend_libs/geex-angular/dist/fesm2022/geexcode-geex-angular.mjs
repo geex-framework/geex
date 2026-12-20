@@ -2491,7 +2491,7 @@ class RoutedComponent extends BusinessComponentBase {
             const params = await this.resolve(routeParams);
             if (load !== this.loadId)
                 return;
-            this.paramsForm.reset(params, { emitEvent: false });
+            this.syncParamsForm(params);
             this.params.set(params);
             await this.beforeOnRouted(params);
             if (load !== this.loadId)
@@ -2516,6 +2516,9 @@ class RoutedComponent extends BusinessComponentBase {
                 this.cdr.markForCheck();
             }
         }
+    }
+    syncParamsForm(params) {
+        this.paramsForm.reset(params, { emitEvent: false });
     }
     beforeOnRouted(_params) { }
     afterOnRouted(_params) { }
@@ -2550,12 +2553,15 @@ class RoutedComponent extends BusinessComponentBase {
         return params;
     }
     refresh() {
+        return this.navigateWithParams(this.paramsForm.value);
+    }
+    navigateWithParams(params) {
         // A list action can finish after switching tabs. Reload on reattachment without navigating away.
         if (!isRouteActive(this.router, this.route)) {
             this.loadedUrl = undefined;
             return Promise.resolve(false);
         }
-        const { pathParams, queryParams, fragment } = this.paramsToRouteParams(this.paramsForm.value);
+        const { pathParams, queryParams, fragment } = this.paramsToRouteParams(params);
         // Existing path parameters are already part of the URL. Repeating them creates matrix parameters.
         const changed = Object.entries(pathParams ?? {}).some(([key, value]) => String(value) !== this.route.snapshot.paramMap.get(key));
         return this.router.navigate(changed ? [".", pathParams] : ["."], {
@@ -2607,6 +2613,10 @@ function requireListPage(page) {
     return page;
 }
 
+function listFilters(params) {
+    const { pi, ps, sort, ...filters } = params;
+    return filters;
+}
 /** One selection per applied query. ST only reports the checked rows on the displayed page. */
 class GeexListSelection {
     loadPage;
@@ -2626,7 +2636,7 @@ class GeexListSelection {
         return (this.acrossPages() ? labels.crossSelection : labels.selection).replace("{count}", String(this.rows().length));
     }
     apply(params) {
-        const { pi, ps, sort, ...scope } = params;
+        const scope = listFilters(params);
         if (!isEqual(this.scope, scope))
             this.clear();
         this.scope = scope;
@@ -2724,6 +2734,16 @@ class RoutedListComponent extends RoutedComponent {
             void this.handleRouteReload();
         });
     }
+    syncParamsForm(params) {
+        const current = this.params();
+        if (current === this.defaultParams || !isEqual(listFilters(current), listFilters(params))) {
+            // Picker controls can mutate their arrays. Keep the applied route snapshot independent.
+            super.syncParamsForm(cloneDeep(params));
+            return;
+        }
+        const { pi, ps, sort } = params;
+        this.paramsForm.patchValue({ pi, ps, sort: cloneDeep(sort) }, { emitEvent: false });
+    }
     beforeOnRouted(params) {
         this.selection.apply(params);
     }
@@ -2753,8 +2773,7 @@ class RoutedListComponent extends RoutedComponent {
                     this.loadedUrl = undefined;
                     return;
                 }
-                this.paramsForm.get("pi")?.setValue(lastPage);
-                await this.refresh();
+                await this.navigateWithParams({ ...params, pi: lastPage });
                 return;
             }
         }
@@ -2777,12 +2796,14 @@ class RoutedListComponent extends RoutedComponent {
         };
     }
     reset() {
-        this.paramsForm.reset({ ...this.defaultParams, ps: this.params().ps }, { emitEvent: false });
+        this.paramsForm.reset({ ...cloneDeep(this.defaultParams), ps: this.params().ps }, { emitEvent: false });
         this.search();
     }
     search() {
-        this.paramsForm.get("pi")?.setValue(1);
-        this.refresh();
+        void this.navigateWithParams({ ...this.paramsForm.value, pi: 1 });
+    }
+    refresh() {
+        return this.navigateWithParams(this.params());
     }
     onAllChecked(value) {
         this.selection.check(this.data(), value ? this.data() : []);
@@ -2811,9 +2832,9 @@ class RoutedListComponent extends RoutedComponent {
         this.selection.check(this.data(), (args.checkbox ?? []));
     }
     onTablePage(args) {
-        if (args.pi !== this.paramsForm.value.pi || args.ps !== this.paramsForm.value.ps) {
-            this.paramsForm.patchValue({ pi: args.type === "ps" ? 1 : args.pi, ps: args.ps });
-            this.refresh();
+        const params = this.params();
+        if (args.pi !== params.pi || args.ps !== params.ps) {
+            void this.navigateWithParams({ ...params, pi: args.type === "ps" ? 1 : args.pi, ps: args.ps });
         }
     }
     onTableSort(args) {
@@ -2821,9 +2842,8 @@ class RoutedListComponent extends RoutedComponent {
         const entries = map["sort"] == null
             ? Object.entries(map)
             : map["sort"].split("-").filter(Boolean).map(pair => pair.split("."));
-        // Keep one control so route restoration can replace the entire set of sort keys.
-        this.paramsForm.get("sort")?.setValue(entries.length ? Object.fromEntries(entries) : this.defaultParams.sort);
-        this.search();
+        const sort = entries.length ? Object.fromEntries(entries) : this.defaultParams.sort;
+        void this.navigateWithParams({ ...this.params(), pi: 1, sort });
     }
     async batchOperation(document, confirmed, options) {
         if (this.selection.busy())

@@ -2,6 +2,11 @@ import { computed, signal } from "@angular/core";
 import { isEqual } from "lodash-es";
 import { GeexListPage, requireListPage } from "./list-page";
 
+export function listFilters(params: object) {
+  const { pi, ps, sort, ...filters } = params as Record<string, unknown>;
+  return filters;
+}
+
 /** One selection per applied query. ST only reports the checked rows on the displayed page. */
 export class GeexListSelection<T extends { id?: string } = any> {
   readonly rows = signal<T[]>([]);
@@ -22,7 +27,7 @@ export class GeexListSelection<T extends { id?: string } = any> {
   }
 
   apply(params: object): void {
-    const { pi, ps, sort, ...scope } = params as Record<string, unknown>;
+    const scope = listFilters(params);
     if (!isEqual(this.scope, scope)) this.clear();
     this.scope = scope;
   }

@@ -1973,6 +1973,19 @@ test("Payments gate both menu and direct access on the query permission", () => 
   assert.equal(list.data.guard_url, "/exception/403");
 });
 
+test("Payment tabs exchange committed pagination without submitting the review filter draft", async () => {
+  const { page } = paymentPage(paymentsPage, "PaymentsListPage");
+  const initial = { refund: false, reviewOnly: false, pi: 4, ps: 10, otherPi: 2, otherPs: 20 };
+  let applied = initial;
+  page.params = () => applied;
+  page.paramsForm = { value: { ...initial, reviewOnly: true } };
+  page.navigateWithParams = async params => { applied = { ...params }; };
+  await page.onTabChange(1);
+  assert.deepEqual(applied, { refund: true, reviewOnly: false, pi: 2, ps: 20, otherPi: 4, otherPs: 10 });
+  await page.onTabChange(0);
+  assert.deepEqual(applied, initial);
+});
+
 test("Payments separate payment processing, refund processing and reconciliation", async () => {
   const { page, rights, calls } = paymentPage(paymentsPage, "PaymentsListPage");
   const payment = "Payments_admin_processPayments", refund = "Payments_admin_processRefunds";

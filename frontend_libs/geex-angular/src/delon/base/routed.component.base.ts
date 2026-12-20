@@ -99,7 +99,7 @@ export abstract class RoutedComponent<TParams extends {}> extends BusinessCompon
       };
       const params = await this.resolve(routeParams);
       if (load !== this.loadId) return;
-      this.paramsForm.reset(params, { emitEvent: false });
+      this.syncParamsForm(params);
       this.params.set(params);
       await this.beforeOnRouted(params);
       if (load !== this.loadId) return;
@@ -118,6 +118,10 @@ export abstract class RoutedComponent<TParams extends {}> extends BusinessCompon
         this.cdr.markForCheck();
       }
     }
+  }
+
+  protected syncParamsForm(params: TParams): void {
+    this.paramsForm.reset(params, { emitEvent: false });
   }
 
   protected beforeOnRouted(_params: TParams): void | Promise<void> {}
@@ -163,12 +167,16 @@ export abstract class RoutedComponent<TParams extends {}> extends BusinessCompon
   }
 
   refresh() {
+    return this.navigateWithParams(this.paramsForm.value as TParams);
+  }
+
+  protected navigateWithParams(params: TParams) {
     // A list action can finish after switching tabs. Reload on reattachment without navigating away.
     if (!isRouteActive(this.router, this.route)) {
       this.loadedUrl = undefined;
       return Promise.resolve(false);
     }
-    const { pathParams, queryParams, fragment } = this.paramsToRouteParams(this.paramsForm.value as TParams);
+    const { pathParams, queryParams, fragment } = this.paramsToRouteParams(params);
     // Existing path parameters are already part of the URL. Repeating them creates matrix parameters.
     const changed = Object.entries(pathParams ?? {}).some(([key, value]) => String(value) !== this.route.snapshot.paramMap.get(key));
     return this.router.navigate(changed ? [".", pathParams] : ["."], {

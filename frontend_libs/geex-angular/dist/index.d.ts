@@ -815,12 +815,14 @@ declare abstract class RoutedComponent<TParams extends {}> extends BusinessCompo
     constructor();
     /** Full route-reload pipeline; override to replace navigation side effects. */
     protected handleRouteReload(): Promise<void>;
+    protected syncParamsForm(params: TParams): void;
     protected beforeOnRouted(_params: TParams): void | Promise<void>;
     protected afterOnRouted(_params: TParams): void | Promise<void>;
     protected buildParamsForm(defaults: TParams): TypedFormGroup<TParams>;
     protected decodeQueryParam(raw: string, defaultValue?: unknown, type?: "string"): unknown;
     resolve({ pathParams, queryParams, fragment }: RouteParams): Promise<TParams>;
     refresh(): Promise<boolean>;
+    protected navigateWithParams(params: TParams): Promise<boolean>;
     reset(): void;
     abstract onRouted(params: TParams): void | Promise<void>;
     paramsToRouteParams(params: TParams): RouteParams;
@@ -886,6 +888,7 @@ declare abstract class RoutedListComponent<TParams extends ListPageParams<TDto>,
     readonly allSelected: _angular_core.Signal<boolean>;
     constructor();
     protected abstract loadPage(params: TParams): Promise<GeexListPage<TDto>>;
+    protected syncParamsForm(params: TParams): void;
     protected beforeOnRouted(params: TParams): void;
     onRouted(params: TParams): Promise<void>;
     protected setPage(params: TParams, page: GeexListPage<TDto>): void;
@@ -896,6 +899,7 @@ declare abstract class RoutedListComponent<TParams extends ListPageParams<TDto>,
     };
     reset(): void;
     search(): void;
+    refresh(): Promise<boolean>;
     onAllChecked(value: boolean): void;
     onItemChecked(data: TDto, checked: boolean): void;
     tableChange(args: STChange): Promise<void>;

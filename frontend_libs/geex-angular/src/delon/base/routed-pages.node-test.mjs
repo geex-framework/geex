@@ -26,7 +26,7 @@ const { geexI18nPacks } = load("../../i18n/geex-i18n-packs.ts");
 
 const { isRouteActive } = load("../router/geex-tab.service.ts", { Injectable: () => type => type });
 const { requireListPage, IncompleteListPageError } = load("./list-page.ts");
-const { GeexListSelection } = load("./list-selection.ts", { signal, computed, isEqual, requireListPage });
+const { GeexListSelection, listFilters } = load("./list-selection.ts", { signal, computed, isEqual, requireListPage });
 
 const changes = load("../../extensions/form-changes.ts", { cloneDeep, isEqual });
 load("../../extensions/angular.extension.ts", { ...changes, Router: class {}, signal, ActivatedRouteSnapshot, AbstractControl, FormBuilder, FormControl });
@@ -37,10 +37,10 @@ const { EditPageLayoutComponent } = load("../layout/edit-page-layout.component.t
   output: () => ({ emit() {} }), afterRenderEffect() {},
 });
 
-function page(kind, invalidation, dictionary = geexI18nPacks["zh-cn"]) {
+function page(kind, invalidation, dictionary = geexI18nPacks["zh-cn"], RoutedComponent = class {}) {
   const { confirmDiscard } = load("./form-modal.ts", { escape });
   const exports = load(`./routed-${kind}.component.base.ts`, {
-    RoutedComponent: class {}, ...changes, viewChild: () => () => undefined, GeexListSelection, requireListPage, IncompleteListPageError, signal, computed, cloneDeep, confirmDiscard, isEqual, addDays, startOfDay, isRouteActive,
+    RoutedComponent, ...changes, viewChild: () => () => undefined, GeexListSelection, listFilters, requireListPage, IncompleteListPageError, signal, computed, cloneDeep, confirmDiscard, isEqual, addDays, startOfDay, isRouteActive,
     Component: () => type => type, takeUntilDestroyed: () => {},
     ListInvalidation: "list", GeexTabPolicy: "policy", GEEX_I18N: "dictionary",
     inject: token => token === "dictionary" ? dictionary
@@ -207,9 +207,7 @@ it("returns to the last available page when the current page disappears", async 
   const params = { pi: 3, ps: 10, name: "a" };
   list.params = signal(params);
   const requests = [];
-  let pi;
-  list.paramsForm = { get: key => key === "pi" && { setValue: value => { pi = value; } } };
-  list.refresh = () => requests.push(pi);
+  list.navigateWithParams = next => requests.push(next.pi);
   list.loadPage = async () => ({ items: [], totalCount: 19 });
   await list.onRouted(params);
   list.loadPage = async () => ({ items: [], totalCount: 0 });
@@ -255,7 +253,7 @@ it("defers page correction until the originating list is active again", async ()
   list.router = { url: "/list?pi=3" };
   list.loadedUrl = list.router.url;
   list.loadPage = async () => ({ items: [], totalCount: 11 });
-  list.refresh = () => assert.fail("a cached list cannot take focus");
+  list.navigateWithParams = () => assert.fail("a cached list cannot take focus");
   const response = list.onRouted(params);
   list.router.url = "/other";
   await response;
@@ -291,15 +289,100 @@ it("refreshes changed selected rows without treating all local records as the vi
   assert.equal(selection.rows().length, 0);
 });
 
+async function routedList() {
+  const { RoutedComponent } = load("./routed.component.base.ts", {
+    Injectable: () => type => type, BusinessComponentBase: class {}, match, isRouteActive, default: rison,
+    inject: () => ({}), signal, effect() {}, FormControl, cloneDeep,
+  });
+  const list = page("list", undefined, undefined, RoutedComponent);
+  const defaults = { pi: 1, ps: 10, name: "", sort: null, orgs: [] };
+  list.routeParamsMappings = Object.fromEntries(Object.entries(defaults).map(([key, value]) =>
+    [key, { position: "queryParams", default: value }]));
+  list.fb = new FormBuilder();
+  await list.ngOnInit();
+  const field = { firstValuePromise: async () => undefined };
+  const route = list.route = { children: [], params: field, fragment: field, queryParams: {
+    firstValuePromise: async () => new DefaultUrlSerializer().parse(list.router.url).queryParams,
+  } };
+  const { list: { router } } = queryPage();
+  list.router = router;
+  router.routerState.root = route;
+  router.navigationReload = () => ({ extras: { forceReload: true } });
+  const urlFor = router.navigate.bind(router);
+  let pending;
+  router.navigate = (commands, options) => {
+    router.url = urlFor(commands, options);
+    return pending = list.handleRouteReload();
+  };
+  list.cdr = { markForCheck() {} };
+  list.routeErrors = { handleError: error => assert.fail(error) };
+  list.loadPage = async ({ name, pi, ps }) => {
+    const rows = Array.from({ length: 11 }, (_, index) => ({ id: name + index }));
+    return { items: rows.slice((pi - 1) * ps, pi * ps), totalCount: rows.length };
+  };
+  router.url = "/identity/user?name=A";
+  await list.handleRouteReload();
+  return { list, loaded: () => pending };
+}
+
+it("preserves draft B and all eleven selected A records until an explicit search", async () => {
+  const { list, loaded } = await routedList();
+  list.paramsForm.controls.name.setValue("B");
+  list.paramsForm.controls.name.markAsDirty();
+  await list.selection.selectAll(list.data(), list.total(), list.params().ps);
+  const ids = Array.from({ length: 11 }, (_, i) => "A" + i);
+  assert.deepEqual(Array.from(list.selectedData(), row => row.id), ids);
+  for (const [action, pi, ps] of [
+    [() => list.refresh(), 1, 10],
+    [() => list.tableChange({ type: "pi", pi: 2, ps: 10 }), 2, 10],
+    [() => list.tableChange({ type: "sort", sort: { column: { index: "name" }, map: { name: "ascend" } } }), 1, 10],
+    [() => list.tableChange({ type: "ps", pi: 2, ps: 5 }), 1, 5],
+  ]) {
+    await action();
+    await loaded();
+    assert.deepEqual([list.params().name, list.params().pi, list.params().ps], ["A", pi, ps]);
+    assert.equal(list.data()[0].id, "A" + (pi - 1) * ps);
+    assert.equal(list.paramsForm.value.name, "B");
+    assert.equal(list.paramsForm.controls.name.dirty, true);
+    assert.deepEqual(Array.from(list.selectedData(), row => row.id), ids);
+  }
+  assert.equal(list.params().sort.name, "ascend");
+  list.search();
+  await loaded();
+  assert.equal(list.params().name, "B");
+  assert.equal(list.selectedData().length, 0);
+  assert.equal(list.data()[0].id, "B0");
+  list.reset();
+  await loaded();
+  assert.deepEqual([list.params().name, list.params().pi, list.params().ps, list.params().sort], ["", 1, 5, null]);
+});
+
+it("keeps the draft on batch refresh and page correction, then restores a different direct link", async () => {
+  const { list, loaded } = await routedList();
+  list.paramsForm.patchValue({ name: "B" });
+  list.I18N = geexI18nPacks["zh-cn"];
+  list.msgSrv = { success() {} };
+  list.onAllChecked(true);
+  list.mutation = { confirmBatch: async rows => rows.length === 10 };
+  assert.equal(await list.batchOperation({}, () => true, { title: "Apply" }), true);
+  assert.equal(list.selectedData().length, 0);
+  await list.tableChange({ type: "pi", pi: 4, ps: 10 });
+  await loaded();
+  assert.deepEqual([list.params().name, list.params().pi, list.paramsForm.value.name], ["A", 2, "B"]);
+  list.router.url = "/identity/user?name=C";
+  await list.handleRouteReload();
+  assert.equal(list.paramsForm.value.name, "C");
+  list.paramsForm.controls.orgs.value.push("changed");
+  assert.equal(list.params().orgs.length, 0);
+});
+
 it("resets pagination for a search or page size change, preserving the filter on refresh", async () => {
   const list = page("list");
   const value = { pi: 6, ps: 10, name: "Supplier" };
   const requests = [];
-  list.paramsForm = {
-    value, get: key => ({ setValue: v => value[key] = v }),
-    patchValue: patch => Object.assign(value, patch),
-  };
-  list.refresh = () => requests.push({ ...value });
+  list.paramsForm = { value };
+  list.params = signal({ ...value, name: "" });
+  list.navigateWithParams = params => { list.params.set(params); requests.push(params); };
   list.search();
   await list.tableChange({ type: "pi", pi: 4, ps: 10 });
   await list.tableChange({ type: "ps", pi: 4, ps: 25 });
@@ -324,8 +407,9 @@ it("accepts single-sort maps and removes a cleared sort before querying page one
   const list = page("list");
   list.defaultParams = { sort: {} };
   list.paramsForm = new FormGroup({ pi: new FormControl(3), sort: new FormControl({}) });
+  list.params = signal(list.paramsForm.value);
   const requests = [];
-  list.refresh = () => requests.push(JSON.parse(JSON.stringify(list.paramsForm.value)));
+  list.navigateWithParams = params => { list.params.set(params); requests.push(JSON.parse(JSON.stringify(params))); };
   for (const map of [{ createdOn: "descend" }, {}]) {
     await list.tableChange({ type: "sort", sort: { column: { index: ["createdOn"] }, map } });
   }
@@ -340,10 +424,10 @@ it("keeps sort as one query value when resetting and restoring different sort fi
     pi: new FormControl(1), ps: new FormControl(10), sort: new FormControl(null),
   });
   const requests = [];
-  list.refresh = () => requests.push(JSON.parse(JSON.stringify(list.paramsForm.value)));
+  list.navigateWithParams = params => { list.params.set(params); requests.push(JSON.parse(JSON.stringify(params))); };
   await list.tableChange({ type: "sort", sort: { column: { index: ["name"], indexKey: "name" }, map: { sort: "name.ascend" } } });
   list.reset();
-  list.paramsForm.reset({ pi: 2, ps: 10, sort: { createdOn: "descend" } });
+  list.params.set({ pi: 2, ps: 10, sort: { createdOn: "descend" } });
   await list.tableChange({ type: "pi", pi: 3, ps: 10 });
   assert.deepEqual(requests, [
     { pi: 1, ps: 10, sort: { name: "ascend" } },

@@ -119,10 +119,10 @@ export class PaymentsListPage extends RoutedListComponent<Params, PaymentItem | 
   }
 
   async onTabChange(index: number) {
-    const { refund, pi, ps, otherPi, otherPs } = this.params();
+    const params = this.params();
+    const { refund, pi, ps, otherPi, otherPs } = params;
     if (refund === (index === 1)) return;
-    this.paramsForm.patchValue({ refund: !refund, pi: otherPi, ps: otherPs, otherPi: pi, otherPs: ps });
-    await this.refresh();
+    await this.navigateWithParams({ ...params, refund: !refund, pi: otherPi, ps: otherPs, otherPi: pi, otherPs: ps });
   }
 
   readonly failedRequestNo = signal("");

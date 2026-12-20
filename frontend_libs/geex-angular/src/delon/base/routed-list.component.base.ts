@@ -4,11 +4,12 @@ import { GeexTabPolicy } from "../router/geex-tab-policy";
 import { ListInvalidation } from "../router/geex-tab.service";
 import { addDays, startOfDay } from "date-fns";
 import { STChange } from "@delon/abc/st";
+import { cloneDeep, isEqual } from "lodash-es";
 import type { Apollo, TypedDocumentNode } from "apollo-angular";
 
 import { GeexHint } from "../types";
 import { GeexListPage, IncompleteListPageError, requireListPage } from "./list-page";
-import { GeexListSelection } from "./list-selection";
+import { GeexListSelection, listFilters } from "./list-selection";
 import { RoutedComponent } from "./routed.component.base";
 
 export class ListPageParams<T> {
@@ -48,6 +49,17 @@ export abstract class RoutedListComponent<
 
   protected abstract loadPage(params: TParams): Promise<GeexListPage<TDto>>;
 
+  protected override syncParamsForm(params: TParams): void {
+    const current = this.params();
+    if (current === this.defaultParams || !isEqual(listFilters(current), listFilters(params))) {
+      // Picker controls can mutate their arrays. Keep the applied route snapshot independent.
+      super.syncParamsForm(cloneDeep(params));
+      return;
+    }
+    const { pi, ps, sort } = params;
+    this.paramsForm.patchValue({ pi, ps, sort: cloneDeep(sort) }, { emitEvent: false });
+  }
+
   protected override beforeOnRouted(params: TParams): void {
     this.selection.apply(params);
   }
@@ -75,8 +87,7 @@ export abstract class RoutedListComponent<
           this.loadedUrl = undefined;
           return;
         }
-        this.paramsForm.get("pi")?.setValue(lastPage);
-        await this.refresh();
+        await this.navigateWithParams({ ...params, pi: lastPage });
         return;
       }
     }
@@ -101,13 +112,16 @@ export abstract class RoutedListComponent<
   }
 
   override reset(): void {
-    this.paramsForm.reset({ ...this.defaultParams, ps: this.params().ps }, { emitEvent: false });
+    this.paramsForm.reset({ ...cloneDeep(this.defaultParams), ps: this.params().ps }, { emitEvent: false });
     this.search();
   }
 
   search(): void {
-    this.paramsForm.get("pi")?.setValue(1);
-    this.refresh();
+    void this.navigateWithParams({ ...this.paramsForm.value, pi: 1 } as TParams);
+  }
+
+  override refresh() {
+    return this.navigateWithParams(this.params());
   }
 
   onAllChecked(value: boolean): void {
@@ -144,9 +158,9 @@ export abstract class RoutedListComponent<
   }
 
   protected onTablePage(args: STChange): void {
-    if (args.pi !== this.paramsForm.value.pi || args.ps !== this.paramsForm.value.ps) {
-      this.paramsForm.patchValue({ pi: args.type === "ps" ? 1 : args.pi, ps: args.ps });
-      this.refresh();
+    const params = this.params();
+    if (args.pi !== params.pi || args.ps !== params.ps) {
+      void this.navigateWithParams({ ...params, pi: args.type === "ps" ? 1 : args.pi, ps: args.ps });
     }
   }
 
@@ -155,9 +169,8 @@ export abstract class RoutedListComponent<
     const entries = map["sort"] == null
       ? Object.entries(map)
       : map["sort"].split("-").filter(Boolean).map(pair => pair.split("."));
-    // Keep one control so route restoration can replace the entire set of sort keys.
-    this.paramsForm.get("sort")?.setValue(entries.length ? Object.fromEntries(entries) : this.defaultParams.sort);
-    this.search();
+    const sort = entries.length ? Object.fromEntries(entries) : this.defaultParams.sort;
+    void this.navigateWithParams({ ...this.params(), pi: 1, sort });
   }
 
   protected async batchOperation<T>(
