@@ -8,6 +8,16 @@
                   [columns]="columns()"
                   (refresh)="refresh()"
                   (tableChange)="tableChange($event)">
+  <ng-container listNotice>
+    @if (cacheFailed()) {
+      <nz-alert nzType="warning" nzShowIcon [nzMessage]="I18N.Identity.org.cacheRefreshFailed" [nzAction]="retry" />
+      <ng-template #retry>
+        <button type="button" nz-button nzType="link" [nzLoading]="refreshingCache()" (click)="refreshCache()">
+          {{ I18N.Identity.org.retryCache }}
+        </button>
+      </ng-template>
+    }
+  </ng-container>
   <form filters nz-form nzLayout="inline" [formGroup]="paramsForm" (ngSubmit)="search()">
     <geex-filter-bar (resetFilters)="reset()">
       <nz-form-item>

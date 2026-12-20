@@ -114,6 +114,8 @@ export default {
     createSuccess: "新增组织成功",
     editFailed: "编辑组织失败",
     createFailed: "新增组织失败",
+    cacheRefreshFailed: "组织变更已保存, 组织或用户缓存刷新失败. 选择器中的数据可能已过期.",
+    retryCache: "重新刷新缓存",
     operationFailedHint: "请检查输入信息并重试",
   },
   profile: {

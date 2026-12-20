@@ -1157,6 +1157,63 @@ function checkAdminPages(root, platform = false) {
     assert.deepEqual(requests[1], ["update", { id: "o", name: "New" }]);
   });
 
+  for (const mode of ["create", "edit", "delete"]) {
+    test(prefix + " keeps a confirmed organization " + mode + " when cache refresh fails and retries only the cache", async () => {
+      const events = [];
+      let stale = true;
+      const geex = { identity: { init: async force => {
+        assert.equal(force, true);
+        events.push("cache");
+        if (stale) throw new Error("usersCache failed");
+      } } };
+      const labels = { confirmDelete: "Delete {name}", createSuccess: "created", editSuccess: "edited", createFailed: "failed", editFailed: "failed" };
+      const fixture = { ...editorFixture(), geex, GEEX_I18N: { Identity: { org: labels } } };
+      const source = file("identity/components/modals/org-edit-modal.component.ts");
+      const { OrgEditModalComponent } = loadEditor(source, {
+        ...fixture, Input: () => () => {}, createOrg: "createOrg", updateOrg: "updateOrg",
+        ModalComponentBase: class {
+          configureForm(options) { this.options = options; }
+          success(value) { this.result = value; }
+        },
+      });
+      const { OrgListComponent } = loadEditor(file("identity/pages/org/list.page.ts", "identity/org/pages/org-list.page.ts"), {
+        ...fixture, OrgEditModalComponent, firstValueFrom: async value => value,
+        RoutedListComponent: class {
+          I18N = fixture.GEEX_I18N;
+          refresh() { events.push("list"); }
+          async batchOperation() { events.push("deleteOrg"); return true; }
+        },
+      });
+      const list = new OrgListComponent();
+      const open = async (type, { org }) => {
+        const modal = Object.assign(new type(), {
+          org, notify: { success: message => events.push(message), error: message => events.push(message) },
+          mutation: { pending: () => false, run: async (op, _, confirm) => {
+            events.push(op);
+            return confirm({ [op]: { id: "o" } });
+          } },
+        });
+        modal.ngOnInit();
+        Object.assign(modal.org, { code: "A", name: "Updated" });
+        await modal.options.save();
+        return modal.result;
+      };
+      list.modal = list.modalSrv = { createStatic: open };
+      const row = { id: "o", code: "A", name: "Original" };
+      if (mode === "delete") assert.equal(await list.batchDelete(row), true);
+      else if (mode === "edit") await list.edit(row);
+      else await list.add();
+      const saved = mode === "delete" ? ["deleteOrg"] : mode === "edit" ? ["updateOrg", "edited", "list"] : ["createOrg", "created", "list"];
+      assert.deepEqual(events, [...saved, "cache"]);
+      assert.equal(list.cacheFailed(), true);
+      stale = false;
+      await list.refreshCache();
+      assert.deepEqual(events, [...saved, "cache", "cache"]);
+      assert.equal(list.cacheFailed(), false);
+      assert.match(read(source), /\(ngSubmit\)="nzModalRef.triggerOk\(\)"/);
+    });
+  }
+
   const roleEditor = async entity => {
     const fixture = editorFixture();
     const { RoleEditComponent } = loadEditor(file("identity/pages/role/edit.page.ts", "identity/role/pages/role-edit.page.ts"), {

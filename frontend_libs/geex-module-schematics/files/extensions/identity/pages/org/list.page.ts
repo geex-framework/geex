@@ -1,5 +1,5 @@
 import { firstValueFrom } from "rxjs";
-import { Component, signal, computed, inject } from "@angular/core";
+import { Component, signal, computed } from "@angular/core";
 import { STColumn } from "@delon/abc/st";
 import { SharedModule } from "@/shared/shared.module";
 import { GeexFilterBarComponent, RoutedListComponent, geex } from "@geexcode/geex-angular";
@@ -7,7 +7,6 @@ import { RouteParamsMappings } from "@geexcode/geex-angular";
 import type { IOrgFilterInput } from "@/gql";
 import { orgs, deleteOrg } from "../../graphql/org.operations.gql";
 import type { OrgBrief } from "../../graphql/org.operations.gql";
-import { ModalHelper, _HttpClient } from "@delon/theme";
 import { AppPermission } from "@/gql";
 import { OrgEditModalComponent } from "@/modules/identity/components/modals/org-edit-modal.component";
 
@@ -24,7 +23,9 @@ export type OrgListParams = {
   imports: [GeexFilterBarComponent, SharedModule],
 })
 export class OrgListComponent extends RoutedListComponent<OrgListParams, OrgBrief> {
-  private modalSrv = inject(ModalHelper);
+  readonly cacheFailed = signal(false);
+  readonly refreshingCache = signal(false);
+  private cacheRevision = 0;
 
   override columns = computed<STColumn<OrgBrief>[]>(() => [
     { title: "", width: 30, type: "checkbox", index: "checked", fixed: "left", className: ["text-center"] },
@@ -80,15 +81,26 @@ export class OrgListComponent extends RoutedListComponent<OrgListParams, OrgBrie
     return res.data.orgs;
   }
 
-  async add() {
-    const org = { name: "", code: "" };
-    const res = await firstValueFrom(this.modalSrv.createStatic(OrgEditModalComponent, { org }, OrgEditModalComponent.formOptions), { defaultValue: false });
-    if (res) { this.refresh(); }
+  add() {
+    return this.edit();
   }
 
-  private async edit(item: OrgBrief) {
-    const res = await firstValueFrom(this.modalSrv.createStatic(OrgEditModalComponent, { org: item }, OrgEditModalComponent.formOptions), { defaultValue: false });
-    if (res) { this.refresh(); }
+  private async edit(org: OrgBrief | Pick<OrgBrief, "code" | "name"> = { name: "", code: "" }) {
+    const saved = await firstValueFrom(this.modal.createStatic(OrgEditModalComponent, { org }, OrgEditModalComponent.formOptions), { defaultValue: false });
+    if (saved) await Promise.all([this.refresh(), this.refreshCache()]);
+  }
+
+  async refreshCache() {
+    const revision = ++this.cacheRevision;
+    this.refreshingCache.set(true);
+    try {
+      await geex.identity.init(true);
+      if (revision === this.cacheRevision) this.cacheFailed.set(false);
+    } catch {
+      if (revision === this.cacheRevision) this.cacheFailed.set(true);
+    } finally {
+      if (revision === this.cacheRevision) this.refreshingCache.set(false);
+    }
   }
 
   async batchDelete(item?: OrgBrief) {
@@ -97,7 +109,7 @@ export class OrgListComponent extends RoutedListComponent<OrgListParams, OrgBrie
       rows: item ? [item] : undefined,
       title: item ? labels.confirmDelete.replace("{name}", () => item.name) : labels.confirmBatchDelete,
     });
-    if (deleted) await geex.identity.init(true);
+    if (deleted) await this.refreshCache();
     return deleted;
   }
 }

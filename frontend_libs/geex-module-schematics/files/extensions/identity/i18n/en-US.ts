@@ -114,6 +114,8 @@ export default {
     createSuccess: "Organization created",
     editFailed: "Failed to update organization",
     createFailed: "Failed to create organization",
+    cacheRefreshFailed: "Organization changes were saved. Organization or user data in selectors may be out of date.",
+    retryCache: "Retry cache refresh",
     operationFailedHint: "Check your input and try again",
   },
   profile: {

@@ -1,4 +1,4 @@
-import { GeexMutation, changedFields, geex } from "@geexcode/geex-angular";
+import { GeexMutation, changedFields } from "@geexcode/geex-angular";
 import { Component, OnInit, Input, inject } from "@angular/core";
 import { NzNotificationService } from "ng-zorro-antd/notification";
 import { GEEX_I18N } from "@geexcode/geex-angular";
@@ -14,7 +14,7 @@ import { SharedModule } from "@/shared/shared.module";
   standalone: true,
   imports: [SharedModule],
   template: `
-    <form nz-form (ngSubmit)="submit()">
+    <form nz-form (ngSubmit)="nzModalRef.triggerOk()">
       <nz-form-item>
         <nz-form-label [nzSpan]="5" nzRequired nzFor="code">{{ I18N.Identity.org.codeLabel }}</nz-form-label>
         <nz-form-control [nzSpan]="19" [nzExtra]="isEditMode ? null : I18N.Identity.org.codeHint">
@@ -83,16 +83,15 @@ export class OrgEditModalComponent extends ModalComponentBase implements OnInit 
           data => !!data.createOrg?.id,
         ))) return;
       }
-
-      await geex.identity.init(true);
-      this.success(true);
-      this.notify.success(this.isEditMode ? this.I18N.Identity.org.editSuccess : this.I18N.Identity.org.createSuccess, "");
     } catch (error) {
       console.error(error);
       this.notify.error(
         this.isEditMode ? this.I18N.Identity.org.editFailed : this.I18N.Identity.org.createFailed,
         this.I18N.Identity.org.operationFailedHint,
       );
+      return;
     }
+    this.success(true);
+    this.notify.success(this.isEditMode ? this.I18N.Identity.org.editSuccess : this.I18N.Identity.org.createSuccess, "");
   }
 }
