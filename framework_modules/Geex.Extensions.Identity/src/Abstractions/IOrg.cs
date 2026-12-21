@@ -80,9 +80,10 @@ namespace Geex.Extensions.Identity
         IOrg ParentOrg { get; }
 
         /// <summary>
-        ///     修改组织编码
+        ///     修改组织及子树编码. 返回时, 本工作单元内的成员和业务引用已同步, 由外层统一保存.
+        ///     若引用迁移失败, 则当前事务回滚, 调用方须使用新工作单元重试.
         /// </summary>
-        /// <param name="newOrgCode"></param>
+        /// <param name="newOrgCode">目标完整组织编码.</param>
         void SetCode(string newOrgCode);
 
         /// <summary>
@@ -91,7 +92,7 @@ namespace Geex.Extensions.Identity
         void UpdateOrg(UpdateOrgRequest request);
 
         /// <summary>
-        ///     移动组织到新的父级
+        ///     移动组织到新的父级. 成员和业务引用按 <see cref="SetCode"/> 同步.
         /// </summary>
         /// <param name="newParentOrgCode">新的父组织编码</param>
         void MoveToParent(string newParentOrgCode);

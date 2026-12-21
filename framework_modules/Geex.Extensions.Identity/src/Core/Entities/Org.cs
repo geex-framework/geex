@@ -9,7 +9,9 @@ using Geex.MultiTenant;
 using Geex.Storage;
 using Geex.Validation;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging;
 using MongoDB.Bson.Serialization.Attributes;
+using Volo.Abp.Threading;
 
 namespace Geex.Extensions.Identity.Core.Entities;
 
@@ -151,6 +153,7 @@ public partial class Org : Entity<Org>, ITenantFilteredEntity, IOrg
     private IQueryable<User> MembersOf(string[] codes) =>
         Uow.Query<User>().InTenant(TenantCode).Where(user => user.OrgCodes.Any(code => codes.Contains(code)));
 
+    /// <inheritdoc />
     public void SetCode(string newOrgCode)
     {
         ValidateCode(newOrgCode);
@@ -169,13 +172,40 @@ public partial class Org : Entity<Org>, ITenantFilteredEntity, IOrg
         if (occupied.ExceptBy(tree.Select(x => x.Id), x => x.Id).Any())
             throw new BusinessException(GeexExceptionType.ValidationFailed, message: "目标组织或子组织编码已存在.");
 
-        // 后续操作立即读取改码后的成员关系. 成员查询沿用业务引用迁移所在的事务.
-        if (DbContext.SupportTransaction && !DbContext.Session.IsInTransaction)
-            DbContext.Session.StartTransaction();
+        if (!DbContext.SupportTransaction)
+            throw new InvalidOperationException("组织改码需要数据库事务支持.");
+        if (!DbContext.Session.IsInTransaction) DbContext.Session.StartTransaction();
         using var tenant = ServiceProvider.GetService<ICurrentTenant>()?.Change(TenantCode ?? string.Empty);
-        var members = MembersOf(destinations.Keys.ToArray()).ToList();
-
         Uow.DbContext.RequireDomainEventSuccess = true;
+        try
+        {
+            ApplyCodeChanges(tree, destinations);
+        }
+        catch
+        {
+            // 引用的 setter 可能在部分实体已更新后失败. 禁止调用方捕获异常后继续提交.
+            try { AsyncHelper.RunSync(() => DbContext.AbortTransactionAsync(CancellationToken.None)); }
+            catch (Exception error)
+            {
+                ServiceProvider.GetService<ILogger<Org>>()?.LogError(error, "Failed to abort organization code change.");
+            }
+            throw;
+        }
+    }
+
+    private void ApplyCodeChanges(List<Org> tree, IReadOnlyDictionary<string, string> destinations)
+    {
+        var oldCodes = destinations.Keys.ToArray();
+        var members = MembersOf(oldCodes).ToList();
+        // 在旧编码可被复用前一次确定整棵子树的引用. 同一跟踪实例可能通过基类和派生类同时命中.
+        List<IOrgFilteredEntity> records;
+        using (DbContext.DisableDataFilters(typeof(IOrgFilteredEntity)))
+        {
+            records = ServiceProvider.GetServices<IOrgReference>()
+                .SelectMany(reference => reference.LoadForRecode(TenantCode, oldCodes))
+                .Distinct<IOrgFilteredEntity>(ReferenceEqualityComparer.Instance).ToList();
+        }
+
         foreach (var org in tree.OrderBy(x => x.Code.Length))
         {
             var oldCode = org.Code;
@@ -184,6 +214,14 @@ public partial class Org : Entity<Org>, ITenantFilteredEntity, IOrg
             org.AddDomainEvent(new OrgCodeChangedEvent(oldCode, org.Code) { TenantCode = TenantCode });
         }
         foreach (var member in members) member.ReplaceOrgCodes(destinations);
+        foreach (var record in records)
+        {
+            var target = destinations[record.OrgCode!];
+            record.OrgCode = target;
+            if (record.OrgCode != target)
+                throw new BusinessException(GeexExceptionType.ValidationFailed,
+                    message: $"{record.GetType().Name} 未能更新组织编码.");
+        }
     }
 
     public override async Task<long> DeleteAsync(CancellationToken cancellation = default)
@@ -193,15 +231,6 @@ public partial class Org : Entity<Org>, ITenantFilteredEntity, IOrg
         if (MembersOf(currentCodes).Any())
             throw new BusinessException(GeexExceptionType.ValidationFailed, message: "组织或下级组织中存在用户, 请先移除用户.");
 
-        // 业务引用在保存时才迁移. 连续改码需从当前子树逆向追到所有待迁移的旧码.
-        var referencedCodes = currentCodes.ToHashSet(StringComparer.Ordinal);
-        foreach (var change in Uow.DbContext.DomainEvents.OfType<OrgCodeChangedEvent>().Reverse())
-        {
-            if ((change.TenantCode ?? "") == (TenantCode ?? "") && referencedCodes.Contains(change.NewOrgCode))
-                referencedCodes.Add(change.OldOrgCode);
-        }
-        var codes = referencedCodes.ToArray();
-
         // 删除完整子树前也要检查操作者不可见的业务引用. 租户范围由每个引用的归属契约限定.
         using (ServiceProvider.GetService<ICurrentTenant>()?.Change(TenantCode ?? string.Empty))
         using (Uow.DbContext.DisableDataFilters(typeof(IOrgFilteredEntity)))
@@ -209,7 +238,7 @@ public partial class Org : Entity<Org>, ITenantFilteredEntity, IOrg
             foreach (var reference in ServiceProvider.GetServices<IOrgReference>())
             {
                 cancellation.ThrowIfCancellationRequested();
-                if (reference.ReferencesAny(TenantCode, codes))
+                if (reference.ReferencesAny(TenantCode, currentCodes))
                     throw new BusinessException(GeexExceptionType.ValidationFailed,
                         message: "组织或下级组织仍有业务记录引用, 无法删除.");
             }

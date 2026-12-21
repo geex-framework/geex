@@ -111,7 +111,9 @@ await uow.SaveChanges();
 
 `ApprovalFlowTemplate` 按当前租户及可见组织过滤. 未指定组织的模板在本租户内共享. 指定组织后, 维护人和已指定的节点参与人须属于该组织. 当用户套用指定组织的模板时, 流程应沿用模板组织. 若关联对象或流程指定了其他组织, 则服务端应拒绝发起.
 
-`ApprovalFlowTemplate` 和 `ApprovalFlow` 实现 `IOrgFilteredEntity` 和 `ITenantFilteredEntity`, 由 [Identity](../Geex.Extensions.Identity/src/IdentityModule.cs) 自动发现. 当组织移动或改码时, Identity 在同一工作单元内按每个受影响组织的租户和原编码更新模板及所有状态流程的 `OrgCode`. 无组织的共享模板保持原样.
+`ApprovalFlowTemplate` 和 `ApprovalFlow` 实现 `IOrgFilteredEntity` 和 `ITenantFilteredEntity`, 由 [Identity](../Geex.Extensions.Identity/src/IdentityModule.cs) 自动发现. 当组织移动或改码时, Identity 应在操作返回前按每个受影响组织的租户和原编码更新模板及所有状态流程的 `OrgCode`. 无组织的共享模板保持原样.
+
+例如在同一工作单元内为 A 创建模板甲, 将 A 改为 B, 再新建 A 并为其创建模板乙. 模板甲在改码返回时就属于 B. [统一保存后](../Geex.Tests/FeatureTests/ApprovalFlowLifecycle.Organization.Tests.cs), 模板甲仍属于 B, 模板乙属于新 A. 删除检查分别按 B 和 A 的当前引用判断.
 
 若同租户的模板或任意状态的流程仍引用待删除组织或其下级组织, 则 Identity 应拒绝删除整棵子树. 这也适用于成员已转出的组织和已归档的流程. 移动组织或改码可保留原有归属. 若其他 `IOrgFilteredEntity` 实体引用了这些编码却缺少租户契约, 则 Identity 应拒绝删除, 直至可以确定引用的租户范围.
 

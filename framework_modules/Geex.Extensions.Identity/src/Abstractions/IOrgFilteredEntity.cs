@@ -3,7 +3,7 @@ using MongoDB.Entities;
 namespace Geex.Extensions.Identity;
 
 /// <summary>
-/// 组织范围内的实体. 组织改码时在原工作单元内同步所属组织.
+/// 组织范围内的实体. Identity 按 ITenantFilteredEntity 的租户归属在组织改码或移动返回前同步 OrgCode.
 /// </summary>
 public interface IOrgFilteredEntity : IEntityBase
 {

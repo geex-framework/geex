@@ -174,8 +174,10 @@ public sealed partial class ApprovalFlowLifecycleTests(ApprovalFlowLifecycleFact
             Assert.Equal(child, source.Query<ApprovalFlowTemplate>().Single(x => x.Id == templateId).OrgCode);
     }
 
-    [Fact]
-    public async Task Unscoped_reference_blocks_recode_and_preserves_the_entire_tree()
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task Unsafe_reference_aborts_recode_and_preserves_the_entire_tree(bool missingTenant)
     {
         var code = "block_" + ObjectId.GenerateNewId();
         var child = code + ".child";
@@ -185,19 +187,25 @@ public sealed partial class ApprovalFlowLifecycleTests(ApprovalFlowLifecycleFact
         var descendant = work.Attach(new Org(child, child));
         var member = work.Create(new CreateUserRequest { Username = code, Password = "Password123!", OrgCodes = [code] });
         var business = work.Attach(new FlowSubmitTestEntity { OrgCode = code });
-        work.Attach(new UnscopedOrgRecord { OrgCode = child });
+        if (missingTenant) work.Attach(new UnscopedOrgRecord { OrgCode = child });
+        else work.Attach(new FixedOrgRecord { OrgCode = child });
         await work.SaveChanges();
 
-        var added = code + "_new.branch";
+        var added = code + ".branch";
         using (var edit = RootService.CreateScope())
         {
             var update = edit.ServiceProvider.GetRequiredService<IUnitOfWork>();
-            update.Query<Org>().Single(x => x.Id == parent.Id).SetCode(code + "_new");
+            await using var transaction = update.StartExplicitTransaction();
             await update.Request(CreateOrgRequest.New(added, "新增分部", OrgTypeEnum.Default));
             Assert.Contains(added, update.Query<IUser>().Single(x => x.Id == member.Id).OrgCodes);
-            var error = await Assert.ThrowsAsync<BusinessException>(() => update.SaveChanges());
+            await update.SaveChanges();
+            var root = update.Query<Org>().Single(x => x.Id == parent.Id);
+            var error = Assert.Throws<BusinessException>(() => root.SetCode(code + "_new"));
             Assert.Equal(GeexExceptionType.ValidationFailed.Value, error.ExceptionCode);
+            Assert.Contains(missingTenant ? nameof(UnscopedOrgRecord) : nameof(FixedOrgRecord), error.Message);
             Assert.Contains(typeof(IOrgFilteredEntity), update.DbContext.DataFilters.Keys);
+            Assert.False(update.DbContext.Session.IsInTransaction);
+            await Assert.ThrowsAsync<InvalidOperationException>(() => update.SaveChanges());
         }
 
         using var read = RootService.CreateScope();
@@ -264,6 +272,11 @@ public sealed partial class ApprovalFlowLifecycleTests(ApprovalFlowLifecycleFact
                 parent.MoveToParent("root.b");
             else
                 parent.SetCode(renameTo);
+            using (update.DbContext.DisableDataFilters(typeof(IOrgFilteredEntity)))
+            {
+                Assert.Equal(newCode, update.Query<ApprovalFlowTemplate>().Single(x => x.Id == template.Id).OrgCode);
+                Assert.Equal(newCode, update.Query<ApprovalFlow>().Single(x => x.Id == flow.Id).OrgCode);
+            }
             var ambient = edit.ServiceProvider.GetRequiredService<ICurrentTenant>();
             using (switchTenant ? ambient.Change(tenant + "2") : null)
             {

@@ -35,19 +35,17 @@ namespace Geex.Extensions.Identity
             {
                 if (type.IsClass && !type.IsAbstract && !type.ContainsGenericParameters &&
                     typeof(IOrgFilteredEntity).IsAssignableFrom(type))
-                    RegisterOrgReferenceHandler(context.Services, type);
+                    RegisterOrgReference(context.Services, type);
             }
         }
 
-        private static void RegisterOrgReferenceHandler(IServiceCollection services, Type entityType)
+        private static void RegisterOrgReference(IServiceCollection services, Type entityType)
         {
-            var handler = typeof(ITenantFilteredEntity).IsAssignableFrom(entityType)
-                ? typeof(OrgCodeReferenceHandler<>)
-                : typeof(UnscopedOrgReferenceHandler<>);
-            var implementation = handler.MakeGenericType(entityType);
+            var reference = typeof(ITenantFilteredEntity).IsAssignableFrom(entityType)
+                ? typeof(TenantOrgReference<>)
+                : typeof(UnscopedOrgReference<>);
             services.TryAddEnumerable(ServiceDescriptor.Transient(
-                typeof(MediatR.INotificationHandler<OrgCodeChangedEvent>), implementation));
-            services.TryAddEnumerable(ServiceDescriptor.Transient(typeof(IOrgReference), implementation));
+                typeof(IOrgReference), reference.MakeGenericType(entityType)));
         }
 
         public override void OnPreApplicationInitialization(ApplicationInitializationContext context)
