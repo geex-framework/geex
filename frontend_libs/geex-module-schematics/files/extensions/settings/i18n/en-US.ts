@@ -32,6 +32,7 @@ export default {
   restoreInheritance: "Restore global inheritance",
   readOnly: "This setting is read-only in the current scope.",
   restoreHint: "Save or reset your changes before restoring inheritance.",
+  readbackFailed: "Global inheritance was restored, but the latest setting could not be loaded. Refresh before editing.",
   editSuccess: "Updated successfully",
   invalidJson: "Enter valid JSON.",
   editTitle: "Edit setting value",

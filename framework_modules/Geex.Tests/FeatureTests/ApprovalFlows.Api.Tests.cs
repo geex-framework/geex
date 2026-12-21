@@ -78,7 +78,8 @@ public class ApprovalFlowsApiTests : TestsBase
         await work.SaveChanges();
         using (user.Change(auditor.Id))
         {
-            await flow.ActiveNode!.Approve("Approved");
+            var node = flow.ActiveNode!;
+            await node.Approve(new() { NodeId = node.Id, Revision = flow.Revision, Message = "Approved" });
             await work.SaveChanges();
         }
         using var read = RootService.CreateScope();
@@ -258,7 +259,8 @@ public class ApprovalFlowsApiTests : TestsBase
             using var actor = scope.ServiceProvider.GetRequiredService<ICurrentUser>().Change(GeexConstants.SuperAdminId);
             var work = scope.ServiceProvider.GetRequiredService<IUnitOfWork>();
             List<ApprovalFormValue> values = [new() { Key = "reason", Values = ["Final"] }];
-            await work.Query<ApprovalFlowNode>().Single(x => x.Id == nodeId).Approve("Approved", values);
+            var node = work.Query<ApprovalFlowNode>().Single(x => x.Id == nodeId);
+            await node.Approve(new() { NodeId = node.Id, Revision = node.ApprovalFlow.Value.Revision, Message = "Approved", Values = values });
             var failure = await Assert.ThrowsAsync<InvalidOperationException>(() => work.SaveChanges());
             failure.Message.ShouldBe(nameof(ApprovalFinishFailure));
             await Assert.ThrowsAsync<InvalidOperationException>(() => work.SaveChanges());

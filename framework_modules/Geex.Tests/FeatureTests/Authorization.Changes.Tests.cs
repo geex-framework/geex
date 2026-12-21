@@ -394,7 +394,7 @@ public class AuthorizationChangesTests(TestApplicationFactory factory) : TestsBa
 
         await Denied($$"""deleteUser(ids: ["{{userId}}"])""");
         await Denied($$"""deleteRole(ids: ["{{roleId}}"])""");
-        await Denied("""deleteOrg(ids: ["org"])""");
+        await Denied("""deleteOrg(ids: ["org"], expectedIds: ["org"])""");
         await Denied("""updateOrg(request: { id: "org", name: "changed" }) { id }""");
         await Denied($$"""updateRole(request: { id: "{{roleId}}", name: "changed" }) { id }""");
         await Denied($$"""assignRoles(request: { roles: ["admin"], userIds: ["{{userId}}"] })""");
@@ -553,7 +553,8 @@ public class AuthorizationChangesTests(TestApplicationFactory factory) : TestsBa
 
         if (roles) await Authorize(first, "Role", QueryUsers);
         using var client = SuperAdminClient;
-        var (result, _) = await client.PostGqlRequest($"mutation($ids: [String!]!) {{ {field}(ids: $ids) }}",
+        var deletion = roles ? "deleteRole(ids: $ids)" : "deleteOrg(ids: $ids, expectedIds: $ids)";
+        var (result, _) = await client.PostGqlRequest($"mutation($ids: [String!]!) {{ {deletion} }}",
             new { ids = new[] { first, second } }, ignoreError: true);
         ErrorCode(result).ShouldBe("VALIDATION_ERROR");
         using var check = RootService.CreateScope();
@@ -610,7 +611,8 @@ public class AuthorizationChangesTests(TestApplicationFactory factory) : TestsBa
     [InlineData("mutation { updateOrg(request: { id: \"ID\", name: \"other\" }) { id } }")]
     [InlineData("mutation { moveOrg(request: { id: \"ID\", newParentOrgCode: \"\" }) }")]
     [InlineData("mutation { importOrg(request: { orgItems: [] }) { id } }")]
-    [InlineData("mutation { deleteOrg(ids: [\"ID\"]) }")]
+    [InlineData("query { orgDeletionScope(ids: [\"ID\"]) }")]
+    [InlineData("mutation { deleteOrg(ids: [\"ID\"], expectedIds: [\"ID\"]) }")]
     [InlineData("mutation { updateRole(request: { id: \"ROLE\", name: \"other\" }) { id } }")]
     [InlineData("mutation { deleteRole(ids: [\"ID\"]) }")]
     [InlineData("mutation { setRoleDefault(request: { roleId: \"ROLE\" }) }")]

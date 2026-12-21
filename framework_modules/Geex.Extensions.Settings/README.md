@@ -17,6 +17,8 @@ await work.SaveChanges();
 
 GraphQL 使用 `editSetting(request)`. 省略 `value` 会被拒绝. JSON 对象/数组/布尔值直接传入, 形似 JSON 的字符串保持为字符串. 对允许空值的设置, 显式 `null` 表示覆盖值. 同时支持全局和租户的设置可用 `restoreTenantSettingInheritance` 删除租户覆盖并恢复继承.
 
+在[设置编辑页](../../frontend_libs/geex-module-schematics/files/extensions/settings/pages/setting-edit.page.ts)先保存或重置未提交的输入, 再选择"恢复继承全局". 当接口返回 `true` 时, 编辑页应立即停用旧表单. 若从列表打开, 则编辑页应同时通知来源列表刷新. 若最新设置读取失败, 则编辑页应显示"刷新"入口. 当用户点击"刷新"时, 编辑页应仅重新查询详情. 重新加载成功后, 可按最新生效值和允许的作用域继续编辑.
+
 ### 并发首次写入
 
 [设置存储](src/Core/Setting.Convention.cs)按 `Scope + ScopedKey + Name` 建立全量唯一索引. 每个作用域键下的同名设置最多有一条覆盖记录, 包括值为 `null` 的记录. 同名设置可以同时有全局/租户/个人覆盖.

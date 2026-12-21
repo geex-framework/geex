@@ -1,7 +1,7 @@
 import { Component, signal, ViewChild } from "@angular/core";
 import { FormControl } from "@angular/forms";
 import { SFComponent, SFSchema, SFUISchema } from "@delon/form";
-import { EditPageLayoutComponent, geex, type GeexTypedFormGroup, RoutedEditComponent, type RouteParamsMappings } from "@geexcode/geex-angular";
+import { DetailPageLayoutComponent, EditPageLayoutComponent, geex, type GeexTypedFormGroup, RoutedEditComponent, type RouteParamsMappings } from "@geexcode/geex-angular";
 import { SharedModule } from "@/shared/shared.module";
 import type { EditSettingRequest } from "@/gql";
 import { SettingDefinition, SettingScopeEnumeration } from "@/gql";
@@ -27,7 +27,7 @@ type SettingEditFormSchema = Pick<EditSettingRequest, "value">;
       }
     `,
   ],
-  imports: [SharedModule, EditPageLayoutComponent, NzCodeEditorModule],
+  imports: [SharedModule, EditPageLayoutComponent, DetailPageLayoutComponent, NzCodeEditorModule],
 })
 export class SettingEditComponent extends RoutedEditComponent<
   { id?: string; name?: SettingDefinition },
@@ -69,6 +69,7 @@ export class SettingEditComponent extends RoutedEditComponent<
       this.target = settingWriteTarget(setting, SettingScopeEnumeration, geex.multiTenant.current()?.code, geex.authentication.user()?.id);
       // SF holds this formData reference for reset. Keep a writable copy outside the Apollo result.
       this.entity = { ...setting };
+      this.readbackFailed.set(false);
     }
   }
   routeParamsMappings: RouteParamsMappings<{ name?: SettingDefinition }> = {
@@ -77,6 +78,7 @@ export class SettingEditComponent extends RoutedEditComponent<
   name: SettingDefinition;
   target?: ReturnType<typeof settingWriteTarget<SettingScopeEnumeration>>;
   readonly restoring = signal(false);
+  readonly readbackFailed = signal(false);
   @ViewChild("sf")
   readonly sf!: SFComponent;
   schema!: SFSchema;
@@ -126,7 +128,7 @@ export class SettingEditComponent extends RoutedEditComponent<
 
   readonly save = async (form: GeexTypedFormGroup<SettingEditFormSchema>): Promise<boolean> => {
     const target = this.target;
-    if (!this.entity || !target || !this.sf?.validator()) return false;
+    if (this.restoring() || form !== this.entityForm || !this.entity || !target || !this.sf?.validator()) return false;
     const original = this.entity.value;
     let next = this.sf.value.value;
     if (original == null && next === "") next = null;
@@ -170,11 +172,36 @@ export class SettingEditComponent extends RoutedEditComponent<
         data => data.restoreTenantSettingInheritance === true,
       );
       if (!result) return;
+      if (this.params() === params) {
+        // The tenant override no longer exists, even if the next read fails.
+        this.entity = undefined;
+        this.entityForm = undefined;
+        this.target = undefined;
+        this.invalidateOrigin();
+      }
       this.msgSrv.success(this.I18N.Settings.editSuccess);
       await geex.settings.init(true);
-      if (this.params() === params) await this.onRouted(params);
+      if (this.params() === params) await this.readback(params);
     } finally {
       this.restoring.set(false);
+    }
+  }
+
+  async retryReadback(): Promise<void> {
+    if (!this.readbackFailed() || this.restoring()) return;
+    this.restoring.set(true);
+    try {
+      await this.readback(this.params());
+    } finally {
+      this.restoring.set(false);
+    }
+  }
+
+  private async readback(params: { name?: SettingDefinition }): Promise<void> {
+    try {
+      await this.onRouted(params);
+    } catch {
+      if (this.params() === params) this.readbackFailed.set(true);
     }
   }
 }

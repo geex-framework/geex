@@ -2270,6 +2270,29 @@ i0.ɵɵngDeclareClassMetadata({ minVersion: "12.0.0", version: "20.3.0", ngImpor
         }] });
 
 const switchTab = Symbol("geex.switchTab");
+/** Use this in a page field initializer. The page owns the draft and its saved baseline. */
+function injectGeexCanLeave(page, title) {
+    const i18n = inject(GEEX_I18N);
+    const messages = inject(NzMessageService);
+    const modal = inject(NzModalService);
+    const tabs = inject(ReuseTabService, { optional: true });
+    const router = inject(Router);
+    let confirmation;
+    return async () => {
+        const labels = i18n.Geex.editDraft;
+        if (page.saving) {
+            messages.info(labels.saving);
+            return false;
+        }
+        if (!page.dirty)
+            return true;
+        const name = tabs?.get(router.url)?.title.text;
+        const current = name && name !== router.url ? name : labels.currentPage;
+        confirmation ??= confirmDiscard(modal, labels, current, title?.())
+            .finally(() => confirmation = undefined);
+        return confirmation;
+    };
+}
 const canLeaveGeexEdit = async (page, current) => {
     const navigation = inject(Router).currentNavigation();
     const info = navigation?.extras.info;
@@ -3182,7 +3205,7 @@ class RoutedEditComponent extends RoutedComponent {
     layout = viewChild(EditPageLayoutComponent, ...(ngDevMode ? [{ debugName: "layout" }] : []));
     lists = inject(ListInvalidation);
     originKey;
-    confirmation;
+    canLeave = injectGeexCanLeave(this, () => this.unsavedConfirmTitle);
     beforeOnRouted() {
         // history.state belongs to a different tab if the request finishes in the background.
         this.originKey = this.lists.originKey;
@@ -3200,20 +3223,6 @@ class RoutedEditComponent extends RoutedComponent {
     get unsavedConfirmTitle() {
         return undefined;
     }
-    async canLeave() {
-        const labels = this.I18N.Geex.editDraft;
-        if (this.saving) {
-            this.msgSrv.info(labels.saving);
-            return false;
-        }
-        if (!this.dirty)
-            return true;
-        const title = this.reuseTabSrv?.get(this.router.url)?.title.text;
-        const page = title && title !== this.router.url ? title : labels.currentPage;
-        this.confirmation ??= confirmDiscard(this.nzModalSrv, labels, page, this.unsavedConfirmTitle)
-            .finally(() => this.confirmation = undefined);
-        return this.confirmation;
-    }
     get fallbackUrl() {
         const tree = this.router.createUrlTree([this.params().id ? "../../" : "../"], { relativeTo: this.route });
         return this.router.serializeUrl(tree);
@@ -3221,9 +3230,12 @@ class RoutedEditComponent extends RoutedComponent {
     async close(refreshOrigin = false) {
         await this.tabs.closeCurrent({ source: this.route, fallbackUrl: this.fallbackUrl, refreshOrigin });
     }
-    async onSaved() {
+    invalidateOrigin() {
         if (this.originKey)
             this.lists.saved.next(this.originKey);
+    }
+    async onSaved() {
+        this.invalidateOrigin();
         if (!this.router.currentNavigation())
             await this.close(true);
     }
@@ -4676,5 +4688,5 @@ function bindGeexGlobal() {
  * Generated bundle index. Do not edit.
  */
 
-export { BusinessComponentBase, DebuggerBlockerService, DetailPageLayoutComponent, EditPageLayoutComponent, ExtensionModule, GEEX_AFTER_LOGIN_NAVIGATE, GEEX_API_BASE_URL, GEEX_APOLLO_CACHE, GEEX_APOLLO_TYPE_POLICY_CONTRIBUTIONS, GEEX_APP_MENU_SETTING, GEEX_APP_NAME_SETTING, GEEX_APP_PERMISSION, GEEX_BLOCK_DEBUGGER, GEEX_CANCEL_AUTHENTICATION_DOCUMENT, GEEX_DEFAULT_HTTP_STATUS_MESSAGES, GEEX_DEFAULT_MENUS, GEEX_EXCEPTION_403_PROFILE_LABEL, GEEX_EXCEPTION_403_PROFILE_PATH, GEEX_EXCEPTION_500_PATH, GEEX_EXCEPTION_LOGIN_PATH, GEEX_HTTP_STATUS_MESSAGES, GEEX_I18N, GEEX_I18N_PACKS, GEEX_I18N_SERVICE, GEEX_LOCALIZATION_DATA_SETTING, GEEX_LOCALIZATION_LANGUAGE_SETTING, GEEX_LOGIN_PATH, GEEX_MENU_CONTRIBUTIONS, GEEX_MOBILE_PATH_SUFFIX, GEEX_MODULE_CONTRIBUTIONS, GEEX_PROFILE_LABEL, GEEX_PROFILE_PATH, GEEX_SESSION_TERMINATED_COPY, GEEX_STARTUP_OPTIONS, GEEX_SUPER_ADMIN_USER_ID, GEEX_TAB_DEFAULTS, Geex, GeexAuthLogout, GeexFilterBarComponent, GeexHttpInterceptor, GeexI18nService, GeexListSelection, GeexMutation, GeexPageHeaderComponent, GeexReuseTabService, GeexReuseTabStrategy, GeexRouter, GeexStartupService, GeexSubscriptionConnection, GeexTabMenuDirective, GeexTabPolicy, GeexTabService, GeexTabsDirective, GeexTranslateLoader, I18N, ListPageLayoutComponent, ListPageParams, ModalComponentBase, RoutedComponent, RoutedEditComponent, RoutedListComponent, SILENT_REQUEST, SilentApollo, TreeTableComponentBase, applyEnvironmentOverrides, assert, assertIsArray, assertIsDefined, assertIsNotArray, bindGeexGlobal, canLeaveGeexEdit, cancelAuthenticationMutation, changedFields, computedAsync, configGeex, createGeexGraphqlErrorLink, createGeexHttpApolloOptions, createGeexInMemoryCache, createGeexSilentContextLink, createGeexUploadHttpLink, createGeexUriLink, createGeexWsApolloOptions, createUiModule, deepProxy, deepSignal, extract, geex, geexApolloDefaultOptions, geexDefaultTypePolicies, geexTabKey, geexTabPath, guardedSignal, isGeexSilentOperation, isRecord, loadEnvironmentOverrides, loadXlsx, mergeGeexI18nPacks, passwordDigest, provideGeexApollo, provideGeexApolloTypePolicies, provideGeexCommon, provideGeexDelonBase, provideGeexExtensions, provideGeexHttp, provideGeexI18n, provideGeexMenus, provideGeexModuleContribution, provideGeexStartup, requireListPage, exports$1 as rison };
+export { BusinessComponentBase, DebuggerBlockerService, DetailPageLayoutComponent, EditPageLayoutComponent, ExtensionModule, GEEX_AFTER_LOGIN_NAVIGATE, GEEX_API_BASE_URL, GEEX_APOLLO_CACHE, GEEX_APOLLO_TYPE_POLICY_CONTRIBUTIONS, GEEX_APP_MENU_SETTING, GEEX_APP_NAME_SETTING, GEEX_APP_PERMISSION, GEEX_BLOCK_DEBUGGER, GEEX_CANCEL_AUTHENTICATION_DOCUMENT, GEEX_DEFAULT_HTTP_STATUS_MESSAGES, GEEX_DEFAULT_MENUS, GEEX_EXCEPTION_403_PROFILE_LABEL, GEEX_EXCEPTION_403_PROFILE_PATH, GEEX_EXCEPTION_500_PATH, GEEX_EXCEPTION_LOGIN_PATH, GEEX_HTTP_STATUS_MESSAGES, GEEX_I18N, GEEX_I18N_PACKS, GEEX_I18N_SERVICE, GEEX_LOCALIZATION_DATA_SETTING, GEEX_LOCALIZATION_LANGUAGE_SETTING, GEEX_LOGIN_PATH, GEEX_MENU_CONTRIBUTIONS, GEEX_MOBILE_PATH_SUFFIX, GEEX_MODULE_CONTRIBUTIONS, GEEX_PROFILE_LABEL, GEEX_PROFILE_PATH, GEEX_SESSION_TERMINATED_COPY, GEEX_STARTUP_OPTIONS, GEEX_SUPER_ADMIN_USER_ID, GEEX_TAB_DEFAULTS, Geex, GeexAuthLogout, GeexFilterBarComponent, GeexHttpInterceptor, GeexI18nService, GeexListSelection, GeexMutation, GeexPageHeaderComponent, GeexReuseTabService, GeexReuseTabStrategy, GeexRouter, GeexStartupService, GeexSubscriptionConnection, GeexTabMenuDirective, GeexTabPolicy, GeexTabService, GeexTabsDirective, GeexTranslateLoader, I18N, ListPageLayoutComponent, ListPageParams, ModalComponentBase, RoutedComponent, RoutedEditComponent, RoutedListComponent, SILENT_REQUEST, SilentApollo, TreeTableComponentBase, applyEnvironmentOverrides, assert, assertIsArray, assertIsDefined, assertIsNotArray, bindGeexGlobal, canLeaveGeexEdit, cancelAuthenticationMutation, changedFields, computedAsync, configGeex, createGeexGraphqlErrorLink, createGeexHttpApolloOptions, createGeexInMemoryCache, createGeexSilentContextLink, createGeexUploadHttpLink, createGeexUriLink, createGeexWsApolloOptions, createUiModule, deepProxy, deepSignal, extract, geex, geexApolloDefaultOptions, geexDefaultTypePolicies, geexTabKey, geexTabPath, guardedSignal, injectGeexCanLeave, isGeexSilentOperation, isRecord, loadEnvironmentOverrides, loadXlsx, mergeGeexI18nPacks, passwordDigest, provideGeexApollo, provideGeexApolloTypePolicies, provideGeexCommon, provideGeexDelonBase, provideGeexExtensions, provideGeexHttp, provideGeexI18n, provideGeexMenus, provideGeexModuleContribution, provideGeexStartup, requireListPage, exports$1 as rison };
 //# sourceMappingURL=geexcode-geex-angular.mjs.map

@@ -40,7 +40,7 @@
     </button>
   </ng-template>
   <button selectedActions nz-button nzType="link" nzSize="small" nzDanger type="button" [acl]="AppPermission.identity_mutation_deleteOrg"
-    [disabled]="!selectedData().length" [nzLoading]="mutation.pending()" (click)="batchDelete()">
+    [disabled]="!selectedData().length" [nzLoading]="confirmingDeletion()" (click)="batchDelete()">
     <i nz-icon nzType="delete"></i>{{ I18N.Common.action.delete }}
   </button>
 </list-page-layout>

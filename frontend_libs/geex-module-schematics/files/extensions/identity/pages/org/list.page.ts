@@ -1,11 +1,12 @@
 import { firstValueFrom } from "rxjs";
+import { escape } from "lodash-es";
 import { Component, signal, computed } from "@angular/core";
 import { STColumn } from "@delon/abc/st";
 import { SharedModule } from "@/shared/shared.module";
 import { GeexFilterBarComponent, RoutedListComponent, geex } from "@geexcode/geex-angular";
 import { RouteParamsMappings } from "@geexcode/geex-angular";
 import type { IOrgFilterInput } from "@/gql";
-import { orgs, deleteOrg } from "../../graphql/org.operations.gql";
+import { orgs, deleteOrg, orgDeletionScope } from "../../graphql/org.operations.gql";
 import type { OrgBrief } from "../../graphql/org.operations.gql";
 import { AppPermission } from "@/gql";
 import { OrgEditModalComponent } from "@/modules/identity/components/modals/org-edit-modal.component";
@@ -24,6 +25,7 @@ export type OrgListParams = {
 })
 export class OrgListComponent extends RoutedListComponent<OrgListParams, OrgBrief> {
   readonly cacheFailed = signal(false);
+  readonly confirmingDeletion = signal(false);
   readonly refreshingCache = signal(false);
   private cacheRevision = 0;
 
@@ -104,12 +106,53 @@ export class OrgListComponent extends RoutedListComponent<OrgListParams, OrgBrie
   }
 
   async batchDelete(item?: OrgBrief) {
-    const labels = this.I18N.Identity.org;
-    const deleted = await this.batchOperation(deleteOrg, data => data.deleteOrg === true, {
-      rows: item ? [item] : undefined,
-      title: item ? labels.confirmDelete.replace("{name}", () => item.name) : labels.confirmBatchDelete,
-    });
-    if (deleted) await this.refreshCache();
-    return deleted;
+    if (this.confirmingDeletion() || this.selection.busy() || this.mutation.pending()) return false;
+    const rows = item ? [item] : this.selectedData();
+    const labels = this.I18N.Geex.mutation;
+    if (!rows.length || rows.some(row => !row.id?.trim())) {
+      this.msgSrv.warning(rows.length ? labels.missingId : labels.selectOne);
+      return false;
+    }
+    const ids = [...new Set(rows.map(row => row.id))];
+    const params = this.params();
+    const url = this.router.url;
+    this.confirmingDeletion.set(true);
+    try {
+      const result = await this.apollo.query({
+        query: orgDeletionScope, variables: { ids }, fetchPolicy: "no-cache", errorPolicy: "none",
+      }).firstValuePromise().catch(() => undefined);
+      if (!result || result.error || this.params() !== params || this.router.url !== url ||
+          (!item && rows !== this.selectedData())) return false;
+      const expectedIds = result.data?.orgDeletionScope;
+      const scope = new Set(expectedIds);
+      if (!expectedIds?.length || scope.size !== expectedIds.length || expectedIds.some(id => !id?.trim()) ||
+          ids.some(id => !scope.has(id))) {
+        this.msgSrv.error(labels.unconfirmed);
+        return false;
+      }
+      const org = this.I18N.Identity.org;
+      const title = item
+        ? org.confirmDelete.replace("{count}", String(scope.size)).replace("{name}", () => item.name)
+        : org.confirmBatchDelete.replace("{count}", String(scope.size)).replace("{selection}", this.selection.summary(this.I18N.Geex));
+      let deleted = false;
+      const dialog = this.nzModalSrv.confirm({
+        nzTitle: escape(title),
+        nzOkDanger: true,
+        nzOkText: this.I18N.Common.action.delete,
+        nzCancelText: this.I18N.Geex.cancel,
+        nzOnCancel: () => !this.mutation.pending(),
+        nzOnOk: async () => {
+          deleted = !!await this.mutation.run(deleteOrg, { ids, expectedIds }, data => data.deleteOrg === true);
+        },
+      });
+      await firstValueFrom(dialog.afterClose, { defaultValue: undefined });
+      if (!deleted) return false;
+      this.selection.clear();
+      this.msgSrv.success(labels.success);
+      await Promise.all([this.refresh(), this.refreshCache()]);
+      return true;
+    } finally {
+      this.confirmingDeletion.set(false);
+    }
   }
 }

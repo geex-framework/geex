@@ -1,7 +1,6 @@
-import { DetailPageLayoutComponent, GeexMutation, GeexTabService } from "@geexcode/geex-angular";
+import { DetailPageLayoutComponent, GEEX_I18N, GeexMutation, GeexTabService, injectGeexCanLeave } from "@geexcode/geex-angular";
 import { afterNextRender, Component, computed, ElementRef, inject, Injector, OnInit, QueryList, signal, ViewChildren } from "@angular/core";
 import { ActivatedRoute, Router } from "@angular/router";
-import { GEEX_I18N } from "@geexcode/geex-angular";
 import { Apollo } from "apollo-angular";
 import { isEqual } from "lodash-es";
 import { FavoriteButtonComponent } from "@geexcode/geex-extensions-favorites";
@@ -33,6 +32,11 @@ import { SharedModule } from "@/shared/shared.module";
 
 type NodeAction = "approve" | "reject" | "transfer" | "consult" | "reply" | "close";
 
+// Dynamic controls emit empty fields even when the saved form omitted them.
+function valuesByKey(values: ApprovalUiValue[]) {
+  return Object.fromEntries(values.filter(item => item.values.length).map(item => [item.key, item.values]));
+}
+
 @Component({
   selector: "app-approval-flow-inbox-detail",
   standalone: true,
@@ -60,6 +64,7 @@ export class InboxDetailPage implements OnInit {
   private readonly message = inject(NzMessageService);
   readonly loading = signal(false);
   readonly loadFailed = signal(false);
+  readonly canLeave = injectGeexCanLeave(this);
   readonly view = signal(0);
   private readonly injector = inject(Injector);
   @ViewChildren("nodePanel", { read: ElementRef }) private panels?: QueryList<ElementRef<HTMLElement>>;
@@ -107,10 +112,31 @@ export class InboxDetailPage implements OnInit {
 
   private loadSequence = 0;
   private submitted?: { nodeId?: string; values: ApprovalUiValue[] };
+  private pendingOpinion?: { nodeId: string; message: string };
+  readonly approvalUnconfirmed = signal(false);
+
+  private formChanged(saved: ApprovalUiValue[], draft: ApprovalUiValue[], nodeId?: string): boolean {
+    const baseline = this.submitted && this.submitted.nodeId === nodeId ? this.submitted.values : saved;
+    return !isEqual(valuesByKey(baseline), valuesByKey(draft));
+  }
+
+  get dirty(): boolean {
+    if (this.pendingOpinion?.message || (this.nodeAction && (
+      this.actionMessage || this.selectedUser || this.selectedUsers.length || this.targetNodeId
+    ))) return true;
+    const flow = this.flow();
+    if (!flow) return false;
+    if (flow.canEditForm && this.formChanged(flow.formValues, this.flowValues)) return true;
+    return flow.nodes.some(node =>
+      (node.canEditForm && this.formChanged(node.formValues, this.nodeValues[node.id], node.id)) ||
+      (node.canOperate && this.newCarbonCopyIds(node).length > 0));
+  }
 
   async load(preserveDrafts = false): Promise<void> {
     const id = this.route.snapshot.paramMap.get("id");
     if (!id) return;
+    // A new revision must be reviewed outside the confirmation dialog.
+    if (this.nodeAction === "approve") this.suspendApproval();
     const sequence = ++this.loadSequence;
     this.loading.set(true);
     try {
@@ -129,12 +155,8 @@ export class InboxDetailPage implements OnInit {
       }
       const previous = preserveDrafts && this.flow()?.id === flow?.id ? this.flow() : null;
       const previousNodes = new Map(previous?.nodes.map(node => [node.id, node]));
-      const submitted = this.submitted;
-      const merge = (before: ApprovalUiValue[] | undefined, current: ApprovalUiValue[], draft: ApprovalUiValue[], nodeId?: string) => {
-        // A saved section and its siblings have different baselines while the request is pending.
-        const baseline = before && submitted && submitted.nodeId === nodeId ? submitted.values : before;
-        return baseline && draft && !isEqual(cleanValues(baseline), draft) ? draft : cleanValues(current);
-      };
+      const merge = (before: ApprovalUiValue[] | undefined, current: ApprovalUiValue[], draft: ApprovalUiValue[], nodeId?: string) =>
+        before && draft && this.formChanged(before, draft, nodeId) ? draft : cleanValues(current);
       const flowValues = merge(flow?.canEditForm ? previous?.formValues : undefined, flow?.formValues ?? [], this.flowValues);
       const nodeValues = Object.fromEntries(
         (flow?.nodes ?? []).map(node => [
@@ -153,8 +175,12 @@ export class InboxDetailPage implements OnInit {
       this.flowValues = flowValues;
       this.nodeValues = nodeValues;
       this.carbonCopyValues = carbonCopyValues;
+      if (!previous || !flow?.nodes.some(node => node.id === this.pendingOpinion?.nodeId && node.canOperate)) {
+        this.pendingOpinion = undefined;
+      }
       this.flow.set(flow);
       this.submitted = undefined;
+      this.approvalUnconfirmed.set(false);
       this.loadFailed.set(false);
     } catch {
       if (sequence === this.loadSequence) this.loadFailed.set(true);
@@ -283,14 +309,28 @@ export class InboxDetailPage implements OnInit {
   openAction(action: NodeAction, node?: ApprovalFlowNodeDetail): void {
     this.nodeAction = action;
     this.actionNode = node ?? null;
-    this.actionMessage = "";
+    this.actionMessage = action === "approve" && this.pendingOpinion && this.pendingOpinion.nodeId === node?.id
+      ? this.pendingOpinion.message : "";
+    if (action === "approve") this.pendingOpinion = undefined;
     this.selectedUser = "";
     this.selectedUsers = [];
     this.targetNodeId = "";
   }
 
+  private suspendApproval(): void {
+    if (this.actionNode) this.pendingOpinion = { nodeId: this.actionNode.id, message: this.actionMessage };
+    this.nodeAction = null;
+  }
+
+  cancelAction(): void {
+    if (this.saving) return;
+    if (this.nodeAction === "approve" && this.approvalUnconfirmed()) this.suspendApproval();
+    else this.nodeAction = null;
+  }
+
   async submitAction(): Promise<void> {
     if (!this.nodeAction || !this.actionNode || !this.canSubmit()) return;
+    if (this.nodeAction === "approve" && this.approvalUnconfirmed()) return;
     const action = this.nodeAction;
     const nodeId = this.actionNode.id;
     const message = this.actionMessage.trim();
@@ -314,13 +354,20 @@ export class InboxDetailPage implements OnInit {
     try {
       switch (action) {
         case "approve": {
+          const flow = this.flow();
+          if (!flow) return;
           const values = this.nodeValues[nodeId];
-          const changed = this.actionNode.canEditForm && !isEqual(cleanValues(this.actionNode.formValues), values);
+          const changed = this.actionNode.canEditForm && this.formChanged(this.actionNode.formValues, values, nodeId);
+          const finalValues = changed ? cleanValues(values) : undefined;
           if (!(await this.mutation.run(
             approveApprovalFlowNode,
-            { request: { nodeId, message, ...(changed ? { values: cleanValues(values) } : {}) } },
+            { request: { nodeId, revision: flow.revision, message, ...(finalValues ? { values: finalValues } : {}) } },
             data => data.approveApprovalFlowNode?.id === nodeId,
-          ))) return;
+          ))) {
+            this.approvalUnconfirmed.set(true);
+            return;
+          }
+          if (finalValues) this.submitted = { nodeId, values: finalValues };
           break;
         }
         case "reject":

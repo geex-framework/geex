@@ -12,7 +12,7 @@ export * from "./router/geex-router";
 export * from "./router/geex-reuse-tab.strategy";
 export * from "./router/geex-tab-policy";
 export * from "./router/geex-reuse-tab.service";
-export { GeexTabService, canLeaveGeexEdit, type GeexCloseTabOptions } from "./router/geex-tab.service";
+export { GeexTabService, canLeaveGeexEdit, injectGeexCanLeave, type GeexCloseTabOptions } from "./router/geex-tab.service";
 export * from "./router/geex-tab.directive";
 export * from "./provide-geex-delon";
 export * from "./layout/list-page-layout.component";

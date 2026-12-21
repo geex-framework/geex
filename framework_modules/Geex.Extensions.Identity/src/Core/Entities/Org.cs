@@ -138,16 +138,32 @@ public partial class Org : Entity<Org>, ITenantFilteredEntity, IOrg
             throw new BusinessException(GeexExceptionType.ValidationFailed, message: $"父组织 {code} 不存在或编码重复.");
     }
 
-    private List<Org> LoadTree()
+    internal static List<Org> LoadTrees(IUnitOfWork work, IReadOnlyCollection<Org> roots)
     {
-        var code = Code;
-        var prefix = code + ".";
-        // 一次获取完整前缀, 包含历史上缺少中间层的后代. 改码后再逐层查询可能重新匹配到自身.
-        var tree = Uow.Query<Org>().InTenant(TenantCode)
-            .Where(x => x.Code == code || x.Code.StartsWith(prefix)).ToList();
-        if (!tree.Any(x => x.Id == Id) || tree.DistinctBy(x => x.Code).Count() != tree.Count)
-            throw new BusinessException(GeexExceptionType.ValidationFailed, message: "组织不存在或子树中有重复编码, 请先核对组织.");
-        return tree;
+        var trees = new List<Org>();
+        foreach (var group in roots.GroupBy(org => org.TenantCode ?? string.Empty))
+        {
+            var selected = group.Select(org => org.Code).ToHashSet(StringComparer.Ordinal);
+            // 父子同时选中时只展开最高层. 按编码前缀包含缺少中间层的历史后代.
+            var top = group.Where(org => !org.AllParentOrgCodes.Any(selected.Contains)).Select(org => org.Code);
+            var tenantTrees = new List<Org>();
+            // 限制 MongoDB 查询的 OrElse 表达式深度, 同时避免逐个根节点查询.
+            foreach (var codes in top.Chunk(100))
+            {
+                var match = global::MongoDB.Entities.Utilities.PredicateBuilder.New<Org>(org => codes.Contains(org.Code));
+                foreach (var code in codes)
+                {
+                    var prefix = code + ".";
+                    match.Or(org => org.Code.StartsWith(prefix));
+                }
+                tenantTrees.AddRange(Queryable.Where(work.Query<Org>().InTenant(group.Key), match));
+            }
+            var found = tenantTrees.Select(org => org.Id).ToHashSet();
+            if (group.Any(org => !found.Contains(org.Id)) || tenantTrees.DistinctBy(org => org.Code).Count() != tenantTrees.Count)
+                throw new BusinessException(GeexExceptionType.ValidationFailed, message: "组织不存在或子树中有重复编码, 请先核对组织.");
+            trees.AddRange(tenantTrees);
+        }
+        return trees;
     }
 
     private IQueryable<User> MembersOf(string[] codes) =>
@@ -162,7 +178,7 @@ public partial class Org : Entity<Org>, ITenantFilteredEntity, IOrg
         if (newOrgCode.StartsWith(original + ".", StringComparison.Ordinal))
             throw new BusinessException(GeexExceptionType.ValidationFailed, message: "不能将组织移入自身或下级组织.");
 
-        var tree = LoadTree();
+        var tree = LoadTrees(Uow, [this]);
         var destinations = tree.ToDictionary(x => x.Code, x => newOrgCode + x.Code[original.Length..], StringComparer.Ordinal);
         var codes = destinations.Values.ToArray();
         var organizations = Uow.Query<Org>().InTenant(TenantCode);
@@ -224,10 +240,22 @@ public partial class Org : Entity<Org>, ITenantFilteredEntity, IOrg
         }
     }
 
-    public override async Task<long> DeleteAsync(CancellationToken cancellation = default)
+    public override Task<long> DeleteAsync(CancellationToken cancellation = default)
+        => DeleteTreesAsync(LoadTrees(Uow, [this]), cancellation);
+
+    internal static async Task<long> DeleteTreesAsync(List<Org> trees, CancellationToken cancellation)
     {
-        var tree = LoadTree();
-        var currentCodes = tree.Select(x => x.Code).ToArray();
+        foreach (var group in trees.GroupBy(org => org.TenantCode ?? string.Empty))
+            group.First().RequireDeletable(group.Select(org => org.Code).ToArray(), cancellation);
+
+        long result = 0;
+        foreach (var org in trees.OrderByDescending(x => x.Code.Length))
+            result += await org.DeleteNodeAsync(cancellation);
+        return result;
+    }
+
+    private void RequireDeletable(string[] currentCodes, CancellationToken cancellation)
+    {
         if (MembersOf(currentCodes).Any())
             throw new BusinessException(GeexExceptionType.ValidationFailed, message: "组织或下级组织中存在用户, 请先移除用户.");
 
@@ -243,11 +271,6 @@ public partial class Org : Entity<Org>, ITenantFilteredEntity, IOrg
                         message: "组织或下级组织仍有业务记录引用, 无法删除.");
             }
         }
-
-        long result = 0;
-        foreach (var org in tree.OrderByDescending(x => x.Code.Length))
-            result += await org.DeleteNodeAsync(cancellation);
-        return result;
     }
 
     private Task<long> DeleteNodeAsync(CancellationToken cancellation) => base.DeleteAsync(cancellation);

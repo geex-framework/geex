@@ -27,4 +27,17 @@
       }
     </ng-container>
   </edit-page-layout>
+} @else if (readbackFailed() || restoring()) {
+  <detail-page-layout [title]="title() || I18N.Settings.editTitle" (back)="close()">
+    @if (readbackFailed()) {
+      <nz-alert nzType="warning" nzShowIcon [nzMessage]="I18N.Settings.readbackFailed" [nzAction]="retry" />
+      <ng-template #retry>
+        <button type="button" nz-button nzType="link" [nzLoading]="restoring()" (click)="retryReadback()">
+          {{ I18N.Geex.refresh }}
+        </button>
+      </ng-template>
+    } @else {
+      <nz-spin nzSimple />
+    }
+  </detail-page-layout>
 }

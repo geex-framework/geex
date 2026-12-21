@@ -65,18 +65,11 @@ public class ApprovalFlowMutation : MutationExtension<ApprovalFlowMutation>, IHa
         return true;
     }
 
-    public async Task<bool> MarkNodeAsViewed(string nodeId)
-    {
-        var node = _uow.Query<ApprovalFlowNode>().GetById(nodeId);
-        node.MarkAsViewed();
-        return true;
-    }
-
     public async Task<ApprovalFlowNode> ApproveApprovalFlowNode(ApproveApprovalFlowNodeRequest request)
     {
         var node = _uow.Query<ApprovalFlowNode>().GetById(request.NodeId)
             ?? throw new UserFriendlyException("审批节点不存在或无权访问.");
-        await node.Approve(request.Message, request.Values);
+        await node.Approve(request);
         return node;
     }
 

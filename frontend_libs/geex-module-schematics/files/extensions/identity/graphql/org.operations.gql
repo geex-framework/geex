@@ -12,8 +12,12 @@ mutation createOrg($request: CreateOrgRequest!) {
   }
 }
 
-mutation deleteOrg($ids: [String!]!) {
-  deleteOrg(ids: $ids)
+query orgDeletionScope($ids: [String!]!) {
+  orgDeletionScope(ids: $ids)
+}
+
+mutation deleteOrg($ids: [String!]!, $expectedIds: [String!]!) {
+  deleteOrg(ids: $ids, expectedIds: $expectedIds)
 }
 
 # 组织List

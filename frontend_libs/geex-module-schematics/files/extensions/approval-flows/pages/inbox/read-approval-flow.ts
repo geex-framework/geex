@@ -8,6 +8,8 @@ export async function readApprovalFlow(apollo: Apollo, id: string) {
   }).firstValuePromise();
   if (result.error) throw result.error;
   const flow = result.data?.approvalFlowById;
-  if (flow === undefined || (flow !== null && flow.id !== id)) throw new Error("Unexpected approval flow detail");
+  if (flow === undefined || (flow !== null && (flow.id !== id || typeof flow.revision !== "string"))) {
+    throw new Error("Unexpected approval flow detail");
+  }
   return flow;
 }

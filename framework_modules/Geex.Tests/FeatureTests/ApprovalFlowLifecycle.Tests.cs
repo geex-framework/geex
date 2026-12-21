@@ -349,6 +349,78 @@ public sealed partial class ApprovalFlowLifecycleTests(ApprovalFlowLifecycleFact
         }
         """;
 
+    private static async Task<string> ReadFlowRevision(HttpClient viewer, string flowId)
+    {
+        var detail = await Execute(viewer, "query($id: String!) { approvalFlowById(id: $id) { revision } }", new { id = flowId });
+        Assert.Null(detail["errors"]);
+        return detail["data"]!["approvalFlowById"]!["revision"]!.GetValue<string>();
+    }
+
+    [Theory]
+    [InlineData("form")]
+    [InlineData("copy")]
+    [InlineData("node")]
+    public async Task Approval_requires_another_review_after_the_flow_changes(string change)
+    {
+        var setup = await CreateFlow(withDraft: true, withEditableField: true);
+        using var creator = UserClient(setup.Creator);
+        using var approver = UserClient(setup.Approver);
+        var revision = await ReadFlowRevision(approver, setup.FlowId);
+        var update = change switch
+        {
+            "form" => await Execute(creator, """
+                mutation($id: String!) { saveApprovalFlowForm(id: $id, values: [{key: "amount", values: ["200"]}]) { id } }
+                """, new { id = setup.FlowId }),
+            "copy" => await Execute(approver, """
+                mutation($node: String!, $recipient: String!) { carbonCopyApprovalFlowNode(nodeId: $node, userId: $recipient) { id } }
+                """, new { node = setup.NodeId, recipient = setup.CreatorId }),
+            "node" => await Execute(approver, """
+                mutation($node: String!) { saveApprovalFlowNodeForm(nodeId: $node, values: [{key: "reason", values: ["Edited"]}]) { id } }
+                """, new { node = setup.NodeId }),
+            _ => throw new ArgumentOutOfRangeException(nameof(change))
+        };
+        Assert.Null(update["errors"]);
+        object Variables(string reviewed) => new { request = new { nodeId = setup.NodeId, revision = reviewed,
+            message = "OK", values = new[] { new { key = "reason", values = new[] { "Final" } } } } };
+        var rejected = await Execute(approver, ApproveNode, Variables(revision), HttpStatusCode.Conflict);
+        Assert.Null(rejected["data"]);
+        Assert.Equal("Conflict", Assert.Single(rejected["errors"]!.AsArray())!["extensions"]!["code"]!.GetValue<string>());
+
+        using var scope = RootService.CreateScope();
+        var db = scope.ServiceProvider.GetRequiredService<IUnitOfWork>().DbContext;
+        var flows = db.Collection<ApprovalFlow>();
+        var nodes = db.Collection<ApprovalFlowNode>();
+        var logs = db.Collection<ApprovalFlowNodeLog>();
+        var pending = await flows.Find(x => x.Id == setup.FlowId).SingleAsync();
+        Assert.Equal(ApprovalFlowStatus.Processing, pending.Status);
+        Assert.Equal(change == "form" ? "200" : "100", Assert.Single(Assert.Single(pending.FormValues).Values));
+        var node = await nodes.Find(x => x.Id == setup.NodeId).SingleAsync();
+        Assert.Equal(change == "node" ? "Edited" : "Draft", Assert.Single(Assert.Single(node.FormValues).Values));
+        if (change == "copy") Assert.Equal(setup.CreatorId, Assert.Single(node.CarbonCopyUserIds));
+        Assert.False(node.NodeStatus.HasFlag(ApprovalFlowNodeStatus.Approved));
+        Assert.False(await logs.Find(x => x.ApprovalFlowNodeId == setup.NodeId && x.LogType == ApprovalFlowNodeLogType.Approve).AnyAsync());
+
+        var reviewed = await ReadFlowRevision(approver, setup.FlowId);
+        Assert.NotEqual(revision, reviewed);
+        var accepted = await Execute(approver, ApproveNode, Variables(reviewed));
+        Assert.Null(accepted["errors"]);
+        Assert.Equal(ApprovalFlowStatus.Finished, (await flows.Find(x => x.Id == setup.FlowId).SingleAsync()).Status);
+        var completed = await nodes.Find(x => x.Id == setup.NodeId).SingleAsync();
+        Assert.Equal("Final", Assert.Single(Assert.Single(completed.FormValues).Values));
+        Assert.Single(await logs.Find(x => x.ApprovalFlowNodeId == setup.NodeId && x.LogType == ApprovalFlowNodeLogType.Approve).ToListAsync());
+    }
+
+    [Fact]
+    public async Task Approval_without_a_flow_revision_is_rejected_before_the_node_changes()
+    {
+        var setup = await CreateFlow();
+        using var approver = UserClient(setup.Approver);
+        var revision = await ReadFlowRevision(approver, setup.FlowId);
+        var body = await Execute(approver, ApproveNode, new { request = new { nodeId = setup.NodeId, message = "OK" } });
+        Assert.Equal("revision", body["errors"]![0]!["path"]![1]!.GetValue<string>());
+        Assert.Equal(revision, await ReadFlowRevision(approver, setup.FlowId));
+    }
+
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
@@ -356,9 +428,10 @@ public sealed partial class ApprovalFlowLifecycleTests(ApprovalFlowLifecycleFact
     {
         var setup = await CreateFlow(withDraft: true);
         using var actor = UserClient(setup.Approver);
+        var revision = await ReadFlowRevision(actor, setup.FlowId);
         object request = replace
-            ? new { nodeId = setup.NodeId, message = "OK", values = new[] { new { key = "reason", values = new[] { "Final" } } } }
-            : new { nodeId = setup.NodeId, message = "OK" };
+            ? new { nodeId = setup.NodeId, revision, message = "OK", values = new[] { new { key = "reason", values = new[] { "Final" } } } }
+            : new { nodeId = setup.NodeId, revision, message = "OK" };
         var body = await Execute(actor, ApproveNode, new { request });
         Assert.Null(body["errors"]);
         Assert.Equal(setup.NodeId, body["data"]!["approveApprovalFlowNode"]!["id"]!.GetValue<string>());
@@ -396,7 +469,7 @@ public sealed partial class ApprovalFlowLifecycleTests(ApprovalFlowLifecycleFact
         }
 
         using var actor = UserClient(setup.Approver);
-        var body = await Execute(actor, ApproveNode, new { request = new { nodeId = setup.NodeId, message = "OK", values = JsonNode.Parse(values) } });
+        var body = await Execute(actor, ApproveNode, new { request = new { nodeId = setup.NodeId, revision = beforeFlow.Revision, message = "OK", values = JsonNode.Parse(values) } });
         var error = Assert.Single(body["errors"]!.AsArray());
         Assert.Equal(Geex.Validation.ValidateRule.ValidationErrorCode, error!["extensions"]!["code"]!.GetValue<string>());
         Assert.Equal(message, error["message"]!.GetValue<string>());
@@ -493,13 +566,15 @@ public sealed partial class ApprovalFlowLifecycleTests(ApprovalFlowLifecycleFact
         Assert.Equal("Conflict", replay["errors"]![0]!["extensions"]!["code"]!.GetValue<string>());
     }
 
-    [Fact]
-    public async Task Cancel_mutation_is_rejected_by_the_public_schema()
+    [Theory]
+    [InlineData("cancelApprovalFlow", "id")]
+    [InlineData("markNodeAsViewed", "nodeId")]
+    public async Task Removed_mutations_are_rejected_by_the_public_schema(string operation, string key)
     {
         var response = await Execute(SuperAdminClient,
-            "mutation { cancelApprovalFlow(id: \"000000000000000000000099\") }");
+            $"mutation {{ {operation}({key}: \"000000000000000000000099\") }}");
         Assert.NotNull(response["errors"]);
-        Assert.Contains("cancelApprovalFlow", response["errors"]!.ToJsonString());
+        Assert.Contains(operation, response["errors"]!.ToJsonString());
         Assert.Null(response["data"]);
     }
 
@@ -688,7 +763,7 @@ public sealed partial class ApprovalFlowLifecycleTests(ApprovalFlowLifecycleFact
             }
             await nodes.UpdateOneAsync(x => x.Id == setup.NodeId, Builders<ApprovalFlowNode>.Update.Set(x => x.Revision, winningRevision));
         });
-        var body = await Execute(actor, $"mutation {{ markNodeAsViewed(nodeId: \"{setup.NodeId}\") }}", expectedStatus: HttpStatusCode.Conflict);
+        var body = await Execute(actor, $"mutation {{ markApprovalFlowNodeViewed(nodeId: \"{setup.NodeId}\") }}", expectedStatus: HttpStatusCode.Conflict);
         Assert.Null(body["data"]);
         var error = Assert.Single(body["errors"]!.AsArray());
         Assert.Equal("Conflict", error!["extensions"]!["code"]!.GetValue<string>());
@@ -867,7 +942,7 @@ public sealed partial class ApprovalFlowLifecycleTests(ApprovalFlowLifecycleFact
         var flow = work.Query<ApprovalFlow>().Single(x => x.Id == setup.FlowId);
         var original = flow.Revision;
         using var client = UserClient(setup.Approver);
-        var result = await Execute(client, $"mutation {{ markNodeAsViewed(nodeId: \"{setup.NodeId}\") }}");
+        var result = await Execute(client, $"mutation {{ markApprovalFlowNodeViewed(nodeId: \"{setup.NodeId}\") }}");
         Assert.Null(result["errors"]);
         flow.Description = "stale edit";
         var conflict = await Assert.ThrowsAsync<RevisionConflictException>(() => work.SaveChanges());
@@ -954,7 +1029,7 @@ public sealed partial class ApprovalFlowLifecycleTests(ApprovalFlowLifecycleFact
     }
 
     private async Task<Setup> CreateFlow(bool creatorIsApprover = false, bool consulting = false, bool associated = false,
-        bool withDraft = false)
+        bool withDraft = false, bool withEditableField = false)
     {
         var creator = await CreateUser();
         var approver = creatorIsApprover ? creator : await CreateUser();
@@ -972,6 +1047,11 @@ public sealed partial class ApprovalFlowLifecycleTests(ApprovalFlowLifecycleFact
             AssociatedEntityType = associated ? LifecycleAssociatedEntityType.Lifecycle : null,
             Nodes = [new ApprovalFlowNodeData { Name = "Review", AuditUserId = approverId }],
         });
+        if (withEditableField)
+        {
+            flow.FormFields = [new ApprovalFlowFormField { Key = "amount", Name = "Amount", AllowEdit = true }];
+            flow.FormValues = [new ApprovalFormValue { Key = "amount", Values = ["100"] }];
+        }
         if (withDraft)
         {
             flow.ActiveNode!.FormFields = [new ApprovalFormField { Key = "reason", Name = "Reason", Required = true }];

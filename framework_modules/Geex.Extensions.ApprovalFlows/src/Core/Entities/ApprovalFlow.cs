@@ -396,10 +396,15 @@ public partial class ApprovalFlow : Entity<ApprovalFlow>, ITenantFilteredEntity,
     /// <inheritdoc />
     public string? TenantCode { get; set; }
 
+    internal void RequireRevision(string revision)
+    {
+        if (revision != Revision)
+            throw new RevisionConflictException(typeof(ApprovalFlow), Id, revision);
+    }
+
     public void Edit(EditApprovalFlowRequest request)
     {
-        if (request.Revision != Revision)
-            throw new RevisionConflictException(typeof(ApprovalFlow), Id, request.Revision);
+        RequireRevision(request.Revision);
         if (!CanEdit) throw new UserFriendlyException("当前流程状态不支持修改基础配置.");
         if (string.IsNullOrWhiteSpace(request.Name)) throw new UserFriendlyException("请填写流程名称.");
         var nodes = Nodes.ToList();

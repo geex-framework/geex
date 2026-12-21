@@ -227,7 +227,7 @@ namespace Geex.Tests.FeatureTests
             var client = this.SuperAdminClient;
             var query = """
                 mutation($ids: [String!]!) {
-                    deleteOrg(ids: $ids)
+                    deleteOrg(ids: $ids, expectedIds: $ids)
                 }
                 """;
 

@@ -36,7 +36,7 @@ ST 表头只勾选本页. 工具栏的全选覆盖查询结果. 内置导出使�
 
 ### 路由与分页
 
-- 若继承 `RoutedListComponent`, 用 `routeParamsMappings` 对齐筛选项及 `pi`/`ps`/`sort` 默认值和 URL 位置. 在 `paramsForm` 初始化后渲染筛选表单. 应用筛选时先把页码改为 1 再调用 `refresh()`. 在通过导航刷新数据的版本中, 由 `onRouted` 接收参数并发起加载, 将 `tableChange` 交给基类处理, 避免重复发起请求.
+- 若继承 `RoutedListComponent`, 用 `routeParamsMappings` 对齐筛选项及 `pi`/`ps`/`sort` 默认值和 URL 位置. 在 `paramsForm` 初始化后渲染筛选表单. `search()` 提交表单草稿并回到第 1 页. `refresh()` 使用已生效的 `params()`, 保留尚未提交的筛选输入. 实现 `loadPage(params)` 并按传入参数返回 `items` 和 `totalCount`, 由基类处理路由加载和 `tableChange`.
 - 若用页面自管数据源, 在筛选和 `STChange` 到达时更新同一份参数, 区分翻页/排序/勾选/加载完成. 用取消旧请求或请求序号防止慢响应覆盖新筛选. 返回结果时同步行数据/总数和当前选择.
 - 对接偏移分页时, 从 1 起算的页码对应 `skip = (pi - 1) * ps` 和 `take = ps`. 若服务端按游标分页, 用实际游标契约. 排序名和值从目标 API 的操作类型获取.
 
@@ -48,9 +48,22 @@ ST 表头只勾选本页. 工具栏的全选覆盖查询结果. 内置导出使�
 
 编辑页使用 `[title]="labels.editTitle" [recordName]="entity?.name"`. 页头顺序为上级菜单 > 编辑操作 > 记录名, 例如 `用户身份管理 > 角色管理 > 编辑角色 > user`. 末项为标题. 有详情路由时可追加 `[recordUrl]="detailUrl"` 链接记录名. 标签用于业务状态. 已保存的名称用来区分多页签. 当 `openForm` 支持 `form` 时, 模板弹窗可使用 `mutation.openForm({ nzTitle, nzContent, form, submit })`. 窄屏下 SF 可用 `grid: { xs: 24, md: 12 }`, 外置保存栏时使用 `button="none"`.
 
-固定底栏中的取消和页头返回都触发 `back`. 通过 `[saving]="draft.pending()"` 表达提交中, `[disabled]="form.invalid"` 仅限制保存. 其他业务动作放在 `editActions`.
+在 `RoutedEditComponent` 加载完整详情并创建表单后调用 `this.bindForm(form)`. 将回车和底栏保存接入同一个提交入口.
 
-在 `RoutedEditComponent` 初始化表单后调用 `this.bindForm(form)`. 在 `draft.save` 的回调中按编辑输入类型规范化两个快照, 用 `changedFields` 生成差异. 调用类型化的 `mutation.run` 并检查业务返回值. 只有确认成功时才返回 `true`. 当创建已成功且仍有新输入时, 保留服务端 ID 和未提交的差异. 再次保存走编辑权限和编辑操作.
+```html
+@if (entityForm) {
+  <edit-page-layout #editor [title]="labels.editTitle" [recordName]="entity?.name"
+                    [form]="entityForm" [saveAction]="save" (saved)="onSaved()" (back)="close()">
+    <form nz-form [formGroup]="entityForm" (ngSubmit)="editor.submit()">
+      <input nz-input formControlName="name" />
+    </form>
+  </edit-page-layout>
+}
+```
+
+用箭头函数定义 `save`, 接收当前表单并返回 `Promise<boolean>`. 差量编辑时用 `form.getChanges(editable)` 对原值和现值采用相同的可编辑字段映射. 无差异时提示 `I18N.Geex.editDraft.noChanges` 并返回 `false`. 调用类型化的 `mutation.run` 并核对返回的业务标识或目标状态. 创建成功后保留真实 ID. 只有确认成功才返回 `true`, 由布局更新基线并触发 `saved`.
+
+布局在保存期间锁定输入和操作. 其他业务动作放在 `editActions`, 独立异步操作通过 `[busy]` 传入布尔信号. 若操作成功后停留原页, 可用 `this.invalidateOrigin()` 通知来源列表刷新. 固定底栏中的取消和页头返回都触发 `back`.
 
 简单表单由 `modal.create(Editor, { record }, Editor.formOptions)` 打开. 在 `ModalComponentBase` 子类接收记录后初始化本地表单并配置原生页脚.
 

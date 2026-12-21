@@ -221,5 +221,6 @@ export default {
     copyIncomplete: "抄送未全部完成, 已保存的抄送人会保留, 请检查后重试.",
     copySaved: "抄送已保存",
     refreshFailed: "未能读取最新流程, 请刷新后再操作.",
+    reviewAgain: "未确认审批通过. 请刷新并核对最新流程, 再决定是否通过. 仍可办理时会保留审批意见.",
   },
 };

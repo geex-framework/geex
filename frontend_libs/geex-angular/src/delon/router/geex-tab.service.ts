@@ -3,7 +3,11 @@ import { inject, Injectable } from "@angular/core";
 import { takeUntilDestroyed } from "@angular/core/rxjs-interop";
 import { ActivatedRoute, CanDeactivateFn, NavigationEnd, RouteReuseStrategy, NavigationExtras, Router, UrlTree } from "@angular/router";
 import { ReuseTabService } from "@delon/abc/reuse-tab";
+import { NzMessageService } from "ng-zorro-antd/message";
+import { NzModalService } from "ng-zorro-antd/modal";
 import { Subject } from "rxjs";
+import { confirmDiscard } from "../base/form-modal";
+import { GEEX_I18N } from "../tokens";
 import { GeexTabPolicy } from "./geex-tab-policy";
 
 const switchTab = Symbol("geex.switchTab");
@@ -12,6 +16,29 @@ interface EditPage {
   readonly dirty: boolean;
   readonly saving: boolean;
   canLeave(): Promise<boolean>;
+}
+
+/** Use this in a page field initializer. The page owns the draft and its saved baseline. */
+export function injectGeexCanLeave(page: Pick<EditPage, "dirty" | "saving">, title?: () => string | undefined) {
+  const i18n = inject(GEEX_I18N);
+  const messages = inject(NzMessageService);
+  const modal = inject(NzModalService);
+  const tabs = inject(ReuseTabService, { optional: true });
+  const router = inject(Router);
+  let confirmation: Promise<boolean> | undefined;
+  return async (): Promise<boolean> => {
+    const labels = i18n.Geex.editDraft;
+    if (page.saving) {
+      messages.info(labels.saving);
+      return false;
+    }
+    if (!page.dirty) return true;
+    const name = tabs?.get(router.url)?.title.text;
+    const current = name && name !== router.url ? name : labels.currentPage;
+    confirmation ??= confirmDiscard(modal, labels, current, title?.())
+      .finally(() => confirmation = undefined);
+    return confirmation;
+  };
 }
 
 export const canLeaveGeexEdit: CanDeactivateFn<EditPage> = async (page, current) => {

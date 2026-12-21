@@ -1,6 +1,7 @@
 ﻿using System.Linq;
 using System.Threading.Tasks;
 using Geex.Extensions.Authentication;
+using Geex.Extensions.Identity.Core.Handlers;
 using Geex.Gql.Types;
 using Geex.Requests;
 using HotChocolate.Types;
@@ -11,6 +12,7 @@ namespace Geex.Extensions.Identity.Gql
     {
         protected override void Configure(IObjectTypeDescriptor<OrgQuery> descriptor)
         {
+            descriptor.Field(x => x.OrgDeletionScope(default!)).Authorize(IdentityPermission.OrgPermission.Delete);
             descriptor
                 .Field(x => x.Orgs())
                 .UseOffsetPaging<InterfaceType<IOrg>>()
@@ -39,6 +41,10 @@ namespace Geex.Extensions.Identity.Gql
             var orgs = await _uow.Request(new QueryRequest<IOrg>());
             return orgs.OrderBy(x => x.Code);
         }
+
+        /// <summary>所选组织及全部下级的去重 ID, 用于确认实际删除范围.</summary>
+        public string[] OrgDeletionScope(string[] ids)
+            => OrgHandler.PrepareDeletion(_uow, ids).Select(org => org.Id).ToArray();
 
         public async Task<IQueryable<IOrg>> OrgsCache()
         {

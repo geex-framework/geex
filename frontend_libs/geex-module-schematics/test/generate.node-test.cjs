@@ -31,6 +31,25 @@ function run(tree, input = spec) {
   return runner.runSchematic("generate", { contract: "contract.json" }, tree);
 }
 
+test("the distributed admin skill teaches the generated list and routed editor contracts", async () => {
+  const tree = await run(host());
+  const skill = path.resolve(__dirname, "../files/skills/geex-admin-pages");
+  const patterns = fs.readFileSync(path.join(skill, "references/page-patterns.md"), "utf8");
+  const guidance = fs.readFileSync(path.join(skill, "SKILL.md"), "utf8") + patterns;
+  assert.doesNotMatch(guidance, /draft\.(save|pending)\(|\[saving\]=|调用 `refresh\(\)`/);
+  for (const [file, bindings] of [
+    ["list.page.html", ['(ngSubmit)="search()"', '(refresh)="refresh()"']],
+    ["edit.page.html", ['[form]="entityForm"', '[saveAction]="save"', '(saved)="onSaved()"', '(ngSubmit)="editor.submit()"']],
+    ["edit.page.ts", ["form.getChanges(editable)"]],
+  ]) {
+    const generated = tree.readText(`${root}/inventory/pages/${file}`);
+    for (const binding of bindings) {
+      assert.ok(generated.includes(binding), `Missing in ${file}: ${binding}`);
+      assert.ok(patterns.includes(binding), `Missing in page-patterns.md: ${binding}`);
+    }
+  }
+});
+
 test("installs a single business menu, protected children, operations and the host module", async () => {
   const tree = await run(host());
   assert.match(tree.readText("server/Acme.Core/Core.Module.cs"), /typeof\(global::Acme.Inventory.Core.InventoryModule\)/);

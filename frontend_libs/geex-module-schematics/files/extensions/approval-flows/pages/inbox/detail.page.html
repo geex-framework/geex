@@ -151,8 +151,15 @@
 </detail-page-layout>
 <nz-modal [nzVisible]="nodeAction !== null" [nzTitle]="nodeAction ? titles[nodeAction] : ''" [nzOkLoading]="saving"
   [nzMaskClosable]="false" [nzKeyboard]="!saving" [nzClosable]="!saving" [nzCancelDisabled]="saving"
-  (nzOnCancel)="!saving && (nodeAction = null)" (nzOnOk)="submitAction()">
+  [nzOkDisabled]="nodeAction === 'approve' && approvalUnconfirmed()"
+  (nzOnCancel)="cancelAction()" (nzOnOk)="submitAction()">
   <div *nzModalContent [inert]="saving">
+    @if (nodeAction === 'approve' && approvalUnconfirmed()) {
+      <nz-alert class="mb-md" nzType="warning" nzShowIcon [nzMessage]="I18N.ApprovalFlows.detail.reviewAgain" [nzAction]="review" />
+      <ng-template #review>
+        <button type="button" nz-button nzType="link" (click)="load(true)">{{ I18N.Geex.refresh }}</button>
+      </ng-template>
+    }
     @if (nodeAction === 'close') { <nz-alert nzType="warning" [nzMessage]="flow()?.associatedEntityId ? I18N.ApprovalFlows.detail.closeLinked : I18N.ApprovalFlows.detail.closeConfirm" nzShowIcon /> }
     @if (nodeAction === 'transfer') { <nz-select user-select [(ngModel)]="selectedUser" [nzPlaceHolder]="I18N.ApprovalFlows.detail.selectUser" style="width:100%" /> }
     @if (nodeAction === 'consult') { <nz-select user-select [(ngModel)]="selectedUsers" nzMode="multiple" [nzPlaceHolder]="I18N.ApprovalFlows.detail.selectConsultants" style="width:100%" class="mb-md" /> }

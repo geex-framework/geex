@@ -221,5 +221,6 @@ export default {
     copyIncomplete: "Some recipients could not be added. Saved recipients are retained. Check the list and retry.",
     copySaved: "CC recipients saved",
     refreshFailed: "Could not load the latest flow. Refresh before continuing.",
+    reviewAgain: "Approval was not confirmed. Refresh and review the latest details before approving again. Your comment will be kept if you can still approve this step.",
   },
 };

@@ -4,13 +4,13 @@ using System.Linq;
 using System.Text.Json.Nodes;
 using System.Threading.Tasks;
 using Geex.Extensions.ApprovalFlows.Events;
+using Geex.Extensions.ApprovalFlows.Requests;
 using Geex.Extensions.Authentication;
 using Geex.Extensions.Identity;
 using Geex.Extensions.Messaging;
 using Geex.Extensions.Messaging.Requests;
 using Geex.Gql.Attributes;
 using Geex.Storage;
-using HotChocolate;
 using Microsoft.Extensions.DependencyInjection;
 using MongoDB.Entities;
 using Volo.Abp;
@@ -139,15 +139,17 @@ public partial class ApprovalFlowNode : Entity<ApprovalFlowNode>, IRevisioned
     public string Name { get; set; }
     public ApprovalFlowNodeStatus NodeStatus { get; set; }
 
-    public async Task Approve(string message, Optional<List<ApprovalFormValue>?> values = default)
+    public async Task Approve(ApproveApprovalFlowNodeRequest request)
     {
+        if (request.NodeId != Id) throw new UserFriendlyException("审批请求与当前节点不一致.");
+        ApprovalFlow.Value.RequireRevision(request.Revision);
         CheckActive();
         CheckIntegrity();
         CheckAuditUser();
         CheckNotConsulting();
-        ApplyForm(values.HasValue ? values.Value : FormValues, requireComplete: true);
+        ApplyForm(request.Values.HasValue ? request.Values.Value : FormValues, requireComplete: true);
         this.NodeStatus |= ApprovalFlowNodeStatus.Approved;
-        Uow.Create(this.Id, ApprovalFlowNodeLogType.Approve, CurrentUser.UserId, "", message);
+        Uow.Create(this.Id, ApprovalFlowNodeLogType.Approve, CurrentUser.UserId, "", request.Message);
         if (this.NextNode == default)
         {
             await this.ApprovalFlow.Value.Finish();
@@ -158,7 +160,7 @@ public partial class ApprovalFlowNode : Entity<ApprovalFlowNode>, IRevisioned
         }
 
         this.ApprovalFlow.Value.ActiveIndex += 1;
-        this.ApprovalComment = message;
+        this.ApprovalComment = request.Message;
         this.ApprovalTime = DateTime.Now;
         this.AddDomainEvent(new ApprovalFlowNodeApprovedEvent(this));
     }

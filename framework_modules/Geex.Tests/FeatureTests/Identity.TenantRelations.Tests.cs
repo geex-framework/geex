@@ -5,7 +5,6 @@ using Geex.Extensions.Identity.Core.Entities;
 using Geex.Extensions.Identity.Requests;
 using Geex.MultiTenant;
 using Geex.Extensions.Identity.Gql;
-using Geex.Gql;
 using Geex.Validation;
 using HotChocolate;
 using HotChocolate.Execution;
@@ -122,11 +121,11 @@ public sealed class IdentityTenantRelationsTests(TestApplicationFactory factory)
         using var edit = RootService.CreateScope();
         var work = edit.ServiceProvider.GetRequiredService<IUnitOfWork>();
         work.DbContext.SupportTransaction = false;
-        IHasDeleteMutation<Org> mutation = new OrgMutation(work);
+        var mutation = new OrgMutation(work);
         if (blocked)
-            await Should.ThrowAsync<BusinessException>(() => mutation.Delete(ids, work));
+            await Should.ThrowAsync<BusinessException>(() => mutation.DeleteOrg(ids, ids));
         else
-            (await mutation.Delete(ids, work)).ShouldBeTrue();
+            (await mutation.DeleteOrg(ids, ids)).ShouldBeTrue();
         Count().ShouldBe(2);
         if (!blocked) await work.SaveChanges();
         Count().ShouldBe(blocked ? 2 : 0);
@@ -300,16 +299,59 @@ public sealed class IdentityTenantRelationsTests(TestApplicationFactory factory)
         var root = setup.Attach(new Org(code, "父节点"));
         var child = setup.Attach(new Org(code + ".1", "子节点"));
         var neighbor = setup.Attach(new Org(code + "1", "相邻组织"));
-        setup.Attach(new Org(code + ".1.2", "未选中的孙节点"));
+        var grandchild = setup.Attach(new Org(code + ".1.2", "未选中的孙节点"));
+        var legacy = setup.Attach(new Org(code + ".missing.3", "缺少中间层的历史组织"));
         await setup.SaveChanges();
 
         string[] ids = parentFirst ? [root.Id, child.Id] : [child.Id, root.Id];
         using var client = SuperAdminClient;
-        var (result, _) = await client.PostGqlRequest("mutation($ids: [String!]!) { deleteOrg(ids: $ids) }", new { ids });
+        var (preview, _) = await client.PostGqlRequest(PreviewDeletion, new { ids });
+        var expectedIds = preview["data"]!["orgDeletionScope"]!.AsArray().Select(id => id!.GetValue<string>()).ToArray();
+        expectedIds.ShouldBe([root.Id, child.Id, grandchild.Id, legacy.Id], ignoreOrder: true);
+        var (result, _) = await client.PostGqlRequest(DeleteConfirmed, new { ids, expectedIds });
         result["data"]!["deleteOrg"]!.GetValue<bool>().ShouldBeTrue();
         using var read = RootService.CreateScope();
         var remaining = read.ServiceProvider.GetRequiredService<IUnitOfWork>().Query<Org>();
         remaining.Single(o => o.Code.StartsWith(code)).Id.ShouldBe(neighbor.Id);
+    }
+
+    private const string PreviewDeletion = "query($ids: [String!]!) { orgDeletionScope(ids: $ids) }";
+    private const string DeleteConfirmed = """
+        mutation($ids: [String!]!, $expectedIds: [String!]!) {
+          deleteOrg(ids: $ids, expectedIds: $expectedIds)
+        }
+        """;
+
+    [Theory]
+    [InlineData("grow")]
+    [InlineData("shrink")]
+    [InlineData("replace")]
+    public async Task DeletionRejectsAChangedSubtreeEvenWhenItsSizeIsUnchanged(string change)
+    {
+        var code = Code();
+        using var seed = RootService.CreateScope();
+        var setup = seed.ServiceProvider.GetRequiredService<IUnitOfWork>();
+        var root = setup.Attach(new Org(code, "选中的组织"));
+        var child = setup.Attach(new Org(code + ".1", "下级组织"));
+        await setup.SaveChanges();
+        string[] ids = [root.Id];
+        using var client = SuperAdminClient;
+        var (preview, _) = await client.PostGqlRequest(PreviewDeletion, new { ids });
+        var expectedIds = preview["data"]!["orgDeletionScope"]!.AsArray().Select(id => id!.GetValue<string>()).ToArray();
+        expectedIds.ShouldBe([root.Id, child.Id], ignoreOrder: true);
+
+        using var edit = RootService.CreateScope();
+        var work = edit.ServiceProvider.GetRequiredService<IUnitOfWork>();
+        var survivors = new List<string> { root.Id, child.Id };
+        if (change != "grow") work.Query<Org>().Single(org => org.Id == child.Id).SetCode(Code());
+        if (change != "shrink") survivors.Add(work.Attach(new Org(code + ".2", "新下级组织")).Id);
+        await work.SaveChanges();
+
+        var (rejected, _) = await client.PostGqlRequest(DeleteConfirmed, new { ids, expectedIds }, ignoreError: true);
+        rejected["errors"]![0]!["extensions"]!["code"]!.GetValue<string>().ShouldBe("VALIDATION_ERROR");
+        using var read = RootService.CreateScope();
+        var saved = read.ServiceProvider.GetRequiredService<IUnitOfWork>();
+        saved.Query<Org>().Count(org => survivors.Contains(org.Id)).ShouldBe(survivors.Count);
     }
 
     [Fact]
@@ -921,8 +963,7 @@ public sealed class IdentityTenantRelationsTests(TestApplicationFactory factory)
             _ => [org.Id, org.Id]
         };
         using var client = SuperAdminClient;
-        var (result, _) = await client.PostGqlRequest("mutation($ids: [String!]!) { deleteOrg(ids: $ids) }",
-            new { ids }, ignoreError: true);
+        var (result, _) = await client.PostGqlRequest(DeleteConfirmed, new { ids, expectedIds = new[] { org.Id } }, ignoreError: true);
         if (selection == "duplicate")
             result["data"]!["deleteOrg"]!.GetValue<bool>().ShouldBeTrue();
         else
@@ -1031,8 +1072,7 @@ public sealed class IdentityTenantRelationsTests(TestApplicationFactory factory)
         using var scope = RootService.CreateScope();
         var work = scope.ServiceProvider.GetRequiredService<IUnitOfWork>();
         var org = work.Query<Org>().Single(x => x.Code == member.ExtraCode);
-        IHasDeleteMutation<Org> mutation = new OrgMutation(work);
-        await mutation.Delete([org.Id], work);
+        await new OrgMutation(work).DeleteOrg([org.Id], [org.Id]);
         work.DbContext.DomainEvents.OfType<Geex.Notifications.EntityDeletedEvent<Org>>()
             .Count(x => x.EntityId == org.Id).ShouldBe(1);
         await work.SaveChanges();

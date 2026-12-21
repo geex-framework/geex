@@ -140,6 +140,8 @@ While `submit` is running, the dialog locks input and ignores cancellation and r
 
 Both the list's `batchOperation(document, confirmed, { title, rows })` and the standalone `this.mutation.confirmBatch(rows, document, confirmed, title)` send only `{ ids }`. They reject an empty selection or a missing ID and deduplicate IDs before submitting. The list adds the selection count and scope when `rows` is omitted. Pass `[item]` for a single row.
 
+A command that affects unselected descendants needs a business-specific confirmation. For example, the organization list in `src/app/modules/identity/pages/org/list.page.ts` previews `orgDeletionScope(ids)` and shows the total including descendants. Its `mutation.run` sends both `ids` and `expectedIds` so the server can reject a changed scope.
+
 In a routed role list, use the same action for the row button and the selection toolbar. If the selection includes a built-in role, the action should explain why the whole selection is blocked.
 
 ```ts
@@ -171,7 +173,7 @@ For a date-only range, use `this.dateRangeFilter(params.createDate)` on a non-em
 
 In `RoutedEditComponent<Params, Detail, FormValue>`, declare the form input independently of query results. Computed totals can stay in `Detail`. Call `this.bindForm(form)` once after loading or resetting controls. It captures an independent baseline for nested lines and attachments. Use `form.getChanges(editable)` to normalize both values before comparison. Native Angular groups also work with the layout when the operation submits all fields.
 
-For a routed editor, import `EditPageLayoutComponent`. Set `title` to the localized action. With `recordName`, the breadcrumb shows the action before the saved name. The name is the final heading and the workspace tab title, for example `Identity > Roles > Edit role > user`. Without a record name, the action is the heading. Supply `recordUrl` when the record has a detail route. Reserve status tags for business state. Project the horizontal form into the card. The page owns business validation, permissions and the operation contract. The layout runs the save action. `RoutedEditComponent.onSaved()` refreshes the originating list and closes the source editor.
+For a routed editor, import `EditPageLayoutComponent`. Set `title` to the localized action. With `recordName`, the breadcrumb shows the action before the saved name. The name is the final heading and the workspace tab title, for example `Identity > Roles > Edit role > user`. Without a record name, the action is the heading. Supply `recordUrl` when the record has a detail route. Reserve status tags for business state. Project the horizontal form into the card. The page owns business validation, permissions and the operation contract. The layout runs the save action. `RoutedEditComponent.onSaved()` refreshes the originating list and closes the source editor. For a separate confirmed action that keeps the editor open, call `this.invalidateOrigin()` to notify that same list. Discard any invalidated form before reloading and let the user retry the read independently.
 
 The editor keeps Save and Cancel together at the bottom right of the viewport. Cancel and the header Back button both emit `back`. Connect this event to the same close handler and protect unsaved edits with `canLeaveGeexEdit`. Invalid and pending forms cannot submit. Use `disabled` for additional business rules that still allow cancellation. Project additional actions through `editActions`. They remain available independently of the Save and Cancel pair when `showSave` is false.
 
@@ -344,6 +346,8 @@ await this.tabs.open(["/identity/user/edit", user.id]);
 ```
 
 `open`记录来源完整URL到history.state. `closeCurrent`在守卫允许并成功返回后移除当前标签, `refreshOrigin`使来源页面重新加载. 直接访问没有来源的页面时使用fallbackUrl. `openMenu`的纯路径入口恢复已有标签最新URL, 传入query/fragment时使用指定地址. 普通Router导航及浏览器前进/后退按请求地址执行.
+
+在有多份草稿的详情页, 页面按各区段的已保存值计算 `dirty`, 通过 `saving` 表示正在提交. 在字段初始化时使用 `readonly canLeave = injectGeexCanLeave(this)` 接入和标准编辑页相同的确认逻辑. `RoutedEditComponent` 已接入该机制. 若需要自定义确认标题, 可重写 `unsavedConfirmTitle` 访问器. 完整项目模板中的审批详情示例位于 `src/app/modules/approval-flows/pages/inbox/detail.page.ts`.
 
 在标签栏使用 `<reuse-tab geexTabs>`. 编辑页路由配置 `canDeactivate: [canLeaveGeexEdit]`. 使用 `urlUpdateStrategy: "deferred"` 和 `canceledNavigationResolution: "computed"` 保持取消导航时的地址一致.
 

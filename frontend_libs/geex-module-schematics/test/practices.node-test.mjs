@@ -118,6 +118,11 @@ function editorFixture() {
     },
   };
   const library = path.join(libs, "geex-angular/src");
+  const { confirmDiscard } = loadEditor(path.join(library, "delon/base/form-modal.ts"), shared);
+  const { injectGeexCanLeave } = loadEditor(path.join(library, "delon/router/geex-tab.service.ts"), {
+    ...shared, Injectable: () => type => type, confirmDiscard,
+  });
+  shared.injectGeexCanLeave = injectGeexCanLeave;
   formChanges ??= loadEditor(path.join(library, "extensions/form-changes.ts"), shared);
   Object.assign(shared, formChanges);
   const { EditPageLayoutComponent } = loadEditor(path.join(library, "delon/layout/edit-page-layout.component.ts"), {
@@ -470,7 +475,7 @@ for (const [scenario, dir, id] of [["new template", "edit", null], ["existing te
     if (id) {
       await requested.promise;
       shownBeforeDetails = visible();
-      const record = { id, name: "Persisted", description: "Details", nodes: [], tags: [], formFields: [], canEdit: true, canEditForm: true };
+      const record = { id, revision: "v1", name: "Persisted", description: "Details", nodes: [], tags: [], formFields: [], canEdit: true, canEditForm: true };
       detail.resolve({ data: { [dir === "edit" ? "approvalFlowTemplateById" : "approvalFlowById"]: record } });
     }
     await opening;
@@ -1053,7 +1058,10 @@ function checkAdminPages(root, platform = false) {
       editSetting: "edit", restoreTenantSettingInheritance: "restore",
     });
     const page = new SettingEditComponent();
+    const invalidated = [];
+    page.lists = { originKey: "/settings", saved: { next: key => invalidated.push(key) } };
     page.params.set({ name: detail.name });
+    page.beforeOnRouted(page.params());
     page.apollo = { query: () => ({ firstValuePromise: async () => ({ data: { settings: { items: [{ ...detail }] } } }) }) };
     page.sf = { value: { value }, validator: () => true, reset() { this.value = { value: page.entity.value }; } };
     page.mutation = { run: async (operation, input) => {
@@ -1061,7 +1069,7 @@ function checkAdminPages(root, platform = false) {
       return operation === "edit" ? { editSetting: { name: detail.name, value: input.request.value } } : { restoreTenantSettingInheritance: true };
     } };
     await page.onRouted(page.params());
-    return { page, detail, calls };
+    return { page, detail, calls, invalidated, geex };
   };
 
   test(prefix + " settings use the same value type for editor diagnostics and saving", async () => {
@@ -1094,7 +1102,7 @@ function checkAdminPages(root, platform = false) {
   });
 
   test(prefix + " settings restore only when confirmed overrides exist and the form is pristine", async () => {
-    const { page, detail, calls } = await settingsFixture("Tenant", ["Global", "Tenant"], "blue");
+    const { page, detail, calls, invalidated } = await settingsFixture("Tenant", ["Global", "Tenant"], "blue");
     await page.restoreInheritance();
     assert.equal(calls.length, 0);
     page.entity.canRestoreTenantInheritance = true;
@@ -1108,6 +1116,85 @@ function checkAdminPages(root, platform = false) {
     assert.equal(calls[0].input.tenantCode, "blue");
     assert.equal(page.entity.canRestoreTenantInheritance, false);
     assert.equal(page.entityForm.value.value, "inherited");
+    assert.deepEqual(invalidated, ["/settings"]);
+  });
+
+  test(prefix + " settings keep the existing form when inheritance restoration is unconfirmed", async () => {
+    const { page, invalidated } = await settingsFixture("Tenant", ["Global", "Tenant"], "blue");
+    page.entity.canRestoreTenantInheritance = true;
+    const form = page.entityForm;
+    page.mutation.run = async () => undefined;
+    await page.restoreInheritance();
+    assert.equal(page.entityForm, form);
+    assert.equal(page.entity.canRestoreTenantInheritance, true);
+    assert.equal(page.target.scope, "Tenant");
+    assert.equal(page.restoring(), false);
+    assert.deepEqual(invalidated, []);
+  });
+
+  test(prefix + " settings invalidate a restored override and retry only the failed detail read", async () => {
+    const { page, detail, calls, invalidated, geex } = await settingsFixture("Tenant", ["Global", "Tenant"], "blue");
+    page.entity.canRestoreTenantInheritance = true;
+    const stale = page.entityForm;
+    const cache = Promise.withResolvers();
+    const refreshing = Promise.withResolvers();
+    geex.settings.init = () => { refreshing.resolve(); return cache.promise; };
+    const originalQuery = page.apollo.query;
+    const read = Promise.withResolvers();
+    let reads = 0;
+    page.apollo.query = () => ({ firstValuePromise: async () => {
+      if (++reads === 1) throw new Error("Offline");
+      return read.promise;
+    } });
+    const restored = page.restoreInheritance();
+    await refreshing.promise;
+    assert.equal(page.entity, undefined);
+    assert.equal(page.target, undefined);
+    assert.equal(page.entityForm, undefined);
+    assert.deepEqual(invalidated, ["/settings"]);
+    cache.resolve();
+    await restored;
+    assert.equal(page.readbackFailed(), true);
+    assert.equal(await page.save(stale), false);
+    await page.restoreInheritance();
+    const retry = page.retryReadback();
+    await page.retryReadback();
+    assert.equal(reads, 2);
+    read.resolve({ data: { settings: { items: null } } });
+    await retry;
+    assert.equal(page.readbackFailed(), true);
+    assert.equal(page.entityForm, undefined);
+    Object.assign(detail, { scope: "Global", value: "inherited", canRestoreTenantInheritance: false });
+    page.apollo.query = originalQuery;
+    await page.retryReadback();
+    assert.equal(page.readbackFailed(), false);
+    assert.equal(page.entityForm.value.value, "inherited");
+    assert.equal(page.entityForm.pristine, true);
+    assert.equal(page.entity.canRestoreTenantInheritance, false);
+    assert.equal(await page.save(stale), false);
+    assert.deepEqual(calls.map(call => call.operation), ["restore"]);
+    assert.deepEqual(invalidated, ["/settings"]);
+  });
+
+  test(prefix + " settings ignore a late readback failure after switching records", async () => {
+    const { page, detail, invalidated } = await settingsFixture("Tenant", ["Global", "Tenant"], "blue");
+    page.entity.canRestoreTenantInheritance = true;
+    const originalQuery = page.apollo.query;
+    const loading = Promise.withResolvers();
+    const stale = Promise.withResolvers();
+    page.apollo.query = () => ({ firstValuePromise: () => { loading.resolve(); return stale.promise; } });
+    const restored = page.restoreInheritance();
+    await loading.promise;
+    page.apollo.query = originalQuery;
+    Object.assign(detail, { name: "other", value: "next" });
+    page.params.set({ name: detail.name });
+    await page.onRouted(page.params());
+    stale.reject(new Error("Offline"));
+    await restored;
+    assert.equal(page.readbackFailed(), false);
+    assert.equal(page.entity.name, "other");
+    assert.equal(page.entityForm.value.value, "next");
+    assert.deepEqual(invalidated, ["/settings"]);
   });
 
   test(prefix + " settings reset the visible editor and the form to the latest successful save", async () => {
@@ -1349,6 +1436,88 @@ function checkAdminPages(root, platform = false) {
     assert.deepEqual(requests[1], ["update", { id: "o", name: "New" }]);
   });
 
+  function organizationList(fixture, events) {
+    const { OrgListComponent } = loadEditor(file("identity/pages/org/list.page.ts", "identity/org/pages/org-list.page.ts"), {
+      ...fixture, orgDeletionScope: "scope", deleteOrg: "deleteOrg", firstValueFrom: async value => value,
+      RoutedListComponent: class {
+        I18N = { ...geexI18nPacks["en-us"], Common: { action: { delete: "Delete" } }, ...fixture.GEEX_I18N };
+        router = { url: "/identity/org" };
+        params = fixture.signal({});
+        selection = { busy: () => false, clear: () => events.push("clear"), summary: labels => labels.crossSelection.replace("{count}", "2") };
+        msgSrv = { success: () => events.push("saved"), error: () => events.push("error") };
+        apollo = { query: () => ({ firstValuePromise: async () => ({ data: { orgDeletionScope: ["o", "child"] } }) }) };
+        nzModalSrv = { confirm: config => ({ afterClose: config.nzOnOk() }) };
+        mutation = { pending: () => false, run: async (op, variables, ok) => {
+          events.push(op);
+          return ok({ deleteOrg: true });
+        } };
+        refresh() { events.push("list"); }
+      },
+    });
+    return new OrgListComponent();
+  }
+
+  test(prefix + " confirms all descendants once, keeps the selection on cancellation or rejection and retries with a fresh scope", async () => {
+    const events = [];
+    const page = organizationList({ ...editorFixture(), geex: { identity: { init: () => events.push("cache") } } }, events);
+    const selected = [{ id: "o", name: "<Root>" }, { id: "child" }];
+    page.selectedData = () => selected;
+    const dictionary = lang => ({
+      ...page.I18N, ...geexI18nPacks[lang.toLowerCase()],
+      Identity: loadEditor(file("identity/i18n/" + lang + ".ts", "../core/i18n/" + lang + "/identity.ts"), {}).default,
+    });
+    page.I18N = dictionary("zh-CN");
+    let expectedIds = ["o", "child", "hidden"];
+    let accept = false, confirmed = false;
+    const titles = [], calls = [];
+    page.apollo.query = ({ query, variables, fetchPolicy, errorPolicy }) => {
+      assert.deepEqual([query, fetchPolicy, errorPolicy], ["scope", "no-cache", "none"]);
+      assert.deepEqual([...variables.ids], titles.length ? ["o", "child"] : ["o"]);
+      return { firstValuePromise: async () => ({ data: { orgDeletionScope: expectedIds } }) };
+    };
+    page.nzModalSrv.confirm = config => {
+      titles.push(config.nzTitle);
+      return { afterClose: accept ? config.nzOnOk() : config.nzOnCancel() };
+    };
+    page.mutation.run = async (op, variables, ok) => {
+      calls.push([op, [...variables.ids], [...variables.expectedIds]]);
+      return ok({ deleteOrg: confirmed });
+    };
+    assert.equal(await page.batchDelete(selected[0]), false);
+    assert.match(titles[0], /&lt;Root&gt;.*全部下级.*3 个组织/);
+    assert.deepEqual(calls, []);
+    page.I18N = dictionary("en-US");
+    accept = true;
+    assert.equal(await page.batchDelete(), false);
+    assert.match(titles[1], /2 selected across pages.*descendants.*3/);
+    assert.deepEqual(calls, [["deleteOrg", ["o", "child"], ["o", "child", "hidden"]]]);
+    assert.deepEqual(events, []);
+    expectedIds = ["o", "child", "replacement"];
+    confirmed = true;
+    assert.equal(await page.batchDelete(), true);
+    assert.deepEqual(calls[1], ["deleteOrg", ["o", "child"], expectedIds]);
+    assert.deepEqual(events, ["clear", "saved", "list", "cache"]);
+  });
+
+  test(prefix + " rejects incomplete or stale deletion previews without opening a dialog", async () => {
+    const events = [];
+    const page = organizationList(editorFixture(), events);
+    page.selectedData = page.params;
+    page.params.set([{ id: "o" }]);
+    page.nzModalSrv.confirm = () => assert.fail("Unexpected confirmation");
+    page.apollo.query = () => ({ firstValuePromise: async () => ({ data: { orgDeletionScope: ["another"] } }) });
+    assert.equal(await page.batchDelete(), false);
+    const preview = Promise.withResolvers();
+    page.apollo.query = () => ({ firstValuePromise: () => preview.promise });
+    const request = page.batchDelete();
+    assert.equal(await page.batchDelete(), false);
+    page.params.set([{ id: "another" }]);
+    preview.resolve({ data: { orgDeletionScope: ["o"] } });
+    assert.equal(await request, false);
+    assert.equal(page.confirmingDeletion(), false);
+    assert.deepEqual(events, ["error"]);
+  });
+
   for (const mode of ["create", "edit", "delete"]) {
     test(prefix + " keeps a confirmed organization " + mode + " when cache refresh fails and retries only the cache", async () => {
       const events = [];
@@ -1368,15 +1537,7 @@ function checkAdminPages(root, platform = false) {
           success(value) { this.result = value; }
         },
       });
-      const { OrgListComponent } = loadEditor(file("identity/pages/org/list.page.ts", "identity/org/pages/org-list.page.ts"), {
-        ...fixture, OrgEditModalComponent, firstValueFrom: async value => value,
-        RoutedListComponent: class {
-          I18N = fixture.GEEX_I18N;
-          refresh() { events.push("list"); }
-          async batchOperation() { events.push("deleteOrg"); return true; }
-        },
-      });
-      const list = new OrgListComponent();
+      const list = organizationList({ ...fixture, OrgEditModalComponent }, events);
       const open = async (type, { org }) => {
         const modal = Object.assign(new type(), {
           org, notify: { success: message => events.push(message), error: message => events.push(message) },
@@ -1395,7 +1556,7 @@ function checkAdminPages(root, platform = false) {
       if (mode === "delete") assert.equal(await list.batchDelete(row), true);
       else if (mode === "edit") await list.edit(row);
       else await list.add();
-      const saved = mode === "delete" ? ["deleteOrg"] : mode === "edit" ? ["updateOrg", "edited", "list"] : ["createOrg", "created", "list"];
+      const saved = mode === "delete" ? ["deleteOrg", "clear", "saved", "list"] : mode === "edit" ? ["updateOrg", "edited", "list"] : ["createOrg", "created", "list"];
       assert.deepEqual(events, [...saved, "cache"]);
       assert.equal(list.cacheFailed(), true);
       stale = false;
@@ -1888,7 +2049,7 @@ async function approvalDetail() {
   });
   const value = text => [{ key: "note", values: [text] }];
   const node = id => ({ id, canEditForm: true, canOperate: true, carbonCopyUserIds: [], formValues: value(id) });
-  const flow = { id: "f", canEditForm: true, formValues: value("f"), nodes: [node("n1"), node("n2")] };
+  const flow = { id: "f", revision: "v1", canEditForm: true, formValues: value("f"), nodes: [node("n1"), node("n2")] };
   const calls = [], notices = [];
   const stub = {
     query: () => ({ data: { approvalFlowById: structuredClone(flow) } }),
@@ -1915,10 +2076,18 @@ test("Approval sends changed node values in a single operation and retains draft
   page.actionMessage = "ok";
   page.nodeValues.n1 = value("draft");
   await page.submitAction();
-  const request = ["approveApprovalFlowNode", { request: { nodeId: "n1", message: "ok", values: value("draft") } }];
+  const request = ["approveApprovalFlowNode", { request: { nodeId: "n1", revision: "v1", message: "ok", values: value("draft") } }];
   assert.deepEqual(calls, [request]);
   assert.equal(page.nodeAction, "approve");
   assert.deepEqual(page.nodeValues.n1, value("draft"));
+  await page.submitAction();
+  assert.equal(calls.length, 1, "an unknown outcome requires a fresh read");
+  page.cancelAction();
+  page.openAction("approve", page.flow().nodes[0]);
+  await page.submitAction();
+  assert.equal(calls.length, 1, "reopening cannot bypass the required review");
+  await page.load(true);
+  page.openAction("approve", page.flow().nodes[0]);
   page.mutation.I18N = { Geex: { mutation: { unconfirmed: "unconfirmed" } } };
   page.mutation.message = page.message;
   stub.mutate = () => ({ data: { approveApprovalFlowNode: { id: "different" } } });
@@ -1926,14 +2095,111 @@ test("Approval sends changed node values in a single operation and retains draft
   assert.deepEqual(notices, ["unconfirmed"]);
   assert.equal(page.nodeAction, "approve");
   assert.equal(page.actionMessage, "ok");
+  await page.load(true);
+  page.openAction("approve", page.flow().nodes[0]);
   stub.mutate = () => ({ data: { approveApprovalFlowNode: { id: "n1" } } });
   await page.submitAction();
   assert.deepEqual(calls, [request, request, request]);
   assert.equal(page.nodeAction, null);
 });
 
+test("Approval reopens the same decision only on explicit confirmation after a newer version is reviewed", async () => {
+  const { page, flow, calls, value, stub } = await approvalDetail();
+  page.openAction("approve", page.flow().nodes[0]);
+  page.actionMessage = "reviewed";
+  page.nodeValues.n1 = value("draft");
+  flow.revision = "v2";
+  flow.formValues = value("changed by creator");
+  stub.mutate = () => { throw Object.assign(new Error("Conflict"), { status: 409 }); };
+  await page.submitAction();
+  assert.equal(calls[0][1].request.revision, "v1");
+  assert.equal(page.approvalUnconfirmed(), true);
+  assert.equal(page.dirty, true);
+  const read = stub.query;
+  stub.query = () => { throw Error("offline"); };
+  await page.load(true);
+  assert.equal(page.loadFailed(), true);
+  assert.equal(page.nodeAction, null);
+  assert.equal(page.approvalUnconfirmed(), true);
+  stub.query = read;
+  await page.load(true);
+  assert.equal(page.approvalUnconfirmed(), false);
+  assert.equal(page.nodeAction, null);
+  assert.equal(page.flowValues[0].values[0], "changed by creator");
+  assert.deepEqual(page.nodeValues.n1, value("draft"));
+  await page.submitAction();
+  assert.equal(calls.length, 1);
+  page.openAction("approve", page.flow().nodes[0]);
+  assert.equal(page.actionMessage, "reviewed");
+  stub.mutate = () => {
+    flow.nodes[0].canEditForm = flow.nodes[0].canOperate = false;
+    flow.nodes[0].formValues = value("draft");
+    return { data: { approveApprovalFlowNode: { id: "n1" } } };
+  };
+  await page.submitAction();
+  assert.deepEqual(calls[1][1].request, { nodeId: "n1", revision: "v2", message: "reviewed", values: value("draft") });
+  assert.equal(page.dirty, false);
+});
+
+test("Approval detail guards the route and tracks only unsaved fields, action inputs and recipients", async () => {
+  const { page, value } = await approvalDetail();
+  const { canLeaveGeexEdit, cachedEditor } = loadEditor(path.join(libs, "geex-angular/src/delon/router/geex-tab.service.ts"), {
+    Injectable: () => type => type,
+  });
+  const { approvalFlowsPagesRoutes } = loadEditor(path.join(templates, "approval-flows/pages/approval-flows-pages.routes.ts"), {
+    canLeaveGeexEdit, InboxDetailPage: page.constructor,
+  });
+  const route = approvalFlowsPagesRoutes.find(entry => entry.component === page.constructor);
+  assert.equal(route.data.tab.reuse, "path");
+  assert.equal(route.canDeactivate[0], canLeaveGeexEdit);
+  const editor = cachedEditor({ componentRef: { instance: page } });
+  assert.equal(editor, page);
+  assert.equal(editor.dirty, false);
+  page.flowValues = value("updated");
+  assert.equal(editor.dirty, true);
+  page.flowValues = [...value("f"), { key: "optional", values: [] }];
+  assert.equal(editor.dirty, false);
+  page.nodeValues.n2 = value("other draft");
+  assert.equal(editor.dirty, true);
+  page.nodeValues.n2 = value("n2");
+  assert.equal(editor.dirty, false);
+  const node = page.flow().nodes[0];
+  page.setCarbonCopy(node, ["new"]);
+  assert.equal(editor.dirty, true);
+  page.setCarbonCopy(node, []);
+  assert.equal(editor.dirty, false);
+  page.openAction("approve", node);
+  assert.equal(editor.dirty, false);
+  page.actionMessage = "draft";
+  assert.equal(editor.dirty, true);
+  await page.load(true);
+  assert.equal(editor.dirty, true);
+  page.openAction("approve", page.flow().nodes[0]);
+  assert.equal(page.actionMessage, "draft");
+  page.actionMessage = "";
+  assert.equal(editor.dirty, false);
+});
+
+test("Approval leaves confirmed node values clean even if the follow-up read fails", async () => {
+  const { page, value, stub } = await approvalDetail();
+  page.nodeValues.n1 = value("changed");
+  const pending = Promise.withResolvers();
+  stub.mutate = () => pending.promise;
+  stub.query = () => { throw Error("offline"); };
+  const saving = page.saveNode(page.flow().nodes[0]);
+  assert.equal(page.saving, true);
+  pending.resolve({ data: { saveApprovalFlowNodeForm: { id: "n1" } } });
+  await saving;
+  assert.equal(page.saving, false);
+  assert.equal(page.loadFailed(), true);
+  assert.equal(page.dirty, false);
+  page.nodeValues.n2 = value("other draft");
+  assert.equal(page.dirty, true);
+});
+
 test("Approval omits unchanged form values but explicitly sends clearing", async () => {
-  const { page, calls } = await approvalDetail();
+  const { page, calls, stub } = await approvalDetail();
+  stub.mutate = (_, { request }) => ({ data: { approveApprovalFlowNode: { id: request.nodeId } } });
   const empty = page.flow().nodes[1];
   empty.formFields = [];
   empty.formValues = [];
@@ -1943,11 +2209,12 @@ test("Approval omits unchanged form values but explicitly sends clearing", async
   page.openAction("approve", page.flow().nodes[0]);
   await page.submitAction();
   page.nodeValues.n1 = [];
+  page.openAction("approve", page.flow().nodes[0]);
   await page.submitAction();
   assert.deepEqual(calls, [
-    ["approveApprovalFlowNode", { request: { nodeId: "n2", message: "" } }],
-    ["approveApprovalFlowNode", { request: { nodeId: "n1", message: "" } }],
-    ["approveApprovalFlowNode", { request: { nodeId: "n1", message: "", values: [] } }],
+    ["approveApprovalFlowNode", { request: { nodeId: "n2", revision: "v1", message: "" } }],
+    ["approveApprovalFlowNode", { request: { nodeId: "n1", revision: "v1", message: "" } }],
+    ["approveApprovalFlowNode", { request: { nodeId: "n1", revision: "v1", message: "", values: [] } }],
   ]);
 });
 
@@ -1995,7 +2262,8 @@ test("Approval refresh with a GraphQL error keeps all drafts and retries only th
 
 test("Approval discards incomplete responses and reports absence only after a successful query", async () => {
   const { page, stub } = await approvalDetail();
-  for (const response of [{ data: {} }, { data: { approvalFlowById: { id: "other" } } }, { data: { approvalFlowById: null }, error: Error() }]) {
+  for (const response of [{ data: {} }, { data: { approvalFlowById: { id: "f" } } },
+    { data: { approvalFlowById: { id: "other", revision: "v1" } } }, { data: { approvalFlowById: null }, error: Error() }]) {
     stub.query = () => response;
     await page.load(true);
     assert.equal(page.flow().id, "f");

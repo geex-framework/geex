@@ -39,8 +39,15 @@ const { EditPageLayoutComponent } = load("../layout/edit-page-layout.component.t
 
 function page(kind, invalidation, dictionary = geexI18nPacks["zh-cn"], RoutedComponent = class {}) {
   const { confirmDiscard } = load("./form-modal.ts", { escape });
+  const { injectGeexCanLeave } = load("../router/geex-tab.service.ts", {
+    Injectable: () => type => type, inject: token => token, confirmDiscard, GEEX_I18N: dictionary,
+    Router: { get url() { return instance.router.url; } },
+    ReuseTabService: { get: url => instance.reuseTabSrv?.get(url) },
+    NzModalService: { confirm: dialog => instance.nzModalSrv.confirm(dialog) },
+    NzMessageService: { info: text => instance.msgSrv.info(text) },
+  });
   const exports = load(`./routed-${kind}.component.base.ts`, {
-    RoutedComponent, ...changes, viewChild: () => () => undefined, GeexListSelection, listFilters, requireListPage, IncompleteListPageError, signal, computed, cloneDeep, confirmDiscard, isEqual, addDays, startOfDay, isRouteActive,
+    RoutedComponent, ...changes, viewChild: () => () => undefined, GeexListSelection, listFilters, requireListPage, IncompleteListPageError, signal, computed, cloneDeep, injectGeexCanLeave, isEqual, addDays, startOfDay, isRouteActive,
     Component: () => type => type, takeUntilDestroyed: () => {},
     ListInvalidation: "list", GeexTabPolicy: "policy", GEEX_I18N: "dictionary",
     inject: token => token === "dictionary" ? dictionary
@@ -706,6 +713,33 @@ it("stops bulk close on the first cancellation and keeps the remaining forms", a
   assert.equal(await tabs.closeOthers(origin, true), false);
   assert.equal(router.url, "/b");
   assert.deepEqual(reuse.items.map(item => item.url), [origin, "/b", "/c"]);
+});
+
+it("protects independent drafts on a composite page without an editor layout", async () => {
+  const { confirmDiscard } = load("./form-modal.ts", { escape });
+  const prompts = [], warnings = [];
+  const { injectGeexCanLeave, cachedEditor } = load("../router/geex-tab.service.ts", {
+    Injectable: () => type => type, inject: token => token, confirmDiscard, GEEX_I18N: geexI18nPacks["en-us"],
+    Router: { url: "/process" }, ReuseTabService: null,
+    NzModalService: { confirm: dialog => prompts.push(dialog) },
+    NzMessageService: { info: text => warnings.push(text) },
+  });
+  const detail = { dirty: false, saving: false };
+  detail.canLeave = injectGeexCanLeave(detail);
+  assert.equal(cachedEditor({ componentRef: { instance: detail } }), detail);
+  assert.equal(await detail.canLeave(), true);
+  detail.saving = true;
+  assert.equal(await detail.canLeave(), false);
+  assert.equal(warnings.length, 1);
+  detail.saving = false;
+  detail.dirty = true;
+  const pending = Promise.all([detail.canLeave(), detail.canLeave()]);
+  assert.equal(prompts.length, 1);
+  prompts[0].nzOnCancel();
+  assert.deepEqual(await pending, [false, false]);
+  const retry = detail.canLeave();
+  prompts[1].nzOnOk();
+  assert.equal(await retry, true);
 });
 
 it("only skips leave confirmation for a real switch to a reusable tab", async () => {

@@ -27,12 +27,15 @@
 - 当前激活且已开始节点的实际审批人可调用 `closeApprovalFlow(nodeId)` 关闭流程, 征询期间也可关闭. 关闭权限由节点审批人身份确定. 关闭后状态为 `Closed` 并立即归档, 保留表单/征询/日志快照, 通知显示已关闭并归档.
 - 当节点审批人执行抄送时, 消息标题应显示审批人昵称和流程名称.
 - 详情集中展示节点表单/抄送/征询和流程日志. 当前节点默认展开.
+- 当切换可复用的详情页签时, 管理端应保留流程表单/节点表单/待抄送人员和办理意见.
+- 当关闭有未提交输入的详情页签时, 管理端应先确认是否放弃这些输入.
+- 在办理请求尚未结束期间, 管理端应阻止关闭该页签.
 
 ### 提交节点表单
 
 审批人点击通过时, 客户端应只提交一次 `approveApprovalFlowNode`. 若需要同时提交表单, 则客户端应传入该节点的完整字段值. 单独保存草稿使用 `saveApprovalFlowNodeForm`, 允许暂缺必填项.
 
-升级时, 将原来的 `nodeId` 和 `message` 两个根参数移入必填的 `request` 对象. 例如 `{"request":{"nodeId":"...","message":"同意","values":[{"key":"reason","values":["已核实"]}]}}`.
+升级时, 将原来的 `nodeId` 和 `message` 两个根参数移入必填的 `request` 对象, 同时传入审批人核对的 `approvalFlowById.revision`. 例如 `{"request":{"nodeId":"...","revision":"...","message":"同意","values":[{"key":"reason","values":["已核实"]}]}}`. 将原来的 `markNodeAsViewed` 调用迁移到 `markApprovalFlowNodeViewed(nodeId)`. 标记已读后回读流程详情, 以已提交的版本展示流程并办理节点.
 
 ```graphql
 mutation ApproveNode($request: ApproveApprovalFlowNodeRequest!) {
@@ -40,13 +43,29 @@ mutation ApproveNode($request: ApproveApprovalFlowNodeRequest!) {
 }
 ```
 
+- 若省略 `revision`, 则 GraphQL 应拒绝请求. 历史流程详情的版本为 `""` 时按原值提交.
+- 若流程版本在审阅后发生变化, 则服务端应在修改表单和执行关联业务回调前拒绝审批, 返回 HTTP 409. 流程表单/节点表单/抄送等操作都可能推进版本.
+- 若审批通过的请求未得到成功确认, 则管理端应在成功回读详情前禁用再次提交. 关闭后重新打开弹窗仍需刷新.
+- 当审批人在弹窗中点击刷新时, 详情页应重新读取流程. 回读失败时可在详情页重试读取.
+- 当重新读取流程时, 详情页应保留仍可编辑的草稿.
+- 若该节点仍可办理, 则再次打开通过弹窗时应恢复审批意见. 审批人核对最新内容后再次确认才会发起新的审批请求.
 - 若省略 `values`, 则节点应使用已保存的表单.
 - 当 `values` 为 `[]` 时, 节点应按空表单校验必填字段.
 - 若显式传入 `null`, 则节点应拒绝本次审批.
 - 当审批通过时, 工作单元应在同一事务内提交最终表单和审批结果. 办理记录只为这次操作记一条通过日志, 另行保存草稿才记编辑日志.
 - 若校验或关联业务回调失败, 则工作单元应保留上次已提交的表单及办理状态.
 
-.NET 扩展调用 `await node.Approve(message, values)` 时传入 `List<ApprovalFormValue>`. 使用已有草稿时调用 `await node.Approve(message)`. 更新依赖后重新编译调用方.
+.NET 扩展将 `node.Approve(message, values)` 迁移到同一[请求契约](src/Abstractions/Requests/ApproveApprovalFlowNodeRequest.cs), 更新依赖后重新编译. 使用已保存的表单时省略 `Values`.
+
+```csharp
+await node.Approve(new ApproveApprovalFlowNodeRequest
+{
+    NodeId = node.Id,
+    Revision = reviewedFlowRevision,
+    Message = "同意",
+    Values = finalValues
+});
+```
 
 ### 编辑流程配置
 

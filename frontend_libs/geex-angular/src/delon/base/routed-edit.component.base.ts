@@ -1,9 +1,8 @@
 import { Component, inject, viewChild } from "@angular/core";
 import { acceptForm } from "../../extensions/form-changes";
 import { EditPageLayoutComponent } from "../layout/edit-page-layout.component";
-import { ListInvalidation } from "../router/geex-tab.service";
+import { injectGeexCanLeave, ListInvalidation } from "../router/geex-tab.service";
 import { GeexHint, GeexTypedFormGroup } from "../types";
-import { confirmDiscard } from "./form-modal";
 import { RoutedComponent } from "./routed.component.base";
 
 @Component({ template: "", standalone: true })
@@ -17,7 +16,7 @@ export abstract class RoutedEditComponent<
   private readonly layout = viewChild(EditPageLayoutComponent);
   private readonly lists = inject(ListInvalidation);
   private originKey?: string;
-  private confirmation?: Promise<boolean>;
+  readonly canLeave = injectGeexCanLeave(this, () => this.unsavedConfirmTitle);
 
   protected override beforeOnRouted(): void {
     // history.state belongs to a different tab if the request finishes in the background.
@@ -41,20 +40,6 @@ export abstract class RoutedEditComponent<
     return undefined;
   }
 
-  async canLeave(): Promise<boolean> {
-    const labels = this.I18N.Geex.editDraft;
-    if (this.saving) {
-      this.msgSrv.info(labels.saving);
-      return false;
-    }
-    if (!this.dirty) return true;
-    const title = this.reuseTabSrv?.get(this.router.url)?.title.text;
-    const page = title && title !== this.router.url ? title : labels.currentPage;
-    this.confirmation ??= confirmDiscard(this.nzModalSrv, labels, page, this.unsavedConfirmTitle)
-      .finally(() => this.confirmation = undefined);
-    return this.confirmation;
-  }
-
   protected get fallbackUrl(): string {
     const tree = this.router.createUrlTree([this.params().id ? "../../" : "../"], { relativeTo: this.route });
     return this.router.serializeUrl(tree);
@@ -64,8 +49,12 @@ export abstract class RoutedEditComponent<
     await this.tabs.closeCurrent({ source: this.route, fallbackUrl: this.fallbackUrl, refreshOrigin });
   }
 
-  protected async onSaved(): Promise<void> {
+  protected invalidateOrigin(): void {
     if (this.originKey) this.lists.saved.next(this.originKey);
+  }
+
+  protected async onSaved(): Promise<void> {
+    this.invalidateOrigin();
     if (!this.router.currentNavigation()) await this.close(true);
   }
 }

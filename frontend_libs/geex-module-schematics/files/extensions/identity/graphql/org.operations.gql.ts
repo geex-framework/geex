@@ -18,12 +18,20 @@ export type createOrgVariables = Types.Exact<{
 
 export type createOrgResult = { __typename?: 'Mutation', createOrg: { __typename?: 'Org', code: string, tenantCode?: string | null, name: string, orgType: Types.OrgTypeEnum, parentOrgCode: string, id: string } };
 
-export type deleteOrgVariables = Types.Exact<{
+export type orgDeletionScopeVariables = Types.Exact<{
   ids: Array<Types.Scalars['String']['input']> | Types.Scalars['String']['input'];
 }>;
 
 
-export type deleteOrgResult = { __typename?: 'Mutation', deleteOrg?: boolean | null };
+export type orgDeletionScopeResult = { __typename?: 'Query', orgDeletionScope: Array<string> };
+
+export type deleteOrgVariables = Types.Exact<{
+  ids: Array<Types.Scalars['String']['input']> | Types.Scalars['String']['input'];
+  expectedIds: Array<Types.Scalars['String']['input']> | Types.Scalars['String']['input'];
+}>;
+
+
+export type deleteOrgResult = { __typename?: 'Mutation', deleteOrg: boolean };
 
 export type OrgBrief = { __typename?: 'Org', code: string, tenantCode?: string | null, name: string, orgType: Types.OrgTypeEnum, parentOrgCode: string, id: string };
 
@@ -80,9 +88,14 @@ export const createOrg = gql`
   }
 }
     ${OrgBrief}` as unknown as DocumentNode<createOrgResult, createOrgVariables>;
+export const orgDeletionScope = gql`
+    query orgDeletionScope($ids: [String!]!) {
+  orgDeletionScope(ids: $ids)
+}
+    ` as unknown as DocumentNode<orgDeletionScopeResult, orgDeletionScopeVariables>;
 export const deleteOrg = gql`
-    mutation deleteOrg($ids: [String!]!) {
-  deleteOrg(ids: $ids)
+    mutation deleteOrg($ids: [String!]!, $expectedIds: [String!]!) {
+  deleteOrg(ids: $ids, expectedIds: $expectedIds)
 }
     ` as unknown as DocumentNode<deleteOrgResult, deleteOrgVariables>;
 export const updateOrg = gql`

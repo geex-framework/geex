@@ -16,5 +16,5 @@ export const approvalFlowsPagesRoutes: Routes = [
   { path: "edit/:id", data: { pageIcon: "edit", tab: { reuse: "path" } }, component: ApprovalFlowTemplateEditPage, canDeactivate: [canLeaveGeexEdit] },
   { path: "inbox", component: InboxListPage, resolve: { favoriteTypes: resolveFavoriteTypes } },
   { path: "inbox/:id/edit", data: { pageIcon: "edit", tab: { reuse: "path" } }, component: InboxEditPage, canDeactivate: [canLeaveGeexEdit] },
-  { path: "inbox/:id", data: { pageIcon: "file-text" }, component: InboxDetailPage, resolve: { favoriteTypes: resolveFavoriteTypes } },
+  { path: "inbox/:id", data: { pageIcon: "file-text", tab: { reuse: "path" } }, component: InboxDetailPage, canDeactivate: [canLeaveGeexEdit], resolve: { favoriteTypes: resolveFavoriteTypes } },
 ];

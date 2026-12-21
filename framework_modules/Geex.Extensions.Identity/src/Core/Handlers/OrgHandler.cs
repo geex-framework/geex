@@ -26,6 +26,7 @@ namespace Geex.Extensions.Identity.Core.Handlers
         IRequestHandler<CreateOrgRequest, IOrg>,
         IRequestHandler<UpdateOrgRequest, IOrg>,
         IRequestHandler<MoveOrgRequest, bool>,
+        IRequestHandler<DeleteOrgRequest, bool>,
         IRequestHandler<ImportOrgRequest, IEnumerable<IOrg>>,
         IRequestHandler<FixUserOrgRequest, bool>,
         IEventHandler<OrgCodeChangedEvent>,
@@ -47,6 +48,29 @@ namespace Geex.Extensions.Identity.Core.Handlers
         public virtual async Task<IQueryable<IOrg>> Handle(QueryRequest<IOrg> request, CancellationToken cancellationToken)
         {
             return Uow.Query<IOrg>().WhereIf(request.Filter != default, request.Filter);
+        }
+
+        internal static List<Org> PrepareDeletion(IUnitOfWork work, string[] ids)
+        {
+            var targets = ids.Distinct().ToArray();
+            if (targets.Length == 0 || targets.Any(string.IsNullOrWhiteSpace))
+                throw new BusinessException(GeexExceptionType.ValidationFailed, message: "请选择要删除的组织.");
+            var selected = work.Query<Org>().Where(x => targets.Contains(x.Id)).ToList();
+            if (selected.Count != targets.Length)
+                throw new BusinessException(GeexExceptionType.ValidationFailed, message: "部分组织不存在或不可访问, 请刷新后重试.");
+            return Org.LoadTrees(work, selected);
+        }
+
+        public async Task<bool> Handle(DeleteOrgRequest request, CancellationToken cancellationToken)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            if (Uow.DbContext.SupportTransaction && !Uow.DbContext.Session.IsInTransaction)
+                Uow.DbContext.Session.StartTransaction();
+            var scope = PrepareDeletion(Uow, request.Ids);
+            if (!scope.Select(org => org.Id).ToHashSet().SetEquals(request.ExpectedIds))
+                throw new BusinessException(GeexExceptionType.ValidationFailed, message: "组织删除范围已变化, 请刷新后重新确认.");
+            await Org.DeleteTreesAsync(scope, cancellationToken);
+            return true;
         }
 
         /// <summary>Handles a request</summary>
