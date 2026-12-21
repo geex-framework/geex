@@ -76,13 +76,13 @@ namespace Geex.Extensions.Messaging.Core.Handlers
                 .OrderByDescending(x => x.CreatedOn).ThenByDescending(x => x.Id);
         }
 
-        public async Task Handle(SendNotificationMessageRequest request, CancellationToken cancellationToken)
+        public Task Handle(SendNotificationMessageRequest request, CancellationToken cancellationToken)
         {
             var message = Uow.Query<Message>().First(x => x.Id == request.MessageId);
             var recipients = request.ToUserIds.Distinct().ToArray();
             // ClientNotify 将空名单视为广播, 定向消息只通知实际收件人.
-            if (recipients.Length == 0) return;
-            await message.DistributeAsync(recipients);
+            if (recipients.Length == 0) return Task.CompletedTask;
+            var deliveryIds = message.Distribute(recipients);
 
             Uow.DbContext.AfterSave(new object(), async () =>
             {
@@ -93,7 +93,7 @@ namespace Geex.Extensions.Messaging.Core.Handlers
                     var committed = await Uow.DbContext.Collection<MessageDistribution>()
                         .Find(filter.Where(TenantScope.For<MessageDistribution>(message.TenantCode))
                             & filter.Eq(row => row.MessageId, message.Id)
-                            & filter.In(row => row.ToUserId, recipients))
+                            & filter.In(row => row.Id, deliveryIds))
                         .Project(row => row.ToUserId).ToListAsync(timeout.Token);
                     if (committed.Count > 0)
                         await Uow.ClientNotify(new NewMessageClientNotify(message), timeout.Token, committed.Distinct().ToArray());
@@ -104,6 +104,7 @@ namespace Geex.Extensions.Messaging.Core.Handlers
                         exception, "Message {MessageId} saved but realtime delivery failed.", message.Id);
                 }
             });
+            return Task.CompletedTask;
         }
 
         public async Task<IMessage> Handle(CreateMessageRequest request, CancellationToken cancellationToken)

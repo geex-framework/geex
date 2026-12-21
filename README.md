@@ -52,14 +52,15 @@ v11 完整项目模板随仓库提供后端/数据访问/GraphQL/授权/管理�
 - [组织改码或移动](framework_modules/Geex.Extensions.Identity/src/Core/Entities/Org.cs)返回时, 当前工作单元内本租户成员的 `OrgCodes` 和业务实体的 `OrgCode` 已随子树更新, 由外层统一保存. 例如将 A 改为 B 后, 可直接新建 `B.child` 继承成员. 若同一工作单元又新建 A, 则分配给新 A 的记录在保存后仍属于新 A. 原来重写 `UserHandler.Handle(OrgCodeChangedEvent, CancellationToken)` 的项目需移除该重写并重新编译. 如需响应组织改码, 单独实现 `IEventHandler<OrgCodeChangedEvent>`. 成员变化的订阅使用 `UserOrgChangedEvent`.
 - [Identity](framework_modules/Geex.Extensions.Identity/src/IdentityModule.cs) 自动发现已加载模块中实现 [IOrgFilteredEntity](framework_modules/Geex.Extensions.Identity/src/Abstractions/IOrgFilteredEntity.cs) 的具体实体. 下游实体需实现 `ITenantFilteredEntity`, 提供可读写的 `string? OrgCode { get; set; }` 并重新编译. 改码时, Identity 按组织所属租户和各节点原编码精确匹配已保存及本次待保存的引用. 自定义 `OrgCodeChangedEvent` 订阅方可按需处理通知, 由 Identity 统一迁移引用.
 - 组织改码和移动需要数据库事务支持. 若匹配的业务实体缺少租户契约或无法写入目标编码, 则改码操作会立即失败并回滚. 调用方应在新工作单元中重试. 删除组织按子树当前编码检查成员和业务引用, 包括经办人不可见的历史流程和模板. 若存在引用或无法确定匹配引用的租户, 则删除会被拒绝. 已失效的历史引用需按租户和实际组织归属另行核对修正.
-- 组织单条和批量删除使用相同的[删除范围查询](framework_modules/Geex.Extensions.Identity/src/Gql/OrgQuery.cs). 先用 `orgDeletionScope(ids)` 取得含全部下级的 ID 集合, 展示实际数量. 用户确认后调用 `deleteOrg(ids, expectedIds)` 传回所选 ID 和已确认的完整集合. 若成员或引用阻止删除, 请先处理关联关系. 若范围变化, 请重新查询并确认.
-- 审批通过改用 `approveApprovalFlowNode(request: $request)`, 节点表单随审批在同一事务提交. 审批通过和编辑流程配置均须回传已审阅的流程 `revision`. 将 `markNodeAsViewed` 迁移到 `markApprovalFlowNodeViewed`, 标记后重读详情. 升级时同步[操作文档和调用方式](framework_modules/Geex.Extensions.ApprovalFlows/README.md#提交节点表单), 重新生成客户端. 使用 .NET [从模板创建流程](framework_modules/Geex.Extensions.ApprovalFlows/README.md#创建流程实例)时, 若模板缺少默认审批人, 请改用 `uow.Create(request)` 补齐后发起. 审批模板按租户和可见组织过滤, 无组织的模板在本租户共享. 模板项目的示例订单与交易按租户隔离. 升级前按实际归属为存量租户模板和业务订单补齐 `TenantCode`, 核对关联人员/流程/交易. 空租户编码归宿主.
+- 组织单条和批量删除使用相同的[删除范围查询](framework_modules/Geex.Extensions.Identity/src/Gql/OrgQuery.cs). 先用 `orgDeletionScope(ids)` 取得含全部下级的 ID 集合, 展示实际数量. 用户确认后调用 `deleteOrg(ids, expectedIds)` 传回所选 ID 和已确认的完整集合. 若成员或引用阻止删除, 请先处理关联关系. 若范围变化, 则服务端返回 409. 刷新后重新选择并确认. 组织编辑成功后清空跨页选择.
+- 组织新增持久化字段 `Revision`, 存量记录首次更新时取得版本. 组织新增成员/下级与改码/移动共用组织 ID 和版本检查. 当业务实体新建或变更非空组织归属时, 在同一工作单元中调用 `uow.RequireOrganizationReference(orgCode)`, 再写入 `OrgCode`. 该方法校验当前租户的组织并参与提交, 仅查询或预览时无需调用. 遇到冲突后请重新查询原组织, 核对 ID, 避免用复用的旧编码重试.
+- 审批通过改用 `approveApprovalFlowNode(request: $request)`, 节点表单随审批在同一事务提交. 审批通过/编辑配置/单独保存流程表单或节点表单均须回传已审阅的流程 `revision`. 两个表单操作新增必填参数 `revision: String!`. 将 `markNodeAsViewed` 迁移到 `markApprovalFlowNodeViewed`, 标记后重读详情. 升级时同步[操作文档和调用方式](framework_modules/Geex.Extensions.ApprovalFlows/README.md#提交节点表单), 重新生成客户端. 使用 .NET [从模板创建流程](framework_modules/Geex.Extensions.ApprovalFlows/README.md#创建流程实例)时, 若模板缺少默认审批人, 请改用 `uow.Create(request)` 补齐后发起. 审批模板按租户和可见组织过滤, 无组织的模板在本租户共享. 模板项目的示例订单与交易按租户隔离. 升级前按实际归属为存量租户模板和业务订单补齐 `TenantCode`, 核对关联人员/流程/交易. 空租户编码归宿主.
 
 - 从当前工作单元用 `uow.GetEnforcer()` 或在同一作用域注入 [IRbacEnforcer](framework_modules/Geex.Extensions.Authorization/src/Abstractions/IRbacEnforcer.cs). 迁移直接依赖 `TransactionalRoleAssignments` / `RbacEnforcer` 的代码和自定义实现时, 使用该接口. 单例服务需在业务作用域中解析它. `GetEnforcer()` 要求已注册授权服务.
 - 原 `SetPermissionsAsync` 改用 `await uow.Request(new AuthorizeRequest { ... })`. 用户成员关系通过 `user.AssignRoles(...)` 整体替换, 迁移 `AddRolesForUserAsync` 时先合并已有 `RoleIds`. 自定义用户实体调用同步的 `SetRoles` 替换策略关系. 这些写入由外层 `SaveChanges` 保存. 显式事务还需由所有者提交. `CasbinRule` 格式不变.
 - 角色详情和复制读取本工作单元最新的直接授权, 包括尚未保存的清空. 复制时通过 `CopyRoleRequest.New(fromRoleCode, toRoleCode, toRoleName)` 显式传目标编码. GraphQL 的 `copyRole` 要求 `toRoleCode: String!`, 调用方需补齐编码并重新生成客户端. 新角色省略名称或传 `null` 时使用源名称加 `_Copy`. 若目标已存在, 则只替换授权. `GetRolesForUser` / `GetUsersForRole` 查看当前分配, 含停用角色. 登录声明用 `GetEnabledRolesForUser`. 原 `GetImplicitPermissionsForUser` 的生效权限查询改用 `GetPermissions`. 鉴权/生效权限和声明在提交后更新, 刷新由框架负责.
 - `CasbinMongoAdapter` 与策略模型由授权模块内部管理. 迁移时移除手工调用 `Reload` / `ReloadUserRoles` 的代码. 存量主体为 `*` 的策略不再生效, 升级前请核对需要保留的权限并通过角色或用户分配. 超级管理员的判定方式不变. 用户权限详情移除 `global` 字段.
-- 用 `uow.Create(new CreateUserRequest { ... })` 创建用户, 用 `IUser.AssignRoles` / `IUser.AssignOrgs` 替换角色或组织. 移除 `UserRoleChangeRequest`. `IUser` 和 `User` 的 `RoleIds` / `OrgCodes` 为 `IReadOnlyList<string>`. 将原来的直接改集合或 `AddOrg` 调用改为 `user.AssignOrgs(user.OrgCodes.Append(code))`, 清空传 `[]`. 实体按用户租户校验关系, BSON 数组和 GraphQL 列表形状不变. 新增子组织会继承父组织的成员, 已有组织不回填. 同批导入按层级处理, 按输入顺序返回. 新建和改值时对同租户手机号/邮箱做业务预检, 并发请求仍可能写入重复值.
+- 用 `uow.Create(new CreateUserRequest { ... })` 创建用户, 用 `IUser.AssignRoles` / `IUser.AssignOrgs` 替换角色或组织. 移除 `UserRoleChangeRequest`. `IUser` 和 `User` 的 `RoleIds` / `OrgCodes` 为 `IReadOnlyList<string>`. 将原来的直接改集合或 `AddOrg` 调用改为 `user.AssignOrgs(user.OrgCodes.Append(code))`, 清空传 `[]`. 实体按用户租户校验关系, BSON 数组和 GraphQL 列表形状不变. 新增子组织会继承父组织的成员, 已有组织不回填. 同批导入按层级处理, 按输入顺序返回. 手机号/邮箱使用同租户部分唯一索引, 升级前完成[联系方式和消息投递升级检查](#联系方式和消息投递升级检查).
 - [组织管理](frontend_libs/geex-module-schematics/files/extensions/identity/pages/org/list.page.ts)通过弹窗的回车或保存按钮提交一次. 服务端确认后弹窗关闭, 列表刷新并同步组织和用户缓存. 若出现缓存提示, 点击"重新刷新缓存"即可更新选择器数据. 已安装模块需同步弹窗/列表及中英文词典.
 - 升级前先完成[角色编码升级检查](#角色编码升级检查). 创建角色改用 `uow.Create`. 创建/编辑/复制新角色时, 角色名称和编码都必须包含非空白字符. 编辑时省略的字段保留原值. 存量数据不自动改写, 若名称或编码为空白, 请在下次保存时一并修正. 当角色表单同时保存授权时, 在创建或编辑输入的 `allowedPermissions` 中提交权限, 省略表示保持原授权. 内置角色允许调整授权/成员/默认角色. 复制权限到现有角色需要复制与授权权限, 复制为新角色还需要创建权限.
 - GraphQL 沿用 `createTenant`. 将 `allowedPermissions` 从 `initialization` 移至请求顶层. 使用 `uow.Create(CreateTenantRequest)` 创建含静态 `admin` 和 `user` 的租户, 同时初始化管理员和组织时使用 `uow.Request(new ProvisionTenantRequest(tenant, initialization))`. 创建租户及保存权限上限需要支持事务的 MongoDB. 自定义 `ITenant` 实现需提供 `IRevisioned.Revision` 和可空的 `string[]? PermissionLimit`. 未配置的存量租户保留 `null`, 空数组会关闭所有受控业务权限.
@@ -67,8 +68,8 @@ v11 完整项目模板随仓库提供后端/数据访问/GraphQL/授权/管理�
 - 角色编辑器通过 `roleAssignablePermissions` 读取可分配项. 模板与 Platform 已移除 `AppPermissions` 设置, 数据库旧值保留且不参与读取. 请按目标宿主 Schema 重新生成客户端.
 - 将挂接时的实体校验迁移到 `SaveChanges`. 工作单元异步调用 `IEntity.Validate` 检查最终状态. 即时业务限制放在构造函数或实体方法中. 使用接口挂接实体时, 创建事件按 `Entity<T>` 的实体类型订阅.
 - 单项删除调用实体的 `DeleteAsync`, 批量入口采用 `IHasDeleteMutation<T>` 或 `uow.DeleteAsync<T>(ids)`. 若选择中有缺失或不可见记录, 则服务端应拒绝整批操作. 附件和审计日志删除统一传入 `ids`. 需要多文档原子性时使用支持事务的 MongoDB.
-- 消息正文和投递均按 `TenantCode` 过滤. 空编码归宿主. 若历史记录实际属于业务租户, 则升级前应核实并补齐正文和投递的租户编码. 调用 `Message.DeleteAsync` 时会一并清理投递.
-- [支付与退款](frontend_libs/geex-extensions-payments/README.md)的明确拒绝返回 `Failed` 记录. 退款同步改用 `syncPaymentRefund(row.refundRequestNo, row.id)`. 收到未知结果时沿用原号核实.
+- 消息正文和投递均按 `TenantCode` 过滤. 空编码归宿主. 若历史记录实际属于业务租户, 则升级前应核实并补齐正文和投递的租户编码. 调用 `Message.DeleteAsync` 时会一并清理投递. 同一消息与收件人只保留一条投递. 升级前按[投递检查](#联系方式和消息投递升级检查)消歧. 并发首投沿用已提交的已读状态, 主动重发将原投递置为未读.
+- [支付与退款](frontend_libs/geex-extensions-payments/README.md)的明确拒绝返回 `Failed` 记录. 退款同步改用 `syncPaymentRefund(row.refundRequestNo, row.id)`. 收到未知结果时沿用原号核实. 若不同号的申请竞争同一支付版本, 则后提交的申请返回 409, 不调用退款渠道. 重新查询可退余额后由操作人填写金额.
 - [任务执行历史](framework_modules/Geex.Extensions.BackgroundJob/README.md#查询状态和执行历史)通过 `jobState` 的 `items.executionHistories` 查询.
 
 - 自定义模块的选项类由 `GeexModuleOptions<TModule>` 改为继承 `GeexModuleOptions` 并提供公开无参构造. 在 `GeexModule<TModule, TModuleOptions>` 中指定选项类型, 通过 `BindSection` 指定配置节, 默认使用选项类型名. 将服务注册移入 `ConfigureModuleServices`, 自定义初始化钩子通过 `IsModuleEnabled` 判断是否执行. 备份定时开关迁移到 `BackupsModuleOptions.AutomaticEnabled`. [模块配置](https://docs.geexcode.com/docs/main/advanced/extensions/intro#module-activation)
@@ -92,6 +93,33 @@ v11 完整项目模板随仓库提供后端/数据访问/GraphQL/授权/管理�
 - 泛型校验按输入的实际数值类型或列表元素类型绑定. 省略可选参数时采用规则工厂的默认值. 例如 `[Validate(nameof(ValidateRule.Range), [1, 10])]` 可分别校验整数和小数. `ValidateRule.ChinesePhone()` 与 `ChinesePhoneNumberType` 都要求 11 位 ASCII 数字和有效号段.
 - `GEEX011` 以 Info 提示直接使用 `Optional<T>.Value` 覆盖属性的写法. CodeFix 加上 `HasValue` 条件, 显式置空的校验仍由业务操作处理.
 - MediatX 用法提示 `GEEX001`/`GEEX002` 默认为 Info. 校验规则名为 `GEEX008`, 权限格式/权限声明为 `GEEX009`/`GEEX010`. 对诊断编号有显式配置的项目需同步核对.
+
+### 联系方式和消息投递升级检查
+
+在启用 V11 前暂停相关写入. 在每个目标库运行以下只读检查. `TenantCode` 缺失/`null`/空串先按宿主一起查重. 投递按租户/消息 ID/收件人 ID 查重.
+
+```javascript
+for (const field of ["PhoneNumber", "Email"]) {
+  db.User.aggregate([
+    { $match: { [field]: { $gt: "" } } },
+    { $group: { _id: { tenant: { $ifNull: ["$TenantCode", ""] }, value: "$" + field },
+                ids: { $push: "$_id" }, count: { $sum: 1 } } },
+    { $match: { count: { $gt: 1 } } }
+  ]).forEach(printjson)
+}
+db.User.countDocuments({ TenantCode: null })
+db.MessageDistribution.countDocuments({ TenantCode: null })
+db.MessageDistribution.aggregate([
+  { $group: { _id: { tenant: { $ifNull: ["$TenantCode", ""] }, message: "$MessageId", recipient: "$ToUserId" },
+              ids: { $push: "$_id" }, count: { $sum: 1 } } },
+  { $match: { count: { $gt: 1 } } }
+])
+```
+
+1. 核对用户的真实租户. 为业务租户用户补齐正确编码, 将确认属于宿主的用户的 `TenantCode` 统一为 `""`. 若仍有缺失或 `null`, 则 Identity 拒绝启动.
+2. 按用户 ID 核对重复的手机号/邮箱及找回账号的归属. 更正错误值, 无有效联系方式时保存 `null`. 不同租户可以使用相同联系方式.
+3. 对照正文和收件人核实投递归属, 补齐业务租户编码, 将确认属于宿主的投递的 `TenantCode` 统一为 `""`. 若仍有缺失或 `null`, 则 Messaging 拒绝启动. 根据实际发送与阅读记录确认应保留的投递 ID 和已读状态, 处理相关引用后再合并. 升级过程不会自动选择保留哪条记录.
+4. 重跑检查, 确认计数为零且聚合无结果. 启动后通过 `db.User.getIndexes()` 核实 `TenantCode_1_PhoneNumber_1` / `TenantCode_1_Email_1` 均为带对应字段 `$gt: ""` 条件的唯一索引. 通过 `db.MessageDistribution.getIndexes()` 核实 `TenantCode_1_MessageId_1_ToUserId_1` 为唯一索引. 若索引创建失败, 则应在恢复写入前排除重号并重新验证.
 
 ### 角色编码升级检查
 

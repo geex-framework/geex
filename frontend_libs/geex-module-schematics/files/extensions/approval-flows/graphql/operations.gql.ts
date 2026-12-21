@@ -128,6 +128,7 @@ export type approvalFlowByEntityResult = { __typename?: 'Query', approvalFlowByE
 
 export type saveApprovalFlowFormVariables = Types.Exact<{
   id: Types.Scalars['String']['input'];
+  revision: Types.Scalars['String']['input'];
   values: Array<Types.ApprovalFormValueInput> | Types.ApprovalFormValueInput;
 }>;
 
@@ -136,6 +137,7 @@ export type saveApprovalFlowFormResult = { __typename?: 'Mutation', saveApproval
 
 export type saveApprovalFlowNodeFormVariables = Types.Exact<{
   nodeId: Types.Scalars['String']['input'];
+  revision: Types.Scalars['String']['input'];
   values: Array<Types.ApprovalFormValueInput> | Types.ApprovalFormValueInput;
 }>;
 
@@ -493,15 +495,15 @@ export const approvalFlowByEntity = gql`
 }
     ` as unknown as DocumentNode<approvalFlowByEntityResult, approvalFlowByEntityVariables>;
 export const saveApprovalFlowForm = gql`
-    mutation saveApprovalFlowForm($id: String!, $values: [ApprovalFormValueInput!]!) {
-  saveApprovalFlowForm(id: $id, values: $values) {
+    mutation saveApprovalFlowForm($id: String!, $revision: String!, $values: [ApprovalFormValueInput!]!) {
+  saveApprovalFlowForm(id: $id, revision: $revision, values: $values) {
     id
   }
 }
     ` as unknown as DocumentNode<saveApprovalFlowFormResult, saveApprovalFlowFormVariables>;
 export const saveApprovalFlowNodeForm = gql`
-    mutation saveApprovalFlowNodeForm($nodeId: String!, $values: [ApprovalFormValueInput!]!) {
-  saveApprovalFlowNodeForm(nodeId: $nodeId, values: $values) {
+    mutation saveApprovalFlowNodeForm($nodeId: String!, $revision: String!, $values: [ApprovalFormValueInput!]!) {
+  saveApprovalFlowNodeForm(nodeId: $nodeId, revision: $revision, values: $values) {
     id
   }
 }

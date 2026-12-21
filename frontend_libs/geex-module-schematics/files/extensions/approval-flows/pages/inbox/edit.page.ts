@@ -131,7 +131,7 @@ export class InboxEditPage extends RoutedEditComponent {
     if (!current?.revision || !current.canEdit || !current.canEditForm ||
       !isEqual(this.savedConfiguration, configuration(current.name, current.description ?? "",
         [...current.nodes].sort((a, b) => a.index - b.index)))) {
-      this.msgSrv.error(this.I18N.Geex.http.status[409]);
+      if (await this.mutation.confirmRefresh() && this.flow === flow) await this.onRouted(this.params());
       return;
     }
     this.flow = current;
@@ -155,7 +155,10 @@ export class InboxEditPage extends RoutedEditComponent {
       editApprovalFlow,
       { request: { id, revision, ...updated } },
       data => data.editApprovalFlow?.id === id,
-    ))) return false;
+    ))) {
+      if (this.mutation.conflicted && await this.mutation.confirmRefresh() && this.id === id) await this.onRouted(this.params());
+      return false;
+    }
     if (this.flow.id === id) {
       this.savedConfiguration = updated;
       this.flow = { ...this.flow, name: value.name };

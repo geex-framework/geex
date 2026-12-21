@@ -165,6 +165,8 @@ interface GeexTypedFormGroup<TValue> extends TypedFormGroup<TValue> {
 /** Compare only editable fields, after converting widget values to their API representation. */
 declare function changedFields<T extends object>(original: Partial<T>, current: T): Partial<T>;
 
+/** HTTP and GraphQL can both report a rejected write or a stale preview. */
+declare function isGeexConflict(error: unknown): boolean;
 /** One instance per form or independent action. The caller defines what confirms the business operation. */
 declare class GeexMutation {
     private readonly I18N;
@@ -172,11 +174,15 @@ declare class GeexMutation {
     private readonly message;
     private readonly busy;
     readonly pending: _angular_core.Signal<boolean>;
+    private conflict;
+    /** Only a rejected write can be refreshed safely. A timeout leaves the outcome unknown. */
+    get conflicted(): boolean;
     run<TData, TVariables extends OperationVariables>(mutation: TypedDocumentNode<TData, TVariables>, variables: NoInfer<TVariables>, confirmed: (data: NonNullable<Apollo.MutateResult<TData>["data"]>) => boolean): Promise<NonNullable<Apollo.MutateResult<TData>["data"]> | undefined>;
     run<T>(execute: () => Promise<T>, confirmed: (value: NonNullable<T>) => boolean): Promise<NonNullable<T> | undefined>;
     private execute;
     private confirming;
     private readonly modal;
+    confirmRefresh(content?: string): Promise<boolean>;
     openForm({ form, submit, ...options }: Pick<ModalOptions, "nzTitle" | "nzContent" | "nzOkText" | "nzCancelText"> & {
         form?: AbstractControl;
         submit: () => Promise<boolean>;
@@ -335,6 +341,12 @@ declare const geexI18nPacks: {
             };
             mutation: {
                 unconfirmed: string;
+                conflictTitle: string;
+                conflictMessage: string;
+                draftChanged: string;
+                selectionChanged: string;
+                keepDraft: string;
+                refreshData: string;
                 missingId: string;
                 selectOne: string;
                 confirmDelete: string;
@@ -414,6 +426,12 @@ declare const geexI18nPacks: {
             };
             mutation: {
                 unconfirmed: string;
+                conflictTitle: string;
+                conflictMessage: string;
+                draftChanged: string;
+                selectionChanged: string;
+                keepDraft: string;
+                refreshData: string;
                 missingId: string;
                 selectOne: string;
                 confirmDelete: string;
@@ -1531,6 +1549,6 @@ declare function bindGeexGlobal(): void;
 
 declare const exports$1: Record<string, any>;
 
-export { BusinessComponentBase, DebuggerBlockerService, DetailPageLayoutComponent, EditPageLayoutComponent, ExtensionModule, GEEX_AFTER_LOGIN_NAVIGATE, GEEX_API_BASE_URL, GEEX_APOLLO_CACHE, GEEX_APOLLO_TYPE_POLICY_CONTRIBUTIONS, GEEX_APP_MENU_SETTING, GEEX_APP_NAME_SETTING, GEEX_APP_PERMISSION, GEEX_BLOCK_DEBUGGER, GEEX_CANCEL_AUTHENTICATION_DOCUMENT, GEEX_DEFAULT_HTTP_STATUS_MESSAGES, GEEX_DEFAULT_MENUS, GEEX_EXCEPTION_403_PROFILE_LABEL, GEEX_EXCEPTION_403_PROFILE_PATH, GEEX_EXCEPTION_500_PATH, GEEX_EXCEPTION_LOGIN_PATH, GEEX_HTTP_STATUS_MESSAGES, GEEX_I18N, GEEX_I18N_PACKS, GEEX_I18N_SERVICE, GEEX_LOCALIZATION_DATA_SETTING, GEEX_LOCALIZATION_LANGUAGE_SETTING, GEEX_LOGIN_PATH, GEEX_MENU_CONTRIBUTIONS, GEEX_MOBILE_PATH_SUFFIX, GEEX_MODULE_CONTRIBUTIONS, GEEX_PROFILE_LABEL, GEEX_PROFILE_PATH, GEEX_SESSION_TERMINATED_COPY, GEEX_STARTUP_OPTIONS, GEEX_SUPER_ADMIN_USER_ID, GEEX_TAB_DEFAULTS, Geex, GeexAuthLogout, GeexFilterBarComponent, GeexHttpInterceptor, GeexI18nService, GeexListSelection, GeexMutation, GeexPageHeaderComponent, GeexReuseTabService, GeexReuseTabStrategy, GeexRouter, GeexStartupService, GeexSubscriptionConnection, GeexTabMenuDirective, GeexTabPolicy, GeexTabService, GeexTabsDirective, GeexTranslateLoader, I18N, ListPageLayoutComponent, ListPageParams, ModalComponentBase, RoutedComponent, RoutedEditComponent, RoutedListComponent, SILENT_REQUEST, SilentApollo, TreeTableComponentBase, applyEnvironmentOverrides, assert, assertIsArray, assertIsDefined, assertIsNotArray, bindGeexGlobal, canLeaveGeexEdit, cancelAuthenticationMutation, changedFields, computedAsync, configGeex, createGeexGraphqlErrorLink, createGeexHttpApolloOptions, createGeexInMemoryCache, createGeexSilentContextLink, createGeexUploadHttpLink, createGeexUriLink, createGeexWsApolloOptions, createUiModule, deepProxy, deepSignal, extract, geex, geexApolloDefaultOptions, geexDefaultTypePolicies, geexTabKey, geexTabPath, guardedSignal, injectGeexCanLeave, isGeexSilentOperation, isRecord, loadEnvironmentOverrides, loadXlsx, mergeGeexI18nPacks, passwordDigest, provideGeexApollo, provideGeexApolloTypePolicies, provideGeexCommon, provideGeexDelonBase, provideGeexExtensions, provideGeexHttp, provideGeexI18n, provideGeexMenus, provideGeexModuleContribution, provideGeexStartup, requireListPage, exports$1 as rison };
+export { BusinessComponentBase, DebuggerBlockerService, DetailPageLayoutComponent, EditPageLayoutComponent, ExtensionModule, GEEX_AFTER_LOGIN_NAVIGATE, GEEX_API_BASE_URL, GEEX_APOLLO_CACHE, GEEX_APOLLO_TYPE_POLICY_CONTRIBUTIONS, GEEX_APP_MENU_SETTING, GEEX_APP_NAME_SETTING, GEEX_APP_PERMISSION, GEEX_BLOCK_DEBUGGER, GEEX_CANCEL_AUTHENTICATION_DOCUMENT, GEEX_DEFAULT_HTTP_STATUS_MESSAGES, GEEX_DEFAULT_MENUS, GEEX_EXCEPTION_403_PROFILE_LABEL, GEEX_EXCEPTION_403_PROFILE_PATH, GEEX_EXCEPTION_500_PATH, GEEX_EXCEPTION_LOGIN_PATH, GEEX_HTTP_STATUS_MESSAGES, GEEX_I18N, GEEX_I18N_PACKS, GEEX_I18N_SERVICE, GEEX_LOCALIZATION_DATA_SETTING, GEEX_LOCALIZATION_LANGUAGE_SETTING, GEEX_LOGIN_PATH, GEEX_MENU_CONTRIBUTIONS, GEEX_MOBILE_PATH_SUFFIX, GEEX_MODULE_CONTRIBUTIONS, GEEX_PROFILE_LABEL, GEEX_PROFILE_PATH, GEEX_SESSION_TERMINATED_COPY, GEEX_STARTUP_OPTIONS, GEEX_SUPER_ADMIN_USER_ID, GEEX_TAB_DEFAULTS, Geex, GeexAuthLogout, GeexFilterBarComponent, GeexHttpInterceptor, GeexI18nService, GeexListSelection, GeexMutation, GeexPageHeaderComponent, GeexReuseTabService, GeexReuseTabStrategy, GeexRouter, GeexStartupService, GeexSubscriptionConnection, GeexTabMenuDirective, GeexTabPolicy, GeexTabService, GeexTabsDirective, GeexTranslateLoader, I18N, ListPageLayoutComponent, ListPageParams, ModalComponentBase, RoutedComponent, RoutedEditComponent, RoutedListComponent, SILENT_REQUEST, SilentApollo, TreeTableComponentBase, applyEnvironmentOverrides, assert, assertIsArray, assertIsDefined, assertIsNotArray, bindGeexGlobal, canLeaveGeexEdit, cancelAuthenticationMutation, changedFields, computedAsync, configGeex, createGeexGraphqlErrorLink, createGeexHttpApolloOptions, createGeexInMemoryCache, createGeexSilentContextLink, createGeexUploadHttpLink, createGeexUriLink, createGeexWsApolloOptions, createUiModule, deepProxy, deepSignal, extract, geex, geexApolloDefaultOptions, geexDefaultTypePolicies, geexTabKey, geexTabPath, guardedSignal, injectGeexCanLeave, isGeexConflict, isGeexSilentOperation, isRecord, loadEnvironmentOverrides, loadXlsx, mergeGeexI18nPacks, passwordDigest, provideGeexApollo, provideGeexApolloTypePolicies, provideGeexCommon, provideGeexDelonBase, provideGeexExtensions, provideGeexHttp, provideGeexI18n, provideGeexMenus, provideGeexModuleContribution, provideGeexStartup, requireListPage, exports$1 as rison };
 export type { DeepSignal, GeexApolloCacheOptions, GeexApolloLinkOptions, GeexApolloTypePolicyContribution, GeexAppPermission, GeexCloseTabOptions, GeexDelonProvideOptions, GeexEnvironmentOverridesOptions, GeexExtensions, GeexGraphqlErrorHandler, GeexHint, GeexHttpProvideOptions, GeexI18n, GeexI18nProvideOptions, GeexListPage, GeexMenuContribution, GeexMenuContributionContext, GeexMenuItem, GeexModule, GeexModuleContribution, GeexModuleContributionContext, GeexModuleMap, GeexModules, GeexOverrides, GeexReuseTabOptions, GeexSessionTerminatedCopy, GeexStartupI18nAdapter, GeexStartupOptions, GeexTabCached, GeexTabDefaults, GeexTabOptions, GeexTabReuse, GeexTypePolicies, GeexTypedFormGroup, IdentityClaims, LangObject, PropertyAccessType, ProvideGeexApolloOptions, RouteParams, RouteParamsMappings, SubscriptionConnectionState, UiModule, WritableDeepSignal };
 //# sourceMappingURL=index.d.ts.map

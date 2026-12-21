@@ -57,7 +57,7 @@ namespace Geex.Extensions.Identity.Core.Handlers
                 throw new BusinessException(GeexExceptionType.ValidationFailed, message: "请选择要删除的组织.");
             var selected = work.Query<Org>().Where(x => targets.Contains(x.Id)).ToList();
             if (selected.Count != targets.Length)
-                throw new BusinessException(GeexExceptionType.ValidationFailed, message: "部分组织不存在或不可访问, 请刷新后重试.");
+                throw new BusinessException(GeexExceptionType.Conflict, message: "部分组织不存在或不可访问, 请刷新后重试.");
             return Org.LoadTrees(work, selected);
         }
 
@@ -68,7 +68,7 @@ namespace Geex.Extensions.Identity.Core.Handlers
                 Uow.DbContext.Session.StartTransaction();
             var scope = PrepareDeletion(Uow, request.Ids);
             if (!scope.Select(org => org.Id).ToHashSet().SetEquals(request.ExpectedIds))
-                throw new BusinessException(GeexExceptionType.ValidationFailed, message: "组织删除范围已变化, 请刷新后重新确认.");
+                throw new BusinessException(GeexExceptionType.Conflict, message: "组织删除范围已变化, 请刷新后重新确认.");
             await Org.DeleteTreesAsync(scope, cancellationToken);
             return true;
         }
@@ -117,6 +117,7 @@ namespace Geex.Extensions.Identity.Core.Handlers
                 [] when !orgs.Any() => Org.Create(Uow, tenant, Org.DefaultRootCode, "公司总部", OrgTypeEnum.Default),
                 _ => throw new BusinessException(GeexExceptionType.ValidationFailed, message: "当前租户无法确定唯一根组织, 请先核对组织结构.")
             };
+            root.MarkRevisionChanged();
             foreach (var user in users)
             {
                 cancellationToken.ThrowIfCancellationRequested();

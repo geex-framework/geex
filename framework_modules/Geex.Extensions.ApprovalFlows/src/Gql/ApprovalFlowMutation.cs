@@ -135,17 +135,17 @@ public class ApprovalFlowMutation : MutationExtension<ApprovalFlowMutation>, IHa
         return entity;
     }
 
-    public ApprovalFlow SaveApprovalFlowForm(string id, List<ApprovalFormValue> values)
+    public ApprovalFlow SaveApprovalFlowForm(string id, string revision, List<ApprovalFormValue> values)
     {
         var flow = _uow.Query<ApprovalFlow>().GetById(id);
-        flow.SaveForm(values);
+        flow.SaveForm(revision, values);
         return flow;
     }
 
-    public ApprovalFlowNode SaveApprovalFlowNodeForm(string nodeId, List<ApprovalFormValue> values)
+    public ApprovalFlowNode SaveApprovalFlowNodeForm(string nodeId, string revision, List<ApprovalFormValue> values)
     {
         var node = _uow.Query<ApprovalFlowNode>().GetById(nodeId);
-        node.SaveForm(values);
+        node.SaveForm(revision, values);
         return node;
     }
 

@@ -190,12 +190,12 @@ query approvalFlowByEntity($entityType: ApprovalFlowAssociatedEntityType!, $enti
   approvalFlowByEntity(entityType: $entityType, entityId: $entityId) { id name status activeIndex }
 }
 
-mutation saveApprovalFlowForm($id: String!, $values: [ApprovalFormValueInput!]!) {
-  saveApprovalFlowForm(id: $id, values: $values) { id }
+mutation saveApprovalFlowForm($id: String!, $revision: String!, $values: [ApprovalFormValueInput!]!) {
+  saveApprovalFlowForm(id: $id, revision: $revision, values: $values) { id }
 }
 
-mutation saveApprovalFlowNodeForm($nodeId: String!, $values: [ApprovalFormValueInput!]!) {
-  saveApprovalFlowNodeForm(nodeId: $nodeId, values: $values) { id }
+mutation saveApprovalFlowNodeForm($nodeId: String!, $revision: String!, $values: [ApprovalFormValueInput!]!) {
+  saveApprovalFlowNodeForm(nodeId: $nodeId, revision: $revision, values: $values) { id }
 }
 
 mutation consultApprovalFlowNodeUsers($nodeId: String!, $userIds: [String!]!, $message: String!) {

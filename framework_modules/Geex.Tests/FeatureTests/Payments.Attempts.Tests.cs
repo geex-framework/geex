@@ -536,6 +536,38 @@ public partial class PaymentsLifecycleTests
     }
 
     [Fact]
+    public async Task ConcurrentRefundMustBeReviewedEvenWhenBothAmountsWouldFit()
+    {
+        var clientSn = await Paid();
+        var winner = new Channel();
+        var request = new CreatePaymentRefundRequest { ClientSn = clientSn, RefundRequestNo = NextNo(), Amount = 2m };
+        var competing = request with { RefundRequestNo = NextNo() };
+        var second = new Channel { BeforeReserve = () => Refund(competing, winner) };
+
+        var conflict = await Should.ThrowAsync<BusinessException>(() => Refund(request, second));
+        conflict.ExceptionCode.ShouldBe(GeexExceptionType.Conflict.Value);
+        winner.Refunds.ShouldBe(1);
+        second.Refunds.ShouldBe(0);
+        (await Read(clientSn)).RemainingRefundableAmount.ShouldBe(8m);
+        await Refund(request, winner);
+        winner.Refunds.ShouldBe(2);
+        (await Read(clientSn)).RemainingRefundableAmount.ShouldBe(6m);
+    }
+
+    [Fact]
+    public async Task RefundAgainstAnAlreadyReducedBalanceReturnsConflictBeforeTheProvider()
+    {
+        var clientSn = await Paid();
+        var channel = new Channel();
+        var request = new CreatePaymentRefundRequest { ClientSn = clientSn, RefundRequestNo = NextNo(), Amount = 7m };
+        await Refund(request, channel);
+        var conflict = await Should.ThrowAsync<BusinessException>(() => Refund(request with { RefundRequestNo = NextNo() }, channel));
+        conflict.ExceptionCode.ShouldBe(GeexExceptionType.Conflict.Value);
+        channel.Refunds.ShouldBe(1);
+        (await Read(clientSn)).RemainingRefundableAmount.ShouldBe(3m);
+    }
+
+    [Fact]
     public async Task CompetingRefundsCannotExceedAvailableBalance()
     {
         var clientSn = await Paid();
@@ -549,6 +581,7 @@ public partial class PaymentsLifecycleTests
             }
             catch (BusinessException ex)
             {
+                ex.ExceptionCode.ShouldBe(GeexExceptionType.Conflict.Value);
                 ex.Message.ShouldContain("剩余可退金额");
                 return false;
             }

@@ -258,6 +258,7 @@ test("a failed or conflicting read keeps the created record and form values for 
   form.controls.name.value = "Next edit";
   page.msgSrv.error = text => messages.push(text);
   page.mutation.run = async (op, { request }) => { writes.push([op, request.revision]); };
+  page.mutation.confirmRefresh = async () => { messages.push("Conflict"); return false; };
   const current = { ...saved, revision: "r1" };
   for (const item of [new Error("forbidden"), null, saved, { ...current, code: "B" }, { ...current, amount: 0 }]) {
     page.apollo.query = () => ({ firstValuePromise: async () => {
@@ -274,6 +275,17 @@ test("a failed or conflicting read keeps the created record and form values for 
   page.apollo.query = () => ({ firstValuePromise: async () => ({ data: { productById: current } }) });
   await saveRecord(page);
   assert.deepEqual(writes, [["edit", "r1"]]);
+  page.mutation.conflicted = true;
+  page.mutation.confirmRefresh = async () => true;
+  page.apollo.query = () => ({ firstValuePromise: async () => { throw Error("offline"); } });
+  await saveRecord(page);
+  assert.equal(page.entityForm, form);
+  assert.equal(form.controls.name.value, "Next edit");
+  page.apollo.query = () => ({ firstValuePromise: async () => ({ data: { productById: { ...current, name: "Remote", revision: "r2" } } }) });
+  await saveRecord(page);
+  assert.equal(page.entityForm.controls.name.value, "Remote");
+  assert.equal(page.entity.revision, "r2");
+  assert.deepEqual(writes, [["edit", "r1"], ["edit", "r1"], ["edit", "r1"]]);
 });
 
 test("keeps text search distinct from zero and false in direct links and older filter sections", async () => {

@@ -57,6 +57,7 @@ public partial class ApprovalFlowTemplate : Entity<ApprovalFlowTemplate>, ITenan
         ApprovalFormValidation.Users(work, users, orgCode);
         ApprovalFormValidation.Definitions(data.FormFields);
         var nodes = data.ApprovalFlowNodeTemplates.Select((x, i) => new ApprovalFlowNodeTemplate(x, i)).ToList();
+        if (orgCode != null && orgCode != OrgCode) work.RequireOrganizationReference(orgCode);
 
         Tags = data.Tags.Distinct().ToList();
         FormFields = data.FormFields.Select(x => x.Copy()).ToList();

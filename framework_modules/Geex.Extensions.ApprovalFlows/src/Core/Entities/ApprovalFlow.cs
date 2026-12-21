@@ -98,6 +98,7 @@ public partial class ApprovalFlow : Entity<ApprovalFlow>, ITenantFilteredEntity,
         var recipients = nodes.SelectMany(x => x.CarbonCopyUserIds)
             .Where(id => !string.IsNullOrWhiteSpace(id)).Distinct().ToList();
         ApprovalFormValidation.Users(uow, approvers.Concat(recipients).Append(CreatorUserId), OrgCode);
+        if (!string.IsNullOrEmpty(OrgCode)) uow.RequireOrganizationReference(OrgCode);
 
         // 校验通过后再挂接, 避免调用方捕获异常后提交残缺的流程.
         uow.Attach(this);
@@ -230,8 +231,9 @@ public partial class ApprovalFlow : Entity<ApprovalFlow>, ITenantFilteredEntity,
     public bool CanEditForm => Status == ApprovalFlowStatus.Processing && !string.IsNullOrWhiteSpace(CreatorUserId)
         && CreatorUserId == ServiceProvider.GetRequiredService<ICurrentUser>().UserId;
 
-    public void SaveForm(List<ApprovalFormValue> values)
+    public void SaveForm(string revision, List<ApprovalFormValue> values)
     {
+        RequireRevision(revision);
         if (!CanEditForm) throw new UserFriendlyException("仅流程发起人可在办理期间修改流程表单.");
         var validated = ApprovalFormValidation.Values(FormFields, values, true);
         ApprovalFormValidation.References(Uow, FormFields, validated);

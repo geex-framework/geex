@@ -20,6 +20,37 @@ public sealed class FixedOrgRecord : Entity<FixedOrgRecord>, ITenantFilteredEnti
 public sealed partial class ApprovalFlowLifecycleTests
 {
     [Fact]
+    public async Task Pending_template_cannot_follow_a_reused_organization_code()
+    {
+        var code = "org_" + ObjectId.GenerateNewId();
+        using var scope = RootService.CreateScope();
+        var work = scope.ServiceProvider.GetRequiredService<IUnitOfWork>();
+        var original = await work.Request(CreateOrgRequest.New(code, "原组织", OrgTypeEnum.Default));
+        var owner = work.Create(new CreateUserRequest { Username = code, Password = "Password123!", OrgCodes = [code] });
+        await work.SaveChanges();
+        using var editing = RootService.CreateScope();
+        var pending = editing.ServiceProvider.GetRequiredService<IUnitOfWork>();
+        var actor = (CurrentUser)editing.ServiceProvider.GetRequiredService<ICurrentUser>();
+        using var writer = actor.Change(owner.Id);
+        actor._claimsIdentity = new([new(GeexClaimType._Org, code)], "Test");
+        var template = pending.Create(new CreateApprovalFlowTemplateRequest
+        {
+            Name = "Review", Description = "Review", OrgCode = code,
+            ApprovalFlowNodeTemplates = [new() { Name = "Review", AuditUserId = owner.Id }]
+        });
+        original.SetCode(code + "_renamed");
+        await work.SaveChanges();
+        await work.Request(CreateOrgRequest.New(code, "新组织", OrgTypeEnum.Default));
+        await work.SaveChanges();
+
+        await Assert.ThrowsAsync<global::MongoDB.Entities.Exceptions.RevisionConflictException>(() => pending.SaveChanges());
+        using var read = RootService.CreateScope();
+        var saved = read.ServiceProvider.GetRequiredService<IUnitOfWork>();
+        using var visible = saved.DbContext.DisableDataFilters(typeof(IOrgFilteredEntity));
+        Assert.False(saved.Query<ApprovalFlowTemplate>().Any(x => x.Id == template.Id));
+    }
+
+    [Fact]
     public async Task Reusing_org_code_keeps_each_pending_template_with_its_original_organization()
     {
         var code = "reuse_" + ObjectId.GenerateNewId();

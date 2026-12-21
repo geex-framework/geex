@@ -12,6 +12,13 @@ import { GEEX_I18N } from "./delon/tokens";
 
 export { changedFields } from "./extensions/form-changes";
 
+/** HTTP and GraphQL can both report a rejected write or a stale preview. */
+export function isGeexConflict(error: unknown): boolean {
+  const failure = error as { status?: number; statusCode?: number; errors?: { extensions?: { code?: string } }[] } | null;
+  return failure?.status === 409 || failure?.statusCode === 409 ||
+    (Array.isArray(failure?.errors) && failure.errors.some(item => item?.extensions?.code === "Conflict"));
+}
+
 /** One instance per form or independent action. The caller defines what confirms the business operation. */
 export class GeexMutation {
   private readonly I18N = inject(GEEX_I18N);
@@ -19,6 +26,12 @@ export class GeexMutation {
   private readonly message = inject(NzMessageService);
   private readonly busy = signal(false);
   readonly pending = this.busy.asReadonly();
+  private conflict = false;
+
+  /** Only a rejected write can be refreshed safely. A timeout leaves the outcome unknown. */
+  get conflicted(): boolean {
+    return this.conflict;
+  }
 
   run<TData, TVariables extends OperationVariables>(
     mutation: TypedDocumentNode<TData, TVariables>,
@@ -32,6 +45,7 @@ export class GeexMutation {
   ) {
     if (this.busy()) return;
     this.busy.set(true);
+    this.conflict = false;
     try {
       if (args.length === 2) {
         const [execute, confirmed] = args;
@@ -40,7 +54,8 @@ export class GeexMutation {
       const [mutation, variables, confirmed] = args;
       return await this.execute(async () => {
         const result = await firstValueFrom(this.apollo.mutate<T, V>({ mutation, variables, errorPolicy: "none" }));
-        return result.error ? undefined : result.data;
+        if (result.error) throw result.error;
+        return result.data;
       }, confirmed);
     } finally {
       this.busy.set(false);
@@ -51,8 +66,9 @@ export class GeexMutation {
     let value: T | undefined;
     try {
       value = await request();
-    } catch {
+    } catch (error) {
       // The Geex Apollo error link already reports transport and GraphQL failures.
+      this.conflict = isGeexConflict(error);
       return;
     }
     if (value == null || !confirmed(value)) {
@@ -64,6 +80,21 @@ export class GeexMutation {
 
   private confirming = false;
   private readonly modal = inject(NzModalService);
+
+  async confirmRefresh(content = this.I18N.Geex.mutation.conflictMessage): Promise<boolean> {
+    const labels = this.I18N.Geex.mutation;
+    let accepted = false;
+    const dialog = this.modal.confirm({
+      nzTitle: labels.conflictTitle,
+      nzContent: escape(content),
+      nzCancelText: labels.keepDraft,
+      nzOkText: labels.refreshData,
+      nzAutofocus: "cancel",
+      nzOnOk: () => { accepted = true; },
+    });
+    await firstValueFrom(dialog.afterClose, { defaultValue: undefined });
+    return accepted;
+  }
 
   openForm({ form, submit, ...options }: Pick<ModalOptions, "nzTitle" | "nzContent" | "nzOkText" | "nzCancelText"> & {
     form?: AbstractControl;

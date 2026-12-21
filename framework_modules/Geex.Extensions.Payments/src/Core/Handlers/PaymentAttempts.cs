@@ -63,7 +63,9 @@ internal sealed class PaymentAttempts(IUnitOfWork caller)
 
     internal Task<(Payment Payment, PaymentRefund Refund, IPaymentProvider? Provider)> Reserve(CreatePaymentRefundRequest request,
         Func<PaymentProviderEnum, IPaymentProvider> resolve, CancellationToken token)
-        => SaveAsync<(Payment, PaymentRefund, IPaymentProvider?)>(async work =>
+    {
+        string? reviewedRevision = null;
+        return SaveAsync<(Payment, PaymentRefund, IPaymentProvider?)>(async work =>
         {
             var tenant = TenantCode;
             var payment = work.Query<Payment>().InTenant(tenant).SingleOrDefault(x => x.ClientSn == request.ClientSn)
@@ -75,10 +77,15 @@ internal sealed class PaymentAttempts(IUnitOfWork caller)
                 return (payment, existing, null);
             }
             ValidateRequestNo(request.RefundRequestNo, 20);
+            // 只允许同号回读. 竞争者不能在新余额上自动重新申请.
+            reviewedRevision ??= caller.DbContext.DbDataCache.Get<Payment>(payment.Id)?.Revision ?? payment.Revision;
+            if (reviewedRevision != payment.Revision)
+                throw new BusinessException(GeexExceptionType.Conflict, message: "剩余可退金额已变化, 请刷新后重新填写.");
             payment.Provider.ValidateChannelAmount(request.Amount);
             var provider = await resolve(payment.Provider).PrepareRefundAsync(request, token);
             return (payment, new PaymentRefund(payment, request, work), provider);
         }, token);
+    }
 
     internal Task<(Payment Payment, PaymentRefund Refund)> Settle(string refundRequestNo, PaymentRefundResult result, CancellationToken token)
         => SaveAsync(async work =>
@@ -161,7 +168,7 @@ internal sealed class PaymentAttempts(IUnitOfWork caller)
                 or MongoWriteException { WriteError.Category: ServerErrorCategory.DuplicateKey }
                 or MongoWriteException { WriteError.Code: 112 } or MongoCommandException { Code: 112 })
             {
-                // 并发写入的胜者已确定, 用新工作单元复查同号请求或重新计算可退余额.
+                // 新工作单元复查同号请求或重新核对渠道回执.
             }
         }
     }

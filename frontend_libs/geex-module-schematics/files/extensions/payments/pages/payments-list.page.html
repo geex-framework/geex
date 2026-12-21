@@ -64,7 +64,10 @@
     <nz-form-item>
       <nz-form-label nzRequired>{{ I18N.Payments.fieldClientSn }}</nz-form-label>
       <nz-form-control>
-        <input nz-input formControlName="clientSn" />
+        <input nz-input formControlName="clientSn" (input)="reviewedPayment.set(null)" />
+        @if (reviewedPayment(); as payment) {
+          <span role="status">{{ I18N.Payments.remaining }} {{ payment.remainingRefundableAmount }}</span>
+        }
       </nz-form-control>
     </nz-form-item>
     <nz-form-item>

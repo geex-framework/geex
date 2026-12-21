@@ -107,7 +107,7 @@ namespace Geex.Extensions.Identity.Core.Entities
         /// 注意：此处的 Password 是经过二次哈希处理的密码，前端会单独将密码进行哈希处理后传入, 数据库存储值为二次加盐哈希后的值。
         /// </summary>
         public string Password { get; internal set; }
-        public string? TenantCode { get; set; }
+        public string? TenantCode { get; set => field = value ?? string.Empty; } = string.Empty;
 
         internal void AddOrg(Org entity)
         {

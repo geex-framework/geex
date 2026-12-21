@@ -11,15 +11,19 @@ using Geex.Validation;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 using MongoDB.Bson.Serialization.Attributes;
+using MongoDB.Entities;
 using Volo.Abp.Threading;
 
 namespace Geex.Extensions.Identity.Core.Entities;
 
 internal sealed record OrgDetailsChangedEvent(string OrgId) : MediatX.IEvent;
 
-public partial class Org : Entity<Org>, ITenantFilteredEntity, IOrg
+public partial class Org : Entity<Org>, ITenantFilteredEntity, IOrg, IRevisioned
 {
     public const string DefaultRootCode = "root";
+
+    [HotChocolate.GraphQLIgnore]
+    public string Revision { get; set; } = "";
 
     public Org()
     {
@@ -114,7 +118,7 @@ public partial class Org : Entity<Org>, ITenantFilteredEntity, IOrg
         if (organizations.Any(x => x.Code == code))
             throw new BusinessException(GeexExceptionType.ValidationFailed, message: $"组织编码 {code} 已存在.");
         var parent = code.LastIndexOf('.');
-        if (parent >= 0) RequireUnambiguousParent(organizations, code[..parent], required: false);
+        if (parent >= 0) RequireUnambiguousParent(organizations, code[..parent], required: false)?.MarkRevisionChanged();
         var org = work.Attach(new Org(code, name, type ?? OrgTypeEnum.Default) { TenantCode = tenantCode });
         if (parent >= 0)
         {
@@ -131,11 +135,12 @@ public partial class Org : Entity<Org>, ITenantFilteredEntity, IOrg
             throw new BusinessException(GeexExceptionType.ValidationFailed, message: "组织编码和各级编码不能为空.");
     }
 
-    internal static void RequireUnambiguousParent(IQueryable<Org> organizations, string code, bool required)
+    internal static Org? RequireUnambiguousParent(IQueryable<Org> organizations, string code, bool required)
     {
         var matches = organizations.Where(x => x.Code == code).Take(2).ToList();
         if (matches.Count > 1 || required && matches.Count == 0)
             throw new BusinessException(GeexExceptionType.ValidationFailed, message: $"父组织 {code} 不存在或编码重复.");
+        return matches.SingleOrDefault();
     }
 
     internal static List<Org> LoadTrees(IUnitOfWork work, IReadOnlyCollection<Org> roots)
@@ -183,7 +188,7 @@ public partial class Org : Entity<Org>, ITenantFilteredEntity, IOrg
         var codes = destinations.Values.ToArray();
         var organizations = Uow.Query<Org>().InTenant(TenantCode);
         var parent = newOrgCode.LastIndexOf('.');
-        if (parent >= 0) RequireUnambiguousParent(organizations, newOrgCode[..parent], required: false);
+        var targetParent = parent >= 0 ? RequireUnambiguousParent(organizations, newOrgCode[..parent], required: false) : null;
         var occupied = organizations.Where(x => codes.Contains(x.Code)).ToList();
         if (occupied.ExceptBy(tree.Select(x => x.Id), x => x.Id).Any())
             throw new BusinessException(GeexExceptionType.ValidationFailed, message: "目标组织或子组织编码已存在.");
@@ -195,6 +200,7 @@ public partial class Org : Entity<Org>, ITenantFilteredEntity, IOrg
         Uow.DbContext.RequireDomainEventSuccess = true;
         try
         {
+            targetParent?.MarkRevisionChanged();
             ApplyCodeChanges(tree, destinations);
         }
         catch

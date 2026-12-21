@@ -7,6 +7,8 @@ using Geex.Extensions.Identity.Core.Entities;
 using Geex.Extensions.Identity.Requests;
 using Geex.Extensions.Requests.Accounting;
 using Geex.MultiTenant;
+using HotChocolate;
+using HotChocolate.Execution;
 using Microsoft.Extensions.DependencyInjection;
 using MongoDB.Bson;
 using MongoDB.Driver;
@@ -20,6 +22,35 @@ public sealed class IdentityIdentifierTests(TestApplicationFactory factory) : Te
     private static string Code() => $"id_{ObjectId.GenerateNewId()}";
     private static string Phone() => $"138{Random.Shared.Next(10000000, 100000000)}";
     private static readonly string Password = "Initial-1!".ToMd5();
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task ConcurrentContactCreationCommitsOnlyOneOwner(bool phone)
+    {
+        var value = phone ? Phone() : $"{Code()}@example.org";
+        using var a = RootService.CreateScope();
+        using var b = RootService.CreateScope();
+        var winner = a.ServiceProvider.GetRequiredService<IUnitOfWork>();
+        var other = b.ServiceProvider.GetRequiredService<IUnitOfWork>();
+        CreateUserRequest Request() => new()
+        {
+            Username = Code(), Password = Password, Email = phone ? null : value, PhoneNumber = phone ? value : null
+        };
+        var first = winner.Create(Request());
+        var second = other.Create(Request());
+        await winner.SaveChanges();
+        var conflict = await Should.ThrowAsync<MongoBulkWriteException<User>>(() => other.SaveChanges());
+        conflict.WriteErrors.Single().Category.ShouldBe(ServerErrorCategory.DuplicateKey);
+        var executor = await RootService.GetRequiredService<IRequestExecutorResolver>().GetRequestExecutorAsync();
+        var handler = executor.Services.GetRequiredService<IErrorHandler>();
+        var error = handler.Handle(handler.CreateUnexpectedError(conflict).Build());
+        error.Code.ShouldBe(GeexExceptionType.Conflict.Value);
+        error.Message.ShouldContain(phone ? "手机号" : "邮箱");
+        using var read = RootService.CreateScope();
+        var users = read.ServiceProvider.GetRequiredService<IUnitOfWork>().Query<User>();
+        users.Single(u => u.Id == first.Id || u.Id == second.Id).Id.ShouldBe(first.Id);
+    }
 
     [Theory]
     [InlineData("sameUsername")]
@@ -275,7 +306,8 @@ public sealed class IdentityIdentifierTests(TestApplicationFactory factory) : Te
         var work = ScopedService.GetRequiredService<IUnitOfWork>();
         var change = match == "phone" ? Builders<User>.Update.Set(x => x.PhoneNumber, value)
             : Builders<User>.Update.Set(x => x.Email, value);
-        var stored = await work.DbContext.Collection<User>().UpdateOneAsync(x => x.Id == second, change);
+        // 模拟升级检查前仍缺失宿主租户键的历史记录.
+        var stored = await work.DbContext.Collection<User>().UpdateOneAsync(x => x.Id == second, change.Unset(x => x.TenantCode));
         stored.ModifiedCount.ShouldBe(1);
 
         await CheckLogin(value, null);

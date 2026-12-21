@@ -112,6 +112,7 @@ export class MessagingAdminListPage extends RoutedListComponent<Params, Messagin
 
   openSend(item: MessagingMessage): void {
     this.sendForm.reset({ userIds: [] });
+    let needsReview = false;
     this.mutation.openForm({
       nzTitle: this.I18N.Messaging.sendModalTitle,
       nzContent: this.sendTpl(),
@@ -122,9 +123,20 @@ export class MessagingAdminListPage extends RoutedListComponent<Params, Messagin
         if (!toUserIds.length) {
           return false;
         }
-        if (!(await this.mutation.run(() => geex.messaging.sendMessage({ messageId: item.id, toUserIds }), ok => ok === true))) return false;
-        this.msgSrv.success(this.I18N.Messaging.sendSuccess);
-        return true;
+        if (!needsReview) {
+          const sent = await this.mutation.run(() => geex.messaging.sendMessage({ messageId: item.id, toUserIds }), ok => ok === true);
+          if (sent) {
+            this.msgSrv.success(this.I18N.Messaging.sendSuccess);
+            return true;
+          }
+          needsReview = this.mutation.conflicted;
+        }
+        if (needsReview && await this.mutation.confirmRefresh(this.I18N.Geex.mutation.selectionChanged)) {
+          await this.refresh();
+          this.sendForm.reset({ userIds: [] });
+          needsReview = false;
+        }
+        return false;
       },
     });
   }

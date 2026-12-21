@@ -52,6 +52,16 @@ public partial class User
                 options.Unique = true;
                 options.PartialFilterExpression = Builders<User>.Filter.Exists(u => u.UsernameScope);
             });
+            indexConfig.MapIndex(x => x.Ascending(u => u.TenantCode).Ascending(u => u.Email), options =>
+            {
+                options.Unique = true;
+                options.PartialFilterExpression = Builders<User>.Filter.Gt(u => u.Email, string.Empty);
+            });
+            indexConfig.MapIndex(x => x.Ascending(u => u.TenantCode).Ascending(u => u.PhoneNumber), options =>
+            {
+                options.Unique = true;
+                options.PartialFilterExpression = Builders<User>.Filter.Gt(u => u.PhoneNumber, string.Empty);
+            });
             indexConfig.MapIndex(x => x.Ascending(y => y.Email), options => { options.Background = true; });
             indexConfig.MapIndex(x => x.Ascending(y => y.Username), options => { options.Background = true; });
             indexConfig.MapIndex(x => x.Ascending(y => y.PhoneNumber), options => { options.Background = true; });

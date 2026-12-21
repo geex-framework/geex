@@ -214,6 +214,35 @@ public class BackgroundJobExecutionTests(TestApplicationFactory factory) : Tests
             .Any(row => row.MessageId == message.Id).ShouldBeFalse();
     }
 
+    [Fact]
+    public async Task ConcurrentFirstDeliveryNotifiesOnlyTheCommittedRecipientOnce()
+    {
+        using var timeout = new CancellationTokenSource(Timeout);
+        var recipient = ObjectId.GenerateNewId().ToString();
+        var topic = $"{nameof(ClientNotifySubscription.OnPrivateNotify)}:{recipient}";
+        var receiver = ScopedService.GetRequiredService<ITopicEventReceiver>();
+        var sender = ScopedService.GetRequiredService<ITopicEventSender>();
+        await using var stream = await receiver.SubscribeAsync<ClientNotifyEnvelope>(topic, timeout.Token);
+        await using var events = stream.ReadEventsAsync().GetAsyncEnumerator(timeout.Token);
+        var first = ScopedService.GetRequiredService<IUnitOfWork>();
+        var message = first.Attach(new Message("Handover", MessageSeverityType.Info));
+        await first.SaveChanges();
+        using var concurrent = RootService.CreateScope();
+        var second = concurrent.ServiceProvider.GetRequiredService<IUnitOfWork>();
+        var send = new SendNotificationMessageRequest { MessageId = message.Id, ToUserIds = [recipient] };
+        await first.Request(send);
+        await second.Request(send);
+        await first.SaveChanges();
+        await second.SaveChanges();
+
+        var marker = Guid.NewGuid().ToString();
+        await sender.SendAsync(topic, new ClientNotifyEnvelope { Kind = "test", Value = marker }, timeout.Token);
+        (await events.MoveNextAsync()).ShouldBeTrue();
+        events.Current.Value.ShouldBe(message.Id);
+        (await events.MoveNextAsync()).ShouldBeTrue();
+        events.Current.Value.ShouldBe(marker);
+    }
+
     [Theory]
     [InlineData(false)]
     [InlineData(true)]

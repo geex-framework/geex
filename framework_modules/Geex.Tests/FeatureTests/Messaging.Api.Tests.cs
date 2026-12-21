@@ -376,6 +376,44 @@ public class MessagingApiTests : TestsBase
     }
 
     [Fact]
+    public async Task ConcurrentFirstDeliverySharesOneDistribution()
+    {
+        var recipient = ObjectId.GenerateNewId().ToString();
+        using var seed = RootService.CreateScope();
+        var setup = seed.ServiceProvider.GetRequiredService<IUnitOfWork>();
+        var message = await setup.Request(new CreateMessageRequest { Text = "concurrent delivery" });
+        await setup.SaveChanges();
+        using var a = RootService.CreateScope();
+        using var b = RootService.CreateScope();
+        var first = a.ServiceProvider.GetRequiredService<IUnitOfWork>();
+        var second = b.ServiceProvider.GetRequiredService<IUnitOfWork>();
+        var send = new SendNotificationMessageRequest { MessageId = message.Id, ToUserIds = [recipient] };
+        await first.Request(send);
+        await second.Request(send);
+        await first.SaveChanges();
+        first.Query<MessageDistribution>().Single(x => x.MessageId == message.Id).IsRead = true;
+        await first.SaveChanges();
+        await second.SaveChanges();
+
+        using var read = RootService.CreateScope();
+        var saved = read.ServiceProvider.GetRequiredService<IUnitOfWork>();
+        var delivered = saved.Query<MessageDistribution>().Single(x => x.MessageId == message.Id);
+        delivered.ToUserId.ShouldBe(recipient);
+        delivered.IsRead.ShouldBeTrue();
+        await saved.Request(send);
+        await saved.SaveChanges();
+        saved.Query<MessageDistribution>().Count(x => x.MessageId == message.Id).ShouldBe(1);
+        delivered.IsRead.ShouldBeFalse();
+
+        using var race = RootService.CreateScope();
+        var competing = race.ServiceProvider.GetRequiredService<IUnitOfWork>();
+        competing.Attach(new MessageDistribution(message.Id, recipient));
+        var duplicate = await Should.ThrowAsync<global::MongoDB.Driver.MongoBulkWriteException<MessageDistribution>>(
+            () => competing.SaveChanges());
+        duplicate.WriteErrors.Single().Category.ShouldBe(global::MongoDB.Driver.ServerErrorCategory.DuplicateKey);
+    }
+
+    [Fact]
     public async Task RedistributeSameMessageShouldRemarkUnread()
     {
         const string toUserId = "redistribute-user";

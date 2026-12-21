@@ -146,8 +146,10 @@ public partial class Payment : Entity<Payment>, ITenantFilteredEntity, IPayment,
     {
         if (Status != PaymentStatusEnum.Succeeded)
             throw new BusinessException(GeexExceptionType.OnPurpose, message: "仅已成功支付的订单可退款.");
-        if (amount <= 0 || amount > RemainingRefundableAmount)
-            throw new BusinessException(GeexExceptionType.OnPurpose, message: "退款金额必须为正数且不能超过剩余可退金额.");
+        if (amount <= 0 || amount > Amount)
+            throw new BusinessException(GeexExceptionType.OnPurpose, message: "退款金额必须为正数且不能超过支付金额.");
+        if (amount > RemainingRefundableAmount)
+            throw new BusinessException(GeexExceptionType.Conflict, message: "剩余可退金额不足, 请刷新后重新填写.");
         ReservedRefundAmount += amount;
     }
 

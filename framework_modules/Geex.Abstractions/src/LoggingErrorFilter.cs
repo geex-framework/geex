@@ -33,6 +33,8 @@ namespace Geex
                     error.RemoveExtensions().WithMessage(conflict.LogMessage).WithCode(conflict.ExceptionCode),
                 MongoCommandException { Code: 112 } or MongoWriteException { WriteError.Code: 112 } or OptimisticConcurrencyException =>
                     error.RemoveExtensions().WithMessage("数据已发生变化, 请刷新后重试.").WithCode(GeexExceptionType.Conflict.Value),
+                MongoWriteException { WriteError.Category: ServerErrorCategory.DuplicateKey } =>
+                    error.RemoveExtensions().WithMessage("记录已存在, 请刷新后核对.").WithCode(GeexExceptionType.Conflict.Value),
                 RevisionConflictException conflict =>
                     error.RemoveExtensions().WithMessage(conflict.Message).WithCode(GeexExceptionType.Conflict.Value),
                 Volo.Abp.UserFriendlyException validation =>

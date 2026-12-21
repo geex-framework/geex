@@ -3,8 +3,7 @@ import { escape } from "lodash-es";
 import { Component, signal, computed } from "@angular/core";
 import { STColumn } from "@delon/abc/st";
 import { SharedModule } from "@/shared/shared.module";
-import { GeexFilterBarComponent, RoutedListComponent, geex } from "@geexcode/geex-angular";
-import { RouteParamsMappings } from "@geexcode/geex-angular";
+import { GeexFilterBarComponent, RoutedListComponent, geex, isGeexConflict, type RouteParamsMappings } from "@geexcode/geex-angular";
 import type { IOrgFilterInput } from "@/gql";
 import { orgs, deleteOrg, orgDeletionScope } from "../../graphql/org.operations.gql";
 import type { OrgBrief } from "../../graphql/org.operations.gql";
@@ -89,7 +88,9 @@ export class OrgListComponent extends RoutedListComponent<OrgListParams, OrgBrie
 
   private async edit(org: OrgBrief | Pick<OrgBrief, "code" | "name"> = { name: "", code: "" }) {
     const saved = await firstValueFrom(this.modal.createStatic(OrgEditModalComponent, { org }, OrgEditModalComponent.formOptions), { defaultValue: false });
-    if (saved) await Promise.all([this.refresh(), this.refreshCache()]);
+    if (!saved) return;
+    if ("id" in org) this.selection.clear();
+    await Promise.all([this.refresh(), this.refreshCache()]);
   }
 
   async refreshCache() {
@@ -116,13 +117,25 @@ export class OrgListComponent extends RoutedListComponent<OrgListParams, OrgBrie
     const ids = [...new Set(rows.map(row => row.id))];
     const params = this.params();
     const url = this.router.url;
+    const current = () => this.params() === params && this.router.url === url && (!!item || rows === this.selectedData());
+    const refreshScope = async () => {
+      if (!current() || !await this.mutation.confirmRefresh(labels.selectionChanged) || !current()) return;
+      this.selection.clear();
+      await Promise.all([this.refresh(), this.refreshCache()]);
+    };
     this.confirmingDeletion.set(true);
     try {
       const result = await this.apollo.query({
         query: orgDeletionScope, variables: { ids }, fetchPolicy: "no-cache", errorPolicy: "none",
-      }).firstValuePromise().catch(() => undefined);
-      if (!result || result.error || this.params() !== params || this.router.url !== url ||
-          (!item && rows !== this.selectedData())) return false;
+      }).firstValuePromise().catch(async error => {
+        if (isGeexConflict(error)) await refreshScope();
+        return undefined;
+      });
+      if (!result || !current()) return false;
+      if (result.error) {
+        if (isGeexConflict(result.error)) await refreshScope();
+        return false;
+      }
       const expectedIds = result.data?.orgDeletionScope;
       const scope = new Set(expectedIds);
       if (!expectedIds?.length || scope.size !== expectedIds.length || expectedIds.some(id => !id?.trim()) ||
@@ -135,6 +148,7 @@ export class OrgListComponent extends RoutedListComponent<OrgListParams, OrgBrie
         ? org.confirmDelete.replace("{count}", String(scope.size)).replace("{name}", () => item.name)
         : org.confirmBatchDelete.replace("{count}", String(scope.size)).replace("{selection}", this.selection.summary(this.I18N.Geex));
       let deleted = false;
+      let conflict = false;
       const dialog = this.nzModalSrv.confirm({
         nzTitle: escape(title),
         nzOkDanger: true,
@@ -142,11 +156,16 @@ export class OrgListComponent extends RoutedListComponent<OrgListParams, OrgBrie
         nzCancelText: this.I18N.Geex.cancel,
         nzOnCancel: () => !this.mutation.pending(),
         nzOnOk: async () => {
+          if (!current()) return;
           deleted = !!await this.mutation.run(deleteOrg, { ids, expectedIds }, data => data.deleteOrg === true);
+          conflict = this.mutation.conflicted;
         },
       });
       await firstValueFrom(dialog.afterClose, { defaultValue: undefined });
-      if (!deleted) return false;
+      if (!deleted) {
+        if (conflict) await refreshScope();
+        return false;
+      }
       this.selection.clear();
       this.msgSrv.success(labels.success);
       await Promise.all([this.refresh(), this.refreshCache()]);

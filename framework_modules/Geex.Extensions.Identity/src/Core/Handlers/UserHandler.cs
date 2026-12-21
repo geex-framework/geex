@@ -115,7 +115,7 @@ namespace Geex.Extensions.Identity.Core.Handlers
             Uow.DbContext.RequireDomainEventSuccess = true;
             if (Uow.DbContext.SupportTransaction && !Uow.DbContext.Session.IsInTransaction)
                 Uow.DbContext.Session.StartTransaction();
-            foreach (var (user, transfer) in PrepareTransfer(Uow, request))
+            foreach (var (user, transfer) in PrepareTransfer(Uow, request, preview: false))
             {
                 var before = History.Capture(user);
                 user.ApplyValidatedOrgs(transfer.After);
@@ -125,7 +125,7 @@ namespace Geex.Extensions.Identity.Core.Handlers
         }
 
         internal static IEnumerable<(User User, OrganizationMemberTransfer Transfer)> PrepareTransfer(
-            IUnitOfWork uow, TransferOrganizationMembersRequest request)
+            IUnitOfWork uow, TransferOrganizationMembersRequest request, bool preview)
         {
             var ids = (request.UserIds ?? new List<string>()).Distinct().ToList();
             if (ids.Count == 0 || ids.Count > 200 || string.IsNullOrWhiteSpace(request.SourceOrgCode)
@@ -134,7 +134,7 @@ namespace Geex.Extensions.Identity.Core.Handlers
             var users = uow.VisibleUsers(uow.ServiceProvider.GetRequiredService<ICurrentUser>()).Where(x => ids.Contains(x.Id)).ToList();
             if (users.Count != ids.Count || users.Any(x => !x.OrgCodes.Contains(request.SourceOrgCode)))
                 throw new BusinessException(GeexExceptionType.ValidationFailed, message: "所选成员已发生变化或不可访问, 请刷新后重试.");
-            uow.RequireOrganizations(users.MemberTenant(), [request.SourceOrgCode, request.TargetOrgCode]);
+            uow.RequireOrganizations(users.MemberTenant(), [request.SourceOrgCode, request.TargetOrgCode], preview);
             return users.Select(user => (user, new OrganizationMemberTransfer(user.Id, user.Username, [.. user.OrgCodes],
                 user.OrgCodes.Where(x => x != request.SourceOrgCode).Append(request.TargetOrgCode).Distinct().ToList())));
         }

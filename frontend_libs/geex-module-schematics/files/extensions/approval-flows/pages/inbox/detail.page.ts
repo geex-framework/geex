@@ -114,6 +114,18 @@ export class InboxDetailPage implements OnInit {
   private submitted?: { nodeId?: string; values: ApprovalUiValue[] };
   private pendingOpinion?: { nodeId: string; message: string };
   readonly approvalUnconfirmed = signal(false);
+  readonly refreshRequired = signal(false);
+
+  private async finishSubmission(): Promise<void> {
+    try {
+      if (this.mutation.conflicted) {
+        this.refreshRequired.set(true);
+        if (await this.mutation.confirmRefresh()) await this.load();
+      }
+    } finally {
+      this.saving = false;
+    }
+  }
 
   private formChanged(saved: ApprovalUiValue[], draft: ApprovalUiValue[], nodeId?: string): boolean {
     const baseline = this.submitted && this.submitted.nodeId === nodeId ? this.submitted.values : saved;
@@ -135,6 +147,10 @@ export class InboxDetailPage implements OnInit {
   async load(preserveDrafts = false): Promise<void> {
     const id = this.route.snapshot.paramMap.get("id");
     if (!id) return;
+    if (preserveDrafts && this.refreshRequired()) {
+      if (!await this.mutation.confirmRefresh(this.I18N.Geex.mutation.draftChanged)) return;
+      preserveDrafts = false;
+    }
     // A new revision must be reviewed outside the confirmation dialog.
     if (this.nodeAction === "approve") this.suspendApproval();
     const sequence = ++this.loadSequence;
@@ -155,8 +171,13 @@ export class InboxDetailPage implements OnInit {
       }
       const previous = preserveDrafts && this.flow()?.id === flow?.id ? this.flow() : null;
       const previousNodes = new Map(previous?.nodes.map(node => [node.id, node]));
-      const merge = (before: ApprovalUiValue[] | undefined, current: ApprovalUiValue[], draft: ApprovalUiValue[], nodeId?: string) =>
-        before && draft && this.formChanged(before, draft, nodeId) ? draft : cleanValues(current);
+      let staleDraft = false;
+      const merge = (before: ApprovalUiValue[] | undefined, current: ApprovalUiValue[], draft: ApprovalUiValue[], nodeId?: string) => {
+        if (!before || !draft || !this.formChanged(before, draft, nodeId)) return cleanValues(current);
+        // A complete draft can only be reused if its own persisted baseline is unchanged.
+        if (this.formChanged(before, current, nodeId) && !isEqual(valuesByKey(current), valuesByKey(draft))) staleDraft = true;
+        return draft;
+      };
       const flowValues = merge(flow?.canEditForm ? previous?.formValues : undefined, flow?.formValues ?? [], this.flowValues);
       const nodeValues = Object.fromEntries(
         (flow?.nodes ?? []).map(node => [
@@ -164,6 +185,11 @@ export class InboxDetailPage implements OnInit {
           merge(node.canEditForm ? previousNodes.get(node.id)?.formValues : undefined, node.formValues, this.nodeValues[node.id], node.id),
         ]),
       );
+      if (staleDraft) {
+        this.refreshRequired.set(true);
+        if (await this.mutation.confirmRefresh(this.I18N.Geex.mutation.draftChanged) && sequence === this.loadSequence) await this.load();
+        return;
+      }
       const carbonCopyValues = Object.fromEntries(
         (flow?.nodes ?? []).map(node => {
           const old = previousNodes.get(node.id);
@@ -180,6 +206,15 @@ export class InboxDetailPage implements OnInit {
       }
       this.flow.set(flow);
       this.submitted = undefined;
+      if (!preserveDrafts) {
+        this.nodeAction = null;
+        this.actionNode = null;
+        this.actionMessage = "";
+        this.selectedUser = "";
+        this.selectedUsers = [];
+        this.targetNodeId = "";
+      }
+      this.refreshRequired.set(false);
       this.approvalUnconfirmed.set(false);
       this.loadFailed.set(false);
     } catch {
@@ -237,32 +272,33 @@ export class InboxDetailPage implements OnInit {
       const values = form.readValues();
       if (!(await this.mutation.run(
         saveApprovalFlowForm,
-        { id: flow.id, values },
+        { id: flow.id, revision: flow.revision, values },
         data => data.saveApprovalFlowForm?.id === flow.id,
       ))) return;
       this.submitted = { values };
       this.message.success(this.I18N.ApprovalFlows.detail.flowSaved);
       await this.load(true);
     } finally {
-      this.saving = false;
+      await this.finishSubmission();
     }
   }
 
   async saveNode(node: ApprovalFlowNodeDetail): Promise<void> {
-    if (!this.canSubmit()) return;
+    const flow = this.flow();
+    if (!flow || !this.canSubmit()) return;
     this.saving = true;
     try {
       const values = cleanValues(this.nodeValues[node.id]);
       if (!(await this.mutation.run(
         saveApprovalFlowNodeForm,
-        { nodeId: node.id, values },
+        { nodeId: node.id, revision: flow.revision, values },
         data => data.saveApprovalFlowNodeForm?.id === node.id,
       ))) return;
       this.submitted = { nodeId: node.id, values };
       this.message.success(this.I18N.ApprovalFlows.detail.nodeSaved);
       await this.load(true);
     } finally {
-      this.saving = false;
+      await this.finishSubmission();
     }
   }
 
@@ -288,7 +324,7 @@ export class InboxDetailPage implements OnInit {
         );
         if (!result) {
           this.message.warning(this.I18N.ApprovalFlows.detail.copyIncomplete);
-          await this.load(true);
+          if (!this.mutation.conflicted) await this.load(true);
           return;
         }
         this.flow.update(current => {
@@ -302,7 +338,7 @@ export class InboxDetailPage implements OnInit {
       this.message.success(this.I18N.ApprovalFlows.detail.copySaved);
       await this.load(true);
     } finally {
-      this.saving = false;
+      await this.finishSubmission();
     }
   }
 
@@ -408,12 +444,12 @@ export class InboxDetailPage implements OnInit {
       this.message.success(this.I18N.Common.message.operationSuccess);
       await this.load(true);
     } finally {
-      this.saving = false;
+      await this.finishSubmission();
     }
   }
 
   private canSubmit(): boolean {
-    return !this.saving && !this.loading() && !this.loadFailed() &&
+    return !this.saving && !this.loading() && !this.loadFailed() && !this.refreshRequired() &&
       (this.forms?.toArray().every(form => form.filesReady()) ?? true);
   }
 

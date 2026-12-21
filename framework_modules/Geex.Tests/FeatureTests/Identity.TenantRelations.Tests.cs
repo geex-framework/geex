@@ -5,7 +5,6 @@ using Geex.Extensions.Identity.Core.Entities;
 using Geex.Extensions.Identity.Requests;
 using Geex.MultiTenant;
 using Geex.Extensions.Identity.Gql;
-using Geex.Validation;
 using HotChocolate;
 using HotChocolate.Execution;
 using Microsoft.Extensions.DependencyInjection;
@@ -18,6 +17,58 @@ namespace Geex.Tests.FeatureTests;
 [Collection(nameof(TestsCollection))]
 public sealed class IdentityTenantRelationsTests(TestApplicationFactory factory) : TestsBase(factory)
 {
+    [Fact]
+    public async Task PendingChildCannotOutliveItsDeletedParent()
+    {
+        var code = Code();
+        using var seed = RootService.CreateScope();
+        var setup = seed.ServiceProvider.GetRequiredService<IUnitOfWork>();
+        var root = setup.Attach(new Org(code, "原组织"));
+        await setup.SaveChanges();
+        using var adding = RootService.CreateScope();
+        var pending = adding.ServiceProvider.GetRequiredService<IUnitOfWork>();
+        var child = await pending.Request(CreateOrgRequest.New(code + ".child", "下级组织", OrgTypeEnum.Default));
+
+        using var deleting = RootService.CreateScope();
+        var work = deleting.ServiceProvider.GetRequiredService<IUnitOfWork>();
+        await work.Request(new DeleteOrgRequest([root.Id], [root.Id]));
+        await work.SaveChanges();
+
+        await Should.ThrowAsync<global::MongoDB.Entities.Exceptions.RevisionConflictException>(() => pending.SaveChanges());
+        using var read = RootService.CreateScope();
+        read.ServiceProvider.GetRequiredService<IUnitOfWork>().Query<Org>()
+            .Any(x => x.Id == root.Id || x.Id == child.Id).ShouldBeFalse();
+    }
+
+    [Fact]
+    public async Task PendingMembershipCannotFollowAReusedOrganizationCode()
+    {
+        var oldCode = Code();
+        var newCode = Code();
+        using var seed = RootService.CreateScope();
+        var setup = seed.ServiceProvider.GetRequiredService<IUnitOfWork>();
+        var org = setup.Attach(new Org(oldCode, "旧组织"));
+        var member = setup.Create(new CreateUserRequest { Username = Code(), Password = "Password123!".ToMd5() });
+        await setup.SaveChanges();
+
+        using var adding = RootService.CreateScope();
+        var pending = adding.ServiceProvider.GetRequiredService<IUnitOfWork>();
+        pending.Query<User>().Single(user => user.Id == member.Id).AssignOrgs([oldCode]);
+        using var moving = RootService.CreateScope();
+        var move = moving.ServiceProvider.GetRequiredService<IUnitOfWork>();
+        move.Query<Org>().Single(x => x.Id == org.Id).SetCode(newCode);
+        await move.SaveChanges();
+        move.Attach(new Org(oldCode, "新组织"));
+        await move.SaveChanges();
+
+        await Should.ThrowAsync<global::MongoDB.Entities.Exceptions.RevisionConflictException>(() => pending.SaveChanges());
+        using var read = RootService.CreateScope();
+        var saved = read.ServiceProvider.GetRequiredService<IUnitOfWork>();
+        saved.Query<User>().Single(user => user.Id == member.Id).OrgCodes.ShouldBeEmpty();
+        saved.Query<Org>().Single(x => x.Id == org.Id).Code.ShouldBe(newCode);
+        saved.Query<Org>().Single(x => x.Code == oldCode).Id.ShouldNotBe(org.Id);
+    }
+
     [Theory]
     [InlineData(null, "root")]
     [InlineData("headquarters", "headquarters")]
@@ -264,22 +315,15 @@ public sealed class IdentityTenantRelationsTests(TestApplicationFactory factory)
         if (move) await second.Request(MoveOrgRequest.New(root.Id, next));
         else await second.Request(CreateOrgRequest.New(target, "后提交", OrgTypeEnum.Default));
         second.PreSaveChanges += () => first.SaveChanges();
-        var conflict = await Should.ThrowAsync<MongoException>(() => second.SaveChanges());
+        var conflict = await Record.ExceptionAsync(() => second.SaveChanges());
+        (conflict is global::MongoDB.Entities.Exceptions.RevisionConflictException
+            or MongoWriteException { WriteError.Category: ServerErrorCategory.DuplicateKey }
+            or MongoCommandException { Code: 112 }).ShouldBeTrue();
         var executor = await RootService.GetRequiredService<IRequestExecutorResolver>().GetRequestExecutorAsync();
         var handler = executor.Services.GetRequiredService<IErrorHandler>();
         var error = handler.Handle(handler.CreateUnexpectedError(conflict).Build());
-        if (conflict is MongoCommandException command)
-        {
-            command.Code.ShouldBe(112);
-            error.Code.ShouldBe(GeexExceptionType.Conflict.Value);
-            error.Message.ShouldContain("重试");
-        }
-        else
-        {
-            conflict.ShouldBeAssignableTo<MongoBulkWriteException<Org>>().WriteErrors.Single().Category.ShouldBe(ServerErrorCategory.DuplicateKey);
-            error.Code.ShouldBe(ValidateRule.ValidationErrorCode);
-            error.Message.ShouldContain("组织编码");
-        }
+        error.Code.ShouldBe(GeexExceptionType.Conflict.Value);
+        error.Message.ShouldContain("刷新");
 
         using var read = RootService.CreateScope();
         var saved = read.ServiceProvider.GetRequiredService<IUnitOfWork>().Query<Org>();
@@ -348,7 +392,7 @@ public sealed class IdentityTenantRelationsTests(TestApplicationFactory factory)
         await work.SaveChanges();
 
         var (rejected, _) = await client.PostGqlRequest(DeleteConfirmed, new { ids, expectedIds }, ignoreError: true);
-        rejected["errors"]![0]!["extensions"]!["code"]!.GetValue<string>().ShouldBe("VALIDATION_ERROR");
+        rejected["errors"]![0]!["extensions"]!["code"]!.GetValue<string>().ShouldBe(GeexExceptionType.Conflict.Value);
         using var read = RootService.CreateScope();
         var saved = read.ServiceProvider.GetRequiredService<IUnitOfWork>();
         saved.Query<Org>().Count(org => survivors.Contains(org.Id)).ShouldBe(survivors.Count);

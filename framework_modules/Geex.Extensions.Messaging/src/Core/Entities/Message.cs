@@ -9,11 +9,16 @@ using Geex.MultiTenant;
 using Geex.Storage;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
+using MongoDB.Driver;
+using MongoDB.Entities;
+using MongoDB.Entities.Interceptors;
 
 namespace Geex.Extensions.Messaging.Core.Entities;
 
-public partial class Message : Entity<Message>, IMessage, ITenantFilteredEntity
+public partial class Message : Entity<Message>, IMessage, ITenantFilteredEntity, ISaveIntercepted
 {
+    private readonly Dictionary<string, MessageDistribution> _pendingDeliveries = [];
+
     protected Message()
     {
     }
@@ -60,14 +65,14 @@ public partial class Message : Entity<Message>, IMessage, ITenantFilteredEntity
         return await base.DeleteAsync(cancellation);
     }
 
-    public async Task<Message> DistributeAsync(params string[] userIds)
+    public Task<Message> DistributeAsync(params string[] userIds)
     {
-        if (userIds == null || userIds.Length == 0)
-        {
-            return this;
-        }
+        if (userIds is { Length: > 0 }) Distribute(userIds.Distinct().ToArray());
+        return Task.FromResult(this);
+    }
 
-        var distinctUserIds = userIds.Distinct().ToArray();
+    internal string[] Distribute(string[] distinctUserIds)
+    {
         var existingByUserId = Distributions
             .Where(x => distinctUserIds.Contains(x.ToUserId))
             .ToDictionary(x => x.ToUserId);
@@ -75,15 +80,31 @@ public partial class Message : Entity<Message>, IMessage, ITenantFilteredEntity
         foreach (var userId in distinctUserIds)
         {
             if (existingByUserId.TryGetValue(userId, out var distribution))
-            {
                 distribution.IsRead = false;
-                continue;
+            else
+            {
+                var created = DbContext.Attach(new MessageDistribution(Id, userId));
+                existingByUserId.Add(userId, created);
+                _pendingDeliveries[userId] = created;
             }
-
-            DbContext.Attach(new MessageDistribution(Id, userId));
         }
+        return existingByUserId.Values.Select(d => d.Id).ToArray();
+    }
 
-        return this;
+    async Task ISaveIntercepted.InterceptOnSave(IEntityBase originalValue)
+    {
+        if (originalValue == null || _pendingDeliveries.Count == 0) return;
+        var pending = _pendingDeliveries.Values.Where(d => d.ModifiedOn == default && ReferenceEquals(((IEntityBase)d).DbContext, DbContext))
+            .Select(d => d.ToUserId).ToArray();
+        if (pending.Length == 0) return;
+
+        // 并发首投若已提交, 沿用已有投递及其已读状态. 两个事务同时首投由唯一索引裁决.
+        var filter = Builders<MessageDistribution>.Filter;
+        var delivered = await DbContext.Collection<MessageDistribution>()
+            .Find(DbContext.Session, filter.Where(TenantScope.For<MessageDistribution>(TenantCode))
+                & filter.Eq(d => d.MessageId, Id) & filter.In(d => d.ToUserId, pending))
+            .Project(d => d.ToUserId).ToListAsync();
+        foreach (var userId in delivered) DbContext.Detach(_pendingDeliveries[userId]);
     }
 
     /// <summary>

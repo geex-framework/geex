@@ -357,6 +357,35 @@ public sealed partial class ApprovalFlowLifecycleTests(ApprovalFlowLifecycleFact
     }
 
     [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Stale_form_save_cannot_overwrite_a_newer_edit_or_append_a_log(bool nodeForm)
+    {
+        var setup = await CreateFlow(withDraft: true, withEditableField: true);
+        using var editor = UserClient(nodeForm ? setup.Approver : setup.Creator);
+        var revision = await ReadFlowRevision(editor, setup.FlowId);
+        var mutation = nodeForm
+            ? """mutation($id: String!, $revision: String!, $value: String!) { saveApprovalFlowNodeForm(nodeId: $id, revision: $revision, values: [{key: "reason", values: [$value]}]) { id } }"""
+            : """mutation($id: String!, $revision: String!, $value: String!) { saveApprovalFlowForm(id: $id, revision: $revision, values: [{key: "amount", values: [$value]}]) { id } }""";
+        object Input(string value) => new { id = nodeForm ? setup.NodeId : setup.FlowId, revision, value };
+        Assert.Null((await Execute(editor, mutation, Input("300")))["errors"]);
+        var latest = await ReadFlowRevision(editor, setup.FlowId);
+        Assert.NotEqual(revision, latest);
+        var rejected = await Execute(editor, mutation, Input("100"), HttpStatusCode.Conflict);
+        Assert.Equal("Conflict", Assert.Single(rejected["errors"]!.AsArray())!["extensions"]!["code"]!.GetValue<string>());
+        Assert.Equal(latest, await ReadFlowRevision(editor, setup.FlowId));
+
+        using var scope = RootService.CreateScope();
+        var db = scope.ServiceProvider.GetRequiredService<IUnitOfWork>().DbContext;
+        var values = nodeForm
+            ? (await db.Collection<ApprovalFlowNode>().Find(n => n.Id == setup.NodeId).SingleAsync()).FormValues
+            : (await db.Collection<ApprovalFlow>().Find(f => f.Id == setup.FlowId).SingleAsync()).FormValues;
+        Assert.Equal("300", Assert.Single(Assert.Single(values).Values));
+        Assert.Single(await db.Collection<ApprovalFlowNodeLog>()
+            .Find(l => l.ApprovalFlowNodeId == setup.NodeId && l.LogType == ApprovalFlowNodeLogType.Edit).ToListAsync());
+    }
+
+    [Theory]
     [InlineData("form")]
     [InlineData("copy")]
     [InlineData("node")]
@@ -369,14 +398,14 @@ public sealed partial class ApprovalFlowLifecycleTests(ApprovalFlowLifecycleFact
         var update = change switch
         {
             "form" => await Execute(creator, """
-                mutation($id: String!) { saveApprovalFlowForm(id: $id, values: [{key: "amount", values: ["200"]}]) { id } }
-                """, new { id = setup.FlowId }),
+                mutation($id: String!, $revision: String!) { saveApprovalFlowForm(id: $id, revision: $revision, values: [{key: "amount", values: ["200"]}]) { id } }
+                """, new { id = setup.FlowId, revision }),
             "copy" => await Execute(approver, """
                 mutation($node: String!, $recipient: String!) { carbonCopyApprovalFlowNode(nodeId: $node, userId: $recipient) { id } }
                 """, new { node = setup.NodeId, recipient = setup.CreatorId }),
             "node" => await Execute(approver, """
-                mutation($node: String!) { saveApprovalFlowNodeForm(nodeId: $node, values: [{key: "reason", values: ["Edited"]}]) { id } }
-                """, new { node = setup.NodeId }),
+                mutation($node: String!, $revision: String!) { saveApprovalFlowNodeForm(nodeId: $node, revision: $revision, values: [{key: "reason", values: ["Edited"]}]) { id } }
+                """, new { node = setup.NodeId, revision }),
             _ => throw new ArgumentOutOfRangeException(nameof(change))
         };
         Assert.Null(update["errors"]);
@@ -874,8 +903,8 @@ public sealed partial class ApprovalFlowLifecycleTests(ApprovalFlowLifecycleFact
         void SaveForm()
         {
             List<ApprovalFormValue> values = [new() { Key = "reason", Values = ["Reviewed"] }];
-            if (nodeForm) node.SaveForm(values);
-            else flow.SaveForm(values);
+            if (nodeForm) node.SaveForm(flow.Revision, values);
+            else flow.SaveForm(flow.Revision, values);
         }
 
         SaveForm();

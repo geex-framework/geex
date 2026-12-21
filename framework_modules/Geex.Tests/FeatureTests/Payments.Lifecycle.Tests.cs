@@ -126,6 +126,13 @@ public partial class PaymentsLifecycleTests(TestApplicationFactory factory) : Te
         public int Refunds;
         public bool Timeout { get; init; }
         public Func<string, Task>? BeforePrepay { get; init; }
+        public Func<Task>? BeforeReserve { get; init; }
+
+        public async Task<IPaymentProvider> PrepareRefundAsync(CreatePaymentRefundRequest request, CancellationToken cancellationToken = default)
+        {
+            if (BeforeReserve != null) await BeforeReserve();
+            return this;
+        }
         public PaymentRefundStatusEnum InitialRefundState { get; init; } = PaymentRefundStatusEnum.Processing;
         public PaymentQueryResult? Receipt { get; init; }
         public PaymentProviderEnum Provider => PaymentProviderEnum.Virtual;

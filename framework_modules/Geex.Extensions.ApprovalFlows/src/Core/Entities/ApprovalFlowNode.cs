@@ -220,8 +220,9 @@ public partial class ApprovalFlowNode : Entity<ApprovalFlowNode>, IRevisioned
     }
     //public ImmutableDictionary<string, string> AttachFiles { get; set; } = new Dictionary<string, string>().ToImmutableDictionary();
 
-    public void SaveForm(List<ApprovalFormValue> values)
+    public void SaveForm(string revision, List<ApprovalFormValue> values)
     {
+        ApprovalFlow.Value.RequireRevision(revision);
         if (!CanEditForm) throw new UserFriendlyException("仅节点审批人可在节点通过前修改节点表单.");
         ApplyForm(values, requireComplete: false);
         // 即使表单值相同, 新增的办理日志也需要校验节点和流程版本.

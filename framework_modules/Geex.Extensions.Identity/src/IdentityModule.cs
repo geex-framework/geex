@@ -54,6 +54,8 @@ namespace Geex.Extensions.Identity
             // 唯一索引将缺失和 null 归为同一键, 与宿主实际使用的空串不同.
             if (DB.Collection<Role>().Find(Builders<Role>.Filter.Eq(x => x.TenantCode, null)).Any())
                 throw new InvalidOperationException("角色存在缺失或为 null 的 TenantCode. 请先核对同租户重码并将宿主角色的 TenantCode 统一为空串.");
+            if (DB.Collection<User>().Find(Builders<User>.Filter.Eq(x => x.TenantCode, null)).Any())
+                throw new InvalidOperationException("用户存在缺失或为 null 的 TenantCode. 请先核对同租户重复联系方式并将宿主用户的 TenantCode 统一为空串.");
         }
 
         public override void ConfigureServices(ServiceConfigurationContext context)

@@ -72,6 +72,27 @@ function setup() {
 }
 
 describe("enterprise form submissions", () => {
+  it("distinguishes conflicts from unknown outcomes and requires explicit refresh", async () => {
+    const { action, apollo, modal, calls } = setup();
+    for (const failure of [{ status: 409 }, { statusCode: 409 }, { errors: [{ extensions: { code: "Conflict" } }] }]) {
+      apollo.result = of({ error: failure, data: { save: true } });
+      assert.equal(await action.run({}, {}, data => data.save), undefined);
+      assert.equal(action.conflicted, true);
+      const cancel = action.confirmRefresh();
+      assert.equal(modal.options.nzTitle, "数据已发生变化");
+      await modal.close(false);
+      assert.equal(await cancel, false);
+      const refresh = action.confirmRefresh();
+      await modal.close(true);
+      assert.equal(await refresh, true);
+    }
+    assert.equal(calls.length, 3);
+    await action.run(async () => { throw { status: 409 }; }, () => true);
+    assert.equal(action.conflicted, true);
+    await action.run(async () => { throw new Error("409 Conflict"); }, () => true);
+    assert.equal(action.conflicted, false);
+  });
+
   it("compares only editable fields and preserves explicit values", () => {
     const { changedFields } = setup();
     const original = { claims: ["hidden"], roles: ["a"], orgs: ["b"], avatar: "a", text: "hi", enabled: true, amount: 5 };

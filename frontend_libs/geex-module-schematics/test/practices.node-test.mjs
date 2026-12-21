@@ -180,6 +180,33 @@ test("message edit keeps normalized empty changes open and accepts a subsequent 
   assert.deepEqual(events.slice(1), [{ id: "m", severity: "Info" }, "success", "refresh"]);
 });
 
+test("Message delivery conflict retains recipients until an explicit refresh and never sends automatically", async () => {
+  const fixture = editorFixture();
+  let dialog, confirmed = false, sends = 0, refreshes = 0;
+  const { MessagingAdminListPage } = loadEditor(path.join(templates, "messaging/pages/admin-messages-list.page.ts"), {
+    ...fixture, viewChild: { required: () => () => ({}) },
+    RoutedListComponent: class { fb = new fixture.FormBuilder(); },
+    geex: { messaging: { sendMessage: () => { sends++; return false; } } },
+  });
+  const page = Object.assign(new MessagingAdminListPage(), {
+    I18N: { ...geexI18nPacks["en-us"], Messaging: {} },
+    mutation: {
+      openForm: options => { dialog = options; }, run: execute => execute(),
+      conflicted: true, confirmRefresh: async () => confirmed,
+    },
+    refresh: async () => { refreshes++; },
+  });
+  page.openSend({ id: "m" });
+  changeField(dialog.form.controls.userIds, ["u"]);
+  assert.equal(await dialog.submit(), false);
+  assert.deepEqual(dialog.form.value.userIds, ["u"]);
+  confirmed = true;
+  assert.equal(await dialog.submit(), false);
+  assert.equal(refreshes, 1);
+  assert.equal(sends, 1);
+  assert.equal(dialog.form.controls.userIds.value.length, 0);
+});
+
 async function checkOrgOptions(file) {
   const angular = createRequire(path.join(libs, "geex-angular/package.json"));
   const shared = editorFixture();
@@ -539,14 +566,13 @@ test("Approval editor checks the original revision, then verifies its last write
     nodes: [{ id: "n", index: 0, name: "Step", auditUserId: "alice", carbonCopyUserIds: [] }],
   };
   const requests = [], errors = [];
-  page.I18N.Geex = { http: { status: { 409: "conflict" } } };
   page.msgSrv.error = error => errors.push(error);
   page.apollo = { query: options => ({ firstValuePromise: async () => {
     assert.equal(options.errorPolicy, "none");
     assert.equal(options.fetchPolicy, "no-cache");
     return { data: { approvalFlowById: structuredClone(flow) } };
   } }) };
-  page.mutation = { run: async (_, { request }) => {
+  page.mutation = { confirmRefresh: async () => { errors.push("conflict"); return false; }, run: async (_, { request }) => {
     requests.push(request);
     return { editApprovalFlow: { id: "a1" } };
   } };
@@ -1439,6 +1465,7 @@ function checkAdminPages(root, platform = false) {
   function organizationList(fixture, events) {
     const { OrgListComponent } = loadEditor(file("identity/pages/org/list.page.ts", "identity/org/pages/org-list.page.ts"), {
       ...fixture, orgDeletionScope: "scope", deleteOrg: "deleteOrg", firstValueFrom: async value => value,
+      isGeexConflict: loadEditor(path.join(libs, "geex-angular/src/mutation.ts"), fixture).isGeexConflict,
       RoutedListComponent: class {
         I18N = { ...geexI18nPacks["en-us"], Common: { action: { delete: "Delete" } }, ...fixture.GEEX_I18N };
         router = { url: "/identity/org" };
@@ -1499,6 +1526,26 @@ function checkAdminPages(root, platform = false) {
     assert.deepEqual(events, ["clear", "saved", "list", "cache"]);
   });
 
+  test(prefix + " refreshes a conflicting deletion scope only after confirmation", async () => {
+    const events = [];
+    const page = organizationList({ ...editorFixture(), geex: { identity: { init: () => events.push("cache") } } }, events);
+    page.I18N.Identity = { org: { confirmDelete: "Delete {name}" } };
+    let accepted = false;
+    Object.assign(page.mutation, { conflicted: true, run: async () => undefined, confirmRefresh: async () => accepted });
+    const item = { id: "o", name: "old" };
+    assert.equal(await page.batchDelete(item), false);
+    assert.deepEqual(events, []);
+    accepted = true;
+    assert.equal(await page.batchDelete(item), false);
+    assert.deepEqual(events, ["clear", "list", "cache"]);
+    page.nzModalSrv.confirm = () => ({ afterClose: Promise.resolve() });
+    assert.equal(await page.batchDelete(item), false);
+    assert.equal(events.length, 3, "closing a later dialog must not reuse a previous conflict");
+    page.apollo.query = () => ({ firstValuePromise: async () => { throw { status: 409 }; } });
+    assert.equal(await page.batchDelete(item), false);
+    assert.deepEqual(events.slice(3), ["clear", "list", "cache"]);
+  });
+
   test(prefix + " rejects incomplete or stale deletion previews without opening a dialog", async () => {
     const events = [];
     const page = organizationList(editorFixture(), events);
@@ -1556,7 +1603,7 @@ function checkAdminPages(root, platform = false) {
       if (mode === "delete") assert.equal(await list.batchDelete(row), true);
       else if (mode === "edit") await list.edit(row);
       else await list.add();
-      const saved = mode === "delete" ? ["deleteOrg", "clear", "saved", "list"] : mode === "edit" ? ["updateOrg", "edited", "list"] : ["createOrg", "created", "list"];
+      const saved = mode === "delete" ? ["deleteOrg", "clear", "saved", "list"] : mode === "edit" ? ["updateOrg", "edited", "clear", "list"] : ["createOrg", "created", "list"];
       assert.deepEqual(events, [...saved, "cache"]);
       assert.equal(list.cacheFailed(), true);
       stale = false;
@@ -2042,7 +2089,7 @@ async function approvalDetail() {
   const { cleanValues } = loadEditor(path.join(templates, "approval-flows/components/dynamic-form/form-model.ts"), { ApprovalFormFieldType: {} });
   const { InboxDetailPage } = loadEditor(path.join(templates, "approval-flows/pages/inbox/detail.page.ts"), {
     ...fixture, ...approvalReader, ...approvalOperations, cleanValues, GeexMutation, ViewChildren: () => () => {},
-    GEEX_I18N: { Common: { message: { operationSuccess: "saved" } }, ApprovalFlows: { detail: {
+    GEEX_I18N: { ...geexI18nPacks["en-us"], Common: { message: { operationSuccess: "saved" } }, ApprovalFlows: { detail: {
       copyIncomplete: "partial", copySaved: "copied",
     } } },
     ActivatedRoute: { snapshot: { paramMap: { get: () => "f" } } },
@@ -2059,6 +2106,11 @@ async function approvalDetail() {
     apollo: { query: options => ({ firstValuePromise: async () => stub.query(options) }) },
     message: { success: text => notices.push(text), warning: text => notices.push(text), error: text => notices.push(text) },
   });
+  page.mutation.I18N = geexI18nPacks["en-us"];
+  page.mutation.modal = { confirm(options) {
+    if (stub.acceptRefresh) options.nzOnOk();
+    return { afterClose: Promise.resolve() };
+  } };
   page.mutation.apollo = { mutate: async ({ mutation, variables }) => {
     const [field] = getOperationAST(mutation).selectionSet.selections;
     const args = Object.fromEntries(field.arguments.map(arg => [arg.name.value, valueFromASTUntyped(arg.value, variables)]));
@@ -2103,6 +2155,52 @@ test("Approval sends changed node values in a single operation and retains draft
   assert.equal(page.nodeAction, null);
 });
 
+for (const section of ["flow", "node"]) {
+  test("Approval " + section + " conflict preserves the old revision until the user discards stale input", async () => {
+    const { page, flow, calls, value, stub } = await approvalDetail();
+    page.flowValues = value("unsaved flow");
+    page.nodeValues.n1 = value("unsaved node");
+    flow.revision = "v2";
+    flow.formValues = value("new flow");
+    flow.nodes[0].formValues = value("new node");
+    stub.mutate = () => { throw { status: 409 }; };
+    const save = () => section === "flow"
+      ? page.saveFlow({ validate: () => true, readValues: () => page.flowValues })
+      : page.saveNode(page.flow().nodes[0]);
+    await save();
+    assert.equal(calls[0][1].revision, "v1");
+    assert.equal(page.flow().revision, "v1");
+    assert.equal(page.flowValues[0].values[0], "unsaved flow");
+    assert.equal(page.nodeValues.n1[0].values[0], "unsaved node");
+    await save();
+    assert.equal(calls.length, 1);
+    stub.acceptRefresh = true;
+    await page.load(true);
+    assert.equal(page.flow().revision, "v2");
+    assert.equal(page.flowValues[0].values[0], "new flow");
+    assert.equal(page.nodeValues.n1[0].values[0], "new node");
+    assert.equal(page.dirty, false);
+  });
+}
+
+test("Approval background refresh never attaches an old complete form to a new revision", async () => {
+  const { page, flow, value, stub } = await approvalDetail();
+  const amount = number => ({ key: "amount", values: [number] });
+  flow.nodes[0].formValues.push(amount("100"));
+  await page.load();
+  page.nodeValues.n1 = [...value("local"), amount("100")];
+  flow.revision = "v2";
+  flow.nodes[0].formValues = [...value("n1"), amount("300")];
+  await page.load(true);
+  assert.equal(page.flow().revision, "v1");
+  assert.equal(page.nodeValues.n1[0].values[0], "local");
+  stub.acceptRefresh = true;
+  await page.load(true);
+  assert.equal(page.flow().revision, "v2");
+  assert.equal(page.nodeValues.n1.find(item => item.key === "amount").values[0], "300");
+  assert.equal(page.dirty, false);
+});
+
 test("Approval reopens the same decision only on explicit confirmation after a newer version is reviewed", async () => {
   const { page, flow, calls, value, stub } = await approvalDetail();
   page.openAction("approve", page.flow().nodes[0]);
@@ -2110,11 +2208,13 @@ test("Approval reopens the same decision only on explicit confirmation after a n
   page.nodeValues.n1 = value("draft");
   flow.revision = "v2";
   flow.formValues = value("changed by creator");
+  flow.nodes[0].formValues = value("changed by approver");
   stub.mutate = () => { throw Object.assign(new Error("Conflict"), { status: 409 }); };
   await page.submitAction();
   assert.equal(calls[0][1].request.revision, "v1");
   assert.equal(page.approvalUnconfirmed(), true);
   assert.equal(page.dirty, true);
+  stub.acceptRefresh = true;
   const read = stub.query;
   stub.query = () => { throw Error("offline"); };
   await page.load(true);
@@ -2126,18 +2226,20 @@ test("Approval reopens the same decision only on explicit confirmation after a n
   assert.equal(page.approvalUnconfirmed(), false);
   assert.equal(page.nodeAction, null);
   assert.equal(page.flowValues[0].values[0], "changed by creator");
-  assert.deepEqual(page.nodeValues.n1, value("draft"));
+  assert.equal(page.nodeValues.n1[0].values[0], "changed by approver");
   await page.submitAction();
   assert.equal(calls.length, 1);
   page.openAction("approve", page.flow().nodes[0]);
-  assert.equal(page.actionMessage, "reviewed");
+  assert.equal(page.actionMessage, "");
+  page.actionMessage = "reviewed again";
+  page.nodeValues.n1 = value("draft");
   stub.mutate = () => {
     flow.nodes[0].canEditForm = flow.nodes[0].canOperate = false;
     flow.nodes[0].formValues = value("draft");
     return { data: { approveApprovalFlowNode: { id: "n1" } } };
   };
   await page.submitAction();
-  assert.deepEqual(calls[1][1].request, { nodeId: "n1", revision: "v2", message: "reviewed", values: value("draft") });
+  assert.deepEqual(calls[1][1].request, { nodeId: "n1", revision: "v2", message: "reviewed again", values: value("draft") });
   assert.equal(page.dirty, false);
 });
 
@@ -2534,7 +2636,7 @@ function paymentPage(file, component) {
     calls.push({ name, request, ...(expectedId && { expectedId }) });
     const status = responses.length ? responses.shift() : "Succeeded";
     if (!status) return;
-    const payment = { id: "p", status, requestNo: request.requestNo, clientSn: "pay" };
+      const payment = { id: "p", status, requestNo: request.requestNo, clientSn: "pay", remainingRefundableAmount: 2 };
     return { ...payment, refundRequestNo: name === "syncPaymentRefund" ? request : request.refundRequestNo, payment };
   } });
   const bindings = {
@@ -2634,6 +2736,25 @@ test("Payments separate payment processing, refund processing and reconciliation
     assert.deepEqual(calls.pop(), { name: action, request: key === "syncRefund" ? "refund" : "pay", ...(key === "syncRefund" && { expectedId: "p" }) });
     rights.delete(permission);
   }
+});
+
+test("Refund conflict requires a fresh balance and new input without replaying a charge", async () => {
+  const { page, rights, dialogs, calls } = paymentPage(paymentsPage, "PaymentsListPage");
+  rights.add("Payments_admin_processRefunds");
+  let accept = false;
+  Object.assign(page.mutation, { conflicted: true, confirmRefresh: async () => accept, run: async () => undefined });
+  page.openCreateRefund();
+  const dialog = dialogs.pop();
+  dialog.form.patchValue({ amount: 3, clientSn: "pay" });
+  assert.equal(await dialog.submit(), false);
+  assert.equal(dialog.form.value.amount, 3);
+  assert.equal(calls.length, 0);
+  accept = true;
+  assert.equal(await dialog.submit(), false);
+  assert.deepEqual(calls, [{ name: "loadPayment", request: "pay" }]);
+  assert.equal(page.reviewedPayment().remainingRefundableAmount, 2);
+  assert.equal(dialog.form.value.amount, 0);
+  assert.equal(dialog.form.invalid, true);
 });
 
 for (const refund of [false, true]) {

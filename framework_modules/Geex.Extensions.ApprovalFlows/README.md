@@ -35,6 +35,18 @@
 
 审批人点击通过时, 客户端应只提交一次 `approveApprovalFlowNode`. 若需要同时提交表单, 则客户端应传入该节点的完整字段值. 单独保存草稿使用 `saveApprovalFlowNodeForm`, 允许暂缺必填项.
 
+单独保存流程表单和节点表单时, 将打开详情时的 `approvalFlowById.revision` 随整份表单提交. 节点表单也使用所属流程版本. .NET 调用方改用 `flow.SaveForm(revision, values)` / `node.SaveForm(revision, values)`. GraphQL 调用方更新操作并重新生成类型.
+
+```graphql
+mutation SaveFlowForm($id: String!, $revision: String!, $values: [ApprovalFormValueInput!]!) {
+  saveApprovalFlowForm(id: $id, revision: $revision, values: $values) { id }
+}
+
+mutation SaveNodeForm($nodeId: String!, $revision: String!, $values: [ApprovalFormValueInput!]!) {
+  saveApprovalFlowNodeForm(nodeId: $nodeId, revision: $revision, values: $values) { id }
+}
+```
+
 升级时, 将原来的 `nodeId` 和 `message` 两个根参数移入必填的 `request` 对象, 同时传入审批人核对的 `approvalFlowById.revision`. 例如 `{"request":{"nodeId":"...","revision":"...","message":"同意","values":[{"key":"reason","values":["已核实"]}]}}`. 将原来的 `markNodeAsViewed` 调用迁移到 `markApprovalFlowNodeViewed(nodeId)`. 标记已读后回读流程详情, 以已提交的版本展示流程并办理节点.
 
 ```graphql
@@ -47,8 +59,12 @@ mutation ApproveNode($request: ApproveApprovalFlowNodeRequest!) {
 - 若流程版本在审阅后发生变化, 则服务端应在修改表单和执行关联业务回调前拒绝审批, 返回 HTTP 409. 流程表单/节点表单/抄送等操作都可能推进版本.
 - 若审批通过的请求未得到成功确认, 则管理端应在成功回读详情前禁用再次提交. 关闭后重新打开弹窗仍需刷新.
 - 当审批人在弹窗中点击刷新时, 详情页应重新读取流程. 回读失败时可在详情页重试读取.
-- 当重新读取流程时, 详情页应保留仍可编辑的草稿.
-- 若该节点仍可办理, 则再次打开通过弹窗时应恢复审批意见. 审批人核对最新内容后再次确认才会发起新的审批请求.
+- 若独立保存时流程版本已过期, 则服务端应返回 HTTP 409, 保留已提交的表单和日志.
+- 当保存或审批发生版本冲突时, 详情页应提示刷新重填. 选择"暂不刷新"可查看和复制输入, 后续提交需先刷新.
+- 当用户确认刷新且详情读取成功时, 详情页应载入最新表单和版本, 清除旧草稿及办理意见. 审批人需重新核对并主动确认.
+- 若回读失败, 则页面应保留原版本和草稿供再次刷新.
+- 当正常回读其他区段时, 详情页应保留基线未变且仍可编辑的草稿. 若草稿对应的已存表单也有变化, 则页面应先征求刷新确认, 避免把旧值绑定到新版本.
+- 若办理结果未知且节点仍可办理, 则正常回读后再次打开通过弹窗时应恢复原意见.
 - 若省略 `values`, 则节点应使用已保存的表单.
 - 当 `values` 为 `[]` 时, 节点应按空表单校验必填字段.
 - 若显式传入 `null`, 则节点应拒绝本次审批.

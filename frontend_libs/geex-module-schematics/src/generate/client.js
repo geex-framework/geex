@@ -252,6 +252,19 @@ ${section("controls", fields.map(f => {
     form.updateValueAndValidity({ emitEvent: false });
   }
 
+  private async refreshConflict(item: ${E}Detail) {
+    if (item !== this.entity || !await this.mutation.confirmRefresh() || item !== this.entity) return;
+    let latest: ${E}Detail | null | undefined;
+    try {
+      latest = await this.readRecord(item.id);
+    } catch {
+      return;
+    }
+    if (item !== this.entity) return;
+    if (latest) this.showRecord(latest);
+    else this.msgSrv.error(this.I18N.Geex.http.status[404]);
+  }
+
   private async revisionFor(item: ${E}Detail) {
     if (!this.needsRevision) return item.revision;
     let current: ${E}Detail | null | undefined;
@@ -268,7 +281,7 @@ ${section("controls", fields.map(f => {
       return;
     }
     if (Object.keys(changedFields(current, item)).some(key => key !== "revision")) {
-      this.msgSrv.error(http.status[409]);
+      await this.refreshConflict(item);
       return;
     }
     this.entity = current;
@@ -290,7 +303,10 @@ ${section("controls", fields.map(f => {
       if (!revision || form !== this.entityForm) return false;
       const request: Edit${E}Request = { id, revision, ...changes };
       const result = await this.mutation.run(edit${E}, { request }, data => data.edit${E}?.id === id);
-      if (!result) return false;
+      if (!result) {
+        if (this.mutation.conflicted && form === this.entityForm && this.entity) await this.refreshConflict(this.entity);
+        return false;
+      }
       if (form === this.entityForm) this.showRecord(result.edit${E}, form);
     } else {
       const value = form.value;
