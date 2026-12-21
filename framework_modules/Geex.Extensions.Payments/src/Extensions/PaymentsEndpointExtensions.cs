@@ -2,6 +2,7 @@ using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Routing;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging;
 
 namespace Geex.Extensions.Payments.Extensions;
 
@@ -10,34 +11,33 @@ internal static class PaymentsEndpointExtensions
     public static void UsePaymentsNotify(this IEndpointRouteBuilder endpoints)
     {
         var options = endpoints.ServiceProvider.GetRequiredService<PaymentsModuleOptions>();
-        var providers = endpoints.ServiceProvider.GetServices<IPaymentProvider>().ToDictionary(x => x.Provider);
 
         endpoints.Map(options.ShouqianbaNotifyPath, async context =>
         {
-            var provider = ResolveNotifyProvider(providers, options);
+            var provider = ResolveNotifyProvider(context.RequestServices.GetServices<IPaymentProvider>().ToList(), options);
             await HandleNotifyAsync(context, ct => provider.HandlePaymentNotifyAsync(context.Request, ct));
         });
 
         endpoints.Map(options.ShouqianbaRefundNotifyPath, async context =>
         {
-            var provider = ResolveNotifyProvider(providers, options);
+            var provider = ResolveNotifyProvider(context.RequestServices.GetServices<IPaymentProvider>().ToList(), options);
             await HandleNotifyAsync(context, ct => provider.HandleRefundNotifyAsync(context.Request, ct));
         });
 
-        MapProviderNotify(endpoints, providers, PaymentProviderEnum.Wechat, options.WechatNotifyPath, static (provider, request, ct) => provider.HandlePaymentNotifyAsync(request, ct));
-        MapProviderNotify(endpoints, providers, PaymentProviderEnum.Wechat, options.WechatRefundNotifyPath, static (provider, request, ct) => provider.HandleRefundNotifyAsync(request, ct));
+        MapProviderNotify(endpoints, PaymentProviderEnum.Wechat, options.WechatNotifyPath, static (provider, request, ct) => provider.HandlePaymentNotifyAsync(request, ct));
+        MapProviderNotify(endpoints, PaymentProviderEnum.Wechat, options.WechatRefundNotifyPath, static (provider, request, ct) => provider.HandleRefundNotifyAsync(request, ct));
     }
 
     private static void MapProviderNotify(
         IEndpointRouteBuilder endpoints,
-        IReadOnlyDictionary<PaymentProviderEnum, IPaymentProvider> providers,
         PaymentProviderEnum providerName,
         string path,
         Func<IPaymentProvider, HttpRequest, CancellationToken, Task<PaymentCallbackResult>> handle)
     {
         endpoints.Map(path, async context =>
         {
-            if (!providers.TryGetValue(providerName, out var provider))
+            var provider = context.RequestServices.GetServices<IPaymentProvider>().FirstOrDefault(x => x.Provider == providerName);
+            if (provider is null)
             {
                 context.Response.StatusCode = StatusCodes.Status400BadRequest;
                 context.Response.ContentType = "application/json";
@@ -48,12 +48,14 @@ internal static class PaymentsEndpointExtensions
         });
     }
 
-    private static IPaymentProvider ResolveNotifyProvider(IReadOnlyDictionary<PaymentProviderEnum, IPaymentProvider> providers, PaymentsModuleOptions options)
+    private static IPaymentProvider ResolveNotifyProvider(IReadOnlyCollection<IPaymentProvider> providers, PaymentsModuleOptions options)
     {
-        if (options.UseVirtualTransaction && providers.TryGetValue(PaymentProviderEnum.Virtual, out var virtualProvider))
-            return virtualProvider;
-        return providers.GetValueOrDefault(PaymentProviderEnum.Shouqianba)
-               ?? providers.Values.First();
+        if (options.UseVirtualTransaction)
+        {
+            var virtualProvider = providers.FirstOrDefault(x => x.Provider == PaymentProviderEnum.Virtual);
+            if (virtualProvider is not null) return virtualProvider;
+        }
+        return providers.FirstOrDefault(x => x.Provider == PaymentProviderEnum.Shouqianba) ?? providers.First();
     }
 
     private static async Task HandleNotifyAsync(HttpContext context, Func<CancellationToken, Task<PaymentCallbackResult>> handler)
@@ -66,8 +68,10 @@ internal static class PaymentsEndpointExtensions
             response.StatusCode = result.Success ? StatusCodes.Status200OK : StatusCodes.Status400BadRequest;
             await response.WriteAsync(result.ResponseBody);
         }
-        catch (Exception)
+        catch (Exception ex)
         {
+            context.RequestServices.GetService<ILoggerFactory>()?.CreateLogger("Geex.Extensions.Payments.Notify")
+                .LogError(ex, "Payment notify handling failed");
             if (!response.HasStarted)
             {
                 response.StatusCode = StatusCodes.Status500InternalServerError;
