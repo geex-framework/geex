@@ -69,7 +69,7 @@ v11 完整项目模板随仓库提供后端/数据访问/GraphQL/授权/管理�
 - 将挂接时的实体校验迁移到 `SaveChanges`. 工作单元异步调用 `IEntity.Validate` 检查最终状态. 即时业务限制放在构造函数或实体方法中. 使用接口挂接实体时, 创建事件按 `Entity<T>` 的实体类型订阅.
 - 单项删除调用实体的 `DeleteAsync`, 批量入口采用 `IHasDeleteMutation<T>` 或 `uow.DeleteAsync<T>(ids)`. 若选择中有缺失或不可见记录, 则服务端应拒绝整批操作. 附件和审计日志删除统一传入 `ids`. 需要多文档原子性时使用支持事务的 MongoDB.
 - 消息正文和投递均按 `TenantCode` 过滤. 空编码归宿主. 若历史记录实际属于业务租户, 则升级前应核实并补齐正文和投递的租户编码. 调用 `Message.DeleteAsync` 时会一并清理投递. 同一消息与收件人只保留一条投递. 升级前按[投递检查](#联系方式和消息投递升级检查)消歧. 并发首投沿用已提交的已读状态, 主动重发将原投递置为未读.
-- [支付与退款](frontend_libs/geex-extensions-payments/README.md)的明确拒绝返回 `Failed` 记录. 退款同步改用 `syncPaymentRefund(row.refundRequestNo, row.id)`. 收到未知结果时沿用原号核实. 若不同号的申请竞争同一支付版本, 则后提交的申请返回 409, 不调用退款渠道. 重新查询可退余额后由操作人填写金额.
+- [支付与退款](frontend_libs/geex-extensions-payments/README.md)的渠道明确拒绝返回 `Failed` 记录. 退款同步改用 `syncPaymentRefund(row.refundRequestNo, row.id)`. 收到未知结果时沿用原号核实. 服务端在同一工作单元同步退款后, 同号同参数重试可读到本次同步结果. 若目标支付单有未提交变更, 则服务端应在占额前拒绝新退款申请. 调用方可在事务提交后用被拒绝的请求号重试. 显式事务需由最外层完成提交. 若不同号的申请竞争同一支付版本, 则后提交的申请返回 409, 不调用退款渠道. 重新查询可退余额后由操作人填写金额.
 - [任务执行历史](framework_modules/Geex.Extensions.BackgroundJob/README.md#查询状态和执行历史)通过 `jobState` 的 `items.executionHistories` 查询.
 
 - 自定义模块的选项类由 `GeexModuleOptions<TModule>` 改为继承 `GeexModuleOptions` 并提供公开无参构造. 在 `GeexModule<TModule, TModuleOptions>` 中指定选项类型, 通过 `BindSection` 指定配置节, 默认使用选项类型名. 将服务注册移入 `ConfigureModuleServices`, 自定义初始化钩子通过 `IsModuleEnabled` 判断是否执行. 备份定时开关迁移到 `BackupsModuleOptions.AutomaticEnabled`. [模块配置](https://docs.geexcode.com/docs/main/advanced/extensions/intro#module-activation)

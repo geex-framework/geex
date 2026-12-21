@@ -9,6 +9,12 @@ using MongoDB.Entities.Exceptions;
 
 namespace Geex.Extensions.Payments.Core.Handlers;
 
+internal abstract record RefundAttempt(PaymentRefund Refund)
+{
+    internal sealed record Existing(PaymentRefund Refund) : RefundAttempt(Refund);
+    internal sealed record Reserved(PaymentRefund Refund, Payment Payment, IPaymentProvider Provider) : RefundAttempt(Refund);
+}
+
 // 先持久化请求号和占额, 再调用不可回滚的渠道. 只允许重试数据库事务.
 internal sealed class PaymentAttempts(IUnitOfWork caller)
 {
@@ -61,11 +67,11 @@ internal sealed class PaymentAttempts(IUnitOfWork caller)
             return payment;
         }, token);
 
-    internal Task<(Payment Payment, PaymentRefund Refund, IPaymentProvider? Provider)> Reserve(CreatePaymentRefundRequest request,
+    internal Task<RefundAttempt> Reserve(CreatePaymentRefundRequest request,
         Func<PaymentProviderEnum, IPaymentProvider> resolve, CancellationToken token)
     {
         string? reviewedRevision = null;
-        return SaveAsync<(Payment, PaymentRefund, IPaymentProvider?)>(async work =>
+        return SaveAsync<RefundAttempt>(async work =>
         {
             var tenant = TenantCode;
             var payment = work.Query<Payment>().InTenant(tenant).SingleOrDefault(x => x.ClientSn == request.ClientSn)
@@ -74,20 +80,23 @@ internal sealed class PaymentAttempts(IUnitOfWork caller)
             if (existing is not null)
             {
                 existing.EnsureSameAttempt(request);
-                return (payment, existing, null);
+                return new RefundAttempt.Existing(existing);
             }
             ValidateRequestNo(request.RefundRequestNo, 20);
+            var tracked = caller.DbContext.GetTrackedRevision<Payment>(payment.Id);
+            if (tracked.HasUncommittedChanges)
+                throw new BusinessException(GeexExceptionType.OnPurpose, message: "支付单有未提交的变更, 请先提交当前事务再申请新退款.");
             // 只允许同号回读. 竞争者不能在新余额上自动重新申请.
-            reviewedRevision ??= caller.DbContext.DbDataCache.Get<Payment>(payment.Id)?.Revision ?? payment.Revision;
+            reviewedRevision ??= tracked.OriginalRevision ?? payment.Revision;
             if (reviewedRevision != payment.Revision)
                 throw new BusinessException(GeexExceptionType.Conflict, message: "剩余可退金额已变化, 请刷新后重新填写.");
             payment.Provider.ValidateChannelAmount(request.Amount);
             var provider = await resolve(payment.Provider).PrepareRefundAsync(request, token);
-            return (payment, new PaymentRefund(payment, request, work), provider);
+            return new RefundAttempt.Reserved(new PaymentRefund(payment, request, work), payment, provider);
         }, token);
     }
 
-    internal Task<(Payment Payment, PaymentRefund Refund)> Settle(string refundRequestNo, PaymentRefundResult result, CancellationToken token)
+    internal Task<PaymentRefund> Settle(string refundRequestNo, PaymentRefundResult result, CancellationToken token)
         => SaveAsync(async work =>
         {
             var tenant = TenantCode;
@@ -95,7 +104,7 @@ internal sealed class PaymentAttempts(IUnitOfWork caller)
                 ?? throw new BusinessException(GeexExceptionType.NotFound, message: "当前租户下未找到退款单.");
             var payment = work.Query<Payment>().Single(x => x.Id == refund.PaymentId);
             await ApplyRefund(work, payment, refund, result.Status, result.RefundTradeNo, result.TradeNo, token);
-            return (payment, refund);
+            return refund;
         }, token);
 
     internal Task<bool> ReceivePayment(CompletePaymentRequest receipt, PaymentProviderEnum provider,

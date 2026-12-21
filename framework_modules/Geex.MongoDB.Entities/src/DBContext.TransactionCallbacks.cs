@@ -64,6 +64,7 @@ public partial class DbContext
     private async Task RunAfterCommitAsync()
     {
         IsInExplicitTransaction = false;
+        _uncommittedRevisions = null;
         var callbacks = _afterCommit.Values.ToArray();
         _afterCommit.Clear();
         foreach (var action in callbacks)
@@ -79,6 +80,7 @@ public partial class DbContext
         _afterSave = null;
         _transactionAborted = true;
         IsInExplicitTransaction = false;
+        _uncommittedRevisions = null;
         if (Session.IsInTransaction) await Session.AbortTransactionAsync(cancellationToken);
         TransactionAborted?.Invoke();
     }

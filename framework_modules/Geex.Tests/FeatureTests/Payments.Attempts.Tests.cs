@@ -19,6 +19,7 @@ using Microsoft.AspNetCore.WebUtilities;
 using Microsoft.Extensions.DependencyInjection;
 using MongoDB.Bson;
 using MongoDB.Driver;
+using MongoDB.Entities;
 using MongoDB.Entities.Exceptions;
 using Shouldly;
 
@@ -26,6 +27,204 @@ namespace Geex.Tests.FeatureTests;
 
 public partial class PaymentsLifecycleTests
 {
+    [Theory]
+    [InlineData(true, true)]
+    [InlineData(false, true)]
+    [InlineData(true, false)]
+    public async Task RefundReplayPreservesPendingSettlement(bool succeeded, bool commit)
+    {
+        var (clientSn, requestNo) = await Reserve();
+        var request = new CreatePaymentRefundRequest { ClientSn = clientSn, RefundRequestNo = requestNo, Amount = 7m };
+        var expected = succeeded ? PaymentRefundStatusEnum.Succeeded : PaymentRefundStatusEnum.Failed;
+        var channel = new Channel { RefundState = expected };
+        using var scope = ScopedService.CreateScope();
+        var handler = WithChannel(scope, channel);
+        var work = handler.Uow;
+        var synced = await handler.Handle(new SyncPaymentRefundRequest(requestNo), default);
+        var replay = await handler.Handle(request, default);
+        var events = work.DbContext.DomainEvents;
+        events.OfType<PaymentRefundSucceededEvent>().Count().ShouldBe(succeeded ? 1 : 0);
+        events.OfType<PaymentRefundFailedEvent>().Count().ShouldBe(succeeded ? 0 : 1);
+        if (commit) await work.SaveChanges();
+        else await work.DbContext.AbortTransactionAsync();
+
+        using var check = ScopedService.CreateScope();
+        var reader = check.ServiceProvider.GetRequiredService<IUnitOfWork>();
+        var refund = (await reader.Request(new GetPaymentRefundRequest(requestNo))).ShouldNotBeNull();
+        var payment = (await reader.Request(new GetPaymentRequest(clientSn))).ShouldNotBeNull();
+        await TestExtensions.WriteBusinessEvidence(nameof(RefundReplayPreservesPendingSettlement), new
+        {
+            clientSn, requestNo, succeeded, commit, channel.Refunds, replay = replay.Status.Name, saved = refund.Status.Name,
+            payment.ReservedRefundAmount, payment.RefundedAmount, payment.RemainingRefundableAmount
+        });
+        refund.Status.ShouldBe(commit ? expected : PaymentRefundStatusEnum.Processing);
+        payment.ReservedRefundAmount.ShouldBe(commit ? 0m : 7m);
+        payment.RefundedAmount.ShouldBe(commit && succeeded ? 7m : 0m);
+        payment.RemainingRefundableAmount.ShouldBe(commit && !succeeded ? 10m : 3m);
+        channel.Refunds.ShouldBe(0);
+        replay.Status.ShouldBe(expected);
+        replay.ShouldBeSameAs(synced);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task NewRefundWaitsForPaymentCommitWithoutConsumingTheRequest(bool intermediateSave)
+    {
+        var (clientSn, requestNo) = await Reserve();
+        var original = new CreatePaymentRefundRequest { ClientSn = clientSn, RefundRequestNo = requestNo, Amount = 7m };
+        var next = original with { RefundRequestNo = NextNo(), Amount = 2m };
+        var channel = new Channel { RefundState = PaymentRefundStatusEnum.Succeeded };
+        using var scope = ScopedService.CreateScope();
+        var handler = WithChannel(scope, channel);
+        var work = handler.Uow;
+        await using var transaction = intermediateSave ? work.DbContext.StartExplicitTransaction() : null;
+        var synced = await handler.Handle(new SyncPaymentRefundRequest(requestNo), default);
+        if (intermediateSave) await work.SaveChanges();
+
+        var changed = await Should.ThrowAsync<BusinessException>(() => handler.Handle(original with { Amount = 2m }, default));
+        changed.Message.ShouldContain("其他退款参数");
+        var blocked = await Should.ThrowAsync<BusinessException>(() => handler.Handle(next, default));
+        blocked.Message.ShouldContain("支付单有未提交的变更");
+        channel.Refunds.ShouldBe(0);
+        (await handler.Handle(original, default)).ShouldBeSameAs(synced);
+        using (var check = ScopedService.CreateScope())
+        {
+            var reader = check.ServiceProvider.GetRequiredService<IUnitOfWork>();
+            (await reader.Request(new GetPaymentRefundRequest(next.RefundRequestNo))).ShouldBeNull();
+            var saved = (await reader.Request(new GetPaymentRequest(clientSn))).ShouldNotBeNull();
+            saved.ReservedRefundAmount.ShouldBe(7m);
+            saved.RefundedAmount.ShouldBe(0m);
+        }
+
+        if (intermediateSave) await work.DbContext.CommitExplicitTransaction();
+        else await work.SaveChanges();
+        var accepted = await handler.Handle(next, default);
+        accepted.Status.ShouldBe(PaymentRefundStatusEnum.Processing);
+        channel.Refunds.ShouldBe(1);
+        var payment = (await work.Request(new GetPaymentRequest(clientSn))).ShouldNotBeNull();
+        payment.ReservedRefundAmount.ShouldBe(2m);
+        payment.RefundedAmount.ShouldBe(7m);
+        var committed = await Read(clientSn);
+        committed.RemainingRefundableAmount.ShouldBe(1m);
+        await TestExtensions.WriteBusinessEvidence(nameof(NewRefundWaitsForPaymentCommitWithoutConsumingTheRequest), new
+        {
+            clientSn, requestNo, intermediateSave, rejected = blocked.Message, retry = next, accepted.Id,
+            status = accepted.Status.Name, channel.Refunds, committed.RefundedAmount, committed.ReservedRefundAmount,
+            committed.RemainingRefundableAmount
+        });
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task RefundReplayChecksLocalChangesAgainstTheCommittedRevision(bool pending)
+    {
+        var (clientSn, requestNo) = await Reserve();
+        var request = new CreatePaymentRefundRequest { ClientSn = clientSn, RefundRequestNo = requestNo, Amount = 7m };
+        using var scope = ScopedService.CreateScope();
+        var channel = new Channel();
+        var handler = WithChannel(scope, channel);
+        var stale = (PaymentRefund)(await handler.Uow.Request(new GetPaymentRefundRequest(requestNo)))!;
+        if (pending) stale.MarkRevisionChanged();
+        using (var winner = ScopedService.CreateScope())
+        {
+            var work = winner.ServiceProvider.GetRequiredService<IUnitOfWork>();
+            await work.Request(new CompletePaymentRefundRequest(requestNo, "winner", ClientSn: clientSn));
+            await work.SaveChanges();
+        }
+
+        if (pending)
+        {
+            var error = await Should.ThrowAsync<RevisionConflictException>(() => handler.Handle(request, default));
+            error.EntityId.ShouldBe(stale.Id);
+            error.ExpectedRevision.ShouldBe(stale.Revision);
+            await Should.ThrowAsync<RevisionConflictException>(() => handler.Uow.SaveChanges());
+        }
+        else
+        {
+            var replay = await handler.Handle(request, default);
+            replay.Id.ShouldBe(stale.Id);
+            replay.Status.ShouldBe(PaymentRefundStatusEnum.Succeeded);
+            replay.RefundTradeNo.ShouldBe("winner");
+            await handler.Uow.SaveChanges();
+        }
+        channel.Refunds.ShouldBe(0);
+        (await Read(clientSn)).RefundedAmount.ShouldBe(7m);
+    }
+
+    [Fact]
+    public async Task NewRefundTimeoutInvalidatesOnlyTheReservedPayment()
+    {
+        var clientSn = await Paid();
+        var otherSn = await Paid();
+        using var scope = ScopedService.CreateScope();
+        var channel = new Channel { Timeout = true };
+        var handler = WithChannel(scope, channel);
+        var work = handler.Uow;
+        var other = (Payment)(await work.Request(new GetPaymentRequest(otherSn)))!;
+        var before = other.Revision;
+        other.MarkRevisionChanged();
+        var lookup = new GetPaymentRequest(clientSn);
+        (await work.Request(lookup))!.ReservedRefundAmount.ShouldBe(0m);
+        var request = new CreatePaymentRefundRequest { ClientSn = clientSn, RefundRequestNo = NextNo(), Amount = 7m };
+        await Should.ThrowAsync<TimeoutException>(() => handler.Handle(request, default));
+        (await work.Request(lookup))!.ReservedRefundAmount.ShouldBe(7m);
+        (await handler.Handle(request, default)).Status.ShouldBe(PaymentRefundStatusEnum.Processing);
+        channel.Refunds.ShouldBe(1);
+        ((Payment)await Read(otherSn)).Revision.ShouldBe(before);
+        await work.SaveChanges();
+        ((Payment)await Read(otherSn)).Revision.ShouldNotBe(before);
+        (await Read(clientSn)).RemainingRefundableAmount.ShouldBe(3m);
+    }
+
+    [Fact]
+    public async Task GraphQlRefundSyncAndReplayReturnTheSameAttemptBeforeAndAfterReceipt()
+    {
+        var (clientSn, refundRequestNo) = await Reserve();
+        using var scope = ScopedService.CreateScope();
+        var work = scope.ServiceProvider.GetRequiredService<IUnitOfWork>();
+        var id = (await work.Request(new GetPaymentRefundRequest(refundRequestNo)))!.Id;
+        using var client = SuperAdminClient;
+        using var callback = AnonymousClient;
+        const string operation = """
+            mutation Refund($sync: SyncPaymentRefundRequest!, $retry: CreatePaymentRefundRequest!) {
+              syncPaymentRefund(request: $sync) { id status }
+              createPaymentRefund(request: $retry) { id status }
+            }
+            """;
+        var variables = new
+        {
+            sync = new { refundRequestNo, expectedId = id },
+            retry = new { refundRequestNo, clientSn, amount = 7m }
+        };
+        async Task Check(string status, decimal reserved, decimal refunded)
+        {
+            var (response, _) = await client.PostGqlRequest(operation, variables);
+            var result = response["data"]!;
+            var sync = result["syncPaymentRefund"]!;
+            sync["id"]!.GetValue<string>().ShouldBe(id);
+            sync["status"]!.GetValue<string>().ShouldBe(status);
+            JsonNode.DeepEquals(sync, result["createPaymentRefund"]).ShouldBeTrue();
+            var payment = await Read(clientSn);
+            await TestExtensions.WriteBusinessEvidence(nameof(GraphQlRefundSyncAndReplayReturnTheSameAttemptBeforeAndAfterReceipt), new
+            {
+                role = "SuperAdmin", operation, variables, response, expected = new { status, reserved, refunded },
+                payment.ReservedRefundAmount, payment.RefundedAmount
+            });
+            payment.ReservedRefundAmount.ShouldBe(reserved);
+            payment.RefundedAmount.ShouldBe(refunded);
+        }
+
+        await Check("Processing", 7m, 0m);
+        using var receipt = await callback.PostAsJsonAsync("/payments/notify/shouqianba/refund", new
+        {
+            clientSn, refundRequestNo, status = "Succeeded", refundTradeNo = "confirmed"
+        });
+        receipt.EnsureSuccessStatusCode();
+        await Check("Succeeded", 0m, 7m);
+    }
+
     [Fact]
     public async Task SimultaneousVirtualReceiptsAreAcknowledgedAndSettleOnce()
     {

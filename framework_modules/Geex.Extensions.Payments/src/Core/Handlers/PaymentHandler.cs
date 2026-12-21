@@ -4,6 +4,7 @@ using Geex.Extensions.Payments.Requests;
 using Geex.MultiTenant;
 using MediatX;
 using Microsoft.Extensions.DependencyInjection;
+using MongoDB.Entities.Exceptions;
 
 namespace Geex.Extensions.Payments.Core.Handlers;
 
@@ -125,14 +126,31 @@ public class PaymentHandler :
 
     public async Task<IPaymentRefund> Handle(CreatePaymentRefundRequest request, CancellationToken cancellationToken)
     {
-        var (payment, refund, provider) = await _attempts.Reserve(request, ResolveProvider, cancellationToken);
-        if (provider is not null)
+        var attempt = await _attempts.Reserve(request, ResolveProvider, cancellationToken);
+        if (attempt is not RefundAttempt.Reserved reserved)
+            return ResolveReplay(attempt.Refund);
+
+        try
         {
-            var result = await provider.RefundAsync(payment, refund, cancellationToken);
-            (payment, refund) = await _attempts.Settle(request.RefundRequestNo, result, CancellationToken.None);
+            var result = await reserved.Provider.RefundAsync(reserved.Payment, reserved.Refund, cancellationToken);
+            return await _attempts.Settle(request.RefundRequestNo, result, CancellationToken.None);
         }
-        Uow.DbContext.Detach(typeof(Payment), payment.Id);
-        return refund;
+        finally
+        {
+            // 占额已独立提交, 即使渠道超时也要让调用方下次读取最新余额.
+            var tracked = Uow.DbContext.GetTrackedRevision<Payment>(reserved.Payment.Id);
+            if (tracked is { Entity: { } payment, HasUncommittedChanges: false })
+                Uow.DbContext.Detach(payment);
+        }
+    }
+
+    private PaymentRefund ResolveReplay(PaymentRefund persisted)
+    {
+        var tracked = Uow.DbContext.GetTrackedRevision<PaymentRefund>(persisted.Id);
+        if (!tracked.HasUncommittedChanges) return persisted;
+        if (tracked.Entity == null || tracked.OriginalRevision != persisted.Revision)
+            throw new RevisionConflictException(typeof(PaymentRefund), persisted.Id, tracked.OriginalRevision);
+        return tracked.Entity;
     }
 
     public async Task<IPaymentRefund> Handle(SyncPaymentRefundRequest request, CancellationToken cancellationToken)

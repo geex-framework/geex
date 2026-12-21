@@ -579,6 +579,24 @@ namespace MongoDB.Entities
 
         private static readonly MethodInfo SaveTrackedMethod = typeof(DB).GetMethod(nameof(DB.SaveTrackedAsync), BindingFlags.NonPublic | BindingFlags.Static)!;
         private HashSet<IRevisioned>? _changedRevisions;
+        private Dictionary<(Type Root, string Id), string?>? _uncommittedRevisions;
+
+        /// <summary>Inspect tracked fields and revision changes without querying the database or running save hooks.</summary>
+        public TrackedRevision<T> GetTrackedRevision<T>(string id) where T : class, IRevisioned
+        {
+            ThrowIfTransactionAborted();
+            var entity = MemoryDataCache.Get<T>(id);
+            if (_uncommittedRevisions != null &&
+                _uncommittedRevisions.TryGetValue((DB.GetCacheInfo(typeof(T)).RootEntityType, id), out var originalRevision))
+                return new(entity, originalRevision, true);
+            if (entity == null) return default;
+
+            DbDataCache[typeof(T)].TryGetValue(id, out var original);
+            var context = new TrackedSaveContext(entity, original);
+            var changed = _changedRevisions?.Contains(entity) == true ||
+                          context.CompareSnapshot(BsonDiffMode.Fast)?.AreEqual != true;
+            return new(entity, context.ExpectedRevision, changed);
+        }
 
         internal void MarkRevisionChanged(IRevisioned entity)
         {
@@ -730,6 +748,13 @@ namespace MongoDB.Entities
                 return await WriteOrdinaryWithRetryAsync(save, cancellation);
 
             var result = await WriteTrackedGroupsAsync(save, false, cancellation);
+            if (IsInExplicitTransaction)
+            {
+                // Each save refreshes the snapshot. Other sessions still see the version before the first write.
+                foreach (var write in save.Contexts.Values)
+                    if (write.NeedsWrite && write.Entity is IRevisioned)
+                        (_uncommittedRevisions ??= new()).TryAdd((write.Type.RootEntityType, write.Entity.Id), write.ExpectedRevision);
+            }
             _changedRevisions?.Clear();
             if (Session.IsInTransaction && !IsInExplicitTransaction)
                 await CommitTransactionAsync(cancellation).ConfigureAwait(false);

@@ -73,3 +73,9 @@ public class Reservation : EntityBase<Reservation>, IRevisioned
 - 工作单元写入版本实体需要 MongoDB 副本集或分片集群的事务支持. 版本过期和条件更新产生的 MongoDB 写冲突 112 都抛出 `RevisionConflictException`. 异常包含实体类型/ID/期望版本, 驱动错误保留为内部异常. 事务回滚后, 调用方应在新工作单元中重新读取并判断是否继续操作.
 
 版本校验覆盖跟踪保存时的新增和更新. `SaveOnlyAsync`/`SaveExceptAsync`/`DB.SaveAsync`/原生 MongoDB 写入和删除按各自的 API 语义执行. 对版本敏感的业务写入应统一使用跟踪保存. 跨 HTTP 请求判断用户看到的数据是否已过期, 需要由业务接口传递用户读取时的版本.
+
+跨工作单元操作前, 可通过 `dbContext.GetTrackedRevision<Reservation>(id)` 检查当前工作单元中的版本实体. 该方法只检查本地跟踪数据, 不查询数据库或执行保存钩子.
+
+- `Entity` 是当前跟踪的实例, 未跟踪时为空.
+- `HasUncommittedChanges` 覆盖缺少原始快照的跟踪实例/持久化字段差异/`MarkRevisionChanged()` 标记及显式事务中已保存但尚未提交的版本写入.
+- `OriginalRevision` 是本地变更依据的版本. 显式事务多次保存同一记录时, 该值保留首次写入前的版本, 直到外层提交. 若要与其他工作单元核对, 请使用同一记录的已提交版本.

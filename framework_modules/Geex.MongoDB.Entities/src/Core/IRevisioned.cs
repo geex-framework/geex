@@ -5,3 +5,7 @@ public interface IRevisioned : IEntityBase
 {
     string Revision { get; set; }
 }
+
+/// <summary>The local instance and its baseline before any uncommitted tracked writes.</summary>
+public readonly record struct TrackedRevision<T>(T? Entity, string? OriginalRevision, bool HasUncommittedChanges)
+    where T : class, IRevisioned;

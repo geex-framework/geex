@@ -16,6 +16,58 @@ namespace MongoDB.Entities.Tests;
 public class TestRevisionedSave
 {
     [TestMethod]
+    public async Task Tracked_revision_distinguishes_local_changes_from_committed_data_without_save_hooks()
+    {
+        using var context = new DbContext();
+        var note = context.Attach(new RevisionedNote { Name = "before" });
+        TrackedRevision<RevisionedNote> State() => context.GetTrackedRevision<RevisionedNote>(note.Id);
+        State().HasUncommittedChanges.ShouldBeTrue();
+        await context.SaveChanges();
+        var revision = note.Revision;
+        State().Entity.ShouldBeSameAs(note);
+        State().OriginalRevision.ShouldBe(revision);
+        State().HasUncommittedChanges.ShouldBeFalse();
+        note.Name = "after";
+        State().HasUncommittedChanges.ShouldBeTrue();
+        note.Name = "before";
+        State().HasUncommittedChanges.ShouldBeFalse();
+        note.MarkRevisionChanged();
+        State().HasUncommittedChanges.ShouldBeTrue();
+        note.Saves.ShouldBe(1);
+        await context.SaveChanges();
+        note.Revision.ShouldNotBe(revision);
+        State().HasUncommittedChanges.ShouldBeFalse();
+        context.Detach(note);
+        State().Entity.ShouldBeNull();
+        State().HasUncommittedChanges.ShouldBeFalse();
+    }
+
+    [TestMethod]
+    public async Task Tracked_revision_preserves_the_first_version_until_explicit_commit()
+    {
+        using var context = new DbContext();
+        var note = context.Attach(new RevisionedNote());
+        var other = context.Attach(new RevisionedNote());
+        await context.SaveChanges();
+        var initial = note.Revision;
+        await using var transaction = context.StartExplicitTransaction();
+        for (var i = 1; i <= 2; i++)
+        {
+            note.Value = i;
+            await context.SaveChanges();
+            var state = context.GetTrackedRevision<RevisionedNote>(note.Id);
+            state.HasUncommittedChanges.ShouldBeTrue();
+            state.OriginalRevision.ShouldBe(initial);
+            context.GetTrackedRevision<RevisionedNote>(other.Id).HasUncommittedChanges.ShouldBeFalse();
+        }
+        await context.CommitExplicitTransaction();
+        var committed = context.GetTrackedRevision<RevisionedNote>(note.Id);
+        committed.HasUncommittedChanges.ShouldBeFalse();
+        committed.OriginalRevision.ShouldBe(note.Revision);
+        committed.OriginalRevision.ShouldNotBe(initial);
+    }
+
+    [TestMethod]
     public async Task Tracked_dates_compare_the_persisted_utc_millisecond()
     {
         using var context = new DbContext();
