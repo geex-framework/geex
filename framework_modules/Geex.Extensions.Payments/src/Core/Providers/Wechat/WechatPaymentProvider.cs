@@ -5,6 +5,9 @@ using Geex.Extensions.Payments.Infrastructure;
 using Geex.Extensions.Payments.Requests;
 using Geex.Storage;
 using Microsoft.AspNetCore.Http;
+using Microsoft.Extensions.DependencyInjection;
+using MongoDB.Driver;
+using MongoDB.Entities.Exceptions;
 using PaymentEntity = Geex.Extensions.Payments.Core.Entities.Payment;
 using PaymentRefundEntity = Geex.Extensions.Payments.Core.Entities.PaymentRefund;
 
@@ -20,12 +23,14 @@ public class WechatPaymentProvider : IPaymentProvider
     private readonly WechatPayClient _client;
     private readonly IUnitOfWork _uow;
     private readonly PaymentNotifyUrlResolver _notifyUrls;
+    private readonly IServiceScopeFactory _scopeFactory;
 
-    public WechatPaymentProvider(WechatPayClient client, IUnitOfWork uow, PaymentNotifyUrlResolver notifyUrls)
+    public WechatPaymentProvider(WechatPayClient client, IUnitOfWork uow, PaymentNotifyUrlResolver notifyUrls, IServiceScopeFactory scopeFactory)
     {
         _client = client;
         _uow = uow;
         _notifyUrls = notifyUrls;
+        _scopeFactory = scopeFactory;
     }
 
     public PaymentProviderEnum Provider => PaymentProviderEnum.Wechat;
@@ -181,8 +186,8 @@ public class WechatPaymentProvider : IPaymentProvider
             if (payment is null) return Fail("支付单不存在");
             var total = root.TryGetProperty("amount", out var amount) && amount.TryGetProperty("total", out var totalValue) ? totalValue.GetInt32() : -1;
             if (total != WechatPayCrypto.ToFen(payment.Amount)) return Fail("支付金额不一致");
-            await _uow.Request(new CompletePaymentRequest(clientSn, ReadString(root, "transaction_id")), cancellationToken);
-            await _uow.SaveChanges(cancellationToken);
+            if (payment.Status == PaymentStatusEnum.Succeeded) return Ok();
+            await CompletePaymentWithRetryAsync(clientSn, ReadString(root, "transaction_id"), cancellationToken);
             return Ok();
         }
 
@@ -201,9 +206,60 @@ public class WechatPaymentProvider : IPaymentProvider
         {
             return Fail(ex.Message);
         }
-        await _uow.Request(new CompletePaymentRefundRequest(refundNo, ReadString(root, "refund_id")), cancellationToken);
-        await _uow.SaveChanges(cancellationToken);
+        if (refund.Status == PaymentRefundStatusEnum.Succeeded) return Ok();
+        await CompleteRefundWithRetryAsync(refundNo, ReadString(root, "refund_id"), cancellationToken);
         return Ok();
+    }
+
+    private async Task CompletePaymentWithRetryAsync(string clientSn, string? transactionId, CancellationToken ct)
+    {
+        for (var attempt = 0; ; attempt++)
+        {
+            try
+            {
+                await using var scope = _scopeFactory.CreateAsyncScope();
+                var uow = scope.ServiceProvider.GetRequiredService<IUnitOfWork>();
+                using var filterScope = uow.As<GeexDbContext>().DisableAllDataFilters();
+                await uow.Request(new CompletePaymentRequest(clientSn, transactionId), ct);
+                await uow.SaveChanges(ct);
+                return;
+            }
+            catch (Exception ex) when (attempt < 5 && IsWriteConflict(ex))
+            {
+                await Task.Delay(TimeSpan.FromMilliseconds(50 * (attempt + 1)), ct);
+            }
+        }
+    }
+
+    private async Task CompleteRefundWithRetryAsync(string refundNo, string? refundTradeNo, CancellationToken ct)
+    {
+        for (var attempt = 0; ; attempt++)
+        {
+            try
+            {
+                await using var scope = _scopeFactory.CreateAsyncScope();
+                var uow = scope.ServiceProvider.GetRequiredService<IUnitOfWork>();
+                using var filterScope = uow.As<GeexDbContext>().DisableAllDataFilters();
+                await uow.Request(new CompletePaymentRefundRequest(refundNo, refundTradeNo), ct);
+                await uow.SaveChanges(ct);
+                return;
+            }
+            catch (Exception ex) when (attempt < 5 && IsWriteConflict(ex))
+            {
+                await Task.Delay(TimeSpan.FromMilliseconds(50 * (attempt + 1)), ct);
+            }
+        }
+    }
+
+    private static bool IsWriteConflict(Exception? ex)
+    {
+        for (var cur = ex; cur is not null; cur = cur.InnerException)
+        {
+            if (cur is OptimisticConcurrencyException) return true;
+            if (cur is MongoCommandException mce && mce.Code == 112) return true;
+            if (cur.Message.Contains("WriteConflict", StringComparison.OrdinalIgnoreCase)) return true;
+        }
+        return false;
     }
 
     private static string RequireHttps(string? url, string name)
