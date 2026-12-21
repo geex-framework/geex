@@ -158,7 +158,7 @@ it("reports a route load failure once, releases loading and retries at the same 
   let count = 0;
   const page = Object.assign(Object.create(RoutedComponent.prototype), {
     route, router, loadId: 0, params: signal({}), paramsForm: { reset() {} }, title: signal(""),
-    loading: signal(false), cdr: { markForCheck() {} }, resolve: () => ({ pi: 3 }),
+    loading: signal(false), routeLoadFailed: signal(false), cdr: { markForCheck() {} }, resolve: () => ({ pi: 3 }),
     routeErrors: { handleError: cause => reported.push(cause) },
     async onRouted() { if (++count === 1) throw error; },
   });
@@ -166,7 +166,10 @@ it("reports a route load failure once, releases loading and retries at the same 
   assert.deepEqual(reported, [error]);
   assert.equal(page.loadedUrl, undefined);
   assert.equal(page.loading(), false);
-  await page.handleRouteReload();
+  assert.equal(page.routeLoadFailed(), true);
+  await Promise.all([page.retryRouteLoad(), page.retryRouteLoad()]);
+  assert.equal(page.routeLoadFailed(), false);
+  await page.retryRouteLoad();
   assert.equal(count, 2);
   assert.equal(page.loadedUrl, router.url);
   assert.equal(page.params().pi, 3);
@@ -189,7 +192,7 @@ it("retains a dirty path-only editor across query and fragment changes and loads
   const visits = [];
   const page = Object.assign(Object.create(RoutedComponent.prototype), {
     route, router, loadId: 0, params: signal({}), paramsForm: new FormGroup({ id: new FormControl() }),
-    routeParamsMappings: { id: { position: "pathParams" } }, title: signal(""), loading: signal(false),
+    routeParamsMappings: { id: { position: "pathParams" } }, title: signal(""), loading: signal(false), routeLoadFailed: signal(false),
     cdr: { markForCheck() {} }, routeErrors: { handleError: error => assert.fail(error) },
     onRouted({ id }) { visits.push(id); this.form = new FormControl(id); },
   });

@@ -1,4 +1,4 @@
-import { EditPageLayoutComponent, RoutedEditComponent } from "@geexcode/geex-angular";
+import { EditLoadErrorComponent, EditPageLayoutComponent, RoutedEditComponent } from "@geexcode/geex-angular";
 import { Component } from "@angular/core";
 import { FormControl, FormGroup } from "@angular/forms";
 
@@ -10,8 +10,11 @@ import { SharedModule } from "@/shared/shared.module";
 @Component({
   selector: "approval-tags",
   standalone: true,
-  imports: [EditPageLayoutComponent, SharedModule],
+  imports: [EditLoadErrorComponent, EditPageLayoutComponent, SharedModule],
   template: `
+    @if (routeLoadFailed()) {
+      <geex-edit-load-error [showBack]="false" (retry)="retryRouteLoad()" />
+    }
     <edit-page-layout [title]="I18N.ApprovalFlows.tags.title" [showBack]="false" [fixedActions]="false" [loading]="loading()"
       [showSave]="can(permission)" [disabled]="!loaded" [form]="form" [saveAction]="save" (saved)="onSaved()">
       <form nz-form nzLayout="vertical" [formGroup]="form">

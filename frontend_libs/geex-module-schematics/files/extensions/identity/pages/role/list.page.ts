@@ -40,6 +40,10 @@ export class RoleListComponent extends RoutedListComponent<RoleParams, RoleBrief
       index: "name", width: 240, fixed: "left",
     },
     {
+      title: this.I18N.Identity.role.codeLabel,
+      index: "code", width: 180,
+    },
+    {
       title: this.I18N.Identity.role.status,
       index: "isEnabled", width: 120,
       format: item => item.isEnabled ? this.I18N.Identity.role.active : this.I18N.Identity.role.inactive,

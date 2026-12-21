@@ -132,9 +132,16 @@ namespace Geex.Extensions.Identity.Core.Handlers
                 || string.IsNullOrWhiteSpace(request.TargetOrgCode) || request.SourceOrgCode == request.TargetOrgCode)
                 throw new BusinessException(GeexExceptionType.ValidationFailed, message: "请选择不同的来源和目标组织及 1-200 名用户.");
             var users = uow.VisibleUsers(uow.ServiceProvider.GetRequiredService<ICurrentUser>()).Where(x => ids.Contains(x.Id)).ToList();
-            if (users.Count != ids.Count || users.Any(x => !x.OrgCodes.Contains(request.SourceOrgCode)))
+            if (users.Count != ids.Count)
                 throw new BusinessException(GeexExceptionType.ValidationFailed, message: "所选成员已发生变化或不可访问, 请刷新后重试.");
-            uow.RequireOrganizations(users.MemberTenant(), [request.SourceOrgCode, request.TargetOrgCode], preview);
+            var organizations = new Dictionary<string, string>
+            {
+                [request.SourceOrgCode] = request.SourceOrgId,
+                [request.TargetOrgCode] = request.TargetOrgId
+            };
+            uow.RequireOrganizations(users.MemberTenant(), organizations.Keys, preview, organizations);
+            if (users.Any(x => !x.OrgCodes.Contains(request.SourceOrgCode)))
+                throw new BusinessException(GeexExceptionType.ValidationFailed, message: "所选成员已发生变化或不可访问, 请刷新后重试.");
             return users.Select(user => (user, new OrganizationMemberTransfer(user.Id, user.Username, [.. user.OrgCodes],
                 user.OrgCodes.Where(x => x != request.SourceOrgCode).Append(request.TargetOrgCode).Distinct().ToList())));
         }

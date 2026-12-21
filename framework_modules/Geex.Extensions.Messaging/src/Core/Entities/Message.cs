@@ -15,8 +15,11 @@ using MongoDB.Entities.Interceptors;
 
 namespace Geex.Extensions.Messaging.Core.Entities;
 
-public partial class Message : Entity<Message>, IMessage, ITenantFilteredEntity, ISaveIntercepted
+public partial class Message : Entity<Message>, IMessage, ITenantFilteredEntity, ISaveIntercepted, IRevisioned
 {
+    [HotChocolate.GraphQLIgnore]
+    public string Revision { get; set; } = "";
+
     private readonly Dictionary<string, MessageDistribution> _pendingDeliveries = [];
 
     protected Message()
@@ -105,6 +108,8 @@ public partial class Message : Entity<Message>, IMessage, ITenantFilteredEntity,
                 & filter.Eq(d => d.MessageId, Id) & filter.In(d => d.ToUserId, pending))
             .Project(d => d.ToUserId).ToListAsync();
         foreach (var userId in delivered) DbContext.Detach(_pendingDeliveries[userId]);
+        // 已提交的并发首投无需写入. 真正新增的投递必须和正文删除竞争同一行.
+        if (pending.Except(delivered).Any()) this.MarkRevisionChanged();
     }
 
     /// <summary>

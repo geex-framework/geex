@@ -1,9 +1,11 @@
-@if (entity && entityForm && !loading()) {
-  <edit-page-layout #editor [title]="I18N.Settings.editTitle" [recordName]="I18N.Settings.settingDefinition.get(entity.name) || entity.name" [busy]="restoring"
-                    [showSave]="!!target" (back)="close()"
+@if (routeLoadFailed()) {
+  <geex-edit-load-error (retry)="retryRouteLoad()" (back)="close()" />
+} @else if (entity && entityForm && !loading()) {
+  <edit-page-layout #editor [title]="I18N.Settings.editTitle" [recordName]="I18N.Settings.settingDefinition.get(entity.name) || entity.name" [busy]="busy"
+                    [showSave]="!!target && !refreshRequired()" (back)="close()"
                     [form]="entityForm" [saveAction]="save" (saved)="onSaved()">
     <ng-template #headerAction>
-      @if (entity.canRestoreTenantInheritance) {
+      @if (entity.canRestoreTenantInheritance && !refreshRequired()) {
         <span nz-tooltip [nzTooltipTitle]="entityForm.dirty ? I18N.Settings.restoreHint : null">
           <button nz-button type="button" [disabled]="editor.saving() || entityForm.dirty" (click)="restoreInheritance()">
             {{ I18N.Settings.restoreInheritance }}
@@ -11,6 +13,12 @@
         </span>
       }
     </ng-template>
+    @if (refreshRequired()) {
+      <nz-alert nzType="warning" nzShowIcon [nzMessage]="readbackFailed() ? I18N.Settings.readbackFailed : I18N.Geex.mutation.draftChanged" [nzAction]="refresh" />
+      <ng-template #refresh>
+        <button type="button" nz-button nzType="link" [disabled]="editor.saving()" (click)="refreshConflict()">{{ I18N.Geex.refresh }}</button>
+      </ng-template>
+    }
     @if (target) {
       @if (!restoring()) {
         <sf #sf [schema]="schema" mode="edit" [formData]="entity" [ui]="ui" button="none" (formSubmit)="editor.submit()" />

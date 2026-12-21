@@ -315,6 +315,7 @@ declare const geexI18nPacks: {
             save: string;
             back: string;
             refresh: string;
+            editLoadFailed: string;
             selectAll: string;
             selectAllHint: string;
             crossSelection: string;
@@ -400,6 +401,7 @@ declare const geexI18nPacks: {
             save: string;
             back: string;
             refresh: string;
+            editLoadFailed: string;
             selectAll: string;
             selectAllHint: string;
             crossSelection: string;
@@ -824,6 +826,7 @@ declare abstract class RoutedComponent<TParams extends {}> extends BusinessCompo
     protected cdr: ChangeDetectorRef;
     protected fb: FormBuilder;
     protected loading: _angular_core.ExtendedWritableSignal<boolean>;
+    protected readonly routeLoadFailed: _angular_core.ExtendedWritableSignal<boolean>;
     protected loadingSrv: LoadingService;
     protected location: Location;
     protected reuseTabSrv: ReuseTabService;
@@ -835,6 +838,7 @@ declare abstract class RoutedComponent<TParams extends {}> extends BusinessCompo
     protected loadedUrl?: string;
     ngOnInit(): Promise<void>;
     constructor();
+    protected retryRouteLoad(): Promise<void>;
     /** Full route-reload pipeline; override to replace navigation side effects. */
     protected handleRouteReload(): Promise<void>;
     protected syncParamsForm(params: TParams): void;
@@ -1250,6 +1254,112 @@ declare class EditPageLayoutComponent<TForm extends FormGroup = FormGroup> exten
     static ɵcmp: _angular_core.ɵɵComponentDeclaration<EditPageLayoutComponent<any>, "edit-page-layout", never, { "recordName": { "alias": "recordName"; "required": false; "isSignal": true; }; "recordUrl": { "alias": "recordUrl"; "required": false; "isSignal": true; }; "showBack": { "alias": "showBack"; "required": false; "isSignal": true; }; "loading": { "alias": "loading"; "required": false; "isSignal": true; }; "form": { "alias": "form"; "required": true; "isSignal": true; }; "saveAction": { "alias": "saveAction"; "required": true; "isSignal": true; }; "busy": { "alias": "busy"; "required": false; "isSignal": true; }; "disabled": { "alias": "disabled"; "required": false; "isSignal": true; }; "disabledHint": { "alias": "disabledHint"; "required": false; "isSignal": true; }; "showSave": { "alias": "showSave"; "required": false; "isSignal": true; }; "backText": { "alias": "backText"; "required": false; "isSignal": true; }; "saveText": { "alias": "saveText"; "required": false; "isSignal": true; }; "fixedActions": { "alias": "fixedActions"; "required": false; "isSignal": true; }; }, { "back": "back"; "saved": "saved"; }, never, ["*", "[editActions]"], true, never>;
 }
 
+declare class EditLoadErrorComponent {
+    protected readonly labels: {
+        get(x: string, notFoundValue?: string): string;
+    } & {
+        approvalStatus: {
+            get(x: string, notFoundValue?: string): string;
+        } & {
+            Default: string;
+            Approved: string;
+            Submitted: string;
+        };
+        systemConfig: string;
+        create: string;
+        save: string;
+        back: string;
+        refresh: string;
+        editLoadFailed: string;
+        selectAll: string;
+        selectAllHint: string;
+        crossSelection: string;
+        listPageFailed: string;
+        pickFailed: string;
+        export: string;
+        exportFailed: string;
+        query: string;
+        resetFilters: string;
+        activeFilters: string;
+        yes: string;
+        no: string;
+        selection: string;
+        clearSelection: string;
+        expandFilters: string;
+        collapseFilters: string;
+        cancel: string;
+        pagination: string;
+        confirm: string;
+        session: {
+            get(x: string, notFoundValue?: string): string;
+        } & {
+            changed: string;
+            expired: string;
+            logoutFailed: string;
+        };
+        mutation: {
+            get(x: string, notFoundValue?: string): string;
+        } & {
+            unconfirmed: string;
+            conflictTitle: string;
+            conflictMessage: string;
+            draftChanged: string;
+            selectionChanged: string;
+            keepDraft: string;
+            refreshData: string;
+            missingId: string;
+            selectOne: string;
+            confirmDelete: string;
+            success: string;
+        };
+        http: {
+            get(x: string, notFoundValue?: string): string;
+        } & {
+            error: string;
+            warning: string;
+            graphqlError: string;
+            graphqlPartial: string;
+            unknown: string;
+            status: {
+                get(x: string, notFoundValue?: string): string;
+            } & {
+                200: string;
+                201: string;
+                202: string;
+                204: string;
+                400: string;
+                401: string;
+                403: string;
+                404: string;
+                406: string;
+                409: string;
+                410: string;
+                422: string;
+                500: string;
+                502: string;
+                503: string;
+                504: string;
+            };
+        };
+        editDraft: {
+            get(x: string, notFoundValue?: string): string;
+        } & {
+            noChanges: string;
+            saving: string;
+            currentPage: string;
+            unsavedTitle: string;
+            discardWarning: string;
+            keepEditing: string;
+            discardChanges: string;
+        };
+    };
+    readonly showBack: _angular_core.InputSignal<boolean>;
+    readonly retry: _angular_core.OutputEmitterRef<void>;
+    readonly back: _angular_core.OutputEmitterRef<void>;
+    static ɵfac: _angular_core.ɵɵFactoryDeclaration<EditLoadErrorComponent, never>;
+    static ɵcmp: _angular_core.ɵɵComponentDeclaration<EditLoadErrorComponent, "geex-edit-load-error", never, { "showBack": { "alias": "showBack"; "required": false; "isSignal": true; }; }, { "retry": "retry"; "back": "back"; }, never, never, true, never>;
+}
+
 declare class DetailPageLayoutComponent extends GeexPageLayout {
     private readonly heading;
     constructor();
@@ -1549,6 +1659,6 @@ declare function bindGeexGlobal(): void;
 
 declare const exports$1: Record<string, any>;
 
-export { BusinessComponentBase, DebuggerBlockerService, DetailPageLayoutComponent, EditPageLayoutComponent, ExtensionModule, GEEX_AFTER_LOGIN_NAVIGATE, GEEX_API_BASE_URL, GEEX_APOLLO_CACHE, GEEX_APOLLO_TYPE_POLICY_CONTRIBUTIONS, GEEX_APP_MENU_SETTING, GEEX_APP_NAME_SETTING, GEEX_APP_PERMISSION, GEEX_BLOCK_DEBUGGER, GEEX_CANCEL_AUTHENTICATION_DOCUMENT, GEEX_DEFAULT_HTTP_STATUS_MESSAGES, GEEX_DEFAULT_MENUS, GEEX_EXCEPTION_403_PROFILE_LABEL, GEEX_EXCEPTION_403_PROFILE_PATH, GEEX_EXCEPTION_500_PATH, GEEX_EXCEPTION_LOGIN_PATH, GEEX_HTTP_STATUS_MESSAGES, GEEX_I18N, GEEX_I18N_PACKS, GEEX_I18N_SERVICE, GEEX_LOCALIZATION_DATA_SETTING, GEEX_LOCALIZATION_LANGUAGE_SETTING, GEEX_LOGIN_PATH, GEEX_MENU_CONTRIBUTIONS, GEEX_MOBILE_PATH_SUFFIX, GEEX_MODULE_CONTRIBUTIONS, GEEX_PROFILE_LABEL, GEEX_PROFILE_PATH, GEEX_SESSION_TERMINATED_COPY, GEEX_STARTUP_OPTIONS, GEEX_SUPER_ADMIN_USER_ID, GEEX_TAB_DEFAULTS, Geex, GeexAuthLogout, GeexFilterBarComponent, GeexHttpInterceptor, GeexI18nService, GeexListSelection, GeexMutation, GeexPageHeaderComponent, GeexReuseTabService, GeexReuseTabStrategy, GeexRouter, GeexStartupService, GeexSubscriptionConnection, GeexTabMenuDirective, GeexTabPolicy, GeexTabService, GeexTabsDirective, GeexTranslateLoader, I18N, ListPageLayoutComponent, ListPageParams, ModalComponentBase, RoutedComponent, RoutedEditComponent, RoutedListComponent, SILENT_REQUEST, SilentApollo, TreeTableComponentBase, applyEnvironmentOverrides, assert, assertIsArray, assertIsDefined, assertIsNotArray, bindGeexGlobal, canLeaveGeexEdit, cancelAuthenticationMutation, changedFields, computedAsync, configGeex, createGeexGraphqlErrorLink, createGeexHttpApolloOptions, createGeexInMemoryCache, createGeexSilentContextLink, createGeexUploadHttpLink, createGeexUriLink, createGeexWsApolloOptions, createUiModule, deepProxy, deepSignal, extract, geex, geexApolloDefaultOptions, geexDefaultTypePolicies, geexTabKey, geexTabPath, guardedSignal, injectGeexCanLeave, isGeexConflict, isGeexSilentOperation, isRecord, loadEnvironmentOverrides, loadXlsx, mergeGeexI18nPacks, passwordDigest, provideGeexApollo, provideGeexApolloTypePolicies, provideGeexCommon, provideGeexDelonBase, provideGeexExtensions, provideGeexHttp, provideGeexI18n, provideGeexMenus, provideGeexModuleContribution, provideGeexStartup, requireListPage, exports$1 as rison };
+export { BusinessComponentBase, DebuggerBlockerService, DetailPageLayoutComponent, EditLoadErrorComponent, EditPageLayoutComponent, ExtensionModule, GEEX_AFTER_LOGIN_NAVIGATE, GEEX_API_BASE_URL, GEEX_APOLLO_CACHE, GEEX_APOLLO_TYPE_POLICY_CONTRIBUTIONS, GEEX_APP_MENU_SETTING, GEEX_APP_NAME_SETTING, GEEX_APP_PERMISSION, GEEX_BLOCK_DEBUGGER, GEEX_CANCEL_AUTHENTICATION_DOCUMENT, GEEX_DEFAULT_HTTP_STATUS_MESSAGES, GEEX_DEFAULT_MENUS, GEEX_EXCEPTION_403_PROFILE_LABEL, GEEX_EXCEPTION_403_PROFILE_PATH, GEEX_EXCEPTION_500_PATH, GEEX_EXCEPTION_LOGIN_PATH, GEEX_HTTP_STATUS_MESSAGES, GEEX_I18N, GEEX_I18N_PACKS, GEEX_I18N_SERVICE, GEEX_LOCALIZATION_DATA_SETTING, GEEX_LOCALIZATION_LANGUAGE_SETTING, GEEX_LOGIN_PATH, GEEX_MENU_CONTRIBUTIONS, GEEX_MOBILE_PATH_SUFFIX, GEEX_MODULE_CONTRIBUTIONS, GEEX_PROFILE_LABEL, GEEX_PROFILE_PATH, GEEX_SESSION_TERMINATED_COPY, GEEX_STARTUP_OPTIONS, GEEX_SUPER_ADMIN_USER_ID, GEEX_TAB_DEFAULTS, Geex, GeexAuthLogout, GeexFilterBarComponent, GeexHttpInterceptor, GeexI18nService, GeexListSelection, GeexMutation, GeexPageHeaderComponent, GeexReuseTabService, GeexReuseTabStrategy, GeexRouter, GeexStartupService, GeexSubscriptionConnection, GeexTabMenuDirective, GeexTabPolicy, GeexTabService, GeexTabsDirective, GeexTranslateLoader, I18N, ListPageLayoutComponent, ListPageParams, ModalComponentBase, RoutedComponent, RoutedEditComponent, RoutedListComponent, SILENT_REQUEST, SilentApollo, TreeTableComponentBase, applyEnvironmentOverrides, assert, assertIsArray, assertIsDefined, assertIsNotArray, bindGeexGlobal, canLeaveGeexEdit, cancelAuthenticationMutation, changedFields, computedAsync, configGeex, createGeexGraphqlErrorLink, createGeexHttpApolloOptions, createGeexInMemoryCache, createGeexSilentContextLink, createGeexUploadHttpLink, createGeexUriLink, createGeexWsApolloOptions, createUiModule, deepProxy, deepSignal, extract, geex, geexApolloDefaultOptions, geexDefaultTypePolicies, geexTabKey, geexTabPath, guardedSignal, injectGeexCanLeave, isGeexConflict, isGeexSilentOperation, isRecord, loadEnvironmentOverrides, loadXlsx, mergeGeexI18nPacks, passwordDigest, provideGeexApollo, provideGeexApolloTypePolicies, provideGeexCommon, provideGeexDelonBase, provideGeexExtensions, provideGeexHttp, provideGeexI18n, provideGeexMenus, provideGeexModuleContribution, provideGeexStartup, requireListPage, exports$1 as rison };
 export type { DeepSignal, GeexApolloCacheOptions, GeexApolloLinkOptions, GeexApolloTypePolicyContribution, GeexAppPermission, GeexCloseTabOptions, GeexDelonProvideOptions, GeexEnvironmentOverridesOptions, GeexExtensions, GeexGraphqlErrorHandler, GeexHint, GeexHttpProvideOptions, GeexI18n, GeexI18nProvideOptions, GeexListPage, GeexMenuContribution, GeexMenuContributionContext, GeexMenuItem, GeexModule, GeexModuleContribution, GeexModuleContributionContext, GeexModuleMap, GeexModules, GeexOverrides, GeexReuseTabOptions, GeexSessionTerminatedCopy, GeexStartupI18nAdapter, GeexStartupOptions, GeexTabCached, GeexTabDefaults, GeexTabOptions, GeexTabReuse, GeexTypePolicies, GeexTypedFormGroup, IdentityClaims, LangObject, PropertyAccessType, ProvideGeexApolloOptions, RouteParams, RouteParamsMappings, SubscriptionConnectionState, UiModule, WritableDeepSignal };
 //# sourceMappingURL=index.d.ts.map

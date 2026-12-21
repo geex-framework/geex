@@ -739,6 +739,7 @@ public sealed class IdentityTenantRelationsTests(TestApplicationFactory factory)
             work.Query<IOrg>().Single(x => x.Id == member.RootId).SetCode(renamed);
             await work.Request(new TransferOrganizationMembersRequest
             {
+                SourceOrgId = member.RootId, TargetOrgId = work.Query<IOrg>().Single(x => x.Code == member.ExtraCode).Id,
                 SourceOrgCode = renamed, TargetOrgCode = member.ExtraCode, UserIds = [member.Id]
             });
             await work.SaveChanges();

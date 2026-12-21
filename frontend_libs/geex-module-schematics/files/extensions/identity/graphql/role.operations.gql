@@ -83,6 +83,7 @@ mutation deleteRole($ids: [String!]!) {
 fragment RoleBrief on Role {
   createdOn
   name
+  code
   id
   isStatic
   isDefault

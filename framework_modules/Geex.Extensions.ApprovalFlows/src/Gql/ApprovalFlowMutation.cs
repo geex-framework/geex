@@ -49,11 +49,10 @@ public class ApprovalFlowMutation : MutationExtension<ApprovalFlowMutation>, IHa
         return entity;
     }
 
-    public async Task<bool> CloseApprovalFlow(string nodeId)
+    public async Task<bool> CloseApprovalFlow(string nodeId, string revision)
     {
-        var node = _uow.Query<ApprovalFlowNode>().GetById(nodeId)
-            ?? throw new UserFriendlyException("审批节点不存在或无权访问.");
-        await node.ApprovalFlow.Value.CloseAsync(nodeId);
+        var node = RequireNode(nodeId);
+        await node.ApprovalFlow.Value.CloseAsync(nodeId, revision);
         return true;
     }
 
@@ -67,57 +66,56 @@ public class ApprovalFlowMutation : MutationExtension<ApprovalFlowMutation>, IHa
 
     public async Task<ApprovalFlowNode> ApproveApprovalFlowNode(ApproveApprovalFlowNodeRequest request)
     {
-        var node = _uow.Query<ApprovalFlowNode>().GetById(request.NodeId)
-            ?? throw new UserFriendlyException("审批节点不存在或无权访问.");
+        var node = RequireNode(request.NodeId);
         await node.Approve(request);
         return node;
     }
 
     public async Task<ApprovalFlowNode> WithdrawApprovalFlowNode(string nodeId)
     {
-        var node = _uow.Query<ApprovalFlowNode>().GetById(nodeId);
+        var node = RequireNode(nodeId);
         await node.Withdraw();
         return node;
     }
 
-    public async Task<ApprovalFlowNode> RejectApprovalFlowNode(string nodeId, string message, string targetNodeId)
+    public async Task<ApprovalFlowNode> RejectApprovalFlowNode(string nodeId, string message, string targetNodeId, string revision)
     {
-        var node = _uow.Query<ApprovalFlowNode>().GetById(nodeId);
-        await node.BulkReject(message, targetNodeId);
+        var node = RequireNode(nodeId);
+        await node.BulkReject(message, targetNodeId, revision);
         return node;
     }
 
     public async Task<ApprovalFlowNode> ConsultApprovalFlowNode(string nodeId, string userId, string message)
     {
-        var node = _uow.Query<ApprovalFlowNode>().GetById(nodeId);
+        var node = RequireNode(nodeId);
         await node.Consult(userId, message);
         return node;
     }
 
-    public async Task<ApprovalFlowNode> TransferApprovalFlowNode(string nodeId, string userId)
+    public async Task<ApprovalFlowNode> TransferApprovalFlowNode(string nodeId, string userId, string revision)
     {
-        var node = _uow.Query<ApprovalFlowNode>().GetById(nodeId);
-        await node.Transfer(userId);
+        var node = RequireNode(nodeId);
+        await node.Transfer(userId, revision);
         return node;
     }
 
     public async Task<ApprovalFlowNode> CarbonCopyApprovalFlowNode(string nodeId, string userId)
     {
-        var node = _uow.Query<ApprovalFlowNode>().GetById(nodeId);
+        var node = RequireNode(nodeId);
         await node.CarbonCopy(userId);
         return node;
     }
 
     public async Task<ApprovalFlowNode> ReplyApprovalFlowNode(string nodeId, string message)
     {
-        var node = _uow.Query<ApprovalFlowNode>().GetById(nodeId);
+        var node = RequireNode(nodeId);
         await node.Reply(message);
         return node;
     }
 
     public async Task<bool> MarkApprovalFlowNodeViewed(string nodeId)
     {
-        var node = _uow.Query<ApprovalFlowNode>().GetById(nodeId);
+        var node = RequireNode(nodeId);
         node.MarkAsViewed();
         return true;
     }
@@ -144,14 +142,14 @@ public class ApprovalFlowMutation : MutationExtension<ApprovalFlowMutation>, IHa
 
     public ApprovalFlowNode SaveApprovalFlowNodeForm(string nodeId, string revision, List<ApprovalFormValue> values)
     {
-        var node = _uow.Query<ApprovalFlowNode>().GetById(nodeId);
+        var node = RequireNode(nodeId);
         node.SaveForm(revision, values);
         return node;
     }
 
     public async Task<ApprovalFlowNode> ConsultApprovalFlowNodeUsers(string nodeId, List<string> userIds, string message)
     {
-        var node = _uow.Query<ApprovalFlowNode>().GetById(nodeId);
+        var node = RequireNode(nodeId);
         await node.ConsultUsers(userIds, message);
         return node;
     }
@@ -186,6 +184,9 @@ public class ApprovalFlowMutation : MutationExtension<ApprovalFlowMutation>, IHa
             scopeKey == null ? SettingScopeEnumeration.Global : SettingScopeEnumeration.Tenant,
             scopeKey, value);
     }
+
+    private ApprovalFlowNode RequireNode(string id) =>
+        _uow.Query<ApprovalFlowNode>().GetById(id) ?? throw new UserFriendlyException("审批节点不存在或无权访问.");
 
     private void EnsureCreator(ApprovalFlow flow)
     {

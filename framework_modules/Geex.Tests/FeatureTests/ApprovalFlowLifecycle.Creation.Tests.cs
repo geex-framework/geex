@@ -55,7 +55,7 @@ public sealed partial class ApprovalFlowLifecycleTests
         foreach (var flow in flows)
         {
             var response = await Execute(client,
-                $"mutation {{ closeApprovalFlow(nodeId: \"{flow.ActiveNode!.Id}\") }}");
+                $"mutation {{ closeApprovalFlow(nodeId: \"{flow.ActiveNode!.Id}\", revision: \"{flow.Revision}\") }}");
             Assert.Null(response["errors"]);
             Assert.True(response["data"]!["closeApprovalFlow"]!.GetValue<bool>());
         }

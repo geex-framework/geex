@@ -186,7 +186,7 @@ ${section("filters", filter.map(f => `<nz-form-item><nz-form-label>{{ labels.fie
   const normalize = f => f.type === "string" ? `value.${f.key}?.trim() || null` : `value.${f.key} ?? null`;
   result["pages/edit.page.ts"] = `import { Component } from "@angular/core";
 import { FormControl, Validators } from "@angular/forms";
-import { changedFields, EditPageLayoutComponent, type GeexTypedFormGroup, RoutedEditComponent, type RouteParamsMappings } from "@geexcode/geex-angular";
+import { changedFields, EditLoadErrorComponent, EditPageLayoutComponent, type GeexTypedFormGroup, RoutedEditComponent, type RouteParamsMappings } from "@geexcode/geex-angular";
 import { AppPermission, type Create${E}Request, type Edit${E}Request } from "@/gql";
 import { SharedModule } from "@/shared/shared.module";
 import { ${op}ById, create${E}, edit${E}, type ${E}Detail } from "../graphql/operations.gql";
@@ -202,7 +202,7 @@ ${section("editable", edit.map(f => `${f.key}: ${normalize(f)},`), "    ")}
   };
 }
 
-@Component({ standalone: true, imports: [SharedModule, EditPageLayoutComponent], templateUrl: "./edit.page.html" })
+@Component({ standalone: true, imports: [SharedModule, EditLoadErrorComponent, EditPageLayoutComponent], templateUrl: "./edit.page.html" })
 export class ${E}EditPage extends RoutedEditComponent<Params, ${E}Detail, FormValue> {
   get labels() { return this.I18N.${M}; }
   override routeParamsMappings: RouteParamsMappings<Params> = { id: { position: "pathParams" } };
@@ -218,7 +218,9 @@ export class ${E}EditPage extends RoutedEditComponent<Params, ${E}Detail, FormVa
       query: ${op}ById, variables: { id }, fetchPolicy: "no-cache", errorPolicy: "none",
     }).firstValuePromise();
     if (result?.error) throw result.error;
-    return result?.data?.${op}ById;
+    const record = result?.data?.${op}ById;
+    if (record === undefined || (record && record.id !== id)) throw new Error("Unexpected record detail");
+    return record;
   }
 
   override async onRouted(params: Params) {
@@ -321,7 +323,9 @@ ${section("create", fields.map(f => `${f.key}: (${normalize(f)})${f.create === "
     return true;
   };
 }`;
-  result["pages/edit.page.html"] = `@if (entityForm) {
+  result["pages/edit.page.html"] = `@if (routeLoadFailed()) {
+  <geex-edit-load-error (retry)="retryRouteLoad()" (back)="close()" />
+} @else if (entityForm && !loading()) {
   <edit-page-layout #editor [title]="entity ? labels.editTitle : labels.createTitle" [recordName]="entity ? title() : null"
                     [form]="entityForm" [saveAction]="save" (saved)="onSaved()"
                     [backText]="labels.back" [saveText]="labels.save" (back)="close()">

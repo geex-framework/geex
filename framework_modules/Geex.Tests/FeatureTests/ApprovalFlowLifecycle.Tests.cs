@@ -614,8 +614,10 @@ public sealed partial class ApprovalFlowLifecycleTests(ApprovalFlowLifecycleFact
     {
         var setup = await CreateFlow();
         var user = creator ? setup.Creator : await CreateUser();
+        using var reviewer = UserClient(setup.Approver);
+        var revision = await ReadFlowRevision(reviewer, setup.FlowId);
         var response = await Execute(UserClient(user),
-            $"mutation {{ closeApprovalFlow(nodeId: \"{setup.NodeId}\") }}");
+            $"mutation {{ closeApprovalFlow(nodeId: \"{setup.NodeId}\", revision: \"{revision}\") }}");
         Assert.NotNull(response["errors"]);
         Assert.Contains(response["errors"]!.AsArray(), error =>
             error!["message"]?.GetValue<string>() == "仅当前激活节点的审批人可关闭流程." &&
@@ -637,7 +639,7 @@ public sealed partial class ApprovalFlowLifecycleTests(ApprovalFlowLifecycleFact
     {
         var setup = await CreateFlow(creatorIsApprover, consulting);
         var client = UserClient(setup.Approver);
-        var operation = $"mutation {{ closeApprovalFlow(nodeId: \"{setup.NodeId}\") }}";
+        var operation = $"mutation {{ closeApprovalFlow(nodeId: \"{setup.NodeId}\", revision: \"{await ReadFlowRevision(client, setup.FlowId)}\") }}";
         var response = await Execute(client, operation);
         Assert.Null(response["errors"]);
         Assert.True(response["data"]!["closeApprovalFlow"]!.GetValue<bool>());
@@ -670,8 +672,9 @@ public sealed partial class ApprovalFlowLifecycleTests(ApprovalFlowLifecycleFact
     public async Task Closing_unsubmits_the_entity_and_replacement_preserves_the_closed_result()
     {
         var setup = await CreateFlow(associated: true);
-        var closed = await Execute(UserClient(setup.Approver),
-            $"mutation {{ closeApprovalFlow(nodeId: \"{setup.NodeId}\") }}");
+        using var client = UserClient(setup.Approver);
+        var closed = await Execute(client,
+            $"mutation {{ closeApprovalFlow(nodeId: \"{setup.NodeId}\", revision: \"{await ReadFlowRevision(client, setup.FlowId)}\") }}");
         Assert.Null(closed["errors"]);
         DateTimeOffset? archived;
         using (var scope = RootService.CreateScope())

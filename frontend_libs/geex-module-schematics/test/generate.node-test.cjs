@@ -144,6 +144,29 @@ async function saveRecord(page) {
   return confirmed;
 }
 
+test("generated editor offers route retry for incomplete details and closes only on confirmed absence", async () => {
+  const { page, params, saved, tree, bound } = await productEditor();
+  const html = tree.readText(root + "/inventory/pages/edit.page.html");
+  assert.match(html, /@if \(routeLoadFailed\(\)\) \{\s*<geex-edit-load-error \(retry\)="retryRouteLoad\(\)"/);
+  assert.match(html, /@else if \(entityForm && !loading\(\)\)/);
+  params.id = saved.id;
+  let closed = 0;
+  page.close = () => { closed++; };
+  const reader = page.apollo;
+  for (const response of [{ error: Error("offline") }, { data: {} }, { data: { productById: { id: "other" } } }]) {
+    page.apollo = { query: () => ({ firstValuePromise: async () => response }) };
+    await assert.rejects(page.onRouted(params));
+  }
+  assert.equal(bound(), 0);
+  assert.equal(closed, 0);
+  page.apollo = reader;
+  await page.onRouted(params);
+  assert.equal(bound(), 1);
+  page.apollo = { query: () => ({ firstValuePromise: async () => ({ data: { productById: null } }) }) };
+  await page.onRouted(params);
+  assert.equal(closed, 1);
+});
+
 test("an empty generated edit skips version reads and writes until an editable field changes", async () => {
   const { page, params, saved } = await productEditor();
   await page.onRouted(params);

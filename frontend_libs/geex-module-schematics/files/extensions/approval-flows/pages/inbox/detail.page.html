@@ -62,6 +62,9 @@
         <ng-template #flowAccess><nz-tag [nzColor]="current.canEditForm ? 'green' : 'default'">{{ current.canEditForm ? I18N.ApprovalFlows.detail.access : I18N.ApprovalFlows.detail.readOnly }}</nz-tag></ng-template>
         <approval-dynamic-form #flowForm [fields]="current.formFields" [(values)]="flowValues" [editable]="current.canEditForm" [flow]="true" />
         @if (current.canEditForm && current.formFields.length) { <button nz-button (click)="saveFlow(flowForm)" [disabled]="loadFailed() || refreshRequired()" [nzLoading]="saving">{{ I18N.ApprovalFlows.detail.saveFlow }}</button> }
+        @if (hasFormDraft()) {
+          <button type="button" nz-button nzType="link" [disabled]="saving || loading()" (click)="discardForm()">{{ I18N.ApprovalFlows.detail.discardForm }}</button>
+        }
       </nz-card>
       <nz-card nzSize="small" [nzTitle]="I18N.ApprovalFlows.nodes">
         <nz-collapse>
@@ -79,6 +82,9 @@
               <nz-divider [nzText]="I18N.ApprovalFlows.form.nodeTitle" nzOrientation="left" />
               <approval-dynamic-form [fields]="node.formFields" [(values)]="nodeValues[node.id]" [editable]="node.canEditForm" />
               @if (node.canEditForm && node.formFields.length) { <button nz-button (click)="saveNode(node)" [disabled]="loadFailed() || refreshRequired()" [nzLoading]="saving">{{ I18N.ApprovalFlows.detail.saveNode }}</button><span class="ml-sm">{{ I18N.ApprovalFlows.detail.editBeforeApproval }}</span> }
+              @if (hasFormDraft(node)) {
+                <button type="button" nz-button nzType="link" [disabled]="saving || loading()" (click)="discardForm(node)">{{ I18N.ApprovalFlows.detail.discardForm }}</button>
+              }
               <nz-divider [nzText]="I18N.ApprovalFlows.detail.copy" nzOrientation="left" />
               <div class="carbon-copy-editor" style="display:flex;align-items:flex-start;gap:8px">
                 <nz-select user-select nzMode="multiple" [ngModel]="carbonCopyValues[node.id]"
@@ -156,9 +162,10 @@
   (nzOnCancel)="cancelAction()" (nzOnOk)="submitAction()">
   <div *nzModalContent [inert]="saving">
     @if (refreshRequired() || (nodeAction === 'approve' && approvalUnconfirmed())) {
-      <nz-alert class="mb-md" nzType="warning" nzShowIcon [nzMessage]="I18N.ApprovalFlows.detail.reviewAgain" [nzAction]="review" />
+      <nz-alert class="mb-md" nzType="warning" nzShowIcon [nzMessage]="loadFailed() ? I18N.ApprovalFlows.detail.refreshFailed :
+        nodeAction === 'approve' ? I18N.ApprovalFlows.detail.reviewAgain : I18N.Geex.mutation.draftChanged" [nzAction]="review" />
       <ng-template #review>
-        <button type="button" nz-button nzType="link" (click)="load(true)">{{ I18N.Geex.refresh }}</button>
+        <button type="button" nz-button nzType="link" [nzLoading]="loading()" (click)="load(true)">{{ I18N.Geex.refresh }}</button>
       </ng-template>
     }
     @if (nodeAction === 'close') { <nz-alert nzType="warning" [nzMessage]="flow()?.associatedEntityId ? I18N.ApprovalFlows.detail.closeLinked : I18N.ApprovalFlows.detail.closeConfirm" nzShowIcon /> }

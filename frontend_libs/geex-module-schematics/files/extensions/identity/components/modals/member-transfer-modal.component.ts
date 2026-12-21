@@ -1,12 +1,12 @@
 import { Component, inject, Input, OnInit, signal } from "@angular/core";
-import { GEEX_I18N, GeexMutation, ModalComponentBase } from "@geexcode/geex-angular";
+import { GEEX_I18N, GeexMutation, isGeexConflict, ModalComponentBase } from "@geexcode/geex-angular";
 import { Apollo } from "apollo-angular";
 
 import { SharedModule } from "@/shared/shared.module";
 import { orgsCache, type OrgCacheItem } from "@/shared/graphql/queries.gql";
 import {
   previewOrganizationMemberTransfer, transferOrganizationMembers,
-  type previewOrganizationMemberTransferResult, type UserList,
+  type previewOrganizationMemberTransferVariables, type previewOrganizationMemberTransferResult, type UserList,
 } from "../../graphql/user.operations.gql";
 
 @Component({
@@ -78,6 +78,7 @@ export class MemberTransferModalComponent extends ModalComponentBase implements 
   sources: OrgCacheItem[] = [];
   source?: string;
   target?: string;
+  private previewRequest?: previewOrganizationMemberTransferVariables["request"];
 
   async ngOnInit() {
     this.configureForm({
@@ -87,7 +88,7 @@ export class MemberTransferModalComponent extends ModalComponentBase implements 
     this.checking.set(true);
     try {
       const tenantCode = this.members[0].tenantCode ?? "";
-      const { data } = await this.apollo.query({ query: orgsCache, fetchPolicy: "no-cache" }).firstValuePromise();
+      const { data } = await this.apollo.query({ query: orgsCache, fetchPolicy: "no-cache", errorPolicy: "none" }).firstValuePromise();
       this.orgs.push(...data.orgsCache.filter(org => (org.tenantCode ?? "") === tenantCode));
       this.sources = this.orgs.filter(org => this.members.every(member => member.orgCodes.includes(org.code)));
       if (this.sources.length === 1) this.source = this.sources[0].code;
@@ -106,35 +107,43 @@ export class MemberTransferModalComponent extends ModalComponentBase implements 
   }
 
   reset() {
+    this.previewRequest = undefined;
     this.rows.set([]);
     if (this.source === this.target) this.target = undefined;
   }
 
-  private get request() {
-    return { userIds: this.members.map(member => member.id), sourceOrgCode: this.source, targetOrgCode: this.target };
-  }
-
   async preview() {
-    if (!this.source || !this.target || this.busy()) return;
-    this.rows.set([]);
+    if (this.busy()) return;
+    this.reset();
+    const source = this.sources.find(org => org.code === this.source);
+    const target = this.orgs.find(org => org.code === this.target);
+    if (!source || !target) return;
+    const request = {
+      userIds: this.members.map(member => member.id),
+      sourceOrgCode: source.code, sourceOrgId: source.id,
+      targetOrgCode: target.code, targetOrgId: target.id,
+    };
     this.checking.set(true);
     try {
       const { data } = await this.apollo.query({
-        query: previewOrganizationMemberTransfer, variables: { request: this.request }, fetchPolicy: "no-cache",
+        query: previewOrganizationMemberTransfer, variables: { request }, fetchPolicy: "no-cache", errorPolicy: "none",
       }).firstValuePromise();
+      this.previewRequest = request;
       this.rows.set(data.previewOrganizationMemberTransfer);
-    } catch {
-      // The Apollo error link reports inaccessible or stale selections.
+    } catch (error) {
+      if (isGeexConflict(error)) this.close();
     } finally {
       this.checking.set(false);
     }
   }
 
   private async submit() {
-    if (!this.rows().length || this.busy()) return;
-    const saved = await this.mutation.run(transferOrganizationMembers, { request: this.request },
+    const request = this.previewRequest;
+    if (!request || !this.rows().length || this.busy()) return;
+    const saved = await this.mutation.run(transferOrganizationMembers, { request },
       data => data.transferOrganizationMembers === true);
     if (saved) this.success();
-    else this.rows.set([]);
+    else if (this.mutation.conflicted) this.close();
+    else this.reset();
   }
 }

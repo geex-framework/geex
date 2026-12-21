@@ -175,23 +175,29 @@ For a date-only range, use `this.dateRangeFilter(params.createDate)` on a non-em
 
 In `RoutedEditComponent<Params, Detail, FormValue>`, declare the form input independently of query results. Computed totals can stay in `Detail`. Call `this.bindForm(form)` once after loading or resetting controls. It captures an independent baseline for nested lines and attachments. Use `form.getChanges(editable)` to normalize both values before comparison. Native Angular groups also work with the layout when the operation submits all fields.
 
-For a routed editor, import `EditPageLayoutComponent`. Set `title` to the localized action. With `recordName`, the breadcrumb shows the action before the saved name. The name is the final heading and the workspace tab title, for example `Identity > Roles > Edit role > user`. Without a record name, the action is the heading. Supply `recordUrl` when the record has a detail route. Reserve status tags for business state. Project the horizontal form into the card. The page owns business validation, permissions and the operation contract. The layout runs the save action. `RoutedEditComponent.onSaved()` refreshes the originating list and closes the source editor. For a separate confirmed action that keeps the editor open, call `this.invalidateOrigin()` to notify that same list. Discard any invalidated form before reloading and let the user retry the read independently.
+For a routed editor, import `EditPageLayoutComponent` and `EditLoadErrorComponent`. Set `title` to the localized action. With `recordName`, the breadcrumb shows the action before the saved name. The name is the final heading and the workspace tab title, for example `Identity > Roles > Edit role > user`. Without a record name, the action is the heading. Supply `recordUrl` when the record has a detail route. Reserve status tags for business state. Project the horizontal form into the card. The page owns business validation, permissions and the operation contract. The layout runs the save action. `RoutedEditComponent.onSaved()` refreshes the originating list and closes the source editor. For a separate confirmed action that keeps the editor open, call `this.invalidateOrigin()` to notify that same list. Discard any invalidated form before reloading and let the user retry the read independently.
 
 The editor keeps Save and Cancel together at the bottom right of the viewport. Cancel and the header Back button both emit `back`. Connect this event to the same close handler and protect unsaved edits with `canLeaveGeexEdit`. Invalid and pending forms cannot submit. Use `disabled` for additional business rules that still allow cancellation. Project additional actions through `editActions`. They remain available independently of the Save and Cancel pair when `showSave` is false.
 
 In v11, routed entity editors use the fixed footer by default. Remove explicit `fixedActions` bindings from those pages. A standalone configuration form without a return route can set `[showBack]="false" [fixedActions]="false"` to keep its action inside the card.
 
+When a detail query fails or returns incomplete data, let `onRouted` throw. The route reports the failure and exposes `routeLoadFailed()`. Retry reloads the same URL once, even after repeated clicks. Close the editor only if a successful read confirms that the record is absent. A failed read after a write needs its own recovery so the editor can retain the draft and its original revision.
+
 ~~~html
-<edit-page-layout #editor [title]="entity ? labels.editTitle : labels.createTitle" [recordName]="entity?.name"
-                  [form]="entityForm" [saveAction]="save" [showSave]="canSave()"
-                  (back)="close()" (saved)="onSaved()">
-  <form nz-form nzLayout="horizontal" [formGroup]="entityForm" (ngSubmit)="editor.submit()">
-    <nz-form-item>
-      <nz-form-label nzRequired>Name</nz-form-label>
-      <nz-form-control><input nz-input formControlName="name" /></nz-form-control>
-    </nz-form-item>
-  </form>
-</edit-page-layout>
+@if (routeLoadFailed()) {
+  <geex-edit-load-error (retry)="retryRouteLoad()" (back)="close()" />
+} @else if (entityForm && !loading()) {
+  <edit-page-layout #editor [title]="entity ? labels.editTitle : labels.createTitle" [recordName]="entity?.name"
+                    [form]="entityForm" [saveAction]="save" [showSave]="canSave()"
+                    (back)="close()" (saved)="onSaved()">
+    <form nz-form nzLayout="horizontal" [formGroup]="entityForm" (ngSubmit)="editor.submit()">
+      <nz-form-item>
+        <nz-form-label nzRequired>Name</nz-form-label>
+        <nz-form-control><input nz-input formControlName="name" /></nz-form-control>
+      </nz-form-item>
+    </form>
+  </edit-page-layout>
+}
 ~~~
 
 ### Standard pages in v11

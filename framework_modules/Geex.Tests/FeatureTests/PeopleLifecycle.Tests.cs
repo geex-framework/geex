@@ -181,6 +181,49 @@ public sealed class PeopleLifecycleTests(TestApplicationFactory factory) : Tests
         return (user.Id, source, other, target);
     }
 
+    private object TransferRequest(string user, string source, string target)
+    {
+        using var scope = RootService.CreateScope();
+        var orgs = scope.ServiceProvider.GetRequiredService<IUnitOfWork>().Query<Org>();
+        return new
+        {
+            sourceOrgCode = source, targetOrgCode = target, userIds = new[] { user },
+            sourceOrgId = orgs.Single(x => x.Code == source).Id,
+            targetOrgId = orgs.Single(x => x.Code == target).Id
+        };
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task TransferRejectsAReusedCodeAfterPreview(bool replaceSource)
+    {
+        var (user, source, other, target) = await CreateMember();
+        var request = TransferRequest(user, source, target);
+        using var client = SuperAdminClient;
+        var (preview, _) = await client.PostGqlRequest("""
+            query($request: TransferOrganizationMembersRequest!) {
+                previewOrganizationMemberTransfer(request: $request) { userId after }
+            }
+            """, new { request });
+        preview["errors"].ShouldBeNull();
+        using var writer = RootService.CreateScope();
+        var uow = writer.ServiceProvider.GetRequiredService<IUnitOfWork>();
+        var reusedCode = replaceSource ? source : target;
+        var newCode = Code();
+        uow.Query<Org>().Single(x => x.Code == reusedCode).SetCode(newCode);
+        await uow.SaveChanges();
+        uow.Attach(new Org(reusedCode, "Replacement"));
+        await uow.SaveChanges();
+        var (result, _) = await client.PostGqlRequest("""
+            mutation($request: TransferOrganizationMembersRequest!) { transferOrganizationMembers(request: $request) }
+            """, new { request }, ignoreError: true);
+        result["errors"]![0]!["extensions"]!["code"]!.GetValue<string>().ShouldBe("Conflict");
+        using var check = RootService.CreateScope();
+        check.ServiceProvider.GetRequiredService<IUnitOfWork>().Query<User>().Single(x => x.Id == user)
+            .OrgCodes.ShouldBe([replaceSource ? newCode : source, other]);
+    }
+
     [Fact]
     public async Task ReusedOrgCodesInAnotherTenantDoNotAffectMemberSelectionOrChangeHistory()
     {
@@ -222,7 +265,7 @@ public sealed class PeopleLifecycleTests(TestApplicationFactory factory) : Tests
         const string transfer = """
             mutation($request: TransferOrganizationMembersRequest!) { transferOrganizationMembers(request: $request) }
             """;
-        var request = new { sourceOrgCode = source, targetOrgCode = target, userIds = new[] { userId } };
+        var request = TransferRequest(userId, source, target);
         var (result, _) = await client.PostGqlRequest(transfer, new { request });
         ((bool)result["data"]!["transferOrganizationMembers"]!).ShouldBeTrue();
         var (_, history) = await client.PostGqlRequest(History, new { userId });
@@ -255,7 +298,7 @@ public sealed class PeopleLifecycleTests(TestApplicationFactory factory) : Tests
         await Denied(Import, new { request = Request(row) });
         await Denied("query($userId: String!) { userHandoverItems(userId: $userId) { label count } }", new { userId });
         await Denied(History, new { userId });
-        var request = new { sourceOrgCode = source, targetOrgCode = target, userIds = new[] { userId } };
+        var request = TransferRequest(userId, source, target);
         await Denied("query($request: TransferOrganizationMembersRequest!) { previewOrganizationMemberTransfer(request: $request) { userId } }", new { request });
         await Denied("mutation($request: TransferOrganizationMembersRequest!) { transferOrganizationMembers(request: $request) }", new { request });
         using var read = ScopedService.CreateScope();
@@ -369,7 +412,7 @@ public sealed class PeopleLifecycleTests(TestApplicationFactory factory) : Tests
     public async Task TransferPreviewAndCommitOnlyReplaceSourceAndRejectStaleSelection()
     {
         var (userId, source, other, target) = await CreateMember();
-        var request = new { userIds = new[] { userId }, sourceOrgCode = source, targetOrgCode = target };
+        var request = TransferRequest(userId, source, target);
         using var client = SuperAdminClient;
         const string previewQuery = """
             query($request: TransferOrganizationMembersRequest!) {

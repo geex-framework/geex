@@ -110,6 +110,8 @@ pnpm --dir client/admin/ClientApp geex generate contracts/inventory.json
 
 当实体与模块同名或与系统类型重名时, 生成的创建/编辑请求和 GraphQL 查询/变更通过命名空间内的类型别名引用实体. 例如模块和实体都叫 `Product` 时, 已生成项目可在各文件的 `namespace Acme.Product.Core.Requests;` 或 `namespace Acme.Product.Core.Gql;` 下方添加 `using Product = global::Acme.Product.Core.Entities.Product;`. 保留 GraphQL 源码顶部的 `using Acme.Product.Core.Entities;` 以便调用 `uow.Create`. 追加字段时, CLI 保留这些区段外的源码.
 
+当详情读取失败或返回的记录与路由 ID 不符时, 生成页应在原地址显示刷新和返回入口. 当用户点击刷新时, 路由应重试当前读取. 仅当查询成功且明确返回空记录时, 编辑器才按记录不存在处理. 升级已生成页面时, 引入 `EditLoadErrorComponent`, 在表单前用 `routeLoadFailed()` 判断失败状态, 将 `retry` 绑定到 `retryRouteLoad()`. 参见[编辑页示例](../geex-angular/README.md).
+
 生成的编辑路由 `edit/:id` 用 `data.tab.reuse = "path"` 标识页签. 当同一记录的查询串或片段变化时, 编辑页应保留草稿. 对已生成的业务模块, 在现有路由的 `data` 中补入 `tab: { reuse: "path" }` 并保留权限和离开守卫, 再运行 `geex check`. 详情查询用 `errorPolicy: "none"`, 只有成功读取的详情才能作为表单初值.
 
 生成的列表页通过 `#headerAction` 提供有权限的新建入口. `form[filters]` 内的 `geex-filter-bar` 提供查询/重置. 生成的 `loadPage(params)` 用 `errorPolicy: "none"` 查询 `items` 和 `totalCount`. 请求失败时由列表基类清空旧行和选择并保留原页码. `list-page-layout` 通过 `[selection]` 共用表头本页勾选/跨页全选/清空选择和所选行 XLSX 导出. 独立编辑页使用 `EditPageLayoutComponent`, 布局默认在右下角的固定底栏显示保存和取消. `editActions` 用于同栏附加操作. 取消和页头右侧返回共用 `back` 事件. 页面负责校验/权限/提交和返回.

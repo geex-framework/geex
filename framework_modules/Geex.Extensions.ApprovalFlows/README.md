@@ -21,10 +21,10 @@
 
 - 字段类型: Text/MultilineText/Select/MultiSelect/Date/User/File. 文件值为 BlobStorage 文件 ID, 日期值为 yyyy-MM-dd, 多选及文件保存多个值.
 - 流程字段的 `AllowEdit` 控制办理期间是否可修改. 创建时填写完整流程表单; 办理期间仅发起人可以更新允许修改的字段.
-- 节点表单由该节点审批人填写, 支持未来节点提前填写, 节点通过后只读. 节点通过时校验必填字段.
+- 节点表单由该节点审批人填写, 支持未来节点提前填写, 节点通过/驳回/转交后原表单只读. 节点通过时校验必填字段.
 - 流程结束后表单只读. 多人征询保存每个人的请求和回复, 全部回复后继续办理. 转交和驳回复制节点表单快照及已有值.
 - 流程状态为 `Processing`/`Finished`/`Closed`, 分别表示审批中/正常完成/主动关闭. `ArchivedAt` 独立记录归档时间, 归档保留流程结果.
-- 当前激活且已开始节点的实际审批人可调用 `closeApprovalFlow(nodeId)` 关闭流程, 征询期间也可关闭. 关闭权限由节点审批人身份确定. 关闭后状态为 `Closed` 并立即归档, 保留表单/征询/日志快照, 通知显示已关闭并归档.
+- 当前激活且已开始节点的实际审批人可调用 `closeApprovalFlow(nodeId, revision)` 关闭流程, 征询期间也可关闭. 关闭权限由节点审批人身份确定. 关闭后状态为 `Closed` 并立即归档, 保留表单/征询/日志快照, 通知显示已关闭并归档.
 - 当节点审批人执行抄送时, 消息标题应显示审批人昵称和流程名称.
 - 详情集中展示节点表单/抄送/征询和流程日志. 当前节点默认展开.
 - 当切换可复用的详情页签时, 管理端应保留流程表单/节点表单/待抄送人员和办理意见.
@@ -83,7 +83,23 @@ await node.Approve(new ApproveApprovalFlowNodeRequest
 });
 ```
 
+### 驳回/转交和关闭
+
+当办理会使表单修改或待抄送人员失效时, 详情页应阻止本次办理. 点击保存表单或确认抄送, 也可点击放弃表单修改或移除待抄送人员. 通过时当前节点的表单随意见提交. 后续节点仍可编辑的草稿在办理后保留.
+
+在 `approvalFlowById` 中读取 `revision` 和 `rejectTargetNodeIds`. 以下操作在原参数后增加必填的 `revision: String!`. 若版本已改变, 则流程应返回 409. 刷新并重新核对流程后再办理.
+
+| GraphQL 操作 | .NET 调用 |
+| --- | --- |
+| `rejectApprovalFlowNode(nodeId, message, targetNodeId, revision)` | `node.BulkReject(message, targetNodeId, revision)` |
+| `transferApprovalFlowNode(nodeId, userId, revision)` | `node.Transfer(userId, revision)` |
+| `closeApprovalFlow(nodeId, revision)` | `flow.CloseAsync(nodeId, revision)` |
+
+当选择驳回目标时, 客户端应仅列出 `rejectTargetNodeIds` 对应的有效节点, 包括当前节点. 当审批人驳回时, 流程应按顺序重新创建从目标到当前的每个有效步骤各一次. 转交后的步骤由接手人重办. 历史节点及原结论保留, 已经被替代的节点通过转交状态和驳回日志识别. 升级时应保留这些日志.
+
 ### 编辑流程配置
+
+当发起人修改已启动的首节点审批人时, 流程应保留原节点及已读记录. 接手人收到新节点的待办通知, 新节点初始未读. 若首节点仍在征询, 则流程应拒绝改派. 未来节点直接更新配置, 启动时再通知审批人.
 
 升级时, 在 `approvalFlowById` 的详情选集中加入 `revision`, 并按宿主 Schema 重新生成客户端. 发起人修改流程名称/描述或节点配置时, 客户端应将打开编辑页时读取的版本原样传入 `EditApprovalFlowRequest.revision` (`String!`). .NET 调用 `flow.Edit(request)` 同样需要提供 `Revision`. 历史记录缺失版本或版本为空时, 详情返回 `""`, 首次实际修改后才生成新版本.
 

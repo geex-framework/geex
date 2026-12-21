@@ -18,6 +18,7 @@ export * from "./provide-geex-delon";
 export * from "./layout/list-page-layout.component";
 export * from "./xlsx";
 export * from "./layout/edit-page-layout.component";
+export * from "./layout/edit-load-error.component";
 export { GeexPageHeaderComponent } from "./layout/page-header.component";
 export * from "./layout/detail-page-layout.component";
 export * from "./layout/filter-bar.component";

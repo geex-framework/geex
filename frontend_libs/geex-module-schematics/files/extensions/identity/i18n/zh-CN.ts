@@ -94,6 +94,7 @@ export default {
     confirmDelete: '确认删除角色"{name}"?',
     syncNotAvailable: "同步功能未开放",
     updateSuccess: "修改成功",
+    codeLabel: "角色编码",
     roleLabel: "角色",
     permissionsTitle: "权限",
     staticRoleTooltip: "系统内置角色的名称和启用状态固定.",

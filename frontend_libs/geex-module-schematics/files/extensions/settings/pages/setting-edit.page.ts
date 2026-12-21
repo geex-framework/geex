@@ -1,7 +1,7 @@
-import { Component, signal, ViewChild } from "@angular/core";
+import { Component, computed, signal, ViewChild } from "@angular/core";
 import { FormControl } from "@angular/forms";
 import { SFComponent, SFSchema, SFUISchema } from "@delon/form";
-import { DetailPageLayoutComponent, EditPageLayoutComponent, geex, type GeexTypedFormGroup, RoutedEditComponent, type RouteParamsMappings } from "@geexcode/geex-angular";
+import { DetailPageLayoutComponent, EditLoadErrorComponent, EditPageLayoutComponent, geex, type GeexTypedFormGroup, RoutedEditComponent, type RouteParamsMappings } from "@geexcode/geex-angular";
 import { SharedModule } from "@/shared/shared.module";
 import type { EditSettingRequest } from "@/gql";
 import { SettingDefinition, SettingScopeEnumeration } from "@/gql";
@@ -27,7 +27,7 @@ type SettingEditFormSchema = Pick<EditSettingRequest, "value">;
       }
     `,
   ],
-  imports: [SharedModule, EditPageLayoutComponent, DetailPageLayoutComponent, NzCodeEditorModule],
+  imports: [SharedModule, EditLoadErrorComponent, EditPageLayoutComponent, DetailPageLayoutComponent, NzCodeEditorModule],
 })
 export class SettingEditComponent extends RoutedEditComponent<
   { id?: string; name?: SettingDefinition },
@@ -69,6 +69,7 @@ export class SettingEditComponent extends RoutedEditComponent<
       this.target = settingWriteTarget(setting, SettingScopeEnumeration, geex.multiTenant.current()?.code, geex.authentication.user()?.id);
       // SF holds this formData reference for reset. Keep a writable copy outside the Apollo result.
       this.entity = { ...setting };
+      this.refreshRequired.set(false);
       this.readbackFailed.set(false);
     }
   }
@@ -79,6 +80,9 @@ export class SettingEditComponent extends RoutedEditComponent<
   target?: ReturnType<typeof settingWriteTarget<SettingScopeEnumeration>>;
   readonly restoring = signal(false);
   readonly readbackFailed = signal(false);
+  readonly refreshRequired = signal(false);
+  private readonly refreshing = signal(false);
+  readonly busy = computed(() => this.restoring() || this.refreshing());
   @ViewChild("sf")
   readonly sf!: SFComponent;
   schema!: SFSchema;
@@ -126,9 +130,24 @@ export class SettingEditComponent extends RoutedEditComponent<
     this.entityForm?.reset({ value: this.entity?.value });
   }
 
+  async refreshConflict(): Promise<void> {
+    const params = this.params();
+    if (!this.refreshRequired() || this.busy()) return;
+    this.refreshing.set(true);
+    try {
+      if (await this.mutation.confirmRefresh() && params === this.params()) await this.readback(params);
+    } finally {
+      this.refreshing.set(false);
+    }
+  }
+
   readonly save = async (form: GeexTypedFormGroup<SettingEditFormSchema>): Promise<boolean> => {
     const target = this.target;
-    if (this.restoring() || form !== this.entityForm || !this.entity || !target || !this.sf?.validator()) return false;
+    if (this.busy() || form !== this.entityForm || !this.entity || !target || !this.sf?.validator()) return false;
+    if (this.refreshRequired()) {
+      await this.refreshConflict();
+      return false;
+    }
     const original = this.entity.value;
     let next = this.sf.value.value;
     if (original == null && next === "") next = null;
@@ -149,7 +168,13 @@ export class SettingEditComponent extends RoutedEditComponent<
       },
       data => data.editSetting?.name === name,
     );
-    if (!result) return false;
+    if (!result) {
+      if (form === this.entityForm && this.mutation.conflicted) {
+        this.refreshRequired.set(true);
+        await this.refreshConflict();
+      }
+      return false;
+    }
     entity.value = result.editSetting.value;
     form.controls.value.setValue(entity.value);
     if (target.scope === SettingScopeEnumeration.Tenant && entity.validScopes.includes(SettingScopeEnumeration.Global)) {
@@ -162,7 +187,7 @@ export class SettingEditComponent extends RoutedEditComponent<
 
   async restoreInheritance(): Promise<void> {
     const tenantCode = geex.multiTenant.current()?.code;
-    if (!tenantCode || !this.entity?.canRestoreTenantInheritance || this.dirty || this.saving || this.restoring()) return;
+    if (this.refreshRequired() || !tenantCode || !this.entity?.canRestoreTenantInheritance || this.dirty || this.saving || this.restoring()) return;
     const params = this.params();
     this.restoring.set(true);
     try {

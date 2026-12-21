@@ -16,6 +16,28 @@ namespace Geex.Tests.FeatureTests
         }
 
         [Fact]
+        public async Task AssignmentCannotCommitAfterTheEmptyRoleIsDeleted()
+        {
+            using var setup = ScopedService.CreateScope();
+            var seed = setup.ServiceProvider.GetRequiredService<IUnitOfWork>();
+            var role = seed.Attach(new Role("vacant_" + ObjectId.GenerateNewId()));
+            var member = seed.Create(new CreateUserRequest { Username = "usr_" + ObjectId.GenerateNewId(), Password = "Test-456!" });
+            await seed.SaveChanges();
+
+            using var scope = ScopedService.CreateScope();
+            var work = scope.ServiceProvider.GetRequiredService<IUnitOfWork>();
+            work.Query<User>().Single(x => x.Id == member.Id).AssignRoles(role.Id);
+            await role.DeleteAsync();
+            await seed.SaveChanges();
+            await Should.ThrowAsync<global::MongoDB.Entities.Exceptions.RevisionConflictException>(() => work.SaveChanges());
+
+            using var read = ScopedService.CreateScope();
+            var saved = read.ServiceProvider.GetRequiredService<IUnitOfWork>();
+            saved.Query<User>().Single(x => x.Id == member.Id).RoleIds.ShouldNotContain(role.Id);
+            saved.Query<IRole>().Any(x => x.Id == role.Id).ShouldBeFalse();
+        }
+
+        [Fact]
         public async Task CreateRoleServiceShouldWork()
         {
             // Arrange

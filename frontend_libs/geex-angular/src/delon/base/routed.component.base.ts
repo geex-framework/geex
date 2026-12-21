@@ -50,6 +50,7 @@ export abstract class RoutedComponent<TParams extends {}> extends BusinessCompon
   protected cdr = inject(ChangeDetectorRef);
   protected fb = inject(FormBuilder);
   protected loading = signal(false);
+  protected readonly routeLoadFailed = signal(false);
   protected loadingSrv = inject(LoadingService);
   protected location = inject(Location);
   protected reuseTabSrv = inject(ReuseTabService);
@@ -76,6 +77,10 @@ export abstract class RoutedComponent<TParams extends {}> extends BusinessCompon
     }, {});
   }
 
+  protected async retryRouteLoad(): Promise<void> {
+    if (this.routeLoadFailed() && !this.loading()) await this.handleRouteReload();
+  }
+
   /** Full route-reload pipeline; override to replace navigation side effects. */
   protected async handleRouteReload(): Promise<void> {
     const navigation = this.router.navigationReload() as { extras?: { forceReload?: boolean } } | undefined;
@@ -91,6 +96,7 @@ export abstract class RoutedComponent<TParams extends {}> extends BusinessCompon
     const load = ++this.loadId;
     this.loadedUrl = url;
     this.loading.set(true);
+    this.routeLoadFailed.set(false);
     try {
       const routeParams = {
         pathParams: await (this.route.params as any).firstValuePromise(),
@@ -110,6 +116,7 @@ export abstract class RoutedComponent<TParams extends {}> extends BusinessCompon
       if (title && this.router.url === url && isRouteActive(this.router, this.route)) this.reuseTabSrv.title = title;
     } catch (error) {
       if (load !== this.loadId) return;
+      this.routeLoadFailed.set(true);
       this.loadedUrl = undefined;
       this.routeErrors.handleError(error);
     } finally {

@@ -85,9 +85,11 @@ public partial class ApprovalFlowNode : Entity<ApprovalFlowNode>, IRevisioned
     public List<ApprovalFlowConsultation> Consultations { get; set; } = [];
     [AutoBatchLoadDependsOn(nameof(ApprovalFlow))]
     public bool IsActive => IsActiveIn(ApprovalFlow.Value);
+    internal bool IsCompleted => (NodeStatus & (ApprovalFlowNodeStatus.Approved | ApprovalFlowNodeStatus.Rejected | ApprovalFlowNodeStatus.Transferred)) != 0;
+
     internal bool IsActiveIn(ApprovalFlow flow) => flow.Status == ApprovalFlowStatus.Processing
         && flow.ActiveIndex == Index
-        && (NodeStatus & (ApprovalFlowNodeStatus.Approved | ApprovalFlowNodeStatus.Rejected | ApprovalFlowNodeStatus.Transferred)) == 0;
+        && !IsCompleted;
     [AutoBatchLoadDependsOn(nameof(ApprovalFlow))]
     public bool CanOperate => IsActive && !string.IsNullOrWhiteSpace(AuditUserId)
         && AuditUserId == CurrentUser.UserId;
@@ -98,7 +100,7 @@ public partial class ApprovalFlowNode : Entity<ApprovalFlowNode>, IRevisioned
     [AutoBatchLoadDependsOn(nameof(ApprovalFlow))]
     public bool CanEditForm => ApprovalFlow.Value.Status == ApprovalFlowStatus.Processing
         && !string.IsNullOrWhiteSpace(AuditUserId) && AuditUserId == CurrentUser.UserId
-        && !NodeStatus.HasFlag(ApprovalFlowNodeStatus.Approved);
+        && !IsCompleted;
 
     public Lazy<ApprovalFlow> ApprovalFlow => LazyQuery(() => ApprovalFlow);
 
@@ -165,26 +167,30 @@ public partial class ApprovalFlowNode : Entity<ApprovalFlowNode>, IRevisioned
         this.AddDomainEvent(new ApprovalFlowNodeApprovedEvent(this));
     }
 
-    public async Task BulkReject(string message, string targetNodeId)
+    public async Task BulkReject(string message, string targetNodeId, string revision)
     {
+        var flow = ApprovalFlow.Value;
+        flow.RequireRevision(revision);
         CheckActive();
         CheckNotConsulting();
         CheckIntegrity();
         CheckAuditUser();
-        this.NodeStatus |= ApprovalFlowNodeStatus.Rejected;
-        this.ApprovalComment = message;
-        var curIndex = this.ApprovalFlow.Value.ActiveIndex;
-        var targetNode = this.ApprovalFlow.Value.Nodes.First(x => x.Id == targetNodeId);
-        if (targetNode.Index > Index) throw new UserFriendlyException("驳回目标必须是当前或已办理节点.");
-        var nodesToReject = this.ApprovalFlow.Value.Nodes.Where(x => x.Index >= targetNode.Index && x.Index <= this.ApprovalFlow.Value.ActiveIndex).OrderBy(x => x.Index).ToList();
-        foreach (var node in nodesToReject)
+        var path = flow.ReviewPath();
+        var first = path.FindIndex(node => node.Id == targetNodeId);
+        if (first < 0) throw new UserFriendlyException("请从当前有效路径选择驳回目标.");
+        var retry = path.GetRange(first, path.Count - first);
+        NodeStatus |= ApprovalFlowNodeStatus.Rejected;
+        ApprovalComment = message;
+        var insertAfter = Index;
+        foreach (var node in retry)
         {
-            await node.RejectAndCopyNodes(message);
+            Uow.Create(node.Id, ApprovalFlowNodeLogType.Reject, CurrentUser.UserId, "", message);
+            flow.InsertNode(insertAfter++, Uow.Create(node));
         }
-        this.ApprovalFlow.Value.ActiveIndex = curIndex + 1;
-        await this.NextNode.Start();
-        nodesToReject.Remove(this);
-        this.AddDomainEvent(new ApprovalFlowNodeBulkRejectedEvent(this, nodesToReject));
+        flow.ActiveIndex = Index + 1;
+        await flow.ActiveNode!.Start();
+        retry.RemoveAt(retry.Count - 1);
+        this.AddDomainEvent(new ApprovalFlowNodeBulkRejectedEvent(this, retry));
     }
 
     public async Task CarbonCopy(string userId)
@@ -223,7 +229,7 @@ public partial class ApprovalFlowNode : Entity<ApprovalFlowNode>, IRevisioned
     public void SaveForm(string revision, List<ApprovalFormValue> values)
     {
         ApprovalFlow.Value.RequireRevision(revision);
-        if (!CanEditForm) throw new UserFriendlyException("仅节点审批人可在节点通过前修改节点表单.");
+        if (!CanEditForm) throw new UserFriendlyException("仅节点审批人可在节点办理结束前修改表单.");
         ApplyForm(values, requireComplete: false);
         // 即使表单值相同, 新增的办理日志也需要校验节点和流程版本.
         this.MarkRevisionChanged();
@@ -324,6 +330,8 @@ public partial class ApprovalFlowNode : Entity<ApprovalFlowNode>, IRevisioned
 
     public void Edit(IApprovalFlowNodeData approvalFlowNodeData)
     {
+        if (IsCompleted || (IsActive && approvalFlowNodeData.AuditUserId != AuditUserId))
+            throw new UserFriendlyException("已办理的节点不可修改, 当前审批人变更请通过转交或流程改派办理.");
         var recipients = approvalFlowNodeData.CarbonCopyUserIds ?? [];
         if (AuditRole == approvalFlowNodeData.AuditRole && AuditUserId == approvalFlowNodeData.AuditUserId
             && Description == approvalFlowNodeData.Description && Name == approvalFlowNodeData.Name
@@ -345,18 +353,6 @@ public partial class ApprovalFlowNode : Entity<ApprovalFlowNode>, IRevisioned
         {
             Uow.Create(this.Id, ApprovalFlowNodeLogType.View, CurrentUser.UserId, "", "");
         }
-    }
-
-    private async Task RejectAndCopyNodes(string message)
-    {
-        CheckIntegrity();
-        //this.NodeStatus |= ApprovalFlowNodeStatus.Rejected;
-        Uow.Create(this.Id, ApprovalFlowNodeLogType.Reject, CurrentUser.UserId, "", message);
-        //this.ApprovalComment = message;
-        var newNode = Uow.Create(this);
-        this.ApprovalFlow.Value.InsertNode(this.ApprovalFlow.Value.ActiveIndex, newNode);
-        this.ApprovalFlow.Value.ActiveIndex += 1;
-        //this.AddDomainEvent(new ApprovalFlowNodeRejectedEvent(this));
     }
 
     public async Task Reply(string message)
@@ -384,7 +380,13 @@ public partial class ApprovalFlowNode : Entity<ApprovalFlowNode>, IRevisioned
         }
     }
 
-    public async Task Start()
+    public Task Start()
+    {
+        Activate();
+        return Task.CompletedTask;
+    }
+
+    private void Activate()
     {
         if (NodeStatus.HasFlag(ApprovalFlowNodeStatus.Started)) this.MarkRevisionChanged();
         this.NodeStatus |= ApprovalFlowNodeStatus.Started;
@@ -392,26 +394,34 @@ public partial class ApprovalFlowNode : Entity<ApprovalFlowNode>, IRevisioned
         this.AddDomainEvent(new ApprovalFlowNodeStartEvent(this));
     }
 
-    public async Task Transfer(string userId)
+    public Task Transfer(string userId, string revision)
+    {
+        ApprovalFlow.Value.RequireRevision(revision);
+        CheckAuditUser();
+        var previous = AuditUserId!;
+        Reassign(userId);
+        this.AddDomainEvent(new ApprovalFlowNodeTransferredEvent(this, previous, userId));
+        return Task.CompletedTask;
+    }
+
+    internal ApprovalFlowNode Reassign(string userId)
     {
         CheckActive();
         CheckNotConsulting();
         CheckIntegrity();
-        CheckAuditUser();
-        if (string.IsNullOrWhiteSpace(userId) || userId == AuditUserId || Uow.Query<IUser>().GetById(userId) == null)
+        if (string.IsNullOrWhiteSpace(userId) || userId == AuditUserId)
             throw new UserFriendlyException("请选择有效的转交对象.");
-        ApprovalFormValidation.Users(Uow, [userId], ApprovalFlow.Value.OrgCode);
-        var originUserId = AuditUserId;
-        this.NodeStatus |= ApprovalFlowNodeStatus.Transferred;
-        this.ApprovalFlow.Value.EnsureStakeholder(userId, ApprovalFlowOwnershipType.Participate);
-        Uow.Create(this.Id, ApprovalFlowNodeLogType.Transfer, this.AuditUserId, userId, "");
-        var newNode = Uow.Create(this);
-        newNode.AuditUserId = userId;
-        newNode.ApprovalComment = "";
-        this.ApprovalFlow.Value.InsertNode(this.ApprovalFlow.Value.ActiveIndex, newNode);
-        this.ApprovalFlow.Value.ActiveIndex += 1;
-        await this.NextNode.Start();
-        this.AddDomainEvent(new ApprovalFlowNodeTransferredEvent(this, originUserId, userId));
+        var flow = ApprovalFlow.Value;
+        ApprovalFormValidation.Users(Uow, [userId], flow.OrgCode);
+        NodeStatus |= ApprovalFlowNodeStatus.Transferred;
+        flow.EnsureStakeholder(userId, ApprovalFlowOwnershipType.Participate);
+        Uow.Create(Id, ApprovalFlowNodeLogType.Transfer, CurrentUser.UserId, userId, "");
+        var replacement = Uow.Create(this);
+        replacement.AuditUserId = userId;
+        flow.InsertNode(Index, replacement);
+        flow.ActiveIndex = replacement.Index;
+        replacement.Activate();
+        return replacement;
     }
 
     public async Task Withdraw()

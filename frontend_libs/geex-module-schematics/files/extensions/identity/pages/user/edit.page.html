@@ -1,4 +1,7 @@
-@if (entityForm && createOrEditRequest(); as formData) {
+@let formData = createOrEditRequest();
+@if (routeLoadFailed()) {
+  <geex-edit-load-error (retry)="retryRouteLoad()" (back)="close()" />
+} @else if (!loading() && entityForm && formData) {
   <edit-page-layout #editor [title]="id() ? I18N.Identity.user.editTitle : I18N.Identity.user.createUser"
                     [recordName]="id() ? formData.username : null" [form]="entityForm" [saveAction]="save"
                     (back)="close()" (saved)="onSaved()">

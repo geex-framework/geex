@@ -138,9 +138,9 @@ export class InboxDetailPage implements OnInit {
     ))) return true;
     const flow = this.flow();
     if (!flow) return false;
-    if (flow.canEditForm && this.formChanged(flow.formValues, this.flowValues)) return true;
+    if (this.hasFormDraft()) return true;
     return flow.nodes.some(node =>
-      (node.canEditForm && this.formChanged(node.formValues, this.nodeValues[node.id], node.id)) ||
+      this.hasFormDraft(node) ||
       (node.canOperate && this.newCarbonCopyIds(node).length > 0));
   }
 
@@ -158,6 +158,12 @@ export class InboxDetailPage implements OnInit {
     try {
       const flow = await readApprovalFlow(this.apollo, id);
       if (sequence !== this.loadSequence) return;
+      if (preserveDrafts && this.nodeAction && ["reject", "transfer", "close"].includes(this.nodeAction) &&
+          this.flow()?.revision !== flow?.revision) {
+        this.refreshRequired.set(true);
+        if (await this.mutation.confirmRefresh() && sequence === this.loadSequence) await this.load();
+        return;
+      }
       if (flow?.activeNode?.canOperate && !flow.activeNode.nodeStatus?.isViewed) {
         const viewed = await this.mutation.run(
           markApprovalFlowNodeViewed,
@@ -261,7 +267,10 @@ export class InboxDetailPage implements OnInit {
     else this.expanded.delete(id);
   }
   rejectTargets(): ApprovalFlowNodeDetail[] {
-    return (this.flow()?.nodes ?? []).filter(node => node.index <= (this.actionNode?.index ?? -1));
+    const flow = this.flow();
+    if (!flow) return [];
+    const targets = new Set(flow.rejectTargetNodeIds);
+    return flow.nodes.filter(node => targets.has(node.id)).sort((a, b) => a.index - b.index);
   }
 
   async saveFlow(form: ApprovalDynamicFormComponent): Promise<void> {
@@ -342,9 +351,34 @@ export class InboxDetailPage implements OnInit {
     }
   }
 
-  openAction(action: NodeAction, node?: ApprovalFlowNodeDetail): void {
+  hasFormDraft(node?: ApprovalFlowNodeDetail): boolean {
+    if (node) return node.canEditForm && this.formChanged(node.formValues, this.nodeValues[node.id], node.id);
+    const flow = this.flow();
+    return !!flow?.canEditForm && this.formChanged(flow.formValues, this.flowValues);
+  }
+
+  discardForm(node?: ApprovalFlowNodeDetail): void {
+    if (node) this.nodeValues[node.id] = cleanValues(node.formValues);
+    else this.flowValues = cleanValues(this.flow()?.formValues ?? []);
+  }
+
+  private preservesDrafts(action: NodeAction, node: ApprovalFlowNodeDetail): boolean {
+    if (action === "consult" || action === "reply") return true;
+    const flow = this.flow();
+    if (!flow) return false;
+    const endsFlow = action === "close" || (action === "approve" && !flow.nodes.some(other => other.index > node.index));
+    const losesDraft = this.newCarbonCopyIds(node).length > 0 ||
+      (action !== "approve" && this.hasFormDraft(node)) ||
+      (endsFlow && (this.hasFormDraft() || flow.nodes.some(other => other.id !== node.id &&
+        (this.hasFormDraft(other) || this.newCarbonCopyIds(other).length > 0))));
+    if (losesDraft) this.message.warning(this.I18N.ApprovalFlows.detail.resolveDrafts);
+    return !losesDraft;
+  }
+
+  openAction(action: NodeAction, node: ApprovalFlowNodeDetail): void {
+    if (!this.preservesDrafts(action, node)) return;
     this.nodeAction = action;
-    this.actionNode = node ?? null;
+    this.actionNode = node;
     this.actionMessage = action === "approve" && this.pendingOpinion && this.pendingOpinion.nodeId === node?.id
       ? this.pendingOpinion.message : "";
     if (action === "approve") this.pendingOpinion = undefined;
@@ -367,7 +401,9 @@ export class InboxDetailPage implements OnInit {
   async submitAction(): Promise<void> {
     if (!this.nodeAction || !this.actionNode || !this.canSubmit()) return;
     if (this.nodeAction === "approve" && this.approvalUnconfirmed()) return;
+    const flow = this.flow();
     const action = this.nodeAction;
+    if (!flow || !this.preservesDrafts(action, this.actionNode)) return;
     const nodeId = this.actionNode.id;
     const message = this.actionMessage.trim();
     if ((["reject", "consult", "reply"] as NodeAction[]).includes(action) && !message) {
@@ -390,8 +426,6 @@ export class InboxDetailPage implements OnInit {
     try {
       switch (action) {
         case "approve": {
-          const flow = this.flow();
-          if (!flow) return;
           const values = this.nodeValues[nodeId];
           const changed = this.actionNode.canEditForm && this.formChanged(this.actionNode.formValues, values, nodeId);
           const finalValues = changed ? cleanValues(values) : undefined;
@@ -409,14 +443,14 @@ export class InboxDetailPage implements OnInit {
         case "reject":
           if (!(await this.mutation.run(
             rejectApprovalFlowNode,
-            { nodeId, message, targetNodeId: this.targetNodeId },
+            { nodeId, revision: flow.revision, message, targetNodeId: this.targetNodeId },
             data => data.rejectApprovalFlowNode?.id === nodeId,
           ))) return;
           break;
         case "transfer":
           if (!(await this.mutation.run(
             transferApprovalFlowNode,
-            { nodeId, userId: this.selectedUser },
+            { nodeId, revision: flow.revision, userId: this.selectedUser },
             data => data.transferApprovalFlowNode?.id === nodeId,
           ))) return;
           break;
@@ -435,7 +469,7 @@ export class InboxDetailPage implements OnInit {
           ))) return;
           break;
         case "close": {
-          const result = await this.mutation.run(closeApprovalFlow, { nodeId }, data => data.closeApprovalFlow === true);
+          const result = await this.mutation.run(closeApprovalFlow, { nodeId, revision: flow.revision }, data => data.closeApprovalFlow === true);
           if (!result) return;
           break;
         }

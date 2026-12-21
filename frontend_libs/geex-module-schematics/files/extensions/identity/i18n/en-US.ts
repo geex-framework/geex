@@ -94,6 +94,7 @@ export default {
     confirmDelete: 'Delete role "{name}"?',
     syncNotAvailable: "Sync is not available",
     updateSuccess: "Updated successfully",
+    codeLabel: "Role code",
     roleLabel: "Role",
     permissionsTitle: "Permissions",
     staticRoleTooltip: "Built-in roles have a fixed name and availability.",

@@ -2,7 +2,7 @@ import { afterNextRender, Component, inject, Injector, signal, ViewChild } from 
 import { FormControl } from "@angular/forms";
 import { SFComponent, SFSchema, SFUISchema } from "@delon/form";
 import {
-  EditPageLayoutComponent, geex, type GeexTypedFormGroup, passwordDigest, RoutedEditComponent, type RouteParamsMappings,
+  EditLoadErrorComponent, EditPageLayoutComponent, geex, type GeexTypedFormGroup, passwordDigest, RoutedEditComponent, type RouteParamsMappings,
 } from "@geexcode/geex-angular";
 
 import { SharedModule } from "@/shared/shared.module";
@@ -34,7 +34,7 @@ function editableUserFields(value: UserForm) {
   selector: "app-user-edit",
   templateUrl: "./edit.page.html",
   standalone: true,
-  imports: [SharedModule, EditPageLayoutComponent],
+  imports: [SharedModule, EditLoadErrorComponent, EditPageLayoutComponent],
 })
 export class UserEditPage extends RoutedEditComponent<{ id?: string }, { id: string }, UserFields> {
   private readonly formInjector = inject(Injector);

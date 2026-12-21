@@ -10,7 +10,7 @@ export type roleListsVariables = Types.Exact<{
 }>;
 
 
-export type roleListsResult = { __typename?: 'Query', roles?: { __typename?: 'RolesCollectionSegment', totalCount: number, items?: Array<{ __typename?: 'Role', createdOn: any, name: string, id: string, isStatic: boolean, isDefault: boolean, isEnabled: boolean } | null> | null, pageInfo: { __typename?: 'CollectionSegmentInfo', hasPreviousPage: boolean, hasNextPage: boolean } } | null };
+export type roleListsResult = { __typename?: 'Query', roles?: { __typename?: 'RolesCollectionSegment', totalCount: number, items?: Array<{ __typename?: 'Role', createdOn: any, name: string, code: string, id: string, isStatic: boolean, isDefault: boolean, isEnabled: boolean } | null> | null, pageInfo: { __typename?: 'CollectionSegmentInfo', hasPreviousPage: boolean, hasNextPage: boolean } } | null };
 
 export type rolesCacheVariables = Types.Exact<{ [key: string]: never; }>;
 
@@ -22,14 +22,14 @@ export type roleByIdVariables = Types.Exact<{
 }>;
 
 
-export type roleByIdResult = { __typename?: 'Query', roles?: { __typename?: 'RolesCollectionSegment', items?: Array<{ __typename?: 'Role', permissions: Array<string>, name: string, createdOn: any, id: string, isStatic: boolean, isDefault: boolean, isEnabled: boolean, users: Array<{ __typename?: 'User', id: string }> } | null> | null } | null };
+export type roleByIdResult = { __typename?: 'Query', roles?: { __typename?: 'RolesCollectionSegment', items?: Array<{ __typename?: 'Role', permissions: Array<string>, name: string, createdOn: any, code: string, id: string, isStatic: boolean, isDefault: boolean, isEnabled: boolean, users: Array<{ __typename?: 'User', id: string }> } | null> | null } | null };
 
 export type createRoleVariables = Types.Exact<{
   request: Types.CreateRoleRequest;
 }>;
 
 
-export type createRoleResult = { __typename?: 'Mutation', createRole: { __typename?: 'Role', permissions: Array<string>, name: string, createdOn: any, id: string, isStatic: boolean, isDefault: boolean, isEnabled: boolean, users: Array<{ __typename?: 'User', id: string }> } };
+export type createRoleResult = { __typename?: 'Mutation', createRole: { __typename?: 'Role', permissions: Array<string>, name: string, createdOn: any, code: string, id: string, isStatic: boolean, isDefault: boolean, isEnabled: boolean, users: Array<{ __typename?: 'User', id: string }> } };
 
 export type updateRoleVariables = Types.Exact<{
   request: Types.UpdateRoleRequest;
@@ -81,9 +81,9 @@ export type deleteRoleVariables = Types.Exact<{
 
 export type deleteRoleResult = { __typename?: 'Mutation', deleteRole?: boolean | null };
 
-export type RoleBrief = { __typename?: 'Role', createdOn: any, name: string, id: string, isStatic: boolean, isDefault: boolean, isEnabled: boolean };
+export type RoleBrief = { __typename?: 'Role', createdOn: any, name: string, code: string, id: string, isStatic: boolean, isDefault: boolean, isEnabled: boolean };
 
-export type RoleDetail = { __typename?: 'Role', permissions: Array<string>, name: string, createdOn: any, id: string, isStatic: boolean, isDefault: boolean, isEnabled: boolean, users: Array<{ __typename?: 'User', id: string }> };
+export type RoleDetail = { __typename?: 'Role', permissions: Array<string>, name: string, createdOn: any, code: string, id: string, isStatic: boolean, isDefault: boolean, isEnabled: boolean, users: Array<{ __typename?: 'User', id: string }> };
 
 export type RoleMinimal = { __typename?: 'Role', id: string, tenantCode?: string | null, name: string };
 
@@ -91,6 +91,7 @@ export const RoleBrief = gql`
     fragment RoleBrief on Role {
   createdOn
   name
+  code
   id
   isStatic
   isDefault

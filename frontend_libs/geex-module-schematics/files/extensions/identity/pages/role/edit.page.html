@@ -1,4 +1,6 @@
-@if (entityForm && !loading()) {
+@if (routeLoadFailed()) {
+  <geex-edit-load-error (retry)="retryRouteLoad()" (back)="close()" />
+} @else if (entityForm && !loading()) {
   <edit-page-layout [title]="entity ? I18N.Identity.role.editTitle : I18N.Identity.role.createTitle"
                     [recordName]="entity ? title() : null" [form]="entityForm" [saveAction]="save"
                     [disabled]="!!entity?.isStatic && !can(AppPermission.authorization_mutation_authorize)"
@@ -11,6 +13,13 @@
           @if (entity?.isStatic) {
             <div class="text-secondary">{{ I18N.Identity.role.staticRoleTooltip }}</div>
           }
+        </nz-form-control>
+      </nz-form-item>
+      <nz-form-item>
+        <nz-form-label nzFor="roleCode">{{ I18N.Identity.role.codeLabel }}</nz-form-label>
+        <nz-form-control>
+          <input nz-input id="roleCode" [readOnly]="!!entity" [placeholder]="entity ? '' : entityForm.controls.name.value"
+                 [formControl]="entityForm.controls.code" />
         </nz-form-control>
       </nz-form-item>
     </form>

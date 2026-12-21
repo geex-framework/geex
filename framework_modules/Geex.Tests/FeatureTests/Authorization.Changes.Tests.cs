@@ -407,7 +407,7 @@ public class AuthorizationChangesTests(TestApplicationFactory factory) : TestsBa
         await Denied("fixUserOrg");
         await Denied("""setTenantAvailability(request: { code: "default", isEnabled: false })""");
         await Denied($$"""changeOrganizationMembers(request: { orgCode: "root", userIds: ["{{userId}}"], add: true })""");
-        await Denied($$"""transferOrganizationMembers(request: { sourceOrgCode: "root", targetOrgCode: "target", userIds: ["{{userId}}"] })""");
+        await Denied($$"""transferOrganizationMembers(request: { sourceOrgId: "a", targetOrgId: "b", sourceOrgCode: "root", targetOrgCode: "target", userIds: ["{{userId}}"] })""");
     }
 
     [Fact]

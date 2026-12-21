@@ -1,4 +1,4 @@
-﻿using Geex.Extensions.Identity.Requests;
+using Geex.Extensions.Identity.Requests;
 using System;
 using System.Collections.Generic;
 using Geex.Validation;
@@ -11,14 +11,18 @@ using HotChocolate;
 using Geex.Extensions.Authorization.Requests;
 using Geex.MultiTenant;
 using Geex.Storage;
+using MongoDB.Entities;
 
 namespace Geex.Extensions.Identity.Core.Entities
 {
     /// <summary>
     /// role为了方便和string的相互转化, 采用class的形式
     /// </summary>
-    public partial class Role : Entity<Role>, ITenantFilteredEntity, IRole
+    public partial class Role : Entity<Role>, ITenantFilteredEntity, IRole, IRevisioned
     {
+        [GraphQLIgnore]
+        public string Revision { get; set; } = "";
+
         public string Name { get; private set; }
         public string Code { get; private set; }
         public string? Description { get; set; }
@@ -114,9 +118,10 @@ namespace Geex.Extensions.Identity.Core.Entities
         {
             if (IsStatic)
                 throw new BusinessException(GeexExceptionType.ValidationFailed, message: "系统内置角色不可删除.");
+            cancellation.ThrowIfCancellationRequested();
+            if (DbContext.SupportTransaction && !DbContext.Session.IsInTransaction) DbContext.Session.StartTransaction();
             if (Uow.Query<IUser>().InTenant(TenantCode).Any(x => x.RoleIds.Contains(Id)) || Users.Any())
                 throw new BusinessException(GeexExceptionType.ValidationFailed, message: "角色仍有成员, 请先移除成员.");
-            cancellation.ThrowIfCancellationRequested();
             SetPermissions([]);
             return await base.DeleteAsync(cancellation);
         }

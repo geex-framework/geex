@@ -326,8 +326,9 @@ public partial class ApprovalFlow : Entity<ApprovalFlow>, ITenantFilteredEntity,
     public ApprovalFlowEntitySummary? AssociatedEntitySummary => AssociatedEntityType != null && AssociatedEntity.Value is { } entity
         ? AssociatedEntityType.Summarize(entity) : null;
 
-    public async Task CloseAsync(string nodeId)
+    public async Task CloseAsync(string nodeId, string revision)
     {
+        RequireRevision(revision);
         var node = ActiveNode;
         if (node == null || node.Id != nodeId || !node.CanOperate
             || !node.NodeStatus.HasFlag(ApprovalFlowNodeStatus.Started))
@@ -404,10 +405,28 @@ public partial class ApprovalFlow : Entity<ApprovalFlow>, ITenantFilteredEntity,
             throw new RevisionConflictException(typeof(ApprovalFlow), Id, revision);
     }
 
+    [AutoBatchLoadDependsOn(nameof(Nodes))]
+    public List<string> RejectTargetNodeIds => ReviewPath().Select(node => node.Id).ToList();
+
+    internal List<ApprovalFlowNode> ReviewPath()
+    {
+        if (Status != ApprovalFlowStatus.Processing) return [];
+        var nodes = Nodes.ToList().Where(node => node.Index <= ActiveIndex &&
+            (node.NodeStatus & (ApprovalFlowNodeStatus.Transferred | ApprovalFlowNodeStatus.Rejected)) == 0).ToList();
+        if (nodes.Count <= 1) return nodes;
+        // 历史通过节点保留原结论. 驳回日志记录本轮被替换的每个节点, 包括升级前的记录.
+        var ids = nodes.Select(node => node.Id).ToList();
+        var replaced = Uow.Query<ApprovalFlowNodeLog>()
+            .Where(log => ids.Contains(log.ApprovalFlowNodeId) && log.LogType == ApprovalFlowNodeLogType.Reject)
+            .ToList().Select(log => log.ApprovalFlowNodeId).ToHashSet();
+        nodes.RemoveAll(node => replaced.Contains(node.Id));
+        return nodes;
+    }
+
     public void Edit(EditApprovalFlowRequest request)
     {
         RequireRevision(request.Revision);
-        if (!CanEdit) throw new UserFriendlyException("当前流程状态不支持修改基础配置.");
+        if (!CanEdit || !CanEditForm) throw new UserFriendlyException("当前流程状态不支持修改基础配置.");
         if (string.IsNullOrWhiteSpace(request.Name)) throw new UserFriendlyException("请填写流程名称.");
         var nodes = Nodes.ToList();
         if (request.Nodes.Count != nodes.Count || request.Nodes.Select(x => x.Id).Distinct().Count() != nodes.Count
@@ -419,10 +438,14 @@ public partial class ApprovalFlow : Entity<ApprovalFlow>, ITenantFilteredEntity,
         if ((request.AssociatedEntityType != null && request.AssociatedEntityType != AssociatedEntityType)
             || (request.AssociatedEntityId != null && request.AssociatedEntityId != AssociatedEntityId))
             throw new UserFriendlyException("流程创建后关联对象保持固定.");
-        this.Name = request.Name;
-        this.Description = request.Description;
-        foreach (var (node, requestNode) in nodes.Join(request.Nodes, l => l.Id, r => r.Id, (l, r) => (node: l, requestNode: r)))
+        var active = ActiveNode!;
+        var activeInput = request.Nodes.Single(node => node.Id == active.Id);
+        var replacement = activeInput.AuditUserId == active.AuditUserId ? active : active.Reassign(activeInput.AuditUserId!);
+        Name = request.Name;
+        Description = request.Description;
+        foreach (var (original, requestNode) in nodes.Join(request.Nodes, l => l.Id, r => r.Id, (l, r) => (l, r)))
         {
+            var node = original.Id == active.Id ? replacement : original;
             node.Edit(requestNode);
             EnsureStakeholder(node.AuditUserId, ApprovalFlowOwnershipType.Participate);
             foreach (var userId in node.CarbonCopyUserIds) EnsureStakeholder(userId, ApprovalFlowOwnershipType.CarbonCopy);

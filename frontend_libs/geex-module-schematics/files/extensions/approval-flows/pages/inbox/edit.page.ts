@@ -108,6 +108,7 @@ export class InboxEditPage extends RoutedEditComponent {
             node.index,
           ),
         );
+        if (node.nodeStatus?.isConsulting) this.nodes.at(-1).controls.auditUserId.disable();
       }
     }
     this.ready();

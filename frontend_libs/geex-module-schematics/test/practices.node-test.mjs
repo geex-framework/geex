@@ -356,7 +356,7 @@ async function checkTransferOrganizations(file) {
     ...editorFixture(), GEEX_I18N: { Identity: { user: {} } }, Input: () => () => {},
     ModalComponentBase: class { configureForm() {} }, orgsCache: "orgsCache",
   });
-  const orgs = [{ code: "first", tenantCode: "" }, { code: "second", tenantCode: null },
+  const orgs = [{ id: "s", code: "first", tenantCode: "" }, { id: "t", code: "second", tenantCode: null },
     { code: "third" }, { code: "other", tenantCode: "blue" }];
   for (const tenantCode of [undefined, null, "", "blue"]) {
     const page = new MemberTransferModalComponent();
@@ -370,6 +370,22 @@ async function checkTransferOrganizations(file) {
     await page.ngOnInit();
     assert.deepEqual(Array.from(page.orgs, org => org.code), tenantCode ? ["other"] : ["first", "second", "third"], file);
     assert.equal(page.source, source);
+    if (tenantCode) continue;
+    page.members[0].id = "u";
+    page.target = "second";
+    const requests = [];
+    page.mutation = { pending: () => false, run: async (_, { request }) => { requests.push(request); return false; } };
+    page.apollo = { query: ({ variables }) => {
+      requests.push(variables.request);
+      return { firstValuePromise: async () => ({ data: { previewOrganizationMemberTransfer: [{ userId: "u" }] } }) };
+    } };
+    await page.preview();
+    page.orgs[1] = { ...page.orgs[1], id: "replacement" };
+    await page.submit();
+    await page.submit();
+    assert.equal(requests.length, 2);
+    assert.deepEqual(structuredClone(requests[0]), { userIds: ["u"], sourceOrgCode: "first", sourceOrgId: "s", targetOrgCode: "second", targetOrgId: "t" });
+    assert.deepEqual(requests[1], requests[0]);
   }
 }
 
@@ -1098,6 +1114,33 @@ function checkAdminPages(root, platform = false) {
     return { page, detail, calls, invalidated, geex };
   };
 
+  test(prefix + " keeps the setting draft after conflict until a fresh read replaces the editor", async () => {
+    const { page, detail } = await settingsFixture("Tenant", ["Tenant"], "blue");
+    const draft = page.entityForm;
+    changeField(draft.controls.value, "B");
+    page.sf.value.value = "B";
+    let attempts = 0, refreshes = 0;
+    page.mutation = {
+      conflicted: true, run: async () => { attempts++; },
+      confirmRefresh: async () => ++refreshes > 1,
+    };
+    assert.equal(await page.save(draft), false);
+    assert.equal(page.refreshRequired(), true);
+    assert.equal(page.entityForm, draft);
+    const apollo = page.apollo;
+    page.apollo = { query: () => { throw Error("offline"); } };
+    assert.equal(await page.save(draft), false);
+    assert.equal(page.readbackFailed(), true);
+    assert.equal(draft.value.value, "B");
+    detail.value = "C";
+    page.apollo = apollo;
+    await page.refreshConflict();
+    assert.equal(page.entityForm.value.value, "C");
+    assert.equal(page.refreshRequired(), false);
+    assert.equal(await page.save(draft), false);
+    assert.equal(attempts, 1);
+  });
+
   test(prefix + " settings use the same value type for editor diagnostics and saving", async () => {
     for (const [value, language] of [
       ["产品名称", "plaintext"], ["false", "plaintext"], ["", "plaintext"], [null, "plaintext"],
@@ -1708,6 +1751,19 @@ function checkAdminPages(root, platform = false) {
     assert.deepEqual(calls, [["create", { roleName: "New", roleCode: "New" }]]);
   });
 
+  test(prefix + " creates a separate role code and keeps it on rename", async () => {
+    const created = await roleEditor();
+    changeField(created.page.entityForm.controls.name, "Buyer");
+    changeField(created.page.entityForm.controls.code, " purchasing ");
+    await submitEditor(created.page);
+    assert.deepEqual(created.calls, [["create", { roleName: "Buyer", roleCode: "purchasing" }]]);
+    const { page, calls } = await roleEditor({ id: "r", name: "Buyer", code: "purchasing", permissions: [] });
+    assert.equal(page.entityForm.controls.code.value, "purchasing");
+    changeField(page.entityForm.controls.name, "Lead");
+    await submitEditor(page);
+    assert.deepEqual(calls, [["update", { id: "r", name: "Lead" }]]);
+  });
+
   test(prefix + " prevents a failed authorization from activating the old permissions", async () => {
     const role = { id: "r", name: "Operators", isEnabled: false, permissions: ["Read"] };
     const { page, calls, accept } = await roleEditor(role);
@@ -2090,12 +2146,12 @@ async function approvalDetail() {
   const { InboxDetailPage } = loadEditor(path.join(templates, "approval-flows/pages/inbox/detail.page.ts"), {
     ...fixture, ...approvalReader, ...approvalOperations, cleanValues, GeexMutation, ViewChildren: () => () => {},
     GEEX_I18N: { ...geexI18nPacks["en-us"], Common: { message: { operationSuccess: "saved" } }, ApprovalFlows: { detail: {
-      copyIncomplete: "partial", copySaved: "copied",
+      copyIncomplete: "partial", copySaved: "copied", resolveDrafts: "drafts",
     } } },
     ActivatedRoute: { snapshot: { paramMap: { get: () => "f" } } },
   });
   const value = text => [{ key: "note", values: [text] }];
-  const node = id => ({ id, canEditForm: true, canOperate: true, carbonCopyUserIds: [], formValues: value(id) });
+  const node = id => ({ id, index: id === "n1" ? 0 : 1, canEditForm: true, canOperate: true, carbonCopyUserIds: [], formValues: value(id) });
   const flow = { id: "f", revision: "v1", canEditForm: true, formValues: value("f"), nodes: [node("n1"), node("n2")] };
   const calls = [], notices = [];
   const stub = {
@@ -2297,6 +2353,81 @@ test("Approval leaves confirmed node values clean even if the follow-up read fai
   assert.equal(page.dirty, false);
   page.nodeValues.n2 = value("other draft");
   assert.equal(page.dirty, true);
+});
+
+test("Approval prevents losing pending copies and form edits, then allows an explicit discard", async () => {
+  for (const action of ["approve", "transfer", "reject", "close"]) {
+    const { page, calls, value, notices } = await approvalDetail();
+    const [node, last] = page.flow().nodes;
+    page.setCarbonCopy(node, ["recipient"]);
+    page.openAction(action, node);
+    await page.submitAction();
+    assert.equal(page.nodeAction, null);
+    assert.equal(notices.at(-1), "drafts");
+    assert.deepEqual([...page.newCarbonCopyIds(node)], ["recipient"]);
+    page.setCarbonCopy(node, []);
+    page.nodeValues.n1 = value("local");
+    if (action !== "approve") {
+      page.openAction(action, node);
+      assert.equal(page.nodeAction, null);
+    }
+    page.discardForm(node);
+    page.flowValues = value("flow draft");
+    page.openAction("approve", last);
+    assert.equal(page.nodeAction, null);
+    page.openAction("close", node);
+    assert.equal(page.nodeAction, null);
+    page.discardForm();
+    page.openAction(action, node);
+    assert.equal(page.nodeAction, action);
+    assert.deepEqual(calls, []);
+  }
+});
+
+test("Approval keeps a conflicting decision visible when the user accepts refresh but the read fails", async () => {
+  for (const action of ["reject", "transfer", "close"]) {
+    const { page, calls, flow, stub } = await approvalDetail();
+    page.openAction(action, page.flow().nodes[0]);
+    page.actionMessage = "correction";
+    page.targetNodeId = "n1";
+    page.selectedUser = "reviewer";
+    const query = stub.query;
+    stub.mutate = () => { throw { status: 409 }; };
+    stub.acceptRefresh = true;
+    stub.query = () => { throw Error("offline"); };
+    await page.submitAction();
+    assert.equal(page.refreshRequired(), true);
+    assert.equal(page.nodeAction, action);
+    assert.equal(page.actionMessage, "correction");
+    assert.equal(page.selectedUser, "reviewer");
+    assert.equal(page.targetNodeId, "n1");
+    await page.submitAction();
+    assert.equal(calls.length, 1);
+    flow.revision = "v2";
+    stub.query = query;
+    await page.load(true);
+    assert.equal(page.nodeAction, null);
+    assert.equal(page.flow().revision, "v2");
+    assert.equal(calls.length, 1);
+  }
+});
+
+test("Approval uses the reviewed revision and server-selected rejection targets", async () => {
+  for (const action of ["transfer", "reject", "close"]) {
+    const { page, calls, stub } = await approvalDetail();
+    const last = page.flow().nodes[1];
+    page.flow().rejectTargetNodeIds = [last.id];
+    page.openAction(action, last);
+    assert.deepEqual(page.rejectTargets().map(node => node.id), ["n2"]);
+    page.actionMessage = "fix";
+    page.targetNodeId = last.id;
+    page.selectedUser = "receiver";
+    stub.mutate = key => ({ data: { [key]: action === "close" ? true : { id: last.id } } });
+    await page.submitAction();
+    assert.equal(calls.length, 1);
+    assert.equal(calls[0][1].revision, "v1");
+    assert.equal(calls[0][1].nodeId, "n2");
+  }
 });
 
 test("Approval omits unchanged form values but explicitly sends clearing", async () => {
@@ -2643,6 +2774,7 @@ function paymentPage(file, component) {
     ...fixture, geex: { payments }, computed: fn => fn, viewChild: { required: () => () => ({}) },
     createExampleEntityPayment: "createExampleEntityPayment", syncExampleEntityPayment: "syncExampleEntityPayment",
     exampleEntityCheckout: "exampleEntityCheckout", createExampleEntityRefund: "createExampleEntityRefund",
+    exampleEntityRefundQuote: "exampleEntityRefundQuote",
     RoutedListComponent: class {
       AppPermission = fixture.AppPermission;
       I18N = { Payments: labels, Examples: { list: labels }, Common: { action: labels } };
@@ -2657,6 +2789,11 @@ function paymentPage(file, component) {
       params = fixture.signal({ refund: false });
       can = permission => rights.has(permission);
       apollo = { query: options => ({ firstValuePromise: async () => {
+        if (options.query === "exampleEntityRefundQuote") {
+          assert.equal(options.fetchPolicy, "no-cache");
+          assert.equal(options.variables.id, "order");
+          return { data: { exampleEntityRefundQuote: { clientSn: "receipt", remainingRefundableAmount: 120 } } };
+        }
         assert.equal(options.query, "exampleEntityCheckout");
         assert.equal(options.fetchPolicy, "no-cache");
         assert.equal(options.errorPolicy, "none");
@@ -3011,15 +3148,34 @@ function checkExamplePayments(app) {
     rights.add(refund);
     const button = page.columns().at(-1).buttons.find(entry => entry.text === "createRefund");
     assert.equal(button.acl, refund);
-    button.click(order);
+    assert.equal(button.iif({ ...order, canRequestRefund: false }), false);
+    assert.equal(button.iif({ ...order, canRequestRefund: true }), true);
+    const edit = page.columns().at(-1).buttons.find(entry => entry.text === "edit");
+    assert.equal(edit.iif({ ...order, canEdit: false, submittable: true }), false);
+    assert.equal(edit.iif({ ...order, canEdit: true, submittable: false }), true);
+    await button.click({ ...order, amount: 100 });
     const form = dialogs.pop();
-    page.createRefundForm.patchValue({ auditUserId: "reviewer" });
+    assert.equal(page.createRefundForm.getRawValue().amount, 120);
+    page.createRefundForm.patchValue({ auditUserId: "reviewer", amount: 121 });
+    assert.equal(await form.submit(), false);
+    page.createRefundForm.patchValue({ amount: 120 });
     rights.delete(refund);
     assert.equal(await form.submit(), false);
     assert.equal(calls.length, 0);
     rights.add(refund);
     assert.equal(await form.submit(), true);
     assert.equal(calls[0].name, "createExampleEntityRefund");
+    assert.equal(calls[0].request.request.clientSn, "receipt");
+    assert.equal(calls[0].request.request.amount, 120);
+    assert.equal(calls[0].request.request.nodes[0].auditUserId, "reviewer");
+    page.apollo.query = () => ({ firstValuePromise: async () => ({
+      data: { exampleEntityRefundQuote: { clientSn: "receipt", remainingRefundableAmount: 80 } },
+    }) });
+    await button.click({ ...order, amount: 100 });
+    assert.equal(page.createRefundForm.getRawValue().amount, 80);
+    const remove = page.columns().at(-1).buttons.find(entry => entry.text === "delete");
+    assert.equal(remove.iif({ ...order, canDelete: false }), false);
+    assert.equal(remove.iif({ ...item, canDelete: true }), true);
   });
 }
 

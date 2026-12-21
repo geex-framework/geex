@@ -1,7 +1,7 @@
 import { Component, signal, TemplateRef, ViewChild } from "@angular/core";
 import { FormControl, Validators } from "@angular/forms";
 import { firstValueFrom } from "rxjs";
-import { EditPageLayoutComponent, type GeexTypedFormGroup, RoutedEditComponent, type RouteParamsMappings } from "@geexcode/geex-angular";
+import { EditLoadErrorComponent, EditPageLayoutComponent, type GeexTypedFormGroup, RoutedEditComponent, type RouteParamsMappings } from "@geexcode/geex-angular";
 import { SharedModule } from "@/shared/shared.module";
 import { AppPermission, AuthorizeTargetType, type CreateRoleRequest, type UpdateRoleRequest } from "@/gql";
 import {
@@ -10,7 +10,7 @@ import {
 } from "../../graphql/role.operations.gql";
 
 type PermissionPreview = rolePermissionPreviewResult["rolePermissionPreview"] & { roleName: string; changed: boolean };
-type RoleFields = { name: string; permissions: string[] };
+type RoleFields = { name: string; code: string; permissions: string[] };
 
 export type RoleEditComponentParams = {
   id: string;
@@ -20,7 +20,7 @@ export type RoleEditComponentParams = {
   selector: "app-role-edit",
   templateUrl: "./edit.page.html",
   standalone: true,
-  imports: [SharedModule, EditPageLayoutComponent],
+  imports: [SharedModule, EditLoadErrorComponent, EditPageLayoutComponent],
 })
 export class RoleEditComponent extends RoutedEditComponent<RoleEditComponentParams, RoleDetail, RoleFields> {
   @ViewChild("permissionPreview") private permissionPreview!: TemplateRef<unknown>;
@@ -34,7 +34,7 @@ export class RoleEditComponent extends RoutedEditComponent<RoleEditComponentPara
   override async onRouted(params: RoleEditComponentParams) {
     this.title.set(params.id ? this.I18N.Identity.role.editTitle : this.I18N.Identity.role.createTitle);
     if (params.id) {
-      let res = await this.apollo
+      const res = await this.apollo
         .query({
           query: roleById,
           variables: {
@@ -45,8 +45,12 @@ export class RoleEditComponent extends RoutedEditComponent<RoleEditComponentPara
         })
         .firstValuePromise();
       if (params !== this.params()) return;
-      const entity = res.data.roles.items[0];
-      if (!entity) return this.close();
+      if (res.error) throw res.error;
+      const items = res.data?.roles?.items;
+      if (!Array.isArray(items)) throw new Error("Missing roles.items");
+      if (!items.length) return this.close();
+      const entity = items[0];
+      if (entity?.id !== params.id) throw new Error("Unexpected role detail");
       this.title.set(entity.name);
       this.entity = entity;
     } else {
@@ -62,6 +66,7 @@ export class RoleEditComponent extends RoutedEditComponent<RoleEditComponentPara
       name: new FormControl(this.entity?.name ?? "", {
         nonNullable: true, validators: [Validators.required, Validators.pattern(/\S/)],
       }),
+      code: new FormControl(this.entity?.code ?? "", { nonNullable: true }),
       permissions: new FormControl({
         value: [...(this.entity?.permissions ?? [])].sort(),
         disabled: !this.can(AppPermission.authorization_mutation_authorize),
@@ -131,7 +136,7 @@ export class RoleEditComponent extends RoutedEditComponent<RoleEditComponentPara
     }
     const grants = permissionsChanged ? { allowedPermissions: permissions } : {};
     if (!id) {
-      const request: CreateRoleRequest = { roleName: name, roleCode: name, ...grants };
+      const request: CreateRoleRequest = { roleName: name, roleCode: form.value.code?.trim() || name, ...grants };
       const result = await this.mutation.run(createRole, { request }, data => !!data.createRole?.id);
       if (!result) return false;
       if (form === this.entityForm) this.entity = result.createRole;

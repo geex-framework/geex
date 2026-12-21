@@ -414,6 +414,25 @@ public class MessagingApiTests : TestsBase
     }
 
     [Fact]
+    public async Task DeliveryCannotCommitAfterTheMessageWasDeleted()
+    {
+        using var seed = RootService.CreateScope();
+        var writer = seed.ServiceProvider.GetRequiredService<IUnitOfWork>();
+        var message = writer.Attach(new Message("Deleted before first delivery", MessageSeverityType.Info));
+        await writer.SaveChanges();
+        using var send = RootService.CreateScope();
+        var sender = send.ServiceProvider.GetRequiredService<IUnitOfWork>();
+        await sender.Request(new SendNotificationMessageRequest { MessageId = message.Id, ToUserIds = [GeexConstants.SuperAdminId] });
+        await message.DeleteAsync();
+        await writer.SaveChanges();
+        await Should.ThrowAsync<global::MongoDB.Entities.Exceptions.RevisionConflictException>(() => sender.SaveChanges());
+
+        using var read = RootService.CreateScope();
+        var saved = read.ServiceProvider.GetRequiredService<IUnitOfWork>();
+        saved.Query<MessageDistribution>().Any(x => x.MessageId == message.Id).ShouldBeFalse();
+    }
+
+    [Fact]
     public async Task RedistributeSameMessageShouldRemarkUnread()
     {
         const string toUserId = "redistribute-user";
