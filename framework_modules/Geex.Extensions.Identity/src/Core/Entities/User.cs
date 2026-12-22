@@ -12,6 +12,7 @@ using Geex.Extensions.Authentication.Core.Entities;
 using Geex.Extensions.Authorization.Requests;
 using Geex.Extensions.BlobStorage;
 using Geex.Extensions.Identity.Requests;
+using Geex.Gql.Attributes;
 using Geex.MultiTenant;
 using Geex.Storage;
 
@@ -180,6 +181,7 @@ namespace Geex.Extensions.Identity.Core.Entities
 
         public List<string> RoleIds { get; internal set; } = new List<string>();
 
+        [AutoBatchLoadDependsOn(nameof(Roles))]
         public List<string> RoleNames
         {
             get
