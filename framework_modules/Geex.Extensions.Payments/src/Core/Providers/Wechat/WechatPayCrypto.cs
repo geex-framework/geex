@@ -6,7 +6,7 @@ namespace Geex.Extensions.Payments.Core.Providers.Wechat;
 public static class WechatPayCrypto
 {
     public static int ToFen(decimal amount)
-        => checked((int)Math.Round(amount * 100m, 0, MidpointRounding.AwayFromZero));
+        => (int)CnyAmount.ToFen(amount, int.MaxValue);
 
     public static string SignMessage(string method, string canonicalUrl, string timestamp, string nonce, string body)
         => $"{method}\n{canonicalUrl}\n{timestamp}\n{nonce}\n{body}\n";

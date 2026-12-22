@@ -83,6 +83,7 @@ public partial class Payment : Entity<Payment>, ITenantFilteredEntity, IPayment
 
     public void MarkFailed()
     {
+        EnsureNotUnderReview();
         if (Status == PaymentStatusEnum.Succeeded)
             throw new BusinessException(GeexExceptionType.OnPurpose, message: "Cannot mark failed on succeeded payment.");
         if (Status == PaymentStatusEnum.Failed) return;
@@ -92,6 +93,7 @@ public partial class Payment : Entity<Payment>, ITenantFilteredEntity, IPayment
 
     public void MarkClosed()
     {
+        EnsureNotUnderReview();
         if (Status == PaymentStatusEnum.Closed)
             return;
         if (Status == PaymentStatusEnum.Succeeded)
@@ -102,6 +104,7 @@ public partial class Payment : Entity<Payment>, ITenantFilteredEntity, IPayment
 
     public void MarkRevoked()
     {
+        EnsureNotUnderReview();
         if (Status == PaymentStatusEnum.Revoked)
             return;
         if (Status == PaymentStatusEnum.Succeeded)
@@ -126,9 +129,24 @@ public partial class Payment : Entity<Payment>, ITenantFilteredEntity, IPayment
         RefundedAmount -= amount;
     }
 
+    internal void EnsureNotUnderReview()
+    {
+        if (Status == PaymentStatusEnum.RefundReported)
+            throw new BusinessException(GeexExceptionType.OnPurpose, message: "渠道已转入退款, 请先核对原交易及退款结果.");
+    }
+
     public void ApplyProviderStatus(PaymentStatusEnum status, string? transactionId = null, string? tradeNo = null)
     {
-        if (status == PaymentStatusEnum.Succeeded)
+        // 已经确认的收款由独立退款单跟进. 待核实的交易不能被晚到的支付结果重新激活.
+        if (Status == PaymentStatusEnum.Succeeded || Status == PaymentStatusEnum.RefundReported) return;
+        if (status == PaymentStatusEnum.RefundReported)
+        {
+            Status = status;
+            TransactionId = transactionId ?? TransactionId;
+            TradeNo = tradeNo ?? TradeNo;
+            PublishOrderEvent(new PaymentRefundReportedEvent(ClientSn, BusinessOrderId));
+        }
+        else if (status == PaymentStatusEnum.Succeeded)
             MarkSucceeded(transactionId, tradeNo);
         else if (status == PaymentStatusEnum.Failed)
             MarkFailed();
@@ -136,7 +154,7 @@ public partial class Payment : Entity<Payment>, ITenantFilteredEntity, IPayment
             MarkClosed();
         else if (status == PaymentStatusEnum.Revoked)
             MarkRevoked();
-        else if (status == PaymentStatusEnum.Paying && Status != PaymentStatusEnum.Paying)
+        else if (status == PaymentStatusEnum.Paying && Status == PaymentStatusEnum.Pending)
             MarkPaying(PrepayId, tradeNo);
     }
 
