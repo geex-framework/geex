@@ -196,7 +196,7 @@ public class TenantPermissionsTests(TestApplicationFactory factory) : TestsBase(
         var enforcer = work.GetEnforcer();
         Should.Throw<BusinessException>(() => enforcer.SetPermissions(new AuthorizeRequest
         {
-            Target = role, AuthorizeTargetType = AuthorizeTargetType.Role, AllowedPermissions = [Users]
+            Target = role, AuthorizeTargetType = AuthorizeTargetType.Role, PermissionRevision = enforcer.ReadRoleGrants(role).Revision, AllowedPermissions = [Users]
         })).ExceptionCode.ShouldBe(GeexExceptionType.ValidationFailed.Value);
         work.Query<IRole>().Single(r => r.Id == role).Name.ShouldBe("Ordinary");
         work.Query<IRole>().InTenant(_code).Any(r => r.Code == "never").ShouldBeFalse();
@@ -235,6 +235,7 @@ public class TenantPermissionsTests(TestApplicationFactory factory) : TestsBase(
     private async Task SimulateLegacyTenant()
     {
         var db = ScopedService.GetRequiredService<IUnitOfWork>().DbContext;
+        await db.Collection<DefaultRoleSelection>().DeleteOneAsync(s => s.TenantCode == _code);
         var result = await db.Collection<Tenant>().UpdateOneAsync(t => t.Code == _code,
             Builders<Tenant>.Update.Unset(t => t.PermissionLimit).Unset(t => t.Revision));
         result.ModifiedCount.ShouldBe(1);
@@ -250,7 +251,7 @@ public class TenantPermissionsTests(TestApplicationFactory factory) : TestsBase(
         {
             enforcer.SetPermissions(new AuthorizeRequest
             {
-                Target = admin, AuthorizeTargetType = AuthorizeTargetType.Role, AllowedPermissions = [Roles]
+                Target = admin, AuthorizeTargetType = AuthorizeTargetType.Role, PermissionRevision = enforcer.ReadRoleGrants(admin).Revision, AllowedPermissions = [Roles]
             });
             await ScopedService.GetRequiredService<IUnitOfWork>().SaveChanges();
         }
@@ -453,7 +454,7 @@ public class TenantPermissionsTests(TestApplicationFactory factory) : TestsBase(
         var enforcer = work.GetEnforcer();
         enforcer.SetPermissions(new AuthorizeRequest
         {
-            Target = role, AuthorizeTargetType = AuthorizeTargetType.Role, AllowedPermissions = [Users]
+            Target = role, AuthorizeTargetType = AuthorizeTargetType.Role, PermissionRevision = enforcer.ReadRoleGrants(role).Revision, AllowedPermissions = [Users]
         });
         var conflict = await Should.ThrowAsync<RevisionConflictException>(() => work.SaveChanges());
         conflict.EntityType.ShouldBe(typeof(Tenant));

@@ -12,6 +12,7 @@ using Geex.Extensions.Messaging.Core.Entities;
 using Microsoft.Extensions.DependencyInjection;
 using MongoDB.Bson;
 using MongoDB.Driver;
+using MongoDB.Driver.Core.Events;
 using MongoDB.Entities;
 using Xunit;
 using StackExchange.Redis;
@@ -34,6 +35,7 @@ public sealed class BackupFixture : IAsyncLifetime
     public string Uri { get; private set; } = "";
     public ServiceProvider Services { get; private set; } = null!;
     public BackupsModuleOptions Options { get; private set; } = null!;
+    internal Action<CommandStartedEvent>? CommandStarting { get; set; }
 
     public string AllocateDatabaseName(string purpose)
     {
@@ -71,6 +73,7 @@ public sealed class BackupFixture : IAsyncLifetime
             Uri = $"mongodb://127.0.0.1:{port}/{DatabaseName}";
         }
         var settings = MongoClientSettings.FromConnectionString(Uri);
+        settings.ClusterConfigurator = builder => builder.Subscribe<CommandStartedEvent>(e => CommandStarting?.Invoke(e));
         settings.ServerSelectionTimeout = TimeSpan.FromSeconds(10);
         settings.MaxConnectionPoolSize = 4;
         settings.LinqProvider = global::MongoDB.Driver.Linq.LinqProvider.V2;

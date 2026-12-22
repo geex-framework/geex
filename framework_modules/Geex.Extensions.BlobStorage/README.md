@@ -22,13 +22,21 @@ MD5 和文件大小来自上传控件处理后的 `postFile`, 上传请求也提
 
 ## 创建与查询
 
-后端 `CreateBlobObjectRequest` 每次创建新的 Blob 对象, 在调用方工作单元中处理, 不提供复用工厂或上传锁. Blob 资源管理页执行普通创建.
+后端 `CreateBlobObjectRequest` 每次创建新的 Blob 对象, 在调用方工作单元中处理, 不同附件按独立 ID 保存. 仅在文件发布和删除前的引用检查期间对同一内容短暂互斥. Blob 资源管理页执行普通创建.
 
 新上传在内容写入和工作单元保存完成前保留内部 `UploadPending` 标记. 公共 Blob 查询排除写入中或写入失败的记录, 该标记不暴露到 GraphQL. 没有标记的历史记录保持可查询. 内部实体查询仍可定位未完成记录, 供 Backups 等流程清理.
 
-调用 `await uow.Request(new CreateBlobObjectRequest { ... }, cancellationToken)` 时, 服务端应在文件写入完成后返回带内容摘要的 Blob. 外层工作单元负责保存. 若调用方需要在写入期间登记资源 ID, 则调用方可通过 `uow.Create(request)` 直接挂接, 在保存前通过 `WaitForStorageAsync()` 等待内容写完. 直接挂接后若放弃保存, 调用方应清理由该操作产生的未完成资源.
+调用 `await uow.Request(new CreateBlobObjectRequest { ... }, cancellationToken)` 时, 服务端应在文件写入完成后返回带内容摘要的 Blob. 外层工作单元负责保存. 若调用方需要在写入期间登记资源 ID, 则调用方可通过 `uow.Create(request)` 直接挂接, 在保存前通过 `WaitForStorageAsync()` 等待内容写完. 若放弃保存, 则调用方应释放工作单元.
 
 若请求在打开输入流前已取消, 则创建操作应直接终止. 在读写期间, 请求处理器应将取消信号传给存储实现. 若写入失败, 则请求处理器应在返回错误前尝试清理本次未完成记录. 清理异常会记录 Blob ID, 便于维护人员用独立工作单元核对并重试. 其他 Blob 正在引用的内容保留.
+
+### 中断恢复
+
+当上传完成而业务未提交时, 工作单元应在最终回滚或释放后核实本次上传的归属. 若文件已交付或仍被另一条同存储类型的记录引用, 则清理程序应保留物理内容.
+
+`BlobUploadLease` 使用附件 ID/操作标识/存储类型/摘要及必要的分块文件 ID 登记暂存归属. 占用有效期为 20 分钟, 上传期间每 5 分钟续期. 宿主启动及每 5 分钟按 `Until` 索引扫描至多 100 条过期记录. 在认领过期操作后, 恢复程序应仅移除仍匹配操作标识且 `UploadPending` 为真的记录. 若提交应答丢失, 则恢复程序应先按 ID 核对实际写入结果. 若物理清理失败, 则恢复程序应保留登记供下次重试. [恢复入口](src/Core/UploadRecovery.cs) / [操作登记](src/Core/Entities/UploadLease.cs).
+
+升级前按 `db.BlobObject.find({UploadPending:true, UploadOperation:{$exists:false}}, {_id:1, StorageType:1, Md5:1})` 列出旧版未完成上传. 对这些记录先核实写入进程/备份关联/共享内容, 单独决定恢复或清理. 无登记的旧记录不自动回收. FileSystem 的多个实例应使用同一支持文件独占打开的存储目录.
 
 ## 下载与图片预览
 

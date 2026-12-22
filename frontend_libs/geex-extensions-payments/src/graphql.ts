@@ -8,6 +8,7 @@ type ByClientSn = { request: { clientSn: string } };
 const PAYMENT_FIELDS: TypedDocumentNode<PaymentItem, Record<string, never>> = gql`
   fragment PaymentFields on IPayment {
     id
+    revision
     requestNo
     clientSn
     businessOrderId

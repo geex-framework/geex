@@ -46,6 +46,11 @@ export default {
     name: "名称",
   },
   switcher: {
+    host: "宿主",
+    hostHint: "留空并确认可切换到宿主.",
+    invalid: "租户不存在, 请核对编码.",
+    disabled: "租户已停用, 请重新选择.",
+    unavailable: "暂时无法确认租户, 请稍后重试.",
     title: "租户切换",
   },
 };

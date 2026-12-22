@@ -22,6 +22,7 @@
             role="form">
         <!-- 表单标题 -->
         <div class="form-title">{{ I18N.Authentication.register.formTitle }}</div>
+        @if (tenant) { <app-tenant-selection /> }
 
         <div class="form-group">
           <label class="input-label">{{ I18N.Authentication.fields.emailOptional }}</label>

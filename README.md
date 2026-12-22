@@ -46,7 +46,7 @@ v11 完整项目模板随仓库提供后端/数据访问/GraphQL/授权/管理�
 
 - GraphQL 列表由 Hot Chocolate 直接在 `IQueryable` 上过滤/排序/分页. 使用 [GeexFilterConvention](framework_modules/Geex.Abstractions/src/Gql/GeexFilterConvention.cs) 的项目应移除 `WhereWithPostFilter`/`PostFilterField`/`GeexQueryablePostFilterProvider` 调用. 实体包含计算或导航属性时, 按[审批查询](framework_modules/Geex.Extensions.ApprovalFlows/src/Gql/ApprovalFlowQuery.cs)在 `UseFiltering` 与 `UseSorting` 中用 `BindFieldsExplicitly` 指定可翻译的字段.
 - 下游应从新宿主重新生成客户端. 流程实例按 `creatorUserId`/`associatedEntityId`/`status` 等存储字段查询. 实例的节点/干系人/关联对象/编辑能力与模板的发起人导航只供读取, 模板自身存储的节点仍可过滤. 组织上级编码/角色成员/执行历史/示例订单的 `submittable` 仅作输出. 消息时间筛选使用 `createdOn`. 消息收件人/内容/元数据和租户扩展 JSON 不再作为通用筛选条件, 审计变量和结果不参与排序. 需要跨集合条件的业务查询应在分页前按获准范围解析关联 ID.
-- [设置定义](framework_modules/Geex.Extensions.Settings/README.md#升级)改用 `ValidateAndNormalizeAsync` 返回可保存的值. 直接创建或修改 `Setting` 的调用方请改用 `ISettingService.SetAsync` 并重新编译. 启动前按[覆盖记录升级检查](framework_modules/Geex.Extensions.Settings/README.md#覆盖记录升级检查)处理重复键, 核查[审批配置](framework_modules/Geex.Extensions.ApprovalFlows/README.md#审批配置)的全局值和租户覆盖. 并发首次保存发生冲突时, 请在收到 HTTP 409 后刷新设置再决定是否重试.
+- [设置定义](framework_modules/Geex.Extensions.Settings/README.md#升级)改用 `ValidateAndNormalizeAsync` 返回可保存的值. 设置详情新增 `valueFormat`. 重新生成客户端并按[应用菜单](framework_modules/Geex.Extensions.Settings/README.md#应用菜单)核对历史值. 直接创建或修改 `Setting` 的调用方请改用 `ISettingService.SetAsync` 并重新编译. 启动前按[覆盖记录升级检查](framework_modules/Geex.Extensions.Settings/README.md#覆盖记录升级检查)处理重复键, 核查[审批配置](framework_modules/Geex.Extensions.ApprovalFlows/README.md#审批配置)的全局值和租户覆盖. 并发首次保存发生冲突时, 请在收到 HTTP 409 后刷新设置再决定是否重试.
 - 后端业务接口默认要求认证. [v11 默认访问规则及匿名清单](https://docs.geexcode.com/docs/main/advanced/extensions/authorization#default-access)适用于 GraphQL 根字段和 ASP.NET Core 端点. 对登录/注册等公开入口逐项使用 `.AllowAnonymous()`. 原有具名权限和数据范围校验继续生效. 自定义注册改用 `services.AddCasbinAuthorization()`.
 - 登录后再加载 `activeSettings` / `usersCache` / `rolesCache` / `orgsCache`. 登录前的 `checkTenant` 返回 `TenantCheckResult`, 只提供 `code` / `name` / `isEnabled`. 更新选择集并按宿主 Schema 重新生成客户端. 本次访问规则变更无需迁移存量数据.
 - 租户过滤对全部身份生效. 宿主只匹配空租户数据. Superadmin 使用同一登录入口, 登录时不要求账号归属与所选租户相同. 切换时先退出, 在登录页选定目标租户再登录. `currentUser` 返回登录身份, `users` 和 `usersCache` 返回当前租户的用户.
@@ -60,6 +60,7 @@ v11 完整项目模板随仓库提供后端/数据访问/GraphQL/授权/管理�
 - `tenantPermissionOptions` 同时返回编辑目标的 `tenantName` 和权限版本. `editTenant` 至少提供 `name` / `permissionLimit` 中一项. 省略字段保留, 显式传 `null` 拒绝. 权限版本过期返回 `Conflict`, 管理端提示刷新重填.
 - 自定义 `IAuthRole` 和 `IAuthUser` 应实现 `IRevisioned`, 映射字符串 `Revision`. [跟踪写入](framework_modules/Geex.MongoDB.Entities/src/Documentation/OptimisticConcurrency.md)需要 MongoDB 事务. 旧数据无需回填. 同一主体并发替换授权时, 请在收到冲突提示后重读授权再操作.
 - 当预览和确认成员转移时, 调用方应向 `previewOrganizationMemberTransfer` / `transferOrganizationMembers` 提交同一份 [TransferOrganizationMembersRequest](framework_modules/Geex.Extensions.Identity/src/Abstractions/Requests/TransferOrganizationMembersRequest.cs). 保留 `userIds` 和两端组织编码, 增加必填的 `sourceOrgId` / `targetOrgId`. 若任一 ID 与编码不再匹配, 则服务端应返回 409. 刷新组织和成员列表后重新预览.
+- 组织弹窗通过 `success(saved)` 返回服务端确认的组织. 当父页收到保存结果时, 父页应重读当前列表并调用 `geex.identity.refreshAfterOrgSave(saved)`. 若提交推送已同步相同 ID/编码/名称的组织和成员, 则缓存应复用该结果. 若刷新失败, 则重试入口应仅刷新缓存.
 - 组织单条和批量删除使用相同的[删除范围查询](framework_modules/Geex.Extensions.Identity/src/Gql/OrgQuery.cs). 先用 `orgDeletionScope(ids)` 取得含全部下级的 ID 集合, 展示实际数量. 用户确认后调用 `deleteOrg(ids, expectedIds)` 传回所选 ID 和已确认的完整集合. 若成员或引用阻止删除, 请先处理关联关系. 若范围变化, 则服务端返回 409. 刷新后重新选择并确认. 组织编辑成功后清空跨页选择.
 - 组织新增持久化字段 `Revision`, 存量记录首次更新时取得版本. 组织新增成员/下级与改码/移动共用组织 ID 和版本检查. 当业务实体新建或变更非空组织归属时, 在同一工作单元中调用 `uow.RequireOrganizationReference(orgCode)`, 再写入 `OrgCode`. 该方法校验当前租户的组织并参与提交, 仅查询或预览时无需调用. 遇到冲突后请重新查询原组织, 核对 ID, 避免用复用的旧编码重试.
 - 审批通过改用 `approveApprovalFlowNode(request: $request)`, 节点表单随审批在同一事务提交. 审批通过/驳回/转交/关闭/编辑配置/单独保存表单均须回传已审阅的流程 `revision`. 驳回/转交/关闭和两个表单保存操作新增必填参数 `revision: String!`. 通过 `rejectTargetNodeIds` 获取当前可重办的节点. 将 `markNodeAsViewed` 迁移到 `markApprovalFlowNodeViewed`, 标记后重读详情. 升级时同步[操作文档和调用方式](framework_modules/Geex.Extensions.ApprovalFlows/README.md#提交节点表单), 重新生成客户端. 使用 .NET [从模板创建流程](framework_modules/Geex.Extensions.ApprovalFlows/README.md#创建流程实例)时, 若模板缺少默认审批人, 请改用 `uow.Create(request)` 补齐后发起. 审批模板按租户和可见组织过滤, 无组织的模板在本租户共享. 模板项目的示例订单与交易按租户隔离. 升级前按实际归属为存量租户模板和业务订单补齐 `TenantCode`, 核对关联人员/流程/交易. 空租户编码归宿主.
@@ -71,7 +72,7 @@ v11 完整项目模板随仓库提供后端/数据访问/GraphQL/授权/管理�
 - 用 `uow.Create(new CreateUserRequest { ... })` 创建用户, 用 `IUser.AssignRoles` / `IUser.AssignOrgs` 替换角色或组织. 移除 `UserRoleChangeRequest`. `IUser` 和 `User` 的 `RoleIds` / `OrgCodes` 为 `IReadOnlyList<string>`. 将原来的直接改集合或 `AddOrg` 调用改为 `user.AssignOrgs(user.OrgCodes.Append(code))`, 清空传 `[]`. 实体按用户租户校验关系, BSON 数组和 GraphQL 列表形状不变. 新增子组织会继承父组织的成员, 已有组织不回填. 同批导入按层级处理, 按输入顺序返回. 手机号/邮箱使用同租户部分唯一索引, 升级前完成[联系方式和消息投递升级检查](#联系方式和消息投递升级检查).
 - [组织管理](frontend_libs/geex-module-schematics/files/extensions/identity/pages/org/list.page.ts)通过弹窗的回车或保存按钮提交一次. 服务端确认后弹窗关闭, 列表刷新并同步组织和用户缓存. 若出现缓存提示, 点击"重新刷新缓存"即可更新选择器数据. 已安装模块需同步弹窗/列表及中英文词典.
 - 角色和消息正文新增内部持久化字段 `Revision`. 存量记录首次发生受保护的写入时生成版本, 无需手工回填. 当用户增加角色或消息新增投递时, 工作单元应在同一事务内检查对应角色或正文的版本. 若并发删除导致冲突, 则调用方应在新工作单元内重新读取并确认目标.
-- 升级前先完成[角色编码升级检查](#角色编码升级检查). 创建角色改用 `uow.Create`. 管理端创建时可单独填写编码, 留空取名称. 列表和编辑页展示已存编码, 改名保留编码. 创建/编辑/复制新角色时, 角色名称和编码都必须包含非空白字符. 编辑时省略的字段保留原值. 存量数据不自动改写, 若名称或编码为空白, 请在下次保存时一并修正. 当角色表单同时保存授权时, 在创建或编辑输入的 `allowedPermissions` 中提交权限, 省略表示保持原授权. 内置角色允许调整授权/成员/默认角色. 复制权限到现有角色需要复制与授权权限, 复制为新角色还需要创建权限.
+- 升级前先完成[身份与租户检查](#身份与租户升级检查)及[角色编码升级检查](#角色编码升级检查). 创建角色改用 `uow.Create`. 管理端创建时可单独填写编码, 留空取名称. 列表和编辑页展示已存编码, 改名保留编码. 创建/编辑/复制新角色时, 角色名称和编码都必须包含非空白字符. 编辑时省略的字段保留原值. 存量数据不自动改写, 若名称或编码为空白, 请在下次保存时一并修正. 新增 `IRbacEnforcer.ReadRoleGrants` 提供当前工作单元内的角色直接授权和版本. 当替换已有角色的授权时, 客户端应将 `rolePermissionPreview.permissionRevision` 原样传给 `authorize` 或 `updateRole` 的 `request.permissionRevision`. 若预览后角色版本/原授权/可分配范围已变化, 则服务端应返回 409. 当操作人确认刷新后, 编辑页应重新读取角色和可分配权限. 重新编辑后再预览并确认. 新建角色和仅改名无需该字段. 当角色表单同时保存授权时, 在创建或编辑输入的 `allowedPermissions` 中提交权限, 省略表示保持原授权. 内置角色允许调整授权/成员/默认角色. 复制权限到现有角色需要复制与授权权限, 复制为新角色还需要创建权限.
 - GraphQL 沿用 `createTenant`. 将 `allowedPermissions` 从 `initialization` 移至请求顶层. 使用 `uow.Create(CreateTenantRequest)` 创建含静态 `admin` 和 `user` 的租户, 同时初始化管理员和组织时使用 `uow.Request(new ProvisionTenantRequest(tenant, initialization))`. 创建租户及保存权限上限需要支持事务的 MongoDB. 自定义 `ITenant` 实现需提供 `IRevisioned.Revision` 和可空的 `string[]? PermissionLimit`. 未配置的存量租户保留 `null`, 空数组会关闭所有受控业务权限.
 - 宿主通过 `tenantPermissionOptions` 读取[租户权限上限](https://docs.geexcode.com/docs/main/advanced/extensions/multi-tenant#permission-limit). 在 `editTenant` 的 `permissionLimit` 中提交版本和勾选项, 省略时保留原配置. 存量租户无需批量回填. 取消勾选将从所有用户和角色撤销权限, 重开时只追加给 `admin`. 已保存上限的租户需单独开放新增权限.
 - [设置管理](framework_modules/Geex.Extensions.Settings/README.md#管理端读写)使用 `ManagedSetting` 区分生效值与写入层. 保存设置和审批配置时回传 `writeTarget.revision`, 恢复租户继承时回传 `restoreRevision`. 设置写入要求支持事务的 MongoDB. 存量记录无需回填版本.
@@ -90,7 +91,7 @@ v11 完整项目模板随仓库提供后端/数据访问/GraphQL/授权/管理�
 
 - 新建账号时, 身份模块只保存实际提供的联系方式. 短信注册要求手机号, 邮箱可选. 通过用户名创建账号时可以省略两种联系方式. 下游应按可空字段读取邮箱. 存量账号的邮箱保持原值, 清理旧占位地址前需核实该地址的归属.
 - 升级身份模块时, 客户端继续提交密码摘要. 创建/注册/重设密码和登录校验统一将摘要转为大写. 如果旧账号曾使用未规范化的摘要入库且无法登录, 需由管理员重设密码. 升级过程保留原有加盐哈希.
-- GraphQL 在业务校验失败或抛出 `UserFriendlyException` 时, 通过 `errors[].message` 和 `errors[].extensions.code` 返回原因与错误码. 普通用户访问管理员模拟规则返回 HTTP 403. 版本冲突仍返回 HTTP 409.
+- GraphQL 在业务校验失败或抛出 `UserFriendlyException` 时, 通过 `errors[].message` 和 `errors[].extensions.code` 返回原因与错误码. 普通用户访问管理员模拟规则返回 HTTP 403. 版本冲突仍返回 HTTP 409. 若用户名/手机/邮箱重复, 则用户页应标记对应字段并保留其他输入. 若预览或确认转移时组织已被删除/改码/替换, 则系统应返回 409. 当操作人确认刷新后, 转移页应重新读取成员和组织. 重新选择并预览后再确认. 参见[错误原因](docs/并发写入.md#区分写入结果).
 - 请求和响应追踪对密码/令牌/验证码等敏感内容脱敏. 当操作需跳过追踪时, 在 query/mutation/subscription 的操作声明上使用 `@noLog`.
 - 管理端默认 Apollo 链路遇到文件时自动使用 multipart. 迁移上传组件时, 从上传请求完成回调确认结果. 当界面销毁时, 停止回写表单控件.
 
@@ -100,11 +101,15 @@ v11 完整项目模板随仓库提供后端/数据访问/GraphQL/授权/管理�
 - 新增业务模块时, 使用 [`geex generate`](frontend_libs/geex-module-schematics/README.md) 生成创建/编辑/查询和权限契约. 追加字段沿用同一命令. [采购订单夹具](scripts/testing/fixtures/purchase-order/README.md) 演示在隔离宿主中扩展示例.
 - [路由列表](frontend_libs/geex-angular/README.md#routed-lists-and-editors-in-1100)使用 `search()` 提交筛选, 实现 `loadPage(params)` 返回分页数据. 独立编辑页分别声明详情与表单类型. 由 `EditPageLayoutComponent` 接收表单和保存函数, 按 `form.dirty` 保护未保存输入, 用 `form.getChanges()` 生成[编辑差量](frontend_libs/geex-angular/README.md#saving-and-confirming-changes-in-1100). 若无可提交的更改, 则编辑页应提示并留在原页.
 - GraphQL 递归检查已传入的子对象和列表元素上的 `[Validate]` 规则. 父字段无需重复标注. 若第二个成员的邮箱不符合规则, 则 `errors[].extensions.fieldPath` 指向 `argument 'input'.members[1].email`. 可选子对象省略时跳过子字段检查.
+- 诊断 GEEX003 对依赖实体日期的 `DateTime.AddMonths`/`AddYears` 报警, 包括常量参数. 查询边界应在查询外计算, 逐行运算应先取回日期再按日历计算. `AddDays` 仍可在查询中使用.
+- `GEEX008` 按规则工厂签名提示缺参或错型. 迁移时逐一核对 `[Validate]`, 例如 `[Validate(nameof(ValidateRule.LengthMax), [10], "编码过长")]`. 缺参/无效规则在 Schema 装配时报告字段和规则, 取消校验应移除对应声明.
 - 泛型校验按输入的实际数值类型或列表元素类型绑定. 省略可选参数时采用规则工厂的默认值. 例如 `[Validate(nameof(ValidateRule.Range), [1, 10])]` 可分别校验整数和小数. `ValidateRule.ChinesePhone()` 与 `ChinesePhoneNumberType` 都要求 11 位 ASCII 数字和有效号段.
 - `GEEX011` 以 Info 提示直接使用 `Optional<T>.Value` 覆盖属性的写法. CodeFix 加上 `HasValue` 条件, 显式置空的校验仍由业务操作处理.
 - MediatX 用法提示 `GEEX001`/`GEEX002` 默认为 Info. 校验规则名为 `GEEX008`, 权限格式/权限声明为 `GEEX009`/`GEEX010`. 对诊断编号有显式配置的项目需同步核对.
 
 ### 联系方式和消息投递升级检查
+
+管理端通过 `geex.messaging.unreadMessages()` 读取共享列表. 自定义收件页通过 `markMessagesRead(ids, userId)` 标记已读, 通过 `loadUnreadMessages()` 刷新. 两个入口统一处理通知与回执的先后顺序. 若 `unreadRefreshFailed()` 为真, 则页面应保留列表并展示刷新入口. 升级时将直接修改未读信号的代码改用上述两个入口.
 
 在启用 V11 前暂停相关写入. 在每个目标库运行以下只读检查. `TenantCode` 缺失/`null`/空串先按宿主一起查重. 投递按租户/消息 ID/收件人 ID 查重.
 
@@ -131,6 +136,27 @@ db.MessageDistribution.aggregate([
 3. 对照正文和收件人核实投递归属, 补齐业务租户编码, 将确认属于宿主的投递的 `TenantCode` 统一为 `""`. 若仍有缺失或 `null`, 则 Messaging 拒绝启动. 根据实际发送与阅读记录确认应保留的投递 ID 和已读状态, 处理相关引用后再合并. 升级过程不会自动选择保留哪条记录.
 4. 重跑检查, 确认计数为零且聚合无结果. 启动后通过 `db.User.getIndexes()` 核实 `TenantCode_1_PhoneNumber_1` / `TenantCode_1_Email_1` 均为带对应字段 `$gt: ""` 条件的唯一索引. 通过 `db.MessageDistribution.getIndexes()` 核实 `TenantCode_1_MessageId_1_ToUserId_1` 为唯一索引. 若索引创建失败, 则应在恢复写入前排除重号并重新验证.
 
+### 身份与租户升级检查
+
+暂停其他实例写入后, 按实际集合名执行只读核对. 以下两条分别列出同一租户的多个默认角色和身份无法匹配的账号. 宿主的空串/缺失字段/null 作为同一范围.
+
+```javascript
+db.Role.aggregate([
+  { $match: { IsDefault: true } },
+  { $group: { _id: { $ifNull: ["$TenantCode", ""] }, ids: { $push: "$_id" }, count: { $sum: 1 } } },
+  { $match: { count: { $gt: 1 } } }
+])
+db.User.aggregate([
+  { $match: { TenantCode: { $exists: true, $nin: ["", null] } } },
+  { $lookup: { from: "Tenant", localField: "TenantCode", foreignField: "Code", as: "tenant" } },
+  { $match: { "tenant.0": { $exists: false } } },
+  { $project: { _id: 1, TenantCode: 1 } }
+])
+```
+
+1. 若存在多个默认角色, 则[迁移](framework_modules/Geex.Extensions.Identity/src/Core/Migrations/_639335332363579034_default_role_selection.cs)应报告冲突候选并停止. 经业务确认后保留至多一个默认角色再执行迁移. 新增的 `DefaultRoleSelection` 按租户编码唯一, 保存可空角色 ID 和版本. `Role.IsDefault` 保留为同事务更新的列表筛选字段. 通过 `MakeDefault` 或角色命令调整选择. 当删除允许删除的默认角色时, 同一租户可暂时没有默认角色.
+2. 对无法匹配租户的账号逐项核实归属及关联数据后再单独迁移. 当用户选择租户时, 管理端应在确认租户存在且启用后保存选择. 清空编码表示显式选择宿主. 若已保存的租户失效, 则注册页应保留原编码供纠正. 若查询失败, 则页面应提供刷新入口. 短信注册及关联注册在创建账号前校验选择, 并在注册事务中检查租户版本.
+
 ### 角色编码升级检查
 
 [角色索引](framework_modules/Geex.Extensions.Identity/src/Core/Entities/Role.Convention.cs)覆盖全部角色. 在升级窗口暂停写入, 在各目标数据库执行以下只读检查. 宿主角色的缺失租户字段/`null`/空串属于同一范围.
@@ -151,6 +177,7 @@ db.Role.countDocuments({ TenantCode: null })
 ## 仓库文档
 
 - [项目决策记录](docs/项目决策记录.md) 按主题说明技术选择/理由和适用版本.
+- [并发写入默认方案](docs/并发写入.md) 统一编辑/预览/批量操作和后台任务的版本校验/冲突恢复/幂等重试及验收用例.
 - 开发指南: [项目结构与实体 partial 约定](https://docs.geexcode.com/docs/main/getting-started/project-structure).
 - 公共能力: [Enumeration API](docs/enumeration.md) / [MongoDB 查询](framework_modules/Geex.MongoDB.Entities/README.md).
 - 模块与前端: [Settings](framework_modules/Geex.Extensions.Settings/README.md) / [ApprovalFlows](framework_modules/Geex.Extensions.ApprovalFlows/README.md) / [Favorites](framework_modules/Geex.Extensions.Favorites/README.md) / [BlobStorage](framework_modules/Geex.Extensions.BlobStorage/README.md) / [Backups](framework_modules/Geex.Extensions.Backups/README.md) / [BackgroundJob](framework_modules/Geex.Extensions.BackgroundJob/README.md) / [Geex Angular](frontend_libs/geex-angular/README.md).

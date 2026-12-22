@@ -2,7 +2,7 @@ import { afterNextRender, inject, Injector } from "@angular/core";
 import { escape } from "lodash-es";
 import { NzModalRef, NzModalService } from "ng-zorro-antd/modal";
 import { GEEX_I18N } from "../tokens";
-import { confirmDiscard, formOptions, submitModalForm } from "./form-modal";
+import { confirmDiscard, formOptions, registerModalForm, submitModalForm } from "./form-modal";
 
 /**
  * Base for components opened inside nz-modal.
@@ -27,6 +27,11 @@ export abstract class ModalComponentBase {
     save: () => Promise<void>;
   }): void {
     this.title = options.title;
+    const cancel = registerModalForm(this.nzModalRef, {
+      dirty: options.dirty,
+      saving: options.saving,
+      confirm: () => confirmDiscard(this.dialogs, this.modalLabels.editDraft, this.title),
+    });
     // The child form initializes while Angular is checking its parent NzModalContainer.
     afterNextRender(() => this.nzModalRef.updateConfig({
       nzTitle: escape(this.title),
@@ -40,12 +45,7 @@ export abstract class ModalComponentBase {
         // Only the component knows whether the business operation was confirmed and can close with its result.
         return false;
       },
-      nzOnCancel: async () => {
-        if (this.nzModalRef.getElement().inert || options.saving()) return false;
-        if (options.dirty() && !await confirmDiscard(this.dialogs, this.modalLabels.editDraft, this.title)) return false;
-        // Only a saved record returns true to the opener.
-        return undefined;
-      },
+      nzOnCancel: cancel,
     }), { injector: this.injector });
   }
 

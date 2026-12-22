@@ -5,6 +5,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
+const schema = process.argv[2] && path.resolve(process.argv[2]);
 const cli = path.resolve(here, "../../../../frontend_libs/geex-module-schematics/bin/geex.mjs");
 const server = "server/modules/GeexOrgGeex.Purchasing/GeexOrgGeex.Purchasing.Core";
 const client = "client/admin/ClientApp/src/app/modules/purchasing";
@@ -25,7 +26,7 @@ function generate(name) {
   const contract = `.geex/fixtures/${name}.json`;
   fs.mkdirSync(path.dirname(contract), { recursive: true });
   fs.copyFileSync(path.join(here, name + ".json"), contract, fs.constants.COPYFILE_EXCL);
-  execFileSync(process.execPath, [cli, "generate", contract, "--dry-run=false"], { stdio: "inherit" });
+  execFileSync(process.execPath, [cli, "generate", contract, ...(schema ? ["--schema", schema] : []), "--dry-run=false"], { stdio: "inherit" });
 }
 
 assert.ok(fs.existsSync("server/GeexOrgGeex.Core/Core.Module.cs") && fs.existsSync(".geex-purchase-fixture"),

@@ -14,6 +14,7 @@ public partial class DbContext
     public event Action? TransactionAborted;
     private readonly Dictionary<object, Func<Task>> _afterCommit = new();
     private Dictionary<object, Func<Task>>? _afterSave;
+    private Dictionary<object, Func<Task>>? _abandoned;
     private bool _transactionAborted;
 
     protected void ThrowIfTransactionAborted()
@@ -32,6 +33,38 @@ public partial class DbContext
     /// does not publish changes that have only been made in memory.
     /// </summary>
     public void AfterSave(object key, Func<Task> action) => (_afterSave ??= new())[key] = action;
+
+    /// <summary>
+    /// Enlist a staged resource in the next save. A successful commit runs committed once.
+    /// Terminal rollback or disposal before a confirmed commit runs abandoned once.
+    /// An unconfirmed commit can still have succeeded. Recheck durable ownership before cleanup.
+    /// </summary>
+    public void EnlistResource(object key, Func<Task> committed, Func<Task> abandoned)
+    {
+        ObjectDisposedException.ThrowIf(disposedValue, this);
+        ThrowIfTransactionAborted();
+        ArgumentNullException.ThrowIfNull(committed);
+        ArgumentNullException.ThrowIfNull(abandoned);
+        (_abandoned ??= new()).Add(key, abandoned);
+        AfterSave(new ResourceKey(key), () =>
+        {
+            _abandoned?.Remove(key);
+            return committed();
+        });
+    }
+
+    private sealed record ResourceKey(object Value);
+
+    private async Task ReleaseAbandonedAsync()
+    {
+        if (_abandoned is not { Count: > 0 } resources) return;
+        _abandoned = null;
+        foreach (var release in resources.Values)
+        {
+            try { await release().ConfigureAwait(false); }
+            catch (Exception error) { Logger.LogError(error, "Failed to release an uncommitted resource."); }
+        }
+    }
 
     private void EnlistSaveCallbacks()
     {
@@ -81,7 +114,11 @@ public partial class DbContext
         _transactionAborted = true;
         IsInExplicitTransaction = false;
         _uncommittedRevisions = null;
-        if (Session.IsInTransaction) await Session.AbortTransactionAsync(cancellationToken);
-        TransactionAborted?.Invoke();
+        try
+        {
+            if (Session.IsInTransaction) await Session.AbortTransactionAsync(cancellationToken);
+            TransactionAborted?.Invoke();
+        }
+        finally { await ReleaseAbandonedAsync(); }
     }
 }

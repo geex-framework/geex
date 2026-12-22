@@ -4,6 +4,7 @@ import { describe, it } from "node:test";
 import vm from "node:vm";
 import ts from "typescript";
 import { signal } from "@angular/core";
+import { ServerError } from "@apollo/client";
 import { escape, isEqual } from "lodash-es";
 import { firstValueFrom, of, Subject, throwError } from "rxjs";
 
@@ -40,6 +41,7 @@ function setup() {
     getElement() { return this.element; },
     getState() { return this.state ?? 0; },
     create(options) {
+      this.afterClose = new Subject();
       this.options = options;
       return this;
     },
@@ -59,6 +61,7 @@ function setup() {
     "./extensions/form-changes": changes,
     "./delon/tokens": { GEEX_I18N: dict.geexI18nPacks["zh-cn"] },
     "@angular/core": { inject: service => service, signal },
+    "@apollo/client": { ServerError },
     "apollo-angular": { Apollo: apollo },
     "ng-zorro-antd/message": { NzMessageService: { warning: s => messages.push(s), error: s => messages.push(s) } },
     "ng-zorro-antd/modal": { NzModalService: modal },
@@ -71,6 +74,45 @@ function setup() {
 }
 
 describe("enterprise form submissions", () => {
+  it("reads business details from an Apollo HTTP 409 without guessing from unstructured transport errors", async () => {
+    const { action, apollo } = setup();
+    const fail = async (status, bodyText) => {
+      apollo.result = throwError(() => new ServerError("Transport failure", { response: new Response(null, { status }), bodyText }));
+      await action.run({}, {}, Boolean);
+      return action.conflict;
+    };
+    const body = JSON.stringify({ errors: [{ message: "Taken", extensions: { code: "Conflict", reason: "DuplicateValue", field: "username" } }] });
+    const details = await fail(409, body);
+    assert.equal(details?.reason, "DuplicateValue");
+    assert.equal(details?.field, "username");
+    assert.equal(details?.message, "Taken");
+    const stale = await fail(409, JSON.stringify({ errors: [{ extensions: { code: "Conflict", reason: "SelectionChanged" } }] }));
+    assert.equal(stale?.reason, "SelectionChanged");
+    for (const text of ["", "DuplicateValue", "null", "{}", '{"errors":"wrong"}', '{"errors":[{"message":"Taken"}]}']) {
+      const generic = await fail(409, text);
+      assert.ok(generic);
+      assert.equal(generic.reason, undefined);
+      assert.equal(generic.field, undefined);
+    }
+    assert.equal(await fail(503, body), undefined);
+  });
+
+  it("keeps structured conflict details across GraphQL and HTTP and clears them for the next attempt", async () => {
+    const { action } = setup();
+    const errors = [{ message: "Duplicate", extensions: { code: "Conflict", reason: "DuplicateValue", field: "phoneNumber" } }];
+    for (const failure of [{ errors }, { status: 409, error: { errors } }]) {
+      await action.run(async () => { throw failure; }, () => true);
+      assert.equal(action.conflict.reason, "DuplicateValue");
+      assert.equal(action.conflict.field, "phoneNumber");
+      assert.equal(action.conflict.message, "Duplicate");
+      await action.run(async () => true, Boolean);
+      assert.equal(action.conflict, undefined);
+    }
+    await action.run(async () => { throw { status: 409, message: "Duplicate" }; }, Boolean);
+    assert.equal(action.conflicted, true);
+    assert.equal(action.conflict.reason, undefined);
+  });
+
   it("distinguishes conflicts from unknown outcomes and requires explicit refresh", async () => {
     const { action, apollo, modal, calls } = setup();
     for (const failure of [{ status: 409 }, { statusCode: 409 }, { errors: [{ extensions: { code: "Conflict" } }] }]) {
@@ -140,6 +182,7 @@ describe("enterprise form submissions", () => {
     assert.equal(dialog.nzWidth, 520);
     assert.equal(dialog.nzCentered, true);
     assert.equal(dialog.nzMaskClosable, false);
+    assert.equal(dialog.nzCloseOnNavigation, false);
     assert.equal(dialog.nzAutofocus, null, "Opening a form must not steal focus when the animation ends");
     assert.equal(dialog.nzOkText, "Send");
     assert.equal(await dialog.nzOnOk(), false);

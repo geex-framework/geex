@@ -12,5 +12,6 @@ namespace Geex.Extensions.Identity.Requests
         public Optional<bool?> IsDefault { get; set; }
         public Optional<bool?> IsEnabled { get; set; }
         public Optional<List<AppPermission>?> AllowedPermissions { get; set; }
+        public string? PermissionRevision { get; set; }
     }
 }

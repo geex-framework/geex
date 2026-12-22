@@ -71,7 +71,6 @@ internal sealed class PaymentAttempts(IUnitOfWork caller)
     internal Task<RefundAttempt> Reserve(CreatePaymentRefundRequest request,
         Func<PaymentProviderEnum, IPaymentProvider> resolve, CancellationToken token)
     {
-        string? reviewedRevision = null;
         return SaveAsync<RefundAttempt>(async work =>
         {
             var tenant = TenantCode;
@@ -89,8 +88,8 @@ internal sealed class PaymentAttempts(IUnitOfWork caller)
             if (tracked.HasUncommittedChanges)
                 throw new BusinessException(GeexExceptionType.ValidationFailed, message: "支付单有未提交的变更, 请先提交当前事务再申请新退款.");
             // 只允许同号回读. 竞争者不能在新余额上自动重新申请.
-            reviewedRevision ??= tracked.OriginalRevision ?? payment.Revision;
-            if (reviewedRevision != payment.Revision)
+            if (request.Revision != (payment.Revision ?? "") ||
+                tracked.OriginalRevision != null && tracked.OriginalRevision != payment.Revision)
                 throw new BusinessException(GeexExceptionType.Conflict, message: "剩余可退金额已变化, 请刷新后重新填写.");
             payment.Provider.ValidateChannelAmount(request.Amount);
             var provider = await resolve(payment.Provider).PrepareRefundAsync(request, token);

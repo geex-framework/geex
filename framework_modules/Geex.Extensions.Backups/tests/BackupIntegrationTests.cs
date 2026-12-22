@@ -26,6 +26,54 @@ public class BackupIntegrationTests(BackupFixture fixture)
     private static long _slot;
     internal static DateTimeOffset NextSlot() => DateTimeOffset.UtcNow.AddDays(Interlocked.Increment(ref _slot));
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task ArchiveAssociationPrecedesUploadAndCancellationLeavesNoCandidate(bool beforeLink)
+    {
+        using var cancellation = new CancellationTokenSource();
+        var trace = new System.Collections.Concurrent.ConcurrentQueue<string>();
+        var baseline = await DB.Collection<BlobObject>().Find(_ => true).Project(x => x.Id).ToListAsync();
+        var files = Directory.GetFiles(Path.Combine(fixture.Root, "blobs")).Order().ToList();
+        var staged = false;
+        var linkStarted = false;
+        fixture.CommandStarting = e =>
+        {
+            if (e.CommandName == "insert" && e.Command["insert"] == "BlobUploadLease") trace.Enqueue("upload");
+            if (linkStarted || e.CommandName != "update" || e.Command["update"] != "Backup") return;
+            linkStarted = true;
+            trace.Enqueue("link");
+            if (beforeLink) cancellation.Cancel();
+        };
+        string id;
+        try
+        {
+            using var scope = fixture.Services.CreateScope();
+            var work = scope.ServiceProvider.GetRequiredService<IUnitOfWork>();
+            var backup = new Backup(work, NextSlot(), cancellation.Token);
+            id = await backup.WaitForRecordAsync();
+            work.PreSaveChanges += async () =>
+            {
+                var running = await DB.Collection<Backup>().Find(x => x.Id == id).SingleAsync();
+                var candidate = await DB.Collection<BlobObject>().Find(x => x.Id == running.BlobObjectId).SingleAsync();
+                staged = running.Status == BackupStatus.Running && candidate.UploadPending == true;
+                cancellation.Cancel();
+            };
+            await Assert.ThrowsAnyAsync<OperationCanceledException>(() => work.SaveChanges(cancellation.Token));
+            await backup.CompensateAsync(BackupStatus.Cancelled, "Archive cancelled.");
+        }
+        finally { fixture.CommandStarting = null; }
+
+        var stored = await DB.Collection<Backup>().Find(x => x.Id == id).SingleAsync();
+        Assert.Equal(BackupStatus.Cancelled, stored.Status);
+        Assert.Null(stored.BlobObjectId);
+        Assert.Null(stored.PendingCleanupMd5);
+        Assert.Equal(baseline.Order(), (await DB.Collection<BlobObject>().Find(_ => true).Project(x => x.Id).ToListAsync()).Order());
+        Assert.Equal(files, Directory.GetFiles(Path.Combine(fixture.Root, "blobs")).Order());
+        Assert.Equal(beforeLink ? new[] { "link" } : new[] { "link", "upload" }, trace.ToArray());
+        if (!beforeLink) Assert.True(staged);
+    }
+
     [Fact]
     public async Task ConstructorSaveAndRestorePreserveDocumentsTypesAndIndexes()
     {
@@ -171,21 +219,45 @@ public class BackupIntegrationTests(BackupFixture fixture)
         using var retryScope = fixture.Services.CreateScope();
         var retry = retryScope.ServiceProvider.GetRequiredService<IUnitOfWork>();
         var contents = await File.ReadAllBytesAsync(path);
+        var siblingId = ObjectId.GenerateNewId();
         var other = new BlobObject(new CreateBlobObjectRequest
         {
-            File = new StreamFile("shared.archive.gz", () => new MemoryStream(contents)),
+            File = new StreamFile($"backup-{siblingId}.archive.gz", () => new MemoryStream(contents)),
             StorageType = BlobStorageType.FileSystem
         }, retry);
         await retry.SaveChanges();
         Assert.Equal(blob.Md5, other.Md5);
+
+        // 直接绑定同一份真实归档, 避免第二次导出的时间戳及任务记录改变内容.
+        var sibling = BsonSerializer.Deserialize<Backup>(new BsonDocument
+        {
+            { "_id", siblingId }, { "DatabaseName", fixture.DatabaseName },
+            { "ScheduledAt", new BsonDateTime(NextSlot().UtcDateTime) },
+            { "StartedAt", new BsonDateTime(DateTime.UtcNow) }, { "FinishedAt", new BsonDateTime(DateTime.UtcNow) },
+            { "Source", "Manual" }, { "Status", BackupStatus.Succeeded.ToString() }, { "BlobObjectId", other.Id }
+        });
+        await DB.Collection<Backup>().InsertOneAsync(sibling);
         var mutation = new BackupMutation(retry, new BackupsExecution(fixture.Services));
         Assert.True(await mutation.ExpireBackup(backup.Id, CancellationToken.None));
         var completed = await DB.Collection<Backup>().Find(x => x.Id == backup.Id).SingleAsync();
         Assert.Equal(BackupStatus.Expired, completed.Status);
         Assert.Null(completed.PendingCleanupMd5);
         Assert.True(File.Exists(path));
-        await other.DeleteAsync();
-        await retry.SaveChanges();
+
+        using (var readScope = fixture.Services.CreateScope())
+        {
+            var reader = readScope.ServiceProvider.GetRequiredService<IUnitOfWork>();
+            var kept = reader.Query<Backup>().Single(x => x.Id == sibling.Id);
+            Assert.Equal(BackupStatus.Succeeded, kept.Status);
+            var archive = Assert.IsType<BlobObject>(kept.File);
+            Assert.Equal(other.Id, archive.Id);
+            await using var server = await DownloadServer.Start(id => reader.Query<IBlobObject>().FirstOrDefault(x => x.Id == id));
+            using var response = await server.Client.GetAsync("/download?fileId=" + archive.Id);
+            Assert.Equal(System.Net.HttpStatusCode.OK, response.StatusCode);
+            Assert.Equal(contents, await response.Content.ReadAsByteArrayAsync());
+        }
+
+        Assert.True(await mutation.ExpireBackup(sibling.Id, CancellationToken.None));
         Assert.False(File.Exists(path));
     }
 

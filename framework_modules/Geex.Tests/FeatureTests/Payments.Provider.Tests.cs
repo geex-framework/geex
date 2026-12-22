@@ -70,7 +70,7 @@ public partial class PaymentsLifecycleTests
         await work.SaveChanges();
         var request = new CreatePaymentRefundRequest
         {
-            ClientSn = payment.ClientSn, RefundRequestNo = NextNo(), Amount = decimal.Parse(amount, CultureInfo.InvariantCulture),
+            ClientSn = payment.ClientSn, Revision = payment.Revision, RefundRequestNo = NextNo(), Amount = decimal.Parse(amount, CultureInfo.InvariantCulture),
         };
         var reply = new LocalReply("""{"result_code":"200","biz_response":{"result_code":"REFUND_IN_PROGRESS"}}""");
         using var http = new HttpClient(reply);
@@ -105,7 +105,7 @@ public partial class PaymentsLifecycleTests
         channel.Charges.ShouldBe(0);
 
         var clientSn = await Paid(request: Charge() with { Amount = 0.005m });
-        await Refund(new CreatePaymentRefundRequest { ClientSn = clientSn, RefundRequestNo = NextNo(), Amount = 0.005m }, channel);
+        await Refund(new CreatePaymentRefundRequest { ClientSn = clientSn, Revision = (await Read(clientSn)).Revision, RefundRequestNo = NextNo(), Amount = 0.005m }, channel);
         channel.Refunds.ShouldBe(1);
         (await Read(clientSn)).ReservedRefundAmount.ShouldBe(0.005m);
     }
@@ -115,7 +115,7 @@ public partial class PaymentsLifecycleTests
     {
         var clientSn = await Paid();
         var channel = new Channel();
-        var request = new CreatePaymentRefundRequest { ClientSn = clientSn, RefundRequestNo = NextNo(), Amount = 1m };
+        var request = new CreatePaymentRefundRequest { ClientSn = clientSn, Revision = (await Read(clientSn)).Revision, RefundRequestNo = NextNo(), Amount = 1m };
         await Should.ThrowAsync<BusinessException>(() => Refund(request with { RefundRequestNo = request.RefundRequestNo + "1" }, channel));
         channel.Refunds.ShouldBe(0);
         var refund = await Refund(request, channel);
@@ -212,6 +212,33 @@ public partial class PaymentsLifecycleTests
     }
 
     [Theory]
+    [InlineData("FAIL_CANCELED", null, false)]
+    [InlineData("ABORTED", "701", true)]
+    public async Task InconclusiveFailureHoldsTheFundsUntilMatchingReceipt(string status, string? amount, bool success)
+    {
+        var (sn, refund) = await RequestShouqianbaRefund("""{"result_code":"REFUND_IN_PROGRESS"}""", status, "PAID", amount);
+        refund.Status.ShouldBe(PaymentRefundStatusEnum.Processing);
+        var pending = await Read(sn, refund.TenantCode);
+        pending.ReservedRefundAmount.ShouldBe(7m);
+        pending.RemainingRefundableAmount.ShouldBe(3m);
+        for (var i = 0; i < 2; i++)
+        {
+            using var scope = ScopedService.CreateScope();
+            using var context = scope.ServiceProvider.GetRequiredService<ICurrentTenant>().Change(refund.TenantCode);
+            using var http = new HttpClient(RefundReply(sn, "SUCCESS", "700", success ? "300" : "1000",
+                success ? "SUCCESS" : status, success ? "PARTIAL_REFUNDED" : "PAID"));
+            var handler = ShouqianbaHandler(scope, http);
+            var receipt = await handler.Handle(new SyncPaymentRefundRequest(refund.RefundRequestNo), default);
+            receipt.Status.ShouldBe(success ? PaymentRefundStatusEnum.Succeeded : PaymentRefundStatusEnum.Failed);
+            await handler.Uow.SaveChanges();
+        }
+        var final = await Read(sn, refund.TenantCode);
+        final.ReservedRefundAmount.ShouldBe(0m);
+        final.RefundedAmount.ShouldBe(success ? 7m : 0m);
+        final.RemainingRefundableAmount.ShouldBe(success ? 3m : 10m);
+    }
+
+    [Theory]
     [InlineData("FAIL_CANCELED")]
     [InlineData("ABORTED")]
     public async Task ShouqianbaConfirmedFailureReleasesReservation(string status)
@@ -252,10 +279,10 @@ public partial class PaymentsLifecycleTests
         payment.MarkSucceeded("trade");
         await work.SaveChanges();
 
-        var first = new CreatePaymentRefundRequest { ClientSn = clientSn, RefundRequestNo = NextNo(), Amount = 3m };
+        var first = new CreatePaymentRefundRequest { ClientSn = clientSn, Revision = payment.Revision, RefundRequestNo = NextNo(), Amount = 3m };
         using var initial = new HttpClient(RefundReply(clientSn, "REFUND_SUCCESS", "300", "700"));
         (await ShouqianbaHandler(scope, initial).Handle(first, default)).Status.ShouldBe(PaymentRefundStatusEnum.Succeeded);
-        var second = first with { RefundRequestNo = NextNo(), Amount = 2m };
+        var second = first with { Revision = (await Read(clientSn, tenant)).Revision, RefundRequestNo = NextNo(), Amount = 2m };
         using var incomplete = new HttpClient(RefundReply(clientSn, "REFUND_SUCCESS", null, "700"));
         var pending = await ShouqianbaHandler(scope, incomplete).Handle(second, default);
         pending.Status.ShouldBe(PaymentRefundStatusEnum.Processing);
@@ -296,31 +323,52 @@ public partial class PaymentsLifecycleTests
             new JsonSerializerOptions { DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull }));
     }
 
-    private async Task<(string ClientSn, IPaymentRefund Refund)> RequestShouqianbaRefund(
-        string initial, string status, string orderStatus, string? settlementAmount = "700", string tradeNo = "trade")
+    [Fact]
+    public async Task InitialShouqianbaRefundRejectionDoesNotRequireAQueryReceipt()
     {
         var tenant = NextNo();
         var clientSn = NextNo();
-        var request = new CreatePaymentRefundRequest { ClientSn = clientSn, RefundRequestNo = NextNo(), Amount = 7m };
         using var scope = ScopedService.CreateScope();
         using var context = scope.ServiceProvider.GetRequiredService<ICurrentTenant>().Change(tenant);
+        var rejected = await SubmitShouqianbaRefund(scope, tenant, clientSn, """{"result_code":"REFUND_FAIL"}""");
+        rejected.Status.ShouldBe(PaymentRefundStatusEnum.Failed);
+        var stored = await Read(clientSn, tenant);
+        stored.ReservedRefundAmount.ShouldBe(0m);
+        stored.RefundedAmount.ShouldBe(0m);
+        stored.RemainingRefundableAmount.ShouldBe(10m);
+    }
+
+    private async Task<IPaymentRefund> SubmitShouqianbaRefund(IServiceScope scope, string tenant, string clientSn, string initial)
+    {
         var work = scope.ServiceProvider.GetRequiredService<IUnitOfWork>();
         await ConfigureShouqianba(work, tenant);
         var payment = new Payment(Charge() with { Provider = PaymentProviderEnum.Shouqianba }, clientSn, new PaymentsModuleOptions(), work);
         payment.MarkSucceeded("trade");
         await work.SaveChanges();
 
+        var request = new CreatePaymentRefundRequest { ClientSn = clientSn, Revision = payment.Revision, RefundRequestNo = NextNo(), Amount = 7m };
         using var submit = new HttpClient(new LocalReply($$"""{"result_code":"200","biz_response":{{initial}}}"""));
         var handler = ShouqianbaHandler(scope, submit);
         var reserved = await handler.Handle(request, default);
         await work.SaveChanges();
+        return reserved;
+    }
+
+    private async Task<(string ClientSn, IPaymentRefund Refund)> RequestShouqianbaRefund(
+        string initial, string status, string orderStatus, string? settlementAmount = "700", string tradeNo = "trade")
+    {
+        var tenant = NextNo();
+        var clientSn = NextNo();
+        using var scope = ScopedService.CreateScope();
+        using var context = scope.ServiceProvider.GetRequiredService<ICurrentTenant>().Change(tenant);
+        var reserved = await SubmitShouqianbaRefund(scope, tenant, clientSn, initial);
         reserved.Status.ShouldBe(PaymentRefundStatusEnum.Processing);
         (await Read(clientSn, tenant)).ReservedRefundAmount.ShouldBe(7m);
         var lookupReply = RefundReply(clientSn, "SUCCESS", settlementAmount, "300", status, orderStatus, tradeNo);
         using var lookup = new HttpClient(lookupReply);
-        var result = await ShouqianbaHandler(scope, lookup).Handle(new SyncPaymentRefundRequest(request.RefundRequestNo), default);
-        lookupReply.RequestBody!["refund_request_no"]!.GetValue<string>().ShouldBe(request.RefundRequestNo);
-        await work.SaveChanges();
+        var result = await ShouqianbaHandler(scope, lookup).Handle(new SyncPaymentRefundRequest(reserved.RefundRequestNo), default);
+        lookupReply.RequestBody!["refund_request_no"]!.GetValue<string>().ShouldBe(reserved.RefundRequestNo);
+        await scope.ServiceProvider.GetRequiredService<IUnitOfWork>().SaveChanges();
         return (clientSn, result);
     }
 

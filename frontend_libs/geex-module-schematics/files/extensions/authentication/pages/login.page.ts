@@ -1,7 +1,6 @@
 import { Component, inject, OnInit, signal, ViewEncapsulation } from "@angular/core";
 import { FormBuilder, Validators } from "@angular/forms";
 import { ActivatedRoute, Router } from "@angular/router";
-import { ModalHelper } from "@delon/theme";
 import { geex, GEEX_I18N, GEEX_PROFILE_PATH, GeexMutation, passwordDigest } from "@geexcode/geex-angular";
 import { GeexOAuthStorage } from "@geexcode/geex-extensions-authentication";
 import { PasswordLoginCaptcha } from "@geexcode/geex-extensions-captcha";
@@ -12,7 +11,7 @@ import { startWith } from "rxjs";
 
 import { environment } from "@/environment";
 import { SharedModule } from "@/shared/shared.module";
-import { TenantSwitcherComponent } from "@/modules/multi-tenant/components/tenant-switcher/tenant-switcher.component";
+import { TenantSelectionComponent } from "../shared/tenant-selection.component";
 import { authenticate, prepareWechatLink } from "../graphql/operations.gql";
 import { consumeWechatLink, consumeWechatLogin, startWechatLogin, wechatLinkPrefix } from "../shared/wechat-link";
 
@@ -21,7 +20,7 @@ import { consumeWechatLink, consumeWechatLogin, startWechatLogin, wechatLinkPref
   templateUrl: "./login.page.html",
   styleUrls: ["./login.page.scss"],
   standalone: true,
-  imports: [SharedModule],
+  imports: [SharedModule, TenantSelectionComponent],
   encapsulation: ViewEncapsulation.None,
 })
 export class UserLoginComponent implements OnInit {
@@ -31,11 +30,9 @@ export class UserLoginComponent implements OnInit {
   readonly submitting = signal(false);
   readonly oauthLoading = signal(false);
   readonly isMobile = geex.ui.isMobile;
-  readonly tenant$ = geex.multiTenant.current;
   readonly msg = inject(NzMessageService);
   private readonly router = inject(Router);
   private readonly route = inject(ActivatedRoute);
-  private readonly modalHelper = inject(ModalHelper);
   private readonly profilePath = inject(GEEX_PROFILE_PATH);
   private readonly oauthService = inject(OAuthService);
   private readonly oauthStorage = inject(GeexOAuthStorage);
@@ -249,8 +246,4 @@ export class UserLoginComponent implements OnInit {
     }
   }
 
-  async showTenantSwitcher() {
-    const modal = this.modalHelper.create(TenantSwitcherComponent, {}, TenantSwitcherComponent.formOptions);
-    await modal.firstValuePromise();
-  }
 }

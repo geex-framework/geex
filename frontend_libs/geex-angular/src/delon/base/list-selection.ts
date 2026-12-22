@@ -1,6 +1,6 @@
 import { computed, signal } from "@angular/core";
 import { isEqual } from "lodash-es";
-import { GeexListPage, requireListPage } from "./list-page";
+import { GeexListPage, IncompleteListPageError, requireListPage } from "./list-page";
 
 export function listFilters(params: object) {
   const { pi, ps, sort, ...filters } = params as Record<string, unknown>;
@@ -11,12 +11,13 @@ export function listFilters(params: object) {
 export class GeexListSelection<T extends { id?: string } = any> {
   readonly rows = signal<T[]>([]);
   readonly busy = signal(false);
+  private readonly removed = signal(0);
+  get removedCount(): number { return this.removed(); }
   readonly ids = computed(() => new Set(this.rows().map(this.key)));
   private readonly visible = signal(new Set<unknown>());
   readonly acrossPages = computed(() => this.rows().some(row => !this.visible().has(this.key(row))));
   private scope?: object;
   private revision = 0;
-  private displayed?: { pi: number; ps: number; total: number };
 
   constructor(
     private readonly loadPage?: (pi: number, ps: number) => Promise<GeexListPage<T>>,
@@ -39,22 +40,28 @@ export class GeexListSelection<T extends { id?: string } = any> {
   }
 
   /** A refresh can replace a row on another page without changing totalCount. */
-  async refreshPage(page: T[], total: number, pi: number, ps: number): Promise<number> {
-    const last = this.displayed;
-    this.displayed = { pi, ps, total };
+  async refreshPage(
+    page: T[], total: number, pi: number, ps: number,
+    loadSelected?: (ids: string[]) => Promise<GeexListPage<T>>,
+  ): Promise<number> {
+    this.removed.set(0);
     this.show(page);
     const count = this.rows().length;
-    const paging = last && last.pi !== pi && last.ps === ps && last.total === total;
-    const changed = count >= total && page.some(row => !this.ids().has(this.key(row)));
-    if (page.length === total || !this.acrossPages() || (paging && !changed) || !ps) {
+    if (count && (this.visible().size !== page.length || page.length > total)) {
+      this.clear();
+      throw new IncompleteListPageError("Inconsistent list page.");
+    }
+    if (page.length === total || !this.acrossPages() || !ps) {
       this.reconcile(page, total);
     } else {
-      const pending = this.collect(page, total, ps, pi);
+      const pending = this.collect(page, total, ps, pi, loadSelected);
       const revision = this.revision;
       await pending;
       if (revision !== this.revision) return 0;
     }
-    return Math.max(0, count - this.rows().length);
+    const removed = Math.max(0, count - this.rows().length);
+    this.removed.set(removed);
+    return removed;
   }
 
   /** Refresh selected values without treating a local array as the displayed ST page. */
@@ -70,6 +77,7 @@ export class GeexListSelection<T extends { id?: string } = any> {
   }
 
   check(page: T[], checked: T[]): void {
+    if (this.busy()) return;
     this.cancel();
     const ids = new Set(page.map(this.key));
     this.visible.set(ids);
@@ -79,20 +87,25 @@ export class GeexListSelection<T extends { id?: string } = any> {
   clear(): void {
     this.cancel();
     this.rows.set([]);
-    this.displayed = undefined;
   }
 
   private cancel(): void {
     this.revision++;
     this.busy.set(false);
+    this.removed.set(0);
   }
 
   /** Commit only a complete, unique result. Never expose partially loaded IDs to a batch command. */
   selectAll(data: T[], total: number, ps: number): Promise<void> {
+    if (this.busy()) return Promise.resolve();
+    this.removed.set(0);
     return this.collect(data, total, ps);
   }
 
-  private async collect(data: T[], total: number, ps: number, loadedPage?: number): Promise<void> {
+  private async collect(
+    data: T[], total: number, ps: number, loadedPage?: number,
+    loadSelected?: (ids: string[]) => Promise<GeexListPage<T>>,
+  ): Promise<void> {
     const revision = ++this.revision;
     this.busy.set(true);
     try {
@@ -100,6 +113,24 @@ export class GeexListSelection<T extends { id?: string } = any> {
       const add = (rows: readonly (T | null)[]) => {
         for (const row of rows) if (row != null) result.set(this.key(row), row);
       };
+      // A filtered ID lookup checks only off-page selections. Newly matching rows stay unchecked.
+      const missing = [...this.ids()].filter(key => !this.visible().has(key));
+      if (loadSelected && ps > 0 && missing.every(key => typeof key === "string")) {
+        add(data);
+        for (let offset = 0; offset < missing.length; offset += ps) {
+          const ids = missing.slice(offset, offset + ps);
+          const response = await loadSelected(ids);
+          if (revision !== this.revision) return;
+          const page = requireListPage(response);
+          const expected = new Set<unknown>(ids);
+          if (page.items.length !== page.totalCount || page.items.some(row => !row || !expected.delete(this.key(row))))
+            throw new IncompleteListPageError("Unexpected selected records.");
+          add(page.items);
+        }
+        if (result.size > total) throw new IncompleteListPageError("List changed while checking selected records.");
+        this.reconcile([...result.values()]);
+        return;
+      }
       if (data.length === total) add(data);
       else if (this.loadPage && ps > 0) {
         for (let pi = 1; pi <= Math.ceil(total / ps); pi++) {

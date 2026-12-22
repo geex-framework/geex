@@ -10,13 +10,27 @@ import type { Apollo, TypedDocumentNode } from "apollo-angular";
 import { GeexHint } from "../types";
 import { GeexListPage, IncompleteListPageError, requireListPage } from "./list-page";
 import { GeexListSelection, listFilters } from "./list-selection";
-import { RoutedComponent } from "./routed.component.base";
+import { RouteParams, RoutedComponent } from "./routed.component.base";
+
+type SortDirection = "ascend" | "descend";
+type ListSort = Record<string, SortDirection>[];
+
+/** Each URL array element supplies exactly one GraphQL sort key. Old object links retain their stored order. */
+function orderedSort(input: unknown): ListSort {
+  const values = new Map<string, SortDirection>();
+  for (const part of Array.isArray(input) ? input : [input]) {
+    if (!part || typeof part !== "object") continue;
+    for (const [key, value] of Object.entries(part)) {
+      if (key && (value === "ascend" || value === "descend")) values.set(key, value);
+    }
+  }
+  return Array.from(values, ([key, value]) => ({ [key]: value }));
+}
 
 export class ListPageParams<T> {
   pi?: number;
   ps?: number;
-  /** Host GraphQL sort input; kept loose to match module-specific SortInput types. */
-  sort?: any;
+  sort?: ListSort | null;
 }
 
 @Component({ template: "", standalone: true })
@@ -30,7 +44,7 @@ export abstract class RoutedListComponent<
   readonly selection = new GeexListSelection<GeexHint<TDto>>((pi, ps) =>
     this.loadPage({ ...this.params(), pi, ps }),
   );
-  readonly selectedData = this.selection.rows;
+  readonly selectedData = computed(() => this.loading() || this.selection.busy() ? [] : this.selection.rows());
   readonly allSelected = computed(() => {
     const selected = new Set(this.selectedData().map(row => row.id ?? row));
     return this.data().length > 0 && this.data().every(row => selected.has(row.id ?? row));
@@ -48,6 +62,22 @@ export abstract class RoutedListComponent<
   }
 
   protected abstract loadPage(params: TParams): Promise<GeexListPage<TDto>>;
+
+  /** Optional optimization for queries that can intersect the applied filters with a bounded set of IDs. */
+  protected loadSelectedPage?(params: TParams, ids: string[]): Promise<GeexListPage<TDto>>;
+
+  override async resolve(route: RouteParams): Promise<TParams> {
+    const params = await super.resolve(route);
+    if (params.sort != null) {
+      const sort = orderedSort(params.sort);
+      params.sort = sort.length ? sort : this.defaultParams.sort;
+    }
+    return params;
+  }
+
+  protected sortDirection(key: string): SortDirection | undefined {
+    return this.params().sort?.find(order => Object.hasOwn(order, key))?.[key];
+  }
 
   protected override syncParamsForm(params: TParams): void {
     const current = this.params();
@@ -101,7 +131,9 @@ export abstract class RoutedListComponent<
     this.total.set(page.totalCount ?? items.length);
     this.data.set(items);
     try {
-      const removed = await this.selection.refreshPage(items, this.total(), params.pi ?? 1, params.ps ?? 0);
+      const selected = this.loadSelectedPage?.bind(this);
+      const removed = await this.selection.refreshPage(items, this.total(), params.pi ?? 1, params.ps ?? 0,
+        selected && (ids => selected({ ...params, pi: 1, ps: ids.length }, ids)));
       if (removed && params === this.params()) this.msgSrv.warning(this.I18N.Geex.selectionRemoved.replace("{count}", String(removed)));
     } catch {
       if (params === this.params()) this.msgSrv.error(this.I18N.Geex.pickFailed);
@@ -171,11 +203,25 @@ export abstract class RoutedListComponent<
 
   protected onTableSort(args: STChange): void {
     const map = args.sort?.map ?? {};
-    const entries = map["sort"] == null
-      ? Object.entries(map)
-      : map["sort"].split("-").filter(Boolean).map(pair => pair.split("."));
-    const sort = entries.length ? Object.fromEntries(entries) : this.defaultParams.sort;
-    void this.navigateWithParams({ ...this.params(), pi: 1, sort });
+    const current = orderedSort(map["sort"] == null ? map : map["sort"].split("-").map(pair => {
+      const [key, value] = pair.split(".");
+      return { [key]: value };
+    }));
+    // Rebuilding ST headers resets their click order. Keep unchanged keys in the order used by the last query.
+    const column = args.sort?.column;
+    const key = (typeof column?.sort === "object" && column.sort?.key) ||
+      (Array.isArray(column?.index) ? column.index.join(".") : column?.index);
+    const pending = new Map(current.flatMap(entry => Object.entries(entry)));
+    const sort: ListSort = [];
+    for (const previous of orderedSort(this.params().sort)) {
+      const name = Object.keys(previous)[0];
+      if (name !== key && pending.get(name) === previous[name]) {
+        sort.push(previous);
+        pending.delete(name);
+      }
+    }
+    for (const [name, value] of pending) sort.push({ [name]: value });
+    void this.navigateWithParams({ ...this.params(), pi: 1, sort: sort.length ? sort : this.defaultParams.sort });
   }
 
   protected async batchOperation<T>(
@@ -183,7 +229,7 @@ export abstract class RoutedListComponent<
     confirmed: (data: NonNullable<Apollo.MutateResult<T>["data"]>, count: number) => boolean,
     options: { rows?: TDto[]; title: string },
   ): Promise<boolean> {
-    if (this.selection.busy()) return false;
+    if (this.loading() || this.selection.busy()) return false;
     const rows = options.rows ?? this.selectedData();
     const { title } = options;
     const ok = await this.mutation.confirmBatch(

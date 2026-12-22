@@ -3,9 +3,9 @@
   <geex-edit-load-error (retry)="retryRouteLoad()" (back)="close()" />
 } @else if (!loading() && entityForm && formData) {
   <edit-page-layout #editor [title]="id() ? I18N.Identity.user.editTitle : I18N.Identity.user.createUser"
-                    [recordName]="id() ? formData.username : null" [form]="entityForm" [saveAction]="save"
+                    [recordName]="id() ? formData.username : null" [conflict]="editConflict" [form]="entityForm" [saveAction]="save"
                     (back)="close()" (saved)="onSaved()">
-    <sf #sf (formChange)="userChanged()" (formSubmit)="editor.submit()" autocomplete="off"
+    <sf #sf [geexFieldText]="fieldText()" (formChange)="userChanged()" (formSubmit)="editor.submit()" autocomplete="off"
         [schema]="schema" mode="edit" [formData]="formData" [ui]="ui" button="none" />
     @if (id()) {
       <nz-alert nzShowIcon [nzType]="handover()?.length || handover() === null ? 'warning' : 'info'"

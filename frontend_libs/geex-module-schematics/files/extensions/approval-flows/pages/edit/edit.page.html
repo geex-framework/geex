@@ -1,6 +1,6 @@
 <edit-page-layout [title]="id ? I18N.ApprovalFlows.editTitle : I18N.ApprovalFlows.createTitle" [recordName]="recordName"
                   [loading]="loadState() === 'loading'" [disabled]="loadState() !== 'ready' || !nodes.length"
-                  [form]="form" [saveAction]="save" (back)="close()" (saved)="onSaved()">
+                  [form]="form" [conflict]="editConflict" [saveAction]="save" (back)="close()" (saved)="onSaved()">
   @if (loadState() === 'ready') {
     <form nz-form [formGroup]="form">
       <div nz-row [nzGutter]="16">

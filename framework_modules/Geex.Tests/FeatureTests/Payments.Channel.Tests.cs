@@ -41,7 +41,7 @@ public partial class PaymentsLifecycleTests
             var payment = new Payment(request, NextNo(), new PaymentsModuleOptions(), work);
             payment.MarkSucceeded("trade");
             await work.SaveChanges();
-            var attempt = new CreatePaymentRefundRequest { ClientSn = payment.ClientSn, RefundRequestNo = NextNo(), Amount = 3m };
+            var attempt = new CreatePaymentRefundRequest { ClientSn = payment.ClientSn, Revision = payment.Revision, RefundRequestNo = NextNo(), Amount = 3m };
             await Should.ThrowAsync<BusinessException>(() => handler.Handle(attempt, default));
             (await Read(payment.ClientSn, tenant)).ReservedRefundAmount.ShouldBe(0m);
             using var check = ScopedService.CreateScope();
@@ -198,7 +198,7 @@ public partial class PaymentsLifecycleTests
             var handler = ActivatorUtilities.CreateInstance<PaymentHandler>(scope.ServiceProvider, (IEnumerable<IPaymentProvider>)[mock]);
             if (refund)
             {
-                var attempt = new CreatePaymentRefundRequest { ClientSn = clientSn, RefundRequestNo = refundNo, Amount = 2m };
+                var attempt = new CreatePaymentRefundRequest { ClientSn = clientSn, Revision = (await Read(clientSn)).Revision, RefundRequestNo = refundNo, Amount = 2m };
                 (await handler.Handle(attempt, default)).Status.ShouldBe(PaymentRefundStatusEnum.Succeeded);
             }
             else
@@ -294,7 +294,7 @@ public partial class PaymentsLifecycleTests
         var payment = new Payment(Charge() with { Provider = PaymentProviderEnum.Shouqianba }, NextNo(), new PaymentsModuleOptions(), work);
         payment.MarkSucceeded("trade");
         await work.SaveChanges();
-        var request = new CreatePaymentRefundRequest { ClientSn = payment.ClientSn, RefundRequestNo = NextNo(), Amount = 2m };
+        var request = new CreatePaymentRefundRequest { ClientSn = payment.ClientSn, Revision = payment.Revision, RefundRequestNo = NextNo(), Amount = 2m };
         var reply = new LocalReply(JsonSerializer.Serialize(new
         {
             result_code = "200", biz_response = new
@@ -454,7 +454,7 @@ public partial class PaymentsLifecycleTests
         var payment = new Payment(Charge() with { Provider = PaymentProviderEnum.Shouqianba }, NextNo(), new PaymentsModuleOptions(), work);
         payment.MarkSucceeded("trade");
         await work.SaveChanges();
-        var request = new CreatePaymentRefundRequest { ClientSn = payment.ClientSn, RefundRequestNo = NextNo(), Amount = 3m };
+        var request = new CreatePaymentRefundRequest { ClientSn = payment.ClientSn, Revision = payment.Revision, RefundRequestNo = NextNo(), Amount = 3m };
         var reply = new LocalReply("""{"result_code":"200","biz_response":{"result_code":"REFUND_IN_PROGRESS"}}""");
         using var http = new HttpClient(reply);
         var handler = ShouqianbaHandler(scope, http);
@@ -503,7 +503,7 @@ public partial class PaymentsLifecycleTests
         var handler = ActivatorUtilities.CreateInstance<PaymentHandler>(scope.ServiceProvider, (IEnumerable<IPaymentProvider>)[provider]);
         if (refund)
         {
-            var attempt = new CreatePaymentRefundRequest { ClientSn = payment.ClientSn, RefundRequestNo = NextNo(), Amount = 1m };
+            var attempt = new CreatePaymentRefundRequest { ClientSn = payment.ClientSn, Revision = payment.Revision, RefundRequestNo = NextNo(), Amount = 1m };
             var reserved = await handler.Handle(attempt, default);
             (await handler.Handle(attempt, default)).Id.ShouldBe(reserved.Id);
             await Should.ThrowAsync<BusinessException>(() => handler.Handle(new SyncPaymentRefundRequest(attempt.RefundRequestNo), default));
@@ -543,7 +543,7 @@ public partial class PaymentsLifecycleTests
         var open = new Payment(request with { RequestNo = NextNo() }, NextNo(), new PaymentsModuleOptions(), work);
         open.MarkPaying("order");
         await work.SaveChanges();
-        var attempt = new CreatePaymentRefundRequest { ClientSn = payment.ClientSn, RefundRequestNo = NextNo(), Amount = 1m };
+        var attempt = new CreatePaymentRefundRequest { ClientSn = payment.ClientSn, Revision = payment.Revision, RefundRequestNo = NextNo(), Amount = 1m };
         using var http = new HttpClient(new LocalReply("""{"result_code":"200","biz_response":{"result_code":"REFUND_IN_PROGRESS"}}"""));
         await ShouqianbaHandler(scope, http).Handle(attempt, default);
         using var client = AnonymousClient;

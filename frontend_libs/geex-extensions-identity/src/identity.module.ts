@@ -73,6 +73,18 @@ export function createIdentityModule(injector: Injector, deps: IdentityModuleDep
   return {
     orgs: guardedSignal(orgs, () => initialized),
     userOwnedOrgs: guardedSignal(owned, () => initialized),
+    async refreshAfterOrgSave(saved) {
+      // The commit notification may arrive before the mutation receipt.
+      // The tree is published only after both cache queries succeed.
+      try {
+        if (pending) await pending;
+      } catch {
+        return init(true);
+      }
+      if (current && current === deps().authentication.user() &&
+          orgs().some(org => org.id === saved.id && org.name === saved.name && org.code === saved.code)) return;
+      await init(true);
+    },
     init,
   };
 }

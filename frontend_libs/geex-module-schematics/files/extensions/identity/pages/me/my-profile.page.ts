@@ -54,6 +54,7 @@ export class MyProfilePage extends RoutedComponent<{}> {
   tokenExpireDays$ = signal<number>(30);
   readonly subscriptionState = toSignal(inject(GeexSubscriptionConnection).changes);
   readonly unreadLoading = signal(false);
+  readonly unreadRefreshFailed = computed(() => this.messaging?.unreadRefreshFailed() ?? false);
   readonly unreadSelectedIds = signal<string[]>([]);
   readonly messagingEnabled = computed(() => this.messaging != null);
   readonly unreadMessages = computed(() => this.messaging?.unreadMessages().map(message => ({ ...message })) ?? []);

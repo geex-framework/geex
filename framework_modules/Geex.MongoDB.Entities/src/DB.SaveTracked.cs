@@ -12,6 +12,10 @@ namespace MongoDB.Entities;
 
 public static partial class DB
 {
+    private const string DuplicateFieldKey = "MongoDB.Entities.DuplicateField";
+
+    public static string? GetDuplicateField(this MongoWriteException error) => error.Data[DuplicateFieldKey] as string;
+
     private const string TrackedEntityTypeKey = "MongoDB.Entities.TrackedEntityType";
 
     /// <summary>Returns the CLR type of the tracked write without changing the driver's original exception.</summary>
@@ -34,6 +38,7 @@ public static partial class DB
         }
         var result = await SaveBatchAsync(ordinary, context, cancellation, runInterceptors: false,
             targetCollection: collection, updateSnapshot: !deferOrdinarySnapshots);
+        conditional.Sort(static (left, right) => string.CompareOrdinal(left.Entity.Id, right.Entity.Id));
         long inserted = 0, matched = 0, modified = 0;
         foreach (var save in conditional)
         {
@@ -59,6 +64,20 @@ public static partial class DB
             {
                 // A single-document write loses the generic target type carried by bulk write errors.
                 error.Data[TrackedEntityTypeKey] = save.Type.EntityType;
+                if (entity is IDuplicateKeyResolver resolver &&
+                    error.WriteError is { Category: ServerErrorCategory.DuplicateKey } duplicate &&
+                    duplicate.Details?.Contains("keyPattern") != true)
+                {
+                    try
+                    {
+                        var field = await resolver.ResolveDuplicateFieldAsync(context, cancellation);
+                        if (field != null) error.Data[DuplicateFieldKey] = field;
+                    }
+                    catch (Exception)
+                    {
+                        // A best-effort lookup cannot replace the original rejected write.
+                    }
+                }
                 throw;
             }
             context.UpdateDbDataCache(entity);

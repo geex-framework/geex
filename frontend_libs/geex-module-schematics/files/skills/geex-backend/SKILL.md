@@ -11,7 +11,7 @@ description: 开发或排查 Geex .NET 业务模块/宿主装配/领域实体/Me
 
 - 当操作由一个实体完成时, 优先把业务判断放在 ActiveEntity 的构造函数或方法中. 跨实体编排按调用边界选用 Request + Handler. 将存储映射和 GraphQL 配置放在同一实体的 `<Entity>.Convention.cs`.
 - 创建/编辑/查询/状态转换分别定义输入. 对局部更新, 先判断 `HotChocolate.Optional<T?>.HasValue`, 再按业务含义处理 `Value`. 省略字段保留原值, 允许清空的标量可接受 `null`, 集合用 `[]` 清空. 保留 `false` 和 `0`.
-- 对标准全栈模块, 先核对项目是否采用 `geex generate` 和 `.geex/business`. 若采用, 则从仓库根执行 `pnpm --dir client/admin/ClientApp exec geex generate <契约路径> --dry-run` 核对变化. 业务规则放在生成区段外.
+- 对标准全栈模块, 先核对项目是否采用 `geex generate` 和 `.geex/business`. 若采用, 则从工程根目录执行 `pnpm --dir client/admin/ClientApp exec geex generate <契约路径> --schema <当前宿主的服务端SDL路径或URL> --dry-run` 核对注册和生成范围. 若与宿主的 GraphQL 字段或类型重名, 则先调整源契约再预演. 业务规则放在生成区段外.
 
 ## 从需求选择落点
 

@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Linq;
 using System.Threading.Tasks;
 using Geex.Extensions.Identity;
+using Geex.Extensions.Authorization;
 using Geex.Extensions.Identity.Core.Entities;
 using Geex.Extensions.Identity.Requests;
 using Geex.Migrations;
@@ -51,7 +52,7 @@ namespace Geex.Core.Authentication.Migrations
             });
             user.AssignRoles(userRole.Id);
             user.AssignOrgs(orgs.Select(x => x.Code));
-            adminRole.UpdateRole(new UpdateRoleRequest { Id = adminRole.Id, AllowedPermissions = AppPermission.List.ToList() });
+            adminRole.UpdateRole(new UpdateRoleRequest { Id = adminRole.Id, PermissionRevision = uow.GetEnforcer().ReadRoleGrants(adminRole.Id).Revision, AllowedPermissions = AppPermission.List.ToList() });
             return Task.CompletedTask;
         }
     }

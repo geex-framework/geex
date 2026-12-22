@@ -21,6 +21,13 @@ import { GEEX_EXCEPTION_500_PATH, GEEX_SESSION_TERMINATED_COPY, GEEX_STARTUP_OPT
 
 const autoLoginTarget = "geex.authentication.autoLoginTarget";
 
+// Older hosts accepted arbitrary JSON. Keep an invalid branch from breaking sign-in.
+function hasValidMenuShape(item: unknown): boolean {
+  if (!item || typeof item !== "object" || Array.isArray(item)) return false;
+  const { children } = item as Menu;
+  return children == null || (Array.isArray(children) && children.every(hasValidMenuShape));
+}
+
 /**
  * Single bootstrap entry for app session.
  *
@@ -175,7 +182,7 @@ export class GeexStartupService {
       children: menu.children ? [...menu.children] : menu.children,
     })) as Menu[];
     const settingMenus = settings.find(x => x?.name == GEEX_APP_MENU_SETTING)?.value;
-    if (Array.isArray(settingMenus) && settingMenus.length) {
+    if (Array.isArray(settingMenus) && settingMenus.length && settingMenus.every(hasValidMenuShape)) {
       menus = (settingMenus as Menu[]).map(menu => ({
         ...menu,
         children: menu.children ? [...menu.children] : menu.children,
@@ -320,15 +327,24 @@ export class GeexStartupService {
     const url = new URL(location.href);
     const targetTenantCode = url.searchParams.get("__tenant");
     url.searchParams.delete("__tenant");
-    if (!targetTenantCode) {
+    if (targetTenantCode === null) {
       return;
     }
-    const currentTenantCode = this.injector.get(CookieService).get("__tenant");
+    const currentTenantCode = this.injector.get(CookieService).get("__tenant") || "";
     if (targetTenantCode == currentTenantCode) {
       await this.router.navigateByUrl(url.pathname + url.search + url.hash);
       return;
     }
-    this.geex.multiTenant.switchTenant(targetTenantCode);
+    const result = await this.geex.multiTenant.switchTenant(targetTenantCode);
+    if (result !== "applied") {
+      if (result !== "superseded") this.modalService.warning({
+        nzTitle: this.I18N.Geex.tenantCheckFailed,
+        nzOkText: this.I18N.Geex.refresh,
+        nzOnOk: () => location.reload(),
+        nzCancelText: this.I18N.Geex.cancel,
+      });
+      return;
+    }
     await this.router.navigateByUrl(url.pathname + url.search + url.hash);
   }
 

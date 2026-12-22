@@ -6,7 +6,7 @@ import { ReuseTabService } from "@delon/abc/reuse-tab";
 import { NzMessageService } from "ng-zorro-antd/message";
 import { NzModalService } from "ng-zorro-antd/modal";
 import { Subject } from "rxjs";
-import { confirmDiscard } from "../base/form-modal";
+import { canLeaveGeexForms, confirmDiscard } from "../base/form-modal";
 import { GEEX_I18N } from "../tokens";
 import { GeexTabPolicy } from "./geex-tab-policy";
 
@@ -44,7 +44,9 @@ export function injectGeexCanLeave(page: Pick<EditPage, "dirty" | "saving">, tit
 export const canLeaveGeexEdit: CanDeactivateFn<EditPage> = async (page, current) => {
   const navigation = inject(Router).currentNavigation();
   const info = navigation?.extras.info;
-  if (info === switchTab && inject(RouteReuseStrategy).shouldDetach(current)) return true;
+  const keepEditor = info === switchTab && inject(RouteReuseStrategy).shouldDetach(current);
+  if (!await canLeaveGeexForms()) return false;
+  if (keepEditor) return true;
   if (!await page.canLeave()) return false;
   if (navigation) navigation.extras.closeCurrentTab = true;
   return true;

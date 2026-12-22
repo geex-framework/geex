@@ -47,9 +47,6 @@ namespace Geex.Extensions.MultiTenant.Core.Handlers
 
             await Uow.RequirePermission(MultiTenantPermission.TenantPermission.Create);
             var tenant = Uow.Create(request.Tenant);
-            if (!Uow.DbContext.Session.IsInTransaction)
-                Uow.DbContext.Session.StartTransaction();
-            tenant.EnsureNewCode();
 
             using var scope = Uow.GetCurrentTenant()!.Change(tenant.Code);
             var org = await Uow.Request(new CreateOrgRequest { Code = Org.DefaultRootCode, Name = tenant.Name }, cancellationToken);

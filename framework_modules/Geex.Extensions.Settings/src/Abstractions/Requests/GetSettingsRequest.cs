@@ -8,7 +8,10 @@ namespace Geex.Extensions.Settings.Requests
     public sealed record SettingWriteTarget(SettingScopeEnumeration Scope, string? ScopedKey, string Revision);
 
     public sealed record ManagedSetting(string Id, SettingDefinition Name, SettingScopeEnumeration Scope, string? ScopedKey,
-        JsonNode? Value, bool IsSet, SettingWriteTarget? WriteTarget, string? RestoreRevision);
+        JsonNode? Value, bool IsSet, SettingWriteTarget? WriteTarget, string? RestoreRevision)
+    {
+        public SettingValueFormat ValueFormat => Name.ValueFormat;
+    }
 
     public record GetSettingsRequest : IRequest<IQueryable<ManagedSetting>>
     {

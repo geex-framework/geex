@@ -37,6 +37,9 @@ export default {
   restoreHint: "请先保存或重置未提交的更改.",
   readbackFailed: "未能读取最新设置. 请刷新后再编辑.",
   editSuccess: "修改成功",
+  invalidArray: "请输入 JSON 数组或 null.",
+  legacyArray: "当前存储的是文本. 首次保存将预览转换结果, 确认后再次保存才会写入.",
+  reviewConversion: "请核对以下转换结果. 再次保存将按原版本提交, 修改内容后需重新预览.",
   invalidJson: "请输入有效的 JSON.",
   editTitle: "编辑设置值",
 };

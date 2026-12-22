@@ -4,6 +4,7 @@ namespace Geex.Extensions.Payments;
 
 public interface IPayment : IEntityBase
 {
+    string Revision { get; }
     string RequestNo { get; }
     string ClientSn { get; }
     string? BusinessOrderId { get; }

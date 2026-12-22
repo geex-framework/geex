@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Linq;
 using System.Threading.Tasks;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
@@ -15,6 +16,42 @@ namespace MongoDB.Entities.Tests;
 [TestClass]
 public class TestRevisionedSave
 {
+    [TestMethod]
+    public async Task Conditional_inserts_acquire_keys_in_id_order()
+    {
+        using var context = new DbContext();
+        var writes = new List<string>();
+        var notes = Enumerable.Range(0, 16).Select(_ => context.Attach(new RevisionedNote())).ToArray();
+        foreach (var note in notes)
+            note.OnSerializingName = () =>
+            {
+                if (note.Revision.Length > 0) writes.Add(note.Id);
+            };
+        await context.SaveChanges();
+        writes.Distinct().ShouldBe(notes.Select(x => x.Id).Order(StringComparer.Ordinal));
+    }
+
+    [TestMethod]
+    public async Task Conditional_writes_check_the_same_root_and_id_first_across_work_units()
+    {
+        using var writer = new DbContext();
+        var other = writer.Attach(new RevisionedNote());
+        var notes = Enumerable.Range(0, 8).Select(_ => writer.Attach(new RevisionOnlyNote())).ToArray();
+        await writer.SaveChanges();
+        using var second = new DbContext();
+        second.Query<RevisionedNote>().Single(x => x.Id == other.Id).Name = "stale";
+        var ids = notes.Select(x => x.Id).Order(StringComparer.Ordinal).ToArray();
+        foreach (var id in ids.Reverse())
+            second.Query<RevisionOnlyNote>().Single(x => x.Id == id).Name = "stale";
+        other.Name = "winner";
+        foreach (var note in notes) note.Name = "winner";
+        await writer.SaveChanges();
+
+        var error = await Should.ThrowAsync<RevisionConflictException>(() => second.SaveChanges());
+        error.EntityType.ShouldBe(typeof(RevisionOnlyNote));
+        error.EntityId.ShouldBe(ids[0]);
+    }
+
     [TestMethod]
     public async Task Tracked_revision_distinguishes_local_changes_from_committed_data_without_save_hooks()
     {

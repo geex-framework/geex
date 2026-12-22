@@ -28,9 +28,9 @@ export type settingsVariables = Types.Exact<{
 }>;
 
 
-export type settingsResult = { __typename?: 'Query', settings?: { __typename?: 'SettingsCollectionSegment', totalCount: number, items?: Array<{ __typename?: 'ManagedSetting', id: string, name: Types.SettingDefinition, value?: any | null, isSet: boolean, scope: Types.SettingScopeEnumeration, restoreRevision?: string | null, writeTarget?: { __typename?: 'SettingWriteTarget', scope: Types.SettingScopeEnumeration, scopedKey?: string | null, revision: string } | null } | null> | null, pageInfo: { __typename?: 'CollectionSegmentInfo', hasPreviousPage: boolean, hasNextPage: boolean } } | null };
+export type settingsResult = { __typename?: 'Query', settings?: { __typename?: 'SettingsCollectionSegment', totalCount: number, items?: Array<{ __typename?: 'ManagedSetting', id: string, name: Types.SettingDefinition, value?: any | null, valueFormat: Types.SettingValueFormat, isSet: boolean, scope: Types.SettingScopeEnumeration, restoreRevision?: string | null, writeTarget?: { __typename?: 'SettingWriteTarget', scope: Types.SettingScopeEnumeration, scopedKey?: string | null, revision: string } | null } | null> | null, pageInfo: { __typename?: 'CollectionSegmentInfo', hasPreviousPage: boolean, hasNextPage: boolean } } | null };
 
-export type SettingBrief = { __typename?: 'ManagedSetting', id: string, name: Types.SettingDefinition, value?: any | null, isSet: boolean, writeTarget?: { __typename?: 'SettingWriteTarget', scope: Types.SettingScopeEnumeration, scopedKey?: string | null, revision: string } | null };
+export type SettingBrief = { __typename?: 'ManagedSetting', id: string, name: Types.SettingDefinition, value?: any | null, valueFormat: Types.SettingValueFormat, isSet: boolean, writeTarget?: { __typename?: 'SettingWriteTarget', scope: Types.SettingScopeEnumeration, scopedKey?: string | null, revision: string } | null };
 
 export type SettingDetail = { __typename?: 'ManagedSetting', scope: Types.SettingScopeEnumeration, restoreRevision?: string | null };
 
@@ -39,6 +39,7 @@ export const SettingBrief = gql`
   id
   name
   value
+  valueFormat
   isSet
   writeTarget {
     scope

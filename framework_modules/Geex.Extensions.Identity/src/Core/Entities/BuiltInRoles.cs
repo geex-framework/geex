@@ -13,7 +13,11 @@ public partial class Role
         var admin = Resolve(AdminCode);
         var user = Resolve(UserCode);
         admin ??= work.Attach(new Role(AdminCode, AdminCode, isStatic: true));
-        user ??= work.Attach(new Role(UserCode, UserCode, isStatic: true, isDefault: !existing.Any(x => x.IsDefault)));
+        if (user == null)
+        {
+            user = work.Attach(new Role(UserCode, UserCode, isStatic: true));
+            if (!existing.Any(x => x.IsDefault)) user.MakeDefault();
+        }
         admin.IsStatic = user.IsStatic = true;
         return (admin, user);
 

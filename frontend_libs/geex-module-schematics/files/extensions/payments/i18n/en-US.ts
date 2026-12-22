@@ -10,6 +10,8 @@ export default {
   previousStatus: "Before review",
   reserved: "Refund in progress",
   refunded: "Refunded",
+  reviewBalance: "Check refundable amount",
+  refundUnavailable: "No eligible payment found. Check the reference or use the original order.",
   remaining: "Refundable",
   verify: "Verify payment",
   confirmReview: "The provider reports a charge. Can the order still be fulfilled? A successful recheck will mark the payment as paid.",

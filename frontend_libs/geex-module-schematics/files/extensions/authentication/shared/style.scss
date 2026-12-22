@@ -732,3 +732,51 @@
     animation-duration: 4s;
   }
 }
+
+app-tenant-selection {
+  display: block;
+
+  [role="alert"] {
+    overflow-wrap: anywhere;
+  }
+}
+
+.auth-form app-tenant-selection,
+.auth-card app-tenant-selection:has(+ .auth-form) {
+  margin-bottom: $spacing-lg;
+}
+
+app-tenant-selection .tenant-info {
+  @include flex-between;
+  padding: 10px;
+  background: $gradient-tenant;
+  border-radius: $radius-md;
+  border: 1px solid rgba($primary, 0.1);
+
+  .tenant-label {
+    font-size: 14px;
+    color: $text-secondary;
+    margin-right: $spacing-sm;
+  }
+
+  .tenant-code {
+    overflow-wrap: anywhere;
+    font-size: 14px;
+    font-weight: 600;
+    color: $primary;
+  }
+
+  .tenant-switch {
+    background: transparent;
+    color: $primary;
+    padding: 6px $spacing-md;
+    border: none;
+    cursor: pointer;
+    border-radius: $radius-sm;
+
+    &:hover {
+      background: rgba($primary, 0.1);
+      transform: scale(1.05);
+    }
+  }
+}

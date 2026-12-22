@@ -84,3 +84,37 @@ it("does not publish a stale tree after a newer refresh", async () => {
   assert.equal(identity.userOwnedOrgs()[0].code, "B");
   assert.equal(writes.some(data => data.orgsCache?.[0]?.code === "A"), false);
 });
+
+for (const timing of ["published", "in flight", "unrelated", "absent", "failed"]) {
+  it("refreshes the saved organization and members when the notification is " + timing, async () => {
+    const { identity, logs, set, writes } = identityFixture();
+    const saved = { id: "o", code: "A", name: "New" };
+    const reply = org => ({ data: { orgsCache: [org] } });
+    const late = Promise.withResolvers();
+    const previous = { ...saved, name: "Old" };
+    set("A", Promise.resolve(reply(previous)));
+    await identity.init();
+    logs.length = 0;
+    set("A", late.promise);
+    const notification = timing === "absent" ? undefined : identity.init(true);
+    await new Promise(resolve => setImmediate(resolve));
+    if (timing === "published" || timing === "unrelated") {
+      late.resolve(reply(timing === "published" ? saved : { ...saved, id: "other" }));
+      await notification;
+    }
+    set("A", Promise.resolve(reply(saved)));
+    const refresh = identity.refreshAfterOrgSave(saved);
+    if (timing === "failed") {
+      late.reject(new Error("offline"));
+      await assert.rejects(notification, /offline/);
+    } else {
+      late.resolve(reply(saved));
+      await notification;
+    }
+    await refresh;
+    const expected = ["unrelated", "failed"].includes(timing) ? 2 : 1;
+    for (const key of ["force", "orgsCache", "usersCache"]) assert.equal(logs.filter(x => x === key).length, expected);
+    assert.deepEqual(identity.orgs(), [saved]);
+    assert.equal(writes.at(-1).usersCache[0].code, "A");
+  });
+}

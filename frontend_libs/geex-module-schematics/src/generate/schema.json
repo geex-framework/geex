@@ -4,6 +4,11 @@
   "title": "Generate a Geex business module",
   "type": "object",
   "properties": {
+    "schema": {
+      "type": "string",
+      "minLength": 1,
+      "description": "Server SDL path or GraphQL endpoint for the current host"
+    },
     "contract": {
       "type": "string",
       "description": "Project-relative contract JSON path",

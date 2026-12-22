@@ -6,12 +6,14 @@
 
 在 Geex 仓库根安装 frontend_libs 工作区依赖. 将下列路径指向独立的模板副本, 该副本需要保留 server/GeexOrgGeex.Core 和 client/admin/ClientApp.
 
+先从尚未添加采购模块的本轮模板宿主导出完整的服务端 Schema, 将 `$schema` 指向其绝对路径. 两次生成会同时检查该宿主和已生成的业务清单.
+
 ```powershell
 $fixture = (Resolve-Path scripts/testing/fixtures/purchase-order).Path
 Push-Location $isolatedTemplate
 try {
   New-Item -ItemType File .geex-purchase-fixture -ErrorAction Stop
-  node "$fixture/setup.mjs"
+  node "$fixture/setup.mjs" $schema
   if ($LASTEXITCODE) { throw '生成失败' }
   dotnet build server/GeexOrgGeex.Server/GeexOrgGeex.Server.csproj -c Release
   if ($LASTEXITCODE) { throw '宿主构建失败' }

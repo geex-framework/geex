@@ -738,7 +738,8 @@ namespace MongoDB.Entities
             bool deferOrdinarySnapshots, CancellationToken cancellation)
         {
             var result = new MergedBulkWriteResult();
-            foreach (var (rootType, group) in save.Groups)
+            // ConcurrentDictionary iteration varies across processes. Take shared write keys in a stable order.
+            foreach (var (rootType, group) in save.Groups.OrderBy(pair => pair.Key.FullName, StringComparer.Ordinal))
             {
                 var task = (Task<IBulkWriteResult>)SaveTrackedMethod.MakeGenericMethodFast(rootType)
                     .Invoke(null, [group.Values, save.Contexts, this, cancellation, deferOrdinarySnapshots])!;
@@ -868,11 +869,21 @@ namespace MongoDB.Entities
                     {
                         this.Logger.LogWarning("Explicit transaction is not committed, aborted with disposing.");
                     }
-                    if (session.IsInTransaction)
+                    try
                     {
-                        session.AbortTransaction();
+                        if (session.IsInTransaction) session.AbortTransaction();
                     }
-                    session.Dispose();
+                    finally
+                    {
+                        // A request may leave without ever calling SaveChanges. Keep the synchronous
+                        // IDisposable contract usable under a caller's synchronization context.
+                        try
+                        {
+                            if (_abandoned is { Count: > 0 })
+                                Task.Run(ReleaseAbandonedAsync).GetAwaiter().GetResult();
+                        }
+                        finally { session.Dispose(); }
+                    }
                 }
 
                 disposedValue = true;

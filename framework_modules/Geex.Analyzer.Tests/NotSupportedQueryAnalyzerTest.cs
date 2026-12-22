@@ -15,6 +15,15 @@ namespace Geex.Analyzer.Tests
     public class NotSupportedQueryAnalyzerTests
     {
         [Fact]
+        public async Task CalendarArithmetic_RequiresLocalCalculationOnlyWhenDependentOnEntity()
+        {
+            const string hint = "请在查询外计算日期边界, 或取回日期后按日历计算";
+            var month = DiagnosticResultBuilder.Create("GEEX003").WithArguments("AddMonths", hint);
+            var year = DiagnosticResultBuilder.Create("GEEX003").WithArguments("AddYears", hint);
+            await AnalyzerVerifier.VerifyAnalyzerAsync("QueryTests/CalendarArithmetic.cs", month, month, month, year, year, year, month);
+        }
+
+        [Fact]
         public async Task UnsupportedGetHashCode_InWhere_ShouldReportDiagnostic()
         {
             // 测试在 Where 子句中使用不支持的 GetHashCode 方法

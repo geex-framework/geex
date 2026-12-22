@@ -9,6 +9,7 @@ import { NzIconModule } from "ng-zorro-antd/icon";
 import { NzSpinModule } from "ng-zorro-antd/spin";
 import { NzToolTipModule } from "ng-zorro-antd/tooltip";
 
+import type { GeexEditConflict } from "../../edit-conflict";
 import { acceptForm } from "../../extensions/form-changes";
 import { GEEX_I18N } from "../tokens";
 
@@ -40,6 +41,11 @@ import { GEEX_I18N } from "../tokens";
         <div class="geex-edit-extra" [attr.inert]="saving() ? '' : null"><ng-content select="[editActions]" /></div>
         @if (showSave()) {
           <div class="geex-edit-buttons">
+            @if (conflict()?.has(form())) {
+              <button nz-button type="button" [disabled]="saving() || loading()" (click)="conflict()?.retry(form())">
+                <i nz-icon nzType="reload"></i>{{ I18N.Geex.mutation.refreshData }}
+              </button>
+            }
             <span nz-tooltip [nzTooltipTitle]="disabledHint()">
               <button nz-button type="button" nzType="primary" [disabled]="!canSave"
                       [nzLoading]="saving()" (click)="submit()">
@@ -71,8 +77,9 @@ export class EditPageLayoutComponent<TForm extends FormGroup = FormGroup> extend
   readonly saveAction = input.required<(form: NoInfer<TForm>) => Promise<boolean>>();
   // A route guard can run before Angular propagates a parent template's next boolean value.
   readonly busy = input<Signal<boolean>>();
+  readonly conflict = input<GeexEditConflict>();
   private readonly submitting = signal(false);
-  readonly saving = computed(() => this.submitting() || !!this.busy()?.());
+  readonly saving = computed(() => this.submitting() || !!this.busy()?.() || !!this.conflict()?.refreshing());
   readonly disabled = input(false);
   readonly disabledHint = input<string>();
   readonly showSave = input(true);
@@ -88,8 +95,14 @@ export class EditPageLayoutComponent<TForm extends FormGroup = FormGroup> extend
   }
 
   async submit(): Promise<void> {
-    if (!this.canSave) return;
+    if (this.saving() || this.loading()) return;
     const form = this.form();
+    const conflict = this.conflict();
+    if (conflict?.has(form)) {
+      await conflict.retry(form);
+      return;
+    }
+    if (!this.canSave) return;
     this.submitting.set(true);
     try {
       if (!await this.saveAction()(form) || this.lifetime.destroyed || this.form() !== form) return;

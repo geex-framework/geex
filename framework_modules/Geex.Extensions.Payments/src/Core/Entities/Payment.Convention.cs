@@ -45,7 +45,8 @@ public partial class Payment
         {
             descriptor.Implements<InterfaceType<IPayment>>();
             descriptor.BindFieldsImplicitly();
-            descriptor.Ignore(x => x.Revision);
+            descriptor.Field(x => x.Revision).Type<NonNullType<StringType>>()
+                .Resolve(context => context.Parent<Payment>().Revision ?? "");
             descriptor.Field("managedByOrder").Type<NonNullType<BooleanType>>().Resolve(async context =>
             {
                 var id = context.Parent<Payment>().BusinessOrderId;

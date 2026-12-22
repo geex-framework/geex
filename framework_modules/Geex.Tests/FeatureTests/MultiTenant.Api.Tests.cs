@@ -5,6 +5,8 @@ using Geex.Extensions.Authorization.Core.Casbin;
 using Geex.Extensions.Identity.Requests;
 using Geex.Extensions.MultiTenant.Api;
 using Geex.MultiTenant;
+using Geex.Storage;
+using Geex.Validation;
 using HotChocolate;
 using HotChocolate.Execution;
 using MongoDB.Driver;
@@ -41,6 +43,13 @@ namespace Geex.Tests.FeatureTests
             if (!concurrent) await first;
             var second = client.PostGqlRequest(create, new { code, name = "Second" }, ignoreError: true);
             var results = await Task.WhenAll(first, second);
+            await TestExtensions.WriteBusinessEvidence(nameof(DuplicateTenantCodeShouldReturnValidationError),
+                new { concurrent, results = results.Select(item => new
+                {
+                    created = item.responseData["data"]?["createTenant"]?["name"],
+                    error = item.responseData["errors"]?[0]?["extensions"]?["code"],
+                    message = item.responseData["errors"]?[0]?["message"]
+                }) });
             var created = results.Single(x => x.responseData["errors"] == null).responseData["data"]["createTenant"];
             var rejected = results.Single(x => x.responseData["errors"] != null);
             var error = rejected.responseData["errors"][0];
@@ -254,6 +263,17 @@ namespace Geex.Tests.FeatureTests
             ((bool)allowed["data"]["setTenantAvailability"]).ShouldBeFalse();
         }
 
+        private sealed class CommitPeerAfterPreflight : Entity<CommitPeerAfterPreflight>
+        {
+            internal IUnitOfWork Peer { get; init; }
+
+            public override async Task<ValidationResult> Validate(CancellationToken cancellation = default)
+            {
+                await Peer.SaveChanges(cancellation);
+                return ValidationResult.Success;
+            }
+        }
+
         [Fact]
         public async Task TenantUniqueIndexRaceShouldMapToGraphQLValidationError()
         {
@@ -263,12 +283,12 @@ namespace Geex.Tests.FeatureTests
             var first = winner.ServiceProvider.GetRequiredService<IUnitOfWork>();
             var second = loser.ServiceProvider.GetRequiredService<IUnitOfWork>();
             first.Create(new CreateTenantRequest { Code = code, Name = "First" });
-            second.Create(new CreateTenantRequest { Code = code, Name = "Second" });
-            // 先建立不含竞争记录的事务快照, 让唯一索引处理后提交的冲突.
             await using var transaction = second.StartExplicitTransaction();
+            second.Create(new CreateTenantRequest { Code = code, Name = "Second" });
+            // 所有保存前检查已通过, 但索引尚未写入时由另一工作单元提交.
+            second.Attach(new CommitPeerAfterPreflight { Peer = first });
             var tenants = second.DbContext.Collection<Tenant>();
             (await tenants.Find(second.DbContext.Session, x => x.Code == code).AnyAsync()).ShouldBeFalse();
-            await first.SaveChanges();
             var conflict = await Should.ThrowAsync<MongoException>(() => second.SaveChanges());
             var http = RootService.GetRequiredService<Microsoft.AspNetCore.Http.IHttpContextAccessor>();
             var previous = http.HttpContext;

@@ -6,7 +6,7 @@ import ts from "typescript";
 import "@angular/compiler";
 import { AbstractControl, FormBuilder, FormControl, FormGroup, Validators } from "@angular/forms";
 import { ActivatedRouteSnapshot, DefaultUrlSerializer, NavigationEnd, NavigationCancel, NavigationError, NavigationSkipped, UrlTree } from "@angular/router";
-import { Subject, filter, firstValueFrom, of } from "rxjs";
+import { Subject, filter, firstValueFrom, of, take } from "rxjs";
 import { match } from "ts-pattern";
 import rison from "../../rison/rison.js";
 import { addDays, startOfDay } from "date-fns";
@@ -25,10 +25,56 @@ function load(file, stubs) {
 
 const { geexI18nPacks } = load("../../i18n/geex-i18n-packs.ts");
 
+it("SF field translations update mounted widgets without replaying formData or emitting edits", () => {
+  let labels, calls = 0;
+  const form = { rootProperty: {}, getProperty: p => p === "/name" ? field : null };
+  const field = { schema: { readOnly: true }, ui: { widget: "custom" }, value: "draft", widget: {
+    detectChanges(onlySelf) { assert.equal(onlySelf, true); calls++; },
+  } };
+  const { GeexFieldTextDirective } = load("./field-text.directive.ts", {
+    Directive: () => type => type, inject: () => form, input: { required: () => () => labels }, escape,
+  });
+  const binding = new GeexFieldTextDirective();
+  for (const title of ["名称", "Name", "名称"]) {
+    labels = { name: { title, placeholder: title + "...", description: "<" + title + ">" } };
+    binding.ngDoCheck();
+    binding.ngDoCheck();
+    assert.equal(field.schema.title, title);
+    assert.equal(field.ui.placeholder, title + "...");
+    assert.equal(field.ui._description, "&lt;" + title + "&gt;");
+    assert.equal(field.value, "draft");
+    assert.equal(field.schema.readOnly, true);
+    assert.equal(field.ui.widget, "custom");
+  }
+  form.rootProperty = {};
+  binding.ngDoCheck();
+  assert.equal(calls, 4);
+});
+
+it("refreshes visible SF errors in place without showing untouched errors or revalidating", () => {
+  const labels = { email: { title: "Email" }, password: { title: "Password" } };
+  const errors = [{ keyword: "required", message: "必填" }];
+  const calls = [];
+  const form = { rootProperty: {}, getProperty: name => ({
+    schema: {}, ui: {}, errors,
+    widget: { showError: name === "/email", detectChanges() {} },
+    setErrors(value) { assert.deepEqual(value, errors); calls.push(name); },
+    updateValueAndValidity() { assert.fail("unexpected validation"); },
+  }) };
+  const { GeexFieldTextDirective } = load("./field-text.directive.ts", {
+    Directive: () => type => type, inject: () => form, input: { required: () => () => labels }, escape,
+  });
+  const binding = new GeexFieldTextDirective();
+  binding.ngDoCheck();
+  binding.ngDoCheck();
+  assert.deepEqual(calls, ["/email"]);
+});
+
 const { isRouteActive } = load("../router/geex-tab.service.ts", { Injectable: () => type => type });
 const { requireListPage, IncompleteListPageError } = load("./list-page.ts");
-const { GeexListSelection, listFilters } = load("./list-selection.ts", { signal, computed, isEqual, requireListPage });
+const { GeexListSelection, listFilters } = load("./list-selection.ts", { signal, computed, isEqual, requireListPage, IncompleteListPageError });
 
+const { GeexEditConflict } = load("../../edit-conflict.ts", { signal });
 const changes = load("../../extensions/form-changes.ts", { cloneDeep, isEqual });
 load("../../extensions/angular.extension.ts", { ...changes, Router: class {}, signal, ActivatedRouteSnapshot, AbstractControl, FormBuilder, FormControl });
 const { EditPageLayoutComponent } = load("../layout/edit-page-layout.component.ts", {
@@ -49,7 +95,7 @@ function page(kind, invalidation, dictionary = geexI18nPacks["zh-cn"], RoutedCom
   });
   const exports = load(`./routed-${kind}.component.base.ts`, {
     NavigationEnd, NavigationCancel, NavigationError, NavigationSkipped, filter, firstValueFrom,
-    RoutedComponent, ...changes, viewChild: () => () => undefined, GeexListSelection, listFilters, requireListPage, IncompleteListPageError, signal, computed, cloneDeep, injectGeexCanLeave, isEqual, addDays, startOfDay, isRouteActive,
+    RoutedComponent, GeexEditConflict, ...changes, viewChild: () => () => undefined, GeexListSelection, listFilters, requireListPage, IncompleteListPageError, signal, computed, cloneDeep, injectGeexCanLeave, isEqual, addDays, startOfDay, isRouteActive,
     Component: () => type => type, takeUntilDestroyed: () => {},
     ListInvalidation: "list", GeexTabPolicy: "policy", GEEX_I18N: "dictionary",
     inject: token => token === "dictionary" ? dictionary
@@ -58,6 +104,7 @@ function page(kind, invalidation, dictionary = geexI18nPacks["zh-cn"], RoutedCom
   });
   const Page = exports.RoutedListComponent ?? exports.RoutedEditComponent;
   const instance = new Page();
+  instance.loading ??= signal(false);
   instance.I18N = dictionary;
   instance.msgSrv = { warning() {}, error: message => assert.fail(message) };
   if (kind === "edit") {
@@ -74,6 +121,36 @@ function page(kind, invalidation, dictionary = geexI18nPacks["zh-cn"], RoutedCom
   }
   return instance;
 }
+
+it("locks a rejected form during a read and ignores late responses after switching records", async () => {
+  const editor = new EditPageLayoutComponent();
+  const conflict = new GeexEditConflict();
+  const form = new FormGroup({ name: new FormControl("local") });
+  const next = new FormGroup({ name: new FormControl("other") });
+  editor.form.set(form);
+  editor.conflict.set(conflict);
+  let writes = 0, reads = 0, release;
+  editor.saveAction.set(async () => { writes++; return false; });
+  const response = new Promise(resolve => { release = resolve; });
+  const rejected = conflict.reject(form, {
+    current: () => editor.form() === form,
+    confirm: async () => true,
+    read: () => { reads++; return response; },
+    apply: () => assert.fail("late read"),
+  });
+  assert.equal(editor.saving(), true);
+  await editor.submit();
+  await conflict.retry(form);
+  assert.equal(reads, 1);
+  editor.form.set(next);
+  release({ name: "old" });
+  await rejected;
+  assert.equal(editor.saving(), false);
+  assert.equal(writes, 0);
+  assert.equal(next.value.name, "other");
+  await editor.submit();
+  assert.equal(writes, 1);
+});
 
 it("keeps the latest page, ignores a late response and keeps selections until the query changes", () => {
   const list = page("list");
@@ -380,6 +457,129 @@ async function routedList() {
   return { list, loaded: () => pending };
 }
 
+for (const byIds of [false, true]) {
+  it("rechecks partial selections after a sort with the same count " + (byIds ? "by ID" : "by page"), async () => {
+    const { list, loaded } = await routedList();
+    const notices = [], calls = [];
+    list.msgSrv = { warning: text => notices.push(text), error: text => assert.fail(text) };
+    await list.tableChange({ type: "pi", pi: 2, ps: 10 });
+    await loaded();
+    list.onAllChecked(true);
+    assert.deepEqual([...list.selection.ids()], ["A10"]);
+    const rows = Array.from({ length: 11 }, (_, index) => ({ id: index === 10 ? "B" : "A" + index }));
+    list.loadPage = async ({ name, pi, ps }) => {
+      calls.push(pi);
+      assert.equal(name, "A");
+      return { items: rows.slice((pi - 1) * ps, pi * ps), totalCount: rows.length };
+    };
+    if (byIds) list.loadSelectedPage = async (params, ids) => {
+      calls.push(...ids);
+      assert.equal(params.name, "A");
+      return { items: [], totalCount: 0 };
+    };
+    list.paramsForm.controls.name.setValue("draft");
+    await list.tableChange({ type: "sort", sort: { column: { index: "name" }, map: { sort: "name.ascend" } } });
+    await loaded();
+    assert.equal(list.selectedData().length, 0);
+    assert.deepEqual(calls, byIds ? [1, "A10"] : [1, 2]);
+    assert.equal(notices.length, 1);
+    assert.match(notices[0], /1/);
+    const { layout, labels } = createListLayout();
+    layout.selection.set(list.selection);
+    assert.match(layout.selectionMessageText, /已选择 0 项.*移除 1 条/);
+    labels.Geex = geexI18nPacks["en-us"].Geex;
+    assert.match(layout.selectionMessageText, /0 selected.*Removed 1/);
+    list.onAllChecked(true);
+    assert.equal(layout.selectionMessageText, "10 selected");
+    assert.deepEqual([...list.selection.ids()], rows.slice(0, 10).map(x => x.id));
+    const exports = [];
+    layout.messages = { error: text => assert.fail(text) };
+    layout.xlsx = { export: options => exports.push(options.sheets[0].data) };
+    layout.title = signal("Tasks");
+    layout.columns.set([{ index: "id", title: "ID" }]);
+    layout.builtIn.set({ _columns: layout.tableColumns() });
+    await layout.exportSelected();
+    assert.deepEqual(Array.from(exports[0], row => row[0]), ["ID", ...rows.slice(0, 10).map(x => x.id)]);
+    await list.selection.selectAll(list.data(), list.total(), 10);
+    assert.equal(list.selection.ids().has("B"), true);
+    assert.equal(list.selection.ids().has("A10"), false);
+  });
+}
+
+it("blocks commands until checked IDs are confirmed, discards incomplete, unrelated and superseded batches", async () => {
+  for (const outcome of ["incomplete", "wrong", "superseded", "offline", "valid"]) {
+    const { list } = await routedList();
+    const pending = Promise.withResolvers();
+    list.onItemChecked({ id: "elsewhere" }, true);
+    list.loadSelectedPage = () => pending.promise;
+    const errors = [];
+    list.msgSrv = { error: value => errors.push(value) };
+    const loading = list.setPage(list.params(), { items: list.data(), totalCount: 11 });
+    assert.equal(list.selection.busy(), true);
+    assert.equal(list.selectedData().length, 0);
+    list.onAllChecked(true);
+    assert.equal(list.selection.busy(), true);
+    assert.equal(await list.batchOperation({}, () => true, { title: "Complete" }), false);
+    if (outcome === "superseded") list.selection.apply({ name: "other" });
+    if (outcome === "offline") pending.reject(Error(outcome));
+    else pending.resolve({ totalCount: 1, items: outcome === "incomplete" ? [] : [{ id: outcome === "wrong" ? "unexpected" : "elsewhere", name: "latest" }] });
+    await loading;
+    assert.equal(list.selection.busy(), false);
+    assert.equal(list.selectedData().length, outcome === "valid" ? 1 : 0);
+    if (outcome === "valid") assert.equal(list.selectedData()[0].name, "latest");
+    assert.equal(errors.length, ["incomplete", "wrong", "offline"].includes(outcome) ? 1 : 0);
+  }
+});
+
+it("reads only off-page IDs in bounded batches and keeps the last known selection private until complete", async () => {
+  const { list } = await routedList();
+  const params = { ...list.params(), ps: 2 };
+  list.params.set(params);
+  const selected = Array.from("abcdef", id => ({ id }));
+  list.selection.check(selected, selected);
+  const batches = [];
+  list.loadSelectedPage = async (query, ids) => {
+    batches.push([query.pi, query.ps, ...ids]);
+    assert.equal(list.selectedData().length, 0);
+    const items = ids.filter(id => id !== "d").map(id => ({ id, fresh: true }));
+    return { items, totalCount: items.length };
+  };
+  await list.setPage(params, { items: [{ id: "a" }, { id: "new" }], totalCount: 4000 });
+  assert.deepEqual(batches, [[1, 2, "b", "c"], [1, 2, "d", "e"], [1, 1, "f"]]);
+  assert.deepEqual([...list.selection.ids()], ["a", "b", "c", "e", "f"]);
+  assert.equal(list.selectedData().at(-1).fresh, true);
+});
+
+it("keeps header priority in a route roundtrip and restores old bookmarks in stored order", async () => {
+  const { list, loaded } = await routedList();
+  const sort = async (key, raw) => {
+    await list.tableChange({ type: "sort", sort: { column: { index: [key] }, map: { sort: raw } } });
+    await loaded();
+  };
+  await sort("name", "name.ascend");
+  await sort("createdOn", "createdOn.descend-name.ascend");
+  const first = list.router.url;
+  const order = () => JSON.parse(JSON.stringify(list.params().sort));
+  assert.deepEqual(order(), [{ name: "ascend" }, { createdOn: "descend" }]);
+  await list.tableChange({ type: "pi", pi: 2, ps: 10 });
+  await loaded();
+  assert.deepEqual(order(), [{ name: "ascend" }, { createdOn: "descend" }]);
+  await sort("name", "createdOn.descend");
+  await sort("name", "name.ascend-createdOn.descend");
+  assert.notEqual(list.router.url, first);
+  await list.handleRouteReload();
+  assert.deepEqual(order(), [{ createdOn: "descend" }, { name: "ascend" }]);
+  assert.equal(list.sortDirection("name"), "ascend");
+  assert.equal(list.sortDirection("createdOn"), "descend");
+  await sort("name", "");
+  assert.equal(order(), null);
+  for (const fields of [{ name: "descend" }, { createdOn: "descend", name: "ascend" }]) {
+    list.router.url = "/identity/user?sort=" + encodeURIComponent(rison.encode(fields));
+    await list.handleRouteReload();
+    assert.deepEqual(order(), Object.entries(fields).map(([key, value]) => ({ [key]: value })));
+  }
+});
+
 it("rechecks identities on refresh even when replacing a selected row keeps the same total", async () => {
   const { list } = await routedList();
   const notices = [];
@@ -440,7 +640,7 @@ it("preserves draft B and all eleven selected A records until an explicit search
     assert.equal(list.paramsForm.controls.name.dirty, true);
     assert.deepEqual(Array.from(list.selectedData(), row => row.id), ids);
   }
-  assert.equal(list.params().sort.name, "ascend");
+  assert.equal(list.params().sort[0].name, "ascend");
   list.search();
   await loaded();
   assert.equal(list.params().name, "B");
@@ -507,7 +707,7 @@ it("accepts single-sort maps and removes a cleared sort before querying page one
   for (const map of [{ createdOn: "descend" }, {}]) {
     await list.tableChange({ type: "sort", sort: { column: { index: ["createdOn"] }, map } });
   }
-  assert.deepEqual(requests, [{ pi: 1, sort: { createdOn: "descend" } }, { pi: 1, sort: {} }]);
+  assert.deepEqual(requests, [{ pi: 1, sort: [{ createdOn: "descend" }] }, { pi: 1, sort: {} }]);
 });
 
 it("keeps sort as one query value when resetting and restoring different sort fields", async () => {
@@ -521,12 +721,12 @@ it("keeps sort as one query value when resetting and restoring different sort fi
   list.navigateWithParams = params => { list.params.set(params); requests.push(JSON.parse(JSON.stringify(params))); };
   await list.tableChange({ type: "sort", sort: { column: { index: ["name"], indexKey: "name" }, map: { sort: "name.ascend" } } });
   list.reset();
-  list.params.set({ pi: 2, ps: 10, sort: { createdOn: "descend" } });
+  list.params.set({ pi: 2, ps: 10, sort: [{ createdOn: "descend" }] });
   await list.tableChange({ type: "pi", pi: 3, ps: 10 });
   assert.deepEqual(requests, [
-    { pi: 1, ps: 10, sort: { name: "ascend" } },
+    { pi: 1, ps: 10, sort: [{ name: "ascend" }] },
     { pi: 1, ps: 10, sort: null },
-    { pi: 3, ps: 10, sort: { createdOn: "descend" } },
+    { pi: 3, ps: 10, sort: [{ createdOn: "descend" }] },
   ]);
 });
 
@@ -833,6 +1033,63 @@ it("protects independent drafts on a composite page without an editor layout", a
   assert.equal(await retry, true);
 });
 
+it("guards registered modal drafts until the deciding navigation actually succeeds", async () => {
+  const events = new Subject();
+  let nav, locked = false, dirty = true, requests = 0, answer = false;
+  const router = { events, currentNavigation: () => nav, url: "/org", serializeUrl: url => url };
+  const element = { inert: false };
+  const closed = [];
+  const ref = {
+    getState: () => 0, getElement: () => element, afterClose: new Subject(),
+    close: result => closed.push(result),
+  };
+  const dialogs = { openModals: [ref, { close: () => assert.fail("ordinary prompt") }] };
+  const { canLeaveGeexForms, registerModalForm, formOptions } = load("./form-modal.ts", {
+    Router: router, NzModalService: dialogs, NzModalState: { OPEN: 0 },
+    inject: token => token, NavigationEnd, NavigationCancel, NavigationError, NavigationSkipped, filter, take,
+  });
+  assert.equal(formOptions.modalOptions.nzCloseOnNavigation, false);
+  registerModalForm(ref, {
+    dirty: () => dirty, saving: () => locked,
+    confirm: async () => { requests++; return answer; },
+  });
+  nav = { id: 1 };
+  assert.deepEqual(await Promise.all([canLeaveGeexForms(), canLeaveGeexForms()]), [false, false]);
+  assert.equal(requests, 1);
+  nav = { id: 12, trigger: "popstate", finalUrl: "/org" };
+  assert.equal(await canLeaveGeexForms(), true);
+  assert.equal(requests, 1);
+  assert.equal(element.inert, false);
+  nav = { id: 13, trigger: "popstate", finalUrl: "/org?name=a" };
+  assert.equal(await canLeaveGeexForms(), false);
+  assert.equal(requests, 2);
+  nav = { id: 2 };
+  locked = true;
+  assert.equal(await canLeaveGeexForms(), false);
+  assert.equal(requests, 2);
+  locked = false;
+  answer = true;
+  for (const Type of [NavigationCancel, NavigationError, NavigationSkipped]) {
+    nav = { id: nav.id + 1 };
+    assert.equal(await canLeaveGeexForms(), true);
+    assert.equal(element.inert, true);
+    events.next(new NavigationEnd(nav.id - 1, "/wrong", "/wrong"));
+    assert.equal(closed.length, 0);
+    events.next(new Type(nav.id, "/list", "cancel"));
+    assert.equal(element.inert, false);
+  }
+  nav = { id: 9 };
+  dirty = false;
+  assert.equal(await canLeaveGeexForms(), true);
+  events.next(new NavigationEnd(nav.id, "/other", "/other"));
+  assert.deepEqual(closed, [undefined]);
+  ref.afterClose.complete();
+  nav = { id: 10 };
+  assert.equal(await canLeaveGeexForms(), true);
+  events.next(new NavigationEnd(nav.id, "/again", "/again"));
+  assert.deepEqual(closed, [undefined]);
+});
+
 it("only skips leave confirmation for a real switch to a reusable tab", async () => {
   let navigation;
   const router = {
@@ -841,6 +1098,7 @@ it("only skips leave confirmation for a real switch to a reusable tab", async ()
     async navigateByUrl(url, extras) { navigation = { extras }; return true; },
   };
   const bindings = {
+    canLeaveGeexForms: () => true,
     Router: router, ReuseTabService: class {}, GeexTabPolicy: { key: url => url }, RouteReuseStrategy: { shouldDetach: x => x.cache },
     Injectable: () => type => type, inject: token => token, takeUntilDestroyed() {}, geexTabKey: url => url,
   };
@@ -882,6 +1140,41 @@ it("allows a newly opened editor at the last closed URL to detach while respecti
   assert.equal(service.can({ url: "/edit", reuse: "none" }), false);
   service.mode = "menu";
   assert.equal(service.can({ url: "/edit" }), false);
+});
+
+it("caches a mounted empty-path page through componentless parents and ignores inactive outlets", () => {
+  const leaf = { component: class {}, routeConfig: { path: "" }, outlet: "primary" };
+  const group = { routeConfig: { path: "user", loadChildren() {} }, outlet: "primary" };
+  const layout = { component: class {}, routeConfig: { path: "", children: [group.routeConfig] }, outlet: "primary" };
+  leaf.pathFromRoot = [{ routeConfig: null }, layout, group, leaf];
+  const outlet = { isActivated: true, activatedRoute: { snapshot: leaf } };
+  const context = { getContext: name => name === "primary" && ({
+    children: { getContext: key => key === "primary" && { outlet } },
+  }) };
+  const handle = {};
+  const { GeexReuseTabStrategy } = load("../router/geex-reuse-tab.strategy.ts", {
+    Injectable: () => type => type, PRIMARY_OUTLET: "primary", inject: () => context,
+    ReuseTabStrategy: class {
+      shouldDetach(r) { return !r.excluded; }
+      shouldAttach(r) { return !r.excluded; }
+      retrieve(r) { return r.excluded ? null : handle; }
+    },
+  });
+  const strategy = new GeexReuseTabStrategy();
+  assert.equal(strategy.shouldDetach(leaf), true);
+  outlet.isActivated = false;
+  assert.equal(strategy.shouldDetach(leaf), false);
+  assert.equal(strategy.shouldAttach(leaf), true);
+  assert.equal(strategy.retrieve(leaf), handle);
+  outlet.isActivated = true;
+  outlet.activatedRoute.snapshot = layout;
+  assert.equal(strategy.shouldDetach(leaf), false);
+  for (const invalid of [undefined, group, layout, { routeConfig: { path: "", redirectTo: "home" } },
+    { ...leaf, outlet: "other" }, { ...leaf, excluded: true }]) {
+    assert.equal(strategy.shouldDetach(invalid), false);
+    assert.equal(strategy.shouldAttach(invalid), false);
+    assert.equal(strategy.retrieve(invalid), null);
+  }
 });
 
 it("retains an editor if either navigation fails or a different editor takes its place", async () => {
@@ -1240,6 +1533,23 @@ it("exports the checked rows across pages without adding later selections while 
   assert.deepEqual(JSON.parse(JSON.stringify(saved)), [
     { filename: "Tasks.xlsx", sheets: [{ data: [["ID"], ["001"], ["002"]] }] },
   ]);
+});
+
+it("clears removed item counts on the next read, filter change, clear and select all", async () => {
+  for (const action of ["read", "filter", "clear", "all"]) {
+    const { layout } = createListLayout();
+    const s = layout.selection();
+    const rows = [{ id: "a" }, { id: "b" }];
+    s.apply({ name: "old" });
+    s.check(rows, rows);
+    await s.refreshPage(rows.slice(1), 1, 1, 10);
+    assert.match(layout.selectionMessageText, /已选择 1 项.*移除 1 条/);
+    if (action === "read") await s.refreshPage(rows.slice(1), 1, 1, 10);
+    if (action === "filter") s.apply({ name: "new" });
+    if (action === "clear") s.clear();
+    if (action === "all") await s.selectAll(rows, 2, 10);
+    assert.doesNotMatch(layout.selectionMessageText, /移除/);
+  }
 });
 
 it("adds a single centered checkbox column and reads the active dictionary", () => {

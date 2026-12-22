@@ -39,19 +39,18 @@ namespace Geex.Extensions.Identity.Core.Entities
         {
             ValidatePermissions(request.AllowedPermissions);
             uow.Attach(this);
-            if (request.AllowedPermissions.HasValue) SetPermissions(request.AllowedPermissions.Value!);
+            if (request.AllowedPermissions.HasValue) SetLifecyclePermissions(request.AllowedPermissions.Value!);
             if (request.IsDefault == true) MakeDefault();
         }
 
         public Role(string code) : this(code, code) { }
 
-        public Role(string roleCode, string roleName, bool isStatic = false, bool isDefault = false) : this()
+        public Role(string roleCode, string roleName, bool isStatic = false) : this()
         {
             EnsureIdentity(roleCode, roleName);
             this.Code = roleCode;
             this.Name = roleName;
             this.IsStatic = isStatic;
-            this.IsDefault = isDefault;
         }
 
         public IQueryable<IUser> Users => LazyQuery(() => Users);
@@ -84,9 +83,13 @@ namespace Geex.Extensions.Identity.Core.Entities
                 throw new BusinessException(GeexExceptionType.ValidationFailed, message: "请选择权限, 清空授权请传空数组.");
         }
 
-        private void SetPermissions(List<AppPermission> permissions) => Uow.GetEnforcer().SetPermissions(new AuthorizeRequest
+        // Creation and deletion own the whole role, with no separate permission review.
+        private void SetLifecyclePermissions(List<AppPermission> permissions) =>
+            SetPermissions(permissions, Uow.GetEnforcer().ReadRoleGrants(Id).Revision);
+
+        private void SetPermissions(List<AppPermission> permissions, string? revision) => Uow.GetEnforcer().SetPermissions(new AuthorizeRequest
         {
-            AuthorizeTargetType = AuthorizeTargetType.Role, Target = Id, AllowedPermissions = permissions
+            AuthorizeTargetType = AuthorizeTargetType.Role, Target = Id, AllowedPermissions = permissions, PermissionRevision = revision
         });
 
         // MongoDB 的唯一索引区分空串和 null, 宿主角色统一写入空串.
@@ -107,12 +110,7 @@ namespace Geex.Extensions.Identity.Core.Entities
             }
         } = true;
 
-        public void MakeDefault()
-        {
-            var defaults = Uow.Query<Role>().InTenant(TenantCode).Where(x => x.IsDefault && x.Id != Id);
-            foreach (var previous in defaults) previous.IsDefault = false;
-            IsDefault = true;
-        }
+        public void MakeDefault() => DefaultRoleSelection.Select(Uow, this, true);
 
         public override async Task<long> DeleteAsync(CancellationToken cancellation = default)
         {
@@ -122,7 +120,8 @@ namespace Geex.Extensions.Identity.Core.Entities
             if (DbContext.SupportTransaction && !DbContext.Session.IsInTransaction) DbContext.Session.StartTransaction();
             if (Uow.Query<IUser>().InTenant(TenantCode).Any(x => x.RoleIds.Contains(Id)) || Users.Any())
                 throw new BusinessException(GeexExceptionType.ValidationFailed, message: "角色仍有成员, 请先移除成员.");
-            SetPermissions([]);
+            DefaultRoleSelection.Select(Uow, this, false);
+            SetLifecyclePermissions([]);
             return await base.DeleteAsync(cancellation);
         }
 
@@ -139,13 +138,13 @@ namespace Geex.Extensions.Identity.Core.Entities
                 throw new BusinessException(GeexExceptionType.ValidationFailed, message: "角色状态不能为空.");
 
             ValidatePermissions(request.AllowedPermissions);
+            if (request.AllowedPermissions.HasValue) SetPermissions(request.AllowedPermissions.Value!, request.PermissionRevision);
             if (request.Name.HasValue) Name = request.Name.Value!;
             if (request.Code.HasValue) Code = request.Code.Value!;
             if (request.Description.HasValue) Description = request.Description.Value;
             if (request.IsDefault is { HasValue: true, Value: true }) MakeDefault();
-            else if (request.IsDefault.HasValue) IsDefault = false;
+            else if (request.IsDefault.HasValue) DefaultRoleSelection.Select(Uow, this, false);
             if (request.IsEnabled is { HasValue: true, Value: bool isEnabled }) IsEnabled = isEnabled;
-            if (request.AllowedPermissions.HasValue) SetPermissions(request.AllowedPermissions.Value!);
         }
 
         internal void CopyPermissionsFrom(IRole fromRole) =>

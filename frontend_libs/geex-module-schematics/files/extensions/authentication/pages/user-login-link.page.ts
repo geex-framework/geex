@@ -5,9 +5,8 @@ import { NzMessageService } from "ng-zorro-antd/message";
 import { NzTabChangeEvent } from "ng-zorro-antd/tabs";
 import { CaptchaPurpose, PasswordLoginCaptcha, SmsCaptcha } from "@geexcode/geex-extensions-captcha";
 import { geex, GEEX_I18N, rison, GeexMutation, passwordDigest } from "@geexcode/geex-angular";
-import { ModalHelper } from "@delon/theme";
 import { SharedModule } from "@/shared/shared.module";
-import { TenantSwitcherComponent } from "@/modules/multi-tenant/components/tenant-switcher/tenant-switcher.component";
+import { TenantSelectionComponent } from "../shared/tenant-selection.component";
 import { authenticate } from "../graphql/operations.gql";
 
 @Component({
@@ -15,13 +14,12 @@ import { authenticate } from "../graphql/operations.gql";
   templateUrl: "./user-login-link.page.html",
   styleUrls: ["./user-login-link.page.scss"],
   standalone: true,
-  imports: [SharedModule],
+  imports: [SharedModule, TenantSelectionComponent],
   encapsulation: ViewEncapsulation.None,
 })
 export class UserLoginLinkPage implements OnInit {
   readonly I18N = inject(GEEX_I18N);
   geex = geex;
-  readonly tenant$ = geex.multiTenant.current;
   userLoginLinkToken = "";
   displayName = "";
   private returnUrl = "/";
@@ -32,7 +30,6 @@ export class UserLoginLinkPage implements OnInit {
   private readonly route = inject(ActivatedRoute);
   private readonly router = inject(Router);
   private readonly msg = inject(NzMessageService);
-  private readonly modalHelper = inject(ModalHelper);
   private readonly fb = inject(FormBuilder).nonNullable;
   readonly linkForm = this.fb.group({
     userName: ["", [Validators.required]],
@@ -73,10 +70,6 @@ export class UserLoginLinkPage implements OnInit {
     this.error = "";
   }
 
-  async showTenantSwitcher() {
-    const modal = this.modalHelper.create(TenantSwitcherComponent, {}, TenantSwitcherComponent.formOptions);
-    await modal.firstValuePromise();
-  }
 
   async linkExisting(): Promise<void> {
     const captchaKey = this.imageCaptcha.key();
@@ -127,6 +120,7 @@ export class UserLoginLinkPage implements OnInit {
   }
 
   async getCaptcha(): Promise<void> {
+    if (geex.multiTenant && !geex.multiTenant.ready()) return;
     const phone = this.registerForm.controls.phoneNumber;
     if (phone.invalid) {
       this.msg.warning(this.I18N.Authentication.register.validation.phoneInvalid);
@@ -136,6 +130,7 @@ export class UserLoginLinkPage implements OnInit {
   }
 
   async registerAndLink(): Promise<void> {
+    if (geex.multiTenant && !geex.multiTenant.ready()) return;
     if (this.submitting() || this.sms.pending()) return;
     const { phoneNumber, captcha } = this.registerForm.getRawValue();
     const captchaKey = this.sms.key();

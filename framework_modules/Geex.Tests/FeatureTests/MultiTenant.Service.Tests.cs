@@ -1,3 +1,5 @@
+using Geex.Extensions.Authorization;
+using Geex.Extensions.Identity.Core.Entities;
 using Geex.Extensions.Requests.MultiTenant;
 using Microsoft.Extensions.DependencyInjection;
 using Shouldly;
@@ -56,8 +58,13 @@ namespace Geex.Tests.FeatureTests
             var second = secondScope.ServiceProvider.GetRequiredService<IUnitOfWork>();
 
             first.Create(new CreateTenantRequest { Code = code, Name = "First" });
-            second.Create(new CreateTenantRequest { Code = code, Name = "Second" });
+            var candidate = second.Create(new CreateTenantRequest { Code = code, Name = "Second" });
+            using var tenant = secondScope.ServiceProvider.GetRequiredService<ICurrentTenant>().Change(code);
+            var admin = second.Query<Role>().Single(x => x.TenantCode == code && x.Code == Role.AdminCode);
+            var preview = second.GetEnforcer().ReadRoleGrants(admin.Id);
             await first.SaveChanges();
+            second.Query<Tenant>().Where(x => x.Code == code).ToList().Single().Id.ShouldBe(candidate.Id);
+            second.GetEnforcer().ReadRoleGrants(admin.Id).Revision.ShouldBe(preview.Revision);
             var error = await Should.ThrowAsync<BusinessException>(async () => await second.SaveChanges());
             error.Message.ShouldContain("租户编码已存在");
 

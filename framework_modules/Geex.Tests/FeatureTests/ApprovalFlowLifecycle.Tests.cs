@@ -700,6 +700,9 @@ public sealed partial class ApprovalFlowLifecycleTests(ApprovalFlowLifecycleFact
         using var visibility = persisted.DbContext.DisableAllDataFilters();
         var previous = persisted.Query<ApprovalFlow>().Single(x => x.Id == setup.FlowId);
         Assert.Equal(ApprovalFlowStatus.Closed, previous.Status);
+        Assert.Equal(ApproveStatus.Default, previous.AssociatedEntitySummary!.ApproveStatus);
+        Assert.Equal(ApproveStatus.Submitted, persisted.Query<ApprovalFlow>()
+            .Single(x => x.Id == replacementId).AssociatedEntitySummary!.ApproveStatus);
         Assert.Equal(archived, previous.ArchivedAt);
         Assert.Equal(replacementId, previous.ReplacedByFlowId);
         Assert.Equal(replacementId, new ApprovalFlowQuery(persisted)

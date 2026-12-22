@@ -182,7 +182,7 @@ export class GeexHttpInterceptor implements HttpInterceptor {
 
     if (this.shouldAttachTenant()) {
       try {
-        const tenantCode = geex.multiTenant.current()?.code;
+        const tenantCode = geex.multiTenant.selection?.().code ?? geex.multiTenant.current()?.code;
         if (tenantCode && !headers?.has("__tenant")) {
           reqHeader["__tenant"] = tenantCode;
         }

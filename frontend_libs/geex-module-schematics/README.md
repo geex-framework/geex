@@ -84,9 +84,13 @@ Favorites contributes translations for the shared favorites components in the pe
 
 在已安装管理端依赖的 Geex 工程中, 把下列契约保存为工程根目录的 `contracts/inventory.json`. 将 `Acme` 换成 `server/Acme.Core` 对应的项目命名空间. 每个契约描述一个模块及其根实体. 模块名和实体名转为小驼峰后应能用作 TypeScript 变量. 实体名应避开生成的成员名, 如 `Edit`. 筛选字段应避开列表的分页和排序参数 `Pi`/`Ps`/`Sort`. 列表展示字段应避开 Delon `STData` 的行状态和样式字段 `Checked`/`Disabled`/`Expand`/`ShowExpand`/`ClassName`. 例如业务字段 `Sort` 可以设置 `filter: false` 并在列表展示. 当名称冲突时, 生成器在写入前报告冲突位置.
 
-同一宿主中的业务模块共享 GraphQL 操作名. 例如 `Inventory` 已用 `Product` 生成 `product`/`productById`/`createProduct`/`editProduct`, 则 `Catalog` 应使用不同的根实体名, 如 `CatalogItem`. 生成前和 `geex check` 都会对照 `.geex/business` 检查重名操作. 生成器还会在预演和写入前检查 `client/admin/ClientApp/src` 下的 `.gql`/`.graphql` 文件. 若操作或片段与宿主中的同类名称冲突, 则生成器应报告冲突名称和来源文件, 保留原有注册表和业务文件.
+同一宿主中的业务模块共享 GraphQL 操作名. 例如 `Inventory` 已用 `Product` 生成 `product`/`productById`/`createProduct`/`editProduct`, 则 `Catalog` 应使用不同的根实体名, 如 `CatalogItem`. 生成前和 `geex check` 都会对照 `.geex/business` 检查重名操作和类型. 生成器还会在预演和写入前检查 `client/admin/ClientApp/src` 下的 `.gql`/`.graphql` 文件. 若操作或片段与宿主中的同类名称冲突, 则生成器应报告冲突名称和来源文件, 保留原有注册表和业务文件.
 
 请求字段应避开 C# record 自动生成的成员名 `Clone`/`EqualityContract`/`Equals`/`GetHashCode`/`PrintMembers`/`ToString`. 字段也不能与包含它的请求类型同名. 例如 `Product` 的 `EditProductRequest` 字段只有在 `edit: "omit"` 时才可使用. 首次生成和追加字段都在写入前检查冲突.
+
+使用与生成前服务端和模块配置一致的完整 GraphQL Schema. `generate` 默认读取管理端 `.graphqlrc.yml` 中的服务地址. 若该地址与当前宿主不一致或服务未启动, 则开发者应通过 `--schema` 指定该版本导出的服务端 SDL 或可查询的宿主 URL. `generate` 的相对路径以工程根目录为基准. 示例使用已导出的 `contracts/host.graphql`.
+
+预演和写入共用检查. 生成器应核对宿主查询/变更字段及实体/分页/输入/权限类型, 包括外部 SDK 使用的字段. 例如, 已启用支付时 `Payment` 会占用 `Query.payment`/`Mutation.createPayment`/`CreatePaymentRequest` 等名称, 可将业务实体命名为 `CustomerPayment`. 当追加字段时, 生成器应核对现有业务清单/工程引用/模块登记和旧操作在原 Schema 上的归属. 若无法读取 Schema 或发现异主重名, 则生成器应在写入前终止. 修改源契约的 `entity` 或 `module` 后重新预演.
 
 字符串筛选支持普通文本直链. 在已有列表的 `routeParamsMappings` 中, 默认值为空字符串时保留 `default: ""`. 若要区分缺省和空字符串, 则按生成页的写法配置 `code: { position: "queryParams", default: null, type: "string" }`. 例如 `?code=00123` 保留前导零, 省略 `code` 时不筛选. 布尔值和数值沿用原有类型.
 
@@ -104,8 +108,8 @@ Favorites contributes translations for the shared favorites components in the pe
 ```
 
 ```powershell
-pnpm --dir client/admin/ClientApp geex generate contracts/inventory.json --dry-run
-pnpm --dir client/admin/ClientApp geex generate contracts/inventory.json
+pnpm --dir client/admin/ClientApp geex generate contracts/inventory.json --schema contracts/host.graphql --dry-run
+pnpm --dir client/admin/ClientApp geex generate contracts/inventory.json --schema contracts/host.graphql
 ```
 
 首次生成时, CLI 注册 Core 工程引用和模块依赖, 写入实体及 Convention/创建和编辑请求/分页与详情查询/Mutation/权限, 并在管理端注册列表菜单/路由/操作文档和中英文文案. 在目标宿主启动后运行 `pnpm --dir client/admin/ClientApp exec geex check --write`, 再编译管理端. 列表/详情使用查询权限, 新建和编辑使用对应的独立权限. 模块语言包的 `permissionLabels` 向角色授权树提供组名和操作名, 键与 Schema 的 `AppPermission` 对应. 附加业务动作由项目按业务语义实现.
@@ -139,6 +143,6 @@ pnpm --dir client/admin/ClientApp geex generate contracts/inventory.json
 
 首次编辑提交详情加载时的 `revision`. 创建和编辑的响应可能早于事务提交, 其中的版本可能为空或仍是旧值. 写入成功后页面保留返回的记录和 ID. 只有留在同一页再次提交有效差量时, 才按 ID 跳过缓存读取最新详情. 若记录与上次写入返回的详情在版本以外的字段上保持一致, 页面才使用回读的版本继续编辑. 正常保存并退出无需额外查询权限.
 
-若回读失败/记录不存在/版本为空, 则页面保留表单输入并停止提交. 核实查询权限和记录状态后可在当前页重试. 若回读的字段已变化或服务端返回 HTTP 409, 则页面保留输入并提示冲突. 选择"暂不刷新"保留输入, 选择"刷新数据"后重新查询. 查询成功后核对最新记录并重新填写. 升级已有编辑页时, 同步更新 `@geexcode/geex-angular` 和生成器. 在生成页的 `revisionFor` 和编辑失败分支沿用 `mutation.confirmRefresh()`, 仅在确认后重建当前记录的表单. 审批模块的两个表单保存操作都要重新生成带流程 `revision` 的操作类型.
+若回读失败/记录不存在/版本为空, 则页面应保留输入并停止提交. 若回读发现字段已变化或收到并发冲突, 则编辑页应使用 `editConflict.reject` 登记当前表单并提示刷新. 当用户选择"暂不刷新"时, 页面应保留草稿和独立刷新入口. 当用户再次保存旧稿时, `editConflict.retry` 应只进入刷新流程. 当确认刷新且回读同一记录成功时, 页面应重建表单供重新填写. 已生成页面需同步更新 `@geexcode/geex-angular` 和生成器, 并在布局绑定 `[conflict]="editConflict"`. 审批模块的两个表单保存操作都要重新生成带流程 `revision` 的操作类型.
 
 已生成模块的 `pages/edit.page.ts` 在字段区段外由项目维护. 升级时对照新生成的页面, 在 `showRecord` 标记待回读的版本. 在编辑分支中先检查差量, 再调用 `revisionFor`, 用同一份差量和 `id`/`revision` 组装请求. 其他带版本的业务动作仍按各自的契约调用 `revisionFor`. 生成器不会为已有集合补写版本值.

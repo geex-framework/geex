@@ -58,6 +58,7 @@ export interface User {
 export interface IdentityModule extends GeexModule<{
   orgs: Signal<Org[]>;
   userOwnedOrgs: Signal<Org[]>;
+  refreshAfterOrgSave(saved: Pick<Org, "id" | "code" | "name">): Promise<void>;
 }> {}
 
 /** Authentication module dependency shape; kept structural to avoid depending on `@geexcode/geex-extensions-authentication`. */

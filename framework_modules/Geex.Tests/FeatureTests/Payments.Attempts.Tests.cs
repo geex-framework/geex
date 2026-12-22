@@ -34,7 +34,7 @@ public partial class PaymentsLifecycleTests
     public async Task RefundReplayPreservesPendingSettlement(bool succeeded, bool commit)
     {
         var (clientSn, requestNo) = await Reserve();
-        var request = new CreatePaymentRefundRequest { ClientSn = clientSn, RefundRequestNo = requestNo, Amount = 7m };
+        var request = new CreatePaymentRefundRequest { ClientSn = clientSn, Revision = (await Read(clientSn)).Revision, RefundRequestNo = requestNo, Amount = 7m };
         var expected = succeeded ? PaymentRefundStatusEnum.Succeeded : PaymentRefundStatusEnum.Failed;
         var channel = new Channel { RefundState = expected };
         using var scope = ScopedService.CreateScope();
@@ -72,7 +72,7 @@ public partial class PaymentsLifecycleTests
     public async Task NewRefundWaitsForPaymentCommitWithoutConsumingTheRequest(bool intermediateSave)
     {
         var (clientSn, requestNo) = await Reserve();
-        var original = new CreatePaymentRefundRequest { ClientSn = clientSn, RefundRequestNo = requestNo, Amount = 7m };
+        var original = new CreatePaymentRefundRequest { ClientSn = clientSn, Revision = (await Read(clientSn)).Revision, RefundRequestNo = requestNo, Amount = 7m };
         var next = original with { RefundRequestNo = NextNo(), Amount = 2m };
         var channel = new Channel { RefundState = PaymentRefundStatusEnum.Succeeded };
         using var scope = ScopedService.CreateScope();
@@ -99,6 +99,7 @@ public partial class PaymentsLifecycleTests
 
         if (intermediateSave) await work.DbContext.CommitExplicitTransaction();
         else await work.SaveChanges();
+        next = next with { Revision = (await Read(clientSn)).Revision };
         var accepted = await handler.Handle(next, default);
         accepted.Status.ShouldBe(PaymentRefundStatusEnum.Processing);
         channel.Refunds.ShouldBe(1);
@@ -121,7 +122,7 @@ public partial class PaymentsLifecycleTests
     public async Task RefundReplayChecksLocalChangesAgainstTheCommittedRevision(bool pending)
     {
         var (clientSn, requestNo) = await Reserve();
-        var request = new CreatePaymentRefundRequest { ClientSn = clientSn, RefundRequestNo = requestNo, Amount = 7m };
+        var request = new CreatePaymentRefundRequest { ClientSn = clientSn, Revision = (await Read(clientSn)).Revision, RefundRequestNo = requestNo, Amount = 7m };
         using var scope = ScopedService.CreateScope();
         var channel = new Channel();
         var handler = WithChannel(scope, channel);
@@ -167,7 +168,7 @@ public partial class PaymentsLifecycleTests
         other.MarkRevisionChanged();
         var lookup = new GetPaymentRequest(clientSn);
         (await work.Request(lookup))!.ReservedRefundAmount.ShouldBe(0m);
-        var request = new CreatePaymentRefundRequest { ClientSn = clientSn, RefundRequestNo = NextNo(), Amount = 7m };
+        var request = new CreatePaymentRefundRequest { ClientSn = clientSn, Revision = (await Read(clientSn)).Revision, RefundRequestNo = NextNo(), Amount = 7m };
         await Should.ThrowAsync<TimeoutException>(() => handler.Handle(request, default));
         (await work.Request(lookup))!.ReservedRefundAmount.ShouldBe(7m);
         (await handler.Handle(request, default)).Status.ShouldBe(PaymentRefundStatusEnum.Processing);
@@ -196,7 +197,7 @@ public partial class PaymentsLifecycleTests
         var variables = new
         {
             sync = new { refundRequestNo, expectedId = id },
-            retry = new { refundRequestNo, clientSn, amount = 7m }
+            retry = new { refundRequestNo, clientSn, revision = (await Read(clientSn)).Revision, amount = 7m }
         };
         async Task Check(string status, decimal reserved, decimal refunded)
         {
@@ -267,7 +268,7 @@ public partial class PaymentsLifecycleTests
 
         // 失败后另一个退款可以占用原额度, 迟到回执不能借用这笔占额.
         if (!succeeded)
-            await Refund(new CreatePaymentRefundRequest { ClientSn = clientSn, RefundRequestNo = NextNo(), Amount = 7m }, new Channel());
+            await Refund(new CreatePaymentRefundRequest { ClientSn = clientSn, Revision = (await Read(clientSn)).Revision, RefundRequestNo = NextNo(), Amount = 7m }, new Channel());
 
         var before = (Payment)(await Read(clientSn));
         var error = await Record.ExceptionAsync(() => sync
@@ -302,7 +303,7 @@ public partial class PaymentsLifecycleTests
         using var scope = ScopedService.CreateScope();
         var work = scope.ServiceProvider.GetRequiredService<IUnitOfWork>();
         var stale = (Payment)(await work.Request(new GetPaymentRequest(clientSn)))!;
-        await Refund(new CreatePaymentRefundRequest { ClientSn = clientSn, RefundRequestNo = NextNo(), Amount = 2m }, new Channel());
+        await Refund(new CreatePaymentRefundRequest { ClientSn = clientSn, Revision = (await Read(clientSn)).Revision, RefundRequestNo = NextNo(), Amount = 2m }, new Channel());
 
         var conflict = await Should.ThrowAsync<RevisionConflictException>(() =>
             work.Request(new CompletePaymentRefundRequest(requestNo, "late", PaymentRefundStatusEnum.Failed, clientSn)));
@@ -422,7 +423,7 @@ public partial class PaymentsLifecycleTests
             var clientSn = (await Start(Charge(), new Channel(), code)).Payment.ClientSn;
             using var receipt = await client.PostAsJsonAsync(paymentUrl.PathAndQuery, new { clientSn, transactionId = "paid" });
             receipt.StatusCode.ShouldBe(HttpStatusCode.OK);
-            await Refund(new CreatePaymentRefundRequest { ClientSn = clientSn, Amount = 4m, RefundRequestNo = refundRequestNo }, new Channel(), code);
+            await Refund(new CreatePaymentRefundRequest { ClientSn = clientSn, Revision = (await Read(clientSn, code)).Revision, Amount = 4m, RefundRequestNo = refundRequestNo }, new Channel(), code);
             return (clientSn, refundUrl.PathAndQuery, code);
         }
         var one = await Prepare($"a +&{NextNo()}");
@@ -539,7 +540,7 @@ public partial class PaymentsLifecycleTests
         await collection.UpdateOneAsync(x => x.ClientSn == clientSn, missing
             ? Builders<Payment>.Update.Unset(x => x.TenantCode)
             : Builders<Payment>.Update.Set(x => x.TenantCode, null!));
-        var request = new CreatePaymentRefundRequest { ClientSn = clientSn, RefundRequestNo = NextNo(), Amount = 3m };
+        var request = new CreatePaymentRefundRequest { ClientSn = clientSn, Revision = (await Read(clientSn)).Revision, RefundRequestNo = NextNo(), Amount = 3m };
         var channel = new Channel();
         await Should.ThrowAsync<BusinessException>(() => Refund(request, channel, NextNo()));
         var first = await Refund(request, channel);
@@ -556,10 +557,10 @@ public partial class PaymentsLifecycleTests
         var tenant = NextNo();
         var hostSn = await Paid();
         var otherSn = await Paid(tenant);
-        var request = new CreatePaymentRefundRequest { ClientSn = hostSn, RefundRequestNo = NextNo(), Amount = 3m };
+        var request = new CreatePaymentRefundRequest { ClientSn = hostSn, Revision = (await Read(hostSn)).Revision, RefundRequestNo = NextNo(), Amount = 3m };
         var channel = new Channel();
         var host = await Refund(request, channel);
-        var other = await Refund(request with { ClientSn = otherSn }, channel, tenant);
+        var other = await Refund(request with { ClientSn = otherSn, Revision = (await Read(otherSn, tenant)).Revision }, channel, tenant);
         using var scope = ScopedService.CreateScope();
         var work = scope.ServiceProvider.GetRequiredService<IUnitOfWork>();
         var collection = work.DbContext.Collection<PaymentRefund>();
@@ -644,9 +645,9 @@ public partial class PaymentsLifecycleTests
         var first = await Paid();
         var second = await Paid();
         var channel = new Channel();
-        var request = new CreatePaymentRefundRequest { ClientSn = first, RefundRequestNo = NextNo(), Amount = 3m };
+        var request = new CreatePaymentRefundRequest { ClientSn = first, Revision = (await Read(first)).Revision, RefundRequestNo = NextNo(), Amount = 3m };
         await Refund(request, channel);
-        var legacy = await Refund(request with { ClientSn = second, RefundRequestNo = NextNo() }, channel);
+        var legacy = await Refund(request with { ClientSn = second, Revision = (await Read(second)).Revision, RefundRequestNo = NextNo() }, channel);
         using var scope = ScopedService.CreateScope();
         var work = scope.ServiceProvider.GetRequiredService<IUnitOfWork>();
         var refunds = work.DbContext.Collection<PaymentRefund>();
@@ -672,10 +673,10 @@ public partial class PaymentsLifecycleTests
         var second = await Paid(secondTenant, request);
         first.ShouldNotBe(second);
         var channel = new Channel();
-        var refund = new CreatePaymentRefundRequest { ClientSn = first, RefundRequestNo = NextNo(), Amount = 3m };
+        var refund = new CreatePaymentRefundRequest { ClientSn = first, Revision = (await Read(first, firstTenant)).Revision, RefundRequestNo = NextNo(), Amount = 3m };
         await Refund(refund, channel, firstTenant);
         await Should.ThrowAsync<BusinessException>(() => Refund(refund, channel, secondTenant));
-        await Refund(refund with { ClientSn = second }, channel, secondTenant);
+        await Refund(refund with { ClientSn = second, Revision = (await Read(second, secondTenant)).Revision }, channel, secondTenant);
         channel.Refunds.ShouldBe(2);
     }
 
@@ -696,7 +697,7 @@ public partial class PaymentsLifecycleTests
     public async Task MissingRefundProviderDoesNotConsumeTheRequestOrReserveFunds()
     {
         var clientSn = await Paid();
-        var request = new CreatePaymentRefundRequest { ClientSn = clientSn, RefundRequestNo = NextNo(), Amount = 7m };
+        var request = new CreatePaymentRefundRequest { ClientSn = clientSn, Revision = (await Read(clientSn)).Revision, RefundRequestNo = NextNo(), Amount = 7m };
         using var scope = ScopedService.CreateScope();
         var handler = ActivatorUtilities.CreateInstance<PaymentHandler>(scope.ServiceProvider, (IEnumerable<IPaymentProvider>)Array.Empty<IPaymentProvider>());
         var error = await Should.ThrowAsync<BusinessException>(() => handler.Handle(request, default));
@@ -726,7 +727,7 @@ public partial class PaymentsLifecycleTests
             await work.Request(new CompletePaymentRequest(clientSn, "tx"));
             await work.SaveChanges();
         }
-        var refund = new CreatePaymentRefundRequest { ClientSn = clientSn, Amount = 6m, RefundRequestNo = NextNo() };
+        var refund = new CreatePaymentRefundRequest { ClientSn = clientSn, Revision = (await Read(clientSn)).Revision, Amount = 6m, RefundRequestNo = NextNo() };
         var refunds = await Task.WhenAll(Enumerable.Range(0, 5).Select(_ => Task.Run(() => Refund(refund, channel))));
         refunds.Select(x => x.Id).Distinct().Count().ShouldBe(1);
         await Should.ThrowAsync<BusinessException>(() => Refund(refund with { Amount = 1m }, channel));
@@ -735,11 +736,50 @@ public partial class PaymentsLifecycleTests
     }
 
     [Fact]
+    public async Task ReviewedRefundRejectsAnEarlierBalanceAcrossRequestsButReplaysTheAcceptedNumber()
+    {
+        var clientSn = await Paid(request: Charge() with { Amount = 8m });
+        var channel = new Channel();
+        var request = new CreatePaymentRefundRequest
+        {
+            ClientSn = clientSn, Amount = 2m, RefundRequestNo = NextNo(), Revision = (await Read(clientSn)).Revision
+        };
+        var first = await Refund(request, channel);
+        var second = request with { RefundRequestNo = NextNo() };
+        var conflict = await Should.ThrowAsync<BusinessException>(() => Refund(second, channel));
+        conflict.ExceptionCode.ShouldBe(GeexExceptionType.Conflict.Value);
+        using var client = SuperAdminClient;
+        var (summary, _) = await client.PostGqlRequest("""
+            query($sn: String!) {
+                payment(clientSn: $sn) { revision remainingRefundableAmount reservedRefundAmount }
+                paymentRefunds(filter: { clientSn: { eq: $sn } }, take: 10) {
+                    totalCount items { id amount }
+                }
+            }
+            """, new { sn = clientSn });
+        var data = summary["data"]!;
+        var latest = data["payment"]!;
+        latest["reservedRefundAmount"]!.GetValue<decimal>().ShouldBe(2m);
+        latest["remainingRefundableAmount"]!.GetValue<decimal>().ShouldBe(6m);
+        data["paymentRefunds"]!["totalCount"]!.GetValue<int>().ShouldBe(1);
+        var only = data["paymentRefunds"]!["items"]!.AsArray().Single()!;
+        only["id"]!.GetValue<string>().ShouldBe(first.Id);
+        only["amount"]!.GetValue<decimal>().ShouldBe(2m);
+        channel.Refunds.ShouldBe(1);
+        var confirmed = second with { Revision = latest["revision"]!.GetValue<string>() };
+        var retried = await Refund(confirmed, channel);
+        retried.Id.ShouldNotBe(first.Id);
+        (await Refund(confirmed, channel)).Id.ShouldBe(retried.Id);
+        (await Read(clientSn)).ReservedRefundAmount.ShouldBe(4m);
+        channel.Refunds.ShouldBe(2);
+    }
+
+    [Fact]
     public async Task ConcurrentRefundMustBeReviewedEvenWhenBothAmountsWouldFit()
     {
         var clientSn = await Paid();
         var winner = new Channel();
-        var request = new CreatePaymentRefundRequest { ClientSn = clientSn, RefundRequestNo = NextNo(), Amount = 2m };
+        var request = new CreatePaymentRefundRequest { ClientSn = clientSn, Revision = (await Read(clientSn)).Revision, RefundRequestNo = NextNo(), Amount = 2m };
         var competing = request with { RefundRequestNo = NextNo() };
         var second = new Channel { BeforeReserve = () => Refund(competing, winner) };
 
@@ -748,7 +788,7 @@ public partial class PaymentsLifecycleTests
         winner.Refunds.ShouldBe(1);
         second.Refunds.ShouldBe(0);
         (await Read(clientSn)).RemainingRefundableAmount.ShouldBe(8m);
-        await Refund(request, winner);
+        await Refund(request with { Revision = (await Read(clientSn)).Revision }, winner);
         winner.Refunds.ShouldBe(2);
         (await Read(clientSn)).RemainingRefundableAmount.ShouldBe(6m);
     }
@@ -758,7 +798,7 @@ public partial class PaymentsLifecycleTests
     {
         var clientSn = await Paid();
         var channel = new Channel();
-        var request = new CreatePaymentRefundRequest { ClientSn = clientSn, RefundRequestNo = NextNo(), Amount = 7m };
+        var request = new CreatePaymentRefundRequest { ClientSn = clientSn, Revision = (await Read(clientSn)).Revision, RefundRequestNo = NextNo(), Amount = 7m };
         await Refund(request, channel);
         var conflict = await Should.ThrowAsync<BusinessException>(() => Refund(request with { RefundRequestNo = NextNo() }, channel));
         conflict.ExceptionCode.ShouldBe(GeexExceptionType.Conflict.Value);
@@ -775,7 +815,7 @@ public partial class PaymentsLifecycleTests
         {
             try
             {
-                await Refund(new CreatePaymentRefundRequest { ClientSn = clientSn, Amount = 7m, RefundRequestNo = NextNo() }, channel);
+                await Refund(new CreatePaymentRefundRequest { ClientSn = clientSn, Revision = (await Read(clientSn)).Revision, Amount = 7m, RefundRequestNo = NextNo() }, channel);
                 return true;
             }
             catch (BusinessException ex)
@@ -807,7 +847,7 @@ public partial class PaymentsLifecycleTests
         channel.Charges.ShouldBe(1);
 
         var clientSn = await Paid();
-        var refund = new CreatePaymentRefundRequest { ClientSn = clientSn, Amount = 6m, RefundRequestNo = NextNo() };
+        var refund = new CreatePaymentRefundRequest { ClientSn = clientSn, Revision = (await Read(clientSn)).Revision, Amount = 6m, RefundRequestNo = NextNo() };
         await Should.ThrowAsync<TimeoutException>(() => Refund(refund, channel));
         (await Refund(refund, channel)).Status.ShouldBe(PaymentRefundStatusEnum.Processing);
         (await Read(clientSn)).RemainingRefundableAmount.ShouldBe(4m);
@@ -819,12 +859,12 @@ public partial class PaymentsLifecycleTests
     {
         var clientSn = await Paid();
         var channel = new Channel { InitialRefundState = PaymentRefundStatusEnum.Failed };
-        var refund = new CreatePaymentRefundRequest { ClientSn = clientSn, Amount = 10m, RefundRequestNo = NextNo() };
+        var refund = new CreatePaymentRefundRequest { ClientSn = clientSn, Revision = (await Read(clientSn)).Revision, Amount = 10m, RefundRequestNo = NextNo() };
         (await Refund(refund, channel)).Status.ShouldBe(PaymentRefundStatusEnum.Failed);
         (await Refund(refund, channel)).Status.ShouldBe(PaymentRefundStatusEnum.Failed);
         channel.Refunds.ShouldBe(1);
         (await Read(clientSn)).RemainingRefundableAmount.ShouldBe(10m);
-        await Refund(refund with { RefundRequestNo = NextNo() }, new Channel { InitialRefundState = PaymentRefundStatusEnum.Succeeded });
+        await Refund(refund with { RefundRequestNo = NextNo(), Revision = (await Read(clientSn)).Revision }, new Channel { InitialRefundState = PaymentRefundStatusEnum.Succeeded });
         var payment = await Read(clientSn);
         payment.RefundedAmount.ShouldBe(10m);
         payment.ReservedRefundAmount.ShouldBe(0m);

@@ -1,5 +1,5 @@
 import { geex, EditLoadErrorComponent, EditPageLayoutComponent, RoutedEditComponent, type RouteParamsMappings } from "@geexcode/geex-angular";
-import { Component, signal } from "@angular/core";
+import { Component, DestroyRef, inject, signal } from "@angular/core";
 import { isEqual } from "lodash-es";
 import { FormArray, FormControl, FormGroup, Validators } from "@angular/forms";
 
@@ -26,6 +26,7 @@ import { SharedModule } from "@/shared/shared.module";
 export class ApprovalFlowTemplateEditPage extends RoutedEditComponent {
   override routeParamsMappings: RouteParamsMappings<{ id?: string }> = { id: { position: "pathParams" } };
   readonly loadState = signal<"loading" | "ready" | "failed">("loading");
+  private readonly lifetime = inject(DestroyRef);
   recordName = "";
   private revision = "";
   private savedTemplate?: ApprovalFlowTemplateDetail;
@@ -58,29 +59,32 @@ export class ApprovalFlowTemplateEditPage extends RoutedEditComponent {
   }
 
   private async open(params: { id?: string }, id?: string): Promise<void> {
+    this.editConflict.reset();
     this.loadState.set("loading");
     this.id = id;
     this.savedTemplate = undefined;
     try {
-      await this.load(params);
+      const apply = await this.readTemplate(params);
+      if (params === this.params() && !this.lifetime.destroyed) apply?.();
     } catch {
       if (params === this.params()) this.loadState.set("failed");
     }
   }
 
-  private async load(params: { id?: string }): Promise<void> {
+  private async readTemplate(params: { id?: string }): Promise<(() => void) | undefined> {
     const tags = await this.apollo
       .query({ query: approvalFlowTags, fetchPolicy: "no-cache", errorPolicy: "none" })
       .firstValuePromise();
     if (params !== this.params()) return;
-    if (!this.id) {
-      this.tags = tags.data.approvalFlowTags;
+    if (tags.error || !Array.isArray(tags.data?.approvalFlowTags)) throw new Error("Missing approval tags");
+    const choices = tags.data.approvalFlowTags;
+    if (!this.id) return () => {
+      this.tags = choices;
       this.nodes.clear();
       this.form.reset();
       this.nodes.push(createApprovalFlowNodeGroup("template"));
       this.ready();
-      return;
-    }
+    };
     const result = await this.apollo
       .query({
         query: approvalFlowTemplateById,
@@ -90,12 +94,17 @@ export class ApprovalFlowTemplateEditPage extends RoutedEditComponent {
       })
       .firstValuePromise();
     if (params !== this.params()) return;
-    const template = result.data.approvalFlowTemplateById;
-    if (!template) {
+    const template = result.data?.approvalFlowTemplateById;
+    if (result.error || template === undefined) throw new Error("Missing template result");
+    if (template === null) {
       this.msgSrv.error(this.I18N.ApprovalFlows.notFound);
       await this.close(true);
       return;
     }
+    if (template.id !== this.id || typeof template.revision !== "string" || !template.name ||
+      !Array.isArray(template.tags) || !Array.isArray(template.formFields) || !Array.isArray(template.nodes) ||
+      template.nodes.some(node => !node?.id || !node.name || !Array.isArray(node.formFields)))
+      throw new Error("Incomplete approval template");
     const findOrg = () => template.orgCode ? geex.identity.orgs().find(org =>
       (org.tenantCode ?? "") === (geex.multiTenant?.current()?.code ?? "") && org.code === template.orgCode) : undefined;
     let org = findOrg();
@@ -105,14 +114,19 @@ export class ApprovalFlowTemplateEditPage extends RoutedEditComponent {
       org = findOrg();
       if (!org) throw new Error("Missing template organization");
     }
-    this.tags = tags.data.approvalFlowTags;
+    const organization = org ? { id: org.id, code: org.code } : null;
+    return () => this.applyTemplate(template, choices, organization);
+  }
+
+  private applyTemplate(template: ApprovalFlowTemplateDetail, tags: string[], organization: OrganizationReferenceInput | null): void {
+    this.tags = tags;
     this.savedTemplate = undefined;
     this.recordName = template.name;
     this.revision = template.revision;
     this.form.patchValue({
       name: template.name,
       description: template.description,
-      organization: org ? { id: org.id, code: org.code } : null,
+      organization,
       tags: template.tags,
       formFields: cleanFields(template.formFields, true),
     });
@@ -143,17 +157,27 @@ export class ApprovalFlowTemplateEditPage extends RoutedEditComponent {
     this.ready();
   }
 
-  private async refreshConflict(id?: string): Promise<void> {
+  private refreshConflict(id?: string): Promise<false> {
     const params = this.params();
-    if (id !== this.id || !await this.mutation.confirmRefresh() || params !== this.params()) return;
-    try {
-      await geex.identity.init(true);
-      if (params !== this.params() || id !== this.id) return;
-      if (id) await this.load(params);
-      else this.form.controls.organization.setValue(null);
-    } catch {
-      if (params === this.params()) this.msgSrv.error(this.I18N.ApprovalFlows.detail.refreshFailed);
-    }
+    const tenant = geex.multiTenant?.current()?.code;
+    const current = () => !this.lifetime.destroyed && id === this.id && params === this.params() &&
+      tenant === geex.multiTenant?.current()?.code;
+    return this.editConflict.reject(this.form, {
+      current,
+      confirm: () => this.mutation.confirmRefresh(),
+      read: async () => {
+        try {
+          await geex.identity.init(true);
+          if (!current()) return;
+          if (!id) return () => this.form.controls.organization.setValue(null);
+          return await this.readTemplate(params);
+        } catch {
+          if (current()) this.msgSrv.error(this.I18N.ApprovalFlows.detail.refreshFailed);
+          return;
+        }
+      },
+      apply: apply => apply(),
+    });
   }
 
   private async verifySaved(id: string): Promise<boolean> {
@@ -180,6 +204,7 @@ export class ApprovalFlowTemplateEditPage extends RoutedEditComponent {
 
   readonly save = async (): Promise<boolean> => {
     if (this.loadState() !== "ready") return false;
+    if (this.editConflict.has(this.form)) return this.editConflict.retry(this.form);
     if (!this.form.valid || !this.nodes.length) {
       this.form.markAllAsTouched();
       this.msgSrv.error(this.I18N.ApprovalFlows.formInvalid);

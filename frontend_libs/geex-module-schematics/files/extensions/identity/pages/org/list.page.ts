@@ -87,17 +87,18 @@ export class OrgListComponent extends RoutedListComponent<OrgListParams, OrgBrie
   }
 
   private async edit(org: OrgBrief | Pick<OrgBrief, "code" | "name"> = { name: "", code: "" }) {
-    const saved = await firstValueFrom(this.modal.createStatic(OrgEditModalComponent, { org }, OrgEditModalComponent.formOptions), { defaultValue: false });
+    const saved: OrgBrief | false = await firstValueFrom(this.modal.createStatic(OrgEditModalComponent, { org }, OrgEditModalComponent.formOptions), { defaultValue: false });
     if (!saved) return;
     if ("id" in org) this.selection.clear();
-    await Promise.all([this.refresh(), this.refreshCache()]);
+    await Promise.all([this.refresh(), this.refreshCache(saved)]);
   }
 
-  async refreshCache() {
+  async refreshCache(saved?: OrgBrief) {
     const revision = ++this.cacheRevision;
     this.refreshingCache.set(true);
     try {
-      await geex.identity.init(true);
+      if (saved) await geex.identity.refreshAfterOrgSave(saved);
+      else await geex.identity.init(true);
       if (revision === this.cacheRevision) this.cacheFailed.set(false);
     } catch {
       if (revision === this.cacheRevision) this.cacheFailed.set(true);

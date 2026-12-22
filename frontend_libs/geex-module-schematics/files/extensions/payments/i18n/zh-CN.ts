@@ -10,6 +10,8 @@ export default {
   previousStatus: "核实前状态",
   reserved: "退款中",
   refunded: "已退款",
+  reviewBalance: "核对可退余额",
+  refundUnavailable: "未查到可直接退款的支付单, 请核对流水或从原订单办理.",
   remaining: "可退款",
   verify: "核实收款",
   confirmReview: "渠道报告已扣款. 确认订单仍可履约? 重新查款成功后将按支付成功处理.",

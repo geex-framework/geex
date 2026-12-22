@@ -49,7 +49,7 @@ function defaultColumnWidth(column: STColumn): number {
             <div class="selection" data-geex-region="页体.工具栏.选择管理区域">
               <span role="status">{{ selectionMessageText }}</span>
               <button type="button" nz-button nzType="link" nzSize="small" nz-tooltip [nzTooltipTitle]="I18N.Geex.selectAllHint"
-                [nzLoading]="selection().busy()" [disabled]="loading() || !total() || selectedCount() === total()" (click)="selectAll()">
+                [nzLoading]="selection().busy()" [disabled]="loading() || selection().busy() || !total() || selectedCount() === total()" (click)="selectAll()">
                 {{ I18N.Geex.selectAll }}
               </button>
               <button type="button" nz-button nzType="link" nzSize="small" [disabled]="!selectedCount() && !selection().busy()" (click)="selection().clear()">
@@ -74,6 +74,7 @@ function defaultColumnWidth(column: STColumn): number {
         </ng-template>
         <ng-content select="st,nz-table">
           <st size="small"
+            [attr.inert]="selection().busy() ? '' : null"
             [responsive]="false" [widthMode]="{ type: 'strict', strictBehavior: 'truncate' }"
             [scroll]="tableScroll()"
             [multiSort]="multiSort()"
@@ -160,6 +161,7 @@ export class ListPageLayoutComponent extends GeexPageLayout {
   }
 
   async selectAll(): Promise<void> {
+    if (this.loading() || this.selection().busy()) return;
     try {
       await this.selection().selectAll(this.data(), this.total(), this.ps());
     } catch {
@@ -181,7 +183,12 @@ export class ListPageLayoutComponent extends GeexPageLayout {
   }
 
   get selectionMessageText() {
-    return this.selection().summary(this.I18N.Geex);
+    const selection = this.selection();
+    const labels = this.I18N.Geex;
+    const summary = selection.summary(labels);
+    return selection.removedCount
+      ? summary + ". " + labels.selectionRemoved.replace("{count}", String(selection.removedCount))
+      : summary;
   }
   get refreshLabel() {
     return (this.I18N as { Common?: { list?: { refresh?: string } } }).Common?.list?.refresh ?? this.I18N.Geex.refresh;

@@ -1,22 +1,49 @@
 import { inject, signal } from "@angular/core";
 import type { AbstractControl } from "@angular/forms";
-import type { OperationVariables, TypedDocumentNode } from "@apollo/client";
+import { ServerError, type OperationVariables, type TypedDocumentNode } from "@apollo/client";
 import { Apollo } from "apollo-angular";
 import { escape } from "lodash-es";
 import { NzMessageService } from "ng-zorro-antd/message";
 import { type ModalOptions, NzModalService } from "ng-zorro-antd/modal";
 import { firstValueFrom } from "rxjs";
 
-import { confirmDiscard, formOptions, submitModalForm } from "./delon/base/form-modal";
+import { confirmDiscard, formOptions, registerModalForm, submitModalForm } from "./delon/base/form-modal";
 import { GEEX_I18N } from "./delon/tokens";
 
 export { changedFields } from "./extensions/form-changes";
 
-/** HTTP and GraphQL can both report a rejected write or a stale preview. */
+export interface GeexConflict {
+  reason?: "DuplicateValue" | "SelectionChanged" | "RevisionChanged";
+  field?: string;
+  message?: string;
+}
+
+/** Apollo's HTTP link wraps non-2xx Angular responses in a ServerError. */
+function conflictDetails(error: unknown): GeexConflict | undefined {
+  type Rejection = { message?: string; extensions?: { code?: string; reason?: string; field?: string } };
+  const failure = error as { status?: number; statusCode?: number; errors?: Rejection[]; error?: { errors?: Rejection[] } } | null;
+  let errors = failure?.errors ?? failure?.error?.errors;
+  if (failure?.statusCode === 409 && ServerError.is(error)) {
+    try {
+      errors = JSON.parse(error.bodyText)?.errors;
+    } catch {
+      return {};
+    }
+  }
+  const conflict = Array.isArray(errors) && errors.find(item => item?.extensions?.code === "Conflict");
+  if (conflict) {
+    const { reason, field } = conflict.extensions!;
+    return {
+      reason: reason === "DuplicateValue" || reason === "SelectionChanged" || reason === "RevisionChanged" ? reason : undefined,
+      field: typeof field === "string" ? field : undefined,
+      message: typeof conflict.message === "string" ? conflict.message : undefined,
+    };
+  }
+  return failure?.status === 409 || failure?.statusCode === 409 ? {} : undefined;
+}
+
 export function isGeexConflict(error: unknown): boolean {
-  const failure = error as { status?: number; statusCode?: number; errors?: { extensions?: { code?: string } }[] } | null;
-  return failure?.status === 409 || failure?.statusCode === 409 ||
-    (Array.isArray(failure?.errors) && failure.errors.some(item => item?.extensions?.code === "Conflict"));
+  return !!conflictDetails(error);
 }
 
 /** One instance per form or independent action. The caller defines what confirms the business operation. */
@@ -26,11 +53,15 @@ export class GeexMutation {
   private readonly message = inject(NzMessageService);
   private readonly busy = signal(false);
   readonly pending = this.busy.asReadonly();
-  private conflict = false;
+  private rejection?: GeexConflict;
+
+  get conflict(): Readonly<GeexConflict> | undefined {
+    return this.rejection;
+  }
 
   /** Only a rejected write can be refreshed safely. A timeout leaves the outcome unknown. */
   get conflicted(): boolean {
-    return this.conflict;
+    return !!this.rejection;
   }
 
   run<TData, TVariables extends OperationVariables>(
@@ -45,7 +76,7 @@ export class GeexMutation {
   ) {
     if (this.busy()) return;
     this.busy.set(true);
-    this.conflict = false;
+    this.rejection = undefined;
     try {
       if (args.length === 2) {
         const [execute, confirmed] = args;
@@ -68,7 +99,7 @@ export class GeexMutation {
       value = await request();
     } catch (error) {
       // The Geex Apollo error link already reports transport and GraphQL failures.
-      this.conflict = isGeexConflict(error);
+      this.rejection = conflictDetails(error);
       return;
     }
     if (value == null || !confirmed(value)) {
@@ -106,12 +137,7 @@ export class GeexMutation {
       nzOkText: this.I18N.Geex.save,
       nzCancelText: this.I18N.Geex.cancel,
       ...options,
-      nzOnCancel: async () => {
-        if (dialog.getElement().inert || this.pending()) return false;
-        const title = typeof options.nzTitle === "string" ? options.nzTitle : this.I18N.Geex.confirm;
-        if (form?.dirty && !await confirmDiscard(this.modal, this.I18N.Geex.editDraft, title)) return false;
-        return undefined;
-      },
+      nzOnCancel: (): Promise<false | undefined> => cancel(),
       nzOnOk: async (): Promise<boolean> => {
         if (dialog.getElement().inert || this.pending()) return false;
         try {
@@ -125,6 +151,12 @@ export class GeexMutation {
           dialog.updateConfig({ nzOkLoading: false });
         }
       },
+    });
+    const cancel = registerModalForm(dialog, {
+      saving: this.pending,
+      dirty: () => !!form?.dirty,
+      confirm: () => confirmDiscard(this.modal, this.I18N.Geex.editDraft,
+        typeof options.nzTitle === "string" ? options.nzTitle : this.I18N.Geex.confirm),
     });
     return dialog;
   }

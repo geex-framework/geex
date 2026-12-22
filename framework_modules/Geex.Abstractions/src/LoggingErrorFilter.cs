@@ -29,14 +29,15 @@ namespace Geex
                     error.RemoveExtensions().WithMessage(validation.Message).WithCode(ValidateRule.ValidationErrorCode),
                 BusinessException missing when missing.ExceptionCode == GeexExceptionType.NotFound.Value =>
                     error.RemoveExtensions().WithMessage(missing.LogMessage).WithCode(missing.ExceptionCode),
+                WriteConflictException rejected => rejected.ToError(error),
                 BusinessException conflict when conflict.ExceptionCode == GeexExceptionType.Conflict.Value =>
                     error.RemoveExtensions().WithMessage(conflict.LogMessage).WithCode(conflict.ExceptionCode),
                 MongoCommandException { Code: 112 } or MongoWriteException { WriteError.Code: 112 } or OptimisticConcurrencyException =>
-                    error.RemoveExtensions().WithMessage("数据已发生变化, 请刷新后重试.").WithCode(GeexExceptionType.Conflict.Value),
+                    WriteConflictException.Format(error, WriteConflictReason.RevisionChanged, "数据已发生变化, 请刷新后重试."),
                 MongoWriteException { WriteError.Category: ServerErrorCategory.DuplicateKey } =>
                     error.RemoveExtensions().WithMessage("记录已存在, 请刷新后核对.").WithCode(GeexExceptionType.Conflict.Value),
                 RevisionConflictException conflict =>
-                    error.RemoveExtensions().WithMessage(conflict.Message).WithCode(GeexExceptionType.Conflict.Value),
+                    WriteConflictException.Format(error, WriteConflictReason.RevisionChanged, conflict.Message),
                 Volo.Abp.UserFriendlyException validation =>
                     error.RemoveExtensions().WithMessage(validation.Message).WithCode(ValidateRule.ValidationErrorCode),
                 BusinessException denied when denied.ExceptionCode == GeexExceptionType.Forbidden.Value =>

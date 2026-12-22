@@ -7,6 +7,8 @@ using Geex.Extensions.Captcha.Abstractions;
 using Geex.Extensions.Captcha.Abstractions.Requests;
 using Geex.Extensions.Captcha.Core;
 using Geex.Extensions.Identity.Core.Entities;
+using Geex.Extensions.MultiTenant.Core.Aggregates.Tenants;
+using Geex.Extensions.Requests.MultiTenant;
 using Geex.Extensions.Messaging;
 using Geex.Extensions.Messaging.Core.Sms;
 using Geex.Extensions.Requests.Accounting;
@@ -334,6 +336,71 @@ public class CaptchaApiTests : TestsBase
         validResponse["data"]!["authenticate"]!["userId"]!.GetValue<string>().ShouldBe(GeexConstants.SuperAdminId);
         var (replay, _) = await client.PostGqlRequest(login, new { request }, ignoreError: true);
         AssertCaptchaError(replay);
+    }
+
+    [Theory]
+    [InlineData("missing", false)]
+    [InlineData("missing", true)]
+    [InlineData("disabled", false)]
+    [InlineData("disabled", true)]
+    [InlineData("valid", false)]
+    [InlineData("valid", true)]
+    [InlineData("host", false)]
+    [InlineData("host", true)]
+    public async Task RegistrationChecksItsTargetBeforeCreatingAnAccount(string scenario, bool link)
+    {
+        var code = scenario == "host" ? "" : $"reg_{Guid.NewGuid():N}";
+        var phone = $"139{Random.Shared.Next(10000000, 100000000)}";
+        var name = $"reg_{Guid.NewGuid():N}";
+        var work = ScopedService.GetRequiredService<IUnitOfWork>();
+        if (scenario is "valid" or "disabled")
+        {
+            work.Create(new CreateTenantRequest { Code = code, Name = name });
+            await work.SaveChanges();
+        }
+        using var client = AnonymousClient;
+        client.DefaultRequestHeaders.Add("__tenant", code);
+        var (key, sms) = await SendSms(client, phone, link ? CaptchaPurpose.RegisterAndLinkLogin : CaptchaPurpose.Register);
+        var request = new Dictionary<string, string>
+        {
+            ["username"] = name, ["phoneNumber"] = phone, ["password"] = "Registration-1!".ToMd5(),
+            ["captchaKey"] = key, ["captchaCode"] = sms
+        };
+        if (link)
+        {
+            using var tenant = ScopedService.GetRequiredService<ICurrentTenant>().Change(code);
+            var external = await work.Request(new ResolveLoginRequest
+            {
+                LoginProvider = TestLoginProviders.TestExternal,
+                Code = TestLoginProvider.RegisterIdentity(name)
+            });
+            request["userLoginLinkToken"] = external.UserLoginLinkToken!;
+        }
+        if (scenario == "disabled")
+        {
+            work.Query<ITenant>().Single(t => t.Code == code).IsEnabled = false;
+            await work.SaveChanges();
+        }
+        var operation = link
+            ? "mutation($request: RegisterAndLinkLoginRequest!) { session: registerAndLinkLogin(request: $request) { userId } }"
+            : "mutation($request: RegisterUserRequest!) { session: register(request: $request) { userId } }";
+        var (result, _) = await client.PostGqlRequest(operation, new { request }, ignoreError: true);
+        using var check = RootService.CreateScope();
+        var read = check.ServiceProvider.GetRequiredService<IUnitOfWork>();
+        using var selected = check.ServiceProvider.GetRequiredService<ICurrentTenant>().Change(code);
+        var user = read.Query<User>().SingleOrDefault(x => x.Username == name);
+        if (scenario is "missing" or "disabled")
+        {
+            user.ShouldBeNull();
+            ((string?)result["errors"]![0]!["message"]).ShouldContain("租户");
+        }
+        else
+        {
+            result["errors"].ShouldBeNull();
+            user.ShouldNotBeNull();
+            (user.TenantCode ?? "").ShouldBe(code);
+            user.Id.ShouldBe((string?)result["data"]!["session"]!["userId"]);
+        }
     }
 
     [Fact]

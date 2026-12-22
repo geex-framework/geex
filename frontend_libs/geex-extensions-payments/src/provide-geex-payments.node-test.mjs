@@ -29,7 +29,7 @@ describe("provideGeexPayments", () => {
     const refund = { id: "2", refundRequestNo: "refund", clientSn: "sn", status: "Processing" };
     const { payments, calls } = setup({ createPayment: { payment }, createPaymentRefund: refund });
     const input = { requestNo: "attempt", amount: 10, subject: "Order", businessOrderId: "order" };
-    const request = { refundRequestNo: "refund", clientSn: "sn", amount: 1 };
+    const request = { refundRequestNo: "refund", clientSn: "sn", amount: 1, revision: "reviewed" };
     for (let i = 0; i < 2; i++) {
       assert.deepEqual((await payments.createPayment(input)).payment, payment);
       assert.deepEqual(await payments.createPaymentRefund(request), refund);
@@ -85,7 +85,7 @@ describe("provideGeexPayments", () => {
     await payments.loadPayment("sn");
     await payments.loadPaymentRefunds();
     await payments.createPayment({ requestNo: "attempt", subject: "Order", amount: 10 });
-    await payments.createPaymentRefund({ refundRequestNo: "refund", clientSn: "sn", amount: 1 });
+    await payments.createPaymentRefund({ refundRequestNo: "refund", clientSn: "sn", amount: 1, revision: "reviewed" });
     await payments.syncPaymentRefund("refund", "row");
     for (const action of ["syncPayment", "closePayment", "revokePayment", "confirmPaymentReview"])
       await payments[action]("sn");

@@ -1,4 +1,5 @@
 using System.IO;
+using Geex.Extensions.BlobStorage.Core;
 using Geex.Extensions.BlobStorage.Extensions;
 using HotChocolate.Types;
 using Microsoft.AspNetCore.Builder;
@@ -17,6 +18,7 @@ namespace Geex.Extensions.BlobStorage
             SchemaBuilder.AddType<UploadType>();
             context.Services.AddMemoryCache();
             context.Services.AddDataProtection();
+            context.Services.AddHostedService<UploadRecovery>();
 
             var fileSystemStoragePath = this.ModuleOptions.FileSystemStoragePath;
             Directory.CreateDirectory(fileSystemStoragePath);

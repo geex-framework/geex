@@ -1,0 +1,59 @@
+import { signal } from "@angular/core";
+
+interface EditRecovery<T> {
+  current(): boolean;
+  confirm(): Promise<boolean>;
+  read(): Promise<T | null | undefined>;
+  apply(value: NonNullable<T>): void;
+}
+
+/** The failed baseline belongs to one editor instance, not to every mutation on the page. */
+export class GeexEditConflict {
+  private readonly rejected = signal<{ target: object; recover: () => Promise<void> } | undefined>(undefined);
+  private readonly busy = signal(false);
+  readonly refreshing = this.busy.asReadonly();
+
+  has(target?: object): boolean {
+    return !!target && this.rejected()?.target === target;
+  }
+
+  reset(): void {
+    this.rejected.set(undefined);
+  }
+
+  reject<T>(target: object, action: EditRecovery<T>): Promise<false> {
+    if (!action.current()) return Promise.resolve(false);
+    const pending = {
+      target,
+      recover: async () => {
+        const current = () => this.rejected() === pending && action.current();
+        if (!current() || !await action.confirm() || !current()) return;
+        let value: T | null | undefined;
+        try {
+          value = await action.read();
+        } catch {
+          // The query adapter reports read failures. Keep the rejected draft available for another read.
+          return;
+        }
+        if (value == null || !current()) return;
+        action.apply(value);
+        if (this.rejected() === pending) this.reset();
+      },
+    };
+    this.rejected.set(pending);
+    return this.retry(target);
+  }
+
+  async retry(target: object): Promise<false> {
+    const pending = this.rejected();
+    if (!pending || pending.target !== target || this.busy()) return false;
+    this.busy.set(true);
+    try {
+      await pending.recover();
+    } finally {
+      this.busy.set(false);
+    }
+    // Refreshing is never itself a successful save.
+    return false;
+  }
+}

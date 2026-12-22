@@ -1,3 +1,5 @@
+using System.Net;
+using System.Net.Http.Json;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using Geex.Extensions.ApprovalFlows;
@@ -492,6 +494,48 @@ public sealed class PeopleLifecycleTests(TestApplicationFactory factory) : Tests
             user.RoleIds.ShouldBe(row.RoleCodes.Count > 0 ? [role.Id] : new List<string>());
             user.CheckPassword(row.Password).ShouldBeTrue();
             user.CheckPassword(rows.Single(x => x != row).Password).ShouldBeFalse();
+        }
+    }
+
+    [Theory]
+    [InlineData("delete")]
+    [InlineData("rename")]
+    [InlineData("replace")]
+    [InlineData("missingId")]
+    public async Task TransferChecksTheSameOrganizationSnapshotForPreviewAndCommit(string change)
+    {
+        var (user, source, other, target) = await CreateMember();
+        var request = JsonSerializer.SerializeToNode(TransferRequest(user, source, target))!;
+        using var client = SuperAdminClient;
+        const string preview = "query($request: TransferOrganizationMembersRequest!) { previewOrganizationMemberTransfer(request: $request) { userId } }";
+        const string transfer = "mutation($request: TransferOrganizationMembersRequest!) { transferOrganizationMembers(request: $request) }";
+        await client.PostGqlRequest(preview, new { request });
+        using var writer = RootService.CreateScope();
+        var work = writer.ServiceProvider.GetRequiredService<IUnitOfWork>();
+        var destination = work.Query<Org>().Single(x => x.Code == target);
+        if (change == "missingId") request["targetOrgId"] = "";
+        else if (change == "delete") await destination.DeleteAsync();
+        else destination.SetCode(Code());
+        await work.SaveChanges();
+        if (change == "replace")
+        {
+            work.Attach(new Org(target, target));
+            await work.SaveChanges();
+        }
+        foreach (var query in new[] { preview, transfer })
+        {
+            using var result = await client.PostAsJsonAsync(GqlEndpoint, new { query, variables = new { request } });
+            var body = await result.Content.ReadFromJsonAsync<JsonNode>();
+            var error = body!["errors"]![0]!["extensions"]!;
+            if (change == "missingId") ((string?)error["code"]).ShouldBe("VALIDATION_ERROR");
+            else
+            {
+                result.StatusCode.ShouldBe(HttpStatusCode.Conflict);
+                ((string?)error["reason"]).ShouldBe("SelectionChanged");
+            }
+            using var read = RootService.CreateScope();
+            read.ServiceProvider.GetRequiredService<IUnitOfWork>().Query<User>().Single(x => x.Id == user)
+                .OrgCodes.ShouldBe([source, other]);
         }
     }
 

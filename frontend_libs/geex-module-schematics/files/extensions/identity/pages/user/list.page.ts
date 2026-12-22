@@ -2,23 +2,20 @@ import { Component, computed } from "@angular/core";
 import { STColumn } from "@delon/abc/st";
 import { firstValueFrom } from "rxjs";
 
-import { geex, GeexFilterBarComponent, RoutedListComponent } from "@geexcode/geex-angular";
+import { geex, GeexFilterBarComponent, type ListPageParams, RoutedListComponent } from "@geexcode/geex-angular";
 import { RouteParamsMappings } from "@geexcode/geex-angular";
 import { SharedModule } from "@/shared/shared.module";
 import { ResetUserPasswordModalComponent } from "../../components/modals/reset-user-password-modal.component";
 import { ListPageLayoutComponent } from "@geexcode/geex-angular";
-import { AppPermission, SortEnumType } from "@/gql";
+import { AppPermission } from "@/gql";
 import type { IUserFilterInput } from "@/gql";
 import { userLists, deleteUser, type UserList } from "../../graphql/user.operations.gql";
 import { MemberTransferModalComponent } from "../../components/modals/member-transfer-modal.component";
 import { UserImportModalComponent } from "../../components/modals/user-import-modal.component";
 import { UserHistoryModalComponent } from "../../components/modals/user-history-modal.component";
 import { UserPermissionsComponent } from "../../widgets/permissions/user-permissions.component";
-export type UserListParams = {
-  pi: number;
-  ps: number;
+export type UserListParams = ListPageParams<UserList> & {
   username: string;
-  sort: { [key in keyof UserList]?: SortEnumType };
   org: string[];
   orgTenant: string | null;
   createDate: Date[];
@@ -54,8 +51,12 @@ export class UserListPage extends RoutedListComponent<UserListParams, UserList> 
       default: [],
     },
   };
-  protected override async loadPage(params: UserListParams) {
-    let filter = undefined as IUserFilterInput;
+  protected override loadSelectedPage(params: UserListParams, ids: string[]) {
+    return this.loadPage(params, ids);
+  }
+
+  protected override async loadPage(params: UserListParams, ids?: string[]) {
+    let filter: IUserFilterInput | undefined = ids ? { id: { in: ids } } : undefined;
     if (params.username) {
       filter = {
         ...filter,
@@ -108,7 +109,7 @@ export class UserListPage extends RoutedListComponent<UserListParams, UserList> 
     {
       title: this.I18N.Identity.user.columnId,
       index: "id", fixed: "left",
-      sort: { key: "id", default: this.params().sort?.id },
+      sort: { key: "id", default: this.sortDirection("id") },
     },
     {
       title: this.I18N.Identity.user.columnUsername,
@@ -150,7 +151,7 @@ export class UserListPage extends RoutedListComponent<UserListParams, UserList> 
     {
       title: this.I18N.Identity.user.columnCreatedOn,
       index: "createdOn",
-      sort: { key: "createdOn", default: this.params().sort?.createdOn },
+      sort: { key: "createdOn", default: this.sortDirection("createdOn") },
       type: "date",
       className: "text-center",
     },

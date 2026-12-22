@@ -1,4 +1,4 @@
-import type { WritableSignal } from "@angular/core";
+import type { Signal } from "@angular/core";
 import type { GeexModule } from "@geexcode/geex-angular";
 
 export interface Tenant {
@@ -10,10 +10,19 @@ export interface Tenant {
 /** @deprecated Use `Tenant`; alias for host `ITenant` compatibility. */
 export type ITenant = Tenant;
 
+export type TenantIssue = "invalid" | "disabled" | "unavailable";
+export type TenantSelection =
+  | { status: "host"; code: "" }
+  | { status: "active"; code: string; tenant: Tenant }
+  | { status: "checking"; code: string }
+  | { status: TenantIssue; code: string };
+
 export interface MultiTenantModule extends GeexModule<{
-  current: WritableSignal<Tenant | null>;
+  current: Signal<Tenant | null>;
+  selection: Signal<TenantSelection>;
+  ready(): boolean;
   loadTenantData(code: string): Promise<Tenant | null>;
-  switchTenant(targetTenantCode: string): void;
+  switchTenant(targetTenantCode: string): Promise<"applied" | "superseded" | TenantIssue>;
 }> {}
 
 declare module "@geexcode/geex-angular" {

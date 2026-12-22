@@ -7,6 +7,8 @@ export { type GeexListPage, requireListPage } from "./base/list-page";
 export { GeexListSelection } from "./base/list-selection";
 export { RoutedEditComponent } from "./base/routed-edit.component.base";
 export * from "./base/modal.component.base";
+export { canLeaveGeexForms } from "./base/form-modal";
+export { GeexFieldTextDirective, type GeexFieldText } from "./base/field-text.directive";
 export * from "./base/tree-table.component.base";
 export * from "./router/geex-router";
 export * from "./router/geex-reuse-tab.strategy";

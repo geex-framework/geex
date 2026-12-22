@@ -464,7 +464,15 @@ public class ApprovalFlowAssociatedEntityType : Enumeration<ApprovalFlowAssociat
         => entity is IOrgFilteredEntity scoped ? scoped.OrgCode : requestedOrgCode;
     public virtual ApprovalFlowEntitySummary Summarize(ApprovalFlow flow, IApproveEntity entity) => new()
     {
-        Id = entity.Id, Name = entity.Id, TypeName = Value, ApproveStatus = entity.ApproveStatus
+        Id = entity.Id, Name = entity.Id, TypeName = Value,
+        // 关联对象可以再次发起审批, 历史结论只由这次流程确定.
+        ApproveStatus = flow.Status switch
+        {
+            ApprovalFlowStatus.Finished => ApproveStatus.Approved,
+            ApprovalFlowStatus.Closed => ApproveStatus.Default,
+            ApprovalFlowStatus.Processing => ApproveStatus.Submitted,
+            _ => throw new ArgumentOutOfRangeException(nameof(flow.Status)),
+        },
     };
 
     /// <inheritdoc />

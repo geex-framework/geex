@@ -55,8 +55,6 @@ namespace Geex.Analyzer.Analyzers
                 new KeyValuePair<string, string>("PadLeft", "PadLeft方法在Where子句中不受支持"),
                 new KeyValuePair<string, string>("PadRight", "PadRight方法在Where子句中不受支持"),
                 // DateTime方法限制（在Where子句中）
-                new KeyValuePair<string, string>("AddYears", "DateTime.AddYears在Where子句中需要常量参数"),
-                new KeyValuePair<string, string>("AddMonths", "DateTime.AddMonths在Where子句中需要常量参数"),
                 new KeyValuePair<string, string>("ToShortDateString", "DateTime.ToShortDateString在Where子句中不受支持"),
                 new KeyValuePair<string, string>("ToLongDateString", "DateTime.ToLongDateString在Where子句中不受支持"),
                 new KeyValuePair<string, string>("ToShortTimeString", "DateTime.ToShortTimeString在Where子句中不受支持"),
@@ -130,12 +128,18 @@ namespace Geex.Analyzer.Analyzers
 
             var methodName = memberAccess.Name.Identifier.ValueText;
 
+            if (method.ContainingType.SpecialType == SpecialType.System_DateTime &&
+                method.Name is "AddMonths" or "AddYears" && DependsOnEntity(invocation, context.SemanticModel))
+            {
+                ReportDiagnostic(context, NotSupportedQueryExpressionRule, invocation.GetLocation(), method.Name,
+                    "请在查询外计算日期边界, 或取回日期后按日历计算");
+                return;
+            }
+
             // 检查通用不支持的方法
             if (UnsupportedMethods.TryGetValue(methodName, out var suggestion))
             {
-                if (DependsOnEntity(memberAccess.Expression, context.SemanticModel) &&
-                    (methodName != "AddYears" && methodName != "AddMonths" ||
-                     DependsOnEntity(invocation.ArgumentList, context.SemanticModel)))
+                if (DependsOnEntity(memberAccess.Expression, context.SemanticModel))
                 {
                     ReportDiagnostic(context, NotSupportedQueryExpressionRule, invocation.GetLocation(), methodName, suggestion);
                 }

@@ -2,7 +2,7 @@
   <geex-edit-load-error (retry)="retryRouteLoad()" (back)="close()" />
 } @else if (entityForm && !loading()) {
   <edit-page-layout [title]="entity ? I18N.Identity.role.editTitle : I18N.Identity.role.createTitle"
-                    [recordName]="entity ? title() : null" [form]="entityForm" [saveAction]="save"
+                    [recordName]="entity ? title() : null" [conflict]="editConflict" [form]="entityForm" [saveAction]="save"
                     [disabled]="!!entity?.isStatic && !can(AppPermission.authorization_mutation_authorize)"
                     (back)="close()" (saved)="onSaved()">
     <form nz-form [formGroup]="entityForm" autocomplete="off">

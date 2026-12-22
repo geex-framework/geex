@@ -46,6 +46,11 @@ export default {
     name: "Name",
   },
   switcher: {
+    host: "Host",
+    hostHint: "Leave the code blank to select the host.",
+    invalid: "Tenant not found. Check the code.",
+    disabled: "This tenant is disabled. Choose another tenant.",
+    unavailable: "Could not verify the tenant. Try again.",
     title: "Switch tenant",
   },
 };

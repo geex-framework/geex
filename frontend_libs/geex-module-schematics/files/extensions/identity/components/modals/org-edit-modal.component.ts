@@ -4,7 +4,7 @@ import { NzMessageService } from "ng-zorro-antd/message";
 import { NzNotificationService } from "ng-zorro-antd/notification";
 
 import type { CreateOrgRequest } from "@/gql";
-import { createOrg as CreateOrgGql, updateOrg as UpdateOrgGql } from "@/modules/identity/graphql/org.operations.gql";
+import { type OrgBrief, createOrg as CreateOrgGql, updateOrg as UpdateOrgGql } from "@/modules/identity/graphql/org.operations.gql";
 
 import { SharedModule } from "@/shared/shared.module";
 
@@ -69,6 +69,7 @@ export class OrgEditModalComponent extends ModalComponentBase implements OnInit 
   }
   async submit() {
     if (!this.valid || this.mutation.pending()) return;
+    let saved: OrgBrief | undefined;
     try {
       if (this.org.id) {
         const changes = changedFields({ name: this.originalName }, { name: this.org.name });
@@ -76,17 +77,17 @@ export class OrgEditModalComponent extends ModalComponentBase implements OnInit 
           this.msgSrv.info(this.I18N.Geex.editDraft.noChanges);
           return;
         }
-        if (!(await this.mutation.run(
+        saved = (await this.mutation.run(
           UpdateOrgGql,
           { request: { id: this.org.id, ...changes } },
           data => data.updateOrg?.id === this.org.id,
-        ))) return;
+        ))?.updateOrg;
       } else {
-        if (!(await this.mutation.run(
+        saved = (await this.mutation.run(
           CreateOrgGql,
           { request: { name: this.org.name, code: this.org.code } },
           data => !!data.createOrg?.id,
-        ))) return;
+        ))?.createOrg;
       }
     } catch (error) {
       console.error(error);
@@ -96,7 +97,8 @@ export class OrgEditModalComponent extends ModalComponentBase implements OnInit 
       );
       return;
     }
-    this.success(true);
+    if (!saved) return;
+    this.success(saved);
     this.notify.success(this.isEditMode ? this.I18N.Identity.org.editSuccess : this.I18N.Identity.org.createSuccess, "");
   }
 }

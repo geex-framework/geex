@@ -24,6 +24,7 @@ export class MessagingUnreadListPage implements OnInit {
     if (event instanceof NavigationEnd && event.urlAfterRedirects.split(/[?#]/)[0] === "/messaging/unread") void this.load();
   });
   readonly loading = signal(false);
+  readonly unreadRefreshFailed = computed(() => geex.messaging.unreadRefreshFailed());
   // ST stores checkbox state on each row. Keep that state out of the shared inbox.
   readonly data = computed(() => geex.messaging.unreadMessages().map(message => ({ ...message })));
   readonly selection = new GeexListSelection<MessagingMessage>();

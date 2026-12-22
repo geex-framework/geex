@@ -149,6 +149,7 @@ public class PaymentsServiceTests : TestsBase
         var refund = await refundUow.Request(new CreatePaymentRefundRequest
         {
             ClientSn = clientSn,
+            Revision = (await refundUow.Request(new GetPaymentRequest(clientSn)))!.Revision,
             RefundRequestNo = Guid.NewGuid().ToString("N")[..20],
             Amount = 4m,
         });

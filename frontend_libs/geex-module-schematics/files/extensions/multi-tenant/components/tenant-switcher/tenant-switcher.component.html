@@ -1,6 +1,10 @@
 <nz-form-item>
   <nz-form-label nzFor="tenantCode">{{ I18N.MultiTenant.list.columnCode }}</nz-form-label>
   <nz-form-control>
-    <input id="tenantCode" nz-input [(ngModel)]="tenantCode" />
+    <input id="tenantCode" nz-input [(ngModel)]="tenantCode" [disabled]="checking()" (ngModelChange)="issue.set(undefined)" />
+    <div class="text-secondary">{{ I18N.MultiTenant.switcher.hostHint }}</div>
+    @if (issue(); as error) {
+      <div role="alert" class="text-error">{{ I18N.MultiTenant.switcher[error] }}</div>
+    }
   </nz-form-control>
 </nz-form-item>

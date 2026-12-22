@@ -1,6 +1,7 @@
 import type { GeexModule } from "@geexcode/geex-angular";
 
 export interface PaymentItem {
+  revision: string;
   id: string;
   requestNo: string;
   clientSn: string;
@@ -39,6 +40,7 @@ export interface CreatePaymentInput {
 }
 
 export interface CreatePaymentRefundInput {
+  revision: string;
   refundRequestNo: string;
   clientSn: string;
   amount: number;

@@ -39,7 +39,7 @@ export function buildInvocation(argv, resolvedCollection = collection, dependenc
   geex test [--dry-run] [--json]             Run the isolated server and admin tests
   geex skills <init|sync|check> [--dry-run] [--json]
                                              Install, update or verify repository skills
-  geex generate <contract.json> [--dry-run]
+  geex generate <contract.json> [--schema <file|url>] [--dry-run]
   geex add <name> [--path=src/app/modules] [--force]
   geex sync [<name>|--all] [--path=src/app/modules] [--force]
 `,

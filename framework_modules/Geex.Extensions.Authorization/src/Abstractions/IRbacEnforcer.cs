@@ -7,6 +7,8 @@ using Geex.MultiTenant;
 
 namespace Geex.Extensions.Authorization;
 
+public sealed record RoleGrantSnapshot(string[] Permissions, string Revision);
+
 /// <summary>Role configuration follows the current unit of work. Access decisions use committed grants.</summary>
 public interface IRbacEnforcer
 {
@@ -14,6 +16,7 @@ public interface IRbacEnforcer
     List<string> GetRolesForUser(string userId);
     List<string> GetUsersForRole(string roleId);
     List<string> GetRolePermissions(IAuthRole role);
+    RoleGrantSnapshot ReadRoleGrants(string roleId);
     void SetRoles(string userId, IEnumerable<string> roleIds);
     void SetPermissions(AuthorizeRequest request);
     void CopyRolePermissions(string sourceRoleId, string targetRoleId);

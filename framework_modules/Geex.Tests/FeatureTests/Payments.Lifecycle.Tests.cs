@@ -110,7 +110,7 @@ public partial class PaymentsLifecycleTests(TestApplicationFactory factory) : Te
         var handler = WithChannel(scope, new Channel());
         var result = await handler.Handle(new CreatePaymentRefundRequest
         {
-            ClientSn = payment.ClientSn, RefundRequestNo = Guid.NewGuid().ToString("N")[..20], Amount = 7m
+            ClientSn = payment.ClientSn, Revision = payment.Revision, RefundRequestNo = Guid.NewGuid().ToString("N")[..20], Amount = 7m
         }, default);
         await work.SaveChanges();
         result.Status.ShouldBe(PaymentRefundStatusEnum.Processing);

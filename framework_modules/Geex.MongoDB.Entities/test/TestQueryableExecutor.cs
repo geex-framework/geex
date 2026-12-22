@@ -55,6 +55,22 @@ namespace MongoDB.Entities.Tests
         }
 
         [TestMethod]
+        public async Task calendar_projection_requires_local_calendar_math_but_accepts_days()
+        {
+            var date = new DateTime(2024, 1, 31, 12, 0, 0, DateTimeKind.Utc);
+            using (var write = new DbContext())
+            {
+                write.Query<TestEntity>().First(x => x.Name == "a1").DateTime = date;
+                await write.SaveChanges();
+            }
+            using var read = new DbContext();
+            var query = read.Query<TestEntity>().AsNoTracking().Where(x => x.Name == "a1");
+            Should.Throw<InvalidQueryException>(() => query.Select(x => x.DateTime.AddMonths(1)).ToList());
+            Should.Throw<InvalidQueryException>(() => query.Select(x => x.DateTime.AddYears(1)).ToList());
+            query.Select(x => x.DateTime.AddDays(1)).ToList().Single().ShouldBe(date.AddDays(1));
+        }
+
+        [TestMethod]
         public async Task disjunction_converts_only_constants_compared_to_object_id_fields()
         {
             string first, second;

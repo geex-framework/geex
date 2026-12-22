@@ -6,6 +6,7 @@ using System.Threading.Tasks;
 
 using Geex.Extensions.Authentication;
 using Geex.Extensions.Identity;
+using Geex.Extensions.Identity.Core.Entities;
 using Geex.Extensions.MultiTenant.Core.Aggregates.Tenants;
 using Geex.Extensions.Requests.MultiTenant;
 using Geex.Migrations;
@@ -37,6 +38,8 @@ namespace Geex.Extensions.MultiTenant.Core.Migrations
             {
                 role.SetTenant(tenant.Code);
             }
+
+            DefaultRoleSelection.MoveHostSelectionToTenant(uow, tenant.Code);
 
             var orgs = uow.Query<IOrg>();
             foreach (var role in orgs)

@@ -6,6 +6,7 @@ const { updateRegistry } = require("../add-module");
 const { isBindingName, toCamelAlias } = require("../template-utils");
 const { serverFiles } = require("./server");
 const { clientFiles } = require("./client");
+const { checkHostSchema, checkServerRegistration, contractNames } = require("./host-schema");
 
 const clientSource = "client/admin/ClientApp/src";
 const client = `${clientSource}/app/modules`;
@@ -24,11 +25,14 @@ function keys(value, allowed) {
   for (const key of Object.keys(value)) check(allowed.includes(key), `Unknown contract property: ${key}`);
 }
 
-function claimOperations({ entity, module }, owners) {
-  const query = strings.camelize(entity);
-  for (const name of [query, query + "ById", "create" + entity, "edit" + entity]) {
-    check(!owners.has(name), `GraphQL operation ${name} conflicts between ${owners.get(name)} and ${module}.`);
-    owners.set(name, module);
+function claimContract(spec, owners) {
+  const { queries, mutations, types } = contractNames(spec);
+  for (const [kind, names] of [["operation", [...queries, ...mutations]], ["type", types]]) {
+    for (const name of names) {
+      const key = kind + " " + name;
+      check(!owners.has(key), `GraphQL ${key} conflicts between ${owners.get(key)} and ${spec.module}.`);
+      owners.set(key, spec.module);
+    }
   }
 }
 
@@ -90,7 +94,7 @@ function validate(spec, owners) {
   }
   check(fields.some(f => f.filter), "Declare at least one query field.");
   check(fields.some(f => f.list) && fields.some(f => f.edit !== "omit"), "A list column and an editable field are required.");
-  if (owners) claimOperations(spec, owners);
+  if (owners) claimContract(spec, owners);
 }
 
 function render(spec, frameworkReference) {
@@ -182,7 +186,7 @@ function register(tree, context, spec) {
 
 exports.validate = validate;
 exports.render = render;
-exports.generate = ({ contract }) => (tree, context) => {
+exports.generate = ({ contract, schema }) => async (tree, context) => {
   check(typeof contract === "string" && /^[\w./-]+\.json$/.test(contract) && !contract.startsWith("/") &&
     !contract.split("/").includes(".."), "Pass a project-relative contract.json.");
   const spec = JSON.parse(tree.readText(contract));
@@ -193,9 +197,8 @@ exports.generate = ({ contract }) => (tree, context) => {
   check(normalize(contract) !== state, "Use a separate input contract.");
   for (const file of tree.getDir(folder).subfiles) {
     const sibling = folder + "/" + file;
-    if (file.endsWith(".json") && sibling !== state) claimOperations(JSON.parse(tree.readText(sibling)), owners);
+    if (file.endsWith(".json") && sibling !== state) validate(JSON.parse(tree.readText(sibling)), owners);
   }
-  const draft = tree.branch();
   const host = tree.readText(`server/${spec.project}.Core/${spec.project}.Core.csproj`);
   const frameworkReference = host.includes("Geex.Common.csproj")
     ? '<ProjectReference Include="../../../geex/framework_modules/Geex.Common/src/Geex.Common.csproj" />'
@@ -203,14 +206,21 @@ exports.generate = ({ contract }) => (tree, context) => {
   check(frameworkReference, "Missing Geex.Common reference in the host.");
   const files = render(spec, frameworkReference);
   checkHostDocuments(tree, spec, files);
+  let baseline;
   if (tree.exists(state)) {
     const previous = JSON.parse(tree.readText(state));
     validate(previous);
     check(isDeepStrictEqual(previous, { ...spec, fields: spec.fields.slice(0, previous.fields.length) }),
       "Only append new fields. Migrate existing contracts and data explicitly.");
     for (const file of Object.keys(files)) check(tree.exists(file), `Missing generated source: ${file}`);
-    if (previous.fields.length === spec.fields.length) return tree;
-    const baseline = render(previous, frameworkReference);
+    checkServerRegistration(spec, process.cwd(), file => tree.readText(file));
+    baseline = render(previous, frameworkReference);
+  }
+  const operations = `${client}/${strings.dasherize(spec.module)}/graphql/operations.gql`;
+  await checkHostSchema(tree, spec, contract, schema, baseline?.[operations]);
+  const draft = tree.branch();
+  if (baseline) {
+    if (isDeepStrictEqual(baseline, files)) return tree;
     for (const [file, source] of Object.entries(files)) extend(draft, file, baseline[file], source);
     draft.overwrite(state, JSON.stringify(spec, null, 2) + "\n");
   } else {

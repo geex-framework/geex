@@ -1,6 +1,6 @@
 
 
-import { Component } from "@angular/core";
+import { Component, inject } from "@angular/core";
 import { CommonModule } from "@angular/common";
 import { ControlUIWidget, toBool } from "@delon/form";
 import { DelonFormModule } from "@delon/form";
@@ -62,17 +62,17 @@ export type GeexUploadWidgetSchema = SFUploadWidgetSchema & {
       @switch (btnType) {
         @case ("plus") {
           <i nz-icon nzType="plus"></i>
-          <div class="ant-upload-text" [innerHTML]="ui.text"></div>
+          <div class="ant-upload-text" [innerHTML]="ui.text || I18N.BlobStorage.uploadClick"></div>
         }
         @case ("drag") {
           <p class="ant-upload-drag-icon"><i nz-icon nzType="uinbox"></i></p>
-          <p class="ant-upload-text" [innerHTML]="ui.text"></p>
-          <p class="ant-upload-hint" [innerHTML]="ui.hint"></p>
+          <p class="ant-upload-text" [innerHTML]="ui.text || I18N.BlobStorage.uploadDragText"></p>
+          <p class="ant-upload-hint" [innerHTML]="ui.hint || I18N.BlobStorage.uploadDragHint"></p>
         }
         @default {
           <button type="button" nz-button [disabled]="disabled">
             <i nz-icon nzType="upload"></i>
-            <span [innerHTML]="ui.text"></span>
+            <span [innerHTML]="ui.text || I18N.BlobStorage.uploadClick"></span>
           </button>
         }
       }
@@ -82,6 +82,7 @@ export type GeexUploadWidgetSchema = SFUploadWidgetSchema & {
   imports: [DelonFormModule, NzUploadModule, NzButtonModule, NzIconModule],
 })
 export class GeexUploadWidget extends ControlUIWidget<GeexUploadWidgetSchema> {
+  readonly I18N = inject(GEEX_I18N);
   static readonly KEY = "geex-upload";
 
   private readonly files = new UploadFiles();
@@ -123,11 +124,11 @@ export class GeexUploadWidget extends ControlUIWidget<GeexUploadWidgetSchema> {
 
     const blobStorage = geex.blobStorage;
     const defaultStorageType = blobStorage.defaultStorageType;
-    const I18N = this.injector.get(GEEX_I18N);
 
     const res: GeexUploadWidgetSchema = {
       type: type || "select",
-      text: text || I18N.BlobStorage.uploadClick,
+      text,
+      hint,
       action: action || "",
       accept: accept || "",
       directory: toBool(directory, false),
@@ -153,7 +154,7 @@ export class GeexUploadWidget extends ControlUIWidget<GeexUploadWidgetSchema> {
                 return true;
               }
               if ((args.size ?? 0) / 1024 > customFileSize) {
-                this.injector.get(NzMessageService).error(I18N.BlobStorage.fileSizeExceeded.replace("{size}", String(customFileSize)));
+                this.injector.get(NzMessageService).error(this.I18N.BlobStorage.fileSizeExceeded.replace("{size}", String(customFileSize)));
                 return false;
               }
               return true;
@@ -188,8 +189,6 @@ export class GeexUploadWidget extends ControlUIWidget<GeexUploadWidgetSchema> {
     if (res.type === "drag") {
       res.listType = undefined;
       this.btnType = "drag";
-      res.text = text || I18N.BlobStorage.uploadDragText;
-      res.hint = hint || I18N.BlobStorage.uploadDragHint;
     }
     this.ui = res;
     this.defaultStorageType = defaultStorageType;

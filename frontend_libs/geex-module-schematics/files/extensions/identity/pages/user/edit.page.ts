@@ -1,15 +1,15 @@
-import { afterNextRender, Component, inject, Injector, signal, ViewChild } from "@angular/core";
+import { afterNextRender, Component, computed, inject, Injector, signal, ViewChild } from "@angular/core";
 import { FormControl } from "@angular/forms";
 import { SFComponent, SFSchema, SFUISchema } from "@delon/form";
 import {
-  EditLoadErrorComponent, EditPageLayoutComponent, geex, type GeexTypedFormGroup, passwordDigest, RoutedEditComponent, type RouteParamsMappings,
+  EditLoadErrorComponent, EditPageLayoutComponent, GeexFieldTextDirective, type GeexFieldText, geex, type GeexTypedFormGroup, passwordDigest, RoutedEditComponent, type RouteParamsMappings,
 } from "@geexcode/geex-angular";
 
 import { SharedModule } from "@/shared/shared.module";
 import { ResetUserPasswordModalComponent } from "../../components/modals/reset-user-password-modal.component";
 import type { Org } from "@geexcode/geex-extensions-identity";
 import { AppPermission, type CreateUserRequest, type EditUserRequest, OrgTypeEnum } from "@/gql";
-import { userById, createUser, editUser, userHandoverItems, type userHandoverItemsResult } from "../../graphql/user.operations.gql";
+import { userById, createUser, editUser, userHandoverItems, type UserDetail, type userHandoverItemsResult } from "../../graphql/user.operations.gql";
 import { GeexUploadWidgetSchema } from "@/modules/blob-storage/widgets/upload";
 import { OrgTreeSelectWidgetSchema } from "@/modules/identity/widgets/org-tree";
 import type { RoleTransferWidgetSchema } from "@/modules/identity/widgets/role-transfer.widget";
@@ -34,11 +34,16 @@ function editableUserFields(value: UserForm) {
   };
 }
 
+// An empty string is allowed. All failing branches describe the same format error.
+function optionalFormatErrors(message: () => string) {
+  return { const: message, format: message, anyOf: message };
+}
+
 @Component({
   selector: "app-user-edit",
   templateUrl: "./edit.page.html",
   standalone: true,
-  imports: [SharedModule, EditLoadErrorComponent, EditPageLayoutComponent],
+  imports: [SharedModule, GeexFieldTextDirective, EditLoadErrorComponent, EditPageLayoutComponent],
 })
 export class UserEditPage extends RoutedEditComponent<{ id?: string }, { id: string }, UserFields> {
   private readonly formInjector = inject(Injector);
@@ -62,10 +67,11 @@ export class UserEditPage extends RoutedEditComponent<{ id?: string }, { id: str
     this.entityForm = undefined;
     this.createOrEditRequest.set(undefined);
     this.handover.set(undefined);
-    return this.loadForm(params);
+    const state = await this.readForm(params);
+    if (state && params === this.params()) this.applyForm(params, state);
   }
 
-  private async loadForm(params: { id?: string }) {
+  private async readForm(params: { id?: string }) {
     const id = this.id();
     if (id) {
       const res = await this.apollo
@@ -80,7 +86,7 @@ export class UserEditPage extends RoutedEditComponent<{ id?: string }, { id: str
       if (res.error) throw res.error;
       const items = res.data?.users?.items;
       if (!Array.isArray(items)) throw new Error("Missing users.items");
-      if (!items.length) return this.close();
+      if (!items.length) { await this.close(); return; }
       const entity = items[0];
       if (entity?.id !== id) throw new Error("Unexpected user detail");
       const assignmentsChanged = () => entity.orgs?.some(selected =>
@@ -90,6 +96,13 @@ export class UserEditPage extends RoutedEditComponent<{ id?: string }, { id: str
         if (params !== this.params()) return;
         if (assignmentsChanged()) throw new Error("User organizations changed while loading");
       }
+      return { entity };
+    }
+    return { entity: undefined };
+  }
+
+  private applyForm(params: { id?: string }, { entity }: { entity?: UserDetail }) {
+    if (entity) {
       this.tenantCode = entity.tenantCode;
       this.showUser(entity.id, entity.username, {
         isEnable: entity.isEnable,
@@ -136,6 +149,20 @@ export class UserEditPage extends RoutedEditComponent<{ id?: string }, { id: str
 
   id = signal<string>(undefined);
   createOrEditRequest = signal<UserForm | undefined>(undefined);
+  readonly fieldText = computed(() => {
+    const t = this.I18N.Identity.user;
+    return {
+      username: { title: t.schemaUsername, placeholder: t.schemaUsernamePlaceholder },
+      password: { title: t.schemaPassword, placeholder: t.schemaPasswordPlaceholder },
+      phoneNumber: { title: t.schemaPhone, placeholder: t.schemaPhonePlaceholder },
+      email: { title: t.schemaEmail, placeholder: t.schemaEmailPlaceholder },
+      isEnable: { title: t.schemaIsEnable },
+      deactivationDate: { title: t.deactivationDate, description: t.deactivationHelp },
+      orgCodes: { title: t.schemaOrgCodes },
+      avatarFileId: { title: t.schemaAvatar },
+      roleIds: { title: t.schemaRoles },
+    } satisfies Partial<Record<keyof UserForm, GeexFieldText>>;
+  });
   schema: SFSchema = this.buildSchema();
   ui: SFUISchema = {
     "*": {
@@ -146,22 +173,15 @@ export class UserEditPage extends RoutedEditComponent<{ id?: string }, { id: str
   };
 
   private buildSchema(): SFSchema {
-    const t = this.I18N.Identity.user;
     return {
       properties: {
         username: {
           type: "string",
-          title: t.schemaUsername,
-          ui: {
-            placeholder: t.schemaUsernamePlaceholder,
-          },
         },
         password: {
           type: "string",
-          title: t.schemaPassword,
           ui: {
             type: "password",
-            placeholder: t.schemaPasswordPlaceholder,
             visibleIf: {
               password: () => this.id() == undefined,
             },
@@ -169,27 +189,27 @@ export class UserEditPage extends RoutedEditComponent<{ id?: string }, { id: str
         },
         // SF passes cleared controls to the root schema as empty strings.
         phoneNumber: {
-          type: "string", title: t.schemaPhone,
+          type: "string",
           anyOf: [{ const: "" }, { format: "mobile" }],
-          ui: { placeholder: t.schemaPhonePlaceholder },
+          ui: { errors: optionalFormatErrors(() => this.I18N.Identity.user.phoneInvalid) },
         },
         email: {
-          type: "string", title: t.schemaEmail,
+          type: "string",
           anyOf: [{ const: "" }, { format: "email" }],
-          ui: { placeholder: t.schemaEmailPlaceholder },
+          ui: { errors: optionalFormatErrors(() => this.I18N.Identity.user.emailInvalid) },
         },
-        isEnable: { type: "boolean", title: t.schemaIsEnable },
+        isEnable: { type: "boolean" },
         deactivationDate: {
           type: "string",
           anyOf: [{ const: "" }, { format: "date" }],
-          title: t.deactivationDate,
-          description: t.deactivationHelp,
-          ui: { widget: "date", format: "yyyy-MM-dd", visibleIf: { isEnable: [true] }, allowClear: true },
+          ui: {
+            widget: "date", format: "yyyy-MM-dd", visibleIf: { isEnable: [true] }, allowClear: true,
+            errors: optionalFormatErrors(() => this.I18N.Identity.user.dateInvalid),
+          },
         },
         orgCodes: {
           type: "string",
           default: [],
-          title: t.schemaOrgCodes,
           ui: {
             widget: "org-tree-select",
             multiple: true,
@@ -201,7 +221,6 @@ export class UserEditPage extends RoutedEditComponent<{ id?: string }, { id: str
         },
         avatarFileId: {
           type: "string",
-          title: t.schemaAvatar,
           ui: {
             widget: "geex-upload",
             valueEmitType: "id",
@@ -211,7 +230,6 @@ export class UserEditPage extends RoutedEditComponent<{ id?: string }, { id: str
         } as SFSchema,
         roleIds: {
           type: "number",
-          title: t.schemaRoles,
           ui: {
             widget: "role-transfer",
             filter: this.sameTenant,
@@ -247,17 +265,37 @@ export class UserEditPage extends RoutedEditComponent<{ id?: string }, { id: str
   }
 
   private async refreshAssignments(form: GeexTypedFormGroup<UserFields>): Promise<false> {
-    if (form !== this.entityForm || !await this.mutation.confirmRefresh()) return false;
-    try {
-      await geex.identity.init(true);
-      if (form === this.entityForm) await this.loadForm(this.params());
-    } catch {
-      this.msgSrv.error(this.I18N.Geex.editLoadFailed);
+    const params = this.params();
+    const current = () => form === this.entityForm && params === this.params();
+    return this.editConflict.reject(form, {
+      current,
+      confirm: () => this.mutation.confirmRefresh(),
+      read: async () => {
+        try {
+          await geex.identity.init(true);
+          if (current()) return await this.readForm(params);
+        } catch {
+          if (current()) this.msgSrv.error(this.I18N.Geex.editLoadFailed);
+        }
+        return;
+      },
+      apply: state => this.applyForm(params, state),
+    });
+  }
+
+  private async rejected(form: GeexTypedFormGroup<UserFields>): Promise<false> {
+    if (form !== this.entityForm) return false;
+    const conflict = this.mutation.conflict;
+    if (conflict?.reason === "SelectionChanged" || conflict?.reason === "RevisionChanged") return this.refreshAssignments(form);
+    if (conflict?.reason === "DuplicateValue" && conflict.field && ["email", "phoneNumber", "username"].includes(conflict.field)) {
+      this.sf?.getProperty("/" + conflict.field)?.setErrors({ keyword: "duplicate", message: conflict.message });
     }
     return false;
   }
 
   readonly save = async (form: GeexTypedFormGroup<UserFields>): Promise<boolean> => {
+    if (form !== this.entityForm) return false;
+    if (this.editConflict.has(form)) return this.editConflict.retry(form);
     const sf = this.sf;
     if (!sf?.validator() || !sf.valid) return false;
     const id = this.id();
@@ -282,13 +320,13 @@ export class UserEditPage extends RoutedEditComponent<{ id?: string }, { id: str
       }
       const request: EditUserRequest = { id, ...fields };
       if (!await this.mutation.run(editUser, { request }, data => data.editUser?.id === id))
-        return fields.organizations && this.mutation.conflicted ? this.refreshAssignments(form) : false;
+        return this.rejected(form);
       this.msgSrv.success(this.I18N.Identity.user.updateSuccess);
     } else {
       if (!this.can(AppPermission.identity_mutation_createUser) || !value.username || !value.password) return false;
       const request: CreateUserRequest = { ...fields, username: value.username, password: passwordDigest(value.password) };
       const result = await this.mutation.run(createUser, { request }, data => !!data.createUser?.id);
-      if (!result) return fields.organizations?.length && this.mutation.conflicted ? this.refreshAssignments(form) : false;
+      if (!result) return this.rejected(form);
       if (form !== this.entityForm || this.sf !== sf) return true;
       const id = result.createUser.id;
       sf.setValue("/password", undefined);

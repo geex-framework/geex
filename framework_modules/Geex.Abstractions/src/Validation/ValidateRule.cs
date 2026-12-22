@@ -108,49 +108,73 @@ namespace Geex.Validation
 
         public abstract ValidationResult Validate(object value);
 
-        internal static ValidateRule FromRuleKey(string ruleKey)
+        internal static ValidateRule FromRuleKey(string ruleKey, Type? declaredType = null)
         {
-            if (_cache.TryGetValue(ruleKey, out var cached)) return cached;
+            if (_cache.TryGetValue(ruleKey, out var cached) && (declaredType == null || !Factories.TryGetValue(ruleKey.Split('?')[0], out var existing) || !existing.IsGenericMethodDefinition))
+                return cached;
             if (ruleKey.StartsWith("And(") || ruleKey.StartsWith("Or(")) return ReconstructCompositeRule(ruleKey);
 
             var parts = ruleKey.Split('?', 2);
-            if (!Factories.TryGetValue(parts[0], out var factory)) return Null;
+            if (!Factories.TryGetValue(parts[0], out var factory))
+                throw new ArgumentException($"Unknown ValidateRule factory '{parts[0]}'.");
             var parameters = factory.GetParameters();
             var arguments = parts.Length == 1 ? [] : parts[1].Split('&', Math.Max(1, parameters.Length));
-            if (arguments.Length > parameters.Length || parameters.Skip(arguments.Length).Any(p => !p.IsOptional))
-                return Null;
+            if (arguments.Length > parameters.Length)
+                throw new ArgumentException($"ValidateRule.{factory.Name} accepts at most {parameters.Length} arguments.");
+            if (parameters.Skip(arguments.Length).FirstOrDefault(p => !p.IsOptional) is { } missing)
+                throw new ArgumentException($"ValidateRule.{factory.Name} requires '{missing.Name}'.");
 
             ValidateRule Create(MethodInfo method)
             {
                 var inputs = method.GetParameters();
                 var values = new object?[inputs.Length];
                 for (var i = 0; i < inputs.Length; i++)
-                    values[i] = i < arguments.Length ? arguments[i].ToObject(inputs[i].ParameterType) : inputs[i].DefaultValue;
-                return (ValidateRule)method.Invoke(null, values)!;
+                {
+                    var parameter = inputs[i];
+                    try
+                    {
+                        values[i] = i < arguments.Length
+                            ? arguments[i].ToObject(parameter.ParameterType) ?? throw new ArgumentException("Null argument.")
+                            : parameter.DefaultValue;
+                    }
+                    catch (Exception error) when (error is System.Text.Json.JsonException or ArgumentException or NotSupportedException)
+                    {
+                        throw new ArgumentException($"ValidateRule.{method.Name} expects '{parameter.Name}' of type {parameter.ParameterType.Name}.", error);
+                    }
+                }
+                try { return (ValidateRule)method.Invoke(null, values)!; }
+                catch (TargetInvocationException error)
+                {
+                    throw new ArgumentException($"ValidateRule.{method.Name} rejected its arguments. {error.InnerException?.Message}", error);
+                }
             }
 
             if (!factory.IsGenericMethodDefinition)
-            {
-                try { return _cache.GetOrAdd(ruleKey, _ => Create(factory)); }
-                catch (Exception error) when (error is System.Text.Json.JsonException or TargetInvocationException)
-                {
-                    return Null;
-                }
-            }
+                return _cache.GetOrAdd(ruleKey, _ => Create(factory));
 
             // The key has bounds or list sizes, but no numeric type or collection element type.
             var input = factory.ReturnType.GenericTypeArguments[0];
             var sequence = input.IsGenericType && input.GetGenericTypeDefinition() == typeof(IEnumerable<>);
+            Type ArgumentType(Type type) => !sequence ? type :
+                type.GetInterfaces().Prepend(type).FirstOrDefault(i => i.IsGenericType &&
+                    i.GetGenericTypeDefinition() == typeof(IEnumerable<>))?.GenericTypeArguments[0]
+                ?? throw new ArgumentException($"ValidateRule.{factory.Name} requires a sequence.");
+
+            if (declaredType != null)
+            {
+                if (declaredType.IsGenericType && declaredType.GetGenericTypeDefinition() == typeof(HotChocolate.Optional<>))
+                    declaredType = declaredType.GenericTypeArguments[0];
+                var type = Nullable.GetUnderlyingType(declaredType) ?? declaredType;
+                return Create(factory.MakeGenericMethod(ArgumentType(type)));
+            }
+
             var closed = new ConcurrentDictionary<Type, ValidateRule>();
             return _cache.GetOrAdd(ruleKey, _ => new ValidateRule<object>(ruleKey, value =>
             {
                 if (value == null && !sequence) return false;
                 var rule = closed.GetOrAdd(value?.GetType() ?? typeof(object[]), type =>
                 {
-                    var argument = sequence
-                        ? type.GetInterfaces().First(i => i.IsGenericType && i.GetGenericTypeDefinition() == typeof(IEnumerable<>)).GenericTypeArguments[0]
-                        : type;
-                    return Create(factory.MakeGenericMethod(argument));
+                    return Create(factory.MakeGenericMethod(ArgumentType(type)));
                 });
                 // 空列表和 null 的含义由具体列表规则区分, 此处保留原值.
                 return rule.Validate(value!) == ValidationResult.Success;
@@ -159,34 +183,14 @@ namespace Geex.Validation
 
         private static ValidateRule ReconstructCompositeRule(string ruleKey)
         {
-            try
+            var isAnd = ruleKey.StartsWith("And(");
+            if (ruleKey.EndsWith(")"))
             {
-                bool isAnd = ruleKey.StartsWith("And(");
-                int prefixLength = isAnd ? 4 : 3; // "And(" or "Or("
-
-                // Ensure the rule key ends with ")"
-                if (!ruleKey.EndsWith(")"))
-                    return Null;
-
-                // Extract the content between the parentheses
-                var content = ruleKey.Substring(prefixLength, ruleKey.Length - prefixLength - 1);
-                var (firstKey, secondKey) = SplitCompositeRuleKey(content);
-
-                if (!string.IsNullOrEmpty(firstKey) && !string.IsNullOrEmpty(secondKey))
-                {
-                    var firstRule = FromRuleKey(firstKey);
-                    var secondRule = FromRuleKey(secondKey);
-
-                    // Create a dynamic composite rule
-                    return CreateDynamicCompositeRule(ruleKey, firstRule, secondRule, isAnd);
-                }
-
-                return Null;
+                var (first, second) = SplitCompositeRuleKey(ruleKey[(isAnd ? 4 : 3)..^1]);
+                if (first.Length > 0 && second.Length > 0)
+                    return CreateDynamicCompositeRule(ruleKey, FromRuleKey(first), FromRuleKey(second), isAnd);
             }
-            catch
-            {
-                return Null;
-            }
+            throw new ArgumentException("Invalid composite ValidateRule.");
         }
 
         private static (string firstKey, string secondKey) SplitCompositeRuleKey(string content)

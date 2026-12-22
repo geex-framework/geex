@@ -135,7 +135,8 @@ namespace Geex.Extensions.Identity.Core.Handlers
             if (users.Count != ids.Count)
                 throw new BusinessException(GeexExceptionType.ValidationFailed, message: "所选成员已发生变化或不可访问, 请刷新后重试.");
             uow.RequireSelectedOrganizations(users.MemberTenant(),
-                [new(request.SourceOrgId, request.SourceOrgCode), new(request.TargetOrgId, request.TargetOrgCode)], preview);
+                [new(request.SourceOrgId, request.SourceOrgCode), new(request.TargetOrgId, request.TargetOrgCode)],
+                preview ? OrganizationSelection.TransferPreview : OrganizationSelection.TransferConfirmation);
             if (users.Any(x => !x.OrgCodes.Contains(request.SourceOrgCode)))
                 throw new BusinessException(GeexExceptionType.ValidationFailed, message: "所选成员已发生变化或不可访问, 请刷新后重试.");
             return users.Select(user => (user, new OrganizationMemberTransfer(user.Id, user.Username, [.. user.OrgCodes],

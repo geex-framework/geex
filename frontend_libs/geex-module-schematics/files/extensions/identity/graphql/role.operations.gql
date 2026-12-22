@@ -55,6 +55,7 @@ query roleAssignablePermissions($roleId: String) {
 
 query rolePermissionPreview($roleId: String, $allowedPermissions: [AppPermission!]!) {
   rolePermissionPreview(roleId: $roleId, allowedPermissions: $allowedPermissions) {
+    permissionRevision
     before
     added
     removed

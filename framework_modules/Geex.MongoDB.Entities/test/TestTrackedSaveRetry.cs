@@ -12,6 +12,37 @@ namespace MongoDB.Entities.Tests;
 public class TestTrackedSaveRetry
 {
     [TestMethod]
+    [DataRow("dispose")]
+    [DataRow("abort")]
+    [DataRow("save")]
+    [DataRow("explicit-rollback")]
+    [DataRow("explicit-commit")]
+    public async Task Staged_resources_follow_the_outer_commit_or_abandonment_once(string outcome)
+    {
+        var result = new List<string>();
+        using (var context = new DbContext())
+        {
+            context.EnlistResource("one",
+                async () => { await Task.Yield(); result.Add("committed"); },
+                async () => { await Task.Yield(); result.Add("abandoned"); });
+            if (outcome == "abort") await context.AbortTransactionAsync();
+            if (outcome == "save")
+            {
+                await context.SaveChanges();
+                await context.SaveChanges();
+            }
+            if (outcome.StartsWith("explicit-"))
+            {
+                await using var tx = context.StartExplicitTransaction();
+                await context.SaveChanges();
+                result.ShouldBeEmpty();
+                if (outcome == "explicit-commit") await context.CommitExplicitTransaction();
+            }
+        }
+        result.ShouldBe(new[] { outcome is "save" or "explicit-commit" ? "committed" : "abandoned" });
+    }
+
+    [TestMethod]
     [DataRow(1)]
     [DataRow(2)]
     public async Task Ordinary_writes_retry_in_a_fresh_transaction_without_replaying_pre_save(int failures)
@@ -22,6 +53,9 @@ public class TestTrackedSaveRetry
         var prepares = 0;
         var aborted = 0;
         context.TransactionAborted += () => aborted++;
+        var releases = new List<bool>();
+        context.EnlistResource("retry", () => { releases.Add(true); return Task.CompletedTask; },
+            () => { releases.Add(false); return Task.CompletedTask; });
         var committedCallbacks = 0;
         var sawSnapshots = false;
         var sawCommittedRows = false;
@@ -47,6 +81,7 @@ public class TestTrackedSaveRetry
             var result = await context.SaveChanges();
             prepares.ShouldBe(1);
             committedCallbacks.ShouldBe(1);
+            releases.ShouldBe(new[] { true });
             sawSnapshots.ShouldBeTrue();
             sawCommittedRows.ShouldBeTrue();
             context.FailuresInjected.ShouldBe(failures);

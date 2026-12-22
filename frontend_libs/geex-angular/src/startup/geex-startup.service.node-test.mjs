@@ -21,7 +21,7 @@ function startup(href, redirectUri = "https://admin.example/auth/login") {
     setItem: (key, value) => items.set(key, value),
     removeItem: key => items.delete(key),
   };
-  vm.runInNewContext(outputText, { URL, location, history, sessionStorage, exports, require: () => ({ Injectable: () => type => type }) });
+  vm.runInNewContext(outputText, { URL, location, history, sessionStorage, exports, require: () => ({ GEEX_APP_MENU_SETTING: "AppAppMenu", Injectable: () => type => type }) });
   const calls = [];
   const service = Object.assign(Object.create(exports.GeexStartupService.prototype), {
     loginPath: "/auth/login",
@@ -36,6 +36,27 @@ function startup(href, redirectUri = "https://admin.example/auth/login") {
   });
   return { service, calls, location };
 }
+
+it("binds the active menu on sign-in and restores built-in entries for empty or unusable legacy settings", async () => {
+  const menu = [{ text: "Orders", link: "/orders", group: false }];
+  for (const value of [menu, [], null, JSON.stringify(menu), [null], [{ text: "Invalid", children: {} }]]) {
+    const { service } = startup("https://admin.example/auth/login");
+    let menus;
+    Object.assign(service, {
+      oAuthService: { hasValidAccessToken: () => true },
+      resolveAuthUser: async () => ({ id: "u", permissions: [] }),
+      settingsService: { setUser() {}, layout: {} },
+      aclService: { setRole() {} },
+      geex: { settings: { settings: () => [{ name: "AppAppMenu", value }] } },
+      defaultMenus: [{ text: "Home", link: "/" }],
+      injector: { get: () => [] },
+      menuService: { add: items => menus = items, resume() {} },
+      resolveI18nAdapter: () => null,
+    });
+    await service.bindUiSession();
+    assert.equal(menus[0].link, value === menu ? "/orders" : "/");
+  }
+});
 
 describe("Authorization code routing", () => {
   it("leaves code and state filters on a business route intact", async () => {

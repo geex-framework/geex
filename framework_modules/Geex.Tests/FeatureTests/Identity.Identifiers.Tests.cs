@@ -47,6 +47,8 @@ public sealed class IdentityIdentifierTests(TestApplicationFactory factory) : Te
         var error = handler.Handle(handler.CreateUnexpectedError(conflict).Build());
         error.Code.ShouldBe(GeexExceptionType.Conflict.Value);
         error.Message.ShouldContain(phone ? "手机号" : "邮箱");
+        error.Extensions!["reason"].ShouldBe("DuplicateValue");
+        error.Extensions["field"].ShouldBe(phone ? "phoneNumber" : "email");
         using var read = RootService.CreateScope();
         var users = read.ServiceProvider.GetRequiredService<IUnitOfWork>().Query<User>();
         users.Single(u => u.Id == first.Id || u.Id == second.Id).Id.ShouldBe(first.Id);
@@ -181,6 +183,41 @@ public sealed class IdentityIdentifierTests(TestApplicationFactory factory) : Te
     }
 
     [Theory]
+    [InlineData("username", true)]
+    [InlineData("phoneNumber", true)]
+    [InlineData("email", true)]
+    [InlineData("username", false)]
+    [InlineData("phoneNumber", false)]
+    [InlineData("email", false)]
+    public async Task DuplicateCreationIdentifiesTheFieldWithOrWithoutAssignments(string field, bool assigned)
+    {
+        var value = field switch { "username" => Code(), "phoneNumber" => Phone(), _ => Code() + "@example.org" };
+        await Create(field == "username" ? value : null, field == "phoneNumber" ? value : null, field == "email" ? value : null);
+        var request = new Dictionary<string, object> { ["username"] = Code(), ["password"] = Password, [field] = value };
+        if (assigned)
+        {
+            var work = ScopedService.GetRequiredService<IUnitOfWork>();
+            var org = work.Attach(new Org(Code(), "Team"));
+            await work.SaveChanges();
+            request["organizations"] = new[] { new { id = org.Id, code = org.Code } };
+        }
+        using var client = SuperAdminClient;
+        const string mutation = "mutation($request: CreateUserRequest!) { createUser(request: $request) { id } }";
+        var (failure, _) = await client.PostGqlRequest(mutation, new { request }, ignoreError: true);
+        var extensions = failure["errors"]![0]!["extensions"]!;
+        ((string?)extensions["code"]).ShouldBe("Conflict");
+        ((string?)extensions["reason"]).ShouldBe("DuplicateValue");
+        ((string?)extensions["field"]).ShouldBe(field);
+        request[field] = field switch { "username" => Code(), "phoneNumber" => Phone(), _ => Code() + "@example.org" };
+        var (success, _) = await client.PostGqlRequest(mutation, new { request });
+        var name = (string)request["username"];
+        using var check = RootService.CreateScope();
+        var saved = check.ServiceProvider.GetRequiredService<IUnitOfWork>().Query<User>().Single(u => u.Username == name);
+        saved.Id.ShouldBe((string?)success["data"]!["createUser"]!["id"]);
+        saved.OrgCodes.Count.ShouldBe(assigned ? 1 : 0);
+    }
+
+    [Theory]
     [InlineData("email", true)]
     [InlineData("phoneNumber", true)]
     [InlineData("email", false)]
@@ -197,6 +234,12 @@ public sealed class IdentityIdentifierTests(TestApplicationFactory factory) : Te
         var (response, _) = await client.PostGqlRequest(
             "mutation($request: EditUserRequest!) { editUser(request: $request) { id } }", new { request }, ignoreError: true);
         response["errors"].ShouldNotBeNull();
+        if (duplicate)
+        {
+            var extensions = response["errors"]![0]!["extensions"]!;
+            ((string?)extensions["reason"]).ShouldBe("DuplicateValue");
+            ((string?)extensions["field"]).ShouldBe(field);
+        }
         using var read = RootService.CreateScope();
         var saved = read.ServiceProvider.GetRequiredService<IUnitOfWork>().Query<User>().Single(x => x.Id == id);
         saved.Email.ShouldBeNull();

@@ -155,7 +155,7 @@ rison.quote = function(x) {
           },
           object: function (x) {
               if (x) {
-                  if (x instanceof Array) {
+                  if (Array.isArray(x)) {
                       return s.array(x);
                   }
                   if (x instanceof Date) {
@@ -220,7 +220,7 @@ rison.quote = function(x) {
    *
    */
   rison.encode_object = function (v) {
-      if (typeof v != 'object' || v === null || v instanceof Array)
+      if (typeof v != 'object' || v === null || Array.isArray(v))
           throw new Error("rison.encode_object expects an object argument");
       var r = s[typeof v](v);
       return r.substring(1, r.length-1);
@@ -231,7 +231,7 @@ rison.quote = function(x) {
    *
    */
   rison.encode_array = function (v) {
-      if (!(v instanceof Array))
+      if (!Array.isArray(v))
           throw new Error("rison.encode_array expects an array argument");
       var r = s[typeof v](v);
       return r.substring(2, r.length-1);

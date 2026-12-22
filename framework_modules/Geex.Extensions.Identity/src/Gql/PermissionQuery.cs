@@ -16,7 +16,7 @@ public sealed record UserPermissionDetail(
     string Permission, bool Granted, bool Direct, bool SuperAdmin, List<PermissionRole> Roles);
 public sealed record PermissionAffectedUser(string Id, string Username, string[] Added, string[] Removed);
 public sealed record RolePermissionChange(
-    string[] Before, string[] Added, string[] Removed, int MemberCount, List<PermissionAffectedUser> AffectedUsers);
+    string[] Before, string[] Added, string[] Removed, int MemberCount, List<PermissionAffectedUser> AffectedUsers, string? PermissionRevision = null);
 
 public sealed class PermissionQuery(IUnitOfWork uow, ICurrentUser currentUser, IRbacEnforcer enforcer)
     : QueryExtension<PermissionQuery>
@@ -63,7 +63,8 @@ public sealed class PermissionQuery(IUnitOfWork uow, ICurrentUser currentUser, I
         Scope(role).Require(after);
         if (role == null) return new([], after, [], 0, []);
 
-        var before = role.Permissions.Order().ToArray();
+        var grants = enforcer.ReadRoleGrants(role.Id);
+        var before = grants.Permissions;
         var added = after.Except(before).ToArray();
         var removed = before.Except(after).ToArray();
         var members = enforcer.GetUsersForRole(role.Id);
@@ -71,7 +72,7 @@ public sealed class PermissionQuery(IUnitOfWork uow, ICurrentUser currentUser, I
             .Select(x => new { x.Id, x.Username }).ToList();
         List<PermissionAffectedUser> affected = [];
         if (!role.IsEnabled || added.Length == 0 && removed.Length == 0)
-            return new(before, added, removed, users.Count, affected);
+            return new(before, added, removed, users.Count, affected, grants.Revision);
 
         foreach (var user in users.OrderBy(x => x.Username))
         {
@@ -83,6 +84,6 @@ public sealed class PermissionQuery(IUnitOfWork uow, ICurrentUser currentUser, I
             if (gained.Length != 0 || lost.Length != 0)
                 affected.Add(new(user.Id, user.Username, gained, lost));
         }
-        return new(before, added, removed, users.Count, affected);
+        return new(before, added, removed, users.Count, affected, grants.Revision);
     }
 }

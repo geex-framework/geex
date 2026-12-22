@@ -58,7 +58,7 @@ export type rolePermissionPreviewVariables = Types.Exact<{
 }>;
 
 
-export type rolePermissionPreviewResult = { __typename?: 'Query', rolePermissionPreview: { __typename?: 'RolePermissionChange', before: Array<string>, added: Array<string>, removed: Array<string>, memberCount: number, affectedUsers: Array<{ __typename?: 'PermissionAffectedUser', id: string, username: string, added: Array<string>, removed: Array<string> }> } };
+export type rolePermissionPreviewResult = { __typename?: 'Query', rolePermissionPreview: { __typename?: 'RolePermissionChange', permissionRevision?: string | null, before: Array<string>, added: Array<string>, removed: Array<string>, memberCount: number, affectedUsers: Array<{ __typename?: 'PermissionAffectedUser', id: string, username: string, added: Array<string>, removed: Array<string> }> } };
 
 export type authorizeVariables = Types.Exact<{
   request: Types.AuthorizeRequest;
@@ -183,6 +183,7 @@ export const roleAssignablePermissions = gql`
 export const rolePermissionPreview = gql`
     query rolePermissionPreview($roleId: String, $allowedPermissions: [AppPermission!]!) {
   rolePermissionPreview(roleId: $roleId, allowedPermissions: $allowedPermissions) {
+    permissionRevision
     before
     added
     removed

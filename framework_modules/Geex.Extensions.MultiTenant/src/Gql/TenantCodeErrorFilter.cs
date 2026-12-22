@@ -22,8 +22,7 @@ internal sealed class TenantCodeErrorFilter(IHttpContextAccessor http) : IErrorF
         foreach (var tenant in db.MemoryDataCache[typeof(Tenant)].Values.OfType<Tenant>())
         {
             if (tenant.ModifiedOn != default || db.DbDataCache[typeof(Tenant)].ContainsKey(tenant.Id)) continue;
-            if (db.Collection<Tenant>().WithReadPreference(ReadPreference.Primary)
-                .Find(x => x.Code == tenant.Code && x.Id != tenant.Id).Any())
+            if (tenant.HasCommittedDuplicateCode())
                 return error.RemoveExtensions().WithMessage(Tenant.DuplicateCodeMessage).WithCode(ValidateRule.ValidationErrorCode);
         }
         return error;

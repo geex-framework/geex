@@ -24,7 +24,7 @@ await work.SaveChanges();
 ```graphql
 query SettingForEdit($name: SettingDefinition!) {
   settings(request: { settingDefinitions: [$name] }) {
-    items { name scope scopedKey value isSet writeTarget { scope scopedKey revision } restoreRevision }
+    items { name scope scopedKey value valueFormat isSet writeTarget { scope scopedKey revision } restoreRevision }
   }
 }
 ```
@@ -34,6 +34,14 @@ query SettingForEdit($name: SettingDefinition!) {
 3. 当 `restoreRevision` 非空时, 管理端可调用 `restoreTenantSettingInheritance(name, tenantCode, revision)` 删除该租户覆盖. 将 `restoreRevision` 作为 `revision` 传入. 即使当前显示个人值, 此版本也只代表租户覆盖.
 
 在[设置编辑页](../../frontend_libs/geex-module-schematics/files/extensions/settings/pages/setting-edit.page.ts)先保存或重置未提交的输入, 再选择"恢复继承全局". 当接口返回 `true` 时, 编辑页应立即停用旧表单. 若从列表打开, 则编辑页应同时通知来源列表刷新. 若最新设置读取失败, 则编辑页应显示"刷新"入口. 当用户点击"刷新"时, 编辑页应仅重新查询详情. 重新加载成功后, 可按最新生效值和允许的作用域继续编辑.
+
+### 应用菜单
+
+管理端按 `ManagedSetting.valueFormat` 选择编辑方式. `Text` 保留文本原文, `Json` 解析 JSON, `JsonArray` 要求数组或显式 `null`. `AppAppMenu` 为全局 `JsonArray`. 示例 `[{"text":"系统设置","group":false,"link":"/settings"}]`. 当保存非空菜单后重新登录时, 管理端应加载配置的入口. 当保存 `[]` 或 `null` 后重新登录时, 管理端应恢复默认菜单. 若旧值是文本, 则首次点击保存只显示转换预览. 核对后再次保存才会按原版本提交. 变更输入后需重新预览.
+
+在新建设置定义时通过构造参数 `valueFormat` 指定格式. 未指定时, 无默认值或字符串默认值采用 `Text`, 其他非空默认值采用 `Json`. 若首次配置结构化值且没有默认值, 则定义应显式选择格式. 格式元数据指导客户端解析, 业务校验由定义的 `ValidateAndNormalizeAsync` 完成.
+
+在使用 `AppAppMenu` 的宿主, 先用上面的 `SettingForEdit` 查询全局值和版本. 筛选历史错型时, 在实际设置集合执行 `db.Setting.find({Name:"AppAppMenu", Scope:"Global", $expr:{$not:[{$in:[{$type:"$Value"},["array","null","missing"]]}]}}, {_id:1,Revision:1})`. 逐项在编辑页面核对转换结果. 若值为非法 JSON 或错误结构, 则编辑页应保留草稿供修正. [菜单校验](../Geex.Common/src/AdminMenuSetting.cs)逐层要求显示名 `text` 或语言键 `i18n`, 并提供 `link` / `externalLink` / 数组 `children` 之一. 当顶层是可点击入口时, 显式设置 `group: false`.
 
 ### 并发首次写入
 

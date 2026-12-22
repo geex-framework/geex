@@ -151,28 +151,62 @@ export class PaymentsListPage extends RoutedListComponent<Params, PaymentItem | 
 
   readonly reviewedPayment = signal<PaymentItem | null>(null);
 
+  readonly checkingBalance = signal(false);
+  private staleBalance = false;
+
+  clearBalance(): void {
+    this.reviewedPayment.set(null);
+    this.staleBalance = false;
+    this.createRefundForm.controls.amount.reset(0);
+  }
+
+  async reviewBalance(): Promise<void> {
+    const { clientSn } = this.createRefundForm.getRawValue();
+    if (!clientSn.trim() || this.checkingBalance() || !this.can(this.AppPermission.Payments_admin_processRefunds)) return;
+    const requestNo = this.requestNo();
+    this.checkingBalance.set(true);
+    try {
+      if ((this.staleBalance || this.reviewedPayment()) && !await this.mutation.confirmRefresh()) return;
+      const payment = await geex.payments.loadPayment(clientSn.trim());
+      if (this.requestNo() !== requestNo || clientSn !== this.createRefundForm.controls.clientSn.value) return;
+      if (!payment?.id || payment.clientSn !== clientSn.trim() || typeof payment.revision !== "string" ||
+          payment.managedByOrder || !(payment.remainingRefundableAmount > 0)) {
+        this.msgSrv.error(this.I18N.Payments.refundUnavailable);
+        return;
+      }
+      if (this.staleBalance || this.reviewedPayment()) this.createRefundForm.controls.amount.reset(0);
+      this.reviewedPayment.set(payment);
+      this.staleBalance = false;
+    } catch {
+      this.msgSrv.error(this.I18N.Geex.editLoadFailed);
+    } finally {
+      this.checkingBalance.set(false);
+    }
+  }
+
   openCreateRefund(): void {
     if (!this.can(this.AppPermission.Payments_admin_processRefunds)) return;
     this.createRefundForm.reset({ clientSn: "", amount: 0 });
-    this.reviewedPayment.set(null);
-    let needsReview = false;
+    this.clearBalance();
     this.openAttempt("refund", async refundRequestNo => {
+      if (this.checkingBalance()) return;
       const { clientSn, amount } = this.createRefundForm.getRawValue();
-      if (!needsReview) {
-        const created = await this.mutation.run(
-          () => geex.payments.createPaymentRefund({ refundRequestNo, clientSn: clientSn.trim(), amount }),
-          refund => !!refund.id && refund.refundRequestNo === refundRequestNo && !!refund.status,
-        );
-        if (!this.mutation.conflicted) return created?.status;
-        needsReview = true;
+      const reviewed = this.reviewedPayment();
+      if (this.staleBalance || !reviewed || reviewed.clientSn !== clientSn.trim()) {
+        await this.reviewBalance();
+        return;
       }
-      if (!await this.mutation.confirmRefresh()) return;
-      const payment = await geex.payments.loadPayment(clientSn.trim()).catch(() => null);
-      if (payment?.clientSn !== clientSn.trim() || this.requestNo() !== refundRequestNo) return;
-      this.reviewedPayment.set(payment);
-      this.createRefundForm.reset({ clientSn: payment.clientSn, amount: 0 });
-      needsReview = false;
-      await this.refresh();
+      const created = await this.mutation.run(
+        () => geex.payments.createPaymentRefund({ refundRequestNo, clientSn: reviewed.clientSn, revision: reviewed.revision, amount }),
+        refund => !!refund.id && refund.refundRequestNo === refundRequestNo && !!refund.status,
+      );
+      if (this.mutation.conflicted) {
+        this.staleBalance = true;
+        await this.reviewBalance();
+        return;
+      }
+      if (created?.status === "Failed") this.reviewedPayment.set(null);
+      return created?.status;
     });
   }
 

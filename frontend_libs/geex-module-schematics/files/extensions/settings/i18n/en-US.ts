@@ -37,6 +37,9 @@ export default {
   restoreHint: "Save or reset your changes before restoring inheritance.",
   readbackFailed: "The latest setting could not be loaded. Refresh before editing.",
   editSuccess: "Updated successfully",
+  invalidArray: "Enter a JSON array or null.",
+  legacyArray: "This value was stored as text. Save once to preview the conversion, then save again to apply it.",
+  reviewConversion: "Review the converted value below. Save again to apply it to the original version. Edits require a new preview.",
   invalidJson: "Enter valid JSON.",
   editTitle: "Edit setting value",
 };

@@ -1,11 +1,11 @@
 import { Component, inject, Input, OnInit, signal } from "@angular/core";
-import { GEEX_I18N, GeexMutation, isGeexConflict, ModalComponentBase } from "@geexcode/geex-angular";
+import { GEEX_I18N, GeexEditConflict, GeexMutation, isGeexConflict, ModalComponentBase } from "@geexcode/geex-angular";
 import { Apollo } from "apollo-angular";
 
 import { SharedModule } from "@/shared/shared.module";
 import { orgsCache, type OrgCacheItem } from "@/shared/graphql/queries.gql";
 import {
-  previewOrganizationMemberTransfer, transferOrganizationMembers,
+  previewOrganizationMemberTransfer, transferOrganizationMembers, userLists,
   type previewOrganizationMemberTransferVariables, type previewOrganizationMemberTransferResult, type UserList,
 } from "../../graphql/user.operations.gql";
 
@@ -19,7 +19,7 @@ import {
         <nz-form-label nzFor="sourceOrg">{{ labels.sourceOrg }}</nz-form-label>
         <nz-form-control>
           <nz-select nzId="sourceOrg" nzShowSearch name="source" [(ngModel)]="source" (ngModelChange)="reset()"
-            [nzDisabled]="busy()" style="min-width: 10rem">
+            [nzDisabled]="busy() || stale()" style="min-width: 10rem">
             @for (org of sources; track org.code) {
               <nz-option [nzValue]="org.code" [nzLabel]="org.name + ' (' + org.code + ')'" />
             }
@@ -30,17 +30,21 @@ import {
         <nz-form-label nzFor="targetOrg">{{ labels.targetOrg }}</nz-form-label>
         <nz-form-control>
           <nz-select nzId="targetOrg" nzShowSearch name="target" [(ngModel)]="target" (ngModelChange)="reset()"
-            [nzDisabled]="busy()" style="min-width: 10rem">
+            [nzDisabled]="busy() || stale()" style="min-width: 10rem">
             @for (org of orgs; track org.code) {
               <nz-option [nzDisabled]="org.code === source" [nzValue]="org.code" [nzLabel]="org.name + ' (' + org.code + ')'" />
             }
           </nz-select>
         </nz-form-control>
       </nz-form-item>
-      <button nz-button type="submit" [nzLoading]="checking()" [disabled]="!source || !target || busy()">
+      <button nz-button type="submit" [nzLoading]="checking()" [disabled]="!source || !target || busy() || stale()">
         {{ labels.previewTransfer }}
       </button>
     </form>
+    @if (stale()) {
+      <nz-alert nzType="warning" nzShowIcon [nzMessage]="common.mutation.selectionChanged" />
+      <button nz-button type="button" [disabled]="busy()" (click)="recovery.retry(members)">{{ common.mutation.refreshData }}</button>
+    }
     @if (!checking() && !sources.length) {
       <nz-alert nzType="warning" nzShowIcon [nzMessage]="labels.noSource" />
     }
@@ -71,10 +75,13 @@ export class MemberTransferModalComponent extends ModalComponentBase implements 
   private readonly apollo = inject(Apollo);
   private readonly mutation = new GeexMutation();
   readonly labels = inject(GEEX_I18N).Identity.user;
+  readonly common = inject(GEEX_I18N).Geex;
+  readonly recovery = new GeexEditConflict();
+  readonly stale = () => this.recovery.has(this.members);
   readonly orgs: OrgCacheItem[] = [];
   readonly rows = signal<previewOrganizationMemberTransferResult["previewOrganizationMemberTransfer"]>([]);
   readonly checking = signal(false);
-  readonly busy = () => this.checking() || this.mutation.pending();
+  readonly busy = () => this.checking() || this.mutation.pending() || this.recovery.refreshing();
   sources: OrgCacheItem[] = [];
   source?: string;
   target?: string;
@@ -83,20 +90,54 @@ export class MemberTransferModalComponent extends ModalComponentBase implements 
   async ngOnInit() {
     this.configureForm({
       title: this.labels.transfer, saveText: this.labels.confirmTransfer, saving: this.busy,
-      dirty: () => false, disabled: () => !this.rows().length, save: () => this.submit(),
+      dirty: () => false, disabled: () => this.stale() || !this.rows().length, save: () => this.submit(),
     });
     this.checking.set(true);
     try {
-      const tenantCode = this.members[0].tenantCode ?? "";
-      const { data } = await this.apollo.query({ query: orgsCache, fetchPolicy: "no-cache", errorPolicy: "none" }).firstValuePromise();
-      this.orgs.push(...data.orgsCache.filter(org => (org.tenantCode ?? "") === tenantCode));
-      this.sources = this.orgs.filter(org => this.members.every(member => member.orgCodes.includes(org.code)));
-      if (this.sources.length === 1) this.source = this.sources[0].code;
+      this.applyChoices(this.members, await this.readOrganizations());
     } catch {
       this.close();
     } finally {
       this.checking.set(false);
     }
+  }
+
+  private async readOrganizations() {
+    const result = await this.apollo.query({ query: orgsCache, fetchPolicy: "no-cache", errorPolicy: "none" }).firstValuePromise();
+    if (result.error || !Array.isArray(result.data?.orgsCache)) throw result.error ?? new Error("Missing organizations");
+    return result.data.orgsCache;
+  }
+
+  private applyChoices(members: UserList[], organizations: OrgCacheItem[]) {
+    const tenantCode = members[0].tenantCode ?? "";
+    this.members = members;
+    this.orgs.splice(0, this.orgs.length, ...organizations.filter(org => (org.tenantCode ?? "") === tenantCode));
+    this.sources = this.orgs.filter(org => members.every(member => member.orgCodes.includes(org.code)));
+    this.source = this.sources.length === 1 ? this.sources[0].code : undefined;
+    this.target = undefined;
+    this.reset();
+  }
+
+  private async refreshChoices() {
+    const members = this.members;
+    const tenant = members[0].tenantCode ?? "";
+    const ids = members.map(member => member.id);
+    await this.recovery.reject(members, {
+      current: () => this.members === members,
+      confirm: () => this.mutation.confirmRefresh(this.common.mutation.selectionChanged),
+      read: async () => {
+        const result = await this.apollo.query({
+          query: userLists, variables: { take: ids.length, filter: { id: { in: ids } } },
+          fetchPolicy: "no-cache", errorPolicy: "none",
+        }).firstValuePromise();
+        const users = result.data?.users;
+        const items = users?.items;
+        if (result.error || !Array.isArray(items) || users?.totalCount !== ids.length || items.length !== ids.length ||
+            !ids.every(id => items.some(user => user.id === id && (user.tenantCode ?? "") === tenant))) return;
+        return { members: items, organizations: await this.readOrganizations() };
+      },
+      apply: fresh => this.applyChoices(fresh.members, fresh.organizations),
+    });
   }
 
   describe(codes: string[]) {
@@ -113,7 +154,7 @@ export class MemberTransferModalComponent extends ModalComponentBase implements 
   }
 
   async preview() {
-    if (this.busy()) return;
+    if (this.busy() || this.stale()) return;
     this.reset();
     const source = this.sources.find(org => org.code === this.source);
     const target = this.orgs.find(org => org.code === this.target);
@@ -131,7 +172,7 @@ export class MemberTransferModalComponent extends ModalComponentBase implements 
       this.previewRequest = request;
       this.rows.set(data.previewOrganizationMemberTransfer);
     } catch (error) {
-      if (isGeexConflict(error)) this.close();
+      if (isGeexConflict(error)) await this.refreshChoices();
     } finally {
       this.checking.set(false);
     }
@@ -139,11 +180,11 @@ export class MemberTransferModalComponent extends ModalComponentBase implements 
 
   private async submit() {
     const request = this.previewRequest;
-    if (!request || !this.rows().length || this.busy()) return;
+    if (!request || !this.rows().length || this.busy() || this.stale()) return;
     const saved = await this.mutation.run(transferOrganizationMembers, { request },
       data => data.transferOrganizationMembers === true);
     if (saved) this.success();
-    else if (this.mutation.conflicted) this.close();
+    else if (this.mutation.conflicted) await this.refreshChoices();
     else this.reset();
   }
 }

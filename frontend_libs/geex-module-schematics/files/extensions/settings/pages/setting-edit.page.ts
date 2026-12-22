@@ -1,7 +1,7 @@
 import { Component, computed, signal, ViewChild } from "@angular/core";
 import { FormControl } from "@angular/forms";
 import { SFComponent, SFSchema, SFUISchema } from "@delon/form";
-import { DetailPageLayoutComponent, EditLoadErrorComponent, EditPageLayoutComponent, geex, type GeexTypedFormGroup, RoutedEditComponent, type RouteParamsMappings } from "@geexcode/geex-angular";
+import { DetailPageLayoutComponent, EditLoadErrorComponent, EditPageLayoutComponent, GeexFieldTextDirective, type GeexFieldText, geex, type GeexTypedFormGroup, RoutedEditComponent, type RouteParamsMappings } from "@geexcode/geex-angular";
 import { SharedModule } from "@/shared/shared.module";
 import type { EditSettingRequest } from "@/gql";
 import { SettingDefinition } from "@/gql";
@@ -26,7 +26,7 @@ type SettingEditFormSchema = Pick<EditSettingRequest, "value">;
       }
     `,
   ],
-  imports: [SharedModule, EditLoadErrorComponent, EditPageLayoutComponent, DetailPageLayoutComponent, NzCodeEditorModule],
+  imports: [SharedModule, GeexFieldTextDirective, EditLoadErrorComponent, EditPageLayoutComponent, DetailPageLayoutComponent, NzCodeEditorModule],
 })
 export class SettingEditComponent extends RoutedEditComponent<
   { id?: string; name?: SettingDefinition },
@@ -60,7 +60,8 @@ export class SettingEditComponent extends RoutedEditComponent<
       if (!items.length) return this.close();
       const setting = items[0];
       if (setting?.name !== params.name) throw new Error("Unexpected setting detail");
-      this.schema = this.buildSchema(setting.value);
+      this.conversionPreview.set(null);
+      this.schema = this.buildSchema(setting.valueFormat);
       const controls = {
         value: new FormControl(setting.value),
       };
@@ -84,6 +85,10 @@ export class SettingEditComponent extends RoutedEditComponent<
   readonly busy = computed(() => this.restoring() || this.refreshing());
   @ViewChild("sf")
   readonly sf!: SFComponent;
+  readonly fieldText = computed(() => ({
+    name: { title: this.I18N.Settings.columnName },
+    value: { title: this.I18N.Settings.columnValue },
+  } satisfies Record<"name" | "value", GeexFieldText>));
   schema!: SFSchema;
   ui: SFUISchema = {
     "*": {
@@ -91,25 +96,26 @@ export class SettingEditComponent extends RoutedEditComponent<
     },
   };
 
-  private isJsonValue(value: unknown): boolean {
-    return value != null && typeof value !== "string";
+  readonly conversionPreview = signal<string | null>(null);
+
+  get needsConversion(): boolean {
+    return this.entity?.valueFormat === "JsonArray" && typeof this.entity.value === "string";
   }
 
-  private buildSchema(value: unknown): SFSchema {
+  private buildSchema(format: SettingBrief["valueFormat"]): SFSchema {
     return {
       properties: {
         name: {
           type: "string",
-          title: this.I18N.Settings.columnName,
           readOnly: true,
         },
         value: {
           type: "string",
-          title: this.I18N.Settings.columnValue,
           ui: {
             widget: "code-editor",
-            language: this.isJsonValue(value) ? "json" : "plaintext",
+            language: format === "Text" ? "plaintext" : "json",
             change: (text: string) => {
+              this.conversionPreview.set(null);
               const field = this.entityForm?.controls.value;
               if (!field || field.value === text) return;
               field.setValue(text);
@@ -125,6 +131,7 @@ export class SettingEditComponent extends RoutedEditComponent<
   protected override get fallbackUrl(): string { return "/settings"; }
 
   resetValue(): void {
+    this.conversionPreview.set(null);
     this.sf.reset();
     this.entityForm?.reset({ value: this.entity?.value });
   }
@@ -150,11 +157,22 @@ export class SettingEditComponent extends RoutedEditComponent<
     const original = this.entity.value;
     let next = this.sf.value.value;
     if (original == null && next === "") next = null;
-    if (this.isJsonValue(original) && typeof next === "string") {
+    if (this.entity.valueFormat !== "Text" && typeof next === "string") {
       try {
         next = JSON.parse(next);
       } catch {
         this.msgSrv.error(this.I18N.Settings.invalidJson);
+        return false;
+      }
+    }
+    if (this.entity.valueFormat === "JsonArray" && next !== null && !Array.isArray(next)) {
+      this.msgSrv.error(this.I18N.Settings.invalidArray);
+      return false;
+    }
+    if (this.needsConversion) {
+      const preview = JSON.stringify(next, null, 2);
+      if (this.conversionPreview() !== preview) {
+        this.conversionPreview.set(preview);
         return false;
       }
     }
@@ -174,6 +192,8 @@ export class SettingEditComponent extends RoutedEditComponent<
       }
       return false;
     }
+    if (form !== this.entityForm) return false;
+    this.conversionPreview.set(null);
     entity.value = result.editSetting.value;
     form.controls.value.setValue(entity.value);
     entity.isSet = true;

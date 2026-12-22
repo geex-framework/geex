@@ -4,6 +4,7 @@ import { strings } from "@angular-devkit/core";
 import ts from "typescript";
 import { Kind, parse, print } from "graphql";
 import { render, validate } from "../src/generate/index.js";
+import { checkServerRegistration } from "../src/generate/host-schema.js";
 import { toCamelAlias } from "../src/template-utils.js";
 
 const read = file => fs.readFileSync(file, "utf8");
@@ -88,21 +89,9 @@ function checkModule(root, name, spec, registry, registration, owners) {
   const problem = registration(registry, name);
   if (problem) throw new Error(problem);
 
-  const host = path.join(root, "server", project + ".Core");
+  checkServerRegistration(spec, root, file => read(path.join(root, file)));
   const ns = project + "." + module;
-  const csproj = ns + ".Core.csproj";
   const core = path.join(root, "server/modules", ns, ns + ".Core");
-  const projectFile = read(path.join(host, project + ".Core.csproj")).replace(/<!--[\s\S]*?-->/g, "");
-  const references = [...projectFile.matchAll(/<ProjectReference\b[^>]*\bInclude\s*=\s*["']([^"']+)["']/g)];
-  if (!references.some(([, include]) => path.resolve(host, include.replaceAll("\\", "/")) === path.join(core, csproj))) {
-    throw new Error("Missing ProjectReference to " + csproj);
-  }
-  const startup = read(path.join(host, "Core.Module.cs")).replace(/\/\/[^\n]*|\/\*[\s\S]*?\*\//g, "").replace(/\s/g, "");
-  const target = ns + ".Core." + module + "Module";
-  if (![...startup.matchAll(/\[DependsOn\((.*?)\)\]/g)].some(([, args]) =>
-    args.replaceAll("global::", "").includes("typeof(" + target + ")"))) {
-    throw new Error("Missing DependsOn for " + target);
-  }
   const sources = render(spec, "");
   for (const relative of Object.keys(sources)) {
     if (!fs.existsSync(path.join(root, relative))) throw new Error("Missing generated source " + relative);

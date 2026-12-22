@@ -3,9 +3,11 @@ using System.Linq;
 using System.Text.Json.Nodes;
 using System.Threading;
 using System.Threading.Tasks;
+using Geex.Extensions.Authorization;
 using Geex.Extensions.Identity.Core.Entities;
 using Geex.Extensions.Identity.Requests;
 using Geex.Extensions.Requests.MultiTenant;
+using MongoDB.Driver;
 using MongoDB.Entities;
 using MongoDB.Entities.Interceptors;
 using Geex.MultiTenant;
@@ -37,9 +39,13 @@ namespace Geex.Extensions.MultiTenant.Core.Aggregates.Tenants
             ExternalInfo = request.ExternalInfo;
             uow.DbContext.RequireDomainEventSuccess = true;
             uow.Attach(this);
+            // The built-in roles and their grants must see the same tenant as the initial code check.
+            if (!uow.DbContext.Session.IsInTransaction) uow.DbContext.Session.StartTransaction();
+            if (uow.Query<Tenant>().Any(x => x.Code == Code && x.Id != Id))
+                throw new BusinessException(GeexExceptionType.ValidationFailed, message: DuplicateCodeMessage);
             using var tenant = uow.GetCurrentTenant()!.Change(Code);
             var (admin, _) = Role.EnsureBuiltIns(uow, []);
-            admin.UpdateRole(new UpdateRoleRequest { Id = admin.Id, AllowedPermissions = selected });
+            admin.UpdateRole(new UpdateRoleRequest { Id = admin.Id, PermissionRevision = uow.GetEnforcer().ReadRoleGrants(admin.Id).Revision, AllowedPermissions = selected });
         }
 
         [HotChocolate.GraphQLIgnore]
@@ -70,18 +76,17 @@ namespace Geex.Extensions.MultiTenant.Core.Aggregates.Tenants
         [HotChocolate.GraphQLIgnore]
         public string? SessionStamp { get; private set; }
 
-        // Check the parent before validation of its dependent roles, independent of tracking order.
+        // A competing creation committed since the initial check is invisible to our snapshot.
         Task ISaveIntercepted.InterceptOnSave(IEntityBase originalValue)
         {
-            if (originalValue == null) EnsureNewCode();
+            if (originalValue == null && HasCommittedDuplicateCode())
+                throw new BusinessException(GeexExceptionType.ValidationFailed, message: DuplicateCodeMessage);
             return Task.CompletedTask;
         }
 
-        internal void EnsureNewCode()
-        {
-            if (Uow.Query<Tenant>().Any(x => x.Code == Code && x.Id != Id))
-                throw new BusinessException(GeexExceptionType.ValidationFailed, message: DuplicateCodeMessage);
-        }
+        internal bool HasCommittedDuplicateCode() =>
+            DbContext.Collection<Tenant>().WithReadPreference(ReadPreference.Primary)
+                .Find(x => x.Code == Code && x.Id != Id).Any();
 
         public override Task<ValidationResult> Validate(CancellationToken cancellation = default)
         {

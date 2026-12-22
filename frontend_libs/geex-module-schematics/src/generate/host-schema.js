@@ -1,0 +1,110 @@
+const { strings } = require("@angular-devkit/core");
+const { SchematicsException } = require("@angular-devkit/schematics");
+const {
+  assertValidSchema, buildClientSchema, buildSchema, getIntrospectionQuery, getNamedType, parse, validate,
+} = require("graphql");
+const fs = require("node:fs");
+const path = require("node:path");
+const { toCamelAlias } = require("../template-utils");
+
+const admin = "client/admin/ClientApp";
+
+function contractNames({ entity, module }) {
+  const query = strings.camelize(entity);
+  return {
+    queries: [query, query + "ById"],
+    mutations: ["create" + entity, "edit" + entity],
+    types: [entity, entity + "CollectionSegment", "Query" + entity + "Request",
+      "Create" + entity + "Request", "Edit" + entity + "Request", module + "Permission"],
+  };
+}
+
+function checkServerRegistration({ project, module }, root, read) {
+  const folder = "server/" + project + ".Core";
+  const ns = project + "." + module + ".Core";
+  const file = ns + ".csproj";
+  const expected = path.resolve(root, "server/modules", project + "." + module, ns, file);
+  const source = read(folder + "/" + project + ".Core.csproj").replace(/<!--[\s\S]*?-->/g, "");
+  const references = [...source.matchAll(/<ProjectReference\b[^>]*\bInclude\s*=\s*["']([^"']+)["']/g)];
+  if (!references.some(([, include]) => path.resolve(root, folder, include.replaceAll("\\", "/")) === expected)) {
+    throw new SchematicsException("Missing ProjectReference to " + file);
+  }
+  const startup = read(folder + "/Core.Module.cs").replace(/\/\/[^\n]*|\/\*[\s\S]*?\*\//g, "").replace(/\s/g, "");
+  const target = ns + "." + module + "Module";
+  if (![...startup.matchAll(/\[DependsOn\((.*?)\)\]/g)].some(([, args]) =>
+    args.replaceAll("global::", "").includes("typeof(" + target + ")"))) {
+    throw new SchematicsException("Missing DependsOn for " + target);
+  }
+}
+
+async function readHost(tree, source) {
+  let label = admin + "/.graphqlrc.yml";
+  try {
+    if (!source) {
+      const { configuration } = await import("../../bin/graphql.mjs");
+      const { endpoint } = await configuration(path.resolve(admin));
+      if (!endpoint) throw new Error("No configured GraphQL endpoint");
+      source = endpoint;
+    }
+    let schema;
+    if (/^https?:\/\//i.test(source)) {
+      const url = new URL(source);
+      label = url.origin + url.pathname;
+      const response = await fetch(url, {
+        method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ query: getIntrospectionQuery({ descriptions: false }) }),
+        signal: AbortSignal.timeout(15000),
+      });
+      if (!response.ok) throw new Error("HTTP " + response.status);
+      const result = await response.json();
+      if (result.errors?.length || !result.data?.__schema) throw new Error("Incomplete introspection");
+      schema = buildClientSchema(result.data);
+    } else {
+      label = source;
+      const text = path.isAbsolute(source) || source.split(/[\\/]/).includes("..")
+        ? fs.readFileSync(source, "utf8") : tree.readText(source);
+      schema = buildSchema(text);
+    }
+    assertValidSchema(schema);
+    return { schema, label };
+  } catch (error) {
+    throw new SchematicsException("Cannot read the host GraphQL schema from " + label + ". " +
+      error.message + ". Start the matching host or pass --schema <server.graphql>.");
+  }
+}
+
+// A saved manifest alone cannot claim a name already exposed by another provider.
+// Check the registered module's previous operations against the pre-change schema.
+function ownsContract(schema, spec, previousDocument) {
+  if (validate(schema, parse(previousDocument)).length) return false;
+  const { queries: [query, byId], mutations } = contractNames(spec);
+  const read = schema.getQueryType().getFields();
+  const write = schema.getMutationType()?.getFields();
+  if (getNamedType(read[query].type).name !== spec.entity + "CollectionSegment" ||
+      getNamedType(read[byId].type).name !== spec.entity ||
+      mutations.some(key => getNamedType(write[key].type).name !== spec.entity)) return false;
+  const permissions = schema.getType(spec.module + "Permission");
+  if (!permissions) return true;
+  const alias = toCamelAlias(strings.dasherize(spec.module));
+  return [alias + "_query_" + query, ...mutations.map(key => alias + "_mutation_" + key)]
+    .every(key => permissions.getValue?.(key));
+}
+
+async function checkHostSchema(tree, spec, contract, source, previousDocument) {
+  const { schema, label } = await readHost(tree, source);
+  const { queries, mutations, types } = contractNames(spec);
+  const conflicts = [];
+  for (const [root, names] of [[schema.getQueryType(), queries], [schema.getMutationType(), mutations]]) {
+    if (!root) continue;
+    for (const name of names) {
+      const field = root.getFields()[name];
+      if (field) conflicts.push(root.name + "." + name + " -> " + field.type);
+    }
+  }
+  for (const name of types) if (schema.getType(name)) conflicts.push(name);
+  if (!conflicts.length || (previousDocument && ownsContract(schema, spec, previousDocument))) return;
+  throw new SchematicsException("GraphQL names already owned by " + label + ": " + conflicts.join(", ") +
+    ". Check entity '" + spec.entity + "' and module '" + spec.module + "' in " + contract + ".");
+}
+
+module.exports = { checkHostSchema, checkServerRegistration, contractNames };

@@ -149,9 +149,9 @@ namespace Geex.Extensions.Identity.Core.Entities
             if (!string.IsNullOrEmpty(email) && !email.IsValidEmail())
                 throw new BusinessException(GeexExceptionType.ValidationFailed, message: "邮箱格式无效.");
             if (!string.IsNullOrEmpty(email) && users.Any(x => x.Email == email))
-                throw new BusinessException(GeexExceptionType.Conflict, message: "邮箱已存在.");
+                throw new WriteConflictException(WriteConflictReason.DuplicateValue, "邮箱已存在.", "email");
             if (!string.IsNullOrEmpty(phone) && users.Any(x => x.PhoneNumber == phone))
-                throw new BusinessException(GeexExceptionType.Conflict, message: "手机号已存在.");
+                throw new WriteConflictException(WriteConflictReason.DuplicateValue, "手机号已存在.", "phoneNumber");
         }
 
         internal async Task EditAsync(EditUserRequest request, DateTimeOffset now, CancellationToken cancellationToken)

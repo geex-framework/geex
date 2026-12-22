@@ -1,5 +1,5 @@
-import { EditLoadErrorComponent, EditPageLayoutComponent, RoutedEditComponent, type RouteParamsMappings } from "@geexcode/geex-angular";
-import { Component, signal } from "@angular/core";
+import { EditLoadErrorComponent, EditPageLayoutComponent, geex, RoutedEditComponent, type RouteParamsMappings } from "@geexcode/geex-angular";
+import { Component, DestroyRef, inject, signal } from "@angular/core";
 import { FormArray, FormControl, FormGroup, Validators } from "@angular/forms";
 import { isEqual } from "lodash-es";
 
@@ -30,6 +30,7 @@ function configuration(name: string, description: string, nodes: (ApprovalFlowNo
 export class InboxEditPage extends RoutedEditComponent {
   override routeParamsMappings: RouteParamsMappings<{ id?: string }> = { id: { position: "pathParams" } };
   readonly loadState = signal<"loading" | "ready" | "failed">("loading");
+  private readonly lifetime = inject(DestroyRef);
   flow?: ApprovalFlowDetail;
   private savedConfiguration?: ReturnType<typeof configuration>;
   id?: string;
@@ -55,6 +56,7 @@ export class InboxEditPage extends RoutedEditComponent {
   readonly headerStatus = flowHeaderStatus;
 
   override async onRouted(params: { id?: string }): Promise<void> {
+    this.editConflict.reset();
     this.loadState.set("loading");
     this.id = params.id;
     try {
@@ -81,6 +83,11 @@ export class InboxEditPage extends RoutedEditComponent {
       await this.close();
       return;
     }
+    this.applyFlow(flow);
+  }
+
+  private applyFlow(flow: ApprovalFlowDetail): void {
+    if (this.form.disabled) this.form.enable();
     this.flow = flow;
     this.savedConfiguration = undefined;
     this.form.patchValue({
@@ -118,6 +125,36 @@ export class InboxEditPage extends RoutedEditComponent {
     return "/approval-flows/inbox/" + this.id;
   }
 
+  private refreshConflict(flow: ApprovalFlowDetail): Promise<false> {
+    const params = this.params();
+    const tenant = geex.multiTenant?.current()?.code;
+    const current = () => !this.lifetime.destroyed && params === this.params() && this.id === flow.id &&
+      flow === this.flow && tenant === geex.multiTenant?.current()?.code;
+    return this.editConflict.reject(this.form, {
+      current,
+      confirm: () => this.mutation.confirmRefresh(),
+      read: async () => {
+        try {
+          const latest = await readApprovalFlow(this.apollo, flow.id);
+          if (!current()) return;
+          if (latest === null || latest?.canEdit === false || latest?.canEditForm === false) {
+            this.msgSrv.error(latest ? this.I18N.ApprovalFlows.cannotEdit : this.I18N.ApprovalFlows.notFound);
+            this.form.disable();
+            return;
+          }
+          if (latest?.canEdit && latest.canEditForm && latest.name && latest.nodes?.length &&
+            latest.nodes.every(node => node?.id && node.name && Number.isInteger(node.index) && Array.isArray(node.carbonCopyUserIds)))
+            return latest;
+        } catch {
+          // Keep the current form mounted until a complete replacement is available.
+        }
+        if (current()) this.msgSrv.error(this.I18N.ApprovalFlows.detail.refreshFailed);
+        return;
+      },
+      apply: latest => this.applyFlow(latest),
+    });
+  }
+
   private async revisionFor(flow: ApprovalFlowDetail) {
     if (!this.savedConfiguration) return flow.revision;
     // The mutation result precedes commit. Only adopt a new revision if our saved configuration is still current.
@@ -132,7 +169,7 @@ export class InboxEditPage extends RoutedEditComponent {
     if (!current?.revision || !current.canEdit || !current.canEditForm ||
       !isEqual(this.savedConfiguration, configuration(current.name, current.description ?? "",
         [...current.nodes].sort((a, b) => a.index - b.index)))) {
-      if (await this.mutation.confirmRefresh() && this.flow === flow) await this.onRouted(this.params());
+      await this.refreshConflict(flow);
       return;
     }
     this.flow = current;
@@ -142,6 +179,7 @@ export class InboxEditPage extends RoutedEditComponent {
 
   readonly save = async (): Promise<boolean> => {
     if (this.loadState() !== "ready" || !this.flow || this.flow.id !== this.id) return false;
+    if (this.editConflict.has(this.form)) return this.editConflict.retry(this.form);
     if (!this.form.valid || !this.nodes.length) {
       this.form.markAllAsTouched();
       this.msgSrv.error(this.I18N.ApprovalFlows.formInvalid);
@@ -152,12 +190,13 @@ export class InboxEditPage extends RoutedEditComponent {
     const updated = configuration(value.name, value.description, value.nodes);
     const revision = await this.revisionFor(this.flow);
     if (revision == null || this.id !== id || this.loadState() !== "ready") return false;
+    const baseline = this.flow;
     if (!(await this.mutation.run(
       editApprovalFlow,
       { request: { id, revision, ...updated } },
       data => data.editApprovalFlow?.id === id,
     ))) {
-      if (this.mutation.conflicted && await this.mutation.confirmRefresh() && this.id === id) await this.onRouted(this.params());
+      if (this.mutation.conflicted) return this.refreshConflict(baseline);
       return false;
     }
     if (this.flow.id === id) {

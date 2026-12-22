@@ -18,7 +18,7 @@ namespace Geex.Extensions.Identity
             if (string.IsNullOrWhiteSpace(username) || !Regex.IsMatch(username, @"\A[\w\d_@\.]+\z"))
                 throw new BusinessException(GeexExceptionType.ValidationFailed, message: "用户名必填, 仅支持文字/数字/下划线/@/点.");
             if (users.Any(o => o.Username == username))
-                throw new BusinessException(GeexExceptionType.Conflict, message: "用户名已存在, 如有疑问, 请联系管理员.");
+                throw new WriteConflictException(WriteConflictReason.DuplicateValue, "用户名已存在, 如有疑问, 请联系管理员.", "username");
         }
 
         public void Check(User user)

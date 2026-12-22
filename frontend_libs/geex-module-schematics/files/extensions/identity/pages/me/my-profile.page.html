@@ -377,6 +377,9 @@
         @if (subscriptionState() !== "connected") {
           <nz-alert nzType="warning" nzShowIcon [nzMessage]="I18N.Messaging.disconnected" />
         }
+        @if (unreadRefreshFailed()) {
+          <nz-alert nzType="warning" nzShowIcon [nzMessage]="I18N.Messaging.unreadFailed" />
+        }
         <ng-template #unreadExtra>
           <button nz-button
             nzType="primary"

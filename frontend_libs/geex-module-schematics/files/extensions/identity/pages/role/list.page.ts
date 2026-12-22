@@ -166,9 +166,10 @@ export class RoleListComponent extends RoutedListComponent<RoleParams, RoleBrief
     });
   }
 
-  async setRoleDefault(id: string): Promise<any> {
-    if (!(await this.mutation.run(setRoleDefault, { roleId: id }, data => data.setRoleDefault === true))) return;
-    this.refresh();
+  async setRoleDefault(id: string): Promise<void> {
+    if (this.mutation.pending()) return;
+    const saved = await this.mutation.run(setRoleDefault, { roleId: id }, data => data.setRoleDefault === true);
+    if (saved || (this.mutation.conflicted && await this.mutation.confirmRefresh())) this.refresh();
   }
   async sync() {
     this.msgSrv.warning(this.I18N.Identity.role.syncNotAvailable);

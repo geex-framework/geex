@@ -255,16 +255,21 @@ ${section("controls", fields.map(f => {
   }
 
   private async refreshConflict(item: ${E}Detail) {
-    if (item !== this.entity || !await this.mutation.confirmRefresh() || item !== this.entity) return;
-    let latest: ${E}Detail | null | undefined;
-    try {
-      latest = await this.readRecord(item.id);
-    } catch {
-      return;
-    }
-    if (item !== this.entity) return;
-    if (latest) this.showRecord(latest);
-    else this.msgSrv.error(this.I18N.Geex.http.status[404]);
+    const form = this.entityForm;
+    const params = this.params();
+    if (!form) return;
+    await this.editConflict.reject(form, {
+      current: () => params === this.params() && form === this.entityForm && item === this.entity,
+      confirm: () => this.mutation.confirmRefresh(),
+      read: async () => {
+        const latest = await this.readRecord(item.id);
+        if (latest?.revision) return latest;
+        const http = this.I18N.Geex.http;
+        this.msgSrv.error(latest ? http.unknown : http.status[404]);
+        return;
+      },
+      apply: latest => this.showRecord(latest),
+    });
   }
 
   private async revisionFor(item: ${E}Detail) {
@@ -292,6 +297,8 @@ ${section("controls", fields.map(f => {
   }
 
   readonly save = async (form: GeexTypedFormGroup<FormValue>): Promise<boolean> => {
+    if (form !== this.entityForm) return false;
+    if (this.editConflict.has(form)) return this.editConflict.retry(form);
     const item = this.entity;
     if (item?.id ? !this.canEditRecord : !this.can(${permissions.create})) return false;
     if (item?.id) {
@@ -327,7 +334,7 @@ ${section("create", fields.map(f => `${f.key}: (${normalize(f)})${f.create === "
   <geex-edit-load-error (retry)="retryRouteLoad()" (back)="close()" />
 } @else if (entityForm && !loading()) {
   <edit-page-layout #editor [title]="entity ? labels.editTitle : labels.createTitle" [recordName]="entity ? title() : null"
-                    [form]="entityForm" [saveAction]="save" (saved)="onSaved()"
+                    [conflict]="editConflict" [form]="entityForm" [saveAction]="save" (saved)="onSaved()"
                     [backText]="labels.back" [saveText]="labels.save" (back)="close()">
     <form nz-form autocomplete="off" [formGroup]="entityForm" (ngSubmit)="editor.submit()">
 ${section("controls", fields.map(f => {

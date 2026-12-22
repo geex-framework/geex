@@ -5,8 +5,9 @@ import { ActivatedRoute } from "@angular/router";
 import { OAuthService } from "angular-oauth2-oidc";
 import { NzMessageService } from "ng-zorro-antd/message";
 
-import { GEEX_I18N, GeexMutation, passwordDigest } from "@geexcode/geex-angular";
+import { geex, GEEX_I18N, GeexMutation, passwordDigest } from "@geexcode/geex-angular";
 import { CaptchaPurpose, SmsCaptcha } from "@geexcode/geex-extensions-captcha";
+import { TenantSelectionComponent } from "../shared/tenant-selection.component";
 import { SharedModule } from "@/shared/shared.module";
 import { registerAndSignIn } from "../graphql/operations.gql";
 
@@ -16,10 +17,11 @@ import { registerAndSignIn } from "../graphql/operations.gql";
   styleUrls: ["./register.page.scss"],
   standalone: true,
   encapsulation: ViewEncapsulation.None,
-  imports: [SharedModule],
+  imports: [SharedModule, TenantSelectionComponent],
 })
 export class UserRegisterComponent {
   readonly I18N = inject(GEEX_I18N);
+  readonly tenant = geex?.multiTenant;
   readonly mutation = new GeexMutation();
   readonly submitting = signal(false);
   private readonly oauth = inject(OAuthService);
@@ -60,6 +62,7 @@ export class UserRegisterComponent {
   }
 
   async getCaptcha(): Promise<void> {
+    if (this.tenant && !this.tenant.ready()) return;
     if (this.submitting() || this.mutation.pending()) return;
     const phone = this.form.controls.phoneNumber;
     if (phone.invalid) {
@@ -71,6 +74,7 @@ export class UserRegisterComponent {
   }
 
   async submit(): Promise<void> {
+    if (this.tenant && !this.tenant.ready()) return;
     if (this.submitting() || this.sms.pending()) return;
     for (const control of Object.values(this.form.controls)) {
       control.markAsDirty();

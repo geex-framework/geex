@@ -66,7 +66,9 @@ public sealed partial class ApprovalFlowLifecycleTests
         using var visible = saved.DbContext.DisableDataFilters(typeof(IOrgFilteredEntity));
         Assert.False(saved.Query<ApprovalFlowTemplate>().Any(x => x.Name == code && x.OrgCode == replacement.Code));
         Assert.False(saved.Query<ApprovalFlow>().Any(x => x.Name == code && x.OrgCode == replacement.Code));
-        Assert.Equal(GeexExceptionType.Conflict.Value, Assert.IsType<BusinessException>(error).ExceptionCode);
+        var conflict = Assert.IsType<WriteConflictException>(error);
+        Assert.Equal(GeexExceptionType.Conflict.Value, conflict.ExceptionCode);
+        Assert.Equal(WriteConflictReason.SelectionChanged, conflict.Reason);
     }
 
     [Fact]

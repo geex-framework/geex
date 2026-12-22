@@ -21,6 +21,10 @@
 
 ## 表单与办理
 
+流程发起/模板编辑/流程配置共用[冲突恢复](../../docs/并发写入.md#冲突后的统一交互). 当模板或流程版本冲突时, 页面应保留原表单/附件和原版本. 若暂不刷新或重读失败, 则再次提交只应进入刷新流程. 当操作人确认刷新且同一目标的完整详情已读回时, 页面应换用新版本和对应节点. 审批人按新模板节点重新核对. 刷新成功后由操作人主动提交.
+
+流程发起/模板编辑/流程配置共用[冲突恢复](../../docs/并发写入.md#冲突后的统一交互). 当模板或流程版本冲突时, 页面应保留原表单/附件和原版本. 若暂不刷新或重读失败, 则再次提交只应进入刷新流程. 当操作人确认刷新且同一目标的完整详情已读回时, 页面应换用新版本和对应节点. 审批人按新模板节点重新核对. 刷新成功后由操作人主动提交.
+
 - 字段类型: Text/MultilineText/Select/MultiSelect/Date/User/File. 文件值为 BlobStorage 文件 ID, 日期值为 yyyy-MM-dd, 多选及文件保存多个值.
 - 流程字段的 `AllowEdit` 控制办理期间是否可修改. 创建时填写完整流程表单; 办理期间仅发起人可以更新允许修改的字段.
 - 节点表单由该节点审批人填写, 支持未来节点提前填写, 节点通过/驳回/转交后原表单只读. 节点通过时校验必填字段.
@@ -131,7 +135,7 @@ await node.Approve(new ApproveApprovalFlowNodeRequest
 
 关联对象只保留一个尚未被替代的流程. 状态为 `Closed` 且尚未关联替代流程时可重新发起, 并允许选择新模板. 新流程创建与旧流程关联在同一事务中完成, 旧流程保留 `Closed` 状态, 保留已有归档时间或在衔接时填写归档时间, 并记录替代流程. `ApprovalFlowAssociation` 使用对象键及前序流程 ID 的唯一索引约束首次创建和后续重报的竞争. 流程/节点保存时同时校验版本, 数据库需要支持事务.
 
-关联类型通过 `Summarize(ApprovalFlow flow, IApproveEntity entity)` 提供详情摘要. 自定义类型迁移时增加第一个流程参数. 同一业务对象多次发起独立申请时, 按 `flow.Id` 查本次申请的不可编辑业务数据. 当查询归档流程时, 业务类型应返回该流程对应的结论.
+关联类型通过 `Summarize(ApprovalFlow flow, IApproveEntity entity)` 提供详情摘要. 自定义类型迁移时增加第一个流程参数, 调用 `base.Summarize(flow, entity)`. 默认结论取该次 `flow.Status`, `Processing` 对应 `Submitted`, `Finished` 对应 `Approved`, `Closed` 对应 `Default`. 归档和重报不改变旧流程结论, 已有流程可直接按状态读取. 对具备独立申请记录的业务, 关联类型应按 `flow.Id` 从该次申请快照补充业务字段及自定义结论.
 
 [ApprovalFlow.Start](src/Core/Entities/ApprovalFlow.cs) 统一校验关联对象和前序流程. 当宿主通过 `createApprovalFlow` 关联指定了 `StartPermission` 的类型时, 服务端应校验该业务权限. 专用业务入口在自身字段声明权限. 当已完成流程关联的外部操作确实失败时, 业务类型可重写 `CanReplaceFinishedFlow` 核实原记录. 当后续申请提交成功时, 旧流程应保留 `Finished` 状态并通过 `ReplacedByFlowId` 指向后续流程. 若发现同一对象存在多个尚未替代的历史流程, 则服务端应拒绝新建并提示核对. 升级前按租户/类型/实体 ID 逐项核对这些历史关系.
 

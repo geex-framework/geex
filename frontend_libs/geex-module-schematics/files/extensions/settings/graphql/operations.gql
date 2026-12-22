@@ -27,6 +27,7 @@ fragment SettingBrief on ManagedSetting {
   id
   name
   value
+  valueFormat
   isSet
   writeTarget {
     scope

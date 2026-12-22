@@ -1,6 +1,7 @@
 import { Component, inject, viewChild } from "@angular/core";
 import { NavigationCancel, NavigationEnd, NavigationError, NavigationSkipped } from "@angular/router";
 import { filter, firstValueFrom } from "rxjs";
+import { GeexEditConflict } from "../../edit-conflict";
 import { acceptForm } from "../../extensions/form-changes";
 import { EditPageLayoutComponent } from "../layout/edit-page-layout.component";
 import { injectGeexCanLeave, isRouteActive, ListInvalidation } from "../router/geex-tab.service";
@@ -13,6 +14,7 @@ export abstract class RoutedEditComponent<
   TEntity extends GeexHint<{ id?: string }> = { id?: string },
   TEditSchema extends object = object,
 > extends RoutedComponent<TParams> {
+  readonly editConflict = new GeexEditConflict();
   entity?: GeexHint<TEntity>;
   entityForm?: GeexTypedFormGroup<TEditSchema>;
   private readonly layout = viewChild(EditPageLayoutComponent);
@@ -26,6 +28,7 @@ export abstract class RoutedEditComponent<
   }
 
   protected bindForm(form: GeexTypedFormGroup<TEditSchema>): void {
+    this.editConflict.reset();
     acceptForm(form);
     this.entityForm = form;
   }

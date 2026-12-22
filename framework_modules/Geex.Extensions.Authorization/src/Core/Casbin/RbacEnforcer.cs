@@ -1,6 +1,8 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Security.Cryptography;
+using System.Text.Json;
 using System.Threading;
 using System.Threading.Tasks;
 using Geex.Extensions.Authentication;
@@ -113,6 +115,24 @@ internal sealed class RbacEnforcer : IRbacEnforcer
     public List<string> GetRolePermissions(IAuthRole role) =>
         Expand(DirectRules(role.Id), PermissionScope.ForTenant(_uow, role.TenantCode));
 
+    public RoleGrantSnapshot ReadRoleGrants(string roleId)
+    {
+        var role = RequireRole(roleId);
+        return ReadGrants(role, PermissionScope.ForTenant(_uow, role.TenantCode));
+    }
+
+    private RoleGrantSnapshot ReadGrants(IAuthRole role, PermissionScope scope)
+    {
+        var before = Expand(DirectRules(role.Id), scope).Order(StringComparer.Ordinal).ToArray();
+        // Include the effective ceiling, not the tenant revision changed by unrelated grants.
+        var basis = JsonSerializer.SerializeToUtf8Bytes(new
+        {
+            role.Id, role.Revision, role.TenantCode, Tenant = scope.Tenant?.Id,
+            Available = scope.Available.Order(StringComparer.Ordinal), Before = before
+        });
+        return new(before, Convert.ToHexString(SHA256.HashData(basis)));
+    }
+
     public void CopyRolePermissions(string sourceRoleId, string targetRoleId)
     {
         var source = RequireRole(sourceRoleId);
@@ -131,7 +151,15 @@ internal sealed class RbacEnforcer : IRbacEnforcer
     {
         var subject = request.Target;
         if (request.AuthorizeTargetType == AuthorizeTargetType.Role)
-            SetPermissions(RequireRole(subject), request.AllowedPermissions);
+        {
+            var role = RequireRole(subject);
+            if (string.IsNullOrEmpty(request.PermissionRevision))
+                throw new BusinessException(GeexExceptionType.ValidationFailed, message: "请先预览角色授权变更.");
+            var scope = PermissionScope.ForTenant(_uow, role.TenantCode);
+            if (request.PermissionRevision != ReadGrants(role, scope).Revision)
+                throw new WriteConflictException(WriteConflictReason.RevisionChanged, "角色或可分配权限已变化, 请刷新后重新预览.", "allowedPermissions");
+            SetPermissions(role, request.AllowedPermissions, scope);
+        }
         else if (request.AuthorizeTargetType == AuthorizeTargetType.User &&
                  (subject != GeexConstants.SuperAdminId || _uow.GetCurrentUser()?.IsSuperAdmin == true))
         {
@@ -169,7 +197,8 @@ internal sealed class RbacEnforcer : IRbacEnforcer
         CancellationToken cancellationToken)
     {
         var work = _uow;
-        var roleIds = work.Query<IAuthRole>().InTenant(tenant.Code).Select(x => x.Id).ToHashSet();
+        var roles = work.Query<IAuthRole>().InTenant(tenant.Code).ToDictionary(x => x.Id);
+        var roleIds = roles.Keys;
         var users = work.Query<IAuthUser>().InTenant(tenant.Code).Select(x => x.Id).ToList();
         if (!roleIds.Contains(adminRoleId))
             throw new BusinessException(GeexExceptionType.ValidationFailed, message: "租户管理员角色不可用.");
@@ -196,6 +225,7 @@ internal sealed class RbacEnforcer : IRbacEnforcer
             if (permissions.Length == rules.Length &&
                 permissions.Select(p => (p.Mod, p.Obj, p.Field)).ToHashSet()
                     .SetEquals(rules.Select(r => (r.V1, r.V2, r.V3)))) continue;
+            if (roles.TryGetValue(subject, out var changedRole)) changedRole.MarkRevisionChanged();
             Replace(subject, permissions);
         }
         InvalidateSessionsAfterSave(users);

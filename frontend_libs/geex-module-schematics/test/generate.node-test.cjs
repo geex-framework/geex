@@ -12,9 +12,19 @@ const server = "server/modules/Acme.Inventory/Acme.Inventory.Core";
 const name = { name: "Name", label: "名称", type: "string", create: "required", edit: "required", list: true, filter: true };
 const amount = { name: "Amount", label: "金额", type: "decimal", create: "optional", edit: "clearable", list: true, filter: true };
 const spec = { project: "Acme", module: "Inventory", entity: "Product", title: "产品", fields: [name] };
+const existing = "type Query { health: String }";
+const payments = `
+  schema { query: ReadRoot mutation: WriteRoot }
+  type ReadRoot { payment(clientSn: String!): Payment }
+  type WriteRoot { createPayment(request: CreatePaymentRequest!): Payment! }
+  type Payment { id: ID! }
+  input CreatePaymentRequest { clientSn: String! }
+`;
+const receipt = { ...spec, module: "Receivables", entity: "Payment" };
 
 function host() {
   const tree = Tree.empty();
+  tree.create("api.graphql", existing);
   tree.create("server/Acme.Core/Acme.Core.csproj", '<Project><ItemGroup><PackageReference Include="Geex.Common" Version="11.0.0" /></ItemGroup></Project>');
   tree.create("server/Acme.Core/Core.Module.cs", "[DependsOn(typeof(GeexCommonModule))]\npublic class CoreModule {}");
   tree.create(`${root}/module-registry.ts`, `import * as identity from "./identity";
@@ -26,10 +36,71 @@ function pickModuleI18n(locale) { return { Identity: identity.i18n[locale] }; }`
   return tree;
 }
 
-function run(tree, input = spec) {
+function run(tree, input = spec, schema = "api.graphql") {
   tree.overwrite("contract.json", JSON.stringify(input));
-  return runner.runSchematic("generate", { contract: "contract.json" }, tree);
+  return runner.runSchematic("generate", { contract: "contract.json", schema }, tree);
 }
+
+test("reports host root and input collisions together even without an SDK document, before any writes", async () => {
+  const tree = host();
+  tree.overwrite("api.graphql", payments);
+  tree.overwrite("contract.json", JSON.stringify(receipt));
+  const contents = () => {
+    const entries = new Map();
+    tree.visit(file => entries.set(file, tree.readText(file)));
+    return entries;
+  };
+  const before = contents();
+  await assert.rejects(run(tree, receipt), error => {
+    for (const key of ["ReadRoot.payment", "WriteRoot.createPayment", "CreatePaymentRequest", "contract.json", "api.graphql"]) {
+      assert.ok(error.message.includes(key), error.message);
+    }
+    return true;
+  });
+  assert.deepEqual(contents(), before);
+  const renamed = await run(tree, { ...receipt, entity: "CustomerPayment" });
+  assert.match(renamed.readText(root + "/receivables/graphql/operations.gql"), /query customerPayment\(/);
+  const without = await run(host(), receipt);
+  assert.match(without.readText(root + "/receivables/graphql/operations.gql"), /query payment\(/);
+});
+
+test("checks host type occupancy independently of field names and refuses an unreadable schema", async () => {
+  for (const type of ["QueryProductRequest", "EditProductRequest", "CreateProductRequest", "Product", "ProductCollectionSegment"]) {
+    const tree = host();
+    tree.overwrite("api.graphql", existing + "\nscalar " + type);
+    await assert.rejects(run(tree), new RegExp(type));
+  }
+  await assert.rejects(run(host(), spec, "missing.graphql"), /schema/i);
+  for (const invalid of ["", "type Product { id: ID! }", "type Query {"]) {
+    const tree = host();
+    tree.overwrite("api.graphql", invalid);
+    await assert.rejects(run(tree), /schema/i);
+  }
+  const tree = await run(host());
+  await assert.rejects(run(tree, { ...spec, entity: "CreateProductRequest", module: "Catalog" }), /CreateProductRequest/);
+});
+
+test("recognizes a registered generator contract on append and rejects a foreign owner under the same manifest", async () => {
+  const tree = await run(host());
+  const api = `
+    type Query { product(request: QueryProductRequest, skip: Int, take: Int): ProductCollectionSegment productById(id: String!): Product }
+    type Mutation { createProduct(request: CreateProductRequest!): Product! editProduct(request: EditProductRequest!): Product! }
+    type Product { id: ID! name: String! revision: String! }
+    type ProductCollectionSegment { totalCount: Int! items: [Product!] }
+    input CreateProductRequest { name: String! }
+    input EditProductRequest { id: ID! name: String }
+    input QueryProductRequest { name: String }
+  `;
+  tree.overwrite("api.graphql", api);
+  const extended = { ...spec, fields: [name, amount] };
+  const next = await run(tree, extended);
+  assert.match(next.readText(root + "/inventory/graphql/operations.gql"), /amount/);
+  tree.overwrite("api.graphql", api.replace("product(request: QueryProductRequest", "product(code: String"));
+  await assert.rejects(run(tree, extended), /Query\.product/);
+  tree.overwrite("api.graphql", api);
+  tree.overwrite("server/Acme.Core/Core.Module.cs", "[DependsOn(typeof(GeexCommonModule))] public class CoreModule {}");
+  await assert.rejects(run(tree, extended), /DependsOn/);
+});
 
 test("the distributed admin skill teaches the generated list and routed editor contracts", async () => {
   const tree = await run(host());
@@ -88,6 +159,13 @@ test("installs a single business menu, protected children, operations and the ho
   }
 });
 
+const conflict = {};
+const angular = require("node:module").createRequire(path.resolve(__dirname, "../../geex-angular/package.json"));
+require("node:vm").runInNewContext(ts.transpileModule(
+  fs.readFileSync(path.resolve(__dirname, "../../geex-angular/src/edit-conflict.ts"), "utf8"),
+  { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 } },
+).outputText, { exports: conflict, require: angular });
+
 async function productEditor() {
   const code = { ...name, name: "Code", edit: "omit" };
   const tree = await run(host(), { ...spec, fields: [name, { ...amount, create: "required" }, code] });
@@ -103,7 +181,7 @@ async function productEditor() {
     updateValueAndValidity() {}
   }
   const sandbox = {
-    exports: {}, RoutedEditComponent: class { can() { return true; } }, AppPermission: new Proxy({}, { get: (_, key) => key }), FormControl, Validators: { required: "required", pattern: String },
+    exports: {}, RoutedEditComponent: class { editConflict = new conflict.GeexEditConflict(); can() { return true; } }, AppPermission: new Proxy({}, { get: (_, key) => key }), FormControl, Validators: { required: "required", pattern: String },
     createProduct: "create", editProduct: "edit", productById: "byId",
     changedFields: (original, current) => Object.fromEntries(Object.entries(current).filter(([k, v]) => original[k] !== v)),
   };
@@ -297,8 +375,8 @@ test("a failed or conflicting read keeps the created record and form values for 
   assert.deepEqual(messages, ["Missing", "Failed", "Conflict", "Conflict"]);
   page.apollo.query = () => ({ firstValuePromise: async () => ({ data: { productById: current } }) });
   await saveRecord(page);
-  assert.deepEqual(writes, [["edit", "r1"]]);
-  page.mutation.conflicted = true;
+  assert.deepEqual(writes, []);
+  assert.equal(page.editConflict.has(form), true);
   page.mutation.confirmRefresh = async () => true;
   page.apollo.query = () => ({ firstValuePromise: async () => { throw Error("offline"); } });
   await saveRecord(page);
@@ -308,7 +386,42 @@ test("a failed or conflicting read keeps the created record and form values for 
   await saveRecord(page);
   assert.equal(page.entityForm.controls.name.value, "Remote");
   assert.equal(page.entity.revision, "r2");
-  assert.deepEqual(writes, [["edit", "r1"], ["edit", "r1"], ["edit", "r1"]]);
+  assert.deepEqual(writes, []);
+});
+
+test("a rejected edit retries only the read until a complete refresh, then uses the reviewed version once", async () => {
+  const { page, params, saved, tree } = await productEditor();
+  params.id = "1";
+  await page.onRouted(params);
+  assert.match(tree.readText(root + "/inventory/pages/edit.page.html"), /\[conflict\]="editConflict"/);
+  const form = page.entityForm, writes = [];
+  form.controls.name.value = "Local";
+  page.msgSrv.error = () => {};
+  page.mutation.conflicted = true;
+  page.mutation.confirmRefresh = async () => false;
+  page.mutation.run = async (op, { request }) => { writes.push([op, request.revision]); };
+  await saveRecord(page);
+  await saveRecord(page);
+  page.mutation.confirmRefresh = async () => true;
+  for (const item of [new Error("offline"), null, saved, { ...saved, id: "2", revision: "r2" }]) {
+    page.apollo.query = () => ({ firstValuePromise: async () => {
+      if (item instanceof Error) throw item;
+      return { data: { productById: item } };
+    } });
+    assert.equal(await saveRecord(page), false);
+    assert.equal(page.entityForm, form);
+    assert.equal(form.controls.name.value, "Local");
+    assert.equal(page.entity.revision, "r1");
+    assert.deepEqual(writes, [["edit", "r1"]]);
+  }
+  page.apollo.query = () => ({ firstValuePromise: async () => ({ data: { productById: { ...saved, name: "Remote", revision: "r2" } } }) });
+  await page.editConflict.retry(form);
+  assert.equal(page.entityForm.controls.name.value, "Remote");
+  assert.equal(page.entity.revision, "r2");
+  assert.deepEqual(writes, [["edit", "r1"]]);
+  page.entityForm.controls.name.value = "Reviewed";
+  await saveRecord(page);
+  assert.deepEqual(writes, [["edit", "r1"], ["edit", "r2"]]);
 });
 
 test("keeps text search distinct from zero and false in direct links and older filter sections", async () => {

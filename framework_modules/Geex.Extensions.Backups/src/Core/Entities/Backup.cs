@@ -19,7 +19,8 @@ namespace Geex.Extensions.Backups.Core.Entities;
 
 public partial class Backup : Entity<Backup>
 {
-    private readonly Task<string>? _backupTask;
+    private readonly Task<BlobObject>? _backupTask;
+    private BlobObject? _staged;
     private readonly IServiceProvider? _services;
     private readonly CancellationTokenSource? _abort;
     private readonly TaskCompletionSource<string> _recordCreated = new(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -63,14 +64,17 @@ public partial class Backup : Entity<Backup>
             ResultMessageId = ResultMessageId
         };
         _abort = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-        _backupTask = Task.Run(() => CreateArchiveAsync(snapshot, core.ConnectionString, options, cleanupFailed, _abort.Token));
+        // Export can start immediately. Only the save hook can lend its work unit for publication.
+        var publishing = new TaskCompletionSource<IUnitOfWork>(TaskCreationOptions.RunContinuationsAsynchronously);
+        _backupTask = Task.Run(() => CreateArchiveAsync(snapshot, core.ConnectionString, options, cleanupFailed, publishing.Task, _abort.Token));
         uow.PreSaveChanges += async () =>
         {
-            var blobId = await _backupTask;
+            publishing.TrySetResult(uow);
+            _staged = await _backupTask;
             cancellationToken.ThrowIfCancellationRequested();
             if (Status == BackupStatus.Running)
             {
-                BlobObjectId = blobId;
+                BlobObjectId = _staged.Id;
                 Status = BackupStatus.Succeeded;
                 FinishedAt = DateTimeOffset.UtcNow;
             }
@@ -102,11 +106,11 @@ public partial class Backup : Entity<Backup>
     }
 
     [BsonIgnore]
-    public IBlobObject? File => BlobObjectId == null
-        ? null : Uow.Query<BlobObject>().FirstOrDefault(x => x.Id == BlobObjectId);
+    public IBlobObject? File => Status != BackupStatus.Succeeded || BlobObjectId == null
+        ? null : _staged ?? Uow.Query<BlobObject>().FirstOrDefault(x => x.Id == BlobObjectId && x.UploadPending != true);
 
-    private async Task<string> CreateArchiveAsync(Backup snapshot, string connectionString,
-        BackupsModuleOptions options, bool cleanupFailed, CancellationToken cancellationToken)
+    private async Task<BlobObject> CreateArchiveAsync(Backup snapshot, string connectionString,
+        BackupsModuleOptions options, bool cleanupFailed, Task<IUnitOfWork> publishing, CancellationToken cancellationToken)
     {
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         timeout.CancelAfter(options.Timeout);
@@ -133,17 +137,23 @@ public partial class Backup : Entity<Backup>
             var archive = Path.Combine(directory, $"backup-{Id}.archive.gz");
             await MongodumpProcess.RunAsync(options.MongodumpPath, connectionString, DatabaseName, directory, archive, token);
 
-            stage = "Archive storage";
-            blob = new BlobObject(new CreateBlobObjectRequest
+            stage = "Archive association";
+            var outer = await publishing.WaitAsync(token);
+            blob = await BlobObject.CreateBoundAsync(new CreateBlobObjectRequest
             {
                 File = new StreamFile(Path.GetFileName(archive), () => System.IO.File.OpenRead(archive)),
                 StorageType = BlobStorageType.FileSystem
-            }, work, token);
-            await work.DbContext.Collection<Backup>().UpdateOneAsync(x => x.Id == Id,
-                Builders<Backup>.Update.Set(x => x.BlobObjectId, blob.Id), cancellationToken: token);
-            await work.SaveChanges(token);
+            }, outer, async (id, cancellation) =>
+            {
+                var linked = await work.DbContext.Collection<Backup>().UpdateOneAsync(
+                    x => x.Id == Id && x.Status == BackupStatus.Running && x.BlobObjectId == null,
+                    Builders<Backup>.Update.Set(x => x.BlobObjectId, id), cancellationToken: cancellation);
+                if (linked.MatchedCount != 1) throw new InvalidOperationException("Backup is no longer awaiting an archive.");
+                stage = "Archive storage";
+            }, token);
+            await blob.WaitForStorageAsync();
             token.ThrowIfCancellationRequested();
-            return blob.Id;
+            return blob;
         }
         catch (Exception exception)
         {
@@ -199,11 +209,16 @@ public partial class Backup : Entity<Backup>
             var stored = await collection.Find(x => x.Id == Id).FirstOrDefaultAsync(cleanupTimeout.Token);
             if (stored == null || stored.Status is BackupStatus.Succeeded or BackupStatus.Expired)
                 return;
-            await collection.UpdateOneAsync(x => x.Id == Id && x.Status == BackupStatus.Running,
-                Builders<Backup>.Update.Set(x => x.Status, status).Set(x => x.ErrorMessage, message)
-                    .Set(x => x.FinishedAt, DateTimeOffset.UtcNow), cancellationToken: cleanupTimeout.Token);
+            if (stored.Status == BackupStatus.Running)
+            {
+                stored = await collection.FindOneAndUpdateAsync(x => x.Id == Id && x.Status == BackupStatus.Running,
+                    Builders<Backup>.Update.Set(x => x.Status, status).Set(x => x.ErrorMessage, message)
+                        .Set(x => x.FinishedAt, DateTimeOffset.UtcNow), cancellationToken: cleanupTimeout.Token);
+                if (stored == null) return;
+            }
             await RemoveFilesAsync(work, stored, cleanupTimeout.Token);
-            await collection.UpdateOneAsync(x => x.Id == Id,
+            await collection.UpdateOneAsync(x => x.Id == Id && x.BlobObjectId == stored.BlobObjectId &&
+                (x.Status == BackupStatus.Cancelled || x.Status == BackupStatus.Failed),
                 Builders<Backup>.Update.Set(x => x.BlobObjectId, null).Unset(x => x.PendingCleanupMd5),
                 cancellationToken: cleanupTimeout.Token);
         }
@@ -223,6 +238,22 @@ public partial class Backup : Entity<Backup>
         {
             if (backup.PendingCleanupMd5 != null)
                 await BlobObject.CleanupFileAsync(work.DbContext, backup.BlobObjectId, backup.PendingCleanupMd5);
+            return;
+        }
+
+        if (blob.UploadPending == true && blob.UploadOperation != null)
+        {
+            var lease = await UploadLease.Collection(work.DbContext)
+                .Find(x => x.Id == blob.Id && x.Operation == blob.UploadOperation).FirstOrDefaultAsync(token);
+            if (lease == null) throw new InvalidOperationException("Backup upload ownership changed.");
+            var associated = await work.DbContext.Collection<Backup>().UpdateOneAsync(
+                x => x.Id == backup.Id && x.BlobObjectId == blob.Id,
+                Builders<Backup>.Update.Set(x => x.PendingCleanupMd5, lease.Md5 ?? string.Empty), cancellationToken: token);
+            if (associated.MatchedCount != 1)
+                throw new InvalidOperationException("Backup archive changed before staged cleanup.");
+            await lease.ReleaseAsync(work.DbContext, false, token);
+            if (await work.DbContext.Collection<BlobObject>().Find(x => x.Id == blob.Id).AnyAsync(token))
+                throw new InvalidOperationException("Backup upload is still pending.");
             return;
         }
 

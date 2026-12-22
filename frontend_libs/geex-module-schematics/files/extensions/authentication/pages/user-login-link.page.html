@@ -19,22 +19,7 @@
 
   <div class="auth-card">
     <div class="card-content">
-      <div class="tenant-info">
-        <div class="tenant-display">
-          <span class="tenant-label">{{ I18N.Authentication.tenant.label }}</span>
-          <span class="tenant-code">{{ (geex.init() | async) && tenant$()?.code }}</span>
-        </div>
-        <button nz-button
-                type="button"
-                nzType="text"
-                (click)="showTenantSwitcher()"
-                class="tenant-switch">
-          <i nz-icon
-             nzType="swap"
-             nzTheme="outline"></i>
-          {{ I18N.Authentication.tenant.switch }}
-        </button>
-      </div>
+      <app-tenant-selection />
 
       <nz-tabs (nzSelectChange)="switch($event)"
                nzCentered

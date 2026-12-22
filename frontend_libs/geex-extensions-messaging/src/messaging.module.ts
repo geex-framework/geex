@@ -31,6 +31,8 @@ export function createMessagingModule(
 ): MessagingModule {
   const privateNotifications = new Subject<MessagingNotify>();
   const unreadSignal = signal<MessagingMessage[]>([]);
+  const refreshFailed = signal(false);
+  let inboxRevision = 0;
   let listeners = new Subscription();
   let generation = 0;
   let refresh: Promise<MessagingMessage[]> | undefined;
@@ -41,6 +43,7 @@ export function createMessagingModule(
     listeners.unsubscribe();
     listeners = new Subscription();
     unreadSignal.set([]);
+    refreshFailed.set(false);
     refreshAgain = false;
     _initPromise = null;
     refresh = undefined;
@@ -62,7 +65,8 @@ export function createMessagingModule(
   const refreshInbox = () => module.loadUnreadMessages().catch(err => console.error("Unread message refresh failed", err));
   const module: MessagingModule = {
     documents,
-    unreadMessages: unreadSignal,
+    unreadMessages: unreadSignal.asReadonly(),
+    unreadRefreshFailed: refreshFailed.asReadonly(),
     onPublicNotify(notify: MessagingNotify) {
       if (notify.__typename === "DataChangeClientNotify" && notify.dataChangeType === "Org") {
         void deps?.()?.refreshOrgs?.().catch(error => console.error("Organization refresh failed", error));
@@ -76,6 +80,7 @@ export function createMessagingModule(
       }
     },
     async loadUnreadMessages() {
+      inboxRevision++;
       if (refresh) { refreshAgain = true; return refresh; }
       const currentGeneration = generation;
       refresh = (async () => {
@@ -93,18 +98,26 @@ export function createMessagingModule(
             const page = requireListPage(res.data?.unreadMessages);
             for (const row of page.items) rows.set(row.id, row);
             skip += page.items.length;
-            if (!page.items.length || skip >= page.totalCount) break;
+            if (skip >= page.totalCount || !page.items.length) {
+              if (rows.size !== page.totalCount) throw new Error("Incomplete unread message list.");
+              break;
+            }
           }
           if (!refreshAgain) {
             const items = [...rows.values()];
+            inboxRevision++;
             unreadSignal.set(items);
+            refreshFailed.set(false);
             return items;
           }
         } while (currentGeneration === generation);
         return [];
       })();
       try { return await refresh; }
-      finally {
+      catch (error) {
+        if (currentGeneration === generation) refreshFailed.set(true);
+        throw error;
+      } finally {
         if (currentGeneration === generation) refresh = undefined;
       }
     },
@@ -120,6 +133,7 @@ export function createMessagingModule(
       return requireListPage(res.data?.messages);
     },
     async markMessagesRead(messageIds: string[], userId: string) {
+      const sentAt = inboxRevision;
       const currentGeneration = generation;
       const res = await firstValueFrom(
         injector.get(Apollo).mutate({
@@ -129,12 +143,16 @@ export function createMessagingModule(
         }),
       );
       if (currentGeneration !== generation) return false;
-      if (res.data?.markMessagesRead === true) {
-        if (refresh) refreshAgain = true;
-        const read = new Set(messageIds);
-        unreadSignal.update(list => list.filter(item => !read.has(item.id)));
+      if (res.data?.markMessagesRead !== true) return false;
+      // A resend reuses the delivery. Only the server can order it against this receipt.
+      if (sentAt !== inboxRevision) {
+        await refreshInbox();
+        return currentGeneration === generation;
       }
-      return res.data?.markMessagesRead === true;
+      if (refresh) refreshAgain = true;
+      const read = new Set(messageIds);
+      unreadSignal.update(list => list.filter(item => !read.has(item.id)));
+      return true;
     },
     async createMessage(input: CreateMessageInput) {
       const res = await firstValueFrom(

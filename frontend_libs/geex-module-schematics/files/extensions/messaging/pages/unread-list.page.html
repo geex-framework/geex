@@ -6,6 +6,9 @@
     @if (subscriptionState() !== "connected") {
       <nz-alert nzType="warning" nzShowIcon [nzMessage]="I18N.Messaging.disconnected" class="mb-sm" />
     }
+    @if (unreadRefreshFailed()) {
+      <nz-alert nzType="warning" nzShowIcon [nzMessage]="I18N.Messaging.unreadFailed" class="mb-sm" />
+    }
   </ng-container>
   <button selectedActions nz-button nzType="link" nzSize="small" type="button"
     [disabled]="!selectedIds().length" [nzLoading]="mutation.pending()" (click)="markRead()">

@@ -1,4 +1,4 @@
-import type { WritableSignal } from "@angular/core";
+import type { Signal } from "@angular/core";
 import type { GeexModule } from "@geexcode/geex-angular";
 import type { DocumentNode } from "graphql";
 
@@ -38,7 +38,8 @@ export interface EditMessageInput {
 }
 
 export interface MessagingModule extends GeexModule<{
-  unreadMessages: WritableSignal<MessagingMessage[]>;
+  readonly unreadMessages: Signal<MessagingMessage[]>;
+  readonly unreadRefreshFailed: Signal<boolean>;
   onPublicNotify(notify: MessagingNotify): void;
   onPrivateNotify(notify: MessagingNotify): void;
   watchPrivateNotifications(listener: (notify: MessagingNotify) => void): { unsubscribe(): void };

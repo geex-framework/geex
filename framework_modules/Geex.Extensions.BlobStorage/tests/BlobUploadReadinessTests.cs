@@ -1,4 +1,5 @@
 using System.Security.Cryptography;
+using Geex.Extensions.BlobStorage.Core;
 using Geex.Extensions.BlobStorage.Core.Entities;
 using Geex.Extensions.BlobStorage.Core.Handlers;
 using Geex.Extensions.BlobStorage.Requests;
@@ -216,6 +217,126 @@ public class BlobUploadReadinessTests(BlobFixture fixture)
             Builders<BlobObject>.Update.Unset(x => x.UploadPending));
         Assert.Equal(blob.Id, (await FindVisible(blob.Id))?.Id);
         Assert.Null(await FindVisible(global::MongoDB.Bson.ObjectId.GenerateNewId().ToString()));
+    }
+
+    [Theory]
+    [InlineData("FileSystem")]
+    [InlineData("Cache")]
+    [InlineData("Db")]
+    public async Task DiscardAfterStorageRemovesOnlyTheCompletedStagingOperation(string storage)
+    {
+        var bytes = Guid.NewGuid().ToByteArray();
+        string id;
+        var md5 = Convert.ToHexStringLower(MD5.HashData(bytes));
+        using (var writer = new GeexDbContext(fixture.Services))
+        {
+            var request = Request(bytes, new MemoryStream(bytes), storage);
+            request.Md5 = null;
+            id = (await new BlobObjectHandler(writer).Handle(request, CancellationToken.None)).Id;
+            Assert.True(await DB.Collection<BlobObject>().Find(x => x.Id == id && x.UploadPending == true).AnyAsync());
+        }
+        using var reader = new GeexDbContext(fixture.Services);
+        Assert.False(await DB.Collection<BlobObject>().Find(x => x.Id == id).AnyAsync());
+        Assert.False(await UploadLease.Collection(reader).Find(x => x.Id == id).AnyAsync());
+        Assert.False(File.Exists(Path.Combine(fixture.BlobDirectory, md5)));
+        Assert.False(File.Exists(Path.Combine(Path.GetTempPath(), id)));
+        Assert.False(await DB.Collection<DbFile>().Find(x => x.Md5 == md5).AnyAsync());
+    }
+
+    [Fact]
+    public async Task DisposingAnUnsubmittedUploadStopsTheWriterAndReleasesItsTemporaryFile()
+    {
+        var bytes = Guid.NewGuid().ToByteArray();
+        var stream = new GatedStream(bytes);
+        var writer = new GeexDbContext(fixture.Services);
+        var blob = new BlobObject(Request(bytes, stream, "FileSystem"), writer);
+        await stream.Entered.Task.WaitAsync(TimeSpan.FromSeconds(10));
+        try
+        {
+            await Task.Run(writer.Dispose).WaitAsync(TimeSpan.FromSeconds(10));
+            await Assert.ThrowsAnyAsync<OperationCanceledException>(() => blob.WaitForStorageAsync());
+            Assert.False(File.Exists(Path.Combine(fixture.BlobDirectory, blob.Id + ".upload")));
+            Assert.False(await DB.Collection<BlobObject>().Find(x => x.Id == blob.Id).AnyAsync());
+        }
+        finally { stream.Release.TrySetResult(); }
+    }
+
+    [Fact]
+    public async Task RecoveryRetainsDeliveredContentAfterAnUnacknowledgedCommit()
+    {
+        var bytes = Guid.NewGuid().ToByteArray();
+        using var writer = new GeexDbContext(fixture.Services);
+        var leases = UploadLease.Collection(writer);
+        var blob = await new BlobObjectHandler(writer).Handle(Request(bytes, new MemoryStream(bytes), "FileSystem"), default);
+        var outstanding = await leases.Find(x => x.Id == blob.Id).SingleAsync();
+        await writer.SaveChanges();
+        Assert.False(await leases.Find(x => x.Id == blob.Id).AnyAsync());
+        // Reintroduce only the independently persisted pre-commit journal entry.
+        outstanding.Until = DateTime.UtcNow.AddMinutes(-1);
+        await leases.InsertOneAsync(outstanding);
+        using var reader = new GeexDbContext(fixture.Services);
+        await UploadRecovery.RecoverAsync(reader, default);
+        Assert.False(await leases.Find(x => x.Id == blob.Id).AnyAsync());
+        Assert.NotNull(await FindVisible(blob.Id));
+        Assert.Equal(bytes, await File.ReadAllBytesAsync(blob.GetFilePath()));
+    }
+
+    [Fact]
+    public async Task OnlyExpiredOwnedStagingCanBeClaimedAndCannotBeRepublished()
+    {
+        using var writer = new GeexDbContext(fixture.Services);
+        using var reader = new GeexDbContext(fixture.Services);
+        var bytes = Guid.NewGuid().ToByteArray();
+        var request = Request(bytes, new MemoryStream(bytes), "FileSystem");
+        request.Md5 = null;
+        var blob = await new BlobObjectHandler(writer).Handle(request, default);
+        var leases = UploadLease.Collection(reader);
+        var lease = await leases.Find(x => x.Id == blob.Id).SingleAsync();
+        var rows = reader.Collection<BlobObject>();
+        var legacyId = global::MongoDB.Bson.ObjectId.GenerateNewId().ToString();
+        var legacy = await rows.Find(x => x.Id == blob.Id).SingleAsync();
+#pragma warning disable CS0618
+        legacy.Id = legacyId;
+#pragma warning restore CS0618
+        await rows.InsertOneAsync(legacy);
+        await rows.UpdateOneAsync(x => x.Id == legacyId, Builders<BlobObject>.Update.Unset(x => x.UploadOperation));
+        await lease.ReleaseAsync(reader, true, default);
+        Assert.True(await rows.Find(x => x.Id == blob.Id).AnyAsync());
+        Assert.True(File.Exists(blob.GetFilePath()));
+        await leases.UpdateOneAsync(x => x.Id == blob.Id, Builders<UploadLease>.Update.Set(x => x.Until, DateTime.UtcNow.AddMinutes(-1)));
+        await Task.WhenAll(UploadRecovery.RecoverAsync(reader, default), lease.ReleaseAsync(reader, true, default));
+        Assert.True(await rows.Find(x => x.Id == legacyId).AnyAsync());
+        Assert.False(await rows.Find(x => x.Id == blob.Id).AnyAsync());
+        Assert.False(File.Exists(blob.GetFilePath()));
+        await Assert.ThrowsAsync<InvalidOperationException>(() => writer.SaveChanges());
+        Assert.Null(await FindVisible(blob.Id));
+    }
+
+    [Fact]
+    public async Task ABlockedCleanupRemainsDiscoverableAndRechecksSharedContentOnRetry()
+    {
+        using var reader = new GeexDbContext(fixture.Services);
+        var bytes = Guid.NewGuid().ToByteArray();
+        var leases = UploadLease.Collection(reader);
+        string id, blocked;
+        using (var writer = new GeexDbContext(fixture.Services))
+        {
+            id = (await new BlobObjectHandler(writer).Handle(Request(bytes, new MemoryStream(bytes), "FileSystem"), default)).Id;
+            blocked = Path.Combine(fixture.BlobDirectory, id + ".upload");
+            Directory.CreateDirectory(blocked);
+        }
+        try
+        {
+            Assert.True((await leases.Find(x => x.Id == id).SingleAsync()).Releasing);
+            Assert.False(await reader.Collection<BlobObject>().Find(x => x.Id == id).AnyAsync());
+        }
+        finally { Directory.Delete(blocked); }
+        var other = await new BlobObjectHandler(reader).Handle(Request(bytes, new MemoryStream(bytes), "FileSystem"), default);
+        await reader.SaveChanges();
+        await leases.UpdateOneAsync(x => x.Id == id, Builders<UploadLease>.Update.Set(x => x.Until, DateTime.UtcNow.AddMinutes(-1)));
+        await UploadRecovery.RecoverAsync(reader, default);
+        Assert.False(await leases.Find(x => x.Id == id).AnyAsync());
+        Assert.Equal(bytes, await File.ReadAllBytesAsync(other.GetFilePath()));
     }
 
     private sealed class GatedStream(byte[] bytes) : MemoryStream(bytes)

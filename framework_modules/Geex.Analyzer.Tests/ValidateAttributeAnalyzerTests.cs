@@ -13,6 +13,15 @@ namespace Geex.Analyzer.Tests
     public class ValidateAttributeAnalyzerTests
     {
         [Fact]
+        public async Task RequiredFactoryArguments_IncludeMissingAndIncompatibleParameters()
+        {
+            await AnalyzerVerifier.VerifyAnalyzerAsync("ValidateAttributeTests/FactoryArguments.cs",
+                DiagnosticResultBuilder.Create("GEEX008").WithArguments("LengthMax(maxLength)"),
+                DiagnosticResultBuilder.Create("GEEX008").WithArguments("LengthRange(maxLength)"),
+                DiagnosticResultBuilder.Create("GEEX008").WithArguments("LengthMax(maxLength)"));
+        }
+
+        [Fact]
         public async Task ValidValidateRule_ShouldNotReportDiagnostic()
         {
             // 测试有效的 ValidateRule 使用不应该报告任何诊断
@@ -102,7 +111,10 @@ namespace Geex.Analyzer.Tests
 
                 // 只有参数没有规则名
                 DiagnosticResultBuilder.Create("GEEX008")
-                    .WithArguments("")
+                    .WithArguments(""),
+                DiagnosticResultBuilder.Create("GEEX008").WithArguments("LengthMin(minLength)"),
+                DiagnosticResultBuilder.Create("GEEX008").WithArguments("LengthRange(maxLength)"),
+                DiagnosticResultBuilder.Create("GEEX008").WithArguments("LengthMin(#2)")
             };
 
             await AnalyzerVerifier.VerifyAnalyzerAsync("ValidateAttributeTests/EdgeCaseValidationRules.cs", expectedDiagnostics);

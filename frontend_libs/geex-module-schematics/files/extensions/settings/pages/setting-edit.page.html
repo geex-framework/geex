@@ -27,8 +27,14 @@
       <nz-alert nzType="info" nzShowIcon [nzMessage]="I18N.Settings.inherited" />
     }
     @if (target) {
+      @if (needsConversion) {
+        <nz-alert nzType="warning" nzShowIcon [nzMessage]="conversionPreview() ? I18N.Settings.reviewConversion : I18N.Settings.legacyArray" />
+        @if (conversionPreview(); as preview) {
+          <pre class="mt-md">{{ preview }}</pre>
+        }
+      }
       @if (!restoring()) {
-        <sf #sf [schema]="schema" mode="edit" [formData]="entity" [ui]="ui" button="none" (formSubmit)="editor.submit()" />
+        <sf #sf [geexFieldText]="fieldText()" [schema]="schema" mode="edit" [formData]="entity" [ui]="ui" button="none" (formSubmit)="editor.submit()" />
       }
     } @else {
       <nz-alert nzType="info" nzShowIcon [nzMessage]="I18N.Settings.readOnly" />

@@ -1,4 +1,4 @@
-import { Component, DestroyRef, inject, OnInit, ViewEncapsulation } from "@angular/core";
+import { Component, computed, DestroyRef, inject, OnInit, ViewEncapsulation } from "@angular/core";
 import { takeUntilDestroyed } from "@angular/core/rxjs-interop";
 import { ControlUIWidget, SFSchemaEnum, SFValue, getData, SFSchemaEnumType, SFUISchemaItem } from "@delon/form";
 import { Apollo } from "apollo-angular";
@@ -21,11 +21,11 @@ export type RoleTransferWidgetSchema = SFTransferWidgetSchema & SFUISchemaItem &
     <nz-transfer
       [nzDataSource]="$any(list)"
       [nzDisabled]="disabled"
-      [nzTitles]="ui.titles"
+      [nzTitles]="ui.titles ?? defaultTitles()"
       [nzOperations]="ui.operations"
       [nzListStyle]="ui.listStyle!"
-      [nzItemUnit]="ui.itemUnit"
-      [nzItemsUnit]="ui.itemsUnit"
+      [nzItemUnit]="ui.itemUnit ?? I18N.Common.transfer.itemUnit"
+      [nzItemsUnit]="ui.itemsUnit ?? I18N.Common.transfer.itemUnit"
       [nzShowSearch]="ui.showSearch"
       [nzFilterOption]="ui.filterOption"
       [nzSearchPlaceholder]="ui.searchPlaceholder"
@@ -44,19 +44,18 @@ export type RoleTransferWidgetSchema = SFTransferWidgetSchema & SFUISchemaItem &
 export class RoleTransferWidget extends ControlUIWidget<RoleTransferWidgetSchema> implements OnInit {
   /* 用于注册小部件 KEY 值 */
   static readonly KEY = "role-transfer";
+  readonly I18N = inject(GEEX_I18N);
+  readonly defaultTitles = computed(() => [this.I18N.Common.transfer.notOwned, this.I18N.Common.transfer.owned]);
   private readonly lifetime = inject(DestroyRef);
   list: SFSchemaEnum[] = [];
   private _data: SFSchemaEnum[] = [];
 
   async ngOnInit() {
-    const { titles, operations, itemUnit, itemsUnit, showSearch, filter } = this.ui;
-    const i18n = this.injector.get(GEEX_I18N);
+    const { operations, showSearch, filter } = this.ui;
     this.ui = {
-      titles: titles || [i18n.Common.transfer.notOwned, i18n.Common.transfer.owned],
+      ...this.ui,
       operations: operations || ["", ""],
-      itemUnit: itemUnit || i18n.Common.transfer.itemUnit,
-      itemsUnit: itemsUnit || i18n.Common.transfer.itemUnit,
-      showSearch: showSearch || true,
+      showSearch: showSearch ?? true,
       asyncData: () => {
         return this.injector
           .get(Apollo)

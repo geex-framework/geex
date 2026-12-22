@@ -608,9 +608,7 @@ namespace Geex.Tests.SchemaTests
             emptyResult.ErrorMessage.ShouldNotBeNullOrEmpty();
 
             // Test invalid rule key reconstruction
-            var invalidRule = ValidateRule.FromRuleKey("NonExistentRule");
-            invalidRule.ShouldNotBeNull();
-            invalidRule.ShouldBe(ValidateRule.Null);
+            Should.Throw<ArgumentException>(() => ValidateRule.FromRuleKey("NonExistentRule"));
 
             // Test null rule validation
             var nullRuleResult = ValidateRule.Null.Validate("anything");
@@ -697,11 +695,13 @@ namespace Geex.Tests.SchemaTests
             // In actual usage, these would be called on descriptor instances
             var directive1 = new ValidateDirective(emailRule, "Email error");
             var directive2 = new ValidateDirective(lengthRule, "Length error");
+            var custom = ValidateRule<string>.Create(value => value == "ok", "CustomRule");
             var directive3 = new ValidateDirective("CustomRule", "Custom error");
 
             directive1.RuleKey.ShouldBe(emailRule.RuleKey);
             directive2.RuleKey.ShouldBe(lengthRule.RuleKey);
             directive3.RuleKey.ShouldBe("CustomRule");
+            directive3.Rule.ShouldBeSameAs(custom);
         }
 
         [Fact]
