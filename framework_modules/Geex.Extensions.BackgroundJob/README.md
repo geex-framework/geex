@@ -12,7 +12,9 @@ V11 中, 原先构造 `QueryJobExecutionHistoryRequest` 的调用方改为在 `j
 
 匿名请求返回 HTTP 401. 已登录用户缺少有效授权时返回 HTTP 403. 权限覆盖全部任务状态和历史. Geex 的 RBAC 按操作和字段匹配授权, 配置角色时应一并检查已有的查询通配授权.
 
-在管理端打开 *后台任务*, 点击任务行的 *查看*, 在 *执行历史* 模态框内核对执行结果/起止时间/失败摘要. 点击右上角关闭按钮或按 Esc 返回原列表.
+在管理端打开 *后台任务*, 点击任务行的 *查看*, 在 *执行历史* 模态框内核对执行结果/起止时间/失败摘要. 历史按执行开始时间倒序排列, 每页 10 条. 点击页码查看更早的执行记录. 若读取失败, 点击 *刷新* 重试当前页. 点击右上角关闭按钮或按 Esc 返回原列表.
+
+使用 `@geexcode/geex-extensions-background-job` 时, 任务列表调用 `geex.backgroundJob.loadJobStates()`. 升级时将对列表项 `executionHistories` 的读取迁移到 `geex.backgroundJob.loadJobHistory({ id: job.id, skip: 10, take: 10 })`. 这里的 `id` 为任务状态 ID, 返回结果包含这一页的 `items` 和该任务的 `totalCount`.
 
 有状态任务执行失败时, 基类会在新工作单元中更新执行时间和失败摘要, 保留上一次成功保存的业务状态. 摘要只显示首行, 最长 500 个 UTF-16 代码单元. 完整异常见任务日志. 存量历史无需迁移.
 

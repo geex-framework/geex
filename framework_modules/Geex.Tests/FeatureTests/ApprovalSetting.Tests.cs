@@ -18,7 +18,7 @@ public class ApprovalSettingTests(TestApplicationFactory factory) : TestsBase(fa
             editSetting(request: $request) { name value }
         }
         """;
-    private const string SaveTags = "mutation($tags: [String!]!) { saveApprovalFlowTags(tags: $tags) }";
+    private const string SaveTags = "mutation($tags: [String!]!, $revision: String!) { saveApprovalFlowTags(tags: $tags, revision: $revision) }";
     private readonly string _tenant = "approval_settings_" + ObjectId.GenerateNewId();
 
     [Theory]
@@ -41,8 +41,28 @@ public class ApprovalSettingTests(TestApplicationFactory factory) : TestsBase(fa
     {
         using var client = TenantClient();
         var value = JsonNode.Parse(json);
-        await AssertInvalid(client, Edit, new { request = new { name, scope = "Tenant", value } }, "editSetting");
+        await AssertInvalid(client, Edit, new { request = new { name, scope = "Tenant", revision = "", value } }, "editSetting");
         Assert.Null(ReadOverride());
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task Specialized_edits_cannot_replace_settings_written_from_another_page(bool tags)
+    {
+        using var client = TenantClient();
+        var definition = tags ? ApprovalFlowSettings.Tags : ApprovalFlowSettings.FlowSubmitConfig;
+        var revision = await client.ReadWriteRevision(definition);
+        Assert.Empty(revision);
+        JsonNode value = tags ? new JsonArray("original") : JsonNode.Parse("""{"orders":{"useFlow":true}}""")!;
+        var (saved, _) = await client.PostGqlRequest(Edit, new { request = new { name = definition.Name, scope = "Tenant", value, revision } });
+        Assert.Null(saved["errors"]);
+        var query = tags ? SaveTags : "mutation($revision:String!) { saveFlowConfig(value:\"{}\", revision:$revision) }";
+        using var response = await client.PostAsJsonAsync("/graphql", new { query, variables = new { revision, tags = new[] { "new" } } });
+        Assert.Equal(HttpStatusCode.Conflict, response.StatusCode);
+        var body = JsonNode.Parse(await response.Content.ReadAsStringAsync())!;
+        Assert.Equal("Conflict", body["errors"]![0]!["extensions"]!["code"]!.GetValue<string>());
+        Assert.True(JsonNode.DeepEquals(value, ReadOverride()!.Value));
     }
 
     [Fact]
@@ -50,25 +70,25 @@ public class ApprovalSettingTests(TestApplicationFactory factory) : TestsBase(fa
     {
         using var client = TenantClient();
         var name = ApprovalFlowSettings.Tags.Name;
-        var request = new { name, scope = "Tenant", value = new[] { " B ", "A", "a" } };
+        var request = new { name, scope = "Tenant", revision = "", value = new[] { " B ", "A", "a" } };
         var (created, _) = await client.PostGqlRequest(Edit, new { request });
         Assert.Null(created["errors"]);
         Assert.True(JsonNode.DeepEquals(new JsonArray("B", "A", "a"), created["data"]!["editSetting"]!["value"]));
         Assert.True(JsonNode.DeepEquals(new JsonArray("B", "A", "a"), ReadOverride()!.Value));
 
-        var (updated, _) = await client.PostGqlRequest(SaveTags, new { tags = new[] { " C ", "B" } });
+        var (updated, _) = await client.PostGqlRequest(SaveTags, new { revision = await client.ReadWriteRevision(ApprovalFlowSettings.Tags), tags = new[] { " C ", "B" } });
         Assert.Null(updated["errors"]);
         var expected = new JsonArray("C", "B");
         Assert.True(JsonNode.DeepEquals(expected, updated["data"]!["saveApprovalFlowTags"]));
         var tags = new[] { " A", "A " };
-        await AssertInvalid(client, SaveTags, new { tags }, "saveApprovalFlowTags");
-        await AssertInvalid(client, Edit, new { request = new { name, scope = "Tenant", value = tags } }, "editSetting");
+        await AssertInvalid(client, SaveTags, new { revision = await client.ReadWriteRevision(ApprovalFlowSettings.Tags), tags }, "saveApprovalFlowTags");
+        await AssertInvalid(client, Edit, new { request = new { name, scope = "Tenant", revision = await client.ReadWriteRevision(ApprovalFlowSettings.Tags), value = tags } }, "editSetting");
         var (read, _) = await client.PostGqlRequest("query { approvalFlowTags }");
         Assert.Null(read["errors"]);
         Assert.True(JsonNode.DeepEquals(expected, read["data"]!["approvalFlowTags"]));
         Assert.True(JsonNode.DeepEquals(expected, ReadOverride()!.Value));
 
-        var (cleared, _) = await client.PostGqlRequest(SaveTags, new { tags = Array.Empty<string>() });
+        var (cleared, _) = await client.PostGqlRequest(SaveTags, new { revision = await client.ReadWriteRevision(ApprovalFlowSettings.Tags), tags = Array.Empty<string>() });
         Assert.Null(cleared["errors"]);
         Assert.Empty(ReadOverride()!.Value!.AsArray());
     }
@@ -122,11 +142,11 @@ public class ApprovalSettingTests(TestApplicationFactory factory) : TestsBase(fa
         using var client = TenantClient();
         var name = ApprovalFlowSettings.FlowSubmitConfig.Name;
         var value = JsonNode.Parse("""{"a":{"useFlow":true,"defaultTag":null,"extra":2},"b":{"useFlow":false}}""");
-        var (saved, _) = await client.PostGqlRequest(Edit, new { request = new { name, scope = "Tenant", value } });
+        var (saved, _) = await client.PostGqlRequest(Edit, new { request = new { name, scope = "Tenant", revision = "", value } });
         Assert.Null(saved["errors"]);
         Assert.True(JsonNode.DeepEquals(value, saved["data"]!["editSetting"]!["value"]));
         var invalid = new { a = new { useFlow = "true" } };
-        await AssertInvalid(client, Edit, new { request = new { name, scope = "Tenant", value = invalid } }, "editSetting");
+        await AssertInvalid(client, Edit, new { request = new { name, scope = "Tenant", revision = await client.ReadWriteRevision(ApprovalFlowSettings.FlowSubmitConfig), value = invalid } }, "editSetting");
         Assert.True(JsonNode.DeepEquals(value, ReadOverride()!.Value));
         using var tenant = ScopedService.GetRequiredService<ICurrentTenant>().Change(_tenant);
         var work = ScopedService.GetRequiredService<IUnitOfWork>();

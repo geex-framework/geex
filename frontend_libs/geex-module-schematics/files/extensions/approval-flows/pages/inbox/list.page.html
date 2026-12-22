@@ -41,12 +41,7 @@
         <nz-form-item>
           <nz-form-label>{{ I18N.ApprovalFlows.orgCode }}</nz-form-label>
           <nz-form-control>
-            <nz-tree-select
-              formControlName="filterOrgCodes"
-              org-tree-select-picker
-              style="min-width: 220px"
-              [nzPlaceHolder]="I18N.Identity.widget.selectOrg"
-            ></nz-tree-select>
+            <app-org-tree-select formControlName="filterOrgCodes" style="min-width: 220px" />
           </nz-form-control>
         </nz-form-item>
         <nz-form-item><nz-form-label>{{ I18N.ApprovalFlows.archiveStatus }}</nz-form-label><nz-form-control>

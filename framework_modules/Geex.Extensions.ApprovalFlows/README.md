@@ -8,8 +8,10 @@
 
 | 配置键 | 专用入口 | 通用入口的 `value` 示例 | 清空值 |
 | --- | --- | --- | --- |
-| `ApprovalFlowsTags` | `saveApprovalFlowTags(tags)` | `["财务","采购"]` | `[]` |
-| `ApprovalFlowsFlowSubmitConfig` | `saveFlowConfig(value)` | `{"assets":{"useFlow":true,"defaultTag":"采购"}}` | `{}` |
+| `ApprovalFlowsTags` | `saveApprovalFlowTags(tags, revision)` | `["财务","采购"]` | `[]` |
+| `ApprovalFlowsFlowSubmitConfig` | `saveFlowConfig(value, revision)` | `{"assets":{"useFlow":true,"defaultTag":"采购"}}` | `{}` |
+
+两个专用入口都要求 `revision: String!`. 编辑前按配置键从[管理查询](../Geex.Extensions.Settings/README.md#管理端读写)一次取得 `value` 和 `writeTarget.revision`. 提交时原样回传目标版本. 若遇到 `Conflict`, 则编辑页应保留草稿, 经确认并成功回读后再允许写入. 写入需要支持事务的 MongoDB.
 
 分类按提交顺序保存. 每项须为字符串, 去除首尾空白后不能为空或重复, 比较时区分大小写. `saveApprovalFlowTags` 返回保存后的列表, `approvalFlowTags` 查询生效列表.
 
@@ -97,6 +99,14 @@ await node.Approve(new ApproveApprovalFlowNodeRequest
 
 当选择驳回目标时, 客户端应仅列出 `rejectTargetNodeIds` 对应的有效节点, 包括当前节点. 当审批人驳回时, 流程应按顺序重新创建从目标到当前的每个有效步骤各一次. 转交后的步骤由接手人重办. 历史节点及原结论保留, 已经被替代的节点通过转交状态和驳回日志识别. 升级时应保留这些日志.
 
+### 办理进度与通知
+
+- 列表及导出按 `nodes.isEffective` 统计有效节点, 包括尚未开始的步骤. 详情保留历史. 当用户办理成功时, 详情应刷新原列表的已生效查询.
+- 当发起人打开新流程的编辑入口时, 列表和编辑页应按 `canEdit` 判断是否可以修改基础配置. 流程表单另用 `canEditForm`.
+- 若刷新将使未提交内容失去编辑资格, 则详情应等待明确放弃后再替换原草稿.
+- 当驳回时, 消息应覆盖发起人和目标到当前节点的全部抄送人, 排除实际操作者, 每人一份. 重办人另收待办. 订阅者改用 `ApprovalFlowNodeRejectedEvent.Nodes` 读取本次全部有效退回节点, 包含当前节点. 原 `ApprovalFlowNodeBulkRejectedEvent` 已移除.
+- 当中间节点通过时, 消息应指明节点和流程仍在办理. 当终审通过时, 发起人和终审抄送人应收到一次完成结果. 节点办理人不重复收到本人动作的抄送.
+
 ### 编辑流程配置
 
 当发起人修改已启动的首节点审批人时, 流程应保留原节点及已读记录. 接手人收到新节点的待办通知, 新节点初始未读. 若首节点仍在征询, 则流程应拒绝改派. 未来节点直接更新配置, 启动时再通知审批人.
@@ -121,6 +131,8 @@ await node.Approve(new ApproveApprovalFlowNodeRequest
 
 关联对象只保留一个尚未被替代的流程. 状态为 `Closed` 且尚未关联替代流程时可重新发起, 并允许选择新模板. 新流程创建与旧流程关联在同一事务中完成, 旧流程保留 `Closed` 状态, 保留已有归档时间或在衔接时填写归档时间, 并记录替代流程. `ApprovalFlowAssociation` 使用对象键及前序流程 ID 的唯一索引约束首次创建和后续重报的竞争. 流程/节点保存时同时校验版本, 数据库需要支持事务.
 
+关联类型通过 `Summarize(ApprovalFlow flow, IApproveEntity entity)` 提供详情摘要. 自定义类型迁移时增加第一个流程参数. 同一业务对象多次发起独立申请时, 按 `flow.Id` 查本次申请的不可编辑业务数据. 当查询归档流程时, 业务类型应返回该流程对应的结论.
+
 [ApprovalFlow.Start](src/Core/Entities/ApprovalFlow.cs) 统一校验关联对象和前序流程. 当宿主通过 `createApprovalFlow` 关联指定了 `StartPermission` 的类型时, 服务端应校验该业务权限. 专用业务入口在自身字段声明权限. 当已完成流程关联的外部操作确实失败时, 业务类型可重写 `CanReplaceFinishedFlow` 核实原记录. 当后续申请提交成功时, 旧流程应保留 `Finished` 状态并通过 `ReplacedByFlowId` 指向后续流程. 若发现同一对象存在多个尚未替代的历史流程, 则服务端应拒绝新建并提示核对. 升级前按租户/类型/实体 ID 逐项核对这些历史关系.
 
 流程和节点都实现 `IRevisioned`. 自身持久化字段变化在保存时自动推进版本, 相同节点配置重复编辑会保留当前版本. 节点配置变更/查阅或新增流程参与人还会标记父流程, 以使旧的流程版本失效. 保存相同表单仍会新增办理日志, 重复启动节点仍会发出启动事件, 这些动作也参与版本校验. 版本冲突时, 服务端抛出 `RevisionConflictException`, GraphQL 返回 HTTP 409 及 `errors[].extensions.code = "Conflict"`. 当前事务回滚, 再次办理前应读取最新状态.
@@ -128,6 +140,8 @@ await node.Approve(new ApproveApprovalFlowNodeRequest
 升级时, 直接调用 `ApprovalFlow.Touch()` 的 .NET 扩展需要重新编译. 若修改的是流程自身字段, 删除该调用即可. 若只修改关联记录或写日志且需要使旧流程版本失效, 引入 `MongoDB.Entities` 并对已跟踪的流程调用 `flow.MarkRevisionChanged()`.
 
 ### 创建流程实例
+
+在 V11 升级创建/编辑模板和直接发起审批的调用时, 将 `OrgCode` 输入替换为 `Organization = new OrganizationReference(org.Id, org.Code)`. GraphQL 传 `organization: { id, code }`. 取值来自选择时的同一条组织记录. 若编码已指向其他组织, 则用户应刷新并重新选择. 流程和模板仍按 `OrgCode` 存储和查询. 套用指定组织的模板时, 传入 `TemplateId` 和 `TemplateRevision`, 组织由模板提供. 关联业务实体的范围按 `ResolveOrgCode` 确定.
 
 使用当前工作单元的 `uow.Create(new CreateApprovalFlowTemplateRequest { ... })` 创建模板. 模板可以暂缺默认审批人. 创建实例时, [ApprovalFlow](src/Core/Entities/ApprovalFlow.cs) 按当前用户的可见范围重新读取模板.
 
@@ -143,13 +157,16 @@ var flow = uow.Create(new CreateApprovalFlowRequest
 {
     Name = template.Name,
     TemplateId = template.Id,
-    Nodes = [new() { AuditUserId = reviewerId }, new()]
+    TemplateRevision = template.Revision,
+    Nodes = [new() { Id = template.Nodes[0].Id, AuditUserId = reviewerId }, new() { Id = template.Nodes[1].Id }]
 });
 await flow.Start();
 await uow.SaveChanges();
 ```
 
-- 当请求指定模板时, 调用方应按模板顺序提供相同数量的节点. 节点名称/角色/抄送人和节点表单定义取自模板.
+- 当请求指定模板时, 调用方应从同一份模板详情读取 `revision` 和各节点 `id`. 请求提交 `templateRevision` 和按原顺序排列的节点 ID. 节点名称/角色/抄送人和节点表单定义取自模板.
+- 当编辑模板时, 客户端应传入模板详情的 `revision`. 若模板版本冲突, 则服务端应以 409 拒绝本次操作. 客户端在确认舍弃旧草稿后重新读取模板, 重新选择审批人.
+- 升级时重新生成客户端. 存量模板缺少版本时返回空串, 首次写入推进版本. 上线前核对存量模板中每个节点的 ID 非空且在模板内唯一. 独立的自定义流程无需模板版本.
 - 若任一节点的最终审批人 ID 为 `null`/空串/纯空白, 则流程应在挂接前拒绝创建. 升级后, 使用未配齐审批人的模板时, 请改用上例补齐人员或维护模板默认值.
 - 创建流程时, 工作单元应分别登记发起人 (`Create`)/各节点实际审批人 (`Participate`)/抄送人 (`CarbonCopy`). 同一用户的同一身份只登记一次, 不同身份分别保留.
 - 当流程关闭时, 系统应向全部已登记的参与人发送关闭通知, 每人一份.

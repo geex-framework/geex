@@ -1,6 +1,7 @@
 using System.Collections.Generic;
 using System.Linq;
 using Geex.Extensions.Identity.Core.Entities;
+using Geex.Extensions.Identity.Requests;
 using Geex.MultiTenant;
 using MongoDB.Entities;
 
@@ -16,17 +17,36 @@ internal static class TenantRelations
         return tenantCode;
     }
 
-    public static List<string> RequireOrganizations(this IUnitOfWork uow, string? tenantCode, IEnumerable<string> references,
-        bool preview = false, IReadOnlyDictionary<string, string>? expectedIds = null)
+    public static List<string> RequireSelectedOrganizations(this IUnitOfWork uow, string? tenantCode,
+        IEnumerable<OrganizationReference> references, bool preview = false)
+    {
+        var expectedIds = new Dictionary<string, string>();
+        foreach (var reference in references)
+        {
+            if (string.IsNullOrWhiteSpace(reference?.Id) || string.IsNullOrWhiteSpace(reference.Code))
+                throw new BusinessException(GeexExceptionType.ValidationFailed, message: "请选择有效组织.");
+            if (!expectedIds.TryAdd(reference.Code, reference.Id) && expectedIds[reference.Code] != reference.Id)
+                throw SelectionChanged();
+        }
+        return RequireOrganizations(uow, tenantCode, expectedIds.Keys, preview, expectedIds);
+    }
+
+    private static BusinessException SelectionChanged() =>
+        new(GeexExceptionType.Conflict, message: "所选组织已变化, 请刷新后重新选择.");
+
+    public static List<string> RequireOrganizations(this IUnitOfWork uow, string? tenantCode, IEnumerable<string> references)
+        => RequireOrganizations(uow, tenantCode, references, false, null);
+
+    private static List<string> RequireOrganizations(IUnitOfWork uow, string? tenantCode, IEnumerable<string> references,
+        bool preview, IReadOnlyDictionary<string, string>? expectedIds)
     {
         var codes = references.Distinct().ToList();
         if (codes.Count == 0) return codes;
         var found = uow.Query<Org>().InTenant(tenantCode).Where(o => codes.Contains(o.Code)).ToList();
-        if (expectedIds != null && (found.Count != expectedIds.Count ||
-            found.Any(org => !expectedIds.TryGetValue(org.Code, out var id) || org.Id != id)))
-            throw new BusinessException(GeexExceptionType.Conflict, message: "转移的组织已变化, 请刷新后重新预览.");
         if (found.Count != codes.Count || found.DistinctBy(o => o.Code).Count() != codes.Count)
             throw new BusinessException(GeexExceptionType.ValidationFailed, message: "部分组织不存在/编码重复或不可访问, 请刷新后重试.");
+        if (expectedIds != null && found.Any(org => expectedIds[org.Code] != org.Id))
+            throw SelectionChanged();
         // 新成员不在改码时扫描到的旧成员中. 双方必须在同一个组织 ID 上竞争, 旧编码还可能被复用.
         if (!preview)
             foreach (var org in found) org.MarkRevisionChanged();

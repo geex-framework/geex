@@ -3,10 +3,20 @@ using MediatX;
 
 namespace Geex.Extensions.Identity.Requests;
 
-public sealed record ImportUsersRequest : IRequest<UserImportResult>
+public sealed record PreviewUserImportRequest
 {
     public List<UserImportRow> Rows { get; set; } = [];
 }
+
+public sealed record ImportUsersRequest : IRequest<UserImportResult>
+{
+    public List<UserImportRow> Rows { get; set; } = [];
+    public UserImportReferences? References { get; set; }
+}
+
+public sealed record RoleReference(string Id, string Code);
+public sealed record UserImportReferences(List<OrganizationReference> Organizations, List<RoleReference> Roles);
+public sealed record UserImportPreview(List<UserImportError> Errors, UserImportReferences? References);
 
 public sealed record UserImportRow
 {

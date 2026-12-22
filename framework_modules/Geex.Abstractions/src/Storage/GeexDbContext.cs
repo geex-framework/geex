@@ -208,6 +208,8 @@ namespace Geex.Storage
         {
             cancellation.ThrowIfCancellationRequested();
             if (TryDiscardNew(entity)) return 0;
+            if (!SupportTransaction && entity is IRevisioned)
+                throw new InvalidOperationException("Deleting revisioned entities requires a MongoDB transaction.");
 
             if (!SupportTransaction)
             {

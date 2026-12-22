@@ -83,7 +83,9 @@ public class ShouqianbaPaymentProvider(ShouqianbaApiClient apiClient, Shouqianba
         }
         var accepted = pay ? response.ResultCode is "PAY_SUCCESS" or "PAY_IN_PROGRESS" : response.ResultCode == "PRECREATE_SUCCESS";
         if (!accepted || data is null)
-            throw new BusinessException(GeexExceptionType.OnPurpose, message: response.ErrorMessage ?? "收钱吧未确认支付请求, 请按原支付单号查询.");
+            throw new BusinessException(GeexExceptionType.ValidationFailed,
+                response.ErrorMessage is { } detail ? new BusinessException(detail) : null,
+                message: "收钱吧未确认支付请求, 请按原支付单号查询.");
         var succeeded = response.ResultCode == "PAY_SUCCESS";
         var matches = succeeded ? ConfirmsCharge(payment, data) : MatchesOrder(payment, data);
         if (!matches || data.TerminalSn is not null && data.TerminalSn != credentials.TerminalSn)
@@ -118,14 +120,17 @@ public class ShouqianbaPaymentProvider(ShouqianbaApiClient apiClient, Shouqianba
         var response = await apiClient.PostAsync<ShouqianbaPaymentData>("upay/v2/query", body, credentials, cancellationToken);
         var data = response.BizResponse;
         if (response.ResultCode != "SUCCESS" || data is null)
-            throw new BusinessException(GeexExceptionType.OnPurpose, message: response.ErrorMessage ?? "收钱吧查单失败.");
+            throw new BusinessException(GeexExceptionType.ValidationFailed,
+                response.ErrorMessage is { } detail ? new BusinessException(detail) : null,
+                message: "收钱吧查单失败.");
         if (data.ClientSn != payment.ClientSn || data.TerminalSn is not null && data.TerminalSn != credentials.TerminalSn)
-            throw new BusinessException(GeexExceptionType.OnPurpose, message: "收钱吧返回的终端号或支付单号不匹配.");
+            throw new BusinessException(GeexExceptionType.ValidationFailed, message: "收钱吧返回的终端号或支付单号不匹配.");
         var status = ShouqianbaOrderStatusMapper.MapPaymentStatus(data.OrderStatus);
         if (payment.Status != PaymentStatusEnum.Succeeded && status == PaymentStatusEnum.Succeeded && !ConfirmsCharge(payment, data))
-            throw new BusinessException(GeexExceptionType.OnPurpose, message: "收钱吧未确认同一笔足额扣款, 请核对支付单号/金额/交易号和退款状态.");
+            throw new BusinessException(GeexExceptionType.ValidationFailed, message: "收钱吧未确认同一笔足额扣款, 请核对支付单号/金额/交易号和退款状态.");
         return new PaymentQueryResult
         {
+            CanCancel = data.OrderStatus == "CREATED" && data.Status == "CREATED",
             Status = status,
             TransactionId = data.TradeNo ?? data.Sn,
             TradeNo = data.TradeNo ?? data.Sn,
@@ -181,7 +186,7 @@ public class ShouqianbaPaymentProvider(ShouqianbaApiClient apiClient, Shouqianba
         if ((data?.ClientSn is not null && data.ClientSn != refund.ClientSn)
             || (data?.TerminalSn is not null && data.TerminalSn != credentials.TerminalSn)
             || (data?.RefundRequestNo is not null && data.RefundRequestNo != refund.RefundRequestNo))
-            throw new BusinessException(GeexExceptionType.OnPurpose, message: "收钱吧返回的终端或退款单号不匹配.");
+            throw new BusinessException(GeexExceptionType.ValidationFailed, message: "收钱吧返回的终端或退款单号不匹配.");
         var status = response.ResultCode switch
         {
             // 渠道报告该退款已处理时, 需按原请求号查单确认, 不能释放占额.

@@ -6,6 +6,7 @@ using Geex.Extensions.Payments;
 using Geex.Extensions.Payments.Core.Providers.Shouqianba;
 using Geex.Extensions.Settings;
 using Geex.Extensions.Settings.Core;
+using Geex.Extensions.Settings.Requests;
 using Geex.MultiTenant;
 using Microsoft.Extensions.DependencyInjection;
 using MongoDB.Bson;
@@ -22,6 +23,82 @@ public class SettingsConsistencyTests(TestApplicationFactory factory) : TestsBas
     private static readonly SettingDefinition Definition = ConsistencySettings.Mode;
     private readonly string _tenant = "settings_" + ObjectId.GenerateNewId();
     private readonly string _user = ObjectId.GenerateNewId().ToString();
+
+    [Fact]
+    public async Task First_tenant_setup_lists_unset_public_fields_without_activating_them()
+    {
+        using var tenant = SuperAdminClient;
+        tenant.DefaultRequestHeaders.Add("__tenant", _tenant);
+        const string query = """
+            query {
+                settings(request: {}, take: 50) { items { name scope scopedKey value isSet writeTarget { scope revision } } }
+                activeSettings { name }
+            }
+            """;
+        var (response, _) = await tenant.PostGqlRequest(query);
+        Assert.Null(response["errors"]);
+        var data = response["data"]!;
+        var rows = data["settings"]!["items"]!.AsArray().ToDictionary(x => x!["name"]!.GetValue<string>());
+        Assert.DoesNotContain(PaymentsSettings.TerminalKey.Name, rows.Keys);
+        Assert.DoesNotContain(PaymentsSettings.TerminalSn.Name,
+            data["activeSettings"]!.AsArray().Select(x => x!["name"]!.GetValue<string>()));
+        Assert.Contains(PaymentsSettings.TerminalSn.Name, rows.Keys);
+        var item = rows[PaymentsSettings.TerminalSn.Name]!;
+        Assert.Equal(Tenant.Name, item["scope"]!.GetValue<string>());
+        Assert.Equal(_tenant, item["scopedKey"]!.GetValue<string>());
+        Assert.Null(item["value"]);
+        Assert.False(item["isSet"]!.GetValue<bool>());
+        Assert.Equal(Tenant.Name, item["writeTarget"]!["scope"]!.GetValue<string>());
+        Assert.Equal("", item["writeTarget"]!["revision"]!.GetValue<string>());
+
+        var (saved, _) = await tenant.PostGqlRequest("""
+            mutation {
+                editSetting(request: { name: PaymentsTerminalSn, scope: Tenant, revision: "", value: null }) { id }
+            }
+            """);
+        Assert.Null(saved["errors"]);
+        var (again, _) = await tenant.PostGqlRequest(query);
+        var configured = again["data"]!["settings"]!["items"]!.AsArray()
+            .Single(row => row!["name"]!.GetValue<string>() == PaymentsSettings.TerminalSn.Name)!;
+        Assert.True(configured["isSet"]!.GetValue<bool>());
+        Assert.Null(configured["value"]);
+        Assert.NotEmpty(configured["writeTarget"]!["revision"]!.GetValue<string>());
+        Assert.Contains(again["data"]!["activeSettings"]!.AsArray(), row => row!["name"]!.GetValue<string>() == PaymentsSettings.TerminalSn.Name);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Old_management_page_cannot_replace_or_restore_a_newer_tenant_value(bool restore)
+    {
+        using var client = SuperAdminClient;
+        client.DefaultRequestHeaders.Add("__tenant", _tenant);
+        using var tenant = ScopedService.GetRequiredService<ICurrentTenant>().Change(_tenant);
+        var work = ScopedService.GetRequiredService<IUnitOfWork>();
+        var settings = work.GetSettingService()!;
+        await settings.SetAsync(Definition, Tenant, _tenant, "original");
+        await work.SaveChanges();
+        var name = Definition.Name;
+        const string read = """
+            query($name: SettingDefinition!) {
+                settings(request: {}, filter: { name: { eq: $name } }) { items { name value writeTarget { revision } restoreRevision } }
+            }
+            """;
+        var (opened, _) = await client.PostGqlRequest(read, new { name });
+        var item = Assert.Single(opened["data"]!["settings"]!["items"]!.AsArray())!;
+        Assert.Equal("original", item["value"]!.GetValue<string>());
+        await settings.SetAsync(Definition, Tenant, _tenant, "other");
+        await work.SaveChanges();
+        var revision = item["writeTarget"]!["revision"]!.GetValue<string>();
+        Assert.NotEmpty(revision);
+        Assert.Equal(revision, item["restoreRevision"]!.GetValue<string>());
+        var command = restore
+            ? "mutation($name: SettingDefinition!, $revision: String!) { restoreTenantSettingInheritance(name: $name, revision: $revision) }"
+            : """mutation($name: SettingDefinition!, $revision: String!) { editSetting(request: { name: $name, scope: Tenant, revision: $revision, value: "stale" }) { name } }""";
+        var (result, _) = await client.PostGqlRequest(command, new { name, revision }, ignoreError: true);
+        await AssertInNewScope("other");
+        Assert.Equal("Conflict", result["errors"]![0]!["extensions"]!["code"]!.GetValue<string>());
+    }
 
     [Theory]
     [InlineData(nameof(Global))]
@@ -44,8 +121,8 @@ public class SettingsConsistencyTests(TestApplicationFactory factory) : TestsBas
         var competing = await second.GetSettingService()!.SetAsync(definition, scope, key, "second");
         Assert.NotEqual(winner.Id, competing.Id);
         await first.SaveChanges();
-        var conflict = await Assert.ThrowsAsync<MongoBulkWriteException<Setting>>(() => second.SaveChanges());
-        Assert.Equal(ServerErrorCategory.DuplicateKey, Assert.Single(conflict.WriteErrors).Category);
+        var conflict = await Assert.ThrowsAsync<MongoWriteException>(() => second.SaveChanges());
+        Assert.Equal(ServerErrorCategory.DuplicateKey, conflict.WriteError.Category);
 
         using var reader = RootService.CreateScope();
         var stored = reader.ServiceProvider.GetRequiredService<IUnitOfWork>().Query<Setting>()
@@ -192,23 +269,23 @@ public class SettingsConsistencyTests(TestApplicationFactory factory) : TestsBas
         const string read = """
             query($name: SettingDefinition!) {
                 settings(request: {}, filter: { name: { eq: $name } }) {
-                    items { name scope scopedKey value canRestoreTenantInheritance }
+                    items { name scope scopedKey value restoreRevision }
                 }
                 activeSettings { name scope scopedKey value }
             }
             """;
         const string restore = """
-            mutation($name: SettingDefinition!) { restoreTenantSettingInheritance(name: $name) }
+            mutation($name: SettingDefinition!, $revision: String!) { restoreTenantSettingInheritance(name: $name, revision: $revision) }
             """;
         var name = Definition.Name;
-        var (global, _) = await admin.PostGqlRequest(edit, new { request = new { name, scope = "Global", value = "inherited" } });
+        var (global, _) = await admin.PostGqlRequest(edit, new { request = new { name, scope = "Global", revision = await admin.ReadWriteRevision(Definition), value = "inherited" } });
         Assert.Null(global["errors"]);
         Assert.Equal("inherited", global["data"]!["editSetting"]!["value"]!.GetValue<string>());
-        var (saved, _) = await tenant.PostGqlRequest(edit, new { request = new { name, scope = "Tenant", value = "local" } });
+        var (saved, _) = await tenant.PostGqlRequest(edit, new { request = new { name, scope = "Tenant", revision = "", value = "local" } });
         Assert.Null(saved["errors"]);
         Assert.Equal("local", saved["data"]!["editSetting"]!["value"]!.GetValue<string>());
         await VerifyApi("Tenant", "local", true);
-        var (restored, _) = await tenant.PostGqlRequest(restore, new { name });
+        var (restored, _) = await tenant.PostGqlRequest(restore, new { name, revision = await tenant.ReadWriteRevision(Definition) });
         Assert.Null(restored["errors"]);
         Assert.True(restored["data"]!["restoreTenantSettingInheritance"]!.GetValue<bool>());
         await VerifyApi("Global", "inherited", false);
@@ -221,7 +298,7 @@ public class SettingsConsistencyTests(TestApplicationFactory factory) : TestsBas
             var (response, _) = await tenant.PostGqlRequest(read, new { name });
             Assert.Null(response["errors"]);
             var detail = Assert.Single(response["data"]!["settings"]!["items"]!.AsArray())!;
-            Assert.Equal(canRestore, detail["canRestoreTenantInheritance"]!.GetValue<bool>());
+            Assert.Equal(canRestore, detail["restoreRevision"] != null);
             var active = response["data"]!["activeSettings"]!.AsArray().Single(item => item!["name"]!.GetValue<string>() == name)!;
             foreach (var row in new[] { detail, active })
             {
@@ -232,14 +309,12 @@ public class SettingsConsistencyTests(TestApplicationFactory factory) : TestsBas
         }
     }
 
-    [Theory]
-    [InlineData(true)]
-    [InlineData(false)]
-    public async Task Restore_and_reapply_in_the_same_work_unit_replaces_the_override_once(bool transactions)
+    [Fact]
+    public async Task Restore_and_reapply_in_the_same_work_unit_replaces_the_override_once()
     {
         using var tenant = ScopedService.GetRequiredService<ICurrentTenant>().Change(_tenant);
         var work = ScopedService.GetRequiredService<IUnitOfWork>();
-        work.DbContext.SupportTransaction = transactions;
+        Assert.True(work.DbContext.SupportTransaction);
         var settings = work.GetSettingService()!;
         await settings.SetAsync(Definition, Tenant, _tenant, "first");
         await work.SaveChanges();
@@ -282,7 +357,7 @@ public class SettingsConsistencyTests(TestApplicationFactory factory) : TestsBas
             }
             """;
 
-        var (saved, _) = await tenant.PostGqlRequest(edit, new { request = new { name = Definition.Name, scope = "Tenant", value } });
+        var (saved, _) = await tenant.PostGqlRequest(edit, new { request = new { name = Definition.Name, scope = "Tenant", revision = "", value } });
         Assert.Null(saved["errors"]);
         Assert.Equal(value, saved["data"]!["editSetting"]!["value"]!.GetValue<string>());
         await AssertInNewScope(value);
@@ -383,6 +458,118 @@ public class SettingsConsistencyTests(TestApplicationFactory factory) : TestsBas
             Assert.DoesNotContain(PaymentsSettings.TerminalKey.Name, names);
             Assert.DoesNotContain(MessagingSettings.SmsSecretKey.Name, names);
         }
+    }
+
+    [Fact]
+    public async Task An_unversioned_override_is_distinct_from_absence_and_cannot_be_replayed_after_recreation()
+    {
+        using var tenant = ScopedService.GetRequiredService<ICurrentTenant>().Change(_tenant);
+        var work = ScopedService.GetRequiredService<IUnitOfWork>();
+        var saved = await work.GetSettingService()!.SetAsync(Definition, Tenant, null, "old");
+        await work.SaveChanges();
+        var collection = work.DbContext.Collection<Setting>();
+        var legacy = await collection.UpdateOneAsync(item => item.Id == saved.Id, Builders<Setting>.Update.Unset(item => item.Revision));
+        Assert.Equal(1, legacy.ModifiedCount);
+
+        using var client = SuperAdminClient;
+        client.DefaultRequestHeaders.Add("__tenant", _tenant);
+        var revision = await client.ReadWriteRevision(Definition);
+        Assert.NotEmpty(revision);
+        var name = Definition.Name;
+        const string edit = """
+            mutation($request: EditSettingRequest!) { editSetting(request: $request) { name } }
+            """;
+        object Update(string token, string value) => new { request = new { name, scope = "Tenant", revision = token, value } };
+        var (updated, _) = await client.PostGqlRequest(edit, Update(revision, "new"));
+        Assert.Null(updated["errors"]);
+        var after = await client.ReadWriteRevision(Definition);
+        Assert.NotEmpty(after);
+        Assert.NotEqual(revision, after);
+        var (restored, _) = await client.PostGqlRequest("""
+            mutation($name: SettingDefinition!, $revision: String!) {
+                restoreTenantSettingInheritance(name: $name, revision: $revision)
+            }
+            """, new { name, revision = after });
+        Assert.Null(restored["errors"]);
+        var (recreated, _) = await client.PostGqlRequest(edit, Update("", "recreated"));
+        Assert.Null(recreated["errors"]);
+        foreach (var stale in new[] { revision, after })
+        {
+            var (rejected, _) = await client.PostGqlRequest(edit, Update(stale, "stale"), ignoreError: true);
+            Assert.Equal("Conflict", rejected["errors"]![0]!["extensions"]!["code"]!.GetValue<string>());
+        }
+        await AssertInNewScope("recreated");
+    }
+
+    [Fact]
+    public async Task Personal_edit_and_tenant_restore_use_different_revisions_from_the_same_snapshot()
+    {
+        using var tenant = ScopedService.GetRequiredService<ICurrentTenant>().Change(_tenant);
+        using var actor = ScopedService.GetRequiredService<ICurrentUser>().Change(_user);
+        var work = ScopedService.GetRequiredService<IUnitOfWork>();
+        var service = work.GetSettingService()!;
+        var shared = await service.SetAsync(Definition, Tenant, _tenant, "team");
+        var mine = await service.SetAsync(Definition, User, _user, "personal");
+        await work.SaveChanges();
+        var list = await work.Request(new GetSettingsRequest());
+        var detail = list.Single(row => row.Name == Definition);
+        Assert.Equal(User, detail.Scope);
+        Assert.Equal(User, detail.WriteTarget!.Scope);
+        Assert.Equal(_user, detail.WriteTarget.ScopedKey);
+        Assert.Equal(mine.OverrideRevision, detail.WriteTarget.Revision);
+        Assert.Equal(shared.OverrideRevision, detail.RestoreRevision);
+        Assert.NotEqual(detail.RestoreRevision, detail.WriteTarget.Revision);
+    }
+
+    [Fact]
+    public async Task Disabling_transactions_rejects_initial_setting_before_it_is_stored()
+    {
+        using var tenant = ScopedService.GetRequiredService<ICurrentTenant>().Change(_tenant);
+        var work = ScopedService.GetRequiredService<IUnitOfWork>();
+        work.DbContext.SupportTransaction = false;
+        await work.GetSettingService()!.SetAsync(Definition, Tenant, null, "new", "");
+        await Assert.ThrowsAsync<InvalidOperationException>(() => work.SaveChanges());
+        using var reader = RootService.CreateScope();
+        Assert.Empty(reader.ServiceProvider.GetRequiredService<IUnitOfWork>().Query<Setting>()
+            .Where(item => item.Name == Definition && item.Scope == Tenant && item.ScopedKey == _tenant));
+    }
+
+    [Fact]
+    public async Task Disabling_transactions_rejects_setting_writes_before_deleting_or_modifying_the_override()
+    {
+        using var tenant = ScopedService.GetRequiredService<ICurrentTenant>().Change(_tenant);
+        var work = ScopedService.GetRequiredService<IUnitOfWork>();
+        var settings = work.GetSettingService()!;
+        await settings.SetAsync(Definition, Tenant, null, "original");
+        await work.SaveChanges();
+        work.DbContext.SupportTransaction = false;
+        await Assert.ThrowsAsync<InvalidOperationException>(() => settings.RestoreTenantInheritanceAsync(Definition, _tenant));
+        await settings.SetAsync(Definition, Tenant, null, "changed");
+        await Assert.ThrowsAsync<InvalidOperationException>(() => work.SaveChanges());
+        await AssertInNewScope("original");
+    }
+
+    [Fact]
+    public async Task First_override_does_not_depend_on_global_revision_but_another_first_writer_must_reload()
+    {
+        using var client = SuperAdminClient;
+        client.DefaultRequestHeaders.Add("__tenant", _tenant);
+        var work = ScopedService.GetRequiredService<IUnitOfWork>();
+        await work.GetSettingService()!.SetAsync(Definition, Global, null, "A");
+        await work.SaveChanges();
+        var revision = await client.ReadWriteRevision(Definition);
+        Assert.Empty(revision);
+        await work.GetSettingService()!.SetAsync(Definition, Global, null, "B");
+        await work.SaveChanges();
+        const string edit = """
+            mutation($request: EditSettingRequest!) { editSetting(request: $request) { name value } }
+            """;
+        object Write(string value) => new { request = new { name = Definition.Name, scope = "Tenant", revision, value } };
+        var (first, _) = await client.PostGqlRequest(edit, Write("first"));
+        Assert.Null(first["errors"]);
+        var (stale, _) = await client.PostGqlRequest(edit, Write("second"), ignoreError: true);
+        Assert.Equal("Conflict", stale["errors"]![0]!["extensions"]!["code"]!.GetValue<string>());
+        await AssertInNewScope("first");
     }
 
     private async Task AssertInNewScope(string expected)

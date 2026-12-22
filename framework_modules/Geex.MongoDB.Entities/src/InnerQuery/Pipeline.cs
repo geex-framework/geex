@@ -451,7 +451,7 @@ namespace MongoDB.Entities.InnerQuery
                 case DateTime date:
                     return new BsonDateTime(date);
                 case DateTimeOffset dateOffset:
-                    return new BsonDateTime(dateOffset.DateTime);
+                    return new BsonDateTime(dateOffset.ToUnixTimeMilliseconds());
                 case TimeSpan timeSpan:
                     return BsonValue.Create(timeSpan.Ticks);
                 case null:

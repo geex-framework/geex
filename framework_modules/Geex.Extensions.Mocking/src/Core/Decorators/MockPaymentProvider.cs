@@ -73,9 +73,11 @@ public class MockPaymentProvider : IPaymentProvider
         var transaction = _uow.Query<MockPaymentTransaction>().FirstOrDefault(x => x.ClientSn == payment.ClientSn);
         if (transaction is not null)
         {
+            var status = transaction.CheckStatus();
             return new PaymentQueryResult
             {
-                Status = transaction.ToPaymentStatus(),
+                CanCancel = status == PaymentStatusEnum.Paying,
+                Status = status,
                 TransactionId = transaction.TransactionId,
                 TradeNo = transaction.TradeNo,
             };

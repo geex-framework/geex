@@ -193,7 +193,6 @@ namespace Geex.Extensions.Identity.Core.Handlers
                 Nickname = nickname ?? request.Username,
                 IsEnable = true,
                 RoleIds = [],
-                OrgCodes = [],
             });
             user.UpsertLogin(provider, payload.LoginProviderId, claims);
             return await BeginSessionAsync(user, provider, cancellationToken);

@@ -46,7 +46,7 @@ query ProductPage($skip: Int!, $take: Int!) {
 }
 ```
 
-`totalCount` 取决于宿主的分页配置. 当宿主注册 `GeexFilterConvention` 和 `GeexSortConvention` 时, 核对 `filter`/`sort` 和 `ascend`/`descend`. 其他宿主可能用 `where`/`order` 等名称, 以实际 Schema 为准. 若涉及计算属性, 追踪 `WhereWithPostFilter` 等处理逻辑, 核对分页和总数是在何处计算的. 使用游标连接时按实际的 `edges`/`nodes`/`pageInfo` 和游标翻页. 选两页不重叠的数据, 核对稳定排序下的首尾 ID 及筛选后总数.
+`totalCount` 取决于宿主的分页配置. 当宿主注册 `GeexFilterConvention` 和 `GeexSortConvention` 时, 核对 `filter`/`sort` 和 `ascend`/`descend`. 其他宿主可能用 `where`/`order` 等名称, 以实际 Schema 为准. 若输出含计算或导航属性, 核对 `UseFiltering`/`UseSorting` 显式绑定的可查询字段. 对 `IQueryable` 核对提供程序收到的筛选/排序/分页和总数查询. 使用游标连接时按实际的 `edges`/`nodes`/`pageInfo` 和游标翻页. 选两页不重叠的数据, 核对稳定排序下的首尾 ID 及筛选后总数.
 
 ## 变更与订阅
 

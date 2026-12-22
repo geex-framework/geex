@@ -84,6 +84,7 @@ export default {
     action: "Approve",
   },
   tags: {
+    readbackFailed: "Could not load the latest categories. Your draft is preserved. Try refreshing again.",
     title: "Flow categories",
     label: "Flow category",
     all: "All categories",

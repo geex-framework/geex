@@ -37,7 +37,7 @@ public partial class PaymentRefund : Entity<PaymentRefund>, ITenantFilteredEntit
     internal void EnsureSameAttempt(CreatePaymentRefundRequest request)
     {
         if (request.ClientSn != ClientSn || request.Amount != Amount)
-            throw new BusinessException(GeexExceptionType.OnPurpose, message: "退款请求号已用于其他退款参数.");
+            throw new BusinessException(GeexExceptionType.ValidationFailed, message: "退款请求号已用于其他退款参数.");
     }
 
     internal void ApplyProviderStatus(Payment payment, PaymentRefundStatusEnum status, string? refundTradeNo, string? tradeNo = null)

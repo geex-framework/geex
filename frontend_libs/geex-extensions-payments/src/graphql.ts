@@ -11,6 +11,7 @@ const PAYMENT_FIELDS: TypedDocumentNode<PaymentItem, Record<string, never>> = gq
     requestNo
     clientSn
     businessOrderId
+    managedByOrder
     status
     amount
     refundedAmount

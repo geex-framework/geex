@@ -42,6 +42,10 @@
         <span class="text-secondary">{{ labels.selected }} {{ selected.length }} / {{ data.availablePermissions.length }}</span>
       }
     </div>
+    @if (stale) {
+      <span class="mr-sm">{{ I18N.Geex.mutation.conflictMessage }}</span>
+      <button type="button" nz-button [disabled]="busy" (click)="loadPermissions()">{{ I18N.Geex.refresh }}</button>
+    }
     <nz-spin [nzSpinning]="loadingPermissions()">
       @if (options(); as data) {
         <div class="text-secondary">{{ tenant ? labels.editHint : labels.createHint }}</div>

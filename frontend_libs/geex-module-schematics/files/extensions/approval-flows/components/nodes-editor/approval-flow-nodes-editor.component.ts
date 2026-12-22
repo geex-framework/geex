@@ -65,6 +65,7 @@ export class ApprovalFlowNodesEditorComponent {
   private readonly host = inject(ElementRef<HTMLElement>);
 
   @Input({ required: true }) nodes!: FormArray;
+  @Input() orgCode?: string | null;
   @Input() mode: ApprovalFlowNodeEditorMode = "template";
 
   asGroup(control: AbstractControl): FormGroup {

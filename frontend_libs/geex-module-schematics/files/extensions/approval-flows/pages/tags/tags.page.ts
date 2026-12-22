@@ -1,8 +1,8 @@
 import { EditLoadErrorComponent, EditPageLayoutComponent, RoutedEditComponent } from "@geexcode/geex-angular";
-import { Component } from "@angular/core";
+import { Component, signal } from "@angular/core";
 import { FormControl, FormGroup } from "@angular/forms";
 
-import { approvalFlowTags, saveApprovalFlowTags } from "../../graphql/operations.gql";
+import { approvalTagSettings, saveApprovalFlowTags } from "../../graphql/operations.gql";
 
 import { AppPermission } from "@/gql";
 import { SharedModule } from "@/shared/shared.module";
@@ -16,7 +16,13 @@ import { SharedModule } from "@/shared/shared.module";
       <geex-edit-load-error [showBack]="false" (retry)="retryRouteLoad()" />
     }
     <edit-page-layout [title]="I18N.ApprovalFlows.tags.title" [showBack]="false" [fixedActions]="false" [loading]="loading()"
-      [showSave]="can(permission)" [disabled]="!loaded" [form]="form" [saveAction]="save" (saved)="onSaved()">
+      [showSave]="can(permission) && !refreshRequired" [disabled]="!loaded" [busy]="refreshing" [form]="form" [saveAction]="save" (saved)="onSaved()">
+      @if (refreshRequired) {
+        <nz-alert nzType="warning" nzShowIcon [nzMessage]="I18N.Geex.mutation.draftChanged" [nzAction]="refresh" />
+        <ng-template #refresh>
+          <button nz-button nzType="link" type="button" [nzLoading]="refreshing()" (click)="refreshConflict()">{{ I18N.Geex.refresh }}</button>
+        </ng-template>
+      }
       <form nz-form nzLayout="vertical" [formGroup]="form">
         <nz-form-item>
           <nz-form-label>{{ I18N.ApprovalFlows.tags.label }}</nz-form-label>
@@ -43,28 +49,63 @@ export class ApprovalTagsPage extends RoutedEditComponent {
   readonly permission = AppPermission.settings_mutation_editSetting;
   readonly form = new FormGroup({ tags: new FormControl<string[]>([], { nonNullable: true }) });
   loaded = false;
+  refreshRequired = false;
+  readonly refreshing = signal(false);
+  private revision = "";
 
   override async onRouted(): Promise<void> {
     this.loaded = false;
     this.title.set(this.I18N.ApprovalFlows.tags.title);
     this.form.disable();
-    const result = await this.apollo.query({ query: approvalFlowTags, fetchPolicy: "no-cache" }).firstValuePromise();
-    this.form.reset({ tags: [...result.data.approvalFlowTags] });
+    await this.readSettings();
+  }
+
+  private async readSettings(): Promise<void> {
+    const result = await this.apollo.query({
+      query: approvalTagSettings, fetchPolicy: "no-cache", errorPolicy: "none",
+    }).firstValuePromise();
+    if (result.error) throw result.error;
+    const record = result.data?.settings?.items?.[0];
+    const tags: unknown = record?.value;
+    if (!record?.writeTarget || !Array.isArray(tags) || tags.some(tag => typeof tag !== "string")) {
+      throw new Error("Missing approval tag settings");
+    }
+    this.revision = record.writeTarget.revision;
+    this.form.reset({ tags: [...tags] });
     if (this.can(this.permission)) this.form.enable();
+    this.refreshRequired = false;
     this.loaded = true;
   }
 
+  async refreshConflict(): Promise<void> {
+    if (!this.refreshRequired || this.refreshing()) return;
+    this.refreshing.set(true);
+    try {
+      if (await this.mutation.confirmRefresh()) await this.readSettings();
+    } catch {
+      this.msgSrv.warning(this.I18N.ApprovalFlows.tags.readbackFailed);
+    } finally {
+      this.refreshing.set(false);
+    }
+  }
+
   readonly save = async (): Promise<boolean> => {
-    if (!this.loaded || !this.can(this.permission)) return false;
+    if (!this.loaded || this.refreshRequired || this.refreshing() || !this.can(this.permission)) return false;
     const tags = this.form.controls.tags.value.map(tag => tag.trim());
     if (tags.some(tag => !tag) || new Set(tags).size !== tags.length) {
       this.msgSrv.warning(this.I18N.ApprovalFlows.tags.invalid);
       return false;
     }
-    const result = await this.mutation.run(saveApprovalFlowTags, { tags }, data =>
+    const result = await this.mutation.run(saveApprovalFlowTags, { tags, revision: this.revision }, data =>
       data.saveApprovalFlowTags?.length === tags.length && tags.every((tag, index) => data.saveApprovalFlowTags[index] === tag),
     );
-    if (!result) return false;
+    if (!result) {
+      if (this.mutation.conflicted) {
+        this.refreshRequired = true;
+        await this.refreshConflict();
+      }
+      return false;
+    }
     this.form.controls.tags.setValue(tags);
     this.msgSrv.success(this.I18N.ApprovalFlows.tags.saved);
     return true;

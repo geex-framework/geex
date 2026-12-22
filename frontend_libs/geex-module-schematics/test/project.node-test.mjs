@@ -47,6 +47,17 @@ test("init, dev and test discover the same host and preview without launching pr
   assert.equal(run("check").ok, false);
 });
 
+test("init creates a lock for a downloaded project and freezes an existing one", t => {
+  const { root, admin, save, run } = fixture(t);
+  const install = () => run("init", "--dry-run").checks.find(check => check.id === "install").message;
+  assert.match(install(), /install --no-frozen-lockfile/);
+  save(path.join(root, "pnpm-lock.yaml"), "lockfileVersion: '9.0'");
+  assert.match(install(), /install --frozen-lockfile/);
+  assert.ok(!run("init", "--dry-run").checks.some(check => check.id === "workspace.build"));
+  save(path.join(admin, "package.json"), JSON.stringify({ dependencies: { "@geexcode/geex-angular": "workspace:*" } }));
+  assert.ok(run("init", "--dry-run").checks.some(check => check.id === "workspace.build"));
+});
+
 test("check distinguishes missing packages, unsupported template, missing source and incomplete registration", t => {
   const { admin, save } = fixture(t);
   const host = project(admin);

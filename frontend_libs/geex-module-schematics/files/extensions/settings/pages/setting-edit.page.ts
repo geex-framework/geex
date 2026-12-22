@@ -4,8 +4,7 @@ import { SFComponent, SFSchema, SFUISchema } from "@delon/form";
 import { DetailPageLayoutComponent, EditLoadErrorComponent, EditPageLayoutComponent, geex, type GeexTypedFormGroup, RoutedEditComponent, type RouteParamsMappings } from "@geexcode/geex-angular";
 import { SharedModule } from "@/shared/shared.module";
 import type { EditSettingRequest } from "@/gql";
-import { SettingDefinition, SettingScopeEnumeration } from "@/gql";
-import { settingWriteTarget } from "@geexcode/geex-extensions-settings";
+import { SettingDefinition } from "@/gql";
 import { settings, editSetting, restoreTenantSettingInheritance } from "../graphql/operations.gql";
 import type { SettingBrief, SettingDetail } from "../graphql/operations.gql";
 import { NzCodeEditorModule } from "ng-zorro-antd/code-editor";
@@ -66,7 +65,7 @@ export class SettingEditComponent extends RoutedEditComponent<
         value: new FormControl(setting.value),
       };
       this.bindForm(this.fb.build(controls));
-      this.target = settingWriteTarget(setting, SettingScopeEnumeration, geex.multiTenant.current()?.code, geex.authentication.user()?.id);
+      this.target = setting.writeTarget;
       // SF holds this formData reference for reset. Keep a writable copy outside the Apollo result.
       this.entity = { ...setting };
       this.refreshRequired.set(false);
@@ -77,7 +76,7 @@ export class SettingEditComponent extends RoutedEditComponent<
     name: { position: "pathParams", default: undefined },
   };
   name: SettingDefinition;
-  target?: ReturnType<typeof settingWriteTarget<SettingScopeEnumeration>>;
+  target?: SettingBrief["writeTarget"];
   readonly restoring = signal(false);
   readonly readbackFailed = signal(false);
   readonly refreshRequired = signal(false);
@@ -164,7 +163,7 @@ export class SettingEditComponent extends RoutedEditComponent<
     const result = await this.mutation.run(
       editSetting,
       {
-        request: { name, ...target, value: next },
+        request: { name, scope: target.scope, scopedKey: target.scopedKey, revision: target.revision, value: next },
       },
       data => data.editSetting?.name === name,
     );
@@ -177,9 +176,7 @@ export class SettingEditComponent extends RoutedEditComponent<
     }
     entity.value = result.editSetting.value;
     form.controls.value.setValue(entity.value);
-    if (target.scope === SettingScopeEnumeration.Tenant && entity.validScopes.includes(SettingScopeEnumeration.Global)) {
-      entity.canRestoreTenantInheritance = true;
-    }
+    entity.isSet = true;
     this.msgSrv.success(this.I18N.Settings.editSuccess);
     await geex.settings.init(true);
     return true;
@@ -187,16 +184,23 @@ export class SettingEditComponent extends RoutedEditComponent<
 
   async restoreInheritance(): Promise<void> {
     const tenantCode = geex.multiTenant.current()?.code;
-    if (this.refreshRequired() || !tenantCode || !this.entity?.canRestoreTenantInheritance || this.dirty || this.saving || this.restoring()) return;
+    const revision = this.entity?.restoreRevision;
+    if (this.refreshRequired() || !tenantCode || !revision || this.dirty || this.saving || this.busy()) return;
     const params = this.params();
     this.restoring.set(true);
     try {
       const result = await this.mutation.run(
         restoreTenantSettingInheritance,
-        { name: this.name, tenantCode },
+        { name: this.name, tenantCode, revision },
         data => data.restoreTenantSettingInheritance === true,
       );
-      if (!result) return;
+      if (!result) {
+        if (this.mutation.conflicted && this.params() === params) {
+          this.refreshRequired.set(true);
+          if (await this.mutation.confirmRefresh() && this.params() === params) await this.readback(params);
+        }
+        return;
+      }
       if (this.params() === params) {
         // The tenant override no longer exists, even if the next read fails.
         this.entity = undefined;

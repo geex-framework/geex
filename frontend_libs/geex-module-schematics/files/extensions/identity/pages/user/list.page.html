@@ -26,9 +26,7 @@
         <nz-form-item>
           <nz-form-label>{{ I18N.Identity.user.filterOrg }}</nz-form-label>
           <nz-form-control>
-            <nz-tree-select [formControl]="paramsForm.controls.org"
-                            org-tree-select-picker [orgTenant]="params().orgTenant">
-            </nz-tree-select>
+            <app-org-tree-select [formControl]="paramsForm.controls.org" [orgTenant]="params().orgTenant" />
           </nz-form-control>
         </nz-form-item>
       </geex-filter-bar>

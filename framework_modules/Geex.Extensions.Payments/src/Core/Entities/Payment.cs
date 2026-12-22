@@ -64,7 +64,7 @@ public partial class Payment : Entity<Payment>, ITenantFilteredEntity, IPayment,
         if (request.Amount != Amount || request.Subject != Subject || request.BusinessOrderId != BusinessOrderId
             || request.Channel != Channel || (request.Provider != null && request.Provider != Provider)
             || Digest(request.AuthCode) != AuthCodeDigest)
-            throw new BusinessException(GeexExceptionType.OnPurpose, message: "支付请求号已用于其他支付参数.");
+            throw new BusinessException(GeexExceptionType.ValidationFailed, message: "支付请求号已用于其他支付参数.");
     }
 
     internal CreatePaymentResult Result() => new(this, new PaymentPrepayResult
@@ -100,6 +100,7 @@ public partial class Payment : Entity<Payment>, ITenantFilteredEntity, IPayment,
             TransactionId = transactionId;
             TradeNo = tradeNo ?? TradeNo;
             Status = PaymentStatusEnum.ReviewRequired;
+            this.AddDomainEvent(new PaymentReviewRequiredEvent(ClientSn, BusinessOrderId));
             return;
         }
         Complete(transactionId, tradeNo);
@@ -110,7 +111,7 @@ public partial class Payment : Entity<Payment>, ITenantFilteredEntity, IPayment,
         if (Status != PaymentStatusEnum.ReviewRequired || result.Status != PaymentStatusEnum.Succeeded
             || string.IsNullOrWhiteSpace(result.TransactionId)
             || (TransactionId is not null && result.TransactionId != TransactionId))
-            throw new BusinessException(GeexExceptionType.OnPurpose, message: "渠道尚未确认同一笔扣款, 请核对交易单号.");
+            throw new BusinessException(GeexExceptionType.ValidationFailed, message: "渠道尚未确认同一笔扣款, 请核对交易单号.");
         ReviewConfirmedAt = DateTimeOffset.UtcNow;
         Complete(result.TransactionId, result.TradeNo);
     }
@@ -145,9 +146,9 @@ public partial class Payment : Entity<Payment>, ITenantFilteredEntity, IPayment,
     internal void ReserveRefund(decimal amount)
     {
         if (Status != PaymentStatusEnum.Succeeded)
-            throw new BusinessException(GeexExceptionType.OnPurpose, message: "仅已成功支付的订单可退款.");
+            throw new BusinessException(GeexExceptionType.ValidationFailed, message: "仅已成功支付的订单可退款.");
         if (amount <= 0 || amount > Amount)
-            throw new BusinessException(GeexExceptionType.OnPurpose, message: "退款金额必须为正数且不能超过支付金额.");
+            throw new BusinessException(GeexExceptionType.ValidationFailed, message: "退款金额必须为正数且不能超过支付金额.");
         if (amount > RemainingRefundableAmount)
             throw new BusinessException(GeexExceptionType.Conflict, message: "剩余可退金额不足, 请刷新后重新填写.");
         ReservedRefundAmount += amount;
@@ -156,7 +157,7 @@ public partial class Payment : Entity<Payment>, ITenantFilteredEntity, IPayment,
     internal void FinishRefund(decimal amount, bool succeeded)
     {
         if (amount <= 0 || amount > ReservedRefundAmount)
-            throw new BusinessException(GeexExceptionType.OnPurpose, message: "退款占额不足, 请核对退款记录.");
+            throw new BusinessException(GeexExceptionType.ValidationFailed, message: "退款占额不足, 请核对退款记录.");
         ReservedRefundAmount -= amount;
         if (succeeded) RefundedAmount += amount;
     }

@@ -11,6 +11,7 @@ using Geex.Extensions.Authorization.Requests;
 using Geex.MultiTenant;
 using MediatX;
 using MongoDB.Driver;
+using MongoDB.Entities;
 
 namespace Geex.Extensions.Authorization.Core.Casbin;
 
@@ -129,24 +130,27 @@ internal sealed class RbacEnforcer : IRbacEnforcer
     public void SetPermissions(AuthorizeRequest request)
     {
         var subject = request.Target;
-        ITenantFilteredEntity target;
         if (request.AuthorizeTargetType == AuthorizeTargetType.Role)
-            target = RequireRole(subject);
+            SetPermissions(RequireRole(subject), request.AllowedPermissions);
         else if (request.AuthorizeTargetType == AuthorizeTargetType.User &&
                  (subject != GeexConstants.SuperAdminId || _uow.GetCurrentUser()?.IsSuperAdmin == true))
         {
             PermissionSubject.Require(subject);
-            target = _uow.Query<IAuthUser>().SingleOrDefault(x => x.Id == subject) ?? throw InvalidTarget();
+            var user = _uow.Query<IAuthUser>().SingleOrDefault(x => x.Id == subject) ?? throw InvalidTarget();
+            SetPermissions(user, request.AllowedPermissions);
         }
         else throw InvalidTarget();
-        SetPermissions(target, request.AllowedPermissions, PermissionScope.ForTenant(_uow, target.TenantCode));
     }
 
-    private void SetPermissions(ITenantFilteredEntity target, IEnumerable<AppPermission> grants, PermissionScope scope)
+    private void SetPermissions<T>(T target, IEnumerable<AppPermission> grants, PermissionScope? scope = null)
+        where T : ITenantFilteredEntity, IRevisioned
     {
+        scope ??= PermissionScope.ForTenant(_uow, target.TenantCode);
         var permissions = grants.DistinctBy(x => x.Value).ToArray();
         scope.Require(permissions.Select(x => x.Value));
         scope.TrackWrite();
+        // Even disjoint rule sets replace one subject's entire grant list.
+        target.MarkRevisionChanged();
         Replace(target.Id, permissions);
         InvalidateSessionsAfterSave(target is IAuthRole ? GetUsersForRole(target.Id) : [target.Id]);
     }

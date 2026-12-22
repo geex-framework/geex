@@ -54,7 +54,7 @@ namespace Geex.Tests.FeatureTests
                         Nickname = "User A",
                         IsEnable = true,
                         RoleIds = [],
-                        OrgCodes = []
+                        Organizations = []
                     });
                     user.UpsertLogin(provider, openId, [new Claim("nickname", "wx-a")]);
                     await uow.SaveChanges();
@@ -79,7 +79,7 @@ namespace Geex.Tests.FeatureTests
                         Nickname = "User B",
                         IsEnable = true,
                         RoleIds = [],
-                        OrgCodes = []
+                        Organizations = []
                     });
                     user.UpsertLogin(provider, openId, [new Claim("nickname", "wx-b")]);
                     await uow.SaveChanges();
@@ -144,7 +144,7 @@ namespace Geex.Tests.FeatureTests
                         Nickname = "User 1",
                         IsEnable = true,
                         RoleIds = [],
-                        OrgCodes = []
+                        Organizations = []
                     });
                     user1.UpsertLogin(provider, openId);
                     await uow.SaveChanges();
@@ -158,7 +158,7 @@ namespace Geex.Tests.FeatureTests
                         Nickname = "User 2",
                         IsEnable = true,
                         RoleIds = [],
-                        OrgCodes = []
+                        Organizations = []
                     });
 
                     Should.Throw<BusinessException>(() => user2.UpsertLogin(provider, openId));

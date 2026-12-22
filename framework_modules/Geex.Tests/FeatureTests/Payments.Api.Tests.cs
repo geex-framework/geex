@@ -77,6 +77,22 @@ public class PaymentsApiTests : TestsBase
     }
 
     [Fact]
+    public async Task InvalidChargeReportsAnActionableValidationError()
+    {
+        using var client = SuperAdminClient;
+        var (result, _) = await client.PostGqlRequest("""
+            mutation {
+                createPayment(request: {requestNo: "invalid", amount: 0, subject: "Sale"}) {
+                    payment { id managedByOrder }
+                }
+            }
+            """, ignoreError: true);
+        var error = Assert.Single(result["errors"]!.AsArray())!;
+        error["message"]!.GetValue<string>().ShouldContain("支付金额");
+        error["extensions"]!["code"]!.GetValue<string>().ShouldBe("VALIDATION_ERROR");
+    }
+
+    [Fact]
     public async Task SyncMissingPaymentReturnsNotFound()
     {
         using var client = SuperAdminClient;

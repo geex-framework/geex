@@ -25,6 +25,8 @@ See [tracked saves and optimistic concurrency](src/Documentation/OptimisticConcu
 
 BSON dates store a UTC instant at millisecond precision. A tracked `DateTimeOffset` change that preserves the same UTC millisecond leaves the stored value and revision unchanged. Values with identical clock readings and different offsets represent different instants. The change tracker persists the new instant.
 
+When a query compares a stored date with a `DateTimeOffset`, Geex should use the same UTC millisecond as the BSON serializer. For example, `12:00Z` and `20:00+08:00` select the same due payments on hosts in any time zone. Pass the offset value directly to the query.
+
 ## Geex query expressions
 
 `ExpressionSimplifier` translates array-backed `MemoryExtensions.Contains` calls to `Enumerable.Contains`. The three-argument overload is translated when the comparer is explicitly `null`, preserving default equality for .NET 10 enumeration queries. Calls with an explicit comparer retain their original expression.

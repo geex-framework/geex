@@ -64,8 +64,19 @@ public partial class Message : Entity<Message>, IMessage, ITenantFilteredEntity,
 
     public override async Task<long> DeleteAsync(CancellationToken cancellation = default)
     {
-        await Uow.DeleteAsync<MessageDistribution>(x => x.MessageId == Id, cancellation);
-        return await base.DeleteAsync(cancellation);
+        var work = Uow ?? throw new InvalidOperationException("Load the message in the current unit of work before deleting it.");
+        // The body owns the revision. Claim it before staging any delivery removals.
+        var count = await base.DeleteAsync(cancellation);
+        try
+        {
+            await work.DeleteAsync<MessageDistribution>(x => x.MessageId == Id, cancellation);
+            return count;
+        }
+        catch
+        {
+            await work.DbContext.AbortTransactionAsync(CancellationToken.None);
+            throw;
+        }
     }
 
     public Task<Message> DistributeAsync(params string[] userIds)

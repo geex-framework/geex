@@ -75,7 +75,7 @@
             <nz-form-control>
               <nz-select
                 formControlName="auditUserId"
-                user-select
+                user-select [userScope]="{ enabledOnly: true, orgCode: orgCode }"
                 style="width: 100%"
                 [nzPlaceHolder]="I18N.Identity.widget.selectUser"
               ></nz-select>
@@ -86,7 +86,7 @@
       @if (mode === "template") {
         <div nz-col [nzXs]="24" [nzMd]="12" [nzLg]="8">
           <nz-form-item><nz-form-label>{{ I18N.ApprovalFlows.form.defaultAuditor }}</nz-form-label><nz-form-control>
-            <nz-select formControlName="auditUserId" user-select nzAllowClear style="width:100%" [nzPlaceHolder]="I18N.ApprovalFlows.form.auditorHint" />
+            <nz-select formControlName="auditUserId" user-select [userScope]="{ enabledOnly: true, orgCode: orgCode }" nzAllowClear style="width:100%" [nzPlaceHolder]="I18N.ApprovalFlows.form.auditorHint" />
           </nz-form-control></nz-form-item>
         </div>
         <div nz-col [nzSpan]="24">
@@ -101,7 +101,7 @@
           <nz-form-control>
             <nz-select
               formControlName="carbonCopyUserIds"
-              user-select
+              user-select [userScope]="{ enabledOnly: true, orgCode: orgCode }"
               nzMode="multiple"
               style="width: 100%"
               [nzPlaceHolder]="I18N.Identity.widget.selectUser"

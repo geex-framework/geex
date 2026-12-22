@@ -17,6 +17,7 @@ import { GEEX_ORG_OWNERSHIP_FILTER } from "@geexcode/geex-extensions-identity";
 export type OrgTreeSelectWidgetSchema = SFTreeSelectWidgetSchema &
   SFUISchemaItem & {
     filter?: (x: Org) => boolean;
+    options?: () => Org[];
     orgType?: OrgTypeEnum[];
   };
 
@@ -107,7 +108,7 @@ export class OrgTreeSelectWidget extends ControlUIWidget<OrgTreeSelectWidgetSche
     };
     this.asyncData = typeof ui.expandChange === "function";
     ui.orgType ??= [OrgTypeEnum.Default];
-    const [orgs, userData] = [this.orgs$(), this.userData$()];
+    const [orgs, userData] = [ui.options?.() ?? this.orgs$(), this.userData$()];
     const arrSrv = this.injector.get(ArrayService);
     const allOwnedOrgs = this.ui.filter
       ? orgs.filter(this.ui.filter)

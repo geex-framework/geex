@@ -32,7 +32,7 @@ export type tenantPermissionOptionsVariables = Types.Exact<{
 }>;
 
 
-export type tenantPermissionOptionsResult = { __typename?: 'Query', tenantPermissionOptions: { __typename?: 'TenantPermissionEditor', availablePermissions: Array<string>, allowedPermissions: Array<string>, version: string, requiresConfirmation: boolean, roles: Array<{ __typename?: 'TenantBuiltInRole', code: string, name: string, isStatic: boolean, isEnabled: boolean, memberCount: number }> } };
+export type tenantPermissionOptionsResult = { __typename?: 'Query', tenantPermissionOptions: { __typename?: 'TenantPermissionEditor', tenantName?: string | null, availablePermissions: Array<string>, allowedPermissions: Array<string>, version: string, requiresConfirmation: boolean, roles: Array<{ __typename?: 'TenantBuiltInRole', code: string, name: string, isStatic: boolean, isEnabled: boolean, memberCount: number }> } };
 
 export type tenantImpactVariables = Types.Exact<{
   code: Types.Scalars['String']['input'];
@@ -83,6 +83,7 @@ export const editTenant = gql`
 export const tenantPermissionOptions = gql`
     query tenantPermissionOptions($code: String) {
   tenantPermissionOptions(code: $code) {
+    tenantName
     availablePermissions
     allowedPermissions
     version

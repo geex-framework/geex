@@ -73,6 +73,13 @@ export class ListInvalidation {
   }
 }
 
+/** Capture the original list while opening a composite page, before navigation can change history.state. */
+export function injectGeexListRefresh(): () => void {
+  const lists = inject(ListInvalidation);
+  const origin = lists.originKey;
+  return () => { if (origin) lists.saved.next(origin); };
+}
+
 export interface GeexCloseTabOptions {
   fallbackUrl: string;
   refreshOrigin?: boolean;

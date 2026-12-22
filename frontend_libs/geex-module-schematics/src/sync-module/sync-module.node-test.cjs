@@ -1,6 +1,7 @@
 const { describe, it } = require("node:test");
 const assert = require("node:assert/strict");
 const path = require("node:path");
+const ts = require("typescript");
 const { HostTree } = require("@angular-devkit/schematics");
 const { SchematicTestRunner } = require("@angular-devkit/schematics/testing");
 
@@ -16,6 +17,68 @@ async function addModule(name) {
 }
 
 describe("sync-module schematic", () => {
+  for (const action of ["add", "sync"]) {
+    it(`${action} resolves local imports across installation roots and shared GraphQL types`, async () => {
+      const runner = new SchematicTestRunner("geex-module-schematics", collectionPath);
+      let tree = new HostTree();
+      const root = "src/app/plugins/account";
+      tree.create("src/app/shared/graphql/schema.gql.ts", "export {};");
+      tree.create("src/app/shared/graphql/fragments.gql.ts", "export {};");
+      for (const [name, destination] of [
+        ["multi-tenant", "src/app/plugins"], ["authentication", "src\\app\\login"],
+        ["blob-storage", "src/app/files"], ["identity", root], ["approval-flows", "src/app/modules"],
+      ]) {
+        tree = await runner.runSchematic("add-module", { name, path: destination }, tree);
+      }
+      if (action === "sync") {
+        const entry = root + "/identity";
+        const manifest = JSON.parse(tree.readText(".geex/modules.json"));
+        manifest.modules.people = manifest.modules.identity;
+        delete manifest.modules.identity;
+        tree.overwrite(".geex/modules.json", JSON.stringify(manifest));
+        tree.delete(entry + "/pages/user/edit.page.ts");
+        tree = await runner.runSchematic("sync-module", { all: true }, tree);
+        assert.ok(tree.exists(entry + "/pages/user/edit.page.ts"));
+      }
+
+      const host = {
+        fileExists: file => tree.exists(file),
+        readFile: file => tree.exists(file) ? tree.readText(file) : undefined,
+      };
+      const options = {
+        baseUrl: "/", paths: { "@/modules/*": ["src/app/modules/*"] },
+        moduleResolution: ts.ModuleResolutionKind.Bundler,
+      };
+      const missing = [];
+      for (const file of tree.files.filter(p => p.endsWith(".ts"))) {
+        for (const { fileName } of ts.preProcessFile(tree.readText(file)).importedFiles) {
+          if (!fileName.startsWith("@/modules/") && !fileName.startsWith(".")) continue;
+          const match = ts.resolveModuleName(fileName, file, options, host).resolvedModule;
+          if (!match) missing.push(file + " cannot resolve " + fileName);
+        }
+      }
+      assert.deepEqual(missing, []);
+    });
+  }
+
+  it("uses the recorded template for dependencies and requires an unambiguous installation", async () => {
+    const runner = new SchematicTestRunner("geex-module-schematics", collectionPath);
+    const tree = new HostTree();
+    const modules = { files: { template: "blob-storage", path: "src/app/assets/files" } };
+    const file = ".geex/modules.json";
+    const add = () => runner.runSchematic("add-module", { name: "approval-flows" }, tree);
+    const form = "src/app/modules/approval-flows/components/dynamic-form/dynamic-form.component.ts";
+    tree.create(file, JSON.stringify({ modules }));
+    assert.match((await add()).readText(form), /assets\/files\/components\/upload/);
+    modules.archives = { template: "blob-storage", path: "src/app/archives" };
+    tree.overwrite(file, JSON.stringify({ modules }));
+    await assert.rejects(add, /Multiple installations of 'blob-storage'/);
+    assert.equal(tree.exists(form), false);
+    modules["blob-storage"] = modules.files;
+    tree.overwrite(file, JSON.stringify({ modules }));
+    assert.match((await add()).readText(form), /assets\/files\/components\/upload/);
+  });
+
   it("requires an installed module and its manifest", async () => {
     const runner = new SchematicTestRunner("geex-module-schematics", collectionPath);
     const empty = new HostTree();

@@ -6,6 +6,7 @@ export default {
   columnLastExecution: "Last run",
   columnNextExecution: "Next run",
   historiesTitle: "Execution histories",
+  historyLoadFailed: "Could not load the execution history.",
   columnSuccess: "Success",
   columnStartedOn: "Started",
   columnFinishedOn: "Finished",

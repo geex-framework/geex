@@ -51,9 +51,13 @@ function bundledSkills(root) {
     }
   }
   const dir = path.join(packageRoot, "files/skills");
+  const installed = path.join(path.dirname(admin), "node_modules", name);
+  const workspace = packages[name]?.startsWith("workspace:") &&
+    (fs.existsSync(path.join(packageRoot, "../pnpm-workspace.yaml")) ||
+      (fs.existsSync(installed) && fs.realpathSync(installed) === fs.realpathSync(packageRoot)));
   return {
     source: { package: name, version },
-    workspace: packages[name]?.startsWith("workspace:") && fs.existsSync(path.join(packageRoot, "../pnpm-workspace.yaml")),
+    workspace,
     names: fs.readdirSync(dir, { recursive: true, withFileTypes: true })
       .filter(entry => entry.isFile())
       .map(entry => path.relative(dir, path.join(entry.parentPath, entry.name)).replaceAll("\\", "/")),

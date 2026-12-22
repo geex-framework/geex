@@ -1,5 +1,5 @@
 import { Location } from "@angular/common";
-import { ChangeDetectorRef, ErrorHandler, Injectable, WritableSignal, effect, inject, signal } from "@angular/core";
+import { ChangeDetectorRef, DestroyRef, ErrorHandler, Injectable, WritableSignal, effect, inject, signal } from "@angular/core";
 import { FormBuilder, FormControl, type TypedFormGroup } from "@angular/forms";
 import { ActivatedRoute, Params } from "@angular/router";
 import { ReuseTabService } from "@delon/abc/reuse-tab";
@@ -72,6 +72,11 @@ export abstract class RoutedComponent<TParams extends {}> extends BusinessCompon
   constructor() {
     super();
 
+    inject(DestroyRef).onDestroy(() => {
+      // Closing a cached tab can leave a query in flight. Detachment alone keeps the page alive.
+      ++this.loadId;
+      this.loadedUrl = undefined;
+    });
     effect(async () => {
       await this.handleRouteReload();
     }, {});
@@ -103,6 +108,7 @@ export abstract class RoutedComponent<TParams extends {}> extends BusinessCompon
         queryParams: await (this.route.queryParams as any).firstValuePromise(),
         fragment: await (this.route.fragment as any).firstValuePromise(),
       };
+      if (load !== this.loadId) return;
       const params = await this.resolve(routeParams);
       if (load !== this.loadId) return;
       this.syncParamsForm(params);
@@ -112,6 +118,7 @@ export abstract class RoutedComponent<TParams extends {}> extends BusinessCompon
       await this.onRouted(params);
       if (load !== this.loadId) return;
       await this.afterOnRouted(params);
+      if (load !== this.loadId) return;
       const title = this.title();
       if (title && this.router.url === url && isRouteActive(this.router, this.route)) this.reuseTabSrv.title = title;
     } catch (error) {

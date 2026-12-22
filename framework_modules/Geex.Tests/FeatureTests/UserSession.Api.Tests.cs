@@ -558,7 +558,7 @@ public class UserSessionApiTests : TestsBase
                 Nickname = "Session Test User",
                 IsEnable = true,
                 RoleIds = [],
-                OrgCodes = []
+                Organizations = []
             });
             await uow.SaveChanges();
             userId = user.Id;

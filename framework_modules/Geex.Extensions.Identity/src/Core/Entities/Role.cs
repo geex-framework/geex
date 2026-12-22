@@ -18,7 +18,7 @@ namespace Geex.Extensions.Identity.Core.Entities
     /// <summary>
     /// role为了方便和string的相互转化, 采用class的形式
     /// </summary>
-    public partial class Role : Entity<Role>, ITenantFilteredEntity, IRole, IRevisioned
+    public partial class Role : Entity<Role>, IRole
     {
         [GraphQLIgnore]
         public string Revision { get; set; } = "";

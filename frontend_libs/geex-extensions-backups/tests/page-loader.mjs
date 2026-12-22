@@ -12,7 +12,7 @@ const mocks = {
     export class DestroyRef {};
     export const inject = token => globalThis.backupPageTest.services[token.name ?? token];
     export { computed, signal } from '${new URL("../node_modules/@angular/core/fesm2022/core.mjs", import.meta.url).href}';`,
-  "@geexcode/geex-angular": `export class GeexListSelection { apply() {} show() {} clear() {} }; export class GeexFilterBarComponent {}; export class ListPageLayoutComponent {}; export class GeexSubscriptionConnection {}; export const GEEX_I18N = 'GEEX_I18N'; export const geex = { get backups() { return globalThis.backupPageTest.api; }, get messaging() { return globalThis.backupPageTest.messaging; } };`,
+  "@geexcode/geex-angular": `export class GeexListSelection { apply() {} async refreshPage() { return 0; } clear() {} }; export class GeexFilterBarComponent {}; export class ListPageLayoutComponent {}; export class GeexSubscriptionConnection {}; export const GEEX_I18N = 'GEEX_I18N'; export const geex = { get backups() { return globalThis.backupPageTest.api; }, get messaging() { return globalThis.backupPageTest.messaging; } };`,
 };
 const tokens = {
   "@angular/router": ["Router", "NavigationEnd"], "angular-oauth2-oidc": ["OAuthService"],

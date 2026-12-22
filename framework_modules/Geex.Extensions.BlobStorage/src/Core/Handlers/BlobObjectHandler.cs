@@ -28,9 +28,9 @@ namespace Geex.Extensions.BlobStorage.Core.Handlers
             if (request.IssueDownloadTicket && request.StorageType != BlobStorageType.Cache)
                 throw new InvalidOperationException("Temporary downloads require cache storage.");
 
-            var blob = Uow.Create(request);
-            if (request.IssueDownloadTicket)
-                await ((BlobObject)blob).IssueDownloadTicketAsync();
+            var blob = new BlobObject(request, Uow, cancellationToken);
+            await blob.CompleteUploadAsync();
+            if (request.IssueDownloadTicket) blob.IssueDownloadTicket();
 
             return blob;
         }

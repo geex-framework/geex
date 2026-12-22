@@ -16,8 +16,13 @@ namespace Geex.Extensions.Messaging.Gql
             .UseOffsetPaging<ObjectType<Message>>()
             .UseFiltering<IMessage>(x =>
             {
+                x.BindFieldsExplicitly();
                 x.Field(y => y.MessageType);
                 x.Field(y => y.Id);
+                x.Field(y => y.FromUserId);
+                x.Field(y => y.Severity);
+                x.Field(y => y.Title);
+                x.Field(y => y.CreatedOn);
             });
             descriptor.Field(x => x.UnreadMessages())
                 .UseOffsetPaging<ObjectType<Message>>();

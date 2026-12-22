@@ -22,8 +22,8 @@ public class ApprovalFlowMutation : MutationExtension<ApprovalFlowMutation>, IHa
     protected override void Configure(IObjectTypeDescriptor<ApprovalFlowMutation> descriptor)
     {
         descriptor.Field(x => x.Delete(default!)).Authorize();
-        descriptor.Field(x => x.SaveApprovalFlowTags(default!)).Authorize(SettingsPermission.Edit);
-        descriptor.Field(x => x.SaveFlowConfig(default!)).Authorize(ApprovalFlowPermission.SaveFlowConfig);
+        descriptor.Field(x => x.SaveApprovalFlowTags(default!, default!)).Authorize(SettingsPermission.Edit);
+        descriptor.Field(x => x.SaveFlowConfig(default!, default!)).Authorize(ApprovalFlowPermission.SaveFlowConfig);
         base.Configure(descriptor);
     }
 
@@ -154,13 +154,13 @@ public class ApprovalFlowMutation : MutationExtension<ApprovalFlowMutation>, IHa
         return node;
     }
 
-    public async Task<List<string>> SaveApprovalFlowTags(List<string> tags)
+    public async Task<List<string>> SaveApprovalFlowTags(List<string> tags, string revision)
     {
-        var setting = await SaveSetting(ApprovalFlowSettings.Tags, JsonSerializer.SerializeToNode(tags));
+        var setting = await SaveSetting(ApprovalFlowSettings.Tags, JsonSerializer.SerializeToNode(tags), revision);
         return setting.Value!.Deserialize<List<string>>()!;
     }
 
-    public async Task<bool> SaveFlowConfig(string value)
+    public async Task<bool> SaveFlowConfig(string value, string revision)
     {
         JsonNode? config;
         try
@@ -172,17 +172,17 @@ public class ApprovalFlowMutation : MutationExtension<ApprovalFlowMutation>, IHa
             throw ApprovalFlowSettings.InvalidFlowConfig();
         }
 
-        await SaveSetting(ApprovalFlowSettings.FlowSubmitConfig, config);
+        await SaveSetting(ApprovalFlowSettings.FlowSubmitConfig, config, revision);
         return true;
     }
 
-    private Task<ISetting> SaveSetting(ApprovalFlowSettings definition, JsonNode? value)
+    private Task<ISetting> SaveSetting(ApprovalFlowSettings definition, JsonNode? value, string revision)
     {
         var tenant = _uow.ServiceProvider.GetService<ICurrentTenant>()?.Code;
         var scopeKey = string.IsNullOrEmpty(tenant) ? null : tenant;
         return _uow.ServiceProvider.GetRequiredService<ISettingService>().SetAsync(definition,
             scopeKey == null ? SettingScopeEnumeration.Global : SettingScopeEnumeration.Tenant,
-            scopeKey, value);
+            scopeKey, value, revision);
     }
 
     private ApprovalFlowNode RequireNode(string id) =>

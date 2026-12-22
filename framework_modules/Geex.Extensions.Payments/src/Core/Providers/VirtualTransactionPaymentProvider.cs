@@ -40,6 +40,7 @@ public class VirtualTransactionPaymentProvider : IPaymentProvider
     public Task<PaymentQueryResult> QueryPaymentAsync(IPayment payment, CancellationToken cancellationToken = default)
         => Task.FromResult(new PaymentQueryResult
         {
+            CanCancel = payment.Status == PaymentStatusEnum.Pending || payment.Status == PaymentStatusEnum.Paying,
             Status = payment.Status == PaymentStatusEnum.ReviewRequired && payment.TransactionId is not null
                 ? PaymentStatusEnum.Succeeded
                 : payment.Status,

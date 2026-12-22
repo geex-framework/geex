@@ -113,7 +113,7 @@ export class InboxListPage extends RoutedListComponent<Params, ApprovalFlowBrief
     if (item.status === ApprovalFlowStatus.Finished) {
       return 100;
     }
-    const nodes = (item.nodes ?? []).filter((node): node is NonNullable<typeof node> => node != null);
+    const nodes = (item.nodes ?? []).filter((node): node is NonNullable<typeof node> => !!node?.isEffective);
     if (!nodes.length) {
       return 0;
     }

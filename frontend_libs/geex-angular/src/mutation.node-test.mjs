@@ -14,7 +14,7 @@ vm.runInNewContext(ts.transpileModule(pack, { compilerOptions: { module: ts.Modu
 const forms = {};
 const modalSource = fs.readFileSync(new URL("./delon/base/form-modal.ts", import.meta.url), "utf8");
 vm.runInNewContext(ts.transpileModule(modalSource, { compilerOptions: { module: ts.ModuleKind.CommonJS } }).outputText,
-  { exports: forms, require: () => ({ escape: s => s, NzModalState: { OPEN: 0 } }) });
+  { exports: forms, require: () => ({ escape: s => s, firstValueFrom, NzModalState: { OPEN: 0 } }) });
 
 const changes = {};
 const changesSource = fs.readFileSync(new URL("./extensions/form-changes.ts", import.meta.url), "utf8");
@@ -50,8 +50,7 @@ function setup() {
       return this;
     },
     async close(ok) {
-      if (ok) await this.options.nzOnOk();
-      this.afterClose.next();
+      this.afterClose.next(ok ? await this.options.nzOnOk() : undefined);
       this.afterClose.complete();
     },
   };
@@ -80,6 +79,7 @@ describe("enterprise form submissions", () => {
       assert.equal(action.conflicted, true);
       const cancel = action.confirmRefresh();
       assert.equal(modal.options.nzTitle, "数据已发生变化");
+      assert.equal(modal.options.nzAutofocus, "cancel");
       await modal.close(false);
       assert.equal(await cancel, false);
       const refresh = action.confirmRefresh();
@@ -140,16 +140,34 @@ describe("enterprise form submissions", () => {
     assert.equal(dialog.nzWidth, 520);
     assert.equal(dialog.nzCentered, true);
     assert.equal(dialog.nzMaskClosable, false);
+    assert.equal(dialog.nzAutofocus, null, "Opening a form must not steal focus when the animation ends");
     assert.equal(dialog.nzOkText, "Send");
     assert.equal(await dialog.nzOnOk(), false);
     assert.equal(touched, true);
     assert.equal(await dialog.nzOnCancel(), undefined);
     form.dirty = true;
     const stay = dialog.nzOnCancel();
-    modal.options.nzOnCancel();
+    assert.equal(modal.options.nzAutofocus, "cancel");
+    await modal.close(false);
     assert.equal(await stay, false);
     form.valid = true;
     assert.equal(await dialog.nzOnOk(), true);
+  });
+
+  it("keeps the parent open until the discard prompt closes and preserves drafts on dismissal", async () => {
+    const { action, modal } = setup();
+    const dialog = action.openForm({ form: { dirty: true }, submit: async () => true }).options;
+    let closed = false;
+    const leaving = dialog.nzOnCancel().then(result => { closed = true; return result; });
+    const choice = modal.options.nzOnOk();
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(closed, false);
+    modal.afterClose.next(choice);
+    assert.equal(await leaving, undefined);
+
+    const dismissed = dialog.nzOnCancel();
+    modal.afterClose.complete();
+    assert.equal(await dismissed, false);
   });
 
   it("locks dialog inputs and cancellation for the complete submit callback, including refresh", async () => {

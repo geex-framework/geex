@@ -859,7 +859,7 @@ public partial class PaymentsLifecycleTests
         var username = $"review_{NextNo()}";
         var user = work.Create(new CreateUserRequest
         {
-            Username = username, Nickname = username, Password = "TestReview123!", IsEnable = true, RoleIds = [], OrgCodes = []
+            Username = username, Nickname = username, Password = "TestReview123!", IsEnable = true, RoleIds = [], Organizations = []
         });
         await work.SaveChanges();
 

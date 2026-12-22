@@ -22,7 +22,6 @@ namespace Geex.Extensions.Identity.Gql
                     x.Field(y => y.Name);
                     x.Field(y => y.Id);
                     x.Field(y => y.Code);
-                    x.Field(y => y.ParentOrgCode);
                     x.Field(y => y.OrgType);
                 });
             base.Configure(descriptor);

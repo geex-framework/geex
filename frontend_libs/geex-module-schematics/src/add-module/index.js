@@ -11,6 +11,8 @@ const {
 const {
   isBindingName,
   packageVersion,
+  readManifest,
+  writeManifest,
   selectTemplate,
   templateSource,
   toCamelAlias,
@@ -148,26 +150,6 @@ function registeredSource(source, options, registryPath = "src/app/modules/modul
   return updated;
 }
 
-function updateModulesJson(tree, name, targetPath, template) {
-  const manifestPath = ".geex/modules.json";
-  let manifest = { modules: {} };
-  if (tree.exists(manifestPath)) {
-    manifest = JSON.parse(tree.read(manifestPath).toString("utf8"));
-  }
-  manifest.modules = manifest.modules || {};
-  manifest.modules[name] = {
-    path: targetPath,
-    template,
-    templateVersion: packageVersion,
-    installedAt: new Date().toISOString(),
-  };
-  if (tree.exists(manifestPath)) {
-    tree.overwrite(manifestPath, JSON.stringify(manifest, null, 2) + "\n");
-  } else {
-    tree.create(manifestPath, JSON.stringify(manifest, null, 2) + "\n");
-  }
-}
-
 function addModule(options) {
   return (tree, context) => {
     if (!options.name) {
@@ -183,14 +165,18 @@ function addModule(options) {
       );
     }
 
+    const manifest = readManifest(tree, false);
+    manifest.modules ??= {};
     const mergeStrategy = shouldOverwrite ? MergeStrategy.Overwrite : MergeStrategy.Default;
-    const directory = selectedTemplate === "blank" ? "blank" : `extensions/${selectedTemplate}`;
     return chain([
       t => { updateRegistry(t, { ...options, name, targetPath }, context); return t; },
-      mergeWith(templateSource(directory, options, name, targetPath), mergeStrategy),
+      mergeWith(templateSource({ modules: manifest.modules, template: selectedTemplate, options, name, targetPath }), mergeStrategy),
       t => {
         ensureExtensionDependencies(t, selectedTemplate);
-        updateModulesJson(t, name, targetPath, selectedTemplate);
+        manifest.modules[name] = {
+          path: targetPath, template: selectedTemplate, templateVersion: packageVersion, installedAt: new Date().toISOString(),
+        };
+        writeManifest(t, manifest);
         return t;
       },
     ])(tree.branch(), context);

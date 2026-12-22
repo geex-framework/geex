@@ -90,6 +90,24 @@ public class DownloadResponseTests
     }
 
     [Fact]
+    public async Task SignedInDownloadTreatsExpiredCacheAsMissingBeforeOpeningTheFile()
+    {
+        var opened = false;
+        var blob = TestBlob.Create(4, _ =>
+        {
+            opened = true;
+            return Task.FromResult<Stream>(new MemoryStream(new byte[4]));
+        });
+        var cache = (BlobObject)blob;
+        cache.StorageType = BlobStorageType.Cache;
+        cache.ExpireAt = DateTimeOffset.UtcNow.AddSeconds(-1);
+        await using var server = await DownloadServer.Start(_ => blob);
+        using var response = await server.Client.GetAsync("/download?fileId=test");
+        Assert.Equal(HttpStatusCode.NotFound, response.StatusCode);
+        Assert.False(opened);
+    }
+
+    [Fact]
     public async Task TwoSeparateLoginCookiesCanDownloadTheSameBlob()
     {
         var data = Encoding.UTF8.GetBytes("one shared attachment");

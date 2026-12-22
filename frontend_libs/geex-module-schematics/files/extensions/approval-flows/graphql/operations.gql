@@ -66,6 +66,7 @@ fragment ApprovalFlowBrief on ApprovalFlow {
   nodes {
     id
     index
+    isEffective
     nodeStatus {
       ...ApprovalFlowNodeStatusBrief
     }
@@ -96,6 +97,7 @@ fragment ApprovalFlowDetail on ApprovalFlow {
 
 fragment ApprovalFlowTemplateDetail on ApprovalFlowTemplate {
   id
+  revision
   name
   description
   orgCode
@@ -142,11 +144,11 @@ query approvalFlowTemplateById($id: String!) {
 }
 
 mutation createApprovalFlowTemplate($request: CreateApprovalFlowTemplateRequest!) {
-  createApprovalFlowTemplate(request: $request) { id }
+  createApprovalFlowTemplate(request: $request) { ...ApprovalFlowTemplateDetail }
 }
 
 mutation editApprovalFlowTemplate($request: EditApprovalFlowTemplateRequest!) {
-  editApprovalFlowTemplate(request: $request) { id }
+  editApprovalFlowTemplate(request: $request) { ...ApprovalFlowTemplateDetail }
 }
 
 mutation deleteApprovalFlowTemplate($ids: [String!]!) {
@@ -179,8 +181,17 @@ query approvalFlowTags {
   approvalFlowTags
 }
 
-mutation saveApprovalFlowTags($tags: [String!]!) {
-  saveApprovalFlowTags(tags: $tags)
+query approvalTagSettings {
+  settings(request: { settingDefinitions: [ApprovalFlowsTags] }) {
+    items {
+      value
+      writeTarget { revision }
+    }
+  }
+}
+
+mutation saveApprovalFlowTags($tags: [String!]!, $revision: String!) {
+  saveApprovalFlowTags(tags: $tags, revision: $revision)
 }
 
 mutation createApprovalFlow($request: CreateApprovalFlowRequest!) {

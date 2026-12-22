@@ -2,7 +2,6 @@
 
 using MongoDB.Bson.Serialization;
 using MongoDB.Driver;
-using Geex.Extensions.Settings.Core.Handlers;
 
 namespace Geex.Extensions.Settings.Core;
 
@@ -29,8 +28,6 @@ public partial class Setting
         {
             descriptor.BindFieldsImplicitly();
             descriptor.Implements<InterfaceType<ISetting>>();
-            descriptor.Field("canRestoreTenantInheritance").Type<NonNullType<BooleanType>>()
-                .Resolve(context => context.Service<SettingHandler>().CanRestoreTenantInheritance(context.Parent<Setting>().Name));
 
             descriptor.Field(x => x.Id).Resolve(x =>
             {
@@ -41,10 +38,6 @@ public partial class Setting
                 }
                 return setting.Id;
             }).Type<NonNullType<StringType>>();
-            //descriptor.Field(x => x.ValidScopes);
-            //descriptor.Field(x => x.ScopedKey);
-            //descriptor.Field(x => x.Name);
-            //descriptor.Field(x => x.Value);
         }
     }
 }

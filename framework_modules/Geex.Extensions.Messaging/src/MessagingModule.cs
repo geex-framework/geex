@@ -18,6 +18,7 @@ namespace Geex.Extensions.Messaging
     {
         public override void OnPreApplicationInitialization(ApplicationInitializationContext context)
         {
+            if (!IsModuleEnabled) return;
             base.OnPreApplicationInitialization(context);
             if (DB.Collection<MessageDistribution>().Find(Builders<MessageDistribution>.Filter.Eq(x => x.TenantCode, null)).Any())
                 throw new InvalidOperationException("投递记录存在缺失或为 null 的 TenantCode. 请先核实租户归属并将宿主投递的 TenantCode 统一为空串.");

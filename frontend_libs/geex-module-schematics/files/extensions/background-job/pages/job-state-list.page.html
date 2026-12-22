@@ -2,14 +2,25 @@
                   [pi]="params().pi" [ps]="params().ps" [columns]="columns()" [multiSort]="false"
                   (refresh)="refresh()" (tableChange)="tableChange($event)" />
 
-<nz-modal [nzVisible]="historyJob() !== null" [nzWidth]="900" [nzFooter]="null" (nzOnCancel)="historyJob.set(null)">
+<nz-modal [nzVisible]="historyJob() !== null" [nzWidth]="900" [nzFooter]="null" (nzOnCancel)="closeHistory()">
   <ng-container *nzModalTitle>{{ I18N.BackgroundJob.historiesTitle }} - {{ historyJob()?.jobName }}</ng-container>
   <ng-container *nzModalContent>
-    <st data-geex-region="页体.执行历史" [columns]="historyColumns()" [data]="historyJob()?.executionHistories?.items ?? []"
-        [responsive]="false" [widthMode]="{ type: 'strict' }" [scroll]="{ x: '796px' }" [page]="{ front: false, show: false }">
-      <ng-template st-row="failureSummary" let-item>
-        <span class="failure-summary" nz-tooltip [nzTooltipTitle]="item.message">{{ item.message }}</span>
-      </ng-template>
-    </st>
+    @if (historyFailed()) {
+      <div role="alert">
+        {{ I18N.BackgroundJob.historyLoadFailed }}
+        <button nz-button nzType="link" (click)="loadHistory(historyPage())">{{ I18N.Geex.refresh }}</button>
+      </div>
+    } @else {
+      <st data-geex-region="页体.执行历史" [columns]="historyColumns()" [data]="history().items" [loading]="historyLoading()"
+          [responsive]="false" [widthMode]="{ type: 'strict' }" [scroll]="{ x: '796px' }" [page]="{ front: false, show: false }">
+        <ng-template st-row="failureSummary" let-item>
+          <span class="failure-summary" nz-tooltip [nzTooltipTitle]="item.message">{{ item.message }}</span>
+        </ng-template>
+      </st>
+      @if (history().totalCount > historySize) {
+        <nz-pagination class="mt-md" [nzPageIndex]="historyPage()" [nzPageSize]="historySize"
+                       [nzTotal]="history().totalCount" (nzPageIndexChange)="loadHistory($event)" />
+      }
+    }
   </ng-container>
 </nz-modal>

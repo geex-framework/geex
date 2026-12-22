@@ -10,6 +10,10 @@ Use the current tenant for creation, lookup and synchronization. Match a payment
 
 When the result is `Failed`, keep the form and the original request number visible. Generate a fresh number only when the operator explicitly starts another attempt. Reuse the original number and parameters after an unknown outcome. Show pending attempts as processing and route `ReviewRequired` to review. Report completion only for `Succeeded`. See [Angular submission handling](../geex-angular/README.md#saving-and-confirming-changes-in-1100).
 
+## 业务订单
+
+`PaymentItem.managedByOrder` 来自当前宿主. 当交易由业务订单管理时, 交易后台应提供查询/同步及待核实交易的确认入口. 经办人从业务订单办理收款和新退款. 更新服务端后再升级 SDK 并重新生成操作类型. 查询时需选择 `managedByOrder`. 到期时先按原流水查单, 以渠道确认结果确定下一步.
+
 ## 退款并发与回读
 
 不同退款请求号代表独立申请. 如果申请占额时支付单版本已变化, 或其他退款占用的额度导致余额不足, 则服务端在调用渠道前返回 HTTP 409. 即使余额能覆盖两笔申请, 旧版本的申请也需重新核对. 选择"刷新数据"后, 管理端调用 `geex.payments.loadPayment(clientSn)` 获取 `remainingRefundableAmount`. 当回读成功时, 页面保留支付流水号并清空退款金额. 暂不刷新或回读失败时保留原输入.

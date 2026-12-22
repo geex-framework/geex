@@ -12,6 +12,11 @@ namespace MongoDB.Entities;
 
 public static partial class DB
 {
+    private const string TrackedEntityTypeKey = "MongoDB.Entities.TrackedEntityType";
+
+    /// <summary>Returns the CLR type of the tracked write without changing the driver's original exception.</summary>
+    public static Type? GetTrackedEntityType(this MongoWriteException error) => error.Data[TrackedEntityTypeKey] as Type;
+
     internal static async Task<IBulkWriteResult> SaveTrackedAsync<T>(IEnumerable<IEntityBase> tracked,
         Dictionary<IEntityBase, TrackedSaveContext> contexts, DbContext context, CancellationToken cancellation,
         bool deferOrdinarySnapshots) where T : IEntityBase
@@ -33,19 +38,28 @@ public static partial class DB
         foreach (var save in conditional)
         {
             var entity = (T)save.Entity;
-            if (save.Changes == null)
+            try
             {
-                await InsertConditionalAsync(collection, context, entity, cancellation);
-                inserted++;
+                if (save.Changes == null)
+                {
+                    await InsertConditionalAsync(collection, context, entity, cancellation);
+                    inserted++;
+                }
+                else
+                {
+                    if (entity is not IRevisioned)
+                        await CheckChanges(save.Type.ToTyped<T>(), context, save.Original!, entity, save.Type.MemberMapsWithoutSpecial,
+                            save.Changes, collection);
+                    var update = await UpdateConditionalAsync(collection, context, save, cancellation);
+                    matched += update.MatchedCount;
+                    modified += update.ModifiedCount;
+                }
             }
-            else
+            catch (MongoWriteException error)
             {
-                if (entity is not IRevisioned)
-                    await CheckChanges(save.Type.ToTyped<T>(), context, save.Original!, entity, save.Type.MemberMapsWithoutSpecial,
-                        save.Changes, collection);
-                var update = await UpdateConditionalAsync(collection, context, save, cancellation);
-                matched += update.MatchedCount;
-                modified += update.ModifiedCount;
+                // A single-document write loses the generic target type carried by bulk write errors.
+                error.Data[TrackedEntityTypeKey] = save.Type.EntityType;
+                throw;
             }
             context.UpdateDbDataCache(entity);
         }

@@ -45,6 +45,47 @@ namespace Geex.Tests.FeatureTests
         }
 
         [Fact]
+        public async Task HistoryPageRetrievesAnOlderFailureForTheSelectedJob()
+        {
+            var name = "History_" + Guid.NewGuid().ToString("N");
+            using var scope = RootService.CreateScope();
+            var work = scope.ServiceProvider.GetRequiredService<IUnitOfWork>();
+            var state = work.Attach(new JobState { JobName = name, Cron = "* * * * * *" });
+            var start = DateTimeOffset.UtcNow.AddHours(-1);
+            for (var i = 0; i <= 10; i++)
+                work.Attach(new JobExecutionHistory
+                {
+                    JobName = name, ExecutionStartTime = start.AddMinutes(i),
+                    IsSuccess = i > 0, Message = i == 0 ? "First run failed\nDetailed diagnostic" : null
+                });
+            work.Attach(new JobExecutionHistory { JobName = name + "_other", ExecutionStartTime = start.AddMinutes(1), IsSuccess = true });
+            await work.SaveChanges();
+
+            const string query = """
+                query ($id: String!, $skip: Int, $take: Int) {
+                    jobState(skip: 0, take: 1, filter: {id: {eq: $id}}) {
+                        items { id executionHistories(skip: $skip, take: $take) {
+                            totalCount items { jobName isSuccess message }
+                        } }
+                    }
+                }
+                """;
+            var client = SuperAdminClient;
+            var (first, _) = await client.PostGqlRequest(query, new { id = state.Id, skip = 0, take = 10 });
+            var page = Assert.Single(first["data"]!["jobState"]!["items"]!.AsArray())!["executionHistories"]!;
+            Assert.Equal(11, page["totalCount"]!.GetValue<int>());
+            Assert.Equal(10, page["items"]!.AsArray().Count);
+            Assert.All(page["items"]!.AsArray(), item => Assert.True(item!["isSuccess"]!.GetValue<bool>()));
+            var (second, _) = await client.PostGqlRequest(query, new { id = state.Id, skip = 10, take = 10 });
+            var stateRow = Assert.Single(second["data"]!["jobState"]!["items"]!.AsArray())!;
+            Assert.Equal(state.Id, stateRow["id"]!.GetValue<string>());
+            var failure = Assert.Single(stateRow["executionHistories"]!["items"]!.AsArray())!;
+            Assert.Equal(name, failure["jobName"]!.GetValue<string>());
+            Assert.False(failure["isSuccess"]!.GetValue<bool>());
+            Assert.Equal("First run failed", failure["message"]!.GetValue<string>());
+        }
+
+        [Fact]
         public async Task JobStateHistoryRequiresTheBackgroundJobQueryPermission()
         {
             var username = "job_reader_" + Guid.NewGuid().ToString("N");
@@ -56,7 +97,7 @@ namespace Geex.Tests.FeatureTests
                 var user = uow.Create(new CreateUserRequest
                 {
                     Username = username, Nickname = username, Password = "TestReader123!",
-                    IsEnable = true, RoleIds = [], OrgCodes = []
+                    IsEnable = true, RoleIds = [], Organizations = []
                 });
                 uow.Attach(new JobState { JobName = jobName, Cron = "* * * * * *" });
                 uow.Attach(new JobExecutionHistory

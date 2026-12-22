@@ -1,7 +1,9 @@
 import { Component, inject, viewChild } from "@angular/core";
+import { NavigationCancel, NavigationEnd, NavigationError, NavigationSkipped } from "@angular/router";
+import { filter, firstValueFrom } from "rxjs";
 import { acceptForm } from "../../extensions/form-changes";
 import { EditPageLayoutComponent } from "../layout/edit-page-layout.component";
-import { injectGeexCanLeave, ListInvalidation } from "../router/geex-tab.service";
+import { injectGeexCanLeave, isRouteActive, ListInvalidation } from "../router/geex-tab.service";
 import { GeexHint, GeexTypedFormGroup } from "../types";
 import { RoutedComponent } from "./routed.component.base";
 
@@ -55,6 +57,14 @@ export abstract class RoutedEditComponent<
 
   protected async onSaved(): Promise<void> {
     this.invalidateOrigin();
-    if (!this.router.currentNavigation()) await this.close(true);
+    const navigation = this.router.currentNavigation();
+    if (navigation) {
+      // Detachment finishes during navigation. Closing earlier would interrupt the user's switch.
+      const result = await firstValueFrom(this.router.events.pipe(filter(event =>
+        (event instanceof NavigationEnd || event instanceof NavigationCancel ||
+          event instanceof NavigationError || event instanceof NavigationSkipped) && event.id === navigation.id)));
+      if (!(result instanceof NavigationEnd) || isRouteActive(this.router, this.route)) return;
+    }
+    await this.close(true);
   }
 }

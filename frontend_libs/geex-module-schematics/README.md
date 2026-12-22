@@ -8,7 +8,7 @@ Run these from `client/admin/ClientApp` with the local CLI.
 
 | Command | Observable result |
 | --- | --- |
-| `pnpm exec geex init` | Installs the frozen pnpm workspace and restores the server project. Prepare certificates and service containers with the host's workspace script. |
+| `pnpm exec geex init` | Creates a pnpm lockfile on first install and freezes an existing one. Builds local Geex workspace dependencies when present, then restores the server project. Commit the generated lockfile. Prepare certificates and service containers with the host's workspace script. |
 | `pnpm exec geex dev` | Starts the API, waits up to 120 seconds for a successful GraphQL query at the configured URL, then starts the admin UI. Stop with Ctrl+C. |
 | `pnpm exec geex doctor` | Checks Node/.NET/pnpm/PowerShell, Docker and Compose, development certificate paths and the GraphQL endpoint. |
 | `pnpm exec geex check` | Checks installed packages, the source module manifest and registry, validates operations, then compares generated output without writing it. |
@@ -57,6 +57,8 @@ pnpm geex sync --all
 ```
 
 - Default path: `src/app/modules`. For a custom location, run `pnpm geex add purchases --path=src/app/plugins`. The registry resolves the module and lazy route relative to `module-registry.ts`. If an existing registration points elsewhere, align both imports with the directory in `.geex/modules.json` and run `geex check`.
+- When installing source modules in different directories, install their dependencies first. Install `multi-tenant` before `authentication`, then install `authentication` and `blob-storage` before `identity`. Install `blob-storage` before `approval-flows`. Both add and sync resolve imports using the recorded template and path. When several installations use one template, the module named after the template identifies the dependency.
+- If a dependency moves after installation, update existing imports to its new location. Sync preserves existing source files by default. After adding modules, run `pnpm geex check --write` to rebuild operations from the host schema and verify the application build.
 - Choose a module name whose camel-case alias is a valid TypeScript binding in the registry. For example, `locale` conflicts with the parameter of `pickModuleI18n(locale)`. Check the alias reported by `add` before retrying.
 - When `add` encounters a conflicting source file, the installer should refuse the operation without changing the project, even if the module's `index.ts` is missing. Use `--force` only after reviewing local changes.
 - Overlay modules (including `identity`, `blob-storage`, `backups`, `approval-flows`, `favorites`, `mocking`) install/sync from `files/extensions/<name>` only (no blank scaffold merge)

@@ -41,7 +41,8 @@ function pnpm(args) {
   if (process.env.npm_execpath && /pnpm\.c?js$/i.test(process.env.npm_execpath)) {
     return [process.execPath, process.env.npm_execpath, ...args];
   }
-  return ["pwsh", "-NoProfile", "-Command", "pnpm " + args.join(" ") + "; exit $LASTEXITCODE"];
+  const command = args.map(arg => /^[\w.-]+$/.test(arg) ? arg : "'" + arg.replaceAll("'", "''") + "'").join(" ");
+  return ["pwsh", "-NoProfile", "-Command", "pnpm " + command + "; exit $LASTEXITCODE"];
 }
 
 function probe([exe, ...args]) {
@@ -151,7 +152,11 @@ function runSteps(host, command, options, record) {
   const { root, admin, api, tests, manifest } = host;
   const step = (id, args, cwd = root) => runStep(id, args, cwd, options, record);
   if (command === "init") {
-    if (step("install", pnpm(["install", "--frozen-lockfile"]))) step("restore", ["dotnet", "restore", api]);
+    const lockMode = exists(path.join(root, "pnpm-lock.yaml")) ? "--frozen-lockfile" : "--no-frozen-lockfile";
+    if (!step("install", pnpm(["install", lockMode]))) return;
+    if (manifest.dependencies?.["@geexcode/geex-angular"]?.startsWith("workspace:") &&
+        !step("workspace.build", pnpm(["--filter", "{./client/admin/ClientApp}^...", "--fail-if-no-match", "run", "build"]))) return;
+    step("restore", ["dotnet", "restore", api]);
     return;
   }
   if (!exists(path.join(root, tests))) throw new Error("Missing test project " + tests);

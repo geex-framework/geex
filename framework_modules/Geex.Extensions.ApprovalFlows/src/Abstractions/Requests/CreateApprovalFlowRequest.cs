@@ -2,6 +2,7 @@
 using System.Collections.Generic;
 using System.Linq;
 using Geex.Extensions.ApprovalFlows.Core.Entities;
+using Geex.Extensions.Identity.Requests;
 
 namespace Geex.Extensions.ApprovalFlows.Requests;
 
@@ -16,8 +17,9 @@ public record CreateApprovalFlowRequest : IApprovalFlowDate
     public List<ApprovalFlowNodeData> Nodes { get; set; }
     /// <inheritdoc />
 
-    public string? OrgCode { get; set; }
+    public OrganizationReference? Organization { get; set; }
     public string? TemplateId { get; set; }
+    public string? TemplateRevision { get; set; }
     public ApprovalFlowAssociatedEntityType? AssociatedEntityType { get; set; }
     public string? AssociatedEntityId { get; set; }
 }

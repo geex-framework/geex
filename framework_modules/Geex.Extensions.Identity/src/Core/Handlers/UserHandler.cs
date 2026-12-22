@@ -77,13 +77,13 @@ namespace Geex.Extensions.Identity.Core.Handlers
             if (users.Count != ids.Count)
                 throw new BusinessException(GeexExceptionType.ValidationFailed, message: "部分用户不存在或不可访问, 请刷新后重试.");
             foreach (var group in request.UserOrgsMap.GroupBy(x => users[x.UserId].TenantCode ?? ""))
-                Uow.RequireOrganizations(group.Key, group.SelectMany(x => x.OrgCodes));
+                Uow.RequireSelectedOrganizations(group.Key, group.SelectMany(x => x.Organizations));
 
             foreach (var item in request.UserOrgsMap)
             {
                 var user = users[item.UserId];
                 var before = History.Capture(user);
-                user.ApplyValidatedOrgs(item.OrgCodes.Distinct().ToList());
+                user.ApplyValidatedOrgs(item.Organizations.Select(org => org.Code).Distinct().ToList());
                 History.Record(user, before, "组织分配");
             }
             return Task.FromResult(true);
@@ -92,17 +92,17 @@ namespace Geex.Extensions.Identity.Core.Handlers
         public Task<bool> Handle(ChangeOrganizationMembersRequest request, CancellationToken cancellationToken)
         {
             var ids = request.UserIds.Distinct().ToList();
-            if (ids.Count == 0 || ids.Count > 200 || string.IsNullOrWhiteSpace(request.OrgCode))
+            if (ids.Count == 0 || ids.Count > 200 || request.Organization == null)
                 throw new BusinessException(GeexExceptionType.ValidationFailed, message: "请选择有效组织及 1-200 名用户.");
             var users = Uow.VisibleUsers(Actor).Where(x => ids.Contains(x.Id)).ToList();
             if (users.Count != ids.Count)
                 throw new BusinessException(GeexExceptionType.ValidationFailed, message: "部分用户不存在或不可访问, 请刷新后重试.");
-            Uow.RequireOrganizations(users.MemberTenant(), [request.OrgCode]);
+            var code = Uow.RequireSelectedOrganizations(users.MemberTenant(), [request.Organization]).Single();
             foreach (var user in users)
             {
                 var before = History.Capture(user);
-                var next = request.Add ? user.OrgCodes.Append(request.OrgCode).Distinct().ToList()
-                    : user.OrgCodes.Where(x => x != request.OrgCode).ToList();
+                var next = request.Add ? user.OrgCodes.Append(code).Distinct().ToList()
+                    : user.OrgCodes.Where(x => x != code).ToList();
                 if (user.OrgCodes.SequenceEqual(next)) continue;
                 user.ApplyValidatedOrgs(next);
                 History.Record(user, before, request.Add ? "添加组织成员" : "移出组织成员");
@@ -134,12 +134,8 @@ namespace Geex.Extensions.Identity.Core.Handlers
             var users = uow.VisibleUsers(uow.ServiceProvider.GetRequiredService<ICurrentUser>()).Where(x => ids.Contains(x.Id)).ToList();
             if (users.Count != ids.Count)
                 throw new BusinessException(GeexExceptionType.ValidationFailed, message: "所选成员已发生变化或不可访问, 请刷新后重试.");
-            var organizations = new Dictionary<string, string>
-            {
-                [request.SourceOrgCode] = request.SourceOrgId,
-                [request.TargetOrgCode] = request.TargetOrgId
-            };
-            uow.RequireOrganizations(users.MemberTenant(), organizations.Keys, preview, organizations);
+            uow.RequireSelectedOrganizations(users.MemberTenant(),
+                [new(request.SourceOrgId, request.SourceOrgCode), new(request.TargetOrgId, request.TargetOrgCode)], preview);
             if (users.Any(x => !x.OrgCodes.Contains(request.SourceOrgCode)))
                 throw new BusinessException(GeexExceptionType.ValidationFailed, message: "所选成员已发生变化或不可访问, 请刷新后重试.");
             return users.Select(user => (user, new OrganizationMemberTransfer(user.Id, user.Username, [.. user.OrgCodes],

@@ -91,16 +91,21 @@ export abstract class RoutedListComponent<
         return;
       }
     }
-    this.setPage(params, page);
+    await this.setPage(params, page);
   }
 
-  protected setPage(params: TParams, page: GeexListPage<TDto>): void {
+  protected async setPage(params: TParams, page: GeexListPage<TDto>): Promise<void> {
     if (params !== this.params()) return;
     this.selection.apply(params);
     const items = (page.items ?? []).filter((item): item is TDto => item != null);
     this.total.set(page.totalCount ?? items.length);
-    this.selection.show(items, this.total());
     this.data.set(items);
+    try {
+      const removed = await this.selection.refreshPage(items, this.total(), params.pi ?? 1, params.ps ?? 0);
+      if (removed && params === this.params()) this.msgSrv.warning(this.I18N.Geex.selectionRemoved.replace("{count}", String(removed)));
+    } catch {
+      if (params === this.params()) this.msgSrv.error(this.I18N.Geex.pickFailed);
+    }
   }
 
   /** Date-only pickers describe whole local days, including days that cross a clock change. */

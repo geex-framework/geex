@@ -84,6 +84,7 @@ export default {
     action: "审批",
   },
   tags: {
+    readbackFailed: "读取最新分类失败. 原输入已保留, 请重试刷新.",
     title: "流程分类配置",
     label: "流程分类",
     all: "全部分类",

@@ -20,8 +20,11 @@ namespace Geex.Tests.FeatureTests;
 public sealed class PeopleLifecycleTests(TestApplicationFactory factory) : TestsBase(factory)
 {
     private const string Preview = """
-        query($request: ImportUsersRequest!) {
-            previewUserImport(request: $request) { errors { rowNumber message } }
+        query($request: PreviewUserImportRequest!) {
+            previewUserImport(request: $request) {
+                errors { rowNumber message }
+                references { organizations { id code } roles { id code } }
+            }
         }
         """;
     private const string Import = """
@@ -171,11 +174,13 @@ public sealed class PeopleLifecycleTests(TestApplicationFactory factory) : Tests
         var source = Code();
         var other = Code();
         var target = Code();
-        foreach (var org in new[] { source, other, target }) uow.Attach(new Org(org, org));
+        var sourceOrg = uow.Attach(new Org(source, source));
+        var otherOrg = uow.Attach(new Org(other, other));
+        uow.Attach(new Org(target, target));
         await uow.SaveChanges();
         var user = uow.Create(new CreateUserRequest
         {
-            Username = Code(), Password = "Password123!".ToMd5(), OrgCodes = [source, other]
+            Username = Code(), Password = "Password123!".ToMd5(), Organizations = [new(sourceOrg.Id, source), new(otherOrg.Id, other)]
         });
         await uow.SaveChanges();
         return (user.Id, source, other, target);
@@ -234,13 +239,13 @@ public sealed class PeopleLifecycleTests(TestApplicationFactory factory) : Tests
         {
             using var tenantScope = scope.ServiceProvider.GetRequiredService<ICurrentTenant>().Change(tenant);
             var uow = scope.ServiceProvider.GetRequiredService<IUnitOfWork>();
-            uow.Attach(new Org(source, "另一租户的来源组织"));
+            var foreign = uow.Attach(new Org(source, "另一租户的来源组织"));
             uow.Attach(new Org(foreignCode, "另一租户的目标组织"));
             uow.Attach(new Role(foreignCode));
             await uow.SaveChanges();
             uow.Create(new CreateUserRequest
             {
-                Username = Code(), Password = "Password123!".ToMd5(), OrgCodes = [source]
+                Username = Code(), Password = "Password123!".ToMd5(), Organizations = [new(foreign.Id, source)]
             });
             await uow.SaveChanges();
         }
@@ -368,13 +373,92 @@ public sealed class PeopleLifecycleTests(TestApplicationFactory factory) : Tests
             if (failure is MongoCommandException command)
                 command.Code.ShouldBe(112);
             else
-                failure.ShouldBeOfType<MongoBulkWriteException<User>>().WriteErrors.Single().Category.ShouldBe(ServerErrorCategory.DuplicateKey);
+                failure.ShouldBeOfType<MongoWriteException>().WriteError.Category.ShouldBe(ServerErrorCategory.DuplicateKey);
             uow.DbContext.Session.IsInTransaction.ShouldBeFalse();
         }
         using var read = ScopedService.CreateScope();
         var names = rows.Select(x => x.Username).ToList();
         var saved = read.ServiceProvider.GetRequiredService<IUnitOfWork>().Query<User>().Where(x => names.Contains(x.Username));
         saved.Single().Id.ShouldBe(winnerId);
+    }
+
+    [Fact]
+    public async Task Import_after_a_code_was_reassigned_must_not_silently_switch_the_reviewed_organization()
+    {
+        var code = Code();
+        var row = Row(3) with { OrgCodes = [code] };
+        var request = Request(Row(2), row);
+        using var client = SuperAdminClient;
+        using (var scope = RootService.CreateScope())
+        {
+            var work = scope.ServiceProvider.GetRequiredService<IUnitOfWork>();
+            var original = work.Attach(new Org(code, "原组织"));
+            await work.SaveChanges();
+            var (preview, _) = await client.PostGqlRequest(Preview, new { request });
+            preview["data"]!["previewUserImport"]!["errors"]!.AsArray().ShouldBeEmpty();
+            request["references"] = preview["data"]!["previewUserImport"]!["references"]!.DeepClone();
+            ((string)request["references"]!["organizations"]![0]!["id"]!).ShouldBe(original.Id);
+            original.SetCode(Code());
+            await work.SaveChanges();
+            work.Attach(new Org(code, "替代组织"));
+            await work.SaveChanges();
+        }
+        var (result, _) = await client.PostGqlRequest(Import, new { request });
+        var imported = result["data"]!["importUsers"]!;
+        ((int)imported["createdCount"]!).ShouldBe(0);
+        imported["errors"]!.AsArray().Single()!["rowNumber"]!.GetValue<int>().ShouldBe(row.RowNumber);
+        using var check = RootService.CreateScope();
+        var names = new[] { (string)request["rows"]![0]!["username"]!, row.Username };
+        check.ServiceProvider.GetRequiredService<IUnitOfWork>().Query<User>().Any(x => names.Contains(x.Username)).ShouldBeFalse();
+    }
+
+    [Theory]
+    [InlineData("noPreview")]
+    [InlineData("changedRole")]
+    [InlineData("missingOrg")]
+    public async Task Import_checks_the_identity_of_each_reference_before_creating_any_users(string scenario)
+    {
+        var code = Code();
+        var first = Row(2);
+        var second = Row(5) with { RoleCodes = [code], OrgCodes = [code] };
+        var third = Row(9) with { RoleCodes = [code] };
+        var request = Request(first, second, third);
+        using var client = SuperAdminClient;
+        using (var scope = RootService.CreateScope())
+        {
+            var work = scope.ServiceProvider.GetRequiredService<IUnitOfWork>();
+            var role = work.Attach(new Role(code));
+            work.Attach(new Org(code, code));
+            await work.SaveChanges();
+            if (scenario != "noPreview")
+            {
+                var (preview, _) = await client.PostGqlRequest(Preview, new { request });
+                var references = preview["data"]!["previewUserImport"]!["references"]!.DeepClone();
+                ((string)references["roles"]![0]!["id"]!).ShouldBe(role.Id);
+                request["references"] = references;
+                if (scenario == "missingOrg") references["organizations"]!.AsArray().Clear();
+                else
+                {
+                    await role.DeleteAsync();
+                    await work.SaveChanges();
+                    work.Attach(new Role(code));
+                    await work.SaveChanges();
+                }
+            }
+        }
+
+        var (result, _) = await client.PostGqlRequest(Import, new { request });
+        var imported = result["data"]!["importUsers"]!;
+        ((int)imported["createdCount"]!).ShouldBe(0);
+        var errors = imported["errors"]!.AsArray();
+        errors.Select(error => (int)error!["rowNumber"]!).Order().ToArray().ShouldBe(scenario switch
+        {
+            "noPreview" => [5, 5, 9], "changedRole" => [5, 9], _ => [5]
+        });
+        errors.ShouldAllBe(error => ((string)error!["message"]!).Contains("预检"));
+        using var check = RootService.CreateScope();
+        var names = new[] { first.Username, second.Username, third.Username };
+        check.ServiceProvider.GetRequiredService<IUnitOfWork>().Query<User>().Any(x => names.Contains(x.Username)).ShouldBeFalse();
     }
 
     [Fact]
@@ -391,7 +475,10 @@ public sealed class PeopleLifecycleTests(TestApplicationFactory factory) : Tests
         }
         var rows = new[] { Row(2) with { OrgCodes = [org], RoleCodes = [role.Code] }, Row(7) };
         using var client = SuperAdminClient;
-        var (result, response) = await client.PostGqlRequest(Import, new { request = Request(rows) });
+        var request = Request(rows);
+        var (preview, _) = await client.PostGqlRequest(Preview, new { request });
+        request["references"] = preview["data"]!["previewUserImport"]!["references"]!.DeepClone();
+        var (result, response) = await client.PostGqlRequest(Import, new { request });
         var imported = result["data"]!["importUsers"]!;
         imported["errors"]!.AsArray().ShouldBeEmpty(response);
         ((int)imported["createdCount"]!).ShouldBe(2);

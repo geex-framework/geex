@@ -6,11 +6,11 @@ mutation editSetting($request: EditSettingRequest!) {
 }
 
 
-mutation restoreTenantSettingInheritance($name: SettingDefinition!, $tenantCode: String) {
-  restoreTenantSettingInheritance(name: $name, tenantCode: $tenantCode)
+mutation restoreTenantSettingInheritance($name: SettingDefinition!, $tenantCode: String, $revision: String!) {
+  restoreTenantSettingInheritance(name: $name, tenantCode: $tenantCode, revision: $revision)
 }
 
-query settings($request: GetSettingsRequest!, $skip: Int, $take: Int, $filter: ISettingFilterInput, $includeDetail: Boolean!) {
+query settings($request: GetSettingsRequest!, $skip: Int, $take: Int, $filter: ManagedSettingFilterInput, $includeDetail: Boolean!) {
   settings(request: $request, skip: $skip, take: $take, filter: $filter) {
     items {
       ...SettingBrief
@@ -23,16 +23,19 @@ query settings($request: GetSettingsRequest!, $skip: Int, $take: Int, $filter: I
   }
 }
 
-fragment SettingBrief on Setting {
+fragment SettingBrief on ManagedSetting {
   id
   name
   value
+  isSet
+  writeTarget {
+    scope
+    scopedKey
+    revision
+  }
 }
 
-fragment SettingDetail on Setting {
+fragment SettingDetail on ManagedSetting {
   scope
-  scopedKey
-  validScopes
-  canRestoreTenantInheritance
+  restoreRevision
 }
-# 系统备份

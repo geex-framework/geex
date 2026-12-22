@@ -196,16 +196,8 @@ public partial class SessionsTests
     public async Task AccountSmsResetRejectsIneligibleAccountsBeforeSending(string scenario)
     {
         var phone = $"139{Random.Shared.Next(10000000, 99999999)}";
-        if (scenario != "missing") await CreateAccount(phone: phone, enabled: false);
-        if (scenario == "duplicate")
-        {
-            // 新建时会查重. 用已存在的账号模拟历史重复数据.
-            var id = await CreateAccount();
-            using var scope = RootService.CreateScope();
-            var uow = scope.ServiceProvider.GetRequiredService<IUnitOfWork>();
-            uow.Query<User>().Single(x => x.Id == id).PhoneNumber = phone;
-            await uow.SaveChanges();
-        }
+        if (scenario == "disabled") await CreateAccount(phone: phone, enabled: false);
+        if (scenario == "duplicate") await CreateLegacyHostAccount(phone, duplicate: true, enabled: false);
         using var client = AnonymousClient;
         var (error, _) = await client.PostGqlRequest(GenerateRecovery, new
         {
@@ -215,29 +207,30 @@ public partial class SessionsTests
         VirtualSmsStore.Sent.Any(x => x.Phone == phone).ShouldBeFalse();
     }
 
+    private async Task<string> CreateLegacyHostAccount(string phone, bool duplicate, bool enabled = true)
+    {
+        var legacy = await CreateAccount(phone: phone, enabled: enabled);
+        using var scope = RootService.CreateScope();
+        var users = scope.ServiceProvider.GetRequiredService<IUnitOfWork>().DbContext.Collection<User>();
+        // Historical host documents omitted TenantCode. The unique index distinguishes them from today's empty string.
+        var result = await users.UpdateOneAsync(x => x.Id == legacy, Builders<User>.Update.Unset(x => x.TenantCode));
+        result.ModifiedCount.ShouldBe(1);
+        if (duplicate)
+        {
+            var second = await CreateAccount();
+            var update = await users.UpdateOneAsync(x => x.Id == second, Builders<User>.Update.Set(x => x.PhoneNumber, phone));
+            update.ModifiedCount.ShouldBe(1);
+        }
+        return legacy;
+    }
+
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
     public async Task AccountSmsResetCountsHostAccountsWithoutTenantField(bool duplicate)
     {
         var phone = $"139{Random.Shared.Next(10000000, 99999999)}";
-        var legacy = await CreateAccount(phone: phone);
-        if (duplicate)
-        {
-            var second = await CreateAccount();
-            using var scope = RootService.CreateScope();
-            var uow = scope.ServiceProvider.GetRequiredService<IUnitOfWork>();
-            uow.Query<User>().Single(x => x.Id == second).PhoneNumber = phone;
-            await uow.SaveChanges();
-        }
-
-        using (var scope = RootService.CreateScope())
-        {
-            var db = scope.ServiceProvider.GetRequiredService<IUnitOfWork>().DbContext;
-            var result = await db.Collection<User>().UpdateOneAsync(
-                x => x.Id == legacy, Builders<User>.Update.Unset(x => x.TenantCode));
-            result.ModifiedCount.ShouldBe(1);
-        }
+        var legacy = await CreateLegacyHostAccount(phone, duplicate);
 
         using var client = AnonymousClient;
         var (response, _) = await client.PostGqlRequest(GenerateRecovery, new
@@ -323,13 +316,17 @@ public partial class SessionsTests
         {
             request = new { captchaProvider = "Sms", purpose = "PasswordReset", smsCaptchaPhoneNumber = phone }
         });
-        using (var scope = RootService.CreateScope())
-        {
-            var uow = scope.ServiceProvider.GetRequiredService<IUnitOfWork>();
-            uow.Query<User>().Single(x => x.Id == first).PhoneNumber = null;
-            uow.Query<User>().Single(x => x.Id == second).PhoneNumber = phone;
-            await uow.SaveChanges();
-        }
+        // Each user edit is a separate admin submission. The first save releases the unique contact.
+        var admin = SuperAdminClient;
+        var (cleared, _) = await admin.PostGqlRequest(
+            "mutation($id: String!) { editUser(request: { id: $id, phoneNumber: null }) { id phoneNumber } }",
+            new { id = first });
+        cleared["data"]!["editUser"]!["id"]!.GetValue<string>().ShouldBe(first);
+        cleared["data"]!["editUser"]!["phoneNumber"].ShouldBeNull();
+        var (assigned, _) = await admin.PostGqlRequest(
+            "mutation($id: String!, $phone: String!) { editUser(request: { id: $id, phoneNumber: $phone }) { id phoneNumber } }",
+            new { id = second, phone });
+        assigned["data"]!["editUser"]!["phoneNumber"]!.GetValue<string>().ShouldBe(phone);
         var (rejected, _) = await client.PostGqlRequest(ResetBySms, new
         {
             request = new

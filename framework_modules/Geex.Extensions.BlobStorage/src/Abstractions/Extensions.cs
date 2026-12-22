@@ -2,6 +2,7 @@
 using System.Net;
 using System;
 using System.Threading.Tasks;
+using Geex.Extensions.BlobStorage.Core.Entities;
 using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.Authentication.Cookies;
 using Microsoft.AspNetCore.Builder;
@@ -45,8 +46,11 @@ namespace Geex.Extensions.BlobStorage.Extensions
                     return;
                 }
                 var blobObject = findBlob(fileId.ToString());
-                if (!authenticated && (blobObject?.StorageType != BlobStorageType.Cache ||
-                    blobObject.ExpireAt is not { } expiry || expiry <= DateTimeOffset.UtcNow))
+                if (blobObject is BlobObject { UploadPending: true } ||
+                    blobObject?.StorageType == BlobStorageType.Cache && BlobObject.ActiveCacheExpiry(blobObject) == null)
+                    blobObject = null;
+
+                if (!authenticated && blobObject?.StorageType != BlobStorageType.Cache)
                 {
                     response.StatusCode = StatusCodes.Status401Unauthorized;
                     return;

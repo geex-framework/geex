@@ -26,8 +26,11 @@ using MongoDB.Bson.Serialization.Attributes;
 
 namespace Geex.Extensions.Identity.Core.Entities
 {
-    public partial class User : Entity<User>, IUser, IAuthUser
+    public partial class User : Entity<User>, IUser
     {
+        [HotChocolate.GraphQLIgnore]
+        public string Revision { get; set; } = "";
+
         [JsonConstructor]
         protected User()
         {
@@ -59,7 +62,7 @@ namespace Geex.Extensions.Identity.Core.Entities
             ApplyCreation(request, uow.ServiceProvider.GetRequiredService<IUserCreationValidator>());
             var tenant = uow.ServiceProvider.GetService<ICurrentTenant>()?.Code;
             var roles = uow.RequireRoles(tenant, request.RoleIds ?? []);
-            var orgs = uow.RequireOrganizations(tenant, request.OrgCodes ?? []);
+            var orgs = uow.RequireSelectedOrganizations(tenant, request.Organizations ?? []);
             if (request.DeactivationDate != null)
                 ScheduleDeactivation(request.DeactivationDate, uow.ServiceProvider.GetRequiredService<TimeProvider>().GetUtcNow());
             Password = HashPassword(uow.ServiceProvider, request.Password);
@@ -156,7 +159,7 @@ namespace Geex.Extensions.Identity.Core.Entities
             if (request.IsEnable is { HasValue: true, Value: null } ||
                 request.Claims is { HasValue: true, Value: null } ||
                 request.RoleIds is { HasValue: true, Value: null } ||
-                request.OrgCodes is { HasValue: true, Value: null })
+                request.Organizations is { HasValue: true, Value: null })
                 throw new BusinessException(GeexExceptionType.ValidationFailed,
                     message: "启用状态/声明/角色/组织不能为 null, 清空集合请传 [].");
 
@@ -165,7 +168,7 @@ namespace Geex.Extensions.Identity.Core.Entities
             if (email != null || phone != null)
                 CheckContacts(Uow.Query<User>().InTenant(TenantCode).Where(x => x.Id != Id), email, phone);
 
-            var orgCodes = request.OrgCodes.HasValue ? Uow.RequireOrganizations(TenantCode, request.OrgCodes.Value!) : null;
+            var orgCodes = request.Organizations.HasValue ? Uow.RequireSelectedOrganizations(TenantCode, request.Organizations.Value!) : null;
             var roleIds = request.RoleIds.HasValue ? Uow.RequireRoles(TenantCode, request.RoleIds.Value!) : null;
             var enabled = request.IsEnable.HasValue ? request.IsEnable.Value!.Value : IsEnable;
             if (!enabled || request.DeactivationDate.HasValue)

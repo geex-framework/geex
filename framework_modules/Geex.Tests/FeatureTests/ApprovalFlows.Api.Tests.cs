@@ -1,7 +1,6 @@
 using Geex.Extensions.Identity.Core.Entities;
 using Geex.Extensions.ApprovalFlows;
 using Geex.Extensions.ApprovalFlows.Core.Entities;
-using Geex.Extensions.ApprovalFlows.Core.EventHandlers;
 using Geex.Extensions.ApprovalFlows.Events;
 using Geex.Extensions.ApprovalFlows.Requests;
 using Geex.Extensions.Authentication;
@@ -123,8 +122,8 @@ public class ApprovalFlowsApiTests : TestsBase
         using var setup = RootService.CreateScope();
         using var origin = setup.ServiceProvider.GetRequiredService<ICurrentTenant>().Change(tenant);
         var work = setup.ServiceProvider.GetRequiredService<IUnitOfWork>();
-        work.Attach(new Org(code, "审核部"));
-        var owner = work.Create(new CreateUserRequest { Username = tenant, Password = "Password123!", OrgCodes = [code] });
+        var org = work.Attach(new Org(code, "审核部"));
+        var owner = work.Create(new CreateUserRequest { Username = tenant, Password = "Password123!", Organizations = [new(org.Id, code)] });
         var peer = work.Create(new CreateUserRequest { Username = tenant + "b", Password = "Password123!" });
         await work.SaveChanges();
         using var writer = setup.ServiceProvider.GetRequiredService<ICurrentUser>().Change(owner.Id);
@@ -141,7 +140,7 @@ public class ApprovalFlowsApiTests : TestsBase
             var source = read.ServiceProvider.GetRequiredService<IUnitOfWork>();
             source.Query<ApprovalFlowTemplate>().Count(x => x.Name == tenant).ShouldBe(2);
             var mismatch = FromTemplate(restricted.Id);
-            mismatch.OrgCode = "Other";
+            mismatch.Organization = new(org.Id, "Other");
             Should.Throw<Volo.Abp.UserFriendlyException>(() => new ApprovalFlow(mismatch, source));
             var flow = new ApprovalFlow(FromTemplate(restricted.Id), source);
             flow.OrgCode.ShouldBe(code);
@@ -158,7 +157,7 @@ public class ApprovalFlowsApiTests : TestsBase
             Should.Throw<Volo.Abp.UserFriendlyException>(() => new ApprovalFlowTemplate(Definition(code), source));
             Should.Throw<Volo.Abp.UserFriendlyException>(() => visible.Edit(new EditApprovalFlowTemplateRequest
             {
-                Id = visible.Id, Name = tenant, OrgCode = code, ApprovalFlowNodeTemplates = Definition(code).ApprovalFlowNodeTemplates
+                Id = visible.Id, Revision = visible.Revision, Name = tenant, Organization = new(org.Id, code), ApprovalFlowNodeTemplates = Definition(code).ApprovalFlowNodeTemplates
             }));
             visible.OrgCode.ShouldBeNull();
         }
@@ -183,14 +182,15 @@ public class ApprovalFlowsApiTests : TestsBase
         inside["errors"].ShouldBeNull();
         inside["data"]!["approvalFlowTemplate"]!["items"]!.AsArray().Single()!["id"]!.GetValue<string>().ShouldBe(shared.Id);
 
-        CreateApprovalFlowTemplateRequest Definition(string? org) => new()
+        CreateApprovalFlowTemplateRequest Definition(string? selected) => new()
         {
-            Name = tenant, OrgCode = org, Description = "Review",
+            Name = tenant, Organization = selected == null ? null : new(org.Id, selected), Description = "Review",
             ApprovalFlowNodeTemplates = [new ApprovalFlowNodeTemplateData { Name = "Review", AuditUserId = owner.Id }]
         };
         CreateApprovalFlowRequest FromTemplate(string id) => new()
         {
-            TemplateId = id, Name = tenant, Nodes = [new ApprovalFlowNodeData { Name = "Review" }]
+            TemplateId = id, TemplateRevision = restricted.Revision, Name = tenant,
+            Nodes = [new ApprovalFlowNodeData { Id = restricted.Nodes.Single().Id, Name = "Review" }]
         };
 
         static void SetClaims(IServiceScope scope, string tenantCode, params string[] orgs)
@@ -298,7 +298,6 @@ public class ApprovalFlowsApiTests : TestsBase
             var flow = new ApprovalFlow(new CreateApprovalFlowRequest
             {
                 Name = "reject notify test",
-                OrgCode = null,
                 Nodes =
                 [
                     new ApprovalFlowNodeData
@@ -309,11 +308,11 @@ public class ApprovalFlowsApiTests : TestsBase
                     },
                 ],
             }, uow);
+            await flow.Start();
             await uow.SaveChanges();
-            var node = flow.Nodes.First();
+            var node = flow.ActiveNode!;
             using var auditor = currentUser.Change(node.AuditUserId);
-            var handler = scope.ServiceProvider.GetRequiredService<ApprovalFlowNodeEventHandler>();
-            await handler.Handle(new ApprovalFlowNodeRejectedEvent(node), CancellationToken.None);
+            await node.BulkReject("review again", node.Id, flow.Revision);
             await uow.SaveChanges();
         }
 

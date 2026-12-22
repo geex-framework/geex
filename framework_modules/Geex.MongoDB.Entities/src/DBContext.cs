@@ -512,8 +512,42 @@ namespace MongoDB.Entities
         protected internal virtual Task<long> DeleteTrackedAsync<T>(T entity, CancellationToken cancellation = default)
             where T : IEntityBase
         {
+            if (entity is IRevisioned) return DeleteRevisionedAsync([entity], cancellation);
             this.Detach(entity);
             return DB.DeleteAsync<T>(entity.Id, this, cancellation);
+        }
+
+        private async Task<long> DeleteRevisionedAsync(IReadOnlyList<IEntityBase> targets, CancellationToken cancellation)
+        {
+            ThrowIfTransactionAborted();
+            cancellation.ThrowIfCancellationRequested();
+            if (!SupportTransaction)
+                throw new InvalidOperationException("Deleting revisioned entities requires a MongoDB transaction.");
+            var ownsTransaction = !Session.IsInTransaction;
+            if (ownsTransaction) Session.StartTransaction();
+            try
+            {
+                long count = 0;
+                foreach (var entity in targets)
+                {
+                    var type = entity.GetType();
+                    if (!ReferenceEquals(MemoryDataCache[type].GetValueOrDefault(entity.Id), entity)
+                        || !DbDataCache[type].TryGetValue(entity.Id, out var original))
+                        throw new InvalidOperationException($"Load {type.Name} [{entity.Id}] in this unit of work before deleting it.");
+                    var snapshot = new TrackedSaveContext(entity, original);
+                    count += await DB.DeleteDocumentsAsync(snapshot.Type.RootEntityType, [entity.Id], this, cancellation,
+                        entity is IRevisioned ? snapshot : null);
+                    entity.DbContext = null;
+                }
+                if (ownsTransaction) await Session.CommitTransactionAsync(cancellation);
+                return count;
+            }
+            catch
+            {
+                try { await AbortTransactionAsync(CancellationToken.None); }
+                catch (Exception abortError) { Logger.LogError(abortError, "Failed to abort the delete transaction."); }
+                throw;
+            }
         }
 
         /// <summary>
@@ -539,7 +573,11 @@ namespace MongoDB.Entities
         public virtual Task<long> DeleteAsync<T>(IEnumerable<T> entities,
             CancellationToken cancellation = default) where T : IEntityBase
         {
-            var entityIds = entities.Select(e => e.Id).ToList();
+            var targets = entities.ToArray();
+            if (targets.Any(entity => entity is IRevisioned))
+                return DeleteRevisionedAsync(targets.Cast<IEntityBase>()
+                    .DistinctBy(entity => (DB.GetCacheInfo(entity.GetType()).RootEntityType, entity.Id)).ToArray(), cancellation);
+            var entityIds = targets.Select(e => e.Id).ToList();
             this.Detach(typeof(T), entityIds);
             return DB.DeleteAsync<T>(entityIds, this, cancellation);
         }

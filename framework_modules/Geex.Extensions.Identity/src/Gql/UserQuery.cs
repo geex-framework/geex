@@ -80,10 +80,10 @@ namespace Geex.Extensions.Identity.Gql
         public Task<IUser?> CurrentUser()
             => Task.FromResult(_currentUser.User as IUser);
 
-        public async Task<UserImportResult> PreviewUserImport(ImportUsersRequest request)
+        public async Task<UserImportPreview> PreviewUserImport(PreviewUserImportRequest request)
         {
-            await _uow.RequireAssignmentPermissions(request);
-            return new(0, UserImport.Prepare(_uow, request).Errors);
+            await _uow.RequireAssignmentPermissions(request.Rows);
+            return UserImport.Preview(_uow, request.Rows);
         }
 
         public List<OrganizationMemberTransfer> PreviewOrganizationMemberTransfer(TransferOrganizationMembersRequest request)

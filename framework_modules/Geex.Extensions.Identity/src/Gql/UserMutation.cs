@@ -29,19 +29,19 @@ namespace Geex.Extensions.Identity.Gql
         public async Task<bool> TransferOrganizationMembers(TransferOrganizationMembersRequest request) => await _uow.Request(request);
         public async Task<IUser> EditUser(EditUserRequest request)
         {
-            await _uow.RequireAssignmentPermissions(request.RoleIds.HasValue, request.OrgCodes.HasValue);
+            await _uow.RequireAssignmentPermissions(request.RoleIds.HasValue, request.Organizations.HasValue);
             return await _uow.Request(request);
         }
 
         public async Task<IUser> CreateUser(CreateUserRequest request)
         {
-            await _uow.RequireAssignmentPermissions(request.RoleIds?.Count > 0, request.OrgCodes?.Count > 0);
+            await _uow.RequireAssignmentPermissions(request.RoleIds?.Count > 0, request.Organizations?.Count > 0);
             return _uow.Create(request);
         }
 
         public async Task<UserImportResult> ImportUsers(ImportUsersRequest request)
         {
-            await _uow.RequireAssignmentPermissions(request);
+            await _uow.RequireAssignmentPermissions(request.Rows);
             return await _uow.Request(request);
         }
 

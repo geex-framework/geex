@@ -43,7 +43,7 @@ import { SharedModule } from "@/shared/shared.module";
                 <nz-date-picker [formControlName]="field.key" nzFormat="yyyy-MM-dd" style="width:100%" />
               }
               @case (kind.User) {
-                <nz-select [formControlName]="field.key" user-select nzAllowClear style="width:100%" />
+                <nz-select [formControlName]="field.key" user-select [userScope]="{ enabledOnly: true }" nzAllowClear style="width:100%" />
               }
               @case (kind.File) {
                 <geex-upload

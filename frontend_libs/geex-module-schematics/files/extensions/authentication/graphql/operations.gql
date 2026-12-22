@@ -1,13 +1,6 @@
-fragment AuthenticateResultFragment on UserSession {
-  userId
-  user {
-    ...UserDetail
-  }
-  token
-}
 mutation authenticate($request: AuthenticateRequest!) {
   authenticate(request: $request) {
-    ...AuthenticateResultFragment
+    token
   }
 }
 

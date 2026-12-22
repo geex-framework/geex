@@ -113,7 +113,7 @@ public sealed partial class ApprovalFlowLifecycleTests(ApprovalFlowLifecycleFact
         work.Attach(new FlowSubmitTestEntity { OrgCode = tenant + ".children" });
         if (kind is "business" or "renamed") work.Attach(new FlowSubmitTestEntity { OrgCode = child });
         if (kind == "memberBeforeRename")
-            work.Create(new CreateUserRequest { Username = tenant, Password = "Password123!", OrgCodes = [child] });
+            work.Create(new CreateUserRequest { Username = tenant, Password = "Password123!", Organizations = [new(descendant.Id, child)] });
         if (kind == "unscoped") work.Attach(new UnscopedOrgRecord { OrgCode = child });
         if (kind == "foreign")
         {
@@ -124,14 +124,14 @@ public sealed partial class ApprovalFlowLifecycleTests(ApprovalFlowLifecycleFact
         string? templateId = null;
         if (kind == "template")
         {
-            var owner = work.Create(new CreateUserRequest { Username = tenant, Password = "Password123!", OrgCodes = [child] });
+            var owner = work.Create(new CreateUserRequest { Username = tenant, Password = "Password123!", Organizations = [new(descendant.Id, child)] });
             await work.SaveChanges();
             var actor = (CurrentUser)setup.ServiceProvider.GetRequiredService<ICurrentUser>();
             using var writer = actor.Change(owner.Id);
             actor._claimsIdentity = new([new(GeexClaimType._Tenant, tenant), new(GeexClaimType._Org, child)], "Test");
             templateId = work.Create(new CreateApprovalFlowTemplateRequest
             {
-                Name = tenant, Description = "Review", OrgCode = child,
+                Name = tenant, Description = "Review", Organization = new(descendant.Id, child),
                 ApprovalFlowNodeTemplates = [new ApprovalFlowNodeTemplateData { Name = "Review", AuditUserId = owner.Id }]
             }).Id;
             await work.SaveChanges();
@@ -185,7 +185,7 @@ public sealed partial class ApprovalFlowLifecycleTests(ApprovalFlowLifecycleFact
         var work = setup.ServiceProvider.GetRequiredService<IUnitOfWork>();
         var parent = work.Attach(new Org(code, code));
         var descendant = work.Attach(new Org(child, child));
-        var member = work.Create(new CreateUserRequest { Username = code, Password = "Password123!", OrgCodes = [code] });
+        var member = work.Create(new CreateUserRequest { Username = code, Password = "Password123!", Organizations = [new(parent.Id, code)] });
         var business = work.Attach(new FlowSubmitTestEntity { OrgCode = code });
         if (missingTenant) work.Attach(new UnscopedOrgRecord { OrgCode = child });
         else work.Attach(new FixedOrgRecord { OrgCode = child });
@@ -235,7 +235,7 @@ public sealed partial class ApprovalFlowLifecycleTests(ApprovalFlowLifecycleFact
         var work = setup.ServiceProvider.GetRequiredService<IUnitOfWork>();
         foreach (var code in new[] { "root", "root.a", oldCode, "root.b" })
             work.Attach(new Org(code, code));
-        var owner = work.Create(new CreateUserRequest { Username = tenant, Password = "Password123!", OrgCodes = [oldCode] });
+        var owner = work.Create(new CreateUserRequest { Username = tenant, Password = "Password123!", Organizations = [new(work.Query<Org>().Single(x => x.Code == oldCode).Id, oldCode)] });
         var business = work.Attach(new FlowSubmitTestEntity { OrgCode = "root.a" });
         var sibling = work.Attach(new FlowSubmitTestEntity { OrgCode = "root.ab" });
         await work.SaveChanges();
@@ -247,7 +247,8 @@ public sealed partial class ApprovalFlowLifecycleTests(ApprovalFlowLifecycleFact
         await work.SaveChanges();
         var flow = await new ApprovalFlowMutation(work).CreateApprovalFlow(new CreateApprovalFlowRequest
         {
-            Name = tenant, TemplateId = template.Id, Nodes = [new ApprovalFlowNodeData { Name = "Review" }]
+            Name = tenant, TemplateId = template.Id, TemplateRevision = template.Revision,
+            Nodes = [new ApprovalFlowNodeData { Id = template.Nodes.Single().Id, Name = "Review" }]
         });
         await work.SaveChanges();
         using var clientTenant = ScopedService.GetRequiredService<ICurrentTenant>().Change(tenant);
@@ -318,7 +319,7 @@ public sealed partial class ApprovalFlowLifecycleTests(ApprovalFlowLifecycleFact
 
         CreateApprovalFlowTemplateRequest Definition(string? code) => new()
         {
-            Name = tenant, OrgCode = code, Description = "Review",
+            Name = tenant, Organization = code == null ? null : new(work.Query<Org>().Single(x => x.Code == code).Id, code), Description = "Review",
             ApprovalFlowNodeTemplates = [new ApprovalFlowNodeTemplateData { Name = "Review", AuditUserId = owner.Id }]
         };
     }
@@ -1054,7 +1055,7 @@ public sealed partial class ApprovalFlowLifecycleTests(ApprovalFlowLifecycleFact
         work.Create(new CreateUserRequest
         {
             Username = username, Password = "Approval-test-123!", Nickname = username,
-            IsEnable = true, RoleIds = [], OrgCodes = [],
+            IsEnable = true, RoleIds = [], Organizations = [],
         });
         await work.SaveChanges();
         return username;

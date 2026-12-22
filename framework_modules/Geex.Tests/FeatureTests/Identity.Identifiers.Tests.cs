@@ -40,8 +40,8 @@ public sealed class IdentityIdentifierTests(TestApplicationFactory factory) : Te
         var first = winner.Create(Request());
         var second = other.Create(Request());
         await winner.SaveChanges();
-        var conflict = await Should.ThrowAsync<MongoBulkWriteException<User>>(() => other.SaveChanges());
-        conflict.WriteErrors.Single().Category.ShouldBe(ServerErrorCategory.DuplicateKey);
+        var conflict = await Should.ThrowAsync<MongoWriteException>(() => other.SaveChanges());
+        conflict.WriteError.Category.ShouldBe(ServerErrorCategory.DuplicateKey);
         var executor = await RootService.GetRequiredService<IRequestExecutorResolver>().GetRequestExecutorAsync();
         var handler = executor.Services.GetRequiredService<IErrorHandler>();
         var error = handler.Handle(handler.CreateUnexpectedError(conflict).Build());
@@ -82,8 +82,8 @@ public sealed class IdentityIdentifierTests(TestApplicationFactory factory) : Te
         }
         else
         {
-            var conflict = await Should.ThrowAsync<MongoBulkWriteException<User>>(() => other.SaveChanges());
-            conflict.WriteErrors.Single().Category.ShouldBe(ServerErrorCategory.DuplicateKey);
+            var conflict = await Should.ThrowAsync<MongoWriteException>(() => other.SaveChanges());
+            conflict.WriteError.Category.ShouldBe(ServerErrorCategory.DuplicateKey);
         }
 
         using var read = RootService.CreateScope();

@@ -59,6 +59,28 @@ public class BlobUploadReadinessTests(BlobFixture fixture)
         StorageType = BlobStorageType.FromValue(storage)
     };
 
+    [Fact]
+    public async Task CreateRequestReturnsOnlyAfterTheContentMetadataIsAvailable()
+    {
+        var bytes = Guid.NewGuid().ToByteArray();
+        using var work = new GeexDbContext(fixture.Services);
+        var stream = new GatedStream(bytes);
+        var request = Request(bytes, stream, "FileSystem");
+        request.Md5 = null;
+        var result = new BlobObjectHandler(work).Handle(request, CancellationToken.None);
+        try
+        {
+            await stream.Entered.Task.WaitAsync(TimeSpan.FromSeconds(10));
+            Assert.False(result.IsCompleted);
+        }
+        finally { stream.Release.TrySetResult(); }
+        var blob = await result;
+        Assert.Equal(Convert.ToHexStringLower(MD5.HashData(bytes)), blob.Md5);
+        Assert.Null(await FindVisible(blob.Id));
+        await work.SaveChanges();
+        Assert.Equal(blob.Md5, (await FindVisible(blob.Id))?.Md5);
+    }
+
     [Theory]
     [InlineData("Db")]
     [InlineData("FileSystem")]
@@ -67,7 +89,7 @@ public class BlobUploadReadinessTests(BlobFixture fixture)
         var bytes = Guid.NewGuid().ToByteArray();
         using var work = new GeexDbContext(fixture.Services);
         var stream = new GatedStream(bytes);
-        var blob = (BlobObject)await new BlobObjectHandler(work).Handle(Request(bytes, stream, storage), CancellationToken.None);
+        var blob = new BlobObject(Request(bytes, stream, storage), work);
         try
         {
             await stream.Entered.Task.WaitAsync(TimeSpan.FromSeconds(10));
@@ -91,7 +113,7 @@ public class BlobUploadReadinessTests(BlobFixture fixture)
         var bytes = Guid.NewGuid().ToByteArray();
         using var work = new GeexDbContext(fixture.Services);
         var stream = new GatedStream(bytes) { FailRead = true };
-        var blob = (BlobObject)await new BlobObjectHandler(work).Handle(Request(bytes, stream, storage), CancellationToken.None);
+        var blob = new BlobObject(Request(bytes, stream, storage), work);
         stream.Release.TrySetResult();
         await Assert.ThrowsAsync<IOException>(() => blob.WaitForStorageAsync());
         Assert.Null(await FindVisible(blob.Id));
@@ -101,6 +123,85 @@ public class BlobUploadReadinessTests(BlobFixture fixture)
         await cleanup.Attach(pending).DeleteAsync();
         await cleanup.SaveChanges();
         Assert.False(await DB.Collection<BlobObject>().Find(x => x.Id == blob.Id).AnyAsync());
+    }
+
+    [Theory]
+    [InlineData("FileSystem")]
+    [InlineData("Db")]
+    [InlineData("Cache")]
+    public async Task FailedSaveCompensatesThePendingUploadWithoutMaskingTheReadError(string storage)
+    {
+        var bytes = Guid.NewGuid().ToByteArray();
+        using var work = new GeexDbContext(fixture.Services);
+        var stream = new GatedStream(bytes) { FailRead = true };
+        var blob = new BlobObject(Request(bytes, stream, storage), work);
+        await stream.Entered.Task.WaitAsync(TimeSpan.FromSeconds(10));
+        stream.Release.TrySetResult();
+        var error = await Assert.ThrowsAsync<IOException>(() => work.SaveChanges());
+        Assert.Equal("Injected upload failure.", error.Message);
+        Assert.False(File.Exists(Path.Combine(fixture.BlobDirectory, blob.Id + ".upload")));
+        if (storage == "Cache") Assert.False(File.Exists(Path.Combine(Path.GetTempPath(), blob.Id)));
+        Assert.False(await DB.Collection<BlobObject>().Find(x => x.Id == blob.Id).AnyAsync());
+    }
+
+    [Fact]
+    public async Task CancellationDuringCacheUploadStopsReadingAndCleansUpBeforeReturning()
+    {
+        var bytes = Guid.NewGuid().ToByteArray();
+        using var work = new GeexDbContext(fixture.Services);
+        using var token = new CancellationTokenSource();
+        var stream = new GatedStream(bytes);
+        var request = Request(bytes, stream, "Cache");
+        var upload = new BlobObjectHandler(work).Handle(request, token.Token);
+        try
+        {
+            await stream.Entered.Task.WaitAsync(TimeSpan.FromSeconds(10));
+            var pending = await DB.Collection<BlobObject>().Find(x => x.FileName == request.File.Name).SingleAsync();
+            token.Cancel();
+            await Assert.ThrowsAnyAsync<OperationCanceledException>(() => upload.WaitAsync(TimeSpan.FromSeconds(3)));
+            Assert.False(File.Exists(Path.Combine(Path.GetTempPath(), pending.Id)));
+            Assert.False(await DB.Collection<BlobObject>().Find(x => x.Id == pending.Id).AnyAsync());
+        }
+        finally
+        {
+            stream.Release.TrySetResult();
+            try { await upload; }
+            catch (OperationCanceledException) { }
+        }
+    }
+
+    [Fact]
+    public async Task FailedTemporaryDownloadRemovesItsPendingUploadBeforeReturning()
+    {
+        using var work = new GeexDbContext(fixture.Services);
+        var bytes = Guid.NewGuid().ToByteArray();
+        var stream = new GatedStream(bytes) { FailRead = true };
+        var file = new StreamFile(Guid.NewGuid() + ".zip", () => stream, bytes.Length, "application/zip");
+        stream.Release.TrySetResult();
+        var request = CreateBlobObjectRequest.ForTemporaryDownload(file);
+        await Assert.ThrowsAsync<IOException>(() => new BlobObjectHandler(work).Handle(request, CancellationToken.None));
+        Assert.False(await DB.Collection<BlobObject>().Find(x => x.FileName == file.Name).AnyAsync());
+    }
+
+    [Fact]
+    public async Task ExpiredCacheCannotBeReadWhileThePhysicalFileStillExists()
+    {
+        using var work = new GeexDbContext(fixture.Services);
+        var bytes = Guid.NewGuid().ToByteArray();
+        var blob = (BlobObject)await new BlobObjectHandler(work)
+            .Handle(Request(bytes, new MemoryStream(bytes), "Cache"), CancellationToken.None);
+        await work.SaveChanges();
+        var path = Path.Combine(Path.GetTempPath(), blob.Id);
+        try
+        {
+            Assert.True(File.Exists(path));
+            blob.ExpireAt = DateTimeOffset.UtcNow.AddSeconds(-1);
+            await Assert.ThrowsAsync<FileNotFoundException>(async () =>
+            {
+                await using var stream = await blob.StreamFromStorage();
+            });
+        }
+        finally { File.Delete(path); }
     }
 
     [Fact]

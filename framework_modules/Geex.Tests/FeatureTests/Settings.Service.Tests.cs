@@ -39,6 +39,7 @@ namespace Geex.Tests.FeatureTests
                     Scope = SettingScopeEnumeration.Global,
                     ScopedKey = null,
                     Name = testSettingName,
+                    Revision = await uow.ReadOverrideRevision(testSettingName, SettingScopeEnumeration.Global, null),
                     Value = JsonValue.Create(testValue)
                 });
                 await uow.SaveChanges();
@@ -70,6 +71,7 @@ namespace Geex.Tests.FeatureTests
                     Scope = SettingScopeEnumeration.Global,
                     ScopedKey = null,
                     Name = testSettingName,
+                    Revision = await setupUow.ReadOverrideRevision(testSettingName, SettingScopeEnumeration.Global, null),
                     Value = JsonValue.Create(testValue)
                 });
                 await setupUow.SaveChanges();
@@ -123,6 +125,7 @@ namespace Geex.Tests.FeatureTests
                     Scope = SettingScopeEnumeration.Global,
                     ScopedKey = null,
                     Name = testSettingName,
+                    Revision = await globalUow.ReadOverrideRevision(testSettingName, SettingScopeEnumeration.Global, null),
                     Value = JsonValue.Create(globalValue)
                 });
                 await globalUow.SaveChanges();
@@ -144,6 +147,7 @@ namespace Geex.Tests.FeatureTests
                     Scope = SettingScopeEnumeration.Tenant,
                     ScopedKey = tenantCode,
                     Name = testSettingName,
+                    Revision = await tenantUow.ReadOverrideRevision(testSettingName, SettingScopeEnumeration.Tenant, tenantCode),
                     Value = JsonValue.Create(tenantValue)
                 });
                 await tenantUow.SaveChanges();
@@ -165,6 +169,7 @@ namespace Geex.Tests.FeatureTests
                     Scope = SettingScopeEnumeration.User,
                     ScopedKey = userId,
                     Name = testSettingName,
+                    Revision = await userUow.ReadOverrideRevision(testSettingName, SettingScopeEnumeration.User, userId),
                     Value = JsonValue.Create(userValue)
                 });
                 await userUow.SaveChanges();
@@ -275,6 +280,7 @@ namespace Geex.Tests.FeatureTests
                     Scope = SettingScopeEnumeration.Global,
                     ScopedKey = null,
                     Name = testSettingName,
+                    Revision = await uow.ReadOverrideRevision(testSettingName, SettingScopeEnumeration.Global, null),
                     Value = new JsonArray(JsonNode.Parse(navItem.ToJson()))
                 });
                 await uow.SaveChanges();
@@ -306,6 +312,7 @@ namespace Geex.Tests.FeatureTests
                     Scope = SettingScopeEnumeration.Global,
                     ScopedKey = null,
                     Name = testSettingName,
+                    Revision = await setupUow.ReadOverrideRevision(testSettingName, SettingScopeEnumeration.Global, null),
                     Value = JsonValue.Create(originalValue)
                 });
                 await setupUow.SaveChanges();
@@ -323,6 +330,7 @@ namespace Geex.Tests.FeatureTests
                     Scope = SettingScopeEnumeration.Global,
                     ScopedKey = null,
                     Name = testSettingName,
+                    Revision = await updateUow.ReadOverrideRevision(testSettingName, SettingScopeEnumeration.Global, null),
                     Value = JsonValue.Create(updatedValue)
                 });
                 await updateUow.SaveChanges();
@@ -372,6 +380,7 @@ namespace Geex.Tests.FeatureTests
                     Scope = SettingScopeEnumeration.Tenant,
                     ScopedKey = tenantCode,
                     Name = testSettingName,
+                    Revision = await uow.ReadOverrideRevision(testSettingName, SettingScopeEnumeration.Tenant, tenantCode),
                     Value = JsonValue.Create(testValue)
                 });
                 await uow.SaveChanges();

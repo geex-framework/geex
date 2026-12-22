@@ -22,7 +22,13 @@ namespace Geex.Extensions.MultiTenant.Gql.Schemas
             descriptor.Field(x => x.Tenant(default!)).Authorize(MultiTenantPermission.TenantPermission.Query);
             descriptor.Field(x => x.Tenants())
                 .UseOffsetPaging()
-                .UseFiltering()
+                .UseFiltering<ITenant>(x =>
+                {
+                    x.BindFieldsExplicitly();
+                    x.Field(y => y.Code);
+                    x.Field(y => y.Name);
+                    x.Field(y => y.IsEnabled);
+                })
                 .Authorize(MultiTenantPermission.TenantPermission.Query);
             descriptor.Field(x => x.TenantImpact(default!)).Authorize(MultiTenantPermission.TenantPermission.Edit);
             base.Configure(descriptor);

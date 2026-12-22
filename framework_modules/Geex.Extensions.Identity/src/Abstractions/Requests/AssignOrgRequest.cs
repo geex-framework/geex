@@ -11,6 +11,6 @@ namespace Geex.Extensions.Identity.Requests
     public record UserOrgMapItem
     {
         public string UserId { get; set; }
-        public List<string> OrgCodes { get; set; }
+        public List<OrganizationReference> Organizations { get; set; }
     }
 }

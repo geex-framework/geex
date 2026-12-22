@@ -9,6 +9,7 @@ export interface PaymentItem {
   refundedAmount: number;
   reservedRefundAmount: number;
   remainingRefundableAmount: number;
+  managedByOrder: boolean;
   reviewReason?: string | null;
   reviewStartedAt?: string | null;
   reviewConfirmedAt?: string | null;

@@ -158,6 +158,31 @@ public partial class PaymentsLifecycleTests
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
+    public async Task ExpiryChecksTheMockTransactionBeforeClosingOrFulfilling(bool paid)
+    {
+        using var scope = ScopedService.CreateScope();
+        var work = scope.ServiceProvider.GetRequiredService<IUnitOfWork>();
+        var sn = NextNo();
+        var charge = new Payment(Charge(), sn, new PaymentsModuleOptions { PaymentExpireMinutes = 0 }, work);
+        charge.MarkPaying("mock");
+        var transaction = work.Attach(new MockPaymentTransaction(Guid.NewGuid().ToString("N"), sn, "https://local.invalid",
+            charge.Amount, charge.Currency, charge.Subject, charge.Provider, charge.Channel,
+            DateTimeOffset.UtcNow.AddMinutes(paid ? 1 : -1)));
+        if (paid) transaction.ConfirmSucceeded("paid");
+        await work.SaveChanges();
+
+        var sender = new MockPaymentProvider(new Channel(), work, new PaymentHttpContext());
+        var result = await sender.QueryPaymentAsync(charge);
+        result.Status.ShouldBe(paid ? PaymentStatusEnum.Succeeded : PaymentStatusEnum.Closed);
+        await work.SaveChanges();
+        using var check = ScopedService.CreateScope();
+        check.ServiceProvider.GetRequiredService<IUnitOfWork>().Query<MockPaymentTransaction>()
+            .Single(x => x.ClientSn == sn).ToPaymentStatus().ShouldBe(result.Status);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
     public async Task MockChannelReceiptSurvivesCallerRollbackWithoutCommittingUnrelatedChanges(bool refund)
     {
         var request = Charge();

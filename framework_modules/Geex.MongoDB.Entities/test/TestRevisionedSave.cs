@@ -257,6 +257,84 @@ public class TestRevisionedSave
     }
 
     [TestMethod]
+    [DataRow(false)]
+    [DataRow(true)]
+    public async Task Tracked_delete_compares_the_read_revision_and_aborts_earlier_writes(bool legacy)
+    {
+        using var stale = new DbContext();
+        _ = stale.Collection<NoteBase>();
+        NoteBase row = new VersionedNoteSubtype();
+        stale.Attach(row);
+        await stale.SaveChanges();
+        if (legacy)
+        {
+            await stale.Collection<NoteBase>().UpdateOneAsync(x => x.Id == row.Id, Builders<NoteBase>.Update.Unset("rev"));
+            stale.Detach(row);
+            row = stale.Query<NoteBase>().Single(x => x.Id == row.Id);
+        }
+        using var other = new DbContext();
+        var newer = other.Query<NoteBase>().Single(x => x.Id == row.Id);
+        newer.Name = "submitted";
+        await other.SaveChanges();
+
+        await using var transaction = stale.StartExplicitTransaction();
+        var prior = stale.Attach(new GuardedNote { Name = "rollback" });
+        await stale.SaveChanges();
+        ((IRevisioned)row).Revision = ((IRevisioned)newer).Revision;
+        var conflict = await Should.ThrowAsync<RevisionConflictException>(() => row.DeleteAsync());
+        conflict.EntityId.ShouldBe(row.Id);
+        stale.Session.IsInTransaction.ShouldBeFalse();
+        (await other.Collection<GuardedNote>().CountDocumentsAsync(x => x.Id == prior.Id)).ShouldBe(0);
+        (await other.Collection<NoteBase>().Find(x => x.Id == row.Id).SingleAsync()).Name.ShouldBe("submitted");
+    }
+
+    [TestMethod]
+    public async Task Mixed_delete_rolls_back_the_ordinary_row_when_a_revision_changes()
+    {
+        using var context = new DbContext();
+        var plain = context.Attach(new NoteBase());
+        var guarded = context.Attach(new VersionedNoteSubtype());
+        await context.SaveChanges();
+        using var other = new DbContext();
+        var winner = other.Query<NoteBase>().Single(x => x.Id == guarded.Id);
+        winner.Name = "changed";
+        await other.SaveChanges();
+
+        await Should.ThrowAsync<RevisionConflictException>(() => context.DeleteAsync<NoteBase>(new NoteBase[] { plain, guarded }));
+        (await other.Collection<NoteBase>().CountDocumentsAsync(x => x.Id == plain.Id || x.Id == guarded.Id)).ShouldBe(2);
+    }
+
+    [TestMethod]
+    public async Task Tracked_delete_without_transaction_support_keeps_the_row()
+    {
+        using var seed = new DbContext();
+        var note = seed.Attach(new RevisionedNote());
+        await seed.SaveChanges();
+        using var stale = new DbContext { SupportTransaction = false };
+        var loaded = stale.Query<RevisionedNote>().Single(x => x.Id == note.Id);
+        await Should.ThrowAsync<InvalidOperationException>(() => loaded.DeleteAsync());
+        (await seed.Collection<RevisionedNote>().CountDocumentsAsync(x => x.Id == note.Id)).ShouldBe(1);
+    }
+
+    [TestMethod]
+    public async Task Tracked_delete_accepts_a_matching_alias_and_a_missing_legacy_revision()
+    {
+        using var seed = new DbContext();
+        var current = seed.Attach(new RevisionedNote());
+        var legacy = seed.Attach(new RevisionedNote());
+        await seed.SaveChanges();
+        await seed.Collection<RevisionedNote>().UpdateOneAsync(x => x.Id == legacy.Id, Builders<RevisionedNote>.Update.Unset("rev"));
+        using var writer = new DbContext();
+        foreach (var id in new[] { current.Id, legacy.Id })
+        {
+            var loaded = writer.Query<RevisionedNote>().Single(x => x.Id == id);
+            (await loaded.DeleteAsync()).ShouldBe(1);
+            await writer.SaveChanges();
+            (await seed.Collection<RevisionedNote>().CountDocumentsAsync(x => x.Id == id)).ShouldBe(0);
+        }
+    }
+
+    [TestMethod]
     public async Task Deleting_a_tracked_document_prevents_resurrection_and_rolls_back_prior_writes()
     {
         using var context = new DbContext();
@@ -389,6 +467,7 @@ public class TestRevisionedSave
         candidate.Configure = save => save.AddUpdateFilter(Builders<GuardedNote>.Filter.Eq(x => x.Stage, 2));
         var error = await Should.ThrowAsync<MongoWriteException>(() => other.SaveChanges());
         error.WriteError.Code.ShouldBe(11000);
+        error.GetTrackedEntityType().ShouldBe(typeof(GuardedNote));
         candidate.ModifiedOn.ShouldBe(default);
         (await owner.Collection<GuardedNote>().Find(x => x.Id == original.Id).SingleAsync()).Name.ShouldBe("original");
     }
@@ -481,6 +560,7 @@ public class TestRevisionedSave
         var duplicate = second.Attach(new RevisionedNote { Id = original.Id, Name = "duplicate" });
         var error = await Should.ThrowAsync<MongoWriteException>(() => second.SaveChanges());
         error.WriteError.Code.ShouldBe(11000);
+        error.GetTrackedEntityType().ShouldBe(typeof(RevisionedNote));
         duplicate.Revision.ShouldBe("");
         duplicate.ModifiedOn.ShouldBe(default);
         var stored = await first.Collection<RevisionedNote>().Find(x => x.Id == original.Id).SingleAsync();

@@ -28,6 +28,7 @@ mutation editTenant($request: EditTenantRequest!) {
 
 query tenantPermissionOptions($code: String) {
   tenantPermissionOptions(code: $code) {
+    tenantName
     availablePermissions
     allowedPermissions
     version

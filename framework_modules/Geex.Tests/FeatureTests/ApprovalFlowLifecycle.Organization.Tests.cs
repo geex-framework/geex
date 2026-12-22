@@ -19,6 +19,56 @@ public sealed class FixedOrgRecord : Entity<FixedOrgRecord>, ITenantFilteredEnti
 
 public sealed partial class ApprovalFlowLifecycleTests
 {
+    [Theory]
+    [InlineData(true, true)]
+    [InlineData(true, false)]
+    [InlineData(false, true)]
+    [InlineData(false, false)]
+    public async Task Reused_code_cannot_redirect_an_approval_selection_made_before_the_request(bool template, bool alsoInReplacement)
+    {
+        var code = "selected_" + ObjectId.GenerateNewId();
+        using var setup = RootService.CreateScope();
+        var work = setup.ServiceProvider.GetRequiredService<IUnitOfWork>();
+        var original = await work.Request(CreateOrgRequest.New(code, "销售一部", OrgTypeEnum.Default));
+        var selected = new OrganizationReference(original.Id, code);
+        var owner = work.Create(new CreateUserRequest { Username = code, Password = "Password123!", Organizations = [selected] });
+        await work.SaveChanges();
+
+        original.SetCode(code + "_renamed");
+        await work.SaveChanges();
+        var replacement = await work.Request(CreateOrgRequest.New(code, "销售二部", OrgTypeEnum.Default));
+        if (alsoInReplacement) owner.AssignOrgs(original.Code, replacement.Code);
+        await work.SaveChanges();
+
+        using var editing = RootService.CreateScope();
+        var pending = editing.ServiceProvider.GetRequiredService<IUnitOfWork>();
+        var actor = (CurrentUser)editing.ServiceProvider.GetRequiredService<ICurrentUser>();
+        using var writer = actor.Change(owner.Id);
+        actor._claimsIdentity = new(owner.OrgCodes.Select(x => new System.Security.Claims.Claim(GeexClaimType._Org, x)), "Test");
+        var error = await Record.ExceptionAsync(async () =>
+        {
+            if (template)
+                pending.Create(new CreateApprovalFlowTemplateRequest
+                {
+                    Name = code, Description = "Review", Organization = selected,
+                    ApprovalFlowNodeTemplates = [new() { Name = "Review", AuditUserId = owner.Id }]
+                });
+            else
+                pending.Create(new CreateApprovalFlowRequest
+                {
+                    Name = code, Description = "Review", Organization = selected,
+                    Nodes = [new() { Name = "Review", AuditUserId = owner.Id }]
+                });
+            await pending.SaveChanges();
+        });
+        using var read = RootService.CreateScope();
+        var saved = read.ServiceProvider.GetRequiredService<IUnitOfWork>();
+        using var visible = saved.DbContext.DisableDataFilters(typeof(IOrgFilteredEntity));
+        Assert.False(saved.Query<ApprovalFlowTemplate>().Any(x => x.Name == code && x.OrgCode == replacement.Code));
+        Assert.False(saved.Query<ApprovalFlow>().Any(x => x.Name == code && x.OrgCode == replacement.Code));
+        Assert.Equal(GeexExceptionType.Conflict.Value, Assert.IsType<BusinessException>(error).ExceptionCode);
+    }
+
     [Fact]
     public async Task Pending_template_cannot_follow_a_reused_organization_code()
     {
@@ -26,7 +76,7 @@ public sealed partial class ApprovalFlowLifecycleTests
         using var scope = RootService.CreateScope();
         var work = scope.ServiceProvider.GetRequiredService<IUnitOfWork>();
         var original = await work.Request(CreateOrgRequest.New(code, "原组织", OrgTypeEnum.Default));
-        var owner = work.Create(new CreateUserRequest { Username = code, Password = "Password123!", OrgCodes = [code] });
+        var owner = work.Create(new CreateUserRequest { Username = code, Password = "Password123!", Organizations = [new(original.Id, code)] });
         await work.SaveChanges();
         using var editing = RootService.CreateScope();
         var pending = editing.ServiceProvider.GetRequiredService<IUnitOfWork>();
@@ -35,7 +85,7 @@ public sealed partial class ApprovalFlowLifecycleTests
         actor._claimsIdentity = new([new(GeexClaimType._Org, code)], "Test");
         var template = pending.Create(new CreateApprovalFlowTemplateRequest
         {
-            Name = "Review", Description = "Review", OrgCode = code,
+            Name = "Review", Description = "Review", Organization = new(original.Id, code),
             ApprovalFlowNodeTemplates = [new() { Name = "Review", AuditUserId = owner.Id }]
         });
         original.SetCode(code + "_renamed");
@@ -58,18 +108,18 @@ public sealed partial class ApprovalFlowLifecycleTests
         using var scope = RootService.CreateScope();
         var work = scope.ServiceProvider.GetRequiredService<IUnitOfWork>();
         var original = await work.Request(CreateOrgRequest.New(code, "原组织", OrgTypeEnum.Default));
-        var owner = work.Create(new CreateUserRequest { Username = code, Password = "Password123!", OrgCodes = [code] });
+        var owner = work.Create(new CreateUserRequest { Username = code, Password = "Password123!", Organizations = [new(original.Id, code)] });
         var actor = (CurrentUser)scope.ServiceProvider.GetRequiredService<ICurrentUser>();
         using var writer = actor.Change(owner.Id);
         actor._claimsIdentity = new([new(GeexClaimType._Org, code)], "Test");
-        var before = work.Create(Template("改码前"));
+        var before = work.Create(Template("改码前", original.Id));
         var firstFlow = work.Create(before);
         original.SetCode(renamed);
         Assert.Equal(renamed, before.OrgCode);
         Assert.Equal(renamed, firstFlow.OrgCode);
         var replacement = await work.Request(CreateOrgRequest.New(code, "新组织", OrgTypeEnum.Default));
         owner.AssignOrgs(renamed, code);
-        var after = work.Create(Template("改码后"));
+        var after = work.Create(Template("改码后", replacement.Id));
         var secondFlow = work.Create(after);
         Assert.Equal(code, after.OrgCode);
         Assert.Equal(code, secondFlow.OrgCode);
@@ -85,9 +135,9 @@ public sealed partial class ApprovalFlowLifecycleTests
         Assert.Equal(renamed, saved.Query<ApprovalFlow>().Single(x => x.Id == firstFlow.Id).OrgCode);
         Assert.Equal(code, saved.Query<ApprovalFlow>().Single(x => x.Id == secondFlow.Id).OrgCode);
 
-        CreateApprovalFlowTemplateRequest Template(string name) => new()
+        CreateApprovalFlowTemplateRequest Template(string name, string orgId) => new()
         {
-            Name = name, Description = "Review", OrgCode = code,
+            Name = name, Description = "Review", Organization = new(orgId, code),
             ApprovalFlowNodeTemplates = [new() { Name = "Review", AuditUserId = owner.Id }]
         };
     }

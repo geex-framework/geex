@@ -73,14 +73,14 @@ export class PaymentsListPage extends RoutedListComponent<Params, PaymentItem | 
         {
           text: this.I18N.Payments.close,
           acl: this.AppPermission.Payments_admin_processPayments,
-          iif: item => item.status === "Pending" || item.status === "Paying",
+          iif: item => !item.managedByOrder && (item.status === "Pending" || item.status === "Paying"),
           pop: { title: this.I18N.Payments.confirmClose },
           click: item => this.runPaymentAction("closePayment", item),
         },
         {
           text: this.I18N.Payments.revoke,
           acl: this.AppPermission.Payments_admin_processPayments,
-          iif: item => item.status === "Pending" || item.status === "Paying",
+          iif: item => !item.managedByOrder && (item.status === "Pending" || item.status === "Paying"),
           pop: { title: this.I18N.Payments.confirmRevoke },
           click: item => this.runPaymentAction("revokePayment", item),
         },
@@ -236,6 +236,7 @@ export class PaymentsListPage extends RoutedListComponent<Params, PaymentItem | 
   }
 
   async runPaymentAction(action: "closePayment" | "revokePayment" | "syncPayment" | "confirmPaymentReview", item: PaymentItem): Promise<void> {
+    if (item.managedByOrder && (action === "closePayment" || action === "revokePayment")) return;
     const { id, clientSn } = item;
     const permission = action === "confirmPaymentReview"
       ? this.AppPermission.Payments_mutation_confirmPaymentReview

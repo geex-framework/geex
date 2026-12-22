@@ -7,13 +7,17 @@ import {
 
 import { SharedModule } from "@/shared/shared.module";
 import { ResetUserPasswordModalComponent } from "../../components/modals/reset-user-password-modal.component";
+import type { Org } from "@geexcode/geex-extensions-identity";
 import { AppPermission, type CreateUserRequest, type EditUserRequest, OrgTypeEnum } from "@/gql";
 import { userById, createUser, editUser, userHandoverItems, type userHandoverItemsResult } from "../../graphql/user.operations.gql";
 import { GeexUploadWidgetSchema } from "@/modules/blob-storage/widgets/upload";
 import { OrgTreeSelectWidgetSchema } from "@/modules/identity/widgets/org-tree";
 import type { RoleTransferWidgetSchema } from "@/modules/identity/widgets/role-transfer.widget";
 
-type UserForm = Omit<Partial<CreateUserRequest>, "avatarFileId"> & { avatarFileId?: string | string[] | null };
+type UserForm = Omit<Partial<CreateUserRequest>, "avatarFileId" | "organizations"> & {
+  avatarFileId?: string | string[] | null;
+  orgCodes?: string[];
+};
 
 type UserFields = { fields: ReturnType<typeof editableUserFields> };
 
@@ -44,6 +48,7 @@ export class UserEditPage extends RoutedEditComponent<{ id?: string }, { id: str
     id: { position: "pathParams" },
   };
   private tenantCode?: string | null;
+  private organizationOptions: Org[] = [];
   private readonly sameTenant = (item: { tenantCode?: string | null }) =>
     (item.tenantCode ?? "") === (this.tenantCode ?? "");
 
@@ -57,6 +62,11 @@ export class UserEditPage extends RoutedEditComponent<{ id?: string }, { id: str
     this.entityForm = undefined;
     this.createOrEditRequest.set(undefined);
     this.handover.set(undefined);
+    return this.loadForm(params);
+  }
+
+  private async loadForm(params: { id?: string }) {
+    const id = this.id();
     if (id) {
       const res = await this.apollo
         .query({
@@ -73,6 +83,13 @@ export class UserEditPage extends RoutedEditComponent<{ id?: string }, { id: str
       if (!items.length) return this.close();
       const entity = items[0];
       if (entity?.id !== id) throw new Error("Unexpected user detail");
+      const assignmentsChanged = () => entity.orgs?.some(selected =>
+        !geex.identity.orgs().some(org => org.id === selected.id && org.code === selected.code));
+      if (assignmentsChanged()) {
+        await geex.identity.init(true);
+        if (params !== this.params()) return;
+        if (assignmentsChanged()) throw new Error("User organizations changed while loading");
+      }
       this.tenantCode = entity.tenantCode;
       this.showUser(entity.id, entity.username, {
         isEnable: entity.isEnable,
@@ -96,6 +113,8 @@ export class UserEditPage extends RoutedEditComponent<{ id?: string }, { id: str
         username: undefined,
       });
     }
+    // Keep the identity of the options shown to this editor even if another tab refreshes the tree.
+    this.organizationOptions = geex.identity.orgs().filter(this.sameTenant).map(org => ({ ...org }));
     const form = this.fb.build({
       fields: new FormControl(editableUserFields(this.createOrEditRequest()!), { nonNullable: true }),
     });
@@ -169,12 +188,14 @@ export class UserEditPage extends RoutedEditComponent<{ id?: string }, { id: str
         },
         orgCodes: {
           type: "string",
+          default: [],
           title: t.schemaOrgCodes,
           ui: {
             widget: "org-tree-select",
             multiple: true,
             checkable: true,
             orgType: [OrgTypeEnum.Default],
+            options: () => this.organizationOptions,
             filter: this.sameTenant,
           } as OrgTreeSelectWidgetSchema,
         },
@@ -225,17 +246,34 @@ export class UserEditPage extends RoutedEditComponent<{ id?: string }, { id: str
     return this.can(AppPermission.identity_query_users) && this.can(AppPermission.identity_mutation_editUser);
   }
 
+  private async refreshAssignments(form: GeexTypedFormGroup<UserFields>): Promise<false> {
+    if (form !== this.entityForm || !await this.mutation.confirmRefresh()) return false;
+    try {
+      await geex.identity.init(true);
+      if (form === this.entityForm) await this.loadForm(this.params());
+    } catch {
+      this.msgSrv.error(this.I18N.Geex.editLoadFailed);
+    }
+    return false;
+  }
+
   readonly save = async (form: GeexTypedFormGroup<UserFields>): Promise<boolean> => {
     const sf = this.sf;
     if (!sf?.validator() || !sf.valid) return false;
     const id = this.id();
     const value: UserForm = sf.value;
     form.controls.fields.setValue(editableUserFields(value));
-    const fields: Partial<UserFields["fields"]> = id
+    const changed: Partial<UserFields["fields"]> = id
       ? form.getChanges(input => input.fields)
       : { ...form.value.fields };
-    if (!this.can(AppPermission.identity_mutation_assignOrgs)) delete fields.orgCodes;
-    if (!this.can(AppPermission.identity_mutation_assignRoles)) delete fields.roleIds;
+    const { orgCodes, ...other } = changed;
+    if (!this.can(AppPermission.identity_mutation_assignRoles)) delete other.roleIds;
+    const fields: typeof other & Pick<CreateUserRequest, "organizations"> = other;
+    if (orgCodes && this.can(AppPermission.identity_mutation_assignOrgs)) {
+      const ids = new Map(this.organizationOptions.map(org => [org.code, org.id]));
+      if (orgCodes.some(code => !ids.has(code))) return this.refreshAssignments(form);
+      fields.organizations = orgCodes.map(code => ({ id: ids.get(code)!, code }));
+    }
     if (id) {
       if (!this.canEditRecord) return false;
       if (!Object.keys(fields).length) {
@@ -243,13 +281,14 @@ export class UserEditPage extends RoutedEditComponent<{ id?: string }, { id: str
         return false;
       }
       const request: EditUserRequest = { id, ...fields };
-      if (!await this.mutation.run(editUser, { request }, data => data.editUser?.id === id)) return false;
+      if (!await this.mutation.run(editUser, { request }, data => data.editUser?.id === id))
+        return fields.organizations && this.mutation.conflicted ? this.refreshAssignments(form) : false;
       this.msgSrv.success(this.I18N.Identity.user.updateSuccess);
     } else {
       if (!this.can(AppPermission.identity_mutation_createUser) || !value.username || !value.password) return false;
       const request: CreateUserRequest = { ...fields, username: value.username, password: passwordDigest(value.password) };
       const result = await this.mutation.run(createUser, { request }, data => !!data.createUser?.id);
-      if (!result) return false;
+      if (!result) return fields.organizations?.length && this.mutation.conflicted ? this.refreshAssignments(form) : false;
       if (form !== this.entityForm || this.sf !== sf) return true;
       const id = result.createUser.id;
       sf.setValue("/password", undefined);

@@ -55,7 +55,7 @@ public class AuthorizationChangesTests(TestApplicationFactory factory) : TestsBa
         if (conflict is MongoCommandException command) command.Code.ShouldBe(112);
         else
         {
-            conflict.ShouldBeAssignableTo<MongoBulkWriteException<Role>>().WriteErrors.Single().Category
+            conflict.ShouldBeOfType<MongoWriteException>().WriteError.Category
                 .ShouldBe(ServerErrorCategory.DuplicateKey);
             error.Message.ShouldContain("角色编码");
         }
@@ -81,6 +81,39 @@ public class AuthorizationChangesTests(TestApplicationFactory factory) : TestsBa
         });
         await work.SaveChanges();
         return (role.Id, user.Id, name);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task Concurrent_replacement_of_host_permissions_cannot_merge_disjoint_grants(bool role)
+    {
+        var (roleId, userId, _) = await CreateMember();
+        var subject = role ? roleId : userId;
+        AuthorizeRequest Request(AppPermission grant) => new()
+        {
+            Target = subject, AuthorizeTargetType = role ? AuthorizeTargetType.Role : AuthorizeTargetType.User,
+            AllowedPermissions = [grant]
+        };
+
+        using var first = RootService.CreateScope();
+        using var second = RootService.CreateScope();
+        var winner = first.ServiceProvider.GetRequiredService<IUnitOfWork>();
+        var competing = second.ServiceProvider.GetRequiredService<IUnitOfWork>();
+        competing.DbContext.Session.StartTransaction();
+        await competing.Request(Request(QueryRoles));
+        await winner.Request(Request(QueryUsers));
+        await winner.SaveChanges();
+        var error = await Record.ExceptionAsync(() => competing.SaveChanges());
+
+        using var read = RootService.CreateScope();
+        var rules = read.ServiceProvider.GetRequiredService<IUnitOfWork>().DbContext.Collection<CasbinRule>();
+        var saved = await rules.Find(rule => rule.PType == "p" && rule.V0 == subject).ToListAsync();
+        saved.Select(rule => $"{rule.V1}_{rule.V2}_{rule.V3}").ShouldBe([QueryUsers.Value]);
+        error.ShouldNotBeNull();
+        var executor = await RootService.GetRequiredService<IRequestExecutorResolver>().GetRequestExecutorAsync();
+        var handler = executor.Services.GetRequiredService<IErrorHandler>();
+        handler.Handle(handler.CreateUnexpectedError(error).Build()).Code.ShouldBe(GeexExceptionType.Conflict.Value);
     }
 
     [Fact]
@@ -398,7 +431,7 @@ public class AuthorizationChangesTests(TestApplicationFactory factory) : TestsBa
         await Denied("""updateOrg(request: { id: "org", name: "changed" }) { id }""");
         await Denied($$"""updateRole(request: { id: "{{roleId}}", name: "changed" }) { id }""");
         await Denied($$"""assignRoles(request: { roles: ["admin"], userIds: ["{{userId}}"] })""");
-        await Denied($$"""assignOrgs(request: { userOrgsMap: [{ userId: "{{userId}}", orgCodes: ["root"] }] })""");
+        await Denied($$"""assignOrgs(request: { userOrgsMap: [{ userId: "{{userId}}", organizations: [{ id: "original", code: "root" }] }] })""");
         await Denied($$"""copyRole(request: { fromRoleCode: "{{username}}", toRoleCode: "copied" }) { id }""");
         await Denied($$"""setRoleDefault(request: { roleId: "{{roleId}}" })""");
         await Denied($$"""resetUserPassword(request: { userId: "{{userId}}", password: "denied" }) { id }""");
@@ -406,7 +439,7 @@ public class AuthorizationChangesTests(TestApplicationFactory factory) : TestsBa
         await Denied("""moveOrg(request: { id: "org", newParentOrgCode: "root" })""");
         await Denied("fixUserOrg");
         await Denied("""setTenantAvailability(request: { code: "default", isEnabled: false })""");
-        await Denied($$"""changeOrganizationMembers(request: { orgCode: "root", userIds: ["{{userId}}"], add: true })""");
+        await Denied($$"""changeOrganizationMembers(request: { organization: { id: "original", code: "root" }, userIds: ["{{userId}}"], add: true })""");
         await Denied($$"""transferOrganizationMembers(request: { sourceOrgId: "a", targetOrgId: "b", sourceOrgCode: "root", targetOrgCode: "target", userIds: ["{{userId}}"] })""");
     }
 
@@ -546,7 +579,7 @@ public class AuthorizationChangesTests(TestApplicationFactory factory) : TestsBa
             userId = (work.Create(new CreateUserRequest
             {
                 Username = "member" + suffix, Password = "Member-1!",
-                RoleIds = roles ? [second] : [], OrgCodes = roles ? [] : [two]
+                RoleIds = roles ? [second] : [], Organizations = roles ? [] : [new(second, two)]
             })).Id;
             await work.SaveChanges();
         }
@@ -618,11 +651,11 @@ public class AuthorizationChangesTests(TestApplicationFactory factory) : TestsBa
     [InlineData("mutation { setRoleDefault(request: { roleId: \"ROLE\" }) }")]
     [InlineData("mutation { copyRole(request: { fromRoleCode: \"NAME\", toRoleCode: \"target\" }) { id } }")]
     [InlineData("mutation { assignRoles(request: { userIds: [\"ID\"], roles: [] }) }")]
-    [InlineData("mutation { assignOrgs(request: { userOrgsMap: [{ userId: \"ID\", orgCodes: [] }] }) }")]
+    [InlineData("mutation { assignOrgs(request: { userOrgsMap: [{ userId: \"ID\", organizations: [] }] }) }")]
     [InlineData("mutation { resetUserPassword(request: { userId: \"ID\", password: \"test-1!\" }) { id } }")]
     [InlineData("mutation { deleteUser(ids: [\"ID\"]) }")]
     [InlineData("mutation { importUsers(request: { rows: [] }) { createdCount } }")]
-    [InlineData("query { previewUserImport(request: { rows: [] }) { createdCount } }")]
+    [InlineData("query { previewUserImport(request: { rows: [] }) { errors { message } } }")]
     public async Task UngrantedIdentityOperationIsRejectedBeforeReadingOrChangingData(string operation)
     {
         var (role, id, name) = await CreateMember();
@@ -672,25 +705,30 @@ public class AuthorizationChangesTests(TestApplicationFactory factory) : TestsBa
         var (_, actor, name) = await CreateMember();
         var (roleId, _, roleCode) = await CreateMember();
         var code = "org" + ObjectId.GenerateNewId();
+        string orgId;
         using (var seed = RootService.CreateScope())
         {
             var work = seed.ServiceProvider.GetRequiredService<IUnitOfWork>();
-            work.Attach(new Org(code, code));
+            orgId = work.Attach(new Org(code, code)).Id;
             await work.SaveChanges();
         }
 
         var username = "new" + ObjectId.GenerateNewId();
         var password = "Initial123!".ToMd5();
-        var orgCodes = new[] { code };
+        var organizations = new[] { new { id = orgId, code } };
+        var rows = new[] { new { rowNumber = 2, username, password, orgCodes = new[] { code }, roleCodes = new[] { roleCode } } };
         var create = field == "createUser";
         var preview = field == "previewUserImport";
         var basic = create ? IdentityPermission.UserPermission.Create : IdentityPermission.UserPermission.Import;
         var operation = create
             ? "mutation($request: CreateUserRequest!) { createUser(request: $request) { id } }"
-            : (preview ? "query" : "mutation") + "($request: ImportUsersRequest!) { " + field + "(request: $request) { createdCount errors { message } } }";
+            : preview
+                ? "query($request: PreviewUserImportRequest!) { previewUserImport(request: $request) { errors { message } } }"
+                : "mutation($request: ImportUsersRequest!) { importUsers(request: $request) { createdCount errors { message } } }";
         object request = create
-            ? new { username, password, orgCodes, roleIds = new[] { roleId } }
-            : new { rows = new[] { new { rowNumber = 2, username, password, orgCodes, roleCodes = new[] { roleCode } } } };
+            ? new { username, password, organizations, roleIds = new[] { roleId } }
+            : preview ? new { rows }
+            : new { rows, references = new { organizations, roles = new[] { new { id = roleId, code = roleCode } } } };
         using var member = UserClient(name);
         foreach (var single in new[] { IdentityPermission.UserPermission.AssignOrgs, IdentityPermission.UserPermission.AssignRoles })
         {
@@ -747,7 +785,7 @@ public class AuthorizationChangesTests(TestApplicationFactory factory) : TestsBa
         await member.PostGqlRequest(edit, new { request = new { id = target, nickname = "可编辑" } });
         foreach (var request in new object[] {
             new { id = target, roleIds = Array.Empty<string>() },
-            new { id = target, orgCodes = Array.Empty<string>() },
+            new { id = target, organizations = Array.Empty<object>() },
             new { id = GeexConstants.SuperAdminId, nickname = "不可见" }
         })
         {

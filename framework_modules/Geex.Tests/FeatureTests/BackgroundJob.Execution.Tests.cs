@@ -356,7 +356,6 @@ public class BackgroundJobExecutionTests(TestApplicationFactory factory) : Tests
     public async Task SavedDeliveriesAndBodyBecomeVisibleTogetherAfterRemoval(bool deleteMessage, bool commit, bool supportsTransaction)
     {
         var work = ScopedService.GetRequiredService<IUnitOfWork>();
-        work.DbContext.SupportTransaction = supportsTransaction;
         var message = await work.Request(new CreateMessageRequest { Text = "Recall", Severity = MessageSeverityType.Info });
         var recipient = ObjectId.GenerateNewId().ToString();
         var other = ObjectId.GenerateNewId().ToString();
@@ -373,6 +372,14 @@ public class BackgroundJobExecutionTests(TestApplicationFactory factory) : Tests
         }
 
         ReadSaved().ShouldBe((true, true, true));
+        work.DbContext.SupportTransaction = supportsTransaction;
+        if (deleteMessage && !supportsTransaction)
+        {
+            await Should.ThrowAsync<InvalidOperationException>(() => work.Request(new DeleteMessageRequest(message.Id)));
+            if (commit) await work.SaveChanges();
+            ReadSaved().ShouldBe((true, true, true));
+            return;
+        }
         if (deleteMessage)
             (await work.Request(new DeleteMessageRequest(message.Id))).ShouldBeTrue();
         else

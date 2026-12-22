@@ -4,11 +4,14 @@ using System.Text.Json.Nodes;
 using System.Threading;
 using System.Threading.Tasks;
 using Geex.Storage;
+using HotChocolate;
+using MongoDB.Bson.Serialization.Attributes;
+using MongoDB.Entities;
 
 namespace Geex.Extensions.Settings.Core;
 
 [DebuggerDisplay("{Name}")]
-public partial class Setting : Entity<Setting>, ISetting
+public partial class Setting : Entity<Setting>, ISetting, IRevisioned
 {
     private Setting(SettingDefinition name, SettingScopeEnumeration scope, string? scopedKey)
     {
@@ -22,6 +25,13 @@ public partial class Setting : Entity<Setting>, ISetting
     public SettingScopeEnumeration Scope { get; private set; }
     public string? ScopedKey { get; private set; }
     public JsonNode? Value { get => field?.DeepClone(); private set; }
+
+    [GraphQLIgnore]
+    public string Revision { get; set => field = value ?? ""; } = "";
+
+    // 空字符串只代表尚无覆盖. 旧记录在首次写入版本前使用其唯一 ID.
+    [BsonIgnore, GraphQLIgnore]
+    public string OverrideRevision => string.IsNullOrEmpty(Revision) ? Id ?? "" : Revision;
 
     internal static Setting FromDefault(SettingDefinition definition, SettingScopeEnumeration scope, string? key)
         => new(definition, scope, key) { Value = definition.DefaultValue };

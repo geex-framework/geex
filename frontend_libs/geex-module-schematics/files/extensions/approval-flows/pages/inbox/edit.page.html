@@ -37,9 +37,9 @@
         </div>
       </div>
 
-      <app-approval-flow-nodes-editor [nodes]="nodes" mode="runtime" />
+      <app-approval-flow-nodes-editor [nodes]="nodes" [orgCode]="flow?.orgCode" mode="runtime" />
     </form>
   } @else if (loadState() === 'failed') {
-    <nz-alert nzType="error" nzShowIcon [nzMessage]="I18N.ApprovalFlows.loadFailed" />
+    <geex-edit-load-error [showBack]="false" (retry)="onRouted(params())" />
   }
 </edit-page-layout>

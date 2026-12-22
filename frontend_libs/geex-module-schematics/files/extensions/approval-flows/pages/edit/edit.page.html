@@ -16,11 +16,7 @@
           <nz-form-item>
             <nz-form-label>{{ I18N.ApprovalFlows.orgCode }}</nz-form-label>
             <nz-form-control>
-              <nz-tree-select
-                [formControl]="form.controls.orgCodes"
-                org-tree-select-picker
-                [nzPlaceHolder]="I18N.Identity.widget.selectOrg"
-              ></nz-tree-select>
+              <app-org-tree-select mode="reference" [formControl]="form.controls.organization" />
             </nz-form-control>
           </nz-form-item>
         </div>
@@ -48,9 +44,9 @@
       <p>{{ I18N.ApprovalFlows.form.help }}</p>
       <approval-field-editor [flow]="true" [value]="form.controls.formFields.value"
         (valueChange)="form.controls.formFields.setValue($event); form.markAsDirty()" />
-      <app-approval-flow-nodes-editor [nodes]="nodes" mode="template" />
+      <app-approval-flow-nodes-editor [nodes]="nodes" [orgCode]="form.controls.organization.value?.code" mode="template" />
     </form>
   } @else if (loadState() === 'failed') {
-    <nz-alert nzType="error" nzShowIcon [nzMessage]="I18N.ApprovalFlows.loadFailed" />
+    <geex-edit-load-error [showBack]="false" (retry)="onRouted(params())" />
   }
 </edit-page-layout>

@@ -62,7 +62,7 @@ namespace Geex.Extensions.MultiTenant.Core.Handlers
                 Nickname = initialization.AdminUsername.Trim(),
                 Password = initialization.Password,
                 RoleIds = [role.Id],
-                OrgCodes = [org.Code]
+                Organizations = [new(org.Id, org.Code)]
             });
             return tenant;
         }
@@ -70,6 +70,10 @@ namespace Geex.Extensions.MultiTenant.Core.Handlers
         /// <inheritdoc />
         public async Task<ITenant> Handle(EditTenantRequest request, CancellationToken cancellationToken)
         {
+            if (!request.Name.HasValue && !request.PermissionLimit.HasValue)
+                throw new BusinessException(GeexExceptionType.ValidationFailed, message: "请提供要修改的租户名称或权限配置.");
+            if (request.Name.HasValue && string.IsNullOrWhiteSpace(request.Name.Value))
+                throw new BusinessException(GeexExceptionType.ValidationFailed, message: "请填写租户名称.");
             if (request.PermissionLimit.HasValue)
             {
                 await Uow.RequirePermission(MultiTenantPermission.TenantPermission.Edit);
@@ -86,7 +90,7 @@ namespace Geex.Extensions.MultiTenant.Core.Handlers
                 var change = request.PermissionLimit.Value!;
                 var current = TenantPermissionEditor.Read(Uow, tenant);
                 if (change.Version != current.Version)
-                    throw new BusinessException(GeexExceptionType.ValidationFailed, message: "租户权限或内置角色已变更, 请刷新后重试.");
+                    throw new BusinessException(GeexExceptionType.Conflict, message: "租户权限或内置角色已变更, 请刷新后重试.");
                 using var scope = Uow.GetCurrentTenant()!.Change(tenant.Code);
                 var existing = Uow.Query<Role>().InTenant(tenant.Code).ToList();
                 var (admin, _) = Role.EnsureBuiltIns(Uow, existing);
@@ -94,7 +98,7 @@ namespace Geex.Extensions.MultiTenant.Core.Handlers
                 tenant.SetPermissionLimit(change);
                 await Uow.GetEnforcer().ApplyTenantLimit(tenant, admin.Id, before, cancellationToken);
             }
-            tenant.Name = request.Name;
+            if (request.Name.HasValue) tenant.Name = request.Name.Value!;
             return tenant;
         }
 

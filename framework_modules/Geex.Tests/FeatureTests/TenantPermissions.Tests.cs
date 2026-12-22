@@ -30,7 +30,7 @@ public class TenantPermissionsTests(TestApplicationFactory factory) : TestsBase(
     private const string Options = """
         query($code: String) {
           tenantPermissionOptions(code: $code) {
-            version requiresConfirmation availablePermissions allowedPermissions
+            version tenantName requiresConfirmation availablePermissions allowedPermissions
             roles { code name isStatic isEnabled memberCount }
           }
         }
@@ -128,6 +128,7 @@ public class TenantPermissionsTests(TestApplicationFactory factory) : TestsBase(
         narrowed["allowedPermissions"].Deserialize<string[]>().ShouldBe([Roles.Value]);
         var stale = await Save(original, [], true);
         stale["errors"]![0]!["message"]!.ToString().ShouldContain("刷新");
+        stale["errors"]![0]!["extensions"]!["code"]!.ToString().ShouldBe(GeexExceptionType.Conflict.Value);
         await Save(narrowed, [Roles.Value, Users.Value]);
         var restored = await Owners();
         restored.ShouldBe([admin]);
@@ -136,6 +137,26 @@ public class TenantPermissionsTests(TestApplicationFactory factory) : TestsBase(
         enforcer.Enforce(GeexConstants.SuperAdminId, Manage).ShouldBeTrue();
         await TestExtensions.WriteBusinessEvidence(nameof(RevocationDeletesAllDirectSourcesAndReopeningOnlyGrantsAdmin),
             new { _code, admin, member, role, disabled, before, removed, restored });
+    }
+
+    [Fact]
+    public async Task Permission_only_edit_keeps_a_rename_committed_since_the_tenant_list_loaded()
+    {
+        await CreateMembers();
+        using var host = SuperAdminClient;
+        await host.PostGqlRequest(Edit, new { request = new { code = _code, name = "Renamed" } });
+        var preview = await ReadOptions();
+        var limit = new { version = preview["version"]!.GetValue<string>(), allowedPermissions = new[] { Users.Value } };
+        var (result, _) = await host.PostGqlRequest(Edit, new { request = new { code = _code, permissionLimit = limit } });
+        result["data"]!["editTenant"]!["name"]!.GetValue<string>().ShouldBe("Renamed");
+        var current = await ReadOptions();
+        current["allowedPermissions"].Deserialize<string[]>().ShouldBe([Users.Value]);
+        current["tenantName"]!.GetValue<string>().ShouldBe("Renamed");
+        foreach (object request in new object[] { new { code = _code }, new { code = _code, name = (string?)null } })
+        {
+            var (invalid, _) = await host.PostGqlRequest(Edit, new { request }, ignoreError: true);
+            invalid["errors"].ShouldNotBeNull();
+        }
     }
 
     [Fact]
@@ -258,6 +279,7 @@ public class TenantPermissionsTests(TestApplicationFactory factory) : TestsBase(
             Builders<User>.Update.AddToSet(u => u.RoleIds, admin));
         var rejected = await Save(stale, catalog, true);
         rejected["errors"]![0]!["message"]!.ToString().ShouldContain("刷新");
+        rejected["errors"]![0]!["extensions"]!["code"]!.ToString().ShouldBe(GeexExceptionType.Conflict.Value);
         var actual = await ReadOptions();
         actual["roles"]![0]!["memberCount"]!.GetValue<int>().ShouldBe(2);
         await Save(actual, catalog);

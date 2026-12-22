@@ -1,5 +1,6 @@
 import { escape } from "lodash-es";
 import { NzModalState, type NzModalRef, type NzModalService } from "ng-zorro-antd/modal";
+import { firstValueFrom } from "rxjs";
 import type { GeexI18n } from "../tokens";
 
 export const formOptions = {
@@ -8,6 +9,8 @@ export const formOptions = {
   modalOptions: {
     nzClassName: "geex-form-modal",
     nzCentered: true,
+    // Preserve the field chosen by the user while the dialog is animating in.
+    nzAutofocus: null,
     nzMaskClosable: false,
     nzClosable: true,
     nzBodyStyle: { padding: "16px" },
@@ -28,18 +31,17 @@ export async function submitModalForm(dialog: NzModalRef, submit: () => Promise<
   }
 }
 
-export function confirmDiscard(modal: NzModalService, labels: GeexI18n["Geex"]["editDraft"], page: string, title?: string) {
-  return new Promise<boolean>(resolve => {
-    modal.confirm({
-      nzTitle: escape(title ?? labels.unsavedTitle.replaceAll("{page}", () => page)),
-      nzContent: labels.discardWarning,
-      nzCancelText: labels.keepEditing,
-      nzOkText: labels.discardChanges,
-      nzOkDanger: true,
-      nzCentered: true,
-      nzAutofocus: "cancel",
-      nzOnOk: () => resolve(true),
-      nzOnCancel: () => resolve(false),
-    });
+export async function confirmDiscard(modal: NzModalService, labels: GeexI18n["Geex"]["editDraft"], page: string, title?: string): Promise<boolean> {
+  const dialog = modal.confirm({
+    nzTitle: escape(title ?? labels.unsavedTitle.replaceAll("{page}", () => page)),
+    nzContent: labels.discardWarning,
+    nzCancelText: labels.keepEditing,
+    nzOkText: labels.discardChanges,
+    nzOkDanger: true,
+    nzCentered: true,
+    nzAutofocus: "cancel",
+    nzOnOk: () => true,
   });
+  // Wait for the prompt to return focus before removing the underlying form.
+  return (await firstValueFrom(dialog.afterClose, { defaultValue: undefined })) === true;
 }

@@ -22,6 +22,9 @@ public partial class ApprovalFlowNode : Entity<ApprovalFlowNode>, IRevisioned
     protected ApprovalFlowNode()
     {
         ConfigLazyQuery(x => x.ChatLogs, nodeLog => nodeLog.ApprovalFlowNodeId == Id, nodes => nodeLog => nodes.SelectList(x => x.Id).Contains(nodeLog.ApprovalFlowNodeId));
+        ConfigLazyQuery(x => x.RejectionLogs,
+            log => log.ApprovalFlowNodeId == Id && log.LogType == ApprovalFlowNodeLogType.Reject,
+            nodes => log => nodes.SelectList(x => x.Id).Contains(log.ApprovalFlowNodeId) && log.LogType == ApprovalFlowNodeLogType.Reject);
         ConfigLazyQuery(x => x.AuditUser, user => user.Id == AuditUserId, nodes => user => nodes.SelectList(x => x.AuditUserId).Contains(user.Id));
         ConfigLazyQuery(x => x.ConsultUser, user => user.Id == ConsultUserId, nodes => user => nodes.SelectList(x => x.ConsultUserId).Contains(user.Id));
         ConfigLazyQuery(x => x.ApprovalFlow, user => user.Id == ApprovalFlowId, nodes => approvalFlow => nodes.SelectList(x => x.ApprovalFlowId).Contains(approvalFlow.Id));
@@ -107,6 +110,12 @@ public partial class ApprovalFlowNode : Entity<ApprovalFlowNode>, IRevisioned
     public Lazy<IUser> AuditUser => LazyQuery(() => AuditUser);
 
     public IQueryable<ApprovalFlowNodeLog> ChatLogs => LazyQuery(() => ChatLogs);
+    internal IQueryable<ApprovalFlowNodeLog> RejectionLogs => LazyQuery(() => RejectionLogs);
+
+    // A repeated earlier step keeps its approval in history. Its rejection log identifies the superseded decision.
+    [AutoBatchLoadDependsOn(nameof(RejectionLogs))]
+    public bool IsEffective => (NodeStatus & (ApprovalFlowNodeStatus.Transferred | ApprovalFlowNodeStatus.Rejected)) == 0
+        && (!NodeStatus.HasFlag(ApprovalFlowNodeStatus.Approved) || RejectionLogs.ToList().Count == 0);
 
     public Lazy<IUser> ConsultUser => LazyQuery(() => ConsultUser);
 
@@ -189,8 +198,7 @@ public partial class ApprovalFlowNode : Entity<ApprovalFlowNode>, IRevisioned
         }
         flow.ActiveIndex = Index + 1;
         await flow.ActiveNode!.Start();
-        retry.RemoveAt(retry.Count - 1);
-        this.AddDomainEvent(new ApprovalFlowNodeBulkRejectedEvent(this, retry));
+        this.AddDomainEvent(new ApprovalFlowNodeRejectedEvent(this, retry));
     }
 
     public async Task CarbonCopy(string userId)

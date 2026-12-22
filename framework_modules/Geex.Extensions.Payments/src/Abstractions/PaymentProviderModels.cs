@@ -13,6 +13,8 @@ public class PaymentPrepayResult
 
 public class PaymentQueryResult
 {
+    /// <summary>本次查单明确确认尚未扣款, 允许到期任务向渠道申请关闭.</summary>
+    public bool CanCancel { get; init; }
     public PaymentStatusEnum Status { get; set; } = PaymentStatusEnum.Pending;
     public string? TransactionId { get; set; }
     public string? TradeNo { get; set; }

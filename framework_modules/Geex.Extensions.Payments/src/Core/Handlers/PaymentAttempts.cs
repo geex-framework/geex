@@ -32,7 +32,7 @@ internal sealed class PaymentAttempts(IUnitOfWork caller)
         {
             [] => null,
             [var attempt] => attempt,
-            _ => throw new BusinessException(GeexExceptionType.OnPurpose, message: $"当前租户的{kind}请求号重复, 请核对历史交易记录."),
+            _ => throw new BusinessException(GeexExceptionType.ValidationFailed, message: $"当前租户的{kind}请求号重复, 请核对历史交易记录."),
         };
 
     internal static PaymentRefund? FindRefund(IUnitOfWork work, string? tenant, string requestNo)
@@ -51,6 +51,7 @@ internal sealed class PaymentAttempts(IUnitOfWork caller)
             }
             var payment = new Payment(request, $"PAY{ObjectId.GenerateNewId()}", options);
             payment.Provider.ValidateChannelAmount(payment.Amount);
+            PaymentOrders.Register(work, payment, request);
             var provider = await resolve(payment.Provider).PreparePaymentAsync(request, token);
             return (work.Attach(payment), provider);
         }, token);
@@ -83,9 +84,10 @@ internal sealed class PaymentAttempts(IUnitOfWork caller)
                 return new RefundAttempt.Existing(existing);
             }
             ValidateRequestNo(request.RefundRequestNo, 20);
+            PaymentOrders.ValidateRefund(work, payment, request);
             var tracked = caller.DbContext.GetTrackedRevision<Payment>(payment.Id);
             if (tracked.HasUncommittedChanges)
-                throw new BusinessException(GeexExceptionType.OnPurpose, message: "支付单有未提交的变更, 请先提交当前事务再申请新退款.");
+                throw new BusinessException(GeexExceptionType.ValidationFailed, message: "支付单有未提交的变更, 请先提交当前事务再申请新退款.");
             // 只允许同号回读. 竞争者不能在新余额上自动重新申请.
             reviewedRevision ??= tracked.OriginalRevision ?? payment.Revision;
             if (reviewedRevision != payment.Revision)

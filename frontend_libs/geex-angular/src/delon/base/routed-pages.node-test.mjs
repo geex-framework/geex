@@ -5,7 +5,8 @@ import vm from "node:vm";
 import ts from "typescript";
 import "@angular/compiler";
 import { AbstractControl, FormBuilder, FormControl, FormGroup, Validators } from "@angular/forms";
-import { ActivatedRouteSnapshot, DefaultUrlSerializer, UrlTree } from "@angular/router";
+import { ActivatedRouteSnapshot, DefaultUrlSerializer, NavigationEnd, NavigationCancel, NavigationError, NavigationSkipped, UrlTree } from "@angular/router";
+import { Subject, filter, firstValueFrom, of } from "rxjs";
 import { match } from "ts-pattern";
 import rison from "../../rison/rison.js";
 import { addDays, startOfDay } from "date-fns";
@@ -38,15 +39,16 @@ const { EditPageLayoutComponent } = load("../layout/edit-page-layout.component.t
 });
 
 function page(kind, invalidation, dictionary = geexI18nPacks["zh-cn"], RoutedComponent = class {}) {
-  const { confirmDiscard } = load("./form-modal.ts", { escape });
+  const { confirmDiscard } = load("./form-modal.ts", { escape, firstValueFrom });
   const { injectGeexCanLeave } = load("../router/geex-tab.service.ts", {
     Injectable: () => type => type, inject: token => token, confirmDiscard, GEEX_I18N: dictionary,
     Router: { get url() { return instance.router.url; } },
     ReuseTabService: { get: url => instance.reuseTabSrv?.get(url) },
-    NzModalService: { confirm: dialog => instance.nzModalSrv.confirm(dialog) },
+    NzModalService: { confirm: dialog => ({ afterClose: of(instance.nzModalSrv.confirm(dialog)) }) },
     NzMessageService: { info: text => instance.msgSrv.info(text) },
   });
   const exports = load(`./routed-${kind}.component.base.ts`, {
+    NavigationEnd, NavigationCancel, NavigationError, NavigationSkipped, filter, firstValueFrom,
     RoutedComponent, ...changes, viewChild: () => () => undefined, GeexListSelection, listFilters, requireListPage, IncompleteListPageError, signal, computed, cloneDeep, injectGeexCanLeave, isEqual, addDays, startOfDay, isRouteActive,
     Component: () => type => type, takeUntilDestroyed: () => {},
     ListInvalidation: "list", GeexTabPolicy: "policy", GEEX_I18N: "dictionary",
@@ -56,8 +58,9 @@ function page(kind, invalidation, dictionary = geexI18nPacks["zh-cn"], RoutedCom
   });
   const Page = exports.RoutedListComponent ?? exports.RoutedEditComponent;
   const instance = new Page();
+  instance.I18N = dictionary;
+  instance.msgSrv = { warning() {}, error: message => assert.fail(message) };
   if (kind === "edit") {
-    instance.I18N = dictionary;
     instance.route = { children: [] };
     instance.router = {
       routerState: { root: { children: [instance.route] } }, currentNavigation: () => null,
@@ -145,6 +148,43 @@ it("rejects incomplete pages before pagination can navigate or keep a stale sele
     assert.equal(list.params().pi, 3);
   }
 });
+
+for (const phase of ["before", "query", "after"]) {
+  it(`discards a destroyed page's pending ${phase} callback`, async () => {
+    const destroy = [];
+    const { RoutedComponent } = load("./routed.component.base.ts", {
+      Injectable: () => type => type, BusinessComponentBase: class {}, isRouteActive, signal,
+      inject: token => token ?? {}, effect() {}, DestroyRef: { onDestroy: callback => destroy.push(callback) },
+    });
+    const field = { firstValuePromise: async () => ({}) };
+    const route = { params: field, queryParams: field, fragment: field, children: [] };
+    const router = { routerState: { root: route }, navigationReload: () => undefined, url: "/tasks" };
+    const entered = Promise.withResolvers();
+    const pending = Promise.withResolvers();
+    const pause = current => {
+      if (current !== phase) return;
+      entered.resolve();
+      return pending.promise;
+    };
+    const events = [];
+    const page = Object.assign(new RoutedComponent(), {
+      route, router, params: signal({}), paramsForm: { reset() {} }, title: signal("Tasks"),
+      cdr: { markForCheck: () => events.push("render") }, resolve: () => ({}),
+      routeErrors: { handleError: () => events.push("error") },
+      reuseTabSrv: { set title(value) { events.push(value); } },
+      beforeOnRouted: () => pause("before"),
+      onRouted() { events.push("request"); return pause("query"); },
+      afterOnRouted: () => pause("after"),
+    });
+    const run = page.handleRouteReload();
+    await entered.promise;
+    for (const dispose of destroy) dispose();
+    if (phase === "query") pending.reject(new Error("late error"));
+    else pending.resolve();
+    await run;
+    assert.deepEqual(events, phase === "before" ? [] : ["request"]);
+  });
+}
 
 it("reports a route load failure once, releases loading and retries at the same URL", async () => {
   const { RoutedComponent } = load("./routed.component.base.ts", {
@@ -270,13 +310,18 @@ it("defers page correction until the originating list is active again", async ()
   assert.equal(list.loadedUrl, undefined);
 });
 
-it("prunes vanished records only when the complete result is visible", () => {
+it("refreshes selected data from other pages and prunes only after a complete result", async () => {
   const list = page("list");
   const params = { pi: 1, ps: 2 };
   list.params = signal(params);
   list.setPage(params, { items: [{ id: "1" }, { id: "2" }], totalCount: 3 });
   list.onAllChecked(true);
-  list.setPage(params, { items: [{ id: "1", name: "new" }], totalCount: 3 });
+  list.loadPage = async ({ pi }) => {
+    assert.equal(pi, 2);
+    return { items: [{ id: "2", name: "moved" }], totalCount: 3 };
+  };
+  await list.setPage(params, { items: [{ id: "1", name: "new" }, { id: "3" }], totalCount: 3 });
+  assert.equal(list.selectedData()[1].name, "moved");
   assert.equal(list.selectedData().length, 2);
   assert.equal(list.selectedData()[0].name, "new");
   list.setPage(params, { items: [{ id: "1" }], totalCount: 1 });
@@ -302,7 +347,7 @@ it("refreshes changed selected rows without treating all local records as the vi
 async function routedList() {
   const { RoutedComponent } = load("./routed.component.base.ts", {
     Injectable: () => type => type, BusinessComponentBase: class {}, match, isRouteActive, default: rison,
-    inject: () => ({}), signal, effect() {}, FormControl, cloneDeep,
+    inject: token => token ?? {}, DestroyRef: { onDestroy() {} }, signal, effect() {}, FormControl, cloneDeep,
   });
   const list = page("list", undefined, undefined, RoutedComponent);
   const defaults = { pi: 1, ps: 10, name: "", sort: null, orgs: [] };
@@ -334,6 +379,45 @@ async function routedList() {
   await list.handleRouteReload();
   return { list, loaded: () => pending };
 }
+
+it("rechecks identities on refresh even when replacing a selected row keeps the same total", async () => {
+  const { list } = await routedList();
+  const notices = [];
+  list.msgSrv = { warning: text => notices.push(text) };
+  list.I18N = geexI18nPacks["zh-cn"];
+  await list.selection.selectAll(list.data(), list.total(), 10);
+  const current = Array.from({ length: 11 }, (_, i) => ({ id: i === 10 ? "B" : "A" + i, name: "now" }));
+  list.loadPage = async ({ pi, ps }) => ({ items: current.slice((pi - 1) * ps, pi * ps), totalCount: current.length });
+  await list.refresh();
+  assert.deepEqual(Array.from(list.selectedData(), row => row.id), current.slice(0, 10).map(row => row.id));
+  assert.equal(list.selectedData()[0].name, "now");
+  assert.equal(notices.length, 1);
+  assert.ok(notices[0].includes("1"));
+  await list.selection.selectAll(list.data(), list.total(), 10);
+  assert.equal(list.selectedData().at(-1).id, "B");
+});
+
+it("keeps a cancelled refresh from removing a new choice and fails closed on changing page counts", async () => {
+  const { list } = await routedList();
+  await list.selection.selectAll(list.data(), list.total(), 10);
+  let finish;
+  list.loadPage = () => new Promise(resolve => { finish = resolve; });
+  const refresh = list.setPage(list.params(), { items: list.data(), totalCount: 11 });
+  assert.equal(list.selection.busy(), true);
+  list.selection.clear();
+  list.onItemChecked(list.data()[0], true);
+  finish({ items: [{ id: "replaced" }], totalCount: 11 });
+  await refresh;
+  assert.equal(list.selectedData().length, 1);
+  const errors = [];
+  list.msgSrv = { error: message => errors.push(message) };
+  list.onItemChecked({ id: "gone" }, true);
+  list.loadPage = async () => ({ totalCount: 12, items: [] });
+  await list.setPage(list.params(), { items: list.data(), totalCount: 11 });
+  assert.equal(list.selectedData().length, 0);
+  assert.equal(errors.length, 1);
+  assert.equal(list.selection.busy(), false);
+});
 
 it("preserves draft B and all eleven selected A records until an explicit search", async () => {
   const { list, loaded } = await routedList();
@@ -719,12 +803,16 @@ it("stops bulk close on the first cancellation and keeps the remaining forms", a
 });
 
 it("protects independent drafts on a composite page without an editor layout", async () => {
-  const { confirmDiscard } = load("./form-modal.ts", { escape });
+  const { confirmDiscard } = load("./form-modal.ts", { escape, firstValueFrom });
   const prompts = [], warnings = [];
   const { injectGeexCanLeave, cachedEditor } = load("../router/geex-tab.service.ts", {
     Injectable: () => type => type, inject: token => token, confirmDiscard, GEEX_I18N: geexI18nPacks["en-us"],
     Router: { url: "/process" }, ReuseTabService: null,
-    NzModalService: { confirm: dialog => prompts.push(dialog) },
+    NzModalService: { confirm: dialog => {
+      const afterClose = new Subject();
+      prompts.push({ dialog, afterClose });
+      return { afterClose };
+    } },
     NzMessageService: { info: text => warnings.push(text) },
   });
   const detail = { dirty: false, saving: false };
@@ -738,10 +826,10 @@ it("protects independent drafts on a composite page without an editor layout", a
   detail.dirty = true;
   const pending = Promise.all([detail.canLeave(), detail.canLeave()]);
   assert.equal(prompts.length, 1);
-  prompts[0].nzOnCancel();
+  prompts[0].afterClose.next(undefined);
   assert.deepEqual(await pending, [false, false]);
   const retry = detail.canLeave();
-  prompts[1].nzOnOk();
+  prompts[1].afterClose.next(prompts[1].dialog.nzOnOk());
   assert.equal(await retry, true);
 });
 
@@ -825,7 +913,6 @@ it("prompts once and retains nested edits until the router actually leaves", asy
     assert.equal(dialog.nzAutofocus, "cancel");
     assert.equal(dialog.nzCentered, true);
     assert.equal(dialog.nzOkDanger, true);
-    dialog.nzOnCancel();
   } };
   assert.deepEqual(await Promise.all([editor.canLeave(), editor.canLeave()]), [false, false]);
   assert.equal(prompts, 1);
@@ -840,7 +927,6 @@ it("can prompt a standalone editor without a tab provider", async () => {
   editor.reuseTabSrv = null;
   editor.nzModalSrv = { confirm: dialog => {
     assert.equal(dialog.nzTitle, "当前页面有尚未保存的更改");
-    dialog.nzOnCancel();
   } };
   assert.equal(await editor.canLeave(), false);
 });
@@ -850,7 +936,7 @@ it("reads the current dictionary again when reopening the same editor confirmati
   const { editor } = editorWithForm({ get Geex() { return pack.Geex; } });
   editor.reuseTabSrv = null;
   const dialogs = [];
-  editor.nzModalSrv = { confirm: dialog => { dialogs.push(dialog); dialog.nzOnCancel(); } };
+  editor.nzModalSrv = { confirm: dialog => { dialogs.push(dialog); } };
   await editor.canLeave();
   pack = geexI18nPacks["en-us"];
   await editor.canLeave();
@@ -867,7 +953,6 @@ it("keeps tab names literal when the host moves the page placeholder", async () 
   editor.reuseTabSrv = { get: () => ({ title: { text: "<Plan> $&" } }) };
   editor.nzModalSrv = { confirm: dialog => {
     assert.equal(dialog.nzTitle, "Unsaved changes in &lt;Plan&gt; $&amp;");
-    dialog.nzOnCancel();
   } };
   assert.equal(await editor.canLeave(), false);
 });
@@ -981,11 +1066,40 @@ for (const condition of ["rebound", "destroyed"]) {
   });
 }
 
-it("does not interrupt navigation in progress when saving finishes", async () => {
+it("closes the clean create tab after a switch that was still in progress at save completion", async () => {
   const { editor, layout } = editorWithForm();
-  editor.router.currentNavigation = () => ({});
+  const { router, tabs, visits, add, reuse } = tabWorkspace();
+  editor.tabs = tabs;
+  const url = "/list/edit";
+  add(url, true);
+  Object.assign(reuse.get(url), { _snapshot: editor.route.snapshot = {}, _handle: { componentRef: { instance: editor } } });
+  const events = new Subject();
+  let completion;
+  layout.saved.emit = () => { completion = editor.onSaved(); };
+  editor.router.events = events;
+  editor.router.currentNavigation = () => ({ id: 1 });
   layout.saveAction.set(async () => true);
   await layout.submit();
+  assert.ok(reuse.get(url));
+  editor.router.currentNavigation = () => null;
+  editor.router.routerState.root = router.routerState.root = { children: [] };
+  events.next(new NavigationEnd(1, "/list", "/list"));
+  await completion;
+  assert.deepEqual(visits, []);
+  assert.equal(reuse.get(url), undefined);
+});
+
+it("does not interrupt navigation in progress when saving finishes", async () => {
+  const { editor, layout } = editorWithForm();
+  let completion;
+  layout.saved.emit = () => { completion = editor.onSaved(); };
+  editor.router.events = new Subject();
+  editor.router.currentNavigation = () => ({ id: 1 });
+  layout.saveAction.set(async () => true);
+  await layout.submit();
+  editor.router.currentNavigation = () => null;
+  editor.router.events.next(new NavigationCancel(1, "/list", "guard"));
+  await completion;
   assert.equal(editor.closed.length, 0);
   assert.equal(editor.dirty, false);
 });

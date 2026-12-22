@@ -62,7 +62,7 @@ namespace Geex.Tests.FeatureTests
                     Nickname = "Linked",
                     IsEnable = true,
                     RoleIds = [],
-                    OrgCodes = [],
+                    Organizations = [],
                 });
                 user.UpsertLogin(TestLoginProviders.TestExternal, openId, [new Claim("nickname", "Linked")]);
                 await uow.SaveChanges();
@@ -131,7 +131,7 @@ namespace Geex.Tests.FeatureTests
                     Nickname = "Local",
                     IsEnable = true,
                     RoleIds = [],
-                    OrgCodes = [],
+                    Organizations = [],
                 });
                 await uow.SaveChanges();
                 userId = user.Id;
@@ -195,7 +195,7 @@ namespace Geex.Tests.FeatureTests
                 Password = "Password123!".ToMd5(),
                 IsEnable = true,
                 RoleIds = [],
-                OrgCodes = [],
+                Organizations = [],
             });
             await uow.SaveChanges();
             using var local = UserClient(user.Id);
@@ -300,7 +300,7 @@ namespace Geex.Tests.FeatureTests
                         Nickname = "Tenant A User",
                         IsEnable = true,
                         RoleIds = [],
-                        OrgCodes = [],
+                        Organizations = [],
                     });
                     await uow.SaveChanges();
                 }
@@ -352,7 +352,7 @@ namespace Geex.Tests.FeatureTests
                         Nickname = "Same Tenant User",
                         IsEnable = true,
                         RoleIds = [],
-                        OrgCodes = [],
+                        Organizations = [],
                     });
                     await uow.SaveChanges();
                 }

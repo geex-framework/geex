@@ -292,6 +292,14 @@ if (process.env.GEEX_TEMPLATE_ROOT) {
     });
     assert.deepEqual(errors, []);
   });
+
+  test("the installed template CLI recognizes injected workspace packages", () => {
+    const cwd = path.resolve(process.env.GEEX_TEMPLATE_ROOT, "client/admin/ClientApp");
+    const installed = path.join(cwd, "node_modules/@geexcode/geex-module-schematics/bin/geex.mjs");
+    const result = spawnSync(process.execPath, [installed, "skills", "check", "--json"], { cwd, encoding: "utf8" });
+    assert.equal(result.status, 0, result.stdout + result.stderr);
+    assert.equal(JSON.parse(result.stdout).ok, true);
+  });
 }
 
 test("a mismatched pinned CLI package does not silently change a project", t => {

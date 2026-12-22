@@ -1,4 +1,4 @@
-import { DetailPageLayoutComponent, GEEX_I18N, GeexMutation, GeexTabService, injectGeexCanLeave } from "@geexcode/geex-angular";
+import { DetailPageLayoutComponent, GEEX_I18N, GeexMutation, GeexTabService, injectGeexCanLeave, injectGeexListRefresh } from "@geexcode/geex-angular";
 import { afterNextRender, Component, computed, ElementRef, inject, Injector, OnInit, QueryList, signal, ViewChildren } from "@angular/core";
 import { ActivatedRoute, Router } from "@angular/router";
 import { Apollo } from "apollo-angular";
@@ -65,6 +65,7 @@ export class InboxDetailPage implements OnInit {
   readonly loading = signal(false);
   readonly loadFailed = signal(false);
   readonly canLeave = injectGeexCanLeave(this);
+  private readonly invalidateOrigin = injectGeexListRefresh();
   readonly view = signal(0);
   private readonly injector = inject(Injector);
   @ViewChildren("nodePanel", { read: ElementRef }) private panels?: QueryList<ElementRef<HTMLElement>>;
@@ -177,7 +178,20 @@ export class InboxDetailPage implements OnInit {
       }
       const previous = preserveDrafts && this.flow()?.id === flow?.id ? this.flow() : null;
       const previousNodes = new Map(previous?.nodes.map(node => [node.id, node]));
-      let staleDraft = false;
+      const latest = new Map(flow?.nodes.map(node => [node.id, node]));
+      let staleDraft = preserveDrafts && !previous && this.dirty;
+      if (previous) {
+        staleDraft = (!flow?.canEditForm && this.hasFormDraft()) ||
+          previous.nodes.some(node => {
+            const current = latest.get(node.id);
+            return (!current?.canEditForm && this.hasFormDraft(node)) ||
+              (!current?.canOperate && this.newCarbonCopyIds(node).some(id => !current?.carbonCopyUserIds.includes(id)));
+          }) ||
+          (!!this.pendingOpinion?.message && !latest.get(this.pendingOpinion.nodeId)?.canOperate) ||
+          (!!this.nodeAction && !!this.actionNode && (this.nodeAction === "reply"
+            ? !latest.get(this.actionNode.id)?.canReply
+            : !latest.get(this.actionNode.id)?.canOperate));
+      }
       const merge = (before: ApprovalUiValue[] | undefined, current: ApprovalUiValue[], draft: ApprovalUiValue[], nodeId?: string) => {
         if (!before || !draft || !this.formChanged(before, draft, nodeId)) return cleanValues(current);
         // A complete draft can only be reused if its own persisted baseline is unchanged.
@@ -284,6 +298,7 @@ export class InboxDetailPage implements OnInit {
         { id: flow.id, revision: flow.revision, values },
         data => data.saveApprovalFlowForm?.id === flow.id,
       ))) return;
+      this.invalidateOrigin();
       this.submitted = { values };
       this.message.success(this.I18N.ApprovalFlows.detail.flowSaved);
       await this.load(true);
@@ -303,6 +318,7 @@ export class InboxDetailPage implements OnInit {
         { nodeId: node.id, revision: flow.revision, values },
         data => data.saveApprovalFlowNodeForm?.id === node.id,
       ))) return;
+      this.invalidateOrigin();
       this.submitted = { nodeId: node.id, values };
       this.message.success(this.I18N.ApprovalFlows.detail.nodeSaved);
       await this.load(true);
@@ -332,6 +348,7 @@ export class InboxDetailPage implements OnInit {
           data => data.carbonCopyApprovalFlowNode?.id === node.id,
         );
         if (!result) {
+          if (userId !== additions[0]) this.invalidateOrigin();
           this.message.warning(this.I18N.ApprovalFlows.detail.copyIncomplete);
           if (!this.mutation.conflicted) await this.load(true);
           return;
@@ -344,6 +361,7 @@ export class InboxDetailPage implements OnInit {
           return { ...current, nodes, activeNode: nodes.find(item => item.id === current.activeNode?.id) ?? current.activeNode };
         });
       }
+      this.invalidateOrigin();
       this.message.success(this.I18N.ApprovalFlows.detail.copySaved);
       await this.load(true);
     } finally {
@@ -475,6 +493,7 @@ export class InboxDetailPage implements OnInit {
         }
       }
       this.nodeAction = null;
+      this.invalidateOrigin();
       this.message.success(this.I18N.Common.message.operationSuccess);
       await this.load(true);
     } finally {

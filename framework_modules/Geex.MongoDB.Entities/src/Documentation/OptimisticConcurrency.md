@@ -25,7 +25,7 @@ Geex 11 移除了 `DbContext.PersistingTransaction`. 升级时移除该事件的
 | 保存成功后刷新缓存 | 使用 `AfterSave(key, action)` 关联下一次保存. 若动作直接属于已开启的事务, 则使用 `AfterCommit(key, action)`. 显式事务内的多次保存共用外层提交时点. |
 | 回滚时丢弃模块内待处理状态 | 订阅 `TransactionAborted`. 工作单元通过 `AbortTransactionAsync` 完成回滚时通知订阅者. 普通持久化内部的中间重试不会触发此通知. |
 
-[角色与权限](../../../Geex.Extensions.Authorization/src/Core/Casbin/RbacEnforcer.cs) 按规则类型和授权对象合并本批次的变更, 在领域事件中比较已有规则和期望规则. 工作单元只新增缺少的规则并删除失效的规则. 未变化的记录保留原 ID, 存量数据无需批量迁移. 角色详情和复制优先读取当前工作单元的待保存规则. 未修改时通过当前 MongoDB 会话读取直接授权. 权限缓存随保存登记, 在事务提交后刷新. 回滚时丢弃待处理的变更.
+[角色与权限](../../../Geex.Extensions.Authorization/src/Core/Casbin/RbacEnforcer.cs) 按规则类型和授权对象合并本批次的变更, 在领域事件中比较已有规则和期望规则. 工作单元只新增缺少的规则并删除失效的规则. 未变化的记录保留原 ID, 存量数据无需批量迁移. 替换整组直接授权时, `IRbacEnforcer` 标记目标用户或角色的版本变化. 同时替换互不重叠的规则也会触发版本检查. 角色详情和复制优先读取当前工作单元的待保存规则. 未修改时通过当前 MongoDB 会话读取直接授权. 权限缓存随保存登记, 在事务提交后刷新. 回滚时丢弃待处理的变更.
 
 ## 普通实体
 
@@ -72,7 +72,11 @@ public class Reservation : EntityBase<Reservation>, IRevisioned
 - 版本缺失/为 null/为空字符串的历史数据在第一次实际更新时获得版本. 并发更新中只有一个能取得该版本. 已被删除的记录在更新时也产生冲突.
 - 工作单元写入版本实体需要 MongoDB 副本集或分片集群的事务支持. 版本过期和条件更新产生的 MongoDB 写冲突 112 都抛出 `RevisionConflictException`. 异常包含实体类型/ID/期望版本, 驱动错误保留为内部异常. 事务回滚后, 调用方应在新工作单元中重新读取并判断是否继续操作.
 
-版本校验覆盖跟踪保存时的新增和更新. `SaveOnlyAsync`/`SaveExceptAsync`/`DB.SaveAsync`/原生 MongoDB 写入和删除按各自的 API 语义执行. 对版本敏感的业务写入应统一使用跟踪保存. 跨 HTTP 请求判断用户看到的数据是否已过期, 需要由业务接口传递用户读取时的版本.
+条件写入触发 `MongoWriteException` 时, 调用方可通过 `error.GetTrackedEntityType()` 获取目标实体类型, 配合驱动的 `WriteError.Category` 和 `Details` 判断重复键. 无跟踪信息时返回 `null`.
+
+版本校验覆盖跟踪保存时的新增/更新及跟踪实体的删除. 当删除已加载的 `IRevisioned` 时, 工作单元应以原始版本和 ID 共同限定目标. 若记录已变化或被删除, 则工作单元应报告 `RevisionConflictException` 并回滚当前事务. 修改内存中的 `Revision` 无法改变已读取的快照. 跟踪删除与保存使用相同的 `DbContext.Collection<T>()`, 包含自定义集合和派生实体的根集合.
+
+迁移时先在当前工作单元加载实体, 保持事务支持, 再调用实体的 `DeleteAsync()`. 使用 Geex 工作单元按 ID 删除时, 工作单元先加载目标再执行实体删除. 原始 `DB.DeleteAsync`/底层 `DbContext` 按 ID 的无跟踪删除/`SaveOnlyAsync`/`SaveExceptAsync`/`DB.SaveAsync`/原生 MongoDB 写入按各自的 API 语义执行. 对版本敏感的业务写入应统一使用跟踪实体. 跨 HTTP 请求判断用户看到的数据是否已过期, 需要由业务接口传递用户读取时的版本.
 
 跨工作单元操作前, 可通过 `dbContext.GetTrackedRevision<Reservation>(id)` 检查当前工作单元中的版本实体. 该方法只检查本地跟踪数据, 不查询数据库或执行保存钩子.
 

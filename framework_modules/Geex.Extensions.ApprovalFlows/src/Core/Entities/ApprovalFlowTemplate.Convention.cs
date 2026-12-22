@@ -21,7 +21,7 @@ public partial class ApprovalFlowTemplate
         protected override void Configure(IObjectTypeDescriptor<ApprovalFlowTemplate> descriptor)
         {
             descriptor.ConfigEntity();
-            //descriptor.Implements<InterfaceType<IApprovalFlowTemplateDate>>();
+            descriptor.Field(x => x.Revision).Ignore(false);
             base.Configure(descriptor);
         }
     }

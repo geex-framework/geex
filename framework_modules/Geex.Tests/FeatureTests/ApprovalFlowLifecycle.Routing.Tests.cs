@@ -102,6 +102,15 @@ public sealed partial class ApprovalFlowLifecycleTests
         using var read = RootService.CreateScope();
         var saved = read.ServiceProvider.GetRequiredService<IUnitOfWork>().Query<ApprovalFlow>().Single(x => x.Id == flow.Id);
         Assert.Equal(7, saved.Nodes.Count());
+        Assert.Equal(2, saved.Nodes.ToList().Count(n => n.IsEffective));
+        using var client = UserClient(next);
+        var response = await Execute(client, $$"""
+            query { approvalFlowById(id: "{{flow.Id}}") { nodes { name isEffective } } }
+            """);
+        Assert.Null(response["errors"]);
+        var visible = response["data"]!["approvalFlowById"]!["nodes"]!.AsArray()
+            .Where(n => n!["isEffective"]!.GetValue<bool>()).Select(n => n!["name"]!.GetValue<string>());
+        Assert.Equal(["A", "B"], visible);
         Assert.Equal([saved.ActiveNode!.Id], saved.RejectTargetNodeIds);
         Assert.Equal(nextId, saved.ActiveNode.AuditUserId);
     }

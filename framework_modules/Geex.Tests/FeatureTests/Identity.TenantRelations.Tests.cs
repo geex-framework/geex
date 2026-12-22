@@ -150,7 +150,7 @@ public sealed class IdentityTenantRelationsTests(TestApplicationFactory factory)
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
-    public async Task StandaloneOrganizationDeletionIsDeferredUntilAllEntitiesAreChecked(bool blocked)
+    public async Task StandaloneOrganizationDeletionChecksBusinessRulesAndRejectsTheWholeBatch(bool blocked)
     {
         var code = Code();
         using var seed = RootService.CreateScope();
@@ -159,7 +159,7 @@ public sealed class IdentityTenantRelationsTests(TestApplicationFactory factory)
         var second = setup.Attach(new Org(code + "B", "其他组织"));
         if (blocked) setup.Create(new CreateUserRequest
         {
-            Username = Code(), Password = "Password123!".ToMd5(), OrgCodes = [second.Code]
+            Username = Code(), Password = "Password123!".ToMd5(), Organizations = [new(second.Id, second.Code)]
         });
         await setup.SaveChanges();
         var ids = new[] { empty.Id, second.Id };
@@ -176,13 +176,13 @@ public sealed class IdentityTenantRelationsTests(TestApplicationFactory factory)
         if (blocked)
             await Should.ThrowAsync<BusinessException>(() => mutation.DeleteOrg(ids, ids));
         else
-            (await mutation.DeleteOrg(ids, ids)).ShouldBeTrue();
+            await Should.ThrowAsync<InvalidOperationException>(() => mutation.DeleteOrg(ids, ids));
         Count().ShouldBe(2);
-        if (!blocked) await work.SaveChanges();
-        Count().ShouldBe(blocked ? 2 : 0);
+        await work.SaveChanges();
+        Count().ShouldBe(2);
     }
 
-    private sealed record Member(string Id, string RootId, string ChildId, string RoleId, string ExtraCode, string? Tenant);
+    private sealed record Member(string Id, string RootId, string ChildId, string RoleId, string ExtraId, string ExtraCode, string? Tenant);
     private static string Code() => $"t{Guid.NewGuid():N}";
 
     private static Task SeedLegacyOrg(IUnitOfWork work, string code) =>
@@ -203,10 +203,10 @@ public sealed class IdentityTenantRelationsTests(TestApplicationFactory factory)
         uow.Attach(role);
         var user = uow.Create(new CreateUserRequest
         {
-            Username = Code(), Password = "Password123!".ToMd5(), OrgCodes = [code, child.Code], RoleIds = [role.Id]
+            Username = Code(), Password = "Password123!".ToMd5(), Organizations = [new(root.Id, code), new(child.Id, child.Code)], RoleIds = [role.Id]
         });
         await uow.SaveChanges();
-        return new Member(user.Id, root.Id, child.Id, role.Id, extra.Code, tenant);
+        return new Member(user.Id, root.Id, child.Id, role.Id, extra.Id, extra.Code, tenant);
     }
 
     private void Verify(Member member, params string[] codes)
@@ -502,7 +502,7 @@ public sealed class IdentityTenantRelationsTests(TestApplicationFactory factory)
             var uow = scope.ServiceProvider.GetRequiredService<IUnitOfWork>();
             var user = uow.Create(new CreateUserRequest
             {
-                Username = Code(), Password = "Password123!".ToMd5(), OrgCodes = [code], RoleIds = [a.RoleId]
+                Username = Code(), Password = "Password123!".ToMd5(), Organizations = [new(a.RootId, code)], RoleIds = [a.RoleId]
             });
             user.TenantCode.ShouldBe("");
             id = user.Id;
@@ -510,10 +510,55 @@ public sealed class IdentityTenantRelationsTests(TestApplicationFactory factory)
         }
         using var client = SuperAdminClient;
         await client.PostGqlRequest("mutation($request: ChangeOrganizationMembersRequest!) { changeOrganizationMembers(request: $request) }",
-            new { request = new { userIds = new[] { a.Id, id }, orgCode = a.ExtraCode, add = true } });
+            new { request = new { userIds = new[] { a.Id, id }, organization = new { id = a.ExtraId, code = a.ExtraCode }, add = true } });
         Verify(a, code, code + ".leaf", a.ExtraCode);
         Verify(a with { Id = id }, code, a.ExtraCode);
         Verify(b, code, code + ".leaf");
+    }
+
+    [Theory]
+    [InlineData("createUser", "CreateUserRequest")]
+    [InlineData("editUser", "EditUserRequest")]
+    [InlineData("assignOrgs", "AssignOrgRequest")]
+    [InlineData("changeOrganizationMembers", "ChangeOrganizationMembersRequest")]
+    public async Task A_selection_made_before_recode_cannot_assign_the_new_owner_of_the_code(string operation, string input)
+    {
+        var code = Code();
+        var member = await Seed(code, Code());
+        using var client = SuperAdminClient;
+        client.DefaultRequestHeaders.Add("__tenant", member.Tenant);
+        var (read, _) = await client.PostGqlRequest("""
+            query { orgsCache { id code } }
+            """);
+        var selection = read["data"]!["orgsCache"]!.AsArray().Single(row => (string)row!["code"]! == member.ExtraCode)!;
+        var originalId = (string)selection["id"]!;
+        using (var move = RootService.CreateScope())
+        using (move.ServiceProvider.GetRequiredService<ICurrentTenant>().Change(member.Tenant))
+        {
+            var work = move.ServiceProvider.GetRequiredService<IUnitOfWork>();
+            work.Query<Org>().Single(o => o.Id == originalId).SetCode(Code());
+            await work.SaveChanges();
+            work.Attach(new Org(member.ExtraCode, "复用旧编码"));
+            await work.SaveChanges();
+        }
+
+        var username = Code();
+        var organizations = new[] { new { id = originalId, code = member.ExtraCode } };
+        object request = operation switch
+        {
+            "createUser" => new { username, password = "Password123!".ToMd5(), organizations },
+            "editUser" => new { id = member.Id, organizations },
+            "assignOrgs" => new { userOrgsMap = new[] { new { userId = member.Id, organizations } } },
+            _ => new { userIds = new[] { member.Id }, organization = organizations[0], add = true }
+        };
+        var fields = operation is "createUser" or "editUser" ? " { id }" : "";
+        var (response, _) = await client.PostGqlRequest($"mutation($request: {input}!) {{ {operation}(request: $request){fields} }}",
+            new { request }, ignoreError: true);
+        ((string?)response["errors"]?[0]?["extensions"]?["code"]).ShouldBe("Conflict");
+        Verify(member, code, code + ".leaf");
+        using var after = RootService.CreateScope();
+        using var tenant = after.ServiceProvider.GetRequiredService<ICurrentTenant>().Change(member.Tenant);
+        after.ServiceProvider.GetRequiredService<IUnitOfWork>().Query<User>().Any(x => x.Username == username).ShouldBeFalse();
     }
 
     [Theory]
@@ -528,10 +573,10 @@ public sealed class IdentityTenantRelationsTests(TestApplicationFactory factory)
         client.DefaultRequestHeaders.Add("__tenant", a.Tenant);
         if (action == "editUser")
             await client.PostGqlRequest("mutation($request: EditUserRequest!) { editUser(request: $request) { id } }",
-                new { request = new { id = a.Id, orgCodes = new[] { code }, roleIds = new[] { a.RoleId } } });
+                new { request = new { id = a.Id, organizations = new[] { new { id = a.RootId, code } }, roleIds = new[] { a.RoleId } } });
         else
             await client.PostGqlRequest("mutation($request: AssignOrgRequest!) { assignOrgs(request: $request) }",
-                new { request = new { userOrgsMap = new[] { new { userId = a.Id, orgCodes = new[] { code } } } } });
+                new { request = new { userOrgsMap = new[] { new { userId = a.Id, organizations = new[] { new { id = a.RootId, code } } } } } });
         Verify(a, code);
         Verify(b, code, code + ".leaf");
     }
@@ -548,16 +593,16 @@ public sealed class IdentityTenantRelationsTests(TestApplicationFactory factory)
         var code = Code();
         var a = await Seed(code, Code());
         var b = await Seed(code, Code());
-        var foreignCodes = new[] { b.ExtraCode };
+        var organizations = new[] { new { id = b.ExtraId, code = b.ExtraCode } };
         var foreignRoles = new[] { b.RoleId };
         (string operation, object request) = action switch
         {
-            "editOrg" => ("editUser(request: $request) { id }", (object)new { id = a.Id, orgCodes = foreignCodes }),
+            "editOrg" => ("editUser(request: $request) { id }", (object)new { id = a.Id, organizations }),
             "editRole" => ("editUser(request: $request) { id }", new { id = a.Id, roleIds = foreignRoles }),
-            "assignOrgs" => ("assignOrgs(request: $request)", new { userOrgsMap = new[] { new { userId = a.Id, orgCodes = foreignCodes } } }),
+            "assignOrgs" => ("assignOrgs(request: $request)", new { userOrgsMap = new[] { new { userId = a.Id, organizations } } }),
             "assignRoles" => ("assignRoles(request: $request)", new { userIds = new[] { a.Id }, roles = foreignRoles }),
-            "addMember" => ("changeOrganizationMembers(request: $request)", new { userIds = new[] { a.Id }, orgCode = b.ExtraCode, add = true }),
-            _ => ("changeOrganizationMembers(request: $request)", new { userIds = new[] { a.Id, b.Id }, orgCode = code, add = false })
+            "addMember" => ("changeOrganizationMembers(request: $request)", new { userIds = new[] { a.Id }, organization = organizations[0], add = true }),
+            _ => ("changeOrganizationMembers(request: $request)", new { userIds = new[] { a.Id, b.Id }, organization = new { id = a.RootId, code }, add = false })
         };
         var inputType = action switch
         {
@@ -787,8 +832,8 @@ public sealed class IdentityTenantRelationsTests(TestApplicationFactory factory)
         {
             UserOrgsMap =
             [
-                new() { UserId = first.Id, OrgCodes = [first.ExtraCode] },
-                new() { UserId = second.Id, OrgCodes = [Code()] }
+                new() { UserId = first.Id, Organizations = [new(first.ExtraId, first.ExtraCode)] },
+                new() { UserId = second.Id, Organizations = [new(Code(), Code())] }
             ]
         };
         var error = await Should.ThrowAsync<BusinessException>(() => work.Request(request));
@@ -809,7 +854,7 @@ public sealed class IdentityTenantRelationsTests(TestApplicationFactory factory)
         }
         using var client = SuperAdminClient;
         var (response, _) = await client.PostGqlRequest("mutation($request: EditUserRequest!) { editUser(request: $request) { id } }",
-            new { request = new { id = a.Id, orgCodes = new[] { a.ExtraCode, Code() } } }, ignoreError: true);
+            new { request = new { id = a.Id, organizations = new[] { new { id = a.ExtraId, code = a.ExtraCode }, new { id = Code(), code = Code() } } } }, ignoreError: true);
         ((string)response["errors"]![0]!["extensions"]!["code"]!).ShouldBe("VALIDATION_ERROR");
         Verify(a, code, code + ".leaf");
     }
@@ -836,7 +881,7 @@ public sealed class IdentityTenantRelationsTests(TestApplicationFactory factory)
         using var client = SuperAdminClient;
         var username = Code();
         var (response, _) = await client.PostGqlRequest("mutation($request: CreateUserRequest!) { createUser(request: $request) { id } }",
-            new { request = new { username, password = "Password123!".ToMd5(), orgCodes = new[] { a.ExtraCode }, roleIds = new[] { a.RoleId } } }, ignoreError: true);
+            new { request = new { username, password = "Password123!".ToMd5(), organizations = new[] { new { id = a.ExtraId, code = a.ExtraCode } }, roleIds = new[] { a.RoleId } } }, ignoreError: true);
         ((string)response["errors"]![0]!["extensions"]!["code"]!).ShouldBe("VALIDATION_ERROR");
         using var scope = ScopedService.CreateScope();
         var uow = scope.ServiceProvider.GetRequiredService<IUnitOfWork>();
@@ -871,7 +916,7 @@ public sealed class IdentityTenantRelationsTests(TestApplicationFactory factory)
         var work = setup.ServiceProvider.GetRequiredService<IUnitOfWork>();
         var remaining = work.Create(new CreateUserRequest
         {
-            Username = Code(), Password = "Password123!".ToMd5(), OrgCodes = [code]
+            Username = Code(), Password = "Password123!".ToMd5(), Organizations = [new(member.RootId, code)]
         });
         await work.SaveChanges();
         var renamed = Code();
@@ -887,7 +932,7 @@ public sealed class IdentityTenantRelationsTests(TestApplicationFactory factory)
         var variables = new
         {
             rename = new { id = member.RootId, code = renamed },
-            remove = new { orgCode = renamed, userIds = new[] { member.Id }, add = false },
+            remove = new { organization = new { id = member.RootId, code = renamed }, userIds = new[] { member.Id }, add = false },
             child = new { code = child, name = "新分部" }
         };
         var (response, _) = await client.PostGqlRequest(mutation, variables);
@@ -976,7 +1021,7 @@ public sealed class IdentityTenantRelationsTests(TestApplicationFactory factory)
             var user = work.Create(new CreateUserRequest
             {
                 Username = Code(), Password = "Password123!".ToMd5(),
-                RoleIds = [member.RoleId], OrgCodes = [code], DeactivationDate = day
+                RoleIds = [member.RoleId], Organizations = [new(member.RootId, code)], DeactivationDate = day
             });
             id = user.Id;
             await work.SaveChanges();
@@ -1044,20 +1089,23 @@ public sealed class IdentityTenantRelationsTests(TestApplicationFactory factory)
     [Theory]
     [InlineData(true)]
     [InlineData(false)]
-    public async Task TrackedDeletionIsInvisibleToOtherReadersUntilSave(bool transactions)
+    public async Task TrackedOrganizationDeletionCommitsOnlyWithTransactions(bool transactions)
     {
         using var scope = RootService.CreateScope();
         var work = scope.ServiceProvider.GetRequiredService<IUnitOfWork>();
         var org = work.Attach(new Org(Code(), "等待提交"));
         await work.SaveChanges();
         work.DbContext.SupportTransaction = transactions;
-        await org.DeleteAsync();
-        work.Query<Org>().Any(x => x.Id == org.Id).ShouldBeFalse();
+        if (transactions)
+            await org.DeleteAsync();
+        else
+            await Should.ThrowAsync<InvalidOperationException>(() => org.DeleteAsync());
+        work.Query<Org>().Any(x => x.Id == org.Id).ShouldBe(!transactions);
         using (var read = RootService.CreateScope())
             read.ServiceProvider.GetRequiredService<IUnitOfWork>().Query<Org>().Any(x => x.Id == org.Id).ShouldBeTrue();
         await work.SaveChanges();
         using var saved = RootService.CreateScope();
-        saved.ServiceProvider.GetRequiredService<IUnitOfWork>().Query<Org>().Any(x => x.Id == org.Id).ShouldBeFalse();
+        saved.ServiceProvider.GetRequiredService<IUnitOfWork>().Query<Org>().Any(x => x.Id == org.Id).ShouldBe(!transactions);
     }
 
     [Theory]
@@ -1073,7 +1121,7 @@ public sealed class IdentityTenantRelationsTests(TestApplicationFactory factory)
         var org = work.Attach(new Org(Code(), "删除入口"));
         if (entry == "expression") work.Create(new CreateUserRequest
         {
-            Username = Code(), Password = "Password123!".ToMd5(), OrgCodes = [org.Code]
+            Username = Code(), Password = "Password123!".ToMd5(), Organizations = [new(org.Id, org.Code)]
         });
         await work.SaveChanges();
         switch (entry)
@@ -1091,7 +1139,7 @@ public sealed class IdentityTenantRelationsTests(TestApplicationFactory factory)
                 break;
             case "standalone":
                 work.DbContext.SupportTransaction = false;
-                (await work.DeleteAsync<Org>(org.Id)).ShouldBe(1);
+                await Should.ThrowAsync<InvalidOperationException>(() => work.DeleteAsync<Org>(org.Id));
                 break;
             case "ids":
                 await Should.ThrowAsync<BusinessException>(() => work.DeleteAsync<Org>([org.Id, ObjectId.GenerateNewId().ToString()]));
@@ -1106,7 +1154,7 @@ public sealed class IdentityTenantRelationsTests(TestApplicationFactory factory)
         await work.SaveChanges();
         using var saved = RootService.CreateScope();
         saved.ServiceProvider.GetRequiredService<IUnitOfWork>().Query<Org>().Any(x => x.Id == org.Id)
-            .ShouldBe(entry is "mixed" or "ids" or "expression");
+            .ShouldBe(entry is "mixed" or "ids" or "expression" or "standalone");
     }
 
     [Fact]

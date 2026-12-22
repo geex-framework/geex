@@ -12,7 +12,7 @@ namespace Geex.Extensions.Settings.Gql
         protected override void Configure(IObjectTypeDescriptor<SettingMutation> descriptor)
         {
             descriptor.Field(mutation => mutation.EditSetting(default!)).Authorize(SettingsPermission.Edit);
-            descriptor.Field(mutation => mutation.RestoreTenantSettingInheritance(default!, default, default)).Authorize(SettingsPermission.Edit);
+            descriptor.Field(mutation => mutation.RestoreTenantSettingInheritance(default!, default!, default, default)).Authorize(SettingsPermission.Edit);
             base.Configure(descriptor);
         }
         private readonly IUnitOfWork _uow;
@@ -34,7 +34,7 @@ namespace Geex.Extensions.Settings.Gql
             return _uow.Request(request);
         }
 
-        public Task<bool> RestoreTenantSettingInheritance(SettingDefinition name, string? tenantCode, CancellationToken cancellationToken)
-            => _uow.GetSettingService()!.RestoreTenantInheritanceAsync(name, tenantCode, cancellationToken);
+        public Task<bool> RestoreTenantSettingInheritance(SettingDefinition name, string revision, string? tenantCode, CancellationToken cancellationToken)
+            => _uow.GetSettingService()!.RestoreTenantInheritanceAsync(name, tenantCode, revision, cancellationToken);
     }
 }

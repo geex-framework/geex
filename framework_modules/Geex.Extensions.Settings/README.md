@@ -15,11 +15,31 @@ var saved = await settings.SetAsync(definition, SettingScopeEnumeration.Tenant, 
 await work.SaveChanges();
 ```
 
-GraphQL 使用 `editSetting(request)`. 省略 `value` 会被拒绝. JSON 对象/数组/布尔值直接传入, 形似 JSON 的字符串保持为字符串. 对允许空值的设置, 显式 `null` 表示覆盖值. 同时支持全局和租户的设置可用 `restoreTenantSettingInheritance` 删除租户覆盖并恢复继承.
+单项 `GetSetting(definition, scope, key)` 从指定层起向下查找. 指定作用域的列表只读该层并补齐定义的默认值. 交互式修改用 `GetSettingsRequest` 同时读取值和目标版本. 调用 `SetAsync` 或 `RestoreTenantInheritanceAsync` 时, 将对应版本传给 `expectedRevision`. 上面的直接写入示例适用于程序主动设置值. 若以前按位置传入取消令牌, 则改用 `cancellationToken:` 命名参数.
+
+### 管理端读写
+
+`settings` 和 `GetSettingsRequest` 返回 `ManagedSetting`. 将旧筛选类型 `ISettingFilterInput` 换为 `ManagedSettingFilterInput`, 更新查询后重新生成客户端.
+
+```graphql
+query SettingForEdit($name: SettingDefinition!) {
+  settings(request: { settingDefinitions: [$name] }) {
+    items { name scope scopedKey value isSet writeTarget { scope scopedKey revision } restoreRevision }
+  }
+}
+```
+
+1. 在目标租户或宿主读取. `scope` 标识当前值的来源. `isSet: false` 表示可首次配置, 此时运行时 `activeSettings` 中没有该项. `isSet: true` 且 `value: null` 表示显式空值.
+2. 将 `writeTarget` 中的 `scope` / `scopedKey` / `revision` 连同 `name` / `value` 提交到 `editSetting(request)`. 若没有 `writeTarget`, 则通用管理页应只读显示该项. 省略 `value` 会被拒绝. JSON 对象/数组/布尔值直接传入, 形似 JSON 的字符串保持为字符串.
+3. 当 `restoreRevision` 非空时, 管理端可调用 `restoreTenantSettingInheritance(name, tenantCode, revision)` 删除该租户覆盖. 将 `restoreRevision` 作为 `revision` 传入. 即使当前显示个人值, 此版本也只代表租户覆盖.
 
 在[设置编辑页](../../frontend_libs/geex-module-schematics/files/extensions/settings/pages/setting-edit.page.ts)先保存或重置未提交的输入, 再选择"恢复继承全局". 当接口返回 `true` 时, 编辑页应立即停用旧表单. 若从列表打开, 则编辑页应同时通知来源列表刷新. 若最新设置读取失败, 则编辑页应显示"刷新"入口. 当用户点击"刷新"时, 编辑页应仅重新查询详情. 重新加载成功后, 可按最新生效值和允许的作用域继续编辑.
 
 ### 并发首次写入
+
+所有设置变更均使用 `IRevisioned`, 需要支持事务的 MongoDB. 若关闭事务, 则工作单元应在写入前拒绝修改. 存量记录无需回填版本. 读取时没有版本的记录用其唯一 ID 标识, 修改时生成新版本.
+
+客户端应将版本视为不透明字符串. 空串表示目标层没有覆盖. 当租户首次覆盖时, 全局值变化不影响本次写入. 若目标层已发生变化, 则服务应拒绝旧版本. 每次保存后重新查询最新版本.
 
 [设置存储](src/Core/Setting.Convention.cs)按 `Scope + ScopedKey + Name` 建立全量唯一索引. 每个作用域键下的同名设置最多有一条覆盖记录, 包括值为 `null` 的记录. 同名设置可以同时有全局/租户/个人覆盖.
 

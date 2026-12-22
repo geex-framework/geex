@@ -579,6 +579,34 @@ namespace MongoDB.Entities.Tests
         }
 
         [TestMethod]
+        [DataRow(0)]
+        [DataRow(8)]
+        [DataRow(-5)]
+        public async Task date_offset_filters_use_the_stored_instant(int hours)
+        {
+            var instant = new DateTimeOffset(2026, 12, 21, 12, 0, 0, 123, TimeSpan.Zero);
+            var cutoff = instant.ToOffset(TimeSpan.FromHours(hours));
+            using var db = new DbContext();
+            var rows = new[]
+            {
+                new TestEntity { Name = "before", DateTimeOffset = instant.AddMilliseconds(-1) },
+                new TestEntity { Name = "equal", DateTimeOffset = instant },
+                new TestEntity { Name = "after", DateTimeOffset = instant.AddMilliseconds(1) },
+                new TestEntity { Name = "empty" },
+                new TestEntity { Name = "missing" }
+            };
+            var collection = db.Collection<TestEntity>();
+            await collection.InsertManyAsync(rows);
+            await collection.UpdateOneAsync(x => x.Name == "missing", Builders<TestEntity>.Update.Unset(x => x.DateTimeOffset));
+
+            var query = db.Query<TestEntity>();
+            query.Where(x => x.DateTimeOffset == cutoff).Select(x => x.Name).Single().ShouldBe("equal");
+            query.Where(x => x.DateTimeOffset <= cutoff).Select(x => x.Name).ToList()
+                .ShouldBe(new[] { "before", "equal" }, ignoreOrder: true);
+            query.Where(x => x.DateTimeOffset > cutoff).Select(x => x.Name).Single().ShouldBe("after");
+        }
+
+        [TestMethod]
         public async Task filter_by_date_should_work()
         {
             var dbContext = new DbContext();

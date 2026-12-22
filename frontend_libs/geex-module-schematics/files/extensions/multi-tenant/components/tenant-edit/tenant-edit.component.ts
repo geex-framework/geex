@@ -44,6 +44,7 @@ export class TenantEditComponent extends ModalComponentBase implements OnInit {
   readonly confirming = signal(false);
   readonly roleCodes = ["admin", "user"];
   confirmed = false;
+  stale = false;
   selected: string[] = [];
   tenant?: editTenantResult["editTenant"];
 
@@ -62,7 +63,7 @@ export class TenantEditComponent extends ModalComponentBase implements OnInit {
     void this.loadPermissions();
   }
 
-  get busy(): boolean { return this.mutation.pending() || this.confirming(); }
+  get busy(): boolean { return this.mutation.pending() || this.confirming() || this.loadingPermissions(); }
 
   get added(): string[] {
     const data = this.options();
@@ -90,19 +91,28 @@ export class TenantEditComponent extends ModalComponentBase implements OnInit {
   }
 
   async loadPermissions(): Promise<void> {
-    if (this.loadingPermissions() || this.options()) return;
+    if (this.loadingPermissions() || (this.options() && !this.stale)) return;
+    if (this.stale && !await this.mutation.confirmRefresh()) return;
     this.loadingPermissions.set(true);
     try {
-      const { data } = await firstValueFrom(this.apollo.query({
-        query: tenantPermissionOptions, variables: { code: this.tenant?.code }, fetchPolicy: "no-cache",
+      const result = await firstValueFrom(this.apollo.query({
+        query: tenantPermissionOptions, variables: { code: this.tenant?.code }, fetchPolicy: "no-cache", errorPolicy: "none",
       }));
-      const options = data.tenantPermissionOptions;
+      const options = result.data?.tenantPermissionOptions;
+      if (result.error || !options) return;
       const keys = new Set<string>(Object.values(AppPermission));
       if (options.availablePermissions.some(key => !keys.has(key))) return;
+      if (this.tenant) {
+        if (!options.tenantName) return;
+        if (this.stale || this.name.value === this.tenant.name) this.name.reset(options.tenantName);
+        this.tenant = { ...this.tenant, name: options.tenantName };
+      }
+      this.confirmed = false;
       this.selected = [...options.allowedPermissions];
       this.options.set(options);
+      this.stale = false;
     } catch {
-      this.options.set(undefined);
+      // A failed refresh keeps the last complete baseline and the user's edits.
     } finally {
       this.loadingPermissions.set(false);
     }
@@ -126,6 +136,7 @@ export class TenantEditComponent extends ModalComponentBase implements OnInit {
 
   async submit(): Promise<void> {
     if (this.busy || this.invalid) return;
+    if (this.stale) return this.loadPermissions();
     const tenant = this.tenant;
     const code = tenant?.code ?? this.code.value.trim();
     const name = this.name.value.trim();
@@ -136,9 +147,14 @@ export class TenantEditComponent extends ModalComponentBase implements OnInit {
       if (this.removed.length && !await this.confirmRevocation()) return;
       const permissionLimit = options && (this.confirmed || this.added.length || this.removed.length)
         ? { version: options.version, allowedPermissions } : undefined;
-      const result = await this.mutation.run(editTenant, { request: { code, name, permissionLimit } },
+      const request = { code, name: name === tenant.name ? undefined : name, permissionLimit };
+      const result = await this.mutation.run(editTenant, { request },
         ({ editTenant: updated }) => updated?.id === tenant.id && updated.code === code && updated.name === name);
       if (result) this.success();
+      else if (this.mutation.conflicted) {
+        this.stale = true;
+        await this.loadPermissions();
+      }
       return;
     }
     const initialization = this.initialize.value ? {

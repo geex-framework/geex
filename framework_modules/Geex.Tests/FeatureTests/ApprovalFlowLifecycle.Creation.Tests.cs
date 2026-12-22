@@ -45,7 +45,7 @@ public sealed partial class ApprovalFlowLifecycleTests
         var direct = work.Create(template);
         var requested = work.Create(new CreateApprovalFlowRequest
         {
-            TemplateId = template.Id, Name = name, Description = "Travel", Nodes = [new(), new()]
+            TemplateId = template.Id, TemplateRevision = template.Revision, Name = name, Description = "Travel", Nodes = template.Nodes.Select(node => new ApprovalFlowNodeData { Id = node.Id }).ToList()
         });
         var flows = new[] { direct, requested };
         foreach (var flow in flows) await flow.Start();
@@ -117,7 +117,7 @@ public sealed partial class ApprovalFlowLifecycleTests
         await work.SaveChanges();
         var error = Assert.Throws<UserFriendlyException>(() => direct
             ? work.Create(template)
-            : work.Create(new CreateApprovalFlowRequest { Name = name, TemplateId = template.Id, Nodes = [new(), new()] }));
+            : work.Create(new CreateApprovalFlowRequest { Name = name, TemplateId = template.Id, TemplateRevision = template.Revision, Nodes = template.Nodes.Select(node => new ApprovalFlowNodeData { Id = node.Id }).ToList() }));
         // 调用方捕获业务异常后仍可提交工作单元中的其他变更.
         await work.SaveChanges();
         using var read = RootService.CreateScope();
@@ -160,8 +160,8 @@ public sealed partial class ApprovalFlowLifecycleTests
             "mutation($request: CreateApprovalFlowRequest!) { createApprovalFlow(request: $request) { id } }",
             new { request = new
             {
-                name = template.Name, templateId = template.Id, associatedEntityType = "Lifecycle", associatedEntityId = entity.Id,
-                nodes = new[] { new { auditUserId = (string?)" " }, new { auditUserId = approver } }
+                name = template.Name, templateId = template.Id, templateRevision = template.Revision, associatedEntityType = "Lifecycle", associatedEntityId = entity.Id,
+                nodes = new[] { new { id = template.Nodes[0].Id, auditUserId = (string?)" " }, new { id = template.Nodes[1].Id, auditUserId = approver } }
             } });
 
         var rejected = await Submit(null);
@@ -208,8 +208,8 @@ public sealed partial class ApprovalFlowLifecycleTests
         Assert.Contains("流程表单", Assert.Throws<UserFriendlyException>(() => work.Create(template)).Message);
         var request = new CreateApprovalFlowRequest
         {
-            Name = "Custom", TemplateId = template.Id, FormValues = [new() { Key = "reason", Values = ["Travel"] }],
-            Nodes = [new() { AuditUserId = GeexConstants.SuperAdminId }, new() { AuditUserId = GeexConstants.SuperAdminId }]
+            Name = "Custom", TemplateId = template.Id, TemplateRevision = template.Revision, FormValues = [new() { Key = "reason", Values = ["Travel"] }],
+            Nodes = template.Nodes.Select(node => new ApprovalFlowNodeData { Id = node.Id, AuditUserId = GeexConstants.SuperAdminId }).ToList()
         };
         var flow = work.Create(request);
         Assert.All(request.Nodes, n =>
@@ -248,7 +248,7 @@ public sealed partial class ApprovalFlowLifecycleTests
         });
         await work.SaveChanges();
         ApprovalFlow Create(IUnitOfWork current) => direct ? current.Create(template)
-            : current.Create(new CreateApprovalFlowRequest { Name = template.Name, TemplateId = template.Id, Nodes = [new()] });
+            : current.Create(new CreateApprovalFlowRequest { Name = template.Name, TemplateId = template.Id, TemplateRevision = template.Revision, Nodes = template.Nodes.Select(node => new ApprovalFlowNodeData { Id = node.Id }).ToList() });
         using (var other = RootService.CreateScope())
         using (other.ServiceProvider.GetRequiredService<ICurrentTenant>().Change("other_" + ObjectId.GenerateNewId()))
         using (other.ServiceProvider.GetRequiredService<ICurrentUser>().Change(GeexConstants.SuperAdminId))

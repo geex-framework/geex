@@ -167,7 +167,7 @@ public sealed class FavoritesTests(ApprovalFlowLifecycleFactory factory) : Tests
         var tenant = "favorites_" + ObjectId.GenerateNewId();
         using var client = SuperAdminClient;
         client.DefaultRequestHeaders.Add("__tenant", tenant);
-        const string edit = "mutation { editSetting(request: { name: Favorites_EntityTypes, scope: Tenant, value: [] }) { id value } }";
+        const string edit = "mutation($revision:String!) { editSetting(request: { name: Favorites_EntityTypes, scope: Tenant, revision:$revision, value: [] }) { id value } }";
         using var first = RootService.CreateScope();
         using var current = first.ServiceProvider.GetRequiredService<ICurrentTenant>().Change(tenant);
         var work = first.ServiceProvider.GetRequiredService<IUnitOfWork>();
@@ -186,7 +186,7 @@ public sealed class FavoritesTests(ApprovalFlowLifecycleFactory factory) : Tests
             }
             await work.SaveChanges();
         }))
-        using (var response = await client.PostAsJsonAsync("/graphql", new { query = edit }))
+        using (var response = await client.PostAsJsonAsync("/graphql", new { query = edit, variables = new { revision = "" } }))
         {
             var body = JsonNode.Parse(await response.Content.ReadAsStringAsync())!;
             Assert.Equal(System.Net.HttpStatusCode.Conflict, response.StatusCode);
@@ -194,7 +194,7 @@ public sealed class FavoritesTests(ApprovalFlowLifecycleFactory factory) : Tests
             var error = Assert.Single(body["errors"]!.AsArray())!;
             Assert.Equal("Conflict", error["extensions"]!["code"]!.GetValue<string>());
             var message = error["message"]!.GetValue<string>();
-            const string duplicate = "该设置已被其他请求修改, 请刷新后重试.";
+            const string duplicate = "记录已存在, 请刷新后核对.";
             // 旧快照也可能先触发 MongoDB 写冲突, 由框架统一提示.
             if (transactionHasSnapshot) Assert.Contains(message, new[] { duplicate, "数据已发生变化, 请刷新后重试." });
             else Assert.Equal(duplicate, message);
@@ -206,7 +206,7 @@ public sealed class FavoritesTests(ApprovalFlowLifecycleFactory factory) : Tests
         var rows = DB.Collection<Setting>().Find(item => item.Name == FavoritesSettings.EntityTypes &&
             item.Scope == SettingScopeEnumeration.Tenant && item.ScopedKey == tenant);
         Assert.True(JsonNode.DeepEquals(expected, (await rows.SingleAsync()).Value));
-        var retry = await Execute(client, edit);
+        var retry = await Execute(client, edit, new { revision = await client.ReadWriteRevision(FavoritesSettings.EntityTypes) });
         AssertSuccess(retry);
         Assert.Equal(winner.Id, retry["data"]!["editSetting"]!["id"]!.GetValue<string>());
         Assert.Empty((await rows.SingleAsync()).Value!.AsArray());
@@ -219,8 +219,8 @@ public sealed class FavoritesTests(ApprovalFlowLifecycleFactory factory) : Tests
         foreach (var configuration in new JsonNode[] { Configuration(), new JsonArray(), Configuration("Description", null) })
         {
             using var httpResponse = await client.PostAsJsonAsync("/graphql", new {
-                query = "mutation($value: Any) { editSetting(request: { name: Favorites_EntityTypes, scope: Global, value: $value }) { name } }",
-                variables = new { value = configuration }
+                query = "mutation($value: Any, $revision:String!) { editSetting(request: { name: Favorites_EntityTypes, scope: Global, revision:$revision, value: $value }) { name } }",
+                variables = new { value = configuration, revision = await client.ReadWriteRevision(FavoritesSettings.EntityTypes) }
             });
             var response = JsonNode.Parse(await httpResponse.Content.ReadAsStringAsync())!;
             AssertSuccess(response);
@@ -433,11 +433,11 @@ public sealed class FavoritesTests(ApprovalFlowLifecycleFactory factory) : Tests
         using var client = SuperAdminClient;
         var id = await CreateFlow(null, "Same operation");
         var response = await Execute(client, $$"""
-            mutation {
-                editSetting(request: { name: Favorites_EntityTypes, scope: Global, value: [] }) { name }
+            mutation($revision:String!) {
+                editSetting(request: { name: Favorites_EntityTypes, scope: Global, revision:$revision, value: [] }) { name }
                 addFavorite(request: { entityType: ApprovalFlow, entityId: "{{id}}" }) { isFavorite }
             }
-            """);
+            """, new { revision = await client.ReadWriteRevision(FavoritesSettings.EntityTypes) });
         Assert.NotNull(response["errors"]);
         Assert.Single(await As(GeexConstants.SuperAdminId, null, work => FavoritesSettings.EntityTypes.GetEffectiveTypes(work)));
         Assert.Equal(0, await DB.Collection<Favorite>().CountDocumentsAsync(item => item.EntityId == id));
@@ -538,7 +538,7 @@ public sealed class FavoritesTests(ApprovalFlowLifecycleFactory factory) : Tests
         using var scope = RootService.CreateScope();
         var work = scope.ServiceProvider.GetRequiredService<IUnitOfWork>();
         var user = work.Create(new CreateUserRequest { Username = "favorite_" + ObjectId.GenerateNewId(),
-            Password = "Favorites-test-123!", IsEnable = true, RoleIds = [], OrgCodes = [] });
+            Password = "Favorites-test-123!", IsEnable = true, RoleIds = [], Organizations = [] });
         await work.SaveChanges();
         return user.Id;
     }
@@ -562,9 +562,9 @@ public sealed class FavoritesTests(ApprovalFlowLifecycleFactory factory) : Tests
         edit(work.Query<ApprovalFlow>().Single(flow => flow.Id == id));
         await work.SaveChanges();
     }
-    private static async Task<JsonNode> Execute(HttpClient client, string query)
+    private static async Task<JsonNode> Execute(HttpClient client, string query, object? variables = null)
     {
-        using var response = await client.PostAsJsonAsync("/graphql", new { query });
+        using var response = await client.PostAsJsonAsync("/graphql", new { query, variables });
         return JsonNode.Parse(await response.Content.ReadAsStringAsync())!;
     }
     private static void AssertSuccess(JsonNode response) => Assert.True(response["errors"] == null, response.ToJsonString());

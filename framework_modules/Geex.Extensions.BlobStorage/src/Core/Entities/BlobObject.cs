@@ -27,6 +27,7 @@ namespace Geex.Extensions.BlobStorage.Core.Entities
     {
         private readonly Task? _streamToStorageTask = null;
 
+        private static readonly TimeSpan CacheLifetime = TimeSpan.FromMinutes(5);
         const long MaxCacheSize = 2048L * 1024 * 1024; // 2GB
 
         public BlobObject(CreateBlobObjectRequest request, IUnitOfWork uow = default)
@@ -59,17 +60,37 @@ namespace Geex.Extensions.BlobStorage.Core.Entities
                     this.UploadPending = false;
                 }
             });
-            uow.PreSaveChanges += async () => await this._streamToStorageTask;
-            uow.PostSaveChanges += async () =>
+            uow.PreSaveChanges += CompleteUploadAsync;
+        }
+
+        internal async Task CompleteUploadAsync()
+        {
+            try
             {
-                if (!_streamToStorageTask.IsCompletedSuccessfully)
+                await WaitForStorageAsync();
+            }
+            catch
+            {
+                // Pending metadata was saved before the content was written. The failed unit cannot commit its removal.
+                var services = ServiceProvider;
+                try
                 {
-                    using var scope = uow.ServiceProvider.CreateScope();
+                    using var scope = services.CreateScope();
                     var cleanup = scope.ServiceProvider.GetRequiredService<IUnitOfWork>();
-                    await cleanup.Query<BlobObject>().GetById(Id).DeleteAsync();
-                    await cleanup.SaveChanges();
+                    var pending = await cleanup.DbContext.Collection<BlobObject>()
+                        .Find(x => x.Id == Id && x.UploadPending == true).FirstOrDefaultAsync();
+                    if (pending != null)
+                    {
+                        await cleanup.Attach(pending).DeleteAsync();
+                        await cleanup.SaveChanges();
+                    }
                 }
-            };
+                catch (Exception error)
+                {
+                    services.GetService<ILogger<BlobObject>>()?.LogError(error, "Failed to clean up pending upload {BlobId}", Id);
+                }
+                throw;
+            }
         }
 
 
@@ -95,10 +116,12 @@ namespace Geex.Extensions.BlobStorage.Core.Entities
         // 仅保留在此次创建的实体实例上. 重新加载时仍返回需登录的普通地址.
         private string? _downloadTicket;
 
-        internal async Task IssueDownloadTicketAsync()
+        internal static DateTimeOffset? ActiveCacheExpiry(IBlobObject blob) =>
+            blob.StorageType == BlobStorageType.Cache && blob.ExpireAt > DateTimeOffset.UtcNow ? blob.ExpireAt : null;
+
+        internal void IssueDownloadTicket()
         {
-            await WaitForStorageAsync();
-            if (StorageType != BlobStorageType.Cache || ExpireAt is not { } expiry || expiry <= DateTimeOffset.UtcNow)
+            if (ActiveCacheExpiry(this) is not { } expiry)
                 throw new InvalidOperationException("The cached file is unavailable.");
 
             _downloadTicket = CacheDownloadTicket.Issue(ServiceProvider, Id, expiry);
@@ -228,44 +251,43 @@ namespace Geex.Extensions.BlobStorage.Core.Entities
             }
             else if (this.StorageType == BlobStorageType.Cache)
             {
-                // 设置过期时间
-                this.ExpireAt = DateTimeOffset.Now.AddMinutes(5);
+                if (FileSize > MaxCacheSize)
+                    throw new InvalidOperationException($"缓存文件大小不得超过[{MaxCacheSize}].");
 
-                // 检查大小限制
-                if (this.FileSize > MaxCacheSize)
-                    throw new InvalidOperationException($"缓存文件大小不得超过[{MaxCacheSize}]！");
-
-                var tempFilePath2 = Path.GetFullPath(Path.Combine(Path.GetTempPath(), this.Id));
-                await using var fileStream2 = new FileStream(tempFilePath2, FileMode.Create, FileAccess.Write,
-                    FileShare.None, bufferSize, FileOptions.SequentialScan | FileOptions.Asynchronous);
-                using var md5HasherCache = MD5.Create();
-
-                var md5HashCache = await ProcessStreamAsync(dataStream, bufferSize, md5HasherCache,
-                    async (chunk) =>
-                    {
-                        await fileStream2.WriteAsync(chunk, cancellationToken);
-                    }, cancellationToken);
-
-                await fileStream2.FlushAsync(cancellationToken);
-                this.Md5 = md5HashCache;
-
-                // 设置自动删除计时器 - 使用更高效的清理机制
-                var deleteTimer = new Timer(async state =>
+                var path = Path.Combine(Path.GetTempPath(), Id);
+                var stream = new FileStream(path, FileMode.CreateNew, FileAccess.Write, FileShare.None,
+                    bufferSize, FileOptions.SequentialScan | FileOptions.Asynchronous);
+                try
                 {
-                    await TryDeleteCacheFileAsync(tempFilePath2, logger);
-                }, null, TimeSpan.FromMinutes(5), Timeout.InfiniteTimeSpan);
+                    await using (stream)
+                    {
+                        using var hasher = MD5.Create();
+                        Md5 = await ProcessStreamAsync(dataStream, bufferSize, hasher,
+                            chunk => stream.WriteAsync(chunk, cancellationToken).AsTask(), cancellationToken);
+                        await stream.FlushAsync(cancellationToken);
+                    }
+                }
+                catch
+                {
+                    await TryDeleteCacheFileAsync(path, logger);
+                    throw;
+                }
 
-                // 注册清理回调以避免内存泄漏
-                cancellationToken.Register(() => deleteTimer?.Dispose());
+                ExpireAt = DateTimeOffset.UtcNow.Add(CacheLifetime);
+                // Keep expiry independent of the upload request and its cancellation token.
+                _ = ExpireCacheFileAsync(path, logger);
             }
             else
                 throw new NotImplementedException($"未实现的存储类型: {this.StorageType}");
         }
 
-        /// <summary>
-        /// Asynchronously attempts to delete cache file with retry logic
-        /// </summary>
-        private static async Task TryDeleteCacheFileAsync(string filePath, ILogger logger)
+        private static async Task ExpireCacheFileAsync(string path, ILogger? logger)
+        {
+            await Task.Delay(CacheLifetime);
+            await TryDeleteCacheFileAsync(path, logger);
+        }
+
+        private static async Task TryDeleteCacheFileAsync(string filePath, ILogger? logger)
         {
             const int maxRetries = 3;
             for (int retry = 0; retry < maxRetries; retry++)
@@ -387,12 +409,12 @@ namespace Geex.Extensions.BlobStorage.Core.Entities
             else if (this.StorageType == BlobStorageType.Cache)
             {
                 var tempFilePath = Path.GetFullPath(Path.Combine(Path.GetTempPath(), this.Id));
-                if (!File.Exists(tempFilePath))
+                if (ActiveCacheExpiry(this) == null || !File.Exists(tempFilePath))
                 {
                     throw new FileNotFoundException("Cached files only available within 5 minutes.");
                 }
 
-                var cachedStream = new FileStream(tempFilePath, FileMode.Open, FileAccess.Read, FileShare.Read,
+                var cachedStream = new FileStream(tempFilePath, FileMode.Open, FileAccess.Read, FileShare.Read | FileShare.Delete,
                     GetBufferSize(this.FileSize), FileOptions.Asynchronous);
                 return cachedStream;
             }

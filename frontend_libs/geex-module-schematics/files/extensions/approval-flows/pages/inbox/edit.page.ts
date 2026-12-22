@@ -1,4 +1,4 @@
-import { EditPageLayoutComponent, RoutedEditComponent, type RouteParamsMappings } from "@geexcode/geex-angular";
+import { EditLoadErrorComponent, EditPageLayoutComponent, RoutedEditComponent, type RouteParamsMappings } from "@geexcode/geex-angular";
 import { Component, signal } from "@angular/core";
 import { FormArray, FormControl, FormGroup, Validators } from "@angular/forms";
 import { isEqual } from "lodash-es";
@@ -24,7 +24,7 @@ function configuration(name: string, description: string, nodes: (ApprovalFlowNo
 @Component({
   selector: "app-approval-flow-inbox-edit",
   standalone: true,
-  imports: [SharedModule, EditPageLayoutComponent, ApprovalFlowNodesEditorComponent],
+  imports: [SharedModule, EditLoadErrorComponent, EditPageLayoutComponent, ApprovalFlowNodesEditorComponent],
   templateUrl: "./edit.page.html",
 })
 export class InboxEditPage extends RoutedEditComponent {

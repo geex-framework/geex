@@ -19,12 +19,78 @@ public class ApprovalFlowQuery : QueryExtension<ApprovalFlowQuery>
         descriptor.Field(x => x.FlowConfig()).Authorize(ApprovalFlowPermission.QueryFlowConfig);
         descriptor.Field(x => x.ApprovalFlow(default))
             .UseOffsetPaging<ObjectType<ApprovalFlow>>()
-            .UseFiltering<ApprovalFlow>()
-            .UseSorting<ApprovalFlow>();
+            .UseFiltering<ApprovalFlow>(x =>
+            {
+                x.BindFieldsExplicitly();
+                x.Field(y => y.Id);
+                x.Field(y => y.CreatedOn);
+                x.Field(y => y.ModifiedOn);
+                x.Field(y => y.TenantCode);
+                x.Field(y => y.TemplateId);
+                x.Field(y => y.TemplateName);
+                x.Field(y => y.Tags);
+                x.Field(y => y.FormFields);
+                x.Field(y => y.FormValues);
+                x.Field(y => y.ArchivedAt);
+                x.Field(y => y.ReplacedByFlowId);
+                x.Field(y => y.Description);
+                x.Field(y => y.Name);
+                x.Field(y => y.CreatorUserId);
+                x.Field(y => y.Status);
+                x.Field(y => y.ActiveIndex);
+                x.Field(y => y.OrgCode);
+                x.Field(y => y.AssociatedEntityType);
+                x.Field(y => y.AssociatedEntityId);
+            })
+            .UseSorting<ApprovalFlow>(x =>
+            {
+                x.BindFieldsExplicitly();
+                x.Field(y => y.Id);
+                x.Field(y => y.CreatedOn);
+                x.Field(y => y.ModifiedOn);
+                x.Field(y => y.TenantCode);
+                x.Field(y => y.TemplateId);
+                x.Field(y => y.TemplateName);
+                x.Field(y => y.ArchivedAt);
+                x.Field(y => y.ReplacedByFlowId);
+                x.Field(y => y.Description);
+                x.Field(y => y.Name);
+                x.Field(y => y.CreatorUserId);
+                x.Field(y => y.Status);
+                x.Field(y => y.ActiveIndex);
+                x.Field(y => y.OrgCode);
+                x.Field(y => y.AssociatedEntityType);
+                x.Field(y => y.AssociatedEntityId);
+            });
         descriptor.Field(x => x.ApprovalFlowTemplate(default))
             .UseOffsetPaging<ObjectType<ApprovalFlowTemplate>>()
-            .UseFiltering<ApprovalFlowTemplate>()
-            .UseSorting<ApprovalFlowTemplate>();
+            .UseFiltering<ApprovalFlowTemplate>(x =>
+            {
+                x.BindFieldsExplicitly();
+                x.Field(y => y.Id);
+                x.Field(y => y.CreatedOn);
+                x.Field(y => y.ModifiedOn);
+                x.Field(y => y.TenantCode);
+                x.Field(y => y.CreatorUserId);
+                x.Field(y => y.Name);
+                x.Field(y => y.Description);
+                x.Field(y => y.Nodes);
+                x.Field(y => y.OrgCode);
+                x.Field(y => y.Tags);
+                x.Field(y => y.FormFields);
+            })
+            .UseSorting<ApprovalFlowTemplate>(x =>
+            {
+                x.BindFieldsExplicitly();
+                x.Field(y => y.Id);
+                x.Field(y => y.CreatedOn);
+                x.Field(y => y.ModifiedOn);
+                x.Field(y => y.TenantCode);
+                x.Field(y => y.CreatorUserId);
+                x.Field(y => y.Name);
+                x.Field(y => y.Description);
+                x.Field(y => y.OrgCode);
+            });
         base.Configure(descriptor);
     }
 

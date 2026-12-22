@@ -200,7 +200,7 @@
         <!-- 登录链接 -->
         <div class="form-footer">
           <span class="footer-text">{{ I18N.Authentication.register.hasAccount }}</span>
-          <a routerLink="/authentication/login"
+          <a routerLink="/authentication/login" queryParamsHandling="preserve"
              class="footer-link">{{ I18N.Authentication.register.signIn }}</a>
         </div>
       </form>

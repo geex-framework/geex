@@ -39,7 +39,21 @@ public sealed class AuditLogQuery : QueryExtension<AuditLogQuery>
                 x.Field(y => y.TenantCode);
                 x.Field(y => y.CreatedOn);
             })
-            .UseSorting<AuditLog>()
+            .UseSorting<AuditLog>(x =>
+            {
+                x.BindFieldsExplicitly();
+                x.Field(y => y.Id);
+                x.Field(y => y.CreatedOn);
+                x.Field(y => y.ModifiedOn);
+                x.Field(y => y.OperationType);
+                x.Field(y => y.TraceId);
+                x.Field(y => y.OperationName);
+                x.Field(y => y.Operation);
+                x.Field(y => y.IsSuccess);
+                x.Field(y => y.OperatorId);
+                x.Field(y => y.TenantCode);
+                x.Field(y => y.ClientIp);
+            })
             .Authorize(AuditLogsPermission.Query);
         base.Configure(descriptor);
     }

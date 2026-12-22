@@ -206,7 +206,9 @@ export class BackupsListPage implements OnInit {
           if (total > 0) continue;
         }
         const records = (result.backups?.items ?? []).filter((item): item is Backup => item != null);
-        this.selection.show(records, total);
+        const removed = await this.selection.refreshPage(records, total, query.pageIndex, query.pageSize);
+        if (!this.isCurrent(generation) || version !== this.version) return;
+        if (removed) this.message.warning(this.I18N.Geex.selectionRemoved.replace("{count}", String(removed)));
         this.data.set(records);
         this.total.set(total);
         this.displayedQuery = key;

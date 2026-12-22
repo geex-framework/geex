@@ -74,7 +74,7 @@ namespace Geex.Tests.FeatureTests
                     Password = "Password123!".ToMd5(),
                     IsEnable = true,
                     RoleIds = [],
-                    OrgCodes = [],
+                    Organizations = [],
                 });
                 user.UpsertLogin(WechatLoginProviders.WechatWeb, openId, [new Claim("openid", openId)]);
                 await uow.SaveChanges();
@@ -124,7 +124,7 @@ namespace Geex.Tests.FeatureTests
                     Password = "Password123!".ToMd5(),
                     IsEnable = true,
                     RoleIds = [],
-                    OrgCodes = [],
+                    Organizations = [],
                 });
                 await uow.SaveChanges();
                 userId = user.Id;

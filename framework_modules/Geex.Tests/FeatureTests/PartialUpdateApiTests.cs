@@ -105,12 +105,12 @@ public class PartialUpdateApiTests(TestApplicationFactory factory) : TestsBase(f
             var uow = setup.ServiceProvider.GetRequiredService<IUnitOfWork>();
             var role = uow.Create(new CreateRoleRequest { RoleName = name, RoleCode = name });
             roleId = role.Id;
-            await uow.Request(CreateOrgRequest.New(name, name, OrgTypeEnum.Default));
+            var org = await uow.Request(CreateOrgRequest.New(name, name, OrgTypeEnum.Default));
             await uow.SaveChanges();
             var user = uow.Create(new CreateUserRequest
             {
                 Username = name, Nickname = "Original", Email = $"{name}@test.com", IsEnable = true,
-                Password = "Password123!", RoleIds = [roleId], OrgCodes = [name]
+                Password = "Password123!", RoleIds = [roleId], Organizations = [new(org.Id, name)]
             });
             user.Claims = [new UserClaim("example", "preserve")];
             id = user.Id;
@@ -132,7 +132,7 @@ public class PartialUpdateApiTests(TestApplicationFactory factory) : TestsBase(f
             user.OrgCodes.ShouldBe([name]);
         }
 
-        foreach (var field in new[] { "roleIds", "orgCodes", "claims", "isEnable" })
+        foreach (var field in new[] { "roleIds", "organizations", "claims", "isEnable" })
         {
             var request = new Dictionary<string, object?> { ["id"] = id, ["nickname"] = "Must not persist", [field] = null };
             var (rejected, _) = await client.PostGqlRequest(EditUser, new { request }, ignoreError: true);
@@ -141,7 +141,7 @@ public class PartialUpdateApiTests(TestApplicationFactory factory) : TestsBase(f
         var (cleared, _) = await client.PostGqlRequest(EditUser, new
         {
             request = new { id, email = (string?)null, isEnable = false, roleIds = Array.Empty<string>(),
-                orgCodes = Array.Empty<string>(), claims = Array.Empty<object>() }
+                organizations = Array.Empty<object>(), claims = Array.Empty<object>() }
         });
 
         cleared["errors"].ShouldBeNull();

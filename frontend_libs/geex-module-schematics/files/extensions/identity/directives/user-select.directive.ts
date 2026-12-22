@@ -4,7 +4,7 @@ import { Apollo } from "apollo-angular";
 import { NzSelectComponent, type NzSelectOptionInterface } from "ng-zorro-antd/select";
 import { map } from "rxjs/operators";
 
-import { usersCache } from "../graphql/user.operations.gql";
+import { usersCache, type UserMinimal } from "../graphql/user.operations.gql";
 
 @Directive({
   selector: "[user-select]",
@@ -17,7 +17,13 @@ export class UserSelectDirective implements OnInit {
   private readonly host = inject(NzSelectComponent);
   private readonly apollo = inject(Apollo);
   private loadSequence = 0;
-  private options: NzSelectOptionInterface[] = [];
+  private users: UserMinimal[] = [];
+  private scope?: { enabledOnly?: boolean; orgCode?: string | null };
+
+  @Input() set userScope(scope: { enabledOnly?: boolean; orgCode?: string | null } | undefined) {
+    this.scope = scope;
+    this.applyOptions();
+  }
   private lockedIds = new Set<string>();
 
   @Input() set lockedUserIds(ids: readonly string[] | null | undefined) {
@@ -55,7 +61,7 @@ export class UserSelectDirective implements OnInit {
     const sequence = ++this.loadSequence;
     this.host.nzLoading = true;
     try {
-      const options = await this.apollo
+      const users = await this.apollo
         .query({
           query: usersCache,
           variables: {},
@@ -64,19 +70,12 @@ export class UserSelectDirective implements OnInit {
         .pipe(
           map(x =>
             (x.data.usersCache ?? [])
-              .filter((y): y is NonNullable<typeof y> => y != null)
-              .map(
-                y =>
-                  ({
-                    label: `${y.username}${y.nickname ? ` (${y.nickname})` : ""}`,
-                    value: y.id,
-                  }) satisfies NzSelectOptionInterface,
-              ),
+              .filter((y): y is NonNullable<typeof y> => y != null),
           ),
         )
         .firstValuePromise();
       if (sequence !== this.loadSequence) return;
-      this.options = options;
+      this.users = users;
       this.applyOptions();
     } catch {
       // The Apollo error link reports the failure. Reopening the selector retries the query.
@@ -87,7 +86,14 @@ export class UserSelectDirective implements OnInit {
   }
 
   private applyOptions(): void {
-    const options = this.options.map(option => ({ ...option, disabled: this.lockedIds.has(option.value) }));
+    const { enabledOnly, orgCode } = this.scope ?? {};
+    const options: NzSelectOptionInterface[] = this.users
+      .filter(user => (!enabledOnly || user.isEnable) && (!orgCode || user.orgCodes.includes(orgCode)))
+      .map(user => ({
+        label: `${user.username}${user.nickname ? ` (${user.nickname})` : ""}`,
+        value: user.id,
+        disabled: this.lockedIds.has(user.id),
+      }));
     for (const id of this.lockedIds) {
       if (!options.some(option => option.value === id)) options.push({ label: id, value: id, disabled: true });
     }

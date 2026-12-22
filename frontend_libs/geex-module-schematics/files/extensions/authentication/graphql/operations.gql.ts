@@ -2,15 +2,12 @@ import * as Types from '../../../shared/graphql/schema.gql';
 
 import { TypedDocumentNode as DocumentNode } from '@graphql-typed-document-node/core';
 import gql from 'graphql-tag';
-import { UserDetail } from '../../identity/graphql/user.operations.gql';
-export type AuthenticateResultFragment = { __typename?: 'UserSession', userId: string, token: string, user?: { __typename?: 'User', tenantCode?: string | null, deactivationDate?: string | null, permissions: Array<string>, orgCodes: Array<string>, avatarFileId?: string | null, id: string, username: string, nickname?: string | null, phoneNumber?: string | null, email?: string | null, isEnable: boolean, roleNames: Array<string>, roleIds: Array<string>, avatarFile?: { __typename?: 'BlobObject', url?: string | null, id: string, createdOn: any, fileSize: any, mimeType?: string | null, storageType: Types.BlobStorageType, fileName?: string | null, md5?: string | null } | null, orgs: Array<{ __typename?: 'Org', name: string, code: string, allParentOrgs: Array<{ __typename?: 'Org', code: string, name: string }> }>, claims: Array<{ __typename?: 'UserClaim', claimType: string, claimValue: string }> } | null };
-
 export type authenticateVariables = Types.Exact<{
   request: Types.AuthenticateRequest;
 }>;
 
 
-export type authenticateResult = { __typename?: 'Mutation', authenticate: { __typename?: 'UserSession', userId: string, token: string, user?: { __typename?: 'User', tenantCode?: string | null, deactivationDate?: string | null, permissions: Array<string>, orgCodes: Array<string>, avatarFileId?: string | null, id: string, username: string, nickname?: string | null, phoneNumber?: string | null, email?: string | null, isEnable: boolean, roleNames: Array<string>, roleIds: Array<string>, avatarFile?: { __typename?: 'BlobObject', url?: string | null, id: string, createdOn: any, fileSize: any, mimeType?: string | null, storageType: Types.BlobStorageType, fileName?: string | null, md5?: string | null } | null, orgs: Array<{ __typename?: 'Org', name: string, code: string, allParentOrgs: Array<{ __typename?: 'Org', code: string, name: string }> }>, claims: Array<{ __typename?: 'UserClaim', claimType: string, claimValue: string }> } | null } };
+export type authenticateResult = { __typename?: 'Mutation', authenticate: { __typename?: 'UserSession', token: string } };
 
 export type registerAndSignInVariables = Types.Exact<{
   request: Types.RegisterUserRequest;
@@ -57,22 +54,14 @@ export type prepareWechatLinkVariables = Types.Exact<{
 
 export type prepareWechatLinkResult = { __typename?: 'Mutation', resolveLogin: { __typename?: 'ResolveLoginResult', userLoginLinkToken?: string | null, displayName?: string | null } };
 
-export const AuthenticateResultFragment = gql`
-    fragment AuthenticateResultFragment on UserSession {
-  userId
-  user {
-    ...UserDetail
-  }
-  token
-}
-    ${UserDetail}` as unknown as DocumentNode<AuthenticateResultFragment, unknown>;
+
 export const authenticate = gql`
     mutation authenticate($request: AuthenticateRequest!) {
   authenticate(request: $request) {
-    ...AuthenticateResultFragment
+    token
   }
 }
-    ${AuthenticateResultFragment}` as unknown as DocumentNode<authenticateResult, authenticateVariables>;
+    ` as unknown as DocumentNode<authenticateResult, authenticateVariables>;
 export const registerAndSignIn = gql`
     mutation registerAndSignIn($request: RegisterUserRequest!) {
   register(request: $request) {

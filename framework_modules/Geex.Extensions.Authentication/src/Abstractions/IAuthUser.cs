@@ -5,7 +5,7 @@ using System.Threading.Tasks;
 
 namespace Geex.Extensions.Authentication
 {
-    public interface IAuthUser : IEntityBase, ITenantFilteredEntity
+    public interface IAuthUser : ITenantFilteredEntity, IRevisioned
     {
         string? PhoneNumber { get; set; }
         string Username { get; }

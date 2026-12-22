@@ -86,6 +86,7 @@ public class BackupNotificationTests(BackupFixture fixture)
 
     [Theory]
     [InlineData(null)]
+    [InlineData("")]
     [InlineData("tenant")]
     public async Task ManualAcceptancePersistsRequesterBeforeReturning(string? tenant)
     {
@@ -104,7 +105,7 @@ public class BackupNotificationTests(BackupFixture fixture)
         var message = await DB.Collection<Message>().Find(x => x.Id == accepted.ResultMessageId).SingleAsync();
         var delivery = await DB.Collection<MessageDistribution>().Find(x => x.Id == accepted.ResultMessageId).SingleAsync();
         Assert.Equal(tenant, message.TenantCode);
-        Assert.Equal(tenant, delivery.TenantCode);
+        Assert.Equal(tenant ?? string.Empty, delivery.TenantCode);
     }
     [Fact]
     public async Task BrokenNotificationsNeverChangeBackupResultOrDeleteArchive()

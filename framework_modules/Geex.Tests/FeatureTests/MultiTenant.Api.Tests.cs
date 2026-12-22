@@ -234,7 +234,7 @@ namespace Geex.Tests.FeatureTests
                 var user = uow.Create(new CreateUserRequest
                 {
                     Username = username, Nickname = username, Password = "TenantEditor123!",
-                    IsEnable = true, RoleIds = [], OrgCodes = []
+                    IsEnable = true, RoleIds = [], Organizations = []
                 });
                 uow.Create(new CreateTenantRequest { Code = code, Name = "Tenant" });
                 await uow.SaveChanges();

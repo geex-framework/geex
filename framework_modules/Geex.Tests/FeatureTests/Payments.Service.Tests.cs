@@ -223,6 +223,38 @@ public class PaymentsServiceTests : TestsBase
     }
 
     [Fact]
+    public async Task PaymentTimeoutCannotCloseAnExpiredChargeWithoutChannelConfirmation()
+    {
+        using var scope = ScopedService.CreateScope();
+        var tenant = ObjectId.GenerateNewId().ToString();
+        using var current = scope.ServiceProvider.GetRequiredService<ICurrentTenant>().Change(tenant);
+        var work = scope.ServiceProvider.GetRequiredService<IUnitOfWork>();
+        var sn = ObjectId.GenerateNewId().ToString();
+        var pending = new Extensions.Payments.Core.Entities.Payment(new CreatePaymentRequest
+        {
+            RequestNo = sn, Amount = 5m, Subject = "Unknown",
+            Provider = PaymentProviderEnum.FromValue("UnavailableChannel")
+        }, sn, new PaymentsModuleOptions { PaymentExpireMinutes = 0 }, work);
+        pending.MarkPaying("existing");
+        var valid = await ActivatorUtilities.CreateInstance<PaymentHandler>(scope.ServiceProvider,
+            new PaymentsModuleOptions { UseVirtualTransaction = true, PaymentExpireMinutes = 0 })
+            .Handle(new CreatePaymentRequest { RequestNo = sn + "-ok", Subject = "Other", Amount = 4m }, default);
+        await work.SaveChanges();
+
+        await RunPaymentTimeoutJob();
+
+        using var verify = scope.ServiceProvider.CreateScope();
+        using var sameTenant = verify.ServiceProvider.GetRequiredService<ICurrentTenant>().Change(tenant);
+        var original = await verify.ServiceProvider.GetRequiredService<IUnitOfWork>().Request(new GetPaymentRequest(sn));
+        original!.Status.ShouldBe(PaymentStatusEnum.Paying);
+        original.PrepayId.ShouldBe("existing");
+        var closed = await verify.ServiceProvider.GetRequiredService<IUnitOfWork>().Request(new GetPaymentRequest(valid.Payment.ClientSn));
+        closed!.Status.ShouldBe(PaymentStatusEnum.Closed);
+        using var other = scope.ServiceProvider.CreateScope();
+        (await other.ServiceProvider.GetRequiredService<IUnitOfWork>().Request(new GetPaymentRequest(sn))).ShouldBeNull();
+    }
+
+    [Fact]
     public async Task PaymentTimeoutJobShouldCloseExpired()
     {
         string clientSn;

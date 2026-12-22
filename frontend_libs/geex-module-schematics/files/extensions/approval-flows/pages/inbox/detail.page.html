@@ -87,7 +87,7 @@
               }
               <nz-divider [nzText]="I18N.ApprovalFlows.detail.copy" nzOrientation="left" />
               <div class="carbon-copy-editor" style="display:flex;align-items:flex-start;gap:8px">
-                <nz-select user-select nzMode="multiple" [ngModel]="carbonCopyValues[node.id]"
+                <nz-select user-select [userScope]="{ enabledOnly: true, orgCode: current.orgCode }" nzMode="multiple" [ngModel]="carbonCopyValues[node.id]"
                   (ngModelChange)="setCarbonCopy(node, $event)" [lockedUserIds]="node.carbonCopyUserIds"
                   [nzAllowClear]="false" [nzDisabled]="saving || !node.canOperate"
                   [nzPlaceHolder]="node.canOperate ? I18N.ApprovalFlows.detail.selectCopy : I18N.ApprovalFlows.detail.noCopy" style="flex:1;min-width:0" />
@@ -169,8 +169,8 @@
       </ng-template>
     }
     @if (nodeAction === 'close') { <nz-alert nzType="warning" [nzMessage]="flow()?.associatedEntityId ? I18N.ApprovalFlows.detail.closeLinked : I18N.ApprovalFlows.detail.closeConfirm" nzShowIcon /> }
-    @if (nodeAction === 'transfer') { <nz-select user-select [(ngModel)]="selectedUser" [nzPlaceHolder]="I18N.ApprovalFlows.detail.selectUser" style="width:100%" /> }
-    @if (nodeAction === 'consult') { <nz-select user-select [(ngModel)]="selectedUsers" nzMode="multiple" [nzPlaceHolder]="I18N.ApprovalFlows.detail.selectConsultants" style="width:100%" class="mb-md" /> }
+    @if (nodeAction === 'transfer') { <nz-select user-select [userScope]="{ enabledOnly: true, orgCode: flow()?.orgCode }" [(ngModel)]="selectedUser" [nzPlaceHolder]="I18N.ApprovalFlows.detail.selectUser" style="width:100%" /> }
+    @if (nodeAction === 'consult') { <nz-select user-select [userScope]="{ enabledOnly: true, orgCode: flow()?.orgCode }" [(ngModel)]="selectedUsers" nzMode="multiple" [nzPlaceHolder]="I18N.ApprovalFlows.detail.selectConsultants" style="width:100%" class="mb-md" /> }
     @if (nodeAction === 'reject') {
       <nz-select [(ngModel)]="targetNodeId" [nzPlaceHolder]="I18N.ApprovalFlows.detail.rejectTarget" style="width:100%" class="mb-md">
         @for (node of rejectTargets(); track node.id) { <nz-option [nzValue]="node.id" [nzLabel]="(node.index + 1) + '. ' + node.name" /> }

@@ -9,6 +9,5 @@ public class GeexFilterConvention : FilterConvention
     {
         descriptor.AddDefaults();
         descriptor.ArgumentName("filter");
-        descriptor.Provider(new GeexQueryablePostFilterProvider(y => y.AddDefaultFieldHandlers()));
     }
 }

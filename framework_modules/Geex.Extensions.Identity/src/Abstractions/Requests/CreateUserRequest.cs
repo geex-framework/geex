@@ -10,7 +10,7 @@ namespace Geex.Extensions.Identity.Requests
         public string? DeactivationDate { get; set; }
         public string? Email { get; set; }
         public List<string>? RoleIds { get; set; } = [];
-        public List<string>? OrgCodes { get; set; } = [];
+        public List<OrganizationReference>? Organizations { get; set; } = [];
         public string? AvatarFileId { get; set; }
         public List<UserClaim>? Claims { get; set; }
         public string? PhoneNumber { get; set; }

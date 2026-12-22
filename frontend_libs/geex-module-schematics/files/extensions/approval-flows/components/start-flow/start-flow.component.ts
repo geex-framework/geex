@@ -133,7 +133,7 @@ export class StartApprovalFlowService {
           <nz-form-item
             ><nz-form-label nzRequired>{{ i + 1 }}. {{ node.name }}</nz-form-label
             ><nz-form-control>
-              <nz-select [(ngModel)]="draft.auditors[i]" user-select style="width:100%" [nzPlaceHolder]="I18N.ApprovalFlows.start.chooseAuditor" />
+              <nz-select [(ngModel)]="draft.auditors[i]" user-select [userScope]="{ enabledOnly: true, orgCode: selected.orgCode }" style="width:100%" [nzPlaceHolder]="I18N.ApprovalFlows.start.chooseAuditor" />
               <small>{{ I18N.ApprovalFlows.start.nodeSummary.replace("{count}", "" + node.formFields.length) }}</small>
             </nz-form-control></nz-form-item
           >
@@ -187,7 +187,7 @@ export class StartApprovalFlowComponent implements OnInit {
   createdName = "";
   createdId?: string;
   draft: FlowDraft = { name: "", description: "", values: [], auditors: [] };
-  private readonly drafts = new Map<string, FlowDraft>();
+  private readonly drafts = new Map<string, { revision: string; draft: FlowDraft }>();
   private loadSequence = 0;
 
   async ngOnInit(): Promise<void> {
@@ -229,17 +229,29 @@ export class StartApprovalFlowComponent implements OnInit {
     const id = this.selectedId;
     if (!id || this.step !== 0 || this.loading) return;
     const sequence = ++this.loadSequence;
-    const result = await this.apollo
-      .query({ query: approvalFlowTemplateById, variables: { id }, fetchPolicy: "no-cache", errorPolicy: "none" })
-      .firstValuePromise();
+    let template: ApprovalFlowTemplateDetail | null | undefined;
+    try {
+      const result = await this.apollo
+        .query({ query: approvalFlowTemplateById, variables: { id }, fetchPolicy: "no-cache", errorPolicy: "none" })
+        .firstValuePromise();
+      template = result.data.approvalFlowTemplateById;
+    } catch {
+      if (sequence === this.loadSequence) this.message.error(this.I18N.ApprovalFlows.loadFailed);
+      return;
+    }
     if (sequence !== this.loadSequence || id !== this.selectedId) return;
-    const template = result.data.approvalFlowTemplateById;
-    if (!template) {
+    if (template?.id !== id) {
       this.message.error(this.I18N.ApprovalFlows.start.missing);
       return;
     }
+    const previous = this.drafts.get(id);
+    if (previous && previous.revision !== template.revision) {
+      if (!await this.mutation.confirmRefresh(this.I18N.Geex.mutation.draftChanged) ||
+        sequence !== this.loadSequence || id !== this.selectedId) return;
+      this.drafts.delete(id);
+    }
     this.selected = template;
-    this.draft = this.drafts.get(template.id) ?? {
+    this.draft = this.drafts.get(id)?.draft ?? {
       name: this.context.entityName ? `${template.name} - ${this.context.entityName}` : template.name,
       description: template.description ?? "",
       values: [],
@@ -254,9 +266,12 @@ export class StartApprovalFlowComponent implements OnInit {
     if (!this.selected) return;
     if (!this.dynamicForm?.filesReady()) return;
     this.drafts.set(this.selected.id, {
-      ...this.draft,
-      ...this.form.getRawValue(),
-      values: this.dynamicForm?.readValues() ?? this.draft.values,
+      revision: this.selected.revision,
+      draft: {
+        ...this.draft,
+        ...this.form.getRawValue(),
+        values: this.dynamicForm?.readValues() ?? this.draft.values,
+      },
     });
     this.step = 0;
   }
@@ -276,11 +291,12 @@ export class StartApprovalFlowComponent implements OnInit {
           request: {
             ...this.form.getRawValue(),
             templateId: this.selected.id,
-            orgCode: this.selected.orgCode,
+            templateRevision: this.selected.revision,
             associatedEntityType: this.context.entityType,
             associatedEntityId: this.context.entityId,
             formValues: cleanValues(this.dynamicForm.readValues()),
             nodes: this.selected.nodes.map((node, index) => ({
+              id: node.id,
               name: node.name,
               index,
               auditUserId: this.draft.auditors[index],
@@ -291,6 +307,12 @@ export class StartApprovalFlowComponent implements OnInit {
         },
         data => !!data.createApprovalFlow?.id,
       );
+      if (!result && this.mutation.conflicted && await this.mutation.confirmRefresh()) {
+        this.drafts.delete(this.selected.id);
+        this.step = 0;
+        await this.loadTemplates();
+        return;
+      }
       const flow = result?.createApprovalFlow;
       if (flow) {
         this.createdId = flow.id;

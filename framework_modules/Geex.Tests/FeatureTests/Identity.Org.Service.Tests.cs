@@ -444,7 +444,7 @@ namespace Geex.Tests.FeatureTests
                 Nickname = "Test User",
                 IsEnable = true,
                 RoleIds = new List<string>(),
-                OrgCodes = new List<string>()
+                Organizations = []
             };
 
             return uow.Create(request);

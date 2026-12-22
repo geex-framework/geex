@@ -72,6 +72,8 @@ fragment UserList on User {
 }
 fragment UserMinimal on User {
   id
+  isEnable
+  orgCodes
   username
   nickname
 }
@@ -85,6 +87,7 @@ fragment UserDetail on User {
     url
   }
   orgs {
+    id
     allParentOrgs {
       code
       name
@@ -104,13 +107,14 @@ fragment UserDetail on User {
 }
 
 # 组织上 添加或删除用户
-mutation assignOrgs($request: AssignOrgRequest!) {
-  assignOrgs(request: $request)
+mutation changeOrganizationMembers($request: ChangeOrganizationMembersRequest!) {
+  changeOrganizationMembers(request: $request)
 }
 
-query previewUserImport($request: ImportUsersRequest!) {
+query previewUserImport($request: PreviewUserImportRequest!) {
   previewUserImport(request: $request) {
     errors { rowNumber message }
+    references { organizations { id code } roles { id code } }
   }
 }
 

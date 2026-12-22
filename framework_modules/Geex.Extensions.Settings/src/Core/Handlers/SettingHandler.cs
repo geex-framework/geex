@@ -10,6 +10,7 @@ using Geex.Extensions.Settings.Requests;
 using Geex.MultiTenant;
 
 using MediatX;
+using MongoDB.Entities.Exceptions;
 
 using Microsoft.Extensions.DependencyInjection;
 using static Geex.Extensions.Settings.SettingScopeEnumeration;
@@ -47,7 +48,7 @@ namespace Geex.Extensions.Settings.Core.Handlers
         }
 
         // A single work-unit query includes tracked changes and respects pending deletes and the current transaction.
-        private IEnumerable<Setting> EffectiveSettings(string? userId, string? tenantCode, SettingDefinition? definition = null)
+        private IEnumerable<Setting> Overrides(string? userId, string? tenantCode, SettingDefinition? definition = null)
         {
             var query = RegisteredSettings().Where(item =>
                 item.Scope == Global && item.ScopedKey == null ||
@@ -57,8 +58,47 @@ namespace Geex.Extensions.Settings.Core.Handlers
 
             return query.AsEnumerable()
                 .Where(item => item.Name.ValidScopes.Contains(item.Scope))
-                .OrderBy(item => item.Scope.Priority)
-                .DistinctBy(item => item.Name);
+                .OrderBy(item => item.Scope.Priority);
+        }
+
+        private IEnumerable<Setting> EffectiveSettings(string? userId, string? tenantCode, SettingDefinition? definition = null)
+            => Overrides(userId, tenantCode, definition).DistinctBy(item => item.Name);
+
+        internal IEnumerable<ManagedSetting> ManagementSettings(GetSettingsRequest request)
+        {
+            var tenantCode = tenant.Value?.Code;
+            var actor = currentUser.UserId;
+            var scope = request.Scope;
+            var currentScope = string.IsNullOrEmpty(tenantCode) ? Global : Tenant;
+            if (scope == Tenant && currentScope != Tenant || scope == User && string.IsNullOrEmpty(actor)) yield break;
+
+            // 生效值与可写层可能不同. 从同一次读取确定两者, 也保留被个人值遮盖的租户覆盖.
+            var rows = Overrides(actor, tenantCode).ToLookup(item => item.Name);
+            foreach (var definition in SettingDefinitions.OrderBy(item => item.Name, StringComparer.Ordinal))
+            {
+                if (definition.IsHiddenForClients || scope != null && !definition.ValidScopes.Contains(scope)) continue;
+                if (request.SettingDefinitions is { Count: > 0 } names && !names.Contains(definition)) continue;
+                if (!string.IsNullOrEmpty(request.FilterByName) &&
+                    !definition.Name.Contains(request.FilterByName, StringComparison.InvariantCultureIgnoreCase)) continue;
+
+                var candidates = rows[definition];
+                var stored = candidates.FirstOrDefault(item => scope == null || item.Scope == scope);
+                var targetScope = stored?.Scope == User ? User : currentScope;
+                var targetKey = targetScope == User ? actor : targetScope == Tenant ? tenantCode : null;
+                var writable = (scope == null || scope == targetScope) && definition.ValidScopes.Contains(targetScope);
+                var value = stored == null ? definition.DefaultValue : stored.Value;
+                var isSet = stored != null || value != null;
+                if (!isSet && !writable) continue;
+
+                var sourceScope = stored?.Scope ?? scope ?? (isSet ? Global : targetScope);
+                var sourceKey = sourceScope == Global ? null : sourceScope == Tenant ? tenantCode : actor;
+                var id = stored?.Id ?? $"{definition}@{sourceScope}{(string.IsNullOrEmpty(sourceKey) ? "" : "@" + sourceKey)}";
+                var target = writable ? new SettingWriteTarget(targetScope, targetKey,
+                    stored?.Scope == targetScope ? stored.OverrideRevision : "") : null;
+                var restore = SupportsTenantInheritance(definition) && (scope == null || scope == Tenant)
+                    ? candidates.FirstOrDefault(item => item.Scope == Tenant)?.OverrideRevision : null;
+                yield return new ManagedSetting(id, definition, sourceScope, sourceKey, value, isSet, target, restore);
+            }
         }
 
         public Task<List<ISetting>> GetGlobalSettings() => GetScopeSettings(Global, null);
@@ -88,10 +128,8 @@ namespace Geex.Extensions.Settings.Core.Handlers
         private Setting? FindOverride(SettingDefinition definition, SettingScopeEnumeration scope, string? key) =>
             work.Query<Setting>().SingleOrDefault(item => item.Name == definition && item.Scope == scope && item.ScopedKey == key);
 
-        Task<ISetting> ISettingService.SetAsync(SettingDefinition settingDefinition, SettingScopeEnumeration scope, string? scopedKey, JsonNode? value) =>
-            SetAsync(settingDefinition, scope, scopedKey, value);
-
-        public async Task<ISetting> SetAsync(SettingDefinition settingDefinition, SettingScopeEnumeration scope, string? scopedKey, JsonNode? value, CancellationToken cancellationToken = default)
+        public async Task<ISetting> SetAsync(SettingDefinition settingDefinition, SettingScopeEnumeration scope, string? scopedKey, JsonNode? value,
+            string? expectedRevision = null, CancellationToken cancellationToken = default)
         {
             var definition = SettingDefinitions.FirstOrDefault(item => item == settingDefinition);
             if (definition is null)
@@ -101,6 +139,7 @@ namespace Geex.Extensions.Settings.Core.Handlers
 
             scopedKey = await WriteScopeKey(scope, scopedKey, cancellationToken);
             var setting = FindOverride(definition, scope, scopedKey);
+            RequireRevision(setting, expectedRevision);
             if (setting == null)
                 return work.Attach(await Setting.CreateAsync(definition, scope, scopedKey, value, work.ServiceProvider, cancellationToken));
 
@@ -139,21 +178,23 @@ namespace Geex.Extensions.Settings.Core.Handlers
             return key;
         }
 
-        public async Task<bool> RestoreTenantInheritanceAsync(SettingDefinition definition, string? tenantCode, CancellationToken cancellationToken = default)
+        public async Task<bool> RestoreTenantInheritanceAsync(SettingDefinition definition, string? tenantCode,
+            string? expectedRevision = null, CancellationToken cancellationToken = default)
         {
             if (!SupportsTenantInheritance(definition))
                 throw new BusinessException(GeexExceptionType.ValidationFailed, message: "该设置不支持继承全局值.");
             var key = await WriteScopeKey(Tenant, tenantCode, cancellationToken);
-            if (FindOverride(definition, Tenant, key) is { } setting)
+            var setting = FindOverride(definition, Tenant, key);
+            RequireRevision(setting, expectedRevision);
+            if (setting != null)
                 await setting.DeleteAsync(cancellationToken);
             return true;
         }
 
-        public bool CanRestoreTenantInheritance(SettingDefinition definition)
+        private static void RequireRevision(Setting? setting, string? expectedRevision)
         {
-            var key = tenant.Value?.Code;
-            return !string.IsNullOrEmpty(key) && SupportsTenantInheritance(definition) &&
-                   FindOverride(definition, Tenant, key) != null;
+            if (expectedRevision != null && expectedRevision != (setting?.OverrideRevision ?? ""))
+                throw new RevisionConflictException(typeof(Setting), setting?.Id ?? "", expectedRevision);
         }
 
         private static bool SupportsTenantInheritance(SettingDefinition definition) =>
@@ -162,33 +203,20 @@ namespace Geex.Extensions.Settings.Core.Handlers
 
     internal sealed class SettingRequestHandler(SettingHandler settings) :
         IRequestHandler<EditSettingRequest, ISetting>,
-        IRequestHandler<GetSettingsRequest, IQueryable<ISetting>>,
+        IRequestHandler<GetSettingsRequest, IQueryable<ManagedSetting>>,
         IRequestHandler<GetActiveSettingsRequest, List<ISetting>>
     {
         public Task<ISetting> Handle(EditSettingRequest request, CancellationToken cancellationToken)
         {
             if (!request.Value.HasValue)
                 throw new BusinessException(GeexExceptionType.ValidationFailed, message: "请提供设置值, 显式传入 null 可清空允许为空的设置.");
-            return settings.SetAsync(request.Name, request.Scope, request.ScopedKey, request.Value.Value, cancellationToken);
+            return settings.SetAsync(request.Name, request.Scope, request.ScopedKey, request.Value.Value, request.Revision, cancellationToken);
         }
 
         public async Task<List<ISetting>> Handle(GetActiveSettingsRequest request, CancellationToken cancellationToken) =>
             (await settings.GetActiveSettings()).Where(item => !item.Name.IsHiddenForClients).ToList();
 
-        public async Task<IQueryable<ISetting>> Handle(GetSettingsRequest request, CancellationToken cancellationToken)
-        {
-            IEnumerable<ISetting> values = await (request.Scope switch
-            {
-                null => settings.GetActiveSettings(),
-                var scope when scope == User => settings.GetUserSettings(),
-                var scope when scope == Tenant => settings.GetTenantSettings(),
-                var scope when scope == Global => settings.GetGlobalSettings(),
-                _ => Task.FromResult(new List<ISetting>())
-            });
-            return values.Where(item => !item.Name.IsHiddenForClients)
-                .WhereIf(!request.SettingDefinitions.IsNullOrEmpty(), item => request.SettingDefinitions!.Contains(item.Name))
-                .WhereIf(!request.FilterByName.IsNullOrEmpty(), item => item.Name.Name.Contains(request.FilterByName!, StringComparison.InvariantCultureIgnoreCase))
-                .AsQueryable();
-        }
+        public Task<IQueryable<ManagedSetting>> Handle(GetSettingsRequest request, CancellationToken cancellationToken)
+            => Task.FromResult(settings.ManagementSettings(request).ToList().AsQueryable());
     }
 }

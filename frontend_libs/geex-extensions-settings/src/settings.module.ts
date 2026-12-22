@@ -6,22 +6,6 @@ import type { SettingItem, SettingsModule } from "./settings.types";
 
 const GQL_ACTIVE_SETTINGS: TypedDocumentNode<{ activeSettings: Array<SettingItem & { id: string }> }, Record<string, never>> = gql`query activeSettings { activeSettings { id name value } }`;
 
-/** Keep a personal override personal. Otherwise write at the current management scope. */
-export function settingWriteTarget<T extends string>(
-  setting: { scope: T; scopedKey?: string | null; validScopes: readonly T[] },
-  scopes: { Global: T; Tenant: T; User: T },
-  tenantCode?: string | null,
-  userId?: string | null,
-): { scope: T; scopedKey: string | null } | undefined {
-  const scope = setting.scope === scopes.User ? scopes.User : tenantCode ? scopes.Tenant : scopes.Global;
-  if (!setting.validScopes.includes(scope)) return;
-  if (scope === scopes.User) {
-    if (!userId || setting.scopedKey !== userId) return;
-    return { scope, scopedKey: userId };
-  }
-  return { scope, scopedKey: tenantCode || null };
-}
-
 export function createSettingsModule(injector: Injector): SettingsModule {
   const _settingsSignal = signal<SettingItem[]>([]);
   let _initialized = false;

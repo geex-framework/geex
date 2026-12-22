@@ -4,9 +4,9 @@ import { ACLService } from "@delon/acl";
 import { GEEX_I18N, GeexMutation, ModalComponentBase, requireListPage } from "@geexcode/geex-angular";
 import { Apollo } from "apollo-angular";
 
-import { AppPermission } from "@/gql";
+import { AppPermission, type OrganizationReferenceInput } from "@/gql";
 import { SharedModule } from "@/shared/shared.module";
-import { assignOrgs, userLists, type UserList } from "@/modules/identity/graphql/user.operations.gql";
+import { changeOrganizationMembers, userLists, type UserList } from "@/modules/identity/graphql/user.operations.gql";
 
 @Component({
   standalone: true,
@@ -23,7 +23,7 @@ import { assignOrgs, userLists, type UserList } from "@/modules/identity/graphql
   `,
 })
 export class AddUserModalComponent extends ModalComponentBase implements OnInit {
-  @Input() orgCode!: string;
+  @Input({ required: true }) organization!: OrganizationReferenceInput;
   private readonly apollo = inject(Apollo);
   private readonly acl = inject(ACLService);
   private readonly mutation = new GeexMutation();
@@ -69,7 +69,7 @@ export class AddUserModalComponent extends ModalComponentBase implements OnInit 
         query: userLists, variables: {}, fetchPolicy: "no-cache", errorPolicy: "none",
       }).firstValuePromise();
       const page = requireListPage(data.users);
-      this.users.set(page.items.filter((user): user is UserList => !!user && !user.orgCodes.includes(this.orgCode)));
+      this.users.set(page.items.filter((user): user is UserList => !!user && !user.orgCodes.includes(this.organization.code)));
     } catch {
       this.users.set([]);
     } finally {
@@ -83,10 +83,10 @@ export class AddUserModalComponent extends ModalComponentBase implements OnInit 
 
   async save(): Promise<void> {
     if (!this.selectedData.length || !this.acl.can(AppPermission.identity_mutation_assignOrgs)) return;
-    const userOrgsMap = this.selectedData.map(user => ({
-      userId: user.id, orgCodes: [...user.orgCodes, this.orgCode],
-    }));
-    if (!(await this.mutation.run(assignOrgs, { request: { userOrgsMap } }, data => data.assignOrgs === true))) return;
-    this.success(userOrgsMap.map(row => row.userId));
+    const userIds = this.selectedData.map(user => user.id);
+    const { id, code } = this.organization;
+    const request = { organization: { id, code }, userIds, add: true };
+    if (!await this.mutation.run(changeOrganizationMembers, { request }, data => data.changeOrganizationMembers === true)) return;
+    this.success(userIds);
   }
 }

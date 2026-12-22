@@ -5,11 +5,14 @@ using Geex.Extensions.Authentication;
 using Geex.Extensions.Identity;
 using Geex.MultiTenant;
 using Geex.Storage;
+using MongoDB.Entities;
+using MongoDB.Entities.Exceptions;
+using Geex.Extensions.ApprovalFlows.Requests;
 using Volo.Abp;
 
 namespace Geex.Extensions.ApprovalFlows.Core.Entities;
 
-public partial class ApprovalFlowTemplate : Entity<ApprovalFlowTemplate>, ITenantFilteredEntity, IOrgFilteredEntity
+public partial class ApprovalFlowTemplate : Entity<ApprovalFlowTemplate>, ITenantFilteredEntity, IOrgFilteredEntity, IRevisioned
 {
     protected ApprovalFlowTemplate()
     {
@@ -23,6 +26,8 @@ public partial class ApprovalFlowTemplate : Entity<ApprovalFlowTemplate>, ITenan
         uow.Attach(this);
     }
 
+    [HotChocolate.GraphQLIgnore]
+    public string Revision { get; set => field = value ?? ""; } = "";
     public string? TenantCode { get; set; }
     public string? CreatorUserId { get; set; }
     public Lazy<IUser> CreatorUser => this.LazyQuery(() => CreatorUser);
@@ -37,7 +42,18 @@ public partial class ApprovalFlowTemplate : Entity<ApprovalFlowTemplate>, ITenan
         => work.Query<ApprovalFlowTemplate>().GetById(id)
             ?? throw new UserFriendlyException("审批流模板不存在或无权访问.");
 
-    public void Edit(IApprovalFlowTemplateDate request) => Apply(request, Uow);
+    internal void RequireRevision(string? revision)
+    {
+        if (revision != Revision)
+            throw new RevisionConflictException(typeof(ApprovalFlowTemplate), Id, revision ?? "");
+    }
+
+    public void Edit(EditApprovalFlowTemplateRequest request)
+    {
+        if (Id != request.Id) throw new UserFriendlyException("审批模板与编辑对象不一致.");
+        RequireRevision(request.Revision);
+        Apply(request, Uow);
+    }
 
     private void Apply(IApprovalFlowTemplateDate data, IUnitOfWork work)
     {
@@ -45,7 +61,7 @@ public partial class ApprovalFlowTemplate : Entity<ApprovalFlowTemplate>, ITenan
             || data.ApprovalFlowNodeTemplates.Any(x => string.IsNullOrWhiteSpace(x.Name)))
             throw new UserFriendlyException("请填写模板名称并配置有效的审批节点.");
 
-        var orgCode = string.IsNullOrWhiteSpace(data.OrgCode) ? null : data.OrgCode;
+        var orgCode = data.Organization?.Code;
         var users = data.ApprovalFlowNodeTemplates.Select(x => x.AuditUserId)
             .Concat(data.ApprovalFlowNodeTemplates.SelectMany(x => x.CarbonCopyUserIds));
         if (orgCode != null)
@@ -54,10 +70,12 @@ public partial class ApprovalFlowTemplate : Entity<ApprovalFlowTemplate>, ITenan
             if (string.IsNullOrEmpty(actor)) throw new UserFriendlyException("请登录后维护组织审批模板.");
             users = users.Append(actor);
         }
-        ApprovalFormValidation.Users(work, users, orgCode);
         ApprovalFormValidation.Definitions(data.FormFields);
         var nodes = data.ApprovalFlowNodeTemplates.Select((x, i) => new ApprovalFlowNodeTemplate(x, i)).ToList();
-        if (orgCode != null && orgCode != OrgCode) work.RequireOrganizationReference(orgCode);
+        if (nodes.Select(node => node.Id).Distinct().Count() != nodes.Count)
+            throw new UserFriendlyException("审批节点标识重复, 请重新配置模板.");
+        if (data.Organization != null) work.RequireOrganizationReference(data.Organization);
+        ApprovalFormValidation.Users(work, users, orgCode);
 
         Tags = data.Tags.Distinct().ToList();
         FormFields = data.FormFields.Select(x => x.Copy()).ToList();

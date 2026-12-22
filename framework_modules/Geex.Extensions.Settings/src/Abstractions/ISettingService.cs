@@ -17,10 +17,14 @@ namespace Geex.Extensions.Settings
         /// <param name="scope">Setting scope</param>
         /// <param name="scopedKey">User ID or tenant code for the selected scope.</param>
         /// <param name="value">Setting value</param>
+        /// <param name="expectedRevision">Manual edits supply the target override revision. An empty string requires a first write.</param>
+        /// <param name="cancellationToken">Cancellation for scope and value validation.</param>
         /// <returns>The tracked setting with its validated and normalized value.</returns>
-        Task<ISetting> SetAsync(SettingDefinition settingDefinition, SettingScopeEnumeration scope, string? scopedKey, JsonNode? value);
+        Task<ISetting> SetAsync(SettingDefinition settingDefinition, SettingScopeEnumeration scope, string? scopedKey, JsonNode? value,
+            string? expectedRevision = null, CancellationToken cancellationToken = default);
 
-        Task<bool> RestoreTenantInheritanceAsync(SettingDefinition definition, string? tenantCode, CancellationToken cancellationToken = default);
+        Task<bool> RestoreTenantInheritanceAsync(SettingDefinition definition, string? tenantCode,
+            string? expectedRevision = null, CancellationToken cancellationToken = default);
 
         /// <summary>
         /// Gets all active settings (user, tenant, and global)

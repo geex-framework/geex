@@ -94,7 +94,7 @@ namespace Geex.Tests.FeatureTests
                     PhoneNumber = "15555555556",
                     IsEnable = true,
                     RoleIds = new List<string>(),
-                    OrgCodes = new List<string>()
+                    Organizations = []
                 };
 
                 var user = uow.Create(request);
@@ -131,7 +131,7 @@ namespace Geex.Tests.FeatureTests
                     Nickname = "Test User",
                     IsEnable = true,
                     RoleIds = new List<string>(),
-                    OrgCodes = new List<string>()
+                    Organizations = []
                 };
 
                 var user = uow.Create(request);
@@ -167,7 +167,7 @@ namespace Geex.Tests.FeatureTests
                     Nickname = "Test User",
                     IsEnable = true,
                     RoleIds = new List<string>(),
-                    OrgCodes = new List<string>()
+                    Organizations = []
                 });
                 await uow.SaveChanges();
 
@@ -197,7 +197,7 @@ namespace Geex.Tests.FeatureTests
                     Nickname = "Test User",
                     IsEnable = true,
                     RoleIds = new List<string>(),
-                    OrgCodes = new List<string>()
+                    Organizations = []
                 });
                 await uow.SaveChanges();
 
@@ -229,7 +229,7 @@ namespace Geex.Tests.FeatureTests
                     Nickname = "Test User",
                     IsEnable = true,
                     RoleIds = new List<string>(),
-                    OrgCodes = new List<string>()
+                    Organizations = []
                 });
                 await uow.SaveChanges();
 
@@ -259,7 +259,7 @@ namespace Geex.Tests.FeatureTests
                     Nickname = "Original Nickname",
                     IsEnable = true,
                     RoleIds = new List<string>(),
-                    OrgCodes = new List<string>()
+                    Organizations = []
                 });
                 await setupUow.SaveChanges();
                 userId = user.Id;
@@ -310,7 +310,7 @@ namespace Geex.Tests.FeatureTests
                     Nickname = "Test User",
                     IsEnable = true,
                     RoleIds = new List<string>(),
-                    OrgCodes = new List<string>()
+                    Organizations = []
                 });
                 await setupUow.SaveChanges();
                 userId = user.Id;
@@ -358,7 +358,7 @@ namespace Geex.Tests.FeatureTests
                     Nickname = "Test User",
                     IsEnable = true,
                     RoleIds = new List<string>(),
-                    OrgCodes = new List<string>()
+                    Organizations = []
                 });
                 await setupUow.SaveChanges();
                 userId = user.Id;
@@ -403,7 +403,7 @@ namespace Geex.Tests.FeatureTests
                     Nickname = "Test User",
                     IsEnable = true,
                     RoleIds = new List<string>(),
-                    OrgCodes = new List<string>()
+                    Organizations = []
                 });
                 await uow.SaveChanges();
 
@@ -433,7 +433,7 @@ namespace Geex.Tests.FeatureTests
                 Nickname = "Test User",
                 IsEnable = true,
                 RoleIds = new List<string>(),
-                OrgCodes = new List<string>()
+                Organizations = []
             });
             user.TenantCode = "";
             user.SetTenant(tenantCode);

@@ -24,16 +24,21 @@ public class ApprovalFlowEventHandler :
 
     public async Task Handle(ApprovalFlowFinishEvent eventData, CancellationToken cancellationToken)
     {
+        var flow = eventData.ApprovalFlow;
+        var final = flow.Nodes.ToList().Last();
+        var recipients = final.CarbonCopyUserIds.Where(id => id != final.AuditUserId)
+            .Append(flow.CreatorUserId).Where(id => !string.IsNullOrEmpty(id)).Distinct().ToList();
+        if (recipients.Count == 0) return;
         var messageEntity = await _uow.Request(new CreateMessageRequest()
         {
             Severity = MessageSeverityType.Success,
-            Text = $"【工作流】:{eventData.ApprovalFlow.Name} 的已经审批完成.",
+            Text = $"【工作流】{flow.Name} 审批完成.",
             Meta = new JsonObject([new("ApprovalFlowId", eventData.ApprovalFlow.Id)]),
         });
         await _uow.Request(new SendNotificationMessageRequest()
         {
             MessageId = messageEntity.Id,
-            ToUserIds = [eventData.ApprovalFlow.CreatorUserId]
+            ToUserIds = [.. recipients]
         });
     }
 

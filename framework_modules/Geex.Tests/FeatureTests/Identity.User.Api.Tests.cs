@@ -4,6 +4,7 @@ using Geex.Extensions.Identity.Requests;
 using Microsoft.Extensions.DependencyInjection;
 using Shouldly;
 using MongoDB.Bson;
+using MongoDB.Driver;
 using MongoDB.Entities;
 
 namespace Geex.Tests.FeatureTests
@@ -50,6 +51,51 @@ namespace Geex.Tests.FeatureTests
         }
 
         [Fact]
+        public async Task FilteringUsersWithANullNicknameKeepsPageAndCountConsistent()
+        {
+            var prefix = $"nick_{ObjectId.GenerateNewId()}";
+            using (var scope = ScopedService.CreateScope())
+            {
+                var work = scope.ServiceProvider.GetRequiredService<IUnitOfWork>();
+                foreach (var name in new string?[] { null, "Team (A) 1", "Team (A) 2", "Team A 3" })
+                    work.Create(new CreateUserRequest
+                    {
+                        Username = $"{prefix}_{ObjectId.GenerateNewId()}",
+                        Nickname = name,
+                        Password = "Password123!"
+                    });
+                await work.SaveChanges();
+            }
+
+            await DB.RestartProfiler();
+            try
+            {
+                var (response, _) = await SuperAdminClient.PostGqlRequest("""
+                    query ($prefix: String!) {
+                      users(skip: 1, take: 1, sort: [{ id: ascend }], filter: {
+                        username: { startsWith: $prefix }, nickname: { contains: "(A)" }
+                      }) { totalCount items { nickname } }
+                    }
+                    """, new { prefix });
+                response["errors"].ShouldBeNull();
+                var page = response["data"]!["users"]!;
+                page["totalCount"]!.GetValue<int>().ShouldBe(2);
+                page["items"]!.AsArray().Single()!["nickname"]!.GetValue<string>().ShouldBe("Team (A) 2");
+                var pages = DB.GetProfilerLogs().AsQueryable()
+                    .Where(entry => entry.ns == DB.DefaultDb.DatabaseNamespace.DatabaseName + "." + nameof(User) &&
+                        (entry.op == "query" || entry.op == "command"))
+                    .ToList();
+                pages.ShouldNotBeEmpty();
+                pages.Max(entry => entry.nreturned).ShouldBeLessThanOrEqualTo(1,
+                    "A single page item or count should not materialize the entire user directory.");
+            }
+            finally
+            {
+                DB.StopProfiler();
+            }
+        }
+
+        [Fact]
         public async Task QueryUsersWithOrgsShouldLoadEachUsersOrganizations()
         {
             var prefix = $"batchload_{ObjectId.GenerateNewId()}";
@@ -77,7 +123,7 @@ namespace Geex.Tests.FeatureTests
                         Nickname = $"Batch load user {index}",
                         IsEnable = true,
                         RoleIds = [],
-                        OrgCodes = expectedCodes[index].ToList()
+                        Organizations = expectedCodes[index].Select(code => new OrganizationReference(setupUow.Query<IOrg>().Single(x => x.Code == code).Id, code)).ToList()
                     });
                 }
                 await setupUow.SaveChanges();
@@ -96,6 +142,19 @@ namespace Geex.Tests.FeatureTests
                         .ShouldBe(expectedCodes[index].OrderBy(code => code));
                 }
             }
+
+            var (filtered, _) = await SuperAdminClient.PostGqlRequest("""
+                query ($prefix: String!, $code: String!) {
+                  users(skip: 1, take: 1, sort: [{ id: ascend }], filter: {
+                    username: { contains: $prefix }, tenantCode: { in: [null, ""] },
+                    orgCodes: { some: { in: [$code] } }
+                  }) { totalCount items { username } }
+                }
+                """, new { prefix, code = orgCodes[1] });
+            filtered["errors"].ShouldBeNull();
+            var page = filtered["data"]!["users"]!;
+            page["totalCount"]!.GetValue<int>().ShouldBe(2);
+            page["items"]!.AsArray().Single()!["username"]!.GetValue<string>().ShouldBe($"{prefix}_1");
 
             var query = """
                 query($prefix: String!) {
@@ -145,7 +204,7 @@ namespace Geex.Tests.FeatureTests
                     Nickname = "Test User",
                     IsEnable = true,
                     RoleIds = new List<string>(),
-                    OrgCodes = new List<string>()
+                    Organizations = []
                 });
                 await setupUow.SaveChanges();
             }
@@ -212,7 +271,7 @@ namespace Geex.Tests.FeatureTests
                         nickname: "New User"
                         isEnable: true
                         roleIds: []
-                        orgCodes: []
+                        organizations: []
                     }) {
                         id
                         username
@@ -254,7 +313,7 @@ namespace Geex.Tests.FeatureTests
                     Nickname = "Original API Nickname",
                     IsEnable = true,
                     RoleIds = new List<string>(),
-                    OrgCodes = new List<string>()
+                    Organizations = []
                 });
                 await setupUow.SaveChanges();
                 userId = user.Id;
@@ -306,7 +365,7 @@ namespace Geex.Tests.FeatureTests
                     Nickname = "Delete API User",
                     IsEnable = true,
                     RoleIds = new List<string>(),
-                    OrgCodes = new List<string>()
+                    Organizations = []
                 });
                 await setupUow.SaveChanges();
                 userId = user.Id;
@@ -355,7 +414,7 @@ namespace Geex.Tests.FeatureTests
                     Nickname = "Change Password User",
                     IsEnable = true,
                     RoleIds = new List<string>(),
-                    OrgCodes = new List<string>()
+                    Organizations = []
                 });
                 await setupUow.SaveChanges();
             }
