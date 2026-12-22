@@ -29,6 +29,9 @@ namespace Geex.Extensions.Identity.Core.Entities
             ConfigLazyQuery(x => x.AvatarFile, blob => blob.Id == AvatarFileId, users => blob => users.SelectList(x => x.AvatarFileId).Contains(blob.Id));
             ConfigLazyQuery(x => x.Logins, el => el.UserId == Id, users => el => users.SelectList(x => x.Id).Contains(el.UserId));
             ConfigLazyQuery(x => x.Orgs, org => OrgCodes.Contains(org.Code), users => org => users.SelectMany(x => x.OrgCodes).Contains(org.Code));
+            // 角色导航批量加载：usersCache/会话恢复等全量用户查询的 roleNames 解析曾是每用户一次 Role 查询（N+1），
+            // 与 Orgs 同口径改批量后整批只发一次 Role 查询。
+            ConfigLazyQuery(x => x.Roles, role => RoleIds.Contains(role.Id), users => role => users.SelectMany(x => x.RoleIds).Contains(role.Id));
         }
 
         public User(ICreateUserRequest request, IUnitOfWork? uow = default) : this()
@@ -186,7 +189,8 @@ namespace Geex.Extensions.Identity.Core.Entities
             }
         }
 
-        public IQueryable<IRole> Roles => DbContext.Query<Role>().Where(x => this.RoleIds.Contains(x.Id));
+        IQueryable<IRole> IUser.Roles => Roles;
+        public IQueryable<Role> Roles => LazyQuery(() => Roles);
 
         public virtual IUser SetPassword(string? password)
         {

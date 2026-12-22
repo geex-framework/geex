@@ -16,11 +16,6 @@ const GQL_USERS_CACHE = gql`
       phoneNumber
       email
       isEnable
-      roleNames
-      roleIds
-      avatarFile {
-        url
-      }
     }
   }
 `;
