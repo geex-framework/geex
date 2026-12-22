@@ -3,6 +3,8 @@ using Geex.Extensions.BackgroundJob.Core;
 using Geex.Storage;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
+using MongoDB.Driver;
+using System.Runtime.CompilerServices;
 
 namespace Geex.Extensions.Payments.Core.Jobs;
 
@@ -17,21 +19,7 @@ public class PaymentTimeoutJob : CronJob<PaymentTimeoutJob>
     public override async Task Run(IServiceProvider serviceProvider, CancellationToken stoppingToken)
     {
         var logger = serviceProvider.GetRequiredService<ILogger<PaymentTimeoutJob>>();
-        List<string> clientSns;
-        using (var scope = serviceProvider.CreateScope())
-        {
-            var uow = scope.ServiceProvider.GetRequiredService<IUnitOfWork>();
-            using var _ = uow.As<GeexDbContext>().DisableAllDataFilters();
-            var now = DateTimeOffset.UtcNow;
-            clientSns = uow.Query<Payment>()
-                .Where(x => x.Status == PaymentStatusEnum.Pending || x.Status == PaymentStatusEnum.Paying)
-                .ToList()
-                .Where(x => x.ExpireAt != null && x.ExpireAt <= now)
-                .Select(x => x.ClientSn)
-                .ToList();
-        }
-
-        foreach (var clientSn in clientSns)
+        await foreach (var clientSn in DuePayments(serviceProvider, DateTimeOffset.UtcNow, stoppingToken))
         {
             stoppingToken.ThrowIfCancellationRequested();
             try
@@ -43,6 +31,30 @@ public class PaymentTimeoutJob : CronJob<PaymentTimeoutJob>
             {
                 logger.LogError(ex, "Payment timeout query failed, skip close ClientSn={ClientSn}", clientSn);
             }
+        }
+    }
+
+    private static async IAsyncEnumerable<string> DuePayments(IServiceProvider services, DateTimeOffset now,
+        [EnumeratorCancellation] CancellationToken ct)
+    {
+        using var scope = services.CreateScope();
+        var uow = scope.ServiceProvider.GetRequiredService<IUnitOfWork>();
+        using var filters = uow.As<GeexDbContext>().DisableAllDataFilters();
+        var payments = uow.DbContext.Collection<Payment>();
+        var f = Builders<Payment>.Filter;
+        var due = f.In(x => x.Status, new[] { PaymentStatusEnum.Pending, PaymentStatusEnum.Paying }) &
+            f.Ne(x => x.ExpireAt, null) & f.Lte(x => x.ExpireAt, now);
+        var remaining = due;
+        const int batchSize = 100;
+        while (true)
+        {
+            var batch = await payments.Find(remaining).SortBy(x => x.ExpireAt).ThenBy(x => x.Id)
+                .Project(x => new { x.ExpireAt, x.Id, x.ClientSn }).Limit(batchSize).ToListAsync(ct);
+            foreach (var item in batch) yield return item.ClientSn;
+            if (batch.Count < batchSize) yield break;
+            var last = batch[^1];
+            remaining = due & (f.Gt(x => x.ExpireAt, last.ExpireAt) |
+                (f.Eq(x => x.ExpireAt, last.ExpireAt) & f.Gt(x => x.Id, last.Id)));
         }
     }
 

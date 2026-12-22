@@ -1,10 +1,12 @@
 using Geex.Extensions.Payments.Events;
+using MediatX;
 using Geex.Extensions.Payments.Requests;
 using Geex.MultiTenant;
 using Geex.Storage;
 using HotChocolate.Types;
 using MongoDB.Bson.Serialization;
 using MongoDB.Entities;
+using MongoDB.Driver;
 
 namespace Geex.Extensions.Payments.Core.Entities;
 
@@ -69,14 +71,23 @@ public partial class Payment : Entity<Payment>, ITenantFilteredEntity, IPayment
         TransactionId = transactionId;
         TradeNo = tradeNo ?? TradeNo;
         PaidAt = DateTimeOffset.UtcNow;
-        this.AddDomainEvent(new PaymentSucceededEvent(ClientSn, BusinessOrderId, Amount, Provider));
+        PublishOrderEvent(new PaymentSucceededEvent(ClientSn, BusinessOrderId, Amount, Provider));
+    }
+
+    private void PublishOrderEvent(IEvent notification)
+    {
+        if (!string.IsNullOrEmpty(BusinessOrderId) && Uow?.DbContext is { SupportTransaction: true } db)
+            db.RequireDomainEventSuccess = true;
+        AddDomainEvent(notification);
     }
 
     public void MarkFailed()
     {
         if (Status == PaymentStatusEnum.Succeeded)
             throw new BusinessException(GeexExceptionType.OnPurpose, message: "Cannot mark failed on succeeded payment.");
+        if (Status == PaymentStatusEnum.Failed) return;
         Status = PaymentStatusEnum.Failed;
+        PublishOrderEvent(new PaymentClosedEvent(ClientSn, BusinessOrderId, Status));
     }
 
     public void MarkClosed()
@@ -86,7 +97,7 @@ public partial class Payment : Entity<Payment>, ITenantFilteredEntity, IPayment
         if (Status == PaymentStatusEnum.Succeeded)
             throw new BusinessException(GeexExceptionType.OnPurpose, message: "Cannot close succeeded payment.");
         Status = PaymentStatusEnum.Closed;
-        this.AddDomainEvent(new PaymentClosedEvent(ClientSn, BusinessOrderId, Status));
+        PublishOrderEvent(new PaymentClosedEvent(ClientSn, BusinessOrderId, Status));
     }
 
     public void MarkRevoked()
@@ -96,7 +107,7 @@ public partial class Payment : Entity<Payment>, ITenantFilteredEntity, IPayment
         if (Status == PaymentStatusEnum.Succeeded)
             throw new BusinessException(GeexExceptionType.OnPurpose, message: "Cannot revoke succeeded payment.");
         Status = PaymentStatusEnum.Revoked;
-        this.AddDomainEvent(new PaymentClosedEvent(ClientSn, BusinessOrderId, Status));
+        PublishOrderEvent(new PaymentClosedEvent(ClientSn, BusinessOrderId, Status));
     }
 
     public void ApplyRefund(decimal refundAmount)
@@ -106,6 +117,13 @@ public partial class Payment : Entity<Payment>, ITenantFilteredEntity, IPayment
         if (RefundedAmount + refundAmount > Amount)
             throw new BusinessException(GeexExceptionType.OnPurpose, message: "Refund amount exceeds remaining refundable amount.");
         RefundedAmount += refundAmount;
+    }
+
+    internal void ReleaseRefund(decimal amount)
+    {
+        if (amount <= 0 || amount > RefundedAmount)
+            throw new BusinessException(GeexExceptionType.OnPurpose, message: "Invalid refund release.");
+        RefundedAmount -= amount;
     }
 
     public void ApplyProviderStatus(PaymentStatusEnum status, string? transactionId = null, string? tradeNo = null)
@@ -129,6 +147,8 @@ public partial class Payment : Entity<Payment>, ITenantFilteredEntity, IPayment
             map.Inherit<IPayment>();
             map.AutoMap();
             indexConfig.MapEntityDefaultIndex();
+            indexConfig.MapIndex(x => x.Ascending(y => y.Status).Ascending(y => y.ExpireAt).Ascending(y => y.Id),
+                options => options.Unique = false);
             indexConfig.MapIndex(x => x.Ascending(y => y.ClientSn), options =>
             {
                 options.Unique = true;
