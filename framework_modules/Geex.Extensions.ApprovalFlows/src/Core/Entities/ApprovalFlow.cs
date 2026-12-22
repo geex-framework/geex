@@ -61,13 +61,15 @@ public partial class ApprovalFlow : Entity<ApprovalFlow>, ITenantFilteredEntity,
             return node;
         }).ToList();
 
-        ApprovalFormValidation.Users(Uow, Nodes.Select(x => x.AuditUserId).Concat(Nodes.SelectMany(x => x.CarbonCopyUserIds)).Append(CreatorUserId), OrgCode);
+        // Nodes 是懒加载的数据库 IQueryable，先物化成 List 再拼接，避免 Queryable.Append 进入数据库 LINQ 翻译器（K31）。
+        var nodes = Nodes.ToList();
+        ApprovalFormValidation.Users(Uow, nodes.Select(x => x.AuditUserId).Concat(nodes.SelectMany(x => x.CarbonCopyUserIds)).Append(CreatorUserId), OrgCode);
         this.EnsureStakeholder(uow?.ServiceProvider.GetService<ICurrentUser>()?.UserId, ApprovalFlowOwnershipType.Create);
-        foreach (var userId in this.Nodes.Select(x => x.AuditUserId).Where(x => !x.IsNullOrEmpty()).Distinct())
+        foreach (var userId in nodes.Select(x => x.AuditUserId).Where(x => !x.IsNullOrEmpty()).Distinct())
         {
             this.EnsureStakeholder(userId, ApprovalFlowOwnershipType.Participate);
         }
-        foreach (var userId in this.Nodes.SelectMany(x => x.CarbonCopyUserIds).Where(x => !x.IsNullOrEmpty()).Distinct())
+        foreach (var userId in nodes.SelectMany(x => x.CarbonCopyUserIds).Where(x => !x.IsNullOrEmpty()).Distinct())
         {
             this.EnsureStakeholder(userId, ApprovalFlowOwnershipType.CarbonCopy);
         }

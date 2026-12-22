@@ -12,8 +12,32 @@ public class PaymentNotifyUrlResolver
     }
 
     public string GetPaymentNotifyUrl()
-        => $"{_coreOptions.Host.TrimEnd('/')}{_paymentsOptions.ShouqianbaNotifyPath}";
+        => GetPaymentNotifyUrl(PaymentProviderEnum.Shouqianba);
 
     public string GetRefundNotifyUrl()
-        => $"{_coreOptions.Host.TrimEnd('/')}{_paymentsOptions.ShouqianbaRefundNotifyPath}";
+        => GetRefundNotifyUrl(PaymentProviderEnum.Shouqianba);
+
+    public string GetPaymentNotifyUrl(PaymentProviderEnum provider)
+    {
+        if (provider == PaymentProviderEnum.Wechat)
+        {
+            if (!string.IsNullOrWhiteSpace(_paymentsOptions.WechatNotifyUrl))
+                return _paymentsOptions.WechatNotifyUrl.Trim();
+            return $"{_coreOptions.Host.TrimEnd('/')}{_paymentsOptions.WechatNotifyPath}";
+        }
+        return $"{_coreOptions.Host.TrimEnd('/')}{_paymentsOptions.ShouqianbaNotifyPath}";
+    }
+
+    public string GetRefundNotifyUrl(PaymentProviderEnum provider)
+    {
+        if (provider == PaymentProviderEnum.Wechat)
+        {
+            if (!string.IsNullOrWhiteSpace(_paymentsOptions.WechatRefundNotifyUrl))
+                return _paymentsOptions.WechatRefundNotifyUrl.Trim();
+            if (!string.IsNullOrWhiteSpace(_paymentsOptions.WechatNotifyUrl))
+                return _paymentsOptions.WechatNotifyUrl.Trim().TrimEnd('/') + "/refund";
+            return $"{_coreOptions.Host.TrimEnd('/')}{_paymentsOptions.WechatRefundNotifyPath}";
+        }
+        return $"{_coreOptions.Host.TrimEnd('/')}{_paymentsOptions.ShouqianbaRefundNotifyPath}";
+    }
 }

@@ -20,7 +20,7 @@ public partial class Payment : Entity<Payment>, ITenantFilteredEntity, IPayment
         uow?.Attach(this);
         ClientSn = clientSn;
         BusinessOrderId = request.BusinessOrderId;
-        Provider = request.Provider ?? (options.UseVirtualTransaction ? PaymentProviderEnum.Virtual : PaymentProviderEnum.Shouqianba);
+        Provider = request.Provider ?? (options.UseVirtualTransaction ? PaymentProviderEnum.Virtual : PaymentProviderEnum.Wechat);
         Channel = request.Channel;
         Status = PaymentStatusEnum.Pending;
         Amount = request.Amount;
@@ -63,7 +63,7 @@ public partial class Payment : Entity<Payment>, ITenantFilteredEntity, IPayment
     {
         if (Status == PaymentStatusEnum.Succeeded)
             return;
-        if (Status != PaymentStatusEnum.Pending && Status != PaymentStatusEnum.Paying)
+        if (Status != PaymentStatusEnum.Pending && Status != PaymentStatusEnum.Paying && Status != PaymentStatusEnum.Closed)
             throw new BusinessException(GeexExceptionType.OnPurpose, message: $"Cannot mark succeeded from status {Status.Name}.");
         Status = PaymentStatusEnum.Succeeded;
         TransactionId = transactionId;
@@ -81,16 +81,22 @@ public partial class Payment : Entity<Payment>, ITenantFilteredEntity, IPayment
 
     public void MarkClosed()
     {
+        if (Status == PaymentStatusEnum.Closed)
+            return;
         if (Status == PaymentStatusEnum.Succeeded)
             throw new BusinessException(GeexExceptionType.OnPurpose, message: "Cannot close succeeded payment.");
         Status = PaymentStatusEnum.Closed;
+        this.AddDomainEvent(new PaymentClosedEvent(ClientSn, BusinessOrderId, Status));
     }
 
     public void MarkRevoked()
     {
+        if (Status == PaymentStatusEnum.Revoked)
+            return;
         if (Status == PaymentStatusEnum.Succeeded)
             throw new BusinessException(GeexExceptionType.OnPurpose, message: "Cannot revoke succeeded payment.");
         Status = PaymentStatusEnum.Revoked;
+        this.AddDomainEvent(new PaymentClosedEvent(ClientSn, BusinessOrderId, Status));
     }
 
     public void ApplyRefund(decimal refundAmount)
@@ -112,7 +118,7 @@ public partial class Payment : Entity<Payment>, ITenantFilteredEntity, IPayment
             MarkClosed();
         else if (status == PaymentStatusEnum.Revoked)
             MarkRevoked();
-        else if (status == PaymentStatusEnum.Paying)
+        else if (status == PaymentStatusEnum.Paying && Status != PaymentStatusEnum.Paying)
             MarkPaying(PrepayId, tradeNo);
     }
 

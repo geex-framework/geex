@@ -4,6 +4,7 @@ using Geex.Extensions.Payments.Core.Handlers;
 using Geex.Extensions.Payments.Core.Jobs;
 using Geex.Extensions.Payments.Core.Providers;
 using Geex.Extensions.Payments.Core.Providers.Shouqianba;
+using Geex.Extensions.Payments.Core.Providers.Wechat;
 using Geex.Extensions.Payments.Extensions;
 using Geex.Extensions.Payments.Infrastructure;
 using Geex.Extensions.Settings;
@@ -21,9 +22,11 @@ public class PaymentsModule : GeexModule<PaymentsModule, PaymentsModuleOptions>
     public override void ConfigureServices(ServiceConfigurationContext context)
     {
         context.Services.AddHttpClient<ShouqianbaApiClient>();
+        context.Services.AddHttpClient<WechatPayClient>(client => client.BaseAddress = new Uri("https://api.mch.weixin.qq.com"));
         context.Services.AddTransient<PaymentHandler>();
         context.Services.AddTransient<PaymentNotifyUrlResolver>();
         context.Services.AddTransient<ShouqianbaCredentialsProvider>();
+        context.Services.AddTransient<IPaymentProvider, WechatPaymentProvider>();
 
         if (ModuleOptions.UseVirtualTransaction)
         {

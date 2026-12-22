@@ -66,7 +66,7 @@ public partial class PaymentRefund : Entity<PaymentRefund>, ITenantFilteredEntit
             MarkSucceeded(refundTradeNo, tradeNo);
         else if (status == PaymentRefundStatusEnum.Failed)
             MarkFailed();
-        else if (status == PaymentRefundStatusEnum.Processing)
+        else if (status == PaymentRefundStatusEnum.Processing && Status != PaymentRefundStatusEnum.Processing)
             MarkProcessing();
     }
 
