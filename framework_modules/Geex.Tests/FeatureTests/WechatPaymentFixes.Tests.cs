@@ -11,6 +11,33 @@ namespace Geex.Tests.FeatureTests;
 public class WechatPaymentFixesTests
 {
     [Fact]
+    public void Refund_before_first_settlement_is_not_a_receipt_or_a_completed_refund()
+    {
+        var payment = new Payment(new CreatePaymentRequest { Amount = 1m, Subject = "review" },
+            "PAYREVIEW", new PaymentsModuleOptions { UseVirtualTransaction = false });
+        payment.MarkPaying(null);
+        payment.ApplyProviderStatus(PaymentStatusEnum.RefundReported, "wx");
+        payment.ApplyProviderStatus(PaymentStatusEnum.Succeeded);
+        payment.ApplyProviderStatus(PaymentStatusEnum.Closed);
+        payment.PaidAt.ShouldBeNull();
+        payment.RefundedAmount.ShouldBe(0);
+        payment.Status.ShouldBe(PaymentStatusEnum.RefundReported);
+        Should.Throw<BusinessException>(payment.MarkClosed);
+        Should.Throw<BusinessException>(payment.MarkRevoked);
+    }
+
+    [Fact]
+    public void Settled_payment_keeps_its_original_receipt_for_normal_refund_processing()
+    {
+        var payment = new Payment(new CreatePaymentRequest { Amount = 1m, Subject = "paid" },
+            "PAYPAID", new PaymentsModuleOptions { UseVirtualTransaction = false });
+        payment.MarkSucceeded("paid");
+        payment.ApplyProviderStatus(PaymentStatusEnum.RefundReported, "reported");
+        payment.Status.ShouldBe(PaymentStatusEnum.Succeeded);
+        payment.TransactionId.ShouldBe("paid");
+    }
+
+    [Fact]
     public void UnspecifiedProviderDefaultsToWechatWhenVirtualDisabled()
     {
         var payment = new Payment(

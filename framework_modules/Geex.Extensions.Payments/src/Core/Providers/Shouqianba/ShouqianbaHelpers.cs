@@ -8,7 +8,7 @@ public class ShouqianbaCredentials
 
 internal static class ShouqianbaAmount
 {
-    public static string ToFen(decimal amount) => ((long)Math.Round(amount * 100m, MidpointRounding.AwayFromZero)).ToString();
+    public static string ToFen(decimal amount) => CnyAmount.ToFen(amount).ToString(System.Globalization.CultureInfo.InvariantCulture);
 
     public static decimal FromFen(string? fen)
         => decimal.TryParse(fen, out var value) ? value / 100m : 0m;

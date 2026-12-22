@@ -71,7 +71,7 @@ public class PaymentTimeoutJob : CronJob<PaymentTimeoutJob>
         var provider = services.GetServices<IPaymentProvider>().FirstOrDefault(x => x.Provider == payment.Provider)
             ?? throw new BusinessException(GeexExceptionType.OnPurpose, message: $"Payment provider '{payment.Provider.Name}' is not registered.");
         var query = await provider.QueryPaymentAsync(payment, stoppingToken);
-        if (query.Status == PaymentStatusEnum.Succeeded)
+        if (query.Status == PaymentStatusEnum.Succeeded || query.Status == PaymentStatusEnum.RefundReported)
         {
             payment.ApplyProviderStatus(query.Status, query.TransactionId, query.TradeNo);
             await uow.SaveChanges(stoppingToken);
@@ -90,7 +90,7 @@ public class PaymentTimeoutJob : CronJob<PaymentTimeoutJob>
         }
 
         var queryAfterClose = await provider.QueryPaymentAsync(payment, stoppingToken);
-        if (queryAfterClose.Status == PaymentStatusEnum.Succeeded)
+        if (queryAfterClose.Status == PaymentStatusEnum.Succeeded || queryAfterClose.Status == PaymentStatusEnum.RefundReported)
             payment.ApplyProviderStatus(queryAfterClose.Status, queryAfterClose.TransactionId, queryAfterClose.TradeNo);
         else if (cancelResult?.Success == true
                  || queryAfterClose.Status == PaymentStatusEnum.Closed
