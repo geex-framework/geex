@@ -3,6 +3,8 @@ using Geex.Extensions.Payments.Infrastructure;
 using Geex.Extensions.Payments.Requests;
 using MediatX;
 using MongoDB.Bson;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging;
 
 namespace Geex.Extensions.Payments.Core.Handlers;
 
@@ -46,7 +48,7 @@ public class PaymentHandler :
             throw new BusinessException(GeexExceptionType.OnPurpose, message: "Payment subject is required.");
 
         var clientSn = $"PAY{ObjectId.GenerateNewId()}";
-        var payment = new Payment(request, clientSn, _options, Uow);
+        var payment = new Payment(request, clientSn, _options);
         var provider = ResolveProvider(payment.Provider);
         var prepay = await provider.CreatePaymentAsync(payment, request.Channel, new PaymentCreateContext
         {
@@ -54,6 +56,7 @@ public class PaymentHandler :
             NotifyUrl = _notifyUrlResolver.GetPaymentNotifyUrl(payment.Provider),
             RefundNotifyUrl = _notifyUrlResolver.GetRefundNotifyUrl(payment.Provider),
         }, cancellationToken);
+        Uow.Attach(payment);
         payment.MarkPaying(prepay.PrepayId, prepay.TradeNo);
         prepay.OutTradeNo = payment.ClientSn;
         return new CreatePaymentResult(payment, prepay);
@@ -114,26 +117,62 @@ public class PaymentHandler :
         if (request.Amount > payment.RemainingRefundableAmount)
             throw new BusinessException(GeexExceptionType.OnPurpose, message: "Refund amount exceeds remaining refundable amount.");
 
+        foreach (var policy in Uow.ServiceProvider.GetServices<IPaymentRefundPolicy>())
+            await policy.ValidateAsync(payment, request, cancellationToken);
+
+        var provider = ResolveProvider(payment.Provider);
+        var reservation = request.Reservation;
+        if (reservation != null && reservation.BusinessOrderId != payment.BusinessOrderId)
+            throw new BusinessException(GeexExceptionType.OnPurpose, message: "Refund order does not match payment.");
+        if (Uow.DbContext.Session.IsInTransaction || Uow.DbContext.IsInExplicitTransaction)
+            throw new InvalidOperationException("A refund must be submitted outside an existing transaction.");
+        if ((reservation != null || payment.Provider == PaymentProviderEnum.Wechat) && !Uow.DbContext.SupportTransaction)
+            throw new InvalidOperationException("Refund reservations require a transactional database.");
+
         var refundRequestNo = request.RefundRequestNo ?? $"REF{ObjectId.GenerateNewId()}";
         var refund = new PaymentRefund(payment, request, refundRequestNo, Uow);
-        var provider = ResolveProvider(payment.Provider);
-        refund.MarkProcessing();
-        var result = await provider.RefundAsync(payment, refund, cancellationToken);
-        if (!result.Success)
+        payment.ApplyRefund(refund.Amount);
+        // 必须在渠道调用前提交. 后续进程退出/超时/写入失败时可按同一退款号继续查单.
+        await SaveReservationAsync(reservation == null ? null : reservation.ReserveAsync, cancellationToken);
+
+        PaymentRefundResult result;
+        try
         {
-            refund.MarkFailed();
-            throw new BusinessException(GeexExceptionType.OnPurpose, message: result.Message ?? "Refund failed.");
+            result = await provider.RefundAsync(payment, refund, cancellationToken);
+        }
+        catch (Exception error)
+        {
+            Uow.ServiceProvider.GetRequiredService<ILogger<PaymentHandler>>().LogWarning(error,
+                "Refund submission result is unknown. Reconcile {RefundRequestNo}", refundRequestNo);
+            return refund;
         }
 
-        payment.ApplyRefund(refund.Amount);
-        if (result.RefundTradeNo is not null)
-            refund.MarkSucceeded(result.RefundTradeNo, result.TradeNo);
+        if (result.Status == PaymentRefundStatusEnum.Rejected)
+        {
+            refund.Reject();
+            payment.ReleaseRefund(refund.Amount);
+            await SaveReservationAsync(reservation == null ? null : reservation.ReleaseAsync, CancellationToken.None);
+            throw new BusinessException(GeexExceptionType.OnPurpose, message: result.Message ?? "Refund rejected.");
+        }
+
+        var status = result.Status ?? (!result.Success ? PaymentRefundStatusEnum.Pending :
+            result.RefundTradeNo != null ? PaymentRefundStatusEnum.Succeeded : PaymentRefundStatusEnum.Processing);
+        refund.ApplyProviderStatus(status, result.RefundTradeNo, result.TradeNo);
         return refund;
+    }
+
+    private async Task SaveReservationAsync(Func<CancellationToken, Task>? persist, CancellationToken ct)
+    {
+        if (persist != null) Uow.DbContext.PersistingTransaction += persist;
+        try { await Uow.SaveChanges(ct); }
+        finally { if (persist != null) Uow.DbContext.PersistingTransaction -= persist; }
     }
 
     public async Task<IPaymentRefund> Handle(SyncPaymentRefundRequest request, CancellationToken cancellationToken)
     {
         var refund = GetRequiredRefund(request.RefundRequestNo);
+        if (refund.Status == PaymentRefundStatusEnum.Rejected || refund.Status == PaymentRefundStatusEnum.Succeeded ||
+            refund.Status == PaymentRefundStatusEnum.Closed) return refund;
         var payment = GetRequiredPayment(refund.ClientSn);
         var provider = ResolveProvider(payment.Provider);
         var query = await provider.QueryRefundAsync(payment, refund, cancellationToken);
@@ -144,8 +183,7 @@ public class PaymentHandler :
     public async Task<IPaymentRefund> Handle(CompletePaymentRefundRequest request, CancellationToken cancellationToken)
     {
         var refund = GetRequiredRefund(request.RefundRequestNo);
-        if (refund.Status != PaymentRefundStatusEnum.Succeeded)
-            refund.MarkSucceeded(request.RefundTradeNo);
+        refund.ApplyProviderStatus(request.Status ?? PaymentRefundStatusEnum.Succeeded, request.RefundTradeNo);
         return refund;
     }
 
