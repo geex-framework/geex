@@ -4,25 +4,32 @@ using System.Text.Json;
 
 namespace Geex.Extensions.Payments.Core.Providers.Wechat;
 
-public class WechatPayClient
+public class WechatPayClient : IDisposable
 {
     private readonly HttpClient _http;
     private readonly PaymentsModuleOptions _options;
 
-    public WechatPayClient(HttpClient http, PaymentsModuleOptions options)
+    private readonly WechatPayCredentialStore _store;
+    private readonly bool _ownsStore;
+
+    public WechatPayClient(HttpClient http, PaymentsModuleOptions options, WechatPayCredentialStore? store = null)
     {
         _http = http;
         _options = options;
+        _store = store ?? new WechatPayCredentialStore();
+        _ownsStore = store == null;
     }
 
-    public async Task<JsonDocument?> SendAsync(HttpMethod method, string canonicalUrl, string? body, CancellationToken cancellationToken)
+    public Task<JsonDocument?> SendAsync(HttpMethod method, string canonicalUrl, string? body, CancellationToken cancellationToken)
+        => SendAsync(method, canonicalUrl, body, ReadCredentials(), cancellationToken);
+
+    internal async Task<JsonDocument?> SendAsync(HttpMethod method, string canonicalUrl, string? body,
+        WechatPayCredentials credentials, CancellationToken cancellationToken)
     {
-        var credentials = ReadCredentials();
         var timestamp = DateTimeOffset.UtcNow.ToUnixTimeSeconds().ToString();
         var nonce = Guid.NewGuid().ToString("N");
         var message = WechatPayCrypto.SignMessage(method.Method, canonicalUrl, timestamp, nonce, body ?? "");
-        using var privateKey = WechatPayCrypto.LoadPrivateKey(credentials.PrivateKeyPem);
-        var signature = WechatPayCrypto.Sign(privateKey, message);
+        var signature = _store.Sign(credentials, message);
         var authorization = $"WECHATPAY2-SHA256-RSA2048 mchid=\"{credentials.MchId}\",nonce_str=\"{nonce}\",signature=\"{signature}\",timestamp=\"{timestamp}\",serial_no=\"{credentials.MerchantSerialNumber}\"";
 
         using var request = new HttpRequestMessage(method, canonicalUrl);
@@ -35,13 +42,22 @@ public class WechatPayClient
         using var response = await _http.SendAsync(request, cancellationToken);
         var responseBody = await response.Content.ReadAsStringAsync(cancellationToken);
         if (!response.IsSuccessStatusCode)
-            throw new BusinessException(GeexExceptionType.OnPurpose, message: ReadError(responseBody) ?? $"微信支付请求失败({(int)response.StatusCode})");
-        VerifyResponse(response, responseBody, credentials);
+        {
+            if (response.Headers.Contains("Wechatpay-Signature")) VerifyResponse(response, responseBody, credentials, _store);
+            throw ReadError(response.StatusCode, responseBody);
+        }
+        VerifyResponse(response, responseBody, credentials, _store);
         if (string.IsNullOrWhiteSpace(responseBody)) return null;
         return JsonDocument.Parse(responseBody);
     }
 
     public static void VerifyResponse(HttpResponseMessage response, string responseBody, WechatPayCredentials credentials)
+    {
+        using var store = new WechatPayCredentialStore();
+        VerifyResponse(response, responseBody, credentials, store);
+    }
+
+    private static void VerifyResponse(HttpResponseMessage response, string responseBody, WechatPayCredentials credentials, WechatPayCredentialStore store)
     {
         var serial = ReadHeader(response, "Wechatpay-Serial");
         var timestamp = ReadHeader(response, "Wechatpay-Timestamp");
@@ -53,37 +69,21 @@ public class WechatPayClient
             throw new BusinessException(GeexExceptionType.OnPurpose, message: "微信支付应答公钥序列不匹配");
         if (!long.TryParse(timestamp, out var unix) || Math.Abs(DateTimeOffset.UtcNow.ToUnixTimeSeconds() - unix) > 300)
             throw new BusinessException(GeexExceptionType.OnPurpose, message: "微信支付应答时间无效");
-        using var publicKey = WechatPayCrypto.LoadPublicKey(credentials.PublicKeyPem);
-        if (!WechatPayCrypto.Verify(publicKey, WechatPayCrypto.NotifyMessage(timestamp, nonce, responseBody), signature))
+        if (!store.Verify(credentials, WechatPayCrypto.NotifyMessage(timestamp, nonce, responseBody), signature))
             throw new BusinessException(GeexExceptionType.OnPurpose, message: "微信支付应答验签失败");
     }
 
     private static string ReadHeader(HttpResponseMessage response, string name)
         => response.Headers.TryGetValues(name, out var values) ? values.FirstOrDefault() ?? "" : "";
 
-    public WechatPayCredentials ReadCredentials()
+    public WechatPayCredentials ReadCredentials() => _store.Read(_options);
+
+    internal bool Verify(WechatPayCredentials credentials, string message, string signature) =>
+        _store.Verify(credentials, message, signature);
+
+    public void Dispose()
     {
-        Require(_options.WechatMchId, "WECHAT_PAY_MCH_ID");
-        Require(_options.WechatAppId, "WECHAT_PAY_APP_ID");
-        Require(_options.WechatMerchantSerialNumber, "WECHAT_PAY_MERCHANT_SERIAL");
-        Require(_options.WechatApiV3Key, "WECHAT_PAY_API_V3_KEY");
-        Require(_options.WechatPublicKeyId, "WECHAT_PAY_PUBLIC_KEY_ID");
-        var privateKeyPath = ResolvePath(Require(_options.WechatPrivateKeyPath, "WECHAT_PAY_PRIVATE_KEY_PATH"));
-        var publicKeyPath = ResolvePath(Require(_options.WechatPublicKeyPath, "WECHAT_PAY_PUBLIC_KEY_PATH"));
-        if (!File.Exists(privateKeyPath))
-            throw new BusinessException(GeexExceptionType.OnPurpose, message: $"商户私钥文件不存在: {privateKeyPath}");
-        if (!File.Exists(publicKeyPath))
-            throw new BusinessException(GeexExceptionType.OnPurpose, message: $"微信支付公钥文件不存在: {publicKeyPath}");
-        if (Encoding.UTF8.GetByteCount(_options.WechatApiV3Key!) != 32)
-            throw new BusinessException(GeexExceptionType.OnPurpose, message: "微信支付 APIv3 密钥必须是 32 位");
-        return new WechatPayCredentials(
-            _options.WechatMchId!.Trim(),
-            _options.WechatAppId!.Trim(),
-            _options.WechatMerchantSerialNumber!.Trim(),
-            File.ReadAllText(privateKeyPath),
-            _options.WechatApiV3Key!.Trim(),
-            _options.WechatPublicKeyId!.Trim(),
-            File.ReadAllText(publicKeyPath));
+        if (_ownsStore) _store.Dispose();
     }
 
     public static string ResolvePath(string path)
@@ -98,23 +98,30 @@ public class WechatPayClient
         return Path.GetFullPath(path);
     }
 
-    private static string Require(string? value, string name)
-        => string.IsNullOrWhiteSpace(value)
-            ? throw new BusinessException(GeexExceptionType.OnPurpose, message: $"微信支付配置 {name} 未填写")
-            : value.Trim();
-
-    private static string? ReadError(string body)
+    private static WechatPayRequestException ReadError(System.Net.HttpStatusCode status, string body)
     {
+        string? code = null, message = null;
         try
         {
             using var json = JsonDocument.Parse(body);
-            return json.RootElement.TryGetProperty("message", out var message) ? message.GetString() : null;
+            if (json.RootElement.ValueKind == JsonValueKind.Object)
+            {
+                if (json.RootElement.TryGetProperty("code", out var c) && c.ValueKind == JsonValueKind.String) code = c.GetString();
+                if (json.RootElement.TryGetProperty("message", out var m) && m.ValueKind == JsonValueKind.String) message = m.GetString();
+            }
         }
-        catch (JsonException)
-        {
-            return string.IsNullOrWhiteSpace(body) ? null : body;
-        }
+        catch (JsonException) { }
+        return new WechatPayRequestException((int)status, code, message ?? $"微信支付请求失败({(int)status})");
     }
+}
+
+internal sealed class WechatPayRequestException(int httpStatus, string? code, string message)
+    : BusinessException(GeexExceptionType.OnPurpose, message: message)
+{
+    // 微信支付 4013071036. 限频/超时可能已经受理, 未知响应一律保留原号查单.
+    internal bool IsRefundRefusal => (httpStatus, code) is
+        (400, "PARAM_ERROR" or "INVALID_REQUEST") or (401, "SIGN_ERROR") or
+        (403, "NOT_ENOUGH" or "USER_ACCOUNT_ABNORMAL") or (404, "MCH_NOT_EXISTS" or "RESOURCE_NOT_EXISTS");
 }
 
 public sealed record WechatPayCredentials(
