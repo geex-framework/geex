@@ -3,6 +3,7 @@ using Geex.Extensions.Payments.Infrastructure;
 using Geex.Extensions.Payments.Requests;
 using MediatX;
 using MongoDB.Bson;
+using MongoDB.Driver;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 
@@ -49,6 +50,7 @@ public class PaymentHandler :
 
         var clientSn = $"PAY{ObjectId.GenerateNewId()}";
         var payment = new Payment(request, clientSn, _options);
+        ValidateAmount(payment, request.Amount);
         var provider = ResolveProvider(payment.Provider);
         var prepay = await provider.CreatePaymentAsync(payment, request.Channel, new PaymentCreateContext
         {
@@ -71,6 +73,7 @@ public class PaymentHandler :
     public async Task<IPayment> Handle(ClosePaymentRequest request, CancellationToken cancellationToken)
     {
         var payment = GetRequiredPayment(request.ClientSn);
+        payment.EnsureNotUnderReview();
         var provider = ResolveProvider(payment.Provider);
         var result = await provider.CancelPaymentAsync(payment, cancellationToken);
         if (!result.Success)
@@ -82,6 +85,7 @@ public class PaymentHandler :
     public async Task<IPayment> Handle(RevokePaymentRequest request, CancellationToken cancellationToken)
     {
         var payment = GetRequiredPayment(request.ClientSn);
+        payment.EnsureNotUnderReview();
         var provider = ResolveProvider(payment.Provider);
         var result = await provider.RevokePaymentAsync(payment, cancellationToken);
         if (!result.Success)
@@ -93,6 +97,8 @@ public class PaymentHandler :
     public async Task<IPayment> Handle(SyncPaymentRequest request, CancellationToken cancellationToken)
     {
         var payment = GetRequiredPayment(request.ClientSn);
+        if (payment.Status == PaymentStatusEnum.Revoked || payment.Status == PaymentStatusEnum.Failed ||
+            payment.Status == PaymentStatusEnum.RefundReported) return payment;
         var provider = ResolveProvider(payment.Provider);
         var query = await provider.QueryPaymentAsync(payment, cancellationToken);
         payment.ApplyProviderStatus(query.Status, query.TransactionId, query.TradeNo);
@@ -106,6 +112,12 @@ public class PaymentHandler :
         return payment;
     }
 
+    private static void ValidateAmount(IPayment payment, decimal amount)
+    {
+        if (payment.Provider == PaymentProviderEnum.Wechat || payment.Provider == PaymentProviderEnum.Shouqianba || payment.Currency == "CNY")
+            CnyAmount.ToFen(amount, payment.Provider == PaymentProviderEnum.Wechat ? int.MaxValue : long.MaxValue);
+    }
+
     public async Task<IPaymentRefund> Handle(CreatePaymentRefundRequest request, CancellationToken cancellationToken)
     {
         if (request.Amount <= 0)
@@ -114,6 +126,8 @@ public class PaymentHandler :
         var payment = GetRequiredPayment(request.ClientSn);
         if (payment.Status != PaymentStatusEnum.Succeeded)
             throw new BusinessException(GeexExceptionType.OnPurpose, message: "Only succeeded payments can be refunded.");
+        ValidateAmount(payment, payment.Amount);
+        ValidateAmount(payment, request.Amount);
         if (request.Amount > payment.RemainingRefundableAmount)
             throw new BusinessException(GeexExceptionType.OnPurpose, message: "Refund amount exceeds remaining refundable amount.");
 
@@ -130,20 +144,30 @@ public class PaymentHandler :
             throw new InvalidOperationException("Refund reservations require a transactional database.");
 
         var refundRequestNo = request.RefundRequestNo ?? $"REF{ObjectId.GenerateNewId()}";
-        var refund = new PaymentRefund(payment, request, refundRequestNo, Uow);
+        var refund = new PaymentRefund(payment, request, refundRequestNo);
+        using var submission = provider.PrepareRefund(payment, refund);
+        cancellationToken.ThrowIfCancellationRequested();
+        Uow.Attach(refund);
+        if (submission.Fingerprint is { } fingerprint) refund.RecordAttempt(fingerprint, DateTimeOffset.UtcNow);
         payment.ApplyRefund(refund.Amount);
         // 必须在渠道调用前提交. 后续进程退出/超时/写入失败时可按同一退款号继续查单.
         await SaveReservationAsync(reservation == null ? null : reservation.ReserveAsync, cancellationToken);
+        return await SubmitReservedAsync(payment, refund, submission, reservation);
+    }
 
+    private async Task<IPaymentRefund> SubmitReservedAsync(Payment payment, PaymentRefund refund,
+        PaymentRefundSubmission submission, IPaymentRefundReservation? reservation)
+    {
         PaymentRefundResult result;
         try
         {
-            result = await provider.RefundAsync(payment, refund, cancellationToken);
+            // 本地已提交的申请不能因浏览器离开而取消发送. 传输超时仍由渠道客户端限制.
+            result = await submission.SendAsync(CancellationToken.None);
         }
         catch (Exception error)
         {
             Uow.ServiceProvider.GetRequiredService<ILogger<PaymentHandler>>().LogWarning(error,
-                "Refund submission result is unknown. Reconcile {RefundRequestNo}", refundRequestNo);
+                "Refund submission result is unknown. Reconcile {RefundRequestNo}", refund.RefundRequestNo);
             return refund;
         }
 
@@ -176,8 +200,39 @@ public class PaymentHandler :
         var payment = GetRequiredPayment(refund.ClientSn);
         var provider = ResolveProvider(payment.Provider);
         var query = await provider.QueryRefundAsync(payment, refund, cancellationToken);
+        if (query.MissingSubmissionFingerprint is { } missing && missing == refund.SubmissionFingerprint &&
+            request.ResumeReservation is { } reservation)
+            return await ResumeMissingAsync(payment, refund, provider, reservation, cancellationToken);
         refund.ApplyProviderStatus(query.Status, query.RefundTradeNo, query.TradeNo);
         return refund;
+    }
+
+    private async Task<IPaymentRefund> ResumeMissingAsync(Payment payment, PaymentRefund refund, IPaymentProvider provider,
+        IPaymentRefundReservation reservation, CancellationToken ct)
+    {
+        var now = DateTimeOffset.UtcNow;
+        if (refund.Status != PaymentRefundStatusEnum.Pending || refund.SubmissionFingerprint == null ||
+            refund.NextSubmissionOn == null || refund.NextSubmissionOn > now || refund.RefundTradeNo != null ||
+            payment.Status != PaymentStatusEnum.Succeeded || payment.BusinessOrderId != reservation.BusinessOrderId ||
+            payment.Id != refund.PaymentId || payment.RefundedAmount < refund.Amount) return refund;
+        var db = Uow.DbContext;
+        if (!db.SupportTransaction || db.Session.IsInTransaction || db.IsInExplicitTransaction)
+            throw new InvalidOperationException("Refund recovery requires an independent transaction.");
+        using var submission = provider.PrepareRefund(payment, refund);
+        if (submission.Fingerprint != refund.SubmissionFingerprint)
+            throw new BusinessException(GeexExceptionType.OnPurpose, message: "退款参数与原申请不一致, 请按原号核实.");
+        var attempt = refund.SubmissionAttempts;
+        refund.RecordAttempt(submission.Fingerprint, now);
+        // 与回调和其他执行者竞争同一条记录, 先提交下一次允许发送的时间, 再执行外部调用.
+        async Task ClaimAsync(CancellationToken token)
+        {
+            var current = await db.Collection<PaymentRefund>().Find(db.Session, x => x.Id == refund.Id &&
+                x.Status == PaymentRefundStatusEnum.Pending && x.SubmissionAttempts == attempt &&
+                x.SubmissionFingerprint == submission.Fingerprint && x.NextSubmissionOn <= now).AnyAsync(token);
+            if (!current) throw new InvalidOperationException("Refund recovery is already claimed or obsolete.");
+        }
+        await SaveReservationAsync(ClaimAsync, ct);
+        return await SubmitReservedAsync(payment, refund, submission, reservation);
     }
 
     public async Task<IPaymentRefund> Handle(CompletePaymentRefundRequest request, CancellationToken cancellationToken)

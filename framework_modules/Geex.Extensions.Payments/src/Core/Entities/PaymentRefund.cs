@@ -35,6 +35,23 @@ public partial class PaymentRefund : Entity<PaymentRefund>, ITenantFilteredEntit
     public DateTimeOffset? FinishedAt { get; private set; }
     public string TenantCode { get; set; } = string.Empty;
 
+    [HotChocolate.GraphQLIgnore, System.Text.Json.Serialization.JsonIgnore]
+    public string? SubmissionFingerprint { get; private set; }
+    [HotChocolate.GraphQLIgnore, System.Text.Json.Serialization.JsonIgnore]
+    public DateTimeOffset? NextSubmissionOn { get; private set; }
+    [HotChocolate.GraphQLIgnore, System.Text.Json.Serialization.JsonIgnore]
+    public int SubmissionAttempts { get; private set; }
+
+    internal void RecordAttempt(string fingerprint, DateTimeOffset now)
+    {
+        if (Status != PaymentRefundStatusEnum.Pending || SubmissionFingerprint != null && SubmissionFingerprint != fingerprint)
+            throw new InvalidOperationException("Refund no longer matches the prepared submission.");
+        SubmissionFingerprint = fingerprint;
+        // 同一退款单至少间隔一分钟. 持续未送达时逐次延长到一小时.
+        NextSubmissionOn = now.AddMinutes(Math.Min(60, 1 << Math.Min(SubmissionAttempts, 6)));
+        SubmissionAttempts++;
+    }
+
     public void MarkProcessing()
     {
         if (Status != PaymentRefundStatusEnum.Pending)

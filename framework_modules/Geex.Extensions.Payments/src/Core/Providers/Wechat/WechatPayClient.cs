@@ -26,25 +26,37 @@ public class WechatPayClient : IDisposable
     internal async Task<JsonDocument?> SendAsync(HttpMethod method, string canonicalUrl, string? body,
         WechatPayCredentials credentials, CancellationToken cancellationToken)
     {
+        using var request = PrepareRequest(method, canonicalUrl, body, credentials);
+        return await SendAsync(request, credentials, cancellationToken);
+    }
+
+    internal HttpRequestMessage PrepareRequest(HttpMethod method, string canonicalUrl, string? body, WechatPayCredentials credentials)
+    {
         var timestamp = DateTimeOffset.UtcNow.ToUnixTimeSeconds().ToString();
         var nonce = Guid.NewGuid().ToString("N");
         var message = WechatPayCrypto.SignMessage(method.Method, canonicalUrl, timestamp, nonce, body ?? "");
         var signature = _store.Sign(credentials, message);
         var authorization = $"WECHATPAY2-SHA256-RSA2048 mchid=\"{credentials.MchId}\",nonce_str=\"{nonce}\",signature=\"{signature}\",timestamp=\"{timestamp}\",serial_no=\"{credentials.MerchantSerialNumber}\"";
 
-        using var request = new HttpRequestMessage(method, canonicalUrl);
+        var request = new HttpRequestMessage(method, canonicalUrl);
         request.Headers.Accept.Add(new MediaTypeWithQualityHeaderValue("application/json"));
         request.Headers.UserAgent.ParseAdd("kufosoft-gateway/wechatpay");
         request.Headers.TryAddWithoutValidation("Authorization", authorization);
         if (body is not null)
             request.Content = new StringContent(body, Encoding.UTF8, "application/json");
 
+        return request;
+    }
+
+    internal async Task<JsonDocument?> SendAsync(HttpRequestMessage request, WechatPayCredentials credentials, CancellationToken cancellationToken)
+    {
         using var response = await _http.SendAsync(request, cancellationToken);
         var responseBody = await response.Content.ReadAsStringAsync(cancellationToken);
         if (!response.IsSuccessStatusCode)
         {
-            if (response.Headers.Contains("Wechatpay-Signature")) VerifyResponse(response, responseBody, credentials, _store);
-            throw ReadError(response.StatusCode, responseBody);
+            var signed = response.Headers.Contains("Wechatpay-Signature");
+            if (signed) VerifyResponse(response, responseBody, credentials, _store);
+            throw ReadError(response.StatusCode, responseBody, signed);
         }
         VerifyResponse(response, responseBody, credentials, _store);
         if (string.IsNullOrWhiteSpace(responseBody)) return null;
@@ -98,7 +110,7 @@ public class WechatPayClient : IDisposable
         return Path.GetFullPath(path);
     }
 
-    private static WechatPayRequestException ReadError(System.Net.HttpStatusCode status, string body)
+    private static WechatPayRequestException ReadError(System.Net.HttpStatusCode status, string body, bool verified)
     {
         string? code = null, message = null;
         try
@@ -111,13 +123,15 @@ public class WechatPayClient : IDisposable
             }
         }
         catch (JsonException) { }
-        return new WechatPayRequestException((int)status, code, message ?? $"微信支付请求失败({(int)status})");
+        return new WechatPayRequestException((int)status, code, message ?? $"微信支付请求失败({(int)status})", verified);
     }
 }
 
-internal sealed class WechatPayRequestException(int httpStatus, string? code, string message)
+internal sealed class WechatPayRequestException(int httpStatus, string? code, string message, bool verified)
     : BusinessException(GeexExceptionType.OnPurpose, message: message)
 {
+    internal bool IsConfirmedMissing => verified && httpStatus == 404 && code == "RESOURCE_NOT_EXISTS";
+
     // 微信支付 4013071036. 限频/超时可能已经受理, 未知响应一律保留原号查单.
     internal bool IsRefundRefusal => (httpStatus, code) is
         (400, "PARAM_ERROR" or "INVALID_REQUEST") or (401, "SIGN_ERROR") or
