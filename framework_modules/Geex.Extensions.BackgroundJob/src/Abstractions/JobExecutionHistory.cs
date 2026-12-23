@@ -11,7 +11,7 @@ public class JobExecutionHistory : Entity<JobExecutionHistory>
 {
     public string JobName { get; set; }
     /// <summary>
-    /// 任务归属分组（任务实现类的完整命名空间，如 Kufosoft.Pims.AiManagement.Core.Jobs），存量历史数据无此字段，反序列化为 null
+    /// 任务归属分组（任务实现类的完整命名空间，如 Kufosoft.Framework.AI.Jobs），存量历史数据无此字段，反序列化为 null
     /// </summary>
     public string? JobGroup { get; set; }
     public DateTimeOffset ExecutionStartTime { get; set; }
