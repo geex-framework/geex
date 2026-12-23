@@ -85,6 +85,9 @@ export function createMessagingModule(
     watchPrivateNotifications: listener => privateNotifications.subscribe(listener),
     onPrivateNotify(notify: MessagingNotify) {
       privateNotifications.next(notify);
+      if (notify?.__typename === "DataChangeClientNotify" && notify.dataChangeType === "MessageDistribution" && notify.eventId) {
+        changes.notify(notify.dataChangeType, notify.eventId);
+      }
       if (notify?.__typename === "SubscriptionReadyClientNotify" || notify?.__typename === "NewMessageClientNotify") {
         void refreshInbox();
       }
@@ -260,7 +263,7 @@ export function createMessagingModule(
             if (initGeneration !== generation) return;
             if (injector.get(OAuthService).hasValidAccessToken()) {
               listeners.add(changes.watch(injector.get(DestroyRef), {
-                types: ["Message"],
+                types: ["Message", "MessageDistribution"],
                 active: () => generation === initGeneration,
                 busy: () => recovering,
                 check: async () => { await refreshInbox(); },

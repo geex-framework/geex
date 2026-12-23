@@ -43,6 +43,7 @@ export const GQL_ON_PRIVATE_NOTIFY: TypedDocumentNode<{ onPrivateNotify: Messagi
       __typename
       ... on DataChangeClientNotify {
         dataChangeType
+        eventId
       }
       ... on NewMessageClientNotify {
         message {

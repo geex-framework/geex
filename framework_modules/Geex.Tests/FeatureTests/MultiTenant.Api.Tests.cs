@@ -3,6 +3,7 @@ using Geex.Extensions.Identity;
 using Geex.Extensions.Authorization;
 using Geex.Extensions.Authorization.Core.Casbin;
 using Geex.Extensions.Identity.Requests;
+using Geex.Extensions.MultiTenant.Core;
 using Geex.Extensions.MultiTenant.Api;
 using Geex.MultiTenant;
 using Geex.Storage;
@@ -242,6 +243,70 @@ namespace Geex.Tests.FeatureTests
             }
             """;
 
+        [Theory]
+        [InlineData("add-user")]
+        [InlineData("disable-user")]
+        [InlineData("remove-user")]
+        [InlineData("add-org")]
+        [InlineData("remove-org")]
+        [InlineData("add-role")]
+        [InlineData("remove-role")]
+        public async Task AvailabilityRequiresTheSameScopeUntilCommit(string operation)
+        {
+            var code = $"scope_{ObjectId.GenerateNewId()}";
+            var other = $"other_{ObjectId.GenerateNewId()}";
+            using (var setup = RootService.CreateScope())
+            {
+                var work = setup.ServiceProvider.GetRequiredService<IUnitOfWork>();
+                work.Create(new CreateTenantRequest { Code = code, Name = "Target" });
+                work.Create(new CreateTenantRequest { Code = other, Name = "Other" });
+                await work.SaveChanges();
+            }
+            async Task Change(string op)
+            {
+                using var scope = RootService.CreateScope();
+                using var current = scope.ServiceProvider.GetRequiredService<ICurrentTenant>().Change(code);
+                var work = scope.ServiceProvider.GetRequiredService<IUnitOfWork>();
+                switch (op)
+                {
+                    case "add-user":
+                        work.Create(new CreateUserRequest { Username = "operator", Nickname = "Operator",
+                            Password = "Test-password1!", IsEnable = true, RoleIds = [], Organizations = [] });
+                        break;
+                    case "disable-user": work.Query<User>().Single(x => x.Username == "operator").IsEnable = false; break;
+                    case "remove-user": await work.Query<User>().Single(x => x.Username == "operator").DeleteAsync(); break;
+                    case "add-org": await work.Request(new CreateOrgRequest { Code = "sales", Name = "Sales" }); break;
+                    case "remove-org": await work.Query<Org>().Single(x => x.Code == "sales").DeleteAsync(); break;
+                    case "add-role": work.Create(new CreateRoleRequest { RoleCode = "reviewer", RoleName = "Reviewer" }); break;
+                    case "remove-role": await work.Query<Role>().Single(x => x.Code == "reviewer").DeleteAsync(); break;
+                    default: throw new ArgumentException(op);
+                }
+                await work.SaveChanges();
+            }
+            if (!operation.StartsWith("add-")) await Change("add-" + operation.Split('-')[1]);
+            using var pending = RootService.CreateScope();
+            var writer = pending.ServiceProvider.GetRequiredService<IUnitOfWork>();
+            var stamp = writer.Query<Tenant>().Single(x => x.Code == code).SessionStamp;
+            var version = TenantImpact.Read(writer, code).Version;
+            await writer.Request(new SetTenantAvailabilityRequest(code, false, version));
+            await Change(operation);
+            await Should.ThrowAsync<global::MongoDB.Entities.Exceptions.RevisionConflictException>(async () => await writer.SaveChanges());
+
+            using var retry = RootService.CreateScope();
+            var fresh = retry.ServiceProvider.GetRequiredService<IUnitOfWork>();
+            var current = fresh.Query<Tenant>().Single(x => x.Code == code);
+            current.SessionStamp.ShouldBe(stamp);
+            current.IsEnabled.ShouldBeTrue();
+            var latest = TenantImpact.Read(fresh, code).Version;
+            latest.ShouldNotBe(version);
+            await fresh.Request(new SetTenantAvailabilityRequest(code, false, latest));
+            await fresh.SaveChanges();
+            using var verify = RootService.CreateScope();
+            var tenants = verify.ServiceProvider.GetRequiredService<IUnitOfWork>().Query<Tenant>();
+            tenants.Single(x => x.Code == code).IsEnabled.ShouldBeFalse();
+            tenants.Single(x => x.Code == other).IsEnabled.ShouldBeTrue();
+        }
+
         [Fact]
         public async Task SetTenantAvailabilityMutationShouldPersistTheRequestedStateOnRetry()
         {
@@ -276,7 +341,9 @@ namespace Geex.Tests.FeatureTests
             var (obsolete, _) = await client.PostGqlRequest(SetAvailability, new { code, isEnabled = false, version = original }, ignoreError: true);
             ((string)obsolete["errors"][0]["extensions"]["code"]).ShouldBe("Conflict");
             ReadStamp().ShouldBe(stamp);
-            var (current, _) = await client.PostGqlRequest("query($code: String!) { tenantImpact(code: $code) { version isEnabled } }", new { code });
+            var (current, _) = await client.PostGqlRequest("query($code: String!) { tenantImpact(code: $code) { version isEnabled code name } }", new { code });
+            ((string)current["data"]["tenantImpact"]["code"]).ShouldBe(code);
+            ((string)current["data"]["tenantImpact"]["name"]).ShouldBe("Tenant");
             ((bool)current["data"]["tenantImpact"]["isEnabled"]).ShouldBeTrue();
             using (var setup = RootService.CreateScope())
             {

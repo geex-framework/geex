@@ -209,6 +209,40 @@ describe("enterprise form submissions", () => {
     assert.equal(calls, 1);
   });
 
+  it("holds submission until the active modal has finished checking its source", async () => {
+    let listener, writes = 0;
+    const { action, modal } = setup({ watch(_, options) { listener = options; return () => {}; } });
+    const checking = Promise.withResolvers();
+    action.openForm({
+      watch: { types: ["Order"], check: () => checking.promise },
+      submit: async () => { writes++; return true; },
+    });
+    const pending = listener.check(() => true);
+    assert.equal(await modal.options.nzOnOk(), false);
+    assert.equal(writes, 0);
+    checking.resolve();
+    await pending;
+    assert.equal(await modal.options.nzOnOk(), true);
+    assert.equal(writes, 1);
+  });
+
+  it("allows review of an incomplete stale draft without letting the draft submit", async () => {
+    const { action, modal } = setup();
+    let stale = true, touched = 0, refreshed = 0, writes = 0;
+    const form = { valid: false, dirty: true, markAllAsTouched() { touched++; } };
+    action.openForm({
+      form, submit: async () => { writes++; return true; },
+      review: { required: () => stale, refresh: async () => { refreshed++; stale = false; return false; } },
+    });
+    assert.equal(await modal.options.nzOnOk(), false);
+    assert.deepEqual([refreshed, touched, writes], [1, 0, 0]);
+    assert.equal(await modal.options.nzOnOk(), false);
+    assert.deepEqual([refreshed, touched, writes], [1, 1, 0]);
+    form.valid = true;
+    assert.equal(await modal.options.nzOnOk(), true);
+    assert.equal(writes, 1);
+  });
+
   it("shares the compact form layout, validates before submit and guards unsaved edits", async () => {
     const { action, modal } = setup();
     let touched = false;

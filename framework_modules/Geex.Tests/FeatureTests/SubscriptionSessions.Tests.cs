@@ -6,6 +6,8 @@ using System.Text.Json;
 using System.Text.Json.Nodes;
 using Geex.Extensions.Identity.Requests;
 using Geex.Extensions.Messaging;
+using Geex.Extensions.Messaging.Core.Entities;
+using Geex.Extensions.Messaging.Requests;
 using Geex.Extensions.Messaging.ClientNotification;
 using Geex.Extensions.Requests.MultiTenant;
 using Geex.Extensions.MultiTenant.Core;
@@ -83,11 +85,16 @@ public class SubscriptionSessionTests(TestApplicationFactory factory) : TestsBas
             work.Attach(new Role(ObjectId.GenerateNewId().ToString()));
             await work.SaveChanges();
         }
+        var receiver = scope.ServiceProvider.GetRequiredService<HotChocolate.Subscriptions.ITopicEventReceiver>();
+        await using var host = await receiver.SubscribeAsync<ClientNotifyEnvelope>("OnDataChange:", token);
+        await using var changes = host.ReadEventsAsync().GetAsyncEnumerator(token);
         using (current.Change(tenant))
         {
             work.Attach(new Org(ObjectId.GenerateNewId().ToString(), "Changed"));
             await work.SaveChanges();
         }
+        (await changes.MoveNextAsync()).ShouldBeTrue();
+        changes.Current.Value.ShouldBe(nameof(Tenant));
         var frame = await Receive(socket, token);
         var data = frame?["payload"]?["data"]?["onDataChange"];
         data?["dataChangeType"]?.ToString().ShouldBe("Org", frame?.ToString());
@@ -100,6 +107,62 @@ public class SubscriptionSessionTests(TestApplicationFactory factory) : TestsBas
         var change = next?["payload"]?["data"]?["onDataChange"];
         change?["dataChangeType"]?.ToString().ShouldBe("BusinessOrder", next?.ToString());
         change?["eventId"]?.ToString().ShouldBe(custom.EventId);
+    }
+
+    [Fact]
+    public async Task ReceiptOnlyWakesTheRecipientsSessionsAfterCommit()
+    {
+        var (tenant, id, bearer) = await CreateSession();
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+        var token = timeout.Token;
+        using var one = await Connect(bearer, token);
+        using var two = await Connect(bearer, token);
+        var sockets = new[] { one, two };
+        foreach (var socket in sockets)
+        {
+            (await Receive(socket, token))!["type"]!.ToString().ShouldBe("connection_ack");
+            await Subscribe(socket, token);
+            (await Receive(socket, token))!["payload"]!["data"]!["onPrivateNotify"]!["__typename"]!
+                .ToString().ShouldBe("SubscriptionReadyClientNotify");
+        }
+
+        using var current = ScopedService.GetRequiredService<ICurrentTenant>().Change(tenant);
+        var setup = ScopedService.GetRequiredService<IUnitOfWork>();
+        var delivery = setup.Attach(new MessageDistribution(ObjectId.GenerateNewId().ToString(), id));
+        await setup.SaveChanges();
+        var request = new MarkMessagesReadRequest { UserId = id, Receipts = [new(delivery.Id, "")] };
+        foreach (var commit in new[] { false, true })
+        {
+            using var scope = RootService.CreateScope();
+            using var tenantScope = scope.ServiceProvider.GetRequiredService<ICurrentTenant>().Change(tenant);
+            var work = scope.ServiceProvider.GetRequiredService<IUnitOfWork>();
+            _ = work.StartExplicitTransaction();
+            await work.Request(request, token);
+            await work.SaveChanges(token);
+            if (commit) await work.CommitExplicitTransaction();
+            else await work.DbContext.AbortTransactionAsync();
+
+            // 同一私有主题的后续消息界定本次观测窗口, 无需用延时推断回滚未发出事件.
+            var end = new DataChangeClientNotify(DataChangeType.User);
+            await setup.ClientNotify(end, token, id);
+            string? observed = null;
+            foreach (var socket in sockets)
+            {
+                async Task<JsonNode> Next() => (await Receive(socket, token))!["payload"]!["data"]!["onPrivateNotify"]!;
+                if (commit)
+                {
+                    var notice = await Next();
+                    notice["dataChangeType"]!.ToString().ShouldBe(nameof(MessageDistribution));
+                    observed ??= notice["eventId"]!.ToString();
+                    notice["eventId"]!.ToString().ShouldBe(observed);
+                }
+                (await Next())["eventId"]!.ToString().ShouldBe(end.EventId);
+            }
+            using var read = RootService.CreateScope();
+            using var checkTenant = read.ServiceProvider.GetRequiredService<ICurrentTenant>().Change(tenant);
+            read.ServiceProvider.GetRequiredService<IUnitOfWork>().Query<MessageDistribution>()
+                .Single(x => x.Id == delivery.Id).IsRead.ShouldBe(commit);
+        }
     }
 
     [Theory]
@@ -195,7 +258,7 @@ public class SubscriptionSessionTests(TestApplicationFactory factory) : TestsBas
     {
         id = "private", type = "subscribe", payload = new
         {
-            query = "subscription { onPrivateNotify { __typename ... on DataChangeClientNotify { dataChangeType } } }"
+            query = "subscription { onPrivateNotify { __typename ... on DataChangeClientNotify { dataChangeType eventId } } }"
         }
     }, token);
 

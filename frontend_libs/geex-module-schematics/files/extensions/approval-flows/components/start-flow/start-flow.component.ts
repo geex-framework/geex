@@ -124,6 +124,10 @@ export class StartApprovalFlowService {
         <nz-pagination [nzPageIndex]="page" [nzTotal]="total" [nzPageSize]="10" (nzPageIndexChange)="page = $event; loadTemplates()" />
       }
       @if (step === 1 && selected) {
+        @if (templateIssue) {
+          <nz-alert nzType="warning" nzShowIcon class="mb-md"
+            [nzMessage]="templateIssue === 'missing' ? I18N.ApprovalFlows.start.missing : I18N.ApprovalFlows.loadFailed" />
+        }
         <h3>{{ selected.name }}</h3>
         <form nz-form [formGroup]="form" nzLayout="vertical">
           <nz-form-item
@@ -162,10 +166,10 @@ export class StartApprovalFlowService {
       }
       @if (step === 1) {
         <button nz-button [disabled]="saving() || linkedConflict" (click)="back()">{{ I18N.ApprovalFlows.start.previous }}</button>
-        @if (editConflict.has(form)) {
+        @if (templateIssue === "unavailable" || (templateIssue !== "missing" && editConflict.has(form))) {
           <button nz-button [disabled]="saving()" (click)="refreshDraft()">{{ I18N.Geex.mutation.refreshData }}</button>
         }
-        <button nz-button nzType="primary" [nzLoading]="saving()" (click)="submit()">{{ I18N.ApprovalFlows.start.submit }}</button>
+        <button nz-button nzType="primary" [disabled]="!!templateIssue || checkingTemplate" [nzLoading]="saving()" (click)="submit()">{{ I18N.ApprovalFlows.start.submit }}</button>
       }
       @if (step === 2) {
         <button nz-button nzType="primary" (click)="close()">{{ I18N.ApprovalFlows.start.finish }}</button>
@@ -206,6 +210,8 @@ export class StartApprovalFlowComponent implements OnInit {
   draft: FlowDraft = { name: "", description: "", values: [], auditors: [] };
   private readonly drafts = new Map<string, { revision: string; rejected: boolean; dirty: boolean; draft: FlowDraft }>();
   private loadSequence = 0;
+  templateIssue?: "missing" | "unavailable";
+  checkingTemplate = false;
 
   async ngOnInit(): Promise<void> {
     this.changes.watch(this.lifetime, {
@@ -249,33 +255,33 @@ export class StartApprovalFlowComponent implements OnInit {
     }
   }
 
-  private async readTemplate(id: string, sequence: number): Promise<ApprovalFlowTemplateDetail | undefined> {
+  private async readTemplate(id: string): Promise<ApprovalFlowTemplateDetail | null | undefined> {
     try {
       const result = await this.apollo
         .query({ query: approvalFlowTemplateById, variables: { id }, fetchPolicy: "no-cache", errorPolicy: "none" })
         .firstValuePromise();
-      if (sequence !== this.loadSequence || id !== this.selectedId || this.lifetime.destroyed) return;
+      if (result.error) return;
       const template = result.data?.approvalFlowTemplateById;
-      if (result.error || template?.id !== id || typeof template.revision !== "string" || !template.name ||
-        !Array.isArray(template.formFields) || !template.nodes?.length ||
-        !template.nodes.every(node => node?.id && node.name && Array.isArray(node.formFields))) {
-        this.message.error(template === null ? this.I18N.ApprovalFlows.start.missing : this.I18N.ApprovalFlows.loadFailed);
-        return;
-      }
-      return template;
+      if (template === null) return null;
+      if (template?.id === id && typeof template.revision === "string" && template.name &&
+        Array.isArray(template.formFields) && template.nodes?.length &&
+        template.nodes.every(node => node?.id && node.name && Array.isArray(node.formFields))) return template;
     } catch {
-      if (!this.lifetime.destroyed && sequence === this.loadSequence && id === this.selectedId)
-        this.message.error(this.I18N.ApprovalFlows.loadFailed);
+      // 读取失败时保留填写内容, 允许重新核对原模板.
     }
-    return;
+    return undefined;
   }
 
   async next(): Promise<void> {
     const id = this.selectedId;
     if (!id || this.step !== 0 || this.loading) return;
     const sequence = ++this.loadSequence;
-    const template = await this.readTemplate(id, sequence);
-    if (!template || sequence !== this.loadSequence || id !== this.selectedId || this.lifetime.destroyed) return;
+    const template = await this.readTemplate(id);
+    if (sequence !== this.loadSequence || id !== this.selectedId || this.lifetime.destroyed) return;
+    if (!template) {
+      this.message.error(template === null ? this.I18N.ApprovalFlows.start.missing : this.I18N.ApprovalFlows.loadFailed);
+      return;
+    }
     const previous = this.drafts.get(id);
     if (previous && (previous.rejected || previous.revision !== template.revision)) {
       if (!await this.mutation.confirmRefresh(this.I18N.Geex.mutation.draftChanged) ||
@@ -314,6 +320,7 @@ export class StartApprovalFlowComponent implements OnInit {
   }
 
   private applyTemplate(template: ApprovalFlowTemplateDetail, draft?: FlowDraft): void {
+    this.templateIssue = undefined;
     this.selected = template;
     this.draft = draft ?? this.initialDraft(template);
     this.form.reset({ name: this.draft.name, description: this.draft.description });
@@ -322,7 +329,7 @@ export class StartApprovalFlowComponent implements OnInit {
   }
 
   get linkedConflict(): boolean {
-    return this.context.entityRevision !== undefined && this.editConflict.has(this.form);
+    return this.templateIssue !== "missing" && this.context.entityRevision !== undefined && this.editConflict.has(this.form);
   }
 
   back(): void {
@@ -330,7 +337,7 @@ export class StartApprovalFlowComponent implements OnInit {
     if (!this.dynamicForm?.filesReady()) return;
     this.drafts.set(this.selected.id, {
       revision: this.selected.revision,
-      rejected: this.editConflict.has(this.form),
+      rejected: !!this.templateIssue || this.editConflict.has(this.form),
       dirty: this.currentChanged,
       draft: {
         ...this.draft,
@@ -340,38 +347,52 @@ export class StartApprovalFlowComponent implements OnInit {
     });
     this.editConflict.reset();
     this.step = 0;
+    if (this.templateIssue) {
+      this.templateIssue = undefined;
+      this.selectedId = undefined;
+      void this.loadTemplates();
+    }
   }
 
   async refreshDraft(): Promise<void> {
     if (this.saving() || !this.dynamicForm?.filesReady()) return;
+    if (this.templateIssue === "unavailable" && !this.editConflict.has(this.form))
+      return this.checkTemplate(() => !this.lifetime.destroyed);
     await this.editConflict.retry(this.form);
   }
 
   private async checkTemplate(current: () => boolean): Promise<void> {
     if (this.step === 0) return this.loadTemplates();
     const selected = this.selected, sequence = this.loadSequence;
-    if (!selected || this.step !== 1 || this.editConflict.has(this.form)) return;
+    if (!selected || this.step !== 1 || this.checkingTemplate || this.templateIssue === "missing" || this.editConflict.has(this.form)) return;
     const tenant = geex?.multiTenant?.current()?.code;
     const active = () => current() && this.step === 1 && this.selected === selected &&
       this.selectedId === selected.id && sequence === this.loadSequence && tenant === geex?.multiTenant?.current()?.code;
-    const latest = await this.readTemplate(selected.id, sequence);
-    if (!active() || this.saving() || this.editConflict.has(this.form) || !latest || latest.revision === selected.revision) return;
+    this.checkingTemplate = true;
+    const latest = await this.readTemplate(selected.id);
+    this.checkingTemplate = false;
+    if (!active() || this.saving() || this.editConflict.has(this.form)) return;
+    this.templateIssue = latest === null ? "missing" : !latest ? "unavailable" : undefined;
+    this.cdr.markForCheck();
+    if (!latest || latest.revision === selected.revision) return;
     if (!this.currentChanged) {
       this.drafts.delete(selected.id);
       this.applyTemplate(latest);
     } else {
-      await this.reviewTemplate(selected, sequence, active);
+      await this.reviewTemplate(selected, active);
     }
     this.cdr.markForCheck();
   }
 
-  private async reviewTemplate(selected: ApprovalFlowTemplateDetail, sequence: number, current: () => boolean): Promise<void> {
+  private async reviewTemplate(selected: ApprovalFlowTemplateDetail, current: () => boolean): Promise<void> {
     await this.editConflict.reject(this.form, {
       current,
       confirm: () => this.mutation.confirmRefresh(),
       read: async () => {
-        const template = await this.readTemplate(selected.id, sequence);
-        if (!template || !current()) return;
+        const template = await this.readTemplate(selected.id);
+        if (!current()) return;
+        this.templateIssue = template === null ? "missing" : !template ? "unavailable" : undefined;
+        if (!template) return;
         const { entityRevision, readEntity, entityId } = this.context;
         if (entityRevision === undefined) return { template, entity: undefined };
         const entity = entityId ? await readEntity?.(entityId) : undefined;
@@ -397,7 +418,7 @@ export class StartApprovalFlowComponent implements OnInit {
   }
 
   async submit(): Promise<void> {
-    if (this.step !== 1 || this.saving() || !this.selected) return;
+    if (this.step !== 1 || this.saving() || this.checkingTemplate || this.templateIssue || !this.selected) return;
     if (this.editConflict.has(this.form)) return this.refreshDraft();
     if (!this.dynamicForm?.filesReady()) return;
     this.form.markAllAsTouched();
@@ -436,7 +457,7 @@ export class StartApprovalFlowComponent implements OnInit {
       );
       if (!current()) return;
       if (!result && this.mutation.conflicted) {
-        await this.reviewTemplate(selected, sequence, current);
+        await this.reviewTemplate(selected, current);
         return;
       }
       const flow = result?.createApprovalFlow;

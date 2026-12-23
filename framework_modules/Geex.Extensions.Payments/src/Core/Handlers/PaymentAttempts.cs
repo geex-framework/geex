@@ -112,7 +112,14 @@ internal sealed class PaymentAttempts(IUnitOfWork caller)
     internal Task<RefundAttempt> Reserve(CreatePaymentRefundRequest request,
         Func<PaymentProviderEnum, IPaymentProvider> resolve, CancellationToken token)
     {
-        return SaveAsync<RefundAttempt>(async work =>
+        // 业务申请和占额同事务落库. 独立退款仍在单独工作单元登记, 便于调用超时后按号核实.
+        if (request.BusinessRequestId is null) return SaveAsync(ReserveIn, token);
+        if (!caller.DbContext.SupportTransaction)
+            throw new BusinessException(GeexExceptionType.ValidationFailed, message: "业务退款需要数据库事务支持.");
+        if (!caller.DbContext.Session.IsInTransaction) caller.DbContext.Session.StartTransaction();
+        return ReserveIn(caller);
+
+        async Task<RefundAttempt> ReserveIn(IUnitOfWork work)
         {
             var tenant = TenantCode;
             var payment = work.Query<Payment>().InTenant(tenant).SingleOrDefault(x => x.ClientSn == request.ClientSn)
@@ -136,7 +143,7 @@ internal sealed class PaymentAttempts(IUnitOfWork caller)
             ValidateNewAmount(payment, request.Amount, request.RefundRequestNo);
             var provider = await resolve(payment.Provider).PrepareRefundAsync(request, token);
             return new RefundAttempt.Reserved(new PaymentRefund(payment, request, work), payment, provider);
-        }, token);
+        }
     }
 
     internal Task<RefundAttempt> ClaimRefund(PaymentRefund observed, IPaymentProvider? prepared,
@@ -152,12 +159,8 @@ internal sealed class PaymentAttempts(IUnitOfWork caller)
 
             var payment = work.Query<Payment>().InTenant(TenantCode).Single(x => x.Id == refund.PaymentId);
             var request = refund.OriginalRequest(payment);
-            var provider = prepared;
-            if (provider == null)
-            {
-                PaymentOrders.ValidateRefund(work, payment, request, recovering: true);
-                provider = await resolve(payment.Provider).PrepareRefundAsync(request, token);
-            }
+            PaymentOrders.ValidateRefund(work, payment, request, recovering: true);
+            var provider = prepared ?? await resolve(payment.Provider).PrepareRefundAsync(request, token);
             refund.Dispatch = dispatch.Claim();
             refund.MarkRevisionChanged();
             return new RefundAttempt.Reserved(refund, payment, provider);

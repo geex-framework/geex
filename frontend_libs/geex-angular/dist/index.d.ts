@@ -199,8 +199,13 @@ declare class GeexMutation {
     private readonly injector;
     reviewChanges(rows: GeexFieldChange[], allow: boolean): Promise<"keep" | "refresh" | "overwrite">;
     confirmRefresh(content?: string): Promise<boolean>;
-    openForm({ form, submit, afterSuccess, watch, ...options }: Pick<ModalOptions, "nzTitle" | "nzContent" | "nzOkText" | "nzCancelText"> & {
+    openForm({ form, submit, afterSuccess, watch, review, ...options }: Pick<ModalOptions, "nzTitle" | "nzContent" | "nzOkText" | "nzCancelText"> & {
         form?: AbstractControl;
+        /** A stale draft may be incomplete. In review mode only the refresh action can run. */
+        review?: {
+            required(): boolean;
+            refresh(): Promise<boolean>;
+        };
         watch?: {
             types: readonly string[];
             check(current: () => boolean): Promise<void>;

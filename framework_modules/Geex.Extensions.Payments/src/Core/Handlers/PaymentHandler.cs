@@ -170,9 +170,18 @@ public class PaymentHandler :
     public async Task<IPaymentRefund> Handle(CreatePaymentRefundRequest request, CancellationToken cancellationToken)
     {
         var attempt = await _attempts.Reserve(request, ResolveProvider, cancellationToken);
-        return attempt is RefundAttempt.Reserved reserved
-            ? await SubmitRefund(reserved.Refund, reserved.Provider, false, cancellationToken)
-            : ResolveReplay(attempt.Refund);
+        if (attempt is not RefundAttempt.Reserved reserved) return ResolveReplay(attempt.Refund);
+        if (request.BusinessRequestId is null)
+            return await SubmitRefund(reserved.Refund, reserved.Provider, false, cancellationToken);
+
+        // 提交前只预检和占额. 提交后与恢复任务竞争同一待发记录, 领取时再核实已提交的业务决定.
+        var tenantCode = Uow.ServiceProvider.GetRequiredService<ICurrentTenant>().Code;
+        Uow.DbContext.AfterSave((typeof(PaymentRefund), reserved.Refund.Id), async () =>
+        {
+            using var tenant = Uow.ServiceProvider.GetRequiredService<ICurrentTenant>().Change(tenantCode);
+            await SubmitRefund(reserved.Refund, reserved.Provider, false, CancellationToken.None);
+        });
+        return reserved.Refund;
     }
 
     private bool HasChanges<T>(T entity) where T : class, IRevisioned
@@ -196,7 +205,7 @@ public class PaymentHandler :
         }
         finally
         {
-            // 登记/领取/结算独立提交. 渠道超时也要让调用方重读原记录, 保留外层未提交的变更.
+            // 领取和结算在独立作用域中提交. 渠道超时也要让调用方重读原记录, 保留外层未提交的变更.
             DetachClean<Payment>(observed.PaymentId);
             DetachClean<PaymentRefund>(observed.Id);
         }

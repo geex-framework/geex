@@ -1,7 +1,7 @@
 <nz-spin [nzSpinning]="fetching()">
   @if (impact(); as summary) {
     <nz-descriptions nzBordered nzSize="small" [nzColumn]="2">
-      <nz-descriptions-item [nzTitle]="I18N.MultiTenant.list.columnCode">{{ tenant.code }}</nz-descriptions-item>
+      <nz-descriptions-item [nzTitle]="I18N.MultiTenant.list.columnCode">{{ summary.code }}</nz-descriptions-item>
       <nz-descriptions-item [nzTitle]="I18N.MultiTenant.list.status">{{ summary.isEnabled ? I18N.MultiTenant.list.enabled : I18N.MultiTenant.list.disabled }}</nz-descriptions-item>
       <nz-descriptions-item [nzTitle]="I18N.MultiTenant.impact.users">{{ summary.userCount }}</nz-descriptions-item>
       <nz-descriptions-item [nzTitle]="I18N.MultiTenant.impact.enabledUsers">{{ summary.enabledUserCount }}</nz-descriptions-item>

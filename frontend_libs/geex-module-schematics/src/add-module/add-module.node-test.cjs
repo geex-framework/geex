@@ -524,7 +524,7 @@ describe("generated tenant availability actions", () => {
         dialog.impact = () => ({ isEnabled: data.isEnabled, version: "no-op" });
         await dialog.submit();
         assert.equal(confirmed, false);
-        dialog.impact = () => ({ isEnabled: !data.isEnabled, version: "reviewed" });
+        dialog.impact = () => ({ code: "acme", name: "Current", isEnabled: !data.isEnabled, version: "reviewed" });
         if (!data.tenant.cancel) await dialog.submit();
         return confirmed;
       } },

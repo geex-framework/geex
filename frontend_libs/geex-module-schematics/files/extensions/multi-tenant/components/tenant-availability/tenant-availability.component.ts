@@ -1,4 +1,5 @@
 import { Component, inject, OnInit, signal } from "@angular/core";
+import { escape } from "lodash-es";
 import { Apollo } from "apollo-angular";
 import { NzDescriptionsModule } from "ng-zorro-antd/descriptions";
 import { firstValueFrom } from "rxjs";
@@ -22,11 +23,14 @@ export class TenantAvailabilityComponent extends ModalComponentBase implements O
   tenant!: { code: string; name: string };
   isEnabled!: boolean;
 
+  private get action(): string {
+    return this.isEnabled ? this.I18N.Common.action.enable : this.I18N.Common.action.disable;
+  }
+
   ngOnInit(): void {
-    const action = this.isEnabled ? this.I18N.Common.action.enable : this.I18N.Common.action.disable;
     this.configureForm({
-      title: action + " " + this.tenant.name,
-      saveText: action,
+      title: this.action,
+      saveText: this.action,
       dirty: () => false,
       disabled: () => !this.impact() || this.fetching() || this.impact()?.isEnabled === this.isEnabled,
       saving: () => this.mutation.pending(),
@@ -45,11 +49,16 @@ export class TenantAvailabilityComponent extends ModalComponentBase implements O
         query: tenantImpact, variables: { code: this.tenant.code }, fetchPolicy: "no-cache", errorPolicy: "none",
       }));
       const next = result.data?.tenantImpact;
-      if (result.error || !next?.version || (current && !current())) return;
+      if (result.error || !next?.version || next.code !== this.tenant.code || (current && !current())) return;
       const previous = this.impact();
       if (previous && (this.stale || previous.version !== next.version)) {
         this.stale = true;
         if (!await this.mutation.confirmRefresh() || (current && !current())) return;
+      }
+      const title = this.action + " " + next.name;
+      if (title !== this.title) {
+        this.title = title;
+        this.nzModalRef.updateConfig({ nzTitle: escape(title) });
       }
       this.impact.set(next);
       this.stale = false;
@@ -66,7 +75,7 @@ export class TenantAvailabilityComponent extends ModalComponentBase implements O
     if (this.stale) return this.loadImpact();
     const result = await this.mutation.run(
       setTenantAvailability,
-      { code: this.tenant.code, isEnabled: this.isEnabled, version: impact.version },
+      { code: impact.code, isEnabled: this.isEnabled, version: impact.version },
       data => data.setTenantAvailability === this.isEnabled,
     );
     if (result) this.success();

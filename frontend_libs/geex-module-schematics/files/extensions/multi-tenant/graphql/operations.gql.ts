@@ -40,7 +40,7 @@ export type tenantImpactVariables = Types.Exact<{
 }>;
 
 
-export type tenantImpactResult = { __typename?: 'Query', tenantImpact: { __typename?: 'TenantImpact', version: string, isEnabled: boolean, userCount: number, enabledUserCount: number, orgCount: number, roleCount: number } };
+export type tenantImpactResult = { __typename?: 'Query', tenantImpact: { __typename?: 'TenantImpact', code: string, name: string, version: string, isEnabled: boolean, userCount: number, enabledUserCount: number, orgCount: number, roleCount: number } };
 
 export type createTenantVariables = Types.Exact<{
   request: Types.CreateTenantRequest;
@@ -105,6 +105,8 @@ export const tenantPermissionOptions = gql`
 export const tenantImpact = gql`
     query tenantImpact($code: String!) {
   tenantImpact(code: $code) {
+    code
+    name
     version
     isEnabled
     userCount

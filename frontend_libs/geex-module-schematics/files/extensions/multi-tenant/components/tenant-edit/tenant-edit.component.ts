@@ -114,22 +114,26 @@ export class TenantEditComponent extends ModalComponentBase implements OnInit {
         const draft = this.name.value.trim();
         const rename = draft !== this.tenant.name;
         const permissions = this.confirmed || !!this.added.length || !!this.removed.length;
-        let overwrite = false;
-        if (previous && (this.stale || rename || permissions)) {
+        // 首次读取也可能是失败后的重试. 列表名称是此时仅有的编辑基线.
+        const pendingName = this.name.value;
+        const firstDraft = !previous && pendingName !== this.tenant.name;
+        const changedName = options.tenantName !== this.tenant.name;
+        let retainDraft = firstDraft && !changedName;
+        if (previous ? this.stale || rename || permissions : firstDraft && changedName) {
           this.stale = true;
-          if (permissions || !rename) {
+          if (permissions || (!rename && !firstDraft)) {
             if (!await this.mutation.confirmRefresh()) return;
           } else {
             const action = await this.mutation.reviewChanges([{
               label: this.I18N.MultiTenant.edit.name, baseline: this.tenant.name, latest: options.tenantName, draft, changed: true,
             }], true);
             if (action === "keep") return;
-            overwrite = action === "overwrite";
+            retainDraft = action === "overwrite";
           }
           if (current && !current()) return;
         }
-        this.name.reset(overwrite ? draft : options.tenantName);
-        if (overwrite) this.name.markAsDirty();
+        this.name.reset(retainDraft ? pendingName : options.tenantName);
+        if (retainDraft) this.name.markAsDirty();
         this.tenant = { ...this.tenant, name: options.tenantName };
       }
       this.confirmed = false;

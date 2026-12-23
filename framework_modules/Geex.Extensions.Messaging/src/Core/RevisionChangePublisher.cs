@@ -14,7 +14,12 @@ internal sealed class RevisionChangePublisher : IRevisionChangePublisher
 {
     public void Enlist(DbContext work, IRevisioned entity)
     {
-        var tenant = entity is ITenantFilteredEntity scoped ? scoped.TenantCode : work.ServiceProvider.GetService<ICurrentTenant>()?.Code;
+        var tenant = entity switch
+        {
+            ITenant => null, // 启停预览由宿主维护, 影响范围也可能由租户内的写入改变.
+            ITenantFilteredEntity scoped => scoped.TenantCode,
+            _ => work.ServiceProvider.GetService<ICurrentTenant>()?.Code,
+        };
         var topic = ClientNotifySubscription.Changes(tenant);
         var type = entity.GetType().Name;
         // 同租户的订阅者可见范围可能不同. 仅提示重查, 不广播记录标识/版本/内容.

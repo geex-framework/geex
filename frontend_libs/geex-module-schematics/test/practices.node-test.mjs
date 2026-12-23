@@ -730,7 +730,7 @@ for (const kind of ["start", "inbox"]) {
       page.draft.values = files;
       page.draft.auditors[0] = "selected-by-user";
     } else await page.onRouted(page.params());
-    const save = () => start ? page.submit() : page.save();
+    const save = () => start ? (page.templateIssue === "unavailable" ? page.refreshDraft() : page.submit()) : page.save();
     changeField(page.form.controls.name, "Local");
     function checkDraft() {
       assert.equal(start ? page.step === 1 : inbox.visible(), true);
@@ -2461,7 +2461,7 @@ function checkAdminPages(root, platform = false) {
     });
   }
 
-  const tenantEditor = async () => {
+  const tenantEditor = async (unavailable = false) => {
     const fixture = editorFixture();
     const { TenantEditComponent } = loadEditor(file("multi-tenant/components/tenant-edit/tenant-edit.component.ts", "tenant/components/tenant-edit/tenant-edit.component.ts"), {
       ...fixture, AppPermission: { Read: "Read", Edit: "Edit" }, editTenant: "edit", tenantPermissionOptions: "options",
@@ -2476,16 +2476,37 @@ function checkAdminPages(root, platform = false) {
     };
     const calls = [];
     let accept = false, response = { data: { tenantPermissionOptions: options } };
-    page.apollo = { query: () => Promise.resolve(response) };
+    page.apollo = { query: () => unavailable && !accept ? Promise.reject(new Error("offline")) : Promise.resolve(response) };
     page.mutation = {
       pending: () => false, conflicted: true, confirmRefresh: async () => accept,
       run: async (_, { request }) => { calls.push(request); },
     };
     page.ngOnInit();
     await new Promise(resolve => setImmediate(resolve));
-    assert.equal(page.options()?.version, "v1");
+    assert.equal(page.options()?.version, unavailable ? undefined : "v1");
     return { page, options, calls, reload: value => { accept = true; response = value; } };
   };
+
+  test(prefix + " retrying the first tenant read keeps the draft and reviews a conflicting rename", async () => {
+    for (const latest of ["Old", "Peer"]) {
+      const { page, options, reload, calls } = await tenantEditor(true);
+      page.name.setValue("Mine");
+      page.name.markAsDirty();
+      let prompts = 0;
+      page.mutation.reviewChanges = async ([row]) => {
+        prompts++;
+        assert.deepEqual([row.baseline, row.latest, row.draft], ["Old", latest, "Mine"]);
+        return "keep";
+      };
+      reload({ data: { tenantPermissionOptions: { ...options, tenantName: latest } } });
+      await page.loadPermissions();
+      assert.equal(page.name.value, "Mine");
+      assert.equal(page.name.dirty, true);
+      assert.equal(prompts, latest === "Old" ? 0 : 1);
+      assert.equal(page.options()?.tenantRevision, latest === "Old" ? "r1" : undefined);
+      assert.equal(calls.length, 0);
+    }
+  });
 
   test(prefix + " a tenant rename needs one explicit review and the newly reviewed revision", async () => {
     const { page, options, calls, reload } = await tenantEditor();
@@ -2522,7 +2543,12 @@ function checkAdminPages(root, platform = false) {
     page.tenant = { code: "east", name: "East" };
     page.isEnabled = false;
     let version = "one", accept = false;
-    page.apollo = { query: async () => ({ data: { tenantImpact: { isEnabled: true, version } } }) };
+    page.I18N = { Common: { action: { disable: "Disable" } } };
+    const titles = [];
+    page.nzModalRef = { updateConfig: config => titles.push(config.nzTitle) };
+    page.apollo = { query: async () => ({ data: { tenantImpact: {
+      code: "east", name: version === "one" ? "A & B" : "New", isEnabled: true, version,
+    } } }) };
     page.mutation = { pending: () => false, run: async (_, vars) => { writes.push(vars.version); },
       conflicted: true, confirmRefresh: async () => accept };
     await page.loadImpact();
@@ -2530,11 +2556,13 @@ function checkAdminPages(root, platform = false) {
     await page.submit();
     await page.submit();
     assert.deepEqual(writes, ["one"]);
+    assert.deepEqual(titles, ["Disable A &amp; B"]);
     accept = true;
     await page.submit();
     assert.deepEqual(writes, ["one"]);
     await page.submit();
     assert.deepEqual(writes, ["one", "two"]);
+    assert.deepEqual(titles, ["Disable A &amp; B", "Disable New"]);
   });
 
   test(prefix + " editing tenant permissions after a rename never resubmits the list name", async () => {
@@ -3892,7 +3920,7 @@ test("User selector refreshes on reopen and keeps locked recipients across late 
   assert.deepEqual(Array.from(page.host.nzOptions, o => o.value), ["other", "kept"]);
 });
 
-function unreadFixture(receipt) {
+function unreadFixture(receipt, changes = { reset() {}, notify() {}, watch() { return () => {}; } }) {
   const angular = createRequire(path.join(libs, "geex-angular/package.json"));
   const { signal, computed } = angular("@angular/core");
   const { of, Subject, Subscription, firstValueFrom, map, from } = angular("rxjs");
@@ -3915,7 +3943,7 @@ function unreadFixture(receipt) {
       return receipt ? from(receipt.promise) : of({ data: { markMessagesRead: true } });
     },
   };
-  const services = { apollo, changes: { reset() {}, notify() {}, watch() { return () => {}; } }, destroy: { onDestroy() {} }, auth: { events, hasValidAccessToken: () => true } };
+  const services = { apollo, changes, destroy: { onDestroy() {} }, auth: { events, hasValidAccessToken: () => true } };
   const module = createMessagingModule({ get: key => services[key] });
   const requests = [];
   const reply = (index, ids, totalCount = ids.length) => queue[index].resolve({
@@ -4056,6 +4084,31 @@ test("Unread messages notify a view that first read the inbox before initializat
   reply(0, ["new"]);
   await fresh;
   assert.deepEqual(ids(), ["new"]);
+});
+
+test("A private receipt change reloads the current delivery instead of removing a later generation", async () => {
+  let inbox;
+  const events = [];
+  const { module, queue, reply, ids, notifications } = unreadFixture(undefined, {
+    watch(_, listener) { inbox = listener; return () => {}; },
+    notify(type, eventId) {
+      events.push([type, eventId]);
+      if (inbox.types.includes(type) && inbox.active() && !inbox.busy()) void inbox.check(() => true);
+    },
+  });
+  const tick = () => new Promise(resolve => setImmediate(resolve));
+  const first = module.init();
+  await tick();
+  reply(0, ["old", "reissued"]);
+  await first;
+  notifications.next({ data: { onPrivateNotify: { __typename: "DataChangeClientNotify",
+    dataChangeType: "MessageDistribution", eventId: "read" } } });
+  assert.deepEqual(events, [["MessageDistribution", "read"]]);
+  assert.equal(queue.length, 2);
+  reply(1, ["reissued"]);
+  await tick();
+  assert.deepEqual(ids(), ["reissued"]);
+  assert.equal(module.unreadMessages()[0].receipt.generation, "1");
 });
 
 test("Unread messages recover on the next notification after the first query fails", async () => {
@@ -4266,8 +4319,10 @@ function paymentPage(file, component, identity = { init: async () => {} }, clock
       refresh = async () => {};
       mutation = {
         pending: () => false, openForm: options => {
+          const submit = options.submit;
+          options.submit = () => options.review?.required() ? options.review.refresh() : submit();
           dialogs.push(options);
-          return { updateConfig: patch => Object.assign(options, patch),
+          return { updateConfig: patch => Object.assign(options, patch), close: () => { options.dismissed = true; },
             afterClose: { subscribe: next => { options.closed = next; } } };
         },
         run: async (name, request, confirmed) => {
@@ -4824,6 +4879,85 @@ function checkExamplePayments(app) {
     assert.equal(reconcile.iif(item), false);
     await reconcile.click({ ...item, paymentStatus: "RefundPending" });
     assert.equal(calls.pop().name, "syncExampleEntityPayment");
+  });
+
+  test("Collection watches its own order, keeps a declined draft and stops for a pending payment", async () => {
+    const { page, rights, dialogs, calls } = paymentPage(file, "ExampleEntityListPage");
+    rights.add(create);
+    rights.add("examples_query_exampleEntity");
+    page.openCreatePayment(item);
+    const form = dialogs.pop();
+    form.form.patchValue({ amount: 7 });
+    let latest = item, prompts = 0;
+    page.mutation.confirmRefresh = async () => ++prompts > 1;
+    page.apollo.query = () => ({ firstValuePromise: async () => ({ data: { exampleEntityById: latest } }) });
+    assert.deepEqual([...form.watch.types].sort(), ["ExampleEntity", "Payment"]);
+    await form.watch.check(() => true);
+    assert.equal(prompts, 0);
+    assert.equal(form.form.value.amount, 7);
+    latest = { ...item, revision: "new", amount: 12 };
+    await form.watch.check(() => false);
+    assert.equal(page.paymentStale(), false);
+    await form.watch.check(() => true);
+    await form.watch.check(() => true);
+    assert.equal(prompts, 1);
+    assert.equal(form.form.value.amount, 7);
+    assert.equal(page.paymentStale(), true);
+    assert.equal(await form.submit(), false);
+    assert.equal(form.form.value.amount, 12);
+    latest = { ...latest, revision: "pending", canCollect: false };
+    await form.watch.check(() => true);
+    assert.equal(form.dismissed, true);
+    assert.equal(calls.length, 0);
+  });
+
+  test("A notification during an uncertain collection never rotates its request number or changes its amount", async () => {
+    const { page, rights, dialogs, calls, responses } = paymentPage(file, "ExampleEntityListPage");
+    rights.add(create);
+    page.openCreatePayment(item);
+    const form = dialogs.pop();
+    form.form.patchValue({ amount: 4 });
+    responses.push(null, "Pending");
+    assert.equal(await form.submit(), false);
+    await form.watch.check(() => true);
+    assert.equal(page.paymentUnconfirmed(), true);
+    form.form.patchValue({ amount: 9 });
+    assert.equal(await form.submit(), true);
+    assert.deepEqual(calls[1].request, calls[0].request);
+    assert.equal(page.paymentUnconfirmed(), false);
+  });
+
+  test("Refund watches the original payment and order and only replaces the draft after review", async () => {
+    const { page, rights, dialogs, calls } = paymentPage(file, "ExampleEntityListPage");
+    rights.add(refund);
+    rights.add("examples_query_exampleEntity");
+    const order = { ...item, paymentStatus: "Paid", canCollect: false, canRequestRefund: true, lastPaymentClientSn: "receipt" };
+    await page.openCreateRefund(order);
+    const form = dialogs.pop();
+    assert.deepEqual([...form.watch.types].sort(), ["ExampleEntity", "Payment"]);
+    const draft = { amount: 70, organization: { id: "org", code: "A" }, auditUserId: "reviewer" };
+    form.form.patchValue(draft);
+    let prompts = 0, latest = order;
+    let quote = { clientSn: "receipt", revision: "p1", remainingRefundableAmount: 120 };
+    page.mutation.confirmRefresh = async () => ++prompts > 1;
+    page.apollo.query = () => ({ firstValuePromise: async () => ({ data: { exampleEntityById: latest, exampleEntityRefundQuote: quote } }) });
+    await form.watch.check(() => true);
+    assert.equal(prompts, 0);
+    quote = { ...quote, revision: "p2", remainingRefundableAmount: 30 };
+    await form.watch.check(() => true);
+    await form.watch.check(() => true);
+    assert.equal(prompts, 1);
+    assert.equal(page.refundStale(), true);
+    assert.deepEqual(form.form.getRawValue(), draft);
+    assert.equal(await form.submit(), false);
+    assert.equal(page.refundLimit(), 30);
+    assert.deepEqual(form.form.getRawValue(), { amount: 0, organization: null, auditUserId: "" });
+    latest = { ...order, revision: "pending", canRequestRefund: false, paymentStatus: "RefundPending" };
+    quote = null;
+    await form.watch.check(() => true);
+    assert.equal(form.dismissed, true);
+    assert.equal(page.refundLimit(), 0);
+    assert.equal(calls.length, 0);
   });
 
   test("Template examples retain a failed payment and retry only when instructed", async () => {
@@ -5447,15 +5581,58 @@ test("Approval detail notifications replace transferred authority without writin
   assert.deepEqual(calls, []);
   page.openAction("consult", page.flow().nodes[1]);
   page.actionMessage = "draft";
+  let listener;
+  page.changes = { watch(_, target) { listener = target; } };
+  page.load = async () => {};
+  page.ngOnInit();
+  const modal = {};
+  page.actionDialog = { getModalRef: () => modal };
+  assert.equal(listener.modal, modal);
   flow.revision = "v3";
   let prompts = 0;
   page.mutation.confirmRefresh = async () => { prompts++; return false; };
-  await page.checkFlow(() => true);
-  await page.checkFlow(() => true);
+  await listener.check(() => true);
+  await listener.check(() => true);
   assert.equal(prompts, 1);
   assert.equal(page.actionMessage, "draft");
   assert.equal(page.canSubmit(), false);
   assert.deepEqual(calls, []);
+});
+
+test("Approval start distinguishes an unavailable template from deletion and protects the draft", async () => {
+  const { StartApprovalFlowComponent } = loadEditor(path.join(templates, "approval-flows/components/start-flow/start-flow.component.ts"),
+    { ...editorFixture(), Injectable: () => type => type });
+  let available = true, removed = false, reads = 0, writes = 0;
+  const page = Object.assign(new StartApprovalFlowComponent(), {
+    apollo: { query: () => ({ firstValuePromise: async () => {
+      reads++;
+      if (!available) throw Error("offline");
+      return { data: { approvalFlowTemplateById: removed ? null : {
+        id: "a", name: "First", revision: "v1", formFields: [], nodes: [{ id: "n", name: "Review", formFields: [] }],
+      } } };
+    } }) },
+    cdr: { markForCheck() {} }, selectedId: "a",
+    mutation: { pending: () => false, run: async () => { writes++; } },
+  });
+  await page.next();
+  page.dynamicForm = { filesReady: () => true, readValues: () => [] };
+  page.form.controls.name.setValue("draft");
+  available = false;
+  await page.checkTemplate(() => true);
+  assert.equal(page.templateIssue, "unavailable");
+  await page.submit();
+  available = true;
+  await page.refreshDraft();
+  assert.equal(page.templateIssue, undefined);
+  assert.equal(page.form.value.name, "draft");
+  removed = true;
+  await page.checkTemplate(() => true);
+  await page.checkTemplate(() => true);
+  await page.submit();
+  assert.equal(page.templateIssue, "missing");
+  assert.equal(reads, 4);
+  assert.equal(writes, 0);
+  assert.equal(page.form.value.name, "draft");
 });
 
 test("Approval start template notification retains the draft until confirmed and suppresses duplicates", async () => {

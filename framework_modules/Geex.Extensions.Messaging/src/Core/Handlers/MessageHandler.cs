@@ -5,6 +5,7 @@ using Microsoft.Extensions.Logging;
 using System.Threading;
 using System.Threading.Tasks;
 using Geex.Extensions.Authentication;
+using Geex.Extensions.Messaging.ClientNotification;
 using Geex.Extensions.Messaging.Core.Entities;
 using Geex.Extensions.Messaging.Requests;
 using Geex.MultiTenant;
@@ -74,8 +75,17 @@ namespace Geex.Extensions.Messaging.Core.Handlers
                 throw new WriteConflictException(WriteConflictReason.SelectionChanged, "投递已变更, 请刷新收件箱.");
             if (deliveries.Count > 1 && !Uow.DbContext.SupportTransaction)
                 throw new InvalidOperationException("Marking several deliveries read requires a transaction.");
+            if (deliveries.All(row => row.IsRead)) return Task.CompletedTask;
             foreach (var delivery in deliveries)
                 delivery.IsRead = true;
+
+            // 同一收件人只需在提交后重查一次. 私有投递的变化不推进正文版本.
+            var userId = request.UserId;
+            Uow.DbContext.AfterSave((typeof(MessageDistribution), userId), async () =>
+            {
+                using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+                await Uow.ClientNotify(new DataChangeClientNotify(DataChangeType.FromValue(nameof(MessageDistribution))), timeout.Token, userId);
+            });
             return Task.CompletedTask;
         }
 

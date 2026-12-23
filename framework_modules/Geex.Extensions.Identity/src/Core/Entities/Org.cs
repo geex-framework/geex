@@ -18,7 +18,7 @@ namespace Geex.Extensions.Identity.Core.Entities;
 
 internal sealed record OrgDetailsChangedEvent(string OrgId) : MediatX.IEvent;
 
-public partial class Org : Entity<Org>, IOrg
+public partial class Org : Entity<Org>, IOrg, ITenantImpactMember
 {
     public const string DefaultRootCode = "root";
 
@@ -252,6 +252,9 @@ public partial class Org : Entity<Org>, IOrg
     {
         foreach (var group in trees.GroupBy(org => org.TenantCode ?? string.Empty))
             group.First().RequireDeletable(group.Select(org => org.Code).ToArray(), cancellation);
+
+        foreach (var code in trees.Select(org => org.TenantCode).Distinct())
+            trees[0].Uow.MarkTenantImpactChanged(code);
 
         long result = 0;
         foreach (var org in trees.OrderByDescending(x => x.Code.Length))

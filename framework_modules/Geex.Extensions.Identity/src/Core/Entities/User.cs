@@ -26,7 +26,7 @@ using MongoDB.Bson.Serialization.Attributes;
 
 namespace Geex.Extensions.Identity.Core.Entities
 {
-    public partial class User : Entity<User>, IUser
+    public partial class User : Entity<User>, IUser, ITenantImpactMember
     {
         public string Revision { get; set; } = "";
 
@@ -332,6 +332,7 @@ namespace Geex.Extensions.Identity.Core.Entities
             {
                 AuthorizeTargetType = AuthorizeTargetType.User, Target = Id, AllowedPermissions = []
             }, cancellation);
+            Uow.MarkTenantImpactChanged(TenantCode);
             return await base.DeleteAsync(cancellation);
         }
 

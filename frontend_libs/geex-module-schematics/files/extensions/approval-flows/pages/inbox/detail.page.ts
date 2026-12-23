@@ -1,11 +1,12 @@
 import { DetailPageLayoutComponent, GEEX_I18N, GeexDataChanges, isRouteActive, GeexMutation, GeexTabService, injectGeexCanLeave, injectGeexListRefresh } from "@geexcode/geex-angular";
-import { afterNextRender, Component, computed, DestroyRef, ElementRef, inject, Injector, OnInit, QueryList, signal, ViewChildren } from "@angular/core";
+import { afterNextRender, Component, computed, DestroyRef, ElementRef, inject, Injector, OnInit, QueryList, signal, ViewChild, ViewChildren } from "@angular/core";
 import { ActivatedRoute, Router } from "@angular/router";
 import { Apollo } from "apollo-angular";
 import { isEqual } from "lodash-es";
 import { FavoriteButtonComponent } from "@geexcode/geex-extensions-favorites";
 import { NzDescriptionsModule } from "ng-zorro-antd/descriptions";
 import { NzEmptyModule } from "ng-zorro-antd/empty";
+import { NzModalComponent } from "ng-zorro-antd/modal";
 import { NzMessageService } from "ng-zorro-antd/message";
 
 import { ApprovalDynamicFormComponent } from "../../components/dynamic-form/dynamic-form.component";
@@ -103,12 +104,16 @@ export class InboxDetailPage implements OnInit {
   selectedUsers: string[] = [];
   targetNodeId = "";
 
+  @ViewChild(NzModalComponent) private actionDialog?: NzModalComponent;
   private readonly changes = inject(GeexDataChanges);
   private readonly lifetime = inject(DestroyRef);
 
   ngOnInit(): void {
+    const page = this;
     this.changes.watch(this.lifetime, {
       types: ["ApprovalFlow"],
+      // 行内弹窗每次打开都有新引用. 只有办理窗本身在最前时才消费它的通知.
+      get modal() { return page.actionDialog?.getModalRef() ?? undefined; },
       active: () => isRouteActive(this.router, this.route),
       busy: () => this.loading() || this.saving,
       check: current => this.checkFlow(current),

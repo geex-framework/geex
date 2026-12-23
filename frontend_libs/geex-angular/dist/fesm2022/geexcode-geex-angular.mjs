@@ -1278,8 +1278,8 @@ class GeexMutation {
         await firstValueFrom(dialog.afterClose, { defaultValue: undefined });
         return accepted;
     }
-    openForm({ form, submit, afterSuccess, watch, ...options }) {
-        let saved = false;
+    openForm({ form, submit, afterSuccess, watch, review, ...options }) {
+        let saved = false, checking = false;
         const dialog = this.modal.create({
             nzWidth: formOptions.size,
             ...formOptions.modalOptions,
@@ -1288,14 +1288,15 @@ class GeexMutation {
             ...options,
             nzOnCancel: () => cancel(),
             nzOnOk: async () => {
-                if (dialog.getElement().inert || this.pending())
+                if (checking || dialog.getElement().inert || this.pending())
                     return false;
                 try {
-                    if (form && !form.valid) {
+                    const refreshing = review?.required() ? review : undefined;
+                    if (!refreshing && form && !form.valid) {
                         form.markAllAsTouched();
                         return false;
                     }
-                    saved = await submitModalForm(dialog, submit);
+                    saved = await submitModalForm(dialog, refreshing ? () => refreshing.refresh() : submit);
                     return saved;
                 }
                 finally {
@@ -1311,8 +1312,17 @@ class GeexMutation {
         });
         if (watch) {
             const stop = this.injector.get(GeexDataChanges).watch(this.injector.get(DestroyRef), {
-                ...watch, modal: dialog, active: () => this.modal.openModals.includes(dialog),
-                busy: () => this.pending() || dialog.getElement().inert,
+                types: watch.types, modal: dialog, active: () => this.modal.openModals.includes(dialog),
+                busy: () => checking || this.pending() || dialog.getElement().inert,
+                check: async (current) => {
+                    checking = true;
+                    try {
+                        await watch.check(current);
+                    }
+                    finally {
+                        checking = false;
+                    }
+                },
             });
             dialog.afterClose.subscribe({ complete: stop });
         }

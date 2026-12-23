@@ -163,7 +163,7 @@ namespace Geex.Extensions.Identity.Core.Handlers
 
         public async Task<UserSession> Handle(RegisterUserRequest request, CancellationToken cancellationToken)
         {
-            var tenant = _uow.ServiceProvider.GetService<ICurrentTenant>().RequireActiveSelection();
+            _uow.ServiceProvider.GetService<ICurrentTenant>().RequireActiveSelection();
             await _uow.RequireCaptchaAsync(CaptchaPurpose.Register, request.PhoneNumber, request.CaptchaKey, request.CaptchaCode, cancellationToken);
             var user = _uow.Create(new CreateUserRequest
             {
@@ -173,13 +173,12 @@ namespace Geex.Extensions.Identity.Core.Handlers
                 Email = request.Email,
             });
             user.UpsertLogin(LoginProviderEnum.Local, user.Id);
-            tenant?.MarkRevisionChanged();
             return await BeginSessionAsync(user, LoginProviderEnum.Local, cancellationToken);
         }
 
         public async Task<UserSession> Handle(RegisterAndLinkLoginRequest request, CancellationToken cancellationToken)
         {
-            var tenant = _uow.ServiceProvider.GetService<ICurrentTenant>().RequireActiveSelection();
+            _uow.ServiceProvider.GetService<ICurrentTenant>().RequireActiveSelection();
             if (request.PhoneNumber != null)
             {
                 await _uow.RequireCaptchaAsync(CaptchaPurpose.RegisterAndLinkLogin, request.PhoneNumber, request.CaptchaKey, request.CaptchaCode, cancellationToken);
@@ -199,7 +198,6 @@ namespace Geex.Extensions.Identity.Core.Handlers
                 RoleIds = [],
             });
             user.UpsertLogin(provider, payload.LoginProviderId, claims);
-            tenant?.MarkRevisionChanged();
             return await BeginSessionAsync(user, provider, cancellationToken);
         }
 

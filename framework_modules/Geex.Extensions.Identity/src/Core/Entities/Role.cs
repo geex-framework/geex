@@ -18,7 +18,7 @@ namespace Geex.Extensions.Identity.Core.Entities
     /// <summary>
     /// role为了方便和string的相互转化, 采用class的形式
     /// </summary>
-    public partial class Role : Entity<Role>, IRole
+    public partial class Role : Entity<Role>, IRole, ITenantImpactMember
     {
         public string Revision { get; set; } = "";
 
@@ -128,6 +128,7 @@ namespace Geex.Extensions.Identity.Core.Entities
                 throw new BusinessException(GeexExceptionType.ValidationFailed, message: "角色仍有成员, 请先移除成员.");
             DefaultRoleSelection.Select(Uow, this, false);
             SetLifecyclePermissions([]);
+            Uow.MarkTenantImpactChanged(TenantCode);
             return await base.DeleteAsync(cancellation);
         }
 

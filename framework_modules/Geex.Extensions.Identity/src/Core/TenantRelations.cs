@@ -3,6 +3,9 @@ using System.Linq;
 using Geex.Extensions.Identity.Core.Entities;
 using Geex.Extensions.Identity.Requests;
 using Geex.MultiTenant;
+using MongoDB.Entities.Interceptors;
+using System.Threading.Tasks;
+using Microsoft.Extensions.DependencyInjection;
 using MongoDB.Entities;
 
 namespace Geex.Extensions.Identity.Core;
@@ -12,8 +15,34 @@ internal enum OrganizationSelection
     Assignment, TransferPreview, TransferConfirmation
 }
 
+// 影响预览只依赖成员身份和用户启用状态. 在保存阶段比较原值, 批量导入和后台任务也走同一规则.
+internal interface ITenantImpactMember : ITenantFilteredEntity, ISaveIntercepted
+{
+    Task ISaveIntercepted.InterceptOnSave(IEntityBase originalValue)
+    {
+        var work = (IUnitOfWork)DbContext;
+        var old = originalValue as ITenantFilteredEntity;
+        if (old is null || old.TenantCode != TenantCode)
+        {
+            if (old != null) work.MarkTenantImpactChanged(old.TenantCode);
+            work.MarkTenantImpactChanged(TenantCode);
+        }
+        else if (old is IUser before && this is IUser after && before.IsEnable != after.IsEnable)
+            work.MarkTenantImpactChanged(TenantCode);
+        return Task.CompletedTask;
+    }
+}
+
 internal static class TenantRelations
 {
+    internal static void MarkTenantImpactChanged(this IUnitOfWork work, string? code)
+    {
+        if (string.IsNullOrEmpty(code)) return;
+        var current = work.ServiceProvider.GetService<ICurrentTenant>();
+        var tenant = current?.Code == code ? current.Detail : work.Query<ITenant>().FirstOrDefault(x => x.Code == code);
+        tenant?.MarkRevisionChanged();
+    }
+
     public static string? MemberTenant(this IReadOnlyCollection<IUser> users)
     {
         var tenantCode = users.FirstOrDefault()?.TenantCode;

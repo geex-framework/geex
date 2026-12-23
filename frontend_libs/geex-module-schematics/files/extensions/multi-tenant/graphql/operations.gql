@@ -46,6 +46,8 @@ query tenantPermissionOptions($code: String) {
 
 query tenantImpact($code: String!) {
   tenantImpact(code: $code) {
+    code
+    name
     version
     isEnabled
     userCount

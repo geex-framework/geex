@@ -7,7 +7,7 @@ using Geex.MultiTenant;
 
 namespace Geex.Extensions.MultiTenant.Core;
 
-public sealed record TenantImpact(bool IsEnabled, int UserCount, int EnabledUserCount, int OrgCount, int RoleCount, string Version)
+public sealed record TenantImpact(string Code, string Name, bool IsEnabled, int UserCount, int EnabledUserCount, int OrgCount, int RoleCount, string Version)
 {
     public static TenantImpact Read(IUnitOfWork work, string code)
     {
@@ -29,6 +29,6 @@ public sealed record TenantImpact(bool IsEnabled, int UserCount, int EnabledUser
         {
             tenant.Id, tenant.Revision, tenant.IsEnabled, users, orgs, roles
         }));
-        return new(tenant.IsEnabled, users.Length, users.Count(x => x.IsEnable), orgs.Length, roles.Length, Convert.ToHexString(version));
+        return new(tenant.Code, tenant.Name, tenant.IsEnabled, users.Length, users.Count(x => x.IsEnable), orgs.Length, roles.Length, Convert.ToHexString(version));
     }
 }
