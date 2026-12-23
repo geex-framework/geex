@@ -146,12 +146,13 @@ namespace Geex.Tests.FeatureTests
             // Act & Assert - GraphQL mutation
             var client = this.SuperAdminClient;
             var query = """
-                mutation($roleId: String!) {
-                    setRoleDefault(request: { roleId: $roleId })
+                mutation($roleId: String!, $revision: String!, $current: String!) {
+                    setRoleDefault(request: { roleId: $roleId, revision: $revision, defaultRoleRevision: $current })
                 }
                 """;
 
-            var (responseData, responseString) = await client.PostGqlRequest( query, new { roleId });
+            var (responseData, responseString) = await client.PostGqlRequest(query, new { roleId,
+                revision = await client.ReadIdentityRevision("roles", roleId), current = await client.ReadDefaultRoleRevision() });
 
             bool setDefaultResult = (bool)responseData["data"]["setRoleDefault"];
             setDefaultResult.ShouldBeTrue();

@@ -262,6 +262,54 @@ public class BackupIntegrationTests(BackupFixture fixture)
     }
 
     [Fact]
+    public async Task FailedArchivePublicationOnStandaloneNeverReportsSuccess()
+    {
+        using var scope = fixture.Services.CreateScope();
+        var work = scope.ServiceProvider.GetRequiredService<IUnitOfWork>();
+        Assert.False(work.DbContext.SupportTransaction);
+        var backup = new Backup(work, NextSlot());
+        var id = await backup.WaitForRecordAsync();
+        var admin = DB.DefaultDb.Client.GetDatabase("admin");
+        var staged = false;
+        var injected = false;
+        work.PreSaveChanges += async () =>
+        {
+            var running = await DB.Collection<Backup>().Find(x => x.Id == id).SingleAsync();
+            staged = await DB.Collection<BlobObject>().Find(x => x.Id == running.BlobObjectId && x.UploadPending == true).AnyAsync();
+        };
+        fixture.CommandStarting = command =>
+        {
+            if (!staged || injected || command.CommandName != "update" || command.Command["update"] != DB.CollectionName<BlobObject>()) return;
+            injected = true;
+            admin.RunCommand<BsonDocument>(new BsonDocument
+            {
+                { "configureFailPoint", "failCommand" },
+                { "mode", new BsonDocument("times", 1) },
+                { "data", new BsonDocument { { "failCommands", new BsonArray { "update" } }, { "errorCode", 2 } } }
+            });
+        };
+        try
+        {
+            await Assert.ThrowsAnyAsync<MongoException>(() => work.SaveChanges());
+        }
+        finally
+        {
+            fixture.CommandStarting = null;
+            await admin.RunCommandAsync<BsonDocument>(new BsonDocument
+            {
+                { "configureFailPoint", "failCommand" }, { "mode", "off" }
+            });
+        }
+        Assert.True(injected);
+        var beforeCompensation = await DB.Collection<Backup>().Find(x => x.Id == id).SingleAsync();
+        await backup.CompensateAsync(BackupStatus.Failed, "Archive publication failed.");
+        var afterCompensation = await DB.Collection<Backup>().Find(x => x.Id == id).SingleAsync();
+        Assert.NotEqual(BackupStatus.Succeeded, beforeCompensation.Status);
+        Assert.Equal(BackupStatus.Failed, afterCompensation.Status);
+        Assert.Null(afterCompensation.BlobObjectId);
+    }
+
+    [Fact]
     public async Task FinalCommitFailureIsCompensatedAndKeepsExistingBackups()
     {
         using var scope = fixture.Services.CreateScope();
@@ -270,7 +318,7 @@ public class BackupIntegrationTests(BackupFixture fixture)
         var backup = new Backup(work, NextSlot());
         work.PreSaveChanges += () => throw new IOException("simulated commit failure");
         await Assert.ThrowsAsync<IOException>(() => work.SaveChanges());
-        var path = backup.File!.GetFilePath();
+        var path = await StagedArchivePath(work, backup);
         await backup.CompensateAsync(BackupStatus.Failed, "Test persistence failure.");
         var stored = await DB.Collection<Backup>().Find(x => x.Id == backup.Id).SingleAsync();
         Assert.Equal(BackupStatus.Failed, stored.Status);
@@ -426,6 +474,16 @@ public class BackupIntegrationTests(BackupFixture fixture)
         }
     }
 
+    private async Task<string> StagedArchivePath(IUnitOfWork work, Backup backup)
+    {
+        var stored = await DB.Collection<Backup>().Find(x => x.Id == backup.Id).SingleAsync();
+        Assert.Equal(BackupStatus.Running, stored.Status);
+        var lease = await UploadLease.Collection(work.DbContext).Find(x => x.Id == stored.BlobObjectId).SingleAsync();
+        var path = Path.Combine(fixture.Root, "blobs", Assert.IsType<string>(lease.Md5));
+        Assert.True(File.Exists(path));
+        return path;
+    }
+
     [Fact]
     public async Task FailedBackupCleansFileAndTemporaryDirectory()
     {
@@ -434,7 +492,7 @@ public class BackupIntegrationTests(BackupFixture fixture)
         var backup = new Backup(work, NextSlot());
         work.PreSaveChanges += () => throw new IOException("interrupted before final commit");
         await Assert.ThrowsAsync<IOException>(() => work.SaveChanges());
-        var blob = Assert.IsType<BlobObject>(backup.File);
+        var path = await StagedArchivePath(work, backup);
         var directory = Path.Combine(fixture.Options.WorkingDirectory, backup.Id);
         Directory.CreateDirectory(directory);
         await File.WriteAllTextAsync(Path.Combine(directory, "partial"), "incomplete");
@@ -444,7 +502,7 @@ public class BackupIntegrationTests(BackupFixture fixture)
         var recovered = await DB.Collection<Backup>().Find(x => x.Id == backup.Id).SingleAsync();
         Assert.Equal(BackupStatus.Failed, recovered.Status);
         Assert.Null(recovered.BlobObjectId);
-        Assert.False(File.Exists(blob.GetFilePath()));
+        Assert.False(File.Exists(path));
         Assert.False(Directory.Exists(directory));
     }
 

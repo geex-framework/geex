@@ -1,6 +1,6 @@
 import { afterNextRender, Component, computed, inject, Injector, signal, ViewChild } from "@angular/core";
 import { FormControl } from "@angular/forms";
-import { SFComponent, SFSchema, SFUISchema } from "@delon/form";
+import { type FormProperty, SFComponent, SFSchema, SFUISchema } from "@delon/form";
 import {
   EditLoadErrorComponent, EditPageLayoutComponent, GeexFieldTextDirective, type GeexFieldText, geex, type GeexTypedFormGroup, passwordDigest, RoutedEditComponent, type RouteParamsMappings,
 } from "@geexcode/geex-angular";
@@ -45,7 +45,7 @@ function optionalFormatErrors(message: () => string) {
   standalone: true,
   imports: [SharedModule, GeexFieldTextDirective, EditLoadErrorComponent, EditPageLayoutComponent],
 })
-export class UserEditPage extends RoutedEditComponent<{ id?: string }, { id: string }, UserFields> {
+export class UserEditPage extends RoutedEditComponent<{ id?: string }, UserDetail, UserFields> {
   private readonly formInjector = inject(Injector);
   readonly handover = signal<userHandoverItemsResult["userHandoverItems"] | null | undefined>(undefined);
   @ViewChild("sf") private sf?: SFComponent;
@@ -71,7 +71,7 @@ export class UserEditPage extends RoutedEditComponent<{ id?: string }, { id: str
     if (state && params === this.params()) this.applyForm(params, state);
   }
 
-  private async readForm(params: { id?: string }) {
+  private async readForm(params: { id?: string }, editing = false) {
     const id = this.id();
     if (id) {
       const res = await this.apollo
@@ -86,9 +86,13 @@ export class UserEditPage extends RoutedEditComponent<{ id?: string }, { id: str
       if (res.error) throw res.error;
       const items = res.data?.users?.items;
       if (!Array.isArray(items)) throw new Error("Missing users.items");
-      if (!items.length) { await this.close(); return; }
+      if (!items.length) {
+        if (editing) this.msgSrv.error(this.I18N.Geex.editLoadFailed);
+        else await this.close();
+        return;
+      }
       const entity = items[0];
-      if (entity?.id !== id) throw new Error("Unexpected user detail");
+      if (entity?.id !== id || typeof entity.revision !== "string") throw new Error("Unexpected user detail");
       const assignmentsChanged = () => entity.orgs?.some(selected =>
         !geex.identity.orgs().some(org => org.id === selected.id && org.code === selected.code));
       if (assignmentsChanged()) {
@@ -102,6 +106,7 @@ export class UserEditPage extends RoutedEditComponent<{ id?: string }, { id: str
   }
 
   private applyForm(params: { id?: string }, { entity }: { entity?: UserDetail }) {
+    this.entity = entity;
     if (entity) {
       this.tenantCode = entity.tenantCode;
       this.showUser(entity.id, entity.username, {
@@ -163,6 +168,22 @@ export class UserEditPage extends RoutedEditComponent<{ id?: string }, { id: str
       roleIds: { title: t.schemaRoles },
     } satisfies Partial<Record<keyof UserForm, GeexFieldText>>;
   });
+  private readonly rejectedValues = new WeakMap<FormProperty, string>();
+
+  private uniqueField(duplicate: () => string, invalid?: () => string) {
+    return {
+      errors: { ...(invalid && optionalFormatErrors(invalid)), duplicate },
+      // Delon reruns validators on locale changes. A rejection belongs to one control and its submitted value.
+      validator: (value: unknown, property: FormProperty) => {
+        if (this.rejectedValues.has(property) && this.rejectedValues.get(property) === value) {
+          return [{ message: duplicate() }];
+        }
+        this.rejectedValues.delete(property);
+        return [];
+      },
+    };
+  }
+
   schema: SFSchema = this.buildSchema();
   ui: SFUISchema = {
     "*": {
@@ -177,6 +198,7 @@ export class UserEditPage extends RoutedEditComponent<{ id?: string }, { id: str
       properties: {
         username: {
           type: "string",
+          ui: this.uniqueField(() => this.I18N.Identity.user.usernameDuplicate),
         },
         password: {
           type: "string",
@@ -191,12 +213,12 @@ export class UserEditPage extends RoutedEditComponent<{ id?: string }, { id: str
         phoneNumber: {
           type: "string",
           anyOf: [{ const: "" }, { format: "mobile" }],
-          ui: { errors: optionalFormatErrors(() => this.I18N.Identity.user.phoneInvalid) },
+          ui: this.uniqueField(() => this.I18N.Identity.user.phoneDuplicate, () => this.I18N.Identity.user.phoneInvalid),
         },
         email: {
           type: "string",
           anyOf: [{ const: "" }, { format: "email" }],
-          ui: { errors: optionalFormatErrors(() => this.I18N.Identity.user.emailInvalid) },
+          ui: this.uniqueField(() => this.I18N.Identity.user.emailDuplicate, () => this.I18N.Identity.user.emailInvalid),
         },
         isEnable: { type: "boolean" },
         deactivationDate: {
@@ -273,7 +295,7 @@ export class UserEditPage extends RoutedEditComponent<{ id?: string }, { id: str
       read: async () => {
         try {
           await geex.identity.init(true);
-          if (current()) return await this.readForm(params);
+          if (current()) return await this.readForm(params, true);
         } catch {
           if (current()) this.msgSrv.error(this.I18N.Geex.editLoadFailed);
         }
@@ -283,12 +305,18 @@ export class UserEditPage extends RoutedEditComponent<{ id?: string }, { id: str
     });
   }
 
-  private async rejected(form: GeexTypedFormGroup<UserFields>): Promise<false> {
+  private async rejected(form: GeexTypedFormGroup<UserFields>, submitted: UserForm): Promise<false> {
     if (form !== this.entityForm) return false;
     const conflict = this.mutation.conflict;
     if (conflict?.reason === "SelectionChanged" || conflict?.reason === "RevisionChanged") return this.refreshAssignments(form);
-    if (conflict?.reason === "DuplicateValue" && conflict.field && ["email", "phoneNumber", "username"].includes(conflict.field)) {
-      this.sf?.getProperty("/" + conflict.field)?.setErrors({ keyword: "duplicate", message: conflict.message });
+    const field = conflict?.field;
+    if (conflict?.reason === "DuplicateValue" && (field === "email" || field === "phoneNumber" || field === "username")) {
+      const property = this.sf?.getProperty("/" + field);
+      const value = submitted[field];
+      if (property && value && property.value === value) {
+        this.rejectedValues.set(property, value);
+        property.setErrors({ keyword: "duplicate" });
+      }
     }
     return false;
   }
@@ -299,7 +327,7 @@ export class UserEditPage extends RoutedEditComponent<{ id?: string }, { id: str
     const sf = this.sf;
     if (!sf?.validator() || !sf.valid) return false;
     const id = this.id();
-    const value: UserForm = sf.value;
+    const value: UserForm = { ...sf.value };
     form.controls.fields.setValue(editableUserFields(value));
     const changed: Partial<UserFields["fields"]> = id
       ? form.getChanges(input => input.fields)
@@ -318,16 +346,22 @@ export class UserEditPage extends RoutedEditComponent<{ id?: string }, { id: str
         this.msgSrv.info(this.I18N.Geex.editDraft.noChanges);
         return false;
       }
-      const request: EditUserRequest = { id, ...fields };
-      if (!await this.mutation.run(editUser, { request }, data => data.editUser?.id === id))
-        return this.rejected(form);
+      if (this.entity?.id !== id) return false;
+      const revision = await this.revisionForEdit(this.entity, async () => (await this.readForm(this.params(), true))?.entity,
+        () => this.refreshAssignments(form));
+      if (revision === undefined || form !== this.entityForm) return false;
+      const request: EditUserRequest = { id, revision, ...fields };
+      const result = await this.mutation.run(editUser, { request }, data => data.editUser?.id === id);
+      if (!result) return this.rejected(form, value);
+      if (form === this.entityForm) this.rememberSaved(result.editUser);
       this.msgSrv.success(this.I18N.Identity.user.updateSuccess);
     } else {
       if (!this.can(AppPermission.identity_mutation_createUser) || !value.username || !value.password) return false;
       const request: CreateUserRequest = { ...fields, username: value.username, password: passwordDigest(value.password) };
       const result = await this.mutation.run(createUser, { request }, data => !!data.createUser?.id);
-      if (!result) return this.rejected(form);
+      if (!result) return this.rejected(form, value);
       if (form !== this.entityForm || this.sf !== sf) return true;
+      this.rememberSaved(result.createUser);
       const id = result.createUser.id;
       sf.setValue("/password", undefined);
       this.id.set(id);

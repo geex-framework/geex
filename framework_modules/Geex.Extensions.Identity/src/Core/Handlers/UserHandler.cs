@@ -112,10 +112,12 @@ namespace Geex.Extensions.Identity.Core.Handlers
 
         public Task<bool> Handle(TransferOrganizationMembersRequest request, CancellationToken cancellationToken)
         {
+            if (!Uow.DbContext.SupportTransaction)
+                throw new BusinessException(GeexExceptionType.ValidationFailed, message: "转移组织成员需要数据库支持事务.");
             Uow.DbContext.RequireDomainEventSuccess = true;
-            if (Uow.DbContext.SupportTransaction && !Uow.DbContext.Session.IsInTransaction)
+            if (!Uow.DbContext.Session.IsInTransaction)
                 Uow.DbContext.Session.StartTransaction();
-            foreach (var (user, transfer) in PrepareTransfer(Uow, request, preview: false))
+            foreach (var (user, transfer) in PrepareTransfer(Uow, request))
             {
                 var before = History.Capture(user);
                 user.ApplyValidatedOrgs(transfer.After);
@@ -125,21 +127,26 @@ namespace Geex.Extensions.Identity.Core.Handlers
         }
 
         internal static IEnumerable<(User User, OrganizationMemberTransfer Transfer)> PrepareTransfer(
-            IUnitOfWork uow, TransferOrganizationMembersRequest request, bool preview)
+            IUnitOfWork uow, OrganizationTransferScope request)
         {
-            var ids = (request.UserIds ?? new List<string>()).Distinct().ToList();
+            IEnumerable<string> selected = request switch
+            {
+                PreviewOrganizationMemberTransferRequest preview => preview.UserIds,
+                TransferOrganizationMembersRequest confirmation => confirmation.Members.Select(x => x.Id),
+                _ => throw new ArgumentOutOfRangeException(nameof(request))
+            };
+            var ids = selected.Distinct().ToList();
             if (ids.Count == 0 || ids.Count > 200 || string.IsNullOrWhiteSpace(request.SourceOrgCode)
                 || string.IsNullOrWhiteSpace(request.TargetOrgCode) || request.SourceOrgCode == request.TargetOrgCode)
                 throw new BusinessException(GeexExceptionType.ValidationFailed, message: "请选择不同的来源和目标组织及 1-200 名用户.");
             var users = uow.VisibleUsers(uow.ServiceProvider.GetRequiredService<ICurrentUser>()).Where(x => ids.Contains(x.Id)).ToList();
-            if (users.Count != ids.Count)
-                throw new BusinessException(GeexExceptionType.ValidationFailed, message: "所选成员已发生变化或不可访问, 请刷新后重试.");
+            if (users.Count != ids.Count || users.Any(x => !x.OrgCodes.Contains(request.SourceOrgCode)))
+                throw new WriteConflictException(WriteConflictReason.SelectionChanged, "所选成员已发生变化或不可访问, 请刷新后重试.");
+            if (request is TransferOrganizationMembersRequest transfer) users.RequireRevisions(transfer.Members);
             uow.RequireSelectedOrganizations(users.MemberTenant(),
                 [new(request.SourceOrgId, request.SourceOrgCode), new(request.TargetOrgId, request.TargetOrgCode)],
-                preview ? OrganizationSelection.TransferPreview : OrganizationSelection.TransferConfirmation);
-            if (users.Any(x => !x.OrgCodes.Contains(request.SourceOrgCode)))
-                throw new BusinessException(GeexExceptionType.ValidationFailed, message: "所选成员已发生变化或不可访问, 请刷新后重试.");
-            return users.Select(user => (user, new OrganizationMemberTransfer(user.Id, user.Username, [.. user.OrgCodes],
+                request is PreviewOrganizationMemberTransferRequest ? OrganizationSelection.TransferPreview : OrganizationSelection.TransferConfirmation);
+            return users.Select(user => (user, new OrganizationMemberTransfer(user.Id, user.Revision, user.Username, [.. user.OrgCodes],
                 user.OrgCodes.Where(x => x != request.SourceOrgCode).Append(request.TargetOrgCode).Distinct().ToList())));
         }
 

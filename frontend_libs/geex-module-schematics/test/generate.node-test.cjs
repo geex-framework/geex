@@ -64,6 +64,39 @@ test("reports host root and input collisions together even without an SDK docume
   assert.match(without.readText(root + "/receivables/graphql/operations.gql"), /query payment\(/);
 });
 
+for (const [module, error] of [
+  ["Dashboard", /route.*\/dashboard/i], ["QuickView", /route.*\/quick-view/i],
+  ["Common", /i18n.*Common/], ["Metrics", /i18n.*Metrics/],
+]) {
+  test("reserves fixed host names before writing " + module, async () => {
+    const tree = host();
+    tree.create(root + "/../app.routes.ts", `export const routes: Routes = [
+      { path: "", children: [{ path: "dashboard", redirectTo: "identity", pathMatch: "full" }, ...authenticatedModuleChildren] },
+      { path: 'quick-view', loadComponent: show }, { path: "**", redirectTo: "exception" }
+    ];`);
+    tree.create(root + "/core/i18n/zh-CN/index.ts", "export default { Common: common, nested: { Orders: 1 } };");
+    tree.create(root + "/core/i18n/en-US/index.ts", "export default { 'Metrics': metrics };");
+    const input = { ...spec, module };
+    tree.overwrite("contract.json", JSON.stringify(input));
+    const before = tree.actions.length;
+    await assert.rejects(run(tree, input), error);
+    assert.equal(tree.actions.length, before);
+    assert.equal(tree.getDir(".geex/business").subfiles.length, 0);
+  });
+}
+
+test("a nested child path, a comment or a nested label does not reserve the host name", async () => {
+  const tree = host();
+  tree.create(root + "/../app.routes.ts", `export const routes = [
+    // { path: "inventory" },
+    { path: "assets", children: [{path: "inventory"}] }, { path: "inventory/report" }
+  ];`);
+  tree.create(root + "/core/i18n/zh-CN/index.ts", "export default { Common: { Inventory: 'Open' } };");
+  const out = await run(tree);
+  assert.match(out.readText(root + "/module-registry.ts"), /path: "inventory"/);
+  assert.equal(out.exists(".geex/business/inventory.json"), true);
+});
+
 test("checks host type occupancy independently of field names and refuses an unreadable schema", async () => {
   for (const type of ["QueryProductRequest", "EditProductRequest", "CreateProductRequest", "Product", "ProductCollectionSegment"]) {
     const tree = host();
@@ -166,6 +199,19 @@ require("node:vm").runInNewContext(ts.transpileModule(
   { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 } },
 ).outputText, { exports: conflict, require: angular });
 
+const routed = {};
+require("node:vm").runInNewContext(ts.transpileModule(
+  fs.readFileSync(path.resolve(__dirname, "../../geex-angular/src/delon/base/routed-edit.component.base.ts"), "utf8"),
+  { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022, experimentalDecorators: true } },
+).outputText, {
+  exports: routed,
+  require: () => ({
+    ...conflict, isEqual: angular("lodash-es").isEqual, signal: angular("@angular/core").signal,
+    Component: () => type => type, inject() {}, viewChild() {}, injectGeexCanLeave() {},
+    RoutedComponent: class { can() { return true; } },
+  }),
+});
+
 async function productEditor() {
   const code = { ...name, name: "Code", edit: "omit" };
   const tree = await run(host(), { ...spec, fields: [name, { ...amount, create: "required" }, code] });
@@ -181,7 +227,7 @@ async function productEditor() {
     updateValueAndValidity() {}
   }
   const sandbox = {
-    exports: {}, RoutedEditComponent: class { editConflict = new conflict.GeexEditConflict(); can() { return true; } }, AppPermission: new Proxy({}, { get: (_, key) => key }), FormControl, Validators: { required: "required", pattern: String },
+    exports: {}, RoutedEditComponent: routed.RoutedEditComponent, AppPermission: new Proxy({}, { get: (_, key) => key }), FormControl, Validators: { required: "required", pattern: String },
     createProduct: "create", editProduct: "edit", productById: "byId",
     changedFields: (original, current) => Object.fromEntries(Object.entries(current).filter(([k, v]) => original[k] !== v)),
   };
@@ -296,6 +342,22 @@ test("only full record access can edit after a confirmed create if navigation wa
     assert.deepEqual(reads, canEdit ? ["read"] : []);
     assert.deepEqual(writes.map(([op]) => op), canEdit ? ["create", "edit"] : ["create"]);
   }
+});
+
+test("a routed edit rechecks the active record and edit rights after reading a committed revision", async () => {
+  const { page, params, saved } = await productEditor();
+  await page.onRouted(params);
+  await saveRecord(page);
+  const pending = Promise.withResolvers();
+  page.apollo.query = () => ({ firstValuePromise: () => pending.promise });
+  let writes = 0;
+  page.mutation.run = async () => { writes++; return { editProduct: saved }; };
+  page.entityForm.controls.name.value = "Edit in progress";
+  const saving = saveRecord(page);
+  page.can = () => false;
+  pending.resolve({ data: { productById: { ...saved, revision: "r1" } } });
+  assert.equal(await saving, false);
+  assert.equal(writes, 0);
 });
 
 test("a successful save refreshes the record title and edit rules before any later submission", async () => {
@@ -539,17 +601,18 @@ test("appending string titles matches a fresh editor and upgrades only the origi
   const fresh = await run(host(), both);
   const expected = fresh.readText(file);
   assert.match(expected, /this\.title\.set\(item\.name \|\| item\.title \|\| item\.id\)/);
-  for (const mode of ["generated", "legacy", "custom"]) {
+  const older = code => code.replace("    if (item && form) this.rememberSaved(item);\n    else this.entity = item;", "    this.entity = item;");
+  for (const mode of ["generated", "unmarked", "legacy", "custom"]) {
     let tree = await run(host(), initial);
     if (mode !== "generated") {
       const source = tree.readText(file).replace(/^ *\/\/ <\/?geex:recordName>\n/gm, "");
-      tree.overwrite(file, mode === "custom" ? source.replace("this.title.set(item.id)", "this.title.set(display(item))") : source);
+      tree.overwrite(file, mode === "legacy" ? older(source) : mode === "custom" ? source.replace("this.title.set(item.id)", "this.title.set(display(item))") : source);
     }
     tree = await run(tree, withTitle);
     if (mode !== "custom") assert.match(tree.readText(file), /this\.title\.set\(item\.title \|\| item\.id\)/);
     tree = await run(tree, both);
     if (mode === "custom") assert.match(tree.readText(file), /this\.title\.set\(display\(item\)\)/);
-    else assert.equal(tree.readText(file), expected);
+    else assert.equal(tree.readText(file), mode === "legacy" ? older(expected) : expected);
     assert.equal((await run(tree, both)).readText(file), tree.readText(file));
   }
 });
@@ -745,6 +808,16 @@ test("checks actual generated business bindings even when both permission names 
     assert.equal(checks.length, 1);
     return checks[0];
   };
+  assert.equal(inspect().ok, true, inspect().message);
+  const routesFile = path.join(admin, "src/app/app.routes.ts");
+  fs.writeFileSync(routesFile, 'export const routes = [{ path: "inventory", redirectTo: "identity" }];');
+  assert.match(inspect().message, /route.*\/inventory/i);
+  fs.writeFileSync(routesFile, 'export const routes = [];');
+  const localeDir = path.join(admin, "src/app/modules/core/i18n/en-US");
+  fs.mkdirSync(localeDir, { recursive: true });
+  fs.writeFileSync(path.join(localeDir, "index.ts"), "export default { Inventory: {} };");
+  assert.match(inspect().message, /i18n.*Inventory/);
+  fs.writeFileSync(path.join(localeDir, "index.ts"), "export default { Common: {} };");
   assert.equal(inspect().ok, true, inspect().message);
   const duplicate = path.join(dir, ".geex/business/catalog.json");
   fs.writeFileSync(duplicate, JSON.stringify({ ...spec, module: "Catalog" }));

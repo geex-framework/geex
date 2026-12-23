@@ -19,7 +19,8 @@ import {
 import type {
   CreateMessageInput,
   EditMessageInput,
-  MessagingMessage,
+  MessageReceipt,
+  ReceivedMessage,
   MessagingModule,
   MessagingNotify,
   SendMessageInput,
@@ -30,12 +31,12 @@ export function createMessagingModule(
   deps?: () => (Pick<GeexModule, "init"> & { refreshOrgs?: () => Promise<unknown> }) | undefined,
 ): MessagingModule {
   const privateNotifications = new Subject<MessagingNotify>();
-  const unreadSignal = signal<MessagingMessage[]>([]);
+  const unreadSignal = signal<ReceivedMessage[]>([]);
   const refreshFailed = signal(false);
   let inboxRevision = 0;
   let listeners = new Subscription();
   let generation = 0;
-  let refresh: Promise<MessagingMessage[]> | undefined;
+  let refresh: Promise<ReceivedMessage[]> | undefined;
   let refreshAgain = false;
   let _initPromise: Promise<void> | null = null;
   const stop = () => {
@@ -86,7 +87,7 @@ export function createMessagingModule(
       refresh = (async () => {
         do {
           refreshAgain = false;
-          const rows = new Map<string, MessagingMessage>();
+          const rows = new Map<string, ReceivedMessage>();
           let skip = 0;
           while (true) {
             const res = await firstValueFrom(
@@ -96,7 +97,10 @@ export function createMessagingModule(
             // Notifications and acknowledgements can shift every later offset.
             if (refreshAgain) break;
             const page = requireListPage(res.data?.unreadMessages);
-            for (const row of page.items) rows.set(row.id, row);
+            for (const row of page.items) {
+              if (!row.receipt?.id || typeof row.receipt.generation !== "string") throw new Error("Missing delivery receipt.");
+              rows.set(row.id, row);
+            }
             skip += page.items.length;
             if (skip >= page.totalCount || !page.items.length) {
               if (rows.size !== page.totalCount) throw new Error("Incomplete unread message list.");
@@ -125,21 +129,25 @@ export function createMessagingModule(
       const res = await firstValueFrom(
         injector.get(Apollo).query({
           query: GQL_MESSAGES,
-          variables: { skip: options.skip ?? 0, take: options.take ?? 20 },
+          variables: {
+            skip: options.skip ?? 0, take: options.take ?? 20,
+            ...(options.id != null && { filter: { id: { eq: options.id } } }),
+          },
           fetchPolicy: "no-cache",
           errorPolicy: "none",
         }),
       );
+      if (res.error) throw res.error;
       return requireListPage(res.data?.messages);
     },
-    async markMessagesRead(messageIds: string[], userId: string) {
+    async markMessagesRead(receipts: MessageReceipt[], userId: string) {
       const sentAt = inboxRevision;
       const currentGeneration = generation;
       const res = await firstValueFrom(
         injector.get(Apollo).mutate({
           mutation: GQL_MARK_MESSAGES_READ,
           errorPolicy: "none",
-          variables: { request: { messageIds, userId } },
+          variables: { request: { receipts: receipts.map(({ id, generation }) => ({ id, generation })), userId } },
         }),
       );
       if (currentGeneration !== generation) return false;
@@ -150,8 +158,8 @@ export function createMessagingModule(
         return currentGeneration === generation;
       }
       if (refresh) refreshAgain = true;
-      const read = new Set(messageIds);
-      unreadSignal.update(list => list.filter(item => !read.has(item.id)));
+      const read = new Map(receipts.map(row => [row.id, row.generation]));
+      unreadSignal.update(list => list.filter(({ receipt }) => read.get(receipt.id) !== receipt.generation));
       return true;
     },
     async createMessage(input: CreateMessageInput) {
@@ -184,12 +192,12 @@ export function createMessagingModule(
       );
       return res.data?.editMessage === true;
     },
-    async deleteMessage(messageId: string) {
+    async deleteMessage(messageId: string, revision: string) {
       const res = await firstValueFrom(
         injector.get(Apollo).mutate({
           mutation: GQL_DELETE_MESSAGE,
           errorPolicy: "none",
-          variables: { request: { messageId } },
+          variables: { request: { messageId, revision } },
         }),
       );
       return res.data?.deleteMessage === true;

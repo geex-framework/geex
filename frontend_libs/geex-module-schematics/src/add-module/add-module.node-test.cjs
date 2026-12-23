@@ -161,6 +161,19 @@ describe("generated upload widget removal", () => {
   });
 });
 
+for (const [name, error] of [["dashboard", /route.*\/dashboard/i], ["common", /i18n.*Common/]]) {
+  it("checks the host before installing the blank source module " + name, async () => {
+    const runner = new SchematicTestRunner("geex-module-schematics", collectionPath);
+    const tree = createAppTree();
+    tree.create("src/app/app.routes.ts", 'export const routes = [{ path: "dashboard", redirectTo: "me" }];');
+    tree.create("src/app/modules/core/i18n/en-US/index.ts", 'export default { Common: common };');
+    const before = tree.actions.length;
+    await assert.rejects(runner.runSchematic("add-module", { name, path: "src/app/modules" }, tree), error);
+    assert.equal(tree.actions.length, before);
+    assert.equal(tree.exists("src/app/modules/" + name + "/index.ts"), false);
+  });
+}
+
 function createAppTree() {
   const tree = new HostTree();
   tree.create(

@@ -122,6 +122,159 @@ function page(kind, invalidation, dictionary = geexI18nPacks["zh-cn"], RoutedCom
   return instance;
 }
 
+it("notifies a zoneless editor when conflict recovery replaces the form under an unchanged title", async () => {
+  const editor = page("edit");
+  const original = editor.entity = { id: "a", name: "Order", amount: 10, revision: "first" };
+  const form = amount => new FormGroup({ amount: new FormControl(amount) });
+  editor.bindForm(form(original.amount));
+  const draft = editor.entityForm;
+  draft.controls.amount.setValue(11);
+  draft.markAsDirty();
+  const visible = computed(() => editor.entityForm);
+  assert.equal(visible(), draft);
+  let answer = false;
+  editor.mutation = { confirmRefresh: async () => answer };
+  const current = { ...original, amount: 12, revision: "second" };
+  await editor.rejectEdit(original, async () => current, value => {
+    editor.entity = value;
+    editor.bindForm(form(value.amount));
+  });
+  assert.equal(visible().value.amount, 11);
+  assert.equal(editor.editConflict.has(draft), true);
+  answer = true;
+  await editor.editConflict.retry(draft);
+  assert.equal(editor.entity.revision, "second");
+  assert.equal(visible().value.amount, 12);
+  assert.equal(visible(), editor.entityForm);
+  assert.equal(visible().pristine, true);
+  assert.equal(editor.editConflict.has(draft), false);
+});
+
+it("uses a committed revision on the next edit only if the complete saved detail still matches", async () => {
+  const editor = page("edit");
+  const record = { id: "1", name: "Saved", revision: "seen" };
+  editor.entity = record;
+  let reads = 0, conflicts = 0;
+  editor.msgSrv.error = text => assert.equal(text, editor.I18N.Geex.editLoadFailed);
+  const changed = async () => { conflicts++; };
+  let current;
+  const read = async id => {
+    assert.equal(id, "1");
+    reads++;
+    return current;
+  };
+  const version = () => editor.revisionForEdit(editor.entity, read, changed);
+  assert.equal(await version(), "seen");
+  assert.equal(reads, 0);
+  editor.rememberSaved(record);
+  for (current of [null, { ...record, revision: "" }, { ...record, id: "another" }]) {
+    assert.equal(await version(), undefined);
+    assert.equal(editor.entity, record);
+  }
+  current = { ...record, revision: "new", name: "Other" };
+  assert.equal(await version(), undefined);
+  assert.equal(conflicts, 1);
+  current = { ...record, revision: "new" };
+  assert.equal(await version(), "new");
+  assert.equal(await version(), "new");
+  assert.equal(reads, 5);
+  editor.rememberSaved(current);
+  const pending = version();
+  editor.entity = record;
+  assert.equal(await pending, undefined);
+  assert.equal(editor.entity, record);
+});
+
+it("captures each reviewed target before confirmation and prevents retrying a rejected batch", async () => {
+  const list = page("list");
+  list.params = signal({ pi: 1, ps: 2 });
+  const first = { id: "1", revision: "a", priority: 1 };
+  const rows = [first, { ...first }, { id: "2", revision: "" }];
+  list.data.set(rows);
+  let writes = 0, confirms = 0, accept = false;
+  list.mutation = {
+    pending: () => false,
+    conflicted: true,
+    confirmAction: async (_, submit) => { confirms++; first.revision = "late"; return submit(); },
+    confirmRefresh: async () => accept,
+  };
+  const apply = () => list.reviewedOperation(rows, async targets => {
+    writes++;
+    assert.deepEqual(JSON.parse(JSON.stringify(targets)), [{ id: "1", revision: "a" }, { id: "2", revision: "" }]);
+    return false;
+  }, { title: "Delete?" });
+  const invalid = [[{}], [{ id: "A" }], [{ id: "A", revision: "a" }, { id: "A", revision: "b" }]];
+  for (const targets of invalid) assert.equal(await list.reviewedOperation(targets, () => assert.fail()), false);
+  await apply();
+  await apply();
+  assert.equal(list.pageConflict.has(rows), true);
+  accept = true;
+  list.loadPage = async () => ({ items: [{ id: "1", revision: "b" }], totalCount: 1 });
+  await apply();
+  assert.equal(writes, 1);
+  assert.equal(confirms, 1);
+  assert.equal(list.data()[0].revision, "b");
+});
+
+it("retains the edit draft after a missing or mismatched detail and reads again without a write", async () => {
+  const edit = page("edit");
+  const detail = edit.entity = { id: "1", revision: "seen" };
+  const draft = edit.entityForm = { dirty: true };
+  edit.mutation = { confirmRefresh: async () => true };
+  edit.msgSrv.error = () => {};
+  let current;
+  await edit.rejectEdit(detail, () => current, value => { edit.entity = value; });
+  current = { id: "2", revision: "new" };
+  await edit.editConflict.retry(draft);
+  assert.equal(edit.editConflict.has(draft), true);
+  assert.equal(edit.entity, detail);
+  current = { id: "1", revision: "new" };
+  await edit.editConflict.retry(draft);
+  assert.equal(edit.entity, current);
+  assert.equal(edit.editConflict.has(draft), false);
+});
+
+it("keeps an off-page revision with the content the operator actually checked", async () => {
+  const list = page("list");
+  const row = { id: "1", priority: 0, revision: "seen" };
+  list.selection.check([row], [row]);
+  await list.selection.refreshPage([{ id: "2", revision: "r" }], 2, 2, 1,
+    async () => ({ totalCount: 1, items: [{ ...row, priority: 2, revision: "later" }] }));
+  assert.equal(list.selectedData()[0].revision, "seen");
+  assert.equal(list.selectedData()[0].priority, 0);
+  assert.equal(list.selection.removedCount, 0);
+  await list.selection.refreshPage([{ id: "2", revision: "r" }], 1, 1, 1);
+  assert.equal(list.selectedData().length, 0);
+  assert.equal(list.selection.removedCount, 1);
+});
+
+it("recovers rejected rows only after a complete current read and never navigates behind a modal", async () => {
+  const list = page("list");
+  const rows = [{ id: "1" }];
+  list.data.set(rows);
+  list.params = signal({ pi: 1, ps: 20 });
+  let accepted = false, reads = 0;
+  list.mutation = { confirmRefresh: async () => accepted };
+  list.loadPage = async () => ++reads === 1 ? { totalCount: 1 } : { totalCount: 1, items: [{ id: "2" }] };
+  list.refresh = () => assert.fail("navigation is guarded during submit");
+  assert.equal(await list.rejectPage(rows), false);
+  assert.equal(reads, 0);
+  accepted = true;
+  await list.pageConflict.retry(rows);
+  assert.equal(list.pageConflict.has(rows), true);
+  assert.equal(list.data(), rows);
+  await list.pageConflict.retry(rows);
+  assert.equal(list.pageConflict.has(rows), false);
+  assert.equal(list.data()[0].id, "2");
+  const newer = [{ id: "3" }];
+  list.loadPage = async () => {
+    list.data.set(newer);
+    return { totalCount: 1, items: rows };
+  };
+  await list.rejectPage(list.data());
+  assert.equal(list.data(), newer);
+});
+
 it("locks a rejected form during a read and ignores late responses after switching records", async () => {
   const editor = new EditPageLayoutComponent();
   const conflict = new GeexEditConflict();

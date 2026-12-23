@@ -38,6 +38,7 @@ public class ApprovalFlowEventHandler :
         await _uow.Request(new SendNotificationMessageRequest()
         {
             MessageId = messageEntity.Id,
+            Revision = messageEntity.Revision,
             ToUserIds = [.. recipients]
         });
     }
@@ -66,6 +67,7 @@ public class ApprovalFlowEventHandler :
         await _uow.Request(new SendNotificationMessageRequest()
         {
             MessageId = messageEntity.Id,
+            Revision = messageEntity.Revision,
             ToUserIds = [.. toUserIds]
         });
     }

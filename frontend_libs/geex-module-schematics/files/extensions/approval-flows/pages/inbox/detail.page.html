@@ -106,7 +106,7 @@
                 </nz-card>
               } @empty { <p>{{ I18N.ApprovalFlows.detail.noRequests }}</p> }
               @if (current.status === 'Processing' && node.nodeStatus?.isConsulting) { <nz-alert class="mb-md" nzType="warning" [nzMessage]="I18N.ApprovalFlows.detail.waitForAll" nzShowIcon /> }
-              @if (node.canReply) { <button nz-button nzType="primary" (click)="openAction('reply', node)">{{ I18N.ApprovalFlows.detail.reply }}</button> }
+              @if (node.pendingConsultationId) { <button nz-button nzType="primary" (click)="openAction('reply', node)">{{ I18N.ApprovalFlows.detail.reply }}</button> }
               @if (node.canOperate) {
                 <div class="mt-md" style="display:flex;justify-content:flex-end;gap:8px;flex-wrap:wrap">
                   <button nz-button nzDanger [disabled]="saving || loadFailed() || refreshRequired()" (click)="openAction('close', node)">{{ I18N.ApprovalFlows.detail.close }}</button>

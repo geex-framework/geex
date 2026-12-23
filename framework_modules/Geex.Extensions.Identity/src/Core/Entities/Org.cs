@@ -18,11 +18,10 @@ namespace Geex.Extensions.Identity.Core.Entities;
 
 internal sealed record OrgDetailsChangedEvent(string OrgId) : MediatX.IEvent;
 
-public partial class Org : Entity<Org>, ITenantFilteredEntity, IOrg, IRevisioned
+public partial class Org : Entity<Org>, IOrg
 {
     public const string DefaultRootCode = "root";
 
-    [HotChocolate.GraphQLIgnore]
     public string Revision { get; set; } = "";
 
     public Org()
@@ -286,6 +285,7 @@ public partial class Org : Entity<Org>, ITenantFilteredEntity, IOrg, IRevisioned
     /// </summary>
     public void UpdateOrg(UpdateOrgRequest request)
     {
+        this.RequireRevision(request.Revision);
         if (request.Name.HasValue && string.IsNullOrWhiteSpace(request.Name.Value) ||
             request.Code.HasValue && string.IsNullOrWhiteSpace(request.Code.Value) ||
             request.OrgType is { HasValue: true, Value: null })

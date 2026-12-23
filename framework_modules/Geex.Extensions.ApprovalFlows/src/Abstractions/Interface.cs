@@ -25,6 +25,7 @@ public interface IApprovalFlowDate
     string? TemplateRevision { get; set; }
     public ApprovalFlowAssociatedEntityType? AssociatedEntityType { get; set; }
     public string? AssociatedEntityId { get; set; }
+    public string? AssociatedEntityRevision { get; set; }
 }
 
 public interface IApprovalFlowNodeData

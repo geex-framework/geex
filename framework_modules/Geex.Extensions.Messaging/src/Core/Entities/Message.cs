@@ -7,8 +7,6 @@ using System.Threading;
 using System.Threading.Tasks;
 using Geex.MultiTenant;
 using Geex.Storage;
-using Microsoft.Extensions.DependencyInjection;
-using Microsoft.Extensions.Logging;
 using MongoDB.Driver;
 using MongoDB.Entities;
 using MongoDB.Entities.Interceptors;
@@ -17,7 +15,6 @@ namespace Geex.Extensions.Messaging.Core.Entities;
 
 public partial class Message : Entity<Message>, IMessage, ITenantFilteredEntity, ISaveIntercepted, IRevisioned
 {
-    [HotChocolate.GraphQLIgnore]
     public string Revision { get; set; } = "";
 
     private readonly Dictionary<string, MessageDistribution> _pendingDeliveries = [];
@@ -50,7 +47,6 @@ public partial class Message : Entity<Message>, IMessage, ITenantFilteredEntity,
     public virtual IQueryable<MessageDistribution> Distributions =>
         DbContext.Query<MessageDistribution>().Where(x => x.MessageId == Id);
 
-    private ILogger<Message> Logger => ServiceProvider.GetService<ILogger<Message>>();
     public IMessageContent Content { get; private set; }
     public string? FromUserId { get; internal init; }
 
@@ -94,7 +90,10 @@ public partial class Message : Entity<Message>, IMessage, ITenantFilteredEntity,
         foreach (var userId in distinctUserIds)
         {
             if (existingByUserId.TryGetValue(userId, out var distribution))
-                distribution.IsRead = false;
+            {
+                distribution.Redeliver();
+                this.MarkRevisionChanged();
+            }
             else
             {
                 var created = DbContext.Attach(new MessageDistribution(Id, userId));
@@ -123,18 +122,6 @@ public partial class Message : Entity<Message>, IMessage, ITenantFilteredEntity,
         if (pending.Except(delivered).Any()) this.MarkRevisionChanged();
     }
 
-    /// <summary>
-    ///     标记当前消息针对特定用户已读
-    /// </summary>
-    /// <param name="userId"></param>
-    public void MarkAsRead(string userId)
-    {
-        var userDistribution = Distributions.FirstOrDefault(x => x.ToUserId == userId);
-        if (userDistribution != default)
-            userDistribution.IsRead = true;
-        else
-            Logger.LogWarning("试图标记不存在的消息分配记录已读.");
-    }
     private static string RequireTitle(string text)
     {
         if (string.IsNullOrWhiteSpace(text))
@@ -145,6 +132,7 @@ public partial class Message : Entity<Message>, IMessage, ITenantFilteredEntity,
     [HotChocolate.GraphQLIgnore]
     public void Edit(EditMessageRequest request)
     {
+        this.RequireRevision(request.Revision);
         if (request.Severity is { HasValue: true, Value: null } ||
             request.MessageType is { HasValue: true, Value: null })
             throw new BusinessException(GeexExceptionType.ValidationFailed, message: "消息级别/类型不能为空.");

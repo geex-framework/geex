@@ -6,7 +6,7 @@ import type { STColumn } from "@delon/abc/st";
 import { geex, GEEX_I18N, GeexMutation, GeexSubscriptionConnection, GeexListSelection, ListPageLayoutComponent } from "@geexcode/geex-angular";
 import { NzMessageService } from "ng-zorro-antd/message";
 import { SharedModule } from "@/shared/shared.module";
-import type { MessagingMessage } from "@geexcode/geex-extensions-messaging";
+import { deliveryKey, type ReceivedMessage } from "@geexcode/geex-extensions-messaging";
 
 @Component({
   selector: "app-messaging-unread-list",
@@ -27,10 +27,10 @@ export class MessagingUnreadListPage implements OnInit {
   readonly unreadRefreshFailed = computed(() => geex.messaging.unreadRefreshFailed());
   // ST stores checkbox state on each row. Keep that state out of the shared inbox.
   readonly data = computed(() => geex.messaging.unreadMessages().map(message => ({ ...message })));
-  readonly selection = new GeexListSelection<MessagingMessage>();
+  readonly selection = new GeexListSelection<ReceivedMessage>(undefined, deliveryKey);
   readonly selectedIds = computed(() => this.selection.rows().map(row => row.id));
   private readonly syncSelection = effect(() => this.selection.reconcile(this.data()));
-  readonly columns = computed<STColumn<MessagingMessage>[]>(() => [
+  readonly columns = computed<STColumn<ReceivedMessage>[]>(() => [
     {
       title: "",
       width: 30,
@@ -69,7 +69,7 @@ export class MessagingUnreadListPage implements OnInit {
     }
   }
 
-  async executeAction(key: string, item: MessagingMessage): Promise<void> {
+  async executeAction(key: string, item: ReceivedMessage): Promise<void> {
     try {
       if (await this.actions.execute(key, item, geex.authentication.user()?.id)) return;
     } catch { }
@@ -77,15 +77,15 @@ export class MessagingUnreadListPage implements OnInit {
   }
 
   async markRead(): Promise<void> {
-    const ids = this.selectedIds();
-    if (!ids.length) {
+    const receipts = this.selection.rows().map(row => row.receipt);
+    if (!receipts.length) {
       return;
     }
     const userId = geex.authentication.user()?.id;
     if (!userId) {
       return;
     }
-    if (!(await this.mutation.run(() => geex.messaging.markMessagesRead(ids, userId), ok => ok === true))) return;
+    if (!(await this.mutation.run(() => geex.messaging.markMessagesRead(receipts, userId), ok => ok === true))) return;
     this.message.success(this.I18N.Messaging.markReadSuccess);
     this.selection.clear();
   }

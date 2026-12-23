@@ -45,7 +45,7 @@ namespace Geex.Extensions.MultiTenant.Core.Aggregates.Tenants
                 throw new BusinessException(GeexExceptionType.ValidationFailed, message: DuplicateCodeMessage);
             using var tenant = uow.GetCurrentTenant()!.Change(Code);
             var (admin, _) = Role.EnsureBuiltIns(uow, []);
-            admin.UpdateRole(new UpdateRoleRequest { Id = admin.Id, PermissionRevision = uow.GetEnforcer().ReadRoleGrants(admin.Id).Revision, AllowedPermissions = selected });
+            admin.UpdateRole(new UpdateRoleRequest { Id = admin.Id, Revision = admin.Revision, PermissionRevision = uow.GetEnforcer().ReadRoleGrants(admin.Id).Revision, AllowedPermissions = selected });
         }
 
         [HotChocolate.GraphQLIgnore]

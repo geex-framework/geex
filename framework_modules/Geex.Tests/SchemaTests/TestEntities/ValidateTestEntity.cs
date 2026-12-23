@@ -31,7 +31,7 @@ namespace Geex.Tests.SchemaTests.TestEntities
         public HotChocolate.Optional<ValidateTestInput?> Contact { get; set; }
         public ValidateTestInput[]? Members { get; set; }
 
-        [Validate(nameof(ValidateRule.Range), [27, 83])]
+        [Validate(nameof(ValidateRule.Range), [27, 83], "Score must be between 27 and 83")]
         public HotChocolate.Optional<int?> Score { get; set; }
 
         [Validate(nameof(ValidateRule.Range), [27, 83])]

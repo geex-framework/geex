@@ -22,4 +22,5 @@ public record CreateApprovalFlowRequest : IApprovalFlowDate
     public string? TemplateRevision { get; set; }
     public ApprovalFlowAssociatedEntityType? AssociatedEntityType { get; set; }
     public string? AssociatedEntityId { get; set; }
+    public string? AssociatedEntityRevision { get; set; }
 }

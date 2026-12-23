@@ -86,8 +86,8 @@ namespace Geex.Extensions.Identity.Gql
             return UserImport.Preview(_uow, request.Rows);
         }
 
-        public List<OrganizationMemberTransfer> PreviewOrganizationMemberTransfer(TransferOrganizationMembersRequest request)
-            => UserHandler.PrepareTransfer(_uow, request, preview: true).Select(x => x.Transfer).ToList();
+        public List<OrganizationMemberTransfer> PreviewOrganizationMemberTransfer(PreviewOrganizationMemberTransferRequest request)
+            => UserHandler.PrepareTransfer(_uow, request).Select(x => x.Transfer).ToList();
 
         public async Task<List<UserHandoverItem>> UserHandoverItems(string userId, CancellationToken cancellationToken)
         {

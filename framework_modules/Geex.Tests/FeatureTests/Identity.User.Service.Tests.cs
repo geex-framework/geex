@@ -273,6 +273,7 @@ namespace Geex.Tests.FeatureTests
                 var editRequest = new EditUserRequest
                 {
                     Id = userId,
+                    Revision = editUow.Query<IUser>().Single(x => x.Id == userId).Revision,
                     Nickname = "Updated Nickname",
                     Email = $"{testUsername}.updated@test.com",
                     PhoneNumber = uniquePhoneNumber,

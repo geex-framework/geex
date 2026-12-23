@@ -40,14 +40,7 @@ namespace Geex.Validation
                     return ValidationResult.Success;
                 }
 
-                // Create more informative error message
-                var valueString = value?.ToString() ?? "null";
-                if (valueString.Length > 50)
-                {
-                    valueString = valueString.Substring(0, 47) + "...";
-                }
-
-                return new ValidationResult($"Validation failed for rule '{RuleKey}' with value '{valueString}'.", new[] { RuleKey });
+                return Failure(value);
             }
             catch (Exception ex)
             {
@@ -78,7 +71,17 @@ namespace Geex.Validation
         /// <inheritdoc />
         public override ValidationResult Validate(object value)
         {
-            return this.Validate((T)value);
+            // An explicitly cleared numeric input cannot be unboxed as T or treated as zero.
+            return value is null && default(T) is not null ? Failure(null) : Validate((T)value);
+        }
+
+        private ValidationResult Failure(object? value)
+        {
+            var text = value?.ToString() ?? "null";
+            if (text.Length > 50)
+                text = text[..47] + "...";
+
+            return new ValidationResult($"Validation failed for rule '{RuleKey}' with value '{text}'.", new[] { RuleKey });
         }
     }
 

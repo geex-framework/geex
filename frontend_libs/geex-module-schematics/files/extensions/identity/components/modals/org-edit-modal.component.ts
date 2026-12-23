@@ -1,10 +1,11 @@
-import { GEEX_I18N, GeexMutation, ModalComponentBase, changedFields } from "@geexcode/geex-angular";
+import { GEEX_I18N, GeexEditConflict, GeexMutation, ModalComponentBase, changedFields } from "@geexcode/geex-angular";
 import { Component, OnInit, Input, inject } from "@angular/core";
+import { Apollo } from "apollo-angular";
 import { NzMessageService } from "ng-zorro-antd/message";
 import { NzNotificationService } from "ng-zorro-antd/notification";
 
 import type { CreateOrgRequest } from "@/gql";
-import { type OrgBrief, createOrg as CreateOrgGql, updateOrg as UpdateOrgGql } from "@/modules/identity/graphql/org.operations.gql";
+import { type OrgBrief, orgs, createOrg as CreateOrgGql, updateOrg as UpdateOrgGql } from "@/modules/identity/graphql/org.operations.gql";
 
 import { SharedModule } from "@/shared/shared.module";
 
@@ -33,7 +34,9 @@ import { SharedModule } from "@/shared/shared.module";
 })
 export class OrgEditModalComponent extends ModalComponentBase implements OnInit {
   readonly mutation = new GeexMutation();
-  @Input() org!: Pick<CreateOrgRequest, "code" | "name"> & { id?: string };
+  private readonly apollo = inject(Apollo);
+  private readonly recovery = new GeexEditConflict();
+  @Input() org!: Pick<CreateOrgRequest, "code" | "name"> & { id?: string; revision?: string };
 
   readonly I18N = inject(GEEX_I18N);
 
@@ -56,22 +59,54 @@ export class OrgEditModalComponent extends ModalComponentBase implements OnInit 
   }
 
   ngOnInit(): void {
-    this.org = { ...this.org };
-    this.originalName = this.org.name;
-    this.originalCode = this.org.code;
+    this.bind(this.org);
     this.configureForm({
       title: this.isEditMode ? this.I18N.Identity.org.editTitle : this.I18N.Identity.org.createTitle,
       dirty: () => this.dirty,
-      saving: this.mutation.pending,
+      saving: () => this.mutation.pending() || this.recovery.refreshing(),
       disabled: () => !this.valid,
       save: () => this.submit(),
     });
   }
+  private bind(org: typeof this.org) {
+    this.org = { ...org };
+    this.originalName = org.name;
+    this.originalCode = org.code;
+  }
+
+  private async refreshConflict(id: string) {
+    const draft = this.org;
+    await this.recovery.reject(draft, {
+      current: () => this.org === draft,
+      confirm: () => this.mutation.confirmRefresh(),
+      read: async () => {
+        const result = await this.apollo.query({
+          query: orgs, variables: { filter: { id: { eq: id } }, take: 1 },
+          fetchPolicy: "no-cache", errorPolicy: "none",
+        }).firstValuePromise();
+        const page = result.data?.orgs;
+        const item = page?.items?.[0];
+        if (result.error || page?.totalCount !== 1 || page.items?.length !== 1 || item?.id !== id ||
+            typeof item.revision !== "string" || !item.code || !item.name) {
+          this.msgSrv.error(this.I18N.Geex.editLoadFailed);
+          return;
+        }
+        return item;
+      },
+      apply: fresh => this.bind(fresh),
+    });
+  }
+
   async submit() {
-    if (!this.valid || this.mutation.pending()) return;
+    if (!this.valid || this.mutation.pending() || this.recovery.refreshing()) return;
+    if (this.recovery.has(this.org)) {
+      await this.recovery.retry(this.org);
+      return;
+    }
     let saved: OrgBrief | undefined;
     try {
       if (this.org.id) {
+        if (this.org.revision === undefined) return;
         const changes = changedFields({ name: this.originalName }, { name: this.org.name });
         if (!Object.keys(changes).length) {
           this.msgSrv.info(this.I18N.Geex.editDraft.noChanges);
@@ -79,9 +114,10 @@ export class OrgEditModalComponent extends ModalComponentBase implements OnInit 
         }
         saved = (await this.mutation.run(
           UpdateOrgGql,
-          { request: { id: this.org.id, ...changes } },
+          { request: { id: this.org.id, revision: this.org.revision, ...changes } },
           data => data.updateOrg?.id === this.org.id,
         ))?.updateOrg;
+        if (!saved && this.mutation.conflicted) await this.refreshConflict(this.org.id);
       } else {
         saved = (await this.mutation.run(
           CreateOrgGql,

@@ -239,6 +239,20 @@ describe("enterprise form submissions", () => {
     assert.equal(modal.element.inert, false);
   });
 
+  it("defers a single success action until the confirmed dialog has closed", async () => {
+    for (const save of [true, false]) {
+      const { action, modal } = setup();
+      const calls = [];
+      const dialog = action.openForm({ submit: async () => save, afterSuccess: () => calls.push("refresh") });
+      assert.equal(await dialog.options.nzOnOk(), save);
+      assert.deepEqual(calls, []);
+      modal.afterClose.next(save || undefined);
+      modal.afterClose.complete();
+      await new Promise(resolve => setImmediate(resolve));
+      assert.deepEqual(calls, save ? ["refresh"] : []);
+    }
+  });
+
   it("keeps confirmed and self-closing forms inert until removed", async () => {
     const { action, modal } = setup();
     action.openForm({ submit: async () => true });

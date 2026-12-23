@@ -131,8 +131,9 @@ export class GeexI18nService implements AlainI18NService {
     registerLocaleData(item.ng);
     this.nzI18nService.setLocale(item.zorro);
     this.nzI18nService.setDateLocale(item.date);
-    this.delonLocaleService.setLocale(item.delon);
+    // Delon revalidates mounted fields synchronously when its locale changes.
     currentDictionary.set(kiwiIntl.init(lang, this.kiwiLangs as any));
+    this.delonLocaleService.setLocale(item.delon);
   }
 
   get change(): Observable<string> {

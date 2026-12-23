@@ -2,7 +2,7 @@ import * as Types from '../../../shared/graphql/schema.gql';
 
 import { TypedDocumentNode as DocumentNode } from '@graphql-typed-document-node/core';
 import gql from 'graphql-tag';
-import { BlobObjectBrief, PageInfo } from '../../../shared/graphql/fragments.gql';
+import { PageInfo } from '../../../shared/graphql/fragments.gql';
 export type userListsVariables = Types.Exact<{
   skip?: Types.InputMaybe<Types.Scalars['Int']['input']>;
   take?: Types.InputMaybe<Types.Scalars['Int']['input']>;
@@ -18,7 +18,7 @@ export type userByIdVariables = Types.Exact<{
 }>;
 
 
-export type userByIdResult = { __typename?: 'Query', users?: { __typename?: 'UsersCollectionSegment', items?: Array<{ __typename?: 'User', tenantCode?: string | null, deactivationDate?: string | null, permissions: Array<string>, orgCodes: Array<string>, avatarFileId?: string | null, id: string, username: string, nickname?: string | null, phoneNumber?: string | null, email?: string | null, isEnable: boolean, roleNames: Array<string>, roleIds: Array<string>, avatarFile?: { __typename?: 'BlobObject', url?: string | null, id: string, createdOn: any, fileSize: any, mimeType?: string | null, storageType: Types.BlobStorageType, fileName?: string | null, md5?: string | null } | null, orgs: Array<{ __typename?: 'Org', id: string, name: string, code: string, allParentOrgs: Array<{ __typename?: 'Org', code: string, name: string }> }>, claims: Array<{ __typename?: 'UserClaim', claimType: string, claimValue: string }> } | null> | null } | null };
+export type userByIdResult = { __typename?: 'Query', users?: { __typename?: 'UsersCollectionSegment', items?: Array<{ __typename?: 'User', id: string, revision: string, tenantCode?: string | null, username: string, phoneNumber?: string | null, email?: string | null, isEnable: boolean, deactivationDate?: string | null, roleIds: Array<string>, orgCodes: Array<string>, avatarFileId?: string | null, orgs: Array<{ __typename?: 'Org', id: string, code: string }> } | null> | null } | null };
 
 export type usersCacheVariables = Types.Exact<{ [key: string]: never; }>;
 
@@ -30,14 +30,14 @@ export type editUserVariables = Types.Exact<{
 }>;
 
 
-export type editUserResult = { __typename?: 'Mutation', editUser: { __typename?: 'User', id: string } };
+export type editUserResult = { __typename?: 'Mutation', editUser: { __typename?: 'User', id: string, revision: string, tenantCode?: string | null, username: string, phoneNumber?: string | null, email?: string | null, isEnable: boolean, deactivationDate?: string | null, roleIds: Array<string>, orgCodes: Array<string>, avatarFileId?: string | null, orgs: Array<{ __typename?: 'Org', id: string, code: string }> } };
 
 export type createUserVariables = Types.Exact<{
   request: Types.CreateUserRequest;
 }>;
 
 
-export type createUserResult = { __typename?: 'Mutation', createUser: { __typename?: 'User', id: string } };
+export type createUserResult = { __typename?: 'Mutation', createUser: { __typename?: 'User', id: string, revision: string, tenantCode?: string | null, username: string, phoneNumber?: string | null, email?: string | null, isEnable: boolean, deactivationDate?: string | null, roleIds: Array<string>, orgCodes: Array<string>, avatarFileId?: string | null, orgs: Array<{ __typename?: 'Org', id: string, code: string }> } };
 
 export type resetUserPasswordVariables = Types.Exact<{
   request: Types.ResetUserPasswordRequest;
@@ -66,7 +66,7 @@ export type UserList = { __typename?: 'User', tenantCode?: string | null, deacti
 
 export type UserMinimal = { __typename?: 'User', id: string, isEnable: boolean, orgCodes: Array<string>, username: string, nickname?: string | null };
 
-export type UserDetail = { __typename?: 'User', tenantCode?: string | null, deactivationDate?: string | null, permissions: Array<string>, orgCodes: Array<string>, avatarFileId?: string | null, id: string, username: string, nickname?: string | null, phoneNumber?: string | null, email?: string | null, isEnable: boolean, roleNames: Array<string>, roleIds: Array<string>, avatarFile?: { __typename?: 'BlobObject', url?: string | null, id: string, createdOn: any, fileSize: any, mimeType?: string | null, storageType: Types.BlobStorageType, fileName?: string | null, md5?: string | null } | null, orgs: Array<{ __typename?: 'Org', id: string, name: string, code: string, allParentOrgs: Array<{ __typename?: 'Org', code: string, name: string }> }>, claims: Array<{ __typename?: 'UserClaim', claimType: string, claimValue: string }> };
+export type UserDetail = { __typename?: 'User', id: string, revision: string, tenantCode?: string | null, username: string, phoneNumber?: string | null, email?: string | null, isEnable: boolean, deactivationDate?: string | null, roleIds: Array<string>, orgCodes: Array<string>, avatarFileId?: string | null, orgs: Array<{ __typename?: 'Org', id: string, code: string }> };
 
 export type changeOrganizationMembersVariables = Types.Exact<{
   request: Types.ChangeOrganizationMembersRequest;
@@ -90,11 +90,11 @@ export type importUsersVariables = Types.Exact<{
 export type importUsersResult = { __typename?: 'Mutation', importUsers: { __typename?: 'UserImportResult', createdCount: number, errors: Array<{ __typename?: 'UserImportError', rowNumber: number, message: string }> } };
 
 export type previewOrganizationMemberTransferVariables = Types.Exact<{
-  request: Types.TransferOrganizationMembersRequest;
+  request: Types.PreviewOrganizationMemberTransferRequest;
 }>;
 
 
-export type previewOrganizationMemberTransferResult = { __typename?: 'Query', previewOrganizationMemberTransfer: Array<{ __typename?: 'OrganizationMemberTransfer', userId: string, username: string, before: Array<string>, after: Array<string> }> };
+export type previewOrganizationMemberTransferResult = { __typename?: 'Query', previewOrganizationMemberTransfer: Array<{ __typename?: 'OrganizationMemberTransfer', userId: string, revision: string, username: string, before: Array<string>, after: Array<string> }> };
 
 export type transferOrganizationMembersVariables = Types.Exact<{
   request: Types.TransferOrganizationMembersRequest;
@@ -151,34 +151,23 @@ export const UserMinimal = gql`
     ` as unknown as DocumentNode<UserMinimal, unknown>;
 export const UserDetail = gql`
     fragment UserDetail on User {
-  ...UserBrief
+  id
+  revision
   tenantCode
+  username
+  phoneNumber
+  email
+  isEnable
   deactivationDate
-  permissions
-  avatarFile {
-    url
-  }
+  roleIds
+  orgCodes
   orgs {
     id
-    allParentOrgs {
-      code
-      name
-    }
-    name
     code
   }
-  claims {
-    claimType
-    claimValue
-  }
-  orgCodes
   avatarFileId
-  avatarFile {
-    ...BlobObjectBrief
-  }
 }
-    ${UserBrief}
-${BlobObjectBrief}` as unknown as DocumentNode<UserDetail, unknown>;
+    ` as unknown as DocumentNode<UserDetail, unknown>;
 export const userLists = gql`
     query userLists($skip: Int, $take: Int, $filter: IUserFilterInput, $sort: [IUserSortInput!]) {
   users(skip: $skip, take: $take, filter: $filter, sort: $sort) {
@@ -212,17 +201,17 @@ export const usersCache = gql`
 export const editUser = gql`
     mutation editUser($request: EditUserRequest!) {
   editUser(request: $request) {
-    id
+    ...UserDetail
   }
 }
-    ` as unknown as DocumentNode<editUserResult, editUserVariables>;
+    ${UserDetail}` as unknown as DocumentNode<editUserResult, editUserVariables>;
 export const createUser = gql`
     mutation createUser($request: CreateUserRequest!) {
   createUser(request: $request) {
-    id
+    ...UserDetail
   }
 }
-    ` as unknown as DocumentNode<createUserResult, createUserVariables>;
+    ${UserDetail}` as unknown as DocumentNode<createUserResult, createUserVariables>;
 export const resetUserPassword = gql`
     mutation resetUserPassword($request: ResetUserPasswordRequest!) {
   resetUserPassword(request: $request) {
@@ -277,9 +266,10 @@ export const importUsers = gql`
 }
     ` as unknown as DocumentNode<importUsersResult, importUsersVariables>;
 export const previewOrganizationMemberTransfer = gql`
-    query previewOrganizationMemberTransfer($request: TransferOrganizationMembersRequest!) {
+    query previewOrganizationMemberTransfer($request: PreviewOrganizationMemberTransferRequest!) {
   previewOrganizationMemberTransfer(request: $request) {
     userId
+    revision
     username
     before
     after

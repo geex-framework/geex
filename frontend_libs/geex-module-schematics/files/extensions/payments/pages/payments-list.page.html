@@ -67,14 +67,17 @@
         <input nz-input formControlName="clientSn" [readOnly]="checkingBalance()" (input)="clearBalance()" />
         <button type="button" nz-button nzType="link" [nzLoading]="checkingBalance()" (click)="reviewBalance()">{{ I18N.Payments.reviewBalance }}</button>
         @if (reviewedPayment(); as payment) {
-          <span role="status">{{ I18N.Payments.remaining }} {{ payment.remainingRefundableAmount }}</span>
+          <span role="status">
+            {{ I18N.Payments.remaining }} {{ payment.remainingRefundableAmount }}
+            @if (payment.remainingRefundableAmount === 0) { {{ I18N.Payments.refundUnavailable }} }
+          </span>
         }
       </nz-form-control>
     </nz-form-item>
     <nz-form-item>
       <nz-form-label nzRequired>{{ I18N.Payments.fieldAmount }}</nz-form-label>
       <nz-form-control>
-        <input nz-input type="number" formControlName="amount" [readOnly]="!reviewedPayment() || checkingBalance()" />
+        <input nz-input type="number" formControlName="amount" [readOnly]="!reviewedPayment()?.remainingRefundableAmount || checkingBalance()" />
       </nz-form-control>
     </nz-form-item>
   </form>

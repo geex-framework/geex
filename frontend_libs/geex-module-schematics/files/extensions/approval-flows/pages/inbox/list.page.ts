@@ -170,6 +170,10 @@ export class InboxListPage extends RoutedListComponent<Params, ApprovalFlowBrief
   }
 
   start(): void {
-    this.startFlow.open({ onCreated: () => void this.refresh() });
+    let created = false;
+    const dialog = this.startFlow.open({ onCreated: () => { created = true; } });
+    dialog.afterClose.subscribe(() => {
+      if (created) void this.refresh();
+    });
   }
 }

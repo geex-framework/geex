@@ -22,6 +22,8 @@ public sealed class BlobFixture : IAsyncLifetime
     public ServiceProvider Services { get; private set; } = null!;
     public string BlobDirectory => Path.Combine(Root, "blobs");
 
+    internal Action<CommandStartedEvent>? CommandStarting { get; set; }
+
     public async Task InitializeAsync()
     {
         Directory.CreateDirectory(Path.Combine(Root, "mongo"));
@@ -44,6 +46,7 @@ public sealed class BlobFixture : IAsyncLifetime
         var commandLog = new object();
         settings.ClusterConfigurator = cluster => cluster.Subscribe<CommandStartedEvent>(command =>
         {
+            CommandStarting?.Invoke(command);
             if (command.CommandName is not ("aggregate" or "find")) return;
             lock (commandLog)
                 File.AppendAllText(Path.Combine(Root, "queries.log"), command.Command.ToString() + Environment.NewLine);

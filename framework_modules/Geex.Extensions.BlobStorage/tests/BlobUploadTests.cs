@@ -75,6 +75,78 @@ public class BlobUploadTests(BlobFixture fixture)
     }
 
     [Fact]
+    public async Task CommittingDuringLastFileReferenceCheckPreservesThePublishedUpload()
+    {
+        var bytes = Bytes();
+        var first = await Upload(Name(), bytes, includeChecksum: false);
+        using var writer = new GeexDbContext(fixture.Services);
+        var second = await new BlobObjectHandler(writer).Handle(new CreateBlobObjectRequest
+        {
+            File = new StreamFile(Name(), () => new MemoryStream(bytes), bytes.Length, "text/plain"),
+            StorageType = BlobStorageType.FileSystem
+        }, CancellationToken.None);
+        var pending = await DB.Collection<BlobObject>().Find(x => x.Id == second.Id).SingleAsync();
+        Assert.True(pending.UploadPending);
+        Assert.Null(pending.Md5);
+
+        using var deleting = new GeexDbContext(fixture.Services);
+        await deleting.Attach(first).DeleteAsync();
+        var check = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var committed = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        fixture.CommandStarting = e =>
+        {
+            if (e.CommandName == "find" && e.Command["find"] == "BlobUploadLease" && check.TrySetResult())
+                committed.Task.WaitAsync(TimeSpan.FromSeconds(15)).GetAwaiter().GetResult();
+        };
+        var deletion = Task.Run(() => deleting.SaveChanges());
+        try
+        {
+            await check.Task.WaitAsync(TimeSpan.FromSeconds(15));
+            await writer.SaveChanges();
+        }
+        finally
+        {
+            committed.TrySetResult();
+            fixture.CommandStarting = null;
+            await deletion;
+        }
+        await first.FileCleanup!;
+        var published = await DB.Collection<BlobObject>().Find(x => x.Id == second.Id && x.UploadPending != true).SingleAsync();
+        Assert.Equal(bytes, await Read(published));
+    }
+
+    [Fact]
+    public async Task ReuseAfterTheLastReferenceCheckProtectsDbContentFromRemoval()
+    {
+        var bytes = Bytes();
+        var first = await Upload(Name(), bytes, "Db");
+        using var deleting = new GeexDbContext(fixture.Services);
+        await deleting.Attach(first).DeleteAsync();
+        var removal = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        using var finished = new ManualResetEventSlim();
+        fixture.CommandStarting = e =>
+        {
+            if (e.CommandName is "delete" or "update" && e.Command[e.CommandName] == DB.CollectionName<DbFile>() &&
+                removal.TrySetResult() && !finished.Wait(TimeSpan.FromSeconds(15)))
+                throw new TimeoutException("Concurrent upload did not finish.");
+        };
+        var deletion = Task.Run(() => deleting.SaveChanges());
+        BlobObject second;
+        try
+        {
+            await removal.Task.WaitAsync(TimeSpan.FromSeconds(15));
+            second = await Upload(Name(), bytes, "Db");
+        }
+        finally
+        {
+            finished.Set();
+            fixture.CommandStarting = null;
+            await deletion;
+        }
+        Assert.Equal(bytes, await Read(second));
+    }
+
+    [Fact]
     public async Task IncompleteLegacyDbFileIsSkippedDuringUploadAndDownload()
     {
         var bytes = Bytes();

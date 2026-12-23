@@ -8,6 +8,7 @@ namespace Geex.Extensions.Identity.Requests
     public record EditUserRequest : IRequest<IUser>
     {
         public string Id { get; set; }
+        public required string Revision { get; init; }
         public Optional<bool?> IsEnable { get; set; }
         public Optional<string?> DeactivationDate { get; set; }
         public Optional<string?> Email { get; set; }

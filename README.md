@@ -71,7 +71,8 @@ v11 完整项目模板随仓库提供后端/数据访问/GraphQL/授权/管理�
 - `CasbinMongoAdapter` 与策略模型由授权模块内部管理. 迁移时移除手工调用 `Reload` / `ReloadUserRoles` 的代码. 存量主体为 `*` 的策略不再生效, 升级前请核对需要保留的权限并通过角色或用户分配. 超级管理员的判定方式不变. 用户权限详情移除 `global` 字段.
 - 用 `uow.Create(new CreateUserRequest { ... })` 创建用户, 用 `IUser.AssignRoles` / `IUser.AssignOrgs` 替换角色或组织. 移除 `UserRoleChangeRequest`. `IUser` 和 `User` 的 `RoleIds` / `OrgCodes` 为 `IReadOnlyList<string>`. 将原来的直接改集合或 `AddOrg` 调用改为 `user.AssignOrgs(user.OrgCodes.Append(code))`, 清空传 `[]`. 实体按用户租户校验关系, BSON 数组和 GraphQL 列表形状不变. 新增子组织会继承父组织的成员, 已有组织不回填. 同批导入按层级处理, 按输入顺序返回. 手机号/邮箱使用同租户部分唯一索引, 升级前完成[联系方式和消息投递升级检查](#联系方式和消息投递升级检查).
 - [组织管理](frontend_libs/geex-module-schematics/files/extensions/identity/pages/org/list.page.ts)通过弹窗的回车或保存按钮提交一次. 服务端确认后弹窗关闭, 列表刷新并同步组织和用户缓存. 若出现缓存提示, 点击"重新刷新缓存"即可更新选择器数据. 已安装模块需同步弹窗/列表及中英文词典.
-- 角色和消息正文新增内部持久化字段 `Revision`. 存量记录首次发生受保护的写入时生成版本, 无需手工回填. 当用户增加角色或消息新增投递时, 工作单元应在同一事务内检查对应角色或正文的版本. 若并发删除导致冲突, 则调用方应在新工作单元内重新读取并确认目标.
+- 用户/角色/组织/消息正文通过 `revision` 暴露持久化版本. 编辑时回传原版本. .NET 调用方同步传 `Revision`, 如 `UpdateOrgRequest.New(org.Id, org.Revision, name: "研发")`. 存量记录首次发生受保护的写入时生成版本, 无需手工回填. 当用户增加角色或消息新增投递时, 工作单元应在同一事务内检查对应角色或正文的版本. 若并发删除导致冲突, 则调用方应在新工作单元内重新读取并确认目标.
+- 调用 `setRoleDefault` 时, 回传目标 `roleId`/`revision` 和角色列表同时查询的租户 `defaultRoleRevision`. 创建默认角色或编辑 `isDefault` 时同样回传默认选择的版本. 角色授权另用 `permissionRevision`. 组织转移先以 `PreviewOrganizationMemberTransferRequest.UserIds` 预览, 再以原组织 ID/编码及 `TransferOrganizationMembersRequest.Members` 逐一提交预览返回的 `userId` 和 `revision` 组成的 `RevisionTarget`. 当任一成员已变化时, 本次确认应整体失效. 同意刷新后重新读取组织和候选成员, 重新选择并预览.
 - 升级前先完成[身份与租户检查](#身份与租户升级检查)及[角色编码升级检查](#角色编码升级检查). 创建角色改用 `uow.Create`. 管理端创建时可单独填写编码, 留空取名称. 列表和编辑页展示已存编码, 改名保留编码. 创建/编辑/复制新角色时, 角色名称和编码都必须包含非空白字符. 编辑时省略的字段保留原值. 存量数据不自动改写, 若名称或编码为空白, 请在下次保存时一并修正. 新增 `IRbacEnforcer.ReadRoleGrants` 提供当前工作单元内的角色直接授权和版本. 当替换已有角色的授权时, 客户端应将 `rolePermissionPreview.permissionRevision` 原样传给 `authorize` 或 `updateRole` 的 `request.permissionRevision`. 若预览后角色版本/原授权/可分配范围已变化, 则服务端应返回 409. 当操作人确认刷新后, 编辑页应重新读取角色和可分配权限. 重新编辑后再预览并确认. 新建角色和仅改名无需该字段. 当角色表单同时保存授权时, 在创建或编辑输入的 `allowedPermissions` 中提交权限, 省略表示保持原授权. 内置角色允许调整授权/成员/默认角色. 复制权限到现有角色需要复制与授权权限, 复制为新角色还需要创建权限.
 - GraphQL 沿用 `createTenant`. 将 `allowedPermissions` 从 `initialization` 移至请求顶层. 使用 `uow.Create(CreateTenantRequest)` 创建含静态 `admin` 和 `user` 的租户, 同时初始化管理员和组织时使用 `uow.Request(new ProvisionTenantRequest(tenant, initialization))`. 创建租户及保存权限上限需要支持事务的 MongoDB. 自定义 `ITenant` 实现需提供 `IRevisioned.Revision` 和可空的 `string[]? PermissionLimit`. 未配置的存量租户保留 `null`, 空数组会关闭所有受控业务权限.
 - 宿主通过 `tenantPermissionOptions` 读取[租户权限上限](https://docs.geexcode.com/docs/main/advanced/extensions/multi-tenant#permission-limit). 在 `editTenant` 的 `permissionLimit` 中提交版本和勾选项, 省略时保留原配置. 存量租户无需批量回填. 取消勾选将从所有用户和角色撤销权限, 重开时只追加给 `admin`. 已保存上限的租户需单独开放新增权限.
@@ -79,12 +80,12 @@ v11 完整项目模板随仓库提供后端/数据访问/GraphQL/授权/管理�
 - 角色编辑器通过 `roleAssignablePermissions` 读取可分配项. 模板与 Platform 已移除 `AppPermissions` 设置, 数据库旧值保留且不参与读取. 请按目标宿主 Schema 重新生成客户端.
 - 将挂接时的实体校验迁移到 `SaveChanges`. 工作单元异步调用 `IEntity.Validate` 检查最终状态. 即时业务限制放在构造函数或实体方法中. 使用接口挂接实体时, 创建事件按 `Entity<T>` 的实体类型订阅.
 - 单项删除调用实体的 `DeleteAsync`, 批量入口采用 `IHasDeleteMutation<T>` 或 `uow.DeleteAsync<T>(ids)`. 若选择中有缺失或不可见记录, 则服务端应拒绝整批操作. 附件和审计日志删除统一传入 `ids`. 需要多文档原子性时使用支持事务的 MongoDB.
-- 消息正文和投递均按 `TenantCode` 过滤. 空编码归宿主. 若历史记录实际属于业务租户, 则升级前应核实并补齐正文和投递的租户编码. 调用 `Message.DeleteAsync` 时会一并清理投递. 同一消息与收件人只保留一条投递. 升级前按[投递检查](#联系方式和消息投递升级检查)消歧. 并发首投沿用已提交的已读状态, 主动重发将原投递置为未读.
+- 消息正文和投递均按 `TenantCode` 过滤. 空编码归宿主. 若历史记录实际属于业务租户, 则升级前应核实并补齐正文和投递的租户编码. 调用 `Message.DeleteAsync` 时会一并清理投递. 同一消息与收件人只保留一条投递. 升级前按[投递检查](#联系方式和消息投递升级检查)消歧. 并发首投沿用已提交的已读状态, 主动重发将原投递置为未读并更新 `Generation`. 编辑正文传 `{ id, revision }` 和变更字段. 发送/删除沿用管理列表原始 `messageId` 与 `revision`, .NET 的 `SendNotificationMessageRequest` 同样传 `Revision`. 创建后另行投递前先读取已提交版本. 若过期, 则服务端应拒绝操作. 刷新后重新核实正文和收件人.
 - [支付与退款](frontend_libs/geex-extensions-payments/README.md)的渠道明确拒绝返回 `Failed` 记录. 退款同步改用 `syncPaymentRefund(row.refundRequestNo, row.id)`. 收到未知结果时沿用原号核实. 服务端在同一工作单元同步退款后, 同号同参数重试可读到本次同步结果. 若目标支付单有未提交变更, 则服务端应在占额前拒绝新退款申请. 调用方可在事务提交后用被拒绝的请求号重试. 显式事务需由最外层完成提交. 若不同号的申请竞争同一支付版本, 则后提交的申请返回 409, 不调用退款渠道. 重新查询可退余额后由操作人填写金额.
 - [任务执行历史](framework_modules/Geex.Extensions.BackgroundJob/README.md#查询状态和执行历史)通过 `jobState` 的 `items.executionHistories` 查询.
 
 - 自定义模块的选项类由 `GeexModuleOptions<TModule>` 改为继承 `GeexModuleOptions` 并提供公开无参构造. 在 `GeexModule<TModule, TModuleOptions>` 中指定选项类型, 通过 `BindSection` 指定配置节, 默认使用选项类型名. 将服务注册移入 `ConfigureModuleServices`, 自定义初始化钩子通过 `IsModuleEnabled` 判断是否执行. 备份定时开关迁移到 `BackupsModuleOptions.AutomaticEnabled`. [模块配置](https://docs.geexcode.com/docs/main/advanced/extensions/intro#module-activation)
-- 使用[实体审批](framework_modules/Geex.Extensions.ApprovalFlows/README.md)时, 分别为上报/审批/撤回/反审批声明权限. 客户端改用 `approveStatus` 和 `submittable`, 四个操作的 `ids` 变量类型统一为 `[String!]!`, 按实际 Schema 重新生成客户端.
+- 使用[实体审批](framework_modules/Geex.Extensions.ApprovalFlows/README.md)时, 分别为上报/审批/撤回/反审批声明权限. 客户端改用 `approveStatus` 和 `submittable`, 实体实现 `IRevisioned`, 四个操作统一回传选中行的 `targets: [RevisionTargetInput!]!` (`id` 和 `revision`). 发起关联版本化实体的流程时还需传 `associatedEntityRevision`. 按实际 Schema 重新生成客户端.
 
 - 管理端使用[标准页面布局](frontend_libs/geex-angular/README.md#standard-pages-in-v11). 将 `#headerExtra` 中的页面操作移入 `#headerAction`, 移除 `filtersInHeader`, 将 `toolbar` 按作用范围拆为 `selectedActions` 和 `tableActions`. 内置模块和新生成页面已使用这些入口. 已安装的宿主需同步更新布局和模板.
 - 路由列表按 `loadPage(params)` 查询完整的 `items` 和 `totalCount`. 使用 `errorPolicy: "none"` 并保留查询异常. 组件弹窗使用 `configureForm`, 模板表单使用 `mutation.openForm`. 角色编辑页按路径 ID 打开, 记录名由详情提供.
@@ -109,7 +110,7 @@ v11 完整项目模板随仓库提供后端/数据访问/GraphQL/授权/管理�
 
 ### 联系方式和消息投递升级检查
 
-管理端通过 `geex.messaging.unreadMessages()` 读取共享列表. 自定义收件页通过 `markMessagesRead(ids, userId)` 标记已读, 通过 `loadUnreadMessages()` 刷新. 两个入口统一处理通知与回执的先后顺序. 若 `unreadRefreshFailed()` 为真, 则页面应保留列表并展示刷新入口. 升级时将直接修改未读信号的代码改用上述两个入口.
+`readMessages` 和 `unreadMessages` 现在分页返回 `ReceivedMessage`. 管理端通过 `geex.messaging.unreadMessages()` 读取快照. 从每条选中项取 `receipt { id generation }` 组成 `receipts`, 用 `markMessagesRead(receipts, userId)` 或 `MarkMessagesReadRequest.Receipts` 提交. `receipt.id` 属于个人投递, 与正文 ID 分开. 多条已读需 MongoDB 事务. 首次投递及存量未写代次的记录返回空串, 无需回填. 同步升级写入端, 避免旧版重发漏记代次. 撤回后重建更换投递 ID, 原记录重发更新代次. 若任一投递不匹配, 则刷新后重新选择. 若 `unreadRefreshFailed()` 为真, 则页面应保留快照并提供 `loadUnreadMessages()` 重试.
 
 在启用 V11 前暂停相关写入. 在每个目标库运行以下只读检查. `TenantCode` 缺失/`null`/空串先按宿主一起查重. 投递按租户/消息 ID/收件人 ID 查重.
 

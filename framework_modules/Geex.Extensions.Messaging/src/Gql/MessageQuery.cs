@@ -4,7 +4,9 @@ using Geex.Extensions.Messaging.Core.Entities;
 using Geex.Extensions.Messaging.Requests;
 using Geex.Gql.Types;
 using Geex.Extensions.Messaging.Core;
+using HotChocolate.Resolvers;
 using HotChocolate.Types;
+using HotChocolate.Types.Pagination;
 
 namespace Geex.Extensions.Messaging.Gql
 {
@@ -24,10 +26,10 @@ namespace Geex.Extensions.Messaging.Gql
                 x.Field(y => y.Title);
                 x.Field(y => y.CreatedOn);
             });
-            descriptor.Field(x => x.UnreadMessages())
-                .UseOffsetPaging<ObjectType<Message>>();
-            descriptor.Field(x => x.ReadMessages())
-                .UseOffsetPaging<ObjectType<Message>>();
+            descriptor.Field(x => x.UnreadMessages(default!))
+                .UseOffsetPaging<ObjectType<ReceivedMessage>>();
+            descriptor.Field(x => x.ReadMessages(default!))
+                .UseOffsetPaging<ObjectType<ReceivedMessage>>();
             base.Configure(descriptor);
         }
         private readonly IUnitOfWork _uow;
@@ -42,14 +44,18 @@ namespace Geex.Extensions.Messaging.Gql
             return await _uow.ManageableMessages();
         }
 
-        public async Task<IQueryable<Message>> UnreadMessages()
-        {
-            return await _uow.Request(new GetUnreadMessagesRequest());
-        }
+        public async Task<CollectionSegment<ReceivedMessage>> UnreadMessages(IResolverContext context)
+            => await Page(await _uow.Request(new GetUnreadMessagesRequest()), context);
 
-        public async Task<IQueryable<Message>> ReadMessages()
+        public async Task<CollectionSegment<ReceivedMessage>> ReadMessages(IResolverContext context)
+            => await Page(await _uow.Request(new GetReadMessagesRequest()), context);
+
+        private static async Task<CollectionSegment<ReceivedMessage>> Page(MessageInbox inbox, IResolverContext context)
         {
-            return await _uow.Request(new GetReadMessagesRequest());
+            var page = await inbox.Messages.ApplyOffsetPaginationAsync(context, cancellationToken: context.RequestAborted);
+            var items = page.Items.Select(message => new ReceivedMessage(message.Id, message.Title, message.MessageType,
+                message.Severity, message.CreatedOn, message.Meta, message.FromUserId, inbox.Receipts[message.Id])).ToList();
+            return new CollectionSegment<ReceivedMessage>(items, page.Info, page.GetTotalCountAsync);
         }
     }
 }

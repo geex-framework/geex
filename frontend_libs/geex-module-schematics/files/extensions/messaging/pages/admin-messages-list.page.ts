@@ -1,9 +1,9 @@
-import { computed, Component, TemplateRef, viewChild } from "@angular/core";
+import { computed, Component, signal, TemplateRef, viewChild } from "@angular/core";
 import { Validators } from "@angular/forms";
 import type { STColumn } from "@delon/abc/st";
-import { changedFields, geex, ListPageLayoutComponent, RoutedListComponent, type RouteParamsMappings } from "@geexcode/geex-angular";
+import { changedFields, geex, GeexEditConflict, ListPageLayoutComponent, RoutedListComponent, type RouteParamsMappings } from "@geexcode/geex-angular";
 import { SharedModule } from "@/shared/shared.module";
-import type { MessagingMessage } from "@geexcode/geex-extensions-messaging";
+import type { ManagedMessage } from "@geexcode/geex-extensions-messaging";
 
 type Params = {
   pi: number;
@@ -16,7 +16,7 @@ type Params = {
   imports: [SharedModule, ListPageLayoutComponent],
   templateUrl: "./admin-messages-list.page.html",
 })
-export class MessagingAdminListPage extends RoutedListComponent<Params, MessagingMessage> {
+export class MessagingAdminListPage extends RoutedListComponent<Params, ManagedMessage> {
   override routeParamsMappings: RouteParamsMappings<Params> = {
     pi: { position: "queryParams", default: 1 },
     ps: { position: "queryParams", default: 10 },
@@ -36,7 +36,7 @@ export class MessagingAdminListPage extends RoutedListComponent<Params, Messagin
     userIds: [[] as string[], [Validators.required, Validators.minLength(1)]],
   });
 
-  readonly columns = computed<STColumn<MessagingMessage>[]>(() => [
+  readonly columns = computed<STColumn<ManagedMessage>[]>(() => [
     { title: this.I18N.Messaging.columnText, index: "title", width: 300, fixed: "left" },
     { title: this.I18N.Messaging.columnType, index: "messageType", width: 148, className: "text-center" },
     { title: this.I18N.Messaging.columnSeverity, index: "severity", width: 108, className: "text-center" },
@@ -72,6 +72,7 @@ export class MessagingAdminListPage extends RoutedListComponent<Params, Messagin
       nzTitle: this.I18N.Messaging.createModalTitle,
       nzContent: this.createTpl(),
       form: this.createForm,
+      afterSuccess: () => this.refresh(),
       submit: async () => {
         const { text, severity } = this.createForm.getRawValue();
         const created = await this.mutation.run(
@@ -79,69 +80,106 @@ export class MessagingAdminListPage extends RoutedListComponent<Params, Messagin
         );
         if (!created) return false;
         this.msgSrv.success(this.I18N.Messaging.createSuccess);
-        await this.refresh();
         return true;
       },
     });
   }
 
-  openEdit(item: MessagingMessage): void {
-    const original = {
-      text: item.title?.trim() ?? "",
-      severity: (item.severity ?? "Info") as (typeof this.severityOptions)[number],
-    };
+  readonly sending = signal<ManagedMessage | undefined>(undefined);
+  private readonly review = new GeexEditConflict();
+
+  private reviewMessage(item: ManagedMessage, apply: (fresh: ManagedMessage) => void) {
+    const rows = this.data();
+    return this.review.reject(item, {
+      current: () => this.data() === rows,
+      confirm: () => this.mutation.confirmRefresh(),
+      read: async () => {
+        const { items, totalCount } = await geex.messaging.loadMessages({ id: item.id, take: 1 });
+        const [fresh] = items;
+        if (totalCount !== 1 || items.length !== 1 || fresh?.id !== item.id ||
+            typeof fresh.revision !== "string" || typeof fresh.title !== "string") {
+          this.msgSrv.error(this.I18N.Geex.editLoadFailed);
+          return;
+        }
+        return fresh;
+      },
+      apply: fresh => {
+        this.data.set(rows.map(row => row.id === fresh.id ? fresh : row));
+        apply(fresh);
+      },
+    });
+  }
+
+  openEdit(item: ManagedMessage): void {
+    this.review.reset();
+    const fields = (message: ManagedMessage) => ({
+      text: message.title?.trim() ?? "",
+      severity: (message.severity ?? "Info") as (typeof this.severityOptions)[number],
+    });
+    let original = fields(item);
     this.createForm.reset(original);
     this.mutation.openForm({
       nzTitle: this.I18N.Messaging.editModalTitle,
       nzContent: this.createTpl(),
       form: this.createForm,
+      afterSuccess: () => this.refresh(),
       submit: async () => {
         const { text, severity } = this.createForm.getRawValue();
+        if (this.review.has(item)) return this.review.retry(item);
         const changes = changedFields(original, { text: text.trim(), severity });
         if (!Object.keys(changes).length) {
           this.msgSrv.info(this.I18N.Geex.editDraft.noChanges);
           return false;
         }
-        if (!(await this.mutation.run(() => geex.messaging.editMessage({ id: item.id, ...changes }), ok => ok === true))) return false;
+        const saved = await this.mutation.run(
+          () => geex.messaging.editMessage({ id: item.id, revision: item.revision, ...changes }), ok => ok === true,
+        );
+        if (!saved) {
+          if (!this.mutation.conflicted) return false;
+          return this.reviewMessage(item, fresh => {
+            item = fresh;
+            original = fields(item);
+            this.createForm.reset(original);
+          });
+        }
         this.msgSrv.success(this.I18N.Messaging.editSuccess);
-        await this.refresh();
         return true;
       },
     });
   }
 
-  openSend(item: MessagingMessage): void {
+  openSend(item: ManagedMessage): void {
+    this.review.reset();
+    this.sending.set(item);
     this.sendForm.reset({ userIds: [] });
-    let needsReview = false;
     this.mutation.openForm({
       nzTitle: this.I18N.Messaging.sendModalTitle,
       nzContent: this.sendTpl(),
       form: this.sendForm,
       nzOkText: this.I18N.Messaging.send,
+      afterSuccess: () => this.refresh(),
       submit: async () => {
+        if (this.review.has(item)) return this.review.retry(item);
         const toUserIds = this.sendForm.getRawValue().userIds.filter(Boolean);
-        if (!toUserIds.length) {
-          return false;
+        if (!toUserIds.length) return false;
+        const sent = await this.mutation.run(
+          () => geex.messaging.sendMessage({ messageId: item.id, revision: item.revision, toUserIds }), ok => ok === true,
+        );
+        if (sent) {
+          this.msgSrv.success(this.I18N.Messaging.sendSuccess);
+          return true;
         }
-        if (!needsReview) {
-          const sent = await this.mutation.run(() => geex.messaging.sendMessage({ messageId: item.id, toUserIds }), ok => ok === true);
-          if (sent) {
-            this.msgSrv.success(this.I18N.Messaging.sendSuccess);
-            return true;
-          }
-          needsReview = this.mutation.conflicted;
-        }
-        if (needsReview && await this.mutation.confirmRefresh(this.I18N.Geex.mutation.selectionChanged)) {
-          await this.refresh();
+        if (!this.mutation.conflicted) return false;
+        return this.reviewMessage(item, fresh => {
+          item = fresh;
+          this.sending.set(fresh);
           this.sendForm.reset({ userIds: [] });
-          needsReview = false;
-        }
-        return false;
+        });
       },
     });
   }
 
-  openRevoke(item: MessagingMessage): void {
+  openRevoke(item: ManagedMessage): void {
     this.revokeForm.reset({ userIds: [] });
     this.mutation.openForm({
       nzTitle: this.I18N.Messaging.revokeModalTitle,
@@ -160,8 +198,16 @@ export class MessagingAdminListPage extends RoutedListComponent<Params, Messagin
     });
   }
 
-  async remove(item: MessagingMessage): Promise<void> {
-    if (!(await this.mutation.run(() => geex.messaging.deleteMessage(item.id), ok => ok === true))) return;
+  async remove(item: ManagedMessage): Promise<void> {
+    const rows = this.data();
+    if (this.pageConflict.has(rows)) {
+      await this.pageConflict.retry(rows);
+      return;
+    }
+    if (!await this.mutation.run(() => geex.messaging.deleteMessage(item.id, item.revision), ok => ok === true)) {
+      if (this.mutation.conflicted) await this.rejectPage(rows);
+      return;
+    }
     this.msgSrv.success(this.I18N.Messaging.deleteSuccess);
     this.selection.clear();
     await this.refresh();

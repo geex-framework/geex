@@ -26,6 +26,7 @@
 </ng-template>
 
 <ng-template #sendTpl>
+  <p>{{ sending()?.title }}</p>
   <form nz-form [formGroup]="sendForm" nzLayout="vertical">
     <nz-form-item>
       <nz-form-label nzRequired>{{ I18N.Messaging.fieldUserIds }}</nz-form-label>

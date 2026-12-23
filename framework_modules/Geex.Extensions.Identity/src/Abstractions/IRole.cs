@@ -7,6 +7,7 @@ namespace Geex.Extensions.Identity
 {
     public interface IRole : IAuthRole
     {
+        new string Revision { get; }
         string Name { get; }
         string Code { get; }
         string? Description { get; set; }

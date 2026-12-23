@@ -72,7 +72,12 @@ export class GeexListSelection<T extends { id?: string } = any> {
       const complete = current.size === total;
       return rows
         .filter(row => !complete || current.has(this.key(row)))
-        .map(row => current.get(this.key(row)) ?? row);
+        .map(row => {
+          const key = this.key(row);
+          // Off-page checks establish membership only. Keep the version that belongs to the displayed values.
+          if (!this.visible().has(key) && "revision" in row) return row;
+          return current.get(key) ?? row;
+        });
     });
   }
 

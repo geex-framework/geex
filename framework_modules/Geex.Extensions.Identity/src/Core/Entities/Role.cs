@@ -20,7 +20,6 @@ namespace Geex.Extensions.Identity.Core.Entities
     /// </summary>
     public partial class Role : Entity<Role>, IRole
     {
-        [GraphQLIgnore]
         public string Revision { get; set; } = "";
 
         public string Name { get; private set; }
@@ -40,7 +39,7 @@ namespace Geex.Extensions.Identity.Core.Entities
             ValidatePermissions(request.AllowedPermissions);
             uow.Attach(this);
             if (request.AllowedPermissions.HasValue) SetLifecyclePermissions(request.AllowedPermissions.Value!);
-            if (request.IsDefault == true) MakeDefault();
+            if (request.IsDefault == true) SetReviewedDefault(true, request.DefaultRoleRevision);
         }
 
         public Role(string code) : this(code, code) { }
@@ -112,6 +111,13 @@ namespace Geex.Extensions.Identity.Core.Entities
 
         public void MakeDefault() => DefaultRoleSelection.Select(Uow, this, true);
 
+        internal void SetReviewedDefault(bool selected, string? revision)
+        {
+            if (revision == null)
+                throw new WriteConflictException(WriteConflictReason.RevisionChanged, "请先读取默认角色.");
+            DefaultRoleSelection.Select(Uow, this, selected, revision);
+        }
+
         public override async Task<long> DeleteAsync(CancellationToken cancellation = default)
         {
             if (IsStatic)
@@ -130,6 +136,7 @@ namespace Geex.Extensions.Identity.Core.Entities
         /// </summary>
         public void UpdateRole(UpdateRoleRequest request)
         {
+            this.RequireRevision(request.Revision);
             if (IsStatic && (request.Name.HasValue || request.Code.HasValue || request.IsEnabled.HasValue))
                 throw new BusinessException(GeexExceptionType.ValidationFailed, message: "系统内置角色不可改名/改码或启停.");
             EnsureIdentity(request.Code.HasValue ? request.Code.Value : Code, request.Name.HasValue ? request.Name.Value : Name);
@@ -142,8 +149,7 @@ namespace Geex.Extensions.Identity.Core.Entities
             if (request.Name.HasValue) Name = request.Name.Value!;
             if (request.Code.HasValue) Code = request.Code.Value!;
             if (request.Description.HasValue) Description = request.Description.Value;
-            if (request.IsDefault is { HasValue: true, Value: true }) MakeDefault();
-            else if (request.IsDefault.HasValue) DefaultRoleSelection.Select(Uow, this, false);
+            if (request.IsDefault.HasValue) SetReviewedDefault(request.IsDefault.Value == true, request.DefaultRoleRevision);
             if (request.IsEnabled is { HasValue: true, Value: bool isEnabled }) IsEnabled = isEnabled;
         }
 

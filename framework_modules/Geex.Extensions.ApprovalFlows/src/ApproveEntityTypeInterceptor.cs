@@ -66,7 +66,7 @@ namespace Geex.Extensions.ApprovalFlows
                 var methods = mutationExtType
                     .GetMethods()
                     .Where(m => m.GetParameters() is { Length: 3 } parameters
-                                && parameters[0].ParameterType == typeof(string[])
+                                && parameters[0].ParameterType == typeof(RevisionTarget[])
                                 && parameters[2].ParameterType == typeof(IUnitOfWork))
                     .ToList();
                 foreach (var method in methods)
@@ -84,12 +84,12 @@ namespace Geex.Extensions.ApprovalFlows
                         {
                             var instance = context.Service(implementation);
                             return await (capturedMethod.Invoke(instance, [
-                                context.ArgumentValue<string[]>("ids"), context.ArgumentValue<string>("remark"),
+                                context.ArgumentValue<RevisionTarget[]>("targets"), context.ArgumentValue<string>("remark"),
                                 context.Service<IUnitOfWork>()
                             ]) as Task<bool>);
                         };
                     fieldDefinition.Arguments.Clear();
-                    fieldDefinition.Arguments.Add(new InputFieldDefinition("ids", type: TypeReference.Parse("[String!]!")));
+                    fieldDefinition.Arguments.Add(new InputFieldDefinition("targets", type: TypeReference.Parse("[RevisionTargetInput!]!")));
                     fieldDefinition.Arguments.Add(new InputFieldDefinition("remark", type: TypeReference.Parse("String")));
                     fieldDefinition.ContextData[GeexTypeInterceptor.RootFieldDeclaringTypeKey] = implementation;
                 }

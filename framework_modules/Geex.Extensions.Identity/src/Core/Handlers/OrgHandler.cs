@@ -182,7 +182,7 @@ namespace Geex.Extensions.Identity.Core.Handlers
                     throw new BusinessException(GeexExceptionType.ValidationFailed, message: $"组织编码 {code} 重复, 请先核对组织.");
                 if (matches.SingleOrDefault() is { } existing)
                 {
-                    existing.UpdateOrg(UpdateOrgRequest.New(existing.Id, item.Name, code, item.OrgType));
+                    existing.UpdateOrg(UpdateOrgRequest.New(existing.Id, existing.Revision, item.Name, code, item.OrgType));
                     result[index] = existing;
                 }
                 else

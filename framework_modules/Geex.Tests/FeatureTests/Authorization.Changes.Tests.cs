@@ -40,15 +40,16 @@ public class AuthorizationChangesTests(TestApplicationFactory factory) : TestsBa
         var original = new[] { QueryUsers.Value, QueryRoles.Value };
         var (preview, _) = await client.PostGqlRequest(Preview, new { roleId = id, allowedPermissions = original });
         var revision = (string?)preview["data"]!["rolePermissionPreview"]!["permissionRevision"];
+        var roleRevision = await client.ReadIdentityRevision("roles", id);
         var latest = new[] { QueryUsers.Value, third.Value };
         var winner = "winner_" + ObjectId.GenerateNewId();
         const string update = "mutation($request: UpdateRoleRequest!) { updateRole(request: $request) { id } }";
-        await client.PostGqlRequest(update, new { request = new { id, name = winner, permissionRevision = revision, allowedPermissions = latest } });
+        await client.PostGqlRequest(update, new { request = new { id, revision = roleRevision, name = winner, permissionRevision = revision, allowedPermissions = latest } });
 
         async Task<HttpStatusCode> Confirm(string? basis, string[] permissions)
         {
             var request = rename
-                ? JsonSerializer.SerializeToNode(new { id, name = "Reviewed", allowedPermissions = permissions })
+                ? JsonSerializer.SerializeToNode(new { id, revision = roleRevision, name = "Reviewed", allowedPermissions = permissions })
                 : JsonSerializer.SerializeToNode(new { target = id, authorizeTargetType = "Role", allowedPermissions = permissions });
             if (basis != null) request!["permissionRevision"] = basis;
             var query = rename ? update : "mutation($request: AuthorizeRequest!) { authorize(request: $request) }";
@@ -68,6 +69,7 @@ public class AuthorizationChangesTests(TestApplicationFactory factory) : TestsBa
         (await Confirm(null, original)).ShouldNotBe(HttpStatusCode.OK);
         (await Confirm(revision, original)).ShouldBe(HttpStatusCode.Conflict);
         Verify(winner, latest);
+        roleRevision = await client.ReadIdentityRevision("roles", id);
         var reviewed = latest.Append(QueryRoles.Value).ToArray();
         var (fresh, _) = await client.PostGqlRequest(Preview, new { roleId = id, allowedPermissions = reviewed });
         (await Confirm((string?)fresh["data"]!["rolePermissionPreview"]!["permissionRevision"], reviewed)).ShouldBe(HttpStatusCode.OK);
@@ -456,9 +458,10 @@ public class AuthorizationChangesTests(TestApplicationFactory factory) : TestsBa
         }
         await Authorize(id, "Role", QueryRoles);
         using var admin = SuperAdminClient;
+        var revision = await admin.ReadIdentityRevision("roles", id);
         var mutation = patch == "delete"
             ? $$"""mutation { deleteRole(ids: ["{{ordinary}}", "{{id}}"]) }"""
-            : $$"""mutation { updateRole(request: {id: "{{id}}", {{patch}} }) { id } }""";
+            : $$"""mutation { updateRole(request: {id: "{{id}}", revision: "{{revision}}", {{patch}} }) { id } }""";
         var (result, _) = await admin.PostGqlRequest(mutation, ignoreError: true);
         using var read = RootService.CreateScope();
         var saved = read.ServiceProvider.GetRequiredService<IUnitOfWork>().Query<Role>()
@@ -554,19 +557,19 @@ public class AuthorizationChangesTests(TestApplicationFactory factory) : TestsBa
         await Denied($$"""deleteUser(ids: ["{{userId}}"])""");
         await Denied($$"""deleteRole(ids: ["{{roleId}}"])""");
         await Denied("""deleteOrg(ids: ["org"], expectedIds: ["org"])""");
-        await Denied("""updateOrg(request: { id: "org", name: "changed" }) { id }""");
-        await Denied($$"""updateRole(request: { id: "{{roleId}}", name: "changed" }) { id }""");
+        await Denied("""updateOrg(request: { id: "org", revision: "old", name: "changed" }) { id }""");
+        await Denied($$"""updateRole(request: { id: "{{roleId}}", revision: "old", name: "changed" }) { id }""");
         await Denied($$"""assignRoles(request: { roles: ["admin"], userIds: ["{{userId}}"] })""");
         await Denied($$"""assignOrgs(request: { userOrgsMap: [{ userId: "{{userId}}", organizations: [{ id: "original", code: "root" }] }] })""");
         await Denied($$"""copyRole(request: { fromRoleCode: "{{username}}", toRoleCode: "copied" }) { id }""");
-        await Denied($$"""setRoleDefault(request: { roleId: "{{roleId}}" })""");
+        await Denied($$"""setRoleDefault(request: { roleId: "{{roleId}}", revision: "old", defaultRoleRevision: "old" })""");
         await Denied($$"""resetUserPassword(request: { userId: "{{userId}}", password: "denied" }) { id }""");
         await Denied("""importOrg(request: { orgItems: [{ code: "imported", name: "imported" }] }) { id }""");
         await Denied("""moveOrg(request: { id: "org", newParentOrgCode: "root" })""");
         await Denied("fixUserOrg");
         await Denied("""setTenantAvailability(request: { code: "default", isEnabled: false })""");
         await Denied($$"""changeOrganizationMembers(request: { organization: { id: "original", code: "root" }, userIds: ["{{userId}}"], add: true })""");
-        await Denied($$"""transferOrganizationMembers(request: { sourceOrgId: "a", targetOrgId: "b", sourceOrgCode: "root", targetOrgCode: "target", userIds: ["{{userId}}"] })""");
+        await Denied($$"""transferOrganizationMembers(request: { sourceOrgId: "a", targetOrgId: "b", sourceOrgCode: "root", targetOrgCode: "target", members: [{ id: "{{userId}}", revision: "old" }] })""");
     }
 
     [Fact]
@@ -676,12 +679,12 @@ public class AuthorizationChangesTests(TestApplicationFactory factory) : TestsBa
         }
 
         await AssertAccess(true);
-        const string update = "mutation($id: String!, $enabled: Boolean!) { updateRole(request: { id: $id, isEnabled: $enabled }) { id } }";
-        await admin.PostGqlRequest(update, new { id = roleId, enabled = false });
+        const string update = "mutation($id: String!, $revision: String!, $enabled: Boolean!) { updateRole(request: { id: $id, revision: $revision, isEnabled: $enabled }) { id } }";
+        await admin.PostGqlRequest(update, new { id = roleId, revision = await admin.ReadIdentityRevision("roles", roleId), enabled = false });
         await AssertAccess(false);
         ScopedService.GetRequiredService<CasbinPolicyCache>().Reload();
         await AssertAccess(false);
-        await admin.PostGqlRequest(update, new { id = roleId, enabled = true });
+        await admin.PostGqlRequest(update, new { id = roleId, revision = await admin.ReadIdentityRevision("roles", roleId), enabled = true });
         await AssertAccess(true);
     }
 
@@ -759,8 +762,8 @@ public class AuthorizationChangesTests(TestApplicationFactory factory) : TestsBa
         const string delete = "mutation($id: String!) { deleteRole(ids: [$id]) }";
         var (blocked, _) = await admin.PostGqlRequest(delete, new { id = roleId }, ignoreError: true);
         blocked["errors"].ShouldNotBeNull();
-        await admin.PostGqlRequest("mutation($id: String!) { editUser(request: { id: $id, roleIds: [] }) { id } }",
-            new { id = userId });
+        await admin.PostGqlRequest("mutation($id: String!, $revision: String!) { editUser(request: { id: $id, revision: $revision, roleIds: [] }) { id } }",
+            new { id = userId, revision = await admin.ReadIdentityRevision("users", userId) });
         var (removed, _) = await admin.PostGqlRequest(delete, new { id = roleId });
         removed["data"]!["deleteRole"]!.GetValue<bool>().ShouldBeTrue();
         using var read = RootService.CreateScope();
@@ -773,14 +776,14 @@ public class AuthorizationChangesTests(TestApplicationFactory factory) : TestsBa
 
     [Theory]
     [InlineData("query { orgs(take: 1) { totalCount } }")]
-    [InlineData("mutation { updateOrg(request: { id: \"ID\", name: \"other\" }) { id } }")]
+    [InlineData("mutation { updateOrg(request: { id: \"ID\", revision: \"old\", name: \"other\" }) { id } }")]
     [InlineData("mutation { moveOrg(request: { id: \"ID\", newParentOrgCode: \"\" }) }")]
     [InlineData("mutation { importOrg(request: { orgItems: [] }) { id } }")]
     [InlineData("query { orgDeletionScope(ids: [\"ID\"]) }")]
     [InlineData("mutation { deleteOrg(ids: [\"ID\"], expectedIds: [\"ID\"]) }")]
-    [InlineData("mutation { updateRole(request: { id: \"ROLE\", name: \"other\" }) { id } }")]
+    [InlineData("mutation { updateRole(request: { id: \"ROLE\", revision: \"old\", name: \"other\" }) { id } }")]
     [InlineData("mutation { deleteRole(ids: [\"ID\"]) }")]
-    [InlineData("mutation { setRoleDefault(request: { roleId: \"ROLE\" }) }")]
+    [InlineData("mutation { setRoleDefault(request: { roleId: \"ROLE\", revision: \"old\", defaultRoleRevision: \"old\" }) }")]
     [InlineData("mutation { copyRole(request: { fromRoleCode: \"NAME\", toRoleCode: \"target\" }) { id } }")]
     [InlineData("mutation { assignRoles(request: { userIds: [\"ID\"], roles: [] }) }")]
     [InlineData("mutation { assignOrgs(request: { userOrgsMap: [{ userId: \"ID\", organizations: [] }] }) }")]
@@ -808,9 +811,11 @@ public class AuthorizationChangesTests(TestApplicationFactory factory) : TestsBa
     {
         var (id, editor, username) = await CreateMember();
         var code = "default" + ObjectId.GenerateNewId();
+        var revision = await SuperAdminClient.ReadIdentityRevision("roles", id);
+        var current = await SuperAdminClient.ReadDefaultRoleRevision();
         var operation = create
-            ? $$"""mutation { createRole(request: { roleCode: "{{code}}", roleName: "{{code}}", isDefault: true }) { id isDefault } }"""
-            : $$"""mutation { updateRole(request: { id: "{{id}}", isDefault: false }) { id isDefault } }""";
+            ? $$"""mutation { createRole(request: { roleCode: "{{code}}", roleName: "{{code}}", isDefault: true, defaultRoleRevision: "{{current}}" }) { id isDefault } }"""
+            : $$"""mutation { updateRole(request: { id: "{{id}}", revision: "{{revision}}", isDefault: false, defaultRoleRevision: "{{current}}" }) { id isDefault } }""";
         var basic = create ? IdentityPermission.RolePermission.Create : IdentityPermission.RolePermission.Edit;
         await Authorize(editor, "User", basic);
         using var member = UserClient(username);
@@ -914,11 +919,11 @@ public class AuthorizationChangesTests(TestApplicationFactory factory) : TestsBa
         await Authorize(editor, "User", IdentityPermission.UserPermission.Edit);
         using var member = UserClient(username);
         const string edit = "mutation($request: EditUserRequest!) { editUser(request: $request) { id } }";
-        await member.PostGqlRequest(edit, new { request = new { id = target, nickname = "可编辑" } });
+        await member.PostGqlRequest(edit, new { request = new { id = target, revision = await SuperAdminClient.ReadIdentityRevision("users", target), nickname = "可编辑" } });
         foreach (var request in new object[] {
-            new { id = target, roleIds = Array.Empty<string>() },
-            new { id = target, organizations = Array.Empty<object>() },
-            new { id = GeexConstants.SuperAdminId, nickname = "不可见" }
+            new { id = target, revision = await SuperAdminClient.ReadIdentityRevision("users", target), roleIds = Array.Empty<string>() },
+            new { id = target, revision = await SuperAdminClient.ReadIdentityRevision("users", target), organizations = Array.Empty<object>() },
+            new { id = GeexConstants.SuperAdminId, revision = "hidden", nickname = "不可见" }
         })
         {
             var (rejected, _) = await member.PostGqlRequest(edit, new { request }, ignoreError: true);
@@ -1200,7 +1205,7 @@ public class AuthorizationChangesTests(TestApplicationFactory factory) : TestsBa
         {
             input = create
                 ? (object)new { roleCode = updated, roleName = updated, allowedPermissions }
-                : new { id = roleId, name = updated, permissionRevision = await GrantRevision(reviewer, roleId), allowedPermissions }
+                : new { id = roleId, revision = await reviewer.ReadIdentityRevision("roles", roleId), name = updated, permissionRevision = await GrantRevision(reviewer, roleId), allowedPermissions }
         };
         await Authorize(actor, "User", basic);
         using var client = UserClient(name);
@@ -1216,7 +1221,7 @@ public class AuthorizationChangesTests(TestApplicationFactory factory) : TestsBa
         }
         VerifyUnchanged();
         await Authorize(actor, "User", basic, AuthorizationPermission.Authorize);
-        var failed = mutation[..mutation.LastIndexOf('}')] + " stop: updateRole(request: { id: \"000000000000000000000000\", name: \"Missing\" }) { id } }";
+        var failed = mutation[..mutation.LastIndexOf('}')] + " stop: updateRole(request: { id: \"000000000000000000000000\", revision: \"missing\", name: \"Missing\" }) { id } }";
         using (var admin = SuperAdminClient)
         {
             var (result, _) = await admin.PostGqlRequest(failed, variables, ignoreError: true);
@@ -1244,13 +1249,13 @@ public class AuthorizationChangesTests(TestApplicationFactory factory) : TestsBa
               updateRole(request: $request) { id permissions }
             }
             """;
-        await client.PostGqlRequest(mutation, new { request = new { id, name = "Renamed" } });
+        await client.PostGqlRequest(mutation, new { request = new { id, revision = await client.ReadIdentityRevision("roles", id), name = "Renamed" } });
         enforcer.Enforce(id, QueryUsers).ShouldBeTrue();
         var (invalid, _) = await client.PostGqlRequest(mutation,
-            new { request = new { id, name = "Invalid", allowedPermissions = (string[]?)null } }, ignoreError: true);
+            new { request = new { id, revision = await client.ReadIdentityRevision("roles", id), name = "Invalid", allowedPermissions = (string[]?)null } }, ignoreError: true);
         invalid["errors"].ShouldNotBeNull();
         enforcer.Enforce(id, QueryUsers).ShouldBeTrue();
-        var (cleared, _) = await client.PostGqlRequest(mutation, new { request = new { id, permissionRevision = await GrantRevision(client, id), allowedPermissions = Array.Empty<string>() } });
+        var (cleared, _) = await client.PostGqlRequest(mutation, new { request = new { id, revision = await client.ReadIdentityRevision("roles", id), permissionRevision = await GrantRevision(client, id), allowedPermissions = Array.Empty<string>() } });
         cleared["data"]!["updateRole"]!["permissions"]!.AsArray().Count.ShouldBe(0);
         enforcer.Enforce(id, QueryUsers).ShouldBeFalse();
         using var read = RootService.CreateScope();
@@ -1355,7 +1360,7 @@ public class AuthorizationChangesTests(TestApplicationFactory factory) : TestsBa
             }
             """, new
         {
-            update = new { id = sourceId, permissionRevision = await GrantRevision(admin, sourceId), allowedPermissions = new[] { QueryRoles.Value } },
+            update = new { id = sourceId, revision = await admin.ReadIdentityRevision("roles", sourceId), permissionRevision = await GrantRevision(admin, sourceId), allowedPermissions = new[] { QueryRoles.Value } },
             copy = new { fromRoleCode = sourceCode, toRoleCode = targetCode }
         });
 
@@ -1394,7 +1399,7 @@ public class AuthorizationChangesTests(TestApplicationFactory factory) : TestsBa
             var source = work.Query<Role>().Single(r => r.Id == sourceId);
             source.UpdateRole(new UpdateRoleRequest
             {
-                Id = sourceId, PermissionRevision = work.GetEnforcer().ReadRoleGrants(sourceId).Revision, AllowedPermissions = clear ? new List<AppPermission>() : new List<AppPermission> { QueryRoles }
+                Id = sourceId, Revision = source.Revision, PermissionRevision = work.GetEnforcer().ReadRoleGrants(sourceId).Revision, AllowedPermissions = clear ? new List<AppPermission>() : new List<AppPermission> { QueryRoles }
             });
             if (saveBeforeCopy) await work.SaveChanges();
             var target = await work.Request(CopyRoleRequest.New(sourceCode, targetCode));

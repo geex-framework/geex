@@ -21,7 +21,7 @@ fragment ApprovalFlowNodeDetail on ApprovalFlowNode {
   approvalTime
   canEditForm
   canOperate
-  canReply
+  pendingConsultationId
   auditUser { id username nickname }
   formFields { key name type required options }
   formValues { key values }
@@ -214,8 +214,8 @@ mutation consultApprovalFlowNodeUsers($nodeId: String!, $userIds: [String!]!, $m
   consultApprovalFlowNodeUsers(nodeId: $nodeId, userIds: $userIds, message: $message) { id }
 }
 
-mutation replyApprovalFlowNode($nodeId: String!, $message: String!) {
-  replyApprovalFlowNode(nodeId: $nodeId, message: $message) { id }
+mutation replyApprovalFlowNode($nodeId: String!, $consultationId: String!, $message: String!) {
+  replyApprovalFlowNode(nodeId: $nodeId, consultationId: $consultationId, message: $message) { id }
 }
 
 mutation transferApprovalFlowNode($nodeId: String!, $userId: String!, $revision: String!) {

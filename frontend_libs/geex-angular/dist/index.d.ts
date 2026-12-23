@@ -188,15 +188,18 @@ declare class GeexMutation {
     private confirming;
     private readonly modal;
     confirmRefresh(content?: string): Promise<boolean>;
-    openForm({ form, submit, ...options }: Pick<ModalOptions, "nzTitle" | "nzContent" | "nzOkText" | "nzCancelText"> & {
+    openForm({ form, submit, afterSuccess, ...options }: Pick<ModalOptions, "nzTitle" | "nzContent" | "nzOkText" | "nzCancelText"> & {
         form?: AbstractControl;
         submit: () => Promise<boolean>;
+        /** Navigation and list invalidation must wait until the form guard is released. */
+        afterSuccess?: () => void | Promise<unknown>;
     }): ng_zorro_antd_modal.NzModalRef<any, any>;
     confirmBatch<T>(rows: ReadonlyArray<{
         id?: string;
     }>, document: TypedDocumentNode<T, {
         ids: string[];
     }>, confirmed: (data: NonNullable<Apollo.MutateResult<T>["data"]>, count: number) => boolean, title: string): Promise<boolean>;
+    confirmAction(title: string, action: () => Promise<boolean>): Promise<boolean>;
     private batchIds;
 }
 
@@ -930,6 +933,10 @@ declare class GeexListSelection<T extends {
     private collect;
 }
 
+type ReviewedRow = {
+    id: string;
+    revision: string;
+};
 type SortDirection = "ascend" | "descend";
 type ListSort = Record<string, SortDirection>[];
 declare class ListPageParams<T> {
@@ -948,6 +955,9 @@ declare abstract class RoutedListComponent<TParams extends ListPageParams<TDto>,
     readonly allSelected: _angular_core.Signal<boolean>;
     constructor();
     protected abstract loadPage(params: TParams): Promise<GeexListPage<TDto>>;
+    protected readonly pageConflict: GeexEditConflict;
+    /** Recover the rejected snapshot directly. A navigation result cannot confirm that a guarded list was read. */
+    protected rejectPage(rows: object): Promise<false>;
     /** Optional optimization for queries that can intersect the applied filters with a bounded set of IDs. */
     protected loadSelectedPage?(params: TParams, ids: string[]): Promise<GeexListPage<TDto>>;
     resolve(route: RouteParams): Promise<TParams>;
@@ -970,6 +980,11 @@ declare abstract class RoutedListComponent<TParams extends ListPageParams<TDto>,
     protected onTableCheckbox(args: STChange): void;
     protected onTablePage(args: STChange): void;
     protected onTableSort(args: STChange): void;
+    /** Freeze only reviewed IDs and versions. The caller owns the operation, its input and its success check. */
+    protected reviewedOperation(rows: readonly ReviewedRow[], write: (targets: ReviewedRow[]) => Promise<boolean>, options?: {
+        title?: string;
+        success?: string;
+    }): Promise<boolean>;
     protected batchOperation<T>(document: TypedDocumentNode$1<T, {
         ids: string[];
     }>, confirmed: (data: NonNullable<Apollo.MutateResult<T>["data"]>, count: number) => boolean, options: {
@@ -980,6 +995,10 @@ declare abstract class RoutedListComponent<TParams extends ListPageParams<TDto>,
     static ɵcmp: _angular_core.ɵɵComponentDeclaration<RoutedListComponent<any, any>, "ng-component", never, {}, {}, never, never, true, never>;
 }
 
+type Revisioned<T> = T & {
+    id: string;
+    revision: string;
+};
 declare abstract class RoutedEditComponent<TParams extends GeexHint<{
     id?: string;
 }> = {
@@ -991,13 +1010,20 @@ declare abstract class RoutedEditComponent<TParams extends GeexHint<{
 }, TEditSchema extends object = object> extends RoutedComponent<TParams> {
     readonly editConflict: GeexEditConflict;
     entity?: GeexHint<TEntity>;
-    entityForm?: GeexTypedFormGroup<TEditSchema>;
+    private readonly currentForm;
+    get entityForm(): GeexTypedFormGroup<TEditSchema> | undefined;
+    set entityForm(form: GeexTypedFormGroup<TEditSchema> | undefined);
     private readonly layout;
     private readonly lists;
     private originKey?;
     readonly canLeave: () => Promise<boolean>;
     protected beforeOnRouted(): void;
     protected bindForm(form: GeexTypedFormGroup<TEditSchema>): void;
+    private awaitingCommit?;
+    /** The mutation detail is materialized before commit. Only a later, non-empty edit needs a read. */
+    protected rememberSaved(detail: Revisioned<TEntity>): void;
+    protected rejectEdit(detail: Revisioned<TEntity>, read: (id: string) => Promise<Revisioned<TEntity> | null | undefined>, apply: (value: Revisioned<TEntity>) => void): Promise<false>;
+    protected revisionForEdit(detail: Revisioned<TEntity>, read: (id: string) => Promise<Revisioned<TEntity> | null | undefined>, changed: () => Promise<unknown>): Promise<string | undefined>;
     get dirty(): boolean;
     get saving(): boolean;
     protected get unsavedConfirmTitle(): string | undefined;
@@ -1050,7 +1076,14 @@ declare abstract class ModalComponentBase {
     protected afterClose(_result?: unknown): void;
 }
 
+interface FormLeavePolicy {
+    saving(): boolean;
+    dirty(): boolean;
+    confirm(): Promise<boolean>;
+}
+declare function registerModalForm(dialog: NzModalRef, policy: FormLeavePolicy): () => Promise<false | undefined>;
 declare function canLeaveGeexForms(): boolean | Promise<boolean>;
+declare function confirmDiscard(modal: NzModalService, labels: GeexI18n["Geex"]["editDraft"], page: string, title?: string): Promise<boolean>;
 
 interface GeexFieldText {
     readonly title: string;
@@ -1717,6 +1750,6 @@ declare function bindGeexGlobal(): void;
 
 declare const exports$1: Record<string, any>;
 
-export { BusinessComponentBase, DebuggerBlockerService, DetailPageLayoutComponent, EditLoadErrorComponent, EditPageLayoutComponent, ExtensionModule, GEEX_AFTER_LOGIN_NAVIGATE, GEEX_API_BASE_URL, GEEX_APOLLO_CACHE, GEEX_APOLLO_TYPE_POLICY_CONTRIBUTIONS, GEEX_APP_MENU_SETTING, GEEX_APP_NAME_SETTING, GEEX_APP_PERMISSION, GEEX_BLOCK_DEBUGGER, GEEX_CANCEL_AUTHENTICATION_DOCUMENT, GEEX_DEFAULT_HTTP_STATUS_MESSAGES, GEEX_DEFAULT_MENUS, GEEX_EXCEPTION_403_PROFILE_LABEL, GEEX_EXCEPTION_403_PROFILE_PATH, GEEX_EXCEPTION_500_PATH, GEEX_EXCEPTION_LOGIN_PATH, GEEX_HTTP_STATUS_MESSAGES, GEEX_I18N, GEEX_I18N_PACKS, GEEX_I18N_SERVICE, GEEX_LOCALIZATION_DATA_SETTING, GEEX_LOCALIZATION_LANGUAGE_SETTING, GEEX_LOGIN_PATH, GEEX_MENU_CONTRIBUTIONS, GEEX_MOBILE_PATH_SUFFIX, GEEX_MODULE_CONTRIBUTIONS, GEEX_PROFILE_LABEL, GEEX_PROFILE_PATH, GEEX_SESSION_TERMINATED_COPY, GEEX_STARTUP_OPTIONS, GEEX_SUPER_ADMIN_USER_ID, GEEX_TAB_DEFAULTS, Geex, GeexAuthLogout, GeexEditConflict, GeexFieldTextDirective, GeexFilterBarComponent, GeexHttpInterceptor, GeexI18nService, GeexListSelection, GeexMutation, GeexPageHeaderComponent, GeexReuseTabService, GeexReuseTabStrategy, GeexRouter, GeexStartupService, GeexSubscriptionConnection, GeexTabMenuDirective, GeexTabPolicy, GeexTabService, GeexTabsDirective, GeexTranslateLoader, I18N, ListPageLayoutComponent, ListPageParams, ModalComponentBase, RoutedComponent, RoutedEditComponent, RoutedListComponent, SILENT_REQUEST, SilentApollo, TreeTableComponentBase, applyEnvironmentOverrides, assert, assertIsArray, assertIsDefined, assertIsNotArray, bindGeexGlobal, canLeaveGeexEdit, canLeaveGeexForms, cancelAuthenticationMutation, changedFields, computedAsync, configGeex, createGeexGraphqlErrorLink, createGeexHttpApolloOptions, createGeexInMemoryCache, createGeexSilentContextLink, createGeexUploadHttpLink, createGeexUriLink, createGeexWsApolloOptions, createUiModule, deepProxy, deepSignal, extract, geex, geexApolloDefaultOptions, geexDefaultTypePolicies, geexTabKey, geexTabPath, guardedSignal, injectGeexCanLeave, injectGeexListRefresh, isGeexConflict, isGeexSilentOperation, isRecord, loadEnvironmentOverrides, loadXlsx, mergeGeexI18nPacks, passwordDigest, provideGeexApollo, provideGeexApolloTypePolicies, provideGeexCommon, provideGeexDelonBase, provideGeexExtensions, provideGeexHttp, provideGeexI18n, provideGeexMenus, provideGeexModuleContribution, provideGeexStartup, requireListPage, exports$1 as rison };
+export { BusinessComponentBase, DebuggerBlockerService, DetailPageLayoutComponent, EditLoadErrorComponent, EditPageLayoutComponent, ExtensionModule, GEEX_AFTER_LOGIN_NAVIGATE, GEEX_API_BASE_URL, GEEX_APOLLO_CACHE, GEEX_APOLLO_TYPE_POLICY_CONTRIBUTIONS, GEEX_APP_MENU_SETTING, GEEX_APP_NAME_SETTING, GEEX_APP_PERMISSION, GEEX_BLOCK_DEBUGGER, GEEX_CANCEL_AUTHENTICATION_DOCUMENT, GEEX_DEFAULT_HTTP_STATUS_MESSAGES, GEEX_DEFAULT_MENUS, GEEX_EXCEPTION_403_PROFILE_LABEL, GEEX_EXCEPTION_403_PROFILE_PATH, GEEX_EXCEPTION_500_PATH, GEEX_EXCEPTION_LOGIN_PATH, GEEX_HTTP_STATUS_MESSAGES, GEEX_I18N, GEEX_I18N_PACKS, GEEX_I18N_SERVICE, GEEX_LOCALIZATION_DATA_SETTING, GEEX_LOCALIZATION_LANGUAGE_SETTING, GEEX_LOGIN_PATH, GEEX_MENU_CONTRIBUTIONS, GEEX_MOBILE_PATH_SUFFIX, GEEX_MODULE_CONTRIBUTIONS, GEEX_PROFILE_LABEL, GEEX_PROFILE_PATH, GEEX_SESSION_TERMINATED_COPY, GEEX_STARTUP_OPTIONS, GEEX_SUPER_ADMIN_USER_ID, GEEX_TAB_DEFAULTS, Geex, GeexAuthLogout, GeexEditConflict, GeexFieldTextDirective, GeexFilterBarComponent, GeexHttpInterceptor, GeexI18nService, GeexListSelection, GeexMutation, GeexPageHeaderComponent, GeexReuseTabService, GeexReuseTabStrategy, GeexRouter, GeexStartupService, GeexSubscriptionConnection, GeexTabMenuDirective, GeexTabPolicy, GeexTabService, GeexTabsDirective, GeexTranslateLoader, I18N, ListPageLayoutComponent, ListPageParams, ModalComponentBase, RoutedComponent, RoutedEditComponent, RoutedListComponent, SILENT_REQUEST, SilentApollo, TreeTableComponentBase, applyEnvironmentOverrides, assert, assertIsArray, assertIsDefined, assertIsNotArray, bindGeexGlobal, canLeaveGeexEdit, canLeaveGeexForms, cancelAuthenticationMutation, changedFields, computedAsync, configGeex, confirmDiscard, createGeexGraphqlErrorLink, createGeexHttpApolloOptions, createGeexInMemoryCache, createGeexSilentContextLink, createGeexUploadHttpLink, createGeexUriLink, createGeexWsApolloOptions, createUiModule, deepProxy, deepSignal, extract, geex, geexApolloDefaultOptions, geexDefaultTypePolicies, geexTabKey, geexTabPath, guardedSignal, injectGeexCanLeave, injectGeexListRefresh, isGeexConflict, isGeexSilentOperation, isRecord, loadEnvironmentOverrides, loadXlsx, mergeGeexI18nPacks, passwordDigest, provideGeexApollo, provideGeexApolloTypePolicies, provideGeexCommon, provideGeexDelonBase, provideGeexExtensions, provideGeexHttp, provideGeexI18n, provideGeexMenus, provideGeexModuleContribution, provideGeexStartup, registerModalForm, requireListPage, exports$1 as rison };
 export type { DeepSignal, GeexApolloCacheOptions, GeexApolloLinkOptions, GeexApolloTypePolicyContribution, GeexAppPermission, GeexCloseTabOptions, GeexConflict, GeexDelonProvideOptions, GeexEnvironmentOverridesOptions, GeexExtensions, GeexFieldText, GeexGraphqlErrorHandler, GeexHint, GeexHttpProvideOptions, GeexI18n, GeexI18nProvideOptions, GeexListPage, GeexMenuContribution, GeexMenuContributionContext, GeexMenuItem, GeexModule, GeexModuleContribution, GeexModuleContributionContext, GeexModuleMap, GeexModules, GeexOverrides, GeexReuseTabOptions, GeexSessionTerminatedCopy, GeexStartupI18nAdapter, GeexStartupOptions, GeexTabCached, GeexTabDefaults, GeexTabOptions, GeexTabReuse, GeexTypePolicies, GeexTypedFormGroup, IdentityClaims, LangObject, PropertyAccessType, ProvideGeexApolloOptions, RouteParams, RouteParamsMappings, SubscriptionConnectionState, UiModule, WritableDeepSignal };
 //# sourceMappingURL=index.d.ts.map

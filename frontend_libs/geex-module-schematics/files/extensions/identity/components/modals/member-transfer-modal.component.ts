@@ -6,7 +6,7 @@ import { SharedModule } from "@/shared/shared.module";
 import { orgsCache, type OrgCacheItem } from "@/shared/graphql/queries.gql";
 import {
   previewOrganizationMemberTransfer, transferOrganizationMembers, userLists,
-  type previewOrganizationMemberTransferVariables, type previewOrganizationMemberTransferResult, type UserList,
+  type transferOrganizationMembersVariables, type previewOrganizationMemberTransferResult, type UserList,
 } from "../../graphql/user.operations.gql";
 
 @Component({
@@ -85,7 +85,7 @@ export class MemberTransferModalComponent extends ModalComponentBase implements 
   sources: OrgCacheItem[] = [];
   source?: string;
   target?: string;
-  private previewRequest?: previewOrganizationMemberTransferVariables["request"];
+  private previewRequest?: transferOrganizationMembersVariables["request"];
 
   async ngOnInit() {
     this.configureForm({
@@ -166,11 +166,16 @@ export class MemberTransferModalComponent extends ModalComponentBase implements 
     };
     this.checking.set(true);
     try {
-      const { data } = await this.apollo.query({
+      const { data, error } = await this.apollo.query({
         query: previewOrganizationMemberTransfer, variables: { request }, fetchPolicy: "no-cache", errorPolicy: "none",
       }).firstValuePromise();
-      this.previewRequest = request;
-      this.rows.set(data.previewOrganizationMemberTransfer);
+      const rows = data?.previewOrganizationMemberTransfer;
+      if (error) throw error;
+      if (!Array.isArray(rows) || rows.length !== request.userIds.length ||
+          !request.userIds.every(id => rows.some(row => row?.userId === id && typeof row.revision === "string"))) return;
+      const { userIds, ...organizations } = request;
+      this.previewRequest = { ...organizations, members: rows.map(({ userId, revision }) => ({ id: userId, revision })) };
+      this.rows.set(rows);
     } catch (error) {
       if (isGeexConflict(error)) await this.refreshChoices();
     } finally {

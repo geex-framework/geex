@@ -7,11 +7,13 @@ import { STChange } from "@delon/abc/st";
 import { cloneDeep, isEqual } from "lodash-es";
 import type { Apollo, TypedDocumentNode } from "apollo-angular";
 
+import { GeexEditConflict } from "../../edit-conflict";
 import { GeexHint } from "../types";
 import { GeexListPage, IncompleteListPageError, requireListPage } from "./list-page";
 import { GeexListSelection, listFilters } from "./list-selection";
 import { RouteParams, RoutedComponent } from "./routed.component.base";
 
+type ReviewedRow = { id: string; revision: string };
 type SortDirection = "ascend" | "descend";
 type ListSort = Record<string, SortDirection>[];
 
@@ -62,6 +64,22 @@ export abstract class RoutedListComponent<
   }
 
   protected abstract loadPage(params: TParams): Promise<GeexListPage<TDto>>;
+
+  protected readonly pageConflict = new GeexEditConflict();
+
+  /** Recover the rejected snapshot directly. A navigation result cannot confirm that a guarded list was read. */
+  protected rejectPage(rows: object): Promise<false> {
+    const params = this.params();
+    return this.pageConflict.reject(rows, {
+      current: () => rows === this.data() && params === this.params(),
+      confirm: () => this.mutation.confirmRefresh(),
+      read: async () => requireListPage(await this.loadPage(params)),
+      apply: page => {
+        this.selection.clear();
+        void this.setPage(params, page);
+      },
+    });
+  }
 
   /** Optional optimization for queries that can intersect the applied filters with a bounded set of IDs. */
   protected loadSelectedPage?(params: TParams, ids: string[]): Promise<GeexListPage<TDto>>;
@@ -222,6 +240,47 @@ export abstract class RoutedListComponent<
     }
     for (const [name, value] of pending) sort.push({ [name]: value });
     void this.navigateWithParams({ ...this.params(), pi: 1, sort: sort.length ? sort : this.defaultParams.sort });
+  }
+
+  /** Freeze only reviewed IDs and versions. The caller owns the operation, its input and its success check. */
+  protected async reviewedOperation(
+    rows: readonly ReviewedRow[],
+    write: (targets: ReviewedRow[]) => Promise<boolean>,
+    options: { title?: string; success?: string } = {},
+  ): Promise<boolean> {
+    if (this.loading() || this.selection.busy() || this.mutation.pending()) return false;
+    const page = this.data();
+    if (this.pageConflict.has(page)) return this.pageConflict.retry(page);
+    const labels = this.I18N.Geex.mutation;
+    if (!rows.length) {
+      this.msgSrv.warning(labels.selectOne);
+      return false;
+    }
+    const versions = new Map<string, string>();
+    for (const { id, revision } of rows) {
+      if (!id?.trim() || typeof revision !== "string" || (versions.has(id) && versions.get(id) !== revision)) {
+        this.msgSrv.warning(this.I18N.Geex.listPageFailed);
+        return false;
+      }
+      versions.set(id, revision);
+    }
+    const targets = Array.from(versions, ([id, revision]) => ({ id, revision }));
+    let rejected = false;
+    const submit = async () => {
+      if (page !== this.data() || this.loading() || this.selection.busy() || this.mutation.pending()) return false;
+      const saved = await write(targets);
+      rejected = !saved && this.mutation.conflicted;
+      return saved;
+    };
+    const saved = options.title ? await this.mutation.confirmAction(options.title, submit) : await submit();
+    if (rejected) return this.rejectPage(page);
+    if (!saved) return false;
+    this.msgSrv.success(options.success ?? labels.success);
+    if (page === this.data()) {
+      this.selection.clear();
+      await this.refresh();
+    }
+    return true;
   }
 
   protected async batchOperation<T>(

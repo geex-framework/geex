@@ -106,10 +106,10 @@ public class ApprovalFlowMutation : MutationExtension<ApprovalFlowMutation>, IHa
         return node;
     }
 
-    public async Task<ApprovalFlowNode> ReplyApprovalFlowNode(string nodeId, string message)
+    public ApprovalFlowNode ReplyApprovalFlowNode(string nodeId, string consultationId, string message)
     {
         var node = RequireNode(nodeId);
-        await node.Reply(message);
+        node.Reply(consultationId, message);
         return node;
     }
 

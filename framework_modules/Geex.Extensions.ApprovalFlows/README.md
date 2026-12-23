@@ -23,12 +23,11 @@
 
 流程发起/模板编辑/流程配置共用[冲突恢复](../../docs/并发写入.md#冲突后的统一交互). 当模板或流程版本冲突时, 页面应保留原表单/附件和原版本. 若暂不刷新或重读失败, 则再次提交只应进入刷新流程. 当操作人确认刷新且同一目标的完整详情已读回时, 页面应换用新版本和对应节点. 审批人按新模板节点重新核对. 刷新成功后由操作人主动提交.
 
-流程发起/模板编辑/流程配置共用[冲突恢复](../../docs/并发写入.md#冲突后的统一交互). 当模板或流程版本冲突时, 页面应保留原表单/附件和原版本. 若暂不刷新或重读失败, 则再次提交只应进入刷新流程. 当操作人确认刷新且同一目标的完整详情已读回时, 页面应换用新版本和对应节点. 审批人按新模板节点重新核对. 刷新成功后由操作人主动提交.
-
 - 字段类型: Text/MultilineText/Select/MultiSelect/Date/User/File. 文件值为 BlobStorage 文件 ID, 日期值为 yyyy-MM-dd, 多选及文件保存多个值.
 - 流程字段的 `AllowEdit` 控制办理期间是否可修改. 创建时填写完整流程表单; 办理期间仅发起人可以更新允许修改的字段.
 - 节点表单由该节点审批人填写, 支持未来节点提前填写, 节点通过/驳回/转交后原表单只读. 节点通过时校验必填字段.
 - 流程结束后表单只读. 多人征询保存每个人的请求和回复, 全部回复后继续办理. 转交和驳回复制节点表单快照及已有值.
+- 当收件人打开回复时, 客户端应保留当前节点的 `pendingConsultationId` (替代 `canReply`), 调用 `replyApprovalFlowNode(nodeId, consultationId, message)` 时带回原值. 同一人同一问题重发相同答复只确认已有结果. 若原问题已答且内容不同, 则接口应返回 `SelectionChanged`. 仅存 `ConsultUserId` 且无征询历史的旧节点以节点 ID 标识原问题, 后续征询使用各自独立 ID.
 - 流程状态为 `Processing`/`Finished`/`Closed`, 分别表示审批中/正常完成/主动关闭. `ArchivedAt` 独立记录归档时间, 归档保留流程结果.
 - 当前激活且已开始节点的实际审批人可调用 `closeApprovalFlow(nodeId, revision)` 关闭流程, 征询期间也可关闭. 关闭权限由节点审批人身份确定. 关闭后状态为 `Closed` 并立即归档, 保留表单/征询/日志快照, 通知显示已关闭并归档.
 - 当节点审批人执行抄送时, 消息标题应显示审批人昵称和流程名称.
@@ -121,13 +120,13 @@ await node.Approve(new ApproveApprovalFlowNodeRequest
 
 ## 直接审批
 
-实体实现 `IApproveEntity`, GraphQL 扩展实现 [IHasApproveMutation<T>](src/Abstractions/IHasApprovalMutation.cs). 通过 `descriptor.Field(x => x.Submit(default!, default)).Authorize(...)` 为每个直审字段绑定对应权限. 上报/审批/撤回/反审批分别对应 `Submit`/`Approve`/`UnSubmit`/`UnApprove`. 多条记录共用非空 `ids` 数组. 若其中存在不可访问的记录, 则整批操作应返回错误. 若选中尚未上报的记录, 则撤回应拒绝整批请求. 若选中未通过审批的记录, 则反审批应拒绝整批请求. 业务扩展可显式实现 `IHasApproveMutation<T>.ValidateDirectApproval`, 对已加载的整批记录执行领域校验.
+实体实现 `IApproveEntity` 和 `IRevisioned`, GraphQL 扩展实现 [IHasApproveMutation<T>](src/Abstractions/IHasApprovalMutation.cs). 通过 `descriptor.Field(x => x.Submit(default!, default)).Authorize(...)` 为每个直审字段绑定对应权限. 上报/审批/撤回/反审批分别对应 `Submit`/`Approve`/`UnSubmit`/`UnApprove`. 四项操作均传非空 `RevisionTarget[] targets`, 每项取自选中行的 ID 和版本. 若有版本失效, 则整批操作应返回冲突. 若其中存在不可访问的记录, 则整批操作应返回错误. 若选中尚未上报的记录, 则撤回应拒绝整批请求. 若选中未通过审批的记录, 则反审批应拒绝整批请求. 业务扩展可显式实现 `IHasApproveMutation<T>.ValidateDirectApproval`, 对已加载的整批记录执行领域校验.
 
-客户端使用 `approveStatus` 和 `submittable` 读取实体状态. 升级时将字段引用统一为小驼峰命名, 将四项操作的 ID 变量声明为 `[String!]!`, 从宿主 Schema 重新生成客户端.
+客户端读取 `approveStatus`/`submittable`/`revision`. 将四项操作的 `ids` 替换为 `targets: [RevisionTargetInput!]!`, 每项包含 `id` 和 `revision`. 上报后重新查询再审批. 撤回后即使再次上报到同一状态, 原审批确认也已失效. 从实际宿主 Schema 重新生成客户端.
 
 ## 业务集成
 
-通过 `AssociatedEntityType` 注册业务实体及回调. 实例创建时传入实体类型及 ID, `ResolveOrgCode` 从业务对象确定组织范围; 开始时调用实体的上报方法. 终审在同一数据库事务中调用 `OnApprove`, 默认执行实体审批, 业务扩展可在此同步执行必须成功的关联处理. 回调失败时返回错误并回滚.
+通过 `AssociatedEntityType` 注册业务实体及回调. 实例创建时传入实体类型及 ID. 当关联实体实现 `IRevisioned` 时, 调用方应从原详情传入 `AssociatedEntityRevision` (GraphQL 为 `associatedEntityRevision`). 模板版本 `TemplateRevision` 单独校验. `ResolveOrgCode` 从业务对象确定组织范围. 开始时调用实体的上报方法. 终审在同一数据库事务中调用 `OnApprove`, 默认执行实体审批, 业务扩展可在此同步执行必须成功的关联处理. 回调失败时返回错误并回滚.
 
 关联流程的终审在保存时发布 `ApprovalFlowFinishEvent`. 若处理失败, 则工作单元应回滚本次审批和关联实体的修改, 保留原活动节点. 重新办理前, 使用新工作单元读取当前状态. 外部渠道或独立事务中的操作有自己的提交结果. 业务处理器应使用稳定的业务请求号核实这些结果, 重试时复用同一请求号.
 
@@ -146,6 +145,8 @@ await node.Approve(new ApproveApprovalFlowNodeRequest
 ### 创建流程实例
 
 在 V11 升级创建/编辑模板和直接发起审批的调用时, 将 `OrgCode` 输入替换为 `Organization = new OrganizationReference(org.Id, org.Code)`. GraphQL 传 `organization: { id, code }`. 取值来自选择时的同一条组织记录. 若编码已指向其他组织, 则用户应刷新并重新选择. 流程和模板仍按 `OrgCode` 存储和查询. 套用指定组织的模板时, 传入 `TemplateId` 和 `TemplateRevision`, 组织由模板提供. 关联业务实体的范围按 `ResolveOrgCode` 确定.
+
+内置 `StartApprovalFlowService` 接收 `entityRevision` 和 `readEntity`, 用于关联业务实体的版本检查和冲突重读. 向导用 `registerModalForm` 保护当前步骤和已填写步骤. 当用户返回时, 向导应先确认是否放弃未保存的输入. 当用户选择继续编辑时, 向导应保留当前步骤和已填内容. 在创建请求尚未完成期间, 向导应阻止离开. 由审批事项列表发起时, 列表在成功向导关闭后刷新一次.
 
 使用当前工作单元的 `uow.Create(new CreateApprovalFlowTemplateRequest { ... })` 创建模板. 模板可以暂缺默认审批人. 创建实例时, [ApprovalFlow](src/Core/Entities/ApprovalFlow.cs) 按当前用户的可见范围重新读取模板.
 

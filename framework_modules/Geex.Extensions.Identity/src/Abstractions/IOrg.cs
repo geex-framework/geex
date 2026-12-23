@@ -2,11 +2,14 @@
 using System.Linq;
 using Geex.Extensions.Identity.Requests;
 using Geex.MultiTenant;
+using MongoDB.Entities;
 
 namespace Geex.Extensions.Identity
 {
-    public interface IOrg:ITenantFilteredEntity
+    public interface IOrg : ITenantFilteredEntity, IRevisioned
     {
+        new string Revision { get; }
+
         /// <summary>
         ///     所有父组织编码
         /// </summary>

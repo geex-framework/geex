@@ -97,9 +97,18 @@ public partial class ApprovalFlowNode : Entity<ApprovalFlowNode>, IRevisioned
     public bool CanOperate => IsActive && !string.IsNullOrWhiteSpace(AuditUserId)
         && AuditUserId == CurrentUser.UserId;
     [AutoBatchLoadDependsOn(nameof(ApprovalFlow))]
-    public bool CanReply => IsActive && NodeStatus.HasFlag(ApprovalFlowNodeStatus.Consulting)
-        && (Consultations.Any(x => x.UserId == CurrentUser.UserId && x.RepliedAt == null)
-            || (Consultations.Count == 0 && !string.IsNullOrEmpty(ConsultUserId) && ConsultUserId == CurrentUser.UserId));
+    public string? PendingConsultationId
+    {
+        get
+        {
+            if (!IsActive || !NodeStatus.HasFlag(ApprovalFlowNodeStatus.Consulting)) return null;
+            var userId = CurrentUser.UserId;
+            if (string.IsNullOrEmpty(userId)) return null;
+            // Nodes persisted before per-recipient history have exactly one original question.
+            if (Consultations.Count == 0) return ConsultUserId == userId ? Id : null;
+            return Consultations.SingleOrDefault(x => x.UserId == userId && x.RepliedAt == null)?.Id;
+        }
+    }
     [AutoBatchLoadDependsOn(nameof(ApprovalFlow))]
     public bool CanEditForm => ApprovalFlow.Value.Status == ApprovalFlowStatus.Processing
         && !string.IsNullOrWhiteSpace(AuditUserId) && AuditUserId == CurrentUser.UserId
@@ -229,6 +238,7 @@ public partial class ApprovalFlowNode : Entity<ApprovalFlowNode>, IRevisioned
         await this.Uow.Request(new SendNotificationMessageRequest()
         {
             MessageId = messageEntity.Id,
+            Revision = messageEntity.Revision,
             ToUserIds = [userId]
         });
     }
@@ -325,6 +335,7 @@ public partial class ApprovalFlowNode : Entity<ApprovalFlowNode>, IRevisioned
         await this.Uow.Request(new SendNotificationMessageRequest()
         {
             MessageId = messageEntity.Id,
+            Revision = messageEntity.Revision,
             ToUserIds = recipients
         });
     }
@@ -363,29 +374,26 @@ public partial class ApprovalFlowNode : Entity<ApprovalFlowNode>, IRevisioned
         }
     }
 
-    public async Task Reply(string message)
+    public void Reply(string consultationId, string message)
     {
-        CheckActive();
         if (string.IsNullOrWhiteSpace(message)) throw new UserFriendlyException("请填写征询回复.");
         var userId = CurrentUser.UserId;
-        var consultation = Consultations.LastOrDefault(x => x.UserId == userId && x.RepliedAt == null);
-        if (consultation != null || (Consultations.Count == 0 && userId == this.ConsultUserId))
+        var consultation = Consultations.SingleOrDefault(x => x.Id == consultationId && x.UserId == userId);
+        if (consultation?.RepliedAt != null && consultation.Reply == message) return;
+
+        if (string.IsNullOrEmpty(consultationId) || PendingConsultationId != consultationId)
+            throw new WriteConflictException(WriteConflictReason.SelectionChanged, "征询已变更, 请刷新后重新核对.");
+
+        if (consultation != null)
         {
-            if (consultation != null)
-            {
-                consultation.Reply = message;
-                consultation.RepliedAt = DateTimeOffset.UtcNow;
-            }
-            this.ConsultUserId = Consultations.FirstOrDefault(x => x.RepliedAt == null)?.UserId;
-            ApprovalFlow.Value.MarkRevisionChanged();
-            if (ConsultUserId == null) this.NodeStatus &= ~ApprovalFlowNodeStatus.Consulting;
-            Uow.Create(this.Id, ApprovalFlowNodeLogType.ConsultChat, CurrentUser.UserId, "", message);
-            this.AddDomainEvent(new ApprovalFlowNodeConsultRepliedEvent(this, userId));
+            consultation.Reply = message;
+            consultation.RepliedAt = DateTimeOffset.UtcNow;
         }
-        else
-        {
-            throw new UserFriendlyException("当前用户没有待回复的征询.");
-        }
+        ConsultUserId = Consultations.FirstOrDefault(x => x.RepliedAt == null)?.UserId;
+        ApprovalFlow.Value.MarkRevisionChanged();
+        if (ConsultUserId == null) NodeStatus &= ~ApprovalFlowNodeStatus.Consulting;
+        Uow.Create(Id, ApprovalFlowNodeLogType.ConsultChat, userId, "", message);
+        this.AddDomainEvent(new ApprovalFlowNodeConsultRepliedEvent(this, userId));
     }
 
     public Task Start()
@@ -456,6 +464,7 @@ public partial class ApprovalFlowNode : Entity<ApprovalFlowNode>, IRevisioned
         await this.Uow.Request(new SendNotificationMessageRequest()
         {
             MessageId = messageEntity.Id,
+            Revision = messageEntity.Revision,
             ToUserIds = [.. this.CarbonCopyUserIds]
         });
     }

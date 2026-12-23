@@ -1,8 +1,8 @@
 import type { TypedDocumentNode } from "apollo-angular";
 import gql from "graphql-tag";
-import type { CreateMessageInput, EditMessageInput, MessagingMessage, MessagingNotify, SendMessageInput } from "./messaging.types";
+import type { CreateMessageInput, EditMessageInput, ManagedMessage, MessageReceipt, MessagingMessage, MessagingNotify, ReceivedMessage, SendMessageInput } from "./messaging.types";
 
-type MessagePage = { items: MessagingMessage[]; totalCount: number };
+type MessagePage<T> = { items: T[]; totalCount: number };
 type PageVariables = { skip: number; take: number };
 
 export const GQL_ON_PUBLIC_NOTIFY: TypedDocumentNode<{ onPublicNotify: MessagingNotify }, Record<string, never>> = gql`
@@ -49,12 +49,13 @@ export const GQL_ON_PRIVATE_NOTIFY: TypedDocumentNode<{ onPrivateNotify: Messagi
   }
 `;
 
-export const GQL_UNREAD_MESSAGES: TypedDocumentNode<{ unreadMessages: MessagePage }, PageVariables> = gql`
+export const GQL_UNREAD_MESSAGES: TypedDocumentNode<{ unreadMessages: MessagePage<ReceivedMessage> }, PageVariables> = gql`
   query unreadMessages($skip: Int, $take: Int) {
     unreadMessages(skip: $skip, take: $take) {
       totalCount
       items {
         id
+        receipt { id generation }
         title
         messageType
         severity
@@ -65,12 +66,15 @@ export const GQL_UNREAD_MESSAGES: TypedDocumentNode<{ unreadMessages: MessagePag
   }
 `;
 
-export const GQL_MESSAGES: TypedDocumentNode<{ messages: MessagePage }, PageVariables> = gql`
-  query messages($skip: Int, $take: Int) {
-    messages(skip: $skip, take: $take) {
+export const GQL_MESSAGES: TypedDocumentNode<{ messages: MessagePage<ManagedMessage> }, PageVariables & {
+  filter?: { id: { eq: string } };
+}> = gql`
+  query messages($skip: Int, $take: Int, $filter: IMessageFilterInput) {
+    messages(skip: $skip, take: $take, filter: $filter) {
       totalCount
       items {
         id
+        revision
         title
         messageType
         severity
@@ -81,7 +85,7 @@ export const GQL_MESSAGES: TypedDocumentNode<{ messages: MessagePage }, PageVari
   }
 `;
 
-export const GQL_MARK_MESSAGES_READ: TypedDocumentNode<{ markMessagesRead: boolean }, { request: { messageIds: string[]; userId: string } }> = gql`
+export const GQL_MARK_MESSAGES_READ: TypedDocumentNode<{ markMessagesRead: boolean }, { request: { receipts: MessageReceipt[]; userId: string } }> = gql`
   mutation markMessagesRead($request: MarkMessagesReadRequest!) {
     markMessagesRead(request: $request)
   }
@@ -105,7 +109,7 @@ export const GQL_SEND_MESSAGE: TypedDocumentNode<{ sendMessage: boolean }, { req
   }
 `;
 
-export const GQL_DELETE_MESSAGE: TypedDocumentNode<{ deleteMessage: boolean }, { request: { messageId: string } }> = gql`
+export const GQL_DELETE_MESSAGE: TypedDocumentNode<{ deleteMessage: boolean }, { request: { messageId: string; revision: string } }> = gql`
   mutation deleteMessage($request: DeleteMessageRequest!) {
     deleteMessage(request: $request)
   }

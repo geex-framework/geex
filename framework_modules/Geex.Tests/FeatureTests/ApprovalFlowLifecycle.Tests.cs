@@ -72,7 +72,7 @@ public sealed class ApprovalFlowLifecycleFactory : WebApplicationFactory<Program
                 ["GeexCoreModuleOptions:Redis:Hosts:0:Host"] = "127.0.0.1",
                 ["GeexCoreModuleOptions:Redis:Hosts:0:Port"] = redisPort,
                 ["GeexCoreModuleOptions:Redis:Password"] = "",
-                ["GeexCoreModuleOptions:Redis:Database"] = "0",
+                ["GeexCoreModuleOptions:Redis:Database"] = Environment.GetEnvironmentVariable("GEEX_APPROVAL_TEST_REDIS_DATABASE") ?? "0",
                 ["BackgroundJobModuleOptions:Disabled"] = "true",
             }));
     }
@@ -342,6 +342,57 @@ public sealed partial class ApprovalFlowLifecycleTests(ApprovalFlowLifecycleFact
         var notification = work.Query<Message>().Single(x => x.Title.Contains(flow.Name) && x.Title.Contains("抄送"));
         Assert.Contains(setup.CreatorId, notification.ToUserIds);
         Assert.Contains($"审批人 {approver.Nickname} 抄送了", notification.Title);
+    }
+
+    [Fact]
+    public async Task Retrying_the_first_reply_never_answers_a_later_question_for_the_same_user()
+    {
+        var setup = await CreateFlow();
+        using var reviewer = UserClient(setup.Approver);
+        using var recipient = UserClient(setup.Creator);
+        const string ask = """
+            mutation($node: String!, $user: String!, $message: String!) {
+              consultApprovalFlowNode(nodeId: $node, userId: $user, message: $message) { consultations { id message } }
+            }
+            """;
+        const string reply = """
+            mutation($node: String!, $consultation: String!, $message: String!) {
+              replyApprovalFlowNode(nodeId: $node, consultationId: $consultation, message: $message) { id }
+            }
+            """;
+        async Task<string> Ask(string message)
+        {
+            var response = await Execute(reviewer, ask, new { node = setup.NodeId, user = setup.CreatorId, message });
+            Assert.Null(response["errors"]);
+            return (string)response["data"]!["consultApprovalFlowNode"]!["consultations"]!.AsArray().Last()!["id"]!;
+        }
+
+        var first = await Ask("C1");
+        var original = new { node = setup.NodeId, consultation = first, message = "Reply to C1" };
+        Assert.Null((await Execute(recipient, reply, original))["errors"]);
+        var second = await Ask("C2");
+        Assert.NotEqual(first, second);
+        Assert.Null((await Execute(recipient, reply, original))["errors"]);
+
+        using var scope = RootService.CreateScope();
+        var work = scope.ServiceProvider.GetRequiredService<IUnitOfWork>();
+        using var visibility = work.DbContext.DisableAllDataFilters();
+        var node = work.Query<ApprovalFlowNode>().Single(x => x.Id == setup.NodeId);
+        Assert.Equal(original.message, node.Consultations.Single(x => x.Id == first).Reply);
+        var pending = node.Consultations.Single(x => x.Id == second);
+        Assert.Null(pending.Reply);
+        Assert.Null(pending.RepliedAt);
+        Assert.True(node.NodeStatus.HasFlag(ApprovalFlowNodeStatus.Consulting));
+        Assert.Single(node.ChatLogs.Where(x => x.LogType == ApprovalFlowNodeLogType.ConsultChat));
+
+        var changed = await Execute(recipient, reply, new { node = setup.NodeId, consultation = first, message = "Changed" });
+        Assert.Equal("SelectionChanged", (string?)changed["errors"]![0]!["extensions"]!["reason"]);
+        var detail = await Execute(recipient,
+            "query($id: String!) { approvalFlowById(id: $id) { activeNode { pendingConsultationId } } }",
+            new { id = setup.FlowId });
+        Assert.Equal(second, (string?)detail["data"]!["approvalFlowById"]!["activeNode"]!["pendingConsultationId"]);
+        Assert.Null((await Execute(recipient, reply,
+            new { node = setup.NodeId, consultation = second, message = "Reply to C2" }))["errors"]);
     }
 
     private const string ApproveNode = """

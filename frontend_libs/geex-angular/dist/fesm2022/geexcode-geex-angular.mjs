@@ -1054,7 +1054,8 @@ class GeexMutation {
         await firstValueFrom(dialog.afterClose, { defaultValue: undefined });
         return accepted;
     }
-    openForm({ form, submit, ...options }) {
+    openForm({ form, submit, afterSuccess, ...options }) {
+        let saved = false;
         const dialog = this.modal.create({
             nzWidth: formOptions.size,
             ...formOptions.modalOptions,
@@ -1070,7 +1071,8 @@ class GeexMutation {
                         form.markAllAsTouched();
                         return false;
                     }
-                    return await submitModalForm(dialog, submit);
+                    saved = await submitModalForm(dialog, submit);
+                    return saved;
                 }
                 finally {
                     // Notify the zoneless footer when the form stays open for another attempt.
@@ -1083,6 +1085,11 @@ class GeexMutation {
             dirty: () => !!form?.dirty,
             confirm: () => confirmDiscard(this.modal, this.I18N.Geex.editDraft, typeof options.nzTitle === "string" ? options.nzTitle : this.I18N.Geex.confirm),
         });
+        if (afterSuccess) {
+            void firstValueFrom(dialog.afterClose, { defaultValue: undefined })
+                .then(() => saved ? afterSuccess() : undefined)
+                .catch(() => this.message.error(this.I18N.Geex.editLoadFailed));
+        }
         return dialog;
     }
     async confirmBatch(rows, document, confirmed, title) {
@@ -1091,14 +1098,18 @@ class GeexMutation {
         const ids = this.batchIds(rows);
         if (!ids)
             return false;
+        return this.confirmAction(title, async () => (await this.run(document, { ids }, data => confirmed(data, ids.length))) !== undefined);
+    }
+    async confirmAction(title, action) {
+        if (this.confirming || this.pending())
+            return false;
         this.confirming = true;
         try {
             let success = false;
             const dialog = this.modal.confirm({
                 nzTitle: escape(title),
                 nzOnOk: async () => {
-                    const data = await this.run(document, { ids }, data => confirmed(data, ids.length));
-                    success = data !== undefined;
+                    success = await action();
                 },
             });
             await firstValueFrom(dialog.afterClose, { defaultValue: undefined });
@@ -1720,8 +1731,9 @@ class GeexI18nService {
         registerLocaleData(item.ng);
         this.nzI18nService.setLocale(item.zorro);
         this.nzI18nService.setDateLocale(item.date);
-        this.delonLocaleService.setLocale(item.delon);
+        // Delon revalidates mounted fields synchronously when its locale changes.
         currentDictionary.set(kiwiIntl.init(lang, this.kiwiLangs));
+        this.delonLocaleService.setLocale(item.delon);
     }
     get change() {
         return this.change$.asObservable().pipe(filter$1(w => w != null));
@@ -2933,7 +2945,13 @@ class GeexListSelection {
             const complete = current.size === total;
             return rows
                 .filter(row => !complete || current.has(this.key(row)))
-                .map(row => current.get(this.key(row)) ?? row);
+                .map(row => {
+                const key = this.key(row);
+                // Off-page checks establish membership only. Keep the version that belongs to the displayed values.
+                if (!this.visible().has(key) && "revision" in row)
+                    return row;
+                return current.get(key) ?? row;
+            });
         });
     }
     check(page, checked) {
@@ -3064,6 +3082,20 @@ class RoutedListComponent extends RoutedComponent {
             this.selection.clear();
             this.loadedUrl = undefined;
             void this.handleRouteReload();
+        });
+    }
+    pageConflict = new GeexEditConflict();
+    /** Recover the rejected snapshot directly. A navigation result cannot confirm that a guarded list was read. */
+    rejectPage(rows) {
+        const params = this.params();
+        return this.pageConflict.reject(rows, {
+            current: () => rows === this.data() && params === this.params(),
+            confirm: () => this.mutation.confirmRefresh(),
+            read: async () => requireListPage(await this.loadPage(params)),
+            apply: page => {
+                this.selection.clear();
+                void this.setPage(params, page);
+            },
         });
     }
     async resolve(route) {
@@ -3211,6 +3243,47 @@ class RoutedListComponent extends RoutedComponent {
         for (const [name, value] of pending)
             sort.push({ [name]: value });
         void this.navigateWithParams({ ...this.params(), pi: 1, sort: sort.length ? sort : this.defaultParams.sort });
+    }
+    /** Freeze only reviewed IDs and versions. The caller owns the operation, its input and its success check. */
+    async reviewedOperation(rows, write, options = {}) {
+        if (this.loading() || this.selection.busy() || this.mutation.pending())
+            return false;
+        const page = this.data();
+        if (this.pageConflict.has(page))
+            return this.pageConflict.retry(page);
+        const labels = this.I18N.Geex.mutation;
+        if (!rows.length) {
+            this.msgSrv.warning(labels.selectOne);
+            return false;
+        }
+        const versions = new Map();
+        for (const { id, revision } of rows) {
+            if (!id?.trim() || typeof revision !== "string" || (versions.has(id) && versions.get(id) !== revision)) {
+                this.msgSrv.warning(this.I18N.Geex.listPageFailed);
+                return false;
+            }
+            versions.set(id, revision);
+        }
+        const targets = Array.from(versions, ([id, revision]) => ({ id, revision }));
+        let rejected = false;
+        const submit = async () => {
+            if (page !== this.data() || this.loading() || this.selection.busy() || this.mutation.pending())
+                return false;
+            const saved = await write(targets);
+            rejected = !saved && this.mutation.conflicted;
+            return saved;
+        };
+        const saved = options.title ? await this.mutation.confirmAction(options.title, submit) : await submit();
+        if (rejected)
+            return this.rejectPage(page);
+        if (!saved)
+            return false;
+        this.msgSrv.success(options.success ?? labels.success);
+        if (page === this.data()) {
+            this.selection.clear();
+            await this.refresh();
+        }
+        return true;
     }
     async batchOperation(document, confirmed, options) {
         if (this.loading() || this.selection.busy())
@@ -3562,7 +3635,14 @@ i0.ɵɵngDeclareClassMetadata({ minVersion: "12.0.0", version: "20.3.0", ngImpor
 class RoutedEditComponent extends RoutedComponent {
     editConflict = new GeexEditConflict();
     entity;
-    entityForm;
+    // Conflict recovery can replace the form without a navigation or a change to the page title.
+    currentForm = signal(undefined, ...(ngDevMode ? [{ debugName: "currentForm" }] : []));
+    get entityForm() {
+        return this.currentForm();
+    }
+    set entityForm(form) {
+        this.currentForm.set(form);
+    }
     layout = viewChild(EditPageLayoutComponent, ...(ngDevMode ? [{ debugName: "layout" }] : []));
     lists = inject(ListInvalidation);
     originKey;
@@ -3575,6 +3655,57 @@ class RoutedEditComponent extends RoutedComponent {
         this.editConflict.reset();
         acceptForm(form);
         this.entityForm = form;
+    }
+    awaitingCommit;
+    /** The mutation detail is materialized before commit. Only a later, non-empty edit needs a read. */
+    rememberSaved(detail) {
+        this.entity = detail;
+        this.awaitingCommit = detail;
+    }
+    async rejectEdit(detail, read, apply) {
+        const form = this.entityForm;
+        if (!form)
+            return false;
+        const params = this.params();
+        return this.editConflict.reject(form, {
+            current: () => params === this.params() && form === this.entityForm && detail === this.entity,
+            confirm: () => this.mutation.confirmRefresh(),
+            read: async () => {
+                const current = await read(detail.id);
+                if (current?.id === detail.id && typeof current.revision === "string")
+                    return current;
+                this.msgSrv.error(current === null ? this.I18N.Geex.http.status[404] : this.I18N.Geex.editLoadFailed);
+                return;
+            },
+            apply,
+        });
+    }
+    async revisionForEdit(detail, read, changed) {
+        if (detail !== this.entity)
+            return;
+        if (detail !== this.awaitingCommit)
+            return detail.revision;
+        const form = this.entityForm;
+        let current;
+        try {
+            current = await read(detail.id);
+        }
+        catch {
+            return;
+        }
+        if (detail !== this.entity || form !== this.entityForm)
+            return;
+        if (!current?.revision || current.id !== detail.id) {
+            this.msgSrv.error(this.I18N.Geex.editLoadFailed);
+            return;
+        }
+        if (!isEqual(current, { ...detail, revision: current.revision })) {
+            await changed();
+            return;
+        }
+        this.entity = current;
+        this.awaitingCommit = undefined;
+        return current.revision;
     }
     get dirty() {
         return (this.layout()?.form() ?? this.entityForm)?.dirty ?? false;
@@ -5164,5 +5295,5 @@ function bindGeexGlobal() {
  * Generated bundle index. Do not edit.
  */
 
-export { BusinessComponentBase, DebuggerBlockerService, DetailPageLayoutComponent, EditLoadErrorComponent, EditPageLayoutComponent, ExtensionModule, GEEX_AFTER_LOGIN_NAVIGATE, GEEX_API_BASE_URL, GEEX_APOLLO_CACHE, GEEX_APOLLO_TYPE_POLICY_CONTRIBUTIONS, GEEX_APP_MENU_SETTING, GEEX_APP_NAME_SETTING, GEEX_APP_PERMISSION, GEEX_BLOCK_DEBUGGER, GEEX_CANCEL_AUTHENTICATION_DOCUMENT, GEEX_DEFAULT_HTTP_STATUS_MESSAGES, GEEX_DEFAULT_MENUS, GEEX_EXCEPTION_403_PROFILE_LABEL, GEEX_EXCEPTION_403_PROFILE_PATH, GEEX_EXCEPTION_500_PATH, GEEX_EXCEPTION_LOGIN_PATH, GEEX_HTTP_STATUS_MESSAGES, GEEX_I18N, GEEX_I18N_PACKS, GEEX_I18N_SERVICE, GEEX_LOCALIZATION_DATA_SETTING, GEEX_LOCALIZATION_LANGUAGE_SETTING, GEEX_LOGIN_PATH, GEEX_MENU_CONTRIBUTIONS, GEEX_MOBILE_PATH_SUFFIX, GEEX_MODULE_CONTRIBUTIONS, GEEX_PROFILE_LABEL, GEEX_PROFILE_PATH, GEEX_SESSION_TERMINATED_COPY, GEEX_STARTUP_OPTIONS, GEEX_SUPER_ADMIN_USER_ID, GEEX_TAB_DEFAULTS, Geex, GeexAuthLogout, GeexEditConflict, GeexFieldTextDirective, GeexFilterBarComponent, GeexHttpInterceptor, GeexI18nService, GeexListSelection, GeexMutation, GeexPageHeaderComponent, GeexReuseTabService, GeexReuseTabStrategy, GeexRouter, GeexStartupService, GeexSubscriptionConnection, GeexTabMenuDirective, GeexTabPolicy, GeexTabService, GeexTabsDirective, GeexTranslateLoader, I18N, ListPageLayoutComponent, ListPageParams, ModalComponentBase, RoutedComponent, RoutedEditComponent, RoutedListComponent, SILENT_REQUEST, SilentApollo, TreeTableComponentBase, applyEnvironmentOverrides, assert, assertIsArray, assertIsDefined, assertIsNotArray, bindGeexGlobal, canLeaveGeexEdit, canLeaveGeexForms, cancelAuthenticationMutation, changedFields, computedAsync, configGeex, createGeexGraphqlErrorLink, createGeexHttpApolloOptions, createGeexInMemoryCache, createGeexSilentContextLink, createGeexUploadHttpLink, createGeexUriLink, createGeexWsApolloOptions, createUiModule, deepProxy, deepSignal, extract, geex, geexApolloDefaultOptions, geexDefaultTypePolicies, geexTabKey, geexTabPath, guardedSignal, injectGeexCanLeave, injectGeexListRefresh, isGeexConflict, isGeexSilentOperation, isRecord, loadEnvironmentOverrides, loadXlsx, mergeGeexI18nPacks, passwordDigest, provideGeexApollo, provideGeexApolloTypePolicies, provideGeexCommon, provideGeexDelonBase, provideGeexExtensions, provideGeexHttp, provideGeexI18n, provideGeexMenus, provideGeexModuleContribution, provideGeexStartup, requireListPage, exports$1 as rison };
+export { BusinessComponentBase, DebuggerBlockerService, DetailPageLayoutComponent, EditLoadErrorComponent, EditPageLayoutComponent, ExtensionModule, GEEX_AFTER_LOGIN_NAVIGATE, GEEX_API_BASE_URL, GEEX_APOLLO_CACHE, GEEX_APOLLO_TYPE_POLICY_CONTRIBUTIONS, GEEX_APP_MENU_SETTING, GEEX_APP_NAME_SETTING, GEEX_APP_PERMISSION, GEEX_BLOCK_DEBUGGER, GEEX_CANCEL_AUTHENTICATION_DOCUMENT, GEEX_DEFAULT_HTTP_STATUS_MESSAGES, GEEX_DEFAULT_MENUS, GEEX_EXCEPTION_403_PROFILE_LABEL, GEEX_EXCEPTION_403_PROFILE_PATH, GEEX_EXCEPTION_500_PATH, GEEX_EXCEPTION_LOGIN_PATH, GEEX_HTTP_STATUS_MESSAGES, GEEX_I18N, GEEX_I18N_PACKS, GEEX_I18N_SERVICE, GEEX_LOCALIZATION_DATA_SETTING, GEEX_LOCALIZATION_LANGUAGE_SETTING, GEEX_LOGIN_PATH, GEEX_MENU_CONTRIBUTIONS, GEEX_MOBILE_PATH_SUFFIX, GEEX_MODULE_CONTRIBUTIONS, GEEX_PROFILE_LABEL, GEEX_PROFILE_PATH, GEEX_SESSION_TERMINATED_COPY, GEEX_STARTUP_OPTIONS, GEEX_SUPER_ADMIN_USER_ID, GEEX_TAB_DEFAULTS, Geex, GeexAuthLogout, GeexEditConflict, GeexFieldTextDirective, GeexFilterBarComponent, GeexHttpInterceptor, GeexI18nService, GeexListSelection, GeexMutation, GeexPageHeaderComponent, GeexReuseTabService, GeexReuseTabStrategy, GeexRouter, GeexStartupService, GeexSubscriptionConnection, GeexTabMenuDirective, GeexTabPolicy, GeexTabService, GeexTabsDirective, GeexTranslateLoader, I18N, ListPageLayoutComponent, ListPageParams, ModalComponentBase, RoutedComponent, RoutedEditComponent, RoutedListComponent, SILENT_REQUEST, SilentApollo, TreeTableComponentBase, applyEnvironmentOverrides, assert, assertIsArray, assertIsDefined, assertIsNotArray, bindGeexGlobal, canLeaveGeexEdit, canLeaveGeexForms, cancelAuthenticationMutation, changedFields, computedAsync, configGeex, confirmDiscard, createGeexGraphqlErrorLink, createGeexHttpApolloOptions, createGeexInMemoryCache, createGeexSilentContextLink, createGeexUploadHttpLink, createGeexUriLink, createGeexWsApolloOptions, createUiModule, deepProxy, deepSignal, extract, geex, geexApolloDefaultOptions, geexDefaultTypePolicies, geexTabKey, geexTabPath, guardedSignal, injectGeexCanLeave, injectGeexListRefresh, isGeexConflict, isGeexSilentOperation, isRecord, loadEnvironmentOverrides, loadXlsx, mergeGeexI18nPacks, passwordDigest, provideGeexApollo, provideGeexApolloTypePolicies, provideGeexCommon, provideGeexDelonBase, provideGeexExtensions, provideGeexHttp, provideGeexI18n, provideGeexMenus, provideGeexModuleContribution, provideGeexStartup, registerModalForm, requireListPage, exports$1 as rison };
 //# sourceMappingURL=geexcode-geex-angular.mjs.map

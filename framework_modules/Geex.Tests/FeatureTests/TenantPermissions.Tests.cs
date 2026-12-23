@@ -73,7 +73,7 @@ public class TenantPermissionsTests(TestApplicationFactory factory) : TestsBase(
         var admin = work.Query<Role>().InTenant(_code).Single(x => x.Code == Role.AdminCode);
         var role = work.Create(new CreateRoleRequest { RoleCode = "ordinary", RoleName = "Ordinary", AllowedPermissions = new List<AppPermission> { Users, Roles } });
         var disabled = work.Create(new CreateRoleRequest { RoleCode = "suspended", RoleName = "Suspended", AllowedPermissions = new List<AppPermission> { Users } });
-        disabled.UpdateRole(new UpdateRoleRequest { Id = disabled.Id, IsEnabled = false });
+        disabled.UpdateRole(new UpdateRoleRequest { Id = disabled.Id, Revision = disabled.Revision, IsEnabled = false });
         var member = work.Create(new CreateUserRequest { Username = _code, Password = "Local-test1!", RoleIds = [role.Id, disabled.Id] });
         var administrator = work.Create(new CreateUserRequest { Username = "manager", Password = "Local-test1!", RoleIds = [admin.Id] });
         await work.Request(new AuthorizeRequest { Target = member.Id, AuthorizeTargetType = AuthorizeTargetType.User, AllowedPermissions = [Users] });
@@ -173,6 +173,7 @@ public class TenantPermissionsTests(TestApplicationFactory factory) : TestsBase(
         var (list, _) = await manager.PostGqlRequest("query($roleId: String!) { roleAssignablePermissions(roleId: $roleId) }",
             new { roleId = role });
         list["data"]!["roleAssignablePermissions"].Deserialize<string[]>()!.Order().ShouldBe(allowed.Order());
+        var revision = await manager.ReadIdentityRevision("roles", role);
         foreach (var op in new[]
         {
             Options,
@@ -181,7 +182,7 @@ public class TenantPermissionsTests(TestApplicationFactory factory) : TestsBase(
             $$"""query { rolePermissionPreview(roleId: "{{role}}", allowedPermissions: [identity_query_users]) { added } }""",
             $$"""mutation { authorize(request: {target: "{{member}}", authorizeTargetType: User, allowedPermissions: [identity_query_users]}) }""",
             $$"""mutation { authorize(request: {target: "{{admin}}", authorizeTargetType: Role, allowedPermissions: [multiTenant_mutation_editTenant]}) }""",
-            $$"""mutation { updateRole(request: {id: "{{role}}", name: "Not saved", allowedPermissions: [identity_query_users]}) { id } }""",
+            $$"""mutation { updateRole(request: {id: "{{role}}", revision: "{{revision}}", name: "Not saved", allowedPermissions: [identity_query_users]}) { id } }""",
             """mutation { createRole(request: {roleCode: "never", roleName: "Never", allowedPermissions: [identity_query_users]}) { id } }"""
         })
         {

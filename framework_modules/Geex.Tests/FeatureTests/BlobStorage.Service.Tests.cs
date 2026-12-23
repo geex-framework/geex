@@ -20,6 +20,45 @@ namespace Geex.Tests.FeatureTests
         }
 
         [Fact]
+        public async Task ReusingDbContentDuringTheLastDeletionSurvivesCommit()
+        {
+            var bytes = Guid.NewGuid().ToByteArray();
+            var digest = Convert.ToHexStringLower(System.Security.Cryptography.MD5.HashData(bytes));
+            async Task<string> Upload(string name)
+            {
+                using var scope = ScopedService.CreateScope();
+                var work = scope.ServiceProvider.GetRequiredService<IUnitOfWork>();
+                var blob = await work.Request(new CreateBlobObjectRequest
+                {
+                    File = new StreamFile(name, () => new MemoryStream(bytes), bytes.Length, "text/plain"),
+                    StorageType = BlobStorageType.Db, Md5 = digest
+                });
+                await work.SaveChanges();
+                return blob.Id;
+            }
+
+            var first = await Upload("original.txt");
+            using var deleting = ScopedService.CreateScope();
+            var request = deleting.ServiceProvider.GetRequiredService<IUnitOfWork>();
+            Assert.True(request.DbContext.SupportTransaction);
+            request.DbContext.Session.StartTransaction();
+            await request.Query<BlobObject>().Single(x => x.Id == first).DeleteAsync();
+
+            var second = await Upload("another.txt");
+            Assert.NotEqual(first, second);
+            await request.SaveChanges();
+
+            using var reader = ScopedService.CreateScope();
+            var work = reader.ServiceProvider.GetRequiredService<IUnitOfWork>();
+            Assert.False(work.Query<BlobObject>().Any(x => x.Id == first));
+            var current = work.Query<BlobObject>().Single(x => x.Id == second);
+            await using var content = await current.StreamFromStorage();
+            using var actual = new MemoryStream();
+            await content.CopyToAsync(actual);
+            Assert.Equal(bytes, actual.ToArray());
+        }
+
+        [Fact]
         public async Task MemoryFileUploadShouldWork()
         {
             // Arrange

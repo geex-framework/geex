@@ -271,7 +271,7 @@ public sealed class IdentityTenantRelationsTests(TestApplicationFactory factory)
                 case "ambiguousRoot":
                 case "ambiguousChild":
                 case "subtree":
-                    await uow.Request(UpdateOrgRequest.New(root.Id, "无效改名", other + ".new"));
+                    await uow.Request(UpdateOrgRequest.New(root.Id, root.Revision, "无效改名", other + ".new"));
                     break;
                 default:
                     var parent = kind switch
@@ -532,6 +532,7 @@ public sealed class IdentityTenantRelationsTests(TestApplicationFactory factory)
             """);
         var selection = read["data"]!["orgsCache"]!.AsArray().Single(row => (string)row!["code"]! == member.ExtraCode)!;
         var originalId = (string)selection["id"]!;
+        var revision = await client.ReadIdentityRevision("users", member.Id);
         using (var move = RootService.CreateScope())
         using (move.ServiceProvider.GetRequiredService<ICurrentTenant>().Change(member.Tenant))
         {
@@ -547,7 +548,7 @@ public sealed class IdentityTenantRelationsTests(TestApplicationFactory factory)
         object request = operation switch
         {
             "createUser" => new { username, password = "Password123!".ToMd5(), organizations },
-            "editUser" => new { id = member.Id, organizations },
+            "editUser" => new { id = member.Id, revision, organizations },
             "assignOrgs" => new { userOrgsMap = new[] { new { userId = member.Id, organizations } } },
             _ => new { userIds = new[] { member.Id }, organization = organizations[0], add = true }
         };
@@ -573,7 +574,7 @@ public sealed class IdentityTenantRelationsTests(TestApplicationFactory factory)
         client.DefaultRequestHeaders.Add("__tenant", a.Tenant);
         if (action == "editUser")
             await client.PostGqlRequest("mutation($request: EditUserRequest!) { editUser(request: $request) { id } }",
-                new { request = new { id = a.Id, organizations = new[] { new { id = a.RootId, code } }, roleIds = new[] { a.RoleId } } });
+                new { request = new { id = a.Id, revision = await client.ReadIdentityRevision("users", a.Id), organizations = new[] { new { id = a.RootId, code } }, roleIds = new[] { a.RoleId } } });
         else
             await client.PostGqlRequest("mutation($request: AssignOrgRequest!) { assignOrgs(request: $request) }",
                 new { request = new { userOrgsMap = new[] { new { userId = a.Id, organizations = new[] { new { id = a.RootId, code } } } } } });
@@ -595,10 +596,13 @@ public sealed class IdentityTenantRelationsTests(TestApplicationFactory factory)
         var b = await Seed(code, Code());
         var organizations = new[] { new { id = b.ExtraId, code = b.ExtraCode } };
         var foreignRoles = new[] { b.RoleId };
+        using var client = SuperAdminClient;
+        client.DefaultRequestHeaders.Add("__tenant", a.Tenant);
+        var revision = await client.ReadIdentityRevision("users", a.Id);
         (string operation, object request) = action switch
         {
-            "editOrg" => ("editUser(request: $request) { id }", (object)new { id = a.Id, organizations }),
-            "editRole" => ("editUser(request: $request) { id }", new { id = a.Id, roleIds = foreignRoles }),
+            "editOrg" => ("editUser(request: $request) { id }", (object)new { id = a.Id, revision, organizations }),
+            "editRole" => ("editUser(request: $request) { id }", new { id = a.Id, revision, roleIds = foreignRoles }),
             "assignOrgs" => ("assignOrgs(request: $request)", new { userOrgsMap = new[] { new { userId = a.Id, organizations } } }),
             "assignRoles" => ("assignRoles(request: $request)", new { userIds = new[] { a.Id }, roles = foreignRoles }),
             "addMember" => ("changeOrganizationMembers(request: $request)", new { userIds = new[] { a.Id }, organization = organizations[0], add = true }),
@@ -611,8 +615,6 @@ public sealed class IdentityTenantRelationsTests(TestApplicationFactory factory)
             "assignRoles" => "AssignRoleRequest",
             _ => "ChangeOrganizationMembersRequest"
         };
-        using var client = SuperAdminClient;
-        client.DefaultRequestHeaders.Add("__tenant", a.Tenant);
         var (response, _) = await client.PostGqlRequest($"mutation($request: {inputType}!) {{ {operation} }}",
             new { request }, ignoreError: true);
         ((string)response["errors"]![0]!["extensions"]!["code"]!).ShouldBe("VALIDATION_ERROR");
@@ -785,7 +787,8 @@ public sealed class IdentityTenantRelationsTests(TestApplicationFactory factory)
             await work.Request(new TransferOrganizationMembersRequest
             {
                 SourceOrgId = member.RootId, TargetOrgId = work.Query<IOrg>().Single(x => x.Code == member.ExtraCode).Id,
-                SourceOrgCode = renamed, TargetOrgCode = member.ExtraCode, UserIds = [member.Id]
+                SourceOrgCode = renamed, TargetOrgCode = member.ExtraCode,
+                Members = [new(member.Id, work.Query<IUser>().Single(x => x.Id == member.Id).Revision)]
             });
             await work.SaveChanges();
             work.Query<IUser>().Single(x => x.Id == member.Id).OrgCodes.ShouldBe([renamed + ".leaf", member.ExtraCode]);
@@ -854,7 +857,7 @@ public sealed class IdentityTenantRelationsTests(TestApplicationFactory factory)
         }
         using var client = SuperAdminClient;
         var (response, _) = await client.PostGqlRequest("mutation($request: EditUserRequest!) { editUser(request: $request) { id } }",
-            new { request = new { id = a.Id, organizations = new[] { new { id = a.ExtraId, code = a.ExtraCode }, new { id = Code(), code = Code() } } } }, ignoreError: true);
+            new { request = new { id = a.Id, revision = await client.ReadIdentityRevision("users", a.Id), organizations = new[] { new { id = a.ExtraId, code = a.ExtraCode }, new { id = Code(), code = Code() } } } }, ignoreError: true);
         ((string)response["errors"]![0]!["extensions"]!["code"]!).ShouldBe("VALIDATION_ERROR");
         Verify(a, code, code + ".leaf");
     }
@@ -931,7 +934,7 @@ public sealed class IdentityTenantRelationsTests(TestApplicationFactory factory)
             """;
         var variables = new
         {
-            rename = new { id = member.RootId, code = renamed },
+            rename = new { id = member.RootId, revision = await client.ReadIdentityRevision("orgs", member.RootId), code = renamed },
             remove = new { organization = new { id = member.RootId, code = renamed }, userIds = new[] { member.Id }, add = false },
             child = new { code = child, name = "新分部" }
         };
@@ -1183,7 +1186,7 @@ public sealed class IdentityTenantRelationsTests(TestApplicationFactory factory)
         using var client = SuperAdminClient;
         client.DefaultRequestHeaders.Add("__tenant", a.Tenant);
         await client.PostGqlRequest("mutation($request: UpdateOrgRequest!) { updateOrg(request: $request) { id } }",
-            new { request = new { id = a.RootId, code = next } });
+            new { request = new { id = a.RootId, revision = await client.ReadIdentityRevision("orgs", a.RootId), code = next } });
         using var scope = ScopedService.CreateScope();
         var uow = scope.ServiceProvider.GetRequiredService<IUnitOfWork>();
         var current = scope.ServiceProvider.GetRequiredService<ICurrentTenant>();
@@ -1201,8 +1204,8 @@ public sealed class IdentityTenantRelationsTests(TestApplicationFactory factory)
         var member = await Seed(Code(), "");
         using var client = SuperAdminClient;
         var (edited, _) = await client.PostGqlRequest("""
-            mutation($id: String!) { editUser(request: { id: $id, isEnable: false }) { id isEnable } }
-            """, new { id = member.Id });
+            mutation($id: String!, $revision: String!) { editUser(request: { id: $id, revision: $revision, isEnable: false }) { id isEnable } }
+            """, new { id = member.Id, revision = await client.ReadIdentityRevision("users", member.Id) });
         edited["errors"].ShouldBeNull();
         edited["data"]!["editUser"]!["isEnable"]!.GetValue<bool>().ShouldBeFalse();
         using (var scope = RootService.CreateScope())
@@ -1258,6 +1261,35 @@ public sealed class IdentityTenantRelationsTests(TestApplicationFactory factory)
     }
 
     [Fact]
+    public async Task LateDefaultSelectionCannotReplaceTheNewDefaultFromAnOldList()
+    {
+        var tenant = Code();
+        using var scope = RootService.CreateScope();
+        using var local = scope.ServiceProvider.GetRequiredService<ICurrentTenant>().Change(tenant);
+        var work = scope.ServiceProvider.GetRequiredService<IUnitOfWork>();
+        var first = work.Create(new CreateRoleRequest { RoleCode = Code(), RoleName = Code() });
+        var second = work.Create(new CreateRoleRequest { RoleCode = Code(), RoleName = Code() });
+        await work.SaveChanges();
+        using var client = SuperAdminClient;
+        client.DefaultRequestHeaders.Add("__tenant", tenant);
+        var defaultRoleRevision = await client.ReadDefaultRoleRevision();
+        var winner = new { roleId = first.Id, revision = first.Revision, defaultRoleRevision };
+        var original = new { roleId = second.Id, revision = second.Revision, defaultRoleRevision };
+        const string select = "mutation($request: SetRoleDefaultRequest!) { setRoleDefault(request: $request) }";
+        await client.PostGqlRequest(select, new { request = winner });
+        var (stale, _) = await client.PostGqlRequest(select, new { request = original }, ignoreError: true);
+        using var read = RootService.CreateScope();
+        using var view = read.ServiceProvider.GetRequiredService<ICurrentTenant>().Change(tenant);
+        var current = read.ServiceProvider.GetRequiredService<IUnitOfWork>().Query<Role>().Single(x => x.IsDefault);
+        Assert.Equal(first.Id, current.Id);
+        Assert.Equal("RevisionChanged", (string?)stale["errors"]![0]!["extensions"]!["reason"]);
+        var updated = await client.ReadDefaultRoleRevision();
+        Assert.NotEqual(defaultRoleRevision, updated);
+        await client.PostGqlRequest(select, new { request = original with { defaultRoleRevision = updated } });
+        Assert.NotEqual(updated, await client.ReadDefaultRoleRevision());
+    }
+
+    [Fact]
     public async Task SettingDefaultRoleChangesOnlyTheSelectedTenant()
     {
         async Task<string> CreateRole(string tenant, bool isDefault)
@@ -1265,7 +1297,7 @@ public sealed class IdentityTenantRelationsTests(TestApplicationFactory factory)
             using var scope = RootService.CreateScope();
             using var tenantScope = scope.ServiceProvider.GetRequiredService<ICurrentTenant>().Change(tenant);
             var work = scope.ServiceProvider.GetRequiredService<IUnitOfWork>();
-            var role = work.Create(new CreateRoleRequest { RoleCode = Code(), RoleName = Code(), IsDefault = isDefault });
+            var role = work.Create(new CreateRoleRequest { RoleCode = Code(), RoleName = Code(), IsDefault = isDefault, DefaultRoleRevision = "" });
             await work.SaveChanges();
             return role.Id;
         }
@@ -1278,8 +1310,9 @@ public sealed class IdentityTenantRelationsTests(TestApplicationFactory factory)
         using var admin = SuperAdminClient;
         admin.DefaultRequestHeaders.Add("__tenant", tenant);
         var (response, _) = await admin.PostGqlRequest("""
-            mutation($roleId: String!) { setRoleDefault(request: { roleId: $roleId }) }
-            """, new { roleId = selected });
+            mutation($request: SetRoleDefaultRequest!) { setRoleDefault(request: $request) }
+            """, new { request = new { roleId = selected, revision = await admin.ReadIdentityRevision("roles", selected),
+                defaultRoleRevision = await admin.ReadDefaultRoleRevision() } });
         response["errors"].ShouldBeNull();
         response["data"]!["setRoleDefault"]!.GetValue<bool>().ShouldBeTrue();
 

@@ -40,6 +40,7 @@ public partial class ApprovalFlow : Entity<ApprovalFlow>, ITenantFilteredEntity,
         {
             var associated = AssociatedEntitySource(uow).FirstOrDefault()
                 ?? throw new UserFriendlyException("关联对象不存在或无权访问.");
+            if (associated is IRevisioned reviewed) reviewed.RequireRevision(data.AssociatedEntityRevision);
             AssociatedEntityId = associated.Id;
             OrgCode = AssociatedEntityType.ResolveOrgCode(associated, OrgCode);
         }

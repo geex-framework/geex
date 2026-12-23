@@ -16,6 +16,48 @@ namespace Geex.Tests.FeatureTests;
 [Collection(nameof(TestsCollection))]
 public class PartialUpdateApiTests(TestApplicationFactory factory) : TestsBase(factory)
 {
+    [Theory]
+    [InlineData("user")]
+    [InlineData("role")]
+    [InlineData("org")]
+    public async Task IdentityEditRejectsChangesAfterOpeningTheForm(string kind)
+    {
+        var work = ScopedService.GetRequiredService<IUnitOfWork>();
+        var code = "review" + ObjectId.GenerateNewId();
+        IRevisioned target = kind switch
+        {
+            "user" => work.Create(new CreateUserRequest { Username = code, Password = "Valid-123!", Email = code + "@initial.test" }),
+            "role" => work.Create(new CreateRoleRequest { RoleCode = code, RoleName = "Initial" }),
+            _ => work.Attach(new Org(code, "Initial"))
+        };
+        await work.SaveChanges();
+        var id = target.Id;
+        var operation = kind switch
+        {
+            "user" => "editUser(request: { id: $id, revision: $revision, email: $value })",
+            "role" => "updateRole(request: { id: $id, revision: $revision, name: $value })",
+            _ => "updateOrg(request: { id: $id, revision: $revision, name: $value })"
+        };
+        var mutation = "mutation($id: String!, $revision: String!, $value: String!) { " + operation + " { id } }";
+        using var first = SuperAdminClient;
+        using var second = SuperAdminClient;
+        var revision = await first.ReadIdentityRevision(kind + "s", id);
+        Assert.False(string.IsNullOrEmpty(revision));
+        var winning = code + "@second.test";
+        await second.PostGqlRequest(mutation, new { id, revision, value = winning });
+        var (stale, _) = await first.PostGqlRequest(mutation, new { id, revision, value = code + "@first.test" }, ignoreError: true);
+        using var check = RootService.CreateScope();
+        var saved = check.ServiceProvider.GetRequiredService<IUnitOfWork>();
+        var actual = kind switch
+        {
+            "user" => saved.Query<User>().Single(x => x.Id == id).Email,
+            "role" => saved.Query<Role>().Single(x => x.Id == id).Name,
+            _ => saved.Query<Org>().Single(x => x.Id == id).Name
+        };
+        Assert.Equal(winning, actual);
+        Assert.Equal("RevisionChanged", (string?)stale["errors"]![0]!["extensions"]!["reason"]);
+    }
+
     private static void ShouldRejectPatch(JsonNode response, string operation)
     {
         var error = response["errors"].ShouldNotBeNull().AsArray().Single()!;
@@ -35,8 +77,8 @@ public class PartialUpdateApiTests(TestApplicationFactory factory) : TestsBase(f
         Should.Throw<BusinessException>(() => new Role("valid", value!));
         Should.Throw<BusinessException>(() => new Role(value!, "Valid"));
         var role = new Role("original", "Original");
-        Should.Throw<BusinessException>(() => role.UpdateRole(new UpdateRoleRequest { Code = value, Name = "New" }));
-        Should.Throw<BusinessException>(() => role.UpdateRole(new UpdateRoleRequest { Name = value, IsEnabled = false }));
+        Should.Throw<BusinessException>(() => role.UpdateRole(new UpdateRoleRequest { Revision = role.Revision, Code = value, Name = "New" }));
+        Should.Throw<BusinessException>(() => role.UpdateRole(new UpdateRoleRequest { Revision = role.Revision, Name = value, IsEnabled = false }));
         role.Code.ShouldBe("original");
         role.Name.ShouldBe("Original");
         role.IsEnabled.ShouldBeTrue();
@@ -77,12 +119,12 @@ public class PartialUpdateApiTests(TestApplicationFactory factory) : TestsBase(f
     public void DirectOrgEditRejectsExplicitNullAndPreservesOmittedFields()
     {
         IOrg org = new Org("engineering", "Engineering");
-        Should.Throw<BusinessException>(() => org.UpdateOrg(UpdateOrgRequest.New(org.Id, name: null)));
+        Should.Throw<BusinessException>(() => org.UpdateOrg(UpdateOrgRequest.New(org.Id, org.Revision, name: null)));
         org.Name.ShouldBe("Engineering");
-        Should.Throw<BusinessException>(() => org.UpdateOrg(UpdateOrgRequest.New(org.Id, name: "Invalid", code: null)));
-        Should.Throw<BusinessException>(() => org.UpdateOrg(UpdateOrgRequest.New(org.Id, orgType: null)));
+        Should.Throw<BusinessException>(() => org.UpdateOrg(UpdateOrgRequest.New(org.Id, org.Revision, name: "Invalid", code: null)));
+        Should.Throw<BusinessException>(() => org.UpdateOrg(UpdateOrgRequest.New(org.Id, org.Revision, orgType: null)));
         org.Name.ShouldBe("Engineering");
-        org.UpdateOrg(UpdateOrgRequest.New(org.Id, name: "研发"));
+        org.UpdateOrg(UpdateOrgRequest.New(org.Id, org.Revision, name: "研发"));
         org.Name.ShouldBe("研发");
         org.Code.ShouldBe("engineering");
         org.OrgType.ShouldBe(OrgTypeEnum.Default);
@@ -98,7 +140,7 @@ public class PartialUpdateApiTests(TestApplicationFactory factory) : TestsBase(f
     public async Task UserPatchPreservesUnsubmittedClaimsAndClearsOnlyExplicitValues()
     {
         var name = $"patch_{ObjectId.GenerateNewId()}";
-        string id;
+        string id, revision;
         string roleId;
         using (var setup = ScopedService.CreateScope())
         {
@@ -115,16 +157,18 @@ public class PartialUpdateApiTests(TestApplicationFactory factory) : TestsBase(f
             user.Claims = [new UserClaim("example", "preserve")];
             id = user.Id;
             await uow.SaveChanges();
+            revision = user.Revision;
         }
 
         var client = SuperAdminClient;
-        var (updated, _) = await client.PostGqlRequest(EditUser, new { request = new { id, nickname = "Changed" } });
+        var (updated, _) = await client.PostGqlRequest(EditUser, new { request = new { id, revision, nickname = "Changed" } });
         updated["errors"].ShouldBeNull();
         updated["data"]!["editUser"]!["id"]!.GetValue<string>().ShouldBe(id);
         updated["data"]!["editUser"]!["nickname"]!.GetValue<string>().ShouldBe("Changed");
         using (var read = ScopedService.CreateScope())
         {
             var user = await read.ServiceProvider.GetRequiredService<IUnitOfWork>().Query<IUser>().OneAsync(id);
+            revision = user.Revision;
             user.Nickname.ShouldBe("Changed");
             user.Email.ShouldBe($"{name}@test.com");
             user.Claims.Single().ClaimValue.ShouldBe("preserve");
@@ -134,13 +178,13 @@ public class PartialUpdateApiTests(TestApplicationFactory factory) : TestsBase(f
 
         foreach (var field in new[] { "roleIds", "organizations", "claims", "isEnable" })
         {
-            var request = new Dictionary<string, object?> { ["id"] = id, ["nickname"] = "Must not persist", [field] = null };
+            var request = new Dictionary<string, object?> { ["id"] = id, ["revision"] = revision, ["nickname"] = "Must not persist", [field] = null };
             var (rejected, _) = await client.PostGqlRequest(EditUser, new { request }, ignoreError: true);
             ShouldRejectPatch(rejected, "editUser");
         }
         var (cleared, _) = await client.PostGqlRequest(EditUser, new
         {
-            request = new { id, email = (string?)null, isEnable = false, roleIds = Array.Empty<string>(),
+            request = new { id, revision, email = (string?)null, isEnable = false, roleIds = Array.Empty<string>(),
                 organizations = Array.Empty<object>(), claims = Array.Empty<object>() }
         });
 
@@ -169,27 +213,31 @@ public class PartialUpdateApiTests(TestApplicationFactory factory) : TestsBase(f
     public async Task RoleOrgAndMessageRejectInvalidPatchesAndPersistSuppliedValues()
     {
         var name = $"p{ObjectId.GenerateNewId()}";
-        string roleId, orgId, messageId;
+        string roleId, orgId, messageId, roleRevision, orgRevision, messageRevision;
         using (var setup = ScopedService.CreateScope())
         {
             var uow = setup.ServiceProvider.GetRequiredService<IUnitOfWork>();
             var role = uow.Create(new CreateRoleRequest { RoleCode = name, RoleName = name });
             role.Description = "previous";
             roleId = role.Id;
-            orgId = (await uow.Request(CreateOrgRequest.New(name, name, OrgTypeEnum.Default))).Id;
+            var org = await uow.Request(CreateOrgRequest.New(name, name, OrgTypeEnum.Default));
+            orgId = org.Id;
             var message = new Message(name, MessageSeverityType.Warn);
             uow.Attach(message);
             messageId = message.Id;
             await uow.SaveChanges();
+            roleRevision = role.Revision;
+            orgRevision = org.Revision;
+            messageRevision = message.Revision;
         }
 
         var client = SuperAdminClient;
         foreach (var mutation in new[]
         {
-            $$"""updateRole(request: { id: "{{roleId}}", name: "", isEnabled: false }) { id }""",
-            $$"""updateRole(request: { id: "{{roleId}}", isEnabled: null }) { id }""",
-            $$"""updateOrg(request: { id: "{{orgId}}", code: null }) { id }""",
-            $$"""editMessage(request: { id: "{{messageId}}", text: null })"""
+            $$"""updateRole(request: { id: "{{roleId}}", revision: "{{roleRevision}}", name: "", isEnabled: false }) { id }""",
+            $$"""updateRole(request: { id: "{{roleId}}", revision: "{{roleRevision}}", isEnabled: null }) { id }""",
+            $$"""updateOrg(request: { id: "{{orgId}}", revision: "{{orgRevision}}", code: null }) { id }""",
+            $$"""editMessage(request: { id: "{{messageId}}", revision: "{{messageRevision}}", text: null })"""
         })
         {
             var (rejected, _) = await client.PostGqlRequest($"mutation {{ {mutation} }}", ignoreError: true);
@@ -198,9 +246,9 @@ public class PartialUpdateApiTests(TestApplicationFactory factory) : TestsBase(f
 
         var (updated, _) = await client.PostGqlRequest($$"""
             mutation {
-              updateRole(request: { id: "{{roleId}}", description: null, isEnabled: false }) { id }
-              updateOrg(request: { id: "{{orgId}}", name: "Renamed" }) { id }
-              editMessage(request: { id: "{{messageId}}", text: "Edited" })
+              updateRole(request: { id: "{{roleId}}", revision: "{{roleRevision}}", description: null, isEnabled: false }) { id }
+              updateOrg(request: { id: "{{orgId}}", revision: "{{orgRevision}}", name: "Renamed" }) { id }
+              editMessage(request: { id: "{{messageId}}", revision: "{{messageRevision}}", text: "Edited" })
             }
             """);
 

@@ -34,8 +34,7 @@ internal static class PaymentOrders
         if (order is null) return;
         if (!work.DbContext.SupportTransaction)
             throw new BusinessException(GeexExceptionType.OnPurpose, message: "业务订单收款需要数据库事务支持.");
-        if ((order.Revision ?? "") != request.BusinessOrderRevision)
-            throw new BusinessException(GeexExceptionType.Conflict, message: "业务订单已变化, 请刷新后核实原交易.");
+        order.RequireRevision(request.BusinessOrderRevision);
         order.RegisterPayment(payment);
     }
 

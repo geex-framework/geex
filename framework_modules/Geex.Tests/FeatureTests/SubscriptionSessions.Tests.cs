@@ -97,7 +97,7 @@ public class SubscriptionSessionTests(TestApplicationFactory factory) : TestsBas
                 }
                 break;
             case "user-disabled":
-                await uow.Request(new EditUserRequest { Id = id, IsEnable = false });
+                await uow.Request(new EditUserRequest { Id = id, Revision = uow.Query<Geex.Extensions.Identity.IUser>().Single(x => x.Id == id).Revision, IsEnable = false });
                 await uow.SaveChanges();
                 break;
             case "tenant-disabled":

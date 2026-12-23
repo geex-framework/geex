@@ -47,21 +47,24 @@ namespace Geex.Tests.FeatureTests
             }
 
             var secondId = ObjectId.GenerateNewId().ToString();
+            var revision = "";
             if (!rejectSecond)
             {
                 using var setup = RootService.CreateScope();
                 var work = setup.ServiceProvider.GetRequiredService<IUnitOfWork>();
-                secondId = work.Attach(new Geex.Extensions.Identity.Core.Entities.Role("upload_" + secondId)).Id;
+                var role = work.Attach(new Geex.Extensions.Identity.Core.Entities.Role("upload_" + secondId));
+                secondId = role.Id;
                 await work.SaveChanges();
+                revision = role.Revision;
             }
             var query = """
-                mutation Upload($file: Upload!, $role: String!) {
+                mutation Upload($file: Upload!, $role: String!, $revision: String!) {
                   first: createBlobObject(request: { file: $file, storageType: FileSystem }) { id }
-                  second: updateRole(request: { id: $role, name: "Uploaded" }) { id }
+                  second: updateRole(request: { id: $role, revision: $revision, name: "Uploaded" }) { id }
                 }
                 """;
             using var body = new MultipartFormDataContent();
-            body.Add(new StringContent(JsonSerializer.Serialize(new { query, variables = new { file = (string?)null, role = secondId } })), "operations");
+            body.Add(new StringContent(JsonSerializer.Serialize(new { query, variables = new { file = (string?)null, role = secondId, revision } })), "operations");
             body.Add(new StringContent("""{"0":["variables.file"]}"""), "map");
             body.Add(new ByteArrayContent(bytes), "0", name);
             using (var client = SuperAdminClient)
@@ -205,7 +208,7 @@ namespace Geex.Tests.FeatureTests
             var (result, _) = await admin.PostGqlRequest("""
                 mutation($id: String!, $missing: String!) {
                   deleteBlobObject(ids: [$id])
-                  stop: updateRole(request: { id: $missing, name: "Missing" }) { id }
+                  stop: updateRole(request: { id: $missing, revision: "missing", name: "Missing" }) { id }
                 }
                 """, new { id, missing = ObjectId.GenerateNewId().ToString() }, ignoreError: true);
             result["errors"]![0]!["path"]![0]!.GetValue<string>().ShouldBe("stop");

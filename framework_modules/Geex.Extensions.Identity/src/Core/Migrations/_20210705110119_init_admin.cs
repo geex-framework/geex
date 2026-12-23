@@ -52,7 +52,7 @@ namespace Geex.Core.Authentication.Migrations
             });
             user.AssignRoles(userRole.Id);
             user.AssignOrgs(orgs.Select(x => x.Code));
-            adminRole.UpdateRole(new UpdateRoleRequest { Id = adminRole.Id, PermissionRevision = uow.GetEnforcer().ReadRoleGrants(adminRole.Id).Revision, AllowedPermissions = AppPermission.List.ToList() });
+            adminRole.UpdateRole(new UpdateRoleRequest { Id = adminRole.Id, Revision = adminRole.Revision, PermissionRevision = uow.GetEnforcer().ReadRoleGrants(adminRole.Id).Revision, AllowedPermissions = AppPermission.List.ToList() });
             return Task.CompletedTask;
         }
     }

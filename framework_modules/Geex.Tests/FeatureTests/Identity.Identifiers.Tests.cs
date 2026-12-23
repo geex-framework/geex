@@ -125,11 +125,12 @@ public sealed class IdentityIdentifierTests(TestApplicationFactory factory) : Te
         var fields = schema["data"]!["__type"]!["inputFields"]!.AsArray().Select(x => x!["name"]!.GetValue<string>()).ToArray();
         fields.ShouldContain("nickname");
         fields.ShouldNotContain("username");
+        var revision = await client.ReadIdentityRevision("users", id);
 
-        await client.PostGqlRequest(edit, new { request = new { id, username = Code() } }, ignoreError: true);
+        await client.PostGqlRequest(edit, new { request = new { id, revision, username = Code() } }, ignoreError: true);
         using (var check = RootService.CreateScope())
             check.ServiceProvider.GetRequiredService<IUnitOfWork>().Query<IUser>().Single(x => x.Id == id).Username.ShouldBe(original);
-        var (saved, _) = await client.PostGqlRequest(edit, new { request = new { id, nickname = "只改昵称" } });
+        var (saved, _) = await client.PostGqlRequest(edit, new { request = new { id, revision, nickname = "只改昵称" } });
         saved["data"]!["editUser"]!["username"]!.ToString().ShouldBe(original);
         using var read = RootService.CreateScope();
         var user = read.ServiceProvider.GetRequiredService<IUnitOfWork>().Query<IUser>().Single(x => x.Id == id);
@@ -145,7 +146,7 @@ public sealed class IdentityIdentifierTests(TestApplicationFactory factory) : Te
     [Fact]
     public async Task AdminSuppliedClaimsSurviveCreationAndPartialEdit()
     {
-        string id;
+        string id, revision;
         using (var create = RootService.CreateScope())
         {
             var uow = create.ServiceProvider.GetRequiredService<IUnitOfWork>();
@@ -155,11 +156,12 @@ public sealed class IdentityIdentifierTests(TestApplicationFactory factory) : Te
             });
             id = user.Id;
             await uow.SaveChanges();
+            revision = user.Revision;
         }
         using (var edit = RootService.CreateScope())
         {
             var uow = edit.ServiceProvider.GetRequiredService<IUnitOfWork>();
-            await uow.Request(new EditUserRequest { Id = id, Nickname = "新昵称" });
+            await uow.Request(new EditUserRequest { Id = id, Revision = revision, Nickname = "新昵称" });
             await uow.SaveChanges();
         }
         using var read = RootService.CreateScope();
@@ -230,7 +232,7 @@ public sealed class IdentityIdentifierTests(TestApplicationFactory factory) : Te
         var id = await Create();
         using var client = SuperAdminClient;
         var attempted = duplicate ? (field == "email" ? email : phone) : "invalid";
-        var request = new Dictionary<string, string> { ["id"] = id, [field] = attempted };
+        var request = new Dictionary<string, string> { ["id"] = id, ["revision"] = await client.ReadIdentityRevision("users", id), [field] = attempted };
         var (response, _) = await client.PostGqlRequest(
             "mutation($request: EditUserRequest!) { editUser(request: $request) { id } }", new { request }, ignoreError: true);
         response["errors"].ShouldNotBeNull();
@@ -255,9 +257,9 @@ public sealed class IdentityIdentifierTests(TestApplicationFactory factory) : Te
         var id = await Create();
         using var client = SuperAdminClient;
         const string edit = "mutation($request: EditUserRequest!) { editUser(request: $request) { id } }";
-        await client.PostGqlRequest(edit, new { request = new { id, email, phoneNumber = phone } });
-        await client.PostGqlRequest(edit, new { request = new { id, email, phoneNumber = phone, nickname = "同值" } });
-        await client.PostGqlRequest(edit, new { request = new { id, phoneNumber = (string?)null } });
+        await client.PostGqlRequest(edit, new { request = new { id, revision = await client.ReadIdentityRevision("users", id), email, phoneNumber = phone } });
+        await client.PostGqlRequest(edit, new { request = new { id, revision = await client.ReadIdentityRevision("users", id), email, phoneNumber = phone, nickname = "同值" } });
+        await client.PostGqlRequest(edit, new { request = new { id, revision = await client.ReadIdentityRevision("users", id), phoneNumber = (string?)null } });
         using (var read = RootService.CreateScope())
         {
             var saved = read.ServiceProvider.GetRequiredService<IUnitOfWork>().Query<User>().Single(x => x.Id == id);
@@ -265,7 +267,7 @@ public sealed class IdentityIdentifierTests(TestApplicationFactory factory) : Te
             saved.PhoneNumber.ShouldBeNull();
             saved.Nickname.ShouldBe("同值");
         }
-        await client.PostGqlRequest(edit, new { request = new { id, email = (string?)null } });
+        await client.PostGqlRequest(edit, new { request = new { id, revision = await client.ReadIdentityRevision("users", id), email = (string?)null } });
         using var check = RootService.CreateScope();
         var work = check.ServiceProvider.GetRequiredService<IUnitOfWork>();
         work.Query<User>().Single(x => x.Id == id).Email.ShouldBeNull();

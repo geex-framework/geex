@@ -22,6 +22,29 @@ describe("geex-i18n cycle guard", () => {
 });
 
 describe("framework translation packs", () => {
+  it("publishes the selected dictionary before Delon revalidates mounted controls", () => {
+    const source = fs.readFileSync(path.join(__dirname, "geex-i18n.service.ts"), "utf8");
+    const { outputText } = ts.transpileModule(source, { compilerOptions: {
+      target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS, experimentalDecorators: true,
+    } });
+    const exports = {};
+    let current;
+    const runtime = {
+      Injectable: () => type => type, registerLocaleData() {},
+      default: { init: lang => lang }, currentDictionary: { set: lang => { current = lang; } },
+    };
+    new Function("exports", "require", outputText)(exports, () => runtime);
+    const observed = [];
+    const service = {
+      nzI18nService: { setLocale() {}, setDateLocale() {} },
+      delonLocaleService: { setLocale: () => observed.push(current) },
+    };
+    for (const lang of ["en-us", "zh-cn"]) {
+      exports.GeexI18nService.prototype.updateLangData.call(service, lang);
+    }
+    assert.deepEqual(observed, ["en-us", "zh-cn"]);
+  });
+
   it("provides the same keys and named placeholders in both languages", () => {
     const source = fs.readFileSync(path.join(__dirname, "geex-i18n-packs.ts"), "utf8");
     const { outputText } = ts.transpileModule(source, { compilerOptions: { module: ts.ModuleKind.CommonJS } });

@@ -50,7 +50,9 @@ namespace Geex.Extensions.Identity.Gql
 
         public async Task<bool> SetRoleDefault(SetRoleDefaultRequest request)
         {
-            (await RequireRole(request.RoleId)).MakeDefault();
+            var role = await RequireRole(request.RoleId);
+            role.RequireRevision(request.Revision);
+            role.SetReviewedDefault(true, request.DefaultRoleRevision);
             return true;
         }
     }

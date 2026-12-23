@@ -114,9 +114,9 @@ public class BackgroundJobExecutionTests(TestApplicationFactory factory) : Tests
             _ = work.StartExplicitTransaction();
             try
             {
-                entity.UpdateOrg(UpdateOrgRequest.New(entity.Id, name));
+                entity.UpdateOrg(UpdateOrgRequest.New(entity.Id, entity.Revision, name));
                 await work.SaveChanges();
-                entity.UpdateOrg(UpdateOrgRequest.New(entity.Id, orgType: OrgTypeEnum.Company));
+                entity.UpdateOrg(UpdateOrgRequest.New(entity.Id, entity.Revision, orgType: OrgTypeEnum.Company));
                 await work.SaveChanges();
                 await CheckQueue();
                 if (commit) await work.CommitExplicitTransaction();
@@ -130,7 +130,7 @@ public class BackgroundJobExecutionTests(TestApplicationFactory factory) : Tests
             {
                 (await events.MoveNextAsync()).ShouldBeTrue();
                 events.Current.Value.ShouldBe(DataChangeType.Org.Value);
-                await work.Request(UpdateOrgRequest.New(entity.Id, name, entity.Code, entity.OrgType));
+                await work.Request(UpdateOrgRequest.New(entity.Id, entity.Revision, name, entity.Code, entity.OrgType));
                 await work.SaveChanges();
             }
             await CheckQueue();
@@ -152,7 +152,7 @@ public class BackgroundJobExecutionTests(TestApplicationFactory factory) : Tests
                 if (org)
                     work.Attach(new Org(userId, "Org " + userId));
                 else
-                    await work.Request(new SendNotificationMessageRequest { MessageId = message.Id, ToUserIds = [userId] });
+                    await work.Request(new SendNotificationMessageRequest { MessageId = message.Id, Revision = message.Revision, ToUserIds = [userId] });
 
                 await work.SaveChanges();
                 if (org) work.Attach(new Org(userId + "2", "Org 2 " + userId));
@@ -203,7 +203,7 @@ public class BackgroundJobExecutionTests(TestApplicationFactory factory) : Tests
         await using var stream = await receiver.SubscribeAsync<ClientNotifyEnvelope>(topic, timeout.Token);
         await using var events = stream.ReadEventsAsync().GetAsyncEnumerator(timeout.Token);
 
-        await work.Request(new SendNotificationMessageRequest { MessageId = message.Id, ToUserIds = [] });
+        await work.Request(new SendNotificationMessageRequest { MessageId = message.Id, Revision = message.Revision, ToUserIds = [] });
         await work.SaveChanges();
         var marker = Guid.NewGuid().ToString();
         await sender.SendAsync(topic, new ClientNotifyEnvelope { Kind = "test", Value = marker }, timeout.Token);
@@ -229,7 +229,7 @@ public class BackgroundJobExecutionTests(TestApplicationFactory factory) : Tests
         await first.SaveChanges();
         using var concurrent = RootService.CreateScope();
         var second = concurrent.ServiceProvider.GetRequiredService<IUnitOfWork>();
-        var send = new SendNotificationMessageRequest { MessageId = message.Id, ToUserIds = [recipient] };
+        var send = new SendNotificationMessageRequest { MessageId = message.Id, Revision = message.Revision, ToUserIds = [recipient] };
         await first.Request(send);
         await second.Request(send);
         await first.SaveChanges();
@@ -272,7 +272,7 @@ public class BackgroundJobExecutionTests(TestApplicationFactory factory) : Tests
         await using var retainedEvents = retainedStream.ReadEventsAsync().GetAsyncEnumerator(timeout.Token);
 
         _ = work.StartExplicitTransaction();
-        await work.Request(new SendNotificationMessageRequest { MessageId = message.Id, ToUserIds = [removed, retained] });
+        await work.Request(new SendNotificationMessageRequest { MessageId = message.Id, Revision = message.Revision, ToUserIds = [removed, retained] });
         if (saveBeforeRevoke) await work.SaveChanges();
         await work.Request(new DeleteMessageDistributionsRequest { MessageId = message.Id, UserIds = [removed] });
         await work.SaveChanges();
@@ -305,8 +305,8 @@ public class BackgroundJobExecutionTests(TestApplicationFactory factory) : Tests
         await using var stream = await receiver.SubscribeAsync<ClientNotifyEnvelope>(topic, timeout.Token);
         await using var events = stream.ReadEventsAsync().GetAsyncEnumerator(timeout.Token);
 
-        if (send) await work.Request(new SendNotificationMessageRequest { MessageId = message.Id, ToUserIds = [recipient] });
-        (await work.Request(new DeleteMessageRequest(message.Id))).ShouldBeTrue();
+        if (send) await work.Request(new SendNotificationMessageRequest { MessageId = message.Id, Revision = message.Revision, ToUserIds = [recipient] });
+        (await work.Request(new DeleteMessageRequest(message.Id, message.Revision))).ShouldBeTrue();
         await work.SaveChanges();
 
         using var scope = RootService.CreateScope();
@@ -330,10 +330,11 @@ public class BackgroundJobExecutionTests(TestApplicationFactory factory) : Tests
         var message = await work.Request(new CreateMessageRequest { Text = "Mark read", Severity = MessageSeverityType.Info });
         var recipient = ObjectId.GenerateNewId().ToString();
         var other = ObjectId.GenerateNewId().ToString();
-        await work.Request(new SendNotificationMessageRequest { MessageId = message.Id, ToUserIds = [recipient, other] });
+        await work.Request(new SendNotificationMessageRequest { MessageId = message.Id, Revision = message.Revision, ToUserIds = [recipient, other] });
         if (persisted) await work.SaveChanges();
-        await work.Request(new MarkMessagesReadRequest { MessageIds = [message.Id], UserId = recipient });
-        if (resend) await work.Request(new SendNotificationMessageRequest { MessageId = message.Id, ToUserIds = [recipient] });
+        var delivery = work.Query<MessageDistribution>().Single(x => x.MessageId == message.Id && x.ToUserId == recipient);
+        await work.Request(new MarkMessagesReadRequest { Receipts = [new(delivery.Id, delivery.Generation ?? "")], UserId = recipient });
+        if (resend) await work.Request(new SendNotificationMessageRequest { MessageId = message.Id, Revision = message.Revision, ToUserIds = [recipient] });
         await work.SaveChanges();
 
         using var scope = RootService.CreateScope();
@@ -359,7 +360,7 @@ public class BackgroundJobExecutionTests(TestApplicationFactory factory) : Tests
         var message = await work.Request(new CreateMessageRequest { Text = "Recall", Severity = MessageSeverityType.Info });
         var recipient = ObjectId.GenerateNewId().ToString();
         var other = ObjectId.GenerateNewId().ToString();
-        await work.Request(new SendNotificationMessageRequest { MessageId = message.Id, ToUserIds = [recipient, other] });
+        await work.Request(new SendNotificationMessageRequest { MessageId = message.Id, Revision = message.Revision, ToUserIds = [recipient, other] });
         await work.SaveChanges();
 
         (bool body, bool target, bool other) ReadSaved()
@@ -375,13 +376,13 @@ public class BackgroundJobExecutionTests(TestApplicationFactory factory) : Tests
         work.DbContext.SupportTransaction = supportsTransaction;
         if (deleteMessage && !supportsTransaction)
         {
-            await Should.ThrowAsync<InvalidOperationException>(() => work.Request(new DeleteMessageRequest(message.Id)));
+            await Should.ThrowAsync<InvalidOperationException>(() => work.Request(new DeleteMessageRequest(message.Id, message.Revision)));
             if (commit) await work.SaveChanges();
             ReadSaved().ShouldBe((true, true, true));
             return;
         }
         if (deleteMessage)
-            (await work.Request(new DeleteMessageRequest(message.Id))).ShouldBeTrue();
+            (await work.Request(new DeleteMessageRequest(message.Id, message.Revision))).ShouldBeTrue();
         else
             await work.Request(new DeleteMessageDistributionsRequest { MessageId = message.Id, UserIds = [recipient] });
         var before = ReadSaved();

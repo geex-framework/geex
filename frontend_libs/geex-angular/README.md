@@ -123,18 +123,25 @@ The layout checks validity and locks input, extra actions, Save, Cancel and Back
 When an installed module owns the operation and its local state, pass its typed method to the same `run` method. Use a callback so duplicate clicks cannot start another request. A rejected request or an unconfirmed result returns `undefined`. Check for `undefined` explicitly when `false` or `0` can be a valid result.
 
 ```ts
-const marked = await this.mutation.run(() => geex.messaging.markMessagesRead(ids, userId), ok => ok === true);
+const receipts = selectedMessages.map(({ receipt }) => receipt);
+const marked = await this.mutation.run(() => geex.messaging.markMessagesRead(receipts, userId), ok => ok === true);
 if (marked === undefined) return;
 await this.refresh();
 ```
 
 After `await mutation.run(...)`, check `mutation.conflicted` for an HTTP 409 or GraphQL `Conflict`. Use `isGeexConflict(error)` for a preview query that rejects stale selections. The shared adapter reads the GraphQL extensions from a direct error, an Angular HTTP response or the [Apollo ServerError response body](https://www.apollographql.com/docs/react/api/errors/ServerError). When the response lacks those extensions, pages receive a conflict without a field or reason.
 
+On a routed edit page, capture the saved detail with `this.rememberSaved(detail)` after the operation succeeds. The response can precede the transaction commit. When the user edits the same page again, check for a nonempty change and call `await this.revisionForEdit(item, readById, handleChange)`. An initial edit uses the reviewed revision. After a save, this method checks a fresh detail against the saved result before adopting the committed revision. An undefined result stops the write. Use `this.rejectEdit(item, readById, applyDetail)` for a changed detail or a rejected version. Repeat submissions of the same draft call `this.editConflict.retry(form)` until a confirmed read succeeds. Keep the original draft through failed reads.
+
+`RoutedEditComponent` tracks replacement of `entityForm` with an Angular signal. Use the inherited accessor and pass a newly built form to `this.bindForm(form)` when applying a fresh detail. A zoneless view then shows the new fields even when the title and route are unchanged. Remove any field declaration in the derived class that shadows `entityForm`.
+
 For `mutation.conflict?.reason === "DuplicateValue"`, show the error on the indicated editable field and let the operator correct it. For a stale edit, call `await mutation.confirmRefresh()`. If the operator accepts, fetch the current record with `fetchPolicy: "no-cache"` and `errorPolicy: "none"`. Replace the draft and revision together only after that read succeeds for the same record. A cancellation or failed read keeps the original draft. For a changed selection, pass `I18N.Geex.mutation.selectionChanged` to the same dialog and ask the operator to select the records again. A timeout leaves the outcome unknown. Check the original operation before issuing another request.
 
 Use `mutation.openForm({ nzTitle, nzContent, form, submit })` for a reactive template form. The shared dialog checks validity, marks invalid fields touched, protects unsaved input and uses the same compact native modal as `ModalComponentBase.formOptions`. Both forms keep focus in a field selected during the opening animation. Discard and refresh prompts initially focus the option that keeps your draft. Only an explicit discard allows the form to close after the prompt has finished closing. The async `submit` callback calls `mutation.run`. Set `nzOkText` for a specific action. Resolve to `true` to close the dialog or `false` to keep the input and release the submit button for retry.
 
 While `submit` is running, the dialog locks input and ignores cancellation and repeated submissions. Await the refresh in the callback if the original selection must remain fixed until refresh finishes. A component dialog gets the same protection from `configureForm`. Route any form submission through `nzModalRef.triggerOk()` to use its validation and save handler. For a custom multi-step dialog, bind the editable content's `inert` property and guard all close actions with the same pending state.
+
+Pass `afterSuccess` to `mutation.openForm` for actions that need the dialog to have closed, such as refreshing a routed list or navigating to a different tab. The callback runs once after a successful submit and close. For a custom wizard, set `nzCloseOnNavigation: false` and use `registerModalForm(dialog, { dirty, saving, confirm })` with the same cancel callback in `nzOnCancel`. Include earlier steps in the dirty check. Use `confirmDiscard` for the discard prompt.
 
 ### Batch operations in V11
 
@@ -151,7 +158,7 @@ A command that affects unselected descendants needs a business-specific confirma
 In a routed role list, use the same action for the row button and the selection toolbar. If the selection includes a built-in role, the action should explain why the whole selection is blocked.
 
 ```ts
-batchDelete(item?: RoleBrief): Promise<boolean> {
+batchDelete(item?: RoleRow): Promise<boolean> {
   const labels = this.I18N.Identity.role;
   const rows = item ? [item] : this.selectedData();
   if (rows.some(role => role.isStatic)) {
@@ -165,7 +172,9 @@ batchDelete(item?: RoleBrief): Promise<boolean> {
 }
 ```
 
-For mutations that report an affected count, compare it with the number of unique IDs using `(data, count) => Number(data.deleteTodoItem) === count`. A cancelled dialog or an unconfirmed result preserves the selection. On confirmation, `batchOperation` clears the selection, shows success and refreshes the list. Standalone callers handle their own success feedback and refresh.
+For a command based on displayed data, call `this.reviewedOperation(rows, write, { title })`. It captures distinct `{ id, revision }` targets before confirmation. A cross-page membership lookup preserves the version that belongs to the displayed values. In `write(targets)`, submit the targets through `this.mutation.run` and return a confirmed boolean. A version conflict leaves the page awaiting a successful refresh. In a custom row action, call `this.rejectPage(page)` for a conflict and retry the read while `this.pageConflict.has(page)` is true.
+
+For ID-only mutations that report an affected count, compare it with the number of unique IDs. A cancelled dialog or an unconfirmed result preserves the selection. On confirmation, `batchOperation` clears the selection, shows success and refreshes the list. Standalone callers handle their own success feedback and refresh.
 
 ## Routed lists and editors in 11.0.0
 
@@ -307,6 +316,7 @@ Implement `loadPage` on each routed list. Override the other protected methods o
 - Import `Tenant` from `@geexcode/geex-extensions-multi-tenant`. Register authorization guards from the authorization package.
 - Use `passwordDigest` at each password request boundary, including creation, registration, login, linking, reset and change. Pass the original text exactly once. This preserves the existing server representation.
 - For attachments, register `provideGeexBlobStorage()` and call `attachBlob(geex.blobStorage, file, fileName, storageType)`. For an explicit new upload call `geex.blobStorage.create`. Use the extension's typed `list` and `delete` methods. Remove host-owned Blob documents, document tokens and duplicated upload queries. Unbinding an attachment alone keeps the object.
+- Use `ManagedMessage.revision` for admin edits, sending and deletion. For read acknowledgments send each `ReceivedMessage.receipt` with its original `id` and `generation`. A redelivery can reuse a message ID. Use the delivery identity for selection.
 - Register the payments provider and use `geex.payments` for the list, refunds and state transitions. Check the operation's client serial number and expected state before updating the page.
 - Business-specific operations remain in the owning module's GraphQL source. Generate each document with its result and variable types. Remove duplicate host queries, handwritten Apollo type arguments and generated files whose source has been retired. A source sync preserves independent files, so review these deletions explicitly.
 

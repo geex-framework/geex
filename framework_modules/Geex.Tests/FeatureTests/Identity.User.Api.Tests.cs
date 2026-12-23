@@ -274,6 +274,7 @@ namespace Geex.Tests.FeatureTests
                         organizations: []
                     }) {
                         id
+                        revision
                         username
                         email
                         nickname
@@ -287,6 +288,10 @@ namespace Geex.Tests.FeatureTests
 
             // Assert
             var createdUser = responseData["data"]["createUser"];
+            var committed = await client.ReadIdentityRevision("users", (string)createdUser["id"]);
+            committed.ShouldNotBeNullOrEmpty();
+            // GraphQL materializes this response before the transaction assigns its version (D90).
+            ((string)createdUser["revision"]).ShouldNotBe(committed);
             ((string)createdUser["username"]).ShouldBe(testUsername);
             ((string)createdUser["email"]).ShouldBe($"{testUsername}@test.com");
             ((bool)createdUser["isEnable"]).ShouldBe(true);
@@ -320,14 +325,16 @@ namespace Geex.Tests.FeatureTests
             }
 
             var query = """
-                mutation($id: String!, $nickname: String!, $phoneNumber: String!) {
+                mutation($id: String!, $revision: String!, $nickname: String!, $phoneNumber: String!) {
                     editUser(request: {
                         id: $id
+                        revision: $revision
                         nickname: $nickname
                         phoneNumber: $phoneNumber
                         isEnable: false
                     }) {
                         id
+                        revision
                         nickname
                         phoneNumber
                         isEnable
@@ -336,10 +343,16 @@ namespace Geex.Tests.FeatureTests
                 """;
 
             // Act
-            var (responseData, responseString) = await client.PostGqlRequest(query, new { id = userId, nickname = "Updated API Nickname", phoneNumber = uniquePhoneNumber });
+            var revision = await client.ReadIdentityRevision("users", userId);
+            var (responseData, responseString) = await client.PostGqlRequest(query, new { id = userId, revision, nickname = "Updated API Nickname", phoneNumber = uniquePhoneNumber });
 
             // Assert
             var editedUser = responseData["data"]["editUser"];
+            ((string)editedUser["revision"]).ShouldBe(revision);
+            var committed = await client.ReadIdentityRevision("users", userId);
+            committed.ShouldNotBe(revision);
+            var (next, _) = await client.PostGqlRequest(query, new { id = userId, revision = committed, nickname = "Next", phoneNumber = uniquePhoneNumber });
+            ((string)next["data"]["editUser"]["nickname"]).ShouldBe("Next");
             ((string)editedUser["nickname"]).ShouldBe("Updated API Nickname");
             ((string)editedUser["phoneNumber"]).ShouldBe(uniquePhoneNumber);
             ((bool)editedUser["isEnable"]).ShouldBe(false);

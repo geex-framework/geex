@@ -169,14 +169,17 @@ export class PaymentsListPage extends RoutedListComponent<Params, PaymentItem | 
       if ((this.staleBalance || this.reviewedPayment()) && !await this.mutation.confirmRefresh()) return;
       const payment = await geex.payments.loadPayment(clientSn.trim());
       if (this.requestNo() !== requestNo || clientSn !== this.createRefundForm.controls.clientSn.value) return;
-      if (!payment?.id || payment.clientSn !== clientSn.trim() || typeof payment.revision !== "string" ||
-          payment.managedByOrder || !(payment.remainingRefundableAmount > 0)) {
+      const previous = this.reviewedPayment();
+      if (!payment?.id || (previous && previous.id !== payment.id) || payment.clientSn !== clientSn.trim() ||
+          typeof payment.revision !== "string" || payment.managedByOrder !== false ||
+          !Number.isFinite(payment.remainingRefundableAmount) || payment.remainingRefundableAmount < 0) {
         this.msgSrv.error(this.I18N.Payments.refundUnavailable);
         return;
       }
       if (this.staleBalance || this.reviewedPayment()) this.createRefundForm.controls.amount.reset(0);
       this.reviewedPayment.set(payment);
       this.staleBalance = false;
+      if (payment.remainingRefundableAmount === 0) this.msgSrv.error(this.I18N.Payments.refundUnavailable);
     } catch {
       this.msgSrv.error(this.I18N.Geex.editLoadFailed);
     } finally {
@@ -196,6 +199,7 @@ export class PaymentsListPage extends RoutedListComponent<Params, PaymentItem | 
         await this.reviewBalance();
         return;
       }
+      if (reviewed.remainingRefundableAmount === 0) return;
       const created = await this.mutation.run(
         () => geex.payments.createPaymentRefund({ refundRequestNo, clientSn: reviewed.clientSn, revision: reviewed.revision, amount }),
         refund => !!refund.id && refund.refundRequestNo === refundRequestNo && !!refund.status,
@@ -239,10 +243,11 @@ export class PaymentsListPage extends RoutedListComponent<Params, PaymentItem | 
           this.failedRequestNo.set(this.requestNo());
           dialog.updateConfig({ nzOkText: this.I18N.Payments.newAttempt });
         }
-        if (outcome !== "accepted") return false;
+        return outcome === "accepted";
+      },
+      afterSuccess: async () => {
         if (this.params().refund !== refund) await this.onTabChange(refund ? 1 : 0);
         else await this.refresh();
-        return true;
       },
     });
   }

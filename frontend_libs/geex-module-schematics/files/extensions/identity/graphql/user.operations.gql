@@ -27,13 +27,13 @@ query usersCache {
 # 编辑用户
 mutation editUser($request: EditUserRequest!) {
   editUser(request: $request){
-    id
+    ...UserDetail
   }
 }
 # 添加用户
 mutation createUser($request: CreateUserRequest!) {
   createUser(request: $request){
-    id
+    ...UserDetail
   }
 }
 # 重置用户密码
@@ -79,31 +79,21 @@ fragment UserMinimal on User {
 }
 # 用户详情
 fragment UserDetail on User {
-  ...UserBrief
+  id
+  revision
   tenantCode
+  username
+  phoneNumber
+  email
+  isEnable
   deactivationDate
-  permissions
-  avatarFile {
-    url
-  }
+  roleIds
+  orgCodes
   orgs {
     id
-    allParentOrgs {
-      code
-      name
-    }
-    name
     code
   }
-  claims {
-    claimType
-    claimValue
-  }
-  orgCodes
   avatarFileId
-  avatarFile {
-    ...BlobObjectBrief
-  }
 }
 
 # 组织上 添加或删除用户
@@ -125,9 +115,10 @@ mutation importUsers($request: ImportUsersRequest!) {
   }
 }
 
-query previewOrganizationMemberTransfer($request: TransferOrganizationMembersRequest!) {
+query previewOrganizationMemberTransfer($request: PreviewOrganizationMemberTransferRequest!) {
   previewOrganizationMemberTransfer(request: $request) {
     userId
+    revision
     username
     before
     after

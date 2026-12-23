@@ -20,7 +20,7 @@ import type { ChangePasswordRequest } from "@/gql";
 import { changePassword } from "../../graphql/user.operations.gql";
 import type { User } from "@geexcode/geex-extensions-identity";
 import { generatePersonalAccessToken } from "../../graphql/me.operations.gql";
-import { GeexMessageActions, type MessagingMessage, type MessagingModule } from "@geexcode/geex-extensions-messaging";
+import { deliveryKey, GeexMessageActions, type ReceivedMessage, type MessagingModule } from "@geexcode/geex-extensions-messaging";
 import { FavoritesSectionComponent } from "@geexcode/geex-extensions-favorites";
 
 @Component({
@@ -55,10 +55,14 @@ export class MyProfilePage extends RoutedComponent<{}> {
   readonly subscriptionState = toSignal(inject(GeexSubscriptionConnection).changes);
   readonly unreadLoading = signal(false);
   readonly unreadRefreshFailed = computed(() => this.messaging?.unreadRefreshFailed() ?? false);
-  readonly unreadSelectedIds = signal<string[]>([]);
+  private readonly checkedDeliveries = signal<string[]>([]);
+  readonly unreadSelected = computed(() => {
+    const keys = new Set(this.checkedDeliveries());
+    return this.unreadMessages().filter(row => keys.has(deliveryKey(row)));
+  });
   readonly messagingEnabled = computed(() => this.messaging != null);
   readonly unreadMessages = computed(() => this.messaging?.unreadMessages().map(message => ({ ...message })) ?? []);
-  readonly unreadColumns = computed<STColumn<MessagingMessage>[]>(() => [
+  readonly unreadColumns = computed<STColumn<ReceivedMessage>[]>(() => [
     {
       title: "",
       width: 30,
@@ -309,24 +313,23 @@ export class MyProfilePage extends RoutedComponent<{}> {
 
   onUnreadTableChange(change: STChange): void {
     if (change.type === "checkbox") {
-      this.unreadSelectedIds.set((change.checkbox ?? []).map(item => item.id));
+      this.checkedDeliveries.set((change.checkbox ?? []).map(item => deliveryKey(item)));
     }
   }
 
   async markUnreadRead(): Promise<void> {
     const messaging = this.messaging;
-    const available = new Set(this.unreadMessages().map(message => message.id));
-    const ids = this.unreadSelectedIds().filter(id => available.has(id));
+    const receipts = this.unreadSelected().map(row => row.receipt);
     const userId = geex.authentication.user()?.id;
-    if (!messaging || !ids.length || !userId) {
+    if (!messaging || !receipts.length || !userId) {
       return;
     }
-    if (!(await this.mutation.run(() => messaging.markMessagesRead(ids, userId), ok => ok === true))) return;
+    if (!(await this.mutation.run(() => messaging.markMessagesRead(receipts, userId), ok => ok === true))) return;
     this.notifyMessage.success(this.I18N.Messaging.markReadSuccess);
-    this.unreadSelectedIds.set([]);
+    this.checkedDeliveries.set([]);
   }
 
-  async executeMessageAction(key: string, item: MessagingMessage): Promise<void> {
+  async executeMessageAction(key: string, item: ReceivedMessage): Promise<void> {
     try {
       if (await this.messageActions.execute(key, item, geex.authentication.user()?.id)) return;
     } catch { }

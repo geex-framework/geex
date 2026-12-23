@@ -3,6 +3,7 @@ const { SchematicsException } = require("@angular-devkit/schematics");
 const { isDeepStrictEqual } = require("node:util");
 const { Kind, parse } = require("graphql");
 const { updateRegistry } = require("../add-module");
+const { checkHostNames } = require("../host-names");
 const { isBindingName, toCamelAlias } = require("../template-utils");
 const { serverFiles } = require("./server");
 const { clientFiles } = require("./client");
@@ -133,7 +134,9 @@ function extend(tree, file, baseline, next) {
     if (name === "recordName" && !current.includes("geex:recordName>")) {
       // Earlier editors used a single unmarked field. Only adopt the exact generated assignment in its original context.
       const title = before.split("\n")[1].replace("item.name || item.title", "item.name");
-      const context = line => `    this.entity = item;\n${line}\n`;
+      const assignment = current.includes("    if (item && form) this.rememberSaved(item);\n    else this.entity = item;")
+        ? "    else this.entity = item;" : "    this.entity = item;";
+      const context = line => `${assignment}\n${line}\n`;
       const anchor = context(title);
       const following = current.split(anchor);
       if (following.length === 2 && /^    (?:this\.bindForm\(this\.fb\.build\(\{|const controls = \{)\n/.test(following[1]))
@@ -192,6 +195,7 @@ exports.generate = ({ contract, schema }) => async (tree, context) => {
   const spec = JSON.parse(tree.readText(contract));
   const owners = new Map();
   validate(spec, owners);
+  checkHostNames(file => tree.exists(file) && tree.readText(file), client, spec.module);
   const folder = ".geex/business";
   const state = `${folder}/${strings.dasherize(spec.module)}.json`;
   check(normalize(contract) !== state, "Use a separate input contract.");

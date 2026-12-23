@@ -236,7 +236,7 @@ namespace Geex.Extensions.BlobStorage.Core.Entities
             if (_upload != null && IsDigest(Md5)) await _upload.ExtendAsync(cancellationToken, Md5);
             if (this.StorageType == BlobStorageType.Db)
             {
-                if (!this.Md5.IsNullOrEmpty() && await FindStoredDbFileAsync(cancellationToken) != null)
+                if (!Md5.IsNullOrEmpty() && await TryReuseDbFileAsync(cancellationToken))
                 {
                     return;
                 }
@@ -374,8 +374,19 @@ namespace Geex.Extensions.BlobStorage.Core.Entities
         private static string NormalizeContentType(string? contentType, string? fileName) =>
             (string.IsNullOrWhiteSpace(contentType) ? GetContentType(fileName!) : contentType).Trim().ToLowerInvariant();
 
+        private FilterDefinition<DbFile> CompleteDbFile => Builders<DbFile>.Filter.Where(
+            file => file.Md5 == Md5 && file.FileSize == FileSize && file.UploadSuccessful);
+
+        private async Task<bool> TryReuseDbFileAsync(CancellationToken token)
+        {
+            // 复用可能晚于最后一次引用检查. 在调用方的事务快照外与清理竞争同一行.
+            var claim = Builders<DbFile>.Update.Set(x => x.ReuseStamp, Guid.NewGuid().ToString("N"));
+            var result = await DbContext.Collection<DbFile>().UpdateOneAsync(CompleteDbFile, claim, cancellationToken: token);
+            return result.MatchedCount == 1;
+        }
+
         private Task<DbFile> FindStoredDbFileAsync(CancellationToken cancellationToken) => DbContext.Find<DbFile>()
-            .Match(f => f.Eq(x => x.Md5, Md5) & f.Eq(x => x.FileSize, FileSize) & f.Eq(x => x.UploadSuccessful, true))
+            .Match(_ => CompleteDbFile)
             .ExecuteFirstAsync(cancellationToken);
 
         public override async Task<long> DeleteAsync(CancellationToken cancellation = default)
@@ -393,10 +404,7 @@ namespace Geex.Extensions.BlobStorage.Core.Entities
             }
             else if (StorageType == BlobStorageType.Db && !string.IsNullOrEmpty(md5))
             {
-                if (context.Session.IsInTransaction)
-                    await DeleteUnreferencedFiles(context, md5, cancellation);
-                else
-                    context.AfterSave((typeof(DbFile), md5), () => DeleteUnreferencedFiles(context, md5));
+                context.AfterCommit((typeof(DbFile), md5), () => DeleteUnreferencedFiles(context, md5));
             }
             return count;
         }
@@ -429,21 +437,31 @@ namespace Geex.Extensions.BlobStorage.Core.Entities
             File.Delete(Path.Combine(directory, id + ".upload"));
             if (!IsDigest(md5)) return;
             using var guard = await LockContentAsync(context, md5!, token);
-            if (await context.Collection<BlobObject>().Find(x => x.Md5 == md5 &&
-                    x.StorageType == BlobStorageType.FileSystem).AnyAsync(token)) return;
-            if (await UploadLease.HasOtherUploadAsync(context, id, BlobStorageType.FileSystem, md5!, token)) return;
+            if (await HasReferencesAsync(context, id, BlobStorageType.FileSystem, md5!, token)) return;
             File.Delete(Path.Combine(directory, md5!));
         }
 
+        // 提交先发布元数据再注销租约. 反向读取才能覆盖两者的交接窗口.
+        private static async Task<bool> HasReferencesAsync(DbContext context, string id, BlobStorageType storage,
+            string md5, CancellationToken token) =>
+            await UploadLease.HasOtherUploadAsync(context, id, storage, md5, token) ||
+            await context.Collection<BlobObject>().Find(x => x.Md5 == md5 && x.StorageType == storage).AnyAsync(token);
+
         internal static async Task DeleteUnreferencedFiles(DbContext context, string md5, CancellationToken cancellation = default)
         {
-            if (await context.Collection<BlobObject>().Find(context.Session,
-                    x => x.Md5 == md5 && x.StorageType == BlobStorageType.Db).AnyAsync(cancellation)) return;
-            if (await UploadLease.HasOtherUploadAsync(context, "", BlobStorageType.Db, md5, cancellation)) return;
+            var files = context.Collection<DbFile>();
+            var candidates = await files.Find(x => x.Md5 == md5)
+                .Project(file => new { file.Id, file.ReuseStamp }).ToListAsync(cancellation);
+            if (candidates.Count == 0 || await HasReferencesAsync(context, "", BlobStorageType.Db, md5, cancellation)) return;
 
-            var ids = await context.Collection<DbFile>().Find(context.Session, x => x.Md5 == md5)
-                .Project(file => file.Id).ToListAsync(cancellation);
-            if (ids.Count > 0) await DB.DeleteAsync<DbFile>(ids, context, cancellation);
+            foreach (var file in candidates)
+            {
+                // 先有条件地停止复用, 再按原 ID 级联回收文件和块. 历史行的标记为空.
+                var retired = await files.UpdateOneAsync(
+                    x => x.Id == file.Id && x.Md5 == md5 && x.ReuseStamp == file.ReuseStamp,
+                    Builders<DbFile>.Update.Set(x => x.UploadSuccessful, false), cancellationToken: cancellation);
+                if (retired.MatchedCount == 1) await DB.DeleteAsync<DbFile>(file.Id, context, cancellation);
+            }
         }
 
         /// <summary>

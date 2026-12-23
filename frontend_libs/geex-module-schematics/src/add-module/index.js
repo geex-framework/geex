@@ -2,6 +2,7 @@ const { posix } = require("node:path");
 const ts = require("typescript");
 const { strings } = require("@angular-devkit/core");
 const { ensureExtensionDependencies } = require("../extension-dependencies");
+const { checkHostNames } = require("../host-names");
 const {
   chain,
   MergeStrategy,
@@ -158,6 +159,8 @@ function addModule(options) {
     const name = strings.dasherize(options.name);
     const targetPath = posix.join(options.path.replaceAll("\\", "/"), name);
     const selectedTemplate = selectTemplate(name);
+    const registry = options.registryPath ?? "src/app/modules/module-registry.ts";
+    checkHostNames(file => tree.exists(file) && tree.readText(file), posix.dirname(registry), name);
     const shouldOverwrite = options.force || options.overwrite;
     if (tree.exists(`${targetPath}/index.ts`) && !shouldOverwrite) {
       throw new SchematicsException(

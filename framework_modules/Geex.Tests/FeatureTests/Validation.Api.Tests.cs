@@ -1,7 +1,10 @@
 ﻿using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Net;
+using System.Net.Http.Json;
 using System.Text;
+using System.Text.Json.Nodes;
 using System.Threading.Tasks;
 
 using Geex.Validation;
@@ -42,6 +45,36 @@ namespace Geex.Tests.FeatureTests
             Assert.Equal(ValidateRule.ValidationErrorCode, (string?)error["extensions"]!["code"]);
             Assert.Equal($"argument 'input'.{field}", (string?)error["extensions"]!["fieldPath"]);
             Assert.Null(response["data"]?["validateNestedInput"]);
+        }
+
+        [Theory]
+        [InlineData("score")]
+        [InlineData("amount")]
+        public async Task ExplicitNullRangeReturnsFieldError(string field)
+        {
+            using var client = SuperAdminClient;
+            using var response = await client.PostAsJsonAsync("/graphql", new
+            {
+                query = "mutation($input: ValidateParentInput!) { validateNestedInput(input: $input) }",
+                variables = new { input = new JsonObject { [field] = null } }
+            });
+            var body = await response.Content.ReadFromJsonAsync<JsonObject>();
+            var error = Assert.Single(body!["errors"]!.AsArray())!;
+            Assert.Equal(ValidateRule.ValidationErrorCode, (string?)error["extensions"]!["code"]);
+            Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
+            Assert.Equal($"argument 'input'.{field}", (string?)error["extensions"]!["fieldPath"]);
+            if (field == "score")
+                Assert.StartsWith("Score must be between 27 and 83", (string?)error["message"]);
+            Assert.Null(body["data"]?["validateNestedInput"]);
+        }
+
+        [Fact]
+        public async Task OmittedOptionalRangeSkipsValidation()
+        {
+            var (result, _) = await SuperAdminClient.PostGqlRequest(
+                "mutation { validateNestedInput(input: {}) }");
+            Assert.Null(result["errors"]);
+            Assert.True((bool)result["data"]!["validateNestedInput"]!);
         }
 
         [Fact]

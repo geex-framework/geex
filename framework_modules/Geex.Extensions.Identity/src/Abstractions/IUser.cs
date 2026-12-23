@@ -11,6 +11,7 @@ namespace Geex.Extensions.Identity
 {
     public interface IUser : IAuthUser, IEntity
     {
+        new string Revision { get; }
         IReadOnlyList<string> RoleIds { get; }
         IReadOnlyList<string> OrgCodes { get; }
         string? DeactivationDate { get; }

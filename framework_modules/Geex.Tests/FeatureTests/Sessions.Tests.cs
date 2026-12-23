@@ -256,7 +256,7 @@ public partial class SessionsTests(TestApplicationFactory factory) : TestsBase(f
             var uow = scope.ServiceProvider.GetRequiredService<IUnitOfWork>();
             using var current = tenant ? null : scope.ServiceProvider.GetRequiredService<ICurrentTenant>().Change(code);
             if (tenant) await uow.Request(new SetTenantAvailabilityRequest(code, enabled));
-            else await uow.Request(new EditUserRequest { Id = id, IsEnable = enabled });
+            else await uow.Request(new EditUserRequest { Id = id, Revision = uow.Query<Geex.Extensions.Identity.IUser>().Single(x => x.Id == id).Revision, IsEnable = enabled });
             await uow.SaveChanges();
         }
 

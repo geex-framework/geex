@@ -1,5 +1,6 @@
-import { Component, inject, viewChild } from "@angular/core";
+import { Component, inject, signal, viewChild } from "@angular/core";
 import { NavigationCancel, NavigationEnd, NavigationError, NavigationSkipped } from "@angular/router";
+import { isEqual } from "lodash-es";
 import { filter, firstValueFrom } from "rxjs";
 import { GeexEditConflict } from "../../edit-conflict";
 import { acceptForm } from "../../extensions/form-changes";
@@ -7,6 +8,8 @@ import { EditPageLayoutComponent } from "../layout/edit-page-layout.component";
 import { injectGeexCanLeave, isRouteActive, ListInvalidation } from "../router/geex-tab.service";
 import { GeexHint, GeexTypedFormGroup } from "../types";
 import { RoutedComponent } from "./routed.component.base";
+
+type Revisioned<T> = T & { id: string; revision: string };
 
 @Component({ template: "", standalone: true })
 export abstract class RoutedEditComponent<
@@ -16,7 +19,17 @@ export abstract class RoutedEditComponent<
 > extends RoutedComponent<TParams> {
   readonly editConflict = new GeexEditConflict();
   entity?: GeexHint<TEntity>;
-  entityForm?: GeexTypedFormGroup<TEditSchema>;
+  // Conflict recovery can replace the form without a navigation or a change to the page title.
+  private readonly currentForm = signal<GeexTypedFormGroup<TEditSchema> | undefined>(undefined);
+
+  get entityForm(): GeexTypedFormGroup<TEditSchema> | undefined {
+    return this.currentForm();
+  }
+
+  set entityForm(form: GeexTypedFormGroup<TEditSchema> | undefined) {
+    this.currentForm.set(form);
+  }
+
   private readonly layout = viewChild(EditPageLayoutComponent);
   private readonly lists = inject(ListInvalidation);
   private originKey?: string;
@@ -31,6 +44,63 @@ export abstract class RoutedEditComponent<
     this.editConflict.reset();
     acceptForm(form);
     this.entityForm = form;
+  }
+
+  private awaitingCommit?: Revisioned<TEntity>;
+
+  /** The mutation detail is materialized before commit. Only a later, non-empty edit needs a read. */
+  protected rememberSaved(detail: Revisioned<TEntity>): void {
+    this.entity = detail;
+    this.awaitingCommit = detail;
+  }
+
+  protected async rejectEdit(
+    detail: Revisioned<TEntity>,
+    read: (id: string) => Promise<Revisioned<TEntity> | null | undefined>,
+    apply: (value: Revisioned<TEntity>) => void,
+  ): Promise<false> {
+    const form = this.entityForm;
+    if (!form) return false;
+    const params = this.params();
+    return this.editConflict.reject(form, {
+      current: () => params === this.params() && form === this.entityForm && detail === this.entity,
+      confirm: () => this.mutation.confirmRefresh(),
+      read: async () => {
+        const current = await read(detail.id);
+        if (current?.id === detail.id && typeof current.revision === "string") return current;
+        this.msgSrv.error(current === null ? this.I18N.Geex.http.status[404] : this.I18N.Geex.editLoadFailed);
+        return;
+      },
+      apply,
+    });
+  }
+
+  protected async revisionForEdit(
+    detail: Revisioned<TEntity>,
+    read: (id: string) => Promise<Revisioned<TEntity> | null | undefined>,
+    changed: () => Promise<unknown>,
+  ): Promise<string | undefined> {
+    if (detail !== this.entity) return;
+    if (detail !== this.awaitingCommit) return detail.revision;
+    const form = this.entityForm;
+    let current;
+    try {
+      current = await read(detail.id);
+    } catch {
+      return;
+    }
+    if (detail !== this.entity || form !== this.entityForm) return;
+    if (!current?.revision || current.id !== detail.id) {
+      this.msgSrv.error(this.I18N.Geex.editLoadFailed);
+      return;
+    }
+    if (!isEqual(current, { ...detail, revision: current.revision })) {
+      await changed();
+      return;
+    }
+    this.entity = current;
+    this.awaitingCommit = undefined;
+    return current.revision;
   }
 
   get dirty(): boolean {

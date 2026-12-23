@@ -186,7 +186,7 @@ ${section("filters", filter.map(f => `<nz-form-item><nz-form-label>{{ labels.fie
   const normalize = f => f.type === "string" ? `value.${f.key}?.trim() || null` : `value.${f.key} ?? null`;
   result["pages/edit.page.ts"] = `import { Component } from "@angular/core";
 import { FormControl, Validators } from "@angular/forms";
-import { changedFields, EditLoadErrorComponent, EditPageLayoutComponent, type GeexTypedFormGroup, RoutedEditComponent, type RouteParamsMappings } from "@geexcode/geex-angular";
+import { EditLoadErrorComponent, EditPageLayoutComponent, type GeexTypedFormGroup, RoutedEditComponent, type RouteParamsMappings } from "@geexcode/geex-angular";
 import { AppPermission, type Create${E}Request, type Edit${E}Request } from "@/gql";
 import { SharedModule } from "@/shared/shared.module";
 import { ${op}ById, create${E}, edit${E}, type ${E}Detail } from "../graphql/operations.gql";
@@ -211,8 +211,6 @@ export class ${E}EditPage extends RoutedEditComponent<Params, ${E}Detail, FormVa
     return this.can(${permissions.read}) && this.can(${permissions.edit});
   }
 
-  private needsRevision = false;
-
   private async readRecord(id: string) {
     const result = await this.apollo.query({
       query: ${op}ById, variables: { id }, fetchPolicy: "no-cache", errorPolicy: "none",
@@ -232,9 +230,8 @@ export class ${E}EditPage extends RoutedEditComponent<Params, ${E}Detail, FormVa
   }
 
   private showRecord(item: ${E}Detail | undefined, form?: GeexTypedFormGroup<FormValue>) {
-    // A mutation returns its detail before the transaction assigns the committed revision.
-    this.needsRevision = !!form;
-    this.entity = item;
+    if (item && form) this.rememberSaved(item);
+    else this.entity = item;
 ${section("recordName", [`if (item) this.title.set(${recordName});`], "    ")}
     const controls = {
 ${section("controls", fields.map(f => {
@@ -254,46 +251,16 @@ ${section("controls", fields.map(f => {
     form.updateValueAndValidity({ emitEvent: false });
   }
 
-  private async refreshConflict(item: ${E}Detail) {
-    const form = this.entityForm;
-    const params = this.params();
-    if (!form) return;
-    await this.editConflict.reject(form, {
-      current: () => params === this.params() && form === this.entityForm && item === this.entity,
-      confirm: () => this.mutation.confirmRefresh(),
-      read: async () => {
-        const latest = await this.readRecord(item.id);
-        if (latest?.revision) return latest;
-        const http = this.I18N.Geex.http;
-        this.msgSrv.error(latest ? http.unknown : http.status[404]);
-        return;
-      },
-      apply: latest => this.showRecord(latest),
-    });
+  private async readCommitted(id: string) {
+    const latest = await this.readRecord(id);
+    if (latest?.revision) return latest;
+    const http = this.I18N.Geex.http;
+    this.msgSrv.error(latest ? http.unknown : http.status[404]);
+    throw new Error("Missing committed record");
   }
 
-  private async revisionFor(item: ${E}Detail) {
-    if (!this.needsRevision) return item.revision;
-    let current: ${E}Detail | null | undefined;
-    try {
-      current = await this.readRecord(item.id);
-    } catch {
-      // The Apollo error link reports query and transport failures.
-      return;
-    }
-    if (item !== this.entity) return;
-    const http = this.I18N.Geex.http;
-    if (!current?.revision) {
-      this.msgSrv.error(current ? http.unknown : http.status[404]);
-      return;
-    }
-    if (Object.keys(changedFields(current, item)).some(key => key !== "revision")) {
-      await this.refreshConflict(item);
-      return;
-    }
-    this.entity = current;
-    this.needsRevision = false;
-    return current.revision;
+  private refreshConflict(item: ${E}Detail) {
+    return this.rejectEdit(item, id => this.readCommitted(id), latest => this.showRecord(latest));
   }
 
   readonly save = async (form: GeexTypedFormGroup<FormValue>): Promise<boolean> => {
@@ -308,8 +275,8 @@ ${section("controls", fields.map(f => {
         this.msgSrv.info(this.I18N.Geex.editDraft.noChanges);
         return false;
       }
-      const revision = await this.revisionFor(item);
-      if (!revision || form !== this.entityForm) return false;
+      const revision = await this.revisionForEdit(item, key => this.readCommitted(key), () => this.refreshConflict(item));
+      if (!revision || form !== this.entityForm || !this.canEditRecord) return false;
       const request: Edit${E}Request = { id, revision, ...changes };
       const result = await this.mutation.run(edit${E}, { request }, data => data.edit${E}?.id === id);
       if (!result) {

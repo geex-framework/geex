@@ -3,6 +3,8 @@ using Geex.Extensions.Authentication;
 using Geex.Gql.Types;
 using Geex.Extensions.Identity.Core.Entities;
 using HotChocolate.Types;
+using Geex.MultiTenant;
+using Microsoft.Extensions.DependencyInjection;
 
 namespace Geex.Extensions.Identity.Gql
 {
@@ -19,6 +21,7 @@ namespace Geex.Extensions.Identity.Gql
 
         protected override void Configure(IObjectTypeDescriptor<RoleQuery> descriptor)
         {
+            descriptor.Field(x => x.DefaultRoleRevision()).Authorize(IdentityPermission.RolePermission.Query);
             descriptor.Field(x => x.Roles())
             .UseOffsetPaging<InterfaceType<IRole>>()
             .UseFiltering<IRole>(x =>
@@ -30,6 +33,9 @@ namespace Geex.Extensions.Identity.Gql
             });
             base.Configure(descriptor);
         }
+
+        public string DefaultRoleRevision() => DefaultRoleSelection.ReadRevision(_uow,
+            _uow.ServiceProvider.GetService<ICurrentTenant>()?.Code ?? "");
 
         public IQueryable<IRole> Roles() => _uow.Query<Role>();
 

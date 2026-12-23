@@ -28,7 +28,6 @@ namespace Geex.Extensions.Identity.Core.Entities
 {
     public partial class User : Entity<User>, IUser
     {
-        [HotChocolate.GraphQLIgnore]
         public string Revision { get; set; } = "";
 
         [JsonConstructor]
@@ -156,6 +155,7 @@ namespace Geex.Extensions.Identity.Core.Entities
 
         internal async Task EditAsync(EditUserRequest request, DateTimeOffset now, CancellationToken cancellationToken)
         {
+            this.RequireRevision(request.Revision);
             if (request.IsEnable is { HasValue: true, Value: null } ||
                 request.Claims is { HasValue: true, Value: null } ||
                 request.RoleIds is { HasValue: true, Value: null } ||

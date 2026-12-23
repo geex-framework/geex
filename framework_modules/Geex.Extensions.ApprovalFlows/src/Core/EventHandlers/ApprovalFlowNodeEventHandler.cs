@@ -50,7 +50,7 @@ public class ApprovalFlowNodeEventHandler : IEventHandler<ApprovalFlowNodeStartE
         {
             Severity = severity, Text = text, Meta = new JsonObject([new("ApprovalFlowId", flow.Id)])
         });
-        await _uow.Request(new SendNotificationMessageRequest { MessageId = message.Id, ToUserIds = [.. recipients] });
+        await _uow.Request(new SendNotificationMessageRequest { MessageId = message.Id, Revision = message.Revision, ToUserIds = [.. recipients] });
     }
 
     public async Task Handle(ApprovalFlowNodeTransferredEvent eventData, CancellationToken cancellationToken)
@@ -66,6 +66,7 @@ public class ApprovalFlowNodeEventHandler : IEventHandler<ApprovalFlowNodeStartE
         await _uow.Request(new SendNotificationMessageRequest()
         {
             MessageId = messageEntity.Id,
+            Revision = messageEntity.Revision,
             ToUserIds = [eventData.NewUserId]
         });
     }
@@ -82,6 +83,7 @@ public class ApprovalFlowNodeEventHandler : IEventHandler<ApprovalFlowNodeStartE
         await _uow.Request(new SendNotificationMessageRequest()
         {
             MessageId = messageEntity.Id,
+            Revision = messageEntity.Revision,
             ToUserIds = [node.AuditUserId]
         });
     }
@@ -98,6 +100,7 @@ public class ApprovalFlowNodeEventHandler : IEventHandler<ApprovalFlowNodeStartE
         await _uow.Request(new SendNotificationMessageRequest()
         {
             MessageId = messageEntity.Id,
+            Revision = messageEntity.Revision,
             ToUserIds = [node.AuditUserId]
         });
     }

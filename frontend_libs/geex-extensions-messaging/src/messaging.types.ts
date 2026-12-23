@@ -11,6 +11,23 @@ export interface MessagingMessage {
   [key: string]: unknown;
 }
 
+export interface MessageReceipt {
+  id: string;
+  generation: string;
+}
+
+export interface ReceivedMessage extends MessagingMessage {
+  receipt: MessageReceipt;
+}
+
+export function deliveryKey(message: ReceivedMessage): string {
+  return JSON.stringify([message.receipt.id, message.receipt.generation]);
+}
+
+export interface ManagedMessage extends MessagingMessage {
+  revision: string;
+}
+
 export interface MessagingNotify {
   __typename?: string;
   createdOn?: unknown;
@@ -26,11 +43,13 @@ export interface CreateMessageInput {
 }
 
 export interface SendMessageInput {
+  revision: string;
   messageId: string;
   toUserIds: string[];
 }
 
 export interface EditMessageInput {
+  revision: string;
   id: string;
   text?: string;
   severity?: string;
@@ -38,21 +57,21 @@ export interface EditMessageInput {
 }
 
 export interface MessagingModule extends GeexModule<{
-  readonly unreadMessages: Signal<MessagingMessage[]>;
+  readonly unreadMessages: Signal<ReceivedMessage[]>;
   readonly unreadRefreshFailed: Signal<boolean>;
   onPublicNotify(notify: MessagingNotify): void;
   onPrivateNotify(notify: MessagingNotify): void;
   watchPrivateNotifications(listener: (notify: MessagingNotify) => void): { unsubscribe(): void };
-  loadUnreadMessages(): Promise<MessagingMessage[]>;
-  loadMessages(options?: { skip?: number; take?: number }): Promise<{
-    items: MessagingMessage[];
+  loadUnreadMessages(): Promise<ReceivedMessage[]>;
+  loadMessages(options?: { skip?: number; take?: number; id?: string }): Promise<{
+    items: ManagedMessage[];
     totalCount: number;
   }>;
-  markMessagesRead(messageIds: string[], userId: string): Promise<boolean>;
+  markMessagesRead(receipts: MessageReceipt[], userId: string): Promise<boolean>;
   createMessage(input: CreateMessageInput): Promise<MessagingMessage | null>;
   sendMessage(input: SendMessageInput): Promise<boolean>;
   editMessage(input: EditMessageInput): Promise<boolean>;
-  deleteMessage(messageId: string): Promise<boolean>;
+  deleteMessage(messageId: string, revision: string): Promise<boolean>;
   deleteMessageDistributions(messageId: string, userIds: string[]): Promise<boolean>;
   readonly documents: {
     onPublicNotify: DocumentNode;

@@ -189,7 +189,7 @@ export class InboxDetailPage implements OnInit {
           }) ||
           (!!this.pendingOpinion?.message && !latest.get(this.pendingOpinion.nodeId)?.canOperate) ||
           (!!this.nodeAction && !!this.actionNode && (this.nodeAction === "reply"
-            ? !latest.get(this.actionNode.id)?.canReply
+            ? !this.actionNode.pendingConsultationId || latest.get(this.actionNode.id)?.pendingConsultationId !== this.actionNode.pendingConsultationId
             : !latest.get(this.actionNode.id)?.canOperate));
       }
       const merge = (before: ApprovalUiValue[] | undefined, current: ApprovalUiValue[], draft: ApprovalUiValue[], nodeId?: string) => {
@@ -480,9 +480,10 @@ export class InboxDetailPage implements OnInit {
           ))) return;
           break;
         case "reply":
+          if (!this.actionNode.pendingConsultationId) return;
           if (!(await this.mutation.run(
             replyApprovalFlowNode,
-            { nodeId, message },
+            { nodeId, consultationId: this.actionNode.pendingConsultationId, message },
             data => data.replyApprovalFlowNode?.id === nodeId,
           ))) return;
           break;

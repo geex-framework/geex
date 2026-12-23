@@ -75,6 +75,9 @@ Favorites contributes translations for the shared favorites components in the pe
 ## 内置模块升级
 
 - 升级 `identity` 和 `messaging` 时, 将宿主的 Angular 库更新到含 `Geex.editDraft.noChanges` 的配套版本. 对照[差量保存示例](../geex-angular/README.md#saving-and-confirming-changes-in-1100)合并已安装的角色/用户/组织/消息编辑代码. 角色按名称与权限差量判断, 用户先排除无权分配的组织和角色, 组织比较名称, 消息先去除正文首尾空白. 若无可提交的更改, 则页面或弹窗应提示并保留当前输入. `sync` 默认保留宿主已有文件.
+- `identity` 的编辑请求携带详情的 `revision`. 角色列表把同次查询的 `defaultRoleRevision` 与行版本一起提交给 `setRoleDefault`. 确认转移成员时, 把预览行的 `userId`/`revision` 映射成 `members` 中的 `id`/`revision`. 重读失败时保留原稿和刷新入口.
+- `messaging` 的编辑/发送/删除保留管理端正文的版本. 收件箱使用每次投递的 `receipt` 确认已读. 消息创建与收款退款的成功动作在弹窗关闭后执行.
+- `approval-flows` 回复征询时提交节点返回的 `pendingConsultationId` 作为 `consultationId`. 具备版本的关联对象传入 `associatedEntityRevision`. 自定义向导按[表单保护](../geex-angular/README.md#saving-and-confirming-changes-in-1100)接入路由和手动取消.
 - 升级自定义列表时, 按 [V11 批量操作](../geex-angular/README.md#batch-operations-in-v11)将业务校验移到单行和多选共用的操作方法. 对照[角色列表](files/extensions/identity/pages/role/list.page.ts)提供单行和批量确认标题.
 - 在 `authentication` 的注册页输入手机号和短信验证码, 邮箱为可选联系信息. 注册和认证都成功后, 页面沿用登录页的 OAuth 授权码流程. 已安装模块升级时, 将旧锁屏入口改为退出登录, 移除 `lock` 和 `register-result` 子路由及对应页面. 检查本地定制后再清理文件, `sync` 会保留宿主已有源码.
 - `settings` 列表沿用宿主登录限制. 删除菜单上已失效的 `settings_query_settings` 字符串. 编辑按钮和两条编辑路由使用生成的 `AppPermission.settings_mutation_editSetting`.
@@ -83,6 +86,8 @@ Favorites contributes translations for the shared favorites components in the pe
 ## 生成业务模块和追加字段
 
 在已安装管理端依赖的 Geex 工程中, 把下列契约保存为工程根目录的 `contracts/inventory.json`. 将 `Acme` 换成 `server/Acme.Core` 对应的项目命名空间. 每个契约描述一个模块及其根实体. 模块名和实体名转为小驼峰后应能用作 TypeScript 变量. 实体名应避开生成的成员名, 如 `Edit`. 筛选字段应避开列表的分页和排序参数 `Pi`/`Ps`/`Sort`. 列表展示字段应避开 Delon `STData` 的行状态和样式字段 `Checked`/`Disabled`/`Expand`/`ShowExpand`/`ClassName`. 例如业务字段 `Sort` 可以设置 `filter: false` 并在列表展示. 当名称冲突时, 生成器在写入前报告冲突位置.
+
+模块名同时决定路由和词典键. 例如 `Inventory` 对应 `/inventory` 和 `Inventory`. 生成/安装和 `geex check` 检查 `app.routes.ts` 顶层及空路径下的静态路由, 也检查 `modules/core/i18n/{zh-CN,en-US}/index.ts` 导出词典的顶层键. `Dashboard` 与宿主重定向冲突, `Common` 会覆盖公共词条. 同名注释或其他非空路径下的子路由可保留. 运行时生成的配置需在宿主中另行核对.
 
 同一宿主中的业务模块共享 GraphQL 操作名. 例如 `Inventory` 已用 `Product` 生成 `product`/`productById`/`createProduct`/`editProduct`, 则 `Catalog` 应使用不同的根实体名, 如 `CatalogItem`. 生成前和 `geex check` 都会对照 `.geex/business` 检查重名操作和类型. 生成器还会在预演和写入前检查 `client/admin/ClientApp/src` 下的 `.gql`/`.graphql` 文件. 若操作或片段与宿主中的同类名称冲突, 则生成器应报告冲突名称和来源文件, 保留原有注册表和业务文件.
 
@@ -145,4 +150,4 @@ pnpm --dir client/admin/ClientApp geex generate contracts/inventory.json --schem
 
 若回读失败/记录不存在/版本为空, 则页面应保留输入并停止提交. 若回读发现字段已变化或收到并发冲突, 则编辑页应使用 `editConflict.reject` 登记当前表单并提示刷新. 当用户选择"暂不刷新"时, 页面应保留草稿和独立刷新入口. 当用户再次保存旧稿时, `editConflict.retry` 应只进入刷新流程. 当确认刷新且回读同一记录成功时, 页面应重建表单供重新填写. 已生成页面需同步更新 `@geexcode/geex-angular` 和生成器, 并在布局绑定 `[conflict]="editConflict"`. 审批模块的两个表单保存操作都要重新生成带流程 `revision` 的操作类型.
 
-已生成模块的 `pages/edit.page.ts` 在字段区段外由项目维护. 升级时对照新生成的页面, 在 `showRecord` 标记待回读的版本. 在编辑分支中先检查差量, 再调用 `revisionFor`, 用同一份差量和 `id`/`revision` 组装请求. 其他带版本的业务动作仍按各自的契约调用 `revisionFor`. 生成器不会为已有集合补写版本值.
+已生成模块的 `pages/edit.page.ts` 在字段区段外由项目维护. 升级时对照新生成的页面, 在 `showRecord` 中通过 `rememberSaved` 记住成功写入的详情. 在编辑分支中先检查差量, 再调用 `revisionForEdit`, 回读完成后复核表单与当前权限, 用同一份差量和 `id`/`revision` 组装请求. 其他带版本的业务动作按各自的契约提交原审阅版本. 生成器不会为已有集合补写版本值.

@@ -188,6 +188,15 @@ public sealed class PeopleLifecycleTests(TestApplicationFactory factory) : Tests
         return (user.Id, source, other, target);
     }
 
+    private static JsonObject TransferConfirmation(object request, JsonNode preview)
+    {
+        var confirmation = JsonSerializer.SerializeToNode(request)!.AsObject();
+        confirmation.Remove("userIds");
+        confirmation["members"] = JsonSerializer.SerializeToNode(preview["data"]!["previewOrganizationMemberTransfer"]!
+            .AsArray().Select(x => new { id = (string)x!["userId"]!, revision = (string)x["revision"]! }));
+        return confirmation;
+    }
+
     private object TransferRequest(string user, string source, string target)
     {
         using var scope = RootService.CreateScope();
@@ -201,6 +210,53 @@ public sealed class PeopleLifecycleTests(TestApplicationFactory factory) : Tests
     }
 
     [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task TransferringMembersRejectsChangesToEitherMembershipAfterPreview(bool removeSource)
+    {
+        var (user, source, target, _) = await CreateMember();
+        var request = JsonSerializer.SerializeToNode(TransferRequest(user, source, target))!;
+        using var setup = RootService.CreateScope();
+        var uow = setup.ServiceProvider.GetRequiredService<IUnitOfWork>();
+        var peer = uow.Create(new CreateUserRequest
+        {
+            Username = Code(), Password = "Password123!".ToMd5(),
+            Organizations = [new((string)request["sourceOrgId"]!, source)]
+        });
+        await uow.SaveChanges();
+        request["userIds"] = new JsonArray(peer.Id, user);
+        using var client = SuperAdminClient;
+        var (before, _) = await client.PostGqlRequest(History, new { userId = peer.Id });
+        var (preview, _) = await client.PostGqlRequest("""
+            query($request: PreviewOrganizationMemberTransferRequest!) {
+              previewOrganizationMemberTransfer(request: $request) { revision userId before after }
+            }
+            """, new { request });
+        var rows = preview["data"]!["previewOrganizationMemberTransfer"]!.AsArray();
+        Assert.Equal(2, rows.Count);
+        var selected = Assert.Single(rows, x => (string?)x!["userId"] == user)!;
+        Assert.Equal(2, selected["before"]!.AsArray().Count);
+        Assert.Equal(target, (string?)Assert.Single(selected["after"]!.AsArray()));
+        var remaining = removeSource ? target : source;
+        using var edit = RootService.CreateScope();
+        var work = edit.ServiceProvider.GetRequiredService<IUnitOfWork>();
+        work.Query<User>().Single(x => x.Id == user).AssignOrgs([remaining]);
+        await work.SaveChanges();
+
+        var (result, _) = await client.PostGqlRequest("""
+            mutation($request: TransferOrganizationMembersRequest!) { transferOrganizationMembers(request: $request) }
+            """, new { request = TransferConfirmation(request, preview) }, ignoreError: true);
+        using var check = RootService.CreateScope();
+        var saved = check.ServiceProvider.GetRequiredService<IUnitOfWork>().Query<User>().Single(x => x.Id == user);
+        Assert.Equal([remaining], saved.OrgCodes);
+        Assert.Equal([source], check.ServiceProvider.GetRequiredService<IUnitOfWork>()
+            .Query<User>().Single(x => x.Id == peer.Id).OrgCodes);
+        var (after, _) = await client.PostGqlRequest(History, new { userId = peer.Id });
+        Assert.True(JsonNode.DeepEquals(before["data"], after["data"]));
+        Assert.Equal("Conflict", (string?)result["errors"]![0]!["extensions"]!["code"]);
+    }
+
+    [Theory]
     [InlineData(true)]
     [InlineData(false)]
     public async Task TransferRejectsAReusedCodeAfterPreview(bool replaceSource)
@@ -209,8 +265,8 @@ public sealed class PeopleLifecycleTests(TestApplicationFactory factory) : Tests
         var request = TransferRequest(user, source, target);
         using var client = SuperAdminClient;
         var (preview, _) = await client.PostGqlRequest("""
-            query($request: TransferOrganizationMembersRequest!) {
-                previewOrganizationMemberTransfer(request: $request) { userId after }
+            query($request: PreviewOrganizationMemberTransferRequest!) {
+                previewOrganizationMemberTransfer(request: $request) { revision userId after }
             }
             """, new { request });
         preview["errors"].ShouldBeNull();
@@ -224,7 +280,7 @@ public sealed class PeopleLifecycleTests(TestApplicationFactory factory) : Tests
         await uow.SaveChanges();
         var (result, _) = await client.PostGqlRequest("""
             mutation($request: TransferOrganizationMembersRequest!) { transferOrganizationMembers(request: $request) }
-            """, new { request }, ignoreError: true);
+            """, new { request = TransferConfirmation(request, preview) }, ignoreError: true);
         result["errors"]![0]!["extensions"]!["code"]!.GetValue<string>().ShouldBe("Conflict");
         using var check = RootService.CreateScope();
         check.ServiceProvider.GetRequiredService<IUnitOfWork>().Query<User>().Single(x => x.Id == user)
@@ -272,8 +328,13 @@ public sealed class PeopleLifecycleTests(TestApplicationFactory factory) : Tests
         const string transfer = """
             mutation($request: TransferOrganizationMembersRequest!) { transferOrganizationMembers(request: $request) }
             """;
-        var request = TransferRequest(userId, source, target);
-        var (result, _) = await client.PostGqlRequest(transfer, new { request });
+        var input = TransferRequest(userId, source, target);
+        var (snapshot, _) = await client.PostGqlRequest("""
+            query($request: PreviewOrganizationMemberTransferRequest!) {
+              previewOrganizationMemberTransfer(request: $request) { revision userId }
+            }
+            """, new { request = input });
+        var (result, _) = await client.PostGqlRequest(transfer, new { request = TransferConfirmation(input, snapshot) });
         ((bool)result["data"]!["transferOrganizationMembers"]!).ShouldBeTrue();
         var (_, history) = await client.PostGqlRequest(History, new { userId });
         history.ShouldContain(source);
@@ -306,8 +367,11 @@ public sealed class PeopleLifecycleTests(TestApplicationFactory factory) : Tests
         await Denied("query($userId: String!) { userHandoverItems(userId: $userId) { label count } }", new { userId });
         await Denied(History, new { userId });
         var request = TransferRequest(userId, source, target);
-        await Denied("query($request: TransferOrganizationMembersRequest!) { previewOrganizationMemberTransfer(request: $request) { userId } }", new { request });
-        await Denied("mutation($request: TransferOrganizationMembersRequest!) { transferOrganizationMembers(request: $request) }", new { request });
+        await Denied("query($request: PreviewOrganizationMemberTransferRequest!) { previewOrganizationMemberTransfer(request: $request) { revision userId } }", new { request });
+        var confirmation = JsonSerializer.SerializeToNode(request)!.AsObject();
+        confirmation.Remove("userIds");
+        confirmation["members"] = JsonSerializer.SerializeToNode(new[] { new { id = userId, revision = "old" } });
+        await Denied("mutation($request: TransferOrganizationMembersRequest!) { transferOrganizationMembers(request: $request) }", new { request = confirmation });
         using var read = ScopedService.CreateScope();
         read.ServiceProvider.GetRequiredService<IUnitOfWork>().Query<IUser>().Any(x => x.Username == row.Username).ShouldBeFalse();
     }
@@ -507,9 +571,9 @@ public sealed class PeopleLifecycleTests(TestApplicationFactory factory) : Tests
         var (user, source, other, target) = await CreateMember();
         var request = JsonSerializer.SerializeToNode(TransferRequest(user, source, target))!;
         using var client = SuperAdminClient;
-        const string preview = "query($request: TransferOrganizationMembersRequest!) { previewOrganizationMemberTransfer(request: $request) { userId } }";
+        const string preview = "query($request: PreviewOrganizationMemberTransferRequest!) { previewOrganizationMemberTransfer(request: $request) { revision userId } }";
         const string transfer = "mutation($request: TransferOrganizationMembersRequest!) { transferOrganizationMembers(request: $request) }";
-        await client.PostGqlRequest(preview, new { request });
+        var (snapshot, _) = await client.PostGqlRequest(preview, new { request });
         using var writer = RootService.CreateScope();
         var work = writer.ServiceProvider.GetRequiredService<IUnitOfWork>();
         var destination = work.Query<Org>().Single(x => x.Code == target);
@@ -524,7 +588,11 @@ public sealed class PeopleLifecycleTests(TestApplicationFactory factory) : Tests
         }
         foreach (var query in new[] { preview, transfer })
         {
-            using var result = await client.PostAsJsonAsync(GqlEndpoint, new { query, variables = new { request } });
+            using var result = await client.PostAsJsonAsync(GqlEndpoint, new
+            {
+                query,
+                variables = new { request = query == preview ? request : TransferConfirmation(request, snapshot) }
+            });
             var body = await result.Content.ReadFromJsonAsync<JsonNode>();
             var error = body!["errors"]![0]!["extensions"]!;
             if (change == "missingId") ((string?)error["code"]).ShouldBe("VALIDATION_ERROR");
@@ -546,8 +614,8 @@ public sealed class PeopleLifecycleTests(TestApplicationFactory factory) : Tests
         var request = TransferRequest(userId, source, target);
         using var client = SuperAdminClient;
         const string previewQuery = """
-            query($request: TransferOrganizationMembersRequest!) {
-                previewOrganizationMemberTransfer(request: $request) { userId username before after }
+            query($request: PreviewOrganizationMemberTransferRequest!) {
+                previewOrganizationMemberTransfer(request: $request) { revision userId username before after }
             }
             """;
         const string transfer = """
@@ -557,9 +625,10 @@ public sealed class PeopleLifecycleTests(TestApplicationFactory factory) : Tests
         var row = preview["data"]!["previewOrganizationMemberTransfer"]![0]!;
         row["before"]!.AsArray().Select(x => (string)x!).ShouldBe([source, other]);
         row["after"]!.AsArray().Select(x => (string)x!).ShouldBe([other, target]);
-        var (result, _) = await client.PostGqlRequest(transfer, new { request });
+        var confirmation = TransferConfirmation(request, preview);
+        var (result, _) = await client.PostGqlRequest(transfer, new { request = confirmation });
         ((bool)result["data"]!["transferOrganizationMembers"]!).ShouldBeTrue();
-        var (stale, _) = await client.PostGqlRequest(transfer, new { request }, ignoreError: true);
+        var (stale, _) = await client.PostGqlRequest(transfer, new { request = confirmation }, ignoreError: true);
         stale["errors"]!.ShouldNotBeNull();
         using var scope = ScopedService.CreateScope();
         scope.ServiceProvider.GetRequiredService<IUnitOfWork>().Query<User>().Single(x => x.Id == userId)
@@ -575,7 +644,7 @@ public sealed class PeopleLifecycleTests(TestApplicationFactory factory) : Tests
     {
         var (userId, _, _, _) = await CreateMember();
         using var client = SuperAdminClient;
-        var (scheduled, _) = await client.PostGqlRequest(Edit, new { request = new { id = userId, deactivationDate = "2099-12-30" } });
+        var (scheduled, _) = await client.PostGqlRequest(Edit, new { request = new { id = userId, revision = await client.ReadIdentityRevision("users", userId), deactivationDate = "2099-12-30" } });
         ((string)scheduled["data"]!["editUser"]!["deactivationDate"]!).ShouldBe("2099-12-30");
         using (var scope = ScopedService.CreateScope())
         {
@@ -583,7 +652,7 @@ public sealed class PeopleLifecycleTests(TestApplicationFactory factory) : Tests
             user.DeactivationAt.ShouldBe(new DateTimeOffset(2099, 12, 31, 0, 0, 0, TimeSpan.FromHours(8)));
         }
         var (cancelled, _) = await client.PostGqlRequest(Edit,
-            new { request = new { id = userId, deactivationDate = (string?)null } });
+            new { request = new { id = userId, revision = await client.ReadIdentityRevision("users", userId), deactivationDate = (string?)null } });
         cancelled["data"]!["editUser"]!["deactivationDate"]!.ShouldBeNull();
         using (var scope = ScopedService.CreateScope())
         {
@@ -628,7 +697,7 @@ public sealed class PeopleLifecycleTests(TestApplicationFactory factory) : Tests
         const string checks = "query($userId: String!) { userHandoverItems(userId: $userId) { label count } }";
         var (preview, _) = await client.PostGqlRequest(checks, new { userId });
         ((int)preview["data"]!["userHandoverItems"]![0]!["count"]!).ShouldBe(1);
-        var (edited, _) = await client.PostGqlRequest(Edit, new { request = new { id = userId, isEnable = false } });
+        var (edited, _) = await client.PostGqlRequest(Edit, new { request = new { id = userId, revision = await client.ReadIdentityRevision("users", userId), isEnable = false } });
         ((bool)edited["data"]!["editUser"]!["isEnable"]!).ShouldBeFalse();
         var (after, _) = await client.PostGqlRequest(checks, new { userId });
         JsonNode.DeepEquals(preview["data"]!, after["data"]!).ShouldBeTrue();

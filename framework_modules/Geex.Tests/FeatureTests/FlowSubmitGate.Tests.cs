@@ -12,8 +12,9 @@ using MongoDB.Entities;
 
 namespace Geex.Tests.FeatureTests;
 
-public class FlowSubmitTestEntity : Entity<FlowSubmitTestEntity>, IApproveEntity, ITenantFilteredEntity, IOrgFilteredEntity
+public class FlowSubmitTestEntity : Entity<FlowSubmitTestEntity>, IApproveEntity, IRevisioned, ITenantFilteredEntity, IOrgFilteredEntity
 {
+    public string Revision { get; set; } = "";
     public ApproveStatus ApproveStatus { get; set; }
     public string? ApproveRemark { get; set; }
     public bool CanSubmit { get; set; } = true;
@@ -45,7 +46,7 @@ public class FlowSubmitGateTests(TestApplicationFactory factory) : TestsBase(fac
         using (var scope = CreateScope())
         {
             var uow = scope.ServiceProvider.GetRequiredService<IUnitOfWork>();
-            await _mutation.Submit([id, id], remark, uow);
+            await _mutation.Submit(Reviewed(id, id), remark, uow);
             var submitted = Assert.Single(uow.DbContext.DomainEvents.OfType<EntitySubmittedEvent<FlowSubmitTestEntity>>());
             Assert.Equal(id, submitted.Entity.Id);
             Assert.Equal(ApproveStatus.Submitted, submitted.Entity.ApproveStatus);
@@ -64,7 +65,7 @@ public class FlowSubmitGateTests(TestApplicationFactory factory) : TestsBase(fac
         using var scope = CreateScope();
         var uow = scope.ServiceProvider.GetRequiredService<IUnitOfWork>();
         var error = await Assert.ThrowsAsync<BusinessException>(() =>
-            _mutation.Submit([id], "blocked", uow));
+            _mutation.Submit(Reviewed(id), "blocked", uow));
         Assert.Equal(GeexExceptionType.ValidationFailed.Value, error.ExceptionCode);
         Assert.Empty(uow.DbContext.DomainEvents.OfType<EntitySubmittedEvent<FlowSubmitTestEntity>>());
         var stored = DB.Collection<FlowSubmitTestEntity>().Find(x => x.Id == id).Single();
@@ -78,7 +79,7 @@ public class FlowSubmitGateTests(TestApplicationFactory factory) : TestsBase(fac
         using var scope = CreateScope();
         var uow = scope.ServiceProvider.GetRequiredService<IUnitOfWork>();
         var error = await Assert.ThrowsAsync<BusinessException>(() =>
-            _mutation.Submit([ObjectId.GenerateNewId().ToString()], null, uow));
+            _mutation.Submit(Reviewed(ObjectId.GenerateNewId().ToString()), null, uow));
         Assert.Equal(GeexExceptionType.NotFound.Value, error.ExceptionCode);
         Assert.Empty(uow.DbContext.DomainEvents.OfType<EntitySubmittedEvent<FlowSubmitTestEntity>>());
     }
@@ -101,10 +102,10 @@ public class FlowSubmitGateTests(TestApplicationFactory factory) : TestsBase(fac
             foreach (var id in new[] { foreignTenantId, foreignOrgId })
             {
                 var error = await Assert.ThrowsAsync<BusinessException>(() =>
-                    _mutation.Submit([id], null, uow));
+                    _mutation.Submit(Reviewed(id), null, uow));
                 Assert.Equal(GeexExceptionType.NotFound.Value, error.ExceptionCode);
             }
-            await _mutation.Submit([accessibleId], "allowed", uow);
+            await _mutation.Submit(Reviewed(accessibleId), "allowed", uow);
             foreach (var entry in filters) Assert.Same(entry.Value, uow.DbContext.DataFilters[entry.Key]);
             await uow.SaveChanges();
         }
@@ -132,8 +133,8 @@ public class FlowSubmitGateTests(TestApplicationFactory factory) : TestsBase(fac
         if (approving) entity.ApproveStatus = ApproveStatus.Submitted;
         ((DirectMutation)_mutation).Blocked = reason == "blocked";
         await Assert.ThrowsAsync<BusinessException>(() => approving
-            ? _mutation.Approve([first, other], "批量通过", work)
-            : _mutation.Submit([first, other], "批量上报", work));
+            ? _mutation.Approve(Reviewed(first, other), "批量通过", work)
+            : _mutation.Submit(Reviewed(first, other), "批量上报", work));
         Assert.Equal(approving ? ApproveStatus.Submitted : ApproveStatus.Default, entity.ApproveStatus);
         Assert.Null(entity.ApproveRemark);
         Assert.Empty(work.DbContext.DomainEvents.OfType<EntitySubmittedEvent<FlowSubmitTestEntity>>());
@@ -147,19 +148,47 @@ public class FlowSubmitGateTests(TestApplicationFactory factory) : TestsBase(fac
         using var scope = CreateScope();
         var work = scope.ServiceProvider.GetRequiredService<IUnitOfWork>();
         var entity = work.Query<FlowSubmitTestEntity>().Single(x => x.Id == id);
-        await Assert.ThrowsAsync<BusinessException>(() => _mutation.UnSubmit([id], null, work));
-        await Assert.ThrowsAsync<BusinessException>(() => _mutation.UnApprove([id], null, work));
-        await _mutation.Submit([id], null, work);
-        await _mutation.UnSubmit([id, id], "撤回", work);
+        await Assert.ThrowsAsync<BusinessException>(() => _mutation.UnSubmit(Reviewed(id), null, work));
+        await Assert.ThrowsAsync<BusinessException>(() => _mutation.UnApprove(Reviewed(id), null, work));
+        await _mutation.Submit(Reviewed(id), null, work);
+        await _mutation.UnSubmit(Reviewed(id, id), "撤回", work);
         Assert.Equal(ApproveStatus.Default, entity.ApproveStatus);
         Assert.Single(work.DbContext.DomainEvents.OfType<EntityUnSubmittedEvent<FlowSubmitTestEntity>>());
-        await _mutation.Submit([id], null, work);
-        await _mutation.Approve([id], null, work);
-        await _mutation.UnApprove([id, id], "反审批", work);
+        await _mutation.Submit(Reviewed(id), null, work);
+        await _mutation.Approve(Reviewed(id), null, work);
+        await _mutation.UnApprove(Reviewed(id, id), "反审批", work);
         Assert.Equal(ApproveStatus.Default, entity.ApproveStatus);
         Assert.Equal("反审批", entity.ApproveRemark);
         Assert.Single(work.DbContext.DomainEvents.OfType<EntityUnApprovedEvent<FlowSubmitTestEntity>>());
     }
+
+    [Fact]
+    public async Task AChangedSecondRowRejectsTheWholeDirectApprovalAndDeletion()
+    {
+        var first = await Seed();
+        var other = await Seed();
+        var targets = Reviewed(first, other);
+        using (var writer = CreateScope())
+        {
+            var edit = writer.ServiceProvider.GetRequiredService<IUnitOfWork>();
+            edit.Query<FlowSubmitTestEntity>().Single(x => x.Id == other).ApproveRemark = "Updated";
+            await edit.SaveChanges();
+        }
+
+        using var scope = CreateScope();
+        var work = scope.ServiceProvider.GetRequiredService<IUnitOfWork>();
+        await Assert.ThrowsAsync<WriteConflictException>(() => _mutation.Submit(targets, "Batch", work));
+        Assert.Empty(work.DbContext.DomainEvents.OfType<EntitySubmittedEvent<FlowSubmitTestEntity>>());
+        await Assert.ThrowsAsync<WriteConflictException>(() => work.DeleteReviewedAsync<FlowSubmitTestEntity>(targets));
+        await work.SaveChanges();
+        var saved = DB.Collection<FlowSubmitTestEntity>().Find(x => x.Id == first || x.Id == other).ToList();
+        Assert.Equal(2, saved.Count);
+        Assert.All(saved, x => Assert.Equal(ApproveStatus.Default, x.ApproveStatus));
+        Assert.Equal("Updated", saved.Single(x => x.Id == other).ApproveRemark);
+    }
+
+    private static RevisionTarget[] Reviewed(params string[] ids) => ids.Select(id =>
+        new RevisionTarget(id, DB.Collection<FlowSubmitTestEntity>().Find(x => x.Id == id).SingleOrDefault()?.Revision ?? "")).ToArray();
 
     private async Task<string> Seed(string? tenantCode = null, string? orgCode = null, bool canSubmit = true)
     {

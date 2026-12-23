@@ -1,6 +1,6 @@
 import { ChangeDetectorRef, Component, DestroyRef, inject, Injectable, OnInit, ViewChild } from "@angular/core";
 import { FormControl, FormGroup, Validators } from "@angular/forms";
-import { geex, GEEX_I18N, GeexEditConflict, GeexMutation, requireListPage } from "@geexcode/geex-angular";
+import { confirmDiscard, geex, GEEX_I18N, GeexEditConflict, GeexMutation, registerModalForm, requireListPage } from "@geexcode/geex-angular";
 import { Apollo } from "apollo-angular";
 import { NzEmptyModule } from "ng-zorro-antd/empty";
 import { NzMessageService } from "ng-zorro-antd/message";
@@ -29,6 +29,8 @@ export interface StartApprovalFlowContext {
   entityType?: ApprovalFlowAssociatedEntityType;
   entityId?: string;
   entityName?: string;
+  entityRevision?: string;
+  readEntity?: (id: string) => Promise<{ id: string; revision: string; name: string; information?: string } | null | undefined>;
   templateId?: string;
   onCreated?: (id: string) => void;
 }
@@ -45,15 +47,23 @@ export class StartApprovalFlowService {
   readonly I18N = inject(GEEX_I18N);
   private readonly modal = inject(NzModalService);
   open(context: StartApprovalFlowContext = {}): NzModalRef {
-    return this.modal.create<StartApprovalFlowComponent>({
-      nzTitle: context.title ?? this.I18N.ApprovalFlows.start.open,
+    const title = context.title ?? this.I18N.ApprovalFlows.start.open;
+    const dialog = this.modal.create<StartApprovalFlowComponent>({
+      nzTitle: title,
       nzContent: StartApprovalFlowComponent,
       nzData: context,
       nzWidth: 920,
       nzFooter: null,
       nzMaskClosable: false,
-      nzOnCancel: component => !component.saving(),
+      nzCloseOnNavigation: false,
+      nzOnCancel: (): Promise<false | undefined> => cancel(),
     });
+    const cancel = registerModalForm(dialog, {
+      saving: () => dialog.getContentComponent().saving(),
+      dirty: () => dialog.getContentComponent().hasDraft,
+      confirm: () => confirmDiscard(this.modal, this.I18N.Geex.editDraft, title),
+    });
+    return dialog;
   }
 }
 
@@ -151,7 +161,7 @@ export class StartApprovalFlowService {
         <button nz-button nzType="primary" [disabled]="!selectedId || loading" (click)="next()">{{ I18N.ApprovalFlows.start.next }}</button>
       }
       @if (step === 1) {
-        <button nz-button [disabled]="saving()" (click)="back()">{{ I18N.ApprovalFlows.start.previous }}</button>
+        <button nz-button [disabled]="saving() || linkedConflict" (click)="back()">{{ I18N.ApprovalFlows.start.previous }}</button>
         @if (editConflict.has(form)) {
           <button nz-button [disabled]="saving()" (click)="refreshDraft()">{{ I18N.Geex.mutation.refreshData }}</button>
         }
@@ -165,7 +175,7 @@ export class StartApprovalFlowService {
 })
 export class StartApprovalFlowComponent implements OnInit {
   readonly I18N = inject(GEEX_I18N);
-  readonly context = inject<StartApprovalFlowContext>(NZ_MODAL_DATA);
+  readonly context = { ...inject<StartApprovalFlowContext>(NZ_MODAL_DATA) };
   private readonly apollo = inject(Apollo);
   private readonly modal = inject(NzModalRef);
   private readonly message = inject(NzMessageService);
@@ -192,7 +202,7 @@ export class StartApprovalFlowComponent implements OnInit {
   createdName = "";
   createdId?: string;
   draft: FlowDraft = { name: "", description: "", values: [], auditors: [] };
-  private readonly drafts = new Map<string, { revision: string; rejected: boolean; draft: FlowDraft }>();
+  private readonly drafts = new Map<string, { revision: string; rejected: boolean; dirty: boolean; draft: FlowDraft }>();
   private loadSequence = 0;
 
   async ngOnInit(): Promise<void> {
@@ -266,25 +276,53 @@ export class StartApprovalFlowComponent implements OnInit {
     this.applyTemplate(template, this.drafts.get(id)?.draft);
   }
 
-  private applyTemplate(template: ApprovalFlowTemplateDetail, draft?: FlowDraft): void {
-    this.selected = template;
-    this.draft = draft ?? {
+  private initialDraft(template: ApprovalFlowTemplateDetail): FlowDraft {
+    return {
       name: this.context.entityName ? `${template.name} - ${this.context.entityName}` : template.name,
       description: template.description ?? "",
       values: [],
       auditors: template.nodes.map(node => node.auditUserId ?? ""),
     };
+  }
+
+  private get currentChanged(): boolean {
+    if (this.step !== 1 || !this.selected) return false;
+    const initial = this.initialDraft(this.selected);
+    const { name, description } = this.form.getRawValue();
+    return name !== initial.name || description !== initial.description ||
+      this.draft.auditors.some((id, index) => id !== initial.auditors[index]) ||
+      (this.dynamicForm?.readValues() ?? this.draft.values).some(field => field.values.length > 0) ||
+      !!this.dynamicForm?.uploads?.toArray().some(upload => upload.fileList.length > 0);
+  }
+
+  get hasDraft(): boolean {
+    if (this.step === 2) return false;
+    if (this.currentChanged) return true;
+    for (const [id, saved] of this.drafts) {
+      if (saved.dirty && (this.step === 0 || id !== this.selected?.id)) return true;
+    }
+    return false;
+  }
+
+  private applyTemplate(template: ApprovalFlowTemplateDetail, draft?: FlowDraft): void {
+    this.selected = template;
+    this.draft = draft ?? this.initialDraft(template);
     this.form.reset({ name: this.draft.name, description: this.draft.description });
     this.step = 1;
     this.cdr.markForCheck();
   }
 
+  get linkedConflict(): boolean {
+    return this.context.entityRevision !== undefined && this.editConflict.has(this.form);
+  }
+
   back(): void {
-    if (!this.selected || this.saving()) return;
+    if (!this.selected || this.saving() || this.linkedConflict) return;
     if (!this.dynamicForm?.filesReady()) return;
     this.drafts.set(this.selected.id, {
       revision: this.selected.revision,
       rejected: this.editConflict.has(this.form),
+      dirty: this.currentChanged,
       draft: {
         ...this.draft,
         ...this.form.getRawValue(),
@@ -324,6 +362,7 @@ export class StartApprovalFlowComponent implements OnInit {
             templateRevision: this.selected.revision,
             associatedEntityType: this.context.entityType,
             associatedEntityId: this.context.entityId,
+            associatedEntityRevision: this.context.entityRevision,
             formValues: cleanValues(this.dynamicForm.readValues()),
             nodes: this.selected.nodes.map((node, index) => ({
               id: node.id,
@@ -342,8 +381,27 @@ export class StartApprovalFlowComponent implements OnInit {
         await this.editConflict.reject(this.form, {
           current,
           confirm: () => this.mutation.confirmRefresh(),
-          read: () => this.readTemplate(selected.id, sequence),
-          apply: template => {
+          read: async () => {
+            const template = await this.readTemplate(selected.id, sequence);
+            if (!template || !current()) return;
+            const { entityRevision, readEntity, entityId } = this.context;
+            if (entityRevision === undefined) return { template, entity: undefined };
+            const entity = entityId ? await readEntity?.(entityId) : undefined;
+            if (!entity || entity.id !== entityId || typeof entity.revision !== "string") {
+              this.message.error(this.I18N.ApprovalFlows.loadFailed);
+              return;
+            }
+            return { template, entity };
+          },
+          apply: ({ template, entity }) => {
+            if (entity) {
+              if (this.context.entityRevision !== entity.revision) {
+                for (const saved of this.drafts.values()) saved.rejected = true;
+              }
+              this.context.entityRevision = entity.revision;
+              this.context.entityName = entity.name;
+              this.context.information = entity.information;
+            }
             this.drafts.delete(selected.id);
             this.applyTemplate(template);
           },
@@ -362,7 +420,9 @@ export class StartApprovalFlowComponent implements OnInit {
     }
   }
 
-  close(): void {
-    if (!this.saving()) this.modal.close(this.createdId);
+  async close(): Promise<void> {
+    if (this.saving()) return;
+    if (this.createdId) this.modal.close(this.createdId);
+    else await this.modal.triggerCancel();
   }
 }

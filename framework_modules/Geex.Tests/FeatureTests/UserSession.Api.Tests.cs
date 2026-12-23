@@ -354,13 +354,13 @@ public class UserSessionApiTests : TestsBase
 
         await SuperAdminClient.PostGqlRequest(
             """
-            mutation($id: String!, $roleIds: [String!]) {
-                editUser(request: { id: $id, roleIds: $roleIds, nickname: "session-role-test" }) {
+            mutation($id: String!, $revision: String!, $roleIds: [String!]) {
+                editUser(request: { id: $id, revision: $revision, roleIds: $roleIds, nickname: "session-role-test" }) {
                     id
                 }
             }
             """,
-            new { id = userId, roleIds = new[] { roleId } });
+            new { id = userId, revision = await SuperAdminClient.ReadIdentityRevision("users", userId), roleIds = new[] { roleId } });
 
         using (var scope = ScopedService.CreateScope())
         {

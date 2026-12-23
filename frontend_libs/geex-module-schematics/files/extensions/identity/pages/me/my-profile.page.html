@@ -384,7 +384,7 @@
           <button nz-button
             nzType="primary"
             nzSize="small"
-            [disabled]="!unreadSelectedIds().length"
+            [disabled]="!unreadSelected().length"
             (click)="markUnreadRead()">
             {{ I18N.Messaging.markRead }}
           </button>

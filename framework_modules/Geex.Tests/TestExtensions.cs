@@ -7,6 +7,23 @@ namespace Geex.Tests
 {
     internal static class TestExtensions
     {
+        public static async Task<string> ReadDefaultRoleRevision(this HttpClient client)
+        {
+            var (data, _) = await client.PostGqlRequest("query { defaultRoleRevision }");
+            return data["data"]!["defaultRoleRevision"]!.GetValue<string>();
+        }
+
+        public static async Task<string> ReadIdentityRevision(this HttpClient client, string collection, string id)
+        {
+            if (collection is not ("users" or "roles" or "orgs"))
+                throw new ArgumentOutOfRangeException(nameof(collection));
+            var (data, _) = await client.PostGqlRequest(
+                "query($id: String!) { " + collection + "(filter: { id: { eq: $id } }) { items { id revision } } }", new { id });
+            var item = Assert.Single(data["data"]![collection]!["items"]!.AsArray())!;
+            Assert.Equal(id, (string?)item["id"]);
+            return item["revision"]!.GetValue<string>();
+        }
+
         public static async Task WriteBusinessEvidence(string testCase, object observation)
         {
             var root = Environment.GetEnvironmentVariable("PP_BACKEND_EVIDENCE");

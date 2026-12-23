@@ -1,5 +1,6 @@
 # 角色列表
 query roleLists($skip: Int, $take: Int, $filter: IRoleFilterInput) {
+  defaultRoleRevision
   roles(skip: $skip, take: $take, filter: $filter) {
     items {
       ...RoleBrief
@@ -73,8 +74,8 @@ query rolePermissionPreview($roleId: String, $allowedPermissions: [AppPermission
 mutation authorize($request: AuthorizeRequest!) {
   authorize(request: $request)
 }
-mutation setRoleDefault($roleId: String!) {
-  setRoleDefault(request: { roleId: $roleId })
+mutation setRoleDefault($roleId: String!, $revision: String!, $defaultRoleRevision: String!) {
+  setRoleDefault(request: { roleId: $roleId, revision: $revision, defaultRoleRevision: $defaultRoleRevision })
 }
 # 删除角色
 mutation deleteRole($ids: [String!]!) {
@@ -82,6 +83,7 @@ mutation deleteRole($ids: [String!]!) {
 }
 # 角色list
 fragment RoleBrief on Role {
+  revision
   createdOn
   name
   code

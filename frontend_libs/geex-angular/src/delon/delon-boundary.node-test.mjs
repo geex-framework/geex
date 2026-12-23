@@ -64,12 +64,13 @@ describe("delon override hooks", () => {
     const consumer = `
       import { RoutedEditComponent, RoutedListComponent, type GeexTypedFormGroup } from "@geexcode/geex-angular";
       import type { TypedDocumentNode } from "apollo-angular";
-      type RoleBrief = { id: string; name: string; isStatic: boolean };
+      type RoleBrief = { id: string; name: string; isStatic: boolean; revision: string };
+      type RoleRow = RoleBrief & { defaultRoleRevision: string };
       declare const deleteRole: TypedDocumentNode<{ deleteRole?: boolean | null }, { ids: string[] }>;
       declare module "@geexcode/geex-angular" {
         interface GeexI18n { Identity: { role: { staticDelete: string; confirmDelete: string; confirmBatchDelete: string } } }
       }
-      abstract class Roles extends RoutedListComponent<{ pi: number }, RoleBrief> { ${batch} }
+      abstract class Roles extends RoutedListComponent<{ pi: number }, RoleRow> { ${batch} }
       declare const editItem: TypedDocumentNode<{ editItem?: { id: string } }, {
         request: { id: string; name?: string; description?: string | null }
       }>;

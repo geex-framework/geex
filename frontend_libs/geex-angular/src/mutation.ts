@@ -127,10 +127,13 @@ export class GeexMutation {
     return accepted;
   }
 
-  openForm({ form, submit, ...options }: Pick<ModalOptions, "nzTitle" | "nzContent" | "nzOkText" | "nzCancelText"> & {
+  openForm({ form, submit, afterSuccess, ...options }: Pick<ModalOptions, "nzTitle" | "nzContent" | "nzOkText" | "nzCancelText"> & {
     form?: AbstractControl;
     submit: () => Promise<boolean>;
+    /** Navigation and list invalidation must wait until the form guard is released. */
+    afterSuccess?: () => void | Promise<unknown>;
   }) {
+    let saved = false;
     const dialog = this.modal.create({
       nzWidth: formOptions.size,
       ...formOptions.modalOptions,
@@ -145,7 +148,8 @@ export class GeexMutation {
             form.markAllAsTouched();
             return false;
           }
-          return await submitModalForm(dialog, submit);
+          saved = await submitModalForm(dialog, submit);
+          return saved;
         } finally {
           // Notify the zoneless footer when the form stays open for another attempt.
           dialog.updateConfig({ nzOkLoading: false });
@@ -158,6 +162,11 @@ export class GeexMutation {
       confirm: () => confirmDiscard(this.modal, this.I18N.Geex.editDraft,
         typeof options.nzTitle === "string" ? options.nzTitle : this.I18N.Geex.confirm),
     });
+    if (afterSuccess) {
+      void firstValueFrom(dialog.afterClose, { defaultValue: undefined })
+        .then(() => saved ? afterSuccess() : undefined)
+        .catch(() => this.message.error(this.I18N.Geex.editLoadFailed));
+    }
     return dialog;
   }
 
@@ -170,14 +179,19 @@ export class GeexMutation {
     if (this.confirming || this.pending()) return false;
     const ids = this.batchIds(rows);
     if (!ids) return false;
+    return this.confirmAction(title, async () =>
+      (await this.run(document, { ids }, data => confirmed(data, ids.length))) !== undefined);
+  }
+
+  async confirmAction(title: string, action: () => Promise<boolean>): Promise<boolean> {
+    if (this.confirming || this.pending()) return false;
     this.confirming = true;
     try {
       let success = false;
       const dialog = this.modal.confirm({
         nzTitle: escape(title),
         nzOnOk: async () => {
-          const data = await this.run(document, { ids }, data => confirmed(data, ids.length));
-          success = data !== undefined;
+          success = await action();
         },
       });
       await firstValueFrom(dialog.afterClose, { defaultValue: undefined });

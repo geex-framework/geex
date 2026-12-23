@@ -319,13 +319,13 @@ public partial class SessionsTests
         // Each user edit is a separate admin submission. The first save releases the unique contact.
         var admin = SuperAdminClient;
         var (cleared, _) = await admin.PostGqlRequest(
-            "mutation($id: String!) { editUser(request: { id: $id, phoneNumber: null }) { id phoneNumber } }",
-            new { id = first });
+            "mutation($revision: String!, $id: String!) { editUser(request: { id: $id, revision: $revision, phoneNumber: null }) { id phoneNumber } }",
+            new { id = first, revision = await admin.ReadIdentityRevision("users", first) });
         cleared["data"]!["editUser"]!["id"]!.GetValue<string>().ShouldBe(first);
         cleared["data"]!["editUser"]!["phoneNumber"].ShouldBeNull();
         var (assigned, _) = await admin.PostGqlRequest(
-            "mutation($id: String!, $phone: String!) { editUser(request: { id: $id, phoneNumber: $phone }) { id phoneNumber } }",
-            new { id = second, phone });
+            "mutation($revision: String!, $id: String!, $phone: String!) { editUser(request: { id: $id, revision: $revision, phoneNumber: $phone }) { id phoneNumber } }",
+            new { id = second, revision = await admin.ReadIdentityRevision("users", second), phone });
         assigned["data"]!["editUser"]!["phoneNumber"]!.GetValue<string>().ShouldBe(phone);
         var (rejected, _) = await client.PostGqlRequest(ResetBySms, new
         {

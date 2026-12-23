@@ -45,7 +45,9 @@ public partial class Backup : Entity<Backup>
         ResultMessageId = string.IsNullOrWhiteSpace(RequestedByUserId) ? null : ObjectId.GenerateNewId().ToString();
         RequestedByTenantCode = ResultMessageId == null ? null : requestedByTenantCode;
         _services = uow.ServiceProvider;
-        uow.Attach(this);
+        var transactional = uow.DbContext.SupportTransaction;
+        if (transactional) uow.Attach(this);
+        else uow.DbContext.AttachNoTracking(this);
 
         var snapshot = new Backup
         {
@@ -67,18 +69,41 @@ public partial class Backup : Entity<Backup>
         // Export can start immediately. Only the save hook can lend its work unit for publication.
         var publishing = new TaskCompletionSource<IUnitOfWork>(TaskCreationOptions.RunContinuationsAsynchronously);
         _backupTask = Task.Run(() => CreateArchiveAsync(snapshot, core.ConnectionString, options, cleanupFailed, publishing.Task, _abort.Token));
-        uow.PreSaveChanges += async () =>
+        uow.PreSaveChanges += Stage;
+        if (!transactional) uow.PostSaveChanges += FinishStandalone;
+
+        async Task Stage()
         {
             publishing.TrySetResult(uow);
             _staged = await _backupTask;
             cancellationToken.ThrowIfCancellationRequested();
-            if (Status == BackupStatus.Running)
+            BlobObjectId = _staged.Id;
+            if (transactional)
             {
-                BlobObjectId = _staged.Id;
                 Status = BackupStatus.Succeeded;
                 FinishedAt = DateTimeOffset.UtcNow;
             }
-        };
+            uow.PreSaveChanges -= Stage;
+        }
+
+        async Task FinishStandalone()
+        {
+            // Standalone writes are independent. Keep the durable association Running until the archive is published.
+            uow.PostSaveChanges -= FinishStandalone;
+            if (_staged == null || !await uow.DbContext.Collection<BlobObject>()
+                    .Find(x => x.Id == _staged.Id && x.UploadPending == false).AnyAsync(cancellationToken))
+                throw new InvalidOperationException("Backup archive was not published.");
+            var finished = DateTimeOffset.UtcNow;
+            var result = await uow.DbContext.Collection<Backup>().UpdateOneAsync(
+                x => x.Id == Id && x.Status == BackupStatus.Running && x.BlobObjectId == _staged.Id,
+                Builders<Backup>.Update.Set(x => x.Status, BackupStatus.Succeeded)
+                    .Set(x => x.FinishedAt, finished).Set(x => x.ModifiedOn, finished),
+                cancellationToken: cancellationToken);
+            if (result.MatchedCount != 1) throw new InvalidOperationException("Backup association changed before completion.");
+            Status = BackupStatus.Succeeded;
+            FinishedAt = finished;
+            ModifiedOn = finished;
+        }
     }
 
     public string DatabaseName { get; private set; } = string.Empty;

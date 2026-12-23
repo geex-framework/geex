@@ -102,7 +102,7 @@ namespace Geex.Tests.FeatureTests
                 {
                     RoleCode = testRoleCode,
                     RoleName = "Default Role",
-                    IsDefault = true
+                    IsDefault = true, DefaultRoleRevision = await SuperAdminClient.ReadDefaultRoleRevision()
                 };
 
                 var role = uow.Create(request);
@@ -170,7 +170,7 @@ namespace Geex.Tests.FeatureTests
                 {
                     RoleCode = role1Code,
                     RoleName = $"Role 1 {ObjectId.GenerateNewId()}",
-                    IsDefault = true
+                    IsDefault = true, DefaultRoleRevision = await SuperAdminClient.ReadDefaultRoleRevision()
                 });
 
                 var role2 = setupUow.Create(new CreateRoleRequest

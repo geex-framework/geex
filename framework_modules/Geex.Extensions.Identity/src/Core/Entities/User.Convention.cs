@@ -15,6 +15,7 @@ public partial class User
         {
             descriptor.BindFieldsExplicitly();
             descriptor.Field(x => x.Id);
+            descriptor.Field(x => x.Revision);
             descriptor.Field(x => x.CreatedOn);
             descriptor.Field(x => x.ModifiedOn);
             descriptor.Field(x => x.Username);

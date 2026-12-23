@@ -2,10 +2,15 @@ import { checkBusiness } from "./business.mjs";
 import fs from "node:fs";
 import path from "node:path";
 import { registeredSource } from "../src/add-module/index.js";
+import { checkHostNames } from "../src/host-names.js";
 import { isInstalledTemplate } from "../src/template-utils.js";
 
-function missingRegistration(source, name, targetPath) {
+function registration(admin, source, name, targetPath) {
   try {
+    checkHostNames(file => {
+      const absolute = path.join(admin, file);
+      return fs.existsSync(absolute) && fs.readFileSync(absolute, "utf8");
+    }, "src/app/modules", name);
     if (registeredSource(source, { name, targetPath, check: true }) !== source) {
       return "Incomplete registration in module-registry.ts. Check installedModules, routes, menus and i18n";
     }
@@ -15,6 +20,7 @@ function missingRegistration(source, name, targetPath) {
 }
 
 export function checkModules({ admin, manifest, root = path.resolve(admin, "../../..") }, record) {
+  const missingRegistration = registration.bind(null, admin);
   const packages = { ...manifest.dependencies, ...manifest.devDependencies };
   const entries = Object.entries(packages).filter(([name]) => name.startsWith("@geexcode/"));
   if (!entries.length) record("packages", false, "No Geex packages in client/admin/ClientApp/package.json");

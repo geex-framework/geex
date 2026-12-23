@@ -13,6 +13,8 @@ import { SharedModule } from "@/shared/shared.module";
 import { ListPageLayoutComponent } from "@geexcode/geex-angular";
 import { GeexFilterBarComponent, RoutedListComponent } from "@geexcode/geex-angular";
 
+type RoleRow = RoleBrief & { defaultRoleRevision: string };
+
 export type RoleParams = {
   pi: number;
   ps: number;
@@ -25,8 +27,8 @@ export type RoleParams = {
   standalone: true,
   imports: [GeexFilterBarComponent, SharedModule, ListPageLayoutComponent],
 })
-export class RoleListComponent extends RoutedListComponent<RoleParams, RoleBrief> {
-  override columns? = computed<Array<STColumn<RoleBrief>>>(() => [
+export class RoleListComponent extends RoutedListComponent<RoleParams, RoleRow> {
+  override columns? = computed<Array<STColumn<RoleRow>>>(() => [
     {
       title: "",
       width: 30,
@@ -72,7 +74,7 @@ export class RoleListComponent extends RoutedListComponent<RoleParams, RoleBrief
             return !item.isDefault;
           },
           iifBehavior: "disabled",
-          click: item => this.setRoleDefault(item.id),
+          click: item => this.setRoleDefault(item),
           acl: AppPermission.identity_mutation_setRoleDefault,
         },
         {
@@ -128,7 +130,9 @@ export class RoleListComponent extends RoutedListComponent<RoleParams, RoleBrief
         fetchPolicy: "no-cache",
       })
       .firstValuePromise();
-    return res.data["roles"];
+    const { roles, defaultRoleRevision } = res.data;
+    if (res.error || typeof defaultRoleRevision !== "string") throw res.error ?? new Error("Missing default role revision");
+    return { ...roles, items: roles.items?.map(role => ({ ...role, defaultRoleRevision })) };
   }
   override routeParamsMappings: RouteParamsMappings<RoleParams> = {
     pi: { position: "queryParams", default: 1 },
@@ -136,7 +140,7 @@ export class RoleListComponent extends RoutedListComponent<RoleParams, RoleBrief
     name: { position: "queryParams", default: "" },
   };
 
-  selectChange(data: RoleBrief[]): void {
+  selectChange(data: RoleRow[]): void {
     //console.log(data);
   }
 
@@ -147,6 +151,11 @@ export class RoleListComponent extends RoutedListComponent<RoleParams, RoleBrief
   }
   private setAvailability(role: RoleBrief, isEnabled: boolean): void {
     if (role.isStatic || role.isEnabled === isEnabled || this.mutation.pending() || !this.can(AppPermission.identity_mutation_editRole)) return;
+    const rows = this.data();
+    if (this.pageConflict.has(rows)) {
+      void this.pageConflict.retry(rows);
+      return;
+    }
     const labels = this.I18N.Identity.role;
     this.nzModalSrv.confirm({
       nzTitle: (isEnabled ? labels.confirmEnable : labels.confirmDisable).replace("{name}", () => escape(role.name)),
@@ -156,9 +165,15 @@ export class RoleListComponent extends RoutedListComponent<RoleParams, RoleBrief
       nzOnCancel: () => !this.mutation.pending(),
       nzOnOk: async () => {
         if (!this.can(AppPermission.identity_mutation_editRole)) return false;
-        const result = await this.mutation.run(updateRole, { request: { id: role.id, isEnabled } },
+        if (this.data() !== rows) return true;
+        if (this.pageConflict.has(rows)) return this.pageConflict.retry(rows);
+        const result = await this.mutation.run(updateRole, { request: { id: role.id, revision: role.revision, isEnabled } },
           data => data.updateRole?.id === role.id && data.updateRole.isEnabled === isEnabled);
-        if (!result) return false;
+        if (!result) {
+          if (!this.mutation.conflicted) return false;
+          await this.rejectPage(rows);
+          return true;
+        }
         this.msgSrv.success(this.I18N.Common.message.operationSuccess);
         await this.refresh();
         return true;
@@ -166,17 +181,24 @@ export class RoleListComponent extends RoutedListComponent<RoleParams, RoleBrief
     });
   }
 
-  async setRoleDefault(id: string): Promise<void> {
-    if (this.mutation.pending()) return;
-    const saved = await this.mutation.run(setRoleDefault, { roleId: id }, data => data.setRoleDefault === true);
-    if (saved || (this.mutation.conflicted && await this.mutation.confirmRefresh())) this.refresh();
+  async setRoleDefault({ id, revision, defaultRoleRevision }: RoleRow): Promise<void> {
+    if (this.mutation.pending() || this.pageConflict.refreshing()) return;
+    const rows = this.data();
+    if (this.pageConflict.has(rows)) {
+      await this.pageConflict.retry(rows);
+      return;
+    }
+    if (!rows.some(row => row.id === id && row.revision === revision && row.defaultRoleRevision === defaultRoleRevision)) return;
+    const saved = await this.mutation.run(setRoleDefault, { roleId: id, revision, defaultRoleRevision }, data => data.setRoleDefault === true);
+    if (saved) await this.refresh();
+    else if (this.mutation.conflicted) await this.rejectPage(rows);
   }
   async sync() {
     this.msgSrv.warning(this.I18N.Identity.role.syncNotAvailable);
     return;
   }
 
-  batchDelete(item?: RoleBrief) {
+  batchDelete(item?: RoleRow) {
     if (item ? item.isStatic : this.selectedData().some(role => role.isStatic)) {
       this.msgSrv.warning(this.I18N.Identity.role.staticDelete);
       return Promise.resolve(false);
