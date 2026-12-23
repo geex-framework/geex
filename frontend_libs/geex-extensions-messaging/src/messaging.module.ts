@@ -119,8 +119,7 @@ export function createMessagingModule(
           if (!refreshAgain) {
             const items = [...rows.values()];
             inboxRevision++;
-            const active = new Set(items.map(row => key(row.receipt)));
-            for (const id of rejected) if (!active.has(id)) rejected.delete(id);
+            rejected.clear();
             unreadSignal.set(items);
             refreshFailed.set(false);
             return items;
@@ -154,12 +153,14 @@ export function createMessagingModule(
     async acknowledge(mutation, receipts, userId, clear) {
       if (recovering || mutation.pending() || !receipts.length) return false;
       const session = generation;
-      if (!receipts.some(r => rejected.has(key(r)))) {
+      // A conflict invalidates this selection, not every still-current delivery in it.
+      const batch = JSON.stringify([...new Set(receipts.map(key))].sort());
+      if (!rejected.has(batch)) {
         const saved = await mutation.run(() => module.markMessagesRead(receipts, userId), ok => ok === true);
         if (session !== generation) return false;
         if (saved) { clear(); return true; }
         if (!mutation.conflicted) return false;
-        for (const receipt of receipts) rejected.add(key(receipt));
+        rejected.add(batch);
       }
       if (recovering) return false;
       recovering = true;
@@ -258,6 +259,12 @@ export function createMessagingModule(
             await deps?.()?.init();
             if (initGeneration !== generation) return;
             if (injector.get(OAuthService).hasValidAccessToken()) {
+              listeners.add(changes.watch(injector.get(DestroyRef), {
+                types: ["Message"],
+                active: () => generation === initGeneration,
+                busy: () => recovering,
+                check: async () => { await refreshInbox(); },
+              }));
               const subClient = injector.get(Apollo).use("subscription");
               listeners.add(subClient.subscribe({ query: GQL_ON_DATA_CHANGE, fetchPolicy: "no-cache" }).subscribe({
                 next: result => {

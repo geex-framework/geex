@@ -27,7 +27,8 @@ namespace Geex
             {
                 RequestNotRegisteredException rejected =>
                     ErrorBuilder.FromError(error.RemoveExtensions()).SetMessage(rejected.Message)
-                        .SetCode(ValidateRule.ValidationErrorCode)
+                        .SetCode(rejected.ExceptionCode == GeexExceptionType.Conflict.Value
+                            ? GeexExceptionType.Conflict.Value : ValidateRule.ValidationErrorCode)
                         .SetExtension("unregisteredRequestNo", rejected.RequestNo).Build(),
                 BusinessException validation when validation.ExceptionCode == GeexExceptionType.ValidationFailed.Value =>
                     error.RemoveExtensions().WithMessage(validation.Message).WithCode(ValidateRule.ValidationErrorCode),

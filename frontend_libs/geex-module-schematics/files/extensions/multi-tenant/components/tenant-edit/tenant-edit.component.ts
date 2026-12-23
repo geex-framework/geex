@@ -49,7 +49,12 @@ export class TenantEditComponent extends ModalComponentBase implements OnInit {
   tenant?: editTenantResult["editTenant"];
 
   ngOnInit(): void {
-    if (this.tenant) this.name.setValue(this.tenant.name);
+    if (this.tenant) {
+      this.name.setValue(this.tenant.name);
+      this.watchChanges(["Tenant", "Role", "User"], () => this.busy, async current => {
+        if (!this.stale) await this.loadPermissions(current);
+      });
+    }
     else this.code.addValidators(Validators.required);
     this.code.updateValueAndValidity();
     this.configureForm({
@@ -86,13 +91,14 @@ export class TenantEditComponent extends ModalComponentBase implements OnInit {
     if (this.code.invalid || this.name.invalid || this.loadingPermissions()) return true;
     if (!this.tenant) return !this.options() || (this.initialize.value && (
       this.adminUsername.invalid || this.password.invalid || !this.selected.some(key => this.options()!.availablePermissions.includes(key))));
+    if (!this.options()?.tenantRevision) return true;
     if (this.added.length || this.removed.length) return !!this.options()?.requiresConfirmation && !this.confirmed;
     return !this.confirmed && this.name.value.trim() === this.tenant.name;
   }
 
-  async loadPermissions(): Promise<void> {
-    if (this.loadingPermissions() || (this.options() && !this.stale)) return;
-    if (this.stale && !await this.mutation.confirmRefresh()) return;
+  async loadPermissions(current?: () => boolean): Promise<void> {
+    const previous = this.options();
+    if (this.loadingPermissions() || (previous && !this.stale && !current)) return;
     this.loadingPermissions.set(true);
     try {
       const result = await firstValueFrom(this.apollo.query({
@@ -103,8 +109,27 @@ export class TenantEditComponent extends ModalComponentBase implements OnInit {
       const keys = new Set<string>(Object.values(AppPermission));
       if (options.availablePermissions.some(key => !keys.has(key))) return;
       if (this.tenant) {
-        if (!options.tenantName) return;
-        if (this.stale || this.name.value === this.tenant.name) this.name.reset(options.tenantName);
+        if (!options.tenantName || !options.tenantRevision || (current && !current())) return;
+        if (current && previous?.version === options.version && previous.tenantRevision === options.tenantRevision) return;
+        const draft = this.name.value.trim();
+        const rename = draft !== this.tenant.name;
+        const permissions = this.confirmed || !!this.added.length || !!this.removed.length;
+        let overwrite = false;
+        if (previous && (this.stale || rename || permissions)) {
+          this.stale = true;
+          if (permissions || !rename) {
+            if (!await this.mutation.confirmRefresh()) return;
+          } else {
+            const action = await this.mutation.reviewChanges([{
+              label: this.I18N.MultiTenant.edit.name, baseline: this.tenant.name, latest: options.tenantName, draft, changed: true,
+            }], true);
+            if (action === "keep") return;
+            overwrite = action === "overwrite";
+          }
+          if (current && !current()) return;
+        }
+        this.name.reset(overwrite ? draft : options.tenantName);
+        if (overwrite) this.name.markAsDirty();
         this.tenant = { ...this.tenant, name: options.tenantName };
       }
       this.confirmed = false;
@@ -147,7 +172,8 @@ export class TenantEditComponent extends ModalComponentBase implements OnInit {
       if (this.removed.length && !await this.confirmRevocation()) return;
       const permissionLimit = options && (this.confirmed || this.added.length || this.removed.length)
         ? { version: options.version, allowedPermissions } : undefined;
-      const request = { code, name: name === tenant.name ? undefined : name, permissionLimit };
+      if (!options?.tenantRevision) return;
+      const request = { code, ...(name === tenant.name ? {} : { name, revision: options.tenantRevision }), permissionLimit };
       const result = await this.mutation.run(editTenant, { request },
         ({ editTenant: updated }) => updated?.id === tenant.id && updated.code === code && updated.name === name);
       if (result) this.success();

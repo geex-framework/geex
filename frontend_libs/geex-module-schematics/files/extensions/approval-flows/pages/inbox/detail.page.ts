@@ -1,5 +1,5 @@
-import { DetailPageLayoutComponent, GEEX_I18N, GeexMutation, GeexTabService, injectGeexCanLeave, injectGeexListRefresh } from "@geexcode/geex-angular";
-import { afterNextRender, Component, computed, ElementRef, inject, Injector, OnInit, QueryList, signal, ViewChildren } from "@angular/core";
+import { DetailPageLayoutComponent, GEEX_I18N, GeexDataChanges, isRouteActive, GeexMutation, GeexTabService, injectGeexCanLeave, injectGeexListRefresh } from "@geexcode/geex-angular";
+import { afterNextRender, Component, computed, DestroyRef, ElementRef, inject, Injector, OnInit, QueryList, signal, ViewChildren } from "@angular/core";
 import { ActivatedRoute, Router } from "@angular/router";
 import { Apollo } from "apollo-angular";
 import { isEqual } from "lodash-es";
@@ -103,7 +103,16 @@ export class InboxDetailPage implements OnInit {
   selectedUsers: string[] = [];
   targetNodeId = "";
 
+  private readonly changes = inject(GeexDataChanges);
+  private readonly lifetime = inject(DestroyRef);
+
   ngOnInit(): void {
+    this.changes.watch(this.lifetime, {
+      types: ["ApprovalFlow"],
+      active: () => isRouteActive(this.router, this.route),
+      busy: () => this.loading() || this.saving,
+      check: current => this.checkFlow(current),
+    });
     void this.load();
   }
 
@@ -145,7 +154,21 @@ export class InboxDetailPage implements OnInit {
       (node.canOperate && this.newCarbonCopyIds(node).length > 0));
   }
 
-  async load(preserveDrafts = false): Promise<void> {
+  private async checkFlow(current: () => boolean): Promise<void> {
+    const original = this.flow(), sequence = this.loadSequence;
+    if (!original || this.refreshRequired()) return;
+    const latest = await readApprovalFlow(this.apollo, original.id);
+    const active = () => current() && this.flow() === original && sequence === this.loadSequence &&
+      this.route.snapshot.paramMap.get("id") === original.id && !this.saving && !this.loading();
+    if (!active() || this.refreshRequired() || latest?.revision === original.revision) return;
+    if (this.dirty || this.nodeAction || this.approvalUnconfirmed()) {
+      this.refreshRequired.set(true);
+      if (!await this.mutation.confirmRefresh(this.I18N.Geex.mutation.draftChanged) || !active()) return;
+    }
+    await this.load(false, { flow: latest });
+  }
+
+  async load(preserveDrafts = false, snapshot?: { flow: ApprovalFlowDetail | null }): Promise<void> {
     const id = this.route.snapshot.paramMap.get("id");
     if (!id) return;
     if (preserveDrafts && this.refreshRequired()) {
@@ -157,15 +180,15 @@ export class InboxDetailPage implements OnInit {
     const sequence = ++this.loadSequence;
     this.loading.set(true);
     try {
-      const flow = await readApprovalFlow(this.apollo, id);
+      const flow = snapshot ? snapshot.flow : await readApprovalFlow(this.apollo, id);
       if (sequence !== this.loadSequence) return;
-      if (preserveDrafts && this.nodeAction && ["reject", "transfer", "close"].includes(this.nodeAction) &&
+      if (preserveDrafts && this.nodeAction && ["reject", "transfer", "close", "consult"].includes(this.nodeAction) &&
           this.flow()?.revision !== flow?.revision) {
         this.refreshRequired.set(true);
         if (await this.mutation.confirmRefresh() && sequence === this.loadSequence) await this.load();
         return;
       }
-      if (flow?.activeNode?.canOperate && !flow.activeNode.nodeStatus?.isViewed) {
+      if (!snapshot && flow?.activeNode?.canOperate && !flow.activeNode.nodeStatus?.isViewed) {
         const viewed = await this.mutation.run(
           markApprovalFlowNodeViewed,
           { nodeId: flow.activeNode.id },
@@ -475,7 +498,7 @@ export class InboxDetailPage implements OnInit {
         case "consult":
           if (!(await this.mutation.run(
             consultApprovalFlowNodeUsers,
-            { nodeId, userIds: this.selectedUsers, message },
+            { nodeId, revision: flow.revision, userIds: this.selectedUsers, message },
             data => data.consultApprovalFlowNodeUsers?.id === nodeId,
           ))) return;
           break;

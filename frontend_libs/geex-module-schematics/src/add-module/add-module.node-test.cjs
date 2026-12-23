@@ -478,7 +478,8 @@ describe("generated tenant availability actions", () => {
     const operation = parse(read("graphql/operations.gql")).definitions.find(d => d.name?.value === "setTenantAvailability");
     assert.ok(operation);
     assert.match(print(operation), /\$isEnabled: Boolean!/);
-    assert.match(print(operation), /setTenantAvailability\(request: \{code: \$code, isEnabled: \$isEnabled\}\)/);
+    assert.match(print(operation), /\$version: String!/);
+    assert.match(print(operation), /request: \{code: \$code, isEnabled: \$isEnabled, version: \$version\}/);
 
     const ts = require("typescript");
     const source = read("pages/tenant-list.page.ts");
@@ -507,10 +508,12 @@ describe("generated tenant availability actions", () => {
         let confirmed = false;
         const dialog = Object.assign(Object.create(type.prototype), data, {
           impact: () => undefined,
+          fetching: () => false,
           success: () => { confirmed = true; },
           mutation: { pending: () => false, run: async (document, variables, confirm) => {
             assert.equal(document, operation);
             assert.equal(variables.code, "acme");
+            assert.equal(variables.version, "reviewed");
             targets.push(variables.isEnabled);
             assert.equal(confirm({ setTenantAvailability: !variables.isEnabled }), false);
             return confirm({ setTenantAvailability: variables.isEnabled });
@@ -518,7 +521,10 @@ describe("generated tenant availability actions", () => {
         });
         await dialog.submit();
         assert.equal(confirmed, false);
-        dialog.impact = () => ({ isEnabled: data.isEnabled });
+        dialog.impact = () => ({ isEnabled: data.isEnabled, version: "no-op" });
+        await dialog.submit();
+        assert.equal(confirmed, false);
+        dialog.impact = () => ({ isEnabled: !data.isEnabled, version: "reviewed" });
         if (!data.tenant.cancel) await dialog.submit();
         return confirmed;
       } },

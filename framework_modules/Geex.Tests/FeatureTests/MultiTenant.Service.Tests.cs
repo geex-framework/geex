@@ -1,6 +1,7 @@
 using Geex.Extensions.Authorization;
 using Geex.Extensions.Identity.Core.Entities;
 using Geex.Extensions.Requests.MultiTenant;
+using Geex.Extensions.MultiTenant.Core;
 using Microsoft.Extensions.DependencyInjection;
 using Shouldly;
 using MongoDB.Entities;
@@ -138,6 +139,7 @@ namespace Geex.Tests.FeatureTests
                 var editRequest = new EditTenantRequest
                 {
                     Code = testTenantCode,
+                    Revision = editUow.Query<Tenant>().Single(x => x.Code == testTenantCode).Revision,
                     Name = updatedName
                 };
 
@@ -161,7 +163,7 @@ namespace Geex.Tests.FeatureTests
 
             foreach (var target in new[] { false, false, true, true })
             {
-                var result = await uow.Request(new SetTenantAvailabilityRequest(code, target));
+                var result = await uow.Request(new SetTenantAvailabilityRequest(code, target, TenantImpact.Read(uow, code).Version));
                 await uow.SaveChanges();
                 result.ShouldBe(target);
 
@@ -218,7 +220,7 @@ namespace Geex.Tests.FeatureTests
         {
             using var scope = ScopedService.CreateScope();
             var uow = scope.ServiceProvider.GetRequiredService<IUnitOfWork>();
-            var request = new SetTenantAvailabilityRequest($"missing_{ObjectId.GenerateNewId()}", false);
+            var request = new SetTenantAvailabilityRequest($"missing_{ObjectId.GenerateNewId()}", false, "unknown");
             var error = await Should.ThrowAsync<BusinessException>(() => uow.Request(request));
             error.ExceptionCode.ShouldBe(GeexExceptionType.NotFound.Value);
         }

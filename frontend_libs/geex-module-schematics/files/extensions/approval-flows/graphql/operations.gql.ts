@@ -154,6 +154,7 @@ export type saveApprovalFlowNodeFormResult = { __typename?: 'Mutation', saveAppr
 
 export type consultApprovalFlowNodeUsersVariables = Types.Exact<{
   nodeId: Types.Scalars['String']['input'];
+  revision: Types.Scalars['String']['input'];
   userIds: Array<Types.Scalars['String']['input']> | Types.Scalars['String']['input'];
   message: Types.Scalars['String']['input'];
 }>;
@@ -535,9 +536,10 @@ export const saveApprovalFlowNodeForm = gql`
 }
     ` as unknown as DocumentNode<saveApprovalFlowNodeFormResult, saveApprovalFlowNodeFormVariables>;
 export const consultApprovalFlowNodeUsers = gql`
-    mutation consultApprovalFlowNodeUsers($nodeId: String!, $userIds: [String!]!, $message: String!) {
+    mutation consultApprovalFlowNodeUsers($nodeId: String!, $revision: String!, $userIds: [String!]!, $message: String!) {
   consultApprovalFlowNodeUsers(
     nodeId: $nodeId
+    revision: $revision
     userIds: $userIds
     message: $message
   ) {

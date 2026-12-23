@@ -226,7 +226,7 @@ export class PaymentsListPage extends RoutedListComponent<Params, PaymentItem | 
       nzContent: refund ? this.createRefundTpl() : this.createPaymentTpl(),
       nzOkText: this.submitText(kind),
       form,
-      watch: this.checkoutWatch,
+      watch: refund ? this.balanceWatch : this.checkoutWatch,
       submit: async (): Promise<boolean> => {
         if (!current()) return false;
         if (this.checkout()) return this.syncCheckout();
@@ -238,22 +238,18 @@ export class PaymentsListPage extends RoutedListComponent<Params, PaymentItem | 
           this.completeAttempt(store, attempt.requestNo);
           this.requestNo.set(this.nextNumber(kind));
           this.updateDialog?.(this.submitText(kind));
-          if (refund && !this.reviewedPayment()) await this.reviewBalance();
+          if (refund) {
+            this.staleBalance = this.mutation.conflicted;
+            if (this.staleBalance || !this.reviewedPayment()) await this.reviewBalance();
+          }
           return false;
         }
-        const conflict = refund && this.mutation.conflicted;
         const outcome = result ? this.reportStatus(result.status, refund, "create") : "unconfirmed";
-        if (!conflict && outcome === "unconfirmed") {
+        if (outcome === "unconfirmed") {
           this.selectAttempt(attempt);
           return false;
         }
         this.completeAttempt(store, attempt.requestNo);
-        if (conflict) {
-          this.updateDialog?.(this.submitText(kind));
-          this.staleBalance = true;
-          await this.reviewBalance();
-          return false;
-        }
         if (outcome === "failed") {
           this.failedRequestNo.set(attempt.requestNo);
           if (refund) this.reviewedPayment.set(null);
@@ -377,6 +373,22 @@ export class PaymentsListPage extends RoutedListComponent<Params, PaymentItem | 
     this.staleBalance = false;
     this.createRefundForm.controls.amount.reset(0);
   }
+
+  private readonly balanceWatch = {
+    types: ["Payment"],
+    check: async (current: () => boolean) => {
+      const reviewed = this.reviewedPayment();
+      if (!reviewed || this.staleBalance || this.recovering() || this.checkingBalance() ||
+          this.attempts?.scope !== this.scope() || !this.can(this.AppPermission.Payments_admin_processRefunds)) return;
+      const latest = await geex.payments.loadPayment(reviewed.clientSn);
+      if (!current() || this.reviewedPayment() !== reviewed || this.recovering() || this.checkingBalance() ||
+          this.attempts?.scope !== this.scope() || this.mutation.pending()) return;
+      if (latest?.id === reviewed.id && latest.clientSn === reviewed.clientSn && latest.revision === reviewed.revision &&
+          latest.remainingRefundableAmount === reviewed.remainingRefundableAmount && !latest.managedByOrder) return;
+      this.staleBalance = true;
+      await this.reviewBalance();
+    },
+  };
 
   async reviewBalance(): Promise<void> {
     const { clientSn } = this.createRefundForm.getRawValue();

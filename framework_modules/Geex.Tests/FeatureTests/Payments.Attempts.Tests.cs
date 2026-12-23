@@ -79,6 +79,25 @@ public partial class PaymentsLifecycleTests
         channel.Charges.ShouldBe(0);
     }
 
+    [Fact]
+    public async Task StaleRefundQuoteIdentifiesOnlyTheUnregisteredRequest()
+    {
+        using var scope = ScopedService.CreateScope();
+        var work = scope.ServiceProvider.GetRequiredService<IUnitOfWork>();
+        var payment = new Payment(Charge(), NextNo(), new PaymentsModuleOptions(), work);
+        payment.MarkSucceeded("trade");
+        await work.SaveChanges();
+        var no = NextNo();
+        using var client = SuperAdminClient;
+        var (response, _) = await client.PostGqlRequest(
+            "mutation($request: CreatePaymentRefundRequest!) { createPaymentRefund(request:$request) { id } }",
+            new { request = new { refundRequestNo = no, clientSn = payment.ClientSn, revision = "outdated", amount = 1m } }, ignoreError: true);
+        var error = response["errors"]![0]!["extensions"]!;
+        error["code"]!.GetValue<string>().ShouldBe("Conflict");
+        (error["unregisteredRequestNo"]?.GetValue<string>()).ShouldBe(no);
+        (await Read(payment.ClientSn)).ReservedRefundAmount.ShouldBe(0m);
+    }
+
     [Theory]
     [InlineData(false)]
     [InlineData(true)]

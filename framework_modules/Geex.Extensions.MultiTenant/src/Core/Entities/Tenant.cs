@@ -51,6 +51,9 @@ namespace Geex.Extensions.MultiTenant.Core.Aggregates.Tenants
         [HotChocolate.GraphQLIgnore]
         public string Revision { get; set; } = "";
 
+        // 存量租户首次写入前仍需区分具体记录.
+        internal string ReviewRevision => string.IsNullOrEmpty(Revision) ? Id : Revision;
+
         [HotChocolate.GraphQLIgnore]
         public string[]? PermissionLimit { get; private set; }
 

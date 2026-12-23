@@ -100,6 +100,17 @@ describe("enterprise form submissions", () => {
     }
   });
 
+  it("retains the original number unless a single conflict explicitly confirms no registration", async () => {
+    const { action } = setup();
+    const refused = { extensions: { code: "Conflict", unregisteredRequestNo: "refund" } };
+    for (const [status, errors, expected] of [[409, [refused], "refund"], [409, [refused, {}]], [409, []], [503, [refused]]]) {
+      const failure = new ServerError("Conflict", { response: new Response(null, { status }), bodyText: JSON.stringify({ errors }) });
+      await action.run(async () => { throw failure; }, Boolean);
+      assert.equal(action.unregisteredRequestNo, expected);
+      assert.equal(action.conflicted, status === 409);
+    }
+  });
+
   it("reads business details from an Apollo HTTP 409 without guessing from unstructured transport errors", async () => {
     const { action, apollo } = setup();
     const fail = async (status, bodyText) => {

@@ -12,7 +12,6 @@ using HotChocolate.Types;
 
 namespace Geex.Extensions.MultiTenant.Gql.Schemas
 {
-    public sealed record TenantImpact(bool IsEnabled, int UserCount, int EnabledUserCount, int OrgCount, int RoleCount);
 
     public sealed class TenantQuery : QueryExtension<TenantQuery>
     {
@@ -59,16 +58,7 @@ namespace Geex.Extensions.MultiTenant.Gql.Schemas
             return TenantPermissionEditor.Read(_uow, tenant);
         }
 
-        public TenantImpact TenantImpact(string code)
-        {
-            var tenant = _uow.Query<ITenant>().FirstOrDefault(x => x.Code == code)
-                ?? throw new BusinessException(GeexExceptionType.NotFound, message: $"租户不存在[{code}]");
-            using var scope = _uow.GetCurrentTenant()!.Change(tenant.Code);
-            var users = _uow.Query<IUser>().Where(x => x.TenantCode == code);
-            return new TenantImpact(tenant.IsEnabled, users.Count(), users.Count(x => x.IsEnable),
-                _uow.Query<IOrg>().Count(x => x.TenantCode == code),
-                _uow.Query<IRole>().Count(x => x.TenantCode == code));
-        }
+        public TenantImpact TenantImpact(string code) => Core.TenantImpact.Read(_uow, code);
 
         /// <summary>
         /// 按编码获取Tenant

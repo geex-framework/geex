@@ -36,7 +36,10 @@ function rejectionDetails(error: unknown): { conflict?: GeexConflict; unregister
   const conflict = Array.isArray(errors) && errors.find(item => item?.extensions?.code === "Conflict");
   if (conflict) {
     const { reason, field } = conflict.extensions!;
-    return { conflict: {
+    const marker = conflict.extensions?.unregisteredRequestNo;
+    const unregisteredRequestNo = errors?.length === 1 && (status == null || status === 200 || status === 409 || status === 400)
+      && typeof marker === "string" && marker ? marker : undefined;
+    return { unregisteredRequestNo, conflict: {
       reason: reason === "DuplicateValue" || reason === "SelectionChanged" || reason === "RevisionChanged" ? reason : undefined,
       field: typeof field === "string" ? field : undefined,
       message: typeof conflict.message === "string" ? conflict.message : undefined,

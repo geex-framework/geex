@@ -8,6 +8,7 @@ using Geex.Extensions.Identity.Requests;
 using Geex.Extensions.Messaging;
 using Geex.Extensions.Messaging.ClientNotification;
 using Geex.Extensions.Requests.MultiTenant;
+using Geex.Extensions.MultiTenant.Core;
 using Geex.MultiTenant;
 using Microsoft.Extensions.DependencyInjection;
 using MongoDB.Bson;
@@ -146,7 +147,7 @@ public class SubscriptionSessionTests(TestApplicationFactory factory) : TestsBas
                 await uow.SaveChanges();
                 break;
             case "tenant-disabled":
-                await uow.Request(new SetTenantAvailabilityRequest(tenant, false));
+                await uow.Request(new SetTenantAvailabilityRequest(tenant, false, TenantImpact.Read(uow, tenant).Version));
                 await uow.SaveChanges();
                 break;
         }

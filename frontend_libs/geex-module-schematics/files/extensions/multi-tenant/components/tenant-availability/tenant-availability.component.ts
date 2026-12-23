@@ -18,6 +18,7 @@ export class TenantAvailabilityComponent extends ModalComponentBase implements O
   private readonly apollo = inject(Apollo);
   readonly impact = signal<tenantImpactResult["tenantImpact"] | undefined>(undefined);
   readonly fetching = signal(false);
+  private stale = false;
   tenant!: { code: string; name: string };
   isEnabled!: boolean;
 
@@ -27,34 +28,51 @@ export class TenantAvailabilityComponent extends ModalComponentBase implements O
       title: action + " " + this.tenant.name,
       saveText: action,
       dirty: () => false,
-      disabled: () => !this.impact(),
+      disabled: () => !this.impact() || this.fetching() || this.impact()?.isEnabled === this.isEnabled,
       saving: () => this.mutation.pending(),
       save: () => this.submit(),
     });
+    this.watchChanges(["Tenant", "User", "Org", "Role"], () => this.fetching() || this.mutation.pending(),
+      async current => { if (!this.stale) await this.loadImpact(current); });
     void this.loadImpact();
   }
 
-  async loadImpact(): Promise<void> {
+  async loadImpact(current?: () => boolean): Promise<void> {
+    if (this.fetching()) return;
     this.fetching.set(true);
     try {
-      const { data } = await firstValueFrom(this.apollo.query({
-        query: tenantImpact, variables: { code: this.tenant.code }, fetchPolicy: "no-cache",
+      const result = await firstValueFrom(this.apollo.query({
+        query: tenantImpact, variables: { code: this.tenant.code }, fetchPolicy: "no-cache", errorPolicy: "none",
       }));
-      this.impact.set(data.tenantImpact);
+      const next = result.data?.tenantImpact;
+      if (result.error || !next?.version || (current && !current())) return;
+      const previous = this.impact();
+      if (previous && (this.stale || previous.version !== next.version)) {
+        this.stale = true;
+        if (!await this.mutation.confirmRefresh() || (current && !current())) return;
+      }
+      this.impact.set(next);
+      this.stale = false;
     } catch {
-      this.impact.set(undefined);
+      if (this.impact()) this.stale = true;
     } finally {
       this.fetching.set(false);
     }
   }
 
   private async submit(): Promise<void> {
-    if (!this.impact() || this.mutation.pending()) return;
+    const impact = this.impact();
+    if (!impact || this.mutation.pending() || this.fetching() || impact.isEnabled === this.isEnabled) return;
+    if (this.stale) return this.loadImpact();
     const result = await this.mutation.run(
       setTenantAvailability,
-      { code: this.tenant.code, isEnabled: this.isEnabled },
+      { code: this.tenant.code, isEnabled: this.isEnabled, version: impact.version },
       data => data.setTenantAvailability === this.isEnabled,
     );
     if (result) this.success();
+    else if (this.mutation.conflicted) {
+      this.stale = true;
+      await this.loadImpact();
+    }
   }
 }

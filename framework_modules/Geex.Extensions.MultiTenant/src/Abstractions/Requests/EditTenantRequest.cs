@@ -10,6 +10,7 @@ public sealed record TenantPermissionChange(string Version, List<AppPermission> 
 public record EditTenantRequest : IRequest<ITenant>
 {
     public string Code { get; set; }
+    public string? Revision { get; set; }
     public Optional<string?> Name { get; set; }
     public Optional<TenantPermissionChange?> PermissionLimit { get; set; }
 }

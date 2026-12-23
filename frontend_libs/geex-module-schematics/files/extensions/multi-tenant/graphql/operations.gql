@@ -14,8 +14,8 @@ query tenants($skip: Int, $take: Int, $filter: ITenantFilterInput) {
   }
 }
 
-mutation setTenantAvailability($code: String!, $isEnabled: Boolean!) {
-  setTenantAvailability(request: { code: $code, isEnabled: $isEnabled })
+mutation setTenantAvailability($code: String!, $isEnabled: Boolean!, $version: String!) {
+  setTenantAvailability(request: { code: $code, isEnabled: $isEnabled, version: $version })
 }
 
 mutation editTenant($request: EditTenantRequest!) {
@@ -29,6 +29,7 @@ mutation editTenant($request: EditTenantRequest!) {
 query tenantPermissionOptions($code: String) {
   tenantPermissionOptions(code: $code) {
     tenantName
+    tenantRevision
     availablePermissions
     allowedPermissions
     version
@@ -45,6 +46,7 @@ query tenantPermissionOptions($code: String) {
 
 query tenantImpact($code: String!) {
   tenantImpact(code: $code) {
+    version
     isEnabled
     userCount
     enabledUserCount

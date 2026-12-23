@@ -1786,6 +1786,35 @@ function checkAdminPages(root, platform = false) {
     return { page, detail, calls, invalidated, geex };
   };
 
+  test(prefix + " observes same-scope settings once and preserves first overrides across inheritance changes", async () => {
+    const { page, detail } = await settingsFixture("Tenant", "blue");
+    page.changeBusy = () => false;
+    let prompts = 0;
+    page.mutation.confirmRefresh = async () => { prompts++; return false; };
+    detail.value = "latest";
+    detail.writeTarget = { ...detail.writeTarget, revision: "v2" };
+    await page.checkDataChange(() => true);
+    assert.equal(page.entity.value, "latest");
+    changeField(page.entityForm.controls.value, "draft");
+    detail.writeTarget = { ...detail.writeTarget, revision: "v3" };
+    await page.checkDataChange(() => true);
+    await page.checkDataChange(() => true);
+    assert.equal(prompts, 1);
+    assert.equal(page.refreshRequired(), true);
+    assert.equal(page.entityForm.controls.value.value, "draft");
+    const inherited = await settingsFixture("Global", "blue", "original", ["Tenant", "blue", ""]);
+    inherited.page.changeBusy = () => false;
+    changeField(inherited.page.entityForm.controls.value, "local");
+    inherited.page.sf.value.value = "local";
+    inherited.detail.value = "new global";
+    await inherited.page.checkDataChange(() => true);
+    assert.equal(inherited.page.refreshRequired(), false);
+    assert.equal(await inherited.page.save(inherited.page.entityForm), true);
+    assert.equal(inherited.calls[0].input.request.scope, "Tenant");
+    assert.equal(inherited.calls[0].input.request.revision, "");
+    assert.equal(inherited.calls[0].input.request.value, "local");
+  });
+
   test(prefix + " keeps the setting draft after conflict until a fresh read replaces the editor", async () => {
     const { page, detail } = await settingsFixture("Tenant", "blue");
     const draft = page.entityForm;
@@ -2437,12 +2466,12 @@ function checkAdminPages(root, platform = false) {
     const { TenantEditComponent } = loadEditor(file("multi-tenant/components/tenant-edit/tenant-edit.component.ts", "tenant/components/tenant-edit/tenant-edit.component.ts"), {
       ...fixture, AppPermission: { Read: "Read", Edit: "Edit" }, editTenant: "edit", tenantPermissionOptions: "options",
       GEEX_I18N: { MultiTenant: { edit: {} }, Geex: {} }, firstValueFrom: value => value,
-      ModalComponentBase: class { configureForm() {} success() { this.closed = true; } },
+      ModalComponentBase: class { configureForm() {} watchChanges(_, busy, check) { this.watch = check; } success() { this.closed = true; } },
     });
     const page = new TenantEditComponent();
     page.tenant = { id: "t", code: "east", name: "Old" };
     const options = {
-      tenantName: "Renamed", availablePermissions: ["Read", "Edit"], allowedPermissions: ["Read"],
+      tenantName: "Renamed", tenantRevision: "r1", availablePermissions: ["Read", "Edit"], allowedPermissions: ["Read"],
       version: "v1", requiresConfirmation: false, roles: [],
     };
     const calls = [];
@@ -2457,6 +2486,56 @@ function checkAdminPages(root, platform = false) {
     assert.equal(page.options()?.version, "v1");
     return { page, options, calls, reload: value => { accept = true; response = value; } };
   };
+
+  test(prefix + " a tenant rename needs one explicit review and the newly reviewed revision", async () => {
+    const { page, options, calls, reload } = await tenantEditor();
+    page.name.setValue("Mine");
+    let prompts = 0;
+    page.mutation.reviewChanges = async ([row], allow) => {
+      assert.equal(row.baseline, "Renamed");
+      assert.equal(row.latest, "Peer");
+      assert.equal(allow, true);
+      return ++prompts === 1 ? "keep" : "overwrite";
+    };
+    reload({ data: { tenantPermissionOptions: { ...options, tenantName: "Peer", tenantRevision: "r2", version: "v2" } } });
+    await page.watch(() => true);
+    await page.watch(() => true);
+    assert.equal(prompts, 1);
+    assert.equal(page.name.value, "Mine");
+    assert.equal(page.options().tenantRevision, "r1");
+    await page.submit();
+    assert.equal(calls.length, 0);
+    assert.equal(page.options().tenantRevision, "r2");
+    page.mutation.conflicted = false;
+    await page.submit();
+    assert.equal(calls[0].revision, "r2");
+    assert.equal(calls[0].name, "Mine");
+    assert.equal(calls[0].permissionLimit, undefined);
+  });
+
+  test(prefix + " tenant availability uses the impact shown and never retries a stale decision", async () => {
+    const { TenantAvailabilityComponent } = loadEditor(file("multi-tenant/components/tenant-availability/tenant-availability.component.ts", "tenant/components/tenant-availability/tenant-availability.component.ts"), {
+      ...editorFixture(), firstValueFrom: x => x, ModalComponentBase: class {}, setTenantAvailability: "set",
+    });
+    const page = new TenantAvailabilityComponent();
+    const writes = [];
+    page.tenant = { code: "east", name: "East" };
+    page.isEnabled = false;
+    let version = "one", accept = false;
+    page.apollo = { query: async () => ({ data: { tenantImpact: { isEnabled: true, version } } }) };
+    page.mutation = { pending: () => false, run: async (_, vars) => { writes.push(vars.version); },
+      conflicted: true, confirmRefresh: async () => accept };
+    await page.loadImpact();
+    version = "two";
+    await page.submit();
+    await page.submit();
+    assert.deepEqual(writes, ["one"]);
+    accept = true;
+    await page.submit();
+    assert.deepEqual(writes, ["one"]);
+    await page.submit();
+    assert.deepEqual(writes, ["one", "two"]);
+  });
 
   test(prefix + " editing tenant permissions after a rename never resubmits the list name", async () => {
     const { page, calls } = await tenantEditor();
@@ -3836,7 +3915,7 @@ function unreadFixture(receipt) {
       return receipt ? from(receipt.promise) : of({ data: { markMessagesRead: true } });
     },
   };
-  const services = { apollo, changes: { reset() {}, notify() {} }, destroy: { onDestroy() {} }, auth: { events, hasValidAccessToken: () => true } };
+  const services = { apollo, changes: { reset() {}, notify() {}, watch() { return () => {}; } }, destroy: { onDestroy() {} }, auth: { events, hasValidAccessToken: () => true } };
   const module = createMessagingModule({ get: key => services[key] });
   const requests = [];
   const reply = (index, ids, totalCount = ids.length) => queue[index].resolve({
@@ -4198,7 +4277,7 @@ function paymentPage(file, component, identity = { init: async () => {} }, clock
           }
           calls.push({ name, request });
           const status = responses.length ? responses.shift() : name === "createExampleEntityPayment" ? "Paying" : "Succeeded";
-          const result = { [name]: { id: "f", canCollect: status === "Failed" || status === "Closed", orderStatus: "Paid", payment: { clientSn: "p", requestNo: request.request?.requestNo ?? "current", amount: 3, status },
+          const result = { [name]: { id: "f", canCollect: status === "Failed" || status === "Closed", orderStatus: "Paid", payment: { clientSn: request.expectedClientSn ?? "p", requestNo: request.request?.requestNo ?? "current", amount: 3, status },
             prepay: { codeUrl: "code" } } };
           return status && confirmed(result) ? result : undefined;
         },
@@ -4312,9 +4391,48 @@ test("An accepted refund switches from receipts to refunds only after closing", 
   assert.deepEqual(pages, [{ refund: true, pi: 1, ps: 10, otherPi: 2, otherPs: 20 }]);
 });
 
+test("Refund recovery retains the original intent on a second, ambiguous conflict", async () => {
+  const storage = attemptStorage();
+  const first = openIndependent(true, storage);
+  first.dialog.form.patchValue({ clientSn: "pay", amount: 1 });
+  await first.page.reviewBalance();
+  const no = first.page.requestNo();
+  first.page.mutation.run = async () => undefined;
+  await first.dialog.submit();
+  const retry = openIndependent(true, storage);
+  Object.assign(retry.page.mutation, { conflicted: true, run: async () => undefined });
+  assert.equal(await retry.dialog.submit(), false);
+  const last = openIndependent(true, storage);
+  assert.equal(last.page.requestNo(), no);
+  assert.equal(last.page.recovering().amount, 1);
+  await last.dialog.watch.check(() => true);
+  assert.deepEqual(last.calls, []);
+});
+
+test("Payment notifications recheck a new refund quote once and require fresh input", async () => {
+  const { page, dialog, balances } = openIndependent(true, attemptStorage());
+  const reviewed = { id: "id", clientSn: "pay", managedByOrder: false, revision: "r1", remainingRefundableAmount: 60 };
+  const fresh = { ...reviewed, revision: "r2", remainingRefundableAmount: 20 };
+  balances.push(reviewed, reviewed, fresh, fresh);
+  let prompts = 0;
+  page.mutation.confirmRefresh = async () => ++prompts === 2;
+  dialog.form.patchValue({ clientSn: "pay", amount: 30 });
+  await page.reviewBalance();
+  await dialog.watch.check(() => true);
+  assert.equal(prompts, 0);
+  await dialog.watch.check(() => true);
+  await dialog.watch.check(() => true);
+  assert.equal(prompts, 1);
+  assert.equal(dialog.form.value.amount, 30);
+  assert.equal(await dialog.submit(), false);
+  assert.equal(page.reviewedPayment().revision, "r2");
+  assert.equal(dialog.form.value.amount, 0);
+});
+
 test("Refund conflict clears the amount when another cashier exhausted the payment", async () => {
   const { page, rights, dialogs, balances } = paymentPage(paymentsPage, "PaymentsListPage");
   rights.add("Payments_admin_processRefunds");
+  Object.defineProperty(page.mutation, "unregisteredRequestNo", { get: () => page.requestNo() });
   Object.assign(page.mutation, { conflicted: true, confirmRefresh: async () => true, run: async () => undefined });
   const original = { id: "p", clientSn: "pay", revision: "v1", managedByOrder: false, remainingRefundableAmount: 8 };
   balances.push(original, { ...original, revision: "v2", remainingRefundableAmount: 0 });
@@ -4332,6 +4450,7 @@ test("Refund conflict accepts a complete zero balance but retains the draft on i
   const { page, rights, dialogs, balances, messages } = paymentPage(paymentsPage, "PaymentsListPage");
   rights.add("Payments_admin_processRefunds");
   let writes = 0, prompts = 0;
+  Object.defineProperty(page.mutation, "unregisteredRequestNo", { get: () => page.requestNo() });
   Object.assign(page.mutation, { conflicted: true, confirmRefresh: async () => ++prompts > 0, run: async () => { writes++; } });
   const original = { id: "p", clientSn: "pay", revision: "v1", managedByOrder: false, remainingRefundableAmount: 8 };
   balances.push(original, { ...original, remainingRefundableAmount: null }, { ...original, id: "other" },
@@ -4361,6 +4480,7 @@ test("Refund conflict requires a fresh balance and new input without replaying a
   const { page, rights, dialogs, calls } = paymentPage(paymentsPage, "PaymentsListPage");
   rights.add("Payments_admin_processRefunds");
   let accept = false, writes = 0;
+  Object.defineProperty(page.mutation, "unregisteredRequestNo", { get: () => page.requestNo() });
   Object.assign(page.mutation, { conflicted: true, confirmRefresh: async () => accept, run: async () => { writes++; } });
   page.openCreateRefund();
   const dialog = dialogs.pop();
@@ -4820,6 +4940,9 @@ function checkExamplePayments(app) {
     assert.equal(page.checkout().codeUrl, null);
     assert.equal(messages.length, 0);
     assert.equal(checkout.nzOkText, "newAttempt");
+    page.apollo.query = () => ({ firstValuePromise: async () => ({ data: { exampleEntityById: {
+      ...item, revision: "afterFailure", lastPaymentClientSn: "current", canCollect: true,
+    } } }) });
     rights.delete(create);
     assert.equal(await checkout.submit(), false);
     rights.add(create);
@@ -4906,8 +5029,8 @@ function checkExamplePayments(app) {
     page.mutation.run = async () => ({ syncExampleEntityPayment: {
       payment: { clientSn: "new", status: "Pending", requestNo: "other" }, prepay: { codeUrl: null },
     } });
-    assert.equal(await page.refreshCheckoutStatus(item.id), true);
-    assert.equal(page.checkout().clientSn, "new");
+    assert.equal(await page.refreshCheckoutStatus(item.id), false);
+    assert.equal(page.checkout().clientSn, "current");
     assert.equal(page.checkout().codeUrl, null);
   });
 
@@ -4935,7 +5058,7 @@ function checkExamplePayments(app) {
   });
 
   test("A checkout notification cannot substitute a different receipt or overwrite a later window", async () => {
-    const { page, rights, dialogs } = paymentPage(file, "ExampleEntityListPage");
+    const { page, rights, dialogs, calls } = paymentPage(file, "ExampleEntityListPage");
     rights.add(sync);
     await page.viewCheckout(item);
     const [view] = dialogs;
@@ -4945,10 +5068,16 @@ function checkExamplePayments(app) {
     await view.watch.check(() => true);
     assert.equal(page.checkout().clientSn, initial.clientSn);
     assert.equal(page.checkout().codeUrl, null);
+    assert.equal(view.nzOkText, null);
+    assert.equal(await view.submit(), false);
+    assert.deepEqual(calls, []);
     let resolve;
     page.apollo.query = () => ({ firstValuePromise: () => new Promise(done => { resolve = done; }) });
-    const old = view.watch.check(() => true);
     view.closed();
+    page.openCheckout(item, initial);
+    const waiting = dialogs.at(-1);
+    const old = waiting.watch.check(() => true);
+    waiting.closed();
     page.openCheckout(item, replacement);
     resolve({ data: { exampleEntityCheckout: { ...initial, status: "Succeeded" } } });
     await old;
@@ -5257,4 +5386,99 @@ test("receipt conflict is shared between inbox views and only reload retries the
   assert.equal(requests.length, 1);
   assert.equal(cleared, 1);
   assert.equal(module.unreadMessages()[0].receipt.generation, "2");
+});
+
+test("Unread messages allow the surviving receipt after a rejected mixed selection", async () => {
+  const { module, queue, reply, requests } = unreadFixture();
+  const initial = module.loadUnreadMessages();
+  reply(0, ["a", "b"]);
+  const rows = await initial;
+  let attempts = 0, accept = false, cleared = 0;
+  const mutation = {
+    pending: () => false, conflicted: true,
+    run: send => ++attempts === 1 ? undefined : send(),
+    confirmRefresh: async () => accept,
+  };
+  const submit = list => module.acknowledge(mutation, list.map(m => m.receipt), "me", () => cleared++);
+  assert.equal(await submit(rows), false);
+  assert.equal(await submit([...rows].reverse()), false);
+  assert.equal(attempts, 1);
+  accept = true;
+  const review = submit(rows);
+  await new Promise(resolve => setImmediate(resolve));
+  queue[1].resolve({ data: { unreadMessages: { items: [rows[1]], totalCount: 1 } } });
+  await review;
+  assert.equal(cleared, 1);
+  assert.equal(await submit(module.unreadMessages()), true);
+  assert.deepEqual(structuredClone(requests), [{ userId: "me", receipts: [{ id: "row-b", generation: "0" }] }]);
+});
+
+test("Approval tag changes keep the original selection until a single review", async () => {
+  const { ApprovalTagsPage } = loadEditor(path.join(templates, "approval-flows/pages/tags/tags.page.ts"), editorFixture());
+  const page = new ApprovalTagsPage();
+  let revision = "v1", prompts = 0;
+  page.changeBusy = () => false;
+  page.apollo = { query: () => ({ firstValuePromise: async () => ({
+    data: { settings: { items: [{ value: [revision], writeTarget: { revision } }] } },
+  }) }) };
+  await page.onRouted();
+  revision = "v2";
+  await page.checkDataChange(() => true);
+  assert.deepEqual([...page.form.controls.tags.value], ["v2"]);
+  changeField(page.form.controls.tags, ["draft"]);
+  page.mutation = { confirmRefresh: async () => { prompts++; return false; } };
+  revision = "v3";
+  await page.checkDataChange(() => true);
+  await page.checkDataChange(() => true);
+  assert.equal(prompts, 1);
+  assert.deepEqual([...page.form.controls.tags.value], ["draft"]);
+  assert.equal(await page.save(), false);
+});
+
+test("Approval detail notifications replace transferred authority without writing a viewed marker", async () => {
+  const { page, flow, calls } = await approvalDetail();
+  flow.revision = "v2";
+  flow.nodes[0].canOperate = false;
+  flow.activeNode = { ...flow.nodes[1], nodeStatus: { isViewed: false } };
+  await page.checkFlow(() => true);
+  await page.checkFlow(() => true);
+  assert.equal(page.flow().revision, "v2");
+  assert.equal(page.flow().nodes[0].canOperate, false);
+  assert.deepEqual(calls, []);
+  page.openAction("consult", page.flow().nodes[1]);
+  page.actionMessage = "draft";
+  flow.revision = "v3";
+  let prompts = 0;
+  page.mutation.confirmRefresh = async () => { prompts++; return false; };
+  await page.checkFlow(() => true);
+  await page.checkFlow(() => true);
+  assert.equal(prompts, 1);
+  assert.equal(page.actionMessage, "draft");
+  assert.equal(page.canSubmit(), false);
+  assert.deepEqual(calls, []);
+});
+
+test("Approval start template notification retains the draft until confirmed and suppresses duplicates", async () => {
+  const { StartApprovalFlowComponent } = loadEditor(path.join(templates, "approval-flows/components/start-flow/start-flow.component.ts"),
+    { ...editorFixture(), Injectable: () => type => type });
+  let version = "v1", prompts = 0;
+  const page = Object.assign(new StartApprovalFlowComponent(), {
+    apollo: { query: () => ({ firstValuePromise: async () => ({ data: { approvalFlowTemplateById: {
+      id: "a", name: version, revision: version, formFields: [], nodes: [{ id: "n", name: "Review", formFields: [] }],
+    } } }) }) },
+    cdr: { markForCheck() {} }, selectedId: "a",
+    mutation: { pending: () => false, confirmRefresh: async () => ++prompts > 1 },
+  });
+  await page.next();
+  page.dynamicForm = { filesReady: () => true, readValues: () => [] };
+  page.form.controls.name.setValue("draft");
+  version = "v2";
+  await page.checkTemplate(() => true);
+  await page.checkTemplate(() => true);
+  assert.equal(prompts, 1);
+  assert.equal(page.form.value.name, "draft");
+  assert.equal(page.selected.revision, "v1");
+  await page.refreshDraft();
+  assert.equal(page.selected.revision, "v2");
+  assert.equal(page.form.value.name, "v2");
 });

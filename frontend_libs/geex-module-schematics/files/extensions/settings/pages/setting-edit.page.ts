@@ -1,4 +1,5 @@
 import { Component, computed, signal, ViewChild } from "@angular/core";
+import { isEqual } from "lodash-es";
 import { FormControl } from "@angular/forms";
 import { SFComponent, SFSchema, SFUISchema } from "@delon/form";
 import { DetailPageLayoutComponent, EditLoadErrorComponent, EditPageLayoutComponent, GeexFieldTextDirective, type GeexFieldText, geex, type GeexTypedFormGroup, RoutedEditComponent, type RouteParamsMappings } from "@geexcode/geex-angular";
@@ -33,45 +34,78 @@ export class SettingEditComponent extends RoutedEditComponent<
   SettingBrief & SettingDetail,
   SettingEditFormSchema
 > {
+  protected override readonly changeTypes = ["Setting"];
+
   override async onRouted(params: { name?: SettingDefinition }) {
     this.name = params.name;
     this.title.set(params.name ? this.I18N.Settings.settingDefinition.get(params.name) || params.name : this.I18N.Settings.editTitle);
     if (params.name) {
-      const res = await this.apollo
-        .query({
-          query: settings,
-          variables: {
-            request: {},
-            filter: {
-              name: {
-                eq: params.name,
-              },
-            },
-            includeDetail: true,
-          },
-          fetchPolicy: "no-cache",
-          errorPolicy: "none",
-        })
-        .firstValuePromise();
+      const setting = await this.readSetting(params.name);
       if (params !== this.params()) return;
-      if (res.error) throw res.error;
-      const items = res.data?.settings?.items;
-      if (!Array.isArray(items)) throw new Error("Missing settings.items");
-      if (!items.length) return this.close();
-      const setting = items[0];
-      if (setting?.name !== params.name) throw new Error("Unexpected setting detail");
-      this.conversionPreview.set(null);
-      this.schema = this.buildSchema(setting.valueFormat);
-      const controls = {
-        value: new FormControl(setting.value),
-      };
-      this.bindForm(this.fb.build(controls));
-      this.target = setting.writeTarget;
-      // SF holds this formData reference for reset. Keep a writable copy outside the Apollo result.
-      this.entity = { ...setting };
-      this.refreshRequired.set(false);
-      this.readbackFailed.set(false);
+      if (!setting) return this.close();
+      this.applySetting(setting);
     }
+  }
+
+  protected override changeBusy(): boolean {
+    return super.changeBusy() || this.busy();
+  }
+
+  protected override async checkDataChange(current: () => boolean): Promise<void> {
+    const params = this.params(), previous = this.entity;
+    if (!params.name || !previous || this.refreshRequired()) return;
+    const setting = await this.readSetting(params.name);
+    if (!current() || params !== this.params() || previous !== this.entity || this.changeBusy() || this.refreshRequired()) return;
+    if (isEqual(previous, setting)) return;
+    if (!this.dirty) {
+      if (!setting) return this.close();
+      this.applySetting(setting);
+      return;
+    }
+    // Inherited values can change independently of the layer this draft will write.
+    if (setting && isEqual(this.target, setting.writeTarget)) return;
+    this.refreshRequired.set(true);
+    await this.refreshConflict();
+  }
+
+  private async readSetting(name: SettingDefinition) {
+    const res = await this.apollo
+      .query({
+        query: settings,
+        variables: {
+          request: {},
+          filter: {
+            name: {
+              eq: name,
+            },
+          },
+          includeDetail: true,
+        },
+        fetchPolicy: "no-cache",
+        errorPolicy: "none",
+      })
+      .firstValuePromise();
+    if (res.error) throw res.error;
+    const items = res.data?.settings?.items;
+    if (!Array.isArray(items)) throw new Error("Missing settings.items");
+    if (!items.length) return;
+    const setting = items[0];
+    if (setting?.name !== name) throw new Error("Unexpected setting detail");
+    return setting;
+  }
+
+  private applySetting(setting: SettingBrief & SettingDetail) {
+    this.conversionPreview.set(null);
+    this.schema = this.buildSchema(setting.valueFormat);
+    const controls = {
+      value: new FormControl(setting.value),
+    };
+    this.bindForm(this.fb.build(controls));
+    this.target = setting.writeTarget;
+    // SF holds this formData reference for reset. Keep a writable copy outside the Apollo result.
+    this.entity = { ...setting };
+    this.refreshRequired.set(false);
+    this.readbackFailed.set(false);
   }
   routeParamsMappings: RouteParamsMappings<{ name?: SettingDefinition }> = {
     name: { position: "pathParams", default: undefined },

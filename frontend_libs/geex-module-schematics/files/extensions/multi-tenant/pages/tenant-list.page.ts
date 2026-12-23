@@ -23,6 +23,7 @@ type TenantListParams = {
   imports: [GeexFilterBarComponent, SharedModule],
 })
 export class TenantListComponent extends RoutedListComponent<TenantListParams, TenantRow> {
+  protected override readonly changeTypes = ["Tenant"];
   override columns = computed<STColumn<TenantRow>[]>(() => [
     { title: this.I18N.MultiTenant.list.columnCode, index: "code", width: 184, fixed: "left", safeType: "text" },
     { title: this.I18N.MultiTenant.list.columnName, index: "name", width: 260, safeType: "text" },

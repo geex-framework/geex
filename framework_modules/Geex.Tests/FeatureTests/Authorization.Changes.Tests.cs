@@ -567,7 +567,7 @@ public class AuthorizationChangesTests(TestApplicationFactory factory) : TestsBa
         await Denied("""importOrg(request: { orgItems: [{ code: "imported", name: "imported" }] }) { id }""");
         await Denied("""moveOrg(request: { id: "org", newParentOrgCode: "root" })""");
         await Denied("fixUserOrg");
-        await Denied("""setTenantAvailability(request: { code: "default", isEnabled: false })""");
+        await Denied("""setTenantAvailability(request: { code: "default", isEnabled: false, version: "denied" })""");
         await Denied($$"""changeOrganizationMembers(request: { organization: { id: "original", code: "root" }, userIds: ["{{userId}}"], add: true })""");
         await Denied($$"""transferOrganizationMembers(request: { sourceOrgId: "a", targetOrgId: "b", sourceOrgCode: "root", targetOrgCode: "target", members: [{ id: "{{userId}}", revision: "old" }] })""");
     }

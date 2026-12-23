@@ -106,11 +106,12 @@ namespace Geex.Analyzer.SourceGenerator
 
             foreach (var constructor in constructors)
             {
+                var receiver = constructor.Parameters.Last().Type.ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat);
                 var parameters = constructor.Parameters.Slice(0, constructor.Parameters.Length - 1);
 
                 var parameterList = string.Join(", ", parameters.Select(p =>
                 {
-                    var type = p.Type.ToDisplayString();
+                    var type = p.Type.ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat);
                     var name = p.Name;
 
                     if (p.HasExplicitDefaultValue)
@@ -153,14 +154,14 @@ namespace Geex.Analyzer.SourceGenerator
 
                 var argumentList = string.Join(", ", parameters.Select(p =>
                 {
-                    var type = p.Type.ToDisplayString();
+                    var type = p.Type.ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat);
                     return $"({type}){p.Name}";
                 }));
 
                 methods.AppendLine($@"
-    public static {entityName} Create(this IUnitOfWork _{(string.IsNullOrEmpty(parameterList) ? "" : ", " + parameterList)})
+    public static {entityName} Create(this {receiver} _{(string.IsNullOrEmpty(parameterList) ? "" : ", " + parameterList)})
     {{
-        return ActivatorUtilities.CreateInstance<{entityName}>(_.ServiceProvider{(string.IsNullOrEmpty(argumentList) ? "" : ", " + argumentList)}, _);
+        return global::Microsoft.Extensions.DependencyInjection.ActivatorUtilities.CreateInstance<{entityName}>(_.ServiceProvider{(string.IsNullOrEmpty(argumentList) ? "" : ", " + argumentList)}, _);
     }}");
             }
 

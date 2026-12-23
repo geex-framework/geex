@@ -30,7 +30,7 @@ public class TenantPermissionsTests(TestApplicationFactory factory) : TestsBase(
     private const string Options = """
         query($code: String) {
           tenantPermissionOptions(code: $code) {
-            version tenantName requiresConfirmation availablePermissions allowedPermissions
+            version tenantRevision tenantName requiresConfirmation availablePermissions allowedPermissions
             roles { code name isStatic isEnabled memberCount }
           }
         }
@@ -54,7 +54,7 @@ public class TenantPermissionsTests(TestApplicationFactory factory) : TestsBase(
         using var host = SuperAdminClient;
         var request = new
         {
-            code = _code, name = "Changed",
+            code = _code, name = "Changed", revision = options["tenantRevision"]!.GetValue<string>(),
             permissionLimit = new { version = options["version"]!.GetValue<string>(), allowedPermissions = permissions }
         };
         var (result, _) = await (client ?? host).PostGqlRequest(operation, new { request }, ignoreError: reject);
@@ -144,7 +144,7 @@ public class TenantPermissionsTests(TestApplicationFactory factory) : TestsBase(
     {
         await CreateMembers();
         using var host = SuperAdminClient;
-        await host.PostGqlRequest(Edit, new { request = new { code = _code, name = "Renamed" } });
+        await host.PostGqlRequest(Edit, new { request = new { code = _code, revision = (await ReadOptions())["tenantRevision"]!.GetValue<string>(), name = "Renamed" } });
         var preview = await ReadOptions();
         var limit = new { version = preview["version"]!.GetValue<string>(), allowedPermissions = new[] { Users.Value } };
         var (result, _) = await host.PostGqlRequest(Edit, new { request = new { code = _code, permissionLimit = limit } });
@@ -212,7 +212,7 @@ public class TenantPermissionsTests(TestApplicationFactory factory) : TestsBase(
         var (admin, member, _, _, _) = await CreateMembers();
         var initial = await ReadOptions();
         var rollback = Edit.Insert(Edit.LastIndexOf('}'),
-            " fail: setTenantAvailability(request: { code: \"notfound\", isEnabled: false }) ");
+            " fail: setTenantAvailability(request: { code: \"notfound\", isEnabled: false, version: \"missing\" }) ");
         var failed = await Save(initial, [], true, rollback);
         failed["errors"]![0]!["path"]![0]!.ToString().ShouldBe("fail");
         (await ReadOptions())["version"]!.ToString().ShouldBe(initial["version"]!.ToString());
@@ -224,7 +224,7 @@ public class TenantPermissionsTests(TestApplicationFactory factory) : TestsBase(
         var enforcer = ScopedService.GetRequiredService<IRbacEnforcer>();
         enforcer.Enforce(admin, Users).ShouldBeTrue();
         enforcer.Enforce(member, Users).ShouldBeTrue();
-        await host.PostGqlRequest(Edit, new { request = new { code = _code, name = "Renamed" } });
+        await host.PostGqlRequest(Edit, new { request = new { code = _code, revision = (await ReadOptions())["tenantRevision"]!.GetValue<string>(), name = "Renamed" } });
         var renamed = await ReadOptions();
         renamed["allowedPermissions"]!.ToString().ShouldBe(initial["allowedPermissions"]!.ToString());
         await Save(renamed, []);
@@ -272,7 +272,7 @@ public class TenantPermissionsTests(TestApplicationFactory factory) : TestsBase(
         preview["allowedPermissions"].Deserialize<string[]>().ShouldBe(catalog);
         catalog.ShouldNotContain(p => p.StartsWith("multiTenant_"));
         using var host = SuperAdminClient;
-        await host.PostGqlRequest(Edit, new { request = new { code = _code, name = "Rename only" } });
+        await host.PostGqlRequest(Edit, new { request = new { code = _code, revision = (await ReadOptions())["tenantRevision"]!.GetValue<string>(), name = "Rename only" } });
         (await ReadOptions())["requiresConfirmation"]!.GetValue<bool>().ShouldBeTrue();
         (await roles.Find(r => r.Id == admin).SingleAsync()).IsStatic.ShouldBeFalse();
 

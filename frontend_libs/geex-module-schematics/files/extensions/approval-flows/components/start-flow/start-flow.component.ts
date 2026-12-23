@@ -1,6 +1,6 @@
 import { ChangeDetectorRef, Component, DestroyRef, inject, Injectable, OnInit, ViewChild } from "@angular/core";
 import { FormControl, FormGroup, Validators } from "@angular/forms";
-import { confirmDiscard, geex, GEEX_I18N, GeexEditConflict, GeexMutation, registerModalForm, requireListPage } from "@geexcode/geex-angular";
+import { confirmDiscard, geex, GEEX_I18N, GeexDataChanges, GeexEditConflict, GeexMutation, registerModalForm, requireListPage } from "@geexcode/geex-angular";
 import { Apollo } from "apollo-angular";
 import { NzEmptyModule } from "ng-zorro-antd/empty";
 import { NzMessageService } from "ng-zorro-antd/message";
@@ -190,6 +190,8 @@ export class StartApprovalFlowComponent implements OnInit {
   readonly mutation = new GeexMutation();
   readonly editConflict = new GeexEditConflict();
   private readonly lifetime = inject(DestroyRef);
+  private readonly changes = inject(GeexDataChanges);
+  private readonly dialogs = inject(NzModalService);
   readonly saving = () => this.mutation.pending() || this.editConflict.refreshing();
   search = "";
   tag?: string;
@@ -206,6 +208,13 @@ export class StartApprovalFlowComponent implements OnInit {
   private loadSequence = 0;
 
   async ngOnInit(): Promise<void> {
+    this.changes.watch(this.lifetime, {
+      types: ["ApprovalFlowTemplate"],
+      modal: this.modal,
+      active: () => this.step !== 2 && this.dialogs.openModals.includes(this.modal),
+      busy: () => this.saving() || this.loading,
+      check: current => this.checkTemplate(current),
+    });
     this.selectedId = this.context.templateId;
     const result = await this.apollo.query({ query: approvalFlowTags, fetchPolicy: "no-cache" }).firstValuePromise();
     this.tags = result.data.approvalFlowTags;
@@ -338,6 +347,55 @@ export class StartApprovalFlowComponent implements OnInit {
     await this.editConflict.retry(this.form);
   }
 
+  private async checkTemplate(current: () => boolean): Promise<void> {
+    if (this.step === 0) return this.loadTemplates();
+    const selected = this.selected, sequence = this.loadSequence;
+    if (!selected || this.step !== 1 || this.editConflict.has(this.form)) return;
+    const tenant = geex?.multiTenant?.current()?.code;
+    const active = () => current() && this.step === 1 && this.selected === selected &&
+      this.selectedId === selected.id && sequence === this.loadSequence && tenant === geex?.multiTenant?.current()?.code;
+    const latest = await this.readTemplate(selected.id, sequence);
+    if (!active() || this.saving() || this.editConflict.has(this.form) || !latest || latest.revision === selected.revision) return;
+    if (!this.currentChanged) {
+      this.drafts.delete(selected.id);
+      this.applyTemplate(latest);
+    } else {
+      await this.reviewTemplate(selected, sequence, active);
+    }
+    this.cdr.markForCheck();
+  }
+
+  private async reviewTemplate(selected: ApprovalFlowTemplateDetail, sequence: number, current: () => boolean): Promise<void> {
+    await this.editConflict.reject(this.form, {
+      current,
+      confirm: () => this.mutation.confirmRefresh(),
+      read: async () => {
+        const template = await this.readTemplate(selected.id, sequence);
+        if (!template || !current()) return;
+        const { entityRevision, readEntity, entityId } = this.context;
+        if (entityRevision === undefined) return { template, entity: undefined };
+        const entity = entityId ? await readEntity?.(entityId) : undefined;
+        if (!entity || entity.id !== entityId || typeof entity.revision !== "string") {
+          this.message.error(this.I18N.ApprovalFlows.loadFailed);
+          return;
+        }
+        return { template, entity };
+      },
+      apply: ({ template, entity }) => {
+        if (entity) {
+          if (this.context.entityRevision !== entity.revision) {
+            for (const saved of this.drafts.values()) saved.rejected = true;
+          }
+          this.context.entityRevision = entity.revision;
+          this.context.entityName = entity.name;
+          this.context.information = entity.information;
+        }
+        this.drafts.delete(selected.id);
+        this.applyTemplate(template);
+      },
+    });
+  }
+
   async submit(): Promise<void> {
     if (this.step !== 1 || this.saving() || !this.selected) return;
     if (this.editConflict.has(this.form)) return this.refreshDraft();
@@ -378,34 +436,7 @@ export class StartApprovalFlowComponent implements OnInit {
       );
       if (!current()) return;
       if (!result && this.mutation.conflicted) {
-        await this.editConflict.reject(this.form, {
-          current,
-          confirm: () => this.mutation.confirmRefresh(),
-          read: async () => {
-            const template = await this.readTemplate(selected.id, sequence);
-            if (!template || !current()) return;
-            const { entityRevision, readEntity, entityId } = this.context;
-            if (entityRevision === undefined) return { template, entity: undefined };
-            const entity = entityId ? await readEntity?.(entityId) : undefined;
-            if (!entity || entity.id !== entityId || typeof entity.revision !== "string") {
-              this.message.error(this.I18N.ApprovalFlows.loadFailed);
-              return;
-            }
-            return { template, entity };
-          },
-          apply: ({ template, entity }) => {
-            if (entity) {
-              if (this.context.entityRevision !== entity.revision) {
-                for (const saved of this.drafts.values()) saved.rejected = true;
-              }
-              this.context.entityRevision = entity.revision;
-              this.context.entityName = entity.name;
-              this.context.information = entity.information;
-            }
-            this.drafts.delete(selected.id);
-            this.applyTemplate(template);
-          },
-        });
+        await this.reviewTemplate(selected, sequence, current);
         return;
       }
       const flow = result?.createApprovalFlow;

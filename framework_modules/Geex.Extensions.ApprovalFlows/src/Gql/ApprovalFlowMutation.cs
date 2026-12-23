@@ -87,10 +87,10 @@ public class ApprovalFlowMutation : MutationExtension<ApprovalFlowMutation>
         return node;
     }
 
-    public async Task<ApprovalFlowNode> ConsultApprovalFlowNode(string nodeId, string userId, string message)
+    public async Task<ApprovalFlowNode> ConsultApprovalFlowNode(string nodeId, string userId, string message, string revision)
     {
         var node = RequireNode(nodeId);
-        await node.Consult(userId, message);
+        await node.Consult(userId, message, revision);
         return node;
     }
 
@@ -149,10 +149,10 @@ public class ApprovalFlowMutation : MutationExtension<ApprovalFlowMutation>
         return node;
     }
 
-    public async Task<ApprovalFlowNode> ConsultApprovalFlowNodeUsers(string nodeId, List<string> userIds, string message)
+    public async Task<ApprovalFlowNode> ConsultApprovalFlowNodeUsers(string nodeId, List<string> userIds, string message, string revision)
     {
         var node = RequireNode(nodeId);
-        await node.ConsultUsers(userIds, message);
+        await node.ConsultUsers(userIds, message, revision);
         return node;
     }
 

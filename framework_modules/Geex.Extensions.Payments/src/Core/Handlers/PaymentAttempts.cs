@@ -131,7 +131,8 @@ internal sealed class PaymentAttempts(IUnitOfWork caller)
             // 只允许同号回读. 竞争者不能在新余额上自动重新申请.
             if (request.Revision != (payment.Revision ?? "") ||
                 tracked.OriginalRevision != null && tracked.OriginalRevision != payment.Revision)
-                throw new BusinessException(GeexExceptionType.Conflict, message: "剩余可退金额已变化, 请刷新后重新填写.");
+                throw new RequestNotRegisteredException(request.RefundRequestNo,
+                    new BusinessException(GeexExceptionType.Conflict, message: "剩余可退金额已变化, 请刷新后重新填写."));
             ValidateNewAmount(payment, request.Amount, request.RefundRequestNo);
             var provider = await resolve(payment.Provider).PrepareRefundAsync(request, token);
             return new RefundAttempt.Reserved(new PaymentRefund(payment, request, work), payment, provider);

@@ -210,8 +210,8 @@ mutation saveApprovalFlowNodeForm($nodeId: String!, $revision: String!, $values:
   saveApprovalFlowNodeForm(nodeId: $nodeId, revision: $revision, values: $values) { id }
 }
 
-mutation consultApprovalFlowNodeUsers($nodeId: String!, $userIds: [String!]!, $message: String!) {
-  consultApprovalFlowNodeUsers(nodeId: $nodeId, userIds: $userIds, message: $message) { id }
+mutation consultApprovalFlowNodeUsers($nodeId: String!, $revision: String!, $userIds: [String!]!, $message: String!) {
+  consultApprovalFlowNodeUsers(nodeId: $nodeId, revision: $revision, userIds: $userIds, message: $message) { id }
 }
 
 mutation replyApprovalFlowNode($nodeId: String!, $consultationId: String!, $message: String!) {

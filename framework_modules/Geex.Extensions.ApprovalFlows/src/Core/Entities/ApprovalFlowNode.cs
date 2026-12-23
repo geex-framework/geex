@@ -305,11 +305,12 @@ public partial class ApprovalFlowNode : Entity<ApprovalFlowNode>, IRevisioned
         }
     }
 
-    public async Task Consult(string userId, string message)
-        => await ConsultUsers([userId], message);
+    public async Task Consult(string userId, string message, string revision)
+        => await ConsultUsers([userId], message, revision);
 
-    public async Task ConsultUsers(List<string> userIds, string message)
+    public async Task ConsultUsers(List<string> userIds, string message, string revision)
     {
+        ApprovalFlow.Value.RequireRevision(revision);
         CheckActive();
         CheckNotConsulting();
         CheckIntegrity();

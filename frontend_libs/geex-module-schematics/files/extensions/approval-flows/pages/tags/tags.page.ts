@@ -45,6 +45,7 @@ import { SharedModule } from "@/shared/shared.module";
   `,
 })
 export class ApprovalTagsPage extends RoutedEditComponent {
+  protected override readonly changeTypes = ["Setting"];
   override routeParamsMappings = {};
   readonly permission = AppPermission.settings_mutation_editSetting;
   readonly form = new FormGroup({ tags: new FormControl<string[]>([], { nonNullable: true }) });
@@ -60,7 +61,25 @@ export class ApprovalTagsPage extends RoutedEditComponent {
     await this.readSettings();
   }
 
-  private async readSettings(): Promise<void> {
+  private original: string[] = [];
+
+  protected override changeBusy(): boolean {
+    return super.changeBusy() || this.refreshing();
+  }
+
+  protected override async checkDataChange(current: () => boolean): Promise<void> {
+    if (!this.loaded || this.refreshRequired) return;
+    const original = this.original;
+    const { revision, tags } = await this.fetchTags();
+    if (!current() || !this.loaded || this.original !== original || this.refreshRequired || this.changeBusy()) return;
+    if (revision === this.revision && (this.form.dirty ||
+        (tags.length === original.length && tags.every((tag, index) => tag === original[index])))) return;
+    if (!this.form.dirty) return this.applyTags(revision, tags);
+    this.refreshRequired = true;
+    await this.refreshConflict();
+  }
+
+  private async fetchTags() {
     const result = await this.apollo.query({
       query: approvalTagSettings, fetchPolicy: "no-cache", errorPolicy: "none",
     }).firstValuePromise();
@@ -70,7 +89,17 @@ export class ApprovalTagsPage extends RoutedEditComponent {
     if (!record?.writeTarget || !Array.isArray(tags) || tags.some(tag => typeof tag !== "string")) {
       throw new Error("Missing approval tag settings");
     }
-    this.revision = record.writeTarget.revision;
+    return { revision: record.writeTarget.revision, tags: tags as string[] };
+  }
+
+  private async readSettings(): Promise<void> {
+    const { revision, tags } = await this.fetchTags();
+    this.applyTags(revision, tags);
+  }
+
+  private applyTags(revision: string, tags: string[]): void {
+    this.original = [...tags];
+    this.revision = revision;
     this.form.reset({ tags: [...tags] });
     if (this.can(this.permission)) this.form.enable();
     this.refreshRequired = false;

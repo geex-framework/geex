@@ -22,6 +22,7 @@ export interface SettingListParams {
   imports: [GeexFilterBarComponent, SharedModule, ListPageLayoutComponent],
 })
 export class SettingListComponent extends RoutedListComponent<SettingListParams, SettingBrief> {
+  protected override readonly changeTypes = ["Setting"];
   override readonly columns = computed<STColumn<SettingBrief>[]>(() => [
     {
       title: "",

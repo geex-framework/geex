@@ -353,8 +353,8 @@ public sealed partial class ApprovalFlowLifecycleTests(ApprovalFlowLifecycleFact
         using var reviewer = UserClient(setup.Approver);
         using var recipient = UserClient(setup.Creator);
         const string ask = """
-            mutation($node: String!, $user: String!, $message: String!) {
-              consultApprovalFlowNode(nodeId: $node, userId: $user, message: $message) { consultations { id message } }
+            mutation($node: String!, $user: String!, $message: String!, $revision: String!) {
+              consultApprovalFlowNode(nodeId: $node, userId: $user, message: $message, revision: $revision) { consultations { id message } }
             }
             """;
         const string reply = """
@@ -364,11 +364,23 @@ public sealed partial class ApprovalFlowLifecycleTests(ApprovalFlowLifecycleFact
             """;
         async Task<string> Ask(string message)
         {
-            var response = await Execute(reviewer, ask, new { node = setup.NodeId, user = setup.CreatorId, message });
+            var response = await Execute(reviewer, ask, new { node = setup.NodeId, user = setup.CreatorId, message, revision = await ReadFlowRevision(reviewer, setup.FlowId) });
             Assert.Null(response["errors"]);
             return (string)response["data"]!["consultApprovalFlowNode"]!["consultations"]!.AsArray().Last()!["id"]!;
         }
 
+        void AssertConsultationCount(int expected)
+        {
+            using var scope = RootService.CreateScope();
+            var work = scope.ServiceProvider.GetRequiredService<IUnitOfWork>();
+            using var visibility = work.DbContext.DisableAllDataFilters();
+            var flow = work.Query<ApprovalFlow>().Single(x => x.Id == setup.FlowId);
+            var messages = work.Query<Message>().Where(x => x.Title.Contains(flow.Name) && x.Title.Contains("向您发起了征询")).ToList();
+            Assert.Equal(expected, messages.Count);
+            Assert.All(messages, item => Assert.Contains(setup.CreatorId, item.ToUserIds));
+        }
+
+        var before = await ReadFlowRevision(reviewer, setup.FlowId);
         var first = await Ask("C1");
         if (legacy)
         {
@@ -388,7 +400,12 @@ public sealed partial class ApprovalFlowLifecycleTests(ApprovalFlowLifecycleFact
         Assert.Equal(acceptedRevision, await ReadFlowRevision(recipient, setup.FlowId));
         var changedReply = await Execute(recipient, reply, new { node = setup.NodeId, consultation = first, message = "Changed" });
         Assert.Equal("SelectionChanged", (string?)changedReply["errors"]![0]!["extensions"]!["reason"]);
-        var second = await Ask("C2");
+        var replay = await Execute(reviewer, ask, new { node = setup.NodeId, user = setup.CreatorId, message = "C1", revision = before });
+        Assert.Equal("Conflict", (string?)replay["errors"]![0]!["extensions"]!["code"]);
+        Assert.Equal(acceptedRevision, await ReadFlowRevision(reviewer, setup.FlowId));
+        AssertConsultationCount(1);
+        var second = await Ask("C1");
+        AssertConsultationCount(2);
         Assert.NotEqual(first, second);
         Assert.Null((await Execute(recipient, reply, original))["errors"]);
 

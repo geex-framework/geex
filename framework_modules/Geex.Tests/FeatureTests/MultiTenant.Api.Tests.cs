@@ -189,8 +189,9 @@ namespace Geex.Tests.FeatureTests
             }
 
             var query = """
-                mutation($code: String!, $name: String!) {
+                mutation($code: String!, $name: String!, $revision: String!) {
                     editTenant(request: {
+                        revision: $revision
                         code: $code
                         name: $name
                     }) {
@@ -202,7 +203,13 @@ namespace Geex.Tests.FeatureTests
                 """;
 
             // Act
-            var (responseData, responseString) = await client.PostGqlRequest(query, new { code = testTenantCode, name = "Updated API Tenant" });
+            var (read, _) = await client.PostGqlRequest("query($code: String!) { tenantPermissionOptions(code: $code) { tenantRevision } }", new { code = testTenantCode });
+            var revision = (string)read["data"]["tenantPermissionOptions"]["tenantRevision"];
+            var (responseData, responseString) = await client.PostGqlRequest(query, new { code = testTenantCode, revision, name = "Updated API Tenant" });
+            var (stale, _) = await client.PostGqlRequest(query, new { code = testTenantCode, revision, name = "Overwritten" }, ignoreError: true);
+            ((string)stale["errors"][0]["extensions"]["code"]).ShouldBe("Conflict");
+            var (saved, _) = await client.PostGqlRequest("query($code: String!) { tenant(code: $code) { name } }", new { code = testTenantCode });
+            ((string)saved["data"]["tenant"]["name"]).ShouldBe("Updated API Tenant");
 
             // Assert
             var editedTenant = responseData["data"]["editTenant"];
@@ -210,9 +217,28 @@ namespace Geex.Tests.FeatureTests
             ((string)editedTenant["name"]).ShouldBe("Updated API Tenant");
         }
 
+        [Fact]
+        public async Task TenantWritesRequireTheReviewedState()
+        {
+            var code = $"review_{ObjectId.GenerateNewId()}";
+            using var client = SuperAdminClient;
+            await client.PostGqlRequest("mutation($code: String!) { createTenant(request: { code: $code, name: \"Original\" }) { code } }", new { code });
+            var (unreviewed, _) = await client.PostGqlRequest("""
+                mutation($code: String!) { setTenantAvailability(request: {code: $code, isEnabled: false}) }
+                """, new { code }, ignoreError: true);
+            unreviewed["errors"].ShouldNotBeNull();
+            var (rename, _) = await client.PostGqlRequest("""
+                mutation($code: String!) { editTenant(request: {code: $code, name: "Blind"}) { name } }
+                """, new { code }, ignoreError: true);
+            rename["errors"].ShouldNotBeNull();
+            var (read, _) = await client.PostGqlRequest("query($code: String!) { tenant(code: $code) { name isEnabled } }", new { code });
+            ((string)read["data"]["tenant"]["name"]).ShouldBe("Original");
+            ((bool)read["data"]["tenant"]["isEnabled"]).ShouldBeTrue();
+        }
+
         private const string SetAvailability = """
-            mutation($code: String!, $isEnabled: Boolean!) {
-                setTenantAvailability(request: { code: $code, isEnabled: $isEnabled })
+            mutation($code: String!, $isEnabled: Boolean!, $version: String!) {
+                setTenantAvailability(request: { code: $code, isEnabled: $isEnabled, version: $version })
             }
             """;
 
@@ -222,13 +248,49 @@ namespace Geex.Tests.FeatureTests
             var code = $"availability_{ObjectId.GenerateNewId()}";
             using var client = SuperAdminClient;
             await client.PostGqlRequest("mutation($code: String!) { createTenant(request: { code: $code, name: \"Tenant\" }) { code } }", new { code });
+            string? ReadStamp()
+            {
+                using var scope = RootService.CreateScope();
+                var work = scope.ServiceProvider.GetRequiredService<IUnitOfWork>();
+                return work.DbContext.Query<Tenant>().Single(x => x.Code == code).SessionStamp;
+            }
+
+            var enabled = true;
+            var stamp = ReadStamp();
+            string? original = null;
             foreach (var isEnabled in new[] { false, false, true, true })
             {
-                var (updated, _) = await client.PostGqlRequest(SetAvailability, new { code, isEnabled });
+                var (preview, _) = await client.PostGqlRequest("query($code: String!) { tenantImpact(code: $code) { version } }", new { code });
+                var version = (string)preview["data"]["tenantImpact"]["version"];
+                original ??= version;
+                var (updated, _) = await client.PostGqlRequest(SetAvailability, new { code, isEnabled, version });
                 ((bool)updated["data"]["setTenantAvailability"]).ShouldBe(isEnabled);
                 var (saved, _) = await client.PostGqlRequest("mutation($code: String!) { checkTenant(code: $code) { isEnabled } }", new { code });
                 ((bool)saved["data"]["checkTenant"]["isEnabled"]).ShouldBe(isEnabled);
+                var persistedStamp = ReadStamp();
+                if (enabled == isEnabled) persistedStamp.ShouldBe(stamp);
+                else persistedStamp.ShouldNotBe(stamp);
+                stamp = persistedStamp;
+                enabled = isEnabled;
             }
+            var (obsolete, _) = await client.PostGqlRequest(SetAvailability, new { code, isEnabled = false, version = original }, ignoreError: true);
+            ((string)obsolete["errors"][0]["extensions"]["code"]).ShouldBe("Conflict");
+            ReadStamp().ShouldBe(stamp);
+            var (current, _) = await client.PostGqlRequest("query($code: String!) { tenantImpact(code: $code) { version isEnabled } }", new { code });
+            ((bool)current["data"]["tenantImpact"]["isEnabled"]).ShouldBeTrue();
+            using (var setup = RootService.CreateScope())
+            {
+                using var tenant = setup.ServiceProvider.GetRequiredService<ICurrentTenant>().Change(code);
+                var work = setup.ServiceProvider.GetRequiredService<IUnitOfWork>();
+                work.Create(new CreateUserRequest { Username = "extra", Nickname = "Extra", Password = "Local-test1!", IsEnable = true, RoleIds = [], Organizations = [] });
+                await work.SaveChanges();
+            }
+            var (changed, _) = await client.PostGqlRequest(SetAvailability, new { code, isEnabled = false, version = (string)current["data"]["tenantImpact"]["version"] }, ignoreError: true);
+            ((string)changed["errors"][0]["extensions"]["code"]).ShouldBe("Conflict");
+            var (after, _) = await client.PostGqlRequest("query($code: String!) { tenantImpact(code: $code) { isEnabled enabledUserCount } }", new { code });
+            ((bool)after["data"]["tenantImpact"]["isEnabled"]).ShouldBeTrue();
+            ((int)after["data"]["tenantImpact"]["enabledUserCount"]).ShouldBe(1);
+            ReadStamp().ShouldBe(stamp);
         }
 
         [Fact]
@@ -251,15 +313,16 @@ namespace Geex.Tests.FeatureTests
             }
 
             using var client = UserClient(username);
-            var (denied, _) = await client.PostGqlRequest(SetAvailability, new { code, isEnabled = false }, ignoreError: true);
+            var (denied, _) = await client.PostGqlRequest(SetAvailability, new { code, isEnabled = false, version = "denied" }, ignoreError: true);
             ((string)denied["errors"][0]["extensions"]["code"]).ShouldBe("AUTH_NOT_AUTHORIZED");
             await SaveUserPermissions(userId, MultiTenantPermission.TenantPermission.Edit);
-            var (missing, _) = await client.PostGqlRequest("mutation($code: String!) { setTenantAvailability(request: { code: $code }) }", new { code }, ignoreError: true);
+            var (missing, _) = await client.PostGqlRequest("mutation($code: String!) { setTenantAvailability(request: { code: $code, version: \"unused\" }) }", new { code }, ignoreError: true);
             ((string)missing["errors"][0]["message"]).ShouldContain("isEnabled");
             using var admin = SuperAdminClient;
             var (unchanged, _) = await admin.PostGqlRequest("query($code: String!) { tenant(code: $code) { isEnabled } }", new { code });
             ((bool)unchanged["data"]["tenant"]["isEnabled"]).ShouldBeTrue();
-            var (allowed, _) = await client.PostGqlRequest(SetAvailability, new { code, isEnabled = false });
+            var (preview, _) = await client.PostGqlRequest("query($code: String!) { tenantImpact(code: $code) { version } }", new { code });
+            var (allowed, _) = await client.PostGqlRequest(SetAvailability, new { code, isEnabled = false, version = (string)preview["data"]["tenantImpact"]["version"] });
             ((bool)allowed["data"]["setTenantAvailability"]).ShouldBeFalse();
         }
 
@@ -556,7 +619,7 @@ namespace Geex.Tests.FeatureTests
                 var enabled = step != 1;
                 var (preview, _) = await client.PostGqlRequest("""
                     query($code: String!) { tenantImpact(code: $code) {
-                        isEnabled userCount enabledUserCount orgCount roleCount
+                        version isEnabled userCount enabledUserCount orgCount roleCount
                     } }
                     """, new { code });
                 var impact = preview["data"]["tenantImpact"];
@@ -565,7 +628,7 @@ namespace Geex.Tests.FeatureTests
                 foreach (var field in new[] { "userCount", "enabledUserCount", "orgCount" })
                     ((int)impact[field]).ShouldBe(1);
                 if (step == 2) break;
-                await client.PostGqlRequest(SetAvailability, new { code, isEnabled = !enabled });
+                await client.PostGqlRequest(SetAvailability, new { code, isEnabled = !enabled, version = (string)impact["version"] });
             }
         }
 
@@ -591,7 +654,7 @@ namespace Geex.Tests.FeatureTests
             var rules = scope.ServiceProvider.GetRequiredService<IUnitOfWork>().DbContext.Collection<CasbinRule>();
             var originalCount = await rules.CountDocumentsAsync(Builders<CasbinRule>.Filter.Empty);
             var mutation = Initialize.Insert(Initialize.LastIndexOf('}'),
-                "stop: setTenantAvailability(request: { code: \"missing_" + code + "\", isEnabled: false }) ");
+                "stop: setTenantAvailability(request: { code: \"missing_" + code + "\", isEnabled: false, version: \"missing\" }) ");
             var (result, _) = await SuperAdminClient.PostGqlRequest(mutation,
                 new { code, username = "admin", permissions = new[] { "identity_query_roles" } }, ignoreError: true);
             result["errors"][0]["path"][0].ToString().ShouldBe("stop");
