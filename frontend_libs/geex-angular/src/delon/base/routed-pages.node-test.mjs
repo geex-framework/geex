@@ -1862,7 +1862,9 @@ it("one review owns the draft, a deferred decision does not grant a write and ex
   draft.controls.name.setValue("mine");
   draft.markAsDirty();
   let prompts = 0, choice = "keep";
-  editor.editReview = { labels: () => ({ name: "Name", note: "Note" }), allow: () => true,
+  draft.controls.note.setValue("before ");
+  editor.editReview = { project: value => ({ name: value.name, note: value.note.trim() }),
+    labels: () => ({ name: "Name", note: "Note" }), allow: () => true,
     read: async () => server, apply };
   editor.mutation = { pending: () => false, reviewChanges: async (rows, allowed) => {
     prompts++;
@@ -1913,7 +1915,8 @@ it("clean edits and selected lists reread unrelated events without prompting or 
 it("queues a single active check, invalidates late results and cancels the old dialog on a session change", async () => {
   const doc = new EventTarget();
   const router = { events: new Subject() };
-  const dialogs = { openModals: [], afterAllClose: new Subject() };
+  const editor = {}, child = { afterClose: new Subject() };
+  const dialogs = { openModals: [editor], afterAllClose: new Subject() };
   const timers = new Set();
   const flush = async () => {
     assert.equal(timers.size, 1);
@@ -1927,7 +1930,7 @@ it("queues a single active check, invalidates late results and cancels the old d
   const changes = new GeexDataChanges();
   let active = false, busy = true, checked = 0, cancelled = 0, current;
   const stop = changes.watch({ onDestroy: () => () => {} }, {
-    types: ["TodoItem"], active: () => active, busy: () => busy,
+    modal: editor, types: ["TodoItem"], active: () => active, busy: () => busy,
     check: async valid => { checked++; current = valid; },
   });
   changes.notify("Other", "other");
@@ -1938,15 +1941,16 @@ it("queues a single active check, invalidates late results and cancels the old d
   router.events.next(new NavigationEnd(1, "/", "/"));
   await flush();
   busy = false;
-  dialogs.openModals.push({});
+  dialogs.openModals.push(child);
   await flush();
   assert.equal(checked, 0);
   dialogs.openModals.pop();
-  dialogs.afterAllClose.next();
-  changes.notify("TodoItem", "second");
+  child.afterClose.next();
+  child.afterClose.complete();
+  changes.notify("TodoItem", "first");
   await flush();
   assert.equal(checked, 1);
-  changes.notify("TodoItem", "second");
+  changes.notify("TodoItem", "first");
   assert.equal(timers.size, 0);
   const finish = changes.beginReview(() => cancelled++);
   assert.equal(changes.beginReview(() => cancelled++), undefined);

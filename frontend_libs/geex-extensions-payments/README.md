@@ -26,6 +26,10 @@ When the result is `Failed`, keep the form and the original request number visib
 
 `PaymentItem.managedByOrder` 来自当前宿主. 当交易由业务订单管理时, 交易后台应提供查询/同步及待核实交易的确认入口. 经办人从业务订单办理收款和新退款. 更新服务端后再升级 SDK 并重新生成操作类型. 查询时需选择 `managedByOrder`. 到期时先按原流水查单, 以渠道确认结果确定下一步.
 
+若唯一的 `VALIDATION_ERROR` 携带与本次申请号完全一致的 `extensions.unregisteredRequestNo`, 则页面应移除这一条未登记申请, 保留输入并为更正后的申请分配新号. 服务端只在新收款登记或新退款占额前明确拒绝渠道金额时返回该标记. 错误文本/普通校验失败/超时均不能证明申请未登记.
+
+当预下单到期且派发记录证明从未领取并且没有渠道凭证时, 核实操作应关闭原单, 释放受管订单供重新收款. 已领取或缺少派发证据的单据仍需核实渠道状态. 同号同参数回读以已提交结果为准. 若工作单元中的未提交修改基于过时版本, 则先处理冲突, 再用原号核实.
+
 ## 退款并发与回读
 
 先用 `loadPayment(clientSn)` 读取支付单, 核实流水/可退余额. `CreatePaymentRefundInput` 和后端 `CreatePaymentRefundRequest` 必须传回同次读取的 `revision`. 例如 `geex.payments.createPaymentRefund({ clientSn: payment.clientSn, revision: payment.revision, refundRequestNo, amount })`. 旧支付单尚未建版时查询返回空串, 按原值回传. 更换流水后重新核对. 收钱吧退款查单确认成功或失败均需匹配本次金额和原交易, 缺少凭据时保留在途占额. 首次提交收到明确拒绝时仍按失败结算.

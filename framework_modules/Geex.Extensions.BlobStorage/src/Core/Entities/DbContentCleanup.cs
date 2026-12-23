@@ -40,6 +40,17 @@ internal sealed class DbContentCleanup
         });
     }
 
+    internal static async Task AbandonAsync(DbContext context, UploadLease lease, string md5, CancellationToken token)
+    {
+        // 回滚独立于原事务. 按上传操作接续上次领取, 防止重复释放覆盖已记住的文件 Id.
+        var job = new DbContentCleanup { Id = lease.Operation, BlobId = lease.Id, Md5 = md5 };
+        await Collection(context).UpdateOneAsync(x => x.Id == job.Id,
+            Builders<DbContentCleanup>.Update.SetOnInsert(x => x.BlobId, job.BlobId)
+                .SetOnInsert(x => x.Md5, job.Md5).SetOnInsert(x => x.NextAttempt, job.NextAttempt),
+            new UpdateOptions { IsUpsert = true }, token);
+        await job.RunAsync(context, token);
+    }
+
     internal static async Task RecoverAsync(DbContext context, CancellationToken token)
     {
         var now = DateTime.UtcNow;
@@ -81,12 +92,7 @@ internal sealed class DbContentCleanup
                 if (file == null || file.Md5 == Md5 && !file.UploadSuccessful && file.ReuseStamp == Id)
                     await DB.DeleteAsync<DbFile>(claim.FileId, context, token);
             }
-            await DeleteUnreferencedAsync(context, Md5, token, async fileId =>
-            {
-                var saved = await jobs.UpdateOneAsync(mine, Builders<DbContentCleanup>.Update.Set(x => x.FileId, fileId),
-                    cancellationToken: token);
-                return saved.MatchedCount == 1 ? Id : null;
-            });
+            await DeleteUnreferencedAsync(context, mine, token);
             await jobs.DeleteOneAsync(mine, token);
         }
         catch
@@ -98,9 +104,10 @@ internal sealed class DbContentCleanup
         }
     }
 
-    internal static async Task DeleteUnreferencedAsync(DbContext context, string md5, CancellationToken token,
-        Func<string, Task<string?>>? remember = null)
+    private async Task DeleteUnreferencedAsync(DbContext context, FilterDefinition<DbContentCleanup> mine,
+        CancellationToken token)
     {
+        var md5 = Md5;
         var files = context.Collection<DbFile>();
         var candidates = await files.Find(x => x.Md5 == md5)
             .Project(file => new { file.Id, file.ReuseStamp }).ToListAsync(token);
@@ -108,12 +115,13 @@ internal sealed class DbContentCleanup
 
         foreach (var file in candidates)
         {
-            var stamp = remember == null ? Guid.NewGuid().ToString("N") : await remember(file.Id);
-            if (stamp == null) return;
+            var saved = await Collection(context).UpdateOneAsync(mine,
+                Builders<DbContentCleanup>.Update.Set(x => x.FileId, file.Id), cancellationToken: token);
+            if (saved.MatchedCount != 1) return;
             // 与复用方竞争同一行. 只有本次停用的文件才能按已记住的 Id 直接继续级联.
             var retired = await files.UpdateOneAsync(
                 x => x.Id == file.Id && x.Md5 == md5 && x.ReuseStamp == file.ReuseStamp,
-                Builders<DbFile>.Update.Set(x => x.UploadSuccessful, false).Set(x => x.ReuseStamp, stamp),
+                Builders<DbFile>.Update.Set(x => x.UploadSuccessful, false).Set(x => x.ReuseStamp, Id),
                 cancellationToken: token);
             if (retired.MatchedCount == 1) await DB.DeleteAsync<DbFile>(file.Id, context, token);
         }

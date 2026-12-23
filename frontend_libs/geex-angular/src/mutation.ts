@@ -21,31 +21,38 @@ export interface GeexConflict {
 }
 
 /** Apollo's HTTP link wraps non-2xx Angular responses in a ServerError. */
-function conflictDetails(error: unknown): GeexConflict | undefined {
-  type Rejection = { message?: string; extensions?: { code?: string; reason?: string; field?: string } };
+function rejectionDetails(error: unknown): { conflict?: GeexConflict; unregisteredRequestNo?: string } {
+  type Rejection = { message?: string; extensions?: { code?: string; reason?: string; field?: string; unregisteredRequestNo?: string } };
   const failure = error as { status?: number; statusCode?: number; errors?: Rejection[]; error?: { errors?: Rejection[] } } | null;
   let errors = failure?.errors ?? failure?.error?.errors;
-  if (failure?.statusCode === 409 && ServerError.is(error)) {
+  const status = failure?.statusCode ?? failure?.status;
+  if ((failure?.statusCode === 409 || failure?.statusCode === 400) && ServerError.is(error)) {
     try {
       errors = JSON.parse(error.bodyText)?.errors;
     } catch {
-      return {};
+      errors = undefined;
     }
   }
   const conflict = Array.isArray(errors) && errors.find(item => item?.extensions?.code === "Conflict");
   if (conflict) {
     const { reason, field } = conflict.extensions!;
-    return {
+    return { conflict: {
       reason: reason === "DuplicateValue" || reason === "SelectionChanged" || reason === "RevisionChanged" ? reason : undefined,
       field: typeof field === "string" ? field : undefined,
       message: typeof conflict.message === "string" ? conflict.message : undefined,
-    };
+    } };
   }
-  return failure?.status === 409 || failure?.statusCode === 409 ? {} : undefined;
+  if (status === 409) return { conflict: {} };
+  const validation = Array.isArray(errors) && errors.length === 1 ? errors[0]?.extensions : undefined;
+  if ((status == null || status === 400 || status === 200) && validation?.code === "VALIDATION_ERROR" &&
+      typeof validation.unregisteredRequestNo === "string" && validation.unregisteredRequestNo) {
+    return { unregisteredRequestNo: validation.unregisteredRequestNo };
+  }
+  return {};
 }
 
 export function isGeexConflict(error: unknown): boolean {
-  return !!conflictDetails(error);
+  return !!rejectionDetails(error).conflict;
 }
 
 /** One instance per form or independent action. The caller defines what confirms the business operation. */
@@ -55,15 +62,19 @@ export class GeexMutation {
   private readonly message = inject(NzMessageService);
   private readonly busy = signal(false);
   readonly pending = this.busy.asReadonly();
-  private rejection?: GeexConflict;
+  private rejection?: ReturnType<typeof rejectionDetails>;
+
+  get unregisteredRequestNo(): string | undefined {
+    return this.rejection?.unregisteredRequestNo;
+  }
 
   get conflict(): Readonly<GeexConflict> | undefined {
-    return this.rejection;
+    return this.rejection?.conflict;
   }
 
   /** Only a rejected write can be refreshed safely. A timeout leaves the outcome unknown. */
   get conflicted(): boolean {
-    return !!this.rejection;
+    return !!this.conflict;
   }
 
   run<TData, TVariables extends OperationVariables>(
@@ -101,7 +112,7 @@ export class GeexMutation {
       value = await request();
     } catch (error) {
       // The Geex Apollo error link already reports transport and GraphQL failures.
-      this.rejection = conflictDetails(error);
+      this.rejection = rejectionDetails(error);
       return;
     }
     if (value == null || !confirmed(value)) {

@@ -46,7 +46,7 @@ public partial class PaymentsLifecycleTests
         var reader = check.ServiceProvider.GetRequiredService<IUnitOfWork>();
         reader.Query<Payment>().Any(x => x.RequestNo == request.RequestNo).ShouldBeFalse();
         reply.RequestBody.ShouldBeNull();
-        error.ShouldBeOfType<BusinessException>();
+        error.ShouldBeOfType<RequestNotRegisteredException>().RequestNo.ShouldBe(request.RequestNo);
 
         var result = await handler.Handle(request with { Amount = 99_999_999.99m }, default);
         await work.SaveChanges();
@@ -78,7 +78,7 @@ public partial class PaymentsLifecycleTests
         var error = await Record.ExceptionAsync(() => handler.Handle(request, default));
         (await Read(payment.ClientSn, tenant)).ReservedRefundAmount.ShouldBe(0m);
         reply.RequestBody.ShouldBeNull();
-        error.ShouldBeOfType<BusinessException>();
+        error.ShouldBeOfType<RequestNotRegisteredException>().RequestNo.ShouldBe(request.RefundRequestNo);
         using var check = ScopedService.CreateScope();
         using var current = check.ServiceProvider.GetRequiredService<ICurrentTenant>().Change(tenant);
         var reader = check.ServiceProvider.GetRequiredService<IUnitOfWork>();

@@ -84,7 +84,9 @@ namespace Geex.Tests.FeatureTests
             using var check = RootService.CreateScope();
             var rows = check.ServiceProvider.GetRequiredService<IUnitOfWork>().DbContext.Collection<BlobObject>();
             var deadline = DateTime.UtcNow.AddSeconds(3);
-            while (rejectSecond && await rows.Find(x => x.FileName == name).AnyAsync() && DateTime.UtcNow < deadline)
+            // 回滚先删除待发布的元数据, 再核对共享引用并清理文件. 两者均须在同一时限内完成.
+            while (rejectSecond && DateTime.UtcNow < deadline &&
+                   (await rows.Find(x => x.FileName == name).AnyAsync() || (!shared && File.Exists(path))))
                 await Task.Delay(25);
             (await rows.Find(x => x.FileName == name).AnyAsync()).ShouldBe(!rejectSecond);
             File.Exists(path).ShouldBe(!rejectSecond || shared);

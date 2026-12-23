@@ -1,7 +1,7 @@
 import { DestroyRef, ErrorHandler, Injectable, inject } from "@angular/core";
 import { NavigationEnd, Router } from "@angular/router";
 import { NzModalService } from "ng-zorro-antd/modal";
-import { Subject } from "rxjs";
+import { Subject, type Subscription } from "rxjs";
 
 interface ChangeListener {
   types: readonly string[];
@@ -54,6 +54,7 @@ export class GeexDataChanges {
     let closed = false, pending = false, running = false;
     let epoch = this.epoch;
     let timer: ReturnType<typeof setTimeout> | undefined;
+    let waiting: Subscription | undefined;
     const unobstructed = () => {
       const top = this.dialogs.openModals.at(-1);
       return !top || top === page.modal;
@@ -64,7 +65,12 @@ export class GeexDataChanges {
       timer = setTimeout(async () => {
         timer = undefined;
         if (!visible() || epoch !== this.epoch) return;
-        if (!unobstructed()) return;
+        if (!unobstructed()) {
+          // A nested confirmation can close while the editor is still open.
+          waiting?.unsubscribe();
+          waiting = this.dialogs.openModals.at(-1)?.afterClose.subscribe(schedule);
+          return;
+        }
         if (page.busy()) { schedule(); return; }
         pending = false;
         running = true;
@@ -91,6 +97,7 @@ export class GeexDataChanges {
     const close = () => {
       closed = true;
       clearTimeout(timer);
+      waiting?.unsubscribe();
       subscription.unsubscribe();
       document.removeEventListener("visibilitychange", schedule);
     };

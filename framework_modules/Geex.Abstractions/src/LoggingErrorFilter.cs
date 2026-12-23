@@ -25,6 +25,10 @@ namespace Geex
             }
             return error.Exception switch
             {
+                RequestNotRegisteredException rejected =>
+                    ErrorBuilder.FromError(error.RemoveExtensions()).SetMessage(rejected.Message)
+                        .SetCode(ValidateRule.ValidationErrorCode)
+                        .SetExtension("unregisteredRequestNo", rejected.RequestNo).Build(),
                 BusinessException validation when validation.ExceptionCode == GeexExceptionType.ValidationFailed.Value =>
                     error.RemoveExtensions().WithMessage(validation.Message).WithCode(ValidateRule.ValidationErrorCode),
                 BusinessException missing when missing.ExceptionCode == GeexExceptionType.NotFound.Value =>

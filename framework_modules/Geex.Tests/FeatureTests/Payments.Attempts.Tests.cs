@@ -28,6 +28,85 @@ namespace Geex.Tests.FeatureTests;
 public partial class PaymentsLifecycleTests
 {
     [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task PaymentReplayChecksLocalChangesAgainstTheCommittedRevision(bool pending)
+    {
+        var request = Charge();
+        var first = await Start(request, new Channel());
+        var sn = first.Payment.ClientSn;
+        using var scope = ScopedService.CreateScope();
+        var channel = new Channel();
+        var handler = WithChannel(scope, channel);
+        var stale = (Payment)(await handler.Uow.Request(new GetPaymentRequest(sn)))!;
+        if (pending) stale.MarkRevisionChanged();
+        using (var other = ScopedService.CreateScope())
+        {
+            var winner = other.ServiceProvider.GetRequiredService<IUnitOfWork>();
+            await winner.Request(new CompletePaymentRequest(sn, "winner"));
+            await winner.SaveChanges();
+        }
+
+        if (pending)
+        {
+            await Should.ThrowAsync<RevisionConflictException>(() => handler.Handle(request, default));
+            await Should.ThrowAsync<RevisionConflictException>(() => handler.Uow.SaveChanges());
+        }
+        else
+        {
+            var result = await handler.Handle(request, default);
+            result.Payment.Status.ShouldBe(PaymentStatusEnum.Succeeded);
+            result.Payment.Revision.ShouldNotBe(stale.Revision);
+            (await handler.Uow.Request(new GetPaymentRequest(sn)))!.Status.ShouldBe(PaymentStatusEnum.Succeeded);
+        }
+        channel.Charges.ShouldBe(0);
+        (await Read(sn)).TransactionId.ShouldBe("winner");
+    }
+
+    [Fact]
+    public async Task PaymentReplayPreservesAnUncommittedLocalResult()
+    {
+        var request = Charge();
+        var sn = (await Start(request, new Channel())).Payment.ClientSn;
+        using var scope = ScopedService.CreateScope();
+        var channel = new Channel();
+        var handler = WithChannel(scope, channel);
+        var local = (Payment)(await handler.Uow.Request(new GetPaymentRequest(sn)))!;
+        local.MarkClosed();
+        (await handler.Handle(request, default)).Payment.ShouldBeSameAs(local);
+        await handler.Uow.SaveChanges();
+        (await Read(sn)).Status.ShouldBe(PaymentStatusEnum.Closed);
+        channel.Charges.ShouldBe(0);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task RejectedAmountIdentifiesTheUnregisteredAttempt(bool refund)
+    {
+        using var client = SuperAdminClient;
+        var no = NextNo();
+        using var scope = ScopedService.CreateScope();
+        var work = scope.ServiceProvider.GetRequiredService<IUnitOfWork>();
+        var payment = new Payment(Charge() with { Provider = PaymentProviderEnum.Shouqianba }, NextNo(), new PaymentsModuleOptions(), work);
+        payment.MarkSucceeded("trade");
+        await work.SaveChanges();
+        var (response, _) = refund
+            ? await client.PostGqlRequest("mutation($request: CreatePaymentRefundRequest!) { createPaymentRefund(request:$request) { id } }",
+                new { request = new { refundRequestNo = no, clientSn = payment.ClientSn, revision = payment.Revision, amount = 1.005m } }, ignoreError: true)
+            : await client.PostGqlRequest("mutation($request: CreatePaymentRequest!) { createPayment(request:$request) { payment { id } } }",
+                new { request = new { requestNo = no, provider = "Shouqianba", subject = "Decimals", amount = 1.005m } }, ignoreError: true);
+        var extensions = response["errors"]![0]!["extensions"]!;
+        extensions["code"]!.GetValue<string>().ShouldBe("VALIDATION_ERROR");
+        (extensions["unregisteredRequestNo"]?.GetValue<string>()).ShouldBe(no);
+        using var check = ScopedService.CreateScope();
+        var reader = check.ServiceProvider.GetRequiredService<IUnitOfWork>();
+        reader.Query<Payment>().Any(x => x.RequestNo == no).ShouldBeFalse();
+        reader.Query<PaymentRefund>().Any(x => x.RefundRequestNo == no).ShouldBeFalse();
+        (await Read(payment.ClientSn)).ReservedRefundAmount.ShouldBe(0m);
+    }
+
+    [Theory]
     [InlineData(true, true)]
     [InlineData(false, true)]
     [InlineData(true, false)]

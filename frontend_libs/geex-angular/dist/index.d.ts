@@ -187,6 +187,7 @@ declare class GeexMutation {
     private readonly busy;
     readonly pending: _angular_core.Signal<boolean>;
     private rejection?;
+    get unregisteredRequestNo(): string | undefined;
     get conflict(): Readonly<GeexConflict> | undefined;
     /** Only a rejected write can be refreshed safely. A timeout leaves the outcome unknown. */
     get conflicted(): boolean;
@@ -1097,6 +1098,7 @@ declare abstract class RoutedEditComponent<TParams extends GeexHint<{
     protected bindForm(form: GeexTypedFormGroup<TEditSchema>): void;
     private awaitingCommit?;
     protected editReview?: {
+        project: (value: TEditSchema) => Partial<TEditSchema>;
         read: (id: string) => Promise<Revisioned<TEntity> | null | undefined>;
         apply: (item: Revisioned<TEntity>) => void;
         labels: () => Record<string, string>;

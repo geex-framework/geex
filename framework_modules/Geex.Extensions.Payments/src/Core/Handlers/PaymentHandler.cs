@@ -52,6 +52,8 @@ public class PaymentHandler :
         var (payment, provider) = await _attempts.Start(request, _options, ResolveProvider, cancellationToken);
         if (provider is not null)
             payment = await SubmitPayment(payment, provider, request.AuthCode, false, cancellationToken);
+        var resolved = ResolveReplay(payment);
+        if (!ReferenceEquals(resolved, payment)) return resolved.Result();
         var tracked = Uow.Attach(payment);
         if (ReferenceEquals(tracked, payment)) Uow.DbContext.UpdateDbDataCache(payment);
         return tracked.Result();
@@ -115,6 +117,7 @@ public class PaymentHandler :
     public async Task<IPayment> Handle(SyncPaymentRequest request, CancellationToken cancellationToken)
     {
         var payment = GetRequiredPayment(request.ClientSn);
+        if (payment.CloseIfExpiredBeforeDispatch()) return payment;
         var dispatch = payment.CanRecover && !HasChanges(payment) ? payment.Dispatch : null;
         if (dispatch is not { StartedAt: null })
         {
@@ -129,7 +132,7 @@ public class PaymentHandler :
     internal async Task ResolveExpired(string clientSn, CancellationToken token)
     {
         var payment = GetRequiredPayment(clientSn);
-        if (!payment.IsOpen || payment.ExpireAt is not { } expires || expires > DateTimeOffset.UtcNow) return;
+        if (!payment.IsOpen || !payment.IsExpired || payment.CloseIfExpiredBeforeDispatch()) return;
         var query = await Refresh(payment, token);
         if (payment.IsOpen && query.CanCancel && !query.ConfirmedNotDelivered) await Cancel(payment, token);
     }
@@ -199,13 +202,18 @@ public class PaymentHandler :
         }
     }
 
-    private PaymentRefund ResolveReplay(PaymentRefund persisted)
+    private T ResolveReplay<T>(T persisted) where T : class, IRevisioned
     {
-        var tracked = Uow.DbContext.GetTrackedRevision<PaymentRefund>(persisted.Id);
-        if (!tracked.HasUncommittedChanges) return persisted;
-        if (tracked.Entity == null || tracked.OriginalRevision != persisted.Revision)
-            throw new RevisionConflictException(typeof(PaymentRefund), persisted.Id, tracked.OriginalRevision);
-        return tracked.Entity;
+        var tracked = Uow.DbContext.GetTrackedRevision<T>(persisted.Id);
+        if (tracked.HasUncommittedChanges)
+        {
+            if (tracked.Entity == null || tracked.OriginalRevision != persisted.Revision)
+                throw new RevisionConflictException(typeof(T), persisted.Id, tracked.OriginalRevision);
+            return tracked.Entity;
+        }
+        if (tracked.Entity != null && tracked.OriginalRevision != persisted.Revision)
+            Uow.DbContext.Detach(tracked.Entity);
+        return persisted;
     }
 
     public async Task<IPaymentRefund> Handle(SyncPaymentRefundRequest request, CancellationToken cancellationToken)

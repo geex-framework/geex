@@ -876,6 +876,7 @@ class GeexDataChanges {
         let closed = false, pending = false, running = false;
         let epoch = this.epoch;
         let timer;
+        let waiting;
         const unobstructed = () => {
             const top = this.dialogs.openModals.at(-1);
             return !top || top === page.modal;
@@ -888,8 +889,12 @@ class GeexDataChanges {
                 timer = undefined;
                 if (!visible() || epoch !== this.epoch)
                     return;
-                if (!unobstructed())
+                if (!unobstructed()) {
+                    // A nested confirmation can close while the editor is still open.
+                    waiting?.unsubscribe();
+                    waiting = this.dialogs.openModals.at(-1)?.afterClose.subscribe(schedule);
                     return;
+                }
                 if (page.busy()) {
                     schedule();
                     return;
@@ -927,6 +932,7 @@ class GeexDataChanges {
         const close = () => {
             closed = true;
             clearTimeout(timer);
+            waiting?.unsubscribe();
             subscription.unsubscribe();
             document.removeEventListener("visibilitychange", schedule);
         };
@@ -1132,30 +1138,38 @@ function withChanges(form) {
 }
 
 /** Apollo's HTTP link wraps non-2xx Angular responses in a ServerError. */
-function conflictDetails(error) {
+function rejectionDetails(error) {
     const failure = error;
     let errors = failure?.errors ?? failure?.error?.errors;
-    if (failure?.statusCode === 409 && ServerError.is(error)) {
+    const status = failure?.statusCode ?? failure?.status;
+    if ((failure?.statusCode === 409 || failure?.statusCode === 400) && ServerError.is(error)) {
         try {
             errors = JSON.parse(error.bodyText)?.errors;
         }
         catch {
-            return {};
+            errors = undefined;
         }
     }
     const conflict = Array.isArray(errors) && errors.find(item => item?.extensions?.code === "Conflict");
     if (conflict) {
         const { reason, field } = conflict.extensions;
-        return {
-            reason: reason === "DuplicateValue" || reason === "SelectionChanged" || reason === "RevisionChanged" ? reason : undefined,
-            field: typeof field === "string" ? field : undefined,
-            message: typeof conflict.message === "string" ? conflict.message : undefined,
-        };
+        return { conflict: {
+                reason: reason === "DuplicateValue" || reason === "SelectionChanged" || reason === "RevisionChanged" ? reason : undefined,
+                field: typeof field === "string" ? field : undefined,
+                message: typeof conflict.message === "string" ? conflict.message : undefined,
+            } };
     }
-    return failure?.status === 409 || failure?.statusCode === 409 ? {} : undefined;
+    if (status === 409)
+        return { conflict: {} };
+    const validation = Array.isArray(errors) && errors.length === 1 ? errors[0]?.extensions : undefined;
+    if ((status == null || status === 400 || status === 200) && validation?.code === "VALIDATION_ERROR" &&
+        typeof validation.unregisteredRequestNo === "string" && validation.unregisteredRequestNo) {
+        return { unregisteredRequestNo: validation.unregisteredRequestNo };
+    }
+    return {};
 }
 function isGeexConflict(error) {
-    return !!conflictDetails(error);
+    return !!rejectionDetails(error).conflict;
 }
 /** One instance per form or independent action. The caller defines what confirms the business operation. */
 class GeexMutation {
@@ -1165,12 +1179,15 @@ class GeexMutation {
     busy = signal(false, ...(ngDevMode ? [{ debugName: "busy" }] : []));
     pending = this.busy.asReadonly();
     rejection;
+    get unregisteredRequestNo() {
+        return this.rejection?.unregisteredRequestNo;
+    }
     get conflict() {
-        return this.rejection;
+        return this.rejection?.conflict;
     }
     /** Only a rejected write can be refreshed safely. A timeout leaves the outcome unknown. */
     get conflicted() {
-        return !!this.rejection;
+        return !!this.conflict;
     }
     async run(...args) {
         if (this.busy())
@@ -1201,7 +1218,7 @@ class GeexMutation {
         }
         catch (error) {
             // The Geex Apollo error link already reports transport and GraphQL failures.
-            this.rejection = conflictDetails(error);
+            this.rejection = rejectionDetails(error);
             return;
         }
         if (value == null || !confirmed(value)) {
@@ -4021,7 +4038,7 @@ class RoutedEditComponent extends RoutedComponent {
             confirm: () => this.mutation.confirmRefresh(),
             review: review && (async (latest) => {
                 snapshot = form.getRawValue();
-                edits = form.getChanges();
+                edits = form.getChanges(review.project);
                 const fields = review.labels();
                 const keys = Object.keys(edits);
                 const allowed = review.allow(latest) && keys.length > 0 && keys.every(key => Object.hasOwn(fields, key));

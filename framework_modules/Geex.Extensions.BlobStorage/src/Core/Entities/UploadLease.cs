@@ -54,7 +54,7 @@ internal sealed class UploadLease
                         .Find(x => x.Id == pending.DbFileId && x.UploadSuccessful && x.Md5 != null).AnyAsync(token))
                     await DB.DeleteAsync<DbFile>(pending.DbFileId, context, token);
                 if (pending.Md5 != null)
-                    await DbContentCleanup.DeleteUnreferencedAsync(context, pending.Md5, token);
+                    await DbContentCleanup.AbandonAsync(context, pending, pending.Md5, token);
             }
         }
         await leases.DeleteOneAsync(x => x.Id == Id && x.Operation == Operation && x.Releasing, token);

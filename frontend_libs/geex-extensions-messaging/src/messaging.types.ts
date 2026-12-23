@@ -17,6 +17,7 @@ export interface MessageReceipt {
 }
 
 export interface ReceivedMessage extends MessagingMessage {
+  revision: string;
   receipt: MessageReceipt;
 }
 

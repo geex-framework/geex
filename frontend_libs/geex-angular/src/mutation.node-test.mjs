@@ -82,6 +82,24 @@ function setup(shared = new coordinator.GeexDataChanges()) {
 }
 
 describe("enterprise form submissions", () => {
+  it("accepts only the explicit unregistered request number and resets it on the next action", async () => {
+    const { action } = setup();
+    const rejected = { extensions: { code: "VALIDATION_ERROR", unregisteredRequestNo: "one" } };
+    const errors = [rejected];
+    const http = status => new ServerError("Response", { response: new Response(null, { status }), bodyText: JSON.stringify({ errors }) });
+    for (const failure of [{ errors }, { status: 400, error: { errors } }, http(400)]) {
+      await action.run(async () => { throw failure; }, Boolean);
+      assert.equal(action.unregisteredRequestNo, "one");
+      assert.equal(action.conflicted, false);
+      await action.run(async () => true, Boolean);
+      assert.equal(action.unregisteredRequestNo, undefined);
+    }
+    for (const failure of [http(503), { errors: [rejected, {}] }, { errors: [{ extensions: { code: "VALIDATION_ERROR" } }] }]) {
+      await action.run(async () => { throw failure; }, Boolean);
+      assert.equal(action.unregisteredRequestNo, undefined);
+    }
+  });
+
   it("reads business details from an Apollo HTTP 409 without guessing from unstructured transport errors", async () => {
     const { action, apollo } = setup();
     const fail = async (status, bodyText) => {

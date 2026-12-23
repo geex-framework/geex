@@ -1,6 +1,8 @@
 using Geex.Extensions.Payments;
 using Geex.Extensions.Payments.Core.Entities;
 using Geex.Extensions.Payments.Requests;
+using Geex.Extensions.Payments.Core.Handlers;
+using Geex.Extensions.Payments.Core.Jobs;
 using Microsoft.Extensions.DependencyInjection;
 using MongoDB.Bson;
 using MongoDB.Driver;
@@ -242,6 +244,61 @@ public partial class PaymentsLifecycleTests
         persisted.Id.ShouldBe(payment.Id);
         persisted.Status.ShouldBe(scanned ? PaymentStatusEnum.Pending : PaymentStatusEnum.Paying);
         result.CodeUrl.ShouldBe(persisted.CodeUrl);
+    }
+
+    [Fact]
+    public async Task ExpiredFirstClaimClosesWithoutSending()
+    {
+        using var scope = ScopedService.CreateScope();
+        var channel = new Channel();
+        var handler = ActivatorUtilities.CreateInstance<PaymentHandler>(scope.ServiceProvider,
+            (IEnumerable<IPaymentProvider>)[channel],
+            new PaymentsModuleOptions { UseVirtualTransaction = true, PaymentExpireMinutes = 0 });
+        var request = Charge();
+        var result = await handler.Handle(request, default);
+        await handler.Uow.SaveChanges();
+        channel.Charges.ShouldBe(0);
+        result.Payment.Status.ShouldBe(PaymentStatusEnum.Closed);
+        (await Read(result.Payment.ClientSn)).Status.ShouldBe(PaymentStatusEnum.Closed);
+        (await Start(request, channel)).Payment.Id.ShouldBe(result.Payment.Id);
+        channel.Charges.ShouldBe(0);
+    }
+
+    [Theory]
+    [InlineData("job")]
+    [InlineData("sync")]
+    [InlineData("claimed")]
+    [InlineData("legacy")]
+    [InlineData("receipt")]
+    public async Task ExpiredPrepayRequiresProofBeforeLocalClosure(string scenario)
+    {
+        using var scope = ScopedService.CreateScope();
+        var work = scope.ServiceProvider.GetRequiredService<IUnitOfWork>();
+        var payment = new Payment(Charge() with { Provider = PaymentProviderEnum.FromValue("OfflineChannel") },
+            NextNo(), new PaymentsModuleOptions { PaymentExpireMinutes = 0 }, work);
+        await work.SaveChanges();
+        var rows = work.DbContext.Collection<Payment>();
+        if (scenario != "legacy")
+        {
+            var dispatch = new BsonDocument("ManagedByOrder", true);
+            var update = Builders<Payment>.Update.Set("Dispatch", dispatch);
+            if (scenario == "claimed") update = Builders<Payment>.Update.Set("Dispatch.StartedAt", DateTimeOffset.UtcNow.AddMinutes(-10));
+            if (scenario == "receipt") update = update.Set(x => x.TradeNo, "seen");
+            await rows.UpdateOneAsync(x => x.Id == payment.Id, update);
+        }
+
+        using var next = ScopedService.CreateScope();
+        if (scenario == "sync")
+        {
+            var handler = WithChannel(next, new Channel());
+            await handler.Handle(new SyncPaymentRequest(payment.ClientSn), default);
+            await handler.Uow.SaveChanges();
+        }
+        else
+            await new PaymentTimeoutJob(next.ServiceProvider, "*/10 * * * * *").Run(next.ServiceProvider, default);
+
+        var saved = await rows.Find(x => x.Id == payment.Id).SingleAsync();
+        saved.Status.ShouldBe(scenario is "job" or "sync" ? PaymentStatusEnum.Closed : PaymentStatusEnum.Pending);
     }
 
     [Theory]

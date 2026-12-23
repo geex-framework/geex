@@ -175,6 +175,55 @@ public class MessagingApiTests : TestsBase
         ((string?)result["errors"]?[0]?["extensions"]?["reason"]).ShouldBe("SelectionChanged");
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task RecipientCanOnlyWithdrawTheReviewedDelivery(bool read)
+    {
+        var work = ScopedService.GetRequiredService<IUnitOfWork>();
+        var name = "recipient" + ObjectId.GenerateNewId();
+        var recipient = work.Create(new CreateUserRequest { Username = name, Password = "Local-test-1" });
+        var message = work.Attach(new Message("Inbox withdrawal", MessageSeverityType.Info));
+        await message.DistributeAsync(recipient.Id, GeexConstants.SuperAdminId);
+        await work.SaveChanges();
+        if (read)
+        {
+            message.Distributions.Single(x => x.ToUserId == recipient.Id).IsRead = true;
+            await work.SaveChanges();
+        }
+
+        using var client = UserClient(name);
+        async Task<string> ReviewedVersion(string inbox)
+        {
+            var (result, _) = await client.PostGqlRequest(
+                $"query {{ {inbox}(take: 10) {{ items {{ id revision receipt {{ id generation }} }} }} }}");
+            var row = Assert.Single(result["data"]![inbox]!["items"]!.AsArray())!;
+            Assert.Equal(message.Id, (string?)row["id"]);
+            return row["revision"]!.GetValue<string>();
+        }
+
+        const string withdraw = """
+            mutation($id: String!, $user: String!, $revision: String!) {
+              deleteMessageDistributions(request: { messageId: $id, revision: $revision, userIds: [$user] })
+            }
+            """;
+        var revision = await ReviewedVersion(read ? "readMessages" : "unreadMessages");
+        await message.DistributeAsync(recipient.Id);
+        await work.SaveChanges();
+        var (stale, _) = await client.PostGqlRequest(withdraw,
+            new { id = message.Id, user = recipient.Id, revision }, ignoreError: true);
+        Assert.Equal("SelectionChanged", (string?)stale["errors"]![0]!["extensions"]!["reason"]);
+        var current = await ReviewedVersion("unreadMessages");
+        Assert.NotEqual(revision, current);
+        var (removed, _) = await client.PostGqlRequest(withdraw,
+            new { id = message.Id, user = recipient.Id, revision = current });
+        Assert.True((bool)removed["data"]!["deleteMessageDistributions"]!);
+        using var check = RootService.CreateScope();
+        var remaining = check.ServiceProvider.GetRequiredService<IUnitOfWork>().Query<MessageDistribution>()
+            .Where(x => x.MessageId == message.Id).ToList();
+        Assert.Equal(GeexConstants.SuperAdminId, Assert.Single(remaining).ToUserId);
+    }
+
     [Fact]
     public async Task RevokeDistributionOnlyRemovesSelectedRecipientsOfTheTargetMessage()
     {

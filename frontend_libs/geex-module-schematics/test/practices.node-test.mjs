@@ -4429,6 +4429,29 @@ function openIndependent(refund, localStorage, identity = {}, clock = {}) {
 }
 
 for (const refund of [false, true]) {
+  test("A rejected " + (refund ? "refund" : "payment") + " amount can be corrected without keeping an orphan", async () => {
+    const storage = attemptStorage();
+    const { page, responses, dialog } = openIndependent(refund, storage);
+    const { GeexMutation } = loadEditor(path.join(libs, "geex-angular/src/mutation.ts"), {
+      ...editorFixture(), inject: () => ({}),
+    });
+    page.mutation = new GeexMutation();
+    dialog.form.patchValue(refund ? { clientSn: "pay", amount: 1.005 } : { amount: 1.005, subject: "sale" });
+    if (refund) await page.reviewBalance();
+    const no = page.requestNo();
+    responses.push(() => { throw { errors: [{ extensions: { code: "VALIDATION_ERROR", unregisteredRequestNo: no } }] }; });
+    assert.equal(await dialog.submit(), false);
+    assert.equal(storage.length, 0);
+    assert.equal(page.recovering(), null);
+    assert.equal(dialog.form.value.amount, 1.005);
+    assert.notEqual(page.requestNo(), no);
+    assert.equal(openIndependent(refund, storage).page.recovering(), null);
+    dialog.form.patchValue({ amount: 1.01 });
+    responses.push("Succeeded");
+    assert.equal(await dialog.submit(), true);
+    assert.equal(storage.length, 0);
+  });
+
   test("Independent " + (refund ? "refund" : "payment") + " keeps a lost reply across screens and user boundaries", async () => {
     const storage = attemptStorage();
     const first = openIndependent(refund, storage);
@@ -4886,6 +4909,50 @@ function checkExamplePayments(app) {
     assert.equal(await page.refreshCheckoutStatus(item.id), true);
     assert.equal(page.checkout().clientSn, "new");
     assert.equal(page.checkout().codeUrl, null);
+  });
+
+  test("A checkout notification reads the same receipt without charging or opening another dialog", async () => {
+    const { page, rights, dialogs, calls } = paymentPage(file, "ExampleEntityListPage");
+    rights.add(sync);
+    await page.viewCheckout(item);
+    const [view] = dialogs;
+    assert.deepEqual([...view.watch.types].sort(), ["ExampleEntity", "Payment"]);
+    const initial = page.checkout();
+    assert.equal(initial.codeUrl, "url");
+    let reads = 0;
+    page.apollo.query = options => ({ firstValuePromise: async () => {
+      assert.equal(options.variables.id, "order");
+      assert.equal(options.fetchPolicy, "no-cache");
+      reads++;
+      return { data: { exampleEntityCheckout: { ...initial, status: "Succeeded" } } };
+    } });
+    await view.watch.check(() => true);
+    assert.equal(reads, 1);
+    assert.equal(page.checkout().status, "Succeeded");
+    assert.equal(page.checkout().codeUrl, null);
+    assert.equal(dialogs.length, 1);
+    assert.deepEqual(calls, []);
+  });
+
+  test("A checkout notification cannot substitute a different receipt or overwrite a later window", async () => {
+    const { page, rights, dialogs } = paymentPage(file, "ExampleEntityListPage");
+    rights.add(sync);
+    await page.viewCheckout(item);
+    const [view] = dialogs;
+    const initial = page.checkout();
+    const replacement = { ...initial, clientSn: "new", requestNo: "new-no", codeUrl: "new-url" };
+    page.apollo.query = () => ({ firstValuePromise: async () => ({ data: { exampleEntityCheckout: replacement } }) });
+    await view.watch.check(() => true);
+    assert.equal(page.checkout().clientSn, initial.clientSn);
+    assert.equal(page.checkout().codeUrl, null);
+    let resolve;
+    page.apollo.query = () => ({ firstValuePromise: () => new Promise(done => { resolve = done; }) });
+    const old = view.watch.check(() => true);
+    view.closed();
+    page.openCheckout(item, replacement);
+    resolve({ data: { exampleEntityCheckout: { ...initial, status: "Succeeded" } } });
+    await old;
+    assert.equal(page.checkout().codeUrl, "new-url");
   });
 
   test("Template examples reopen a declined checkout by order without calling the provider", async () => {

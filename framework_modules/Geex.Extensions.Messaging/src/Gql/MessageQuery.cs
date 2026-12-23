@@ -54,7 +54,8 @@ namespace Geex.Extensions.Messaging.Gql
         {
             var page = await inbox.Messages.ApplyOffsetPaginationAsync(context, cancellationToken: context.RequestAborted);
             var items = page.Items.Select(message => new ReceivedMessage(message.Id, message.Title, message.MessageType,
-                message.Severity, message.CreatedOn, message.Meta, message.FromUserId, inbox.Receipts[message.Id])).ToList();
+                message.Severity, message.CreatedOn, message.Meta, message.FromUserId, inbox.Receipts[message.Id],
+                message.Revision ?? "")).ToList();
             return new CollectionSegment<ReceivedMessage>(items, page.Info, page.GetTotalCountAsync);
         }
     }

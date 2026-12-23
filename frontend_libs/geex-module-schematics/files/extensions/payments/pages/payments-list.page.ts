@@ -234,6 +234,13 @@ export class PaymentsListPage extends RoutedListComponent<Params, PaymentItem | 
         if (!attempt || !current()) return false;
         const result = await this.send(attempt);
         if (!current()) return false;
+        if (!result && this.mutation.unregisteredRequestNo === attempt.requestNo) {
+          this.completeAttempt(store, attempt.requestNo);
+          this.requestNo.set(this.nextNumber(kind));
+          this.updateDialog?.(this.submitText(kind));
+          if (refund && !this.reviewedPayment()) await this.reviewBalance();
+          return false;
+        }
         const conflict = refund && this.mutation.conflicted;
         const outcome = result ? this.reportStatus(result.status, refund, "create") : "unconfirmed";
         if (!conflict && outcome === "unconfirmed") {

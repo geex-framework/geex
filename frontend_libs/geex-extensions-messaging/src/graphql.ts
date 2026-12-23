@@ -64,6 +64,7 @@ export const GQL_UNREAD_MESSAGES: TypedDocumentNode<{ unreadMessages: MessagePag
       totalCount
       items {
         id
+        revision
         receipt { id generation }
         title
         messageType

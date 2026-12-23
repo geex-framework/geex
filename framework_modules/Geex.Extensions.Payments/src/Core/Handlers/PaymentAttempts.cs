@@ -24,6 +24,15 @@ internal sealed class PaymentAttempts(IUnitOfWork caller)
             throw new BusinessException(GeexExceptionType.ValidationFailed, message: $"请求号须为 1 至 {maxLength} 个字符且首尾无空白.");
     }
 
+    private static void ValidateNewAmount(Payment payment, decimal amount, string requestNo)
+    {
+        try { payment.Provider.ValidateChannelAmount(amount); }
+        catch (BusinessException error) when (error.ExceptionCode == GeexExceptionType.ValidationFailed.Value)
+        {
+            throw new RequestNotRegisteredException(requestNo, error);
+        }
+    }
+
     private string? TenantCode => caller.ServiceProvider.GetRequiredService<ICurrentTenant>().Code;
 
     // 历史宿主单的 null 与空串在联合唯一索引中是两个不同的键.
@@ -50,7 +59,7 @@ internal sealed class PaymentAttempts(IUnitOfWork caller)
                 return (existing, null);
             }
             var payment = new Payment(request, $"PAY{ObjectId.GenerateNewId()}", options);
-            payment.Provider.ValidateChannelAmount(payment.Amount);
+            ValidateNewAmount(payment, payment.Amount, request.RequestNo);
             PaymentOrders.Register(work, payment, request);
             payment.Dispatch = new PaymentDispatch { ManagedByOrder = request.BusinessOrderRevision != null };
             var provider = await resolve(payment.Provider).PreparePaymentAsync(request, token);
@@ -70,9 +79,18 @@ internal sealed class PaymentAttempts(IUnitOfWork caller)
             var provider = prepared;
             if (provider == null)
             {
-                if (!payment.CanRecover) return (payment, null);
+                if (!payment.CanRecover)
+                {
+                    payment.CloseIfExpiredBeforeDispatch();
+                    return (payment, null);
+                }
                 PaymentOrders.ValidatePaymentRecovery(work, payment, dispatch.ManagedByOrder);
                 provider = await resolve(payment.Provider).PreparePaymentAsync(payment.OriginalRequest(), token);
+            }
+            if (payment.IsExpired)
+            {
+                payment.CloseIfExpiredBeforeDispatch();
+                return (payment, null);
             }
             payment.Dispatch = dispatch.Claim();
             payment.MarkRevisionChanged();
@@ -114,7 +132,7 @@ internal sealed class PaymentAttempts(IUnitOfWork caller)
             if (request.Revision != (payment.Revision ?? "") ||
                 tracked.OriginalRevision != null && tracked.OriginalRevision != payment.Revision)
                 throw new BusinessException(GeexExceptionType.Conflict, message: "剩余可退金额已变化, 请刷新后重新填写.");
-            payment.Provider.ValidateChannelAmount(request.Amount);
+            ValidateNewAmount(payment, request.Amount, request.RefundRequestNo);
             var provider = await resolve(payment.Provider).PrepareRefundAsync(request, token);
             return new RefundAttempt.Reserved(new PaymentRefund(payment, request, work), payment, provider);
         }, token);

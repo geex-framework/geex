@@ -87,6 +87,9 @@ namespace Geex.Extensions.Messaging.Core.Handlers
 
         private MessageInbox ReceivedMessages(bool isRead)
         {
+            // 投递回执和用于移除的正文版本必须来自同一快照, 避免两次读取之间重发.
+            var context = Uow.DbContext;
+            if (context.SupportTransaction && !context.Session.IsInTransaction) context.Session.StartTransaction();
             var receipts = Uow.Query<MessageDistribution>()
                 .Where(x => x.IsRead == isRead && x.ToUserId == CurrentUser.UserId)
                 .Select(x => new { x.Id, x.MessageId, x.Generation })

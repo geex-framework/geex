@@ -67,9 +67,21 @@ public partial class Payment : Entity<Payment>, ITenantFilteredEntity, IPayment,
             throw new BusinessException(GeexExceptionType.ValidationFailed, message: "支付请求号已用于其他支付参数.");
     }
 
-    internal bool CanRecover => Dispatch != null && Status == PaymentStatusEnum.Pending &&
-        Channel == PaymentChannelEnum.Precreate && AuthCodeDigest == null && ExpireAt > DateTimeOffset.UtcNow &&
+    internal bool IsExpired => ExpireAt <= DateTimeOffset.UtcNow;
+
+    private bool AwaitingDispatch => Dispatch != null && Status == PaymentStatusEnum.Pending &&
         CodeUrl == null && PrepayId == null && TradeNo == null && TransactionId == null;
+
+    internal bool CanRecover => AwaitingDispatch && Channel == PaymentChannelEnum.Precreate &&
+        AuthCodeDigest == null && ExpireAt > DateTimeOffset.UtcNow;
+
+    // 送达未知和旧单都必须走渠道核实. 仅未领取的待发单可以凭同一版本的登记记录关闭.
+    internal bool CloseIfExpiredBeforeDispatch()
+    {
+        if (!IsExpired || !AwaitingDispatch || Dispatch is not { StartedAt: null }) return false;
+        MarkClosed();
+        return true;
+    }
 
     internal CreatePaymentRequest OriginalRequest() => new()
     {

@@ -49,6 +49,7 @@ export abstract class RoutedEditComponent<
   private awaitingCommit?: Revisioned<TEntity>;
 
   protected editReview?: {
+    project: (value: TEditSchema) => Partial<TEditSchema>;
     read: (id: string) => Promise<Revisioned<TEntity> | null | undefined>;
     apply: (item: Revisioned<TEntity>) => void;
     labels: () => Record<string, string>;
@@ -106,7 +107,7 @@ export abstract class RoutedEditComponent<
       confirm: () => this.mutation.confirmRefresh(),
       review: review && (async latest => {
         snapshot = form.getRawValue();
-        edits = form.getChanges() as Record<string, unknown>;
+        edits = form.getChanges(review.project) as Record<string, unknown>;
         const fields = review.labels();
         const keys = Object.keys(edits);
         const allowed = review.allow(latest) && keys.length > 0 && keys.every(key => Object.hasOwn(fields, key));
