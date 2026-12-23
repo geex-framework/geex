@@ -17,6 +17,10 @@ export interface PaymentItem {
   businessOrderId?: string | null;
   subject?: string | null;
   provider?: string | null;
+  channel: "Precreate" | "Pay";
+  expireAt?: string | null;
+  /** Available for a single loaded or synchronized payment. List queries omit this value. */
+  codeUrl?: string | null;
 }
 
 export type PaymentState = Pick<PaymentItem, "id" | "clientSn" | "status">;
@@ -63,7 +67,7 @@ export interface PaymentsModule extends GeexModule<{
   }>;
   closePayment(clientSn: string): Promise<PaymentState | null>;
   revokePayment(clientSn: string): Promise<PaymentState | null>;
-  syncPayment(clientSn: string): Promise<PaymentState | null>;
+  syncPayment(clientSn: string): Promise<PaymentItem | null>;
   confirmPaymentReview(clientSn: string): Promise<PaymentState | null>;
   createPayment(input: CreatePaymentInput): Promise<CreatePaymentResult | null>;
   createPaymentRefund(input: CreatePaymentRefundInput): Promise<PaymentRefundItem | null>;

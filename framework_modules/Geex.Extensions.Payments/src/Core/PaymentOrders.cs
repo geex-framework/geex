@@ -38,6 +38,9 @@ internal static class PaymentOrders
         order.RegisterPayment(payment);
     }
 
-    internal static void ValidateRefund(IUnitOfWork work, IPayment payment, CreatePaymentRefundRequest request)
-        => Resolve(work, payment.BusinessOrderId, request.BusinessRequestId != null)?.ValidateRefund(payment, request);
+    internal static void ValidatePaymentRecovery(IUnitOfWork work, IPayment payment, bool managedByOrder)
+        => Resolve(work, payment.BusinessOrderId, managedByOrder)?.ValidatePaymentRecovery(payment);
+
+    internal static void ValidateRefund(IUnitOfWork work, IPayment payment, CreatePaymentRefundRequest request, bool recovering = false)
+        => Resolve(work, payment.BusinessOrderId, request.BusinessRequestId != null)?.ValidateRefund(payment, request, recovering);
 }

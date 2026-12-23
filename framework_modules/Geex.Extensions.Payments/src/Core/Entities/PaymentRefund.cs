@@ -14,6 +14,8 @@ public partial class PaymentRefund : Entity<PaymentRefund>, ITenantFilteredEntit
     internal PaymentRefund(Payment payment, CreatePaymentRefundRequest request, IUnitOfWork uow)
     {
         payment.ReserveRefund(request.Amount);
+        Dispatch = new PaymentDispatch();
+        BusinessRequestId = request.BusinessRequestId;
         PaymentId = payment.Id;
         ClientSn = payment.ClientSn;
         RefundRequestNo = request.RefundRequestNo;
@@ -36,26 +38,41 @@ public partial class PaymentRefund : Entity<PaymentRefund>, ITenantFilteredEntit
 
     internal void EnsureSameAttempt(CreatePaymentRefundRequest request)
     {
-        if (request.ClientSn != ClientSn || request.Amount != Amount)
+        if (request.ClientSn != ClientSn || request.Amount != Amount ||
+            BusinessRequestId != null && request.BusinessRequestId != BusinessRequestId)
             throw new BusinessException(GeexExceptionType.ValidationFailed, message: "退款请求号已用于其他退款参数.");
+    }
+
+    internal CreatePaymentRefundRequest OriginalRequest(Payment payment)
+    {
+        if (payment.Id != PaymentId || payment.ClientSn != ClientSn || payment.Status != PaymentStatusEnum.Succeeded ||
+            Amount <= 0 || payment.ReservedRefundAmount < Amount)
+            throw new BusinessException(GeexExceptionType.ValidationFailed, message: "原支付或占额与退款记录不匹配, 请核实原交易.");
+        return new CreatePaymentRefundRequest
+        {
+            ClientSn = ClientSn, Revision = payment.Revision ?? "", RefundRequestNo = RefundRequestNo,
+            Amount = Amount, BusinessRequestId = BusinessRequestId,
+        };
     }
 
     internal void ApplyProviderStatus(Payment payment, PaymentRefundStatusEnum status, string? refundTradeNo, string? tradeNo = null)
     {
-        if (!IsOpen || status == PaymentRefundStatusEnum.Pending) return;
+        if (!IsOpen) return;
         if (payment.Id != PaymentId)
             throw new BusinessException(GeexExceptionType.OnPurpose, message: "退款单对应的支付记录不匹配.");
-        if (status == PaymentRefundStatusEnum.Processing)
+        if (status == PaymentRefundStatusEnum.Pending || status == PaymentRefundStatusEnum.Processing)
         {
-            Status = status;
+            if (status == PaymentRefundStatusEnum.Processing) Status = status;
             TradeNo ??= tradeNo;
             RefundTradeNo ??= refundTradeNo;
+            if (RefundTradeNo != null) Dispatch = null;
             return;
         }
         if (status != PaymentRefundStatusEnum.Succeeded && status != PaymentRefundStatusEnum.Failed) return;
 
         var succeeded = status == PaymentRefundStatusEnum.Succeeded;
         payment.FinishRefund(Amount, succeeded);
+        Dispatch = null;
         Status = status;
         RefundTradeNo = refundTradeNo ?? RefundTradeNo;
         TradeNo = tradeNo ?? TradeNo;

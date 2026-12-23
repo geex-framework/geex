@@ -44,7 +44,8 @@ export function createPaymentsModule(injector: Injector): PaymentsModule {
           errorPolicy: "none",
         }),
       );
-      return res.data?.payment ?? null;
+      const payment = res.data?.payment;
+      return payment?.id && payment.clientSn === clientSn ? payment : null;
     },
     async loadPaymentRefunds(options = {}) {
       const res = await firstValueFrom(

@@ -12,6 +12,7 @@ using Geex.Extensions.Messaging.Requests;
 using Geex.Gql.Attributes;
 using Geex.Storage;
 using Microsoft.Extensions.DependencyInjection;
+using MongoDB.Bson.Serialization.Attributes;
 using MongoDB.Entities;
 using Volo.Abp;
 
@@ -86,6 +87,12 @@ public partial class ApprovalFlowNode : Entity<ApprovalFlowNode>, IRevisioned
     public List<ApprovalFormField> FormFields { get; set; } = [];
     public List<ApprovalFormValue> FormValues { get; set; } = [];
     public List<ApprovalFlowConsultation> Consultations { get; set; } = [];
+
+    // 旧题以节点 Id 为题号, 仅有收件人和日志, 无法还原逐人征询时的原始题面和时间.
+    [BsonElement, BsonIgnoreIfNull]
+    private ConsultationReceipt? LegacyReply { get; set; }
+
+    private sealed record ConsultationReceipt(string UserId, string Message);
     [AutoBatchLoadDependsOn(nameof(ApprovalFlow))]
     public bool IsActive => IsActiveIn(ApprovalFlow.Value);
     internal bool IsCompleted => (NodeStatus & (ApprovalFlowNodeStatus.Approved | ApprovalFlowNodeStatus.Rejected | ApprovalFlowNodeStatus.Transferred)) != 0;
@@ -380,11 +387,15 @@ public partial class ApprovalFlowNode : Entity<ApprovalFlowNode>, IRevisioned
         var userId = CurrentUser.UserId;
         var consultation = Consultations.SingleOrDefault(x => x.Id == consultationId && x.UserId == userId);
         if (consultation?.RepliedAt != null && consultation.Reply == message) return;
+        if (consultationId == Id && LegacyReply is { } receipt && receipt.UserId == userId && receipt.Message == message)
+            return;
 
         if (string.IsNullOrEmpty(consultationId) || PendingConsultationId != consultationId)
             throw new WriteConflictException(WriteConflictReason.SelectionChanged, "征询已变更, 请刷新后重新核对.");
 
-        if (consultation != null)
+        if (consultation == null)
+            LegacyReply = new ConsultationReceipt(userId!, message);
+        else
         {
             consultation.Reply = message;
             consultation.RepliedAt = DateTimeOffset.UtcNow;

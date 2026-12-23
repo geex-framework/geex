@@ -137,6 +137,7 @@ public partial class PaymentsLifecycleTests(TestApplicationFactory factory) : Te
         public PaymentQueryResult? Receipt { get; init; }
         public PaymentProviderEnum Provider => PaymentProviderEnum.Virtual;
         public PaymentRefundStatusEnum RefundState { get; init; } = PaymentRefundStatusEnum.Processing;
+        public Func<Task<PaymentRefundResult>>? QueryRefund { get; init; }
 
         public Task<PaymentRefundResult> RefundAsync(IPayment payment, IPaymentRefund refund, CancellationToken token)
         {
@@ -146,7 +147,7 @@ public partial class PaymentsLifecycleTests(TestApplicationFactory factory) : Te
         }
 
         public Task<PaymentRefundResult> QueryRefundAsync(IPayment payment, IPaymentRefund refund, CancellationToken token)
-            => Task.FromResult(new PaymentRefundResult { Status = RefundState });
+            => QueryRefund?.Invoke() ?? Task.FromResult(new PaymentRefundResult { Status = RefundState });
 
         public async Task<PaymentPrepayResult> CreatePaymentAsync(IPayment payment, PaymentChannelEnum channel, PaymentCreateContext context, CancellationToken token)
         {

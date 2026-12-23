@@ -67,6 +67,16 @@ public partial class Payment : Entity<Payment>, ITenantFilteredEntity, IPayment,
             throw new BusinessException(GeexExceptionType.ValidationFailed, message: "支付请求号已用于其他支付参数.");
     }
 
+    internal bool CanRecover => Dispatch != null && Status == PaymentStatusEnum.Pending &&
+        Channel == PaymentChannelEnum.Precreate && AuthCodeDigest == null && ExpireAt > DateTimeOffset.UtcNow &&
+        CodeUrl == null && PrepayId == null && TradeNo == null && TransactionId == null;
+
+    internal CreatePaymentRequest OriginalRequest() => new()
+    {
+        RequestNo = RequestNo, Amount = Amount, Subject = Subject, BusinessOrderId = BusinessOrderId,
+        Provider = Provider, Channel = Channel,
+    };
+
     internal CreatePaymentResult Result() => new(this, new PaymentPrepayResult
     {
         OutTradeNo = ClientSn,
@@ -79,6 +89,7 @@ public partial class Payment : Entity<Payment>, ITenantFilteredEntity, IPayment,
     {
         // 渠道成功通知可能早于预支付响应. 保留原凭证, 只推进未决状态.
         if (Status == PaymentStatusEnum.Pending) Status = PaymentStatusEnum.Paying;
+        Dispatch = null;
         PrepayId ??= prepayId;
         PrepayTradeNo ??= tradeNo;
         TradeNo ??= tradeNo;
@@ -108,7 +119,7 @@ public partial class Payment : Entity<Payment>, ITenantFilteredEntity, IPayment,
 
     internal void ConfirmReview(PaymentQueryResult result)
     {
-        if (Status != PaymentStatusEnum.ReviewRequired || result.Status != PaymentStatusEnum.Succeeded
+        if (Status != PaymentStatusEnum.ReviewRequired || result.ConfirmedNotDelivered || result.Status != PaymentStatusEnum.Succeeded
             || string.IsNullOrWhiteSpace(result.TransactionId)
             || (TransactionId is not null && result.TransactionId != TransactionId))
             throw new BusinessException(GeexExceptionType.ValidationFailed, message: "渠道尚未确认同一笔扣款, 请核对交易单号.");
@@ -118,6 +129,7 @@ public partial class Payment : Entity<Payment>, ITenantFilteredEntity, IPayment,
 
     private void Complete(string? transactionId, string? tradeNo)
     {
+        Dispatch = null;
         Status = PaymentStatusEnum.Succeeded;
         TransactionId = transactionId;
         TradeNo = tradeNo ?? TradeNo;
@@ -127,11 +139,15 @@ public partial class Payment : Entity<Payment>, ITenantFilteredEntity, IPayment,
 
     public void MarkClosed()
     {
-        if (IsOpen) Status = PaymentStatusEnum.Closed;
+        if (!IsOpen) return;
+        Dispatch = null;
+        Status = PaymentStatusEnum.Closed;
     }
 
     public void ApplyProviderStatus(PaymentStatusEnum status, string? transactionId = null, string? tradeNo = null)
     {
+        // 即使还在等待最终结果, 已取得渠道流水也不能再次下单.
+        if (status != PaymentStatusEnum.Pending || transactionId != null || tradeNo != null) Dispatch = null;
         if (status == PaymentStatusEnum.Succeeded)
             MarkSucceeded(transactionId, tradeNo);
         else if (IsOpen && (status == PaymentStatusEnum.Failed || status == PaymentStatusEnum.Closed || status == PaymentStatusEnum.Revoked))

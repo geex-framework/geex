@@ -6,7 +6,7 @@ import { fileURLToPath } from "node:url";
 import "@angular/compiler";
 import { register } from "node:module";
 import { of } from "rxjs";
-import { buildSchema, validate } from "graphql";
+import { buildSchema, validate, visit } from "graphql";
 
 register("./test-loader.mjs", import.meta.url);
 const { createPaymentsModule } = await import("../dist/fesm2022/geexcode-geex-extensions-payments.mjs");
@@ -109,6 +109,28 @@ describe("provideGeexPayments", () => {
     assert.match(gql, /createPayment\(/);
     assert.match(gql, /createPaymentRefund/);
     assert.match(gql, /syncPaymentRefund/);
+  });
+
+  it("reads a fresh prepay code only for one matching row and its synchronization", async () => {
+    const row = { id: "p", requestNo: "n", status: "Paying", clientSn: "sn", channel: "Precreate",
+      expireAt: "2030-01-01T10:00:00.000Z", codeUrl: "local:qr" };
+    const { calls, payments } = setup({ payment: row, syncPayment: row, payments: { items: [], totalCount: 0 } });
+    await payments.loadPayments();
+    assert.equal(await payments.loadPayment("different"), null);
+    assert.equal(await payments.loadPayment("sn"), row);
+    assert.equal(await payments.syncPayment("sn"), row);
+    const fields = options => {
+      const names = [];
+      visit(options.query ?? options.mutation, { Field: node => { names.push(node.name.value); } });
+      return names;
+    };
+    assert.equal(fields(calls[0]).includes("codeUrl"), false);
+    for (const call of calls) {
+      if (call.query) assert.equal(call.fetchPolicy, "no-cache");
+      const names = fields(call);
+      for (const key of ["requestNo", "clientSn", "managedByOrder", "channel", "expireAt"]) assert.ok(names.includes(key), key);
+      if (call !== calls[0]) assert.ok(names.includes("codeUrl"));
+    }
   });
 
   it("exposes createPayment on payments module API", () => {

@@ -299,7 +299,7 @@ namespace Geex.Extensions.BlobStorage.Core.Entities
                 if (FileSize > MaxCacheSize)
                     throw new InvalidOperationException($"缓存文件大小不得超过[{MaxCacheSize}].");
 
-                var path = Path.Combine(Path.GetTempPath(), Id);
+                var path = CacheFiles.Stage(DbContext, Id);
                 var stream = new FileStream(path, FileMode.CreateNew, FileAccess.Write, FileShare.None,
                     bufferSize, FileOptions.SequentialScan | FileOptions.Asynchronous);
                 try
@@ -311,51 +311,18 @@ namespace Geex.Extensions.BlobStorage.Core.Entities
                             chunk => stream.WriteAsync(chunk, cancellationToken).AsTask(), cancellationToken);
                         await stream.FlushAsync(cancellationToken);
                     }
+                    ExpireAt = DateTimeOffset.UtcNow.Add(CacheLifetime);
+                    File.Move(path, CacheFiles.Published(DbContext, Id, ExpireAt.Value));
                 }
                 catch
                 {
-                    await TryDeleteCacheFileAsync(path, logger);
+                    try { File.Delete(path); }
+                    catch (Exception error) { logger?.LogError(error, "Could not remove cache upload {BlobId}.", Id); }
                     throw;
                 }
-
-                ExpireAt = DateTimeOffset.UtcNow.Add(CacheLifetime);
-                // Keep expiry independent of the upload request and its cancellation token.
-                _ = ExpireCacheFileAsync(path, logger);
             }
             else
                 throw new NotImplementedException($"未实现的存储类型: {this.StorageType}");
-        }
-
-        private static async Task ExpireCacheFileAsync(string path, ILogger? logger)
-        {
-            await Task.Delay(CacheLifetime);
-            await TryDeleteCacheFileAsync(path, logger);
-        }
-
-        private static async Task TryDeleteCacheFileAsync(string filePath, ILogger? logger)
-        {
-            const int maxRetries = 3;
-            for (int retry = 0; retry < maxRetries; retry++)
-            {
-                try
-                {
-                    if (File.Exists(filePath))
-                    {
-                        File.Delete(filePath);
-                        return;
-                    }
-                }
-                catch (IOException ex) when (retry < maxRetries - 1)
-                {
-                    logger?.LogWarning(ex, "File is in use, retrying in 1 minute. Attempt {Retry}/{MaxRetries}", retry + 1, maxRetries);
-                    await Task.Delay(TimeSpan.FromMinutes(1));
-                }
-                catch (Exception ex)
-                {
-                    logger?.LogError(ex, "Failed to delete cache file: {FilePath}", filePath);
-                    break;
-                }
-            }
         }
 
         /// <summary>
@@ -404,7 +371,7 @@ namespace Geex.Extensions.BlobStorage.Core.Entities
             }
             else if (StorageType == BlobStorageType.Db && !string.IsNullOrEmpty(md5))
             {
-                context.AfterCommit((typeof(DbFile), md5), () => DeleteUnreferencedFiles(context, md5));
+                await DbContentCleanup.ScheduleAsync(context, Id, md5, cancellation);
             }
             return count;
         }
@@ -442,27 +409,10 @@ namespace Geex.Extensions.BlobStorage.Core.Entities
         }
 
         // 提交先发布元数据再注销租约. 反向读取才能覆盖两者的交接窗口.
-        private static async Task<bool> HasReferencesAsync(DbContext context, string id, BlobStorageType storage,
+        internal static async Task<bool> HasReferencesAsync(DbContext context, string id, BlobStorageType storage,
             string md5, CancellationToken token) =>
             await UploadLease.HasOtherUploadAsync(context, id, storage, md5, token) ||
             await context.Collection<BlobObject>().Find(x => x.Md5 == md5 && x.StorageType == storage).AnyAsync(token);
-
-        internal static async Task DeleteUnreferencedFiles(DbContext context, string md5, CancellationToken cancellation = default)
-        {
-            var files = context.Collection<DbFile>();
-            var candidates = await files.Find(x => x.Md5 == md5)
-                .Project(file => new { file.Id, file.ReuseStamp }).ToListAsync(cancellation);
-            if (candidates.Count == 0 || await HasReferencesAsync(context, "", BlobStorageType.Db, md5, cancellation)) return;
-
-            foreach (var file in candidates)
-            {
-                // 先有条件地停止复用, 再按原 ID 级联回收文件和块. 历史行的标记为空.
-                var retired = await files.UpdateOneAsync(
-                    x => x.Id == file.Id && x.Md5 == md5 && x.ReuseStamp == file.ReuseStamp,
-                    Builders<DbFile>.Update.Set(x => x.UploadSuccessful, false), cancellationToken: cancellation);
-                if (retired.MatchedCount == 1) await DB.DeleteAsync<DbFile>(file.Id, context, cancellation);
-            }
-        }
 
         /// <summary>
         /// Streams the file from storage based on storage type
@@ -494,8 +444,10 @@ namespace Geex.Extensions.BlobStorage.Core.Entities
             }
             else if (this.StorageType == BlobStorageType.Cache)
             {
-                var tempFilePath = Path.GetFullPath(Path.Combine(Path.GetTempPath(), this.Id));
-                if (ActiveCacheExpiry(this) == null || !File.Exists(tempFilePath))
+                if (ActiveCacheExpiry(this) is not { } expiry)
+                    throw new FileNotFoundException("Cached files only available within 5 minutes.");
+                var tempFilePath = CacheFiles.Published(DbContext, Id, expiry);
+                if (!File.Exists(tempFilePath))
                 {
                     throw new FileNotFoundException("Cached files only available within 5 minutes.");
                 }

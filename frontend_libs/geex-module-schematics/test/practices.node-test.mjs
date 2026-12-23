@@ -4115,6 +4115,15 @@ test("Settings wait for authentication, ignore stale refreshes and retry after a
   assert.equal(queue.length, 4);
 });
 
+function attemptStorage() {
+  const items = new Map();
+  return {
+    key: i => Array.from(items.keys())[i] ?? null, get length() { return items.size; },
+    getItem: key => items.get(key) ?? null, setItem: (key, value) => items.set(key, value),
+    removeItem: key => items.delete(key),
+  };
+}
+
 function paymentPage(file, component, identity = { init: async () => {} }, clock = {}) {
   const fixture = editorFixture();
   const angular = createRequire(path.join(libs, "geex-angular/package.json"));
@@ -4128,11 +4137,14 @@ function paymentPage(file, component, identity = { init: async () => {} }, clock
     if (name === "loadPayment" && balances.length) return balances.shift();
     const status = name !== "loadPayment" && responses.length ? responses.shift() : "Succeeded";
     if (!status) return;
-    const payment = { id: "p", status, requestNo: request.requestNo, clientSn: "pay", revision: "p1", managedByOrder: false, remainingRefundableAmount: 2 };
+    if (typeof status === "function") return status(request);
+    const payment = { id: "p", status, requestNo: request.requestNo, amount: request.amount, clientSn: "pay", revision: "p1", managedByOrder: false, remainingRefundableAmount: 2 };
     return { ...payment, refundRequestNo: name === "syncPaymentRefund" ? request : request.refundRequestNo, payment };
   } });
   const bindings = {
-    ...fixture, geex: { payments, identity }, computed: fn => fn, viewChild: { required: () => () => ({}) },
+    ...fixture, geex: { payments, identity, authentication: { user: () => ({ id: identity.id ?? "cashier" }) },
+      multiTenant: { selection: () => ({ status: "active", code: identity.tenant ?? "shop" }) } },
+    computed: fn => fn, viewChild: { required: () => () => ({}) },
     DestroyRef: { onDestroy: callback => cleanup.push(callback) },
     createExampleEntityPayment: "createExampleEntityPayment", syncExampleEntityPayment: "syncExampleEntityPayment",
     exampleEntityById: "exampleEntityById", exampleEntityCheckout: "exampleEntityCheckout", createExampleEntityRefund: "createExampleEntityRefund",
@@ -4193,7 +4205,11 @@ function paymentPage(file, component, identity = { init: async () => {} }, clock
       };
     },
   };
-  const Page = loadEditor(file, bindings, [], { crypto: globalThis.crypto, setTimeout, clearTimeout, ...clock })[component];
+  const globals = { crypto: globalThis.crypto, localStorage: attemptStorage(), setTimeout, clearTimeout, ...clock };
+  if (component === "PaymentsListPage") {
+    Object.assign(bindings, loadEditor(path.join(path.dirname(file), "payment-attempts.ts"), {}, [], globals));
+  }
+  const Page = loadEditor(file, bindings, [], globals)[component];
   return { page: new Page(), rights, dialogs, calls, responses, messages, balances, dismissed, destroy: () => cleanup.forEach(fn => fn()) };
 }
 
@@ -4292,7 +4308,7 @@ test("An accepted refund switches from receipts to refunds only after closing", 
   responses.push("Processing");
   assert.equal(await dialog.submit(), true);
   assert.deepEqual(pages, []);
-  await dialog.afterSuccess();
+  await dialog.closed();
   assert.deepEqual(pages, [{ refund: true, pi: 1, ps: 10, otherPi: 2, otherPs: 20 }]);
 });
 
@@ -4374,7 +4390,8 @@ for (const refund of [false, true]) {
     if (refund) page.openCreateRefund();
     else page.openCreatePayment();
     const dialog = dialogs.pop();
-    dialog.form.patchValue(refund ? { amount: 3, clientSn: "pay" } : { amount: 3, subject: "order" });
+    const amount = refund ? 2 : 3;
+    dialog.form.patchValue(refund ? { amount, clientSn: "pay" } : { amount, subject: "order" });
     if (refund) {
       await page.reviewBalance();
       assert.deepEqual(calls.shift(), { name: "loadPayment", request: "pay" });
@@ -4396,10 +4413,179 @@ for (const refund of [false, true]) {
     assert.equal(await dialog.submit(), true);
     assert.notEqual(calls[2].request[key], original);
     if (refund) assert.equal(calls[2].request.revision, "p1");
-    assert.equal(calls[2].request.amount, 3);
+    assert.equal(calls[2].request.amount, amount);
     assert.equal(messages.filter(([kind]) => kind === "success").length, 1);
   });
 }
+
+function openIndependent(refund, localStorage, identity = {}, clock = {}) {
+  const fixture = paymentPage(paymentsPage, "PaymentsListPage", identity, { localStorage, ...clock });
+  const { page, rights, dialogs } = fixture;
+  rights.add(refund ? "Payments_admin_processRefunds" : "Payments_admin_processPayments");
+  page.params.set({ refund, pi: 1, ps: 10 });
+  if (refund) page.openCreateRefund();
+  else page.openCreatePayment();
+  return { ...fixture, dialog: dialogs.pop() };
+}
+
+for (const refund of [false, true]) {
+  test("Independent " + (refund ? "refund" : "payment") + " keeps a lost reply across screens and user boundaries", async () => {
+    const storage = attemptStorage();
+    const first = openIndependent(refund, storage);
+    first.dialog.form.patchValue(refund ? { clientSn: "pay", amount: 1 } : { amount: 1, businessOrderId: "X", subject: "sale" });
+    if (refund) await first.page.reviewBalance();
+    first.responses.push(null);
+    assert.equal(await first.dialog.submit(), false);
+    const original = structuredClone(first.calls.at(-1).request);
+    const number = original[refund ? "refundRequestNo" : "requestNo"];
+    assert.ok(number);
+    assert.equal(storage.length, 1);
+    first.destroy();
+    for (const other of [{ id: "manager" }, { tenant: "other" }]) {
+      const separate = openIndependent(refund, storage, other);
+      assert.notEqual(separate.page.requestNo(), number);
+      assert.equal(separate.dialog.form.value.amount, 0);
+      separate.destroy();
+    }
+    const restored = openIndependent(refund, storage);
+    assert.equal(restored.page.requestNo(), number);
+    assert.equal(restored.dialog.nzOkText, "verifyAttempt");
+    assert.equal(restored.dialog.form.value.amount, 1);
+    assert.equal(restored.dialog.form.value[refund ? "clientSn" : "subject"], refund ? "pay" : "sale");
+    restored.dialog.form.patchValue({ amount: 5 });
+    restored.responses.push(null, "Succeeded");
+    assert.equal(await restored.dialog.submit(), false);
+    assert.deepEqual(structuredClone(restored.calls.at(-1).request), original);
+    assert.equal(await restored.dialog.submit(), true);
+    assert.deepEqual(structuredClone(restored.calls.at(-1).request), original);
+    assert.equal(storage.length, 0);
+  });
+
+  test("Independent " + (refund ? "refund" : "payment") + " only starts a separate intent on explicit choice", async () => {
+    const storage = attemptStorage();
+    const first = openIndependent(refund, storage);
+    const otherTab = openIndependent(refund, storage);
+    for (const fixture of [first, otherTab]) {
+      fixture.dialog.form.patchValue(refund ? { clientSn: "pay", amount: 1 } : { subject: "sale", amount: 1 });
+      if (refund) await fixture.page.reviewBalance();
+      fixture.calls.length = 0;
+    }
+    first.responses.push(null);
+    assert.equal(await first.dialog.submit(), false);
+    const original = first.page.requestNo();
+    assert.equal(await otherTab.dialog.submit(), false);
+    assert.equal(otherTab.calls.length, 0);
+    assert.equal(otherTab.page.requestNo(), original);
+    otherTab.page.startIndependent();
+    assert.notEqual(otherTab.page.requestNo(), original);
+    assert.equal(otherTab.dialog.form.value.amount, 0);
+    otherTab.dialog.form.patchValue(refund ? { clientSn: "pay", amount: 1 } : { subject: "sale", amount: 1 });
+    if (refund) await otherTab.page.reviewBalance();
+    assert.equal(await otherTab.dialog.submit(), true);
+    assert.equal(storage.length, 1);
+    assert.equal(openIndependent(refund, storage).page.requestNo(), original);
+  });
+}
+
+test("Independent refund leaves over-limit drafts editable without recording a missing receipt", async () => {
+  const storage = attemptStorage();
+  const { page, dialog, messages, calls, responses } = openIndependent(true, storage);
+  const no = page.requestNo();
+  dialog.form.patchValue({ clientSn: "pay" });
+  await page.reviewBalance();
+  dialog.form.patchValue({ amount: 2.01 });
+  responses.push(null);
+  assert.equal(await dialog.submit(), false);
+  assert.deepEqual(calls.map(x => x.name), ["loadPayment"]);
+  assert.equal(page.recovering(), null);
+  assert.equal(storage.length, 0);
+  assert.equal(messages.at(-1)[1], "refundExceedsBalance");
+  dialog.form.patchValue({ amount: 2 });
+  assert.equal(await dialog.submit(), false);
+  assert.equal(calls.at(-1).request.refundRequestNo, no);
+  assert.equal(calls.at(-1).request.amount, 2);
+  assert.equal(storage.length, 1);
+});
+
+test("Independent requests stop on unavailable persistence and identity changes", async () => {
+  const storage = attemptStorage();
+  const identity = { id: "first" };
+  const { page, calls, dialog, messages } = openIndependent(false, storage, identity);
+  dialog.form.patchValue({ subject: "sale", amount: 1 });
+  identity.id = "other";
+  assert.equal(await dialog.submit(), false);
+  assert.equal(calls.length, 0);
+  identity.id = "first";
+  storage.setItem = () => { throw new Error("denied"); };
+  assert.equal(await dialog.submit(), false);
+  assert.equal(calls.length, 0);
+  assert.equal(messages.at(-1)[1], "recoveryUnavailable");
+});
+
+for (const synchronized of [false, true]) {
+  test("Independent prepay refreshes once after closing checkout " + (synchronized ? "by sync" : "manually"), async () => {
+    const { page, responses, dialog } = openIndependent(false, attemptStorage());
+    const row = { id: "id", requestNo: page.requestNo(), clientSn: "sn", status: "Paying", amount: 8, managedByOrder: false,
+      expireAt: new Date(Date.now() + 60000).toISOString(), channel: "Precreate", codeUrl: "local:qr" };
+    let loads = 0;
+    page.refresh = async () => { loads++; };
+    dialog.form.patchValue({ subject: "sale", amount: 8 });
+    responses.push(() => ({ payment: row }), () => ({ ...row, status: "Succeeded" }));
+    assert.equal(await dialog.submit(), false);
+    assert.equal(loads, 0);
+    if (synchronized) assert.equal(await dialog.submit(), true);
+    await dialog.closed();
+    if (synchronized) await dialog.afterSuccess?.();
+    assert.equal(loads, 1);
+    assert.equal(page.checkout(), null);
+  });
+}
+
+test("Independent prepay displays its own code, resumes it by row and removes it at expiry", async () => {
+  let now = Date.now(), timer;
+  const clock = { Date: class extends Date { static now() { return now; } },
+    setTimeout: callback => { timer = callback; return 1; }, clearTimeout: () => { timer = undefined; } };
+  const { page, responses, dialog, balances, dialogs } = openIndependent(false, attemptStorage(), {}, clock);
+  const row = { id: "id", requestNo: page.requestNo(), clientSn: "sn", status: "Paying", amount: 8, managedByOrder: false,
+    expireAt: new Date(now + 30000).toISOString(), channel: "Precreate" };
+  dialog.form.patchValue({ subject: "sale", amount: 8 });
+  responses.push(() => ({ payment: row, prepay: { codeUrl: "local:qr", outTradeNo: "sn" } }));
+  assert.equal(await dialog.submit(), false);
+  assert.equal(page.checkout().codeUrl, "local:qr");
+  assert.equal(dialogs.length, 0);
+  dialog.closed();
+  const action = page.paymentColumns().at(-1).buttons.find(button => button.text === "showCode");
+  assert.equal(action.iif(row), true);
+  assert.equal(action.iif({ ...row, managedByOrder: true }), false);
+  assert.equal(action.iif({ ...row, status: "Closed" }), false);
+  balances.push({ ...row, codeUrl: "local:qr", id: "other" }, { ...row, status: "Closed", codeUrl: "local:qr" },
+    { ...row, codeUrl: "local:qr" });
+  for (let i = 0; i < 2; i++) {
+    await action.click(row);
+    assert.equal(page.checkout(), null);
+    assert.equal(dialogs.length, 0);
+  }
+  await action.click(row);
+  assert.equal(page.checkout().codeUrl, "local:qr");
+  assert.equal(dialogs.length, 1);
+  now += 30000;
+  timer();
+  assert.equal(page.checkout().codeUrl, null);
+  assert.equal(action.iif(row), false);
+});
+
+test("Independent prepay stops showing a closed code on sync and never offers a different row", async () => {
+  const { page, responses, dialog } = openIndependent(false, attemptStorage());
+  const row = { id: "id", requestNo: page.requestNo(), clientSn: "sn", status: "Paying", amount: 8, managedByOrder: false,
+    expireAt: new Date(Date.now() + 60000).toISOString(), channel: "Precreate", codeUrl: "local:qr" };
+  dialog.form.patchValue({ subject: "sale", amount: 8 });
+  responses.push(() => ({ payment: row }), () => ({ ...row, status: "Closed" }));
+  assert.equal(await dialog.submit(), false);
+  assert.equal(page.checkout().codeUrl, "local:qr");
+  await dialog.submit();
+  assert.ok(!page.checkout()?.codeUrl);
+  dialog.closed();
+});
 
 test("Sync reports the actual status and ignores a different row with the same refund number", async () => {
   const { page, rights, messages, responses } = paymentPage(paymentsPage, "PaymentsListPage");
@@ -4453,12 +4639,14 @@ test("Payments recheck the matching permission when submitting a pending form", 
     rights.add(permission);
     page[open]();
     const dialog = dialogs.pop();
+    if (open === "openCreatePayment") dialog.form.patchValue({ amount: 1, subject: "sale" });
+    else dialog.form.patchValue({ amount: 1, clientSn: "pay" });
+    assert.equal(dialog.form.valid, true);
     rights.delete(permission);
     assert.equal(await dialog.submit(), false);
     assert.equal(calls.length, 0);
     rights.add(permission);
     if (open === "openCreateRefund") {
-      dialog.form.patchValue({ amount: 1, clientSn: "pay" });
       await page.reviewBalance();
       assert.equal(calls.shift().name, "loadPayment");
     }

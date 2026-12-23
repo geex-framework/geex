@@ -1,5 +1,7 @@
-import { computed, Component, signal, TemplateRef, viewChild } from "@angular/core";
+import { computed, Component, DestroyRef, inject, signal, TemplateRef, viewChild } from "@angular/core";
 import { Validators } from "@angular/forms";
+import { NzQRCodeModule } from "ng-zorro-antd/qr-code";
+import { PaymentAttempts, type PaymentAttempt } from "./payment-attempts";
 import type { STColumn } from "@delon/abc/st";
 import { geex, GeexFilterBarComponent, ListPageLayoutComponent, RoutedListComponent, type RouteParamsMappings } from "@geexcode/geex-angular";
 import { SharedModule } from "@/shared/shared.module";
@@ -17,7 +19,12 @@ type Params = {
 @Component({
   selector: "app-payments-list",
   standalone: true,
-  imports: [SharedModule, GeexFilterBarComponent, ListPageLayoutComponent],
+  imports: [SharedModule, GeexFilterBarComponent, ListPageLayoutComponent, NzQRCodeModule],
+  host: {
+    "(document:visibilitychange)": "recheckCheckout()",
+    "(window:pageshow)": "recheckCheckout()",
+    "(window:focus)": "recheckCheckout()",
+  },
   templateUrl: "./payments-list.page.html",
 })
 export class PaymentsListPage extends RoutedListComponent<Params, PaymentItem | PaymentRefundItem> {
@@ -29,6 +36,7 @@ export class PaymentsListPage extends RoutedListComponent<Params, PaymentItem | 
     otherPi: { position: "queryParams", default: 1 },
     otherPs: { position: "queryParams", default: 10 },
   };
+  private readonly paymentTitleTpl = viewChild.required<TemplateRef<unknown>>("paymentTitleTpl");
   private readonly createPaymentTpl = viewChild.required<TemplateRef<unknown>>("createPaymentTpl");
   private readonly createRefundTpl = viewChild.required<TemplateRef<unknown>>("createRefundTpl");
   readonly columns = computed(() => this.params().refund ? this.refundColumns() : this.paymentColumns());
@@ -56,8 +64,14 @@ export class PaymentsListPage extends RoutedListComponent<Params, PaymentItem | 
     {
       title: this.I18N.Payments.columnActions,
       fixed: "right",
-      width: 280,
+      width: 352,
       buttons: [
+        {
+          text: this.I18N.Payments.showCode,
+          acl: this.AppPermission.Payments_admin_processPayments,
+          iif: item => this.canShowCode(item),
+          click: item => this.openCode(item),
+        },
         {
           text: this.I18N.Payments.sync,
           acl: this.AppPermission.Payments_admin_processPayments,
@@ -134,19 +148,216 @@ export class PaymentsListPage extends RoutedListComponent<Params, PaymentItem | 
     this.noticeId = undefined;
   }
 
+  readonly recovering = signal<PaymentAttempt | null>(null);
+  readonly pending = signal<PaymentAttempt[]>([]);
+  private attempts?: PaymentAttempts;
+  private independentOf: string[] = [];
+  private updateDialog?: (label: string) => void;
+  private readonly lifetime = inject(DestroyRef);
+
+  private scope(): string | undefined {
+    const user = geex.authentication.user()?.id;
+    const tenant = geex.multiTenant?.selection?.();
+    if (!user || tenant && tenant.status !== "active" && tenant.status !== "host") return;
+    return JSON.stringify([tenant?.code ?? "", user]);
+  }
+
   openCreatePayment(): void {
-    if (!this.can(this.AppPermission.Payments_admin_processPayments)) return;
-    this.createPaymentForm.reset({ amount: 0, subject: "", businessOrderId: "" });
-    this.openAttempt("payment", async requestNo => {
-      const { amount, subject, businessOrderId } = this.createPaymentForm.getRawValue();
-      const created = await this.mutation.run(
-        () => geex.payments.createPayment({
-          requestNo, amount, subject: subject.trim(), businessOrderId: businessOrderId.trim() || undefined,
-        }),
-        result => !!result.payment.id && result.payment.requestNo === requestNo && !!result.payment.status,
-      );
-      return created?.payment.status;
+    if (this.can(this.AppPermission.Payments_admin_processPayments)) this.openAttempt("payment");
+  }
+
+  openCreateRefund(): void {
+    if (this.can(this.AppPermission.Payments_admin_processRefunds)) this.openAttempt("refund");
+  }
+
+  private nextNumber(kind: PaymentAttempt["kind"]): string {
+    return kind === "payment" ? crypto.randomUUID()
+      : Array.from(crypto.getRandomValues(new Uint8Array(10)), byte => byte.toString(16).padStart(2, "0")).join("");
+  }
+
+  selectAttempt(attempt?: PaymentAttempt): void {
+    const store = this.attempts;
+    if (!store || store.scope !== this.scope() || attempt && attempt.kind !== store.kind) return;
+    this.failedRequestNo.set("");
+    this.requestNo.set(attempt?.requestNo ?? this.nextNumber(store.kind));
+    this.recovering.set(attempt ?? null);
+    if (store.kind === "refund") {
+      this.clearBalance();
+      this.createRefundForm.reset({ clientSn: attempt?.kind === "refund" ? attempt.clientSn : "", amount: attempt?.amount ?? 0 });
+    } else {
+      const charge = attempt?.kind === "payment" ? attempt : null;
+      this.createPaymentForm.reset({ amount: charge?.amount ?? 0, subject: charge?.subject ?? "", businessOrderId: charge?.businessOrderId ?? "" });
+    }
+    this.updateDialog?.(this.submitText(store.kind));
+  }
+
+  startIndependent(): void {
+    if (!this.recovering() || this.mutation.pending()) return;
+    this.independentOf = this.pending().map(attempt => attempt.requestNo);
+    this.selectAttempt();
+  }
+
+  private submitText(kind: PaymentAttempt["kind"]) {
+    const labels = this.I18N.Payments;
+    return this.recovering() ? labels.verifyAttempt : kind === "payment" ? labels.createPayment : labels.createRefund;
+  }
+
+  private openAttempt(kind: PaymentAttempt["kind"]): void {
+    const scope = this.scope();
+    if (!scope) return this.storageError();
+    const store = new PaymentAttempts(scope, kind);
+    try {
+      this.pending.set(store.pending());
+    } catch {
+      return this.storageError();
+    }
+    this.clearNotice();
+    this.attempts = store;
+    this.independentOf = [];
+    this.selectAttempt(this.pending()[0]);
+    const refund = kind === "refund";
+    const permission = refund ? this.AppPermission.Payments_admin_processRefunds : this.AppPermission.Payments_admin_processPayments;
+    const form = refund ? this.createRefundForm : this.createPaymentForm;
+    const labels = this.I18N.Payments;
+    const current = () => this.attempts === store && !this.lifetime.destroyed && store.scope === this.scope() && this.can(permission);
+    let accepted = false;
+    const dialog = this.mutation.openForm({
+      nzTitle: refund ? labels.createRefundModalTitle : this.paymentTitleTpl(),
+      nzContent: refund ? this.createRefundTpl() : this.createPaymentTpl(),
+      nzOkText: this.submitText(kind),
+      form,
+      watch: this.checkoutWatch,
+      submit: async (): Promise<boolean> => {
+        if (!current()) return false;
+        if (this.checkout()) return this.syncCheckout();
+        const attempt = await this.prepareAttempt(store, current);
+        if (!attempt || !current()) return false;
+        const result = await this.send(attempt);
+        if (!current()) return false;
+        const conflict = refund && this.mutation.conflicted;
+        const outcome = result ? this.reportStatus(result.status, refund, "create") : "unconfirmed";
+        if (!conflict && outcome === "unconfirmed") {
+          this.selectAttempt(attempt);
+          return false;
+        }
+        this.completeAttempt(store, attempt.requestNo);
+        if (conflict) {
+          this.updateDialog?.(this.submitText(kind));
+          this.staleBalance = true;
+          await this.reviewBalance();
+          return false;
+        }
+        if (outcome === "failed") {
+          this.failedRequestNo.set(attempt.requestNo);
+          if (refund) this.reviewedPayment.set(null);
+          this.updateDialog?.(labels.newAttempt);
+          return false;
+        }
+        accepted = true;
+        if (result?.payment && this.canShowCode(result.payment) && result.payment.codeUrl) {
+          form.markAsPristine();
+          this.showCheckout(result.payment, store.scope);
+          dialog.updateConfig({ nzOkText: labels.sync, nzCancelText: labels.closeCheckout });
+          return false;
+        }
+        return true;
+      },
     });
+    this.updateDialog = nzOkText => dialog.updateConfig({ nzOkText });
+    dialog.afterClose.subscribe(() => {
+      if (this.attempts !== store) return;
+      this.attempts = undefined;
+      this.updateDialog = undefined;
+      this.closeCheckout();
+      // 预下单已登记, 收银员关闭收款码和同步成功关闭走同一次列表更新.
+      if (accepted) void this.refreshTransactions(scope, refund);
+    });
+  }
+
+  private async prepareAttempt(store: PaymentAttempts, current: () => boolean): Promise<PaymentAttempt | undefined> {
+    const original = this.recovering();
+    if (original) return original;
+    if (this.failedRequestNo()) {
+      this.requestNo.set(this.nextNumber(store.kind));
+      this.failedRequestNo.set("");
+      this.updateDialog?.(this.submitText(store.kind));
+    }
+    const draft = await this.draft(store.kind);
+    if (!draft || !current()) return;
+    try {
+      const previous = await store.register(draft, this.independentOf);
+      if (!current()) return;
+      this.pending.set(store.pending());
+      if (!previous) return draft;
+      this.selectAttempt(previous);
+    } catch {
+      this.storageError();
+    }
+    return;
+  }
+
+  private completeAttempt(store: PaymentAttempts, requestNo: string): void {
+    this.recovering.set(null);
+    this.pending.update(rows => rows.filter(item => item.requestNo !== requestNo));
+    try {
+      store.complete(requestNo);
+    } catch {
+      this.storageError();
+    }
+  }
+
+  private async refreshTransactions(scope: string, refund: boolean): Promise<void> {
+    if (this.lifetime.destroyed || this.scope() !== scope) return;
+    try {
+      if (this.params().refund !== refund) await this.onTabChange(refund ? 1 : 0);
+      else await this.refresh();
+    } catch {
+      this.msgSrv.error(this.I18N.Geex.editLoadFailed);
+    }
+  }
+
+  private storageError(): void {
+    this.msgSrv.error(this.I18N.Payments.recoveryUnavailable);
+  }
+
+  private async draft(kind: PaymentAttempt["kind"]): Promise<PaymentAttempt | undefined> {
+    const requestNo = this.requestNo();
+    if (kind === "payment") {
+      const { amount, subject, businessOrderId } = this.createPaymentForm.getRawValue();
+      return { kind, requestNo, amount, subject: subject.trim(), businessOrderId: businessOrderId.trim() || undefined };
+    }
+    if (this.checkingBalance()) return;
+    const { clientSn, amount } = this.createRefundForm.getRawValue();
+    const reviewed = this.reviewedPayment();
+    if (this.staleBalance || !reviewed || reviewed.clientSn !== clientSn.trim()) {
+      await this.reviewBalance();
+      return;
+    }
+    if (reviewed.remainingRefundableAmount === 0) return;
+    if (amount > reviewed.remainingRefundableAmount) {
+      this.msgSrv.error(this.I18N.Payments.refundExceedsBalance);
+      return;
+    }
+    return { kind, requestNo, clientSn: reviewed.clientSn, revision: reviewed.revision, amount };
+  }
+
+  private async send(attempt: PaymentAttempt): Promise<{ status: string; payment?: PaymentItem } | undefined> {
+    const { requestNo, amount } = attempt;
+    if (attempt.kind === "refund") {
+      const { clientSn, revision } = attempt;
+      return this.mutation.run(
+        () => geex.payments.createPaymentRefund({ refundRequestNo: requestNo, clientSn, revision, amount }),
+        row => !!row.id && row.refundRequestNo === requestNo && row.clientSn === clientSn && row.amount === amount && !!row.status,
+      );
+    }
+    const { subject, businessOrderId } = attempt;
+    const result = await this.mutation.run(
+      () => geex.payments.createPayment({ requestNo, amount, subject, businessOrderId }),
+      ({ payment, prepay }) => !!payment.id && !!payment.clientSn && payment.requestNo === requestNo && payment.amount === amount &&
+        !!payment.status && (!prepay?.outTradeNo || prepay.outTradeNo === payment.clientSn),
+    );
+    if (!result) return;
+    return { status: result.payment.status, payment: { ...result.payment, codeUrl: result.prepay?.codeUrl ?? result.payment.codeUrl } };
   }
 
   readonly reviewedPayment = signal<PaymentItem | null>(null);
@@ -162,13 +373,13 @@ export class PaymentsListPage extends RoutedListComponent<Params, PaymentItem | 
 
   async reviewBalance(): Promise<void> {
     const { clientSn } = this.createRefundForm.getRawValue();
-    if (!clientSn.trim() || this.checkingBalance() || !this.can(this.AppPermission.Payments_admin_processRefunds)) return;
+    if (this.recovering() || this.attempts?.scope !== this.scope() || !clientSn.trim() || this.checkingBalance() || !this.can(this.AppPermission.Payments_admin_processRefunds)) return;
     const requestNo = this.requestNo();
     this.checkingBalance.set(true);
     try {
       if ((this.staleBalance || this.reviewedPayment()) && !await this.mutation.confirmRefresh()) return;
       const payment = await geex.payments.loadPayment(clientSn.trim());
-      if (this.requestNo() !== requestNo || clientSn !== this.createRefundForm.controls.clientSn.value) return;
+      if (this.attempts?.scope !== this.scope() || this.requestNo() !== requestNo || clientSn !== this.createRefundForm.controls.clientSn.value) return;
       const previous = this.reviewedPayment();
       if (!payment?.id || (previous && previous.id !== payment.id) || payment.clientSn !== clientSn.trim() ||
           typeof payment.revision !== "string" || payment.managedByOrder !== false ||
@@ -187,69 +398,112 @@ export class PaymentsListPage extends RoutedListComponent<Params, PaymentItem | 
     }
   }
 
-  openCreateRefund(): void {
-    if (!this.can(this.AppPermission.Payments_admin_processRefunds)) return;
-    this.createRefundForm.reset({ clientSn: "", amount: 0 });
-    this.clearBalance();
-    this.openAttempt("refund", async refundRequestNo => {
-      if (this.checkingBalance()) return;
-      const { clientSn, amount } = this.createRefundForm.getRawValue();
-      const reviewed = this.reviewedPayment();
-      if (this.staleBalance || !reviewed || reviewed.clientSn !== clientSn.trim()) {
-        await this.reviewBalance();
-        return;
-      }
-      if (reviewed.remainingRefundableAmount === 0) return;
-      const created = await this.mutation.run(
-        () => geex.payments.createPaymentRefund({ refundRequestNo, clientSn: reviewed.clientSn, revision: reviewed.revision, amount }),
-        refund => !!refund.id && refund.refundRequestNo === refundRequestNo && !!refund.status,
-      );
-      if (this.mutation.conflicted) {
-        this.staleBalance = true;
-        await this.reviewBalance();
-        return;
-      }
-      if (created?.status === "Failed") this.reviewedPayment.set(null);
-      return created?.status;
-    });
+  readonly checkout = signal<PaymentItem | null>(null);
+  private readonly checkoutTpl = viewChild.required<TemplateRef<unknown>>("checkoutTpl");
+  private checkoutTimer?: ReturnType<typeof setTimeout>;
+  private checkoutScope?: string;
+  private readingCode = false;
+
+  constructor() {
+    super();
+    this.lifetime.onDestroy(() => this.closeCheckout());
   }
 
-  private openAttempt(kind: "payment" | "refund", send: (no: string) => Promise<string | undefined>) {
-    const refund = kind === "refund";
-    const permission = refund ? this.AppPermission.Payments_admin_processRefunds : this.AppPermission.Payments_admin_processPayments;
-    const nextNumber = () => refund
-      ? Array.from(crypto.getRandomValues(new Uint8Array(10)), byte => byte.toString(16).padStart(2, "0")).join("")
-      : crypto.randomUUID();
-    const submitText = () => refund ? this.I18N.Payments.createRefund : this.I18N.Payments.createPayment;
+  private canShowCode(row: PaymentItem): boolean {
+    return row.managedByOrder === false && row.channel === "Precreate" && (row.status === "Pending" || row.status === "Paying") &&
+      !!row.expireAt && Date.parse(row.expireAt) > Date.now();
+  }
+
+  private samePayment(row: PaymentItem, expected: PaymentItem): boolean {
+    return !!row.id && !!row.clientSn && !!row.requestNo && row.id === expected.id && row.clientSn === expected.clientSn &&
+      row.requestNo === expected.requestNo && row.amount === expected.amount && row.managedByOrder === false;
+  }
+
+  private async openCode(row: PaymentItem): Promise<void> {
+    const scope = this.scope();
+    if (!scope || !this.can(this.AppPermission.Payments_admin_processPayments) || !this.canShowCode(row) || this.readingCode) return;
+    this.readingCode = true;
+    try {
+      const payment = await geex.payments.loadPayment(row.clientSn);
+      if (scope !== this.scope() || this.lifetime.destroyed || !this.can(this.AppPermission.Payments_admin_processPayments)) return;
+      if (!payment?.codeUrl || !this.samePayment(payment, row) || !this.canShowCode(payment)) {
+        this.msgSrv.warning(this.I18N.Payments.codeUnavailable);
+        await this.refresh();
+        return;
+      }
+      this.showCheckout(payment, scope);
+      const dialog = this.mutation.openForm({
+        nzTitle: this.I18N.Payments.showCode, nzContent: this.checkoutTpl(),
+        nzOkText: this.I18N.Payments.sync, nzCancelText: this.I18N.Payments.closeCheckout,
+        watch: this.checkoutWatch,
+        submit: () => this.syncCheckout(),
+      });
+      dialog.afterClose.subscribe(() => {
+        this.closeCheckout();
+        void this.refreshTransactions(scope, false);
+      });
+    } catch {
+      this.msgSrv.error(this.I18N.Geex.editLoadFailed);
+    } finally {
+      this.readingCode = false;
+    }
+  }
+
+  private readonly checkoutWatch = {
+    types: ["Payment"],
+    check: async (current: () => boolean) => {
+      const displayed = this.checkout();
+      if (!displayed || !this.checkoutScope) return;
+      let payment: PaymentItem | null = null;
+      try {
+        payment = await geex.payments.loadPayment(displayed.clientSn);
+      } finally {
+        if (current() && this.checkout() === displayed) {
+          this.showCheckout(payment && this.samePayment(payment, displayed) ? payment : { ...displayed, codeUrl: null }, this.checkoutScope);
+        }
+      }
+    },
+  };
+
+  private showCheckout(payment: PaymentItem, scope: string): void {
+    this.checkoutScope = scope;
+    this.checkout.set(payment);
+    this.recheckCheckout();
+  }
+
+  recheckCheckout(): void {
+    clearTimeout(this.checkoutTimer);
+    const payment = this.checkout();
+    if (!payment?.codeUrl) return;
+    if (!this.canShowCode(payment) || this.checkoutScope !== this.scope() || !this.can(this.AppPermission.Payments_admin_processPayments)) {
+      this.checkout.set({ ...payment, codeUrl: null });
+      return;
+    }
+    const remaining = Date.parse(payment.expireAt!) - Date.now();
+    this.checkoutTimer = setTimeout(() => this.recheckCheckout(), Math.min(remaining, 2_147_483_647));
+  }
+
+  checkLink(event: Event, payment: PaymentItem): void {
+    this.recheckCheckout();
+    if (!payment.codeUrl || payment !== this.checkout()) event.preventDefault();
+  }
+
+  private closeCheckout(): void {
+    clearTimeout(this.checkoutTimer);
+    this.checkout.set(null);
+    this.checkoutScope = undefined;
+  }
+
+  private async syncCheckout(): Promise<boolean> {
+    const displayed = this.checkout();
+    const scope = this.checkoutScope;
+    if (!displayed || !scope || scope !== this.scope() || !this.can(this.AppPermission.Payments_admin_processPayments)) return false;
+    const payment = await this.mutation.run(() => geex.payments.syncPayment(displayed.clientSn), row => this.samePayment(row, displayed));
+    if (!payment || this.lifetime.destroyed || this.checkout()?.id !== displayed.id || this.scope() !== scope) return false;
+    this.showCheckout(payment, scope);
     this.clearNotice();
-    this.requestNo.set(nextNumber());
-    this.failedRequestNo.set("");
-    const dialog = this.mutation.openForm({
-      nzTitle: refund ? this.I18N.Payments.createRefundModalTitle : this.I18N.Payments.createPaymentModalTitle,
-      nzContent: refund ? this.createRefundTpl() : this.createPaymentTpl(),
-      nzOkText: submitText(),
-      form: refund ? this.createRefundForm : this.createPaymentForm,
-      submit: async (): Promise<boolean> => {
-        if (!this.can(permission)) return false;
-        if (this.failedRequestNo()) {
-          this.requestNo.set(nextNumber());
-          this.failedRequestNo.set("");
-          dialog.updateConfig({ nzOkText: submitText() });
-        }
-        const status = await send(this.requestNo());
-        if (!status) return false;
-        const outcome = this.reportStatus(status, refund, "create");
-        if (outcome === "failed") {
-          this.failedRequestNo.set(this.requestNo());
-          dialog.updateConfig({ nzOkText: this.I18N.Payments.newAttempt });
-        }
-        return outcome === "accepted";
-      },
-      afterSuccess: async () => {
-        if (this.params().refund !== refund) await this.onTabChange(refund ? 1 : 0);
-        else await this.refresh();
-      },
-    });
+    this.reportStatus(payment.status, false, "sync");
+    return payment.status !== "Pending" && payment.status !== "Paying";
   }
 
   private reportStatus(status: string, refund: boolean, source: "create" | "sync") {

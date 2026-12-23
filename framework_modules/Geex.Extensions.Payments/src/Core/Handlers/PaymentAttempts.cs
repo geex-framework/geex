@@ -52,8 +52,31 @@ internal sealed class PaymentAttempts(IUnitOfWork caller)
             var payment = new Payment(request, $"PAY{ObjectId.GenerateNewId()}", options);
             payment.Provider.ValidateChannelAmount(payment.Amount);
             PaymentOrders.Register(work, payment, request);
+            payment.Dispatch = new PaymentDispatch { ManagedByOrder = request.BusinessOrderRevision != null };
             var provider = await resolve(payment.Provider).PreparePaymentAsync(request, token);
             return (work.Attach(payment), provider);
+        }, token);
+
+    // 以查单时的版本领取. 若回执或其他发送者已推进版本, 本次只能回读, 不能在新版本上套用旧的未送达结论.
+    internal Task<(Payment Payment, IPaymentProvider? Provider)> ClaimPayment(Payment observed, IPaymentProvider? prepared,
+        Func<PaymentProviderEnum, IPaymentProvider> resolve, bool confirmedNotDelivered, CancellationToken token)
+        => SaveAsync<(Payment, IPaymentProvider?)>(async work =>
+        {
+            var payment = work.Query<Payment>().InTenant(TenantCode).Single(x => x.Id == observed.Id);
+            if (payment.Revision != observed.Revision || payment.Status != PaymentStatusEnum.Pending ||
+                payment.Dispatch is not { } dispatch || !dispatch.CanClaim(confirmedNotDelivered))
+                return (payment, null);
+
+            var provider = prepared;
+            if (provider == null)
+            {
+                if (!payment.CanRecover) return (payment, null);
+                PaymentOrders.ValidatePaymentRecovery(work, payment, dispatch.ManagedByOrder);
+                provider = await resolve(payment.Provider).PreparePaymentAsync(payment.OriginalRequest(), token);
+            }
+            payment.Dispatch = dispatch.Claim();
+            payment.MarkRevisionChanged();
+            return (payment, provider);
         }, token);
 
     internal Task<Payment> SavePrepay(string clientSn, PaymentPrepayResult result, CancellationToken token)
@@ -97,6 +120,30 @@ internal sealed class PaymentAttempts(IUnitOfWork caller)
         }, token);
     }
 
+    internal Task<RefundAttempt> ClaimRefund(PaymentRefund observed, IPaymentProvider? prepared,
+        Func<PaymentProviderEnum, IPaymentProvider> resolve, bool confirmedNotDelivered, CancellationToken token)
+        => SaveAsync<RefundAttempt>(async work =>
+        {
+            var refund = FindRefund(work, TenantCode, observed.RefundRequestNo);
+            if (refund?.Id != observed.Id)
+                throw new BusinessException(GeexExceptionType.ValidationFailed, message: "原退款记录已变化, 请核实原交易.");
+            if (refund.Revision != observed.Revision || !refund.IsOpen || refund.RefundTradeNo != null ||
+                refund.Dispatch is not { } dispatch || !dispatch.CanClaim(confirmedNotDelivered))
+                return new RefundAttempt.Existing(refund);
+
+            var payment = work.Query<Payment>().InTenant(TenantCode).Single(x => x.Id == refund.PaymentId);
+            var request = refund.OriginalRequest(payment);
+            var provider = prepared;
+            if (provider == null)
+            {
+                PaymentOrders.ValidateRefund(work, payment, request, recovering: true);
+                provider = await resolve(payment.Provider).PrepareRefundAsync(request, token);
+            }
+            refund.Dispatch = dispatch.Claim();
+            refund.MarkRevisionChanged();
+            return new RefundAttempt.Reserved(refund, payment, provider);
+        }, token);
+
     internal Task<PaymentRefund> Settle(string refundRequestNo, PaymentRefundResult result, CancellationToken token)
         => SaveAsync(async work =>
         {
@@ -104,6 +151,7 @@ internal sealed class PaymentAttempts(IUnitOfWork caller)
             var refund = FindRefund(work, tenant, refundRequestNo)
                 ?? throw new BusinessException(GeexExceptionType.NotFound, message: "当前租户下未找到退款单.");
             var payment = work.Query<Payment>().Single(x => x.Id == refund.PaymentId);
+            if (result.ConfirmedNotDelivered) return refund;
             await ApplyRefund(work, payment, refund, result.Status, result.RefundTradeNo, result.TradeNo, token);
             return refund;
         }, token);

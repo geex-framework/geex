@@ -15,6 +15,12 @@ namespace Geex.Extensions.BlobStorage.Tests;
 [Collection("BlobStorage")]
 public class BlobUploadReadinessTests(BlobFixture fixture)
 {
+    private void AssertNoCacheFiles(string id)
+    {
+        if (Directory.Exists(fixture.CacheDirectory))
+            Assert.Empty(Directory.EnumerateFiles(fixture.CacheDirectory, id + ".*", SearchOption.AllDirectories));
+    }
+
     private async Task<IBlobObject?> FindVisible(string id)
     {
         using var reader = new GeexDbContext(fixture.Services);
@@ -49,7 +55,7 @@ public class BlobUploadReadinessTests(BlobFixture fixture)
         finally
         {
             await blob.WaitForStorageAsync();
-            File.Delete(Path.Combine(Path.GetTempPath(), blob.Id));
+            File.Delete(CacheFiles.Published(work, blob.Id, blob.ExpireAt!.Value));
         }
     }
 
@@ -141,7 +147,7 @@ public class BlobUploadReadinessTests(BlobFixture fixture)
         var error = await Assert.ThrowsAsync<IOException>(() => work.SaveChanges());
         Assert.Equal("Injected upload failure.", error.Message);
         Assert.False(File.Exists(Path.Combine(fixture.BlobDirectory, blob.Id + ".upload")));
-        if (storage == "Cache") Assert.False(File.Exists(Path.Combine(Path.GetTempPath(), blob.Id)));
+        if (storage == "Cache") AssertNoCacheFiles(blob.Id);
         Assert.False(await DB.Collection<BlobObject>().Find(x => x.Id == blob.Id).AnyAsync());
     }
 
@@ -160,7 +166,7 @@ public class BlobUploadReadinessTests(BlobFixture fixture)
             var pending = await DB.Collection<BlobObject>().Find(x => x.FileName == request.File.Name).SingleAsync();
             token.Cancel();
             await Assert.ThrowsAnyAsync<OperationCanceledException>(() => upload.WaitAsync(TimeSpan.FromSeconds(3)));
-            Assert.False(File.Exists(Path.Combine(Path.GetTempPath(), pending.Id)));
+            AssertNoCacheFiles(pending.Id);
             Assert.False(await DB.Collection<BlobObject>().Find(x => x.Id == pending.Id).AnyAsync());
         }
         finally
@@ -192,7 +198,7 @@ public class BlobUploadReadinessTests(BlobFixture fixture)
         var blob = (BlobObject)await new BlobObjectHandler(work)
             .Handle(Request(bytes, new MemoryStream(bytes), "Cache"), CancellationToken.None);
         await work.SaveChanges();
-        var path = Path.Combine(Path.GetTempPath(), blob.Id);
+        var path = CacheFiles.Published(work, blob.Id, blob.ExpireAt!.Value);
         try
         {
             Assert.True(File.Exists(path));
@@ -239,7 +245,7 @@ public class BlobUploadReadinessTests(BlobFixture fixture)
         Assert.False(await DB.Collection<BlobObject>().Find(x => x.Id == id).AnyAsync());
         Assert.False(await UploadLease.Collection(reader).Find(x => x.Id == id).AnyAsync());
         Assert.False(File.Exists(Path.Combine(fixture.BlobDirectory, md5)));
-        Assert.False(File.Exists(Path.Combine(Path.GetTempPath(), id)));
+        AssertNoCacheFiles(id);
         Assert.False(await DB.Collection<DbFile>().Find(x => x.Md5 == md5).AnyAsync());
     }
 

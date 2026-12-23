@@ -24,10 +24,20 @@ internal sealed class UploadRecovery(IServiceScopeFactory scopes, ILogger<Upload
                 var context = scope.ServiceProvider.GetRequiredService<IUnitOfWork>().DbContext;
                 if (!indexed)
                 {
-                    await UploadLease.Collection(context).Indexes.CreateOneAsync(
-                        new CreateIndexModel<UploadLease>(Builders<UploadLease>.IndexKeys.Ascending(x => x.Until)),
-                        cancellationToken: stoppingToken);
-                    indexed = true;
+                    try
+                    {
+                        await UploadLease.Collection(context).Indexes.CreateOneAsync(
+                            new CreateIndexModel<UploadLease>(Builders<UploadLease>.IndexKeys.Ascending(x => x.Until)),
+                            cancellationToken: stoppingToken);
+                        await DbContentCleanup.Collection(context).Indexes.CreateOneAsync(
+                            new CreateIndexModel<DbContentCleanup>(Builders<DbContentCleanup>.IndexKeys.Ascending(x => x.NextAttempt)),
+                            cancellationToken: stoppingToken);
+                        indexed = true;
+                    }
+                    catch (Exception error) when (!stoppingToken.IsCancellationRequested)
+                    {
+                        logger.LogError(error, "Could not index upload recovery queues.");
+                    }
                 }
                 await RecoverAsync(context, stoppingToken);
             }
@@ -38,6 +48,16 @@ internal sealed class UploadRecovery(IServiceScopeFactory scopes, ILogger<Upload
 
     internal static async Task RecoverAsync(DbContext context, CancellationToken token)
     {
+        try { CacheFiles.Recover(context, token); }
+        catch (Exception error) when (!token.IsCancellationRequested)
+        {
+            context.Logger.LogError(error, "Could not scan expired downloads.");
+        }
+        try { await DbContentCleanup.RecoverAsync(context, token); }
+        catch (Exception error) when (!token.IsCancellationRequested)
+        {
+            context.Logger.LogError(error, "Could not scan Db content cleanup jobs.");
+        }
         var now = DateTime.UtcNow;
         var expired = await UploadLease.Collection(context).Find(x => x.Until <= now)
             .SortBy(x => x.Until).Limit(100).ToListAsync(token);

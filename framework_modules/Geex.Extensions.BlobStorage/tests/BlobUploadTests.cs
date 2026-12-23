@@ -1,5 +1,7 @@
 using System.Security.Cryptography;
+using Geex.Extensions.BlobStorage.Core;
 using Geex.Extensions.BlobStorage.Core.Entities;
+using MongoDB.Bson;
 using Geex.Extensions.BlobStorage.Core.Handlers;
 using Geex.Extensions.BlobStorage.Requests;
 using Geex.Storage;
@@ -158,6 +160,145 @@ public class BlobUploadTests(BlobFixture fixture)
         Assert.Equal(2, await DB.Collection<DbFile>().CountDocumentsAsync(x => x.Md5 == Hash(bytes)));
     }
 
+    [Theory]
+    [InlineData("retire", false)]
+    [InlineData("retire", true)]
+    [InlineData("row", false)]
+    [InlineData("chunks", false)]
+    [InlineData("chunks", true)]
+    public async Task RecoveryAfterCommittedDbDeleteRechecksReferencesAndCompletesInterruptedCascade(string failure, bool reuse)
+    {
+        var bytes = Bytes();
+        var blob = await Upload(Name(), bytes, "Db");
+        var files = DB.Collection<DbFile>();
+        var file = await files.Find(x => x.Md5 == blob.Md5).SingleAsync();
+        var chunks = files.Database.GetCollection<BsonDocument>("[BINARY_CHUNKS]");
+        var byFile = new BsonDocument("FileId", ObjectId.Parse(file.Id));
+        Assert.True(await chunks.Find(byFile).AnyAsync());
+        var failed = false;
+        using (var deleting = new GeexDbContext(fixture.Services))
+        {
+            await deleting.DeleteAsync<BlobObject>([blob.Id]);
+            fixture.CommandStarting = command =>
+            {
+                var operation = failure == "retire" ? "update" : "delete";
+                var target = failure == "chunks" ? "[BINARY_CHUNKS]" : DB.CollectionName<DbFile>();
+                if (command.CommandName == operation && command.Command[operation] == target)
+                {
+                    failed = true;
+                    throw new IOException("Content cleanup interrupted");
+                }
+            };
+            try { await deleting.SaveChanges(); }
+            finally { fixture.CommandStarting = null; }
+        }
+        Assert.True(failed);
+        Assert.False(await DB.Collection<BlobObject>().Find(x => x.Id == blob.Id).AnyAsync());
+        Assert.True(await chunks.Find(byFile).AnyAsync());
+        using var recovery = new GeexDbContext(fixture.Services);
+        var jobs = DbContentCleanup.Collection(recovery);
+        Assert.True(await jobs.Find(x => x.BlobId == blob.Id).AnyAsync());
+        var next = reuse ? await Upload(Name(), bytes, "Db") : null;
+        using var other = new GeexDbContext(fixture.Services);
+        await Task.WhenAll(UploadRecovery.RecoverAsync(recovery, default), UploadRecovery.RecoverAsync(other, default));
+        await UploadRecovery.RecoverAsync(recovery, default);
+        Assert.False(await jobs.Find(x => x.BlobId == blob.Id).AnyAsync());
+        var reused = reuse && failure == "retire";
+        Assert.Equal(reused, await files.Find(x => x.Id == file.Id).AnyAsync());
+        Assert.Equal(reused, await chunks.Find(byFile).AnyAsync());
+        if (next != null) Assert.Equal(bytes, await Read(next));
+    }
+
+    [Fact]
+    public async Task UnavailableCleanupQueueDoesNotBlockExpiredUploadRecovery()
+    {
+        using var recovery = new GeexDbContext(fixture.Services);
+        var leases = UploadLease.Collection(recovery);
+        var upload = new UploadLease
+        {
+            Id = ObjectId.GenerateNewId().ToString(), Storage = BlobStorageType.Cache.Value,
+            Until = DateTime.UtcNow.AddMinutes(-1)
+        };
+        var path = CacheFiles.Stage(recovery, upload.Id);
+        await File.WriteAllBytesAsync(path, Bytes());
+        await leases.InsertOneAsync(upload);
+        var interrupted = false;
+        fixture.CommandStarting = command =>
+        {
+            if (command.CommandName == "find" && command.Command["find"] == "BlobDbCleanup")
+            {
+                interrupted = true;
+                throw new IOException("Could not read cleanup queue.");
+            }
+        };
+        try { await UploadRecovery.RecoverAsync(recovery, default); }
+        finally { fixture.CommandStarting = null; }
+        Assert.True(interrupted);
+        Assert.False(File.Exists(path));
+        Assert.False(await leases.Find(x => x.Id == upload.Id).AnyAsync());
+    }
+
+    [Fact]
+    public async Task StandaloneRecoveryDuringDeletionDoesNotTakeTheCommitCallbacksClaim()
+    {
+        var blob = await Upload(Name(), Bytes(), "Db");
+        using var recovery = new GeexDbContext(fixture.Services);
+        using var deletion = new GeexDbContext(fixture.Services);
+        await deletion.DeleteAsync<BlobObject>([blob.Id]);
+        await UploadRecovery.RecoverAsync(recovery, default);
+        Assert.True(await DB.Collection<DbFile>().Find(x => x.Md5 == blob.Md5).AnyAsync());
+        await deletion.SaveChanges();
+        Assert.False(await DB.Collection<DbFile>().Find(x => x.Md5 == blob.Md5).AnyAsync());
+        Assert.False(await DbContentCleanup.Collection(recovery).Find(x => x.BlobId == blob.Id).AnyAsync());
+    }
+
+    [Fact]
+    public async Task StandaloneRecoveryDoesNotRemoveContentWhileDeletionIsUncommitted()
+    {
+        var bytes = Bytes();
+        var original = await Upload(Name(), bytes, "Db");
+        using var recovery = new GeexDbContext(fixture.Services);
+        var jobs = DbContentCleanup.Collection(recovery);
+        using (var deletion = new GeexDbContext(fixture.Services))
+        {
+            await deletion.DeleteAsync<BlobObject>([original.Id]);
+            Assert.True(await jobs.Find(x => x.BlobId == original.Id).AnyAsync());
+            await UploadRecovery.RecoverAsync(recovery, default);
+            Assert.Equal(bytes, await Read(original));
+        }
+        Assert.False(await jobs.Find(x => x.BlobId == original.Id).AnyAsync());
+        Assert.Equal(bytes, await Read(original));
+    }
+
+    [Fact]
+    public async Task RecoveryOfTemporaryZipUsesPersistedExpiryAfterMetadataRemoval()
+    {
+        var bytes = Bytes();
+        var blob = await Upload("sample.zip", bytes, "Cache");
+        var path = Directory.EnumerateFiles(fixture.CacheDirectory, blob.Id + ".*", SearchOption.AllDirectories).Single();
+        var foreign = Path.Combine(fixture.CacheDirectory, Path.GetFileName(path));
+        await File.WriteAllBytesAsync(foreign, bytes);
+        try
+        {
+            using var restarted = new GeexDbContext(fixture.Services);
+            fixture.Clock.Now = blob.ExpireAt!.Value.AddMinutes(-1);
+            await UploadRecovery.RecoverAsync(restarted, default);
+            Assert.Equal(bytes, await File.ReadAllBytesAsync(path));
+            Assert.Equal(bytes, await Read(blob));
+            await restarted.Collection<BlobObject>().DeleteOneAsync(x => x.Id == blob.Id);
+            fixture.Clock.Now = blob.ExpireAt!.Value.AddMinutes(1);
+            await UploadRecovery.RecoverAsync(restarted, default);
+            Assert.False(File.Exists(path));
+            Assert.Equal(bytes, await File.ReadAllBytesAsync(foreign));
+        }
+        finally
+        {
+            fixture.Clock.Now = null;
+            File.Delete(path);
+            File.Delete(foreign);
+        }
+    }
+
     [Fact]
     public async Task CacheUploadsKeepIndependentFiveMinuteLifetimes()
     {
@@ -175,8 +316,9 @@ public class BlobUploadTests(BlobFixture fixture)
         }
         finally
         {
-            File.Delete(Path.Combine(Path.GetTempPath(), first.Id));
-            File.Delete(Path.Combine(Path.GetTempPath(), second.Id));
+            using var cleanup = new GeexDbContext(fixture.Services);
+            File.Delete(CacheFiles.Published(cleanup, first.Id, first.ExpireAt!.Value));
+            File.Delete(CacheFiles.Published(cleanup, second.Id, second.ExpireAt!.Value));
         }
     }
 

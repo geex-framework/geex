@@ -13,6 +13,8 @@ public class PaymentPrepayResult
 
 public class PaymentQueryResult
 {
+    /// <summary>仅查单可声明. 渠道已确认原请求未送达且允许按原号再提交. 超时/查无结果/处理中均不构成确认.</summary>
+    public bool ConfirmedNotDelivered { get; init; }
     /// <summary>本次查单明确确认尚未扣款, 允许到期任务向渠道申请关闭.</summary>
     public bool CanCancel { get; init; }
     public PaymentStatusEnum Status { get; set; } = PaymentStatusEnum.Pending;
@@ -29,6 +31,8 @@ public class PaymentProviderResult
 
 public class PaymentRefundResult
 {
+    /// <summary>仅查单可声明. 渠道已确认原请求未送达且允许按原号再提交. 超时/查无结果/处理中均不构成确认.</summary>
+    public bool ConfirmedNotDelivered { get; init; }
     public required PaymentRefundStatusEnum Status { get; init; }
     public string? RefundTradeNo { get; init; }
     public string? TradeNo { get; init; }

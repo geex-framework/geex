@@ -1,5 +1,4 @@
 using System;
-using System.IO;
 using System.Threading;
 using System.Threading.Tasks;
 using Microsoft.Extensions.DependencyInjection;
@@ -48,14 +47,14 @@ internal sealed class UploadLease
             if (Storage == BlobStorageType.FileSystem.Value)
                 await BlobObject.CleanupFileAsync(context, Id, pending.Md5, token);
             else if (Storage == BlobStorageType.Cache.Value)
-                File.Delete(Path.Combine(Path.GetTempPath(), Id));
+                CacheFiles.Abandon(context, Id);
             else if (Storage == BlobStorageType.Db.Value)
             {
                 if (pending.DbFileId != null && !await context.Collection<DbFile>()
                         .Find(x => x.Id == pending.DbFileId && x.UploadSuccessful && x.Md5 != null).AnyAsync(token))
                     await DB.DeleteAsync<DbFile>(pending.DbFileId, context, token);
                 if (pending.Md5 != null)
-                    await BlobObject.DeleteUnreferencedFiles(context, pending.Md5, token);
+                    await DbContentCleanup.DeleteUnreferencedAsync(context, pending.Md5, token);
             }
         }
         await leases.DeleteOneAsync(x => x.Id == Id && x.Operation == Operation && x.Releasing, token);

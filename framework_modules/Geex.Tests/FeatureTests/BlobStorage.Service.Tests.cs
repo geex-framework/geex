@@ -9,6 +9,7 @@ using System.Diagnostics;
 using System.Text;
 using HotChocolate.Types;
 using MongoDB.Bson;
+using MongoDB.Driver;
 
 namespace Geex.Tests.FeatureTests
 {
@@ -17,6 +18,44 @@ namespace Geex.Tests.FeatureTests
     {
         public BlobStorageServiceTests(TestApplicationFactory factory) : base(factory)
         {
+        }
+
+        [Theory]
+        [InlineData(true)]
+        [InlineData(false)]
+        public async Task DbDeletionQueuesCleanupInsideTheMetadataTransaction(bool commit)
+        {
+            var bytes = Guid.NewGuid().ToByteArray();
+            string id;
+            using (var seed = ScopedService.CreateScope())
+            {
+                var uow = seed.ServiceProvider.GetRequiredService<IUnitOfWork>();
+                id = (await uow.Request(new CreateBlobObjectRequest
+                {
+                    File = new StreamFile("transaction.txt", () => new MemoryStream(bytes)),
+                    StorageType = BlobStorageType.Db
+                })).Id;
+                await uow.SaveChanges();
+            }
+            using var deleting = ScopedService.CreateScope();
+            var work = deleting.ServiceProvider.GetRequiredService<IUnitOfWork>();
+            var database = work.DbContext.Collection<BlobObject>().Database;
+            var jobs = database.GetCollection<BsonDocument>("BlobDbCleanup");
+            var byId = new BsonDocument("BlobId", id);
+            _ = work.StartExplicitTransaction();
+            var blob = work.Query<BlobObject>().Single(x => x.Id == id);
+            await blob.DeleteAsync();
+            await work.SaveChanges();
+            Assert.True(await jobs.Find(work.DbContext.Session, byId).AnyAsync());
+            Assert.False(await jobs.Find(byId).AnyAsync());
+            if (commit) await work.CommitExplicitTransaction();
+            else await work.DbContext.AbortTransactionAsync();
+
+            using var verify = ScopedService.CreateScope();
+            var reader = verify.ServiceProvider.GetRequiredService<IUnitOfWork>();
+            Assert.False(await jobs.Find(byId).AnyAsync());
+            Assert.Equal(!commit, reader.Query<BlobObject>().Any(x => x.Id == id));
+            Assert.Equal(!commit, await reader.DbContext.Collection<DbFile>().Find(x => x.Md5 == blob.Md5).AnyAsync());
         }
 
         [Fact]

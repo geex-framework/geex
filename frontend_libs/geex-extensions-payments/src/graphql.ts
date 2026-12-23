@@ -23,6 +23,8 @@ const PAYMENT_FIELDS: TypedDocumentNode<PaymentItem, Record<string, never>> = gq
     reviewConfirmedAt
     subject
     provider
+    channel
+    expireAt
   }
 `;
 
@@ -44,6 +46,7 @@ export const GQL_PAYMENT: TypedDocumentNode<{ payment: PaymentItem | null }, { c
   query payment($clientSn: String!) {
     payment(clientSn: $clientSn) {
       ...PaymentFields
+      codeUrl
     }
   }
 `;
@@ -83,12 +86,12 @@ export const GQL_REVOKE_PAYMENT: TypedDocumentNode<{ revokePayment: PaymentState
   }
 `;
 
-export const GQL_SYNC_PAYMENT: TypedDocumentNode<{ syncPayment: PaymentState }, ByClientSn> = gql`
+export const GQL_SYNC_PAYMENT: TypedDocumentNode<{ syncPayment: PaymentItem }, ByClientSn> = gql`
+  ${PAYMENT_FIELDS}
   mutation syncPayment($request: SyncPaymentRequest!) {
     syncPayment(request: $request) {
-      id
-      clientSn
-      status
+      ...PaymentFields
+      codeUrl
     }
   }
 `;

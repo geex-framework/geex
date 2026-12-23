@@ -21,6 +21,13 @@ public sealed class BlobFixture : IAsyncLifetime
     public string DatabaseName { get; } = "geex_blob_test_" + Guid.NewGuid().ToString("N");
     public ServiceProvider Services { get; private set; } = null!;
     public string BlobDirectory => Path.Combine(Root, "blobs");
+    public string CacheDirectory => Path.Combine(Root, "cache");
+    public TestClock Clock { get; } = new();
+    public sealed class TestClock : TimeProvider
+    {
+        public DateTimeOffset? Now { get; set; }
+        public override DateTimeOffset GetUtcNow() => Now ?? DateTimeOffset.UtcNow;
+    }
 
     internal Action<CommandStartedEvent>? CommandStarting { get; set; }
 
@@ -59,7 +66,8 @@ public sealed class BlobFixture : IAsyncLifetime
         Services = new ServiceCollection().AddLogging()
             .AddSingleton<IDataProtectionProvider>(new EphemeralDataProtectionProvider())
             .AddSingleton(new GeexCoreModuleOptions { ConnectionString = uri, Host = "http://localhost" })
-            .AddSingleton(new BlobStorageModuleOptions { FileSystemStoragePath = BlobDirectory })
+            .AddSingleton<TimeProvider>(Clock)
+            .AddSingleton(new BlobStorageModuleOptions { FileSystemStoragePath = BlobDirectory, CacheStoragePath = CacheDirectory })
             .AddScoped<IUnitOfWork>(sp => new GeexDbContext(sp)).BuildServiceProvider();
     }
 

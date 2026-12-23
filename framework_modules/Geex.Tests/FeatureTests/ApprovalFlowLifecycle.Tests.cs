@@ -344,8 +344,10 @@ public sealed partial class ApprovalFlowLifecycleTests(ApprovalFlowLifecycleFact
         Assert.Contains($"审批人 {approver.Nickname} 抄送了", notification.Title);
     }
 
-    [Fact]
-    public async Task Retrying_the_first_reply_never_answers_a_later_question_for_the_same_user()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Retrying_the_first_reply_never_answers_a_later_question_for_the_same_user(bool legacy)
     {
         var setup = await CreateFlow();
         using var reviewer = UserClient(setup.Approver);
@@ -368,8 +370,24 @@ public sealed partial class ApprovalFlowLifecycleTests(ApprovalFlowLifecycleFact
         }
 
         var first = await Ask("C1");
+        if (legacy)
+        {
+            using var seed = RootService.CreateScope();
+            var rows = seed.ServiceProvider.GetRequiredService<IUnitOfWork>().DbContext.Collection<ApprovalFlowNode>();
+            await rows.UpdateOneAsync(x => x.Id == setup.NodeId, Builders<ApprovalFlowNode>.Update.Unset(x => x.Consultations));
+            var state = await Execute(recipient,
+                "query($id: String!) { approvalFlowById(id: $id) { activeNode { pendingConsultationId } } }",
+                new { id = setup.FlowId });
+            first = (string)state["data"]!["approvalFlowById"]!["activeNode"]!["pendingConsultationId"]!;
+            Assert.Equal(setup.NodeId, first);
+        }
         var original = new { node = setup.NodeId, consultation = first, message = "Reply to C1" };
         Assert.Null((await Execute(recipient, reply, original))["errors"]);
+        var acceptedRevision = await ReadFlowRevision(recipient, setup.FlowId);
+        Assert.Null((await Execute(recipient, reply, original))["errors"]);
+        Assert.Equal(acceptedRevision, await ReadFlowRevision(recipient, setup.FlowId));
+        var changedReply = await Execute(recipient, reply, new { node = setup.NodeId, consultation = first, message = "Changed" });
+        Assert.Equal("SelectionChanged", (string?)changedReply["errors"]![0]!["extensions"]!["reason"]);
         var second = await Ask("C2");
         Assert.NotEqual(first, second);
         Assert.Null((await Execute(recipient, reply, original))["errors"]);
@@ -378,12 +396,19 @@ public sealed partial class ApprovalFlowLifecycleTests(ApprovalFlowLifecycleFact
         var work = scope.ServiceProvider.GetRequiredService<IUnitOfWork>();
         using var visibility = work.DbContext.DisableAllDataFilters();
         var node = work.Query<ApprovalFlowNode>().Single(x => x.Id == setup.NodeId);
-        Assert.Equal(original.message, node.Consultations.Single(x => x.Id == first).Reply);
+        if (legacy)
+            Assert.DoesNotContain(node.Consultations, x => x.Id == first);
+        else
+            Assert.Equal(original.message, node.Consultations.Single(x => x.Id == first).Reply);
         var pending = node.Consultations.Single(x => x.Id == second);
         Assert.Null(pending.Reply);
         Assert.Null(pending.RepliedAt);
         Assert.True(node.NodeStatus.HasFlag(ApprovalFlowNodeStatus.Consulting));
-        Assert.Single(node.ChatLogs.Where(x => x.LogType == ApprovalFlowNodeLogType.ConsultChat));
+        var answer = Assert.Single(node.ChatLogs, x => x.LogType == ApprovalFlowNodeLogType.ConsultChat);
+        Assert.Equal(setup.CreatorId, answer.FromUserId);
+        Assert.Equal(original.message, answer.Message);
+        var otherUser = await Execute(reviewer, reply, original);
+        Assert.Equal("SelectionChanged", (string?)otherUser["errors"]![0]!["extensions"]!["reason"]);
 
         var changed = await Execute(recipient, reply, new { node = setup.NodeId, consultation = first, message = "Changed" });
         Assert.Equal("SelectionChanged", (string?)changed["errors"]![0]!["extensions"]!["reason"]);

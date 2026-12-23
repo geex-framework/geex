@@ -4,6 +4,7 @@ using Geex.Extensions.Payments.Requests;
 using Geex.MultiTenant;
 using MediatX;
 using Microsoft.Extensions.DependencyInjection;
+using MongoDB.Entities;
 using MongoDB.Entities.Exceptions;
 
 namespace Geex.Extensions.Payments.Core.Handlers;
@@ -50,18 +51,24 @@ public class PaymentHandler :
             throw new BusinessException(GeexExceptionType.ValidationFailed, message: "支付金额必须为正数且须填写支付主题.");
         var (payment, provider) = await _attempts.Start(request, _options, ResolveProvider, cancellationToken);
         if (provider is not null)
-        {
-            var prepay = await provider.CreatePaymentAsync(payment, request.Channel, new PaymentCreateContext
-            {
-                AuthCode = request.AuthCode,
-                NotifyUrl = _notifyUrlResolver.GetPaymentNotifyUrl(),
-                RefundNotifyUrl = _notifyUrlResolver.GetRefundNotifyUrl(),
-            }, cancellationToken);
-            payment = await _attempts.SavePrepay(payment.ClientSn, prepay, CancellationToken.None);
-        }
+            payment = await SubmitPayment(payment, provider, request.AuthCode, false, cancellationToken);
         var tracked = Uow.Attach(payment);
         if (ReferenceEquals(tracked, payment)) Uow.DbContext.UpdateDbDataCache(payment);
         return tracked.Result();
+    }
+
+    private async Task<Payment> SubmitPayment(Payment observed, IPaymentProvider? prepared, string? authCode,
+        bool confirmedNotDelivered, CancellationToken token)
+    {
+        var (payment, provider) = await _attempts.ClaimPayment(observed, prepared, ResolveProvider, confirmedNotDelivered, token);
+        if (provider == null) return payment;
+        var prepay = await provider.CreatePaymentAsync(payment, payment.Channel, new PaymentCreateContext
+        {
+            AuthCode = authCode,
+            NotifyUrl = _notifyUrlResolver.GetPaymentNotifyUrl(),
+            RefundNotifyUrl = _notifyUrlResolver.GetRefundNotifyUrl(),
+        }, token);
+        return await _attempts.SavePrepay(payment.ClientSn, prepay, CancellationToken.None);
     }
 
     public Task<IPayment?> Handle(GetPaymentRequest request, CancellationToken cancellationToken)
@@ -108,8 +115,15 @@ public class PaymentHandler :
     public async Task<IPayment> Handle(SyncPaymentRequest request, CancellationToken cancellationToken)
     {
         var payment = GetRequiredPayment(request.ClientSn);
-        await Refresh(payment, cancellationToken);
-        return payment;
+        var dispatch = payment.CanRecover && !HasChanges(payment) ? payment.Dispatch : null;
+        if (dispatch is not { StartedAt: null })
+        {
+            var query = await Refresh(payment, cancellationToken);
+            if (dispatch?.CanRetry(query) != true) return payment;
+        }
+
+        Uow.DbContext.Detach(payment);
+        return await SubmitPayment(payment, null, null, dispatch.StartedAt != null, cancellationToken);
     }
 
     internal async Task ResolveExpired(string clientSn, CancellationToken token)
@@ -117,12 +131,13 @@ public class PaymentHandler :
         var payment = GetRequiredPayment(clientSn);
         if (!payment.IsOpen || payment.ExpireAt is not { } expires || expires > DateTimeOffset.UtcNow) return;
         var query = await Refresh(payment, token);
-        if (payment.IsOpen && query.CanCancel) await Cancel(payment, token);
+        if (payment.IsOpen && query.CanCancel && !query.ConfirmedNotDelivered) await Cancel(payment, token);
     }
 
     private async Task<PaymentQueryResult> Refresh(Payment payment, CancellationToken token)
     {
         var query = await ResolveProvider(payment.Provider).QueryPaymentAsync(payment, token);
+        if (query.ConfirmedNotDelivered) return query;
         if (payment.IsOpen && query.Status == PaymentStatusEnum.Succeeded)
             await PaymentAttempts.GuardTransition(Uow, payment, token);
         payment.ApplyProviderStatus(query.Status, query.TransactionId, query.TradeNo);
@@ -152,20 +167,35 @@ public class PaymentHandler :
     public async Task<IPaymentRefund> Handle(CreatePaymentRefundRequest request, CancellationToken cancellationToken)
     {
         var attempt = await _attempts.Reserve(request, ResolveProvider, cancellationToken);
-        if (attempt is not RefundAttempt.Reserved reserved)
-            return ResolveReplay(attempt.Refund);
+        return attempt is RefundAttempt.Reserved reserved
+            ? await SubmitRefund(reserved.Refund, reserved.Provider, false, cancellationToken)
+            : ResolveReplay(attempt.Refund);
+    }
 
+    private bool HasChanges<T>(T entity) where T : class, IRevisioned
+        => Uow.DbContext.GetTrackedRevision<T>(entity.Id).HasUncommittedChanges;
+
+    private void DetachClean<T>(string id) where T : class, IRevisioned
+    {
+        var tracked = Uow.DbContext.GetTrackedRevision<T>(id);
+        if (tracked is { Entity: { } entity, HasUncommittedChanges: false }) Uow.DbContext.Detach(entity);
+    }
+
+    private async Task<PaymentRefund> SubmitRefund(PaymentRefund observed, IPaymentProvider? prepared,
+        bool confirmedNotDelivered, CancellationToken token)
+    {
         try
         {
-            var result = await reserved.Provider.RefundAsync(reserved.Payment, reserved.Refund, cancellationToken);
-            return await _attempts.Settle(request.RefundRequestNo, result, CancellationToken.None);
+            var attempt = await _attempts.ClaimRefund(observed, prepared, ResolveProvider, confirmedNotDelivered, token);
+            if (attempt is not RefundAttempt.Reserved reserved) return ResolveReplay(attempt.Refund);
+            var result = await reserved.Provider.RefundAsync(reserved.Payment, reserved.Refund, token);
+            return await _attempts.Settle(observed.RefundRequestNo, result, CancellationToken.None);
         }
         finally
         {
-            // 占额已独立提交, 即使渠道超时也要让调用方下次读取最新余额.
-            var tracked = Uow.DbContext.GetTrackedRevision<Payment>(reserved.Payment.Id);
-            if (tracked is { Entity: { } payment, HasUncommittedChanges: false })
-                Uow.DbContext.Detach(payment);
+            // 登记/领取/结算独立提交. 渠道超时也要让调用方重读原记录, 保留外层未提交的变更.
+            DetachClean<Payment>(observed.PaymentId);
+            DetachClean<PaymentRefund>(observed.Id);
         }
     }
 
@@ -185,9 +215,16 @@ public class PaymentHandler :
             throw new BusinessException(GeexExceptionType.ValidationFailed, message: "退款记录与当前选择不一致, 请刷新后重试.");
         if (!refund.IsOpen) return refund;
         var payment = GetRequiredPayment(refund.ClientSn);
-        var query = await ResolveProvider(payment.Provider).QueryRefundAsync(payment, refund, cancellationToken);
-        await PaymentAttempts.ApplyRefund(Uow, payment, refund, query.Status, query.RefundTradeNo, query.TradeNo, cancellationToken);
-        return refund;
+        var dispatch = refund.RefundTradeNo == null && !HasChanges(refund) && !HasChanges(payment) ? refund.Dispatch : null;
+        if (dispatch is not { StartedAt: null })
+        {
+            var query = await ResolveProvider(payment.Provider).QueryRefundAsync(payment, refund, cancellationToken);
+            if (!query.ConfirmedNotDelivered)
+                await PaymentAttempts.ApplyRefund(Uow, payment, refund, query.Status, query.RefundTradeNo, query.TradeNo, cancellationToken);
+            if (dispatch?.CanRetry(query) != true) return refund;
+        }
+
+        return await SubmitRefund(refund, null, dispatch.StartedAt != null, cancellationToken);
     }
 
     public async Task<IPaymentRefund> Handle(CompletePaymentRefundRequest request, CancellationToken cancellationToken)

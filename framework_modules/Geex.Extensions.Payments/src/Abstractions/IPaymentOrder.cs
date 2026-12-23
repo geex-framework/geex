@@ -13,5 +13,8 @@ public interface IPaymentOrderSource
 public interface IPaymentOrder : IRevisioned
 {
     void RegisterPayment(IPayment payment);
-    void ValidateRefund(IPayment payment, CreatePaymentRefundRequest request);
+    /// <summary>在已登记的预下单恢复前核对原订单归属和当前可收款状态.</summary>
+    void ValidatePaymentRecovery(IPayment payment);
+    /// <summary>恢复时还须核对原审批已通过且仍是本次申请.</summary>
+    void ValidateRefund(IPayment payment, CreatePaymentRefundRequest request, bool recovering);
 }

@@ -1,12 +1,16 @@
 using Geex.Storage;
 using HotChocolate.Types;
 using MongoDB.Bson.Serialization;
+using MongoDB.Bson.Serialization.Attributes;
 using MongoDB.Driver;
 
 namespace Geex.Extensions.Payments.Core.Entities;
 
 public partial class PaymentRefund
 {
+    [BsonElement, BsonIgnoreIfNull] internal PaymentDispatch? Dispatch { get; set; }
+    [BsonElement, BsonIgnoreIfNull] private string? BusinessRequestId { get; set; }
+
     public class PaymentRefundBsonConfig : BsonConfig<PaymentRefund>
     {
         protected override void Map(BsonClassMap<PaymentRefund> map, BsonIndexConfig<PaymentRefund> indexConfig)
