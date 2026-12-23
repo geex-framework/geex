@@ -226,12 +226,12 @@ namespace Geex.Tests.FeatureTests
             // Act & Assert - Delete using GraphQL
             var client = this.SuperAdminClient;
             var query = """
-                mutation($ids: [String!]!) {
-                    deleteOrg(ids: $ids, expectedIds: $ids)
+                mutation($id: String!, $revision: String!) {
+                    deleteOrg(targets: [{id:$id,revision:$revision}], expectedIds: [$id])
                 }
                 """;
 
-            var (responseData, responseString) = await client.PostGqlRequest(query, new { ids = new List<string>() { orgId } });
+            var (responseData, responseString) = await client.PostGqlRequest(query, new { id = orgId, revision = await client.ReadIdentityRevision("orgs", orgId) });
 
             bool deleteResult = (bool)responseData["data"]["deleteOrg"];
             deleteResult.ShouldBeTrue();

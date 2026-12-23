@@ -385,13 +385,12 @@ namespace Geex.Tests.FeatureTests
             }
 
             var query = """
-                mutation($id: String!) {
-                    deleteUser(ids: [$id])
+                mutation($id: String!, $revision: String!) {
+                    deleteUser(targets: [{ id: $id, revision: $revision }])
                 }
                 """;
 
-            // Act
-            var (responseData, responseString) = await client.PostGqlRequest(query, new { id = userId });
+            var (responseData, responseString) = await client.PostGqlRequest(query, new { id = userId, revision = await client.ReadIdentityRevision("users", userId) });
 
             // Assert
             bool deleteResult = (bool)responseData["data"]["deleteUser"];

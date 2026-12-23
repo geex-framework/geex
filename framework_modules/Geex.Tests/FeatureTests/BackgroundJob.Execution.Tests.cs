@@ -190,6 +190,52 @@ public class BackgroundJobExecutionTests(TestApplicationFactory factory) : Tests
         }
     }
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task RevisionNoticeFollowsCommitAndCoalescesChanges(bool commit)
+    {
+        using var timeout = new CancellationTokenSource(Timeout);
+        var work = ScopedService.GetRequiredService<IUnitOfWork>();
+        var tenant = "changes-" + ObjectId.GenerateNewId();
+        using var selected = ScopedService.GetRequiredService<ICurrentTenant>().Change(tenant);
+        var topic = "OnDataChange:" + tenant;
+        var receiver = ScopedService.GetRequiredService<ITopicEventReceiver>();
+        var sender = ScopedService.GetRequiredService<ITopicEventSender>();
+        await using var stream = await receiver.SubscribeAsync<ClientNotifyEnvelope>(topic, timeout.Token);
+        await using var events = stream.ReadEventsAsync().GetAsyncEnumerator(timeout.Token);
+        _ = work.StartExplicitTransaction();
+        var message = work.Attach(new Message("initial", MessageSeverityType.Info));
+        await work.SaveChanges();
+        message.Title = "updated";
+        await work.SaveChanges();
+        await Drain(false);
+        if (commit) await work.CommitExplicitTransaction();
+        else await work.DbContext.AbortTransactionAsync();
+        await Drain(commit);
+        if (!commit) return;
+        await work.SaveChanges();
+        await Drain(false);
+        await message.DeleteAsync();
+        await work.SaveChanges();
+        await Drain(true);
+
+        async Task Drain(bool changed)
+        {
+            var marker = Guid.NewGuid().ToString();
+            await sender.SendAsync(topic, new ClientNotifyEnvelope { Kind = "test", Value = marker }, timeout.Token);
+            if (changed)
+            {
+                (await events.MoveNextAsync()).ShouldBeTrue();
+                events.Current.Kind.ShouldBe(nameof(DataChangeClientNotify));
+                events.Current.EventId.ShouldNotBeNullOrWhiteSpace();
+                events.Current.Value.ShouldBe(nameof(Message));
+            }
+            (await events.MoveNextAsync()).ShouldBeTrue();
+            events.Current.Value.ShouldBe(marker);
+        }
+    }
+
     [Fact]
     public async Task EmptyRecipientListDoesNotBroadcastMessage()
     {
@@ -274,7 +320,7 @@ public class BackgroundJobExecutionTests(TestApplicationFactory factory) : Tests
         _ = work.StartExplicitTransaction();
         await work.Request(new SendNotificationMessageRequest { MessageId = message.Id, Revision = message.Revision, ToUserIds = [removed, retained] });
         if (saveBeforeRevoke) await work.SaveChanges();
-        await work.Request(new DeleteMessageDistributionsRequest { MessageId = message.Id, UserIds = [removed] });
+        await work.Request(new DeleteMessageDistributionsRequest { Revision = message.Revision, MessageId = message.Id, UserIds = [removed] });
         await work.SaveChanges();
         await work.CommitExplicitTransaction();
 
@@ -374,9 +420,13 @@ public class BackgroundJobExecutionTests(TestApplicationFactory factory) : Tests
 
         ReadSaved().ShouldBe((true, true, true));
         work.DbContext.SupportTransaction = supportsTransaction;
-        if (deleteMessage && !supportsTransaction)
+        if (!supportsTransaction)
         {
-            await Should.ThrowAsync<InvalidOperationException>(() => work.Request(new DeleteMessageRequest(message.Id, message.Revision)));
+            if (deleteMessage)
+                await Should.ThrowAsync<InvalidOperationException>(() => work.Request(new DeleteMessageRequest(message.Id, message.Revision)));
+            else
+                await Should.ThrowAsync<InvalidOperationException>(() => work.Request(
+                    new DeleteMessageDistributionsRequest { Revision = message.Revision, MessageId = message.Id, UserIds = [recipient] }));
             if (commit) await work.SaveChanges();
             ReadSaved().ShouldBe((true, true, true));
             return;
@@ -384,7 +434,7 @@ public class BackgroundJobExecutionTests(TestApplicationFactory factory) : Tests
         if (deleteMessage)
             (await work.Request(new DeleteMessageRequest(message.Id, message.Revision))).ShouldBeTrue();
         else
-            await work.Request(new DeleteMessageDistributionsRequest { MessageId = message.Id, UserIds = [recipient] });
+            await work.Request(new DeleteMessageDistributionsRequest { Revision = message.Revision, MessageId = message.Id, UserIds = [recipient] });
         var before = ReadSaved();
         if (commit) await work.SaveChanges();
         else if (work.DbContext.Session.IsInTransaction) await work.DbContext.AbortTransactionAsync();

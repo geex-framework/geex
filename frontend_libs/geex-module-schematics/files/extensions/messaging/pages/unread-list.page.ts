@@ -85,8 +85,7 @@ export class MessagingUnreadListPage implements OnInit {
     if (!userId) {
       return;
     }
-    if (!(await this.mutation.run(() => geex.messaging.markMessagesRead(receipts, userId), ok => ok === true))) return;
+    if (!await geex.messaging.acknowledge(this.mutation, receipts, userId, () => this.selection.clear())) return;
     this.message.success(this.I18N.Messaging.markReadSuccess);
-    this.selection.clear();
   }
 }

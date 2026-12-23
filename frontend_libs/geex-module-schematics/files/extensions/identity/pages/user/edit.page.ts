@@ -286,12 +286,38 @@ export class UserEditPage extends RoutedEditComponent<{ id?: string }, UserDetai
     return this.can(AppPermission.identity_query_users) && this.can(AppPermission.identity_mutation_editUser);
   }
 
-  private async refreshAssignments(form: GeexTypedFormGroup<UserFields>): Promise<false> {
+  protected override readonly changeTypes = ["User"];
+
+  protected override async checkDataChange(active = () => true): Promise<void> {
+    const params = this.params(), form = this.entityForm, item = this.entity;
+    if (!item?.id || !form || this.editConflict.has(form)) return;
+    const latest = await this.readForm(params, true);
+    if (!active() || this.saving || this.mutation.pending() || this.entity !== item || form !== this.entityForm ||
+        params !== this.params() || latest?.entity?.revision === item.revision) return;
+    if (latest?.entity && !form.dirty) this.applyForm(params, latest);
+    else await this.refreshAssignments(form, true);
+  }
+
+  private async refreshAssignments(form: GeexTypedFormGroup<UserFields>, compare = false): Promise<false> {
     const params = this.params();
     const current = () => form === this.entityForm && params === this.params();
     return this.editConflict.reject(form, {
       current,
       confirm: () => this.mutation.confirmRefresh(),
+      review: compare ? async state => {
+        const latest = state.entity;
+        const baseline = this.entity;
+        if (!latest || latest.id !== baseline?.id) return "keep";
+        const draft = form.controls.fields.value;
+        const labels = this.fieldText();
+        // Account credentials and access lists do not belong in the comparison.
+        const fields = ["email", "phoneNumber", "isEnable", "deactivationDate"] as const;
+        return this.mutation.reviewChanges(fields.flatMap(key => {
+          const changed = (draft[key] ?? null) !== (baseline[key] ?? null);
+          if (!changed && latest[key] === baseline[key]) return [];
+          return [{ label: labels[key].title, baseline: baseline[key], latest: latest[key], draft: draft[key], changed }];
+        }), false);
+      } : undefined,
       read: async () => {
         try {
           await geex.identity.init(true);
@@ -308,7 +334,8 @@ export class UserEditPage extends RoutedEditComponent<{ id?: string }, UserDetai
   private async rejected(form: GeexTypedFormGroup<UserFields>, submitted: UserForm): Promise<false> {
     if (form !== this.entityForm) return false;
     const conflict = this.mutation.conflict;
-    if (conflict?.reason === "SelectionChanged" || conflict?.reason === "RevisionChanged") return this.refreshAssignments(form);
+    if (conflict?.reason === "SelectionChanged" || conflict?.reason === "RevisionChanged")
+      return this.refreshAssignments(form, conflict.reason === "RevisionChanged");
     const field = conflict?.field;
     if (conflict?.reason === "DuplicateValue" && (field === "email" || field === "phoneNumber" || field === "username")) {
       const property = this.sf?.getProperty("/" + field);
@@ -348,7 +375,7 @@ export class UserEditPage extends RoutedEditComponent<{ id?: string }, UserDetai
       }
       if (this.entity?.id !== id) return false;
       const revision = await this.revisionForEdit(this.entity, async () => (await this.readForm(this.params(), true))?.entity,
-        () => this.refreshAssignments(form));
+        () => this.refreshAssignments(form, true));
       if (revision === undefined || form !== this.entityForm) return false;
       const request: EditUserRequest = { id, revision, ...fields };
       const result = await this.mutation.run(editUser, { request }, data => data.editUser?.id === id);

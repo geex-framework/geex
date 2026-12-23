@@ -13,13 +13,13 @@ import { addDays, startOfDay } from "date-fns";
 import { signal, computed, ViewEncapsulation } from "@angular/core";
 import { cloneDeep, escape, isEqual } from "lodash-es";
 
-function load(file, stubs) {
+function load(file, stubs, globals = {}) {
   const source = fs.readFileSync(new URL(file, import.meta.url), "utf8");
   const { outputText } = ts.transpileModule(source, {
     compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS, experimentalDecorators: true },
   });
   const exports = {};
-  vm.runInNewContext(outputText, { exports, Object, require: () => stubs });
+  vm.runInNewContext(outputText, { ...globals, exports, Object, require: () => stubs });
   return exports;
 }
 
@@ -1789,4 +1789,178 @@ it("skips table data when inspecting regions and distinguishes a card from its s
   assert.equal(pageRegion(target("页头.筛选栏.扩展筛选栏")), "页头.筛选栏.扩展筛选栏");
   assert.equal(pageRegion(target("页体.右侧浮动内容区域", "nz-card", ".ant-card-head-title")), "页体.右侧浮动内容区域.卡片.标题文本");
   assert.equal(pageRegion(target("页体.主要内容区域", "nz-card", ".ant-card-extra")), "页体.主要内容区域.卡片.交互区域");
+});
+
+it("cross-page select all never adopts a newer version than the one displayed or previously selected", async () => {
+  for (const selectedElsewhere of [false, true]) {
+    const list = page("list");
+    const visible = [{ id: "a", revision: "a1" }];
+    const other = [{ id: "b", revision: "b1" }];
+    list.params = signal({ pi: 1, ps: 1 });
+    await list.setPage(list.params(), { items: visible, totalCount: 2 });
+    if (selectedElsewhere) list.selection.check(other, other);
+    const latest = [{ id: "a", revision: selectedElsewhere ? "a1" : "a2" },
+      { id: "b", revision: selectedElsewhere ? "b2" : "b1" }];
+    list.loadPage = async p => ({ items: [latest[p.pi - 1]], totalCount: 2 });
+    let prompts = 0;
+    list.mutation = { confirmRefresh: async () => { prompts++; return false; } };
+    await list.selection.selectAll(visible, 2, 1);
+    assert.equal(prompts, 1);
+    assert.equal(list.data()[0].revision, "a1");
+    assert.equal(list.selection.rows().some(row => row.revision.endsWith("2")), false);
+  }
+});
+
+it("single-page select all submits the displayed revision without reading a newer one", async () => {
+  const list = page("list");
+  const row = { id: "a", revision: "seen", name: "visible" };
+  list.params = signal({ pi: 1, ps: 10 });
+  await list.setPage(list.params(), { items: [row], totalCount: 1 });
+  list.loadPage = async () => assert.fail("Unexpected new baseline");
+  list.mutation = { pending: () => false, conflicted: false };
+  await list.selection.selectAll(list.data(), 1, 10);
+  const writes = [];
+  await list.reviewedOperation(list.selectedData(), async targets => {
+    writes.push(structuredClone(targets));
+    return false;
+  });
+  assert.deepEqual(writes, [[{ id: "a", revision: "seen" }]]);
+});
+
+it("changing pages cannot resubmit a rejected off-page selection", async () => {
+  const list = page("list");
+  const a = { id: "a", revision: "a1" };
+  const b = { id: "b", revision: "b1" };
+  list.params = signal({ pi: 1, ps: 1 });
+  await list.setPage(list.params(), { items: [a], totalCount: 2 });
+  list.selection.check([a], [a]);
+  let writes = 0, accept = false;
+  list.mutation = { pending: () => false, conflicted: true, confirmRefresh: async () => accept };
+  const apply = () => list.reviewedOperation(list.selectedData(), async () => { writes++; return false; });
+  await apply();
+  list.loadSelectedPage = async () => ({ items: [{ ...a, revision: "a2" }], totalCount: 1 });
+  list.params.set({ pi: 2, ps: 1 });
+  list.loadPage = async () => ({ items: [b], totalCount: 2 });
+  await list.setPage(list.params(), await list.loadPage());
+  assert.equal(list.selectedData()[0].revision, "a1");
+  accept = true;
+  await apply();
+  assert.equal(writes, 1);
+  assert.equal(list.selectedData().length, 0);
+});
+
+it("one review owns the draft, a deferred decision does not grant a write and explicit approval uses exactly the compared version", async () => {
+  const editor = page("edit");
+  const initial = { id: "a", name: "old", note: "before", revision: "one" };
+  let server = { ...initial, name: "remote", note: "other change", revision: "two" };
+  const apply = value => {
+    editor.entity = value;
+    editor.bindForm(changes.withChanges(new FormGroup({ name: new FormControl(value.name), note: new FormControl(value.note) })));
+  };
+  apply(initial);
+  const draft = editor.entityForm;
+  draft.controls.name.setValue("mine");
+  draft.markAsDirty();
+  let prompts = 0, choice = "keep";
+  editor.editReview = { labels: () => ({ name: "Name", note: "Note" }), allow: () => true,
+    read: async () => server, apply };
+  editor.mutation = { pending: () => false, reviewChanges: async (rows, allowed) => {
+    prompts++;
+    assert.equal(allowed, true);
+    assert.deepEqual(Array.from(rows, r => r.label), ["Name", "Note"]);
+    assert.equal(rows[0].draft, "mine");
+    assert.equal(rows[0].latest, "remote");
+    assert.equal(rows[1].changed, false);
+    return choice;
+  } };
+  await Promise.all([editor.checkDataChange(), editor.checkDataChange()]);
+  await editor.checkDataChange();
+  assert.equal(prompts, 1);
+  assert.equal(editor.editConflict.has(draft), true);
+  assert.equal(editor.entity.revision, "one");
+  choice = "overwrite";
+  await editor.editConflict.retry(draft);
+  assert.equal(prompts, 2);
+  assert.equal(editor.entity.revision, "two");
+  assert.equal(editor.entityForm.value.note, "other change");
+  assert.equal(editor.entityForm.value.name, "mine");
+  assert.equal(editor.entityForm.dirty, true);
+  server = { ...server, revision: "three" };
+  const revision = await editor.revisionForEdit(editor.entity, editor.editReview.read, () => assert.fail());
+  assert.equal(revision, "two");
+});
+
+it("clean edits and selected lists reread unrelated events without prompting or replacing reviewed rows", async () => {
+  const list = page("list");
+  const a = { id: "a", revision: "a1" };
+  list.params = signal({ pi: 1, ps: 1 });
+  await list.setPage(list.params(), { items: [a], totalCount: 1 });
+  list.selection.check([a], [a]);
+  let prompts = 0;
+  list.mutation = { pending: () => false, confirmRefresh: async () => { prompts++; return false; } };
+  let latest = a;
+  list.loadPage = async () => ({ items: [latest], totalCount: 1 });
+  await list.checkDataChange();
+  assert.equal(prompts, 0);
+  latest = { id: "a", revision: "a2" };
+  await list.checkDataChange();
+  await list.checkDataChange();
+  assert.equal(prompts, 1);
+  assert.equal(list.selection.rows()[0].revision, "a1");
+  assert.equal(list.data()[0].revision, "a1");
+});
+
+it("queues a single active check, invalidates late results and cancels the old dialog on a session change", async () => {
+  const doc = new EventTarget();
+  const router = { events: new Subject() };
+  const dialogs = { openModals: [], afterAllClose: new Subject() };
+  const timers = new Set();
+  const flush = async () => {
+    assert.equal(timers.size, 1);
+    const [fn] = timers;
+    timers.delete(fn);
+    await fn();
+  };
+  const { GeexDataChanges } = load("../../data-changes.ts", {
+    Subject, Injectable: () => type => type, NavigationEnd, Router: router, NzModalService: dialogs, inject: token => token,
+  }, { document: doc, setTimeout: fn => { timers.add(fn); return fn; }, clearTimeout: fn => timers.delete(fn) });
+  const changes = new GeexDataChanges();
+  let active = false, busy = true, checked = 0, cancelled = 0, current;
+  const stop = changes.watch({ onDestroy: () => () => {} }, {
+    types: ["TodoItem"], active: () => active, busy: () => busy,
+    check: async valid => { checked++; current = valid; },
+  });
+  changes.notify("Other", "other");
+  changes.notify("TodoItem", "first");
+  changes.notify("TodoItem", "first");
+  assert.equal(timers.size, 0);
+  active = true;
+  router.events.next(new NavigationEnd(1, "/", "/"));
+  await flush();
+  busy = false;
+  dialogs.openModals.push({});
+  await flush();
+  assert.equal(checked, 0);
+  dialogs.openModals.pop();
+  dialogs.afterAllClose.next();
+  changes.notify("TodoItem", "second");
+  await flush();
+  assert.equal(checked, 1);
+  changes.notify("TodoItem", "second");
+  assert.equal(timers.size, 0);
+  const finish = changes.beginReview(() => cancelled++);
+  assert.equal(changes.beginReview(() => cancelled++), undefined);
+  assert.equal(current(), true);
+  changes.reset();
+  assert.equal(current(), false);
+  assert.equal(cancelled, 1);
+  assert.equal(finish(), false);
+  const next = changes.beginReview(() => cancelled++);
+  assert.equal(next(), true);
+  changes.notify();
+  await flush();
+  assert.equal(checked, 2);
+  stop();
+  changes.notify();
+  assert.equal(timers.size, 0);
 });

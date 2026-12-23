@@ -66,9 +66,9 @@ namespace Geex.Extensions.Identity.Core.Handlers
             cancellationToken.ThrowIfCancellationRequested();
             if (Uow.DbContext.SupportTransaction && !Uow.DbContext.Session.IsInTransaction)
                 Uow.DbContext.Session.StartTransaction();
-            var scope = PrepareDeletion(Uow, request.Ids);
+            var scope = Org.LoadTrees(Uow, Uow.LoadReviewed<Org>(request.Targets).ToList());
             if (!scope.Select(org => org.Id).ToHashSet().SetEquals(request.ExpectedIds))
-                throw new BusinessException(GeexExceptionType.Conflict, message: "组织删除范围已变化, 请刷新后重新确认.");
+                throw new WriteConflictException(WriteConflictReason.SelectionChanged, "组织删除范围已变化, 请刷新后重新确认.");
             await Org.DeleteTreesAsync(scope, cancellationToken);
             return true;
         }

@@ -24,6 +24,11 @@ using MongoDB.Entities.Core.Comparers;
 
 namespace Geex.Storage
 {
+    public interface IRevisionChangePublisher
+    {
+        void Enlist(DbContext work, IRevisioned entity);
+    }
+
     public class GeexDbContext : DbContext, IUnitOfWork
     {
         static GeexDbContext()
@@ -188,6 +193,9 @@ namespace Geex.Storage
             }
         }
 
+        internal override void RevisionWritten(IRevisioned entity)
+            => ServiceProvider.GetService<IRevisionChangePublisher>()?.Enlist(this, entity);
+
         internal override async Task PersistDeferredDeletesAsync(CancellationToken cancellation)
         {
             foreach (var pending in _deferredDeletes) await pending.Delete(cancellation);
@@ -221,7 +229,11 @@ namespace Geex.Storage
 
             if (!Session.IsInTransaction) Session.StartTransaction();
             var result = await base.DeleteTrackedAsync(entity, cancellation);
-            if (result > 0) DomainEvents.Enqueue(new EntityDeletedEvent<T>(entity.Id));
+            if (result > 0)
+            {
+                if (entity is IRevisioned revisioned) RevisionWritten(revisioned);
+                DomainEvents.Enqueue(new EntityDeletedEvent<T>(entity.Id));
+            }
             return result;
         }
 

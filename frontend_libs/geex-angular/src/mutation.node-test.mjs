@@ -27,7 +27,13 @@ const javascript = ts.transpileModule(source, {
   compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS },
 }).outputText;
 
-function setup() {
+const coordinator = {};
+const changeSource = fs.readFileSync(new URL("./data-changes.ts", import.meta.url), "utf8");
+vm.runInNewContext(ts.transpileModule(changeSource, {
+  compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022, experimentalDecorators: true },
+}).outputText, { exports: coordinator, require: () => ({ Subject, inject: token => token, Injectable: () => type => type }) });
+
+function setup(shared = new coordinator.GeexDataChanges()) {
   const calls = [];
   const messages = [];
   const apollo = {
@@ -57,10 +63,12 @@ function setup() {
     },
   };
   const modules = {
+    "./change-review.component": { ChangeReviewComponent: class {} },
     "./delon/base/form-modal": forms,
     "./extensions/form-changes": changes,
     "./delon/tokens": { GEEX_I18N: dict.geexI18nPacks["zh-cn"] },
-    "@angular/core": { inject: service => service, signal },
+    "./data-changes": coordinator,
+    "@angular/core": { inject: service => service, signal, Injector: { get: () => shared } },
     "@apollo/client": { ServerError },
     "apollo-angular": { Apollo: apollo },
     "ng-zorro-antd/message": { NzMessageService: { warning: s => messages.push(s), error: s => messages.push(s) } },
@@ -339,4 +347,37 @@ describe("enterprise form submissions", () => {
     await modal.close(true);
     assert.equal(await failed, false);
   });
+});
+
+it("puts the diff and both recovery choices in one modal and never treats closing as consent", async () => {
+  const { action, modal } = setup();
+  const rows = [{ label: "Name", baseline: "old", latest: "theirs", draft: "mine", changed: true }];
+  const first = action.reviewChanges(rows, true);
+  assert.equal(modal.options.nzData.rows, rows);
+  assert.equal(modal.options.nzFooter.length, 3);
+  assert.equal(await action.reviewChanges(rows, true), "keep");
+  modal.afterClose.complete();
+  assert.equal(await first, "keep");
+  const second = action.reviewChanges(rows, true);
+  modal.close = result => modal.afterClose.next(result);
+  modal.options.nzFooter[2].onClick();
+  assert.equal(await second, "overwrite");
+  const sensitive = action.reviewChanges(rows, false);
+  assert.equal(modal.options.nzFooter.length, 2);
+  modal.afterClose.next("overwrite");
+  assert.equal(await sensitive, "keep");
+});
+
+it("shares the active comparison with no other action and invalidates it when the session changes", async () => {
+  const shared = new coordinator.GeexDataChanges();
+  const a = setup(shared);
+  const b = setup(shared);
+  const first = a.action.reviewChanges([], true);
+  assert.equal(await b.action.reviewChanges([], true), "keep");
+  assert.equal(b.modal.options, undefined);
+  shared.reset();
+  assert.equal(await first, "keep");
+  const next = b.action.reviewChanges([], true);
+  b.modal.afterClose.next("refresh");
+  assert.equal(await next, "refresh");
 });

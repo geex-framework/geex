@@ -11,7 +11,7 @@ export type userListsVariables = Types.Exact<{
 }>;
 
 
-export type userListsResult = { __typename?: 'Query', users?: { __typename?: 'UsersCollectionSegment', totalCount: number, items?: Array<{ __typename?: 'User', tenantCode?: string | null, deactivationDate?: string | null, createdOn: any, orgCodes: Array<string>, id: string, username: string, nickname?: string | null, phoneNumber?: string | null, email?: string | null, isEnable: boolean, roleNames: Array<string>, roleIds: Array<string> } | null> | null, pageInfo: { __typename?: 'CollectionSegmentInfo', hasPreviousPage: boolean, hasNextPage: boolean } } | null };
+export type userListsResult = { __typename?: 'Query', users?: { __typename?: 'UsersCollectionSegment', totalCount: number, items?: Array<{ __typename?: 'User', revision: string, tenantCode?: string | null, deactivationDate?: string | null, createdOn: any, orgCodes: Array<string>, id: string, username: string, nickname?: string | null, phoneNumber?: string | null, email?: string | null, isEnable: boolean, roleNames: Array<string>, roleIds: Array<string> } | null> | null, pageInfo: { __typename?: 'CollectionSegmentInfo', hasPreviousPage: boolean, hasNextPage: boolean } } | null };
 
 export type userByIdVariables = Types.Exact<{
   id?: Types.InputMaybe<Types.Scalars['String']['input']>;
@@ -54,15 +54,15 @@ export type changePasswordVariables = Types.Exact<{
 export type changePasswordResult = { __typename?: 'Mutation', changePassword: boolean };
 
 export type deleteUserVariables = Types.Exact<{
-  ids: Array<Types.Scalars['String']['input']> | Types.Scalars['String']['input'];
+  targets: Array<Types.RevisionTargetInput> | Types.RevisionTargetInput;
 }>;
 
 
-export type deleteUserResult = { __typename?: 'Mutation', deleteUser?: boolean | null };
+export type deleteUserResult = { __typename?: 'Mutation', deleteUser: boolean };
 
 export type UserBrief = { __typename?: 'User', id: string, username: string, nickname?: string | null, phoneNumber?: string | null, email?: string | null, isEnable: boolean, roleNames: Array<string>, roleIds: Array<string> };
 
-export type UserList = { __typename?: 'User', tenantCode?: string | null, deactivationDate?: string | null, createdOn: any, orgCodes: Array<string>, id: string, username: string, nickname?: string | null, phoneNumber?: string | null, email?: string | null, isEnable: boolean, roleNames: Array<string>, roleIds: Array<string> };
+export type UserList = { __typename?: 'User', revision: string, tenantCode?: string | null, deactivationDate?: string | null, createdOn: any, orgCodes: Array<string>, id: string, username: string, nickname?: string | null, phoneNumber?: string | null, email?: string | null, isEnable: boolean, roleNames: Array<string>, roleIds: Array<string> };
 
 export type UserMinimal = { __typename?: 'User', id: string, isEnable: boolean, orgCodes: Array<string>, username: string, nickname?: string | null };
 
@@ -133,6 +133,7 @@ export const UserBrief = gql`
     ` as unknown as DocumentNode<UserBrief, unknown>;
 export const UserList = gql`
     fragment UserList on User {
+  revision
   ...UserBrief
   tenantCode
   deactivationDate
@@ -225,8 +226,8 @@ export const changePassword = gql`
 }
     ` as unknown as DocumentNode<changePasswordResult, changePasswordVariables>;
 export const deleteUser = gql`
-    mutation deleteUser($ids: [String!]!) {
-  deleteUser(ids: $ids)
+    mutation deleteUser($targets: [RevisionTargetInput!]!) {
+  deleteUser(targets: $targets)
 }
     ` as unknown as DocumentNode<deleteUserResult, deleteUserVariables>;
 export const changeOrganizationMembers = gql`

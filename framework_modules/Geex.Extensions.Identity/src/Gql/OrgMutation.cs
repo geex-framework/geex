@@ -36,8 +36,8 @@ namespace Geex.Extensions.Identity.Gql
 
         public async Task<bool> MoveOrg(MoveOrgRequest request) => await _uow.Request(request);
 
-        public async Task<bool> DeleteOrg(string[] ids, string[] expectedIds)
-            => await _uow.Request(new DeleteOrgRequest(ids, expectedIds));
+        public async Task<bool> DeleteOrg(RevisionTarget[] targets, string[] expectedIds)
+            => await _uow.Request(new DeleteOrgRequest(targets, expectedIds));
 
         public async Task<IEnumerable<IOrg>> ImportOrg(ImportOrgRequest request) => await _uow.Request(request);
 

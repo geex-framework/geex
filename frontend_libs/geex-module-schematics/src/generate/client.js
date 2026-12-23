@@ -124,6 +124,7 @@ type Params = ListPageParams<${E}Brief> & Query${E}Request;
   templateUrl: "./list.page.html",
 })
 export class ${E}ListPage extends RoutedListComponent<Params, ${E}Brief> {
+  protected override readonly changeTypes = ["${E}"];
   get labels() { return this.I18N.${M}; }
   readonly createPermission = ${permissions.create};
   override routeParamsMappings: RouteParamsMappings<Params> = {
@@ -204,8 +205,16 @@ ${section("editable", edit.map(f => `${f.key}: ${normalize(f)},`), "    ")}
 
 @Component({ standalone: true, imports: [SharedModule, EditLoadErrorComponent, EditPageLayoutComponent], templateUrl: "./edit.page.html" })
 export class ${E}EditPage extends RoutedEditComponent<Params, ${E}Detail, FormValue> {
+  protected override readonly changeTypes = ["${E}"];
   get labels() { return this.I18N.${M}; }
   override routeParamsMappings: RouteParamsMappings<Params> = { id: { position: "pathParams" } };
+
+  protected override readonly editReview = {
+    read: (id: string) => this.readCommitted(id),
+    apply: (item: ${E}Detail) => this.showRecord(item),
+    labels: () => this.labels.fields,
+    allow: () => this.canEditRecord,
+  };
 
   protected get canEditRecord(): boolean {
     return this.can(${permissions.read}) && this.can(${permissions.edit});

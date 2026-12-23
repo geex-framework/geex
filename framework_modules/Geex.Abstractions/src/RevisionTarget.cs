@@ -43,7 +43,6 @@ public static class ReviewedRevisionExtensions
             throw new BusinessException(GeexExceptionType.ValidationFailed, message: "请选择要办理的记录.");
         var ids = targets.Select(x => x.Id).Distinct().ToArray();
         var entities = work.Query<T>().Where(x => ids.Contains(x.Id)).ToArray();
-        if (entities.Length != ids.Length) throw new BusinessException(GeexExceptionType.NotFound);
         entities.RequireRevisions(targets);
         return entities;
     }
@@ -52,6 +51,9 @@ public static class ReviewedRevisionExtensions
         CancellationToken cancellation = default) where T : class, IRevisioned
     {
         cancellation.ThrowIfCancellationRequested();
+        if (!work.DbContext.SupportTransaction)
+            throw new System.InvalidOperationException("Deleting reviewed entities requires a transaction.");
+        if (!work.DbContext.Session.IsInTransaction) work.DbContext.Session.StartTransaction();
         var entities = work.LoadReviewed<T>(targets);
         await work.DbContext.DeleteAsync<T>(entities, cancellation);
         return true;

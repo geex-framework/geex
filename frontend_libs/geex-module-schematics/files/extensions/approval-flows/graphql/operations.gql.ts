@@ -56,11 +56,11 @@ export type editApprovalFlowTemplateVariables = Types.Exact<{
 export type editApprovalFlowTemplateResult = { __typename?: 'Mutation', editApprovalFlowTemplate: { __typename?: 'ApprovalFlowTemplate', id: string, revision: string, name: string, description: string, orgCode?: string | null, createdOn: any, modifiedOn: any, tags: Array<string>, formFields: Array<{ __typename?: 'ApprovalFlowFormField', key: string, name: string, type: Types.ApprovalFormFieldType, required: boolean, allowEdit: boolean, options: Array<string> }>, nodes: Array<{ __typename?: 'ApprovalFlowNodeTemplate', id: string, name: string, index: number, auditRole: string, auditUserId?: string | null, description?: string | null, carbonCopyUserIds: Array<string>, formFields: Array<{ __typename?: 'ApprovalFormField', key: string, name: string, type: Types.ApprovalFormFieldType, required: boolean, options: Array<string> }> }> } };
 
 export type deleteApprovalFlowTemplateVariables = Types.Exact<{
-  ids: Array<Types.Scalars['String']['input']> | Types.Scalars['String']['input'];
+  targets: Array<Types.RevisionTargetInput> | Types.RevisionTargetInput;
 }>;
 
 
-export type deleteApprovalFlowTemplateResult = { __typename?: 'Mutation', deleteApprovalFlowTemplate?: boolean | null };
+export type deleteApprovalFlowTemplateResult = { __typename?: 'Mutation', deleteApprovalFlowTemplate: boolean };
 
 export type approvalFlowByIdVariables = Types.Exact<{
   id: Types.Scalars['String']['input'];
@@ -435,8 +435,8 @@ export const editApprovalFlowTemplate = gql`
 }
     ${ApprovalFlowTemplateDetail}` as unknown as DocumentNode<editApprovalFlowTemplateResult, editApprovalFlowTemplateVariables>;
 export const deleteApprovalFlowTemplate = gql`
-    mutation deleteApprovalFlowTemplate($ids: [String!]!) {
-  deleteApprovalFlowTemplate(ids: $ids)
+    mutation deleteApprovalFlowTemplate($targets: [RevisionTargetInput!]!) {
+  deleteApprovalFlowTemplate(targets: $targets)
 }
     ` as unknown as DocumentNode<deleteApprovalFlowTemplateResult, deleteApprovalFlowTemplateVariables>;
 export const approvalFlowById = gql`

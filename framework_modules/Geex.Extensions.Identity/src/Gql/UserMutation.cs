@@ -11,8 +11,10 @@ using HotChocolate.Types;
 
 namespace Geex.Extensions.Identity.Gql
 {
-    public sealed class UserMutation : MutationExtension<UserMutation>, IHasDeleteMutation<User>
+    public sealed class UserMutation : MutationExtension<UserMutation>
     {
+        public Task<bool> DeleteUser(RevisionTarget[] targets) => _uow.DeleteReviewedAsync<User>(targets);
+
         protected override void Configure(IObjectTypeDescriptor<UserMutation> descriptor)
         {
             base.Configure(descriptor);

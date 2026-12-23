@@ -3,8 +3,9 @@ import { signal } from "@angular/core";
 interface EditRecovery<T> {
   current(): boolean;
   confirm(): Promise<boolean>;
+  review?(value: NonNullable<T>): Promise<"keep" | "refresh" | "overwrite">;
   read(): Promise<T | null | undefined>;
-  apply(value: NonNullable<T>): void;
+  apply(value: NonNullable<T>, overwrite: boolean): void;
 }
 
 /** The failed baseline belongs to one editor instance, not to every mutation on the page. */
@@ -22,12 +23,12 @@ export class GeexEditConflict {
   }
 
   reject<T>(target: object, action: EditRecovery<T>): Promise<false> {
-    if (!action.current()) return Promise.resolve(false);
+    if (!action.current() || this.has(target)) return Promise.resolve(false);
     const pending = {
       target,
       recover: async () => {
         const current = () => this.rejected() === pending && action.current();
-        if (!current() || !await action.confirm() || !current()) return;
+        if (!current() || (!action.review && !await action.confirm()) || !current()) return;
         let value: T | null | undefined;
         try {
           value = await action.read();
@@ -36,7 +37,9 @@ export class GeexEditConflict {
           return;
         }
         if (value == null || !current()) return;
-        action.apply(value);
+        const decision = action.review ? await action.review(value) : "refresh";
+        if (decision === "keep" || !current()) return;
+        action.apply(value, decision === "overwrite");
         if (this.rejected() === pending) this.reset();
       },
     };

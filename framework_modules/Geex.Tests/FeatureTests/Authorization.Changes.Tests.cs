@@ -460,7 +460,7 @@ public class AuthorizationChangesTests(TestApplicationFactory factory) : TestsBa
         using var admin = SuperAdminClient;
         var revision = await admin.ReadIdentityRevision("roles", id);
         var mutation = patch == "delete"
-            ? $$"""mutation { deleteRole(ids: ["{{ordinary}}", "{{id}}"]) }"""
+            ? $$"""mutation { deleteRole(targets: [{id:"{{ordinary}}",revision:"{{await admin.ReadIdentityRevision("roles", ordinary)}}"}, {id:"{{id}}",revision:"{{revision}}"}]) }"""
             : $$"""mutation { updateRole(request: {id: "{{id}}", revision: "{{revision}}", {{patch}} }) { id } }""";
         var (result, _) = await admin.PostGqlRequest(mutation, ignoreError: true);
         using var read = RootService.CreateScope();
@@ -554,13 +554,13 @@ public class AuthorizationChangesTests(TestApplicationFactory factory) : TestsBa
             (result["data"]?["target"]).ShouldBeNull(selection);
         }
 
-        await Denied($$"""deleteUser(ids: ["{{userId}}"])""");
-        await Denied($$"""deleteRole(ids: ["{{roleId}}"])""");
-        await Denied("""deleteOrg(ids: ["org"], expectedIds: ["org"])""");
+        await Denied($$"""deleteUser(targets: [{id: "{{userId}}", revision: "old"}])""");
+        await Denied($$"""deleteRole(targets: [{id: "{{roleId}}", revision: "old"}])""");
+        await Denied("""deleteOrg(targets: [{id: "org", revision: "old"}], expectedIds: ["org"])""");
         await Denied("""updateOrg(request: { id: "org", revision: "old", name: "changed" }) { id }""");
         await Denied($$"""updateRole(request: { id: "{{roleId}}", revision: "old", name: "changed" }) { id }""");
-        await Denied($$"""assignRoles(request: { roles: ["admin"], userIds: ["{{userId}}"] })""");
-        await Denied($$"""assignOrgs(request: { userOrgsMap: [{ userId: "{{userId}}", organizations: [{ id: "original", code: "root" }] }] })""");
+        await Denied($$"""assignRoles(request: { roles: ["admin"], targets: [{id: "{{userId}}", revision: "old"}] })""");
+        await Denied($$"""assignOrgs(request: { userOrgsMap: [{ userId: "{{userId}}", revision: "old", organizations: [{ id: "original", code: "root" }] }] })""");
         await Denied($$"""copyRole(request: { fromRoleCode: "{{username}}", toRoleCode: "copied" }) { id }""");
         await Denied($$"""setRoleDefault(request: { roleId: "{{roleId}}", revision: "old", defaultRoleRevision: "old" })""");
         await Denied($$"""resetUserPassword(request: { userId: "{{userId}}", password: "denied" }) { id }""");
@@ -721,9 +721,16 @@ public class AuthorizationChangesTests(TestApplicationFactory factory) : TestsBa
 
         if (roles) await Authorize(first, "Role", QueryUsers);
         using var client = SuperAdminClient;
-        var deletion = roles ? "deleteRole(ids: $ids)" : "deleteOrg(ids: $ids, expectedIds: $ids)";
-        var (result, _) = await client.PostGqlRequest($"mutation($ids: [String!]!) {{ {deletion} }}",
-            new { ids = new[] { first, second } }, ignoreError: true);
+        var kind = roles ? "roles" : "orgs";
+        var targets = new[]
+        {
+            new { id = first, revision = await client.ReadIdentityRevision(kind, first) },
+            new { id = second, revision = await client.ReadIdentityRevision(kind, second) }
+        };
+        var deletion = roles ? "mutation($targets:[RevisionTargetInput!]!) { deleteRole(targets:$targets) }"
+            : "mutation($targets:[RevisionTargetInput!]!, $ids:[String!]!) { deleteOrg(targets:$targets, expectedIds:$ids) }";
+        var (result, _) = await client.PostGqlRequest(deletion,
+            new { targets, ids = new[] { first, second } }, ignoreError: true);
         ErrorCode(result).ShouldBe("VALIDATION_ERROR");
         using var check = RootService.CreateScope();
         var saved = check.ServiceProvider.GetRequiredService<IUnitOfWork>();
@@ -753,18 +760,66 @@ public class AuthorizationChangesTests(TestApplicationFactory factory) : TestsBa
         (result["data"]?["changePassword"]).ShouldBeNull();
     }
 
+    [Theory]
+    [InlineData("deleteUser")]
+    [InlineData("deleteRole")]
+    [InlineData("deleteOrg")]
+    [InlineData("assignRoles")]
+    [InlineData("assignOrgs")]
+    public async Task StaleIdentityReviewRejectsWholeCommand(string action)
+    {
+        var key = "review" + ObjectId.GenerateNewId();
+        using var seed = RootService.CreateScope();
+        var work = seed.ServiceProvider.GetRequiredService<IUnitOfWork>();
+        var role = work.Attach(new Role(key));
+        var org = work.Attach(new Org(key, key));
+        var user = work.Create(new CreateUserRequest { Username = key, Password = "Member-1!" });
+        var other = work.Create(new CreateUserRequest { Username = key + "b", Password = "Member-1!" });
+        await work.SaveChanges();
+        using var client = SuperAdminClient;
+        var id = action == "deleteRole" ? role.Id : action == "deleteOrg" ? org.Id : user.Id;
+        var reviewed = action == "deleteRole" ? role.Revision : action == "deleteOrg" ? org.Revision : user.Revision;
+        var edit = action switch
+        {
+            "deleteRole" => """updateRole(request:{id:$id,revision:$revision,name:"Updated"})""",
+            "deleteOrg" => """updateOrg(request:{id:$id,revision:$revision,name:"Updated"})""",
+            "assignRoles" => $$"""editUser(request:{id:$id,revision:$revision,roleIds:["{{role.Id}}"]})""",
+            "assignOrgs" => $$"""editUser(request:{id:$id,revision:$revision,organizations:[{id:"{{org.Id}}",code:"{{key}}"}]})""",
+            _ => """editUser(request:{id:$id,revision:$revision,nickname:"Updated"})"""
+        };
+        await client.PostGqlRequest($"mutation($id:String!, $revision:String!) {{ {edit} {{ id }} }}", new { id, revision = reviewed });
+        var operation = action switch
+        {
+            "deleteUser" => $$"""deleteUser(targets:[{id:"{{other.Id}}",revision:"{{other.Revision}}"},{id:"{{id}}",revision:"{{reviewed}}"}])""",
+            "deleteRole" => $$"""deleteRole(targets:[{id:"{{id}}",revision:"{{reviewed}}"}])""",
+            "deleteOrg" => $$"""deleteOrg(targets:[{id:"{{id}}",revision:"{{reviewed}}"}],expectedIds:["{{id}}"])""",
+            "assignRoles" => $$"""assignRoles(request:{targets:[{id:"{{id}}",revision:"{{reviewed}}"}],roles:[]})""",
+            _ => $$"""assignOrgs(request:{userOrgsMap:[{userId:"{{id}}",revision:"{{reviewed}}",organizations:[]}]})"""
+        };
+        var (rejected, _) = await client.PostGqlRequest($"mutation {{ {operation} }}", ignoreError: true);
+        using var check = RootService.CreateScope();
+        var saved = check.ServiceProvider.GetRequiredService<IUnitOfWork>();
+        saved.Query<Role>().Any(x => x.Id == role.Id).ShouldBeTrue();
+        saved.Query<Org>().Any(x => x.Id == org.Id).ShouldBeTrue();
+        saved.Query<User>().Count(x => x.Id == user.Id || x.Id == other.Id).ShouldBe(2);
+        var member = saved.Query<User>().Single(x => x.Id == user.Id);
+        if (action == "assignRoles") member.RoleIds.ShouldContain(role.Id);
+        if (action == "assignOrgs") member.OrgCodes.ShouldContain(key);
+        ErrorCode(rejected).ShouldBe("Conflict");
+    }
+
     [Fact]
     public async Task DeleteRoleRequiresNoMembersAndRemovesItsGrants()
     {
         var (roleId, userId, _) = await CreateMember();
         await Authorize(roleId, "Role", QueryRoles);
         using var admin = SuperAdminClient;
-        const string delete = "mutation($id: String!) { deleteRole(ids: [$id]) }";
-        var (blocked, _) = await admin.PostGqlRequest(delete, new { id = roleId }, ignoreError: true);
+        const string delete = "mutation($id: String!, $revision: String!) { deleteRole(targets: [{id:$id,revision:$revision}]) }";
+        var (blocked, _) = await admin.PostGqlRequest(delete, new { id = roleId, revision = await admin.ReadIdentityRevision("roles", roleId) }, ignoreError: true);
         blocked["errors"].ShouldNotBeNull();
         await admin.PostGqlRequest("mutation($id: String!, $revision: String!) { editUser(request: { id: $id, revision: $revision, roleIds: [] }) { id } }",
             new { id = userId, revision = await admin.ReadIdentityRevision("users", userId) });
-        var (removed, _) = await admin.PostGqlRequest(delete, new { id = roleId });
+        var (removed, _) = await admin.PostGqlRequest(delete, new { id = roleId, revision = await admin.ReadIdentityRevision("roles", roleId) });
         removed["data"]!["deleteRole"]!.GetValue<bool>().ShouldBeTrue();
         using var read = RootService.CreateScope();
         var uow = read.ServiceProvider.GetRequiredService<IUnitOfWork>();
@@ -780,15 +835,15 @@ public class AuthorizationChangesTests(TestApplicationFactory factory) : TestsBa
     [InlineData("mutation { moveOrg(request: { id: \"ID\", newParentOrgCode: \"\" }) }")]
     [InlineData("mutation { importOrg(request: { orgItems: [] }) { id } }")]
     [InlineData("query { orgDeletionScope(ids: [\"ID\"]) }")]
-    [InlineData("mutation { deleteOrg(ids: [\"ID\"], expectedIds: [\"ID\"]) }")]
+    [InlineData("mutation { deleteOrg(targets: [{id: \"ID\", revision: \"old\"}], expectedIds: [\"ID\"]) }")]
     [InlineData("mutation { updateRole(request: { id: \"ROLE\", revision: \"old\", name: \"other\" }) { id } }")]
-    [InlineData("mutation { deleteRole(ids: [\"ID\"]) }")]
+    [InlineData("mutation { deleteRole(targets: [{id: \"ID\", revision: \"old\"}]) }")]
     [InlineData("mutation { setRoleDefault(request: { roleId: \"ROLE\", revision: \"old\", defaultRoleRevision: \"old\" }) }")]
     [InlineData("mutation { copyRole(request: { fromRoleCode: \"NAME\", toRoleCode: \"target\" }) { id } }")]
-    [InlineData("mutation { assignRoles(request: { userIds: [\"ID\"], roles: [] }) }")]
-    [InlineData("mutation { assignOrgs(request: { userOrgsMap: [{ userId: \"ID\", organizations: [] }] }) }")]
+    [InlineData("mutation { assignRoles(request: { targets: [{id: \"ID\", revision: \"old\"}], roles: [] }) }")]
+    [InlineData("mutation { assignOrgs(request: { userOrgsMap: [{ userId: \"ID\", revision: \"old\", organizations: [] }] }) }")]
     [InlineData("mutation { resetUserPassword(request: { userId: \"ID\", password: \"test-1!\" }) { id } }")]
-    [InlineData("mutation { deleteUser(ids: [\"ID\"]) }")]
+    [InlineData("mutation { deleteUser(targets: [{id: \"ID\", revision: \"old\"}]) }")]
     [InlineData("mutation { importUsers(request: { rows: [] }) { createdCount } }")]
     [InlineData("query { previewUserImport(request: { rows: [] }) { errors { message } } }")]
     public async Task UngrantedIdentityOperationIsRejectedBeforeReadingOrChangingData(string operation)

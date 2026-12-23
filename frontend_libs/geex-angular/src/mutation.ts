@@ -1,4 +1,5 @@
-import { inject, signal } from "@angular/core";
+import { GeexDataChanges } from "./data-changes";
+import { DestroyRef, inject, Injector, signal } from "@angular/core";
 import type { AbstractControl } from "@angular/forms";
 import { ServerError, type OperationVariables, type TypedDocumentNode } from "@apollo/client";
 import { Apollo } from "apollo-angular";
@@ -8,6 +9,7 @@ import { type ModalOptions, NzModalService } from "ng-zorro-antd/modal";
 import { firstValueFrom } from "rxjs";
 
 import { confirmDiscard, formOptions, registerModalForm, submitModalForm } from "./delon/base/form-modal";
+import { ChangeReviewComponent, type GeexFieldChange } from "./change-review.component";
 import { GEEX_I18N } from "./delon/tokens";
 
 export { changedFields } from "./extensions/form-changes";
@@ -111,6 +113,36 @@ export class GeexMutation {
 
   private confirming = false;
   private readonly modal = inject(NzModalService);
+  private readonly injector = inject(Injector);
+
+  async reviewChanges(rows: GeexFieldChange[], allow: boolean): Promise<"keep" | "refresh" | "overwrite"> {
+    let close = () => {};
+    const finish = this.injector.get(GeexDataChanges).beginReview(() => close());
+    if (!finish) return "keep";
+    let result: "refresh" | "overwrite" | undefined;
+    let current = false;
+    try {
+      const labels = this.I18N.Geex.mutation;
+      const dialog = this.modal.create<ChangeReviewComponent, { rows: GeexFieldChange[]; allow: boolean }, "refresh" | "overwrite">({
+        nzTitle: labels.conflictTitle,
+        nzContent: ChangeReviewComponent,
+        nzData: { rows, allow },
+        nzWidth: 720,
+        nzAutofocus: null,
+        nzFooter: [
+          { label: labels.keepDraft, onClick: () => dialog.close() },
+          { label: labels.refreshData, type: "primary", onClick: () => dialog.close("refresh") },
+          ...(allow ? [{ label: labels.overwrite, danger: true, onClick: () => dialog.close("overwrite") }] : []),
+        ],
+      });
+      close = () => dialog.close();
+      result = await firstValueFrom(dialog.afterClose, { defaultValue: undefined });
+    } finally {
+      current = finish();
+    }
+    if (!current) return "keep";
+    return result === "refresh" || (allow && result === "overwrite") ? result : "keep";
+  }
 
   async confirmRefresh(content = this.I18N.Geex.mutation.conflictMessage): Promise<boolean> {
     const labels = this.I18N.Geex.mutation;
@@ -127,8 +159,9 @@ export class GeexMutation {
     return accepted;
   }
 
-  openForm({ form, submit, afterSuccess, ...options }: Pick<ModalOptions, "nzTitle" | "nzContent" | "nzOkText" | "nzCancelText"> & {
+  openForm({ form, submit, afterSuccess, watch, ...options }: Pick<ModalOptions, "nzTitle" | "nzContent" | "nzOkText" | "nzCancelText"> & {
     form?: AbstractControl;
+    watch?: { types: readonly string[]; check(current: () => boolean): Promise<void> };
     submit: () => Promise<boolean>;
     /** Navigation and list invalidation must wait until the form guard is released. */
     afterSuccess?: () => void | Promise<unknown>;
@@ -162,6 +195,13 @@ export class GeexMutation {
       confirm: () => confirmDiscard(this.modal, this.I18N.Geex.editDraft,
         typeof options.nzTitle === "string" ? options.nzTitle : this.I18N.Geex.confirm),
     });
+    if (watch) {
+      const stop = this.injector.get(GeexDataChanges).watch(this.injector.get(DestroyRef), {
+        ...watch, modal: dialog, active: () => this.modal.openModals.includes(dialog),
+        busy: () => this.pending() || dialog.getElement().inert,
+      });
+      dialog.afterClose.subscribe({ complete: stop });
+    }
     if (afterSuccess) {
       void firstValueFrom(dialog.afterClose, { defaultValue: undefined })
         .then(() => saved ? afterSuccess() : undefined)

@@ -88,6 +88,22 @@ export class MemberTransferModalComponent extends ModalComponentBase implements 
   private previewRequest?: transferOrganizationMembersVariables["request"];
 
   async ngOnInit() {
+    this.watchChanges(["Org", "User"], this.busy, async current => {
+      const members = this.members;
+      if (this.stale() || !members.length) return;
+      const ids = members.map(member => member.id);
+      const result = await this.apollo.query({
+        query: userLists, variables: { take: ids.length, filter: { id: { in: ids } } },
+        fetchPolicy: "no-cache", errorPolicy: "none",
+      }).firstValuePromise();
+      const organizations = await this.readOrganizations();
+      if (!current() || this.busy() || this.members !== members || this.stale()) return;
+      const changed = members.some(member => !result.data?.users?.items?.some(item =>
+        item.id === member.id && item.revision === member.revision));
+      const selected = this.orgs.filter(org => org.code === this.source || org.code === this.target);
+      if (changed || selected.some(org => !organizations.some(item => item.id === org.id && item.code === org.code)))
+        await this.refreshChoices();
+    });
     this.configureForm({
       title: this.labels.transfer, saveText: this.labels.confirmTransfer, saving: this.busy,
       dirty: () => false, disabled: () => this.stale() || !this.rows().length, save: () => this.submit(),

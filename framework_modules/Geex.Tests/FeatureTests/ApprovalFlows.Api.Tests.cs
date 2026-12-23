@@ -173,7 +173,7 @@ public class ApprovalFlowsApiTests : TestsBase
         pages["data"]!["approvalFlowTemplate"]!["totalCount"]!.GetValue<int>().ShouldBe(0);
         pages["data"]!["approvalFlowTemplateById"].ShouldBeNull();
         var (deleted, _) = await admin.PostGqlRequest(
-            "mutation($id: String!) { deleteApprovalFlowTemplate(ids: [$id]) }", new { id = shared.Id }, ignoreError: true);
+            "mutation($id: String!, $revision: String!) { deleteApprovalFlowTemplate(targets: [{id:$id,revision:$revision}]) }", new { id = shared.Id, revision = shared.Revision }, ignoreError: true);
         deleted["errors"].ShouldNotBeNull();
         admin.DefaultRequestHeaders.Add("__tenant", tenant);
         var (inside, _) = await admin.PostGqlRequest("""
@@ -213,17 +213,24 @@ public class ApprovalFlowsApiTests : TestsBase
         });
         await work.SaveChanges();
         using var client = SuperAdminClient;
+        var reviewed = template.Revision;
+        template.Nodes[0].Name = "另行复核";
+        await work.SaveChanges();
+        var (stale, _) = await client.PostGqlRequest(
+            "mutation($id: String!, $revision: String!) { deleteApprovalFlowTemplate(targets: [{id:$id,revision:$revision}]) }",
+            new { id = template.Id, revision = reviewed }, ignoreError: true);
+        stale["errors"]![0]!["extensions"]!["code"]!.GetValue<string>().ShouldBe("Conflict");
         var (data, _) = await client.PostGqlRequest("""
-            mutation($id: String!) {
-              deleteApprovalFlowTemplate(ids: [$id])
+            mutation($id: String!, $revision: String!) {
+              deleteApprovalFlowTemplate(targets: [{id:$id,revision:$revision}])
               createOrg(request: { code: "", name: "无效" }) { id }
             }
-            """, new { id = template.Id }, ignoreError: true);
+            """, new { id = template.Id, revision = template.Revision }, ignoreError: true);
         data["errors"]!.ToString().ShouldContain("createOrg");
         using (var read = RootService.CreateScope())
             read.ServiceProvider.GetRequiredService<IUnitOfWork>().Query<ApprovalFlowTemplate>().Any(x => x.Id == template.Id).ShouldBeTrue();
 
-        await client.PostGqlRequest("mutation($id: String!) { deleteApprovalFlowTemplate(ids: [$id]) }", new { id = template.Id });
+        await client.PostGqlRequest("mutation($id: String!, $revision: String!) { deleteApprovalFlowTemplate(targets: [{id:$id,revision:$revision}]) }", new { id = template.Id, revision = template.Revision });
         using var check = RootService.CreateScope();
         check.ServiceProvider.GetRequiredService<IUnitOfWork>().Query<ApprovalFlowTemplate>().Any(x => x.Id == template.Id).ShouldBeFalse();
     }

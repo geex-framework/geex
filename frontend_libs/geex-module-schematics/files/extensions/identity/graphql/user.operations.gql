@@ -47,8 +47,8 @@ mutation changePassword($request: ChangePasswordRequest!) {
   changePassword(request: $request)
 }
 # 删除用户
-mutation deleteUser($ids: [String!]!) {
-  deleteUser(ids: $ids)
+mutation deleteUser($targets: [RevisionTargetInput!]!) {
+  deleteUser(targets: $targets)
 }
 
 # 公共的user字段
@@ -64,6 +64,7 @@ fragment UserBrief on User {
 }
 # 用户列表
 fragment UserList on User {
+  revision
   ...UserBrief
   tenantCode
   deactivationDate

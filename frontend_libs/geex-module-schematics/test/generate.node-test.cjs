@@ -236,13 +236,14 @@ async function productEditor() {
   const params = {}, saved = { id: "1", name: "First", amount: 10, code: "A", revision: "" };
   let title, bound = 0;
   Object.assign(page, {
-    I18N: { Inventory: { createTitle: "New" }, Geex: { http: { status: { 404: "Missing", 409: "Conflict" }, unknown: "Failed" } } },
+    I18N: { Inventory: { createTitle: "New", fields: { name: "Name", amount: "Amount" } }, Geex: { http: { status: { 404: "Missing", 409: "Conflict" }, unknown: "Failed" } } },
     params: () => params, title: { set: name => title = name },
     fb: { build: controls => {
       const form = {
         controls, valid: true, updateValueAndValidity() {},
         get value() { return Object.fromEntries(Object.entries(controls).map(([key, c]) => [key, c.value])); },
-        getChanges(project) { return sandbox.changedFields(project(this.original), project(this.value)); },
+        getRawValue() { return this.value; },
+        getChanges(project = value => value) { return sandbox.changedFields(project(this.original), project(this.value)); },
       };
       form.original = form.value;
       return form;
@@ -421,7 +422,7 @@ test("a failed or conflicting read keeps the created record and form values for 
   form.controls.name.value = "Next edit";
   page.msgSrv.error = text => messages.push(text);
   page.mutation.run = async (op, { request }) => { writes.push([op, request.revision]); };
-  page.mutation.confirmRefresh = async () => { messages.push("Conflict"); return false; };
+  page.mutation.reviewChanges = async () => { messages.push("Conflict"); return "keep"; };
   const current = { ...saved, revision: "r1" };
   for (const item of [new Error("forbidden"), null, saved, { ...current, code: "B" }, { ...current, amount: 0 }]) {
     page.apollo.query = () => ({ firstValuePromise: async () => {
@@ -439,7 +440,7 @@ test("a failed or conflicting read keeps the created record and form values for 
   await saveRecord(page);
   assert.deepEqual(writes, []);
   assert.equal(page.editConflict.has(form), true);
-  page.mutation.confirmRefresh = async () => true;
+  page.mutation.reviewChanges = async () => "refresh";
   page.apollo.query = () => ({ firstValuePromise: async () => { throw Error("offline"); } });
   await saveRecord(page);
   assert.equal(page.entityForm, form);
@@ -460,11 +461,11 @@ test("a rejected edit retries only the read until a complete refresh, then uses 
   form.controls.name.value = "Local";
   page.msgSrv.error = () => {};
   page.mutation.conflicted = true;
-  page.mutation.confirmRefresh = async () => false;
+  page.mutation.reviewChanges = async () => "keep";
   page.mutation.run = async (op, { request }) => { writes.push([op, request.revision]); };
   await saveRecord(page);
   await saveRecord(page);
-  page.mutation.confirmRefresh = async () => true;
+  page.mutation.reviewChanges = async () => "refresh";
   for (const item of [new Error("offline"), null, saved, { ...saved, id: "2", revision: "r2" }]) {
     page.apollo.query = () => ({ firstValuePromise: async () => {
       if (item instanceof Error) throw item;

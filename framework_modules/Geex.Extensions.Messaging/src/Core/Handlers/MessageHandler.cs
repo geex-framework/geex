@@ -9,6 +9,7 @@ using Geex.Extensions.Messaging.Core.Entities;
 using Geex.Extensions.Messaging.Requests;
 using Geex.MultiTenant;
 using MongoDB.Driver;
+using MongoDB.Entities;
 using HotChocolate.Subscriptions;
 
 using MediatX;
@@ -37,9 +38,21 @@ namespace Geex.Extensions.Messaging.Core.Handlers
             Sender = sender;
         }
 
-        public Task Handle(DeleteMessageDistributionsRequest request, CancellationToken cancellationToken)
-            => Uow.DeleteAsync<MessageDistribution>(
-                x => x.MessageId == request.MessageId && request.UserIds.Contains(x.ToUserId), cancellationToken);
+        public async Task Handle(DeleteMessageDistributionsRequest request, CancellationToken cancellationToken)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            var context = Uow.DbContext;
+            if (!context.SupportTransaction)
+                throw new InvalidOperationException("Withdrawing deliveries requires a transaction.");
+            if (!context.Session.IsInTransaction) context.Session.StartTransaction();
+            var message = Uow.Query<Message>().SingleOrDefault(x => x.Id == request.MessageId);
+            if (message == null || (message.Revision ?? "") != request.Revision)
+                throw new WriteConflictException(WriteConflictReason.SelectionChanged, "投递已变更, 请刷新后重新选择收件人.");
+            // 首投/重发和撤回都必须写入同一条消息, 包括在请求校验之后发生的竞争.
+            if (await Uow.DeleteAsync<MessageDistribution>(
+                x => x.MessageId == request.MessageId && request.UserIds.Contains(x.ToUserId), cancellationToken) > 0)
+                message.MarkRevisionChanged();
+        }
 
         public async Task<bool> Handle(DeleteMessageRequest request, CancellationToken cancellationToken)
         {

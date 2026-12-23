@@ -140,6 +140,18 @@ export class RoleEditComponent extends RoutedEditComponent<RoleEditComponentPara
     return await firstValueFrom(dialog.afterClose) === true ? change : false;
   }
 
+  protected override readonly changeTypes = ["Role"];
+
+  protected override async checkDataChange(active = () => true): Promise<void> {
+    const params = this.params(), form = this.entityForm, item = this.entity;
+    if (!item?.id || !form || this.editConflict.has(form)) return;
+    const latest = await this.readRole(params, true);
+    if (!active() || this.saving || this.mutation.pending() || this.entity !== item || form !== this.entityForm ||
+        params !== this.params() || latest?.entity?.revision === item.revision) return;
+    if (latest?.entity && !form.dirty) this.applyRole(latest);
+    else await this.refreshConflict(form, true);
+  }
+
   private async refreshConflict(form: GeexTypedFormGroup<RoleFields>, changed = this.mutation.conflicted): Promise<false> {
     if (!changed) return false;
     const params = this.params();
@@ -147,7 +159,23 @@ export class RoleEditComponent extends RoutedEditComponent<RoleEditComponentPara
       current: () => form === this.entityForm && params === this.params(),
       confirm: () => this.mutation.confirmRefresh(),
       read: () => this.readRole(params, true),
-      apply: state => this.applyRole(state),
+      review: state => {
+        const edits = form.getChanges();
+        const rename = edits.name !== undefined;
+        return this.mutation.reviewChanges([
+          { label: this.I18N.Common.list.name, baseline: this.entity?.name, latest: state.entity?.name,
+            draft: edits.name, changed: rename },
+        ], rename && !edits.permissions && !!state.entity && !state.entity.isStatic &&
+          this.can(AppPermission.identity_mutation_editRole));
+      },
+      apply: (state, overwrite) => {
+        const name = form.controls.name.value;
+        this.applyRole(state);
+        if (overwrite && this.entityForm) {
+          this.entityForm.controls.name.setValue(name);
+          this.entityForm.controls.name.markAsDirty();
+        }
+      },
     });
   }
 

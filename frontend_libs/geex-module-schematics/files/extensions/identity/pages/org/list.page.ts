@@ -23,6 +23,7 @@ export type OrgListParams = {
   imports: [GeexFilterBarComponent, SharedModule],
 })
 export class OrgListComponent extends RoutedListComponent<OrgListParams, OrgBrief> {
+  protected override readonly changeTypes = ["Org"];
   readonly cacheFailed = signal(false);
   readonly confirmingDeletion = signal(false);
   readonly refreshingCache = signal(false);
@@ -111,18 +112,27 @@ export class OrgListComponent extends RoutedListComponent<OrgListParams, OrgBrie
     if (this.confirmingDeletion() || this.selection.busy() || this.mutation.pending()) return false;
     const rows = item ? [item] : this.selectedData();
     const labels = this.I18N.Geex.mutation;
-    if (!rows.length || rows.some(row => !row.id?.trim())) {
-      this.msgSrv.warning(rows.length ? labels.missingId : labels.selectOne);
+    if (!rows.length || rows.some(row => !row.id?.trim() || typeof row.revision !== "string")) {
+      this.msgSrv.warning(rows.length ? labels.unconfirmed : labels.selectOne);
       return false;
     }
-    const ids = [...new Set(rows.map(row => row.id))];
+    const page = this.data();
+    if (this.pageConflict.has(page)) {
+      await this.pageConflict.retry(page);
+      if (page !== this.data()) await this.refreshCache();
+      return false;
+    }
+    const targets = rows.map(({ id, revision }) => ({ id, revision }));
+    if (this.selection.isRejected(targets)) return this.rejectPage(page);
+    const ids = [...new Set(targets.map(row => row.id))];
     const params = this.params();
     const url = this.router.url;
-    const current = () => this.params() === params && this.router.url === url && (!!item || rows === this.selectedData());
+    const current = () => page === this.data() && this.params() === params && this.router.url === url && (!!item || rows === this.selectedData());
     const refreshScope = async () => {
-      if (!current() || !await this.mutation.confirmRefresh(labels.selectionChanged) || !current()) return;
-      this.selection.clear();
-      await Promise.all([this.refresh(), this.refreshCache()]);
+      if (!current()) return;
+      this.selection.reject(targets);
+      await this.rejectPage(page);
+      if (page !== this.data()) await this.refreshCache();
     };
     this.confirmingDeletion.set(true);
     try {
@@ -158,7 +168,7 @@ export class OrgListComponent extends RoutedListComponent<OrgListParams, OrgBrie
         nzOnCancel: () => !this.mutation.pending(),
         nzOnOk: async () => {
           if (!current()) return;
-          deleted = !!await this.mutation.run(deleteOrg, { ids, expectedIds }, data => data.deleteOrg === true);
+          deleted = !!await this.mutation.run(deleteOrg, { targets, expectedIds }, data => data.deleteOrg === true);
           conflict = this.mutation.conflicted;
         },
       });

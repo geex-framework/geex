@@ -36,6 +36,11 @@ const zhCN = {
     mutation: {
       unconfirmed: "操作结果未确认, 请刷新后重试.",
       conflictTitle: "数据已发生变化",
+      comparison: "请核对改动. 刷新会丢弃草稿. 选择允许覆盖后将保留你修改的字段, 仍需点击保存.",
+      reviewOnly: "当前操作需要重新核对. 刷新会丢弃未提交的修改.",
+      overwrite: "保留修改并允许本次覆盖",
+      field: "字段", baseline: "原值", latest: "最新值", draft: "我的修改", unchanged: "沿用最新值",
+      changedAgain: "数据再次变化, 请重新核对后保存.",
       conflictMessage: "当前数据已被其他操作修改, 本次提交未保存. 请刷新后重新填写.",
       draftChanged: "表单数据已更新. 刷新将丢弃当前未提交的输入, 请核对后重新填写.",
       selectionChanged: "操作范围已变化, 本次提交未保存. 请刷新后重新选择.",
@@ -121,6 +126,11 @@ const enUS: typeof zhCN = {
     mutation: {
       unconfirmed: "The result could not be confirmed. Refresh and try again.",
       conflictTitle: "Data has changed",
+      comparison: "Review the changes. Reload discards the draft. Allow overwrite keeps only your edits for the next save.",
+      reviewOnly: "Review the latest data before continuing. Reload discards unsaved edits.",
+      overwrite: "Keep edits and allow overwrite once",
+      field: "Field", baseline: "Original", latest: "Latest", draft: "My edits", unchanged: "Use latest",
+      changedAgain: "Data changed again. Review before saving.",
       conflictMessage: "Another operation changed this data. Your changes were not saved. Refresh and fill in the form again.",
       draftChanged: "The form has changed. Refreshing will discard unsaved input. Review the latest data and re-enter your changes.",
       selectionChanged: "The affected records have changed. Nothing was saved. Refresh and select the records again.",

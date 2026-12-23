@@ -11,8 +11,10 @@ using HotChocolate.Types;
 
 namespace Geex.Extensions.Identity.Gql
 {
-    public sealed class RoleMutation : MutationExtension<RoleMutation>, IHasDeleteMutation<Role>
+    public sealed class RoleMutation : MutationExtension<RoleMutation>
     {
+        public Task<bool> DeleteRole(RevisionTarget[] targets) => _uow.DeleteReviewedAsync<Role>(targets);
+
         protected override void Configure(IObjectTypeDescriptor<RoleMutation> descriptor)
         {
             base.Configure(descriptor);

@@ -32,6 +32,7 @@ type Params = {
   `],
 })
 export class InboxListPage extends RoutedListComponent<Params, ApprovalFlowBrief> {
+  protected override readonly changeTypes = ["ApprovalFlow"];
   override routeParamsMappings: RouteParamsMappings<Params> = {
     pi: { position: "queryParams", default: 1 },
     ps: { position: "queryParams", default: 10 },

@@ -234,7 +234,7 @@ test("Message delivery conflict retains recipients until an explicit refresh and
     I18N: { ...geexI18nPacks["en-us"], Messaging: {} },
     mutation: {
       openForm: options => { dialog = options; }, run: execute => execute(),
-      conflicted: true, confirmRefresh: async () => confirmed,
+      conflicted: true, reviewChanges: async () => confirmed ? "refresh" : "keep",
     },
     data: fixture.signal([{ id: "m", title: "Old", revision: "r1" }]),
     refresh: async () => false,
@@ -251,7 +251,7 @@ test("Message delivery conflict retains recipients until an explicit refresh and
   assert.deepEqual(dialog.form.value.userIds, ["u"]);
   fresh = { ...fresh, id: "m", title: "Corrected" };
   await dialog.submit();
-  assert.deepEqual(reads, ["m", "m", "m"]);
+  assert.deepEqual(reads, ["m", "m", "m", "m"]);
   assert.deepEqual(sends, [{ messageId: "m", revision: "r1", toUserIds: ["u"] }]);
   assert.equal(dialog.form.controls.userIds.value.length, 0);
   assert.equal(page.sending().title, "Corrected");
@@ -413,7 +413,7 @@ async function checkTransferSelection(file) {
 async function checkTransferOrganizations(file) {
   const { MemberTransferModalComponent } = loadEditor(file, {
     ...editorFixture(), GEEX_I18N: { Identity: { user: {} } }, Input: () => () => {},
-    ModalComponentBase: class { configureForm() {} }, orgsCache: "orgsCache",
+    ModalComponentBase: class { watchChanges() {} configureForm() {} }, orgsCache: "orgsCache",
   });
   const orgs = [{ id: "s", code: "first", tenantCode: "" }, { id: "t", code: "second", tenantCode: null },
     { code: "third" }, { code: "other", tenantCode: "blue" }];
@@ -1370,7 +1370,7 @@ for (const host of ["TEMPLATE", "PLATFORM"]) {
       const page = new Page();
       const params = { id: "1" };
       page.params.set(params);
-      page.I18N = { [label]: { edit: {} }, Geex: { editDraft: {}, http: { status: {} } } };
+      page.I18N = { [label]: { edit: {}, list: {} }, Geex: { editDraft: {}, http: { status: {} } } };
       page.msgSrv = { info() {}, error() {}, success() {} };
       let read = { id: "1", revision: "seen", name: "Order", amount: 10, priority: 0, canEdit: true };
       const writes = [];
@@ -1382,7 +1382,7 @@ for (const host of ["TEMPLATE", "PLATFORM"]) {
         return { data: { [query]: read } };
       } }) };
       page.mutation = {
-        confirmRefresh: async () => accept, conflicted: true,
+        reviewChanges: async () => accept ? "refresh" : "keep", conflicted: true,
         run: async (doc, { request }) => {
           assert.equal(doc, operation);
           writes.push(request);
@@ -2181,8 +2181,8 @@ function checkAdminPages(root, platform = false) {
   test(prefix + " reloads the exact organization before permitting another rename", async () => {
     const { OrgEditModalComponent } = loadEditor(file("identity/components/modals/org-edit-modal.component.ts"), {
       ...editorFixture(), Input: () => () => {}, updateOrg: "update", orgs: "orgs",
-      GEEX_I18N: { ...geexI18nPacks["en-us"], Identity: { org: {} } },
-      ModalComponentBase: class { configureForm(options) { this.options = options; } },
+      GEEX_I18N: { ...geexI18nPacks["en-us"], Common: { list: { name: "Name" } }, Identity: { org: {} } },
+      ModalComponentBase: class { watchChanges() {} configureForm(options) { this.options = options; } },
     });
     let accept = false, fresh;
     const writes = [];
@@ -2194,7 +2194,7 @@ function checkAdminPages(root, platform = false) {
         if (!fresh) throw Error("offline");
         return { data: { orgs: { totalCount: 1, items: [fresh] } } };
       } }) },
-      mutation: { pending: () => false, conflicted: true, confirmRefresh: async () => accept,
+      mutation: { pending: () => false, conflicted: true, reviewChanges: async () => accept ? "refresh" : "keep",
         run: async (_, { request }) => { writes.push({ ...request }); } },
     });
     page.ngOnInit();
@@ -2221,7 +2221,7 @@ function checkAdminPages(root, platform = false) {
       ...editorFixture(), Input: () => () => {}, updateOrg: "updateOrg",
       GEEX_I18N: { ...geexI18nPacks["en-us"], Identity: { org: {} } },
       NzMessageService: { info: message => events.push(message) },
-      ModalComponentBase: class {
+      ModalComponentBase: class { watchChanges() {}
         configureForm(options) { this.options = options; }
         success(value) { events.push(value); }
       },
@@ -2247,7 +2247,7 @@ function checkAdminPages(root, platform = false) {
     const requests = [];
     const fixture = editorFixture();
     const { OrgEditModalComponent } = loadEditor(file("identity/components/modals/org-edit-modal.component.ts"), {
-      ...fixture, ModalComponentBase: class { configureForm() {} success() {} },
+      ...fixture, ModalComponentBase: class { watchChanges() {} configureForm() {} success() {} },
       GEEX_I18N: { Identity: { org: {} } }, Input: () => () => {},
       geex: { identity: { init: async () => {} } }, createOrg: "create", updateOrg: "update",
     });
@@ -2272,11 +2272,18 @@ function checkAdminPages(root, platform = false) {
     const { OrgListComponent } = loadEditor(file("identity/pages/org/list.page.ts", "identity/org/pages/org-list.page.ts"), {
       ...fixture, orgDeletionScope: "scope", deleteOrg: "deleteOrg", firstValueFrom: async value => value,
       isGeexConflict: loadEditor(path.join(libs, "geex-angular/src/mutation.ts"), fixture).isGeexConflict,
-      RoutedListComponent: class {
+      RoutedListComponent: class extends listBase(fixture) {
         I18N = { ...geexI18nPacks["en-us"], Common: { action: { delete: "Delete" } }, ...fixture.GEEX_I18N };
         router = { url: "/identity/org" };
         params = fixture.signal({});
-        selection = { busy: () => false, clear: () => events.push("clear"), summary: labels => labels.crossSelection.replace("{count}", "2") };
+        constructor() {
+          super();
+          const clear = this.selection.clear.bind(this.selection);
+          this.selection.clear = () => { clear(); events.push("clear"); };
+          this.selection.summary = labels => labels.crossSelection.replace("{count}", "2");
+        }
+        loading = fixture.signal(false);
+        setPage() { this.data.set([]); events.push("list"); }
         msgSrv = { success: () => events.push("saved"), error: () => events.push("error") };
         apollo = { query: () => ({ firstValuePromise: async () => ({ data: { orgDeletionScope: ["o", "child"] } }) }) };
         nzModalSrv = { confirm: config => ({ afterClose: config.nzOnOk() }) };
@@ -2287,13 +2294,13 @@ function checkAdminPages(root, platform = false) {
         refresh() { events.push("list"); }
       },
     });
-    return new OrgListComponent();
+    return Object.assign(new OrgListComponent(), { loadPage: async () => ({ items: [], totalCount: 0 }) });
   }
 
   test(prefix + " confirms all descendants once, keeps the selection on cancellation or rejection and retries with a fresh scope", async () => {
     const events = [];
     const page = organizationList({ ...editorFixture(), geex: { identity: { init: () => events.push("cache") } } }, events);
-    const selected = [{ id: "o", name: "<Root>" }, { id: "child" }];
+    const selected = [{ id: "o", name: "<Root>", revision: "root-v" }, { id: "child", revision: "child-v" }];
     page.selectedData = () => selected;
     const dictionary = lang => ({
       ...page.I18N, ...geexI18nPacks[lang.toLowerCase()],
@@ -2313,7 +2320,7 @@ function checkAdminPages(root, platform = false) {
       return { afterClose: accept ? config.nzOnOk() : config.nzOnCancel() };
     };
     page.mutation.run = async (op, variables, ok) => {
-      calls.push([op, [...variables.ids], [...variables.expectedIds]]);
+      calls.push([op, Array.from(variables.targets, row => [row.id, row.revision]), [...variables.expectedIds]]);
       return ok({ deleteOrg: confirmed });
     };
     assert.equal(await page.batchDelete(selected[0]), false);
@@ -2323,12 +2330,12 @@ function checkAdminPages(root, platform = false) {
     accept = true;
     assert.equal(await page.batchDelete(), false);
     assert.match(titles[1], /2 selected across pages.*descendants.*3/);
-    assert.deepEqual(calls, [["deleteOrg", ["o", "child"], ["o", "child", "hidden"]]]);
+    assert.deepEqual(calls, [["deleteOrg", [["o", "root-v"], ["child", "child-v"]], ["o", "child", "hidden"]]]);
     assert.deepEqual(events, []);
     expectedIds = ["o", "child", "replacement"];
     confirmed = true;
     assert.equal(await page.batchDelete(), true);
-    assert.deepEqual(calls[1], ["deleteOrg", ["o", "child"], expectedIds]);
+    assert.deepEqual(calls[1], ["deleteOrg", [["o", "root-v"], ["child", "child-v"]], expectedIds]);
     assert.deepEqual(events, ["clear", "saved", "list", "cache"]);
   });
 
@@ -2338,7 +2345,7 @@ function checkAdminPages(root, platform = false) {
     page.I18N.Identity = { org: { confirmDelete: "Delete {name}" } };
     let accepted = false;
     Object.assign(page.mutation, { conflicted: true, run: async () => undefined, confirmRefresh: async () => accepted });
-    const item = { id: "o", name: "old" };
+    const item = { id: "o", name: "old", revision: "v1" };
     assert.equal(await page.batchDelete(item), false);
     assert.deepEqual(events, []);
     accepted = true;
@@ -2356,7 +2363,7 @@ function checkAdminPages(root, platform = false) {
     const events = [];
     const page = organizationList(editorFixture(), events);
     page.selectedData = page.params;
-    page.params.set([{ id: "o" }]);
+    page.params.set([{ id: "o", revision: "v1" }]);
     page.nzModalSrv.confirm = () => assert.fail("Unexpected confirmation");
     page.apollo.query = () => ({ firstValuePromise: async () => ({ data: { orgDeletionScope: ["another"] } }) });
     assert.equal(await page.batchDelete(), false);
@@ -2388,7 +2395,7 @@ function checkAdminPages(root, platform = false) {
       const source = file("identity/components/modals/org-edit-modal.component.ts");
       const { OrgEditModalComponent } = loadEditor(source, {
         ...fixture, Input: () => () => {}, createOrg: "createOrg", updateOrg: "updateOrg",
-        ModalComponentBase: class {
+        ModalComponentBase: class { watchChanges() {}
           configureForm(options) { this.options = options; }
           success(value) { this.result = value; }
         },
@@ -2488,7 +2495,8 @@ function checkAdminPages(root, platform = false) {
     let refresh = false;
     page.I18N.Geex = { editLoadFailed: "failed" };
     page.msgSrv = { error() {} };
-    Object.assign(page.mutation, { conflicted: true, confirmRefresh: async () => refresh });
+    page.I18N.Common = { list: { name: "Name" } };
+    Object.assign(page.mutation, { conflicted: true, reviewChanges: async (_, allow) => { assert.equal(allow, false); return refresh ? "refresh" : "keep"; } });
     await page.save(draft);
     assert.equal(page.entityForm, draft);
     refresh = true;
@@ -2654,7 +2662,7 @@ function checkAdminPages(root, platform = false) {
       RoutedListComponent: class extends listBase(fixture) {
         I18N = {
           Identity: { role: { active: "on", inactive: "off", confirmEnable: "Enable {name}", confirmDisable: "Disable {name}" }, user: {} },
-          Common: { list: {}, action: { enable: "enable", disable: "disable" }, message: {} }, Geex: { cancel: "cancel" },
+          Common: { list: {}, action: { enable: "enable", disable: "disable" }, message: {} }, Geex: geexI18nPacks["en-us"].Geex,
         };
       },
     });
@@ -2719,11 +2727,16 @@ function checkAdminPages(root, platform = false) {
     Object.assign(page.I18N.Identity.role, { staticDelete: "blocked", confirmDelete: "Delete {name}", confirmBatchDelete: "Delete selected" });
     page.msgSrv.warning = text => calls.push(text);
     page.selectedData = () => selection;
-    page.batchOperation = async (document, confirmed, { title, rows }) => {
-      calls.push([document, title, rows?.map(row => row.id).join()]);
-      assert.equal(confirmed({ deleteRole: false }), false);
-      return confirmed({ deleteRole: true });
+    page.reviewedOperation = async (rows, write, { title }) => {
+      page.mutation.run = (document, { targets }, confirmed) => {
+        calls.push([document, title, targets[0].id]);
+        assert.equal(targets[0].revision, "seen");
+        assert.equal(confirmed({ deleteRole: false }), false);
+        return confirmed({ deleteRole: true });
+      };
+      return write(rows);
     };
+    item.revision = "seen";
     assert.equal(await page.batchDelete(), false);
     assert.equal(await page.batchDelete(system), false);
     assert.deepEqual(calls, ["blocked", "blocked"]);
@@ -2731,7 +2744,7 @@ function checkAdminPages(root, platform = false) {
     assert.equal(await page.batchDelete(item), true);
     selection.pop();
     assert.equal(await page.batchDelete(), true);
-    assert.deepEqual(calls.slice(2), [["delete", "Delete A$&", "r"], ["delete", "Delete selected", undefined]]);
+    assert.deepEqual(calls.slice(2), [["delete", "Delete A$&", "r"], ["delete", "Delete selected", "r"]]);
   });
 
   test(prefix + " confirms role activation and deactivation separately, then refreshes verified state", async () => {
@@ -2941,7 +2954,7 @@ function checkAdminPages(root, platform = false) {
     for (const stage of ["preview", "submit"]) {
       const { MemberTransferModalComponent } = loadEditor(file("identity/components/modals/member-transfer-modal.component.ts"), {
         ...fixture, GEEX_I18N: { Identity: { user: {} }, Geex: geexI18nPacks["en-us"].Geex }, Input: () => () => {},
-        ModalComponentBase: class { configureForm() {} }, orgsCache: "orgs", userLists: "members", isGeexConflict: e => e.status === 409,
+        ModalComponentBase: class { watchChanges() {} configureForm() {} }, orgsCache: "orgs", userLists: "members", isGeexConflict: e => e.status === 409,
         previewOrganizationMemberTransfer: "preview", transferOrganizationMembers: "submit",
       });
       const page = new MemberTransferModalComponent();
@@ -2982,6 +2995,38 @@ function checkAdminPages(root, platform = false) {
       assert.equal(page.previewRequest.sourceOrgId, "new");
       assert.deepEqual(structuredClone(page.previewRequest.members), [{ id: "u", revision: "from-preview" }]);
     }
+  });
+
+  test(prefix + " compares changed account fields without credentials or a broad overwrite choice", async () => {
+    const fixture = editorFixture();
+    let render, reviews = 0;
+    const identity = { orgs: () => [], init: async () => {} };
+    const { UserEditPage } = loadEditor(file("identity/pages/user/edit.page.ts", "identity/user/pages/user-edit.page.ts"), {
+      ...fixture, afterNextRender: fn => { render = fn; }, OrgTypeEnum: {}, geex: { identity }, userById: "user",
+    });
+    const page = new UserEditPage();
+    page.params.set({ id: "u" });
+    let entity = { id: "u", revision: "old", username: "test", email: "old", orgCodes: [], orgs: [] };
+    page.I18N.Identity.user.schemaEmail = "Email";
+    page.apollo = { query: () => ({ firstValuePromise: async () => ({ data: { users: { items: [entity] } } }) }) };
+    page.mutation = { pending: () => false, reviewChanges: async (rows, allow) => {
+      reviews++;
+      assert.equal(allow, false);
+      assert.equal(JSON.stringify(rows).includes("exclude-me"), false);
+      const row = rows.find(x => x.label === "Email");
+      assert.deepEqual([row.baseline, row.latest, row.draft], ["old", "current", "mine"]);
+      return "keep";
+    } };
+    await page.onRouted(page.params());
+    page.sf = { value: { ...page.createOrEditRequest() } };
+    render();
+    Object.assign(page.sf.value, { email: "mine", password: "exclude-me" });
+    page.userChanged();
+    entity = { ...entity, revision: "next", email: "current" };
+    await page.checkDataChange();
+    await page.checkDataChange();
+    assert.equal(reviews, 1);
+    assert.equal(page.entity.revision, "old");
   });
 
   test(prefix + " keeps the original user organization after a cancelled or failed conflict refresh", async () => {
@@ -3774,7 +3819,7 @@ function unreadFixture(receipt) {
   const { of, Subject, Subscription, firstValueFrom, map, from } = angular("rxjs");
   const { guardedSignal } = loadEditor(path.join(libs, "geex-angular/src/guarded-signal.ts"), {});
   const { createMessagingModule } = loadEditor(path.join(libs, "geex-extensions-messaging/src/messaging.module.ts"), {
-    guardedSignal, signal, firstValueFrom, Subscription, map, Subject,
+    guardedSignal, signal, firstValueFrom, Subscription, map, Subject, GeexDataChanges: "changes",
     ...loadEditor(path.join(libs, "geex-angular/src/delon/base/list-page.ts"), {}),
     Apollo: "apollo", OAuthService: "auth", DestroyRef: "destroy",
   });
@@ -3791,7 +3836,7 @@ function unreadFixture(receipt) {
       return receipt ? from(receipt.promise) : of({ data: { markMessagesRead: true } });
     },
   };
-  const services = { apollo, destroy: { onDestroy() {} }, auth: { events, hasValidAccessToken: () => true } };
+  const services = { apollo, changes: { reset() {}, notify() {} }, destroy: { onDestroy() {} }, auth: { events, hasValidAccessToken: () => true } };
   const module = createMessagingModule({ get: key => services[key] });
   const requests = [];
   const reply = (index, ids, totalCount = ids.length) => queue[index].resolve({
@@ -4102,6 +4147,7 @@ function paymentPage(file, component, identity = { init: async () => {} }, clock
         success(value) { return this.create("success", value); },
         info(value) { return this.create("info", value); },
         error(value) { return this.create("error", value); },
+        warning(value) { return this.create("warning", value); },
         remove(id) { dismissed.push(id); },
       };
       params = fixture.signal({ refund: false });
@@ -4140,7 +4186,7 @@ function paymentPage(file, component, identity = { init: async () => {} }, clock
           }
           calls.push({ name, request });
           const status = responses.length ? responses.shift() : name === "createExampleEntityPayment" ? "Paying" : "Succeeded";
-          const result = { [name]: { id: "f", canCollect: status === "Failed", orderStatus: "Paid", payment: { clientSn: "p", requestNo: request.request?.requestNo ?? "current", amount: 3, status },
+          const result = { [name]: { id: "f", canCollect: status === "Failed" || status === "Closed", orderStatus: "Paid", payment: { clientSn: "p", requestNo: request.request?.requestNo ?? "current", amount: 3, status },
             prepay: { codeUrl: "code" } } };
           return status && confirmed(result) ? result : undefined;
         },
@@ -4659,7 +4705,8 @@ function checkExamplePayments(app) {
     rights.add(sync);
     rights.add(create);
     let reads = 0;
-    page.apollo.query = () => ({ firstValuePromise: async () => {
+    const query = page.apollo.query;
+    page.apollo.query = options => options.query === "exampleEntityById" ? query(options) : ({ firstValuePromise: async () => {
       reads++;
       return { data: { exampleEntityCheckout: { clientSn: "p", requestNo: "failed-no",
         status: "Failed", canCollect: true, amount: 6.25, codeUrl: "expired" } } };
@@ -4675,6 +4722,34 @@ function checkExamplePayments(app) {
     await view.afterSuccess();
     assert.equal(dialogs.pop().form.getRawValue().amount, 6.25);
     assert.deepEqual(calls, []);
+  });
+
+  test("Closed checkout retries only against the reviewed order and current payment", async () => {
+    for (const amount of [1, 2]) {
+      const { page, rights, dialogs, calls, messages, responses } = paymentPage(file, "ExampleEntityListPage");
+      rights.add(create);
+      rights.add(sync);
+      page.openCheckout({ ...item, amount }, { clientSn: "p", requestNo: "current", amount: 3, status: "Paying", canCollect: false });
+      const dialog = dialogs.pop();
+      responses.push("Closed");
+      assert.equal(await dialog.submit(), false);
+      assert.equal(calls.shift().name, "syncExampleEntityPayment");
+      assert.equal(page.checkout().status, "Closed");
+      assert.equal(dialog.nzOkText, "newAttempt");
+      assert.equal(await dialog.submit(), true);
+      await dialog.afterSuccess();
+      assert.equal(calls.length, 0);
+      if (amount === 2) {
+        assert.equal(dialogs.length, 0);
+        assert.equal(messages.at(-1)[0], "warning");
+        continue;
+      }
+      const next = dialogs.pop();
+      assert.equal(await next.submit(), true);
+      assert.equal(calls[0].request.request.revision, "afterFailure");
+      assert.equal(calls[0].request.request.amount, 3);
+      assert.notEqual(calls[0].request.request.requestNo, "current");
+    }
   });
 
   test("Template order discards only a confirmed unavailable quote and never retries a stale refund", async () => {
@@ -4748,6 +4823,12 @@ function checkExamplePayments(app) {
     rights.add(refund);
     await page.openCreateRefund({ ...item, paymentStatus: "Paid" });
     const form = dialogs.pop();
+    const quote = page.apollo.query;
+    page.apollo.query = options => options.query !== "exampleEntityById" ? quote(options) : ({
+      firstValuePromise: async () => ({ data: { exampleEntityById: {
+        ...item, revision: "next", lastPaymentClientSn: "receipt", canRequestRefund: true, canCollect: false,
+      } } }),
+    });
     page.mutation.run = async () => undefined;
     page.mutation.conflicted = true;
     page.mutation.confirmRefresh = async () => confirm;
@@ -4792,6 +4873,7 @@ function checkExamplePayments(app) {
     assert.equal(await form.submit(), true);
     assert.equal(calls[0].name, "createExampleEntityRefund");
     assert.equal(calls[0].request.request.clientSn, "receipt");
+    assert.equal(calls[0].request.request.orderRevision, "original");
     assert.equal(calls[0].request.request.revision, "p1");
     assert.equal(calls[0].request.request.amount, 120);
     assert.equal(calls[0].request.request.nodes[0].auditUserId, "reviewer");
@@ -4885,4 +4967,39 @@ test("Organization memberships and cached options select the tenant discriminato
   }
   assert.equal(tenantSelected(current, "orgs"), true);
   assert.equal(tenantSelected(cache, "orgsCache"), true);
+});
+
+test("receipt conflict is shared between inbox views and only reload retries the read", async () => {
+  const failure = Promise.withResolvers();
+  const { module, queue, reply, requests } = unreadFixture(failure);
+  const first = module.loadUnreadMessages();
+  reply(0, ["m"]);
+  const [row] = await first;
+  let accept = false, cleared = 0;
+  const action = {
+    pending: () => false, conflicted: false,
+    run: async send => {
+      try { return await send(); }
+      catch { action.conflicted = true; return undefined; }
+    },
+    confirmRefresh: async () => accept,
+  };
+  const submit = () => module.acknowledge(action, [row.receipt], "me", () => cleared++);
+  const stale = submit();
+  failure.reject(new Error("SelectionChanged"));
+  assert.equal(await stale, false);
+  assert.equal(await submit(), false);
+  accept = true;
+  const retry = submit();
+  await new Promise(resolve => setImmediate(resolve));
+  queue[1].reject(new Error("offline"));
+  await retry;
+  assert.equal(cleared, 0);
+  const current = submit();
+  await new Promise(resolve => setImmediate(resolve));
+  reply(2, ["m"]);
+  await current;
+  assert.equal(requests.length, 1);
+  assert.equal(cleared, 1);
+  assert.equal(module.unreadMessages()[0].receipt.generation, "2");
 });

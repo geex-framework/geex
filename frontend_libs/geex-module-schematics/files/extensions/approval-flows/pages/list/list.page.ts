@@ -29,6 +29,7 @@ interface TemplateListParams {
   templateUrl: "./list.page.html",
 })
 export class ApprovalFlowTemplateListPage extends RoutedListComponent<TemplateListParams, ApprovalFlowTemplateDetail> {
+  protected override readonly changeTypes = ["ApprovalFlowTemplate"];
   private readonly startFlow = inject(StartApprovalFlowService);
   tags: string[] = [];
   override routeParamsMappings: RouteParamsMappings<TemplateListParams> = {
@@ -52,7 +53,7 @@ export class ApprovalFlowTemplateListPage extends RoutedListComponent<TemplateLi
       buttons: [
         { text: this.I18N.ApprovalFlows.start.open, click: item => this.startFlow.open({ templateId: item.id }) },
         { text: this.I18N.Common.action.edit, click: item => this.tabs.open(["/approval-flows/edit", item.id]) },
-        { text: this.I18N.Common.action.delete, type: "del", click: item => this.delete(item.id) },
+        { text: this.I18N.Common.action.delete, type: "del", click: item => this.batchDelete(item) },
       ],
     },
   ]);
@@ -91,20 +92,11 @@ export class ApprovalFlowTemplateListPage extends RoutedListComponent<TemplateLi
     void this.tabs.open(["/approval-flows/edit"]);
   }
 
-  batchDelete() {
-    return this.batchOperation(deleteApprovalFlowTemplate, data => data.deleteApprovalFlowTemplate === true, {
-      title: this.I18N.ApprovalFlows.confirmBatchDelete,
-    });
-  }
-
-  async delete(id: string): Promise<void> {
-    if (!(await this.mutation.run(
-      deleteApprovalFlowTemplate,
-      { ids: [id] },
-      data => data.deleteApprovalFlowTemplate === true,
-    ))) return;
-    this.msgSrv.success(this.I18N.ApprovalFlows.deleteSuccess);
-    this.selection.clear();
-    this.refresh();
+  batchDelete(item?: ApprovalFlowTemplateDetail) {
+    return this.reviewedOperation(item ? [item] : this.selectedData(), async targets =>
+      !!await this.mutation.run(deleteApprovalFlowTemplate, { targets }, data => data.deleteApprovalFlowTemplate === true), {
+        title: item ? undefined : this.I18N.ApprovalFlows.confirmBatchDelete,
+        success: this.I18N.ApprovalFlows.deleteSuccess,
+      });
   }
 }

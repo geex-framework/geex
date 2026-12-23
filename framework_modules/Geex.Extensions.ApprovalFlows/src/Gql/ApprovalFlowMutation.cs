@@ -17,11 +17,13 @@ using HotChocolate.Types;
 
 namespace Geex.Extensions.ApprovalFlows.Gql;
 
-public class ApprovalFlowMutation : MutationExtension<ApprovalFlowMutation>, IHasDeleteMutation<ApprovalFlowTemplate>
+public class ApprovalFlowMutation : MutationExtension<ApprovalFlowMutation>
 {
+    public Task<bool> DeleteApprovalFlowTemplate(RevisionTarget[] targets) => _uow.DeleteReviewedAsync<ApprovalFlowTemplate>(targets);
+
     protected override void Configure(IObjectTypeDescriptor<ApprovalFlowMutation> descriptor)
     {
-        descriptor.Field(x => x.Delete(default!)).Authorize();
+        descriptor.Field(x => x.DeleteApprovalFlowTemplate(default!)).Authorize();
         descriptor.Field(x => x.SaveApprovalFlowTags(default!, default!)).Authorize(SettingsPermission.Edit);
         descriptor.Field(x => x.SaveFlowConfig(default!, default!)).Authorize(ApprovalFlowPermission.SaveFlowConfig);
         base.Configure(descriptor);

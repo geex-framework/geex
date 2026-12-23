@@ -1,5 +1,5 @@
 import type { Signal } from "@angular/core";
-import type { GeexModule } from "@geexcode/geex-angular";
+import type { GeexModule, GeexMutation } from "@geexcode/geex-angular";
 import type { DocumentNode } from "graphql";
 
 export interface MessagingMessage {
@@ -32,6 +32,7 @@ export interface MessagingNotify {
   __typename?: string;
   createdOn?: unknown;
   dataChangeType?: string;
+  eventId?: string;
   message?: MessagingMessage | null;
   [key: string]: unknown;
 }
@@ -67,13 +68,15 @@ export interface MessagingModule extends GeexModule<{
     items: ManagedMessage[];
     totalCount: number;
   }>;
+  acknowledge(mutation: GeexMutation, receipts: MessageReceipt[], userId: string, clear: () => void): Promise<boolean>;
   markMessagesRead(receipts: MessageReceipt[], userId: string): Promise<boolean>;
   createMessage(input: CreateMessageInput): Promise<MessagingMessage | null>;
   sendMessage(input: SendMessageInput): Promise<boolean>;
   editMessage(input: EditMessageInput): Promise<boolean>;
   deleteMessage(messageId: string, revision: string): Promise<boolean>;
-  deleteMessageDistributions(messageId: string, userIds: string[]): Promise<boolean>;
+  deleteMessageDistributions(messageId: string, revision: string, userIds: string[]): Promise<boolean>;
   readonly documents: {
+    onDataChange: DocumentNode;
     onPublicNotify: DocumentNode;
     onPrivateNotify: DocumentNode;
     unreadMessages: DocumentNode;

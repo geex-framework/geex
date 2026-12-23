@@ -777,6 +777,8 @@ namespace MongoDB.Entities
             }
         }
 
+        internal virtual void RevisionWritten(IRevisioned entity) { }
+
         private async Task<MergedBulkWriteResult> PersistChangesAsync(PreparedSave save, CancellationToken cancellation)
         {
             var ownsTransaction = SupportTransaction && !Session.IsInTransaction && !IsInExplicitTransaction;
@@ -787,12 +789,13 @@ namespace MongoDB.Entities
                 return await WriteOrdinaryWithRetryAsync(save, cancellation);
 
             var result = await WriteTrackedGroupsAsync(save, false, cancellation);
-            if (IsInExplicitTransaction)
+            foreach (var write in save.Contexts.Values)
             {
+                if (!write.NeedsWrite || write.Entity is not IRevisioned entity) continue;
+                RevisionWritten(entity);
                 // Each save refreshes the snapshot. Other sessions still see the version before the first write.
-                foreach (var write in save.Contexts.Values)
-                    if (write.NeedsWrite && write.Entity is IRevisioned)
-                        (_uncommittedRevisions ??= new()).TryAdd((write.Type.RootEntityType, write.Entity.Id), write.ExpectedRevision);
+                if (IsInExplicitTransaction)
+                    (_uncommittedRevisions ??= new()).TryAdd((write.Type.RootEntityType, entity.Id), write.ExpectedRevision);
             }
             _changedRevisions?.Clear();
             if (Session.IsInTransaction && !IsInExplicitTransaction)

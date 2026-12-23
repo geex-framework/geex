@@ -1,4 +1,5 @@
-import { afterNextRender, inject, Injector } from "@angular/core";
+import { GeexDataChanges } from "../../data-changes";
+import { afterNextRender, DestroyRef, inject, Injector } from "@angular/core";
 import { escape } from "lodash-es";
 import { NzModalRef, NzModalService } from "ng-zorro-antd/modal";
 import { GEEX_I18N } from "../tokens";
@@ -16,6 +17,12 @@ export abstract class ModalComponentBase {
   title = this.modalLabels.create;
   loading = false;
   protected nzModalRef = inject(NzModalRef);
+
+  protected watchChanges(types: readonly string[], busy: () => boolean, check: (current: () => boolean) => Promise<void>) {
+    this.injector.get(GeexDataChanges).watch(this.injector.get(DestroyRef), {
+      types, modal: this.nzModalRef, active: () => this.dialogs.openModals.includes(this.nzModalRef), busy, check,
+    });
+  }
 
   /** Configure the native footer once ModalHelper has supplied the record. */
   protected configureForm(options: {

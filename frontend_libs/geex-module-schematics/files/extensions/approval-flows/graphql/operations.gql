@@ -151,8 +151,8 @@ mutation editApprovalFlowTemplate($request: EditApprovalFlowTemplateRequest!) {
   editApprovalFlowTemplate(request: $request) { ...ApprovalFlowTemplateDetail }
 }
 
-mutation deleteApprovalFlowTemplate($ids: [String!]!) {
-  deleteApprovalFlowTemplate(ids: $ids)
+mutation deleteApprovalFlowTemplate($targets: [RevisionTargetInput!]!) {
+  deleteApprovalFlowTemplate(targets: $targets)
 }
 
 query approvalFlowById($id: String!) {

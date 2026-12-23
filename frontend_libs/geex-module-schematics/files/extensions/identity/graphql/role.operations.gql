@@ -78,8 +78,8 @@ mutation setRoleDefault($roleId: String!, $revision: String!, $defaultRoleRevisi
   setRoleDefault(request: { roleId: $roleId, revision: $revision, defaultRoleRevision: $defaultRoleRevision })
 }
 # 删除角色
-mutation deleteRole($ids: [String!]!) {
-  deleteRole(ids: $ids)
+mutation deleteRole($targets: [RevisionTargetInput!]!) {
+  deleteRole(targets: $targets)
 }
 # 角色list
 fragment RoleBrief on Role {

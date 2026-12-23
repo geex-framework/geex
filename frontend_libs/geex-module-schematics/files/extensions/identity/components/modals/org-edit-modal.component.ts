@@ -60,6 +60,14 @@ export class OrgEditModalComponent extends ModalComponentBase implements OnInit 
 
   ngOnInit(): void {
     this.bind(this.org);
+    if (this.org.id) this.watchChanges(["Org"], () => this.mutation.pending() || this.recovery.refreshing(), async current => {
+      const draft = this.org;
+      if (!draft.id || this.recovery.has(draft)) return;
+      const item = await this.readOrg(draft.id);
+      if (!current() || this.org !== draft || this.mutation.pending() || item?.revision === draft.revision) return;
+      if (item && !this.dirty) this.bind(item);
+      else await this.refreshConflict(draft.id, item);
+    });
     this.configureForm({
       title: this.isEditMode ? this.I18N.Identity.org.editTitle : this.I18N.Identity.org.createTitle,
       dirty: () => this.dirty,
@@ -74,26 +82,41 @@ export class OrgEditModalComponent extends ModalComponentBase implements OnInit 
     this.originalCode = org.code;
   }
 
-  private async refreshConflict(id: string) {
+  private async readOrg(id: string) {
+    const result = await this.apollo.query({
+      query: orgs, variables: { filter: { id: { eq: id } }, take: 1 },
+      fetchPolicy: "no-cache", errorPolicy: "none",
+    }).firstValuePromise();
+    const page = result.data?.orgs;
+    const item = page?.items?.[0];
+    if (result.error || page?.totalCount !== 1 || page.items?.length !== 1 || item?.id !== id ||
+        typeof item.revision !== "string" || !item.code || !item.name) {
+      this.msgSrv.error(this.I18N.Geex.editLoadFailed);
+      return;
+    }
+    return item;
+  }
+
+  private async refreshConflict(id: string, initial?: OrgBrief) {
     const draft = this.org;
     await this.recovery.reject(draft, {
       current: () => this.org === draft,
       confirm: () => this.mutation.confirmRefresh(),
       read: async () => {
-        const result = await this.apollo.query({
-          query: orgs, variables: { filter: { id: { eq: id } }, take: 1 },
-          fetchPolicy: "no-cache", errorPolicy: "none",
-        }).firstValuePromise();
-        const page = result.data?.orgs;
-        const item = page?.items?.[0];
-        if (result.error || page?.totalCount !== 1 || page.items?.length !== 1 || item?.id !== id ||
-            typeof item.revision !== "string" || !item.code || !item.name) {
-          this.msgSrv.error(this.I18N.Geex.editLoadFailed);
-          return;
-        }
-        return item;
+        const latest = initial ?? await this.readOrg(id);
+        initial = undefined;
+        return latest;
       },
-      apply: fresh => this.bind(fresh),
+      review: fresh => this.mutation.reviewChanges([
+        { label: this.I18N.Common.list.name, baseline: this.originalName, latest: fresh.name,
+          draft: draft.name, changed: draft.name !== this.originalName },
+        { label: this.I18N.Identity.org.codeLabel, baseline: this.originalCode, latest: fresh.code,
+          draft: draft.code, changed: false },
+      ], fresh.code === this.originalCode && draft.name !== this.originalName),
+      apply: (fresh, overwrite) => {
+        this.bind(fresh);
+        if (overwrite) this.org.name = draft.name;
+      },
     });
   }
 

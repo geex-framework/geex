@@ -26,7 +26,7 @@ export type orgDeletionScopeVariables = Types.Exact<{
 export type orgDeletionScopeResult = { __typename?: 'Query', orgDeletionScope: Array<string> };
 
 export type deleteOrgVariables = Types.Exact<{
-  ids: Array<Types.Scalars['String']['input']> | Types.Scalars['String']['input'];
+  targets: Array<Types.RevisionTargetInput> | Types.RevisionTargetInput;
   expectedIds: Array<Types.Scalars['String']['input']> | Types.Scalars['String']['input'];
 }>;
 
@@ -95,8 +95,8 @@ export const orgDeletionScope = gql`
 }
     ` as unknown as DocumentNode<orgDeletionScopeResult, orgDeletionScopeVariables>;
 export const deleteOrg = gql`
-    mutation deleteOrg($ids: [String!]!, $expectedIds: [String!]!) {
-  deleteOrg(ids: $ids, expectedIds: $expectedIds)
+    mutation deleteOrg($targets: [RevisionTargetInput!]!, $expectedIds: [String!]!) {
+  deleteOrg(targets: $targets, expectedIds: $expectedIds)
 }
     ` as unknown as DocumentNode<deleteOrgResult, deleteOrgVariables>;
 export const updateOrg = gql`

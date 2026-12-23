@@ -56,6 +56,51 @@ public class SubscriptionSessionTests(TestApplicationFactory factory) : TestsBas
         return (tenant, user.Id, await oidc.GetAccessTokenAsync());
     }
 
+    [Fact]
+    public async Task DataChangeUsesTheAuthenticatedTenantAndContainsOnlyAReadHint()
+    {
+        var (tenant, _, bearer) = await CreateSession();
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+        var token = timeout.Token;
+        using var socket = await Connect(bearer, token);
+        ((await Receive(socket, token))?["type"]?.ToString()).ShouldBe("connection_ack");
+        await Send(socket, new
+        {
+            id = "changes", type = "subscribe", payload = new
+            {
+                query = "subscription { onDataChange { __typename ... on DataChangeClientNotify { eventId dataChangeType } } }"
+            }
+        }, token);
+        var ready = await Receive(socket, token);
+        (ready?["payload"]?["data"]?["onDataChange"]?["__typename"]?.ToString())
+            .ShouldBe("SubscriptionReadyClientNotify", ready?.ToString());
+        using var scope = RootService.CreateScope();
+        var work = scope.ServiceProvider.GetRequiredService<IUnitOfWork>();
+        var current = scope.ServiceProvider.GetRequiredService<ICurrentTenant>();
+        using (current.Change(""))
+        {
+            work.Attach(new Role(ObjectId.GenerateNewId().ToString()));
+            await work.SaveChanges();
+        }
+        using (current.Change(tenant))
+        {
+            work.Attach(new Org(ObjectId.GenerateNewId().ToString(), "Changed"));
+            await work.SaveChanges();
+        }
+        var frame = await Receive(socket, token);
+        var data = frame?["payload"]?["data"]?["onDataChange"];
+        data?["dataChangeType"]?.ToString().ShouldBe("Org", frame?.ToString());
+        (data?["eventId"]?.ToString()).ShouldNotBeNullOrWhiteSpace();
+
+        var sender = scope.ServiceProvider.GetRequiredService<HotChocolate.Subscriptions.ITopicEventSender>();
+        var custom = new DataChangeClientNotify(DataChangeType.FromValue("BusinessOrder"));
+        await sender.SendAsync($"OnDataChange:{tenant}", ClientNotifyEnvelope.From(custom), token);
+        var next = await Receive(socket, token);
+        var change = next?["payload"]?["data"]?["onDataChange"];
+        change?["dataChangeType"]?.ToString().ShouldBe("BusinessOrder", next?.ToString());
+        change?["eventId"]?.ToString().ShouldBe(custom.EventId);
+    }
+
     [Theory]
     [InlineData("replaced", false)]
     [InlineData("replaced", true)]

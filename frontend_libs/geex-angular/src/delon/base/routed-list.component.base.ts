@@ -45,6 +45,8 @@ export abstract class RoutedListComponent<
   total = signal(0);
   readonly selection = new GeexListSelection<GeexHint<TDto>>((pi, ps) =>
     this.loadPage({ ...this.params(), pi, ps }),
+    undefined,
+    () => this.rejectPage(this.data()),
   );
   readonly selectedData = computed(() => this.loading() || this.selection.busy() ? [] : this.selection.rows());
   readonly allSelected = computed(() => {
@@ -67,12 +69,61 @@ export abstract class RoutedListComponent<
 
   protected readonly pageConflict = new GeexEditConflict();
 
+  protected override changeBusy(): boolean {
+    return super.changeBusy() || this.selection.busy() || this.pageConflict.refreshing();
+  }
+
+  protected override async checkDataChange(current = () => true): Promise<void> {
+    const params = this.params();
+    const rows = this.data();
+    const selected = this.selection.rows();
+    if (!params || this.pageConflict.has(rows)) return;
+    const valid = () => current() && params === this.params() && rows === this.data() &&
+      selected === this.selection.rows() && !this.loading() && !this.mutation.pending() && !this.selection.busy();
+    const page = requireListPage(await this.loadPage(params));
+    if (!valid()) return;
+    if (!selected.length) {
+      await this.setPage(params, page);
+      return;
+    }
+    const seen = new Map(page.items.filter((row): row is TDto => row != null).map(row => [row.id, row]));
+    const missing = selected.filter(row => !seen.has(row.id)).map(row => row.id!);
+    const ps = Math.max(1, params.ps ?? 10);
+    if (missing.length && page.totalCount > page.items.length) {
+      if (this.loadSelectedPage) {
+        for (let i = 0; i < missing.length; i += ps) {
+          const ids = missing.slice(i, i + ps);
+          const result = requireListPage(await this.loadSelectedPage({ ...params, pi: 1, ps: ids.length }, ids));
+          if (!valid()) return;
+          for (const row of result.items) if (row) seen.set(row.id, row);
+        }
+      } else {
+        for (let pi = 1; pi <= Math.ceil(page.totalCount / ps); pi++) {
+          if (pi === params.pi) continue;
+          const result = requireListPage(await this.loadPage({ ...params, pi, ps }));
+          if (!valid()) return;
+          for (const row of result.items) if (row) seen.set(row.id, row);
+        }
+      }
+    }
+    const targets = selected.flatMap(row => row.id && "revision" in row && typeof row.revision === "string"
+      ? [{ id: row.id, revision: row.revision }] : []);
+    if (this.selection.isRejected(targets)) return;
+    if (targets.some(target => {
+      const fresh = seen.get(target.id);
+      return !fresh || !("revision" in fresh) || fresh.revision !== target.revision;
+    })) {
+      this.selection.reject(targets);
+      await this.rejectPage(rows);
+    }
+  }
+
   /** Recover the rejected snapshot directly. A navigation result cannot confirm that a guarded list was read. */
   protected rejectPage(rows: object): Promise<false> {
     const params = this.params();
     return this.pageConflict.reject(rows, {
       current: () => rows === this.data() && params === this.params(),
-      confirm: () => this.mutation.confirmRefresh(),
+      confirm: () => this.mutation.confirmRefresh(this.I18N.Geex.mutation.selectionChanged),
       read: async () => requireListPage(await this.loadPage(params)),
       apply: page => {
         this.selection.clear();
@@ -265,6 +316,7 @@ export abstract class RoutedListComponent<
       versions.set(id, revision);
     }
     const targets = Array.from(versions, ([id, revision]) => ({ id, revision }));
+    if (this.selection.isRejected(targets)) return this.rejectPage(page);
     let rejected = false;
     const submit = async () => {
       if (page !== this.data() || this.loading() || this.selection.busy() || this.mutation.pending()) return false;
@@ -273,7 +325,10 @@ export abstract class RoutedListComponent<
       return saved;
     };
     const saved = options.title ? await this.mutation.confirmAction(options.title, submit) : await submit();
-    if (rejected) return this.rejectPage(page);
+    if (rejected) {
+      this.selection.reject(targets);
+      return this.rejectPage(page);
+    }
     if (!saved) return false;
     this.msgSrv.success(options.success ?? labels.success);
     if (page === this.data()) {

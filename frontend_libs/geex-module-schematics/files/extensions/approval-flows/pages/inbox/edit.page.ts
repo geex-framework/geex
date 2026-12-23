@@ -125,6 +125,17 @@ export class InboxEditPage extends RoutedEditComponent {
     return "/approval-flows/inbox/" + this.id;
   }
 
+  protected override readonly changeTypes = ["ApprovalFlow"];
+
+  protected override async checkDataChange(active = () => true): Promise<void> {
+    const flow = this.flow;
+    if (!flow || this.loadState() !== "ready" || this.editConflict.has(this.form)) return;
+    const fresh = await readApprovalFlow(this.apollo, flow.id);
+    if (!active() || this.saving || this.mutation.pending() || flow !== this.flow || fresh?.revision === flow.revision) return;
+    if (!this.form.dirty && fresh?.canEdit && fresh.canEditForm) this.applyFlow(fresh);
+    else await this.refreshConflict(flow);
+  }
+
   private refreshConflict(flow: ApprovalFlowDetail): Promise<false> {
     const params = this.params();
     const tenant = geex.multiTenant?.current()?.code;

@@ -27,6 +27,7 @@ namespace Geex.Extensions.Messaging
         protected override void ConfigureModuleServices(ServiceConfigurationContext context)
         {
             SchemaBuilder.AddErrorFilter<DeliveryErrorFilter>();
+            context.Services.AddScoped<Geex.Storage.IRevisionChangePublisher, Core.RevisionChangePublisher>();
             context.Services.AddTransient<TencentCloudSmsCredentialsProvider>();
             context.Services.AddTransient<SmsHandler>();
             context.Services.AddTransient<ISmsSender>(sp =>

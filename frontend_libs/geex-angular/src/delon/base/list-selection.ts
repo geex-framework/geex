@@ -17,11 +17,22 @@ export class GeexListSelection<T extends { id?: string } = any> {
   private readonly visible = signal(new Set<unknown>());
   readonly acrossPages = computed(() => this.rows().some(row => !this.visible().has(this.key(row))));
   private scope?: object;
+  private readonly rejected = new Map<unknown, string>();
+
+  /** Rejected versions follow the selection across page and sort changes. */
+  reject(targets: readonly { id: string; revision: string }[]): void {
+    for (const target of targets) this.rejected.set(target.id, target.revision);
+  }
+
+  isRejected(targets: readonly { id: string; revision: string }[]): boolean {
+    return targets.some(target => this.rejected.get(target.id) === target.revision);
+  }
   private revision = 0;
 
   constructor(
     private readonly loadPage?: (pi: number, ps: number) => Promise<GeexListPage<T>>,
     readonly key: (row: T) => unknown = row => row.id ?? row,
+    private readonly onChanged?: () => Promise<unknown>,
   ) {}
 
   summary(labels: { selection: string; crossSelection: string }): string {
@@ -91,6 +102,7 @@ export class GeexListSelection<T extends { id?: string } = any> {
 
   clear(): void {
     this.cancel();
+    this.rejected.clear();
     this.rows.set([]);
   }
 
@@ -149,6 +161,20 @@ export class GeexListSelection<T extends { id?: string } = any> {
           if (page.totalCount !== total) break;
           add(page.items);
         }
+      }
+      if (loadedPage == null) {
+        // A bulk fetch discovers other pages. It cannot replace the snapshot the operator saw.
+        const reviewed = [...data, ...this.rows()];
+        const changed = reviewed.some(row => {
+          if (!("revision" in row)) return false;
+          const latest = result.get(this.key(row));
+          return !latest || !("revision" in latest) || latest.revision !== row.revision;
+        });
+        if (changed && this.onChanged) {
+          await this.onChanged();
+          return;
+        }
+        if (changed) throw new IncompleteListPageError("Reviewed rows changed.");
       }
       if (result.size !== total) throw new Error("List changed while checking all pages");
       if (loadedPage != null) this.reconcile([...result.values()]);

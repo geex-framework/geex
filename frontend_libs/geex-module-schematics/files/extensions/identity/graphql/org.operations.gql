@@ -16,8 +16,8 @@ query orgDeletionScope($ids: [String!]!) {
   orgDeletionScope(ids: $ids)
 }
 
-mutation deleteOrg($ids: [String!]!, $expectedIds: [String!]!) {
-  deleteOrg(ids: $ids, expectedIds: $expectedIds)
+mutation deleteOrg($targets: [RevisionTargetInput!]!, $expectedIds: [String!]!) {
+  deleteOrg(targets: $targets, expectedIds: $expectedIds)
 }
 
 # 组织List

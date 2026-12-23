@@ -31,7 +31,7 @@ public sealed class IdentityTenantRelationsTests(TestApplicationFactory factory)
 
         using var deleting = RootService.CreateScope();
         var work = deleting.ServiceProvider.GetRequiredService<IUnitOfWork>();
-        await work.Request(new DeleteOrgRequest([root.Id], [root.Id]));
+        await work.Request(new DeleteOrgRequest([new(root.Id, root.Revision)], [root.Id]));
         await work.SaveChanges();
 
         await Should.ThrowAsync<global::MongoDB.Entities.Exceptions.RevisionConflictException>(() => pending.SaveChanges());
@@ -174,9 +174,9 @@ public sealed class IdentityTenantRelationsTests(TestApplicationFactory factory)
         work.DbContext.SupportTransaction = false;
         var mutation = new OrgMutation(work);
         if (blocked)
-            await Should.ThrowAsync<BusinessException>(() => mutation.DeleteOrg(ids, ids));
+            await Should.ThrowAsync<BusinessException>(() => mutation.DeleteOrg([new(empty.Id, empty.Revision), new(second.Id, second.Revision)], ids));
         else
-            await Should.ThrowAsync<InvalidOperationException>(() => mutation.DeleteOrg(ids, ids));
+            await Should.ThrowAsync<InvalidOperationException>(() => mutation.DeleteOrg([new(empty.Id, empty.Revision), new(second.Id, second.Revision)], ids));
         Count().ShouldBe(2);
         await work.SaveChanges();
         Count().ShouldBe(2);
@@ -352,7 +352,7 @@ public sealed class IdentityTenantRelationsTests(TestApplicationFactory factory)
         var (preview, _) = await client.PostGqlRequest(PreviewDeletion, new { ids });
         var expectedIds = preview["data"]!["orgDeletionScope"]!.AsArray().Select(id => id!.GetValue<string>()).ToArray();
         expectedIds.ShouldBe([root.Id, child.Id, grandchild.Id, legacy.Id], ignoreOrder: true);
-        var (result, _) = await client.PostGqlRequest(DeleteConfirmed, new { ids, expectedIds });
+        var (result, _) = await client.PostGqlRequest(DeleteConfirmed, new { targets = ids.Select(id => new { id, revision = id == root.Id ? root.Revision : child.Revision }), expectedIds });
         result["data"]!["deleteOrg"]!.GetValue<bool>().ShouldBeTrue();
         using var read = RootService.CreateScope();
         var remaining = read.ServiceProvider.GetRequiredService<IUnitOfWork>().Query<Org>();
@@ -361,8 +361,8 @@ public sealed class IdentityTenantRelationsTests(TestApplicationFactory factory)
 
     private const string PreviewDeletion = "query($ids: [String!]!) { orgDeletionScope(ids: $ids) }";
     private const string DeleteConfirmed = """
-        mutation($ids: [String!]!, $expectedIds: [String!]!) {
-          deleteOrg(ids: $ids, expectedIds: $expectedIds)
+        mutation($targets: [RevisionTargetInput!]!, $expectedIds: [String!]!) {
+          deleteOrg(targets: $targets, expectedIds: $expectedIds)
         }
         """;
 
@@ -391,7 +391,7 @@ public sealed class IdentityTenantRelationsTests(TestApplicationFactory factory)
         if (change != "shrink") survivors.Add(work.Attach(new Org(code + ".2", "新下级组织")).Id);
         await work.SaveChanges();
 
-        var (rejected, _) = await client.PostGqlRequest(DeleteConfirmed, new { ids, expectedIds }, ignoreError: true);
+        var (rejected, _) = await client.PostGqlRequest(DeleteConfirmed, new { targets = new[] { new { id = root.Id, revision = root.Revision } }, expectedIds }, ignoreError: true);
         rejected["errors"]![0]!["extensions"]!["code"]!.GetValue<string>().ShouldBe(GeexExceptionType.Conflict.Value);
         using var read = RootService.CreateScope();
         var saved = read.ServiceProvider.GetRequiredService<IUnitOfWork>();
@@ -549,7 +549,7 @@ public sealed class IdentityTenantRelationsTests(TestApplicationFactory factory)
         {
             "createUser" => new { username, password = "Password123!".ToMd5(), organizations },
             "editUser" => new { id = member.Id, revision, organizations },
-            "assignOrgs" => new { userOrgsMap = new[] { new { userId = member.Id, organizations } } },
+            "assignOrgs" => new { userOrgsMap = new[] { new { userId = member.Id, revision, organizations } } },
             _ => new { userIds = new[] { member.Id }, organization = organizations[0], add = true }
         };
         var fields = operation is "createUser" or "editUser" ? " { id }" : "";
@@ -577,7 +577,7 @@ public sealed class IdentityTenantRelationsTests(TestApplicationFactory factory)
                 new { request = new { id = a.Id, revision = await client.ReadIdentityRevision("users", a.Id), organizations = new[] { new { id = a.RootId, code } }, roleIds = new[] { a.RoleId } } });
         else
             await client.PostGqlRequest("mutation($request: AssignOrgRequest!) { assignOrgs(request: $request) }",
-                new { request = new { userOrgsMap = new[] { new { userId = a.Id, organizations = new[] { new { id = a.RootId, code } } } } } });
+                new { request = new { userOrgsMap = new[] { new { userId = a.Id, revision = await client.ReadIdentityRevision("users", a.Id), organizations = new[] { new { id = a.RootId, code } } } } } });
         Verify(a, code);
         Verify(b, code, code + ".leaf");
     }
@@ -603,8 +603,8 @@ public sealed class IdentityTenantRelationsTests(TestApplicationFactory factory)
         {
             "editOrg" => ("editUser(request: $request) { id }", (object)new { id = a.Id, revision, organizations }),
             "editRole" => ("editUser(request: $request) { id }", new { id = a.Id, revision, roleIds = foreignRoles }),
-            "assignOrgs" => ("assignOrgs(request: $request)", new { userOrgsMap = new[] { new { userId = a.Id, organizations } } }),
-            "assignRoles" => ("assignRoles(request: $request)", new { userIds = new[] { a.Id }, roles = foreignRoles }),
+            "assignOrgs" => ("assignOrgs(request: $request)", new { userOrgsMap = new[] { new { userId = a.Id, revision, organizations } } }),
+            "assignRoles" => ("assignRoles(request: $request)", new { targets = new[] { new { id = a.Id, revision } }, roles = foreignRoles }),
             "addMember" => ("changeOrganizationMembers(request: $request)", new { userIds = new[] { a.Id }, organization = organizations[0], add = true }),
             _ => ("changeOrganizationMembers(request: $request)", new { userIds = new[] { a.Id, b.Id }, organization = new { id = a.RootId, code }, add = false })
         };
@@ -835,8 +835,8 @@ public sealed class IdentityTenantRelationsTests(TestApplicationFactory factory)
         {
             UserOrgsMap =
             [
-                new() { UserId = first.Id, Organizations = [new(first.ExtraId, first.ExtraCode)] },
-                new() { UserId = second.Id, Organizations = [new(Code(), Code())] }
+                new() { UserId = first.Id, Revision = work.Query<User>().Single(x => x.Id == first.Id).Revision, Organizations = [new(first.ExtraId, first.ExtraCode)] },
+                new() { UserId = second.Id, Revision = work.Query<User>().Single(x => x.Id == second.Id).Revision, Organizations = [new(Code(), Code())] }
             ]
         };
         var error = await Should.ThrowAsync<BusinessException>(() => work.Request(request));
@@ -1056,7 +1056,7 @@ public sealed class IdentityTenantRelationsTests(TestApplicationFactory factory)
             _ => [org.Id, org.Id]
         };
         using var client = SuperAdminClient;
-        var (result, _) = await client.PostGqlRequest(DeleteConfirmed, new { ids, expectedIds = new[] { org.Id } }, ignoreError: true);
+        var (result, _) = await client.PostGqlRequest(DeleteConfirmed, new { targets = ids.Select(id => new { id, revision = org.Revision }), expectedIds = new[] { org.Id } }, ignoreError: true);
         if (selection == "duplicate")
             result["data"]!["deleteOrg"]!.GetValue<bool>().ShouldBeTrue();
         else
@@ -1168,7 +1168,7 @@ public sealed class IdentityTenantRelationsTests(TestApplicationFactory factory)
         using var scope = RootService.CreateScope();
         var work = scope.ServiceProvider.GetRequiredService<IUnitOfWork>();
         var org = work.Query<Org>().Single(x => x.Code == member.ExtraCode);
-        await new OrgMutation(work).DeleteOrg([org.Id], [org.Id]);
+        await new OrgMutation(work).DeleteOrg([new(org.Id, org.Revision)], [org.Id]);
         work.DbContext.DomainEvents.OfType<Geex.Notifications.EntityDeletedEvent<Org>>()
             .Count(x => x.EntityId == org.Id).ShouldBe(1);
         await work.SaveChanges();

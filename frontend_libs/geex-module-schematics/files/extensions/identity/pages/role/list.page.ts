@@ -28,6 +28,7 @@ export type RoleParams = {
   imports: [GeexFilterBarComponent, SharedModule, ListPageLayoutComponent],
 })
 export class RoleListComponent extends RoutedListComponent<RoleParams, RoleRow> {
+  protected override readonly changeTypes = ["Role"];
   override columns? = computed<Array<STColumn<RoleRow>>>(() => [
     {
       title: "",
@@ -203,8 +204,8 @@ export class RoleListComponent extends RoutedListComponent<RoleParams, RoleRow> 
       this.msgSrv.warning(this.I18N.Identity.role.staticDelete);
       return Promise.resolve(false);
     }
-    return this.batchOperation(deleteRole, data => data.deleteRole === true, {
-      rows: item ? [item] : undefined,
+    return this.reviewedOperation(item ? [item] : this.selectedData(), async targets =>
+      !!await this.mutation.run(deleteRole, { targets }, data => data.deleteRole === true), {
       title: item ? this.I18N.Identity.role.confirmDelete.replace("{name}", () => item.name) : this.I18N.Identity.role.confirmBatchDelete,
     });
   }

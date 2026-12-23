@@ -3,7 +3,7 @@ import { Apollo } from "apollo-angular";
 import { OAuthService } from "angular-oauth2-oidc";
 import { firstValueFrom, Subject, Subscription } from "rxjs";
 import { map } from "rxjs/operators";
-import { type GeexModule, requireListPage } from "@geexcode/geex-angular";
+import { GeexDataChanges, type GeexModule, requireListPage } from "@geexcode/geex-angular";
 import {
   GQL_CREATE_MESSAGE,
   GQL_DELETE_MESSAGE,
@@ -11,6 +11,7 @@ import {
   GQL_EDIT_MESSAGE,
   GQL_MARK_MESSAGES_READ,
   GQL_MESSAGES,
+  GQL_ON_DATA_CHANGE,
   GQL_ON_PRIVATE_NOTIFY,
   GQL_ON_PUBLIC_NOTIFY,
   GQL_SEND_MESSAGE,
@@ -33,6 +34,10 @@ export function createMessagingModule(
   const privateNotifications = new Subject<MessagingNotify>();
   const unreadSignal = signal<ReceivedMessage[]>([]);
   const refreshFailed = signal(false);
+  const changes = injector.get(GeexDataChanges);
+  const rejected = new Set<string>();
+  const key = (receipt: MessageReceipt) => JSON.stringify([receipt.id, receipt.generation]);
+  let recovering = false;
   let inboxRevision = 0;
   let listeners = new Subscription();
   let generation = 0;
@@ -41,6 +46,9 @@ export function createMessagingModule(
   let _initPromise: Promise<void> | null = null;
   const stop = () => {
     generation++;
+    changes.reset();
+    rejected.clear();
+    recovering = false;
     listeners.unsubscribe();
     listeners = new Subscription();
     unreadSignal.set([]);
@@ -51,6 +59,7 @@ export function createMessagingModule(
   };
 
   const documents = {
+    onDataChange: GQL_ON_DATA_CHANGE,
     onPublicNotify: GQL_ON_PUBLIC_NOTIFY,
     onPrivateNotify: GQL_ON_PRIVATE_NOTIFY,
     unreadMessages: GQL_UNREAD_MESSAGES,
@@ -110,6 +119,8 @@ export function createMessagingModule(
           if (!refreshAgain) {
             const items = [...rows.values()];
             inboxRevision++;
+            const active = new Set(items.map(row => key(row.receipt)));
+            for (const id of rejected) if (!active.has(id)) rejected.delete(id);
             unreadSignal.set(items);
             refreshFailed.set(false);
             return items;
@@ -139,6 +150,30 @@ export function createMessagingModule(
       );
       if (res.error) throw res.error;
       return requireListPage(res.data?.messages);
+    },
+    async acknowledge(mutation, receipts, userId, clear) {
+      if (recovering || mutation.pending() || !receipts.length) return false;
+      const session = generation;
+      if (!receipts.some(r => rejected.has(key(r)))) {
+        const saved = await mutation.run(() => module.markMessagesRead(receipts, userId), ok => ok === true);
+        if (session !== generation) return false;
+        if (saved) { clear(); return true; }
+        if (!mutation.conflicted) return false;
+        for (const receipt of receipts) rejected.add(key(receipt));
+      }
+      if (recovering) return false;
+      recovering = true;
+      try {
+        if (await mutation.confirmRefresh() && session === generation) {
+          await module.loadUnreadMessages();
+          if (session === generation) clear();
+        }
+      } catch {
+        // The inbox retains the old selection and exposes the failed read for retry.
+      } finally {
+        if (session === generation) recovering = false;
+      }
+      return false;
     },
     async markMessagesRead(receipts: MessageReceipt[], userId: string) {
       const sentAt = inboxRevision;
@@ -202,12 +237,12 @@ export function createMessagingModule(
       );
       return res.data?.deleteMessage === true;
     },
-    async deleteMessageDistributions(messageId: string, userIds: string[]) {
+    async deleteMessageDistributions(messageId: string, revision: string, userIds: string[]) {
       const res = await firstValueFrom(
         injector.get(Apollo).mutate({
           mutation: GQL_DELETE_MESSAGE_DISTRIBUTIONS,
           errorPolicy: "none",
-          variables: { request: { messageId, userIds } },
+          variables: { request: { messageId, revision, userIds } },
         }),
       );
       return res.data?.deleteMessageDistributions === true;
@@ -224,6 +259,16 @@ export function createMessagingModule(
             if (initGeneration !== generation) return;
             if (injector.get(OAuthService).hasValidAccessToken()) {
               const subClient = injector.get(Apollo).use("subscription");
+              listeners.add(subClient.subscribe({ query: GQL_ON_DATA_CHANGE, fetchPolicy: "no-cache" }).subscribe({
+                next: result => {
+                  if (generation !== initGeneration) return;
+                  const event = result.data?.onDataChange;
+                  if (event?.__typename === "SubscriptionReadyClientNotify") changes.notify();
+                  if (event?.__typename === "DataChangeClientNotify" && event.dataChangeType && event.eventId)
+                    changes.notify(event.dataChangeType, event.eventId);
+                },
+                error: err => console.error("onDataChange subscription error", err),
+              }));
               listeners.add(subClient
                 .subscribe({
                   query: GQL_ON_PUBLIC_NOTIFY,

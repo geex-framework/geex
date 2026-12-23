@@ -6,6 +6,7 @@ import { ReuseTabService } from "@delon/abc/reuse-tab";
 import { LoadingService } from "@delon/abc/loading";
 import { TitleService } from "@delon/theme";
 import { match } from "ts-pattern";
+import { GeexDataChanges } from "../../data-changes";
 import rison from "../../rison";
 
 import { geexTabPath } from "../router/geex-tab-policy";
@@ -61,7 +62,19 @@ export abstract class RoutedComponent<TParams extends {}> extends BusinessCompon
   private loadId = 0;
   protected loadedUrl?: string;
 
+  private readonly changes = inject(GeexDataChanges);
+  private readonly changeLifetime = inject(DestroyRef);
+  protected readonly changeTypes: readonly string[] = [];
+  protected async checkDataChange(_current: () => boolean): Promise<void> {}
+  protected changeBusy(): boolean { return this.loading() || this.mutation.pending(); }
+
   async ngOnInit(): Promise<void> {
+    if (this.changeTypes.length) this.changes.watch(this.changeLifetime, {
+      types: this.changeTypes,
+      active: () => isRouteActive(this.router, this.route),
+      busy: () => this.changeBusy(),
+      check: current => this.checkDataChange(current),
+    });
     this.defaultParams = Object.fromEntries(
       Object.entries(this.routeParamsMappings).map(([key, mapping]) => [key, (mapping as ParamMappingValue<unknown>).default]),
     ) as TParams;

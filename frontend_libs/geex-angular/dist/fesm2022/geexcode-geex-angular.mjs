@@ -1,5 +1,5 @@
 import * as i0 from '@angular/core';
-import { signal, InjectionToken, runInInjectionContext, makeEnvironmentProviders, Injector, inject, Injectable, provideAppInitializer, provideEnvironmentInitializer, importProvidersFrom, ChangeDetectorRef, ErrorHandler, DestroyRef, effect, computed, Component, input, contentChild, Directive, output, ViewEncapsulation, viewChild, ElementRef, afterRenderEffect, afterNextRender, isDevMode, NgZone, untracked, isSignal } from '@angular/core';
+import { signal, InjectionToken, runInInjectionContext, makeEnvironmentProviders, Injector, inject, Injectable, ErrorHandler, Component, DestroyRef, provideAppInitializer, provideEnvironmentInitializer, importProvidersFrom, ChangeDetectorRef, effect, computed, input, contentChild, Directive, output, ViewEncapsulation, viewChild, ElementRef, afterRenderEffect, afterNextRender, isDevMode, NgZone, untracked, isSignal } from '@angular/core';
 import { fromEvent, BehaviorSubject, Subject, Observable, throwError, of, filter, take, firstValueFrom, interval, map as map$1, takeUntil, timer, from, isObservable, lastValueFrom, switchMap } from 'rxjs';
 import { debounceTime, map, exhaustMap, mergeMap, catchError, finalize, filter as filter$1 } from 'rxjs/operators';
 import { toSignal, takeUntilDestroyed } from '@angular/core/rxjs-interop';
@@ -16,7 +16,7 @@ import json5 from 'json5';
 import { Router, NavigationEnd, NavigationCancel, NavigationError, NavigationSkipped, DefaultUrlSerializer, UrlTree, RouteReuseStrategy, ActivatedRoute, RouterLink, NavigationStart, RoutesRecognized, PRIMARY_OUTLET, ChildrenOutletContexts, ActivatedRouteSnapshot } from '@angular/router';
 import { ALAIN_I18N_TOKEN, SettingsService, MenuService, en_US, zh_CN, DelonLocaleService, ModalHelper, TitleService, AlainThemeModule } from '@delon/theme';
 import { OAuthService, OAuthErrorEvent } from 'angular-oauth2-oidc';
-import { NzModalService, NzModalState, NzModalRef } from 'ng-zorro-antd/modal';
+import { NzModalService, NzModalState, NZ_MODAL_DATA, NzModalRef } from 'ng-zorro-antd/modal';
 import { NzNotificationService } from 'ng-zorro-antd/notification';
 import * as _ from 'lodash-es';
 import { escape, isEqual, cloneDeep, merge, flatMapDeep as flatMapDeep$1 } from 'lodash-es';
@@ -246,6 +246,11 @@ const zhCN = {
         mutation: {
             unconfirmed: "操作结果未确认, 请刷新后重试.",
             conflictTitle: "数据已发生变化",
+            comparison: "请核对改动. 刷新会丢弃草稿. 选择允许覆盖后将保留你修改的字段, 仍需点击保存.",
+            reviewOnly: "当前操作需要重新核对. 刷新会丢弃未提交的修改.",
+            overwrite: "保留修改并允许本次覆盖",
+            field: "字段", baseline: "原值", latest: "最新值", draft: "我的修改", unchanged: "沿用最新值",
+            changedAgain: "数据再次变化, 请重新核对后保存.",
             conflictMessage: "当前数据已被其他操作修改, 本次提交未保存. 请刷新后重新填写.",
             draftChanged: "表单数据已更新. 刷新将丢弃当前未提交的输入, 请核对后重新填写.",
             selectionChanged: "操作范围已变化, 本次提交未保存. 请刷新后重新选择.",
@@ -330,6 +335,11 @@ const enUS = {
         mutation: {
             unconfirmed: "The result could not be confirmed. Refresh and try again.",
             conflictTitle: "Data has changed",
+            comparison: "Review the changes. Reload discards the draft. Allow overwrite keeps only your edits for the next save.",
+            reviewOnly: "Review the latest data before continuing. Reload discards unsaved edits.",
+            overwrite: "Keep edits and allow overwrite once",
+            field: "Field", baseline: "Original", latest: "Latest", draft: "My edits", unchanged: "Use latest",
+            changedAgain: "Data changed again. Review before saving.",
             conflictMessage: "Another operation changed this data. Your changes were not saved. Refresh and fill in the form again.",
             draftChanged: "The form has changed. Refreshing will discard unsaved input. Review the latest data and re-enter your changes.",
             selectionChanged: "The affected records have changed. Nothing was saved. Refresh and select the records again.",
@@ -824,6 +834,113 @@ function provideGeexApollo(options) {
     ];
 }
 
+/** Messages are hints. Only the page's authorized read can establish a new baseline. */
+class GeexDataChanges {
+    events = new Subject();
+    seen = new Set();
+    router = inject(Router);
+    dialogs = inject(NzModalService);
+    errors = inject(ErrorHandler);
+    epoch = 0;
+    cancelReview;
+    /** A decision belongs to exactly one dialog, editor and sign-in session. */
+    beginReview(close) {
+        if (this.cancelReview)
+            return;
+        this.cancelReview = close;
+        return () => {
+            if (this.cancelReview !== close)
+                return false;
+            this.cancelReview = undefined;
+            return true;
+        };
+    }
+    reset() {
+        this.seen.clear();
+        this.epoch++;
+        const close = this.cancelReview;
+        this.cancelReview = undefined;
+        close?.();
+    }
+    notify(type, eventId) {
+        if (eventId) {
+            if (this.seen.has(eventId))
+                return;
+            this.seen.add(eventId);
+            if (this.seen.size > 512)
+                this.seen.delete(this.seen.values().next().value);
+        }
+        this.events.next(type);
+    }
+    watch(lifetime, page) {
+        let closed = false, pending = false, running = false;
+        let epoch = this.epoch;
+        let timer;
+        const unobstructed = () => {
+            const top = this.dialogs.openModals.at(-1);
+            return !top || top === page.modal;
+        };
+        const visible = () => !closed && !lifetime.destroyed && !document.hidden && page.active();
+        const schedule = () => {
+            if (!pending || running || timer !== undefined || !visible())
+                return;
+            timer = setTimeout(async () => {
+                timer = undefined;
+                if (!visible() || epoch !== this.epoch)
+                    return;
+                if (!unobstructed())
+                    return;
+                if (page.busy()) {
+                    schedule();
+                    return;
+                }
+                pending = false;
+                running = true;
+                const session = epoch;
+                const current = () => session === this.epoch && visible() && unobstructed();
+                try {
+                    await page.check(current);
+                }
+                catch (error) {
+                    if (current())
+                        this.errors.handleError(error);
+                }
+                finally {
+                    running = false;
+                    if (!lifetime.destroyed && !current() && session === this.epoch)
+                        pending = true;
+                    schedule();
+                }
+            }, 120);
+        };
+        const subscription = this.events.subscribe(type => {
+            if (type && !page.types.includes(type))
+                return;
+            epoch = this.epoch;
+            pending = true;
+            schedule();
+        });
+        subscription.add(this.router.events.subscribe(event => { if (event instanceof NavigationEnd)
+            schedule(); }));
+        subscription.add(this.dialogs.afterAllClose.subscribe(schedule));
+        document.addEventListener("visibilitychange", schedule);
+        const close = () => {
+            closed = true;
+            clearTimeout(timer);
+            subscription.unsubscribe();
+            document.removeEventListener("visibilitychange", schedule);
+        };
+        const unregister = lifetime.onDestroy(close);
+        return () => { unregister(); close(); };
+    }
+    static ɵfac = i0.ɵɵngDeclareFactory({ minVersion: "12.0.0", version: "20.3.0", ngImport: i0, type: GeexDataChanges, deps: [], target: i0.ɵɵFactoryTarget.Injectable });
+    static ɵprov = i0.ɵɵngDeclareInjectable({ minVersion: "12.0.0", version: "20.3.0", ngImport: i0, type: GeexDataChanges, providedIn: "root" });
+}
+i0.ɵɵngDeclareClassMetadata({ minVersion: "12.0.0", version: "20.3.0", ngImport: i0, type: GeexDataChanges, decorators: [{
+            type: Injectable,
+            args: [{ providedIn: "root" }]
+        }] });
+
 const formOptions = {
     size: 520,
     exact: true,
@@ -929,6 +1046,61 @@ async function confirmDiscard(modal, labels, page, title) {
     // Wait for the prompt to return focus before removing the underlying form.
     return (await firstValueFrom(dialog.afterClose, { defaultValue: undefined })) === true;
 }
+
+class ChangeReviewComponent {
+    data = inject(NZ_MODAL_DATA);
+    labels = inject(GEEX_I18N).Geex.mutation;
+    static ɵfac = i0.ɵɵngDeclareFactory({ minVersion: "12.0.0", version: "20.3.0", ngImport: i0, type: ChangeReviewComponent, deps: [], target: i0.ɵɵFactoryTarget.Component });
+    static ɵcmp = i0.ɵɵngDeclareComponent({ minVersion: "17.0.0", version: "20.3.0", type: ChangeReviewComponent, isStandalone: true, selector: "geex-change-review", ngImport: i0, template: `
+    <p>{{ data.allow ? labels.comparison : labels.reviewOnly }}</p>
+    @if (data.rows.length) {
+      <div class="comparison">
+        <table>
+          <thead><tr>
+            <th>{{ labels.field }}</th><th>{{ labels.baseline }}</th>
+            <th>{{ labels.latest }}</th><th>{{ labels.draft }}</th>
+          </tr></thead>
+          <tbody>
+            @for (row of data.rows; track $index) {
+              <tr>
+                <th scope="row">{{ row.label }}</th>
+                <td>{{ row.baseline ?? "—" }}</td>
+                <td>{{ row.latest ?? "—" }}</td>
+                <td><strong>{{ row.changed ? (row.draft ?? "—") : labels.unchanged }}</strong></td>
+              </tr>
+            }
+          </tbody>
+        </table>
+      </div>
+    }
+  `, isInline: true, styles: [".comparison{max-height:50vh;overflow:auto}table{width:100%;table-layout:fixed;border-collapse:collapse}th,td{padding:8px;border:1px solid #dedede;text-align:start;vertical-align:top;overflow-wrap:anywhere;white-space:pre-wrap}thead{background:#f5f6f8;color:#242b36}\n"] });
+}
+i0.ɵɵngDeclareClassMetadata({ minVersion: "12.0.0", version: "20.3.0", ngImport: i0, type: ChangeReviewComponent, decorators: [{
+            type: Component,
+            args: [{ standalone: true, selector: "geex-change-review", template: `
+    <p>{{ data.allow ? labels.comparison : labels.reviewOnly }}</p>
+    @if (data.rows.length) {
+      <div class="comparison">
+        <table>
+          <thead><tr>
+            <th>{{ labels.field }}</th><th>{{ labels.baseline }}</th>
+            <th>{{ labels.latest }}</th><th>{{ labels.draft }}</th>
+          </tr></thead>
+          <tbody>
+            @for (row of data.rows; track $index) {
+              <tr>
+                <th scope="row">{{ row.label }}</th>
+                <td>{{ row.baseline ?? "—" }}</td>
+                <td>{{ row.latest ?? "—" }}</td>
+                <td><strong>{{ row.changed ? (row.draft ?? "—") : labels.unchanged }}</strong></td>
+              </tr>
+            }
+          </tbody>
+        </table>
+      </div>
+    }
+  `, styles: [".comparison{max-height:50vh;overflow:auto}table{width:100%;table-layout:fixed;border-collapse:collapse}th,td{padding:8px;border:1px solid #dedede;text-align:start;vertical-align:top;overflow-wrap:anywhere;white-space:pre-wrap}thead{background:#f5f6f8;color:#242b36}\n"] }]
+        }] });
 
 /** Compare only editable fields, after converting widget values to their API representation. */
 function changedFields(original, current) {
@@ -1040,6 +1212,38 @@ class GeexMutation {
     }
     confirming = false;
     modal = inject(NzModalService);
+    injector = inject(Injector);
+    async reviewChanges(rows, allow) {
+        let close = () => { };
+        const finish = this.injector.get(GeexDataChanges).beginReview(() => close());
+        if (!finish)
+            return "keep";
+        let result;
+        let current = false;
+        try {
+            const labels = this.I18N.Geex.mutation;
+            const dialog = this.modal.create({
+                nzTitle: labels.conflictTitle,
+                nzContent: ChangeReviewComponent,
+                nzData: { rows, allow },
+                nzWidth: 720,
+                nzAutofocus: null,
+                nzFooter: [
+                    { label: labels.keepDraft, onClick: () => dialog.close() },
+                    { label: labels.refreshData, type: "primary", onClick: () => dialog.close("refresh") },
+                    ...(allow ? [{ label: labels.overwrite, danger: true, onClick: () => dialog.close("overwrite") }] : []),
+                ],
+            });
+            close = () => dialog.close();
+            result = await firstValueFrom(dialog.afterClose, { defaultValue: undefined });
+        }
+        finally {
+            current = finish();
+        }
+        if (!current)
+            return "keep";
+        return result === "refresh" || (allow && result === "overwrite") ? result : "keep";
+    }
     async confirmRefresh(content = this.I18N.Geex.mutation.conflictMessage) {
         const labels = this.I18N.Geex.mutation;
         let accepted = false;
@@ -1054,7 +1258,7 @@ class GeexMutation {
         await firstValueFrom(dialog.afterClose, { defaultValue: undefined });
         return accepted;
     }
-    openForm({ form, submit, afterSuccess, ...options }) {
+    openForm({ form, submit, afterSuccess, watch, ...options }) {
         let saved = false;
         const dialog = this.modal.create({
             nzWidth: formOptions.size,
@@ -1085,6 +1289,13 @@ class GeexMutation {
             dirty: () => !!form?.dirty,
             confirm: () => confirmDiscard(this.modal, this.I18N.Geex.editDraft, typeof options.nzTitle === "string" ? options.nzTitle : this.I18N.Geex.confirm),
         });
+        if (watch) {
+            const stop = this.injector.get(GeexDataChanges).watch(this.injector.get(DestroyRef), {
+                ...watch, modal: dialog, active: () => this.modal.openModals.includes(dialog),
+                busy: () => this.pending() || dialog.getElement().inert,
+            });
+            dialog.afterClose.subscribe({ complete: stop });
+        }
         if (afterSuccess) {
             void firstValueFrom(dialog.afterClose, { defaultValue: undefined })
                 .then(() => saved ? afterSuccess() : undefined)
@@ -1141,13 +1352,13 @@ class GeexEditConflict {
         this.rejected.set(undefined);
     }
     reject(target, action) {
-        if (!action.current())
+        if (!action.current() || this.has(target))
             return Promise.resolve(false);
         const pending = {
             target,
             recover: async () => {
                 const current = () => this.rejected() === pending && action.current();
-                if (!current() || !await action.confirm() || !current())
+                if (!current() || (!action.review && !await action.confirm()) || !current())
                     return;
                 let value;
                 try {
@@ -1159,7 +1370,10 @@ class GeexEditConflict {
                 }
                 if (value == null || !current())
                     return;
-                action.apply(value);
+                const decision = action.review ? await action.review(value) : "refresh";
+                if (decision === "keep" || !current())
+                    return;
+                action.apply(value, decision === "overwrite");
                 if (this.rejected() === pending)
                     this.reset();
             },
@@ -2703,7 +2917,19 @@ class RoutedComponent extends BusinessComponentBase {
     routeErrors = inject(ErrorHandler);
     loadId = 0;
     loadedUrl;
+    changes = inject(GeexDataChanges);
+    changeLifetime = inject(DestroyRef);
+    changeTypes = [];
+    async checkDataChange(_current) { }
+    changeBusy() { return this.loading() || this.mutation.pending(); }
     async ngOnInit() {
+        if (this.changeTypes.length)
+            this.changes.watch(this.changeLifetime, {
+                types: this.changeTypes,
+                active: () => isRouteActive(this.router, this.route),
+                busy: () => this.changeBusy(),
+                check: current => this.checkDataChange(current),
+            });
         this.defaultParams = Object.fromEntries(Object.entries(this.routeParamsMappings).map(([key, mapping]) => [key, mapping.default]));
         this.params ??= signal(this.defaultParams);
         this.paramsForm ??= this.buildParamsForm(this.defaultParams);
@@ -2886,6 +3112,7 @@ function listFilters(params) {
 class GeexListSelection {
     loadPage;
     key;
+    onChanged;
     rows = signal([], ...(ngDevMode ? [{ debugName: "rows" }] : []));
     busy = signal(false, ...(ngDevMode ? [{ debugName: "busy" }] : []));
     removed = signal(0, ...(ngDevMode ? [{ debugName: "removed" }] : []));
@@ -2894,10 +3121,20 @@ class GeexListSelection {
     visible = signal(new Set(), ...(ngDevMode ? [{ debugName: "visible" }] : []));
     acrossPages = computed(() => this.rows().some(row => !this.visible().has(this.key(row))), ...(ngDevMode ? [{ debugName: "acrossPages" }] : []));
     scope;
+    rejected = new Map();
+    /** Rejected versions follow the selection across page and sort changes. */
+    reject(targets) {
+        for (const target of targets)
+            this.rejected.set(target.id, target.revision);
+    }
+    isRejected(targets) {
+        return targets.some(target => this.rejected.get(target.id) === target.revision);
+    }
     revision = 0;
-    constructor(loadPage, key = row => row.id ?? row) {
+    constructor(loadPage, key = row => row.id ?? row, onChanged) {
         this.loadPage = loadPage;
         this.key = key;
+        this.onChanged = onChanged;
     }
     summary(labels) {
         return (this.acrossPages() ? labels.crossSelection : labels.selection).replace("{count}", String(this.rows().length));
@@ -2964,6 +3201,7 @@ class GeexListSelection {
     }
     clear() {
         this.cancel();
+        this.rejected.clear();
         this.rows.set([]);
     }
     cancel() {
@@ -3025,6 +3263,22 @@ class GeexListSelection {
                     add(page.items);
                 }
             }
+            if (loadedPage == null) {
+                // A bulk fetch discovers other pages. It cannot replace the snapshot the operator saw.
+                const reviewed = [...data, ...this.rows()];
+                const changed = reviewed.some(row => {
+                    if (!("revision" in row))
+                        return false;
+                    const latest = result.get(this.key(row));
+                    return !latest || !("revision" in latest) || latest.revision !== row.revision;
+                });
+                if (changed && this.onChanged) {
+                    await this.onChanged();
+                    return;
+                }
+                if (changed)
+                    throw new IncompleteListPageError("Reviewed rows changed.");
+            }
             if (result.size !== total)
                 throw new Error("List changed while checking all pages");
             if (loadedPage != null)
@@ -3067,7 +3321,7 @@ class ListPageParams {
 class RoutedListComponent extends RoutedComponent {
     data = signal([], ...(ngDevMode ? [{ debugName: "data" }] : []));
     total = signal(0, ...(ngDevMode ? [{ debugName: "total" }] : []));
-    selection = new GeexListSelection((pi, ps) => this.loadPage({ ...this.params(), pi, ps }));
+    selection = new GeexListSelection((pi, ps) => this.loadPage({ ...this.params(), pi, ps }), undefined, () => this.rejectPage(this.data()));
     selectedData = computed(() => this.loading() || this.selection.busy() ? [] : this.selection.rows(), ...(ngDevMode ? [{ debugName: "selectedData" }] : []));
     allSelected = computed(() => {
         const selected = new Set(this.selectedData().map(row => row.id ?? row));
@@ -3085,12 +3339,70 @@ class RoutedListComponent extends RoutedComponent {
         });
     }
     pageConflict = new GeexEditConflict();
+    changeBusy() {
+        return super.changeBusy() || this.selection.busy() || this.pageConflict.refreshing();
+    }
+    async checkDataChange(current = () => true) {
+        const params = this.params();
+        const rows = this.data();
+        const selected = this.selection.rows();
+        if (!params || this.pageConflict.has(rows))
+            return;
+        const valid = () => current() && params === this.params() && rows === this.data() &&
+            selected === this.selection.rows() && !this.loading() && !this.mutation.pending() && !this.selection.busy();
+        const page = requireListPage(await this.loadPage(params));
+        if (!valid())
+            return;
+        if (!selected.length) {
+            await this.setPage(params, page);
+            return;
+        }
+        const seen = new Map(page.items.filter((row) => row != null).map(row => [row.id, row]));
+        const missing = selected.filter(row => !seen.has(row.id)).map(row => row.id);
+        const ps = Math.max(1, params.ps ?? 10);
+        if (missing.length && page.totalCount > page.items.length) {
+            if (this.loadSelectedPage) {
+                for (let i = 0; i < missing.length; i += ps) {
+                    const ids = missing.slice(i, i + ps);
+                    const result = requireListPage(await this.loadSelectedPage({ ...params, pi: 1, ps: ids.length }, ids));
+                    if (!valid())
+                        return;
+                    for (const row of result.items)
+                        if (row)
+                            seen.set(row.id, row);
+                }
+            }
+            else {
+                for (let pi = 1; pi <= Math.ceil(page.totalCount / ps); pi++) {
+                    if (pi === params.pi)
+                        continue;
+                    const result = requireListPage(await this.loadPage({ ...params, pi, ps }));
+                    if (!valid())
+                        return;
+                    for (const row of result.items)
+                        if (row)
+                            seen.set(row.id, row);
+                }
+            }
+        }
+        const targets = selected.flatMap(row => row.id && "revision" in row && typeof row.revision === "string"
+            ? [{ id: row.id, revision: row.revision }] : []);
+        if (this.selection.isRejected(targets))
+            return;
+        if (targets.some(target => {
+            const fresh = seen.get(target.id);
+            return !fresh || !("revision" in fresh) || fresh.revision !== target.revision;
+        })) {
+            this.selection.reject(targets);
+            await this.rejectPage(rows);
+        }
+    }
     /** Recover the rejected snapshot directly. A navigation result cannot confirm that a guarded list was read. */
     rejectPage(rows) {
         const params = this.params();
         return this.pageConflict.reject(rows, {
             current: () => rows === this.data() && params === this.params(),
-            confirm: () => this.mutation.confirmRefresh(),
+            confirm: () => this.mutation.confirmRefresh(this.I18N.Geex.mutation.selectionChanged),
             read: async () => requireListPage(await this.loadPage(params)),
             apply: page => {
                 this.selection.clear();
@@ -3265,6 +3577,8 @@ class RoutedListComponent extends RoutedComponent {
             versions.set(id, revision);
         }
         const targets = Array.from(versions, ([id, revision]) => ({ id, revision }));
+        if (this.selection.isRejected(targets))
+            return this.rejectPage(page);
         let rejected = false;
         const submit = async () => {
             if (page !== this.data() || this.loading() || this.selection.busy() || this.mutation.pending())
@@ -3274,8 +3588,10 @@ class RoutedListComponent extends RoutedComponent {
             return saved;
         };
         const saved = options.title ? await this.mutation.confirmAction(options.title, submit) : await submit();
-        if (rejected)
+        if (rejected) {
+            this.selection.reject(targets);
             return this.rejectPage(page);
+        }
         if (!saved)
             return false;
         this.msgSrv.success(options.success ?? labels.success);
@@ -3657,27 +3973,86 @@ class RoutedEditComponent extends RoutedComponent {
         this.entityForm = form;
     }
     awaitingCommit;
+    editReview;
+    changeBusy() {
+        return super.changeBusy() || this.saving || this.editConflict.refreshing();
+    }
+    async checkDataChange(current = () => true) {
+        const review = this.editReview;
+        const detail = this.entity;
+        const form = this.entityForm;
+        if (!review || !form || !detail?.id || this.editConflict.has(form))
+            return;
+        const params = this.params();
+        const latest = await review.read(detail.id);
+        if (!current() || params !== this.params() || this.entity !== detail || form !== this.entityForm ||
+            this.saving || this.mutation.pending() || this.editConflict.has(form))
+            return;
+        if (latest?.id === detail.id && typeof latest.revision === "string") {
+            if (latest.revision === detail.revision)
+                return;
+            if (this.awaitingCommit === detail && isEqual(latest, { ...detail, revision: latest.revision })) {
+                this.entity = latest;
+                this.awaitingCommit = undefined;
+                return;
+            }
+            if (!form.dirty) {
+                review.apply(latest);
+                return;
+            }
+        }
+        await this.rejectEdit(detail, review.read, review.apply, latest);
+    }
     /** The mutation detail is materialized before commit. Only a later, non-empty edit needs a read. */
     rememberSaved(detail) {
         this.entity = detail;
         this.awaitingCommit = detail;
     }
-    async rejectEdit(detail, read, apply) {
+    async rejectEdit(detail, read, apply, initial) {
         const form = this.entityForm;
         if (!form)
             return false;
         const params = this.params();
+        const review = this.editReview;
+        let edits = {};
+        let snapshot;
         return this.editConflict.reject(form, {
             current: () => params === this.params() && form === this.entityForm && detail === this.entity,
             confirm: () => this.mutation.confirmRefresh(),
+            review: review && (async (latest) => {
+                snapshot = form.getRawValue();
+                edits = form.getChanges();
+                const fields = review.labels();
+                const keys = Object.keys(edits);
+                const allowed = review.allow(latest) && keys.length > 0 && keys.every(key => Object.hasOwn(fields, key));
+                const rows = Object.entries(fields).flatMap(([key, label]) => {
+                    const baseline = detail[key];
+                    const value = latest[key];
+                    const changed = Object.hasOwn(edits, key);
+                    return changed || !isEqual(baseline, value)
+                        ? [{ label, baseline, latest: value, draft: edits[key], changed }] : [];
+                });
+                const decision = await this.mutation.reviewChanges(rows, allowed);
+                if (!isEqual(snapshot, form.getRawValue()) || (decision === "overwrite" && (!allowed || !review.allow(latest))))
+                    return "keep";
+                return decision;
+            }),
             read: async () => {
-                const current = await read(detail.id);
+                const current = initial ?? await read(detail.id);
+                initial = undefined;
                 if (current?.id === detail.id && typeof current.revision === "string")
                     return current;
                 this.msgSrv.error(current === null ? this.I18N.Geex.http.status[404] : this.I18N.Geex.editLoadFailed);
                 return;
             },
-            apply,
+            apply: (latest, overwrite) => {
+                apply(latest);
+                if (overwrite && this.entityForm) {
+                    // bindForm captured the compared baseline. Preserve only explicitly reviewed edits.
+                    this.entityForm.patchValue(edits);
+                    this.entityForm.markAsDirty();
+                }
+            },
         });
     }
     async revisionForEdit(detail, read, changed) {
@@ -3759,6 +4134,11 @@ class ModalComponentBase {
     title = this.modalLabels.create;
     loading = false;
     nzModalRef = inject(NzModalRef);
+    watchChanges(types, busy, check) {
+        this.injector.get(GeexDataChanges).watch(this.injector.get(DestroyRef), {
+            types, modal: this.nzModalRef, active: () => this.dialogs.openModals.includes(this.nzModalRef), busy, check,
+        });
+    }
     /** Configure the native footer once ModalHelper has supplied the record. */
     configureForm(options) {
         this.title = options.title;
@@ -5295,5 +5675,5 @@ function bindGeexGlobal() {
  * Generated bundle index. Do not edit.
  */
 
-export { BusinessComponentBase, DebuggerBlockerService, DetailPageLayoutComponent, EditLoadErrorComponent, EditPageLayoutComponent, ExtensionModule, GEEX_AFTER_LOGIN_NAVIGATE, GEEX_API_BASE_URL, GEEX_APOLLO_CACHE, GEEX_APOLLO_TYPE_POLICY_CONTRIBUTIONS, GEEX_APP_MENU_SETTING, GEEX_APP_NAME_SETTING, GEEX_APP_PERMISSION, GEEX_BLOCK_DEBUGGER, GEEX_CANCEL_AUTHENTICATION_DOCUMENT, GEEX_DEFAULT_HTTP_STATUS_MESSAGES, GEEX_DEFAULT_MENUS, GEEX_EXCEPTION_403_PROFILE_LABEL, GEEX_EXCEPTION_403_PROFILE_PATH, GEEX_EXCEPTION_500_PATH, GEEX_EXCEPTION_LOGIN_PATH, GEEX_HTTP_STATUS_MESSAGES, GEEX_I18N, GEEX_I18N_PACKS, GEEX_I18N_SERVICE, GEEX_LOCALIZATION_DATA_SETTING, GEEX_LOCALIZATION_LANGUAGE_SETTING, GEEX_LOGIN_PATH, GEEX_MENU_CONTRIBUTIONS, GEEX_MOBILE_PATH_SUFFIX, GEEX_MODULE_CONTRIBUTIONS, GEEX_PROFILE_LABEL, GEEX_PROFILE_PATH, GEEX_SESSION_TERMINATED_COPY, GEEX_STARTUP_OPTIONS, GEEX_SUPER_ADMIN_USER_ID, GEEX_TAB_DEFAULTS, Geex, GeexAuthLogout, GeexEditConflict, GeexFieldTextDirective, GeexFilterBarComponent, GeexHttpInterceptor, GeexI18nService, GeexListSelection, GeexMutation, GeexPageHeaderComponent, GeexReuseTabService, GeexReuseTabStrategy, GeexRouter, GeexStartupService, GeexSubscriptionConnection, GeexTabMenuDirective, GeexTabPolicy, GeexTabService, GeexTabsDirective, GeexTranslateLoader, I18N, ListPageLayoutComponent, ListPageParams, ModalComponentBase, RoutedComponent, RoutedEditComponent, RoutedListComponent, SILENT_REQUEST, SilentApollo, TreeTableComponentBase, applyEnvironmentOverrides, assert, assertIsArray, assertIsDefined, assertIsNotArray, bindGeexGlobal, canLeaveGeexEdit, canLeaveGeexForms, cancelAuthenticationMutation, changedFields, computedAsync, configGeex, confirmDiscard, createGeexGraphqlErrorLink, createGeexHttpApolloOptions, createGeexInMemoryCache, createGeexSilentContextLink, createGeexUploadHttpLink, createGeexUriLink, createGeexWsApolloOptions, createUiModule, deepProxy, deepSignal, extract, geex, geexApolloDefaultOptions, geexDefaultTypePolicies, geexTabKey, geexTabPath, guardedSignal, injectGeexCanLeave, injectGeexListRefresh, isGeexConflict, isGeexSilentOperation, isRecord, loadEnvironmentOverrides, loadXlsx, mergeGeexI18nPacks, passwordDigest, provideGeexApollo, provideGeexApolloTypePolicies, provideGeexCommon, provideGeexDelonBase, provideGeexExtensions, provideGeexHttp, provideGeexI18n, provideGeexMenus, provideGeexModuleContribution, provideGeexStartup, registerModalForm, requireListPage, exports$1 as rison };
+export { BusinessComponentBase, DebuggerBlockerService, DetailPageLayoutComponent, EditLoadErrorComponent, EditPageLayoutComponent, ExtensionModule, GEEX_AFTER_LOGIN_NAVIGATE, GEEX_API_BASE_URL, GEEX_APOLLO_CACHE, GEEX_APOLLO_TYPE_POLICY_CONTRIBUTIONS, GEEX_APP_MENU_SETTING, GEEX_APP_NAME_SETTING, GEEX_APP_PERMISSION, GEEX_BLOCK_DEBUGGER, GEEX_CANCEL_AUTHENTICATION_DOCUMENT, GEEX_DEFAULT_HTTP_STATUS_MESSAGES, GEEX_DEFAULT_MENUS, GEEX_EXCEPTION_403_PROFILE_LABEL, GEEX_EXCEPTION_403_PROFILE_PATH, GEEX_EXCEPTION_500_PATH, GEEX_EXCEPTION_LOGIN_PATH, GEEX_HTTP_STATUS_MESSAGES, GEEX_I18N, GEEX_I18N_PACKS, GEEX_I18N_SERVICE, GEEX_LOCALIZATION_DATA_SETTING, GEEX_LOCALIZATION_LANGUAGE_SETTING, GEEX_LOGIN_PATH, GEEX_MENU_CONTRIBUTIONS, GEEX_MOBILE_PATH_SUFFIX, GEEX_MODULE_CONTRIBUTIONS, GEEX_PROFILE_LABEL, GEEX_PROFILE_PATH, GEEX_SESSION_TERMINATED_COPY, GEEX_STARTUP_OPTIONS, GEEX_SUPER_ADMIN_USER_ID, GEEX_TAB_DEFAULTS, Geex, GeexAuthLogout, GeexDataChanges, GeexEditConflict, GeexFieldTextDirective, GeexFilterBarComponent, GeexHttpInterceptor, GeexI18nService, GeexListSelection, GeexMutation, GeexPageHeaderComponent, GeexReuseTabService, GeexReuseTabStrategy, GeexRouter, GeexStartupService, GeexSubscriptionConnection, GeexTabMenuDirective, GeexTabPolicy, GeexTabService, GeexTabsDirective, GeexTranslateLoader, I18N, ListPageLayoutComponent, ListPageParams, ModalComponentBase, RoutedComponent, RoutedEditComponent, RoutedListComponent, SILENT_REQUEST, SilentApollo, TreeTableComponentBase, applyEnvironmentOverrides, assert, assertIsArray, assertIsDefined, assertIsNotArray, bindGeexGlobal, canLeaveGeexEdit, canLeaveGeexForms, cancelAuthenticationMutation, changedFields, computedAsync, configGeex, confirmDiscard, createGeexGraphqlErrorLink, createGeexHttpApolloOptions, createGeexInMemoryCache, createGeexSilentContextLink, createGeexUploadHttpLink, createGeexUriLink, createGeexWsApolloOptions, createUiModule, deepProxy, deepSignal, extract, geex, geexApolloDefaultOptions, geexDefaultTypePolicies, geexTabKey, geexTabPath, guardedSignal, injectGeexCanLeave, injectGeexListRefresh, isGeexConflict, isGeexSilentOperation, isRecord, loadEnvironmentOverrides, loadXlsx, mergeGeexI18nPacks, passwordDigest, provideGeexApollo, provideGeexApolloTypePolicies, provideGeexCommon, provideGeexDelonBase, provideGeexExtensions, provideGeexHttp, provideGeexI18n, provideGeexMenus, provideGeexModuleContribution, provideGeexStartup, registerModalForm, requireListPage, exports$1 as rison };
 //# sourceMappingURL=geexcode-geex-angular.mjs.map

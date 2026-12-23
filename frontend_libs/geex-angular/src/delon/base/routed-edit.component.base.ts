@@ -48,6 +48,41 @@ export abstract class RoutedEditComponent<
 
   private awaitingCommit?: Revisioned<TEntity>;
 
+  protected editReview?: {
+    read: (id: string) => Promise<Revisioned<TEntity> | null | undefined>;
+    apply: (item: Revisioned<TEntity>) => void;
+    labels: () => Record<string, string>;
+    allow: (item: Revisioned<TEntity>) => boolean;
+  };
+
+  protected override changeBusy(): boolean {
+    return super.changeBusy() || this.saving || this.editConflict.refreshing();
+  }
+
+  protected override async checkDataChange(current = () => true): Promise<void> {
+    const review = this.editReview;
+    const detail = this.entity as Revisioned<TEntity> | undefined;
+    const form = this.entityForm;
+    if (!review || !form || !detail?.id || this.editConflict.has(form)) return;
+    const params = this.params();
+    const latest = await review.read(detail.id);
+    if (!current() || params !== this.params() || this.entity !== detail || form !== this.entityForm ||
+        this.saving || this.mutation.pending() || this.editConflict.has(form)) return;
+    if (latest?.id === detail.id && typeof latest.revision === "string") {
+      if (latest.revision === detail.revision) return;
+      if (this.awaitingCommit === detail && isEqual(latest, { ...detail, revision: latest.revision })) {
+        this.entity = latest;
+        this.awaitingCommit = undefined;
+        return;
+      }
+      if (!form.dirty) {
+        review.apply(latest);
+        return;
+      }
+    }
+    await this.rejectEdit(detail, review.read, review.apply, latest);
+  }
+
   /** The mutation detail is materialized before commit. Only a later, non-empty edit needs a read. */
   protected rememberSaved(detail: Revisioned<TEntity>): void {
     this.entity = detail;
@@ -58,20 +93,50 @@ export abstract class RoutedEditComponent<
     detail: Revisioned<TEntity>,
     read: (id: string) => Promise<Revisioned<TEntity> | null | undefined>,
     apply: (value: Revisioned<TEntity>) => void,
+    initial?: Revisioned<TEntity> | null,
   ): Promise<false> {
     const form = this.entityForm;
     if (!form) return false;
     const params = this.params();
+    const review = this.editReview;
+    let edits: Record<string, unknown> = {};
+    let snapshot: unknown;
     return this.editConflict.reject(form, {
       current: () => params === this.params() && form === this.entityForm && detail === this.entity,
       confirm: () => this.mutation.confirmRefresh(),
+      review: review && (async latest => {
+        snapshot = form.getRawValue();
+        edits = form.getChanges() as Record<string, unknown>;
+        const fields = review.labels();
+        const keys = Object.keys(edits);
+        const allowed = review.allow(latest) && keys.length > 0 && keys.every(key => Object.hasOwn(fields, key));
+        const rows = Object.entries(fields).flatMap(([key, label]) => {
+          const baseline = (detail as Record<string, unknown>)[key];
+          const value = (latest as Record<string, unknown>)[key];
+          const changed = Object.hasOwn(edits, key);
+          return changed || !isEqual(baseline, value)
+            ? [{ label, baseline, latest: value, draft: edits[key], changed }] : [];
+        });
+        const decision = await this.mutation.reviewChanges(rows, allowed);
+        if (!isEqual(snapshot, form.getRawValue()) || (decision === "overwrite" && (!allowed || !review.allow(latest))))
+          return "keep";
+        return decision;
+      }),
       read: async () => {
-        const current = await read(detail.id);
+        const current = initial ?? await read(detail.id);
+        initial = undefined;
         if (current?.id === detail.id && typeof current.revision === "string") return current;
         this.msgSrv.error(current === null ? this.I18N.Geex.http.status[404] : this.I18N.Geex.editLoadFailed);
         return;
       },
-      apply,
+      apply: (latest, overwrite) => {
+        apply(latest);
+        if (overwrite && this.entityForm) {
+          // bindForm captured the compared baseline. Preserve only explicitly reviewed edits.
+          this.entityForm.patchValue(edits as Partial<TEditSchema>);
+          this.entityForm.markAsDirty();
+        }
+      },
     });
   }
 

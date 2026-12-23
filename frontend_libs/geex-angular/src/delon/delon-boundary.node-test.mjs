@@ -57,7 +57,7 @@ describe("delon override hooks", () => {
     assert.equal(readme, fs.readFileSync(path.join(srcRoot, "../README.md"), "utf8").replaceAll("\r\n", "\n"));
     const examples = [...readme.matchAll(/```ts\n([\s\S]*?)\n```/g)].map(match => match[1]);
     const save = examples.find(code => code.includes("form.getChanges(editable)"));
-    const batch = examples.find(code => code.includes("this.batchOperation(deleteRole"));
+    const batch = examples.find(code => code.includes("this.reviewedOperation(rows"));
     assert.ok(save && batch);
     const [fields, action] = save.split("// Inside a RoutedEditComponent");
     assert.ok(action);
@@ -66,7 +66,7 @@ describe("delon override hooks", () => {
       import type { TypedDocumentNode } from "apollo-angular";
       type RoleBrief = { id: string; name: string; isStatic: boolean; revision: string };
       type RoleRow = RoleBrief & { defaultRoleRevision: string };
-      declare const deleteRole: TypedDocumentNode<{ deleteRole?: boolean | null }, { ids: string[] }>;
+      declare const deleteRole: TypedDocumentNode<{ deleteRole?: boolean | null }, { targets: Array<{ id: string; revision: string }> }>;
       declare module "@geexcode/geex-angular" {
         interface GeexI18n { Identity: { role: { staticDelete: string; confirmDelete: string; confirmBatchDelete: string } } }
       }

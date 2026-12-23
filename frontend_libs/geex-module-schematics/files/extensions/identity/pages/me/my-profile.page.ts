@@ -324,9 +324,8 @@ export class MyProfilePage extends RoutedComponent<{}> {
     if (!messaging || !receipts.length || !userId) {
       return;
     }
-    if (!(await this.mutation.run(() => messaging.markMessagesRead(receipts, userId), ok => ok === true))) return;
+    if (!await messaging.acknowledge(this.mutation, receipts, userId, () => this.checkedDeliveries.set([]))) return;
     this.notifyMessage.success(this.I18N.Messaging.markReadSuccess);
-    this.checkedDeliveries.set([]);
   }
 
   async executeMessageAction(key: string, item: ReceivedMessage): Promise<void> {

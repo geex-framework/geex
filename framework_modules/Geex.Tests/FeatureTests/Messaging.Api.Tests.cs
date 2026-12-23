@@ -75,7 +75,7 @@ public class MessagingApiTests : TestsBase
         Assert.Equal(message.Id, (string?)original["id"]);
         if (revoke)
         {
-            await work.Request(new DeleteMessageDistributionsRequest { MessageId = message.Id, UserIds = [recipient.Id] });
+            await work.Request(new DeleteMessageDistributionsRequest { Revision = message.Revision, MessageId = message.Id, UserIds = [recipient.Id] });
             await work.SaveChanges();
         }
         await message.DistributeAsync(recipient.Id);
@@ -145,6 +145,36 @@ public class MessagingApiTests : TestsBase
         }
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task WithdrawalCannotRemoveReplacement(bool recreate)
+    {
+        var work = ScopedService.GetRequiredService<IUnitOfWork>();
+        var user = GeexConstants.SuperAdminId;
+        var message = work.Attach(new Message("Withdraw", MessageSeverityType.Info));
+        await message.DistributeAsync(user);
+        await work.SaveChanges();
+        var reviewed = message.Revision;
+        if (recreate)
+        {
+            await work.Request(new DeleteMessageDistributionsRequest { Revision = message.Revision, MessageId = message.Id, UserIds = [user] });
+            await work.SaveChanges();
+        }
+        await message.DistributeAsync(user);
+        await work.SaveChanges();
+        using var admin = SuperAdminClient;
+        var (result, _) = await admin.PostGqlRequest("""
+            mutation($id: String!, $user: String!, $reviewed: String!) {
+              deleteMessageDistributions(request: { messageId: $id, revision: $reviewed, userIds: [$user] })
+            }
+            """, new { id = message.Id, user, reviewed }, ignoreError: true);
+        using var check = RootService.CreateScope();
+        var saved = check.ServiceProvider.GetRequiredService<IUnitOfWork>();
+        saved.Query<MessageDistribution>().Count(x => x.MessageId == message.Id && x.ToUserId == user).ShouldBe(1);
+        ((string?)result["errors"]?[0]?["extensions"]?["reason"]).ShouldBe("SelectionChanged");
+    }
+
     [Fact]
     public async Task RevokeDistributionOnlyRemovesSelectedRecipientsOfTheTargetMessage()
     {
@@ -164,16 +194,17 @@ public class MessagingApiTests : TestsBase
             }
             """, new { id = receipt.Id, user = first });
         read.ShouldNotContain("errors");
-        for (var attempt = 0; attempt < 2; attempt++)
-        {
-            var (data, response) = await admin.PostGqlRequest("""
-                mutation($id: String!, $user: String!) {
-                    deleteMessageDistributions(request: { messageId: $id, userIds: [$user] })
-                }
-                """, new { id = target.Id, user = first });
-            response.ShouldNotContain("errors");
-            data["data"]!["deleteMessageDistributions"]!.GetValue<bool>().ShouldBeTrue();
-        }
+        const string withdraw = """
+            mutation($id: String!, $user: String!, $revision: String!) {
+                deleteMessageDistributions(request: { messageId: $id, revision: $revision, userIds: [$user] })
+            }
+            """;
+        var request = new { id = target.Id, user = first, revision = target.Revision };
+        var (data, response) = await admin.PostGqlRequest(withdraw, request);
+        response.ShouldNotContain("errors");
+        data["data"]!["deleteMessageDistributions"]!.GetValue<bool>().ShouldBeTrue();
+        var (again, _) = await admin.PostGqlRequest(withdraw, request, ignoreError: true);
+        ((string?)again["errors"]?[0]?["extensions"]?["reason"]).ShouldBe("SelectionChanged");
 
         using var check = RootService.CreateScope();
         var saved = check.ServiceProvider.GetRequiredService<IUnitOfWork>();
@@ -273,7 +304,7 @@ public class MessagingApiTests : TestsBase
         var query = operation switch
         {
             "read" => "mutation { markMessagesRead(request: { receipts: [{ id: \"MESSAGE\", generation: \"\" }], userId: \"OTHER\" }) }",
-            "withdraw" => "mutation { deleteMessageDistributions(request: { messageId: \"MESSAGE\", userIds: [\"OTHER\"] }) }",
+            "withdraw" => "mutation { deleteMessageDistributions(request: { revision: \"VERSION\", messageId: \"MESSAGE\", userIds: [\"OTHER\"] }) }",
             "delete" => "mutation { deleteMessage(request: { revision: \"VERSION\", messageId: \"MESSAGE\" }) }",
             "edit" => "mutation { editMessage(request: { revision: \"VERSION\", id: \"MESSAGE\", text: \"错误内容\" }) }",
             "send" => "mutation { sendMessage(request: { revision: \"VERSION\", messageId: \"MESSAGE\", toUserIds: [\"OTHER\"] }) }",
@@ -336,7 +367,8 @@ public class MessagingApiTests : TestsBase
         inbox.Messages.Any(x => x.Id == hostId).ShouldBeFalse();
         await Assert.ThrowsAsync<WriteConflictException>(() => work.Request(
             new MarkMessagesReadRequest { UserId = manager.Id, Receipts = [new(hostDelivery, "")] }));
-        await work.Request(new DeleteMessageDistributionsRequest { MessageId = hostId, UserIds = [manager.Id] });
+        await Assert.ThrowsAsync<WriteConflictException>(() => work.Request(
+            new DeleteMessageDistributionsRequest { Revision = "", MessageId = hostId, UserIds = [manager.Id] }));
         await work.SaveChanges();
         await work.Request(new AuthorizeRequest
         {

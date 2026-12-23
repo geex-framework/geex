@@ -1,6 +1,8 @@
 export * from "./provide-geex-common";
 export * from "./provide-geex-apollo";
 export * from "./mutation";
+export { GeexDataChanges } from "./data-changes";
+export type { GeexFieldChange } from "./change-review.component";
 export { GeexEditConflict } from "./edit-conflict";
 export * from "./startup";
 export * from "./i18n";

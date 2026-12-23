@@ -77,11 +77,11 @@ export type setRoleDefaultVariables = Types.Exact<{
 export type setRoleDefaultResult = { __typename?: 'Mutation', setRoleDefault: boolean };
 
 export type deleteRoleVariables = Types.Exact<{
-  ids: Array<Types.Scalars['String']['input']> | Types.Scalars['String']['input'];
+  targets: Array<Types.RevisionTargetInput> | Types.RevisionTargetInput;
 }>;
 
 
-export type deleteRoleResult = { __typename?: 'Mutation', deleteRole?: boolean | null };
+export type deleteRoleResult = { __typename?: 'Mutation', deleteRole: boolean };
 
 export type RoleBrief = { __typename?: 'Role', revision: string, createdOn: any, name: string, code: string, id: string, isStatic: boolean, isDefault: boolean, isEnabled: boolean };
 
@@ -214,7 +214,7 @@ export const setRoleDefault = gql`
 }
     ` as unknown as DocumentNode<setRoleDefaultResult, setRoleDefaultVariables>;
 export const deleteRole = gql`
-    mutation deleteRole($ids: [String!]!) {
-  deleteRole(ids: $ids)
+    mutation deleteRole($targets: [RevisionTargetInput!]!) {
+  deleteRole(targets: $targets)
 }
     ` as unknown as DocumentNode<deleteRoleResult, deleteRoleVariables>;

@@ -157,6 +157,26 @@ export class ApprovalFlowTemplateEditPage extends RoutedEditComponent {
     this.ready();
   }
 
+  protected override readonly changeTypes = ["ApprovalFlowTemplate"];
+
+  protected override async checkDataChange(active = () => true): Promise<void> {
+    const id = this.id;
+    if (!id || this.loadState() !== "ready" || this.editConflict.has(this.form)) return;
+    const params = this.params(), revision = this.revision;
+    const result = await this.apollo.query({
+      query: approvalFlowTemplateById, variables: { id }, fetchPolicy: "no-cache", errorPolicy: "none",
+    }).firstValuePromise();
+    const current = () => active() && id === this.id && params === this.params() && revision === this.revision &&
+      !this.saving && !this.mutation.pending() && !this.editConflict.has(this.form);
+    if (!current() || result.data?.approvalFlowTemplateById?.revision === revision) return;
+    if (!this.form.dirty && result.data?.approvalFlowTemplateById) {
+      const apply = await this.readTemplate(params);
+      if (!current()) return;
+      if (apply && !this.form.dirty) { apply(); return; }
+    }
+    await this.refreshConflict(id);
+  }
+
   private refreshConflict(id?: string): Promise<false> {
     const params = this.params();
     const tenant = geex.multiTenant?.current()?.code;

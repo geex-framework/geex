@@ -5,6 +5,15 @@ import type { CreateMessageInput, EditMessageInput, ManagedMessage, MessageRecei
 type MessagePage<T> = { items: T[]; totalCount: number };
 type PageVariables = { skip: number; take: number };
 
+export const GQL_ON_DATA_CHANGE: TypedDocumentNode<{ onDataChange: MessagingNotify }, Record<string, never>> = gql`
+  subscription onDataChange {
+    onDataChange {
+      __typename
+      ... on DataChangeClientNotify { dataChangeType eventId }
+    }
+  }
+`;
+
 export const GQL_ON_PUBLIC_NOTIFY: TypedDocumentNode<{ onPublicNotify: MessagingNotify }, Record<string, never>> = gql`
   subscription onPublicNotify {
     onPublicNotify {
@@ -121,7 +130,7 @@ export const GQL_EDIT_MESSAGE: TypedDocumentNode<{ editMessage: boolean }, { req
   }
 `;
 
-export const GQL_DELETE_MESSAGE_DISTRIBUTIONS: TypedDocumentNode<{ deleteMessageDistributions: boolean }, { request: { messageId: string; userIds: string[] } }> = gql`
+export const GQL_DELETE_MESSAGE_DISTRIBUTIONS: TypedDocumentNode<{ deleteMessageDistributions: boolean }, { request: { messageId: string; revision: string; userIds: string[] } }> = gql`
   mutation deleteMessageDistributions($request: DeleteMessageDistributionsRequest!) {
     deleteMessageDistributions(request: $request)
   }

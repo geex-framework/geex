@@ -5,6 +5,7 @@ namespace Geex.Extensions.Messaging.ClientNotification;
 
 public sealed class ClientNotifyEnvelope
 {
+    public string? EventId { get; set; }
     public string Kind { get; set; } = "";
     public string Value { get; set; } = "";
     public DateTimeOffset CreatedOn { get; set; }
@@ -23,6 +24,7 @@ public sealed class ClientNotifyEnvelope
             DataChangeClientNotify change => change.DataChangeType.Value,
             _ => ""
         },
+        EventId = (notification as DataChangeClientNotify)?.EventId,
         CreatedOn = notification.CreatedOn
     };
 }

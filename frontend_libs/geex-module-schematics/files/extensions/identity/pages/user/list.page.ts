@@ -39,6 +39,7 @@ export interface orgInfo {
   ],
 })
 export class UserListPage extends RoutedListComponent<UserListParams, UserList> {
+  protected override readonly changeTypes = ["User"];
   override routeParamsMappings: RouteParamsMappings<UserListParams> = {
     pi: { position: "queryParams", default: 1 },
     ps: { position: "queryParams", default: 10 },
@@ -229,8 +230,8 @@ export class UserListPage extends RoutedListComponent<UserListParams, UserList> 
 
   batchDelete(item?: UserList) {
     const labels = this.I18N.Identity.user;
-    return this.batchOperation(deleteUser, data => data.deleteUser === true, {
-      rows: item ? [item] : undefined,
+    return this.reviewedOperation(item ? [item] : this.selectedData(), async targets =>
+      !!await this.mutation.run(deleteUser, { targets }, data => data.deleteUser === true), {
       title: item ? labels.confirmDelete.replace("{username}", () => item.username) : labels.confirmBatchDelete,
     });
   }

@@ -10,6 +10,7 @@ namespace Geex.Extensions.Identity.Requests
 
     public record UserOrgMapItem
     {
+        public required string Revision { get; set; }
         public string UserId { get; set; }
         public List<OrganizationReference> Organizations { get; set; }
     }

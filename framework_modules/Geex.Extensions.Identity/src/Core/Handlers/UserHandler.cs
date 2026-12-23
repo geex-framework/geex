@@ -38,9 +38,7 @@ namespace Geex.Extensions.Identity.Core.Handlers
         /// <returns>Response from the request</returns>
         public virtual Task<bool> Handle(AssignRoleRequest request, CancellationToken cancellationToken)
         {
-            var users = Uow.VisibleUsers(Actor).Where(x => request.UserIds.Contains(x.Id)).ToList();
-            if (users.Count != request.UserIds.Distinct().Count())
-                throw new BusinessException(GeexExceptionType.ValidationFailed, message: "部分用户不存在或不可访问, 请刷新后重试.");
+            var users = ReviewedUsers(request.Targets);
             var roles = Uow.RequireRoles(users.MemberTenant(), request.Roles);
             foreach (var user in users)
             {
@@ -72,10 +70,10 @@ namespace Geex.Extensions.Identity.Core.Handlers
         /// <returns>Response from the request</returns>
         public virtual Task<bool> Handle(AssignOrgRequest request, CancellationToken cancellationToken)
         {
-            var ids = request.UserOrgsMap.Select(x => x.UserId).Distinct().ToList();
-            var users = Uow.VisibleUsers(Actor).Where(x => ids.Contains(x.Id)).ToList().ToDictionary(x => x.Id);
-            if (users.Count != ids.Count)
-                throw new BusinessException(GeexExceptionType.ValidationFailed, message: "部分用户不存在或不可访问, 请刷新后重试.");
+            var targets = request.UserOrgsMap.Select(x => new RevisionTarget(x.UserId, x.Revision)).ToList();
+            if (targets.DistinctBy(x => x.Id).Count() != targets.Count)
+                throw new BusinessException(GeexExceptionType.ValidationFailed, message: "每名用户只能提交一份组织清单.");
+            var users = ReviewedUsers(targets).ToDictionary(x => x.Id);
             foreach (var group in request.UserOrgsMap.GroupBy(x => users[x.UserId].TenantCode ?? ""))
                 Uow.RequireSelectedOrganizations(group.Key, group.SelectMany(x => x.Organizations));
 
@@ -87,6 +85,16 @@ namespace Geex.Extensions.Identity.Core.Handlers
                 History.Record(user, before, "组织分配");
             }
             return Task.FromResult(true);
+        }
+
+        private List<User> ReviewedUsers(List<RevisionTarget> targets)
+        {
+            if (targets is not { Count: > 0 } || targets.Any(x => string.IsNullOrWhiteSpace(x?.Id)))
+                throw new BusinessException(GeexExceptionType.ValidationFailed, message: "请选择成员.");
+            var ids = targets.Select(x => x.Id).Distinct().ToArray();
+            var users = Uow.VisibleUsers(Actor).Where(x => ids.Contains(x.Id)).ToList();
+            users.RequireRevisions(targets);
+            return users;
         }
 
         public Task<bool> Handle(ChangeOrganizationMembersRequest request, CancellationToken cancellationToken)

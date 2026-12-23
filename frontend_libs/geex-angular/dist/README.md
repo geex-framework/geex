@@ -135,7 +135,9 @@ On a routed edit page, capture the saved detail with `this.rememberSaved(detail)
 
 `RoutedEditComponent` tracks replacement of `entityForm` with an Angular signal. Use the inherited accessor and pass a newly built form to `this.bindForm(form)` when applying a fresh detail. A zoneless view then shows the new fields even when the title and route are unchanged. Remove any field declaration in the derived class that shadows `entityForm`.
 
-For `mutation.conflict?.reason === "DuplicateValue"`, show the error on the indicated editable field and let the operator correct it. For a stale edit, call `await mutation.confirmRefresh()`. If the operator accepts, fetch the current record with `fetchPolicy: "no-cache"` and `errorPolicy: "none"`. Replace the draft and revision together only after that read succeeds for the same record. A cancellation or failed read keeps the original draft. For a changed selection, pass `I18N.Geex.mutation.selectionChanged` to the same dialog and ask the operator to select the records again. A timeout leaves the outcome unknown. Check the original operation before issuing another request.
+For `mutation.conflict?.reason === "DuplicateValue"`, show the error on the indicated editable field and let the operator correct it. For versioned editors, declare `changeTypes` and an `editReview` adapter with `read`, `apply`, `labels` and `allow`. Use a complete detail query with `fetchPolicy: "no-cache"` and `errorPolicy: "none"`. The messaging module forwards `onDataChange` events to `GeexDataChanges`. A notification prompts a scoped read. The base class compares the returned revision before opening the same review dialog used after a rejected save. Register component dialogs with `watchChanges` and template dialogs with the `watch` option of `openForm`.
+
+When a draft has become stale, `reviewChanges` displays original, latest and edited values in one dialog. Closing or keeping preserves the draft without authorizing a write. Refresh replaces the baseline. An explicit overwrite choice restores only the edited fields on the compared version. The next manual save still requires that version. For grants, deletions, payments or other actions that require a new decision, disable overwrite. For a changed selection, pass `I18N.Geex.mutation.selectionChanged` to the same dialog and ask the operator to select the records again. A timeout leaves the outcome unknown. Check the original operation before issuing another request.
 
 Use `mutation.openForm({ nzTitle, nzContent, form, submit })` for a reactive template form. The shared dialog checks validity, marks invalid fields touched, protects unsaved input and uses the same compact native modal as `ModalComponentBase.formOptions`. Both forms keep focus in a field selected during the opening animation. Discard and refresh prompts initially focus the option that keeps your draft. Only an explicit discard allows the form to close after the prompt has finished closing. The async `submit` callback calls `mutation.run`. Set `nzOkText` for a specific action. Resolve to `true` to close the dialog or `false` to keep the input and release the submit button for retry.
 
@@ -148,7 +150,7 @@ Pass `afterSuccess` to `mutation.openForm` for actions that need the dialog to h
 | Previous usage | V11 migration |
 | --- | --- |
 | Override `filterBatchIds` | Validate the target rows in the module's action before opening the confirmation dialog. The module owns rules such as approval state and protected roles. |
-| Call `batchOperation("delete", "Role")` | Pass the generated document, a result check and a required plain-text `title` to `batchOperation`. |
+| Call `batchOperation("delete", "Role")` | Pass the reviewed rows and the versioned delete operation to `reviewedOperation`. |
 | Supply a remark or other business input | Define the typed operation in the module and submit it through `this.mutation.run` after business validation and confirmation. |
 
 Both the list's `batchOperation(document, confirmed, { title, rows })` and the standalone `this.mutation.confirmBatch(rows, document, confirmed, title)` send only `{ ids }`. They reject an empty selection or a missing ID and deduplicate IDs before submitting. The list adds the selection count and scope when `rows` is omitted. Pass `[item]` for a single row.
@@ -165,8 +167,8 @@ batchDelete(item?: RoleRow): Promise<boolean> {
     this.msgSrv.warning(labels.staticDelete);
     return Promise.resolve(false);
   }
-  return this.batchOperation(deleteRole, data => data.deleteRole === true, {
-    rows: item ? [item] : undefined,
+  return this.reviewedOperation(rows, async targets =>
+    !!await this.mutation.run(deleteRole, { targets }, data => data.deleteRole === true), {
     title: item ? labels.confirmDelete.replace("{name}", () => item.name) : labels.confirmBatchDelete,
   });
 }
