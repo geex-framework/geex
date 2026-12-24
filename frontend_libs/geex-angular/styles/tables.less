@@ -1,0 +1,101 @@
+@table-header-bg: #eff2f7;
+@table-header-color: #40516d;
+@table-header-sort-bg: #e8edf6;
+@table-header-sort-active-bg: @table-header-sort-bg;
+@table-fixed-header-sort-active-bg: @table-header-sort-bg;
+@table-border-color: #e6ebf3;
+@table-row-hover-bg: #eef4ff;
+@table-selected-row-bg: @geex-tint;
+@table-border-radius-base: @geex-control-radius;
+@checkbox-border-radius: 3px;
+@progress-default-color: #7562dc;
+@progress-remaining-color: #e9edf5;
+@progress-info-text-color: #536180;
+@geex-alternate-row: #f8fafd;
+@nz-table-rep-even-background: @geex-alternate-row;
+
+list-page-layout .toolbar {
+  .ant-alert {
+    background: #f0f5ff;
+    border-color: #eaf1fe;
+    border-radius: @geex-control-radius;
+  }
+
+  .ant-alert-icon { color: #477be5; margin-inline-end: 6px; }
+  .ant-alert-message { color: #435674; }
+  .ant-btn[disabled] { color: #899bb7; }
+
+  &.has-selection {
+    .ant-alert { background: #e8efff; border-color: #dce7fe; }
+    [role=status] { color: @link-color; font-weight: 600; }
+  }
+}
+
+.ant-table {
+  color: #2b3951;
+  overflow-x: auto;
+
+  .ant-table-container { border-radius: @table-border-radius-base; }
+  .ant-table-thead > tr > th { font-weight: 600; }
+  .ant-table-cell-fix-right-first::after { box-shadow: inset -6px 0 6px -5px rgba(29, 43, 68, .1); }
+  .ant-table-cell-fix-left-last::after { box-shadow: inset 6px 0 6px -5px rgba(29, 43, 68, .1); }
+  .ant-table-cell-fix-left a:not(:hover, :focus) { color: #433b93; font-weight: 500; }
+}
+
+.ant-table-wrapper .ant-table-pagination {
+  margin: 14px 0 10px;
+  color: #566782;
+
+  > ul {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: inherit;
+    max-width: 100%;
+    row-gap: 4px;
+  }
+}
+
+.ant-pagination .ant-pagination-item-active {
+  border-color: #ded9fc;
+  border-radius: @geex-control-radius;
+  font-weight: 600;
+  background: #f0edff;
+}
+
+.ant-table-column-sorter { margin: -8px 0 -8px 4px; }
+.ant-table-column-sorter-up, .ant-table-column-sorter-down { font-size: 14px; }
+.ant-progress-status-success .ant-progress-bg { background-color: #14967d; }
+
+// Keep stripes below selected rows in the cascade, including on pinned cells.
+st .ant-table-tbody > tr.ant-table-row {
+  &:not(.even, .ant-table-row-selected, :hover) > td:where(:not(.ant-table-cell-row-hover)) {
+    background-color: @geex-alternate-row;
+  }
+}
+
+list-page-layout .ant-table-tbody > tr.ant-table-row:has(> td > st-td > .ant-checkbox-wrapper-checked) {
+  > td { background-color: @table-selected-row-bg; }
+  &:hover > td { background-color: @table-selected-row-hover-bg; }
+}
+
+.ant-table-wrapper .ant-table-container tr > :is(th, td):not(.text-center, .ant-table-selection-column) {
+  padding-inline: 9px;
+  @media (min-width: 1600px) { padding-inline: 12px; }
+}
+
+// ST converts newlines in literal text to br elements.
+st.st__width-strict .text-truncate st-td > span[title] > br { display: none; }
+
+@media (max-width: 767px) {
+  st.st__width-strict:not(.ant-table-rep) .ant-table-content > table { table-layout: fixed !important; }
+}
+
+@media (max-width: 600px) {
+  .ant-table-cell-fix-left { position: relative !important; inset: auto !important; z-index: auto; }
+  .ant-table-cell-fix-left-last::after { display: none; }
+}
+
+@media (max-width: 480px) {
+  .ant-table-pagination .ant-pagination-total-text { flex-basis: 100%; margin-inline-end: 0; text-align: end; }
+}

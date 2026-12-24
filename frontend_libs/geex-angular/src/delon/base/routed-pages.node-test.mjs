@@ -1389,6 +1389,7 @@ it("prompts once and retains nested edits until the router actually leaves", asy
     assert.equal(dialog.nzContent, "放弃更改后, 已填写的内容将丢失.");
     assert.equal(dialog.nzCancelText, "继续编辑");
     assert.equal(dialog.nzOkText, "放弃更改");
+      assert.equal(dialog.nzClassName, "geex-discard-confirm");
     assert.equal(dialog.nzAutofocus, "cancel");
     assert.equal(dialog.nzCentered, true);
     assert.equal(dialog.nzOkDanger, true);
@@ -1669,7 +1670,7 @@ it("renders business text literally and preserves explicit HTML, custom cells an
   for (const col of others) assert.equal(col.safeType, undefined);
 });
 
-it("keeps the theme's info alert colors for the list toolbar regardless of selection", () => {
+it("lets the host theme style the list's info alert in both selection states", () => {
   const read = ext => fs.readFileSync(new URL(`../layout/list-page-layout.component.${ext}`, import.meta.url), "utf8");
   assert.match(read("ts"), /<nz-alert\b[^>]*class="toolbar"[^>]*nzType="info"/);
   for (const [, rules] of read("css").matchAll(/\.toolbar\b[^{]*\{([^}]*)\}/g)) {
@@ -1786,27 +1787,23 @@ it("preserves scrolling options and explicit widths, including flexible and grou
   assert.equal(layout.tableScroll().x, undefined);
 });
 
-it("keeps headers centered when ST shares its text alignment classes across headers and cells", () => {
-  const css = fs.readFileSync(new URL("../layout/list-page-layout.component.css", import.meta.url), "utf8");
-  assert.match(css, /list-page-layout \.ant-table-thead > tr > th\s*\{[^}]*text-align:\s*center\s*!important/);
-});
-
-it("centers selection, status and action cells while preserving ST defaults and explicit classes", () => {
+it("aligns selection, status and action columns while preserving ST defaults and explicit alignment", () => {
   const { layout } = createListLayout();
   const columns = [
     { type: "checkbox", fixed: "left" }, { type: "radio" }, { type: "yn" },
     { type: "badge" }, { type: "tag" }, { type: "enum" }, { buttons: [{ text: "View" }] },
     { type: "number" }, { type: "currency" }, { type: "date" },
     { index: "id" }, { index: "name" }, { index: "description" },
-    { type: "yn", className: ["text-left", "custom"] },
+    { type: "yn", className: ["text-left", "custom"] }, { index: "total", className: "text-right" },
   ].map(column => Object.freeze(column));
   layout.columns.set(columns);
   const result = layout.tableColumns();
   assert.equal(result.length, columns.length);
   assert.equal(result[0].fixed, "left");
   for (const column of result.slice(0, 7)) assert.equal(column.className, "text-center");
-  for (const column of result.slice(7, -1)) assert.equal(column.className, undefined);
-  assert.equal(result.at(-1).className, columns.at(-1).className);
+  for (const column of result.slice(7, -2)) assert.equal(column.className, undefined);
+  assert.equal(result.at(-2).className, columns.at(-2).className);
+  assert.equal(result.at(-1).className, "text-right");
 });
 
 it("skips table data when inspecting regions and distinguishes a card from its sidebar", () => {

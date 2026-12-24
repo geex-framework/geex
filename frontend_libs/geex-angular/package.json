@@ -40,7 +40,9 @@
     "ts-pattern": "^5.0.0"
   },
   "files": [
-    "dist"
+    "dist",
+    "!dist/styles",
+    "styles"
   ],
   "exports": {
     "./package.json": {
@@ -52,6 +54,9 @@
     },
     "./esbuild/gql-redirect.plugin": {
       "default": "./dist/esbuild/gql-redirect.plugin.js"
+    },
+    "./styles/admin.less": {
+      "default": "./styles/admin.less"
     }
   },
   "scripts": {

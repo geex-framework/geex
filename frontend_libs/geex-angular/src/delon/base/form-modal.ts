@@ -98,6 +98,7 @@ export async function submitModalForm(dialog: NzModalRef, submit: () => Promise<
 
 export async function confirmDiscard(modal: NzModalService, labels: GeexI18n["Geex"]["editDraft"], page: string, title?: string): Promise<boolean> {
   const dialog = modal.confirm({
+    nzClassName: "geex-discard-confirm",
     nzTitle: escape(title ?? labels.unsavedTitle.replaceAll("{page}", () => page)),
     nzContent: labels.discardWarning,
     nzCancelText: labels.keepEditing,

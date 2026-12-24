@@ -7,17 +7,18 @@ import { GeexPageHeaderComponent, GeexPageLayout } from "./page-header.component
   imports: [GeexPageHeaderComponent],
   styles: [`
     :host { display: block; }
-    .detail { --side-top: var(--geex-sticky-top, 12px); display: flex; gap: 12px; align-items: flex-start; }
+    .detail { --gap: var(--geex-panel-gap, 12px); --side-top: var(--geex-sticky-top, var(--gap));
+      display: flex; gap: var(--gap); align-items: flex-start; }
     .main { flex: 1; min-width: 0; overflow-wrap: anywhere; }
     aside { width: clamp(248px, 24%, 320px); position: sticky; top: var(--side-top);
-      max-height: calc(100dvh - var(--side-top) - 12px); overflow: auto; overflow-wrap: anywhere; }
+      max-height: calc(100dvh - var(--side-top) - var(--gap)); overflow: auto; overflow-wrap: anywhere; }
     @media (min-width: 961px) and (min-height: 600px) {
-      .detail { --side-top: calc(var(--geex-sticky-top, 0px) + var(--geex-header-height, 0px) + 12px); }
+      .detail { --side-top: calc(var(--geex-sticky-top, 0px) + var(--geex-header-height, 0px) + var(--gap)); }
     }
     aside:empty { display: none; }
     @media (max-width: 960px) {
       .detail { display: block; }
-      aside { width: auto; position: static; margin-top: 12px; max-height: none; }
+      aside { width: auto; position: static; margin-top: var(--gap); max-height: none; }
     }
   `],
   template: `

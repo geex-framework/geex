@@ -1,6 +1,7 @@
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
+import { createRequire } from "node:module";
 import path from "path";
 import { fileURLToPath } from "node:url";
 import ts from "typescript";
@@ -9,6 +10,34 @@ const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const srcRoot = path.resolve(__dirname, "..");
 
 describe("delon core boundary", () => {
+  it("compiles the shipped compact admin theme from either package entry", async () => {
+    const root = path.join(srcRoot, "..");
+    const dist = path.join(root, "dist");
+    const entry = "./styles/admin.less";
+    const manifest = dir => JSON.parse(fs.readFileSync(path.join(dir, "package.json"), "utf8"));
+    // Some Angular Less resolvers probe a physical include path without consulting package exports.
+    assert.ok(manifest(root).files.includes("styles"));
+    assert.equal(fileURLToPath(import.meta.resolve("@geexcode/geex-angular/styles/admin.less")), path.join(root, entry));
+    assert.equal(manifest(dist).exports[entry].default, entry);
+    for (const file of fs.readdirSync(path.join(root, "styles"))) {
+      assert.deepEqual(fs.readFileSync(path.join(dist, "styles", file)), fs.readFileSync(path.join(root, "styles", file)));
+    }
+    const less = createRequire(import.meta.resolve("ng-packagr"))("less");
+    const { css } = await less.render(`
+      @import 'ng-zorro-antd/code-editor/style/entry.less';
+      @import './admin.less';
+      .geex-white-wordmark(url('./brand.png'), 33%);
+    `, {
+      filename: path.join(dist, "styles", "consumer.less"), paths: [path.join(root, "node_modules")], rewriteUrls: "all",
+    });
+    assert.match(css, /--geex-primary:\s*#6050d8/);
+    assert.match(css, /\bbody\s*\{[^}]*font-size:\s*12px/);
+    assert.match(css, /--geex-sticky-top:\s*calc\(40px \+ 35px\)/);
+    assert.match(css, /--geex-panel-gap:\s*10px/);
+    assert.match(css, /--geex-panel-gap:\s*12px/);
+    assert.match(css, /mask:\s*url\([^)]*brand\.png/);
+  });
+
   it("exports Delon base surface from public-api", () => {
     const api = fs.readFileSync(path.join(srcRoot, "public-api.ts"), "utf8");
     assert.match(api, /from "\.\/delon"/);

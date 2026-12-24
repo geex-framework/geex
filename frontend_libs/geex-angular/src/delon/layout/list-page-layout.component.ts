@@ -42,7 +42,7 @@ function defaultColumnWidth(column: STColumn): number {
       <nz-card nzSize="small" class="geex-list-panel" data-geex-region="页体.主要内容区域">
         <ng-content select="[listNotice]" />
         <nz-alert class="toolbar" data-geex-region="页体.工具栏" nzType="info" nzShowIcon
-          [nzMessage]="selectionMessage" [nzAction]="actions" />
+          [class.has-selection]="selectedCount() > 0" [nzMessage]="selectionMessage" [nzAction]="actions" />
         <ng-template #selectionMessage>
           <div class="selection-group">
             <ng-content select="[tableSummary]" />

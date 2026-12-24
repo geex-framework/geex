@@ -42,10 +42,14 @@ edit-page-layout > footer-toolbar.footer-toolbar {
   align-items: center;
   height: auto;
   min-height: 48px;
+  padding-inline: var(--geex-edge, 12px);
+  border-top: 1px solid var(--geex-line, #e3e8f2);
+  box-shadow: none;
   padding-block: 8px calc(8px + env(safe-area-inset-bottom));
   line-height: normal;
 }
 edit-page-layout .footer-toolbar__right { min-width: 0; }
+edit-page-layout .geex-edit-buttons .ant-btn { min-width: 72px; }
 
 /* The editor reserves the measured height, including when Delon's body margin would collapse. */
 .footer-toolbar__body .alain-default__content:has(edit-page-layout > footer-toolbar) { margin-bottom: 0; }

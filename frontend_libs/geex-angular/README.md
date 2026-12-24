@@ -219,6 +219,16 @@ When a detail query fails or returns incomplete data, let `onRouted` throw. The 
 
 ### Standard pages in v11
 
+Import the shared compact theme once from the admin application's global Less file. It includes the Delon system, ABC, default and blank layouts, and the NG-ZORRO compact theme. Import optional NG-ZORRO component styles such as `ng-zorro-antd/code-editor/style/entry.less` before the shared theme so their defaults cannot reset the palette or compact sizing. Keep brand assets in the application.
+
+~~~less
+@import '@geexcode/geex-angular/styles/admin.less';
+~~~
+
+For a white logo on a transparent background, add `.geex-white-wordmark(url('./assets/logo-full.png'), 33%);` after the import. Supply the host's image and the horizontal position where the icon ends. Skip the mixin for artwork already designed for a white header.
+
+When upgrading an existing host, replace the previous Delon theme imports and local copies of the navigation, table, form and modal rules with this entry. Keep `reuse-tab[geexTabs]` and `.content-main` as siblings inside `.content-wrapper`. The theme reserves the sticky navigation height and sets the page edges and panel gaps together. Headers use the card content inset. A detail sidebar follows the measured header height when filters or metadata wrap.
+
 The list, detail and edit layouts share `GeexPageHeaderComponent`. Ancestors come from the current menu. Pass `parentUrl` for a detail or edit route whose parent menu cannot be inferred. Place status in `#headerTags`, page commands in `#headerAction`, and short metadata in `#headerInfo`. For a top-level configuration page use `[showBack]="false"`. Place a secondary table in `[listExtra]` within the list body. The return button sits at the right end of the heading. Use `#headerTab` only when switching views of this page. Bind a small native `nz-tabs` to the same state as the content and keep secondary actions with that content.
 
 ~~~html
@@ -242,9 +252,9 @@ Replace `[selectedCount]` with `[selection]="selection"`. The layout adds a chec
 
 The list layout displays ordinary text and untyped `format` results literally. For columns that intentionally render markup, set `safeType: "html"` or use an Angular template. Explicit `safeType`, custom renderers and typed columns keep their configured behavior.
 
-The list layout centers all column headers, including headers above numeric cells. Align body cells by their purpose.
+Column headings follow the alignment of their values. Set alignment once on the column. The info alert keeps the selection summary, batch actions and table commands together and highlights the selection when records are checked.
 
-| Content | Body alignment | Column configuration |
+| Content | Heading and cell alignment | Column configuration |
 | --- | --- | --- |
 | IDs, names, codes, order references, messages and descriptions | Left | Leave the text column at its default, even if a particular value is short or contains only digits. |
 | Selection controls, status indicators and actions | Center | The layout centers `checkbox`, `radio`, `yn`, `badge`, `tag`, `enum` and `buttons` unless the column sets `className`. |

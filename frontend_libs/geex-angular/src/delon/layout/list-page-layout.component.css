@@ -1,12 +1,10 @@
-list-page-layout { display: block; min-width: 0; }
-/* ST applies the same !important alignment utilities to headers and data cells. */
-list-page-layout .ant-table-thead > tr > th { text-align: center !important; }
-/* Keep the label on the column centerline while the sort control stays at the edge. */
-list-page-layout .ant-table-column-sorters { display: grid; grid-template-columns: 1fr auto 1fr; }
-list-page-layout .ant-table-column-sorters > .ant-table-column-title { grid-column: 2; }
-list-page-layout .ant-table-column-sorters > .ant-table-column-sorter { justify-self: end; }
-list-page-layout .geex-list-panel > .ant-card-body {
-  padding: 8px 12px 12px;
+list-page-layout { display: block; min-width: 0; --geex-card-inset: 12px; }
+/* ST shares column alignment with the heading. Reserve symmetrical space for centered sorters. */
+list-page-layout th.text-center .ant-table-column-sorters { display: grid; grid-template-columns: 1fr auto 1fr; }
+list-page-layout th.text-center .ant-table-column-title { grid-column: 2; }
+list-page-layout th.text-center .ant-table-column-sorter { justify-self: end; }
+list-page-layout .geex-list-panel.ant-card > .ant-card-body {
+  padding: 9px var(--geex-card-inset) 6px;
   container-type: inline-size;
 }
 list-page-layout .ant-table-tbody > tr > td.text-truncate st-td > span[title] > br { display: none; }
@@ -31,12 +29,12 @@ list-page-layout .ant-table-pagination > ul {
   list-page-layout .ant-table-cell-fix-left-last::after { display: none; }
 }
 list-page-layout .toolbar { display: block; margin-bottom: 8px; }
-list-page-layout .toolbar .ant-alert { padding: 3px 8px; min-height: 32px; }
+list-page-layout .toolbar .ant-alert { padding: 3px 9px; min-height: 32px; }
 list-page-layout .toolbar .selection-group, list-page-layout .toolbar .selection,
 list-page-layout .toolbar .table-actions, list-page-layout .toolbar .selected-actions {
   display: flex; align-items: center; gap: 4px 6px; flex-wrap: wrap;
 }
-list-page-layout .toolbar .selection { white-space: nowrap; }
+list-page-layout .toolbar .selection { white-space: nowrap; column-gap: 8px; font-variant-numeric: tabular-nums; }
 list-page-layout .toolbar .selection button { padding-inline: 3px; }
 list-page-layout .toolbar .selected-actions:empty { display: none; }
 list-page-layout .toolbar .selected-actions[inert] > :not(:disabled) { opacity: .5; }

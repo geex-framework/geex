@@ -10,6 +10,7 @@
     "xlsx"
   ],
   "assets": [
+    "styles/**/*.less",
     "src/esbuild/**/*",
     "src/rison/rison.js"
   ]
