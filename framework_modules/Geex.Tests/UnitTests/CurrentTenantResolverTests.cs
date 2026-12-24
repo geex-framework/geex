@@ -41,12 +41,50 @@ public class CurrentTenantResolverTests
         Assert.Equal(accountTenant, resolver.Resolve());
     }
 
+    [Theory]
+    [InlineData("member", "east", "east")]
+    [InlineData("member", "", "")]
+    [InlineData(GeexConstants.SuperAdminId, "", "west")]
+    public async Task Parallel_fields_share_the_authenticated_tenant_without_reading_the_request_again(
+        string user, string accountTenant, string expected)
+    {
+        var context = new DefaultHttpContext();
+        context.Request.Headers["__tenant"] = "west";
+        var accessor = new Accessor(context);
+        var resolver = new CurrentTenantResolver(accessor);
+        Assert.Equal("west", resolver.Resolve());
+        context.User = Principal(user, accountTenant);
+        Assert.Equal(expected, resolver.Resolve());
+        var reads = accessor.Reads;
+
+        var start = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var fields = Enumerable.Range(0, 8).Select(async _ =>
+        {
+            await start.Task;
+            return resolver.Resolve();
+        }).ToArray();
+        start.SetResult();
+
+        Assert.All(await Task.WhenAll(fields), value => Assert.Equal(expected, value));
+        Assert.Equal(reads, accessor.Reads);
+    }
+
     private static ClaimsPrincipal Principal(string id, string tenant) =>
         new(new ClaimsIdentity([new Claim("sub", id), new Claim("__tenant", tenant)], "Test"));
 
     private sealed class Accessor(HttpContext context) : IHttpContextAccessor
     {
-        public HttpContext? HttpContext { get; set; } = context;
+        private int _reads;
+        public int Reads => _reads;
+        public HttpContext? HttpContext
+        {
+            get
+            {
+                Interlocked.Increment(ref _reads);
+                return field;
+            }
+            set;
+        } = context;
     }
 
     private sealed class CountingCookies(IRequestCookieCollection cookies) : IRequestCookiesFeature

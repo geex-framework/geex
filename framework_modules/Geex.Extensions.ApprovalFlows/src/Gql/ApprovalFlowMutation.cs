@@ -47,8 +47,7 @@ public class ApprovalFlowMutation : MutationExtension<ApprovalFlowMutation>
 
     public async Task<ApprovalFlow> EditApprovalFlow(EditApprovalFlowRequest request)
     {
-        var entity = _uow.Query<ApprovalFlow>().GetById(request.Id)
-            ?? throw new UserFriendlyException("审批流程不存在或无权访问.");
+        var entity = RequireFlow(request.Id);
         EnsureCreator(entity);
         entity.Edit(request);
         return entity;
@@ -63,7 +62,7 @@ public class ApprovalFlowMutation : MutationExtension<ApprovalFlowMutation>
 
     public async Task<bool> FinishApprovalFlow(string id)
     {
-        var entity = _uow.Query<ApprovalFlow>().GetById(id);
+        var entity = RequireFlow(id);
         EnsureCreator(entity);
         await entity.Finish();
         return true;
@@ -76,10 +75,10 @@ public class ApprovalFlowMutation : MutationExtension<ApprovalFlowMutation>
         return node;
     }
 
-    public async Task<ApprovalFlowNode> WithdrawApprovalFlowNode(string nodeId)
+    public async Task<ApprovalFlowNode> WithdrawApprovalFlowNode(string nodeId, string revision)
     {
         var node = RequireNode(nodeId);
-        await node.Withdraw();
+        await node.Withdraw(revision);
         return node;
     }
 
@@ -104,10 +103,10 @@ public class ApprovalFlowMutation : MutationExtension<ApprovalFlowMutation>
         return node;
     }
 
-    public async Task<ApprovalFlowNode> CarbonCopyApprovalFlowNode(string nodeId, string userId)
+    public async Task<ApprovalFlowNode> CarbonCopyApprovalFlowNode(string nodeId, List<string> userIds, string revision)
     {
         var node = RequireNode(nodeId);
-        await node.CarbonCopy(userId);
+        await node.CarbonCopy(userIds, revision);
         return node;
     }
 
@@ -140,7 +139,7 @@ public class ApprovalFlowMutation : MutationExtension<ApprovalFlowMutation>
 
     public ApprovalFlow SaveApprovalFlowForm(string id, string revision, List<ApprovalFormValue> values)
     {
-        var flow = _uow.Query<ApprovalFlow>().GetById(id);
+        var flow = RequireFlow(id);
         flow.SaveForm(revision, values);
         return flow;
     }
@@ -189,6 +188,9 @@ public class ApprovalFlowMutation : MutationExtension<ApprovalFlowMutation>
             scopeKey == null ? SettingScopeEnumeration.Global : SettingScopeEnumeration.Tenant,
             scopeKey, value, revision);
     }
+
+    private ApprovalFlow RequireFlow(string id) =>
+        _uow.Query<ApprovalFlow>().GetById(id) ?? throw new UserFriendlyException("审批流程不存在或无权访问.");
 
     private ApprovalFlowNode RequireNode(string id) =>
         _uow.Query<ApprovalFlowNode>().GetById(id) ?? throw new UserFriendlyException("审批节点不存在或无权访问.");

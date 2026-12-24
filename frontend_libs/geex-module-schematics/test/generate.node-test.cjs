@@ -394,6 +394,35 @@ test("a successful save refreshes the record title and edit rules before any lat
   assert.match(tree.readText(root + "/inventory/pages/edit.page.html"), /@if \(!entity\).*<nz-form-item>.*code/);
 });
 
+test("a first edit accepts an explicitly empty legacy revision and requires the committed version next", async () => {
+  const { page, params, saved, tree } = await productEditor();
+  const writes = [], errors = [];
+  let stored = { ...saved, revision: "" };
+  page.msgSrv.error = text => errors.push(text);
+  page.apollo.query = () => ({ firstValuePromise: async () => ({ data: { productById: { ...stored } } }) });
+  page.mutation.run = async (_, { request }) => {
+    writes.push({ ...request });
+    stored = { ...stored, ...request };
+    return { editProduct: { ...stored } };
+  };
+  params.id = saved.id;
+  await page.onRouted(params);
+  page.entityForm.controls.name.value = "Second";
+  assert.equal(await saveRecord(page), true);
+  assert.deepEqual(writes, [{ id: saved.id, name: "Second", revision: "" }]);
+  page.entityForm.controls.name.value = "Third";
+  assert.equal(await saveRecord(page), false);
+  assert.deepEqual(errors, ["Failed"]);
+  assert.equal(writes.length, 1);
+  stored.revision = "r1";
+  assert.equal(await saveRecord(page), true);
+  assert.deepEqual(writes[1], { id: saved.id, name: "Third", revision: "r1" });
+  const entity = tree.readText(server + "/Entities/Product.cs");
+  assert.ok(entity.includes('public string Revision { get; set => field = value ?? ""; } = "";'));
+  assert.match(entity, /this\.RequireRevision\(request\.Revision\);/);
+  assert.doesNotMatch(entity, /private void CheckRevision/);
+});
+
 test("a retained editor reads the committed revision only before its next edit", async () => {
   const { page, params, saved } = await productEditor();
   const writes = [], reads = [];

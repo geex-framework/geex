@@ -29,6 +29,8 @@ public partial class ApprovalFlowNode : Entity<ApprovalFlowNode>, IRevisioned
         ConfigLazyQuery(x => x.AuditUser, user => user.Id == AuditUserId, nodes => user => nodes.SelectList(x => x.AuditUserId).Contains(user.Id));
         ConfigLazyQuery(x => x.ConsultUser, user => user.Id == ConsultUserId, nodes => user => nodes.SelectList(x => x.ConsultUserId).Contains(user.Id));
         ConfigLazyQuery(x => x.ApprovalFlow, user => user.Id == ApprovalFlowId, nodes => approvalFlow => nodes.SelectList(x => x.ApprovalFlowId).Contains(approvalFlow.Id));
+        ConfigLazyQuery(x => x.FlowNodes, node => node.ApprovalFlowId == ApprovalFlowId,
+            nodes => node => nodes.SelectList(x => x.ApprovalFlowId).Contains(node.ApprovalFlowId));
     }
 
     public ApprovalFlowNode(ApprovalFlowNodeTemplate data, IUnitOfWork? uow = default)
@@ -145,21 +147,13 @@ public partial class ApprovalFlowNode : Entity<ApprovalFlowNode>, IRevisioned
 
     private ICurrentUser CurrentUser => this.ServiceProvider.GetService<ICurrentUser>();
 
-    public ApprovalFlowNode NextNode
-    {
-        get
-        {
-            return this.ApprovalFlow.Value.Nodes.ToDictionary(x => x.Index, x => x).TryGetValue(this.Index + 1, out var result) ? result : null;
-        }
-    }
+    private IQueryable<ApprovalFlowNode> FlowNodes => LazyQuery(() => FlowNodes);
 
-    public ApprovalFlowNode PreviousNode
-    {
-        get
-        {
-            return this.ApprovalFlow.Value.Nodes.ToDictionary(x => x.Index, x => x).TryGetValue(this.Index - 1, out var result) ? result : null;
-        }
-    }
+    [AutoBatchLoadDependsOn(nameof(FlowNodes))]
+    public ApprovalFlowNode? NextNode => FlowNodes.FirstOrDefault(x => x.Index == Index + 1);
+
+    [AutoBatchLoadDependsOn(nameof(FlowNodes))]
+    public ApprovalFlowNode? PreviousNode => FlowNodes.FirstOrDefault(x => x.Index == Index - 1);
 
     public string? ApprovalComment { get; set; }
     public string ApprovalFlowId { get; set; }
@@ -190,13 +184,14 @@ public partial class ApprovalFlowNode : Entity<ApprovalFlowNode>, IRevisioned
         ApplyForm(request.Values.HasValue ? request.Values.Value : FormValues, requireComplete: true);
         this.NodeStatus |= ApprovalFlowNodeStatus.Approved;
         Uow.Create(this.Id, ApprovalFlowNodeLogType.Approve, CurrentUser.UserId, "", request.Message);
-        if (this.NextNode == default)
+        var next = NextNode;
+        if (next == null)
         {
             await this.ApprovalFlow.Value.Finish();
         }
         else
         {
-            await this.NextNode.Start();
+            await next.Start();
         }
 
         this.ApprovalFlow.Value.ActiveIndex += 1;
@@ -230,36 +225,39 @@ public partial class ApprovalFlowNode : Entity<ApprovalFlowNode>, IRevisioned
         this.AddDomainEvent(new ApprovalFlowNodeRejectedEvent(this, retry));
     }
 
-    public async Task CarbonCopy(string userId)
+    public async Task CarbonCopy(List<string> userIds, string revision)
     {
+        var flow = ApprovalFlow.Value;
+        flow.RequireRevision(revision);
         CheckActive();
         CheckIntegrity();
         CheckAuditUser();
-        if (string.IsNullOrWhiteSpace(userId)) throw new UserFriendlyException("请选择抄送人.");
-        ApprovalFormValidation.Users(Uow, [userId], ApprovalFlow.Value.OrgCode);
 
-        if (this.CarbonCopyUserIds.Contains(userId))
+        var recipients = userIds.Distinct().ToList();
+        if (recipients.Count == 0 || recipients.Any(string.IsNullOrWhiteSpace))
+            throw new UserFriendlyException("请选择抄送人.");
+        if (recipients.Any(CarbonCopyUserIds.Contains))
+            throw new UserFriendlyException("所选人员中已有用户被抄送, 请重新选择.");
+        ApprovalFormValidation.Users(Uow, recipients, flow.OrgCode);
+
+        foreach (var recipient in recipients)
         {
-            throw new UserFriendlyException($"该用户已被抄送, 无需转发.");
+            flow.EnsureStakeholder(recipient, ApprovalFlowOwnershipType.CarbonCopy);
+            Uow.Create(Id, ApprovalFlowNodeLogType.CarbonCopy, AuditUserId, recipient, "");
         }
-
-        this.ApprovalFlow.Value.EnsureStakeholder(userId, ApprovalFlowOwnershipType.CarbonCopy);
-
-        this.CarbonCopyUserIds = [.. this.CarbonCopyUserIds, userId];
-        ApprovalFlow.Value.MarkRevisionChanged();
-        Uow.Create(this.Id, ApprovalFlowNodeLogType.CarbonCopy, this.AuditUserId, userId, "");
-        var user = CurrentUser.User;
-        var messageEntity = await this.Uow.Request(new CreateMessageRequest()
+        CarbonCopyUserIds = [.. CarbonCopyUserIds, .. recipients];
+        flow.MarkRevisionChanged();
+        var message = await Uow.Request(new CreateMessageRequest
         {
             Severity = MessageSeverityType.Info,
-            Text = $"【工作流】: 审批人 {user.Nickname} 抄送了 {this.ApprovalFlow.Value.Name} .",
-            Meta = new JsonObject([new("ApprovalFlowId", this.ApprovalFlowId)]),
+            Text = $"【工作流】: 审批人 {CurrentUser.User!.Nickname} 抄送了 {flow.Name} .",
+            Meta = new JsonObject([new("ApprovalFlowId", ApprovalFlowId)]),
         });
-        await this.Uow.Request(new SendNotificationMessageRequest()
+        await Uow.Request(new SendNotificationMessageRequest
         {
-            MessageId = messageEntity.Id,
-            Revision = messageEntity.Revision,
-            ToUserIds = [userId]
+            MessageId = message.Id,
+            Revision = message.Revision,
+            ToUserIds = recipients
         });
     }
     //public ImmutableDictionary<string, string> AttachFiles { get; set; } = new Dictionary<string, string>().ToImmutableDictionary();
@@ -466,13 +464,16 @@ public partial class ApprovalFlowNode : Entity<ApprovalFlowNode>, IRevisioned
         return replacement;
     }
 
-    public async Task Withdraw()
+    public async Task Withdraw(string revision)
     {
+        var flow = ApprovalFlow.Value;
+        flow.RequireRevision(revision);
         CheckAuditUser();
-        if (ApprovalFlow.Value.Status != ApprovalFlowStatus.Processing || !NodeStatus.HasFlag(ApprovalFlowNodeStatus.Approved))
+        if (flow.Status != ApprovalFlowStatus.Processing || !NodeStatus.HasFlag(ApprovalFlowNodeStatus.Approved))
             throw new UserFriendlyException("仅办理中的已通过节点可撤回.");
-        if (ApprovalFlow.Value.ActiveIndex != Index + 1 || this.NextNode == null
-            || (NextNode.NodeStatus & (ApprovalFlowNodeStatus.Viewed | ApprovalFlowNodeStatus.Approved
+        var next = NextNode;
+        if (flow.ActiveIndex != Index + 1 || next == null
+            || (next.NodeStatus & (ApprovalFlowNodeStatus.Viewed | ApprovalFlowNodeStatus.Approved
                 | ApprovalFlowNodeStatus.Rejected | ApprovalFlowNodeStatus.Transferred | ApprovalFlowNodeStatus.Consulting)) != 0)
         {
             throw new UserFriendlyException($"下一节点已被审批人查阅, 无法撤回.");
@@ -480,7 +481,7 @@ public partial class ApprovalFlowNode : Entity<ApprovalFlowNode>, IRevisioned
         this.NodeStatus &= ~ApprovalFlowNodeStatus.Approved;
         this.ApprovalComment = "已撤回";
         Uow.Create(this.Id, ApprovalFlowNodeLogType.Withdraw, CurrentUser.UserId, "", "");
-        this.ApprovalFlow.Value.ActiveIndex -= 1;
+        flow.ActiveIndex -= 1;
         var messageEntity = await this.Uow.Request(new CreateMessageRequest()
         {
             Severity = MessageSeverityType.Info,

@@ -150,6 +150,10 @@ pnpm --dir client/admin/ClientApp geex generate contracts/inventory.json --schem
 
 在 `editReview` 中配置 `project: editable`. 用 `labels` 按可编辑字段逐个取文案, 例如 `labels: () => ({ name: this.labels.fields.name })`. 当追加字段时, CLI 应同步 `geex:reviewLabels` 区段. 旧页面的默认 `editReview` 可随追加自动迁移. 已定制的复核逻辑由项目按上述方式迁移, 自定义字段的标签放在该区段外.
 
+存量记录没有版本时, 首次详情中的 `revision` 为 `""`. 第一次编辑应原样提交这个空串. 生成实体使用 `this.RequireRevision(request.Revision)` 核对原版本. 当更新事务提交后, 数据库应写入非空版本. 若仍按原空串提交, 则服务端应报告冲突.
+
+已有项目请将生成实体和业务扩展对私有 `CheckRevision` 的调用改为 `this.RequireRevision(...)`, 删除私有校验方法. 在生成页和自定义动作中用 `revision === undefined` 判断 `revisionForEdit` 是否取版失败. 保留保存成功后对已提交版本的非空检查.
+
 首次编辑提交详情加载时的 `revision`. 创建和编辑的响应可能早于事务提交, 其中的版本可能为空或仍是旧值. 写入成功后页面保留返回的记录和 ID. 只有留在同一页再次提交有效差量时, 才按 ID 跳过缓存读取最新详情. 若记录与上次写入返回的详情在版本以外的字段上保持一致, 页面才使用回读的版本继续编辑. 正常保存并退出无需额外查询权限.
 
 若回读失败/记录不存在/版本为空, 则页面应保留输入并停止提交. 若回读发现字段已变化或收到版本冲突, 则编辑页应通过 `rejectEdit` 登记当前表单. 当生成页收到所声明的 `changeTypes` 通知时, 页面应按 `editReview` 回读并核对目标. [统一交互](../../docs/并发写入.md#冲突后的统一交互)在同一弹窗展示原值/最新值/草稿及可用选项. 仅当操作人明确允许本次覆盖时, 页面才可保留本人改过的字段并绑定所比较的版本. 下次主动保存仍需核对该版本. 当用户选择"暂不刷新"时, 页面应保留草稿和独立刷新入口. 当用户再次保存旧稿时, `editConflict.retry` 应只重新核对数据. 当确认刷新且回读同一记录成功时, 页面应重建表单供重新填写. 已生成页面需同步更新 `@geexcode/geex-angular`/消息模块和生成器, 在列表和编辑页声明 `changeTypes`, 在编辑页提供 `editReview`, 并在布局绑定 `[conflict]="editConflict"`. 审批模块的两个表单保存操作都要重新生成带流程 `revision` 的操作类型.

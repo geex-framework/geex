@@ -134,7 +134,7 @@ public class PaymentHandler :
         var payment = GetRequiredPayment(clientSn);
         if (!payment.IsOpen || !payment.IsExpired || payment.CloseIfExpiredBeforeDispatch()) return;
         var query = await Refresh(payment, token);
-        if (payment.IsOpen && query.CanCancel && !query.ConfirmedNotDelivered) await Cancel(payment, token);
+        if (payment.CanRequestExpiryCancellation(query)) await Cancel(payment, token);
     }
 
     private async Task<PaymentQueryResult> Refresh(Payment payment, CancellationToken token)

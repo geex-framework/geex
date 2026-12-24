@@ -50,6 +50,9 @@ namespace MongoDB.Entities.Utilities
 
             if (!this.TypedProvider.EntityTrackingEnabled)
             {
+                if (!_skipBatchLoad && TypedProvider.ProjectBatch(expression) is IQueryable<TSelect> projection)
+                    return PostFilter(projection).GetEnumerator();
+
                 var resultQuery = this.InnerProvider.CreateQuery<TSelect>(expression);
 
                 if (_selectType.IsAssignableFrom(_sourceType) || _sourceType.IsAssignableFrom(_selectType))
@@ -60,10 +63,6 @@ namespace MongoDB.Entities.Utilities
                     var finalResult = _selectType == _sourceType ? (IQueryable<TSelect>)attachedEntities : attachedEntities.OfType<TSelect>();
                     finalResult = PostFilter(finalResult);
                     return finalResult.GetEnumerator();
-                }
-                else if (!_skipBatchLoad && TypedProvider.ProjectBatch<TSelect>(expression) is { } projection)
-                {
-                    return PostFilter(projection).GetEnumerator();
                 }
                 else
                 {

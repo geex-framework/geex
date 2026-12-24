@@ -2,6 +2,58 @@
 import { strict as assert } from 'node:assert';
 import { test } from 'node:test';
 import { countCases, fromReceipts, inspect } from './test-practice-evidence.mjs';
+import { spawnSync, execFileSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
+import { mkdtempSync, readFileSync, rmdirSync, unlinkSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+
+test('real practice commands produce reusable receipts for both exit paths', t => {
+  const root = mkdtempSync(join(tmpdir(), 'geex-practice-'));
+  const records = [];
+  t.after(() => {
+    for (const file of ['pass.log', 'pass.json', 'fail.log', 'fail.json']) {
+      try { unlinkSync(join(root, file)); } catch (error) { if (error.code !== 'ENOENT') throw error; }
+    }
+    rmdirSync(root);
+  });
+  for (const [step, exit] of [['pass', 0], ['fail', 23]]) {
+    const script = [
+      '$ErrorActionPreference = "Stop"',
+      '. ./invoke-practice-step.ps1',
+      'Invoke-PracticeStep $env:RUN_DIR $env:STEP_NAME $env:NODE_EXE @("-e", $env:SCRIPT)'
+    ];
+    const code = `console.log("fixture ${step}"); process.exit(${exit})`;
+    const result = spawnSync('pwsh', ['-NoProfile', '-NonInteractive', '-Command', script.join('\n')], {
+      cwd: import.meta.dirname, encoding: 'utf8',
+      env: { ...process.env, RUN_DIR: root, STEP_NAME: step, NODE_EXE: process.execPath, SCRIPT: code }
+    });
+    assert.ifError(result.error);
+    assert.equal(result.status === 0, exit === 0, result.stderr);
+    const entry = JSON.parse(readFileSync(join(root, step + '.json'), 'utf8'));
+    const observation = fromReceipts([entry], { status: 'PASS' });
+    assert.equal(observation.rawRunnerStatus, 'exit ' + exit);
+    assert.equal(observation.status, exit ? 'FAIL' : 'PASS');
+    assert.equal(entry.invocationId, step);
+    assert.equal(entry.name, step);
+    assert.equal(entry.executable, process.execPath);
+    assert.deepEqual(entry.arguments, ['-e', code]);
+    assert.equal(entry.workingDirectory, import.meta.dirname);
+    assert.equal(entry.outputDirectory, '.');
+    assert.equal(entry.commandRef, step + '.json');
+    assert.equal(entry.logRef, step + '.log');
+    const log = readFileSync(join(root, entry.logRef));
+    assert.equal(log.toString().trim(), 'fixture ' + step);
+    assert.equal(createHash('sha256').update(log).digest('hex'), entry.sha256);
+    records.push(entry);
+  }
+  const { $schema, $defs } = JSON.parse(readFileSync(new URL('./schemas/practices-evidence.schema.json', import.meta.url)));
+  const envelope = { $schema, $defs, type: 'array', items: { $ref: '#/$defs/command' } };
+  execFileSync('pwsh', ['-NoProfile', '-NonInteractive', '-Command',
+    'if (!(Test-Json -Json ([Console]::In.ReadToEnd()) -Schema $env:SCHEMA)) { throw "Invalid receipt" }'], {
+    input: JSON.stringify(records), env: { ...process.env, SCHEMA: JSON.stringify(envelope) }
+  });
+});
 
 function sample() {
   const command = { invocationId: 'ui', startedAt: '2026-01-01T00:00:00Z', endedAt: '2026-01-01T00:01:00Z',

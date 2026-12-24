@@ -3474,7 +3474,7 @@ async function approvalDetail(changes = []) {
     injectGeexListRefresh: () => () => changes.push("/inbox"),
     ...fixture, ...approvalReader, ...approvalOperations, cleanValues, GeexMutation, ViewChildren: () => () => {},
     GEEX_I18N: { ...geexI18nPacks["en-us"], Common: { message: { operationSuccess: "saved" } }, ApprovalFlows: { detail: {
-      copyIncomplete: "partial", copySaved: "copied", resolveDrafts: "drafts",
+      copySaved: "copied", resolveDrafts: "drafts",
     } } },
     ActivatedRoute: { snapshot: { paramMap: { get: () => "f" } } },
   });
@@ -3836,20 +3836,67 @@ test("Approval discards incomplete responses and reports absence only after a su
   assert.equal(page.loadFailed(), false);
 });
 
-test("Approval CC warns about partial success and retries only unsaved recipients", async () => {
-  const { page, flow, calls, notices, stub } = await approvalDetail();
-  page.setCarbonCopy(flow.nodes[0], ["A", "B"]);
-  stub.mutate = (_, { userId }) => {
-    if (calls.length === 2) throw Error("rejected");
-    flow.nodes[0].carbonCopyUserIds.push(userId);
-    return { data: { carbonCopyApprovalFlowNode: { id: "n1" } } };
+test("Approval CC submits the reviewed recipients once and refreshes only after confirmation", async () => {
+  const changes = [];
+  const { page, flow, calls, notices, stub } = await approvalDetail(changes);
+  const node = page.flow().nodes[0];
+  page.setCarbonCopy(node, ["A", "B", "A"]);
+  stub.mutate = () => { throw Error("offline"); };
+  await page.saveCarbonCopy(node);
+  const request = ["carbonCopyApprovalFlowNode", { nodeId: node.id, userIds: ["A", "B"], revision: "v1" }];
+  assert.deepEqual(calls, [request]);
+  assert.deepEqual([...page.newCarbonCopyIds(page.flow().nodes[0])], ["A", "B"]);
+  assert.deepEqual(notices, []);
+  assert.deepEqual(changes, []);
+  stub.mutate = (_, { userIds }) => {
+    flow.nodes[0].carbonCopyUserIds = userIds;
+    flow.revision = "v2";
+    return { data: { carbonCopyApprovalFlowNode: { id: node.id, carbonCopyUserIds: userIds } } };
   };
   await page.saveCarbonCopy(page.flow().nodes[0]);
-  assert.deepEqual(notices, ["partial"]);
-  assert.deepEqual([...page.newCarbonCopyIds(page.flow().nodes[0])], ["B"]);
+  assert.deepEqual(calls, [request, request]);
+  assert.deepEqual(notices, ["copied"]);
+  assert.deepEqual(changes, ["/inbox"]);
+  assert.equal(page.flow().revision, "v2");
+  assert.equal(page.dirty, false);
+});
+
+test("Approval CC retains stale selections until the reviewer chooses to refresh", async () => {
+  const { page, flow, calls, notices, stub } = await approvalDetail();
+  const node = page.flow().nodes[0];
+  page.setCarbonCopy(node, ["A", "B"]);
+  flow.revision = "v2";
+  flow.nodes[0].carbonCopyUserIds = ["A"];
+  stub.mutate = () => { throw { status: 409 }; };
+  await page.saveCarbonCopy(node);
+  assert.equal(page.refreshRequired(), true);
+  assert.equal(page.flow().revision, "v1");
+  assert.deepEqual([...page.newCarbonCopyIds(node)], ["A", "B"]);
+  await page.saveCarbonCopy(node);
+  assert.equal(calls.length, 1);
+  stub.acceptRefresh = true;
+  await page.load(true);
+  assert.equal(page.flow().revision, "v2");
+  assert.equal(page.dirty, false);
+  assert.deepEqual([...page.carbonCopyValues.n1], ["A"]);
+  assert.deepEqual(notices, []);
+  page.setCarbonCopy(page.flow().nodes[0], ["A", "B"]);
+  await page.saveCarbonCopy(node);
+  assert.equal(calls.length, 1);
   await page.saveCarbonCopy(page.flow().nodes[0]);
-  assert.deepEqual(calls.map(([, args]) => args.userId), ["A", "B", "B"]);
-  assert.deepEqual(notices, ["partial", "copied"]);
+  assert.deepEqual(calls[1], ["carbonCopyApprovalFlowNode", { nodeId: node.id, userIds: ["B"], revision: "v2" }]);
+});
+
+test("Approval CC needs the entire selected set in the returned node", async () => {
+  const { page, calls, notices, stub } = await approvalDetail();
+  page.mutation.message = page.message;
+  const node = page.flow().nodes[0];
+  page.setCarbonCopy(node, ["A", "B"]);
+  stub.mutate = () => ({ data: { carbonCopyApprovalFlowNode: { id: node.id, carbonCopyUserIds: ["A"] } } });
+  await page.saveCarbonCopy(node);
+  assert.equal(calls.length, 1);
+  assert.deepEqual(notices, [geexI18nPacks["en-us"].Geex.mutation.unconfirmed]);
+  assert.deepEqual([...page.newCarbonCopyIds(page.flow().nodes[0])], ["A", "B"]);
 });
 
 for (const section of ["flow", "node"]) {

@@ -14,18 +14,7 @@ if ($RunId -notmatch '^[a-zA-Z0-9][\w.-]*$') { throw 'Invalid RunId' }
 $evidence = Join-Path $root ".test-evidence/$RunId"
 New-Item -ItemType Directory -Path $evidence -ErrorAction Stop | Out-Null
 
-function Invoke-PracticeStep([string]$Step, [string]$Program, [string[]]$Arguments) {
-    $log = Join-Path $evidence "$Step.log"
-    $entry = [ordered]@{ invocationId = $Step; cwd = (Get-Location).Path; executable = $Program;
-        arguments = $Arguments; start = Get-Date -Format o; output = "$Step.log" }
-    & $Program @Arguments *> $log
-    $entry.exitCode = $LASTEXITCODE
-    $entry.end = Get-Date -Format o
-    $entry.sha256 = (Get-FileHash -LiteralPath $log).Hash
-    $entry | ConvertTo-Json -Depth 5 | Set-Content "$evidence/$Step.json"
-    if ($entry.exitCode) { Get-Content $log -Tail 30; throw "$Step failed ($($entry.exitCode))" }
-    Write-Host "$Step passed, $log"
-}
+. "$PSScriptRoot/invoke-practice-step.ps1"
 
 $hosts = @(
     @{ name = 'TEMPLATE'; source = $TemplateRoot; schema = $TemplateSchema },
@@ -52,15 +41,15 @@ try {
     }
     $hosts | ConvertTo-Json | Set-Content "$evidence/hosts.json"
     $pnpm = @('--dir','frontend_libs','--filter','@geexcode/geex-angular')
-    Invoke-PracticeStep 'build-angular' 'pnpm' ($pnpm + @('run','build'))
-    Invoke-PracticeStep 'test-angular' 'pnpm' ($pnpm + 'test')
-    Invoke-PracticeStep 'test-evidence' 'node' @('--test','scripts/testing/test-practice-evidence.test.mjs')
-    Invoke-PracticeStep 'test-cli' 'pnpm' @('--dir','frontend_libs','--filter','@geexcode/geex-module-schematics','test')
+    Invoke-PracticeStep $evidence 'build-angular' 'pnpm' ($pnpm + @('run','build'))
+    Invoke-PracticeStep $evidence 'test-angular' 'pnpm' ($pnpm + 'test')
+    Invoke-PracticeStep $evidence 'test-evidence' 'node' @('--test','scripts/testing/test-practice-evidence.test.mjs')
+    Invoke-PracticeStep $evidence 'test-cli' 'pnpm' @('--dir','frontend_libs','--filter','@geexcode/geex-module-schematics','test')
     foreach ($target in $hosts) {
         if (!$target.source) { continue }
         Push-Location $target.source
         try {
-            Invoke-PracticeStep "check-$($target.name)" 'node' @(
+            Invoke-PracticeStep $evidence "check-$($target.name)" 'node' @(
                 "$root/frontend_libs/geex-module-schematics/bin/geex.mjs", 'check', '--schema', $target.schema, '--json'
             )
         } finally { Pop-Location }

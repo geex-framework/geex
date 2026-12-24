@@ -1,5 +1,6 @@
-﻿using System;
-using System.Security.Claims;
+﻿using System.Security.Claims;
+using System.Security.Principal;
+using System.Threading;
 
 using Geex.Extensions.MultiTenant.Api;
 
@@ -9,22 +10,46 @@ namespace Geex.Extensions.MultiTenant.Core
 {
     public class CurrentTenantResolver(IHttpContextAccessor httpContextAccessor) : ICurrentTenantResolver
     {
-        // 同一请求的 GraphQL 字段可并行执行. 只解析一次请求参数, 身份仍以认证完成后的声明为准.
-        private readonly Lazy<string> _selection = new(() => ReadSelection(httpContextAccessor.HttpContext?.Request));
+        private readonly Lock _gate = new();
+        private string? _selection;
+        private volatile string? _boundTenant;
 
         /// <inheritdoc />
-        public string? Resolve()
+        public string Resolve()
         {
-            var identity = httpContextAccessor.HttpContext?.User.Identity;
+            if (_boundTenant is { } tenant) return tenant;
+
+            lock (_gate)
+            {
+                if (_boundTenant != null) return _boundTenant;
+                var context = httpContextAccessor.HttpContext;
+                if (context == null) return "";
+
+                // An early lookup during authentication must not bind an anonymous selection to the account.
+                var identity = context.User.Identity;
+                var code = ReadTenant(context.Request, identity);
+                if (identity?.IsAuthenticated == true && !context.WebSockets.IsWebSocketRequest)
+                    _boundTenant = code;
+                return code;
+            }
+        }
+
+        internal void Bind(HttpContext context)
+        {
+            lock (_gate)
+                _boundTenant = ReadTenant(context.Request, context.User.Identity);
+        }
+
+        private string ReadTenant(HttpRequest request, IIdentity? identity)
+        {
             if (identity?.IsAuthenticated == true && identity.FindUserId() != GeexConstants.SuperAdminId)
                 return identity.FindTenantCode() ?? "";
 
-            return _selection.Value;
+            return _selection ??= ReadSelection(request);
         }
 
-        private static string ReadSelection(HttpRequest? request)
+        private static string ReadSelection(HttpRequest request)
         {
-            if (request == null) return "";
             if (request.Query.TryGetValue("__tenant", out var query)) return query.ToString();
             if (request.Headers.TryGetValue("__tenant", out var header)) return header.ToString();
             return request.Cookies["__tenant"] ?? "";

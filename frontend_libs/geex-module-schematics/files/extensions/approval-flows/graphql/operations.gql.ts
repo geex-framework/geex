@@ -182,11 +182,12 @@ export type transferApprovalFlowNodeResult = { __typename?: 'Mutation', transfer
 
 export type carbonCopyApprovalFlowNodeVariables = Types.Exact<{
   nodeId: Types.Scalars['String']['input'];
-  userId: Types.Scalars['String']['input'];
+  userIds: Array<Types.Scalars['String']['input']> | Types.Scalars['String']['input'];
+  revision: Types.Scalars['String']['input'];
 }>;
 
 
-export type carbonCopyApprovalFlowNodeResult = { __typename?: 'Mutation', carbonCopyApprovalFlowNode: { __typename?: 'ApprovalFlowNode', id: string } };
+export type carbonCopyApprovalFlowNodeResult = { __typename?: 'Mutation', carbonCopyApprovalFlowNode: { __typename?: 'ApprovalFlowNode', id: string, carbonCopyUserIds: Array<string> } };
 
 export type markApprovalFlowNodeViewedVariables = Types.Exact<{
   nodeId: Types.Scalars['String']['input'];
@@ -566,9 +567,14 @@ export const transferApprovalFlowNode = gql`
 }
     ` as unknown as DocumentNode<transferApprovalFlowNodeResult, transferApprovalFlowNodeVariables>;
 export const carbonCopyApprovalFlowNode = gql`
-    mutation carbonCopyApprovalFlowNode($nodeId: String!, $userId: String!) {
-  carbonCopyApprovalFlowNode(nodeId: $nodeId, userId: $userId) {
+    mutation carbonCopyApprovalFlowNode($nodeId: String!, $userIds: [String!]!, $revision: String!) {
+  carbonCopyApprovalFlowNode(
+    nodeId: $nodeId
+    userIds: $userIds
+    revision: $revision
+  ) {
     id
+    carbonCopyUserIds
   }
 }
     ` as unknown as DocumentNode<carbonCopyApprovalFlowNodeResult, carbonCopyApprovalFlowNodeVariables>;

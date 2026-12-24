@@ -49,7 +49,7 @@ public partial class PurchaseOrder
 
     public void Submit(SubmitPurchaseOrderRequest request)
     {
-        CheckRevision(request.Revision);
+        this.RequireRevision(request.Revision);
         Require(Status is PurchaseStatus.Draft or PurchaseStatus.Rejected, "仅草稿或已驳回订单可提交.");
         SubmittedById = Actor;
         DecidedById = null;
@@ -58,7 +58,7 @@ public partial class PurchaseOrder
 
     public void Withdraw(WithdrawPurchaseOrderRequest request)
     {
-        CheckRevision(request.Revision);
+        this.RequireRevision(request.Revision);
         Require(Status == PurchaseStatus.Submitted && Actor == SubmittedById, "仅发起人可在审批前撤回.");
         Status = PurchaseStatus.Draft;
     }
@@ -69,7 +69,7 @@ public partial class PurchaseOrder
 
     private void Decide(string revision, PurchaseStatus result)
     {
-        CheckRevision(revision);
+        this.RequireRevision(revision);
         var actor = Actor;
         Require(Status == PurchaseStatus.Submitted && actor != SubmittedById, "仅其他审批人可以审批待审订单.");
         DecidedById = actor;

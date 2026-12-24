@@ -59,7 +59,7 @@
       if (current() && await this.mutation.confirmRefresh() && current()) await this.refresh();
     };
     const revision = await this.revisionForEdit(item, this.editReview.read, refreshChanged);
-    if (!revision || !current() || this.entity?.revision !== revision || this.mutation.pending()) return;
+    if (revision === undefined || !current() || this.entity?.revision !== revision || this.mutation.pending()) return;
     const variables = { request: { id, revision } };
     const result = await ({
       submit: () => this.mutation.run(submitPurchaseOrder, variables, d => d.submitPurchaseOrder?.id === id && d.submitPurchaseOrder.status === PurchaseStatus.Submitted),

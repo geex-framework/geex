@@ -21,6 +21,8 @@ pnpm --dir frontend_libs install --frozen-lockfile
 
 查看输出目录内的 hosts.json 和各步骤回执. geex check 对照已安装模板/清单/后端注册/前端路由/权限/操作来源和生成结果. 修复未归属的文档和生成文件后, 在宿主根目录执行 `pnpm --dir client/admin/ClientApp exec geex check --schema $schema --write`, 再运行只读检查及宿主的生产构建和业务测试. 选择有权和无权的角色验证操作结果.
 
+每一步的 `<步骤名>.json` 可原样用作 [清单中的命令](schemas/practices-evidence.schema.json#/$defs/command) 和 `fromReceipts` 的输入. `workingDirectory` 是启动命令时的工作目录. `outputDirectory`/`commandRef`/`logRef` 相对本次运行目录解析. `sha256` 为原始日志的 SHA-256 小写十六进制值. 若命令返回非零退出码, 则执行器应在中止后续步骤前保存该退出码和起止时间.
+
 ## 独立验收的证据
 
 按[测试规范](../../docs/Geex项目AI测试硬性规范.md)在执行前冻结计划文件的 candidateId/scope/scopeDigest/plannedInstanceIds, 对应候选摘要/原始范围相对路径/范围 SHA-256/实例 ID. manifest.json 的 planRef 指向该计划文件. 将原始范围中的操作与预期按[记录格式](schemas/practices-evidence.schema.json)映射到清单的 scopeRef. 对每个真实尝试用 [fromReceipts](test-practice-evidence.mjs) 汇集命令回执和原始断言, 再用 countCases 统计唯一实例和尝试. 失败历史及跨轮次问题单另行关联到复验记录.

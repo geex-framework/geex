@@ -219,7 +219,6 @@ export default {
     inactive: "未激活",
     flowSaved: "流程表单已保存",
     nodeSaved: "节点表单已保存",
-    copyIncomplete: "抄送未全部完成, 已保存的抄送人会保留, 请检查后重试.",
     resolveDrafts: "请先保存或放弃将失效的表单修改, 并确认或移除待抄送人员.",
     discardForm: "放弃表单修改",
     copySaved: "抄送已保存",

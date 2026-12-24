@@ -222,8 +222,11 @@ mutation transferApprovalFlowNode($nodeId: String!, $userId: String!, $revision:
   transferApprovalFlowNode(nodeId: $nodeId, userId: $userId, revision: $revision) { id }
 }
 
-mutation carbonCopyApprovalFlowNode($nodeId: String!, $userId: String!) {
-  carbonCopyApprovalFlowNode(nodeId: $nodeId, userId: $userId) { id }
+mutation carbonCopyApprovalFlowNode($nodeId: String!, $userIds: [String!]!, $revision: String!) {
+  carbonCopyApprovalFlowNode(nodeId: $nodeId, userIds: $userIds, revision: $revision) {
+    id
+    carbonCopyUserIds
+  }
 }
 
 mutation markApprovalFlowNodeViewed($nodeId: String!) {

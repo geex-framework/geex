@@ -88,7 +88,7 @@ namespace MongoDB.Entities.Utilities
             return new CachedDbContextQueryable<T, TElement>(this, expression, skipBatchLoad);
         }
 
-        internal IQueryable<TResult>? ProjectBatch<TResult>(Expression expression)
+        internal IQueryable? ProjectBatch(Expression expression)
         {
             if (BatchLoadConfig.SubBatchLoadConfigs.Count == 0) return null;
 
@@ -111,7 +111,7 @@ namespace MongoDB.Entities.Utilities
             IQueryable entities = DbContext.AttachNoTracking(roots).AsQueryable();
             entities.BatchLoadLazyQueries(BatchLoadConfig, false);
             if (!inputType.IsAssignableFrom(typeof(T))) entities = entities.OfType(inputType);
-            return entities.Provider.CreateQuery<TResult>(expression.ReplaceSource(entities, ReplaceType.SelectSource));
+            return entities.Provider.CreateQuery(expression.ReplaceSource(entities, ReplaceType.SelectSource));
         }
 
         object IQueryProvider.Execute(Expression expression) => (object)this.InnerProvider.Execute<T>(expression);
@@ -131,15 +131,26 @@ namespace MongoDB.Entities.Utilities
                 {
                     if (!this.EntityTrackingEnabled)
                     {
-                        if (expression is MethodCallExpression
-                            { Method.Name: Q.First or Q.FirstOrDefault or Q.Single or Q.SingleOrDefault, Arguments: [var source] } terminal &&
-                            ProjectBatch<TResult>(source) is { } projection)
-                            return projection.Provider.Execute<TResult>(terminal.Update(null, [projection.Expression]));
+                        if (BatchLoadConfig.SubBatchLoadConfigs.Count != 0 &&
+                            expression is MethodCallExpression terminal && terminal.Method.DeclaringType == typeof(Queryable))
+                        {
+                            // Only a trailing, row-preserving projection is irrelevant to cardinality.
+                            while (terminal is { Method.Name: Q.Count or Q.LongCount or Q.Any,
+                                       Arguments: [MethodCallExpression { Method.Name: Q.Select } select] } &&
+                                   select.Method.DeclaringType == typeof(Queryable))
+                            {
+                                terminal = Expression.Call(typeof(Queryable), terminal.Method.Name,
+                                    [select.Method.GetGenericArguments()[0]], select.Arguments[0]);
+                            }
 
-                        // A trailing Select cannot change the count. A Where or SelectMany must still run.
-                        while (BatchLoadConfig.SubBatchLoadConfigs.Count != 0 && expression is MethodCallExpression
-                               { Method.Name: Q.Count or Q.LongCount, Arguments: [MethodCallExpression { Method.Name: Q.Select } select] } count)
-                            expression = Expression.Call(typeof(Queryable), count.Method.Name, [select.Method.GetGenericArguments()[0]], select.Arguments[0]);
+                            // The sequence element type may differ from the terminal result (e.g. Count or Any).
+                            if (ProjectBatch(terminal.Arguments[0]) is { } projection)
+                            {
+                                var arguments = terminal.Arguments.Skip(1).Prepend(projection.Expression);
+                                return projection.Provider.Execute<TResult>(terminal.Update(null, arguments));
+                            }
+                            expression = terminal;
+                        }
 
                         var result = this.InnerProvider.Execute<TResult>(expression);
                         if (result is T entity)

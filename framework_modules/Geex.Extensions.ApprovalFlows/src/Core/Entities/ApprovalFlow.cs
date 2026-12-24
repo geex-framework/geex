@@ -266,13 +266,8 @@ public partial class ApprovalFlow : Entity<ApprovalFlow>, ITenantFilteredEntity,
     public ApprovalFlowStatus Status { get; set; }
     public int ActiveIndex { get; set; }
 
-    public ApprovalFlowNode? ActiveNode
-    {
-        get
-        {
-            return this.Nodes.FirstOrDefault(x => x.Index == this.ActiveIndex);
-        }
-    }
+    [AutoBatchLoadDependsOn(nameof(Nodes))]
+    public ApprovalFlowNode? ActiveNode => Nodes.FirstOrDefault(x => x.Index == ActiveIndex);
 
     public string? OrgCode { get; set; }
 

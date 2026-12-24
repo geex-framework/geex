@@ -364,31 +364,18 @@ export class InboxDetailPage implements OnInit {
   }
 
   async saveCarbonCopy(node: ApprovalFlowNodeDetail): Promise<void> {
-    if (!node.canOperate || !this.canSubmit()) return;
-    const additions = this.newCarbonCopyIds(node);
-    if (!additions.length) return;
+    const flow = this.flow();
+    if (!flow || !flow.nodes.some(current => current === node) || !node.canOperate || !this.canSubmit()) return;
+    const userIds = this.newCarbonCopyIds(node);
+    if (!userIds.length) return;
     this.saving = true;
     try {
-      for (const userId of additions) {
-        const result = await this.mutation.run(
-          carbonCopyApprovalFlowNode,
-          { nodeId: node.id, userId },
-          data => data.carbonCopyApprovalFlowNode?.id === node.id,
-        );
-        if (!result) {
-          if (userId !== additions[0]) this.invalidateOrigin();
-          this.message.warning(this.I18N.ApprovalFlows.detail.copyIncomplete);
-          if (!this.mutation.conflicted) await this.load(true);
-          return;
-        }
-        this.flow.update(current => {
-          if (!current) return current;
-          const nodes = current.nodes.map(item =>
-            item.id === node.id ? { ...item, carbonCopyUserIds: [...item.carbonCopyUserIds, userId] } : item,
-          );
-          return { ...current, nodes, activeNode: nodes.find(item => item.id === current.activeNode?.id) ?? current.activeNode };
-        });
-      }
+      if (!(await this.mutation.run(
+        carbonCopyApprovalFlowNode,
+        { nodeId: node.id, userIds, revision: flow.revision },
+        data => data.carbonCopyApprovalFlowNode?.id === node.id &&
+          userIds.every(id => data.carbonCopyApprovalFlowNode.carbonCopyUserIds?.includes(id)),
+      ))) return;
       this.invalidateOrigin();
       this.message.success(this.I18N.ApprovalFlows.detail.copySaved);
       await this.load(true);

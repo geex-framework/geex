@@ -528,6 +528,71 @@ public class TestBatchLoadPolymorphism
     }
 
     [TestMethod]
+    public async Task no_tracking_batch_counts_after_navigation_projection_follow_the_filtered_rows()
+    {
+        await using var fixture = await Fixture.CreateAsync();
+        var context = fixture.Context;
+        var keys = context.Query<IPolyRoot>().AsNoTracking().OrderBy(root => root.Key)
+            .BatchLoad(root => root.Common)
+            .Select(root => root.Common.Single().Key);
+        var matched = keys.Where(key => key == "b2-common");
+
+        matched.ToList().ShouldBe(new[] { "b2-common" });
+        matched.Count().ShouldBe(1);
+        matched.LongCount().ShouldBe(1L);
+        keys.Count(key => key == "b2-common").ShouldBe(1);
+        matched.Any().ShouldBeTrue();
+        keys.Any(key => key == "b2-common").ShouldBeTrue();
+        keys.Any(key => key == "missing").ShouldBeFalse();
+        matched.Select(key => key.Length).Count().ShouldBe(1);
+        context.MemoryDataCache[typeof(PolyRoot)].ShouldBeEmpty();
+        AssertRelatedEntitiesUntracked(context);
+    }
+
+    [TestMethod]
+    public async Task no_tracking_batch_counts_flattened_children_including_empty_and_multi_child_roots()
+    {
+        await using var fixture = await Fixture.CreateAsync();
+        var children = DB.DefaultDb.GetCollection<BsonDocument>(nameof(PolyChild));
+        await children.UpdateManyAsync(new BsonDocument("ParentKey", "a1"),
+            Builders<BsonDocument>.Update.Set("Flavor", "common"));
+        await children.DeleteManyAsync(new BsonDocument("ParentKey", "a2"));
+
+        var context = fixture.Context;
+        var flattened = context.Query<IPolyRoot>().AsNoTracking().OrderBy(root => root.Key).Take(2)
+            .BatchLoad(root => root.Common)
+            .SelectMany(root => root.Common);
+
+        flattened.Select(child => child.Key).OrderBy(key => key).ToList()
+            .ShouldBe(new[] { "a1-alpha", "a1-beta", "a1-common" });
+        flattened.Count().ShouldBe(3);
+        flattened.LongCount().ShouldBe(3L);
+        flattened.Count(child => child.ParentKey == "a2").ShouldBe(0);
+        flattened.Select(child => child.ParentKey).Distinct().Count().ShouldBe(1);
+        context.MemoryDataCache[typeof(PolyRoot)].ShouldBeEmpty();
+        AssertRelatedEntitiesUntracked(context);
+    }
+
+    [TestMethod]
+    public async Task no_tracking_batch_scalar_after_navigation_projection_uses_the_projected_element_type()
+    {
+        await using var fixture = await Fixture.CreateAsync();
+        var context = fixture.Context;
+        var keys = context.Query<IPolyRoot>().AsNoTracking()
+            .BatchLoad(root => root.Common).Select(root => root.Common.Single().Key);
+
+        keys.Count().ShouldBe(6);
+        keys.Any().ShouldBeTrue();
+        QueryCount<PolyChild>().ShouldBe(0);
+        keys.All(key => key.EndsWith("-common")).ShouldBeTrue();
+        keys.Contains("b2-common").ShouldBeTrue();
+        keys.Select(key => key.Length).Sum().ShouldBe(54);
+        keys.Select(key => key.Length).Distinct().Single().ShouldBe(9);
+        context.MemoryDataCache[typeof(PolyRoot)].ShouldBeEmpty();
+        AssertRelatedEntitiesUntracked(context);
+    }
+
+    [TestMethod]
     public async Task interface_query_counts_multiple_object_ids_in_a_disjunction()
     {
         await using var fixture = await Fixture.CreateAsync();

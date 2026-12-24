@@ -69,8 +69,14 @@ public partial class Payment : Entity<Payment>, ITenantFilteredEntity, IPayment,
 
     internal bool IsExpired => ExpireAt <= DateTimeOffset.UtcNow;
 
-    private bool AwaitingDispatch => Dispatch != null && Status == PaymentStatusEnum.Pending &&
+    private bool IsPendingWithoutReceipt => Status == PaymentStatusEnum.Pending &&
         CodeUrl == null && PrepayId == null && TradeNo == null && TransactionId == null;
+
+    private bool AwaitingDispatch => Dispatch != null && IsPendingWithoutReceipt;
+
+    internal bool CanRequestExpiryCancellation(PaymentQueryResult query) =>
+        IsOpen && query.CanCancel &&
+        (!query.ConfirmedNotDelivered || (IsPendingWithoutReceipt && query.IsPendingWithoutReceipt));
 
     internal bool CanRecover => AwaitingDispatch && Channel == PaymentChannelEnum.Precreate &&
         AuthCodeDigest == null && ExpireAt > DateTimeOffset.UtcNow;

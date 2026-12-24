@@ -13,6 +13,15 @@ namespace Geex.Analyzer.Tests
     public class AutoBatchLoadDependsOnAnalyzerTests
     {
         [Fact]
+        public async Task OrderedNavigation_ReportsConsumersButNotItsOwnRegistration()
+        {
+            await AnalyzerVerifier.VerifyAnalyzerAsync(
+                "AutoBatchLoadTests/AutoBatchLoadDependsOnTests/OrderedNavigation.cs",
+                DiagnosticResultBuilder.Create(AutoBatchLoadDependsOnAnalyzer.DiagnosticId).WithArguments("FirstLine", "Lines"),
+                DiagnosticResultBuilder.Create(AutoBatchLoadDependsOnAnalyzer.DiagnosticId).WithArguments("Visible", "Lines"));
+        }
+
+        [Fact]
         public async Task MissingAutoBatchLoadDependsOn_ShouldReportDiagnostic()
         {
             var expected = DiagnosticResultBuilder

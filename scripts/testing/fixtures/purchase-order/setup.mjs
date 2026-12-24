@@ -39,7 +39,7 @@ patch(server + "/GeexOrgGeex.Purchasing.Core.csproj", "  </ItemGroup>",
   '    <ProjectReference Include="../../GeexOrgGeex.Suppliers/GeexOrgGeex.Suppliers.Core/GeexOrgGeex.Suppliers.Core.csproj" />\n  </ItemGroup>');
 patch(server + "/Purchasing.Module.cs", "typeof(global::Geex.Common.GeexCommonModule)", "typeof(global::Geex.Common.GeexCommonModule), typeof(global::GeexOrgGeex.Suppliers.Core.SuppliersModule)");
 patch(model, "        uow.Attach(this);", "        SetDetails(uow, SupplierId, request.Lines, request.AttachmentIds);\n        uow.Attach(this);");
-patch(model, "        CheckRevision(request.Revision);", "        CheckRevision(request.Revision);\n        CheckEdit(request);");
+patch(model, "        this.RequireRevision(request.Revision);", "        this.RequireRevision(request.Revision);\n        CheckEdit(request);");
 fs.writeFileSync(server + "/Entities/PurchaseOrder.Operations.cs", source("domain/PurchaseOrder.Operations.cs"));
 fs.writeFileSync(server + "/Abstractions/Requests/OrderRequests.cs", source("domain/OrderRequests.cs"));
 

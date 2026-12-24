@@ -16,19 +16,25 @@ namespace Geex.Analyzer.Tests
     public class PermissionStringAnalyzerTests
     {
         [Fact]
+        public async Task PermissionValues_UseResolvedConstructorArguments_AndSkipUnknownValues()
+        {
+            await AnalyzerVerifier.VerifyAnalyzerAsync("PermissionTests/ResolvedPermissions.cs",
+                DiagnosticResultBuilder.Create("GEEX009").WithArguments("orders_orders_query_read"),
+                DiagnosticResultBuilder.Create("GEEX009").WithArguments("orders_orders_query_inherited"),
+                DiagnosticResultBuilder.Create("GEEX009").WithArguments("orders_orders_query_forwarded"),
+                DiagnosticResultBuilder.Create("GEEX009").WithArguments("bad"));
+        }
+
+        [Fact]
         public async Task DuplicatePrefixPermissionsTest_ShouldReportDiagnostic()
         {
             // DuplicatePrefixPermissionsTest.cs 中的权限字符串会导致重复前缀，应该报告诊断
             var expectedDiagnostics = new[]
             {
-                //DiagnosticResultBuilder.Create("GEEX009")
-                //    .WithArguments("PREFIX_test_query_users"),
-                //DiagnosticResultBuilder.Create("GEEX009")
-                    //.WithArguments("PREFIX_test_mutation_deleteUser"),
                 DiagnosticResultBuilder.Create("GEEX009")
-                    .WithArguments("PREFIX_test_mutation_createUser"),
+                    .WithArguments("test_test_mutation_createUser"),
                 DiagnosticResultBuilder.Create("GEEX009")
-                    .WithArguments("PREFIX_test_mutation_editUser"),
+                    .WithArguments("test_test_mutation_editUser"),
             };
 
             await AnalyzerVerifier.VerifyAnalyzerAsync("PermissionTests/DuplicatePrefixPermissionsTest.cs", expectedDiagnostics);

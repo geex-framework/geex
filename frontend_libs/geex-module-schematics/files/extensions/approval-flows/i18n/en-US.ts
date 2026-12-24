@@ -219,7 +219,6 @@ export default {
     inactive: "Inactive",
     flowSaved: "Flow form saved",
     nodeSaved: "Node form saved",
-    copyIncomplete: "Some recipients could not be added. Saved recipients are retained. Check the list and retry.",
     resolveDrafts: "Save or discard the affected form changes and confirm or clear pending copies before continuing.",
     discardForm: "Discard form changes",
     copySaved: "CC recipients saved",

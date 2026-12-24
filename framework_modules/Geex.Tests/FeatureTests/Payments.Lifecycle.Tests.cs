@@ -123,6 +123,9 @@ public partial class PaymentsLifecycleTests(TestApplicationFactory factory) : Te
     private sealed class Channel : IPaymentProvider
     {
         public int Charges;
+        public int Queries;
+        public int Cancels;
+        public PaymentProviderResult? Cancellation { get; init; }
         public int Refunds;
         public bool Timeout { get; init; }
         public Func<string, Task>? BeforePrepay { get; init; }
@@ -160,9 +163,16 @@ public partial class PaymentsLifecycleTests(TestApplicationFactory factory) : Te
             };
         }
         public Task<PaymentQueryResult> QueryPaymentAsync(IPayment payment, CancellationToken token)
-            => Task.FromResult(Receipt ?? throw new NotSupportedException());
+        {
+            Interlocked.Increment(ref Queries);
+            return Task.FromResult(Receipt ?? throw new NotSupportedException());
+        }
         public Task<PaymentProviderResult> RevokePaymentAsync(IPayment payment, CancellationToken token) => throw new NotSupportedException();
-        public Task<PaymentProviderResult> CancelPaymentAsync(IPayment payment, CancellationToken token) => throw new NotSupportedException();
+        public Task<PaymentProviderResult> CancelPaymentAsync(IPayment payment, CancellationToken token)
+        {
+            Interlocked.Increment(ref Cancels);
+            return Task.FromResult(Cancellation ?? throw new NotSupportedException());
+        }
         public Task<PaymentCallbackResult> HandlePaymentNotifyAsync(HttpRequest request, CancellationToken token) => throw new NotSupportedException();
         public Task<PaymentCallbackResult> HandleRefundNotifyAsync(HttpRequest request, CancellationToken token) => throw new NotSupportedException();
     }

@@ -11,8 +11,7 @@ internal sealed class PaymentDispatch
         confirmedNotDelivered && StartedAt <= DateTimeOffset.UtcNow.AddMinutes(-2);
 
     internal bool CanRetry(PaymentQueryResult query)
-        => query.ConfirmedNotDelivered && query.Status == PaymentStatusEnum.Pending &&
-           query.TransactionId == null && query.TradeNo == null && CanClaim(true);
+        => query.ConfirmedNotDelivered && query.IsPendingWithoutReceipt && CanClaim(true);
 
     internal bool CanRetry(PaymentRefundResult query)
         => query.ConfirmedNotDelivered && query.Status == PaymentRefundStatusEnum.Pending &&

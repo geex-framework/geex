@@ -246,6 +246,104 @@ public partial class PaymentsLifecycleTests
         result.CodeUrl.ShouldBe(persisted.CodeUrl);
     }
 
+    [Theory]
+    [InlineData(false, false, true)]
+    [InlineData(true, false, true)]
+    [InlineData(false, true, true)]
+    [InlineData(true, true, true)]
+    [InlineData(true, true, false)]
+    public async Task ExpiredClaimOnlyClosesAfterChannelPermissionAndConfirmation(
+        bool undelivered, bool canCancel, bool confirmed)
+    {
+        var payment = await ExpiredClaim();
+        var channel = new Channel
+        {
+            Receipt = new PaymentQueryResult { ConfirmedNotDelivered = undelivered, CanCancel = canCancel },
+            Cancellation = new PaymentProviderResult { Success = confirmed }
+        };
+        var closed = canCancel && confirmed;
+        for (var pass = 1; pass <= 2; pass++)
+        {
+            using var scope = ScopedService.CreateScope();
+            var handler = WithChannel(scope, channel);
+            if (canCancel && !confirmed)
+                await Should.ThrowAsync<BusinessException>(() => handler.ResolveExpired(payment.ClientSn, default));
+            else
+            {
+                await handler.ResolveExpired(payment.ClientSn, default);
+                await handler.Uow.SaveChanges();
+            }
+            var saved = await Read(payment.ClientSn);
+            saved.Id.ShouldBe(payment.Id);
+            saved.Status.ShouldBe(closed ? PaymentStatusEnum.Closed : PaymentStatusEnum.Pending);
+            channel.Queries.ShouldBe(closed ? 1 : pass);
+            channel.Cancels.ShouldBe(canCancel ? (confirmed ? 1 : pass) : 0);
+            channel.Charges.ShouldBe(0);
+        }
+
+        if (!closed) return;
+        using var late = ScopedService.CreateScope();
+        var work = late.ServiceProvider.GetRequiredService<IUnitOfWork>();
+        await work.Request(new CompletePaymentRequest(payment.ClientSn, "late-confirmation"));
+        await work.SaveChanges();
+        (await Read(payment.ClientSn)).Status.ShouldBe(PaymentStatusEnum.ReviewRequired);
+    }
+
+    [Theory]
+    [InlineData("succeeded")]
+    [InlineData("paying")]
+    [InlineData("trade")]
+    [InlineData("transaction")]
+    [InlineData("stored")]
+    public async Task ContradictoryNonDeliveryCannotAuthorizeExpiryCancellation(string evidence)
+    {
+        var payment = await ExpiredClaim();
+        if (evidence == "stored")
+        {
+            using var existing = ScopedService.CreateScope();
+            var rows = existing.ServiceProvider.GetRequiredService<IUnitOfWork>().DbContext.Collection<Payment>();
+            var update = await rows.UpdateOneAsync(x => x.Id == payment.Id, Builders<Payment>.Update.Set(x => x.TradeNo, "known"));
+            update.ModifiedCount.ShouldBe(1);
+        }
+        var channel = new Channel
+        {
+            Receipt = new PaymentQueryResult
+            {
+                ConfirmedNotDelivered = true, CanCancel = true,
+                Status = evidence switch
+                {
+                    "succeeded" => PaymentStatusEnum.Succeeded,
+                    "paying" => PaymentStatusEnum.Paying,
+                    _ => PaymentStatusEnum.Pending
+                },
+                TradeNo = evidence == "trade" ? "trade" : null,
+                TransactionId = evidence == "transaction" ? "debit" : null
+            }
+        };
+        using var scope = ScopedService.CreateScope();
+        var handler = WithChannel(scope, channel);
+        await handler.ResolveExpired(payment.ClientSn, default);
+        await handler.Uow.SaveChanges();
+        channel.Queries.ShouldBe(1);
+        channel.Cancels.ShouldBe(0);
+        channel.Charges.ShouldBe(0);
+        (await Read(payment.ClientSn)).Status.ShouldBe(PaymentStatusEnum.Pending);
+    }
+
+    private async Task<Payment> ExpiredClaim()
+    {
+        using var scope = ScopedService.CreateScope();
+        var work = scope.ServiceProvider.GetRequiredService<IUnitOfWork>();
+        var payment = new Payment(Charge() with { Provider = PaymentProviderEnum.Virtual },
+            NextNo(), new PaymentsModuleOptions { PaymentExpireMinutes = 0 }, work);
+        await work.SaveChanges();
+        var rows = work.DbContext.Collection<Payment>();
+        var updated = await rows.UpdateOneAsync(x => x.Id == payment.Id, Builders<Payment>.Update
+            .Set("Dispatch.StartedAt", DateTimeOffset.UtcNow.AddMinutes(-10)).Set("Dispatch.ManagedByOrder", true));
+        updated.ModifiedCount.ShouldBe(1);
+        return payment;
+    }
+
     [Fact]
     public async Task ExpiredFirstClaimClosesWithoutSending()
     {

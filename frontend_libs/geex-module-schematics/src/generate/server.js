@@ -85,22 +85,16 @@ ${section("create", [...fields.flatMap(f => guard(f, false)), ...fields.map(f =>
         uow.Attach(this);
     }
 
-    public string Revision { get; set; } = "";
+    public string Revision { get; set => field = value ?? ""; } = "";
 ${section("properties", fields.map(f => `public ${f.type}${nullable(f) ? "?" : ""} ${f.name} { get; private set; }${!nullable(f) && f.type === "string" ? " = null!;" : ""}`))}
 
     public void Edit(Edit${E}Request request)
     {
-        CheckRevision(request.Revision);
+        this.RequireRevision(request.Revision);
 ${section("edit", [...edit.flatMap(f => guard(f, true)), ...edit.map(f => {
     const unwrap = nullable(f) ? "" : f.type === "string" ? "!" : "!.Value";
     return `if (request.${f.name}.HasValue) ${f.name} = request.${f.name}.Value${unwrap};`;
   })], "        ")}
-    }
-
-    private void CheckRevision(string revision)
-    {
-        if (string.IsNullOrEmpty(revision) || revision != Revision)
-            throw new global::MongoDB.Entities.Exceptions.RevisionConflictException(typeof(${E}), Id, revision);
     }
 }`;
 

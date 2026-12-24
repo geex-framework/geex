@@ -328,9 +328,9 @@ public sealed partial class ApprovalFlowLifecycleTests(ApprovalFlowLifecycleFact
     public async Task Carbon_copy_records_the_approver_nickname_in_the_recipient_notification()
     {
         var setup = await CreateFlow();
-        var result = await Execute(UserClient(setup.Approver),
-            $"mutation {{ carbonCopyApprovalFlowNode(nodeId: \"{setup.NodeId}\", userId: \"{setup.CreatorId}\") {{ id }} }}",
-            expectedStatus: HttpStatusCode.OK);
+        using var actor = UserClient(setup.Approver);
+        var result = await Execute(actor, CopyNode, new { nodeId = setup.NodeId, userIds = new[] { setup.CreatorId },
+            revision = await ReadFlowRevision(actor, setup.FlowId) }, HttpStatusCode.OK);
         Assert.Null(result["errors"]);
         Assert.Equal(setup.NodeId, result["data"]!["carbonCopyApprovalFlowNode"]!["id"]!.GetValue<string>());
 
@@ -494,9 +494,7 @@ public sealed partial class ApprovalFlowLifecycleTests(ApprovalFlowLifecycleFact
             "form" => await Execute(creator, """
                 mutation($id: String!, $revision: String!) { saveApprovalFlowForm(id: $id, revision: $revision, values: [{key: "amount", values: ["200"]}]) { id } }
                 """, new { id = setup.FlowId, revision }),
-            "copy" => await Execute(approver, """
-                mutation($node: String!, $recipient: String!) { carbonCopyApprovalFlowNode(nodeId: $node, userId: $recipient) { id } }
-                """, new { node = setup.NodeId, recipient = setup.CreatorId }),
+            "copy" => await Execute(approver, CopyNode, new { nodeId = setup.NodeId, userIds = new[] { setup.CreatorId }, revision }),
             "node" => await Execute(approver, """
                 mutation($node: String!, $revision: String!) { saveApprovalFlowNodeForm(nodeId: $node, revision: $revision, values: [{key: "reason", values: ["Edited"]}]) { id } }
                 """, new { node = setup.NodeId, revision }),
@@ -634,8 +632,8 @@ public sealed partial class ApprovalFlowLifecycleTests(ApprovalFlowLifecycleFact
         var db = scope.ServiceProvider.GetRequiredService<IUnitOfWork>().DbContext;
         var before = await db.Collection<ApprovalFlow>().Find(x => x.Id == setup.FlowId).SingleAsync();
         var edit = EditFlowVariables(setup, supplyRevision ? before.Revision : null);
-        var copied = await Execute(approver,
-            $"mutation {{ carbonCopyApprovalFlowNode(nodeId: \"{setup.NodeId}\", userId: \"{setup.CreatorId}\") {{ id }} }}");
+        var copied = await Execute(approver, CopyNode,
+            new { nodeId = setup.NodeId, userIds = new[] { setup.CreatorId }, revision = before.Revision });
         Assert.Null(copied["errors"]);
 
         var rejected = await Execute(creator, EditFlow, edit, supplyRevision ? HttpStatusCode.Conflict : null);
@@ -1158,7 +1156,7 @@ public sealed partial class ApprovalFlowLifecycleTests(ApprovalFlowLifecycleFact
     }
 
     private async Task<Setup> CreateFlow(bool creatorIsApprover = false, bool consulting = false, bool associated = false,
-        bool withDraft = false, bool withEditableField = false)
+        bool withDraft = false, bool withEditableField = false, int nodeCount = 1)
     {
         var creator = await CreateUser();
         var approver = creatorIsApprover ? creator : await CreateUser();
@@ -1175,7 +1173,10 @@ public sealed partial class ApprovalFlowLifecycleTests(ApprovalFlowLifecycleFact
             Name = "Lifecycle " + ObjectId.GenerateNewId(),
             AssociatedEntityId = entity?.Id,
             AssociatedEntityType = associated ? LifecycleAssociatedEntityType.Lifecycle : null,
-            Nodes = [new ApprovalFlowNodeData { Name = "Review", AuditUserId = approverId }],
+            Nodes = Enumerable.Range(0, nodeCount).Select(i => new ApprovalFlowNodeData
+            {
+                Name = i == 0 ? "Review" : $"Review {i + 1}", AuditUserId = i == 0 ? approverId : creatorId
+            }).ToList(),
         });
         if (withEditableField)
         {
