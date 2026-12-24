@@ -3,6 +3,7 @@ using System.Net.Http.Headers;
 using System.Text.Json.Nodes;
 using Geex.Extensions.Authentication;
 using Geex.Extensions.Authentication.Requests;
+using Geex.Extensions.Captcha;
 using Geex.Extensions.Captcha.Abstractions;
 using Geex.Extensions.Captcha.Abstractions.Requests;
 using Geex.Extensions.Captcha.Core;
@@ -22,16 +23,27 @@ using StackExchange.Redis.Extensions.Core.Abstractions;
 
 namespace Geex.Tests.FeatureTests;
 
+internal static class TestPurposes
+{
+    public static readonly CaptchaPurpose ConfirmOrder = CaptchaPurpose.FromValue(nameof(ConfirmOrder));
+    public static readonly CaptchaPurpose CancelOrder = CaptchaPurpose.FromValue(nameof(CancelOrder));
+    public static readonly CaptchaPurpose Export = CaptchaPurpose.FromValue(nameof(Export));
+}
+
 internal sealed class TestSmsSender(ISmsSender inner) : ISmsSender
 {
+    private static readonly ConcurrentDictionary<string, Func<Task>> AfterSend = new();
     private static readonly ConcurrentDictionary<string, Exception> Failures = new();
 
     public static void FailNextSend(string phone) => Failures[phone] = new IOException("Provider unavailable");
 
-    public Task SendAsync(string phoneNumber, IReadOnlyList<string> templateParams, CancellationToken cancellationToken = default)
+    public static void OnNextDelivery(string phone, Func<Task> action) => AfterSend[phone] = action;
+
+    public async Task SendAsync(string phoneNumber, IReadOnlyList<string> templateParams, CancellationToken cancellationToken = default)
     {
         if (Failures.TryRemove(phoneNumber, out var error)) throw error;
-        return inner.SendAsync(phoneNumber, templateParams, cancellationToken);
+        await inner.SendAsync(phoneNumber, templateParams, cancellationToken);
+        if (AfterSend.TryRemove(phoneNumber, out var action)) await action();
     }
 }
 
@@ -63,6 +75,111 @@ public class CaptchaApiTests : TestsBase
         }
         schema.GetType<ObjectType>("Mutation").Fields.Any(field => field.Name == "validateCaptcha").ShouldBeFalse();
         schema.GetType<ObjectType>("Captcha").Fields.Any(field => field.Name == "code").ShouldBeFalse();
+    }
+
+    [Fact]
+    public async Task BusinessSmsBindsTheReviewedOrderAndSharesThePhoneCooldown()
+    {
+        var work = ScopedService.GetRequiredService<IUnitOfWork>();
+        const string phone = "13900000271";
+        const string subject = "order:42:r3";
+        var sms = await work.SendCaptchaAsync(TestPurposes.ConfirmOrder, subject, phone);
+        var code = VirtualSmsStore.Sent.Single(x => x.Phone == phone).Params.Single();
+        var cache = ScopedService.GetRequiredService<IRedisDatabase>().Database;
+        (await cache.KeyTimeToLiveAsync($"SmsCaptcha:{sms.Key}"))!.Value.TotalSeconds.ShouldBeInRange(290, 300);
+        await Should.ThrowAsync<BusinessException>(() => work.Request(new SendCaptchaRequest
+        {
+            CaptchaProvider = CaptchaProvider.Sms, Purpose = CaptchaPurpose.Register, SmsCaptchaPhoneNumber = phone,
+        }));
+        VirtualSmsStore.Sent.Count(x => x.Phone == phone).ShouldBe(1);
+
+        Task Require(CaptchaPurpose purpose, string target) =>
+            work.RequireCaptchaAsync(purpose, target, sms.Key, code, CancellationToken.None);
+        await Should.ThrowAsync<BusinessException>(() => Require(TestPurposes.CancelOrder, subject));
+        await Should.ThrowAsync<BusinessException>(() => Require(CaptchaPurpose.Register, subject));
+        await Should.ThrowAsync<BusinessException>(() => Require(TestPurposes.ConfirmOrder, "order:42:r4"));
+        using (ScopedService.GetRequiredService<ICurrentTenant>().Change("another_tenant"))
+            await Should.ThrowAsync<BusinessException>(() => Require(TestPurposes.ConfirmOrder, subject));
+        await Require(TestPurposes.ConfirmOrder, subject);
+        await Should.ThrowAsync<BusinessException>(() => Require(TestPurposes.ConfirmOrder, subject));
+    }
+
+    [Fact]
+    public async Task FailedBusinessDeliveryReleasesTheReservationAndAllowsRetry()
+    {
+        const string phone = "13900000273";
+        var work = ScopedService.GetRequiredService<IUnitOfWork>();
+        TestSmsSender.FailNextSend(phone);
+        await Should.ThrowAsync<BusinessException>(() => work.SendCaptchaAsync(TestPurposes.CancelOrder, "order:7", phone));
+        var retry = await work.SendCaptchaAsync(TestPurposes.CancelOrder, "order:7", phone);
+        var code = VirtualSmsStore.Sent.Single(x => x.Phone == phone).Params.Single();
+        await work.RequireCaptchaAsync(TestPurposes.CancelOrder, "order:7", retry.Key, code);
+    }
+
+    [Fact]
+    public async Task LosingTheSmsReservationRevokesOnlyTheAbandonedChallenge()
+    {
+        var work = ScopedService.GetRequiredService<IUnitOfWork>();
+        var cache = ScopedService.GetRequiredService<IRedisDatabase>().Database;
+        const string phone = "13900000274";
+        const string cooldown = $"SmsCaptchaCooldown::{phone}";
+        string? key = null;
+        TestSmsSender.OnNextDelivery(phone, async () =>
+        {
+            key = await cache.StringGetAsync(cooldown);
+            await cache.StringSetAsync(cooldown, "next-sender", TimeSpan.FromMinutes(1));
+        });
+        var error = await Should.ThrowAsync<BusinessException>(() =>
+            work.SendCaptchaAsync(TestPurposes.ConfirmOrder, "order:9", phone));
+        error.Message.ShouldContain("超时");
+        key.ShouldNotBeNullOrWhiteSpace();
+        (await cache.StringGetAsync(cooldown)).ToString().ShouldBe("next-sender");
+        (await cache.KeyExistsAsync($"SmsCaptcha:{key}")).ShouldBeFalse();
+    }
+
+    [Fact]
+    public async Task BusinessImagesShareCaseInsensitiveAtomicConsumptionAndExpiry()
+    {
+        var work = ScopedService.GetRequiredService<IUnitOfWork>();
+        var image = await work.SendCaptchaAsync(TestPurposes.Export, "report:1");
+        image.ShouldBeOfType<ImageCaptcha>();
+        var verifier = ScopedService.GetRequiredService<ICaptchaVerifier>();
+        Task<bool> Consume(string key, string code) =>
+            verifier.TryConsumeAsync(TestPurposes.Export, "report:1", key, code.ToLowerInvariant(), CancellationToken.None);
+        var results = await Task.WhenAll(Enumerable.Range(0, 6).Select(_ => Consume(image.Key, image.Code)));
+        results.Count(x => x).ShouldBe(1);
+        var expired = await work.SendCaptchaAsync(TestPurposes.Export, "report:1");
+        var cache = ScopedService.GetRequiredService<IRedisDatabase>().Database;
+        (await cache.KeyExpireAsync($"ImageCaptcha:{expired.Key}", TimeSpan.Zero)).ShouldBeTrue();
+        (await Consume(expired.Key, expired.Code)).ShouldBeFalse();
+    }
+
+    [Fact]
+    public async Task BusinessPurposesCannotBeIssuedAnonymouslyOrOverrideAuthentication()
+    {
+        const string phone = "13900000272";
+        var work = ScopedService.GetRequiredService<IUnitOfWork>();
+        var services = new ServiceCollection();
+        Should.Throw<ArgumentException>(() => services.AddCaptchaPurpose(CaptchaPurpose.Register, CaptchaProvider.Sms));
+        services.AddCaptchaPurpose(TestPurposes.Export, CaptchaProvider.Image);
+        Should.Throw<InvalidOperationException>(() => services.AddCaptchaPurpose(TestPurposes.Export, CaptchaProvider.Sms));
+        await Should.ThrowAsync<BusinessException>(() => work.SendCaptchaAsync(CaptchaPurpose.Register, phone, phone));
+        await Should.ThrowAsync<BusinessException>(() => work.SendCaptchaAsync(CaptchaPurpose.FromValue("UnknownUse"), phone, phone));
+        await Should.ThrowAsync<BusinessException>(() => work.SendCaptchaAsync(TestPurposes.Export, phone, phone));
+        await Should.ThrowAsync<BusinessException>(() => work.SendCaptchaAsync(TestPurposes.ConfirmOrder, " ", phone));
+        await Should.ThrowAsync<BusinessException>(() => work.SendCaptchaAsync(TestPurposes.ConfirmOrder, "order"));
+        await Should.ThrowAsync<BusinessException>(() => work.SendCaptchaAsync(TestPurposes.ConfirmOrder, "order", "invalid"));
+        await Should.ThrowAsync<BusinessException>(() => work.Request(new SendCaptchaRequest
+        {
+            CaptchaProvider = CaptchaProvider.Sms, Purpose = TestPurposes.ConfirmOrder, SmsCaptchaPhoneNumber = phone,
+        }));
+        using var client = AnonymousClient;
+        var (response, _) = await client.PostGqlRequest(GenerateSms, new
+        {
+            request = new { captchaProvider = "Sms", purpose = "ConfirmOrder", smsCaptchaPhoneNumber = phone },
+        }, ignoreError: true);
+        response["errors"].ShouldNotBeNull();
+        VirtualSmsStore.Sent.Any(x => x.Phone == phone).ShouldBeFalse();
     }
 
     [Fact]

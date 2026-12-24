@@ -4,6 +4,7 @@ import path from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { parseArgs } from "node:util";
 import { configuration, checkGraphql, ready } from "./graphql.mjs";
+import { obsoleteFiles } from "./migrations.mjs";
 import { checkModules } from "./modules.mjs";
 
 const exists = fs.existsSync;
@@ -180,7 +181,7 @@ export async function runProject([command, ...args]) {
   let dry = false;
   try {
     const options = { json: { type: "boolean" } };
-    if (command === "check") Object.assign(options, { schema: { type: "string" }, write: { type: "boolean" } });
+    if (command === "check") Object.assign(options, { schema: { type: "string" }, write: { type: "boolean" }, "remove-obsolete": { type: "boolean" } });
     if (["init", "dev", "test", "skills"].includes(command)) options["dry-run"] = { type: "boolean" };
     const { values, positionals } = parseArgs({ args, options, allowPositionals: command === "skills" });
     dry = !!values["dry-run"];
@@ -195,9 +196,21 @@ export async function runProject([command, ...args]) {
     } else {
       const host = project(process.cwd());
       if (command === "check") {
-        checkModules(host, record);
-        if (!values.write || checks.every(c => c.ok)) {
-          await checkGraphql(host.admin, values.schema, !!values.write, record);
+        if (values["remove-obsolete"] && !values.write) {
+          invalid = true;
+          record("usage", false, "--remove-obsolete requires geex check --write");
+        } else {
+          checkModules(host, record);
+          const obsolete = obsoleteFiles(host.admin);
+          const remove = values["remove-obsolete"] && checks.every(c => c.ok) && obsolete.every(x => !x.reason);
+          if (obsolete.length && !remove) {
+            for (const item of obsolete) {
+              const action = item.reason || "unused original, eligible for --write --remove-obsolete";
+              record("migration.obsolete", false, item.relative + " (" + action + "). " + item.hint);
+            }
+          } else if (!values.write || checks.every(c => c.ok)) {
+            await checkGraphql(host.admin, values.schema, !!values.write, record, obsolete);
+          }
         }
       } else if (command === "doctor") await doctor(host, record);
       else if (command === "dev") await dev(host, { json, dry }, record);

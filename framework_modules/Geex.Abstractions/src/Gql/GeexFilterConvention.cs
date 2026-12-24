@@ -8,6 +8,7 @@ public class GeexFilterConvention : FilterConvention
     protected override void Configure(IFilterConventionDescriptor descriptor)
     {
         descriptor.AddDefaults();
+        descriptor.Provider(new GeexQueryableFilterProvider());
         descriptor.ArgumentName("filter");
     }
 }

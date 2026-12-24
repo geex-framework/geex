@@ -433,7 +433,7 @@ public class TestBatchLoadPolymorphism
             projected.Code.ShouldBe("external");
             projected.Label.ShouldBe("visible");
             query.Where(x => x.Code == "external" && x.Label == "visible").Count().ShouldBe(1);
-            Should.Throw<NotSupportedException>(() => query.Select(x => x.Display).ToList());
+            query.Select(x => x.Display).ToList().Single().ShouldBe("externalvisible");
         }
         finally
         {

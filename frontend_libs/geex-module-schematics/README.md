@@ -12,7 +12,8 @@ Run these from `client/admin/ClientApp` with the local CLI.
 | `pnpm exec geex dev` | Starts the API, waits up to 120 seconds for a successful GraphQL query at the configured URL, then starts the admin UI. Stop with Ctrl+C. |
 | `pnpm exec geex doctor` | Checks Node/.NET/pnpm/PowerShell, Docker and Compose, development certificate paths and the GraphQL endpoint. |
 | `pnpm exec geex check` | Checks installed packages, the source module manifest and registry, validates operations, then compares generated output without writing it. |
-| `pnpm exec geex check --write` | Regenerates the configured client outputs after module checks pass. Review the resulting diff. |
+| `pnpm exec geex check --write` | Regenerates the configured client outputs after module and migration checks pass. Review the resulting diff. |
+| `pnpm exec geex check --write --remove-obsolete` | Removes eligible v11 GraphQL leftovers after successful generation. Review `migration.obsolete` before opting in. |
 | `pnpm exec geex test` | Runs the host test project, builds the admin UI, then runs its Node suite or Angular tests in single-run mode. |
 
 For `check`, `--schema <path-or-url>` replaces the one remote entry in `.graphqlrc.yml` while keeping local SDL, document globs and presets. Resolve a relative path from the invoking directory. Use the schema produced by the same host and module selection. Fix invalid source operations before regenerating. When the schema uses a development CA, make it available to Node via `NODE_EXTRA_CA_CERTS`.
@@ -39,6 +40,12 @@ Commit the project’s `.agents/skills/`, `.geex/skills.json` and `AGENTS.md` to
 Keep local workflows in separate skill directories and project-specific rules outside the `geex:skills` markers. If a managed file or the marked section was edited or deleted locally, review the reported paths, preserve custom instructions separately and restore the expected content before retrying. Resolve conflicting legacy links in existing project rules when migrating. All conflicts are checked before writing. The regular `geex sync` command manages application modules independently.
 
 ## Geex 11.0 migration and checks
+
+Start with `pnpm exec geex check --json`. The CLI checks `src` and the module installation paths recorded in `.geex/modules.json` before contacting the API. Each `migration.obsolete` finding names a file and the migration action.
+
+- Replace old Blob requests with `geex.blobStorage` or `deleteBlobObject(ids: $ids)`. Read `code`, `name` and `isEnabled` from `TenantCheckResult`. Move shared notification subscriptions to `geex.messaging`.
+- Review old login pages, layout resolvers, Blob routes and organization selectors manually. Migrate imports and custom operations before removing the retired files.
+- Plain `--write` keeps these files. After checking consumers outside `src` and dynamically constructed paths, opt in with `pnpm exec geex check --write --remove-obsolete`. Only recognized original documents and clients with no detected references are eligible. Any manual finding blocks the entire cleanup. Codegen runs without the retiring inputs. The CLI rechecks the plan before writing, reports removed paths as `migration.removed` and leaves unrelated unowned clients for manual review. Use the same `--schema` for every step, rerun the read-only check and build the app.
 
 A generated module records its contract in `.geex/business`. Keep the module name, project reference, module dependency and authorization attributes aligned with that contract. `geex check` follows the server action through the matching GraphQL operation and variable types, the registry imports, the lazy routes, the menu and the localized permission names. Use `canLeaveGeexEdit` on editor routes. A contract check reports the affected file or binding. It runs independently of the TypeScript and C# compilers.
 

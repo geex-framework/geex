@@ -141,9 +141,24 @@ await node.Approve(new ApproveApprovalFlowNodeRequest
 
 若编辑期间发生抄送等操作并推进了流程版本, 则服务端应以版本冲突拒绝旧配置. 客户端应保留输入供用户和最新详情核对. 再次编辑时从已提交的详情读取版本, 因为 Mutation 返回值可能早于事务提交.
 
+## 按编辑能力筛选流程
+
+[流程列表](src/Gql/ApprovalFlowQuery.cs)的 `filter.canEditForm` 使用当前请求身份和办理状态判断表单是否可改. `filter.canEdit` 还会检查活动节点是否为未完成的首节点. 这两个条件使用[显式 PostFilter](../../docs/GraphQL列表筛选.md#显式使用-postfilter), 只请求总数时也能使用. 在外层并列传入 `creatorUserId`/`status` 等条件可以减少候选记录. 两个字段均不参与排序. 保存时仍由流程重新判断办理条件和版本.
+
 ## 直接审批
 
-实体实现 `IApproveEntity` 和 `IRevisioned`, GraphQL 扩展实现 [IHasApproveMutation<T>](src/Abstractions/IHasApprovalMutation.cs). 通过 `descriptor.Field(x => x.Submit(default!, default)).Authorize(...)` 为每个直审字段绑定对应权限. 上报/审批/撤回/反审批分别对应 `Submit`/`Approve`/`UnSubmit`/`UnApprove`. 四项操作均传非空 `RevisionTarget[] targets`, 每项取自选中行的 ID 和版本. 若有版本失效, 则整批操作应返回冲突. 若其中存在不可访问的记录, 则整批操作应返回错误. 若选中尚未上报的记录, 则撤回应拒绝整批请求. 若选中未通过审批的记录, 则反审批应拒绝整批请求. 业务扩展可显式实现 `IHasApproveMutation<T>.ValidateDirectApproval`, 对已加载的整批记录执行领域校验.
+实体实现 `IApproveEntity` 和 `IRevisioned`, GraphQL 扩展实现 [IHasApproveMutation<T>](src/Abstractions/IHasApprovalMutation.cs). 通过 `descriptor.Field(x => x.Submit(default!, default)).Authorize(...)` 为每个直审字段绑定对应权限. 上报/审批/撤回/反审批分别对应 `Submit`/`Approve`/`UnSubmit`/`UnApprove`. 四项操作均传非空 `RevisionTarget[] targets`, 每项取自选中行的 ID 和版本. 若有版本失效, 则整批操作应返回冲突. 若其中存在不可访问的记录, 则整批操作应返回错误. 若选中尚未上报的记录, 则撤回应拒绝整批请求. 若选中未通过审批的记录, 则反审批应拒绝整批请求.
+
+服务端调用[工作单元扩展](src/Abstractions/DirectApprovalExtensions.cs). 用调用者实际审阅的版本构造 `targets`. 每次操作完成后重新读取版本. 业务入口逐动作授权, 在所属工作单元完成保存.
+
+```csharp
+var targets = new[] { new RevisionTarget(request.Id, request.Revision) };
+await work.SubmitAsync<Order>(targets, request.Remark, cancellationToken);
+```
+
+审批/撤回/反审批分别用 `ApproveAsync<Order>`/`UnSubmitAsync<Order>`/`UnApproveAsync<Order>`. 旧版直审 Request 和直接调用 Mutation 的代码迁到这四个入口. 若存在独立的节点审批流程, 则仍从流程的活动节点办理.
+
+将 Mutation 的 `ValidateDirectApproval` 迁入 `IDirectApprovalRule<Order>`, 在业务模块注册 `context.Services.AddScoped<IDirectApprovalRule<Order>, OrderApprovalRule>()`. 两种入口都先用 `LoadReviewed` 校验可见范围和版本, 再按注册顺序执行 `Validate(IUnitOfWork work, DirectApprovalAction action, IReadOnlyList<Order> entities)` 并逐项校验状态. 规则只读检查整批记录, 发现冲突时抛出业务异常. 全部通过后才修改状态和备注, 每个去重后的目标产生一个领域事件.
 
 客户端读取 `approveStatus`/`submittable`/`revision`. 将四项操作的 `ids` 替换为 `targets: [RevisionTargetInput!]!`, 每项包含 `id` 和 `revision`. 上报后重新查询再审批. 撤回后即使再次上报到同一状态, 原审批确认也已失效. 从实际宿主 Schema 重新生成客户端.
 

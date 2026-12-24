@@ -1224,6 +1224,11 @@ namespace MongoDB.Entities.InnerQuery
                 return expressionDoc;
             }
 
+            if (expression is UnaryExpression { NodeType: ExpressionType.Negate } negate)
+            {
+                return new BsonDocument("$multiply", new BsonArray { -1, BuildMongoSelectExpression(negate.Operand) });
+            }
+
             // !c.IsMale
             if (expression.NodeType == ExpressionType.Not)
             {
@@ -2670,22 +2675,39 @@ namespace MongoDB.Entities.InnerQuery
 
         }
 
-        /// <summary>Adds a pipeline stage ($sort) for OrderBy and OrderByDescending</summary>
-        public void EmitPipelineStageForOrderBy(LambdaExpression lambdaExp, bool ascending)
+        private void EmitSort(MethodCallExpression order)
         {
-            string field = GetMongoFieldName(lambdaExp.Body, true);
-            AddToPipeline("$sort", new BsonDocument(field, ascending ? 1 : -1));
-        }
+            var keys = new Stack<MethodCallExpression>();
+            while (order.Method.Name is "ThenBy" or "ThenByDescending")
+            {
+                keys.Push(order);
+                if (order.Arguments[0] is not MethodCallExpression previous)
+                    throw new InvalidQueryException("ThenBy requires an OrderBy.");
+                order = previous;
+            }
+            if (order.Method.Name is not ("OrderBy" or "OrderByDescending"))
+                throw new InvalidQueryException("ThenBy requires an OrderBy.");
+            keys.Push(order);
+            if (order.Arguments[0] is MethodCallExpression source) EmitPipelineStageForMethod(source);
 
-        /// <summary>Updates the previous $sort pipeline stage for the ThenBy cal</summary>
-        public void EmitPipelineStageForThenBy(LambdaExpression lambdaExp, bool ascending)
-        {
-            var sortDoc = GetLastOccurrenceOfPipelineStage("$sort", false);
-            string field = GetMongoFieldName(lambdaExp.Body, true);
-            if (sortDoc.Contains(field))
-                throw new InvalidQueryException("ThenBy(Descending) can't resort on previous sort field.");
+            var sort = new BsonDocument();
+            var computed = keys.Any(key => GetLambda(key).Body is not MemberExpression);
+            // Keep plain field sorts indexable. For expression keys, wrap the original document
+            // so no temporary name can overwrite a stored field or escape into a projection.
+            var wrapper = new BsonDocument("row", "$$ROOT");
+            foreach (var key in keys)
+            {
+                var expression = GetLambda(key).Body;
+                var name = computed ? "key" + sort.ElementCount : GetMongoFieldName(expression, true);
+                if (computed) wrapper.Add(name, BuildMongoSelectExpression(expression, true));
+                if (sort.Contains(name))
+                    throw new InvalidQueryException("ThenBy(Descending) can't resort on previous sort field.");
+                sort.Add(name, key.Method.Name is "OrderBy" or "ThenBy" ? 1 : -1);
+            }
 
-            sortDoc.Add(field, ascending ? 1 : -1);
+            if (computed) AddToPipeline("$replaceRoot", new BsonDocument("newRoot", wrapper));
+            AddToPipeline("$sort", sort);
+            if (computed) AddToPipeline("$replaceRoot", new BsonDocument("newRoot", "$row"));
         }
 
         /// <summary>
@@ -2714,6 +2736,12 @@ namespace MongoDB.Entities.InnerQuery
             //         { "$match" : { "age" : { "$gt" : 15 } } }
             //         { "$sort" : {"age: 1"} }
             //         { "$limit" : 5 }
+
+            if (expression.Method.Name is "OrderBy" or "OrderByDescending" or "ThenBy" or "ThenByDescending")
+            {
+                EmitSort(expression);
+                return;
+            }
 
             // First recursively process the earlier method call in the method chain
             // That is, in blahblahblah.Where(...).Take(5), recursively process the .Where before handling the .Take
@@ -2766,18 +2794,6 @@ namespace MongoDB.Entities.InnerQuery
                         _lastPipelineOperation = PipelineResultType.Enumerable;
                         return;
                     }
-                case "OrderBy":
-                    EmitPipelineStageForOrderBy(GetLambda(expression), true);
-                    return;
-                case "OrderByDescending":
-                    EmitPipelineStageForOrderBy(GetLambda(expression), false);
-                    return;
-                case "ThenBy":
-                    EmitPipelineStageForThenBy(GetLambda(expression), true);
-                    return;
-                case "ThenByDescending":
-                    EmitPipelineStageForThenBy(GetLambda(expression), false);
-                    return;
                 case "Count":
                 case "LongCount":
                     EmitPipelineStageForCount(GetLambda(expression));

@@ -25,6 +25,7 @@ namespace Geex.Extensions.Messaging.Gql
                 x.Field(y => y.Severity);
                 x.Field(y => y.Title);
                 x.Field(y => y.CreatedOn);
+                x.Field(y => y.Time);
             });
             descriptor.Field(x => x.UnreadMessages(default!))
                 .UseOffsetPaging<ObjectType<ReceivedMessage>>();

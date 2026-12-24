@@ -2,4 +2,8 @@
   <PropertyGroup>
     <LangVersion>preview</LangVersion>
   </PropertyGroup>
+  <ItemGroup Condition="$(MSBuildProjectName.StartsWith('Geex.Extensions.')) and $(MSBuildProjectDirectory.EndsWith('src'))">
+    <ProjectReference Include="$(MSBuildThisFileDirectory)Geex.Analyzer/src/Geex.Analyzer.csproj"
+                      OutputItemType="Analyzer" ReferenceOutputAssembly="false" PrivateAssets="all" />
+  </ItemGroup>
 </Project>

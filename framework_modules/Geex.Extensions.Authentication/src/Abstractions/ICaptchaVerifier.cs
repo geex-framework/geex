@@ -22,7 +22,7 @@ public interface ICaptchaVerifier
 public static class CaptchaVerification
 {
     public static async Task RequireCaptchaAsync(this IUnitOfWork uow, CaptchaPurpose purpose, string subject,
-        string? key, string? code, CancellationToken cancellationToken)
+        string? key, string? code, CancellationToken cancellationToken = default)
     {
         var verifier = uow.ServiceProvider.GetService<ICaptchaVerifier>()
             ?? throw new BusinessException(GeexExceptionType.ValidationFailed, message: "验证码服务未启用, 请联系管理员.");

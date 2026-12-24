@@ -1,0 +1,147 @@
+using System;
+using System.Linq;
+using System.Threading.Tasks;
+
+using Geex;
+using Microsoft.VisualStudio.TestTools.UnitTesting;
+using MongoDB.Bson.Serialization;
+using MongoDB.Bson.Serialization.Attributes;
+using MongoDB.Driver;
+using Shouldly;
+
+namespace MongoDB.Entities.Tests;
+
+[TestClass]
+[DoNotParallelize]
+public class TestQueryProperties
+{
+    public interface IInventory : IEntityBase
+    {
+        int Stock { get; }
+        int Remaining { get; }
+        bool Ready { get; }
+        string Alias { get; }
+    }
+
+    public sealed class Inventory : EntityBase<Inventory>, IInventory
+    {
+        [BsonElement("stored_code")]
+        public string Code { get; set; } = "";
+        public int Stock { get; set; }
+        public int Reserved { get; set; }
+        public bool Paused { get; set; }
+        public int? Limit { get; set; }
+        public const int DefaultLimit = 3;
+        public int EffectiveLimit => (Limit ?? DefaultLimit);
+        public int Adjustment => -Reserved;
+        public string Alias => Code;
+        public int Remaining => Stock - Reserved;
+        public bool Ready => Remaining > 0 && !Paused;
+        public int Orderable { get { return Ready ? Remaining : 0; } }
+        public int Stored => Stock + 10;
+        public int Unsupported => ReadStock();
+        private int ReadStock() => throw new InvalidOperationException("Do not evaluate in memory.");
+        public int CycleA => CycleB;
+        public int CycleB => CycleA;
+    }
+
+    [TestInitialize]
+    public async Task Seed()
+    {
+        if (!BsonClassMap.IsClassMapRegistered(typeof(Inventory)))
+            BsonClassMap.RegisterClassMap<Inventory>(map =>
+            {
+                map.AutoMap();
+                map.MapProperty(x => x.Stored).SetElementName("saved_value");
+            });
+        DB.InterfaceCache[typeof(IInventory)] = BsonClassMap.LookupClassMap(typeof(Inventory));
+        var collection = DB.Collection<Inventory>();
+        await collection.DeleteManyAsync(x => true);
+        await collection.InsertManyAsync([
+            new Inventory { Code = "a", Stock = 5, Reserved = 3 },
+            new Inventory { Code = "b", Stock = 2, Reserved = 2, Limit = 1 },
+            new Inventory { Code = "c", Stock = 8, Reserved = 6 },
+            new Inventory { Code = "d", Stock = 9, Paused = true }
+        ]);
+    }
+
+    [TestMethod]
+    public void ExpandsNestedPropertiesForFilteringCountingAndProjection()
+    {
+        using var db = new DbContext();
+        var rows = db.Query<Inventory>().AsNoTracking();
+        rows.Count(x => x.Ready).ShouldBe(2);
+        rows.Any(x => x.Orderable > 2).ShouldBeFalse();
+        rows.Where(x => !x.Ready).OrderBy(x => x.Alias).Select(x => x.Alias).ToList().ShouldBe(["b", "d"]);
+        var result = rows.Where(x => x.Alias == "a")
+            .Select(x => new { x.Ready, x.Remaining, x.Orderable }).Single();
+        result.Ready.ShouldBeTrue();
+        result.Remaining.ShouldBe(2);
+        result.Orderable.ShouldBe(2);
+    }
+
+    [TestMethod]
+    public void UsesTheSameConstantsAndNullableDefaultsAsTheGetter()
+    {
+        using var db = new DbContext();
+        var rows = db.Query<Inventory>().AsNoTracking();
+        var actual = rows.Where(x => x.EffectiveLimit > 1)
+            .OrderBy(x => x.Adjustment).Select(x => x.Adjustment).ToList();
+        actual.ShouldBe([-6, -3, 0]);
+    }
+
+    [TestMethod]
+    public void SortsTheEntireSetBeforePagingAndRestoresTheDocument()
+    {
+        using var db = new DbContext();
+        var rows = db.Query<Inventory>().AsNoTracking();
+        var page = rows.OrderByDescending(x => x.Remaining).ThenBy(x => x.Alias).Skip(1).Take(2).ToList();
+        page.Select(x => x.Code).ShouldBe(["a", "c"]);
+        page.Select(x => x.Stock).ShouldBe([5, 8]);
+        rows.OrderBy(x => x.Paused).ThenByDescending(x => x.Remaining).ThenByDescending(x => x.Code)
+            .Select(x => x.Alias).ToList().ShouldBe(["c", "a", "b", "d"]);
+    }
+
+    [TestMethod]
+    public void InterfaceAndCapturedValuesUseTheirOwnReceivers()
+    {
+        using var db = new DbContext();
+        var captured = new Inventory { Stock = 3, Reserved = 1 };
+        var rows = db.Query<IInventory>().AsNoTracking();
+        rows.Count(x => x.Ready && x.Remaining == captured.Remaining).ShouldBe(2);
+        rows.OrderByDescending(x => x.Remaining).Select(x => x.Alias).First().ShouldBe("d");
+        rows.Where(x => x.Alias == "a").Select(x => x.Ready).ToList().Single().ShouldBeTrue();
+    }
+
+    [TestMethod]
+    public async Task ExplicitlyMappedGetterAlwaysReadsStoredValueInDatabase()
+    {
+        var collection = DB.Collection<Inventory>();
+        await collection.UpdateOneAsync(x => x.Code == "a", Builders<Inventory>.Update.Set("saved_value", 77));
+        using var db = new DbContext();
+        var rows = db.Query<Inventory>().AsNoTracking();
+        rows.Single(x => x.Stored == 77).Alias.ShouldBe("a");
+        rows.Where(x => x.Code == "a").Select(x => x.Stored).ToList().Single().ShouldBe(77);
+    }
+
+    [TestMethod]
+    public void TrackedChangesAreVisibleOnlyToTrackedQueries()
+    {
+        using var db = new DbContext();
+        var row = db.Query<Inventory>().Single(x => x.Code == "a");
+        row.Reserved = 5;
+        db.Query<Inventory>().Where(x => x.Ready).Select(x => x.Code).ToList().ShouldBe(["c"]);
+        db.Query<Inventory>().AsNoTracking().Count(x => x.Ready).ShouldBe(2);
+    }
+
+    [TestMethod]
+    public void RejectsUnsupportedAndRecursiveGettersWithoutEvaluatingThem()
+    {
+        using var db = new DbContext();
+        var rows = db.Query<Inventory>().AsNoTracking();
+        Should.Throw<NotSupportedException>(() => rows.Count(x => x.Unsupported == 1))
+            .Message.ShouldContain(nameof(Inventory.Unsupported));
+        Should.Throw<NotSupportedException>(() => rows.Select(x => x.CycleA).ToList())
+            .Message.ShouldContain(nameof(Inventory.CycleA));
+    }
+}

@@ -159,7 +159,7 @@ namespace Geex.Tests.FeatureTests
         }
 
         [Fact]
-        public async Task CreateSubOrgMutationShouldWork()
+        public async Task CreateSubOrgAndFilterByParentCode()
         {
             // Arrange - Prepare parent org data using separate scope
             var parentOrgCode = $"parentorg_{ObjectId.GenerateNewId()}";
@@ -201,6 +201,19 @@ namespace Geex.Tests.FeatureTests
             var createdOrg = responseData["data"]["createOrg"];
             ((string)createdOrg["code"]).ShouldBe(subOrgCode);
             ((string)createdOrg["parentOrgCode"]).ShouldBe(parentOrgCode);
+
+            var (children, text) = await client.PostGqlRequest("""
+                query($parent: String!) {
+                  orgs(filter: { code: { startsWith: $parent }, parentOrgCode: { eq: $parent } }) {
+                    items { code }
+                    totalCount
+                  }
+                }
+                """, new { parent = parentOrgCode });
+            children["errors"].ShouldBeNull(text);
+            var page = children["data"]!["orgs"]!;
+            page["totalCount"]!.GetValue<int>().ShouldBe(1);
+            page["items"]!.AsArray().Single()!["code"]!.GetValue<string>().ShouldBe(subOrgCode);
         }
 
         [Fact]

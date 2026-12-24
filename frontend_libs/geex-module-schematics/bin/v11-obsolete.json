@@ -1,0 +1,71 @@
+{
+  "audit-logs/graphql/operations.gql.ts": [
+    "c23dcbaa37431c4d18b7eb7f6557a4e56271e8dff6f6586a6472f25d65ed6a3c"
+  ],
+  "authentication/pages/lock.page.ts": [
+    "1404176560f26a37f21b7d3374bc8a07ec4cf92cb27bd3881ea6778940e29b6f"
+  ],
+  "authentication/pages/register-result.page.ts": [
+    "b0b5976b3c134225fd341ad851212ccf7d748d54f53b158af7ef19812d1dea91"
+  ],
+  "background-job/graphql/operations.gql.ts": [
+    "3923c7ff1e594bfe23a872f5006cadd953a1181dbd10f29e0bbb7549082cfca0"
+  ],
+  "blob-storage/graphql/operations.gql": [
+    "26751e58027e51f6afd6afd782d8f47cf06b9e2a75a668f0533d55f6e452662b",
+    "b349f23161273527cf1a0fbbde6dc46c4892393794aabae6021aa774a2adc4cb"
+  ],
+  "blob-storage/graphql/operations.gql.ts": [
+    "79807c4d668ede11e8377f8086fbb342250fb605a80695fe9fabf0f6b8bb487e",
+    "206cbcc11b27fad2d7c89a67a0c8714ee8cba793b78e08123e154415a54d4a1d"
+  ],
+  "identity/widgets/org-tree/org-picker-level.ts": [
+    "6426edbab4419a24727975959706a39cf5dcb318c3ea4666c77e052678a7fd0c"
+  ],
+  "identity/widgets/org-tree/org-tree-select-picker.directive.ts": [
+    "dfc80d1c0a2a50c69e749fb45b302dde46bf0295dc2516afbe8e440941aa978a"
+  ],
+  "messaging/graphql/operations.gql.ts": [
+    "92e3dbfae6a935318328b2630664fdd568b45743898876a43b1ccf5ecd96bd0e",
+    "f45b98cd4b5bf18defebc9c67e29353c6e10de335ef91dc86482e17d7e6efe8b"
+  ],
+  "payments/graphql/operations.gql.ts": [
+    "8d1246e62b8152841cbbe59cfa9d3e1db945368f1989cf731455a4b7b45a545b",
+    "ac4809bacb902927ba7088e195bb8264f9ba21ac8f437bb73657cba4d53e9e2d"
+  ],
+  "blob-storage/pages/blob-storage.routes.ts": [
+    "feea833bcd489f587c4ac98c059b95c272eda56210e932125019d41db08320bb"
+  ],
+  "core/resolvers/init-layout.resolver.ts": [
+    "20769d0dd3f19271ebf2f49151a429ea38847b8f6c6753b3770d0174c4a1ceb4"
+  ],
+  "core/resolvers/preserve-query-params.resolver.ts": [
+    "b1169c46c55f71e70f7965b877b7162e61de726a82119e5201d4470bc05b9653"
+  ],
+  "mocking/pages/mock-wechat-authorize.page.gql.ts": [
+    "045b955e3a86b542f9bc878d587b5b479f8dca058ac5fc0878cd9ca73f46f43e"
+  ],
+  "shared/graphql/mutations.gql": [
+    "245b8bab9d3b3aac848b4a6d5014b39c723da0e3339458a8e888546f43430069",
+    "8c3abdce6135b467bfbfa94f95f6d39785ce11035e43f6ba65e62c1648ad4ce3"
+  ],
+  "shared/graphql/mutations.gql.ts": [
+    "cfb0577ca8b5f6bb4974943c70e1234e7b85791b245656d8699c39e2b4297604",
+    "8677426dca713ab584262d2e2b57c74e29bcf0cfafb787e82dd91cc515d46040"
+  ],
+  "shared/graphql/subscriptions.gql": [
+    "6b8ce53abf87a7bc0e4d35c93c2c8c6e42feb6366acbd4d29363eaaeef5be05c"
+  ],
+  "shared/graphql/subscriptions.gql.ts": [
+    "c34b07298033ae1821f897c44c770b46079e8565a9723c5cfd772eb1c7b31753"
+  ],
+  "shared/directives/org-tree-select-picker.directive.ts": [
+    "73cc84e5bfc78ae16325af71deb71caa8550c42408db36022e8ffd579b049cb7"
+  ],
+  "shared/resolvers/init-layout.resolver.ts": [
+    "d7b9834d8e8567c00f045f25e41c71508f6210d70b8b4cf3f992ed97ce47f9cd"
+  ],
+  "shared/resolvers/preserve-query-params.resolver.ts": [
+    "a264e6b1bff611386b7037e46a928a4284ecf584f483f2fb3cd650998ade2759"
+  ]
+}

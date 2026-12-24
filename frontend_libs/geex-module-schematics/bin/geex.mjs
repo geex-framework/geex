@@ -34,7 +34,7 @@ export function buildInvocation(argv, resolvedCollection = collection, dependenc
   geex init [--dry-run] [--json]             Install workspace dependencies and restore the server
   geex dev [--dry-run] [--json]              Start server, wait for GraphQL, then start admin
   geex doctor [--json]                       Inspect SDKs, services and development certificates
-  geex check [--schema <file|url>] [--write] [--json]
+  geex check [--schema <file|url>] [--write [--remove-obsolete]] [--json]
                                              Check modules and GraphQL, optionally regenerate clients
   geex test [--dry-run] [--json]             Run the isolated server and admin tests
   geex skills <init|sync|check> [--dry-run] [--json]

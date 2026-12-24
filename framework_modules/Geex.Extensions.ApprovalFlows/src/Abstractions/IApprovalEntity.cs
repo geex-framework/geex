@@ -6,7 +6,7 @@ using MediatX;
 
 namespace Geex.Extensions.ApprovalFlows;
 
-internal enum DirectApprovalAction { Submit, Approve, UnSubmit, UnApprove }
+public enum DirectApprovalAction { Submit, Approve, UnSubmit, UnApprove }
 
 public interface IApproveEntity : IEntity
 {

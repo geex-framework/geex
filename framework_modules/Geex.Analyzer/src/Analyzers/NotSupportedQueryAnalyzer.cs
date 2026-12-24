@@ -3,8 +3,7 @@ using System.Collections.Immutable;
 using System.Linq;
 
 using Microsoft.CodeAnalysis;
-using Microsoft.CodeAnalysis.CSharp;
-using Microsoft.CodeAnalysis.CSharp.Syntax;
+using Microsoft.CodeAnalysis.Operations;
 using Microsoft.CodeAnalysis.Diagnostics;
 
 namespace Geex.Analyzer.Analyzers
@@ -87,174 +86,113 @@ namespace Geex.Analyzer.Analyzers
         private static readonly ImmutableHashSet<string> SupportedTimeSpanProperties =
             ImmutableHashSet.Create("Ticks", "TotalMilliseconds", "TotalSeconds", "TotalMinutes", "TotalHours", "TotalDays");
 
-        // 查询方法集合，避免重复创建
-        private static readonly ImmutableHashSet<string> QueryMethods = ImmutableHashSet.Create(
-            "Where", "WhereIf", "Select", "SelectMany", "OrderBy", "OrderByDescending",
-            "ThenBy", "ThenByDescending", "GroupBy", "Join", "Count", "Any",
-            "All", "First", "FirstOrDefault", "Single", "SingleOrDefault",
-            "Sum", "Min", "Max", "Average", "Take", "Skip", "Distinct"
-        );
-
         // Where子句中有参数限制的字符串方法
         private static readonly ImmutableHashSet<string> StringMethodsWithParameterConstraints =
             ImmutableHashSet.Create("StartsWith", "EndsWith", "Contains");
 
         public override ImmutableArray<DiagnosticDescriptor> SupportedDiagnostics =>
-            ImmutableArray.Create(NotSupportedQueryExpressionRule, NotSupportedPropertyRule, NotSupportedDateTimePropertyInMatchRule);
+            ImmutableArray.Create(NotSupportedQueryExpressionRule, NotSupportedPropertyRule,
+                NotSupportedDateTimePropertyInMatchRule, QueryPropertyDiagnostics.Rule);
 
         public override void Initialize(AnalysisContext context)
         {
             context.EnableConcurrentExecution();
             context.ConfigureGeneratedCodeAnalysis(GeneratedCodeAnalysisFlags.None);
-            context.RegisterSyntaxNodeAction(AnalyzeInvocationExpression, SyntaxKind.InvocationExpression);
-            context.RegisterSyntaxNodeAction(AnalyzeMemberAccessExpression, SyntaxKind.SimpleMemberAccessExpression);
+            context.RegisterCompilationStartAction(start =>
+            {
+                var execution = new QueryExecution(start.Compilation);
+                var computed = new QueryPropertyDiagnostics(start.Compilation);
+                start.RegisterOperationAction(c => AnalyzeQuery(c, execution, computed), OperationKind.Invocation);
+            });
         }
 
-        private static void AnalyzeInvocationExpression(SyntaxNodeAnalysisContext context)
+        private static void AnalyzeQuery(OperationAnalysisContext context, QueryExecution execution, QueryPropertyDiagnostics computed)
         {
-            var invocation = (InvocationExpressionSyntax)context.Node;
-            var queryContext = GetQueryContext(invocation, context);
-
-            if (!queryContext.IsInQuery) return;
-
-            if (context.SemanticModel.GetSymbolInfo(invocation).Symbol is not IMethodSymbol method) return;
-            if (method.Name == "ReferenceEquals" && method.ContainingType.SpecialType == SpecialType.System_Object)
+            var call = (IInvocationOperation)context.Operation;
+            if (call.TargetMethod.Name == "Field")
             {
-                if (DependsOnEntity(invocation.ArgumentList, context.SemanticModel))
-                    ReportDiagnostic(context, NotSupportedQueryExpressionRule, invocation.GetLocation(), method.Name, UnsupportedMethods[method.Name]);
+                computed.CheckField(context, call, execution);
                 return;
             }
-            if (invocation.Expression is not MemberAccessExpressionSyntax memberAccess) return;
+            if (!execution.IsProviderCall(call, context.CancellationToken)) return;
 
-            var methodName = memberAccess.Name.Identifier.ValueText;
-
-            if (method.ContainingType.SpecialType == SpecialType.System_DateTime &&
-                method.Name is "AddMonths" or "AddYears" && DependsOnEntity(invocation, context.SemanticModel))
+            var predicate = call.TargetMethod.Name is "Where" or "WhereIf" or "Any" or "All" or "Count" or "LongCount"
+                or "First" or "FirstOrDefault" or "Single" or "SingleOrDefault" or "Last" or "LastOrDefault";
+            foreach (var argument in call.Arguments)
             {
-                ReportDiagnostic(context, NotSupportedQueryExpressionRule, invocation.GetLocation(), method.Name,
-                    "请在查询外计算日期边界, 或取回日期后按日历计算");
-                return;
-            }
-
-            // 检查通用不支持的方法
-            if (UnsupportedMethods.TryGetValue(methodName, out var suggestion))
-            {
-                if (DependsOnEntity(memberAccess.Expression, context.SemanticModel))
+                if (execution.Selector(argument, context.CancellationToken) is not { } lambda) continue;
+                var use = QueryExecution.Unwrap(argument.Value) == lambda ? null : argument.Value.Syntax.GetLocation();
+                foreach (var parameter in lambda.Symbol.Parameters.Where(p => execution.IsEntity(p.Type)))
                 {
-                    ReportDiagnostic(context, NotSupportedQueryExpressionRule, invocation.GetLocation(), methodName, suggestion);
-                }
-            }
-
-            // 检查字符串方法的参数限制（仅在Where子句中）
-            if (queryContext.IsInWhere)
-            {
-                CheckStringMethodParameterConstraints(context, invocation, memberAccess, methodName);
-            }
-        }
-
-        private static void AnalyzeMemberAccessExpression(SyntaxNodeAnalysisContext context)
-        {
-            var memberAccess = (MemberAccessExpressionSyntax)context.Node;
-            var queryContext = GetQueryContext(memberAccess, context);
-
-            if (!queryContext.IsInQuery) return;
-
-            var symbolInfo = context.SemanticModel.GetSymbolInfo(memberAccess);
-            if (symbolInfo.Symbol is not IPropertySymbol property) return;
-
-            var containingTypeName = property.ContainingType.ToDisplayString();
-            var propertyName = property.Name;
-            if (IsPropertySupportedInCurrentContext(containingTypeName, propertyName, queryContext.IsInWhere)) return;
-
-            if (queryContext.IsInWhere && IsDateTimeType(containingTypeName))
-            {
-                if (DependsOnEntity(memberAccess.Expression, context.SemanticModel))
-                {
-                    ReportDiagnostic(context, NotSupportedDateTimePropertyInMatchRule,
-                        memberAccess.GetLocation(), $"{containingTypeName}.{propertyName}");
-                    return; // 已经报告了诊断，不需要继续检查
-                }
-            }
-
-            // Report the first unsupported date access only, e.g. timestamp.Offset in timestamp.Offset.Hours.
-            if (queryContext.IsInWhere && memberAccess.Expression is MemberAccessExpressionSyntax inner &&
-                context.SemanticModel.GetSymbolInfo(inner).Symbol is IPropertySymbol parent &&
-                IsDateTimeType(parent.ContainingType.ToDisplayString())) return;
-
-            CheckUnsupportedProperty(context, memberAccess, containingTypeName, propertyName);
-        }
-
-        /// <summary>
-        /// 获取查询上下文信息（是否在查询中，是否在Where子句中）
-        /// </summary>
-        private static (bool IsInQuery, bool IsInWhere) GetQueryContext(SyntaxNode node, SyntaxNodeAnalysisContext context)
-        {
-            var current = node.Parent;
-            while (current != null)
-            {
-                if (current is LambdaExpressionSyntax lambda &&
-                    lambda.Parent is ArgumentSyntax argument &&
-                    argument.Parent is ArgumentListSyntax argumentList &&
-                    argumentList.Parent is InvocationExpressionSyntax invocation &&
-                    invocation.Expression is MemberAccessExpressionSyntax memberAccess)
-                {
-                    var methodName = memberAccess.Name.Identifier.ValueText;
-
-                    if (QueryMethods.Contains(methodName))
+                    foreach (var operation in lambda.Body.Descendants())
                     {
-                        var isQueryable = IsQueryableOfEntityBase(memberAccess.Expression, context.SemanticModel);
-                        return (isQueryable, isQueryable && (methodName == "Where" || methodName == "WhereIf"));
+                        if (operation is IInvocationOperation method)
+                            CheckMethod(context, method, parameter, predicate);
+                        else if (operation is IPropertyReferenceOperation property)
+                        {
+                            if (property.Instance != null &&
+                                QueryExecution.Unwrap(property.Instance) is IParameterReferenceOperation source &&
+                                SymbolEqualityComparer.Default.Equals(source.Parameter, parameter))
+                                computed.Check(context, property, call.TargetMethod.Name, use);
+                            CheckProperty(context, property, parameter, predicate);
+                        }
                     }
                 }
-                current = current.Parent;
             }
-            return (false, false);
         }
 
-        /// <summary>
-        /// 检查字符串方法的参数限制
-        /// </summary>
-        private static void CheckStringMethodParameterConstraints(SyntaxNodeAnalysisContext context,
-            InvocationExpressionSyntax invocation, MemberAccessExpressionSyntax memberAccess, string methodName)
+        private static bool DependsOn(IOperation operation, IParameterSymbol parameter) =>
+            operation != null && operation.DescendantsAndSelf().OfType<IParameterReferenceOperation>()
+                .Any(reference => SymbolEqualityComparer.Default.Equals(reference.Parameter, parameter));
+
+        private static void CheckMethod(OperationAnalysisContext context, IInvocationOperation call,
+            IParameterSymbol parameter, bool predicate)
         {
-            var receiverType = context.SemanticModel.GetTypeInfo(memberAccess.Expression).Type;
-            if (receiverType?.SpecialType != SpecialType.System_String) return;
-
-            if (!StringMethodsWithParameterConstraints.Contains(methodName)) return;
-
-            // Captured search values can be evaluated before translating the query.
-            if (invocation.ArgumentList.Arguments.Count > 0)
+            var method = call.TargetMethod;
+            var name = method.Name;
+            var receiver = method.ContainingType.SpecialType;
+            if (receiver == SpecialType.System_DateTime && name is "AddMonths" or "AddYears" &&
+                DependsOn(call, parameter))
             {
-                var firstArg = invocation.ArgumentList.Arguments[0].Expression;
-                if (DependsOnEntity(firstArg, context.SemanticModel))
-                {
-                    var suggestion = $"在Where子句中，{methodName}只支持常量字符串参数";
-                    ReportDiagnostic(context, NotSupportedQueryExpressionRule, invocation.GetLocation(),
-                        $"string.{methodName}", suggestion);
-                }
+                ReportDiagnostic(context, NotSupportedQueryExpressionRule, call.Syntax.GetLocation(), name,
+                    "请在查询外计算日期边界, 或取回日期后按日历计算");
+            }
+            else if (UnsupportedMethods.TryGetValue(name, out var suggestion) && DependsOn(call.Instance ?? call, parameter))
+            {
+                ReportDiagnostic(context, NotSupportedQueryExpressionRule, call.Syntax.GetLocation(), name, suggestion);
+            }
+            else if (predicate && receiver == SpecialType.System_String &&
+                     StringMethodsWithParameterConstraints.Contains(name) && call.Arguments.Length > 0 &&
+                     DependsOn(call.Arguments[0], parameter))
+            {
+                ReportDiagnostic(context, NotSupportedQueryExpressionRule, call.Syntax.GetLocation(),
+                    $"string.{name}", $"在Where子句中，{name}只支持常量字符串参数");
             }
         }
 
-        /// <summary>
-        /// 检查不支持的属性访问
-        /// </summary>
-        private static void CheckUnsupportedProperty(SyntaxNodeAnalysisContext context,
-            MemberAccessExpressionSyntax memberAccess, string containingTypeName, string propertyName)
+        private static void CheckProperty(OperationAnalysisContext context, IPropertyReferenceOperation access,
+            IParameterSymbol parameter, bool predicate)
         {
-            if (!UnsupportedProperties.TryGetValue(containingTypeName, out var unsupportedProps) ||
-                !unsupportedProps.Contains(propertyName)) return;
+            var name = access.Property.Name;
+            var type = access.Property.ContainingType.ToDisplayString();
+            if (IsPropertySupportedInCurrentContext(type, name, predicate)) return;
+            if (predicate && IsDateTimeType(type) && DependsOn(access.Instance, parameter))
+            {
+                ReportDiagnostic(context, NotSupportedDateTimePropertyInMatchRule, access.Syntax.GetLocation(), $"{type}.{name}");
+                return;
+            }
 
-            // 检查是否在EntityBase类型的查询中
-            if (!DependsOnEntity(memberAccess.Expression, context.SemanticModel)) return;
-
-            var suggestion = GetPropertySuggestion(containingTypeName, propertyName);
-            ReportDiagnostic(context, NotSupportedPropertyRule, memberAccess.GetLocation(),
-                $"{containingTypeName}.{propertyName}", suggestion);
+            // Report just Offset in timestamp.Offset.Hours.
+            if (predicate && access.Instance is IPropertyReferenceOperation parent &&
+                IsDateTimeType(parent.Property.ContainingType.ToDisplayString())) return;
+            if (UnsupportedProperties.TryGetValue(type, out var properties) && properties.Contains(name) &&
+                DependsOn(access.Instance, parameter))
+            {
+                ReportDiagnostic(context, NotSupportedPropertyRule, access.Syntax.GetLocation(),
+                    $"{type}.{name}", GetPropertySuggestion(type, name));
+            }
         }
 
-        /// <summary>
-        /// 检查属性在当前上下文中是否被支持
-        /// </summary>
         private static bool IsPropertySupportedInCurrentContext(string typeName, string propertyName, bool isInWhere)
         {
             // String.Length只在$match阶段不支持
@@ -274,25 +212,11 @@ namespace Geex.Analyzer.Analyzers
         /// <summary>
         /// 统一的诊断报告方法
         /// </summary>
-        private static void ReportDiagnostic(SyntaxNodeAnalysisContext context, DiagnosticDescriptor rule,
+        private static void ReportDiagnostic(OperationAnalysisContext context, DiagnosticDescriptor rule,
             Location location, params object[] messageArgs)
         {
             var diagnostic = Diagnostic.Create(rule, location, messageArgs);
             context.ReportDiagnostic(diagnostic);
-        }
-
-        private static bool DependsOnEntity(SyntaxNode expression, SemanticModel model)
-        {
-            return expression.DescendantNodesAndSelf().OfType<IdentifierNameSyntax>().Any(name =>
-                model.GetSymbolInfo(name).Symbol is IParameterSymbol parameter &&
-                parameter.ContainingSymbol is IMethodSymbol { MethodKind: MethodKind.AnonymousFunction } &&
-                IsEntityBaseType(parameter.Type));
-        }
-
-        private static bool IsEntityBaseType(ITypeSymbol type)
-        {
-            return type.ToDisplayString() == "MongoDB.Entities.IEntityBase" ||
-                   type.AllInterfaces.Any(i => i.ToDisplayString() == "MongoDB.Entities.IEntityBase");
         }
 
         private static string GetPropertySuggestion(string typeName, string propertyName)
@@ -313,26 +237,5 @@ namespace Geex.Analyzer.Analyzers
 
         private static bool IsDateTimeType(string typeName) =>
             typeName == "System.DateTime" || typeName == "System.DateTimeOffset";
-
-        /// <summary>
-        /// 检查表达式是否为 IQueryable&lt;实体类&gt; 类型
-        /// </summary>
-        private static bool IsQueryableOfEntityBase(ExpressionSyntax expression, SemanticModel semanticModel)
-        {
-            var typeInfo = semanticModel.GetTypeInfo(expression);
-            var type = typeInfo.Type;
-
-            if (type == null) return false;
-
-            // 检查是否为 IQueryable<T>
-            var queryableInterface = type.AllInterfaces.FirstOrDefault(i =>
-                i.ToDisplayString().StartsWith("System.Linq.IQueryable<"));
-
-            var queryableType = queryableInterface as INamedTypeSymbol ??
-                               (type.ToDisplayString().StartsWith("System.Linq.IQueryable<") ? type as INamedTypeSymbol : null);
-
-            // 获取泛型参数 T 并检查是否实现了 IEntityBase
-            return queryableType?.TypeArguments.Length > 0 && IsEntityBaseType(queryableType.TypeArguments[0]);
-        }
     }
 }

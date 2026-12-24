@@ -1,4 +1,3 @@
-using System.Collections.Generic;
 using System.Linq;
 using Geex.Analyzer.TestCode.QueryTests;
 
@@ -6,12 +5,10 @@ namespace Geex.Analyzer.TestCode.QueryTests
 {
     public class UnsupportedEqualsInWhereTest
     {
-        public void TestEqualsMethod()
+        public void TestEqualsMethod(IQueryable<TestEntity> source)
         {
-            var list = new List<TestEntity>();
-            
             // Equals 方法在 Where 中不受支持 - 应该报告 GEEX003
-            var result = list.AsQueryable().Where(x => x.Name.Equals("test"));
+            var result = source.Where(x => x.Name.Equals("test"));
         }
     }
 }

@@ -14,16 +14,16 @@ public record SendCaptchaRequest : IRequest<Core.Captcha>
     [GraphQLType(typeof(ChinesePhoneNumberType))]
     public string? SmsCaptchaPhoneNumber { get; set; }
 
-    internal string GetSubject()
+    internal string GetAuthenticationSubject()
     {
-        if (Purpose == CaptchaPurpose.PasswordLogin && CaptchaProvider == CaptchaProvider.Image &&
+        var provider = CaptchaRoute.AuthenticationProvider(Purpose);
+        if (provider == CaptchaProvider.Image && CaptchaProvider == provider &&
             !string.IsNullOrWhiteSpace(UserIdentifier) && SmsCaptchaPhoneNumber == null)
         {
             return UserIdentifier.Trim();
         }
 
-        if ((Purpose == CaptchaPurpose.PasswordReset || Purpose == CaptchaPurpose.Register || Purpose == CaptchaPurpose.RegisterAndLinkLogin) &&
-            CaptchaProvider == CaptchaProvider.Sms && UserIdentifier == null &&
+        if (provider == CaptchaProvider.Sms && CaptchaProvider == provider && UserIdentifier == null &&
             ChinesePhoneNumberType.IsValid(SmsCaptchaPhoneNumber))
         {
             return SmsCaptchaPhoneNumber!;

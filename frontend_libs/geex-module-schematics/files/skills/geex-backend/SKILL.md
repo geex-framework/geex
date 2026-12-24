@@ -13,6 +13,13 @@ description: 开发或排查 Geex .NET 业务模块/宿主装配/领域实体/Me
 - 创建/编辑/查询/状态转换分别定义输入. 对局部更新, 先判断 `HotChocolate.Optional<T?>.HasValue`, 再按业务含义处理 `Value`. 省略字段保留原值, 允许清空的标量可接受 `null`, 集合用 `[]` 清空. 保留 `false` 和 `0`.
 - 对标准全栈模块, 先核对项目是否采用 `geex generate` 和 `.geex/business`. 若采用, 则从工程根目录执行 `pnpm --dir client/admin/ClientApp exec geex generate <契约路径> --schema <当前宿主的服务端SDL路径或URL> --dry-run` 核对注册和生成范围. 若与宿主的 GraphQL 字段或类型重名, 则先调整源契约再预演. 业务规则放在生成区段外.
 
+## 实体直审和业务验证码
+
+- 对实现 `IApproveEntity` 和 `IRevisioned` 的实体, 服务端将用户审阅的 `RevisionTarget` 集合交给 `work.SubmitAsync<T>`/`ApproveAsync<T>`/`UnSubmitAsync<T>`/`UnApproveAsync<T>`. 在入口核对该动作的权限, 在所属工作单元提交. GraphQL 使用 `IHasApproveMutation<T>` 并逐字段授权.
+- 当直审受关联流程或其他业务状态约束时, 在模块注册 `IDirectApprovalRule<T>`. 在 `Validate(work, action, entities)` 只读核对整批记录. 用第二行被拒的批次验证首行状态和领域事件均未改变.
+- 当业务操作需要独立验证码时, 在模块用 `services.AddCaptchaPurpose(CaptchaPurpose.FromValue("ConfirmOrder"), CaptchaProvider.Sms)` 声明用途. 在已授权入口从当前记录推导验证目标及投递手机号, 使用 `work.SendCaptchaAsync` 签发. 图片用途指定 `CaptchaProvider.Image` 并省略手机号.
+- 当用户提交业务请求时, 服务端应重新推导同一目标, 在变更前通过 `work.RequireCaptchaAsync` 一次性核销. 验证跨用途/租户/目标及重放失败. 匿名 `generateCaptcha` 用于内置认证场景.
+
 ## 从需求选择落点
 
 | 任务 | 实现和观察位置 |

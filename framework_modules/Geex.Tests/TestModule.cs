@@ -4,6 +4,7 @@ using Geex.Extensions.Authentication;
 using Geex.Extensions.Authentication.Wechat;
 using Geex.Extensions.Authentication.Wechat.Core;
 using Geex.Extensions.Captcha;
+using Geex.Extensions.Captcha.Abstractions;
 using Geex.Extensions.Identity;
 using Geex.Extensions.Messaging;
 using Geex.Extensions.MultiTenant;
@@ -54,7 +55,11 @@ public class TestModule : GeexEntryModule<TestModule>
         context.Services.AddSingleton<IRequestExecutorBuilder>((sp) => builder);
         context.Services.AddSingleton<ISchema>((sp) => builder.BuildSchemaAsync().GetAwaiter().GetResult());
         context.Services.AddJob<TestStatefulCronJob>("* * * * * *");
+        context.Services.AddScoped<IDirectApprovalRule<FlowSubmitTestEntity>, FlowSubmitGateTests.DirectRule>();
         context.Services.AddScoped<ILoginProvider, TestLoginProvider>();
+        context.Services.AddCaptchaPurpose(TestPurposes.ConfirmOrder, CaptchaProvider.Sms);
+        context.Services.AddCaptchaPurpose(TestPurposes.CancelOrder, CaptchaProvider.Sms);
+        context.Services.AddCaptchaPurpose(TestPurposes.Export, CaptchaProvider.Image);
         context.Services.DecorateRegistered<ISmsSender>((_, inner) => new TestSmsSender(inner));
         _ = TestLoginProviders.TestExternal;
 

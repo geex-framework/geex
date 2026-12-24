@@ -63,7 +63,7 @@ namespace Geex.Analyzer.Tests
         [Fact]
         public async Task UnsupportedDateTimeProperty_InWhere_ShouldReportSpecialDiagnostic()
         {
-            var expected = DiagnosticResultBuilder.Create("GEEX005", 18, 29, 18, 47, "System.DateTime.Kind");
+            var expected = DiagnosticResultBuilder.Create("GEEX005", 15, 29, 15, 47, "System.DateTime.Kind");
 
             await AnalyzerVerifier.VerifyAnalyzerAsync("QueryTests/UnsupportedDateTimePropertyInWhere.cs", expected);
         }

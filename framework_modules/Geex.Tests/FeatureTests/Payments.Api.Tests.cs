@@ -20,6 +20,53 @@ public class PaymentsApiTests : TestsBase
     }
 
     [Theory]
+    [InlineData(false, 0, 0)]
+    [InlineData(true, 0, 12)]
+    [InlineData(true, 2, 10)]
+    public async Task RefundableAmountFilterMatchesThePaymentBalance(bool paid, int refund, int expected)
+    {
+        using var scope = RootService.CreateScope();
+        var work = scope.ServiceProvider.GetRequiredService<IUnitOfWork>();
+        var payment = (await work.Request(new CreatePaymentRequest
+        {
+            RequestNo = ObjectId.GenerateNewId().ToString(), Subject = "余额筛选", Amount = 12m
+        })).Payment;
+        await work.SaveChanges();
+        var sn = payment.ClientSn;
+        if (paid)
+        {
+            await work.Request(new CompletePaymentRequest(sn, "tx-" + sn));
+            await work.SaveChanges();
+        }
+        if (refund > 0)
+        {
+            await work.Request(new CreatePaymentRefundRequest
+            {
+                ClientSn = sn, Revision = (await work.Request(new GetPaymentRequest(sn)))!.Revision,
+                RefundRequestNo = ObjectId.GenerateNewId().ToString()[^20..], Amount = refund
+            });
+            await work.SaveChanges();
+        }
+
+        using var client = SuperAdminClient;
+        var (response, text) = await client.PostGqlRequest("""
+            query($sn: String!, $expected: Decimal!) {
+              matches: payments(filter: { clientSn: { eq: $sn }, remainingRefundableAmount: { eq: $expected } }) {
+                items { remainingRefundableAmount }
+              }
+              higher: payments(filter: { clientSn: { eq: $sn }, remainingRefundableAmount: { gt: $expected } }) {
+                totalCount
+              }
+            }
+            """, new { sn, expected });
+        response["errors"].ShouldBeNull(text);
+        var data = response["data"]!;
+        data["matches"]!["items"]!.AsArray().Single()!["remainingRefundableAmount"]!.GetValue<decimal>()
+            .ShouldBe(expected);
+        data["higher"]!["totalCount"]!.GetValue<int>().ShouldBe(0);
+    }
+
+    [Theory]
     [InlineData("IPayment")]
     [InlineData("Payment")]
     public async Task PaymentRevisionHasTheSameNonNullContractOnTheInterfaceAndObject(string name)

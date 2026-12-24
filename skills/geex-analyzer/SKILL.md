@@ -13,6 +13,7 @@ description: 维护 Geex.Analyzer 的 Roslyn 诊断/CodeFix/增量源生成器, 
 - `GEEX011` 见 [Optional 赋值规则](../../framework_modules/Geex.Analyzer/src/Analyzers/OptionalAssignmentAnalyzer.cs) 和 [CodeFix](../../framework_modules/Geex.Analyzer/src/CodeFixProviders/OptionalAssignmentCodeFixProvider.cs). 该规则只检查方法体顶层首次直接读取参数属性的 `Value` 并赋给属性的写法. 当业务允许省略字段时, 使用修复添加 `HasValue` 条件.
 - `GEEX008` 见[校验规则](../../framework_modules/Geex.Analyzer/src/Analyzers/ValidateAttributeAnalyzer.cs), `GEEX009` 和 `GEEX010` 见[权限声明规则](../../framework_modules/Geex.Analyzer/src/Analyzers/PermissionStringAnalyzer.cs). 升级到 v11 时按规则含义更新诊断抑制和严重性配置.
 - 当诊断标题是 `Invalid permission string format` 时, 按 Roslyn 绑定的构造函数和参数追踪 `this`/`base` 链上 `value` 的最终键值. 按[权限夹具](../../framework_modules/Geex.Analyzer.TestCode/PermissionTests)和[诊断用例](../../framework_modules/Geex.Analyzer.Tests/PermissionStringAnalyzerTests.cs)对照合法声明与重复前缀, 若插值依赖运行时调用, 则应从实际宿主的 Schema 核实权限键. GEEX009 只检查编译时可以完整确定的键.
+- `GEEX012` 见[计算属性诊断](../../framework_modules/Geex.Analyzer/src/Analyzers/QueryPropertyDiagnostics.cs). 与 GEEX003-005 一起核对[查询来源](../../framework_modules/Geex.Analyzer/src/Analyzers/QueryExecution.cs). 用[真实调用夹具](../../framework_modules/Geex.Analyzer.TestCode/QueryTests/ComputedPropertyQueries.cs)区分 Queryable/内存集合和筛选/排序 Field. 对照[回归用例](../../framework_modules/Geex.Analyzer.Tests/QueryAnalyzerTests.cs)验证[修复器](../../framework_modules/Geex.Analyzer/src/CodeFixProviders/QueryPropertyCodeFixProvider.cs)仅对直接筛选属性提供 PostFilterField, 应用后复查绑定及保留的链式配置.
 - 当定位其他诊断时, 在 [Analyzers](../../framework_modules/Geex.Analyzer/src/Analyzers) 中核对实际启用的 `DiagnosticAnalyzer`/`SupportedDiagnostics` 和注册回调. 沿语法节点追到语义模型解析的类型/成员, 用同名但不适用的符号检验误报.
 
 ## 按产物选择验证方式
@@ -27,6 +28,7 @@ description: 维护 Geex.Analyzer 的 Roslyn 诊断/CodeFix/增量源生成器, 
 | --- | --- |
 | [IUnitOfWorkCreateMethodGenerator](../../framework_modules/Geex.Analyzer/src/SourceGenerator/IUnitOfWorkCreateMethodGenerator.cs) | 对照 Entity 继承链/公开实例构造函数/末参 `IUnitOfWork` 与生成的 `Create` 重载. 变更类型收集时覆盖 partial 和不同命名空间下的同名类型, 检查缺失或重复生成. |
 | [EnumerationConstantsGenerator](../../framework_modules/Geex.Analyzer/src/SourceGenerator/EnumerationConstantsGenerator.cs) | 对照 Enumeration 派生类型/返回自身类型的公开静态属性/可提取的值和生成的 `Enumerations` 常量. 变更提取逻辑时验证字面量/常量引用与不符合条件的成员. |
+| [QueryPropertyGenerator](../../framework_modules/Geex.Analyzer/src/SourceGenerator/QueryPropertyGenerator.cs) | 从[共用翻译分析](../../framework_modules/Geex.Analyzer/src/QueryPropertyTranslation.cs)追到 `Geex.QueryProperties.g.cs`. 对照[生成测试](../../framework_modules/Geex.Analyzer.Tests/QueryPropertyGeneratorTests.cs)验证生成内容和编译, 再核对 GEEX012 对间接依赖/循环/BSON 映射的判断. |
 
 ## 执行与交付
 
@@ -38,4 +40,4 @@ dotnet test ./framework_modules/Geex.Analyzer.Tests/Geex.Analyzer.Tests.csproj -
 if ($LASTEXITCODE) { throw 'Analyzer 构建或测试失败' }
 ```
 
-当变更涉及包交付或加载问题时, 开发者应检查本次 `.nupkg` 的 `analyzers/dotnet/cs/Geex.Analyzer.dll` 与构建产物是否一致. 使用隔离消费工程显式引用本次包版本, 核对还原结果和编译器的 `/analyzer:` 输入, 再用触发样例及合法对照重验. [测试工程](../../framework_modules/Geex.Analyzer.Tests/Geex.Analyzer.Tests.csproj) 直接引用源码工程, [BlobStorage](../../framework_modules/Geex.Extensions.BlobStorage/src/Geex.Extensions.BlobStorage.csproj) 则使用包引用. 分开报告诊断/修复/生成调用和包加载的实测范围.
+当变更涉及包交付或加载问题时, 开发者应检查本次 `.nupkg` 的 `analyzers/dotnet/cs/Geex.Analyzer.dll` 与构建产物是否一致. 使用隔离消费工程显式引用本次包版本, 核对还原结果和编译器的 `/analyzer:` 输入, 再用触发样例及合法对照重验. [测试工程](../../framework_modules/Geex.Analyzer.Tests/Geex.Analyzer.Tests.csproj) 直接引用源码工程, 内置扩展由 [Directory.Build.props](../../framework_modules/Directory.Build.props) 加载源码工程. 模板模块单独引用 NuGet 包. 分开报告诊断/修复/生成调用和包加载的实测范围.

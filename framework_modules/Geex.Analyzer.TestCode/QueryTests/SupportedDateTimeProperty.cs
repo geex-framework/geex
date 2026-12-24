@@ -1,4 +1,3 @@
-using System.Collections.Generic;
 using System.Linq;
 using Geex.Analyzer.TestCode.QueryTests;
 
@@ -6,11 +5,9 @@ namespace Geex.Analyzer.TestCode.QueryTests
 {
     public class SupportedDateTimePropertyTest
     {
-        public void TestSupportedDateTimeProperties()
+        public void TestSupportedDateTimeProperties(IQueryable<TestEntity> source)
         {
-            var list = new List<TestEntity>();
-            
-            var result = list.AsQueryable()
+            var result = source
                 .Where(x => x.CreatedDate.Year == 2023 && x.CreatedDate.Month == 6 && x.CreatedDate.Day == 15)
                 .Where(x => x.CreatedDate.Hour == 14 && x.CreatedDate.Minute == 30 && x.CreatedDate.Second == 45)
                 .Where(x => x.CreatedDate.Millisecond == 123 && x.CreatedDate.DayOfWeek == System.DayOfWeek.Thursday)

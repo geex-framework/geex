@@ -1,6 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { createRequire } from "node:module";
+import { obsoleteFiles } from "./migrations.mjs";
 import { Kind, parse } from "graphql";
 
 const remote = source => typeof source === "string" && /^https?:\/\//.test(source);
@@ -29,7 +30,7 @@ export async function ready(endpoint) {
   }
 }
 
-function unownedFiles(admin, config, results, loaded) {
+function unownedFiles(admin, config, results, loaded, retired) {
   const owned = new Set(results.map(result => path.resolve(admin, result.filename)));
   const leftovers = new Set();
   for (const [folder, options] of Object.entries(config.generates ?? {})) {
@@ -41,7 +42,7 @@ function unownedFiles(admin, config, results, loaded) {
       for (const item of fs.readdirSync(dir, { withFileTypes: true })) {
         const file = path.join(dir, item.name);
         if (item.isDirectory() && !["node_modules", ".git"].includes(item.name)) visit(file);
-        if (!item.isFile() || owned.has(file)) continue;
+        if (!item.isFile() || owned.has(file) || retired.has(file)) continue;
         const relative = path.relative(admin, file);
         if (/\.(gql|graphql)$/i.test(file) && !loaded.has(file)) {
           const text = fs.readFileSync(file, "utf8");
@@ -61,7 +62,8 @@ function unownedFiles(admin, config, results, loaded) {
 }
 
 // Codegen resolves presets, plugins and globs from the host working directory.
-export async function checkGraphql(admin, schema, write, record) {
+export async function checkGraphql(admin, schema, write, record, obsolete = []) {
+  const retired = new Set(obsolete.map(x => x.file));
   const original = process.cwd();
   const override = schema && !remote(schema) ? path.resolve(original, schema) : schema;
   process.chdir(admin);
@@ -87,7 +89,8 @@ export async function checkGraphql(admin, schema, write, record) {
     const loaded = new Set();
     class ProjectContext extends CodegenContext {
       async loadDocuments(pointer) {
-        const documents = await super.loadDocuments(pointer);
+        const documents = (await super.loadDocuments(pointer)).filter(doc =>
+          !doc.location || !retired.has(path.resolve(admin, doc.location)));
         for (const doc of documents) {
           if (doc.location) loaded.add(path.resolve(admin, doc.location));
         }
@@ -96,7 +99,7 @@ export async function checkGraphql(admin, schema, write, record) {
     }
     const results = await generate(new ProjectContext({ config: resolved }), false);
     if (!results.length) throw new Error("No generated files. Check .graphqlrc.yml generates and documents");
-    const unowned = unownedFiles(admin, config, results, loaded);
+    const unowned = unownedFiles(admin, config, results, loaded, retired);
     if (unowned.length) {
       record("graphql.unowned", false, "Include operation sources in documents or remove obsolete files after reviewing their consumers: " + unowned.join(", "));
       return;
@@ -105,6 +108,14 @@ export async function checkGraphql(admin, schema, write, record) {
     const differs = ({ filename, content }) =>
       !fs.existsSync(filename) || normalize(fs.readFileSync(filename, "utf8")) !== normalize(content);
     const changed = results.filter(differs);
+    if (retired.size) {
+      // Codegen may load plugins and wait for a remote API. Recheck sources and consumers before writing.
+      if (!write || results.some(x => retired.has(path.resolve(admin, x.filename))) ||
+          JSON.stringify(obsoleteFiles(admin)) !== JSON.stringify(obsolete)) {
+        record("migration.conflict", false, "Migration inputs changed or a client still has an owner. Review and rerun geex check.");
+        return;
+      }
+    }
     if (write && changed.length) {
       for (const { filename, content } of changed) {
         fs.mkdirSync(path.dirname(filename), { recursive: true });
@@ -112,6 +123,12 @@ export async function checkGraphql(admin, schema, write, record) {
       }
     }
     const stale = write ? changed.filter(differs) : changed;
+    if (!stale.length && retired.size) {
+      for (const item of obsolete) {
+        fs.unlinkSync(item.file);
+        record("migration.removed", true, item.relative);
+      }
+    }
     record("graphql.generated", !stale.length, stale.length
       ? "Run geex check --write with the same schema. Changed files: " +
         stale.map(x => path.relative(admin, x.filename)).join(", ")

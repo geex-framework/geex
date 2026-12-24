@@ -1,8 +1,6 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
-using System.Reflection;
-using System.Threading.Tasks;
 
 using Geex.Gql;
 using Geex.Gql.Types;
@@ -44,35 +42,19 @@ namespace Geex.Extensions.ApprovalFlows
             var hasApproveMutationTypes = GeexModule.RootTypes.Where(x => x.IsAssignableTo<IHasApproveMutation>());
             foreach (var rootType in hasApproveMutationTypes)
             {
-                var runtimeType = rootType;
-                var approveMutationType = runtimeType.GetInterfaces().First(x => x.Name.StartsWith(
-                    $"{nameof(IHasApproveMutation)}`1"));
-                var entityType = approveMutationType.GenericTypeArguments[0];
-                var entityName = entityType.Name;
-                if (entityName.Length > 1 && entityName[0] == 'I' && char.IsUpper(entityName[1]))
-                {
-                    entityName = entityName[1..];
-                }
-                PatchedEntities.TryAdd(approveMutationType, (runtimeType, entityName));
+                var (contract, entityName) = Extensions.ApprovalContract(rootType);
+                PatchedEntities.TryAdd(contract, (rootType, entityName));
             }
             base.OnAfterMergeTypeExtensions();
         }
 
         private void ProcessApprovalMutations(ObjectTypeDefinition objectTypeDefinition)
         {
-            foreach (var (mutationExtType, data) in PatchedEntities)
+            foreach (var (implementation, entityName) in PatchedEntities.Values)
             {
-                var (implementation, entityName) = data;
-                var methods = mutationExtType
-                    .GetMethods()
-                    .Where(m => m.GetParameters() is { Length: 3 } parameters
-                                && parameters[0].ParameterType == typeof(RevisionTarget[])
-                                && parameters[2].ParameterType == typeof(IUnitOfWork))
-                    .ToList();
-                foreach (var method in methods)
+                foreach (var action in Enum.GetValues<DirectApprovalAction>())
                 {
-                    var capturedMethod = method;
-                    var fieldName = $"{capturedMethod.Name.ToCamelCase()}{entityName}";
+                    var fieldName = $"{action.ToString().ToCamelCase()}{entityName}";
                     var fieldDefinition = objectTypeDefinition.Fields.FirstOrDefault(x => x.Name == fieldName);
                     if (fieldDefinition == null)
                     {
@@ -80,14 +62,10 @@ namespace Geex.Extensions.ApprovalFlows
                         objectTypeDefinition.Fields.Add(fieldDefinition);
                     }
                     fieldDefinition.Type = TypeReference.Parse("Boolean");
-                    fieldDefinition.Resolver = async (context) =>
-                        {
-                            var instance = context.Service(implementation);
-                            return await (capturedMethod.Invoke(instance, [
-                                context.ArgumentValue<RevisionTarget[]>("targets"), context.ArgumentValue<string>("remark"),
-                                context.Service<IUnitOfWork>()
-                            ]) as Task<bool>);
-                        };
+                    fieldDefinition.Resolver = async context =>
+                        await ((IHasApproveMutation)context.Service(implementation)).ExecuteAsync(
+                            context.Service<IUnitOfWork>(), action, context.ArgumentValue<RevisionTarget[]>("targets"),
+                            context.ArgumentValue<string?>("remark"), context.RequestAborted);
                     fieldDefinition.Arguments.Clear();
                     fieldDefinition.Arguments.Add(new InputFieldDefinition("targets", type: TypeReference.Parse("[RevisionTargetInput!]!")));
                     fieldDefinition.Arguments.Add(new InputFieldDefinition("remark", type: TypeReference.Parse("String")));

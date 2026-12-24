@@ -7,6 +7,7 @@ import { fileURLToPath } from "node:url";
 import { test } from "node:test";
 import { project } from "../bin/project.mjs";
 import { registeredSource } from "../src/add-module/index.js";
+import { obsoleteFiles } from "../bin/migrations.mjs";
 import { checkModules } from "../bin/modules.mjs";
 import { checkGraphql, ready } from "../bin/graphql.mjs";
 import { createServer } from "node:http";
@@ -155,6 +156,117 @@ test("check resolves a custom module by name and its installed template independ
   }
 });
 
+const oldTenant = `mutation checkTenant($code: String!) {
+  checkTenant(code: $code) {
+    ...TenantBrief
+  }
+}`;
+const oldBlob = `query blobObjects($filter: IBlobObjectFilterInput, $skip: Int = 0, $take: Int = 10) {
+  blobObjects(filter: $filter, skip: $skip, take: $take) {
+    items { id fileName fileSize md5 mimeType storageType url expireAt createdOn }
+    pageInfo { hasPreviousPage hasNextPage }
+    totalCount
+  }
+}
+
+mutation createBlobObject($request: CreateBlobObjectRequest!) {
+  createBlobObject(request: $request) { id fileName fileSize md5 mimeType storageType url expireAt createdOn }
+}
+
+mutation deleteBlobObject($request: DeleteBlobObjectRequest!) {
+  deleteBlobObject(request: $request)
+}`;
+const tenantSource = "src/app/shared/graphql/mutations.gql";
+const blobSource = "src/app/modules/blob-storage/graphql/operations.gql";
+
+function migrationFixture(t) {
+  const { admin, save, run } = fixture(t);
+  const file = relative => path.join(admin, relative);
+  const put = (relative, text) => save(file(relative), text);
+  const generated = "src/app/current.gql.ts";
+  put(generated, "stale");
+  put("node_modules/@graphql-codegen/cli/index.js", `
+    const fs = require("node:fs");
+    exports.loadCodegenConfig = () => ({ config: {
+      schema: ['https://unused.invalid/graphql'], generates: {src: {preset:'near-operation-file', presetConfig:{extension:'.gql.ts'}}}
+    } });
+    exports.CodegenContext = class { async loadDocuments() {
+      return ['${tenantSource}', '${blobSource}'].filter(f => fs.existsSync(f)).map(location => ({ location }));
+    } };
+    exports.generate = async ctx => {
+      const docs = await ctx.loadDocuments();
+      if (docs.some(doc => fs.readFileSync(doc.location,'utf8').includes('TenantBrief'))) throw new Error("incompatible documents");
+      if (fs.existsSync("invalid")) throw new Error("invalid schema");
+      if (fs.existsSync("edit")) fs.appendFileSync('${tenantSource}', '\\n# edited while generating');
+      return [{filename:'${generated}', content:'current'}];
+    };
+  `);
+  put("api.graphql", "type Query { id: ID }");
+  return { file, put, generated, check: (...args) => run("check", "--schema", "api.graphql", ...args) };
+}
+
+test("check reports legacy documents before loading GraphQL and keeps customized sources", t => {
+  const { put, file, check, generated } = migrationFixture(t);
+  put(tenantSource, oldTenant + "\n# customized");
+  put(blobSource, oldBlob);
+  for (const flags of [[], ["--write"], ["--write", "--remove-obsolete"]]) {
+    const report = check(...flags);
+    assert.equal(report.code, 1);
+    const messages = report.checks.filter(x => x.id === "migration.obsolete").map(x => x.message).join("\n");
+    assert.match(messages, /shared\/graphql\/mutations.gql.*TenantCheckResult/);
+    assert.match(messages, /blob-storage\/graphql\/operations.gql.*deleteBlobObject\(ids/);
+    assert.match(messages, /customized/);
+    assert.ok(fs.existsSync(file(blobSource)));
+    assert.equal(fs.readFileSync(file(tenantSource), "utf8"), oldTenant + "\n# customized");
+    assert.equal(fs.readFileSync(file(generated), "utf8"), "stale");
+  }
+});
+
+test("only explicit removal retires pristine unused sources after codegen succeeds", t => {
+  const { put, file, check, generated } = migrationFixture(t);
+  put(tenantSource, oldTenant.replaceAll("\n", "\r\n"));
+  put(blobSource, oldBlob);
+  assert.equal(check("--remove-obsolete").code, 2);
+  assert.equal(check("--write").code, 1);
+  assert.ok(fs.existsSync(file(tenantSource)));
+  put("invalid", "");
+  assert.equal(check("--write", "--remove-obsolete").code, 1);
+  assert.ok(fs.existsSync(file(blobSource)));
+  fs.unlinkSync(file("invalid"));
+  const fixed = check("--write", "--remove-obsolete");
+  assert.equal(fixed.code, 0, JSON.stringify(fixed.checks));
+  assert.equal(fs.existsSync(file(tenantSource)), false);
+  assert.equal(fs.existsSync(file(blobSource)), false);
+  assert.equal(fs.readFileSync(file(generated), "utf8"), "current");
+  assert.equal(check().code, 0);
+});
+
+test("migration preserves referenced files, edited clients and edits made during generation", t => {
+  const { put, file, check, generated } = migrationFixture(t);
+  put(tenantSource, oldTenant);
+  put(tenantSource + ".ts", "// business edits");
+  const migrate = () => check("--write", "--remove-obsolete");
+  assert.match(JSON.stringify(migrate().checks), /mutations.gql.ts.*customized/);
+  fs.unlinkSync(file(tenantSource + ".ts"));
+  put("src/app/page.ts", 'export * from "./shared/graphql/mutations.gql";');
+  assert.match(JSON.stringify(migrate().checks), /page.ts/);
+  put("src/app/page.ts", "");
+  put("edit", "");
+  assert.equal(migrate().code, 1);
+  assert.match(fs.readFileSync(file(tenantSource), "utf8"), /edited while generating/);
+  assert.equal(fs.readFileSync(file(generated), "utf8"), "stale");
+});
+
+test("current operation signatures at historical paths stay owned by codegen", t => {
+  const { put, file, check } = migrationFixture(t);
+  const current = "mutation Check { checkTenant(code: \"x\") { code name isEnabled } }";
+  put(tenantSource, current);
+  put(blobSource, "mutation Delete { deleteBlobObject(ids: [\"x\"]) }");
+  assert.equal(check("--write", "--remove-obsolete").code, 0);
+  assert.equal(fs.readFileSync(file(tenantSource), "utf8"), current);
+  assert.ok(fs.existsSync(file(blobSource)));
+});
+
 test("check follows the recorded installation path for both imports and the actual route source", t => {
   const { admin, save } = fixture(t);
   const base = "src/app/plugins/purchases";
@@ -244,4 +356,65 @@ test("near-operation check uses loaded document paths and reports excluded sourc
     assert.doesNotMatch(msg, /schema\.graphql|current\.ts|task\.gql\b/);
     assert.equal(fs.readFileSync(file("task.gql.ts"), "utf8"), "stale");
   }
+});
+
+test("migration uses renamed modules, keeps UI review manual and ignores unrelated copies", t => {
+  const { admin, save } = fixture(t);
+  const put = (file, text) => save(path.join(admin, file), text);
+  const base = "src/app/plugins/orders";
+  put(".geex/modules.json", JSON.stringify({ modules: { orders: { template: "blob-storage", path: base } } }));
+  put(base + "/graphql/operations.gql", oldBlob);
+  put("src/app/modules/identity/widgets/org-tree/org-picker-level.ts", `export enum OrgPickerLevel {
+  All = "All",
+  Area = "Area",
+  Project = "Project",
+}`);
+  put("src/app/local/operations.gql", oldBlob);
+  const report = obsoleteFiles(admin);
+  assert.equal(report.length, 3);
+  assert.equal(report.find(x => x.relative.startsWith(base)).reason, "");
+  assert.match(report.find(x => x.relative.includes("org-picker-level")).reason, /manual/);
+  assert.match(report.find(x => x.relative.includes("local/")).reason, /unknown/);
+});
+
+test("migration checks aliases and the original generated client as a pair", t => {
+  const { put, file, check } = migrationFixture(t);
+  put(tenantSource, oldTenant);
+  put(tenantSource + ".ts", "import * as Types from './schema.gql';\n\nimport { TypedDocumentNode as DocumentNode } from '@graphql-typed-document-node/core';\nimport gql from 'graphql-tag';\nimport { TenantBrief } from './fragments.gql';\nexport type checkTenantVariables = Types.Exact<{\n  code: Types.Scalars['String']['input'];\n}>;\n\n\nexport type checkTenantResult = { __typename?: 'Mutation', checkTenant?: { __typename?: 'Tenant', code: string, name: string, isEnabled: boolean, id: string, createdOn: any } | null };\n\n\nexport const checkTenant = gql`\n    mutation checkTenant($code: String!) {\n  checkTenant(code: $code) {\n    ...TenantBrief\n  }\n}\n    ${TenantBrief}` as unknown as DocumentNode<checkTenantResult, checkTenantVariables>;");
+  put("tsconfig.json", JSON.stringify({ compilerOptions: { baseUrl: ".", paths: {
+    "@tenant": ["src/app/shared/graphql/mutations.gql.ts"],
+  } } }));
+  put("src/app/consumer.ts", 'const later = () => import("@tenant");');
+  const rejected = check("--write", "--remove-obsolete");
+  assert.equal(rejected.code, 1);
+  assert.match(JSON.stringify(rejected.checks), /consumer.ts/);
+  assert.ok(fs.existsSync(file(tenantSource + ".ts")));
+  put("src/app/consumer.ts", "");
+  const result = check("--write", "--remove-obsolete");
+  assert.equal(result.code, 0, JSON.stringify(result.checks));
+  assert.equal(result.checks.filter(x => x.id === "migration.removed").length, 2);
+  assert.equal(fs.existsSync(file(tenantSource + ".ts")), false);
+});
+
+test("migration keeps all files when another generated client has no owner", t => {
+  const { put, file, check, generated } = migrationFixture(t);
+  put(tenantSource, oldTenant);
+  put("src/unused.gql.ts", "// unrelated");
+  const result = check("--write", "--remove-obsolete");
+  assert.ok(result.checks.some(x => x.id === "graphql.unowned" && !x.ok));
+  assert.equal(fs.readFileSync(file(generated), "utf8"), "stale");
+  assert.equal(fs.readFileSync(file(tenantSource), "utf8"), oldTenant);
+});
+
+test("checkTenant uses the fragment type across files, including customized names", t => {
+  const { admin, save } = fixture(t);
+  const put = (file, text) => save(path.join(admin, file), text);
+  put(tenantSource, oldTenant);
+  put("src/tenant.gql", "fragment TenantBrief on TenantCheckResult { code name }");
+  assert.deepEqual(obsoleteFiles(admin), []);
+  put(tenantSource, oldTenant.replace("TenantBrief", "PublicDetails"));
+  put("src/tenant.gql", "fragment PublicDetails on Tenant { name }");
+  const [finding] = obsoleteFiles(admin);
+  assert.equal(finding.relative, tenantSource);
+  assert.match(finding.reason, /customized/);
 });

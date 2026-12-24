@@ -31,11 +31,44 @@ When a query compares a stored date with a `DateTimeOffset`, Geex should use the
 
 `ExpressionSimplifier` translates array-backed `MemoryExtensions.Contains` calls to `Enumerable.Contains`. The three-argument overload is translated when the comparer is explicitly `null`, preserving default equality for .NET 10 enumeration queries. Calls with an explicit comparer retain their original expression.
 
-For mapped interfaces, filters and projections use the BSON member map of the registered implementation. A getter-only interface property can be queried when its implementation maps the property, including a custom element name configured with `BsonElement` or `SetElementName`. Keep computed properties without a BSON mapping in a projection after materialization.
+For mapped interfaces, filters and projections use the BSON member map of the registered implementation, including custom names configured with `BsonElement` or `SetElementName`.
 
 In `row.Id == first || row.Name == second`, only the value compared with the ObjectId field is converted to a BSON ObjectId. A 24-character hexadecimal name remains a string. The same mapping applies to `ids.Contains(row.Id)`. See [query expression tests](test/TestQueryableExecutor.cs).
 
 Geex translates `DateTime.Year`, `Month`, `Day`, `Hour`, `Minute`, `Second`, `Millisecond`, `DayOfWeek`, `DayOfYear` and `Date` in both `Where` and `Select`. For example, `query.Where(row => row.CreatedDate.Year == 2023)` runs in MongoDB. `GEEX005` warns about unsupported date properties such as `DateTime.Kind` and `DateTimeOffset.Offset` in query predicates. See the [supported expressions](../Geex.Analyzer.TestCode/QueryTests/SupportedDateTimeProperty.cs) and the [mixed predicate](../Geex.Analyzer.TestCode/QueryTests/UnsupportedDateTimePropertyInWhere.cs).
+
+## Computed properties
+
+In Geex 11, write the business rule once in a read-only getter. Reference the matching `Geex.Analyzer` version in the project that defines the entity and rebuild that project. Geex extensions and the module template already include the generator.
+
+```csharp
+public int Remaining => Stock - Reserved;
+public bool Ready => Remaining > 0 && !Paused;
+```
+
+```csharp
+var ready = db.Query<Inventory>().Where(item => item.Ready);
+var count = ready.Count();
+var page = ready.OrderByDescending(item => item.Remaining)
+    .ThenBy(item => item.Code).Skip(20).Take(10)
+    .Select(item => new { item.Code, item.Remaining }).ToList();
+```
+
+The [source generator](../Geex.Analyzer/src/SourceGenerator/QueryPropertyGenerator.cs) binds accessible, nonvirtual scalar getters on non-generic `IEntityBase` classes. Use an expression body or a single return statement. Supported expressions include property aliases, constants, enum comparisons, arithmetic, logical operators, conditional expressions, null coalescing and other supported getters on the same entity. The entity assembly registers these expressions when loaded. Referencing the analyzer only from a host that consumes a precompiled entity does not generate its getters.
+
+The [query provider](src/InnerQuery/QueryPropertyExpander.cs) resolves the concrete getter for interface queries. An existing BSON mapping takes precedence. Otherwise the provider substitutes the getter expression before translating to MongoDB. Stored field sorts can use ordinary sort keys. Calculated keys are evaluated over the matching documents before paging. Ordinary CLR reads still run the getter.
+
+An unsupported unmapped property or a recursive dependency fails the database query. Keep service calls, navigation reads and arbitrary methods out of database predicates. For a bounded GraphQL list, see [explicit PostFilter](../../docs/GraphQL列表筛选.md#显式使用-postfilter). See [query examples and regression tests](test/TestQueryProperties.cs).
+
+### Query diagnostics
+
+Reference the matching `Geex.Analyzer` in the project that builds the query. `GEEX012` is a warning at a query use site. It explains why the generator cannot expand a getter and shows the dependency path. For example, `query.Where(item => item.CanDispatch)` in the [consumer example](../Geex.Analyzer.TestCode/QueryTests/ComputedPropertyQueries.cs) reports `CanDispatch -> Allowed` because `Allowed` calls `CheckPermissions()`. Reading the same property on a loaded object is valid.
+
+The [query analyzer](../Geex.Analyzer/src/Analyzers/NotSupportedQueryAnalyzer.cs) checks predicates such as `Where`, `WhereIf` and `Any`, sort keys and projections. It also checks direct GraphQL filter and sort selectors. Only a direct [GraphQL filter](../../docs/GraphQL列表筛选.md#处理-geex012) can offer the `PostFilterField` fix. For LINQ, choose a translatable expression or explicitly bound the candidates before evaluating locally. Apply a local sort to the full candidate set before paging.
+
+`GEEX003` through `GEEX005` and `GEEX012` share the same LINQ execution checks. An `IQueryable<T>` parameter represents a provider query until reassigned. The analyzer follows local aliases, simple getters and initializers. `AsNoTracking()` preserves the source. `SelectList` projects on the source and returns a local list. `ToList().AsQueryable()` still runs locally. `AsEnumerable()` switches subsequent LINQ operators to local execution without loading the sequence. Calling `AsQueryable()` immediately on that sequence can recover the original provider.
+
+The analyzer uses the getter source and explicit BSON mappings visible in the current compilation. It skips unknown implementations, getters available only as metadata, mixed local/provider sources and entity navigation sources that may already have been batch loaded. Runtime mappings and the provider still determine whether the complete query translates.
 
 ## Entity discriminators
 

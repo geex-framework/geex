@@ -78,7 +78,7 @@ namespace MongoDB.Entities.InnerQuery
         public TResult Execute<TResult>(Expression expression)
         {
             LogLine("----------------- EXPRESSION --------------------");
-            var localExpression = expression;
+            var localExpression = new QueryPropertyExpander(typeof(TDocument)).Visit(expression);
             LogLine(expression.ToString());
 
             // Reduce any parts of the expression that can be evaluated locally

@@ -18,7 +18,7 @@ description: 实现或排查 Geex Hot Chocolate Query/Mutation/Subscription 及�
 ## 客户端变更
 
 - 当宿主采用 Geex CLI 时, 从 `client/admin/ClientApp` 执行 `pnpm exec geex check`. 更新操作源文档后使用 `pnpm exec geex check --write` 生成客户端, 再运行只读检查. 若使用离线 Schema, 则各次命令都应传入同一份 `--schema <文件路径>`.
-
+- 若升级检查报告 `migration.obsolete`, 则先核对报告路径/导入方和当前模块 API. Blob 删除使用 `ids`, `checkTenant` 从 `TenantCheckResult` 选取 `code/name/isEnabled`. 手动迁移定制内容和引用. 只有在获准清理并确认没有其他调用方后才执行 `pnpm exec geex check --write --remove-obsolete`, 随后用同一 Schema 复检并编译调用方.
 - 从调用处的导入追到操作和片段. 同一业务的列表/导出/详情可能各自内联选集, 逐一确认哪些消费方共享片段. 在 monorepo 先核实生效的工作区锁文件与安装版本, 再查目标包的 `package.json` 脚本及其实际选择的 `.graphqlrc.*`/`codegen.*` 等配置, 核对工作目录/`schema`/`documents` 正反匹配/`generates` 和 preset. 服务地址/环境变量/本地 SDL/客户端扩展按目标项目解析. 运行时 Apollo 的地址及订阅通道也要对应目标宿主.
 - `near-operation-file` 可在源文件旁生成 `*.gql.ts`. 如果有纳入输入的 `.gql` 或内嵌文档, 修改源文档并运行所属包的生成命令. 如果是排除在生成输入外的手写操作, 确认它不属于任何生成输出, 再维护其 `graphql-tag` 文档和类型. 单凭后缀或 `gql` 导入无法判定归属.
 - 生成后检查变更范围/共享类型/操作变量与返回值, 接口或联合类型变化时还要查 `possibleTypes` 等缓存映射. 出现大量无关差异时先核对 Schema 来源与工具版本. 若目标服务不可用, 可使用该项目支持且版本可追溯的导出文件, 说明覆盖范围.

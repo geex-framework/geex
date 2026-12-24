@@ -23,6 +23,29 @@ public class MessagingApiTests : TestsBase
     {
     }
 
+    [Fact]
+    public async Task MessageTimeFiltersByTheStoredCreationTime()
+    {
+        var work = ScopedService.GetRequiredService<IUnitOfWork>();
+        var message = work.Attach(new Message("Time filter", MessageSeverityType.Info));
+        await work.SaveChanges();
+        using var client = SuperAdminClient;
+        var (response, text) = await client.PostGqlRequest("""
+            query($id: String!) {
+              recent: messages(filter: { id: { eq: $id }, time: { gt: "2000-01-01T00:00:00Z" } }) {
+                items { id }
+              }
+              earlier: messages(filter: { id: { eq: $id }, time: { lt: "2000-01-01T00:00:00Z" } }) {
+                totalCount
+              }
+            }
+            """, new { id = message.Id });
+        response["errors"].ShouldBeNull(text);
+        var data = response["data"]!;
+        data["recent"]!["items"]!.AsArray().Single()!["id"]!.GetValue<string>().ShouldBe(message.Id);
+        data["earlier"]!["totalCount"]!.GetValue<int>().ShouldBe(0);
+    }
+
     [Theory]
     [InlineData("edit")]
     [InlineData("send")]

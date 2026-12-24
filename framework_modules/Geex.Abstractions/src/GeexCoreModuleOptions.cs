@@ -24,6 +24,12 @@ namespace Geex
         /// 分页获取数据最多数量
         /// </summary>
         public int? MaxPageSize { get; set; } = 1000;
+
+        internal const int DefaultMaxPostFilterCandidates = 1000;
+
+        /// <summary>执行显式 PostFilter 前允许的最大候选记录数, 与分页大小无关.</summary>
+        public int MaxPostFilterCandidates { get; set; } = DefaultMaxPostFilterCandidates;
+
         /// <summary>
         /// 启用数据库命令语句日志, !极度影响性能
         /// </summary>

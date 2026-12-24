@@ -30,6 +30,7 @@ public sealed class PaymentQuery : QueryExtension<PaymentQuery>
                 x.Field(y => y.Status);
                 x.Field(y => y.Provider);
                 x.Field(y => y.BusinessOrderId);
+                x.Field(y => y.RemainingRefundableAmount);
             });
         base.Configure(descriptor);
     }

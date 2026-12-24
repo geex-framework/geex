@@ -1,5 +1,4 @@
 using System;
-using System.Collections.Generic;
 using System.Linq;
 using Geex.Analyzer.TestCode.QueryTests;
 
@@ -7,13 +6,12 @@ namespace Geex.Analyzer.TestCode.QueryTests
 {
     public class AllUnsupportedMethodsTest
     {
-        public void TestAllUnsupportedMethods()
+        public void TestAllUnsupportedMethods(IQueryable<TestEntity> source)
         {
-            var list = new List<TestEntity>();
             var searchTerm = "dynamic";
 
             // 测试所有不支持的方法和属性
-            var result = list.AsQueryable()
+            var result = source
                 // 不支持的方法 (GEEX003)
                 .Where(x => x.Name.GetHashCode() > 100)
                 .Where(x => x.GetType() == typeof(TestEntity))

@@ -1,4 +1,5 @@
-﻿using System;
+using System;
+using System.Linq;
 using System.Linq.Expressions;
 using System.Threading.Tasks;
 using Geex.Gql.Types;
@@ -9,17 +10,18 @@ namespace Geex.Extensions.ApprovalFlows
 {
     public static class Extensions
     {
+        internal static (Type Contract, string EntityName) ApprovalContract(Type mutation)
+        {
+            var contract = mutation.GetInterfaces().Single(x => x.IsGenericType &&
+                x.GetGenericTypeDefinition() == typeof(IHasApproveMutation<>));
+            var name = contract.GenericTypeArguments[0].Name;
+            return (contract, name.Length > 1 && name[0] == 'I' && char.IsUpper(name[1]) ? name[1..] : name);
+        }
 
         public static IObjectFieldDescriptor Field<TMutation>(this IObjectTypeDescriptor<TMutation> descriptor,
-            Expression<Func<IHasApproveMutation, Task<bool>>> propertyOrMethod) where TMutation : MutationExtension<TMutation>, IHasApproveMutation
+            Expression<Func<IApprovalMutationFields, Task<bool>>> propertyOrMethod) where TMutation : MutationExtension<TMutation>, IHasApproveMutation
         {
-            var hasApproveMutationType = typeof(TMutation).GetInterface($"{nameof(IHasApproveMutation)}`1");
-            var entityType = hasApproveMutationType.GenericTypeArguments[0];
-            var entityName = entityType.Name;
-            if (entityName.Length > 1 && entityName[0] == 'I' && char.IsUpper(entityName[1]))
-            {
-                entityName = entityName[1..];
-            }
+            var (_, entityName) = ApprovalContract(typeof(TMutation));
             var propName = propertyOrMethod.Body.As<MethodCallExpression>().Method.Name.ToCamelCase() + entityName;
             return descriptor.Field(propName).Type<BooleanType>();
         }

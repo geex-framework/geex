@@ -41,6 +41,8 @@ public class ApprovalFlowQuery : QueryExtension<ApprovalFlowQuery>
                 x.Field(y => y.OrgCode);
                 x.Field(y => y.AssociatedEntityType);
                 x.Field(y => y.AssociatedEntityId);
+                x.PostFilterField(y => y.CanEditForm);
+                x.PostFilterField(y => y.CanEdit);
             })
             .UseSorting<ApprovalFlow>(x =>
             {

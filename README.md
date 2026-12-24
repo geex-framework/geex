@@ -36,7 +36,7 @@ v11 完整项目模板随仓库提供后端/数据访问/GraphQL/授权/管理�
 
 ## 项目检查与诊断
 
-在应用的 `client/admin/ClientApp` 中执行 [`pnpm exec geex doctor` 和 `pnpm exec geex check`](frontend_libs/geex-module-schematics/README.md#project-commands). 前者核对开发环境和 API 就绪状态, 后者检查依赖/模块和强类型客户端. 当更新契约时, 用 `pnpm exec geex check --write` 同步生成物. 加 `--json` 即可在自动化检查中读取同一结果.
+在应用的 `client/admin/ClientApp` 中执行 [`pnpm exec geex doctor` 和 `pnpm exec geex check`](frontend_libs/geex-module-schematics/README.md#project-commands). 前者核对开发环境和 API 就绪状态, 后者检查依赖/模块/旧版文件和强类型客户端. 遇到 `migration.obsolete` 时先按[升级检查](frontend_libs/geex-module-schematics/README.md#geex-110-migration-and-checks)迁移调用方. 当更新契约时, 用 `pnpm exec geex check --write` 同步生成物. 加 `--json` 即可在自动化检查中读取同一结果.
 
 ### 查询和工作单元
 
@@ -44,8 +44,8 @@ v11 完整项目模板随仓库提供后端/数据访问/GraphQL/授权/管理�
 
 ## 11.0.0 破坏性变更
 
-- GraphQL 列表由 Hot Chocolate 直接在 `IQueryable` 上过滤/排序/分页. 使用 [GeexFilterConvention](framework_modules/Geex.Abstractions/src/Gql/GeexFilterConvention.cs) 的项目应移除 `WhereWithPostFilter`/`PostFilterField`/`GeexQueryablePostFilterProvider` 调用. 实体包含计算或导航属性时, 按[审批查询](framework_modules/Geex.Extensions.ApprovalFlows/src/Gql/ApprovalFlowQuery.cs)在 `UseFiltering` 与 `UseSorting` 中用 `BindFieldsExplicitly` 指定可翻译的字段.
-- 下游应从新宿主重新生成客户端. 流程实例按 `creatorUserId`/`associatedEntityId`/`status` 等存储字段查询. 实例的节点/干系人/关联对象/编辑能力与模板的发起人导航只供读取, 模板自身存储的节点仍可过滤. 组织上级编码/角色成员/执行历史/示例订单的 `submittable` 仅作输出. 消息时间筛选使用 `createdOn`. 消息收件人/内容/元数据和租户扩展 JSON 不再作为通用筛选条件, 审计变量和结果不参与排序. 需要跨集合条件的业务查询应在分页前按获准范围解析关联 ID.
+- GraphQL 列表继续使用标准 `filter`. 移除 `WhereWithPostFilter` 和旧 `GeexQueryablePostFilterProvider` 注册. 在 `UseFiltering<T>` 中用 `Field` 声明存储字段和[ORM 可翻译的计算属性](framework_modules/Geex.MongoDB.Entities/README.md#computed-properties). 实体项目引用同版 `Geex.Analyzer` 后重新编译. 对需要读取候选对象的属性显式使用 `PostFilterField`. 当后置候选数超过 `GeexCoreModuleOptions.MaxPostFilterCandidates` (默认 1000) 时, 服务端返回 `POST_FILTER_LIMIT_EXCEEDED`. 排序单独用 `UseSorting<T>` 声明. 详见[列表筛选和迁移指南](docs/GraphQL列表筛选.md).
+- 从新宿主重新生成客户端. 审批实例的 `canEdit`/`canEditForm` 和组织的 `parentOrgCode` 支持后置筛选. 消息 `time`/支付 `remainingRefundableAmount`/模板订单 `submittable`/`canEdit`/`canRequestRefund` 支持数据库筛选. 流程实例的节点/干系人/关联对象及模板的发起人导航只供读取, 模板自身存储的节点仍可过滤. 角色成员/执行历史/消息收件人/内容/元数据及租户扩展 JSON 不作为通用筛选条件. 审计变量和结果不参与排序. 需要跨集合检索时, 在分页前按获准范围解析关联 ID.
 - [设置定义](framework_modules/Geex.Extensions.Settings/README.md#升级)改用 `ValidateAndNormalizeAsync` 返回可保存的值. 设置详情新增 `valueFormat`. 重新生成客户端并按[应用菜单](framework_modules/Geex.Extensions.Settings/README.md#应用菜单)核对历史值. 直接创建或修改 `Setting` 的调用方请改用 `ISettingService.SetAsync` 并重新编译. 启动前按[覆盖记录升级检查](framework_modules/Geex.Extensions.Settings/README.md#覆盖记录升级检查)处理重复键, 核查[审批配置](framework_modules/Geex.Extensions.ApprovalFlows/README.md#审批配置)的全局值和租户覆盖. 并发首次保存发生冲突时, 请在收到 HTTP 409 后刷新设置再决定是否重试.
 - 后端业务接口默认要求认证. [v11 默认访问规则及匿名清单](https://docs.geexcode.com/docs/main/advanced/extensions/authorization#default-access)适用于 GraphQL 根字段和 ASP.NET Core 端点. 对登录/注册等公开入口逐项使用 `.AllowAnonymous()`. 原有具名权限和数据范围校验继续生效. 自定义注册改用 `services.AddCasbinAuthorization()`.
 - 登录后再加载 `activeSettings` / `usersCache` / `rolesCache` / `orgsCache`. 登录前的 `checkTenant` 返回 `TenantCheckResult`, 只提供 `code` / `name` / `isEnabled`. 更新选择集并按宿主 Schema 重新生成客户端. 本次访问规则变更无需迁移存量数据.
@@ -86,7 +86,8 @@ v11 完整项目模板随仓库提供后端/数据访问/GraphQL/授权/管理�
 - [任务执行历史](framework_modules/Geex.Extensions.BackgroundJob/README.md#查询状态和执行历史)通过 `jobState` 的 `items.executionHistories` 查询.
 
 - 自定义模块的选项类由 `GeexModuleOptions<TModule>` 改为继承 `GeexModuleOptions` 并提供公开无参构造. 在 `GeexModule<TModule, TModuleOptions>` 中指定选项类型, 通过 `BindSection` 指定配置节, 默认使用选项类型名. 将服务注册移入 `ConfigureModuleServices`, 自定义初始化钩子通过 `IsModuleEnabled` 判断是否执行. 备份定时开关迁移到 `BackupsModuleOptions.AutomaticEnabled`. [模块配置](https://docs.geexcode.com/docs/main/advanced/extensions/intro#module-activation)
-- 使用[实体审批](framework_modules/Geex.Extensions.ApprovalFlows/README.md)时, 分别为上报/审批/撤回/反审批声明权限. 客户端改用 `approveStatus` 和 `submittable`, 实体实现 `IRevisioned`, 四个操作统一回传选中行的 `targets: [RevisionTargetInput!]!` (`id` 和 `revision`). 发起关联版本化实体的流程时还需传 `associatedEntityRevision`. 按实际 Schema 重新生成客户端.
+- 当业务操作需要单独的验证码时, 在模块中[声明用途](framework_modules/Geex.Extensions.Captcha/README.md), 在授权入口签发并随业务请求一次性核销.
+- 使用[实体审批](framework_modules/Geex.Extensions.ApprovalFlows/README.md)时, 分别为上报/审批/撤回/反审批声明权限. 服务端通过工作单元办理, 在 `IDirectApprovalRule<T>` 中统一扩展 GraphQL 和服务端的业务校验. 客户端改用 `approveStatus` 和 `submittable`, 实体实现 `IRevisioned`, 四个操作统一回传选中行的 `targets: [RevisionTargetInput!]!` (`id` 和 `revision`). 发起关联版本化实体的流程时还需传 `associatedEntityRevision`. 按实际 Schema 重新生成客户端.
 
 - 管理端使用[标准页面布局](frontend_libs/geex-angular/README.md#standard-pages-in-v11). 将 `#headerExtra` 中的页面操作移入 `#headerAction`, 移除 `filtersInHeader`, 将 `toolbar` 按作用范围拆为 `selectedActions` 和 `tableActions`. 内置模块和新生成页面已使用这些入口. 已安装的宿主需同步更新布局和模板.
 - [并发写入](docs/并发写入.md)在一次比较中处理刷新/保留/本次覆盖. 订阅 `onDataChange` 时选择 `eventId` 与字符串 `dataChangeType`. 页面声明 `changeTypes` 并按原权限读取最新版本, 按本次审阅依据提交. 示例订单退款增加 `orderRevision`, 保留原支付 `revision`. 更新操作文档后从实际宿主重新生成客户端.
@@ -183,7 +184,7 @@ db.Role.countDocuments({ TenantCode: null })
 - [并发写入默认方案](docs/并发写入.md) 统一编辑/预览/批量操作和后台任务的版本校验/冲突恢复/幂等重试及验收用例.
 - 开发指南: [项目结构与实体 partial 约定](https://docs.geexcode.com/docs/main/getting-started/project-structure).
 - 公共能力: [Enumeration API](docs/enumeration.md) / [MongoDB 查询](framework_modules/Geex.MongoDB.Entities/README.md).
-- 模块与前端: [Settings](framework_modules/Geex.Extensions.Settings/README.md) / [ApprovalFlows](framework_modules/Geex.Extensions.ApprovalFlows/README.md) / [Favorites](framework_modules/Geex.Extensions.Favorites/README.md) / [BlobStorage](framework_modules/Geex.Extensions.BlobStorage/README.md) / [Backups](framework_modules/Geex.Extensions.Backups/README.md) / [BackgroundJob](framework_modules/Geex.Extensions.BackgroundJob/README.md) / [Geex Angular](frontend_libs/geex-angular/README.md).
+- 模块与前端: [Settings](framework_modules/Geex.Extensions.Settings/README.md) / [Captcha](framework_modules/Geex.Extensions.Captcha/README.md) / [ApprovalFlows](framework_modules/Geex.Extensions.ApprovalFlows/README.md) / [Favorites](framework_modules/Geex.Extensions.Favorites/README.md) / [BlobStorage](framework_modules/Geex.Extensions.BlobStorage/README.md) / [Backups](framework_modules/Geex.Extensions.Backups/README.md) / [BackgroundJob](framework_modules/Geex.Extensions.BackgroundJob/README.md) / [Geex Angular](frontend_libs/geex-angular/README.md).
 - 开发验证: [测试规范](docs/Geex项目AI测试硬性规范.md) / [测试编写指南](scripts/testing/README.md).
 
 文档按公共能力和模块维护当前 API/配置/使用约束. 普通修复按影响维护测试代码, 文档仅在所属契约/使用说明或通用编写方法变化时更新, 不按单次任务新增改动说明或测试专项文档. 本次验证范围/结果/缺陷保存在运行证据包中, 变更经过由提交记录或 PR 说明承载.

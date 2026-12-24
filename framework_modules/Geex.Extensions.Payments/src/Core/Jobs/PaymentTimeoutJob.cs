@@ -28,7 +28,7 @@ public class PaymentTimeoutJob(IServiceProvider sp, string cronExp) : CronJob<Pa
                 var discovery = scope.ServiceProvider.GetRequiredService<IUnitOfWork>();
                 using var filters = discovery.As<GeexDbContext>().DisableAllDataFilters();
                 var query = discovery.Query<Payment>().AsNoTracking()
-                    .Where(x => (x.Status == PaymentStatusEnum.Pending || x.Status == PaymentStatusEnum.Paying) && x.ExpireAt <= now);
+                    .Where(x => x.IsOpen && x.ExpireAt <= now);
                 if (after != null) query = query.Where(x => string.CompareOrdinal(x.Id, after) > 0);
                 batch = query.OrderBy(x => x.Id).Take(batchSize)
                     .Select(x => new Candidate(x.Id, x.TenantCode, x.ClientSn)).ToList();
