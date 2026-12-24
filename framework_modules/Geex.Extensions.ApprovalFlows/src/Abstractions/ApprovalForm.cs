@@ -16,7 +16,7 @@ public class ApprovalFormField
     public string Name { get; set; } = "";
     public ApprovalFormFieldType Type { get; set; }
     public bool Required { get; set; }
-    public List<string> Options { get; set; } = [];
+    public List<string> Options { get; set => field = value ?? []; } = [];
 
     [HotChocolate.GraphQLIgnore]
     public ApprovalFormField Copy() => new()
@@ -75,7 +75,7 @@ public static class ApprovalFormValidation
         var keys = new HashSet<string>(StringComparer.Ordinal);
         foreach (var field in fields)
         {
-            if (string.IsNullOrWhiteSpace(field.Key) || !keys.Add(field.Key) || string.IsNullOrWhiteSpace(field.Name)
+            if (field == null || string.IsNullOrWhiteSpace(field.Key) || !keys.Add(field.Key) || string.IsNullOrWhiteSpace(field.Name)
                 || !Enum.IsDefined(field.Type))
                 throw new UserFriendlyException("表单字段名称/标识/类型无效或标识重复.");
             if (field.Type is ApprovalFormFieldType.Select or ApprovalFormFieldType.MultiSelect)
@@ -94,7 +94,8 @@ public static class ApprovalFormValidation
         var supplied = new Dictionary<string, ApprovalFormValue>(StringComparer.Ordinal);
         foreach (var value in values)
         {
-            if (!definitions.TryGetValue(value.Key, out var field) || !supplied.TryAdd(value.Key, value))
+            if (string.IsNullOrWhiteSpace(value?.Key) || !definitions.TryGetValue(value.Key, out var field)
+                || !supplied.TryAdd(value.Key, value))
                 throw new UserFriendlyException("表单值包含未知或重复字段.");
             if (value.Values == null || value.Values.Any(x => x == null))
                 throw new UserFriendlyException($"{field.Name} 的字段值无效.");

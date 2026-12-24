@@ -489,6 +489,58 @@ public sealed class IdentityTenantRelationsTests(TestApplicationFactory factory)
         }
     }
 
+    [Theory]
+    [InlineData("missingAction")]
+    [InlineData("nullAction")]
+    [InlineData("missingUsers")]
+    [InlineData("nullUsers")]
+    [InlineData("emptyUsers")]
+    public async Task MembershipChangeRequiresAnExplicitActionAndMembers(string scenario)
+    {
+        var code = Code();
+        var member = await Seed(code, null);
+        using var client = SuperAdminClient;
+        var organization = new { id = member.RootId, code };
+        string[] userIds = [member.Id];
+        object incomplete = scenario switch
+        {
+            "missingAction" => new { organization, userIds },
+            "nullAction" => new { organization, userIds, add = (bool?)null },
+            "missingUsers" => new { organization, add = false },
+            "nullUsers" => new { organization, userIds = (string[]?)null, add = false },
+            "emptyUsers" => new { organization, userIds = Array.Empty<string>(), add = false },
+            _ => throw new ArgumentOutOfRangeException(nameof(scenario))
+        };
+        const string mutation = """
+            mutation($request: ChangeOrganizationMembersRequest!) { changeOrganizationMembers(request: $request) }
+            """;
+        var revision = await client.ReadIdentityRevision("users", member.Id);
+        var (rejected, _) = await client.PostGqlRequest(mutation, new { request = incomplete }, ignoreError: true);
+        Assert.NotNull(rejected["errors"]);
+        var error = Assert.Single(rejected["errors"]!.AsArray())!;
+        Assert.NotEqual("Unexpected Execution Error", (string?)error["message"]);
+        if (scenario == "emptyUsers") Assert.Equal("VALIDATION_ERROR", (string?)error["extensions"]?["code"]);
+        Assert.Equal(revision, await client.ReadIdentityRevision("users", member.Id));
+        Verify(member, code, code + ".leaf");
+    }
+
+    [Fact]
+    public async Task MembershipChangeDistinguishesAnExplicitRemovalFromAnAddition()
+    {
+        var code = Code();
+        var member = await Seed(code, null);
+        using var client = SuperAdminClient;
+        foreach (var add in new[] { false, true })
+        {
+            var request = new { organization = new { id = member.RootId, code }, userIds = new[] { member.Id }, add };
+            var (result, _) = await client.PostGqlRequest("""
+                mutation($request: ChangeOrganizationMembersRequest!) { changeOrganizationMembers(request: $request) }
+                """, new { request });
+            Assert.True((bool)result["data"]!["changeOrganizationMembers"]!);
+            Verify(member, add ? [code + ".leaf", code] : [code + ".leaf"]);
+        }
+    }
+
     [Fact]
     public async Task HostNullAndEmptyTenantReferencesResolveTogether()
     {

@@ -1,7 +1,9 @@
-@if (entityForm) {
+@if (routeLoadFailed()) {
+  <geex-edit-load-error (retry)="retryRouteLoad()" (back)="close()" />
+} @else if (entityForm && !loading()) {
   <edit-page-layout #editor [title]="entity ? (editable ? labels.editTitle : entity.reference) : labels.createTitle"
                     [recordName]="editable ? entity?.reference : null" [showSave]="editable" [busy]="mutation.pending"
-                    [form]="entityForm" [saveAction]="save" (saved)="onSaved()" [disabled]="!validLines" (back)="close()">
+                    [conflict]="editConflict" [form]="entityForm" [saveAction]="save" (saved)="onSaved()" [disabled]="!validLines" (back)="close()">
     <ng-template #headerTags>
       @if (entity) {
         <nz-tag [nzColor]="entity.status === status.Approved ? 'success' : 'processing'">{{ statusLabel[entity.status] }}</nz-tag>

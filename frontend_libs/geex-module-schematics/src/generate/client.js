@@ -210,9 +210,12 @@ export class ${E}EditPage extends RoutedEditComponent<Params, ${E}Detail, FormVa
   override routeParamsMappings: RouteParamsMappings<Params> = { id: { position: "pathParams" } };
 
   protected override readonly editReview = {
+    project: editable,
     read: (id: string) => this.readCommitted(id),
     apply: (item: ${E}Detail) => this.showRecord(item),
-    labels: () => this.labels.fields,
+    labels: () => ({
+${section("reviewLabels", edit.map(f => `${f.key}: this.labels.fields.${f.key},`), "      ")}
+    }),
     allow: () => this.canEditRecord,
   };
 

@@ -643,6 +643,22 @@ async function routedList() {
   return { list, loaded: () => pending };
 }
 
+it("breaks ties on offset pages without changing the visible sort or its priority", async () => {
+  const { list } = await routedList();
+  const visible = [{ priority: "ascend" }, { createdOn: "descend" }];
+  const defaults = [{ createdOn: "descend" }];
+  const id = { id: "descend" };
+  const sort = (order, fallback) => JSON.parse(JSON.stringify(list.pageSort(order, fallback)));
+  assert.deepEqual(sort(null), [id]);
+  assert.deepEqual(sort([], defaults), [...defaults, id]);
+  assert.deepEqual(sort(visible, defaults), [...visible, id]);
+  assert.deepEqual(visible, [{ priority: "ascend" }, { createdOn: "descend" }]);
+  assert.deepEqual(defaults, [{ createdOn: "descend" }]);
+  const explicit = [{ id: "ascend" }, { name: "descend" }];
+  assert.deepEqual(sort(explicit, defaults), explicit);
+  assert.deepEqual(sort(undefined, explicit), explicit);
+});
+
 for (const byIds of [false, true]) {
   it("rechecks partial selections after a sort with the same count " + (byIds ? "by ID" : "by page"), async () => {
     const { list, loaded } = await routedList();

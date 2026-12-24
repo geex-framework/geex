@@ -37,7 +37,7 @@ generate("purchasing");
 
 patch(server + "/GeexOrgGeex.Purchasing.Core.csproj", "  </ItemGroup>",
   '    <ProjectReference Include="../../GeexOrgGeex.Suppliers/GeexOrgGeex.Suppliers.Core/GeexOrgGeex.Suppliers.Core.csproj" />\n  </ItemGroup>');
-patch(server + "/Purchasing.Module.cs", "typeof(GeexCommonModule)", "typeof(GeexCommonModule), typeof(GeexOrgGeex.Suppliers.Core.SuppliersModule)");
+patch(server + "/Purchasing.Module.cs", "typeof(global::Geex.Common.GeexCommonModule)", "typeof(global::Geex.Common.GeexCommonModule), typeof(global::GeexOrgGeex.Suppliers.Core.SuppliersModule)");
 patch(model, "        uow.Attach(this);", "        SetDetails(uow, SupplierId, request.Lines, request.AttachmentIds);\n        uow.Attach(this);");
 patch(model, "        CheckRevision(request.Revision);", "        CheckRevision(request.Revision);\n        CheckEdit(request);");
 fs.writeFileSync(server + "/Entities/PurchaseOrder.Operations.cs", source("domain/PurchaseOrder.Operations.cs"));
@@ -90,12 +90,18 @@ patch(editor, 'import { Component }', 'import { Component, signal }');
 patch(editor, 'import { FormControl', source("client/imports.ts") + '\nimport { FormControl');
 patch(editor, "  // <geex:fields>", "  lines: PurchaseLineInput[];\n  attachmentIds: string[];\n  // <geex:fields>");
 patch(editor, "    // <geex:editable>", "    lines: value.lines, attachmentIds: value.attachmentIds,\n    // <geex:editable>");
-patch(editor, "imports: [SharedModule, EditPageLayoutComponent]", "imports: [SharedModule, EditPageLayoutComponent, GeexUploadComponent]");
+patch(editor, "imports: [SharedModule,", "imports: [SharedModule, GeexUploadComponent,");
 patch(editor, "  get labels()", source("client/actions.ts") + "\n  get labels()");
 patch(editor, "    this.showRecord(item);", `    await this.loadSuppliers("", item?.supplierId);
     if (params !== this.params()) return;
-    this.showRecord(item);
-    if (!this.editable) this.entityForm.disable();`);
+    this.showRecord(item);`);
+patch(editor, "if (!form) return this.bindForm(this.fb.build(controls));", `if (!form) {
+      const next = this.fb.build(controls);
+      if (!this.editable) next.disable({ emitEvent: false });
+      return this.bindForm(next);
+    }`);
+patch(editor, "allow: () => this.canEditRecord,", "allow: (latest: PurchaseOrderDetail) => this.canEditRecord && this.editableStatus(latest.status),");
+patch(editor, "      // <geex:reviewLabels>", "      lines: this.labels.order.lines, attachmentIds: this.labels.order.attachments,\n      // <geex:reviewLabels>");
 patch(editor, "      // <geex:controls>", `      lines: new FormControl<PurchaseLineInput[]>(item?.lines.map(({description, quantity, unitPrice}) =>
         ({ description, quantity, unitPrice })) ?? [{ description: "", quantity: 1, unitPrice: 1 }], { nonNullable: true }),
       attachmentIds: new FormControl<string[]>(item?.attachmentIds ?? [], { nonNullable: true }),

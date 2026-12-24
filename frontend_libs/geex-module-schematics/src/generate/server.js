@@ -11,7 +11,7 @@ function guard(field, edit) {
     : `${value}.Value == null`;
   return [
     `if (${edit ? value + ".HasValue && " : ""}${invalid})`,
-    `    throw new BusinessException(GeexExceptionType.ValidationFailed, message: "${name} is required.");`,
+    `    throw new global::Geex.BusinessException(global::Geex.GeexExceptionType.ValidationFailed, message: "${name} is required.");`,
   ];
 }
 
@@ -47,12 +47,11 @@ ${kind === "Edit" ? "    public required string Id { get; init; }\n    public re
 </Project>`;
 
   result[`${module}.Module.cs`] = `using Geex;
-using Geex.Common;
 using Volo.Abp.Modularity;
 
 namespace ${ns};
 
-[DependsOn(typeof(GeexCommonModule))]
+[DependsOn(typeof(global::Geex.Common.GeexCommonModule))]
 public class ${module}Module : GeexModule<${module}Module> { }`;
 
   result[`${module}.Permission.cs`] = `using Geex;
@@ -76,11 +75,11 @@ using ${ns}.Requests;
 
 namespace ${ns}.Entities;
 
-public partial class ${E} : Entity<${E}>, MongoDB.Entities.IRevisioned
+public partial class ${E} : Entity<${E}>, global::MongoDB.Entities.IRevisioned
 {
     protected ${E}() { }
 
-    public ${E}(Create${E}Request request, IUnitOfWork uow) : this()
+    public ${E}(Create${E}Request request, global::Geex.IUnitOfWork uow) : this()
     {
 ${section("create", [...fields.flatMap(f => guard(f, false)), ...fields.map(f => `${f.name} = request.${f.name};`)], "        ")}
         uow.Attach(this);
@@ -101,7 +100,7 @@ ${section("edit", [...edit.flatMap(f => guard(f, true)), ...edit.map(f => {
     private void CheckRevision(string revision)
     {
         if (string.IsNullOrEmpty(revision) || revision != Revision)
-            throw new MongoDB.Entities.Exceptions.RevisionConflictException(typeof(${E}), Id, revision);
+            throw new global::MongoDB.Entities.Exceptions.RevisionConflictException(typeof(${E}), Id, revision);
     }
 }`;
 
@@ -123,7 +122,7 @@ public partial class ${E}
         }
     }
 
-    public class GraphType : GqlConfig.Object<${E}>
+    public class GraphType : global::Geex.GqlConfig.Object<${E}>
     {
         protected override void Configure(IObjectTypeDescriptor<${E}> descriptor)
         {
@@ -145,7 +144,7 @@ namespace ${ns}.Gql;
 ${entityBinding}`;
   result[`Gql/${E}.Query.cs`] = `${imports}
 
-public class ${E}Query(IUnitOfWork uow) : QueryExtension<${E}Query>
+public class ${E}Query(global::Geex.IUnitOfWork uow) : QueryExtension<${E}Query>
 {
     protected override void Configure(IObjectTypeDescriptor<${E}Query> descriptor)
     {
@@ -168,7 +167,7 @@ ${section("filters", filter.map(f => f.type === "string"
 }`;
   result[`Gql/${E}.Mutation.cs`] = `${imports}
 
-public class ${E}Mutation(IUnitOfWork uow) : MutationExtension<${E}Mutation>
+public class ${E}Mutation(global::Geex.IUnitOfWork uow) : MutationExtension<${E}Mutation>
 {
     protected override void Configure(IObjectTypeDescriptor<${E}Mutation> descriptor)
     {
@@ -182,7 +181,7 @@ public class ${E}Mutation(IUnitOfWork uow) : MutationExtension<${E}Mutation>
     public ${E} Edit${E}(Edit${E}Request request)
     {
         var entity = uow.Query<${E}>().GetById(request.Id)
-            ?? throw new BusinessException(GeexExceptionType.NotFound);
+            ?? throw new global::Geex.BusinessException(global::Geex.GeexExceptionType.NotFound);
         entity.Edit(request);
         return entity;
     }

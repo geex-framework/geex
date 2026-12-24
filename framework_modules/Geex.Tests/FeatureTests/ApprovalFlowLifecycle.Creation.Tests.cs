@@ -118,6 +118,33 @@ public sealed partial class ApprovalFlowLifecycleTests
         Assert.Contains("模板不存在或无权访问", error.Message);
     }
 
+    [Theory]
+    [InlineData(null)]
+    [InlineData("")]
+    [InlineData(" ")]
+    [InlineData("unknown")]
+    public async Task Invalid_form_keys_leave_the_request_number_available(string? key)
+    {
+        var username = await CreateUser();
+        var work = ScopedService.GetRequiredService<IUnitOfWork>();
+        var reviewer = work.Query<IUser>().Single(x => x.Username == username).Id;
+        using var client = UserClient(username);
+        var requestNo = Guid.NewGuid().ToString();
+        var name = "Check field " + ObjectId.GenerateNewId();
+        var request = new
+        {
+            requestNo, name, formValues = new[] { new { key, values = new[] { "Answer" } } },
+            nodes = new[] { new { name = "Review", auditUserId = reviewer } }
+        };
+        var rejected = await Execute(client, SubmitStandalone, new { request });
+        var error = Assert.Single(rejected["errors"]!.AsArray())!;
+        Assert.Equal("VALIDATION_ERROR", (string?)error["extensions"]?["code"]);
+        Assert.Contains("字段", (string)error["message"]!);
+        Assert.False(work.Query<ApprovalFlow>().Any(x => x.Name == name));
+        CreatedFlowId(await Execute(client, SubmitStandalone, Standalone(requestNo, reviewer, name)));
+        Assert.Single(work.Query<ApprovalFlow>().Where(x => x.Name == name).ToList());
+    }
+
     [Fact]
     public async Task Standalone_no_form_retries_accept_null_omitted_and_empty_values()
     {

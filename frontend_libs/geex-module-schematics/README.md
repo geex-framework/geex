@@ -44,6 +44,8 @@ A generated module records its contract in `.geex/business`. Keep the module nam
 
 Keep required fields separate for creation and editing. A blank optional field can be omitted when creating. Editing a clearable value sends `null` only when it changed. Preserve zero and false. The generated list implements `loadPage(params)` and opens an editor through `tabs.open`. The editor binds `[form]` and `[saveAction]` to the shared layout. It uses `form.getChanges(editable)` to build the edit request and `(saved)="onSaved()"` to refresh the originating list.
 
+Generated C# references qualify framework types with `global::` so business names such as `BusinessException` and `GqlConfig` keep their meaning. When appending fields to an earlier module, the CLI upgrades matching validation sections. Reconcile any local changes inside a managed section before retrying. In project-owned code, qualify a conflicting reference explicitly, for example `global::Geex.Common.GeexCommonModule`. A field named `Get` uses the label `fields.get` in both languages.
+
 When changing templates, keep the recorded template name even if the installed module has a different name. Both sync and check resolve the recorded template. For near-operation generation, check compares executable operations and fragments in `.gql` and `.graphql` files with the sources loaded by Codegen. Local schema definitions remain separate. Review unlisted sources and obsolete clients, including the former `graphql/.generated` directory, before removing them. `check --write` refuses to write when unowned clients or invalid contracts remain. Re-run the read-only check with the same schema after regeneration. These changes require no database conversion.
 
 ## Source modules
@@ -144,7 +146,9 @@ pnpm --dir client/admin/ClientApp geex generate contracts/inventory.json --schem
 
 若编辑目标已不存在, 则生成的编辑方法抛出 `GeexExceptionType.NotFound` 对应的 `BusinessException`. 已生成的模块在 `Gql/<Entity>.Mutation.cs` 中按 ID 查询记录, 在调用实体的 `Edit` 前处理空结果.
 
-生成页在编辑权限检查后调用 `form.getChanges(editable)`. 若差量为空, 则保存函数应提示 `I18N.Geex.editDraft.noChanges` 并返回 `false`. 此时保留下一次实际编辑所需的版本回读标记. 创建操作仍使用创建契约.
+生成页在编辑权限检查后调用 `form.getChanges(editable)`. 若差量为空, 则保存函数应提示 `I18N.Geex.editDraft.noChanges` 并返回 `false`. 此时保留下一次实际编辑所需的版本回读标记. 创建操作仍使用创建契约. 保存和冲突复核应共用同一个可编辑字段转换函数.
+
+在 `editReview` 中配置 `project: editable`. 用 `labels` 按可编辑字段逐个取文案, 例如 `labels: () => ({ name: this.labels.fields.name })`. 当追加字段时, CLI 应同步 `geex:reviewLabels` 区段. 旧页面的默认 `editReview` 可随追加自动迁移. 已定制的复核逻辑由项目按上述方式迁移, 自定义字段的标签放在该区段外.
 
 首次编辑提交详情加载时的 `revision`. 创建和编辑的响应可能早于事务提交, 其中的版本可能为空或仍是旧值. 写入成功后页面保留返回的记录和 ID. 只有留在同一页再次提交有效差量时, 才按 ID 跳过缓存读取最新详情. 若记录与上次写入返回的详情在版本以外的字段上保持一致, 页面才使用回读的版本继续编辑. 正常保存并退出无需额外查询权限.
 

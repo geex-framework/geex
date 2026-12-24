@@ -80,7 +80,7 @@ export class ApprovalFlowTemplateListPage extends RoutedListComponent<TemplateLi
           request: { tag: params.tag },
           skip: (params.pi - 1) * params.ps,
           take: params.ps,
-          sort: [{ createdOn: SortEnumType.descend }],
+          sort: this.pageSort([{ createdOn: SortEnumType.descend }]),
         },
         fetchPolicy: "no-cache",
       })

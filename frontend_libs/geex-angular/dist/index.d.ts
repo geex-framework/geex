@@ -356,13 +356,13 @@ declare const GEEX_LOCALIZATION_LANGUAGE_SETTING = "LocalizationLanguage";
 /**
  * Nested i18n dictionary typing.
  * Leaf values keep the source type (so Go-to-Definition can reach pack literals).
- * Nested objects also expose runtime `get(key)` from kiwi attachGetter.
+ * Nested objects expose a lookup method unless the pack defines its own "get" key.
  */
 type LangObject<O = Record<string, any>> = O extends object ? O extends (...args: never[]) => unknown ? O : {
-    get(x: string, notFoundValue?: string): string;
-} & {
     [K in keyof O]: LangObject<O[K]>;
-} : O;
+} & ("get" extends keyof O ? unknown : {
+    get(x: string, notFoundValue?: string): string;
+}) : O;
 
 declare function mergeGeexI18nPacks<T extends Record<string, unknown>>(base: T, ...overlays: Array<Partial<T> | Record<string, unknown>>): T;
 
@@ -1045,6 +1045,8 @@ declare abstract class RoutedListComponent<TParams extends ListPageParams<TDto>,
     protected loadSelectedPage?(params: TParams, ids: string[]): Promise<GeexListPage<TDto>>;
     resolve(route: RouteParams): Promise<TParams>;
     protected sortDirection(key: string): SortDirection | undefined;
+    /** Keep the unique tie-breaker in the offset query, separate from the user's sort in the URL. */
+    protected pageSort(sort: ListSort | null | undefined, fallback?: ListSort): ListSort;
     protected syncParamsForm(params: TParams): void;
     protected beforeOnRouted(params: TParams): void;
     onRouted(params: TParams): Promise<void>;
@@ -1439,14 +1441,12 @@ declare class EditPageLayoutComponent<TForm extends FormGroup = FormGroup> exten
 
 declare class EditLoadErrorComponent {
     protected readonly labels: {
-        get(x: string, notFoundValue?: string): string;
-    } & {
         approvalStatus: {
-            get(x: string, notFoundValue?: string): string;
-        } & {
             Default: string;
             Approved: string;
             Submitted: string;
+        } & {
+            get(x: string, notFoundValue?: string): string;
         };
         systemConfig: string;
         create: string;
@@ -1476,15 +1476,13 @@ declare class EditLoadErrorComponent {
         pagination: string;
         confirm: string;
         session: {
-            get(x: string, notFoundValue?: string): string;
-        } & {
             changed: string;
             expired: string;
             logoutFailed: string;
+        } & {
+            get(x: string, notFoundValue?: string): string;
         };
         mutation: {
-            get(x: string, notFoundValue?: string): string;
-        } & {
             unconfirmed: string;
             conflictTitle: string;
             comparison: string;
@@ -1505,18 +1503,16 @@ declare class EditLoadErrorComponent {
             selectOne: string;
             confirmDelete: string;
             success: string;
+        } & {
+            get(x: string, notFoundValue?: string): string;
         };
         http: {
-            get(x: string, notFoundValue?: string): string;
-        } & {
             error: string;
             warning: string;
             graphqlError: string;
             graphqlPartial: string;
             unknown: string;
             status: {
-                get(x: string, notFoundValue?: string): string;
-            } & {
                 200: string;
                 201: string;
                 202: string;
@@ -1533,11 +1529,13 @@ declare class EditLoadErrorComponent {
                 502: string;
                 503: string;
                 504: string;
+            } & {
+                get(x: string, notFoundValue?: string): string;
             };
+        } & {
+            get(x: string, notFoundValue?: string): string;
         };
         editDraft: {
-            get(x: string, notFoundValue?: string): string;
-        } & {
             noChanges: string;
             saving: string;
             currentPage: string;
@@ -1545,7 +1543,11 @@ declare class EditLoadErrorComponent {
             discardWarning: string;
             keepEditing: string;
             discardChanges: string;
+        } & {
+            get(x: string, notFoundValue?: string): string;
         };
+    } & {
+        get(x: string, notFoundValue?: string): string;
     };
     readonly showBack: _angular_core.InputSignal<boolean>;
     readonly retry: _angular_core.OutputEmitterRef<void>;

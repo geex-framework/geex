@@ -99,8 +99,8 @@ namespace Geex.Extensions.Identity.Core.Handlers
 
         public Task<bool> Handle(ChangeOrganizationMembersRequest request, CancellationToken cancellationToken)
         {
-            var ids = request.UserIds.Distinct().ToList();
-            if (ids.Count == 0 || ids.Count > 200 || request.Organization == null)
+            var ids = request.UserIds?.Distinct().ToList();
+            if (ids is not { Count: > 0 and <= 200 } || request.Organization == null)
                 throw new BusinessException(GeexExceptionType.ValidationFailed, message: "请选择有效组织及 1-200 名用户.");
             var users = Uow.VisibleUsers(Actor).Where(x => ids.Contains(x.Id)).ToList();
             if (users.Count != ids.Count)

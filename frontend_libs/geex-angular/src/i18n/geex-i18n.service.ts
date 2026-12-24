@@ -12,7 +12,7 @@ import {
 import { TranslateService } from "@ngx-translate/core";
 import { enUS as dfEn, zhCN as dfZhCn } from "date-fns/locale";
 import kiwiIntl from "kiwi-intl";
-import { flatMapDeep, merge } from "lodash-es";
+import { merge } from "lodash-es";
 import { NzSafeAny } from "ng-zorro-antd/core/types";
 import { en_US as zorroEnUS, NzI18nService, zh_CN as zorroZhCN } from "ng-zorro-antd/i18n";
 import { BehaviorSubject, Observable } from "rxjs";
@@ -54,31 +54,23 @@ const LANGS: { [key: string]: LangData } = {
 
 export { I18N };
 
-function attachGetter([key, value]: [string, unknown]): unknown {
-  const parentKey = key;
-  if (value !== null && typeof value === "object") {
-    const langObj = value as LangObject<object>;
-    Object.entries(value as object).forEach(([childKey, childValue]) =>
-      attachGetter([`${key}.${childKey}`, childValue]),
-    );
-    langObj.get = function (this: Record<string, unknown>, childKey: string, notFoundValue?: string) {
-      const result = this[childKey];
-      if (result != undefined) {
-        return result as string;
-      }
-      if (notFoundValue != null) {
-        return notFoundValue;
-      }
-      return `${parentKey}.${childKey}`;
-    }.bind(value as Record<string, unknown>);
+function attachGetter(key: string, value: unknown): void {
+  if (value === null || typeof value !== "object") return;
+  for (const [childKey, child] of Object.entries(value)) {
+    attachGetter(`${key}.${childKey}`, child);
   }
-  return [];
+
+  // Generated labels can include a field named Get.
+  if (Object.hasOwn(value, "get")) return;
+  const dictionary = value as Record<string, unknown>;
+  dictionary["get"] = (childKey: string, notFoundValue?: string) =>
+    dictionary[childKey] ?? notFoundValue ?? `${key}.${childKey}`;
 }
 
 function attachGettersToPacks(packs: Record<string, Record<string, unknown>>): void {
-  Object.entries(packs).forEach(([, pack]) => {
-    flatMapDeep(Object.entries(pack), ([key, value]) => attachGetter([`I18N.${key}`, value]));
-  });
+  for (const pack of Object.values(packs)) {
+    for (const [key, value] of Object.entries(pack)) attachGetter(`I18N.${key}`, value);
+  }
 }
 
 /**

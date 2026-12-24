@@ -154,11 +154,27 @@ test("the distributed admin skill teaches the generated list and routed editor c
   }
 });
 
+test("keeps the framework dependency when a generated module is named GeexCommon", async () => {
+  const tree = await run(host(), { ...spec, module: "GeexCommon" });
+  const source = tree.readText("server/modules/Acme.GeexCommon/Acme.GeexCommon.Core/GeexCommon.Module.cs");
+  assert.ok(source.includes("DependsOn(typeof(global::Geex.Common.GeexCommonModule))"));
+});
+
+test("keeps framework types distinct from business names in validation, mappings and mutations", async () => {
+  for (const entity of ["BusinessException", "GqlConfig"]) {
+    const tree = await run(host(), { ...spec, entity });
+    for (const file of [`Entities/${entity}.cs`, `Gql/${entity}.Mutation.cs`]) {
+      assert.ok(tree.readText(`${server}/${file}`).includes("new global::Geex.BusinessException(global::Geex.GeexExceptionType."), file);
+    }
+    assert.ok(tree.readText(`${server}/Entities/${entity}.Convention.cs`).includes(`global::Geex.GqlConfig.Object<${entity}>`));
+  }
+});
+
 test("installs a single business menu, protected children, operations and the host module", async () => {
   const tree = await run(host());
   assert.match(tree.readText("server/Acme.Core/Core.Module.cs"), /typeof\(global::Acme.Inventory.Core.InventoryModule\)/);
   assert.match(tree.readText(`${server}/Gql/Product.Mutation.cs`),
-    /GetById\(request\.Id\)\s*\?\? throw new BusinessException\(GeexExceptionType\.NotFound\)/);
+    /GetById\(request\.Id\)\s*\?\? throw new global::Geex\.BusinessException\(global::Geex\.GeexExceptionType\.NotFound\)/);
   assert.match(tree.readText(`${server}/Acme.Inventory.Core.csproj`), /Geex.Common" Version="11.0.0"/);
   const registry = tree.readText(`${root}/module-registry.ts`);
   assert.equal(registry.match(/inventory\.menuContribution/g).length, 1);
@@ -212,9 +228,9 @@ require("node:vm").runInNewContext(ts.transpileModule(
   }),
 });
 
-async function productEditor() {
+async function productEditor(tree) {
   const code = { ...name, name: "Code", edit: "omit" };
-  const tree = await run(host(), { ...spec, fields: [name, { ...amount, create: "required" }, code] });
+  tree ??= await run(host(), { ...spec, fields: [name, { ...amount, create: "required" }, code] });
   const source = tree.readText(root + "/inventory/pages/edit.page.ts");
   const editor = source.slice(source.indexOf("function editable"), source.indexOf("@Component"))
     + source.slice(source.indexOf("export class ProductEditPage"));
@@ -452,6 +468,62 @@ test("a failed or conflicting read keeps the created record and form values for 
   assert.deepEqual(writes, []);
 });
 
+test("review labels follow appended editable fields without exposing dictionary methods", async () => {
+  const file = root + "/inventory/pages/edit.page.ts";
+  const initial = { ...spec, fields: [name, { ...name, name: "Code", edit: "omit" }] };
+  const extended = { ...initial, fields: [...initial.fields, { ...name, name: "Get", type: "bool" }] };
+  const labels = async (tree, get) => {
+    const { page } = await productEditor(tree);
+    page.I18N.Inventory.fields = { name: "Name", code: "Code", get };
+    return { ...page.editReview.labels() };
+  };
+  const tree = await run(host(), initial);
+  const original = tree.readText(file);
+  assert.deepEqual(await labels(tree, () => "fallback"), { name: "Name" });
+  const appended = await run(tree, extended);
+  const next = appended.readText(file);
+  assert.deepEqual(await labels(appended, "Get"), { name: "Name", get: "Get" });
+  assert.equal(next, (await run(host(), extended)).readText(file));
+  const prior = await run(host(), initial);
+  prior.overwrite(file, original.replace("    project: editable,\n", "")
+    .replace(/    labels: \(\) => \(\{[\s\S]*?\n    \}\),/, "    labels: () => this.labels.fields,"));
+  assert.equal((await run(prior, extended)).readText(file), next);
+  const custom = await run(host(), initial);
+  custom.overwrite(file, original.replace("name: this.labels.fields.name,", "name: this.customTitle,"));
+  await assert.rejects(run(custom, extended), /Local changes.*<geex:reviewLabels>/);
+  const missing = await run(host(), initial);
+  missing.overwrite(file, original.replace(/^ *\/\/ <\/?geex:reviewLabels>\n/gm, ""));
+  await assert.rejects(run(missing, extended), /Local changes.*<geex:reviewLabels>/);
+});
+
+test("conflict review uses the same trimmed editable fields as the generated edit request", async () => {
+  const { page, params, saved } = await productEditor();
+  params.id = saved.id;
+  await page.onRouted(params);
+  const form = page.entityForm;
+  form.controls.name.value = "  Local  ";
+  form.controls.code.value = "create-only";
+  const writes = [];
+  let review;
+  page.mutation.run = async (_, { request }) => { writes.push({ ...request }); };
+  page.mutation.conflicted = true;
+  page.apollo.query = () => ({ firstValuePromise: async () => ({
+    data: { productById: { ...saved, name: "Remote", revision: "r2" } },
+  }) });
+  page.mutation.reviewChanges = async (rows, allow) => {
+    review = { rows: Array.from(rows, row => ({ ...row })), allow };
+    return "keep";
+  };
+  assert.equal(await saveRecord(page), false);
+  assert.deepEqual(writes, [{ id: "1", revision: "r1", name: "Local" }]);
+  assert.deepEqual(review, {
+    rows: [{ label: "Name", baseline: "First", latest: "Remote", draft: "Local", changed: true }],
+    allow: true,
+  });
+  assert.equal(page.entityForm, form);
+  assert.equal(form.controls.name.value, "  Local  ");
+});
+
 test("a rejected edit retries only the read until a complete refresh, then uses the reviewed version once", async () => {
   const { page, params, saved, tree } = await productEditor();
   params.id = "1";
@@ -553,6 +625,21 @@ test("extends untouched pre-width list columns and protects a customized layout"
   const custom = await run(host());
   custom.overwrite(file, source.replace("width: 180", "width: 230"));
   await assert.rejects(run(custom, extended), /Local changes.*<geex:columns>/);
+});
+
+test("appends to untouched field guards and preserves custom validation", async () => {
+  const file = `${server}/Entities/Product.cs`;
+  const extended = { ...spec, fields: [name, { ...name, name: "Sku" }] };
+  const tree = await run(host());
+  const legacy = tree.readText(file).replaceAll("global::Geex.BusinessException(global::Geex.GeexExceptionType.", "BusinessException(GeexExceptionType.");
+  tree.overwrite(file, legacy);
+  const updated = (await run(tree, extended)).readText(file);
+  assert.equal(updated, (await run(host(), extended)).readText(file));
+
+  const custom = await run(host());
+  custom.overwrite(file, legacy.replace("Name is required.", "Custom rule."));
+  await assert.rejects(run(custom, extended), /Local changes.*<geex:create>/);
+  assert.match(custom.readText(file), /Custom rule/);
 });
 
 test("appending fields preserves business code and synchronizes query, display, clear and create-only inputs", async () => {

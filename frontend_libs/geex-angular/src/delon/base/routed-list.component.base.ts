@@ -150,6 +150,12 @@ export abstract class RoutedListComponent<
     return this.params().sort?.find(order => Object.hasOwn(order, key))?.[key];
   }
 
+  /** Keep the unique tie-breaker in the offset query, separate from the user's sort in the URL. */
+  protected pageSort(sort: ListSort | null | undefined, fallback: ListSort = []): ListSort {
+    const fields = sort?.length ? sort : fallback;
+    return fields.some(field => Object.hasOwn(field, "id")) ? fields : [...fields, { id: "descend" }];
+  }
+
   protected override syncParamsForm(params: TParams): void {
     const current = this.params();
     if (current === this.defaultParams || !isEqual(listFilters(current), listFilters(params))) {

@@ -19,7 +19,7 @@ import { OAuthService, OAuthErrorEvent } from 'angular-oauth2-oidc';
 import { NzModalService, NzModalState, NZ_MODAL_DATA, NzModalRef } from 'ng-zorro-antd/modal';
 import { NzNotificationService } from 'ng-zorro-antd/notification';
 import * as _ from 'lodash-es';
-import { escape, isEqual, cloneDeep, merge, flatMapDeep as flatMapDeep$1 } from 'lodash-es';
+import { escape, isEqual, cloneDeep, merge } from 'lodash-es';
 import { NzMessageService } from 'ng-zorro-antd/message';
 import { ACLService } from '@delon/acl';
 import { CookieService, deepGet, deepCopy } from '@delon/util';
@@ -1912,28 +1912,23 @@ const LANGS = {
         abbr: "🇺🇸",
     },
 };
-function attachGetter([key, value]) {
-    const parentKey = key;
-    if (value !== null && typeof value === "object") {
-        const langObj = value;
-        Object.entries(value).forEach(([childKey, childValue]) => attachGetter([`${key}.${childKey}`, childValue]));
-        langObj.get = function (childKey, notFoundValue) {
-            const result = this[childKey];
-            if (result != undefined) {
-                return result;
-            }
-            if (notFoundValue != null) {
-                return notFoundValue;
-            }
-            return `${parentKey}.${childKey}`;
-        }.bind(value);
+function attachGetter(key, value) {
+    if (value === null || typeof value !== "object")
+        return;
+    for (const [childKey, child] of Object.entries(value)) {
+        attachGetter(`${key}.${childKey}`, child);
     }
-    return [];
+    // Generated labels can include a field named Get.
+    if (Object.hasOwn(value, "get"))
+        return;
+    const dictionary = value;
+    dictionary["get"] = (childKey, notFoundValue) => dictionary[childKey] ?? notFoundValue ?? `${key}.${childKey}`;
 }
 function attachGettersToPacks(packs) {
-    Object.entries(packs).forEach(([, pack]) => {
-        flatMapDeep$1(Object.entries(pack), ([key, value]) => attachGetter([`I18N.${key}`, value]));
-    });
+    for (const pack of Object.values(packs)) {
+        for (const [key, value] of Object.entries(pack))
+            attachGetter(`I18N.${key}`, value);
+    }
 }
 /**
  * Alain + kiwi i18n runtime. Packs come from `GEEX_I18N_PACKS` (host zh-CN/en-US assembly).
@@ -3453,6 +3448,11 @@ class RoutedListComponent extends RoutedComponent {
     }
     sortDirection(key) {
         return this.params().sort?.find(order => Object.hasOwn(order, key))?.[key];
+    }
+    /** Keep the unique tie-breaker in the offset query, separate from the user's sort in the URL. */
+    pageSort(sort, fallback = []) {
+        const fields = sort?.length ? sort : fallback;
+        return fields.some(field => Object.hasOwn(field, "id")) ? fields : [...fields, { id: "descend" }];
     }
     syncParamsForm(params) {
         const current = this.params();

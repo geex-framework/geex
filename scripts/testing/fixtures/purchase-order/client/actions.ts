@@ -21,8 +21,12 @@
     this.suppliers.set(items);
   }
 
+  private editableStatus(status: PurchaseStatus) {
+    return status === PurchaseStatus.Draft || status === PurchaseStatus.Rejected;
+  }
+
   get editable() {
-    return !this.entity || [PurchaseStatus.Draft, PurchaseStatus.Rejected].includes(this.entity.status);
+    return !this.entity || this.editableStatus(this.entity.status);
   }
 
   get initiator() {
@@ -48,9 +52,14 @@
 
   async transition(action: "submit" | "approve" | "reject" | "withdraw") {
     if (!this.entity || this.dirty || this.saving || this.mutation.pending()) return;
-    const { id } = this.entity;
-    const revision = await this.revisionFor(this.entity);
-    if (!revision || this.dirty || this.saving) return;
+    const item = this.entity, form = this.entityForm;
+    const { id } = item;
+    const current = () => this.entityForm === form && this.entity?.id === id && !this.dirty && !this.saving;
+    const refreshChanged = async () => {
+      if (current() && await this.mutation.confirmRefresh() && current()) await this.refresh();
+    };
+    const revision = await this.revisionForEdit(item, this.editReview.read, refreshChanged);
+    if (!revision || !current() || this.entity?.revision !== revision || this.mutation.pending()) return;
     const variables = { request: { id, revision } };
     const result = await ({
       submit: () => this.mutation.run(submitPurchaseOrder, variables, d => d.submitPurchaseOrder?.id === id && d.submitPurchaseOrder.status === PurchaseStatus.Submitted),
@@ -58,6 +67,10 @@
       reject: () => this.mutation.run(rejectPurchaseOrder, variables, d => d.rejectPurchaseOrder?.id === id && d.rejectPurchaseOrder.status === PurchaseStatus.Rejected),
       withdraw: () => this.mutation.run(withdrawPurchaseOrder, variables, d => d.withdrawPurchaseOrder?.id === id && d.withdrawPurchaseOrder.status === PurchaseStatus.Draft),
     })[action]();
-    if (!result || this.dirty || this.entity?.id !== id) return;
+    if (!result) {
+      if (this.mutation.conflicted) await refreshChanged();
+      return;
+    }
+    if (!current()) return;
     await this.refresh();
   }

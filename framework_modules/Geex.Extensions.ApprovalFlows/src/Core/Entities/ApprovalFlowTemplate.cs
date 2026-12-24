@@ -57,28 +57,30 @@ public partial class ApprovalFlowTemplate : Entity<ApprovalFlowTemplate>, ITenan
 
     private void Apply(IApprovalFlowTemplateDate data, IUnitOfWork work)
     {
-        if (string.IsNullOrWhiteSpace(data.Name) || data.ApprovalFlowNodeTemplates.Count == 0
-            || data.ApprovalFlowNodeTemplates.Any(x => string.IsNullOrWhiteSpace(x.Name)))
+        var definitions = data.ApprovalFlowNodeTemplates;
+        if (string.IsNullOrWhiteSpace(data.Name) || definitions is not { Count: > 0 }
+            || definitions.Any(x => string.IsNullOrWhiteSpace(x?.Name)))
             throw new UserFriendlyException("请填写模板名称并配置有效的审批节点.");
 
+        var fields = data.FormFields ?? [];
+        ApprovalFormValidation.Definitions(fields);
+        var nodes = definitions.Select((x, i) => new ApprovalFlowNodeTemplate(x, i)).ToList();
+        if (nodes.Select(node => node.Id).Distinct().Count() != nodes.Count)
+            throw new UserFriendlyException("审批节点标识重复, 请重新配置模板.");
+
         var orgCode = data.Organization?.Code;
-        var users = data.ApprovalFlowNodeTemplates.Select(x => x.AuditUserId)
-            .Concat(data.ApprovalFlowNodeTemplates.SelectMany(x => x.CarbonCopyUserIds));
+        var users = nodes.Select(x => x.AuditUserId).Concat(nodes.SelectMany(x => x.CarbonCopyUserIds));
         if (orgCode != null)
         {
             var actor = work.GetCurrentUser()?.UserId;
             if (string.IsNullOrEmpty(actor)) throw new UserFriendlyException("请登录后维护组织审批模板.");
             users = users.Append(actor);
         }
-        ApprovalFormValidation.Definitions(data.FormFields);
-        var nodes = data.ApprovalFlowNodeTemplates.Select((x, i) => new ApprovalFlowNodeTemplate(x, i)).ToList();
-        if (nodes.Select(node => node.Id).Distinct().Count() != nodes.Count)
-            throw new UserFriendlyException("审批节点标识重复, 请重新配置模板.");
         if (data.Organization != null) work.RequireOrganizationReference(data.Organization);
         ApprovalFormValidation.Users(work, users, orgCode);
 
-        Tags = data.Tags.Distinct().ToList();
-        FormFields = data.FormFields.Select(x => x.Copy()).ToList();
+        Tags = data.Tags?.Distinct().ToList() ?? [];
+        FormFields = fields.Select(x => x.Copy()).ToList();
         Name = data.Name;
         Description = data.Description;
         OrgCode = orgCode;
@@ -95,15 +97,16 @@ public class ApprovalFlowNodeTemplate
     }
     public ApprovalFlowNodeTemplate(IApprovalFlowNodeTemplateData data, int i)
     {
-        ApprovalFormValidation.Definitions(data.FormFields);
-        this.FormFields = data.FormFields.Select(x => x.Copy()).ToList();
+        var fields = data.FormFields ?? [];
+        ApprovalFormValidation.Definitions(fields);
+        this.FormFields = fields.Select(x => x.Copy()).ToList();
         this.AuditUserId = data.AuditUserId;
         this.Description = data.Description;
         this.Id = string.IsNullOrWhiteSpace(data.Id) ? Guid.NewGuid().ToString("N") : data.Id;
         this.AuditRole = data.AuditRole;
         this.Name = data.Name;
         this.Index = i;
-        this.CarbonCopyUserIds = data.CarbonCopyUserIds.ToList();
+        this.CarbonCopyUserIds = data.CarbonCopyUserIds?.ToList() ?? [];
     }
 
     public string Id { get; set; }

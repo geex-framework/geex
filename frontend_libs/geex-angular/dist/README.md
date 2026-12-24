@@ -61,6 +61,8 @@ In 11.0, migrate `provideGeex` calls to `provideGeexCommon`. Register HTTP, loca
 
 列定义等派生数据用 `computed(() => [{ title: this.I18N.Common.list.refresh }])` 读取当前词条. 需要简写模块前缀时使用 getter, 例如 `get labels() { return this.I18N.ApprovalFlows; }`. 这样语言切换和运行时合并词条都会使派生数据重新计算. 菜单配置的 `i18n` 填词条路径, `text` 是菜单数据要求的默认值. 枚举值/权限码和 GraphQL 变量保留原始值, 在渲染时翻译对应标签.
 
+业务词典可直接声明 `get` 词条. 例如字段 `Get` 的列标题读取 `this.labels.fields.get`. 仅在该层没有 `get` 词条时, 框架才提供 `dict.get(key, fallback)` 查询方法. 若同层已经声明 `get`, 动态读取请使用 `dict[key] ?? fallback`.
+
 编辑页使用 Delon SF 时, 将字段结构和当前译文分开. 在组件中导入 `GeexFieldTextDirective`, 在 `<sf>` 上绑定 `[geexFieldText]="fieldText()"`. 例如 `readonly fieldText = computed(() => ({ name: { title: this.I18N.Settings.columnName } }))`. 每个键对应顶层字段, `title` 为标签, 可选 `placeholder` 和 `description` 为纯文本. 当语言变化时, 指令应在原控件更新文案. Delon 的 locale 负责校验提示. 通过独立的 `schema` 和 `formData` 输入切换业务记录. 自定义控件用 `GEEX_I18N` 读取当前词条, 表单局部的 Alain 语言事件由指令接管.
 
 升级宿主时, 在应用和需要框架提示的独立测试中注册 `provideGeexI18n(packs)`. 个人中心入口的 `GEEX_PROFILE_LABEL` 和 `GEEX_EXCEPTION_403_PROFILE_LABEL` 仅用于显式覆盖, 使用 `inject(token, { optional: true }) ?? this.I18N.Common.menu.profile` 读取. `GEEX_HTTP_STATUS_MESSAGES` 仅提供宿主显式覆盖的状态码, 其余状态码由拦截器读取 `I18N.Geex.http.status`.
@@ -186,7 +188,9 @@ Set `errorPolicy: "none"` on the page query. Use `return requireListPage(data.or
 
 For text filters, set a string default in `routeParamsMappings`, for example `username: { position: "queryParams", default: "" }`. For nullable text, use `orgTenant: { position: "queryParams", default: null, type: "string" }`. Omitting the key keeps `null`, while an explicit empty value selects the host. Direct links such as `?username=robot%20demo` preserve spaces and numeric text keeps its leading zeroes. GeexRouter quotes and escapes strings when needed. A value enclosed in double quotes is read as an encoded string. Other parameter types keep their Rison encoding, including dates, booleans, arrays and ordered sort keys.
 
-For V11 lists, replace `params().sort?.name` with `this.sortDirection("name")` for the ST header. Send `params.sort` as an ordered array, for example `[{ name: "ascend" }, { createdOn: "descend" }]`. Changing a direction moves that key to the end. Clearing every key restores the list default. Legacy object links retain only the order stored in the URL.
+For V11 lists, replace `params().sort?.name` with `this.sortDirection("name")` for the ST header. The route preserves the user's ordered list of single-key objects. Changing a direction moves that key to the end. Clearing every key restores the list default. Legacy object links retain only the order stored in the URL.
+
+For offset queries whose sort input exposes a unique `id`, send `sort: this.pageSort(params.sort, [{ createdOn: "descend" }])` from `loadPage`. Use the same order for off-page selection and export. The second argument is the optional default when the user has not selected a sort. The helper appends `{ id: "descend" }` to break ties unless the order already includes `id`. It leaves the URL and header state unchanged. Concurrent edits can still change the result set.
 
 For a date-only range, use `this.dateRangeFilter(params.createDate)` on a non-empty range. It includes the start of the first local day (`gte`) and stops before the start of the day after the last one (`lt`). Use the original instants for filters that let the user pick a time.
 

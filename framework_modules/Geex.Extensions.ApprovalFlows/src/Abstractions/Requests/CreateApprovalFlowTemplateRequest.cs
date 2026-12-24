@@ -1,5 +1,4 @@
 using System.Collections.Generic;
-using System.Linq;
 using Geex.Extensions.ApprovalFlows.Core.Entities;
 using Geex.Extensions.Identity.Requests;
 
@@ -12,6 +11,7 @@ public record CreateApprovalFlowTemplateRequest : IApprovalFlowTemplateDate
     public string Name { get; set; }
     public string Description { get; set; }
     public OrganizationReference? Organization { get; set; }
-    List<IApprovalFlowNodeTemplateData> IApprovalFlowTemplateDate.ApprovalFlowNodeTemplates => this.ApprovalFlowNodeTemplates.Cast<IApprovalFlowNodeTemplateData>().ToList();
+    List<IApprovalFlowNodeTemplateData> IApprovalFlowTemplateDate.ApprovalFlowNodeTemplates =>
+        ApprovalFlowNodeTemplates is null ? [] : [.. ApprovalFlowNodeTemplates];
     public List<ApprovalFlowNodeTemplateData> ApprovalFlowNodeTemplates { get; set; }
 }

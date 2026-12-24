@@ -158,7 +158,7 @@ export class InboxListPage extends RoutedListComponent<Params, ApprovalFlowBrief
           request: { status: params.filterStatus, archived: params.filterArchived, tag: params.tag },
           skip: (params.pi - 1) * params.ps,
           take: params.ps,
-          sort: [{ createdOn: SortEnumType.descend }],
+          sort: this.pageSort([{ createdOn: SortEnumType.descend }]),
         },
         fetchPolicy: "no-cache",
       })

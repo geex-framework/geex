@@ -91,7 +91,7 @@ export class UserListPage extends RoutedListComponent<UserListParams, UserList> 
           skip: Number(((params.pi ?? 1) - 1) * (params?.ps ?? 10)),
           take: Number(params.ps ?? params?.ps ?? 10),
           filter,
-          sort: params.sort,
+          sort: this.pageSort(params.sort),
         },
         fetchPolicy: "no-cache",
       })

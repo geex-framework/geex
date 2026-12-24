@@ -78,9 +78,9 @@ public class FlowSubmitGateTests(TestApplicationFactory factory) : TestsBase(fac
     {
         using var scope = CreateScope();
         var uow = scope.ServiceProvider.GetRequiredService<IUnitOfWork>();
-        var error = await Assert.ThrowsAsync<BusinessException>(() =>
+        var error = await Assert.ThrowsAsync<WriteConflictException>(() =>
             _mutation.Submit(Reviewed(ObjectId.GenerateNewId().ToString()), null, uow));
-        Assert.Equal(GeexExceptionType.NotFound.Value, error.ExceptionCode);
+        Assert.Equal(WriteConflictReason.SelectionChanged, error.Reason);
         Assert.Empty(uow.DbContext.DomainEvents.OfType<EntitySubmittedEvent<FlowSubmitTestEntity>>());
     }
 
@@ -101,9 +101,9 @@ public class FlowSubmitGateTests(TestApplicationFactory factory) : TestsBase(fac
             Assert.Contains(typeof(IOrgFilteredEntity), filters.Keys);
             foreach (var id in new[] { foreignTenantId, foreignOrgId })
             {
-                var error = await Assert.ThrowsAsync<BusinessException>(() =>
+                var error = await Assert.ThrowsAsync<WriteConflictException>(() =>
                     _mutation.Submit(Reviewed(id), null, uow));
-                Assert.Equal(GeexExceptionType.NotFound.Value, error.ExceptionCode);
+                Assert.Equal(WriteConflictReason.SelectionChanged, error.Reason);
             }
             await _mutation.Submit(Reviewed(accessibleId), "allowed", uow);
             foreach (var entry in filters) Assert.Same(entry.Value, uow.DbContext.DataFilters[entry.Key]);
@@ -132,9 +132,18 @@ public class FlowSubmitGateTests(TestApplicationFactory factory) : TestsBase(fac
         var approving = reason == "invalidApproval";
         if (approving) entity.ApproveStatus = ApproveStatus.Submitted;
         ((DirectMutation)_mutation).Blocked = reason == "blocked";
-        await Assert.ThrowsAsync<BusinessException>(() => approving
+        Task Apply() => approving
             ? _mutation.Approve(Reviewed(first, other), "批量通过", work)
-            : _mutation.Submit(Reviewed(first, other), "批量上报", work));
+            : _mutation.Submit(Reviewed(first, other), "批量上报", work);
+        if (reason == "missing")
+        {
+            var error = await Assert.ThrowsAsync<WriteConflictException>(Apply);
+            Assert.Equal(WriteConflictReason.SelectionChanged, error.Reason);
+        }
+        else
+        {
+            await Assert.ThrowsAsync<BusinessException>(Apply);
+        }
         Assert.Equal(approving ? ApproveStatus.Submitted : ApproveStatus.Default, entity.ApproveStatus);
         Assert.Null(entity.ApproveRemark);
         Assert.Empty(work.DbContext.DomainEvents.OfType<EntitySubmittedEvent<FlowSubmitTestEntity>>());

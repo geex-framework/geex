@@ -4,6 +4,7 @@ import ts from "typescript";
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { merge } from "lodash-es";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 
@@ -22,6 +23,33 @@ describe("geex-i18n cycle guard", () => {
 });
 
 describe("framework translation packs", () => {
+  it("preserves a business key named get across language pack merges and still resolves dynamic keys elsewhere", () => {
+    const source = fs.readFileSync(path.join(__dirname, "geex-i18n.service.ts"), "utf8");
+    const { outputText } = ts.transpileModule(source, { compilerOptions: {
+      target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS, experimentalDecorators: true,
+    } });
+    const exports = {};
+    const runtime = {
+      Injectable: () => type => type, merge,
+      default: { init: (lang, packs) => packs[lang] }, currentDictionary: { set() {} },
+    };
+    new Function("exports", "require", outputText)(exports, () => runtime);
+    const service = { kiwiLangs: {}, currentLang: "zh-cn" };
+    const update = translations => exports.GeexI18nService.prototype.merge.call(service, translations);
+    const pack = { "zh-cn": { Policies: { fields: { get: "允许 GET" } } }, "en-us": { Policies: { fields: { get: "Get" } } } };
+    update(pack);
+    update({ "zh-cn": { Policies: { title: "策略" } } });
+    const labels = service.kiwiLangs["zh-cn"].Policies;
+    assert.equal(labels.fields.get, "允许 GET");
+    assert.equal(service.kiwiLangs["en-us"].Policies.fields.get, "Get");
+    assert.equal(labels.get("title"), "策略");
+    assert.equal(labels.get("missing"), "I18N.Policies.missing");
+    assert.equal(labels.get("missing", "fallback"), "fallback");
+    update({ "zh-cn": { Policies: { get: "读取" } } });
+    assert.equal(service.kiwiLangs["zh-cn"].Policies.get, "读取");
+    assert.equal(service.kiwiLangs["zh-cn"].Policies.fields.get, "允许 GET");
+  });
+
   it("publishes the selected dictionary before Delon revalidates mounted controls", () => {
     const source = fs.readFileSync(path.join(__dirname, "geex-i18n.service.ts"), "utf8");
     const { outputText } = ts.transpileModule(source, { compilerOptions: {

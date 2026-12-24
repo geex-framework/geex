@@ -131,6 +131,13 @@ function extend(tree, file, baseline, next) {
   const replacements = sections(next);
   for (const [name, before] of sections(baseline)) {
     const after = replacements.get(name);
+    if (name === "reviewLabels" && !current.includes("geex:reviewLabels>")) {
+      // Only migrate the complete, unmodified review generated before labels had their own field section.
+      const block = baseline.match(/^  protected override readonly editReview = \{\n[\s\S]*?^  \};$/m)[0];
+      const legacy = block.replace("    project: editable,\n", "")
+        .replace("    labels: () => ({\n" + before + "\n    }),", "    labels: () => this.labels.fields,");
+      if (current.split(legacy).length === 2) current = current.replace(legacy, () => block);
+    }
     if (name === "recordName" && !current.includes("geex:recordName>")) {
       // Earlier editors used a single unmarked field. Only adopt the exact generated assignment in its original context.
       const title = before.split("\n")[1].replace("item.name || item.title", "item.name");
@@ -146,6 +153,8 @@ function extend(tree, file, baseline, next) {
     if (before === after) continue;
     if (!current.includes(before)) {
       let legacy = before;
+      if ((name === "create" || name === "edit") && file.endsWith(".cs"))
+        legacy = before.replaceAll("global::Geex.BusinessException(global::Geex.GeexExceptionType.", "BusinessException(GeexExceptionType.");
       if (name === "params" && file.endsWith("/list.page.ts"))
         legacy = before.replaceAll(', type: "string"', "");
       if (name === "columns" && file.endsWith("/list.page.ts")) {
