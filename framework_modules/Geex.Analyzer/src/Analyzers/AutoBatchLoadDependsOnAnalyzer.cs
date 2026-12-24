@@ -74,8 +74,11 @@ namespace Geex.Analyzer.Analyzers
 
                 ISymbol? dependency = operation.Operation switch
                 {
-                    IPropertyReferenceOperation { Property: var property } when IsPropertyOnTypeHierarchy(property, type) => property,
-                    IInvocationOperation { TargetMethod: var method, Instance: IInstanceReferenceOperation }
+                    IPropertyReferenceOperation { Property: var property, Instance: IInstanceReferenceOperation
+                        { ReferenceKind: InstanceReferenceKind.ContainingTypeInstance } }
+                        when IsPropertyOnTypeHierarchy(property, type) => property,
+                    IInvocationOperation { TargetMethod: var method, Instance: IInstanceReferenceOperation
+                        { ReferenceKind: InstanceReferenceKind.ContainingTypeInstance } }
                         when IsExpandablePrivateMethod(method, type) => method,
                     _ => null
                 };
@@ -103,7 +106,13 @@ namespace Geex.Analyzer.Analyzers
                         if (!visited.Add(dependency))
                             continue;
 
-                        if (dependency is IMethodSymbol helper && accesses.TryGetValue(helper, out var nested))
+                        var implementation = dependency switch
+                        {
+                            IMethodSymbol helper => helper,
+                            IPropertySymbol getter when !navigations.ContainsKey(getter) => getter.GetMethod,
+                            _ => null
+                        };
+                        if (implementation != null && accesses.TryGetValue(implementation, out var nested))
                         {
                             foreach (var target in nested.Keys)
                                 pending.Push(target);

@@ -16,6 +16,8 @@ namespace Geex.Analyzer.TestCode.PermissionTests
         public static PrimaryPermissions Invalid { get; } = new("bad");
         public static PrimaryPermissions Create => new("mutation_create");
         public static PrimaryPermissions MissingObject => new("write");
+        public static PrimaryPermissions ByGetter { get { return new PrimaryPermissions("short"); } }
+        public static PrimaryPermissions Grouped { get; } = (new PrimaryPermissions("grouped"));
         public static PrimaryPermissions Unknown => new(System.Environment.MachineName);
     }
 

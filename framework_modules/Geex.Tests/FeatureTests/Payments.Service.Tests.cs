@@ -256,6 +256,35 @@ public class PaymentsServiceTests : TestsBase
     }
 
     [Fact]
+    public async Task PaymentTimeoutContinuesPastTwoShrinkingPages()
+    {
+        var tenant = ObjectId.GenerateNewId().ToString();
+        using var current = ScopedService.GetRequiredService<ICurrentTenant>().Change(tenant);
+        var options = new PaymentsModuleOptions { UseVirtualTransaction = true, PaymentExpireMinutes = 0 };
+        using (var setup = ScopedService.CreateScope())
+        {
+            var work = setup.ServiceProvider.GetRequiredService<IUnitOfWork>();
+            for (var index = 0; index < 401; index++)
+            {
+                var sn = ObjectId.GenerateNewId().ToString();
+                _ = new Extensions.Payments.Core.Entities.Payment(new CreatePaymentRequest
+                {
+                    RequestNo = sn, Amount = 1m, Subject = tenant
+                }, sn, options, work);
+            }
+            await work.SaveChanges();
+        }
+
+        var job = new PaymentTimeoutJob(ScopedService, "*/10 * * * * *");
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => job.Run(ScopedService, new CancellationToken(true)));
+        await job.Run(ScopedService, default);
+
+        using var check = ScopedService.CreateScope();
+        check.ServiceProvider.GetRequiredService<IUnitOfWork>().Query<Extensions.Payments.Core.Entities.Payment>()
+            .Count(x => x.Subject == tenant && x.Status == PaymentStatusEnum.Closed).ShouldBe(401);
+    }
+
+    [Fact]
     public async Task PaymentTimeoutJobShouldCloseExpired()
     {
         string clientSn;

@@ -17,6 +17,7 @@ namespace Geex.Analyzer.Tests
         {
             await AnalyzerVerifier.VerifyAnalyzerAsync(
                 "AutoBatchLoadTests/AutoBatchLoadDependsOnTests/OrderedNavigation.cs",
+                DiagnosticResultBuilder.Create(AutoBatchLoadDependsOnAnalyzer.DiagnosticId).WithArguments("HasLines", "Lines"),
                 DiagnosticResultBuilder.Create(AutoBatchLoadDependsOnAnalyzer.DiagnosticId).WithArguments("FirstLine", "Lines"),
                 DiagnosticResultBuilder.Create(AutoBatchLoadDependsOnAnalyzer.DiagnosticId).WithArguments("Visible", "Lines"));
         }

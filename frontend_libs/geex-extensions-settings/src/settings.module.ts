@@ -37,6 +37,8 @@ export function createSettingsModule(injector: Injector): SettingsModule {
           } catch (err) {
             if (request !== generation) return;
             _initPromise = null;
+            // A failed first read leaves the guarded signal unavailable. A refresh can keep the last committed snapshot.
+            if (!_initialized) throw err;
             console.error(err);
           }
         })();

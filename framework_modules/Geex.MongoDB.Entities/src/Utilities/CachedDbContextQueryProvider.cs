@@ -5,7 +5,6 @@ using System.Linq;
 using System.Linq.Expressions;
 using System.Reflection;
 
-using MongoDB.Bson.Serialization;
 using MongoDB.Entities.Interceptors;
 using MongoDB.Entities.Utilities;
 
@@ -62,10 +61,18 @@ namespace MongoDB.Entities.Utilities
         public IQueryable CreateQuery(Expression expression)
         {
             ArgumentNullException.ThrowIfNull(expression);
-            var sequence = expression.Type.GetInterfaces().Prepend(expression.Type)
+            return (IQueryable)InvokeTyped(CreateTypedQuery, ElementType(expression), expression)!;
+        }
+
+        private static Type ElementType(Expression expression) =>
+            expression.Type.GetInterfaces().Prepend(expression.Type)
                 .FirstOrDefault(type => type.IsConstructedGenericType && type.GetGenericTypeDefinition() == typeof(IQueryable<>))
-                ?? throw new ArgumentException("Expected a queryable expression.", nameof(expression));
-            return (IQueryable)InvokeTyped(CreateTypedQuery, sequence.GetGenericArguments()[0], expression)!;
+                ?.GetGenericArguments()[0] ?? throw new ArgumentException("Expected a queryable expression.", nameof(expression));
+
+        internal static IQueryable ResumeSource(Expression expression, IQueryable<T> rows)
+        {
+            var type = ElementType(expression);
+            return type.IsAssignableFrom(typeof(T)) ? rows : rows.OfType(type);
         }
 
         object? IQueryProvider.Execute(Expression expression)
@@ -137,207 +144,46 @@ namespace MongoDB.Entities.Utilities
                 return empty.Provider.Execute<TResult>(empty.Expression);
 
             expression = new StandardizeQueryExpressionVisitor().Visit(expression);
-            //expression = ExpressionOptimizer.Visit(expression);
-            //var sw = Stopwatch.StartNew();
-            var sourceType = typeof(T);
-            var resultType = typeof(TResult);
-            var rootType = typeof(T).GetRootBsonClassMap().ClassType;
-            //Debug.WriteLine($"CachedDbContextQueryableProvider.Execute {sourceType}=>{resultType} started.");
-            try
+
+            if (DbContext == null) return InnerProvider.Execute<TResult>(expression);
+            if (BatchLoadConfig.SubBatchLoadConfigs.Count != 0)
+                expression = QueryWindow.PrepareTerminal(expression);
+
+            if (!EntityTrackingEnabled)
             {
-                if (this.DbContext != null)
+                if (expression is MethodCallExpression terminal && terminal.Method.DeclaringType == typeof(Queryable) &&
+                    ProjectBatch(terminal.Arguments[0]) is { } projection)
                 {
-                    if (!this.EntityTrackingEnabled)
-                    {
-                        if (BatchLoadConfig.SubBatchLoadConfigs.Count != 0 &&
-                            expression is MethodCallExpression terminal && terminal.Method.DeclaringType == typeof(Queryable))
-                        {
-                            // Only a trailing, row-preserving projection is irrelevant to cardinality.
-                            while (terminal is { Method.Name: Q.Count or Q.LongCount or Q.Any,
-                                       Arguments: [MethodCallExpression { Method.Name: Q.Select } select] } &&
-                                   select.Method.DeclaringType == typeof(Queryable))
-                            {
-                                terminal = Expression.Call(typeof(Queryable), terminal.Method.Name,
-                                    [select.Method.GetGenericArguments()[0]], select.Arguments[0]);
-                            }
-
-                            // The sequence element type may differ from the terminal result (e.g. Count or Any).
-                            if (ProjectBatch(terminal.Arguments[0]) is { } projection)
-                            {
-                                var arguments = terminal.Arguments.Skip(1).Prepend(projection.Expression);
-                                return projection.Provider.Execute<TResult>(terminal.Update(null, arguments));
-                            }
-                            expression = terminal;
-                        }
-
-                        var result = this.InnerProvider.Execute<TResult>(expression);
-                        if (result is T entity)
-                        {
-                            entity = DbContext.AttachNoTracking(entity);
-                            if (BatchLoadConfig.SubBatchLoadConfigs.Count != 0)
-                                new[] { entity }.AsQueryable().BatchLoadLazyQueries(BatchLoadConfig, false);
-                            result = (TResult)(object)entity;
-                        }
-
-                        //Debug.WriteLine($"CachedDbContextQueryableProvider.Execute {sourceType}=>{resultType} finished, within {sw.ElapsedMilliseconds}ms.");
-                        return result;
-                    }
-
-                    if (expression is MethodCallExpression methodCallExpression)
-                    {
-                        TResult result;
-                        var visitor = expression.ExtractQueryParts<T, TResult>();
-
-                        // 对于GroupBy查询，直接通过内部提供者执行，因为缓存数据无法简单应用到分组查询
-                        if (visitor.HasGroupBy)
-                        {
-                            result = this.InnerProvider.Execute<TResult>(expression);
-                            if (resultType.IsAssignableFrom(sourceType) || sourceType.IsAssignableFrom(resultType))
-                            {
-                                result = (TResult)(object)DbContext.AttachNoTracking((T)(object)result);
-                            }
-                            return result;
-                        }
-
-                        var localEntities = this.DbContext.MemoryDataCache[rootType].Values.OfType<T>();
-                        IQueryable<T> entities;
-                        var skipBatchLoad = ShouldSkipBatchLoadOnExecute(expression, visitor);
-                        var dbQuery = this.CreateQuery<T>(visitor.PreSelectExpression, skipBatchLoad);
-                        if (localEntities.Any())
-                        {
-                            var dbEntities = dbQuery
-                            //.Where(x => !localIds.Contains(x.Id))
-                            .ToList();
-
-                            if (dbEntities.Count != 0)
-                            {
-                                dbEntities = this.DbContext.Attach(dbEntities.Except(localEntities)).ToList();
-                                this.DbContext.UpdateDbDataCache(dbEntities);
-                            }
-
-                            entities = localEntities.Union(dbEntities).AsQueryable();
-                            var resultQueryExpression =
-                                visitor.PreSelectExpression.ReplaceSource(entities, ReplaceType.OriginSource);
-                            entities = entities.Provider.CreateQuery<T>(resultQueryExpression).AsQueryable();
-                        }
-                        else
-                        {
-                            var dbEntities = dbQuery.AsEnumerable();
-                            dbEntities = this.DbContext.Attach(dbEntities.Except(localEntities));
-                            this.DbContext.UpdateDbDataCache(dbEntities);
-                            entities = dbEntities.AsQueryable();
-                        }
-
-                        if (!skipBatchLoad)
-                        {
-                            entities.BatchLoadLazyQueries(this.BatchLoadConfig);
-                        }
-
-                        if (visitor.PostSelectExpression != default)
-                        {
-                            if (!typeof(TResult).IsAssignableTo<T>())
-                            {
-                                return entities.Provider.Execute<TResult>(
-                                    visitor.ExecuteExpression.ReplaceSource(entities, ReplaceType.OriginSource));
-                            }
-                            else
-                            {
-                                var selectResult = entities.Provider.CreateQuery<TResult>(
-                                    visitor.PostSelectExpression.ReplaceSource(entities, ReplaceType.DirectSource));
-                                if (visitor.ExecuteExpression != default)
-                                {
-                                    result = selectResult.Provider.Execute<TResult>(
-                                        visitor.ExecuteExpression.ReplaceSource(selectResult, ReplaceType.DirectSource));
-                                    //Debug.WriteLine($"CachedDbContextQueryableProvider.Execute {sourceType}=>{resultType} finished, within {sw.ElapsedMilliseconds}ms.");
-                                    return result;
-                                }
-                            }
-
-                        }
-
-                        if (visitor.ExecuteExpression != default)
-                        {
-                            result = entities.Provider.Execute<TResult>(
-                                visitor.ExecuteExpression.ReplaceSource(entities, ReplaceType.OriginSource));
-
-                        }
-                        else
-                        {
-                            result = (TResult)entities;
-                        }
-
-                        //Debug.WriteLine($"CachedDbContextQueryableProvider.Execute {sourceType}=>{resultType} finished, within {sw.ElapsedMilliseconds}ms.");
-                        return result;
-                    }
-
-                    throw new NotSupportedException();
+                    var arguments = terminal.Arguments.Skip(1).Prepend(projection.Expression);
+                    return projection.Provider.Execute<TResult>(terminal.Update(null, arguments));
                 }
 
-                var otherResult = this.InnerProvider.Execute<TResult>(expression);
-                //Debug.WriteLine($"CachedDbContextQueryableProvider.Execute {sourceType}=>{resultType} finished, within {sw.ElapsedMilliseconds}ms.");
-                return otherResult;
+                var result = InnerProvider.Execute<TResult>(expression);
+                if (result is T entity)
+                {
+                    var attached = DbContext.AttachNoTracking(entity);
+                    if (BatchLoadConfig.SubBatchLoadConfigs.Count != 0)
+                        new[] { attached }.AsQueryable().BatchLoadLazyQueries(BatchLoadConfig, false);
+                    return (TResult)(object)attached;
+                }
+                return result;
             }
-            finally
+
+            var parts = expression.ExtractQueryParts<T, TResult>();
+            if (parts.HasGroupBy)
             {
-                //if (sw.ElapsedMilliseconds > 200)
-                //{
-                //Debug.WriteLine($"CachedDbContextQueryableProvider.Execute {sourceType}=>{resultType} takes long, query: {expression}");
-                //}
-            }
-        }
-
-        private static bool ShouldSkipBatchLoadOnExecute<TResult>(
-            Expression expression,
-            QueryPartsExpressionVisitor<T, TResult> visitor)
-        {
-            if (IsScalarCountResult<TResult>())
-            {
-                return true;
+                var result = InnerProvider.Execute<TResult>(expression);
+                return result is T entity ? (TResult)(object)DbContext.AttachNoTracking(entity) : result;
             }
 
-            if (ContainsCountMethod(expression))
-            {
-                return true;
-            }
-
-            if (visitor.ExecuteExpression != default && ContainsCountMethod(visitor.ExecuteExpression))
-            {
-                return true;
-            }
-
-            return false;
-        }
-
-        private static bool IsScalarCountResult<TResult>() =>
-            typeof(TResult) == typeof(int) || typeof(TResult) == typeof(long);
-
-        private static bool IsCountOnlyExecution<TResult>(Expression expression)
-        {
-            if (typeof(TResult) != typeof(int) && typeof(TResult) != typeof(long))
-            {
-                return false;
-            }
-
-            return ContainsCountMethod(expression);
-        }
-
-        private static bool ContainsCountMethod(Expression expression)
-        {
-            switch (expression)
-            {
-                case MethodCallExpression methodCall:
-                    if (methodCall.Method.Name is nameof(Enumerable.Count) or nameof(Enumerable.LongCount) or nameof(Queryable.Count) or nameof(Queryable.LongCount))
-                    {
-                        return true;
-                    }
-
-                    return (methodCall.Object != null && ContainsCountMethod(methodCall.Object)) ||
-                           methodCall.Arguments.Any(ContainsCountMethod);
-                case UnaryExpression unary:
-                    return ContainsCountMethod(unary.Operand);
-                default:
-                    return false;
-            }
+            var terminalCall = parts.ExecuteExpression ?? throw new NotSupportedException();
+            var projected = parts.PostSelectExpression != null;
+            var countOnly = !projected && terminalCall is
+                { Method.Name: Q.Count or Q.LongCount or Q.Any, Arguments.Count: 1 };
+            // Enumeration owns tracking, post-filters and preloading. Resume at the first unexecuted stage.
+            var rows = CreateQuery<T>(parts.PreSelectExpression, countOnly).ToList().AsQueryable();
+            var operation = terminalCall.ReplaceSource(ResumeSource(parts.PreSelectExpression, rows), projected ? ReplaceType.SelectSource : ReplaceType.DirectSource);
+            return rows.Provider.Execute<TResult>(operation);
         }
     }
 }

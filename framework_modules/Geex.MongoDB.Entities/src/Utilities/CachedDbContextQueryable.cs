@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections;
 using System.Collections.Generic;
 using System.Linq;
@@ -81,41 +81,37 @@ namespace MongoDB.Entities.Utilities
                 {
                     return this.InnerProvider.CreateQuery<TSelect>(expression).GetEnumerator();
                 }
-                var localEntities = _dbContext.MemoryDataCache[_rootType].Values.OfType<T>();
-
-                var localIds = localEntities.Select(x => x.Id).ToList();
-
+                var local = _dbContext.MemoryDataCache[_rootType].Values.OfType<T>().ToArray();
+                var source = visitor.PreSelectExpression;
                 IQueryable<T> entities;
-
-                if (localEntities.Any())
+                if (local.Length == 0)
                 {
-                    var dbQuery = this.InnerProvider.CreateQuery<T>(visitor.PreSelectExpression);
-
-                    if (localIds.Count != 0)
-                    {
-                        dbQuery = dbQuery.Where(x => !localIds.Contains(x.Id));
-                    }
-
-                    var dbEntities = dbQuery.ToList();
-                    _dbContext.UpdateDbDataCache(dbEntities);
-                    var attachedDbEntities = _dbContext.Attach(dbEntities);
-
-                    entities = localEntities.Union(attachedDbEntities).AsQueryable();
-                    var resultQueryExpression = visitor.PreSelectExpression.ReplaceSource(entities, ReplaceType.OriginSource);
-                    entities = entities.Provider.CreateQuery<T>(resultQueryExpression);
+                    var rows = InnerProvider.CreateQuery<T>(source).ToList();
+                    _dbContext.UpdateDbDataCache(rows);
+                    entities = _dbContext.Attach(rows).AsQueryable();
                 }
                 else
                 {
-                    var dbEntities = this.InnerProvider.CreateQuery<T>(visitor.PreSelectExpression).ToList();
-                    _dbContext.UpdateDbDataCache(dbEntities);
-                    entities = _dbContext.Attach(dbEntities).AsQueryable();
+                    var ids = local.Select(row => row.Id).ToHashSet();
+                    var (prefix, limit) = QueryWindow.BeforeMerge(source);
+                    var persisted = InnerProvider.CreateQuery<T>(prefix).Where(row => !ids.Contains(row.Id));
+                    if (limit.HasValue) persisted = persisted.Take(limit.Value);
+
+                    var candidates = local.Concat(persisted.ToList()).AsQueryable();
+                    var merged = source.ReplaceSource(candidates, ReplaceType.OriginSource);
+                    var page = candidates.Provider.CreateQuery<T>(merged).ToList();
+                    var fresh = page.Where(row => !ids.Contains(row.Id)).ToList();
+                    _dbContext.UpdateDbDataCache(fresh);
+                    _dbContext.Attach(fresh);
+                    entities = page.AsQueryable();
                 }
 
                 RunBatchLoad(entities);
 
                 if (visitor.PostSelectExpression != null)
                 {
-                    var postSelectExpression = visitor.PostSelectExpression.ReplaceSource(entities, ReplaceType.OriginSource);
+                    var input = CachedDbContextQueryProvider<T>.ResumeSource(source, entities);
+                    var postSelectExpression = visitor.PostSelectExpression.ReplaceSource(input, ReplaceType.SelectSource);
                     var finalResult = entities.Provider.CreateQuery<TSelect>(postSelectExpression);
                     finalResult = PostFilter(finalResult);
                     return finalResult.GetEnumerator();

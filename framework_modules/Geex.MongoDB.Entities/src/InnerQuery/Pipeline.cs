@@ -1280,8 +1280,8 @@ namespace MongoDB.Entities.InnerQuery
                         if (callExp.Arguments.Count != 2)
                             throw new InvalidQueryException($"Only supported overload of string.Compare (and CompareOrdinal) is string.Compare(string, string)");
 
-                        BsonValue exp1 = BuildMongoSelectExpression(callExp.Arguments[0]);
-                        BsonValue exp2 = BuildMongoSelectExpression(callExp.Arguments[1]);
+                        var exp1 = BuildComparisonOperand(callExp.Arguments[0], callExp.Arguments[1]);
+                        var exp2 = BuildComparisonOperand(callExp.Arguments[1], callExp.Arguments[0]);
 
                         return new BsonDocument("$cmp", new BsonArray([exp1, exp2]));
                     }

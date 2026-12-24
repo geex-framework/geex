@@ -5,8 +5,6 @@ import { CommonModule } from "@angular/common";
 import { ControlUIWidget, toBool } from "@delon/form";
 import { DelonFormModule } from "@delon/form";
 import { SFUploadWidgetSchema } from "@delon/form/widgets/upload";
-import { deepGet } from "@delon/util/other";
-import { NzSafeAny } from "ng-zorro-antd/core/types";
 import { NzMessageService } from "ng-zorro-antd/message";
 import { NzModalService } from "ng-zorro-antd/modal";
 import { NzUploadChangeParam, NzUploadFile, NzUploadXHRArgs } from "ng-zorro-antd/upload";
@@ -17,7 +15,7 @@ import { from, Observable, Subscription } from "rxjs";
 
 import { GEEX_I18N, geex } from "@geexcode/geex-angular";
 import { attachBlob } from "@geexcode/geex-extensions-blob-storage";
-import { completedUploads, UploadFiles } from "../../components/upload/blob-upload";
+import { uploadValues, UploadFiles } from "../../components/upload/blob-upload";
 
 export type GeexUploadWidgetSchema = SFUploadWidgetSchema & {
   valueEmitType?: "id" | "file";
@@ -207,12 +205,12 @@ export class GeexUploadWidget extends ControlUIWidget<GeexUploadWidgetSchema> {
     this.ui.change?.(args);
   }
 
-  override reset(value: string | Array<string | NzUploadFile> | null): void {
+  override reset(value: unknown): void {
     if (this.ui.fileList?.length) {
       throw new Error("不支持通过filelist传值, 请根据valueEmitType直接设置formdata为blobObjectId或者file对象");
     }
     const byId = this.ui.valueEmitType === "id";
-    this.files.reset(value, byId, !!this.ui.multiple);
+    this.files.reset(value, byId, !!this.ui.multiple, this.ui);
     if (value == null) {
       this.setValue([]);
     } else if (byId) {
@@ -224,15 +222,8 @@ export class GeexUploadWidget extends ControlUIWidget<GeexUploadWidgetSchema> {
     }
   }
 
-  private _getValue(file: NzUploadFile): NzSafeAny {
-    if (this.ui.valueEmitType == "id") {
-      return file.uid;
-    }
-    return deepGet(file.response, this.ui.resReName, file.response);
-  }
-
   private pureValue(fileList: NzUploadFile[]): any[] {
-    const res = completedUploads(fileList, this.ui.idReName, this.ui.urlReName).map(file => this._getValue(file));
+    const res = uploadValues(fileList, this.ui.valueEmitType === "id", this.ui);
     if (this.schema.transformOut) {
       return this.schema.transformOut(res);
     }

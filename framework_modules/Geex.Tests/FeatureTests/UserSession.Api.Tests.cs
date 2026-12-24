@@ -60,6 +60,7 @@ public class UserSessionApiTests : TestsBase
             mutation($userIdentifier: String!, $password: String!) {
                 authenticate(request: { userIdentifier: $userIdentifier, password: $password }) {
                     token
+                    name
                     userId
                     lastUpdatedOn
                     loginProvider
@@ -70,6 +71,7 @@ public class UserSessionApiTests : TestsBase
 
         var session = responseData["data"]!["authenticate"]!;
         ((string)session["token"]!).ShouldNotBeNullOrEmpty();
+        ((string)session["name"]!).ShouldBe(username);
         ((string)session["loginProvider"]!).ShouldBe(nameof(LoginProviderEnum.Local));
         session["lastUpdatedOn"]!.GetValue<DateTimeOffset>().ShouldBeGreaterThan(DateTimeOffset.MinValue);
     }

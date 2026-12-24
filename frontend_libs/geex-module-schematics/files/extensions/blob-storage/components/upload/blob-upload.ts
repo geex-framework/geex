@@ -65,10 +65,15 @@ export class UploadFiles {
     }
   }
 
-  reset(value: string | Array<string | NzUploadFile> | null | undefined, byId: boolean, multiple: boolean): void {
+  reset(value: unknown, byId: boolean, multiple: boolean, paths: UploadPaths = {}): void {
     const revision = ++this.revision;
-    if (!byId || !value) {
-      this.list = (value || []) as NzUploadFile[];
+    if (value == null || value === "") {
+      this.list = [];
+      return;
+    }
+    if (!byId) {
+      const models = Array.isArray(value) ? value : [value];
+      this.list = models.map(model => restoreUpload(model, paths));
       return;
     }
 
@@ -93,13 +98,39 @@ export class UploadFiles {
   }
 }
 
+type UploadPaths = {
+  idReName?: string;
+  urlReName?: string;
+  resReName?: string | string[];
+};
+
+function restoreUpload(model: any, paths: UploadPaths): NzUploadFile {
+  if (model?.uid && model.status && model.response != null) return model;
+  // The stored value already represents the selected response subtree.
+  const path = paths.resReName;
+  const keys = Array.isArray(path) ? path : path?.split(".").filter(Boolean) ?? [];
+  const response = keys.reduceRight((value, key) => ({ [key]: value }), model);
+  const id = deepGet(response, paths.idReName ?? "id") ?? deepGet(model, paths.idReName ?? "id")
+    ?? model?.id ?? model?.uid ?? (typeof model === "string" ? model : undefined);
+  const url = deepGet(response, paths.urlReName ?? "url") ?? deepGet(model, paths.urlReName ?? "url") ?? model?.url;
+  const name = model?.fileName ?? model?.name ?? id ?? url;
+  return { uid: id, name, url, size: model?.fileSize ?? model?.size, status: "done", response };
+}
+
+export function uploadValues(files: NzUploadFile[], byId: boolean, paths: UploadPaths): any[] {
+  return completedUploads(files, paths.idReName ?? "id", paths.urlReName).map(file => {
+    if (byId) return file.uid;
+    return paths.resReName ? deepGet(file.response, paths.resReName, file.response) : file.response;
+  });
+}
+
 export function completedUploads(files: NzUploadFile[], idPath: string, urlPath?: string): NzUploadFile[] {
   const completed = files.filter(file => file.status === "done");
   for (const file of completed) {
-    if (!file.response || file.url) continue;
+    if (!file.response) continue;
     const url = deepGet(file.response, urlPath);
     const id = deepGet(file.response, idPath);
-    if (typeof url === "string" && url) file.url = url;
+    if (!file.url && typeof url === "string" && url) file.url = url;
     if (typeof id === "string" && id) file.id = file.uid = id;
   }
   return completed;

@@ -128,27 +128,34 @@ function configGeex(injector, overrides = {}, contributions = []) {
             }
         }
         Object.assign(modules, overrides);
-        let _initPromise = null;
+        let pending;
+        let initialized = new Map();
         modules.init ??= (force = false) => {
-            if (force) {
-                _initPromise = null;
-            }
-            if (!_initPromise) {
-                _initPromise = (async () => {
-                    const entries = Object.entries(modules).filter(([key]) => key !== "init");
-                    return Object.fromEntries(await Promise.all(entries.map(async ([key, mod]) => {
-                        const maybeInit = mod.init;
-                        try {
-                            return [key, await maybeInit(force)];
-                        }
-                        catch (err) {
-                            console.error(err);
-                            return [key, null];
-                        }
-                    })));
-                })();
-            }
-            return _initPromise;
+            if (!force && pending)
+                return pending;
+            if (force)
+                initialized = new Map();
+            const completed = initialized;
+            const entries = Object.entries(moduleRecord).filter(([key]) => key !== "init");
+            const attempt = Promise.all(entries.map(async ([key, mod]) => {
+                if (completed.has(key))
+                    return [key, completed.get(key)];
+                try {
+                    const value = await mod.init(force);
+                    completed.set(key, value);
+                    return [key, value];
+                }
+                catch (err) {
+                    console.error(err);
+                    return [key, null];
+                }
+            })).then(values => {
+                if (pending === attempt && completed.size !== entries.length)
+                    pending = undefined;
+                return Object.fromEntries(values);
+            });
+            pending = attempt;
+            return attempt;
         };
         geex = modules;
     });
@@ -3422,7 +3429,9 @@ class RoutedListComponent extends RoutedComponent {
         })) {
             this.selection.reject(targets);
             await this.rejectPage(rows);
+            return;
         }
+        await this.applyPage(params, page, sourceUrl, true);
     }
     /** Recover the rejected snapshot directly. A navigation result cannot confirm that a guarded list was read. */
     rejectPage(rows) {
@@ -3484,7 +3493,7 @@ class RoutedListComponent extends RoutedComponent {
         }
         await this.applyPage(params, page, sourceUrl);
     }
-    async applyPage(params, page, sourceUrl) {
+    async applyPage(params, page, sourceUrl, preserveSnapshot = false) {
         if (params !== this.params() || sourceUrl !== this.loadedUrl)
             return;
         const { pi = 1, ps } = params;
@@ -3500,7 +3509,8 @@ class RoutedListComponent extends RoutedComponent {
                 return;
             }
         }
-        await this.setPage(params, page);
+        if (!preserveSnapshot)
+            await this.setPage(params, page);
     }
     async setPage(params, page) {
         if (params !== this.params())

@@ -15,35 +15,47 @@ public class PaymentTimeoutJob(IServiceProvider sp, string cronExp) : CronJob<Pa
     public override async Task Run(IServiceProvider serviceProvider, CancellationToken stoppingToken)
     {
         var logger = serviceProvider.GetRequiredService<ILogger<PaymentTimeoutJob>>();
-        using var scope = serviceProvider.CreateScope();
-        var discovery = scope.ServiceProvider.GetRequiredService<IUnitOfWork>();
         var now = DateTimeOffset.UtcNow;
-        // 只在发现待处理单号时跨租户. 渠道配置和状态推进必须使用原交易的租户和独立事务.
-        List<(string Tenant, string ClientSn)> expired;
-        using (discovery.As<GeexDbContext>().DisableAllDataFilters())
-            expired = discovery.Query<Payment>()
-                .Where(x => (x.Status == PaymentStatusEnum.Pending || x.Status == PaymentStatusEnum.Paying)
-                    && x.ExpireAt <= now)
-                .Select(x => new { x.TenantCode, x.ClientSn })
-                .AsEnumerable()
-                .Select(x => (x.TenantCode, x.ClientSn)).ToList();
-
-        foreach (var (tenant, clientSn) in expired)
+        const int batchSize = 200;
+        string? after = null;
+        while (true)
         {
             stoppingToken.ThrowIfCancellationRequested();
-            try
+            List<Candidate> batch;
+            // 跨租户范围只用于发现. 已处理记录可能退出结果集, 用稳定的主键继续读取.
+            using (var scope = serviceProvider.CreateScope())
             {
-                using var paymentScope = serviceProvider.CreateScope();
-                var services = paymentScope.ServiceProvider;
-                using var current = services.GetRequiredService<ICurrentTenant>().Change(tenant);
-                var handler = services.GetRequiredService<PaymentHandler>();
-                await handler.ResolveExpired(clientSn, stoppingToken);
-                await handler.Uow.SaveChanges(stoppingToken);
+                var discovery = scope.ServiceProvider.GetRequiredService<IUnitOfWork>();
+                using var filters = discovery.As<GeexDbContext>().DisableAllDataFilters();
+                var query = discovery.Query<Payment>().AsNoTracking()
+                    .Where(x => (x.Status == PaymentStatusEnum.Pending || x.Status == PaymentStatusEnum.Paying) && x.ExpireAt <= now);
+                if (after != null) query = query.Where(x => string.CompareOrdinal(x.Id, after) > 0);
+                batch = query.OrderBy(x => x.Id).Take(batchSize)
+                    .Select(x => new Candidate(x.Id, x.TenantCode, x.ClientSn)).ToList();
             }
-            catch (Exception error) when (!stoppingToken.IsCancellationRequested)
+
+            foreach (var (_, tenant, clientSn) in batch)
             {
-                logger.LogWarning(error, "无法确认到期支付 {ClientSn} 的渠道结果, 请核实原交易.", clientSn);
+                stoppingToken.ThrowIfCancellationRequested();
+                try
+                {
+                    using var paymentScope = serviceProvider.CreateScope();
+                    var services = paymentScope.ServiceProvider;
+                    using var current = services.GetRequiredService<ICurrentTenant>().Change(tenant);
+                    var handler = services.GetRequiredService<PaymentHandler>();
+                    await handler.ResolveExpired(clientSn, stoppingToken);
+                    await handler.Uow.SaveChanges(stoppingToken);
+                }
+                catch (Exception error) when (!stoppingToken.IsCancellationRequested)
+                {
+                    logger.LogWarning(error, "无法确认到期支付 {ClientSn} 的渠道结果, 请核实原交易.", clientSn);
+                }
             }
+
+            if (batch.Count < batchSize) return;
+            after = batch[^1].Id;
         }
     }
+
+    private sealed record Candidate(string Id, string? Tenant, string ClientSn);
 }

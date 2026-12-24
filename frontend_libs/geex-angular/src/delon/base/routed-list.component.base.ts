@@ -116,7 +116,9 @@ export abstract class RoutedListComponent<
     })) {
       this.selection.reject(targets);
       await this.rejectPage(rows);
+      return;
     }
+    await this.applyPage(params, page, sourceUrl, true);
   }
 
   /** Recover the rejected snapshot directly. A navigation result cannot confirm that a guarded list was read. */
@@ -186,7 +188,7 @@ export abstract class RoutedListComponent<
     await this.applyPage(params, page, sourceUrl);
   }
 
-  private async applyPage(params: TParams, page: GeexListPage<TDto> & { totalCount: number }, sourceUrl: string | undefined): Promise<void> {
+  private async applyPage(params: TParams, page: GeexListPage<TDto> & { totalCount: number }, sourceUrl: string | undefined, preserveSnapshot = false): Promise<void> {
     if (params !== this.params() || sourceUrl !== this.loadedUrl) return;
     const { pi = 1, ps } = params;
     if (ps && ps > 0) {
@@ -201,7 +203,7 @@ export abstract class RoutedListComponent<
         return;
       }
     }
-    await this.setPage(params, page);
+    if (!preserveSnapshot) await this.setPage(params, page);
   }
 
   protected async setPage(params: TParams, page: GeexListPage<TDto>): Promise<void> {

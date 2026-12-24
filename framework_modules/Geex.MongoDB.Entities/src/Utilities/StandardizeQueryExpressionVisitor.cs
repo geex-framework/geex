@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Linq;
 using System.Linq.Expressions;
 
@@ -15,6 +15,8 @@ public class StandardizeQueryExpressionVisitor : ExpressionVisitor
 
             switch (node.Method.Name)
             {
+                case Q.Skip when predicate is ConstantExpression { Value: int count } && count <= 0:
+                    return source;
                 case "Count":
                 case "LongCount":
                     if (predicate != null)

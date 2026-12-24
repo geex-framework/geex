@@ -1039,6 +1039,10 @@ function uploadCases(host, root, platform = false) {
     }
     return {
       emitted, errors, lookups, destroy,
+      fileMode(paths = {}) {
+        if (widget) upload.formProperty = { updateValueAndValidity() {} };
+        Object.assign(widget ? upload.ui : upload, { valueEmitType: "file", ...paths });
+      },
       ids: () => Array.from(upload.fileList, file => file.uid),
       reset: value => widget ? upload.reset(value) : upload.writeValue(value),
       async load(index, ...ids) {
@@ -1098,6 +1102,25 @@ function uploadCases(host, root, platform = false) {
 
   for (const widget of [true, false]) {
     const label = host + " upload " + (widget ? "widget" : "accessor");
+    test(label + " retains saved responses across rehydration, a removal veto and append", async () => {
+      const control = fixture(widget, true);
+      control.fileMode();
+      control.start("first")();
+      const saved = JSON.parse(JSON.stringify(control.emitted.at(-1)));
+      control.reset(saved);
+      await control.remove("first", () => false);
+      control.start("second")();
+      assert.deepEqual(control.ids(), ["first", "second"]);
+      assert.deepEqual(control.emitted.at(-1), [...saved, { id: "second", url: "/second" }]);
+    });
+
+    test(label + " restores a scalar response subtree with a configured identifier", () => {
+      const control = fixture(widget);
+      control.fileMode({ resReName: "data", idReName: "data.key", urlReName: "data.href" });
+      control.reset({ key: "stored", fileName: "a.txt", href: "/a" });
+      assert.deepEqual(control.ids(), ["stored"]);
+    });
+
     test(label + " discards out-of-order lookups and clears the previous selection", async () => {
       const control = fixture(widget);
       control.reset("old");
@@ -4325,6 +4348,28 @@ test("Anonymous tenant startup requests only the public tenant fields and checks
   assert.equal(field.name.value, "checkTenant");
   assert.deepEqual(field.selectionSet.selections.map(node => node.name.value).sort(), ["code", "isEnabled", "name"]);
   assert.equal(await module.loadTenantData("other"), null);
+});
+
+test("Geex retries only incomplete modules and shares concurrent attempts", async () => {
+  let reads = 0;
+  let other = 0;
+  const core = loadEditor(path.join(libs, "geex-angular/src/geex.ts"), {
+    InjectionToken: class {}, runInInjectionContext: (_, fn) => fn(),
+    createUiModule: () => ({ init: async () => ++other }),
+  });
+  core.configGeex({}, { settings: { init: async () => {
+    if (++reads === 1) throw new Error("offline");
+    return "ready";
+  } } });
+  assert.equal((await core.geex.init()).settings, null);
+  const [one, two] = await Promise.all([core.geex.init(), core.geex.init()]);
+  assert.equal(one.settings, "ready");
+  assert.equal(one, two);
+  assert.equal(other, 1);
+  assert.equal(reads, 2);
+  await core.geex.init(true);
+  assert.equal(other, 2);
+  assert.equal(reads, 3);
 });
 
 test("Settings wait for authentication, ignore stale refreshes and retry after a failed update", async () => {

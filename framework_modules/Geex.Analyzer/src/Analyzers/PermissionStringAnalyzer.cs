@@ -98,14 +98,18 @@ namespace Geex.Analyzer.Analyzers
             if (!IsPermission(context.SemanticModel.GetDeclaredSymbol(property, context.CancellationToken)?.ContainingType))
                 return;
 
-            var value = property.Initializer?.Value ?? property.ExpressionBody?.Expression ??
-                property.AccessorList?.Accessors.FirstOrDefault(a => a.IsKind(SyntaxKind.GetAccessorDeclaration))?.ExpressionBody?.Expression;
+            var getter = property.AccessorList?.Accessors.FirstOrDefault(a => a.IsKind(SyntaxKind.GetAccessorDeclaration));
+            var value = property.Initializer?.Value ?? property.ExpressionBody?.Expression ?? getter?.ExpressionBody?.Expression;
+            if (value == null && getter?.Body is { Statements.Count: 1 } body && body.Statements[0] is ReturnStatementSyntax statement)
+                value = statement.Expression;
             AnalyzeCreation(context, value, declarations);
         }
 
         private static void AnalyzeCreation(SyntaxNodeAnalysisContext context, ExpressionSyntax? expression,
             ConcurrentQueue<IObjectCreationOperation> declarations)
         {
+            while (expression is ParenthesizedExpressionSyntax group)
+                expression = group.Expression;
             if (expression is BaseObjectCreationExpressionSyntax &&
                 context.SemanticModel.GetOperation(expression, context.CancellationToken) is IObjectCreationOperation
                     { Constructor: { } constructor } creation && IsPermission(constructor.ContainingType))

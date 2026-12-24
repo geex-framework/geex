@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Linq;
 using System.Linq.Expressions;
 
@@ -20,6 +21,45 @@ internal static class QueryWindow
 
         if (FromEmptySource(call.Arguments[0]) is not { } source) return null;
         return (source.Provider, WithSource(call, source.Expression));
+    }
+
+    // A tracked row can enter or leave the page. Exclude tracked IDs before bounding
+    // the database prefix, and apply the actual offset only to the combined sequence.
+    internal static (Expression Prefix, int? Limit) BeforeMerge(Expression source)
+    {
+        var stages = new Stack<MethodCallExpression>();
+        for (var stage = source; stage is MethodCallExpression call && call.Method.DeclaringType == typeof(Queryable); stage = call.Arguments[0])
+            stages.Push(call);
+
+        Expression? prefix = null;
+        long skipped = 0;
+        foreach (var stage in stages)
+        {
+            if (stage.Method.Name is not (Q.Skip or Q.Take))
+            {
+                if (prefix != null) break;
+                continue;
+            }
+            prefix ??= stage.Arguments[0];
+            if (stage.Arguments[1] is not ConstantExpression { Value: int count }) break;
+            if (stage.Method.Name == Q.Take)
+                return (prefix, skipped + count <= int.MaxValue ? (int)(skipped + count) : null);
+            skipped += count;
+        }
+        return (prefix ?? source, null);
+    }
+
+    internal static Expression PrepareTerminal(Expression expression)
+    {
+        expression = PushBeforeProjection(expression);
+        while (expression is MethodCallExpression
+               { Method.Name: Q.Count or Q.LongCount or Q.Any, Arguments: [MethodCallExpression { Method.Name: Q.Select } select] } terminal
+               && terminal.Method.DeclaringType == typeof(Queryable) && select.Method.DeclaringType == typeof(Queryable))
+        {
+            expression = Expression.Call(typeof(Queryable), terminal.Method.Name,
+                [select.Method.GetGenericArguments()[0]], select.Arguments[0]);
+        }
+        return expression;
     }
 
     internal static Expression PushBeforeProjection(Expression expression)

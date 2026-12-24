@@ -3,7 +3,6 @@
 import { Component, ContentChild, forwardRef, inject, Input } from "@angular/core";
 import { CommonModule } from "@angular/common";
 import { ControlValueAccessor, NG_VALUE_ACCESSOR } from "@angular/forms";
-import * as _ from "lodash-es";
 import { NzMessageService } from "ng-zorro-antd/message";
 import { NzModalService } from "ng-zorro-antd/modal";
 import {
@@ -20,7 +19,7 @@ import { from, Observable, Subscription } from "rxjs";
 
 import { GEEX_I18N, geex } from "@geexcode/geex-angular";
 import { attachBlob } from "@geexcode/geex-extensions-blob-storage";
-import { completedUploads, UploadFiles } from "./blob-upload";
+import { uploadValues, UploadFiles } from "./blob-upload";
 
 @Component({
   selector: "geex-upload",
@@ -87,8 +86,8 @@ export class GeexUploadComponent implements ControlValueAccessor {
   onChange = (_: any) => {};
   onTouched = () => {};
 
-  writeValue(obj: any): void {
-    this.files.reset(obj, this.valueEmitType === "id", this.nzMultiple);
+  writeValue(obj: unknown): void {
+    this.files.reset(obj, this.valueEmitType === "id", this.nzMultiple, this);
   }
 
   registerOnChange(fn: any): void {
@@ -110,16 +109,9 @@ export class GeexUploadComponent implements ControlValueAccessor {
     }
   }
 
-  private pureValue(fileList: NzUploadFile[]): any[] {
-    const res = completedUploads(fileList, this.idReName, this.urlReName).map(file => this._getValue(file));
-    return this.nzMultiple ? res : res[0];
-  }
-
-  private _getValue(file: NzUploadFile): any {
-    if (this.valueEmitType === "id") {
-      return file.uid;
-    }
-    return _.get(file.response, this.resReName, file.response);
+  private pureValue(fileList: NzUploadFile[]): unknown {
+    const values = uploadValues(fileList, this.valueEmitType === "id", this);
+    return this.nzMultiple ? values : values[0];
   }
 
   handleRemove = (file: NzUploadFile): Observable<boolean> =>

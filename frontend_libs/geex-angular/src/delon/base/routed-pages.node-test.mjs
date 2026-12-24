@@ -1938,6 +1938,24 @@ it("one review owns the draft, a deferred decision does not grant a write and ex
   assert.equal(revision, "two");
 });
 
+it("corrects the last page without discarding a selection whose revision still matches", async () => {
+  const list = page("list");
+  const row = { id: "11", revision: "v1" };
+  list.params = signal({ pi: 2, ps: 10 });
+  list.router = { url: "/list?pi=2" };
+  list.loadedUrl = list.router.url;
+  await list.setPage(list.params(), { items: [row], totalCount: 11 });
+  list.selection.check([row], [row]);
+  list.mutation = { pending: () => false, confirmRefresh: () => assert.fail() };
+  list.loadPage = async () => ({ items: [], totalCount: 10 });
+  list.loadSelectedPage = async () => ({ items: [{ ...row }], totalCount: 1 });
+  const pages = [];
+  list.navigateWithParams = async params => pages.push(params.pi);
+  await list.checkDataChange();
+  assert.deepEqual(pages, [1]);
+  assert.deepEqual([...list.selection.rows()], [row]);
+});
+
 it("clean edits and selected lists reread unrelated events without prompting or replacing reviewed rows", async () => {
   const list = page("list");
   const a = { id: "a", revision: "a1" };

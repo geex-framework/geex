@@ -22,6 +22,11 @@ namespace Geex.Analyzer.TestCode.AutoBatchLoadTests.AutoBatchLoadDependsOnTests
         public string LinesLabel => nameof(Lines);
         public string FirstPositionLabel => nameof(FirstLine.Position);
 
+        public OrderedDocument Sibling { get; set; }
+        public int SiblingCount => Sibling.Lines.Count();
+        private int Count => Lines.Count();
+        public bool HasLines => Count > 0;
+
         public OrderedLine FirstLine => Lines.FirstOrDefault();
 
         public IQueryable<OrderedLine> Visible => Lines.Where(line => line.Position > 0);

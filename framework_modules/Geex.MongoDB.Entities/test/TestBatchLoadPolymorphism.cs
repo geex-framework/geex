@@ -464,6 +464,20 @@ public class TestBatchLoadPolymorphism
     }
 
     [TestMethod]
+    public async Task ordinal_cursor_compares_stored_ids_and_plain_strings_in_their_mapped_types()
+    {
+        await using var fixture = await Fixture.CreateAsync();
+        var query = fixture.Context.Query<PolyRoot>().AsNoTracking();
+        var ids = query.OrderBy(x => x.Id).Select(x => x.Id).ToArray();
+        var after = ids[1];
+
+        query.Where(x => string.CompareOrdinal(x.Id, after) > 0).OrderBy(x => x.Id)
+            .Take(2).Select(x => x.Id).ToArray().ShouldBe(ids.Skip(2).Take(2).ToArray());
+        query.Where(x => string.CompareOrdinal("b1", x.Key) > 0).OrderBy(x => x.Key)
+            .Select(x => x.Key).ToArray().ShouldBe(new[] { "a1", "a2" });
+    }
+
+    [TestMethod]
     public async Task no_tracking_batch_keeps_composed_projections_and_paging_in_order()
     {
         await using var fixture = await Fixture.CreateAsync();
@@ -695,6 +709,53 @@ public class TestBatchLoadPolymorphism
         new[] { root }.AsQueryable().BatchLoadLazyQueries(config);
 
         lazy.Source.Cast<PolyChild>().Select(child => child.Key).ShouldBe(new[] { "a-child" });
+    }
+
+    [TestMethod]
+    public async Task tracking_window_applies_once_after_merging_overrides()
+    {
+        await using var fixture = await Fixture.CreateAsync();
+        var db = fixture.Context;
+        var roots = db.Query<IPolyRoot>();
+        var later = roots.Single(x => x.Key == "b2");
+        var page = roots.OrderBy(x => x.Key).Skip(1).Take(2);
+        for (var read = 0; read < 2; read++)
+        {
+            page.ToList().Select(x => x.Key).ShouldBe(new[] { "a2", "b1" });
+            page.Select(x => x.Key).ToList().ShouldBe(new[] { "a2", "b1" });
+            page.Count().ShouldBe(2);
+            page.First().Key.ShouldBe("a2");
+        }
+
+        ((PolyRoot)later).Key = "a0";
+        page.Select(x => x.Key).ToList().ShouldBe(new[] { "a1", "a2" });
+        roots.OrderBy(x => x.Key).Skip(-1).First().ShouldBeSameAs(later);
+        roots.AsNoTracking().OrderBy(x => x.Key).Skip(-1).First().Key.ShouldBe("a1");
+    }
+
+    [TestMethod]
+    public async Task tracking_window_aggregates_keep_required_navigation_batches()
+    {
+        await using var fixture = await Fixture.CreateAsync();
+        var rows = fixture.Context.Query<IPolyRoot>().OrderBy(x => x.Key).BatchLoad(x => x.Common);
+        rows.Select(x => x.Common.Single().Key).Count(x => x == "b2-common").ShouldBe(1);
+        QueryCount<PolyChild>().ShouldBe(3);
+        rows.Sum(x => x.Common.Count()).ShouldBe(6);
+        QueryCount<PolyChild>().ShouldBeLessThanOrEqualTo(6);
+    }
+
+    [TestMethod]
+    public async Task projected_count_moves_only_cardinality_preserving_windows()
+    {
+        await using var fixture = await Fixture.CreateAsync();
+        var keys = fixture.Context.Query<IPolyRoot>().AsNoTracking()
+            .OrderBy(x => x.Key).BatchLoad(x => x.Common).Select(x => x.Common.Single().Key);
+        keys.Skip(-1).Take(1).Count().ShouldBe(1);
+        keys.Skip(1).Take(2).LongCount().ShouldBe(2);
+        keys.Skip(1).Take(1).Any().ShouldBeTrue();
+        QueryCount<PolyChild>().ShouldBe(0);
+        keys.Skip(1).Take(1).Count(x => x == "a2-common").ShouldBe(1);
+        QueryCount<PolyChild>().ShouldBe(1);
     }
 
     private static long QueryCount<T>() => DB.GetProfilerLogs().AsQueryable()

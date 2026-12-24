@@ -9,6 +9,7 @@ using System.Threading;
 using System.Threading.Tasks;
 
 using Geex.Extensions.Authentication.Core.Utils;
+using Geex.Gql.Attributes;
 using Geex.MultiTenant;
 
 using Geex.Storage;
@@ -54,6 +55,7 @@ public partial class UserSession : Entity<UserSession>
     [JsonInclude, global::MongoDB.Bson.Serialization.Attributes.BsonIgnore, HotChocolate.GraphQLIgnore]
     public DateTimeOffset ClaimsUserModifiedOn { get; private set; }
     [JsonIgnore]
+    [AutoBatchLoadDependsOn(nameof(User))]
     public string Name => User.Value?.Username ?? string.Empty;
 
     [HotChocolate.GraphQLIgnore, JsonIgnore]
