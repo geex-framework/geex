@@ -5,7 +5,7 @@ interface EditRecovery<T> {
   confirm(): Promise<boolean>;
   review?(value: NonNullable<T>): Promise<"keep" | "refresh" | "overwrite">;
   read(): Promise<T | null | undefined>;
-  apply(value: NonNullable<T>, overwrite: boolean): void;
+  apply(value: NonNullable<T>, overwrite: boolean): void | Promise<void>;
 }
 
 /** The failed baseline belongs to one editor instance, not to every mutation on the page. */
@@ -39,7 +39,7 @@ export class GeexEditConflict {
         if (value == null || !current()) return;
         const decision = action.review ? await action.review(value) : "refresh";
         if (decision === "keep" || !current()) return;
-        action.apply(value, decision === "overwrite");
+        await action.apply(value, decision === "overwrite");
         if (this.rejected() === pending) this.reset();
       },
     };

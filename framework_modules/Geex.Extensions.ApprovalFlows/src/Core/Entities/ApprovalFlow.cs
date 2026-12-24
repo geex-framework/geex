@@ -2,6 +2,8 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Reflection;
+using System.Security.Cryptography;
+using System.Text.Json;
 using System.Threading.Tasks;
 using Geex.Extensions.ApprovalFlows.Events;
 using Geex.Extensions.ApprovalFlows.Requests;
@@ -13,6 +15,7 @@ using Geex.MultiTenant;
 using Geex.Storage;
 using Geex.Gql.Attributes;
 using Microsoft.Extensions.DependencyInjection;
+using MongoDB.Bson.Serialization.Attributes;
 using MongoDB.Driver;
 using MongoDB.Entities;
 using MongoDB.Entities.Exceptions;
@@ -46,7 +49,7 @@ public partial class ApprovalFlow : Entity<ApprovalFlow>, ITenantFilteredEntity,
         }
 
         var nodes = string.IsNullOrWhiteSpace(data.TemplateId)
-            ? inputs.Select(input => new ApprovalFlowNode(input)).ToList()
+            ? inputs.Select((input, index) => new ApprovalFlowNode(input, index)).ToList()
             : SnapshotTemplate(ApprovalFlowTemplate.RequireVisible(uow, data.TemplateId), inputs, data.TemplateRevision);
         Initialize(uow, nodes, data.FormValues, data.Organization);
     }
@@ -130,6 +133,46 @@ public partial class ApprovalFlow : Entity<ApprovalFlow>, ITenantFilteredEntity,
         var id = work.GetCurrentUser()?.UserId;
         if (string.IsNullOrWhiteSpace(id)) throw new UserFriendlyException("请登录当前租户的账号后发起审批.");
         return id;
+    }
+
+    // 一次发起绑定最初输入, 后续编辑流程或更新模板不改变重试的判断依据.
+    [BsonElement, BsonIgnoreIfNull] private string? StartRequestNo { get; set; }
+    [BsonElement, BsonIgnoreIfNull] private string? StartRequestHash { get; set; }
+
+    internal static async Task<ApprovalFlow> StartStandaloneAsync(IUnitOfWork work, CreateApprovalFlowRequest request)
+    {
+        var creator = RequireCreator(work);
+        var tenant = work.ServiceProvider.GetRequiredService<ICurrentTenant>().Code;
+        if (!Guid.TryParseExact(request.RequestNo, "D", out var id) || id == Guid.Empty)
+            throw new UserFriendlyException("独立审批需要有效的发起请求号, 请更新客户端后重新发起.");
+        var number = id.ToString("D");
+        var hash = Convert.ToHexString(SHA256.HashData(JsonSerializer.SerializeToUtf8Bytes(request with
+        {
+            RequestNo = number,
+            FormValues = request.FormValues.OrderBy(value => value.Key, StringComparer.Ordinal).ToList()
+        })));
+
+        // 同一 GraphQL 操作中的前一个字段可能还未提交. 已提交的流程始终按当前可见范围读取.
+        var context = work.DbContext;
+        var existing = context.MemoryDataCache[typeof(ApprovalFlow)].Values.OfType<ApprovalFlow>()
+            .SingleOrDefault(x => x.StartRequestNo == number && x.CreatorUserId == creator && x.TenantCode == tenant
+                && context.DbDataCache.Get<ApprovalFlow>(x.Id) == null)
+            ?? work.Query<ApprovalFlow>().InTenant(tenant).SingleOrDefault(x =>
+                x.CreatorUserId == creator && x.StartRequestNo == number);
+        if (existing != null)
+        {
+            if (existing.StartRequestHash != hash)
+                throw new UserFriendlyException("该请求号已用于不同内容的申请, 请核对已发起的审批. 如需另行申请, 请重新打开发起窗口.");
+            return existing;
+        }
+
+        if (!context.SupportTransaction) throw new UserFriendlyException("独立审批需要数据库事务支持.");
+        context.RequireDomainEventSuccess = true;
+        var flow = work.Create(request);
+        flow.StartRequestNo = number;
+        flow.StartRequestHash = hash;
+        await flow.Start();
+        return flow;
     }
 
     public async Task Start()
@@ -432,8 +475,11 @@ public partial class ApprovalFlow : Entity<ApprovalFlow>, ITenantFilteredEntity,
         if (request.Nodes.Count != nodes.Count || request.Nodes.Select(x => x.Id).Distinct().Count() != nodes.Count
             || nodes.Any(node => !request.Nodes.Any(x => x.Id == node.Id && x.Index == node.Index)))
             throw new UserFriendlyException("流程实例的节点结构已确定, 请保持节点及顺序.");
-        if (request.Nodes.Any(x => string.IsNullOrWhiteSpace(x.AuditUserId) || string.IsNullOrWhiteSpace(x.Name)))
-            throw new UserFriendlyException("请确定各节点审批人.");
+        foreach (var node in request.Nodes)
+        {
+            ApprovalFlowNode.RequireName(node.Name, node.Index!.Value);
+            ApprovalFlowNode.RequireApprover(node.AuditUserId);
+        }
         ApprovalFormValidation.Users(Uow, request.Nodes.Select(x => x.AuditUserId).Concat(request.Nodes.SelectMany(x => x.CarbonCopyUserIds ?? [])), OrgCode);
         if ((request.AssociatedEntityType != null && request.AssociatedEntityType != AssociatedEntityType)
             || (request.AssociatedEntityId != null && request.AssociatedEntityId != AssociatedEntityId))

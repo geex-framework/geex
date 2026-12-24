@@ -153,11 +153,24 @@ await node.Approve(new ApproveApprovalFlowNodeRequest
 
 升级时, 直接调用 `ApprovalFlow.Touch()` 的 .NET 扩展需要重新编译. 若修改的是流程自身字段, 删除该调用即可. 若只修改关联记录或写日志且需要使旧流程版本失效, 引入 `MongoDB.Entities` 并对已跟踪的流程调用 `flow.MarkRevisionChanged()`.
 
+### 独立审批的发起与重试
+
+通过 GraphQL 独立发起时, 调用方应为一次申请生成一个带连字符的非空 UUID, 例如在首次提交时调用 `crypto.randomUUID()`. 将它放入 `createApprovalFlow` 的 `request.requestNo`. 同一向导内的重试沿用原号和原输入. 当经办人另开向导发起新申请时, 客户端应生成新号. 关闭或重载页面会结束本次向导, 若此前未收到回执, 请先在已发起列表核对结果.
+
+- 当发起人使用同号同参重试时, 服务端应在当前租户/发起人及可见范围内返回原流程. 匹配依据是首次提交的内容. 以后修改模板或办理流程不影响识别. 新申请仍校验所选模板的版本.
+- 若已受理的同号请求携带不同内容, 则服务端应拒绝提交. 先查看已发起的申请, 确定还需要另一份申请后再另开发起窗口.
+- 若两次同号请求同时进入保存, 则数据库应只提交一份流程及其节点和日志. 遇到冲突先核对结果, 继续核实时使用原号和原内容.
+- 关联审批仍使用关联对象和前序流程确定提交目标. 直接使用 C# 的 `uow.Create(request)` / `Start()` 每次都创建新实例. 需要独立发起重试语义的外部调用请走上述 GraphQL 入口.
+
+升级时应同步生成客户端并切换两套向导. 缺少有效请求号的独立发起会收到校验错误. MongoDB 须支持事务. [流程索引](src/Core/Entities/ApprovalFlow.Convention.cs)只约束带 `StartRequestNo` 的文档, 键为租户/发起人/请求号. 首次请求的摘要与流程保存在同一文档. 存量流程无需补号, 也无法据此匹配升级前的回执.
+
 ### 创建流程实例
 
 在 V11 升级创建/编辑模板和直接发起审批的调用时, 将 `OrgCode` 输入替换为 `Organization = new OrganizationReference(org.Id, org.Code)`. GraphQL 传 `organization: { id, code }`. 取值来自选择时的同一条组织记录. 若编码已指向其他组织, 则用户应刷新并重新选择. 流程和模板仍按 `OrgCode` 存储和查询. 套用指定组织的模板时, 传入 `TemplateId` 和 `TemplateRevision`, 组织由模板提供. 关联业务实体的范围按 `ResolveOrgCode` 确定.
 
 内置 `StartApprovalFlowService` 接收 `entityRevision` 和 `readEntity`, 用于关联业务实体的版本检查和冲突重读. 向导用 `registerModalForm` 保护当前步骤和已填写步骤. 当用户返回时, 向导应先确认是否放弃未保存的输入. 当用户选择继续编辑时, 向导应保留当前步骤和已填内容. 在创建请求尚未完成期间, 向导应阻止离开. 由审批事项列表发起时, 列表在成功向导关闭后刷新一次.
+
+模板描述和节点角色用于展示. 当 C# 创建或编辑模板时, [模板与节点](src/Core/Entities/ApprovalFlowTemplate.cs)应将未提供的描述及角色保存为空串. 若历史文档缺少这些字段或字段值为 `null`, 则列表和详情应统一返回空串. 无需批量回写历史文档. GraphQL 创建和编辑请求仍须提供 `description` 和各节点的 `auditRole`. 节点审批人由 `auditUserId` 决定.
 
 使用当前工作单元的 `uow.Create(new CreateApprovalFlowTemplateRequest { ... })` 创建模板. 模板可以暂缺默认审批人. 创建实例时, [ApprovalFlow](src/Core/Entities/ApprovalFlow.cs) 按当前用户的可见范围重新读取模板.
 
@@ -189,6 +202,19 @@ await uow.SaveChanges();
 
 两种入口都在创建时复制快照. 调用方从返回的流程及其 `Nodes` 读取实际配置和 ID. .NET 调用方创建后调用 `Start()` 启动流程, GraphQL 的 `createApprovalFlow` 已包括此步骤. 直接调用流程或模板构造函数的 .NET 项目需传入当前 `IUnitOfWork`.
 
+### 审批节点名称
+
+无模板发起时, 每个节点都需要业务名称和审批人. 例如申请差旅时, 可传 `nodes: [{ name: "部门审核", auditUserId: managerId }, { name: "财务复核", auditUserId: financeId }]`. [节点实现](src/Core/Entities/ApprovalFlowNode.cs)同时服务于独立审批和关联审批.
+
+- 若自定义节点的 `name` 缺失/为 `null`/为空串或纯空白, 则流程应在挂接前按请求数组的实际顺序提示第几个节点缺少名称. 第一个节点从 1 开始计数. 客户端提供的 `index` 和 `isFromTemplate` 不影响校验.
+- 若创建因缺少名称被拒绝, 则本次请求不应留下流程或待办. 独立发起时, 调用方可补齐名称并沿用本次未被受理的请求号.
+- 当发起人套用模板时, [流程](src/Core/Entities/ApprovalFlow.cs)应在核对模板版本和节点 ID 后使用模板中的节点名称. 请求可省略节点名称. 若模板本身缺少节点名称, 请先修正模板.
+- 当发起人编辑流程时, 流程应在改派或修改配置前校验全部节点名称.
+
+升级 .NET 调用方时, 创建自定义节点请在 `ApprovalFlowNodeData.Name` 中提供名称. 已有节点的 `ApprovalFlowNode.Name` 改为只读, 修改流程配置请使用带版本的 [流程编辑入口](#编辑流程配置). GraphQL 的 `ApprovalFlowNodeDataInput.name` 继续允许模板请求省略, 详情的 `ApprovalFlowNode.name` 始终返回非空字符串.
+
+若存量实例的名称缺失或仅含空白, 则节点应按当前顺序展示为 "审批节点 1"/"审批节点 2" 等. 活动节点和历史节点使用同一规则. 读取详情不写回代用名称, 无需批量迁移. 办理时仍使用原节点 ID/审批人和已审阅的流程版本.
+
 ### 人员与组织范围
 
 发起人/审批人/抄送人及表单人员必须是当前租户的启用用户. 若流程指定组织, 则服务端应校验发起人和节点参与人的组织成员关系. 流程模板保存和发起时分别检查所选人员. 在其他租户工作的 Superadmin 需要退出, 在登录页选择该租户并使用该租户的成员账号发起流程.
@@ -203,7 +229,13 @@ await uow.SaveChanges();
 
 升级前按实际归属为存量租户模板补齐 `TenantCode`, 并核对 `OrgCode` 和节点人员. 空租户编码归宿主. 跨租户复用相同流程时, 在各租户内分别配置模板及人员.
 
-前端 `StartApprovalFlowService.open(context)` 接受标题/提示/实体上下文/预选模板及创建回调. 弹窗内完成模板筛选/表单填写/创建结果, 按模板保留返回上一步的草稿. 业务页面通过 `approvalFlowByEntity` 查询 `ArchivedAt` 为空的流程, 然后进入审批事项详情. 审批事项列表通过 `QueryApprovalFlowRequest.Status` 和 `Archived` 分别筛选流程结果与归档情况.
+前端 [StartApprovalFlowService.open(context)](../../frontend_libs/geex-module-schematics/files/extensions/approval-flows/components/start-flow/start-flow.component.ts) 接受标题/提示/实体上下文/预选模板及创建回调. 向导按模板保存返回上一步前的草稿.
+
+- 从模板行发起时, 传入 `templateId`. 若该模板位于首页之外且仍可用, 则向导应在当前页额外展示并选中它. 通知复核和主动筛选的处理见[并发写入](../../docs/并发写入.md).
+- 标签查询单独更新下拉选项. 当经办人已选择其他模板时, 迟到的初始响应不得改变本次发起的目标.
+- 当创建成功时, 向导应记录服务端返回的流程 ID 并显示结果. 若传入 `onCreated`, 则向导应按该 ID 通知调用方一次. 在结果步骤, 向导不得再次提交本次申请. 独立审批可以另开向导再次使用同一模板.
+
+业务页面通过 `approvalFlowByEntity` 查询 `ArchivedAt` 为空的流程, 然后进入审批事项详情. 审批事项列表通过 `QueryApprovalFlowRequest.Status` 和 `Archived` 分别筛选流程结果与归档情况.
 
 数据库迁移 `639288672498274456` 统一已有终止记录的状态存储, 保留归档时间/替代关系/操作人及日志. 启用 `GeexCoreModuleOptions.AutoMigration` 的宿主在初始化时执行; 手动管理迁移的环境需在启用本版接口前执行该迁移.
 

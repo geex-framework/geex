@@ -45,26 +45,34 @@ public partial class ApprovalFlowNode : Entity<ApprovalFlowNode>, IRevisioned
         this.Description = data.Description;
         this.IsFromTemplate = true;
         this.AuditRole = data.AuditRole;
-        this.Name = data.Name;
+        Name = RequireName(data.Name, data.Index);
         this.Index = data.Index;
         this.CarbonCopyUserIds = data.CarbonCopyUserIds.ToList();
     }
 
     public ApprovalFlowNode(IApprovalFlowNodeData data, IUnitOfWork? uow = default)
-        : this()
+        : this(data, data.Index.GetValueOrDefault())
     {
-        AuditUserId = RequireApprover(data.AuditUserId);
-        this.IsFromTemplate = data.IsFromTemplate.GetValueOrDefault();
-        this.AuditRole = data.AuditRole;
-        this.Name = data.Name;
-        this.Description = data.Description;
-        this.ApprovalFlowId = data.ApprovalFlowId;
-        this.Index = data.Index.GetValueOrDefault();
-        this.CarbonCopyUserIds = data.CarbonCopyUserIds?.ToList() ?? [];
         uow?.Attach(this);
     }
 
-    private static string RequireApprover(string? userId)
+    internal ApprovalFlowNode(IApprovalFlowNodeData data, int index)
+        : this()
+    {
+        Name = RequireName(data.Name, index);
+        AuditUserId = RequireApprover(data.AuditUserId);
+        IsFromTemplate = data.IsFromTemplate.GetValueOrDefault();
+        AuditRole = data.AuditRole;
+        Description = data.Description;
+        ApprovalFlowId = data.ApprovalFlowId;
+        Index = index;
+        CarbonCopyUserIds = data.CarbonCopyUserIds?.ToList() ?? [];
+    }
+
+    internal static string RequireName(string? name, int index)
+        => string.IsNullOrWhiteSpace(name) ? throw new UserFriendlyException($"请填写第 {index + 1} 个审批节点的名称.") : name;
+
+    internal static string RequireApprover(string? userId)
         => string.IsNullOrWhiteSpace(userId) ? throw new UserFriendlyException("请确定各节点审批人.") : userId;
 
     public ApprovalFlowNode(ApprovalFlowNode data, IUnitOfWork uow = default)
@@ -163,7 +171,12 @@ public partial class ApprovalFlowNode : Entity<ApprovalFlowNode>, IRevisioned
     public string? Description { get; set; }
     public int Index { get; set; }
     public bool IsFromTemplate { get; set; }
-    public string Name { get; set; }
+    // 存量实例可能没有名称. 读取时按当前顺序展示, 不依赖模板或 BSON 字段的加载顺序.
+    public string Name
+    {
+        get => string.IsNullOrWhiteSpace(field) ? $"审批节点 {Index + 1}" : field;
+        private set;
+    } = "";
     public ApprovalFlowNodeStatus NodeStatus { get; set; }
 
     public async Task Approve(ApproveApprovalFlowNodeRequest request)
@@ -359,14 +372,15 @@ public partial class ApprovalFlowNode : Entity<ApprovalFlowNode>, IRevisioned
     {
         if (IsCompleted || (IsActive && approvalFlowNodeData.AuditUserId != AuditUserId))
             throw new UserFriendlyException("已办理的节点不可修改, 当前审批人变更请通过转交或流程改派办理.");
+        var name = RequireName(approvalFlowNodeData.Name, Index);
         var recipients = approvalFlowNodeData.CarbonCopyUserIds ?? [];
         if (AuditRole == approvalFlowNodeData.AuditRole && AuditUserId == approvalFlowNodeData.AuditUserId
-            && Description == approvalFlowNodeData.Description && Name == approvalFlowNodeData.Name
+            && Description == approvalFlowNodeData.Description && Name == name
             && CarbonCopyUserIds.SequenceEqual(recipients)) return;
         this.AuditRole = approvalFlowNodeData.AuditRole;
         this.AuditUserId = approvalFlowNodeData.AuditUserId;
         this.Description = approvalFlowNodeData.Description;
-        this.Name = approvalFlowNodeData.Name;
+        Name = name;
         this.CarbonCopyUserIds = recipients;
         ApprovalFlow.Value.MarkRevisionChanged();
     }

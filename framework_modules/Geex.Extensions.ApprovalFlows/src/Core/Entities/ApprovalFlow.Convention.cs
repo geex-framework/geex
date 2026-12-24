@@ -1,5 +1,6 @@
 ﻿using HotChocolate.Types;
 using MongoDB.Bson.Serialization;
+using MongoDB.Driver;
 
 namespace Geex.Extensions.ApprovalFlows.Core.Entities;
 
@@ -13,6 +14,12 @@ public partial class ApprovalFlow
             map.AutoMap();
             indexConfig.MapEntityDefaultIndex();
             indexConfig.MapIndex(x => x.Descending(o => o.CreatorUserId));
+            indexConfig.MapIndex(x => x.Ascending(o => o.TenantCode).Ascending(o => o.CreatorUserId)
+                .Ascending(o => o.StartRequestNo), options =>
+            {
+                options.Unique = true;
+                options.PartialFilterExpression = Builders<ApprovalFlow>.Filter.Exists(x => x.StartRequestNo);
+            });
         }
     }
 

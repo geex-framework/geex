@@ -75,6 +75,7 @@ export abstract class RoutedListComponent<
 
   protected override async checkDataChange(current = () => true): Promise<void> {
     const params = this.params();
+    const sourceUrl = this.loadedUrl;
     const rows = this.data();
     const selected = this.selection.rows();
     if (!params || this.pageConflict.has(rows)) return;
@@ -83,7 +84,7 @@ export abstract class RoutedListComponent<
     const page = requireListPage(await this.loadPage(params));
     if (!valid()) return;
     if (!selected.length) {
-      await this.setPage(params, page);
+      await this.applyPage(params, page, sourceUrl);
       return;
     }
     const seen = new Map(page.items.filter((row): row is TDto => row != null).map(row => [row.id, row]));
@@ -121,13 +122,14 @@ export abstract class RoutedListComponent<
   /** Recover the rejected snapshot directly. A navigation result cannot confirm that a guarded list was read. */
   protected rejectPage(rows: object): Promise<false> {
     const params = this.params();
+    const sourceUrl = this.loadedUrl;
     return this.pageConflict.reject(rows, {
-      current: () => rows === this.data() && params === this.params(),
+      current: () => rows === this.data() && params === this.params() && sourceUrl === this.loadedUrl,
       confirm: () => this.mutation.confirmRefresh(this.I18N.Geex.mutation.selectionChanged),
       read: async () => requireListPage(await this.loadPage(params)),
       apply: page => {
         this.selection.clear();
-        void this.setPage(params, page);
+        return this.applyPage(params, page, sourceUrl);
       },
     });
   }
@@ -175,8 +177,11 @@ export abstract class RoutedListComponent<
       if (error instanceof IncompleteListPageError) this.msgSrv.error(this.I18N.Geex.listPageFailed);
       throw error;
     }
-    if (params !== this.params() || sourceUrl !== this.loadedUrl) return;
+    await this.applyPage(params, page, sourceUrl);
+  }
 
+  private async applyPage(params: TParams, page: GeexListPage<TDto> & { totalCount: number }, sourceUrl: string | undefined): Promise<void> {
+    if (params !== this.params() || sourceUrl !== this.loadedUrl) return;
     const { pi = 1, ps } = params;
     if (ps && ps > 0) {
       const lastPage = Math.max(1, Math.ceil(page.totalCount / ps));

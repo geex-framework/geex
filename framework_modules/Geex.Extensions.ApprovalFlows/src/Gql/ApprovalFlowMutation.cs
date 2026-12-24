@@ -35,6 +35,9 @@ public class ApprovalFlowMutation : MutationExtension<ApprovalFlowMutation>
 
     public async Task<ApprovalFlow> CreateApprovalFlow(CreateApprovalFlowRequest request)
     {
+        if (request.AssociatedEntityType == null)
+            return await ApprovalFlow.StartStandaloneAsync(_uow, request);
+
         if (request.AssociatedEntityType?.StartPermission is { } permission)
             await _uow.RequirePermission(permission);
         var entity = _uow.Create(request);

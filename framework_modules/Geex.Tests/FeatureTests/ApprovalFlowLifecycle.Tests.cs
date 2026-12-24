@@ -247,7 +247,7 @@ public sealed partial class ApprovalFlowLifecycleTests(ApprovalFlowLifecycleFact
         await work.SaveChanges();
         var flow = await new ApprovalFlowMutation(work).CreateApprovalFlow(new CreateApprovalFlowRequest
         {
-            Name = tenant, TemplateId = template.Id, TemplateRevision = template.Revision,
+            RequestNo = Guid.NewGuid().ToString(), Name = tenant, TemplateId = template.Id, TemplateRevision = template.Revision,
             Nodes = [new ApprovalFlowNodeData { Id = template.Nodes.Single().Id, Name = "Review" }]
         });
         await work.SaveChanges();
@@ -1171,6 +1171,7 @@ public sealed partial class ApprovalFlowLifecycleTests(ApprovalFlowLifecycleFact
         var entity = associated ? work.Attach(new LifecycleApprovalEntity()) : null;
         var flow = await new ApprovalFlowMutation(work).CreateApprovalFlow(new CreateApprovalFlowRequest
         {
+            RequestNo = associated ? null : Guid.NewGuid().ToString(),
             Name = "Lifecycle " + ObjectId.GenerateNewId(),
             AssociatedEntityId = entity?.Id,
             AssociatedEntityType = associated ? LifecycleAssociatedEntityType.Lifecycle : null,

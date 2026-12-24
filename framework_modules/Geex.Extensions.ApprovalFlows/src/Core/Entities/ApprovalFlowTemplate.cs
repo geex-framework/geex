@@ -32,7 +32,7 @@ public partial class ApprovalFlowTemplate : Entity<ApprovalFlowTemplate>, ITenan
     public string? CreatorUserId { get; set; }
     public Lazy<IUser> CreatorUser => this.LazyQuery(() => CreatorUser);
     public string Name { get; set; }
-    public string Description { get; set; }
+    public string Description { get; set => field = value ?? ""; } = "";
     public List<ApprovalFlowNodeTemplate> Nodes { get; set; } = new List<ApprovalFlowNodeTemplate>();
     public string? OrgCode { get; set; }
     public List<string> Tags { get; set; } = [];
@@ -110,7 +110,7 @@ public class ApprovalFlowNodeTemplate
     public string? AuditUserId { get; set; }
     public string? Description { get; set; }
     public List<ApprovalFormField> FormFields { get; set; } = [];
-    public string AuditRole { get; set; }
+    public string AuditRole { get; set => field = value ?? ""; } = "";
     public List<string> CarbonCopyUserIds { get; set; } = new List<string>();
     public int Index { get; set; }
     public string Name { get; set; }

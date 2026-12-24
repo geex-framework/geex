@@ -212,6 +212,9 @@ export class PaymentsListPage extends RoutedListComponent<Params, PaymentItem | 
       return this.storageError();
     }
     this.clearNotice();
+    ++this.checkoutSession;
+    this.readingCode = undefined;
+    this.closeCheckout();
     this.attempts = store;
     this.independentOf = [];
     this.selectAttempt(this.pending()[0]);
@@ -421,7 +424,8 @@ export class PaymentsListPage extends RoutedListComponent<Params, PaymentItem | 
   private readonly checkoutTpl = viewChild.required<TemplateRef<unknown>>("checkoutTpl");
   private checkoutTimer?: ReturnType<typeof setTimeout>;
   private checkoutScope?: string;
-  private readingCode = false;
+  private checkoutSession = 0;
+  private readingCode?: number;
 
   constructor() {
     super();
@@ -440,11 +444,14 @@ export class PaymentsListPage extends RoutedListComponent<Params, PaymentItem | 
 
   private async openCode(row: PaymentItem): Promise<void> {
     const scope = this.scope();
-    if (!scope || !this.can(this.AppPermission.Payments_admin_processPayments) || !this.canShowCode(row) || this.readingCode) return;
-    this.readingCode = true;
+    if (!scope || !this.can(this.AppPermission.Payments_admin_processPayments) || !this.canShowCode(row) || this.readingCode || this.attempts || this.checkout()) return;
+    const session = ++this.checkoutSession;
+    this.readingCode = session;
+    const active = () => session === this.checkoutSession && scope === this.scope() && !this.lifetime.destroyed &&
+      this.can(this.AppPermission.Payments_admin_processPayments);
     try {
       const payment = await geex.payments.loadPayment(row.clientSn);
-      if (scope !== this.scope() || this.lifetime.destroyed || !this.can(this.AppPermission.Payments_admin_processPayments)) return;
+      if (!active()) return;
       if (!payment?.codeUrl || !this.samePayment(payment, row) || !this.canShowCode(payment)) {
         this.msgSrv.warning(this.I18N.Payments.codeUnavailable);
         await this.refresh();
@@ -458,13 +465,14 @@ export class PaymentsListPage extends RoutedListComponent<Params, PaymentItem | 
         submit: () => this.syncCheckout(),
       });
       dialog.afterClose.subscribe(() => {
+        if (session !== this.checkoutSession) return;
         this.closeCheckout();
         void this.refreshTransactions(scope, false);
       });
     } catch {
-      this.msgSrv.error(this.I18N.Geex.editLoadFailed);
+      if (active()) this.msgSrv.error(this.I18N.Geex.editLoadFailed);
     } finally {
-      this.readingCode = false;
+      if (this.readingCode === session) this.readingCode = undefined;
     }
   }
 
@@ -518,7 +526,7 @@ export class PaymentsListPage extends RoutedListComponent<Params, PaymentItem | 
     const scope = this.checkoutScope;
     if (!displayed || !scope || scope !== this.scope() || !this.can(this.AppPermission.Payments_admin_processPayments)) return false;
     const payment = await this.mutation.run(() => geex.payments.syncPayment(displayed.clientSn), row => this.samePayment(row, displayed));
-    if (!payment || this.lifetime.destroyed || this.checkout()?.id !== displayed.id || this.scope() !== scope) return false;
+    if (!payment || this.lifetime.destroyed || this.checkout() !== displayed || this.scope() !== scope) return false;
     this.showCheckout(payment, scope);
     this.clearNotice();
     this.reportStatus(payment.status, false, "sync");

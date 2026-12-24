@@ -242,6 +242,76 @@ public class TenantPermissionsTests(TestApplicationFactory factory) : TestsBase(
         result.ModifiedCount.ShouldBe(1);
     }
 
+    [Theory]
+    [InlineData("unchanged")]
+    [InlineData("remove-before")]
+    [InlineData("remove-during")]
+    [InlineData("join-during")]
+    public async Task LegacyConfirmationChecksBuiltInMembershipThroughCommit(string timing)
+    {
+        var (admin, member, _, _, administrator) = await CreateMembers();
+        await SimulateLegacyTenant();
+        var preview = await ReadOptions();
+        static int Count(JsonNode options) => options["roles"]!.AsArray()
+            .Single(x => (string?)x!["code"] == Role.AdminCode)!["memberCount"]!.GetValue<int>();
+        Count(preview).ShouldBe(1);
+        async Task ChangeMembership()
+        {
+            using var peer = RootService.CreateScope();
+            using var selected = peer.ServiceProvider.GetRequiredService<ICurrentTenant>().Change(_code);
+            var work = peer.ServiceProvider.GetRequiredService<IUnitOfWork>();
+            var join = timing == "join-during";
+            var id = join ? member : administrator;
+            work.Query<User>().InTenant(_code).Single(x => x.Id == id).AssignRoles(join ? [admin] : Array.Empty<string>());
+            await work.SaveChanges();
+        }
+
+        if (timing == "remove-before") await ChangeMembership();
+        using var scope = RootService.CreateScope();
+        using var actor = scope.ServiceProvider.GetRequiredService<ICurrentUser>().Change(GeexConstants.SuperAdminId);
+        var writer = scope.ServiceProvider.GetRequiredService<IUnitOfWork>();
+        var edit = new EditTenantRequest
+        {
+            Code = _code,
+            PermissionLimit = new TenantPermissionChange((string)preview["version"]!, [Users])
+        };
+        try
+        {
+            if (timing == "remove-before")
+            {
+                var error = await Should.ThrowAsync<BusinessException>(() => writer.Request(edit));
+                error.ExceptionCode.ShouldBe(GeexExceptionType.Conflict.Value);
+            }
+            else
+            {
+                await writer.Request(edit);
+                if (timing == "unchanged") await writer.SaveChanges();
+                else
+                {
+                    await ChangeMembership();
+                    await Should.ThrowAsync<RevisionConflictException>(() => writer.SaveChanges());
+                }
+            }
+        }
+        finally
+        {
+            if (writer.DbContext.Session.IsInTransaction) await writer.DbContext.AbortTransactionAsync();
+        }
+
+        var current = await ReadOptions();
+        if (timing == "unchanged")
+        {
+            current["requiresConfirmation"]!.GetValue<bool>().ShouldBeFalse();
+            current["allowedPermissions"]!.AsArray().Select(x => (string)x!).ShouldContain(Users.Value);
+        }
+        else
+        {
+            current["requiresConfirmation"]!.GetValue<bool>().ShouldBeTrue();
+            Count(current).ShouldBe(timing == "join-during" ? 2 : 0);
+            await Save(current, [Users.Value]);
+        }
+    }
+
     [Fact]
     public async Task LegacyConfirmationRetainsMembersAndDefaultWithoutFillingAdminGrants()
     {

@@ -59,7 +59,7 @@ export class TenantEditComponent extends ModalComponentBase implements OnInit {
     this.code.updateValueAndValidity();
     this.configureForm({
       title: this.tenant ? this.I18N.MultiTenant.edit.updateTitle : this.I18N.MultiTenant.edit.createTitle,
-      dirty: () => !!this.code.value || this.name.value !== (this.tenant?.name ?? "") || this.initialize.value ||
+      dirty: () => !!this.code.value || this.name.value.trim() !== (this.tenant?.name ?? "") || this.initialize.value ||
         this.confirmed || this.added.length > 0 || this.removed.length > 0,
       saving: () => this.busy,
       disabled: () => this.invalid,
@@ -115,13 +115,12 @@ export class TenantEditComponent extends ModalComponentBase implements OnInit {
         const rename = draft !== this.tenant.name;
         const permissions = this.confirmed || !!this.added.length || !!this.removed.length;
         // 首次读取也可能是失败后的重试. 列表名称是此时仅有的编辑基线.
-        const pendingName = this.name.value;
-        const firstDraft = !previous && pendingName !== this.tenant.name;
+        const firstDraft = !previous && rename;
         const changedName = options.tenantName !== this.tenant.name;
         let retainDraft = firstDraft && !changedName;
         if (previous ? this.stale || rename || permissions : firstDraft && changedName) {
           this.stale = true;
-          if (permissions || (!rename && !firstDraft)) {
+          if (permissions || !rename) {
             if (!await this.mutation.confirmRefresh()) return;
           } else {
             const action = await this.mutation.reviewChanges([{
@@ -132,7 +131,7 @@ export class TenantEditComponent extends ModalComponentBase implements OnInit {
           }
           if (current && !current()) return;
         }
-        this.name.reset(retainDraft ? pendingName : options.tenantName);
+        this.name.reset(retainDraft ? draft : options.tenantName);
         if (retainDraft) this.name.markAsDirty();
         this.tenant = { ...this.tenant, name: options.tenantName };
       }

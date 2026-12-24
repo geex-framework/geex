@@ -97,7 +97,7 @@ export class StartApprovalFlowService {
             ><nz-form-item
               ><nz-form-label>{{ I18N.ApprovalFlows.tags.label }}</nz-form-label
               ><nz-form-control>
-                <nz-select [(ngModel)]="tag" nzAllowClear [nzPlaceHolder]="I18N.ApprovalFlows.tags.all" style="width:100%" (ngModelChange)="loadTemplates(true)">
+                <nz-select [(ngModel)]="tag" nzAllowClear [nzPlaceHolder]="I18N.ApprovalFlows.tags.all" style="width:100%" (ngModelChange)="page = 1; loadTemplates()">
                   @for (item of tags; track item) {
                     <nz-option [nzLabel]="item" [nzValue]="item" />
                   }
@@ -105,6 +105,10 @@ export class StartApprovalFlowService {
           ></div>
         </div>
         <button nz-button (click)="loadTemplates(true)" [nzLoading]="loading" class="mb-md">{{ I18N.ApprovalFlows.start.search }}</button>
+        @if (choicesUnavailable) {
+          <nz-alert nzType="warning" [nzMessage]="I18N.ApprovalFlows.loadFailed" nzShowIcon />
+          <button nz-button class="my-md" [nzLoading]="loading" (click)="refreshTemplates()">{{ I18N.Geex.refresh }}</button>
+        }
         <nz-radio-group [(ngModel)]="selectedId" style="width:100%">
           @for (template of templates; track template.id) {
             <nz-card class="mb-sm" nzSize="small" (click)="selectedId = template.id" style="cursor:pointer">
@@ -118,7 +122,9 @@ export class StartApprovalFlowService {
               <span>{{ I18N.ApprovalFlows.start.summary.replace("{fields}", "" + template.formFields.length).replace("{nodes}", "" + template.nodes.length) }}</span>
             </nz-card>
           } @empty {
-            <nz-empty [nzNotFoundContent]="I18N.ApprovalFlows.start.empty" />
+            @if (!loading && !choicesUnavailable) {
+              <nz-empty [nzNotFoundContent]="I18N.ApprovalFlows.start.empty" />
+            }
           }
         </nz-radio-group>
         <nz-pagination [nzPageIndex]="page" [nzTotal]="total" [nzPageSize]="10" (nzPageIndexChange)="page = $event; loadTemplates()" />
@@ -198,6 +204,7 @@ export class StartApprovalFlowComponent implements OnInit {
   private readonly dialogs = inject(NzModalService);
   readonly saving = () => this.mutation.pending() || this.editConflict.refreshing();
   search = "";
+  private appliedName: string | null = null;
   tag?: string;
   tags: string[] = [];
   templates: ApprovalFlowTemplateDetail[] = [];
@@ -209,7 +216,12 @@ export class StartApprovalFlowComponent implements OnInit {
   createdId?: string;
   draft: FlowDraft = { name: "", description: "", values: [], auditors: [] };
   private readonly drafts = new Map<string, { revision: string; rejected: boolean; dirty: boolean; draft: FlowDraft }>();
-  private loadSequence = 0;
+  private readonly tenant = geex?.multiTenant?.current()?.code;
+  private readonly creator = geex?.authentication?.user()?.id;
+  private requestNo?: string;
+  private selectionSequence = 0;
+  private entryTemplateId?: string;
+  choicesUnavailable = false;
   templateIssue?: "missing" | "unavailable";
   checkingTemplate = false;
 
@@ -217,41 +229,97 @@ export class StartApprovalFlowComponent implements OnInit {
     this.changes.watch(this.lifetime, {
       types: ["ApprovalFlowTemplate"],
       modal: this.modal,
-      active: () => this.step !== 2 && this.dialogs.openModals.includes(this.modal),
+      active: () => this.active && this.step !== 2 && this.dialogs.openModals.includes(this.modal),
       busy: () => this.saving() || this.loading,
       check: current => this.checkTemplate(current),
     });
-    this.selectedId = this.context.templateId;
-    const result = await this.apollo.query({ query: approvalFlowTags, fetchPolicy: "no-cache" }).firstValuePromise();
-    this.tags = result.data.approvalFlowTags;
-    this.cdr.markForCheck();
-    await this.loadTemplates();
+    await Promise.all([this.loadTags(), this.loadTemplates(false, this.context.templateId)]);
   }
 
-  async loadTemplates(reset = false): Promise<void> {
-    if (reset) this.page = 1;
-    const sequence = ++this.loadSequence;
+  private get active(): boolean {
+    return !this.lifetime.destroyed && this.tenant === geex?.multiTenant?.current()?.code
+      && this.creator === geex?.authentication?.user()?.id;
+  }
+
+  private async loadTags(): Promise<void> {
+    try {
+      const result = await this.apollo.query({ query: approvalFlowTags, fetchPolicy: "no-cache" }).firstValuePromise();
+      if (!this.active) return;
+      this.tags = result.data.approvalFlowTags;
+      this.cdr.markForCheck();
+    } catch {
+      if (this.active && this.step === 0) this.message.error(this.I18N.ApprovalFlows.loadFailed);
+    }
+  }
+
+  async loadTemplates(applySearch = false, initialId?: string): Promise<void> {
+    if (!this.active || this.step !== 0) return;
+    if (applySearch) {
+      this.appliedName = this.search || null;
+      this.page = 1;
+    }
+    this.entryTemplateId = initialId;
+    await this.readChoices("change");
+  }
+
+  refreshTemplates(current?: () => boolean): Promise<void> {
+    return this.readChoices("refresh", current);
+  }
+
+  private async readChoices(reason: "change" | "refresh", current = () => true): Promise<void> {
+    if (!this.active || this.step !== 0) return;
+    const sequence = ++this.selectionSequence;
+    const valid = () => this.active && sequence === this.selectionSequence && current();
     this.loading = true;
     try {
       const result = await this.apollo
         .query({
           query: approvalFlowTemplates,
           errorPolicy: "none",
-          variables: { request: { name: this.search || null, tag: this.tag || null }, skip: (this.page - 1) * 10, take: 10 },
+          variables: { request: { name: this.appliedName, tag: this.tag || null }, skip: (this.page - 1) * 10, take: 10 },
           fetchPolicy: "no-cache",
         })
         .firstValuePromise();
-      if (sequence !== this.loadSequence) return;
+      if (!valid()) return;
       const page = requireListPage(result.data.approvalFlowTemplate);
-      this.templates = page.items.filter((x): x is ApprovalFlowTemplateDetail => !!x);
+      const rows = page.items.filter((x): x is ApprovalFlowTemplateDetail => !!x);
+      const entry = this.entryTemplateId;
+      // A row action can target a template outside this page. A newer choice always wins.
+      const useEntry = () => !this.selectedId || this.selectedId === entry;
+      if (entry && useEntry() && !rows.some(row => row.id === entry)) {
+        const template = await this.readTemplate(entry);
+        if (!valid()) return;
+        if (useEntry()) {
+          if (template === undefined) {
+            if (!this.selectedId) {
+              this.templates = rows;
+              this.total = page.totalCount;
+            }
+            this.choicesUnavailable = true;
+            return;
+          }
+          if (template) rows.unshift(template);
+        }
+      }
+      const choice = this.selectedId ?? entry;
+      this.templates = rows;
       this.total = page.totalCount;
+      this.selectedId = rows.some(row => row.id === choice) ? choice : undefined;
+      if (this.selectedId !== entry) this.entryTemplateId = undefined;
+      this.choicesUnavailable = false;
     } catch {
-      if (sequence !== this.loadSequence) return;
-      this.templates = [];
-      this.selectedId = undefined;
+      if (!valid()) return;
+      this.choicesUnavailable = true;
+      if (reason === "change") {
+        this.templates = [];
+        this.selectedId = undefined;
+        this.total = 0;
+      }
     } finally {
-      if (sequence === this.loadSequence) this.loading = false;
-      this.cdr.markForCheck();
+      if (this.active && sequence === this.selectionSequence) {
+        this.loading = false;
+        this.cdr.markForCheck();
+      }
     }
   }
 
@@ -274,18 +342,22 @@ export class StartApprovalFlowComponent implements OnInit {
 
   async next(): Promise<void> {
     const id = this.selectedId;
-    if (!id || this.step !== 0 || this.loading) return;
-    const sequence = ++this.loadSequence;
+    if (!this.active || !id || this.step !== 0 || this.loading) return;
+    const sequence = ++this.selectionSequence;
     const template = await this.readTemplate(id);
-    if (sequence !== this.loadSequence || id !== this.selectedId || this.lifetime.destroyed) return;
+    if (sequence !== this.selectionSequence || id !== this.selectedId || !this.active) return;
     if (!template) {
       this.message.error(template === null ? this.I18N.ApprovalFlows.start.missing : this.I18N.ApprovalFlows.loadFailed);
+      if (template === null) {
+        this.selectedId = undefined;
+        await this.loadTemplates();
+      }
       return;
     }
     const previous = this.drafts.get(id);
     if (previous && (previous.rejected || previous.revision !== template.revision)) {
       if (!await this.mutation.confirmRefresh(this.I18N.Geex.mutation.draftChanged) ||
-        sequence !== this.loadSequence || id !== this.selectedId || this.lifetime.destroyed) return;
+        sequence !== this.selectionSequence || id !== this.selectedId || !this.active) return;
       this.drafts.delete(id);
     }
     this.applyTemplate(template, this.drafts.get(id)?.draft);
@@ -337,7 +409,7 @@ export class StartApprovalFlowComponent implements OnInit {
     if (!this.dynamicForm?.filesReady()) return;
     this.drafts.set(this.selected.id, {
       revision: this.selected.revision,
-      rejected: !!this.templateIssue || this.editConflict.has(this.form),
+      rejected: this.templateIssue === "missing" || this.editConflict.has(this.form),
       dirty: this.currentChanged,
       draft: {
         ...this.draft,
@@ -362,12 +434,10 @@ export class StartApprovalFlowComponent implements OnInit {
   }
 
   private async checkTemplate(current: () => boolean): Promise<void> {
-    if (this.step === 0) return this.loadTemplates();
-    const selected = this.selected, sequence = this.loadSequence;
+    if (this.step === 0) return this.refreshTemplates(current);
+    const selected = this.selected;
     if (!selected || this.step !== 1 || this.checkingTemplate || this.templateIssue === "missing" || this.editConflict.has(this.form)) return;
-    const tenant = geex?.multiTenant?.current()?.code;
-    const active = () => current() && this.step === 1 && this.selected === selected &&
-      this.selectedId === selected.id && sequence === this.loadSequence && tenant === geex?.multiTenant?.current()?.code;
+    const active = () => current() && this.editing(selected);
     this.checkingTemplate = true;
     const latest = await this.readTemplate(selected.id);
     this.checkingTemplate = false;
@@ -417,8 +487,13 @@ export class StartApprovalFlowComponent implements OnInit {
     });
   }
 
+  private editing(template: ApprovalFlowTemplateDetail): boolean {
+    return this.active && this.step === 1 && this.selected === template;
+  }
+
   async submit(): Promise<void> {
-    if (this.step !== 1 || this.saving() || this.checkingTemplate || this.templateIssue || !this.selected) return;
+    const selected = this.selected;
+    if (!selected || !this.editing(selected) || this.saving() || this.checkingTemplate || this.templateIssue) return;
     if (this.editConflict.has(this.form)) return this.refreshDraft();
     if (!this.dynamicForm?.filesReady()) return;
     this.form.markAllAsTouched();
@@ -426,24 +501,21 @@ export class StartApprovalFlowComponent implements OnInit {
       this.message.warning(this.I18N.ApprovalFlows.start.incomplete);
       return;
     }
-    const selected = this.selected;
-    const tenant = geex?.multiTenant?.current()?.code;
-    const sequence = this.loadSequence;
-    const current = () => !this.lifetime.destroyed && this.step === 1 && this.selected === selected &&
-      this.selectedId === selected.id && sequence === this.loadSequence && tenant === geex?.multiTenant?.current()?.code;
+    const current = () => this.editing(selected);
     try {
       const result = await this.mutation.run(
         createApprovalFlow,
         {
           request: {
             ...this.form.getRawValue(),
-            templateId: this.selected.id,
-            templateRevision: this.selected.revision,
+            requestNo: this.context.entityType != null ? undefined : (this.requestNo ??= crypto.randomUUID()),
+            templateId: selected.id,
+            templateRevision: selected.revision,
             associatedEntityType: this.context.entityType,
             associatedEntityId: this.context.entityId,
             associatedEntityRevision: this.context.entityRevision,
             formValues: cleanValues(this.dynamicForm.readValues()),
-            nodes: this.selected.nodes.map((node, index) => ({
+            nodes: selected.nodes.map((node, index) => ({
               id: node.id,
               name: node.name,
               index,
@@ -468,7 +540,7 @@ export class StartApprovalFlowComponent implements OnInit {
         this.context.onCreated?.(flow.id);
       }
     } finally {
-      this.cdr.markForCheck();
+      if (this.active) this.cdr.markForCheck();
     }
   }
 

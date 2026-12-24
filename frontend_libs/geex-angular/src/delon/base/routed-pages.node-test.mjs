@@ -480,6 +480,39 @@ it("retains a dirty path-only editor across query and fragment changes and loads
   assert.deepEqual(visits, ["42", "43"]);
 });
 
+for (const decision of ["unselected", "confirm", "decline", "background", "empty"]) {
+  it("corrects a vanished page after a notification / " + decision, async () => {
+    const list = page("list");
+    list.router = { url: "/list?pi=2" };
+    list.loadedUrl = list.router.url;
+    list.params = signal({ pi: 2, ps: 1 });
+    const old = { id: "last", revision: "1" }, first = { id: "first", revision: "2" };
+    await list.setPage(list.params(), { items: [old], totalCount: 2 });
+    if (decision === "confirm" || decision === "decline") list.selection.check([old], [old]);
+    list.mutation = { pending: () => false, confirmRefresh: async () => decision === "confirm" };
+    list.loadPage = async ({ pi }) => {
+      if (decision === "background") list.router.url = "/elsewhere";
+      return { items: pi === 1 && decision !== "empty" ? [first] : [], totalCount: decision === "empty" ? 0 : 1 };
+    };
+    const visits = [];
+    list.navigateWithParams = async next => {
+      visits.push(next.pi);
+      list.params.set(next);
+      await list.onRouted(next);
+    };
+    await list.checkDataChange();
+    if (decision === "decline" || decision === "background") {
+      assert.deepEqual(visits, []);
+      if (decision === "decline") assert.equal(list.selection.rows()[0].id, old.id);
+      else assert.equal(list.loadedUrl, undefined);
+    } else {
+      assert.deepEqual(visits, [1]);
+      assert.equal(list.data()[0]?.id, decision === "empty" ? undefined : first.id);
+      assert.equal(list.selection.rows().length, 0);
+    }
+  });
+}
+
 it("returns to the last available page when the current page disappears", async () => {
   const list = page("list");
   list.router = { url: "/list?pi=3" };

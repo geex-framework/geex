@@ -81,7 +81,7 @@ test("login, registration, link, create, reset and password change use the same 
 });
 
 function loadEditor(file, bindings, extensions = [], globals = {}) {
-  const context = vm.createContext({ exports: {}, window: {}, geex: bindings.geex, require: () => bindings, ...globals });
+  const context = vm.createContext({ exports: {}, window: {}, crypto: globalThis.crypto, geex: bindings.geex, require: () => bindings, ...globals });
   for (const source of [...extensions, file]) {
     const compiled = ts.transpile(read(source), {
       target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS, experimentalDecorators: true,
@@ -2487,6 +2487,18 @@ function checkAdminPages(root, platform = false) {
     return { page, options, calls, reload: value => { accept = true; response = value; } };
   };
 
+  test(prefix + " whitespace does not restore a superseded name after a failed first read", async () => {
+    const { page, options, reload, calls } = await tenantEditor(true);
+    page.name.setValue(" Old ");
+    page.name.markAsDirty();
+    page.mutation.reviewChanges = () => assert.fail("No rename to review");
+    reload({ data: { tenantPermissionOptions: { ...options, tenantName: "Peer", tenantRevision: "r2" } } });
+    await page.loadPermissions();
+    assert.equal(page.name.value, "Peer");
+    assert.equal(page.invalid, true);
+    assert.equal(calls.length, 0);
+  });
+
   test(prefix + " retrying the first tenant read keeps the draft and reviews a conflicting rename", async () => {
     for (const latest of ["Old", "Peer"]) {
       const { page, options, reload, calls } = await tenantEditor(true);
@@ -4348,6 +4360,34 @@ function paymentPage(file, component, identity = { init: async () => {} }, clock
 }
 
 const paymentsRoot = path.join(templates, "payments");
+test("An earlier code lookup cannot switch or close the new receipt", async () => {
+  const { page, rights, dialogs, balances, responses, calls, destroy } = paymentPage(paymentsPage, "PaymentsListPage");
+  rights.add("Payments_admin_processPayments");
+  const charge = (id, amount) => ({
+    id, amount, requestNo: id, clientSn: id, codeUrl: id, status: "Paying", channel: "Precreate",
+    expireAt: new Date(Date.now() + 120000).toISOString(), managedByOrder: false,
+  });
+  const old = charge("A", 12);
+  let reply;
+  balances.push(new Promise(resolve => { reply = resolve; }));
+  const earlier = page.openCode(old);
+  page.openCreatePayment();
+  page.createPaymentForm.setValue({ subject: "B", amount: 89, businessOrderId: "" });
+  responses.push(req => ({ payment: { ...charge("B", 89), requestNo: req.requestNo } }));
+  await dialogs[0].submit();
+  reply(old);
+  await earlier;
+  try {
+    assert.equal(dialogs.length, 1);
+    assert.equal(page.checkout().clientSn, "B");
+    assert.equal(page.checkout().codeUrl, "B");
+    assert.equal(page.checkout().amount, 89);
+    assert.deepEqual(calls.map(x => x.name), ["loadPayment", "createPayment"]);
+  } finally {
+    destroy();
+  }
+});
+
 const paymentsPage = path.join(paymentsRoot, "pages/payments-list.page.ts");
 
 test("Payments gate both menu and direct access on the query permission", () => {
@@ -4860,6 +4900,144 @@ function checkExamplePayments(app) {
   const create = "examples_mutation_createExampleEntityPayment";
   const sync = "examples_mutation_syncExampleEntityPayment";
   const refund = "examples_mutation_createExampleEntityRefund";
+
+  for (const result of ["available", "empty", "offline"]) {
+    test("A late " + result + " refund quote leaves a newer collection alone", async () => {
+      const { page, rights, dialogs, calls, messages, destroy } = paymentPage(file, "ExampleEntityListPage");
+      rights.add(create);
+      rights.add(refund);
+      let finish;
+      page.apollo.query = ({ variables }) => ({ firstValuePromise: () => {
+        assert.equal(variables.id, "paid");
+        return new Promise((resolve, reject) => {
+          finish = () => result === "offline" ? reject(Error("offline")) : resolve({ data: {
+            exampleEntityRefundQuote: result === "empty" ? null : { clientSn: "p", revision: "r", remainingRefundableAmount: 120 },
+          } });
+        });
+      } });
+      const old = page.openCreateRefund({ id: "paid", name: "A", canRequestRefund: true });
+      page.openCreatePayment(item);
+      page.createPaymentForm.patchValue({ amount: 72 });
+      finish();
+      await old;
+      assert.equal(dialogs.length, 1);
+      assert.equal(dialogs[0].form, page.createPaymentForm);
+      assert.equal(page.createPaymentForm.getRawValue().amount, 72);
+      assert.deepEqual(messages, []);
+      assert.deepEqual(calls, []);
+      destroy();
+    });
+  }
+
+  test("Refund lookups follow the last order and coalesce only its own repeat click", async () => {
+    const { page, rights, dialogs, calls, destroy } = paymentPage(file, "ExampleEntityListPage");
+    rights.add(refund);
+    const pending = [];
+    page.apollo.query = ({ variables }) => ({ firstValuePromise: () => new Promise(resolve => {
+      pending.push({ id: variables.id, finish: amount => resolve({ data: { exampleEntityRefundQuote: {
+        clientSn: variables.id, revision: "r", remainingRefundableAmount: amount,
+      } } }) });
+    }) });
+    const open = id => page.openCreateRefund({ id, name: id, canRequestRefund: true });
+    const lookups = [open("A"), open("B"), open("B")];
+    assert.deepEqual(pending.map(p => p.id), ["A", "B"]);
+    pending[0].finish(120);
+    await lookups[0];
+    assert.equal(dialogs.length, 0);
+    pending[1].finish(36);
+    await Promise.all(lookups);
+    assert.equal(dialogs.length, 1);
+    assert.match(dialogs[0].nzTitle, /B$/);
+    assert.equal(page.refundLimit(), 36);
+    assert.deepEqual(calls, []);
+    destroy();
+  });
+
+  test("A stale order lookup cannot displace a newer payment", async () => {
+    const { page, rights, dialogs, calls, destroy } = paymentPage(file, "ExampleEntityListPage");
+    rights.add(sync);
+    rights.add(create);
+    let resolve;
+    page.apollo.query = () => ({ firstValuePromise: () => new Promise(done => { resolve = done; }) });
+    const old = page.viewCheckout({ ...item, id: "older" });
+    page.openCreatePayment(item);
+    assert.equal(await dialogs[0].submit(), true);
+    await dialogs[0].afterSuccess();
+    const current = page.checkout();
+    assert.ok(current?.codeUrl);
+    resolve({ data: { exampleEntityCheckout: { ...current, clientSn: "older", codeUrl: "old" } } });
+    await old;
+    assert.equal(page.checkout(), current);
+    assert.equal(dialogs.length, 2);
+    assert.equal(calls.length, 1);
+    destroy();
+  });
+
+  test("A definite refusal restores create before accepting a different amount", async () => {
+    const { page, rights, dialogs, calls, responses } = paymentPage(file, "ExampleEntityListPage");
+    rights.add(create);
+    page.openCreatePayment(item);
+    const dialog = dialogs[0];
+    responses.push(null, null, "Paying");
+    assert.equal(await dialog.submit(), false);
+    assert.equal(dialog.nzOkText, "refreshPaymentStatus");
+    dialog.form.patchValue({ amount: 12 });
+    page.mutation.unregisteredRequestNo = calls[0].request.request.requestNo;
+    assert.equal(await dialog.submit(), false);
+    assert.deepEqual(calls[1].request, calls[0].request);
+    assert.equal(dialog.nzOkText, "createPayment");
+    assert.equal(page.paymentUnconfirmed(), false);
+    assert.equal(await dialog.submit(), true);
+    assert.equal(calls[2].request.request.amount, 12);
+    assert.notEqual(calls[2].request.request.requestNo, calls[0].request.request.requestNo);
+  });
+
+  for (const fault of ["payment", "quote", "refund-order"]) {
+    test("A failed " + fault + " check pauses a draft until the same conditions are verified", async () => {
+      const { page, rights, dialogs, calls } = paymentPage(file, "ExampleEntityListPage");
+      const payment = fault === "payment";
+      rights.add(payment ? create : refund);
+      const order = payment ? item : { ...item, lastPaymentClientSn: "receipt", canRequestRefund: true };
+      if (payment) page.openCreatePayment(order);
+      else await page.openCreateRefund(order);
+      const dialog = dialogs[0];
+      dialog.form.patchValue({ amount: 8, auditUserId: "reviewer" });
+      const draft = dialog.form.getRawValue();
+      let offline = true;
+      page.mutation.confirmRefresh = () => assert.fail("An offline read does not prove a conflict");
+      page.apollo.query = ({ query }) => ({ firstValuePromise: async () => {
+        if (offline && (query === "exampleEntityRefundQuote") === (fault === "quote")) throw Error("offline");
+        return { data: { exampleEntityById: order, exampleEntityRefundQuote: {
+          clientSn: "receipt", revision: "p1", remainingRefundableAmount: 120,
+        } } };
+      } });
+      await dialog.watch.check(() => true);
+      assert.equal(dialog.review.required(), true);
+      assert.equal(await dialog.submit(), false);
+      assert.equal(dialog.review.required(), true);
+      offline = false;
+      assert.equal(await dialog.submit(), false);
+      assert.equal(dialog.review.required(), false);
+      assert.deepEqual(dialog.form.getRawValue(), draft);
+      assert.equal(calls.length, 0);
+    });
+  }
+
+  test("A create-only cashier gets the original number and handoff when the code cannot be verified", async () => {
+    const { page, rights, dialogs, calls } = paymentPage(file, "ExampleEntityListPage");
+    rights.add(create);
+    page.openCreatePayment(item);
+    assert.ok(await dialogs[0].submit());
+    await dialogs[0].afterSuccess();
+    const original = page.checkout();
+    page.apollo.query = () => assert.fail("No lookup permission");
+    await dialogs[1].watch.check(() => true);
+    assert.equal(page.checkout().clientSn, original.clientSn);
+    assert.equal(page.checkout().codeUrl, null);
+    assert.equal(page.checkout().handoff, true);
+    assert.equal(dialogs[1].nzOkText, null);
+    assert.equal(calls.length, 1);
+  });
 
   test("Template examples use the current order eligibility and let users reconcile pending refunds", async () => {
     const { page, rights, dialogs, calls } = paymentPage(file, "ExampleEntityListPage");
@@ -5597,6 +5775,332 @@ test("Approval detail notifications replace transferred authority without writin
   assert.equal(page.actionMessage, "draft");
   assert.equal(page.canSubmit(), false);
   assert.deepEqual(calls, []);
+});
+
+function approvalStartFixture(entry) {
+  const binding = editorFixture();
+  const paging = loadEditor(path.join(libs, "geex-angular/src/delon/base/list-page.ts"), binding);
+  const state = {
+    tenant: "office", actor: "creator", tags: Promise.withResolvers(), receipt: Promise.withResolvers(),
+    requests: [], created: [], errors: [], lists: 0, details: [],
+    templates: ["a", "b"].map(id => ({
+      id, name: id === "a" ? "Travel" : "Expense", revision: "v1", formFields: [],
+      nodes: [{ id: "review", name: "Review", formFields: [], auditUserId: "auditor" }],
+    })),
+  };
+  const { StartApprovalFlowComponent } = loadEditor(path.join(templates, "approval-flows/components/start-flow/start-flow.component.ts"), {
+    ...binding, ...paging, ...approvalOperations, Injectable: () => type => type, cleanValues: values => values,
+    geex: { multiTenant: { current: () => ({ code: state.tenant }) }, authentication: { user: () => ({ id: state.actor }) } },
+  });
+  let pending = false;
+  const page = Object.assign(new StartApprovalFlowComponent(), {
+    context: { templateId: entry, onCreated: id => state.created.push(id) },
+    cdr: { markForCheck() {} }, lifetime: { destroyed: false },
+    I18N: { ApprovalFlows: { loadFailed: "unavailable", start: { missing: "missing" } } },
+    message: { error: reason => state.errors.push(reason) },
+    changes: { watch: (_, observer) => { state.notify = () => observer.check(() => true); } },
+    apollo: { query: ({ query, variables }) => ({ firstValuePromise: async () => {
+      if (query === approvalOperations.approvalFlowTags) {
+        await state.tags.promise;
+        return { data: { approvalFlowTags: ["Sales"] } };
+      }
+      if (query === approvalOperations.approvalFlowTemplateById) {
+        state.details.push(variables.id);
+        const detail = state.readEntry ? await state.readEntry() : state.templates.find(row => row.id === variables.id);
+        return { data: { approvalFlowTemplateById: detail ?? null } };
+      }
+      assert.equal(query, approvalOperations.approvalFlowTemplates);
+      state.lists++;
+      const rows = state.templates.filter(row => !variables.request.name || row.name === variables.request.name);
+      return { data: { approvalFlowTemplate: {
+        items: rows.slice(variables.skip, variables.skip + variables.take), totalCount: rows.length,
+      } } };
+    } }) },
+    mutation: {
+      pending: () => pending,
+      run: async (operation, { request }, accepted) => {
+        assert.equal(operation, approvalOperations.createApprovalFlow);
+        state.requests.push(request.templateId);
+        pending = true;
+        const id = await state.receipt.promise;
+        pending = false;
+        const data = { createApprovalFlow: { id, name: request.name } };
+        assert.ok(accepted(data));
+        return data;
+      },
+    },
+  });
+  state.page = page;
+  return state;
+}
+
+test("Approval start retries with one request number per wizard and ignores an account change", async () => {
+  const open = async () => {
+    const state = approvalStartFixture("a");
+    state.tags.resolve();
+    const { page } = state;
+    await page.ngOnInit();
+    await page.next();
+    page.dynamicForm = { filesReady: () => true, validate: () => true, readValues: () => [] };
+    page.form.controls.name.setValue("Expense");
+    const attempts = [];
+    page.mutation.run = async (_, { request }) => {
+      attempts.push(request);
+      if (attempts.length === 2) return { createApprovalFlow: { id: "saved", name: request.name } };
+    };
+    await page.submit();
+    assert.equal(page.step, 1);
+    assert.match(attempts[0].requestNo, /^[0-9a-f-]{36}$/i);
+    return { state, page, attempts };
+  };
+  const first = await open();
+  await first.page.submit();
+  await first.page.submit();
+  assert.deepEqual(first.attempts.map(x => x.requestNo), [first.attempts[0].requestNo, first.attempts[0].requestNo]);
+  assert.deepEqual(first.state.created, ["saved"]);
+  const next = await open();
+  assert.notEqual(next.attempts[0].requestNo, first.attempts[0].requestNo);
+  next.state.actor = "other";
+  await next.page.submit();
+  assert.equal(next.attempts.length, 1);
+  assert.deepEqual(next.state.created, []);
+});
+
+for (const scenario of ["during creation", "after changing the entry template", "after changing tenant", "after closing"]) {
+  test("Approval start handles delayed tags " + scenario, async () => {
+    const state = approvalStartFixture(scenario === "after changing the entry template" ? "a" : undefined);
+    const { page } = state;
+    const init = page.ngOnInit();
+    page.search = "Expense";
+    await page.loadTemplates(true);
+    page.selectedId = "b";
+    await page.next();
+    assert.equal(page.step, 1);
+    page.form.controls.name.setValue("Payment for hotel");
+    page.dynamicForm = { filesReady: () => true, validate: () => true, readValues: () => [] };
+    if (scenario === "after changing the entry template") {
+      state.tags.resolve();
+      await init;
+      assert.equal(page.selectedId, "b");
+    }
+    const saving = page.submit();
+    assert.equal(page.saving(), true);
+    if (scenario === "after changing tenant") state.tenant = "branch";
+    if (scenario === "after closing") page.lifetime.destroyed = true;
+    state.tags.resolve();
+    await init;
+    state.receipt.resolve("original");
+    await saving;
+    if (scenario === "after changing tenant" || scenario === "after closing") {
+      assert.equal(page.step, 1);
+      assert.equal(page.createdId, undefined);
+      assert.deepEqual(state.created, []);
+      assert.equal(page.tags.length, 0);
+    } else {
+      assert.equal(page.step, 2);
+      assert.equal(page.createdId, "original");
+      assert.deepEqual(state.created, ["original"]);
+      await page.submit();
+    }
+    assert.deepEqual(state.requests, ["b"]);
+  });
+}
+
+test("Approval start can choose templates even when the tag service fails", async () => {
+  const state = approvalStartFixture("a");
+  const init = state.page.ngOnInit();
+  state.tags.reject(Error("offline"));
+  await init;
+  assert.equal(state.page.selectedId, "a");
+  assert.equal(state.page.templates.length, 2);
+  assert.deepEqual(state.errors, ["unavailable"]);
+});
+
+async function offPageApproval() {
+  const state = approvalStartFixture("a");
+  state.templates.push(...Array.from({ length: 9 }, (_, i) => ({ ...state.templates[1], id: "other" + i, name: "Other" + i })));
+  state.templates.push(state.templates.shift());
+  state.tags.resolve();
+  await state.page.ngOnInit();
+  assert.equal(state.page.selectedId, "a");
+  assert.equal(state.page.templates[0].id, "a");
+  return state;
+}
+
+test("Approval start rechecks the entry outside page one until it disappears", async () => {
+  const state = await offPageApproval();
+  const { page } = state;
+  state.templates[10] = { ...state.templates[10], revision: "v2" };
+  await state.notify();
+  assert.equal(page.selectedId, "a");
+  assert.equal(page.templates[0].revision, "v2");
+  assert.equal(page.templates.length, 11);
+  assert.equal(page.total, 11);
+  state.templates.pop();
+  await state.notify();
+  assert.equal(page.selectedId, undefined);
+  assert.equal(page.templates.length, 10);
+  await page.next();
+  assert.equal(page.step, 0);
+  assert.deepEqual(state.details, ["a", "a", "a"]);
+});
+
+test("Approval start drops a deleted entry when Next is the first action to confirm deletion", async () => {
+  const state = await offPageApproval();
+  state.templates.pop();
+  await state.page.next();
+  assert.equal(state.page.step, 0);
+  assert.equal(state.page.selectedId, undefined);
+  assert.equal(state.page.templates.some(row => row.id === "a"), false);
+  assert.deepEqual(state.errors, ["missing"]);
+  assert.deepEqual(state.requests, []);
+});
+
+test("Approval start keeps visible alternatives when only the initial entry read fails", async () => {
+  const state = approvalStartFixture("a");
+  state.templates.shift();
+  state.readEntry = () => { throw Error("offline"); };
+  state.tags.resolve();
+  await state.page.ngOnInit();
+  assert.equal(state.page.choicesUnavailable, true);
+  assert.equal(state.page.selectedId, undefined);
+  assert.equal(state.page.templates[0]?.id, "b");
+  state.page.selectedId = "b";
+  await state.page.refreshTemplates();
+  assert.equal(state.page.choicesUnavailable, false);
+  assert.equal(state.page.selectedId, "b");
+  assert.deepEqual(state.details, ["a"]);
+});
+
+test("Approval start never restores an entry over a new choice, filter or page", async () => {
+  for (const action of ["choose", "search", "page"]) {
+    const state = await offPageApproval();
+    const { page } = state;
+    if (action === "choose") page.selectedId = "b";
+    if (action === "search") {
+      page.search = "Expense";
+      await page.loadTemplates(true);
+    }
+    if (action === "page") {
+      page.page = 2;
+      await page.loadTemplates();
+      page.page = 1;
+      await page.loadTemplates();
+    }
+    await state.notify();
+    assert.equal(page.selectedId, action === "choose" ? "b" : undefined);
+    assert.equal(page.templates.some(row => row.id === "a"), false);
+    assert.deepEqual(state.details, ["a"]);
+  }
+});
+
+test("Approval start retries an offline entry check without treating it as deletion", async () => {
+  const state = await offPageApproval();
+  state.readEntry = () => { throw Error("offline"); };
+  await state.notify();
+  assert.equal(state.page.selectedId, "a");
+  assert.equal(state.page.choicesUnavailable, true);
+  assert.equal(state.page.templates[0].id, "a");
+  state.readEntry = undefined;
+  await state.page.refreshTemplates();
+  assert.equal(state.page.choicesUnavailable, false);
+  assert.equal(state.page.selectedId, "a");
+  assert.deepEqual(state.details, ["a", "a", "a"]);
+});
+
+test("Approval start ignores delayed entry details after another selection or search", async () => {
+  for (const search of [false, true]) {
+    const state = await offPageApproval();
+    const response = Promise.withResolvers();
+    state.readEntry = () => response.promise;
+    const check = state.notify();
+    await new Promise(resolve => setImmediate(resolve));
+    assert.deepEqual(state.details, ["a", "a"]);
+    if (search) {
+      state.page.search = "Expense";
+      await state.page.loadTemplates(true);
+    }
+    state.page.selectedId = "b";
+    response.resolve(state.templates[10]);
+    await check;
+    assert.equal(state.page.selectedId, "b");
+    assert.equal(state.page.templates.length, search ? 1 : 10);
+    assert.equal(state.page.loading, false);
+  }
+});
+
+test("Approval start refreshes and pages by applied criteria until the operator searches", async () => {
+  const { StartApprovalFlowComponent } = loadEditor(path.join(templates, "approval-flows/components/start-flow/start-flow.component.ts"),
+    { ...editorFixture(), Injectable: () => type => type, requireListPage: value => value });
+  const calls = [];
+  const page = Object.assign(new StartApprovalFlowComponent(), {
+    apollo: { query: ({ variables: { request, skip } }) => ({ firstValuePromise: async () => {
+      calls.push([request.name, request.tag, skip]);
+      const items = [{ id: request.name + skip }];
+      return { data: { approvalFlowTemplate: { items, totalCount: 11 } } };
+    } }) },
+    cdr: { markForCheck() {} },
+  });
+  page.search = "Travel";
+  page.tag = "HR";
+  await page.loadTemplates(true);
+  page.selectedId = "Travel0";
+  page.search = "Expense";
+  await page.checkTemplate(() => true);
+  assert.equal(page.selectedId, "Travel0");
+  assert.equal(page.search, "Expense");
+  page.page = 2;
+  await page.loadTemplates();
+  assert.equal(page.templates[0].id, "Travel10");
+  page.selectedId = "Travel10";
+  await page.loadTemplates(true);
+  assert.equal(page.selectedId, undefined);
+  assert.equal(page.page, 1);
+  assert.deepEqual(calls, [["Travel", "HR", 0], ["Travel", "HR", 0], ["Travel", "HR", 10], ["Expense", "HR", 0]]);
+});
+
+test("Approval start keeps same-version drafts through offline navigation and clears hidden choices", async () => {
+  const { StartApprovalFlowComponent } = loadEditor(path.join(templates, "approval-flows/components/start-flow/start-flow.component.ts"),
+    { ...editorFixture(), Injectable: () => type => type, requireListPage: value => value });
+  const a = { id: "a", name: "First", revision: "v1", formFields: [], nodes: [{ id: "n", name: "Review", formFields: [] }] };
+  const b = { ...a, id: "b", name: "Second" };
+  let items = [a], offline = false;
+  const ids = [];
+  const page = Object.assign(new StartApprovalFlowComponent(), {
+    apollo: { query: ({ variables }) => ({ firstValuePromise: async () => {
+      if (offline) throw Error("offline");
+      if (variables.id) ids.push(variables.id);
+      return { data: { approvalFlowTemplateById: items.find(row => row.id === variables.id),
+        approvalFlowTemplate: { items, totalCount: items.length } } };
+    } }) },
+    cdr: { markForCheck() {} }, selectedId: "a",
+    mutation: { pending: () => false, confirmRefresh: () => assert.fail("Same version") },
+  });
+  await page.loadTemplates();
+  await page.next();
+  page.dynamicForm = { filesReady: () => true, readValues: () => [] };
+  page.form.controls.name.setValue("draft");
+  offline = true;
+  await page.checkTemplate(() => true);
+  offline = false;
+  page.back();
+  await page.loadTemplates();
+  page.selectedId = "a";
+  await page.next();
+  assert.equal(page.form.value.name, "draft");
+  page.back();
+  items = [b];
+  await page.loadTemplates(true);
+  assert.equal(page.selectedId, undefined);
+  await page.next();
+  assert.deepEqual(ids, ["a", "a"]);
+  page.selectedId = "b";
+  await page.next();
+  assert.equal(page.selected.id, "b");
+  page.back();
+  items = [];
+  await page.loadTemplates(true);
+  assert.equal(page.selectedId, undefined);
 });
 
 test("Approval start distinguishes an unavailable template from deletion and protects the draft", async () => {

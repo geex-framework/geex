@@ -1403,7 +1403,7 @@ class GeexEditConflict {
                 const decision = action.review ? await action.review(value) : "refresh";
                 if (decision === "keep" || !current())
                     return;
-                action.apply(value, decision === "overwrite");
+                await action.apply(value, decision === "overwrite");
                 if (this.rejected() === pending)
                     this.reset();
             },
@@ -3374,6 +3374,7 @@ class RoutedListComponent extends RoutedComponent {
     }
     async checkDataChange(current = () => true) {
         const params = this.params();
+        const sourceUrl = this.loadedUrl;
         const rows = this.data();
         const selected = this.selection.rows();
         if (!params || this.pageConflict.has(rows))
@@ -3384,7 +3385,7 @@ class RoutedListComponent extends RoutedComponent {
         if (!valid())
             return;
         if (!selected.length) {
-            await this.setPage(params, page);
+            await this.applyPage(params, page, sourceUrl);
             return;
         }
         const seen = new Map(page.items.filter((row) => row != null).map(row => [row.id, row]));
@@ -3430,13 +3431,14 @@ class RoutedListComponent extends RoutedComponent {
     /** Recover the rejected snapshot directly. A navigation result cannot confirm that a guarded list was read. */
     rejectPage(rows) {
         const params = this.params();
+        const sourceUrl = this.loadedUrl;
         return this.pageConflict.reject(rows, {
-            current: () => rows === this.data() && params === this.params(),
+            current: () => rows === this.data() && params === this.params() && sourceUrl === this.loadedUrl,
             confirm: () => this.mutation.confirmRefresh(this.I18N.Geex.mutation.selectionChanged),
             read: async () => requireListPage(await this.loadPage(params)),
             apply: page => {
                 this.selection.clear();
-                void this.setPage(params, page);
+                return this.applyPage(params, page, sourceUrl);
             },
         });
     }
@@ -3479,6 +3481,9 @@ class RoutedListComponent extends RoutedComponent {
                 this.msgSrv.error(this.I18N.Geex.listPageFailed);
             throw error;
         }
+        await this.applyPage(params, page, sourceUrl);
+    }
+    async applyPage(params, page, sourceUrl) {
         if (params !== this.params() || sourceUrl !== this.loadedUrl)
             return;
         const { pi = 1, ps } = params;

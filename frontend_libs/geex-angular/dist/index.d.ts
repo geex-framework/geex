@@ -253,7 +253,7 @@ interface EditRecovery<T> {
     confirm(): Promise<boolean>;
     review?(value: NonNullable<T>): Promise<"keep" | "refresh" | "overwrite">;
     read(): Promise<T | null | undefined>;
-    apply(value: NonNullable<T>, overwrite: boolean): void;
+    apply(value: NonNullable<T>, overwrite: boolean): void | Promise<void>;
 }
 /** The failed baseline belongs to one editor instance, not to every mutation on the page. */
 declare class GeexEditConflict {
@@ -1048,6 +1048,7 @@ declare abstract class RoutedListComponent<TParams extends ListPageParams<TDto>,
     protected syncParamsForm(params: TParams): void;
     protected beforeOnRouted(params: TParams): void;
     onRouted(params: TParams): Promise<void>;
+    private applyPage;
     protected setPage(params: TParams, page: GeexListPage<TDto>): Promise<void>;
     /** Date-only pickers describe whole local days, including days that cross a clock change. */
     protected dateRangeFilter([start, end]: readonly Date[]): {

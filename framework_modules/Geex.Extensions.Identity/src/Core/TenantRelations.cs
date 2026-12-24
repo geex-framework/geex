@@ -15,7 +15,7 @@ internal enum OrganizationSelection
     Assignment, TransferPreview, TransferConfirmation
 }
 
-// 影响预览只依赖成员身份和用户启用状态. 在保存阶段比较原值, 批量导入和后台任务也走同一规则.
+// 在保存阶段比较原值, 让页面/导入/后台任务共用同一份租户确认依据.
 internal interface ITenantImpactMember : ITenantFilteredEntity, ISaveIntercepted
 {
     Task ISaveIntercepted.InterceptOnSave(IEntityBase originalValue)
@@ -27,20 +27,40 @@ internal interface ITenantImpactMember : ITenantFilteredEntity, ISaveIntercepted
             if (old != null) work.MarkTenantImpactChanged(old.TenantCode);
             work.MarkTenantImpactChanged(TenantCode);
         }
-        else if (old is IUser before && this is IUser after && before.IsEnable != after.IsEnable)
-            work.MarkTenantImpactChanged(TenantCode);
+        else if (old is IUser before && this is IUser after)
+        {
+            if (before.IsEnable != after.IsEnable) work.MarkTenantImpactChanged(TenantCode);
+            else if (!string.IsNullOrEmpty(TenantCode) && !before.RoleIds.SequenceEqual(after.RoleIds))
+            {
+                var changed = new HashSet<string>(before.RoleIds);
+                changed.SymmetricExceptWith(after.RoleIds);
+                if (changed.Count > 0) work.CheckLegacyMembership(TenantCode, changed);
+            }
+        }
         return Task.CompletedTask;
     }
 }
 
 internal static class TenantRelations
 {
+    private static ITenant? ImpactTenant(this IUnitOfWork work, string code)
+    {
+        var current = work.ServiceProvider.GetService<ICurrentTenant>();
+        return current?.Code == code ? current.Detail : work.Query<ITenant>().FirstOrDefault(x => x.Code == code);
+    }
+
     internal static void MarkTenantImpactChanged(this IUnitOfWork work, string? code)
     {
-        if (string.IsNullOrEmpty(code)) return;
-        var current = work.ServiceProvider.GetService<ICurrentTenant>();
-        var tenant = current?.Code == code ? current.Detail : work.Query<ITenant>().FirstOrDefault(x => x.Code == code);
-        tenant?.MarkRevisionChanged();
+        if (!string.IsNullOrEmpty(code)) work.ImpactTenant(code)?.MarkRevisionChanged();
+    }
+
+    internal static void CheckLegacyMembership(this IUnitOfWork work, string code, HashSet<string> changed)
+    {
+        // 首次配置提交时同样写入租户. 只在预览包含的角色发生增减时与其竞争版本.
+        if (work.ImpactTenant(code) is not { PermissionLimit: null } tenant) return;
+        if (work.Query<Role>().InTenant(code).Any(r => changed.Contains(r.Id) &&
+                (r.Code == Role.AdminCode || r.Code == Role.UserCode)))
+            tenant.MarkRevisionChanged();
     }
 
     public static string? MemberTenant(this IReadOnlyCollection<IUser> users)
