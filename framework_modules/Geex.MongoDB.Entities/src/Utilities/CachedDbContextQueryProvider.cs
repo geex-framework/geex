@@ -145,6 +145,13 @@ namespace MongoDB.Entities.Utilities
 
             expression = new StandardizeQueryExpressionVisitor().Visit(expression);
 
+            if (expression is MethodCallExpression scalar && StandardizeQueryExpressionVisitor.HasExplicitDefault(scalar))
+            {
+                // Only real matches go through attachment and batch loading. The caller owns the fallback.
+                var matches = CreateQuery<TResult>(scalar.Arguments[0]).ToList().AsQueryable();
+                return matches.Provider.Execute<TResult>(scalar.ReplaceSource(matches, ReplaceType.DirectSource));
+            }
+
             if (DbContext == null) return InnerProvider.Execute<TResult>(expression);
             if (BatchLoadConfig.SubBatchLoadConfigs.Count != 0)
                 expression = QueryWindow.PrepareTerminal(expression);

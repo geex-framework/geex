@@ -1037,13 +1037,22 @@ function uploadCases(host, root, platform = false) {
       upload.nzMultiple = multiple;
       upload.registerOnChange(emit);
     }
+    const injector = { get: () => ({ detectChanges() {}, onDestroy() { return () => {}; } }) };
+    const nz = runInInjectionContext(injector, () => new NzUploadComponent());
+    nz.uploadComp = { abort() {} };
+    nz.nzRemove = upload.handleRemove;
+    nz.nzChange.subscribe(args => upload.change(args));
+    nz.nzFileListChange.subscribe(list => { upload.fileList = list; });
     return {
       emitted, errors, lookups, destroy,
       fileMode(paths = {}) {
         if (widget) upload.formProperty = { updateValueAndValidity() {} };
         Object.assign(widget ? upload.ui : upload, { valueEmitType: "file", ...paths });
+        if (widget) upload.ngOnInit();
       },
-      ids: () => Array.from(upload.fileList, file => file.uid),
+      ids: () => Array.from(upload.fileList, file => file.id ?? file.uid),
+      uids: () => Array.from(upload.fileList, file => file.uid),
+      urls: () => Array.from(upload.fileList, file => file.url),
       reset: value => widget ? upload.reset(value) : upload.writeValue(value),
       async load(index, ...ids) {
         const items = ids.map(id => ({ id, fileName: id + ".png", url: "/" + id, fileSize: 1 }));
@@ -1061,27 +1070,20 @@ function uploadCases(host, root, platform = false) {
         } else {
           Object.assign(upload, { nzRemove: confirm, deleteRemoteFile });
         }
-        const injector = { get: () => ({ detectChanges() {}, onDestroy() { return () => {}; } }) };
-        const nz = runInInjectionContext(injector, () => new NzUploadComponent());
         nz.nzFileList = upload.fileList;
-        nz.uploadComp = { abort() {} };
-        nz.nzRemove = upload.handleRemove;
-        nz.nzChange.subscribe(args => upload.change(args));
-        nz.nzFileListChange.subscribe(list => { upload.fileList = list; });
-        const file = upload.fileList.find(item => item.uid === id);
+        const file = upload.fileList.find(item => item.id === id || item.uid === id);
+        assert.ok(file);
         nz.onRemove(file);
         await flush();
         return file.status;
       },
-      start(id) {
-        const file = { uid: "local-" + id, name: id + ".png", status: "uploading" };
-        upload.fileList = [...upload.fileList, file];
-        upload.change({ type: "start", file, fileList: upload.fileList });
+      start(id, response = { id, url: "/" + id }, name = id + ".png") {
+        const file = { uid: "local-" + id, name };
+        nz.nzFileList = upload.fileList;
+        nz.onStart(file);
         return () => {
-          const target = upload.fileList.find(item => item.uid === "local-" + id);
-          assert.ok(target, "NZ-ZORRO must still find the pending upload " + id);
-          Object.assign(target, { status: "done", response: { id, url: "/" + id } });
-          upload.change({ type: "success", file: { ...target }, fileList: upload.fileList });
+          nz.nzFileList = upload.fileList;
+          nz.onSuccess(response, file);
         };
       },
     };
@@ -1102,6 +1104,73 @@ function uploadCases(host, root, platform = false) {
 
   for (const widget of [true, false]) {
     const label = host + " upload " + (widget ? "widget" : "accessor");
+    test(label + " keeps one reference per Blob across duplicate history, lookup and upload", async () => {
+      const control = fixture(widget, true);
+      control.reset(["old", "old"]);
+      assert.deepEqual(Array.from(control.lookups[0].ids), ["old"]);
+      const initial = control.uids();
+      assert.equal(initial.length, 1);
+      assert.notEqual(initial[0], "old");
+      control.start("again", { id: "old" })();
+      assert.deepEqual(control.emitted.at(-1), ["old"]);
+      await control.load(0, "old");
+      assert.deepEqual(control.uids(), initial);
+      assert.deepEqual(control.urls(), ["/old"]);
+      const deleted = [];
+      await control.remove(initial[0], undefined, async ({ ids }) => {
+        deleted.push(...ids);
+        return { deleteBlobObject: true };
+      });
+      assert.deepEqual(deleted, ["old"]);
+      assert.deepEqual(control.emitted.at(-1), []);
+    });
+
+    test(label + " deduplicates reverse completions while accepting namesakes with different Blob IDs", async () => {
+      const control = fixture(widget, true);
+      const first = control.start("a", { id: "same" }, "report.txt");
+      const second = control.start("b", { id: "same" }, "report.txt");
+      const third = control.start("c", { id: "other" }, "report.txt");
+      second();
+      first();
+      third();
+      assert.deepEqual(control.emitted.at(-1), ["same", "other"]);
+      assert.deepEqual(control.uids(), ["local-b", "local-c"]);
+      await control.remove("local-c");
+      assert.deepEqual(control.emitted.at(-1), ["same"]);
+    });
+
+    test(label + " treats a file ID as distinct from its UI key in file mode", async () => {
+      const control = fixture(widget, true);
+      control.fileMode();
+      const saved = { id: "one", fileName: "same.txt" };
+      control.reset([saved, saved]);
+      const initial = control.uids();
+      assert.equal(initial.length, 1);
+      control.start("new", saved)();
+      control.start("other", { ...saved, id: "two" })();
+      assert.deepEqual(control.emitted.at(-1), [saved, { ...saved, id: "two" }]);
+      await control.remove(initial[0]);
+      assert.deepEqual(control.ids(), ["two"]);
+    });
+
+    test(label + " removes only the chosen projection and never remotely deletes a filename", async () => {
+      const control = fixture(widget, true);
+      control.fileMode({ resReName: "fileName" });
+      control.reset(["same.txt", "same.txt"]);
+      const [a, b] = control.uids();
+      assert.ok(a && b && a !== b);
+      const remote = [];
+      await control.remove(b, undefined, async request => {
+        remote.push(request);
+        return { deleteBlobObject: true };
+      });
+      assert.deepEqual(remote, []);
+      assert.deepEqual(control.uids(), [a, b]);
+      await control.remove(b);
+      assert.deepEqual(control.uids(), [a]);
+      assert.deepEqual(control.emitted.at(-1), ["same.txt"]);
+    });
+
     test(label + " retains saved responses across rehydration, a removal veto and append", async () => {
       const control = fixture(widget, true);
       control.fileMode();
@@ -1119,6 +1188,19 @@ function uploadCases(host, root, platform = false) {
       control.fileMode({ resReName: "data", idReName: "data.key", urlReName: "data.href" });
       control.reset({ key: "stored", fileName: "a.txt", href: "/a" });
       assert.deepEqual(control.ids(), ["stored"]);
+    });
+
+    test(label + " preserves custom response and URL paths across upload and reset", () => {
+      const control = fixture(widget, true);
+      control.fileMode({ resReName: "result.file", idReName: "result.file.key", urlReName: "result.file.download" });
+      const file = { key: "stored", fileName: "a.txt", download: "/a" };
+      control.start("new", { result: { file }, message: "uploaded" })();
+      const saved = JSON.parse(JSON.stringify(control.emitted.at(-1)));
+      assert.deepEqual(saved, [file]);
+      assert.deepEqual(control.urls(), ["/a"]);
+      control.reset(saved);
+      assert.deepEqual(control.ids(), ["stored"]);
+      assert.deepEqual(control.urls(), ["/a"]);
     });
 
     test(label + " discards out-of-order lookups and clears the previous selection", async () => {
@@ -4372,6 +4454,65 @@ test("Geex retries only incomplete modules and shares concurrent attempts", asyn
   assert.equal(reads, 3);
 });
 
+for (const change of ["sign-in", "user", "tenant"]) {
+  test("Geex retries failed settings after a " + change + " change without exposing the previous snapshot", async () => {
+    const angular = createRequire(path.join(libs, "geex-angular/package.json"));
+    const { signal } = angular("@angular/core");
+    const { firstValueFrom, of, throwError } = angular("rxjs");
+    const core = loadEditor(path.join(libs, "geex-angular/src/geex.ts"), {
+      InjectionToken: class {}, runInInjectionContext: (_, fn) => fn(),
+      createUiModule: () => ({ init: async () => {} }),
+    });
+    const { guardedSignal } = loadEditor(path.join(libs, "geex-angular/src/guarded-signal.ts"), {});
+    const { createSettingsModule } = loadEditor(path.join(libs, "geex-extensions-settings/src/settings.module.ts"), {
+      Geex: core.Geex, guardedSignal, signal, firstValueFrom, gql: () => ({}),
+    });
+    const user = signal(change === "sign-in" ? null : { id: "A" });
+    const selection = signal({ code: "tenant-a", status: "active" });
+    let offline = false;
+    let reads = 0;
+    let refreshing;
+    const apollo = {
+      query(options) {
+        assert.equal(options.context?.queryDeduplication, false);
+        reads++;
+        return offline ? throwError(() => new Error("offline")) :
+          of({ data: { activeSettings: [{ name: "key", value: user().id + "/" + selection().code }] } });
+      },
+    };
+    const injector = { get: token => token === core.Geex ? core.geex : apollo };
+    core.configGeex(injector, {
+      settings: createSettingsModule(injector),
+      authentication: {
+        user,
+        init(force) {
+          if (force && change === "user") {
+            refreshing = new Promise(resolve => setImmediate(() => {
+              user.set({ id: "B" });
+              resolve();
+            }));
+          }
+          return refreshing ?? Promise.resolve();
+        },
+      },
+      multiTenant: { init: async () => {}, selection },
+    });
+    const app = core.geex;
+    await app.init();
+    assert.equal(app.settings.settings()[0]?.value, user() ? "A/tenant-a" : undefined);
+    if (change === "tenant") selection.set({ code: "tenant-b", status: "active" });
+    else if (change === "sign-in") user.set({ id: "B" });
+    offline = true;
+    assert.equal((await app.init(true)).settings, null);
+    assert.throws(() => app.settings.settings(), /not initialized/);
+    offline = false;
+    const before = reads;
+    await Promise.all([app.init(), app.init()]);
+    assert.equal(reads, before + 1);
+    assert.equal(app.settings.settings()[0].value, change === "tenant" ? "A/tenant-b" : "B/tenant-a");
+  });
+}
+
 test("Settings wait for authentication, ignore stale refreshes and retry after a failed update", async () => {
   const angular = createRequire(path.join(libs, "geex-angular/package.json"));
   const { signal } = angular("@angular/core");
@@ -4410,6 +4551,7 @@ test("Settings wait for authentication, ignore stale refreshes and retry after a
   await new Promise(resolve => setImmediate(resolve));
   queue[2].reject(new Error("offline"));
   await failure;
+  assert.equal(module.settings()[0].value, "new");
   const retry = module.init();
   await new Promise(resolve => setImmediate(resolve));
   assert.equal(queue.length, 4);

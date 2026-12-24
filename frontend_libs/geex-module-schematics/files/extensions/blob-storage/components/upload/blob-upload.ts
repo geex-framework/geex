@@ -4,15 +4,24 @@ import { geex, GeexMutation } from "@geexcode/geex-angular";
 import { firstValueFrom, Observable } from "rxjs";
 import type { NzUploadFile } from "ng-zorro-antd/upload";
 
+function isBlobId(value: unknown): value is string {
+  return typeof value === "string" && !!value.trim();
+}
+
+// NZ-ZORRO matches upload callbacks and removals by uid. Restored rows need their own keys too.
+let nextRow = 0;
+const restoredUid = () => "geex-upload-" + ++nextRow;
+
 async function confirmRemoval(
   mutation: GeexMutation,
   file: NzUploadFile,
   deleteRemote?: Observable<boolean>,
 ): Promise<boolean> {
   if (!deleteRemote || (await firstValueFrom(deleteRemote)) !== true) return true;
-  if (!file.uid) return false;
+  const id = file.id;
+  if (!isBlobId(id)) return false;
   const result = await mutation.run(
-    () => geex.blobStorage.delete({ ids: [file.uid] }),
+    () => geex.blobStorage.delete({ ids: [id] }),
     data => data.deleteBlobObject === true,
   );
   return !!result;
@@ -22,7 +31,8 @@ async function fetchFilesByIds(ids: string[]): Promise<NzUploadFile[]> {
   const { blobObjects } = await geex.blobStorage.list({ filter: { id: { in: ids } }, take: ids.length });
   return blobObjects.items.map(item => ({
     name: item.fileName ?? item.id,
-    uid: item.id,
+    uid: restoredUid(),
+    id: item.id,
     size: item.fileSize,
     url: item.url ?? undefined,
     status: "done",
@@ -42,9 +52,24 @@ export class UploadFiles {
     return this.current();
   }
 
-  set list(files: NzUploadFile[]) {
-    for (const file of files) this.statuses.set(file, file.status);
-    this.current.set(files);
+  update(files: NzUploadFile[], paths: UploadPaths = {}): void {
+    const retained = new Map<string, NzUploadFile>();
+    for (const file of files) {
+      if (file.status !== "done") continue;
+      if (file.response != null) {
+        const id = deepGet(file.response, paths.idReName ?? "id");
+        const url = deepGet(file.response, paths.urlReName ?? "url");
+        if (isBlobId(id)) file.id = id;
+        if (!file.url && typeof url === "string") file.url = url;
+      }
+      // A request that finishes later must not replace an already displayed attachment.
+      if (isBlobId(file.id) && (!retained.has(file.id) || this.statuses.get(file) === "done")) {
+        retained.set(file.id, file);
+      }
+    }
+    const rows = files.filter(file => file.status !== "done" || !isBlobId(file.id) || retained.get(file.id) === file);
+    for (const file of rows) this.statuses.set(file, file.status);
+    this.current.set(rows);
   }
 
   async canRemove(
@@ -68,30 +93,34 @@ export class UploadFiles {
   reset(value: unknown, byId: boolean, multiple: boolean, paths: UploadPaths = {}): void {
     const revision = ++this.revision;
     if (value == null || value === "") {
-      this.list = [];
+      this.update([]);
       return;
     }
     if (!byId) {
       const models = Array.isArray(value) ? value : [value];
-      this.list = models.map(model => restoreUpload(model, paths));
+      this.update(models.map(model => restoreUpload(model, paths)), paths);
       return;
     }
 
-    const ids = typeof value === "string" ? [value] : value as string[];
+    const ids = [...new Set((Array.isArray(value) ? value : [value]).filter(isBlobId))];
     // A new single selection replaces the old file. Multiple selections append to the IDs already in the form.
-    const initial: NzUploadFile[] = multiple ? ids.map(uid => ({ uid, name: uid, status: "done" })) : [];
-    this.list = initial;
+    this.update(multiple ? ids.map(id => ({ uid: restoredUid(), id, name: id, status: "done" })) : []);
+    const initial = this.list;
     if (!ids.length) return;
 
     const active = () => !this.destroyRef.destroyed && revision === this.revision && (multiple || this.list === initial);
     void fetchFilesByIds(ids).then(files => {
       if (!active()) return;
       if (!multiple) {
-        this.list = files;
+        this.update(files);
         return;
       }
-      const byId = new Map(files.map(file => [file.uid, file]));
-      this.list = this.list.map(file => initial.includes(file) ? byId.get(file.uid) ?? file : file);
+      const metadata = new Map(files.map(file => [file.id, file]));
+      const placeholders = new Set(initial);
+      this.update(this.list.map(file => {
+        const details = placeholders.has(file) && metadata.get(file.id);
+        return details ? { ...details, uid: file.uid } : file;
+      }), paths);
     }, error => {
       if (active()) this.errors.handleError(error);
     });
@@ -105,33 +134,19 @@ type UploadPaths = {
 };
 
 function restoreUpload(model: any, paths: UploadPaths): NzUploadFile {
-  if (model?.uid && model.status && model.response != null) return model;
+  if (model?.uid && model.status && model.response != null) return { ...model, uid: restoredUid() };
   // The stored value already represents the selected response subtree.
   const path = paths.resReName;
   const keys = Array.isArray(path) ? path : path?.split(".").filter(Boolean) ?? [];
   const response = keys.reduceRight((value, key) => ({ [key]: value }), model);
-  const id = deepGet(response, paths.idReName ?? "id") ?? deepGet(model, paths.idReName ?? "id")
-    ?? model?.id ?? model?.uid ?? (typeof model === "string" ? model : undefined);
+  const id = deepGet(response, paths.idReName ?? "id");
   const url = deepGet(response, paths.urlReName ?? "url") ?? deepGet(model, paths.urlReName ?? "url") ?? model?.url;
-  const name = model?.fileName ?? model?.name ?? id ?? url;
-  return { uid: id, name, url, size: model?.fileSize ?? model?.size, status: "done", response };
+  const name = model?.fileName ?? model?.name ?? id ?? url ?? (typeof model === "string" ? model : "");
+  return { uid: restoredUid(), name, url, size: model?.fileSize ?? model?.size, status: "done", response };
 }
 
 export function uploadValues(files: NzUploadFile[], byId: boolean, paths: UploadPaths): any[] {
-  return completedUploads(files, paths.idReName ?? "id", paths.urlReName).map(file => {
-    if (byId) return file.uid;
-    return paths.resReName ? deepGet(file.response, paths.resReName, file.response) : file.response;
-  });
-}
-
-export function completedUploads(files: NzUploadFile[], idPath: string, urlPath?: string): NzUploadFile[] {
   const completed = files.filter(file => file.status === "done");
-  for (const file of completed) {
-    if (!file.response) continue;
-    const url = deepGet(file.response, urlPath);
-    const id = deepGet(file.response, idPath);
-    if (!file.url && typeof url === "string" && url) file.url = url;
-    if (typeof id === "string" && id) file.id = file.uid = id;
-  }
-  return completed;
+  if (byId) return completed.map(file => file.id).filter(isBlobId);
+  return completed.map(file => paths.resReName ? deepGet(file.response, paths.resReName, file.response) : file.response);
 }

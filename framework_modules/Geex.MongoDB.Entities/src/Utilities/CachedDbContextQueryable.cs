@@ -6,6 +6,7 @@ using System.Linq.Expressions;
 using System.Reflection;
 
 using MongoDB.Bson.Serialization;
+using MongoDB.Entities.Core.Comparers;
 using MongoDB.Entities.Interceptors;
 
 namespace MongoDB.Entities.Utilities
@@ -81,31 +82,37 @@ namespace MongoDB.Entities.Utilities
                 {
                     return this.InnerProvider.CreateQuery<TSelect>(expression).GetEnumerator();
                 }
-                var local = _dbContext.MemoryDataCache[_rootType].Values.OfType<T>().ToArray();
                 var source = visitor.PreSelectExpression;
-                IQueryable<T> entities;
-                if (local.Length == 0)
+                var tracked = _dbContext.MemoryDataCache[_rootType];
+                var local = tracked.Values.OfType<T>();
+                // Identity resolution alone must not move a previously loaded row to a different page.
+                if (QueryWindow.IsOrdered(source))
                 {
-                    var rows = InnerProvider.CreateQuery<T>(source).ToList();
-                    _dbContext.UpdateDbDataCache(rows);
-                    entities = _dbContext.Attach(rows).AsQueryable();
+                    var snapshots = _dbContext.DbDataCache[_rootType];
+                    local = local.Where(row => !snapshots.TryGetValue(row.Id, out var original) ||
+                        !BsonDataDiffer.DiffEntity(DB.GetCacheInfo(row.GetType()), original, row).AreEqual);
+                }
+
+                var overrides = local.ToArray();
+                List<T> page;
+                if (overrides.Length == 0)
+                {
+                    page = InnerProvider.CreateQuery<T>(source).ToList();
                 }
                 else
                 {
-                    var ids = local.Select(row => row.Id).ToHashSet();
+                    var ids = overrides.Select(row => row.Id).ToHashSet();
                     var (prefix, limit) = QueryWindow.BeforeMerge(source);
                     var persisted = InnerProvider.CreateQuery<T>(prefix).Where(row => !ids.Contains(row.Id));
                     if (limit.HasValue) persisted = persisted.Take(limit.Value);
 
-                    var candidates = local.Concat(persisted.ToList()).AsQueryable();
-                    var merged = source.ReplaceSource(candidates, ReplaceType.OriginSource);
-                    var page = candidates.Provider.CreateQuery<T>(merged).ToList();
-                    var fresh = page.Where(row => !ids.Contains(row.Id)).ToList();
-                    _dbContext.UpdateDbDataCache(fresh);
-                    _dbContext.Attach(fresh);
-                    entities = page.AsQueryable();
+                    var candidates = overrides.Concat(persisted.ToList()).AsQueryable();
+                    var merged = QueryWindow.ForLocalMerge(source.ReplaceSource(candidates, ReplaceType.OriginSource));
+                    page = candidates.Provider.CreateQuery<T>(merged).ToList();
                 }
 
+                _dbContext.UpdateDbDataCache(page.Where(row => !tracked.ContainsKey(row.Id)));
+                var entities = _dbContext.Attach(page).AsQueryable();
                 RunBatchLoad(entities);
 
                 if (visitor.PostSelectExpression != null)

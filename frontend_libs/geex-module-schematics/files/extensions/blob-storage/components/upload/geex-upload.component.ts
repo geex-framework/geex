@@ -80,7 +80,7 @@ export class GeexUploadComponent implements ControlValueAccessor {
     return this.files.list;
   }
   set fileList(value: NzUploadFile[]) {
-    this.files.list = value;
+    this.files.update(value, this);
   }
 
   onChange = (_: any) => {};

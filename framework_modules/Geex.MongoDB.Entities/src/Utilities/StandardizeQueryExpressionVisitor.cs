@@ -6,6 +6,11 @@ namespace MongoDB.Entities.Utilities;
 
 public class StandardizeQueryExpressionVisitor : ExpressionVisitor
 {
+    internal static bool HasExplicitDefault(MethodCallExpression call) =>
+        call.Method.DeclaringType == typeof(Queryable) &&
+        call.Method.Name is Q.FirstOrDefault or Q.SingleOrDefault &&
+        call.Arguments.Count > 1 && call.Method.GetParameters()[^1].ParameterType == call.Type;
+
     protected override Expression VisitMethodCall(MethodCallExpression node)
     {
         if (node.Method.DeclaringType == typeof(Queryable))
@@ -62,91 +67,22 @@ public class StandardizeQueryExpressionVisitor : ExpressionVisitor
                         );
                     }
                     break;
-                case "First":
-                case "FirstOrDefault":
-                    if (predicate != null)
-                    {
-                        var whereCall = Expression.Call(
-                            typeof(Queryable),
-                            "Where",
-                            node.Method.GetGenericArguments(),
-                            source,
-                            predicate
-                        );
-                        var takeCall = Expression.Call(
-                            typeof(Queryable),
-                            "Take",
-                            node.Method.GetGenericArguments(),
-                            whereCall,
-                            Expression.Constant(1)
-                        );
-                        return Expression.Call(
-                            typeof(Queryable),
-                            node.Method.Name,
-                            node.Method.GetGenericArguments(),
-                            takeCall
-                        );
-                    }
-                    else
-                    {
-                        var takeCall = Expression.Call(
-                            typeof(Queryable),
-                            "Take",
-                            node.Method.GetGenericArguments(),
-                            source,
-                            Expression.Constant(1)
-                        );
-                        return Expression.Call(
-                            typeof(Queryable),
-                            node.Method.Name,
-                            node.Method.GetGenericArguments(),
-                            takeCall
-                        );
-                    }
-                    break;
+                case Q.First:
+                case Q.FirstOrDefault:
+                case Q.Single:
+                case Q.SingleOrDefault:
+                    var types = node.Method.GetGenericArguments();
+                    var hasDefault = HasExplicitDefault(node);
+                    if (node.Arguments.Count > (hasDefault ? 2 : 1))
+                        source = Expression.Call(typeof(Queryable), Q.Where, types, source, predicate!);
 
-                case "Single":
-                case "SingleOrDefault":
-                    if (predicate != null)
-                    {
-                        var whereCall = Expression.Call(
-                            typeof(Queryable),
-                            "Where",
-                            node.Method.GetGenericArguments(),
-                            source,
-                            predicate
-                        );
-                        var takeCall = Expression.Call(
-                            typeof(Queryable),
-                            "Take",
-                            node.Method.GetGenericArguments(),
-                            whereCall,
-                            Expression.Constant(2)
-                        );
-                        return Expression.Call(
-                            typeof(Queryable),
-                            node.Method.Name,
-                            node.Method.GetGenericArguments(),
-                            takeCall
-                        );
-                    }
-                    else
-                    {
-                        var takeCall = Expression.Call(
-                            typeof(Queryable),
-                            "Take",
-                            node.Method.GetGenericArguments(),
-                            source,
-                            Expression.Constant(2)
-                        );
-                        return Expression.Call(
-                            typeof(Queryable),
-                            node.Method.Name,
-                            node.Method.GetGenericArguments(),
-                            takeCall
-                        );
-                    }
-                    break;
+                    var limit = node.Method.Name is Q.Single or Q.SingleOrDefault ? 2 : 1;
+                    var window = Expression.Call(typeof(Queryable), Q.Take, types, source, Expression.Constant(limit));
+                    if (!hasDefault)
+                        return Expression.Call(typeof(Queryable), node.Method.Name, types, window);
+
+                    var fallback = node.Arguments.Count == 2 ? predicate! : Visit(node.Arguments[2]);
+                    return Expression.Call(typeof(Queryable), node.Method.Name, types, window, fallback);
 
                 case "Sum":
                 case "Min":

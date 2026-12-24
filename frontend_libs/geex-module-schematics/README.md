@@ -83,6 +83,9 @@ Favorites contributes translations for the shared favorites components in the pe
 - 升级自定义列表时, 按 [V11 批量操作](../geex-angular/README.md#batch-operations-in-v11)将业务校验移到单行和多选共用的操作方法. 对照[角色列表](files/extensions/identity/pages/role/list.page.ts)提供单行和批量确认标题.
 - 在 `authentication` 的注册页输入手机号和短信验证码, 邮箱为可选联系信息. 注册和认证都成功后, 页面沿用登录页的 OAuth 授权码流程. 已安装模块升级时, 将旧锁屏入口改为退出登录, 移除 `lock` 和 `register-result` 子路由及对应页面. 检查本地定制后再清理文件, `sync` 会保留宿主已有源码.
 - `settings` 列表沿用宿主登录限制. 删除菜单上已失效的 `settings_query_settings` 字符串. 编辑按钮和两条编辑路由使用生成的 `AppPermission.settings_mutation_editSetting`.
+- 当登录身份或租户切换时, 宿主应调用 `await geex.init(true)` 重新加载当前设置. 若结果中的 `settings` 为 `null`, 则宿主应在读取 `geex.settings.settings()` 前用 `geex.init()` 重试失败的模块. 同一身份和租户刷新失败时仍可读取最近一次成功的设置, 可调用 `geex.settings.init()` 重试.
+- `blob-storage` 的 [SF 上传组件](files/extensions/blob-storage/widgets/upload/geex-upload.widget.ts)和[普通上传组件](files/extensions/blob-storage/components/upload/geex-upload.component.ts)共用响应路径. 例如自定义上传返回 `{ result: { file: { key, download } } }` 时, 设置 `valueEmitType: "file"` / `resReName: "result.file"` / `idReName: "result.file.key"` / `urlReName: "result.file.download"`. 表单保存 `file` 子对象, 回填时从该对象恢复标识和下载链接.
+- 升级上传控件时, 同步 [附件列表逻辑](files/extensions/blob-storage/components/upload/blob-upload.ts)和两个组件. 自定义移除回调从 `file.id` 读取 Blob ID, `file.uid` 仅用于定位界面行. 同一字段只保留相同 Blob ID 的一个引用, 不同 ID 可以同名. 自定义响应请在保存的子对象中保留资源 ID, 以便回填后识别重复项和确认远端删除.
 - `approval-flows` 的流程分类页通过原生 `FormControl` 绑定分类列表, 在 `saveAction` 中验证并提交完整列表. 路由通过 `canLeaveGeexEdit` 检查未保存的表单输入.
 
 ## 生成业务模块和追加字段

@@ -88,7 +88,7 @@ export class GeexUploadWidget extends ControlUIWidget<GeexUploadWidgetSchema> {
     return this.files.list;
   }
   set fileList(value: NzUploadFile[]) {
-    this.files.list = value;
+    this.files.update(value, this.ui);
   }
   btnType = "";
 
@@ -174,7 +174,8 @@ export class GeexUploadWidget extends ControlUIWidget<GeexUploadWidgetSchema> {
                 error: error => args.onError?.(error, args.file),
               });
             },
-      urlReName: "url",
+      resReName: this.ui.resReName,
+      urlReName: this.ui.urlReName ?? "url",
       limitFileCount: limitFileCount || 999,
       valueEmitType,
       idReName: idReName || "id",

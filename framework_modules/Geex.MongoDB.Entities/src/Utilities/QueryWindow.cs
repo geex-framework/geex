@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Linq.Expressions;
+using System.Text;
 
 namespace MongoDB.Entities.Utilities;
 
@@ -21,6 +22,49 @@ internal static class QueryWindow
 
         if (FromEmptySource(call.Arguments[0]) is not { } source) return null;
         return (source.Provider, WithSource(call, source.Expression));
+    }
+
+    private static bool IsSort(MethodCallExpression stage) => stage.Method.Name is
+        nameof(Queryable.OrderBy) or nameof(Queryable.OrderByDescending) or
+        nameof(Queryable.ThenBy) or nameof(Queryable.ThenByDescending);
+
+    internal static bool IsOrdered(Expression source)
+    {
+        while (source is MethodCallExpression call && call.Method.DeclaringType == typeof(Queryable))
+        {
+            if (IsSort(call)) return true;
+            source = call.Arguments[0];
+        }
+        return false;
+    }
+
+    // MongoDB's simple collation sorts UTF-8 bytes. Unicode scalar order matches it even
+    // for supplementary characters, which do not sort like ordinal UTF-16 code units.
+    private static readonly IComparer<string?> BinaryOrder = Comparer<string?>.Create((left, right) =>
+    {
+        if (left is null || right is null) return string.CompareOrdinal(left, right);
+        var x = left.EnumerateRunes();
+        var y = right.EnumerateRunes();
+        while (x.MoveNext())
+        {
+            if (!y.MoveNext()) return 1;
+            var comparison = x.Current.CompareTo(y.Current);
+            if (comparison != 0) return comparison;
+        }
+        return y.MoveNext() ? -1 : 0;
+    });
+
+    internal static Expression ForLocalMerge(Expression expression)
+    {
+        if (expression is not MethodCallExpression call || call.Method.DeclaringType != typeof(Queryable))
+            return expression;
+
+        var source = ForLocalMerge(call.Arguments[0]);
+        if (IsSort(call) && call.Arguments.Count == 2 && call.Method.GetGenericArguments()[1] == typeof(string))
+            return Expression.Call(typeof(Queryable), call.Method.Name, call.Method.GetGenericArguments(),
+                source, call.Arguments[1], Expression.Constant(BinaryOrder));
+
+        return source == call.Arguments[0] ? call : WithSource(call, source);
     }
 
     // A tracked row can enter or leave the page. Exclude tracked IDs before bounding

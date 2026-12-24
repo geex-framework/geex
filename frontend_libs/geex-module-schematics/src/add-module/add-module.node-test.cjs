@@ -94,6 +94,8 @@ describe("generated attachment upload flows", () => {
 
 describe("generated attachment removal", () => {
   const angular = require("node:module").createRequire(path.join(__dirname, "../../../geex-angular/package.json"));
+  angular("@angular/compiler");
+  const { deepGet } = angular("@delon/util/other");
   const { of, firstValueFrom } = angular("rxjs");
 
   for (const decision of [undefined, false, null, true, "failed", "unconfirmed"]) {
@@ -103,7 +105,7 @@ describe("generated attachment removal", () => {
       const source = tree.read("src/app/modules/blob-storage/components/upload/blob-upload.ts").toString("utf8");
       const calls = [];
       const bindings = {
-        firstValueFrom, inject: () => ({}), signal: angular("@angular/core").signal,
+        deepGet, firstValueFrom, inject: () => ({}), signal: angular("@angular/core").signal,
         geex: { blobStorage: { delete: async request => {
           calls.push(request);
           if (decision === "failed") throw new Error("offline");
@@ -121,12 +123,17 @@ describe("generated attachment removal", () => {
         target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS,
       }), context);
       const files = new context.exports.UploadFiles();
-      const selected = { uid: "shared", status: "done" };
-      files.list = [selected, { uid: "other", status: "done" }];
+      files.reset([{ id: "shared" }, { id: "shared" }, { id: "other" }], false, true);
+      const [selected, other] = files.list;
+      assert.deepEqual(Array.from(files.list, file => file.id), ["shared", "other"]);
+      assert.ok(selected.uid && other.uid && selected.uid !== other.uid);
+      assert.notEqual(selected.uid, selected.id);
+      selected.status = "removed";
       const remote = decision === undefined ? undefined : of(typeof decision === "string" || decision);
       assert.equal(await files.canRemove(selected, undefined, remote), typeof decision !== "string");
       assert.deepEqual(JSON.parse(JSON.stringify(calls)), decision ? [{ ids: ["shared"] }] : []);
-      assert.deepEqual(files.list.map(item => item.uid), ["shared", "other"]);
+      assert.equal(selected.status, "done");
+      assert.deepEqual(Array.from(files.list), [selected, other]);
     });
   }
 });
