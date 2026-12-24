@@ -22,7 +22,7 @@ public partial class Org : Entity<Org>, IOrg, ITenantImpactMember
 {
     public const string DefaultRootCode = "root";
 
-    public string Revision { get; set; } = "";
+    public string Revision { get; set => field = value ?? ""; } = "";
 
     public Org()
     {

@@ -68,6 +68,10 @@ namespace Geex.Analyzer.Analyzers
                 if (owner.MethodKind != MethodKind.PropertyGet && !IsExpandablePrivateMethod(owner, type))
                     return;
 
+                for (var parent = operation.Operation.Parent; parent != null; parent = parent.Parent)
+                    if (parent is INameOfOperation)
+                        return;
+
                 ISymbol? dependency = operation.Operation switch
                 {
                     IPropertyReferenceOperation { Property: var property } when IsPropertyOnTypeHierarchy(property, type) => property,

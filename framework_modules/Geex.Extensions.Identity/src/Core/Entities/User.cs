@@ -28,7 +28,7 @@ namespace Geex.Extensions.Identity.Core.Entities
 {
     public partial class User : Entity<User>, IUser, ITenantImpactMember
     {
-        public string Revision { get; set; } = "";
+        public string Revision { get; set => field = value ?? ""; } = "";
 
         [JsonConstructor]
         protected User()

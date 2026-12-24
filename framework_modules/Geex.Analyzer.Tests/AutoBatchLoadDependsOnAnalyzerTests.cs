@@ -13,7 +13,7 @@ namespace Geex.Analyzer.Tests
     public class AutoBatchLoadDependsOnAnalyzerTests
     {
         [Fact]
-        public async Task OrderedNavigation_ReportsConsumersButNotItsOwnRegistration()
+        public async Task OrderedNavigation_ReportsRuntimeConsumersButNotRegistrationOrNameof()
         {
             await AnalyzerVerifier.VerifyAnalyzerAsync(
                 "AutoBatchLoadTests/AutoBatchLoadDependsOnTests/OrderedNavigation.cs",

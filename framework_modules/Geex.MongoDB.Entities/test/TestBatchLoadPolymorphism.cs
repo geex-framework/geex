@@ -480,6 +480,56 @@ public class TestBatchLoadPolymorphism
     }
 
     [TestMethod]
+    public async Task projected_query_exposes_the_projected_type_to_dynamic_consumers()
+    {
+        await using var fixture = await Fixture.CreateAsync();
+        var keys = fixture.Context.Query<IPolyRoot>().AsNoTracking().OrderBy(root => root.Key)
+            .BatchLoad(root => root.Common).Select(root => root.Common.Single().Key);
+
+        keys.ElementType.ShouldBe(typeof(string));
+        var query = keys.Provider.CreateQuery(keys.Expression);
+        query.ElementType.ShouldBe(typeof(string));
+        query.Cast<string>().First().ShouldBe("a1-common");
+        var count = Expression.Call(typeof(Queryable), nameof(Queryable.Count), [typeof(string)], keys.Expression);
+        query.Provider.Execute(count).ShouldBe(6);
+        var single = Expression.Call(typeof(Queryable), nameof(Queryable.Single), [typeof(string)], keys.Expression);
+        Should.Throw<InvalidOperationException>(() => query.Provider.Execute(single));
+    }
+
+    [DataTestMethod]
+    [DataRow(0)]
+    [DataRow(-1)]
+    public async Task empty_window_preserves_subsequent_operators_without_reading_the_database(int count)
+    {
+        await using var fixture = await Fixture.CreateAsync();
+        var roots = fixture.Context.Query<IPolyRoot>();
+        roots.Take(count).ToList().ShouldBeEmpty();
+        roots.AsNoTracking().Take(count).Select(x => x.Key).ToList().ShouldBeEmpty();
+        var keys = roots.AsNoTracking().BatchLoad(x => x.Common).Select(x => x.Common.Single().Key).Take(count);
+
+        keys.ToList().ShouldBeEmpty();
+        keys.FirstOrDefault().ShouldBeNull();
+        keys.Any().ShouldBeFalse();
+        keys.Count().ShouldBe(0);
+        keys.DefaultIfEmpty("empty").Single().ShouldBe("empty");
+        QueryCount<PolyRoot>().ShouldBe(0);
+        QueryCount<PolyChild>().ShouldBe(0);
+    }
+
+    [TestMethod]
+    public async Task no_tracking_page_pushes_only_across_row_preserving_selectors()
+    {
+        await using var fixture = await Fixture.CreateAsync();
+        var keys = fixture.Context.Query<IPolyRoot>().AsNoTracking().OrderBy(root => root.Key)
+            .BatchLoad(root => root.Common).Select(root => root.Common.Single().Key);
+
+        keys.Select(key => new { key }).Skip(1).Take(1).ToList().Single().key.ShouldBe("a2-common");
+        QueryCount<PolyChild>().ShouldBe(1);
+        keys.Where(key => key.StartsWith("b")).Skip(1).Take(1).Single().ShouldBe("b2-common");
+        keys.Select((key, index) => index).Skip(2).Take(1).Single().ShouldBe(2);
+    }
+
+    [TestMethod]
     public async Task no_tracking_batch_limits_roots_before_a_direct_first_projection()
     {
         await using var fixture = await Fixture.CreateAsync();

@@ -19,6 +19,9 @@ namespace Geex.Analyzer.TestCode.AutoBatchLoadTests.AutoBatchLoadDependsOnTests
 
         public IQueryable<OrderedLine> Lines => LazyQuery(() => Lines).OrderBy(line => line.Position);
 
+        public string LinesLabel => nameof(Lines);
+        public string FirstPositionLabel => nameof(FirstLine.Position);
+
         public OrderedLine FirstLine => Lines.FirstOrDefault();
 
         public IQueryable<OrderedLine> Visible => Lines.Where(line => line.Position > 0);

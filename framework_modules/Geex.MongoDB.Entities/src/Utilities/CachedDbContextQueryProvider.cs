@@ -53,7 +53,29 @@ namespace MongoDB.Entities.Utilities
             return branch.CreateQuery<TElement>(expression);
         }
 
-        public IQueryable CreateQuery(Expression expression) => this.CreateQuery<T>(expression);
+        private static readonly MethodInfo CreateTypedQuery = GenericMethod(nameof(CreateQuery));
+        private static readonly MethodInfo ExecuteTypedQuery = GenericMethod(nameof(Execute));
+
+        private static MethodInfo GenericMethod(string name) =>
+            typeof(IQueryProvider).GetMethods().Single(method => method.Name == name && method.IsGenericMethodDefinition);
+
+        public IQueryable CreateQuery(Expression expression)
+        {
+            ArgumentNullException.ThrowIfNull(expression);
+            var sequence = expression.Type.GetInterfaces().Prepend(expression.Type)
+                .FirstOrDefault(type => type.IsConstructedGenericType && type.GetGenericTypeDefinition() == typeof(IQueryable<>))
+                ?? throw new ArgumentException("Expected a queryable expression.", nameof(expression));
+            return (IQueryable)InvokeTyped(CreateTypedQuery, sequence.GetGenericArguments()[0], expression)!;
+        }
+
+        object? IQueryProvider.Execute(Expression expression)
+        {
+            ArgumentNullException.ThrowIfNull(expression);
+            return InvokeTyped(ExecuteTypedQuery, expression.Type, expression);
+        }
+
+        private object? InvokeTyped(MethodInfo method, Type type, Expression expression) =>
+            method.MakeGenericMethodFast(type).Invoke(this, BindingFlags.DoNotWrapExceptions, null, [expression], null);
         /// <summary>
         /// 用于添加前置过滤器
         /// </summary>
@@ -92,6 +114,7 @@ namespace MongoDB.Entities.Utilities
         {
             if (BatchLoadConfig.SubBatchLoadConfigs.Count == 0) return null;
 
+            expression = QueryWindow.PushBeforeProjection(expression);
             MethodCallExpression? first = null;
             for (var stage = expression; stage is MethodCallExpression call && call.Method.DeclaringType == typeof(Queryable); stage = call.Arguments[0])
             {
@@ -101,23 +124,18 @@ namespace MongoDB.Entities.Utilities
             if (first == null) return null;
 
             var inputType = first.Method.GetGenericArguments()[0];
-            var source = first.Arguments[0];
-            // First/Single become Take(1/2). Only a direct Select preserves the number and order of rows.
-            if (first.Method.Name == Q.Select && expression is MethodCallExpression
-                { Method.Name: Q.Take, Arguments: [var projection, ConstantExpression { Value: int } limit] } && projection == first)
-                source = Expression.Call(typeof(Queryable), Q.Take, [inputType], source, limit);
-
-            var roots = InnerProvider.CreateQuery<T>(source);
+            var roots = InnerProvider.CreateQuery<T>(first.Arguments[0]);
             IQueryable entities = DbContext.AttachNoTracking(roots).AsQueryable();
             entities.BatchLoadLazyQueries(BatchLoadConfig, false);
             if (!inputType.IsAssignableFrom(typeof(T))) entities = entities.OfType(inputType);
             return entities.Provider.CreateQuery(expression.ReplaceSource(entities, ReplaceType.SelectSource));
         }
 
-        object IQueryProvider.Execute(Expression expression) => (object)this.InnerProvider.Execute<T>(expression);
-
         public TResult Execute<TResult>(Expression expression)
         {
+            if (QueryWindow.FromEmptySource(expression) is { } empty)
+                return empty.Provider.Execute<TResult>(empty.Expression);
+
             expression = new StandardizeQueryExpressionVisitor().Visit(expression);
             //expression = ExpressionOptimizer.Visit(expression);
             //var sw = Stopwatch.StartNew();

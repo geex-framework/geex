@@ -53,7 +53,7 @@ public partial class Payment : Entity<Payment>, ITenantFilteredEntity, IPayment,
     public DateTimeOffset? ReviewStartedAt { get; private set; }
     public DateTimeOffset? ReviewConfirmedAt { get; private set; }
     public string TenantCode { get; set; } = string.Empty;
-    public string Revision { get; set; } = null!;
+    public string Revision { get; set => field = value ?? ""; } = "";
     internal bool IsOpen => Status == PaymentStatusEnum.Pending || Status == PaymentStatusEnum.Paying;
 
     private static string? Digest(string? value) => value is null ? null

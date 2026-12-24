@@ -17,6 +17,27 @@ namespace Geex.Tests.FeatureTests
         }
 
         [Fact]
+        public async Task LegacyRoleWithNullRevisionRemainsVisibleInTheList()
+        {
+            using var client = SuperAdminClient;
+            var (created, _) = await client.PostGqlRequest("""
+                mutation { createRole(request:{roleCode:"legacyrole", roleName:"Legacy"}) { id } }
+                """);
+            var id = created["data"]!["createRole"]!["id"]!.GetValue<string>();
+            using var scope = ScopedService.CreateScope();
+            var roles = scope.ServiceProvider.GetRequiredService<IUnitOfWork>().DbContext.Collection<Role>();
+            var changed = await roles.UpdateOneAsync(x => x.Id == id, Builders<Role>.Update.Set(x => x.Revision, null!));
+            changed.ModifiedCount.ShouldBe(1);
+
+            var (response, _) = await client.PostGqlRequest("""
+                query($id: String!) { roles(filter: {id: {eq: $id}}) { items { id revision } } }
+                """, new { id });
+            var item = response["data"]!["roles"]!["items"]!.AsArray().Single()!;
+            item["id"]!.GetValue<string>().ShouldBe(id);
+            item["revision"]!.GetValue<string>().ShouldBe("");
+        }
+
+        [Fact]
         public async Task QueryRolesShouldWork()
         {
             // Arrange & Act & Assert - GraphQL queries don't need separate scopes

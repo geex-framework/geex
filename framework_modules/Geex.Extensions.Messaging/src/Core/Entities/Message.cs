@@ -15,7 +15,7 @@ namespace Geex.Extensions.Messaging.Core.Entities;
 
 public partial class Message : Entity<Message>, IMessage, ITenantFilteredEntity, ISaveIntercepted, IRevisioned
 {
-    public string Revision { get; set; } = "";
+    public string Revision { get; set => field = value ?? ""; } = "";
 
     private readonly Dictionary<string, MessageDistribution> _pendingDeliveries = [];
 

@@ -5,6 +5,7 @@ on:
     paths:
       - 'frontend_libs/**'
       - 'scripts/testing/test-practice*'
+      - 'scripts/testing/invoke-practice-step.ps1'
       - 'scripts/testing/schemas/practices-evidence.schema.json'
       - '.github/workflows/practices.yml'
 

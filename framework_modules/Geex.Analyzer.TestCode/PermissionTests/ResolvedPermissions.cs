@@ -10,6 +10,15 @@ namespace Geex.Analyzer.TestCode.PermissionTests
         public static ResolvedPermissions Invalid { get; } = new("orders_query_read");
     }
 
+    public class PrimaryPermissions(string suffix) : AppPermission<PrimaryPermissions>("stock_" + suffix)
+    {
+        public static PrimaryPermissions Read { get; } = new("query_read");
+        public static PrimaryPermissions Invalid { get; } = new("bad");
+        public static PrimaryPermissions Create => new("mutation_create");
+        public static PrimaryPermissions MissingObject => new("write");
+        public static PrimaryPermissions Unknown => new(System.Environment.MachineName);
+    }
+
     public class InheritedPermission : ResolvedPermissions
     {
         public InheritedPermission(string value) : base(value) { }

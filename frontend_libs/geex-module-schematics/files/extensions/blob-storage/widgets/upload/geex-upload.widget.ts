@@ -51,7 +51,7 @@ export type GeexUploadWidgetSchema = SFUploadWidgetSchema & {
       [nzWithCredentials]="ui.withCredentials"
       [nzBeforeUpload]="$any(ui.beforeUpload)"
       [nzCustomRequest]="$any(ui.customRequest)"
-      [nzRemove]="ui.remove || handleRemove"
+      [nzRemove]="handleRemove"
       [nzPreview]="handlePreview"
       [nzPreviewFile]="ui.previewFile"
       [nzDownload]="ui.download"
@@ -87,10 +87,10 @@ export class GeexUploadWidget extends ControlUIWidget<GeexUploadWidgetSchema> {
 
   private readonly files = new UploadFiles();
   get fileList(): NzUploadFile[] {
-    return this.files.list();
+    return this.files.list;
   }
   set fileList(value: NzUploadFile[]) {
-    this.files.list.set(value);
+    this.files.list = value;
   }
   btnType = "";
 
@@ -138,6 +138,8 @@ export class GeexUploadWidget extends ControlUIWidget<GeexUploadWidgetSchema> {
       fileSize: fileSize == null ? 0 : +fileSize,
       customFileSize: customFileSize == null ? 0 : +customFileSize,
       deleteRemoteFile,
+      remove: this.ui.remove,
+      change: this.ui.change,
       fileType: fileType || "",
       listType: listType || "text",
       multiple: toBool(multiple, false),
@@ -197,10 +199,12 @@ export class GeexUploadWidget extends ControlUIWidget<GeexUploadWidgetSchema> {
   private defaultStorageType = "";
 
   change(args: NzUploadChangeParam): void {
-    if (this.ui.change) this.ui.change(args);
-    if (args.type !== "success") return;
-    this.fileList = args.fileList;
-    this._setValue(this.fileList);
+    if (args.type === "removed") args.file.status = "removed";
+    if (args.type !== "progress") this.fileList = args.fileList;
+    if (args.type === "success" || args.type === "removed") {
+      this._setValue(this.fileList);
+    }
+    this.ui.change?.(args);
   }
 
   override reset(value: string | Array<string | NzUploadFile> | null): void {
@@ -240,24 +244,7 @@ export class GeexUploadWidget extends ControlUIWidget<GeexUploadWidgetSchema> {
   }
 
   handleRemove = (file: NzUploadFile): Observable<boolean> =>
-    from(
-      (async () => {
-        const deleteRemote = this.ui.deleteRemoteFile;
-        if (deleteRemote && (await deleteRemote.firstValuePromise()) === true) {
-          if (!file.uid) return false;
-          try {
-            await geex.blobStorage.delete({
-              ids: [file.uid],
-            });
-          } catch {
-            return false;
-          }
-        }
-        this.fileList = this.fileList.filter(f => f.uid !== file.uid);
-        this._setValue(this.fileList);
-        return true;
-      })(),
-    );
+    from(this.files.canRemove(file, this.ui.remove, this.ui.deleteRemoteFile));
 
   handlePreview = (file: NzUploadFile) => {
     if (this.ui.preview) {

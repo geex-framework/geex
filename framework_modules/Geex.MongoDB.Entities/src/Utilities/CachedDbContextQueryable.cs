@@ -18,7 +18,7 @@ namespace MongoDB.Entities.Utilities
         private readonly Type _rootType;
         private readonly bool _skipBatchLoad;
 
-        public Type ElementType { get; } = typeof(T);
+        public Type ElementType => _selectType;
         public Expression Expression { get; }
         IQueryProvider IQueryable.Provider => TypedProvider;
         public IQueryProvider InnerProvider { get; }
@@ -42,6 +42,8 @@ namespace MongoDB.Entities.Utilities
         public IEnumerator<TSelect> GetEnumerator()
         {
             var expression = this.Expression;
+            if (QueryWindow.FromEmptySource(expression) is { } empty)
+                return empty.Provider.CreateQuery<TSelect>(empty.Expression).GetEnumerator();
 
             if (_dbContext == null)
             {

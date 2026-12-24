@@ -33,7 +33,7 @@ public partial class PaymentRefund : Entity<PaymentRefund>, ITenantFilteredEntit
     public string? RefundTradeNo { get; private set; }
     public DateTimeOffset? FinishedAt { get; private set; }
     public string TenantCode { get; set; } = string.Empty;
-    public string Revision { get; set; } = null!;
+    public string Revision { get; set => field = value ?? ""; } = "";
     internal bool IsOpen => Status == PaymentRefundStatusEnum.Pending || Status == PaymentRefundStatusEnum.Processing;
 
     internal void EnsureSameAttempt(CreatePaymentRefundRequest request)

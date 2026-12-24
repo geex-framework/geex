@@ -20,6 +20,8 @@ namespace Geex.Analyzer.Tests
         {
             await AnalyzerVerifier.VerifyAnalyzerAsync("PermissionTests/ResolvedPermissions.cs",
                 DiagnosticResultBuilder.Create("GEEX009").WithArguments("orders_orders_query_read"),
+                DiagnosticResultBuilder.Create("GEEX009").WithArguments("stock_bad"),
+                DiagnosticResultBuilder.Create("GEEX009").WithArguments("stock_write"),
                 DiagnosticResultBuilder.Create("GEEX009").WithArguments("orders_orders_query_inherited"),
                 DiagnosticResultBuilder.Create("GEEX009").WithArguments("orders_orders_query_forwarded"),
                 DiagnosticResultBuilder.Create("GEEX009").WithArguments("bad"));

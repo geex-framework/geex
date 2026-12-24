@@ -93,7 +93,7 @@ public partial class ApprovalFlowNode : Entity<ApprovalFlowNode>, IRevisioned
     }
 
     [HotChocolate.GraphQLIgnore]
-    public string Revision { get; set; } = "";
+    public string Revision { get; set => field = value ?? ""; } = "";
     public List<ApprovalFormField> FormFields { get; set; } = [];
     public List<ApprovalFormValue> FormValues { get; set; } = [];
     public List<ApprovalFlowConsultation> Consultations { get; set; } = [];
@@ -182,7 +182,7 @@ public partial class ApprovalFlowNode : Entity<ApprovalFlowNode>, IRevisioned
         CheckAuditUser();
         CheckNotConsulting();
         ApplyForm(request.Values.HasValue ? request.Values.Value : FormValues, requireComplete: true);
-        this.NodeStatus |= ApprovalFlowNodeStatus.Approved;
+        RecordDecision(ApprovalFlowNodeStatus.Approved, request.Message);
         Uow.Create(this.Id, ApprovalFlowNodeLogType.Approve, CurrentUser.UserId, "", request.Message);
         var next = NextNode;
         if (next == null)
@@ -195,9 +195,14 @@ public partial class ApprovalFlowNode : Entity<ApprovalFlowNode>, IRevisioned
         }
 
         this.ApprovalFlow.Value.ActiveIndex += 1;
-        this.ApprovalComment = request.Message;
-        this.ApprovalTime = DateTime.Now;
         this.AddDomainEvent(new ApprovalFlowNodeApprovedEvent(this));
+    }
+
+    private void RecordDecision(ApprovalFlowNodeStatus decision, string? comment)
+    {
+        NodeStatus |= decision;
+        ApprovalComment = comment;
+        ApprovalTime = DateTime.Now;
     }
 
     public async Task BulkReject(string message, string targetNodeId, string revision)
@@ -208,12 +213,12 @@ public partial class ApprovalFlowNode : Entity<ApprovalFlowNode>, IRevisioned
         CheckNotConsulting();
         CheckIntegrity();
         CheckAuditUser();
+        if (string.IsNullOrWhiteSpace(message)) throw new UserFriendlyException("请填写驳回意见.");
         var path = flow.ReviewPath();
         var first = path.FindIndex(node => node.Id == targetNodeId);
         if (first < 0) throw new UserFriendlyException("请从当前有效路径选择驳回目标.");
         var retry = path.GetRange(first, path.Count - first);
-        NodeStatus |= ApprovalFlowNodeStatus.Rejected;
-        ApprovalComment = message;
+        RecordDecision(ApprovalFlowNodeStatus.Rejected, message);
         var insertAfter = Index;
         foreach (var node in retry)
         {
@@ -239,6 +244,7 @@ public partial class ApprovalFlowNode : Entity<ApprovalFlowNode>, IRevisioned
         if (recipients.Any(CarbonCopyUserIds.Contains))
             throw new UserFriendlyException("所选人员中已有用户被抄送, 请重新选择.");
         ApprovalFormValidation.Users(Uow, recipients, flow.OrgCode);
+        MarkAsViewed();
 
         foreach (var recipient in recipients)
         {
@@ -464,6 +470,16 @@ public partial class ApprovalFlowNode : Entity<ApprovalFlowNode>, IRevisioned
         return replacement;
     }
 
+    private bool HasBeenReviewed()
+    {
+        if ((NodeStatus & (ApprovalFlowNodeStatus.Viewed | ApprovalFlowNodeStatus.Approved |
+            ApprovalFlowNodeStatus.Rejected | ApprovalFlowNodeStatus.Transferred | ApprovalFlowNodeStatus.Consulting)) != 0)
+            return true;
+
+        // 旧记录可能只有主动抄送日志. 模板预置的收件人本身不能证明查阅.
+        return CarbonCopyUserIds.Count != 0 && ChatLogs.Any(log => log.LogType == ApprovalFlowNodeLogType.CarbonCopy);
+    }
+
     public async Task Withdraw(string revision)
     {
         var flow = ApprovalFlow.Value;
@@ -472,13 +488,12 @@ public partial class ApprovalFlowNode : Entity<ApprovalFlowNode>, IRevisioned
         if (flow.Status != ApprovalFlowStatus.Processing || !NodeStatus.HasFlag(ApprovalFlowNodeStatus.Approved))
             throw new UserFriendlyException("仅办理中的已通过节点可撤回.");
         var next = NextNode;
-        if (flow.ActiveIndex != Index + 1 || next == null
-            || (next.NodeStatus & (ApprovalFlowNodeStatus.Viewed | ApprovalFlowNodeStatus.Approved
-                | ApprovalFlowNodeStatus.Rejected | ApprovalFlowNodeStatus.Transferred | ApprovalFlowNodeStatus.Consulting)) != 0)
+        if (flow.ActiveIndex != Index + 1 || next == null || next.HasBeenReviewed())
         {
             throw new UserFriendlyException($"下一节点已被审批人查阅, 无法撤回.");
         }
         this.NodeStatus &= ~ApprovalFlowNodeStatus.Approved;
+        this.ApprovalTime = null;
         this.ApprovalComment = "已撤回";
         Uow.Create(this.Id, ApprovalFlowNodeLogType.Withdraw, CurrentUser.UserId, "", "");
         flow.ActiveIndex -= 1;

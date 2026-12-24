@@ -92,73 +92,43 @@ describe("generated attachment upload flows", () => {
   });
 });
 
-describe("generated upload component removal", () => {
-  for (const decision of [undefined, false, true, "failed"]) {
-    it(`only deletes the resource for explicit true (decision: ${decision})`, async () => {
+describe("generated attachment removal", () => {
+  const angular = require("node:module").createRequire(path.join(__dirname, "../../../geex-angular/package.json"));
+  const { of, firstValueFrom } = angular("rxjs");
+
+  for (const decision of [undefined, false, null, true, "failed", "unconfirmed"]) {
+    it(`only deletes the selected blob after an explicit request (decision: ${decision})`, async () => {
       const runner = new SchematicTestRunner("geex-module-schematics", collectionPath);
       const tree = await runner.runSchematic("add-module", { name: "blob-storage", path: "src/app/modules" }, createAppTree());
-      const source = tree.read("src/app/modules/blob-storage/components/upload/geex-upload.component.ts").toString("utf8");
-      const callback = source.slice(source.indexOf("  handleRemove ="), source.indexOf("  handlePreview ="))
-        .replace("(file: NzUploadFile): Observable<boolean>", "(file)");
-      const deletions = [];
-      const storage = { defaultStorageType: "Db", delete: async request => {
-        if (decision === "failed") throw new Error("not confirmed");
-        deletions.push(request);
-      } };
-      const context = { geex: { blobStorage: storage }, from: promise => promise };
-      vm.runInNewContext(`class Upload { ${callback} }\nglobalThis.Upload = Upload;`, context);
-      const instance = new context.Upload();
-      instance.blobStorage = storage;
-      instance.fileList = [{ uid: "shared" }, { uid: "other" }];
-      instance.pureValue = files => files.map(file => file.uid);
-      instance.onChange = value => { instance.value = value; };
-      instance.deleteRemoteFile = decision === undefined ? undefined : { firstValuePromise: async () => decision === "failed" || decision };
-      assert.equal(await instance.handleRemove({ uid: "shared" }), decision !== "failed");
-      if (decision === "failed") {
-        assert.equal(instance.fileList.length, 2);
-        assert.equal(instance.value, undefined);
-        return;
-      }
-      assert.deepEqual(Array.from(instance.value), ["other"]);
-      assert.equal(deletions.length, decision === true ? 1 : 0);
+      const source = tree.read("src/app/modules/blob-storage/components/upload/blob-upload.ts").toString("utf8");
+      const calls = [];
+      const bindings = {
+        firstValueFrom, inject: () => ({}), signal: angular("@angular/core").signal,
+        geex: { blobStorage: { delete: async request => {
+          calls.push(request);
+          if (decision === "failed") throw new Error("offline");
+          return { deleteBlobObject: decision === true };
+        } } },
+        GeexMutation: class {
+          async run(execute, confirmed) {
+            const result = await execute().catch(() => undefined);
+            return result && confirmed(result) ? result : undefined;
+          }
+        },
+      };
+      const context = { exports: {}, require: () => bindings };
+      vm.runInNewContext(ts.transpile(source, {
+        target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS,
+      }), context);
+      const files = new context.exports.UploadFiles();
+      const selected = { uid: "shared", status: "done" };
+      files.list = [selected, { uid: "other", status: "done" }];
+      const remote = decision === undefined ? undefined : of(typeof decision === "string" || decision);
+      assert.equal(await files.canRemove(selected, undefined, remote), typeof decision !== "string");
+      assert.deepEqual(JSON.parse(JSON.stringify(calls)), decision ? [{ ids: ["shared"] }] : []);
+      assert.deepEqual(files.list.map(item => item.uid), ["shared", "other"]);
     });
   }
-});
-
-describe("generated upload widget removal", () => {
-  async function removeWith(deleteDecision) {
-    const runner = new SchematicTestRunner("geex-module-schematics", collectionPath);
-    const tree = await runner.runSchematic("add-module", { name: "blob-storage", path: "src/app/modules" }, createAppTree());
-    const source = tree.read("src/app/modules/blob-storage/widgets/upload/geex-upload.widget.ts").toString("utf8");
-    const callback = source.slice(source.indexOf("  handleRemove ="), source.indexOf("  handlePreview ="))
-      .replace(/\(file:\s*NzUploadFile\):\s*Observable<boolean>/, "(file)");
-    assert.match(callback, /handleRemove/);
-    const code = `class Widget { ${callback} }\nglobalThis.Widget = Widget;`;
-    const deletions = [];
-    const context = { from: promise => promise, geex: { blobStorage: { delete: async value => deletions.push(value) } } };
-    vm.runInNewContext(code, context);
-    const instance = new context.Widget();
-    instance.fileList = [{ uid: "shared" }, { uid: "other" }];
-    instance.ui = { storageType: "Db", deleteRemoteFile: deleteDecision === undefined ? undefined :
-      { firstValuePromise: async () => deleteDecision } };
-    instance._setValue = files => { instance.value = files.map(file => file.uid); };
-    assert.equal(await instance.handleRemove({ uid: "shared" }), true);
-    assert.deepEqual(Array.from(instance.value), ["other"]);
-    return JSON.parse(JSON.stringify(deletions));
-  }
-
-  it("ordinary removal only unbinds the current field", async () => {
-    assert.deepEqual(await removeWith(undefined), []);
-  });
-
-  it("false or empty deletion decisions preserve the shared resource", async () => {
-    assert.deepEqual(await removeWith(false), []);
-    assert.deepEqual(await removeWith(null), []);
-  });
-
-  it("an explicit true decision still invokes resource deletion", async () => {
-    assert.deepEqual(await removeWith(true), [{ ids: ["shared"] }]);
-  });
 });
 
 for (const [name, error] of [["dashboard", /route.*\/dashboard/i], ["common", /i18n.*Common/]]) {

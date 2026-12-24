@@ -18,8 +18,10 @@ public sealed partial class ApprovalFlowLifecycleTests
         }
         """;
 
-    [Fact]
-    public async Task Withdrawal_cannot_replay_an_earlier_approval_or_undo_a_viewed_step()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Withdrawal_cannot_replay_an_earlier_approval_or_undo_a_viewed_step(bool copy)
     {
         var setup = await CreateFlow(nodeCount: 2);
         using var actor = UserClient(setup.Approver);
@@ -27,7 +29,7 @@ public sealed partial class ApprovalFlowLifecycleTests
         var nodeId = setup.NodeId;
         const string withdraw = """
             mutation($nodeId: String!, $revision: String!) {
-              withdrawApprovalFlowNode(nodeId: $nodeId, revision: $revision) { id approvalComment }
+              withdrawApprovalFlowNode(nodeId: $nodeId, revision: $revision) { id approvalComment approvalTime }
             }
             """;
 
@@ -42,6 +44,7 @@ public sealed partial class ApprovalFlowLifecycleTests
         var original = new { nodeId, revision = await Approve("A") };
         var first = await Execute(actor, withdraw, original, HttpStatusCode.OK);
         Assert.Null(first["errors"]);
+        Assert.Null(first["data"]!["withdrawApprovalFlowNode"]!["approvalTime"]);
         var second = await Approve("B");
         Assert.NotEqual(original.revision, second);
         var replay = await Execute(actor, withdraw, original, HttpStatusCode.Conflict);
@@ -59,14 +62,48 @@ public sealed partial class ApprovalFlowLifecycleTests
         Assert.Single(logs, x => x.LogType == ApprovalFlowNodeLogType.Withdraw);
         Assert.Equal(2, logs.Count(x => x.LogType == ApprovalFlowNodeLogType.Approve));
 
-        var viewed = await Execute(next, "mutation($id: String!) { markApprovalFlowNodeViewed(nodeId: $id) }",
-            new { id = nodes[1].Id }, HttpStatusCode.OK);
+        var viewed = copy
+            ? await Execute(next, CopyNode, new { nodeId = nodes[1].Id, userIds = new[] { setup.ApproverId }, revision = second }, HttpStatusCode.OK)
+            : await Execute(next, "mutation($id: String!) { markApprovalFlowNodeViewed(nodeId: $id) }",
+                new { id = nodes[1].Id }, HttpStatusCode.OK);
         Assert.Null(viewed["errors"]);
+        var nextId = nodes[1].Id;
+        var nextNode = await db.Collection<ApprovalFlowNode>().Find(x => x.Id == nextId).SingleAsync();
+        Assert.True(nextNode.NodeStatus.HasFlag(ApprovalFlowNodeStatus.Viewed));
         var current = await ReadFlowRevision(actor, setup.FlowId);
         Assert.NotEqual(second, current);
         var denied = await Execute(actor, withdraw, new { nodeId, revision = current }, HttpStatusCode.BadRequest);
         Assert.Contains("查阅", denied["errors"]![0]!["message"]!.GetValue<string>());
         Assert.Equal(current, await ReadFlowRevision(actor, setup.FlowId));
+    }
+
+    [Fact]
+    public async Task Rejection_requires_a_reason_before_reopening_the_path_and_records_the_decision_time()
+    {
+        var setup = await CreateFlow(nodeCount: 2);
+        using var client = UserClient(setup.Approver);
+        var revision = await ReadFlowRevision(client, setup.FlowId);
+        const string reject = """
+            mutation($id: String!, $revision: String!, $reason: String!) {
+              rejectApprovalFlowNode(nodeId: $id, targetNodeId: $id, message: $reason, revision: $revision) {
+                approvalComment approvalTime
+              }
+            }
+            """;
+        var denied = await Execute(client, reject, new { id = setup.NodeId, revision, reason = "   " }, HttpStatusCode.BadRequest);
+        Assert.Contains("驳回意见", denied["errors"]![0]!["message"]!.GetValue<string>());
+        Assert.Equal(revision, await ReadFlowRevision(client, setup.FlowId));
+        using var scope = RootService.CreateScope();
+        var db = scope.ServiceProvider.GetRequiredService<IUnitOfWork>().DbContext;
+        Assert.False(await db.Collection<ApprovalFlowNodeLog>()
+            .Find(x => x.ApprovalFlowNodeId == setup.NodeId && x.LogType == ApprovalFlowNodeLogType.Reject).AnyAsync());
+
+        var result = await Execute(client, reject, new { id = setup.NodeId, revision, reason = "Revise" }, HttpStatusCode.OK);
+        Assert.Null(result["errors"]);
+        Assert.NotNull(result["data"]!["rejectApprovalFlowNode"]!["approvalTime"]);
+        var node = await db.Collection<ApprovalFlowNode>().Find(x => x.Id == setup.NodeId).SingleAsync();
+        Assert.Equal("Revise", node.ApprovalComment);
+        Assert.NotNull(node.ApprovalTime);
     }
 
     [Fact]
@@ -109,7 +146,9 @@ public sealed partial class ApprovalFlowLifecycleTests
         var after = await flows.Find(x => x.Id == setup.FlowId).SingleAsync();
         Assert.Equal(latest, after.Revision);
         Assert.Equal("200", Assert.Single(Assert.Single(after.FormValues).Values));
-        Assert.Empty((await nodes.Find(x => x.Id == setup.NodeId).SingleAsync()).CarbonCopyUserIds);
+        var unchanged = await nodes.Find(x => x.Id == setup.NodeId).SingleAsync();
+        Assert.Empty(unchanged.CarbonCopyUserIds);
+        Assert.False(unchanged.NodeStatus.HasFlag(ApprovalFlowNodeStatus.Viewed));
         var copied = Builders<ApprovalFlowNodeLog>.Filter.Where(x => x.ApprovalFlowNodeId == setup.NodeId &&
             x.LogType == ApprovalFlowNodeLogType.CarbonCopy);
         var recipients = Builders<ApprovalFlowUserRef>.Filter.Where(x => x.ApprovalFlowId == setup.FlowId &&

@@ -54,14 +54,16 @@ namespace Geex.Analyzer.Analyzers
 
                 var initializers = new ConcurrentDictionary<IMethodSymbol, IInvocationOperation>(SymbolEqualityComparer.Default);
                 var declarations = new ConcurrentQueue<IObjectCreationOperation>();
-                start.RegisterSyntaxNodeAction(c =>
+                start.RegisterOperationAction(c =>
                 {
-                    if (c.Node.Parent is ConstructorDeclarationSyntax declaration &&
-                        c.SemanticModel.GetDeclaredSymbol(declaration, c.CancellationToken) is { } constructor &&
+                    if (c.ContainingSymbol is IMethodSymbol constructor &&
                         IsPermission(constructor.ContainingType) &&
-                        c.SemanticModel.GetOperation(c.Node, c.CancellationToken) is IInvocationOperation call)
+                        c.Operation is IConstructorBodyOperation
+                        {
+                            Initializer: IExpressionStatementOperation { Operation: IInvocationOperation call }
+                        })
                         initializers.TryAdd(constructor.OriginalDefinition, call);
-                }, SyntaxKind.BaseConstructorInitializer, SyntaxKind.ThisConstructorInitializer);
+                }, OperationKind.ConstructorBody);
 
                 start.RegisterSyntaxNodeAction(c => AnalyzeField(c, declarations), SyntaxKind.VariableDeclarator);
                 start.RegisterSyntaxNodeAction(c => AnalyzeProperty(c, declarations), SyntaxKind.PropertyDeclaration);
@@ -93,11 +95,12 @@ namespace Geex.Analyzer.Analyzers
         private static void AnalyzeProperty(SyntaxNodeAnalysisContext context, ConcurrentQueue<IObjectCreationOperation> declarations)
         {
             var property = (PropertyDeclarationSyntax)context.Node;
-            if (property.Initializer != null &&
-                IsPermission(context.SemanticModel.GetDeclaredSymbol(property, context.CancellationToken)?.ContainingType))
-            {
-                AnalyzeCreation(context, property.Initializer.Value, declarations);
-            }
+            if (!IsPermission(context.SemanticModel.GetDeclaredSymbol(property, context.CancellationToken)?.ContainingType))
+                return;
+
+            var value = property.Initializer?.Value ?? property.ExpressionBody?.Expression ??
+                property.AccessorList?.Accessors.FirstOrDefault(a => a.IsKind(SyntaxKind.GetAccessorDeclaration))?.ExpressionBody?.Expression;
+            AnalyzeCreation(context, value, declarations);
         }
 
         private static void AnalyzeCreation(SyntaxNodeAnalysisContext context, ExpressionSyntax? expression,

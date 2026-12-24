@@ -6,7 +6,16 @@ import { spawnSync, execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { mkdtempSync, readFileSync, rmdirSync, unlinkSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { join, matchesGlob } from 'node:path';
+
+test('the practices workflow runs for changes to each direct entry point', () => {
+  const workflow = readFileSync(new URL('../../.github/workflows/practices.yml', import.meta.url), 'utf8');
+  const paths = [...workflow.matchAll(/^      - '([^']+)'$/gm)].map(match => match[1]);
+  for (const file of ['test-practices.ps1', 'invoke-practice-step.ps1', 'test-practice-evidence.mjs',
+    'test-practice-evidence.test.mjs', 'schemas/practices-evidence.schema.json']) {
+    assert.ok(paths.some(pattern => matchesGlob('scripts/testing/' + file, pattern)), file);
+  }
+});
 
 test('real practice commands produce reusable receipts for both exit paths', t => {
   const root = mkdtempSync(join(tmpdir(), 'geex-practice-'));

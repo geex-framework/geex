@@ -20,7 +20,7 @@ namespace Geex.Extensions.Identity.Core.Entities
     /// </summary>
     public partial class Role : Entity<Role>, IRole, ITenantImpactMember
     {
-        public string Revision { get; set; } = "";
+        public string Revision { get; set => field = value ?? ""; } = "";
 
         public string Name { get; private set; }
         public string Code { get; private set; }

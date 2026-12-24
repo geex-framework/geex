@@ -78,10 +78,10 @@ export class GeexUploadComponent implements ControlValueAccessor {
   disabled = false;
   private readonly files = new UploadFiles();
   get fileList(): NzUploadFile[] {
-    return this.files.list();
+    return this.files.list;
   }
   set fileList(value: NzUploadFile[]) {
-    this.files.list.set(value);
+    this.files.list = value;
   }
 
   onChange = (_: any) => {};
@@ -104,9 +104,10 @@ export class GeexUploadComponent implements ControlValueAccessor {
   }
 
   change(args: NzUploadChangeParam): void {
-    if (args.type !== "success") return;
-    this.fileList = args.fileList;
-    this.onChange(this.pureValue(this.fileList));
+    if (args.type !== "progress") this.fileList = args.fileList;
+    if (args.type === "success" || args.type === "removed") {
+      this.onChange(this.pureValue(this.fileList));
+    }
   }
 
   private pureValue(fileList: NzUploadFile[]): any[] {
@@ -122,24 +123,7 @@ export class GeexUploadComponent implements ControlValueAccessor {
   }
 
   handleRemove = (file: NzUploadFile): Observable<boolean> =>
-    from(
-      (async () => {
-        const deleteRemote = this.deleteRemoteFile;
-        if (deleteRemote && (await deleteRemote.firstValuePromise()) === true) {
-          if (!file.uid) return false;
-          try {
-            await geex.blobStorage.delete({
-              ids: [file.uid],
-            });
-          } catch {
-            return false;
-          }
-        }
-        this.fileList = this.fileList.filter(f => f.uid !== file.uid);
-        this.onChange(this.pureValue(this.fileList));
-        return true;
-      })(),
-    );
+    from(this.files.canRemove(file, this.nzRemove, this.deleteRemoteFile));
 
   handlePreview = (file: NzUploadFile): void => {
     const _url = file.thumbUrl || file.url;

@@ -998,11 +998,24 @@ function uploadCases(host, root, platform = false) {
     const destroy = { destroyed: false };
     const { signal, DestroyRef } = angular("@angular/core");
     const { deepGet } = angular("@delon/util/other");
-    const { from, firstValueFrom } = angular("rxjs");
+    const { from, firstValueFrom, of } = angular("rxjs");
+    const { NzUploadComponent } = angular("ng-zorro-antd/upload");
+    const { runInInjectionContext } = angular("@angular/core");
     const bindings = {
-      signal, DestroyRef, deepGet, from, get: angular("lodash-es").get,
+      signal, DestroyRef, deepGet, from, firstValueFrom, toBool: (value, fallback) => value ?? fallback, get: angular("lodash-es").get,
       Component: () => type => type, Input: () => () => {}, ContentChild: () => () => {}, forwardRef: fn => fn,
-      ControlUIWidget: class {}, GeexMutation: class {}, BlobStorageType: { Db: "Db" },
+      ControlUIWidget: class {},
+      GeexMutation: class {
+        async run(execute, confirmed) {
+          try {
+            const data = await execute();
+            return confirmed(data) ? data : undefined;
+          } catch {
+            return undefined;
+          }
+        }
+      },
+      BlobStorageType: { Db: "Db" },
       inject: token => token === DestroyRef ? destroy : { handleError: error => errors.push(error) },
       geex: { blobStorage: { list: ({ filter }) => {
         const request = Promise.withResolvers();
@@ -1033,7 +1046,29 @@ function uploadCases(host, root, platform = false) {
         lookups[index].resolve({ blobObjects: { items } });
         await flush();
       },
-      remove: file => firstValueFrom(upload.handleRemove(upload.fileList.find(item => item.uid === file))),
+      async remove(id, confirm, remote) {
+        const template = read(widget ? widgetFile : path.join(componentDir, "geex-upload.component.html"));
+        assert.match(template, /\[nzRemove\]="handleRemove"/);
+        if (remote) bindings.geex.blobStorage.delete = remote;
+        const deleteRemoteFile = remote && of(true);
+        if (widget) {
+          Object.assign(upload.ui, { remove: confirm, deleteRemoteFile });
+          upload.ngOnInit();
+        } else {
+          Object.assign(upload, { nzRemove: confirm, deleteRemoteFile });
+        }
+        const injector = { get: () => ({ detectChanges() {}, onDestroy() { return () => {}; } }) };
+        const nz = runInInjectionContext(injector, () => new NzUploadComponent());
+        nz.nzFileList = upload.fileList;
+        nz.uploadComp = { abort() {} };
+        nz.nzRemove = upload.handleRemove;
+        nz.nzChange.subscribe(args => upload.change(args));
+        nz.nzFileListChange.subscribe(list => { upload.fileList = list; });
+        const file = upload.fileList.find(item => item.uid === id);
+        nz.onRemove(file);
+        await flush();
+        return file.status;
+      },
       start(id) {
         const file = { uid: "local-" + id, name: id + ".png", status: "uploading" };
         upload.fileList = [...upload.fileList, file];
@@ -1094,12 +1129,48 @@ function uploadCases(host, root, platform = false) {
       finishFirst();
       assert.deepEqual(control.ids(), ["kept", "removed", "one", "local-two"]);
       assert.deepEqual(control.emitted.at(-1), ["kept", "removed", "one"]);
-      assert.equal(await control.remove("removed"), true);
+      await control.remove("removed");
+      assert.deepEqual(control.emitted.at(-1), ["kept", "one"]);
       await control.load(0, "removed", "kept");
       finishSecond();
       assert.deepEqual(control.ids(), ["kept", "one", "two"]);
       assert.deepEqual(control.emitted.at(-1), ["kept", "one", "two"]);
     });
+
+    for (const [name, confirm, remote] of [
+      ["synchronous veto", () => false],
+      ["asynchronous veto", () => angular("rxjs").of(false)],
+      ["remote failure", undefined, async () => { throw new Error("offline"); }],
+      ["unconfirmed deletion", undefined, async () => ({ deleteBlobObject: false })],
+    ]) {
+      test(label + " retains completed files across " + name, async () => {
+        const control = fixture(widget, true);
+        control.reset(["old"]);
+        await control.load(0, "old");
+        assert.equal(await control.remove("old", confirm, remote), "done");
+        assert.deepEqual(control.emitted, []);
+        control.start("next")();
+        assert.deepEqual(control.emitted, [["old", "next"]]);
+      });
+    }
+
+    for (const [name, confirm, remote] of [
+      ["default removal"],
+      ["synchronous approval", () => true],
+      ["asynchronous approval", () => angular("rxjs").of(true, true)],
+      ["confirmed deletion", undefined, async () => ({ deleteBlobObject: true })],
+    ]) {
+      test(label + " commits exactly once on " + name, async () => {
+        const control = fixture(widget, true);
+        control.reset(["old"]);
+        await control.load(0, "old");
+        await control.remove("old", confirm, remote);
+        assert.deepEqual(control.ids(), []);
+        assert.deepEqual(control.emitted, [[]]);
+        control.start("next")();
+        assert.deepEqual(control.emitted, [[], ["next"]]);
+      });
+    }
 
     test(label + " accepts new files after lookup failure and ignores completion after destruction", async () => {
       const control = fixture(widget, true);

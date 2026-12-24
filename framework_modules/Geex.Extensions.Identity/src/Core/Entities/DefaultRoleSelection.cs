@@ -12,7 +12,7 @@ public sealed class DefaultRoleSelection : Entity<DefaultRoleSelection>, IRevisi
 {
     public string TenantCode { get; private set; }
     public string? RoleId { get; private set; }
-    public string Revision { get; set; } = "";
+    public string Revision { get; set => field = value ?? ""; } = "";
 
     private DefaultRoleSelection() { }
 
