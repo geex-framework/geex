@@ -36,6 +36,13 @@ mutation updateRole($request: UpdateRoleRequest!) {
     name
   }
 }
+mutation copyRole($request: CopyRoleRequest!) {
+  copyRole(request: $request) {
+    id
+    code
+    name
+  }
+}
 
 query userPermissionDetails($userId: String!) {
   userPermissionDetails(userId: $userId) {
@@ -54,18 +61,32 @@ query roleAssignablePermissions($roleId: String) {
   roleAssignablePermissions(roleId: $roleId)
 }
 
-query rolePermissionPreview($roleId: String, $allowedPermissions: [AppPermission!]!) {
-  rolePermissionPreview(roleId: $roleId, allowedPermissions: $allowedPermissions) {
-    permissionRevision
-    before
+fragment RoleGrantImpact on RolePermissionChange {
+  permissionRevision
+  before
+  added
+  removed
+  memberCount
+  affectedUsers {
+    id
+    username
     added
     removed
-    memberCount
-    affectedUsers {
-      id
-      username
-      added
-      removed
+  }
+}
+
+query rolePermissionPreview($roleId: String, $allowedPermissions: [AppPermission!]!) {
+  rolePermissionPreview(roleId: $roleId, allowedPermissions: $allowedPermissions) {
+    ...RoleGrantImpact
+  }
+}
+
+query roleCopyPreview($source: RevisionTargetInput!, $toRoleCode: String!) {
+  roleCopyPreview(source: $source, toRoleCode: $toRoleCode) {
+    targetId
+    targetName
+    permissions {
+      ...RoleGrantImpact
     }
   }
 }

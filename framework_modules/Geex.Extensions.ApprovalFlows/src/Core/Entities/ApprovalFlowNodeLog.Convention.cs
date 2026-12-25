@@ -21,7 +21,6 @@ public partial class ApprovalFlowNodeLog
         /// <inheritdoc />
         protected override void Configure(IObjectTypeDescriptor<ApprovalFlowNodeLog> descriptor)
         {
-            descriptor.ConfigEntity();
             base.Configure(descriptor);
         }
     }

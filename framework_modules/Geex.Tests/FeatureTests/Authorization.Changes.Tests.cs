@@ -28,6 +28,128 @@ public class AuthorizationChangesTests(TestApplicationFactory factory) : TestsBa
     private static readonly AppPermission QueryUsers = IdentityPermission.UserPermission.Query;
     private static readonly AppPermission QueryRoles = IdentityPermission.RolePermission.Query;
 
+    private const string CopyMutation = "mutation($request: CopyRoleRequest!) { copyRole(request: $request) { id code name } }";
+    private const string CopyPreview = """
+        query($source: RevisionTargetInput!, $toRoleCode: String!) {
+          roleCopyPreview(source: $source, toRoleCode: $toRoleCode) {
+            targetId targetName
+            permissions { before added removed memberCount permissionRevision affectedUsers { id username added removed } }
+          }
+        }
+        """;
+
+    private static async Task<JsonObject> ReadRoleTarget(HttpClient client, string id) =>
+        new() { ["id"] = id, ["revision"] = await client.ReadIdentityRevision("roles", id) };
+
+    private static CopyRoleRequest ReviewedCopy(IUnitOfWork work, string sourceId, string targetId, string code) => new()
+    {
+        Source = new(sourceId, work.Query<Role>().Single(role => role.Id == sourceId).Revision),
+        ToRoleCode = code,
+        TargetPermissionRevision = work.GetEnforcer().ReadRoleGrants(targetId).Revision
+    };
+
+    private static async Task<RoleCopyReview> ReadCopyPreview(HttpClient client, JsonObject source, string toRoleCode)
+    {
+        var (data, _) = await client.PostGqlRequest(CopyPreview, new { source, toRoleCode });
+        return data["data"]!["roleCopyPreview"].Deserialize<RoleCopyReview>(JsonSerializerOptions.Web).ShouldNotBeNull();
+    }
+
+    [Fact]
+    public async Task CopyRoleRejectsChangedSourceAlreadyTrackedBeforeCopy()
+    {
+        var (sourceId, _, _) = await CreateMember();
+        var (targetId, _, code) = await CreateMember();
+        await Authorize(sourceId, "Role", QueryUsers);
+        using var scope = RootService.CreateScope();
+        var work = scope.ServiceProvider.GetRequiredService<IUnitOfWork>();
+        using var admin = scope.ServiceProvider.GetRequiredService<ICurrentUser>().Change(GeexConstants.SuperAdminId);
+        var request = ReviewedCopy(work, sourceId, targetId, code);
+        await Authorize(sourceId, "Role", QueryRoles);
+
+        var failure = await Record.ExceptionAsync(() => work.Request(request));
+        await work.SaveChanges();
+        using var read = RootService.CreateScope();
+        var saved = read.ServiceProvider.GetRequiredService<IUnitOfWork>();
+        saved.GetEnforcer().ReadRoleGrants(targetId).Revision.ShouldBe(request.TargetPermissionRevision);
+        Assert.IsType<WriteConflictException>(failure).Reason.ShouldBe(WriteConflictReason.RevisionChanged);
+    }
+
+    [Theory]
+    [InlineData("source")]
+    [InlineData("target")]
+    [InlineData("created")]
+    [InlineData("deleted")]
+    public async Task CopyRoleRequiresCurrentSourceAndReviewedDestination(string changed)
+    {
+        var (sourceId, _, _) = await CreateMember();
+        await Authorize(sourceId, "Role", QueryUsers);
+        using var admin = SuperAdminClient;
+        var source = await ReadRoleTarget(admin, sourceId);
+        var code = "copy_" + ObjectId.GenerateNewId();
+        async Task<string> CreateTarget()
+        {
+            using var setup = RootService.CreateScope();
+            var work = setup.ServiceProvider.GetRequiredService<IUnitOfWork>();
+            var role = work.Create(new CreateRoleRequest { RoleCode = code, RoleName = "Existing", AllowedPermissions = new List<AppPermission> { QueryRoles } });
+            await work.SaveChanges();
+            return role.Id;
+        }
+
+        var targetId = changed == "created" ? null : await CreateTarget();
+        var preview = await ReadCopyPreview(admin, source, code);
+        preview.TargetId.ShouldBe(targetId);
+        preview.TargetName.ShouldBe(targetId == null ? null : "Existing");
+        preview.Permissions.Added.ShouldBe([QueryUsers.Value]);
+        if (targetId == null) preview.Permissions.PermissionRevision.ShouldBeNull();
+        else
+        {
+            preview.Permissions.Removed.ShouldBe([QueryRoles.Value]);
+            preview.Permissions.PermissionRevision.ShouldNotBeNullOrEmpty();
+        }
+
+        if (changed == "created") targetId = await CreateTarget();
+        if (changed == "source") await Authorize(sourceId, "Role", IdentityPermission.RolePermission.Create);
+        if (changed == "target") await Authorize(targetId!, "Role", IdentityPermission.RolePermission.Create);
+        if (changed == "deleted")
+        {
+            await admin.PostGqlRequest("mutation($targets: [RevisionTargetInput!]!) { deleteRole(targets: $targets) }",
+                new { targets = new[] { await ReadRoleTarget(admin, targetId!) } });
+        }
+        var request = new { source, toRoleCode = code, targetPermissionRevision = preview.Permissions.PermissionRevision };
+        using var result = await admin.PostAsJsonAsync(GqlEndpoint, new { query = CopyMutation, variables = new { request } });
+        result.StatusCode.ShouldBe(HttpStatusCode.Conflict);
+        using var read = RootService.CreateScope();
+        var stored = read.ServiceProvider.GetRequiredService<IUnitOfWork>().Query<IRole>().SingleOrDefault(x => x.Code == code);
+        if (changed == "deleted") stored.ShouldBeNull();
+        else
+        {
+            stored.ShouldNotBeNull().Id.ShouldBe(targetId);
+            stored.Permissions.ShouldBe([changed == "target" ? IdentityPermission.RolePermission.Create.Value : QueryRoles.Value]);
+        }
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task CopyRoleRejectsUnreviewedOverwriteAndSelfCopy(bool self)
+    {
+        var (source, _, sourceCode) = await CreateMember();
+        var (other, _, otherCode) = await CreateMember();
+        await Authorize(source, "Role", QueryUsers);
+        await Authorize(other, "Role", QueryRoles);
+        using var admin = SuperAdminClient;
+        var id = self ? source : other;
+        var original = await admin.ReadIdentityRevision("roles", id);
+        var request = new { source = await ReadRoleTarget(admin, source), toRoleCode = self ? sourceCode : otherCode };
+        using var response = await admin.PostAsJsonAsync(GqlEndpoint, new { query = CopyMutation, variables = new { request } });
+
+        using var read = RootService.CreateScope();
+        var persisted = read.ServiceProvider.GetRequiredService<IUnitOfWork>().Query<IRole>().Single(r => r.Id == id);
+        persisted.Permissions.ShouldBe([self ? QueryUsers.Value : QueryRoles.Value]);
+        persisted.Revision.ShouldBe(original);
+        response.StatusCode.ShouldBe(self ? HttpStatusCode.BadRequest : HttpStatusCode.Conflict);
+    }
+
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
@@ -494,7 +616,7 @@ public class AuthorizationChangesTests(TestApplicationFactory factory) : TestsBa
         using var admin = SuperAdminClient;
         var (copied, _) = await admin.PostGqlRequest("""
             mutation($request: CopyRoleRequest!) { copyRole(request: $request) { id isStatic } }
-            """, new { request = new { fromRoleCode = code, toRoleCode = code + "Copy" } });
+            """, new { request = new { source = await ReadRoleTarget(admin, id), toRoleCode = code + "Copy" } });
         var copyId = copied["data"]!["copyRole"]!["id"]!.GetValue<string>();
         copied["data"]!["copyRole"]!["isStatic"]!.GetValue<bool>().ShouldBeFalse();
         using var scope = RootService.CreateScope();
@@ -561,7 +683,7 @@ public class AuthorizationChangesTests(TestApplicationFactory factory) : TestsBa
         await Denied($$"""updateRole(request: { id: "{{roleId}}", revision: "old", name: "changed" }) { id }""");
         await Denied($$"""assignRoles(request: { roles: ["admin"], targets: [{id: "{{userId}}", revision: "old"}] })""");
         await Denied($$"""assignOrgs(request: { userOrgsMap: [{ userId: "{{userId}}", revision: "old", organizations: [{ id: "original", code: "root" }] }] })""");
-        await Denied($$"""copyRole(request: { fromRoleCode: "{{username}}", toRoleCode: "copied" }) { id }""");
+        await Denied($$"""copyRole(request: { source: {id: "{{roleId}}", revision: "old"}, toRoleCode: "copied" }) { id }""");
         await Denied($$"""setRoleDefault(request: { roleId: "{{roleId}}", revision: "old", defaultRoleRevision: "old" })""");
         await Denied($$"""resetUserPassword(request: { userId: "{{userId}}", password: "denied" }) { id }""");
         await Denied("""importOrg(request: { orgItems: [{ code: "imported", name: "imported" }] }) { id }""");
@@ -839,7 +961,8 @@ public class AuthorizationChangesTests(TestApplicationFactory factory) : TestsBa
     [InlineData("mutation { updateRole(request: { id: \"ROLE\", revision: \"old\", name: \"other\" }) { id } }")]
     [InlineData("mutation { deleteRole(targets: [{id: \"ID\", revision: \"old\"}]) }")]
     [InlineData("mutation { setRoleDefault(request: { roleId: \"ROLE\", revision: \"old\", defaultRoleRevision: \"old\" }) }")]
-    [InlineData("mutation { copyRole(request: { fromRoleCode: \"NAME\", toRoleCode: \"target\" }) { id } }")]
+    [InlineData("mutation { copyRole(request: { source: {id: \"ROLE\", revision: \"old\"}, toRoleCode: \"target\" }) { id } }")]
+    [InlineData("query { roleCopyPreview(source: {id: \"ROLE\", revision: \"old\"}, toRoleCode: \"target\") { targetId } }")]
     [InlineData("mutation { assignRoles(request: { targets: [{id: \"ID\", revision: \"old\"}], roles: [] }) }")]
     [InlineData("mutation { assignOrgs(request: { userOrgsMap: [{ userId: \"ID\", revision: \"old\", organizations: [] }] }) }")]
     [InlineData("mutation { resetUserPassword(request: { userId: \"ID\", password: \"test-1!\" }) { id } }")]
@@ -1196,7 +1319,11 @@ public class AuthorizationChangesTests(TestApplicationFactory factory) : TestsBa
         await Authorize(actor, "User", IdentityPermission.RolePermission.Copy);
         using var member = UserClient(name);
         const string mutation = "mutation($request: CopyRoleRequest!) { copyRole(request: $request) { id } }";
-        var args = new { request = new { fromRoleCode, toRoleCode } };
+        using var admin = SuperAdminClient;
+        var reviewed = await ReadRoleTarget(admin, source);
+        var args = new { request = new { source = reviewed, toRoleCode, targetPermissionRevision = existing ? await GrantRevision(admin, target) : null } };
+        var (blocked, _) = await member.PostGqlRequest(CopyPreview, new { source = reviewed, toRoleCode }, ignoreError: true);
+        ErrorCode(blocked).ShouldBe("AUTH_NOT_AUTHORIZED");
         var (response, _) = await member.PostGqlRequest(mutation, args, ignoreError: true);
         using var read = RootService.CreateScope();
         var saved = read.ServiceProvider.GetRequiredService<IUnitOfWork>().Query<IRole>().SingleOrDefault(x => x.Code == toRoleCode);
@@ -1229,8 +1356,8 @@ public class AuthorizationChangesTests(TestApplicationFactory factory) : TestsBa
     [InlineData(true)]
     public async Task CopyRoleRequiresExplicitTargetCode(bool explicitNull)
     {
-        var (_, _, code) = await CreateMember();
-        var request = new JsonObject { ["fromRoleCode"] = code };
+        var (id, _, code) = await CreateMember();
+        var request = new JsonObject { ["source"] = await ReadRoleTarget(SuperAdminClient, id) };
         if (explicitNull) request["toRoleCode"] = null;
         var (response, _) = await SuperAdminClient.PostGqlRequest(
             "mutation($request: CopyRoleRequest!) { copyRole(request: $request) { id } }",
@@ -1320,7 +1447,7 @@ public class AuthorizationChangesTests(TestApplicationFactory factory) : TestsBa
     [Fact]
     public async Task CopyRoleResolvesTheTargetInTheCurrentTenant()
     {
-        var (sourceId, _, fromRoleCode) = await CreateMember();
+        var (sourceId, _, _) = await CreateMember();
         await Authorize(sourceId, "Role", QueryUsers);
         var tenant = "tenant" + ObjectId.GenerateNewId();
         var toRoleCode = "target" + ObjectId.GenerateNewId();
@@ -1337,7 +1464,7 @@ public class AuthorizationChangesTests(TestApplicationFactory factory) : TestsBa
         using var admin = SuperAdminClient;
         var (response, _) = await admin.PostGqlRequest("""
             mutation($request: CopyRoleRequest!) { copyRole(request: $request) { id code } }
-            """, new { request = new { fromRoleCode, toRoleCode } });
+            """, new { request = new { source = await ReadRoleTarget(admin, sourceId), toRoleCode } });
         response["errors"].ShouldBeNull();
         var copiedId = response["data"]!["copyRole"]!["id"]!.GetValue<string>();
         using var read = RootService.CreateScope();
@@ -1404,10 +1531,12 @@ public class AuthorizationChangesTests(TestApplicationFactory factory) : TestsBa
     [InlineData(true)]
     public async Task UpdatingThenCopyingInOneMutationReturnsAndPersistsTheSamePermissions(bool existing)
     {
-        var (sourceId, _, sourceCode) = await CreateMember();
+        var (sourceId, _, _) = await CreateMember();
         await Authorize(sourceId, "Role", QueryUsers);
         var targetCode = existing ? (await CreateMember()).username : "copy_" + ObjectId.GenerateNewId();
         using var admin = SuperAdminClient;
+        var source = await ReadRoleTarget(admin, sourceId);
+        var preview = await ReadCopyPreview(admin, source, targetCode);
         var (result, _) = await admin.PostGqlRequest("""
             mutation($update: UpdateRoleRequest!, $copy: CopyRoleRequest!) {
                 updateRole(request: $update) { id permissions }
@@ -1416,7 +1545,7 @@ public class AuthorizationChangesTests(TestApplicationFactory factory) : TestsBa
             """, new
         {
             update = new { id = sourceId, revision = await admin.ReadIdentityRevision("roles", sourceId), permissionRevision = await GrantRevision(admin, sourceId), allowedPermissions = new[] { QueryRoles.Value } },
-            copy = new { fromRoleCode = sourceCode, toRoleCode = targetCode }
+            copy = new { source, toRoleCode = targetCode, targetPermissionRevision = preview.Permissions.PermissionRevision }
         });
 
         var data = result["data"]!;
@@ -1438,7 +1567,7 @@ public class AuthorizationChangesTests(TestApplicationFactory factory) : TestsBa
     [InlineData(false, false, false)]
     public async Task CopyUsesLatestRolePermissionsInTheSameUnitOfWork(bool clear, bool saveBeforeCopy, bool commit)
     {
-        var (sourceId, sourceUser, sourceCode) = await CreateMember();
+        var (sourceId, sourceUser, _) = await CreateMember();
         var (targetId, targetUser, targetCode) = await CreateMember();
         await Authorize(sourceId, "Role", QueryUsers);
         var originalTarget = IdentityPermission.RolePermission.Create;
@@ -1457,7 +1586,7 @@ public class AuthorizationChangesTests(TestApplicationFactory factory) : TestsBa
                 Id = sourceId, Revision = source.Revision, PermissionRevision = work.GetEnforcer().ReadRoleGrants(sourceId).Revision, AllowedPermissions = clear ? new List<AppPermission>() : new List<AppPermission> { QueryRoles }
             });
             if (saveBeforeCopy) await work.SaveChanges();
-            var target = await work.Request(CopyRoleRequest.New(sourceCode, targetCode));
+            var target = await work.Request(ReviewedCopy(work, sourceId, targetId, targetCode));
             source.Permissions.ShouldBe(expected);
             target.Permissions.ShouldBe(expected);
             await work.SaveChanges();
@@ -1487,7 +1616,7 @@ public class AuthorizationChangesTests(TestApplicationFactory factory) : TestsBa
     [InlineData(false)]
     public async Task CopyRoleKeepsStoredWildcardOutOfPermissionCatalog(bool saveSource)
     {
-        var (sourceId, _, sourceCode) = await CreateMember();
+        var (sourceId, _, _) = await CreateMember();
         var (targetId, userId, targetCode) = await CreateMember();
         using var scope = RootService.CreateScope();
         var enforcer = scope.ServiceProvider.GetRequiredService<IRbacEnforcer>();
@@ -1501,7 +1630,7 @@ public class AuthorizationChangesTests(TestApplicationFactory factory) : TestsBa
         AppPermission.DynamicValues.Any(x => x.Value == policy).ShouldBeFalse();
 
         using var admin = scope.ServiceProvider.GetRequiredService<ICurrentUser>().Change(GeexConstants.SuperAdminId);
-        await work.Request(CopyRoleRequest.New(sourceCode, targetCode));
+        await work.Request(ReviewedCopy(work, sourceId, targetId, targetCode));
         await work.SaveChanges();
         var rules = await work.DbContext.Collection<CasbinRule>().Find(r => r.V0 == targetId && r.PType == "p").ToListAsync();
         var copied = rules.Select(rule => $"{rule.V1}_{rule.V2}_{rule.V3}").ToArray();
@@ -1518,7 +1647,7 @@ public class AuthorizationChangesTests(TestApplicationFactory factory) : TestsBa
     [InlineData(true)]
     public async Task CopiedPermissionsFollowTheOuterTransaction(bool commit)
     {
-        var (sourceId, _, sourceCode) = await CreateMember();
+        var (sourceId, _, _) = await CreateMember();
         var (targetId, userId, targetCode) = await CreateMember();
         await Authorize(sourceId, "Role", QueryUsers);
         await Authorize(targetId, "Role", QueryRoles);
@@ -1530,7 +1659,7 @@ public class AuthorizationChangesTests(TestApplicationFactory factory) : TestsBa
             .Project(x => x.V3).ToListAsync();
         _ = work.StartExplicitTransaction();
         using var admin = scope.ServiceProvider.GetRequiredService<ICurrentUser>().Change(GeexConstants.SuperAdminId);
-        var copied = await work.Request(CopyRoleRequest.New(sourceCode, targetCode));
+        var copied = await work.Request(ReviewedCopy(work, sourceId, targetId, targetCode));
         await work.SaveChanges();
         var before = await PersistedFields();
         var visible = enforcer.Enforce(userId, QueryUsers);

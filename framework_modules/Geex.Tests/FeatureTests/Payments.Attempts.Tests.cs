@@ -1093,6 +1093,54 @@ public partial class PaymentsLifecycleTests
         (await Read(clientSn)).RemainingRefundableAmount.ShouldBe(10m);
     }
 
+    [Theory]
+    [InlineData(true, null)]
+    [InlineData(false, null)]
+    [InlineData(false, "")]
+    public async Task LegacyPaymentAndRefundCanSettleOnce(bool missing, string? revision)
+    {
+        var pending = (await Start(Charge(), new Channel())).Payment.ClientSn;
+        var (paid, refund) = await Reserve();
+        using (var scope = ScopedService.CreateScope())
+        {
+            var work = scope.ServiceProvider.GetRequiredService<IUnitOfWork>();
+            UpdateDefinition<T> Legacy<T>() where T : IRevisioned => missing
+                ? Builders<T>.Update.Unset(x => x.Revision)
+                : Builders<T>.Update.Set(x => x.Revision, revision!);
+            await work.DbContext.Collection<Payment>().UpdateManyAsync(x => x.ClientSn == pending || x.ClientSn == paid,
+                Legacy<Payment>().Unset(x => x.RequestNo));
+            await work.DbContext.Collection<PaymentRefund>().UpdateOneAsync(x => x.RefundRequestNo == refund, Legacy<PaymentRefund>());
+            await new _639330080519938554_payment_attempts().UpgradeAsync(work);
+        }
+
+        string? settledRefundRevision = null;
+        for (var attempt = 0; attempt < 2; attempt++)
+        {
+            using var scope = ScopedService.CreateScope();
+            var work = scope.ServiceProvider.GetRequiredService<IUnitOfWork>();
+            await work.Request(new CompletePaymentRequest(pending, "settled"));
+            await work.Request(new CompletePaymentRefundRequest(refund, "refunded", ClientSn: paid));
+            await work.SaveChanges();
+
+            using var check = ScopedService.CreateScope();
+            var reader = check.ServiceProvider.GetRequiredService<IUnitOfWork>();
+            var stored = (await reader.Request(new GetPaymentRefundRequest(refund))).ShouldNotBeNull();
+            stored.Status.ShouldBe(PaymentRefundStatusEnum.Succeeded);
+            var savedRevision = stored.ShouldBeAssignableTo<IRevisioned>().Revision;
+            savedRevision.ShouldNotBeNullOrEmpty();
+            if (settledRefundRevision != null) savedRevision.ShouldBe(settledRefundRevision);
+            settledRefundRevision = savedRevision;
+        }
+
+        var settled = await Read(pending);
+        settled.Status.ShouldBe(PaymentStatusEnum.Succeeded);
+        settled.Revision.ShouldNotBeNullOrEmpty();
+        var refunded = await Read(paid);
+        refunded.RefundedAmount.ShouldBe(7m);
+        refunded.ReservedRefundAmount.ShouldBe(0m);
+        refunded.Revision.ShouldNotBeNullOrEmpty();
+    }
+
     [Fact]
     public async Task LegacyAmountsAreSeparatedAndMigrationCanResume()
     {

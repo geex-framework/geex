@@ -97,6 +97,12 @@ Favorites contributes translations for the shared favorites components in the pe
 
 ## 生成业务模块和追加字段
 
+列表和详情共用的 `Brief` 片段应选择 `id` 和 `revision`. 追加字段时, 生成器仅在原生成的 `Brief` 和 `Detail` 片段中迁移版本字段, 并在复核配置和读取方法仍匹配原模板时升级复核读取. 对已定制的操作, 将 `revision` 移入 `Brief` 后重新生成 GraphQL 客户端. 对已定制的编辑页, 按下述读取语义核对项目自己的方法.
+
+普通复核使用 `readRecord`. 若旧记录的版本为空串, 则编辑页应按原版本比较. 若查询明确返回 `null`, 则编辑页应保留草稿并阻止继续写入. 当保存后留在编辑页并再次提交变更时, `readCommitted` 应先确认非空的已提交版本.
+
+`geex generate` 默认只生成查询/创建/编辑及对应权限和页面. 删除/状态变更/批量操作由项目按业务契约实现, 生成器不持续维护这些入口.
+
 在已安装管理端依赖的 Geex 工程中, 把下列契约保存为工程根目录的 `contracts/inventory.json`. 将 `Acme` 换成 `server/Acme.Core` 对应的项目命名空间. 每个契约描述一个模块及其根实体. 模块名和实体名转为小驼峰后应能用作 TypeScript 变量. 实体名应避开生成的成员名, 如 `Edit`. 筛选字段应避开列表的分页和排序参数 `Pi`/`Ps`/`Sort`. 列表展示字段应避开 Delon `STData` 的行状态和样式字段 `Checked`/`Disabled`/`Expand`/`ShowExpand`/`ClassName`. 例如业务字段 `Sort` 可以设置 `filter: false` 并在列表展示. 当名称冲突时, 生成器在写入前报告冲突位置.
 
 模块名同时决定路由和词典键. 例如 `Inventory` 对应 `/inventory` 和 `Inventory`. 生成/安装和 `geex check` 检查 `app.routes.ts` 顶层及空路径下的静态路由, 也检查 `modules/core/i18n/{zh-CN,en-US}/index.ts` 导出词典的顶层键. `Dashboard` 与宿主重定向冲突, `Common` 会覆盖公共词条. 同名注释或其他非空路径下的子路由可保留. 运行时生成的配置需在宿主中另行核对.

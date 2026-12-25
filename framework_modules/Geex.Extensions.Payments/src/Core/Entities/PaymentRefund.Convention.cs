@@ -32,7 +32,6 @@ public partial class PaymentRefund
             descriptor.Implements<InterfaceType<IPaymentRefund>>();
             descriptor.BindFieldsImplicitly();
             descriptor.Ignore(x => x.Revision);
-            descriptor.ConfigEntity();
         }
     }
 }

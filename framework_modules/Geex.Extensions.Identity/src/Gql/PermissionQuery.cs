@@ -1,5 +1,6 @@
 using System.Collections.Generic;
 using System.Linq;
+using System.Threading.Tasks;
 using Geex.Extensions.Authentication;
 using Geex.Extensions.Authorization;
 using Geex.Extensions.Authorization.Core;
@@ -17,6 +18,7 @@ public sealed record UserPermissionDetail(
 public sealed record PermissionAffectedUser(string Id, string Username, string[] Added, string[] Removed);
 public sealed record RolePermissionChange(
     string[] Before, string[] Added, string[] Removed, int MemberCount, List<PermissionAffectedUser> AffectedUsers, string? PermissionRevision = null);
+public sealed record RoleCopyReview(string? TargetId, string? TargetName, RolePermissionChange Permissions);
 
 public sealed class PermissionQuery(IUnitOfWork uow, ICurrentUser currentUser, IRbacEnforcer enforcer)
     : QueryExtension<PermissionQuery>
@@ -26,6 +28,7 @@ public sealed class PermissionQuery(IUnitOfWork uow, ICurrentUser currentUser, I
         descriptor.Field(x => x.UserPermissionDetails(default!)).Authorize(AuthorizationPermission.Authorize);
         descriptor.Field(x => x.RoleAssignablePermissions(default)).Authorize(AuthorizationPermission.Authorize);
         descriptor.Field(x => x.RolePermissionPreview(default, default!)).Authorize(AuthorizationPermission.Authorize);
+        descriptor.Field(x => x.RoleCopyPreview(default!, default!)).Authorize(IdentityPermission.RolePermission.Copy);
         base.Configure(descriptor);
     }
 
@@ -56,10 +59,17 @@ public sealed class PermissionQuery(IUnitOfWork uow, ICurrentUser currentUser, I
 
     public string[] RoleAssignablePermissions(string? roleId) => Scope(FindRole(roleId)).Available;
 
-    public RolePermissionChange RolePermissionPreview(string? roleId, List<AppPermission> allowedPermissions)
+    public async Task<RoleCopyReview> RoleCopyPreview(RevisionTarget source, string toRoleCode)
     {
-        var after = allowedPermissions.Select(x => x.Value).Distinct().Order().ToArray();
-        var role = FindRole(roleId);
+        var (from, target) = await RoleCopy.ResolveAsync(uow, source, toRoleCode);
+        return new(target?.Id, target?.Name, Preview(target, from.Permissions.Order().ToArray()));
+    }
+
+    public RolePermissionChange RolePermissionPreview(string? roleId, List<AppPermission> allowedPermissions) =>
+        Preview(FindRole(roleId), allowedPermissions.Select(x => x.Value).Distinct().Order().ToArray());
+
+    private RolePermissionChange Preview(IRole? role, string[] after)
+    {
         Scope(role).Require(after);
         if (role == null) return new([], after, [], 0, []);
 
@@ -80,7 +90,7 @@ public sealed class PermissionQuery(IUnitOfWork uow, ICurrentUser currentUser, I
             var sources = enforcer.GetPermissionSources(user.Id);
             var gained = added.Where(key => !sources.ContainsKey(key)).ToArray();
             var lost = removed.Where(key => sources.TryGetValue(key, out var owners)
-                && owners.Length == 1 && owners[0] == roleId).ToArray();
+                && owners.Length == 1 && owners[0] == role.Id).ToArray();
             if (gained.Length != 0 || lost.Length != 0)
                 affected.Add(new(user.Id, user.Username, gained, lost));
         }

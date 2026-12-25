@@ -53,6 +53,7 @@
                        autocomplete="current-password" />
               </nz-input-group>
             </div>
+            @if (imageCaptcha.required()) {
             <div class="form-group">
               <label class="input-label">{{ I18N.Authentication.fields.captcha }}</label>
               <div class="captcha-row">
@@ -86,6 +87,7 @@
                 </button>
               </div>
             </div>
+            }
 
             @if (error) {
             <div class="error-message">
@@ -101,7 +103,7 @@
                     nzSize="large"
                     class="auth-button"
                     [nzLoading]="submitting()"
-                    [disabled]="submitting() || !imageCaptcha.key() || linkForm.invalid">
+                    [disabled]="submitting() || linkForm.invalid || !imageCaptcha.canSubmit(linkForm.controls.captcha.value)">
               <span class="button-content">
                 <i nz-icon
                    nzType="link"

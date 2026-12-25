@@ -1486,6 +1486,76 @@ test("headless packages declare named, typed operations without duplicate owners
   }
 });
 
+function checkPasswordCaptcha(root, host, link = false) {
+  const name = link ? "user-login-link" : "login";
+  const captcha = path.join(libs, "geex-extensions-captcha/src");
+  const rx = createRequire(path.join(captcha, "../package.json"))("rxjs");
+  const operation = separateOperations(parse(read(path.join(root, "graphql/operations.gql")))).passwordLoginCaptchaRequired;
+  for (const policy of [false, true, "failed"]) {
+    test(host + " " + name + " password captcha policy " + policy, async () => {
+      const fixture = editorFixture();
+      const scheduler = new rx.VirtualTimeScheduler();
+      const response = new rx.Subject();
+      const queries = [], issued = [], logins = [];
+      const bindings = {
+        ...fixture, ...rx, FormBuilder: new fixture.FormBuilder(), ViewEncapsulation: {}, OAuthErrorEvent: class {},
+        DestroyRef: { onDestroy() {} }, takeUntilDestroyed: () => rx.identity, timer: due => rx.timer(due, scheduler),
+        environment: { auth: {} }, LoginProviderEnum: { Geex: "Geex" },
+        ActivatedRoute: { snapshot: { queryParamMap: new URLSearchParams("userLoginLinkToken=ticket") } },
+        OAuthService: { hasValidAccessToken: () => false, initCodeFlow() {} }, GeexOAuthStorage: { loginParameters() {} },
+        Apollo: { query: options => { queries.push(options); return response; } }, passwordLoginCaptchaRequired: operation,
+        passwordDigest: value => value, rison: { decode_query_param: value => value },
+        geex: {
+          ui: {}, authentication: { user: () => null },
+          authenticationWechat: { linkLogin: async () => ({ token: "session" }), establishSession() {} },
+          captcha: { generateCaptcha: async request => { issued.push(request.userIdentifier); return { key: "k", imageBase64: "img" }; } },
+        },
+      };
+      Object.assign(bindings, loadEditor(path.join(captcha, "captcha.types.ts"), bindings));
+      Object.assign(bindings, loadEditor(path.join(captcha, "captcha-challenge.ts"), bindings));
+      const pages = loadEditor(path.join(root, "pages", name + ".page.ts"), bindings);
+      const page = link ? new pages.UserLoginLinkPage() : new pages.UserLoginComponent();
+      page.mutation.run = async (_, { request }) => { logins.push(request); return { authenticate: { token: "local" } }; };
+      const submit = () => link ? page.linkExisting() : page.submit();
+      const form = link ? page.linkForm : page.form;
+      await page.ngOnInit();
+      assert.ok(operation);
+      assert.equal(queries.length, 1);
+      assert.equal(queries[0].query, operation);
+      assert.equal(queries[0].fetchPolicy, "no-cache");
+      assert.equal(queries[0].errorPolicy, "none");
+      form.patchValue({ userName: " alice ", password: "pass" });
+      if (policy !== false) scheduler.flush();
+      await submit();
+      assert.deepEqual(issued, [], "no challenge before the tenant policy arrives");
+      assert.equal(logins.length, 0);
+      if (policy === "failed") response.error(new Error("network"));
+      else response.next({ data: { passwordLoginCaptchaRequired: policy } });
+      response.complete();
+      await Promise.resolve();
+      scheduler.flush();
+      await Promise.resolve();
+      if (policy === false) {
+        form.controls.userName.setValue("bob");
+        scheduler.flush();
+        assert.deepEqual(issued, [], "no challenge when the tenant has disabled it");
+      } else {
+        assert.deepEqual(issued, ["alice"]);
+        await submit();
+        assert.equal(logins.length, 0, "no login without the code");
+        form.controls.captcha.setValue("1234");
+      }
+      await submit();
+      assert.deepEqual(structuredClone(logins), [policy === false
+        ? { userIdentifier: "bob", password: "pass" }
+        : { userIdentifier: "alice", password: "pass", captchaKey: "k", captchaCode: "1234" }]);
+    });
+  }
+}
+
+checkPasswordCaptcha(path.join(templates, "authentication"), "Schematics");
+checkPasswordCaptcha(path.join(templates, "authentication"), "Schematics", true);
+
 for (const host of ["TEMPLATE", "PLATFORM"]) {
   const root = process.env["GEEX_" + host + "_ROOT"];
   const schemaFile = process.env["GEEX_" + host + "_SCHEMA"];
@@ -1493,6 +1563,10 @@ for (const host of ["TEMPLATE", "PLATFORM"]) {
   assert.ok(root && schemaFile, "Set both root and schema for " + host);
   const admin = path.join(root, "client/admin/ClientApp");
   const app = path.join(admin, "src/app");
+  checkPasswordCaptcha(path.join(app, host === "TEMPLATE" ? "modules/authentication" : "features/auth"), host);
+  if (host === "TEMPLATE") {
+    checkPasswordCaptcha(path.join(app, "modules/authentication"), host, true);
+  }
   uploadCases(host, path.join(app, host === "TEMPLATE" ? "modules/blob-storage" : "shared"), host === "PLATFORM");
   for (const [folder, entity, label] of host === "TEMPLATE"
     ? [["modules/examples", "ExampleEntity", "Examples"], ["modules/geex-mod-geex", "GeexEntityGeex", "GeexModGeex"]]
@@ -2952,32 +3026,218 @@ function checkAdminPages(root, platform = false) {
 
   const roleList = () => {
     const fixture = editorFixture();
+    const formBuilder = new fixture.FormBuilder();
+    const angular = createRequire(path.join(libs, "geex-angular/package.json"));
+    const { map, firstValueFrom } = angular("rxjs");
+    const { ACLService } = angular("@delon/acl");
+    const acl = Object.assign(Object.create(ACLService.prototype), { options: {}, roles: ["identity_mutation_editRole"], abilities: [] });
     const { RoleListComponent } = loadEditor(file("identity/pages/role/list.page.ts", "identity/role/pages/role-list.page.ts"), {
-      ...fixture, computed: fn => fn, roleLists: "roles", setRoleDefault: "default", updateRole: "update", deleteRole: "delete",
+      ...fixture, map, firstValueFrom, computed: fn => fn, roleLists: "roles", setRoleDefault: "default", updateRole: "update", deleteRole: "delete",
+      copyRole: "copy", roleCopyPreview: "preview", isGeexConflict: loadEditor(path.join(libs, "geex-angular/src/mutation.ts"), fixture).isGeexConflict,
+      viewChild: Object.assign(() => () => undefined, { required: () => () => ({}) }),
       RoutedListComponent: class extends listBase(fixture) {
+        fb = formBuilder;
         I18N = {
-          Identity: { role: { active: "on", inactive: "off", confirmEnable: "Enable {name}", confirmDisable: "Disable {name}" }, user: {} },
+          Identity: { role: { active: "on", inactive: "off", confirmEnable: "Enable {name}", confirmDisable: "Disable {name}",
+            copy: "copy", copyCreateRequired: "needs create" }, user: {}, permission: { preview: "review", loadFailed: "retry" } },
           Common: { list: {}, action: { enable: "enable", disable: "disable" }, message: {} }, Geex: geexI18nPacks["en-us"].Geex,
         };
       },
     });
     const dialogs = [], calls = [];
     const page = Object.assign(new RoleListComponent(), {
-      can: key => key === "identity_mutation_editRole",
+      can: key => acl.can(key),
       nzModalSrv: { confirm: options => dialogs.push(options) },
       msgSrv: { success: () => calls.push("success") },
       refresh: async () => calls.push("refresh"),
-      mutation: { pending: () => false, run: async (operation, { request }, confirmed) => {
-        calls.push([operation, { ...request }]);
-        const result = { updateRole: page.response };
+      mutation: { pending: () => false, openForm: options => dialogs.push(options), run: async (operation, { request }, confirmed) => {
+        calls.push([operation, structuredClone(request)]);
+        const result = operation === "copy" ? { copyRole: page.response } : { updateRole: page.response };
         return confirmed(result) ? result : undefined;
       } },
     });
     const columns = page.columns();
     const actions = columns.at(-1);
-    return { page, dialogs, calls, actions, status: columns.find(column => column.index === "isEnabled"),
+    return { page, acl, dialogs, calls, actions, status: columns.find(column => column.index === "isEnabled"),
       buttons: actions.buttons.filter(button => ["enable", "disable"].includes(button.text)) };
   };
+
+  test(prefix + " blocks role copy without both copy and grant permissions", () => {
+    const { acl, actions, dialogs } = roleList();
+    const copy = actions.buttons.find(button => button.text === "copy");
+    for (const granted of ["identity_mutation_copyRole", "authorization_mutation_authorize"]) {
+      acl.roles = [granted];
+      copy.click({ id: "source-id", revision: "v1", code: "staff" });
+      assert.equal(dialogs.length, 0, granted + " alone must not open the copy dialog");
+      assert.equal(acl.can(copy.acl), false);
+    }
+  });
+
+  test(prefix + " rejects role copy to the same trimmed code", () => {
+    const { page, actions, dialogs, calls } = roleList();
+    page.can = () => true;
+    actions.buttons.find(button => button.text === "copy").click({ id: "source-id", revision: "v1", code: "staff" });
+    const [dialog] = dialogs;
+    changeField(dialog.form.controls.toRoleCode, " staff ");
+    assert.equal(dialog.form.valid, false);
+    assert.deepEqual(calls, []);
+  });
+
+  const openRoleCopy = () => {
+    const { page, acl, actions, dialogs, calls } = roleList();
+    const { of } = createRequire(path.join(libs, "geex-angular/package.json"))("rxjs");
+    const copy = actions.buttons.find(button => button.text === "copy");
+    const source = { id: "source-id", revision: "v1", code: "staff", name: "Staff" };
+    const queries = [], confirmations = [], errors = [];
+    const state = {
+      preview: { targetId: null, targetName: null, permissions: {
+        permissionRevision: null, before: [], added: ["read"], removed: [], memberCount: 0, affectedUsers: [],
+      } },
+      current: source, accept: false, refresh: false,
+    };
+    page.apollo = { query: options => ({ firstValuePromise: async () => {
+      queries.push(structuredClone(options));
+      if (options.query === "roles") return { data: { roles: { items: [state.current], totalCount: 1 } } };
+      if (state.error) throw state.error;
+      return { data: { roleCopyPreview: state.preview } };
+    } }) };
+    page.msgSrv.error = page.msgSrv.warning = text => errors.push(text);
+    page.nzModalSrv.create = options => {
+      confirmations.push(options);
+      return { afterClose: of(state.accept ? options.nzOnOk() : undefined) };
+    };
+    page.mutation.confirmRefresh = async () => state.refresh;
+    acl.roles = ["identity_mutation_copyRole", "authorization_mutation_authorize"];
+    assert.equal(acl.can(copy.acl), true);
+    copy.click(source);
+    return { page, acl, dialog: dialogs[0], calls, queries, confirmations, errors, state };
+  };
+
+  test(prefix + " gates role copy, keeps rejected input and refreshes only after a confirmed copy", async () => {
+    const { page, acl, dialog, calls, queries, confirmations, errors } = openRoleCopy();
+    const { toRoleCode, toRoleName } = dialog.form.controls;
+    let showError = false;
+    const feedback = page.copyCodeInvalid.subscribe(value => { showError = value; });
+    assert.equal(toRoleCode.hasError("required"), true);
+    assert.equal(dialog.form.valid, false);
+    dialog.form.markAllAsTouched();
+    assert.equal(showError, true);
+    assert.equal(dialog.form.pristine, true);
+    changeField(toRoleCode, "   ");
+    assert.equal(dialog.form.valid, false);
+    assert.equal(showError, true);
+    assert.deepEqual(calls, []);
+
+    changeField(toRoleCode, " audit ");
+    assert.equal(dialog.form.valid, true);
+    assert.equal(showError, false);
+    feedback.unsubscribe();
+    changeField(toRoleName, " Review ");
+    assert.equal(await dialog.submit(), false);
+    const variables = { source: { id: "source-id", revision: "v1" }, toRoleCode: "audit" };
+    assert.deepEqual(queries, [{ query: "preview", variables, fetchPolicy: "no-cache", errorPolicy: "none" }]);
+    assert.deepEqual(calls, []);
+    assert.deepEqual(errors, ["needs create"]);
+    acl.roles.push("identity_mutation_createRole");
+    assert.equal(await dialog.submit(), false);
+    assert.deepEqual(calls, [["copy", { ...variables, targetPermissionRevision: null, toRoleName: "Review" }]]);
+    assert.equal(toRoleCode.value, " audit ");
+    assert.equal(toRoleName.value, " Review ");
+
+    changeField(toRoleName, "");
+    page.response = { id: "target-id", code: "audit", name: "Staff_Copy" };
+    assert.equal(await dialog.submit(), true);
+    assert.deepEqual(calls.slice(1), [["copy", { ...variables, targetPermissionRevision: null, toRoleName: null }], "success"]);
+    assert.equal(confirmations.length, 0);
+    await dialog.afterSuccess();
+    assert.equal(calls.at(-1), "refresh");
+    assert.equal(calls.length, 4);
+  });
+
+  test(prefix + " requires a complete role copy preview and explicit confirmation before replacing grants", async () => {
+    const { page, state, dialog, calls, confirmations } = openRoleCopy();
+    changeField(dialog.form.controls.toRoleCode, "audit");
+    changeField(dialog.form.controls.toRoleName, "Ignored");
+    page.response = { id: "audit-id", code: "audit", name: "Auditors" };
+    state.preview = { targetId: "audit-id", targetName: "Auditors", permissions: {
+      before: ["write"], added: ["read"], removed: ["write"], memberCount: 1,
+      affectedUsers: [{ id: "member", username: "member", added: ["read"], removed: ["write"] }],
+    } };
+    assert.equal(await dialog.submit(), false);
+    assert.equal(confirmations.length, 0);
+    state.preview.permissions.permissionRevision = "cancelled";
+    assert.equal(await dialog.submit(), false);
+    assert.equal(confirmations.length, 1);
+    assert.deepEqual(calls, []);
+    assert.equal(dialog.form.controls.toRoleName.value, "Ignored");
+    state.accept = true;
+    state.preview.permissions.permissionRevision = "confirmed";
+    assert.equal(await dialog.submit(), true);
+    assert.equal(confirmations.length, 2);
+    assert.deepEqual(calls, [["copy", {
+      source: { id: "source-id", revision: "v1" }, toRoleCode: "audit", toRoleName: null, targetPermissionRevision: "confirmed",
+    }], "success"]);
+  });
+
+  test(prefix + " blocks role copy retries after a conflict until the original source is reviewed again", async () => {
+    const { page, acl, dialog, calls, queries, state } = openRoleCopy();
+    const save = () => dialog.review?.required() ? dialog.review.refresh() : dialog.submit();
+    acl.roles.push("identity_mutation_createRole");
+    changeField(dialog.form.controls.toRoleCode, "audit");
+    page.mutation.conflicted = true;
+    assert.equal(await save(), false);
+    assert.equal(await save(), false);
+    assert.equal(calls.length, 1);
+    assert.equal(queries.length, 1);
+    state.refresh = true;
+    state.current = { ...state.current, id: "replacement", revision: "v2" };
+    assert.equal(await save(), false);
+    assert.deepEqual(queries.at(-1).variables.filter, { id: { eq: "source-id" } });
+    state.current = { ...state.current, id: "source-id" };
+    assert.equal(await save(), false);
+    assert.equal(dialog.form.controls.toRoleCode.value, "audit");
+    assert.equal(calls.length, 1);
+    page.mutation.conflicted = false;
+    page.response = { id: "target-id", code: "audit", name: "Staff_Copy" };
+    assert.equal(await save(), true);
+    assert.equal(queries.at(-1).variables.source.revision, "v2");
+    assert.equal(calls[1][1].source.revision, "v2");
+  });
+
+  test(prefix + " never writes after a failed role copy preview or loss of grant access", async () => {
+    const { acl, state, dialog, calls, queries } = openRoleCopy();
+    acl.roles.push("identity_mutation_createRole");
+    changeField(dialog.form.controls.toRoleCode, "audit");
+    state.error = Error("offline");
+    assert.equal(await dialog.submit(), false);
+    assert.deepEqual(calls, []);
+    state.error = undefined;
+    acl.roles = ["identity_mutation_copyRole", "identity_mutation_createRole"];
+    assert.equal(await dialog.submit(), false);
+    assert.equal(queries.length, 1);
+    assert.deepEqual(calls, []);
+    assert.equal(dialog.form.controls.toRoleCode.value, "audit");
+  });
+
+  test(prefix + " revalidates the role copy source on notification and preview conflict without auto-saving", async () => {
+    const { state, dialog, calls, queries } = openRoleCopy();
+    changeField(dialog.form.controls.toRoleCode, "audit");
+    state.error = { errors: [{ extensions: { code: "Conflict", reason: "RevisionChanged" } }] };
+    assert.equal(await dialog.submit(), false);
+    assert.equal(dialog.review.required(), true);
+    state.refresh = true;
+    state.current = { ...state.current, code: "audit", revision: "v2" };
+    assert.equal(await dialog.review.refresh(), false);
+    assert.equal(dialog.form.valid, false);
+    state.current = { ...state.current, code: "staff", revision: "v3" };
+    await dialog.watch.check(() => false);
+    assert.equal(dialog.form.valid, false);
+    await dialog.watch.check(() => true);
+    assert.equal(dialog.form.valid, true);
+    assert.equal(dialog.form.controls.toRoleCode.value, "audit");
+    assert.deepEqual(calls, []);
+    assert.equal(queries.filter(q => q.query === "preview").length, 1);
+  });
 
   test(prefix + " locks the default role list through cancellation and failed reads without a second write", async () => {
     const { page, actions } = roleList();
@@ -3454,8 +3714,9 @@ function checkAdminPages(root, platform = false) {
         const value = { userName: "account", password: "pw", captcha: "1234" };
         const page = Object.assign(Object.create(UserLoginLinkPage.prototype), {
           route: { snapshot: { queryParamMap: new URLSearchParams(params) } }, submitting: fixture.signal(false),
-          linkForm: { value }, registerForm: { value, getRawValue: () => ({}) },
-          imageCaptcha: { key: () => "key", reload() {} }, sms: { pending: () => false, key: () => null },
+          linkForm: { value, controls: { captcha: { value: value.captcha } } }, registerForm: { value, getRawValue: () => ({}) },
+          imageCaptcha: { key: () => "key", required: () => true, canSubmit: () => true, reload() {} },
+          sms: { pending: () => false, key: () => null },
           mutation: { run: async () => ({ authenticate: { token: "local" } }) },
         });
         page.ngOnInit();
@@ -6028,6 +6289,12 @@ test("Unread messages allow the surviving receipt after a rejected mixed selecti
   assert.equal(cleared, 1);
   assert.equal(await submit(module.unreadMessages()), true);
   assert.deepEqual(structuredClone(requests), [{ userId: "me", receipts: [{ id: "row-b", generation: "0" }] }]);
+});
+
+test("approval list and inbox select the reviewed flow revision", () => {
+  const { definitions } = parse(read(path.join(templates, "approval-flows/graphql/operations.gql")));
+  const brief = definitions.find(fragment => fragment.name?.value === "ApprovalFlowBrief");
+  assert.ok(brief.selectionSet.selections.some(field => field.name.value === "revision"));
 });
 
 test("Approval tag changes keep the original selection until a single review", async () => {

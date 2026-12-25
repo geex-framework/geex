@@ -35,7 +35,6 @@ export class TenantListComponent extends RoutedListComponent<TenantListParams, T
     },
     {
       title: this.I18N.Common.list.actions,
-      width: 184,
       className: ["text-center"],
       buttons: [
         { text: this.I18N.Common.action.edit, acl: this.AppPermission.multiTenant_mutation_editTenant, click: item => this.edit(item) },

@@ -94,15 +94,18 @@ public class PartialUpdateApiTests(TestApplicationFactory factory) : TestsBase(f
     {
         var code = "role" + ObjectId.GenerateNewId();
         var target = code + "Target";
+        var source = new JsonObject();
         using (var setup = RootService.CreateScope())
         {
             var work = setup.ServiceProvider.GetRequiredService<IUnitOfWork>();
-            work.Create(new CreateRoleRequest { RoleCode = code, RoleName = code });
+            var role = work.Create(new CreateRoleRequest { RoleCode = code, RoleName = code });
             await work.SaveChanges();
+            source["id"] = role.Id;
+            source["revision"] = role.Revision;
         }
         var copy = operation == "copyRole";
         var request = copy
-            ? new JsonObject { ["fromRoleCode"] = code, ["toRoleCode"] = target }
+            ? new JsonObject { ["source"] = source, ["toRoleCode"] = target }
             : new JsonObject { ["roleCode"] = target, ["roleName"] = code };
         request[field] = value;
         var input = copy ? "CopyRoleRequest" : "CreateRoleRequest";

@@ -76,7 +76,7 @@ export class InboxListPage extends RoutedListComponent<Params, ApprovalFlowBrief
       },
       { title: this.I18N.ApprovalFlows.createdOn, index: "createdOn", type: "date" },
       {
-        title: this.I18N.ApprovalFlows.actions, width: 104,
+        title: this.I18N.ApprovalFlows.actions,
         fixed: "right",
         buttons: [
           {

@@ -43,55 +43,6 @@
       <nz-alert nzType="warning" nzShowIcon class="mb-md" [nzMessage]="labels.changed" />
     }
     <div class="mb-md"><strong>{{ change.roleName }}</strong></div>
-    <div class="mb-md">
-      <span class="mr-lg">{{ labels.previous }} <strong>{{ change.before.length }}</strong></span>
-      <span class="mr-lg">{{ labels.next }} <strong>{{ change.before.length + change.added.length - change.removed.length }}</strong></span>
-      <span class="mr-lg">{{ labels.memberCount }} <strong>{{ change.memberCount }}</strong></span>
-      <span>{{ labels.affected }} <strong>{{ change.affectedUsers.length }}</strong></span>
-    </div>
-    <div class="mb-sm">
-      <span class="mr-sm">{{ labels.added }}</span>
-      @for (key of change.added; track key) {
-        <nz-tag nzColor="green" [title]="key">{{ I18N.permissions.get(key, key) }}</nz-tag>
-      } @empty { <span class="text-secondary">-</span> }
-    </div>
-    <div class="mb-md">
-      <span class="mr-sm">{{ labels.removed }}</span>
-      @for (key of change.removed; track key) {
-        <nz-tag nzColor="red" [title]="key">{{ I18N.permissions.get(key, key) }}</nz-tag>
-      } @empty { <span class="text-secondary">-</span> }
-    </div>
-    @if (change.affectedUsers.length) {
-      <nz-table nzTableLayout="fixed" [nzScroll]="{ x: '640px' }" #users nzSize="small" [nzData]="change.affectedUsers" [nzPageSize]="6" [nzHideOnSinglePage]="true">
-        <thead>
-          <tr>
-            <th nzAlign="center" nzWidth="168px" nzLeft>{{ labels.affected }}</th>
-            <th nzAlign="center" nzWidth="236px">{{ labels.added }}</th>
-            <th nzAlign="center" nzWidth="236px">{{ labels.removed }}</th>
-          </tr>
-        </thead>
-        <tbody>
-          @for (user of users.data; track user.id) {
-            <tr>
-              <td nzLeft nzAlign="left" [title]="user.username + ' (' + user.id + ')'"><span class="d-block text-truncate">{{ user.username }}</span></td>
-              @for (keys of [user.added, user.removed]; track $index) {
-                <td nzAlign="left" nzEllipsis nz-tooltip [nzTooltipTitle]="keys.length ? permissions : null">
-                  @for (key of keys; track key) {
-                    {{ $first ? '' : ' / ' }}{{ I18N.permissions.get(key, key) }}
-                  } @empty { - }
-                  <ng-template #permissions>
-                    @for (key of keys; track key) {
-                      <div>{{ I18N.permissions.get(key, key) }} ({{ key }})</div>
-                    }
-                  </ng-template>
-                </td>
-              }
-            </tr>
-          }
-        </tbody>
-      </nz-table>
-    } @else {
-      <nz-alert nzType="info" [nzMessage]="labels.unchanged" nzShowIcon />
-    }
+    <app-role-grant-impact [impact]="change" />
   }
 </ng-template>

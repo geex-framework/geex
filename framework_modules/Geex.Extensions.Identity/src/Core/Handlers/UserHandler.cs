@@ -29,7 +29,6 @@ namespace Geex.Extensions.Identity.Core.Handlers
         public IUnitOfWork Uow { get; }
         private ICurrentUser Actor => Uow.ServiceProvider.GetRequiredService<ICurrentUser>();
         private UserChangeHistory History => Uow.ServiceProvider.GetRequiredService<UserChangeHistory>();
-        private DateTimeOffset Now => Uow.ServiceProvider.GetRequiredService<TimeProvider>().GetUtcNow();
 
         public UserHandler(IUnitOfWork uow) => Uow = uow;
         /// <summary>Handles a request</summary>
@@ -58,9 +57,7 @@ namespace Geex.Extensions.Identity.Core.Handlers
             if (Uow.DbContext.SupportTransaction && !Uow.DbContext.Session.IsInTransaction)
                 Uow.DbContext.Session.StartTransaction();
             var user = Uow.FindVisibleUser(Actor, request.Id);
-            var before = History.Capture(user);
-            await user.EditAsync(request, Now, cancellationToken);
-            History.Record(user, before, "编辑用户");
+            await user.EditAsync(request, cancellationToken);
             return user;
         }
 

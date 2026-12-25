@@ -61,7 +61,6 @@ public partial class Payment
                 }, "Payment.managedByOrder");
                 return await loader.LoadAsync(id, context.RequestAborted);
             });
-            descriptor.ConfigEntity();
         }
     }
 }

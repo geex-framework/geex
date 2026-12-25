@@ -1,13 +1,16 @@
 import { computed, DestroyRef, inject, signal } from "@angular/core";
 import { takeUntilDestroyed } from "@angular/core/rxjs-interop";
 import { geex, GeexMutation } from "@geexcode/geex-angular";
-import { catchError, distinctUntilChanged, map, type Observable, of, startWith, Subject, switchMap, timer } from "rxjs";
+import { Apollo, type TypedDocumentNode } from "apollo-angular";
+import { catchError, combineLatest, defaultIfEmpty, defer, distinctUntilChanged, map, type Observable, of, startWith, Subject, switchMap, tap, timer } from "rxjs";
 import { type Captcha, CaptchaProvider, CaptchaPurpose, type SmsCaptchaPurpose } from "./captcha.types";
 
 /** Each identifier change invalidates the displayed challenge before the next request starts. */
 export class PasswordLoginCaptcha {
   private readonly refresh = new Subject<void>();
   private readonly challenge = signal<Captcha | null>(null);
+  private readonly policy = signal<boolean | undefined>(undefined);
+  readonly required = this.policy.asReadonly();
   readonly key = computed(() => this.challenge()?.key);
   readonly image = computed(() => {
     const data = this.challenge()?.imageBase64;
@@ -15,17 +18,30 @@ export class PasswordLoginCaptcha {
   });
   readonly loading = signal(false);
 
-  constructor(identifier: Observable<string | null>, clearCode: () => void) {
-    identifier.pipe(
-      map(value => value?.trim() ?? ""),
-      distinctUntilChanged(),
-      switchMap(userIdentifier => this.refresh.pipe(
+  constructor(
+    identifier: Observable<string | null>,
+    clearCode: () => void,
+    query?: TypedDocumentNode<{ passwordLoginCaptchaRequired: boolean }, Record<string, never>>,
+  ) {
+    const apollo = query && inject(Apollo);
+    const enabled = query && apollo
+      ? defer(() => apollo.query({ query, fetchPolicy: "no-cache", errorPolicy: "none" })).pipe(
+          map(result => result.data?.passwordLoginCaptchaRequired !== false),
+          defaultIfEmpty(true),
+          catchError(() => of(true)),
+        )
+      : of(true);
+    combineLatest([
+      identifier.pipe(map(value => value?.trim() ?? ""), distinctUntilChanged()),
+      enabled.pipe(tap(required => this.policy.set(required))),
+    ]).pipe(
+      switchMap(([userIdentifier, required]) => this.refresh.pipe(
         startWith(null),
         switchMap(trigger => {
           this.challenge.set(null);
           clearCode();
-          this.loading.set(!!userIdentifier);
-          if (!userIdentifier) return of<Captcha | null>(null);
+          this.loading.set(required && !!userIdentifier);
+          if (!required || !userIdentifier) return of<Captcha | null>(null);
           return timer(trigger === null ? 250 : 0).pipe(
             switchMap(() => geex.captcha.generateCaptcha({
               captchaProvider: CaptchaProvider.Image, purpose: CaptchaPurpose.PasswordLogin, userIdentifier,
@@ -41,8 +57,12 @@ export class PasswordLoginCaptcha {
     });
   }
 
+  canSubmit(code: string | null | undefined): boolean {
+    return this.required() === false || !!(this.key() && code);
+  }
+
   reload(): void {
-    this.refresh.next();
+    if (this.required()) this.refresh.next();
   }
 }
 

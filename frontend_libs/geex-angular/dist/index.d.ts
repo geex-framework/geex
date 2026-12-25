@@ -1,7 +1,7 @@
 import * as _angular_core from '@angular/core';
 import { WritableSignal, Signal, Injector, Provider, InjectionToken, EnvironmentProviders, DestroyRef, ChangeDetectorRef, DoCheck, OnInit, OnDestroy, Type, TemplateRef, ExtendedSignal, CreateSignalOptions } from '@angular/core';
 import { HttpContextToken, HttpInterceptor, HttpRequest, HttpResponseBase, HttpHandler, HttpHeaders, HttpEvent } from '@angular/common/http';
-import { InMemoryCache, TypePolicies, ApolloLink, ApolloClient, OperationVariables, TypedDocumentNode } from '@apollo/client';
+import { TypePolicies, ApolloLink, InMemoryCache, ApolloClient, OperationVariables, TypedDocumentNode } from '@apollo/client';
 import { ApolloBase, Apollo, TypedDocumentNode as TypedDocumentNode$1 } from 'apollo-angular';
 import { HttpLink } from 'apollo-angular/http';
 import * as rxjs from 'rxjs';
@@ -15,7 +15,7 @@ import * as _delon_theme from '@delon/theme';
 import { AlainI18NService, ModalHelper, TitleService } from '@delon/theme';
 import { DocumentNode } from 'graphql';
 import { NzNotificationService } from 'ng-zorro-antd/notification';
-import { Router, ActivatedRoute, NavigationExtras, UrlTree, CanDeactivateFn, Params, ActivatedRouteSnapshot, DetachedRouteHandle, RouteReuseStrategy, Data, Route, NavigationEnd } from '@angular/router';
+import { Router, NavigationExtras, UrlTree, ActivatedRoute, CanDeactivateFn, Params, ActivatedRouteSnapshot, DetachedRouteHandle, RouteReuseStrategy, Data, Route, NavigationEnd } from '@angular/router';
 import { ACLService, ACLCanType } from '@delon/acl';
 import { NzMessageService } from 'ng-zorro-antd/message';
 import { Location } from '@angular/common';
@@ -985,6 +985,8 @@ declare class GeexListSelection<T extends {
     readonly acrossPages: _angular_core.Signal<boolean>;
     private scope?;
     private readonly rejected;
+    /** Compare server fields only. ST may add local checkbox state to a displayed row. */
+    static matches(row: object, latest: object | undefined): boolean;
     /** Rejected versions follow the selection across page and sort changes. */
     reject(targets: readonly {
         id: string;
@@ -1359,6 +1361,8 @@ declare class GeexPageHeaderComponent {
 
 declare class ListPageLayoutComponent extends GeexPageLayout {
     protected readonly I18N: GeexI18n;
+    private readonly host;
+    private readonly measured;
     loading: _angular_core.InputSignal<boolean>;
     total: _angular_core.InputSignal<number>;
     data: _angular_core.InputSignal<STData[]>;
@@ -1379,6 +1383,8 @@ declare class ListPageLayoutComponent extends GeexPageLayout {
         x?: string;
         y?: string;
     }>;
+    private readonly selectableColumns;
+    private readonly renderedWidths;
     readonly tableColumns: _angular_core.Signal<STColumn<any>[]>;
     readonly tableScroll: _angular_core.Signal<{
         x?: string;
@@ -1398,6 +1404,8 @@ declare class ListPageLayoutComponent extends GeexPageLayout {
     exportSelected(): Promise<void>;
     get selectionMessageText(): string;
     get refreshLabel(): string;
+    constructor();
+    private applyRenderedWidths;
     static ɵfac: _angular_core.ɵɵFactoryDeclaration<ListPageLayoutComponent, never>;
     static ɵcmp: _angular_core.ɵɵComponentDeclaration<ListPageLayoutComponent, "list-page-layout", never, { "loading": { "alias": "loading"; "required": false; "isSignal": true; }; "total": { "alias": "total"; "required": false; "isSignal": true; }; "data": { "alias": "data"; "required": false; "isSignal": true; }; "columns": { "alias": "columns"; "required": false; "isSignal": true; }; "pi": { "alias": "pi"; "required": false; "isSignal": true; }; "ps": { "alias": "ps"; "required": false; "isSignal": true; }; "selection": { "alias": "selection"; "required": false; "isSignal": true; }; "multiSort": { "alias": "multiSort"; "required": false; "isSignal": true; }; "page": { "alias": "page"; "required": false; "isSignal": true; }; "scroll": { "alias": "scroll"; "required": false; "isSignal": true; }; }, { "tableChange": "tableChange"; "refresh": "refresh"; }, ["projected"], ["[filters]", "[listNotice]", "[tableSummary]", "[selectedActions]", "[tableActions]", "st,nz-table", "[listExtra]"], true, never>;
 }
@@ -1853,8 +1861,8 @@ declare global {
  */
 declare function bindGeexGlobal(): void;
 
-declare const exports$1: Record<string, any>;
+declare const exports: Record<string, any>;
 
-export { BusinessComponentBase, DebuggerBlockerService, DetailPageLayoutComponent, EditLoadErrorComponent, EditPageLayoutComponent, ExtensionModule, GEEX_AFTER_LOGIN_NAVIGATE, GEEX_API_BASE_URL, GEEX_APOLLO_CACHE, GEEX_APOLLO_TYPE_POLICY_CONTRIBUTIONS, GEEX_APP_MENU_SETTING, GEEX_APP_NAME_SETTING, GEEX_APP_PERMISSION, GEEX_BLOCK_DEBUGGER, GEEX_CANCEL_AUTHENTICATION_DOCUMENT, GEEX_DEFAULT_HTTP_STATUS_MESSAGES, GEEX_DEFAULT_MENUS, GEEX_EXCEPTION_403_PROFILE_LABEL, GEEX_EXCEPTION_403_PROFILE_PATH, GEEX_EXCEPTION_500_PATH, GEEX_EXCEPTION_LOGIN_PATH, GEEX_HTTP_STATUS_MESSAGES, GEEX_I18N, GEEX_I18N_PACKS, GEEX_I18N_SERVICE, GEEX_LOCALIZATION_DATA_SETTING, GEEX_LOCALIZATION_LANGUAGE_SETTING, GEEX_LOGIN_PATH, GEEX_MENU_CONTRIBUTIONS, GEEX_MOBILE_PATH_SUFFIX, GEEX_MODULE_CONTRIBUTIONS, GEEX_PROFILE_LABEL, GEEX_PROFILE_PATH, GEEX_SESSION_TERMINATED_COPY, GEEX_STARTUP_OPTIONS, GEEX_SUPER_ADMIN_USER_ID, GEEX_TAB_DEFAULTS, Geex, GeexAuthLogout, GeexDataChanges, GeexEditConflict, GeexFieldTextDirective, GeexFilterBarComponent, GeexHttpInterceptor, GeexI18nService, GeexListSelection, GeexMutation, GeexPageHeaderComponent, GeexReuseTabService, GeexReuseTabStrategy, GeexRouter, GeexStartupService, GeexSubscriptionConnection, GeexTabMenuDirective, GeexTabPolicy, GeexTabService, GeexTabsDirective, GeexTranslateLoader, I18N, ListPageLayoutComponent, ListPageParams, ModalComponentBase, RoutedComponent, RoutedEditComponent, RoutedListComponent, SILENT_REQUEST, SilentApollo, TreeTableComponentBase, applyEnvironmentOverrides, assert, assertIsArray, assertIsDefined, assertIsNotArray, bindGeexGlobal, canLeaveGeexEdit, canLeaveGeexForms, cancelAuthenticationMutation, changedFields, computedAsync, configGeex, confirmDiscard, createGeexGraphqlErrorLink, createGeexHttpApolloOptions, createGeexInMemoryCache, createGeexSilentContextLink, createGeexUploadHttpLink, createGeexUriLink, createGeexWsApolloOptions, createUiModule, deepProxy, deepSignal, extract, geex, geexApolloDefaultOptions, geexDefaultTypePolicies, geexTabKey, geexTabPath, guardedSignal, injectGeexCanLeave, injectGeexListRefresh, isGeexConflict, isGeexSilentOperation, isRecord, isRouteActive, loadEnvironmentOverrides, loadXlsx, mergeGeexI18nPacks, passwordDigest, provideGeexApollo, provideGeexApolloTypePolicies, provideGeexCommon, provideGeexDelonBase, provideGeexExtensions, provideGeexHttp, provideGeexI18n, provideGeexMenus, provideGeexModuleContribution, provideGeexStartup, registerModalForm, requireListPage, exports$1 as rison };
+export { BusinessComponentBase, DebuggerBlockerService, DetailPageLayoutComponent, EditLoadErrorComponent, EditPageLayoutComponent, ExtensionModule, GEEX_AFTER_LOGIN_NAVIGATE, GEEX_API_BASE_URL, GEEX_APOLLO_CACHE, GEEX_APOLLO_TYPE_POLICY_CONTRIBUTIONS, GEEX_APP_MENU_SETTING, GEEX_APP_NAME_SETTING, GEEX_APP_PERMISSION, GEEX_BLOCK_DEBUGGER, GEEX_CANCEL_AUTHENTICATION_DOCUMENT, GEEX_DEFAULT_HTTP_STATUS_MESSAGES, GEEX_DEFAULT_MENUS, GEEX_EXCEPTION_403_PROFILE_LABEL, GEEX_EXCEPTION_403_PROFILE_PATH, GEEX_EXCEPTION_500_PATH, GEEX_EXCEPTION_LOGIN_PATH, GEEX_HTTP_STATUS_MESSAGES, GEEX_I18N, GEEX_I18N_PACKS, GEEX_I18N_SERVICE, GEEX_LOCALIZATION_DATA_SETTING, GEEX_LOCALIZATION_LANGUAGE_SETTING, GEEX_LOGIN_PATH, GEEX_MENU_CONTRIBUTIONS, GEEX_MOBILE_PATH_SUFFIX, GEEX_MODULE_CONTRIBUTIONS, GEEX_PROFILE_LABEL, GEEX_PROFILE_PATH, GEEX_SESSION_TERMINATED_COPY, GEEX_STARTUP_OPTIONS, GEEX_SUPER_ADMIN_USER_ID, GEEX_TAB_DEFAULTS, Geex, GeexAuthLogout, GeexDataChanges, GeexEditConflict, GeexFieldTextDirective, GeexFilterBarComponent, GeexHttpInterceptor, GeexI18nService, GeexListSelection, GeexMutation, GeexPageHeaderComponent, GeexReuseTabService, GeexReuseTabStrategy, GeexRouter, GeexStartupService, GeexSubscriptionConnection, GeexTabMenuDirective, GeexTabPolicy, GeexTabService, GeexTabsDirective, GeexTranslateLoader, I18N, ListPageLayoutComponent, ListPageParams, ModalComponentBase, RoutedComponent, RoutedEditComponent, RoutedListComponent, SILENT_REQUEST, SilentApollo, TreeTableComponentBase, applyEnvironmentOverrides, assert, assertIsArray, assertIsDefined, assertIsNotArray, bindGeexGlobal, canLeaveGeexEdit, canLeaveGeexForms, cancelAuthenticationMutation, changedFields, computedAsync, configGeex, confirmDiscard, createGeexGraphqlErrorLink, createGeexHttpApolloOptions, createGeexInMemoryCache, createGeexSilentContextLink, createGeexUploadHttpLink, createGeexUriLink, createGeexWsApolloOptions, createUiModule, deepProxy, deepSignal, extract, geex, geexApolloDefaultOptions, geexDefaultTypePolicies, geexTabKey, geexTabPath, guardedSignal, injectGeexCanLeave, injectGeexListRefresh, isGeexConflict, isGeexSilentOperation, isRecord, isRouteActive, loadEnvironmentOverrides, loadXlsx, mergeGeexI18nPacks, passwordDigest, provideGeexApollo, provideGeexApolloTypePolicies, provideGeexCommon, provideGeexDelonBase, provideGeexExtensions, provideGeexHttp, provideGeexI18n, provideGeexMenus, provideGeexModuleContribution, provideGeexStartup, registerModalForm, requireListPage, exports as rison };
 export type { DeepSignal, GeexApolloCacheOptions, GeexApolloLinkOptions, GeexApolloTypePolicyContribution, GeexAppPermission, GeexCloseTabOptions, GeexConflict, GeexDelonProvideOptions, GeexEnvironmentOverridesOptions, GeexExtensions, GeexFieldChange, GeexFieldText, GeexGraphqlErrorHandler, GeexHint, GeexHttpProvideOptions, GeexI18n, GeexI18nProvideOptions, GeexListPage, GeexMenuContribution, GeexMenuContributionContext, GeexMenuItem, GeexModule, GeexModuleContribution, GeexModuleContributionContext, GeexModuleMap, GeexModules, GeexOverrides, GeexReuseTabOptions, GeexSessionTerminatedCopy, GeexStartupI18nAdapter, GeexStartupOptions, GeexTabCached, GeexTabDefaults, GeexTabOptions, GeexTabReuse, GeexTypePolicies, GeexTypedFormGroup, IdentityClaims, LangObject, PropertyAccessType, ProvideGeexApolloOptions, RouteParams, RouteParamsMappings, SubscriptionConnectionState, UiModule, WritableDeepSignal };
 //# sourceMappingURL=index.d.ts.map

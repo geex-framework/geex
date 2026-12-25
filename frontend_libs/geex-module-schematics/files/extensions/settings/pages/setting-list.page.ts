@@ -50,7 +50,6 @@ export class SettingListComponent extends RoutedListComponent<SettingListParams,
     },
     {
       title: this.I18N.Settings.columnActions,
-      width: 108,
       buttons: [
         {
           icon: "edit",

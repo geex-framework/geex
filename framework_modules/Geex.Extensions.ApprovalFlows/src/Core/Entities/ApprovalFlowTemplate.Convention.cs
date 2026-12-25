@@ -20,7 +20,6 @@ public partial class ApprovalFlowTemplate
         /// <inheritdoc />
         protected override void Configure(IObjectTypeDescriptor<ApprovalFlowTemplate> descriptor)
         {
-            descriptor.ConfigEntity();
             descriptor.Field(x => x.Revision).Ignore(false);
             base.Configure(descriptor);
         }

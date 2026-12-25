@@ -1,14 +1,10 @@
-﻿using System;
-using System.Linq;
-using System.Threading;
+﻿using System.Threading;
 using System.Threading.Tasks;
 using Geex.Extensions.Identity.Core.Entities;
 using MediatX;
 using Geex.Extensions.Identity.Requests;
 using Geex.Extensions.Authentication;
 using Geex.Extensions.Authorization;
-using Geex.MultiTenant;
-using Microsoft.Extensions.DependencyInjection;
 
 namespace Geex.Extensions.Identity.Core.Handlers
 {
@@ -16,15 +12,15 @@ namespace Geex.Extensions.Identity.Core.Handlers
     {
         public async Task<IRole> Handle(CopyRoleRequest request, CancellationToken cancellationToken)
         {
-            await work.RequirePermission(IdentityPermission.RolePermission.Copy);
-            await work.RequirePermission(AuthorizationPermission.Authorize);
-            var roles = work.Query<Role>().InTenant(work.ServiceProvider.GetService<ICurrentTenant>()?.Code);
-            var fromRole = roles.FirstOrDefault(x => x.Code == request.FromRoleCode);
-            if (fromRole == null)
-                throw new BusinessException($"源角色 {request.FromRoleCode} 不存在");
+            cancellationToken.ThrowIfCancellationRequested();
+            if (work.DbContext.SupportTransaction && !work.DbContext.Session.IsInTransaction)
+                work.DbContext.Session.StartTransaction();
+            var (fromRole, target) = await RoleCopy.ResolveAsync(work, request.Source, request.ToRoleCode);
+            // 授权版本已包含目标 ID/角色版本/直接授权和租户权限上限.
+            var revision = target == null ? null : work.GetEnforcer().ReadRoleGrants(target.Id).Revision;
+            if (request.TargetPermissionRevision != revision)
+                throw new WriteConflictException(WriteConflictReason.RevisionChanged, "目标角色或授权已变化, 请重新预览.");
 
-            Role.EnsureCode(request.ToRoleCode);
-            var target = roles.FirstOrDefault(x => x.Code == request.ToRoleCode);
             if (target == null)
             {
                 await work.RequirePermission(IdentityPermission.RolePermission.Create);
@@ -35,7 +31,6 @@ namespace Geex.Extensions.Identity.Core.Handlers
                     IsEnabled = fromRole.IsEnabled
                 });
             }
-            cancellationToken.ThrowIfCancellationRequested();
             target.CopyPermissionsFrom(fromRole);
             return target;
         }

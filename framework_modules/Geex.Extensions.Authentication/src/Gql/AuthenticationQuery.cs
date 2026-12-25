@@ -13,10 +13,14 @@ public sealed class AuthenticationQuery(IUnitOfWork uow) : QueryExtension<Authen
     {
         base.Configure(descriptor);
         descriptor.Field(x => x.SmsPasswordRecoveryAvailable(default)).AllowAnonymous();
+        descriptor.Field(x => x.PasswordLoginCaptchaRequired()).AllowAnonymous();
     }
 
     public Task<bool> SmsPasswordRecoveryAvailable(CancellationToken cancellationToken)
         => PasswordRecovery.IsAvailableAsync(uow, cancellationToken);
+
+    public Task<bool> PasswordLoginCaptchaRequired()
+        => AuthenticationSettings.IsPasswordLoginCaptchaRequiredAsync(uow);
 
     public IReadOnlyList<AccountSession> MySessions()
         => AccountSession.ForCurrentUser(uow).Select(x => x.View).ToList();

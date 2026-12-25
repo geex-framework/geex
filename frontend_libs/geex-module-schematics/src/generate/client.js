@@ -82,12 +82,12 @@ export const ${alias}Routes: Routes = [
 
   result["graphql/operations.gql"] = `fragment ${E}Brief on ${E} {
   id
+  revision
 ${section("brief", list.map(f => f.key), "  ", "#")}
 }
 
 fragment ${E}Detail on ${E} {
   ...${E}Brief
-  revision
 ${section("detail", fields.filter(f => !f.list).map(f => f.key), "  ", "#")}
 }
 
@@ -211,7 +211,7 @@ export class ${E}EditPage extends RoutedEditComponent<Params, ${E}Detail, FormVa
 
   protected override readonly editReview = {
     project: editable,
-    read: (id: string) => this.readCommitted(id),
+    read: (id: string) => this.readRecord(id),
     apply: (item: ${E}Detail) => this.showRecord(item),
     labels: () => ({
 ${section("reviewLabels", edit.map(f => `${f.key}: this.labels.fields.${f.key},`), "      ")}
@@ -229,7 +229,7 @@ ${section("reviewLabels", edit.map(f => `${f.key}: this.labels.fields.${f.key},`
     }).firstValuePromise();
     if (result?.error) throw result.error;
     const record = result?.data?.${op}ById;
-    if (record === undefined || (record && record.id !== id)) throw new Error("Unexpected record detail");
+    if (record === undefined || (record !== null && (record.id !== id || typeof record.revision !== "string"))) throw new Error("Unexpected record detail");
     return record;
   }
 

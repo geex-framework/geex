@@ -64,6 +64,24 @@ namespace MongoDB.Entities.InnerQuery
 
     internal class MongoPipeline<TDocType>
     {
+        private static Type UnderlyingType(Type type) => Nullable.GetUnderlyingType(type) ?? type;
+
+        private static BsonDocument LiftedComparison(string op, BsonValue left, BsonValue right)
+        {
+            // BSON orders null before numbers. CLR relational operators return false if either operand is null.
+            static BsonDocument OrNull(BsonValue value) => new("$ifNull", new BsonArray { value, BsonNull.Value });
+            return new BsonDocument("$let", new BsonDocument
+            {
+                { "vars", new BsonDocument { { "lhs", OrNull(left) }, { "rhs", OrNull(right) } } },
+                { "in", new BsonDocument("$and", new BsonArray
+                {
+                    new BsonDocument("$ne", new BsonArray { "$$lhs", BsonNull.Value }),
+                    new BsonDocument("$ne", new BsonArray { "$$rhs", BsonNull.Value }),
+                    new BsonDocument(op, new BsonArray { "$$lhs", "$$rhs" })
+                }) }
+            });
+        }
+
         static Type ListType = typeof(List<>);
         static Type pipelineDocumentType = typeof(PipelineDocument<>);
 
@@ -1175,6 +1193,11 @@ namespace MongoDB.Entities.InnerQuery
 
                 string mongoOperator = NodeToMongoBinaryOperatorDict[expression.NodeType];
 
+                if (binExp.IsLifted && !binExp.IsLiftedToNull &&
+                    binExp.NodeType is ExpressionType.LessThan or ExpressionType.LessThanOrEqual
+                        or ExpressionType.GreaterThan or ExpressionType.GreaterThanOrEqual)
+                    return LiftedComparison(mongoOperator, leftValue, rightValue);
+
                 // Support string concatenation via the "+" operator.
                 // If either side is a string, then replace $add with $concat
                 if (binExp.NodeType == ExpressionType.Add && (binExp.Left.Type == typeof(string) || binExp.Right.Type == typeof(string)))
@@ -1209,11 +1232,18 @@ namespace MongoDB.Entities.InnerQuery
                         rightValue = new BsonDocument("$divide", new BsonArray([rightValue, BsonValue.Create(10000)]));
                 }
 
+                // Integer operands otherwise go through double and can round before truncation.
+                if (binExp.NodeType == ExpressionType.Divide && UnderlyingType(binExp.Type) == typeof(long))
+                {
+                    var dividend = new BsonDocument("$toDecimal", leftValue);
+                    return new BsonDocument("$toLong", new BsonDocument("$divide", new BsonArray { dividend, rightValue }));
+                }
+
                 var array = new BsonArray([leftValue, rightValue]);
                 var expressionDoc = new BsonDocument(mongoOperator, array);
 
                 // Support integer division
-                if (expression.NodeType == ExpressionType.Divide && (expression.Type == typeof(long) || expression.Type == typeof(int)))
+                if (expression.NodeType == ExpressionType.Divide && UnderlyingType(expression.Type) == typeof(int))
                     expressionDoc = new BsonDocument("$trunc", expressionDoc);
 
                 // Mongo returns the difference between DateTimes as milliseconds.  Convert them to 100-nanosecond chunks per .Net symantics
@@ -2009,8 +2039,10 @@ namespace MongoDB.Entities.InnerQuery
                 var unExp = (UnaryExpression)expression;
                 var expressionDoc = BuildMongoSelectExpression(unExp.Operand);
 
-                // Support down-casting to int and long
-                if (unExp.Type == typeof(int) || unExp.Type == typeof(long))
+                var target = UnderlyingType(unExp.Type);
+                var source = UnderlyingType(unExp.Operand.Type);
+                if ((target == typeof(int) || target == typeof(long)) &&
+                    (source == typeof(float) || source == typeof(double) || source == typeof(decimal)))
                     expressionDoc = new BsonDocument("$trunc", expressionDoc);
 
                 return expressionDoc;

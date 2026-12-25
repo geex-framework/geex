@@ -64,7 +64,6 @@ export class PaymentsListPage extends RoutedListComponent<Params, PaymentItem | 
     {
       title: this.I18N.Payments.columnActions,
       fixed: "right",
-      width: 352,
       buttons: [
         {
           text: this.I18N.Payments.showCode,
@@ -109,7 +108,6 @@ export class PaymentsListPage extends RoutedListComponent<Params, PaymentItem | 
     { title: this.I18N.Payments.columnAmount, index: "amount", type: "number" },
     {
       title: this.I18N.Payments.columnActions,
-      width: 144,
       buttons: [
         {
           text: this.I18N.Payments.syncRefund,

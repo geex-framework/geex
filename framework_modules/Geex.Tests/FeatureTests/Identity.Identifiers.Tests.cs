@@ -1,5 +1,6 @@
 using Geex.Extensions.Authentication;
 using Geex.Extensions.Authentication.Requests;
+using Geex.Extensions.Authorization;
 using Geex.Extensions.Captcha.Abstractions;
 using Geex.Extensions.Captcha.Abstractions.Requests;
 using Geex.Extensions.Identity;
@@ -136,11 +137,92 @@ public sealed class IdentityIdentifierTests(TestApplicationFactory factory) : Te
         var user = read.ServiceProvider.GetRequiredService<IUnitOfWork>().Query<IUser>().Single(x => x.Id == id);
         user.Username.ShouldBe(original);
         user.Nickname.ShouldBe("只改昵称");
+        read.ServiceProvider.GetRequiredService<IUnitOfWork>().Query<UserChangeRecord>()
+            .Where(x => x.UserId == id).ToList()
+            .ShouldContain(x => x.Source == "编辑用户" && x.Changes.Any(change => change.Key == "nickname"));
         using var query = new global::MongoDB.Entities.DbContext(read.ServiceProvider, entityTrackingEnabled: false);
         var users = query.Query<IUser>().Where(x => x.Username == original);
         users.Select(x => new { x.Id, x.Username }).ToList().Single().Username.ShouldBe(original);
         Should.Throw<NotSupportedException>(() => users.Select(x => new { x.Id, x.RoleNames }).ToList());
         await CheckLogin(original, id);
+    }
+
+    [Fact]
+    public async Task DirectUserEditPersistsOneHistoryEntryForTheChangedField()
+    {
+        var id = await Create();
+        using (var edit = RootService.CreateScope())
+        {
+            var work = edit.ServiceProvider.GetRequiredService<IUnitOfWork>();
+            var user = work.Query<IUser>().Single(x => x.Id == id);
+            await user.EditAsync(new EditUserRequest { Id = id, Revision = user.Revision, Nickname = "实体编辑" });
+            await work.SaveChanges();
+        }
+
+        using var read = RootService.CreateScope();
+        var db = read.ServiceProvider.GetRequiredService<IUnitOfWork>();
+        db.Query<IUser>().Single(x => x.Id == id).Nickname.ShouldBe("实体编辑");
+        var entry = db.Query<UserChangeRecord>().Single(x => x.UserId == id && x.Source == "编辑用户");
+        entry.Changes.ShouldHaveSingleItem().Key.ShouldBe("nickname");
+    }
+
+    [Fact]
+    public async Task DirectUserEditRejectsAnUntrackedCopyEvenWhenTheSameIdIsTracked()
+    {
+        var id = await Create();
+        using var scope = RootService.CreateScope();
+        var work = scope.ServiceProvider.GetRequiredService<IUnitOfWork>();
+        var tracked = work.Query<IUser>().Single(x => x.Id == id);
+        var copy = work.Query<IUser>().AsNoTracking().Single(x => x.Id == id);
+        Assert.NotSame(tracked, copy);
+
+        var failure = await AttemptInvalidEditAndCheckSavedState(work, copy, id, tracked.Revision);
+        Assert.IsType<InvalidOperationException>(failure);
+    }
+
+    [Fact]
+    public async Task DirectUserEditRejectsAnotherLegacyUserWithTheSameRevision()
+    {
+        var id = await Create();
+        var reviewedId = await Create();
+        using var scope = RootService.CreateScope();
+        var work = scope.ServiceProvider.GetRequiredService<IUnitOfWork>();
+        await work.DbContext.Collection<User>().UpdateManyAsync(x => x.Id == id || x.Id == reviewedId,
+            Builders<User>.Update.Unset(x => x.Revision));
+        var target = work.Query<IUser>().Single(x => x.Id == id);
+        var reviewed = work.Query<IUser>().Single(x => x.Id == reviewedId);
+        target.Revision.ShouldBe("");
+        reviewed.Revision.ShouldBe(target.Revision);
+
+        var failure = await AttemptInvalidEditAndCheckSavedState(work, target, reviewed.Id, reviewed.Revision);
+        Assert.IsType<WriteConflictException>(failure).Reason.ShouldBe(WriteConflictReason.SelectionChanged);
+    }
+
+    private async Task<Exception?> AttemptInvalidEditAndCheckSavedState(IUnitOfWork work, IUser target,
+        string reviewedId, string revision)
+    {
+        var nickname = target.Nickname;
+        var role = work.Attach(new Role(Code()));
+        await work.SaveChanges();
+        var roleRevision = role.Revision;
+        var failure = await Record.ExceptionAsync(() => target.EditAsync(new EditUserRequest
+        {
+            Id = reviewedId, Revision = revision, Nickname = "不应保存", RoleIds = new List<string> { role.Id }
+        }));
+        await work.SaveChanges();
+
+        using var read = RootService.CreateScope();
+        var db = read.ServiceProvider.GetRequiredService<IUnitOfWork>();
+        var saved = db.Query<IUser>().Single(x => x.Id == target.Id);
+        saved.Nickname.ShouldBe(nickname);
+        saved.Revision.ShouldBe(revision);
+        saved.RoleIds.ShouldBeEmpty();
+        db.GetEnforcer().GetRolesForUser(saved.Id).ShouldBeEmpty();
+        db.Query<IRole>().Single(x => x.Id == role.Id).Revision.ShouldBe(roleRevision);
+        db.Query<UserChangeRecord>().Any(x => x.UserId == saved.Id).ShouldBeFalse();
+        target.Nickname.ShouldBe(nickname);
+        target.RoleIds.ShouldBeEmpty();
+        return failure;
     }
 
     [Fact]
@@ -165,9 +247,13 @@ public sealed class IdentityIdentifierTests(TestApplicationFactory factory) : Te
             await uow.SaveChanges();
         }
         using var read = RootService.CreateScope();
-        var row = read.ServiceProvider.GetRequiredService<IUnitOfWork>().Query<User>().Single(x => x.Id == id);
+        var readUow = read.ServiceProvider.GetRequiredService<IUnitOfWork>();
+        var row = readUow.Query<User>().Single(x => x.Id == id);
         row.Claims.ShouldHaveSingleItem().ClaimType.ShouldBe("department");
         row.Claims.Single().ClaimValue.ShouldBe("operations");
+        row.Nickname.ShouldBe("新昵称");
+        readUow.Query<UserChangeRecord>().Where(x => x.UserId == id).ToList()
+            .ShouldContain(x => x.Source == "编辑用户" && x.Changes.Any(change => change.Key == "nickname"));
     }
 
     private async Task<string> Create(string? username = null, string? phone = null, string? email = null,

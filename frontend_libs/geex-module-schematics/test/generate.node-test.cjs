@@ -223,7 +223,7 @@ require("node:vm").runInNewContext(ts.transpileModule(
   exports: routed,
   require: () => ({
     ...conflict, isEqual: angular("lodash-es").isEqual, signal: angular("@angular/core").signal,
-    Component: () => type => type, inject() {}, viewChild() {}, injectGeexCanLeave() {},
+    Component: () => type => type, inject() {}, viewChild: () => () => undefined, injectGeexCanLeave() {},
     RoutedComponent: class { can() { return true; } },
   }),
 });
@@ -394,6 +394,39 @@ test("a successful save refreshes the record title and edit rules before any lat
   assert.match(tree.readText(root + "/inventory/pages/edit.page.html"), /@if \(!entity\).*<nz-form-item>.*code/);
 });
 
+test("generated list rows carry the revision used to review a selection", async () => {
+  const { tree } = await productEditor();
+  const operations = tree.readText(root + "/inventory/graphql/operations.gql");
+  const { definitions } = require("graphql").parse(operations);
+  const brief = definitions.find(def => def.name.value === "ProductBrief");
+  assert.ok(brief.selectionSet.selections.some(field => field.name.value === "revision"));
+});
+
+test("ordinary generated reviews distinguish legacy, missing and malformed records", async () => {
+  const { page, params, saved } = await productEditor();
+  page.msgSrv.error = () => assert.fail("ordinary review cannot require a post-save revision");
+  let stored = { ...saved, revision: "" };
+  page.apollo.query = () => ({ firstValuePromise: async () => ({ data: { productById: stored } }) });
+  params.id = saved.id;
+  await page.onRouted(params);
+  const form = page.entityForm;
+  await page.checkDataChange();
+  assert.equal(page.editConflict.has(form), false);
+  assert.equal(page.entityForm, form);
+  stored = { id: saved.id };
+  await assert.rejects(page.checkDataChange(), /Unexpected record detail/);
+  const errors = [];
+  page.msgSrv.error = text => errors.push(text);
+  stored = null;
+  await page.checkDataChange();
+  assert.deepEqual(errors, ["Missing"]);
+  assert.equal(page.editConflict.has(form), true);
+  form.controls.name.value = "Local draft";
+  page.mutation.run = () => assert.fail("missing records cannot be overwritten");
+  assert.equal(await saveRecord(page), false);
+  assert.equal(form.controls.name.value, "Local draft");
+});
+
 test("a first edit accepts an explicitly empty legacy revision and requires the committed version next", async () => {
   const { page, params, saved, tree } = await productEditor();
   const writes = [], errors = [];
@@ -516,6 +549,11 @@ test("review labels follow appended editable fields without exposing dictionary 
   const prior = await run(host(), initial);
   prior.overwrite(file, original.replace("    project: editable,\n", "")
     .replace(/    labels: \(\) => \(\{[\s\S]*?\n    \}\),/, "    labels: () => this.labels.fields,"));
+  const older = await run(host(), initial);
+  older.overwrite(file, prior.readText(file)
+    .replace("read: (id: string) => this.readRecord(id)", "read: (id: string) => this.readCommitted(id)")
+    .replace('(record !== null && (record.id !== id || typeof record.revision !== "string"))', "(record && record.id !== id)"));
+  assert.equal((await run(older, extended)).readText(file), next);
   assert.equal((await run(prior, extended)).readText(file), next);
   const custom = await run(host(), initial);
   custom.overwrite(file, original.replace("name: this.labels.fields.name,", "name: this.customTitle,"));
@@ -669,6 +707,54 @@ test("appends to untouched field guards and preserves custom validation", async 
   custom.overwrite(file, legacy.replace("Name is required.", "Custom rule."));
   await assert.rejects(run(custom, extended), /Local changes.*<geex:create>/);
   assert.match(custom.readText(file), /Custom rule/);
+});
+
+test("appending fields upgrades an untouched legacy review and list without changing custom fields", async () => {
+  const tree = await run(host());
+  const gql = root + "/inventory/graphql/operations.gql";
+  const editor = root + "/inventory/pages/edit.page.ts";
+  tree.overwrite(gql, tree.readText(gql).replace("  id\n  revision", "  id")
+    .replace("  ...ProductBrief\n", "  ...ProductBrief\n  revision\n  customValue\n"));
+  tree.overwrite(editor, tree.readText(editor)
+    .replace("read: (id: string) => this.readRecord(id)", "read: (id: string) => this.readCommitted(id)")
+    .replace('(record !== null && (record.id !== id || typeof record.revision !== "string"))', "(record && record.id !== id)"));
+  const result = await run(tree, { ...spec, fields: [name, amount] });
+  assert.match(result.readText(gql), /fragment ProductBrief on Product \{\n  id\n  revision\n/);
+  assert.match(result.readText(gql), /\.\.\.ProductBrief\n  customValue/);
+  assert.ok(result.readText(editor).includes("read: (id: string) => this.readRecord(id)"));
+  assert.match(result.readText(editor), /typeof record\.revision !== "string"/);
+});
+
+test("appending fields leaves custom lookups and renamed editor methods intact", async () => {
+  const file = root + "/inventory/pages/edit.page.ts";
+  const custom = `
+function checkRelated(record: { id: string } | undefined, id: string) {
+  if (record === undefined || (record && record.id !== id)) throw new Error("Missing relation");
+}
+`;
+  for (const renamed of [false, true]) {
+    const tree = await run(host());
+    let source = tree.readText(file);
+    if (renamed) source = source.replace("read: (id: string) => this.readRecord(id)", "read: (id: string) => this.readCommitted(id)")
+      .replaceAll("readRecord(", "loadRecord(");
+    tree.overwrite(file, source + custom);
+    const result = (await run(tree, { ...spec, fields: [name, amount] })).readText(file);
+    assert.ok(result.endsWith(custom));
+    assert.match(result, /amount: this\.labels\.fields\.amount/);
+    if (renamed) {
+      assert.doesNotMatch(result, /this\.readRecord\(/);
+      assert.match(result, /read: \(id: string\) => this\.readCommitted\(id\)/);
+    }
+  }
+});
+
+test("appending fields never moves a custom selection from another operation", async () => {
+  const file = root + "/inventory/graphql/operations.gql";
+  const tree = await run(host());
+  const custom = "\nfragment Custom on Product {\n  ...ProductBrief\n  revision\n}\n";
+  tree.overwrite(file, tree.readText(file).replace("  id\n  revision", "  id") + custom);
+  const next = await run(tree, { ...spec, fields: [name, amount] });
+  assert.ok(next.readText(file).endsWith(custom));
 });
 
 test("appending fields preserves business code and synchronizes query, display, clear and create-only inputs", async () => {

@@ -159,7 +159,6 @@ export class UserListPage extends RoutedListComponent<UserListParams, UserList> 
     {
       title: this.I18N.Common.list.actions,
       fixed: "right",
-      width: 420,
       buttons: [
         {
           icon: "edit",

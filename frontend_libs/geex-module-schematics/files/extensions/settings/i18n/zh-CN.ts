@@ -4,6 +4,7 @@ export default {
   settingDefinition: {
     AppAppMenu: "应用菜单",
     AppAppName: "应用名称",
+    AuthenticationRequirePasswordLoginCaptcha: "密码登录图片验证码",
     ApprovalFlowsFlowSubmitConfig: "审批提交流程",
     ApprovalFlowsTags: "审批分类",
     BlobStorageModuleName: "文件存储模块名称",

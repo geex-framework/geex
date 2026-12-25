@@ -12,7 +12,7 @@ import { startWith } from "rxjs";
 import { environment } from "@/environment";
 import { SharedModule } from "@/shared/shared.module";
 import { TenantSelectionComponent } from "../shared/tenant-selection.component";
-import { authenticate, prepareWechatLink } from "../graphql/operations.gql";
+import { authenticate, passwordLoginCaptchaRequired, prepareWechatLink } from "../graphql/operations.gql";
 import { consumeWechatLink, consumeWechatLogin, startWechatLogin, wechatLinkPrefix } from "../shared/wechat-link";
 
 @Component({
@@ -41,12 +41,13 @@ export class UserLoginComponent implements OnInit {
   readonly form = inject(FormBuilder).nonNullable.group({
     userName: ["superAdmin", Validators.required],
     password: ["superAdmin", Validators.required],
-    captcha: ["", Validators.required],
+    captcha: [""],
     remember: [true],
   });
   readonly imageCaptcha = new PasswordLoginCaptcha(
     this.form.controls.userName.valueChanges.pipe(startWith(this.form.controls.userName.value)),
     () => this.form.controls.captcha.reset(),
+    passwordLoginCaptchaRequired,
   );
 
   readonly wechatEnabled = !!environment.auth.wechatWeb?.appId;
@@ -225,15 +226,17 @@ export class UserLoginComponent implements OnInit {
   }
 
   async submit(): Promise<void> {
-    const captchaKey = this.imageCaptcha.key();
-    if (this.submitting() || this.form.invalid || !captchaKey) return;
+    if (this.submitting() || this.form.invalid || !this.imageCaptcha.canSubmit(this.form.controls.captcha.value)) return;
     this.submitting.set(true);
     this.error = "";
     try {
       const { userName, password, captcha, remember } = this.form.getRawValue();
       const result = await this.mutation.run(
         authenticate,
-        { request: { userIdentifier: userName.trim(), password: passwordDigest(password), captchaKey, captchaCode: captcha } },
+        { request: {
+          userIdentifier: userName.trim(), password: passwordDigest(password),
+          ...(this.imageCaptcha.required() ? { captchaKey: this.imageCaptcha.key(), captchaCode: captcha } : {}),
+        } },
         data => !!data.authenticate?.token,
       );
       if (!result) {

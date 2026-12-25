@@ -14,6 +14,10 @@ query smsPasswordRecoveryAvailable {
   smsPasswordRecoveryAvailable
 }
 
+query passwordLoginCaptchaRequired {
+  passwordLoginCaptchaRequired
+}
+
 mutation resetPasswordBySms($request: ResetPasswordBySmsRequest!) {
   resetPasswordBySms(request: $request)
 }

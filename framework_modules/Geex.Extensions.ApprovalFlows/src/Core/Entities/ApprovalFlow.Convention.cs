@@ -28,7 +28,6 @@ public partial class ApprovalFlow
         /// <inheritdoc />
         protected override void Configure(IObjectTypeDescriptor<ApprovalFlow> descriptor)
         {
-            descriptor.ConfigEntity();
             // 仅输出编辑所需的版本, 避免隐式生成版本筛选和排序条件.
             descriptor.Field(x => x.Revision).Ignore(false);
             //descriptor.Field(x=>x.Nodes).Type<ListType<ObjectType<ApprovalFlowNode>>>();

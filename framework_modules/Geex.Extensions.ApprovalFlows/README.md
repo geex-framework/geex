@@ -21,7 +21,7 @@
 
 ## 征询与通知
 
-当办理人提交单人或多人征询时, `consultApprovalFlowNode` / `consultApprovalFlowNodeUsers` 应携带已审流程的 `revision`. 直接调用 `Consult` / `ConsultUsers` 时使用相同依据. 若回执丢失, 则重试应沿用原版本. 已答复的旧请求不会重开一轮. 新一轮使用重新读取的版本, 答复仍由 `consultationId` 识别.
+当办理人提交单人或多人征询时, `consultApprovalFlowNode` / `consultApprovalFlowNodeUsers` 应携带已审流程的 `revision`. 管理端征询使用 `consultApprovalFlowNodeUsers`. 单人调用仍可用 `consultApprovalFlowNode`. 直接调用 `Consult` / `ConsultUsers` 时使用相同依据. 若回执丢失, 则重试应沿用原版本. 已答复的旧请求不会重开一轮. 新一轮使用重新读取的版本, 答复仍由 `consultationId` 识别.
 
 当详情页收到 `ApprovalFlow` 通知时, 页面应只读核对节点资格. 当发起窗收到 `ApprovalFlowTemplate` 通知且已有草稿时, 页面应在用户确认前保留原输入. 升级后请按宿主 Schema 重新生成客户端.
 
@@ -53,6 +53,7 @@
 - 当节点审批人执行抄送时, 消息标题应显示审批人昵称和流程名称.
 - 若撤回或抄送所依据的 `approvalFlowById.revision` 已失效, 则服务端应返回 HTTP 409. 在操作人暂不刷新期间, 客户端应保留原选择并暂停提交. 当操作人确认刷新后, 客户端应清除过期选择, 等待重新确认人员.
 - 当查询流程节点时, 首节点的 `previousNode` 和末节点的 `nextNode` 应分别返回 null. 更新操作后从宿主 Schema 重新生成客户端, 按可空字段读取相邻节点.
+- 末节点通过后, 流程自动完成. 发起人仍可调用 `finishApprovalFlow(id, revision)` 手工结束已全部通过的流程, 并回传已审阅的流程 `revision`. 若版本过期, 则服务端应返回 HTTP 409 并保持原状态. 若仍有未办结节点, 则接口应拒绝结束.
 - 若流程不存在或当前人不可见, 则编辑流程/保存流程表单/结束流程应返回 HTTP 400 和 `VALIDATION_ERROR`.
 - 详情集中展示节点表单/抄送/征询和流程日志. 当前节点默认展开.
 - 当切换可复用的详情页签时, 管理端应保留流程表单/节点表单/待抄送人员和办理意见.

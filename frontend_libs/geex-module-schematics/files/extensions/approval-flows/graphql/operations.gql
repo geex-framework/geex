@@ -51,6 +51,7 @@ fragment ApprovalFlowNodeDetail on ApprovalFlowNode {
 
 fragment ApprovalFlowBrief on ApprovalFlow {
   id
+  revision
   name
   description
   status
@@ -75,7 +76,6 @@ fragment ApprovalFlowBrief on ApprovalFlow {
 
 fragment ApprovalFlowDetail on ApprovalFlow {
   ...ApprovalFlowBrief
-  revision
   rejectTargetNodeIds
   templateId
   templateName

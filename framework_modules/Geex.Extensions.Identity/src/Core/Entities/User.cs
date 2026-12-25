@@ -14,6 +14,7 @@ using Geex.Extensions.Authorization;
 using Geex.Extensions.Authorization.Gql.Types;
 using Geex.Extensions.Authorization.Requests;
 using Geex.Extensions.BlobStorage;
+using Geex.Extensions.Identity.Core;
 using Geex.Extensions.Identity.Requests;
 using Geex.MultiTenant;
 using Geex.Storage;
@@ -153,9 +154,19 @@ namespace Geex.Extensions.Identity.Core.Entities
                 throw new WriteConflictException(WriteConflictReason.DuplicateValue, "手机号已存在.", "phoneNumber");
         }
 
-        internal async Task EditAsync(EditUserRequest request, DateTimeOffset now, CancellationToken cancellationToken)
+        public async Task EditAsync(EditUserRequest request, CancellationToken cancellationToken = default)
         {
+            // 历史和角色策略由作用域内的工作单元保存, 用户必须是它跟踪的同一实例.
+            var work = DbContext?.ServiceProvider.GetRequiredService<IUnitOfWork>();
+            if (work == null || !ReferenceEquals(work.DbContext, DbContext) ||
+                !ReferenceEquals(work.DbContext.MemoryDataCache.Get<User>(Id), this))
+                throw new InvalidOperationException("请在当前工作单元中查询并跟踪要编辑的用户.");
+            if (request.Id != Id)
+                throw new WriteConflictException(WriteConflictReason.SelectionChanged, "编辑对象与所选用户不一致, 请重新选择.");
             this.RequireRevision(request.Revision);
+            var history = ServiceProvider.GetRequiredService<UserChangeHistory>();
+            var before = history.Capture(this);
+            var now = ServiceProvider.GetRequiredService<TimeProvider>().GetUtcNow();
             if (request.IsEnable is { HasValue: true, Value: null } ||
                 request.Claims is { HasValue: true, Value: null } ||
                 request.RoleIds is { HasValue: true, Value: null } ||
@@ -191,6 +202,7 @@ namespace Geex.Extensions.Identity.Core.Entities
             }
             if (roleIds != null) ApplyValidatedRoles(roleIds);
             if (orgCodes != null) ApplyValidatedOrgs(orgCodes);
+            history.Record(this, before, "编辑用户");
         }
 
         public Lazy<IBlobObject?> AvatarFile => LazyQuery(() => AvatarFile);

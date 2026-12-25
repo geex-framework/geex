@@ -27,7 +27,13 @@ BSON dates store a UTC instant at millisecond precision. A tracked `DateTimeOffs
 
 When a query compares a stored date with a `DateTimeOffset`, Geex should use the same UTC millisecond as the BSON serializer. For example, `12:00Z` and `20:00+08:00` select the same due payments on hosts in any time zone. Pass the offset value directly to the query.
 
+Use `RevisionFilter.For<Order>(reviewedRevision)` alongside the target ID and business conditions for a conditional write in a transaction. If the expected version is empty, the filter matches a missing field, BSON null or an empty string. A nonempty version must match the mapped BSON field exactly. Treat a zero match count as a conflict. Tracked updates and deletes apply this rule automatically.
+
 ## Geex query expressions
+
+Integer division and conversions from floating-point or decimal values to `int`, `long`, `int?` or `long?` truncate toward zero before filtering, sorting and paging. Division of 64-bit integers preserves the exact integer quotient. Lifting an integer to its nullable type preserves its BSON representation.
+
+For example, `int? Pairs => Stock / 2` yields `-2` for `-5` and preserves null. If either operand is null, `<`, `<=`, `>` and `>=` return false, so `row.Pairs < 0` excludes unknown stock. Use `Stock / 2.0` for a fractional result. See [nullable arithmetic tests](test/TestNullableArithmetic.cs).
 
 `ExpressionSimplifier` translates array-backed `MemoryExtensions.Contains` calls to `Enumerable.Contains`. The three-argument overload is translated when the comparer is explicitly `null`, preserving default equality for .NET 10 enumeration queries. Calls with an explicit comparer retain their original expression.
 

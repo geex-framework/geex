@@ -7,7 +7,7 @@ import { CaptchaPurpose, PasswordLoginCaptcha, SmsCaptcha } from "@geexcode/geex
 import { geex, GEEX_I18N, rison, GeexMutation, passwordDigest } from "@geexcode/geex-angular";
 import { SharedModule } from "@/shared/shared.module";
 import { TenantSelectionComponent } from "../shared/tenant-selection.component";
-import { authenticate } from "../graphql/operations.gql";
+import { authenticate, passwordLoginCaptchaRequired } from "../graphql/operations.gql";
 
 @Component({
   selector: "auth-user-login-link",
@@ -34,7 +34,7 @@ export class UserLoginLinkPage implements OnInit {
   readonly linkForm = this.fb.group({
     userName: ["", [Validators.required]],
     password: ["", [Validators.required]],
-    captcha: ["", Validators.required],
+    captcha: [""],
   });
   readonly registerForm = this.fb.group({
     userName: ["", [Validators.required]],
@@ -46,6 +46,7 @@ export class UserLoginLinkPage implements OnInit {
   readonly imageCaptcha = new PasswordLoginCaptcha(
     this.linkForm.controls.userName.valueChanges,
     () => this.linkForm.controls.captcha.reset(),
+    passwordLoginCaptchaRequired,
   );
   readonly sms = new SmsCaptcha(
     CaptchaPurpose.RegisterAndLinkLogin,
@@ -72,8 +73,7 @@ export class UserLoginLinkPage implements OnInit {
 
 
   async linkExisting(): Promise<void> {
-    const captchaKey = this.imageCaptcha.key();
-    if (this.submitting() || !captchaKey) return;
+    if (this.submitting() || !this.imageCaptcha.canSubmit(this.linkForm.controls.captcha.value)) return;
     if (this.linkForm.invalid) {
       Object.values(this.linkForm.controls).forEach(c => {
         c.markAsDirty();
@@ -90,7 +90,7 @@ export class UserLoginLinkPage implements OnInit {
           request: {
             userIdentifier: this.linkForm.value.userName.trim(),
             password: passwordDigest(this.linkForm.value.password),
-            captchaKey, captchaCode: this.linkForm.value.captcha,
+            ...(this.imageCaptcha.required() ? { captchaKey: this.imageCaptcha.key(), captchaCode: this.linkForm.value.captcha } : {}),
           },
         },
         data => !!data.authenticate?.token,

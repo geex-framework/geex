@@ -38,6 +38,13 @@ export type updateRoleVariables = Types.Exact<{
 
 export type updateRoleResult = { __typename?: 'Mutation', updateRole: { __typename?: 'Role', id: string, isEnabled: boolean, name: string } };
 
+export type copyRoleVariables = Types.Exact<{
+  request: Types.CopyRoleRequest;
+}>;
+
+
+export type copyRoleResult = { __typename?: 'Mutation', copyRole: { __typename?: 'Role', id: string, code: string, name: string } };
+
 export type userPermissionDetailsVariables = Types.Exact<{
   userId: Types.Scalars['String']['input'];
 }>;
@@ -52,6 +59,8 @@ export type roleAssignablePermissionsVariables = Types.Exact<{
 
 export type roleAssignablePermissionsResult = { __typename?: 'Query', roleAssignablePermissions: Array<string> };
 
+export type RoleGrantImpact = { __typename?: 'RolePermissionChange', permissionRevision?: string | null, before: Array<string>, added: Array<string>, removed: Array<string>, memberCount: number, affectedUsers: Array<{ __typename?: 'PermissionAffectedUser', id: string, username: string, added: Array<string>, removed: Array<string> }> };
+
 export type rolePermissionPreviewVariables = Types.Exact<{
   roleId?: Types.InputMaybe<Types.Scalars['String']['input']>;
   allowedPermissions: Array<Types.AppPermission> | Types.AppPermission;
@@ -59,6 +68,14 @@ export type rolePermissionPreviewVariables = Types.Exact<{
 
 
 export type rolePermissionPreviewResult = { __typename?: 'Query', rolePermissionPreview: { __typename?: 'RolePermissionChange', permissionRevision?: string | null, before: Array<string>, added: Array<string>, removed: Array<string>, memberCount: number, affectedUsers: Array<{ __typename?: 'PermissionAffectedUser', id: string, username: string, added: Array<string>, removed: Array<string> }> } };
+
+export type roleCopyPreviewVariables = Types.Exact<{
+  source: Types.RevisionTargetInput;
+  toRoleCode: Types.Scalars['String']['input'];
+}>;
+
+
+export type roleCopyPreviewResult = { __typename?: 'Query', roleCopyPreview: { __typename?: 'RoleCopyReview', targetId?: string | null, targetName?: string | null, permissions: { __typename?: 'RolePermissionChange', permissionRevision?: string | null, before: Array<string>, added: Array<string>, removed: Array<string>, memberCount: number, affectedUsers: Array<{ __typename?: 'PermissionAffectedUser', id: string, username: string, added: Array<string>, removed: Array<string> }> } } };
 
 export type authorizeVariables = Types.Exact<{
   request: Types.AuthorizeRequest;
@@ -89,6 +106,21 @@ export type RoleDetail = { __typename?: 'Role', permissions: Array<string>, name
 
 export type RoleMinimal = { __typename?: 'Role', id: string, tenantCode?: string | null, name: string };
 
+export const RoleGrantImpact = gql`
+    fragment RoleGrantImpact on RolePermissionChange {
+  permissionRevision
+  before
+  added
+  removed
+  memberCount
+  affectedUsers {
+    id
+    username
+    added
+    removed
+  }
+}
+    ` as unknown as DocumentNode<RoleGrantImpact, unknown>;
 export const RoleBrief = gql`
     fragment RoleBrief on Role {
   revision
@@ -165,6 +197,15 @@ export const updateRole = gql`
   }
 }
     ` as unknown as DocumentNode<updateRoleResult, updateRoleVariables>;
+export const copyRole = gql`
+    mutation copyRole($request: CopyRoleRequest!) {
+  copyRole(request: $request) {
+    id
+    code
+    name
+  }
+}
+    ` as unknown as DocumentNode<copyRoleResult, copyRoleVariables>;
 export const userPermissionDetails = gql`
     query userPermissionDetails($userId: String!) {
   userPermissionDetails(userId: $userId) {
@@ -187,20 +228,21 @@ export const roleAssignablePermissions = gql`
 export const rolePermissionPreview = gql`
     query rolePermissionPreview($roleId: String, $allowedPermissions: [AppPermission!]!) {
   rolePermissionPreview(roleId: $roleId, allowedPermissions: $allowedPermissions) {
-    permissionRevision
-    before
-    added
-    removed
-    memberCount
-    affectedUsers {
-      id
-      username
-      added
-      removed
+    ...RoleGrantImpact
+  }
+}
+    ${RoleGrantImpact}` as unknown as DocumentNode<rolePermissionPreviewResult, rolePermissionPreviewVariables>;
+export const roleCopyPreview = gql`
+    query roleCopyPreview($source: RevisionTargetInput!, $toRoleCode: String!) {
+  roleCopyPreview(source: $source, toRoleCode: $toRoleCode) {
+    targetId
+    targetName
+    permissions {
+      ...RoleGrantImpact
     }
   }
 }
-    ` as unknown as DocumentNode<rolePermissionPreviewResult, rolePermissionPreviewVariables>;
+    ${RoleGrantImpact}` as unknown as DocumentNode<roleCopyPreviewResult, roleCopyPreviewVariables>;
 export const authorize = gql`
     mutation authorize($request: AuthorizeRequest!) {
   authorize(request: $request)

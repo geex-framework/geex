@@ -6,10 +6,11 @@ import { SharedModule } from "@/shared/shared.module";
 import { AppPermission, AuthorizeTargetType, type CreateRoleRequest, type UpdateRoleRequest } from "@/gql";
 import {
   authorize, createRole, roleAssignablePermissions, roleById, rolePermissionPreview, updateRole,
-  type RoleDetail, type rolePermissionPreviewResult,
+  type RoleDetail, type RoleGrantImpact,
 } from "../../graphql/role.operations.gql";
+import { RoleGrantImpactComponent } from "./role-grant-impact.component";
 
-type PermissionPreview = rolePermissionPreviewResult["rolePermissionPreview"] & { roleName: string; changed: boolean };
+type PermissionPreview = RoleGrantImpact & { roleName: string; changed: boolean };
 type RoleFields = { name: string; code: string; permissions: string[] };
 
 export type RoleEditComponentParams = {
@@ -20,7 +21,7 @@ export type RoleEditComponentParams = {
   selector: "app-role-edit",
   templateUrl: "./edit.page.html",
   standalone: true,
-  imports: [SharedModule, EditLoadErrorComponent, EditPageLayoutComponent],
+  imports: [SharedModule, EditLoadErrorComponent, EditPageLayoutComponent, RoleGrantImpactComponent],
 })
 export class RoleEditComponent extends RoutedEditComponent<RoleEditComponentParams, RoleDetail, RoleFields> {
   @ViewChild("permissionPreview") private permissionPreview!: TemplateRef<unknown>;
@@ -108,7 +109,7 @@ export class RoleEditComponent extends RoutedEditComponent<RoleEditComponentPara
   }
 
   private async confirmPermissions(roleId: string | null, roleName: string, permissions: string[], original: string[]) {
-    let change: rolePermissionPreviewResult["rolePermissionPreview"];
+    let change: RoleGrantImpact;
     try {
       const { data, error } = await firstValueFrom(this.apollo.query({
         query: rolePermissionPreview,

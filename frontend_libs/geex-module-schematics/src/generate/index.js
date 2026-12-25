@@ -124,20 +124,41 @@ function sections(text) {
   return result;
 }
 
+function upgradeReview(current, baseline, labels) {
+  // The callback depends on the generated reader. A project may have customized either one.
+  const block = baseline.match(/^  protected override readonly editReview = \{\n[\s\S]*?^  private async readRecord\(id: string\) \{\n[\s\S]*?^  \}$/m)?.[0];
+  if (!block) return current;
+  const prior = current.includes("geex:reviewLabels>") ? block : block.replace("    project: editable,\n", "")
+    .replace("    labels: () => ({\n" + labels + "\n    }),", "    labels: () => this.labels.fields,");
+  if (prior !== block && current.split(prior).length === 2) return current.replace(prior, () => block);
+  const legacyReader = prior.replace('(record !== null && (record.id !== id || typeof record.revision !== "string"))',
+    "(record && record.id !== id)");
+  for (const reader of [prior, legacyReader]) {
+    const legacy = reader.replace("read: (id: string) => this.readRecord(id)", "read: (id: string) => this.readCommitted(id)");
+    if (current.split(legacy).length === 2) return current.replace(legacy, () => block);
+  }
+  return current;
+}
+
 function extend(tree, file, baseline, next) {
   check(tree.exists(file), `Missing generated source: ${file}`);
   const original = tree.readText(file);
   let current = original.replaceAll("\r\n", "\n");
+  // Upgrade only the two generated selection sets. Preserve custom fields outside these exact anchors.
+  if (file.endsWith("/operations.gql")) {
+    const brief = baseline.match(/^fragment \w+Brief on \w+ \{\n  id\n  revision\n  # <geex:brief>/)?.[0];
+    const detail = baseline.match(/^fragment \w+Detail on \w+ \{\n  \.\.\.\w+Brief\n/m)?.[0];
+    if (brief && detail) {
+      const oldBrief = brief.replace("  revision\n", "");
+      const oldDetail = detail + "  revision\n";
+      if (current.split(oldBrief).length === 2 && current.split(oldDetail).length === 2)
+        current = current.replace(oldBrief, brief).replace(oldDetail, detail);
+    }
+  }
   const replacements = sections(next);
   for (const [name, before] of sections(baseline)) {
     const after = replacements.get(name);
-    if (name === "reviewLabels" && !current.includes("geex:reviewLabels>")) {
-      // Only migrate the complete, unmodified review generated before labels had their own field section.
-      const block = baseline.match(/^  protected override readonly editReview = \{\n[\s\S]*?^  \};$/m)[0];
-      const legacy = block.replace("    project: editable,\n", "")
-        .replace("    labels: () => ({\n" + before + "\n    }),", "    labels: () => this.labels.fields,");
-      if (current.split(legacy).length === 2) current = current.replace(legacy, () => block);
-    }
+    if (name === "reviewLabels") current = upgradeReview(current, baseline, before);
     if (name === "recordName" && !current.includes("geex:recordName>")) {
       // Earlier editors used a single unmarked field. Only adopt the exact generated assignment in its original context.
       const title = before.split("\n")[1].replace("item.name || item.title", "item.name");

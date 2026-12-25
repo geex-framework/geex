@@ -11,5 +11,6 @@
     <PackageReference Include="System.IdentityModel.Tokens.Jwt" Version="8.11.0" />
     <ProjectReference Include="..\..\Geex.Abstractions\src\Geex.Abstractions.csproj" />
     <ProjectReference Include="..\..\Geex.Extensions.MultiTenant\src\Abstractions\Geex.Extensions.MultiTenant.Abstractions.csproj" />
+    <ProjectReference Include="..\..\Geex.Extensions.Settings\src\Abstractions\Geex.Extensions.Settings.Abstractions.csproj" />
   </ItemGroup>
 </Project>

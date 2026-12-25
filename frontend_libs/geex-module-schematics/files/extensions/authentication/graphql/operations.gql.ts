@@ -21,6 +21,11 @@ export type smsPasswordRecoveryAvailableVariables = Types.Exact<{ [key: string]:
 
 export type smsPasswordRecoveryAvailableResult = { __typename?: 'Query', smsPasswordRecoveryAvailable: boolean };
 
+export type passwordLoginCaptchaRequiredVariables = Types.Exact<{ [key: string]: never; }>;
+
+
+export type passwordLoginCaptchaRequiredResult = { __typename?: 'Query', passwordLoginCaptchaRequired: boolean };
+
 export type resetPasswordBySmsVariables = Types.Exact<{
   request: Types.ResetPasswordBySmsRequest;
 }>;
@@ -74,6 +79,11 @@ export const smsPasswordRecoveryAvailable = gql`
   smsPasswordRecoveryAvailable
 }
     ` as unknown as DocumentNode<smsPasswordRecoveryAvailableResult, smsPasswordRecoveryAvailableVariables>;
+export const passwordLoginCaptchaRequired = gql`
+    query passwordLoginCaptchaRequired {
+  passwordLoginCaptchaRequired
+}
+    ` as unknown as DocumentNode<passwordLoginCaptchaRequiredResult, passwordLoginCaptchaRequiredVariables>;
 export const resetPasswordBySms = gql`
     mutation resetPasswordBySms($request: ResetPasswordBySmsRequest!) {
   resetPasswordBySms(request: $request)

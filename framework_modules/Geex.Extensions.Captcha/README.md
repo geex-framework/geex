@@ -6,6 +6,8 @@
 
 内置入口 [generateCaptcha](src/Gql/CaptchaMutation.cs) 接收 [SendCaptchaRequest](src/Abstractions/Requests/SendCaptchaRequest.cs). `PasswordLogin` 使用账号和图片. `PasswordReset`/`Register`/`RegisterAndLinkLogin` 使用手机号和短信. 找回密码还绑定账号和会话版本. 客户端把 `captchaKey`/`captchaCode` 随对应业务请求一起提交. 旧的单独验证调用迁到业务操作内的 `RequireCaptchaAsync`.
 
+密码登录是否要求图片码由设置 `AuthenticationRequirePasswordLoginCaptcha` 决定. 该设置允许全局和租户两层, 默认 `false`. 登录页在认证前查询匿名接口 `passwordLoginCaptchaRequired`, 按当前租户生效值决定是否显示验证码组件. 登录页和已有账号关联页将生成的查询文档作为第三个参数传入 `PasswordLoginCaptcha`. 在查询期间, 两页应等待结果再允许提交. 若查询失败, 则两页应要求图片码. 当图片码关闭时, 两页应停止请求图片并隐藏输入框. 此时登录请求应省略 `captchaKey` 和 `captchaCode`. 在设置页将该值改为 `true` 后, 需装配本模块. 旧的 `AuthenticationModuleOptions.RequirePasswordLoginCaptcha` 不再生效.
+
 ## 业务自定义用途
 
 业务模块依赖 `CaptchaModule`, 引入 `Geex.Extensions.Authentication`/`Geex.Extensions.Captcha`/`Geex.Extensions.Captcha.Abstractions`. 按操作声明稳定的用途, 在模块的 `ConfigureServices` 中注册对应渠道. 每个宿主独立注册. 保留内置认证用途, 重名注册会报错.

@@ -98,7 +98,7 @@ export class BackupsListPage implements OnInit {
       exportValue: row => this.text.startedAt + " " + this.timestamp(row.startedAt) + " / " + this.text.finishedAt + " " + this.timestamp(row.finishedAt), width: 292 },
     { title: this.text.archive, render: "archive", className: "text-right",
       exportValue: row => row.file ? this.formatSize(row.file.fileSize) + " " + this.text.archiveFormat : row.status === "Expired" ? this.text.archiveRemoved : "—", width: 164 },
-    { title: this.text.actions, render: "actions", fixed: "right", className: "text-center", width: 200 },
+    { title: this.text.actions, render: "actions", fixed: "right", className: "text-center" },
   ]);
 
   ngOnInit(): void {

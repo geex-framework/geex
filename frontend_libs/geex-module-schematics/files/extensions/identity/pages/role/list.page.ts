@@ -1,19 +1,23 @@
-import { Component, computed, Injector, ViewChild } from "@angular/core";
+import { Component, computed, Injector, signal, TemplateRef, viewChild, ViewChild } from "@angular/core";
+import { Validators } from "@angular/forms";
 import { STChange, STColumn, STComponent } from "@delon/abc/st";
 import { _HttpClient } from "@delon/theme";
 import { escape } from "lodash-es";
+import { firstValueFrom, map } from "rxjs";
 
 import { AppPermission } from "@/gql";
 import type { IRoleFilterInput } from "@/gql";
-import { roleLists, setRoleDefault, updateRole, deleteRole } from "../../graphql/role.operations.gql";
-import type { RoleBrief } from "../../graphql/role.operations.gql";
+import { roleLists, setRoleDefault, updateRole, deleteRole, copyRole, roleCopyPreview } from "../../graphql/role.operations.gql";
+import type { RoleBrief, roleCopyPreviewResult } from "../../graphql/role.operations.gql";
+import { RoleGrantImpactComponent } from "./role-grant-impact.component";
 
 import { RouteParamsMappings } from "@geexcode/geex-angular";
 import { SharedModule } from "@/shared/shared.module";
-import { ListPageLayoutComponent } from "@geexcode/geex-angular";
+import { GeexEditConflict, isGeexConflict, ListPageLayoutComponent } from "@geexcode/geex-angular";
 import { GeexFilterBarComponent, RoutedListComponent } from "@geexcode/geex-angular";
 
 type RoleRow = RoleBrief & { defaultRoleRevision: string };
+type CopyPreview = roleCopyPreviewResult["roleCopyPreview"];
 
 export type RoleParams = {
   pi: number;
@@ -25,10 +29,14 @@ export type RoleParams = {
   selector: "app-role-list",
   templateUrl: "./list.page.html",
   standalone: true,
-  imports: [GeexFilterBarComponent, SharedModule, ListPageLayoutComponent],
+  imports: [GeexFilterBarComponent, SharedModule, ListPageLayoutComponent, RoleGrantImpactComponent],
 })
 export class RoleListComponent extends RoutedListComponent<RoleParams, RoleRow> {
   protected override readonly changeTypes = ["Role"];
+  private readonly copyAcl = {
+    mode: "allOf" as const,
+    role: [AppPermission.identity_mutation_copyRole, AppPermission.authorization_mutation_authorize],
+  };
   override columns? = computed<Array<STColumn<RoleRow>>>(() => [
     {
       title: "",
@@ -66,8 +74,14 @@ export class RoleListComponent extends RoutedListComponent<RoleParams, RoleRow> 
     },
     {
       title: this.I18N.Common.list.actions,
-      fixed: "right", width: 432,
+      fixed: "right",
       buttons: [
+        {
+          icon: "copy",
+          text: this.I18N.Identity.role.copy,
+          click: item => this.copy(item),
+          acl: this.copyAcl,
+        },
         {
           icon: "edit",
           text: this.I18N.Identity.role.setDefault,
@@ -149,6 +163,128 @@ export class RoleListComponent extends RoutedListComponent<RoleParams, RoleRow> 
 
   add(): void {
     this.tabs.open(["edit"], { relativeTo: this.route });
+  }
+  private readonly copyTpl = viewChild.required<TemplateRef<unknown>>("copyTpl");
+  private readonly copyReviewTpl = viewChild.required<TemplateRef<unknown>>("copyReviewTpl");
+  readonly copyReview = signal<CopyPreview | undefined>(undefined);
+  readonly copySource = signal<RoleBrief | undefined>(undefined);
+  readonly copyForm = this.fb.nonNullable.group({
+    toRoleCode: this.fb.nonNullable.control("", [
+      Validators.required, Validators.pattern(/\S/),
+      control => control.value.trim() === this.copySource()?.code ? { sameRole: true } : null,
+    ]),
+    toRoleName: [""],
+  });
+  // The first invalid save touches the field without emitting a status change.
+  readonly copyCodeInvalid = this.copyForm.controls.toRoleCode.events.pipe(
+    map(({ source }) => source.invalid && (source.touched || source.dirty)),
+  );
+
+  private async readCopySource(id: string) {
+    const { data, error } = await this.apollo.query({
+      query: roleLists, variables: { take: 1, filter: { id: { eq: id } } }, fetchPolicy: "no-cache", errorPolicy: "none",
+    }).firstValuePromise();
+    const fresh = data?.roles?.items?.[0];
+    if (error) throw error;
+    if (data?.roles?.totalCount !== 1 || fresh?.id !== id || typeof fresh.revision !== "string") {
+      this.msgSrv.error(this.I18N.Geex.editLoadFailed);
+      return;
+    }
+    return fresh;
+  }
+
+  private async confirmCopy(preview: CopyPreview) {
+    this.copyReview.set(preview);
+    try {
+      const dialog = this.nzModalSrv.create({
+        nzTitle: this.I18N.Identity.permission.preview,
+        nzContent: this.copyReviewTpl(),
+        nzWidth: 800,
+        nzCentered: true,
+        nzBodyStyle: { maxHeight: "65vh", overflow: "auto" },
+        nzMaskClosable: false,
+        nzAutofocus: "cancel",
+        nzOkDanger: true,
+        nzOkText: this.I18N.Identity.role.copyReplace,
+        nzCancelText: this.I18N.Geex.cancel,
+        nzOnOk: () => true,
+      });
+      return await firstValueFrom(dialog.afterClose, { defaultValue: false }) === true;
+    } finally {
+      this.copyReview.set(undefined);
+    }
+  }
+
+  copy(item: RoleRow): void {
+    if (!this.can(this.copyAcl) || this.mutation.pending()) return;
+    this.copySource.set(item);
+    this.copyForm.reset({ toRoleCode: "", toRoleName: "" });
+    const recovery = new GeexEditConflict();
+    const recover = (source: RoleBrief) => recovery.reject(source, {
+      current: () => this.copySource() === source,
+      confirm: () => this.mutation.confirmRefresh(this.I18N.Geex.mutation.selectionChanged),
+      read: () => this.readCopySource(source.id),
+      apply: fresh => {
+        this.copySource.set(fresh);
+        this.copyForm.controls.toRoleCode.updateValueAndValidity();
+      },
+    });
+    this.mutation.openForm({
+      nzTitle: this.I18N.Identity.role.copyTitle,
+      nzContent: this.copyTpl(),
+      form: this.copyForm,
+      review: {
+        required: () => recovery.has(this.copySource()),
+        refresh: () => recovery.retry(this.copySource()!),
+      },
+      watch: {
+        types: this.changeTypes,
+        check: async current => {
+          const source = this.copySource()!;
+          if (recovery.has(source)) return;
+          const fresh = await this.readCopySource(source.id);
+          if (current() && fresh?.revision !== source.revision) await recover(source);
+        },
+      },
+      afterSuccess: () => this.refresh(),
+      submit: async () => {
+        const source = this.copySource()!;
+        if (!this.can(this.copyAcl) || this.copyForm.invalid || recovery.has(source)) return false;
+        const form = this.copyForm.getRawValue();
+        const variables = { source: { id: source.id, revision: source.revision }, toRoleCode: form.toRoleCode.trim() };
+        let preview: CopyPreview;
+        try {
+          const { data, error } = await this.apollo.query({
+            query: roleCopyPreview, variables, fetchPolicy: "no-cache", errorPolicy: "none",
+          }).firstValuePromise();
+          if (error) throw error;
+          preview = data?.roleCopyPreview;
+          const revision = preview?.permissions?.permissionRevision;
+          if (!preview?.permissions || (preview.targetId === null
+            ? revision !== null || preview.targetName !== null
+            : !preview.targetId || !preview.targetName || !revision)) throw new Error("Incomplete role copy preview");
+        } catch (error) {
+          if (isGeexConflict(error)) return recover(source);
+          this.msgSrv.error(this.I18N.Identity.permission.loadFailed);
+          return false;
+        }
+        if (preview.targetId === null) {
+          if (!this.can(AppPermission.identity_mutation_createRole)) {
+            this.msgSrv.warning(this.I18N.Identity.role.copyCreateRequired);
+            return false;
+          }
+        } else if (!await this.confirmCopy(preview)) return false;
+        if (!this.can(this.copyAcl) || this.copySource() !== source || recovery.has(source)) return false;
+        const saved = await this.mutation.run(copyRole, {
+          request: { ...variables, targetPermissionRevision: preview.permissions.permissionRevision,
+            toRoleName: preview.targetId === null ? form.toRoleName.trim() || null : null },
+        }, data => !!data.copyRole?.id && data.copyRole.code === variables.toRoleCode &&
+          (preview.targetId === null ? data.copyRole.id !== source.id : data.copyRole.id === preview.targetId));
+        if (!saved) return this.mutation.conflicted ? recover(source) : false;
+        this.msgSrv.success(this.I18N.Identity.role.copySuccess);
+        return true;
+      },
+    });
   }
   private setAvailability(role: RoleBrief, isEnabled: boolean): void {
     if (role.isStatic || role.isEnabled === isEnabled || this.mutation.pending() || !this.can(AppPermission.identity_mutation_editRole)) return;

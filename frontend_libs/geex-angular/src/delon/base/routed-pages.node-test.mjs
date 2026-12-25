@@ -1694,15 +1694,16 @@ it("lets the host theme style the list's info alert in both selection states", (
   }
 });
 
-function createListLayout(loadXlsx = async () => {}) {
+function createListLayout(loadXlsx = async () => {}, dom = {}) {
   const { listSheet } = load("../layout/list-export.ts", { deepGet: (row, key) => row[key] });
   const input = value => signal(value);
   input.required = () => signal(undefined);
   const labels = { ...geexI18nPacks["zh-cn"] };
+  let render;
   const { ListPageLayoutComponent } = load("../layout/list-page-layout.component.ts", {
-    GeexListSelection, listSheet, loadXlsx, contentChild: () => signal(undefined), GeexPageLayout: class {}, Component: () => type => type, ViewEncapsulation, viewChild: () => signal(undefined), computed, input, output: () => ({}), inject: () => labels,
-  });
-  return { layout: new ListPageLayoutComponent(), labels };
+    GeexListSelection, listSheet, loadXlsx, contentChild: () => signal(undefined), GeexPageLayout: class {}, Component: () => type => type, ViewEncapsulation, viewChild: () => signal(undefined), computed, input, output: () => ({}), inject: () => labels, signal, afterRenderEffect(fn) { render = fn; },
+  }, dom);
+  return { layout: new ListPageLayoutComponent(), labels, render };
 }
 
 it("exports the checked rows across pages without adding later selections while XLSX loads", async () => {
@@ -1784,6 +1785,109 @@ it("gives the list room for a full ID, time and value without editing the source
   assert.equal(name.safeType, "text");
   assert.equal(fields[0].width, undefined);
   assert.equal(layout.tableScroll().x, columns.reduce((sum, c) => sum + c.width, 0) + "px");
+});
+
+it("sizes default action columns from button labels and icons", () => {
+  const { layout } = createListLayout();
+  layout.columns.set([{ buttons: [{ text: "Edit", icon: "edit" }, { text: "Delete", icon: "delete" }] }]);
+  const short = layout.tableColumns().at(-1).width;
+  layout.columns.set([{ buttons: [{ text: "Permission details" }, { text: "Reset password" }, { text: "设为默认角色", icon: "edit" }] }]);
+  const long = layout.tableColumns().at(-1).width;
+  layout.columns.set([{ buttons: [{ text: "Edit" }, { text: "Delete" }], width: 240 }]);
+  assert.ok(short >= 104);
+  assert.ok(long > short);
+  assert.equal(layout.tableColumns().at(-1).width, 240);
+});
+
+it("sizes unspecified columns from current page content and visible actions", () => {
+  const { layout, draw } = renderedList();
+  layout.columns.set([
+    { title: "Name", index: "name" },
+    { title: "Note", index: "note" },
+    { title: "Actions", buttons: [
+      { text: "Edit", icon: "edit" },
+      { text: "Delete", icon: "delete", iif: item => item.canDelete },
+    ] },
+  ]);
+  layout.data.set([{ name: "admin", note: "short", canDelete: false }]);
+  draw([16, 36, 38, 48], [[16, 45, 42, 60]]);
+  const compact = layout.tableColumns();
+  layout.data.set([{ name: "a much longer role name for width", note: "x".repeat(80), canDelete: true }]);
+  draw([16, 36, 38, 48], [[16, 216, 550, 145]]);
+  const expanded = layout.tableColumns();
+  layout.columns.set([{ title: "Name", index: "name", width: 240 }]);
+  assert.ok(compact[1].width < 180);
+  assert.ok(expanded[3].width > compact[3].width);
+  assert.ok(expanded[2].width > compact[2].width);
+  assert.equal(expanded[2].width, 280);
+  assert.equal(layout.tableColumns()[1].width, 240);
+});
+
+function renderedList() {
+  class Cell {
+    ownerDocument = { body: { appendChild() {} } };
+    constructor(content, padding = 8) {
+      this.content = content;
+      this.padding = padding;
+    }
+    querySelector() { return null; }
+    cloneNode() {
+      const style = {};
+      return {
+        style, remove() {},
+        getBoundingClientRect: () => ({ width: this.content + (style.padding === "8px" ? 16 : 0) + (style.fontWeight === "500" ? 0 : 3) }),
+      };
+    }
+  }
+  const { layout, labels, render } = createListLayout(undefined, {
+    HTMLElement: Cell,
+    getComputedStyle: cell => ({ font: "", fontWeight: "500", padding: cell.padding + "px", paddingLeft: cell.padding + "px", paddingRight: cell.padding + "px" }),
+  });
+  const draw = (headers, rows, visible = headers.map((_, i) => i)) => {
+    const columns = layout.tableColumns();
+    layout.builtIn.set({ _columns: visible.map(i => ({ ...columns[i] })) });
+    labels.nativeElement = {
+      querySelector() {},
+      querySelectorAll: selector => selector.includes("thead") ? headers.map(width => new Cell(width))
+        : rows.map(row => ({ children: row.map(width => new Cell(width)) })),
+    };
+    render();
+    return Array.from(layout.tableColumns(), column => column.width);
+  };
+  return { layout, draw };
+}
+
+it("leaves hidden column callbacks to ST and measures only the columns it renders", () => {
+  const { layout, draw } = renderedList();
+  layout.columns.set([
+    { iif: () => false, format: row => row.private.name },
+    { title: "Public", index: "name" },
+    { acl: "admin", buttons: [{ iif: () => assert.fail("hidden button evaluated") }] },
+    { title: "Actions", buttons: [{ text: "Edit" }] },
+  ]);
+  layout.data.set([{ name: "A" }]);
+  const widths = draw([16, 50, 36], [[16, 135, 90]], [0, 2, 4]);
+  assert.equal(widths[2], 151);
+  assert.equal(widths[4], 106);
+  assert.equal(layout.tableScroll().x, "289px");
+});
+
+it("counts the header inset once, caps text and remeasures the new page", () => {
+  const { layout, draw } = renderedList();
+  layout.columns.set([{ index: "name" }, { index: "note" }, { width: 144 }]);
+  layout.data.set([{ name: "a", note: "x".repeat(80) }]);
+  assert.deepEqual(draw([16, 60, 40, 30], [[16, 12, 450, 170]]), [32, 76, 280, 144]);
+  layout.data.set([{ name: "longer", note: "short" }]);
+  assert.deepEqual(draw([16, 60, 40, 30], [[16, 110, 45, 170]]), [32, 126, 61, 144]);
+});
+
+it("keeps documented minimum widths when an already rendered table becomes empty", () => {
+  const { layout, draw } = renderedList();
+  layout.columns.set([{ index: "id" }, { type: "date" }, { type: "currency" }, { index: "name" }]);
+  layout.data.set([{ id: "1" }]);
+  draw([16, 20, 40, 35, 55], [[16, 72, 100, 70, 80]]);
+  layout.data.set([]);
+  assert.deepEqual(draw([16, 20, 40, 35, 55], []), [32, 224, 168, 144, 180]);
 });
 
 it("preserves scrolling options and explicit widths, including flexible and grouped columns", () => {
@@ -1936,6 +2040,38 @@ it("one review owns the draft, a deferred decision does not grant a write and ex
   server = { ...server, revision: "three" };
   const revision = await editor.revisionForEdit(editor.entity, editor.editReview.read, () => assert.fail());
   assert.equal(revision, "two");
+});
+
+it("compares unversioned tenant values without treating ST checkbox state as a server change", async () => {
+  const list = page("list");
+  const row = { id: "a", name: "Original", isEnabled: true, checked: true };
+  list.params = signal({ pi: 1, ps: 1 });
+  await list.setPage(list.params(), { items: [row], totalCount: 1 });
+  list.selection.check([row], [row]);
+  let prompts = 0, enabled = true;
+  list.mutation = { pending: () => false, confirmRefresh: async () => { prompts++; return false; } };
+  list.loadPage = async () => ({ items: [{ id: "a", name: "Original", isEnabled: enabled }], totalCount: 1 });
+  await list.checkDataChange();
+  assert.equal(prompts, 0);
+  enabled = false;
+  await list.checkDataChange();
+  assert.equal(prompts, 1);
+  assert.equal(list.selection.rows()[0].isEnabled, true);
+});
+
+it("reviews a missing selected id even when the list has no revision field", async () => {
+  const list = page("list");
+  const row = { id: "a" };
+  list.params = signal({ pi: 1, ps: 10 });
+  await list.setPage(list.params(), { items: [row], totalCount: 1 });
+  list.selection.check([row], [row]);
+  let prompts = 0;
+  list.mutation = { pending: () => false, confirmRefresh: async () => { prompts++; return false; } };
+  list.loadPage = async () => ({ items: [], totalCount: 0 });
+  await list.checkDataChange();
+  await list.checkDataChange();
+  assert.equal(prompts, 1);
+  assert.equal(list.pageConflict.has(list.data()), true);
 });
 
 it("corrects the last page without discarding a selection whose revision still matches", async () => {

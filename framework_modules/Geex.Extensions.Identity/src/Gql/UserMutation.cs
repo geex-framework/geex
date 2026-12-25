@@ -1,5 +1,6 @@
 ﻿using System.Threading.Tasks;
 
+using Geex.Extensions.Authentication;
 using Geex.Extensions.Authentication.Core.Entities;
 using Geex.Extensions.Identity.Core.Entities;
 using Geex.Extensions.Identity.Requests;
@@ -24,7 +25,12 @@ namespace Geex.Extensions.Identity.Gql
         }
 
         private readonly IUnitOfWork _uow;
-        public UserMutation(IUnitOfWork uow) => this._uow = uow;
+        private readonly ICurrentUser _currentUser;
+        public UserMutation(IUnitOfWork uow, ICurrentUser currentUser)
+        {
+            this._uow = uow;
+            this._currentUser = currentUser;
+        }
         public async Task<bool> AssignRoles(AssignRoleRequest request) => await _uow.Request(request);
         public async Task<bool> AssignOrgs(AssignOrgRequest request) => await _uow.Request(request);
         public async Task<bool> ChangeOrganizationMembers(ChangeOrganizationMembersRequest request) => await _uow.Request(request);
@@ -32,7 +38,9 @@ namespace Geex.Extensions.Identity.Gql
         public async Task<IUser> EditUser(EditUserRequest request)
         {
             await _uow.RequireAssignmentPermissions(request.RoleIds.HasValue, request.Organizations.HasValue);
-            return await _uow.Request(request);
+            var user = _uow.FindVisibleUser(_currentUser, request.Id);
+            await user.EditAsync(request);
+            return user;
         }
 
         public async Task<IUser> CreateUser(CreateUserRequest request)

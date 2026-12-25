@@ -219,7 +219,7 @@ internal sealed class PaymentAttempts(IUnitOfWork caller)
         context.RequireDomainEventSuccess = true;
         if (!context.Session.IsInTransaction) context.Session.StartTransaction();
         var guard = Builders<T>.Filter.Eq(x => x.Id, entity.Id)
-            & Builders<T>.Filter.Eq(x => x.Revision, entity.Revision);
+            & RevisionFilter.For<T>(entity.Revision);
         var now = DateTimeOffset.UtcNow;
         if (now.ToUnixTimeMilliseconds() == entity.ModifiedOn.ToUnixTimeMilliseconds())
             now = now.AddMilliseconds(1);

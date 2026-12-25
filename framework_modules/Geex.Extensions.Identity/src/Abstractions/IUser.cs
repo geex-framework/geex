@@ -2,9 +2,12 @@
 using System.Collections.Generic;
 using System.Linq;
 using System.Security.Claims;
+using System.Threading;
+using System.Threading.Tasks;
 using Geex.Extensions.Authentication;
 using Geex.Extensions.BlobStorage;
 using Geex.Extensions.Identity.Core.Entities;
+using Geex.Extensions.Identity.Requests;
 using Geex.Storage;
 
 namespace Geex.Extensions.Identity
@@ -25,6 +28,7 @@ namespace Geex.Extensions.Identity
         List<string> RoleNames { get; }
         void AssignRoles(params IEnumerable<string> roles);
         void AssignOrgs(params IEnumerable<string> orgs);
+        Task EditAsync(EditUserRequest request, CancellationToken cancellationToken = default);
         UserLogin UpsertLogin(
             LoginProviderEnum provider,
             string loginProviderId,

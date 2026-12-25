@@ -60,10 +60,11 @@ public class ApprovalFlowMutation : MutationExtension<ApprovalFlowMutation>
         return true;
     }
 
-    public async Task<bool> FinishApprovalFlow(string id)
+    public async Task<bool> FinishApprovalFlow(string id, string revision)
     {
         var entity = RequireFlow(id);
         EnsureCreator(entity);
+        entity.RequireRevision(revision);
         await entity.Finish();
         return true;
     }

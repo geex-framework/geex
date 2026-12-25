@@ -4,6 +4,7 @@ export default {
   settingDefinition: {
     AppAppMenu: "Application menu",
     AppAppName: "Application name",
+    AuthenticationRequirePasswordLoginCaptcha: "Password login image captcha",
     ApprovalFlowsFlowSubmitConfig: "Approval submission",
     ApprovalFlowsTags: "Approval categories",
     BlobStorageModuleName: "File storage module name",

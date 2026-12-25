@@ -177,7 +177,7 @@ public sealed partial class ApprovalFlowLifecycleTests
 
     [Theory]
     [InlineData("saveApprovalFlowForm(id: $id, revision: \"old\", values: []) { id }")]
-    [InlineData("finishApprovalFlow(id: $id)")]
+    [InlineData("finishApprovalFlow(id: $id, revision: \"old\")")]
     [InlineData("editApprovalFlow(request: {id: $id, revision: \"old\", nodes: [], name: \"Review\", description: \"\"}) { id }")]
     public async Task Missing_flow_returns_a_stable_business_error(string action)
     {
@@ -187,6 +187,61 @@ public sealed partial class ApprovalFlowLifecycleTests
         var error = Assert.Single(body["errors"]!.AsArray())!;
         Assert.Equal("VALIDATION_ERROR", error["extensions"]!["code"]!.GetValue<string>());
         Assert.Equal("审批流程不存在或无权访问.", error["message"]!.GetValue<string>());
+    }
+
+    [Fact]
+    public async Task Finish_checks_revision_and_completed_nodes_without_blocking_automatic_finish()
+    {
+        var setup = await CreateFlow();
+        using var creator = UserClient(setup.Creator);
+        const string finish = """
+            mutation($id: String!, $revision: String!) { finishApprovalFlow(id: $id, revision: $revision) }
+            """;
+        var revision = await ReadFlowRevision(creator, setup.FlowId);
+        var incomplete = await Execute(creator, finish, new { id = setup.FlowId, revision }, HttpStatusCode.BadRequest);
+        Assert.Equal("全部有效节点通过后才能完成流程.", Assert.Single(incomplete["errors"]!.AsArray())!["message"]!.GetValue<string>());
+
+        var saved = await Execute(creator, """
+            mutation($id: String!, $revision: String!) {
+              saveApprovalFlowForm(id: $id, revision: $revision, values: []) { id }
+            }
+            """, new { id = setup.FlowId, revision });
+        Assert.Null(saved["errors"]);
+        var stale = await Execute(creator, finish, new { id = setup.FlowId, revision }, HttpStatusCode.Conflict);
+        Assert.Equal("Conflict", Assert.Single(stale["errors"]!.AsArray())!["extensions"]!["code"]!.GetValue<string>());
+
+        using (var scope = RootService.CreateScope())
+        {
+            var work = scope.ServiceProvider.GetRequiredService<IUnitOfWork>();
+            using var filters = work.DbContext.DisableAllDataFilters();
+            Assert.Equal(ApprovalFlowStatus.Processing, work.Query<ApprovalFlow>().Single(x => x.Id == setup.FlowId).Status);
+            var node = work.Query<ApprovalFlowNode>().Single(x => x.Id == setup.NodeId);
+            node.NodeStatus |= ApprovalFlowNodeStatus.Approved;
+            await work.SaveChanges();
+        }
+
+        var current = await ReadFlowRevision(creator, setup.FlowId);
+        var finished = await Execute(creator, finish, new { id = setup.FlowId, revision = current });
+        Assert.Null(finished["errors"]);
+        Assert.True(finished["data"]!["finishApprovalFlow"]!.GetValue<bool>());
+        using (var scope = RootService.CreateScope())
+        {
+            var work = scope.ServiceProvider.GetRequiredService<IUnitOfWork>();
+            using var filters = work.DbContext.DisableAllDataFilters();
+            Assert.Equal(ApprovalFlowStatus.Finished, work.Query<ApprovalFlow>().Single(x => x.Id == setup.FlowId).Status);
+        }
+
+        var automatic = await CreateFlow();
+        using var lastApprover = UserClient(automatic.Approver);
+        var approved = await Execute(lastApprover, ApproveNode, new
+        {
+            request = new { nodeId = automatic.NodeId, revision = await ReadFlowRevision(lastApprover, automatic.FlowId), message = "OK" }
+        });
+        Assert.Null(approved["errors"]);
+        using var read = RootService.CreateScope();
+        var db = read.ServiceProvider.GetRequiredService<IUnitOfWork>();
+        using var visible = db.DbContext.DisableAllDataFilters();
+        Assert.Equal(ApprovalFlowStatus.Finished, db.Query<ApprovalFlow>().Single(x => x.Id == automatic.FlowId).Status);
     }
 
     [Theory]

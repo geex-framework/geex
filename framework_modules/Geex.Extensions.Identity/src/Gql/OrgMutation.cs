@@ -1,8 +1,11 @@
 ﻿using System.Collections.Generic;
+using System.Linq;
 using System.Threading.Tasks;
 
 using Geex.Extensions.Authentication;
+using Geex.Extensions.Identity.Core.Entities;
 using Geex.Extensions.Identity.Requests;
+using Geex.Gql;
 using Geex.Gql.Types;
 
 using HotChocolate.Types;
@@ -32,7 +35,13 @@ namespace Geex.Extensions.Identity.Gql
             return await _uow.Request(request);
         }
 
-        public async Task<IOrg> UpdateOrg(UpdateOrgRequest request) => await _uow.Request(request);
+        public async Task<IOrg> UpdateOrg(UpdateOrgRequest request)
+        {
+            var org = await _uow.Query<Org>().OneAsync(request.Id);
+            if (org == null) throw new BusinessException(GeexExceptionType.NotFound);
+            org.UpdateOrg(request);
+            return org;
+        }
 
         public async Task<bool> MoveOrg(MoveOrgRequest request) => await _uow.Request(request);
 

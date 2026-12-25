@@ -17,18 +17,15 @@ namespace Geex.Extensions.Authentication.Core.Handlers
         private readonly IUnitOfWork _uow;
         private readonly GeexJwtSecurityTokenHandler _tokenHandler;
         private readonly UserTokenGenerateOptions _userTokenGenerateOptions;
-        private readonly AuthenticationModuleOptions _options;
 
         public AuthenticationHandler(
             IUnitOfWork uow,
             GeexJwtSecurityTokenHandler tokenHandler,
-            UserTokenGenerateOptions userTokenGenerateOptions,
-            AuthenticationModuleOptions options)
+            UserTokenGenerateOptions userTokenGenerateOptions)
         {
             _uow = uow;
             _tokenHandler = tokenHandler;
             _userTokenGenerateOptions = userTokenGenerateOptions;
-            _options = options;
         }
 
         public async Task<bool> Handle(ResetPasswordBySmsRequest request, CancellationToken cancellationToken)
@@ -47,7 +44,7 @@ namespace Geex.Extensions.Authentication.Core.Handlers
         public async Task<UserSession> Handle(AuthenticateRequest request, CancellationToken cancellationToken)
         {
             var identifier = request.UserIdentifier?.Trim() ?? string.Empty;
-            if (_options.RequirePasswordLoginCaptcha)
+            if (await AuthenticationSettings.IsPasswordLoginCaptchaRequiredAsync(_uow))
             {
                 await _uow.RequireCaptchaAsync(CaptchaPurpose.PasswordLogin, identifier, request.CaptchaKey, request.CaptchaCode, cancellationToken);
             }

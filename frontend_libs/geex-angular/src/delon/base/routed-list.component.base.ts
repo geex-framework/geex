@@ -110,10 +110,7 @@ export abstract class RoutedListComponent<
     const targets = selected.flatMap(row => row.id && "revision" in row && typeof row.revision === "string"
       ? [{ id: row.id, revision: row.revision }] : []);
     if (this.selection.isRejected(targets)) return;
-    if (targets.some(target => {
-      const fresh = seen.get(target.id);
-      return !fresh || !("revision" in fresh) || fresh.revision !== target.revision;
-    })) {
+    if (selected.some(row => !GeexListSelection.matches(row, seen.get(row.id)))) {
       this.selection.reject(targets);
       await this.rejectPage(rows);
       return;

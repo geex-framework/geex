@@ -27,7 +27,6 @@ public partial class AuditLog
         /// <inheritdoc />
         protected override void Configure(IObjectTypeDescriptor<AuditLog> descriptor)
         {
-            descriptor.ConfigEntity();
             descriptor.Field(x => x.OperatorId);
             descriptor.Field(x => x.OperationType);
             descriptor.Field(x => x.TraceId);

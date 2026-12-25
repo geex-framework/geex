@@ -32,7 +32,6 @@ public partial class BlobObject
         {
             descriptor.Implements<InterfaceType<IBlobObject>>();
             descriptor.BindFieldsImplicitly();
-            descriptor.ConfigEntity();
         }
     }
 }

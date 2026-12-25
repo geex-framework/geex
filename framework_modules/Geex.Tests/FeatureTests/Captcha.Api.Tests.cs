@@ -13,6 +13,7 @@ using Geex.Extensions.Requests.MultiTenant;
 using Geex.Extensions.Messaging;
 using Geex.Extensions.Messaging.Core.Sms;
 using Geex.Extensions.Requests.Accounting;
+using Geex.Extensions.Settings;
 using Geex.MultiTenant;
 using HotChocolate.Execution;
 using HotChocolate.Types;
@@ -183,9 +184,26 @@ public class CaptchaApiTests : TestsBase
     }
 
     [Fact]
+    public async Task PasswordLoginCaptchaIsOffByDefault()
+    {
+        using var client = AnonymousClient;
+        var (policy, _) = await client.PostGqlRequest("query { passwordLoginCaptchaRequired }");
+        policy["errors"].ShouldBeNull();
+        policy["data"]!["passwordLoginCaptchaRequired"]!.GetValue<bool>().ShouldBeFalse();
+
+        var uow = ScopedService.GetRequiredService<IUnitOfWork>();
+        var session = await uow.Request(new AuthenticateRequest
+        {
+            UserIdentifier = GeexConstants.SuperAdminName,
+            Password = GeexConstants.SuperAdminName.ToMd5(),
+        });
+        session.Token.ShouldNotBeNullOrEmpty();
+    }
+
+    [Fact]
     public async Task RequiredPasswordCaptchaCannotBeOmitted()
     {
-        using var required = RequirePasswordCaptcha();
+        await using var required = await RequirePasswordCaptcha();
         var uow = ScopedService.GetRequiredService<IUnitOfWork>();
         var error = await Should.ThrowAsync<BusinessException>(async () =>
             await uow.Request(new AuthenticateRequest
@@ -197,12 +215,43 @@ public class CaptchaApiTests : TestsBase
     }
 
     [Fact]
+    public async Task TenantPasswordCaptchaOverridesTheGlobalSetting()
+    {
+        var tenant = $"captcha_{Guid.NewGuid():N}";
+        var work = ScopedService.GetRequiredService<IUnitOfWork>();
+        work.Create(new CreateTenantRequest { Code = tenant, Name = tenant });
+        await work.SaveChanges();
+        await using var required = await RequirePasswordCaptcha(SettingScopeEnumeration.Tenant, tenant);
+
+        using var tenantClient = AnonymousClient;
+        tenantClient.DefaultRequestHeaders.Add("__tenant", tenant);
+        var (tenantPolicy, _) = await tenantClient.PostGqlRequest("query { passwordLoginCaptchaRequired }");
+        tenantPolicy["data"]!["passwordLoginCaptchaRequired"]!.GetValue<bool>().ShouldBeTrue();
+
+        using var hostClient = AnonymousClient;
+        var (hostPolicy, _) = await hostClient.PostGqlRequest("query { passwordLoginCaptchaRequired }");
+        hostPolicy["data"]!["passwordLoginCaptchaRequired"]!.GetValue<bool>().ShouldBeFalse();
+    }
+
+    [Fact]
+    public async Task PasswordLoginCaptchaSettingRejectsNonBooleanValues()
+    {
+        var work = ScopedService.GetRequiredService<IUnitOfWork>();
+        var error = await Should.ThrowAsync<BusinessException>(() => work.GetSettingService()!.SetAsync(
+            AuthenticationSettings.RequirePasswordLoginCaptcha, SettingScopeEnumeration.Global, null, "true"));
+        error.Message.ShouldContain("布尔值");
+    }
+
+    [Fact]
     public async Task PasswordLoginFailsClosedWhenTheHostRequiresCaptchaWithoutAVerifier()
     {
-        using var services = new ServiceCollection().BuildServiceProvider();
+        await using var required = await RequirePasswordCaptcha();
+        using var services = new ServiceCollection()
+            .AddSingleton(ScopedService.GetRequiredService<ISettingService>())
+            .BuildServiceProvider();
         using var uow = new Geex.Storage.GeexDbContext(services);
         var handler = ActivatorUtilities.CreateInstance<Geex.Extensions.Authentication.Core.Handlers.AuthenticationHandler>(
-            ScopedService, uow, new AuthenticationModuleOptions { RequirePasswordLoginCaptcha = true });
+            ScopedService, uow);
         var error = await Should.ThrowAsync<BusinessException>(() => handler.Handle(new AuthenticateRequest
         {
             UserIdentifier = GeexConstants.SuperAdminName,
@@ -401,7 +450,7 @@ public class CaptchaApiTests : TestsBase
     [Fact]
     public async Task GenerateImageCaptchaShouldWork()
     {
-        using var required = RequirePasswordCaptcha();
+        await using var required = await RequirePasswordCaptcha();
         using var client = AnonymousClient;
         var mutation = """
             mutation {
@@ -523,7 +572,7 @@ public class CaptchaApiTests : TestsBase
     [Fact]
     public async Task RegistrationVerifiesPhoneAndCodeThenReturnsALocalSession()
     {
-        using var required = RequirePasswordCaptcha();
+        await using var required = await RequirePasswordCaptcha();
         const string phone = "13900000107";
         using var client = AnonymousClient;
         var (key, code) = await SendSms(client, phone, CaptchaPurpose.Register);
@@ -587,11 +636,28 @@ public class CaptchaApiTests : TestsBase
         error["extensions"]!["code"]!.GetValue<string>().ShouldBe("VALIDATION_ERROR");
     }
 
-    private IDisposable RequirePasswordCaptcha()
+    private async Task<IAsyncDisposable> RequirePasswordCaptcha(
+        SettingScopeEnumeration? scope = null, string? scopedKey = null)
     {
-        var options = ScopedService.GetRequiredService<AuthenticationModuleOptions>();
-        var previous = options.RequirePasswordLoginCaptcha;
-        options.RequirePasswordLoginCaptcha = true;
-        return new Volo.Abp.DisposeAction(() => options.RequirePasswordLoginCaptcha = previous);
+        var settingScope = scope ?? SettingScopeEnumeration.Global;
+        await WritePasswordCaptcha(settingScope, scopedKey, true);
+        return new AsyncRestore(() => WritePasswordCaptcha(settingScope, scopedKey, false));
+    }
+
+    private async Task WritePasswordCaptcha(SettingScopeEnumeration scope, string? scopedKey, bool required)
+    {
+        using var writer = RootService.CreateScope();
+        var work = writer.ServiceProvider.GetRequiredService<IUnitOfWork>();
+        if (scope == SettingScopeEnumeration.Tenant)
+            writer.ServiceProvider.GetRequiredService<ICurrentTenant>().Change(scopedKey);
+        var definition = AuthenticationSettings.RequirePasswordLoginCaptcha;
+        var revision = await work.ReadOverrideRevision(definition, scope, scopedKey);
+        await work.GetSettingService()!.SetAsync(definition, scope, scopedKey, JsonValue.Create(required), revision);
+        await work.SaveChanges();
+    }
+
+    private sealed class AsyncRestore(Func<Task> restore) : IAsyncDisposable
+    {
+        public async ValueTask DisposeAsync() => await restore();
     }
 }

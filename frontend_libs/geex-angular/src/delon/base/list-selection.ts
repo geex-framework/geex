@@ -19,6 +19,14 @@ export class GeexListSelection<T extends { id?: string } = any> {
   private scope?: object;
   private readonly rejected = new Map<unknown, string>();
 
+  /** Compare server fields only. ST may add local checkbox state to a displayed row. */
+  static matches(row: object, latest: object | undefined): boolean {
+    if (!latest) return false;
+    if ("revision" in row || "revision" in latest)
+      return "revision" in row && typeof row.revision === "string" && "revision" in latest && row.revision === latest.revision;
+    return Object.entries(latest).every(([field, value]) => isEqual(Reflect.get(row, field), value));
+  }
+
   /** Rejected versions follow the selection across page and sort changes. */
   reject(targets: readonly { id: string; revision: string }[]): void {
     for (const target of targets) this.rejected.set(target.id, target.revision);
@@ -165,11 +173,7 @@ export class GeexListSelection<T extends { id?: string } = any> {
       if (loadedPage == null) {
         // A bulk fetch discovers other pages. It cannot replace the snapshot the operator saw.
         const reviewed = [...data, ...this.rows()];
-        const changed = reviewed.some(row => {
-          if (!("revision" in row)) return false;
-          const latest = result.get(this.key(row));
-          return !latest || !("revision" in latest) || latest.revision !== row.revision;
-        });
+        const changed = reviewed.some(row => !GeexListSelection.matches(row, result.get(this.key(row))));
         if (changed && this.onChanged) {
           await this.onChanged();
           return;

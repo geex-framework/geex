@@ -87,6 +87,7 @@
               </nz-input-group>
             </div>
 
+            @if (imageCaptcha.required()) {
             <div class="form-group">
               <label class="input-label">{{ I18N.Authentication.fields.captcha }}</label>
               <div class="captcha-row">
@@ -120,6 +121,7 @@
                 </button>
               </div>
             </div>
+            }
 
             <!-- 选项行 -->
             <div class="form-options">
@@ -141,7 +143,7 @@
                     [nzLoading]="submitting()"
                     nzSize="large"
                     class="auth-button"
-                    [disabled]="submitting() || !loginForm.form.valid || !imageCaptcha.key()">
+                    [disabled]="submitting() || !loginForm.form.valid || !imageCaptcha.canSubmit(form.controls.captcha.value)">
               <span class="button-content">
                 <i nz-icon
                    style="display: inline-block;"
