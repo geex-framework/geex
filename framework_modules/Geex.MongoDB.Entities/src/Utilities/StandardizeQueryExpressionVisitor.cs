@@ -84,29 +84,17 @@ public class StandardizeQueryExpressionVisitor : ExpressionVisitor
                     var fallback = node.Arguments.Count == 2 ? predicate! : Visit(node.Arguments[2]);
                     return Expression.Call(typeof(Queryable), node.Method.Name, types, window, fallback);
 
-                case "Sum":
-                case "Min":
-                case "Max":
-                case "Average":
-                    if (predicate != null)
+                case Q.Sum:
+                case Q.Min:
+                case Q.Max:
+                case Q.Average:
+                    if (predicate is UnaryExpression { NodeType: ExpressionType.Quote, Operand: LambdaExpression selector })
                     {
-                        var funcArgs = predicate.Type.GetGenericArguments()[0];
-                        var selectArgs = funcArgs.GetGenericArguments();
-                        var entityType = selectArgs[0];
-                        var resultType = selectArgs[1];
-                        var selectCall = Expression.Call(
-                            typeof(Queryable),
-                            "Select",
-                            new Type[] { entityType, resultType },
-                            source,
-                            predicate
-                        );
-                        return Expression.Call(
-                            typeof(Queryable),
-                            node.Method.Name,
-                            new Type[] {  },
-                            selectCall
-                        );
+                        var projection = Expression.Call(typeof(Queryable), Q.Select,
+                            [selector.Parameters[0].Type, selector.ReturnType], source, predicate);
+                        // Min/Max remain generic after projection. Sum/Average bind a numeric overload.
+                        Type[] arguments = node.Method.Name is Q.Min or Q.Max ? [selector.ReturnType] : [];
+                        return Expression.Call(typeof(Queryable), node.Method.Name, arguments, projection);
                     }
                     break;
             }

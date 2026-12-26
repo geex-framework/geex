@@ -17,6 +17,7 @@ description: 开发或排查 Geex .NET 业务模块/宿主装配/领域实体/Me
 
 - 对实现 `IApproveEntity` 和 `IRevisioned` 的实体, 服务端将用户审阅的 `RevisionTarget` 集合交给 `work.SubmitAsync<T>`/`ApproveAsync<T>`/`UnSubmitAsync<T>`/`UnApproveAsync<T>`. 在入口核对该动作的权限, 在所属工作单元提交. GraphQL 使用 `IHasApproveMutation<T>` 并逐字段授权.
 - 当直审受关联流程或其他业务状态约束时, 在模块注册 `IDirectApprovalRule<T>`. 在 `Validate(work, action, entities)` 只读核对整批记录. 用第二行被拒的批次验证首行状态和领域事件均未改变.
+- 若接口和具体类均可直审, 则按业务适用范围选择一个契约注册每条规则. 交叉验证两种入口均执行具体类/基类/接口上适用的规则. 核对每个注册项收到一次匹配批次, 再按记录的具体类型检查直审事件.
 - 当业务操作需要独立验证码时, 在模块用 `services.AddCaptchaPurpose(CaptchaPurpose.FromValue("ConfirmOrder"), CaptchaProvider.Sms)` 声明用途. 在已授权入口从当前记录推导验证目标及投递手机号, 使用 `work.SendCaptchaAsync` 签发. 图片用途指定 `CaptchaProvider.Image` 并省略手机号.
 - 当用户提交业务请求时, 服务端应重新推导同一目标, 在变更前通过 `work.RequireCaptchaAsync` 一次性核销. 验证跨用途/租户/目标及重放失败. 匿名 `generateCaptcha` 用于内置认证场景.
 

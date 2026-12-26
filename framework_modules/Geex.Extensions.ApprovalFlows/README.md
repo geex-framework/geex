@@ -159,7 +159,11 @@ await work.SubmitAsync<Order>(targets, request.Remark, cancellationToken);
 
 审批/撤回/反审批分别用 `ApproveAsync<Order>`/`UnSubmitAsync<Order>`/`UnApproveAsync<Order>`. 旧版直审 Request 和直接调用 Mutation 的代码迁到这四个入口. 若存在独立的节点审批流程, 则仍从流程的活动节点办理.
 
-将 Mutation 的 `ValidateDirectApproval` 迁入 `IDirectApprovalRule<Order>`, 在业务模块注册 `context.Services.AddScoped<IDirectApprovalRule<Order>, OrderApprovalRule>()`. 两种入口都先用 `LoadReviewed` 校验可见范围和版本, 再按注册顺序执行 `Validate(IUnitOfWork work, DirectApprovalAction action, IReadOnlyList<Order> entities)` 并逐项校验状态. 规则只读检查整批记录, 发现冲突时抛出业务异常. 全部通过后才修改状态和备注, 每个去重后的目标产生一个领域事件.
+将 Mutation 的 `ValidateDirectApproval` 迁入 `IDirectApprovalRule<Order>`, 在业务模块注册 `context.Services.AddScoped<IDirectApprovalRule<Order>, OrderApprovalRule>()`. 两种入口都先用 `LoadReviewed` 校验可见范围和版本, 再对每种匹配的契约按注册顺序执行 `Validate(IUnitOfWork work, DirectApprovalAction action, IReadOnlyList<Order> entities)` 并逐项校验状态. 规则只读检查整批记录, 发现冲突时抛出业务异常. 全部通过后才修改状态和备注, 每个去重后的目标产生一个领域事件.
+
+例如 `Order` 实现了同时继承 `IApproveEntity` 和 `IRevisioned` 的 `IOrder`. 无论调用 `SubmitAsync<IOrder>` 还是 `SubmitAsync<Order>`, 都会执行注册在 `Order`/符合直审约束的基类/`IOrder` 上的规则. 同一规则只需注册在适用的契约上. 同一次调用中, 每个注册项收到一次与该契约匹配的完整批次. 共享规则放在公共契约上, 独有规则放在具体类上. 规则之间不依赖跨类型的执行顺序.
+
+直审事件以每条记录的具体运行时类型为泛型参数. 通过接口上报 `Order` 的订阅方使用 `EntitySubmittedEvent<Order>`. 升级时检查原来按接口订阅的处理器. 这项约定仅适用于工作单元直审及其 GraphQL 入口.
 
 客户端读取 `approveStatus`/`submittable`/`revision`. 将四项操作的 `ids` 替换为 `targets: [RevisionTargetInput!]!`, 每项包含 `id` 和 `revision`. 上报后重新查询再审批. 撤回后即使再次上报到同一状态, 原审批确认也已失效. 从实际宿主 Schema 重新生成客户端.
 

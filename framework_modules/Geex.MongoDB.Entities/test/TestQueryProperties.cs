@@ -1,5 +1,6 @@
 using System;
 using System.Linq;
+using System.Linq.Expressions;
 using System.Threading.Tasks;
 
 using Geex;
@@ -7,6 +8,7 @@ using Microsoft.VisualStudio.TestTools.UnitTesting;
 using MongoDB.Bson.Serialization;
 using MongoDB.Bson.Serialization.Attributes;
 using MongoDB.Driver;
+using MongoDB.Entities.Utilities;
 using Shouldly;
 
 namespace MongoDB.Entities.Tests;
@@ -78,6 +80,47 @@ public class TestQueryProperties
         result.Ready.ShouldBeTrue();
         result.Remaining.ShouldBe(2);
         result.Orderable.ShouldBe(2);
+    }
+
+    [TestMethod]
+    [DataRow(false)]
+    [DataRow(true)]
+    public void SelectorAggregatesMatchProjectedValues(bool noTracking)
+    {
+        using var db = new DbContext();
+        var rows = db.Query<IInventory>();
+        var query = noTracking ? rows.AsNoTracking() : rows;
+        var projected = query.Select(x => x.Remaining);
+        projected.Min().ShouldBe(0);
+        projected.Max().ShouldBe(9);
+        query.Min(x => x.Remaining).ShouldBe(projected.Min());
+        query.Max(x => x.Remaining).ShouldBe(projected.Max());
+        query.Min(x => x.Stock).ShouldBe(2);
+        query.Max(x => x.Stock).ShouldBe(9);
+        query.Sum(x => x.Remaining).ShouldBe(13);
+        query.Average(x => x.Remaining).ShouldBe(3.25);
+    }
+
+    [TestMethod]
+    public void StandardizationKeepsMinAndMaxComparersIntact()
+    {
+        var values = new[] { "b", "A" }.AsQueryable();
+        Expression<Func<string>> min = () => values.Min(StringComparer.OrdinalIgnoreCase);
+        Expression<Func<string>> max = () => values.Max(StringComparer.OrdinalIgnoreCase);
+        var visitor = new StandardizeQueryExpressionVisitor();
+        visitor.Visit(min).ShouldBeSameAs(min);
+        visitor.Visit(max).ShouldBeSameAs(max);
+    }
+
+    [TestMethod]
+    public void MinAndMaxPreserveNullableAndNonNumericSelectorTypes()
+    {
+        using var db = new DbContext();
+        var rows = db.Query<Inventory>().AsNoTracking();
+        rows.Min(x => x.Limit).ShouldBe(1);
+        rows.Max(x => x.Limit).ShouldBe(1);
+        rows.Min(x => x.Alias).ShouldBe("a");
+        rows.Max(x => x.Alias).ShouldBe("d");
     }
 
     [TestMethod]

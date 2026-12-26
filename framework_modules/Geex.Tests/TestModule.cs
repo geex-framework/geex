@@ -55,7 +55,8 @@ public class TestModule : GeexEntryModule<TestModule>
         context.Services.AddSingleton<IRequestExecutorBuilder>((sp) => builder);
         context.Services.AddSingleton<ISchema>((sp) => builder.BuildSchemaAsync().GetAwaiter().GetResult());
         context.Services.AddJob<TestStatefulCronJob>("* * * * * *");
-        context.Services.AddScoped<IDirectApprovalRule<FlowSubmitTestEntity>, FlowSubmitGateTests.DirectRule>();
+        context.Services.AddScoped<IDirectApprovalRule<FlowSubmitTestEntity>, FlowSubmitGateTests.DirectRule<FlowSubmitTestEntity>>();
+        context.Services.AddScoped<IDirectApprovalRule<IFlowSubmitTestEntity>, FlowSubmitGateTests.DirectRule<IFlowSubmitTestEntity>>();
         context.Services.AddScoped<ILoginProvider, TestLoginProvider>();
         context.Services.AddCaptchaPurpose(TestPurposes.ConfirmOrder, CaptchaProvider.Sms);
         context.Services.AddCaptchaPurpose(TestPurposes.CancelOrder, CaptchaProvider.Sms);

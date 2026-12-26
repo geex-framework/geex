@@ -1,5 +1,7 @@
 using System;
+using System.Collections.Concurrent;
 using System.Collections.Generic;
+using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 using Microsoft.Extensions.DependencyInjection;
@@ -7,7 +9,7 @@ using MongoDB.Entities;
 
 namespace Geex.Extensions.ApprovalFlows;
 
-/// <summary>Validate the entire selection without changing tracked state or raising events.</summary>
+/// <summary>Validate all selected entities assignable to T once per registration, without mutating them or raising events.</summary>
 public interface IDirectApprovalRule<T> where T : class, IApproveEntity, IRevisioned
 {
     void Validate(IUnitOfWork work, DirectApprovalAction action, IReadOnlyList<T> entities);
@@ -38,8 +40,10 @@ public static class DirectApprovalExtensions
     {
         cancellationToken.ThrowIfCancellationRequested();
         var entities = work.LoadReviewed<T>(targets);
-        foreach (var rule in work.ServiceProvider.GetServices<IDirectApprovalRule<T>>())
-            rule.Validate(work, action, entities);
+        // The query contract can be an interface. Shared rules must see one batch across all implementations.
+        var entityTypes = entities.Select(entity => entity.GetType()).Distinct();
+        foreach (var contract in entityTypes.SelectMany(RuleContracts).Distinct())
+            For(contract).Validate(work, action, entities);
         foreach (var entity in entities) entity.ValidateTransition(action);
 
         // Keep cancellation and selection failures ahead of the first domain event.
@@ -47,15 +51,51 @@ public static class DirectApprovalExtensions
         foreach (var entity in entities)
         {
             if (entity.DbContext == null) work.Attach(entity);
-            await (action switch
+            await For(entity.GetType()).Apply(entity, action, remark);
+        }
+        return true;
+    }
+
+    private static IEnumerable<Type> RuleContracts(Type type)
+    {
+        for (var current = type; current != null && IsContract(current); current = current.BaseType)
+            yield return current;
+        foreach (var contract in type.GetInterfaces().Where(IsContract))
+            yield return contract;
+
+        static bool IsContract(Type candidate) =>
+            typeof(IApproveEntity).IsAssignableFrom(candidate) && typeof(IRevisioned).IsAssignableFrom(candidate);
+    }
+
+    // Cache only stateless dispatchers. Rules belong to the calling unit of work's scope.
+    private static readonly ConcurrentDictionary<Type, IDispatcher> Dispatchers = new();
+
+    private static IDispatcher For(Type type) => Dispatchers.GetOrAdd(type, static t =>
+        (IDispatcher)Activator.CreateInstance(typeof(Dispatcher<>).MakeGenericType(t))!);
+
+    private interface IDispatcher
+    {
+        void Validate(IUnitOfWork work, DirectApprovalAction action, IReadOnlyList<IApproveEntity> selection);
+        Task Apply(IApproveEntity entity, DirectApprovalAction action, string? remark);
+    }
+
+    private sealed class Dispatcher<T> : IDispatcher where T : class, IApproveEntity, IRevisioned
+    {
+        public void Validate(IUnitOfWork work, DirectApprovalAction action, IReadOnlyList<IApproveEntity> selection)
+        {
+            var batch = selection as IReadOnlyList<T>;
+            foreach (var rule in work.ServiceProvider.GetServices<IDirectApprovalRule<T>>())
+                rule.Validate(work, action, batch ??= selection.OfType<T>().ToArray());
+        }
+
+        public Task Apply(IApproveEntity entity, DirectApprovalAction action, string? remark) =>
+            action switch
             {
                 DirectApprovalAction.Submit => entity.Submit<T>(remark),
                 DirectApprovalAction.Approve => entity.Approve<T>(remark),
                 DirectApprovalAction.UnSubmit => entity.UnSubmit<T>(remark),
                 DirectApprovalAction.UnApprove => entity.UnApprove<T>(remark),
                 _ => throw new ArgumentOutOfRangeException(nameof(action))
-            });
-        }
-        return true;
+            };
     }
 }

@@ -64,6 +64,8 @@ The [source generator](../Geex.Analyzer/src/SourceGenerator/QueryPropertyGenerat
 
 The [query provider](src/InnerQuery/QueryPropertyExpander.cs) resolves the concrete getter for interface queries. An existing BSON mapping takes precedence. Otherwise the provider substitutes the getter expression before translating to MongoDB. Stored field sorts can use ordinary sort keys. Calculated keys are evaluated over the matching documents before paging. Ordinary CLR reads still run the getter.
 
+For a non-empty inventory query, `rows.Min(x => x.Remaining)` and `rows.Max(x => x.Remaining)` use the same projection as `rows.Select(x => x.Remaining).Min()` and `.Max()`. Both tracked and no-tracking queries accept a stored field or a translatable getter. Keep the selector on the query so it can run before materialization. The selector's result type determines the aggregate overload, including nullable and string results.
+
 An unsupported unmapped property or a recursive dependency fails the database query. Keep service calls, navigation reads and arbitrary methods out of database predicates. For a bounded GraphQL list, see [explicit PostFilter](../../docs/GraphQL列表筛选.md#显式使用-postfilter). See [query examples and regression tests](test/TestQueryProperties.cs).
 
 ### Query diagnostics
