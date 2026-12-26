@@ -10,7 +10,7 @@
         <ProjectReference Include="..\..\Geex.Extensions.BlobStorage\src\Geex.Extensions.BlobStorage.csproj" />
         <ProjectReference Include="..\..\Geex.Extensions.Settings\src\Geex.Extensions.Settings.csproj" />
         <ProjectReference Include="..\..\Geex.Abstractions\src\Geex.Abstractions.csproj" />
-        <PackageReference Include="Geex.Analyzer" Version="*" />
+        <ProjectReference Include="../../Geex.Analyzer/src/Geex.Analyzer.csproj" OutputItemType="Analyzer" ReferenceOutputAssembly="false" PrivateAssets="all" />
         <PackageReference Include="OpenIddict.AspNetCore" Version="5.8.0" />
         <PackageReference Include="OpenIddict.MongoDb" Version="5.8.0" />
         <PackageReference Include="System.IdentityModel.Tokens.Jwt" Version="8.11.0" />
