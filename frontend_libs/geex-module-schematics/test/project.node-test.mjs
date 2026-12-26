@@ -377,6 +377,44 @@ test("migration uses renamed modules, keeps UI review manual and ignores unrelat
   assert.match(report.find(x => x.relative.includes("local/")).reason, /unknown/);
 });
 
+test("migration reports retired UI independently of fingerprints and keeps the entire selection", t => {
+  const { put, file, check, generated } = migrationFixture(t);
+  const pages = [
+    "src/app/modules/authentication/pages/lock.page.ts",
+    "src/app/features/auth/pages/register-result.page.ts",
+    "src/app/features/auth/pages/lock.page.ts",
+    "src/app/plugins/account/pages/register-result.page.ts",
+    "src/app/shared/resolvers/init-layout.resolver.ts",
+  ];
+  put(".geex/modules.json", JSON.stringify({ modules: { account: { template: "authentication", path: "src/app/plugins/account" } } }));
+  const customized = "// project change\nexport class LockPage {}";
+  for (const page of pages) put(page, customized);
+  put("src/app/features/orders/pages/lock.page.ts", customized);
+  put(tenantSource, oldTenant);
+  for (const args of [[], ["--write", "--remove-obsolete"]]) {
+    const result = check(...args);
+    const reports = result.checks.filter(x => x.id === "migration.obsolete");
+    assert.equal(result.code, 1);
+    assert.equal(reports.length, pages.length + 1);
+    for (const page of pages) {
+      assert.ok(reports.some(item => item.message.includes(page) && /manual/.test(item.message)));
+      assert.equal(fs.readFileSync(file(page), "utf8"), customized);
+    }
+    assert.equal(fs.readFileSync(file(tenantSource), "utf8"), oldTenant);
+    assert.equal(fs.readFileSync(file(generated), "utf8"), "stale");
+  }
+});
+
+test("migration recognizes pre-manifest Platform pages and excludes clients with current documents", t => {
+  const { admin, save } = fixture(t);
+  const put = (relative, text) => save(path.join(admin, relative), text);
+  const page = "src/app/features/auth/pages/lock.page.ts";
+  put(page, "// migrated project");
+  put(blobSource, "mutation Remove($ids: [ID!]!) { deleteBlobObject(ids: $ids) }");
+  put(blobSource + ".ts", "// regenerated");
+  assert.deepEqual(obsoleteFiles(admin).map(x => x.relative), [page]);
+});
+
 test("migration checks aliases and the original generated client as a pair", t => {
   const { put, file, check } = migrationFixture(t);
   put(tenantSource, oldTenant);

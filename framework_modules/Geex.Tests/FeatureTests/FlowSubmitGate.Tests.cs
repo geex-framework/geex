@@ -12,7 +12,9 @@ using MongoDB.Entities;
 
 namespace Geex.Tests.FeatureTests;
 
-public class FlowSubmitTestEntity : Entity<FlowSubmitTestEntity>, IApproveEntity, IRevisioned, ITenantFilteredEntity, IOrgFilteredEntity
+public interface IFlowSubmitTestEntity : IApproveEntity, IRevisioned;
+
+public class FlowSubmitTestEntity : Entity<FlowSubmitTestEntity>, IFlowSubmitTestEntity, ITenantFilteredEntity, IOrgFilteredEntity
 {
     public string Revision { get; set; } = "";
     public ApproveStatus ApproveStatus { get; set; }
@@ -26,20 +28,70 @@ public class FlowSubmitTestEntity : Entity<FlowSubmitTestEntity>, IApproveEntity
 [Collection(nameof(TestsCollection))]
 public class FlowSubmitGateTests(TestApplicationFactory factory) : TestsBase(factory)
 {
-    public sealed class DirectRule : IDirectApprovalRule<FlowSubmitTestEntity>
+    public sealed class DirectRule<T> : IDirectApprovalRule<T> where T : class, IFlowSubmitTestEntity
     {
         public bool Blocked { get; set; }
         public List<(DirectApprovalAction Action, int Count)> ReviewedBatches { get; } = [];
 
-        public void Validate(IUnitOfWork work, DirectApprovalAction action, IReadOnlyList<FlowSubmitTestEntity> entities)
+        public void Validate(IUnitOfWork work, DirectApprovalAction action, IReadOnlyList<T> entities)
         {
             ReviewedBatches.Add((action, entities.Count));
             if (Blocked) throw new BusinessException(GeexExceptionType.ValidationFailed, message: "请通过关联流程办理.");
         }
     }
 
-    private static DirectRule Rule(IUnitOfWork work) =>
-        (DirectRule)work.ServiceProvider.GetRequiredService<IDirectApprovalRule<FlowSubmitTestEntity>>();
+    private static DirectRule<FlowSubmitTestEntity> Rule(IUnitOfWork work) =>
+        (DirectRule<FlowSubmitTestEntity>)work.ServiceProvider.GetRequiredService<IDirectApprovalRule<FlowSubmitTestEntity>>();
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task DirectApprovalHonorsRulesOnBothSidesOfTheMapping(bool useInterface)
+    {
+        var first = await Seed();
+        var second = await Seed();
+        var targets = Reviewed(first, second, first);
+        using var scope = CreateScope();
+        var work = scope.ServiceProvider.GetRequiredService<IUnitOfWork>();
+        var onClass = Rule(work);
+        var onInterface = (DirectRule<IFlowSubmitTestEntity>)work.ServiceProvider
+            .GetRequiredService<IDirectApprovalRule<IFlowSubmitTestEntity>>();
+        onClass.Blocked = useInterface;
+        onInterface.Blocked = !useInterface;
+        await Assert.ThrowsAsync<BusinessException>(() => useInterface
+            ? work.SubmitAsync<IFlowSubmitTestEntity>(targets)
+            : work.SubmitAsync<FlowSubmitTestEntity>(targets));
+        Assert.Equal((DirectApprovalAction.Submit, 2), Assert.Single(
+            useInterface ? onClass.ReviewedBatches : onInterface.ReviewedBatches));
+        Assert.Empty(work.DbContext.DomainEvents);
+        await work.SaveChanges();
+        var rows = DB.Collection<FlowSubmitTestEntity>().Find(x => x.Id == first || x.Id == second).ToList();
+        Assert.Equal(2, rows.Count);
+        Assert.All(rows, x => Assert.Equal(ApproveStatus.Default, x.ApproveStatus));
+    }
+
+    [Fact]
+    public async Task InterfaceActionsUseConcreteEventsAndValidateEachContractOncePerBatch()
+    {
+        var targets = Reviewed(await Seed(), await Seed());
+        using var scope = CreateScope();
+        var work = scope.ServiceProvider.GetRequiredService<IUnitOfWork>();
+        await work.SubmitAsync<IFlowSubmitTestEntity>(targets);
+        await work.UnSubmitAsync<IFlowSubmitTestEntity>(targets);
+        await work.SubmitAsync<IFlowSubmitTestEntity>(targets);
+        await work.ApproveAsync<IFlowSubmitTestEntity>(targets);
+        await work.UnApproveAsync<IFlowSubmitTestEntity>(targets);
+        var events = work.DbContext.DomainEvents;
+        Assert.Equal(4, events.OfType<EntitySubmittedEvent<FlowSubmitTestEntity>>().Count());
+        Assert.Equal(2, events.OfType<EntityUnSubmittedEvent<FlowSubmitTestEntity>>().Count());
+        Assert.Equal(2, events.OfType<EntityApprovedEvent<FlowSubmitTestEntity>>().Count());
+        Assert.Equal(2, events.OfType<EntityUnApprovedEvent<FlowSubmitTestEntity>>().Count());
+        var expected = new[] { (DirectApprovalAction.Submit, 2), (DirectApprovalAction.UnSubmit, 2),
+            (DirectApprovalAction.Submit, 2), (DirectApprovalAction.Approve, 2), (DirectApprovalAction.UnApprove, 2) };
+        Assert.Equal(expected, Rule(work).ReviewedBatches);
+        Assert.Equal(expected, ((DirectRule<IFlowSubmitTestEntity>)work.ServiceProvider
+            .GetRequiredService<IDirectApprovalRule<IFlowSubmitTestEntity>>()).ReviewedBatches);
+    }
 
     [Fact]
     public async Task RejectedOrCancelledSelectionMakesNoChanges()

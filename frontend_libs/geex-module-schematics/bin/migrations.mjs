@@ -19,6 +19,7 @@ function knownPaths(admin) {
     const [template, ...suffix] = source.split("/");
     const roots = template === "shared" ? ["src/app/shared"] : [
       "src/app/modules/" + template,
+      ...(template === "authentication" ? ["src/app/features/auth"] : []),
       ...Object.values(modules ?? {}).filter(x => x?.template === template && typeof x.path === "string").map(x => x.path),
     ];
     for (const root of roots) {
@@ -123,9 +124,12 @@ export function obsoleteFiles(admin) {
     if (!incompatible && (!entry || entry.source === "shared/graphql/mutations.gql")) continue;
     const hash = digest(document?.text ?? fs.readFileSync(file, "utf8"));
     const original = entry?.hashes.includes(hash);
-    if (!original && !incompatible) continue;
+    // Retired UI paths require manual review even after customization. A current
+    // document or a regenerated client may legitimately reuse a GraphQL path.
+    const retiredUi = entry && !/\.gql(?:\.ts)?$/.test(entry.source);
+    if (!retiredUi && !original && !incompatible) continue;
     const hint = incompatible || guidance(entry.source);
-    const reason = !original ? "customized or unknown source" : !/\.gql(\.ts)?$/.test(file) ? "review UI manually" : "";
+    const reason = retiredUi ? "review UI manually" : original ? "" : "customized or unknown source";
     candidates.set(file, { file, hash, hint, reason });
   }
   for (const file of files) {
