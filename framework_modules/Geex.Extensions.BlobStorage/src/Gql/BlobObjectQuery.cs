@@ -1,8 +1,10 @@
 using System.Linq;
 using System.Threading.Tasks;
+using Geex.Extensions.BlobStorage.Core.Entities;
 using Geex.Gql.Types;
 using Geex.Requests;
 using HotChocolate.Types;
+using MongoDB.Driver;
 
 namespace Geex.Extensions.BlobStorage.Gql
 {
@@ -24,6 +26,8 @@ namespace Geex.Extensions.BlobStorage.Gql
                 x.Field(y => y.FileName);
             })
             ;
+            descriptor.Field(x => x.RecycledBlobObjects())
+                .UseOffsetPaging<InterfaceType<IBlobObject>>();
             base.Configure(descriptor);
         }
         private readonly IUnitOfWork _uow;
@@ -43,6 +47,18 @@ namespace Geex.Extensions.BlobStorage.Gql
         {
             var result = await _uow.Request(new QueryRequest<IBlobObject>());
             return result;
+        }
+
+        /// <summary>
+        /// 回收站：已软删除（RecycledOn 非空）的文件。常规 blobObjects 查询已排除回收站，此处驱动级直查。
+        /// </summary>
+        public IQueryable<IBlobObject> RecycledBlobObjects()
+        {
+            var list = _uow.DbContext.Collection<BlobObject>()
+                .Find(x => x.RecycledOn != null)
+                .ToList()
+                .OrderByDescending(x => x.RecycledOn);
+            return list.Cast<IBlobObject>().AsQueryable();
         }
 
     }

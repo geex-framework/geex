@@ -1,16 +1,25 @@
+using System;
+using System.Collections.Generic;
+using System.Linq;
 using System.Threading.Tasks;
+using Geex.Extensions.Authentication;
+using Geex.Extensions.BlobStorage.Core.Entities;
 using Geex.Extensions.BlobStorage.Requests;
 using Geex.Gql.Types;
+using Geex.Requests;
+using MongoDB.Driver;
 
 namespace Geex.Extensions.BlobStorage.Gql
 {
     public sealed class BlobObjectMutation : MutationExtension<BlobObjectMutation>
     {
         private readonly IUnitOfWork _uow;
+        private readonly ICurrentUser _currentUser;
 
-        public BlobObjectMutation(IUnitOfWork uow)
+        public BlobObjectMutation(IUnitOfWork uow, ICurrentUser currentUser)
         {
             this._uow = uow;
+            this._currentUser = currentUser;
         }
 
         /// <summary>
@@ -28,7 +37,52 @@ namespace Geex.Extensions.BlobStorage.Gql
         public async Task<bool> DeleteBlobObject(
             DeleteBlobObjectRequest request)
         {
+            // GraphQL 硬删除入口强制引用扫描（由宿主应用注册的围栏执行，如 PIMS 的 BlobReferenceGuardFence）；
+            // 客户端传入值不生效。业务内部清理（换附件删除旧文件等）走 IUnitOfWork.Request，不受此约束。
+            request.CheckReferences = true;
             await _uow.Request(request);
+            return true;
+        }
+
+        /// <summary>
+        /// 移入回收站（软删除）：常规查询与下载立即不可见，可恢复；彻底删除走 PurgeRecycledBlobObjects。
+        /// </summary>
+        public async Task<bool> RecycleBlobObjects(List<string> ids)
+        {
+            var now = DateTimeOffset.UtcNow;
+            await _uow.DbContext.Collection<BlobObject>().UpdateManyAsync(
+                x => ids.Contains(x.Id) && x.Recycled != true,
+                Builders<BlobObject>.Update.Set(x => x.Recycled, true).Set(x => x.RecycledOn, now).Set(x => x.RecycledBy, _currentUser.UserId));
+            return true;
+        }
+
+        /// <summary>
+        /// 从回收站恢复：文件重新对常规查询与下载可见。
+        /// </summary>
+        public async Task<bool> RestoreRecycledBlobObjects(List<string> ids)
+        {
+            await _uow.DbContext.Collection<BlobObject>().UpdateManyAsync(
+                x => ids.Contains(x.Id) && x.Recycled == true,
+                Builders<BlobObject>.Update.Set(x => x.Recycled, (bool?)null).Set(x => x.RecycledOn, (DateTimeOffset?)null).Set(x => x.RecycledBy, (string?)null));
+            return true;
+        }
+
+        /// <summary>
+        /// 彻底删除回收站中的文件（物理删除并清理存储）；置 CheckReferences 由宿主应用引用扫描围栏兜底拦截仍被引用的文件。
+        /// </summary>
+        public async Task<bool> PurgeRecycledBlobObjects(List<string> ids)
+        {
+            var recycled = _uow.DbContext.Collection<BlobObject>()
+                .Find(x => ids.Contains(x.Id) && x.Recycled == true).ToList();
+            if (recycled.Any())
+            {
+                await _uow.Request(new DeleteBlobObjectRequest
+                {
+                    Ids = recycled.Select(x => x.Id).ToList(),
+                    StorageType = BlobStorageType.Db,
+                    CheckReferences = true,
+                });
+            }
             return true;
         }
     }

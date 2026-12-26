@@ -98,6 +98,18 @@ namespace Geex.Extensions.BlobStorage.Core.Entities
         [HotChocolate.GraphQLIgnore]
         public bool? UploadPending { get; private set; }
 
+        /// <summary>回收站标记（查询口径）：非 null/true 表示已软删除。用 != true 匹配存量缺失文档（同 UploadPending 口径）。</summary>
+        [HotChocolate.GraphQLIgnore]
+        public bool? Recycled { get; set; }
+
+        /// <summary>回收站标记：非空表示已软删除。常规查询与下载均不可见，可恢复；彻底删除由 PurgeRecycledBlobObjects 执行。</summary>
+        [HotChocolate.GraphQLIgnore]
+        public DateTimeOffset? RecycledOn { get; set; }
+
+        /// <summary>移入回收站的操作人标识。</summary>
+        [HotChocolate.GraphQLIgnore]
+        public string? RecycledBy { get; set; }
+
         /// <summary>
         /// Calculates appropriate buffer size based on file size
         /// </summary>
