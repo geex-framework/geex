@@ -59,6 +59,13 @@ namespace Geex.Extensions.Identity
         OrgTypeEnum OrgType { get; set; }
 
         /// <summary>
+        ///     是否已归档。口径：业务侧约定的"封存"标记（如学校场景毕业届的组织节点），
+        ///     框架不改变任何默认查询行为——是否排除归档节点由调用方在查询时显式过滤；
+        ///     归档节点的历史数据（单据快照、归属引用）保持原样可查。
+        /// </summary>
+        bool IsArchived { get; set; }
+
+        /// <summary>
         ///     所有父组织
         /// </summary>
         IQueryable<IOrg> AllParentOrgs { get; }
