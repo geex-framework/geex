@@ -1,5 +1,5 @@
 using System.Threading.Tasks;
-using Geex.Extensions.AuditLogs.Requests;
+using Geex.Extensions.AuditLogs.Core.Entities;
 using Geex.Gql.Types;
 using HotChocolate.Types;
 
@@ -20,6 +20,6 @@ public sealed class AuditLogMutation : MutationExtension<AuditLogMutation>
         base.Configure(descriptor);
     }
 
-    public async Task<long> DeleteAuditLogs(DeleteAuditLogsRequest request)
-        => await _uow.Request(request);
+    public Task<long> DeleteAuditLogs(string[] ids)
+        => _uow.DeleteAsync<AuditLog>(ids);
 }

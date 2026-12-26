@@ -1,6 +1,8 @@
 import { Injectable, InjectionToken, Injector, inject, makeEnvironmentProviders } from "@angular/core";
 import { geex } from "@geexcode/geex-angular";
 
+import type { ReceivedMessage } from "./messaging.types";
+
 export interface MessageActionMessage { id: string; meta?: unknown; }
 export interface MessageAction {
   readonly key: string;
@@ -26,13 +28,13 @@ export class GeexMessageActions {
   available(action: MessageAction, message: MessageActionMessage): boolean {
     return action.matches(message) && action.allowed(this.injector, message);
   }
-  async execute(key: string, message: MessageActionMessage, userId: string | undefined): Promise<boolean> {
+  async execute(key: string, message: ReceivedMessage, userId: string | undefined): Promise<boolean> {
     const action = this.registered.find(item => item.key === key);
     if (!userId || !action || !this.available(action, message) || this.executing.has(message.id)) return false;
     this.executing.add(message.id);
     try {
       if (!await action.execute(this.injector, message)) return false;
-      return await geex.messaging.markMessagesRead([message.id], userId);
+      return await geex.messaging.markMessagesRead([message.receipt], userId);
     } finally { this.executing.delete(message.id); }
   }
 }

@@ -1,6 +1,6 @@
 import { TypedDocumentNode as DocumentNode } from "@graphql-typed-document-node/core";
 import gql from "graphql-tag";
-import { ResolveLoginResult, WechatLoginProvider } from "./authentication-wechat.types";
+import type { RegisterAndLinkLoginRequest, ResolveLoginResult, WechatLoginProvider } from "./authentication-wechat.types";
 
 export type UserSessionResult = {
   token?: string | null;
@@ -25,20 +25,13 @@ export type LinkLoginResult = {
   linkLogin: UserSessionResult;
 };
 
-export type RegisterAndLinkLoginVariables = {
-  userLoginLinkToken: string;
-  username: string;
-  password: string;
-  phoneNumber?: string | null;
-  email?: string | null;
-  nickname?: string | null;
-};
+export type RegisterAndLinkLoginVariables = { request: RegisterAndLinkLoginRequest };
 
 export type RegisterAndLinkLoginResult = {
   registerAndLinkLogin: UserSessionResult;
 };
 
-export const RESOLVE_LOGIN = gql`
+export const RESOLVE_LOGIN: DocumentNode<ResolveLoginMutationResult, ResolveLoginVariables> = gql`
   mutation resolveLogin($loginProvider: LoginProviderEnum!, $code: String!) {
     resolveLogin(request: { loginProvider: $loginProvider, code: $code }) {
       isLinked
@@ -51,9 +44,9 @@ export const RESOLVE_LOGIN = gql`
       }
     }
   }
-` as unknown as DocumentNode<ResolveLoginMutationResult, ResolveLoginVariables>;
+`;
 
-export const LINK_LOGIN = gql`
+export const LINK_LOGIN: DocumentNode<LinkLoginResult, LinkLoginVariables> = gql`
   mutation linkLogin($userLoginLinkToken: String!) {
     linkLogin(request: { userLoginLinkToken: $userLoginLinkToken }) {
       token
@@ -61,30 +54,14 @@ export const LINK_LOGIN = gql`
       loginProvider
     }
   }
-` as unknown as DocumentNode<LinkLoginResult, LinkLoginVariables>;
+`;
 
-export const REGISTER_AND_LINK_LOGIN = gql`
-  mutation registerAndLinkLogin(
-    $userLoginLinkToken: String!
-    $username: String!
-    $password: String!
-    $phoneNumber: String
-    $email: String
-    $nickname: String
-  ) {
-    registerAndLinkLogin(
-      request: {
-        userLoginLinkToken: $userLoginLinkToken
-        username: $username
-        password: $password
-        phoneNumber: $phoneNumber
-        email: $email
-        nickname: $nickname
-      }
-    ) {
+export const REGISTER_AND_LINK_LOGIN: DocumentNode<RegisterAndLinkLoginResult, RegisterAndLinkLoginVariables> = gql`
+  mutation registerAndLinkLogin($request: RegisterAndLinkLoginRequest!) {
+    registerAndLinkLogin(request: $request) {
       token
       userId
       loginProvider
     }
   }
-` as unknown as DocumentNode<RegisterAndLinkLoginResult, RegisterAndLinkLoginVariables>;
+`;

@@ -190,7 +190,7 @@ public static class OutputFieldExtensions
         property.PropertyType.IsLazyEntityNavigation() &&
         LazyQueryMetadataRegistry.IsRegistered(entityType, property.Name);
 
-    private static PropertyInfo MapToEntityProperty(Type entityType, PropertyInfo schemaProperty)
+    internal static PropertyInfo MapToEntityProperty(Type entityType, PropertyInfo schemaProperty)
     {
         if (schemaProperty.DeclaringType is { } declaringType &&
             declaringType != entityType &&

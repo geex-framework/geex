@@ -1,175 +1,111 @@
-import { Component, inject, Injector, OnDestroy, ViewEncapsulation } from "@angular/core";
-import { AbstractControl, FormBuilder, FormControl, FormGroup, Validators } from "@angular/forms";
-import { Router } from "@angular/router";
-import { _HttpClient } from "@delon/theme";
-import { Apollo } from "apollo-angular";
-import { NzSafeAny } from "ng-zorro-antd/core/types";
+import { Component, DestroyRef, inject, signal, ViewEncapsulation } from "@angular/core";
+import { takeUntilDestroyed } from "@angular/core/rxjs-interop";
+import { type AbstractControl, FormBuilder, Validators } from "@angular/forms";
+import { ActivatedRoute } from "@angular/router";
+import { OAuthService } from "angular-oauth2-oidc";
 import { NzMessageService } from "ng-zorro-antd/message";
 
-import { GEEX_I18N, geex } from "@geexcode/geex-angular";
-import { CaptchaProvider } from "@geexcode/geex-extensions-captcha";
+import { geex, GEEX_I18N, GeexMutation, passwordDigest } from "@geexcode/geex-angular";
+import { CaptchaPurpose, SmsCaptcha } from "@geexcode/geex-extensions-captcha";
+import { TenantSelectionComponent } from "../shared/tenant-selection.component";
 import { SharedModule } from "@/shared/shared.module";
 import { registerAndSignIn } from "../graphql/operations.gql";
-import SparkMD5 from "spark-md5";
+
 @Component({
   selector: "auth-register",
   templateUrl: "./register.page.html",
   styleUrls: ["./register.page.scss"],
   standalone: true,
   encapsulation: ViewEncapsulation.None,
-  imports: [SharedModule],
+  imports: [SharedModule, TenantSelectionComponent],
 })
-export class UserRegisterComponent implements OnDestroy {
+export class UserRegisterComponent {
   readonly I18N = inject(GEEX_I18N);
-  captchaKey: string;
-  constructor(
-    fb: FormBuilder,
-    private router: Router,
-    public http: _HttpClient,
-    public msg: NzMessageService,
-    public apollo: Apollo,
-  ) {
-    this.form = fb.group({
-      mail: [null, [Validators.required, Validators.email]],
-      password: [null, [Validators.required, Validators.minLength(6), UserRegisterComponent.checkPassword.bind(this)]],
-      confirm: [null, [Validators.required, Validators.minLength(6), UserRegisterComponent.passwordEquar]],
-      mobilePrefix: ["+86"],
-      mobile: [null, [Validators.required, Validators.pattern(/^1\d{10}$/)]],
-      captcha: [null, [Validators.required]],
-    });
-  }
+  readonly tenant = geex?.multiTenant;
+  readonly mutation = new GeexMutation();
+  readonly submitting = signal(false);
+  private readonly oauth = inject(OAuthService);
+  private readonly route = inject(ActivatedRoute);
+  private readonly message = inject(NzMessageService);
+  private readonly destroyRef = inject(DestroyRef);
 
-  // #region fields
+  readonly form = inject(FormBuilder).nonNullable.group({
+    email: ["", Validators.email],
+    password: ["", [Validators.required, Validators.minLength(6)]],
+    confirm: ["", [Validators.required, (control: AbstractControl) =>
+      control.parent && control.value !== control.parent.get("password")?.value ? { mismatch: true } : null]],
+    phoneNumber: ["", [Validators.required, Validators.pattern(SmsCaptcha.phonePattern)]],
+    captcha: ["", Validators.required],
+  });
 
-  get mail(): AbstractControl {
-    return this.form.controls.mail;
-  }
-  get password(): AbstractControl {
-    return this.form.controls.password;
-  }
-  get confirm(): AbstractControl {
-    return this.form.controls.confirm;
-  }
-  get mobile(): AbstractControl {
-    return this.form.controls.mobile;
-  }
-  get captcha(): AbstractControl {
-    return this.form.controls.captcha;
-  }
-  form: FormGroup;
-  error = "";
-  type = 0;
   visible = false;
-  status = "pool";
-  progress = 0;
-  passwordProgressMap: { [key: string]: "success" | "normal" | "exception" } = {
-    ok: "success",
-    pass: "normal",
-    pool: "exception",
-  };
+  readonly passwordProgressMap = { ok: "success", pass: "normal", pool: "exception" } as const;
 
-  // #endregion
-
-  // #region get captcha
-
-  count = 0;
-  interval$: any;
-
-  static checkPassword(control: FormControl): NzSafeAny {
-    if (!control) {
-      return null;
-    }
-    // eslint-disable-next-line @typescript-eslint/no-this-alias
-    const self: any = this;
-    self.visible = !!control.value;
-    if (control.value && control.value.length > 9) {
-      self.status = "ok";
-    } else if (control.value && control.value.length > 5) {
-      self.status = "pass";
-    } else {
-      self.status = "pool";
-    }
-
-    if (self.visible) {
-      self.progress = control.value.length * 10 > 100 ? 100 : control.value.length * 10;
-    }
+  get status() {
+    const length = this.form.controls.password.value.length;
+    return length > 9 ? "ok" : length >= 6 ? "pass" : "pool";
   }
 
-  static passwordEquar(control: FormControl): { equar: boolean } | null {
-    if (!control || !control.parent!) {
-      return null;
-    }
-    if (control.value !== control.parent!.get("password")!.value) {
-      return { equar: true };
-    }
-    return null;
+  get progress(): number {
+    return Math.min(this.form.controls.password.value.length * 10, 100);
+  }
+
+  readonly sms = new SmsCaptcha(
+    CaptchaPurpose.Register,
+    this.form.controls.phoneNumber.valueChanges,
+    () => this.form.controls.captcha.reset(),
+  );
+
+  constructor() {
+    const { password, confirm } = this.form.controls;
+    password.valueChanges.pipe(takeUntilDestroyed()).subscribe(() => confirm.updateValueAndValidity());
   }
 
   async getCaptcha(): Promise<void> {
-    if (this.mobile.invalid) {
-      this.mobile.markAsDirty({ onlySelf: true });
-      this.mobile.updateValueAndValidity({ onlySelf: true });
+    if (this.tenant && !this.tenant.ready()) return;
+    if (this.submitting() || this.mutation.pending()) return;
+    const phone = this.form.controls.phoneNumber;
+    if (phone.invalid) {
+      phone.markAsDirty();
+      phone.updateValueAndValidity();
       return;
     }
-    this.count = 59;
-    const captcha = await geex.captcha.generateCaptcha({
-      captchaProvider: CaptchaProvider.Sms,
-      smsCaptchaPhoneNumber: this.mobile.value,
-    });
-    this.captchaKey = captcha?.key ?? "";
-    this.interval$ = setInterval(() => {
-      this.count -= 1;
-      if (this.count <= 0) {
-        clearInterval(this.interval$);
-      }
-    }, 1000);
+    await this.sms.request(phone.value);
   }
-
-  // #endregion
 
   async submit(): Promise<void> {
-    this.error = "";
-    Object.keys(this.form.controls).forEach(key => {
-      this.form.controls[key].markAsDirty();
-      this.form.controls[key].updateValueAndValidity();
-    });
-    if (this.form.invalid) {
+    if (this.tenant && !this.tenant.ready()) return;
+    if (this.submitting() || this.sms.pending()) return;
+    for (const control of Object.values(this.form.controls)) {
+      control.markAsDirty();
+      control.updateValueAndValidity({ emitEvent: false });
+    }
+    if (this.form.invalid) return;
+
+    const captchaKey = this.sms.key();
+    if (!captchaKey) {
+      this.message.warning(this.I18N.Authentication.register.validation.requestCode);
       return;
     }
-
-    const data = this.form.value;
-    const valid = await geex.captcha.validateCaptcha({
-      captchaProvider: CaptchaProvider.Sms,
-      captchaKey: this.captchaKey,
-      captchaCode: this.captcha.value,
-    });
-    if (valid) {
-      let res = await this.apollo
-        .mutate({
-          mutation: registerAndSignIn,
-          variables: {
-            registerRequest: {
-              password: SparkMD5.hash(this.password.value),
-              phoneNumber: this.mobile.value,
-              username: this.mobile.value,
-            },
-            authenticateRequest: {
-              password: SparkMD5.hash(this.password.value),
-              userIdentifier: this.mobile.value,
-            },
+    this.submitting.set(true);
+    try {
+      const { phoneNumber, email, captcha, password } = this.form.getRawValue();
+      const result = await this.mutation.run(
+        registerAndSignIn,
+        {
+          request: {
+            password: passwordDigest(password), phoneNumber, username: phoneNumber,
+            captchaKey, captchaCode: captcha, ...(email && { email }),
           },
-        })
-        .firstValuePromise();
-
-      if (res.data.register && res.data.authenticate) {
-        this.router.navigate(["auth", "register-result"], { queryParams: { token: res.data.authenticate.token } });
+        },
+        data => !!data.register?.token,
+      );
+      if (result && !this.destroyRef.destroyed) {
+        const redirect = this.route.snapshot.queryParamMap.get("redirect_uri") ?? "/";
+        this.oauth.initCodeFlow(redirect, { access_token: result.register.token });
       }
-    }
-  }
-
-  ngOnDestroy(): void {
-    if (this.interval$) {
-      clearInterval(this.interval$);
+    } finally {
+      this.submitting.set(false);
     }
   }
 }

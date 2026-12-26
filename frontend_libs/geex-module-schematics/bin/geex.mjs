@@ -31,17 +31,29 @@ export function buildInvocation(argv, resolvedCollection = collection, dependenc
     return {
       exitCode: command ? 0 : 1,
       message: `Usage:
+  geex init [--dry-run] [--json]             Install workspace dependencies and restore the server
+  geex dev [--dry-run] [--json]              Start server, wait for GraphQL, then start admin
+  geex doctor [--json]                       Inspect SDKs, services and development certificates
+  geex check [--schema <file|url>] [--write [--remove-obsolete]] [--json]
+                                             Check modules and GraphQL, optionally regenerate clients
+  geex test [--dry-run] [--json]             Run the isolated server and admin tests
+  geex skills <init|sync|check> [--dry-run] [--json]
+                                             Install, update or verify repository skills
+  geex generate <contract.json> [--schema <file|url>] [--dry-run]
   geex add <name> [--path=src/app/modules] [--force]
   geex sync [<name>|--all] [--path=src/app/modules] [--force]
 `,
     };
   }
 
-  const schematic = command === "add" ? "add-module" : command === "sync" ? "sync-module" : null;
+  const schematic = new Map([["add", "add-module"], ["sync", "sync-module"], ["generate", "generate"]]).get(command);
   if (!schematic) {
     return { exitCode: 1, error: `Unknown command: ${command}` };
   }
 
+  if (command === "generate" && rest.some(arg => /^--(force|overwrite)(=|$)/.test(arg))) {
+    return { exitCode: 1, error: "Business generation never overwrites custom code. Resolve the reported conflict first." };
+  }
   const schematicArgs = rest
     .map(argument => {
       if (argument === "--force" || argument === "--force=true") {
@@ -83,10 +95,22 @@ export function runCli(argv, dependencies = {}) {
   }
 
   const spawn = dependencies.spawn ?? spawnSync;
-  const result = spawn(invocation.executable, invocation.args, { stdio: "inherit", shell: false });
+  const options = { stdio: "inherit", shell: false };
+  if (argv[0] === "generate") {
+    const cwd = dependencies.cwd ?? process.cwd();
+    const root = path.resolve(cwd, "../../..");
+    if (path.relative(root, cwd).split(path.sep).join("/") === "client/admin/ClientApp") options.cwd = root;
+  }
+  const result = spawn(invocation.executable, invocation.args, options);
   return result.status ?? 1;
 }
 
 if (isExecutedAsCli()) {
-  process.exitCode = runCli(process.argv.slice(2));
+  const args = process.argv.slice(2);
+  if (["init", "dev", "doctor", "check", "test", "skills"].includes(args[0])) {
+    const { runProject } = await import("./project.mjs");
+    process.exitCode = await runProject(args);
+  } else {
+    process.exitCode = runCli(args);
+  }
 }

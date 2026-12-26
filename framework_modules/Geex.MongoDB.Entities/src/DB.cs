@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Diagnostics.CodeAnalysis;
@@ -494,7 +494,6 @@ namespace MongoDB.Entities
             {
                 var classMap = new BsonClassMap(typeof(T));
                 classMap.AutoMap();
-                classMap.SetDiscriminatorIsRequired(DB.InheritanceCache.ContainsKey(typeof(T)));
                 return classMap.AllMemberMaps.ToArray();
             }
         }
@@ -521,10 +520,11 @@ namespace MongoDB.Entities
         /// <inheritdoc />
         public void Apply(BsonClassMap classMap)
         {
+            if (!typeof(IEntityBase).IsAssignableFrom(classMap.ClassType)) return;
+
             classMap.MapInheritance();
-            classMap.SetDiscriminatorIsRequired(
-                typeof(IEntityBase).IsAssignableFrom(classMap.ClassType)
-                && DB.InheritanceCache.ContainsKey(classMap.ClassType));
+            // The driver freezes the root map before GetRootBsonClassMap populates the inheritance cache.
+            classMap.SetDiscriminatorIsRequired(true);
         }
     }
 

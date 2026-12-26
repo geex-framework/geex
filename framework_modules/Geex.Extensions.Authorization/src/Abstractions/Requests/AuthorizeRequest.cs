@@ -8,6 +8,7 @@ namespace Geex.Extensions.Authorization.Requests
     {
         public AuthorizeTargetType AuthorizeTargetType { get; set; }
         public List<AppPermission> AllowedPermissions { get; set; }
+        public string? PermissionRevision { get; set; }
         /// <summary>
         /// 授权目标:
         /// 用户or角色id

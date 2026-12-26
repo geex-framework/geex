@@ -1,8 +1,8 @@
-import { ChangeDetectorRef, Component, inject, OnInit } from "@angular/core";
-import { Apollo } from "apollo-angular";
-import { NzMessageService } from "ng-zorro-antd/message";
+import { EditLoadErrorComponent, EditPageLayoutComponent, RoutedEditComponent } from "@geexcode/geex-angular";
+import { Component, signal } from "@angular/core";
+import { FormControl, FormGroup } from "@angular/forms";
 
-import { approvalFlowTags, saveApprovalFlowTags } from "../../graphql/operations.gql";
+import { approvalTagSettings, saveApprovalFlowTags } from "../../graphql/operations.gql";
 
 import { AppPermission } from "@/gql";
 import { SharedModule } from "@/shared/shared.module";
@@ -10,67 +10,133 @@ import { SharedModule } from "@/shared/shared.module";
 @Component({
   selector: "approval-tags",
   standalone: true,
-  imports: [SharedModule],
+  imports: [EditLoadErrorComponent, EditPageLayoutComponent, SharedModule],
   template: `
-    <page-header title="流程分类配置" />
-    <nz-card [nzLoading]="loading">
-      <form nz-form nzLayout="vertical">
+    @if (routeLoadFailed()) {
+      <geex-edit-load-error [showBack]="false" (retry)="retryRouteLoad()" />
+    }
+    <edit-page-layout [title]="I18N.ApprovalFlows.tags.title" [showBack]="false" [fixedActions]="false" [loading]="loading()"
+      [showSave]="can(permission) && !refreshRequired" [disabled]="!loaded" [busy]="refreshing" [form]="form" [saveAction]="save" (saved)="onSaved()">
+      @if (refreshRequired) {
+        <nz-alert nzType="warning" nzShowIcon [nzMessage]="I18N.Geex.mutation.draftChanged" [nzAction]="refresh" />
+        <ng-template #refresh>
+          <button nz-button nzType="link" type="button" [nzLoading]="refreshing()" (click)="refreshConflict()">{{ I18N.Geex.refresh }}</button>
+        </ng-template>
+      }
+      <form nz-form nzLayout="vertical" [formGroup]="form">
         <nz-form-item>
-          <nz-form-label>流程分类</nz-form-label>
-          <nz-form-control nzExtra="输入分类名称后按回车添加, 点击标签上的叉号移除, 完成后统一保存.">
+          <nz-form-label>{{ I18N.ApprovalFlows.tags.label }}</nz-form-label>
+          <nz-form-control [nzExtra]="I18N.ApprovalFlows.tags.help">
             <nz-select
-              name="tags"
+              formControlName="tags"
               nzMode="tags"
-              [(ngModel)]="tags"
-              [nzDisabled]="saving"
-              nzPlaceHolder="输入分类名称后按回车添加"
+              [nzPlaceHolder]="I18N.ApprovalFlows.tags.placeholder"
               style="width:100%"
             >
-              @for (tag of tags; track tag) {
+              @for (tag of form.controls.tags.value; track tag) {
                 <nz-option [nzValue]="tag" [nzLabel]="tag" [nzHide]="true" />
               }
             </nz-select>
           </nz-form-control>
         </nz-form-item>
-        <p>流程模板和审批事项可关联这些分类, 并按分类筛选.</p>
-        <button nz-button nzType="primary" type="button" [acl]="permission" [nzLoading]="saving" (click)="save()">保存</button>
+        <p>{{ I18N.ApprovalFlows.tags.usage }}</p>
       </form>
-    </nz-card>
+    </edit-page-layout>
   `,
 })
-export class ApprovalTagsPage implements OnInit {
-  private readonly apollo = inject(Apollo);
-  private readonly message = inject(NzMessageService);
-  private readonly cdr = inject(ChangeDetectorRef);
+export class ApprovalTagsPage extends RoutedEditComponent {
+  protected override readonly changeTypes = ["Setting"];
+  override routeParamsMappings = {};
   readonly permission = AppPermission.settings_mutation_editSetting;
-  loading = false;
-  saving = false;
-  tags: string[] = [];
-  async ngOnInit(): Promise<void> {
-    this.loading = true;
+  readonly form = new FormGroup({ tags: new FormControl<string[]>([], { nonNullable: true }) });
+  loaded = false;
+  refreshRequired = false;
+  readonly refreshing = signal(false);
+  private revision = "";
+
+  override async onRouted(): Promise<void> {
+    this.loaded = false;
+    this.title.set(this.I18N.ApprovalFlows.tags.title);
+    this.form.disable();
+    await this.readSettings();
+  }
+
+  private original: string[] = [];
+
+  protected override changeBusy(): boolean {
+    return super.changeBusy() || this.refreshing();
+  }
+
+  protected override async checkDataChange(current: () => boolean): Promise<void> {
+    if (!this.loaded || this.refreshRequired) return;
+    const original = this.original;
+    const { revision, tags } = await this.fetchTags();
+    if (!current() || !this.loaded || this.original !== original || this.refreshRequired || this.changeBusy()) return;
+    if (revision === this.revision && (this.form.dirty ||
+        (tags.length === original.length && tags.every((tag, index) => tag === original[index])))) return;
+    if (!this.form.dirty) return this.applyTags(revision, tags);
+    this.refreshRequired = true;
+    await this.refreshConflict();
+  }
+
+  private async fetchTags() {
+    const result = await this.apollo.query({
+      query: approvalTagSettings, fetchPolicy: "no-cache", errorPolicy: "none",
+    }).firstValuePromise();
+    if (result.error) throw result.error;
+    const record = result.data?.settings?.items?.[0];
+    const tags: unknown = record?.value;
+    if (!record?.writeTarget || !Array.isArray(tags) || tags.some(tag => typeof tag !== "string")) {
+      throw new Error("Missing approval tag settings");
+    }
+    return { revision: record.writeTarget.revision, tags: tags as string[] };
+  }
+
+  private async readSettings(): Promise<void> {
+    const { revision, tags } = await this.fetchTags();
+    this.applyTags(revision, tags);
+  }
+
+  private applyTags(revision: string, tags: string[]): void {
+    this.original = [...tags];
+    this.revision = revision;
+    this.form.reset({ tags: [...tags] });
+    if (this.can(this.permission)) this.form.enable();
+    this.refreshRequired = false;
+    this.loaded = true;
+  }
+
+  async refreshConflict(): Promise<void> {
+    if (!this.refreshRequired || this.refreshing()) return;
+    this.refreshing.set(true);
     try {
-      const result = await this.apollo.query({ query: approvalFlowTags, fetchPolicy: "no-cache" }).firstValuePromise();
-      this.tags = result.data.approvalFlowTags;
+      if (await this.mutation.confirmRefresh()) await this.readSettings();
+    } catch {
+      this.msgSrv.warning(this.I18N.ApprovalFlows.tags.readbackFailed);
     } finally {
-      this.loading = false;
-      this.cdr.markForCheck();
+      this.refreshing.set(false);
     }
   }
-  async save(): Promise<void> {
-    if (this.saving) return;
-    const tags = this.tags.map(x => x.trim()).filter(Boolean);
-    if (new Set(tags).size !== tags.length) {
-      this.message.warning("流程分类不能重复");
-      return;
+
+  readonly save = async (): Promise<boolean> => {
+    if (!this.loaded || this.refreshRequired || this.refreshing() || !this.can(this.permission)) return false;
+    const tags = this.form.controls.tags.value.map(tag => tag.trim());
+    if (tags.some(tag => !tag) || new Set(tags).size !== tags.length) {
+      this.msgSrv.warning(this.I18N.ApprovalFlows.tags.invalid);
+      return false;
     }
-    this.saving = true;
-    try {
-      await this.apollo.mutate({ mutation: saveApprovalFlowTags, variables: { tags } }).firstValuePromise();
-      this.tags = tags;
-      this.message.success("流程分类已保存");
-    } finally {
-      this.saving = false;
-      this.cdr.markForCheck();
+    const result = await this.mutation.run(saveApprovalFlowTags, { tags, revision: this.revision }, data =>
+      data.saveApprovalFlowTags?.length === tags.length && tags.every((tag, index) => data.saveApprovalFlowTags[index] === tag),
+    );
+    if (!result) {
+      if (this.mutation.conflicted) {
+        this.refreshRequired = true;
+        await this.refreshConflict();
+      }
+      return false;
     }
-  }
+    this.form.controls.tags.setValue(tags);
+    this.msgSrv.success(this.I18N.ApprovalFlows.tags.saved);
+    return true;
+  };
 }

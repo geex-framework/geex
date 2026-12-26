@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections;
 using System.Collections.Generic;
 using System.Linq;
@@ -6,6 +6,7 @@ using System.Linq.Expressions;
 using System.Reflection;
 
 using MongoDB.Bson.Serialization;
+using MongoDB.Entities.Core.Comparers;
 using MongoDB.Entities.Interceptors;
 
 namespace MongoDB.Entities.Utilities
@@ -18,7 +19,7 @@ namespace MongoDB.Entities.Utilities
         private readonly Type _rootType;
         private readonly bool _skipBatchLoad;
 
-        public Type ElementType { get; } = typeof(T);
+        public Type ElementType => _selectType;
         public Expression Expression { get; }
         IQueryProvider IQueryable.Provider => TypedProvider;
         public IQueryProvider InnerProvider { get; }
@@ -42,6 +43,8 @@ namespace MongoDB.Entities.Utilities
         public IEnumerator<TSelect> GetEnumerator()
         {
             var expression = this.Expression;
+            if (QueryWindow.FromEmptySource(expression) is { } empty)
+                return empty.Provider.CreateQuery<TSelect>(empty.Expression).GetEnumerator();
 
             if (_dbContext == null)
             {
@@ -50,6 +53,9 @@ namespace MongoDB.Entities.Utilities
 
             if (!this.TypedProvider.EntityTrackingEnabled)
             {
+                if (!_skipBatchLoad && TypedProvider.ProjectBatch(expression) is IQueryable<TSelect> projection)
+                    return PostFilter(projection).GetEnumerator();
+
                 var resultQuery = this.InnerProvider.CreateQuery<TSelect>(expression);
 
                 if (_selectType.IsAssignableFrom(_sourceType) || _sourceType.IsAssignableFrom(_selectType))
@@ -60,39 +66,6 @@ namespace MongoDB.Entities.Utilities
                     var finalResult = _selectType == _sourceType ? (IQueryable<TSelect>)attachedEntities : attachedEntities.OfType<TSelect>();
                     finalResult = PostFilter(finalResult);
                     return finalResult.GetEnumerator();
-                }
-                else if (this.TypedProvider.BatchLoadConfig.SubBatchLoadConfigs.Count != 0)
-                {
-                    var visitor = expression.ExtractQueryParts<T, TSelect>();
-                    var dbQuery = this.InnerProvider.CreateQuery<T>(visitor.PreSelectExpression);
-                    var dbEntities = dbQuery.ToList();
-                    var attachedEntities = _dbContext.Attach(dbEntities).AsQueryable();
-
-                    var resultQueryExpression = visitor.PreSelectExpression.ReplaceSource(attachedEntities, ReplaceType.OriginSource);
-                    var entities = attachedEntities.Provider.CreateQuery<T>(resultQueryExpression);
-
-                    RunBatchLoad(entities);
-
-                    if (visitor.PostSelectExpression != null)
-                    {
-                        var postSelectExpression = visitor.PostSelectExpression.ReplaceSource(entities, ReplaceType.SelectSource);
-                        var finalResult = entities.Provider.CreateQuery<TSelect>(postSelectExpression);
-                        finalResult = PostFilter(finalResult);
-                        return finalResult.GetEnumerator();
-                    }
-                    else if (visitor.ExecuteExpression != null)
-                    {
-                        var result = entities.Provider.Execute<IEnumerable<TSelect>>(
-                            visitor.ExecuteExpression.ReplaceSource(entities, ReplaceType.OriginSource));
-                        result = PostFilter(result.AsQueryable());
-                        return result.GetEnumerator();
-                    }
-                    else
-                    {
-                        var finalResult = _selectType == _sourceType ? (IQueryable<TSelect>)entities : entities.Cast<TSelect>().AsQueryable();
-                        finalResult = PostFilter(finalResult);
-                        return finalResult.GetEnumerator();
-                    }
                 }
                 else
                 {
@@ -109,41 +82,43 @@ namespace MongoDB.Entities.Utilities
                 {
                     return this.InnerProvider.CreateQuery<TSelect>(expression).GetEnumerator();
                 }
-                var localEntities = _dbContext.MemoryDataCache[_rootType].Values.OfType<T>();
-
-                var localIds = localEntities.Select(x => x.Id).ToList();
-
-                IQueryable<T> entities;
-
-                if (localEntities.Any())
+                var source = visitor.PreSelectExpression;
+                var tracked = _dbContext.MemoryDataCache[_rootType];
+                var local = tracked.Values.OfType<T>();
+                // Identity resolution alone must not move a previously loaded row to a different page.
+                if (QueryWindow.IsOrdered(source))
                 {
-                    var dbQuery = this.InnerProvider.CreateQuery<T>(visitor.PreSelectExpression);
+                    var snapshots = _dbContext.DbDataCache[_rootType];
+                    local = local.Where(row => !snapshots.TryGetValue(row.Id, out var original) ||
+                        !BsonDataDiffer.DiffEntity(DB.GetCacheInfo(row.GetType()), original, row).AreEqual);
+                }
 
-                    if (localIds.Count != 0)
-                    {
-                        dbQuery = dbQuery.Where(x => !localIds.Contains(x.Id));
-                    }
-
-                    var dbEntities = dbQuery.ToList();
-                    _dbContext.UpdateDbDataCache(dbEntities);
-                    var attachedDbEntities = _dbContext.Attach(dbEntities);
-
-                    entities = localEntities.Union(attachedDbEntities).AsQueryable();
-                    var resultQueryExpression = visitor.PreSelectExpression.ReplaceSource(entities, ReplaceType.OriginSource);
-                    entities = entities.Provider.CreateQuery<T>(resultQueryExpression);
+                var overrides = local.ToArray();
+                List<T> page;
+                if (overrides.Length == 0)
+                {
+                    page = InnerProvider.CreateQuery<T>(source).ToList();
                 }
                 else
                 {
-                    var dbEntities = this.InnerProvider.CreateQuery<T>(visitor.PreSelectExpression).ToList();
-                    _dbContext.UpdateDbDataCache(dbEntities);
-                    entities = _dbContext.Attach(dbEntities).AsQueryable();
+                    var ids = overrides.Select(row => row.Id).ToHashSet();
+                    var (prefix, limit) = QueryWindow.BeforeMerge(source);
+                    var persisted = InnerProvider.CreateQuery<T>(prefix).Where(row => !ids.Contains(row.Id));
+                    if (limit.HasValue) persisted = persisted.Take(limit.Value);
+
+                    var candidates = overrides.Concat(persisted.ToList()).AsQueryable();
+                    var merged = QueryWindow.ForLocalMerge(source.ReplaceSource(candidates, ReplaceType.OriginSource));
+                    page = candidates.Provider.CreateQuery<T>(merged).ToList();
                 }
 
+                _dbContext.UpdateDbDataCache(page.Where(row => !tracked.ContainsKey(row.Id)));
+                var entities = _dbContext.Attach(page).AsQueryable();
                 RunBatchLoad(entities);
 
                 if (visitor.PostSelectExpression != null)
                 {
-                    var postSelectExpression = visitor.PostSelectExpression.ReplaceSource(entities, ReplaceType.OriginSource);
+                    var input = CachedDbContextQueryProvider<T>.ResumeSource(source, entities);
+                    var postSelectExpression = visitor.PostSelectExpression.ReplaceSource(input, ReplaceType.SelectSource);
                     var finalResult = entities.Provider.CreateQuery<TSelect>(postSelectExpression);
                     finalResult = PostFilter(finalResult);
                     return finalResult.GetEnumerator();
@@ -188,7 +163,7 @@ namespace MongoDB.Entities.Utilities
 
         private void RunBatchLoad(IQueryable entities)
         {
-            if (!_skipBatchLoad) entities.BatchLoadLazyQueries(this.TypedProvider.BatchLoadConfig);
+            if (!_skipBatchLoad) entities.BatchLoadLazyQueries(TypedProvider.BatchLoadConfig, TypedProvider.EntityTrackingEnabled);
         }
 
         IEnumerator IEnumerable.GetEnumerator() => this.GetEnumerator();

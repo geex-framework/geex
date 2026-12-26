@@ -1,0 +1,194 @@
+import { computed, signal } from "@angular/core";
+import { isEqual } from "lodash-es";
+import { GeexListPage, IncompleteListPageError, requireListPage } from "./list-page";
+
+export function listFilters(params: object) {
+  const { pi, ps, sort, ...filters } = params as Record<string, unknown>;
+  return filters;
+}
+
+/** One selection per applied query. ST only reports the checked rows on the displayed page. */
+export class GeexListSelection<T extends { id?: string } = any> {
+  readonly rows = signal<T[]>([]);
+  readonly busy = signal(false);
+  private readonly removed = signal(0);
+  get removedCount(): number { return this.removed(); }
+  readonly ids = computed(() => new Set(this.rows().map(this.key)));
+  private readonly visible = signal(new Set<unknown>());
+  readonly acrossPages = computed(() => this.rows().some(row => !this.visible().has(this.key(row))));
+  private scope?: object;
+  private readonly rejected = new Map<unknown, string>();
+
+  /** Compare server fields only. ST may add local checkbox state to a displayed row. */
+  static matches(row: object, latest: object | undefined): boolean {
+    if (!latest) return false;
+    if ("revision" in row || "revision" in latest)
+      return "revision" in row && typeof row.revision === "string" && "revision" in latest && row.revision === latest.revision;
+    return Object.entries(latest).every(([field, value]) => isEqual(Reflect.get(row, field), value));
+  }
+
+  /** Rejected versions follow the selection across page and sort changes. */
+  reject(targets: readonly { id: string; revision: string }[]): void {
+    for (const target of targets) this.rejected.set(target.id, target.revision);
+  }
+
+  isRejected(targets: readonly { id: string; revision: string }[]): boolean {
+    return targets.some(target => this.rejected.get(target.id) === target.revision);
+  }
+  private revision = 0;
+
+  constructor(
+    private readonly loadPage?: (pi: number, ps: number) => Promise<GeexListPage<T>>,
+    readonly key: (row: T) => unknown = row => row.id ?? row,
+    private readonly onChanged?: () => Promise<unknown>,
+  ) {}
+
+  summary(labels: { selection: string; crossSelection: string }): string {
+    return (this.acrossPages() ? labels.crossSelection : labels.selection).replace("{count}", String(this.rows().length));
+  }
+
+  apply(params: object): void {
+    const scope = listFilters(params);
+    if (!isEqual(this.scope, scope)) this.clear();
+    else this.cancel();
+    this.scope = scope;
+  }
+
+  show(page: T[]): void {
+    this.visible.set(new Set(page.map(this.key)));
+  }
+
+  /** A refresh can replace a row on another page without changing totalCount. */
+  async refreshPage(
+    page: T[], total: number, pi: number, ps: number,
+    loadSelected?: (ids: string[]) => Promise<GeexListPage<T>>,
+  ): Promise<number> {
+    this.removed.set(0);
+    this.show(page);
+    const count = this.rows().length;
+    if (count && (this.visible().size !== page.length || page.length > total)) {
+      this.clear();
+      throw new IncompleteListPageError("Inconsistent list page.");
+    }
+    if (page.length === total || !this.acrossPages() || !ps) {
+      this.reconcile(page, total);
+    } else {
+      const pending = this.collect(page, total, ps, pi, loadSelected);
+      const revision = this.revision;
+      await pending;
+      if (revision !== this.revision) return 0;
+    }
+    const removed = Math.max(0, count - this.rows().length);
+    this.removed.set(removed);
+    return removed;
+  }
+
+  /** Refresh selected values without treating a local array as the displayed ST page. */
+  reconcile(data: readonly T[], total = data.length): void {
+    this.rows.update(rows => {
+      if (!rows.length) return rows;
+      const current = new Map(data.map(row => [this.key(row), row]));
+      const complete = current.size === total;
+      return rows
+        .filter(row => !complete || current.has(this.key(row)))
+        .map(row => {
+          const key = this.key(row);
+          // Off-page checks establish membership only. Keep the version that belongs to the displayed values.
+          if (!this.visible().has(key) && "revision" in row) return row;
+          return current.get(key) ?? row;
+        });
+    });
+  }
+
+  check(page: T[], checked: T[]): void {
+    if (this.busy()) return;
+    this.cancel();
+    const ids = new Set(page.map(this.key));
+    this.visible.set(ids);
+    this.rows.update(rows => [...rows.filter(row => !ids.has(this.key(row))), ...checked]);
+  }
+
+  clear(): void {
+    this.cancel();
+    this.rejected.clear();
+    this.rows.set([]);
+  }
+
+  private cancel(): void {
+    this.revision++;
+    this.busy.set(false);
+    this.removed.set(0);
+  }
+
+  /** Commit only a complete, unique result. Never expose partially loaded IDs to a batch command. */
+  selectAll(data: T[], total: number, ps: number): Promise<void> {
+    if (this.busy()) return Promise.resolve();
+    this.removed.set(0);
+    return this.collect(data, total, ps);
+  }
+
+  private async collect(
+    data: T[], total: number, ps: number, loadedPage?: number,
+    loadSelected?: (ids: string[]) => Promise<GeexListPage<T>>,
+  ): Promise<void> {
+    const revision = ++this.revision;
+    this.busy.set(true);
+    try {
+      const result = new Map<unknown, T>();
+      const add = (rows: readonly (T | null)[]) => {
+        for (const row of rows) if (row != null) result.set(this.key(row), row);
+      };
+      // A filtered ID lookup checks only off-page selections. Newly matching rows stay unchecked.
+      const missing = [...this.ids()].filter(key => !this.visible().has(key));
+      if (loadSelected && ps > 0 && missing.every(key => typeof key === "string")) {
+        add(data);
+        for (let offset = 0; offset < missing.length; offset += ps) {
+          const ids = missing.slice(offset, offset + ps);
+          const response = await loadSelected(ids);
+          if (revision !== this.revision) return;
+          const page = requireListPage(response);
+          const expected = new Set<unknown>(ids);
+          if (page.items.length !== page.totalCount || page.items.some(row => !row || !expected.delete(this.key(row))))
+            throw new IncompleteListPageError("Unexpected selected records.");
+          add(page.items);
+        }
+        if (result.size > total) throw new IncompleteListPageError("List changed while checking selected records.");
+        this.reconcile([...result.values()]);
+        return;
+      }
+      if (data.length === total) add(data);
+      else if (this.loadPage && ps > 0) {
+        for (let pi = 1; pi <= Math.ceil(total / ps); pi++) {
+          if (loadedPage === pi) {
+            add(data);
+            continue;
+          }
+          const response = await this.loadPage(pi, ps);
+          if (revision !== this.revision) return;
+          const page = requireListPage(response);
+          if (page.totalCount !== total) break;
+          add(page.items);
+        }
+      }
+      if (loadedPage == null) {
+        // A bulk fetch discovers other pages. It cannot replace the snapshot the operator saw.
+        const reviewed = [...data, ...this.rows()];
+        const changed = reviewed.some(row => !GeexListSelection.matches(row, result.get(this.key(row))));
+        if (changed && this.onChanged) {
+          await this.onChanged();
+          return;
+        }
+        if (changed) throw new IncompleteListPageError("Reviewed rows changed.");
+      }
+      if (result.size !== total) throw new Error("List changed while checking all pages");
+      if (loadedPage != null) this.reconcile([...result.values()]);
+      else this.rows.set([...result.values()]);
+    } catch (error) {
+      if (revision !== this.revision) return;
+      if (loadedPage != null) this.clear();
+      throw error;
+    } finally {
+      if (revision === this.revision) this.busy.set(false);
+    }
+  }
+}

@@ -1,4 +1,5 @@
-using Geex.Abstractions;
+using Geex.Extensions.Identity.Core.Entities;
+using Geex.Extensions.AuditLogs.Core.Entities;
 using Geex.Extensions.Authentication;
 using Geex.Extensions.Authentication.Core.Entities;
 using Geex.Extensions.Identity;
@@ -23,6 +24,33 @@ public class UserSessionApiTests : TestsBase
     public new HttpClient SuperAdminClient => Record(base.SuperAdminClient);
 
     [Fact]
+    public async Task AuthenticationAudit_RedactsCredentialsAndKeepsTheSessionOwner()
+    {
+        var (id, username, password) = await CreateTestUserAsync();
+        var operation = "sessionAudit" + Guid.NewGuid().ToString("N");
+        using var client = base.AnonymousClient;
+        var (result, _) = await client.PostGqlRequest(
+            $$"""
+              mutation {{operation}}($input: String!, $identifier: String!) {
+                login: authenticate(request: {
+                  userIdentifier: $identifier, password: $input, captchaKey: "sample-key", captchaCode: "sample-code"
+                }) { userId bearer: token }
+              }
+              """, new { input = password, identifier = username });
+        Assert.Null(result["errors"]);
+        Assert.False(string.IsNullOrEmpty((string?)result["data"]!["login"]!["bearer"]));
+        using var scope = ScopedService.CreateScope();
+        var row = scope.ServiceProvider.GetRequiredService<IUnitOfWork>()
+            .Query<AuditLog>().Single(x => x.OperationName == operation);
+        Assert.DoesNotContain("sample-key", row.Operation);
+        Assert.DoesNotContain("sample-code", row.Operation);
+        Assert.Equal(LogRedaction.Mask, (string?)row.Variables!["input"]);
+        var fields = row.Result!.AsObject().ToDictionary(StringComparer.OrdinalIgnoreCase);
+        Assert.Equal(LogRedaction.Mask, (string?)fields["token"]);
+        Assert.Equal(id, (string?)fields["userId"]);
+    }
+
+    [Fact]
     public async Task Authenticate_ShouldBeginSession()
     {
         var (_, username, passwordMd5) = await CreateTestUserAsync();
@@ -32,6 +60,7 @@ public class UserSessionApiTests : TestsBase
             mutation($userIdentifier: String!, $password: String!) {
                 authenticate(request: { userIdentifier: $userIdentifier, password: $password }) {
                     token
+                    name
                     userId
                     lastUpdatedOn
                     loginProvider
@@ -42,6 +71,7 @@ public class UserSessionApiTests : TestsBase
 
         var session = responseData["data"]!["authenticate"]!;
         ((string)session["token"]!).ShouldNotBeNullOrEmpty();
+        ((string)session["name"]!).ShouldBe(username);
         ((string)session["loginProvider"]!).ShouldBe(nameof(LoginProviderEnum.Local));
         session["lastUpdatedOn"]!.GetValue<DateTimeOffset>().ShouldBeGreaterThan(DateTimeOffset.MinValue);
     }
@@ -326,13 +356,13 @@ public class UserSessionApiTests : TestsBase
 
         await SuperAdminClient.PostGqlRequest(
             """
-            mutation($id: String!, $roleIds: [String!]) {
-                editUser(request: { id: $id, roleIds: $roleIds, nickname: "session-role-test" }) {
+            mutation($id: String!, $revision: String!, $roleIds: [String!]) {
+                editUser(request: { id: $id, revision: $revision, roleIds: $roleIds, nickname: "session-role-test" }) {
                     id
                 }
             }
             """,
-            new { id = userId, roleIds = new[] { roleId } });
+            new { id = userId, revision = await SuperAdminClient.ReadIdentityRevision("users", userId), roleIds = new[] { roleId } });
 
         using (var scope = ScopedService.CreateScope())
         {
@@ -411,11 +441,10 @@ public class UserSessionApiTests : TestsBase
             cached.SupplementaryClaims.ShouldBe(claims);
             cachedClaims = cached.SupplementaryClaims.ToArray();
 
-            var role = await uow.Request(new CreateRoleRequest
+            var role = uow.Create(new CreateRoleRequest
             {
                 RoleCode = $"cache_{ObjectId.GenerateNewId()}",
                 RoleName = "Session cache persistence regression",
-                IsStatic = false,
                 IsDefault = false
             });
             roleId = role.Id;
@@ -523,7 +552,7 @@ public class UserSessionApiTests : TestsBase
         using (var scope = ScopedService.CreateScope())
         {
             var uow = scope.ServiceProvider.GetRequiredService<IUnitOfWork>();
-            var user = await uow.Request(new CreateUserRequest
+            var user = uow.Create(new CreateUserRequest
             {
                 Username = username,
                 Email = $"{username}@test.com",
@@ -531,7 +560,7 @@ public class UserSessionApiTests : TestsBase
                 Nickname = "Session Test User",
                 IsEnable = true,
                 RoleIds = [],
-                OrgCodes = []
+                Organizations = []
             });
             await uow.SaveChanges();
             userId = user.Id;
@@ -545,11 +574,10 @@ public class UserSessionApiTests : TestsBase
         var roleCode = $"sessionrole_{ObjectId.GenerateNewId()}";
         using var scope = ScopedService.CreateScope();
         var uow = scope.ServiceProvider.GetRequiredService<IUnitOfWork>();
-        var role = await uow.Request(new CreateRoleRequest
+        var role = uow.Create(new CreateRoleRequest
         {
             RoleCode = roleCode,
             RoleName = $"Session Role {ObjectId.GenerateNewId()}",
-            IsStatic = false,
             IsDefault = false
         });
         await uow.SaveChanges();

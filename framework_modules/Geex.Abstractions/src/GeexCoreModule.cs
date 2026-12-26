@@ -9,11 +9,13 @@ using Geex.Gql.AutoBatchLoad;
 using Geex.Gql.Types;
 using Geex.Validation;
 using HotChocolate;
+using HotChocolate.Authorization;
 using HotChocolate.Types;
 using HotChocolate.Types.Descriptors;
 using HotChocolate.Types.Pagination;
 using HotChocolate.Utilities;
 
+using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.ResponseCompression;
@@ -73,6 +75,8 @@ namespace Geex
             context.Services.TryAddTransient<IRestClient, LoggedRestClient>();
             context.Services.TryAddTransient<RestClient, LoggedRestClient>();
             context.Services.TryAddTransient<LoggedRestClient>();
+            context.Services.AddAuthentication();
+            context.Services.TryAddSingleton<IAuthorizationMiddlewareResultHandler, GeexAuthorizationResultHandler>();
             var schemaBuilder = context.Services
                 .AddGraphQLServer()
                 .AllowIntrospection(!moduleOptions.DisableIntrospection);
@@ -136,9 +140,10 @@ namespace Geex
                 .UseDefaultPipeline()
                 .UseField<QueryEntityTrackingMiddleware>()
                 .UseField<ValidateMiddleware>()
-                .AddQueryType<Query>(x => x.Field("_").Type<StringType>().Resolve(x => null))
-                .AddMutationType<Mutation>(x => x.Field("_").Type<StringType>().Resolve(x => null))
-                .AddSubscriptionType<Subscription>(x => x.Field("_").Type<StringType>().Resolve(x => null))
+                .AddQueryType<Query>(x => x.Authorize().Field("_").Type<StringType>().Resolve(x => null))
+                .AddMutationType<Mutation>(x => x.Authorize().Field("_").Type<StringType>().Resolve(x => null))
+                // 订阅的源流先于消息解析器创建, 因此在验证操作时检查身份.
+                .AddSubscriptionType<Subscription>(x => x.Authorize(ApplyPolicy.Validation).Field("_").Type<StringType>().Resolve(x => null))
                 .AddCommonTypes()
                 .AddQueryFieldToMutationPayloads()
                 .AddFiltering<GeexFilterConvention>()
@@ -169,6 +174,8 @@ namespace Geex
         /// <inheritdoc />
         public override void PostConfigureServices(ServiceConfigurationContext context)
         {
+            // 先让各模块注册权限拦截器, 再由 Hot Chocolate 处理合并后的根字段.
+            SchemaBuilder.AddAuthorization(options => options.FallbackPolicy = options.DefaultPolicy);
             context.Services.AddDataFilters();
             base.PostConfigureServices(context);
             foreach (var name in GeexTypeInterceptor.IgnoredTypes.Select(x => x.Name))
@@ -183,7 +190,12 @@ namespace Geex
             this.ConfigureModuleEntityMaps(context.ServiceProvider);
             var _env = context.GetEnvironment();
             var app = context.GetApplicationBuilder();
-            ServiceLocator.Global = app.ApplicationServices;
+            var services = app.ApplicationServices;
+            ServiceLocator.Global = services;
+            services.GetRequiredService<IHostApplicationLifetime>().ApplicationStopping.Register(() =>
+            {
+                if (ReferenceEquals(ServiceLocator.Global, services)) ServiceLocator.Global = null!;
+            });
             var logger = context.ServiceProvider.GetService<ILogger<GeexCoreModule>>();
             logger.LogInformation("Loaded geex modules:");
             logger.LogInformation(GeexModule.LoadedModules.Select(x => x.ModuleName).ToJsonSafe());
@@ -204,8 +216,16 @@ namespace Geex
             });
 
             app.UseResponseCompression();
+            app.UseAuthentication();
 
             base.OnPreApplicationInitialization(context);
+        }
+
+        public override void OnApplicationInitialization(ApplicationInitializationContext context)
+        {
+            // OpenIddict 在预初始化阶段接管协议请求, 业务端点在后置初始化阶段映射.
+            context.GetApplicationBuilder().UseAuthorization();
+            base.OnApplicationInitialization(context);
         }
     }
 }

@@ -1,49 +1,106 @@
-import { AfterViewInit, ChangeDetectorRef, Component, inject, OnInit, signal, TemplateRef, viewChild } from "@angular/core";
-import { Router } from "@angular/router";
-import type { STChange, STColumn } from "@delon/abc/st";
-import { GEEX_I18N } from "@geexcode/geex-angular";
-import { Apollo } from "apollo-angular";
+import { Component, computed, inject, TemplateRef, viewChild } from "@angular/core";
+import type { STColumn } from "@delon/abc/st";
+import { GeexFilterBarComponent, ListPageLayoutComponent, RoutedListComponent, type RouteParamsMappings } from "@geexcode/geex-angular";
 import { FavoriteButtonComponent } from "@geexcode/geex-extensions-favorites";
 
+import { approvalListFilter } from "../list-filter";
+import { flowHeaderStatus } from "./header-status";
 import { StartApprovalFlowService } from "../../components/start-flow/start-flow.component";
 import { approvalFlowTags, approvalFlows, type ApprovalFlowBrief } from "../../graphql/operations.gql";
 
 import { ApprovalFlowStatus, SortEnumType } from "@/gql";
 import { SharedModule } from "@/shared/shared.module";
 
+type Params = {
+  pi: number;
+  ps: number;
+  filterText: string;
+  tag: string | null;
+  filterOrgCodes: string[];
+  filterStatus: ApprovalFlowStatus | null;
+  filterArchived: boolean | null;
+};
+
 @Component({
   selector: "app-approval-flow-inbox-list",
   standalone: true,
-  imports: [SharedModule, FavoriteButtonComponent],
+  imports: [SharedModule, GeexFilterBarComponent, ListPageLayoutComponent, FavoriteButtonComponent],
   templateUrl: "./list.page.html",
+  styles: [`
+    .flow-name { display: flex; gap: 6px; align-items: center; }
+    .flow-text { display: block; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  `],
 })
-export class InboxListPage implements OnInit, AfterViewInit {
-  readonly I18N = inject(GEEX_I18N);
-  private readonly apollo = inject(Apollo);
-  private readonly router = inject(Router);
+export class InboxListPage extends RoutedListComponent<Params, ApprovalFlowBrief> {
+  protected override readonly changeTypes = ["ApprovalFlow"];
+  override routeParamsMappings: RouteParamsMappings<Params> = {
+    pi: { position: "queryParams", default: 1 },
+    ps: { position: "queryParams", default: 10 },
+    filterText: { position: "queryParams", default: "" },
+    tag: { position: "queryParams", default: null, type: "string" },
+    filterOrgCodes: { position: "queryParams", default: [] },
+    filterStatus: { position: "queryParams", default: null },
+    filterArchived: { position: "queryParams", default: null },
+  };
   private readonly startFlow = inject(StartApprovalFlowService);
-  private readonly cdr = inject(ChangeDetectorRef);
-  private readonly progressTpl = viewChild.required<TemplateRef<{ $implicit: ApprovalFlowBrief; index: number }>>("progressTpl");
-  private readonly nameTpl = viewChild.required<TemplateRef<{ $implicit: ApprovalFlowBrief; index: number }>>("nameTpl");
-  readonly loading = signal(false);
-  readonly data = signal<ApprovalFlowBrief[]>([]);
-  readonly total = signal(0);
-  readonly columns = signal<Array<STColumn<ApprovalFlowBrief>>>([]);
-  filterText = "";
-  tag: string | null = null;
+  private readonly progressTpl = viewChild<TemplateRef<{ $implicit: ApprovalFlowBrief; index: number }>>("progressTpl");
+  private readonly nameTpl = viewChild<TemplateRef<{ $implicit: ApprovalFlowBrief; index: number }>>("nameTpl");
+  private readonly descriptionTpl = viewChild<TemplateRef<{ $implicit: ApprovalFlowBrief; index: number }>>("descriptionTpl");
+  readonly columns = computed<STColumn<ApprovalFlowBrief>[]>(() => {
+    const name = this.nameTpl();
+    const progress = this.progressTpl();
+    const description = this.descriptionTpl();
+    if (!name || !progress || !description) return [];
+    return [
+      { title: "", type: "checkbox", width: 32, index: "checked", fixed: "left" },
+      { title: this.I18N.ApprovalFlows.name, index: "name", width: 232, fixed: "left", render: name },
+      { title: this.I18N.ApprovalFlows.description, index: "description", width: 240, render: description },
+      { title: this.I18N.ApprovalFlows.tags.label, width: 144, format: item => item.tags.join(" / ") },
+      { title: this.I18N.ApprovalFlows.orgCode, index: "orgCode", width: 148 },
+      {
+        title: this.I18N.ApprovalFlows.inboxStatus,
+        index: "status", width: 104,
+        className: "text-center",
+        format: item => this.statusLabel(item.status),
+      },
+      {
+        title: this.I18N.ApprovalFlows.progress,
+        render: progress,
+        className: "text-center",
+        exportValue: item => this.progressPercent(item) + "%",
+        width: 132,
+      },
+      {
+        title: this.I18N.ApprovalFlows.archiveStatus, width: 104, className: "text-center",
+        format: item => item.archivedAt ? this.I18N.ApprovalFlows.archived : this.I18N.ApprovalFlows.notArchived,
+      },
+      { title: this.I18N.ApprovalFlows.createdOn, index: "createdOn", type: "date" },
+      {
+        title: this.I18N.ApprovalFlows.actions,
+        fixed: "right",
+        buttons: [
+          {
+            text: this.I18N.Common.action.edit,
+            iif: item => !!item.canEdit,
+            click: item => this.tabs.open(["/approval-flows/inbox", item.id, "edit"]),
+          },
+        ],
+      },
+    ];
+  });
   tags: string[] = [];
-  filterOrgCodes: string[] = [];
-  filterStatus: ApprovalFlowStatus | null = null;
-  filterArchived: boolean | null = null;
-  pageIndex = 1;
-  pageSize = 10;
-  readonly statusOptions = [
-    { label: ApprovalFlowStatus.Processing, value: ApprovalFlowStatus.Processing },
-    { label: ApprovalFlowStatus.Finished, value: ApprovalFlowStatus.Finished },
-    { label: ApprovalFlowStatus.Closed, value: ApprovalFlowStatus.Closed },
-  ];
+  readonly statusOptions = [ApprovalFlowStatus.Processing, ApprovalFlowStatus.Finished, ApprovalFlowStatus.Closed];
+  readonly filterSummary = computed(() => {
+    const { filterOrgCodes, filterArchived } = this.params();
+    const labels = this.I18N.ApprovalFlows;
+    const summary: string[] = [];
+    if (filterOrgCodes?.length) summary.push(labels.orgCode + " " + filterOrgCodes.join(", "));
+    if (filterArchived != null) summary.push(labels.archiveStatus + " " + (filterArchived ? labels.archived : labels.notArchived));
+    return summary;
+  });
 
-  ngOnInit(): void {
+  override async ngOnInit(): Promise<void> {
+    await super.ngOnInit();
     void this.apollo
       .query({ query: approvalFlowTags, fetchPolicy: "no-cache" })
       .firstValuePromise()
@@ -51,52 +108,13 @@ export class InboxListPage implements OnInit, AfterViewInit {
         this.tags = result.data.approvalFlowTags;
         this.cdr.markForCheck();
       });
-    void this.load();
-  }
-
-  ngAfterViewInit(): void {
-    this.columns.set([
-      { title: this.I18N.ApprovalFlows.name, index: "name", render: this.nameTpl() },
-      { title: this.I18N.ApprovalFlows.description, index: "description" },
-      { title: "流程分类", format: item => item.tags.join(" / ") },
-      { title: this.I18N.ApprovalFlows.orgCode, index: "orgCode" },
-      {
-        title: this.I18N.ApprovalFlows.inboxStatus,
-        index: "status",
-        format: item => this.statusLabel(item.status),
-      },
-      {
-        title: this.I18N.ApprovalFlows.progress,
-        render: this.progressTpl(),
-        width: 180,
-      },
-      {
-        title: this.I18N.ApprovalFlows.archiveStatus,
-        format: item => item.archivedAt ? this.I18N.ApprovalFlows.archived : this.I18N.ApprovalFlows.notArchived,
-      },
-      { title: this.I18N.ApprovalFlows.createdOn, index: "createdOn", type: "date" },
-      {
-        title: this.I18N.ApprovalFlows.actions,
-        buttons: [
-          {
-            text: this.I18N.ApprovalFlows.inboxDetail,
-            click: item => this.router.navigate(["/approval-flows/inbox", item.id]),
-          },
-          {
-            text: this.I18N.Common.action.edit,
-            iif: item => !!item.canEdit,
-            click: item => this.router.navigate(["/approval-flows/inbox", item.id, "edit"]),
-          },
-        ],
-      },
-    ]);
   }
 
   progressPercent(item: ApprovalFlowBrief): number {
     if (item.status === ApprovalFlowStatus.Finished) {
       return 100;
     }
-    const nodes = (item.nodes ?? []).filter((node): node is NonNullable<typeof node> => node != null);
+    const nodes = (item.nodes ?? []).filter((node): node is NonNullable<typeof node> => !!node?.isEffective);
     if (!nodes.length) {
       return 0;
     }
@@ -116,62 +134,47 @@ export class InboxListPage implements OnInit, AfterViewInit {
 
   progressTooltip(item: ApprovalFlowBrief): string {
     const statusLabel = this.statusLabel(item.status);
-    return `${this.I18N.ApprovalFlows.inboxStatus}: ${statusLabel} (${this.progressPercent(item)}%)`;
+    return this.I18N.ApprovalFlows.progressTooltip
+      .replace("{status}", () => statusLabel)
+      .replace("{percent}", String(this.progressPercent(item)));
   }
 
   statusLabel(status: ApprovalFlowStatus | string): string {
-    switch (status) {
-      case ApprovalFlowStatus.Finished:
-        return this.I18N.ApprovalFlows.statusFinished;
-      case ApprovalFlowStatus.Closed:
-        return this.I18N.ApprovalFlows.statusClosed;
-      case ApprovalFlowStatus.Processing:
-        return this.I18N.ApprovalFlows.statusProcessing;
-      default:
-        return String(status);
-    }
+    return flowHeaderStatus(status, this.I18N.ApprovalFlows).label;
   }
 
-  async load(): Promise<void> {
-    this.loading.set(true);
-    try {
-      const orgCode = this.filterOrgCodes?.[0];
-      const filter: Record<string, unknown> = {};
-      if (this.filterText) {
-        filter["name"] = { contains: this.filterText };
-      }
-      if (orgCode) {
-        filter["orgCode"] = { eq: orgCode };
-      }
-      const result = await this.apollo
-        .query({
-          query: approvalFlows,
-          variables: {
-            filter: Object.keys(filter).length ? filter : undefined,
-            request: { status: this.filterStatus, archived: this.filterArchived, tag: this.tag },
-            skip: (this.pageIndex - 1) * this.pageSize,
-            take: this.pageSize,
-            sort: [{ createdOn: SortEnumType.descend }],
-          },
-          fetchPolicy: "no-cache",
-        })
-        .firstValuePromise();
-      this.data.set((result.data.approvalFlow?.items ?? []).filter((item): item is ApprovalFlowBrief => item != null));
-      this.total.set(result.data.approvalFlow?.totalCount ?? 0);
-    } finally {
-      this.loading.set(false);
-    }
+  override async onRouted(params: Params) {
+    this.title.set(this.I18N.ApprovalFlows.inboxTitle);
+    await super.onRouted(params);
   }
 
-  onTableChange(change: STChange): void {
-    if (change.type === "pi" || change.type === "ps") {
-      this.pageIndex = change.pi ?? this.pageIndex;
-      this.pageSize = change.ps ?? this.pageSize;
-      void this.load();
-    }
+  protected override async loadPage(params: Params) {
+    const result = await this.apollo
+      .query({
+        query: approvalFlows,
+        errorPolicy: "none",
+        variables: {
+          filter: approvalListFilter(params),
+          request: { status: params.filterStatus, archived: params.filterArchived, tag: params.tag },
+          skip: (params.pi - 1) * params.ps,
+          take: params.ps,
+          sort: this.pageSort([{ createdOn: SortEnumType.descend }]),
+        },
+        fetchPolicy: "no-cache",
+      })
+      .firstValuePromise();
+    return result.data.approvalFlow;
+  }
+
+  openDetail(item: ApprovalFlowBrief) {
+    return this.tabs.open(["/approval-flows/inbox", item.id]);
   }
 
   start(): void {
-    this.startFlow.open({ onCreated: () => void this.load() });
+    let created = false;
+    const dialog = this.startFlow.open({ onCreated: () => { created = true; } });
+    dialog.afterClose.subscribe(() => {
+      if (created) void this.refresh();
+    });
   }
 }

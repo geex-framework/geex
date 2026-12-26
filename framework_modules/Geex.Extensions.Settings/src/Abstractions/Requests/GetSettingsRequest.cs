@@ -1,19 +1,25 @@
 ﻿using System.Collections.Generic;
 using System.Linq;
-using Geex.Requests;
+using System.Text.Json.Nodes;
+using MediatX;
 
 namespace Geex.Extensions.Settings.Requests
 {
-    public record GetSettingsRequest : QueryRequest<ISetting>
+    public sealed record SettingWriteTarget(SettingScopeEnumeration Scope, string? ScopedKey, string Revision);
+
+    public sealed record ManagedSetting(string Id, SettingDefinition Name, SettingScopeEnumeration Scope, string? ScopedKey,
+        JsonNode? Value, bool IsSet, SettingWriteTarget? WriteTarget, string? RestoreRevision)
+    {
+        public SettingValueFormat ValueFormat => Name.ValueFormat;
+    }
+
+    public record GetSettingsRequest : IRequest<IQueryable<ManagedSetting>>
     {
         public SettingScopeEnumeration? Scope { get; set; }
         public List<SettingDefinition>? SettingDefinitions { get; set; }
         public string? FilterByName { get; set; }
 
-        protected GetSettingsRequest()
-        {
-
-        }
+        public GetSettingsRequest() { }
         public GetSettingsRequest(SettingScopeEnumeration scope)
         {
             Scope = scope;

@@ -4,8 +4,6 @@ using Geex.Extensions.Settings;
 using Geex.Extensions.BlobStorage;
 using Geex.Extensions.Favorites;
 
-using Volo.Abp;
-using Volo.Abp.DependencyInjection;
 using Volo.Abp.Modularity;
 
 namespace Geex.Extensions.ApprovalFlows;
@@ -19,8 +17,9 @@ namespace Geex.Extensions.ApprovalFlows;
 )]
 public class ApprovalFlowModule : GeexModule<ApprovalFlowModule, ApprovalFlowModuleOptions>
 {
-    public override void ConfigureServices(ServiceConfigurationContext context)
+    protected override void ConfigureModuleServices(ServiceConfigurationContext context)
     {
+        context.Services.AddScoped<IUserHandoverCheck, ApprovalFlowHandoverCheck>();
         SchemaBuilder.AddInterfaceType<IApproveEntity>(x =>
                 {
                     x.BindFieldsExplicitly();
@@ -30,12 +29,5 @@ public class ApprovalFlowModule : GeexModule<ApprovalFlowModule, ApprovalFlowMod
                 })
                 .AddEnumType<ApproveStatus>();
         SchemaBuilder.TryAddTypeInterceptor<ApproveEntityTypeInterceptor>();
-        base.ConfigureServices(context);
-    }
-
-    public override void OnPreApplicationInitialization(ApplicationInitializationContext context)
-    {
-        var app = context.GetApplicationBuilder();
-        base.OnPreApplicationInitialization(context);
     }
 }

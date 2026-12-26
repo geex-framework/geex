@@ -1,23 +1,29 @@
-﻿using System;
+using Geex.Extensions.Identity.Requests;
+using System;
 using System.Collections.Generic;
 using Geex.Validation;
 using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 using Geex.Extensions.Authorization;
+using Geex.Extensions.Authorization.Gql.Types;
+using HotChocolate;
+using Geex.Extensions.Authorization.Requests;
 using Geex.MultiTenant;
 using Geex.Storage;
-using Microsoft.Extensions.DependencyInjection;
+using MongoDB.Entities;
 
 namespace Geex.Extensions.Identity.Core.Entities
 {
     /// <summary>
     /// role为了方便和string的相互转化, 采用class的形式
     /// </summary>
-    public partial class Role : Entity<Role>, ITenantFilteredEntity, IRole
+    public partial class Role : Entity<Role>, IRole, ITenantImpactMember
     {
-        public string Name { get; set; }
-        public string Code { get; set; }
+        public string Revision { get; set => field = value ?? ""; } = "";
+
+        public string Name { get; private set; }
+        public string Code { get; private set; }
         public string? Description { get; set; }
 
         protected Role()
@@ -28,84 +34,138 @@ namespace Geex.Extensions.Identity.Core.Entities
                 roles => user => roles.SelectMany(role => role.GetUserIds()).Contains(user.Id));
         }
 
-        public Role(string code) : this()
+        public Role(CreateRoleRequest request, IUnitOfWork uow) : this(request.RoleCode, request.RoleName)
         {
-            this.Name = code;
-            this.Code = code;
+            ValidatePermissions(request.AllowedPermissions);
+            uow.Attach(this);
+            if (request.AllowedPermissions.HasValue) SetLifecyclePermissions(request.AllowedPermissions.Value!);
+            if (request.IsDefault == true) SetReviewedDefault(true, request.DefaultRoleRevision);
         }
 
-        public Role(string roleCode, string roleName, bool isStatic = false, bool isDefault = false) : this(roleCode)
+        public Role(string code) : this(code, code) { }
+
+        public Role(string roleCode, string roleName, bool isStatic = false) : this()
         {
+            EnsureIdentity(roleCode, roleName);
+            this.Code = roleCode;
             this.Name = roleName;
             this.IsStatic = isStatic;
-            this.IsDefault = isDefault;
         }
 
         public IQueryable<IUser> Users => LazyQuery(() => Users);
 
-        private List<string> GetUserIds() =>
-            DbContext.ServiceProvider.GetRequiredService<IRbacEnforcer>().GetUsersForRole(Id);
+        private List<string> GetUserIds() => Uow.GetEnforcer().GetUsersForRole(Id);
 
-        public List<string> Permissions => DbContext.ServiceProvider.GetService<IUnitOfWork>().Request(new GetSubjectPermissionsRequest(this.Id)).Result.ToList();
+        public List<string> Permissions => Uow.GetEnforcer().GetRolePermissions(this);
 
-        public string? TenantCode { get; set; }
-        public bool IsDefault { get; set; }
-        public bool IsStatic { get; set; }
-        public bool IsEnabled { get; set; } = true;
+        private static string? CodeError(string? code) =>
+            string.IsNullOrWhiteSpace(code) ? "角色编码不能为空." : null;
+
+        private static string? IdentityError(string? code, string? name) =>
+            CodeError(code) ?? (string.IsNullOrWhiteSpace(name) ? "角色名称不能为空." : null);
+
+        internal static void EnsureCode(string? code)
+        {
+            if (CodeError(code) is { } error)
+                throw new BusinessException(GeexExceptionType.ValidationFailed, message: error);
+        }
+
+        private static void EnsureIdentity(string? code, string? name)
+        {
+            if (IdentityError(code, name) is { } error)
+                throw new BusinessException(GeexExceptionType.ValidationFailed, message: error);
+        }
+
+        private static void ValidatePermissions(Optional<List<AppPermission>?> permissions)
+        {
+            if (permissions is { HasValue: true, Value: null })
+                throw new BusinessException(GeexExceptionType.ValidationFailed, message: "请选择权限, 清空授权请传空数组.");
+        }
+
+        // Creation and deletion own the whole role, with no separate permission review.
+        private void SetLifecyclePermissions(List<AppPermission> permissions) =>
+            SetPermissions(permissions, Uow.GetEnforcer().ReadRoleGrants(Id).Revision);
+
+        private void SetPermissions(List<AppPermission> permissions, string? revision) => Uow.GetEnforcer().SetPermissions(new AuthorizeRequest
+        {
+            AuthorizeTargetType = AuthorizeTargetType.Role, Target = Id, AllowedPermissions = permissions, PermissionRevision = revision
+        });
+
+        // MongoDB 的唯一索引区分空串和 null, 宿主角色统一写入空串.
+        public string? TenantCode { get; set => field = value ?? string.Empty; } = string.Empty;
+        public bool IsDefault { get; internal set; }
+        public bool IsStatic { get; private set; }
+        public bool IsEnabled
+        {
+            get;
+            internal set
+            {
+                if (field == value) return;
+                field = value;
+                if (DbContext == null) return;
+
+                var users = Uow.Query<IUser>().InTenant(TenantCode).Where(x => x.RoleIds.Contains(Id)).Select(x => x.Id).ToList();
+                Uow.GetEnforcer().RoleAvailabilityChanged(users);
+            }
+        } = true;
+
+        public void MakeDefault() => DefaultRoleSelection.Select(Uow, this, true);
+
+        internal void SetReviewedDefault(bool selected, string? revision)
+        {
+            if (revision == null)
+                throw new WriteConflictException(WriteConflictReason.RevisionChanged, "请先读取默认角色.");
+            DefaultRoleSelection.Select(Uow, this, selected, revision);
+        }
+
+        public override async Task<long> DeleteAsync(CancellationToken cancellation = default)
+        {
+            if (IsStatic)
+                throw new BusinessException(GeexExceptionType.ValidationFailed, message: "系统内置角色不可删除.");
+            cancellation.ThrowIfCancellationRequested();
+            if (DbContext.SupportTransaction && !DbContext.Session.IsInTransaction) DbContext.Session.StartTransaction();
+            if (Uow.Query<IUser>().InTenant(TenantCode).Any(x => x.RoleIds.Contains(Id)) || Users.Any())
+                throw new BusinessException(GeexExceptionType.ValidationFailed, message: "角色仍有成员, 请先移除成员.");
+            DefaultRoleSelection.Select(Uow, this, false);
+            SetLifecyclePermissions([]);
+            Uow.MarkTenantImpactChanged(TenantCode);
+            return await base.DeleteAsync(cancellation);
+        }
 
         /// <summary>
         ///     更新角色信息
         /// </summary>
-        /// <param name="name">角色名称</param>
-        /// <param name="code">角色编码</param>
-        /// <param name="description">角色描述</param>
-        /// <param name="isDefault">是否默认角色</param>
-        /// <param name="isStatic">是否静态角色</param>
-        /// <param name="isEnabled">是否启用</param>
-        public void UpdateRole(string? name = null, string? code = null, string? description = null, bool? isDefault = null, bool? isStatic = null, bool? isEnabled = null)
+        public void UpdateRole(UpdateRoleRequest request)
         {
-            if (!name.IsNullOrEmpty())
-                Name = name;
+            this.RequireRevision(request.Revision);
+            if (IsStatic && (request.Name.HasValue || request.Code.HasValue || request.IsEnabled.HasValue))
+                throw new BusinessException(GeexExceptionType.ValidationFailed, message: "系统内置角色不可改名/改码或启停.");
+            EnsureIdentity(request.Code.HasValue ? request.Code.Value : Code, request.Name.HasValue ? request.Name.Value : Name);
+            if (request.IsDefault is { HasValue: true, Value: null } ||
+                request.IsEnabled is { HasValue: true, Value: null })
+                throw new BusinessException(GeexExceptionType.ValidationFailed, message: "角色状态不能为空.");
 
-            if (!code.IsNullOrEmpty())
-                Code = code;
-
-            if (description != null)
-                Description = description;
-
-            if (isDefault.HasValue)
-                IsDefault = isDefault.Value;
-
-            if (isStatic.HasValue)
-                IsStatic = isStatic.Value;
-
-            if (isEnabled.HasValue)
-                IsEnabled = isEnabled.Value;
+            ValidatePermissions(request.AllowedPermissions);
+            if (request.AllowedPermissions.HasValue) SetPermissions(request.AllowedPermissions.Value!, request.PermissionRevision);
+            if (request.Name.HasValue) Name = request.Name.Value!;
+            if (request.Code.HasValue) Code = request.Code.Value!;
+            if (request.Description.HasValue) Description = request.Description.Value;
+            if (request.IsDefault.HasValue) SetReviewedDefault(request.IsDefault.Value == true, request.DefaultRoleRevision);
+            if (request.IsEnabled is { HasValue: true, Value: bool isEnabled }) IsEnabled = isEnabled;
         }
 
-        /// <summary>
-        ///     复制角色权限
-        /// </summary>
-        /// <param name="fromRole">源角色</param>
-        public void CopyPermissionsFrom(IRole fromRole)
-        {
-            var enforcer = DbContext.ServiceProvider.GetService<IRbacEnforcer>();
-            if (enforcer == null) return;
-
-            // 获取源角色的权限
-            var permissions = enforcer.GetImplicitPermissionsForUser(fromRole.Id);
-
-            // 清除当前角色的权限并设置新权限
-            enforcer.SetPermissionsAsync(this.Id, permissions).Wait();
-        }
+        internal void CopyPermissionsFrom(IRole fromRole) =>
+            Uow.GetEnforcer().CopyRolePermissions(fromRole.Id, Id);
 
         public override async Task<ValidationResult> Validate(CancellationToken cancellation = default)
         {
-            var duplicateRole = this.DbContext.Query<Role>()
-                .FirstOrDefault(x => x.Code == this.Code && x.TenantCode == this.TenantCode && x.Id != this.Id);
+            if (IdentityError(Code, Name) is { } error)
+                return new ValidationResult(error);
+            var duplicateRole = DbContext.Query<Role>().InTenant(TenantCode)
+                .FirstOrDefault(x => x.Code == Code && x.Id != Id);
             if (duplicateRole != default)
             {
-                return new ValidationResult($"当前租户[{this.ServiceProvider.GetService<ICurrentTenant>()?.Code}]下角色重复:{this.Code}, [{this.Id} != {duplicateRole.Id}]");
+                return new ValidationResult($"当前租户[{TenantCode}]下角色重复:{this.Code}, [{this.Id} != {duplicateRole.Id}]");
             }
             return ValidationResult.Success;
         }

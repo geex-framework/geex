@@ -67,14 +67,14 @@ namespace Geex.Tests.FeatureTests
             {
                 var uow = scope.ServiceProvider.GetRequiredService<IUnitOfWork>();
                 var username = $"wx_user_{ObjectId.GenerateNewId()}";
-                var user = await uow.Request(new CreateUserRequest
+                var user = uow.Create(new CreateUserRequest
                 {
                     Username = username,
                     Email = $"{username}@test.com",
                     Password = "Password123!".ToMd5(),
                     IsEnable = true,
                     RoleIds = [],
-                    OrgCodes = [],
+                    Organizations = [],
                 });
                 user.UpsertLogin(WechatLoginProviders.WechatWeb, openId, [new Claim("openid", openId)]);
                 await uow.SaveChanges();
@@ -117,26 +117,24 @@ namespace Geex.Tests.FeatureTests
             {
                 var uow = scope.ServiceProvider.GetRequiredService<IUnitOfWork>();
                 var username = $"wx_link_{ObjectId.GenerateNewId()}";
-                var user = await uow.Request(new CreateUserRequest
+                var user = uow.Create(new CreateUserRequest
                 {
                     Username = username,
                     Email = $"{username}@test.com",
                     Password = "Password123!".ToMd5(),
                     IsEnable = true,
                     RoleIds = [],
-                    OrgCodes = [],
+                    Organizations = [],
                 });
                 await uow.SaveChanges();
                 userId = user.Id;
-                var currentUser = scope.ServiceProvider.GetRequiredService<ICurrentUser>();
-                using (currentUser.Change(userId))
-                {
-                    var session = await uow.Request(new LinkLoginRequest
-                    {
-                        UserLoginLinkToken = UserLoginLinkToken,
-                    });
-                    session.LoginProvider.ShouldBe(WechatLoginProviders.WechatWeb);
-                }
+                using var local = UserClient(userId);
+                var (linked, _) = await local.PostGqlRequest(
+                    "mutation($token: String!) { linkLogin(request: { userLoginLinkToken: $token }) { userId loginProvider } }",
+                    new { token = UserLoginLinkToken });
+                linked["errors"].ShouldBeNull();
+                linked["data"]!["linkLogin"]!["userId"]!.GetValue<string>().ShouldBe(userId);
+                linked["data"]!["linkLogin"]!["loginProvider"]!.GetValue<string>().ShouldBe(WechatLoginProviders.WechatWeb.Name);
             }
 
             var code2 = FakeWechatApiClient.RegisterWeb(openId);

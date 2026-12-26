@@ -12,40 +12,73 @@ namespace MongoDB.Entities;
 
 public static partial class DB
 {
+    private const string DuplicateFieldKey = "MongoDB.Entities.DuplicateField";
+
+    public static string? GetDuplicateField(this MongoWriteException error) => error.Data[DuplicateFieldKey] as string;
+
+    private const string TrackedEntityTypeKey = "MongoDB.Entities.TrackedEntityType";
+
+    /// <summary>Returns the CLR type of the tracked write without changing the driver's original exception.</summary>
+    public static Type? GetTrackedEntityType(this MongoWriteException error) => error.Data[TrackedEntityTypeKey] as Type;
+
     internal static async Task<IBulkWriteResult> SaveTrackedAsync<T>(IEnumerable<IEntityBase> tracked,
-        Dictionary<IEntityBase, TrackedSaveContext> writes, DbContext context, CancellationToken cancellation,
+        Dictionary<IEntityBase, TrackedSaveContext> contexts, DbContext context, CancellationToken cancellation,
         bool deferOrdinarySnapshots) where T : IEntityBase
     {
         var collection = context.Collection<T>();
-        if (writes.Count == 0)
+        if (contexts.Count == 0)
             return await SaveBatchAsync(tracked.Cast<T>(), context, cancellation, runInterceptors: false,
                 targetCollection: collection, updateSnapshot: !deferOrdinarySnapshots);
         var ordinary = new List<T>();
         var conditional = new List<TrackedSaveContext>();
         foreach (var entity in tracked)
         {
-            if (!writes.TryGetValue(entity, out var write)) ordinary.Add((T)entity);
+            if (!contexts.TryGetValue(entity, out var write) || !write.RequiresConditionalWrite) ordinary.Add((T)entity);
             else if (write.NeedsWrite) conditional.Add(write);
         }
         var result = await SaveBatchAsync(ordinary, context, cancellation, runInterceptors: false,
             targetCollection: collection, updateSnapshot: !deferOrdinarySnapshots);
+        conditional.Sort(static (left, right) => string.CompareOrdinal(left.Entity.Id, right.Entity.Id));
         long inserted = 0, matched = 0, modified = 0;
         foreach (var save in conditional)
         {
             var entity = (T)save.Entity;
-            if (save.Changes == null)
+            try
             {
-                await InsertConditionalAsync(collection, context, entity, cancellation);
-                inserted++;
+                if (save.Changes == null)
+                {
+                    await InsertConditionalAsync(collection, context, entity, cancellation);
+                    inserted++;
+                }
+                else
+                {
+                    if (entity is not IRevisioned)
+                        await CheckChanges(save.Type.ToTyped<T>(), context, save.Original!, entity, save.Type.MemberMapsWithoutSpecial,
+                            save.Changes, collection);
+                    var update = await UpdateConditionalAsync(collection, context, save, cancellation);
+                    matched += update.MatchedCount;
+                    modified += update.ModifiedCount;
+                }
             }
-            else
+            catch (MongoWriteException error)
             {
-                if (entity is not IRevisioned)
-                    await CheckChanges(save.Type.ToTyped<T>(), context, save.Original!, entity, save.Type.MemberMapsWithoutSpecial,
-                        save.Changes, collection);
-                var update = await UpdateConditionalAsync(collection, context, save, cancellation);
-                matched += update.MatchedCount;
-                modified += update.ModifiedCount;
+                // A single-document write loses the generic target type carried by bulk write errors.
+                error.Data[TrackedEntityTypeKey] = save.Type.EntityType;
+                if (entity is IDuplicateKeyResolver resolver &&
+                    error.WriteError is { Category: ServerErrorCategory.DuplicateKey } duplicate &&
+                    duplicate.Details?.Contains("keyPattern") != true)
+                {
+                    try
+                    {
+                        var field = await resolver.ResolveDuplicateFieldAsync(context, cancellation);
+                        if (field != null) error.Data[DuplicateFieldKey] = field;
+                    }
+                    catch (Exception)
+                    {
+                        // A best-effort lookup cannot replace the original rejected write.
+                    }
+                }
+                throw;
             }
             context.UpdateDbDataCache(entity);
         }

@@ -1,3 +1,4 @@
+using Geex.Extensions.Identity.Core.Entities;
 using System.Net.Http.Json;
 using System.Text.Json.Nodes;
 using Geex.Extensions.ApprovalFlows.Core.Entities;
@@ -9,7 +10,6 @@ using Geex.Extensions.Favorites.Core;
 using Geex.Extensions.Identity.Requests;
 using Geex.Extensions.Settings;
 using Geex.Extensions.Settings.Core;
-using Geex.Extensions.Authorization;
 using Geex.MultiTenant;
 using HotChocolate.Execution;
 using Microsoft.Extensions.DependencyInjection;
@@ -159,6 +159,59 @@ public sealed class FavoritesTests(ApprovalFlowLifecycleFactory factory) : Tests
         Assert.Single(await As(GeexConstants.SuperAdminId, null, work => FavoritesSettings.EntityTypes.GetEffectiveTypes(work)));
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Concurrent_first_edit_of_tenant_settings_returns_conflict_and_allows_an_explicit_retry(bool transactionHasSnapshot)
+    {
+        var tenant = "favorites_" + ObjectId.GenerateNewId();
+        using var client = SuperAdminClient;
+        client.DefaultRequestHeaders.Add("__tenant", tenant);
+        const string edit = "mutation($revision:String!) { editSetting(request: { name: Favorites_EntityTypes, scope: Tenant, revision:$revision, value: [] }) { id value } }";
+        using var first = RootService.CreateScope();
+        using var current = first.ServiceProvider.GetRequiredService<ICurrentTenant>().Change(tenant);
+        var work = first.ServiceProvider.GetRequiredService<IUnitOfWork>();
+        var expected = Configuration();
+        var winner = await work.GetSettingService()!.SetAsync(FavoritesSettings.EntityTypes, SettingScopeEnumeration.Tenant, tenant, expected);
+
+        // 在 GraphQL 已查找覆盖且尚未保存时, 提交另一个工作单元.
+        using (factory.WithCompetingWrite(async pending =>
+        {
+            if (transactionHasSnapshot)
+            {
+                if (!pending.Session.IsInTransaction) pending.Session.StartTransaction();
+                Assert.False(await pending.Collection<Setting>().Find(pending.Session,
+                    item => item.Name == FavoritesSettings.EntityTypes && item.Scope == SettingScopeEnumeration.Tenant &&
+                            item.ScopedKey == tenant).AnyAsync());
+            }
+            await work.SaveChanges();
+        }))
+        using (var response = await client.PostAsJsonAsync("/graphql", new { query = edit, variables = new { revision = "" } }))
+        {
+            var body = JsonNode.Parse(await response.Content.ReadAsStringAsync())!;
+            Assert.Equal(System.Net.HttpStatusCode.Conflict, response.StatusCode);
+            Assert.Null(body["data"]);
+            var error = Assert.Single(body["errors"]!.AsArray())!;
+            Assert.Equal("Conflict", error["extensions"]!["code"]!.GetValue<string>());
+            var message = error["message"]!.GetValue<string>();
+            const string duplicate = "记录已存在, 请刷新后核对.";
+            // 旧快照也可能先触发 MongoDB 写冲突, 由框架统一提示.
+            if (transactionHasSnapshot) Assert.Contains(message, new[] { duplicate, "数据已发生变化, 请刷新后重试." });
+            else Assert.Equal(duplicate, message);
+            Assert.Null(error["extensions"]!["stackTrace"]);
+            await TestExtensions.WriteBusinessEvidence(nameof(Concurrent_first_edit_of_tenant_settings_returns_conflict_and_allows_an_explicit_retry),
+                new { transactionHasSnapshot, tenant, status = (int)response.StatusCode, body });
+        }
+
+        var rows = DB.Collection<Setting>().Find(item => item.Name == FavoritesSettings.EntityTypes &&
+            item.Scope == SettingScopeEnumeration.Tenant && item.ScopedKey == tenant);
+        Assert.True(JsonNode.DeepEquals(expected, (await rows.SingleAsync()).Value));
+        var retry = await Execute(client, edit, new { revision = await client.ReadWriteRevision(FavoritesSettings.EntityTypes) });
+        AssertSuccess(retry);
+        Assert.Equal(winner.Id, retry["data"]!["editSetting"]!["id"]!.GetValue<string>());
+        Assert.Empty((await rows.SingleAsync()).Value!.AsArray());
+    }
+
     [Fact]
     public async Task Settings_edits_update_one_record_and_survive_cache_eviction()
     {
@@ -166,8 +219,8 @@ public sealed class FavoritesTests(ApprovalFlowLifecycleFactory factory) : Tests
         foreach (var configuration in new JsonNode[] { Configuration(), new JsonArray(), Configuration("Description", null) })
         {
             using var httpResponse = await client.PostAsJsonAsync("/graphql", new {
-                query = "mutation($value: Any) { editSetting(request: { name: Favorites_EntityTypes, scope: Global, value: $value }) { name } }",
-                variables = new { value = configuration }
+                query = "mutation($value: Any, $revision:String!) { editSetting(request: { name: Favorites_EntityTypes, scope: Global, revision:$revision, value: $value }) { name } }",
+                variables = new { value = configuration, revision = await client.ReadWriteRevision(FavoritesSettings.EntityTypes) }
             });
             var response = JsonNode.Parse(await httpResponse.Content.ReadAsStringAsync())!;
             AssertSuccess(response);
@@ -380,11 +433,11 @@ public sealed class FavoritesTests(ApprovalFlowLifecycleFactory factory) : Tests
         using var client = SuperAdminClient;
         var id = await CreateFlow(null, "Same operation");
         var response = await Execute(client, $$"""
-            mutation {
-                editSetting(request: { name: Favorites_EntityTypes, scope: Global, value: [] }) { name }
+            mutation($revision:String!) {
+                editSetting(request: { name: Favorites_EntityTypes, scope: Global, revision:$revision, value: [] }) { name }
                 addFavorite(request: { entityType: ApprovalFlow, entityId: "{{id}}" }) { isFavorite }
             }
-            """);
+            """, new { revision = await client.ReadWriteRevision(FavoritesSettings.EntityTypes) });
         Assert.NotNull(response["errors"]);
         Assert.Single(await As(GeexConstants.SuperAdminId, null, work => FavoritesSettings.EntityTypes.GetEffectiveTypes(work)));
         Assert.Equal(0, await DB.Collection<Favorite>().CountDocumentsAsync(item => item.EntityId == id));
@@ -400,8 +453,7 @@ public sealed class FavoritesTests(ApprovalFlowLifecycleFactory factory) : Tests
             .SetAsync(FavoritesSettings.EntityTypes, SettingScopeEnumeration.Tenant, key, new JsonArray());
         await Assert.ThrowsAsync<BusinessException>(() => As(user, null, work => Set(work, tenant)));
         await Assert.ThrowsAsync<BusinessException>(() => As(user, tenant, work => Set(work, "other")));
-        using var scope = RootService.CreateScope();
-        await scope.ServiceProvider.GetRequiredService<IRbacEnforcer>().SetPermissionsAsync(user, [SettingsPermission.Edit.Value]);
+        await SaveUserPermissions(user, SettingsPermission.Edit);
         await As(user, null, work => Set(work, tenant));
         Assert.Empty(await As(user, tenant, work => FavoritesSettings.EntityTypes.GetEffectiveTypes(work)));
         await As(user, null, work => work.GetSettingService()!.RestoreTenantInheritanceAsync(FavoritesSettings.EntityTypes, tenant));
@@ -414,15 +466,21 @@ public sealed class FavoritesTests(ApprovalFlowLifecycleFactory factory) : Tests
         await Configure(Configuration());
         var user = await CreateUser();
         var tenant = "historical_" + ObjectId.GenerateNewId();
-        var stored = Configuration().AsArray();
-        stored.Insert(0, new JsonObject { ["EntityType"] = "Missing", ["NameField"] = "Name" });
-        var legacy = new Setting(FavoritesSettings.EntityTypes, new JsonArray(), SettingScopeEnumeration.User, user);
-        var partial = new Setting(FavoritesSettings.EntityTypes, stored, SettingScopeEnumeration.Tenant, tenant);
-        using var scope = RootService.CreateScope();
-        var work = scope.ServiceProvider.GetRequiredService<IUnitOfWork>();
-        work.Attach(legacy);
-        work.Attach(partial);
-        await work.SaveChanges();
+        // 历史记录包含当前写入契约已拒绝的作用域和类型.
+        var settings = DB.Collection<Setting>();
+        var raw = settings.Database.GetCollection<BsonDocument>(settings.CollectionNamespace.CollectionName);
+        var original = await raw.Find(new BsonDocument { ["Name"] = FavoritesSettings.EntityTypes.Name, ["Scope"] = "Global" }).SingleAsync();
+        var legacy = original.DeepClone().AsBsonDocument;
+        legacy["_id"] = ObjectId.GenerateNewId();
+        legacy["Scope"] = "User";
+        legacy["ScopedKey"] = user;
+        legacy["Value"] = new BsonArray();
+        var partial = original.DeepClone().AsBsonDocument;
+        partial["_id"] = ObjectId.GenerateNewId();
+        partial["Scope"] = "Tenant";
+        partial["ScopedKey"] = tenant;
+        partial["Value"].AsBsonArray.Insert(0, new BsonDocument { ["EntityType"] = "Missing", ["NameField"] = "Name" });
+        await raw.InsertManyAsync([legacy, partial]);
         await As(user, tenant, async context =>
         {
             var service = context.GetSettingService()!;
@@ -433,7 +491,8 @@ public sealed class FavoritesTests(ApprovalFlowLifecycleFactory factory) : Tests
             Assert.Equal(Type, Assert.Single(await FavoritesSettings.EntityTypes.GetEffectiveTypes(context)).EntityType);
             return true;
         });
-        Assert.Equal(1, await DB.Collection<Setting>().CountDocumentsAsync(item => item.Id == legacy.Id));
+        Assert.Equal(legacy, await raw.Find(new BsonDocument("_id", legacy["_id"])).SingleAsync());
+        Assert.Equal(partial, await raw.Find(new BsonDocument("_id", partial["_id"])).SingleAsync());
     }
 
     [Fact]
@@ -478,8 +537,8 @@ public sealed class FavoritesTests(ApprovalFlowLifecycleFactory factory) : Tests
     {
         using var scope = RootService.CreateScope();
         var work = scope.ServiceProvider.GetRequiredService<IUnitOfWork>();
-        var user = await work.Request(new CreateUserRequest { Username = "favorite_" + ObjectId.GenerateNewId(),
-            Password = "Favorites-test-123!", IsEnable = true, RoleIds = [], OrgCodes = [] });
+        var user = work.Create(new CreateUserRequest { Username = "favorite_" + ObjectId.GenerateNewId(),
+            Password = "Favorites-test-123!", IsEnable = true, RoleIds = [], Organizations = [] });
         await work.SaveChanges();
         return user.Id;
     }
@@ -503,9 +562,9 @@ public sealed class FavoritesTests(ApprovalFlowLifecycleFactory factory) : Tests
         edit(work.Query<ApprovalFlow>().Single(flow => flow.Id == id));
         await work.SaveChanges();
     }
-    private static async Task<JsonNode> Execute(HttpClient client, string query)
+    private static async Task<JsonNode> Execute(HttpClient client, string query, object? variables = null)
     {
-        using var response = await client.PostAsJsonAsync("/graphql", new { query });
+        using var response = await client.PostAsJsonAsync("/graphql", new { query, variables });
         return JsonNode.Parse(await response.Content.ReadAsStringAsync())!;
     }
     private static void AssertSuccess(JsonNode response) => Assert.True(response["errors"] == null, response.ToJsonString());

@@ -8,11 +8,10 @@ namespace Geex.Extensions.Favorites;
 [DependsOn(typeof(SettingsModule))]
 public class FavoritesModule : GeexModule<FavoritesModule, FavoritesModuleOptions>
 {
-    public override void ConfigureServices(ServiceConfigurationContext context)
+    protected override void ConfigureModuleServices(ServiceConfigurationContext context)
     {
-        base.ConfigureServices(context);
         SchemaBuilder.TryAddTypeInterceptor<FavoriteTitleFieldInterceptor>();
     }
 }
 
-public class FavoritesModuleOptions : GeexModuleOptions<FavoritesModule> { }
+public class FavoritesModuleOptions : GeexModuleOptions { }

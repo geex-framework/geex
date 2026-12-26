@@ -1,31 +1,53 @@
 import type { GeexModule } from "@geexcode/geex-angular";
-import type { DocumentNode } from "graphql";
 
 export interface PaymentItem {
+  revision: string;
   id: string;
-  clientSn?: string | null;
-  status?: string | null;
-  amount?: number | null;
+  requestNo: string;
+  clientSn: string;
+  status: string;
+  amount: number;
+  refundedAmount: number;
+  reservedRefundAmount: number;
+  remainingRefundableAmount: number;
+  managedByOrder: boolean;
+  reviewReason?: string | null;
+  reviewStartedAt?: string | null;
+  reviewConfirmedAt?: string | null;
+  businessOrderId?: string | null;
   subject?: string | null;
   provider?: string | null;
-  [key: string]: unknown;
+  channel: "Precreate" | "Pay";
+  expireAt?: string | null;
+  /** Available for a single loaded or synchronized payment. List queries omit this value. */
+  codeUrl?: string | null;
 }
+
+export type PaymentState = Pick<PaymentItem, "id" | "clientSn" | "status">;
 
 export interface PaymentRefundItem {
   id: string;
-  refundRequestNo?: string | null;
-  clientSn?: string | null;
-  status?: string | null;
+  refundRequestNo: string;
+  clientSn: string;
+  status: string;
   amount?: number | null;
-  [key: string]: unknown;
 }
 
 export interface CreatePaymentInput {
+  requestNo: string;
   amount: number;
-  subject?: string | null;
+  subject: string;
   businessOrderId?: string | null;
-  channel?: string | null;
-  provider?: string | null;
+  authCode?: string | null;
+  channel?: "Pay" | "Precreate" | null;
+  provider?: "Shouqianba" | "Virtual" | null;
+}
+
+export interface CreatePaymentRefundInput {
+  revision: string;
+  refundRequestNo: string;
+  clientSn: string;
+  amount: number;
 }
 
 export interface CreatePaymentResult {
@@ -34,7 +56,7 @@ export interface CreatePaymentResult {
 }
 
 export interface PaymentsModule extends GeexModule<{
-  loadPayments(options?: { skip?: number; take?: number }): Promise<{
+  loadPayments(options?: { skip?: number; take?: number; reviewOnly?: boolean }): Promise<{
     items: PaymentItem[];
     totalCount: number;
   }>;
@@ -43,23 +65,13 @@ export interface PaymentsModule extends GeexModule<{
     items: PaymentRefundItem[];
     totalCount: number;
   }>;
-  closePayment(clientSn: string): Promise<PaymentItem | null>;
-  revokePayment(clientSn: string): Promise<PaymentItem | null>;
+  closePayment(clientSn: string): Promise<PaymentState | null>;
+  revokePayment(clientSn: string): Promise<PaymentState | null>;
   syncPayment(clientSn: string): Promise<PaymentItem | null>;
+  confirmPaymentReview(clientSn: string): Promise<PaymentState | null>;
   createPayment(input: CreatePaymentInput): Promise<CreatePaymentResult | null>;
-  createPaymentRefund(clientSn: string, amount: number): Promise<PaymentRefundItem | null>;
-  syncPaymentRefund(refundRequestNo: string): Promise<PaymentRefundItem | null>;
-  readonly documents: {
-    payments: DocumentNode;
-    payment: DocumentNode;
-    paymentRefunds: DocumentNode;
-    closePayment: DocumentNode;
-    revokePayment: DocumentNode;
-    syncPayment: DocumentNode;
-    createPayment: DocumentNode;
-    createPaymentRefund: DocumentNode;
-    syncPaymentRefund: DocumentNode;
-  };
+  createPaymentRefund(input: CreatePaymentRefundInput): Promise<PaymentRefundItem | null>;
+  syncPaymentRefund(refundRequestNo: string, expectedId: string): Promise<PaymentRefundItem | null>;
 }> {}
 
 declare module "@geexcode/geex-angular" {

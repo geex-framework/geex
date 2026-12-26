@@ -129,10 +129,7 @@ rison.quote = function(x) {
 //
 
 (function () {
-  var sq = { // url-ok but quoted in strings
-             "\"": true,  '!': true
-  },
-  s = {
+  var s = {
           array: function (x) {
               var a = ['!('], b, f, i, l = x.length, v;
               for (i = 0; i < l; i += 1) {
@@ -168,7 +165,7 @@ rison.quote = function(x) {
           },
           object: function (x) {
               if (x) {
-                  if (x instanceof Array) {
+                  if (Array.isArray(x)) {
                       return s.array(x);
                   }
                   if (x instanceof Date) {
@@ -206,12 +203,9 @@ rison.quote = function(x) {
               if (x == "")
                   return "\"\"";
 
-              if (rison.id_ok.test(x))
+              if (rison.id_ok.test(x) && !x.includes('"'))
                   return x;
-              x = x.replace(/(['!])/g, function(a, b) {
-                  if (sq[b]) return '!'+b;
-                  return b;
-              });
+              x = x.replace(/["!]/g, "!$&");
               return "\"" + x + "\"";
           },
           undefined: function (x) {
@@ -236,7 +230,7 @@ rison.quote = function(x) {
    *
    */
   rison.encode_object = function (v) {
-      if (typeof v != 'object' || v === null || v instanceof Array)
+      if (typeof v != 'object' || v === null || Array.isArray(v))
           throw new Error("rison.encode_object expects an object argument");
       var r = s[typeof v](v);
       return r.substring(1, r.length-1);
@@ -247,7 +241,7 @@ rison.quote = function(x) {
    *
    */
   rison.encode_array = function (v) {
-      if (!(v instanceof Array))
+      if (!Array.isArray(v))
           throw new Error("rison.encode_array expects an array argument");
       var r = s[typeof v](v);
       return r.substring(2, r.length-1);
@@ -488,7 +482,7 @@ rison.parser.prototype.table = {
               if (start < i-1)
                   segments.push(s.slice(start, i-1));
               c = s.charAt(i++);
-              if ("!'".indexOf(c) >= 0) {
+              if ("!'\"".indexOf(c) >= 0) {
                   segments.push(c);
               } else {
                   return this.error('invalid string escape: "!'+c+'"');

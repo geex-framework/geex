@@ -1,25 +1,23 @@
-import { Component, inject } from "@angular/core";
+import { computed, Component } from "@angular/core";
 import { STColumn } from "@delon/abc/st";
-import { geex, ListPageLayoutComponent, RoutedListComponent, RouteParamsMappings } from "@geexcode/geex-angular";
-import { NzMessageService } from "ng-zorro-antd/message";
+import { geex, GeexFilterBarComponent, ListPageLayoutComponent, RoutedListComponent, RouteParamsMappings } from "@geexcode/geex-angular";
 import { SharedModule } from "@/shared/shared.module";
-import type { AuditLogBrief } from "../graphql/operations.gql";
+import type { AuditLogItem } from "@geexcode/geex-extensions-audit-logs";
 
 export interface AuditLogsListParams {
   pi: number;
   ps: number;
+  traceId: string;
 }
 
 @Component({
   selector: "app-audit-logs-list",
   standalone: true,
-  imports: [SharedModule, ListPageLayoutComponent],
+  imports: [SharedModule, GeexFilterBarComponent, ListPageLayoutComponent],
   templateUrl: "./audit-logs-list.page.html",
 })
-export class AuditLogsListPage extends RoutedListComponent<AuditLogsListParams, AuditLogBrief> {
-  private readonly message = inject(NzMessageService);
-
-  override columns?: Array<STColumn<AuditLogBrief>> = [
+export class AuditLogsListPage extends RoutedListComponent<AuditLogsListParams, AuditLogItem> {
+  override readonly columns = computed<STColumn<AuditLogItem>[]>(() => [
     {
       title: "",
       width: 30,
@@ -28,37 +26,40 @@ export class AuditLogsListPage extends RoutedListComponent<AuditLogsListParams, 
       fixed: "left",
       className: ["text-center"],
     },
-    { title: this.I18N.AuditLogs.columnOperation, index: "operationName" },
-    { title: this.I18N.AuditLogs.columnType, index: "operationType" },
+    { title: this.I18N.AuditLogs.columnOperation, index: "operationName", width: 244, fixed: "left" },
+    { title: this.I18N.AuditLogs.columnType, index: "operationType", width: 128, className: "text-center" },
     { title: this.I18N.AuditLogs.columnSuccess, index: "isSuccess", type: "yn" },
-    { title: this.I18N.AuditLogs.columnOperator, index: "operatorId" },
-    { title: this.I18N.AuditLogs.columnClientIp, index: "clientIp" },
+    { title: this.I18N.AuditLogs.columnOperator, index: "operatorId", width: 224 },
+    { title: this.I18N.AuditLogs.traceId, index: "traceId", width: 276 },
+    { title: this.I18N.AuditLogs.columnClientIp, index: "clientIp", width: 156 },
     { title: this.I18N.AuditLogs.columnCreatedOn, index: "createdOn", type: "date" },
-  ];
+  ]);
 
   override routeParamsMappings: RouteParamsMappings<AuditLogsListParams> = {
+    traceId: { position: "queryParams", default: "" },
     pi: { position: "queryParams", default: 1 },
     ps: { position: "queryParams", default: 10 },
   };
 
   override async onRouted(params: AuditLogsListParams) {
     this.title.set(this.I18N.AuditLogs.listTitle);
+    await super.onRouted(params);
+  }
+
+  protected override async loadPage(params: AuditLogsListParams) {
     const result = await geex.auditLogs.loadAuditLogs({
       skip: (params.pi - 1) * params.ps,
       take: params.ps,
+      traceId: params.traceId,
     });
-    this.selectedData.set([]);
-    this.data.set(result.items);
-    this.total.set(result.totalCount);
+    return result;
   }
 
-  async batchDelete(): Promise<void> {
-    const ids = this.selectedData().map(item => item.id).filter((id): id is string => !!id);
-    if (!ids.length) {
-      return;
-    }
-    await geex.auditLogs.deleteAuditLogs(ids);
-    this.message.success(this.I18N.AuditLogs.deleteSuccess);
-    await this.refresh();
+  batchDelete() {
+    return this.batchOperation(
+      geex.auditLogs.documents.deleteAuditLogs,
+      (data, count) => Number(data.deleteAuditLogs) === count,
+      { title: this.I18N.AuditLogs.confirmDelete },
+    );
   }
 }

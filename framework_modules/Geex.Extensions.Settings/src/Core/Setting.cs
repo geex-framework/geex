@@ -1,26 +1,21 @@
 using System;
-using Geex.Validation;
 using System.Diagnostics;
 using System.Text.Json.Nodes;
 using System.Threading;
 using System.Threading.Tasks;
 using Geex.Storage;
+using HotChocolate;
+using MongoDB.Bson.Serialization.Attributes;
+using MongoDB.Entities;
 
 namespace Geex.Extensions.Settings.Core;
 
 [DebuggerDisplay("{Name}")]
-public partial class Setting : Entity<Setting>, ISetting
+public partial class Setting : Entity<Setting>, ISetting, IRevisioned
 {
-    public Setting(SettingDefinition name, JsonNode? value, SettingScopeEnumeration scope, string? scopedKey = default)
+    private Setting(SettingDefinition name, SettingScopeEnumeration scope, string? scopedKey)
     {
-        if (value is JsonValue jsonValue && jsonValue.TryGetValue<string>(out var strValue) &&
-            (strValue.StartsWith("{") || strValue.StartsWith("[")))
-        {
-            throw new InvalidOperationException("尝试存入字符串json?");
-        }
-
         Name = name;
-        Value = value;
         Scope = scope;
         ScopedKey = scopedKey;
     }
@@ -29,15 +24,31 @@ public partial class Setting : Entity<Setting>, ISetting
     public SettingScopeEnumeration[] ValidScopes => Name.ValidScopes;
     public SettingScopeEnumeration Scope { get; private set; }
     public string? ScopedKey { get; private set; }
-    public JsonNode? Value { get; private set; }
+    public JsonNode? Value { get => field?.DeepClone(); private set; }
 
-    public void SetValue(JsonNode? value)
+    [GraphQLIgnore]
+    public string Revision { get; set => field = value ?? ""; } = "";
+
+    // 空字符串只代表尚无覆盖. 旧记录在首次写入版本前使用其唯一 ID.
+    [BsonIgnore, GraphQLIgnore]
+    public string OverrideRevision => string.IsNullOrEmpty(Revision) ? Id ?? "" : Revision;
+
+    internal static Setting FromDefault(SettingDefinition definition, SettingScopeEnumeration scope, string? key)
+        => new(definition, scope, key) { Value = definition.DefaultValue };
+
+    internal static async Task<Setting> CreateAsync(SettingDefinition definition, SettingScopeEnumeration scope,
+        string? key, JsonNode? value, IServiceProvider services, CancellationToken cancellationToken)
     {
-        Value = value;
+        var setting = new Setting(definition, scope, key);
+        await setting.SetValueAsync(value, services, cancellationToken);
+        return setting;
     }
 
-    public override async Task<ValidationResult> Validate(CancellationToken cancellation = default)
+    internal async Task SetValueAsync(JsonNode? value, IServiceProvider services, CancellationToken cancellationToken)
     {
-        return ValidationResult.Success;
+        // 异步校验期间调用方仍可修改输入. 只有校验成功的快照才能进入跟踪状态.
+        var candidate = value?.DeepClone();
+        var normalized = await Name.ValidateAndNormalizeAsync(candidate, services, cancellationToken);
+        Value = normalized?.DeepClone();
     }
 }

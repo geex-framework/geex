@@ -15,7 +15,7 @@ namespace MongoDB.Entities.Tests
         public async Task save_entity_works()
         {
 
-            await DB.InitAsync(dbName);
+            await DB.InitAsync(dbName, DB.DefaultDb.Client.Settings);
 
             DB.DatabaseFor<BookCover>(dbName);
             DB.DatabaseFor<BookMark>(dbName);
@@ -38,8 +38,8 @@ namespace MongoDB.Entities.Tests
         [TestMethod]
         public async Task get_instance_by_db_name()
         {
-            await DB.InitAsync("test1");
-            await DB.InitAsync("test2");
+            await DB.InitAsync("test1", DB.DefaultDb.Client.Settings);
+            await DB.InitAsync("test2", DB.DefaultDb.Client.Settings);
 
             var res = DB.Database("test2");
 
@@ -55,8 +55,8 @@ namespace MongoDB.Entities.Tests
         [TestMethod]
         public async Task multiple_initializations_should_not_throw()
         {
-            await DB.InitAsync("multi-init");
-            await DB.InitAsync("multi-init");
+            await DB.InitAsync("multi-init", DB.DefaultDb.Client.Settings);
+            await DB.InitAsync("multi-init", DB.DefaultDb.Client.Settings);
 
             var db = DB.Database("multi-init");
 

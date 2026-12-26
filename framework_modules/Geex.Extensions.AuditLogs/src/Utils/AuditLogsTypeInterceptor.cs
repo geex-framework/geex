@@ -30,9 +30,13 @@ namespace Geex.Extensions.AuditLogs.Utils
             .IntersectBy([
                 nameof(AuthenticationMutation.Authenticate),
                 nameof(AuthenticationMutation.FederateAuthenticate),
+                nameof(AuthenticationMutation.ResolveLogin),
+                nameof(AuthenticationMutation.LinkLogin),
+                nameof(AuthenticationMutation.RegisterAndLinkLogin),
                 nameof(AuthenticationMutation.CancelAuthentication)
             ], x => x.Name)
             .Select(x => x.Name.ToLowerInvariant())
+            .Append("register")
             .ToList();
         public static Dictionary<string, List<string>> ToBePatchedBuiltInOperations = new()
         {

@@ -1,0 +1,97 @@
+@if (routeLoadFailed()) {
+  <geex-edit-load-error (retry)="retryRouteLoad()" (back)="close()" />
+} @else if (entityForm && !loading()) {
+  <edit-page-layout #editor [title]="entity ? (editable ? labels.editTitle : entity.reference) : labels.createTitle"
+                    [recordName]="editable ? entity?.reference : null" [showSave]="editable" [busy]="mutation.pending"
+                    [conflict]="editConflict" [form]="entityForm" [saveAction]="save" (saved)="onSaved()" [disabled]="!validLines" (back)="close()">
+    <ng-template #headerTags>
+      @if (entity) {
+        <nz-tag [nzColor]="entity.status === status.Approved ? 'success' : 'processing'">{{ statusLabel[entity.status] }}</nz-tag>
+      }
+    </ng-template>
+    <ng-template #headerInfo>
+      @if (entity) { <strong>{{ labels.order.savedTotal }} ¥{{ entity.total | number:'1.2-2' }}</strong> }
+    </ng-template>
+    <form nz-form autocomplete="off" [formGroup]="entityForm" (ngSubmit)="editor.submit()">
+      <div nz-row [nzGutter]="24">
+        <div nz-col [nzXs]="24" [nzMd]="12">
+          <nz-form-item>
+            <nz-form-label nzRequired>{{ labels.fields.reference }}</nz-form-label>
+            <nz-form-control><input nz-input formControlName="reference" /></nz-form-control>
+          </nz-form-item>
+        </div>
+        <div nz-col [nzXs]="24" [nzMd]="12">
+          <nz-form-item>
+            <nz-form-label nzRequired>{{ labels.fields.supplierId }}</nz-form-label>
+            <nz-form-control>
+              <nz-select nzShowSearch nzServerSearch formControlName="supplierId" [nzPlaceHolder]="labels.order.searchSupplier"
+                         (nzOnSearch)="loadSuppliers($event)">
+                @for (option of suppliers(); track option.id) {
+                  <nz-option [nzValue]="option.id" [nzLabel]="option.name" />
+                }
+              </nz-select>
+            </nz-form-control>
+          </nz-form-item>
+        </div>
+      </div>
+      <nz-form-item>
+        <nz-form-label>{{ labels.fields.note }}</nz-form-label>
+        <nz-form-control><input nz-input formControlName="note" /></nz-form-control>
+      </nz-form-item>
+      <h3>{{ labels.order.lines }}</h3>
+      <nz-table #details nzTableLayout="fixed" [nzScroll]="{ x: '780px' }"
+        [nzData]="entityForm.controls.lines.value" [nzShowPagination]="false" [nzFrontPagination]="false" nzSize="small">
+        <thead><tr>
+          <th nzAlign="center" nzWidth="248px">{{ labels.order.product }}</th>
+          <th nzAlign="center" nzWidth="132px">{{ labels.order.quantity }}</th>
+          <th nzAlign="center" nzWidth="152px">{{ labels.order.price }}</th>
+          <th nzAlign="center" nzWidth="156px">{{ labels.order.savedTotal }}</th>
+          <th nzAlign="center" nzWidth="92px"></th>
+        </tr></thead>
+        <tbody>
+          @for (line of details.data; track line; let i = $index) {
+            <tr>
+              <td [title]="line.description"><input nz-input style="text-overflow: ellipsis" [attr.aria-label]="labels.order.product" [(ngModel)]="line.description" (ngModelChange)="entityForm.controls.lines.markAsDirty()" [ngModelOptions]="{ standalone: true }" [disabled]="!editable" /></td>
+              <td><input nz-input class="text-right" type="number" [attr.aria-label]="labels.order.quantity" step="any" [(ngModel)]="line.quantity" (ngModelChange)="entityForm.controls.lines.markAsDirty()" [ngModelOptions]="{ standalone: true }" [disabled]="!editable" /></td>
+              <td><input nz-input class="text-right" type="number" [attr.aria-label]="labels.order.price" step="any" [(ngModel)]="line.unitPrice" (ngModelChange)="entityForm.controls.lines.markAsDirty()" [ngModelOptions]="{ standalone: true }" [disabled]="!editable" /></td>
+              <td class="text-right">@if (!dirty && entity) { {{ entity.lines[i].amount | number:'1.2-2' }} } @else { — }</td>
+              <td class="text-center">@if (editable) { <button nz-button nzType="link" type="button" nzDanger (click)="removeLine(i)">{{ labels.order.remove }}</button> }</td>
+            </tr>
+          }
+        </tbody>
+      </nz-table>
+      @if (editable) {
+        <div style="padding-top: 8px">
+          <button nz-button type="button" (click)="addLine()">{{ labels.order.add }}</button>
+          @if (!validLines) { <span nz-typography nzType="danger">{{ labels.order.invalid }}</span> }
+        </div>
+      }
+      <nz-form-item style="margin-top: 20px">
+        <nz-form-label>{{ labels.order.attachments }}</nz-form-label>
+        <nz-form-control>
+          <geex-upload formControlName="attachmentIds" [nzMultiple]="true" [nzLimit]="0" [nzShowButton]="editable">
+            <ng-template #uploadButton><button nz-button type="button">{{ labels.order.upload }}</button></ng-template>
+          </geex-upload>
+        </nz-form-control>
+      </nz-form-item>
+    </form>
+    <ng-container editActions>
+      @if (editable) {
+        @if (entity && can(permission.purchasing_mutation_submitPurchaseOrder)) {
+          <button nz-button type="button" [disabled]="dirty || mutation.pending()" (click)="transition('submit')">{{ labels.order.submit }}</button>
+          @if (dirty) { <span>{{ labels.order.unsaved }}</span> }
+        }
+      } @else if (entity.status === status.Submitted) {
+        @if (initiator && can(permission.purchasing_mutation_withdrawPurchaseOrder)) {
+          <button nz-button type="button" [disabled]="mutation.pending()" (click)="transition('withdraw')">{{ labels.order.withdraw }}</button>
+        }
+        @if (!initiator && can(permission.purchasing_mutation_approvePurchaseOrder)) {
+          <button nz-button type="button" nzType="primary" [disabled]="mutation.pending()" (click)="transition('approve')">{{ labels.order.approve }}</button>
+        }
+        @if (!initiator && can(permission.purchasing_mutation_rejectPurchaseOrder)) {
+          <button nz-button type="button" nzDanger [disabled]="mutation.pending()" (click)="transition('reject')">{{ labels.order.reject }}</button>
+        }
+      }
+    </ng-container>
+  </edit-page-layout>
+}

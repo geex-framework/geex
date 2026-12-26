@@ -1,4 +1,6 @@
 using Geex.Extensions.Identity;
+using Geex.Extensions.Identity.Core.Entities;
+using Geex.MultiTenant;
 using Geex.Extensions.Identity.Requests;
 using Microsoft.Extensions.DependencyInjection;
 using Shouldly;
@@ -11,6 +13,28 @@ namespace Geex.Tests.FeatureTests
     {
         public IdentityRoleServiceTests(TestApplicationFactory factory) : base(factory)
         {
+        }
+
+        [Fact]
+        public async Task AssignmentCannotCommitAfterTheEmptyRoleIsDeleted()
+        {
+            using var setup = ScopedService.CreateScope();
+            var seed = setup.ServiceProvider.GetRequiredService<IUnitOfWork>();
+            var role = seed.Attach(new Role("vacant_" + ObjectId.GenerateNewId()));
+            var member = seed.Create(new CreateUserRequest { Username = "usr_" + ObjectId.GenerateNewId(), Password = "Test-456!" });
+            await seed.SaveChanges();
+
+            using var scope = ScopedService.CreateScope();
+            var work = scope.ServiceProvider.GetRequiredService<IUnitOfWork>();
+            work.Query<User>().Single(x => x.Id == member.Id).AssignRoles(role.Id);
+            await role.DeleteAsync();
+            await seed.SaveChanges();
+            await Should.ThrowAsync<global::MongoDB.Entities.Exceptions.RevisionConflictException>(() => work.SaveChanges());
+
+            using var read = ScopedService.CreateScope();
+            var saved = read.ServiceProvider.GetRequiredService<IUnitOfWork>();
+            saved.Query<User>().Single(x => x.Id == member.Id).RoleIds.ShouldNotContain(role.Id);
+            saved.Query<IRole>().Any(x => x.Id == role.Id).ShouldBeFalse();
         }
 
         [Fact]
@@ -28,11 +52,10 @@ namespace Geex.Tests.FeatureTests
                 {
                     RoleCode = testRoleCode,
                     RoleName = "Test Role",
-                    IsStatic = false,
                     IsDefault = false
                 };
 
-                var role = await uow.Request(request);
+                var role = uow.Create(request);
                 await uow.SaveChanges();
 
                 // Assert
@@ -46,30 +69,22 @@ namespace Geex.Tests.FeatureTests
         }
 
         [Fact]
-        public async Task CreateStaticRoleShouldWork()
+        public async Task BuiltInRoleCanBecomeDefault()
         {
-            // Arrange
-            var testRoleCode = $"staticrole_{ObjectId.GenerateNewId()}";
+            var code = $"staticrole_{ObjectId.GenerateNewId()}";
+            using var scope = ScopedService.CreateScope();
+            using var tenant = scope.ServiceProvider.GetRequiredService<ICurrentTenant>().Change(code);
+            var uow = scope.ServiceProvider.GetRequiredService<IUnitOfWork>();
+            var role = uow.Attach(new Role(code, "Static Role", isStatic: true));
+            await uow.SaveChanges();
+            role.MakeDefault();
+            await uow.SaveChanges();
 
-            // Act
-            using (var scope = ScopedService.CreateScope())
-            {
-                var uow = scope.ServiceProvider.GetService<IUnitOfWork>();
-                
-                var request = new CreateRoleRequest
-                {
-                    RoleCode = testRoleCode,
-                    RoleName = "Static Role",
-                    IsStatic = true,
-                    IsDefault = false
-                };
-
-                var role = await uow.Request(request);
-                await uow.SaveChanges();
-
-                // Assert
-                role.IsStatic.ShouldBe(true);
-            }
+            using var verify = ScopedService.CreateScope();
+            using var current = verify.ServiceProvider.GetRequiredService<ICurrentTenant>().Change(code);
+            var saved = await verify.ServiceProvider.GetRequiredService<IUnitOfWork>().Query<IRole>().OneAsync(role.Id);
+            saved.IsDefault.ShouldBeTrue();
+            saved.IsStatic.ShouldBeTrue();
         }
 
         [Fact]
@@ -87,11 +102,10 @@ namespace Geex.Tests.FeatureTests
                 {
                     RoleCode = testRoleCode,
                     RoleName = "Default Role",
-                    IsStatic = false,
-                    IsDefault = true
+                    IsDefault = true, DefaultRoleRevision = await SuperAdminClient.ReadDefaultRoleRevision()
                 };
 
-                var role = await uow.Request(request);
+                var role = uow.Create(request);
                 await uow.SaveChanges();
 
                 // Assert
@@ -111,11 +125,10 @@ namespace Geex.Tests.FeatureTests
             {
                 var setupUow = setupScope.ServiceProvider.GetService<IUnitOfWork>();
                 
-                var role = await setupUow.Request(new CreateRoleRequest
+                var role = setupUow.Create(new CreateRoleRequest
                 {
                     RoleCode = testRoleCode,
                     RoleName = "Set Default Role",
-                    IsStatic = false,
                     IsDefault = false
                 });
                 await setupUow.SaveChanges();
@@ -127,8 +140,7 @@ namespace Geex.Tests.FeatureTests
             {
                 var setDefaultUow = setDefaultScope.ServiceProvider.GetService<IUnitOfWork>();
                 
-                var setDefaultRequest = new SetRoleDefaultRequest(roleId);
-                await setDefaultUow.Request(setDefaultRequest);
+                setDefaultUow.Query<Role>().Single(x => x.Id == roleId).MakeDefault();
                 await setDefaultUow.SaveChanges();
             }
 
@@ -154,19 +166,17 @@ namespace Geex.Tests.FeatureTests
             {
                 var setupUow = setupScope.ServiceProvider.GetService<IUnitOfWork>();
                 
-                var role1 = await setupUow.Request(new CreateRoleRequest
+                var role1 = setupUow.Create(new CreateRoleRequest
                 {
                     RoleCode = role1Code,
                     RoleName = $"Role 1 {ObjectId.GenerateNewId()}",
-                    IsStatic = false,
-                    IsDefault = true
+                    IsDefault = true, DefaultRoleRevision = await SuperAdminClient.ReadDefaultRoleRevision()
                 });
 
-                var role2 = await setupUow.Request(new CreateRoleRequest
+                var role2 = setupUow.Create(new CreateRoleRequest
                 {
                     RoleCode = role2Code,
                     RoleName = $"Role 2 {ObjectId.GenerateNewId()}",
-                    IsStatic = false,
                     IsDefault = false
                 });
                 await setupUow.SaveChanges();
@@ -180,8 +190,7 @@ namespace Geex.Tests.FeatureTests
             {
                 var setDefaultUow = setDefaultScope.ServiceProvider.GetService<IUnitOfWork>();
                 
-                var setDefaultRequest = new SetRoleDefaultRequest(role2Id);
-                await setDefaultUow.Request(setDefaultRequest);
+                setDefaultUow.Query<Role>().Single(x => x.Id == role2Id).MakeDefault();
                 await setDefaultUow.SaveChanges();
             }
 
@@ -205,19 +214,17 @@ namespace Geex.Tests.FeatureTests
             {
                 var setupUow = setupScope.ServiceProvider.GetService<IUnitOfWork>();
                 
-                await setupUow.Request(new CreateRoleRequest
+                setupUow.Create(new CreateRoleRequest
                 {
                     RoleCode = $"query1_{ObjectId.GenerateNewId()}",
                     RoleName = "Query Role 1",
-                    IsStatic = false,
                     IsDefault = false
                 });
 
-                await setupUow.Request(new CreateRoleRequest
+                setupUow.Create(new CreateRoleRequest
                 {
                     RoleCode = $"query2_{ObjectId.GenerateNewId()}",
                     RoleName = "Query Role 2",
-                    IsStatic = false,
                     IsDefault = false
                 });
                 await setupUow.SaveChanges();
@@ -240,11 +247,10 @@ namespace Geex.Tests.FeatureTests
             {
                 var setupUow = setupScope.ServiceProvider.GetService<IUnitOfWork>();
                 
-                await setupUow.Request(new CreateRoleRequest
+                setupUow.Create(new CreateRoleRequest
                 {
                     RoleCode = duplicateCode,
                     RoleName = "First Role",
-                    IsStatic = false,
                     IsDefault = false
                 });
                 await setupUow.SaveChanges();
@@ -255,13 +261,12 @@ namespace Geex.Tests.FeatureTests
             {
                 var duplicateUow = duplicateScope.ServiceProvider.GetService<IUnitOfWork>();
                 
-                Should.Throw<Exception>(async () =>
+                await Should.ThrowAsync<Exception>(async () =>
                 {
-                    await duplicateUow.Request(new CreateRoleRequest
+                    duplicateUow.Create(new CreateRoleRequest
                     {
                         RoleCode = duplicateCode,
                         RoleName = "Duplicate Role",
-                        IsStatic = false,
                         IsDefault = false
                     });
                     await duplicateUow.SaveChanges();

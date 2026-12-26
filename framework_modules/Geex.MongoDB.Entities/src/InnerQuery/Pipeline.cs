@@ -28,11 +28,13 @@ using System.Linq.Expressions;
 using System.Reflection;
 
 using Geex.MongoDB.Entities.InnerQuery;
+using Microsoft.Extensions.Primitives;
 
 using MongoDB.Bson;
 using MongoDB.Bson.IO;
 using MongoDB.Bson.Serialization;
 using MongoDB.Bson.Serialization.Attributes;
+using MongoDB.Bson.Serialization.Serializers;
 using MongoDB.Driver;
 using MongoDB.Entities.Utilities;
 
@@ -62,6 +64,24 @@ namespace MongoDB.Entities.InnerQuery
 
     internal class MongoPipeline<TDocType>
     {
+        private static Type UnderlyingType(Type type) => Nullable.GetUnderlyingType(type) ?? type;
+
+        private static BsonDocument LiftedComparison(string op, BsonValue left, BsonValue right)
+        {
+            // BSON orders null before numbers. CLR relational operators return false if either operand is null.
+            static BsonDocument OrNull(BsonValue value) => new("$ifNull", new BsonArray { value, BsonNull.Value });
+            return new BsonDocument("$let", new BsonDocument
+            {
+                { "vars", new BsonDocument { { "lhs", OrNull(left) }, { "rhs", OrNull(right) } } },
+                { "in", new BsonDocument("$and", new BsonArray
+                {
+                    new BsonDocument("$ne", new BsonArray { "$$lhs", BsonNull.Value }),
+                    new BsonDocument("$ne", new BsonArray { "$$rhs", BsonNull.Value }),
+                    new BsonDocument(op, new BsonArray { "$$lhs", "$$rhs" })
+                }) }
+            });
+        }
+
         static Type ListType = typeof(List<>);
         static Type pipelineDocumentType = typeof(PipelineDocument<>);
 
@@ -329,7 +349,10 @@ namespace MongoDB.Entities.InnerQuery
                         if (memberExp.Member.Name == "Length" && memberExp.Member.DeclaringType == typeof(string))
                             throw new InvalidQueryException("Can't use String.Length in a legacy $match expression");
 
-                        var finalFieldName = prefix + GetMongoFieldName(memberExp.Member);
+                        var mapped = memberExp.Member is PropertyInfo property
+                            ? QueryablePropertyVisitor.GetMappedProperty(memberExp.Expression?.Type, property)
+                            : null;
+                        var finalFieldName = prefix + (mapped?.ElementName ?? GetMongoFieldName(memberExp.Member));
                         if (_currentPipelineDocumentUsesResultHack)
                             finalFieldName = PIPELINE_DOCUMENT_RESULT_NAME + "." + finalFieldName;
                         return finalFieldName;
@@ -415,10 +438,20 @@ namespace MongoDB.Entities.InnerQuery
             _currentPipelineDocumentUsesResultHack = false;
         }
 
-        /// <summary>
-        /// Gets a bson value from a constant.  Handles int, long, bool, and treats all other types as string
-        /// </summary>
-        private BsonValue GetBsonValueFromObject(object obj)
+        // Convert at the BSON boundary. Changing constants inside a CLR predicate would invalidate string.op_Equality.
+        private BsonValue BuildComparisonOperand(Expression operand, Expression other)
+        {
+            if (operand is not ConstantExpression constant || other is not MemberExpression { Member: PropertyInfo property } member)
+                return BuildMongoSelectExpression(operand);
+
+            var serializer = QueryablePropertyVisitor.GetMappedProperty(member.Expression?.Type, property)?.GetSerializer();
+            var asObjectId = serializer is StringSerializer strings
+                ? strings.Representation == BsonType.ObjectId
+                : property.IsDefined(typeof(ObjectIdAttribute));
+            return GetBsonValueFromObject(constant.Value, asObjectId);
+        }
+
+        private BsonValue GetBsonValueFromObject(object? obj, bool asObjectId = false)
         {
             switch (obj)
             {
@@ -436,11 +469,15 @@ namespace MongoDB.Entities.InnerQuery
                 case DateTime date:
                     return new BsonDateTime(date);
                 case DateTimeOffset dateOffset:
-                    return new BsonDateTime(dateOffset.DateTime);
+                    return new BsonDateTime(dateOffset.ToUnixTimeMilliseconds());
                 case TimeSpan timeSpan:
                     return BsonValue.Create(timeSpan.Ticks);
                 case null:
                     return BsonNull.Value;
+                case StringValues values when asObjectId:
+                    return GetBsonValueFromObject(values.ToString(), true);
+                case string id when asObjectId && ObjectId.TryParse(id, out var objectId):
+                    return new BsonObjectId(objectId);
                 case string s:
                     return new BsonString(s);
                 case IStringPresentation stringObj:
@@ -454,7 +491,7 @@ namespace MongoDB.Entities.InnerQuery
             {
                 var bsonArray = new BsonArray();
                 foreach (var element in (IEnumerable)obj)
-                    bsonArray.Add(GetBsonValueFromObject(element));
+                    bsonArray.Add(GetBsonValueFromObject(element, asObjectId));
 
                 return bsonArray;
             }
@@ -996,11 +1033,6 @@ namespace MongoDB.Entities.InnerQuery
         /// <param name="specialTreatmentForConst">TODO: Explain what this was for again...</param>
         public BsonValue BuildMongoSelectExpression(Expression expression, bool specialTreatmentForConst = false)
         {
-            // TODO: What about enums here?
-            var visitor = new FindStringAsObjectIdVisitor<TDocType>();
-            visitor.Visit(expression);
-            var isStringAsObjectId = visitor.IsStringAsObjectId;
-
             // c.Age
             if (expression is MemberExpression memberExpression)
             {
@@ -1155,16 +1187,16 @@ namespace MongoDB.Entities.InnerQuery
             {
                 var left = binExp.Left;
                 var right = binExp.Right;
-                if (isStringAsObjectId)
-                {
-                    left = new StringToObjectIdVisitor().Visit(left);
-                    right = new StringToObjectIdVisitor().Visit(right);
-                }
-
-                var leftValue = BuildMongoSelectExpression(left);
-                var rightValue = BuildMongoSelectExpression(right);
+                var equality = binExp.NodeType is ExpressionType.Equal or ExpressionType.NotEqual;
+                var leftValue = equality ? BuildComparisonOperand(left, right) : BuildMongoSelectExpression(left);
+                var rightValue = equality ? BuildComparisonOperand(right, left) : BuildMongoSelectExpression(right);
 
                 string mongoOperator = NodeToMongoBinaryOperatorDict[expression.NodeType];
+
+                if (binExp.IsLifted && !binExp.IsLiftedToNull &&
+                    binExp.NodeType is ExpressionType.LessThan or ExpressionType.LessThanOrEqual
+                        or ExpressionType.GreaterThan or ExpressionType.GreaterThanOrEqual)
+                    return LiftedComparison(mongoOperator, leftValue, rightValue);
 
                 // Support string concatenation via the "+" operator.
                 // If either side is a string, then replace $add with $concat
@@ -1200,11 +1232,18 @@ namespace MongoDB.Entities.InnerQuery
                         rightValue = new BsonDocument("$divide", new BsonArray([rightValue, BsonValue.Create(10000)]));
                 }
 
+                // Integer operands otherwise go through double and can round before truncation.
+                if (binExp.NodeType == ExpressionType.Divide && UnderlyingType(binExp.Type) == typeof(long))
+                {
+                    var dividend = new BsonDocument("$toDecimal", leftValue);
+                    return new BsonDocument("$toLong", new BsonDocument("$divide", new BsonArray { dividend, rightValue }));
+                }
+
                 var array = new BsonArray([leftValue, rightValue]);
                 var expressionDoc = new BsonDocument(mongoOperator, array);
 
                 // Support integer division
-                if (expression.NodeType == ExpressionType.Divide && (expression.Type == typeof(long) || expression.Type == typeof(int)))
+                if (expression.NodeType == ExpressionType.Divide && UnderlyingType(expression.Type) == typeof(int))
                     expressionDoc = new BsonDocument("$trunc", expressionDoc);
 
                 // Mongo returns the difference between DateTimes as milliseconds.  Convert them to 100-nanosecond chunks per .Net symantics
@@ -1213,6 +1252,11 @@ namespace MongoDB.Entities.InnerQuery
                     ]));
 
                 return expressionDoc;
+            }
+
+            if (expression is UnaryExpression { NodeType: ExpressionType.Negate } negate)
+            {
+                return new BsonDocument("$multiply", new BsonArray { -1, BuildMongoSelectExpression(negate.Operand) });
             }
 
             // !c.IsMale
@@ -1271,8 +1315,8 @@ namespace MongoDB.Entities.InnerQuery
                         if (callExp.Arguments.Count != 2)
                             throw new InvalidQueryException($"Only supported overload of string.Compare (and CompareOrdinal) is string.Compare(string, string)");
 
-                        BsonValue exp1 = BuildMongoSelectExpression(callExp.Arguments[0]);
-                        BsonValue exp2 = BuildMongoSelectExpression(callExp.Arguments[1]);
+                        var exp1 = BuildComparisonOperand(callExp.Arguments[0], callExp.Arguments[1]);
+                        var exp2 = BuildComparisonOperand(callExp.Arguments[1], callExp.Arguments[0]);
 
                         return new BsonDocument("$cmp", new BsonArray([exp1, exp2]));
                     }
@@ -1449,19 +1493,14 @@ namespace MongoDB.Entities.InnerQuery
                 {
                     BsonValue searchValue, arrayToSearch;
 
-                    var left = callExp.Arguments.Count == 1 ? callExp.Object : callExp.Arguments[0];
+                    var left = callExp.Arguments.Count == 1 ? callExp.Object! : callExp.Arguments[0];
                     var right = callExp.Arguments.Count == 1 ? callExp.Arguments[0] : callExp.Arguments[1];
                     // Case 1:
                     // list: c.SomeEnumerableProperty.Contains("someConst")
                     // array: Enumerable.Contains(c.SomeEnumerableProperty,"someConst")
                     // Case 2: new[] { 1,2,3}.Contains(c.SomeProperty)
-                    searchValue = BuildMongoSelectExpression(right);
-                    if (isStringAsObjectId)
-                    {
-                        left = new StringToObjectIdVisitor().Visit(left);
-                    }
-                    arrayToSearch = BuildMongoSelectExpression(left);
-
+                    searchValue = BuildComparisonOperand(right, left);
+                    arrayToSearch = BuildComparisonOperand(left, right);
 
                     return new BsonDocument("$in", new BsonArray([searchValue, arrayToSearch]));
                 }
@@ -2000,8 +2039,10 @@ namespace MongoDB.Entities.InnerQuery
                 var unExp = (UnaryExpression)expression;
                 var expressionDoc = BuildMongoSelectExpression(unExp.Operand);
 
-                // Support down-casting to int and long
-                if (unExp.Type == typeof(int) || unExp.Type == typeof(long))
+                var target = UnderlyingType(unExp.Type);
+                var source = UnderlyingType(unExp.Operand.Type);
+                if ((target == typeof(int) || target == typeof(long)) &&
+                    (source == typeof(float) || source == typeof(double) || source == typeof(decimal)))
                     expressionDoc = new BsonDocument("$trunc", expressionDoc);
 
                 return expressionDoc;
@@ -2666,22 +2707,39 @@ namespace MongoDB.Entities.InnerQuery
 
         }
 
-        /// <summary>Adds a pipeline stage ($sort) for OrderBy and OrderByDescending</summary>
-        public void EmitPipelineStageForOrderBy(LambdaExpression lambdaExp, bool ascending)
+        private void EmitSort(MethodCallExpression order)
         {
-            string field = GetMongoFieldName(lambdaExp.Body, true);
-            AddToPipeline("$sort", new BsonDocument(field, ascending ? 1 : -1));
-        }
+            var keys = new Stack<MethodCallExpression>();
+            while (order.Method.Name is "ThenBy" or "ThenByDescending")
+            {
+                keys.Push(order);
+                if (order.Arguments[0] is not MethodCallExpression previous)
+                    throw new InvalidQueryException("ThenBy requires an OrderBy.");
+                order = previous;
+            }
+            if (order.Method.Name is not ("OrderBy" or "OrderByDescending"))
+                throw new InvalidQueryException("ThenBy requires an OrderBy.");
+            keys.Push(order);
+            if (order.Arguments[0] is MethodCallExpression source) EmitPipelineStageForMethod(source);
 
-        /// <summary>Updates the previous $sort pipeline stage for the ThenBy cal</summary>
-        public void EmitPipelineStageForThenBy(LambdaExpression lambdaExp, bool ascending)
-        {
-            var sortDoc = GetLastOccurrenceOfPipelineStage("$sort", false);
-            string field = GetMongoFieldName(lambdaExp.Body, true);
-            if (sortDoc.Contains(field))
-                throw new InvalidQueryException("ThenBy(Descending) can't resort on previous sort field.");
+            var sort = new BsonDocument();
+            var computed = keys.Any(key => GetLambda(key).Body is not MemberExpression);
+            // Keep plain field sorts indexable. For expression keys, wrap the original document
+            // so no temporary name can overwrite a stored field or escape into a projection.
+            var wrapper = new BsonDocument("row", "$$ROOT");
+            foreach (var key in keys)
+            {
+                var expression = GetLambda(key).Body;
+                var name = computed ? "key" + sort.ElementCount : GetMongoFieldName(expression, true);
+                if (computed) wrapper.Add(name, BuildMongoSelectExpression(expression, true));
+                if (sort.Contains(name))
+                    throw new InvalidQueryException("ThenBy(Descending) can't resort on previous sort field.");
+                sort.Add(name, key.Method.Name is "OrderBy" or "ThenBy" ? 1 : -1);
+            }
 
-            sortDoc.Add(field, ascending ? 1 : -1);
+            if (computed) AddToPipeline("$replaceRoot", new BsonDocument("newRoot", wrapper));
+            AddToPipeline("$sort", sort);
+            if (computed) AddToPipeline("$replaceRoot", new BsonDocument("newRoot", "$row"));
         }
 
         /// <summary>
@@ -2710,6 +2768,12 @@ namespace MongoDB.Entities.InnerQuery
             //         { "$match" : { "age" : { "$gt" : 15 } } }
             //         { "$sort" : {"age: 1"} }
             //         { "$limit" : 5 }
+
+            if (expression.Method.Name is "OrderBy" or "OrderByDescending" or "ThenBy" or "ThenByDescending")
+            {
+                EmitSort(expression);
+                return;
+            }
 
             // First recursively process the earlier method call in the method chain
             // That is, in blahblahblah.Where(...).Take(5), recursively process the .Where before handling the .Take
@@ -2762,18 +2826,6 @@ namespace MongoDB.Entities.InnerQuery
                         _lastPipelineOperation = PipelineResultType.Enumerable;
                         return;
                     }
-                case "OrderBy":
-                    EmitPipelineStageForOrderBy(GetLambda(expression), true);
-                    return;
-                case "OrderByDescending":
-                    EmitPipelineStageForOrderBy(GetLambda(expression), false);
-                    return;
-                case "ThenBy":
-                    EmitPipelineStageForThenBy(GetLambda(expression), true);
-                    return;
-                case "ThenByDescending":
-                    EmitPipelineStageForThenBy(GetLambda(expression), false);
-                    return;
                 case "Count":
                 case "LongCount":
                     EmitPipelineStageForCount(GetLambda(expression));

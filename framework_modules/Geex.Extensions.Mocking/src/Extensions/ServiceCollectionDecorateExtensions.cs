@@ -1,52 +1,31 @@
-using System.Reflection;
-using Microsoft.Extensions.DependencyInjection;
-
 namespace Microsoft.Extensions.DependencyInjection;
 
 public static class ServiceCollectionDecorateExtensions
 {
-    public static IServiceCollection DecorateRegistered<TService>(
+    public static bool DecorateRegistered<TService>(
         this IServiceCollection services,
         Func<IServiceProvider, TService, TService> decorator)
         where TService : class
     {
-        var descriptors = services.Where(x => x.ServiceType == typeof(TService)).ToList();
-        if (descriptors.Count == 0)
+        var decorated = false;
+        for (var i = 0; i < services.Count; i++)
         {
-            return services;
+            var original = services[i];
+            if (original.IsKeyedService || original.ServiceType != typeof(TService)) continue;
+
+            // 由容器管理原服务的生命周期. 装饰器依赖当前工作单元, 不能跨请求共享.
+            var key = new object();
+            var service = original.ServiceType;
+            services.Add(original.ImplementationInstance is { } instance
+                ? ServiceDescriptor.KeyedSingleton(service, key, instance)
+                : original.ImplementationFactory is { } factory
+                    ? ServiceDescriptor.DescribeKeyed(service, key, (sp, _) => factory(sp), original.Lifetime)
+                    : ServiceDescriptor.DescribeKeyed(service, key, original.ImplementationType!, original.Lifetime));
+            services[i] = ServiceDescriptor.Describe(service,
+                sp => decorator(sp, sp.GetRequiredKeyedService<TService>(key)),
+                original.Lifetime == ServiceLifetime.Singleton ? ServiceLifetime.Scoped : original.Lifetime);
+            decorated = true;
         }
-
-        foreach (var descriptor in descriptors)
-        {
-            var index = services.IndexOf(descriptor);
-            services.RemoveAt(index);
-            services.Insert(index, ServiceDescriptor.Describe(
-                typeof(TService),
-                sp => decorator(sp, CreateInstance<TService>(sp, descriptor)),
-                descriptor.Lifetime));
-        }
-
-        return services;
-    }
-
-    private static TService CreateInstance<TService>(IServiceProvider sp, ServiceDescriptor descriptor)
-        where TService : class
-    {
-        if (descriptor.ImplementationInstance is TService instance)
-        {
-            return instance;
-        }
-
-        if (descriptor.ImplementationFactory is not null)
-        {
-            return (TService)descriptor.ImplementationFactory(sp);
-        }
-
-        if (descriptor.ImplementationType is null)
-        {
-            throw new InvalidOperationException($"Cannot decorate service {typeof(TService).Name} without an implementation.");
-        }
-
-        return (TService)ActivatorUtilities.CreateInstance(sp, descriptor.ImplementationType);
+        return decorated;
     }
 }

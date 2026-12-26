@@ -1,12 +1,10 @@
 
 
-import { Component } from "@angular/core";
+import { Component, inject } from "@angular/core";
 import { CommonModule } from "@angular/common";
 import { ControlUIWidget, toBool } from "@delon/form";
 import { DelonFormModule } from "@delon/form";
 import { SFUploadWidgetSchema } from "@delon/form/widgets/upload";
-import { deepGet } from "@delon/util/other";
-import { NzSafeAny } from "ng-zorro-antd/core/types";
 import { NzMessageService } from "ng-zorro-antd/message";
 import { NzModalService } from "ng-zorro-antd/modal";
 import { NzUploadChangeParam, NzUploadFile, NzUploadXHRArgs } from "ng-zorro-antd/upload";
@@ -17,6 +15,7 @@ import { from, Observable, Subscription } from "rxjs";
 
 import { GEEX_I18N, geex } from "@geexcode/geex-angular";
 import { attachBlob } from "@geexcode/geex-extensions-blob-storage";
+import { uploadValues, UploadFiles } from "../../components/upload/blob-upload";
 
 export type GeexUploadWidgetSchema = SFUploadWidgetSchema & {
   valueEmitType?: "id" | "file";
@@ -50,7 +49,7 @@ export type GeexUploadWidgetSchema = SFUploadWidgetSchema & {
       [nzWithCredentials]="ui.withCredentials"
       [nzBeforeUpload]="$any(ui.beforeUpload)"
       [nzCustomRequest]="$any(ui.customRequest)"
-      [nzRemove]="ui.remove || handleRemove"
+      [nzRemove]="handleRemove"
       [nzPreview]="handlePreview"
       [nzPreviewFile]="ui.previewFile"
       [nzDownload]="ui.download"
@@ -61,17 +60,17 @@ export type GeexUploadWidgetSchema = SFUploadWidgetSchema & {
       @switch (btnType) {
         @case ("plus") {
           <i nz-icon nzType="plus"></i>
-          <div class="ant-upload-text" [innerHTML]="ui.text"></div>
+          <div class="ant-upload-text" [innerHTML]="ui.text || I18N.BlobStorage.uploadClick"></div>
         }
         @case ("drag") {
           <p class="ant-upload-drag-icon"><i nz-icon nzType="uinbox"></i></p>
-          <p class="ant-upload-text" [innerHTML]="ui.text"></p>
-          <p class="ant-upload-hint" [innerHTML]="ui.hint"></p>
+          <p class="ant-upload-text" [innerHTML]="ui.text || I18N.BlobStorage.uploadDragText"></p>
+          <p class="ant-upload-hint" [innerHTML]="ui.hint || I18N.BlobStorage.uploadDragHint"></p>
         }
         @default {
           <button type="button" nz-button [disabled]="disabled">
             <i nz-icon nzType="upload"></i>
-            <span [innerHTML]="ui.text"></span>
+            <span [innerHTML]="ui.text || I18N.BlobStorage.uploadClick"></span>
           </button>
         }
       }
@@ -81,9 +80,16 @@ export type GeexUploadWidgetSchema = SFUploadWidgetSchema & {
   imports: [DelonFormModule, NzUploadModule, NzButtonModule, NzIconModule],
 })
 export class GeexUploadWidget extends ControlUIWidget<GeexUploadWidgetSchema> {
+  readonly I18N = inject(GEEX_I18N);
   static readonly KEY = "geex-upload";
 
-  fileList: NzUploadFile[] = [];
+  private readonly files = new UploadFiles();
+  get fileList(): NzUploadFile[] {
+    return this.files.list;
+  }
+  set fileList(value: NzUploadFile[]) {
+    this.files.update(value, this.ui);
+  }
   btnType = "";
 
   ngOnInit(): void {
@@ -116,11 +122,11 @@ export class GeexUploadWidget extends ControlUIWidget<GeexUploadWidgetSchema> {
 
     const blobStorage = geex.blobStorage;
     const defaultStorageType = blobStorage.defaultStorageType;
-    const I18N = this.injector.get(GEEX_I18N);
 
     const res: GeexUploadWidgetSchema = {
       type: type || "select",
-      text: text || I18N.BlobStorage.uploadClick,
+      text,
+      hint,
       action: action || "",
       accept: accept || "",
       directory: toBool(directory, false),
@@ -130,6 +136,8 @@ export class GeexUploadWidget extends ControlUIWidget<GeexUploadWidgetSchema> {
       fileSize: fileSize == null ? 0 : +fileSize,
       customFileSize: customFileSize == null ? 0 : +customFileSize,
       deleteRemoteFile,
+      remove: this.ui.remove,
+      change: this.ui.change,
       fileType: fileType || "",
       listType: listType || "text",
       multiple: toBool(multiple, false),
@@ -146,7 +154,7 @@ export class GeexUploadWidget extends ControlUIWidget<GeexUploadWidgetSchema> {
                 return true;
               }
               if ((args.size ?? 0) / 1024 > customFileSize) {
-                this.injector.get(NzMessageService).error(I18N.BlobStorage.fileSizeExceeded.replace("{size}", String(customFileSize)));
+                this.injector.get(NzMessageService).error(this.I18N.BlobStorage.fileSizeExceeded.replace("{size}", String(customFileSize)));
                 return false;
               }
               return true;
@@ -159,16 +167,15 @@ export class GeexUploadWidget extends ControlUIWidget<GeexUploadWidgetSchema> {
               if (!(postFile instanceof Blob)) {
                 return Subscription.EMPTY;
               }
-              args.onProgress?.({ percent: 0 }, args.file);
               return attachBlob(blobStorage, postFile, args.file.name, storageType ?? defaultStorageType).subscribe({
                 next: blob => {
-                  args.onProgress?.({ percent: 100 }, args.file);
                   args.onSuccess?.(blob, args.file, null);
                 },
                 error: error => args.onError?.(error, args.file),
               });
             },
-      urlReName: "url",
+      resReName: this.ui.resReName,
+      urlReName: this.ui.urlReName ?? "url",
       limitFileCount: limitFileCount || 999,
       valueEmitType,
       idReName: idReName || "id",
@@ -183,8 +190,6 @@ export class GeexUploadWidget extends ControlUIWidget<GeexUploadWidgetSchema> {
     if (res.type === "drag") {
       res.listType = undefined;
       this.btnType = "drag";
-      res.text = text || I18N.BlobStorage.uploadDragText;
-      res.hint = hint || I18N.BlobStorage.uploadDragHint;
     }
     this.ui = res;
     this.defaultStorageType = defaultStorageType;
@@ -193,69 +198,33 @@ export class GeexUploadWidget extends ControlUIWidget<GeexUploadWidgetSchema> {
   private defaultStorageType = "";
 
   change(args: NzUploadChangeParam): void {
-    if (this.ui.change) this.ui.change(args);
-    if (args.type !== "success") return;
-    this._setValue(args.fileList);
+    if (args.type === "removed") args.file.status = "removed";
+    if (args.type !== "progress") this.fileList = args.fileList;
+    if (args.type === "success" || args.type === "removed") {
+      this._setValue(this.fileList);
+    }
+    this.ui.change?.(args);
   }
 
-  override reset(value: Array<string | NzUploadFile>): void {
-    if (value == null) {
-      this.setValue([]);
-      return;
-    }
-    let { fileList } = this.ui;
-    if (fileList?.any()) {
+  override reset(value: unknown): void {
+    if (this.ui.fileList?.length) {
       throw new Error("不支持通过filelist传值, 请根据valueEmitType直接设置formdata为blobObjectId或者file对象");
     }
-    const blobStorage = geex.blobStorage;
-    if (this.ui.valueEmitType == "id") {
-      blobStorage
-        .list({
-          filter: {
-            id: {
-              in: value as string[],
-            },
-          },
-        })
-        .then(data => {
-          const blobs = (data as { blobObjects: { items: Array<Record<string, unknown>> } }).blobObjects.items;
-          fileList = blobs.map(y => ({
-            name: String(y.fileName),
-            uid: String(y.id),
-            size: Number(y.fileSize),
-            url: String(y.url),
-            status: "done" as const,
-            linkProps: {
-              download: String(y.url),
-            },
-          }));
-          this.fileList = fileList ?? [];
-          this.setValue(this.schema.transformIn ? this.schema.transformIn(value) : value);
-        });
+    const byId = this.ui.valueEmitType === "id";
+    this.files.reset(value, byId, !!this.ui.multiple, this.ui);
+    if (value == null) {
+      this.setValue([]);
+    } else if (byId) {
+      if (this.schema.transformIn) this.setValue(this.schema.transformIn(value));
     } else {
-      fileList = value as NzUploadFile[];
-      this.fileList = fileList;
-      this.formProperty._value = this.pureValue(fileList);
+      this.formProperty._value = this.pureValue(this.fileList);
       this.formProperty.updateValueAndValidity({ onlySelf: true, emitValueEvent: false, emitValidator: false });
       this.detectChanges(true);
     }
   }
 
-  private _getValue(file: NzUploadFile): NzSafeAny {
-    if (this.ui.valueEmitType == "id") {
-      return file.uid;
-    }
-    return deepGet(file.response, this.ui.resReName, file.response);
-  }
-
   private pureValue(fileList: NzUploadFile[]): any[] {
-    fileList
-      .filter(file => !file.url)
-      .forEach(file => {
-        file.url = deepGet(file.response, this.ui.urlReName);
-        file.id = file.uid = deepGet(file.response, this.ui.idReName);
-      });
-    const res = fileList.filter(w => w.status === "done").map(file => this._getValue(file));
+    const res = uploadValues(fileList, this.ui.valueEmitType === "id", this.ui);
     if (this.schema.transformOut) {
       return this.schema.transformOut(res);
     }
@@ -267,25 +236,7 @@ export class GeexUploadWidget extends ControlUIWidget<GeexUploadWidgetSchema> {
   }
 
   handleRemove = (file: NzUploadFile): Observable<boolean> =>
-    from(
-      (async () => {
-        this.fileList = this.fileList.filter(f => f.uid !== file.uid);
-        this._setValue(this.fileList);
-        let isDelete = false;
-        if (this.ui.deleteRemoteFile) {
-          isDelete = (await this.ui.deleteRemoteFile.firstValuePromise()) === true;
-        }
-        if (isDelete && file.uid) {
-          await geex.blobStorage.delete({
-            request: {
-              ids: [file.uid],
-              storageType: this.ui.storageType ?? this.defaultStorageType,
-            },
-          });
-        }
-        return true;
-      })(),
-    );
+    from(this.files.canRemove(file, this.ui.remove, this.ui.deleteRemoteFile));
 
   handlePreview = (file: NzUploadFile) => {
     if (this.ui.preview) {

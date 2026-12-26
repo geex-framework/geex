@@ -1,81 +1,70 @@
-<list-page-layout
+<list-page-layout [selection]="selection"
   [title]="I18N.ApprovalFlows.inboxTitle"
   [loading]="loading()"
   [total]="total()"
   [data]="data()"
-  [pi]="pageIndex"
-  [ps]="pageSize"
+  [pi]="params().pi"
+  [ps]="params().ps"
   [columns]="columns()"
   [multiSort]="false"
-  (refresh)="load()"
-  (tableChange)="onTableChange($event)"
+  (refresh)="refresh()"
+  (tableChange)="tableChange($event)"
 >
-  <form filters nz-form nzLayout="inline">
-    <nz-form-item><nz-form-label>流程分类</nz-form-label><nz-form-control>
-      <nz-select [(ngModel)]="tag" name="tag" nzAllowClear nzPlaceHolder="全部分类" style="min-width:160px">
-        @for (item of tags; track item) { <nz-option [nzLabel]="item" [nzValue]="item" /> }
-      </nz-select>
-    </nz-form-control></nz-form-item>
-    <nz-form-item>
-      <nz-form-label>{{ I18N.ApprovalFlows.name }}</nz-form-label>
-      <nz-form-control>
-        <input
-          nz-input
-          [(ngModel)]="filterText"
-          name="filterText"
-          [placeholder]="I18N.ApprovalFlows.name"
-          (keyup.enter)="load()"
-        />
-      </nz-form-control>
-    </nz-form-item>
-    <nz-form-item>
-      <nz-form-label>{{ I18N.ApprovalFlows.orgCode }}</nz-form-label>
-      <nz-form-control>
-        <nz-tree-select
-          [(ngModel)]="filterOrgCodes"
-          name="filterOrgCodes"
-          org-tree-select-picker
-          style="min-width: 220px"
-          [nzPlaceHolder]="I18N.Identity.widget.selectOrg"
-        ></nz-tree-select>
-      </nz-form-control>
-    </nz-form-item>
-    <nz-form-item>
-      <nz-form-label>{{ I18N.ApprovalFlows.inboxStatus }}</nz-form-label>
-      <nz-form-control>
-        <nz-select
-          [(ngModel)]="filterStatus"
-          name="filterStatus"
-          style="min-width: 160px"
-          nzAllowClear
-          [nzPlaceHolder]="I18N.ApprovalFlows.inboxStatus"
-        >
-          @for (opt of statusOptions; track opt.value) {
-            <nz-option [nzValue]="opt.value" [nzLabel]="statusLabel(opt.value)"></nz-option>
-          }
+  <form filters [formGroup]="paramsForm" nz-form nzLayout="inline" (ngSubmit)="search()">
+    <geex-filter-bar [summary]="filterSummary()" (resetFilters)="reset()">
+      <nz-form-item>
+        <nz-form-label>{{ I18N.ApprovalFlows.name }}</nz-form-label>
+        <nz-form-control>
+          <input
+            nz-input
+            formControlName="filterText"
+            [placeholder]="I18N.ApprovalFlows.name"
+          />
+        </nz-form-control>
+      </nz-form-item>
+      <nz-form-item><nz-form-label>{{ I18N.ApprovalFlows.tags.label }}</nz-form-label><nz-form-control>
+        <nz-select formControlName="tag" nzAllowClear [nzPlaceHolder]="I18N.ApprovalFlows.tags.all" style="min-width:160px">
+          @for (item of tags; track item) { <nz-option [nzLabel]="item" [nzValue]="item" /> }
         </nz-select>
-      </nz-form-control>
-    </nz-form-item>
-    <nz-form-item><nz-form-label>{{ I18N.ApprovalFlows.archiveStatus }}</nz-form-label><nz-form-control>
-      <nz-select [(ngModel)]="filterArchived" name="filterArchived" nzAllowClear [nzPlaceHolder]="I18N.ApprovalFlows.archiveAll" style="min-width:120px">
-        <nz-option [nzValue]="false" [nzLabel]="I18N.ApprovalFlows.notArchived" />
-        <nz-option [nzValue]="true" [nzLabel]="I18N.ApprovalFlows.archived" />
-      </nz-select>
-    </nz-form-control></nz-form-item>
-    <nz-form-item>
-      <button nz-button nzType="primary" type="button" (click)="pageIndex = 1; load()">
-        <i nz-icon nzType="search" nzTheme="outline"></i>{{ I18N.Common.action.search }}
-      </button>
-    </nz-form-item>
+      </nz-form-control></nz-form-item>
+      <nz-form-item>
+        <nz-form-label>{{ I18N.ApprovalFlows.inboxStatus }}</nz-form-label>
+        <nz-form-control>
+          <nz-select formControlName="filterStatus" nzAllowClear [nzPlaceHolder]="I18N.Common.filter.all" style="min-width:120px">
+            @for (status of statusOptions; track status) {
+              <nz-option [nzValue]="status" [nzLabel]="statusLabel(status)" />
+            }
+          </nz-select>
+        </nz-form-control>
+      </nz-form-item>
+      <ng-template #extendedFilters>
+        <nz-form-item>
+          <nz-form-label>{{ I18N.ApprovalFlows.orgCode }}</nz-form-label>
+          <nz-form-control>
+            <app-org-tree-select formControlName="filterOrgCodes" style="min-width: 220px" />
+          </nz-form-control>
+        </nz-form-item>
+        <nz-form-item><nz-form-label>{{ I18N.ApprovalFlows.archiveStatus }}</nz-form-label><nz-form-control>
+          <nz-select formControlName="filterArchived" nzAllowClear [nzPlaceHolder]="I18N.ApprovalFlows.archiveAll" style="min-width:120px">
+            <nz-option [nzValue]="false" [nzLabel]="I18N.ApprovalFlows.notArchived" />
+            <nz-option [nzValue]="true" [nzLabel]="I18N.ApprovalFlows.archived" />
+          </nz-select>
+        </nz-form-control></nz-form-item>
+      </ng-template>
+    </geex-filter-bar>
   </form>
-  <ng-template #headerExtra><button nz-button nzType="primary" (click)="start()">发起审批</button></ng-template>
+  <ng-template #headerAction><button nz-button nzType="primary" (click)="start()">{{ I18N.ApprovalFlows.start.open }}</button></ng-template>
 </list-page-layout>
 
 <ng-template #nameTpl let-item>
-  <span class="d-inline-flex align-items-center">
-    <geex-favorite-button class="mr-xs" entityType="ApprovalFlow" [entityId]="item.id" appearance="icon" />
-    <span>{{ item.name }}</span>
+  <span class="flow-name">
+    <geex-favorite-button entityType="ApprovalFlow" [entityId]="item.id" appearance="icon" />
+    <a class="flow-text" role="link" tabindex="0" (click)="openDetail(item)" (keydown.enter)="openDetail(item)" [title]="item.name">{{ item.name }}</a>
   </span>
+</ng-template>
+
+<ng-template #descriptionTpl let-item>
+  <span class="flow-text" nz-tooltip [nzTooltipTitle]="item.description">{{ item.description || '—' }}</span>
 </ng-template>
 
 <ng-template #progressTpl let-item>

@@ -1,31 +1,43 @@
-import { Component, inject, OnInit } from "@angular/core";
-import { Apollo } from "apollo-angular";
-import { NzModalRef } from "ng-zorro-antd/modal";
+import { Component, inject, signal } from "@angular/core";
+import type { TenantIssue } from "@geexcode/geex-extensions-multi-tenant";
+import { Geex, GEEX_I18N, ModalComponentBase } from "@geexcode/geex-angular";
 import { SharedModule } from "@/shared/shared.module";
-import { Geex, GEEX_I18N } from "@geexcode/geex-angular";
 
 @Component({
   selector: "app-tenant-switcher",
   templateUrl: "./tenant-switcher.component.html",
-  styles: [],
   standalone: true,
   imports: [SharedModule],
 })
-export class TenantSwitcherComponent implements OnInit {
-    readonly I18N = inject(GEEX_I18N);
-    private geex = inject(Geex);
-    constructor(
-    private apollo: Apollo,
-    private modalRef: NzModalRef,
-  ) {}
+export class TenantSwitcherComponent extends ModalComponentBase {
+  readonly I18N = inject(GEEX_I18N);
+  private readonly geex = inject(Geex);
+  readonly checking = signal(false);
+  readonly issue = signal<TenantIssue | undefined>(undefined);
+  tenantCode = this.geex.multiTenant.selection().code;
 
-  tenantCode?: string;
-  ngOnInit(): void {}
-  async submit() {
-    // let url = new URL(location.href);
-    // url.searchParams.set("__tenant", this.tenantCode ?? "");
-    // location.assign(url.toString());
-    this.geex.multiTenant.switchTenant(this.tenantCode ?? "");
-    location.reload();
+  constructor() {
+    super();
+    this.configureForm({
+      title: this.I18N.MultiTenant.switcher.title,
+      saveText: this.I18N.Common.action.confirm,
+      dirty: () => false,
+      saving: this.checking,
+      disabled: () => false,
+      save: async () => {
+        if (this.checking()) return;
+        this.checking.set(true);
+        this.issue.set(undefined);
+        try {
+          const result = await this.geex.multiTenant.switchTenant(this.tenantCode.trim());
+          if (result === "applied") location.reload();
+          else if (result !== "superseded") this.issue.set(result);
+        } catch {
+          this.issue.set("unavailable");
+        } finally {
+          this.checking.set(false);
+        }
+      },
+    });
   }
 }

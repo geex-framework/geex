@@ -1,6 +1,6 @@
 # Backups verification
 
-Run from the Geex repository root in PowerShell 7. Backend prerequisites are .NET 10 and `redis-server`, `mongod`, `mongodump`, `mongorestore` on PATH (or `GEEX_BACKUP_MONGOD`, `GEEX_BACKUP_MONGODUMP`, `GEEX_BACKUP_MONGORESTORE`). Frontend prerequisites are the workspace's Node/pnpm versions and installed workspace dependencies. No application database configuration is read by the fixture.
+Run from the Geex repository root in PowerShell 7. Backend prerequisites are .NET 10 and `redis-server` 6 or later with ACL support, `mongod`, `mongodump`, `mongorestore` on PATH (or `GEEX_BACKUP_MONGOD`, `GEEX_BACKUP_MONGODUMP`, `GEEX_BACKUP_MONGORESTORE`). Frontend prerequisites are the workspace's Node/pnpm versions and installed workspace dependencies. No application database configuration is read by the fixture.
 
 ```powershell
 pwsh ./scripts/testing/test-backups.ps1
@@ -10,16 +10,21 @@ Use `-Scope Backend` or `-Scope Frontend` for focused work. Every test stage fol
 
 For an externally managed test MongoDB, set `GEEX_BACKUP_TEST_MONGO_URI`. The fixture replaces its database name with a fresh `geex_backup_test_*` name and cleans only databases it allocates. Otherwise it starts a local `mongod`. The server must support the test failpoints. `GEEX_BACKUP_TEST_EVIDENCE` selects the evidence directory; cleanup preserves its `cases` observations. Consuming applications validate their own environment and map these variables in their test runner.
 
+The fixture normally starts its own Redis. To supply an empty, disposable Redis on `127.0.0.1`, set both `GEEX_BACKUP_TEST_REDIS_PORT` and `GEEX_BACKUP_TEST_REDIS_RUN_ID` from the new instance (use the `run_id` field in `INFO server`). The lock tests temporarily deny the default user `PUBLISH` on the whole server. Never use a shared service or another logical database on it. Dispose of the supplied instance after the run. The cross-process subscription test still launches its own local `redis-server`.
+
+Cancellation tests locate the specific archive in the running `mongodump` command line using WMI on Windows and `/proc` on Linux. The test account needs permission to inspect its own child processes.
+
 ## Automated coverage
 
 | Area | Expected evidence |
 | --- | --- |
 | Archive integrity | Real isolated MongoDB export/restore preserves BSON values and indexes and excludes another database. |
-| Entity lifecycle | Repeated saves/deserialization do not start another export; callbacks are awaited in order; failed final persistence is compensated. |
+| Entity lifecycle | Repeated saves/deserialization do not start another export; callbacks are awaited in order; failed final persistence is compensated. A standalone MongoDB failpoint interrupts the Blob update after staging. An independent read checks that the backup never reached `Succeeded`, then verifies the failure and removal of the reserved association. |
 | Execution lock | Ordinary Redis claims acquire one String key across processes/databases. Force replaces the current token and attempts cancellation. Publication failure and unresponsive old executions do not prevent new work. After the latest execution releases, ordinary work can continue; older completion cannot delete the new lock. Manual/forced work does not consume scheduled slots; timeout/shutdown cancel work. |
-| Automatic switches | All four combinations of module Enabled and background-job Disabled are checked: Cron registration follows both switches; manual execution succeeds in every combination, even without valid automatic-only settings. |
+| Automatic switches | Turning off `BackupsModuleOptions.Enabled` removes execution services and scheduling. While the module is enabled, manual backups run with automatic backups on or off, including when the background module or its Cron scheduling is disabled. `backupsEnabled` reports whether `BackupsJob` is registered. |
 | Retention | A manual run leaves excess automatic backups untouched. A scheduled run retains seven newest successful automatic archives. Older manual backups, records with the source field absent, their BlobObjects/files, and unrelated files survive. Explicit expiration still removes protected archives. |
-| Synchronous cleanup | Deletion and final state persistence complete before success. Partial deletion permits explicit retry; failures retain Succeeded with a cleanup error. A real isolated MongoDB failpoint checks failure of the final state update after file/Blob removal. Later backups do not resume failed cleanup. Healthy automatic retention excludes these failures and continues other candidates, while database errors abort retention. Native cancellation leaves unstarted cleanup untouched. Each execution attempts to release its token after cleanup and child-process exit. |
+| Synchronous cleanup | Deletion and final state persistence complete before success. A failed save leaves the physical file intact. After a post-commit filesystem failure, retry uses the persisted key and protects any new reference to the same content. Partial deletion permits explicit retry; failures retain Succeeded with a cleanup error. A real isolated MongoDB failpoint checks failure of the final state update after file/Blob removal. Later backups do not resume failed cleanup. Healthy automatic retention excludes these failures and continues other candidates, while database errors abort retention. Native cancellation leaves unstarted cleanup untouched. Each execution attempts to release its token after cleanup and child-process exit. |
+| Manual notifications | Both the message and its delivery should retain the original tenant on success, cancellation, failure and recovery. Retrying should preserve the read state. |
 | Submission tracking | The returned ID is queryable immediately. Failed historical cleanup does not prevent a new archive. Ordinary work is rejected while the current lock is held. |
 | Archive cleanup | Only the BlobObject referenced by the backup is deleted. Unbound archives remain for manual handling. Unrelated same-name files and shared content survive cleanup. Unconfirmed Running records and their files remain untouched. |
 | Download responses | Real loopback HTTP checks preserve ordinary/archive bytes and headers, return errors before attachment transmission, abort partial/short streams, and dispose cancelled streams. |

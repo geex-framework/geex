@@ -1,125 +1,103 @@
 ﻿using System;
 using System.Collections.Generic;
+using System.Net.Http.Headers;
+using System.Security.Claims;
+using System.Text.Json;
 using System.Threading;
 using System.Threading.Tasks;
+using HotChocolate;
 using HotChocolate.AspNetCore;
 using HotChocolate.AspNetCore.Subscriptions;
 using HotChocolate.AspNetCore.Subscriptions.Protocols;
 using HotChocolate.Execution;
 using Microsoft.AspNetCore.Authentication;
+using Microsoft.AspNetCore.Http;
+using Microsoft.Extensions.DependencyInjection;
 using Microsoft.IdentityModel.Tokens;
 using Microsoft.Net.Http.Headers;
+using OpenIddict.Abstractions;
 using OpenIddict.Validation.AspNetCore;
 
 namespace Geex.Extensions.Authentication.Core.Utils
 {
-    public class SubscriptionAuthInterceptor : ISocketSessionInterceptor
+    public class SubscriptionAuthInterceptor : DefaultSocketSessionInterceptor
     {
-        private static readonly DefaultSocketSessionInterceptor DefaultInterceptor = new();
-        // This is the key to the auth token in the HTTP Context
+        private const int Unauthorized = 4401;
         public static readonly string HTTP_CONTEXT_WEBSOCKET_AUTH_KEY = "websocket-auth-token";
-        // This is the key that apollo uses in the connection init request
-        private readonly GeexJwtSecurityTokenHandler _tokenHandler;
-        private readonly IAuthenticationSchemeProvider _schemes;
         public TokenValidationParameters TokenValidationParameters { get; }
 
         public SubscriptionAuthInterceptor(TokenValidationParameters tokenValidationParameters, GeexJwtSecurityTokenHandler tokenHandler, IAuthenticationSchemeProvider schemes)
         {
-            _schemes = schemes;
-            _tokenHandler = tokenHandler;
             TokenValidationParameters = tokenValidationParameters;
         }
 
         /// <inheritdoc />
-        public async ValueTask<ConnectionStatus> OnConnectAsync(ISocketSession session, IOperationMessagePayload connectionInitMessage,
+        public override async ValueTask<ConnectionStatus> OnConnectAsync(ISocketSession session, IOperationMessagePayload connectionInitMessage,
             CancellationToken cancellationToken = default)
         {
-            try
-            {
-                var payload = (connectionInitMessage as OperationMessage<System.Text.Json.JsonElement?>)?.Payload.GetValueOrDefault();
-                var jwtHeader = payload?.GetString(HeaderNames.Authorization) ?? payload?.GetString(HeaderNames.Authorization.ToLowerInvariant());
+            if (connectionInitMessage is not OperationMessage<JsonElement?> { Payload: { ValueKind: JsonValueKind.Object } payload } ||
+                !(payload.TryGetProperty(HeaderNames.Authorization, out var header) || payload.TryGetProperty("authorization", out header)) ||
+                header.ValueKind != JsonValueKind.String || !AuthenticationHeaderValue.TryParse(header.GetString(), out var authorization) ||
+                !authorization.Scheme.Equals("Bearer", StringComparison.OrdinalIgnoreCase) || string.IsNullOrEmpty(authorization.Parameter))
+                return ConnectionStatus.Reject("Unauthorized");
 
-                //if (string.IsNullOrEmpty(jwtHeader) || !jwtHeader.StartsWith("Bearer "))
-                //    return ConnectionStatus.Reject("Unauthorized");
+            var context = session.Connection.HttpContext;
+            // OpenIddict can reuse the authentication result from the HTTP upgrade.
+            var authenticatedOnUpgrade = AuthenticationHeaderValue.TryParse(context.Request.Headers.Authorization, out var initial) &&
+                initial.Scheme.Equals("Bearer", StringComparison.OrdinalIgnoreCase);
+            if (authenticatedOnUpgrade && !authorization.Equals(initial))
+                return ConnectionStatus.Reject("Unauthorized");
 
-                if (!jwtHeader.IsNullOrEmpty())
-                {
-                    var authParts = jwtHeader.Split(' ', 2);
-                    var schema = authParts[0];
-                    var token = authParts[1];
-                    var context = session.Connection.HttpContext;
-                    context.Items[HTTP_CONTEXT_WEBSOCKET_AUTH_KEY] = token;
-                    context.Request.Headers[HeaderNames.Authorization] = jwtHeader;
-                    //var claimsPrincipal = _tokenHandler.ValidateToken(token, this.TokenValidationParameters, out var parsedToken);
-                    //session.Connection.HttpContext.User = claimsPrincipal;
+            context.Request.Headers.Authorization = authorization.ToString();
+            var result = await context.AuthenticateAsync(OpenIddictValidationAspNetCoreDefaults.AuthenticationScheme);
+            if (result.Principal?.Identity?.IsAuthenticated != true ||
+                authenticatedOnUpgrade && !await IsCurrentAsync(context, result.Principal, cancellationToken))
+                return ConnectionStatus.Reject("Unauthorized");
 
-                    //session.Connection.ContextData.AddIfNotContains(new KeyValuePair<string, object>("HotChocolate.Authorization.UserState", new UserState(context.User, true)));
-
-                    //context.Features.Set<IAuthenticationFeature>(new AuthenticationFeature
-                    //{
-                    //    OriginalPath = context.Request.Path,
-                    //    OriginalPathBase = context.Request.PathBase
-                    //});
-                    //OpenIddictValidationAspNetCoreDefaults.AuthenticationScheme
-                    var result = await context.AuthenticateAsync(OpenIddictValidationAspNetCoreDefaults.AuthenticationScheme);
-                    if (result?.Principal != null && result.Principal.Identity.IsAuthenticated)
-                    {
-                        context.User = result.Principal;
-                        return ConnectionStatus.Accept();
-                    }
-
-
-                    //if (claims == null)
-                    return ConnectionStatus.Reject("Unauthoized(invalid token)");
-                }
-
-                return ConnectionStatus.Reject("Unauthoized(no token provided)");
-            }
-            catch (Exception ex)
-            {
-                // If we catch any exceptions, reject the connection.
-                // This is probably not ideal, there is likely a way to return a message
-                // but I didn't look that far into it.
-                return ConnectionStatus.Reject(ex.Message);
-            }
+            context.User = result.Principal;
+            context.Items[HTTP_CONTEXT_WEBSOCKET_AUTH_KEY] = authorization.Parameter;
+            return ConnectionStatus.Accept();
         }
 
         /// <inheritdoc />
-        public async ValueTask OnRequestAsync(ISocketSession session, string operationSessionId, IQueryRequestBuilder requestBuilder,
-            CancellationToken cancellationToken = new CancellationToken())
+        public override async ValueTask OnRequestAsync(ISocketSession session, string operationSessionId, IQueryRequestBuilder requestBuilder,
+            CancellationToken cancellationToken = default)
         {
-            await DefaultInterceptor.OnRequestAsync(session, operationSessionId, requestBuilder, cancellationToken);
+            await EnsureSessionAsync(session, cancellationToken);
+            await base.OnRequestAsync(session, operationSessionId, requestBuilder, cancellationToken);
         }
 
         /// <inheritdoc />
-        public async ValueTask<IQueryResult> OnResultAsync(ISocketSession session, string operationSessionId, IQueryResult result,
-            CancellationToken cancellationToken = new CancellationToken())
+        public override async ValueTask<IQueryResult> OnResultAsync(ISocketSession session, string operationSessionId, IQueryResult result,
+            CancellationToken cancellationToken = default)
         {
+            await EnsureSessionAsync(session, cancellationToken);
             return result;
         }
 
-        /// <inheritdoc />
-        public async ValueTask OnCompleteAsync(ISocketSession session, string operationSessionId,
-            CancellationToken cancellationToken = new CancellationToken())
+        private static async ValueTask EnsureSessionAsync(ISocketSession session, CancellationToken cancellationToken)
         {
+            var context = session.Connection.HttpContext;
+            if (!context.Items.ContainsKey(HTTP_CONTEXT_WEBSOCKET_AUTH_KEY) ||
+                await IsCurrentAsync(context, context.User, cancellationToken)) return;
+
+            await session.Connection.CloseAsync("Unauthorized", Unauthorized, cancellationToken);
+            throw new GraphQLException("Unauthorized");
+        }
+
+        private static async Task<bool> IsCurrentAsync(HttpContext context, ClaimsPrincipal principal, CancellationToken cancellationToken)
+        {
+            if (principal.Identity?.IsAuthenticated != true || principal.GetExpirationDate() <= DateTimeOffset.UtcNow) return false;
+            if (SessionBinding.IsClient(principal)) return true;
+
+            // The socket scope can still track the user and tenant from the handshake.
+            using var scope = context.RequestServices.CreateScope();
+            var uow = scope.ServiceProvider.GetRequiredService<IUnitOfWork>();
+            return await SessionBinding.IsCurrentAsync(uow, principal, cancellationToken);
         }
 
         /// <inheritdoc />
-        public async ValueTask<IReadOnlyDictionary<string, object>> OnPingAsync(ISocketSession session, IOperationMessagePayload pingMessage,
-            CancellationToken cancellationToken = new CancellationToken())
-        {
-            return pingMessage.As<IReadOnlyDictionary<string, object>>();
-        }
-
-        /// <inheritdoc />
-        public async ValueTask OnPongAsync(ISocketSession session, IOperationMessagePayload pongMessage,
-            CancellationToken cancellationToken = new CancellationToken())
-        {
-        }
-
-        /// <inheritdoc />
-        public async ValueTask OnCloseAsync(ISocketSession session, CancellationToken cancellationToken = new CancellationToken())
-        {
-        }
+        public override ValueTask<IReadOnlyDictionary<string, object?>?> OnPingAsync(ISocketSession session, IOperationMessagePayload pingMessage,
+            CancellationToken cancellationToken = default) => new(pingMessage.As<IReadOnlyDictionary<string, object?>>());
     }
 }

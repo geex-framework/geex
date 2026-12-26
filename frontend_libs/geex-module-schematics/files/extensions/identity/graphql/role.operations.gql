@@ -1,5 +1,6 @@
 # 角色列表
 query roleLists($skip: Int, $take: Int, $filter: IRoleFilterInput) {
+  defaultRoleRevision
   roles(skip: $skip, take: $take, filter: $filter) {
     items {
       ...RoleBrief
@@ -15,15 +16,6 @@ query rolesCache {
     ...RoleMinimal
   }
 }
-# 根据角色名称获取角色详情
-query roleByName($name: String) {
-  roles(skip: 0, take: 1, filter: { name: { eq: $name } }) {
-    items {
-      ...RoleDetail
-    }
-  }
-}
-# 根据角色id获取角色详情
 query roleById($id: String) {
   roles(skip: 0, take: 1, filter: { id: { eq: $id } }) {
     items {
@@ -34,39 +26,92 @@ query roleById($id: String) {
 # 新增角色
 mutation createRole($request: CreateRoleRequest!) {
   createRole(request: $request) {
-    id
-    createdOn
-    name
-    users {
-      id
-      username
-      email
-      phoneNumber
-      ... on User {
-        permissions
-      }
-    }
-    permissions
+    ...RoleDetail
   }
 }
-# 给角色添加组织权限
+mutation updateRole($request: UpdateRoleRequest!) {
+  updateRole(request: $request) {
+    id
+    isEnabled
+    name
+  }
+}
+mutation copyRole($request: CopyRoleRequest!) {
+  copyRole(request: $request) {
+    id
+    code
+    name
+  }
+}
+
+query userPermissionDetails($userId: String!) {
+  userPermissionDetails(userId: $userId) {
+    permission
+    granted
+    direct
+    superAdmin
+    roles {
+      id
+      name
+    }
+  }
+}
+
+query roleAssignablePermissions($roleId: String) {
+  roleAssignablePermissions(roleId: $roleId)
+}
+
+fragment RoleGrantImpact on RolePermissionChange {
+  permissionRevision
+  before
+  added
+  removed
+  memberCount
+  affectedUsers {
+    id
+    username
+    added
+    removed
+  }
+}
+
+query rolePermissionPreview($roleId: String, $allowedPermissions: [AppPermission!]!) {
+  rolePermissionPreview(roleId: $roleId, allowedPermissions: $allowedPermissions) {
+    ...RoleGrantImpact
+  }
+}
+
+query roleCopyPreview($source: RevisionTargetInput!, $toRoleCode: String!) {
+  roleCopyPreview(source: $source, toRoleCode: $toRoleCode) {
+    targetId
+    targetName
+    permissions {
+      ...RoleGrantImpact
+    }
+  }
+}
+
+# 覆盖目标的直接授权
 mutation authorize($request: AuthorizeRequest!) {
   authorize(request: $request)
 }
-mutation setRoleDefault($roleId: String!) {
-  setRoleDefault(request: { roleId: $roleId })
+mutation setRoleDefault($roleId: String!, $revision: String!, $defaultRoleRevision: String!) {
+  setRoleDefault(request: { roleId: $roleId, revision: $revision, defaultRoleRevision: $defaultRoleRevision })
 }
 # 删除角色
-mutation deleteRole($ids: [String!]!) {
-  deleteRole(ids: $ids)
+mutation deleteRole($targets: [RevisionTargetInput!]!) {
+  deleteRole(targets: $targets)
 }
 # 角色list
 fragment RoleBrief on Role {
+  revision
   createdOn
   name
+  code
   id
   isStatic
   isDefault
+  isEnabled
 }
 # 角色详情
 fragment RoleDetail on Role {
@@ -80,5 +125,6 @@ fragment RoleDetail on Role {
 # 角色下拉菜单Dto
 fragment RoleMinimal on Role {
   id
+  tenantCode
   name
 }

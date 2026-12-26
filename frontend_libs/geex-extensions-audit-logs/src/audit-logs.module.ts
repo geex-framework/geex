@@ -1,8 +1,9 @@
 import { Injector } from "@angular/core";
 import { Apollo } from "apollo-angular";
+import { requireListPage } from "@geexcode/geex-angular";
 import { firstValueFrom } from "rxjs";
 import { GQL_AUDIT_LOGS, GQL_DELETE_AUDIT_LOGS } from "./graphql";
-import type { AuditLogItem, AuditLogsModule } from "./audit-logs.types";
+import type { AuditLogsModule } from "./audit-logs.types";
 
 export function createAuditLogsModule(injector: Injector): AuditLogsModule {
   const apollo = () => injector.get(Apollo);
@@ -13,25 +14,27 @@ export function createAuditLogsModule(injector: Injector): AuditLogsModule {
       deleteAuditLogs: GQL_DELETE_AUDIT_LOGS,
     },
     async loadAuditLogs(options = {}) {
+      const traceId = options.traceId?.trim();
       const res = await firstValueFrom(
-        apollo().query<{
-          auditLogs: { items: AuditLogItem[]; totalCount: number };
-        }>({
+        apollo().query({
           query: GQL_AUDIT_LOGS,
-          variables: { skip: options.skip ?? 0, take: options.take ?? 20 },
+          variables: {
+            skip: options.skip ?? 0,
+            take: options.take ?? 20,
+            filter: traceId ? { traceId: { eq: traceId } } : undefined,
+          },
           fetchPolicy: "no-cache",
+          errorPolicy: "none",
         }),
       );
-      return {
-        items: res.data?.auditLogs?.items ?? [],
-        totalCount: res.data?.auditLogs?.totalCount ?? 0,
-      };
+      return requireListPage(res.data?.auditLogs);
     },
     async deleteAuditLogs(ids: string[]) {
       const res = await firstValueFrom(
-        apollo().mutate<{ deleteAuditLogs: number }>({
+        apollo().mutate({
           mutation: GQL_DELETE_AUDIT_LOGS,
-          variables: { request: { ids } },
+          errorPolicy: "none",
+          variables: { ids },
         }),
       );
       return res.data?.deleteAuditLogs ?? 0;

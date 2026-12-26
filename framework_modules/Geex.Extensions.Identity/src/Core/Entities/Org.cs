@@ -4,14 +4,26 @@ using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 
+using Geex.Extensions.Identity.Requests;
 using Geex.MultiTenant;
 using Geex.Storage;
 using Geex.Validation;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging;
+using MongoDB.Bson.Serialization.Attributes;
+using MongoDB.Entities;
+using Volo.Abp.Threading;
 
 namespace Geex.Extensions.Identity.Core.Entities;
 
-public partial class Org : Entity<Org>, ITenantFilteredEntity, IOrg
+internal sealed record OrgDetailsChangedEvent(string OrgId) : MediatX.IEvent;
+
+public partial class Org : Entity<Org>, IOrg, ITenantImpactMember
 {
+    public const string DefaultRootCode = "root";
+
+    public string Revision { get; set => field = value ?? ""; } = "";
+
     public Org()
     {
     }
@@ -23,7 +35,7 @@ public partial class Org : Entity<Org>, ITenantFilteredEntity, IOrg
         OrgType = orgTypeEnum ?? OrgTypeEnum.Default;
     }
 
-    private IQueryable<Org> _allSubOrgsQuery => DbContext.Query<Org>().Where(x => x.Code.StartsWith(Code + "."));
+    private IQueryable<Org> _allSubOrgsQuery => DbContext.Query<Org>().InTenant(TenantCode).Where(x => x.Code.StartsWith(Code + "."));
 
     private IEnumerable<IOrg> _directSubOrgsQuery => _allSubOrgsQuery.AsEnumerable().Where(x => x.Code.Count(y => y == '.') == this.Code.Count(y => y == '.') + 1);
 
@@ -37,7 +49,7 @@ public partial class Org : Entity<Org>, ITenantFilteredEntity, IOrg
     /// <summary>
     ///     所有父组织
     /// </summary>
-    public IQueryable<IOrg> AllParentOrgs => DbContext.Query<Org>().Where(x => AllParentOrgCodes.Contains(x.Code));
+    public IQueryable<IOrg> AllParentOrgs => DbContext.Query<Org>().InTenant(TenantCode).Where(x => AllParentOrgCodes.Contains(x.Code));
 
     /// <summary>
     ///     所有子组织编码
@@ -62,7 +74,7 @@ public partial class Org : Entity<Org>, ITenantFilteredEntity, IOrg
     /// <summary>
     ///     父组织
     /// </summary>
-    public IOrg ParentOrg => DbContext.Query<Org>().FirstOrDefault(x => ParentOrgCode == x.Code);
+    public IOrg ParentOrg => DbContext.Query<Org>().InTenant(TenantCode).FirstOrDefault(x => ParentOrgCode == x.Code);
 
     /// <summary>
     ///     父组织编码
@@ -72,7 +84,18 @@ public partial class Org : Entity<Org>, ITenantFilteredEntity, IOrg
     /// <summary>
     ///     编码
     /// </summary>
-    public string Code { get; set; }
+    public string Code { get; private set; }
+
+    // 仅新建和改码时纳入唯一索引, 旧组织的重复编码由操作前的歧义检查处理.
+    [BsonElement, BsonIgnoreIfNull]
+    private string? CodeScope { get; set; }
+
+    public override Task<ValidationResult> Validate(CancellationToken cancellation = default)
+    {
+        if (ModifiedOn == default && (DbContext == null || !DbContext.DbDataCache[typeof(Org)].ContainsKey(Id)))
+            CodeScope = TenantCode ?? string.Empty;
+        return base.Validate(cancellation);
+    }
 
     public string Name { get; set; }
 
@@ -84,54 +107,200 @@ public partial class Org : Entity<Org>, ITenantFilteredEntity, IOrg
     /// <inheritdoc />
     public string? TenantCode { get; set; }
 
-    /// <summary>
-    ///     修改组织编码
-    /// </summary>
-    /// <param name="newOrgCode"></param>
+    internal static Org Create(IUnitOfWork work, string? tenantCode, string code, string name, OrgTypeEnum? type)
+    {
+        ValidateCode(code);
+        if (string.IsNullOrWhiteSpace(name))
+            throw new BusinessException(GeexExceptionType.ValidationFailed, message: "组织名称不能为空.");
+
+        var organizations = work.Query<Org>().InTenant(tenantCode);
+        if (organizations.Any(x => x.Code == code))
+            throw new BusinessException(GeexExceptionType.ValidationFailed, message: $"组织编码 {code} 已存在.");
+        var parent = code.LastIndexOf('.');
+        if (parent >= 0) RequireUnambiguousParent(organizations, code[..parent], required: false)?.MarkRevisionChanged();
+        var org = work.Attach(new Org(code, name, type ?? OrgTypeEnum.Default) { TenantCode = tenantCode });
+        if (parent >= 0)
+        {
+            var parentCode = org.ParentOrgCode;
+            var members = work.Query<User>().InTenant(tenantCode).Where(x => x.OrgCodes.Contains(parentCode)).ToList();
+            foreach (var member in members) member.AddOrg(org);
+        }
+        return org;
+    }
+
+    private static void ValidateCode(string code)
+    {
+        if (string.IsNullOrWhiteSpace(code) || code.Split('.').Any(string.IsNullOrWhiteSpace))
+            throw new BusinessException(GeexExceptionType.ValidationFailed, message: "组织编码和各级编码不能为空.");
+    }
+
+    internal static Org? RequireUnambiguousParent(IQueryable<Org> organizations, string code, bool required)
+    {
+        var matches = organizations.Where(x => x.Code == code).Take(2).ToList();
+        if (matches.Count > 1 || required && matches.Count == 0)
+            throw new BusinessException(GeexExceptionType.ValidationFailed, message: $"父组织 {code} 不存在或编码重复.");
+        return matches.SingleOrDefault();
+    }
+
+    internal static List<Org> LoadTrees(IUnitOfWork work, IReadOnlyCollection<Org> roots)
+    {
+        var trees = new List<Org>();
+        foreach (var group in roots.GroupBy(org => org.TenantCode ?? string.Empty))
+        {
+            var selected = group.Select(org => org.Code).ToHashSet(StringComparer.Ordinal);
+            // 父子同时选中时只展开最高层. 按编码前缀包含缺少中间层的历史后代.
+            var top = group.Where(org => !org.AllParentOrgCodes.Any(selected.Contains)).Select(org => org.Code);
+            var tenantTrees = new List<Org>();
+            // 限制 MongoDB 查询的 OrElse 表达式深度, 同时避免逐个根节点查询.
+            foreach (var codes in top.Chunk(100))
+            {
+                var match = global::MongoDB.Entities.Utilities.PredicateBuilder.New<Org>(org => codes.Contains(org.Code));
+                foreach (var code in codes)
+                {
+                    var prefix = code + ".";
+                    match.Or(org => org.Code.StartsWith(prefix));
+                }
+                tenantTrees.AddRange(Queryable.Where(work.Query<Org>().InTenant(group.Key), match));
+            }
+            var found = tenantTrees.Select(org => org.Id).ToHashSet();
+            if (group.Any(org => !found.Contains(org.Id)) || tenantTrees.DistinctBy(org => org.Code).Count() != tenantTrees.Count)
+                throw new BusinessException(GeexExceptionType.ValidationFailed, message: "组织不存在或子树中有重复编码, 请先核对组织.");
+            trees.AddRange(tenantTrees);
+        }
+        return trees;
+    }
+
+    private IQueryable<User> MembersOf(string[] codes) =>
+        Uow.Query<User>().InTenant(TenantCode).Where(user => user.OrgCodes.Any(code => codes.Contains(code)));
+
+    /// <inheritdoc />
     public void SetCode(string newOrgCode)
     {
-        var originCode = Code;
+        ValidateCode(newOrgCode);
+        var original = Code;
+        if (original == newOrgCode) return;
+        if (newOrgCode.StartsWith(original + ".", StringComparison.Ordinal))
+            throw new BusinessException(GeexExceptionType.ValidationFailed, message: "不能将组织移入自身或下级组织.");
 
-        var subOrgs = DirectSubOrgs.ToList();
-        this.Code = newOrgCode;
-        foreach (var subOrg in subOrgs) subOrg.SetCode(subOrg.Code.Replace(originCode, newOrgCode));
+        var tree = LoadTrees(Uow, [this]);
+        var destinations = tree.ToDictionary(x => x.Code, x => newOrgCode + x.Code[original.Length..], StringComparer.Ordinal);
+        var codes = destinations.Values.ToArray();
+        var organizations = Uow.Query<Org>().InTenant(TenantCode);
+        var parent = newOrgCode.LastIndexOf('.');
+        var targetParent = parent >= 0 ? RequireUnambiguousParent(organizations, newOrgCode[..parent], required: false) : null;
+        var occupied = organizations.Where(x => codes.Contains(x.Code)).ToList();
+        if (occupied.ExceptBy(tree.Select(x => x.Id), x => x.Id).Any())
+            throw new BusinessException(GeexExceptionType.ValidationFailed, message: "目标组织或子组织编码已存在.");
+
+        if (!DbContext.SupportTransaction)
+            throw new InvalidOperationException("组织改码需要数据库事务支持.");
+        if (!DbContext.Session.IsInTransaction) DbContext.Session.StartTransaction();
+        using var tenant = ServiceProvider.GetService<ICurrentTenant>()?.Change(TenantCode ?? string.Empty);
+        Uow.DbContext.RequireDomainEventSuccess = true;
+        try
+        {
+            targetParent?.MarkRevisionChanged();
+            ApplyCodeChanges(tree, destinations);
+        }
+        catch
+        {
+            // 引用的 setter 可能在部分实体已更新后失败. 禁止调用方捕获异常后继续提交.
+            try { AsyncHelper.RunSync(() => DbContext.AbortTransactionAsync(CancellationToken.None)); }
+            catch (Exception error)
+            {
+                ServiceProvider.GetService<ILogger<Org>>()?.LogError(error, "Failed to abort organization code change.");
+            }
+            throw;
+        }
     }
 
-    /// <param name="cancellation"></param>
-    /// <inheritdoc />
-    public override async Task<long> DeleteAsync(CancellationToken cancellation = default)
+    private void ApplyCodeChanges(List<Org> tree, IReadOnlyDictionary<string, string> destinations)
     {
-        if (this.DbContext.Query<User>().Any(x => x.OrgCodes.Contains(this.Code)))
+        var oldCodes = destinations.Keys.ToArray();
+        var members = MembersOf(oldCodes).ToList();
+        // 在旧编码可被复用前一次确定整棵子树的引用. 同一跟踪实例可能通过基类和派生类同时命中.
+        List<IOrgFilteredEntity> records;
+        using (DbContext.DisableDataFilters(typeof(IOrgFilteredEntity)))
         {
-            throw new BusinessException($"组织{this.ToString()}中存在用户，不能删除, 请先移除用户");
-        }
-        long result = 0;
-        var subs = this.DirectSubOrgs.ToList();
-        foreach (var sub in subs)
-        {
-            result += await sub.DeleteAsync(cancellation);
+            records = ServiceProvider.GetServices<IOrgReference>()
+                .SelectMany(reference => reference.LoadForRecode(TenantCode, oldCodes))
+                .Distinct<IOrgFilteredEntity>(ReferenceEqualityComparer.Instance).ToList();
         }
 
-        result += await base.DeleteAsync(cancellation);
+        foreach (var org in tree.OrderBy(x => x.Code.Length))
+        {
+            var oldCode = org.Code;
+            org.Code = destinations[oldCode];
+            org.CodeScope = org.TenantCode ?? string.Empty;
+            org.AddDomainEvent(new OrgCodeChangedEvent(oldCode, org.Code) { TenantCode = TenantCode });
+        }
+        foreach (var member in members) member.ReplaceOrgCodes(destinations);
+        foreach (var record in records)
+        {
+            var target = destinations[record.OrgCode!];
+            record.OrgCode = target;
+            if (record.OrgCode != target)
+                throw new BusinessException(GeexExceptionType.ValidationFailed,
+                    message: $"{record.GetType().Name} 未能更新组织编码.");
+        }
+    }
+
+    public override Task<long> DeleteAsync(CancellationToken cancellation = default)
+        => DeleteTreesAsync(LoadTrees(Uow, [this]), cancellation);
+
+    internal static async Task<long> DeleteTreesAsync(List<Org> trees, CancellationToken cancellation)
+    {
+        foreach (var group in trees.GroupBy(org => org.TenantCode ?? string.Empty))
+            group.First().RequireDeletable(group.Select(org => org.Code).ToArray(), cancellation);
+
+        foreach (var code in trees.Select(org => org.TenantCode).Distinct())
+            trees[0].Uow.MarkTenantImpactChanged(code);
+
+        long result = 0;
+        foreach (var org in trees.OrderByDescending(x => x.Code.Length))
+            result += await org.DeleteNodeAsync(cancellation);
         return result;
     }
+
+    private void RequireDeletable(string[] currentCodes, CancellationToken cancellation)
+    {
+        if (MembersOf(currentCodes).Any())
+            throw new BusinessException(GeexExceptionType.ValidationFailed, message: "组织或下级组织中存在用户, 请先移除用户.");
+
+        // 删除完整子树前也要检查操作者不可见的业务引用. 租户范围由每个引用的归属契约限定.
+        using (ServiceProvider.GetService<ICurrentTenant>()?.Change(TenantCode ?? string.Empty))
+        using (Uow.DbContext.DisableDataFilters(typeof(IOrgFilteredEntity)))
+        {
+            foreach (var reference in ServiceProvider.GetServices<IOrgReference>())
+            {
+                cancellation.ThrowIfCancellationRequested();
+                if (reference.ReferencesAny(TenantCode, currentCodes))
+                    throw new BusinessException(GeexExceptionType.ValidationFailed,
+                        message: "组织或下级组织仍有业务记录引用, 无法删除.");
+            }
+        }
+    }
+
+    private Task<long> DeleteNodeAsync(CancellationToken cancellation) => base.DeleteAsync(cancellation);
 
     /// <summary>
     ///     更新组织信息
     /// </summary>
-    /// <param name="name">组织名称</param>
-    /// <param name="code">组织编码</param>
-    /// <param name="orgType">组织类型</param>
-    public void UpdateOrg(string? name = null, string? code = null, OrgTypeEnum? orgType = null)
+    public void UpdateOrg(UpdateOrgRequest request)
     {
-        if (!name.IsNullOrEmpty())
-            Name = name;
+        this.RequireRevision(request.Revision);
+        if (request.Name.HasValue && string.IsNullOrWhiteSpace(request.Name.Value) ||
+            request.Code.HasValue && string.IsNullOrWhiteSpace(request.Code.Value) ||
+            request.OrgType is { HasValue: true, Value: null })
+            throw new BusinessException(GeexExceptionType.ValidationFailed, message: "组织名称/编码/类型不能为空.");
 
-        if (!code.IsNullOrEmpty() && code != Code)
-            SetCode(code);
-
-        if (orgType != null)
-            OrgType = orgType;
+        var codeChanged = request.Code.HasValue && request.Code.Value != Code;
+        if (codeChanged) SetCode(request.Code.Value!);
+        else if (request.Name.HasValue && request.Name.Value != Name ||
+                 request.OrgType.HasValue && request.OrgType.Value != OrgType)
+            AddDomainEvent(new OrgDetailsChangedEvent(Id));
+        if (request.Name.HasValue) Name = request.Name.Value!;
+        if (request.OrgType.HasValue) OrgType = request.OrgType.Value!;
     }
 
     /// <summary>
@@ -140,20 +309,14 @@ public partial class Org : Entity<Org>, ITenantFilteredEntity, IOrg
     /// <param name="newParentOrgCode">新的父组织编码</param>
     public void MoveToParent(string newParentOrgCode)
     {
-        var currentCode = Code;
-        var parentPrefix = ParentOrgCode;
-
-        // 构建新的编码
-        var newCode = newParentOrgCode.IsNullOrEmpty()
-            ? currentCode.Split('.').LastOrDefault()
-            : $"{newParentOrgCode}.{currentCode.Split('.').LastOrDefault()}";
-
-        SetCode(newCode);
-    }
-
-    public override async Task<ValidationResult> Validate(CancellationToken cancellation = default)
-    {
-        return ValidationResult.Success;
+        var leaf = Code[(Code.LastIndexOf('.') + 1)..];
+        if (string.IsNullOrEmpty(newParentOrgCode))
+        {
+            SetCode(leaf);
+            return;
+        }
+        RequireUnambiguousParent(Uow.Query<Org>().InTenant(TenantCode), newParentOrgCode, required: true);
+        SetCode($"{newParentOrgCode}.{leaf}");
     }
 
     public override string ToString()

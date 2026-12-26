@@ -2,7 +2,7 @@ using Geex.Validation;
 
 namespace Geex.Analyzer.TestCode.ValidateAttributeTests
 {
-    // 无效的字符串字面量验证规则 - 应该报告 GEEX003
+    // 无效的字符串字面量验证规则 - 应该报告 GEEX008
     public class InvalidStringLiteralTest
     {
         [Validate("InvalidRule", "message")]

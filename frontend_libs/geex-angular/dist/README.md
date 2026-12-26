@@ -1,5 +1,9 @@
 # @geexcode/geex-angular
 
+For Geex 11 applications, run [`pnpm exec geex check`](https://docs.geexcode.com/docs/main/getting-started/environment-setup#geex-cli) from the admin project after editing GraphQL operations. Use `--write` to regenerate the client, then build the host. For request-level diagnostics correlate the operation name and trace ID with [Geex.Data](https://docs.geexcode.com/docs/main/advanced/extensions/logging#operation-diagnostics).
+
+The esbuild plugin resolves `.gql` imports to generated `.gql.ts` files using the host's TypeScript paths. In Geex 11, replace custom plugin copies with `module.exports = require("@geexcode/geex-angular/esbuild/gql-redirect.plugin");` and remove the `autoGqlGen` option. Use `pnpm exec geex check --write` before building. The plugin leaves the GraphQL configuration unchanged.
+
 Geex Angular **Core**: headless signal modules + **Delon page bases**.
 
 Delon / ng-zorro are **required peer dependencies** (not an optional side package). Align versions with the admin template (Delon / ng-zorro 20.x).
@@ -16,58 +20,289 @@ Peers (excerpt): `@angular/*`, `@delon/abc|acl|form|theme|util`, `ng-zorro-antd`
 
 ```ts
 import {
-  provideGeexCommon,
-  provideGeexDelonBase,
-  provideGeexApollo,
-  provideGeexI18n,
-  provideGeexStartup,
-  GeexI18nService,
-  GeexStartupService,
-  GeexHttpInterceptor,
-  GeexTranslateLoader,
-  loadEnvironmentOverrides,
-  GEEX_APP_PERMISSION,
-  GEEX_API_BASE_URL,
-  GEEX_AFTER_LOGIN_NAVIGATE,
+  provideGeexApollo, provideGeexCommon, provideGeexDelonBase, provideGeexHttp,
+  provideGeexI18n, provideGeexMenus, provideGeexStartup, loadEnvironmentOverrides,
 } from "@geexcode/geex-angular";
-import { ALAIN_I18N_TOKEN } from "@delon/theme";
 
 await loadEnvironmentOverrides(environment);
-
 bootstrapApplication(AppComponent, {
   providers: [
     provideGeexCommon(),
-    ...provideGeexI18n(hostI18nPacks),
-    { provide: ALAIN_I18N_TOKEN, useExisting: GeexI18nService },
-    { provide: GEEX_APP_PERMISSION, useValue: AppPermission },
-    { provide: GEEX_API_BASE_URL, useValue: environment.api.baseUrl },
-    { provide: GEEX_AFTER_LOGIN_NAVIGATE, useValue: () => window.clearHistory() },
-    GeexHttpInterceptor,
-    { provide: HTTP_INTERCEPTORS, useExisting: GeexHttpInterceptor, multi: true },
-    ...provideGeexStartup({ /* getOAuthConfig, defaultMenus, settingKeys, onDebuggerInit */ }),
-    provideAppInitializer(() => inject(GeexStartupService).load()),
-    ...provideGeexDelonBase({ reuseTab: { /* ... */ } }),
-    ...provideGeexApollo({
+    provideGeexHttp({ apiBaseUrl: environment.api.baseUrl }),
+    provideGeexI18n(i18nPacks),
+    provideGeexMenus(defaultMenus),
+    provideGeexStartup({ oauth: { getConfig: () => environment.auth.geex } }),
+    provideGeexDelonBase({ appPermission: AppPermission }),
+    provideGeexApollo({
       baseUrl: environment.api.baseUrl,
       possibleTypes: introspection.possibleTypes,
     }),
+    // Add the providers for the host's installed extensions here.
   ],
 });
 ```
 
-- `provideGeexCommon()` — headless modules only.
-- `provideGeexI18n(packs)` — `GeexI18nService` + `GEEX_I18N` / `GEEX_I18N_PACKS`; host owns zh-CN/en-US dictionary data; also wire `ALAIN_I18N_TOKEN` → `GeexI18nService` and `TranslateLoader` → `GeexTranslateLoader`.
-- `provideGeexStartup` / `GeexStartupService` — inject Core service directly (no host facade).
-- `provideGeexDelonBase()` — `GeexRouter` + `GeexReuseTabStrategy` + shared tab policy, configured with `reuseTab`.
-- `GeexHttpInterceptor` — default zh-CN status messages + `/authentication/login`; override via `GEEX_HTTP_STATUS_MESSAGES` / `GEEX_LOGIN_PATH` / hooks.
-- `provideGeexApollo` — default typePolicies + error/silent/WS links + **multipart upload** (`extract-files`); host must pass `baseUrl` + `possibleTypes`. Opt out: `enableUpload: false` or custom `createHttpLinkInstance`.
-- `loadEnvironmentOverrides` — merges `/assets/environment.override.js` into host `environment`.
+In 11.0, migrate `provideGeex` calls to `provideGeexCommon`. Register HTTP, localization, startup and Apollo once. Remove duplicate interceptors, translation aliases, startup initializers and local copies of list layouts. The host supplies business dictionaries, menus, the OAuth configuration for its client, routes and the generated permission type. Interceptors use the configured login path. The default Apollo link supports multipart uploads.
+
+## I18N
+
+宿主在启动时注册一次 `provideGeexI18n(i18nPacks)`. 模块在 `i18n/zh-CN.ts` 和 `i18n/en-US.ts` 中提供同名词条, 由 `module-registry.ts` 汇入宿主的 `"zh-cn"` 和 `"en-us"` 语言包. 宿主通过声明合并扩展 `GeexI18n`, 让编辑器能检查词条路径. `GeexI18nService.use(lang)` 负责切换语言.
+
+页面和提示统一从 `I18N` 读取文案. 继承 `BusinessComponentBase` 的页面使用 `this.I18N`, 模板直接使用 `I18N`. 独立组件和服务使用 `readonly I18N = inject(GEEX_I18N)`. 在 Angular 注入上下文之外, 从 `@geexcode/geex-angular` 导入 `I18N`.
+
+| 场景 | 写法 |
+| --- | --- |
+| 固定键 | `this.I18N.Common.list.refresh` |
+| 运行时才确定的键 | `this.I18N.permissions.get(permissionName)` |
+| 带参数的完整句子 | `this.I18N.Geex.editDraft.unsavedTitle.replaceAll("{page}", () => page)` |
+| 模块自定义确认标题 | `protected override get unsavedConfirmTitle() { return this.I18N.ApprovalFlows.unsavedLeaveConfirm; }` |
+
+保存字典根引用, 在显示提示时再读取词条. 这样缓存的标签页也能在下一次操作时使用新语言. 文案的语序由各语言包中的完整句子决定. 业务代码应避免按 locale 分支选择文案, 也应避免直接使用 `TranslateService` / `translate` 管道 / `fanyi()` 取词.
+
+列定义等派生数据用 `computed(() => [{ title: this.I18N.Common.list.refresh }])` 读取当前词条. 需要简写模块前缀时使用 getter, 例如 `get labels() { return this.I18N.ApprovalFlows; }`. 这样语言切换和运行时合并词条都会使派生数据重新计算. 菜单配置的 `i18n` 填词条路径, `text` 是菜单数据要求的默认值. 枚举值/权限码和 GraphQL 变量保留原始值, 在渲染时翻译对应标签.
+
+业务词典可直接声明 `get` 词条. 例如字段 `Get` 的列标题读取 `this.labels.fields.get`. 仅在该层没有 `get` 词条时, 框架才提供 `dict.get(key, fallback)` 查询方法. 若同层已经声明 `get`, 动态读取请使用 `dict[key] ?? fallback`.
+
+编辑页使用 Delon SF 时, 将字段结构和当前译文分开. 在组件中导入 `GeexFieldTextDirective`, 在 `<sf>` 上绑定 `[geexFieldText]="fieldText()"`. 例如 `readonly fieldText = computed(() => ({ name: { title: this.I18N.Settings.columnName } }))`. 每个键对应顶层字段, `title` 为标签, 可选 `placeholder` 和 `description` 为纯文本. 当语言变化时, 指令应在原控件更新文案. Delon 的 locale 负责校验提示. 通过独立的 `schema` 和 `formData` 输入切换业务记录. 自定义控件用 `GEEX_I18N` 读取当前词条, 表单局部的 Alain 语言事件由指令接管.
+
+升级宿主时, 在应用和需要框架提示的独立测试中注册 `provideGeexI18n(packs)`. 个人中心入口的 `GEEX_PROFILE_LABEL` 和 `GEEX_EXCEPTION_403_PROFILE_LABEL` 仅用于显式覆盖, 使用 `inject(token, { optional: true }) ?? this.I18N.Common.menu.profile` 读取. `GEEX_HTTP_STATUS_MESSAGES` 仅提供宿主显式覆盖的状态码, 其余状态码由拦截器读取 `I18N.Geex.http.status`.
+
+`ListPageLayoutComponent` 通过 `I18N.Geex.pagination` 显示分页范围和总数. 直接使用 Delon `st` 时, 通过 `[page]="{ total: I18N.Geex.pagination }"` 绑定当前词条. 分页文案保留 Delon 规定的 `{{range[0]}}` / `{{range[1]}}` / `{{total}}` 占位符.
+
+[批量操作](#batch-operations-in-v11)的确认标题接收纯文本. 插入记录名时使用 `labels.confirmDelete.replace("{name}", () => item.name)`, 由组件统一转义标题中的特殊字符.
+
+框架随包提供 `Geex` 下的中英文默认值, 包括草稿/会话/批量操作和 HTTP 提示. 宿主可在对应语言包中仅覆盖所需的键. 例如下列配置只改中文保存提示, 其余词条继续使用默认值.
+
+```ts
+provideGeexI18n({
+  "zh-cn": { ...zhCN, Geex: { editDraft: { saving: "正在同步, 请稍候." } } },
+  "en-us": enUS,
+})
+```
+
+单独测试编辑页的离开确认时, 将 `provideGeexI18n(i18nPacks)` 加入 TestBed 的 providers. 验证文案前, 通过 `TestBed.inject(GeexI18nService).use("en-us")` 选定语言.
 
 ## Apollo cache policy
 
 `provideGeexApollo` defaults `query.fetchPolicy` to `no-cache`: each query reads from the network without writing its result to the Apollo cache. `watchQuery` defaults to `cache-first`. Callers can override either policy per operation.
 
-The default `errorPolicy` is `ignore` for query/watchQuery/mutate. Operations that must reject partial GraphQL errors should explicitly use `errorPolicy: "none"`; the BlobStorage list/create operations apply this policy. See the [BlobStorage contract](../../framework_modules/Geex.Extensions.BlobStorage/README.md) for attachment lookup and reuse behavior.
+Mutation operations use `errorPolicy: "none"`. A response containing GraphQL errors rejects the write even when it includes data. Queries and watched queries default to `"ignore"`. Set `errorPolicy: "none"` explicitly on queries that establish an editable form baseline. Only a successful lookup with no matching record can close the editor as missing. Propagate query errors to the route error handler so reopening the same URL retries the request. Bind the form only after the response matches the active route. See the [BlobStorage contract](https://github.com/geex-framework/geex/blob/main/framework_modules/Geex.Extensions.BlobStorage/README.md) for attachment lookup and reuse.
+
+## Saving and confirming changes in 11.0.0
+
+Use Angular's `form.dirty` to decide whether leaving needs confirmation. If a user changes A to B and then back to A, the form stays dirty. The update payload can still be empty. Bind custom inputs such as a permission tree through `ControlValueAccessor`. When a user action changes controls programmatically, call `markAsDirty()` on the affected control. Loading, filtering and displaying options should leave the form pristine.
+
+`this.fb.build()` returns a `GeexTypedFormGroup`. Its `getChanges()` compares editable values against a deep copy of their initial values. Supply a projection to select fields and apply the same API conversion to both values.
+
+```ts
+type FormValue = { name: string; description: string };
+const editable = (value: FormValue) => ({
+  name: value.name.trim(),
+  description: value.description || null,
+});
+
+// Inside a RoutedEditComponent
+readonly save = async (form: GeexTypedFormGroup<FormValue>): Promise<boolean> => {
+  const id = this.entity!.id;
+  const changes = form.getChanges(editable);
+  if (!Object.keys(changes).length) {
+    this.msgSrv.info(this.I18N.Geex.editDraft.noChanges);
+    return false;
+  }
+  const request = { id, ...changes };
+  return !!await this.mutation.run(editItem, { request }, data => data.editItem?.id === id);
+};
+```
+
+Omitted or `undefined` fields stay unchanged. Use `null` for a clearable scalar, `[]` for an empty collection and literal `false` or `0` to set those values. Use `changedFields(original, current)` for two plain objects outside a form.
+
+For partial updates, check the normalized changes after filtering out fields the user cannot edit and before adding `id` or `revision`. If the result is empty, the editor should show `I18N.Geex.editDraft.noChanges` once and stop before any permission preview, version lookup or mutation. Return `false` from a routed save or an `openForm` submit callback. In a `configureForm` callback, return without calling `success()`. The editor stays open with its input, baseline and dirty state intact. Creation and actions that submit a complete form follow their own contracts.
+
+In V11, bind the editable fields with `[form]`, pass the save function through `[saveAction]` and handle navigation in `(saved)`. Use the same boolean result for creation and editing. Save the ID from a confirmed creation before returning `true`. If navigation is cancelled, a subsequent save requires edit access and targets the same record.
+
+The layout checks validity and locks input, extra actions, Save, Cancel and Back until the promise settles. A `false` result or exception keeps the values and baseline for retry. A `true` result makes the same form pristine, updates its baseline and emits `saved` after unlocking. A replaced or destroyed form ignores the late completion. Use the optional `[busy]="mutation.pending"` signal only for an independent action such as an approval. The layout reads it synchronously when a route guard runs.
+
+When an installed module owns the operation and its local state, pass its typed method to the same `run` method. Use a callback so duplicate clicks cannot start another request. A rejected request or an unconfirmed result returns `undefined`. Check for `undefined` explicitly when `false` or `0` can be a valid result.
+
+```ts
+const receipts = selectedMessages.map(({ receipt }) => receipt);
+const marked = await this.mutation.run(() => geex.messaging.markMessagesRead(receipts, userId), ok => ok === true);
+if (marked === undefined) return;
+await this.refresh();
+```
+
+After `await mutation.run(...)`, check `mutation.conflicted` for an HTTP 409 or GraphQL `Conflict`. Use `isGeexConflict(error)` for a preview query that rejects stale selections. The shared adapter reads the GraphQL extensions from a direct error, an Angular HTTP response or the [Apollo ServerError response body](https://www.apollographql.com/docs/react/api/errors/ServerError). When the response lacks those extensions, pages receive a conflict without a field or reason.
+
+On a routed edit page, capture the saved detail with `this.rememberSaved(detail)` after the operation succeeds. The response can precede the transaction commit. When the user edits the same page again, check for a nonempty change and call `await this.revisionForEdit(item, readById, handleChange)`. An initial edit uses the reviewed revision. After a save, this method checks a fresh detail against the saved result before adopting the committed revision. An undefined result stops the write. Use `this.rejectEdit(item, readById, applyDetail)` for a changed detail or a rejected version. Repeat submissions of the same draft call `this.editConflict.retry(form)` until a confirmed read succeeds. Keep the original draft through failed reads.
+
+`RoutedEditComponent` tracks replacement of `entityForm` with an Angular signal. Use the inherited accessor and pass a newly built form to `this.bindForm(form)` when applying a fresh detail. A zoneless view then shows the new fields even when the title and route are unchanged. Remove any field declaration in the derived class that shadows `entityForm`.
+
+For `mutation.conflict?.reason === "DuplicateValue"`, show the error on the indicated editable field and let the operator correct it. For versioned editors, declare `changeTypes` and an `editReview` adapter with `read`, `apply`, `labels`, `allow` and `project`. When migrating an existing adapter, pass the same pure function to `project` and `form.getChanges`. It maps form values to writable fields and normalizes both the baseline and draft before comparison. For example, trim a name in that function if saving also trims it. Use a complete detail query with `fetchPolicy: "no-cache"` and `errorPolicy: "none"`. The messaging module forwards `onDataChange` events to `GeexDataChanges`. A notification prompts a scoped read. The base class compares the returned revision before opening the same review dialog used after a rejected save. Register component dialogs with `watchChanges` and template dialogs with the `watch` option of `openForm`. If another modal covers the editor, pending changes are checked together when that modal closes. Check `current()` after awaiting the read before changing the displayed record.
+
+When a draft has become stale, `reviewChanges` displays original, latest and edited values in one dialog. Closing or keeping preserves the draft without authorizing a write. Refresh replaces the baseline. An explicit overwrite choice restores only the edited fields on the compared version. The next manual save still requires that version. For grants, deletions, payments or other actions that require a new decision, disable overwrite. For a changed selection, pass `I18N.Geex.mutation.selectionChanged` to the same dialog and ask the operator to select the records again. A timeout leaves the outcome unknown. Check the original operation before issuing another request.
+
+Use `mutation.openForm({ nzTitle, nzContent, form, submit })` for a reactive template form. The shared dialog checks validity, marks invalid fields touched, protects unsaved input and uses the same compact native modal as `ModalComponentBase.formOptions`. Both forms keep focus in a field selected during the opening animation. Discard and refresh prompts initially focus the option that keeps your draft. Only an explicit discard allows the form to close after the prompt has finished closing. The async `submit` callback calls `mutation.run`. Set `nzOkText` for a specific action. Resolve to `true` to close the dialog or `false` to keep the input and release the submit button for retry.
+
+While `submit` is running, the dialog locks input and ignores cancellation and repeated submissions. Await the refresh in the callback if the original selection must remain fixed until refresh finishes. A component dialog gets the same protection from `configureForm`. Route any form submission through `nzModalRef.triggerOk()` to use its validation and save handler. For a custom multi-step dialog, bind the editable content's `inert` property and guard all close actions with the same pending state.
+
+Pass `afterSuccess` to `mutation.openForm` for actions that need the dialog to have closed, such as refreshing a routed list or navigating to a different tab. The callback runs once after a successful submit and close. For a custom wizard, set `nzCloseOnNavigation: false` and use `registerModalForm(dialog, { dirty, saving, confirm })` with the same cancel callback in `nzOnCancel`. Include earlier steps in the dirty check. Use `confirmDiscard` for the discard prompt.
+
+### Batch operations in V11
+
+| Previous usage | V11 migration |
+| --- | --- |
+| Override `filterBatchIds` | Validate the target rows in the module's action before opening the confirmation dialog. The module owns rules such as approval state and protected roles. |
+| Call `batchOperation("delete", "Role")` | Pass the reviewed rows and the versioned delete operation to `reviewedOperation`. |
+| Supply a remark or other business input | Define the typed operation in the module and submit it through `this.mutation.run` after business validation and confirmation. |
+
+Both the list's `batchOperation(document, confirmed, { title, rows })` and the standalone `this.mutation.confirmBatch(rows, document, confirmed, title)` send only `{ ids }`. They reject an empty selection or a missing ID and deduplicate IDs before submitting. The list adds the selection count and scope when `rows` is omitted. Pass `[item]` for a single row.
+
+A command that affects unselected descendants needs a business-specific confirmation. For example, the organization list in `src/app/modules/identity/pages/org/list.page.ts` previews `orgDeletionScope(ids)` and shows the total including descendants. Its `mutation.run` sends both `ids` and `expectedIds` so the server can reject a changed scope.
+
+In a routed role list, use the same action for the row button and the selection toolbar. If the selection includes a built-in role, the action should explain why the whole selection is blocked.
+
+```ts
+batchDelete(item?: RoleRow): Promise<boolean> {
+  const labels = this.I18N.Identity.role;
+  const rows = item ? [item] : this.selectedData();
+  if (rows.some(role => role.isStatic)) {
+    this.msgSrv.warning(labels.staticDelete);
+    return Promise.resolve(false);
+  }
+  return this.reviewedOperation(rows, async targets =>
+    !!await this.mutation.run(deleteRole, { targets }, data => data.deleteRole === true), {
+    title: item ? labels.confirmDelete.replace("{name}", () => item.name) : labels.confirmBatchDelete,
+  });
+}
+```
+
+For a command based on displayed data, call `this.reviewedOperation(rows, write, { title })`. It captures distinct `{ id, revision }` targets before confirmation. A cross-page membership lookup preserves the version that belongs to the displayed values. In `write(targets)`, submit the targets through `this.mutation.run` and return a confirmed boolean. A version conflict leaves the page awaiting a successful refresh. In a custom row action, call `this.rejectPage(page)` for a conflict and retry the read while `this.pageConflict.has(page)` is true.
+
+For ID-only mutations that report an affected count, compare it with the number of unique IDs. A cancelled dialog or an unconfirmed result preserves the selection. On confirmation, `batchOperation` clears the selection, shows success and refreshes the list. Standalone callers handle their own success feedback and refresh.
+
+## Routed lists and editors in 11.0.0
+
+Include `id` and `revision` in the list fragment for versioned rows. When rechecking selected rows or expanding the selection across pages, the list compares each reviewed version with the fresh row. For unversioned queries such as the tenant list, it compares the fields returned by the server. Local checkbox state stays outside that comparison. If a selected row disappears or changes, the operator must review the selection before continuing.
+
+Implement `protected override async loadPage(params: Params)` on a routed list. Return the typed offset page with `items` and `totalCount`. The base `onRouted` installs the latest result. Move the query from an existing `onRouted` override to `loadPage` and call `await super.onRouted(params)` if the override also sets page state. Each query must use its argument for filters, sorting and pagination. `params()` is the applied route snapshot. `paramsForm` holds the filter draft. Call `search()` to submit the draft from page 1. Reset restores filter defaults and keeps the page size. Pagination, sorting, refresh and post-action reloads use the applied filters and keep the draft in the form. Sorting and page-size changes start on page 1. A direct link with different filters replaces the draft. To switch list modes, call `navigateWithParams({ ...this.params(), ...changes })` with the intended changes. Migrate any code that used `paramsForm.patchValue(...)` followed by `refresh()` to the appropriate action. If that page no longer exists, the active list navigates to the last available page. A background list retries when its tab becomes active. When an action finishes on a detached page, `refresh()` marks the page for a reload on reattachment and resolves to `false` without navigation. A failed query clears stale rows and selections before a retry. A full result reconciles the selection against the remaining record IDs.
+
+Set `errorPolicy: "none"` on the page query. Use `return requireListPage(data.orders)` in a shared SDK to validate the response even for callers outside a routed list. The list and its cross-page selector expect an array and a nonnegative integer count. A successful empty result has `items: []` and `totalCount: 0`. On a failed query the list keeps the requested page so the user can retry.
+
+For text filters, set a string default in `routeParamsMappings`, for example `username: { position: "queryParams", default: "" }`. For nullable text, use `orgTenant: { position: "queryParams", default: null, type: "string" }`. Omitting the key keeps `null`, while an explicit empty value selects the host. Direct links such as `?username=robot%20demo` preserve spaces and numeric text keeps its leading zeroes. GeexRouter quotes and escapes strings when needed. A value enclosed in double quotes is read as an encoded string. Other parameter types keep their Rison encoding, including dates, booleans, arrays and ordered sort keys.
+
+For V11 lists, replace `params().sort?.name` with `this.sortDirection("name")` for the ST header. The route preserves the user's ordered list of single-key objects. Changing a direction moves that key to the end. Clearing every key restores the list default. Legacy object links retain only the order stored in the URL.
+
+For offset queries whose sort input exposes a unique `id`, send `sort: this.pageSort(params.sort, [{ createdOn: "descend" }])` from `loadPage`. Use the same order for off-page selection and export. The second argument is the optional default when the user has not selected a sort. The helper appends `{ id: "descend" }` to break ties unless the order already includes `id`. It leaves the URL and header state unchanged. Concurrent edits can still change the result set.
+
+For a date-only range, use `this.dateRangeFilter(params.createDate)` on a non-empty range. It includes the start of the first local day (`gte`) and stops before the start of the day after the last one (`lt`). Use the original instants for filters that let the user pick a time.
+
+In `RoutedEditComponent<Params, Detail, FormValue>`, declare the form input independently of query results. Computed totals can stay in `Detail`. Call `this.bindForm(form)` once after loading or resetting controls. It captures an independent baseline for nested lines and attachments. Use `form.getChanges(editable)` to normalize both values before comparison. Native Angular groups also work with the layout when the operation submits all fields.
+
+For a routed editor, import `EditPageLayoutComponent` and `EditLoadErrorComponent`. Set `title` to the localized action. With `recordName`, the breadcrumb shows the action before the saved name. The name is the final heading and the workspace tab title, for example `Identity > Roles > Edit role > user`. Without a record name, the action is the heading. Supply `recordUrl` when the record has a detail route. Reserve status tags for business state. Project the horizontal form into the card. The page owns business validation, permissions and the operation contract. The layout runs the save action. `RoutedEditComponent.onSaved()` refreshes the originating list and closes the source editor. For a separate confirmed action that keeps the editor open, call `this.invalidateOrigin()` to notify that same list. Discard any invalidated form before reloading and let the user retry the read independently.
+
+The editor keeps Save and Cancel together at the bottom right of the viewport. Cancel and the header Back button both emit `back`. Connect this event to the same close handler and protect unsaved edits with `canLeaveGeexEdit`. Invalid and pending forms cannot submit. Use `disabled` for additional business rules that still allow cancellation. Project additional actions through `editActions`. They remain available independently of the Save and Cancel pair when `showSave` is false.
+
+In v11, routed entity editors use the fixed footer by default. Remove explicit `fixedActions` bindings from those pages. A standalone configuration form without a return route can set `[showBack]="false" [fixedActions]="false"` to keep its action inside the card.
+
+When a detail query fails or returns incomplete data, let `onRouted` throw. The route reports the failure and exposes `routeLoadFailed()`. Retry reloads the same URL once, even after repeated clicks. Close the editor only if a successful read confirms that the record is absent. A failed read after a write needs its own recovery so the editor can retain the draft and its original revision.
+
+~~~html
+@if (routeLoadFailed()) {
+  <geex-edit-load-error (retry)="retryRouteLoad()" (back)="close()" />
+} @else if (entityForm && !loading()) {
+  <edit-page-layout #editor [title]="entity ? labels.editTitle : labels.createTitle" [recordName]="entity?.name"
+                    [form]="entityForm" [saveAction]="save" [showSave]="canSave()"
+                    (back)="close()" (saved)="onSaved()">
+    <form nz-form nzLayout="horizontal" [formGroup]="entityForm" (ngSubmit)="editor.submit()">
+      <nz-form-item>
+        <nz-form-label nzRequired>Name</nz-form-label>
+        <nz-form-control><input nz-input formControlName="name" /></nz-form-control>
+      </nz-form-item>
+    </form>
+  </edit-page-layout>
+}
+~~~
+
+### Standard pages in v11
+
+Import the shared compact theme once from the admin application's global Less file. It includes the Delon system, ABC, default and blank layouts, and the NG-ZORRO compact theme. Import optional NG-ZORRO component styles such as `ng-zorro-antd/code-editor/style/entry.less` before the shared theme so their defaults cannot reset the palette or compact sizing. Keep brand assets in the application.
+
+~~~less
+@import '@geexcode/geex-angular/styles/admin.less';
+~~~
+
+For a white logo on a transparent background, add `.geex-white-wordmark(url('./assets/logo-full.png'), 33%);` after the import. Supply the host's image and the horizontal position where the icon ends. Skip the mixin for artwork already designed for a white header.
+
+When upgrading an existing host, replace the previous Delon theme imports and local copies of the navigation, table, form and modal rules with this entry. Keep `reuse-tab[geexTabs]` and `.content-main` as siblings inside `.content-wrapper`. The theme reserves the sticky navigation height and sets the page edges and panel gaps together. Headers use the card content inset. A detail sidebar follows the measured header height when filters or metadata wrap.
+
+The list, detail and edit layouts share `GeexPageHeaderComponent`. Ancestors come from the current menu. Pass `parentUrl` for a detail or edit route whose parent menu cannot be inferred. Place status in `#headerTags`, page commands in `#headerAction`, and short metadata in `#headerInfo`. For a top-level configuration page use `[showBack]="false"`. Place a secondary table in `[listExtra]` within the list body. The return button sits at the right end of the heading. Use `#headerTab` only when switching views of this page. Bind a small native `nz-tabs` to the same state as the content and keep secondary actions with that content.
+
+~~~html
+<list-page-layout [title]="labels.title" [data]="data()" [columns]="columns()" [total]="total()"
+    [pi]="params().pi" [ps]="params().ps" [loading]="loading()" [selection]="selection"
+    (refresh)="refresh()" (tableChange)="tableChange($event)">
+  <ng-template #headerAction><button nz-button nzType="primary" (click)="create()">{{ labels.create }}</button></ng-template>
+  <form filters nz-form nzLayout="inline" [formGroup]="paramsForm" (ngSubmit)="search()">
+    <geex-filter-bar [summary]="appliedSummary()" (resetFilters)="reset()">
+      <input nz-input formControlName="name" />
+      <ng-template #extendedFilters><input nz-input formControlName="code" /></ng-template>
+    </geex-filter-bar>
+  </form>
+  <button selectedActions nz-button [disabled]="!selectedData().length" (click)="archive()">{{ labels.archive }}</button>
+</list-page-layout>
+~~~
+
+Use `GeexFilterBarComponent` inside the filter form. Use a select for status. Supply `summary` with one string per active extended filter from the applied parameters. The collapsed control shows the count and a tooltip. A custom `filterActions` slot replaces the default query and reset buttons.
+
+Replace `[selectedCount]` with `[selection]="selection"`. The layout adds a checkbox column when needed. The ST header toggles the current page. Select all loads every matching page into one selection keyed by record ID. A change of query scope clears the selection. Paging, sorting and refreshing recheck off-page selections even if the total count is unchanged. The toolbar shows how many selected records stopped matching until the next query or selection change. New matches stay unchecked. Use `selectedData()` for business actions. During verification it returns an empty array. A failed check clears the unverified selection. When an endpoint supports ID filtering, implement `loadSelectedPage(params, ids)` with the same query and an additional `id: { in: ids }` condition. Each call gets page 1 sized for the ID batch. Otherwise the base class loads the other pages. For custom server lists call `selection.apply(filters)` before loading, then `await selection.refreshPage(rows, totalCount, pageIndex, pageSize)` and display the returned removal count. Page indexes start at 1. The synchronous `show(rows)` method only identifies the visible rows. Bind business commands to `selectedActions` and whole-table commands to `tableActions`. The built-in export captures the selected rows and visible business columns when clicked, then writes them to XLSX in table order. The built-in `enum`, `tag` and `badge` types export their displayed labels. Use `exportValue` for custom cells or to export a code. Set `exported: false` to exclude a column. For a complete local array use `new GeexListSelection<Row>()` and `[page]="{ front: true }"`. Call `selection.reconcile(rows)` after replacing the array to refresh selected values and remove vanished records while preserving the current page.
+
+The list layout displays ordinary text and untyped `format` results literally. For columns that intentionally render markup, set `safeType: "html"` or use an Angular template. Explicit `safeType`, custom renderers and typed columns keep their configured behavior.
+
+Column headings follow the alignment of their values. Set alignment once on the column. The info alert keeps the selection summary, batch actions and table commands together and highlights the selection when records are checked.
+
+| Content | Heading and cell alignment | Column configuration |
+| --- | --- | --- |
+| IDs, names, codes, order references, messages and descriptions | Left | Leave the text column at its default, even if a particular value is short or contains only digits. |
+| Selection controls, status indicators and actions | Center | The layout centers `checkbox`, `radio`, `yn`, `badge`, `tag`, `enum` and `buttons` unless the column sets `className`. |
+| Dates, Cron expressions and other short values | Center | Use ST's `date` for dates and `className: "text-center"` for short text. |
+| Amounts, counts and sizes | Right | Use ST's `number` or `currency`, or `className: "text-right"` to keep custom formatting. |
+
+The built-in ST keeps its tabular layout on narrow screens. It keeps values on one line and shows full text on hover. When a column has no `width`, the layout estimates a width without calling formatters or visibility rules. After ST applies permissions and visibility rules, the layout measures the widest header or cell in each visible column. An action column without `width` uses the buttons visible on the current page. Ordinary text columns stop at 280px and keep the full value on hover. Empty tables still reserve 224px for `index: "id"`, 168px for dates, 144px for numeric values and 180px for ordinary text. Set `width` to override the automatic size. Use `{ title: labels.name, index: "name", width: 240, fixed: "left" }` for a primary identifier. The layout pins the leading checkbox with it. Set `fixed: "right"` on frequently used actions at the end of a wide table. On narrow cards the action column scrolls first, then the identifier, keeping the middle columns reachable.
+
+For a flat list of pixel widths the layout adds them to set the horizontal scroll width. An explicit `scroll.x` takes precedence. Set it yourself for grouped or percentage columns. Use a title or tooltip for long content in a custom template. Keep the original value available for export.
+
+Standalone ST tables use the host theme for headers. Set the alignment of custom cells on their columns.
+
+Place connection warnings in `[listNotice]` and a short summary in `[tableSummary]`. A projected `st` can supply custom row templates. Give the layout a `#layout` reference and bind `[data]="layout.tableRows()"`, `[columns]="layout.tableColumns()"`, `[scroll]="layout.tableScroll()"`, `[responsive]="false"`, `[widthMode]="{ type: 'strict' }"` and `(change)="layout.onChange($event)"` on that ST.
+
+~~~html
+<detail-page-layout [title]="record.name" parentUrl="/orders" (back)="back()">
+  <ng-template #headerTags><nz-tag>{{ record.status }}</nz-tag></ng-template>
+  <ng-template #headerInfo>{{ record.reference }}</ng-template>
+  <nz-card nzSize="small" [nzTitle]="labels.summary">{{ record.description }}</nz-card>
+  <nz-card sidebar nzSize="small" [nzTitle]="labels.progress">{{ record.progress }}</nz-card>
+</detail-page-layout>
+~~~
+
+Register `canDeactivate: [canLeaveGeexForms]` and `runGuardsAndResolvers: "always"` on each layout route that hosts form dialogs, including public auth layouts. Keep `canLeaveGeexEdit` on editor routes. Both guards share the decision for one navigation. When upgrading, register the layout guard together with the new form options. The guard also covers browser Back while a list stays mounted. A save in progress blocks navigation. On successful navigation, the guard closes a discarded form without a save result. A canceled navigation leaves it editable.
+
+Set `--geex-sticky-top` to the offset below the shell and route tabs. On desktop, the optional sidebar follows the measured page header. On small screens it stacks below the main content. Keep sticky elements in the page scroll container. For short create and edit forms, extend `ModalComponentBase` and open the component with `modal.create(Editor, { record }, Editor.formOptions)`. Keep `nz-form` in the component template. After reading the input record, call the shared configuration method.
+
+~~~ts
+this.configureForm({
+  title: this.record ? this.text.editTitle : this.text.createTitle,
+  dirty: () => this.form.dirty,
+  saving: this.mutation.pending,
+  disabled: () => this.form.invalid,
+  save: () => this.submit(),
+});
+~~~
+
+The native nz-modal footer calls the same submit method as the form. Work on a local value and call `this.success()` only after validating the mutation result. Closing a changed form prompts for confirmation.
+
+Migrate `#headerExtra` commands to `#headerAction` and delete `filtersInHeader`. Split `[toolbar]` by scope into `[selectedActions]` and `[tableActions]`. Move record creation to `#headerAction`. Remove per-page clear links. Bind `#tabs="geexTabs" [titleRender]="tabTitle" [tabMaxWidth]="196"` on `reuse-tab[geexTabs]`. Use `<ng-template #tabTitle let-item>@if (tabs.icon(item); as icon) { <i nz-icon [nzType]="icon"></i> } {{ item.title }}</ng-template>` for the native tab label. Route `data.pageIcon` accepts an ng-zorro icon name such as `file-text` or `edit`. In a development build, hold Alt while hovering a structural region to inspect its full name. Table cells keep their business tooltips.
+
+After UI initialization, `geex.ui.isMobile()` reads the initial viewport and follows resize events. It uses a height to width ratio of at least 1.5. Size table columns against the available card width, which can also change when a sidebar opens.
 
 ## Delon surface
 
@@ -76,35 +311,36 @@ The default `errorPolicy` is `ignore` for query/watchQuery/mutate. Operations th
 | `BusinessComponentBase` / `RoutedComponent` / `RoutedListComponent` / `RoutedEditComponent` | Page bases (Template Method hooks for override) |
 | `ModalComponentBase` / `TreeTableComponentBase` | Modal / tree-table bases |
 | `GeexRouter` / `GeexReuseTabStrategy` | Router + reuse-tab harden |
-| `ListPageLayoutComponent` | Generic list layout |
+| `ListPageLayoutComponent` / `DetailPageLayoutComponent` / `EditPageLayoutComponent` | List, detail and routed editor |
+| `GeexPageHeaderComponent` / `GeexFilterBarComponent` / `GeexTabsDirective` | Compact header, expandable filters and tab title |
+| `ModalComponentBase.configureForm` | Native nz-modal actions for short forms |
 | `rison` | Query-param encoding |
-| `GEEX_*` tokens | Host i18n / permission / HTTP / blob / org / exception injection |
+| `GEEX_*` tokens | Host i18n / permission / HTTP injection |
 
-Override: subclass `protected` hooks (`handleRouteReload`, `onTableSort`, `filterBatchIds`, `afterClose`, `getNodeKey`, ...). No Page-Token ladder.
+Implement `loadPage` on each routed list. Override the other protected methods only when the default behavior needs to change. See [batch operations](#batch-operations-in-v11) for per-operation validation.
 
-### Tenant type
+| Base class | Protected method | Purpose |
+| --- | --- | --- |
+| `RoutedComponent` | `handleRouteReload()` | Customize route reloads. |
+| `RoutedListComponent` | `loadPage(params)` (abstract) | Return the requested page and total count. |
+| `RoutedListComponent` | `onTableCheckbox(args)` | Reconcile visible checkboxes with the selection. |
+| `RoutedListComponent` | `onTablePage(args)` | Handle changes to the page or page size. |
+| `RoutedListComponent` | `onTableSort(args)` | Apply the table's sort order. |
+| `ModalComponentBase` | `afterClose(result)` | React to a component dialog closing. |
+| `TreeTableComponentBase` | `getNodeKey(node)` | Identify a tree node. |
 
-Hosts should use Core `Tenant` from `@geexcode/geex-angular`. For legacy `ITenant` imports, `export type ITenant = Tenant` is available from the package.
+### Extension contracts in 11.0
 
-### P2 UI (provide-layer)
-
-| Area | Exports |
-|------|---------|
-| Approve | `ApproveButtonComponent`, `ApproveBadge`, `GEEX_APPROVE_STATUS_OPTIONS` |
-| Permissions | `PermissionTransferWidget`, `PermissionsComponent`, `GEEX_PERMISSION_FILTER` |
-| Org tree | `OrgTreeSelectWidget`, `OrgTreeSelectPickerDirective`, `GEEX_ORG_OWNERSHIP_FILTER`, `GEEX_SUPER_ADMIN_USER_ID` |
-| Upload | `GeexUploadComponent`, `GeexUploadWidget`, `GEEX_BLOB_*` tokens |
-| Guards | `CurrentPlatformRedirectGuard`, `GEEX_MOBILE_PATH_SUFFIX` |
-| Exception | `Exception403/404/500Component`, `geexExceptionRoutes`, `provideGeexExceptionRoutes()` |
-| Header chrome | `HeaderUserComponent` (`GeexAuthLogout` + `GEEX_PROFILE_PATH` / `GEEX_PROFILE_LABEL`), `HeaderI18nComponent`, fullscreen/search/clear-storage |
-| i18n | `GeexI18nService`, `LangObject`, `provideGeexI18n`, `GeexTranslateLoader` |
-
-Host must provide blob GraphQL documents via `GEEX_BLOB_CREATE_DOCUMENT`, `GEEX_BLOB_LIST_DOCUMENT`, `GEEX_BLOB_DELETE_DOCUMENT` (from generated `mutations.gql` / `queries.gql`).
+- Import `Tenant` from `@geexcode/geex-extensions-multi-tenant`. Register authorization guards from the authorization package.
+- Use `passwordDigest` at each password request boundary, including creation, registration, login, linking, reset and change. Pass the original text exactly once. This preserves the existing server representation.
+- For attachments, register `provideGeexBlobStorage()` and call `attachBlob(geex.blobStorage, file, fileName, storageType)`. For an explicit new upload call `geex.blobStorage.create`. Use the extension's typed `list` and `delete` methods. Remove host-owned Blob documents, document tokens and duplicated upload queries. Unbinding an attachment alone keeps the object.
+- Use `ManagedMessage.revision` for admin edits, sending and deletion. For read acknowledgments send each `ReceivedMessage.receipt` with its original `id` and `generation`. A redelivery can reuse a message ID. Use the delivery identity for selection.
+- Register the payments provider and use `geex.payments` for the list, refunds and state transitions. Check the operation's client serial number and expected state before updating the page.
+- Business-specific operations remain in the owning module's GraphQL source. Generate each document with its result and variable types. Remove duplicate host queries, handwritten Apollo type arguments and generated files whose source has been retired. A source sync preserves independent files, so review these deletions explicitly.
 
 ## Host-only (not in Core)
 
-- **debugger-blocker** (product policy + `eval`) — keep in app `shared/services`
-- i18n **packs** (`zh-CN` / `en-US` with permissions / module-registry merge) — provide via `provideGeexI18n`
+- Host and module [I18N](#i18n) entries, including permission labels
 - `environment` values and generated `introspection.possibleTypes`
 - optional `clearHistory` via `GEEX_AFTER_LOGIN_NAVIGATE`
 - peer `extract-files` installed in host (used by Core default upload link)
@@ -113,6 +349,8 @@ Host must provide blob GraphQL documents via `GEEX_BLOB_CREATE_DOCUMENT`, `GEEX_
 Business UI (`modules/*`) and identity widgets stay in the app source.
 
 ## 标签路由
+
+左侧菜单只列独立业务入口. 例如任务管理对应 `/todo`, 新增和编辑由列表操作打开 `/todo/edit` 和 `/todo/edit/:id`. 详情页从记录进入. 路由及操作权限仍按各自的业务契约定义. 服务端配置菜单时沿用相同原则.
 
 `provideGeexDelonBase` 提供共享标签策略. 精确对应菜单的页面默认按实际path复用, 其他页面默认full. 页面可用 `data.tab` 覆盖:
 
@@ -124,8 +362,7 @@ provideGeexDelonBase({
 
 const routes: GeexRoutes = [
   { path: "org", component: OrgPage },
-  { path: "edit/:id", component: EditPage, data: { tab: { reuse: "none" } },
-    canDeactivate: [page => page.canLeave()] },
+  { path: "edit/:id", component: EditPage, canDeactivate: [canLeaveGeexEdit], data: { tab: { reuse: "path" } } },
   { path: "details/:id", component: DetailsPage,
     data: { tab: { reuse: "query", queryKeys: ["version"] } } },
 ];
@@ -138,7 +375,7 @@ const routes: GeexRoutes = [
 | query | 实际路径和queryKeys; 省略queryKeys时包含所有查询参数 |
 | full | 实际路径/所有查询参数/fragment |
 
-查询参数名称排序后生成标签key, 完整URL独立记录最近一次成功导航. 菜单默认规则只作用于精确菜单目标, 编辑/详情子路径按各自规则处理.
+查询参数名称排序后生成标签key, 完整URL独立记录最近一次成功导航. 菜单默认规则只作用于精确菜单目标, 编辑/详情子路径按各自规则处理. 按实体 ID 编辑时, 将 ID 放在路径中并显式声明 `tab: { reuse: "path" }`. 当页面只声明路径参数时, 重新打开相同 ID 的链接应保留未提交的表单. 例如角色编辑页从详情查询读取记录名, 列表打开 `edit/:id`.
 
 布局接入 `GeexTabMenuDirective` 和 `GeexTabsDirective`:
 
@@ -149,14 +386,22 @@ const routes: GeexRoutes = [
 ```
 
 ```ts
-private readonly tabs = inject(GeexTabService);
-
-this.tabs.open(["/identity/user/edit", user.id]);
-await this.tabs.closeCurrent({ fallbackUrl: "/identity/user", refreshOrigin: true });
+await this.tabs.open(["/identity/user/edit", user.id]);
 ```
 
 `open`记录来源完整URL到history.state. `closeCurrent`在守卫允许并成功返回后移除当前标签, `refreshOrigin`使来源页面重新加载. 直接访问没有来源的页面时使用fallbackUrl. `openMenu`的纯路径入口恢复已有标签最新URL, 传入query/fragment时使用指定地址. 普通Router导航及浏览器前进/后退按请求地址执行.
 
-返回固定业务目标的入口可用 `router.navigate(commands, { closeCurrentTab: true, replaceUrl: true, forceReload: true })`. 关闭意图与浏览器历史替换分别配置. 带canDeactivate且未显式设置runGuardsAndResolvers的路由统一使用always, 涵盖query/fragment切换. 主应用使用urlUpdateStrategy: "deferred"和canceledNavigationResolution: "computed", 地址在守卫通过后提交, 浏览器历史由Angular管理.
+在有多份草稿的详情页, 页面按各区段的已保存值计算 `dirty`, 通过 `saving` 表示正在提交. 在字段初始化时使用 `readonly canLeave = injectGeexCanLeave(this)` 接入和标准编辑页相同的确认逻辑. `RoutedEditComponent` 已接入该机制. 若需要自定义确认标题, 可重写 `unsavedConfirmTitle` 访问器. 完整项目模板中的审批详情示例位于 `src/app/modules/approval-flows/pages/inbox/detail.page.ts`.
+
+在标签栏使用 `<reuse-tab geexTabs>`. 编辑页路由配置 `canDeactivate: [canLeaveGeexEdit]`. 使用 `urlUpdateStrategy: "deferred"` 和 `canceledNavigationResolution: "computed"` 保持取消导航时的地址一致.
+
+- 当异步查询发现记录不存在时, 路由编辑页应调用 `this.close()`. 直接使用标签服务的页面应调用 `this.tabs.closeCurrent({ source: this.route, fallbackUrl })`. 若来源页已经切到后台, 则服务只关闭该实例对应的无未保存更改且未在保存的标签.
+- 切换可复用标签时, 框架保留表单输入. 关闭未修改的后台标签时, 当前页面保持不变.
+- 关闭有未保存更改的后台标签时, 框架先显示对应编辑页, 再提示是否放弃更改. 默认聚焦"继续编辑". 选择继续编辑时, 编辑页保留输入. 选择"放弃更改"时, 框架返回发起关闭的页面, 成功后才移除对应页签.
+- 批量关闭时, 框架按标签顺序逐个确认. 取消时停止处理后续标签. 已关闭的标签保持关闭.
+- 保存期间尝试关闭时, 框架提示正在保存并保留标签. 请求结束后可以重试.
+- 关闭当前编辑页或通过浏览器返回时, 路由守卫检查未保存的内容.
+
+主出口内已挂载的页面可使用空路径, 例如 `{ path: "", component: UserListPage }`. 空路径重定向和无组件分组由路由器处理. 当切回仍在缓存中的列表时, 页面应保留未应用的筛选草稿. 当用户关闭该标签后再次打开时, 页面应从地址恢复已应用条件.
 
 扩展标题解析时继承 `GeexReuseTabService`. 组件的title更新使用Router当前地址确定归属; 缓存页面仅在活动且参数变化或明确forceReload时重新加载.

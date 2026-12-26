@@ -52,12 +52,45 @@ public partial class MockPaymentTransaction : Entity<MockPaymentTransaction>
 
     public bool IsExpired => DateTimeOffset.Now >= ExpiresAt;
 
-    public void EnsureInteractive()
+    internal static MockPaymentTransaction ByToken(IUnitOfWork work, string token) =>
+        work.Query<MockPaymentTransaction>().FirstOrDefault(x => x.Token == token)
+        ?? throw new BusinessException(GeexExceptionType.NotFound, message: "Mock payment transaction not found.");
+
+    internal void Confirm(MockPaymentTransactionStatusEnum status)
+    {
+        if (status == MockPaymentTransactionStatusEnum.Succeeded)
+        {
+            ConfirmSucceeded();
+        }
+        else if (status == MockPaymentTransactionStatusEnum.Failed)
+        {
+            ConfirmFailed();
+        }
+        else if (status == MockPaymentTransactionStatusEnum.Closed)
+        {
+            ConfirmClosed();
+        }
+        else
+        {
+            throw new BusinessException(GeexExceptionType.ValidationFailed, message: $"Unsupported payment confirm status [{status}].");
+        }
+
+        MarkCallbackDispatched();
+    }
+
+    internal PaymentStatusEnum CheckStatus()
     {
         if (IsExpired && Status == MockPaymentTransactionStatusEnum.Paying)
         {
             Status = MockPaymentTransactionStatusEnum.Closed;
+            CompletedAt = ExpiresAt;
         }
+        return ToPaymentStatus();
+    }
+
+    public void EnsureInteractive()
+    {
+        CheckStatus();
 
         if (Status != MockPaymentTransactionStatusEnum.Paying)
         {

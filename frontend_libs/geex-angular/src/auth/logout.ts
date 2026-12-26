@@ -1,3 +1,4 @@
+import { GEEX_I18N } from "../delon/tokens";
 import { inject, Injectable } from "@angular/core";
 import { Router } from "@angular/router";
 import { OAuthService } from "angular-oauth2-oidc";
@@ -20,6 +21,7 @@ export const cancelAuthenticationMutation = gql`
 
 @Injectable({ providedIn: "root" })
 export class GeexAuthLogout {
+  private readonly I18N = inject(GEEX_I18N);
   private readonly apollo = inject(Apollo);
   private readonly oauth = inject(OAuthService);
   private readonly settings = inject(SettingsService);
@@ -31,10 +33,16 @@ export class GeexAuthLogout {
 
   async logout(): Promise<void> {
     const mutation = this.cancelDocument ?? cancelAuthenticationMutation;
-    await firstValueFrom(this.apollo.mutate({ mutation }));
+    const result = await firstValueFrom(this.apollo.mutate<{ cancelAuthentication: boolean }>({ mutation, errorPolicy: "none" }));
+    if (result.data?.cancelAuthentication !== true) throw new Error(this.I18N.Geex.session.logoutFailed);
+    await this.finishLogout();
+  }
+
+  /** Complete local and OIDC sign-out after the server has already revoked this session. */
+  async finishLogout(): Promise<void> {
     this.settings.setUser({});
     this.acl.set({});
-    this.oauth.logOut();
+    this.oauth.logOut({ client_id: this.oauth.clientId });
     await this.router.navigateByUrl(this.loginPath).then(() => {
       this.afterLoginNavigate();
     });

@@ -1,10 +1,8 @@
-import { ChangeDetectorRef, Component, inject, OnInit, signal } from "@angular/core";
-import { Router } from "@angular/router";
-import type { STChange, STColumn } from "@delon/abc/st";
-import { GEEX_I18N } from "@geexcode/geex-angular";
-import { Apollo } from "apollo-angular";
-import { NzMessageService } from "ng-zorro-antd/message";
+import { computed, Component, inject } from "@angular/core";
+import type { STColumn } from "@delon/abc/st";
+import { GeexFilterBarComponent, ListPageLayoutComponent, RoutedListComponent, type RouteParamsMappings } from "@geexcode/geex-angular";
 
+import { approvalListFilter } from "../list-filter";
 import { StartApprovalFlowService } from "../../components/start-flow/start-flow.component";
 import {
   approvalFlowTags,
@@ -16,102 +14,89 @@ import {
 import { SortEnumType } from "@/gql";
 import { SharedModule } from "@/shared/shared.module";
 
+interface TemplateListParams {
+  pi: number;
+  ps: number;
+  filterText: string;
+  tag: string | null;
+  filterOrgCodes: string[];
+}
+
 @Component({
   selector: "app-approval-flow-template-list",
   standalone: true,
-  imports: [SharedModule],
+  imports: [GeexFilterBarComponent, SharedModule, ListPageLayoutComponent],
   templateUrl: "./list.page.html",
 })
-export class ApprovalFlowTemplateListPage implements OnInit {
-  readonly I18N = inject(GEEX_I18N);
-  private readonly apollo = inject(Apollo);
-  private readonly message = inject(NzMessageService);
-  private readonly router = inject(Router);
+export class ApprovalFlowTemplateListPage extends RoutedListComponent<TemplateListParams, ApprovalFlowTemplateDetail> {
+  protected override readonly changeTypes = ["ApprovalFlowTemplate"];
   private readonly startFlow = inject(StartApprovalFlowService);
-  private readonly cdr = inject(ChangeDetectorRef);
-  readonly loading = signal(false);
-  readonly data = signal<ApprovalFlowTemplateDetail[]>([]);
-  readonly total = signal(0);
-  filterText = "";
-  tag: string | null = null;
   tags: string[] = [];
-  filterOrgCodes: string[] = [];
-  pageIndex = 1;
-  pageSize = 10;
-  readonly columns: Array<STColumn<ApprovalFlowTemplateDetail>> = [
-    { title: this.I18N.ApprovalFlows.name, index: "name" },
-    { title: this.I18N.ApprovalFlows.description, index: "description" },
-    { title: "流程分类", format: item => item.tags.join(" / ") },
-    { title: this.I18N.ApprovalFlows.orgCode, index: "orgCode" },
-    { title: this.I18N.ApprovalFlows.nodes, index: "nodes.length", type: "number" },
+  override routeParamsMappings: RouteParamsMappings<TemplateListParams> = {
+    pi: { position: "queryParams", default: 1 },
+    ps: { position: "queryParams", default: 10 },
+    filterText: { position: "queryParams", default: "" },
+    tag: { position: "queryParams", default: null, type: "string" },
+    filterOrgCodes: { position: "queryParams", default: [] },
+  };
+
+  override readonly columns = computed<STColumn<ApprovalFlowTemplateDetail>[]>(() => [
+    { title: this.I18N.ApprovalFlows.name, index: "name", width: 224, fixed: "left" },
+    { title: this.I18N.ApprovalFlows.description, index: "description", width: 264 },
+    { title: this.I18N.ApprovalFlows.tags.label, width: 156, format: item => item.tags.join(" / ") },
+    { title: this.I18N.ApprovalFlows.orgCode, index: "orgCode", width: 152 },
+    { title: this.I18N.ApprovalFlows.nodes, index: "nodes.length", width: 100, type: "number" },
     { title: this.I18N.ApprovalFlows.createdOn, index: "createdOn", type: "date" },
     {
       title: this.I18N.ApprovalFlows.actions,
+      fixed: "right",
       buttons: [
-        { text: "发起审批", click: item => this.startFlow.open({ templateId: item.id }) },
-        { text: this.I18N.Common.action.edit, click: item => this.router.navigate(["/approval-flows/edit", item.id]) },
-        { text: this.I18N.Common.action.delete, type: "del", click: item => this.delete(item.id) },
+        { text: this.I18N.ApprovalFlows.start.open, click: item => this.startFlow.open({ templateId: item.id }) },
+        { text: this.I18N.Common.action.edit, click: item => this.tabs.open(["/approval-flows/edit", item.id]) },
+        { text: this.I18N.Common.action.delete, type: "del", click: item => this.batchDelete(item) },
       ],
     },
-  ];
+  ]);
 
-  ngOnInit(): void {
-    void this.apollo
-      .query({ query: approvalFlowTags, fetchPolicy: "no-cache" })
-      .firstValuePromise()
-      .then(result => {
-        this.tags = result.data.approvalFlowTags;
-        this.cdr.markForCheck();
-      });
-    void this.load();
+  override async ngOnInit(): Promise<void> {
+    await super.ngOnInit();
+    const result = await this.apollo.query({ query: approvalFlowTags, fetchPolicy: "no-cache" }).firstValuePromise();
+    this.tags = result.data.approvalFlowTags;
+    this.cdr.markForCheck();
   }
 
-  async load(): Promise<void> {
-    this.loading.set(true);
-    try {
-      const orgCode = this.filterOrgCodes?.[0];
-      const filter: Record<string, unknown> = {};
-      if (this.filterText) {
-        filter["name"] = { contains: this.filterText };
-      }
-      if (orgCode) {
-        filter["orgCode"] = { eq: orgCode };
-      }
-      const result = await this.apollo
-        .query({
-          query: approvalFlowTemplates,
-          variables: {
-            filter: Object.keys(filter).length ? filter : undefined,
-            request: { orgCode, tag: this.tag },
-            skip: (this.pageIndex - 1) * this.pageSize,
-            take: this.pageSize,
-            sort: [{ createdOn: SortEnumType.descend }],
-          },
-          fetchPolicy: "no-cache",
-        })
-        .firstValuePromise();
-      this.data.set((result.data.approvalFlowTemplate?.items ?? []).filter((item): item is ApprovalFlowTemplateDetail => item != null));
-      this.total.set(result.data.approvalFlowTemplate?.totalCount ?? 0);
-    } finally {
-      this.loading.set(false);
-    }
+  override async onRouted(params: TemplateListParams) {
+    this.title.set(this.I18N.ApprovalFlows.listTitle || this.I18N.ApprovalFlows.title);
+    await super.onRouted(params);
   }
 
-  onTableChange(change: STChange): void {
-    if (change.type === "pi" || change.type === "ps") {
-      this.pageIndex = change.pi ?? this.pageIndex;
-      this.pageSize = change.ps ?? this.pageSize;
-      void this.load();
-    }
+  protected override async loadPage(params: TemplateListParams) {
+    const result = await this.apollo
+      .query({
+        query: approvalFlowTemplates,
+        errorPolicy: "none",
+        variables: {
+          filter: approvalListFilter(params),
+          request: { tag: params.tag },
+          skip: (params.pi - 1) * params.ps,
+          take: params.ps,
+          sort: this.pageSort([{ createdOn: SortEnumType.descend }]),
+        },
+        fetchPolicy: "no-cache",
+      })
+      .firstValuePromise();
+    return result.data.approvalFlowTemplate;
   }
 
   add(): void {
-    void this.router.navigate(["/approval-flows/edit"]);
+    void this.tabs.open(["/approval-flows/edit"]);
   }
 
-  async delete(id: string): Promise<void> {
-    await this.apollo.mutate({ mutation: deleteApprovalFlowTemplate, variables: { ids: [id] } }).firstValuePromise();
-    this.message.success(this.I18N.ApprovalFlows.deleteSuccess);
-    await this.load();
+  batchDelete(item?: ApprovalFlowTemplateDetail) {
+    return this.reviewedOperation(item ? [item] : this.selectedData(), async targets =>
+      !!await this.mutation.run(deleteApprovalFlowTemplate, { targets }, data => data.deleteApprovalFlowTemplate === true), {
+        title: item ? undefined : this.I18N.ApprovalFlows.confirmBatchDelete,
+        success: this.I18N.ApprovalFlows.deleteSuccess,
+      });
   }
 }

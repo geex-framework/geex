@@ -23,7 +23,6 @@ public partial class ApprovalFlowUserRef
         /// <inheritdoc />
         protected override void Configure(IObjectTypeDescriptor<ApprovalFlowUserRef> descriptor)
         {
-            descriptor.ConfigEntity();
             //descriptor.Implements<InterfaceType<IApprovalFlowDate>>();
             //descriptor.Field(x=>x.Nodes).Type<ListType<ObjectType<ApprovalFlowNode>>>();
             base.Configure(descriptor);

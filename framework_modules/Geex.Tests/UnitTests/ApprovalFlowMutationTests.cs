@@ -15,7 +15,7 @@ public sealed class ApprovalFlowMutationTests
         var mutation = new ApprovalFlowMutation(work);
 
         var error = await Assert.ThrowsAsync<UserFriendlyException>(
-            () => mutation.CloseApprovalFlow("000000000000000000000099"));
+            () => mutation.CloseApprovalFlow("000000000000000000000099", "v1"));
 
         Assert.Equal("审批节点不存在或无权访问.", error.Message);
         Assert.Equal(1, ((EmptyNodeQuery)work).QueryCount);

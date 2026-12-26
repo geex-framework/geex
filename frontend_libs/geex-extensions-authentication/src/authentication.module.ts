@@ -1,23 +1,14 @@
 import { Injector, signal } from "@angular/core";
-import { Apollo, gql } from "apollo-angular";
+import { Apollo, gql, type TypedDocumentNode } from "apollo-angular";
 import { OAuthService } from "angular-oauth2-oidc";
 import type { User } from "@geexcode/geex-extensions-identity";
-import { firstValueFrom, map } from "rxjs";
+import { firstValueFrom } from "rxjs";
 import { guardedSignal } from "@geexcode/geex-angular";
 import type { AuthenticationModule } from "./authentication.types";
 
-const GQL_FEDERATE_AUTH = gql`mutation federateAuthenticate(
-  $code: String!
-  $loginProvider: LoginProviderEnum!
-) {
-  federateAuthenticate(
-    request: { code: $code, loginProvider: $loginProvider }
-  ) {
-    token
-    loginProvider
-    userId
-    name
-    user {
+const GQL_CURRENT_USER: TypedDocumentNode<{ currentUser: User | null }, Record<string, never>> = gql`
+  query currentUser {
+    currentUser {
       id
       username
       nickname
@@ -32,7 +23,9 @@ const GQL_FEDERATE_AUTH = gql`mutation federateAuthenticate(
         orgCodes
         avatarFileId
         orgs {
+          ... on Org { tenantCode }
           allParentOrgs {
+            ... on Org { tenantCode }
             code
             name
           }
@@ -56,71 +49,54 @@ const GQL_FEDERATE_AUTH = gql`mutation federateAuthenticate(
       }
     }
   }
-}
 `;
 
 export function createAuthenticationModule(injector: Injector): AuthenticationModule {
-  const _user = signal<User | null>(null);
-  let _initialized = false;
-  let _initPromise: Promise<void> | null = null;
+  const user = signal<User | null>(null);
+  let initialized = false;
+  let authenticated: boolean | undefined;
+  let pending: Promise<void> | undefined;
+  let refreshing = false;
 
-  const runInit = () => {
-    _initPromise = (async () => {
-      try {
-        const userData = await module.loadUserData();
-        _user.set(userData ?? null);
-        _initialized = true;
-      } catch (err) {
-        console.error(err);
-      }
-    })();
-    return _initPromise;
-  };
+  async function loadUserData(): Promise<User | null | undefined> {
+    const oAuthService = injector.get(OAuthService);
+    await oAuthService.loadDiscoveryDocument();
+    if (!oAuthService.hasValidAccessToken()) return undefined;
+    await oAuthService.loadUserProfile();
+    const result = await firstValueFrom(injector.get(Apollo).query({
+      query: GQL_CURRENT_USER,
+      fetchPolicy: "no-cache",
+      errorPolicy: "none",
+      context: { queryDeduplication: false },
+    }));
+    return result.data?.currentUser ?? null;
+  }
 
-  const module = {
-    init: () => {
-      if (_initPromise) {
-        return _initPromise;
-      }
-      return runInit();
-    },
-    reload: () => {
-      _initialized = false;
-      _initPromise = null;
-      return runInit();
-    },
-    user: guardedSignal(_user, () => _initialized),
-    async loadUserData(): Promise<User | undefined> {
-      const oAuthService = injector.get(OAuthService);
-      try {
-        // Always discover: issuer alignment is required for id_token / userinfo, not only endpoint URLs.
-        await oAuthService.loadDiscoveryDocument();
-        if (!oAuthService.hasValidAccessToken()) {
-          return undefined;
-        }
-        await oAuthService.loadUserProfile();
-        const profile = oAuthService.getIdentityClaims() as { login_provider?: string } | null;
-        if (!profile?.login_provider) {
-          return undefined;
-        }
-        type FederateAuthResponse = { federateAuthenticate: { user: User } };
-        return await firstValueFrom(
-          injector
-            .get(Apollo)
-            .mutate<FederateAuthResponse>({
-              mutation: GQL_FEDERATE_AUTH,
-              variables: {
-                code: oAuthService.getAccessToken(),
-                loginProvider: profile.login_provider,
-              },
-            })
-            .pipe(map(res => res?.data?.federateAuthenticate.user)),
-        );
-      } catch (err) {
-        console.error(err);
-      }
-      return undefined;
-    },
-  };
-  return module as AuthenticationModule;
+  async function init(force = false): Promise<void> {
+    const oauth = injector.get(OAuthService);
+    if (pending && (!force || refreshing)) {
+      await pending;
+    } else if (force || authenticated !== oauth.hasValidAccessToken()) {
+      refreshing = force;
+      const operation: Promise<void> = loadUserData().then(profile => {
+        if (pending !== operation) return pending;
+        user.set(profile ?? null);
+        authenticated = profile !== undefined;
+        initialized = true;
+        return;
+      }, error => {
+        if (pending !== operation) return pending;
+        authenticated = undefined;
+        throw error;
+      }).finally(() => {
+        if (pending === operation) pending = undefined;
+      });
+      pending = operation;
+      await operation;
+    }
+    // The OIDC callback can complete while another module is awaiting anonymous startup.
+    if (authenticated === false && oauth.hasValidAccessToken()) await init(true);
+  }
+
+  return { init, user: guardedSignal(user, () => initialized) };
 }

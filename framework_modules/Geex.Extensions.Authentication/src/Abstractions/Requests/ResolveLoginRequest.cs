@@ -6,5 +6,6 @@ namespace Geex.Extensions.Authentication.Requests
     {
         public LoginProviderEnum LoginProvider { get; set; }
         public string Code { get; set; }
+        public bool? ForLink { get; set; }
     }
 }

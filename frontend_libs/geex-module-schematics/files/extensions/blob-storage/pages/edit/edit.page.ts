@@ -1,40 +1,43 @@
-import { Component, inject } from "@angular/core";
+import { EditPageLayoutComponent, geex, RoutedEditComponent } from "@geexcode/geex-angular";
+import { Component } from "@angular/core";
 import { FormControl, FormGroup, Validators } from "@angular/forms";
-import { Router } from "@angular/router";
-import { Apollo } from "apollo-angular";
-import { NzMessageService } from "ng-zorro-antd/message";
 import { BlobStorageType } from "@/gql";
 import { SharedModule } from "@/shared/shared.module";
-import { createBlobObject } from "../../graphql/operations.gql";
 
 @Component({
   selector: "app-blob-storage-edit",
   standalone: true,
-  imports: [SharedModule],
+  imports: [SharedModule, EditPageLayoutComponent],
   templateUrl: "./edit.page.html",
 })
-export class BlobStorageEditPage {
-  private readonly apollo = inject(Apollo);
-  private readonly message = inject(NzMessageService);
-  readonly router = inject(Router);
+export class BlobStorageEditPage extends RoutedEditComponent {
+  override routeParamsMappings = {};
+  get labels() { return this.I18N.BlobStorage; }
   readonly storageTypes = Object.values(BlobStorageType);
   readonly form = new FormGroup({
     file: new FormControl<File | null>(null, Validators.required),
     storageType: new FormControl<BlobStorageType>(BlobStorageType.FileSystem, { nonNullable: true }),
   });
 
-  selectFile(event: Event): void {
-    this.form.controls.file.setValue((event.target as HTMLInputElement).files?.item(0) ?? null);
+  override onRouted(): void {
+    this.title.set(this.labels.upload);
   }
 
-  async submit(): Promise<void> {
-    if (this.form.invalid || !this.form.controls.file.value) return;
-    await this.apollo.mutate({
-      mutation: createBlobObject,
-      variables: { request: { file: this.form.controls.file.value as never, storageType: this.form.controls.storageType.value } },
-      context: { useMultipart: true },
-    }).firstValuePromise();
-    this.message.success("File uploaded");
-    await this.router.navigate(["/blob-storage"]);
+  selectFile(event: Event): void {
+    const picker = event.target as HTMLInputElement;
+    this.form.controls.file.setValue(picker.files?.item(0) ?? null);
+    this.form.controls.file.markAsDirty();
+    picker.value = "";
   }
+
+  readonly save = async (): Promise<boolean> => {
+    const { file, storageType } = this.form.getRawValue();
+    if (!file || !this.form.dirty) return false;
+    const result = await this.mutation.run(
+      () => geex.blobStorage.create({ request: { file, storageType } }, { useMultipart: true }),
+      data => !!data.createBlobObject?.id);
+    if (!result) return false;
+    this.msgSrv.success(this.labels.uploadSuccess);
+    return true;
+  };
 }

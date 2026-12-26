@@ -2,27 +2,26 @@ using Geex.Extensions.Payments.Events;
 using Geex.Extensions.Payments.Requests;
 using Geex.MultiTenant;
 using Geex.Storage;
-using HotChocolate.Types;
-using MongoDB.Bson.Serialization;
 using MongoDB.Entities;
 
 namespace Geex.Extensions.Payments.Core.Entities;
 
-public partial class PaymentRefund : Entity<PaymentRefund>, ITenantFilteredEntity, IPaymentRefund
+public partial class PaymentRefund : Entity<PaymentRefund>, ITenantFilteredEntity, IPaymentRefund, IRevisioned
 {
     [Obsolete("for internal use only.", false)]
-    internal PaymentRefund()
-    {
-    }
+    internal PaymentRefund() { }
 
-    public PaymentRefund(Payment payment, CreatePaymentRefundRequest request, string refundRequestNo, IUnitOfWork? uow = null)
+    internal PaymentRefund(Payment payment, CreatePaymentRefundRequest request, IUnitOfWork uow)
     {
-        uow?.Attach(this);
+        payment.ReserveRefund(request.Amount);
+        Dispatch = new PaymentDispatch();
+        BusinessRequestId = request.BusinessRequestId;
         PaymentId = payment.Id;
         ClientSn = payment.ClientSn;
-        RefundRequestNo = refundRequestNo;
+        RefundRequestNo = request.RefundRequestNo;
         Amount = request.Amount;
-        Status = PaymentRefundStatusEnum.Pending;
+        Status = PaymentRefundStatusEnum.Processing;
+        uow.Attach(this);
     }
 
     public string PaymentId { get; private set; } = string.Empty;
@@ -34,64 +33,53 @@ public partial class PaymentRefund : Entity<PaymentRefund>, ITenantFilteredEntit
     public string? RefundTradeNo { get; private set; }
     public DateTimeOffset? FinishedAt { get; private set; }
     public string TenantCode { get; set; } = string.Empty;
+    public string Revision { get; set => field = value ?? ""; } = "";
+    internal bool IsOpen => Status == PaymentRefundStatusEnum.Pending || Status == PaymentRefundStatusEnum.Processing;
 
-    public void MarkProcessing()
+    internal void EnsureSameAttempt(CreatePaymentRefundRequest request)
     {
-        if (Status != PaymentRefundStatusEnum.Pending)
-            throw new BusinessException(GeexExceptionType.OnPurpose, message: $"Cannot mark processing from status {Status.Name}.");
-        Status = PaymentRefundStatusEnum.Processing;
+        if (request.ClientSn != ClientSn || request.Amount != Amount ||
+            BusinessRequestId != null && request.BusinessRequestId != BusinessRequestId)
+            throw new BusinessException(GeexExceptionType.ValidationFailed, message: "退款请求号已用于其他退款参数.");
     }
 
-    public void MarkSucceeded(string? refundTradeNo, string? tradeNo = null)
+    internal CreatePaymentRefundRequest OriginalRequest(Payment payment)
     {
-        if (Status == PaymentRefundStatusEnum.Succeeded)
+        if (payment.Id != PaymentId || payment.ClientSn != ClientSn || payment.Status != PaymentStatusEnum.Succeeded ||
+            Amount <= 0 || payment.ReservedRefundAmount < Amount)
+            throw new BusinessException(GeexExceptionType.ValidationFailed, message: "原支付或占额与退款记录不匹配, 请核实原交易.");
+        return new CreatePaymentRefundRequest
+        {
+            ClientSn = ClientSn, Revision = payment.Revision ?? "", RefundRequestNo = RefundRequestNo,
+            Amount = Amount, BusinessRequestId = BusinessRequestId,
+        };
+    }
+
+    internal void ApplyProviderStatus(Payment payment, PaymentRefundStatusEnum status, string? refundTradeNo, string? tradeNo = null)
+    {
+        if (!IsOpen) return;
+        if (payment.Id != PaymentId)
+            throw new BusinessException(GeexExceptionType.OnPurpose, message: "退款单对应的支付记录不匹配.");
+        if (status == PaymentRefundStatusEnum.Pending || status == PaymentRefundStatusEnum.Processing)
+        {
+            if (status == PaymentRefundStatusEnum.Processing) Status = status;
+            TradeNo ??= tradeNo;
+            RefundTradeNo ??= refundTradeNo;
+            if (RefundTradeNo != null) Dispatch = null;
             return;
-        Status = PaymentRefundStatusEnum.Succeeded;
-        RefundTradeNo = refundTradeNo;
-        TradeNo = tradeNo;
+        }
+        if (status != PaymentRefundStatusEnum.Succeeded && status != PaymentRefundStatusEnum.Failed) return;
+
+        var succeeded = status == PaymentRefundStatusEnum.Succeeded;
+        payment.FinishRefund(Amount, succeeded);
+        Dispatch = null;
+        Status = status;
+        RefundTradeNo = refundTradeNo ?? RefundTradeNo;
+        TradeNo = tradeNo ?? TradeNo;
         FinishedAt = DateTimeOffset.UtcNow;
-        this.AddDomainEvent(new PaymentRefundSucceededEvent(ClientSn, RefundRequestNo, Amount));
-    }
-
-    public void MarkFailed()
-    {
-        if (Status == PaymentRefundStatusEnum.Succeeded)
-            throw new BusinessException(GeexExceptionType.OnPurpose, message: "Cannot mark failed on succeeded refund.");
-        Status = PaymentRefundStatusEnum.Failed;
-    }
-
-    public void ApplyProviderStatus(PaymentRefundStatusEnum status, string? refundTradeNo = null, string? tradeNo = null)
-    {
-        if (status == PaymentRefundStatusEnum.Succeeded)
-            MarkSucceeded(refundTradeNo, tradeNo);
-        else if (status == PaymentRefundStatusEnum.Failed)
-            MarkFailed();
-        else if (status == PaymentRefundStatusEnum.Processing)
-            MarkProcessing();
-    }
-
-    public class PaymentRefundBsonConfig : BsonConfig<PaymentRefund>
-    {
-        protected override void Map(BsonClassMap<PaymentRefund> map, BsonIndexConfig<PaymentRefund> indexConfig)
-        {
-            map.Inherit<IPaymentRefund>();
-            map.AutoMap();
-            indexConfig.MapEntityDefaultIndex();
-            indexConfig.MapIndex(x => x.Ascending(y => y.RefundRequestNo), options =>
-            {
-                options.Unique = true;
-                options.Background = true;
-            });
-        }
-    }
-
-    public class PaymentRefundGqlConfig : GqlConfig.Object<PaymentRefund>
-    {
-        protected override void Configure(IObjectTypeDescriptor<PaymentRefund> descriptor)
-        {
-            descriptor.Implements<InterfaceType<IPaymentRefund>>();
-            descriptor.BindFieldsImplicitly();
-            descriptor.ConfigEntity();
-        }
+        if (succeeded)
+            this.AddDomainEvent(new PaymentRefundSucceededEvent(ClientSn, RefundRequestNo, Amount));
+        else
+            this.AddDomainEvent(new PaymentRefundFailedEvent(ClientSn, RefundRequestNo, Amount));
     }
 }

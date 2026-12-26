@@ -1,89 +1,126 @@
 using System;
+using System.Text.Json;
 using System.Threading;
 using System.Threading.Tasks;
-using Geex.Extensions.Captcha;
+using Geex.Extensions.Authentication;
 using Geex.Extensions.Captcha.Abstractions;
 using Geex.Extensions.Captcha.Abstractions.Requests;
-using Geex.Extensions.Captcha.Core;
+using Geex.Gql.Types.Scalars;
+using Geex.Extensions.Messaging;
 using Geex.Extensions.Messaging.Requests;
+using Microsoft.Extensions.DependencyInjection;
+using Geex.MultiTenant;
 using MediatX;
-using StackExchange.Redis.Extensions.Core;
+using StackExchange.Redis;
 using StackExchange.Redis.Extensions.Core.Abstractions;
 
 namespace Geex.Extensions.Captcha.Core.Handlers;
 
-public class CaptchaHandler :
-    IRequestHandler<SendCaptchaRequest, Captcha>,
-    IRequestHandler<ValidateCaptchaRequest, bool>
+public class CaptchaHandler(IRedisDatabase cache, IUnitOfWork uow, ICurrentTenant? currentTenant = null) :
+    IRequestHandler<SendCaptchaRequest, Captcha>, IRequestHandler<SendBusinessCaptcha, Captcha>, ICaptchaVerifier
 {
     private static readonly TimeSpan CaptchaLifetime = TimeSpan.FromMinutes(5);
-    private readonly IRedisDatabase _cache;
-    private readonly IUnitOfWork _uow;
-    private readonly CaptchaModuleOptions _options;
+    private static readonly TimeSpan SmsCooldown = TimeSpan.FromSeconds(60);
+    private readonly IDatabase _database = cache.Database;
+    private string Tenant => currentTenant?.Code ?? string.Empty;
 
-    public CaptchaHandler(IRedisDatabase cache, IUnitOfWork uow, CaptchaModuleOptions options)
-    {
-        _cache = cache;
-        _uow = uow;
-        _options = options;
-    }
+    public Task<bool> CanSendSmsAsync(CancellationToken cancellationToken) =>
+        uow.ServiceProvider.GetService<ISmsSender>()?.IsAvailableAsync(cancellationToken) ?? Task.FromResult(false);
 
     public async Task<Captcha> Handle(SendCaptchaRequest request, CancellationToken cancellationToken)
     {
-        if (request.CaptchaProvider == CaptchaProvider.Sms)
+        cancellationToken.ThrowIfCancellationRequested();
+        var subject = request.GetAuthenticationSubject();
+        var binding = request.Purpose == CaptchaPurpose.PasswordReset
+            ? PasswordRecovery.Subject(await PasswordRecovery.FindAccountAsync(uow, subject, cancellationToken))
+            : subject;
+        return await IssueAsync(request.Purpose, request.CaptchaProvider, binding, request.SmsCaptchaPhoneNumber, cancellationToken);
+    }
+
+    Task<Captcha> MediatR.IRequestHandler<SendBusinessCaptcha, Captcha>.Handle(SendBusinessCaptcha request, CancellationToken cancellationToken)
+    {
+        var provider = uow.BusinessProvider(request.Purpose);
+        if (provider == null || string.IsNullOrWhiteSpace(request.Subject) ||
+            (provider == CaptchaProvider.Image ? request.Phone != null : !ChinesePhoneNumberType.IsValid(request.Phone)))
+            throw new BusinessException(GeexExceptionType.ValidationFailed, message: "请核对业务验证码用途/验证目标和接收手机号.");
+
+        return IssueAsync(request.Purpose, provider, request.Subject, request.Phone, cancellationToken);
+    }
+
+    private async Task<Captcha> IssueAsync(CaptchaPurpose purpose, CaptchaProvider provider, string subject,
+        string? phone, CancellationToken cancellationToken)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        var tenant = Tenant;
+        Captcha captcha = provider == CaptchaProvider.Image ? new ImageCaptcha() : new SmsCaptcha();
+        var key = CacheKey(provider, captcha.Key);
+        var challenge = Challenge(tenant, purpose, provider, subject, captcha.Code);
+        if (captcha is not SmsCaptcha)
         {
-            var captcha = new SmsCaptcha();
-            await _cache.SetNamedAsync(captcha, keyOverride: captcha.Key, expireIn: CaptchaLifetime, token: cancellationToken);
-            if (!_options.BypassValidation)
+            await StoreAsync(key, challenge);
+            return captcha;
+        }
+
+        var cooldown = $"SmsCaptchaCooldown:{tenant}:{phone}";
+        // 发送期间先占位, 供应商确认后再从成功时刻计时. 只有本次请求能释放或续期.
+        if (!await _database.LockTakeAsync(cooldown, captcha.Key, CaptchaLifetime))
+        {
+            throw new BusinessException(GeexExceptionType.ValidationFailed,
+                message: $"同一手机号 {SmsCooldown.TotalSeconds} 秒内只能发送一次验证码, 请稍后重试.");
+        }
+
+        try
+        {
+            await StoreAsync(key, challenge);
+            if (!await uow.Request(new SendSmsRequest(phone!, [captcha.Code]), cancellationToken))
             {
-                await _uow.Request(new SendSmsRequest(request.SmsCaptchaPhoneNumber!, [captcha.Code]), cancellationToken);
+                throw new BusinessException(GeexExceptionType.ExternalError, message: "短信发送失败, 请重试.");
             }
-            return captcha;
         }
-
-        if (request.CaptchaProvider == CaptchaProvider.Image)
+        catch (Exception error)
         {
-            var captcha = new ImageCaptcha();
-            await _cache.SetNamedAsync(captcha, keyOverride: captcha.Key, expireIn: CaptchaLifetime, token: cancellationToken);
-            return captcha;
+            await Task.WhenAll(_database.LockReleaseAsync(key, challenge), _database.LockReleaseAsync(cooldown, captcha.Key));
+            if (error is OperationCanceledException && cancellationToken.IsCancellationRequested)
+            {
+                throw;
+            }
+            throw new BusinessException(GeexExceptionType.ValidationFailed, error, "短信验证码发送失败, 请重试.");
         }
 
-        throw new System.ArgumentOutOfRangeException(nameof(request.CaptchaProvider));
+        if (!await _database.LockExtendAsync(cooldown, captcha.Key, SmsCooldown))
+        {
+            await _database.LockReleaseAsync(key, challenge);
+            throw new BusinessException(GeexExceptionType.ValidationFailed, message: "短信验证码发送超时, 请重新获取.");
+        }
+        return captcha;
     }
 
-    public async Task<bool> Handle(ValidateCaptchaRequest request, CancellationToken cancellationToken)
+    private async Task StoreAsync(string key, string challenge)
     {
-        if (_options.BypassValidation)
+        if (!await _database.StringSetAsync(key, challenge, CaptchaLifetime, when: When.NotExists))
         {
-            return true;
+            throw new BusinessException(GeexExceptionType.ValidationFailed, message: "验证码生成失败, 请重新获取.");
         }
-
-        if (request.CaptchaProvider == CaptchaProvider.Sms)
-        {
-            return await ValidateCaptcha<SmsCaptcha>(request);
-        }
-
-        if (request.CaptchaProvider == CaptchaProvider.Image)
-        {
-            return await ValidateCaptcha<ImageCaptcha>(request);
-        }
-
-        throw new System.ArgumentOutOfRangeException(nameof(request.CaptchaProvider));
     }
 
-    private async Task<bool> ValidateCaptcha<TCaptcha>(ValidateCaptchaRequest request) where TCaptcha : Captcha
+    public Task<bool> TryConsumeAsync(CaptchaPurpose purpose, string subject, string key, string code, CancellationToken cancellationToken)
     {
-        var captcha = await _cache.GetNamedAsync<TCaptcha>(request.CaptchaKey);
-        // Image codes mix letters; accept case-insensitive input for better UX.
-        var comparison = typeof(TCaptcha) == typeof(ImageCaptcha)
-            ? StringComparison.OrdinalIgnoreCase
-            : StringComparison.Ordinal;
-        if (captcha is null || !string.Equals(captcha.Code, request.CaptchaCode?.Trim(), comparison))
-        {
-            return false;
-        }
-
-        await _cache.RemoveNamedAsync<TCaptcha>(request.CaptchaKey);
-        return true;
+        cancellationToken.ThrowIfCancellationRequested();
+        // LockRelease 用一条原子操作比较完整凭据并删除. 输入不匹配时保留原有效期, 允许纠正.
+        var provider = CaptchaRoute.AuthenticationProvider(purpose) ?? uow.BusinessProvider(purpose);
+        return provider == null ? Task.FromResult(false)
+            : _database.LockReleaseAsync(CacheKey(provider, key), Challenge(Tenant, purpose, provider, subject, code));
     }
+
+    private static string CacheKey(CaptchaProvider provider, string key) =>
+        provider == CaptchaProvider.Image ? $"{nameof(ImageCaptcha)}:{key}" : $"{nameof(SmsCaptcha)}:{key}";
+
+    private static string Challenge(string tenant, CaptchaPurpose purpose, CaptchaProvider provider, string subject, string code) =>
+        JsonSerializer.Serialize(new
+        {
+            tenant,
+            purpose = purpose.ToString(),
+            subject,
+            code = provider == CaptchaProvider.Image ? code.ToUpperInvariant() : code,
+        });
 }

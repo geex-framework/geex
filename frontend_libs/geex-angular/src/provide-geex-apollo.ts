@@ -63,7 +63,7 @@ export const geexApolloDefaultOptions = {
   },
   mutate: {
     fetchPolicy: "no-cache" as const,
-    errorPolicy: "ignore" as const,
+    errorPolicy: "none" as const,
   },
   watchQuery: {
     fetchPolicy: "cache-first" as const,
@@ -229,6 +229,7 @@ export function createGeexUploadHttpLink(
   const isExtractable = options?.isExtractableFile ?? isExtractableFile;
   return httpLink.create({
     withCredentials: options?.withCredentials ?? true,
+    useMultipart: true,
     extractFiles: body => extractFilesFn(body, isExtractable),
   });
 }

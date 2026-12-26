@@ -1,9 +1,10 @@
 ﻿using System.Linq;
-using System.Threading.Tasks;
 using Geex.Extensions.Authentication;
 using Geex.Gql.Types;
-using Geex.Requests;
+using Geex.Extensions.Identity.Core.Entities;
 using HotChocolate.Types;
+using Geex.MultiTenant;
+using Microsoft.Extensions.DependencyInjection;
 
 namespace Geex.Extensions.Identity.Gql
 {
@@ -20,34 +21,26 @@ namespace Geex.Extensions.Identity.Gql
 
         protected override void Configure(IObjectTypeDescriptor<RoleQuery> descriptor)
         {
+            descriptor.Field(x => x.DefaultRoleRevision()).Authorize(IdentityPermission.RolePermission.Query);
             descriptor.Field(x => x.Roles())
             .UseOffsetPaging<InterfaceType<IRole>>()
             .UseFiltering<IRole>(x =>
             {
                 x.BindFieldsExplicitly();
                 x.Field(y => y.Name);
+                x.Field(y => y.Code);
                 x.Field(y => y.Id);
-                x.Field(y => y.Users);
-            })
-            ;
-            descriptor.Field(x => x.RolesCache()).AllowAnonymous();
+            });
             base.Configure(descriptor);
         }
 
-        public async Task<IQueryable<IRole>> Roles(
-            )
-        {
-            return await _uow.Request(new QueryRequest<IRole>());
-        }
+        public string DefaultRoleRevision() => DefaultRoleSelection.ReadRevision(_uow,
+            _uow.ServiceProvider.GetService<ICurrentTenant>()?.Code ?? "");
 
-        public async Task<IQueryable<IRole>> RolesCache()
-        {
-            if (string.IsNullOrEmpty(_currentUser.UserId))
-            {
-                return Enumerable.Empty<IRole>().AsQueryable();
-            }
+        public IQueryable<IRole> Roles() => _uow.Query<Role>();
 
-            return await Roles();
-        }
+        public IQueryable<IRole> RolesCache() => string.IsNullOrEmpty(_currentUser.UserId)
+            ? Enumerable.Empty<IRole>().AsQueryable()
+            : Roles();
     }
 }

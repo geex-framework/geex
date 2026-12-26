@@ -6,7 +6,7 @@ import type { MessagingModule } from "./messaging.types";
 export interface GeexMessagingOptions {
   readonly createMessagingModule?: (
     injector: Injector,
-    deps: () => { init: (force?: boolean) => Promise<unknown> } | undefined,
+    deps: () => { init: (force?: boolean) => Promise<unknown>; refreshOrgs?: () => Promise<unknown> } | undefined,
   ) => MessagingModule;
 }
 
@@ -29,6 +29,7 @@ export function provideGeexMessaging(
         }
         const messaging = (options.createMessagingModule ?? createMessagingModule)(injector, () => ({
           init: authentication.init.bind(authentication),
+          refreshOrgs: async () => modules["identity"]?.init(true),
         }));
         return { messaging };
       },

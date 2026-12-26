@@ -60,11 +60,12 @@ namespace Geex.Gql.AutoBatchLoad
                 return;
             }
 
-            AppendAutoBatchLoadDependsOn(config, entityType, selection, excludedEntityTypes);
+            AppendAutoBatchLoadDependsOn(config, context, entityType, selection, excludedEntityTypes);
         }
 
         private static void AppendAutoBatchLoadDependsOn(
             BatchLoadConfig config,
+            IMiddlewareContext context,
             Type entityType,
             ISelection selection,
             IReadOnlyList<Type> excludedEntityTypes)
@@ -84,7 +85,13 @@ namespace Geex.Gql.AutoBatchLoad
                     continue;
                 }
 
-                config.RegisterBatchLoad(navigationProperty, entityType, excludedEntityTypes);
+                var children = config.RegisterBatchLoad(navigationProperty, entityType, excludedEntityTypes);
+                // A computed item such as ActiveNode can expose a nested selection on its source collection.
+                if (selection.SelectionSet != null && navigationProperty.TryGetRelatedEntityType(out var relatedType) &&
+                    selectedProperty.PropertyType == relatedType)
+                {
+                    AppendEntitySelections(children, context, relatedType, selection);
+                }
             }
         }
 

@@ -67,6 +67,30 @@ public class TestTrackedCollectionRouting
     }
 
     [TestMethod]
+    public async Task Tracked_delete_targets_the_same_collection_as_the_tracked_save()
+    {
+        using var context = new RoutedContext();
+        var selected = context.Collection<GuardedNote>();
+        var global = DB.Collection<GuardedNote>();
+        var tracked = context.Attach(new GuardedNote { Name = "selected" });
+        await context.SaveChanges();
+        var id = tracked.Id;
+        try
+        {
+            await global.InsertOneAsync(new GuardedNote { Id = id, Name = "default" });
+            (await tracked.DeleteAsync()).ShouldBe(1);
+            await context.SaveChanges();
+            (await selected.CountDocumentsAsync(x => x.Id == id)).ShouldBe(0);
+            (await global.Find(x => x.Id == id).SingleAsync()).Name.ShouldBe("default");
+        }
+        finally
+        {
+            await global.DeleteOneAsync(x => x.Id == id);
+            await context.Destination.Client.DropDatabaseAsync(context.Destination.DatabaseNamespace.DatabaseName);
+        }
+    }
+
+    [TestMethod]
     public async Task Detached_ordinary_update_without_a_snapshot_targets_the_context_collection()
     {
         using var context = new RoutedContext();

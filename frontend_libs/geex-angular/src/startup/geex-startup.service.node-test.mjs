@@ -3,8 +3,135 @@ import { describe, it } from "node:test";
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import vm from "node:vm";
+import ts from "typescript";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
+
+function startup(href, redirectUri = "https://admin.example/auth/login") {
+  const { outputText } = ts.transpileModule(fs.readFileSync(new URL("geex-startup.service.ts", import.meta.url), "utf8"), {
+    compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS, experimentalDecorators: true },
+  });
+  const exports = {};
+  const location = { href };
+  const history = { replaceState: (_, __, next) => { location.href = String(next); } };
+  const items = new Map();
+  const sessionStorage = {
+    getItem: key => items.get(key) ?? null,
+    setItem: (key, value) => items.set(key, value),
+    removeItem: key => items.delete(key),
+  };
+  vm.runInNewContext(outputText, { URL, location, history, sessionStorage, exports, require: () => ({ GEEX_APP_MENU_SETTING: "AppAppMenu", Injectable: () => type => type }) });
+  const calls = [];
+  const service = Object.assign(Object.create(exports.GeexStartupService.prototype), {
+    loginPath: "/auth/login",
+    oAuthService: {
+      hasValidAccessToken: () => false,
+      nonceStateSeparator: ";",
+      redirectUri, tokenEndpoint: "https://api.example/idsvr/token",
+      loadDiscoveryDocument: async () => calls.push("discovery"),
+      tryLogin: async () => calls.push("exchange"),
+      initCodeFlow: target => calls.push(target),
+    },
+  });
+  return { service, calls, location };
+}
+
+it("binds the active menu on sign-in and restores built-in entries for empty or unusable legacy settings", async () => {
+  const menu = [{ text: "Orders", link: "/orders", group: false }];
+  for (const value of [menu, [], null, JSON.stringify(menu), [null], [{ text: "Invalid", children: {} }]]) {
+    const { service } = startup("https://admin.example/auth/login");
+    let menus;
+    Object.assign(service, {
+      oAuthService: { hasValidAccessToken: () => true },
+      resolveAuthUser: async () => ({ id: "u", permissions: [] }),
+      settingsService: { setUser() {}, layout: {} },
+      aclService: { setRole() {} },
+      geex: { settings: { settings: () => [{ name: "AppAppMenu", value }] } },
+      defaultMenus: [{ text: "Home", link: "/" }],
+      injector: { get: () => [] },
+      menuService: { add: items => menus = items, resume() {} },
+      resolveI18nAdapter: () => null,
+    });
+    await service.bindUiSession();
+    assert.equal(menus[0].link, value === menu ? "/orders" : "/");
+  }
+});
+
+describe("Authorization code routing", () => {
+  it("leaves code and state filters on a business route intact", async () => {
+    for (const search of ["?code=SP123", "?code=SP123&state=active"]) {
+      const { service, calls } = startup("https://admin.example/inventory" + search);
+      await service.tryOidcCodeCallback();
+      assert.deepEqual(calls, []);
+    }
+  });
+
+  it("uses the configured callback and leaves WeChat callbacks to the login page", async () => {
+    for (const endpoint of ["/auth/login", "/authentication/login", "/custom/login"]) {
+      const redirect = "https://admin.example" + endpoint;
+      const { service, calls } = startup(redirect + "?code=oidc&state=nonce", redirect);
+      await service.tryOidcCodeCallback();
+      assert.deepEqual(calls, ["discovery", "exchange"]);
+      const wechat = startup(redirect + "?code=qr&state=WechatWeb-link", redirect);
+      await wechat.service.tryOidcCodeCallback();
+      assert.deepEqual(wechat.calls, []);
+    }
+  });
+
+  it("initializes application modules and binds the session before starting automatic login", async () => {
+    const { service, calls, location } = startup("https://admin.example/inventory?_autoLogin=1&code=SP123#details");
+    Object.assign(service, {
+      debuggerBlocker: { init() {} },
+      options: { oauth: { getConfig: () => ({}) } },
+      trySwitchTenant: async () => {},
+      ensureSessionWatch() {},
+      geex: { init: async () => calls.push("init") },
+      bindUiSession: async () => calls.push("bind"),
+    });
+    service.oAuthService.configure = () => {};
+    await service.load();
+    await service.load();
+    assert.equal(location.href, "https://admin.example/inventory?code=SP123#details");
+    assert.equal(service.oAuthService.redirectUri, "https://admin.example/auth/login");
+    assert.deepEqual(calls, ["init", "bind", "/inventory?code=SP123#details"]);
+  });
+
+  it("keeps the tab's original route for manual login after a matching automatic challenge", async () => {
+    const target = "/inventory?code=SP123&state=active#details";
+    const { service, location } = startup("https://admin.example" + target.replace("#", "&_autoLogin=1#"));
+    await service.tryAutoOAuthLogin();
+    const callback = new URL(service.oAuthService.redirectUri);
+    callback.searchParams.set("error", "access_denied");
+    callback.searchParams.set("state", "nonce;" + encodeURIComponent(target));
+    location.href = callback.href;
+    await service.tryOidcCodeCallback();
+    const restored = new URL(location.href);
+    assert.equal(restored.pathname, "/auth/login");
+    assert.equal(restored.searchParams.get("redirect_uri"), target);
+    assert.equal(restored.searchParams.has("error"), false);
+    location.href = callback.href;
+    await service.tryOidcCodeCallback();
+    assert.equal(location.href, callback.href);
+  });
+
+  it("leaves errors for unrelated login attempts to the login page", async () => {
+    const { service, location, calls } = startup("https://admin.example/inventory?_autoLogin=1&code=SP123");
+    await service.tryAutoOAuthLogin();
+    const callback = service.oAuthService.redirectUri + "?error=access_denied&state=unrelated";
+    location.href = callback;
+    await service.tryOidcCodeCallback();
+    assert.equal(location.href, callback);
+    assert.deepEqual(calls, ["/inventory?code=SP123"]);
+  });
+});
+
+describe("GeexAuthLogout", () => {
+  it("identifies the configured client for post-logout redirect validation after cancellation", () => {
+    const source = fs.readFileSync(path.join(__dirname, "../auth/logout.ts"), "utf8");
+    assert.match(source, /cancelAuthentication !== true\) throw[\s\S]+oauth\.logOut\(\{ client_id: this\.oauth\.clientId \}\)/);
+  });
+});
 
 describe("GeexStartupService", () => {
   it("initializes debugger blocker from startup options", () => {
@@ -30,7 +157,7 @@ describe("GeexStartupService", () => {
     assert.match(source, /resolveAuthUser/);
     assert.match(source, /readAuthUser/);
     assert.match(source, /defaultValue:\s*undefined/);
-    assert.match(source, /federateAuthenticate did not produce a user|geex\.authentication\.user\(\) missing after federateAuthenticate/);
+    assert.match(source, /currentUser did not resolve/);
   });
 
   it("loads discovery before tryLogin on OIDC callback", () => {
@@ -44,6 +171,7 @@ describe("GeexStartupService", () => {
   it("reads menus and well-known setting names", () => {
     const source = fs.readFileSync(path.join(__dirname, "geex-startup.service.ts"), "utf8");
     assert.match(source, /GEEX_DEFAULT_MENUS/);
+    assert.doesNotMatch(source, /if\s*\(!settings\.length\)\s*\{?\s*return/);
     assert.match(source, /GEEX_APP_NAME_SETTING/);
     assert.match(source, /GEEX_APP_MENU_SETTING/);
     assert.match(source, /GEEX_LOCALIZATION_DATA_SETTING/);

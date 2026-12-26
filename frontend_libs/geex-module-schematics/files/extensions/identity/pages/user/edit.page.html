@@ -1,56 +1,41 @@
-@if (params()) {
-<page-header [title]="I18N.Identity.user.editTitle">
-
-</page-header>
-<nz-card>
-  <nz-spin [nzSpinning]="loading()"
-    class="modal-spin">
-    @if (this.createOrEditRequest) {
-      <sf #sf
-        [autocomplete]="'off'"
-        [schema]="schema"
-        [mode]="'edit'"
-        [formData]="this.createOrEditRequest()"
-        [ui]="ui"
-        [button]="null">
-        <div style="text-align: center;">
-          <span style="padding-right: 7px;">
-            @if (this.id()) {
-              <button
-                nz-button
-                type="button"
-                (click)="showModal()"><i nz-icon
-                nzType="undo"
-              nzTheme="outline"></i>{{ I18N.Identity.user.resetPassword }}</button>
-            }
-            <nz-modal [(nzVisible)]="isVisible"
-              [nzTitle]="I18N.Identity.user.resetPassword"
-              (nzOnOk)="handleOk()"
-              (nzOnCancel)="handleCancel()">
-              <ng-container *nzModalContent>
-                {{ I18N.Identity.user.resetPasswordPrompt }}@if (resetUserPasswordRequest) {
-                <input nz-input
-                  [(ngModel)]="resetUserPasswordRequest.password"
-                  type="password">
-              }
-            </ng-container>
-          </nz-modal>
-        </span>
-        <button nz-button
-          type="button"
-          (click)="close()"><i nz-icon
-          nzType="rollback"
-        nzTheme="outline"></i>{{ I18N.Common.action.back }}</button>
-        <button nz-button
-          type="submit"
-          nzType="primary"
-          [disabled]="!sf.valid"
-          (click)="submit(sf.value)"><i nz-icon
-          nzType="save"
-        nzTheme="outline"></i>{{ I18N.Common.action.save }}</button>
-      </div>
-    </sf>
-  }
-</nz-spin>
-</nz-card>
+@let formData = createOrEditRequest();
+@if (routeLoadFailed()) {
+  <geex-edit-load-error (retry)="retryRouteLoad()" (back)="close()" />
+} @else if (!loading() && entityForm && formData) {
+  <edit-page-layout #editor [title]="id() ? I18N.Identity.user.editTitle : I18N.Identity.user.createUser"
+                    [recordName]="id() ? formData.username : null" [conflict]="editConflict" [form]="entityForm" [saveAction]="save"
+                    [disabled]="!!avatarState()" [disabledHint]="avatarHint()"
+                    (back)="close()" (saved)="onSaved()">
+    @if (avatarHint(); as hint) {
+      <nz-alert nzShowIcon [nzType]="avatarState() === 'error' ? 'error' : 'info'" [nzMessage]="hint" />
+    }
+    <sf #sf [geexFieldText]="fieldText()" (formChange)="userChanged()" (formSubmit)="editor.submit()" autocomplete="off"
+        [schema]="schema" mode="edit" [formData]="formData" [ui]="ui" button="none" />
+    @if (id()) {
+      <nz-alert nzShowIcon [nzType]="handover()?.length || handover() === null ? 'warning' : 'info'"
+                [nzMessage]="handoverMessage" />
+      <ng-template #handoverMessage>
+        <strong class="mr-sm">{{ I18N.Identity.user.handover }}</strong>
+        @if (handover() === undefined) {
+          {{ I18N.Identity.user.handoverPending }}
+        } @else if (handover() === null) {
+          {{ I18N.Identity.user.handoverFailed }}
+        } @else {
+          @for (item of handover(); track $index) {
+            <nz-tag nzColor="orange">{{ item.label }} {{ item.count }}</nz-tag>
+          } @empty {
+            {{ I18N.Identity.user.handoverEmpty }}
+          }
+          @if (handover()?.length) { {{ I18N.Identity.user.handoverHelp }} }
+        }
+      </ng-template>
+    }
+    <ng-container editActions>
+      @if (id() && can(AppPermission.identity_mutation_resetUserPassword)) {
+        <button nz-button type="button" [disabled]="mutation.pending()" (click)="showModal()">
+          <i nz-icon nzType="undo"></i>{{ I18N.Identity.user.resetPassword }}
+        </button>
+      }
+    </ng-container>
+  </edit-page-layout>
 }

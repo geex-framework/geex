@@ -25,31 +25,19 @@ export function createApprovalFlowNodeGroup(
   mode: ApprovalFlowNodeEditorMode,
   value?: Partial<ApprovalFlowNodeFormValue>,
   index = 0,
-): FormGroup {
-  const base = {
+) {
+  return new FormGroup({
     id: new FormControl(value?.id ?? "", { nonNullable: true }),
     name: new FormControl(value?.name ?? "", { nonNullable: true, validators: Validators.required }),
     index: new FormControl(value?.index ?? index, { nonNullable: true, validators: Validators.required }),
     carbonCopyUserIds: new FormControl<string[]>(value?.carbonCopyUserIds ?? [], { nonNullable: true }),
     description: new FormControl(value?.description ?? "", { nonNullable: true }),
     formFields: new FormControl<ApprovalUiField[]>(value?.formFields ?? [], { nonNullable: true }),
-  };
-  if (mode === "template") {
-    return new FormGroup({
-      ...base,
-      auditRole: new FormControl(value?.auditRole ?? "", {
-        nonNullable: true,
-      }),
-      auditUserId: new FormControl(value?.auditUserId ?? "", { nonNullable: true }),
-    });
-  }
-  return new FormGroup({
-    ...base,
+    auditRole: new FormControl(value?.auditRole ?? "", { nonNullable: true }),
     auditUserId: new FormControl(value?.auditUserId ?? "", {
       nonNullable: true,
-      validators: Validators.required,
+      validators: mode === "runtime" ? Validators.required : null,
     }),
-    auditRole: new FormControl(value?.auditRole ?? "", { nonNullable: true }),
   });
 }
 
@@ -77,6 +65,7 @@ export class ApprovalFlowNodesEditorComponent {
   private readonly host = inject(ElementRef<HTMLElement>);
 
   @Input({ required: true }) nodes!: FormArray;
+  @Input() orgCode?: string | null;
   @Input() mode: ApprovalFlowNodeEditorMode = "template";
 
   asGroup(control: AbstractControl): FormGroup {

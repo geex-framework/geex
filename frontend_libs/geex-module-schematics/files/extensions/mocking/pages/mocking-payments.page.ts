@@ -1,12 +1,13 @@
+import { GeexPageHeaderComponent } from "@geexcode/geex-angular";
 import { Component, inject } from "@angular/core";
 import { SharedModule } from "@/shared/shared.module";
 import { GEEX_I18N } from "@geexcode/geex-angular";
 
 @Component({
   standalone: true,
-  imports: [SharedModule],
+  imports: [GeexPageHeaderComponent, SharedModule],
   template: `
-    <page-header [title]="I18N.Mocking.payments.title" [autoBreadcrumb]="true" />
+    <geex-page-header [title]="I18N.Mocking.payments.title" />
     <nz-card>
       <nz-alert nzType="info" nzShowIcon [nzMessage]="I18N.Mocking.payments.description"></nz-alert>
     </nz-card>

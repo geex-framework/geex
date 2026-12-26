@@ -1,39 +1,29 @@
-<list-page-layout [title]="I18N.Tenant.listTitle"
+<list-page-layout [selection]="selection" [title]="I18N.MultiTenant.listTitle"
                   [loading]="loading()"
                   [total]="total()"
                   [data]="data()"
                   [pi]="params().pi"
                   [ps]="params().ps"
-                  [selectedCount]="selectedData().length"
                   [columns]="columns()"
                   (refresh)="refresh()"
                   (tableChange)="tableChange($event)">
   @if (paramsForm) {
-    <form filters
-          nz-form
-          [formGroup]="paramsForm"
-          nzLayout="inline">
-      <nz-form-item>
-        <nz-form-label>{{ I18N.Common.list.name }}</nz-form-label>
-        <nz-form-control>
-          <input nz-input
-                 [formControl]="paramsForm.controls.filter"
-                 [placeholder]="I18N.Tenant.list.filterPlaceholder" />
-        </nz-form-control>
-      </nz-form-item>
-      <nz-form-item>
-        <button (click)="refresh()"
-                nz-button
-                nzType="primary">
-          <i nz-icon
-             nzType="search"
-             nzTheme="outline"></i>{{ I18N.Common.action.search }}
-        </button>
-      </nz-form-item>
+    <form filters nz-form nzLayout="inline" [formGroup]="paramsForm" (ngSubmit)="search()">
+      <geex-filter-bar (resetFilters)="reset()">
+        <nz-form-item>
+          <nz-form-label>{{ I18N.Common.list.name }}</nz-form-label>
+          <nz-form-control>
+            <input nz-input
+                   [formControl]="paramsForm.controls.filter"
+                   [placeholder]="I18N.MultiTenant.list.filterPlaceholder" />
+          </nz-form-control>
+        </nz-form-item>
+      </geex-filter-bar>
     </form>
   }
-  <ng-template #headerExtra>
-    <button (click)="add()"
+  <ng-template #headerAction>
+    <button [acl]="AppPermission.multiTenant_mutation_createTenant"
+            (click)="add()"
             nz-button
             nzType="primary">
       <i nz-icon
@@ -42,11 +32,4 @@
       {{ I18N.Common.action.new }}
     </button>
   </ng-template>
-  <ng-container toolbar>
-    <nz-divider nzType="vertical" />
-    <a (click)="paramsForm.controls.filter.setValue(''); refresh()">
-      <i nz-icon nzType="clear"></i>
-      {{ I18N.Common.list.clearSelection }}
-    </a>
-  </ng-container>
 </list-page-layout>

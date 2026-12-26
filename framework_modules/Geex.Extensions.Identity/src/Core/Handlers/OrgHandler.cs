@@ -1,15 +1,18 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
+using Geex.Extensions.Authentication;
 using Geex.Extensions.Identity.Core.Entities;
 using Geex.Extensions.Identity.Requests;
 using Geex.Extensions.Messaging;
 using Geex.Extensions.Messaging.ClientNotification;
+using Geex.MultiTenant;
 using Geex.Notifications;
 using Geex.Requests;
-using HotChocolate.Subscriptions;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging;
 
 using MediatX;
 
@@ -23,18 +26,18 @@ namespace Geex.Extensions.Identity.Core.Handlers
         IRequestHandler<CreateOrgRequest, IOrg>,
         IRequestHandler<UpdateOrgRequest, IOrg>,
         IRequestHandler<MoveOrgRequest, bool>,
+        IRequestHandler<DeleteOrgRequest, bool>,
         IRequestHandler<ImportOrgRequest, IEnumerable<IOrg>>,
         IRequestHandler<FixUserOrgRequest, bool>,
         IEventHandler<OrgCodeChangedEvent>,
-        IEventHandler<EntityCreatedEvent<IOrg>>,
-        IEventHandler<EntityDeletedEvent<IOrg>>
+        IEventHandler<OrgDetailsChangedEvent>,
+        IEventHandler<EntityCreatedEvent<Org>>,
+        IEventHandler<EntityDeletedEvent<Org>>
     {
-        private readonly ITopicEventSender _topicEventSender;
         public IUnitOfWork Uow { get; }
 
-        public OrgHandler(IUnitOfWork uow, ITopicEventSender topicEventSender)
+        public OrgHandler(IUnitOfWork uow)
         {
-            _topicEventSender = topicEventSender;
             Uow = uow;
         }
 
@@ -47,73 +50,80 @@ namespace Geex.Extensions.Identity.Core.Handlers
             return Uow.Query<IOrg>().WhereIf(request.Filter != default, request.Filter);
         }
 
-        /// <summary>Handles a request</summary>
-        /// <param name="request">The request</param>
-        /// <param name="cancellationToken">Cancellation token</param>
-        /// <returns>Response from the request</returns>
-        public virtual async Task<IOrg> Handle(CreateOrgRequest request, CancellationToken cancellationToken)
+        internal static List<Org> PrepareDeletion(IUnitOfWork work, string[] ids)
         {
-            var entity = new Org(request.Code, request.Name, request.OrgType);
-            Uow.Attach(entity);
-            var userId = request.CreateUserId;
-            // 区域创建者自动拥有Org权限
-            if (!userId.IsNullOrEmpty())
-            {
-                var user = await Uow.Query<User>().OneAsync(userId, cancellationToken: cancellationToken);
-                await user.AddOrg(entity);
-            }
+            var targets = ids.Distinct().ToArray();
+            if (targets.Length == 0 || targets.Any(string.IsNullOrWhiteSpace))
+                throw new BusinessException(GeexExceptionType.ValidationFailed, message: "请选择要删除的组织.");
+            var selected = work.Query<Org>().Where(x => targets.Contains(x.Id)).ToList();
+            if (selected.Count != targets.Length)
+                throw new BusinessException(GeexExceptionType.Conflict, message: "部分组织不存在或不可访问, 请刷新后重试.");
+            return Org.LoadTrees(work, selected);
+        }
 
-            // 拥有上级Org权限的用户自动获得新增子Org的权限
-            var upperUsers = Uow.Query<User>().Where(x => x.OrgCodes.Contains(entity.ParentOrgCode)).ToList();
-            foreach (var upperUser in upperUsers)
-            {
-                await upperUser.AddOrg(entity);
-            }
-
-            return entity;
+        public async Task<bool> Handle(DeleteOrgRequest request, CancellationToken cancellationToken)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            if (Uow.DbContext.SupportTransaction && !Uow.DbContext.Session.IsInTransaction)
+                Uow.DbContext.Session.StartTransaction();
+            var scope = Org.LoadTrees(Uow, Uow.LoadReviewed<Org>(request.Targets).ToList());
+            if (!scope.Select(org => org.Id).ToHashSet().SetEquals(request.ExpectedIds))
+                throw new WriteConflictException(WriteConflictReason.SelectionChanged, "组织删除范围已变化, 请刷新后重新确认.");
+            await Org.DeleteTreesAsync(scope, cancellationToken);
+            return true;
         }
 
         /// <summary>Handles a request</summary>
         /// <param name="request">The request</param>
         /// <param name="cancellationToken">Cancellation token</param>
         /// <returns>Response from the request</returns>
-        public virtual async Task<bool> Handle(FixUserOrgRequest request, CancellationToken cancellationToken)
+        public virtual Task<IOrg> Handle(CreateOrgRequest request, CancellationToken cancellationToken)
         {
-            try
+            var tenant = Uow.ServiceProvider.GetService<ICurrentTenant>()?.Code;
+            User? creator = null;
+            if (!string.IsNullOrEmpty(request.CreateUserId))
             {
-                using var _ = (Uow as DbContext).DisableAllDataFilters();
-                var userList = Uow.Query<User>().ToList();
-                foreach (var user in userList.Where(x => !x.OrgCodes.Any()))
-                {
-                    if (user.TenantCode.IsNullOrWhiteSpace())
-                    {
-                        continue;
-                    }
+                creator = Uow.VisibleUsers(Uow.ServiceProvider.GetRequiredService<ICurrentUser>())
+                    .InTenant(tenant).SingleOrDefault(x => x.Id == request.CreateUserId)
+                    ?? throw new BusinessException(GeexExceptionType.ValidationFailed, message: "用户不存在或不可访问.");
+            }
 
-                    var entity = Uow.Query<IOrg>()
-                        .FirstOrDefault(x => x.TenantCode == user.TenantCode && x.Name == "集团总部");
-                    if (entity is null)
-                    {
-                        entity = new Org(user.TenantCode, "公司总部", OrgTypeEnum.Default)
-                        {
-                            TenantCode = user.TenantCode
-                        };
-                        Uow.Attach(entity);
-                    }
-                    await user.AddOrg(entity);
-                    // 拥有上级Org权限的用户自动获得新增子Org的权限
-                    var upperUsers = Uow.Query<User>().Where(x => x.OrgCodes.Contains(entity.ParentOrgCode)).ToList();
-                    foreach (var upperUser in upperUsers)
-                    {
-                        await upperUser.AddOrg(entity);
-                    }
-                }
-            }
-            catch (Exception e)
+            var entity = Org.Create(Uow, tenant, request.Code, request.Name, request.OrgType);
+            creator?.AddOrg(entity);
+            return Task.FromResult<IOrg>(entity);
+        }
+
+        /// <summary>Handles a request</summary>
+        /// <param name="request">The request</param>
+        /// <param name="cancellationToken">Cancellation token</param>
+        /// <returns>Response from the request</returns>
+        public virtual Task<bool> Handle(FixUserOrgRequest request, CancellationToken cancellationToken)
+        {
+            if (!Uow.ServiceProvider.GetRequiredService<ICurrentUser>().IsSuperAdmin)
+                throw new BusinessException(GeexExceptionType.Forbidden, message: "仅超级管理员可修复当前租户的组织关系.");
+
+            cancellationToken.ThrowIfCancellationRequested();
+            var tenant = Uow.ServiceProvider.GetService<ICurrentTenant>()?.Code;
+            var users = Uow.Query<User>().InTenant(tenant).Where(x => !x.OrgCodes.Any()).ToList();
+            if (users.Count == 0) return Task.FromResult(true);
+
+            var orgs = Uow.Query<Org>().InTenant(tenant);
+            var matches = orgs.Where(x => x.Code == Org.DefaultRootCode).Take(2).ToList();
+            if (matches.Count == 0)
+                matches = orgs.Where(x => !x.Code.Contains(".")).Take(2).ToList();
+            var root = matches switch
             {
-                Console.WriteLine(e);
+                [var existing] => existing,
+                [] when !orgs.Any() => Org.Create(Uow, tenant, Org.DefaultRootCode, "公司总部", OrgTypeEnum.Default),
+                _ => throw new BusinessException(GeexExceptionType.ValidationFailed, message: "当前租户无法确定唯一根组织, 请先核对组织结构.")
+            };
+            root.MarkRevisionChanged();
+            foreach (var user in users)
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                user.AddOrg(root);
             }
-            return true;
+            return Task.FromResult(true);
         }
 
         /// <summary>Handles a request</summary>
@@ -123,7 +133,8 @@ namespace Geex.Extensions.Identity.Core.Handlers
         public virtual async Task<IOrg> Handle(UpdateOrgRequest request, CancellationToken cancellationToken)
         {
             var org = await Uow.Query<Org>().OneAsync(request.Id, cancellationToken: cancellationToken);
-            org.UpdateOrg(request.Name, request.Code, request.OrgType);
+            if (org == null) throw new BusinessException(GeexExceptionType.NotFound);
+            org.UpdateOrg(request);
             return org;
         }
 
@@ -134,6 +145,7 @@ namespace Geex.Extensions.Identity.Core.Handlers
         public virtual async Task<bool> Handle(MoveOrgRequest request, CancellationToken cancellationToken)
         {
             var org = await Uow.Query<Org>().OneAsync(request.Id, cancellationToken: cancellationToken);
+            if (org == null) throw new BusinessException(GeexExceptionType.NotFound);
             org.MoveToParent(request.NewParentOrgCode);
             return true;
         }
@@ -142,60 +154,71 @@ namespace Geex.Extensions.Identity.Core.Handlers
         /// <param name="request">The request</param>
         /// <param name="cancellationToken">Cancellation token</param>
         /// <returns>Response from the request</returns>
-        public virtual async Task<IEnumerable<IOrg>> Handle(ImportOrgRequest request, CancellationToken cancellationToken)
+        public virtual Task<IEnumerable<IOrg>> Handle(ImportOrgRequest request, CancellationToken cancellationToken)
         {
-            var createdOrgs = new List<IOrg>();
-            
-            foreach (var orgItem in request.OrgItems)
+            var tenant = Uow.ServiceProvider.GetService<ICurrentTenant>()?.Code;
+            var tenantOrgs = Uow.Query<Org>().InTenant(tenant);
+            var imported = new HashSet<string>();
+            var rows = request.OrgItems.Select((item, index) =>
             {
-                // 检查组织是否已存在
-                var existingOrg = Uow.Query<Org>().FirstOrDefault(x => x.Code == orgItem.Code);
-                if (existingOrg != null)
+                cancellationToken.ThrowIfCancellationRequested();
+                var code = item.Code;
+                if (!string.IsNullOrEmpty(item.ParentOrgCode))
+                    code = item.ParentOrgCode + "." + code[(code.LastIndexOf('.') + 1)..];
+                if (!imported.Add(code))
+                    throw new BusinessException(GeexExceptionType.ValidationFailed, message: $"组织编码 {code} 重复, 请先核对组织.");
+                return (item, index, code);
+            }).ToList();
+
+            // 继承成员时父组织必须已挂接, 返回结果仍与输入行一一对应.
+            var result = new IOrg[rows.Count];
+            foreach (var (item, index, code) in rows.OrderBy(row => row.code.Count(c => c == '.')))
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                if (!string.IsNullOrEmpty(item.ParentOrgCode))
+                    Org.RequireUnambiguousParent(tenantOrgs, item.ParentOrgCode, required: true);
+                var matches = tenantOrgs.Where(x => x.Code == code).Take(2).ToList();
+                if (matches.Count > 1)
+                    throw new BusinessException(GeexExceptionType.ValidationFailed, message: $"组织编码 {code} 重复, 请先核对组织.");
+                if (matches.SingleOrDefault() is { } existing)
                 {
-                    // 更新现有组织
-                    existingOrg.UpdateOrg(orgItem.Name, orgItem.Code, orgItem.OrgType);
-                    createdOrgs.Add(existingOrg);
+                    existing.UpdateOrg(UpdateOrgRequest.New(existing.Id, existing.Revision, item.Name, code, item.OrgType));
+                    result[index] = existing;
                 }
                 else
                 {
-                    // 创建新组织
-                    var newOrg = new Org(orgItem.Code, orgItem.Name, orgItem.OrgType);
-                    Uow.Attach(newOrg);
-                    
-                    // 如果指定了父组织，则调整编码
-                    if (!orgItem.ParentOrgCode.IsNullOrEmpty())
-                    {
-                        newOrg.MoveToParent(orgItem.ParentOrgCode);
-                    }
-                    
-                    createdOrgs.Add(newOrg);
+                    result[index] = Org.Create(Uow, tenant, code, item.Name, item.OrgType);
                 }
             }
-            
-            return createdOrgs;
+
+            return Task.FromResult<IEnumerable<IOrg>>(result);
         }
 
-        /// <inheritdoc />
-        public virtual async Task Handle(OrgCodeChangedEvent notification, CancellationToken cancellationToken)
+        Task MediatR.INotificationHandler<OrgDetailsChangedEvent>.Handle(OrgDetailsChangedEvent notification, CancellationToken cancellationToken) => NotifyAfterCommit();
+
+        public Task Handle(OrgCodeChangedEvent notification, CancellationToken cancellationToken) => NotifyAfterCommit();
+
+        public Task Handle(EntityCreatedEvent<Org> notification, CancellationToken cancellationToken) => NotifyAfterCommit();
+
+        public Task Handle(EntityDeletedEvent<Org> notification, CancellationToken cancellationToken) => NotifyAfterCommit();
+
+        private Task NotifyAfterCommit()
         {
-            await this.NotifyCacheDataChange(DataChangeType.Org);
+            Uow.DbContext.AfterSave(typeof(OrgHandler), PublishChange);
+            return Task.CompletedTask;
         }
 
-        /// <inheritdoc />
-        public virtual async Task Handle(EntityCreatedEvent<IOrg> @event, CancellationToken cancellationToken)
+        private async Task PublishChange()
         {
-            await this.NotifyCacheDataChange(DataChangeType.Org);
-        }
-
-        /// <inheritdoc />
-        public virtual async Task Handle(EntityDeletedEvent<IOrg> @event, CancellationToken cancellationToken)
-        {
-            await this.NotifyCacheDataChange(DataChangeType.Org);
-        }
-
-        private async Task NotifyCacheDataChange(DataChangeType type)
-        {
-            await Uow.ClientNotify(new DataChangeClientNotify(type));
+            try
+            {
+                using var timeout = new CancellationTokenSource(System.TimeSpan.FromSeconds(5));
+                await Uow.ClientNotify(new DataChangeClientNotify(DataChangeType.Org), timeout.Token);
+            }
+            catch (System.Exception error)
+            {
+                Uow.ServiceProvider.GetService<ILogger<OrgHandler>>()?.LogWarning(error, "Organization saved but realtime delivery failed.");
+            }
         }
     }
 }

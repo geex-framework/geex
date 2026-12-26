@@ -14,17 +14,51 @@ query tenants($skip: Int, $take: Int, $filter: ITenantFilterInput) {
   }
 }
 
-mutation toggleTenantAvailability($code: String!) {
-  toggleTenantAvailability(request: { code: $code })
+mutation setTenantAvailability($code: String!, $isEnabled: Boolean!, $version: String!) {
+  setTenantAvailability(request: { code: $code, isEnabled: $isEnabled, version: $version })
 }
 
-mutation editTenant($code: String!, $name: String!) {
-  editTenant(request: { code: $code, name: $name }) {
+mutation editTenant($request: EditTenantRequest!) {
+  editTenant(request: $request) {
     id
+    code
+    name
   }
 }
-mutation createTenant($code: String!, $name: String!) {
-  createTenant(request: { code: $code, name: $name }) {
+
+query tenantPermissionOptions($code: String) {
+  tenantPermissionOptions(code: $code) {
+    tenantName
+    tenantRevision
+    availablePermissions
+    allowedPermissions
+    version
+    requiresConfirmation
+    roles {
+      code
+      name
+      isStatic
+      isEnabled
+      memberCount
+    }
+  }
+}
+
+query tenantImpact($code: String!) {
+  tenantImpact(code: $code) {
+    code
+    name
+    version
+    isEnabled
+    userCount
+    enabledUserCount
+    orgCount
+    roleCount
+  }
+}
+
+mutation createTenant($request: CreateTenantRequest!) {
+  createTenant(request: $request) {
     code
     isEnabled
     name

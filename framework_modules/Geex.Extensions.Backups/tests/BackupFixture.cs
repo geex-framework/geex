@@ -12,8 +12,10 @@ using Geex.Extensions.Messaging.Core.Entities;
 using Microsoft.Extensions.DependencyInjection;
 using MongoDB.Bson;
 using MongoDB.Driver;
+using MongoDB.Driver.Core.Events;
 using MongoDB.Entities;
 using Xunit;
+using StackExchange.Redis;
 using StackExchange.Redis.Extensions.Core;
 using StackExchange.Redis.Extensions.Core.Abstractions;
 using StackExchange.Redis.Extensions.Core.Configuration;
@@ -24,6 +26,7 @@ public sealed class BackupFixture : IAsyncLifetime
 {
     private Process? _mongo;
     private Process? _redis;
+    private readonly string? _redisRunId = Environment.GetEnvironmentVariable("GEEX_BACKUP_TEST_REDIS_RUN_ID");
     public int RedisPort { get; private set; }
     private bool _externalMongo;
     private readonly List<string> _additionalDatabases = [];
@@ -32,6 +35,7 @@ public sealed class BackupFixture : IAsyncLifetime
     public string Uri { get; private set; } = "";
     public ServiceProvider Services { get; private set; } = null!;
     public BackupsModuleOptions Options { get; private set; } = null!;
+    internal Action<CommandStartedEvent>? CommandStarting { get; set; }
 
     public string AllocateDatabaseName(string purpose)
     {
@@ -69,6 +73,7 @@ public sealed class BackupFixture : IAsyncLifetime
             Uri = $"mongodb://127.0.0.1:{port}/{DatabaseName}";
         }
         var settings = MongoClientSettings.FromConnectionString(Uri);
+        settings.ClusterConfigurator = builder => builder.Subscribe<CommandStartedEvent>(e => CommandStarting?.Invoke(e));
         settings.ServerSelectionTimeout = TimeSpan.FromSeconds(10);
         settings.MaxConnectionPoolSize = 4;
         settings.LinqProvider = global::MongoDB.Driver.Linq.LinqProvider.V2;
@@ -80,21 +85,51 @@ public sealed class BackupFixture : IAsyncLifetime
         ConfigureMap(new Message.MessageBsonConfig());
         Options = new BackupsModuleOptions
         {
-            Enabled = true,
+            AutomaticEnabled = true,
             WorkingDirectory = Path.Combine(Root, "backup"),
             MongodumpPath = Environment.GetEnvironmentVariable("GEEX_BACKUP_MONGODUMP") ?? "mongodump"
         };
-        using var redisListener = new TcpListener(IPAddress.Loopback, 0);
-        redisListener.Start();
-        RedisPort = ((IPEndPoint)redisListener.LocalEndpoint).Port;
-        redisListener.Stop();
-        var redisInfo = new ProcessStartInfo("redis-server") { UseShellExecute = false, CreateNoWindow = true };
-        foreach (var arg in new[] { "--bind", "127.0.0.1", "--port", RedisPort.ToString(), "--dir", Root,
-            "--save", "", "--appendonly", "no", "--logfile", Path.Combine(Root, "redis.log") })
-            redisInfo.ArgumentList.Add(arg);
-        _redis = Process.Start(redisInfo) ?? throw new InvalidOperationException("Could not start isolated Redis.");
+        var portSetting = Environment.GetEnvironmentVariable("GEEX_BACKUP_TEST_REDIS_PORT");
+        if (portSetting == null && _redisRunId == null)
+        {
+            using var redisListener = new TcpListener(IPAddress.Loopback, 0);
+            redisListener.Start();
+            RedisPort = ((IPEndPoint)redisListener.LocalEndpoint).Port;
+            redisListener.Stop();
+            var redisInfo = new ProcessStartInfo("redis-server") { UseShellExecute = false, CreateNoWindow = true };
+            foreach (var arg in new[] { "--bind", "127.0.0.1", "--port", RedisPort.ToString(), "--dir", Root,
+                "--save", "", "--appendonly", "no", "--logfile", Path.Combine(Root, "redis.log") })
+                redisInfo.ArgumentList.Add(arg);
+            _redis = Process.Start(redisInfo) ?? throw new InvalidOperationException("Could not start isolated Redis.");
+        }
+        else
+        {
+            if (string.IsNullOrWhiteSpace(_redisRunId) || !int.TryParse(portSetting, out var port) || port is < 1 or > 65535)
+                throw new InvalidOperationException("An isolated Redis requires both the loopback port and the server run_id.");
+            RedisPort = port;
+            using var control = await ConnectRedisControlAsync();
+            var redis = control.GetServer("127.0.0.1", RedisPort);
+            await VerifyRedisInstanceAsync(redis);
+            if ((await redis.InfoAsync("keyspace")).Any(section => section.Any()))
+                throw new InvalidOperationException("Backup tests require an empty disposable Redis instance.");
+        }
+
         Services = CreateServices();
         await Services.GetRequiredService<IRedisDatabase>().Database.PingAsync();
+    }
+
+    internal Task<ConnectionMultiplexer> ConnectRedisControlAsync() =>
+        ConnectionMultiplexer.ConnectAsync(new ConfigurationOptions
+        {
+            EndPoints = { { "127.0.0.1", RedisPort } }, AllowAdmin = true
+        });
+
+    internal async Task VerifyRedisInstanceAsync(IServer redis)
+    {
+        if (_redisRunId == null) return;
+        var server = await redis.InfoAsync("server");
+        if (!server.SelectMany(section => section).Any(entry => entry.Key == "run_id" && entry.Value == _redisRunId))
+            throw new InvalidOperationException("Unexpected Redis instance for backup tests.");
     }
 
     public ServiceProvider CreateServices() => new ServiceCollection().AddLogging()

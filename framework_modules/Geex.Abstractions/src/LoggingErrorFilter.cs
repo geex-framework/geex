@@ -1,5 +1,8 @@
-﻿using HotChocolate;
+using Geex.Validation;
+using HotChocolate;
 using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Logging.Abstractions;
+using MongoDB.Driver;
 using MongoDB.Entities.Exceptions;
 
 namespace Geex
@@ -8,29 +11,44 @@ namespace Geex
     {
         public LoggingErrorFilter(ILoggerFactory? loggerFactory)
         {
-            LoggerFactory = loggerFactory;
+            LoggerFactory = loggerFactory ?? NullLoggerFactory.Instance;
         }
 
         public ILoggerFactory LoggerFactory { get; }
 
         public IError OnError(IError error)
         {
-            if (error.Exception != default)
+            if (error.Exception is { } exception)
             {
-                if (error.Exception?.TargetSite?.DeclaringType != default)
-                {
-                    var logger = LoggerFactory.CreateLogger(error.Exception.TargetSite.DeclaringType.FullName);
-                    logger.LogException(error.Exception);
-                }
-                else
-                {
-                    var logger = LoggerFactory.CreateLogger("Null");
-                    logger.LogException(error.Exception);
-                }
+                var category = exception.TargetSite?.DeclaringType?.FullName ?? "Null";
+                LoggerFactory.CreateLogger(category).LogException(exception);
             }
-            return error.Exception is RevisionConflictException conflict
-                ? error.RemoveExtensions().WithMessage(conflict.Message).WithCode(GeexExceptionType.Conflict.Value)
-                : error;
+            return error.Exception switch
+            {
+                RequestNotRegisteredException rejected =>
+                    ErrorBuilder.FromError(error.RemoveExtensions()).SetMessage(rejected.Message)
+                        .SetCode(rejected.ExceptionCode == GeexExceptionType.Conflict.Value
+                            ? GeexExceptionType.Conflict.Value : ValidateRule.ValidationErrorCode)
+                        .SetExtension("unregisteredRequestNo", rejected.RequestNo).Build(),
+                BusinessException validation when validation.ExceptionCode == GeexExceptionType.ValidationFailed.Value =>
+                    error.RemoveExtensions().WithMessage(validation.Message).WithCode(ValidateRule.ValidationErrorCode),
+                BusinessException missing when missing.ExceptionCode == GeexExceptionType.NotFound.Value =>
+                    error.RemoveExtensions().WithMessage(missing.LogMessage).WithCode(missing.ExceptionCode),
+                WriteConflictException rejected => rejected.ToError(error),
+                BusinessException conflict when conflict.ExceptionCode == GeexExceptionType.Conflict.Value =>
+                    error.RemoveExtensions().WithMessage(conflict.LogMessage).WithCode(conflict.ExceptionCode),
+                MongoCommandException { Code: 112 } or MongoWriteException { WriteError.Code: 112 } or OptimisticConcurrencyException =>
+                    WriteConflictException.Format(error, WriteConflictReason.RevisionChanged, "数据已发生变化, 请刷新后重试."),
+                MongoWriteException { WriteError.Category: ServerErrorCategory.DuplicateKey } =>
+                    error.RemoveExtensions().WithMessage("记录已存在, 请刷新后核对.").WithCode(GeexExceptionType.Conflict.Value),
+                RevisionConflictException conflict =>
+                    WriteConflictException.Format(error, WriteConflictReason.RevisionChanged, conflict.Message),
+                Volo.Abp.UserFriendlyException validation =>
+                    error.RemoveExtensions().WithMessage(validation.Message).WithCode(ValidateRule.ValidationErrorCode),
+                BusinessException denied when denied.ExceptionCode == GeexExceptionType.Forbidden.Value =>
+                    error.RemoveExtensions().WithMessage(denied.Message).WithCode(ErrorCodes.Authentication.NotAuthorized),
+                _ => error
+            };
         }
     }
 }

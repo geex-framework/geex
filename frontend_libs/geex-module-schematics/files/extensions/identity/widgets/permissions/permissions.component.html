@@ -1,20 +1,23 @@
-<nz-input-group [nzSuffix]="suffixIcon">
-  <input type="text"
-         nz-input
-         [placeholder]="I18N.Identity.widget.permissionsSearchPlaceholder"
-         [(ngModel)]="searchValue" />
+<nz-input-group [nzSuffix]="suffixIcon" class="mb-sm">
+  <input nz-input type="search" [placeholder]="I18N.Identity.widget.permissionsSearchPlaceholder"
+         [ngModel]="search()" (ngModelChange)="search.set($event)" [ngModelOptions]="{ standalone: true }"
+         (keydown.enter)="$event.preventDefault()" />
 </nz-input-group>
-<ng-template #suffixIcon>
-  <i nz-icon
-     nzType="search"></i>
-</ng-template>
-<nz-tree #nzTreeComponent
-         [nzData]="nodes"
-         nzCheckable
-         [nzSearchValue]="searchValue"
-         [nzCheckedKeys]="permissions"
-         [nzExpandedKeys]="defaultExpandedKeys"
-         (nzClick)="nzClick($event)"
-         (nzContextMenu)="nzClick($event)"
-         (nzCheckboxChange)="nzCheck($event)"
-         (nzExpandChange)="nzCheck($event)"></nz-tree>
+<ng-template #suffixIcon><i nz-icon nzType="search"></i></ng-template>
+@if (nodes().length) {
+  <nz-tree nzCheckable nzBlockNode
+           [nzData]="nodes()"
+           [nzCheckedKeys]="checkedKeys()"
+           [nzExpandedKeys]="expandedKeys()"
+           [nzTreeTemplate]="permissionLabel"
+           (nzCheckboxChange)="check($event)" />
+  <ng-template #permissionLabel let-node>
+    <span class="permission-label">{{ node.title }}
+    @if (node.isLeaf && node.title !== node.key) {
+      <small class="text-secondary ml-sm">{{ node.key }}</small>
+    }
+    </span>
+  </ng-template>
+} @else {
+  <span class="text-secondary">{{ I18N.Identity.permission.noMatch }}</span>
+}

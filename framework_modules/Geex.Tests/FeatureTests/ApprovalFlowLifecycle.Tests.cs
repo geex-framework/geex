@@ -1,3 +1,4 @@
+using Geex.Extensions.Identity.Core.Entities;
 using Geex.Extensions.ApprovalFlows;
 using Geex.Extensions.ApprovalFlows.Core.Entities;
 using Geex.Extensions.ApprovalFlows.Core.Migrations;
@@ -7,6 +8,8 @@ using Geex.Extensions.ApprovalFlows.Requests;
 using Geex.Extensions.Authentication;
 using Geex.Extensions.Identity;
 using Geex.Extensions.Identity.Requests;
+using Geex.Extensions.Messaging.Core.Entities;
+using Geex.MultiTenant;
 using Geex.Storage;
 using System.Net;
 using System.Net.Http.Json;
@@ -69,7 +72,7 @@ public sealed class ApprovalFlowLifecycleFactory : WebApplicationFactory<Program
                 ["GeexCoreModuleOptions:Redis:Hosts:0:Host"] = "127.0.0.1",
                 ["GeexCoreModuleOptions:Redis:Hosts:0:Port"] = redisPort,
                 ["GeexCoreModuleOptions:Redis:Password"] = "",
-                ["GeexCoreModuleOptions:Redis:Database"] = "0",
+                ["GeexCoreModuleOptions:Redis:Database"] = Environment.GetEnvironmentVariable("GEEX_APPROVAL_TEST_REDIS_DATABASE") ?? "0",
                 ["BackgroundJobModuleOptions:Disabled"] = "true",
             }));
     }
@@ -82,16 +85,617 @@ public sealed class ApprovalFlowLifecycleFactory : WebApplicationFactory<Program
     }
 }
 
-[Collection(ApprovalFlowLifecycleCollection.Name)]
-public sealed class ApprovalFlowLifecycleTests(ApprovalFlowLifecycleFactory factory) : TestsBase(factory)
+public sealed class UnscopedOrgRecord : Entity<UnscopedOrgRecord>, IOrgFilteredEntity
 {
+    public string? OrgCode { get; set; }
+}
+
+[Collection(ApprovalFlowLifecycleCollection.Name)]
+public sealed partial class ApprovalFlowLifecycleTests(ApprovalFlowLifecycleFactory factory) : TestsBase(factory)
+{
+    [Theory]
+    [InlineData("template")]
+    [InlineData("business")]
+    [InlineData("unscoped")]
+    [InlineData("foreign")]
+    [InlineData("pending")]
+    [InlineData("renamed")]
+    [InlineData("memberBeforeRename")]
+    public async Task Deleting_org_tree_respects_references_outside_the_callers_view(string kind)
+    {
+        var tenant = "delete_" + ObjectId.GenerateNewId();
+        var child = tenant + ".child";
+        using var setup = RootService.CreateScope();
+        using var origin = setup.ServiceProvider.GetRequiredService<ICurrentTenant>().Change(tenant);
+        var work = setup.ServiceProvider.GetRequiredService<IUnitOfWork>();
+        var parent = work.Attach(new Org(tenant, "Root"));
+        var descendant = work.Attach(new Org(child, "Child"));
+        work.Attach(new FlowSubmitTestEntity { OrgCode = tenant + ".children" });
+        if (kind is "business" or "renamed") work.Attach(new FlowSubmitTestEntity { OrgCode = child });
+        if (kind == "memberBeforeRename")
+            work.Create(new CreateUserRequest { Username = tenant, Password = "Password123!", Organizations = [new(descendant.Id, child)] });
+        if (kind == "unscoped") work.Attach(new UnscopedOrgRecord { OrgCode = child });
+        if (kind == "foreign")
+        {
+            using var other = setup.ServiceProvider.GetRequiredService<ICurrentTenant>().Change(tenant + "_other");
+            work.Attach(new FlowSubmitTestEntity { OrgCode = child });
+        }
+        await work.SaveChanges();
+        string? templateId = null;
+        if (kind == "template")
+        {
+            var owner = work.Create(new CreateUserRequest { Username = tenant, Password = "Password123!", Organizations = [new(descendant.Id, child)] });
+            await work.SaveChanges();
+            var actor = (CurrentUser)setup.ServiceProvider.GetRequiredService<ICurrentUser>();
+            using var writer = actor.Change(owner.Id);
+            actor._claimsIdentity = new([new(GeexClaimType._Tenant, tenant), new(GeexClaimType._Org, child)], "Test");
+            templateId = work.Create(new CreateApprovalFlowTemplateRequest
+            {
+                Name = tenant, Description = "Review", Organization = new(descendant.Id, child),
+                ApprovalFlowNodeTemplates = [new ApprovalFlowNodeTemplateData { Name = "Review", AuditUserId = owner.Id }]
+            }).Id;
+            await work.SaveChanges();
+            owner.AssignOrgs([]);
+            await work.SaveChanges();
+        }
+
+        using (var edit = RootService.CreateScope())
+        using (edit.ServiceProvider.GetRequiredService<ICurrentTenant>().Change(tenant))
+        {
+            var update = edit.ServiceProvider.GetRequiredService<IUnitOfWork>();
+            using var withoutTenantFilter = update.DbContext.DisableDataFilters(typeof(ITenantFilteredEntity));
+            if (kind == "pending") update.Attach(new FlowSubmitTestEntity { OrgCode = child });
+            var root = update.Query<Org>().Single(x => x.Id == parent.Id);
+            if (kind is "renamed" or "memberBeforeRename")
+            {
+                root.SetCode("moved");
+                root.SetCode("final");
+            }
+            if (kind == "foreign") await root.DeleteAsync();
+            else
+            {
+                var error = await Assert.ThrowsAsync<BusinessException>(() => root.DeleteAsync());
+                Assert.Equal(GeexExceptionType.ValidationFailed.Value, error.ExceptionCode);
+            }
+            Assert.Contains(typeof(IOrgFilteredEntity), update.DbContext.DataFilters.Keys);
+            await update.SaveChanges();
+        }
+
+        using var read = RootService.CreateScope();
+        var source = read.ServiceProvider.GetRequiredService<IUnitOfWork>();
+        using var unfiltered = source.DbContext.DisableAllDataFilters();
+        Assert.Equal(kind == "foreign" ? 0 : 2,
+            source.Query<Org>().Count(x => x.Id == parent.Id || x.Id == descendant.Id));
+        if (kind == "renamed")
+            Assert.Contains(source.Query<FlowSubmitTestEntity>(), x => x.TenantCode == tenant && x.OrgCode == "final.child");
+        if (kind == "memberBeforeRename")
+            Assert.Equal("final.child", Assert.Single(source.Query<IUser>().Single(x => x.Username == tenant).OrgCodes));
+        if (templateId != null)
+            Assert.Equal(child, source.Query<ApprovalFlowTemplate>().Single(x => x.Id == templateId).OrgCode);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task Unsafe_reference_aborts_recode_and_preserves_the_entire_tree(bool missingTenant)
+    {
+        var code = "block_" + ObjectId.GenerateNewId();
+        var child = code + ".child";
+        using var setup = RootService.CreateScope();
+        var work = setup.ServiceProvider.GetRequiredService<IUnitOfWork>();
+        var parent = work.Attach(new Org(code, code));
+        var descendant = work.Attach(new Org(child, child));
+        var member = work.Create(new CreateUserRequest { Username = code, Password = "Password123!", Organizations = [new(parent.Id, code)] });
+        var business = work.Attach(new FlowSubmitTestEntity { OrgCode = code });
+        if (missingTenant) work.Attach(new UnscopedOrgRecord { OrgCode = child });
+        else work.Attach(new FixedOrgRecord { OrgCode = child });
+        await work.SaveChanges();
+
+        var added = code + ".branch";
+        using (var edit = RootService.CreateScope())
+        {
+            var update = edit.ServiceProvider.GetRequiredService<IUnitOfWork>();
+            await using var transaction = update.StartExplicitTransaction();
+            await update.Request(CreateOrgRequest.New(added, "新增分部", OrgTypeEnum.Default));
+            Assert.Contains(added, update.Query<IUser>().Single(x => x.Id == member.Id).OrgCodes);
+            await update.SaveChanges();
+            var root = update.Query<Org>().Single(x => x.Id == parent.Id);
+            var error = Assert.Throws<BusinessException>(() => root.SetCode(code + "_new"));
+            Assert.Equal(GeexExceptionType.ValidationFailed.Value, error.ExceptionCode);
+            Assert.Contains(missingTenant ? nameof(UnscopedOrgRecord) : nameof(FixedOrgRecord), error.Message);
+            Assert.Contains(typeof(IOrgFilteredEntity), update.DbContext.DataFilters.Keys);
+            Assert.False(update.DbContext.Session.IsInTransaction);
+            await Assert.ThrowsAsync<InvalidOperationException>(() => update.SaveChanges());
+        }
+
+        using var read = RootService.CreateScope();
+        var source = read.ServiceProvider.GetRequiredService<IUnitOfWork>();
+        using var unfiltered = source.DbContext.DisableAllDataFilters();
+        Assert.Equal(code, source.Query<Org>().Single(x => x.Id == parent.Id).Code);
+        Assert.Equal(child, source.Query<Org>().Single(x => x.Id == descendant.Id).Code);
+        Assert.False(source.Query<Org>().Any(x => x.Code == added));
+        Assert.Equal(code, Assert.Single(source.Query<IUser>().Single(x => x.Id == member.Id).OrgCodes));
+        Assert.Equal(code, source.Query<FlowSubmitTestEntity>().Single(x => x.Id == business.Id).OrgCode);
+    }
+
+    [Theory]
+    [InlineData(null, false, false)]
+    [InlineData(null, true, false)]
+    [InlineData(null, true, true)]
+    [InlineData("root.renamed", false, false)]
+    public async Task Identity_discovers_org_references_and_preserves_member_access_after_move_or_recode(
+        string? renameTo, bool switchTenant, bool disableTenantFilter)
+    {
+        var tenant = "move_" + ObjectId.GenerateNewId();
+        const string oldCode = "root.a.child";
+        var newParentCode = renameTo ?? "root.b.a";
+        var newCode = newParentCode + ".child";
+        using var setup = RootService.CreateScope();
+        using var origin = setup.ServiceProvider.GetRequiredService<ICurrentTenant>().Change(tenant);
+        var work = setup.ServiceProvider.GetRequiredService<IUnitOfWork>();
+        foreach (var code in new[] { "root", "root.a", oldCode, "root.b" })
+            work.Attach(new Org(code, code));
+        var owner = work.Create(new CreateUserRequest { Username = tenant, Password = "Password123!", Organizations = [new(work.Query<Org>().Single(x => x.Code == oldCode).Id, oldCode)] });
+        var business = work.Attach(new FlowSubmitTestEntity { OrgCode = "root.a" });
+        var sibling = work.Attach(new FlowSubmitTestEntity { OrgCode = "root.ab" });
+        await work.SaveChanges();
+        var actor = (CurrentUser)setup.ServiceProvider.GetRequiredService<ICurrentUser>();
+        using var writer = actor.Change(owner.Id);
+        actor._claimsIdentity = new([new(GeexClaimType._Tenant, tenant), new(GeexClaimType._Org, oldCode)], "Test");
+        var template = work.Create(Definition(oldCode));
+        var shared = work.Create(Definition(null));
+        await work.SaveChanges();
+        var flow = await new ApprovalFlowMutation(work).CreateApprovalFlow(new CreateApprovalFlowRequest
+        {
+            RequestNo = Guid.NewGuid().ToString(), Name = tenant, TemplateId = template.Id, TemplateRevision = template.Revision,
+            Nodes = [new ApprovalFlowNodeData { Id = template.Nodes.Single().Id, Name = "Review" }]
+        });
+        await work.SaveChanges();
+        using var clientTenant = ScopedService.GetRequiredService<ICurrentTenant>().Change(tenant);
+        using var client = UserClient(tenant);
+        await AssertMemberAccess(oldCode);
+
+        using (var other = RootService.CreateScope())
+        using (other.ServiceProvider.GetRequiredService<ICurrentTenant>().Change(tenant + "2"))
+        {
+            var foreign = other.ServiceProvider.GetRequiredService<IUnitOfWork>();
+            foreign.Attach(new FlowSubmitTestEntity { OrgCode = "root.a" });
+            await foreign.SaveChanges();
+        }
+        using (var edit = RootService.CreateScope())
+        using (edit.ServiceProvider.GetRequiredService<ICurrentTenant>().Change(tenant))
+        {
+            var update = edit.ServiceProvider.GetRequiredService<IUnitOfWork>();
+            using var withoutTenantFilter = disableTenantFilter ? update.DbContext.DisableDataFilters(typeof(ITenantFilteredEntity)) : null;
+            Assert.False(update.Query<ApprovalFlowTemplate>().Any(x => x.Id == template.Id));
+            var parent = update.Query<Org>().InTenant(tenant).Single(x => x.Code == "root.a");
+            if (renameTo is null)
+                parent.MoveToParent("root.b");
+            else
+                parent.SetCode(renameTo);
+            using (update.DbContext.DisableDataFilters(typeof(IOrgFilteredEntity)))
+            {
+                Assert.Equal(newCode, update.Query<ApprovalFlowTemplate>().Single(x => x.Id == template.Id).OrgCode);
+                Assert.Equal(newCode, update.Query<ApprovalFlow>().Single(x => x.Id == flow.Id).OrgCode);
+            }
+            var ambient = edit.ServiceProvider.GetRequiredService<ICurrentTenant>();
+            using (switchTenant ? ambient.Change(tenant + "2") : null)
+            {
+                await update.SaveChanges();
+                Assert.Equal(switchTenant ? tenant + "2" : tenant, ambient.Code);
+            }
+            Assert.False(update.Query<FlowSubmitTestEntity>().Any(x => x.Id == business.Id));
+        }
+
+        await AssertMemberAccess(newCode);
+        using var read = RootService.CreateScope();
+        var source = read.ServiceProvider.GetRequiredService<IUnitOfWork>();
+        using var unfiltered = source.DbContext.DisableAllDataFilters();
+        var saved = source.Query<IUser>().Single(x => x.Id == owner.Id);
+        Assert.Equal(newCode, Assert.Single(saved.OrgCodes));
+        var savedFlow = source.Query<ApprovalFlow>().Single(x => x.Id == flow.Id);
+        Assert.Equal(ApprovalFlowStatus.Processing, savedFlow.Status);
+        Assert.Equal(newCode, savedFlow.OrgCode);
+        Assert.Equal(newCode, source.Query<ApprovalFlowTemplate>().Single(x => x.Id == template.Id).OrgCode);
+        Assert.Null(source.Query<ApprovalFlowTemplate>().Single(x => x.Id == shared.Id).OrgCode);
+        Assert.Equal(newParentCode, source.Query<FlowSubmitTestEntity>().Single(x => x.Id == business.Id).OrgCode);
+        Assert.Equal("root.ab", source.Query<FlowSubmitTestEntity>().Single(x => x.Id == sibling.Id).OrgCode);
+        Assert.Equal("root.a", source.Query<FlowSubmitTestEntity>().Single(x => x.TenantCode == tenant + "2").OrgCode);
+
+        async Task AssertMemberAccess(string code)
+        {
+            var result = await Execute(client, """
+                query($template: String!, $flow: String!) {
+                  approvalFlowTemplateById(id: $template) { id orgCode }
+                  approvalFlowById(id: $flow) { id orgCode }
+                }
+                """, new { template = template.Id, flow = flow.Id }, HttpStatusCode.OK);
+            Assert.Null(result["errors"]);
+            Assert.Equal(template.Id, result["data"]!["approvalFlowTemplateById"]?["id"]?.GetValue<string>());
+            Assert.Equal(flow.Id, result["data"]!["approvalFlowById"]?["id"]?.GetValue<string>());
+            Assert.Equal(code, result["data"]!["approvalFlowTemplateById"]?["orgCode"]?.GetValue<string>());
+            Assert.Equal(code, result["data"]!["approvalFlowById"]?["orgCode"]?.GetValue<string>());
+        }
+
+        CreateApprovalFlowTemplateRequest Definition(string? code) => new()
+        {
+            Name = tenant, Organization = code == null ? null : new(work.Query<Org>().Single(x => x.Code == code).Id, code), Description = "Review",
+            ApprovalFlowNodeTemplates = [new ApprovalFlowNodeTemplateData { Name = "Review", AuditUserId = owner.Id }]
+        };
+    }
+
     [Fact]
-    public async Task Cancel_mutation_is_rejected_by_the_public_schema()
+    public async Task Carbon_copy_records_the_approver_nickname_in_the_recipient_notification()
+    {
+        var setup = await CreateFlow();
+        using var actor = UserClient(setup.Approver);
+        var result = await Execute(actor, CopyNode, new { nodeId = setup.NodeId, userIds = new[] { setup.CreatorId },
+            revision = await ReadFlowRevision(actor, setup.FlowId) }, HttpStatusCode.OK);
+        Assert.Null(result["errors"]);
+        Assert.Equal(setup.NodeId, result["data"]!["carbonCopyApprovalFlowNode"]!["id"]!.GetValue<string>());
+
+        using var scope = RootService.CreateScope();
+        var work = scope.ServiceProvider.GetRequiredService<IUnitOfWork>();
+        using var visibility = work.DbContext.DisableAllDataFilters();
+        var flow = work.Query<ApprovalFlow>().Single(x => x.Id == setup.FlowId);
+        var approver = work.Query<IUser>().Single(x => x.Id == setup.ApproverId);
+        var notification = work.Query<Message>().Single(x => x.Title.Contains(flow.Name) && x.Title.Contains("抄送"));
+        Assert.Contains(setup.CreatorId, notification.ToUserIds);
+        Assert.Contains($"审批人 {approver.Nickname} 抄送了", notification.Title);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Retrying_the_first_reply_never_answers_a_later_question_for_the_same_user(bool legacy)
+    {
+        var setup = await CreateFlow();
+        using var reviewer = UserClient(setup.Approver);
+        using var recipient = UserClient(setup.Creator);
+        const string ask = """
+            mutation($node: String!, $user: String!, $message: String!, $revision: String!) {
+              consultApprovalFlowNode(nodeId: $node, userId: $user, message: $message, revision: $revision) { consultations { id message } }
+            }
+            """;
+        const string reply = """
+            mutation($node: String!, $consultation: String!, $message: String!) {
+              replyApprovalFlowNode(nodeId: $node, consultationId: $consultation, message: $message) { id }
+            }
+            """;
+        async Task<string> Ask(string message)
+        {
+            var response = await Execute(reviewer, ask, new { node = setup.NodeId, user = setup.CreatorId, message, revision = await ReadFlowRevision(reviewer, setup.FlowId) });
+            Assert.Null(response["errors"]);
+            return (string)response["data"]!["consultApprovalFlowNode"]!["consultations"]!.AsArray().Last()!["id"]!;
+        }
+
+        void AssertConsultationCount(int expected)
+        {
+            using var scope = RootService.CreateScope();
+            var work = scope.ServiceProvider.GetRequiredService<IUnitOfWork>();
+            using var visibility = work.DbContext.DisableAllDataFilters();
+            var flow = work.Query<ApprovalFlow>().Single(x => x.Id == setup.FlowId);
+            var messages = work.Query<Message>().Where(x => x.Title.Contains(flow.Name) && x.Title.Contains("向您发起了征询")).ToList();
+            Assert.Equal(expected, messages.Count);
+            Assert.All(messages, item => Assert.Contains(setup.CreatorId, item.ToUserIds));
+        }
+
+        var before = await ReadFlowRevision(reviewer, setup.FlowId);
+        var first = await Ask("C1");
+        if (legacy)
+        {
+            using var seed = RootService.CreateScope();
+            var rows = seed.ServiceProvider.GetRequiredService<IUnitOfWork>().DbContext.Collection<ApprovalFlowNode>();
+            await rows.UpdateOneAsync(x => x.Id == setup.NodeId, Builders<ApprovalFlowNode>.Update.Unset(x => x.Consultations));
+            var state = await Execute(recipient,
+                "query($id: String!) { approvalFlowById(id: $id) { activeNode { pendingConsultationId } } }",
+                new { id = setup.FlowId });
+            first = (string)state["data"]!["approvalFlowById"]!["activeNode"]!["pendingConsultationId"]!;
+            Assert.Equal(setup.NodeId, first);
+        }
+        var original = new { node = setup.NodeId, consultation = first, message = "Reply to C1" };
+        Assert.Null((await Execute(recipient, reply, original))["errors"]);
+        var acceptedRevision = await ReadFlowRevision(recipient, setup.FlowId);
+        Assert.Null((await Execute(recipient, reply, original))["errors"]);
+        Assert.Equal(acceptedRevision, await ReadFlowRevision(recipient, setup.FlowId));
+        var changedReply = await Execute(recipient, reply, new { node = setup.NodeId, consultation = first, message = "Changed" });
+        Assert.Equal("SelectionChanged", (string?)changedReply["errors"]![0]!["extensions"]!["reason"]);
+        var replay = await Execute(reviewer, ask, new { node = setup.NodeId, user = setup.CreatorId, message = "C1", revision = before });
+        Assert.Equal("Conflict", (string?)replay["errors"]![0]!["extensions"]!["code"]);
+        Assert.Equal(acceptedRevision, await ReadFlowRevision(reviewer, setup.FlowId));
+        AssertConsultationCount(1);
+        var second = await Ask("C1");
+        AssertConsultationCount(2);
+        Assert.NotEqual(first, second);
+        Assert.Null((await Execute(recipient, reply, original))["errors"]);
+
+        using var scope = RootService.CreateScope();
+        var work = scope.ServiceProvider.GetRequiredService<IUnitOfWork>();
+        using var visibility = work.DbContext.DisableAllDataFilters();
+        var node = work.Query<ApprovalFlowNode>().Single(x => x.Id == setup.NodeId);
+        if (legacy)
+            Assert.DoesNotContain(node.Consultations, x => x.Id == first);
+        else
+            Assert.Equal(original.message, node.Consultations.Single(x => x.Id == first).Reply);
+        var pending = node.Consultations.Single(x => x.Id == second);
+        Assert.Null(pending.Reply);
+        Assert.Null(pending.RepliedAt);
+        Assert.True(node.NodeStatus.HasFlag(ApprovalFlowNodeStatus.Consulting));
+        var answer = Assert.Single(node.ChatLogs, x => x.LogType == ApprovalFlowNodeLogType.ConsultChat);
+        Assert.Equal(setup.CreatorId, answer.FromUserId);
+        Assert.Equal(original.message, answer.Message);
+        var otherUser = await Execute(reviewer, reply, original);
+        Assert.Equal("SelectionChanged", (string?)otherUser["errors"]![0]!["extensions"]!["reason"]);
+
+        var changed = await Execute(recipient, reply, new { node = setup.NodeId, consultation = first, message = "Changed" });
+        Assert.Equal("SelectionChanged", (string?)changed["errors"]![0]!["extensions"]!["reason"]);
+        var detail = await Execute(recipient,
+            "query($id: String!) { approvalFlowById(id: $id) { activeNode { pendingConsultationId } } }",
+            new { id = setup.FlowId });
+        Assert.Equal(second, (string?)detail["data"]!["approvalFlowById"]!["activeNode"]!["pendingConsultationId"]);
+        Assert.Null((await Execute(recipient, reply,
+            new { node = setup.NodeId, consultation = second, message = "Reply to C2" }))["errors"]);
+    }
+
+    private const string ApproveNode = """
+        mutation($request: ApproveApprovalFlowNodeRequest!) {
+          approveApprovalFlowNode(request: $request) { id }
+        }
+        """;
+
+    private static async Task<string> ReadFlowRevision(HttpClient viewer, string flowId)
+    {
+        var detail = await Execute(viewer, "query($id: String!) { approvalFlowById(id: $id) { revision } }", new { id = flowId });
+        Assert.Null(detail["errors"]);
+        return detail["data"]!["approvalFlowById"]!["revision"]!.GetValue<string>();
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Stale_form_save_cannot_overwrite_a_newer_edit_or_append_a_log(bool nodeForm)
+    {
+        var setup = await CreateFlow(withDraft: true, withEditableField: true);
+        using var editor = UserClient(nodeForm ? setup.Approver : setup.Creator);
+        var revision = await ReadFlowRevision(editor, setup.FlowId);
+        var mutation = nodeForm
+            ? """mutation($id: String!, $revision: String!, $value: String!) { saveApprovalFlowNodeForm(nodeId: $id, revision: $revision, values: [{key: "reason", values: [$value]}]) { id } }"""
+            : """mutation($id: String!, $revision: String!, $value: String!) { saveApprovalFlowForm(id: $id, revision: $revision, values: [{key: "amount", values: [$value]}]) { id } }""";
+        object Input(string value) => new { id = nodeForm ? setup.NodeId : setup.FlowId, revision, value };
+        Assert.Null((await Execute(editor, mutation, Input("300")))["errors"]);
+        var latest = await ReadFlowRevision(editor, setup.FlowId);
+        Assert.NotEqual(revision, latest);
+        var rejected = await Execute(editor, mutation, Input("100"), HttpStatusCode.Conflict);
+        Assert.Equal("Conflict", Assert.Single(rejected["errors"]!.AsArray())!["extensions"]!["code"]!.GetValue<string>());
+        Assert.Equal(latest, await ReadFlowRevision(editor, setup.FlowId));
+
+        using var scope = RootService.CreateScope();
+        var db = scope.ServiceProvider.GetRequiredService<IUnitOfWork>().DbContext;
+        var values = nodeForm
+            ? (await db.Collection<ApprovalFlowNode>().Find(n => n.Id == setup.NodeId).SingleAsync()).FormValues
+            : (await db.Collection<ApprovalFlow>().Find(f => f.Id == setup.FlowId).SingleAsync()).FormValues;
+        Assert.Equal("300", Assert.Single(Assert.Single(values).Values));
+        Assert.Single(await db.Collection<ApprovalFlowNodeLog>()
+            .Find(l => l.ApprovalFlowNodeId == setup.NodeId && l.LogType == ApprovalFlowNodeLogType.Edit).ToListAsync());
+    }
+
+    [Theory]
+    [InlineData("form")]
+    [InlineData("copy")]
+    [InlineData("node")]
+    public async Task Approval_requires_another_review_after_the_flow_changes(string change)
+    {
+        var setup = await CreateFlow(withDraft: true, withEditableField: true);
+        using var creator = UserClient(setup.Creator);
+        using var approver = UserClient(setup.Approver);
+        var revision = await ReadFlowRevision(approver, setup.FlowId);
+        var update = change switch
+        {
+            "form" => await Execute(creator, """
+                mutation($id: String!, $revision: String!) { saveApprovalFlowForm(id: $id, revision: $revision, values: [{key: "amount", values: ["200"]}]) { id } }
+                """, new { id = setup.FlowId, revision }),
+            "copy" => await Execute(approver, CopyNode, new { nodeId = setup.NodeId, userIds = new[] { setup.CreatorId }, revision }),
+            "node" => await Execute(approver, """
+                mutation($node: String!, $revision: String!) { saveApprovalFlowNodeForm(nodeId: $node, revision: $revision, values: [{key: "reason", values: ["Edited"]}]) { id } }
+                """, new { node = setup.NodeId, revision }),
+            _ => throw new ArgumentOutOfRangeException(nameof(change))
+        };
+        Assert.Null(update["errors"]);
+        object Variables(string reviewed) => new { request = new { nodeId = setup.NodeId, revision = reviewed,
+            message = "OK", values = new[] { new { key = "reason", values = new[] { "Final" } } } } };
+        var rejected = await Execute(approver, ApproveNode, Variables(revision), HttpStatusCode.Conflict);
+        Assert.Null(rejected["data"]);
+        Assert.Equal("Conflict", Assert.Single(rejected["errors"]!.AsArray())!["extensions"]!["code"]!.GetValue<string>());
+
+        using var scope = RootService.CreateScope();
+        var db = scope.ServiceProvider.GetRequiredService<IUnitOfWork>().DbContext;
+        var flows = db.Collection<ApprovalFlow>();
+        var nodes = db.Collection<ApprovalFlowNode>();
+        var logs = db.Collection<ApprovalFlowNodeLog>();
+        var pending = await flows.Find(x => x.Id == setup.FlowId).SingleAsync();
+        Assert.Equal(ApprovalFlowStatus.Processing, pending.Status);
+        Assert.Equal(change == "form" ? "200" : "100", Assert.Single(Assert.Single(pending.FormValues).Values));
+        var node = await nodes.Find(x => x.Id == setup.NodeId).SingleAsync();
+        Assert.Equal(change == "node" ? "Edited" : "Draft", Assert.Single(Assert.Single(node.FormValues).Values));
+        if (change == "copy") Assert.Equal(setup.CreatorId, Assert.Single(node.CarbonCopyUserIds));
+        Assert.False(node.NodeStatus.HasFlag(ApprovalFlowNodeStatus.Approved));
+        Assert.False(await logs.Find(x => x.ApprovalFlowNodeId == setup.NodeId && x.LogType == ApprovalFlowNodeLogType.Approve).AnyAsync());
+
+        var reviewed = await ReadFlowRevision(approver, setup.FlowId);
+        Assert.NotEqual(revision, reviewed);
+        var accepted = await Execute(approver, ApproveNode, Variables(reviewed));
+        Assert.Null(accepted["errors"]);
+        Assert.Equal(ApprovalFlowStatus.Finished, (await flows.Find(x => x.Id == setup.FlowId).SingleAsync()).Status);
+        var completed = await nodes.Find(x => x.Id == setup.NodeId).SingleAsync();
+        Assert.Equal("Final", Assert.Single(Assert.Single(completed.FormValues).Values));
+        Assert.Single(await logs.Find(x => x.ApprovalFlowNodeId == setup.NodeId && x.LogType == ApprovalFlowNodeLogType.Approve).ToListAsync());
+    }
+
+    [Fact]
+    public async Task Approval_without_a_flow_revision_is_rejected_before_the_node_changes()
+    {
+        var setup = await CreateFlow();
+        using var approver = UserClient(setup.Approver);
+        var revision = await ReadFlowRevision(approver, setup.FlowId);
+        var body = await Execute(approver, ApproveNode, new { request = new { nodeId = setup.NodeId, message = "OK" } });
+        Assert.Equal("revision", body["errors"]![0]!["path"]![1]!.GetValue<string>());
+        Assert.Equal(revision, await ReadFlowRevision(approver, setup.FlowId));
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Approval_commits_the_final_form_once_without_an_extra_draft_log(bool replace)
+    {
+        var setup = await CreateFlow(withDraft: true);
+        using var actor = UserClient(setup.Approver);
+        var revision = await ReadFlowRevision(actor, setup.FlowId);
+        object request = replace
+            ? new { nodeId = setup.NodeId, revision, message = "OK", values = new[] { new { key = "reason", values = new[] { "Final" } } } }
+            : new { nodeId = setup.NodeId, revision, message = "OK" };
+        var body = await Execute(actor, ApproveNode, new { request });
+        Assert.Null(body["errors"]);
+        Assert.Equal(setup.NodeId, body["data"]!["approveApprovalFlowNode"]!["id"]!.GetValue<string>());
+
+        using var scope = RootService.CreateScope();
+        var work = scope.ServiceProvider.GetRequiredService<IUnitOfWork>();
+        using var filters = work.DbContext.DisableAllDataFilters();
+        var node = work.Query<ApprovalFlowNode>().Single(x => x.Id == setup.NodeId);
+        Assert.Equal(replace ? "Final" : "Draft", Assert.Single(Assert.Single(node.FormValues).Values));
+        Assert.True(node.NodeStatus.HasFlag(ApprovalFlowNodeStatus.Approved));
+        Assert.Equal(ApprovalFlowStatus.Finished, node.ApprovalFlow.Value.Status);
+        Assert.Single(node.ChatLogs.Where(log => log.LogType == ApprovalFlowNodeLogType.Approve));
+        Assert.Empty(node.ChatLogs.Where(log => log.LogType == ApprovalFlowNodeLogType.Edit));
+    }
+
+    [Theory]
+    [InlineData("null", false, "节点表单不能为 null, 清空请传 [].")]
+    [InlineData("[]", false, "请填写 Reason.")]
+    [InlineData("[{\"key\":\"reason\",\"values\":[\"Final\"]}]", true, "不满足审批条件.")]
+    public async Task Failed_approval_preserves_the_draft_revisions_and_logs(string values, bool rejectAtFinish, string message)
+    {
+        var setup = await CreateFlow(associated: rejectAtFinish, withDraft: true);
+        using var scope = RootService.CreateScope();
+        var db = scope.ServiceProvider.GetRequiredService<IUnitOfWork>().DbContext;
+        var nodes = db.Collection<ApprovalFlowNode>();
+        var flows = db.Collection<ApprovalFlow>();
+        var beforeNode = await nodes.Find(x => x.Id == setup.NodeId).SingleAsync();
+        var beforeFlow = await flows.Find(x => x.Id == setup.FlowId).SingleAsync();
+        if (rejectAtFinish)
+        {
+            // 关联对象已撤回, 终审回调应在流程已申请状态变更后拒绝审批.
+            var withdrawn = await db.Collection<LifecycleApprovalEntity>().UpdateOneAsync(x => x.Id == setup.EntityId,
+                Builders<LifecycleApprovalEntity>.Update.Set(x => x.ApproveStatus, ApproveStatus.Default));
+            Assert.Equal(1, withdrawn.ModifiedCount);
+        }
+
+        using var actor = UserClient(setup.Approver);
+        var body = await Execute(actor, ApproveNode, new { request = new { nodeId = setup.NodeId, revision = beforeFlow.Revision, message = "OK", values = JsonNode.Parse(values) } });
+        var error = Assert.Single(body["errors"]!.AsArray());
+        Assert.Equal(Geex.Validation.ValidateRule.ValidationErrorCode, error!["extensions"]!["code"]!.GetValue<string>());
+        Assert.Equal(message, error["message"]!.GetValue<string>());
+
+        var node = await nodes.Find(x => x.Id == setup.NodeId).SingleAsync();
+        var flow = await flows.Find(x => x.Id == setup.FlowId).SingleAsync();
+        Assert.Equal(beforeNode.Revision, node.Revision);
+        Assert.Equal(beforeFlow.Revision, flow.Revision);
+        Assert.Equal("Draft", Assert.Single(Assert.Single(node.FormValues).Values));
+        Assert.Equal(beforeNode.NodeStatus, node.NodeStatus);
+        Assert.Equal(ApprovalFlowStatus.Processing, flow.Status);
+        Assert.False(await db.Collection<ApprovalFlowNodeLog>().Find(x => x.ApprovalFlowNodeId == setup.NodeId &&
+            (x.LogType == ApprovalFlowNodeLogType.Approve || x.LogType == ApprovalFlowNodeLogType.Edit)).AnyAsync());
+    }
+
+    private const string EditFlow = "mutation($request: EditApprovalFlowRequest!) { editApprovalFlow(request: $request) { id } }";
+
+    private static object EditFlowVariables(Setup setup, string? revision)
+    {
+        var request = new Dictionary<string, object>
+        {
+            ["id"] = setup.FlowId, ["name"] = "Renamed", ["description"] = "",
+            ["nodes"] = new[] { new { id = setup.NodeId, index = 0, name = "Review",
+                auditUserId = setup.ApproverId, carbonCopyUserIds = Array.Empty<string>() } },
+        };
+        if (revision != null) request["revision"] = revision;
+        return new { request };
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Flow_edit_cannot_overwrite_a_later_carbon_copy(bool supplyRevision)
+    {
+        var setup = await CreateFlow();
+        using var creator = UserClient(setup.Creator);
+        using var approver = UserClient(setup.Approver);
+        using var scope = RootService.CreateScope();
+        var db = scope.ServiceProvider.GetRequiredService<IUnitOfWork>().DbContext;
+        var before = await db.Collection<ApprovalFlow>().Find(x => x.Id == setup.FlowId).SingleAsync();
+        var edit = EditFlowVariables(setup, supplyRevision ? before.Revision : null);
+        var copied = await Execute(approver, CopyNode,
+            new { nodeId = setup.NodeId, userIds = new[] { setup.CreatorId }, revision = before.Revision });
+        Assert.Null(copied["errors"]);
+
+        var rejected = await Execute(creator, EditFlow, edit, supplyRevision ? HttpStatusCode.Conflict : null);
+        Assert.NotNull(rejected["errors"]);
+        if (supplyRevision)
+            Assert.Equal("Conflict", rejected["errors"]![0]!["extensions"]!["code"]!.GetValue<string>());
+        else
+            Assert.Equal("revision", rejected["errors"]![0]!["path"]![1]!.GetValue<string>());
+        var persisted = await db.Collection<ApprovalFlow>().Find(x => x.Id == setup.FlowId).SingleAsync();
+        Assert.Equal(before.Name, persisted.Name);
+        Assert.NotEqual(before.Revision, persisted.Revision);
+        var node = await db.Collection<ApprovalFlowNode>().Find(x => x.Id == setup.NodeId).SingleAsync();
+        Assert.Equal(setup.CreatorId, Assert.Single(node.CarbonCopyUserIds));
+    }
+
+    [Theory]
+    [InlineData("current")]
+    [InlineData("absent")]
+    [InlineData("null")]
+    [InlineData("empty")]
+    public async Task Flow_edit_accepts_the_detail_revision_and_invalidates_it_after_commit(string storedVersion)
+    {
+        var setup = await CreateFlow();
+        using var creator = UserClient(setup.Creator);
+        using var scope = RootService.CreateScope();
+        var flows = scope.ServiceProvider.GetRequiredService<IUnitOfWork>().DbContext.Collection<ApprovalFlow>();
+        var update = Builders<ApprovalFlow>.Update;
+        if (storedVersion != "current")
+        {
+            var changed = await flows.UpdateOneAsync(x => x.Id == setup.FlowId, storedVersion switch
+            {
+                "absent" => update.Unset(x => x.Revision),
+                "null" => update.Set(x => x.Revision, null!),
+                "empty" => update.Set(x => x.Revision, ""),
+                _ => throw new ArgumentOutOfRangeException(nameof(storedVersion))
+            });
+            Assert.Equal(1, changed.ModifiedCount);
+        }
+        var detail = await Execute(creator, $"query {{ approvalFlowById(id: \"{setup.FlowId}\") {{ revision }} }}");
+        Assert.Null(detail["errors"]);
+        var revision = detail["data"]!["approvalFlowById"]!["revision"]!.GetValue<string>();
+        Assert.Equal(storedVersion != "current", revision.Length == 0);
+        var edit = EditFlowVariables(setup, revision);
+        var saved = await Execute(creator, EditFlow, edit);
+        Assert.Null(saved["errors"]);
+        Assert.Equal(setup.FlowId, saved["data"]!["editApprovalFlow"]!["id"]!.GetValue<string>());
+        var persisted = await flows.Find(x => x.Id == setup.FlowId).SingleAsync();
+        Assert.Equal("Renamed", persisted.Name);
+        Assert.NotEqual(revision, persisted.Revision);
+        var replay = await Execute(creator, EditFlow, edit, HttpStatusCode.Conflict);
+        Assert.Equal("Conflict", replay["errors"]![0]!["extensions"]!["code"]!.GetValue<string>());
+    }
+
+    [Theory]
+    [InlineData("cancelApprovalFlow", "id")]
+    [InlineData("markNodeAsViewed", "nodeId")]
+    public async Task Removed_mutations_are_rejected_by_the_public_schema(string operation, string key)
     {
         var response = await Execute(SuperAdminClient,
-            "mutation { cancelApprovalFlow(id: \"000000000000000000000099\") }");
+            $"mutation {{ {operation}({key}: \"000000000000000000000099\") }}");
         Assert.NotNull(response["errors"]);
-        Assert.Contains("cancelApprovalFlow", response["errors"]!.ToJsonString());
+        Assert.Contains(operation, response["errors"]!.ToJsonString());
         Assert.Null(response["data"]);
     }
 
@@ -102,11 +706,14 @@ public sealed class ApprovalFlowLifecycleTests(ApprovalFlowLifecycleFactory fact
     {
         var setup = await CreateFlow();
         var user = creator ? setup.Creator : await CreateUser();
+        using var reviewer = UserClient(setup.Approver);
+        var revision = await ReadFlowRevision(reviewer, setup.FlowId);
         var response = await Execute(UserClient(user),
-            $"mutation {{ closeApprovalFlow(nodeId: \"{setup.NodeId}\") }}");
+            $"mutation {{ closeApprovalFlow(nodeId: \"{setup.NodeId}\", revision: \"{revision}\") }}");
         Assert.NotNull(response["errors"]);
         Assert.Contains(response["errors"]!.AsArray(), error =>
-            error!["extensions"]?["message"]?.GetValue<string>() == "仅当前激活节点的审批人可关闭流程.");
+            error!["message"]?.GetValue<string>() == "仅当前激活节点的审批人可关闭流程." &&
+            error["extensions"]?["code"]?.GetValue<string>() == Geex.Validation.ValidateRule.ValidationErrorCode);
         using var scope = RootService.CreateScope();
         var work = scope.ServiceProvider.GetRequiredService<IUnitOfWork>();
         using var filters = work.DbContext.DisableAllDataFilters();
@@ -124,7 +731,7 @@ public sealed class ApprovalFlowLifecycleTests(ApprovalFlowLifecycleFactory fact
     {
         var setup = await CreateFlow(creatorIsApprover, consulting);
         var client = UserClient(setup.Approver);
-        var operation = $"mutation {{ closeApprovalFlow(nodeId: \"{setup.NodeId}\") }}";
+        var operation = $"mutation {{ closeApprovalFlow(nodeId: \"{setup.NodeId}\", revision: \"{await ReadFlowRevision(client, setup.FlowId)}\") }}";
         var response = await Execute(client, operation);
         Assert.Null(response["errors"]);
         Assert.True(response["data"]!["closeApprovalFlow"]!.GetValue<bool>());
@@ -157,8 +764,9 @@ public sealed class ApprovalFlowLifecycleTests(ApprovalFlowLifecycleFactory fact
     public async Task Closing_unsubmits_the_entity_and_replacement_preserves_the_closed_result()
     {
         var setup = await CreateFlow(associated: true);
-        var closed = await Execute(UserClient(setup.Approver),
-            $"mutation {{ closeApprovalFlow(nodeId: \"{setup.NodeId}\") }}");
+        using var client = UserClient(setup.Approver);
+        var closed = await Execute(client,
+            $"mutation {{ closeApprovalFlow(nodeId: \"{setup.NodeId}\", revision: \"{await ReadFlowRevision(client, setup.FlowId)}\") }}");
         Assert.Null(closed["errors"]);
         DateTimeOffset? archived;
         using (var scope = RootService.CreateScope())
@@ -183,6 +791,9 @@ public sealed class ApprovalFlowLifecycleTests(ApprovalFlowLifecycleFactory fact
         using var visibility = persisted.DbContext.DisableAllDataFilters();
         var previous = persisted.Query<ApprovalFlow>().Single(x => x.Id == setup.FlowId);
         Assert.Equal(ApprovalFlowStatus.Closed, previous.Status);
+        Assert.Equal(ApproveStatus.Default, previous.AssociatedEntitySummary!.ApproveStatus);
+        Assert.Equal(ApproveStatus.Submitted, persisted.Query<ApprovalFlow>()
+            .Single(x => x.Id == replacementId).AssociatedEntitySummary!.ApproveStatus);
         Assert.Equal(archived, previous.ArchivedAt);
         Assert.Equal(replacementId, previous.ReplacedByFlowId);
         Assert.Equal(replacementId, new ApprovalFlowQuery(persisted)
@@ -279,7 +890,7 @@ public sealed class ApprovalFlowLifecycleTests(ApprovalFlowLifecycleFactory fact
             }
             await nodes.UpdateOneAsync(x => x.Id == setup.NodeId, Builders<ApprovalFlowNode>.Update.Set(x => x.Revision, winningRevision));
         });
-        var body = await Execute(actor, $"mutation {{ markNodeAsViewed(nodeId: \"{setup.NodeId}\") }}", expectedStatus: HttpStatusCode.Conflict);
+        var body = await Execute(actor, $"mutation {{ markApprovalFlowNodeViewed(nodeId: \"{setup.NodeId}\") }}", expectedStatus: HttpStatusCode.Conflict);
         Assert.Null(body["data"]);
         var error = Assert.Single(body["errors"]!.AsArray());
         Assert.Equal("Conflict", error!["extensions"]!["code"]!.GetValue<string>());
@@ -390,8 +1001,8 @@ public sealed class ApprovalFlowLifecycleTests(ApprovalFlowLifecycleFactory fact
         void SaveForm()
         {
             List<ApprovalFormValue> values = [new() { Key = "reason", Values = ["Reviewed"] }];
-            if (nodeForm) node.SaveForm(values);
-            else flow.SaveForm(values);
+            if (nodeForm) node.SaveForm(flow.Revision, values);
+            else flow.SaveForm(flow.Revision, values);
         }
 
         SaveForm();
@@ -458,7 +1069,7 @@ public sealed class ApprovalFlowLifecycleTests(ApprovalFlowLifecycleFactory fact
         var flow = work.Query<ApprovalFlow>().Single(x => x.Id == setup.FlowId);
         var original = flow.Revision;
         using var client = UserClient(setup.Approver);
-        var result = await Execute(client, $"mutation {{ markNodeAsViewed(nodeId: \"{setup.NodeId}\") }}");
+        var result = await Execute(client, $"mutation {{ markApprovalFlowNodeViewed(nodeId: \"{setup.NodeId}\") }}");
         Assert.Null(result["errors"]);
         flow.Description = "stale edit";
         var conflict = await Assert.ThrowsAsync<RevisionConflictException>(() => work.SaveChanges());
@@ -535,16 +1146,17 @@ public sealed class ApprovalFlowLifecycleTests(ApprovalFlowLifecycleFactory fact
         var username = "flow_" + ObjectId.GenerateNewId();
         using var scope = RootService.CreateScope();
         var work = scope.ServiceProvider.GetRequiredService<IUnitOfWork>();
-        await work.Request(new CreateUserRequest
+        work.Create(new CreateUserRequest
         {
             Username = username, Password = "Approval-test-123!", Nickname = username,
-            IsEnable = true, RoleIds = [], OrgCodes = [],
+            IsEnable = true, RoleIds = [], Organizations = [],
         });
         await work.SaveChanges();
         return username;
     }
 
-    private async Task<Setup> CreateFlow(bool creatorIsApprover = false, bool consulting = false, bool associated = false)
+    private async Task<Setup> CreateFlow(bool creatorIsApprover = false, bool consulting = false, bool associated = false,
+        bool withDraft = false, bool withEditableField = false, int nodeCount = 1)
     {
         var creator = await CreateUser();
         var approver = creatorIsApprover ? creator : await CreateUser();
@@ -557,11 +1169,25 @@ public sealed class ApprovalFlowLifecycleTests(ApprovalFlowLifecycleFactory fact
         var entity = associated ? work.Attach(new LifecycleApprovalEntity()) : null;
         var flow = await new ApprovalFlowMutation(work).CreateApprovalFlow(new CreateApprovalFlowRequest
         {
+            RequestNo = associated ? null : Guid.NewGuid().ToString(),
             Name = "Lifecycle " + ObjectId.GenerateNewId(),
             AssociatedEntityId = entity?.Id,
             AssociatedEntityType = associated ? LifecycleAssociatedEntityType.Lifecycle : null,
-            Nodes = [new ApprovalFlowNodeData { Name = "Review", AuditUserId = approverId }],
+            Nodes = Enumerable.Range(0, nodeCount).Select(i => new ApprovalFlowNodeData
+            {
+                Name = i == 0 ? "Review" : $"Review {i + 1}", AuditUserId = i == 0 ? approverId : creatorId
+            }).ToList(),
         });
+        if (withEditableField)
+        {
+            flow.FormFields = [new ApprovalFlowFormField { Key = "amount", Name = "Amount", AllowEdit = true }];
+            flow.FormValues = [new ApprovalFormValue { Key = "amount", Values = ["100"] }];
+        }
+        if (withDraft)
+        {
+            flow.ActiveNode!.FormFields = [new ApprovalFormField { Key = "reason", Name = "Reason", Required = true }];
+            flow.ActiveNode.FormValues = [new ApprovalFormValue { Key = "reason", Values = ["Draft"] }];
+        }
         if (consulting) flow.ActiveNode!.NodeStatus |= ApprovalFlowNodeStatus.Consulting;
         await work.SaveChanges();
         return new Setup(flow.Id, flow.ActiveNode!.Id, creator, creatorId, approver, approverId, entity?.Id);
@@ -590,6 +1216,7 @@ public sealed class ApprovalFlowLifecycleTests(ApprovalFlowLifecycleFactory fact
 
 public class LifecycleApprovalEntity : Entity<LifecycleApprovalEntity>, IApproveEntity
 {
+    internal Action<ApprovalFlowStatus>? ObserveTransition { get; set; }
     public ApproveStatus ApproveStatus { get; set; }
     public string? ApproveRemark { get; set; }
     public bool Submittable => ApproveStatus == ApproveStatus.Default;
@@ -598,4 +1225,13 @@ public class LifecycleApprovalEntity : Entity<LifecycleApprovalEntity>, IApprove
 public class LifecycleAssociatedEntityType(string value, Type type) : ApprovalFlowAssociatedEntityType(value, type)
 {
     public static LifecycleAssociatedEntityType Lifecycle { get; } = new("Lifecycle", typeof(LifecycleApprovalEntity));
+
+    protected override Task OnApprove(IApproveEntity entity) => Observe(entity, ApprovalFlowStatus.Finished);
+    protected override Task OnClose(IApproveEntity entity) => Observe(entity, ApprovalFlowStatus.Closed);
+
+    private static Task Observe(IApproveEntity entity, ApprovalFlowStatus status)
+    {
+        ((LifecycleApprovalEntity)entity).ObserveTransition?.Invoke(status);
+        return Task.CompletedTask;
+    }
 }

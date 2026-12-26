@@ -5,7 +5,7 @@ import { FormsModule } from "@angular/forms";
 import { ControlUIWidget, getData, SFSchemaEnum, SFUISchemaItem, SFValue, toBool } from "@delon/form";
 import { DelonFormModule } from "@delon/form";
 import { SFTreeSelectWidgetSchema } from "@delon/form/widgets/tree-select";
-import { ArrayService, deepCopy } from "@delon/util";
+import { ArrayService } from "@delon/util";
 import { NzFormatEmitEvent, NzTreeNode } from "ng-zorro-antd/core/tree";
 import { NzTreeSelectComponent } from "ng-zorro-antd/tree-select";
 import { NzTreeSelectModule } from "ng-zorro-antd/tree-select";
@@ -13,11 +13,11 @@ import { NzTreeSelectModule } from "ng-zorro-antd/tree-select";
 import { geex } from "@geexcode/geex-angular";
 import { OrgTypeEnum, type Org, type User } from "@geexcode/geex-extensions-identity";
 import { GEEX_ORG_OWNERSHIP_FILTER } from "@geexcode/geex-extensions-identity";
-import { GEEX_SUPER_ADMIN_USER_ID } from "@geexcode/geex-angular";
 
 export type OrgTreeSelectWidgetSchema = SFTreeSelectWidgetSchema &
   SFUISchemaItem & {
     filter?: (x: Org) => boolean;
+    options?: () => Org[];
     orgType?: OrgTypeEnum[];
   };
 
@@ -68,8 +68,8 @@ export type OrgTreeSelectWidgetSchema = SFTreeSelectWidgetSchema &
 export class OrgTreeSelectWidget extends ControlUIWidget<OrgTreeSelectWidgetSchema> implements OnInit {
   constructor(injector: Injector) {
     super();
-    this.orgs$ = geex.identity.orgs as unknown as Signal<Org[]>;
-    this.userData$ = geex.authentication.user as unknown as Signal<User>;
+    this.orgs$ = geex.identity.orgs;
+    this.userData$ = geex.authentication.user;
   }
 
   static readonly KEY = "org-tree-select";
@@ -77,7 +77,7 @@ export class OrgTreeSelectWidget extends ControlUIWidget<OrgTreeSelectWidgetSche
   nodes: SFSchemaEnum[] = [];
   asyncData = false;
   orgs$: Signal<Org[]>;
-  userData$: Signal<User>;
+  userData$: Signal<User | null>;
 
   @ViewChild(NzTreeSelectComponent)
   nzTreeSelect!: NzTreeSelectComponent;
@@ -108,18 +108,11 @@ export class OrgTreeSelectWidget extends ControlUIWidget<OrgTreeSelectWidgetSche
     };
     this.asyncData = typeof ui.expandChange === "function";
     ui.orgType ??= [OrgTypeEnum.Default];
-    const [orgs, userData] = [this.orgs$(), this.userData$()];
-    const ownershipFilter = this.injector.get(GEEX_ORG_OWNERSHIP_FILTER);
-    const superAdminId = this.injector.get(GEEX_SUPER_ADMIN_USER_ID);
+    const [orgs, userData] = [ui.options?.() ?? this.orgs$(), this.userData$()];
     const arrSrv = this.injector.get(ArrayService);
-    let allOwnedOrgs: Org[];
-    if (userData.id === superAdminId) {
-      allOwnedOrgs = deepCopy(orgs);
-    } else if (this.ui.filter == undefined) {
-      allOwnedOrgs = ownershipFilter(orgs, userData);
-    } else {
-      allOwnedOrgs = orgs.where(x => x != null && this.ui.filter!(x));
-    }
+    const allOwnedOrgs = this.ui.filter
+      ? orgs.filter(this.ui.filter)
+      : this.injector.get(GEEX_ORG_OWNERSHIP_FILTER)(orgs, userData);
 
     const data = allOwnedOrgs
       .orderBy(x => x.code)
@@ -136,15 +129,16 @@ export class OrgTreeSelectWidget extends ControlUIWidget<OrgTreeSelectWidgetSche
       titleMapName: "name",
     });
 
-    this.schema.enum = this.nodes = treeNodes;
+    // Tree nodes are display options. An empty JSON Schema enum invalidates the entire form.
+    this.nodes = treeNodes;
     if (this.schema.default == undefined && (this.value == undefined || this.value == null || this.value == "")) {
       if (this.ui.multiple) {
-        const value = this.schema.enum
+        const value = this.nodes
           .flatMapDeep((x) => ((x as SFSchemaEnum).children ?? []) as SFSchemaEnum[])
           .map((x: SFSchemaEnum) => x.key);
         this.schema.default = value;
       } else {
-        const value = this.schema.enum
+        const value = this.nodes
           .flatMapDeep((x) => ((x as SFSchemaEnum).children ?? []) as SFSchemaEnum[])
           .map((x: SFSchemaEnum) => x.key)
           .firstOrDefault();
@@ -154,7 +148,7 @@ export class OrgTreeSelectWidget extends ControlUIWidget<OrgTreeSelectWidgetSche
   }
 
   override reset(value: SFValue): void {
-    getData(this.schema, this.ui, value).subscribe(list => {
+    getData({ ...this.schema, enum: this.nodes }, this.ui, value).subscribe(list => {
       this.nodes = list;
       this.setValue(value);
     });

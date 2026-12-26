@@ -1,5 +1,8 @@
-﻿using System;
+using System;
 using System.Linq;
+using System.Text.Json;
+using Geex.Storage;
+using Microsoft.Extensions.Hosting;
 using Elastic.Apm;
 using Elastic.Apm.Api;
 using Geex.Extensions.Logging.Extensions;
@@ -21,6 +24,7 @@ namespace Geex.Extensions.Logging.DiagnosticListeners
         private readonly string _env;
         private readonly ISpan? _span;
         private bool _disposed;
+        private readonly OperationDiagnostics? _diagnostics;
 
         public GeexTracingOperationScope(IRequestContext context,
             ILogger<GeexTracingDiagnosticEventListener> logger,
@@ -33,7 +37,9 @@ namespace Geex.Extensions.Logging.DiagnosticListeners
             this._startTime = startTime;
             this._builder = builder;
             this._timestampProvider = timestampProvider;
-            this._env = context.Services.GetService<IWebHostEnvironment>()?.EnvironmentName ?? "[unknown]";
+            var host = context.Services.GetService<IWebHostEnvironment>();
+            this._env = host?.EnvironmentName ?? "[unknown]";
+            if (host?.IsDevelopment() == true) _diagnostics = new OperationDiagnostics();
             if (Agent.IsConfigured)
             {
                 context.ContextData["ApmTransaction"] = Agent.Tracer.CurrentTransaction;
@@ -48,7 +54,14 @@ namespace Geex.Extensions.Logging.DiagnosticListeners
             if (this._disposed)
                 return;
             var operationType = this._context.Operation?.Type.ToString();
-            var operationName = this._context.Request.OperationName ?? "[anonymous]";
+            var operationName = this._context.Operation?.Definition.Name?.Value ?? "[anonymous]";
+            if (_diagnostics != null)
+            {
+                _diagnostics.Dispose();
+                var errors = this._context.Result is IQueryResult { Errors.Count: > 0 };
+                var snapshot = _diagnostics.Snapshot(operationName, operationType ?? "unknown", errors);
+                _logger.LogInformation(new EventId(3101, "Geex.Data"), "Geex.Data {Diagnostics}", JsonSerializer.Serialize(snapshot));
+            }
             var traceInfo = new GqlTraceInfo(
                 _env,
                 this._context.Request.QueryId,

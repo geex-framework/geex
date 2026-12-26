@@ -1,4 +1,5 @@
-import { Component, OnInit, ViewEncapsulation } from "@angular/core";
+import { Component, computed, DestroyRef, inject, OnInit, ViewEncapsulation } from "@angular/core";
+import { takeUntilDestroyed } from "@angular/core/rxjs-interop";
 import { ControlUIWidget, SFSchemaEnum, SFValue, getData, SFSchemaEnumType, SFUISchemaItem } from "@delon/form";
 import { Apollo } from "apollo-angular";
 import type { NzSafeAny } from "ng-zorro-antd/core/types";
@@ -6,26 +7,25 @@ import { TransferCanMove, TransferChange, TransferItem, TransferSearchChange, Tr
 import { Observable, of } from "rxjs";
 import { map } from "rxjs/operators";
 
-import { rolesCache as RolesCacheGql } from "../graphql/role.operations.gql";
-import {
-  rolesCacheResult as RolesCacheQuery,
-  rolesCacheVariables as RolesCacheQueryVariables,
-} from "../graphql/role.operations.gql";
+import { type RoleMinimal, rolesCache as RolesCacheGql } from "../graphql/role.operations.gql";
 import { SFTransferWidgetSchema } from "@delon/form/widgets/transfer";
 import { GEEX_I18N } from "@geexcode/geex-angular";
 
-export type RoleTransferWidgetSchema = SFTransferWidgetSchema & SFUISchemaItem;
+export type RoleTransferWidgetSchema = SFTransferWidgetSchema & SFUISchemaItem & {
+  filter?: (role: RoleMinimal) => boolean;
+};
 
 @Component({
   selector: "sf-role-transfer",
   template: `<sf-item-wrap [id]="id" [schema]="schema" [ui]="ui" [showError]="showError" [error]="error" [showTitle]="schema.title">
     <nz-transfer
       [nzDataSource]="$any(list)"
-      [nzTitles]="ui.titles"
+      [nzDisabled]="disabled"
+      [nzTitles]="ui.titles ?? defaultTitles()"
       [nzOperations]="ui.operations"
       [nzListStyle]="ui.listStyle!"
-      [nzItemUnit]="ui.itemUnit"
-      [nzItemsUnit]="ui.itemsUnit"
+      [nzItemUnit]="ui.itemUnit ?? I18N.Common.transfer.itemUnit"
+      [nzItemsUnit]="ui.itemsUnit ?? I18N.Common.transfer.itemUnit"
       [nzShowSearch]="ui.showSearch"
       [nzFilterOption]="ui.filterOption"
       [nzSearchPlaceholder]="ui.searchPlaceholder"
@@ -44,29 +44,31 @@ export type RoleTransferWidgetSchema = SFTransferWidgetSchema & SFUISchemaItem;
 export class RoleTransferWidget extends ControlUIWidget<RoleTransferWidgetSchema> implements OnInit {
   /* 用于注册小部件 KEY 值 */
   static readonly KEY = "role-transfer";
+  readonly I18N = inject(GEEX_I18N);
+  readonly defaultTitles = computed(() => [this.I18N.Common.transfer.notOwned, this.I18N.Common.transfer.owned]);
+  private readonly lifetime = inject(DestroyRef);
   list: SFSchemaEnum[] = [];
   private _data: SFSchemaEnum[] = [];
 
   async ngOnInit() {
-    const { titles, operations, itemUnit, itemsUnit, showSearch } = this.ui;
-    const i18n = this.injector.get(GEEX_I18N);
+    const { operations, showSearch, filter } = this.ui;
     this.ui = {
-      titles: titles || [i18n.Common.transfer.notOwned, i18n.Common.transfer.owned],
+      ...this.ui,
       operations: operations || ["", ""],
-      itemUnit: itemUnit || i18n.Common.transfer.itemUnit,
-      itemsUnit: itemsUnit || i18n.Common.transfer.itemUnit,
-      showSearch: showSearch || true,
+      showSearch: showSearch ?? true,
       asyncData: () => {
         return this.injector
           .get(Apollo)
-          .query<RolesCacheQuery, RolesCacheQueryVariables>({
+          .query({
             query: RolesCacheGql,
+            fetchPolicy: "no-cache",
             variables: {},
           })
           .pipe(
             map(x =>
               (x.data.rolesCache ?? [])
                 .filter((y): y is NonNullable<typeof y> => y != null)
+                .filter(role => !filter || filter(role))
                 .map(y => ({ title: y.name, value: y.id }) as SFSchemaEnumType),
             ),
           );
@@ -75,7 +77,7 @@ export class RoleTransferWidget extends ControlUIWidget<RoleTransferWidgetSchema
   }
 
   override reset(value: SFValue): void {
-    getData(this.schema, this.ui, null).subscribe(list => {
+    getData(this.schema, this.ui, null).pipe(takeUntilDestroyed(this.lifetime)).subscribe(list => {
       let formData = value;
       if (!Array.isArray(formData)) {
         formData = [formData];
@@ -87,7 +89,6 @@ export class RoleTransferWidget extends ControlUIWidget<RoleTransferWidgetSchema
       });
       this.list = list;
       this._data = list.filter(w => w.direction === "right");
-      this.notify();
       this.detectChanges();
     });
   }
@@ -104,6 +105,7 @@ export class RoleTransferWidget extends ControlUIWidget<RoleTransferWidgetSchema
   };
 
   _change(options: TransferChange): void {
+    if (this.disabled) return;
     if (options.to === "right") {
       this._data = this._data.concat(...options.list);
     } else {
@@ -123,4 +125,3 @@ export class RoleTransferWidget extends ControlUIWidget<RoleTransferWidgetSchema
     this.detectChanges();
   }
 }
-

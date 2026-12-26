@@ -5,7 +5,7 @@ namespace Geex.Analyzer.TestCode.PermissionTests
     // 测试用例：构造函数中的权限字符串验证
     public class ConstructorPermissionsTest : AppPermission<ConstructorPermissionsTest>
     {
-        // 应该报告 GEEX004
+        // 应该报告 GEEX009
         public ConstructorPermissionsTest() : base("invalid_permission")
         {
         }

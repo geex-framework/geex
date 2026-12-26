@@ -1,0 +1,8 @@
+{
+  "geex-backend": "模块装配/领域实体/业务命令",
+  "geex-data-access": "查询/关联加载/工作单元/事务",
+  "geex-graphql": "GraphQL 字段/操作文档/客户端生成",
+  "geex-authorization": "权限定义/角色授权/数据范围/前端 ACL",
+  "geex-admin-pages": "管理端路由/列表/详情/表单",
+  "geex-testing": "测试宿主/数据隔离/断言/报告"
+}

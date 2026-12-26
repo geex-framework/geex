@@ -1,11 +1,14 @@
+import { firstValueFrom } from "rxjs";
 import { Component, computed } from "@angular/core";
 
-import type { ITenant } from "@geexcode/geex-extensions-identity";
-import { tenants, toggleTenantAvailability } from "../graphql/operations.gql";
+import { type tenantsResult, tenants } from "../graphql/operations.gql";
+import { TenantAvailabilityComponent } from "../components/tenant-availability/tenant-availability.component";
 import { TenantEditComponent } from "../components/tenant-edit/tenant-edit.component";
-import { RoutedListComponent, RouteParamsMappings } from "@geexcode/geex-angular";
+import { GeexFilterBarComponent, RoutedListComponent, RouteParamsMappings } from "@geexcode/geex-angular";
 import { SharedModule } from "@/shared/shared.module";
 import { STColumn } from "@delon/abc/st";
+
+type TenantRow = NonNullable<NonNullable<tenantsResult["tenants"]>["items"]>[number];
 
 type TenantListParams = {
   pi: number;
@@ -17,25 +20,35 @@ type TenantListParams = {
   templateUrl: "./tenant-list.page.html",
   styles: [],
   standalone: true,
-  imports: [SharedModule],
+  imports: [GeexFilterBarComponent, SharedModule],
 })
-export class TenantListComponent extends RoutedListComponent<TenantListParams, ITenant> {
-  override columns = computed<STColumn<ITenant>[]>(() => [
-    { title: this.I18N.Tenant.list.columnCode, index: "code" },
-    { title: this.I18N.Tenant.list.columnName, index: "name" },
+export class TenantListComponent extends RoutedListComponent<TenantListParams, TenantRow> {
+  protected override readonly changeTypes = ["Tenant"];
+  override columns = computed<STColumn<TenantRow>[]>(() => [
+    { title: this.I18N.MultiTenant.list.columnCode, index: "code", width: 184, fixed: "left", safeType: "text" },
+    { title: this.I18N.MultiTenant.list.columnName, index: "name", width: 260, safeType: "text" },
+    {
+      title: this.I18N.MultiTenant.list.status,
+      index: "isEnabled", width: 112,
+      className: ["text-center"],
+      format: item => item.isEnabled ? this.I18N.MultiTenant.list.enabled : this.I18N.MultiTenant.list.disabled,
+    },
     {
       title: this.I18N.Common.list.actions,
+      className: ["text-center"],
       buttons: [
-        { text: this.I18N.Common.action.edit, click: item => this.edit(item) },
+        { text: this.I18N.Common.action.edit, acl: this.AppPermission.multiTenant_mutation_editTenant, click: item => this.edit(item) },
         {
           text: this.I18N.Common.action.disable,
+          acl: this.AppPermission.multiTenant_mutation_editTenant,
           iif: item => !!item.isEnabled,
-          click: item => this.toggleAvailability(item.code),
+          click: item => this.setAvailability(item, false),
         },
         {
           text: this.I18N.Common.action.enable,
+          acl: this.AppPermission.multiTenant_mutation_editTenant,
           iif: item => !item.isEnabled,
-          click: item => this.toggleAvailability(item.code),
+          click: item => this.setAvailability(item, true),
         },
       ],
     },
@@ -47,10 +60,11 @@ export class TenantListComponent extends RoutedListComponent<TenantListParams, I
     filter: { position: "queryParams", default: "" },
   };
 
-  async onRouted(params: TenantListParams) {
+  protected override async loadPage(params: TenantListParams) {
     let res = await this.apollo
       .query({
         query: tenants,
+        errorPolicy: "none",
         variables: {
           skip: (params.pi - 1) * params.ps,
           take: params.ps,
@@ -60,33 +74,28 @@ export class TenantListComponent extends RoutedListComponent<TenantListParams, I
         },
       })
       .firstValuePromise();
-    this.selectedData.set([]);
-    this.data.set(res.data.tenants.items);
-    this.total.set(res.data.tenants.totalCount);
+    return res.data.tenants;
   }
 
   async add() {
-    let changed: boolean = await this.modal.create(TenantEditComponent, {}).firstValuePromise();
+    const changed = await firstValueFrom(this.modal.create(TenantEditComponent, {}, TenantEditComponent.formOptions), { defaultValue: false });
     if (changed) {
-      this.refresh();
+      await this.refresh();
     }
   }
 
-  async toggleAvailability(code: string) {
-    await this.apollo
-      .mutate({
-        mutation: toggleTenantAvailability,
-        variables: {
-          code: code,
-        },
-      })
-      .firstValuePromise();
+  async setAvailability(tenant: TenantRow, isEnabled: boolean) {
+    const changed = await firstValueFrom(
+      this.modal.create(TenantAvailabilityComponent, { tenant, isEnabled }, TenantAvailabilityComponent.formOptions),
+      { defaultValue: false },
+    );
+    if (!changed) return;
     this.msgSrv.success(this.I18N.Common.message.operationSuccess);
     await this.refresh();
   }
 
-  async edit(tenant: Hint<ITenant>) {
-    let changed: boolean = await this.modal.create(TenantEditComponent, { code: tenant.code, name: tenant.name }).firstValuePromise();
+  async edit(tenant: TenantRow) {
+    const changed = await firstValueFrom(this.modal.create(TenantEditComponent, { tenant }, TenantEditComponent.formOptions), { defaultValue: false });
     if (changed) {
       await this.refresh();
     }

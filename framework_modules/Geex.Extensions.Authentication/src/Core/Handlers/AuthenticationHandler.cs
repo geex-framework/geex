@@ -1,14 +1,18 @@
+using System.Linq;
 using System.Threading;
+using Microsoft.Extensions.DependencyInjection;
 using System.Threading.Tasks;
 using Geex.Extensions.Authentication.Core.Entities;
 using Geex.Extensions.Authentication.Core.Utils;
+using Geex.MultiTenant;
 using Geex.Extensions.Authentication.Requests;
 using MediatX;
 
 namespace Geex.Extensions.Authentication.Core.Handlers
 {
     public class AuthenticationHandler :
-        IRequestHandler<AuthenticateRequest, UserSession>
+        IRequestHandler<AuthenticateRequest, UserSession>,
+        IRequestHandler<ResetPasswordBySmsRequest, bool>
     {
         private readonly IUnitOfWork _uow;
         private readonly GeexJwtSecurityTokenHandler _tokenHandler;
@@ -24,14 +28,33 @@ namespace Geex.Extensions.Authentication.Core.Handlers
             _userTokenGenerateOptions = userTokenGenerateOptions;
         }
 
+        public async Task<bool> Handle(ResetPasswordBySmsRequest request, CancellationToken cancellationToken)
+        {
+            if (string.IsNullOrWhiteSpace(request.Password))
+                throw new BusinessException(GeexExceptionType.ValidationFailed, message: "请输入新密码.");
+
+            var user = await PasswordRecovery.FindAccountAsync(_uow, request.PhoneNumber, cancellationToken);
+            await _uow.RequireCaptchaAsync(CaptchaPurpose.PasswordReset, PasswordRecovery.Subject(user),
+                request.CaptchaKey, request.CaptchaCode, cancellationToken);
+            user.SetPassword(request.Password);
+            await user.RevokeSessionsAsync(cancellationToken);
+            return true;
+        }
+
         public async Task<UserSession> Handle(AuthenticateRequest request, CancellationToken cancellationToken)
         {
-            if (request.UserIdentifier is GeexConstants.SuperAdminId or GeexConstants.SuperAdminName)
+            var identifier = request.UserIdentifier?.Trim() ?? string.Empty;
+            if (await AuthenticationSettings.IsPasswordLoginCaptchaRequiredAsync(_uow))
             {
-                _uow.DbContext.DisableAllDataFilters();
+                await _uow.RequireCaptchaAsync(CaptchaPurpose.PasswordLogin, identifier, request.CaptchaKey, request.CaptchaCode, cancellationToken);
             }
+            var adminLogin = identifier is GeexConstants.SuperAdminName or GeexConstants.SuperAdminId;
+            using var loginScope = adminLogin
+                ? _uow.ServiceProvider.GetService<ICurrentTenant>()?.Change(string.Empty) : null;
             var users = _uow.Query<IAuthUser>();
-            var user = users.MatchUserIdentifier(request.UserIdentifier?.Trim());
+            var user = adminLogin
+                ? users.FirstOrDefault(x => x.Id == GeexConstants.SuperAdminId)
+                : users.MatchUserIdentifier(identifier);
             if (user == default || !user.CheckPassword(request.Password))
             {
                 throw new BusinessException(GeexExceptionType.NotFound, message: "用户名或者密码不正确");

@@ -6,7 +6,6 @@ using System.Threading.Tasks;
 using MongoDB.Bson;
 using MongoDB.Entities;
 using MongoDB.Driver;
-using Geex.Abstractions;
 using Geex.Migrations;
 
 namespace Geex.Extensions.Identity.Migrations

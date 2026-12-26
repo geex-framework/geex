@@ -1,11 +1,15 @@
 ﻿using System.Collections.Generic;
 using System.Linq;
+using Geex.Extensions.Identity.Requests;
 using Geex.MultiTenant;
+using MongoDB.Entities;
 
 namespace Geex.Extensions.Identity
 {
-    public interface IOrg:ITenantFilteredEntity
+    public interface IOrg : ITenantFilteredEntity, IRevisioned
     {
+        new string Revision { get; }
+
         /// <summary>
         ///     所有父组织编码
         /// </summary>
@@ -49,7 +53,7 @@ namespace Geex.Extensions.Identity
         /// <summary>
         ///     以.作为分割线的编码
         /// </summary>
-        string Code { get; set; }
+        string Code { get; }
 
         string Name { get; set; }
 
@@ -79,21 +83,19 @@ namespace Geex.Extensions.Identity
         IOrg ParentOrg { get; }
 
         /// <summary>
-        ///     修改组织编码
+        ///     修改组织及子树编码. 返回时, 本工作单元内的成员和业务引用已同步, 由外层统一保存.
+        ///     若引用迁移失败, 则当前事务回滚, 调用方须使用新工作单元重试.
         /// </summary>
-        /// <param name="newOrgCode"></param>
+        /// <param name="newOrgCode">目标完整组织编码.</param>
         void SetCode(string newOrgCode);
 
         /// <summary>
         ///     更新组织信息
         /// </summary>
-        /// <param name="name">组织名称</param>
-        /// <param name="code">组织编码</param>
-        /// <param name="orgType">组织类型</param>
-        void UpdateOrg(string? name = null, string? code = null, OrgTypeEnum? orgType = null);
+        void UpdateOrg(UpdateOrgRequest request);
 
         /// <summary>
-        ///     移动组织到新的父级
+        ///     移动组织到新的父级. 成员和业务引用按 <see cref="SetCode"/> 同步.
         /// </summary>
         /// <param name="newParentOrgCode">新的父组织编码</param>
         void MoveToParent(string newParentOrgCode);

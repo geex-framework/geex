@@ -1,73 +1,209 @@
-import { Component, inject } from "@angular/core";
-import { GeexTabService } from "../router/geex-tab.service";
-
+import { Component, inject, signal, viewChild } from "@angular/core";
+import { NavigationCancel, NavigationEnd, NavigationError, NavigationSkipped } from "@angular/router";
+import { isEqual } from "lodash-es";
+import { filter, firstValueFrom } from "rxjs";
+import { GeexEditConflict } from "../../edit-conflict";
+import { acceptForm } from "../../extensions/form-changes";
+import { EditPageLayoutComponent } from "../layout/edit-page-layout.component";
+import { injectGeexCanLeave, isRouteActive, ListInvalidation } from "../router/geex-tab.service";
 import { GeexHint, GeexTypedFormGroup } from "../types";
 import { RoutedComponent } from "./routed.component.base";
 
-function geexIsEqual(a: unknown, b: unknown): boolean {
-  if (Object.is(a, b)) {
-    return true;
-  }
-  try {
-    return JSON.stringify(a) === JSON.stringify(b);
-  } catch {
-    return false;
-  }
-}
+type Revisioned<T> = T & { id: string; revision: string };
 
-@Component({
-  template: "",
-  standalone: true,
-})
+@Component({ template: "", standalone: true })
 export abstract class RoutedEditComponent<
-  TParams extends GeexHint<{ id?: string }>,
-  TEntity extends GeexHint<{ id?: string }>,
-  TEditSchema extends GeexHint<Partial<TEntity>>,
+  TParams extends GeexHint<{ id?: string }> = { id?: string },
+  TEntity extends GeexHint<{ id?: string }> = { id?: string },
+  TEditSchema extends object = object,
 > extends RoutedComponent<TParams> {
-  private readonly tabs = inject(GeexTabService);
+  readonly editConflict = new GeexEditConflict();
   entity?: GeexHint<TEntity>;
-  entityForm?: GeexTypedFormGroup<TEditSchema>;
-  originalValue?: TEditSchema;
+  // Conflict recovery can replace the form without a navigation or a change to the page title.
+  private readonly currentForm = signal<GeexTypedFormGroup<TEditSchema> | undefined>(undefined);
 
-  async close() {
-    if (await this.closableCheck()) {
-      await this.back();
-    }
+  get entityForm(): GeexTypedFormGroup<TEditSchema> | undefined {
+    return this.currentForm();
   }
 
-  closableCheck() {
-    if (!this.isEntityDirty()) {
-      return Promise.resolve(true);
+  set entityForm(form: GeexTypedFormGroup<TEditSchema> | undefined) {
+    this.currentForm.set(form);
+  }
+
+  private readonly layout = viewChild(EditPageLayoutComponent);
+  private readonly lists = inject(ListInvalidation);
+  private originKey?: string;
+  readonly canLeave = injectGeexCanLeave(this, () => this.unsavedConfirmTitle);
+
+  protected override beforeOnRouted(): void {
+    // history.state belongs to a different tab if the request finishes in the background.
+    this.originKey = this.lists.originKey;
+  }
+
+  protected bindForm(form: GeexTypedFormGroup<TEditSchema>): void {
+    this.editConflict.reset();
+    acceptForm(form);
+    this.entityForm = form;
+  }
+
+  private awaitingCommit?: Revisioned<TEntity>;
+
+  protected editReview?: {
+    project: (value: TEditSchema) => Partial<TEditSchema>;
+    read: (id: string) => Promise<Revisioned<TEntity> | null | undefined>;
+    apply: (item: Revisioned<TEntity>) => void;
+    labels: () => Record<string, string>;
+    allow: (item: Revisioned<TEntity>) => boolean;
+  };
+
+  protected override changeBusy(): boolean {
+    return super.changeBusy() || this.saving || this.editConflict.refreshing();
+  }
+
+  protected override async checkDataChange(current = () => true): Promise<void> {
+    const review = this.editReview;
+    const detail = this.entity as Revisioned<TEntity> | undefined;
+    const form = this.entityForm;
+    if (!review || !form || !detail?.id || this.editConflict.has(form)) return;
+    const params = this.params();
+    const latest = await review.read(detail.id);
+    if (!current() || params !== this.params() || this.entity !== detail || form !== this.entityForm ||
+        this.saving || this.mutation.pending() || this.editConflict.has(form)) return;
+    if (latest?.id === detail.id && typeof latest.revision === "string") {
+      if (latest.revision === detail.revision) return;
+      if (this.awaitingCommit === detail && isEqual(latest, { ...detail, revision: latest.revision })) {
+        this.entity = latest;
+        this.awaitingCommit = undefined;
+        return;
+      }
+      if (!form.dirty) {
+        review.apply(latest);
+        return;
+      }
     }
-    return new Promise<boolean>((resolve) => {
-      this.nzModalSrv.confirm({
-        nzTitle: this.unsavedConfirmTitle(),
-        nzOnOk: async () => {
-          this.entityForm?.reset(this.originalValue);
-          this.entityForm?.markAsPristine();
-          resolve(true);
-        },
-        nzOnCancel: () => {
-          resolve(false);
-        },
-      });
+    await this.rejectEdit(detail, review.read, review.apply, latest);
+  }
+
+  /** The mutation detail is materialized before commit. Only a later, non-empty edit needs a read. */
+  protected rememberSaved(detail: Revisioned<TEntity>): void {
+    this.entity = detail;
+    this.awaitingCommit = detail;
+  }
+
+  protected async rejectEdit(
+    detail: Revisioned<TEntity>,
+    read: (id: string) => Promise<Revisioned<TEntity> | null | undefined>,
+    apply: (value: Revisioned<TEntity>) => void,
+    initial?: Revisioned<TEntity> | null,
+  ): Promise<false> {
+    const form = this.entityForm;
+    if (!form) return false;
+    const params = this.params();
+    const review = this.editReview;
+    let edits: Record<string, unknown> = {};
+    let snapshot: unknown;
+    return this.editConflict.reject(form, {
+      current: () => params === this.params() && form === this.entityForm && detail === this.entity,
+      confirm: () => this.mutation.confirmRefresh(),
+      review: review && (async latest => {
+        snapshot = form.getRawValue();
+        edits = form.getChanges(review.project) as Record<string, unknown>;
+        const fields = review.labels();
+        const keys = Object.keys(edits);
+        const allowed = review.allow(latest) && keys.length > 0 && keys.every(key => Object.hasOwn(fields, key));
+        const rows = Object.entries(fields).flatMap(([key, label]) => {
+          const baseline = (detail as Record<string, unknown>)[key];
+          const value = (latest as Record<string, unknown>)[key];
+          const changed = Object.hasOwn(edits, key);
+          return changed || !isEqual(baseline, value)
+            ? [{ label, baseline, latest: value, draft: edits[key], changed }] : [];
+        });
+        const decision = await this.mutation.reviewChanges(rows, allowed);
+        if (!isEqual(snapshot, form.getRawValue()) || (decision === "overwrite" && (!allowed || !review.allow(latest))))
+          return "keep";
+        return decision;
+      }),
+      read: async () => {
+        const current = initial ?? await read(detail.id);
+        initial = undefined;
+        if (current?.id === detail.id && typeof current.revision === "string") return current;
+        this.msgSrv.error(current === null ? this.I18N.Geex.http.status[404] : this.I18N.Geex.editLoadFailed);
+        return;
+      },
+      apply: (latest, overwrite) => {
+        apply(latest);
+        if (overwrite && this.entityForm) {
+          // bindForm captured the compared baseline. Preserve only explicitly reviewed edits.
+          this.entityForm.patchValue(edits as Partial<TEditSchema>);
+          this.entityForm.markAsDirty();
+        }
+      },
     });
   }
 
-  protected isEntityDirty(): boolean {
-    return !geexIsEqual(this.entityForm?.value, this.originalValue);
-  }
-
-  protected unsavedConfirmTitle(): string {
-    return "当前页面内容未保存，确定离开？";
-  }
-
-  async back(reload: boolean = false) {
-    if (reload) {
-      const fallback = this.router.createUrlTree([this.params().id ? "../../" : "../"], { relativeTo: this.route });
-      await this.tabs.closeCurrent({ fallbackUrl: this.router.serializeUrl(fallback), refreshOrigin: true });
-    } else {
-      this.location.back();
+  protected async revisionForEdit(
+    detail: Revisioned<TEntity>,
+    read: (id: string) => Promise<Revisioned<TEntity> | null | undefined>,
+    changed: () => Promise<unknown>,
+  ): Promise<string | undefined> {
+    if (detail !== this.entity) return;
+    if (detail !== this.awaitingCommit) return detail.revision;
+    const form = this.entityForm;
+    let current;
+    try {
+      current = await read(detail.id);
+    } catch {
+      return;
     }
+    if (detail !== this.entity || form !== this.entityForm) return;
+    if (!current?.revision || current.id !== detail.id) {
+      this.msgSrv.error(this.I18N.Geex.editLoadFailed);
+      return;
+    }
+    if (!isEqual(current, { ...detail, revision: current.revision })) {
+      await changed();
+      return;
+    }
+    this.entity = current;
+    this.awaitingCommit = undefined;
+    return current.revision;
+  }
+
+  get dirty(): boolean {
+    return (this.layout()?.form() ?? this.entityForm)?.dirty ?? false;
+  }
+
+  get saving(): boolean {
+    return this.layout()?.saving() ?? false;
+  }
+
+  protected get unsavedConfirmTitle(): string | undefined {
+    return undefined;
+  }
+
+  protected get fallbackUrl(): string {
+    const tree = this.router.createUrlTree([this.params().id ? "../../" : "../"], { relativeTo: this.route });
+    return this.router.serializeUrl(tree);
+  }
+
+  async close(refreshOrigin = false): Promise<void> {
+    await this.tabs.closeCurrent({ source: this.route, fallbackUrl: this.fallbackUrl, refreshOrigin });
+  }
+
+  protected invalidateOrigin(): void {
+    if (this.originKey) this.lists.saved.next(this.originKey);
+  }
+
+  protected async onSaved(): Promise<void> {
+    this.invalidateOrigin();
+    const navigation = this.router.currentNavigation();
+    if (navigation) {
+      // Detachment finishes during navigation. Closing earlier would interrupt the user's switch.
+      const result = await firstValueFrom(this.router.events.pipe(filter(event =>
+        (event instanceof NavigationEnd || event instanceof NavigationCancel ||
+          event instanceof NavigationError || event instanceof NavigationSkipped) && event.id === navigation.id)));
+      if (!(result instanceof NavigationEnd) || isRouteActive(this.router, this.route)) return;
+    }
+    await this.close(true);
   }
 }

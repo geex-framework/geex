@@ -4,7 +4,7 @@ using Geex.Validation;
 
 namespace Geex.Analyzer.TestCode.ValidateAttributeTests
 {
-    // 无效的 ValidateRule 使用 nameof - 应该报告 GEEX003
+    // 无效的 ValidateRule 使用 nameof - 应该报告 GEEX008
     public class InvalidValidateRuleTest
     {
         [Validate(nameof(ValidateRule.Null), "message")]

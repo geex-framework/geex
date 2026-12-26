@@ -1,103 +1,104 @@
-import { Component, inject, OnInit, signal, Signal, ViewEncapsulation } from "@angular/core";
-import { FormBuilder, FormGroup, Validators } from "@angular/forms";
+import { Component, inject, OnInit, signal, ViewEncapsulation } from "@angular/core";
+import { FormBuilder, Validators } from "@angular/forms";
 import { ActivatedRoute, Router } from "@angular/router";
-import { Apollo } from "apollo-angular";
 import { NzMessageService } from "ng-zorro-antd/message";
 import { NzTabChangeEvent } from "ng-zorro-antd/tabs";
-import SparkMD5 from "spark-md5";
-import type { Tenant } from "@geexcode/geex-extensions-identity";
-import { geex, GEEX_I18N, rison } from "@geexcode/geex-angular";
-import { ModalHelper } from "@delon/theme";
+import { CaptchaPurpose, PasswordLoginCaptcha, SmsCaptcha } from "@geexcode/geex-extensions-captcha";
+import { geex, GEEX_I18N, rison, GeexMutation, passwordDigest } from "@geexcode/geex-angular";
 import { SharedModule } from "@/shared/shared.module";
-import { TenantSwitcherComponent } from "@/modules/tenant/components/tenant-switcher/tenant-switcher.component";
-import { authenticate } from "../graphql/operations.gql";
+import { TenantSelectionComponent } from "../shared/tenant-selection.component";
+import { authenticate, passwordLoginCaptchaRequired } from "../graphql/operations.gql";
 
 @Component({
   selector: "auth-user-login-link",
   templateUrl: "./user-login-link.page.html",
   styleUrls: ["./user-login-link.page.scss"],
   standalone: true,
-  imports: [SharedModule],
+  imports: [SharedModule, TenantSelectionComponent],
   encapsulation: ViewEncapsulation.None,
 })
 export class UserLoginLinkPage implements OnInit {
   readonly I18N = inject(GEEX_I18N);
   geex = geex;
-  tenant$: Signal<Tenant>;
   userLoginLinkToken = "";
   displayName = "";
+  private returnUrl = "/";
+  readonly mutation = new GeexMutation();
   submitting = signal(false);
   error = "";
   type = 0;
-  linkForm: FormGroup;
-  registerForm: FormGroup;
-
-  constructor(
-    fb: FormBuilder,
-    private route: ActivatedRoute,
-    private router: Router,
-    private apollo: Apollo,
-    private msg: NzMessageService,
-    private modalHelper: ModalHelper,
-  ) {
-    this.tenant$ = geex.multiTenant.current;
-    this.linkForm = fb.group({
-      userName: [null, [Validators.required]],
-      password: [null, [Validators.required]],
-    });
-    this.registerForm = fb.group({
-      userName: [null, [Validators.required]],
-      password: [null, [Validators.required, Validators.minLength(6)]],
-      email: [null],
-      phoneNumber: [null],
-    });
-  }
+  private readonly route = inject(ActivatedRoute);
+  private readonly router = inject(Router);
+  private readonly msg = inject(NzMessageService);
+  private readonly fb = inject(FormBuilder).nonNullable;
+  readonly linkForm = this.fb.group({
+    userName: ["", [Validators.required]],
+    password: ["", [Validators.required]],
+    captcha: [""],
+  });
+  readonly registerForm = this.fb.group({
+    userName: ["", [Validators.required]],
+    password: ["", [Validators.required, Validators.minLength(6)]],
+    email: ["", Validators.email],
+    phoneNumber: ["", Validators.pattern(SmsCaptcha.phonePattern)],
+    captcha: [""],
+  });
+  readonly imageCaptcha = new PasswordLoginCaptcha(
+    this.linkForm.controls.userName.valueChanges,
+    () => this.linkForm.controls.captcha.reset(),
+    passwordLoginCaptchaRequired,
+  );
+  readonly sms = new SmsCaptcha(
+    CaptchaPurpose.RegisterAndLinkLogin,
+    this.registerForm.controls.phoneNumber.valueChanges,
+    () => this.registerForm.controls.captcha.reset(),
+  );
 
   ngOnInit(): void {
     this.userLoginLinkToken = rison.decode_query_param(
       this.route.snapshot.queryParamMap.get("userLoginLinkToken"),
     );
     this.displayName = rison.decode_query_param(this.route.snapshot.queryParamMap.get("displayName"));
+    this.returnUrl = rison.decode_query_param(this.route.snapshot.queryParamMap.get("returnUrl")) || "/";
     if (!this.userLoginLinkToken) {
-      this.msg.error(this.I18N.Auth.linkAccount.missingToken);
+      this.msg.error(this.I18N.Authentication.linkAccount.missingToken);
       void this.router.navigate(["/authentication/login"]);
     }
   }
 
   switch({ index }: NzTabChangeEvent): void {
     this.type = index!;
+    this.error = "";
   }
 
-  async showTenantSwitcher() {
-    const modal = this.modalHelper.create(TenantSwitcherComponent);
-    await modal.firstValuePromise();
-  }
 
   async linkExisting(): Promise<void> {
+    if (this.submitting() || !this.imageCaptcha.canSubmit(this.linkForm.controls.captcha.value)) return;
     if (this.linkForm.invalid) {
       Object.values(this.linkForm.controls).forEach(c => {
         c.markAsDirty();
-        c.updateValueAndValidity({ onlySelf: true });
+        c.updateValueAndValidity({ onlySelf: true, emitEvent: false });
       });
       return;
     }
     this.submitting.set(true);
     this.error = "";
     try {
-      const authRes = await this.apollo
-        .mutate({
-          mutation: authenticate,
-          variables: {
-            request: {
-              userIdentifier: this.linkForm.value.userName.trim(),
-              password: SparkMD5.hash(this.linkForm.value.password.trim()),
-            },
+      const authRes = await this.mutation.run(
+        authenticate,
+        {
+          request: {
+            userIdentifier: this.linkForm.value.userName.trim(),
+            password: passwordDigest(this.linkForm.value.password),
+            ...(this.imageCaptcha.required() ? { captchaKey: this.imageCaptcha.key(), captchaCode: this.linkForm.value.captcha } : {}),
           },
-        })
-        .firstValuePromise();
-      const localToken = authRes.data?.authenticate?.token;
+        },
+        data => !!data.authenticate?.token,
+      );
+      const localToken = authRes?.authenticate?.token;
+      this.imageCaptcha.reload();
       if (!localToken) {
-        this.error = this.I18N.Auth.linkAccount.localLoginFailed;
+        this.error = this.I18N.Authentication.linkAccount.localLoginFailed;
         return;
       }
 
@@ -107,11 +108,10 @@ export class UserLoginLinkPage implements OnInit {
         },
       });
       if (!session?.token) {
-        this.error = this.I18N.Auth.linkAccount.linkFailed;
+        this.error = this.I18N.Authentication.linkAccount.linkFailed;
         return;
       }
-      // Leave page for IdP; return trip bootstraps session via GeexStartupService.load().
-      geex.authenticationWechat.establishSession({ token: session.token, returnUrl: "/" });
+      geex.authenticationWechat.establishSession({ token: session.token, returnUrl: this.returnUrl });
     } catch (e: any) {
       this.error = e?.message ?? String(e);
     } finally {
@@ -119,30 +119,52 @@ export class UserLoginLinkPage implements OnInit {
     }
   }
 
+  async getCaptcha(): Promise<void> {
+    if (geex.multiTenant && !geex.multiTenant.ready()) return;
+    const phone = this.registerForm.controls.phoneNumber;
+    if (phone.invalid) {
+      this.msg.warning(this.I18N.Authentication.register.validation.phoneInvalid);
+      return;
+    }
+    if (!this.submitting()) await this.sms.request(phone.value);
+  }
+
   async registerAndLink(): Promise<void> {
+    if (geex.multiTenant && !geex.multiTenant.ready()) return;
+    if (this.submitting() || this.sms.pending()) return;
+    const { phoneNumber, captcha } = this.registerForm.getRawValue();
+    const captchaKey = this.sms.key();
+    const phoneChallenge = phoneNumber && captchaKey && captcha ? { phoneNumber, captchaKey, captchaCode: captcha } : undefined;
+    if (phoneNumber && !phoneChallenge) {
+      const validation = this.I18N.Authentication.register.validation;
+      this.msg.warning(captchaKey ? validation.captchaRequired : validation.requestCode);
+      return;
+    }
     if (this.registerForm.invalid) {
       Object.values(this.registerForm.controls).forEach(c => {
         c.markAsDirty();
-        c.updateValueAndValidity({ onlySelf: true });
+        c.updateValueAndValidity({ onlySelf: true, emitEvent: false });
       });
       return;
     }
     this.submitting.set(true);
     this.error = "";
     try {
-      const session = await geex.authenticationWechat.registerAndLinkLogin({
+      const registration = {
         userLoginLinkToken: this.userLoginLinkToken,
         username: this.registerForm.value.userName.trim(),
-        password: SparkMD5.hash(this.registerForm.value.password.trim()),
+        password: passwordDigest(this.registerForm.value.password),
         email: this.registerForm.value.email?.trim() || undefined,
-        phoneNumber: this.registerForm.value.phoneNumber?.trim() || undefined,
         nickname: this.displayName || undefined,
-      });
-      if (!session.token) {
-        this.error = this.I18N.Auth.linkAccount.registerLinkFailed;
+      };
+      const session = await geex.authenticationWechat.registerAndLinkLogin(
+        phoneChallenge ? { ...registration, ...phoneChallenge } : registration,
+      );
+      if (!session?.token) {
+        this.error = this.I18N.Authentication.linkAccount.registerLinkFailed;
         return;
       }
-      geex.authenticationWechat.establishSession({ token: session.token, returnUrl: "/" });
+      geex.authenticationWechat.establishSession({ token: session.token, returnUrl: this.returnUrl });
     } catch (e: any) {
       this.error = e?.message ?? String(e);
     } finally {

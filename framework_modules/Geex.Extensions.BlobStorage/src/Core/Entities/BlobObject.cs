@@ -6,32 +6,35 @@ using System.Security.Cryptography;
 using System.Threading;
 using System.Threading.Tasks;
 
-using Geex.Abstractions;
 using Geex.Extensions.BlobStorage.Requests;
 using Geex.Storage;
 using Geex.Validation;
-
-using HotChocolate.Types;
 
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 
 using MimeKit;
 
-using MongoDB.Bson;
-using MongoDB.Bson.Serialization;
 using MongoDB.Driver;
 using MongoDB.Entities;
+using MongoDB.Entities.Interceptors;
+using MongoDB.Bson.Serialization.Attributes;
 
 namespace Geex.Extensions.BlobStorage.Core.Entities
 {
     /// <summary>
     /// Represents a blob object in the storage system
     /// </summary>
-    public class BlobObject : Entity<BlobObject>, IBlobObject
+    public partial class BlobObject : Entity<BlobObject>, IBlobObject, ISaveIntercepted
     {
-        private readonly Task? _streamToStorageTask = null;
+        private Task? _streamToStorageTask;
+        private BlobUpload? _upload;
+        private CancellationTokenSource? _writing;
 
+        [BsonElement, BsonIgnoreIfNull]
+        internal string? UploadOperation { get; private set; }
+
+        private static readonly TimeSpan CacheLifetime = TimeSpan.FromMinutes(5);
         const long MaxCacheSize = 2048L * 1024 * 1024; // 2GB
 
         public BlobObject(CreateBlobObjectRequest request, IUnitOfWork uow = default)
@@ -42,40 +45,95 @@ namespace Geex.Extensions.BlobStorage.Core.Entities
         public BlobObject(CreateBlobObjectRequest request, IUnitOfWork uow, CancellationToken cancellationToken)
         {
             cancellationToken.ThrowIfCancellationRequested();
-            uow?.Attach(this);
+            ArgumentNullException.ThrowIfNull(uow);
+            uow.Attach(this);
+            StartUpload(request, uow, cancellationToken);
+        }
+
+        internal static async Task<BlobObject> CreateBoundAsync(CreateBlobObjectRequest request, IUnitOfWork uow,
+            Func<string, CancellationToken, Task> bind, CancellationToken cancellationToken)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+#pragma warning disable CS0618
+            var blob = uow.Attach(new BlobObject());
+#pragma warning restore CS0618
+            await bind(blob.Id, cancellationToken);
+            cancellationToken.ThrowIfCancellationRequested();
+            blob.StartUpload(request, uow, cancellationToken);
+            return blob;
+        }
+
+        private void StartUpload(CreateBlobObjectRequest request, IUnitOfWork uow, CancellationToken cancellationToken)
+        {
             var file = request.File;
 
             var dataStream = file.OpenReadStream();
-            var fileName = dataStream is FileStream fs ? Path.GetFileName(fs.Name) : file.Name;
-            this.FileName = fileName;
-
-            this.MimeType = NormalizeContentType(file.ContentType, fileName);
-            this.Md5 = request.Md5;
-            this.StorageType = request.StorageType;
-            this.FileSize = file.Length ?? dataStream.Length;
-            this.UploadPending = true;
-            this.SaveAsync().GetAwaiter().GetResult();
-            uow.Attach(this);
-            this._streamToStorageTask = Task.Run(async () =>
+            try
             {
-                await using (dataStream)
+                FileName = dataStream is FileStream fs ? Path.GetFileName(fs.Name) : file.Name;
+                MimeType = NormalizeContentType(file.ContentType, FileName);
+                Md5 = request.Md5;
+                StorageType = request.StorageType;
+                FileSize = file.Length ?? dataStream.Length;
+                UploadPending = true;
+                _upload = new BlobUpload(uow.DbContext, this);
+                UploadOperation = _upload.Operation;
+                uow.DbContext.EnlistResource(this, CommitUploadAsync, AbandonUploadAsync);
+                this.SaveAsync(cancellationToken).GetAwaiter().GetResult();
+                _writing = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+                _streamToStorageTask = Task.Run(async () =>
                 {
-                    await this.StreamToStorage(dataStream, cancellationToken);
-                    this.UploadPending = false;
-                }
-            });
-            uow.PreSaveChanges += async () => await this._streamToStorageTask;
-            uow.PostSaveChanges += async () =>
+                    await using (dataStream)
+                    {
+                        await StreamToStorage(dataStream, _writing.Token);
+                        UploadPending = false;
+                        UploadOperation = null;
+                    }
+                });
+                uow.PreSaveChanges += CompleteUploadAsync;
+            }
+            catch
             {
-                if (!_streamToStorageTask.IsCompletedSuccessfully)
-                {
-                    using var scope = uow.ServiceProvider.CreateScope();
-                    await scope.ServiceProvider.GetService<IUnitOfWork>().Query<BlobObject>().GetById(this.Id).DeleteAsync();
-                }
-            };
+                dataStream.Dispose();
+                throw;
+            }
         }
 
+        async Task ISaveIntercepted.InterceptOnSave(IEntityBase? originalValue, TrackedSaveContext context)
+        {
+            if (originalValue is not BlobObject { UploadPending: true, UploadOperation: { } operation } || UploadPending == true) return;
+            if (_upload?.Operation != operation || UploadPending != false)
+                throw new InvalidOperationException("This upload has not completed.");
+            await _upload.ExtendAsync(CancellationToken.None);
+            context.AddUpdateFilter(Builders<BlobObject>.Filter.Where(x => x.UploadPending == true && x.UploadOperation == operation));
+        }
 
+        private Task CommitUploadAsync()
+        {
+            _writing?.Dispose();
+            if (DbContext != null) DbContext.PreSaveChanges -= CompleteUploadAsync;
+            return _upload!.FinishAsync(DbContext != null && UploadPending == false);
+        }
+
+        private async Task AbandonUploadAsync()
+        {
+            // A caller using Create directly may dispose before the background writer has finished.
+            if (_writing != null) await _writing.CancelAsync();
+            try { await WaitForStorageAsync(); }
+            catch { /* Preserve the original business or storage error. */ }
+            finally { _writing?.Dispose(); }
+            await _upload!.FinishAsync(false);
+        }
+
+        internal async Task CompleteUploadAsync()
+        {
+            try { await WaitForStorageAsync(); }
+            catch
+            {
+                await _upload!.FinishAsync(false);
+                throw;
+            }
+        }
 
         [Obsolete("for internal use only.", false)]
         internal BlobObject()
@@ -87,8 +145,29 @@ namespace Geex.Extensions.BlobStorage.Core.Entities
 
         public string? FileName { get; set; }
         public string? Md5 { get; set; }
-        public string? Url =>
-            $"{ServiceProvider.GetService<GeexCoreModuleOptions>().Host.Trim('/')}/{ServiceProvider.GetService<BlobStorageModuleOptions>().FileDownloadPath.Trim('/')}?fileId={this.Id}";
+        public string? Url
+        {
+            get
+            {
+                var url = $"{ServiceProvider.GetRequiredService<GeexCoreModuleOptions>().Host.TrimEnd('/')}/{ServiceProvider.GetRequiredService<BlobStorageModuleOptions>().FileDownloadPath.Trim('/')}?fileId={Id}";
+                return _downloadTicket == null ? url : $"{url}&ticket={_downloadTicket}";
+            }
+        }
+
+        // 仅保留在此次创建的实体实例上. 重新加载时仍返回需登录的普通地址.
+        private string? _downloadTicket;
+
+        internal static DateTimeOffset? ActiveCacheExpiry(IBlobObject blob) =>
+            blob.StorageType == BlobStorageType.Cache && blob.ExpireAt > DateTimeOffset.UtcNow ? blob.ExpireAt : null;
+
+        internal void IssueDownloadTicket()
+        {
+            if (ActiveCacheExpiry(this) is not { } expiry)
+                throw new InvalidOperationException("The cached file is unavailable.");
+
+            _downloadTicket = CacheDownloadTicket.Issue(ServiceProvider, Id, expiry);
+        }
+
         public long FileSize { get; set; }
         public string? MimeType { get; set; }
         public BlobStorageType StorageType { get; set; }
@@ -154,28 +233,32 @@ namespace Geex.Extensions.BlobStorage.Core.Entities
             var bufferSize = GetBufferSize(this.FileSize);
             var logger = this.DbContext.ServiceProvider.GetService<ILogger<BlobObject>>();
 
+            if (_upload != null && IsDigest(Md5)) await _upload.ExtendAsync(cancellationToken, Md5);
             if (this.StorageType == BlobStorageType.Db)
             {
-                if (!this.Md5.IsNullOrEmpty() && await FindStoredDbFileAsync(cancellationToken) != null)
+                if (!Md5.IsNullOrEmpty() && await TryReuseDbFileAsync(cancellationToken))
                 {
                     return;
                 }
 
                 var dbFile = this.DbContext.Attach(new DbFile(null));
+                if (_upload != null) await _upload.ExtendAsync(cancellationToken, dbFileId: dbFile.Id);
                 using var md5HasherDb = MD5.Create();
 
                 await dbFile.Data.UploadAsync(dataStream, cancellationToken, md5HasherDb);
                 var md5HashDb = BitConverter.ToString(md5HasherDb.Hash).Replace("-", "").ToLowerInvariant();
 
                 this.Md5 = md5HashDb;
+                if (_upload != null) await _upload.ExtendAsync(cancellationToken, md5HashDb);
                 dbFile.Md5 = md5HashDb;
                 await dbFile.SaveAsync(cancellationToken);
             }
             else if (this.StorageType == BlobStorageType.FileSystem)
             {
                 // 异步检查文件存在性
-                if (!this.Md5.IsNullOrEmpty())
+                if (IsDigest(Md5))
                 {
+                    using var reuse = await LockContentAsync(DbContext, Md5!, cancellationToken);
                     var filePath = this.GetFilePath();
                     if (File.Exists(filePath) && new FileInfo(filePath).Length == this.FileSize)
                     {
@@ -198,12 +281,12 @@ namespace Geex.Extensions.BlobStorage.Core.Entities
                     await fileStream.FlushAsync(cancellationToken);
                     await fileStream.DisposeAsync();
 
-                    // Persist the final address before publishing the file, so interrupted writes remain discoverable.
-                    this.Md5 = md5HashFs;
-                    await this.DbContext.Collection<BlobObject>().UpdateOneAsync(x => x.Id == this.Id,
-                        Builders<BlobObject>.Update.Set(x => x.Md5, md5HashFs), cancellationToken: cancellationToken);
+                    Md5 = md5HashFs;
+                    if (_upload != null) await _upload.ExtendAsync(cancellationToken, Md5);
+                    using var guard = await LockContentAsync(DbContext, md5HashFs, cancellationToken);
                     var finalFilePath = Path.Combine(options.FileSystemStoragePath, md5HashFs);
-                    File.Move(tempFilePath, finalFilePath, true);
+                    if (!File.Exists(finalFilePath) || new FileInfo(finalFilePath).Length != FileSize)
+                        File.Move(tempFilePath, finalFilePath, true);
                 }
                 finally
                 {
@@ -213,67 +296,33 @@ namespace Geex.Extensions.BlobStorage.Core.Entities
             }
             else if (this.StorageType == BlobStorageType.Cache)
             {
-                // 设置过期时间
-                this.ExpireAt = DateTimeOffset.Now.AddMinutes(5);
+                if (FileSize > MaxCacheSize)
+                    throw new InvalidOperationException($"缓存文件大小不得超过[{MaxCacheSize}].");
 
-                // 检查大小限制
-                if (this.FileSize > MaxCacheSize)
-                    throw new InvalidOperationException($"缓存文件大小不得超过[{MaxCacheSize}]！");
-
-                var tempFilePath2 = Path.GetFullPath(Path.Combine(Path.GetTempPath(), this.Id));
-                await using var fileStream2 = new FileStream(tempFilePath2, FileMode.Create, FileAccess.Write,
-                    FileShare.None, bufferSize, FileOptions.SequentialScan | FileOptions.Asynchronous);
-                using var md5HasherCache = MD5.Create();
-
-                var md5HashCache = await ProcessStreamAsync(dataStream, bufferSize, md5HasherCache,
-                    async (chunk) =>
-                    {
-                        await fileStream2.WriteAsync(chunk, cancellationToken);
-                    }, cancellationToken);
-
-                await fileStream2.FlushAsync(cancellationToken);
-                this.Md5 = md5HashCache;
-
-                // 设置自动删除计时器 - 使用更高效的清理机制
-                var deleteTimer = new Timer(async state =>
+                var path = CacheFiles.Stage(DbContext, Id);
+                var stream = new FileStream(path, FileMode.CreateNew, FileAccess.Write, FileShare.None,
+                    bufferSize, FileOptions.SequentialScan | FileOptions.Asynchronous);
+                try
                 {
-                    await TryDeleteCacheFileAsync(tempFilePath2, logger);
-                }, null, TimeSpan.FromMinutes(5), Timeout.InfiniteTimeSpan);
-
-                // 注册清理回调以避免内存泄漏
-                cancellationToken.Register(() => deleteTimer?.Dispose());
+                    await using (stream)
+                    {
+                        using var hasher = MD5.Create();
+                        Md5 = await ProcessStreamAsync(dataStream, bufferSize, hasher,
+                            chunk => stream.WriteAsync(chunk, cancellationToken).AsTask(), cancellationToken);
+                        await stream.FlushAsync(cancellationToken);
+                    }
+                    ExpireAt = DateTimeOffset.UtcNow.Add(CacheLifetime);
+                    File.Move(path, CacheFiles.Published(DbContext, Id, ExpireAt.Value));
+                }
+                catch
+                {
+                    try { File.Delete(path); }
+                    catch (Exception error) { logger?.LogError(error, "Could not remove cache upload {BlobId}.", Id); }
+                    throw;
+                }
             }
             else
                 throw new NotImplementedException($"未实现的存储类型: {this.StorageType}");
-        }
-
-        /// <summary>
-        /// Asynchronously attempts to delete cache file with retry logic
-        /// </summary>
-        private static async Task TryDeleteCacheFileAsync(string filePath, ILogger logger)
-        {
-            const int maxRetries = 3;
-            for (int retry = 0; retry < maxRetries; retry++)
-            {
-                try
-                {
-                    if (File.Exists(filePath))
-                    {
-                        File.Delete(filePath);
-                        return;
-                    }
-                }
-                catch (IOException ex) when (retry < maxRetries - 1)
-                {
-                    logger?.LogWarning(ex, "File is in use, retrying in 1 minute. Attempt {Retry}/{MaxRetries}", retry + 1, maxRetries);
-                    await Task.Delay(TimeSpan.FromMinutes(1));
-                }
-                catch (Exception ex)
-                {
-                    logger?.LogError(ex, "Failed to delete cache file: {FilePath}", filePath);
-                    break;
-                }
-            }
         }
 
         /// <summary>
@@ -292,63 +341,78 @@ namespace Geex.Extensions.BlobStorage.Core.Entities
         private static string NormalizeContentType(string? contentType, string? fileName) =>
             (string.IsNullOrWhiteSpace(contentType) ? GetContentType(fileName!) : contentType).Trim().ToLowerInvariant();
 
+        private FilterDefinition<DbFile> CompleteDbFile => Builders<DbFile>.Filter.Where(
+            file => file.Md5 == Md5 && file.FileSize == FileSize && file.UploadSuccessful);
+
+        private async Task<bool> TryReuseDbFileAsync(CancellationToken token)
+        {
+            // 复用可能晚于最后一次引用检查. 在调用方的事务快照外与清理竞争同一行.
+            var claim = Builders<DbFile>.Update.Set(x => x.ReuseStamp, Guid.NewGuid().ToString("N"));
+            var result = await DbContext.Collection<DbFile>().UpdateOneAsync(CompleteDbFile, claim, cancellationToken: token);
+            return result.MatchedCount == 1;
+        }
+
         private Task<DbFile> FindStoredDbFileAsync(CancellationToken cancellationToken) => DbContext.Find<DbFile>()
-            .Match(f => f.Eq(x => x.Md5, Md5) & f.Eq(x => x.FileSize, FileSize) & f.Eq(x => x.UploadSuccessful, true))
+            .Match(_ => CompleteDbFile)
             .ExecuteFirstAsync(cancellationToken);
 
-        /// <summary>
-        /// Overrides the base DeleteAsync method to handle storage cleanup
-        /// </summary>
-        /// <param name="cancellation"></param>
         public override async Task<long> DeleteAsync(CancellationToken cancellation = default)
         {
-            // 先执行存储清理
-            await this.TryDeleteStorageData(cancellation);
+            var context = DbContext ?? throw new InvalidOperationException("删除附件需要工作单元.");
+            var md5 = Md5;
+            var count = await base.DeleteAsync(cancellation);
+            if (count == 0) return 0;
 
-            // 然后调用基类方法删除实体
-            return await base.DeleteAsync(cancellation);
+            if (StorageType == BlobStorageType.FileSystem)
+            {
+                // 文件系统不能随 MongoDB 回滚. 提交后再检查同一存储内的引用.
+                var id = Id;
+                context.AfterCommit((typeof(BlobObject), id), () => FileCleanup = CleanupFileAsync(context, id, md5));
+            }
+            else if (StorageType == BlobStorageType.Db && !string.IsNullOrEmpty(md5))
+            {
+                await DbContentCleanup.ScheduleAsync(context, Id, md5, cancellation);
+            }
+            return count;
         }
 
-        /// <summary>
-        /// Deletes the storage data associated with this blob object
-        /// </summary>
-        private async Task TryDeleteStorageData(CancellationToken cancellationToken = default)
+        // 提交回调会记录异常并继续. 需要确认物理清理结果的调用方可以在提交后等待同一任务.
+        internal Task? FileCleanup { get; private set; }
+
+        private static bool IsDigest(string? value) => value is { Length: 32 } && value.All(char.IsAsciiHexDigit);
+
+        // Serialize only publication and the final reference check on shared storage.
+        private static async Task<FileStream> LockContentAsync(DbContext context, string md5, CancellationToken token)
         {
-            if (this.StorageType == BlobStorageType.FileSystem)
+            var directory = context.ServiceProvider.GetRequiredService<BlobStorageModuleOptions>().FileSystemStoragePath;
+            var path = Path.Combine(directory, md5 + ".publishing");
+            for (var attempt = 0; ; attempt++)
             {
-                var options = this.DbContext.ServiceProvider.GetService<BlobStorageModuleOptions>();
-                File.Delete(Path.Combine(options.FileSystemStoragePath, this.Id + ".upload"));
-            }
-            if (this.StorageType == BlobStorageType.FileSystem && !string.IsNullOrEmpty(this.Md5))
-            {
-                // 检查是否有其他对象引用相同的MD5
-                var duplicateCount = await this.DbContext.CountAsync<BlobObject>(
-                    x => x.Md5 == this.Md5 && x.StorageType == this.StorageType, cancellationToken);
-                if (duplicateCount <= 1)
+                token.ThrowIfCancellationRequested();
+                try
                 {
-                    var filePath = this.GetFilePath();
-                    if (File.Exists(filePath))
-                    {
-                        File.Delete(filePath);
-                    }
+                    return new FileStream(path, FileMode.OpenOrCreate, FileAccess.ReadWrite,
+                        FileShare.None, 1, FileOptions.DeleteOnClose);
                 }
-            }
-            else if (this.StorageType == BlobStorageType.Db && !string.IsNullOrEmpty(this.Md5))
-            {
-                // 检查是否有其他对象引用相同的MD5
-                var duplicateCount = await this.DbContext.CountAsync<BlobObject>(
-                    x => x.Md5 == this.Md5 && x.StorageType == this.StorageType, cancellationToken);
-                if (duplicateCount <= 1)
-                {
-                    var dbFiles = await this.DbContext.Find<DbFile>()
-                        .Match(x => x.Md5 == this.Md5).ExecuteAsync(cancellationToken);
-                    foreach (var dbFile in dbFiles)
-                    {
-                        await dbFile.DeleteAsync(cancellationToken);
-                    }
-                }
+                catch (IOException) when (attempt < 100) { await Task.Delay(50, token); }
             }
         }
+
+        internal static async Task CleanupFileAsync(DbContext context, string id, string? md5, CancellationToken token = default)
+        {
+            var directory = context.ServiceProvider.GetRequiredService<BlobStorageModuleOptions>().FileSystemStoragePath;
+            File.Delete(Path.Combine(directory, id + ".upload"));
+            if (!IsDigest(md5)) return;
+            using var guard = await LockContentAsync(context, md5!, token);
+            if (await HasReferencesAsync(context, id, BlobStorageType.FileSystem, md5!, token)) return;
+            File.Delete(Path.Combine(directory, md5!));
+        }
+
+        // 提交先发布元数据再注销租约. 反向读取才能覆盖两者的交接窗口.
+        internal static async Task<bool> HasReferencesAsync(DbContext context, string id, BlobStorageType storage,
+            string md5, CancellationToken token) =>
+            await UploadLease.HasOtherUploadAsync(context, id, storage, md5, token) ||
+            await context.Collection<BlobObject>().Find(x => x.Md5 == md5 && x.StorageType == storage).AnyAsync(token);
 
         /// <summary>
         /// Streams the file from storage based on storage type
@@ -380,13 +444,15 @@ namespace Geex.Extensions.BlobStorage.Core.Entities
             }
             else if (this.StorageType == BlobStorageType.Cache)
             {
-                var tempFilePath = Path.GetFullPath(Path.Combine(Path.GetTempPath(), this.Id));
+                if (ActiveCacheExpiry(this) is not { } expiry)
+                    throw new FileNotFoundException("Cached files only available within 5 minutes.");
+                var tempFilePath = CacheFiles.Published(DbContext, Id, expiry);
                 if (!File.Exists(tempFilePath))
                 {
                     throw new FileNotFoundException("Cached files only available within 5 minutes.");
                 }
 
-                var cachedStream = new FileStream(tempFilePath, FileMode.Open, FileAccess.Read, FileShare.Read,
+                var cachedStream = new FileStream(tempFilePath, FileMode.Open, FileAccess.Read, FileShare.Read | FileShare.Delete,
                     GetBufferSize(this.FileSize), FileOptions.Asynchronous);
                 return cachedStream;
             }
@@ -423,36 +489,6 @@ namespace Geex.Extensions.BlobStorage.Core.Entities
         public override async Task<ValidationResult> Validate(CancellationToken cancellation = default)
         {
             return ValidationResult.Success;
-        }
-
-        public class BlobObjectBsonConfig : BsonConfig<BlobObject>
-        {
-            protected override void Map(BsonClassMap<BlobObject> map, BsonIndexConfig<BlobObject> indexConfig)
-            {
-                map.Inherit<IBlobObject>();
-                map.AutoMap();
-                indexConfig.MapEntityDefaultIndex();
-                indexConfig.MapIndex(x => x.Hashed(y => y.Md5), options =>
-                {
-                    options.Background = true;
-                });
-                indexConfig.MapIndex(x => x.Ascending(y => y.ExpireAt), options =>
-                {
-                    options.ExpireAfter = TimeSpan.FromSeconds(0);
-                });
-            }
-        }
-
-
-        public class BlobObjectGqlConfig : GqlConfig.Object<BlobObject>
-        {
-            /// <inheritdoc />
-            protected override void Configure(IObjectTypeDescriptor<BlobObject> descriptor)
-            {
-                descriptor.Implements<InterfaceType<IBlobObject>>();
-                descriptor.BindFieldsImplicitly();
-                descriptor.ConfigEntity();
-            }
         }
     }
 }

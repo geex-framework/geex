@@ -1,12 +1,11 @@
-import { Component, DestroyRef, inject, OnInit, signal, TemplateRef, ViewChild } from "@angular/core";
+import { computed, Component, DestroyRef, inject, OnInit, signal, TemplateRef, ViewChild } from "@angular/core";
 import { Router, NavigationEnd } from "@angular/router";
 import { OAuthService } from "angular-oauth2-oidc";
 import { Subscription } from "rxjs";
-import { DatePipe } from "@angular/common";
+import { DatePipe, formatDate } from "@angular/common";
 import { STModule, type STChange, type STColumn, type STData } from "@delon/abc/st";
-import { PageHeaderModule } from "@delon/abc/page-header";
 import { ACLService } from "@delon/acl";
-import { geex, GEEX_I18N, GeexSubscriptionConnection } from "@geexcode/geex-angular";
+import { GeexListSelection, GeexFilterBarComponent, ListPageLayoutComponent, geex, GEEX_I18N, GeexSubscriptionConnection } from "@geexcode/geex-angular";
 import type { MessagingNotify } from "@geexcode/geex-extensions-messaging";
 import type { Backup, BackupSource, BackupStatus } from "@geexcode/geex-extensions-backups";
 import { NzMessageService } from "ng-zorro-antd/message";
@@ -15,13 +14,13 @@ import { FormsModule } from "@angular/forms";
 import { NzFormModule } from "ng-zorro-antd/form";
 import { NzInputModule } from "ng-zorro-antd/input";
 import { NzButtonModule } from "ng-zorro-antd/button";
-import { NzCardModule } from "ng-zorro-antd/card";
 import { NzSelectModule } from "ng-zorro-antd/select";
 import { NzDatePickerModule } from "ng-zorro-antd/date-picker";
+import { NzIconModule } from "ng-zorro-antd/icon";
+import { NzToolTipModule } from "ng-zorro-antd/tooltip";
 import { NzTagModule } from "ng-zorro-antd/tag";
 import { NzAlertModule } from "ng-zorro-antd/alert";
 import { NzEmptyModule } from "ng-zorro-antd/empty";
-import type zhCN from "../i18n/zh-CN";
 
 type BackupQuery = { filter: Record<string, unknown>; pageIndex: number; pageSize: number };
 type BackupAction = { kind: "start" | "expire"; id?: string; force?: boolean };
@@ -29,13 +28,15 @@ type BackupAction = { kind: "start" | "expire"; id?: string; force?: boolean };
 @Component({
   selector: "app-backups-list",
   standalone: true,
-  imports: [DatePipe, FormsModule, NzFormModule, NzInputModule, NzButtonModule, PageHeaderModule,
-    STModule, NzCardModule, NzSelectModule, NzDatePickerModule, NzTagModule, NzAlertModule, NzEmptyModule],
+  imports: [DatePipe, FormsModule, NzFormModule, NzInputModule, NzButtonModule, ListPageLayoutComponent,
+    GeexFilterBarComponent, NzIconModule, NzToolTipModule,
+    STModule, NzSelectModule, NzDatePickerModule, NzTagModule, NzAlertModule, NzEmptyModule],
   templateUrl: "./list.page.html",
   styleUrl: "./list.page.less",
 })
 export class BackupsListPage implements OnInit {
-  readonly text = (inject(GEEX_I18N) as { Backups: typeof zhCN }).Backups;
+  readonly I18N = inject(GEEX_I18N);
+  get text() { return this.I18N.Backups; }
   readonly acl = inject(ACLService);
   private readonly message = inject(NzMessageService);
   private readonly modal = inject(NzModalService);
@@ -74,21 +75,31 @@ export class BackupsListPage implements OnInit {
   private version = 0;
   private disposed = false;
   private readonly pending = new Set<number>();
+  readonly selection = new GeexListSelection<Backup>(async (pi, ps) => {
+    const result = await geex.backups.list({ skip: (pi - 1) * ps, take: ps, filter: this.appliedFilter });
+    return result.backups ?? {};
+  });
+  filterSummary: string[] = [];
   private appliedFilter: Record<string, unknown> = {};
   private displayedQuery?: string;
   private readonly unverifiedDownloads = signal<ReadonlySet<string>>(new Set());
   readonly statusColors: Record<BackupStatus, string> = {
     Running: "processing", Succeeded: "success", Failed: "error", Cancelled: "warning", Expired: "default",
   };
-  readonly columns: STColumn<Backup>[] = [
-    { title: this.text.database, render: "database", width: 160 },
-    { title: this.text.source, render: "source", width: 120 },
-    { title: this.text.status, render: "status", width: 180 },
-    { title: this.text.scheduledAt, render: "scheduled", width: 175 },
-    { title: this.text.execution, render: "execution", width: 220 },
-    { title: this.text.archive, render: "archive", width: 150 },
-    { title: this.text.actions, render: "actions", width: 200 },
-  ];
+  private timestamp(value: string | Date | null | undefined, pattern = "yyyy-MM-dd HH:mm:ss"): string {
+    return value ? formatDate(value, pattern, "en-US") : "—";
+  }
+  readonly columns = computed<STColumn<Backup>[]>(() => [
+    { title: this.text.database, render: "database", index: "databaseName", width: 204, fixed: "left" },
+    { title: this.text.source, render: "source", className: "text-center", exportValue: row => this.sourceLabel(row.source), width: 120 },
+    { title: this.text.status, render: "status", className: "text-center", exportValue: row => this.statusLabel(row.status), width: 180 },
+    { title: this.text.scheduledAt, render: "scheduled", className: "text-center", exportValue: row => this.timestamp(row.scheduledAt), width: 175 },
+    { title: this.text.execution, render: "execution", className: "text-center",
+      exportValue: row => this.text.startedAt + " " + this.timestamp(row.startedAt) + " / " + this.text.finishedAt + " " + this.timestamp(row.finishedAt), width: 292 },
+    { title: this.text.archive, render: "archive", className: "text-right",
+      exportValue: row => row.file ? this.formatSize(row.file.fileSize) + " " + this.text.archiveFormat : row.status === "Expired" ? this.text.archiveRemoved : "—", width: 164 },
+    { title: this.text.actions, render: "actions", fixed: "right", className: "text-center" },
+  ]);
 
   ngOnInit(): void {
     this.subscriptions.add(this.router.events.subscribe(event => {
@@ -173,6 +184,7 @@ export class BackupsListPage implements OnInit {
     const version = ++this.version;
     const generation = this.generation;
     const query: BackupQuery = { filter: this.appliedFilter, pageIndex: this.pageIndex, pageSize: this.pageSize };
+    this.selection.apply(this.appliedFilter);
     let key = JSON.stringify(query);
     let preserve = silent && this.hasResult() && key === this.displayedQuery;
     this.pending.add(version);
@@ -194,6 +206,9 @@ export class BackupsListPage implements OnInit {
           if (total > 0) continue;
         }
         const records = (result.backups?.items ?? []).filter((item): item is Backup => item != null);
+        const removed = await this.selection.refreshPage(records, total, query.pageIndex, query.pageSize);
+        if (!this.isCurrent(generation) || version !== this.version) return;
+        if (removed) this.message.warning(this.I18N.Geex.selectionRemoved.replace("{count}", String(removed)));
         this.data.set(records);
         this.total.set(total);
         this.displayedQuery = key;
@@ -210,7 +225,10 @@ export class BackupsListPage implements OnInit {
       }
     } catch {
       if (this.isCurrent(generation) && version === this.version) {
-        if (!preserve) this.clearResult();
+        if (!preserve) {
+          this.selection.clear();
+          this.clearResult();
+        }
         this.loadError.set(true);
       }
     } finally {
@@ -243,6 +261,7 @@ export class BackupsListPage implements OnInit {
     start?.setSeconds(0, 0);
     end?.setSeconds(0, 0);
     if (start && end && start > end) { this.message.warning(this.text.invalidRange); return; }
+    this.filterSummary = start && end ? [this.text.scheduledAt + " " + this.timestamp(start, "yyyy-MM-dd HH:mm") + " - " + this.timestamp(end, "yyyy-MM-dd HH:mm")] : [];
     this.appliedFilter = {
       ...(this.database.trim() ? { databaseName: { contains: this.database.trim() } } : {}),
       ...(this.status ? { status: { eq: this.status } } : {}),
@@ -322,6 +341,7 @@ export class BackupsListPage implements OnInit {
           this.database = this.status = "";
           this.dateRange = [];
           this.appliedFilter = {};
+          this.filterSummary = [];
           this.pageIndex = 1;
         }
         this.message.success(action.kind === "start" ? this.text.accepted : this.text.expired);

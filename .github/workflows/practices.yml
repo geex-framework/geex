@@ -1,0 +1,37 @@
+name: Geex practices
+
+on:
+  pull_request:
+    paths:
+      - 'frontend_libs/**'
+      - 'scripts/testing/test-practice*'
+      - 'scripts/testing/invoke-practice-step.ps1'
+      - 'scripts/testing/schemas/practices-evidence.schema.json'
+      - '.github/workflows/practices.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  frontend:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 10.14.0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+          cache-dependency-path: frontend_libs/pnpm-lock.yaml
+      - run: pnpm --dir frontend_libs install --frozen-lockfile
+      - name: Build Angular and verify page behavior, extension sources and generator contracts
+        shell: pwsh
+        run: ./scripts/testing/test-practices.ps1 -RunId practices-ci
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: practices
+          path: .test-evidence/practices-ci
+          include-hidden-files: true

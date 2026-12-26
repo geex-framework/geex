@@ -1,20 +1,17 @@
-<page-header [title]="I18N.Messaging.unreadTitle" [autoBreadcrumb]="true" />
-<nz-card [nzBordered]="false">
-  @if (subscriptionState() !== "connected") {
-    <nz-alert nzType="warning" nzShowIcon [nzMessage]="I18N.Messaging.disconnected" />
-  }
-  <div class="mb-md">
-    <button nz-button nzType="primary" [disabled]="!selectedIds().length" (click)="markRead()">
-      {{ I18N.Messaging.markRead }}
-    </button>
-    <button nz-button class="ml-sm" (click)="load()">{{ I18N.Common.action.refresh }}</button>
-  </div>
-  <st
-    [columns]="columns"
-    [data]="data()"
-    [loading]="loading()"
-    [total]="total()"
-    [page]="{ front: true, show: true }"
-    (change)="onTableChange($event)"
-  />
-</nz-card>
+<list-page-layout [title]="I18N.Messaging.unreadTitle"
+  [columns]="columns()" [data]="data()" [loading]="loading()" [total]="data().length"
+  [page]="{ total: I18N.Geex.pagination, front: true, show: true }"
+  [selection]="selection" (refresh)="load()">
+  <ng-container listNotice>
+    @if (subscriptionState() !== "connected") {
+      <nz-alert nzType="warning" nzShowIcon [nzMessage]="I18N.Messaging.disconnected" class="mb-sm" />
+    }
+    @if (unreadRefreshFailed()) {
+      <nz-alert nzType="warning" nzShowIcon [nzMessage]="I18N.Messaging.unreadFailed" class="mb-sm" />
+    }
+  </ng-container>
+  <button selectedActions nz-button nzType="link" nzSize="small" type="button"
+    [disabled]="!selectedIds().length" [nzLoading]="mutation.pending()" (click)="markRead()">
+    {{ I18N.Messaging.markRead }}
+  </button>
+</list-page-layout>

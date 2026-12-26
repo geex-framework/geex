@@ -1,4 +1,5 @@
 using System.Linq;
+using System.Security.Claims;
 using System.Threading.Tasks;
 
 using Geex.Tests.SchemaTests.TestEntities;
@@ -554,6 +555,7 @@ namespace Geex.Tests.FeatureTests
                           }
                         }
                         """)
+                    .SetUser(new ClaimsPrincipal(new ClaimsIdentity("BatchLoadTest")))
                     .SetServices(ScopedService)
                     .Create());
 
@@ -587,6 +589,73 @@ namespace Geex.Tests.FeatureTests
                 roots.Single(root => root!["thisId"]!.GetValue<string>() == "2")!["interfaceFirstChild"]!["thisId"]!
                     .GetValue<string>().ShouldBe("2.1");
                 roots.Single(root => root!["thisId"]!.GetValue<string>() == "3")!["interfaceFirstChild"].ShouldBeNull();
+                DB.GetProfilerLogs().AsQueryable()
+                    .Count(entry => entry.ns != null && entry.ns.Contains(ProfilerNamespace)).ShouldBe(2);
+            }
+            finally
+            {
+                DB.StopProfiler();
+            }
+        }
+
+        [Fact]
+        public async Task ComputedSortOrdersAllRootsBeforePaging()
+        {
+            await SeedBatchLoadDataAsync();
+            var (response, text) = await SuperAdminClient.PostGqlRequest("""
+                query {
+                  batchLoadEntitiesPaged(take: 2, sort: [{ isFirst: descend }, { thisId: descend }]) {
+                    items { thisId }
+                    totalCount
+                  }
+                }
+                """);
+            response["errors"].ShouldBeNull(text);
+            var page = response["data"]!["batchLoadEntitiesPaged"]!;
+            page["totalCount"]!.GetValue<int>().ShouldBe(5);
+            page["items"]!.AsArray().Select(item => item!["thisId"]!.GetValue<string>()).ShouldBe(["1", "5"]);
+        }
+
+        [Theory]
+        [InlineData("childCount: { gt: 0 }", 2)]
+        [InlineData("isFirst: { eq: false }, childCount: { gt: 0 }", 1)]
+        [InlineData("or: [{ isFirst: { eq: true } }, { childCount: { eq: 1 } }]", 2)]
+        public async Task PostFilterLoadsUnselectedDependenciesBeforeCounting(string filter, int expected)
+        {
+            await SeedBatchLoadDataAsync();
+            await DB.RestartProfiler();
+            try
+            {
+                var (response, text) = await SuperAdminClient.PostGqlRequest(
+                    "query { batchLoadEntitiesPaged(take: 1, filter: {" + filter + "}) { items { thisId } totalCount } }");
+                response["errors"].ShouldBeNull(text);
+                var page = response["data"]!["batchLoadEntitiesPaged"]!;
+                page["totalCount"]!.GetValue<int>().ShouldBe(expected);
+                var id = page["items"]!.AsArray().Single()!["thisId"]!.GetValue<string>();
+                if (expected == 1) id.ShouldBe("2");
+                DB.GetProfilerLogs().AsQueryable()
+                    .Count(entry => entry.ns != null && entry.ns.Contains(ProfilerNamespace)).ShouldBe(2);
+            }
+            finally
+            {
+                DB.StopProfiler();
+            }
+        }
+
+        [Theory]
+        [InlineData("totalCount")]
+        [InlineData("totalCount items { thisId childCount }")]
+        public async Task InterfacePostFilterLoadsConcreteDependenciesOnce(string selection)
+        {
+            await SeedBatchLoadDataAsync();
+            await DB.RestartProfiler();
+            try
+            {
+                var (response, text) = await SuperAdminClient.PostGqlRequest(
+                    "query { batchLoadInterfaceEntitiesPaged(filter: { childCount: { gt: 0 } }) { " + selection + " } }");
+                response["errors"].ShouldBeNull(text);
+                var page = response["data"]!["batchLoadInterfaceEntitiesPaged"]!;
+                page["totalCount"]!.GetValue<int>().ShouldBe(2);
                 DB.GetProfilerLogs().AsQueryable()
                     .Count(entry => entry.ns != null && entry.ns.Contains(ProfilerNamespace)).ShouldBe(2);
             }

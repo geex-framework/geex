@@ -7,7 +7,7 @@ namespace Geex.Extensions.Authorization.Gql
 {
     public sealed class AuthorizationMutation : MutationExtension<AuthorizationMutation>
     {
-        private IUnitOfWork _uow;
+        private readonly IUnitOfWork _uow;
 
         public AuthorizationMutation(IUnitOfWork uow)
         {

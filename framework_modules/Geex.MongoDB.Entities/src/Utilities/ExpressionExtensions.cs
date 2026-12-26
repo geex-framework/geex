@@ -4,9 +4,6 @@ using System.Linq;
 using System.Linq.Expressions;
 using System.Reflection;
 
-using Microsoft.Extensions.Primitives;
-
-using MongoDB.Bson;
 
 namespace MongoDB.Entities.Utilities
 {
@@ -113,62 +110,6 @@ namespace MongoDB.Entities.Utilities
         }
     }
 
-    internal class StringToObjectIdVisitor : ExpressionVisitor
-    {
-
-        //there must be only one instance of parameter expression for each parameter
-        //there is one so one passed here
-        public StringToObjectIdVisitor()
-        {
-        }
-
-        /// <inheritdoc />
-        protected override Expression VisitConstant(ConstantExpression node)
-        {
-            object convertedValue;
-
-            if (node.Value is StringValues stringValues)
-            {
-                convertedValue = ObjectId.TryParse(stringValues, out var objectId) ? objectId : node.Value;
-            }
-            else if (node.Value is IEnumerable<string> ids)
-            {
-                convertedValue = ids.Select(id =>
-                       (object)(id is string str && ObjectId.TryParse(str, out var objectId) ? objectId : id));
-            }
-            else
-            {
-                convertedValue = node.Value is string str && ObjectId.TryParse(str, out var objectId) ? objectId : node.Value;
-            }
-            return Expression.Constant(convertedValue);
-        }
-    }
-
-    internal class FindStringAsObjectIdVisitor<T> : ExpressionVisitor
-    {
-        public bool IsStringAsObjectId { get; set; }
-        //there must be only one instance of parameter expression for each parameter
-        //there is one so one passed here
-        public FindStringAsObjectIdVisitor()
-        {
-
-        }
-
-        /// <inheritdoc />
-        protected override Expression VisitMember(MemberExpression node)
-        {
-            // 如果已找到目标，直接返回当前节点（中止遍历）
-            if (IsStringAsObjectId) return node;
-
-            if (node.Member.GetCustomAttribute<ObjectIdAttribute>() != default)
-            {
-                IsStringAsObjectId = true; // 设置标志
-                return node; // 直接返回，不再继续遍历
-            }
-            return base.VisitMember(node);
-        }
-    }
-
     internal class ReplaceSourceValueVisitor : ExpressionVisitor
     {
         object _newValue;
@@ -192,11 +133,12 @@ namespace MongoDB.Entities.Utilities
                     }
                     break;
                 case ReplaceType.SelectSource:
-                    if (node.Method.DeclaringType == typeof(Queryable) && node.Method.Name is nameof(Queryable.Select) or nameof(Queryable.SelectMany) || node.Arguments.ElementAtOrDefault(0) is ConstantExpression)
-                    {
-                        return node.Update(null, new[] { Expression.Constant(_newValue) }.Concat(node.Arguments.Skip(1)));
-                    }
-                    break;
+                    // Follow only the outer query chain. Nested navigation lambdas retain their own sources.
+                    if (node.Method.DeclaringType != typeof(Queryable)) return node;
+                    var source = Visit(node.Arguments[0]);
+                    if (source == node.Arguments[0] && node.Method.Name is Q.Select or Q.SelectMany)
+                        source = Expression.Constant(_newValue);
+                    return node.Update(null, new[] { source }.Concat(node.Arguments.Skip(1)));
                 case ReplaceType.DirectSource:
                     return node.Update(null, new[] { Expression.Constant(_newValue) }.Concat(node.Arguments.Skip(1)));
             }

@@ -10,6 +10,26 @@ namespace Geex.Tests.UnitTests;
 public class MockRuleMatchingTests
 {
     [Fact]
+    public void Throw_UsesTheConfiguredTextWithoutJsonQuoting()
+    {
+        const string message = "交易待核实. 请查单 \"A\".";
+        var rule = new MockRule("payment", MockTargetEnum.PaymentProvider, "CreatePaymentAsync", MockOutcomeEnum.Throw,
+            response: JsonValue.Create(message));
+        rule.CreateThrowException().Message.ShouldBe(message);
+    }
+
+    [Fact]
+    public void Throw_PreservesStructuredResponsesAndTheDefaultMessage()
+    {
+        var response = new JsonObject { ["status"] = "pending" };
+        var rule = new MockRule("payment", MockTargetEnum.PaymentProvider, "CreatePaymentAsync", MockOutcomeEnum.Throw, response: response);
+        rule.CreateThrowException().Message.ShouldBe(response.ToJsonString());
+
+        var empty = new MockRule("empty", MockTargetEnum.PaymentProvider, "CreatePaymentAsync", MockOutcomeEnum.Throw);
+        empty.CreateThrowException().Message.ShouldBe("Mock rule [empty] threw.");
+    }
+
+    [Fact]
     public void Matches_EmptyMatch_MatchesAnyInput()
     {
         var rule = new MockRule("r1", MockTargetEnum.SmsSender, "SendAsync", MockOutcomeEnum.Return);

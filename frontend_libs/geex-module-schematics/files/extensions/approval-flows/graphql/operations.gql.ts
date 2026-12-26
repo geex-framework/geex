@@ -4,13 +4,13 @@ import { TypedDocumentNode as DocumentNode } from '@graphql-typed-document-node/
 import gql from 'graphql-tag';
 export type ApprovalFlowNodeStatusBrief = { __typename?: 'ApprovalFlowNodeStatusFlags', isApproved: boolean, isRejected: boolean, isStarted: boolean, isCreated: boolean, isConsulting: boolean, isViewed: boolean, isTransferred: boolean };
 
-export type ApprovalFlowNodeDetail = { __typename?: 'ApprovalFlowNode', id: string, name: string, index: number, auditUserId?: string | null, auditRole?: string | null, carbonCopyUserIds: Array<string>, description?: string | null, isFromTemplate: boolean, approvalComment?: string | null, approvalTime?: any | null, canEditForm: boolean, canOperate: boolean, canReply: boolean, auditUser?: { __typename?: 'User', id: string, username: string, nickname?: string | null } | null, formFields: Array<{ __typename?: 'ApprovalFormField', key: string, name: string, type: Types.ApprovalFormFieldType, required: boolean, options: Array<string> }>, formValues: Array<{ __typename?: 'ApprovalFormValue', key: string, values: Array<string> }>, consultations: Array<{ __typename?: 'ApprovalFlowConsultation', id: string, userId: string, fromUserId: string, message: string, createdAt: any, reply?: string | null, repliedAt?: any | null }>, nodeStatus: { __typename?: 'ApprovalFlowNodeStatusFlags', isApproved: boolean, isRejected: boolean, isStarted: boolean, isCreated: boolean, isConsulting: boolean, isViewed: boolean, isTransferred: boolean }, chatLogs: Array<{ __typename?: 'ApprovalFlowNodeLog', id: string, logType: Types.ApprovalFlowNodeLogType, message: string, creationTime: any, fromUserId: string, toUserId?: string | null, from?: { __typename?: 'User', id: string, username: string, nickname?: string | null } | null, to?: { __typename?: 'User', id: string, username: string, nickname?: string | null } | null }> };
+export type ApprovalFlowNodeDetail = { __typename?: 'ApprovalFlowNode', id: string, name: string, index: number, auditUserId?: string | null, auditRole?: string | null, carbonCopyUserIds: Array<string>, description?: string | null, isFromTemplate: boolean, approvalComment?: string | null, approvalTime?: any | null, canEditForm: boolean, canOperate: boolean, pendingConsultationId?: string | null, auditUser?: { __typename?: 'User', id: string, username: string, nickname?: string | null } | null, formFields: Array<{ __typename?: 'ApprovalFormField', key: string, name: string, type: Types.ApprovalFormFieldType, required: boolean, options: Array<string> }>, formValues: Array<{ __typename?: 'ApprovalFormValue', key: string, values: Array<string> }>, consultations: Array<{ __typename?: 'ApprovalFlowConsultation', id: string, userId: string, fromUserId: string, message: string, createdAt: any, reply?: string | null, repliedAt?: any | null }>, nodeStatus: { __typename?: 'ApprovalFlowNodeStatusFlags', isApproved: boolean, isRejected: boolean, isStarted: boolean, isCreated: boolean, isConsulting: boolean, isViewed: boolean, isTransferred: boolean }, chatLogs: Array<{ __typename?: 'ApprovalFlowNodeLog', id: string, logType: Types.ApprovalFlowNodeLogType, message: string, creationTime: any, fromUserId: string, toUserId?: string | null, from?: { __typename?: 'User', id: string, username: string, nickname?: string | null } | null, to?: { __typename?: 'User', id: string, username: string, nickname?: string | null } | null }> };
 
-export type ApprovalFlowBrief = { __typename?: 'ApprovalFlow', id: string, name: string, description?: string | null, status: Types.ApprovalFlowStatus, orgCode?: string | null, archivedAt?: any | null, activeIndex: number, canEdit: boolean, createdOn: any, modifiedOn: any, tags: Array<string>, creatorUserId?: string | null, creatorUser?: { __typename?: 'User', id: string, username: string, nickname?: string | null } | null, nodes: Array<{ __typename?: 'ApprovalFlowNode', id: string, index: number, nodeStatus: { __typename?: 'ApprovalFlowNodeStatusFlags', isApproved: boolean, isRejected: boolean, isStarted: boolean, isCreated: boolean, isConsulting: boolean, isViewed: boolean, isTransferred: boolean } }> };
+export type ApprovalFlowBrief = { __typename?: 'ApprovalFlow', id: string, revision: string, name: string, description?: string | null, status: Types.ApprovalFlowStatus, orgCode?: string | null, archivedAt?: any | null, activeIndex: number, canEdit: boolean, createdOn: any, modifiedOn: any, tags: Array<string>, creatorUserId?: string | null, creatorUser?: { __typename?: 'User', id: string, username: string, nickname?: string | null } | null, nodes: Array<{ __typename?: 'ApprovalFlowNode', id: string, index: number, isEffective: boolean, nodeStatus: { __typename?: 'ApprovalFlowNodeStatusFlags', isApproved: boolean, isRejected: boolean, isStarted: boolean, isCreated: boolean, isConsulting: boolean, isViewed: boolean, isTransferred: boolean } }> };
 
-export type ApprovalFlowDetail = { __typename?: 'ApprovalFlow', templateId?: string | null, templateName?: string | null, associatedEntityType?: Types.ApprovalFlowAssociatedEntityType | null, associatedEntityId?: string | null, canEditForm: boolean, archivedAt?: any | null, replacedByFlowId?: string | null, id: string, name: string, description?: string | null, status: Types.ApprovalFlowStatus, orgCode?: string | null, activeIndex: number, canEdit: boolean, createdOn: any, modifiedOn: any, tags: Array<string>, creatorUserId?: string | null, associatedEntitySummary?: { __typename?: 'ApprovalFlowEntitySummary', id: string, name: string, typeName: string, approveStatus: Types.ApproveStatus, detailUrl?: string | null } | null, formFields: Array<{ __typename?: 'ApprovalFlowFormField', key: string, name: string, type: Types.ApprovalFormFieldType, required: boolean, allowEdit: boolean, options: Array<string> }>, formValues: Array<{ __typename?: 'ApprovalFormValue', key: string, values: Array<string> }>, activeNode?: { __typename?: 'ApprovalFlowNode', id: string, name: string, index: number, auditUserId?: string | null, auditRole?: string | null, carbonCopyUserIds: Array<string>, description?: string | null, isFromTemplate: boolean, approvalComment?: string | null, approvalTime?: any | null, canEditForm: boolean, canOperate: boolean, canReply: boolean, auditUser?: { __typename?: 'User', id: string, username: string, nickname?: string | null } | null, formFields: Array<{ __typename?: 'ApprovalFormField', key: string, name: string, type: Types.ApprovalFormFieldType, required: boolean, options: Array<string> }>, formValues: Array<{ __typename?: 'ApprovalFormValue', key: string, values: Array<string> }>, consultations: Array<{ __typename?: 'ApprovalFlowConsultation', id: string, userId: string, fromUserId: string, message: string, createdAt: any, reply?: string | null, repliedAt?: any | null }>, nodeStatus: { __typename?: 'ApprovalFlowNodeStatusFlags', isApproved: boolean, isRejected: boolean, isStarted: boolean, isCreated: boolean, isConsulting: boolean, isViewed: boolean, isTransferred: boolean }, chatLogs: Array<{ __typename?: 'ApprovalFlowNodeLog', id: string, logType: Types.ApprovalFlowNodeLogType, message: string, creationTime: any, fromUserId: string, toUserId?: string | null, from?: { __typename?: 'User', id: string, username: string, nickname?: string | null } | null, to?: { __typename?: 'User', id: string, username: string, nickname?: string | null } | null }> } | null, nodes: Array<{ __typename?: 'ApprovalFlowNode', id: string, index: number, name: string, auditUserId?: string | null, auditRole?: string | null, carbonCopyUserIds: Array<string>, description?: string | null, isFromTemplate: boolean, approvalComment?: string | null, approvalTime?: any | null, canEditForm: boolean, canOperate: boolean, canReply: boolean, nodeStatus: { __typename?: 'ApprovalFlowNodeStatusFlags', isApproved: boolean, isRejected: boolean, isStarted: boolean, isCreated: boolean, isConsulting: boolean, isViewed: boolean, isTransferred: boolean }, auditUser?: { __typename?: 'User', id: string, username: string, nickname?: string | null } | null, formFields: Array<{ __typename?: 'ApprovalFormField', key: string, name: string, type: Types.ApprovalFormFieldType, required: boolean, options: Array<string> }>, formValues: Array<{ __typename?: 'ApprovalFormValue', key: string, values: Array<string> }>, consultations: Array<{ __typename?: 'ApprovalFlowConsultation', id: string, userId: string, fromUserId: string, message: string, createdAt: any, reply?: string | null, repliedAt?: any | null }>, chatLogs: Array<{ __typename?: 'ApprovalFlowNodeLog', id: string, logType: Types.ApprovalFlowNodeLogType, message: string, creationTime: any, fromUserId: string, toUserId?: string | null, from?: { __typename?: 'User', id: string, username: string, nickname?: string | null } | null, to?: { __typename?: 'User', id: string, username: string, nickname?: string | null } | null }> }>, creatorUser?: { __typename?: 'User', id: string, username: string, nickname?: string | null } | null };
+export type ApprovalFlowDetail = { __typename?: 'ApprovalFlow', rejectTargetNodeIds: Array<string>, templateId?: string | null, templateName?: string | null, associatedEntityType?: Types.ApprovalFlowAssociatedEntityType | null, associatedEntityId?: string | null, canEditForm: boolean, archivedAt?: any | null, replacedByFlowId?: string | null, id: string, revision: string, name: string, description?: string | null, status: Types.ApprovalFlowStatus, orgCode?: string | null, activeIndex: number, canEdit: boolean, createdOn: any, modifiedOn: any, tags: Array<string>, creatorUserId?: string | null, associatedEntitySummary?: { __typename?: 'ApprovalFlowEntitySummary', id: string, name: string, typeName: string, approveStatus: Types.ApproveStatus, detailUrl?: string | null } | null, formFields: Array<{ __typename?: 'ApprovalFlowFormField', key: string, name: string, type: Types.ApprovalFormFieldType, required: boolean, allowEdit: boolean, options: Array<string> }>, formValues: Array<{ __typename?: 'ApprovalFormValue', key: string, values: Array<string> }>, activeNode?: { __typename?: 'ApprovalFlowNode', id: string, name: string, index: number, auditUserId?: string | null, auditRole?: string | null, carbonCopyUserIds: Array<string>, description?: string | null, isFromTemplate: boolean, approvalComment?: string | null, approvalTime?: any | null, canEditForm: boolean, canOperate: boolean, pendingConsultationId?: string | null, auditUser?: { __typename?: 'User', id: string, username: string, nickname?: string | null } | null, formFields: Array<{ __typename?: 'ApprovalFormField', key: string, name: string, type: Types.ApprovalFormFieldType, required: boolean, options: Array<string> }>, formValues: Array<{ __typename?: 'ApprovalFormValue', key: string, values: Array<string> }>, consultations: Array<{ __typename?: 'ApprovalFlowConsultation', id: string, userId: string, fromUserId: string, message: string, createdAt: any, reply?: string | null, repliedAt?: any | null }>, nodeStatus: { __typename?: 'ApprovalFlowNodeStatusFlags', isApproved: boolean, isRejected: boolean, isStarted: boolean, isCreated: boolean, isConsulting: boolean, isViewed: boolean, isTransferred: boolean }, chatLogs: Array<{ __typename?: 'ApprovalFlowNodeLog', id: string, logType: Types.ApprovalFlowNodeLogType, message: string, creationTime: any, fromUserId: string, toUserId?: string | null, from?: { __typename?: 'User', id: string, username: string, nickname?: string | null } | null, to?: { __typename?: 'User', id: string, username: string, nickname?: string | null } | null }> } | null, nodes: Array<{ __typename?: 'ApprovalFlowNode', id: string, index: number, isEffective: boolean, name: string, auditUserId?: string | null, auditRole?: string | null, carbonCopyUserIds: Array<string>, description?: string | null, isFromTemplate: boolean, approvalComment?: string | null, approvalTime?: any | null, canEditForm: boolean, canOperate: boolean, pendingConsultationId?: string | null, nodeStatus: { __typename?: 'ApprovalFlowNodeStatusFlags', isApproved: boolean, isRejected: boolean, isStarted: boolean, isCreated: boolean, isConsulting: boolean, isViewed: boolean, isTransferred: boolean }, auditUser?: { __typename?: 'User', id: string, username: string, nickname?: string | null } | null, formFields: Array<{ __typename?: 'ApprovalFormField', key: string, name: string, type: Types.ApprovalFormFieldType, required: boolean, options: Array<string> }>, formValues: Array<{ __typename?: 'ApprovalFormValue', key: string, values: Array<string> }>, consultations: Array<{ __typename?: 'ApprovalFlowConsultation', id: string, userId: string, fromUserId: string, message: string, createdAt: any, reply?: string | null, repliedAt?: any | null }>, chatLogs: Array<{ __typename?: 'ApprovalFlowNodeLog', id: string, logType: Types.ApprovalFlowNodeLogType, message: string, creationTime: any, fromUserId: string, toUserId?: string | null, from?: { __typename?: 'User', id: string, username: string, nickname?: string | null } | null, to?: { __typename?: 'User', id: string, username: string, nickname?: string | null } | null }> }>, creatorUser?: { __typename?: 'User', id: string, username: string, nickname?: string | null } | null };
 
-export type ApprovalFlowTemplateDetail = { __typename?: 'ApprovalFlowTemplate', id: string, name: string, description: string, orgCode?: string | null, createdOn: any, modifiedOn: any, tags: Array<string>, formFields: Array<{ __typename?: 'ApprovalFlowFormField', key: string, name: string, type: Types.ApprovalFormFieldType, required: boolean, allowEdit: boolean, options: Array<string> }>, nodes: Array<{ __typename?: 'ApprovalFlowNodeTemplate', id: string, name: string, index: number, auditRole: string, auditUserId?: string | null, description?: string | null, carbonCopyUserIds: Array<string>, formFields: Array<{ __typename?: 'ApprovalFormField', key: string, name: string, type: Types.ApprovalFormFieldType, required: boolean, options: Array<string> }> }> };
+export type ApprovalFlowTemplateDetail = { __typename?: 'ApprovalFlowTemplate', id: string, revision: string, name: string, description: string, orgCode?: string | null, createdOn: any, modifiedOn: any, tags: Array<string>, formFields: Array<{ __typename?: 'ApprovalFlowFormField', key: string, name: string, type: Types.ApprovalFormFieldType, required: boolean, allowEdit: boolean, options: Array<string> }>, nodes: Array<{ __typename?: 'ApprovalFlowNodeTemplate', id: string, name: string, index: number, auditRole: string, auditUserId?: string | null, description?: string | null, carbonCopyUserIds: Array<string>, formFields: Array<{ __typename?: 'ApprovalFormField', key: string, name: string, type: Types.ApprovalFormFieldType, required: boolean, options: Array<string> }> }> };
 
 export type approvalFlowsVariables = Types.Exact<{
   filter?: Types.InputMaybe<Types.ApprovalFlowFilterInput>;
@@ -21,7 +21,7 @@ export type approvalFlowsVariables = Types.Exact<{
 }>;
 
 
-export type approvalFlowsResult = { __typename?: 'Query', approvalFlow?: { __typename?: 'ApprovalFlowCollectionSegment', totalCount: number, items?: Array<{ __typename?: 'ApprovalFlow', id: string, name: string, description?: string | null, status: Types.ApprovalFlowStatus, orgCode?: string | null, archivedAt?: any | null, activeIndex: number, canEdit: boolean, createdOn: any, modifiedOn: any, tags: Array<string>, creatorUserId?: string | null, creatorUser?: { __typename?: 'User', id: string, username: string, nickname?: string | null } | null, nodes: Array<{ __typename?: 'ApprovalFlowNode', id: string, index: number, nodeStatus: { __typename?: 'ApprovalFlowNodeStatusFlags', isApproved: boolean, isRejected: boolean, isStarted: boolean, isCreated: boolean, isConsulting: boolean, isViewed: boolean, isTransferred: boolean } }> } | null> | null, pageInfo: { __typename?: 'CollectionSegmentInfo', hasPreviousPage: boolean, hasNextPage: boolean } } | null };
+export type approvalFlowsResult = { __typename?: 'Query', approvalFlow?: { __typename?: 'ApprovalFlowCollectionSegment', totalCount: number, items?: Array<{ __typename?: 'ApprovalFlow', id: string, revision: string, name: string, description?: string | null, status: Types.ApprovalFlowStatus, orgCode?: string | null, archivedAt?: any | null, activeIndex: number, canEdit: boolean, createdOn: any, modifiedOn: any, tags: Array<string>, creatorUserId?: string | null, creatorUser?: { __typename?: 'User', id: string, username: string, nickname?: string | null } | null, nodes: Array<{ __typename?: 'ApprovalFlowNode', id: string, index: number, isEffective: boolean, nodeStatus: { __typename?: 'ApprovalFlowNodeStatusFlags', isApproved: boolean, isRejected: boolean, isStarted: boolean, isCreated: boolean, isConsulting: boolean, isViewed: boolean, isTransferred: boolean } }> } | null> | null, pageInfo: { __typename?: 'CollectionSegmentInfo', hasPreviousPage: boolean, hasNextPage: boolean } } | null };
 
 export type approvalFlowTemplatesVariables = Types.Exact<{
   filter?: Types.InputMaybe<Types.ApprovalFlowTemplateFilterInput>;
@@ -32,31 +32,31 @@ export type approvalFlowTemplatesVariables = Types.Exact<{
 }>;
 
 
-export type approvalFlowTemplatesResult = { __typename?: 'Query', approvalFlowTemplate?: { __typename?: 'ApprovalFlowTemplateCollectionSegment', totalCount: number, items?: Array<{ __typename?: 'ApprovalFlowTemplate', id: string, name: string, description: string, orgCode?: string | null, createdOn: any, modifiedOn: any, tags: Array<string>, formFields: Array<{ __typename?: 'ApprovalFlowFormField', key: string, name: string, type: Types.ApprovalFormFieldType, required: boolean, allowEdit: boolean, options: Array<string> }>, nodes: Array<{ __typename?: 'ApprovalFlowNodeTemplate', id: string, name: string, index: number, auditRole: string, auditUserId?: string | null, description?: string | null, carbonCopyUserIds: Array<string>, formFields: Array<{ __typename?: 'ApprovalFormField', key: string, name: string, type: Types.ApprovalFormFieldType, required: boolean, options: Array<string> }> }> } | null> | null, pageInfo: { __typename?: 'CollectionSegmentInfo', hasPreviousPage: boolean, hasNextPage: boolean } } | null };
+export type approvalFlowTemplatesResult = { __typename?: 'Query', approvalFlowTemplate?: { __typename?: 'ApprovalFlowTemplateCollectionSegment', totalCount: number, items?: Array<{ __typename?: 'ApprovalFlowTemplate', id: string, revision: string, name: string, description: string, orgCode?: string | null, createdOn: any, modifiedOn: any, tags: Array<string>, formFields: Array<{ __typename?: 'ApprovalFlowFormField', key: string, name: string, type: Types.ApprovalFormFieldType, required: boolean, allowEdit: boolean, options: Array<string> }>, nodes: Array<{ __typename?: 'ApprovalFlowNodeTemplate', id: string, name: string, index: number, auditRole: string, auditUserId?: string | null, description?: string | null, carbonCopyUserIds: Array<string>, formFields: Array<{ __typename?: 'ApprovalFormField', key: string, name: string, type: Types.ApprovalFormFieldType, required: boolean, options: Array<string> }> }> } | null> | null, pageInfo: { __typename?: 'CollectionSegmentInfo', hasPreviousPage: boolean, hasNextPage: boolean } } | null };
 
 export type approvalFlowTemplateByIdVariables = Types.Exact<{
   id: Types.Scalars['String']['input'];
 }>;
 
 
-export type approvalFlowTemplateByIdResult = { __typename?: 'Query', approvalFlowTemplateById?: { __typename?: 'ApprovalFlowTemplate', id: string, name: string, description: string, orgCode?: string | null, createdOn: any, modifiedOn: any, tags: Array<string>, formFields: Array<{ __typename?: 'ApprovalFlowFormField', key: string, name: string, type: Types.ApprovalFormFieldType, required: boolean, allowEdit: boolean, options: Array<string> }>, nodes: Array<{ __typename?: 'ApprovalFlowNodeTemplate', id: string, name: string, index: number, auditRole: string, auditUserId?: string | null, description?: string | null, carbonCopyUserIds: Array<string>, formFields: Array<{ __typename?: 'ApprovalFormField', key: string, name: string, type: Types.ApprovalFormFieldType, required: boolean, options: Array<string> }> }> } | null };
+export type approvalFlowTemplateByIdResult = { __typename?: 'Query', approvalFlowTemplateById?: { __typename?: 'ApprovalFlowTemplate', id: string, revision: string, name: string, description: string, orgCode?: string | null, createdOn: any, modifiedOn: any, tags: Array<string>, formFields: Array<{ __typename?: 'ApprovalFlowFormField', key: string, name: string, type: Types.ApprovalFormFieldType, required: boolean, allowEdit: boolean, options: Array<string> }>, nodes: Array<{ __typename?: 'ApprovalFlowNodeTemplate', id: string, name: string, index: number, auditRole: string, auditUserId?: string | null, description?: string | null, carbonCopyUserIds: Array<string>, formFields: Array<{ __typename?: 'ApprovalFormField', key: string, name: string, type: Types.ApprovalFormFieldType, required: boolean, options: Array<string> }> }> } | null };
 
 export type createApprovalFlowTemplateVariables = Types.Exact<{
   request: Types.CreateApprovalFlowTemplateRequest;
 }>;
 
 
-export type createApprovalFlowTemplateResult = { __typename?: 'Mutation', createApprovalFlowTemplate: { __typename?: 'ApprovalFlowTemplate', id: string } };
+export type createApprovalFlowTemplateResult = { __typename?: 'Mutation', createApprovalFlowTemplate: { __typename?: 'ApprovalFlowTemplate', id: string, revision: string, name: string, description: string, orgCode?: string | null, createdOn: any, modifiedOn: any, tags: Array<string>, formFields: Array<{ __typename?: 'ApprovalFlowFormField', key: string, name: string, type: Types.ApprovalFormFieldType, required: boolean, allowEdit: boolean, options: Array<string> }>, nodes: Array<{ __typename?: 'ApprovalFlowNodeTemplate', id: string, name: string, index: number, auditRole: string, auditUserId?: string | null, description?: string | null, carbonCopyUserIds: Array<string>, formFields: Array<{ __typename?: 'ApprovalFormField', key: string, name: string, type: Types.ApprovalFormFieldType, required: boolean, options: Array<string> }> }> } };
 
 export type editApprovalFlowTemplateVariables = Types.Exact<{
   request: Types.EditApprovalFlowTemplateRequest;
 }>;
 
 
-export type editApprovalFlowTemplateResult = { __typename?: 'Mutation', editApprovalFlowTemplate: { __typename?: 'ApprovalFlowTemplate', id: string } };
+export type editApprovalFlowTemplateResult = { __typename?: 'Mutation', editApprovalFlowTemplate: { __typename?: 'ApprovalFlowTemplate', id: string, revision: string, name: string, description: string, orgCode?: string | null, createdOn: any, modifiedOn: any, tags: Array<string>, formFields: Array<{ __typename?: 'ApprovalFlowFormField', key: string, name: string, type: Types.ApprovalFormFieldType, required: boolean, allowEdit: boolean, options: Array<string> }>, nodes: Array<{ __typename?: 'ApprovalFlowNodeTemplate', id: string, name: string, index: number, auditRole: string, auditUserId?: string | null, description?: string | null, carbonCopyUserIds: Array<string>, formFields: Array<{ __typename?: 'ApprovalFormField', key: string, name: string, type: Types.ApprovalFormFieldType, required: boolean, options: Array<string> }> }> } };
 
 export type deleteApprovalFlowTemplateVariables = Types.Exact<{
-  ids: Array<Types.Scalars['String']['input']> | Types.Scalars['String']['input'];
+  targets: Array<Types.RevisionTargetInput> | Types.RevisionTargetInput;
 }>;
 
 
@@ -67,20 +67,20 @@ export type approvalFlowByIdVariables = Types.Exact<{
 }>;
 
 
-export type approvalFlowByIdResult = { __typename?: 'Query', approvalFlowById?: { __typename?: 'ApprovalFlow', templateId?: string | null, templateName?: string | null, associatedEntityType?: Types.ApprovalFlowAssociatedEntityType | null, associatedEntityId?: string | null, canEditForm: boolean, archivedAt?: any | null, replacedByFlowId?: string | null, id: string, name: string, description?: string | null, status: Types.ApprovalFlowStatus, orgCode?: string | null, activeIndex: number, canEdit: boolean, createdOn: any, modifiedOn: any, tags: Array<string>, creatorUserId?: string | null, associatedEntitySummary?: { __typename?: 'ApprovalFlowEntitySummary', id: string, name: string, typeName: string, approveStatus: Types.ApproveStatus, detailUrl?: string | null } | null, formFields: Array<{ __typename?: 'ApprovalFlowFormField', key: string, name: string, type: Types.ApprovalFormFieldType, required: boolean, allowEdit: boolean, options: Array<string> }>, formValues: Array<{ __typename?: 'ApprovalFormValue', key: string, values: Array<string> }>, activeNode?: { __typename?: 'ApprovalFlowNode', id: string, name: string, index: number, auditUserId?: string | null, auditRole?: string | null, carbonCopyUserIds: Array<string>, description?: string | null, isFromTemplate: boolean, approvalComment?: string | null, approvalTime?: any | null, canEditForm: boolean, canOperate: boolean, canReply: boolean, auditUser?: { __typename?: 'User', id: string, username: string, nickname?: string | null } | null, formFields: Array<{ __typename?: 'ApprovalFormField', key: string, name: string, type: Types.ApprovalFormFieldType, required: boolean, options: Array<string> }>, formValues: Array<{ __typename?: 'ApprovalFormValue', key: string, values: Array<string> }>, consultations: Array<{ __typename?: 'ApprovalFlowConsultation', id: string, userId: string, fromUserId: string, message: string, createdAt: any, reply?: string | null, repliedAt?: any | null }>, nodeStatus: { __typename?: 'ApprovalFlowNodeStatusFlags', isApproved: boolean, isRejected: boolean, isStarted: boolean, isCreated: boolean, isConsulting: boolean, isViewed: boolean, isTransferred: boolean }, chatLogs: Array<{ __typename?: 'ApprovalFlowNodeLog', id: string, logType: Types.ApprovalFlowNodeLogType, message: string, creationTime: any, fromUserId: string, toUserId?: string | null, from?: { __typename?: 'User', id: string, username: string, nickname?: string | null } | null, to?: { __typename?: 'User', id: string, username: string, nickname?: string | null } | null }> } | null, nodes: Array<{ __typename?: 'ApprovalFlowNode', id: string, index: number, name: string, auditUserId?: string | null, auditRole?: string | null, carbonCopyUserIds: Array<string>, description?: string | null, isFromTemplate: boolean, approvalComment?: string | null, approvalTime?: any | null, canEditForm: boolean, canOperate: boolean, canReply: boolean, nodeStatus: { __typename?: 'ApprovalFlowNodeStatusFlags', isApproved: boolean, isRejected: boolean, isStarted: boolean, isCreated: boolean, isConsulting: boolean, isViewed: boolean, isTransferred: boolean }, auditUser?: { __typename?: 'User', id: string, username: string, nickname?: string | null } | null, formFields: Array<{ __typename?: 'ApprovalFormField', key: string, name: string, type: Types.ApprovalFormFieldType, required: boolean, options: Array<string> }>, formValues: Array<{ __typename?: 'ApprovalFormValue', key: string, values: Array<string> }>, consultations: Array<{ __typename?: 'ApprovalFlowConsultation', id: string, userId: string, fromUserId: string, message: string, createdAt: any, reply?: string | null, repliedAt?: any | null }>, chatLogs: Array<{ __typename?: 'ApprovalFlowNodeLog', id: string, logType: Types.ApprovalFlowNodeLogType, message: string, creationTime: any, fromUserId: string, toUserId?: string | null, from?: { __typename?: 'User', id: string, username: string, nickname?: string | null } | null, to?: { __typename?: 'User', id: string, username: string, nickname?: string | null } | null }> }>, creatorUser?: { __typename?: 'User', id: string, username: string, nickname?: string | null } | null } | null };
+export type approvalFlowByIdResult = { __typename?: 'Query', approvalFlowById?: { __typename?: 'ApprovalFlow', rejectTargetNodeIds: Array<string>, templateId?: string | null, templateName?: string | null, associatedEntityType?: Types.ApprovalFlowAssociatedEntityType | null, associatedEntityId?: string | null, canEditForm: boolean, archivedAt?: any | null, replacedByFlowId?: string | null, id: string, revision: string, name: string, description?: string | null, status: Types.ApprovalFlowStatus, orgCode?: string | null, activeIndex: number, canEdit: boolean, createdOn: any, modifiedOn: any, tags: Array<string>, creatorUserId?: string | null, associatedEntitySummary?: { __typename?: 'ApprovalFlowEntitySummary', id: string, name: string, typeName: string, approveStatus: Types.ApproveStatus, detailUrl?: string | null } | null, formFields: Array<{ __typename?: 'ApprovalFlowFormField', key: string, name: string, type: Types.ApprovalFormFieldType, required: boolean, allowEdit: boolean, options: Array<string> }>, formValues: Array<{ __typename?: 'ApprovalFormValue', key: string, values: Array<string> }>, activeNode?: { __typename?: 'ApprovalFlowNode', id: string, name: string, index: number, auditUserId?: string | null, auditRole?: string | null, carbonCopyUserIds: Array<string>, description?: string | null, isFromTemplate: boolean, approvalComment?: string | null, approvalTime?: any | null, canEditForm: boolean, canOperate: boolean, pendingConsultationId?: string | null, auditUser?: { __typename?: 'User', id: string, username: string, nickname?: string | null } | null, formFields: Array<{ __typename?: 'ApprovalFormField', key: string, name: string, type: Types.ApprovalFormFieldType, required: boolean, options: Array<string> }>, formValues: Array<{ __typename?: 'ApprovalFormValue', key: string, values: Array<string> }>, consultations: Array<{ __typename?: 'ApprovalFlowConsultation', id: string, userId: string, fromUserId: string, message: string, createdAt: any, reply?: string | null, repliedAt?: any | null }>, nodeStatus: { __typename?: 'ApprovalFlowNodeStatusFlags', isApproved: boolean, isRejected: boolean, isStarted: boolean, isCreated: boolean, isConsulting: boolean, isViewed: boolean, isTransferred: boolean }, chatLogs: Array<{ __typename?: 'ApprovalFlowNodeLog', id: string, logType: Types.ApprovalFlowNodeLogType, message: string, creationTime: any, fromUserId: string, toUserId?: string | null, from?: { __typename?: 'User', id: string, username: string, nickname?: string | null } | null, to?: { __typename?: 'User', id: string, username: string, nickname?: string | null } | null }> } | null, nodes: Array<{ __typename?: 'ApprovalFlowNode', id: string, index: number, isEffective: boolean, name: string, auditUserId?: string | null, auditRole?: string | null, carbonCopyUserIds: Array<string>, description?: string | null, isFromTemplate: boolean, approvalComment?: string | null, approvalTime?: any | null, canEditForm: boolean, canOperate: boolean, pendingConsultationId?: string | null, nodeStatus: { __typename?: 'ApprovalFlowNodeStatusFlags', isApproved: boolean, isRejected: boolean, isStarted: boolean, isCreated: boolean, isConsulting: boolean, isViewed: boolean, isTransferred: boolean }, auditUser?: { __typename?: 'User', id: string, username: string, nickname?: string | null } | null, formFields: Array<{ __typename?: 'ApprovalFormField', key: string, name: string, type: Types.ApprovalFormFieldType, required: boolean, options: Array<string> }>, formValues: Array<{ __typename?: 'ApprovalFormValue', key: string, values: Array<string> }>, consultations: Array<{ __typename?: 'ApprovalFlowConsultation', id: string, userId: string, fromUserId: string, message: string, createdAt: any, reply?: string | null, repliedAt?: any | null }>, chatLogs: Array<{ __typename?: 'ApprovalFlowNodeLog', id: string, logType: Types.ApprovalFlowNodeLogType, message: string, creationTime: any, fromUserId: string, toUserId?: string | null, from?: { __typename?: 'User', id: string, username: string, nickname?: string | null } | null, to?: { __typename?: 'User', id: string, username: string, nickname?: string | null } | null }> }>, creatorUser?: { __typename?: 'User', id: string, username: string, nickname?: string | null } | null } | null };
 
 export type approveApprovalFlowNodeVariables = Types.Exact<{
-  nodeId: Types.Scalars['String']['input'];
-  message: Types.Scalars['String']['input'];
+  request: Types.ApproveApprovalFlowNodeRequest;
 }>;
 
 
-export type approveApprovalFlowNodeResult = { __typename?: 'Mutation', approveApprovalFlowNode: { __typename?: 'ApprovalFlowNode', id: string, name: string, index: number } };
+export type approveApprovalFlowNodeResult = { __typename?: 'Mutation', approveApprovalFlowNode: { __typename?: 'ApprovalFlowNode', id: string } };
 
 export type rejectApprovalFlowNodeVariables = Types.Exact<{
   nodeId: Types.Scalars['String']['input'];
   message: Types.Scalars['String']['input'];
   targetNodeId: Types.Scalars['String']['input'];
+  revision: Types.Scalars['String']['input'];
 }>;
 
 
@@ -88,6 +88,7 @@ export type rejectApprovalFlowNodeResult = { __typename?: 'Mutation', rejectAppr
 
 export type closeApprovalFlowVariables = Types.Exact<{
   nodeId: Types.Scalars['String']['input'];
+  revision: Types.Scalars['String']['input'];
 }>;
 
 
@@ -105,8 +106,14 @@ export type approvalFlowTagsVariables = Types.Exact<{ [key: string]: never; }>;
 
 export type approvalFlowTagsResult = { __typename?: 'Query', approvalFlowTags: Array<string> };
 
+export type approvalTagSettingsVariables = Types.Exact<{ [key: string]: never; }>;
+
+
+export type approvalTagSettingsResult = { __typename?: 'Query', settings?: { __typename?: 'SettingsCollectionSegment', items?: Array<{ __typename?: 'ManagedSetting', value?: any | null, writeTarget?: { __typename?: 'SettingWriteTarget', revision: string } | null } | null> | null } | null };
+
 export type saveApprovalFlowTagsVariables = Types.Exact<{
   tags: Array<Types.Scalars['String']['input']> | Types.Scalars['String']['input'];
+  revision: Types.Scalars['String']['input'];
 }>;
 
 
@@ -129,6 +136,7 @@ export type approvalFlowByEntityResult = { __typename?: 'Query', approvalFlowByE
 
 export type saveApprovalFlowFormVariables = Types.Exact<{
   id: Types.Scalars['String']['input'];
+  revision: Types.Scalars['String']['input'];
   values: Array<Types.ApprovalFormValueInput> | Types.ApprovalFormValueInput;
 }>;
 
@@ -137,6 +145,7 @@ export type saveApprovalFlowFormResult = { __typename?: 'Mutation', saveApproval
 
 export type saveApprovalFlowNodeFormVariables = Types.Exact<{
   nodeId: Types.Scalars['String']['input'];
+  revision: Types.Scalars['String']['input'];
   values: Array<Types.ApprovalFormValueInput> | Types.ApprovalFormValueInput;
 }>;
 
@@ -145,6 +154,7 @@ export type saveApprovalFlowNodeFormResult = { __typename?: 'Mutation', saveAppr
 
 export type consultApprovalFlowNodeUsersVariables = Types.Exact<{
   nodeId: Types.Scalars['String']['input'];
+  revision: Types.Scalars['String']['input'];
   userIds: Array<Types.Scalars['String']['input']> | Types.Scalars['String']['input'];
   message: Types.Scalars['String']['input'];
 }>;
@@ -154,6 +164,7 @@ export type consultApprovalFlowNodeUsersResult = { __typename?: 'Mutation', cons
 
 export type replyApprovalFlowNodeVariables = Types.Exact<{
   nodeId: Types.Scalars['String']['input'];
+  consultationId: Types.Scalars['String']['input'];
   message: Types.Scalars['String']['input'];
 }>;
 
@@ -163,6 +174,7 @@ export type replyApprovalFlowNodeResult = { __typename?: 'Mutation', replyApprov
 export type transferApprovalFlowNodeVariables = Types.Exact<{
   nodeId: Types.Scalars['String']['input'];
   userId: Types.Scalars['String']['input'];
+  revision: Types.Scalars['String']['input'];
 }>;
 
 
@@ -170,11 +182,12 @@ export type transferApprovalFlowNodeResult = { __typename?: 'Mutation', transfer
 
 export type carbonCopyApprovalFlowNodeVariables = Types.Exact<{
   nodeId: Types.Scalars['String']['input'];
-  userId: Types.Scalars['String']['input'];
+  userIds: Array<Types.Scalars['String']['input']> | Types.Scalars['String']['input'];
+  revision: Types.Scalars['String']['input'];
 }>;
 
 
-export type carbonCopyApprovalFlowNodeResult = { __typename?: 'Mutation', carbonCopyApprovalFlowNode: { __typename?: 'ApprovalFlowNode', id: string } };
+export type carbonCopyApprovalFlowNodeResult = { __typename?: 'Mutation', carbonCopyApprovalFlowNode: { __typename?: 'ApprovalFlowNode', id: string, carbonCopyUserIds: Array<string> } };
 
 export type markApprovalFlowNodeViewedVariables = Types.Exact<{
   nodeId: Types.Scalars['String']['input'];
@@ -197,6 +210,7 @@ export const ApprovalFlowNodeStatusBrief = gql`
 export const ApprovalFlowBrief = gql`
     fragment ApprovalFlowBrief on ApprovalFlow {
   id
+  revision
   name
   description
   status
@@ -216,6 +230,7 @@ export const ApprovalFlowBrief = gql`
   nodes {
     id
     index
+    isEffective
     nodeStatus {
       ...ApprovalFlowNodeStatusBrief
     }
@@ -236,7 +251,7 @@ export const ApprovalFlowNodeDetail = gql`
   approvalTime
   canEditForm
   canOperate
-  canReply
+  pendingConsultationId
   auditUser {
     id
     username
@@ -288,6 +303,7 @@ export const ApprovalFlowNodeDetail = gql`
 export const ApprovalFlowDetail = gql`
     fragment ApprovalFlowDetail on ApprovalFlow {
   ...ApprovalFlowBrief
+  rejectTargetNodeIds
   templateId
   templateName
   associatedEntityType
@@ -326,6 +342,7 @@ ${ApprovalFlowNodeDetail}` as unknown as DocumentNode<ApprovalFlowDetail, unknow
 export const ApprovalFlowTemplateDetail = gql`
     fragment ApprovalFlowTemplateDetail on ApprovalFlowTemplate {
   id
+  revision
   name
   description
   orgCode
@@ -408,20 +425,20 @@ export const approvalFlowTemplateById = gql`
 export const createApprovalFlowTemplate = gql`
     mutation createApprovalFlowTemplate($request: CreateApprovalFlowTemplateRequest!) {
   createApprovalFlowTemplate(request: $request) {
-    id
+    ...ApprovalFlowTemplateDetail
   }
 }
-    ` as unknown as DocumentNode<createApprovalFlowTemplateResult, createApprovalFlowTemplateVariables>;
+    ${ApprovalFlowTemplateDetail}` as unknown as DocumentNode<createApprovalFlowTemplateResult, createApprovalFlowTemplateVariables>;
 export const editApprovalFlowTemplate = gql`
     mutation editApprovalFlowTemplate($request: EditApprovalFlowTemplateRequest!) {
   editApprovalFlowTemplate(request: $request) {
-    id
+    ...ApprovalFlowTemplateDetail
   }
 }
-    ` as unknown as DocumentNode<editApprovalFlowTemplateResult, editApprovalFlowTemplateVariables>;
+    ${ApprovalFlowTemplateDetail}` as unknown as DocumentNode<editApprovalFlowTemplateResult, editApprovalFlowTemplateVariables>;
 export const deleteApprovalFlowTemplate = gql`
-    mutation deleteApprovalFlowTemplate($ids: [String!]!) {
-  deleteApprovalFlowTemplate(ids: $ids)
+    mutation deleteApprovalFlowTemplate($targets: [RevisionTargetInput!]!) {
+  deleteApprovalFlowTemplate(targets: $targets)
 }
     ` as unknown as DocumentNode<deleteApprovalFlowTemplateResult, deleteApprovalFlowTemplateVariables>;
 export const approvalFlowById = gql`
@@ -432,20 +449,19 @@ export const approvalFlowById = gql`
 }
     ${ApprovalFlowDetail}` as unknown as DocumentNode<approvalFlowByIdResult, approvalFlowByIdVariables>;
 export const approveApprovalFlowNode = gql`
-    mutation approveApprovalFlowNode($nodeId: String!, $message: String!) {
-  approveApprovalFlowNode(nodeId: $nodeId, message: $message) {
+    mutation approveApprovalFlowNode($request: ApproveApprovalFlowNodeRequest!) {
+  approveApprovalFlowNode(request: $request) {
     id
-    name
-    index
   }
 }
     ` as unknown as DocumentNode<approveApprovalFlowNodeResult, approveApprovalFlowNodeVariables>;
 export const rejectApprovalFlowNode = gql`
-    mutation rejectApprovalFlowNode($nodeId: String!, $message: String!, $targetNodeId: String!) {
+    mutation rejectApprovalFlowNode($nodeId: String!, $message: String!, $targetNodeId: String!, $revision: String!) {
   rejectApprovalFlowNode(
     nodeId: $nodeId
     message: $message
     targetNodeId: $targetNodeId
+    revision: $revision
   ) {
     id
     name
@@ -454,8 +470,8 @@ export const rejectApprovalFlowNode = gql`
 }
     ` as unknown as DocumentNode<rejectApprovalFlowNodeResult, rejectApprovalFlowNodeVariables>;
 export const closeApprovalFlow = gql`
-    mutation closeApprovalFlow($nodeId: String!) {
-  closeApprovalFlow(nodeId: $nodeId)
+    mutation closeApprovalFlow($nodeId: String!, $revision: String!) {
+  closeApprovalFlow(nodeId: $nodeId, revision: $revision)
 }
     ` as unknown as DocumentNode<closeApprovalFlowResult, closeApprovalFlowVariables>;
 export const editApprovalFlow = gql`
@@ -470,9 +486,21 @@ export const approvalFlowTags = gql`
   approvalFlowTags
 }
     ` as unknown as DocumentNode<approvalFlowTagsResult, approvalFlowTagsVariables>;
+export const approvalTagSettings = gql`
+    query approvalTagSettings {
+  settings(request: {settingDefinitions: [ApprovalFlowsTags]}) {
+    items {
+      value
+      writeTarget {
+        revision
+      }
+    }
+  }
+}
+    ` as unknown as DocumentNode<approvalTagSettingsResult, approvalTagSettingsVariables>;
 export const saveApprovalFlowTags = gql`
-    mutation saveApprovalFlowTags($tags: [String!]!) {
-  saveApprovalFlowTags(tags: $tags)
+    mutation saveApprovalFlowTags($tags: [String!]!, $revision: String!) {
+  saveApprovalFlowTags(tags: $tags, revision: $revision)
 }
     ` as unknown as DocumentNode<saveApprovalFlowTagsResult, saveApprovalFlowTagsVariables>;
 export const createApprovalFlow = gql`
@@ -495,23 +523,24 @@ export const approvalFlowByEntity = gql`
 }
     ` as unknown as DocumentNode<approvalFlowByEntityResult, approvalFlowByEntityVariables>;
 export const saveApprovalFlowForm = gql`
-    mutation saveApprovalFlowForm($id: String!, $values: [ApprovalFormValueInput!]!) {
-  saveApprovalFlowForm(id: $id, values: $values) {
+    mutation saveApprovalFlowForm($id: String!, $revision: String!, $values: [ApprovalFormValueInput!]!) {
+  saveApprovalFlowForm(id: $id, revision: $revision, values: $values) {
     id
   }
 }
     ` as unknown as DocumentNode<saveApprovalFlowFormResult, saveApprovalFlowFormVariables>;
 export const saveApprovalFlowNodeForm = gql`
-    mutation saveApprovalFlowNodeForm($nodeId: String!, $values: [ApprovalFormValueInput!]!) {
-  saveApprovalFlowNodeForm(nodeId: $nodeId, values: $values) {
+    mutation saveApprovalFlowNodeForm($nodeId: String!, $revision: String!, $values: [ApprovalFormValueInput!]!) {
+  saveApprovalFlowNodeForm(nodeId: $nodeId, revision: $revision, values: $values) {
     id
   }
 }
     ` as unknown as DocumentNode<saveApprovalFlowNodeFormResult, saveApprovalFlowNodeFormVariables>;
 export const consultApprovalFlowNodeUsers = gql`
-    mutation consultApprovalFlowNodeUsers($nodeId: String!, $userIds: [String!]!, $message: String!) {
+    mutation consultApprovalFlowNodeUsers($nodeId: String!, $revision: String!, $userIds: [String!]!, $message: String!) {
   consultApprovalFlowNodeUsers(
     nodeId: $nodeId
+    revision: $revision
     userIds: $userIds
     message: $message
   ) {
@@ -520,23 +549,32 @@ export const consultApprovalFlowNodeUsers = gql`
 }
     ` as unknown as DocumentNode<consultApprovalFlowNodeUsersResult, consultApprovalFlowNodeUsersVariables>;
 export const replyApprovalFlowNode = gql`
-    mutation replyApprovalFlowNode($nodeId: String!, $message: String!) {
-  replyApprovalFlowNode(nodeId: $nodeId, message: $message) {
+    mutation replyApprovalFlowNode($nodeId: String!, $consultationId: String!, $message: String!) {
+  replyApprovalFlowNode(
+    nodeId: $nodeId
+    consultationId: $consultationId
+    message: $message
+  ) {
     id
   }
 }
     ` as unknown as DocumentNode<replyApprovalFlowNodeResult, replyApprovalFlowNodeVariables>;
 export const transferApprovalFlowNode = gql`
-    mutation transferApprovalFlowNode($nodeId: String!, $userId: String!) {
-  transferApprovalFlowNode(nodeId: $nodeId, userId: $userId) {
+    mutation transferApprovalFlowNode($nodeId: String!, $userId: String!, $revision: String!) {
+  transferApprovalFlowNode(nodeId: $nodeId, userId: $userId, revision: $revision) {
     id
   }
 }
     ` as unknown as DocumentNode<transferApprovalFlowNodeResult, transferApprovalFlowNodeVariables>;
 export const carbonCopyApprovalFlowNode = gql`
-    mutation carbonCopyApprovalFlowNode($nodeId: String!, $userId: String!) {
-  carbonCopyApprovalFlowNode(nodeId: $nodeId, userId: $userId) {
+    mutation carbonCopyApprovalFlowNode($nodeId: String!, $userIds: [String!]!, $revision: String!) {
+  carbonCopyApprovalFlowNode(
+    nodeId: $nodeId
+    userIds: $userIds
+    revision: $revision
+  ) {
     id
+    carbonCopyUserIds
   }
 }
     ` as unknown as DocumentNode<carbonCopyApprovalFlowNodeResult, carbonCopyApprovalFlowNodeVariables>;

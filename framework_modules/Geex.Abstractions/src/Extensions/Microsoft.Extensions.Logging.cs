@@ -29,13 +29,11 @@ namespace Microsoft.Extensions.Logging
         object data = null
       )
       {
+        if (!logger.IsEnabled(level)) return;
         var sb = new StringBuilder();
-        sb.AppendLine(message);
-        sb.AppendLine($"---------- data -----------");
-        sb.AppendLine(data?.ToJsonSafe(x =>
-        {
-          x.WriteIndented = true;
-        }));
+        sb.AppendLine(LogRedaction.Text(message));
+        sb.AppendLine("---------- data -----------");
+        sb.AppendLine(LogRedaction.Serialize(data, indent: true));
 
         _LogWithDataInternal(logger, level, eventId, exception, sb.ToString());
       }

@@ -2,6 +2,7 @@
 using System.Collections.Generic;
 using System.Linq;
 using System.Reflection;
+using System.Runtime.CompilerServices;
 using System.Threading.Tasks;
 
 using Geex.Gql.Extensions;
@@ -155,18 +156,22 @@ namespace Geex.Gql
 
                 foreach (var field in definition.Fields)
                 {
-                    if (field.Property?.GetValue(instance) != field.RuntimeDefaultValue)
+                    // The uninitialized CLR value of a required property is not an input default.
+                    if (field.Property?.IsDefined(typeof(RequiredMemberAttribute), inherit: false) == true) continue;
+                    var value = field.Property?.GetValue(instance);
+                    // An omitted Optional<T> must not become a GraphQL default literal.
+                    if (value is IOptional optional)
+                    {
+                        if (!optional.HasValue) continue;
+                        value = optional.Value;
+                    }
+
+                    if (value != field.RuntimeDefaultValue)
                     {
                         field.Type = completionContext.TypeInspector.MarkTypeRefNullable(field.Type);
 
-                        if (field.DefaultValue == null)
-                        {
-                            var value = field.Property?.GetValue(instance);
-                            if (value != null)
-                            {
-                                field.DefaultValue = Utils.CreateValueNode(value);
-                            }
-                        }
+                        if (field.DefaultValue == null && value != null)
+                            field.DefaultValue = Utils.CreateValueNode(value);
                     }
                 }
             }

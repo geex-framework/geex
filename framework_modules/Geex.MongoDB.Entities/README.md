@@ -4,9 +4,85 @@
 # MongoDB.Entities
 A light-weight .net standard library which simplifies access to mongodb by abstracting away the official .net mongodb driver and providing some additional features on top of it. The API is clean and intuitive resulting in less lines of code that is more human friendly than driver code.
 
+## Explicit transactions
+
+On a replica set or sharded cluster, the scope that starts an explicit transaction owns it. Call `SaveChanges()` to persist each batch inside the transaction and `CommitExplicitTransaction()` once after the last successful batch. Disposing the owning scope without committing rolls back the transaction. A nested call to `StartExplicitTransaction()` joins the current transaction. Disposing the nested scope leaves the outer transaction open.
+
+```csharp
+await using (work.StartExplicitTransaction())
+{
+    await work.Request(command);
+    await work.SaveChanges();
+    await work.CommitExplicitTransaction();
+}
+```
+
+When upgrading to Geex 11, check every explicit transaction for a commit on the successful path. After a rollback, retry with a new unit of work. If an operation requires atomic writes across documents, use a deployment with transaction support.
+
+See [tracked saves and optimistic concurrency](src/Documentation/OptimisticConcurrency.md) for the order of domain events, save hooks, validation, and revision checks. The [Geex 11 migration guide](src/Documentation/OptimisticConcurrency.md#保存扩展迁移) covers related writes, cache refreshes, and rollback notifications.
+
+## Tracked timestamps
+
+BSON dates store a UTC instant at millisecond precision. A tracked `DateTimeOffset` change that preserves the same UTC millisecond leaves the stored value and revision unchanged. Values with identical clock readings and different offsets represent different instants. The change tracker persists the new instant.
+
+When a query compares a stored date with a `DateTimeOffset`, Geex should use the same UTC millisecond as the BSON serializer. For example, `12:00Z` and `20:00+08:00` select the same due payments on hosts in any time zone. Pass the offset value directly to the query.
+
+Use `RevisionFilter.For<Order>(reviewedRevision)` alongside the target ID and business conditions for a conditional write in a transaction. If the expected version is empty, the filter matches a missing field, BSON null or an empty string. A nonempty version must match the mapped BSON field exactly. Treat a zero match count as a conflict. Tracked updates and deletes apply this rule automatically.
+
 ## Geex query expressions
 
+Integer division and conversions from floating-point or decimal values to `int`, `long`, `int?` or `long?` truncate toward zero before filtering, sorting and paging. Division of 64-bit integers preserves the exact integer quotient. Lifting an integer to its nullable type preserves its BSON representation.
+
+For example, `int? Pairs => Stock / 2` yields `-2` for `-5` and preserves null. If either operand is null, `<`, `<=`, `>` and `>=` return false, so `row.Pairs < 0` excludes unknown stock. Use `Stock / 2.0` for a fractional result. See [nullable arithmetic tests](test/TestNullableArithmetic.cs).
+
 `ExpressionSimplifier` translates array-backed `MemoryExtensions.Contains` calls to `Enumerable.Contains`. The three-argument overload is translated when the comparer is explicitly `null`, preserving default equality for .NET 10 enumeration queries. Calls with an explicit comparer retain their original expression.
+
+For mapped interfaces, filters and projections use the BSON member map of the registered implementation, including custom names configured with `BsonElement` or `SetElementName`.
+
+In `row.Id == first || row.Name == second`, only the value compared with the ObjectId field is converted to a BSON ObjectId. A 24-character hexadecimal name remains a string. The same mapping applies to `ids.Contains(row.Id)`. See [query expression tests](test/TestQueryableExecutor.cs).
+
+Geex translates `DateTime.Year`, `Month`, `Day`, `Hour`, `Minute`, `Second`, `Millisecond`, `DayOfWeek`, `DayOfYear` and `Date` in both `Where` and `Select`. For example, `query.Where(row => row.CreatedDate.Year == 2023)` runs in MongoDB. `GEEX005` warns about unsupported date properties such as `DateTime.Kind` and `DateTimeOffset.Offset` in query predicates. See the [supported expressions](../Geex.Analyzer.TestCode/QueryTests/SupportedDateTimeProperty.cs) and the [mixed predicate](../Geex.Analyzer.TestCode/QueryTests/UnsupportedDateTimePropertyInWhere.cs).
+
+## Computed properties
+
+In Geex 11, write the business rule once in a read-only getter. Reference the matching `Geex.Analyzer` version in the project that defines the entity and rebuild that project. Geex extensions and the module template already include the generator.
+
+```csharp
+public int Remaining => Stock - Reserved;
+public bool Ready => Remaining > 0 && !Paused;
+```
+
+```csharp
+var ready = db.Query<Inventory>().Where(item => item.Ready);
+var count = ready.Count();
+var page = ready.OrderByDescending(item => item.Remaining)
+    .ThenBy(item => item.Code).Skip(20).Take(10)
+    .Select(item => new { item.Code, item.Remaining }).ToList();
+```
+
+The [source generator](../Geex.Analyzer/src/SourceGenerator/QueryPropertyGenerator.cs) binds accessible, nonvirtual scalar getters on non-generic `IEntityBase` classes. Use an expression body or a single return statement. Supported expressions include property aliases, constants, enum comparisons, arithmetic, logical operators, conditional expressions, null coalescing and other supported getters on the same entity. The entity assembly registers these expressions when loaded. Referencing the analyzer only from a host that consumes a precompiled entity does not generate its getters.
+
+The [query provider](src/InnerQuery/QueryPropertyExpander.cs) resolves the concrete getter for interface queries. An existing BSON mapping takes precedence. Otherwise the provider substitutes the getter expression before translating to MongoDB. Stored field sorts can use ordinary sort keys. Calculated keys are evaluated over the matching documents before paging. Ordinary CLR reads still run the getter.
+
+For a non-empty inventory query, `rows.Min(x => x.Remaining)` and `rows.Max(x => x.Remaining)` use the same projection as `rows.Select(x => x.Remaining).Min()` and `.Max()`. Both tracked and no-tracking queries accept a stored field or a translatable getter. Keep the selector on the query so it can run before materialization. The selector's result type determines the aggregate overload, including nullable and string results.
+
+An unsupported unmapped property or a recursive dependency fails the database query. Keep service calls, navigation reads and arbitrary methods out of database predicates. For a bounded GraphQL list, see [explicit PostFilter](../../docs/GraphQL列表筛选.md#显式使用-postfilter). See [query examples and regression tests](test/TestQueryProperties.cs).
+
+### Query diagnostics
+
+Reference the matching `Geex.Analyzer` in the project that builds the query. `GEEX012` is a warning at a query use site. It explains why the generator cannot expand a getter and shows the dependency path. For example, `query.Where(item => item.CanDispatch)` in the [consumer example](../Geex.Analyzer.TestCode/QueryTests/ComputedPropertyQueries.cs) reports `CanDispatch -> Allowed` because `Allowed` calls `CheckPermissions()`. Reading the same property on a loaded object is valid.
+
+The [query analyzer](../Geex.Analyzer/src/Analyzers/NotSupportedQueryAnalyzer.cs) checks predicates such as `Where`, `WhereIf` and `Any`, sort keys and projections. It also checks direct GraphQL filter and sort selectors. Only a direct [GraphQL filter](../../docs/GraphQL列表筛选.md#处理-geex012) can offer the `PostFilterField` fix. For LINQ, choose a translatable expression or explicitly bound the candidates before evaluating locally. Apply a local sort to the full candidate set before paging.
+
+`GEEX003` through `GEEX005` and `GEEX012` share the same LINQ execution checks. An `IQueryable<T>` parameter represents a provider query until reassigned. The analyzer follows local aliases, simple getters and initializers. `AsNoTracking()` preserves the source. `SelectList` projects on the source and returns a local list. `ToList().AsQueryable()` still runs locally. `AsEnumerable()` switches subsequent LINQ operators to local execution without loading the sequence. Calling `AsQueryable()` immediately on that sequence can recover the original provider.
+
+The analyzer uses the getter source and explicit BSON mappings visible in the current compilation. It skips unknown implementations, getters available only as metadata, mixed local/provider sources and entity navigation sources that may already have been batch loaded. Runtime mappings and the provider still determine whether the complete query translates.
+
+## Entity discriminators
+
+Geex registers the BSON discriminator for every mapped `IEntityBase` type when the driver creates its class map. Serializing a root entity directly now writes `_t` as well. Derived entities retain their type when read through the root type. See [the inheritance round trip](test/TestCacheT.cs).
+
+The Geex save path already writes `_t`. This change leaves existing documents untouched. If you import raw BSON, preserve the discriminator when a collection contains several concrete types. A missing discriminator alone cannot identify which derived type to restore.
 
 ## Lazy navigation and BatchLoad
 
@@ -18,7 +94,13 @@ GraphQL automatic batch loading uses `GeexCoreModuleOptions.AutoBatchLoad` when 
 
 Automatic navigation plans use the compiled GraphQL selections and each object type's CLR `RuntimeType`. Interface implementations, renamed GraphQL types, fragments, aliases and directives retain their selection scope. The BSON storage root does not need a GraphQL object type. Manual `BatchLoad`/`ThenBatchLoad` paths merge with automatic paths, including nested paths omitted from the GraphQL selection.
 
-Execution groups compatible navigation queries by the actual entity type and `DbContext`, preserving the navigation's parent and related generic types. Framework default sources with equivalent batch rules can share a batch. Custom sources and rules that capture instance state are evaluated separately to preserve each instance's data source and filtering semantics. Scalar `Count`/`LongCount` execution skips batch preloading while retaining the context's local entity view. Offset pagination retains Hot Chocolate's standard extra-row lookahead.
+Execution groups compatible navigation queries by the actual entity type and `DbContext`, preserving the navigation's parent and related generic types. Framework default sources with equivalent batch rules can share a batch. Custom sources and rules that capture instance state are evaluated separately to preserve each instance's data source and filtering semantics. For tracked root queries, `Count`/`LongCount` skip batch preloading while retaining the context's local entity view. Offset pagination retains Hot Chocolate's standard extra-row lookahead.
+
+For read-only results, use the query returned by `AsNoTracking()` before calling `Select`. The returned branch keeps the filters and registered batch paths. Other branches of the same query retain their tracking settings, so you can still edit and save entities loaded through a tracked branch.
+
+The setting applies to mapped interfaces and nested `BatchLoad` paths that use the default `DbContext` source. When `First`, `Single` or `OneAsync` returns an entity, the query preloads those paths from persisted data without adding the results to the context cache. A DTO projection uses the page returned by the database and leaves locally edited instances and snapshots untouched. For one-to-one projections, `Select(...).Skip(n).Take(m)` loads only the page's navigations. An indexed selector, a filter over projected values or a `SelectMany` keeps its original position relative to the window. A nonpositive `Take` yields an empty input for subsequent LINQ operators. Dynamic consumers can use `IQueryable.ElementType` and the non-generic provider methods with the same projection as a typed query. Custom navigation sources control their own tracking.
+
+For a no-tracking DTO query, apply root filters, ordering and paging before the first `Select` or `SelectMany` to bound the rows loaded from MongoDB. The query batch loads the requested paths on those roots, then applies the projection and any following DTO operators in order. Scalar operators such as `First`, `Single`, `Count`, `LongCount`, `Any` and `Sum` use the same projected sequence. A count immediately following a row-preserving `Select` can skip that projection. Filtering a DTO, removing duplicates or flattening a collection with `SelectMany` changes which rows count, so those operations run before the count.
 
 Regression tests are in `test/TestLazyQueryMetadata.cs`, `test/TestBatchLoadColdStart.cs` and `test/TestBatchLoadPolymorphism.cs`, alongside the existing BatchLoad tests and `Geex.Tests/FeatureTests/CoreBatchLoad.Api.Tests.cs`. Identity coverage is in `Geex.Tests/FeatureTests/Identity.Role.Api.Tests.cs` and `Geex.Tests/SchemaTests/RoleLazyQuery.Tests.cs`; the runner checks role member queries with automatic batch loading enabled and disabled, and initializes Role navigation metadata in a separate test process. From the repository root, run the PowerShell 7 runner below. It snapshots the source, builds both test projects and their dependencies, and runs the selected tests inside Linux .NET 10 SDK containers with dedicated MongoDB and Redis instances. No host ports are published. The databases and profiling state are disposable and isolated. Each run saves its scope, source hash, discovered case IDs, build logs and TRX results under `.test-evidence/<runId>/`, and checks that the planned and executed case sets match.
 
@@ -27,6 +109,8 @@ Regression tests are in `test/TestLazyQueryMetadata.cs`, `test/TestBatchLoadCold
 ```
 
 The runner reads the local NuGet cache and restores missing packages from NuGet. An independent reviewer uses `-Stage INDEPENDENT_ACCEPTANCE` for a separate run of this scope. These regressions cover framework behavior and the GraphQL HTTP API; they do not replace deployed application or final project acceptance.
+
+When running only the BatchLoad tests directly with `dotnet test`, set `GEEX_ORM_TEST_MONGO` to a MongoDB URI with a dedicated disposable database name. The [test initializer](test/Init.cs) uses this URI for the default database. Tests replace fixture documents and change profiling settings. Multi-database tests configure their own connections.
 
 ## More Info:
 please visit the official website for detailed documentation:

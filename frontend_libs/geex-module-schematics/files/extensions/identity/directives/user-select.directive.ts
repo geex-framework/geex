@@ -1,11 +1,10 @@
-import { ChangeDetectorRef, Directive, Input, OnInit, SimpleChange, inject } from "@angular/core";
+import { effect, ChangeDetectorRef, Directive, Input, OnInit, SimpleChange, inject } from "@angular/core";
 import { GEEX_I18N } from "@geexcode/geex-angular";
 import { Apollo } from "apollo-angular";
 import { NzSelectComponent, type NzSelectOptionInterface } from "ng-zorro-antd/select";
 import { map } from "rxjs/operators";
 
-import { usersCache } from "../graphql/user.operations.gql";
-import type { usersCacheResult, usersCacheVariables } from "../graphql/user.operations.gql";
+import { usersCache, type UserMinimal } from "../graphql/user.operations.gql";
 
 @Directive({
   selector: "[user-select]",
@@ -17,8 +16,14 @@ export class UserSelectDirective implements OnInit {
   private readonly cdr = inject(ChangeDetectorRef);
   private readonly host = inject(NzSelectComponent);
   private readonly apollo = inject(Apollo);
-  private loaded = false;
-  private options: NzSelectOptionInterface[] = [];
+  private loadSequence = 0;
+  private users: UserMinimal[] = [];
+  private scope?: { enabledOnly?: boolean; orgCode?: string | null };
+
+  @Input() set userScope(scope: { enabledOnly?: boolean; orgCode?: string | null } | undefined) {
+    this.scope = scope;
+    this.applyOptions();
+  }
   private lockedIds = new Set<string>();
 
   @Input() set lockedUserIds(ids: readonly string[] | null | undefined) {
@@ -32,7 +37,14 @@ export class UserSelectDirective implements OnInit {
     this.host.nzAllowClear = true;
     this.host.nzShowSearch = true;
     if (!this.host.nzPlaceHolder) {
-      this.host.nzPlaceHolder = this.i18n.Identity?.widget?.selectUser ?? "Select user";
+      let previous: string | undefined;
+      effect(() => {
+        const placeholder = this.i18n.Identity.widget.selectUser;
+        if (!this.host.nzPlaceHolder || this.host.nzPlaceHolder === previous) {
+          this.host.nzPlaceHolder = placeholder;
+          previous = placeholder;
+        }
+      });
     }
   }
 
@@ -46,42 +58,42 @@ export class UserSelectDirective implements OnInit {
   }
 
   private async ensureOptions(): Promise<void> {
-    if (this.loaded && (this.host.nzOptions?.length ?? 0) > 0) {
-      return;
-    }
+    const sequence = ++this.loadSequence;
     this.host.nzLoading = true;
     try {
-      const options = await this.apollo
-        .query<usersCacheResult, usersCacheVariables>({
+      const users = await this.apollo
+        .query({
           query: usersCache,
           variables: {},
-          fetchPolicy: "cache-first",
+          fetchPolicy: "no-cache",
         })
         .pipe(
           map(x =>
             (x.data.usersCache ?? [])
-              .filter((y): y is NonNullable<typeof y> => y != null)
-              .map(
-                y =>
-                  ({
-                    label: `${y.username}${y.nickname ? ` (${y.nickname})` : ""}`,
-                    value: y.id,
-                  }) satisfies NzSelectOptionInterface,
-              ),
+              .filter((y): y is NonNullable<typeof y> => y != null),
           ),
         )
         .firstValuePromise();
-      this.options = options;
+      if (sequence !== this.loadSequence) return;
+      this.users = users;
       this.applyOptions();
-      this.loaded = true;
+    } catch {
+      // The Apollo error link reports the failure. Reopening the selector retries the query.
     } finally {
-      this.host.nzLoading = false;
+      if (sequence === this.loadSequence) this.host.nzLoading = false;
       this.cdr.markForCheck();
     }
   }
 
   private applyOptions(): void {
-    const options = this.options.map(option => ({ ...option, disabled: this.lockedIds.has(option.value) }));
+    const { enabledOnly, orgCode } = this.scope ?? {};
+    const options: NzSelectOptionInterface[] = this.users
+      .filter(user => (!enabledOnly || user.isEnable) && (!orgCode || user.orgCodes.includes(orgCode)))
+      .map(user => ({
+        label: `${user.username}${user.nickname ? ` (${user.nickname})` : ""}`,
+        value: user.id,
+        disabled: this.lockedIds.has(user.id),
+      }));
     for (const id of this.lockedIds) {
       if (!options.some(option => option.value === id)) options.push({ label: id, value: id, disabled: true });
     }

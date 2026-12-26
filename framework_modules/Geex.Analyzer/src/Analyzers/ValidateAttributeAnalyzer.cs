@@ -4,6 +4,7 @@ using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp;
 using Microsoft.CodeAnalysis.CSharp.Syntax;
 using Microsoft.CodeAnalysis.Diagnostics;
+using Microsoft.CodeAnalysis.Operations;
 
 namespace Geex.Analyzer.Analyzers
 {
@@ -11,23 +12,13 @@ namespace Geex.Analyzer.Analyzers
     public class ValidateAttributeAnalyzer : DiagnosticAnalyzer
     {
         public static readonly DiagnosticDescriptor InvalidValidateRuleRule = new DiagnosticDescriptor(
-            "GEEX003",
+            "GEEX008",
             "Invalid ValidateRule usage",
-            "无效的 ValidateRule 规则 '{0}'。请使用有效的 ValidateRule 方法名",
+            "无效的 ValidateRule 声明 '{0}'. 请核对工厂名称和参数",
             "Usage",
             DiagnosticSeverity.Warning,
             isEnabledByDefault: true,
             description: "ValidateAttribute must use valid ValidateRule method names.");
-
-        // ValidateRule 中所有可用的静态方法名称
-        private static readonly ImmutableHashSet<string> ValidRuleNames = ImmutableHashSet.Create(
-            "Regex", "LengthMin", "LengthMax", "LengthRange", "Min", "Max", "Range",
-            "Email", "EmailNotDisposable", "ChinesePhone", "Url", "CreditCard", "Json",
-            "IPv4", "IPv6", "IP", "MacAddress", "Guid", "DateMin", "DateMax", "DateRange",
-            "DateFuture", "DatePast", "BirthDateMinAge", "ListNotEmpty", "ListSizeMin",
-            "ListSizeMax", "ListSizeRange", "AlphaNumeric", "Alpha", "Numeric", "NoWhitespace",
-            "StrongPassword", "Price", "ChineseIdCard", "FileExtension"
-        );
 
         public override ImmutableArray<DiagnosticDescriptor> SupportedDiagnostics =>
             ImmutableArray.Create(InvalidValidateRuleRule);
@@ -36,74 +27,82 @@ namespace Geex.Analyzer.Analyzers
         {
             context.EnableConcurrentExecution();
             context.ConfigureGeneratedCodeAnalysis(GeneratedCodeAnalysisFlags.None);
-            context.RegisterSyntaxNodeAction(AnalyzeAttribute, SyntaxKind.Attribute);
+            context.RegisterCompilationStartAction(start =>
+            {
+                var attribute = start.Compilation.GetTypeByMetadataName("Geex.Validation.ValidateAttribute");
+                var rules = start.Compilation.GetTypeByMetadataName("Geex.Validation.ValidateRule");
+                if (attribute == null || rules == null) return;
+
+                var factories = rules.GetMembers().OfType<IMethodSymbol>()
+                    .Where(method => method.IsStatic && method.DeclaredAccessibility == Accessibility.Public &&
+                                     method.MethodKind == MethodKind.Ordinary &&
+                                     SymbolEqualityComparer.Default.Equals(method.ReturnType.BaseType, rules))
+                    .ToImmutableDictionary(method => method.Name);
+                start.RegisterSyntaxNodeAction(c => AnalyzeAttribute(c, attribute, factories), SyntaxKind.Attribute);
+            });
         }
 
-        private static void AnalyzeAttribute(SyntaxNodeAnalysisContext context)
+        private static void AnalyzeAttribute(SyntaxNodeAnalysisContext context, INamedTypeSymbol attribute,
+            ImmutableDictionary<string, IMethodSymbol> factories)
         {
-            var attributeSyntax = (AttributeSyntax)context.Node;
-            var semanticModel = context.SemanticModel;
+            var node = (AttributeSyntax)context.Node;
+            if (node.ArgumentList == null ||
+                context.SemanticModel.GetSymbolInfo(node, context.CancellationToken).Symbol is not IMethodSymbol ctor ||
+                !SymbolEqualityComparer.Default.Equals(ctor.ContainingType, attribute)) return;
 
-            // 检查是否是 ValidateAttribute
-            var symbolInfo = semanticModel.GetSymbolInfo(attributeSyntax);
-            if (symbolInfo.Symbol is not IMethodSymbol methodSymbol ||
-                methodSymbol.ContainingType.Name != "ValidateAttribute")
+            var args = node.ArgumentList.Arguments;
+            var key = args.FirstOrDefault(arg => arg.NameColon?.Name.Identifier.ValueText == "ruleKey") ??
+                      args.FirstOrDefault(arg => arg.NameColon == null && arg.NameEquals == null);
+            if (key == null) return;
+            var constant = context.SemanticModel.GetConstantValue(key.Expression, context.CancellationToken);
+            if (!constant.HasValue || constant.Value is not string value) return;
+
+            var rule = value.Split('?')[0];
+            var location = key.Expression is InvocationExpressionSyntax invocation &&
+                           invocation.ArgumentList.Arguments.FirstOrDefault()?.Expression is MemberAccessExpressionSyntax member
+                ? member.Name.GetLocation()
+                : key.Expression.GetLocation();
+            if (!factories.TryGetValue(rule, out var factory))
             {
+                context.ReportDiagnostic(Diagnostic.Create(InvalidValidateRuleRule, location, rule));
                 return;
             }
 
-            // 检查参数列表
-            if (attributeSyntax.ArgumentList?.Arguments.Count == 0)
+            // Encoded keys are decoded by the runtime. Only inspect actual attribute constants here.
+            if (value.Contains("?") || context.SemanticModel.GetOperation(node, context.CancellationToken)
+                is not IAttributeOperation { Operation: IObjectCreationOperation creation }) return;
+            var arguments = creation.Arguments.FirstOrDefault(a => a.Parameter?.Name == "parameters")?.Value;
+            while (arguments is IConversionOperation conversion) arguments = conversion.Operand;
+            var values = arguments switch
+            {
+                IArrayCreationOperation { Initializer: { } array } => array.ElementValues,
+                ICollectionExpressionOperation collection => collection.Elements,
+                _ => ImmutableArray<IOperation>.Empty
+            };
+            for (var i = 0; i < factory.Parameters.Length; i++)
+            {
+                var parameter = factory.Parameters[i];
+                if (i >= values.Length ? parameter.IsOptional : Compatible(parameter.Type, values[i])) continue;
+                context.ReportDiagnostic(Diagnostic.Create(InvalidValidateRuleRule, location, $"{rule}({parameter.Name})"));
                 return;
+            }
+            if (values.Length > factory.Parameters.Length)
+                context.ReportDiagnostic(Diagnostic.Create(InvalidValidateRuleRule, location, $"{rule}(#{factory.Parameters.Length + 1})"));
+        }
 
-            var firstArgument = attributeSyntax.ArgumentList.Arguments[0];
-            
-            // 检查第一个参数是否是 nameof 表达式
-            if (firstArgument.Expression is InvocationExpressionSyntax invocation &&
-                invocation.Expression is IdentifierNameSyntax identifier &&
-                identifier.Identifier.ValueText == "nameof")
+        private static bool Compatible(ITypeSymbol target, IOperation argument)
+        {
+            while (argument is IConversionOperation conversion) argument = conversion.Operand;
+            if (argument.ConstantValue is { HasValue: true, Value: null }) return false;
+            // The generic bounds and dates bind after JSON conversion to the actual input type.
+            if (argument.Type == null || target is ITypeParameterSymbol || !argument.ConstantValue.HasValue) return true;
+            return target.SpecialType switch
             {
-                // 检查 nameof 的参数
-                if (invocation.ArgumentList.Arguments.Count > 0)
-                {
-                    var nameofArgument = invocation.ArgumentList.Arguments[0];
-                    if (nameofArgument.Expression is MemberAccessExpressionSyntax memberAccess &&
-                        memberAccess.Expression is IdentifierNameSyntax classIdentifier &&
-                        classIdentifier.Identifier.ValueText == "ValidateRule")
-                    {
-                        var ruleName = memberAccess.Name.Identifier.ValueText;
-                        
-                        // 检查规则名称是否有效
-                        if (!ValidRuleNames.Contains(ruleName))
-                        {
-                            var diagnostic = Diagnostic.Create(
-                                InvalidValidateRuleRule,
-                                memberAccess.Name.GetLocation(),
-                                ruleName);
-                            context.ReportDiagnostic(diagnostic);
-                        }
-                    }
-                }
-            }
-            // 检查是否是字符串字面量
-            else if (firstArgument.Expression is LiteralExpressionSyntax literal &&
-                     literal.Kind() == SyntaxKind.StringLiteralExpression)
-            {
-                var ruleValue = literal.Token.ValueText;
-                
-                // 如果字符串包含参数（包含?），提取规则名称部分
-                var ruleName = ruleValue.Contains('?') ? ruleValue.Split('?')[0] : ruleValue;
-                
-                // 检查规则名称是否有效
-                if (!ValidRuleNames.Contains(ruleName))
-                {
-                    var diagnostic = Diagnostic.Create(
-                        InvalidValidateRuleRule,
-                        literal.GetLocation(),
-                        ruleName);
-                    context.ReportDiagnostic(diagnostic);
-                }
-            }
+                SpecialType.System_Boolean or SpecialType.System_String => argument.Type.SpecialType == target.SpecialType,
+                SpecialType.System_Int32 => argument.ConstantValue.Value is sbyte or byte or short or ushort or int
+                    or uint and <= int.MaxValue or long and >= int.MinValue and <= int.MaxValue or ulong and <= int.MaxValue,
+                _ => true
+            };
         }
     }
 }

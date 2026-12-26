@@ -33,51 +33,47 @@ using Volo.Abp.Modularity;
 
 namespace Geex
 {
-  public abstract class GeexModule<TModule, TModuleOptions> : GeexModule<TModule> where TModule : GeexModule where TModuleOptions : GeexModuleOptions
+  public abstract class GeexModule<TModule, TModuleOptions> : GeexModule<TModule> where TModule : GeexModule where TModuleOptions : GeexModuleOptions, new()
   {
-    private TModuleOptions? _moduleOptions;
-    protected new TModuleOptions ModuleOptions => this._moduleOptions ??= this.ServiceConfigurationContext.Services.GetSingletonInstance<TModuleOptions>();
+    protected TModuleOptions ModuleOptions { get; private set; } = null!;
+    /// <summary>Check this in ABP initialization hooks before mounting module middleware or endpoints.</summary>
+    protected bool IsModuleEnabled => typeof(TModule) == typeof(GeexCoreModule) || ModuleOptions.Enabled;
     internal static IInitLoggerFactory? ConfigStageLoggerFactory { get; set; }
     public ILogger<TModule> Logger => ConfigStageLoggerFactory?.Create<TModule>() ?? (NullLogger<TModule>.Instance as ILogger<TModule>);
     public virtual void ConfigureModuleOptions(Action<GeexModuleOptions> optionsAction)
     {
-      optionsAction.Invoke(_moduleOptions);
+      optionsAction.Invoke(ModuleOptions);
     }
     public override void PreConfigureServices(ServiceConfigurationContext context)
     {
       ConfigStageLoggerFactory ??= context.Services.GetSingletonInstance<IInitLoggerFactory>();
       base.PreConfigureServices(context);
+      context.Services.TryAddSingleton(Configuration.GetModuleOptions<TModuleOptions>());
+      ModuleOptions = context.Services.GetSingletonInstance<TModuleOptions>();
+      if (!IsModuleEnabled)
+      {
+        // ABP scans assemblies before calling ConfigureServices.
+        SkipAutoServiceRegistration = true;
+        return;
+      }
       context.Services.Add(new ServiceDescriptor(typeof(GeexModule), this));
       context.Services.Add(new ServiceDescriptor(this.GetType(), this));
-      this.InitModuleOptions();
     }
 
     public override void ConfigureServices(ServiceConfigurationContext context)
     {
-      if (!ModuleOptions.Enabled)
+      if (!IsModuleEnabled)
       {
         Logger.LogInformation("Module {Module} is disabled (Enabled=false), skipping service and schema registration.", typeof(TModule).Name);
         return;
       }
 
+      ConfigureModuleServices(context);
       base.ConfigureServices(context);
     }
 
-    private void InitModuleOptions()
-    {
-      var type = this.GetType().Assembly.ExportedTypes.FirstOrDefault(x => x.IsAssignableTo<TModuleOptions>());
-      if (type == default)
-      {
-        return;
-      }
-      var options = Activator.CreateInstance(type) as TModuleOptions;
-      Configuration.GetSection(options.BindSection).Bind(options);
-      this.ServiceConfigurationContext.Services.TryAdd(new ServiceDescriptor(type, options));
-      this.ServiceConfigurationContext.Services.TryAdd(new ServiceDescriptor(typeof(TModuleOptions), options));
-      this._moduleOptions = options;
-      //this.ServiceConfigurationContext.Services.GetRequiredServiceLazy<ILogger<GeexModule>>().Value.LogInformation($"Module loaded with options:{Environment.NewLine}{options.ToJson()}");
-    }
-
+    /// <summary>Register services for the enabled module before MediatR and GraphQL registration.</summary>
+    protected virtual void ConfigureModuleServices(ServiceConfigurationContext context) { }
   }
   public abstract class GeexModule<TModule> : GeexModule where TModule : GeexModule
   {
@@ -195,7 +191,7 @@ namespace Geex
       var app = context.GetApplicationBuilder();
       app.UseEndpoints(endpoints =>
       {
-        endpoints.MapHealthChecks("/health");
+        endpoints.MapHealthChecks("/health").AllowAnonymous();
         endpoints.MapGraphQL().WithOptions(new GraphQLServerOptions()
         {
           EnableSchemaRequests = !coreModuleOptions.DisableIntrospection,
@@ -205,7 +201,7 @@ namespace Geex
               {
                         Enable = !coreModuleOptions.DisableIntrospection
               },
-        });
+        }).AllowAnonymous(); // 同一传输入口包含登录和受保护操作, 由根字段逐项鉴权.
       });
       coreModuleOptions.AutoMigration ??= !Env.IsProduction();
       if (coreModuleOptions.AutoMigration.Value)

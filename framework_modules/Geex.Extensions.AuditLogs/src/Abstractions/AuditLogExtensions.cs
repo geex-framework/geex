@@ -45,11 +45,8 @@ namespace Geex.Extensions.AuditLogs
 
         public static IObjectFieldDescriptor Audit(this IObjectFieldDescriptor fieldDescriptor, bool enabled = true)
         {
-            fieldDescriptor.Extend().OnBeforeCreate((_, definition) =>
-            {
-                definition.ContextData[FieldAuditKey] = enabled;
-                Utils.AuditLogsTypeInterceptor.SetAuditDirective(definition, enabled);
-            });
+            // Only an enabled audit module installs the interceptor and its directive type.
+            fieldDescriptor.Extend().OnBeforeCreate((_, definition) => definition.ContextData[FieldAuditKey] = enabled);
             return fieldDescriptor;
         }
 

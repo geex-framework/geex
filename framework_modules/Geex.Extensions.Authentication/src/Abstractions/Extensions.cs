@@ -15,36 +15,25 @@ namespace Geex.Extensions.Authentication
     public static ICurrentUser? GetCurrentUser(this IUnitOfWork uow)
         => uow.ServiceProvider.GetService<ICurrentUser>();
 
+    public static async Task RequirePermission(this IUnitOfWork work, AppPermission permission)
+    {
+        var id = work.GetCurrentUser()?.UserId;
+        if (string.IsNullOrEmpty(id) || !await work.Request(new CheckSubjectPermissionRequest(id, permission)))
+            throw new BusinessException(GeexExceptionType.Forbidden, message: "当前账号没有执行该操作的权限.");
+    }
+
     public static UserSession? GetSessionFromDb(this IAuthUser user, LoginProviderEnum provider)
     {
       return user.DbContext.Query<UserSession>()
            .FirstOrDefault(x => x.UserId == user.Id && x.LoginProvider == provider);
     }
 
-    public static async Task<UserSession> BeginSessionAsync(
+    public static Task<UserSession> BeginSessionAsync(
         this IAuthUser user,
         LoginProviderEnum provider,
         string token,
         CancellationToken cancellationToken = default)
-    {
-      foreach (var guard in user.DbContext.As<IUnitOfWork>().ServiceProvider.GetServices<IUserSessionGuard>())
-      {
-        await guard.BeforeStartAsync(user, provider, cancellationToken);
-      }
-
-      var session = user.GetSessionFromDb(provider);
-      if (session == null)
-      {
-        session = user.DbContext.As<IUnitOfWork>().Create(user.Id, provider, token);
-      }
-      else
-      {
-        session.Renew(token);
-      }
-
-      await session.InvalidateCacheAsync(cancellationToken);
-      return session;
-    }
+        => UserSession.StartAsync(user, provider, token, cancellationToken);
 
     public static LoginProviderEnum GetLoginProvider(this ClaimsIdentity? identity)
     {

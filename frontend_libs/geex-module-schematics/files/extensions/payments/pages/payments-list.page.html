@@ -1,29 +1,133 @@
-<page-header [title]="I18N.Payments.listTitle" [autoBreadcrumb]="true" />
-<nz-card [nzBordered]="false">
-  <nz-tabset [nzSelectedIndex]="tabIndex()" (nzSelectedIndexChange)="onTabChange($event)">
-    <nz-tab [nzTitle]="I18N.Payments.tabPayments">
-      <st
-        [columns]="paymentColumns"
-        [data]="paymentData()"
-        [loading]="loading()"
-        [total]="paymentTotal()"
-        [pi]="paymentPageIndex"
-        [ps]="paymentPageSize"
-        [page]="{ front: false }"
-        (change)="onPaymentTableChange($event)"
-      />
-    </nz-tab>
-    <nz-tab [nzTitle]="I18N.Payments.tabRefunds">
-      <st
-        [columns]="refundColumns"
-        [data]="refundData()"
-        [loading]="loading()"
-        [total]="refundTotal()"
-        [pi]="refundPageIndex"
-        [ps]="refundPageSize"
-        [page]="{ front: false }"
-        (change)="onRefundTableChange($event)"
-      />
-    </nz-tab>
-  </nz-tabset>
-</nz-card>
+<list-page-layout [selection]="selection" [title]="I18N.Payments.listTitle" [loading]="loading()" [data]="data()" [total]="total()"
+                  [pi]="params().pi" [ps]="params().ps" [columns]="columns()" [multiSort]="false"
+                  (refresh)="refresh()" (tableChange)="tableChange($event)">
+  <ng-template #headerAction>
+    <button nz-button nzType="primary" [acl]="AppPermission.Payments_admin_processPayments" (click)="openCreatePayment()">{{ I18N.Payments.createPayment }}</button>
+    <button nz-button class="ml-sm" [acl]="AppPermission.Payments_admin_processRefunds" (click)="openCreateRefund()">{{ I18N.Payments.createRefund }}</button>
+  </ng-template>
+  <ng-template #headerTab>
+    <nz-tabs nzSize="small" [nzAnimated]="false" [nzSelectedIndex]="params().refund ? 1 : 0" (nzSelectedIndexChange)="onTabChange($event)">
+      <nz-tab [nzTitle]="I18N.Payments.tabPayments" />
+      <nz-tab [nzTitle]="I18N.Payments.tabRefunds" />
+    </nz-tabs>
+  </ng-template>
+  @if (paramsForm && !params().refund) {
+    <form filters nz-form nzLayout="inline" [formGroup]="paramsForm" (ngSubmit)="search()">
+      <geex-filter-bar (resetFilters)="reset()">
+        <nz-form-item>
+          <nz-form-label>{{ I18N.Payments.columnStatus }}</nz-form-label>
+          <nz-form-control>
+            <nz-select formControlName="reviewOnly" style="min-width:160px">
+              <nz-option [nzValue]="false" [nzLabel]="I18N.Payments.allStatuses" />
+              <nz-option [nzValue]="true" [nzLabel]="I18N.Payments.reviewRequired" />
+            </nz-select>
+          </nz-form-control>
+        </nz-form-item>
+      </geex-filter-bar>
+    </form>
+  }
+</list-page-layout>
+
+<ng-template #recoveryTpl>
+  @if (recovering(); as original) {
+    <section class="mb-md" role="status">
+      <strong>{{ I18N.Payments.awaitingReceipt }}</strong>
+      <p>{{ I18N.Payments.verifyHint }}</p>
+      @if (pending().length > 1) {
+        @for (item of pending(); track item.requestNo) {
+          <button type="button" nz-button nzSize="small" class="mr-xs mb-xs" [disabled]="item.requestNo === original.requestNo"
+                  (click)="selectAttempt(item)">
+            {{ item.kind === 'refund' ? item.clientSn : item.subject }} / {{ item.amount }} / {{ item.requestNo }}
+          </button>
+        }
+      }
+      <button nz-button type="button" (click)="startIndependent()">{{ I18N.Payments.startIndependent }}</button>
+    </section>
+  } @else if (pending().length) {
+    <p role="status">{{ I18N.Payments.independentHint }}</p>
+  }
+</ng-template>
+
+<ng-template #checkoutTpl>
+  @if (checkout(); as payment) {
+    <div class="text-center">
+      <h3>{{ payment.subject }} / {{ payment.amount | number:'1.2-2' }}</h3>
+      <p>{{ I18N.Payments.columnClientSn }} <code>{{ payment.clientSn }}</code></p>
+      @if (payment.codeUrl) {
+        <div style="display:flex;justify-content:center">
+          <nz-qrcode [nzValue]="payment.codeUrl" [nzSize]="224" />
+        </div>
+        <p class="mt-sm">{{ I18N.Payments.validUntil }} {{ payment.expireAt | date:'yyyy-MM-dd HH:mm:ss' }}</p>
+        @if (payment.codeUrl.startsWith('https://') || payment.codeUrl.startsWith('http://')) {
+          <a [href]="payment.codeUrl" target="_blank" rel="noopener noreferrer" (click)="checkLink($event, payment)"
+             (auxclick)="checkLink($event, payment)" (contextmenu)="checkLink($event, payment)">{{ I18N.Payments.openLink }}</a>
+        }
+      } @else {
+        <p role="status">{{ I18N.Payments.codeUnavailable }}</p>
+      }
+    </div>
+  }
+</ng-template>
+
+<ng-template #paymentTitleTpl>{{ checkout() ? I18N.Payments.showCode : I18N.Payments.createPaymentModalTitle }}</ng-template>
+
+<ng-template #createPaymentTpl>
+  @if (checkout()) {
+    <ng-container *ngTemplateOutlet="checkoutTpl" />
+  } @else {
+    <ng-container *ngTemplateOutlet="recoveryTpl" />
+    @if (failedRequestNo()) {
+      <p class="text-error" role="alert">{{ I18N.Payments.paymentFailed }} {{ I18N.Payments.newAttemptHint }}</p>
+    }
+    <p>{{ I18N.Payments.requestNumber }} <code>{{ requestNo() }}</code></p>
+    <form nz-form [formGroup]="createPaymentForm" nzLayout="vertical">
+      <nz-form-item>
+        <nz-form-label nzRequired>{{ I18N.Payments.fieldAmount }}</nz-form-label>
+        <nz-form-control>
+          <input nz-input [readOnly]="!!recovering()" type="number" formControlName="amount" />
+        </nz-form-control>
+      </nz-form-item>
+      <nz-form-item>
+        <nz-form-label nzRequired>{{ I18N.Payments.fieldSubject }}</nz-form-label>
+        <nz-form-control>
+          <input nz-input [readOnly]="!!recovering()" formControlName="subject" />
+        </nz-form-control>
+      </nz-form-item>
+      <nz-form-item>
+        <nz-form-label>{{ I18N.Payments.fieldBusinessOrderId }}</nz-form-label>
+        <nz-form-control>
+          <input nz-input [readOnly]="!!recovering()" formControlName="businessOrderId" />
+        </nz-form-control>
+      </nz-form-item>
+    </form>
+  }
+</ng-template>
+
+<ng-template #createRefundTpl>
+  <ng-container *ngTemplateOutlet="recoveryTpl" />
+  @if (failedRequestNo()) {
+    <p class="text-error" role="alert">{{ I18N.Payments.refundFailed }} {{ I18N.Payments.newAttemptHint }}</p>
+  }
+  <p>{{ I18N.Payments.requestNumber }} <code>{{ requestNo() }}</code></p>
+  <form nz-form [formGroup]="createRefundForm" nzLayout="vertical">
+    <nz-form-item>
+      <nz-form-label nzRequired>{{ I18N.Payments.fieldClientSn }}</nz-form-label>
+      <nz-form-control>
+        <input nz-input formControlName="clientSn" [readOnly]="!!recovering() || checkingBalance()" (input)="clearBalance()" />
+        <button type="button" [disabled]="!!recovering()" nz-button nzType="link" [nzLoading]="checkingBalance()" (click)="reviewBalance()">{{ I18N.Payments.reviewBalance }}</button>
+        @if (reviewedPayment(); as payment) {
+          <span role="status">
+            {{ I18N.Payments.remaining }} {{ payment.remainingRefundableAmount }}
+            @if (payment.remainingRefundableAmount === 0) { {{ I18N.Payments.refundUnavailable }} }
+          </span>
+        }
+      </nz-form-control>
+    </nz-form-item>
+    <nz-form-item>
+      <nz-form-label nzRequired>{{ I18N.Payments.fieldAmount }}</nz-form-label>
+      <nz-form-control>
+        <input nz-input type="number" formControlName="amount" [readOnly]="!reviewedPayment()?.remainingRefundableAmount || checkingBalance()" />
+      </nz-form-control>
+    </nz-form-item>
+  </form>
+</ng-template>

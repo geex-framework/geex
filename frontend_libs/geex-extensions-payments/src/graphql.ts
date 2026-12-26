@@ -1,35 +1,57 @@
+import type { TypedDocumentNode } from "apollo-angular";
 import gql from "graphql-tag";
+import type { CreatePaymentInput, CreatePaymentRefundInput, CreatePaymentResult, PaymentItem, PaymentRefundItem, PaymentState } from "./payments.types";
 
-export const GQL_PAYMENTS = gql`
-  query payments($skip: Int, $take: Int) {
-    payments(skip: $skip, take: $take) {
+type PageVariables = { skip: number; take: number };
+type ByClientSn = { request: { clientSn: string } };
+
+const PAYMENT_FIELDS: TypedDocumentNode<PaymentItem, Record<string, never>> = gql`
+  fragment PaymentFields on IPayment {
+    id
+    revision
+    requestNo
+    clientSn
+    businessOrderId
+    managedByOrder
+    status
+    amount
+    refundedAmount
+    reservedRefundAmount
+    remainingRefundableAmount
+    reviewReason
+    reviewStartedAt
+    reviewConfirmedAt
+    subject
+    provider
+    channel
+    expireAt
+  }
+`;
+
+type PaymentPageVariables = PageVariables & { filter?: { status: { eq: "ReviewRequired" } } };
+export const GQL_PAYMENTS: TypedDocumentNode<{ payments: { items: PaymentItem[]; totalCount: number } }, PaymentPageVariables> = gql`
+  ${PAYMENT_FIELDS}
+  query payments($skip: Int, $take: Int, $filter: IPaymentFilterInput) {
+    payments(skip: $skip, take: $take, filter: $filter) {
       totalCount
       items {
-        id
-        clientSn
-        status
-        amount
-        subject
-        provider
+        ...PaymentFields
       }
     }
   }
 `;
 
-export const GQL_PAYMENT = gql`
+export const GQL_PAYMENT: TypedDocumentNode<{ payment: PaymentItem | null }, { clientSn: string }> = gql`
+  ${PAYMENT_FIELDS}
   query payment($clientSn: String!) {
     payment(clientSn: $clientSn) {
-      id
-      clientSn
-      status
-      amount
-      subject
-      provider
+      ...PaymentFields
+      codeUrl
     }
   }
 `;
 
-export const GQL_PAYMENT_REFUNDS = gql`
+export const GQL_PAYMENT_REFUNDS: TypedDocumentNode<{ paymentRefunds: { items: PaymentRefundItem[]; totalCount: number } }, PageVariables> = gql`
   query paymentRefunds($skip: Int, $take: Int) {
     paymentRefunds(skip: $skip, take: $take) {
       totalCount
@@ -44,43 +66,52 @@ export const GQL_PAYMENT_REFUNDS = gql`
   }
 `;
 
-export const GQL_CLOSE_PAYMENT = gql`
+export const GQL_CLOSE_PAYMENT: TypedDocumentNode<{ closePayment: PaymentState }, ByClientSn> = gql`
   mutation closePayment($request: ClosePaymentRequest!) {
     closePayment(request: $request) {
+      id
       clientSn
       status
     }
   }
 `;
 
-export const GQL_REVOKE_PAYMENT = gql`
+export const GQL_REVOKE_PAYMENT: TypedDocumentNode<{ revokePayment: PaymentState }, ByClientSn> = gql`
   mutation revokePayment($request: RevokePaymentRequest!) {
     revokePayment(request: $request) {
+      id
       clientSn
       status
     }
   }
 `;
 
-export const GQL_SYNC_PAYMENT = gql`
+export const GQL_SYNC_PAYMENT: TypedDocumentNode<{ syncPayment: PaymentItem }, ByClientSn> = gql`
+  ${PAYMENT_FIELDS}
   mutation syncPayment($request: SyncPaymentRequest!) {
     syncPayment(request: $request) {
+      ...PaymentFields
+      codeUrl
+    }
+  }
+`;
+
+export const GQL_CONFIRM_PAYMENT_REVIEW: TypedDocumentNode<{ confirmPaymentReview: PaymentState }, { clientSn: string }> = gql`
+  mutation confirmPaymentReview($clientSn: String!) {
+    confirmPaymentReview(clientSn: $clientSn) {
+      id
       clientSn
       status
     }
   }
 `;
 
-export const GQL_CREATE_PAYMENT = gql`
+export const GQL_CREATE_PAYMENT: TypedDocumentNode<{ createPayment: CreatePaymentResult }, { request: CreatePaymentInput }> = gql`
+  ${PAYMENT_FIELDS}
   mutation createPayment($request: CreatePaymentRequest!) {
     createPayment(request: $request) {
       payment {
-        id
-        clientSn
-        status
-        amount
-        subject
-        provider
+        ...PaymentFields
       }
       prepay {
         outTradeNo
@@ -90,9 +121,10 @@ export const GQL_CREATE_PAYMENT = gql`
   }
 `;
 
-export const GQL_CREATE_PAYMENT_REFUND = gql`
+export const GQL_CREATE_PAYMENT_REFUND: TypedDocumentNode<{ createPaymentRefund: PaymentRefundItem }, { request: CreatePaymentRefundInput }> = gql`
   mutation createPaymentRefund($request: CreatePaymentRefundRequest!) {
     createPaymentRefund(request: $request) {
+      id
       refundRequestNo
       clientSn
       amount
@@ -101,9 +133,10 @@ export const GQL_CREATE_PAYMENT_REFUND = gql`
   }
 `;
 
-export const GQL_SYNC_PAYMENT_REFUND = gql`
+export const GQL_SYNC_PAYMENT_REFUND: TypedDocumentNode<{ syncPaymentRefund: PaymentRefundItem }, { request: { refundRequestNo: string; expectedId: string } }> = gql`
   mutation syncPaymentRefund($request: SyncPaymentRefundRequest!) {
     syncPaymentRefund(request: $request) {
+      id
       refundRequestNo
       clientSn
       amount

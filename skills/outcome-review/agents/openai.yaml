@@ -1,0 +1,4 @@
+interface:
+  display_name: "成果审阅"
+  short_description: "按验收目标组织截图对比/交互录屏及现场/日志和结构化数据"
+  default_prompt: "使用 $outcome-review 按验收项选择证据并生成离线审阅页, 有验收录像时附上对应的交互入口."

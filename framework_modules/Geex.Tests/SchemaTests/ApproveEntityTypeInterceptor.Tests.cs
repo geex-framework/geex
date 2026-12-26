@@ -12,8 +12,9 @@ using Shouldly;
 
 namespace Geex.Tests.SchemaTests
 {
-    public class AuditOverrideEntity : Entity<AuditOverrideEntity>, IApproveEntity
+    public class AuditOverrideEntity : Entity<AuditOverrideEntity>, IApproveEntity, global::MongoDB.Entities.IRevisioned
     {
+        public string Revision { get; set; } = "";
         public ApproveStatus ApproveStatus { get; set; }
         public string? ApproveRemark { get; set; }
         public bool Submittable { get; }
@@ -63,6 +64,8 @@ namespace Geex.Tests.SchemaTests
             approveEntityType.ShouldNotBeNull();
             approveEntityType.Fields.TryGetField("approveStatus", out var approveStatusField).ShouldBeTrue();
             approveEntityType.Fields.TryGetField("submittable", out var submittableField).ShouldBeTrue();
+            approveEntityType.Fields.TryGetField("ApproveStatus", out _).ShouldBeFalse();
+            approveEntityType.Fields.TryGetField("Submittable", out _).ShouldBeFalse();
         }
 
         [Fact]
@@ -86,19 +89,19 @@ namespace Geex.Tests.SchemaTests
             submittableField.Type.RuntimeType.ShouldBe(typeof(bool));
             // Verify field arguments
             submitField.Arguments.Count.ShouldBe(2);
-            submitField.Arguments.Any(a => a.Name == "ids").ShouldBeTrue();
+            submitField.Arguments.Any(a => a.Name == "targets").ShouldBeTrue();
             submitField.Arguments.Any(a => a.Name == "remark").ShouldBeTrue();
 
             approveField.Arguments.Count.ShouldBe(2);
-            approveField.Arguments.Any(a => a.Name == "ids").ShouldBeTrue();
+            approveField.Arguments.Any(a => a.Name == "targets").ShouldBeTrue();
             approveField.Arguments.Any(a => a.Name == "remark").ShouldBeTrue();
 
             unSubmitField.Arguments.Count.ShouldBe(2);
-            unSubmitField.Arguments.Any(a => a.Name == "ids").ShouldBeTrue();
+            unSubmitField.Arguments.Any(a => a.Name == "targets").ShouldBeTrue();
             unSubmitField.Arguments.Any(a => a.Name == "remark").ShouldBeTrue();
 
             unApproveField.Arguments.Count.ShouldBe(2);
-            unApproveField.Arguments.Any(a => a.Name == "ids").ShouldBeTrue();
+            unApproveField.Arguments.Any(a => a.Name == "targets").ShouldBeTrue();
             unApproveField.Arguments.Any(a => a.Name == "remark").ShouldBeTrue();
         }
 

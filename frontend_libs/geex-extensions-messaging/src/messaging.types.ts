@@ -1,5 +1,5 @@
-import type { WritableSignal } from "@angular/core";
-import type { GeexModule } from "@geexcode/geex-angular";
+import type { Signal } from "@angular/core";
+import type { GeexModule, GeexMutation } from "@geexcode/geex-angular";
 import type { DocumentNode } from "graphql";
 
 export interface MessagingMessage {
@@ -11,10 +11,29 @@ export interface MessagingMessage {
   [key: string]: unknown;
 }
 
+export interface MessageReceipt {
+  id: string;
+  generation: string;
+}
+
+export interface ReceivedMessage extends MessagingMessage {
+  revision: string;
+  receipt: MessageReceipt;
+}
+
+export function deliveryKey(message: ReceivedMessage): string {
+  return JSON.stringify([message.receipt.id, message.receipt.generation]);
+}
+
+export interface ManagedMessage extends MessagingMessage {
+  revision: string;
+}
+
 export interface MessagingNotify {
   __typename?: string;
   createdOn?: unknown;
   dataChangeType?: string;
+  eventId?: string;
   message?: MessagingMessage | null;
   [key: string]: unknown;
 }
@@ -26,33 +45,39 @@ export interface CreateMessageInput {
 }
 
 export interface SendMessageInput {
+  revision: string;
   messageId: string;
   toUserIds: string[];
 }
 
 export interface EditMessageInput {
+  revision: string;
   id: string;
-  text?: string | null;
-  severity?: string | null;
+  text?: string;
+  severity?: string;
+  messageType?: string;
 }
 
 export interface MessagingModule extends GeexModule<{
-  unreadMessages: WritableSignal<MessagingMessage[]>;
+  readonly unreadMessages: Signal<ReceivedMessage[]>;
+  readonly unreadRefreshFailed: Signal<boolean>;
   onPublicNotify(notify: MessagingNotify): void;
   onPrivateNotify(notify: MessagingNotify): void;
   watchPrivateNotifications(listener: (notify: MessagingNotify) => void): { unsubscribe(): void };
-  loadUnreadMessages(): Promise<MessagingMessage[]>;
-  loadMessages(options?: { skip?: number; take?: number }): Promise<{
-    items: MessagingMessage[];
+  loadUnreadMessages(): Promise<ReceivedMessage[]>;
+  loadMessages(options?: { skip?: number; take?: number; id?: string }): Promise<{
+    items: ManagedMessage[];
     totalCount: number;
   }>;
-  markMessagesRead(messageIds: string[], userId: string): Promise<boolean>;
+  acknowledge(mutation: GeexMutation, receipts: MessageReceipt[], userId: string, clear: () => void): Promise<boolean>;
+  markMessagesRead(receipts: MessageReceipt[], userId: string): Promise<boolean>;
   createMessage(input: CreateMessageInput): Promise<MessagingMessage | null>;
   sendMessage(input: SendMessageInput): Promise<boolean>;
   editMessage(input: EditMessageInput): Promise<boolean>;
-  deleteMessage(messageId: string): Promise<boolean>;
-  deleteMessageDistributions(messageId: string, userIds: string[]): Promise<boolean>;
+  deleteMessage(messageId: string, revision: string): Promise<boolean>;
+  deleteMessageDistributions(messageId: string, revision: string, userIds: string[]): Promise<boolean>;
   readonly documents: {
+    onDataChange: DocumentNode;
     onPublicNotify: DocumentNode;
     onPrivateNotify: DocumentNode;
     unreadMessages: DocumentNode;

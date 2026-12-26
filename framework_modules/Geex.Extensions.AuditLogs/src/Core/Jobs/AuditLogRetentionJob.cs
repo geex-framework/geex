@@ -1,5 +1,4 @@
 using System;
-using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 using Geex.Extensions.AuditLogs.Core.Entities;
@@ -24,10 +23,7 @@ public class AuditLogRetentionJob : CronJob<AuditLogRetentionJob>
         var options = scope.ServiceProvider.GetRequiredService<AuditLogsModuleOptions>();
         using var _ = uow.As<GeexDbContext>().DisableAllDataFilters();
         var cutoff = DateTimeOffset.UtcNow.AddDays(-options.RetentionDays);
-        var expired = uow.Query<AuditLog>().Where(x => x.CreatedOn < cutoff).ToList();
-        if (expired.Count == 0)
-            return;
-        await uow.DeleteAsync<AuditLog>(x => x.CreatedOn < cutoff, stoppingToken);
-        await uow.SaveChanges(stoppingToken);
+        if (await uow.DeleteAsync<AuditLog>(x => x.CreatedOn < cutoff, stoppingToken) > 0)
+            await uow.SaveChanges(stoppingToken);
     }
 }

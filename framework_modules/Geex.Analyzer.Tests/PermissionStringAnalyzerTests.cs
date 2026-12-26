@@ -16,19 +16,29 @@ namespace Geex.Analyzer.Tests
     public class PermissionStringAnalyzerTests
     {
         [Fact]
+        public async Task PermissionValues_UseResolvedConstructorArguments_AndSkipUnknownValues()
+        {
+            await AnalyzerVerifier.VerifyAnalyzerAsync("PermissionTests/ResolvedPermissions.cs",
+                DiagnosticResultBuilder.Create("GEEX009").WithArguments("orders_orders_query_read"),
+                DiagnosticResultBuilder.Create("GEEX009").WithArguments("stock_bad"),
+                DiagnosticResultBuilder.Create("GEEX009").WithArguments("stock_write"),
+                DiagnosticResultBuilder.Create("GEEX009").WithArguments("stock_short"),
+                DiagnosticResultBuilder.Create("GEEX009").WithArguments("stock_grouped"),
+                DiagnosticResultBuilder.Create("GEEX009").WithArguments("orders_orders_query_inherited"),
+                DiagnosticResultBuilder.Create("GEEX009").WithArguments("orders_orders_query_forwarded"),
+                DiagnosticResultBuilder.Create("GEEX009").WithArguments("bad"));
+        }
+
+        [Fact]
         public async Task DuplicatePrefixPermissionsTest_ShouldReportDiagnostic()
         {
             // DuplicatePrefixPermissionsTest.cs 中的权限字符串会导致重复前缀，应该报告诊断
             var expectedDiagnostics = new[]
             {
-                //DiagnosticResultBuilder.Create("GEEX004")
-                //    .WithArguments("PREFIX_test_query_users"),
-                //DiagnosticResultBuilder.Create("GEEX004")
-                    //.WithArguments("PREFIX_test_mutation_deleteUser"),
-                DiagnosticResultBuilder.Create("GEEX004")
-                    .WithArguments("PREFIX_test_mutation_createUser"),
-                DiagnosticResultBuilder.Create("GEEX004")
-                    .WithArguments("PREFIX_test_mutation_editUser"),
+                DiagnosticResultBuilder.Create("GEEX009")
+                    .WithArguments("test_test_mutation_createUser"),
+                DiagnosticResultBuilder.Create("GEEX009")
+                    .WithArguments("test_test_mutation_editUser"),
             };
 
             await AnalyzerVerifier.VerifyAnalyzerAsync("PermissionTests/DuplicatePrefixPermissionsTest.cs", expectedDiagnostics);
@@ -37,16 +47,16 @@ namespace Geex.Analyzer.Tests
         [Fact]
         public async Task InvalidPermissionString_ShouldReportDiagnostic()
         {
-            // 测试无效的权限字符串格式应该报告 GEEX004 诊断
+            // 测试无效的权限字符串格式应该报告 GEEX009 诊断
             var expectedDiagnostics = new[]
             {
-                DiagnosticResultBuilder.Create("GEEX004")
+                DiagnosticResultBuilder.Create("GEEX009")
                     .WithArguments("invalid"),
 
-                DiagnosticResultBuilder.Create("GEEX004")
+                DiagnosticResultBuilder.Create("GEEX009")
                     .WithArguments("too_many_parts_here_invalid"),
 
-                DiagnosticResultBuilder.Create("GEEX004")
+                DiagnosticResultBuilder.Create("GEEX009")
                     .WithArguments("")
             };
 
@@ -57,7 +67,7 @@ namespace Geex.Analyzer.Tests
         public async Task PermissionStringInConstructor_ShouldValidate()
         {
             // 测试构造函数中的权限字符串验证
-            var expected = DiagnosticResultBuilder.Create("GEEX004")
+            var expected = DiagnosticResultBuilder.Create("GEEX009")
                 .WithArguments("invalid_permission");
 
             await AnalyzerVerifier.VerifyAnalyzerAsync("PermissionTests/PermissionStringInConstructor.cs", expected);
@@ -84,13 +94,13 @@ namespace Geex.Analyzer.Tests
             var expectedDiagnostics = new[]
             {
                 // 检查字段声明（不允许）和格式错误
-                DiagnosticResultBuilder.Create("GEEX005")
+                DiagnosticResultBuilder.Create("GEEX010")
                     .WithArguments("InvalidQueryField"),
-                DiagnosticResultBuilder.Create("GEEX004")
+                DiagnosticResultBuilder.Create("GEEX009")
                     .WithArguments("query_invalidField"),
-                DiagnosticResultBuilder.Create("GEEX005")
+                DiagnosticResultBuilder.Create("GEEX010")
                     .WithArguments("InvalidField"),
-                DiagnosticResultBuilder.Create("GEEX004")
+                DiagnosticResultBuilder.Create("GEEX009")
                     .WithArguments("invalid")
             };
 
@@ -108,7 +118,7 @@ namespace Geex.Analyzer.Tests
         public async Task PropertyPermissions_ShouldValidate()
         {
             // 测试属性初始化器中的权限字符串验证
-            var expected = DiagnosticResultBuilder.Create("GEEX004")
+            var expected = DiagnosticResultBuilder.Create("GEEX009")
                 .WithArguments("invalid");
 
             await AnalyzerVerifier.VerifyAnalyzerAsync("PermissionTests/PropertyPermissions.cs", expected);
@@ -121,20 +131,20 @@ namespace Geex.Analyzer.Tests
             var expectedDiagnostics = new[]
             {
                 // 构造函数中的无效权限 - 只有两段
-                DiagnosticResultBuilder.Create("GEEX004")
+                DiagnosticResultBuilder.Create("GEEX009")
                     .WithArguments("invalid_permission"),
 
                 // InvalidPermissions 类中的多个无效权限
-                DiagnosticResultBuilder.Create("GEEX004")
+                DiagnosticResultBuilder.Create("GEEX009")
                     .WithArguments("invalid1"),
 
-                DiagnosticResultBuilder.Create("GEEX004")
+                DiagnosticResultBuilder.Create("GEEX009")
                     .WithArguments("too_many_parts_here_invalid"),
 
                 // 字段中的无效权限
-                DiagnosticResultBuilder.Create("GEEX005")
+                DiagnosticResultBuilder.Create("GEEX010")
                     .WithArguments("InvalidField"),
-                DiagnosticResultBuilder.Create("GEEX004")
+                DiagnosticResultBuilder.Create("GEEX009")
                     .WithArguments("invalidField")
             };
 
@@ -147,14 +157,14 @@ namespace Geex.Analyzer.Tests
             // 专门测试权限字符串必须是属性而非字段的规则
             var expectedDiagnostics = new[]
             {
-                DiagnosticResultBuilder.Create("GEEX005")
+                DiagnosticResultBuilder.Create("GEEX010")
                     .WithArguments("InvalidQueryField"),
-                DiagnosticResultBuilder.Create("GEEX004")
+                DiagnosticResultBuilder.Create("GEEX009")
                     .WithArguments("query_invalidField"),
 
-                DiagnosticResultBuilder.Create("GEEX005")
+                DiagnosticResultBuilder.Create("GEEX010")
                     .WithArguments("InvalidField"),
-                DiagnosticResultBuilder.Create("GEEX004")
+                DiagnosticResultBuilder.Create("GEEX009")
                     .WithArguments("invalid")
             };
 

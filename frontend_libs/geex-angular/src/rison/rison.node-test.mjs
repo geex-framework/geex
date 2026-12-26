@@ -1,12 +1,20 @@
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 import { createRequire } from "node:module";
+import { runInNewContext } from "node:vm";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const require = createRequire(import.meta.url);
 const rison = require("./rison.js");
+
+it("preserves ordered list keys across realms without changing ordinary object encoding", () => {
+  const order = runInNewContext('[{ name: "ascend" }, { createdOn: "descend" }]');
+  assert.equal(rison.encode_array(order), "(name:ascend),(createdOn:descend)");
+  assert.deepEqual(rison.decode(rison.encode(order)), [{ name: "ascend" }, { createdOn: "descend" }]);
+  assert.equal(rison.encode({ name: "ascend", createdOn: "descend" }), "(createdOn:descend,name:ascend)");
+});
 
 describe("rison.decode_query_param", () => {
   it("strips rison quotes from digit-leading tokens (GeexRouter roundtrip)", () => {

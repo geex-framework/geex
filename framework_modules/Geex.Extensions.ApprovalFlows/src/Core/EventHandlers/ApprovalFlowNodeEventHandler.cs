@@ -14,7 +14,7 @@ using Volo.Abp.DependencyInjection;
 
 namespace Geex.Extensions.ApprovalFlows.Core.EventHandlers;
 
-public class ApprovalFlowNodeEventHandler : IEventHandler<ApprovalFlowNodeStartEvent>, IEventHandler<ApprovalFlowNodeConsultRepliedEvent>, IEventHandler<ApprovalFlowNodeApprovedEvent>, IEventHandler<ApprovalFlowNodeTransferredEvent>, IEventHandler<ApprovalFlowNodeRejectedEvent>, IEventHandler<ApprovalFlowNodeBulkRejectedEvent>, ITransientDependency
+public class ApprovalFlowNodeEventHandler : IEventHandler<ApprovalFlowNodeStartEvent>, IEventHandler<ApprovalFlowNodeConsultRepliedEvent>, IEventHandler<ApprovalFlowNodeApprovedEvent>, IEventHandler<ApprovalFlowNodeTransferredEvent>, IEventHandler<ApprovalFlowNodeRejectedEvent>, ITransientDependency
 {
     private readonly IUnitOfWork _uow;
 
@@ -24,52 +24,33 @@ public class ApprovalFlowNodeEventHandler : IEventHandler<ApprovalFlowNodeStartE
     }
 
 
-    public async Task Handle(ApprovalFlowNodeApprovedEvent eventData, CancellationToken cancellationToken)
+    public Task Handle(ApprovalFlowNodeApprovedEvent eventData, CancellationToken cancellationToken)
     {
         var node = _uow.Query<ApprovalFlowNode>().GetById(eventData.ApprovalFlowNodeId);
+        if (node.NextNode == null) return Task.CompletedTask;
         var flow = node.ApprovalFlow.Value;
-        var userIdsToNotify = ResolveStakeholderNotifyUserIds(node, flow);
-        if (!userIdsToNotify.Any())
-        {
-            return;
-        }
-
-        var messageEntity = await _uow.Request(new CreateMessageRequest()
-        {
-            Severity = MessageSeverityType.Success,
-            Text = $"【工作流】:{flow.Name} 的审批已通过.",
-            Meta = new JsonObject([new("ApprovalFlowId", node.ApprovalFlowId)]),
-        });
-        await _uow.Request(new SendNotificationMessageRequest()
-        {
-            MessageId = messageEntity.Id,
-            ToUserIds = [.. userIdsToNotify]
-        });
+        return Notify(flow, node.CarbonCopyUserIds, node.AuditUserId, MessageSeverityType.Success,
+            $"【工作流】{flow.Name} 的节点 {node.Name} 已通过, 流程仍在办理中.");
     }
 
-    public async Task Handle(ApprovalFlowNodeRejectedEvent eventData, CancellationToken cancellationToken)
+    public Task Handle(ApprovalFlowNodeRejectedEvent eventData, CancellationToken cancellationToken)
     {
-        var node = _uow.Query<ApprovalFlowNode>().GetById(eventData.ApprovalFlowNodeId)
-            ?? throw new BusinessException(GeexExceptionType.OnPurpose, message: "Approval flow node not found.");
-        var flow = _uow.Query<ApprovalFlow>().GetById(eventData.ApprovalFlowId);
-        var flowName = flow?.Name ?? "工作流";
-        var userIdsToNotify = ResolveStakeholderNotifyUserIds(node, flow);
-        if (!userIdsToNotify.Any())
-        {
-            return;
-        }
+        var flow = eventData.Nodes[0].ApprovalFlow.Value;
+        return Notify(flow, eventData.Nodes.SelectMany(node => node.CarbonCopyUserIds), eventData.ActorId,
+            MessageSeverityType.Warn, $"【工作流】{flow.Name} 的审批被驳回.");
+    }
 
-        var messageEntity = await _uow.Request(new CreateMessageRequest()
+    private async Task Notify(ApprovalFlow flow, IEnumerable<string> copies, string actorId,
+        MessageSeverityType severity, string text)
+    {
+        var recipients = copies.Append(flow.CreatorUserId)
+            .Where(id => !string.IsNullOrEmpty(id) && id != actorId).Distinct().ToArray();
+        if (recipients.Length == 0) return;
+        var message = await _uow.Request(new CreateMessageRequest
         {
-            Severity = MessageSeverityType.Warn,
-            Text = $"【工作流】:{flowName} 的审批被驳回.",
-            Meta = new JsonObject([new("ApprovalFlowId", node.ApprovalFlowId)]),
+            Severity = severity, Text = text, Meta = new JsonObject([new("ApprovalFlowId", flow.Id)])
         });
-        await _uow.Request(new SendNotificationMessageRequest()
-        {
-            MessageId = messageEntity.Id,
-            ToUserIds = [.. userIdsToNotify]
-        });
+        await _uow.Request(new SendNotificationMessageRequest { MessageId = message.Id, Revision = message.Revision, ToUserIds = [.. recipients] });
     }
 
     public async Task Handle(ApprovalFlowNodeTransferredEvent eventData, CancellationToken cancellationToken)
@@ -85,33 +66,9 @@ public class ApprovalFlowNodeEventHandler : IEventHandler<ApprovalFlowNodeStartE
         await _uow.Request(new SendNotificationMessageRequest()
         {
             MessageId = messageEntity.Id,
+            Revision = messageEntity.Revision,
             ToUserIds = [eventData.NewUserId]
         });
-    }
-
-    public async Task Handle(ApprovalFlowNodeBulkRejectedEvent eventData, CancellationToken cancellationToken)
-    {
-        foreach (var node in eventData.NodesToReject)
-        {
-            var flow = node.ApprovalFlow.Value;
-            var userIdsToNotify = ResolveStakeholderNotifyUserIds(node, flow);
-            if (!userIdsToNotify.Any())
-            {
-                continue;
-            }
-
-            var messageEntity = await _uow.Request(new CreateMessageRequest()
-            {
-                Severity = MessageSeverityType.Warn,
-                Text = $"【工作流】:{flow.Name} 的审批被驳回.",
-                Meta = new JsonObject([new("ApprovalFlowId", node.ApprovalFlowId)]),
-            });
-            await _uow.Request(new SendNotificationMessageRequest()
-            {
-                MessageId = messageEntity.Id,
-                ToUserIds = [.. userIdsToNotify]
-            });
-        }
     }
 
     public async Task Handle(ApprovalFlowNodeStartEvent eventData, CancellationToken cancellationToken)
@@ -126,6 +83,7 @@ public class ApprovalFlowNodeEventHandler : IEventHandler<ApprovalFlowNodeStartE
         await _uow.Request(new SendNotificationMessageRequest()
         {
             MessageId = messageEntity.Id,
+            Revision = messageEntity.Revision,
             ToUserIds = [node.AuditUserId]
         });
     }
@@ -142,19 +100,9 @@ public class ApprovalFlowNodeEventHandler : IEventHandler<ApprovalFlowNodeStartE
         await _uow.Request(new SendNotificationMessageRequest()
         {
             MessageId = messageEntity.Id,
+            Revision = messageEntity.Revision,
             ToUserIds = [node.AuditUserId]
         });
     }
 
-    /// <summary>
-    /// Carbon-copy users + flow creator, excluding the node auditor who just acted.
-    /// </summary>
-    private static IEnumerable<string> ResolveStakeholderNotifyUserIds(ApprovalFlowNode node, ApprovalFlow? flow)
-    {
-        var excludedAuditorId = node.AuditUserId;
-        return node.CarbonCopyUserIds
-            .Append(flow?.CreatorUserId)
-            .Where(x => !x.IsNullOrEmpty() && x != excludedAuditorId)
-            .Distinct()!;
-    }
 }

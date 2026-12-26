@@ -1,23 +1,12 @@
 const { strings } = require("@angular-devkit/core");
-const { ensureFavoritesDependency } = require("../favorites-dependency");
+const { ensureExtensionDependencies } = require("../extension-dependencies");
 const {
   chain,
   MergeStrategy,
   mergeWith,
   SchematicsException,
 } = require("@angular-devkit/schematics");
-const { packageVersion, selectTemplate, templateSource } = require("../template-utils");
-
-function readManifest(tree) {
-  const manifestPath = ".geex/modules.json";
-  if (!tree.exists(manifestPath)) {
-    throw new SchematicsException(`Module manifest not found at ${manifestPath}. Run add-module first.`);
-  }
-  return {
-    manifestPath,
-    manifest: JSON.parse(tree.read(manifestPath).toString("utf8")),
-  };
-}
+const { packageVersion, isInstalledTemplate, readManifest, writeManifest, templateSource } = require("../template-utils");
 
 function resolveTargetPath(manifestEntry, name, options) {
   if (manifestEntry?.path) {
@@ -28,10 +17,10 @@ function resolveTargetPath(manifestEntry, name, options) {
 
 function syncOneModule(options, name) {
   return (tree, context) => {
-    const { manifestPath, manifest } = readManifest(tree);
+    const manifest = readManifest(tree);
     const manifestEntry = manifest.modules?.[name];
     if (!manifestEntry) {
-      throw new SchematicsException(`Module '${name}' is not recorded in ${manifestPath}.`);
+      throw new SchematicsException(`Module '${name}' is not recorded in .geex/modules.json.`);
     }
 
     const targetPath = resolveTargetPath(manifestEntry, name, options);
@@ -39,7 +28,12 @@ function syncOneModule(options, name) {
       throw new SchematicsException(`Module not found at ${targetPath}. Run add-module first.`);
     }
 
-    const selectedTemplate = selectTemplate(manifestEntry.template);
+    const selectedTemplate = manifestEntry.template;
+    if (!isInstalledTemplate(selectedTemplate)) {
+      throw new SchematicsException(
+        `Unknown template '${selectedTemplate}' for '${name}' in .geex/modules.json. Set the template to its installed extension name or 'blank'.`,
+      );
+    }
     const shouldOverwrite = options.force || options.overwrite;
     const shouldInclude = filePath => {
       const normalized = String(filePath).replace(/^\//, "");
@@ -50,29 +44,19 @@ function syncOneModule(options, name) {
       return true;
     };
     const mergeStrategy = shouldOverwrite ? MergeStrategy.Overwrite : MergeStrategy.Default;
-    // Sync only the recorded template. Never re-apply blank onto overlay modules,
-    // or missing scaffold files would pollute customized installs (e.g. identity).
-    const rules = [];
-    if (selectedTemplate === "blank") {
-      rules.push(mergeWith(templateSource("blank", options, name, targetPath, shouldInclude), mergeStrategy));
-    } else {
-      rules.push(
-        mergeWith(
-          templateSource(`extensions/${selectedTemplate}`, options, name, targetPath, shouldInclude),
-          MergeStrategy.Overwrite,
-        ),
-      );
-    }
+    const rules = [mergeWith(
+      templateSource({ modules: manifest.modules, template: selectedTemplate, options, name, targetPath, shouldInclude }),
+      mergeStrategy,
+    )];
     rules.push(t => {
-      ensureFavoritesDependency(t, name);
-      const nextManifest = JSON.parse(t.read(manifestPath).toString("utf8"));
-      nextManifest.modules[name] = {
-        ...nextManifest.modules[name],
+      ensureExtensionDependencies(t, selectedTemplate);
+      manifest.modules[name] = {
+        ...manifestEntry,
         path: targetPath,
         templateVersion: packageVersion,
         syncedAt: new Date().toISOString(),
       };
-      t.overwrite(manifestPath, `${JSON.stringify(nextManifest, null, 2)}\n`);
+      writeManifest(t, manifest);
       return t;
     });
 
@@ -82,7 +66,7 @@ function syncOneModule(options, name) {
 
 function syncModule(options) {
   return (tree, context) => {
-    const { manifest } = readManifest(tree);
+    const manifest = readManifest(tree);
     const moduleNames = options.all
       ? Object.keys(manifest.modules || {})
       : options.name

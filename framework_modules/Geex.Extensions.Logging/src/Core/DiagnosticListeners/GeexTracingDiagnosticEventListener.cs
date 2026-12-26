@@ -1,6 +1,7 @@
-﻿using System;
+using System;
 using System.Collections.Concurrent;
 using System.Collections.Generic;
+using System.Diagnostics;
 using System.Diagnostics.CodeAnalysis;
 using System.Linq;
 using Elastic.Apm;
@@ -43,9 +44,18 @@ namespace Geex.Extensions.Logging.DiagnosticListeners
             if (!this.IsEnabled(context.ContextData) || context.Operation.Definition.Directives.Any(x => x.Name.Value == "noLog"))
                 return EmptyScope;
             DateTime startTime = this._timestampProvider.UtcNow();
-            var logEntry = new { QueryId = context.Request.QueryId, Query = context.GetOperationDetails(), OperationName = context.Request.OperationName, Variables = context.Request.VariableValues };
+            var logData = new GraphQlLogData(context.Document!, context.Operation.Definition);
+            var logEntry = logData.Protect(new
+            {
+                TraceId = Activity.Current?.TraceId.ToString(),
+                context.Request.QueryId,
+                Query = context.Request.OperationName?.Contains("introspection") == true ? "[Schema Query]" : logData.Query,
+                context.Request.OperationName,
+                Variables = context.Request.VariableValues
+            });
             this.logger.LogInformationWithData(new EventId((nameof(GeexTracingOperationScope) + "Start").GetHashCode(), nameof(GeexTracingOperationScope) + "Start"), $"Request started.", logEntry);
             GeexTracingResultBuilder builder = CreateBuilder(context, logger);
+            builder.LogData = logData;
             return new GeexTracingOperationScope(context, logger, startTime, builder, this._timestampProvider);
         }
 
@@ -225,6 +235,8 @@ namespace Geex.Extensions.Logging.DiagnosticListeners
         private ObjectResult? _validationResult;
         private ISpan? _request_span;
 
+        internal GraphQlLogData LogData { get; set; } = null!;
+
         public GeexTracingResultBuilder(ILogger<GeexTracingDiagnosticEventListener> logger)
         {
             this.logger = logger;
@@ -263,7 +275,14 @@ namespace Geex.Extensions.Logging.DiagnosticListeners
                 var resultMap = this.Build();
                 this.logger.LogTraceWithData(GeexboxEventId.ApolloTracing, null, resultMap);
                 // 此处需要跳过introspection查询结果
-                this.logger.LogDebugWithData(new EventId((nameof(GeexTracingOperationScope) + "End").GetHashCode(), nameof(GeexTracingOperationScope) + "End"), "Request ended.", new { QueryId = context.Request.QueryId, Data = (object)(context.Request.OperationName?.Contains("introspection") == true ? "[Schema Doc]" : result.Data)!, Error = result.Errors });
+                this.logger.LogDebugWithData(new EventId((nameof(GeexTracingOperationScope) + "End").GetHashCode(), nameof(GeexTracingOperationScope) + "End"), "Request ended.",
+                    LogData.Protect(new
+                    {
+                        TraceId = Activity.Current?.TraceId.ToString(),
+                        context.Request.QueryId,
+                        Data = context.Request.OperationName?.Contains("introspection") == true ? (object)"[Schema Doc]" : result.Data,
+                        Error = result.Errors?.Select(e => new { e.Code, e.Message, e.Path, e.Locations, e.Extensions })
+                    }));
                 context.Result = QueryResultBuilder.FromResult(result).AddExtension("tracing", resultMap).Create();
             }
         }
@@ -278,7 +297,7 @@ namespace Geex.Extensions.Logging.DiagnosticListeners
             resultMap1.EnsureCapacity(1);
             resultMap1.SetValueUnsafe(0, "resolvers", this.BuildResolverResults());
             ObjectResult resultMap2 = new ObjectResult();
-            resultMap2.EnsureCapacity(7);
+            resultMap2.EnsureCapacity(8);
             resultMap2.SetValueUnsafe(0, "version", 1);
             resultMap2.SetValueUnsafe(1, "startTime", this._startTime.ToUnixTimeSeconds());
             resultMap2.SetValueUnsafe(2, "endTime", this._startTime.Add(this._duration).ToUnixTimeSeconds());
@@ -286,6 +305,7 @@ namespace Geex.Extensions.Logging.DiagnosticListeners
             resultMap2.SetValueUnsafe(4, "parsing", (object)this._parsingResult);
             resultMap2.SetValueUnsafe(5, "validation", (object)this._validationResult);
             resultMap2.SetValueUnsafe(6, "execution", resultMap1);
+            resultMap2.SetValueUnsafe(7, "traceId", Activity.Current?.TraceId.ToString());
             return resultMap2;
         }
 

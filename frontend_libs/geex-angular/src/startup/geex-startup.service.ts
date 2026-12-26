@@ -12,12 +12,21 @@ import { DebuggerBlockerService } from "../debugger-blocker.service";
 import { Geex } from "../geex";
 import { GEEX_AFTER_LOGIN_NAVIGATE, GEEX_LOGIN_PATH } from "../http/tokens";
 import { GEEX_DEFAULT_MENUS, GEEX_MENU_CONTRIBUTIONS } from "../menu-contribution";
-import { GEEX_I18N_SERVICE } from "../delon/tokens";
+import { GEEX_I18N, GEEX_I18N_SERVICE } from "../delon/tokens";
 import { GEEX_LOCALIZATION_DATA_SETTING, GEEX_LOCALIZATION_LANGUAGE_SETTING } from "../i18n/tokens";
 import { GEEX_APP_MENU_SETTING, GEEX_APP_NAME_SETTING } from "../settings-setting-names";
 import { GEEX_SUPER_ADMIN_USER_ID } from "../tokens/identity.tokens";
 import type { GeexStartupI18nAdapter } from "./types";
 import { GEEX_EXCEPTION_500_PATH, GEEX_SESSION_TERMINATED_COPY, GEEX_STARTUP_OPTIONS } from "./tokens";
+
+const autoLoginTarget = "geex.authentication.autoLoginTarget";
+
+// Older hosts accepted arbitrary JSON. Keep an invalid branch from breaking sign-in.
+function hasValidMenuShape(item: unknown): boolean {
+  if (!item || typeof item !== "object" || Array.isArray(item)) return false;
+  const { children } = item as Menu;
+  return children == null || (Array.isArray(children) && children.every(hasValidMenuShape));
+}
 
 /**
  * Single bootstrap entry for app session.
@@ -47,6 +56,7 @@ export class GeexStartupService {
   private readonly afterLoginNavigate = inject(GEEX_AFTER_LOGIN_NAVIGATE);
   private readonly superAdminUserId = inject(GEEX_SUPER_ADMIN_USER_ID);
   private readonly exception500Url = inject(GEEX_EXCEPTION_500_PATH);
+  private readonly I18N = inject(GEEX_I18N);
   private readonly sessionTerminatedCopy = inject(GEEX_SESSION_TERMINATED_COPY);
   private readonly defaultMenus = inject(GEEX_DEFAULT_MENUS);
   private readonly debuggerBlocker = inject(DebuggerBlockerService);
@@ -74,11 +84,12 @@ export class GeexStartupService {
       this.debuggerBlocker.init();
       this.oAuthService.configure(this.options.oauth.getConfig());
       await this.trySwitchTenant();
-      await this.tryAutoOAuthLogin();
       await this.tryOidcCodeCallback();
       this.ensureSessionWatch();
       await this.geex.init();
       await this.bindUiSession();
+      // initCodeFlow schedules navigation asynchronously. Guards can run before the browser leaves.
+      await this.tryAutoOAuthLogin();
       this.bootstrapped = true;
     } catch (error) {
       await this.router.navigateByUrl(this.exception500Url);
@@ -88,15 +99,28 @@ export class GeexStartupService {
 
   private async tryOidcCodeCallback(): Promise<void> {
     const url = new URL(location.href);
+    const state = url.searchParams.get("state");
     const code = url.searchParams.get("code");
+    const error = url.searchParams.get("error");
+    if ((!code && !error) || state?.startsWith("WechatWeb")) return;
+
+    // The OAuth client removes code and state before it validates them. Business routes own their query parameters.
+    const callback = new URL(this.oAuthService.redirectUri || this.loginPath, url.origin);
+    if (url.origin !== callback.origin || url.pathname !== callback.pathname) return;
+
+    const pending = sessionStorage.getItem(autoLoginTarget);
+    sessionStorage.removeItem(autoLoginTarget);
     if (!code) {
+      // An anonymous authorization challenge needs a local login. Only reuse this tab's own return path.
+      if (pending && (error === "access_denied" || error === "login_required") &&
+          state?.endsWith(this.oAuthService.nonceStateSeparator + encodeURIComponent(pending))) {
+        const login = new URL(this.loginPath, url.origin);
+        login.searchParams.set("redirect_uri", pending);
+        history.replaceState(history.state, "", this.oAuthService.hasValidAccessToken() ? url.origin + pending : login.href);
+      }
       return;
     }
-    const state = url.searchParams.get("state") ?? "";
-    // WeChat QR callback uses the same ?code= param but is handled on the login page first.
-    if (state === "WechatWeb" || state.startsWith("WechatWeb")) {
-      return;
-    }
+
     // Discovery aligns issuer/jwks before tryLogin (id_token validation). tokenEndpoint alone is not enough.
     try {
       await this.oAuthService.loadDiscoveryDocument();
@@ -128,8 +152,7 @@ export class GeexStartupService {
     }
     const user = await this.resolveAuthUser();
     if (!user) {
-      // Token without federateAuthenticate user is not a completed Geex login.
-      console.error("bindUiSession: access token present but geex.authentication.user() missing after federateAuthenticate");
+      console.error("bindUiSession: currentUser did not resolve the access token's user");
       this.oAuthService.logOut(true);
       return;
     }
@@ -150,9 +173,6 @@ export class GeexStartupService {
     type SettingRow = { name?: string; value?: unknown };
     const settingsModule = this.geex["settings"] as { settings: () => SettingRow[] } | undefined;
     const settings = settingsModule?.settings?.() ?? [];
-    if (!settings.length) {
-      return;
-    }
     const appName = settings.find(x => x?.name == GEEX_APP_NAME_SETTING)?.value;
     if (appName) {
       this.settingsService.setApp({ name: appName as string });
@@ -162,7 +182,7 @@ export class GeexStartupService {
       children: menu.children ? [...menu.children] : menu.children,
     })) as Menu[];
     const settingMenus = settings.find(x => x?.name == GEEX_APP_MENU_SETTING)?.value;
-    if (Array.isArray(settingMenus) && settingMenus.length) {
+    if (Array.isArray(settingMenus) && settingMenus.length && settingMenus.every(hasValidMenuShape)) {
       menus = (settingMenus as Menu[]).map(menu => ({
         ...menu,
         children: menu.children ? [...menu.children] : menu.children,
@@ -196,7 +216,7 @@ export class GeexStartupService {
             group: true,
             hideInBreadcrumb: true,
             open: true,
-            text: "系统及配置",
+            text: this.I18N.Geex.systemConfig,
             i18n: "Common.menu.systemConfig",
             children: [leaf],
           });
@@ -206,7 +226,8 @@ export class GeexStartupService {
     this.menuService.add([...menus, ...contributedGroups]);
     this.menuService.resume();
     const i18n = this.resolveI18nAdapter();
-    i18n?.merge(settings.find(x => x?.name == GEEX_LOCALIZATION_DATA_SETTING)?.value as object);
+    const translations = settings.find(x => x?.name == GEEX_LOCALIZATION_DATA_SETTING)?.value;
+    if (translations && typeof translations === "object") i18n?.merge(translations);
     const backendLang = settings.find(x => x?.name == GEEX_LOCALIZATION_LANGUAGE_SETTING)?.value as string | undefined;
     if (backendLang) {
       this.settingsService.setLayout("lang", backendLang);
@@ -221,13 +242,13 @@ export class GeexStartupService {
 
   async tryAutoOAuthLogin(): Promise<void> {
     const url = new URL(location.href);
-    const autoLogin = url.searchParams.get("_autoLogin");
-    if (autoLogin) {
-      url.searchParams.delete("_autoLogin");
-      this.oAuthService.redirectUri = url.href;
-      this.oAuthService.initCodeFlow();
-      throw new Error("starting auto login");
-    }
+    if (!url.searchParams.get("_autoLogin")) return;
+
+    url.searchParams.delete("_autoLogin");
+    const target = url.pathname + url.search + url.hash;
+    history.replaceState(history.state, "", url.href);
+    sessionStorage.setItem(autoLoginTarget, target);
+    this.oAuthService.initCodeFlow(target);
   }
 
   private findMenuByLink(menus: Menu[], link: string): Menu | undefined {
@@ -250,7 +271,6 @@ export class GeexStartupService {
       m =>
         m.i18n === "Common.menu.systemConfig" ||
         m.i18n === "menu.systemConfig" ||
-        m.text === "系统及配置" ||
         m.children?.some(
           c =>
             c.link === "/settings" ||
@@ -290,14 +310,9 @@ export class GeexStartupService {
     if (user) {
       return user;
     }
-    const auth = this.geex.authentication as { reload?: () => Promise<void> };
-    if (typeof auth.reload === "function") {
-      await auth.reload();
-      user = this.readAuthUser();
-      if (user) {
-        return user;
-      }
-    }
+    await this.geex.authentication.init(true);
+    user = this.readAuthUser();
+    if (user) return user;
     return firstValueFrom(
       interval(100).pipe(
         filter(() => this.readAuthUser() != undefined),
@@ -312,15 +327,24 @@ export class GeexStartupService {
     const url = new URL(location.href);
     const targetTenantCode = url.searchParams.get("__tenant");
     url.searchParams.delete("__tenant");
-    if (!targetTenantCode) {
+    if (targetTenantCode === null) {
       return;
     }
-    const currentTenantCode = this.injector.get(CookieService).get("__tenant");
+    const currentTenantCode = this.injector.get(CookieService).get("__tenant") || "";
     if (targetTenantCode == currentTenantCode) {
       await this.router.navigateByUrl(url.pathname + url.search + url.hash);
       return;
     }
-    this.geex.multiTenant.switchTenant(targetTenantCode);
+    const result = await this.geex.multiTenant.switchTenant(targetTenantCode);
+    if (result !== "applied") {
+      if (result !== "superseded") this.modalService.warning({
+        nzTitle: this.I18N.Geex.tenantCheckFailed,
+        nzOkText: this.I18N.Geex.refresh,
+        nzOnOk: () => location.reload(),
+        nzCancelText: this.I18N.Geex.cancel,
+      });
+      return;
+    }
     await this.router.navigateByUrl(url.pathname + url.search + url.hash);
   }
 
@@ -340,8 +364,8 @@ export class GeexStartupService {
       if (e.type == "session_terminated") {
         console.error(e);
         this.modalService.info({
-          nzTitle: modalCopy.title ?? "检测到账号切换, 请重新登入",
-          nzOkText: modalCopy.okText ?? "确认",
+          nzTitle: modalCopy.title ?? this.I18N.Geex.session.changed,
+          nzOkText: modalCopy.okText ?? this.I18N.Geex.confirm,
           nzOnOk: async () => {
             this.settingsService.setUser({});
             this.aclService.set({});

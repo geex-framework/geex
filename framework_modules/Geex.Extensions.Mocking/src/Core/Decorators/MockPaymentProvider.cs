@@ -5,6 +5,8 @@ using Geex.Extensions.Payments;
 using Geex.MultiTenant;
 using Geex.Storage;
 using Microsoft.AspNetCore.Http;
+using Microsoft.Extensions.DependencyInjection;
+using MongoDB.Entities;
 
 namespace Geex.Extensions.Mocking.Core.Decorators;
 
@@ -30,25 +32,17 @@ public class MockPaymentProvider : IPaymentProvider
         var input = JsonSerializer.SerializeToNode(new
         {
             payment.ClientSn,
+            payment.RequestNo,
             channel = channel.Value,
             payment.Amount,
             payment.Subject,
         });
-        var rule = _uow.FindMatchingRule(MockTargetEnum.PaymentProvider, nameof(CreatePaymentAsync), input);
-        if (rule is not null)
-        {
-            await rule.ApplyDelayAsync(cancellationToken);
-            if (rule.Outcome == MockOutcomeEnum.Throw)
-            {
-                throw rule.CreateThrowException();
-            }
-
-            return rule.DeserializeResponse<PaymentPrepayResult>();
-        }
+        if (await Match<PaymentPrepayResult>(nameof(CreatePaymentAsync), input, cancellationToken) is { } result)
+            return result;
 
         var origin = ResolveTrustedOrigin();
         var token = MockRule.CreateOpaqueToken();
-        var transaction = _uow.Attach(new MockPaymentTransaction(
+        var transaction = new MockPaymentTransaction(
             token,
             payment.ClientSn,
             origin,
@@ -58,8 +52,8 @@ public class MockPaymentProvider : IPaymentProvider
             payment.Provider,
             channel,
             DateTimeOffset.Now.AddMinutes(30),
-            _currentTenant?.Value?.Code));
-        await _uow.SaveChanges(cancellationToken);
+            _currentTenant?.Value?.Code ?? payment.TenantCode);
+        await _uow.SaveMockReceipt(transaction, payment.TenantCode, cancellationToken);
 
         return new PaymentPrepayResult
         {
@@ -72,12 +66,18 @@ public class MockPaymentProvider : IPaymentProvider
 
     public async Task<PaymentQueryResult> QueryPaymentAsync(IPayment payment, CancellationToken cancellationToken = default)
     {
+        var input = JsonSerializer.SerializeToNode(new { payment.ClientSn, payment.RequestNo, payment.Amount });
+        if (await Match<PaymentQueryResult>(nameof(QueryPaymentAsync), input, cancellationToken) is { } result)
+            return result;
+
         var transaction = _uow.Query<MockPaymentTransaction>().FirstOrDefault(x => x.ClientSn == payment.ClientSn);
         if (transaction is not null)
         {
+            var status = transaction.CheckStatus();
             return new PaymentQueryResult
             {
-                Status = transaction.ToPaymentStatus(),
+                CanCancel = status == PaymentStatusEnum.Paying,
+                Status = status,
                 TransactionId = transaction.TransactionId,
                 TradeNo = transaction.TradeNo,
             };
@@ -92,7 +92,6 @@ public class MockPaymentProvider : IPaymentProvider
         if (transaction is not null)
         {
             transaction.MarkRevoked();
-            await _uow.SaveChanges(cancellationToken);
             return new PaymentProviderResult { Success = true, TradeNo = transaction.TradeNo };
         }
 
@@ -105,7 +104,6 @@ public class MockPaymentProvider : IPaymentProvider
         if (transaction is not null)
         {
             transaction.ConfirmClosed();
-            await _uow.SaveChanges(cancellationToken);
             return new PaymentProviderResult { Success = true, TradeNo = transaction.TradeNo };
         }
 
@@ -115,35 +113,31 @@ public class MockPaymentProvider : IPaymentProvider
     public async Task<PaymentRefundResult> RefundAsync(IPayment payment, IPaymentRefund refund, CancellationToken cancellationToken = default)
     {
         var input = JsonSerializer.SerializeToNode(new { payment.ClientSn, refund.RefundRequestNo, refund.Amount });
-        var rule = _uow.FindMatchingRule(MockTargetEnum.PaymentProvider, nameof(RefundAsync), input);
-        if (rule is not null)
-        {
-            await rule.ApplyDelayAsync(cancellationToken);
-            if (rule.Outcome == MockOutcomeEnum.Throw)
-            {
-                throw rule.CreateThrowException();
-            }
+        if (await Match<PaymentRefundResult>(nameof(RefundAsync), input, cancellationToken) is { } result)
+            return result;
 
-            return rule.DeserializeResponse<PaymentRefundResult>();
-        }
-
-        var mockRefund = _uow.Attach(new MockPaymentRefund(payment.ClientSn, refund.RefundRequestNo, refund.Amount, payment.TradeNo));
+        var mockRefund = new MockPaymentRefund(payment.ClientSn, refund.RefundRequestNo, refund.Amount, payment.TradeNo);
         mockRefund.MarkSucceeded();
-        await _uow.SaveChanges(cancellationToken);
+        await _uow.SaveMockReceipt(mockRefund, payment.TenantCode, cancellationToken);
         return new PaymentRefundResult
         {
-            Success = true,
+            Status = PaymentRefundStatusEnum.Succeeded,
             RefundTradeNo = mockRefund.RefundTradeNo,
             TradeNo = payment.TradeNo,
         };
     }
 
-    public async Task<PaymentRefundQueryResult> QueryRefundAsync(IPayment payment, IPaymentRefund refund, CancellationToken cancellationToken = default)
+    public async Task<PaymentRefundResult> QueryRefundAsync(IPayment payment, IPaymentRefund refund, CancellationToken cancellationToken = default)
     {
-        var mockRefund = _uow.Query<MockPaymentRefund>().FirstOrDefault(x => x.RefundRequestNo == refund.RefundRequestNo);
+        var input = JsonSerializer.SerializeToNode(new { payment.ClientSn, refund.RefundRequestNo, refund.Amount });
+        if (await Match<PaymentRefundResult>(nameof(QueryRefundAsync), input, cancellationToken) is { } result)
+            return result;
+
+        var mockRefund = _uow.Query<MockPaymentRefund>().FirstOrDefault(x =>
+            x.PaymentClientSn == payment.ClientSn && x.RefundRequestNo == refund.RefundRequestNo);
         if (mockRefund is not null)
         {
-            return new PaymentRefundQueryResult
+            return new PaymentRefundResult
             {
                 Status = mockRefund.Status,
                 RefundTradeNo = mockRefund.RefundTradeNo,
@@ -159,6 +153,16 @@ public class MockPaymentProvider : IPaymentProvider
 
     public Task<PaymentCallbackResult> HandleRefundNotifyAsync(HttpRequest request, CancellationToken cancellationToken = default)
         => _inner.HandleRefundNotifyAsync(request, cancellationToken);
+
+    private async Task<T?> Match<T>(string operation, JsonNode? input, CancellationToken cancellationToken) where T : class
+    {
+        var rule = _uow.FindMatchingRule(MockTargetEnum.PaymentProvider, operation, input);
+        if (rule is null) return null;
+        await rule.ApplyDelayAsync(cancellationToken);
+        if (rule.Outcome == MockOutcomeEnum.Throw)
+            throw rule.CreateThrowException();
+        return rule.DeserializeResponse<T>(JsonExtension.DefaultSerializeSettings);
+    }
 
     private string ResolveTrustedOrigin()
     {

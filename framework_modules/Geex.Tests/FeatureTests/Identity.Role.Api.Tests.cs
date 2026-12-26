@@ -17,6 +17,27 @@ namespace Geex.Tests.FeatureTests
         }
 
         [Fact]
+        public async Task LegacyRoleWithNullRevisionRemainsVisibleInTheList()
+        {
+            using var client = SuperAdminClient;
+            var (created, _) = await client.PostGqlRequest("""
+                mutation { createRole(request:{roleCode:"legacyrole", roleName:"Legacy"}) { id } }
+                """);
+            var id = created["data"]!["createRole"]!["id"]!.GetValue<string>();
+            using var scope = ScopedService.CreateScope();
+            var roles = scope.ServiceProvider.GetRequiredService<IUnitOfWork>().DbContext.Collection<Role>();
+            var changed = await roles.UpdateOneAsync(x => x.Id == id, Builders<Role>.Update.Set(x => x.Revision, null!));
+            changed.ModifiedCount.ShouldBe(1);
+
+            var (response, _) = await client.PostGqlRequest("""
+                query($id: String!) { roles(filter: {id: {eq: $id}}) { items { id revision } } }
+                """, new { id });
+            var item = response["data"]!["roles"]!["items"]!.AsArray().Single()!;
+            item["id"]!.GetValue<string>().ShouldBe(id);
+            item["revision"]!.GetValue<string>().ShouldBe("");
+        }
+
+        [Fact]
         public async Task QueryRolesShouldWork()
         {
             // Arrange & Act & Assert - GraphQL queries don't need separate scopes
@@ -57,11 +78,10 @@ namespace Geex.Tests.FeatureTests
             using (var scope = ScopedService.CreateScope())
             {
                 var setupUow = scope.ServiceProvider.GetService<IUnitOfWork>();
-                await setupUow.Request(new CreateRoleRequest
+                setupUow.Create(new CreateRoleRequest
                 {
                     RoleCode = targetRoleCode,
                     RoleName = targetRoleName,
-                    IsStatic = false,
                     IsDefault = false
                 });
                 await setupUow.SaveChanges();
@@ -103,7 +123,6 @@ namespace Geex.Tests.FeatureTests
                     createRole(request: {
                         roleCode: $roleCode
                         roleName: $roleName
-                        isStatic: false
                         isDefault: false
                     }) {
                         id
@@ -135,11 +154,10 @@ namespace Geex.Tests.FeatureTests
             using (var scope = ScopedService.CreateScope())
             {
                 var setupUow = scope.ServiceProvider.GetService<IUnitOfWork>();
-                var role = await setupUow.Request(new CreateRoleRequest
+                var role = setupUow.Create(new CreateRoleRequest
                 {
                     RoleCode = testRoleCode,
                     RoleName = $"Default API Role {ObjectId.GenerateNewId()}",
-                    IsStatic = false,
                     IsDefault = false
                 });
                 await setupUow.SaveChanges();
@@ -149,12 +167,13 @@ namespace Geex.Tests.FeatureTests
             // Act & Assert - GraphQL mutation
             var client = this.SuperAdminClient;
             var query = """
-                mutation($roleId: String!) {
-                    setRoleDefault(request: { roleId: $roleId })
+                mutation($roleId: String!, $revision: String!, $current: String!) {
+                    setRoleDefault(request: { roleId: $roleId, revision: $revision, defaultRoleRevision: $current })
                 }
                 """;
 
-            var (responseData, responseString) = await client.PostGqlRequest( query, new { roleId });
+            var (responseData, responseString) = await client.PostGqlRequest(query, new { roleId,
+                revision = await client.ReadIdentityRevision("roles", roleId), current = await client.ReadDefaultRoleRevision() });
 
             bool setDefaultResult = (bool)responseData["data"]["setRoleDefault"];
             setDefaultResult.ShouldBeTrue();
@@ -170,7 +189,7 @@ namespace Geex.Tests.FeatureTests
                 var uow = scope.ServiceProvider.GetRequiredService<IUnitOfWork>();
                 for (var index = 0; index < roleIds.Length; index++)
                 {
-                    var role = await uow.Request(new CreateRoleRequest
+                    var role = uow.Create(new CreateRoleRequest
                     {
                         RoleCode = $"navigation_{ObjectId.GenerateNewId()}",
                         RoleName = $"Navigation role {index} {ObjectId.GenerateNewId()}"
@@ -181,7 +200,7 @@ namespace Geex.Tests.FeatureTests
                 string[][] memberships = [[roleIds[0]], [roleIds[1]], [roleIds[0], roleIds[1]], []];
                 for (var index = 0; index < userIds.Length; index++)
                 {
-                    var user = await uow.Request(new CreateUserRequest
+                    var user = uow.Create(new CreateUserRequest
                     {
                         Username = $"navigation_{ObjectId.GenerateNewId()}",
                         Password = "Password123!".ToMd5(),
@@ -190,9 +209,8 @@ namespace Geex.Tests.FeatureTests
                     userIds[index] = user.Id;
                 }
 
+                uow.GetEnforcer().SetRoles(userIds[3], [roleIds[0]]);
                 await uow.SaveChanges();
-                await scope.ServiceProvider.GetRequiredService<IRbacEnforcer>()
-                    .SetRoles(userIds[3], [roleIds[0]]);
             }
 
             using var client = SuperAdminClient;
@@ -293,20 +311,12 @@ namespace Geex.Tests.FeatureTests
         }
 
         [Fact]
-        public async Task QueryRolesCache_AsAnonymous_ShouldReturnEmptyWithoutAuthError()
+        public async Task QueryRolesCache_AsAnonymous_ShouldRequireAuthentication()
         {
-            var (responseData, responseString) = await AnonymousClient.PostGqlRequest(
-                """
-                query rolesCache {
-                    rolesCache {
-                        id
-                    }
-                }
-                """);
-
-            responseData["errors"].ShouldBeNull(responseString);
-            responseData["data"].ShouldNotBeNull(responseString);
-            responseData["data"]["rolesCache"].AsArray().Count.ShouldBe(0);
+            using var client = AnonymousClient;
+            var (result, _) = await client.PostGqlRequest("{ rolesCache { id } }", ignoreError: true);
+            result["errors"].ShouldNotBeNull()[0]!["extensions"]!["code"]!.GetValue<string>().ShouldBe("AUTH_NOT_AUTHORIZED");
+            (result["data"]?["rolesCache"]).ShouldBeNull();
         }
 
         [Fact]

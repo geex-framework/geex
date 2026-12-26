@@ -22,8 +22,8 @@ namespace MongoDB.Entities.Tests
         [TestMethod]
         public async Task returns_correct_database()
         {
-            await DB.InitAsync("test1");
-            await DB.InitAsync("test2");
+            await DB.InitAsync("test1", DB.DefaultDb.Client.Settings);
+            await DB.InitAsync("test2", DB.DefaultDb.Client.Settings);
 
             var defaultDb = DB.Database(default);
             var database = DB.Database("test2");
@@ -40,7 +40,7 @@ namespace MongoDB.Entities.Tests
         [TestMethod]
         public async Task do_not_change_default_database_when_the_same()
         {
-            await DB.InitAsync("test1");
+            await DB.InitAsync("test1", DB.DefaultDb.Client.Settings);
 
             var defaultDb = DB.Database(default);
             var defaultDbName = DB.DatabaseName<Author>();

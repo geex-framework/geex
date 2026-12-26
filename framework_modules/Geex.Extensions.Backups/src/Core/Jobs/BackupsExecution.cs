@@ -17,21 +17,22 @@ public sealed class BackupsExecution : IHostedService
 
     public BackupsExecution(IServiceProvider services) => _services = services;
 
-    public async Task<bool> TryStartManualAsync(string? requestedByUserId = null, bool force = false) => await TryStartManualWithIdAsync(requestedByUserId, force) != null;
+    public async Task<bool> TryStartManualAsync(string? requestedByUserId = null, bool force = false, string? requestedByTenantCode = null)
+        => await TryStartManualWithIdAsync(requestedByUserId, force, requestedByTenantCode) != null;
 
-    public Task<string?> TryStartManualWithIdAsync(string? requestedByUserId = null, bool force = false)
+    public Task<string?> TryStartManualWithIdAsync(string? requestedByUserId = null, bool force = false, string? requestedByTenantCode = null)
     {
         lock (_gate)
         {
             _active.RemoveAll(task => task.IsCompleted);
             if (_shutdown.IsCancellationRequested) return Task.FromResult<string?>(null);
             var accepted = new TaskCompletionSource<string?>(TaskCreationOptions.RunContinuationsAsynchronously);
-            _active.Add(RunManualAsync(accepted, requestedByUserId, force));
+            _active.Add(RunManualAsync(accepted, requestedByUserId, requestedByTenantCode, force));
             return accepted.Task;
         }
     }
 
-    private async Task RunManualAsync(TaskCompletionSource<string?> accepted, string? requestedByUserId, bool force)
+    private async Task RunManualAsync(TaskCompletionSource<string?> accepted, string? requestedByUserId, string? requestedByTenantCode, bool force)
     {
         try
         {
@@ -44,7 +45,7 @@ public sealed class BackupsExecution : IHostedService
             if (execution == null)
                 return;
             await ExecuteAsync(_services, url.DatabaseName, scheduledAt, options, execution.Token, automatic: false,
-                accepted, requestedByUserId, cleanupFailed: !force);
+                accepted, requestedByUserId, requestedByTenantCode, cleanupFailed: !force);
         }
         catch (Exception exception)
         {
@@ -100,12 +101,13 @@ public sealed class BackupsExecution : IHostedService
 
     private static async Task ExecuteAsync(IServiceProvider services, string database, DateTimeOffset scheduledAt,
         BackupsModuleOptions options, CancellationToken token, bool automatic, TaskCompletionSource<string?>? accepted = null,
-        string? requestedByUserId = null, bool cleanupFailed = true)
+        string? requestedByUserId = null, string? requestedByTenantCode = null, bool cleanupFailed = true)
     {
         using var scope = services.CreateScope();
         var work = scope.ServiceProvider.GetRequiredService<IUnitOfWork>();
         var backup = new Backup(work, scheduledAt, token, cleanupFailed: cleanupFailed,
-            source: automatic ? BackupSource.Automatic : BackupSource.Manual, requestedByUserId: requestedByUserId);
+            source: automatic ? BackupSource.Automatic : BackupSource.Manual,
+            requestedByUserId: requestedByUserId, requestedByTenantCode: requestedByTenantCode);
         var recordCreated = false;
         try
         {
@@ -135,7 +137,7 @@ public sealed class BackupsExecution : IHostedService
         var work = scope.ServiceProvider.GetRequiredService<IUnitOfWork>();
         var expired = work.Query<Backup>().Where(x => x.DatabaseName == database &&
                 x.Source == BackupSource.Automatic && x.Status == BackupStatus.Succeeded &&
-                (x.ErrorMessage == null || x.ErrorMessage == ""))
+                (x.PendingCleanupMd5 ?? "") == "" && (x.ErrorMessage == null || x.ErrorMessage == ""))
             .OrderByDescending(x => x.ScheduledAt).Skip(retentionCount).ToList();
         foreach (var backup in expired)
         {

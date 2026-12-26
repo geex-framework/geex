@@ -1,7 +1,7 @@
 # Frontend releases
 
 The repository's `.github/workflows/publish.yml` publishes NuGet packages and all
-17 public frontend workspace packages from the same Git tag. This includes
+18 public frontend workspace packages from the same Git tag. This includes
 `@geexcode/geex-module-schematics`.
 
 - Push `vMAJOR.MINOR.PATCH`, for example `v10.0.10`, for a stable release.
@@ -28,10 +28,16 @@ each upload, allowing npm to authenticate through OIDC. NuGet continues to use
 its existing OIDC setup. See the [npm trusted publishing documentation](https://docs.npmjs.com/trusted-publishers/).
 
 CI installs the committed pnpm lockfile, sets every public package's version and
-internal peer/dependency versions and repository metadata, then builds in dependency order. It checks
+internal peer/dependency versions and repository metadata, then builds in dependency order.
+Internal development dependencies use `workspace:<version>` during the build so pnpm builds
+Favorites before Approval Flows even on a clean checkout. pnpm resolves them to the exact
+release version when packing. The workflow checks
 the archive contents and versions of every package before starting npm uploads.
 Packages are published from their roots, preserving the existing `dist/` entry
 paths. Schematics ships its source/templates and CLI entry without a build step.
+`Verify` checks that the CLI's [business skill files](geex-module-schematics/files/skills/catalog.json)
+are included in the package. Use the prepared package to [sync the solution template](geex-module-schematics/README.md#geex-skills)
+and check the generated project against that same release.
 
 Version updates happen only in the CI checkout; they are not committed back.
 The frontend job uses pnpm's recursive publish to skip versions already on npm,

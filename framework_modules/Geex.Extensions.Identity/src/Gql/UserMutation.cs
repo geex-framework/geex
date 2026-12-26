@@ -1,5 +1,7 @@
 ﻿using System.Threading.Tasks;
 
+using Geex.Extensions.Authentication;
+using Geex.Extensions.Authentication.Core.Entities;
 using Geex.Extensions.Identity.Core.Entities;
 using Geex.Extensions.Identity.Requests;
 using Geex.Extensions.Requests.Accounting;
@@ -10,40 +12,57 @@ using HotChocolate.Types;
 
 namespace Geex.Extensions.Identity.Gql
 {
-    public sealed class UserMutation : MutationExtension<UserMutation>, IHasDeleteMutation<User>
+    public sealed class UserMutation : MutationExtension<UserMutation>
     {
+        public Task<bool> DeleteUser(RevisionTarget[] targets) => _uow.DeleteReviewedAsync<User>(targets);
+
         protected override void Configure(IObjectTypeDescriptor<UserMutation> descriptor)
         {
             base.Configure(descriptor);
-            descriptor.Field(x => x.ChangeOrganizationMembers(default!)).Authorize(IdentityPermission.UserPermission.Edit);
-            descriptor.Field(x => x.TransferOrganizationMembers(default!)).Authorize(IdentityPermission.UserPermission.Edit);
+            descriptor.Field(x => x.Register(default!)).AllowAnonymous();
+            descriptor.Field(x => x.ChangeOrganizationMembers(default!)).Authorize(IdentityPermission.UserPermission.AssignOrgs);
+            descriptor.Field(x => x.TransferOrganizationMembers(default!)).Authorize(IdentityPermission.UserPermission.AssignOrgs);
         }
 
         private readonly IUnitOfWork _uow;
-        public UserMutation(IUnitOfWork uow) => this._uow = uow;
+        private readonly ICurrentUser _currentUser;
+        public UserMutation(IUnitOfWork uow, ICurrentUser currentUser)
+        {
+            this._uow = uow;
+            this._currentUser = currentUser;
+        }
         public async Task<bool> AssignRoles(AssignRoleRequest request) => await _uow.Request(request);
         public async Task<bool> AssignOrgs(AssignOrgRequest request) => await _uow.Request(request);
         public async Task<bool> ChangeOrganizationMembers(ChangeOrganizationMembersRequest request) => await _uow.Request(request);
         public async Task<bool> TransferOrganizationMembers(TransferOrganizationMembersRequest request) => await _uow.Request(request);
-        public async Task<IUser> EditUser(EditUserRequest request) => await _uow.Request(request);
-        public async Task<IUser> CreateUser(CreateUserRequest request) => await _uow.Request(request);
+        public async Task<IUser> EditUser(EditUserRequest request)
+        {
+            await _uow.RequireAssignmentPermissions(request.RoleIds.HasValue, request.Organizations.HasValue);
+            var user = _uow.FindVisibleUser(_currentUser, request.Id);
+            await user.EditAsync(request);
+            return user;
+        }
+
+        public async Task<IUser> CreateUser(CreateUserRequest request)
+        {
+            await _uow.RequireAssignmentPermissions(request.RoleIds?.Count > 0, request.Organizations?.Count > 0);
+            return _uow.Create(request);
+        }
+
+        public async Task<UserImportResult> ImportUsers(ImportUsersRequest request)
+        {
+            await _uow.RequireAssignmentPermissions(request.Rows);
+            return await _uow.Request(request);
+        }
+
         public async Task<IUser> ResetUserPassword(ResetUserPasswordRequest request) => await _uow.Request(request);
 
-        /// <summary>
-        /// 更新设置
-        /// </summary>
-        /// <param name="request"></param>
-        /// <returns></returns>
         public async Task<bool> ChangePassword(ChangePasswordRequest request)
         {
             await _uow.Request(request);
             return true;
         }
 
-        public async Task<bool> Register(RegisterUserRequest request)
-        {
-            await _uow.Request(request);
-            return true;
-        }
+        public async Task<UserSession> Register(RegisterUserRequest request) => await _uow.Request(request);
     }
 }

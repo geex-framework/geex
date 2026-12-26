@@ -3,6 +3,7 @@ import type { Menu } from "@delon/theme";
 export const menuContribution: Menu[] = [
   {
     text: "<%= className %>",
+    i18n: "<%= className %>.list.title",
     link: "/<%= name %>",
     icon: "anticon-control",
     children: [],

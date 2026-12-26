@@ -3,8 +3,10 @@ using Geex.Storage;
 
 namespace Geex.Tests.SchemaTests.TestEntities
 {
-    public class ApproveEntity : Entity<ApproveEntity>, IApproveEntity
+    public class ApproveEntity : Entity<ApproveEntity>, IApproveEntity, global::MongoDB.Entities.IRevisioned
     {
+        public string Revision { get; set; } = "";
+
         /// <inheritdoc />
         public ApproveStatus ApproveStatus { get; set; }
 

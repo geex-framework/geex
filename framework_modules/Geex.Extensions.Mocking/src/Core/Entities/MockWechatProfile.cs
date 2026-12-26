@@ -1,4 +1,5 @@
 using System.Text.Json.Nodes;
+using Geex.Extensions.Mocking.Requests;
 using Geex.Storage;
 using Geex.Validation;
 
@@ -6,6 +7,12 @@ namespace Geex.Extensions.Mocking.Core.Entities;
 
 public partial class MockWechatProfile : Entity<MockWechatProfile>
 {
+    public MockWechatProfile(CreateMockWechatProfileRequest request, IUnitOfWork uow)
+        : this(request.OpenId, request.Nickname, request.UnionId, request.Avatar, request.Claims, request.Enabled)
+    {
+        uow.Attach(this);
+    }
+
     public MockWechatProfile(string openId, string nickname, string? unionId = null, string? avatar = null, JsonNode? claims = null, bool enabled = true)
     {
         OpenId = openId;
@@ -23,7 +30,10 @@ public partial class MockWechatProfile : Entity<MockWechatProfile>
     public JsonNode? Claims { get; private set; }
     public bool Enabled { get; private set; }
 
-    public void Update(string openId, string nickname, string? unionId, string? avatar, JsonNode? claims, bool enabled)
+    public void Update(EditMockWechatProfileRequest request) =>
+        Update(request.OpenId, request.Nickname, request.UnionId, request.Avatar, request.Claims, request.Enabled);
+
+    private void Update(string openId, string nickname, string? unionId, string? avatar, JsonNode? claims, bool enabled)
     {
         OpenId = openId;
         Nickname = nickname;
@@ -32,6 +42,10 @@ public partial class MockWechatProfile : Entity<MockWechatProfile>
         Claims = claims;
         Enabled = enabled;
     }
+
+    internal static MockWechatProfile Find(IUnitOfWork work, string id) =>
+        work.Query<MockWechatProfile>().FirstOrDefault(x => x.Id == id)
+        ?? throw new BusinessException(GeexExceptionType.NotFound, message: "Mock WeChat profile not found.");
 
     public void SetEnabled(bool enabled) => Enabled = enabled;
 

@@ -7,7 +7,6 @@ using Microsoft.AspNetCore.Authentication.Cookies;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 
-using OpenIddict.Server.AspNetCore;
 using OpenIddict.Validation.AspNetCore;
 
 namespace Geex.Extensions.Authentication.Core.Utils
@@ -68,16 +67,6 @@ namespace Geex.Extensions.Authentication.Core.Utils
 
             // No authentication found
             return AuthenticateResult.NoResult();
-        }
-
-        protected override Task HandleChallengeAsync(AuthenticationProperties properties)
-        {
-            return Context.ChallengeAsync(OpenIddictServerAspNetCoreDefaults.AuthenticationScheme, properties);
-        }
-
-        protected override Task HandleForbiddenAsync(AuthenticationProperties properties)
-        {
-            return Context.ForbidAsync(OpenIddictServerAspNetCoreDefaults.AuthenticationScheme, properties);
         }
     }
 }
