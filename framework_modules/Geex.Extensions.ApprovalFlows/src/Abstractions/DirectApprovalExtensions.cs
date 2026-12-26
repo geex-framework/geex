@@ -31,11 +31,12 @@ public static class DirectApprovalExtensions
         => ApplyAsync<T>(work, DirectApprovalAction.UnSubmit, targets, remark, cancellationToken);
 
     public static Task<bool> UnApproveAsync<T>(this IUnitOfWork work, IReadOnlyCollection<RevisionTarget> targets,
-        string? remark = null, CancellationToken cancellationToken = default) where T : class, IApproveEntity, IRevisioned
-        => ApplyAsync<T>(work, DirectApprovalAction.UnApprove, targets, remark, cancellationToken);
+        string? remark = null, CancellationToken cancellationToken = default, bool backToSubmitted = false)
+        where T : class, IApproveEntity, IRevisioned
+        => ApplyAsync<T>(work, DirectApprovalAction.UnApprove, targets, remark, cancellationToken, backToSubmitted);
 
     internal static async Task<bool> ApplyAsync<T>(IUnitOfWork work, DirectApprovalAction action,
-        IReadOnlyCollection<RevisionTarget> targets, string? remark, CancellationToken cancellationToken)
+        IReadOnlyCollection<RevisionTarget> targets, string? remark, CancellationToken cancellationToken, bool backToSubmitted = false)
         where T : class, IApproveEntity, IRevisioned
     {
         cancellationToken.ThrowIfCancellationRequested();
@@ -51,7 +52,7 @@ public static class DirectApprovalExtensions
         foreach (var entity in entities)
         {
             if (entity.DbContext == null) work.Attach(entity);
-            await For(entity.GetType()).Apply(entity, action, remark);
+            await For(entity.GetType()).Apply(entity, action, remark, backToSubmitted);
         }
         return true;
     }
@@ -76,7 +77,7 @@ public static class DirectApprovalExtensions
     private interface IDispatcher
     {
         void Validate(IUnitOfWork work, DirectApprovalAction action, IReadOnlyList<IApproveEntity> selection);
-        Task Apply(IApproveEntity entity, DirectApprovalAction action, string? remark);
+        Task Apply(IApproveEntity entity, DirectApprovalAction action, string? remark, bool backToSubmitted);
     }
 
     private sealed class Dispatcher<T> : IDispatcher where T : class, IApproveEntity, IRevisioned
@@ -88,13 +89,13 @@ public static class DirectApprovalExtensions
                 rule.Validate(work, action, batch ??= selection.OfType<T>().ToArray());
         }
 
-        public Task Apply(IApproveEntity entity, DirectApprovalAction action, string? remark) =>
+        public Task Apply(IApproveEntity entity, DirectApprovalAction action, string? remark, bool backToSubmitted) =>
             action switch
             {
                 DirectApprovalAction.Submit => entity.Submit<T>(remark),
                 DirectApprovalAction.Approve => entity.Approve<T>(remark),
                 DirectApprovalAction.UnSubmit => entity.UnSubmit<T>(remark),
-                DirectApprovalAction.UnApprove => entity.UnApprove<T>(remark),
+                DirectApprovalAction.UnApprove => entity.UnApprove<T>(remark, backToSubmitted),
                 _ => throw new ArgumentOutOfRangeException(nameof(action))
             };
     }

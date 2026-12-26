@@ -335,6 +335,16 @@ async function checkUserCreation(file, createOnly = false) {
   page.userChanged();
   assert.equal(page.dirty, true);
   Object.assign(sf.value, { username: "operator", password: "example", roleIds: ["r1"], email: "before@example.com" });
+  const avatar = page.schema.properties.avatarFileId.ui;
+  for (const status of ["uploading", "error", "uploading"]) {
+    const file = { uid: "pending", status };
+    avatar.change?.({ type: status === "error" ? "error" : "start", file, fileList: [file] });
+    result = { promise: Promise.resolve(undefined) };
+    await submitEditor(page);
+    assert.equal(calls.length, 0, "avatar " + status + " blocks saving even when SF is valid");
+    assert.equal(page.dirty, true);
+  }
+  avatar.change?.({ type: "removed", file: { uid: "pending", status: "removed" }, fileList: [] });
   result = Promise.withResolvers();
   const failed = submitEditor(page);
   assert.equal(page.saving, true);
@@ -376,11 +386,23 @@ async function checkUserCreation(file, createOnly = false) {
   sf.value.email = "after@example.com";
   page.userChanged();
   assert.equal(page.dirty, true);
+  const retry = { uid: "retry", status: "error" };
+  avatar.change({ type: "error", file: retry, fileList: [retry] });
+  result = { promise: Promise.resolve(undefined) };
+  await submitEditor(page);
+  assert.equal(calls.length, 3, "a failed replacement cannot save the previous avatar");
+  retry.status = "uploading";
+  avatar.change({ type: "start", file: retry, fileList: [retry] });
+  await submitEditor(page);
+  assert.equal(calls.length, 3);
+  retry.status = "done";
+  sf.value.avatarFileId = ["new-avatar"];
+  avatar.change({ type: "success", file: retry, fileList: [retry] });
   result = Promise.withResolvers();
   const update = submitEditor(page);
   result.resolve({ editUser: { id: "u1" } });
   await update;
-  assert.deepEqual(JSON.parse(JSON.stringify(calls[3])), { operation: "editUser", request: { id: "u1", revision: "committed", email: "after@example.com" } });
+  assert.deepEqual(JSON.parse(JSON.stringify(calls[3])), { operation: "editUser", request: { id: "u1", revision: "committed", email: "after@example.com", avatarFileId: "new-avatar" } });
   assert.equal(page.dirty, false);
 }
 
@@ -1566,6 +1588,8 @@ for (const host of ["TEMPLATE", "PLATFORM"]) {
   checkPasswordCaptcha(path.join(app, host === "TEMPLATE" ? "modules/authentication" : "features/auth"), host);
   if (host === "TEMPLATE") {
     checkPasswordCaptcha(path.join(app, "modules/authentication"), host, true);
+    test("Template user creation blocks unfinished avatar uploads and supports retry", () =>
+      checkUserCreation(path.join(app, "modules/identity/pages/user/edit.page.ts")));
   }
   uploadCases(host, path.join(app, host === "TEMPLATE" ? "modules/blob-storage" : "shared"), host === "PLATFORM");
   for (const [folder, entity, label] of host === "TEMPLATE"

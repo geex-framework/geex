@@ -10,8 +10,8 @@ public enum DirectApprovalAction { Submit, Approve, UnSubmit, UnApprove }
 
 public interface IApproveEntity : IEntity
 {
-    ApproveStatus ApproveStatus { get; set; }
-    string? ApproveRemark { get; set; }
+    ApproveStatus ApproveStatus { get; protected set; }
+    string? ApproveRemark { get; protected set; }
     bool Submittable { get; }
 
     internal void ValidateTransition(DirectApprovalAction action)
@@ -27,16 +27,16 @@ public interface IApproveEntity : IEntity
         if (error != null) throw new BusinessException(GeexExceptionType.ValidationFailed, message: error);
     }
 
-    Task Submit<TEntity>(string? remark = default)
+    internal Task Submit<TEntity>(string? remark = default)
         => ChangeStatus(DirectApprovalAction.Submit, remark, new EntitySubmittedEvent<TEntity>(this));
 
-    Task Approve<TEntity>(string? remark = default)
+    internal Task Approve<TEntity>(string? remark = default)
         => ChangeStatus(DirectApprovalAction.Approve, remark, new EntityApprovedEvent<TEntity>(this));
 
-    Task UnSubmit<TEntity>(string? remark = default)
+    internal Task UnSubmit<TEntity>(string? remark = default)
         => ChangeStatus(DirectApprovalAction.UnSubmit, remark, new EntityUnSubmittedEvent<TEntity>(this));
 
-    Task UnApprove<TEntity>(string? remark = default, bool backToSubmitted = false)
+    internal Task UnApprove<TEntity>(string? remark = default, bool backToSubmitted = false)
         => ChangeStatus(DirectApprovalAction.UnApprove, remark, new EntityUnApprovedEvent<TEntity>(this), backToSubmitted);
 
     // 节点流程在运行时才知道关联实体类型.

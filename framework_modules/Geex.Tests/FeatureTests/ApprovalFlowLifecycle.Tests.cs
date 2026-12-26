@@ -1216,6 +1216,7 @@ public sealed partial class ApprovalFlowLifecycleTests(ApprovalFlowLifecycleFact
 
 public class LifecycleApprovalEntity : Entity<LifecycleApprovalEntity>, IApproveEntity
 {
+    internal Action<ApprovalFlowStatus>? ObserveTransition { get; set; }
     public ApproveStatus ApproveStatus { get; set; }
     public string? ApproveRemark { get; set; }
     public bool Submittable => ApproveStatus == ApproveStatus.Default;
@@ -1224,4 +1225,13 @@ public class LifecycleApprovalEntity : Entity<LifecycleApprovalEntity>, IApprove
 public class LifecycleAssociatedEntityType(string value, Type type) : ApprovalFlowAssociatedEntityType(value, type)
 {
     public static LifecycleAssociatedEntityType Lifecycle { get; } = new("Lifecycle", typeof(LifecycleApprovalEntity));
+
+    protected override Task OnApprove(IApproveEntity entity) => Observe(entity, ApprovalFlowStatus.Finished);
+    protected override Task OnClose(IApproveEntity entity) => Observe(entity, ApprovalFlowStatus.Closed);
+
+    private static Task Observe(IApproveEntity entity, ApprovalFlowStatus status)
+    {
+        ((LifecycleApprovalEntity)entity).ObserveTransition?.Invoke(status);
+        return Task.CompletedTask;
+    }
 }

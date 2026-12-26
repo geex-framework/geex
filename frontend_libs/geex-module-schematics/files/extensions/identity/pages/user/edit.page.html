@@ -4,7 +4,11 @@
 } @else if (!loading() && entityForm && formData) {
   <edit-page-layout #editor [title]="id() ? I18N.Identity.user.editTitle : I18N.Identity.user.createUser"
                     [recordName]="id() ? formData.username : null" [conflict]="editConflict" [form]="entityForm" [saveAction]="save"
+                    [disabled]="!!avatarState()" [disabledHint]="avatarHint()"
                     (back)="close()" (saved)="onSaved()">
+    @if (avatarHint(); as hint) {
+      <nz-alert nzShowIcon [nzType]="avatarState() === 'error' ? 'error' : 'info'" [nzMessage]="hint" />
+    }
     <sf #sf [geexFieldText]="fieldText()" (formChange)="userChanged()" (formSubmit)="editor.submit()" autocomplete="off"
         [schema]="schema" mode="edit" [formData]="formData" [ui]="ui" button="none" />
     @if (id()) {

@@ -106,6 +106,7 @@ export class UserEditPage extends RoutedEditComponent<{ id?: string }, UserDetai
   }
 
   private applyForm(params: { id?: string }, { entity }: { entity?: UserDetail }) {
+    this.avatarState.set(undefined);
     this.entity = entity;
     if (entity) {
       this.tenantCode = entity.tenantCode;
@@ -144,6 +145,13 @@ export class UserEditPage extends RoutedEditComponent<{ id?: string }, UserDetai
       this.bindForm(form);
     }, { injector: this.formInjector });
   }
+
+  protected readonly avatarState = signal<"uploading" | "error" | undefined>(undefined);
+  protected readonly avatarHint = computed(() => {
+    const state = this.avatarState();
+    if (state === "error") return this.I18N.Identity.user.avatarFailed;
+    return state === "uploading" ? this.I18N.Identity.user.avatarUploading : undefined;
+  });
 
   protected userChanged(): void {
     // Username and password also count as input, but passwords never enter a form snapshot.
@@ -245,6 +253,12 @@ export class UserEditPage extends RoutedEditComponent<{ id?: string }, UserDetai
           type: "string",
           ui: {
             widget: "geex-upload",
+            change: ({ fileList }) => {
+              const failed = fileList.some(file => file.status === "error");
+              const pending = fileList.some(file => file.status === "uploading");
+              this.avatarState.set(failed ? "error" : pending ? "uploading" : undefined);
+              if (failed || pending) this.userChanged();
+            },
             valueEmitType: "id",
             limitFileCount: 1,
             listType: "picture-card",
@@ -349,7 +363,7 @@ export class UserEditPage extends RoutedEditComponent<{ id?: string }, UserDetai
   }
 
   readonly save = async (form: GeexTypedFormGroup<UserFields>): Promise<boolean> => {
-    if (form !== this.entityForm) return false;
+    if (form !== this.entityForm || this.avatarState()) return false;
     if (this.editConflict.has(form)) return this.editConflict.retry(form);
     const sf = this.sf;
     if (!sf?.validator() || !sf.valid) return false;
@@ -376,7 +390,7 @@ export class UserEditPage extends RoutedEditComponent<{ id?: string }, UserDetai
       if (this.entity?.id !== id) return false;
       const revision = await this.revisionForEdit(this.entity, async () => (await this.readForm(this.params(), true))?.entity,
         () => this.refreshAssignments(form, true));
-      if (revision === undefined || form !== this.entityForm) return false;
+      if (revision === undefined || form !== this.entityForm || this.avatarState()) return false;
       const request: EditUserRequest = { id, revision, ...fields };
       const result = await this.mutation.run(editUser, { request }, data => data.editUser?.id === id);
       if (!result) return this.rejected(form, value);

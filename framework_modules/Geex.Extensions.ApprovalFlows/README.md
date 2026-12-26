@@ -157,6 +157,17 @@ var targets = new[] { new RevisionTarget(request.Id, request.Revision) };
 await work.SubmitAsync<Order>(targets, request.Remark, cancellationToken);
 ```
 
+直接调用实体的 `Submit<T>`/`Approve<T>`/`UnSubmit<T>`/`UnApprove<T>` 的代码应改用工作单元入口. 当调用方反审批并要求重新提交到待审批状态时, 应调用 `await work.UnApproveAsync<Order>(targets, remark, backToSubmitted: true)`. 默认反审批回到草稿. 调用方仍负责授权和提交工作单元.
+
+实体应将审批状态和意见的公开属性设为私有写入, 通过显式接口实现提供审批模块需要的赋值路径. 原 BSON 字段和 GraphQL 读取方式保持不变.
+
+```csharp
+public ApproveStatus ApproveStatus { get; private set; }
+public string? ApproveRemark { get; private set; }
+ApproveStatus IApproveEntity.ApproveStatus { get => ApproveStatus; set => ApproveStatus = value; }
+string? IApproveEntity.ApproveRemark { get => ApproveRemark; set => ApproveRemark = value; }
+```
+
 审批/撤回/反审批分别用 `ApproveAsync<Order>`/`UnSubmitAsync<Order>`/`UnApproveAsync<Order>`. 旧版直审 Request 和直接调用 Mutation 的代码迁到这四个入口. 若存在独立的节点审批流程, 则仍从流程的活动节点办理.
 
 将 Mutation 的 `ValidateDirectApproval` 迁入 `IDirectApprovalRule<Order>`, 在业务模块注册 `context.Services.AddScoped<IDirectApprovalRule<Order>, OrderApprovalRule>()`. 两种入口都先用 `LoadReviewed` 校验可见范围和版本, 再对每种匹配的契约按注册顺序执行 `Validate(IUnitOfWork work, DirectApprovalAction action, IReadOnlyList<Order> entities)` 并逐项校验状态. 规则只读检查整批记录, 发现冲突时抛出业务异常. 全部通过后才修改状态和备注, 每个去重后的目标产生一个领域事件.
@@ -169,11 +180,15 @@ await work.SubmitAsync<Order>(targets, request.Remark, cancellationToken);
 
 ## 业务集成
 
-通过 `AssociatedEntityType` 注册业务实体及回调. 实例创建时传入实体类型及 ID. 当关联实体实现 `IRevisioned` 时, 调用方应从原详情传入 `AssociatedEntityRevision` (GraphQL 为 `associatedEntityRevision`). 模板版本 `TemplateRevision` 单独校验. `ResolveOrgCode` 从业务对象确定组织范围. 开始时调用实体的上报方法. 终审在同一数据库事务中调用 `OnApprove`, 默认执行实体审批, 业务扩展可在此同步执行必须成功的关联处理. 回调失败时返回错误并回滚.
+通过 `AssociatedEntityType` 注册业务实体及回调. 实例创建时传入实体类型及 ID. 当关联实体实现 `IRevisioned` 时, 调用方应从原详情传入 `AssociatedEntityRevision` (GraphQL 为 `associatedEntityRevision`). 模板版本 `TemplateRevision` 单独校验. `ResolveOrgCode` 从业务对象确定组织范围.
+
+当流程启动时, 审批模块应上报关联实体. 当流程终审通过时, 审批模块应在事务内取得流程写入权, 将关联实体转为已审批后调用 `OnApprove`. 当审批人关闭流程时, 审批模块应在同一事务内撤回关联实体的上报后调用 `OnClose`. 两个回调都能读取已转换的实体.
+
+升级到 v11 时, 外部程序集中的 `ApprovalFlowAssociatedEntityType` 派生类将这两个方法改为 `protected override Task`, 仅保留附加业务. 移除手工改状态和重复发布审批事件的代码. 业务入口通过节点操作办理关联流程. 若回调抛出异常, 则审批模块应回滚事务. 已回滚的工作单元会拒绝再次保存, 重试时请新建工作单元.
 
 关联流程的终审在保存时发布 `ApprovalFlowFinishEvent`. 若处理失败, 则工作单元应回滚本次审批和关联实体的修改, 保留原活动节点. 重新办理前, 使用新工作单元读取当前状态. 外部渠道或独立事务中的操作有自己的提交结果. 业务处理器应使用稳定的业务请求号核实这些结果, 重试时复用同一请求号.
 
-关闭调用 `OnClose`, 默认取消关联实体上报并发布对应业务类型的取消上报事件, 流程通过 `ApprovalFlowClosedEvent` 通知订阅方. 关联实体必须处于已上报状态. 关闭需要数据库事务支持, 回调在事务开启后执行; 保存时领域事件必须成功, 事件或保存失败时回滚, 该工作单元再次保存会被拒绝, 重试须使用新的工作单元.
+关闭前关联实体必须处于已上报状态. 关闭时审批模块发布对应业务类型的取消上报事件和 `ApprovalFlowClosedEvent`. 若领域事件处理或保存失败, 则工作单元应回滚本次关闭.
 
 关联对象只保留一个尚未被替代的流程. 状态为 `Closed` 且尚未关联替代流程时可重新发起, 并允许选择新模板. 新流程创建与旧流程关联在同一事务中完成, 旧流程保留 `Closed` 状态, 保留已有归档时间或在衔接时填写归档时间, 并记录替代流程. `ApprovalFlowAssociation` 使用对象键及前序流程 ID 的唯一索引约束首次创建和后续重报的竞争. 流程/节点保存时同时校验版本, 数据库需要支持事务.
 

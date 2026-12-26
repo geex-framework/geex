@@ -75,6 +75,8 @@ export default {
     schemaIsEnable: "Active",
     schemaOrgCodes: "Organizations",
     schemaAvatar: "Avatar",
+    avatarUploading: "Wait for the avatar upload to finish before saving.",
+    avatarFailed: "Avatar upload failed. Remove the failed file, then upload again or save.",
     schemaRoles: "Roles",
     resetPassword: "Reset password",
     resetPasswordPrompt: "Enter new password:",

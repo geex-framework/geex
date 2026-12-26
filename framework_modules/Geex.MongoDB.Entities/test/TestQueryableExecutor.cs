@@ -642,7 +642,6 @@ namespace MongoDB.Entities.Tests
             dbContext = new DbContext();
             dbContext.Query<TestEntity>().Where(x => x.DateTime < DateTime.UtcNow).ToList().ShouldNotBeEmpty();
             dbContext.Query<TestEntity>().Where(x => x.DateTimeOffset < DateTime.UtcNow).ToList().ShouldNotBeEmpty();
-            DB.StartProfiler();
             dbContext.Query<TestEntity>().Where(x => x.DateTime == DateTime.Today.ToUniversalTime()).ToList().ShouldNotBeEmpty();
             dbContext.Query<TestEntity>().Where(x => x.DateTimeOffset == new DateTimeOffset(DateTime.Today.ToUniversalTime())).ToList().ShouldNotBeEmpty();
             dbContext.Query<TestEntity>().Where(x => x.DateTime < DateTime.UtcNow.AddDays(-1)).ToList().ShouldBeEmpty();

@@ -320,11 +320,9 @@ public partial class ApprovalFlow : Entity<ApprovalFlow>, ITenantFilteredEntity,
         var original = work.DbDataCache.Get<ApprovalFlow>(Id);
         if (original is null) return;
 
-        // 关联回调可能在独立事务中发起退款. 在调用前取得流程写入权, 避免过期审批在保存时才发现已被关闭.
+        // 先取得流程写入权, 避免并发关闭和终审分别触发关联业务.
         var filter = Builders<ApprovalFlow>.Filter;
-        var version = string.IsNullOrEmpty(original.Revision)
-            ? filter.Where(x => string.IsNullOrEmpty(x.Revision))
-            : filter.Eq(x => x.Revision, original.Revision);
+        var version = RevisionFilter.For<ApprovalFlow>(original.Revision);
         var match = filter.Eq(x => x.Id, Id) & filter.Eq(x => x.Status, ApprovalFlowStatus.Processing) & version;
         try
         {
@@ -335,6 +333,35 @@ public partial class ApprovalFlow : Entity<ApprovalFlow>, ITenantFilteredEntity,
         catch (MongoException ex) when (ex is MongoCommandException { Code: 112 } or MongoWriteException { WriteError.Code: 112 })
         {
             throw new RevisionConflictException(typeof(ApprovalFlow), Id, original.Revision, ex);
+        }
+    }
+
+    private async Task ApplyAssociatedTransition(ApprovalFlowStatus next)
+    {
+        try
+        {
+            await ClaimAssociatedTransition(next);
+            var association = AssociatedEntityType ?? throw new UserFriendlyException("流程关联对象信息不完整.");
+            var entity = AssociatedEntity.Value ?? throw new UserFriendlyException("关联对象不存在或无权访问.");
+            switch (next)
+            {
+                case ApprovalFlowStatus.Finished:
+                    await entity.Approve(association.Type, "审批流自动触发审批通过");
+                    await association.OnApprove(entity);
+                    break;
+                case ApprovalFlowStatus.Closed:
+                    await entity.UnSubmit(association.Type, "审批流程已关闭.");
+                    await association.OnClose(entity);
+                    break;
+                default:
+                    throw new ArgumentOutOfRangeException(nameof(next));
+            }
+        }
+        catch
+        {
+            // 业务回调发生在保存前, 调用方捕获异常后也不能提交已办理的节点或关联对象.
+            await Uow.DbContext.AbortTransactionAsync();
+            throw;
         }
     }
 
@@ -351,9 +378,7 @@ public partial class ApprovalFlow : Entity<ApprovalFlow>, ITenantFilteredEntity,
                 throw new UserFriendlyException("关联流程需要数据库事务支持.");
             Uow.DbContext.RequireDomainEventSuccess = true;
             if (!Uow.DbContext.Session.IsInTransaction) Uow.DbContext.Session.StartTransaction();
-            await ClaimAssociatedTransition(ApprovalFlowStatus.Finished);
-            await this.AssociatedEntityType!.OnApprove(this.AssociatedEntity.Value
-                ?? throw new UserFriendlyException("关联对象不存在或无权访问."));
+            await ApplyAssociatedTransition(ApprovalFlowStatus.Finished);
         }
         this.AddDomainEvent(new ApprovalFlowFinishEvent(this, this.Id));
         Uow.Create(nodes.OrderBy(x => x.Index).Last().Id, ApprovalFlowNodeLogType.FlowFinished,
@@ -381,10 +406,9 @@ public partial class ApprovalFlow : Entity<ApprovalFlow>, ITenantFilteredEntity,
             throw new UserFriendlyException("仅当前激活节点的审批人可关闭流程.");
         if ((AssociatedEntityType == null) != string.IsNullOrWhiteSpace(AssociatedEntityId))
             throw new UserFriendlyException("流程关联对象信息不完整.");
-        IApproveEntity? associated = null;
         if (AssociatedEntityType != null)
         {
-            associated = AssociatedEntity.Value ?? throw new UserFriendlyException("关联对象不存在或无权访问.");
+            var associated = AssociatedEntity.Value ?? throw new UserFriendlyException("关联对象不存在或无权访问.");
             if (associated.ApproveStatus != ApproveStatus.Submitted)
                 throw new UserFriendlyException("关联对象当前不处于已上报状态.");
         }
@@ -394,11 +418,8 @@ public partial class ApprovalFlow : Entity<ApprovalFlow>, ITenantFilteredEntity,
         // 关闭回调可能直接写入关联对象, 因此先开启事务.
         work.RequireDomainEventSuccess = true;
         if (!work.Session.IsInTransaction) work.Session.StartTransaction();
-        if (associated != null)
-        {
-            await ClaimAssociatedTransition(ApprovalFlowStatus.Closed);
-            await AssociatedEntityType!.OnClose(associated);
-        }
+        if (AssociatedEntityType != null)
+            await ApplyAssociatedTransition(ApprovalFlowStatus.Closed);
         Status = ApprovalFlowStatus.Closed;
         ArchivedAt = DateTimeOffset.UtcNow;
         Uow.Create(node.Id, ApprovalFlowNodeLogType.FlowClosed,
@@ -500,8 +521,10 @@ public class ApprovalFlowAssociatedEntityType : Enumeration<ApprovalFlowAssociat
 
     public virtual AppPermission? StartPermission => null;
     public virtual Task<bool> CanReplaceFinishedFlow(ApprovalFlow previous, IApproveEntity entity) => Task.FromResult(false);
-    public virtual Task OnClose(IApproveEntity entity) => entity.UnSubmit(Type, "审批流程已关闭.");
-    public virtual Task OnApprove(IApproveEntity entity) => entity.Approve(Type, "审批流自动触发审批通过");
+    /// <summary>在流程事务内, 关联实体撤回上报后执行附加业务.</summary>
+    protected internal virtual Task OnClose(IApproveEntity entity) => Task.CompletedTask;
+    /// <summary>在流程事务内, 关联实体审批通过后执行附加业务.</summary>
+    protected internal virtual Task OnApprove(IApproveEntity entity) => Task.CompletedTask;
     public virtual string? ResolveOrgCode(IApproveEntity entity, string? requestedOrgCode)
         => entity is IOrgFilteredEntity scoped ? scoped.OrgCode : requestedOrgCode;
     public virtual ApprovalFlowEntitySummary Summarize(ApprovalFlow flow, IApproveEntity entity) => new()

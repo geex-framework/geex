@@ -75,6 +75,8 @@ export default {
     schemaIsEnable: "是否激活",
     schemaOrgCodes: "组织关系",
     schemaAvatar: "头像",
+    avatarUploading: "头像上传中, 请等待上传完成后保存.",
+    avatarFailed: "头像上传失败, 请移除失败文件后重新上传或直接保存.",
     schemaRoles: "角色",
     resetPassword: "重置密码",
     resetPasswordPrompt: "请输入重置密码：",
