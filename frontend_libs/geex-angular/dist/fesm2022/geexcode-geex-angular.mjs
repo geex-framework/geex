@@ -1,5 +1,5 @@
 import * as i0 from '@angular/core';
-import { signal, InjectionToken, runInInjectionContext, makeEnvironmentProviders, Injector, inject, Injectable, ApplicationInitStatus, ErrorHandler, Component, DestroyRef, provideAppInitializer, provideEnvironmentInitializer, importProvidersFrom, ChangeDetectorRef, effect, computed, input, contentChild, Directive, output, ViewEncapsulation, viewChild, ElementRef, afterRenderEffect, afterNextRender, isDevMode, NgZone, ChangeDetectionStrategy, untracked, isSignal } from '@angular/core';
+import { signal, InjectionToken, runInInjectionContext, makeEnvironmentProviders, Injector, inject, Injectable, ApplicationInitStatus, ErrorHandler, Component, DestroyRef, provideAppInitializer, provideEnvironmentInitializer, importProvidersFrom, ChangeDetectorRef, effect, computed, untracked, input, contentChild, Directive, output, ViewEncapsulation, viewChild, ElementRef, afterRenderEffect, afterNextRender, isDevMode, NgZone, ChangeDetectionStrategy, isSignal } from '@angular/core';
 import { fromEvent, BehaviorSubject, Subject, Observable, throwError, of, filter, take, firstValueFrom, interval, map as map$1, takeUntil, timer, from, isObservable, lastValueFrom, switchMap } from 'rxjs';
 import { debounceTime, map, exhaustMap, mergeMap, catchError, finalize, filter as filter$1 } from 'rxjs/operators';
 import { toSignal, takeUntilDestroyed } from '@angular/core/rxjs-interop';
@@ -3374,6 +3374,8 @@ class GeexListSelection {
         this.rows.update(rows => {
             if (!rows.length)
                 return rows;
+            // ST reports the visible page again after checks change. Only new data should trigger reconciliation.
+            const visible = untracked(this.visible);
             const current = new Map(data.map(row => [this.key(row), row]));
             const complete = current.size === total;
             return rows
@@ -3381,7 +3383,7 @@ class GeexListSelection {
                 .map(row => {
                 const key = this.key(row);
                 // Off-page checks establish membership only. Keep the version that belongs to the displayed values.
-                if (!this.visible().has(key) && "revision" in row)
+                if (!visible.has(key) && "revision" in row)
                     return row;
                 return current.get(key) ?? row;
             });

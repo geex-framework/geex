@@ -19,8 +19,7 @@ using MongoDB.Entities;
 
 namespace Geex.Tests.FeatureTests;
 
-[Collection(ApprovalFlowLifecycleCollection.Name)]
-public sealed class FavoritesTests(ApprovalFlowLifecycleFactory factory) : TestsBase(factory)
+public sealed class FavoritesTests(ExtensionTestApplicationFactory factory) : ExtensionTestsBase(factory)
 {
     private static FavoriteEntityType Type => FavoriteEntityType.List.Single(type => type.Value == "ApprovalFlow");
     private static JsonNode Configuration(string name = "Name", string? route = "/approval-flows/inbox/{id}")
@@ -175,7 +174,7 @@ public sealed class FavoritesTests(ApprovalFlowLifecycleFactory factory) : Tests
         var winner = await work.GetSettingService()!.SetAsync(FavoritesSettings.EntityTypes, SettingScopeEnumeration.Tenant, tenant, expected);
 
         // 在 GraphQL 已查找覆盖且尚未保存时, 提交另一个工作单元.
-        using (factory.WithCompetingWrite(async pending =>
+        using (WithCompetingWrite(async pending =>
         {
             if (transactionHasSnapshot)
             {

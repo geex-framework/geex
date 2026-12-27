@@ -16,13 +16,7 @@ using System.Net.Http.Json;
 using System.Runtime.CompilerServices;
 using System.Text.Json;
 using System.Text.Json.Nodes;
-using Microsoft.AspNetCore.Hosting;
-using Microsoft.AspNetCore.Mvc.Testing;
-using Microsoft.AspNetCore.TestHost;
-using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
-using Microsoft.Extensions.DependencyInjection.Extensions;
-using Microsoft.Extensions.Hosting;
 using MongoDB.Bson;
 using MongoDB.Driver;
 using MongoDB.Entities.Exceptions;
@@ -30,68 +24,12 @@ using Volo.Abp;
 
 namespace Geex.Tests.FeatureTests;
 
-[CollectionDefinition(Name, DisableParallelization = true)]
-public sealed class ApprovalFlowLifecycleCollection : ICollectionFixture<ApprovalFlowLifecycleFactory>
-{
-    public const string Name = "Approval flow lifecycle";
-}
-
-public sealed class ApprovalFlowLifecycleFactory : WebApplicationFactory<Program>
-{
-    private Func<GeexDbContext, Task>? _beforeSave;
-
-    protected override void ConfigureWebHost(IWebHostBuilder builder) => builder.ConfigureTestServices(services =>
-        services.Replace(ServiceDescriptor.Scoped<IUnitOfWork>(sp =>
-        {
-            var work = new GeexDbContext(sp);
-            if (_beforeSave is { } callback) work.PreSaveChanges += () => callback(work);
-            return work;
-        })));
-
-    public IDisposable WithCompetingWrite(Func<GeexDbContext, Task> beforeSave)
-    {
-        _beforeSave = beforeSave;
-        return new DisposeAction(() => _beforeSave = null);
-    }
-
-    protected override IHostBuilder CreateHostBuilder()
-    {
-        var mongo = Environment.GetEnvironmentVariable("GEEX_APPROVAL_TEST_MONGO")
-            ?? throw new InvalidOperationException("GEEX_APPROVAL_TEST_MONGO is required.");
-        var url = MongoUrl.Create(mongo);
-        if (url.Server.Host != "127.0.0.1" || !url.DatabaseName.StartsWith("geex_approval_", StringComparison.Ordinal))
-            throw new InvalidOperationException("Approval lifecycle tests require an isolated local database.");
-        var redisPort = Environment.GetEnvironmentVariable("GEEX_APPROVAL_TEST_REDIS_PORT")
-            ?? throw new InvalidOperationException("GEEX_APPROVAL_TEST_REDIS_PORT is required.");
-        return Program.CreateHostBuilder()
-            .ConfigureAppConfiguration((_, config) => config.AddInMemoryCollection(
-            new Dictionary<string, string?>
-            {
-                ["GeexCoreModuleOptions:ConnectionString"] = mongo,
-                ["GeexCoreModuleOptions:AutoMigration"] = "true",
-                ["GeexCoreModuleOptions:Redis:Hosts:0:Host"] = "127.0.0.1",
-                ["GeexCoreModuleOptions:Redis:Hosts:0:Port"] = redisPort,
-                ["GeexCoreModuleOptions:Redis:Password"] = "",
-                ["GeexCoreModuleOptions:Redis:Database"] = Environment.GetEnvironmentVariable("GEEX_APPROVAL_TEST_REDIS_DATABASE") ?? "0",
-                ["BackgroundJobModuleOptions:Disabled"] = "true",
-            }));
-    }
-
-    protected override IHost CreateHost(IHostBuilder builder)
-    {
-        var host = builder.Build();
-        host.Start();
-        return host;
-    }
-}
-
 public sealed class UnscopedOrgRecord : Entity<UnscopedOrgRecord>, IOrgFilteredEntity
 {
     public string? OrgCode { get; set; }
 }
 
-[Collection(ApprovalFlowLifecycleCollection.Name)]
-public sealed partial class ApprovalFlowLifecycleTests(ApprovalFlowLifecycleFactory factory) : TestsBase(factory)
+public sealed partial class ApprovalFlowLifecycleTests(ExtensionTestApplicationFactory factory) : ExtensionTestsBase(factory)
 {
     [Theory]
     [InlineData("template")]
@@ -879,7 +817,7 @@ public sealed partial class ApprovalFlowLifecycleTests(ApprovalFlowLifecycleFact
         var setup = await CreateFlow();
         using var actor = UserClient(setup.Approver);
         var winningRevision = Guid.NewGuid().ToString("N");
-        using var competingWrite = factory.WithCompetingWrite(async work =>
+        using var competingWrite = WithCompetingWrite(async work =>
         {
             if (work.MemoryDataCache.Get<ApprovalFlowNode>(setup.NodeId) == null) return;
             var nodes = work.Collection<ApprovalFlowNode>();

@@ -68,6 +68,7 @@
 
 - 安装依赖时, 开发者应从仓库根用 PowerShell 7 按[包管理器版本](package.json)/[工作区清单](pnpm-workspace.yaml)和[锁文件](pnpm-lock.yaml)执行 `pnpm --dir frontend_libs install --frozen-lockfile`.
 - 验证库包时, 执行者应按依赖顺序构建工作区依赖和目标包, 成功后再运行目标包的 `test`.
+- 验证登录回跳/消息列表和审批待办的跨端行为时, 执行者应按[浏览器集成回归](../scripts/testing/browser/README.md)从实际消费页操作并核对服务端结果.
 - 公共库变化时, 执行者应另查受影响的扩展包和宿主.
 - 验证收藏 GraphQL 契约前, 执行者应将 `GEEX_FAVORITES_SCHEMA` 设为[本次后端导出的 Schema](../framework_modules/Geex.Extensions.Favorites/README.md) 的绝对路径.
 - 缺少该变量时, 使用 `dist` 的[收藏测试](geex-extensions-favorites/tests/favorites.test.mjs)会跳过契约用例.
@@ -87,6 +88,8 @@ if ($LASTEXITCODE) { throw '收藏包测试失败' }
 - 验证备份页面时, 执行者应按[前端执行步骤](../scripts/testing/test-backups.ps1)构建 Backups 和 Messaging 及其依赖, 再执行 `build:page` 和测试.
 - 核对[页面编译配置](geex-extensions-backups/tsconfig.page.json)时, 执行者应检查其直接引用的模板和各包产物.
 - 验证模板安装或 CLI 时, 执行者应从 [Schematics 包](geex-module-schematics/package.json) 直接运行 `pnpm --dir frontend_libs --filter '@geexcode/geex-module-schematics' test` (JavaScript, 无单独构建步骤).
+- 校验 SDK 和内置模板的全部 GraphQL 操作时, 执行者应在[扩展宿主](../framework_modules/AGENTS.md#两个测试宿主的执行顺序)运行前将 `GEEX_FAVORITES_TEST_EVIDENCE` 设为本次空证据目录的绝对路径. 当扩展组通过后, 执行者应将 `GEEX_FRAMEWORK_SCHEMA` 设为该目录下 `schema.graphql` 的绝对路径, 运行 Schematics 测试并核对实际校验的操作数. [契约用例](geex-module-schematics/test/practices.node-test.mjs)按模板生成类型提供应用侧 `PageInfo` 片段.
+- 单独验证模拟和支付包的 Schema 契约时, 执行者应分别将 `GEEX_MOCKING_SCHEMA` 和 `GEEX_PAYMENTS_SCHEMA` 指向同版扩展宿主导出的文件.
 - 验证发包内容时, 执行者应按[发布说明](RELEASING.md)在隔离检出中核对[发布脚本](release.ps1)枚举的非私有包.
 - 使用会改写清单的 `Prepare` 后, 执行者应在构建完成后用 `Verify` 核对归档入口与版本.
 - 发布前, 执行者须按[根约定](../AGENTS.md)核对授权.

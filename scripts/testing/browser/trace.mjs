@@ -1,0 +1,63 @@
+import { mkdtemp, mkdir, readFile, unlink, writeFile } from "node:fs/promises";
+import { join } from "node:path";
+import JSZip from "jszip";
+
+const hidden = "[redacted]";
+const secret = /^(authorization|cookie|set-cookie|password|access_token|refresh_token|id_token|id_token_hint|code_verifier|client_secret)$/i;
+const authRequest = /^\/(idsvr\/(authorize|token|endsession)|graphql\/(authenticate|cancelAuthentication))\/?$/;
+
+// Trace resources store HTTP bodies separately from the request metadata.
+async function redact(zip, password) {
+  const bodies = new Set();
+  const sanitize = (key, value) => {
+    if (secret.test(key)) return hidden;
+    if (typeof value === "string") return value
+      .replaceAll(password, hidden)
+      .replace(/((?:authorization|cookie|set-cookie):\s*)[^\r\n]+/gi, "$1" + hidden)
+      .replace(/(\.AspNetCore\.\w+=)[^;\s]+/gi, "$1" + hidden)
+      .replace(/([?&](?:code|access_token|refresh_token|id_token_hint|code_challenge|state)=)[^&#\s"']{12,}/gi, "$1" + hidden)
+      .replace(/\beyJ[\w-]+\.[\w-]+\.[\w.-]+/g, hidden);
+    if (!value || typeof value !== "object") return value;
+    if (value.name && secret.test(value.name) && "value" in value) value.value = hidden;
+    if (value.cookies) value.cookies = [];
+    const { request, response } = value;
+    if (request?.url && authRequest.test(new URL(request.url).pathname)) {
+      for (const payload of [request.postData, response?.content]) {
+        if (payload?._sha1) bodies.add("resources/" + payload._sha1);
+        if (payload?.text) payload.text = hidden;
+      }
+      for (const param of request.queryString ?? []) param.value = hidden;
+    }
+    return value;
+  };
+  for (const entry of zip.file(/\.(trace|network)$/)) {
+    const records = (await entry.async("string")).trimEnd().split("\n").filter(Boolean);
+    zip.file(entry.name, records.map(line => JSON.stringify(JSON.parse(line, sanitize))).join("\n") + "\n");
+  }
+  for (const name of bodies) if (zip.file(name)) zip.file(name, JSON.stringify(hidden));
+}
+
+export async function traceContext(context, testName, password) {
+  const root = process.env.GEEX_BROWSER_EVIDENCE;
+  if (!root) return;
+  await mkdir(root, { recursive: true });
+  const dir = await mkdtemp(join(root, "context-"));
+  await context.tracing.start({ screenshots: true, snapshots: true, title: testName });
+  return async () => {
+    const path = join(dir, "trace.zip");
+    const pending = join(dir, "trace.pending");
+    let raw;
+    try {
+      await context.tracing.stop({ path: pending });
+      raw = await readFile(pending);
+    } finally {
+      await unlink(pending).catch(error => {
+        if (error.code !== "ENOENT") throw error;
+      });
+    }
+    const zip = await JSZip.loadAsync(raw);
+    await redact(zip, password);
+    await writeFile(path, await zip.generateAsync({ type: "nodebuffer", compression: "DEFLATE" }));
+    await writeFile(join(dir, "test.txt"), testName + "\n");
+  };
+}

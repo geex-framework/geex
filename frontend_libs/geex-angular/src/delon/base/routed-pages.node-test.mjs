@@ -10,7 +10,7 @@ import { Subject, filter, firstValueFrom, of, take } from "rxjs";
 import { match } from "ts-pattern";
 import rison from "../../rison/rison.js";
 import { addDays, startOfDay } from "date-fns";
-import { signal, computed, ViewEncapsulation } from "@angular/core";
+import { signal, computed, untracked, ViewEncapsulation } from "@angular/core";
 import { cloneDeep, escape, isEqual } from "lodash-es";
 
 function load(file, stubs, globals = {}) {
@@ -72,7 +72,7 @@ it("refreshes visible SF errors in place without showing untouched errors or rev
 
 const { isRouteActive } = load("../router/geex-tab.service.ts", { Injectable: () => type => type });
 const { requireListPage, IncompleteListPageError } = load("./list-page.ts");
-const { GeexListSelection, listFilters } = load("./list-selection.ts", { signal, computed, isEqual, requireListPage, IncompleteListPageError });
+const { GeexListSelection, listFilters } = load("./list-selection.ts", { signal, computed, untracked, isEqual, requireListPage, IncompleteListPageError });
 
 const { GeexEditConflict } = load("../../edit-conflict.ts", { signal });
 const changes = load("../../extensions/form-changes.ts", { cloneDeep, isEqual });

@@ -175,7 +175,7 @@ public sealed partial class ApprovalFlowLifecycleTests
         var both = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var arrivals = 0;
         JsonNode[] responses;
-        using (factory.WithCompetingWrite(async context =>
+        using (WithCompetingWrite(async context =>
         {
             if (!context.MemoryDataCache[typeof(ApprovalFlow)].Values.OfType<ApprovalFlow>().Any(x => x.Name == name)) return;
             if (Interlocked.Increment(ref arrivals) == 2) both.TrySetResult();

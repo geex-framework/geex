@@ -44,7 +44,7 @@
 | 递归删除 Blob 目录 | 目录绝对路径和递归删除权限 |
 
 - 使用独立工厂或直接创建客户端时, 执行者应另查连接和清理路径.
-- 使用[审批工厂](Geex.Tests/FeatureTests/ApprovalFlowLifecycle.Tests.cs)时, 执行者应核对其独立的 MongoDB 和 Redis 配置.
+- 使用[扩展宿主](Geex.Tests/ExtensionTestApplicationFactory.cs)时, 执行者应核对其独立的 MongoDB 和 Redis 配置. 连接变量沿用[审批测试配置](Geex.Extensions.ApprovalFlows/README.md), Redis 库号由 `GEEX_APPROVAL_TEST_REDIS_DATABASE` 指定, 默认 0.
 - 运行[事务用例](Geex.Tests/FeatureTests/UnitOfWork.Tests.cs)前, 执行者须核对测试宿主数据库内 `SessionTest` 和 `TestEntity` 集合的清理权限.
 - 若无法确认隔离或共享资源的使用及清理授权, 则执行者应暂停相关用例并记录阻塞.
 - 在阻塞期间, 执行者应在已授权范围内继续不依赖该资源的验证.
@@ -59,17 +59,24 @@
 | 下载认证/响应 | 在 [Backups 测试工程](Geex.Extensions.Backups/tests/Geex.Extensions.Backups.Tests.csproj) 用 `FullyQualifiedName~DownloadResponseTests` 单独选择[下载回归](Geex.Extensions.Backups/tests/DownloadResponseTests.cs), 以回环 HTTP/测试会话/替身查询验证响应. |
 | 备份生命周期 | 按 [Backups 测试说明](Geex.Extensions.Backups/TESTING.md) 和[执行脚本](../scripts/testing/test-backups.ps1)选择后端/前端或两端. 发布工作流仅覆盖部分后端用例. |
 | 收藏接口/前端操作 | 按 [Favorites 验证说明](Geex.Extensions.Favorites/README.md) 从本次宿主导出 Schema, 交给[前端契约测试](../frontend_libs/AGENTS.md)使用. |
+| 分布式事件投递/回退队列 | 按 [RabbitMQ 验证说明](Geex.MediatX/TESTING.md)单独构建和运行集成工程, 使用独立代理. |
 
 - 验证动态枚举生成常量的编译行为时, 执行者应另查生成器.
 - 验证应用登录及图片预览时, 执行者应从实际宿主操作.
 
 ## 两个测试宿主的执行顺序
 
-当运行 Geex.Tests 的默认工厂和审批工厂时, 执行者应为每个工厂启动独立的测试进程. 两个宿主使用独立的模块注册和数据库, 同一进程中的 MongoDB 类型映射会相互影响. 在已构建 Release 且已确认两套隔离数据源后, 从仓库根分开运行以下命令.
+当运行 Geex.Tests 的默认宿主和扩展宿主时, 执行者应为每个宿主启动独立的测试进程. 两个宿主使用独立的模块注册和数据库, 同一进程中的 MongoDB 类型映射会相互影响. 默认宿主保留后台任务调度, 其中支付超时扫描由测试显式触发, 避免定时执行与手动执行争用同一批支付单. 扩展宿主服务于审批生命周期/收藏/备份/模拟渠道测试, 暂停 Cron 调度和自动备份. 使用扩展宿主的测试类应继承 `ExtensionTestsBase`, 以便按 `Host` 分组. 在已构建 Release 且已确认两套隔离数据源后, 从仓库根分开运行以下命令.
 
 ```powershell
-dotnet test framework_modules/Geex.Tests/Geex.Tests.csproj -c Release --no-build --no-restore --filter 'FullyQualifiedName!~ApprovalFlowLifecycleTests&FullyQualifiedName!~FavoritesTests'
-dotnet test framework_modules/Geex.Tests/Geex.Tests.csproj -c Release --no-build --no-restore --filter 'FullyQualifiedName~ApprovalFlowLifecycleTests|FullyQualifiedName~FavoritesTests'
+dotnet test framework_modules/Geex.Tests/Geex.Tests.csproj -c Release --no-build --no-restore --filter 'Host!=Extensions'
+dotnet test framework_modules/Geex.Tests/Geex.Tests.csproj -c Release --no-build --no-restore --filter 'Host=Extensions'
 ```
 
 当测试范围排除性能时, 执行者应在第一条命令的筛选表达式中追加 `&Category!=Performance`. 大文件上传的内容回读保留在常规验证中.
+
+## 汇总框架覆盖率
+
+- 采集覆盖率时, 执行者应在各工程的测试命令中加入 `--settings scripts/testing/framework.runsettings --collect "XPlat Code Coverage"`, 按工程和宿主单独保存结果. 若工程未引用 Coverlet, 则执行者应通过 `--test-adapter-path` 指定已还原的采集器目录.
+- 汇总前, 执行者应核对源码/构建输入和各工程的实际执行结果. 在仓库根运行 `node scripts/testing/merge-framework-coverage.mjs`, 将同一轮选定的各份 `coverage.json` 路径逐一作为参数传入. [汇总器](../scripts/testing/merge-framework-coverage.mjs)合并同一位置在不同宿主的命中, 重复程序集的可测位置不一致时停止.
+- 报告发布包的整体覆盖率时, 执行者应对照[打包清单](../scripts/pack-nuget.ps1)核对汇总中的程序集和缺失项. 结果只统计采集器实际记录的源码行和分支.

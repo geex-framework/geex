@@ -1,4 +1,4 @@
-import { computed, signal } from "@angular/core";
+import { computed, signal, untracked } from "@angular/core";
 import type { STChange } from "@delon/abc/st";
 import { isEqual } from "lodash-es";
 import { GeexListPage, IncompleteListPageError, requireListPage } from "./list-page";
@@ -94,6 +94,8 @@ export class GeexListSelection<T extends { id?: string } = any> {
   reconcile(data: readonly T[], total = data.length): void {
     this.rows.update(rows => {
       if (!rows.length) return rows;
+      // ST reports the visible page again after checks change. Only new data should trigger reconciliation.
+      const visible = untracked(this.visible);
       const current = new Map(data.map(row => [this.key(row), row]));
       const complete = current.size === total;
       return rows
@@ -101,7 +103,7 @@ export class GeexListSelection<T extends { id?: string } = any> {
         .map(row => {
           const key = this.key(row);
           // Off-page checks establish membership only. Keep the version that belongs to the displayed values.
-          if (!this.visible().has(key) && "revision" in row) return row;
+          if (!visible.has(key) && "revision" in row) return row;
           return current.get(key) ?? row;
         });
     });

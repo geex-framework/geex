@@ -573,6 +573,30 @@ namespace Geex.Tests.FeatureTests
             DB.StopProfiler();
         }
 
+        [Fact]
+        public async Task InterfaceQueryReturnsRenamedChildrenThroughNestedLevels()
+        {
+            await SeedBatchLoadDataAsync();
+            using var client = SuperAdminClient;
+            var (response, _) = await client.PostGqlRequest("""
+                query {
+                  batchLoadInterfaceEntities {
+                    thisId
+                    childNodes { thisId childNodes { thisId } }
+                  }
+                }
+                """);
+            Assert.Null(response["errors"]);
+            var roots = response["data"]!["batchLoadInterfaceEntities"]!.AsArray();
+            var children = roots.Single(root => (string?)root!["thisId"] == "1")!["childNodes"]!.AsArray();
+            Assert.Equal(["1.1", "1.2"], children.Select(child => (string?)child!["thisId"]).Order());
+            var branch = children.Single(child => (string?)child!["thisId"] == "1.1")!;
+            Assert.Equal("1.1.1", (string?)Assert.Single(branch["childNodes"]!.AsArray())!["thisId"]);
+            Assert.Empty(roots.Single(root => (string?)root!["thisId"] == "3")!["childNodes"]!.AsArray());
+            await TestExtensions.WriteBusinessEvidence(nameof(InterfaceQueryReturnsRenamedChildrenThroughNestedLevels),
+                new { batchLoadInterfaceEntities = roots });
+        }
+
         [Theory]
         [InlineData("query", "batchLoadEntities")]
         [InlineData("mutation", "batchLoadEntitiesEnabled")]

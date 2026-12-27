@@ -31,6 +31,45 @@ public class TestQueryWindows
     private IQueryable<WindowRow> Rows(DbContext context) => context.Query<WindowRow>().Where(row => row.Batch == _batch);
 
     [TestMethod]
+    [DataRow(true)]
+    [DataRow(false)]
+    public async Task Nested_saves_publish_the_reordered_pages_only_on_outer_commit(bool commit)
+    {
+        int[] original = [0, 1, 2, 3, 4, 5];
+        int[] reordered = [-2, -1, 0, 1, 3, 4];
+
+        void CheckPages(DbContext reader, int[] ranks)
+        {
+            var ordered = Rows(reader).OrderBy(row => row.Rank);
+            ordered.Count().ShouldBe(ranks.Length);
+            ordered.Skip(2).Take(3).Select(row => row.Rank).ToList().ShouldBe(ranks.Skip(2).Take(3));
+            ordered.Select(row => row.Rank).ToList().ShouldBe(ranks);
+        }
+
+        using (var writer = new DbContext())
+        await using (writer.StartExplicitTransaction())
+        {
+            Rows(writer).Single(row => row.Rank == 5).Rank = -1;
+            await writer.SaveChanges();
+            await using (writer.StartExplicitTransaction())
+            {
+                await Rows(writer).Single(row => row.Rank == 2).DeleteAsync();
+                await writer.SaveChanges();
+            }
+
+            writer.Attach(new WindowRow { Batch = _batch, Rank = -2 });
+            await writer.SaveChanges();
+            CheckPages(writer, reordered);
+            using var observer = new DbContext();
+            CheckPages(observer, original);
+            if (commit) await writer.CommitExplicitTransaction();
+        }
+
+        using var reopened = new DbContext();
+        CheckPages(reopened, commit ? reordered : original);
+    }
+
+    [TestMethod]
     public void Unchanged_rows_keep_database_order_and_identity_across_pages()
     {
         using var context = new DbContext();

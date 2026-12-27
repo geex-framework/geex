@@ -115,6 +115,8 @@ Of course you will have some processes with requests declared **Local** and othe
 
 # MediatX with RabbitMQ
 
+See [RabbitMQ integration tests](TESTING.md) to verify delivery and fallback routing with an isolated broker.
+
 
 ## Installing MediatX RabbitMQ extension.
 

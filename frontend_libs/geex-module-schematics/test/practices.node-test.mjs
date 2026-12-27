@@ -1643,6 +1643,32 @@ function checkReviewedDeletes(host, root, platform = false) {
 
 checkReviewedDeletes("Schematics", templates);
 
+if (process.env.GEEX_FRAMEWORK_SCHEMA) {
+  test("the extension host accepts SDK and admin template operations", t => {
+    const schema = buildSchema(read(process.env.GEEX_FRAMEWORK_SCHEMA));
+    const errors = [];
+    function check(owner, name, document) {
+      for (const error of validate(schema, document)) errors.push(`${owner} / ${name} / ${error.message}`);
+    }
+    assert.ok(documents.length);
+    for (const { pkg, name, document } of documents) check(pkg, name, document);
+
+    // The consuming application supplies this fragment through shared/graphql/fragments.gql.
+    const pageInfo = "fragment PageInfo on CollectionSegmentInfo { hasPreviousPage hasNextPage }";
+    let templateCount = 0;
+    for (const file of files(templates).filter(file => file.endsWith(".gql"))) {
+      const source = read(path.join(templates, file));
+      for (const [name, document] of Object.entries(separateOperations(parse(source + "\n" + pageInfo)))) {
+        check(file, name, document);
+        templateCount++;
+      }
+    }
+    assert.ok(templateCount);
+    t.diagnostic(`${documents.length} SDK operations and ${templateCount} template operations`);
+    assert.deepEqual(errors, []);
+  });
+}
+
 for (const host of ["TEMPLATE", "PLATFORM"]) {
   const root = process.env["GEEX_" + host + "_ROOT"];
   const schemaFile = process.env["GEEX_" + host + "_SCHEMA"];

@@ -1,0 +1,959 @@
+import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
+import { after, beforeEach, test } from "node:test";
+import { createRequire } from "node:module";
+import { join, resolve } from "node:path";
+import { start, openPage } from "./harness.mjs";
+
+const modules = resolve(process.env.GEEX_BROWSER_MODULES ?? join(import.meta.dirname, "../../../frontend_libs/geex-angular/node_modules"));
+const xlsx = createRequire(import.meta.url)(join(modules, "xlsx"));
+const inbox = "/messaging/unread";
+const resources = new AsyncDisposableStack();
+let app, startup;
+
+// A name filter can exclude every test. Start the shared host only for a matching case.
+beforeEach(async t => {
+  startup ??= start(t, resources);
+  app = await startup;
+});
+after(() => resources.disposeAsync());
+
+function button(page, name) {
+  return page.getByRole("button", { name, exact: true });
+}
+
+function row(page, title) {
+  return page.getByRole("row").filter({ has: page.getByText(title, { exact: true }) });
+}
+
+async function signIn(page, username) {
+  await page.locator('input[autocomplete="username"]').fill(username);
+  await page.locator('input[autocomplete="current-password"]').fill(app.password);
+  const [profile] = await Promise.all([
+    page.waitForResponse(r => new URL(r.url()).pathname === "/graphql/currentUser"),
+    button(page, "登录系统").click(),
+  ]);
+  const { data, errors } = await profile.json();
+  assert.equal(errors, undefined);
+  assert.equal(data.currentUser.username, username);
+  await page.getByRole("navigation").getByText(username, { exact: true }).waitFor();
+
+  // Read back as the signed-in user. Signing in again would revoke this session.
+  const authorization = await profile.request().headerValue("authorization");
+  assert.ok(authorization);
+  return {
+    id: data.currentUser.id,
+    async graphql(query, variables = {}) {
+      const response = await page.request.post("/graphql", { headers: { authorization }, data: { query, variables } });
+      assert.equal(response.status(), 200);
+      const result = await response.json();
+      assert.equal(result.errors, undefined);
+      return result.data;
+    },
+  };
+}
+
+async function receipts(actor) {
+  const data = await actor.graphql(`query {
+    unreadMessages(take: 50) { totalCount items { id title receipt { generation } } }
+    readMessages(take: 50) { totalCount items { id title } }
+  }`);
+  return { unread: data.unreadMessages, read: data.readMessages };
+}
+
+test("sign-in and reload preserve the requested inbox and its business parameters", async t => {
+  const page = await openPage(t, app);
+  const target = "/messaging/unread?code=inventory&state=open#pending";
+  await page.goto(target);
+  await page.waitForURL("**/authentication/login?*");
+  assert.equal(new URL(page.url()).searchParams.get("redirect_uri"), target);
+  await signIn(page, "reader");
+  const notice = page.getByRole("row").filter({ hasText: "仓库盘点通知" });
+  await notice.waitFor();
+  assert.equal(page.url(), app.baseURL + target);
+  await page.reload();
+  await notice.waitFor();
+  assert.equal(page.url(), app.baseURL + target);
+
+  const another = await page.context().newPage();
+  await another.goto(inbox);
+  await row(another, "仓库盘点通知").waitFor();
+  await another.close();
+});
+
+async function startPrivateShift(t) {
+  const page = await openPage(t, app);
+  await page.goto(inbox);
+  await page.getByRole("checkbox", { name: "记住登录状态" }).uncheck();
+  await signIn(page, "temporary");
+  await row(page, "交接班安排").waitFor();
+  return page;
+}
+
+test("a tab-only sign-in survives reload without signing another tab in", async t => {
+  const page = await startPrivateShift(t);
+  const another = await page.context().newPage();
+  await another.goto(inbox);
+  await another.waitForURL("**/authentication/login?*");
+  await button(another, "登录系统").waitFor();
+  assert.equal(await another.getByText("交接班安排").count(), 0);
+  await another.close();
+  await page.reload();
+  await row(page, "交接班安排").waitFor();
+});
+
+test("only an available tenant is remembered and its same-named account sees its own inbox", async t => {
+  const page = await openPage(t, app);
+  await page.goto(inbox);
+  const selection = page.getByText("east", { exact: true });
+  const code = page.getByLabel("租户编码");
+  await button(page, "切换").click();
+  await code.fill("east");
+  await button(page, "确认").click();
+  await selection.waitFor();
+  await button(page, "切换").click();
+  for (const [value, reason] of [["unknown", "租户不存在, 请核对编码."], ["closed", "租户已停用, 请重新选择."]]) {
+    await code.fill(value);
+    await button(page, "确认").click();
+    await page.getByText(reason, { exact: true }).waitFor();
+    assert.ok(await selection.isVisible());
+  }
+  await page.reload();
+  await selection.waitFor();
+  await signIn(page, "reader");
+  await row(page, "东仓到货通知").waitFor();
+  assert.equal(await row(page, "仓库盘点通知").count(), 0);
+  await page.reload();
+  await row(page, "东仓到货通知").waitFor();
+  await page.getByText("未读消息 (1)", { exact: true }).waitFor();
+});
+
+async function acknowledge(page) {
+  const [saved] = await Promise.all([
+    page.waitForResponse(r => new URL(r.url()).pathname === "/graphql/markMessagesRead"),
+    button(page, "标记已读").click(),
+  ]);
+  const result = await saved.json();
+  assert.equal(result.errors, undefined);
+  assert.equal(result.data.markMessagesRead, true);
+  await page.getByText("已标记为已读", { exact: true }).waitFor();
+}
+
+test("read receipts survive re-entry and the next account cannot see the previous inbox", async t => {
+  const page = await openPage(t, app);
+  await page.goto(inbox);
+  const packer = await signIn(page, "packer");
+  await row(page, "装箱复核").getByRole("checkbox").check();
+  await acknowledge(page);
+  await page.reload();
+  await row(page, "退货待办").waitFor();
+  assert.equal(await row(page, "装箱复核").count(), 0);
+  const saved = await receipts(packer);
+  assert.deepEqual(saved.read.items.map(item => item.title), ["装箱复核"]);
+  assert.deepEqual(saved.unread.items.map(item => item.title), ["退货待办"]);
+
+  await button(page, "退出登录").click();
+  await page.waitForURL("**/authentication/login");
+  await signIn(page, "driver");
+  await row(page, "派车单").waitFor();
+  await page.reload();
+  await row(page, "派车单").waitFor();
+  assert.equal(await row(page, "退货待办").count(), 0);
+  assert.equal(await row(page, "装箱复核").count(), 0);
+});
+
+test("the downloaded workbook and the saved receipts match the same cross-page selection", async t => {
+  const page = await openPage(t, app);
+  await page.goto(inbox);
+  const clerk = await signIn(page, "clerk");
+  const titles = Array.from({ length: 51 }, (_, i) => "发货单-" + String(i + 1).padStart(3, "0"));
+  await page.getByText("未读消息 (51)", { exact: true }).waitFor();
+  const visible = page.getByRole("row").filter({ hasText: "发货单-" });
+  await visible.first().waitFor();
+  const firstPage = await visible.count();
+  assert.ok(firstPage > 0 && firstPage < titles.length);
+  await page.locator("thead").getByRole("checkbox").check();
+  await page.getByText("已选择 " + firstPage + " 项", { exact: true }).waitFor();
+  await button(page, "全选").click();
+  await page.getByText("已跨页选择 51 项", { exact: true }).waitFor();
+  const firstTitle = await visible.first().getByText(/^发货单-/).innerText();
+  await page.getByText("2", { exact: true }).click();
+  await row(page, firstTitle).waitFor({ state: "hidden" });
+  const exempt = await visible.first().getByText(/^发货单-/).innerText();
+  assert.ok(titles.includes(exempt));
+  await row(page, exempt).getByRole("checkbox").uncheck();
+  await page.getByText("已跨页选择 50 项", { exact: true }).waitFor();
+
+  const [file] = await Promise.all([page.waitForEvent("download"), button(page, "导出").click()]);
+  if (process.env.GEEX_BROWSER_EVIDENCE) await file.saveAs(join(process.env.GEEX_BROWSER_EVIDENCE, "inbox.xlsx"));
+  const book = xlsx.readFile(await file.path());
+  const [header, ...rows] = xlsx.utils.sheet_to_json(book.Sheets[book.SheetNames[0]], { header: 1 });
+  assert.deepEqual(header, ["内容", "类型", "级别", "时间"]);
+  const expected = titles.filter(title => title !== exempt);
+  assert.deepEqual(rows.map(([title]) => title).sort(), expected);
+  assert.ok(rows.every(([, type, severity, time]) => type === "Notification" && severity === "Info" && time));
+
+  await acknowledge(page);
+  await page.reload();
+  await row(page, exempt).waitFor();
+  const { unread, read } = await receipts(clerk);
+  assert.equal(unread.totalCount, 1);
+  assert.equal(unread.items[0].title, exempt);
+  assert.equal(read.totalCount, 50);
+  assert.deepEqual(read.items.map(item => item.title).sort(), expected);
+});
+
+async function enterInbox(t, username) {
+  const page = await openPage(t, app);
+  await page.goto(inbox);
+  const actor = await signIn(page, username);
+  await page.getByText("未读消息 (0)", { exact: true }).waitFor();
+  return { ...actor, page };
+}
+
+async function chooseRecipient(page, name) {
+  const modal = page.getByRole("dialog");
+  const input = modal.getByRole("textbox");
+  await input.click();
+  await input.fill(name);
+  await page.getByTitle(name, { exact: true }).click();
+  await modal.getByText("接收用户", { exact: true }).click();
+}
+
+async function conflictAfterSend(page, operation, submit, send) {
+  const path = "/graphql/" + operation;
+  const resent = Promise.withResolvers();
+  await page.route("**" + path + "*", async route => {
+    try {
+      await send();
+      resent.resolve();
+    } catch (error) {
+      resent.reject(error);
+    } finally {
+      await route.continue();
+    }
+  }, { times: 1 });
+  const [response] = await Promise.all([
+    page.waitForResponse(r => new URL(r.url()).pathname === path),
+    submit.click(),
+    resent.promise,
+  ]);
+  assert.equal(response.status(), 409);
+  assert.equal((await response.json()).errors?.[0].extensions.reason, "SelectionChanged");
+}
+
+async function prepareNotice(dispatcher, receiver, title) {
+  const { createMessage } = await dispatcher.graphql(`mutation($title: String!) {
+    createMessage(request: { text: $title }) { id }
+  }`, { title });
+  async function send() {
+    const { messages } = await dispatcher.graphql(`query($id: String!) {
+      messages(filter: { id: { eq: $id } }) { items { revision } }
+    }`, { id: createMessage.id });
+    const { sendMessage } = await dispatcher.graphql(`mutation($id: String!, $revision: String!, $user: String!) {
+      sendMessage(request: { messageId: $id, revision: $revision, toUserIds: [$user] })
+    }`, { id: createMessage.id, revision: messages.items[0].revision, user: receiver.id });
+    assert.equal(sendMessage, true);
+  }
+  return { id: createMessage.id, send };
+}
+
+test("a resend during acknowledgement requires a fresh choice and leaves the entire batch unread", async t => {
+  const page = await openPage(t, app);
+  await page.goto(inbox);
+  const inspector = await signIn(page, "inspector");
+  const original = row(page, "保留的验收通知");
+  await original.waitFor();
+
+  const writer = await openPage(t, app);
+  await writer.goto(inbox);
+  const dispatcher = await signIn(writer, "dispatcher");
+  const { id, send } = await prepareNotice(dispatcher, inspector, "到货复核");
+
+  await send();
+  const arriving = row(page, "到货复核");
+  await arriving.waitFor();
+  await page.reload();
+  await arriving.waitFor();
+  await page.waitForLoadState("networkidle");
+  await original.getByRole("checkbox").check();
+  await arriving.getByRole("checkbox").check();
+  await page.getByText("已选择 2 项", { exact: true }).waitFor();
+
+  // The second dispatch wins the write race. Delay background reads until the user confirms refresh.
+  const background = Promise.withResolvers();
+  const refresh = "**/graphql/unreadMessages*";
+  await page.route(refresh, async route => {
+    await background.promise;
+    await route.continue();
+  });
+  try {
+    await conflictAfterSend(page, "markMessagesRead", button(page, "标记已读"), send);
+    await page.getByText("数据已发生变化", { exact: true }).waitFor();
+    const rejected = await receipts(inspector);
+    assert.equal(rejected.read.totalCount, 0);
+    assert.deepEqual(rejected.unread.items.map(item => item.title).sort(), ["保留的验收通知", "到货复核"]);
+    await button(page, "刷新数据").click();
+  } finally {
+    background.resolve();
+    await page.unrouteAll({ behavior: "wait" });
+  }
+  await page.getByText("已选择 0 项", { exact: true }).waitFor();
+  await page.waitForLoadState("networkidle");
+  await arriving.getByRole("checkbox").check();
+  await acknowledge(page);
+  await page.reload();
+  await original.waitFor();
+  assert.equal(await arriving.count(), 0);
+  const saved = await receipts(inspector);
+  assert.deepEqual(saved.read.items.map(item => item.id), [id]);
+  assert.deepEqual(saved.unread.items.map(item => item.title), ["保留的验收通知"]);
+});
+
+test("an inbox refresh keeps an unchanged delivery selected and the toolbar usable", async t => {
+  const page = await openPage(t, app);
+  await page.goto(inbox);
+  await signIn(page, "stockkeeper");
+  const notice = row(page, "仓库盘点通知");
+  await notice.waitFor();
+  await page.waitForLoadState("networkidle");
+  await notice.getByRole("checkbox").check();
+  await Promise.all([
+    page.waitForResponse(r => new URL(r.url()).pathname === "/graphql/unreadMessages"),
+    button(page, "刷新").click(),
+  ]);
+  await page.getByText("已选择 1 项", { exact: true }).waitFor();
+  await button(page, "清空选择").click();
+  await page.getByText("已选择 0 项", { exact: true }).waitFor();
+  assert.equal(await notice.getByRole("checkbox").isChecked(), false);
+});
+
+test("a publisher corrects a draft, sends it to two stations and recalls only the north copy", async t => {
+  const page = await openPage(t, app);
+  await page.goto("/messaging/admin");
+  const author = await signIn(page, "publisher");
+  const modal = page.getByRole("dialog");
+  const provisional = "明日 10 时发车";
+  const final = "明日 11 时发车";
+  await button(page, "新建消息").click();
+  await modal.locator("textarea").fill(provisional);
+  await button(modal, "保存").click();
+  await row(page, provisional).getByText("编辑", { exact: true }).click();
+  await modal.locator("textarea").fill(final);
+  await button(modal, "保存").click();
+  await row(page, final).waitFor();
+  await page.reload();
+  const notice = row(page, final);
+  await notice.waitFor();
+  assert.equal(await row(page, provisional).count(), 0);
+
+  async function station(name, initial) {
+    const inboxPage = await openPage(t, app);
+    await inboxPage.goto(inbox);
+    const account = await signIn(inboxPage, name);
+    await row(inboxPage, initial).waitFor();
+    return { inboxPage, account, notice: row(inboxPage, final) };
+  }
+  const north = await station("north", "北站交接");
+  const south = await station("south", "南站交接");
+  await notice.getByText("发送", { exact: true }).click();
+  await chooseRecipient(page, "north");
+  await chooseRecipient(page, "south");
+  await button(modal, "发送").click();
+  await page.getByText("发送成功", { exact: true }).waitFor();
+  await north.notice.waitFor();
+  await south.notice.waitFor();
+
+  await page.reload();
+  await notice.getByText("撤回分发", { exact: true }).click();
+  await chooseRecipient(page, "north");
+  await button(modal, "撤回分发").click();
+  await page.getByText("撤回成功", { exact: true }).waitFor();
+  await north.notice.waitFor({ state: "hidden" });
+  await north.inboxPage.reload();
+  await south.inboxPage.reload();
+  await row(north.inboxPage, "北站交接").waitFor();
+  await south.notice.waitFor();
+  assert.equal(await north.notice.count(), 0);
+  assert.deepEqual((await receipts(north.account)).unread.items.map(item => item.title), ["北站交接"]);
+  assert.deepEqual((await receipts(south.account)).unread.items.map(item => item.title).sort(), ["南站交接", final]);
+  const { messages } = await author.graphql("query { messages { items { title } } }");
+  assert.deepEqual(messages.items.map(item => item.title), [final]);
+});
+
+test("a failed later page keeps the last complete inbox until the user refreshes", async t => {
+  const page = await openPage(t, app);
+  await page.goto(inbox);
+  const reviewer = await signIn(page, "reviewer");
+  const count = total => page.getByText("未读消息 (" + total + ")", { exact: true });
+  await count(51).waitFor();
+  const writer = await openPage(t, app);
+  await writer.goto(inbox);
+  const dispatcher = await signIn(writer, "coordinator");
+  const title = "临时抽检";
+  const { send } = await prepareNotice(dispatcher, reviewer, title);
+
+  // Interrupt only the later page. The first page, push and retry all come from the real host.
+  const url = "**/graphql/unreadMessages*";
+  const laterPage = request => new URL(request.url()).pathname === "/graphql/unreadMessages"
+    && request.postDataJSON().variables.skip > 0;
+  await page.route(url, route => laterPage(route.request()) ? route.abort("connectionfailed") : route.continue());
+  await Promise.all([
+    page.waitForResponse(async response => new URL(response.url()).pathname === "/graphql/unreadMessages"
+      && (await response.json()).data.unreadMessages.totalCount === 52),
+    page.waitForEvent("requestfailed", { predicate: laterPage }),
+    send(),
+  ]);
+  const warning = page.getByText("加载未读消息失败, 请刷新重试.", { exact: true });
+  await warning.first().waitFor();
+  await count(51).waitFor();
+  assert.equal(await row(page, title).count(), 0);
+  await page.getByText("6", { exact: true }).click();
+  await row(page, "待验单-001").waitFor();
+  await page.unroute(url);
+  await button(page, "刷新").click();
+  await count(52).waitFor();
+  await warning.first().waitFor({ state: "hidden" });
+  await page.getByText("1", { exact: true }).click();
+  await row(page, title).waitFor();
+  await page.reload();
+  await count(52).waitFor();
+  await row(page, title).waitFor();
+});
+
+test("concurrent editors review the conflict and keep both changes only after an explicit save", async t => {
+  const admin = "/messaging/admin";
+  const page = await openPage(t, app);
+  await page.goto(admin);
+  const editor = await signIn(page, "editor");
+  const initial = "周五仓库盘点";
+  const draft = "周六仓库盘点";
+  const { createMessage } = await editor.graphql(`mutation($title: String!) {
+    createMessage(request: { text: $title, severity: Info }) { id }
+  }`, { title: initial });
+  const stored = async () => {
+    const { messages } = await editor.graphql(`query($id: String!) {
+      messages(filter: { id: { eq: $id } }) { items { title severity } }
+    }`, { id: createMessage.id });
+    assert.equal(messages.items.length, 1);
+    return messages.items[0];
+  };
+
+  await page.reload();
+  const other = await page.context().newPage();
+  await other.goto(admin);
+  await row(page, initial).getByText("编辑", { exact: true }).click();
+  const text = page.getByRole("dialog").locator("textarea");
+  await text.fill(draft);
+  await row(other, initial).getByText("编辑", { exact: true }).click();
+  const second = other.getByRole("dialog");
+  await second.locator("nz-select").click();
+  await other.getByTitle("Warn", { exact: true }).click();
+  await button(second, "保存").click();
+  await other.getByText("修改成功", { exact: true }).waitFor();
+
+  const review = page.getByRole("dialog").filter({ hasText: "数据已发生变化" });
+  await review.waitFor();
+  const values = label => review.getByRole("row").filter({ hasText: label }).getByRole("cell").allInnerTexts();
+  assert.deepEqual(await values("内容"), [initial, initial, draft]);
+  assert.deepEqual(await values("级别"), ["Info", "Warn", "沿用最新值"]);
+  await button(review, "暂不刷新").click();
+  await review.waitFor({ state: "hidden" });
+  assert.equal(await text.inputValue(), draft);
+  assert.deepEqual(await stored(), { title: initial, severity: "Warn" });
+
+  await button(page, "保存").click();
+  await button(review, "保留修改并允许本次覆盖").click();
+  await review.waitFor({ state: "hidden" });
+  assert.equal(await text.inputValue(), draft);
+  await page.getByRole("dialog").getByText("Warn", { exact: true }).waitFor();
+  assert.deepEqual(await stored(), { title: initial, severity: "Warn" });
+  await button(page, "保存").click();
+  await page.getByText("修改成功", { exact: true }).waitFor();
+  await other.reload();
+  await row(other, draft).getByText("Warn", { exact: true }).waitFor();
+  assert.deepEqual(await stored(), { title: draft, severity: "Warn" });
+});
+
+async function startApproval(applicant, name, nodes) {
+  const { createApprovalFlow } = await applicant.graphql(`mutation($request: CreateApprovalFlowRequest!) {
+    createApprovalFlow(request: $request) { id status }
+  }`, { request: { name, requestNo: randomUUID(), nodes } });
+  assert.equal(createApprovalFlow.status, "Processing");
+  const { id } = createApprovalFlow;
+  return { id, detail: "/approval-flows/inbox/" + id };
+}
+
+function approvalTask(page, name) {
+  return page.getByRole("row").filter({ hasText: name }).getByText("去处理", { exact: true });
+}
+
+async function confirmOpinion(page, opinion) {
+  const dialog = page.getByRole("dialog");
+  await dialog.locator("textarea").fill(opinion);
+  await button(dialog, /确\s*定/).click();
+  await dialog.waitFor({ state: "hidden" });
+  await page.getByText("操作成功", { exact: true }).waitFor();
+}
+
+test("two reviewers open their own tasks and the applicant receives progress before completion", async t => {
+  const applicant = await enterInbox(t, "applicant");
+  const first = await enterInbox(t, "foreman");
+  const last = await enterInbox(t, "controller");
+  const name = "冷库设备采购";
+  const { id, detail } = await startApproval(applicant, name, [
+    { name: "仓储初审", auditUserId: first.id }, { name: "财务终审", auditUserId: last.id },
+  ]);
+  const pending = page => approvalTask(page, name);
+  await pending(first.page).waitFor();
+  assert.equal((await receipts(last)).unread.totalCount, 0);
+  async function approve(reviewer, step, opinion) {
+    const page = reviewer.page;
+    await pending(page).click();
+    await page.waitForURL(app.baseURL + detail);
+    await page.getByText("当前节点 " + step, { exact: true }).waitFor();
+    await page.getByText("未读消息 (0)", { exact: true }).waitFor();
+    const seen = await receipts(reviewer);
+    assert.equal(seen.unread.totalCount, 0);
+    assert.equal(seen.read.totalCount, 1);
+    assert.ok(seen.read.items[0].title.includes(name));
+    await button(page, "通过").click();
+    await confirmOpinion(page, opinion);
+  }
+  async function saved() {
+    const { approvalFlowById } = await applicant.graphql(`query($id: String!) {
+      approvalFlowById(id: $id) {
+        status nodes { name auditUserId approvalComment } activeNode { auditUserId }
+      }
+    }`, { id });
+    return approvalFlowById;
+  }
+
+  const progress = applicant.page.getByRole("row").filter({ hasText: "仓储初审 已通过, 流程仍在办理中" });
+  const completed = applicant.page.getByRole("row").filter({ hasText: name + " 审批完成" });
+  await approve(first, "仓储初审", "已核对入库需求");
+  await progress.waitFor();
+  await pending(last.page).waitFor();
+  const midway = await saved();
+  assert.equal(midway.status, "Processing");
+  assert.equal(midway.activeNode.auditUserId, last.id);
+  assert.equal((await receipts(applicant)).unread.totalCount, 1);
+  assert.equal(await completed.count(), 0);
+
+  await approve(last, "财务终审", "预算已落实");
+  await completed.waitFor();
+  await applicant.page.reload();
+  await progress.waitFor();
+  await completed.waitFor();
+  assert.equal((await receipts(applicant)).unread.totalCount, 2);
+  const finished = await saved();
+  assert.equal(finished.status, "Finished");
+  assert.deepEqual(finished.nodes, [
+    { name: "仓储初审", auditUserId: first.id, approvalComment: "已核对入库需求" },
+    { name: "财务终审", auditUserId: last.id, approvalComment: "预算已落实" },
+  ]);
+  await completed.getByText("去处理", { exact: true }).click();
+  await applicant.page.waitForURL(app.baseURL + detail);
+  await applicant.page.getByText("已审批", { exact: true }).waitFor();
+  await applicant.page.getByText("未读消息 (1)", { exact: true }).waitFor();
+  await applicant.page.reload();
+  await applicant.page.getByText("已审批", { exact: true }).waitFor();
+  const inboxAfterReview = await receipts(applicant);
+  assert.equal(inboxAfterReview.read.totalCount, 1);
+  assert.match(inboxAfterReview.read.items[0].title, /冷库设备采购 审批完成/);
+  assert.equal(inboxAfterReview.unread.totalCount, 1);
+  assert.match(inboxAfterReview.unread.items[0].title, /仓储初审 已通过, 流程仍在办理中/);
+  for (const [i, node] of finished.nodes.entries()) {
+    await button(applicant.page, (i + 1) + ". " + node.name).click();
+    await applicant.page.getByText(node.approvalComment, { exact: true }).waitFor();
+  }
+  assert.equal(await button(applicant.page, "通过").count(), 0);
+});
+
+test("a recall opened before the latest dispatch must refresh and reselect its recipient", async t => {
+  const page = await openPage(t, app);
+  await page.goto("/messaging/admin");
+  const scheduler = await signIn(page, "scheduler");
+  const worker = await enterInbox(t, "dockworker");
+  const title = "码头改期通知";
+  const { send } = await prepareNotice(scheduler, worker, title);
+  await send();
+  await row(worker.page, title).waitFor();
+  await page.reload();
+  await row(page, title).getByText("撤回分发", { exact: true }).click();
+  const form = page.getByRole("dialog").filter({ hasText: "撤回消息分发" });
+  await chooseRecipient(page, "dockworker");
+  await conflictAfterSend(page, "deleteMessageDistributions", button(form, "撤回分发"), send);
+
+  const review = page.getByRole("dialog").filter({ hasText: "数据已发生变化" });
+  await review.waitFor();
+  const before = await receipts(worker);
+  assert.deepEqual(before.unread.items.map(item => item.title), [title]);
+  assert.equal(before.read.totalCount, 0);
+  await button(review, "刷新数据").click();
+  await review.waitFor({ state: "hidden" });
+  await form.getByText("选择用户", { exact: true }).waitFor();
+  assert.equal(await form.getByText("dockworker", { exact: true }).count(), 0);
+  assert.equal((await receipts(worker)).unread.totalCount, 1);
+  await chooseRecipient(page, "dockworker");
+  await button(form, "撤回分发").click();
+  await page.getByText("撤回成功", { exact: true }).waitFor();
+  await row(worker.page, title).waitFor({ state: "hidden" });
+  await worker.page.reload();
+  await worker.page.getByText("未读消息 (0)", { exact: true }).waitFor();
+  const final = await receipts(worker);
+  assert.equal(final.unread.totalCount, 0);
+  assert.equal(final.read.totalCount, 0);
+});
+
+test("a personal favorite reopens the right approval and stays private to the owner", async t => {
+  const buyer = await enterInbox(t, "buyer");
+  const auditor = await enterInbox(t, "auditor");
+  const { page } = buyer;
+  const name = "物流仓月度对账";
+  const { id, detail } = await startApproval(buyer, name, [{ name: "核账", auditUserId: auditor.id }]);
+  const favorites = async actor => (await actor.graphql(`query {
+    favorites(entityType: ApprovalFlow, skip: 0, take: 10) {
+      totalCount items { entityId displayValue detailUrl }
+    }
+  }`)).favorites;
+  await page.goto(detail);
+  await button(page, "收藏").click();
+  await button(page, "已收藏").waitFor();
+  await page.getByRole("link", { name: "个人中心" }).click();
+  const link = page.getByRole("link", { name, exact: true });
+  await link.waitFor();
+  await page.reload();
+  await link.waitFor();
+  assert.deepEqual(await favorites(buyer), {
+    totalCount: 1,
+    items: [{ entityId: id, displayValue: name, detailUrl: detail }],
+  });
+
+  await auditor.page.goto(detail);
+  await button(auditor.page, "通过").waitFor();
+  await button(auditor.page, "收藏").waitFor();
+  assert.equal((await favorites(auditor)).totalCount, 0);
+
+  await link.click();
+  await page.waitForURL(app.baseURL + detail);
+  await button(page, "已收藏").click();
+  await button(page, "收藏").waitFor();
+  await page.getByRole("link", { name: "个人中心" }).click();
+  await page.getByText("暂无收藏", { exact: true }).waitFor();
+  await page.reload();
+  await page.getByText("暂无收藏", { exact: true }).waitFor();
+  assert.equal(await link.count(), 0);
+  assert.equal((await favorites(buyer)).totalCount, 0);
+});
+
+test("revoking the current profile session closes remembered access until a fresh sign-in", async t => {
+  const page = await openPage(t, app);
+  await page.goto(inbox);
+  await signIn(page, "courier");
+  const title = "配送路线调整";
+  await row(page, title).waitFor();
+  await page.getByRole("link", { name: "个人中心" }).click();
+  const current = page.getByRole("row").filter({ hasText: "当前" });
+  const revoke = button(current, "撤销");
+  const confirm = page.getByText("撤销后需要重新登录, 确定继续吗?", { exact: true });
+  await revoke.click();
+  await confirm.waitFor();
+  await button(page, /取\s*消/).click();
+  await confirm.waitFor({ state: "hidden" });
+  await page.reload();
+  await row(page, title).waitFor();
+  await revoke.click();
+  await confirm.waitFor();
+  await button(page, /确\s*定/).click();
+  await page.waitForURL("**/authentication/login");
+  await button(page, "登录系统").waitFor();
+  const next = await page.context().newPage();
+  await next.goto(inbox);
+  await next.waitForURL("**/authentication/login?*");
+  await button(next, "登录系统").waitFor();
+  assert.equal(await row(next, title).count(), 0);
+  await signIn(next, "courier");
+  await row(next, title).waitFor();
+});
+
+test("the reviewer can approve only after both consulted departments have replied", async t => {
+  const requester = await enterInbox(t, "requester");
+  const supervisor = await enterInbox(t, "supervisor");
+  const quality = await enterInbox(t, "quality");
+  const finance = await enterInbox(t, "finance");
+  const name = "冷链设备到货结算";
+  const question = "请分别核对验收和付款条件";
+  const inspection = "试运行合格";
+  const settlement = "发票已核对";
+  const { id, detail } = await startApproval(requester, name, [{ name: "结算审批", auditUserId: supervisor.id }]);
+  const { page } = supervisor;
+  const approve = button(page, "通过");
+  await approvalTask(page, name).click();
+  await page.waitForURL(app.baseURL + detail);
+  await button(page, "征询").click();
+  const dialog = page.getByRole("dialog");
+  for (const recipient of ["quality", "finance"]) {
+    const search = dialog.locator("input");
+    await search.click();
+    await search.fill(recipient);
+    await page.getByTitle(recipient, { exact: true }).click();
+  }
+  await dialog.getByText("征询", { exact: true }).click();
+  await confirmOpinion(page, question);
+  const waiting = page.getByText("全部征询对象回复后, 当前节点审批人继续审批.", { exact: true });
+  await waiting.waitFor();
+  assert.equal(await approve.isDisabled(), true);
+
+  async function reply({ page: recipient }, answer) {
+    await approvalTask(recipient, name).click();
+    await recipient.waitForURL(app.baseURL + detail);
+    await recipient.getByText(question, { exact: true }).first().waitFor();
+    const respond = button(recipient, "回复征询");
+    await respond.click();
+    await confirmOpinion(recipient, answer);
+    await recipient.reload();
+    await recipient.getByText(answer).waitFor();
+    assert.equal(await respond.count(), 0);
+    assert.equal(await button(recipient, "通过").count(), 0);
+  }
+
+  await reply(quality, inspection);
+  await page.reload();
+  await page.getByText(inspection).waitFor();
+  await waiting.waitFor();
+  assert.equal(await approve.isDisabled(), true);
+  assert.equal((await receipts(requester)).unread.totalCount, 0);
+
+  await reply(finance, settlement);
+  await page.reload();
+  await page.getByText(settlement).waitFor();
+  await approve.click();
+  await confirmOpinion(page, "验收及发票齐全, 同意结算");
+  await requester.page.getByRole("row").filter({ hasText: name + " 审批完成" }).waitFor();
+  const { approvalFlowById } = await requester.graphql(`query($id: String!) {
+    approvalFlowById(id: $id) { status nodes { consultations { userId message reply } } }
+  }`, { id });
+  assert.equal(approvalFlowById.status, "Finished");
+  const responses = approvalFlowById.nodes[0].consultations;
+  assert.equal(responses.length, 2);
+  for (const [actor, answer] of [[quality, inspection], [finance, settlement]]) {
+    assert.deepEqual(responses.find(item => item.userId === actor.id), { userId: actor.id, message: question, reply: answer });
+  }
+});
+
+test("an automatic link resumes the private shift without signing another tab in", async t => {
+  const page = await startPrivateShift(t);
+
+  // Wait for the return from the issuer. Startup also strips the flag before the browser leaves.
+  const target = inbox + "?code=handover&state=night#pending";
+  await Promise.all([
+    page.waitForResponse(r => {
+      const url = new URL(r.url());
+      return r.request().isNavigationRequest() && url.pathname === "/authentication/login" && url.searchParams.has("state");
+    }),
+    page.goto(inbox + "?_autoLogin=1&code=handover&state=night#pending"),
+  ]);
+  await page.waitForURL(app.baseURL + target);
+  await row(page, "交接班安排").waitFor();
+  await page.reload();
+  await row(page, "交接班安排").waitFor();
+  assert.equal(page.url(), app.baseURL + target);
+  const other = await page.context().newPage();
+  await other.goto(target);
+  await button(other, "登录系统").waitFor();
+  assert.equal(await row(other, "交接班安排").count(), 0);
+});
+
+test("retrying a tenant link after an outage opens the intended warehouse and business filter", async t => {
+  const page = await openPage(t, app);
+  const target = inbox + "?code=arrival&state=open#east";
+  let challenged = false;
+  page.on("request", request => {
+    if (new URL(request.url()).pathname === "/idsvr/authorize") challenged = true;
+  });
+  await page.route("**/graphql/checkTenant*", route => route.abort("failed"), { times: 1 });
+  await page.goto(inbox + "?__tenant=east&_autoLogin=1&code=arrival&state=open#east");
+  const warning = page.getByRole("heading", { name: "暂时无法确认租户" });
+  await warning.waitFor();
+  assert.equal(new URL(page.url()).pathname, "/authentication/login");
+  await page.reload();
+  await warning.waitFor();
+  await page.getByText("east", { exact: true }).waitFor();
+  assert.equal(challenged, false);
+  assert.equal(await button(page, "登录系统").count(), 0);
+
+  await button(page, /重\s*试/).click();
+  await page.waitForURL(url => url.pathname === "/authentication/login" && url.searchParams.get("redirect_uri") === target);
+  await page.getByText("east", { exact: true }).waitFor();
+  assert.equal(challenged, true);
+  await signIn(page, "reader");
+  await row(page, "东仓到货通知").waitFor();
+  assert.equal(page.url(), app.baseURL + target);
+  await page.reload();
+  await row(page, "东仓到货通知").waitFor();
+  assert.equal(page.url(), app.baseURL + target);
+  assert.equal(await row(page, "仓库盘点通知").count(), 0);
+});
+
+test("a live resend removes only the replaced delivery from a pending read selection", async t => {
+  const page = await openPage(t, app);
+  await page.goto(inbox);
+  const receiver = await signIn(page, "receiver");
+  const original = row(page, "入库清单");
+  await original.waitFor();
+  const shipper = await enterInbox(t, "shipper");
+  const notice = await prepareNotice(shipper, receiver, "卸货时段调整");
+  await notice.send();
+  const revised = row(page, "卸货时段调整");
+  await revised.getByRole("checkbox").check();
+  await original.getByRole("checkbox").check();
+  await page.getByText("已选择 2 项", { exact: true }).waitFor();
+
+  await notice.send();
+  await page.getByText("已选择 1 项", { exact: true }).waitFor();
+  assert.equal(await original.getByRole("checkbox").isChecked(), true);
+  assert.equal(await revised.getByRole("checkbox").isChecked(), false);
+  await acknowledge(page);
+  await page.reload();
+  await revised.waitFor();
+  assert.equal(await original.count(), 0);
+  const saved = await receipts(receiver);
+  assert.deepEqual(saved.read.items.map(item => item.title), ["入库清单"]);
+  assert.deepEqual(saved.unread.items.map(item => item.id), [notice.id]);
+});
+
+test("an approval export follows the applied filter and excludes arrivals after selection", async t => {
+  const applicant = await enterInbox(t, "requestclerk");
+  const reviewer = await enterInbox(t, "warehouselead");
+  const page = applicant.page;
+  const submit = name => startApproval(applicant, name, [{ name: "收货复核", auditUserId: reviewer.id }]);
+  const requested = ["北区收货", "北区补货"];
+  for (const name of [...requested, "南区收货"]) await submit(name);
+  await startApproval(reviewer, "北区盘点", [{ name: "盘点复核", auditUserId: applicant.id }]);
+  await page.goto(`/approval-flows/inbox?ps=2&activeAuditUserId=${encodeURIComponent(reviewer.id)}`);
+  await row(page, "南区收货").waitFor();
+  assert.equal(await row(page, "北区盘点").count(), 0);
+  await button(page, "全选").click();
+  await page.getByText("已跨页选择 3 项", { exact: true }).waitFor();
+
+  const filter = page.getByPlaceholder("名称", { exact: true });
+  await filter.fill("北区");
+  await page.getByText("已跨页选择 3 项", { exact: true }).waitFor();
+  await button(page, /查\s*询/).click();
+  await row(page, "南区收货").waitFor({ state: "hidden" });
+  await page.getByText("已选择 0 项", { exact: true }).waitFor();
+  for (const name of requested) await row(page, name).waitFor();
+  await button(page, "全选").click();
+  await page.getByText("已选择 2 项", { exact: true }).waitFor();
+
+  await submit("北区加急");
+  await button(page, "刷新").click();
+  await row(page, "北区加急").waitFor();
+  await page.getByText("已跨页选择 2 项", { exact: true }).waitFor();
+  assert.equal(await row(page, "北区加急").getByRole("checkbox").isChecked(), false);
+  const [file] = await Promise.all([page.waitForEvent("download"), button(page, "导出").click()]);
+  if (process.env.GEEX_BROWSER_EVIDENCE) await file.saveAs(join(process.env.GEEX_BROWSER_EVIDENCE, "approvals.xlsx"));
+  const book = xlsx.readFile(await file.path());
+  const rows = xlsx.utils.sheet_to_json(book.Sheets[book.SheetNames[0]]);
+  assert.deepEqual(rows.map(item => item["名称"]).sort(), [...requested].sort());
+  assert.ok(rows.every(item => item["状态"] === "待审批" && item["进度"] === "0%"));
+
+  await page.reload();
+  await row(page, "北区加急").waitFor();
+  assert.equal(await filter.inputValue(), "北区");
+  assert.equal(await row(page, "北区盘点").count(), 0);
+  await page.getByText("已选择 0 项", { exact: true }).waitFor();
+  await page.getByText("2", { exact: true }).click();
+  await row(page, requested[0]).waitFor();
+  assert.equal(await row(page, "南区收货").count(), 0);
+});
+
+test("retrying an approval after losing its receipt keeps one task and the submitted attachment", async t => {
+  const applicant = await enterInbox(t, "receivingagent");
+  const reviewer = await enterInbox(t, "qualitylead");
+  const template = "到货凭据复核";
+  const name = "冷柜到货验收";
+  const file = { name: "温度记录.csv", mimeType: "text/csv", buffer: Buffer.from("批次,温度\nWH-301,-18\n") };
+  await reviewer.graphql(`mutation($request: CreateApprovalFlowTemplateRequest!) {
+    createApprovalFlowTemplate(request: $request) { id }
+  }`, {
+    request: {
+      name: template, description: "核对到货时的温度记录",
+      formFields: [{ key: "record", name: "随货记录", type: "File", required: true }],
+      approvalFlowNodeTemplates: [{ id: "inspect", name: "质检复核", auditRole: "质检员", auditUserId: reviewer.id }],
+    },
+  });
+
+  const page = applicant.page;
+  await page.getByRole("link", { name: "审批事项" }).click();
+  await button(page, "发起审批").click();
+  const wizard = page.getByRole("dialog");
+  await wizard.getByText(template, { exact: true }).click();
+  await button(wizard, "下一步, 填写表单").click();
+  const title = wizard.locator("input[formControlName=name]");
+  await title.fill(name);
+  const [chooser] = await Promise.all([
+    page.waitForEvent("filechooser"), wizard.getByText("选择文件", { exact: true }).click(),
+  ]);
+  await chooser.setFiles(file);
+  const attachment = wizard.getByRole("link", { name: file.name });
+  await attachment.waitFor();
+
+  // Forward the real submission and lose only its response after the server has accepted it.
+  const path = "/graphql/createApprovalFlow";
+  let accepted;
+  await page.route("**" + path + "*", async route => {
+    accepted = await route.fetch();
+    await route.abort("failed");
+  }, { times: 1 });
+  const submit = button(wizard, "提交并创建流程");
+  await Promise.all([
+    page.waitForEvent("requestfailed", r => new URL(r.url()).pathname === path),
+    submit.click(),
+  ]);
+  assert.equal(accepted.status(), 200);
+  const { data, errors } = await accepted.json();
+  assert.equal(errors, undefined);
+  const flow = data.createApprovalFlow;
+  assert.ok(flow.id);
+  assert.equal(flow.name, name);
+  await approvalTask(reviewer.page, name).waitFor();
+  const original = (await receipts(reviewer)).unread;
+  assert.equal(original.totalCount, 1);
+  assert.equal(await title.inputValue(), name);
+  await attachment.waitFor();
+  const [retry] = await Promise.all([
+    page.waitForResponse(r => new URL(r.url()).pathname === path), submit.click(),
+  ]);
+  assert.equal((await retry.json()).data.createApprovalFlow.id, flow.id);
+  await wizard.getByText("审批流程已创建", { exact: true }).waitFor();
+  await button(wizard, /完\s*成/).click();
+  await wizard.waitFor({ state: "hidden" });
+  await row(page, name).waitFor();
+  await page.reload();
+  await row(page, name).waitFor();
+  const { approvalFlow } = await applicant.graphql(`query($name: String!) {
+    approvalFlow(filter: { name: { eq: $name } }) { totalCount items { id } }
+  }`, { name });
+  assert.equal(approvalFlow.totalCount, 1);
+  assert.deepEqual(approvalFlow.items.map(item => item.id), [flow.id]);
+
+  await reviewer.page.reload();
+  const pending = approvalTask(reviewer.page, name);
+  await pending.waitFor();
+  assert.deepEqual((await receipts(reviewer)).unread, original);
+  await pending.click();
+  await reviewer.page.waitForURL(app.baseURL + "/approval-flows/inbox/" + flow.id);
+  const link = reviewer.page.getByRole("link", { name: file.name });
+  await link.waitFor();
+  await reviewer.page.getByText("未读消息 (0)", { exact: true }).waitFor();
+  await reviewer.page.reload();
+  await link.waitFor();
+  const href = await link.getAttribute("href");
+  assert.ok(href);
+  assert.equal(new URL(href, app.baseURL).origin, app.baseURL);
+  const downloaded = await reviewer.page.request.get(href);
+  assert.equal(downloaded.status(), 200);
+  assert.deepEqual(await downloaded.body(), file.buffer);
+});

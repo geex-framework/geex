@@ -28,7 +28,7 @@ using RedisChannel = StackExchange.Redis.RedisChannel;
 namespace Geex.Tests.FeatureTests;
 
 [Collection(nameof(TestsCollection))]
-public class AuthorizationChangesTests(TestApplicationFactory factory) : TestsBase(factory)
+public partial class AuthorizationChangesTests(TestApplicationFactory factory) : TestsBase(factory)
 {
     private static readonly AppPermission QueryUsers = IdentityPermission.UserPermission.Query;
     private static readonly AppPermission QueryRoles = IdentityPermission.RolePermission.Query;
