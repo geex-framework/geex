@@ -52,7 +52,7 @@ query ProductPage($skip: Int!, $take: Int!) {
 
 先核对宿主 Schema. 按办理人或参与关系查流程时, 分别传 `approvalFlow` 的 `request.activeAuditUserId` 或 `request.stakeholderUserId`. 管理端按收件人查询时使用 `messages(toUserId: $userId)`. 把关联条件应用到有权限的数据范围后再计数和分页. 分别核对当前步骤/后续步骤/多重关系和不可见目标.
 
-可翻译的计算属性按需在筛选和排序中分别声明 `Field`. 核对 `GEEX012` 提示的属性链. 对需要本地求值且候选集有界的筛选使用 `PostFilterField`. 排序使用可翻译的键.
+可翻译的计算属性按需在筛选和排序中分别声明 `Field`. 核对 `GEEX012` 提示的属性链. 对需要本地求值且候选集有界的筛选使用 `PostFilterField`. 排序使用可翻译的键. 对可空字段分别准备缺失/显式空值/有效值, 比较数据库命中 ID 与按 getter 求值的结果. 单独查询 `totalCount` 并复查分页.
 
 ## 变更与订阅
 

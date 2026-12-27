@@ -64,10 +64,12 @@ export function createMultiTenantModule(injector: Injector): MultiTenantModule {
       const target = await resolve(code);
       if (request !== switchRequest) return "superseded";
       if (target.status !== "host" && target.status !== "active") return target.status;
-      const parts = location.hostname.split(".");
-      const domain = parts.length > 2 && !parts.every(part => /^\d+$/.test(part)) ? parts.slice(1).join(".") : location.hostname;
-      cookies.put("__tenant", target.code, { secure: false, SameSite: "lax", HttpOnly: false, domain });
-      if ((cookies.get("__tenant") || "") !== target.code) return "unavailable";
+      if ((cookies.get("__tenant") || "") !== target.code) {
+        const parts = location.hostname.split(".");
+        const domain = parts.length > 2 && !parts.every(part => /^\d+$/.test(part)) ? parts.slice(1).join(".") : location.hostname;
+        cookies.put("__tenant", target.code, { secure: false, SameSite: "lax", HttpOnly: false, domain });
+        if ((cookies.get("__tenant") || "") !== target.code) return "unavailable";
+      }
       generation++;
       apply(target);
       initial = Promise.resolve();

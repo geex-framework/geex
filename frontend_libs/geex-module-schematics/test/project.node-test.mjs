@@ -187,8 +187,18 @@ for (const [name, template, route, locale] of [
     };
     assert.deepEqual(failures(), []);
     delete packages.dependencies[extension];
+    const lock = path.join(project(admin).root, "pnpm-lock.yaml");
+    save(lock, "lockfileVersion: '9.0'");
     save(path.join(admin, "package.json"), JSON.stringify(packages));
-    assert.ok(failures().some(([id, message]) => (id + message).includes(extension)));
+    const advice = failures().find(([id]) => id === "package." + extension)?.[1];
+    assert.ok(advice?.includes("pnpm exec geex sync " + name + " in client/admin/ClientApp"), advice);
+    assert.match(advice, /pnpm install --no-frozen-lockfile.*root.*pnpm exec geex check in client\/admin\/ClientApp/);
+    assert.doesNotMatch(advice, /geex init/);
+    tree.overwrite("package.json", JSON.stringify(packages));
+    tree = await runner.runSchematic("sync-module", { name }, tree);
+    save(path.join(admin, "package.json"), tree.readText("package.json"));
+    assert.equal(fs.readFileSync(lock, "utf8"), "lockfileVersion: '9.0'");
+    assert.deepEqual(failures(), []);
     if (route) {
       save(path.join(admin, registryFile), registered.replace(route + "Routes", "wrongRoutes"));
       assert.ok(failures().some(([id]) => id === "module." + name));

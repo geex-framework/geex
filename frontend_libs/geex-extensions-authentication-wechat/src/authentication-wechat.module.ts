@@ -1,8 +1,7 @@
 import { Injector } from "@angular/core";
 import { Apollo } from "apollo-angular";
-import { OAuthService } from "angular-oauth2-oidc";
 import { firstValueFrom } from "rxjs";
-import { geex } from "@geexcode/geex-angular";
+import { geex, GeexAuthLogin } from "@geexcode/geex-angular";
 import { LINK_LOGIN, REGISTER_AND_LINK_LOGIN, RESOLVE_LOGIN } from "./graphql";
 import type {
   AuthenticationWechatModule,
@@ -25,7 +24,6 @@ export function createAuthenticationWechatModule(
   options: Readonly<GeexAuthenticationWechatOptions>,
 ): AuthenticationWechatModule {
   const apollo = () => injector.get(Apollo);
-  const oauth = () => injector.get(OAuthService);
 
   const getConfig = (overrides?: Partial<GeexAuthenticationWechatOptions>): GeexAuthenticationWechatOptions => {
     const merged = { ...options, ...overrides };
@@ -59,9 +57,7 @@ export function createAuthenticationWechatModule(
   };
 
   const establishSession = (sessionOptions: EstablishSessionOptions): void => {
-    // Hand Geex token to IdP; browser leaves this page and returns via OIDC callback,
-    // which is then consumed once by GeexStartupService.tryOidcCodeCallback.
-    oauth().initCodeFlow(sessionOptions.returnUrl ?? "/", { access_token: sessionOptions.token });
+    injector.get(GeexAuthLogin).start(sessionOptions.returnUrl ?? "/", { token: sessionOptions.token });
   };
 
   const resolveLogin = async (params: {

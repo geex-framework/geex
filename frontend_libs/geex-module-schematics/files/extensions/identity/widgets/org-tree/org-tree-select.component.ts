@@ -32,7 +32,13 @@ export class OrgTreeSelectComponent implements ControlValueAccessor {
   private readonly options = computed(() => {
     const tenant = this.orgTenant() ?? geex.multiTenant?.current()?.code ?? "";
     const orgs = geex.identity.orgs().filter(org => (org.tenantCode ?? "") === tenant && org.orgType === OrgTypeEnum.Default);
-    return [...this.ownership(orgs, geex.authentication.user())].sort((a, b) => a.code.localeCompare(b.code));
+    orgs.sort((a, b) => a.code.localeCompare(b.code));
+    if (this.filter()) return orgs.map(org => ({ ...org, disabled: false }));
+
+    // Keep the path to a membership visible, but only its exact tenant and code grant a reference.
+    const user = geex.authentication.user();
+    const memberships = new Set(user?.orgs.filter(org => (org.tenantCode ?? "") === tenant).map(org => org.code));
+    return this.ownership(orgs, user).map(org => ({ ...org, disabled: !memberships.has(org.code) }));
   });
 
   protected readonly nodes = computed(() => {
@@ -42,6 +48,7 @@ export class OrgTreeSelectComponent implements ControlValueAccessor {
       key: keys.get(org.code)!,
       parent: keys.get(org.code.substring(0, org.code.lastIndexOf("."))),
       name: org.name,
+      disabled: org.disabled,
       expanded: !org.code.includes("."),
     })), { parentIdMapName: "parent", idMapName: "key", titleMapName: "name" });
   });
@@ -57,8 +64,8 @@ export class OrgTreeSelectComponent implements ControlValueAccessor {
 
   protected select(value: string[] | string | null): void {
     if (this.disabled()) return;
-    this.keys.set(value);
     if (this.filter()) {
+      this.keys.set(value);
       // NG-ZORRO folds fully checked branches into the parent. List queries use exact codes.
       const selected = new Set(Array.isArray(value) ? value : []);
       for (const org of this.options()) {
@@ -66,7 +73,9 @@ export class OrgTreeSelectComponent implements ControlValueAccessor {
       }
       this.change([...selected]);
     } else {
-      const selected = this.options().find(org => org.id === value);
+      const selected = this.options().find(org => org.id === value && !org.disabled);
+      if (value != null && !selected) return;
+      this.keys.set(selected?.id ?? null);
       this.change(selected ? { id: selected.id, code: selected.code } : null);
     }
   }

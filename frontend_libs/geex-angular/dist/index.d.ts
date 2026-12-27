@@ -9,7 +9,7 @@ import { Observable, ObservableInput, ObservedValueOf } from 'rxjs';
 import * as ng_zorro_antd_modal from 'ng-zorro-antd/modal';
 import { ModalOptions, NzModalService, NzModalRef } from 'ng-zorro-antd/modal';
 import { TypedFormGroup, AbstractControl, FormBuilder, FormGroup, FormControl, FormArray, AbstractControlOptions } from '@angular/forms';
-import { AuthConfig, OAuthService } from 'angular-oauth2-oidc';
+import { AuthConfig, OAuthStorage, OAuthService } from 'angular-oauth2-oidc';
 import { TranslateLoader, TranslationObject } from '@ngx-translate/core';
 import * as _delon_theme from '@delon/theme';
 import { AlainI18NService, ModalHelper, TitleService } from '@delon/theme';
@@ -290,13 +290,8 @@ declare const GEEX_SESSION_TERMINATED_COPY: InjectionToken<GeexSessionTerminated
 /**
  * Single bootstrap entry for app session.
  *
- * Linear flow:
- * 1. configure OAuth
- * 2. if OIDC callback code present → tryLogin (once)
- * 3. geex.init()
- * 4. bind Delon user / ACL / menus
- * 5. start session watch (once)
- *
+ * Confirm the deep-link tenant before exchanging a code. Initialize modules and UI
+ * even on failure so the user can choose a tenant and sign in manually.
  * Login pages must not call tryLogin/load for OIDC callbacks.
  * Password / WeChat token handoff uses initCodeFlow → IdP → this bootstrap again.
  */
@@ -305,6 +300,7 @@ declare class GeexStartupService {
     private readonly injector;
     private readonly geex;
     private readonly oAuthService;
+    private readonly login;
     private readonly aclService;
     private readonly settingsService;
     private readonly router;
@@ -339,7 +335,7 @@ declare class GeexStartupService {
      * Never throw EmptyError into bootstrap (that becomes the 500 page).
      */
     private resolveAuthUser;
-    private trySwitchTenant;
+    private confirmTenant;
     private ensureSessionWatch;
     static ɵfac: _angular_core.ɵɵFactoryDeclaration<GeexStartupService, never>;
     static ɵprov: _angular_core.ɵɵInjectableDeclaration<GeexStartupService>;
@@ -645,6 +641,18 @@ declare const GEEX_PROFILE_PATH: InjectionToken<string>;
 /** Header profile menu label override. */
 declare const GEEX_PROFILE_LABEL: InjectionToken<string>;
 
+declare class GeexAuthLogin {
+    private readonly oauth;
+    private readonly storage;
+    /** Choose the storage scope before the OAuth client creates its nonce and PKCE verifier. */
+    start(returnUrl: string, { token, remember }?: {
+        token?: string;
+        remember?: boolean;
+    }): void;
+    static ɵfac: _angular_core.ɵɵFactoryDeclaration<GeexAuthLogin, never>;
+    static ɵprov: _angular_core.ɵɵInjectableDeclaration<GeexAuthLogin>;
+}
+
 declare const cancelAuthenticationMutation: DocumentNode;
 declare class GeexAuthLogout {
     private readonly I18N;
@@ -661,6 +669,19 @@ declare class GeexAuthLogout {
     finishLogout(): Promise<void>;
     static ɵfac: _angular_core.ɵɵFactoryDeclaration<GeexAuthLogout, never>;
     static ɵprov: _angular_core.ɵɵInjectableDeclaration<GeexAuthLogout>;
+}
+
+/** Keep the PKCE verifier, callback state and tokens in the same storage across full-page redirects. */
+declare class GeexOAuthStorage implements OAuthStorage {
+    private readonly persistent;
+    private readonly tab;
+    constructor(persistent: OAuthStorage, tab: OAuthStorage);
+    get remember(): boolean;
+    set remember(value: boolean);
+    private get active();
+    getItem(key: string): string | null;
+    setItem(key: string, value: string): void;
+    removeItem(key: string): void;
 }
 
 /** Convert the exact user input once at the Identity / Authentication request boundary. */
@@ -1866,6 +1887,6 @@ declare function bindGeexGlobal(): void;
 
 declare const exports: Record<string, any>;
 
-export { BusinessComponentBase, DebuggerBlockerService, DetailPageLayoutComponent, EditLoadErrorComponent, EditPageLayoutComponent, ExtensionModule, GEEX_AFTER_LOGIN_NAVIGATE, GEEX_API_BASE_URL, GEEX_APOLLO_CACHE, GEEX_APOLLO_TYPE_POLICY_CONTRIBUTIONS, GEEX_APP_MENU_SETTING, GEEX_APP_NAME_SETTING, GEEX_APP_PERMISSION, GEEX_BLOCK_DEBUGGER, GEEX_CANCEL_AUTHENTICATION_DOCUMENT, GEEX_DEFAULT_HTTP_STATUS_MESSAGES, GEEX_DEFAULT_MENUS, GEEX_EXCEPTION_403_PROFILE_LABEL, GEEX_EXCEPTION_403_PROFILE_PATH, GEEX_EXCEPTION_500_PATH, GEEX_EXCEPTION_LOGIN_PATH, GEEX_HTTP_STATUS_MESSAGES, GEEX_I18N, GEEX_I18N_PACKS, GEEX_I18N_SERVICE, GEEX_LOCALIZATION_DATA_SETTING, GEEX_LOCALIZATION_LANGUAGE_SETTING, GEEX_LOGIN_PATH, GEEX_MENU_CONTRIBUTIONS, GEEX_MOBILE_PATH_SUFFIX, GEEX_MODULE_CONTRIBUTIONS, GEEX_PROFILE_LABEL, GEEX_PROFILE_PATH, GEEX_SESSION_TERMINATED_COPY, GEEX_STARTUP_OPTIONS, GEEX_SUPER_ADMIN_USER_ID, GEEX_TAB_DEFAULTS, Geex, GeexAuthLogout, GeexDataChanges, GeexEditConflict, GeexFieldTextDirective, GeexFilterBarComponent, GeexHttpInterceptor, GeexI18nService, GeexListSelection, GeexMutation, GeexPageHeaderComponent, GeexReuseTabService, GeexReuseTabStrategy, GeexRouter, GeexStartupService, GeexSubscriptionConnection, GeexTabMenuDirective, GeexTabPolicy, GeexTabService, GeexTabsDirective, GeexTranslateLoader, I18N, ListPageLayoutComponent, ListPageParams, ModalComponentBase, RoutedComponent, RoutedEditComponent, RoutedListComponent, SILENT_REQUEST, SilentApollo, TreeTableComponentBase, applyEnvironmentOverrides, assert, assertIsArray, assertIsDefined, assertIsNotArray, bindGeexGlobal, canLeaveGeexEdit, canLeaveGeexForms, cancelAuthenticationMutation, changedFields, computedAsync, configGeex, confirmDiscard, createGeexGraphqlErrorLink, createGeexHttpApolloOptions, createGeexInMemoryCache, createGeexSilentContextLink, createGeexUploadHttpLink, createGeexUriLink, createGeexWsApolloOptions, createUiModule, deepProxy, deepSignal, extract, geex, geexApolloDefaultOptions, geexDefaultTypePolicies, geexTabKey, geexTabPath, guardedSignal, injectGeexCanLeave, injectGeexListRefresh, isGeexConflict, isGeexSilentOperation, isRecord, isRouteActive, loadEnvironmentOverrides, loadXlsx, mergeGeexI18nPacks, passwordDigest, provideGeexApollo, provideGeexApolloTypePolicies, provideGeexCommon, provideGeexDelonBase, provideGeexExtensions, provideGeexHttp, provideGeexI18n, provideGeexMenus, provideGeexModuleContribution, provideGeexStartup, registerModalForm, requireListPage, exports as rison };
+export { BusinessComponentBase, DebuggerBlockerService, DetailPageLayoutComponent, EditLoadErrorComponent, EditPageLayoutComponent, ExtensionModule, GEEX_AFTER_LOGIN_NAVIGATE, GEEX_API_BASE_URL, GEEX_APOLLO_CACHE, GEEX_APOLLO_TYPE_POLICY_CONTRIBUTIONS, GEEX_APP_MENU_SETTING, GEEX_APP_NAME_SETTING, GEEX_APP_PERMISSION, GEEX_BLOCK_DEBUGGER, GEEX_CANCEL_AUTHENTICATION_DOCUMENT, GEEX_DEFAULT_HTTP_STATUS_MESSAGES, GEEX_DEFAULT_MENUS, GEEX_EXCEPTION_403_PROFILE_LABEL, GEEX_EXCEPTION_403_PROFILE_PATH, GEEX_EXCEPTION_500_PATH, GEEX_EXCEPTION_LOGIN_PATH, GEEX_HTTP_STATUS_MESSAGES, GEEX_I18N, GEEX_I18N_PACKS, GEEX_I18N_SERVICE, GEEX_LOCALIZATION_DATA_SETTING, GEEX_LOCALIZATION_LANGUAGE_SETTING, GEEX_LOGIN_PATH, GEEX_MENU_CONTRIBUTIONS, GEEX_MOBILE_PATH_SUFFIX, GEEX_MODULE_CONTRIBUTIONS, GEEX_PROFILE_LABEL, GEEX_PROFILE_PATH, GEEX_SESSION_TERMINATED_COPY, GEEX_STARTUP_OPTIONS, GEEX_SUPER_ADMIN_USER_ID, GEEX_TAB_DEFAULTS, Geex, GeexAuthLogin, GeexAuthLogout, GeexDataChanges, GeexEditConflict, GeexFieldTextDirective, GeexFilterBarComponent, GeexHttpInterceptor, GeexI18nService, GeexListSelection, GeexMutation, GeexOAuthStorage, GeexPageHeaderComponent, GeexReuseTabService, GeexReuseTabStrategy, GeexRouter, GeexStartupService, GeexSubscriptionConnection, GeexTabMenuDirective, GeexTabPolicy, GeexTabService, GeexTabsDirective, GeexTranslateLoader, I18N, ListPageLayoutComponent, ListPageParams, ModalComponentBase, RoutedComponent, RoutedEditComponent, RoutedListComponent, SILENT_REQUEST, SilentApollo, TreeTableComponentBase, applyEnvironmentOverrides, assert, assertIsArray, assertIsDefined, assertIsNotArray, bindGeexGlobal, canLeaveGeexEdit, canLeaveGeexForms, cancelAuthenticationMutation, changedFields, computedAsync, configGeex, confirmDiscard, createGeexGraphqlErrorLink, createGeexHttpApolloOptions, createGeexInMemoryCache, createGeexSilentContextLink, createGeexUploadHttpLink, createGeexUriLink, createGeexWsApolloOptions, createUiModule, deepProxy, deepSignal, extract, geex, geexApolloDefaultOptions, geexDefaultTypePolicies, geexTabKey, geexTabPath, guardedSignal, injectGeexCanLeave, injectGeexListRefresh, isGeexConflict, isGeexSilentOperation, isRecord, isRouteActive, loadEnvironmentOverrides, loadXlsx, mergeGeexI18nPacks, passwordDigest, provideGeexApollo, provideGeexApolloTypePolicies, provideGeexCommon, provideGeexDelonBase, provideGeexExtensions, provideGeexHttp, provideGeexI18n, provideGeexMenus, provideGeexModuleContribution, provideGeexStartup, registerModalForm, requireListPage, exports as rison };
 export type { DeepSignal, GeexApolloCacheOptions, GeexApolloLinkOptions, GeexApolloTypePolicyContribution, GeexAppPermission, GeexCloseTabOptions, GeexConflict, GeexDelonProvideOptions, GeexEnvironmentOverridesOptions, GeexExtensions, GeexFieldChange, GeexFieldText, GeexGraphqlErrorHandler, GeexHint, GeexHttpProvideOptions, GeexI18n, GeexI18nProvideOptions, GeexListPage, GeexMenuContribution, GeexMenuContributionContext, GeexMenuItem, GeexModule, GeexModuleContribution, GeexModuleContributionContext, GeexModuleMap, GeexModules, GeexOverrides, GeexReuseTabOptions, GeexSessionTerminatedCopy, GeexStartupI18nAdapter, GeexStartupOptions, GeexTabCached, GeexTabDefaults, GeexTabOptions, GeexTabReuse, GeexTypePolicies, GeexTypedFormGroup, IdentityClaims, LangObject, PropertyAccessType, ProvideGeexApolloOptions, RouteParams, RouteParamsMappings, SubscriptionConnectionState, UiModule, WritableDeepSignal };
 //# sourceMappingURL=index.d.ts.map

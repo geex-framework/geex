@@ -44,6 +44,22 @@ bootstrapApplication(AppComponent, {
 
 In 11.0, migrate `provideGeex` calls to `provideGeexCommon`. Register HTTP, localization, startup and Apollo once. Remove duplicate interceptors, translation aliases, startup initializers and local copies of list layouts. The host supplies business dictionaries, menus, the OAuth configuration for its client, routes and the generated permission type. Interceptors use the configured login path. The default Apollo link supports multipart uploads.
 
+## Starting an OAuth login in v11
+
+Register `provideGeexAuthentication()` and inject `GeexAuthLogin` from `@geexcode/geex-angular`. Replace calls to `storage.loginParameters(...)` and `oauth.initCodeFlow(...)` in custom login pages with a single call after authentication succeeds.
+
+```ts
+private readonly login = inject(GeexAuthLogin);
+
+signIn(returnUrl: string, token: string, remember: boolean): void {
+  this.login.start(returnUrl, { token, remember });
+}
+```
+
+Pass `{ token }` for a new registration. WeChat uses `establishSession({ token, returnUrl })` and delegates to the same entry. A new login defaults to persistent storage, including after an abandoned tab-only attempt. An automatic challenge for an existing valid session keeps that session’s storage scope. Pass `remember: false` to keep PKCE state and credentials in this tab and request `geex_tab_only=1` from the issuer. The `oauthStorage` option still supplies the persistent store. The storage adapter now lives in `@geexcode/geex-angular`.
+
+For `?__tenant=acme&_autoLogin=1`, startup verifies `acme` even if the cookie already names it. After success the return URL retains business parameters and the fragment. If the switch fails, the sign-in page offers a retry of the original link. Startup waits for a usable tenant before starting an automatic challenge.
+
 ## I18N
 
 宿主在启动时注册一次 `provideGeexI18n(i18nPacks)`. 模块在 `i18n/zh-CN.ts` 和 `i18n/en-US.ts` 中提供同名词条, 由 `module-registry.ts` 汇入宿主的 `"zh-cn"` 和 `"en-us"` 语言包. 宿主通过声明合并扩展 `GeexI18n`, 让编辑器能检查词条路径. `GeexI18nService.use(lang)` 负责切换语言.

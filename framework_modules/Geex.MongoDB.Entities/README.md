@@ -64,6 +64,10 @@ The [source generator](../Geex.Analyzer/src/SourceGenerator/QueryPropertyGenerat
 
 The [query provider](src/InnerQuery/QueryPropertyExpander.cs) resolves the concrete getter for interface queries. An existing BSON mapping takes precedence. Otherwise the provider substitutes the getter expression before translating to MongoDB. Stored field sorts can use ordinary sort keys. Calculated keys are evaluated over the matching documents before paging. Ordinary CLR reads still run the getter.
 
+Equality expressions treat a missing nullable or reference field like BSON `null`. For example, `bool Pending => FinishedAt == null` matches both representations. This also applies to a list of constants containing `null`. An empty string and a stored zero remain distinct from `null`.
+
+Division uses the C# result type. For `uint Units`, `Units / 2u` yields `2` when `Units` is `5`. A `uint?` operand propagates `null`. Choose a BSON representation that holds the full range of stored values. See the [missing-field and division tests](test/TestNullableArithmetic.cs).
+
 For a non-empty inventory query, `rows.Min(x => x.Remaining)` and `rows.Max(x => x.Remaining)` use the same projection as `rows.Select(x => x.Remaining).Min()` and `.Max()`. Both tracked and no-tracking queries accept a stored field or a translatable getter. Keep the selector on the query so it can run before materialization. The selector's result type determines the aggregate overload, including nullable and string results.
 
 An unsupported unmapped property or a recursive dependency fails the database query. Keep service calls, navigation reads and arbitrary methods out of database predicates. For a bounded GraphQL list, see [explicit PostFilter](../../docs/GraphQL列表筛选.md#显式使用-postfilter). See [query examples and regression tests](test/TestQueryProperties.cs).

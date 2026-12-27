@@ -14,7 +14,7 @@ description: 维护 Geex 框架或扩展的公共契约, 评估 .NET/GraphQL/Ang
 | .NET 源码或子模块 | 从宿主 `ProjectReference` 解析实际工程路径. 对子模块分别读父仓记录的提交和子仓 HEAD/工作区差异, 核对编译输入是否包含本次修改. |
 | NuGet | 从消费工程和版本管理文件查要求的版本, 对照本次还原的 `obj/project.assets.json` 中选定目标框架的包与资产. 涉及分析器时还要查编译器加载的 DLL. |
 | Angular 库 | 追踪导入名/路径别名/工作区依赖和锁文件, 再查实际解析的包目录/`exports`/类型和运行文件. 使用本地 `dist` 时确认来自当前候选构建. |
-| 已安装模板 | 从宿主 `.geex/modules.json` 找到实际安装路径, 对照 [模板源](../../frontend_libs/geex-module-schematics/files/extensions) 和宿主本地修改. 升级 npm 包后另查已复制的源文件. 用不同安装名和自定义路径复核 [add/sync/check](../../frontend_libs/geex-module-schematics/README.md#source-modules) 对原模板注册和依赖的判定. 覆盖无路由模板和登录专用入口. |
+| 已安装模板 | 从宿主 `.geex/modules.json` 找到实际安装路径, 对照 [模板源](../../frontend_libs/geex-module-schematics/files/extensions) 和宿主本地修改. 升级 npm 包后另查已复制的源文件. 用不同安装名和自定义路径复核 [add/sync/check](../../frontend_libs/geex-module-schematics/README.md#source-modules) 对原模板注册和依赖的判定. 覆盖无路由模板和登录专用入口. 对已有锁文件的缺包场景, 按提示同步/更新锁/复检, 再验证冻结安装. |
 
 ## 确定需要一起验证的契约
 

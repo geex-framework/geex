@@ -12,20 +12,17 @@ export class GeexOAuthStorage implements OAuthStorage {
     this.tab = tab;
   }
 
-  loginParameters(remember: boolean, accessToken?: string): Record<string, string> {
-    const params: Record<string, string> = {};
-    if (accessToken) params["access_token"] = accessToken;
-    if (remember) {
-      this.tab.removeItem(tabOnly);
-    } else {
-      this.tab.setItem(tabOnly, "1");
-      params["geex_tab_only"] = "1";
-    }
-    return params;
+  get remember(): boolean {
+    return !this.tab.getItem(tabOnly);
+  }
+
+  set remember(value: boolean) {
+    if (value) this.tab.removeItem(tabOnly);
+    else this.tab.setItem(tabOnly, "1");
   }
 
   private get active(): OAuthStorage {
-    return this.tab.getItem(tabOnly) ? this.tab : this.persistent;
+    return this.remember ? this.persistent : this.tab;
   }
 
   getItem(key: string): string | null {

@@ -13,8 +13,8 @@ function startup(href, redirectUri = "https://admin.example/auth/login") {
     compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS, experimentalDecorators: true },
   });
   const exports = {};
-  const location = { href };
-  const history = { replaceState: (_, __, next) => { location.href = String(next); } };
+  const location = { href, replace: next => { location.href = new URL(next, location.href).href; } };
+  const history = { replaceState: (_, __, next) => location.replace(next) };
   const items = new Map();
   const sessionStorage = {
     getItem: key => items.get(key) ?? null,
@@ -25,16 +25,16 @@ function startup(href, redirectUri = "https://admin.example/auth/login") {
   const calls = [];
   const service = Object.assign(Object.create(exports.GeexStartupService.prototype), {
     loginPath: "/auth/login",
+    login: { start: target => calls.push(target) },
     oAuthService: {
       hasValidAccessToken: () => false,
       nonceStateSeparator: ";",
       redirectUri, tokenEndpoint: "https://api.example/idsvr/token",
       loadDiscoveryDocument: async () => calls.push("discovery"),
       tryLogin: async () => calls.push("exchange"),
-      initCodeFlow: target => calls.push(target),
     },
   });
-  return { service, calls, location };
+  return { service, calls, location, sessionStorage };
 }
 
 it("binds the active menu on sign-in and restores built-in entries for empty or unusable legacy settings", async () => {
@@ -79,17 +79,26 @@ describe("Authorization code routing", () => {
     }
   });
 
-  it("initializes application modules and binds the session before starting automatic login", async () => {
-    const { service, calls, location } = startup("https://admin.example/inventory?_autoLogin=1&code=SP123#details");
+function boot(href, multiTenant, cookie = "prior") {
+  const app = startup(href);
+  const { service, calls, location } = app;
     Object.assign(service, {
       debuggerBlocker: { init() {} },
       options: { oauth: { getConfig: () => ({}) } },
-      trySwitchTenant: async () => {},
+    injector: { get: () => ({ get: () => cookie }) },
+    modalService: { warning: options => { app.warning = options; } },
+    I18N: { Geex: {} },
+    router: { navigateByUrl: url => location.replace(url) },
       ensureSessionWatch() {},
-      geex: { init: async () => calls.push("init") },
+    geex: { multiTenant, init: async () => calls.push("init") },
       bindUiSession: async () => calls.push("bind"),
     });
     service.oAuthService.configure = () => {};
+  return app;
+}
+
+it("initializes application modules and binds the session before starting automatic login", async () => {
+  const { service, calls, location } = boot("https://admin.example/inventory?_autoLogin=1&code=SP123#details");
     await service.load();
     await service.load();
     assert.equal(location.href, "https://admin.example/inventory?code=SP123#details");
@@ -97,7 +106,49 @@ describe("Authorization code routing", () => {
     assert.deepEqual(calls, ["init", "bind", "/inventory?code=SP123#details"]);
   });
 
-  it("keeps the tab's original route for manual login after a matching automatic challenge", async () => {
+for (const status of ["invalid", "disabled", "unavailable", "superseded"]) {
+  it(`skips authorization when the deep-link switch returns ${status}`, async () => {
+    const href = "https://admin.example/inventory?__tenant=target&_autoLogin=1&code=SP123#details";
+    const app = boot(href, { switchTenant: async () => status, ready: () => true });
+    await app.service.load();
+    assert.deepEqual(app.calls, ["init", "bind"]);
+    assert.equal(app.sessionStorage.getItem("geex.authentication.autoLoginTarget"), null);
+    if (status === "superseded") {
+      assert.equal(app.warning, undefined);
+    } else {
+      assert.equal(new URL(app.location.href).pathname, "/auth/login");
+      app.warning.nzOnOk();
+      assert.equal(app.location.href, href);
+    }
+  });
+}
+
+it("revalidates a tenant matching the cookie and refuses automatic login for an unusable saved tenant", async () => {
+  const app = boot("https://admin.example/todo?__tenant=prior&_autoLogin=1", {
+    switchTenant: async () => "disabled", ready: () => false,
+  });
+  await app.service.load();
+  assert.ok(app.warning);
+  assert.deepEqual(app.calls, ["init", "bind"]);
+  const saved = boot("https://admin.example/todo?_autoLogin=1", { ready: () => false });
+  await saved.service.load();
+  assert.deepEqual(saved.calls, ["init", "bind"]);
+});
+
+it("strips only applied tenant and auto-login controls before starting the challenge", async () => {
+  for (const code of ["", "prior", "target"]) {
+    const checked = [];
+    const app = boot(`https://admin.example/todo?__tenant=${code}&_autoLogin=1&code=SP123#details`, {
+      switchTenant: async value => { checked.push(value); return "applied"; }, ready: () => true,
+    });
+    await app.service.load();
+    assert.deepEqual(checked, [code]);
+    assert.deepEqual(app.calls, ["init", "bind", "/todo?code=SP123#details"]);
+    assert.equal(app.location.href, "https://admin.example/todo?code=SP123#details");
+  }
+});
+
+it("keeps the tab's original route for manual login after a matching automatic challenge", async () => {
     const target = "/inventory?code=SP123&state=active#details";
     const { service, location } = startup("https://admin.example" + target.replace("#", "&_autoLogin=1#"));
     await service.tryAutoOAuthLogin();

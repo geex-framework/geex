@@ -1524,7 +1524,7 @@ function checkPasswordCaptcha(root, host, link = false) {
         DestroyRef: { onDestroy() {} }, takeUntilDestroyed: () => rx.identity, timer: due => rx.timer(due, scheduler),
         environment: { auth: {} }, LoginProviderEnum: { Geex: "Geex" },
         ActivatedRoute: { snapshot: { queryParamMap: new URLSearchParams("userLoginLinkToken=ticket") } },
-        OAuthService: { hasValidAccessToken: () => false, initCodeFlow() {} }, GeexOAuthStorage: { loginParameters() {} },
+        OAuthService: { hasValidAccessToken: () => false }, GeexAuthLogin: { start() {} },
         Apollo: { query: options => { queries.push(options); return response; } }, passwordLoginCaptchaRequired: operation,
         passwordDigest: value => value, rison: { decode_query_param: value => value },
         geex: {
@@ -3810,6 +3810,24 @@ function checkAdminPages(root, platform = false) {
     assert.deepEqual(calls, ["preview", "save"]);
   });
 
+  test(prefix + " registration starts a new login with its issued token and original return URL", async () => {
+    const fixture = editorFixture();
+    const { UserRegisterComponent } = loadEditor(file("authentication/pages/register.page.ts", "auth/pages/register.page.ts"), {
+      ...fixture, ViewEncapsulation: {}, passwordDigest: value => value,
+    });
+    const target = "/orders/17?view=history#details";
+    const logins = [];
+    const page = Object.assign(Object.create(UserRegisterComponent.prototype), {
+      form: { controls: {}, getRawValue: () => ({ phoneNumber: "123", password: "pw" }) },
+      sms: { pending: () => false, key: () => "verified" }, submitting: fixture.signal(false),
+      mutation: { run: async () => ({ register: { token: "issued" } }) }, destroyRef: { destroyed: false },
+      route: { snapshot: { queryParamMap: new URLSearchParams({ redirect_uri: target }) } },
+      login: { start: (url, options) => logins.push([url, { ...options }]) },
+    });
+    await page.submit();
+    assert.deepEqual(logins, [[target, { token: "issued" }]]);
+  });
+
   if (!platform) test("WeChat login restores a deep link for linked, existing and newly registered accounts", async () => {
     const fixture = editorFixture();
     const pending = new Map();
@@ -4800,6 +4818,23 @@ test("Unread messages recover on the next notification after the first query fai
   assert.deepEqual(ids(), ["new"]);
 });
 
+test("WeChat web and mini program sessions both start a fresh login with the issued token", async () => {
+  const GeexAuthLogin = Symbol("GeexAuthLogin"), Apollo = Symbol("Apollo");
+  const { of, firstValueFrom } = createRequire(path.join(libs, "geex-angular/package.json"))("rxjs");
+  const { createAuthenticationWechatModule } = loadEditor(
+    path.join(libs, "geex-extensions-authentication-wechat/src/authentication-wechat.module.ts"),
+    { GeexAuthLogin, Apollo, firstValueFrom },
+  );
+  const logins = [];
+  const login = { start: (url, options) => logins.push([url, { ...options }]) };
+  const apollo = { mutate: () => of({ data: { resolveLogin: { isLinked: true, session: { token: "mini" } } } }) };
+  const services = new Map([[GeexAuthLogin, login], [Apollo, apollo]]);
+  const wechat = createAuthenticationWechatModule(services, {});
+  wechat.establishSession({ token: "web", returnUrl: "/orders/7" });
+  await wechat.loginWithMiniProgramCode("code", "/profile?tab=account");
+  assert.deepEqual(logins, [["/orders/7", { token: "web" }], ["/profile?tab=account", { token: "mini" }]]);
+});
+
 test("tenant switching preserves the old choice on unavailable or invalid results and retries only the latest decision", async () => {
   const angular = createRequire(path.join(libs, "geex-angular/package.json"));
   const { signal } = angular("@angular/core");
@@ -4828,9 +4863,12 @@ test("tenant switching preserves the old choice on unavailable or invalid result
   online = true;
   await module.init(true);
   assert.equal(module.current().code, "old");
+  assert.equal(await module.switchTenant("old"), "applied");
+  assert.deepEqual(writes, []);
   assert.equal(await module.switchTenant("bad"), "invalid");
   assert.equal(await module.switchTenant("off"), "disabled");
   online = false;
+  assert.equal(await module.switchTenant("old"), "unavailable");
   assert.equal(await module.switchTenant("new"), "unavailable");
   assert.equal(module.current().code, "old");
   assert.deepEqual(writes, []);

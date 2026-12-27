@@ -28,7 +28,7 @@ description: 维护 Geex.Analyzer 的 Roslyn 诊断/CodeFix/增量源生成器, 
 | --- | --- |
 | [IUnitOfWorkCreateMethodGenerator](../../framework_modules/Geex.Analyzer/src/SourceGenerator/IUnitOfWorkCreateMethodGenerator.cs) | 对照 Entity 继承链/公开实例构造函数/末参 `IUnitOfWork` 与生成的 `Create` 重载. 变更类型收集时覆盖 partial 和不同命名空间下的同名类型, 检查缺失或重复生成. |
 | [EnumerationConstantsGenerator](../../framework_modules/Geex.Analyzer/src/SourceGenerator/EnumerationConstantsGenerator.cs) | 对照 Enumeration 派生类型/返回自身类型的公开静态属性/可提取的值和生成的 `Enumerations` 常量. 变更提取逻辑时验证字面量/常量引用与不符合条件的成员. |
-| [QueryPropertyGenerator](../../framework_modules/Geex.Analyzer/src/SourceGenerator/QueryPropertyGenerator.cs) | 从[共用翻译分析](../../framework_modules/Geex.Analyzer/src/QueryPropertyTranslation.cs)追到 `Geex.QueryProperties.g.cs`. 对照[生成测试](../../framework_modules/Geex.Analyzer.Tests/QueryPropertyGeneratorTests.cs)验证生成内容和编译, 再核对 GEEX012 对间接依赖/循环/BSON 映射的判断. 当新增标量运算时, 在[真实数据库](../../framework_modules/Geex.MongoDB.Entities/test/TestQueryScalarArithmetic.cs)对照可空日期/偏移日期/TimeSpan 单位和浮点常量. 对不支持的转换或时长运算, 同时断言不生成表达式和查询使用处出现 Warning. |
+| [QueryPropertyGenerator](../../framework_modules/Geex.Analyzer/src/SourceGenerator/QueryPropertyGenerator.cs) | 从[共用翻译分析](../../framework_modules/Geex.Analyzer/src/QueryPropertyTranslation.cs)追到 `Geex.QueryProperties.g.cs`. 对照[生成测试](../../framework_modules/Geex.Analyzer.Tests/QueryPropertyGeneratorTests.cs)验证生成内容和编译, 再核对 GEEX012 对间接依赖/循环/BSON 映射的判断. 当新增标量运算时, 在[真实数据库](../../framework_modules/Geex.MongoDB.Entities/test/TestQueryScalarArithmetic.cs)对照可空日期/偏移日期/TimeSpan 单位和浮点常量. 用[可空运算测试](../../framework_modules/Geex.MongoDB.Entities/test/TestNullableArithmetic.cs)区分缺失字段与显式空值, 并对照 `uint` 和 `uint?` 整除的 getter 结果. 对不支持的转换或时长运算, 同时断言不生成表达式和查询使用处出现 Warning. |
 
 ## 执行与交付
 

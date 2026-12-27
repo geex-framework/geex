@@ -37,6 +37,8 @@ var expired = discovery.Query<Payment>().Where(x => x.IsOpen && x.ExpireAt <= no
 
 [消息列表](../framework_modules/Geex.Extensions.Messaging/src/Gql/MessageQuery.cs)的 `Time => CreatedOn` 也按普通字段声明. 当属性已有 BSON 映射时, 数据库查询应优先读取存储字段. 在实体项目引用同版 `Geex.Analyzer` 并重新编译后, [Geex ORM](../framework_modules/Geex.MongoDB.Entities/README.md#computed-properties) 会展开支持的 getter. 查询翻译失败时会返回错误. 需要允许客户端按可翻译属性排序时, 在 `UseSorting<T>` 中单独使用 `Field` 声明.
 
+例如 `bool Pending => FinishedAt == null` 中的 `FinishedAt` 是可空日期. 当旧文档缺少该字段或值为 BSON `null` 时, 按 `Pending` 筛选应同时命中这两类记录. `uint` 和 `uint?` 的整除保留 C# 的截断语义. 均使用 `Field`, [查询回归](../framework_modules/Geex.MongoDB.Entities/test/TestNullableArithmetic.cs)覆盖查询和计数.
+
 ## 处理 GEEX012
 
 当筛选或排序 `Field` 直接引用无法展开的计算属性时, `Geex.Analyzer` 在使用处给出 Warning. 提示包含出错的属性链和原因. 例如 `fields.Field(flow => flow.CanEditForm)` 依赖当前用户. 确认候选集有界且属性可在本地求值后, 可选择 `PostFilterField` 修复. 修复器保留 `.Name(...)` 等链式配置, 并在需要时导入 `HotChocolate.Types`.

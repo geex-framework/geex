@@ -1,8 +1,7 @@
 import { Component, inject, OnInit, signal, ViewEncapsulation } from "@angular/core";
 import { FormBuilder, Validators } from "@angular/forms";
 import { ActivatedRoute, Router } from "@angular/router";
-import { geex, GEEX_I18N, GEEX_PROFILE_PATH, GeexMutation, passwordDigest } from "@geexcode/geex-angular";
-import { GeexOAuthStorage } from "@geexcode/geex-extensions-authentication";
+import { geex, GEEX_I18N, GEEX_PROFILE_PATH, GeexAuthLogin, GeexMutation, passwordDigest } from "@geexcode/geex-angular";
 import { PasswordLoginCaptcha } from "@geexcode/geex-extensions-captcha";
 import { OAuthErrorEvent, OAuthService } from "angular-oauth2-oidc";
 import { NzMessageService } from "ng-zorro-antd/message";
@@ -35,7 +34,7 @@ export class UserLoginComponent implements OnInit {
   private readonly route = inject(ActivatedRoute);
   private readonly profilePath = inject(GEEX_PROFILE_PATH);
   private readonly oauthService = inject(OAuthService);
-  private readonly oauthStorage = inject(GeexOAuthStorage);
+  private readonly login = inject(GeexAuthLogin);
   error = "";
 
   readonly form = inject(FormBuilder).nonNullable.group({
@@ -243,7 +242,7 @@ export class UserLoginComponent implements OnInit {
         this.imageCaptcha.reload();
         return;
       }
-      this.oauthService.initCodeFlow(this.returnUrl, this.oauthStorage.loginParameters(remember, result.authenticate.token));
+      this.login.start(this.returnUrl, { token: result.authenticate.token, remember });
     } finally {
       this.submitting.set(false);
     }

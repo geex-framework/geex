@@ -72,10 +72,15 @@ namespace MongoDB.Entities.InnerQuery
         private static BsonDocument DurationMilliseconds(BsonValue ticks) =>
             new("$divide", new BsonArray { ticks, TimeSpan.TicksPerMillisecond });
 
+        private static bool CanBeNull(Expression operand) => operand is ConstantExpression constant
+            ? constant.Value == null
+            : !operand.Type.IsValueType || Nullable.GetUnderlyingType(operand.Type) != null;
+
+        private static BsonDocument OrNull(BsonValue value) => new("$ifNull", new BsonArray { value, BsonNull.Value });
+
         private static BsonDocument LiftedComparison(string op, BsonValue left, BsonValue right)
         {
             // BSON orders null before numbers. CLR relational operators return false if either operand is null.
-            static BsonDocument OrNull(BsonValue value) => new("$ifNull", new BsonArray { value, BsonNull.Value });
             return new BsonDocument("$let", new BsonDocument
             {
                 { "vars", new BsonDocument { { "lhs", OrNull(left) }, { "rhs", OrNull(right) } } },
@@ -1179,6 +1184,13 @@ namespace MongoDB.Entities.InnerQuery
 
                 string mongoOperator = NodeToMongoBinaryOperatorDict[expression.NodeType];
 
+                // Aggregation distinguishes missing from null. A non-null constant can still use the bare field.
+                if (equality && CanBeNull(left) && CanBeNull(right))
+                {
+                    if (left is not ConstantExpression) leftValue = OrNull(leftValue);
+                    if (right is not ConstantExpression) rightValue = OrNull(rightValue);
+                }
+
                 if (binExp.IsLifted && !binExp.IsLiftedToNull &&
                     binExp.NodeType is ExpressionType.LessThan or ExpressionType.LessThanOrEqual
                         or ExpressionType.GreaterThan or ExpressionType.GreaterThanOrEqual)
@@ -1223,21 +1235,18 @@ namespace MongoDB.Entities.InnerQuery
                         leftValue = DurationMilliseconds(leftValue);
                 }
 
-                // Integer operands otherwise go through double and can round before truncation.
-                if (binExp.NodeType == ExpressionType.Divide && UnderlyingType(binExp.Type) == typeof(long))
+                if (binExp.NodeType == ExpressionType.Divide)
                 {
-                    var dividend = new BsonDocument("$toDecimal", leftValue);
-                    return new BsonDocument("$toLong", new BsonDocument("$divide", new BsonArray { dividend, rightValue }));
+                    var result = UnderlyingType(binExp.Type);
+                    // A double can round a 64-bit dividend before truncation.
+                    if (result == typeof(long)) leftValue = new BsonDocument("$toDecimal", leftValue);
+                    var quotient = new BsonDocument("$divide", new BsonArray { leftValue, rightValue });
+                    if (result == typeof(long)) return new BsonDocument("$toLong", quotient);
+                    if (result == typeof(int) || result == typeof(uint)) return new BsonDocument("$trunc", quotient);
+                    return quotient;
                 }
 
-                var array = new BsonArray([leftValue, rightValue]);
-                var expressionDoc = new BsonDocument(mongoOperator, array);
-
-                // Support integer division
-                if (expression.NodeType == ExpressionType.Divide && UnderlyingType(expression.Type) == typeof(int))
-                    expressionDoc = new BsonDocument("$trunc", expressionDoc);
-
-                return expressionDoc;
+                return new BsonDocument(mongoOperator, new BsonArray { leftValue, rightValue });
             }
 
             if (expression is UnaryExpression { NodeType: ExpressionType.Negate } negate)
@@ -1433,6 +1442,9 @@ namespace MongoDB.Entities.InnerQuery
                     // Case 2: new[] { 1,2,3}.Contains(c.SomeProperty)
                     searchValue = BuildComparisonOperand(right, left);
                     arrayToSearch = BuildComparisonOperand(left, right);
+                    if (CanBeNull(right) && arrayToSearch is BsonDocument array &&
+                        array.TryGetValue("$literal", out var literal) && literal is BsonArray values && values.Contains(BsonNull.Value))
+                        searchValue = OrNull(searchValue);
 
                     return new BsonDocument("$in", new BsonArray([searchValue, arrayToSearch]));
                 }

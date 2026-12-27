@@ -56,7 +56,7 @@ export function checkModules({ admin, manifest, root = path.resolve(admin, "../.
     return;
   }
   const source = fs.readFileSync(file, "utf8");
-  const missing = new Set();
+  const missing = new Map();
   for (const [name, entry] of Object.entries(modules)) {
     let error;
     if (!isInstalledTemplate(entry?.template)) error = "Check template in .geex/modules.json";
@@ -64,7 +64,9 @@ export function checkModules({ admin, manifest, root = path.resolve(admin, "../.
       error = "Check source path in .geex/modules.json";
     } else {
       const definition = moduleDefinition(name, entry.template, fs.existsSync(path.join(admin, entry.path, name + ".routes.ts")));
-      for (const dependency of missingDependencies(manifest, definition)) missing.add(dependency);
+      for (const dependency of missingDependencies(manifest, definition)) {
+        if (!missing.has(dependency)) missing.set(dependency, name);
+      }
       error = missingRegistration(source, name, entry.path, definition);
       if (!error && definition.routesFile && !fs.existsSync(path.join(admin, entry.path, definition.routesFile))) {
         error = "Missing route source " + entry.path + "/" + definition.routesFile;
@@ -72,5 +74,10 @@ export function checkModules({ admin, manifest, root = path.resolve(admin, "../.
     }
     record("module." + name, !error, error ?? entry.path);
   }
-  for (const dependency of missing) record("package." + dependency, false, "Missing " + dependency + " in package.json. Run geex sync and geex init.");
+  for (const [dependency, name] of missing) {
+    record("package." + dependency, false,
+      `Missing ${dependency} in package.json. Run pnpm exec geex sync ${name} in client/admin/ClientApp, ` +
+      "then pnpm install --no-frozen-lockfile at the workspace root. Review package.json and pnpm-lock.yaml, " +
+      "then rerun pnpm exec geex check in client/admin/ClientApp.");
+  }
 }

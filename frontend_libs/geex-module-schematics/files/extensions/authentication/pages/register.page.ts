@@ -2,10 +2,9 @@ import { Component, DestroyRef, inject, signal, ViewEncapsulation } from "@angul
 import { takeUntilDestroyed } from "@angular/core/rxjs-interop";
 import { type AbstractControl, FormBuilder, Validators } from "@angular/forms";
 import { ActivatedRoute } from "@angular/router";
-import { OAuthService } from "angular-oauth2-oidc";
 import { NzMessageService } from "ng-zorro-antd/message";
 
-import { geex, GEEX_I18N, GeexMutation, passwordDigest } from "@geexcode/geex-angular";
+import { geex, GEEX_I18N, GeexAuthLogin, GeexMutation, passwordDigest } from "@geexcode/geex-angular";
 import { CaptchaPurpose, SmsCaptcha } from "@geexcode/geex-extensions-captcha";
 import { TenantSelectionComponent } from "../shared/tenant-selection.component";
 import { SharedModule } from "@/shared/shared.module";
@@ -24,7 +23,7 @@ export class UserRegisterComponent {
   readonly tenant = geex?.multiTenant;
   readonly mutation = new GeexMutation();
   readonly submitting = signal(false);
-  private readonly oauth = inject(OAuthService);
+  private readonly login = inject(GeexAuthLogin);
   private readonly route = inject(ActivatedRoute);
   private readonly message = inject(NzMessageService);
   private readonly destroyRef = inject(DestroyRef);
@@ -102,7 +101,7 @@ export class UserRegisterComponent {
       );
       if (result && !this.destroyRef.destroyed) {
         const redirect = this.route.snapshot.queryParamMap.get("redirect_uri") ?? "/";
-        this.oauth.initCodeFlow(redirect, { access_token: result.register.token });
+        this.login.start(redirect, { token: result.register.token });
       }
     } finally {
       this.submitting.set(false);

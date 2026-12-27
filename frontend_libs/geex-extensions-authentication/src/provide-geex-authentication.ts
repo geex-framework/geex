@@ -5,11 +5,10 @@ import {
   importProvidersFrom,
   makeEnvironmentProviders,
 } from "@angular/core";
-import { GEEX_LOGIN_PATH, provideGeexModuleContribution } from "@geexcode/geex-angular";
+import { GEEX_LOGIN_PATH, GeexOAuthStorage, provideGeexModuleContribution } from "@geexcode/geex-angular";
 import { OAuthModule, OAuthStorage } from "angular-oauth2-oidc";
 import { createAuthenticationModule } from "./authentication.module";
 import type { AuthenticationModule } from "./authentication.types";
-import { GeexOAuthStorage } from "./geex-oauth-storage";
 
 export interface GeexAuthenticationOptions {
   readonly createAuthenticationModule?: (injector: Injector) => AuthenticationModule;

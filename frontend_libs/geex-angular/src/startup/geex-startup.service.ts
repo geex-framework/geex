@@ -6,8 +6,8 @@ import { filter, firstValueFrom, interval, map, takeUntil, timer } from "rxjs";
 
 import { ACLService } from "@delon/acl";
 import { Menu, MenuService, SettingsService } from "@delon/theme";
-import { CookieService } from "@delon/util";
 
+import { GeexAuthLogin } from "../auth/login";
 import { DebuggerBlockerService } from "../debugger-blocker.service";
 import { Geex } from "../geex";
 import { GEEX_AFTER_LOGIN_NAVIGATE, GEEX_LOGIN_PATH } from "../http/tokens";
@@ -31,13 +31,8 @@ function hasValidMenuShape(item: unknown): boolean {
 /**
  * Single bootstrap entry for app session.
  *
- * Linear flow:
- * 1. configure OAuth
- * 2. if OIDC callback code present → tryLogin (once)
- * 3. geex.init()
- * 4. bind Delon user / ACL / menus
- * 5. start session watch (once)
- *
+ * Confirm the deep-link tenant before exchanging a code. Initialize modules and UI
+ * even on failure so the user can choose a tenant and sign in manually.
  * Login pages must not call tryLogin/load for OIDC callbacks.
  * Password / WeChat token handoff uses initCodeFlow → IdP → this bootstrap again.
  */
@@ -47,6 +42,7 @@ export class GeexStartupService {
   private readonly injector = inject(Injector);
   private readonly geex = inject(Geex);
   private readonly oAuthService = inject(OAuthService);
+  private readonly login = inject(GeexAuthLogin);
   private readonly aclService = inject(ACLService);
   private readonly settingsService = inject(SettingsService);
   private readonly router = inject(Router);
@@ -83,13 +79,15 @@ export class GeexStartupService {
     try {
       this.debuggerBlocker.init();
       this.oAuthService.configure(this.options.oauth.getConfig());
-      await this.trySwitchTenant();
-      await this.tryOidcCodeCallback();
+      const tenantConfirmed = await this.confirmTenant();
+      if (tenantConfirmed) await this.tryOidcCodeCallback();
       this.ensureSessionWatch();
       await this.geex.init();
       await this.bindUiSession();
       // initCodeFlow schedules navigation asynchronously. Guards can run before the browser leaves.
-      await this.tryAutoOAuthLogin();
+      if (tenantConfirmed && (!this.geex.multiTenant || this.geex.multiTenant.ready())) {
+        await this.tryAutoOAuthLogin();
+      }
       this.bootstrapped = true;
     } catch (error) {
       await this.router.navigateByUrl(this.exception500Url);
@@ -248,7 +246,7 @@ export class GeexStartupService {
     const target = url.pathname + url.search + url.hash;
     history.replaceState(history.state, "", url.href);
     sessionStorage.setItem(autoLoginTarget, target);
-    this.oAuthService.initCodeFlow(target);
+    this.login.start(target);
   }
 
   private findMenuByLink(menus: Menu[], link: string): Menu | undefined {
@@ -323,29 +321,29 @@ export class GeexStartupService {
     );
   }
 
-  private async trySwitchTenant(): Promise<void> {
+  private async confirmTenant(): Promise<boolean> {
     const url = new URL(location.href);
     const targetTenantCode = url.searchParams.get("__tenant");
-    url.searchParams.delete("__tenant");
-    if (targetTenantCode === null) {
-      return;
+    if (targetTenantCode === null) return true;
+
+    const result = await this.geex.multiTenant?.switchTenant(targetTenantCode);
+    if (result === "applied") {
+      url.searchParams.delete("__tenant");
+      history.replaceState(history.state, "", url.href);
+      return true;
     }
-    const currentTenantCode = this.injector.get(CookieService).get("__tenant") || "";
-    if (targetTenantCode == currentTenantCode) {
-      await this.router.navigateByUrl(url.pathname + url.search + url.hash);
-      return;
-    }
-    const result = await this.geex.multiTenant.switchTenant(targetTenantCode);
-    if (result !== "applied") {
-      if (result !== "superseded") this.modalService.warning({
-        nzTitle: this.I18N.Geex.tenantCheckFailed,
-        nzOkText: this.I18N.Geex.refresh,
-        nzOnOk: () => location.reload(),
-        nzCancelText: this.I18N.Geex.cancel,
-      });
-      return;
-    }
-    await this.router.navigateByUrl(url.pathname + url.search + url.hash);
+    if (result === "superseded") return false;
+
+    // Do not open the requested business page in the previous tenant. Retry the
+    // original address even if a guard has since redirected to the sign-in page.
+    if (url.searchParams.get("_autoLogin")) history.replaceState(history.state, "", this.loginPath);
+    this.modalService.warning({
+      nzTitle: this.I18N.Geex.tenantCheckFailed,
+      nzOkText: this.I18N.Geex.refresh,
+      nzOnOk: () => location.replace(url.href),
+      nzCancelText: this.I18N.Geex.cancel,
+    });
+    return false;
   }
 
   private ensureSessionWatch(): void {

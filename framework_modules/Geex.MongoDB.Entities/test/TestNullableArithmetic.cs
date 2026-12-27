@@ -1,11 +1,18 @@
 using System;
 using System.Linq;
+using System.Text.Json.Nodes;
 using System.Threading.Tasks;
+using Geex.Gql;
+using HotChocolate;
+using HotChocolate.Execution;
+using HotChocolate.Types;
+using HotChocolate.Types.Pagination;
+using Microsoft.Extensions.DependencyInjection;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
-using MongoDB.Bson;
 using MongoDB.Bson.Serialization.Attributes;
 using MongoDB.Driver;
 using Shouldly;
+using BsonType = MongoDB.Bson.BsonType;
 
 namespace MongoDB.Entities.Tests;
 
@@ -20,6 +27,18 @@ public class TestNullableArithmetic
         [BsonIgnoreIfNull]
         public long? Units { get; set; }
         public double? Estimate { get; set; }
+        [BsonIgnoreIfNull]
+        public DateTime? ClosedAt { get; set; }
+        public DateTime? ReviewedAt { get; set; }
+        [BsonIgnoreIfNull]
+        public string? Reference { get; set; }
+        public bool IsOpen => ClosedAt == null;
+        public bool ClosedBeforeReview => !IsOpen && ReviewedAt == null;
+        [BsonRepresentation(BsonType.Int64)]
+        public uint Quantity { get; set; }
+        public uint? Available { get; set; }
+        public uint Packs => Quantity / 2u;
+        public uint? AvailablePacks => Available / 2u;
         [BsonRepresentation(BsonType.String)]
         public int LegacyCode { get; set; } = 42;
         public int? Pairs => Stock / 2;
@@ -36,6 +55,94 @@ public class TestNullableArithmetic
         await collection.DeleteManyAsync(x => true);
         await collection.InsertManyAsync(new int?[] { 5, 4, -5, -4, null }.Select((stock, index) =>
             new StockRow { Key = index, Stock = stock, Units = stock, Estimate = stock / 2.0 }));
+    }
+
+    [TestMethod]
+    public async Task EqualityTreatsMissingFieldsAsNullInGettersAndPredicates()
+    {
+        var collection = DB.Collection<StockRow>();
+        var date = new DateTime(2026, 5, 6, 12, 0, 0, DateTimeKind.Utc);
+        await collection.UpdateOneAsync(x => x.Key == 1, Builders<StockRow>.Update.Set(x => x.ClosedAt, null));
+        await collection.UpdateManyAsync(x => x.Key >= 2, Builders<StockRow>.Update.Set(x => x.ClosedAt, date));
+        await collection.UpdateOneAsync(x => x.Key == 4, Builders<StockRow>.Update.Set(x => x.ReviewedAt, date));
+        (await collection.CountDocumentsAsync(Builders<StockRow>.Filter.Exists(x => x.ClosedAt, false))).ShouldBe(1);
+
+        using var db = new DbContext();
+        var rows = db.Query<StockRow>().AsNoTracking().OrderBy(x => x.Key);
+        rows.ToList().Where(x => x.IsOpen).Select(x => x.Key).ShouldBe([0, 1]);
+        rows.Where(x => x.IsOpen).Select(x => x.Key).ToList().ShouldBe([0, 1]);
+        rows.Where(x => null != x.ClosedAt).Select(x => x.Key).ToList().ShouldBe([2, 3, 4]);
+        rows.Where(x => x.ClosedBeforeReview).Select(x => x.Key).ToList().ShouldBe([2, 3]);
+        rows.Select(x => x.ClosedAt == x.ReviewedAt).ToList().ShouldBe([true, true, false, false, true]);
+        rows.Count(x => x.ClosedAt != x.ReviewedAt).ShouldBe(2);
+        DateTime?[] dates = [null];
+        rows.Where(x => dates.Contains(x.ClosedAt)).Select(x => x.Key).ToList().ShouldBe([0, 1]);
+    }
+
+    [TestMethod]
+    public async Task MissingStringComparedWithNullDoesNotMatchEmptyOrOrdinaryStrings()
+    {
+        var collection = DB.Collection<StockRow>();
+        await collection.UpdateOneAsync(x => x.Key == 1, Builders<StockRow>.Update.Set(x => x.Reference, null));
+        await collection.UpdateOneAsync(x => x.Key == 2, Builders<StockRow>.Update.Set(x => x.Reference, ""));
+        await collection.UpdateManyAsync(x => x.Key >= 3, Builders<StockRow>.Update.Set(x => x.Reference, "ready"));
+
+        using var db = new DbContext();
+        var rows = db.Query<StockRow>().AsNoTracking().OrderBy(x => x.Key);
+        rows.Where(x => x.Reference == null).Select(x => x.Key).ToList().ShouldBe([0, 1]);
+        rows.Where(x => x.Reference != null).Select(x => x.Key).ToList().ShouldBe([2, 3, 4]);
+        rows.Where(x => x.Reference != "ready").Select(x => x.Key).ToList().ShouldBe([0, 1, 2]);
+    }
+
+    [TestMethod]
+    public async Task GraphQlFiltersMissingDatesBeforeCountingAndPaging()
+    {
+        await DB.Collection<StockRow>().UpdateManyAsync(x => x.Key < 2,
+            Builders<StockRow>.Update.Set(x => x.ClosedAt, new DateTime(2026, 5, 6, 0, 0, 0, DateTimeKind.Utc)));
+        using var db = new DbContext();
+        var executor = await new ServiceCollection().AddGraphQLServer()
+            .AddFiltering<GeexFilterConvention>()
+            .AddType(new ObjectType<StockRow>(type =>
+            {
+                type.BindFieldsExplicitly();
+                type.Field(x => x.Key);
+            }))
+            .AddQueryType(type => type.Name("Query").Field("stock")
+                .UseOffsetPaging<ObjectType<StockRow>>(options: new PagingOptions { IncludeTotalCount = true })
+                .UseFiltering<StockRow>(fields =>
+                {
+                    fields.BindFieldsExplicitly();
+                    fields.Field(x => x.IsOpen);
+                })
+                .Resolve(_ => db.Query<StockRow>().AsNoTracking().OrderBy(x => x.Key)))
+            .BuildRequestExecutorAsync();
+        var response = JsonNode.Parse((await executor.ExecuteAsync("""
+            { stock(filter: { isOpen: { eq: true } }, skip: 1, take: 1) { totalCount items { key } } }
+            """)).ToJson())!;
+        response["errors"].ShouldBeNull(response.ToJsonString());
+        var page = response["data"]!["stock"]!;
+        page["totalCount"]!.GetValue<int>().ShouldBe(3);
+        page["items"]![0]!["key"]!.GetValue<int>().ShouldBe(3);
+    }
+
+    [TestMethod]
+    public async Task UnsignedDivisionPreservesTiesAndNullBeforePaging()
+    {
+        await DB.Collection<StockRow>().InsertManyAsync([
+            new StockRow { Key = 5, Quantity = 5, Available = 5 },
+            new StockRow { Key = 6, Quantity = 4, Available = 4 },
+            new StockRow { Key = 7, Quantity = 1, Available = null },
+            new StockRow { Key = 8, Quantity = uint.MaxValue, Available = 0 }
+        ]);
+
+        using var db = new DbContext();
+        var rows = db.Query<StockRow>().AsNoTracking().Where(x => x.Key >= 5);
+        rows.Count(x => x.Packs == 2u).ShouldBe(2);
+        rows.Count(x => x.AvailablePacks == 2u).ShouldBe(2);
+        rows.OrderBy(x => x.Packs).ThenBy(x => x.Key).Skip(1).Take(2).Select(x => x.Key)
+            .ToList().ShouldBe([5, 6]);
+        rows.OrderBy(x => x.Key).Select(x => x.Packs).ToList().ShouldBe([2u, 2u, 0u, 2_147_483_647u]);
+        rows.OrderBy(x => x.Key).Select(x => x.AvailablePacks).ToList().ShouldBe([2u, 2u, null, 0u]);
     }
 
     [TestMethod]
