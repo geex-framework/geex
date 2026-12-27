@@ -68,7 +68,7 @@ export interface PaymentsModule extends GeexModule<{
   closePayment(clientSn: string, revision: string): Promise<PaymentState | null>;
   revokePayment(clientSn: string, revision: string): Promise<PaymentState | null>;
   syncPayment(clientSn: string): Promise<PaymentItem | null>;
-  confirmPaymentReview(clientSn: string): Promise<PaymentState | null>;
+  confirmPaymentReview(clientSn: string, revision: string): Promise<PaymentState | null>;
   createPayment(input: CreatePaymentInput): Promise<CreatePaymentResult | null>;
   createPaymentRefund(input: CreatePaymentRefundInput): Promise<PaymentRefundItem | null>;
   syncPaymentRefund(refundRequestNo: string, expectedId: string): Promise<PaymentRefundItem | null>;

@@ -54,6 +54,7 @@ export type ConfirmMockWechatAuthorizationResult = {
 
 export type MockWechatProfile = {
   id: string;
+  revision: string;
   openId: string;
   unionId?: string | null;
   nickname: string;
@@ -69,6 +70,7 @@ export type MockWechatProfilesResult = {
 
 export type MockRule = {
   id: string;
+  revision: string;
   name: string;
   target: string;
   operation: string;
@@ -202,6 +204,7 @@ export const MOCK_WECHAT_PROFILES: DocumentNode<MockWechatProfilesResult, MockWe
   query mockWechatProfiles {
     mockWechatProfiles {
       id
+      revision
       openId
       unionId
       nickname
@@ -215,6 +218,7 @@ export const MOCK_RULES: DocumentNode<MockRulesResult, MockRulesVariables> = gql
   query mockRules {
     mockRules {
       id
+      revision
       name
       target
       operation

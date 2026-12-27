@@ -74,26 +74,25 @@ export class PaymentsListPage extends RoutedListComponent<Params, PaymentItem | 
         {
           text: this.I18N.Payments.sync,
           acl: this.AppPermission.Payments_admin_processPayments,
-          click: item => this.runPaymentAction("syncPayment", item),
+          click: item => this.syncPayment(item),
         },
         {
           text: this.I18N.Payments.verify,
           acl: this.AppPermission.Payments_mutation_confirmPaymentReview,
-          iif: item => item.status === "ReviewRequired",
-          pop: { title: this.I18N.Payments.confirmReview },
-          click: item => this.runPaymentAction("confirmPaymentReview", item),
+          iif: item => this.canReview(item),
+          click: item => this.confirmPaymentAction("confirmPaymentReview", item),
         },
         {
           text: this.I18N.Payments.close,
           acl: this.AppPermission.Payments_admin_processPayments,
           iif: item => this.canCancel(item),
-          click: item => this.cancelPayment("closePayment", item),
+          click: item => this.confirmPaymentAction("closePayment", item),
         },
         {
           text: this.I18N.Payments.revoke,
           acl: this.AppPermission.Payments_admin_processPayments,
           iif: item => this.canCancel(item),
-          click: item => this.cancelPayment("revokePayment", item),
+          click: item => this.confirmPaymentAction("revokePayment", item),
         },
       ],
     },
@@ -554,35 +553,39 @@ export class PaymentsListPage extends RoutedListComponent<Params, PaymentItem | 
     return item.managedByOrder === false && (item.status === "Pending" || item.status === "Paying") && typeof item.revision === "string";
   }
 
-  private async cancelPayment(action: "closePayment" | "revokePayment", item: PaymentItem): Promise<void> {
+  private canReview(item: PaymentItem): boolean {
+    return item.status === "ReviewRequired" && typeof item.revision === "string";
+  }
+
+  private async confirmPaymentAction(action: "closePayment" | "revokePayment" | "confirmPaymentReview", item: PaymentItem): Promise<void> {
     const scope = this.scope();
     const { id, clientSn, revision } = item;
-    const active = () => !this.lifetime.destroyed && this.scope() === scope && this.can(this.AppPermission.Payments_admin_processPayments);
-    if (!scope || !active() || !clientSn || !this.canCancel(item) || this.checkout() || this.attempts) return;
+    const review = action === "confirmPaymentReview";
+    const permission = review ? this.AppPermission.Payments_mutation_confirmPaymentReview : this.AppPermission.Payments_admin_processPayments;
+    const active = () => !this.lifetime.destroyed && this.scope() === scope && this.can(permission);
+    if (!scope || !active() || !clientSn || this.checkout() || this.attempts) return;
+    if (!(review ? this.canReview(item) : this.canCancel(item))) return;
     if (!this.data().some(row => row.id === id && row.clientSn === clientSn && row.revision === revision)) return;
     this.codeSession = undefined;
     const labels = this.I18N.Payments;
+    const title = { closePayment: labels.confirmClose, revokePayment: labels.confirmRevoke, confirmPaymentReview: labels.confirmReview }[action];
     await this.reviewedOperation([item], async ([target]) => {
       if (!active()) return false;
       this.clearNotice();
       const payment = await this.mutation.run(() => geex.payments[action](clientSn, target.revision),
         row => row.id === target.id && row.clientSn === clientSn);
       return !!payment && active();
-    }, { title: action === "closePayment" ? labels.confirmClose : labels.confirmRevoke, success: labels.actionSuccess });
+    }, { title, success: labels.actionSuccess });
   }
 
-  async runPaymentAction(action: "syncPayment" | "confirmPaymentReview", item: PaymentItem): Promise<void> {
+  async syncPayment(item: PaymentItem): Promise<void> {
     const { id, clientSn } = item;
-    const permission = action === "confirmPaymentReview"
-      ? this.AppPermission.Payments_mutation_confirmPaymentReview
-      : this.AppPermission.Payments_admin_processPayments;
-    if (!this.can(permission)) return;
+    if (!this.can(this.AppPermission.Payments_admin_processPayments)) return;
     if (!id || !clientSn) return;
     this.clearNotice();
-    const payment = await this.mutation.run(() => geex.payments[action](clientSn), row => row.id === id && row.clientSn === clientSn);
+    const payment = await this.mutation.run(() => geex.payments.syncPayment(clientSn), row => row.id === id && row.clientSn === clientSn);
     if (!payment) return;
-    if (action === "syncPayment") this.reportStatus(payment.status, false, "sync");
-    else this.noticeId = this.msgSrv.success(this.I18N.Payments.actionSuccess).messageId;
+    this.reportStatus(payment.status, false, "sync");
     await this.refresh();
   }
 

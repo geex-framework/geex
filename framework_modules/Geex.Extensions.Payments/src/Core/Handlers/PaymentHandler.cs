@@ -52,11 +52,16 @@ public class PaymentHandler :
         var (payment, provider) = await _attempts.Start(request, _options, ResolveProvider, cancellationToken);
         if (provider is not null)
             payment = await SubmitPayment(payment, provider, request.AuthCode, false, cancellationToken);
+        return TrackPayment(payment).Result();
+    }
+
+    private Payment TrackPayment(Payment payment)
+    {
         var resolved = ResolveReplay(payment);
-        if (!ReferenceEquals(resolved, payment)) return resolved.Result();
+        if (!ReferenceEquals(resolved, payment)) return resolved;
         var tracked = Uow.Attach(payment);
         if (ReferenceEquals(tracked, payment)) Uow.DbContext.UpdateDbDataCache(payment);
-        return tracked.Result();
+        return tracked;
     }
 
     private async Task<Payment> SubmitPayment(Payment observed, IPaymentProvider? prepared, string? authCode,
@@ -85,10 +90,15 @@ public class PaymentHandler :
     public Task<IPayment> Handle(RevokePaymentRequest request, CancellationToken cancellationToken)
         => Cancel(GetRequiredPayment(request.ClientSn), request.Revision, revoke: true, expired: false, cancellationToken);
 
+    private void RequireCommitted(Payment payment)
+    {
+        if (HasChanges(payment))
+            throw new BusinessException(GeexExceptionType.ValidationFailed, message: "支付单有未提交变更, 请先提交再操作.");
+    }
+
     private async Task<IPayment> Cancel(Payment observed, string revision, bool revoke, bool expired, CancellationToken token)
     {
-        if (HasChanges(observed))
-            throw new BusinessException(GeexExceptionType.ValidationFailed, message: "支付单有未提交变更, 请先提交再操作.");
+        RequireCommitted(observed);
         try
         {
             var payment = await _attempts.ClaimCancellation(observed, revision, revoke, expired, token);
@@ -153,8 +163,11 @@ public class PaymentHandler :
 
     public async Task<IPayment> Handle(ConfirmPaymentReviewRequest request, CancellationToken cancellationToken)
     {
-        var payment = GetRequiredPayment(request.ClientSn);
+        // 同一工作单元先前读到的待核实单可能已被回调补全交易号.
+        var payment = GetRequiredPayment(request.ClientSn, refresh: true);
         if (payment.ReviewConfirmedAt is not null) return payment;
+        payment.RequireRevision(request.Revision);
+        RequireCommitted(payment);
         if (payment.Status != PaymentStatusEnum.ReviewRequired)
             throw new BusinessException(GeexExceptionType.ValidationFailed, message: "支付单不处于待核实状态.");
         var query = await ResolveProvider(payment.Provider).QueryPaymentAsync(payment, cancellationToken);
@@ -259,9 +272,14 @@ public class PaymentHandler :
         return refund;
     }
 
-    private Payment GetRequiredPayment(string clientSn)
-        => Uow.Query<Payment>().FirstOrDefault(x => x.ClientSn == clientSn)
-           ?? throw new BusinessException(GeexExceptionType.NotFound, message: $"Payment '{clientSn}' not found.");
+    private Payment GetRequiredPayment(string clientSn, bool refresh = false)
+    {
+        var query = Uow.Query<Payment>();
+        if (refresh) query = query.AsNoTracking();
+        var payment = query.FirstOrDefault(x => x.ClientSn == clientSn)
+            ?? throw new BusinessException(GeexExceptionType.NotFound, message: $"Payment '{clientSn}' not found.");
+        return refresh ? TrackPayment(payment) : payment;
+    }
 
     private PaymentRefund? FindRefund(string refundRequestNo)
     {

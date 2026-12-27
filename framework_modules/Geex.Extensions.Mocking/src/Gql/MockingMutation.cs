@@ -46,16 +46,16 @@ public sealed class MockingMutation : MutationExtension<MockingMutation>
         return rule;
     }
 
-    public async Task<bool> DeleteMockRule(DeleteMockRuleRequest request)
+    public Task<bool> DeleteMockRule(RevisionTarget request)
     {
-        await FindRule(request.Id).DeleteAsync();
-        return true;
+        Actor.EnsureSuperAdmin();
+        return _uow.DeleteReviewedAsync<MockRule>([request]);
     }
 
     public MockRule SetMockRuleEnabled(SetMockRuleEnabledRequest request)
     {
         var rule = FindRule(request.Id);
-        rule.SetEnabled(request.Enabled);
+        rule.SetEnabled(request.Enabled, request.Revision);
         return rule;
     }
 
@@ -73,11 +73,10 @@ public sealed class MockingMutation : MutationExtension<MockingMutation>
         return profile;
     }
 
-    public async Task<bool> DeleteMockWechatProfile(DeleteMockWechatProfileRequest request)
+    public Task<bool> DeleteMockWechatProfile(RevisionTarget request)
     {
         Actor.EnsureSuperAdmin();
-        await MockWechatProfile.Find(_uow, request.Id).DeleteAsync();
-        return true;
+        return _uow.DeleteReviewedAsync<MockWechatProfile>([request]);
     }
 
     public async Task<MockWechatAuthorizationView> CreateMockWechatAuthorization(CreateMockWechatAuthorizationRequest request)

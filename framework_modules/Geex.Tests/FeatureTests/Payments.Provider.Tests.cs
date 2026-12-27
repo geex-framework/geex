@@ -225,7 +225,7 @@ public partial class PaymentsLifecycleTests
             return new HttpClient(new LocalReply(System.Text.Json.JsonSerializer.Serialize(query)));
         }
 
-        var request = new ConfirmPaymentReviewRequest(clientSn);
+        var request = new ConfirmPaymentReviewRequest(clientSn, payment.Revision);
         using var invalid = Query(orderStatus, totalAmount, tradeNo, includeClientSn ? clientSn : null);
         await Should.ThrowAsync<BusinessException>(() => ShouqianbaHandler(scope, invalid).Handle(request, default));
         work.DbContext.DomainEvents.OfType<PaymentSucceededEvent>().ShouldBeEmpty();

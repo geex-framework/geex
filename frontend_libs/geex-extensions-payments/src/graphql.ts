@@ -3,7 +3,7 @@ import gql from "graphql-tag";
 import type { CreatePaymentInput, CreatePaymentRefundInput, CreatePaymentResult, PaymentItem, PaymentRefundItem, PaymentState } from "./payments.types";
 
 type PageVariables = { skip: number; take: number };
-type ReviewedPayment = { request: Pick<PaymentItem, "clientSn" | "revision"> };
+export type ReviewedPayment = { request: Pick<PaymentItem, "clientSn" | "revision"> };
 
 const PAYMENT_FIELDS: TypedDocumentNode<PaymentItem, Record<string, never>> = gql`
   fragment PaymentFields on IPayment {
@@ -96,9 +96,9 @@ export const GQL_SYNC_PAYMENT: TypedDocumentNode<{ syncPayment: PaymentItem }, {
   }
 `;
 
-export const GQL_CONFIRM_PAYMENT_REVIEW: TypedDocumentNode<{ confirmPaymentReview: PaymentState }, { clientSn: string }> = gql`
-  mutation confirmPaymentReview($clientSn: String!) {
-    confirmPaymentReview(clientSn: $clientSn) {
+export const GQL_CONFIRM_PAYMENT_REVIEW: TypedDocumentNode<{ confirmPaymentReview: PaymentState }, ReviewedPayment> = gql`
+  mutation confirmPaymentReview($request: ConfirmPaymentReviewRequest!) {
+    confirmPaymentReview(request: $request) {
       id
       clientSn
       status

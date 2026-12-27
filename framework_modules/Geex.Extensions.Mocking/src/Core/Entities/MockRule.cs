@@ -4,10 +4,11 @@ using System.Text.Json.Nodes;
 using Geex.Extensions.Mocking.Requests;
 using Geex.Storage;
 using Geex.Validation;
+using MongoDB.Entities;
 
 namespace Geex.Extensions.Mocking.Core.Entities;
 
-public partial class MockRule : Entity<MockRule>
+public partial class MockRule : Entity<MockRule>, IRevisioned
 {
     public MockRule(CreateMockRuleRequest request, IUnitOfWork uow)
         : this(request.Name, request.Target, request.Operation, request.Outcome, request.Match, request.Response, request.Priority, request.DelayMilliseconds, request.Enabled)
@@ -28,6 +29,7 @@ public partial class MockRule : Entity<MockRule>
         Enabled = enabled;
     }
 
+    public string Revision { get => field ?? ""; set; } = "";
     public string Name { get; private set; }
     public MockTargetEnum Target { get; private set; }
     public string Operation { get; private set; }
@@ -38,23 +40,27 @@ public partial class MockRule : Entity<MockRule>
     public int DelayMilliseconds { get; private set; }
     public MockOutcomeEnum Outcome { get; private set; }
 
-    public void Update(EditMockRuleRequest request) =>
-        Update(request.Name, request.Target, request.Operation, request.Outcome, request.Match, request.Response, request.Priority, request.DelayMilliseconds, request.Enabled);
-
-    private void Update(string name, MockTargetEnum target, string operation, MockOutcomeEnum outcome, JsonNode? match, JsonNode? response, int priority, int delayMilliseconds, bool enabled)
+    public void Update(EditMockRuleRequest request)
     {
-        Name = name;
-        Target = target;
-        Operation = operation;
-        Outcome = outcome;
-        Match = match;
-        Response = response;
-        Priority = priority;
-        DelayMilliseconds = delayMilliseconds;
-        Enabled = enabled;
+        if (request.Id != Id)
+            throw new WriteConflictException(WriteConflictReason.SelectionChanged, "编辑对象与所选模拟规则不一致, 请重新选择.");
+        this.RequireRevision(request.Revision);
+        Name = request.Name;
+        Target = request.Target;
+        Operation = request.Operation;
+        Outcome = request.Outcome;
+        Match = request.Match;
+        Response = request.Response;
+        Priority = request.Priority;
+        DelayMilliseconds = request.DelayMilliseconds;
+        Enabled = request.Enabled;
     }
 
-    public void SetEnabled(bool enabled) => Enabled = enabled;
+    public void SetEnabled(bool enabled, string revision)
+    {
+        this.RequireRevision(revision);
+        Enabled = enabled;
+    }
 
     public static string CreateOpaqueToken(int byteLength = 32)
     {

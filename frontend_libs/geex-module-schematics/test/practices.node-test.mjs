@@ -5137,7 +5137,7 @@ test("Payments separate payment processing, refund processing and reconciliation
     close: ["closePayment", payment], revoke: ["revokePayment", payment], syncRefund: ["syncPaymentRefund", refund] };
   for (const [key, [action, permission]] of Object.entries(actions)) {
     const button = buttons.find(entry => entry.text === key);
-    const row = { id: "p", clientSn: "pay", revision: "seen", status: "Paying", managedByOrder: false, refundRequestNo: "refund" };
+    const row = { id: "p", clientSn: "pay", revision: "seen", status: key === "verify" ? "ReviewRequired" : "Paying", managedByOrder: false, refundRequestNo: "refund" };
     page.data.set([row]);
     await button.click(row);
     assert.equal(calls.length, 0, key + " without permission");
@@ -5145,17 +5145,22 @@ test("Payments separate payment processing, refund processing and reconciliation
     rights.add(permission);
     await button.click(row);
     assert.deepEqual(calls.pop(), { name: action, request: key === "syncRefund" ? "refund" : "pay",
-      ...(key === "syncRefund" && { expectedId: "p" }), ...(["close", "revoke"].includes(key) && { revision: "seen" }) });
+      ...(key === "syncRefund" && { expectedId: "p" }), ...(["close", "revoke", "verify"].includes(key) && { revision: "seen" }) });
     rights.delete(permission);
   }
 });
 
-for (const key of ["close", "revoke"]) {
+for (const [key, action, title, success] of [
+  ["close", "closePayment", "confirmClose", "Closed"],
+  ["revoke", "revokePayment", "confirmRevoke", "Revoked"],
+  ["verify", "confirmPaymentReview", "confirmReview", "Succeeded"],
+]) {
   test(`Payment ${key} checks the confirmed row and never retries an invalidated revision`, async () => {
     const { page, rights, calls, responses, messages } = paymentPage(paymentsPage, "PaymentsListPage");
-    const permission = "Payments_admin_processPayments";
+    const permission = key === "verify" ? "Payments_mutation_confirmPaymentReview" : "Payments_admin_processPayments";
     rights.add(permission);
     const row = { ...prepayRow("pay", 12), id: "p", revision: "" };
+    if (key === "verify") Object.assign(row, { status: "ReviewRequired", managedByOrder: true });
     const latest = { ...row, revision: "new" };
     page.data.set([row]);
     const button = page.paymentColumns().at(-1).buttons.find(entry => entry.text === key);
@@ -5174,12 +5179,11 @@ for (const key of ["close", "revoke"]) {
     await button.click(row);
     assert.equal(reads, 1);
     assert.equal(page.data()[0].revision, latest.revision);
-    const title = key === "close" ? "confirmClose" : "confirmRevoke";
-    const first = { name: key + "Payment", request: "pay", revision: "" };
+    const first = { name: action, request: "pay", revision: "" };
     assert.deepEqual(calls, [first]);
     assert.deepEqual(names, [title]);
     page.mutation.conflicted = false;
-    responses.push(key === "close" ? "Closed" : "Revoked");
+    responses.push(success);
     await button.click(latest);
     assert.deepEqual(calls, [first, { ...first, revision: "new" }]);
     assert.deepEqual(names, [title, title]);
@@ -5602,7 +5606,7 @@ test("Sync reports the actual status and ignores a different row with the same r
   assert.deepEqual(messages, []);
   await page.runRefundSync(row);
   await page.runRefundSync(row);
-  for (let i = 0; i < 4; i++) await page.runPaymentAction("syncPayment", row);
+  for (let i = 0; i < 4; i++) await page.syncPayment(row);
   assert.deepEqual(messages, [
     ["info", "refundPending"], ["error", "refundFailed"], ["info", "paymentPending"],
     ["info", "reviewRequired"], ["error", "paymentFailed"], ["success", "paymentSucceeded"],
@@ -5615,8 +5619,8 @@ test("The next payment action clears only the preceding transaction notice befor
   rights.add("Payments_admin_processRefunds");
   const row = { id: "p", clientSn: "pay" };
   responses.push("Paying", "Succeeded", "Failed");
-  await page.runPaymentAction("syncPayment", row);
-  await page.runPaymentAction("syncPayment", row);
+  await page.syncPayment(row);
+  await page.syncPayment(row);
   page.msgSrv.info("unrelated");
   page.openCreateRefund();
   const dialog = dialogs.pop();

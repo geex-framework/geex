@@ -149,7 +149,7 @@ public partial class PaymentsLifecycleTests
                 Status = PaymentStatusEnum.Succeeded, TransactionId = "late", ConfirmedNotDelivered = true
             }
         });
-        await Should.ThrowAsync<BusinessException>(() => handler.Handle(new ConfirmPaymentReviewRequest(payment.ClientSn), default));
+        await Should.ThrowAsync<BusinessException>(() => handler.Handle(new ConfirmPaymentReviewRequest(payment.ClientSn, payment.Revision), default));
         (await Read(payment.ClientSn)).Status.ShouldBe(PaymentStatusEnum.ReviewRequired);
     }
 

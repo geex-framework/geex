@@ -12,6 +12,8 @@ using Geex.Extensions.Identity.Core.Entities;
 using Geex.Extensions.Identity.Gql;
 using Geex.Extensions.Identity.Migrations;
 using Geex.Extensions.Identity.Requests;
+using Geex.Extensions.MultiTenant.Core.Aggregates.Tenants;
+using Geex.Extensions.Requests.MultiTenant;
 using Geex.MultiTenant;
 using HotChocolate;
 using HotChocolate.Execution;
@@ -803,6 +805,94 @@ public class AuthorizationChangesTests(TestApplicationFactory factory) : TestsBa
         var (data, _) = await admin.PostGqlRequest("mutation($request: AuthorizeRequest!) { authorize(request:$request) }",
             new { request = new { target, authorizeTargetType, permissionRevision, allowedPermissions = permissions.Select(x => x.Value).ToArray() } });
         data["data"]!["authorize"]!.GetValue<bool>().ShouldBeTrue();
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task RoleAvailabilityOnAnotherInstanceFollowsOnlyCommittedChanges(bool tenant)
+    {
+        var name = "toggle_" + ObjectId.GenerateNewId();
+        var code = tenant ? name : null;
+        string roleId, memberId;
+        using (var setup = RootService.CreateScope())
+        {
+            var work = setup.ServiceProvider.GetRequiredService<IUnitOfWork>();
+            if (code != null)
+            {
+                work.Create(new CreateTenantRequest { Code = code, Name = name });
+                await work.SaveChanges();
+            }
+            using var selected = setup.ServiceProvider.GetRequiredService<ICurrentTenant>().Change(code);
+            roleId = work.Create(new CreateRoleRequest
+            {
+                RoleCode = name, RoleName = name, AllowedPermissions = new List<AppPermission> { QueryUsers }
+            }).Id;
+            memberId = work.Create(new CreateUserRequest
+            {
+                Username = name, Nickname = name, Password = "Local-test-1", RoleIds = [roleId]
+            }).Id;
+            await work.Request(new AuthorizeRequest
+            {
+                Target = memberId, AuthorizeTargetType = AuthorizeTargetType.User, AllowedPermissions = [QueryRoles],
+                PermissionRevision = work.GetEnforcer().ReadUserGrants(memberId).Revision
+            });
+            await work.SaveChanges();
+        }
+
+        // None of the three readers can benefit from another reader's refresh.
+        IRbacEnforcer Observer() => ActivatorUtilities.CreateInstance<RbacEnforcer>(ScopedService,
+            ActivatorUtilities.CreateInstance<CasbinPolicyCache>(ScopedService));
+        var claims = Observer();
+        var access = Observer();
+        var details = Observer();
+        void Check(bool enabled, bool direct = true)
+        {
+            claims.GetEnabledRolesForUser(memberId).Contains(roleId).ShouldBe(enabled);
+            access.Enforce(memberId, QueryUsers).ShouldBe(enabled);
+            access.Enforce(memberId, QueryRoles).ShouldBe(direct);
+            var sources = details.GetPermissionSources(memberId);
+            sources.ContainsKey(QueryUsers.Value).ShouldBe(enabled);
+            if (enabled) sources[QueryUsers.Value].ShouldContain(roleId);
+            sources.ContainsKey(QueryRoles.Value).ShouldBe(direct);
+            if (direct) sources[QueryRoles.Value].ShouldContain(memberId);
+            claims.GetRolesForUser(memberId).ShouldContain(roleId);
+            claims.GetUsersForRole(roleId).ShouldContain(memberId);
+        }
+
+        async Task Toggle(bool enabled, bool commit, bool direct = true)
+        {
+            using var scope = RootService.CreateScope();
+            using var selected = scope.ServiceProvider.GetRequiredService<ICurrentTenant>().Change(code);
+            var work = scope.ServiceProvider.GetRequiredService<IUnitOfWork>();
+            _ = work.StartExplicitTransaction();
+            var role = work.Query<Role>().Single(x => x.Id == roleId);
+            role.UpdateRole(new UpdateRoleRequest { Id = roleId, Revision = role.Revision, IsEnabled = enabled });
+            await work.SaveChanges();
+            Check(!enabled, direct);
+            if (commit) await work.CommitExplicitTransaction();
+            else await work.DbContext.AbortTransactionAsync();
+        }
+
+        Check(true);
+        await Toggle(false, commit: false);
+        Check(true);
+        await Toggle(false, commit: true);
+        Check(false);
+        using (var writer = RootService.CreateScope())
+        {
+            using var selected = writer.ServiceProvider.GetRequiredService<ICurrentTenant>().Change(code);
+            var work = writer.ServiceProvider.GetRequiredService<IUnitOfWork>();
+            await work.Request(new AuthorizeRequest
+            {
+                Target = memberId, AuthorizeTargetType = AuthorizeTargetType.User, AllowedPermissions = [],
+                PermissionRevision = work.GetEnforcer().ReadUserGrants(memberId).Revision
+            });
+            await work.SaveChanges();
+        }
+        Check(false, direct: false);
+        await Toggle(true, commit: true, direct: false);
+        Check(true, direct: false);
     }
 
     [Fact]

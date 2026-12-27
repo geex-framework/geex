@@ -29,6 +29,21 @@ When enabled, the login screen can discover `mockingCapabilities` and start `cre
 - `/mocking/wechat/authorize/{token}` public confirm page
 - `/mocking/payments/{token}` public checkout page
 
+## 管理操作的审阅版本
+
+升级到 v11 时, 从 `mockRules` 和 `mockWechatProfiles` 查询同一份记录的 `id` 与 `revision`. 管理操作沿用超级管理员身份.
+
+| GraphQL 操作 | `request` 类型 | 提交内容 |
+| --- | --- | --- |
+| `editMockRule` | `EditMockRuleRequest!` | 原 ID/版本和完整规则 |
+| `setMockRuleEnabled` | `SetMockRuleEnabledRequest!` | 原 ID/版本和目标 `enabled` |
+| `editMockWechatProfile` | `EditMockWechatProfileRequest!` | 原 ID/版本和完整档案 |
+| `deleteMockRule` / `deleteMockWechatProfile` | `RevisionTargetInput!` | 原 ID/版本 |
+
+两个删除操作共用 [RevisionTarget](../Geex.Abstractions/src/RevisionTarget.cs). .NET 调用方用 `new RevisionTarget(row.Id, row.Revision)` 替换原删除请求. 直接调用实体启停方法时使用 `row.SetEnabled(enabled, revision)`. [编辑和启停请求](src/Abstractions/Requests/MockingRequests.cs)的 `Id` 和 `Revision` 均为必填项.
+
+若记录在审阅后已变化, 则服务端应拒绝旧版本写入. 收到 `Conflict` 后重新读取并确认操作. 保存后继续编辑时应先回读已提交的版本. 存量记录缺少版本或版本为 BSON null 时返回空串, 调用方应原样提交空串. 首次实际修改时由工作单元写入新版本, 无需批量回填. 写入依赖支持事务的 MongoDB 部署. 参见[并发写入](../../docs/并发写入.md)和[回归用例](../Geex.Tests/FeatureTests/Mocking.Transactions.Tests.cs).
+
 ## 模拟支付
 
 默认模拟渠道独立保存支付票据/退款回执. 若业务调用方放弃工作单元, 则同号重试仍能回读原交易和收银台地址. 在收银台确认后调用 `syncPayment` 同步支付结果. 规则返回自定义结果时, 以规则提供的凭证为准.

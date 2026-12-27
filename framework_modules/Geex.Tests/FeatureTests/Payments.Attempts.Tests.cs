@@ -1019,6 +1019,98 @@ public partial class PaymentsLifecycleTests
         payment.RemainingRefundableAmount.ShouldBe(3m);
     }
 
+    private async Task<IPayment> CreatePendingReview(string? transactionId)
+    {
+        using var setup = ScopedService.CreateScope();
+        var work = setup.ServiceProvider.GetRequiredService<IUnitOfWork>();
+        var payment = new Payment(Charge() with { Provider = PaymentProviderEnum.Virtual }, NextNo(), new PaymentsModuleOptions(), work);
+        payment.MarkClosed();
+        await work.SaveChanges();
+        await work.Request(new CompletePaymentRequest(payment.ClientSn, transactionId));
+        await work.SaveChanges();
+        var reviewed = await Read(payment.ClientSn);
+        reviewed.Status.ShouldBe(PaymentStatusEnum.ReviewRequired);
+        return reviewed;
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task PaymentReviewRejectsStaleConfirmationBeforeQueryingChannel(bool preloaded)
+    {
+        var reviewed = await CreatePendingReview(null);
+        using var scope = ScopedService.CreateScope();
+        var channel = new Channel { Receipt = new() { Status = PaymentStatusEnum.Succeeded, TransactionId = "late" } };
+        var handler = WithChannel(scope, channel);
+        if (preloaded)
+            (await handler.Uow.Request(new GetPaymentRequest(reviewed.ClientSn)))!.Revision.ShouldBe(reviewed.Revision);
+
+        using var callback = ScopedService.CreateScope();
+        var work = callback.ServiceProvider.GetRequiredService<IUnitOfWork>();
+        await work.Request(new CompletePaymentRequest(reviewed.ClientSn, "late"));
+        await work.SaveChanges();
+        var current = await Read(reviewed.ClientSn);
+        current.Status.ShouldBe(PaymentStatusEnum.ReviewRequired);
+        current.TransactionId.ShouldBe("late");
+        current.Revision.ShouldNotBe(reviewed.Revision);
+
+        var request = new ConfirmPaymentReviewRequest(reviewed.ClientSn, reviewed.Revision);
+        var error = await Record.ExceptionAsync(() => handler.Handle(request, default));
+        channel.Queries.ShouldBe(0);
+        error.ShouldBeOfType<WriteConflictException>().Reason.ShouldBe(WriteConflictReason.RevisionChanged);
+        handler.Uow.DbContext.DomainEvents.OfType<PaymentSucceededEvent>().ShouldBeEmpty();
+        (await Read(reviewed.ClientSn)).Revision.ShouldBe(current.Revision);
+
+        await handler.Handle(new ConfirmPaymentReviewRequest(current.ClientSn, current.Revision), default);
+        await handler.Uow.SaveChanges();
+        var confirmed = await Read(current.ClientSn);
+        confirmed.Status.ShouldBe(PaymentStatusEnum.Succeeded);
+        (await handler.Handle(request, default)).Revision.ShouldBe(confirmed.Revision);
+        channel.Queries.ShouldBe(1);
+    }
+
+    [Fact]
+    public async Task PaymentReviewCannotConfirmAnUncommittedTransactionId()
+    {
+        var reviewed = await CreatePendingReview(null);
+        using var scope = ScopedService.CreateScope();
+        var channel = new Channel { Receipt = new() { Status = PaymentStatusEnum.Succeeded, TransactionId = "late" } };
+        var handler = WithChannel(scope, channel);
+        await handler.Uow.Request(new CompletePaymentRequest(reviewed.ClientSn, "late"));
+        var request = new ConfirmPaymentReviewRequest(reviewed.ClientSn, reviewed.Revision);
+        await Should.ThrowAsync<BusinessException>(() => handler.Handle(request, default));
+        channel.Queries.ShouldBe(0);
+        handler.Uow.DbContext.DomainEvents.OfType<PaymentSucceededEvent>().ShouldBeEmpty();
+        (await Read(reviewed.ClientSn)).TransactionId.ShouldBeNull();
+    }
+
+    [Fact]
+    public async Task PaymentReviewGraphQlRequiresOriginalRevision()
+    {
+        var payment = await CreatePendingReview("late");
+        var clientSn = payment.ClientSn;
+        using var admin = SuperAdminClient;
+        const string query = "mutation($request: ConfirmPaymentReviewRequest!) { confirmPaymentReview(request: $request) { status } }";
+        object[] incomplete = [new { clientSn }, new { clientSn, revision = (string?)null }];
+        foreach (var request in incomplete)
+        {
+            var (result, _) = await admin.PostGqlRequest(query, new { request }, ignoreError: true);
+            result["errors"].ShouldNotBeNull();
+            result["data"]?["confirmPaymentReview"].ShouldBeNull();
+        }
+
+        var variables = new { request = new { clientSn, revision = "stale" } };
+        using var response = await admin.PostAsJsonAsync("/graphql", new { query, variables });
+        response.StatusCode.ShouldBe(HttpStatusCode.Conflict);
+        var (rejected, _) = await response.ParseGraphQLResponse(ignoreError: true);
+        rejected["errors"]![0]!["extensions"]!["reason"]!.GetValue<string>().ShouldBe("RevisionChanged");
+        var pending = await Read(clientSn);
+        pending.Revision.ShouldBe(payment.Revision);
+        pending.Status.ShouldBe(PaymentStatusEnum.ReviewRequired);
+        pending.ReviewConfirmedAt.ShouldBeNull();
+        pending.PaidAt.ShouldBeNull();
+    }
+
     [Fact]
     public async Task LateNotificationRequiresPermissionAndFreshMatchingReceipt()
     {
@@ -1037,6 +1129,7 @@ public partial class PaymentsLifecycleTests
         using var anonymous = AnonymousClient;
         using var receipt = await anonymous.PostAsJsonAsync("/payments/notify/shouqianba", new { clientSn, transactionId = "late" });
         receipt.StatusCode.ShouldBe(HttpStatusCode.OK);
+        var reviewed = await Read(clientSn);
         using (var check = ScopedService.CreateScope())
         {
             var handler = WithChannel(check, new Channel
@@ -1044,7 +1137,7 @@ public partial class PaymentsLifecycleTests
                 Receipt = new PaymentQueryResult { Status = PaymentStatusEnum.Succeeded, TransactionId = "another" }
             });
             await handler.Handle(new SyncPaymentRequest(clientSn), default);
-            await Should.ThrowAsync<BusinessException>(() => handler.Handle(new ConfirmPaymentReviewRequest(clientSn), default));
+            await Should.ThrowAsync<BusinessException>(() => handler.Handle(new ConfirmPaymentReviewRequest(clientSn, reviewed.Revision), default));
             handler.Uow.DbContext.DomainEvents.OfType<PaymentSucceededEvent>().ShouldBeEmpty();
             await handler.Uow.SaveChanges();
         }
@@ -1056,13 +1149,13 @@ public partial class PaymentsLifecycleTests
         pending.PaidAt.ShouldBeNull();
 
         const string mutation = """
-            mutation($clientSn: String!) {
-              confirmPaymentReview(clientSn: $clientSn) {
+            mutation($request: ConfirmPaymentReviewRequest!) {
+              confirmPaymentReview(request: $request) {
                 requestNo clientSn status reviewReason reviewStartedAt reviewConfirmedAt paidAt transactionId
               }
             }
             """;
-        var variables = new { clientSn };
+        var variables = new { request = new { clientSn, revision = pending.Revision } };
         using var actor = UserClient(username);
         using var denied = await actor.PostAsJsonAsync("/graphql", new { query = mutation, variables });
         denied.StatusCode.ShouldBe(HttpStatusCode.Forbidden);
@@ -1078,7 +1171,9 @@ public partial class PaymentsLifecycleTests
         confirmed.PaidAt.ShouldNotBeNull();
         confirmed.TransactionId.ShouldBe("late");
         await actor.PostGqlRequest(mutation, variables);
-        (await Read(clientSn)).PaidAt.ShouldBe(confirmed.PaidAt);
+        var replayed = await Read(clientSn);
+        replayed.PaidAt.ShouldBe(confirmed.PaidAt);
+        replayed.Revision.ShouldBe(confirmed.Revision);
     }
 
     [Fact]

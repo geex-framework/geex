@@ -30,8 +30,8 @@ public sealed class PaymentMutation : MutationExtension<PaymentMutation>
         base.Configure(descriptor);
     }
 
-    public Task<IPayment> ConfirmPaymentReview(string clientSn)
-        => _uow.Request(new ConfirmPaymentReviewRequest(clientSn));
+    public Task<IPayment> ConfirmPaymentReview(ConfirmPaymentReviewRequest request)
+        => _uow.Request(request);
 
     public async Task<CreatePaymentResult> CreatePayment(CreatePaymentRequest request)
         => await _uow.Request(request);

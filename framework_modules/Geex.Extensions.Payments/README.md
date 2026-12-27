@@ -31,10 +31,22 @@ var result = await work.Request(new ClosePaymentRequest(row.ClientSn, row.Revisi
 
 新增的可选 BSON 字段 `Cancellation` 记录本次操作的审阅版本/操作类型/开始时间. 存量支付无需补写该字段. 滚动升级前先停用旧版交易写入和到期任务, 避免旧处理器忽略在途操作.
 
+## 核实异常收款
+
+当操作人确认 `ReviewRequired` 支付单时, 客户端应提交审阅时同一行的 `clientSn` 和 `revision`. 升级到 v11 时, 将只传流水号的调用改为 `confirmPaymentReview(request: $request)`. 变量类型为 `ConfirmPaymentReviewRequest!`, 两个字段均为 `String!`. .NET 调用示例见下.
+
+```csharp
+var result = await work.Request(new ConfirmPaymentReviewRequest(row.ClientSn, row.Revision));
+```
+
+- 若待核实单的版本已变化, 则服务端应在查单前返回 HTTP 409 和 `RevisionChanged`. 请刷新后重新核对交易号.
+- 若渠道无法确认同一笔扣款, 则支付单应保持待核实状态.
+- 当已确认的支付单再次收到确认请求时, 服务端应直接返回原结果, 避免重复履约.
+
 ## 同步退款
 
 当管理员调用 `syncPaymentRefund` 时, 客户端应从选中行同时传入 `refundRequestNo` 和 `expectedId`. 两个字段在 GraphQL `SyncPaymentRefundRequest` 中均为 `String!`. 升级后从宿主 Schema 重新生成客户端.
 
 若记录 ID 与请求号在当前租户下对应的退款不一致, 则[处理器](src/Core/Handlers/PaymentHandler.cs)应在返回结果或请求渠道前拒绝同步. 后台任务按原号对账仍可直接使用 .NET `new SyncPaymentRefundRequest(refundRequestNo)`.
 
-[关单和并发回归](../Geex.Tests/FeatureTests/Payments.Cancellation.Tests.cs) / [原号恢复与到期处理](../Geex.Tests/FeatureTests/Payments.Recovery.Tests.cs) / [并发写入](../../docs/并发写入.md)
+[关单和并发回归](../Geex.Tests/FeatureTests/Payments.Cancellation.Tests.cs) / [异常收款核实回归](../Geex.Tests/FeatureTests/Payments.Attempts.Tests.cs) / [原号恢复与到期处理](../Geex.Tests/FeatureTests/Payments.Recovery.Tests.cs) / [并发写入](../../docs/并发写入.md)

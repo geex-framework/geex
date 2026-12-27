@@ -2,10 +2,11 @@ using System.Text.Json.Nodes;
 using Geex.Extensions.Mocking.Requests;
 using Geex.Storage;
 using Geex.Validation;
+using MongoDB.Entities;
 
 namespace Geex.Extensions.Mocking.Core.Entities;
 
-public partial class MockWechatProfile : Entity<MockWechatProfile>
+public partial class MockWechatProfile : Entity<MockWechatProfile>, IRevisioned
 {
     public MockWechatProfile(CreateMockWechatProfileRequest request, IUnitOfWork uow)
         : this(request.OpenId, request.Nickname, request.UnionId, request.Avatar, request.Claims, request.Enabled)
@@ -23,6 +24,7 @@ public partial class MockWechatProfile : Entity<MockWechatProfile>
         Enabled = enabled;
     }
 
+    public string Revision { get => field ?? ""; set; } = "";
     public string OpenId { get; private set; }
     public string? UnionId { get; private set; }
     public string Nickname { get; private set; }
@@ -30,24 +32,28 @@ public partial class MockWechatProfile : Entity<MockWechatProfile>
     public JsonNode? Claims { get; private set; }
     public bool Enabled { get; private set; }
 
-    public void Update(EditMockWechatProfileRequest request) =>
-        Update(request.OpenId, request.Nickname, request.UnionId, request.Avatar, request.Claims, request.Enabled);
-
-    private void Update(string openId, string nickname, string? unionId, string? avatar, JsonNode? claims, bool enabled)
+    public void Update(EditMockWechatProfileRequest request)
     {
-        OpenId = openId;
-        Nickname = nickname;
-        UnionId = unionId;
-        Avatar = avatar;
-        Claims = claims;
-        Enabled = enabled;
+        if (request.Id != Id)
+            throw new WriteConflictException(WriteConflictReason.SelectionChanged, "编辑对象与所选微信模拟档案不一致, 请重新选择.");
+        this.RequireRevision(request.Revision);
+        OpenId = request.OpenId;
+        Nickname = request.Nickname;
+        UnionId = request.UnionId;
+        Avatar = request.Avatar;
+        Claims = request.Claims;
+        Enabled = request.Enabled;
     }
 
     internal static MockWechatProfile Find(IUnitOfWork work, string id) =>
         work.Query<MockWechatProfile>().FirstOrDefault(x => x.Id == id)
         ?? throw new BusinessException(GeexExceptionType.NotFound, message: "Mock WeChat profile not found.");
 
-    public void SetEnabled(bool enabled) => Enabled = enabled;
+    public void SetEnabled(bool enabled, string revision)
+    {
+        this.RequireRevision(revision);
+        Enabled = enabled;
+    }
 
     public Dictionary<string, string> ToUserInfoDictionary()
     {

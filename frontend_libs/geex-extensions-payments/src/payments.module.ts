@@ -1,5 +1,5 @@
 import { Injector } from "@angular/core";
-import { Apollo } from "apollo-angular";
+import { Apollo, type TypedDocumentNode } from "apollo-angular";
 import { requireListPage } from "@geexcode/geex-angular";
 import { firstValueFrom } from "rxjs";
 import {
@@ -13,11 +13,25 @@ import {
   GQL_REVOKE_PAYMENT,
   GQL_SYNC_PAYMENT,
   GQL_SYNC_PAYMENT_REFUND,
+  type ReviewedPayment,
 } from "./graphql";
-import type { CreatePaymentInput, PaymentsModule } from "./payments.types";
+import type { CreatePaymentInput, PaymentsModule, PaymentState } from "./payments.types";
 
 export function createPaymentsModule(injector: Injector): PaymentsModule {
   const apollo = () => injector.get(Apollo);
+
+  function reviewedAction<K extends string>(
+    mutation: TypedDocumentNode<Record<K, PaymentState>, ReviewedPayment>, field: K, expected: string,
+  ) {
+    return async (clientSn: string, revision: string): Promise<PaymentState | null> => {
+      if (!clientSn || typeof revision !== "string") return null;
+      const res = await firstValueFrom(apollo().mutate({
+        mutation, errorPolicy: "none", variables: { request: { clientSn, revision } },
+      }));
+      const payment = res.data?.[field];
+      return payment?.id && payment.clientSn === clientSn && payment.status === expected ? payment : null;
+    };
+  }
 
   return {
     async loadPayments(options = {}) {
@@ -58,30 +72,9 @@ export function createPaymentsModule(injector: Injector): PaymentsModule {
       );
       return requireListPage(res.data?.paymentRefunds);
     },
-    async closePayment(clientSn: string, revision: string) {
-      if (!clientSn || typeof revision !== "string") return null;
-      const res = await firstValueFrom(
-        apollo().mutate({
-          mutation: GQL_CLOSE_PAYMENT,
-          errorPolicy: "none",
-          variables: { request: { clientSn, revision } },
-        }),
-      );
-      const payment = res.data?.closePayment;
-      return payment?.id && payment.clientSn === clientSn && payment.status === "Closed" ? payment : null;
-    },
-    async revokePayment(clientSn: string, revision: string) {
-      if (!clientSn || typeof revision !== "string") return null;
-      const res = await firstValueFrom(
-        apollo().mutate({
-          mutation: GQL_REVOKE_PAYMENT,
-          errorPolicy: "none",
-          variables: { request: { clientSn, revision } },
-        }),
-      );
-      const payment = res.data?.revokePayment;
-      return payment?.id && payment.clientSn === clientSn && payment.status === "Revoked" ? payment : null;
-    },
+    closePayment: reviewedAction(GQL_CLOSE_PAYMENT, "closePayment", "Closed"),
+    revokePayment: reviewedAction(GQL_REVOKE_PAYMENT, "revokePayment", "Revoked"),
+    confirmPaymentReview: reviewedAction(GQL_CONFIRM_PAYMENT_REVIEW, "confirmPaymentReview", "Succeeded"),
     async syncPayment(clientSn: string) {
       const res = await firstValueFrom(
         apollo().mutate({
@@ -92,17 +85,6 @@ export function createPaymentsModule(injector: Injector): PaymentsModule {
       );
       const payment = res.data?.syncPayment;
       return payment?.id && payment.clientSn === clientSn && payment.status ? payment : null;
-    },
-    async confirmPaymentReview(clientSn) {
-      const res = await firstValueFrom(
-        apollo().mutate({
-          mutation: GQL_CONFIRM_PAYMENT_REVIEW,
-          errorPolicy: "none",
-          variables: { clientSn },
-        }),
-      );
-      const payment = res.data?.confirmPaymentReview;
-      return payment?.id && payment.clientSn === clientSn && payment.status === "Succeeded" ? payment : null;
     },
     async createPayment(input: CreatePaymentInput) {
       const res = await firstValueFrom(

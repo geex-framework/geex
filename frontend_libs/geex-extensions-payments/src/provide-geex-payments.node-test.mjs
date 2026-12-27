@@ -51,7 +51,7 @@ describe("provideGeexPayments", () => {
     assert.deepEqual(calls.at(-1).variables.request, { refundRequestNo: "no", expectedId: "row" });
   });
 
-  for (const [action, status] of [["closePayment", "Closed"], ["revokePayment", "Revoked"]]) {
+  for (const [action, status] of [["closePayment", "Closed"], ["revokePayment", "Revoked"], ["confirmPaymentReview", "Succeeded"]]) {
     it(action + " submits the exact reviewed revision and checks the receipt", async () => {
       const row = { id: "p", clientSn: "pay", status };
       const { calls, payments } = setup({ [action]: row });
@@ -73,11 +73,11 @@ describe("provideGeexPayments", () => {
     const { payments, calls } = setup({ payments: { items: [], totalCount: 0 }, confirmPaymentReview: payment });
     await payments.loadPayments({ reviewOnly: true });
     assert.deepEqual(calls[0].variables.filter, { status: { eq: "ReviewRequired" } });
-    assert.equal(await payments.confirmPaymentReview("sn"), null);
+    assert.equal(await payments.confirmPaymentReview("sn", "seen"), null);
     payment.status = "Succeeded";
-    assert.equal(await payments.confirmPaymentReview("other"), null);
-    assert.deepEqual(await payments.confirmPaymentReview("sn"), payment);
-    assert.deepEqual(calls.at(-1).variables, { clientSn: "sn" });
+    assert.equal(await payments.confirmPaymentReview("other", "seen"), null);
+    assert.deepEqual(await payments.confirmPaymentReview("sn", "seen"), payment);
+    assert.deepEqual(calls.at(-1).variables, { request: { clientSn: "sn", revision: "seen" } });
   });
 
   it("requires complete pages and never converts a missing page to zero results", async () => {
@@ -107,8 +107,9 @@ describe("provideGeexPayments", () => {
     await payments.syncPayment("sn");
     await payments.closePayment("sn", "seen");
     await payments.revokePayment("sn", "seen");
-    await payments.confirmPaymentReview("sn");
-    for (const [input, field] of [["ClosePaymentRequest", "revision"], ["RevokePaymentRequest", "revision"], ["SyncPaymentRefundRequest", "expectedId"]]) {
+    await payments.confirmPaymentReview("sn", "seen");
+    for (const [input, field] of [["ClosePaymentRequest", "revision"], ["RevokePaymentRequest", "revision"],
+      ["ConfirmPaymentReviewRequest", "revision"], ["SyncPaymentRefundRequest", "expectedId"]]) {
       assert.equal(String(schema.getType(input).getFields()[field].type), "String!", input + "." + field);
     }
     assert.equal(calls.length, 10);
