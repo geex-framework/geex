@@ -2,11 +2,19 @@
 
 示例采用提供标准布局的 Geex v11 和支持 signal 的 Angular. 页面主操作放在 `#headerAction`, 所选行操作放在 `selectedActions`, 整表操作放在 `tableActions`. 组件导入/列定义/路由和服务由宿主提供. 片段使用订单作为示例, 业务名称和提示按项目的国际化约定提供.
 
+## 异常页
+
+- 在提供 `geexExceptionRoutes` 的版本, 将它挂在受保护布局之外的 `exception` 路由. 当个人中心路径有定制时, 核对 403 的 `GEEX_EXCEPTION_403_PROFILE_PATH`.
+- 独立业务异常页导入 `GeexExceptionPageComponent`. 通过 `illustration` 复用 403/404/500 插画. 通过 `heading` 和 `description` 提供本地化标题及说明. 将记录标识作为文本放在 `<div context>` 中, 将可用操作投影到按钮区. 表单校验和局部加载错误留在原区域.
+- 当页面负责展示请求失败时, 核对同一失败只出现一处提示. 若使用 `SilentApollo`, 则调用方应处理包括 401 在内的失败. 验证切换语言/取消/刷新和重试. 对 500 启动失败, 核对重试仅回到已记录的同源业务地址. 对租户深链, 按授权技能核对旧会话隔离和当前选择.
+
 ## 查询列表
 
 按项目清单的安装名和路径找到源码. 支持模板别名的 CLI 可用 `geex add starred --template=favorites --path=src/app/plugins` 安装, 用 `geex sync starred` 同步. 核对原模板的路由/菜单/语言和依赖. 如果同步补入缺少的包声明, 在 pnpm 工作区根运行 `pnpm install --no-frozen-lockfile`, 核对清单和锁文件后回到管理端运行 `pnpm exec geex check`. 升级路由时, 对每个路径只保留一个页签的场景, 用 `data: { tab: { reuse: "path" } }` 替换 `data.singleton`.
 
 使用 `app-org-tree-select` 时, 区分列表的组织编码集合和业务引用的单个 `{ id, code }`. 列表按租户和查询可见范围加载, 检查无成员关系的用户仍能筛选可见组织. 对要求直接成员资格的引用指定 `mode="reference"`, 检查仅属于子组织的用户可以展开父级, 不能选中父级或异租户同码组织.
+
+当组织树有缺层时, 应核对最近可见祖先. 使用提供 `withOrgParents` 的 Identity 版本时, 将筛选器/用户编辑控件/个人资料各自的可见集合传入该函数. 用只有 `HQ` / `HQ.A.B` / `HQ2` 的数据勾选 `HQ`, 核对查询只含前两个编码. 刷新后核对成员结果. 单项引用另查直接成员资格.
 
 当页面扩展勾选逻辑时, 覆写 `onTableCheckbox(args)` 并先调用 `super.onTableCheckbox(args)`. 从共享 `selection` 取当前结果. 在本地分页和服务端分页各验证一次勾选仅触发一次回调, 其他页的已选记录仍在.
 

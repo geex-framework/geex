@@ -14,7 +14,7 @@ function startup(href, redirectUri = "https://admin.example/auth/login") {
   });
   const exports = {};
   const location = { href, replace: next => { location.href = new URL(next, location.href).href; } };
-  const history = { replaceState: (_, __, next) => location.replace(next) };
+  const history = { state: {}, replaceState(state, _, next) { this.state = state; location.replace(next); } };
   const items = new Map();
   const sessionStorage = {
     getItem: key => items.get(key) ?? null,
@@ -34,7 +34,7 @@ function startup(href, redirectUri = "https://admin.example/auth/login") {
       tryLogin: async () => calls.push("exchange"),
     },
   });
-  return { service, calls, location, sessionStorage };
+  return { service, calls, location, history, sessionStorage };
 }
 
 it("binds the active menu on sign-in and restores built-in entries for empty or unusable legacy settings", async () => {
@@ -88,9 +88,16 @@ function boot(href, multiTenant, cookie = "prior") {
     injector: { get: () => ({ get: () => cookie }) },
     modalService: { warning: options => { app.warning = options; } },
     I18N: { Geex: {} },
-    router: { navigateByUrl: url => location.replace(url) },
+    exception500Url: "/exception/500",
+    router: {
+      navigateByUrl(url, options = {}) {
+        app.navigation = { url, options };
+        app.history.replaceState({ ...options.state, navigationId: 2 }, "", url);
+        return Promise.resolve(true);
+      },
+    },
       ensureSessionWatch() {},
-    geex: { multiTenant, init: async () => calls.push("init") },
+    geex: { multiTenant, ui: { init: async () => calls.push("ui") }, init: async () => calls.push("init") },
       bindUiSession: async () => calls.push("bind"),
     });
     service.oAuthService.configure = () => {};
@@ -106,33 +113,149 @@ it("initializes application modules and binds the session before starting automa
     assert.deepEqual(calls, ["init", "bind", "/inventory?code=SP123#details"]);
   });
 
-for (const status of ["invalid", "disabled", "unavailable", "superseded"]) {
-  it(`skips authorization when the deep-link switch returns ${status}`, async () => {
-    const href = "https://admin.example/inventory?__tenant=target&_autoLogin=1&code=SP123#details";
-    const app = boot(href, { switchTenant: async () => status, ready: () => true });
-    await app.service.load();
-    assert.deepEqual(app.calls, ["init", "bind"]);
-    assert.equal(app.sessionStorage.getItem("geex.authentication.autoLoginTarget"), null);
-    if (status === "superseded") {
+for (const status of ["invalid", "disabled", "unavailable"]) {
+  for (const auto of ["", "&_autoLogin=1"]) {
+    it(`keeps an existing session out of the failed tenant route (${status}, auto: ${!!auto})`, async () => {
+      const href = `https://admin.example/inventory?__tenant=target${auto}&code=SP123#details`;
+      const app = boot(href, { switchTenant: async () => status, ready: () => true, init: async () => app.calls.push("tenant") });
+      app.service.oAuthService.hasValidAccessToken = () => true;
+      await app.service.load();
+      await app.service.load();
+      assert.deepEqual(app.calls, ["ui", "tenant"]);
+      assert.equal(app.sessionStorage.getItem("geex.authentication.autoLoginTarget"), null);
+      assert.equal(app.location.href, "https://admin.example/auth/login");
+      assert.equal(app.service.tenantRecovery.code, "target");
+      assert.equal(app.service.tenantRecovery.issue, status);
       assert.equal(app.warning, undefined);
-    } else {
-      assert.equal(new URL(app.location.href).pathname, "/auth/login");
-      app.warning.nzOnOk();
+      app.service.tenantRecovery.retry();
       assert.equal(app.location.href, href);
-    }
-  });
+    });
+  }
 }
+
+it("keeps the retry target across a reload and releases the old route after a manual choice", async () => {
+  const href = "https://admin.example/inventory?__tenant=off&_autoLogin=1&ps=10#staff";
+  const tenant = { switchTenant: async () => "disabled", init: async () => {}, ready: () => true };
+  const app = boot(href, tenant);
+  await app.service.load();
+  const reload = boot(app.location.href, tenant);
+  reload.history.state = { ...app.history.state, navigationId: 1 };
+  await reload.service.load();
+  assert.deepEqual(reload.calls, ["ui"]);
+  assert.equal(reload.service.tenantRecovery.code, "off");
+  assert.equal(reload.service.tenantRecovery.issue, "disabled");
+  assert.equal(reload.warning, undefined);
+  reload.service.tenantRecovery.retry();
+  assert.equal(reload.location.href, href);
+  const next = boot(app.location.href, tenant);
+  next.history.state = { ...app.history.state, navigationId: 42 };
+  await next.service.load();
+  next.service.tenantRecovery.finish();
+  assert.deepEqual({ ...next.history.state }, { navigationId: 42 });
+  const login = boot(next.location.href, tenant);
+  login.history.state = next.history.state;
+  await login.service.load();
+  assert.deepEqual(login.calls, ["init", "bind"]);
+  assert.equal(login.service.tenantRecovery, undefined);
+});
+
+it("keeps recovery available without inventing a cause for legacy or unknown tenant failures", async () => {
+  const href = "https://admin.example/inventory?__tenant=target&ps=10#staff";
+  for (const state of [{}, { geexTenantIssue: "active" }, { geexTenantIssue: 404 }]) {
+    const app = boot("https://admin.example/auth/login", undefined);
+    app.history.state = { geexTenantTarget: href, ...state };
+    await app.service.load();
+    assert.deepEqual(app.calls, ["ui"]);
+    assert.equal(app.service.tenantRecovery.issue, "unavailable");
+    app.service.tenantRecovery.retry();
+    assert.equal(app.location.href, href);
+  }
+  const missing = boot(href, undefined);
+  await missing.service.load();
+  assert.equal(missing.service.tenantRecovery.issue, "unavailable");
+});
+
+it("does not retry another origin from a restored history entry", async () => {
+  const app = boot("https://admin.example/auth/login", undefined);
+  app.history.state = { geexTenantTarget: "https://other.example/path?__tenant=x" };
+  await app.service.load();
+  assert.deepEqual(app.calls, ["init", "bind"]);
+  assert.equal(app.service.tenantRecovery, undefined);
+});
+
+it("does not recover a superseded tenant or start its challenge", async () => {
+  const app = boot("https://admin.example/todo?__tenant=old&_autoLogin=1", {
+    switchTenant: async () => "superseded", ready: () => true,
+  });
+  await app.service.load();
+  assert.equal(app.service.tenantRecovery, undefined);
+  assert.equal(app.warning, undefined);
+  assert.deepEqual(app.calls, ["init", "bind"]);
+});
 
 it("revalidates a tenant matching the cookie and refuses automatic login for an unusable saved tenant", async () => {
   const app = boot("https://admin.example/todo?__tenant=prior&_autoLogin=1", {
-    switchTenant: async () => "disabled", ready: () => false,
+    switchTenant: async () => "disabled", init: async () => {}, ready: () => false,
   });
   await app.service.load();
-  assert.ok(app.warning);
-  assert.deepEqual(app.calls, ["init", "bind"]);
+  assert.equal(app.service.tenantRecovery.issue, "disabled");
+  assert.equal(app.warning, undefined);
+  assert.deepEqual(app.calls, ["ui"]);
   const saved = boot("https://admin.example/todo?_autoLogin=1", { ready: () => false });
   await saved.service.load();
   assert.deepEqual(saved.calls, ["init", "bind"]);
+});
+
+it("offers the failed business link on the configured 500 page, including after refresh", async () => {
+  const href = "https://admin.example/orders?code=SP123&state=pending#details";
+  const app = boot(href);
+  app.service.exception500Url = "/custom/unavailable";
+  app.service.geex.init = async () => { throw new Error("Startup failed"); };
+  await app.service.load();
+  assert.equal(app.navigation.url, "/custom/unavailable");
+  assert.equal(app.navigation.options.replaceUrl, true);
+  assert.equal(app.service.startupRetryUrl, href);
+  const reload = boot(app.location.href);
+  reload.service.exception500Url = app.service.exception500Url;
+  reload.history.state = app.history.state;
+  await reload.service.load();
+  assert.equal(reload.service.startupRetryUrl, href);
+
+  const stillFailing = boot(app.location.href);
+  stillFailing.service.exception500Url = app.service.exception500Url;
+  stillFailing.history.state = app.history.state;
+  stillFailing.service.geex.init = app.service.geex.init;
+  await stillFailing.service.load();
+  assert.equal(stillFailing.service.startupRetryUrl, href);
+});
+
+it("does not save or replay an authorization response or the exception page as a startup retry", async () => {
+  for (const path of [
+    "/auth/login?code=once&state=abc",
+    "/auth/login?code=once&state=WechatWebLink",
+    "/auth/login#error=denied&state=abc",
+    "/exception/500?error=loop",
+  ]) {
+    const app = boot("https://admin.example" + path);
+    app.service.geex.init = async () => { throw new Error("Startup failed"); };
+    await app.service.load();
+    assert.equal(app.navigation.url, "/exception/500");
+    assert.equal(app.history.state.geexStartupTarget, undefined);
+    assert.equal(app.service.startupRetryUrl, undefined);
+  }
+  const app = boot("https://admin.example/exception/500");
+  app.service.oAuthService.redirectUri = "https://admin.example/oidc/callback";
+  for (const href of [
+    "https://admin.example/oidc/callback?code=once",
+    "https://admin.example/auth/login?code=once&state=WechatWebLink",
+    "https://other.example/orders",
+    "https://admin.example/exception/500",
+    "invalid url",
+    null,
+  ]) {
+    app.history.state = { geexStartupTarget: href };
+    assert.equal(app.service.startupRetryUrl, undefined);
+  }
 });
 
 it("strips only applied tenant and auto-login controls before starting the challenge", async () => {

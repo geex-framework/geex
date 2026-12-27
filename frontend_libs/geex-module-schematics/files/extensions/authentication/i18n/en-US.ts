@@ -16,6 +16,14 @@ export default {
     codeGenerator: "Code generator",
   },
   tenant: {
+    recovery: {
+      target: "Requested tenant",
+      saved: "Current selection",
+      switch: "Switch tenant",
+      invalid: { title: "Tenant not found", hint: "Check the tenant code in the link or choose another tenant." },
+      disabled: { title: "Tenant disabled", hint: "Choose another tenant or contact your administrator to restore access." },
+      unavailable: { title: "Unable to verify tenant", hint: "Try again later or choose another tenant." },
+    },
     label: "Tenant:",
     switch: "Switch",
   },

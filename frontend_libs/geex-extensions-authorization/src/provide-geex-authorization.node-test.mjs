@@ -3,6 +3,12 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import ts from "typescript";
+import { compileFunction } from "node:vm";
+import { createRequire } from "node:module";
+import "@angular/compiler";
+import { DestroyRef, Injector } from "@angular/core";
+import { ACLService } from "@delon/acl";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 
@@ -22,6 +28,48 @@ describe("provideGeexAuthorization", () => {
     const api = fs.readFileSync(path.join(__dirname, "public-api.ts"), "utf8");
     assert.match(api, /authorization\.types/);
     assert.match(api, /authorize\.guard/);
+  });
+
+  it("waits for module startup before reading the user and persists subsequent permission changes once", async () => {
+    let requests = 0;
+    const writes = [];
+    const geex = { authentication: { init: async () => { requests++; }, user: () => ({ id: "a" }) } };
+    const bindings = { geex, ACLService, DestroyRef, Injectable: () => type => type };
+    function load(file) {
+      const source = fs.readFileSync(path.join(__dirname, file), "utf8");
+      const { outputText } = ts.transpileModule(source, {
+        compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS, experimentalDecorators: true },
+      });
+      compileFunction(outputText, ["exports", "require"])(bindings, () => bindings);
+    }
+    load("local-storage-acl.service.ts");
+    load("authorization.module.ts");
+    const { AlainConfigService } = createRequire(import.meta.resolve("@delon/acl"))("@delon/util/config");
+    const injector = Injector.create({ providers: [
+      { provide: AlainConfigService, useValue: { merge: (_, defaults) => defaults } },
+      { provide: ACLService, useFactory: () => bindings.LocalStorageACLService.new(injector) },
+    ] });
+    try {
+      const module = geex.authorization = bindings.createAuthorizationModule(injector);
+      module.loadAcl = () => ({ roles: ["saved"], abilities: [3], full: false });
+      module.persistAcl = data => writes.push(data);
+      const acl = injector.get(ACLService);
+      await Promise.resolve();
+      assert.equal(requests, 0);
+      assert.equal(acl.can("saved"), false);
+      await module.init();
+      assert.equal(requests, 1);
+      assert.equal(acl.can("saved"), true);
+      assert.equal(acl.canAbility(3), true);
+      await module.init(true);
+      const previous = writes.length;
+      acl.setRole(["live"]);
+      assert.equal(writes.length, previous + 1);
+      assert.deepEqual(writes.at(-1).roles, ["live"]);
+      assert.equal(acl.can("saved"), false);
+    } finally {
+      injector.destroy();
+    }
   });
 
   it("keeps business logic on the module, not the guard", () => {

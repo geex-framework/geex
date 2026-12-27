@@ -18,7 +18,7 @@ import { RoutedComponent, geex } from "@geexcode/geex-angular";
 import { SharedModule } from "@/shared/shared.module";
 import type { ChangePasswordRequest } from "@/gql";
 import { changePassword } from "../../graphql/user.operations.gql";
-import type { User } from "@geexcode/geex-extensions-identity";
+import { type User, withOrgParents } from "@geexcode/geex-extensions-identity";
 import { generatePersonalAccessToken } from "../../graphql/me.operations.gql";
 import { deliveryKey, GeexMessageActions, type ReceivedMessage, type MessagingModule } from "@geexcode/geex-extensions-messaging";
 import { FavoritesSectionComponent } from "@geexcode/geex-extensions-favorites";
@@ -194,11 +194,11 @@ export class MyProfilePage extends RoutedComponent<{}> {
         return [];
       }
       const orgs = userData.orgs.flatMap(org => [org, ...org.allParentOrgs]).distinctBy(org => org.code);
-      const data = orgs.map(x => ({
-        code: x.code,
-        name: x.name,
-        expanded: x.code.lastIndexOf(".") == -1,
-        pCode: x.code.substring(0, x.code.lastIndexOf(".")),
+      const data = withOrgParents(orgs).map(({ org, parent }) => ({
+        code: org.code,
+        name: org.name,
+        expanded: !parent,
+        pCode: parent?.code,
       }));
 
       return this.arrService.arrToTreeNode(data, {

@@ -58,7 +58,45 @@ signIn(returnUrl: string, token: string, remember: boolean): void {
 
 Pass `{ token }` for a new registration. WeChat uses `establishSession({ token, returnUrl })` and delegates to the same entry. A new login defaults to persistent storage, including after an abandoned tab-only attempt. An automatic challenge for an existing valid session keeps that session’s storage scope. Pass `remember: false` to keep PKCE state and credentials in this tab and request `geex_tab_only=1` from the issuer. The `oauthStorage` option still supplies the persistent store. The storage adapter now lives in `@geexcode/geex-angular`.
 
-For `?__tenant=acme&_autoLogin=1`, startup verifies `acme` even if the cookie already names it. After success the return URL retains business parameters and the fragment. If the switch fails, the sign-in page offers a retry of the original link. Startup waits for a usable tenant before starting an automatic challenge.
+### Recovering a tenant link
+
+Startup resolves an explicit `__tenant` before activating an existing session, with or without `_autoLogin=1`. Even a code matching the cookie is checked. A successful auto-login retains the business parameters and fragment.
+
+In a multi-tenant admin, place this route first in the root `Routes` array. Import `inject` from `@angular/core` and `GeexStartupService` from `@geexcode/geex-angular`. Adjust the import path to the installed authentication module.
+
+```ts
+{
+  path: "**",
+  canMatch: [() => !!inject(GeexStartupService).tenantRecovery],
+  loadComponent: () => import("./modules/authentication/pages/tenant-recovery.page")
+    .then(m => m.TenantRecoveryPage),
+}
+```
+
+A failed target opens `TenantRecoveryPage` at the login URL. Only UI and tenant modules initialize. Use `tenantRecovery.issue` to distinguish `invalid`, `disabled` and `unavailable`. Display the target code and saved selection as text. Reloading or cancelling the switch preserves this history entry. `tenantRecovery.retry()` reopens the original link. Call `tenantRecovery?.finish()` just before reloading after an explicit `switchTenant` result of `"applied"`.
+
+Upgrade Angular, authorization, authentication and multi-tenant together. Move the root match from the inline `TenantSelectionComponent` to the recovery page and install the new translations. The page owns failure feedback. Use `SilentApollo` for tenant checks handled by the page. A silent HTTP request now leaves 401 feedback to the caller too. Use the default client for the standard session-expired prompt. Keep the selector in login and registration forms. For a custom authorization module using `LocalStorageACLService`, await `restore()` during module initialization.
+
+### Exception pages
+
+Mount the public routes outside the authenticated layout, before the final wildcard. Replace local 403/404/500 wrappers with the exported children.
+
+```ts
+import { geexExceptionRoutes } from "@geexcode/geex-angular";
+
+const exceptionRoute = { path: "exception", children: geexExceptionRoutes };
+```
+
+- The 403 page offers account switching. Signed-in users can also open their profile. Override `GEEX_EXCEPTION_403_PROFILE_PATH` (default `/identity/me`) and optionally `GEEX_EXCEPTION_403_PROFILE_LABEL` on this route.
+- The 404 page returns home. The 500 page starts a fresh application load. It offers retry when `GeexStartupService.startupRetryUrl` identifies a same-origin business page from the failed startup. Opening the 500 URL directly offers home only.
+- For domain errors, import `GeexExceptionPageComponent`. Choose an illustration (`403`, `404` or `500`), pass localized text, and supply the applicable actions. The illustration has no effect on routing or HTTP status. The optional `context` slot accepts details such as the tenant code.
+
+```html
+<geex-exception-page illustration="404" [heading]="labels.heading" [description]="labels.help">
+  <div context>{{ recordName }}</div>
+  <button nz-button nzType="primary" (click)="retry()">{{ I18N.Geex.exception.retry }}</button>
+</geex-exception-page>
+```
 
 ## I18N
 

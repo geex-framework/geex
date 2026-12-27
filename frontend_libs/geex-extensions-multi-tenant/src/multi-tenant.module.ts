@@ -1,8 +1,8 @@
 import { Injector, signal } from "@angular/core";
-import { Apollo, gql, type TypedDocumentNode } from "apollo-angular";
+import { Apollo, type ApolloBase, gql, type TypedDocumentNode } from "apollo-angular";
 import { CookieService } from "@delon/util";
 import { firstValueFrom } from "rxjs";
-import { guardedSignal } from "@geexcode/geex-angular";
+import { guardedSignal, SilentApollo } from "@geexcode/geex-angular";
 import type { Tenant, MultiTenantModule, TenantSelection } from "./multi-tenant.types";
 
 const GQL_CHECK_TENANT: TypedDocumentNode<{ checkTenant: Tenant | null }, { code: string }> = gql`mutation checkTenant($code: String!) { checkTenant(code: $code) { code name isEnabled } }`;
@@ -16,8 +16,8 @@ export function createMultiTenantModule(injector: Injector): MultiTenantModule {
   let generation = 0;
   let switchRequest = 0;
 
-  async function loadTenantData(code: string): Promise<Tenant | null> {
-    const result = await firstValueFrom(injector.get(Apollo).mutate({
+  async function checkTenant(code: string, client: ApolloBase): Promise<Tenant | null> {
+    const result = await firstValueFrom(client.mutate({
       mutation: GQL_CHECK_TENANT, variables: { code }, fetchPolicy: "no-cache", errorPolicy: "none",
     }));
     if (result.error || result.data?.checkTenant === undefined) throw result.error ?? new Error("Incomplete tenant check");
@@ -28,7 +28,8 @@ export function createMultiTenantModule(injector: Injector): MultiTenantModule {
   async function resolve(code: string): Promise<Exclude<TenantSelection, { status: "checking" }>> {
     if (code === "") return { code, status: "host" };
     try {
-      const tenant = await loadTenantData(code);
+      // The selector and recovery page own the user-facing error for this check.
+      const tenant = await checkTenant(code, injector.get(SilentApollo, null) ?? injector.get(Apollo));
       if (!tenant) return { code, status: "invalid" };
       if (!tenant.isEnabled) return { code, status: "disabled" };
       return { code, status: "active", tenant };
@@ -47,7 +48,7 @@ export function createMultiTenantModule(injector: Injector): MultiTenantModule {
     selection: selection.asReadonly(),
     current: guardedSignal(current.asReadonly(), () => initialized),
     ready: () => selection().status === "active" || selection().status === "host",
-    loadTenantData,
+    loadTenantData: code => checkTenant(code, injector.get(Apollo)),
     init(force = false) {
       if (!initial || force) {
         const code = cookies.get("__tenant") || "";

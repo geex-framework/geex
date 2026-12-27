@@ -9,7 +9,7 @@ import {
   HttpRequest,
   HttpResponseBase,
 } from "@angular/common/http";
-import { Injectable, Injector, inject } from "@angular/core";
+import { ApplicationInitStatus, Injectable, Injector, inject } from "@angular/core";
 import { Router } from "@angular/router";
 import { ALAIN_I18N_TOKEN } from "@delon/theme";
 import { OAuthService } from "angular-oauth2-oidc";
@@ -19,6 +19,7 @@ import { Observable, of, throwError, Subject } from "rxjs";
 import { catchError, finalize, mergeMap, debounceTime, exhaustMap } from "rxjs/operators";
 
 import { geex } from "../geex";
+import { GEEX_EXCEPTION_500_PATH } from "../startup/tokens";
 import {
   GEEX_AFTER_LOGIN_NAVIGATE,
   GEEX_API_BASE_URL,
@@ -37,6 +38,8 @@ export class GeexHttpInterceptor implements HttpInterceptor {
   protected oauthService = inject(OAuthService);
   protected modalSrv = inject(NzModalService);
   private readonly I18N = inject(GEEX_I18N);
+  private readonly appInit = inject(ApplicationInitStatus);
+  private readonly exception500Url = inject(GEEX_EXCEPTION_500_PATH);
   protected statusMessages = inject(GEEX_HTTP_STATUS_MESSAGES);
   protected loginPath = inject(GEEX_LOGIN_PATH);
   protected afterLoginNavigate = inject(GEEX_AFTER_LOGIN_NAVIGATE);
@@ -104,9 +107,20 @@ export class GeexHttpInterceptor implements HttpInterceptor {
     return true;
   }
 
+  private showNotification(show: () => void): void {
+    if (this.appInit.done) return show();
+
+    // During bootstrap the same failure can take over the whole page.
+    void this.appInit.donePromise.then(() => {
+      if (this.injector.get(Router, null)?.url !== this.exception500Url) show();
+    }, show);
+  }
+
   protected notifyHttpError(status: number, text: string): void {
-    this.notification.error(this.I18N.Geex.http.error.replace("{status}", String(status)), text, {
-      nzKey: status.toString(),
+    this.showNotification(() => {
+      this.notification.error(this.I18N.Geex.http.error.replace("{status}", String(status)), text, {
+        nzKey: status.toString(),
+      });
     });
   }
 
@@ -133,7 +147,7 @@ export class GeexHttpInterceptor implements HttpInterceptor {
       case 200:
         break;
       case 401:
-        this.onUnauthorized();
+        if (!silent) this.onUnauthorized();
         break;
       case 403:
       case 404:
@@ -222,15 +236,18 @@ export class GeexHttpInterceptor implements HttpInterceptor {
       .join("\n");
 
     const hasNoData = !response || (response as any).data == null;
-    if (hasNoData) {
-      this.notification.error(this.I18N.Geex.http.error.replace("{status}", "200"), messages || this.I18N.Geex.http.graphqlError, {
-        nzKey: "graphql-200-error",
-      });
-    } else {
-      this.notification.warning(this.I18N.Geex.http.warning.replace("{status}", "200"), messages || this.I18N.Geex.http.graphqlPartial, {
-        nzKey: "graphql-200-warn",
-      });
-    }
+    this.showNotification(() => {
+      const labels = this.I18N.Geex.http;
+      if (hasNoData) {
+        this.notification.error(labels.error.replace("{status}", "200"), messages || labels.graphqlError, {
+          nzKey: "graphql-200-error",
+        });
+      } else {
+        this.notification.warning(labels.warning.replace("{status}", "200"), messages || labels.graphqlPartial, {
+          nzKey: "graphql-200-warn",
+        });
+      }
+    });
   }
 
   public handleGraphQLNetworkError(networkError: unknown): void {

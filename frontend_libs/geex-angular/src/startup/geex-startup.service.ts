@@ -16,7 +16,7 @@ import { GEEX_I18N, GEEX_I18N_SERVICE } from "../delon/tokens";
 import { GEEX_LOCALIZATION_DATA_SETTING, GEEX_LOCALIZATION_LANGUAGE_SETTING } from "../i18n/tokens";
 import { GEEX_APP_MENU_SETTING, GEEX_APP_NAME_SETTING } from "../settings-setting-names";
 import { GEEX_SUPER_ADMIN_USER_ID } from "../tokens/identity.tokens";
-import type { GeexStartupI18nAdapter } from "./types";
+import type { GeexStartupI18nAdapter, TenantIssue } from "./types";
 import { GEEX_EXCEPTION_500_PATH, GEEX_SESSION_TERMINATED_COPY, GEEX_STARTUP_OPTIONS } from "./tokens";
 
 const autoLoginTarget = "geex.authentication.autoLoginTarget";
@@ -31,8 +31,8 @@ function hasValidMenuShape(item: unknown): boolean {
 /**
  * Single bootstrap entry for app session.
  *
- * Confirm the deep-link tenant before exchanging a code. Initialize modules and UI
- * even on failure so the user can choose a tenant and sign in manually.
+ * Confirm the deep-link tenant before exchanging a code or restoring a session.
+ * A failed link can only display the tenant recovery page until the next page load.
  * Login pages must not call tryLogin/load for OIDC callbacks.
  * Password / WeChat token handoff uses initCodeFlow → IdP → this bootstrap again.
  */
@@ -57,6 +57,34 @@ export class GeexStartupService {
   private readonly defaultMenus = inject(GEEX_DEFAULT_MENUS);
   private readonly debuggerBlocker = inject(DebuggerBlockerService);
 
+  private recovery?: { code: string; issue: TenantIssue; retry(): void; finish(): void };
+
+  /** Only the recovery route may match until a retry or an explicit selection reloads the app. */
+  get tenantRecovery() {
+    return this.recovery;
+  }
+
+  get startupRetryUrl(): string | undefined {
+    const url = new URL(location.href);
+    if (url.pathname !== new URL(this.exception500Url, url.origin).pathname) return undefined;
+    return this.retryTarget(history.state?.geexStartupTarget);
+  }
+
+  private retryTarget(href: unknown): string | undefined {
+    if (typeof href !== "string" || !URL.canParse(href)) return undefined;
+    const target = new URL(href);
+    const { origin } = new URL(location.href);
+    if (target.origin !== origin || target.username || target.password) return undefined;
+    if (target.pathname === new URL(this.exception500Url, origin).pathname) return undefined;
+    // Authorization responses can contain one-time credentials. Business pages may use code/state as filters.
+    const callback = this.oAuthService.redirectUri || this.loginPath;
+    if (!URL.canParse(callback, origin)) return undefined;
+    if (target.pathname === new URL(callback, origin).pathname || target.pathname === new URL(this.loginPath, origin).pathname) {
+      return undefined;
+    }
+    return target.href;
+  }
+
   private bootstrapPromise: Promise<void> | null = null;
   private bootstrapped = false;
   private sessionWatchStarted = false;
@@ -80,6 +108,12 @@ export class GeexStartupService {
       this.debuggerBlocker.init();
       this.oAuthService.configure(this.options.oauth.getConfig());
       const tenantConfirmed = await this.confirmTenant();
+      if (this.tenantRecovery) {
+        await this.geex.ui.init();
+        await this.geex.multiTenant?.init();
+        this.bootstrapped = true;
+        return;
+      }
       if (tenantConfirmed) await this.tryOidcCodeCallback();
       this.ensureSessionWatch();
       await this.geex.init();
@@ -90,7 +124,11 @@ export class GeexStartupService {
       }
       this.bootstrapped = true;
     } catch (error) {
-      await this.router.navigateByUrl(this.exception500Url);
+      const target = this.startupRetryUrl ?? this.retryTarget(location.href);
+      await this.router.navigateByUrl(this.exception500Url, {
+        replaceUrl: true,
+        state: target ? { geexStartupTarget: target } : undefined,
+      });
       console.error(error);
     }
   }
@@ -323,26 +361,37 @@ export class GeexStartupService {
 
   private async confirmTenant(): Promise<boolean> {
     const url = new URL(location.href);
-    const targetTenantCode = url.searchParams.get("__tenant");
-    if (targetTenantCode === null) return true;
-
-    const result = await this.geex.multiTenant?.switchTenant(targetTenantCode);
-    if (result === "applied") {
-      url.searchParams.delete("__tenant");
-      history.replaceState(history.state, "", url.href);
-      return true;
+    const failed = history.state?.geexTenantTarget;
+    if (typeof failed === "string" && url.href === new URL(this.loginPath, url.origin).href && URL.canParse(failed)) {
+      const target = new URL(failed);
+      if (target.origin === url.origin && target.searchParams.has("__tenant")) {
+        return this.recoverTenant(target, history.state.geexTenantIssue);
+      }
     }
-    if (result === "superseded") return false;
+    const code = url.searchParams.get("__tenant");
+    if (code === null) return true;
 
-    // Do not open the requested business page in the previous tenant. Retry the
-    // original address even if a guard has since redirected to the sign-in page.
-    if (url.searchParams.get("_autoLogin")) history.replaceState(history.state, "", this.loginPath);
-    this.modalService.warning({
-      nzTitle: this.I18N.Geex.tenantCheckFailed,
-      nzOkText: this.I18N.Geex.refresh,
-      nzOnOk: () => location.replace(url.href),
-      nzCancelText: this.I18N.Geex.cancel,
-    });
+    const result = await this.geex.multiTenant?.switchTenant(code);
+    if (result === "superseded") return false;
+    if (result !== "applied") return this.recoverTenant(url, result);
+    url.searchParams.delete("__tenant");
+    history.replaceState(history.state, "", url.href);
+    return true;
+  }
+
+  private recoverTenant(target: URL, reason: unknown): false {
+    const issue: TenantIssue = reason === "invalid" || reason === "disabled" ? reason : "unavailable";
+    // Keep the link on this history entry only. Reloading the login page must not resume the old session.
+    history.replaceState({ ...history.state, geexTenantTarget: target.href, geexTenantIssue: issue }, "", this.loginPath);
+    this.recovery = {
+      code: target.searchParams.get("__tenant")!,
+      issue,
+      retry: () => location.replace(target.href),
+      finish: () => {
+        const { geexTenantTarget, geexTenantIssue, ...state } = history.state;
+        history.replaceState(state, "", this.loginPath);
+      },
+    };
     return false;
   }
 

@@ -1,5 +1,7 @@
 import type { Signal } from "@angular/core";
-import type { GeexModule } from "@geexcode/geex-angular";
+import type { GeexModule, TenantIssue } from "@geexcode/geex-angular";
+
+export type { TenantIssue } from "@geexcode/geex-angular";
 
 export interface Tenant {
   code: string;
@@ -10,7 +12,6 @@ export interface Tenant {
 /** @deprecated Use `Tenant`; alias for host `ITenant` compatibility. */
 export type ITenant = Tenant;
 
-export type TenantIssue = "invalid" | "disabled" | "unavailable";
 export type TenantSelection =
   | { status: "host"; code: "" }
   | { status: "active"; code: string; tenant: Tenant }

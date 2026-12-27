@@ -8,6 +8,16 @@ import { fileURLToPath } from "node:url";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 
+function loadInterceptor(HttpErrorResponse = class {}) {
+  const source = fs.readFileSync(path.join(__dirname, "geex-http.interceptor.ts"), "utf8");
+  const { outputText } = ts.transpileModule(source, {
+    compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS, experimentalDecorators: true },
+  });
+  const exports = {};
+  vm.runInNewContext(outputText, { exports, require: () => ({ HttpErrorResponse, HttpContext: class {}, Injectable: () => () => {} }) });
+  return exports;
+}
+
 describe("GeexHttpInterceptor", () => {
   it("ships default zh-CN status messages and login path tokens", () => {
     const tokens = fs.readFileSync(path.join(__dirname, "tokens.ts"), "utf8");
@@ -29,16 +39,23 @@ describe("GeexHttpInterceptor", () => {
     assert.doesNotMatch(source, /switchMap/);
   });
 
-  it("shows validation details for HTTP 400 and preserves fallbacks and silent requests", () => {
-    const source = fs.readFileSync(path.join(__dirname, "geex-http.interceptor.ts"), "utf8");
-    const { outputText } = ts.transpileModule(source, {
-      compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS, experimentalDecorators: true },
+  it("leaves a silent 401 to the calling page and still prompts for an ordinary 401", () => {
+    const { GeexHttpInterceptor } = loadInterceptor();
+    let prompts = 0;
+    const handler = Object.assign(Object.create(GeexHttpInterceptor.prototype), {
+      onUnauthorized: () => prompts++,
     });
+    handler.handleHttpStatus({ status: 401 }, true);
+    assert.equal(prompts, 0);
+    handler.handleHttpStatus({ status: 401 }, false);
+    assert.equal(prompts, 1);
+  });
+
+  it("shows validation details for HTTP 400 and preserves fallbacks and silent requests", () => {
     class HttpErrorResponse {}
-    const exports = {};
-    vm.runInNewContext(outputText, { exports, require: () => ({ HttpErrorResponse, Injectable: () => () => {} }) });
+    const { GeexHttpInterceptor } = loadInterceptor(HttpErrorResponse);
     const displayed = [];
-    const handler = Object.assign(Object.create(exports.GeexHttpInterceptor.prototype), {
+    const handler = Object.assign(Object.create(GeexHttpInterceptor.prototype), {
       statusMessages: { 400: "Bad request", 500: "Server error" },
       notifyHttpError: (status, message) => displayed.push([status, message]),
     });
@@ -56,6 +73,29 @@ describe("GeexHttpInterceptor", () => {
     assert.deepEqual(displayed, [
       [400, "Duplicate code"], [400, "Bad request"], [400, "Host detail"], [409, "Duplicate code"], [500, "Server error"],
     ]);
+  });
+
+  it("lets the startup error page report failed requests and keeps ordinary notifications", async () => {
+    const { GeexHttpInterceptor } = loadInterceptor();
+    for (const url of ["/custom/500", "/orders"]) {
+      const init = Promise.withResolvers();
+      const messages = [];
+      const handler = Object.assign(Object.create(GeexHttpInterceptor.prototype), {
+        appInit: { done: false, donePromise: init.promise },
+        exception500Url: "/custom/500",
+        injector: { get: () => ({ url, error: title => messages.push(title) }) },
+        I18N: { Geex: { http: { error: "HTTP {status}" } } },
+      });
+      handler.notifyHttpError(503, "Unavailable");
+      handler.handleGraphQLErrors({ graphQLErrors: [{ message: "No data" }] });
+      assert.deepEqual(messages, []);
+      handler.appInit.done = true;
+      init.resolve();
+      await init.promise;
+      assert.deepEqual(messages, url === "/orders" ? ["HTTP 503", "HTTP 200"] : []);
+      handler.notifyHttpError(409, "Conflict");
+      assert.equal(messages.at(-1), "HTTP 409");
+    }
   });
 
   it("exposes override hooks on the interceptor", () => {

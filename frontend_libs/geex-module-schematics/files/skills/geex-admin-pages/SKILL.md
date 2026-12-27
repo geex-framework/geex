@@ -16,6 +16,8 @@ description: 用 Geex Angular 新建或重构管理端业务页, 核对标准页
 
 在 v11 中, 侧栏提供独立业务入口. 从列表操作打开新建/编辑/详情路由, 保留直接访问的权限检查. 页面文案取自宿主的类型化 `I18N` 字典, 中英文使用相同的键路径和占位符.
 
+当接入 403/404/500 或需要独立异常页时, 按[异常页](references/page-patterns.md#异常页)核对公开路由/页面组件和恢复操作.
+
 按[查询列表示例](references/page-patterns.md#查询列表)将 `GeexListSelection` 绑定到 `[selection]`. 当用户重置筛选时, 通过 `resetFilters` 接入表单重置操作.
 
 优先改用或扩展 Geex 内置布局. 组件内部沿用 Delon 和 NG-ZORRO 原生能力. 先核对路由页和内嵌内容的边界, 业务控件留在对应内容区.

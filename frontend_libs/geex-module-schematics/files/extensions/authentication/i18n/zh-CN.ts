@@ -16,6 +16,14 @@ export default {
     codeGenerator: "代码生成器",
   },
   tenant: {
+    recovery: {
+      target: "目标租户",
+      saved: "当前选择",
+      switch: "切换租户",
+      invalid: { title: "租户不存在", hint: "请核对链接中的租户编码, 或切换到其他租户." },
+      disabled: { title: "租户已停用", hint: "请选择其他租户, 或联系管理员恢复使用." },
+      unavailable: { title: "暂时无法确认租户", hint: "请稍后重试, 或切换到其他租户." },
+    },
     label: "租户:",
     switch: "切换",
   },

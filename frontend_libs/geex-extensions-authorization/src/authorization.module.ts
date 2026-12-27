@@ -1,6 +1,8 @@
 import { Injector } from "@angular/core";
 import { ActivatedRouteSnapshot, Router, RouterStateSnapshot, UrlTree } from "@angular/router";
 import { OAuthService } from "angular-oauth2-oidc";
+import { ACLService } from "@delon/acl";
+import { LocalStorageACLService } from "./local-storage-acl.service";
 import { geex, GEEX_LOGIN_PATH, GEEX_SUPER_ADMIN_USER_ID, type IdentityClaims } from "@geexcode/geex-angular";
 import json5 from "json5";
 import type { AuthorizationAclData, AuthorizationModule } from "./authorization.types";
@@ -63,7 +65,10 @@ export function createAuthorizationModule(injector: Injector): AuthorizationModu
       }
       return module.loadAcl();
     },
-    init: async () => undefined,
+    init: async () => {
+      const acl = injector.get(ACLService);
+      if (acl instanceof LocalStorageACLService) await acl.restore();
+    },
   };
 
   return module;

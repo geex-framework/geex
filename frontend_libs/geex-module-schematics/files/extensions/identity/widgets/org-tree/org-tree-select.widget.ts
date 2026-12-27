@@ -11,8 +11,7 @@ import { NzTreeSelectComponent } from "ng-zorro-antd/tree-select";
 import { NzTreeSelectModule } from "ng-zorro-antd/tree-select";
 
 import { geex } from "@geexcode/geex-angular";
-import { OrgTypeEnum, type Org, type User } from "@geexcode/geex-extensions-identity";
-import { GEEX_ORG_OWNERSHIP_FILTER } from "@geexcode/geex-extensions-identity";
+import { GEEX_ORG_OWNERSHIP_FILTER, OrgTypeEnum, type Org, type User, withOrgParents } from "@geexcode/geex-extensions-identity";
 
 export type OrgTreeSelectWidgetSchema = SFTreeSelectWidgetSchema &
   SFUISchemaItem & {
@@ -114,15 +113,15 @@ export class OrgTreeSelectWidget extends ControlUIWidget<OrgTreeSelectWidgetSche
       ? orgs.filter(this.ui.filter)
       : this.injector.get(GEEX_ORG_OWNERSHIP_FILTER)(orgs, userData);
 
-    const data = allOwnedOrgs
-      .orderBy(x => x.code)
-      .where(x => x != null && ui.orgType!.contains(x.orgType))
-      .map(x => ({
-        code: x.code,
-        name: x.name,
-        expanded: x.code.lastIndexOf(".") == -1,
-        pCode: x.code.substring(0, x.code.lastIndexOf(".")),
-      }));
+    const visible = allOwnedOrgs
+      .filter(org => org != null && ui.orgType!.includes(org.orgType))
+      .sort((a, b) => a.code.localeCompare(b.code));
+    const data = withOrgParents(visible).map(({ org, parent }) => ({
+      code: org.code,
+      name: org.name,
+      expanded: !parent,
+      pCode: parent?.code,
+    }));
     const treeNodes = arrSrv.arrToTreeNode(data, {
       parentIdMapName: "pCode",
       idMapName: "code",

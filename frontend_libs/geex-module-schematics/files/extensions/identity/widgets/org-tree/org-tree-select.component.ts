@@ -2,7 +2,7 @@ import { Component, computed, forwardRef, inject, input, signal } from "@angular
 import { ControlValueAccessor, FormsModule, NG_VALUE_ACCESSOR } from "@angular/forms";
 import { ArrayService } from "@delon/util";
 import { geex, GEEX_I18N } from "@geexcode/geex-angular";
-import { GEEX_ORG_OWNERSHIP_FILTER, type Org, OrgTypeEnum } from "@geexcode/geex-extensions-identity";
+import { GEEX_ORG_OWNERSHIP_FILTER, type Org, OrgTypeEnum, withOrgParents } from "@geexcode/geex-extensions-identity";
 import { NzTreeSelectModule } from "ng-zorro-antd/tree-select";
 
 type Selection = string[] | Pick<Org, "id" | "code"> | null;
@@ -42,14 +42,13 @@ export class OrgTreeSelectComponent implements ControlValueAccessor {
   });
 
   protected readonly nodes = computed(() => {
-    const options = this.options();
-    const keys = new Map(options.map(org => [org.code, this.filter() ? org.code : org.id]));
-    return this.tree.arrToTreeNode(options.map(org => ({
-      key: keys.get(org.code)!,
-      parent: keys.get(org.code.substring(0, org.code.lastIndexOf("."))),
+    const key = (org: Org) => this.filter() ? org.code : org.id;
+    return this.tree.arrToTreeNode(withOrgParents(this.options()).map(({ org, parent }) => ({
+      key: key(org),
+      parent: parent && key(parent),
       name: org.name,
       disabled: org.disabled,
-      expanded: !org.code.includes("."),
+      expanded: !parent,
     })), { parentIdMapName: "parent", idMapName: "key", titleMapName: "name" });
   });
 
@@ -68,9 +67,9 @@ export class OrgTreeSelectComponent implements ControlValueAccessor {
       this.keys.set(value);
       // NG-ZORRO folds fully checked branches into the parent. List queries use exact codes.
       const selected = new Set(Array.isArray(value) ? value : []);
-      for (const org of this.options()) {
-        if (selected.has(org.code.substring(0, org.code.lastIndexOf(".")))) selected.add(org.code);
-      }
+      this.tree.visitTree(this.nodes(), (node, parent) => {
+        if (parent && selected.has(parent.key)) selected.add(node.key);
+      });
       this.change([...selected]);
     } else {
       const selected = this.options().find(org => org.id === value && !org.disabled);

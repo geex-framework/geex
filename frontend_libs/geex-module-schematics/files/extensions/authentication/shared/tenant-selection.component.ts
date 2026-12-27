@@ -35,6 +35,6 @@ export class TenantSelectionComponent {
   private readonly dialogs = inject(ModalHelper);
 
   change(): void {
-    this.dialogs.create(TenantSwitcherComponent, {}, TenantSwitcherComponent.formOptions).subscribe();
+    TenantSwitcherComponent.open(this.dialogs);
   }
 }

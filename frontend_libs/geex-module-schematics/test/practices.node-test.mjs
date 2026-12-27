@@ -96,13 +96,13 @@ let formChanges;
 function editorFixture() {
   const angular = createRequire(path.join(libs, "geex-angular/package.json"));
   angular("@angular/compiler");
-  const { signal, computed, ViewEncapsulation } = angular("@angular/core");
+  const { signal, computed, untracked, ViewEncapsulation } = angular("@angular/core");
   const { SFComponent } = angular("@delon/form");
   const { FormBuilder, FormControl, FormGroup, FormArray, Validators } = angular("@angular/forms");
   const { cloneDeep, isEqual, escape } = angular("lodash-es");
   const shared = {
     AppPermission: new Proxy({}, { get: (_, key) => key }),
-    signal, computed, cloneDeep, isEqual, escape, FormControl, FormGroup, FormArray, Validators, inject: token => token ?? {},
+    signal, computed, untracked, cloneDeep, isEqual, escape, FormControl, FormGroup, FormArray, Validators, inject: token => token ?? {},
     viewChild: () => () => undefined, Component: () => type => type, ViewChild: () => () => {}, GeexMutation: class {},
     RoutedComponent: class {
       I18N = { Identity: { user: {}, role: {} }, ApprovalFlows: { tags: {} }, BlobStorage: {} };
@@ -262,36 +262,68 @@ test("Message delivery conflict retains recipients until an explicit refresh and
   assert.deepEqual(sends[1], { messageId: "m", revision: "r2", toUserIds: ["b"] });
 });
 
-async function checkOrgOptions(file) {
+function orgTreeFixture() {
   const angular = createRequire(path.join(libs, "geex-angular/package.json"));
   const shared = editorFixture();
+  const { ArrayService } = angular("@delon/util");
+  const { runInInjectionContext, ViewEncapsulation } = angular("@angular/core");
+  const tree = runInInjectionContext({ get: () => ({ merge: (_, defaults) => defaults }) }, () => new ArrayService());
   const { getData, toBool } = angular("@delon/form");
-  const { OrgTreeSelectWidget } = loadEditor(file, {
-    ...shared, getData, toBool, ControlUIWidget: class {}, ViewEncapsulation: {}, OrgTypeEnum: {},
-  });
-  for (const code of [undefined, "org1"]) {
-    const data = code ? [{ code, name: "Branch" }] : [];
-    const nodes = data.map(row => ({ key: row.code, title: row.name }));
-    const options = { where: predicate => data.filter(predicate) };
+  return {
+    ...shared, ...loadEditor(path.join(libs, "geex-extensions-identity/src/org-hierarchy.ts"), {}),
+    ArrayService: tree, input: shared.signal, forwardRef: factory => factory, OrgTypeEnum: { Default: "Default" },
+    getData, toBool, ViewEncapsulation, ControlUIWidget: class {},
+  };
+}
+
+async function checkOrgOptions(file) {
+  const shared = orgTreeFixture();
+  const { OrgTreeSelectWidget } = loadEditor(file, shared);
+  for (const codes of [[], ["HQ"], ["HQ", "HQ.A.B"]]) {
+    const data = codes.map(code => ({ code, name: code, orgType: "Default" }));
     const widget = Object.assign(Object.create(OrgTreeSelectWidget.prototype), {
-      ui: { multiple: true, filter: () => true, orgType: { contains: () => true } },
+      ui: { multiple: true, filter: () => true },
       schema: { type: "string", default: [] },
-      injector: { get: () => ({ arrToTreeNode: () => Object.assign(nodes, { firstOrDefault: () => nodes[0] }) }) },
+      injector: { get: () => shared.ArrayService },
       userData$: () => ({ id: "editor" }),
-      orgs$: () => ({ filter: () => ({ orderBy: () => options }) }),
+      orgs$: () => data,
       setValue(value) { this.value = value; },
     });
     await widget.ngOnInit();
     assert.equal(widget.schema.enum, undefined, "Tree nodes must not constrain the serialized organization codes.");
-    const codes = code ? [code] : [];
     widget.reset(codes);
     assert.deepEqual(widget.value, codes);
-    assert.deepEqual(Array.from(widget.nodes, node => node.key), codes);
+    assert.deepEqual(Array.from(widget.nodes, node => node.key), codes.slice(0, 1));
+    if (codes.length) assert.deepEqual(Array.from(widget.nodes[0].children, node => node.key), codes.slice(1));
   }
 }
 
 test("empty and populated organization trees keep the form schema valid on reset", () =>
   checkOrgOptions(path.join(templates, "identity/widgets/org-tree/org-tree-select.widget.ts")));
+
+function checkOrgBranch(file) {
+  const rows = ["HQ.A.B", "HQ", "HQ2.A", "HQ.A.B.C", "HQ.X.Y"].map(code => ({
+    code, id: code + "-id", orgType: "Default", name: code,
+  }));
+  const { OrgTreeSelectComponent } = loadEditor(file, {
+    ...orgTreeFixture(),
+    geex: { identity: { orgs: () => [...rows, { ...rows[0], code: "HQ.A", tenantCode: "foreign" }] } },
+  });
+  const picker = new OrgTreeSelectComponent();
+  const changes = [];
+  picker.registerOnChange(value => changes.push(Array.from(value)));
+  picker.select(["HQ"]);
+  picker.select(["HQ.A.B"]);
+  picker.select([]);
+  assert.deepEqual(changes, [["HQ", "HQ.A.B", "HQ.A.B.C", "HQ.X.Y"], ["HQ.A.B", "HQ.A.B.C"], []]);
+  const roots = picker.nodes();
+  assert.deepEqual(Array.from(roots, node => node.key), ["HQ", "HQ2.A"]);
+  assert.deepEqual(roots[0].children.map(node => node.key), ["HQ.A.B", "HQ.X.Y"]);
+  assert.equal(roots[0].children[0].children[0].key, "HQ.A.B.C");
+}
+
+test("organization branch selection includes visible descendants across missing levels", () =>
+  checkOrgBranch(path.join(templates, "identity/widgets/org-tree/org-tree-select.component.ts")));
 
 async function checkUserCreation(file, createOnly = false) {
   const shared = editorFixture();
@@ -1850,6 +1882,8 @@ for (const host of ["TEMPLATE", "PLATFORM"]) {
       checkRoleRename(path.join(app, "features/identity/role/pages/role-edit.page.ts")));
     test("Platform organization tree options stay out of the form schema", () =>
       checkOrgOptions(path.join(app, "shared/widgets/org-tree-select.widget.ts")));
+    test("Platform organization branch selection includes visible descendants across missing levels", () =>
+      checkOrgBranch(path.join(app, "shared/components/org-tree-select.component.ts")));
     test("Platform blocks duplicate user creation, retains rejected input and reuses the created ID", () =>
       checkUserCreation(path.join(app, "features/identity/user/pages/user-edit.page.ts")));
     test("Platform validates optional contacts and dates and sends explicit clearing", () =>
@@ -1926,11 +1960,42 @@ function checkAdminPages(root, platform = false) {
   const profile = file("identity/pages/me/my-profile.page.ts", "personal/pages/my-profile.page.ts");
   const prefix = platform ? "Platform" : "Template";
 
+  test(prefix + " leaves tenant recovery only after an explicit selection succeeds", async () => {
+    const { signal } = createRequire(path.join(libs, "geex-angular/package.json"))("@angular/core");
+    const calls = [];
+    const geex = { multiTenant: {
+      selection: () => ({ code: "north", status: "active" }),
+      switchTenant: async code => code === "closed" ? "disabled" : "applied",
+    } };
+    const startup = { tenantRecovery: { finish: () => calls.push("finish") } };
+    const { TenantSwitcherComponent } = loadEditor(file(
+      "multi-tenant/components/tenant-switcher/tenant-switcher.component.ts", "tenant/components/tenant-switcher/tenant-switcher.component.ts",
+    ), {
+      signal, Geex: geex, GeexStartupService: startup, GEEX_I18N: { MultiTenant: { switcher: {} }, Common: { action: {} } },
+      Component: () => type => type, inject: token => token,
+      ModalComponentBase: class { configureForm(options) { this.submit = options.save; } },
+    }, [], { location: { reload: () => calls.push("reload") } });
+    const picker = new TenantSwitcherComponent();
+    assert.equal(picker.tenantCode, "north");
+    picker.tenantCode = "closed";
+    await picker.submit();
+    assert.equal(picker.issue(), "disabled");
+    assert.equal(picker.tenantCode, "closed");
+    assert.deepEqual(calls, []);
+    picker.tenantCode = "";
+    await picker.submit();
+    assert.deepEqual(calls, ["finish", "reload"]);
+  });
+
   test(prefix + " can cancel and reopen tenant selection without a result", async () => {
     const angular = createRequire(path.join(libs, "geex-angular/package.json"));
     const { defer, EMPTY, firstValueFrom } = angular("rxjs");
     const ModalHelper = Symbol("ModalHelper");
-    const TenantSwitcherComponent = { formOptions: {} };
+    const { TenantSwitcherComponent } = loadEditor(file(
+      "multi-tenant/components/tenant-switcher/tenant-switcher.component.ts", "tenant/components/tenant-switcher/tenant-switcher.component.ts",
+    ), {
+      Component: () => type => type, ModalComponentBase: class { static formOptions = {}; },
+    });
     let opened = 0;
     const dialogs = {
       create(component, _, options) {
@@ -1940,16 +2005,21 @@ function checkAdminPages(root, platform = false) {
         return Object.assign(result, { firstValuePromise: () => firstValueFrom(result) });
       },
     };
-    const { TenantSelectionComponent } = loadEditor(file(
-      "authentication/shared/tenant-selection.component.ts", "auth/shared/tenant-selection.component.ts",
-    ), {
+    const bindings = {
       Component: () => type => type, ModalHelper, TenantSwitcherComponent,
       inject: token => token === ModalHelper ? dialogs : {},
-    });
-    const selection = new TenantSelectionComponent();
-    await selection.change();
-    await selection.change();
-    assert.equal(opened, 2);
+    };
+    const { TenantSelectionComponent } = loadEditor(file(
+      "authentication/shared/tenant-selection.component.ts", "auth/shared/tenant-selection.component.ts",
+    ), bindings);
+    const { TenantRecoveryPage } = loadEditor(file(
+      "authentication/pages/tenant-recovery.page.ts", "auth/pages/tenant-recovery.page.ts",
+    ), bindings);
+    for (const entry of [new TenantSelectionComponent(), new TenantRecoveryPage()]) {
+      await entry.change();
+      await entry.change();
+    }
+    assert.equal(opened, 4);
   });
 
   test(prefix + " reuses the same setting by name across obsolete query strings and fragments", () => {
@@ -2454,6 +2524,21 @@ function checkAdminPages(root, platform = false) {
     await modal.submit();
     assert.equal(modal.password, "");
     assert.deepEqual(events, ["reset", "closed"]);
+  });
+
+  test(prefix + " profile keeps organizations nested across a gap in the membership path", () => {
+    const shared = orgTreeFixture();
+    class Organizations extends Array {
+      distinctBy(key) { return [...new Map(this.map(row => [key(row), row])).values()]; }
+    }
+    const orgs = new Organizations({ code: "HQ.A.B", name: "Branch", allParentOrgs: [{ code: "HQ", name: "Office" }] });
+    const { MyProfilePage } = loadEditor(profile, {
+      ...shared, geex: { authentication: { user: () => ({ orgs }) } }, environment: { auth: {} },
+      toSignal: shared.signal, RoutedComponent: class { route = { fragment: { subscribe() {} } }; },
+    });
+    const nodes = new MyProfilePage().nodes$();
+    assert.deepEqual(Array.from(nodes, node => node.key), ["HQ"]);
+    assert.deepEqual(Array.from(nodes[0].children, node => node.key), ["HQ.A.B"]);
   });
 
   test(prefix + " refuses to clear the password dialog while a submission is pending", () => {
@@ -4835,6 +4920,30 @@ test("WeChat web and mini program sessions both start a fresh login with the iss
   assert.deepEqual(logins, [["/orders/7", { token: "web" }], ["/profile?tab=account", { token: "mini" }]]);
 });
 
+test("tenant selection reports failed checks locally while direct lookups keep their normal error channel", async () => {
+  const angular = createRequire(path.join(libs, "geex-angular/package.json"));
+  const { signal } = angular("@angular/core");
+  const { firstValueFrom, throwError } = angular("rxjs");
+  const { guardedSignal } = loadEditor(path.join(libs, "geex-angular/src/guarded-signal.ts"), {});
+  const CookieService = Symbol("CookieService"), Apollo = Symbol("Apollo"), SilentApollo = Symbol("SilentApollo");
+  const { createMultiTenantModule } = loadEditor(path.join(libs, "geex-extensions-multi-tenant/src/multi-tenant.module.ts"), {
+    CookieService, Apollo, SilentApollo, guardedSignal, signal, firstValueFrom, gql: ([source]) => parse(source),
+  });
+  const checks = [];
+  const client = name => ({ mutate({ variables: { code } }) {
+    checks.push([name, code]);
+    return throwError(() => new Error("offline"));
+  } });
+  const tenants = createMultiTenantModule(new Map([
+    [CookieService, { get: () => "old" }], [Apollo, client("normal")], [SilentApollo, client("silent")],
+  ]));
+  await tenants.init();
+  assert.equal(tenants.selection().status, "unavailable");
+  assert.equal(await tenants.switchTenant("new"), "unavailable");
+  await assert.rejects(tenants.loadTenantData("other"), /offline/);
+  assert.deepEqual(checks, [["silent", "old"], ["silent", "new"], ["normal", "other"]]);
+});
+
 test("tenant switching preserves the old choice on unavailable or invalid results and retries only the latest decision", async () => {
   const angular = createRequire(path.join(libs, "geex-angular/package.json"));
   const { signal } = angular("@angular/core");
@@ -6543,6 +6652,20 @@ function orgFixture() {
     },
   };
 }
+
+test("visible organization parents follow the closest dotted path within one tenant regardless of order", () => {
+  const { withOrgParents } = loadEditor(path.join(libs, "geex-extensions-identity/src/org-hierarchy.ts"), {});
+  const rows = [
+    { code: "HQ.A.B.C", tenantCode: "t" }, { code: "HQ.A.B", tenantCode: "t" },
+    { code: "HQ.A", tenantCode: "T" }, { code: "HQ", tenantCode: "t" },
+    { code: "HQ2.A", tenantCode: "t" }, { code: "HQ.A.B.C" }, { code: "HQ", tenantCode: null },
+  ];
+  const hierarchy = withOrgParents(rows);
+  assert.deepEqual(Array.from(hierarchy, row => row.org), rows);
+  assert.deepEqual(Array.from(hierarchy, row => row.parent), [
+    rows[1], rows[3], undefined, undefined, undefined, rows[6], undefined,
+  ]);
+});
 
 test("Organization membership exposes only the same tenant and exact or dotted descendants", async () => {
   const { rows, ids, descendants } = orgFixture();
