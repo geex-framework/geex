@@ -41,6 +41,8 @@ For mapped interfaces, filters and projections use the BSON member map of the re
 
 In `row.Id == first || row.Name == second`, only the value compared with the ObjectId field is converted to a BSON ObjectId. A 24-character hexadecimal name remains a string. The same mapping applies to `ids.Contains(row.Id)`. See [query expression tests](test/TestQueryableExecutor.cs).
 
+String operations on an ObjectId-backed string use its 24-character lowercase hexadecimal text. For example, `row.Id.StartsWith("aa")` filters on the prefix before paging, including when a GraphQL filter supplies the prefix. Direct equality, membership and sorting still use the stored ObjectId. See [ObjectId string queries](test/TestObjectIdStrings.cs).
+
 Geex translates `DateTime.Year`, `Month`, `Day`, `Hour`, `Minute`, `Second`, `Millisecond`, `DayOfWeek`, `DayOfYear` and `Date` in both `Where` and `Select`. For example, `query.Where(row => row.CreatedDate.Year == 2023)` runs in MongoDB. `GEEX005` warns about unsupported date properties such as `DateTime.Kind` and `DateTimeOffset.Offset` in query predicates. See the [supported expressions](../Geex.Analyzer.TestCode/QueryTests/SupportedDateTimeProperty.cs) and the [mixed predicate](../Geex.Analyzer.TestCode/QueryTests/UnsupportedDateTimePropertyInWhere.cs).
 
 ## Computed properties

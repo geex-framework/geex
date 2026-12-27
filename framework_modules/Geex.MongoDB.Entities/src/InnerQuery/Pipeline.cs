@@ -1034,17 +1034,20 @@ namespace MongoDB.Entities.InnerQuery
             return new BsonString("$" + tempVariableName);
         }
 
-        /// <summary>
-        /// Accepts a mongo expression of the specified .Net type.
-        /// If the expression is a string, then a new Mongo expression is returned
-        /// equivalent to: mongoExpression ?? "".
-        /// Else the original mongoExpression is returned unchanged.
-        /// </summary>
-        public BsonValue ReplaceNullStringWithEmptyString(Type expressionType, BsonValue mongoExpression)
+        // A projected CLR string can still carry a BSON ObjectId after its field mapping is lost.
+        private BsonValue BuildStringOperand(Expression operand)
         {
-            return expressionType == typeof(string)
-                       ? new BsonDocument("$ifNull", new BsonArray([mongoExpression, BsonValue.Create("")]))
-                       : mongoExpression;
+            var value = BuildMongoSelectExpression(operand);
+            if (operand.Type == typeof(string))
+            {
+                if (operand is ConstantExpression or BinaryExpression { NodeType: ExpressionType.Add })
+                    return value;
+                if (operand is MemberExpression { Member: PropertyInfo property } member &&
+                    QueryablePropertyVisitor.GetMappedProperty(member.Expression?.Type, property)?.GetSerializer()
+                        is StringSerializer { Representation: BsonType.String })
+                    return value;
+            }
+            return new BsonDocument("$toString", value);
         }
 
         /// <summary>
@@ -1070,7 +1073,7 @@ namespace MongoDB.Entities.InnerQuery
                 if (member.DeclaringType == typeof(string))
                 {
                     if (member.Name == "Length")
-                        return new BsonDocument("$strLenCP", BuildMongoSelectExpression(memberExpression.Expression));
+                        return new BsonDocument("$strLenCP", BuildStringOperand(memberExpression.Expression));
 
                     throw new InvalidQueryException($"{member.Name} property on String not supported due to lack of Mongo support :(");
                 }
@@ -1187,6 +1190,13 @@ namespace MongoDB.Entities.InnerQuery
             {
                 var left = binExp.Left;
                 var right = binExp.Right;
+                if (binExp.NodeType == ExpressionType.Add && (left.Type == typeof(string) || right.Type == typeof(string)))
+                {
+                    // Unlike $concat, CLR string concatenation treats null as empty text.
+                    BsonDocument Part(Expression operand) => new("$ifNull", new BsonArray { BuildStringOperand(operand), "" });
+                    return new BsonDocument("$concat", new BsonArray { Part(left), Part(right) });
+                }
+
                 var equality = binExp.NodeType is ExpressionType.Equal or ExpressionType.NotEqual;
                 var leftValue = equality ? BuildComparisonOperand(left, right) : BuildMongoSelectExpression(left);
                 var rightValue = equality ? BuildComparisonOperand(right, left) : BuildMongoSelectExpression(right);
@@ -1204,29 +1214,6 @@ namespace MongoDB.Entities.InnerQuery
                     binExp.NodeType is ExpressionType.LessThan or ExpressionType.LessThanOrEqual
                         or ExpressionType.GreaterThan or ExpressionType.GreaterThanOrEqual)
                     return LiftedComparison(mongoOperator, leftValue, rightValue);
-
-                // Support string concatenation via the "+" operator.
-                // If either side is a string, then replace $add with $concat
-                if (binExp.NodeType == ExpressionType.Add && (binExp.Left.Type == typeof(string) || binExp.Right.Type == typeof(string)))
-                {
-                    mongoOperator = "$concat";
-
-                    // Convert non-string values to strings for MongoDB $concat
-                    if (binExp.Left.Type != typeof(string))
-                    {
-                        leftValue = new BsonDocument("$toString", leftValue);
-                    }
-                    if (binExp.Right.Type != typeof(string))
-                    {
-                        rightValue = new BsonDocument("$toString", rightValue);
-                    }
-
-                    // In Mongo: $concat(null, "foo") => null.
-                    // In  .Net: null + "foo" => foo
-                    // So swap out null strings with empty strings to match .Net behavior
-                    leftValue = ReplaceNullStringWithEmptyString(binExp.Left.Type == typeof(string) ? binExp.Left.Type : typeof(string), leftValue);
-                    rightValue = ReplaceNullStringWithEmptyString(binExp.Right.Type == typeof(string) ? binExp.Right.Type : typeof(string), rightValue);
-                }
 
                 // BSON dates use milliseconds. Keep durations in ticks until they meet a date operand.
                 if (binExp.NodeType is ExpressionType.Subtract or ExpressionType.Add)
@@ -1319,8 +1306,8 @@ namespace MongoDB.Entities.InnerQuery
                         if (callExp.Arguments.Count != 2)
                             throw new InvalidQueryException($"Only supported overload of string.Compare (and CompareOrdinal) is string.Compare(string, string)");
 
-                        var exp1 = BuildComparisonOperand(callExp.Arguments[0], callExp.Arguments[1]);
-                        var exp2 = BuildComparisonOperand(callExp.Arguments[1], callExp.Arguments[0]);
+                        var exp1 = BuildStringOperand(callExp.Arguments[0]);
+                        var exp2 = BuildStringOperand(callExp.Arguments[1]);
 
                         return new BsonDocument("$cmp", new BsonArray([exp1, exp2]));
                     }
@@ -1336,7 +1323,7 @@ namespace MongoDB.Entities.InnerQuery
                         if (callExp.Arguments[0] is not ConstantExpression { Value: string or char } argument)
                             throw new InvalidQueryException($".{callExp.Method.Name}(...) requires a constant search value.");
 
-                        var input = BuildMongoSelectExpression(callExp.Object);
+                        var input = BuildStringOperand(callExp.Object);
                         var text = argument.Value.ToString()!;
                         if (callExp.Method.Name == nameof(string.EndsWith))
                             return new BsonDocument("$regexMatch", new BsonDocument
@@ -1351,9 +1338,9 @@ namespace MongoDB.Entities.InnerQuery
                     }
 
                     if (callExp.Method.Name == "ToUpper")
-                        return new BsonDocument("$toUpper", BuildMongoSelectExpression(callExp.Object));
+                        return new BsonDocument("$toUpper", BuildStringOperand(callExp.Object));
                     if (callExp.Method.Name == "ToLower")
-                        return new BsonDocument("$toLower", BuildMongoSelectExpression(callExp.Object));
+                        return new BsonDocument("$toLower", BuildStringOperand(callExp.Object));
 
                     if (callExp.Method.Name is nameof(string.Trim) or nameof(string.TrimStart) or nameof(string.TrimEnd))
                     {
@@ -1363,7 +1350,7 @@ namespace MongoDB.Entities.InnerQuery
                             nameof(string.TrimEnd) => "$rtrim",
                             _ => "$trim"
                         };
-                        var options = new BsonDocument("input", BuildMongoSelectExpression(callExp.Object));
+                        var options = new BsonDocument("input", BuildStringOperand(callExp.Object));
                         if (callExp.Arguments.Count == 1)
                         {
                             var chars = callExp.Arguments[0] switch
@@ -1383,9 +1370,9 @@ namespace MongoDB.Entities.InnerQuery
                     {
                         return new BsonDocument("$replaceAll", new BsonDocument
                         {
-                            {"input", BuildMongoSelectExpression(callExp.Object)},
-                            {"find", BuildMongoSelectExpression(callExp.Arguments[0])},
-                            {"replacement", BuildMongoSelectExpression(callExp.Arguments[1])}
+                            {"input", BuildStringOperand(callExp.Object)},
+                            {"find", BuildStringOperand(callExp.Arguments[0])},
+                            {"replacement", BuildStringOperand(callExp.Arguments[1])}
                         });
                     }
 
@@ -1393,8 +1380,8 @@ namespace MongoDB.Entities.InnerQuery
                     if (callExp.Method.Name == "Split" && callExp.Arguments.Count >= 1)
                     {
                         return new BsonDocument("$split", new BsonArray([
-                            BuildMongoSelectExpression(callExp.Object),
-                            BuildMongoSelectExpression(callExp.Arguments[0])
+                            BuildStringOperand(callExp.Object),
+                            BuildStringOperand(callExp.Arguments[0])
                         ]));
                     }
 
@@ -1409,7 +1396,7 @@ namespace MongoDB.Entities.InnerQuery
                         // Build {$substrCP: ["stringToTakeSubstringOf", index, count]}
                         return new BsonDocument("$substrCP",
                                                 new BsonArray([
-                                                    BuildMongoSelectExpression(callExp.Object),
+                                                    BuildStringOperand(callExp.Object),
                                                     BuildMongoSelectExpression(callExp.Arguments[0]),
                                                     characterCount
                                                 ]));
@@ -1420,8 +1407,8 @@ namespace MongoDB.Entities.InnerQuery
                         // Build {indexOfCP: ["stringToSearchWithin", "stringToSearchFor"]}
                         return new BsonDocument("$indexOfCP",
                                                 new BsonArray([
-                                                    BuildMongoSelectExpression(callExp.Object),
-                                                    BuildMongoSelectExpression(callExp.Arguments[0])
+                                                    BuildStringOperand(callExp.Object),
+                                                    BuildStringOperand(callExp.Arguments[0])
                                                 ]));
                     }
 
