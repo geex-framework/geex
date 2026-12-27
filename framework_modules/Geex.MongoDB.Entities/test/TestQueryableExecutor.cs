@@ -71,6 +71,64 @@ namespace MongoDB.Entities.Tests
         }
 
         [TestMethod]
+        [DataRow("$R001")]
+        [DataRow("$Name")]
+        [DataRow("$$ROOT")]
+        public async Task dollar_prefixed_values_compare_as_data_in_both_directions(string name)
+        {
+            using (var write = new DbContext())
+            {
+                write.Query<TestEntity>().Single(row => row.Value == 1).Name = name;
+                await write.SaveChanges();
+            }
+
+            using var read = new DbContext();
+            var query = read.Query<TestEntity>().AsNoTracking();
+            query.Single(row => row.Name == name).Value.ShouldBe(1);
+            query.Count(row => name != row.Name).ShouldBe(3);
+            query.Count(row => string.CompareOrdinal(row.Name, name) == 0).ShouldBe(1);
+            var names = new[] { name, "b2" };
+            query.Where(row => names.Contains(row.Name)).OrderBy(row => row.Value)
+                .Select(row => row.Value).ToList().ShouldBe(new[] { 1, 4 });
+        }
+
+        [TestMethod]
+        public void dollar_prefixed_projection_literals_are_distinct_from_fields()
+        {
+            using var read = new DbContext();
+            var item = read.Query<TestEntity>().AsNoTracking().Where(row => row.Value == 1)
+                .Select(row => new { row.Name, Label = "$Name", Combined = row.Name + "$Name", Flag = true, One = 1 })
+                .ToList().Single();
+            item.Name.ShouldBe("a1");
+            item.Label.ShouldBe("$Name");
+            item.Combined.ShouldBe("a1$Name");
+            item.Flag.ShouldBeTrue();
+            item.One.ShouldBe(1);
+        }
+
+        [TestMethod]
+        public async Task dollar_prefixed_string_operations_use_literal_text()
+        {
+            using (var write = new DbContext())
+            {
+                var rows = write.Query<TestEntity>().OrderBy(row => row.Value).ToList();
+                rows[0].Name = "$a1$";
+                rows[1].Name = "x$a1$y";
+                await write.SaveChanges();
+            }
+
+            using var read = new DbContext();
+            var query = read.Query<TestEntity>().AsNoTracking();
+            query.Count(row => row.Name.StartsWith("$a")).ShouldBe(1);
+            query.Count(row => row.Name.Contains("$a")).ShouldBe(2);
+            query.Count(row => row.Name.EndsWith("$")).ShouldBe(1);
+            var trim = new[] { '$' };
+            query.Single(row => row.Name.Trim(trim) == "a1").Value.ShouldBe(1);
+            query.Single(row => row.Name.TrimStart('$') == "a1$").Value.ShouldBe(1);
+            query.Single(row => row.Name.TrimEnd('$') == "$a1").Value.ShouldBe(1);
+        }
+
+        [TestMethod]
         public async Task disjunction_converts_only_constants_compared_to_object_id_fields()
         {
             string first, second;

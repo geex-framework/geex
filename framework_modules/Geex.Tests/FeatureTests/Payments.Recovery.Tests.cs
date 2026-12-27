@@ -13,9 +13,10 @@ namespace Geex.Tests.FeatureTests;
 public partial class PaymentsLifecycleTests
 {
     [Theory]
-    [InlineData(true)]
-    [InlineData(false)]
-    public async Task InterruptedRefundOnlySendsOneUnsubmittedReservation(bool beforeSend)
+    [InlineData(true, false)]
+    [InlineData(true, true)]
+    [InlineData(false, false)]
+    public async Task InterruptedRefundOnlySendsOneUnsubmittedReservation(bool beforeSend, bool dollarPrefixed)
     {
         var sn = await Paid();
         var request = new CreatePaymentRefundRequest
@@ -28,7 +29,13 @@ public partial class PaymentsLifecycleTests
         var original = await rows.Find(x => x.RefundRequestNo == request.RefundRequestNo).SingleAsync();
         // 模拟进程停在登记提交后/取得发送权前的持久化快照. 另一分支保留实际超时状态.
         if (beforeSend)
-            await rows.UpdateOneAsync(x => x.Id == original.Id, Builders<PaymentRefund>.Update.Set("Dispatch", new BsonDocument()));
+        {
+            if (dollarPrefixed)
+                request = request with { RefundRequestNo = "$" + request.RefundRequestNo[1..] };
+            await rows.UpdateOneAsync(x => x.Id == original.Id, Builders<PaymentRefund>.Update
+                .Set("Dispatch", new BsonDocument())
+                .Set(x => x.RefundRequestNo, request.RefundRequestNo));
+        }
         var channel = new Channel { InitialRefundState = PaymentRefundStatusEnum.Succeeded };
         var ready = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var readers = 0;

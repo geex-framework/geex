@@ -26,6 +26,7 @@ using System.Collections.Generic;
 using System.Linq;
 using System.Linq.Expressions;
 using System.Reflection;
+using System.Text.RegularExpressions;
 
 using Geex.MongoDB.Entities.InnerQuery;
 using Microsoft.Extensions.Primitives;
@@ -448,8 +449,12 @@ namespace MongoDB.Entities.InnerQuery
             var asObjectId = serializer is StringSerializer strings
                 ? strings.Representation == BsonType.ObjectId
                 : property.IsDefined(typeof(ObjectIdAttribute));
-            return GetBsonValueFromObject(constant.Value, asObjectId);
+            return BuildLiteral(constant.Value, asObjectId);
         }
+
+        // In aggregation expressions strings can name fields, and projection values can be inclusion flags.
+        private BsonDocument BuildLiteral(object? value, bool asObjectId = false)
+            => new("$literal", GetBsonValueFromObject(value, asObjectId));
 
         private BsonValue GetBsonValueFromObject(object? obj, bool asObjectId = false)
         {
@@ -962,7 +967,7 @@ namespace MongoDB.Entities.InnerQuery
                                            .Select((c, i) => new
                                            {
                                                FieldName = newExpProperties[i].Name,
-                                               ExpressionValue = BuildMongoSelectExpression(c, true)
+                                               ExpressionValue = BuildMongoSelectExpression(c)
                                            })
                                            .Select(c => new BsonElement(c.FieldName, c.ExpressionValue))
                                            .ToList();
@@ -1030,8 +1035,7 @@ namespace MongoDB.Entities.InnerQuery
         /// Builds a Mongo expression for use in a $project statement from a given expression
         /// </summary>
         /// <param name="expression">Expression to convert to a BsonValue representing an Aggregation Framework expression</param>
-        /// <param name="specialTreatmentForConst">TODO: Explain what this was for again...</param>
-        public BsonValue BuildMongoSelectExpression(Expression expression, bool specialTreatmentForConst = false)
+        public BsonValue BuildMongoSelectExpression(Expression expression)
         {
             // c.Age
             if (expression is MemberExpression memberExpression)
@@ -1151,36 +1155,8 @@ namespace MongoDB.Entities.InnerQuery
                 return new BsonString("$" + mongoFieldName);
             }
 
-            // 15
-            if (expression is ConstantExpression constExp)
-            {
-                // Handle a special case:
-                //     .Select(c => 15)
-                // This would naturally tranlate to:
-                //     {$project, {_result_:15}}
-                // But that's not valid Mongo.  Instead, we need to build the 15 arithmetically:
-                //     {$project, {_result:{$add:[0,15]}}}
-                if (specialTreatmentForConst)
-                {
-                    if (constExp.Type == typeof(int))
-                    {
-                        // Build a binary-add expression that evaluates our 0 or 1
-                        return BuildMongoSelectExpression(Expression.MakeBinary(ExpressionType.Add, Expression.Constant(0), constExp));
-                    }
-
-                    if (constExp.Type == typeof(string))
-                    {
-                        return new BsonDocument("$literal", constExp.Value == null ? BsonNull.Value : new BsonString((string)constExp.Value));
-                    }
-
-                    if (constExp.Type == typeof(bool))
-                    {
-                        return BuildMongoSelectExpression(Expression.MakeBinary(ExpressionType.OrElse, Expression.Constant(false), constExp));
-                    }
-                }
-
-                return GetBsonValueFromObject(constExp.Value);
-            }
+            if (expression is ConstantExpression constant)
+                return BuildLiteral(constant.Value);
 
             // c.Age + 10
             if (expression is BinaryExpression binExp && NodeToMongoBinaryOperatorDict.ContainsKey(expression.NodeType))
@@ -1326,106 +1302,52 @@ namespace MongoDB.Entities.InnerQuery
 
                 if (callExp.Object?.Type == typeof(string))
                 {
-                    if (callExp.Method.Name == "StartsWith" && callExp.Arguments.Count() == 1)
+                    if (callExp.Method.Name is nameof(string.StartsWith) or nameof(string.Contains) or nameof(string.EndsWith)
+                        && callExp.Arguments.Count == 1)
                     {
-                        if (!(callExp.Arguments.Single() is ConstantExpression constantExpression))
-                            throw new InvalidQueryException(".StartsWith(...) only supports a single, constant, String argument");
+                        if (callExp.Arguments[0] is not ConstantExpression { Value: string or char } argument)
+                            throw new InvalidQueryException($".{callExp.Method.Name}(...) requires a constant search value.");
 
-                        // ^-- We could relax that requirement if we didn't implement this using $substr.
-                        // By using $substr we need to have the length of our argument to StartsWith.
+                        var input = BuildMongoSelectExpression(callExp.Object);
+                        var text = argument.Value.ToString()!;
+                        if (callExp.Method.Name == nameof(string.EndsWith))
+                            return new BsonDocument("$regexMatch", new BsonDocument
+                            {
+                                { "input", input },
+                                { "regex", new BsonRegularExpression(Regex.Escape(text) + @"\z", "") }
+                            });
 
-                        string searchString = (string)constantExpression.Value;
-                        var substringDoc = new BsonDocument("$substrCP", new BsonArray([BuildMongoSelectExpression(callExp.Object), 0, searchString.Length
-                        ]));
-
-                        return new BsonDocument("$eq", new BsonArray(new[] { substringDoc, constantExpression.Value }));
+                        var index = new BsonDocument("$indexOfCP", new BsonArray { input, BuildLiteral(text) });
+                        var comparison = callExp.Method.Name == nameof(string.StartsWith) ? "$eq" : "$gte";
+                        return new BsonDocument(comparison, new BsonArray { index, 0 });
                     }
-
-                    if (callExp.Method.Name == "Contains" && callExp.Arguments.Count() == 1)
-                    {
-                        if (!(callExp.Arguments.Single() is ConstantExpression constantExpression))
-                            throw new InvalidQueryException(".Contains(...) only supports a single, constant, String argument");
-
-                        // ^-- We could relax that requirement if we didn't implement this using $substr.
-                        // By using $substr we need to have the length of our argument to StartsWith.
-
-                        string searchString = (string)constantExpression.Value;
-                        var substringDoc = new BsonDocument("$indexOfCP", new BsonArray([BuildMongoSelectExpression(callExp.Object), new BsonString(searchString)
-                        ]));
-                        return new BsonDocument("$gte", new BsonArray([substringDoc, BsonValue.Create(0)]));
-                    }
-
-                    if (callExp.Method.Name == "EndsWith" && callExp.Arguments.Count() == 1)
-                    {
-                        if (!(callExp.Arguments.Single() is ConstantExpression constantExpression))
-                            throw new InvalidQueryException(".EndsWith(...) only supports a single, constant, String argument");
-
-                        // ^-- We could relax that requirement if we didn't implement this using $substr.
-                        // By using $substr we need to have the length of our argument to StartsWith.
-
-                        string searchString = (string)constantExpression.Value;
-                        var substringDoc = new BsonDocument("$regexMatch", new BsonDocument(new BsonElement[] { new("input", BuildMongoSelectExpression(callExp.Object)), new("regex", new BsonRegularExpression($"/{searchString}$/")) }));
-
-                        return substringDoc;
-                    }
-
 
                     if (callExp.Method.Name == "ToUpper")
                         return new BsonDocument("$toUpper", BuildMongoSelectExpression(callExp.Object));
                     if (callExp.Method.Name == "ToLower")
                         return new BsonDocument("$toLower", BuildMongoSelectExpression(callExp.Object));
 
-                    // 新增：Trim系列函数支持
-                    if (callExp.Method.Name == "Trim")
+                    if (callExp.Method.Name is nameof(string.Trim) or nameof(string.TrimStart) or nameof(string.TrimEnd))
                     {
-                        if (callExp.Arguments.Count == 0)
-                            return new BsonDocument("$trim", new BsonDocument("input", BuildMongoSelectExpression(callExp.Object)));
-
-                        // 支持 Trim(char[])
-                        if (callExp.Arguments.Count == 1 && callExp.Arguments[0] is ConstantExpression trimCharsExp)
+                        var operation = callExp.Method.Name switch
                         {
-                            var trimChars = (char[])trimCharsExp.Value;
-                            var charsToTrim = string.Concat(trimChars);
-                            return new BsonDocument("$trim", new BsonDocument
-                            {
-                                {"input", BuildMongoSelectExpression(callExp.Object)},
-                                {"chars", charsToTrim}
-                            });
-                        }
-                    }
-
-                    if (callExp.Method.Name == "TrimStart")
-                    {
-                        if (callExp.Arguments.Count == 0)
-                            return new BsonDocument("$ltrim", new BsonDocument("input", BuildMongoSelectExpression(callExp.Object)));
-
-                        if (callExp.Arguments.Count == 1 && callExp.Arguments[0] is ConstantExpression trimCharsExp)
+                            nameof(string.TrimStart) => "$ltrim",
+                            nameof(string.TrimEnd) => "$rtrim",
+                            _ => "$trim"
+                        };
+                        var options = new BsonDocument("input", BuildMongoSelectExpression(callExp.Object));
+                        if (callExp.Arguments.Count == 1)
                         {
-                            var trimChars = (char[])trimCharsExp.Value;
-                            var charsToTrim = string.Concat(trimChars);
-                            return new BsonDocument("$ltrim", new BsonDocument
+                            var chars = callExp.Arguments[0] switch
                             {
-                                {"input", BuildMongoSelectExpression(callExp.Object)},
-                                {"chars", charsToTrim}
-                            });
+                                ConstantExpression { Value: char c } => c.ToString(),
+                                ConstantExpression { Value: char[] values } => new string(values),
+                                ConstantExpression { Value: null } => "",
+                                _ => throw new InvalidQueryException($".{callExp.Method.Name}(...) requires constant trim characters.")
+                            };
+                            if (chars.Length > 0) options.Add("chars", BuildLiteral(chars));
                         }
-                    }
-
-                    if (callExp.Method.Name == "TrimEnd")
-                    {
-                        if (callExp.Arguments.Count == 0)
-                            return new BsonDocument("$rtrim", new BsonDocument("input", BuildMongoSelectExpression(callExp.Object)));
-
-                        if (callExp.Arguments.Count == 1 && callExp.Arguments[0] is ConstantExpression trimCharsExp)
-                        {
-                            var trimChars = (char[])trimCharsExp.Value;
-                            var charsToTrim = string.Concat(trimChars);
-                            return new BsonDocument("$rtrim", new BsonDocument
-                            {
-                                {"input", BuildMongoSelectExpression(callExp.Object)},
-                                {"chars", charsToTrim}
-                            });
-                        }
+                        return new BsonDocument(operation, options);
                     }
 
                     // 新增：Replace函数支持
@@ -2200,7 +2122,7 @@ namespace MongoDB.Entities.InnerQuery
                         .Select((c, i) => new
                         {
                             FieldName = newExpProperties[i].Name,
-                            ExpressionValue = BuildMongoSelectExpression(c, true)
+                            ExpressionValue = BuildMongoSelectExpression(c)
                         })
                         .Select(c => new BsonElement(c.FieldName, c.ExpressionValue))
                         .ToList();
@@ -2265,7 +2187,7 @@ namespace MongoDB.Entities.InnerQuery
                 var assignments = memberInitExp.Bindings.Cast<MemberAssignment>().Select(x => new
                 {
                     FieldName = GetMongoFieldName(x.Member),
-                    ExpressionValue = BuildMongoSelectExpression(x.Expression, true)
+                    ExpressionValue = BuildMongoSelectExpression(x.Expression)
                 })
                     .Select(c => new BsonElement(c.FieldName, c.ExpressionValue));
                 fieldNames.AddRange(assignments);
@@ -2282,7 +2204,7 @@ namespace MongoDB.Entities.InnerQuery
             }
 
             // Handle the simple non-new expression case: .Select(c => c.Age + 15)
-            BsonValue expressionValue = BuildMongoSelectExpression(lambdaExp.Body, true);
+            BsonValue expressionValue = BuildMongoSelectExpression(lambdaExp.Body);
             AddToPipeline("$project", new BsonDocument {
                 new BsonElement(PIPELINE_DOCUMENT_RESULT_NAME, expressionValue),
                 new BsonElement("_id", new BsonInt32(0)),
@@ -2349,7 +2271,7 @@ namespace MongoDB.Entities.InnerQuery
                     }
 
                     // Build the MongoDB expression for this argument
-                    var expressionValue = BuildMongoSelectExpression(argument, true);
+                    var expressionValue = BuildMongoSelectExpression(argument);
                     fieldNames.Add(new BsonElement(fieldName, expressionValue));
                 }
 
@@ -2374,7 +2296,7 @@ namespace MongoDB.Entities.InnerQuery
                                 return new
                                 {
                                     FieldName = GetMongoFieldName(memberExp.Member),
-                                    ExpressionValue = BuildMongoSelectExpression(memberExp, true)
+                                    ExpressionValue = BuildMongoSelectExpression(memberExp)
                                 };
                             }
 
@@ -2389,7 +2311,7 @@ namespace MongoDB.Entities.InnerQuery
                                 return new
                                 {
                                     FieldName = GetMongoFieldName(nestedMemberExp.Member),
-                                    ExpressionValue = BuildMongoSelectExpression(nestedMemberExp, true)
+                                    ExpressionValue = BuildMongoSelectExpression(nestedMemberExp)
                                 };
                             }
 
@@ -2526,14 +2448,14 @@ namespace MongoDB.Entities.InnerQuery
                 // Join key looks like:
                 // c => new { c.FirstName, c.LastName }
                 var results = newExpression.Arguments
-                                    .Select(c => BuildMongoSelectExpression(c, true))
+                                    .Select(c => BuildMongoSelectExpression(c))
                                     .ToArray();
                 return results;
             }
 
             // Join key looks like:
             // c => c.FirstName
-            var mongoName = BuildMongoSelectExpression(lambda.Body, true);
+            var mongoName = BuildMongoSelectExpression(lambda.Body);
             return [mongoName];
 
         }
@@ -2731,7 +2653,7 @@ namespace MongoDB.Entities.InnerQuery
             {
                 var expression = GetLambda(key).Body;
                 var name = computed ? "key" + sort.ElementCount : GetMongoFieldName(expression, true);
-                if (computed) wrapper.Add(name, BuildMongoSelectExpression(expression, true));
+                if (computed) wrapper.Add(name, BuildMongoSelectExpression(expression));
                 if (sort.Contains(name))
                     throw new InvalidQueryException("ThenBy(Descending) can't resort on previous sort field.");
                 sort.Add(name, key.Method.Name is "OrderBy" or "ThenBy" ? 1 : -1);

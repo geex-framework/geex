@@ -80,6 +80,36 @@ public partial class PaymentsLifecycleTests
     }
 
     [Fact]
+    public async Task DollarPrefixedRefundRequestSettlesOnceAndReplaysByOriginalNumber()
+    {
+        var clientSn = await Paid();
+        var refundRequestNo = "$R" + NextNo()[..16];
+        var request = new { clientSn, refundRequestNo, revision = (await Read(clientSn)).Revision, amount = 7m };
+        const string operation = """
+            mutation($request: CreatePaymentRefundRequest!) {
+              createPaymentRefund(request: $request) { id refundRequestNo status }
+            }
+            """;
+        using var client = SuperAdminClient;
+        var (first, _) = await client.PostGqlRequest(operation, new { request }, ignoreError: true);
+        var payment = await Read(clientSn);
+        await TestExtensions.WriteBusinessEvidence(nameof(DollarPrefixedRefundRequestSettlesOnceAndReplaysByOriginalNumber),
+            new { request, first, payment.ReservedRefundAmount, payment.RefundedAmount, payment.RemainingRefundableAmount });
+        first["errors"].ShouldBeNull();
+        var refund = first["data"]!["createPaymentRefund"]!;
+        refund["refundRequestNo"]!.GetValue<string>().ShouldBe(refundRequestNo);
+        refund["status"]!.GetValue<string>().ShouldBe(PaymentRefundStatusEnum.Succeeded.Name);
+        payment.ReservedRefundAmount.ShouldBe(0m);
+        payment.RefundedAmount.ShouldBe(7m);
+
+        var (retry, _) = await client.PostGqlRequest(operation, new { request });
+        JsonNode.DeepEquals(retry["data"]!["createPaymentRefund"], refund).ShouldBeTrue();
+        var after = await Read(clientSn);
+        after.Revision.ShouldBe(payment.Revision);
+        after.RemainingRefundableAmount.ShouldBe(3m);
+    }
+
+    [Fact]
     public async Task StaleRefundQuoteIdentifiesOnlyTheUnregisteredRequest()
     {
         using var scope = ScopedService.CreateScope();
@@ -578,11 +608,13 @@ public partial class PaymentsLifecycleTests
         return payment.ShouldNotBeNull();
     }
 
-    [Fact]
-    public async Task AttemptNoReplaysOriginalPrepayAndAllowsAnotherAttemptForOrder()
+    [Theory]
+    [InlineData("")]
+    [InlineData("$")]
+    public async Task AttemptNoReplaysOriginalPrepayAndAllowsAnotherAttemptForOrder(string prefix)
     {
         var channel = new Channel();
-        var request = Charge() with { AuthCode = "test" };
+        var request = Charge() with { RequestNo = prefix + NextNo(), AuthCode = "test" };
         var first = await Start(request, channel);
         var again = await Start(request, channel);
         again.Payment.ClientSn.ShouldBe(first.Payment.ClientSn);
