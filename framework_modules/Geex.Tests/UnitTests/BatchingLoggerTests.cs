@@ -91,6 +91,31 @@ public class BatchingLoggerTests
     }
 
     [Fact]
+    public void Elasticsearch_template_registration_requires_explicit_opt_in()
+    {
+        using var host = new HostBuilder().Build();
+        foreach (var enabled in new bool?[] { null, false, true })
+        {
+            var requests = new ConcurrentQueue<string>();
+            var options = new EsLoggerOptions
+            {
+                TemplateName = "reviewed-template",
+                OverwriteTemplate = true,
+                Connection = new InMemoryConnection(Encoding.UTF8.GetBytes(
+                    """{"acknowledged":true,"errors":false,"items":[{"index":{"status":201}}]}""")),
+                ModifyConnectionSettings = config => config.OnRequestCompleted(call => requests.Enqueue(call.Uri.AbsolutePath))
+            };
+            if (enabled.HasValue) options.AutoRegisterTemplate = enabled.Value;
+            using (var provider = new EsLoggerProvider(new Monitor<EsLoggerOptions>(options), host.Services.GetRequiredService<IHostEnvironment>()))
+                provider.CreateLogger("test").LogInformation("template configuration");
+
+            Assert.Equal(enabled == true, options.AutoRegisterTemplate);
+            Assert.Equal(enabled == true ? 1 : 0, requests.Count(path => path.Contains("_template/reviewed-template")));
+            Assert.Single(requests, path => path.Contains("_bulk"));
+        }
+    }
+
+    [Fact]
     public void Elasticsearch_tracks_only_rejected_items_and_keeps_the_trace_id()
     {
         using var metrics = new LogMetrics();

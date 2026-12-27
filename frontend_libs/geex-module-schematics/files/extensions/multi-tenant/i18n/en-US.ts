@@ -2,6 +2,7 @@ export default {
   listTitle: "Tenants",
   retry: "Retry",
   list: {
+    manageSettings: "Tenant settings",
     status: "Status",
     enabled: "Enabled",
     disabled: "Disabled",

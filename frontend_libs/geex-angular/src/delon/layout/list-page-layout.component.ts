@@ -271,8 +271,7 @@ export class ListPageLayoutComponent extends GeexPageLayout {
   onChange(event: STChange): void {
     const page = this.table()?.list ?? this.data();
     if (event.type === "checkbox") {
-      this.selection().check(page, event.checkbox ?? []);
-      return;
+      this.selection().checkEvent(page, event);
     }
     if (event.type === "loaded") this.selection().show(page);
     this.tableChange.emit(event);

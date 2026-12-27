@@ -1268,6 +1268,48 @@ it("stops bulk close on the first cancellation and keeps the remaining forms", a
   assert.deepEqual(reuse.items.map(item => item.url), [origin, "/b", "/c"]);
 });
 
+it("runs the modal hook once on actual close, including native cancellation and route departure", async () => {
+  for (const action of ["success", "close", "cancel", "navigation", "external"]) {
+    const afterClose = new Subject();
+    const requests = [], observed = [];
+    let config, discard = false;
+    const ref = {
+      afterClose, getState: () => 0, getElement: () => ({ inert: false }),
+      updateConfig: value => config = value,
+      close: result => requests.push(result),
+      async triggerCancel() {
+        const result = await config.nzOnCancel();
+        if (result !== false) this.close(result);
+      },
+    };
+    const { registerModalForm } = load("./form-modal.ts", { NzModalState: { OPEN: 0 } });
+    const { ModalComponentBase } = load("./modal.component.base.ts", {
+      inject: token => token, NzModalRef: ref, GEEX_I18N: geexI18nPacks["en-us"],
+      afterNextRender: render => render(), registerModalForm, escape, take,
+      confirmDiscard: async () => discard,
+    });
+    const modal = new class extends ModalComponentBase {
+      afterClose(value) { observed.push(value); }
+    }();
+    modal.configureForm({ title: "Example", dirty: () => true, saving: () => false, disabled: () => false });
+    await config.nzFooter[0].onClick();
+    assert.deepEqual(requests, []);
+    assert.deepEqual(observed, []);
+    discard = true;
+    if (action === "success") modal.success("saved");
+    if (action === "close") modal.close();
+    if (action === "cancel") await config.nzFooter[0].onClick();
+    if (action === "navigation") ref.close();
+    if (action === "external") ref.close(false);
+    const result = action === "success" ? "saved" : action === "external" ? false : undefined;
+    assert.deepEqual(requests, [result]);
+    assert.deepEqual(observed, []);
+    afterClose.next(result);
+    afterClose.complete();
+    assert.deepEqual(observed, [result]);
+  }
+});
+
 it("protects independent drafts on a composite page without an editor layout", async () => {
   const { confirmDiscard } = load("./form-modal.ts", { escape, firstValueFrom });
   const prompts = [], warnings = [];
@@ -1765,10 +1807,38 @@ function createListLayout(loadXlsx = async () => {}, dom = {}) {
   const labels = { ...geexI18nPacks["zh-cn"] };
   let render;
   const { ListPageLayoutComponent } = load("../layout/list-page-layout.component.ts", {
-    GeexListSelection, listSheet, loadXlsx, contentChild: () => signal(undefined), GeexPageLayout: class {}, Component: () => type => type, ViewEncapsulation, viewChild: () => signal(undefined), computed, input, output: () => ({}), inject: () => labels, signal, afterRenderEffect(fn) { render = fn; },
+    GeexListSelection, listSheet, loadXlsx, contentChild: () => signal(undefined), GeexPageLayout: class {}, Component: () => type => type, ViewEncapsulation, viewChild: () => signal(undefined), computed, input, output: () => ({ emit() {} }), inject: () => labels, signal, afterRenderEffect(fn) { render = fn; },
   }, dom);
   return { layout: new ListPageLayoutComponent(), labels, render };
 }
+
+it("notifies a checkbox override once after reconciling only the displayed page", async () => {
+  const { list } = await routedList();
+  const { layout } = createListLayout();
+  const rows = [{ id: "a" }, { id: "b" }, { id: "c" }];
+  list.data.set(rows);
+  layout.data.set(rows);
+  layout.selection.set(list.selection);
+  layout.builtIn.set({ list: rows.slice(1) });
+  list.selection.check([rows[0]], [rows[0]]);
+  const check = list.selection.check.bind(list.selection);
+  let changes = 0;
+  list.selection.check = (...args) => { changes++; check(...args); };
+  const inherited = list.onTableCheckbox.bind(list);
+  const notifications = [];
+  list.onTableCheckbox = event => {
+    inherited(event);
+    notifications.push([...list.selection.ids()]);
+  };
+  layout.tableChange.emit = event => list.tableChange(event);
+  layout.onChange({ type: "checkbox", checkbox: [rows[1]] });
+  layout.onChange({ type: "checkbox", checkbox: [] });
+  assert.deepEqual(notifications, [["a", "b"], ["a"]]);
+  assert.equal(changes, 2);
+  await list.tableChange({ type: "checkbox", checkbox: [rows[2]] });
+  assert.deepEqual(notifications[2], ["c"]);
+  assert.equal(changes, 3);
+});
 
 it("exports the checked rows across pages without adding later selections while XLSX loads", async () => {
   const pending = Promise.withResolvers();

@@ -13,6 +13,7 @@ export interface SettingListParams {
   pi: number;
   ps: number;
   name?: string;
+  tenantCode?: string;
 }
 
 @Component({
@@ -66,9 +67,11 @@ export class SettingListComponent extends RoutedListComponent<SettingListParams,
     pi: { position: "queryParams", default: 1 },
     ps: { position: "queryParams", default: 10 },
     name: { position: "queryParams", default: "" },
+    tenantCode: { position: "pathParams", default: undefined },
   };
   override async onRouted(params: SettingListParams) {
-    this.title.set(this.I18N.Settings.listTitle);
+    const label = this.I18N.Settings.listTitle;
+    this.title.set(params.tenantCode ? `${label} (${params.tenantCode})` : label);
     await super.onRouted(params);
   }
 
@@ -78,7 +81,7 @@ export class SettingListComponent extends RoutedListComponent<SettingListParams,
         query: settings,
         errorPolicy: "none",
         variables: {
-          request: { filterByName: params.name },
+          request: { filterByName: params.name, tenantCode: params.tenantCode },
           skip: (params.pi - 1) * params.ps,
           take: params.ps,
           includeDetail: false,

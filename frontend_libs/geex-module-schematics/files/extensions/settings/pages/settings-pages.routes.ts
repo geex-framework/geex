@@ -30,4 +30,11 @@ export const settingsPagesRoutes: Routes = [
   },
   { path: "edit", redirectTo: "", pathMatch: "full" },
   { path: "edit/:name", ...editSettingRoute },
+  {
+    path: "tenant/:tenantCode",
+    component: SettingListComponent,
+    canActivate: [aclCanActivate],
+    data: { tab: { reuse: "path" }, guard: AppPermission.settings_mutation_editSetting, guard_url: "/exception/403" },
+  },
+  { path: "tenant/:tenantCode/edit/:name", ...editSettingRoute },
 ];

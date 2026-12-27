@@ -43,6 +43,33 @@ var expired = discovery.Query<Payment>().Where(x => x.IsOpen && x.ExpireAt <= no
 
 排序应使用可翻译的键. 若必须在内存排序, 先限定完整候选集, 排序后再分页. 排序字段和 [LINQ 查询](../framework_modules/Geex.MongoDB.Entities/README.md#query-diagnostics)只提示, 循环依赖需先修正 getter. 普通输出字段和已忽略的字段不触发此规则.
 
+## 按办理人/参与人和收件人查询
+
+把关联条件交给拥有业务语义的查询入口. 先限定可见记录, 在服务端对符合条件的记录计数和分页. 例如在装有审批和消息模块的宿主查询同一用户的两类记录.
+
+```graphql
+query RelatedItems($userId: String!, $skip: Int!, $take: Int!) {
+  approvalFlow(request: { activeAuditUserId: $userId }, skip: $skip, take: $take) {
+    totalCount
+    items { id name }
+  }
+  messages(toUserId: $userId, skip: $skip, take: $take) {
+    totalCount
+    items { id }
+  }
+}
+```
+
+| 旧用法或场景 | v11 写法 |
+| --- | --- |
+| `activeNode.auditUserId` | `approvalFlow(request: { activeAuditUserId: $userId })` 只返回未归档的处理中流程, 见[当前办理人](../framework_modules/Geex.Extensions.ApprovalFlows/README.md#按用户筛选流程). |
+| `stakeholders` | 传 `request.stakeholderUserId` 查任意参与关系. 同时传两个用户条件时取交集. |
+| `messages.filter.toUserIds` | [消息管理](../framework_modules/Geex.Extensions.Messaging/src/Gql/MessageQuery.cs)传 `toUserId`, 只匹配调用者可管理的消息. 当前用户收件箱沿用原入口. |
+| 查询角色成员 | `users(filter: { roleIds: { some: { eq: $roleId } } })`. 反查某个用户的角色时, 在 `users` 中选取该用户的 `roleIds` 或 `roles { id }`. |
+| 模板功能示例按可提交状态排序 | `exampleEntity(sort: [{ submittable: descend }, { id: descend }])`. 用唯一键稳定同值顺序. |
+
+对已有业务查询参数的场景, 客户端在首次加载/翻页/刷新时应传入相同条件. 当筛选条件变更时, 客户端应回到第一页. 泛型导航属性不自动进入筛选输入.
+
 ## 显式使用 PostFilter
 
 [PostFilterField](../framework_modules/Geex.Abstractions/src/Gql/GeexFilterFieldExtensions.cs) 位于 `HotChocolate.Types`. 仅在属性依赖当前请求或已加载的关联对象, 且候选规模可控时使用.

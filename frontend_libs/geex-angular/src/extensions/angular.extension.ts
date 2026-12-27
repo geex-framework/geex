@@ -58,7 +58,6 @@ declare module "@angular/router" {
     getDeepestRouteConfig(): GeexRoute | null;
   }
   interface RouteData extends Data {
-    singleton?: boolean;
     reuse?: boolean;
     title?: string;
   }

@@ -8,6 +8,7 @@ namespace Geex.Tests.SchemaTests;
 public sealed class QueryFieldsTests(TestApplicationFactory factory) : TestsBase(factory)
 {
     [Theory]
+    [InlineData("QueryApprovalFlowRequest", "activeAuditUserId,stakeholderUserId", "activeNode,stakeholders")]
     [InlineData("ApprovalFlowFilterInput", "name,tags,creatorUserId,status,canEdit,canEditForm", "nodes,stakeholders,creatorUser,activeNode,associatedEntity,associatedEntitySummary,rejectTargetNodeIds")]
     [InlineData("ApprovalFlowSortInput", "createdOn,activeIndex,status", "activeNode,creatorUser,canEdit,canEditForm,associatedEntity,associatedEntitySummary")]
     [InlineData("ApprovalFlowTemplateFilterInput", "creatorUserId,nodes", "creatorUser")]

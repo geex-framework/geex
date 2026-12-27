@@ -115,6 +115,10 @@ public class ApprovalFlowQuery : QueryExtension<ApprovalFlowQuery>
             .WhereIf(request.Status != default, x => x.Status == request.Status)
             .WhereIf(request.Archived == true, x => x.ArchivedAt != null)
             .WhereIf(request.Archived == false, x => x.ArchivedAt == null);
+        if (!string.IsNullOrWhiteSpace(request.ActiveAuditUserId))
+            result = result.ForActiveAuditor(_uow, request.ActiveAuditUserId);
+        if (!string.IsNullOrWhiteSpace(request.StakeholderUserId))
+            result = result.ForStakeholder(_uow, request.StakeholderUserId);
         return result;
     }
 

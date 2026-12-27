@@ -9,6 +9,8 @@ export default {
   inboxDetail: "Detail",
   inboxBack: "Back to list",
   inboxStatus: "Status",
+  activeAuditor: "Current approver",
+  stakeholder: "Participant",
   inboxActiveIndex: "Active index",
   inboxEditTitle: "Edit approval flow",
   progressTooltip: "Status: {status} ({percent}%)",

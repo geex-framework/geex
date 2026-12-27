@@ -1,6 +1,16 @@
 <list-page-layout [selection]="selection" [title]="I18N.Messaging.adminTitle" [loading]="loading()" [data]="data()" [total]="total()"
                   [pi]="params().pi" [ps]="params().ps" [columns]="columns()" [multiSort]="false"
                   (refresh)="refresh()" (tableChange)="tableChange($event)">
+  <form filters [formGroup]="paramsForm" nz-form nzLayout="inline" (ngSubmit)="search()">
+    <geex-filter-bar (resetFilters)="reset()">
+      <nz-form-item>
+        <nz-form-label>{{ I18N.Messaging.fieldUserIds }}</nz-form-label>
+        <nz-form-control>
+          <nz-select user-select formControlName="toUserId" nzAllowClear style="min-width: 200px" [nzPlaceHolder]="I18N.Identity.widget.selectUser" />
+        </nz-form-control>
+      </nz-form-item>
+    </geex-filter-bar>
+  </form>
   <ng-template #headerAction><button nz-button nzType="primary" (click)="openCreate()">{{ I18N.Messaging.create }}</button></ng-template>
 </list-page-layout>
 

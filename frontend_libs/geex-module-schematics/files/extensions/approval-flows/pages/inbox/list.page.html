@@ -39,6 +39,18 @@
       </nz-form-item>
       <ng-template #extendedFilters>
         <nz-form-item>
+          <nz-form-label>{{ I18N.ApprovalFlows.activeAuditor }}</nz-form-label>
+          <nz-form-control>
+            <nz-select user-select formControlName="activeAuditUserId" nzAllowClear style="min-width: 200px" [nzPlaceHolder]="I18N.Identity.widget.selectUser" />
+          </nz-form-control>
+        </nz-form-item>
+        <nz-form-item>
+          <nz-form-label>{{ I18N.ApprovalFlows.stakeholder }}</nz-form-label>
+          <nz-form-control>
+            <nz-select user-select formControlName="stakeholderUserId" nzAllowClear style="min-width: 200px" [nzPlaceHolder]="I18N.Identity.widget.selectUser" />
+          </nz-form-control>
+        </nz-form-item>
+        <nz-form-item>
           <nz-form-label>{{ I18N.ApprovalFlows.orgCode }}</nz-form-label>
           <nz-form-control>
             <app-org-tree-select formControlName="filterOrgCodes" style="min-width: 220px" />

@@ -2,6 +2,7 @@ import { GeexDataChanges } from "../../data-changes";
 import { afterNextRender, DestroyRef, inject, Injector } from "@angular/core";
 import { escape } from "lodash-es";
 import { NzModalRef, NzModalService } from "ng-zorro-antd/modal";
+import { take } from "rxjs";
 import { GEEX_I18N } from "../tokens";
 import { confirmDiscard, formOptions, registerModalForm, submitModalForm } from "./form-modal";
 
@@ -17,6 +18,10 @@ export abstract class ModalComponentBase {
   title = this.modalLabels.create;
   loading = false;
   protected nzModalRef = inject(NzModalRef);
+
+  constructor() {
+    this.nzModalRef.afterClose.pipe(take(1)).subscribe(result => this.afterClose(result));
+  }
 
   protected watchChanges(types: readonly string[], busy: () => boolean, check: (current: () => boolean) => Promise<void>) {
     this.injector.get(GeexDataChanges).watch(this.injector.get(DestroyRef), {
@@ -57,17 +62,11 @@ export abstract class ModalComponentBase {
   }
 
   success(result: any = true): void {
-    if (result) {
-      this.nzModalRef.close(result);
-      this.afterClose(result);
-    } else {
-      this.close();
-    }
+    this.nzModalRef.close(result || undefined);
   }
 
   close(_$event?: MouseEvent): void {
     this.nzModalRef.close();
-    this.afterClose(undefined);
   }
 
   /** Hook after modal closes; override for cleanup / analytics. */

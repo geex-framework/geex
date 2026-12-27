@@ -1,5 +1,5 @@
 @defer (when params()) {
-<list-page-layout [selection]="selection" [title]="I18N.Settings.listTitle"
+<list-page-layout [selection]="selection" [title]="title()"
                   [loading]="loading()"
                   [total]="total()"
                   [data]="data()"

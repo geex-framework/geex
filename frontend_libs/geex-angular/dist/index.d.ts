@@ -986,6 +986,7 @@ declare class GeexListSelection<T extends {
     get removedCount(): number;
     readonly ids: _angular_core.Signal<Set<unknown>>;
     private readonly visible;
+    private readonly checkboxEvents;
     readonly acrossPages: _angular_core.Signal<boolean>;
     private scope?;
     private readonly rejected;
@@ -1008,6 +1009,8 @@ declare class GeexListSelection<T extends {
     refreshPage(page: T[], total: number, pi: number, ps: number, loadSelected?: (ids: string[]) => Promise<GeexListPage<T>>): Promise<number>;
     /** Refresh selected values without treating a local array as the displayed ST page. */
     reconcile(data: readonly T[], total?: number): void;
+    /** Layout and page may receive the same ST event. Only the layout knows the visible slice for local paging. */
+    checkEvent(page: T[], event: STChange): void;
     check(page: T[], checked: T[]): void;
     clear(): void;
     private cancel;
@@ -1158,6 +1161,7 @@ declare abstract class ModalComponentBase {
     title: string;
     loading: boolean;
     protected nzModalRef: NzModalRef<any, any>;
+    constructor();
     protected watchChanges(types: readonly string[], busy: () => boolean, check: (current: () => boolean) => Promise<void>): void;
     /** Configure the native footer once ModalHelper has supplied the record. */
     protected configureForm(options: {
@@ -1740,7 +1744,6 @@ declare module "@angular/router" {
         getDeepestRouteConfig(): GeexRoute | null;
     }
     interface RouteData extends Data {
-        singleton?: boolean;
         reuse?: boolean;
         title?: string;
     }

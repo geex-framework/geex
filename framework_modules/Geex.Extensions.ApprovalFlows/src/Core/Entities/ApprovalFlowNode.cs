@@ -105,7 +105,10 @@ public partial class ApprovalFlowNode : Entity<ApprovalFlowNode>, IRevisioned
     private sealed record ConsultationReceipt(string UserId, string Message);
     [AutoBatchLoadDependsOn(nameof(ApprovalFlow))]
     public bool IsActive => IsActiveIn(ApprovalFlow.Value);
-    internal bool IsCompleted => (NodeStatus & (ApprovalFlowNodeStatus.Approved | ApprovalFlowNodeStatus.Rejected | ApprovalFlowNodeStatus.Transferred)) != 0;
+    internal bool IsCompleted => HasCompleted(NodeStatus);
+
+    internal static bool HasCompleted(ApprovalFlowNodeStatus status) =>
+        (status & (ApprovalFlowNodeStatus.Approved | ApprovalFlowNodeStatus.Rejected | ApprovalFlowNodeStatus.Transferred)) != 0;
 
     internal bool IsActiveIn(ApprovalFlow flow) => flow.Status == ApprovalFlowStatus.Processing
         && flow.ActiveIndex == Index

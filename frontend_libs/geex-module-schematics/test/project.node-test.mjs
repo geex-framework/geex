@@ -11,6 +11,11 @@ import { obsoleteFiles } from "../bin/migrations.mjs";
 import { checkModules } from "../bin/modules.mjs";
 import { checkGraphql, ready } from "../bin/graphql.mjs";
 import { createServer } from "node:http";
+import { createRequire } from "node:module";
+
+const require = createRequire(import.meta.url);
+const { HostTree } = require("@angular-devkit/schematics");
+const { SchematicTestRunner } = require("@angular-devkit/schematics/testing");
 
 const cli = fileURLToPath(new URL("../bin/geex.mjs", import.meta.url));
 
@@ -126,14 +131,84 @@ test("an HTTP success with GraphQL errors is not ready", async t => {
   assert.equal(await ready(url), true);
 });
 
+const registryFile = "src/app/modules/module-registry.ts";
+const emptyRegistry = [
+  "export const installedModules = {} as const;",
+  "export const authenticatedModuleChildren = [];",
+  'export const defaultMenus = [{ i18n: "Common.menu.systemConfig", children: [] }];',
+  "function pickModuleI18n(locale) { return {}; }",
+].join("\n");
+const schematics = () => new SchematicTestRunner("geex-module-schematics", fileURLToPath(new URL("../src/collection.json", import.meta.url)));
+
+for (const [name, template, route, locale] of [
+  ["starred", "favorites", null, "Favorites"],
+  ["authentication", "authentication", "authentication", "Authentication"],
+  ["signin", "authentication", "authentication", "Authentication"],
+  ["people", "identity", "identity", "Identity"],
+]) {
+  test(`add, sync and check share the ${template} contract for ${name} at a custom path`, async t => {
+    const { admin, save } = fixture(t);
+    const runner = schematics();
+    let tree = new HostTree();
+    tree.create(registryFile, emptyRegistry);
+    tree.create("package.json", fs.readFileSync(path.join(admin, "package.json"), "utf8"));
+    const root = "src/app/plugins";
+    const base = root + "/" + name;
+    tree = await runner.runSchematic("add-module", { name, template, path: root }, tree);
+    const registered = tree.readText(registryFile);
+    assert.ok(registered.includes(locale + ": " + name + ".i18n[locale]"));
+    assert.equal(JSON.parse(tree.readText(".geex/modules.json")).modules[name].template, template);
+    assert.equal(registered.includes(name + ".menuContribution"), template === "identity");
+    assert.equal(registered.includes("authenticationLoadChildren"), template === "authentication");
+    if (route) {
+      assert.ok(registered.includes(`import("../plugins/${name}/${route}.routes").then(m => m.${route}Routes)`));
+      if (template === "identity") assert.match(registered, /path: "identity"/);
+      tree.delete(base + "/" + route + ".routes.ts");
+    } else assert.doesNotMatch(registered, /loadChildren|menuContribution/);
+    tree.delete(base + "/i18n/en-US.ts");
+    tree.overwrite(registryFile, emptyRegistry);
+    tree = await runner.runSchematic("sync-module", { name }, tree);
+    assert.equal(tree.readText(registryFile), registered);
+    assert.ok(tree.exists(base + "/i18n/en-US.ts"));
+    if (route) assert.ok(tree.exists(base + "/" + route + ".routes.ts"));
+    for (const file of tree.files) {
+      if (file.endsWith("/index.ts") || file.endsWith(".routes.ts") || file.endsWith(".json") || file.endsWith("module-registry.ts"))
+        save(path.join(admin, file), tree.readText(file));
+    }
+    const packages = JSON.parse(tree.readText("package.json"));
+    const extension = "@geexcode/geex-extensions-" + template;
+    assert.equal(packages.dependencies[extension], "11.0.0");
+    for (const dependency of Object.keys(packages.dependencies))
+      save(path.join(admin, "node_modules", dependency, "package.json"), '{"version":"11.0.0"}');
+    const failures = () => {
+      const errors = [];
+      checkModules(project(admin), (id, ok, message) => { if (!ok) errors.push([id, message]); });
+      return errors;
+    };
+    assert.deepEqual(failures(), []);
+    delete packages.dependencies[extension];
+    save(path.join(admin, "package.json"), JSON.stringify(packages));
+    assert.ok(failures().some(([id, message]) => (id + message).includes(extension)));
+    if (route) {
+      save(path.join(admin, registryFile), registered.replace(route + "Routes", "wrongRoutes"));
+      assert.ok(failures().some(([id]) => id === "module." + name));
+    }
+  });
+}
+
+test("authentication protects an existing host loader and rejects unknown overlay templates", async () => {
+  const tree = new HostTree();
+  tree.create(registryFile, emptyRegistry + "\nexport const authenticationLoadChildren = () => import('./custom');");
+  const runner = schematics();
+  await assert.rejects(runner.runSchematic("add-module", { name: "authentication" }, tree), /authenticationLoadChildren/);
+  await assert.rejects(runner.runSchematic("add-module", { name: "login", template: "invalid" }, tree), /Unknown template/);
+  assert.ok(!tree.exists(".geex/modules.json"));
+  assert.ok(!tree.exists("src/app/modules/authentication/index.ts"));
+});
+
 test("check resolves a custom module by name and its installed template independently", t => {
   const { admin, save } = fixture(t);
-  const registration = registeredSource([
-    "export const installedModules = {} as const;",
-    "export const authenticatedModuleChildren = [];",
-    'export const defaultMenus = [{ i18n: "Common.menu.systemConfig", children: [] }];',
-    "function pickModuleI18n(locale) { return {}; }",
-  ].join("\n"), { name: "custom-module" });
+  const registration = registeredSource(emptyRegistry, { name: "custom-module" });
   const base = "src/app/modules/custom-module";
   const file = path.join(admin, "src/app/modules/module-registry.ts");
   save(path.join(admin, ".geex/modules.json"), JSON.stringify({
@@ -204,6 +279,54 @@ function migrationFixture(t) {
   put("api.graphql", "type Query { id: ID }");
   return { file, put, generated, check: (...args) => run("check", "--schema", "api.graphql", ...args) };
 }
+
+test("route singleton migration detects route data only and never deletes TypeScript", t => {
+  const { put, file, check, generated } = migrationFixture(t);
+  put(generated, "current");
+  const route = "src/app/orders.routes.ts";
+  const legacy = [
+    'import type { Routes } from "@angular/router";',
+    'const legacy = { "singleton": true } as const;',
+    'const data = { ...legacy };',
+    'export const routes: Routes = [{ path: "orders", children: [{ path: "", data, component: Orders }] }];',
+  ].join("\n");
+  put(route, legacy);
+  put("src/app/settings.ts", 'const nonRoute = { data: { singleton: true } }; // data: { singleton: true }');
+  put("src/app/preferences.routes.ts", 'const metadata = { singleton: true }; export const routes = [{ path: "prefs", data: { tab: { reuse: "path" } } }];');
+  put("src/app/profile.ts", 'provideRouter([{ path: "profile", data: { singleton: false }, loadComponent: load }]);');
+  for (const args of [[], ["--write", "--remove-obsolete"]]) {
+    const result = check(...args);
+    const warnings = result.checks.filter(x => x.id === "migration.obsolete");
+    assert.equal(result.code, 1);
+    assert.equal(warnings.length, 2);
+    assert.ok(warnings.every(item => /singleton.*tab.*reuse.*path/.test(item.message)));
+    assert.ok(warnings.some(item => item.message.includes(route)));
+    assert.equal(fs.readFileSync(file(route), "utf8"), legacy);
+  }
+});
+
+test("Elasticsearch migration advises on implicit registration without changing configuration or blocking check", t => {
+  const { put, file, check, generated } = migrationFixture(t);
+  put(generated, "current");
+  const server = "../../../server/Demo.Server/";
+  const base = server + "appsettings.json";
+  const original = '{ // configured by the host\n "Logging": { "Elasticsearch": { "TemplateName": "logs", "Password": "do-not-print", }, }, }';
+  put(base, original);
+  put(server + "appsettings.Test.json", '{"logging":{"elasticsearch":{"AutoRegisterTemplate":true}}}');
+  const result = check("--write", "--remove-obsolete");
+  assert.equal(result.code, 0);
+  const advice = result.checks.filter(x => x.id === "migration.logging");
+  assert.equal(advice.length, 1);
+  assert.equal(advice[0].level, "warning");
+  assert.match(advice[0].message, /appsettings\.json.*AutoRegisterTemplate.*false/);
+  assert.doesNotMatch(JSON.stringify(result), /do-not-print/);
+  assert.equal(fs.readFileSync(file(base), "utf8"), original);
+  for (const enabled of [false, true]) {
+    put(base, JSON.stringify({ Logging: { Elasticsearch: { AutoRegisterTemplate: enabled } } }));
+    put(server + "appsettings.Production.json", '{"Logging":{"Elasticsearch":{"TemplateName":"logs"}}}');
+    assert.equal(check().checks.some(x => x.id === "migration.logging"), false);
+  }
+});
 
 test("check reports legacy documents before loading GraphQL and keeps customized sources", t => {
   const { put, file, check, generated } = migrationFixture(t);

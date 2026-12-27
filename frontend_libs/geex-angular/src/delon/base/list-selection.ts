@@ -1,4 +1,5 @@
 import { computed, signal } from "@angular/core";
+import type { STChange } from "@delon/abc/st";
 import { isEqual } from "lodash-es";
 import { GeexListPage, IncompleteListPageError, requireListPage } from "./list-page";
 
@@ -17,6 +18,7 @@ export class GeexListSelection<T extends { id?: string } = any> {
   get removedCount(): number { return this.removed(); }
   readonly ids = computed(() => new Set(this.rows().map(this.key)));
   private readonly visible = signal(new Set<unknown>());
+  private readonly checkboxEvents = new WeakSet<STChange>();
   readonly acrossPages = computed(() => this.rows().some(row => !this.visible().has(this.key(row))));
   private scope?: object;
   private readonly rejected = new Map<string, string>();
@@ -103,6 +105,13 @@ export class GeexListSelection<T extends { id?: string } = any> {
           return current.get(key) ?? row;
         });
     });
+  }
+
+  /** Layout and page may receive the same ST event. Only the layout knows the visible slice for local paging. */
+  checkEvent(page: T[], event: STChange): void {
+    if (this.checkboxEvents.has(event)) return;
+    this.checkboxEvents.add(event);
+    this.check(page, event.checkbox ?? []);
   }
 
   check(page: T[], checked: T[]): void {

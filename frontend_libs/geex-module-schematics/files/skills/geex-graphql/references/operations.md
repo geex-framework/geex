@@ -48,7 +48,16 @@ query ProductPage($skip: Int!, $take: Int!) {
 
 `totalCount` 取决于宿主的分页配置. 当宿主注册 `GeexFilterConvention` 和 `GeexSortConvention` 时, 核对 `filter`/`sort` 和 `ascend`/`descend`. 其他宿主可能用 `where`/`order` 等名称, 以实际 Schema 为准. 若输出含计算或导航属性, 核对 `UseFiltering`/`UseSorting` 显式绑定的可查询字段. 对 `IQueryable` 核对提供程序收到的筛选/排序/分页和总数查询. 使用游标连接时按实际的 `edges`/`nodes`/`pageInfo` 和游标翻页. 选两页不重叠的数据, 核对稳定排序下的首尾 ID 及筛选后总数.
 
+### v11 的关联条件和计算属性
+
+先核对宿主 Schema. 按办理人或参与关系查流程时, 分别传 `approvalFlow` 的 `request.activeAuditUserId` 或 `request.stakeholderUserId`. 管理端按收件人查询时使用 `messages(toUserId: $userId)`. 把关联条件应用到有权限的数据范围后再计数和分页. 分别核对当前步骤/后续步骤/多重关系和不可见目标.
+
+可翻译的计算属性按需在筛选和排序中分别声明 `Field`. 核对 `GEEX012` 提示的属性链. 对需要本地求值且候选集有界的筛选使用 `PostFilterField`. 排序使用可翻译的键.
+
 ## 变更与订阅
+
+在支持代管的设置模块中, 宿主保留登录上下文, 查询 `settings(request: { tenantCode: $code })`. 编辑携带目标 `writeTarget` 的作用域/键/版本. 恢复继承时传同一编码与 `restoreRevision`. 冲突刷新后核对目标层和新版本.
+
 
 - 变更从 `MutationExtension<T>` 的字段配置追到请求处理器或领域服务. 区分 GraphQL 输入省略/显式 `null`/默认值. 对同步错误/业务拒绝分别查 `data` 和 `errors[].extensions`. HTTP 成功码不能单独证明写入成功. 对照宿主事务处理器确认保存时点.
 - 订阅在提供 `SubscriptionExtension<T>` 和 `[SubscribeAndResolve]` 的版本中可通过 `ITopicEventReceiver` 接收异步流. 对照发布者的主题/载荷/订阅者范围和生效时点. 确认异步枚举传递取消令牌, 订阅关闭时释放流. 有些协议会先发就绪事件, 需用实际业务标识核实后续事件.

@@ -14,7 +14,7 @@ namespace Geex.Extensions.Messaging.Gql
     {
         protected override void Configure(IObjectTypeDescriptor<MessageQuery> descriptor)
         {
-            descriptor.Field(x => x.Messages())
+            descriptor.Field(x => x.Messages(default))
             .UseOffsetPaging<ObjectType<Message>>()
             .UseFiltering<IMessage>(x =>
             {
@@ -40,9 +40,13 @@ namespace Geex.Extensions.Messaging.Gql
             this._uow = uow;
         }
 
-        public async Task<IQueryable<IMessage>> Messages()
+        public async Task<IQueryable<IMessage>> Messages(string? toUserId = null)
         {
-            return await _uow.ManageableMessages();
+            var messages = await _uow.ManageableMessages();
+            if (string.IsNullOrWhiteSpace(toUserId)) return messages;
+            var ids = _uow.Query<MessageDistribution>().Where(receipt => receipt.ToUserId == toUserId)
+                .Select(receipt => receipt.MessageId).ToArray();
+            return messages.Where(message => ids.Contains(message.Id));
         }
 
         public async Task<CollectionSegment<ReceivedMessage>> UnreadMessages(IResolverContext context)

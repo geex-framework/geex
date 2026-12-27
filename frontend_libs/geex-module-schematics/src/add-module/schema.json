@@ -13,6 +13,10 @@
       },
       "x-prompt": "Module name"
     },
+    "template": {
+      "type": "string",
+      "description": "Source template to install under this name. Defaults to the matching extension or blank."
+    },
     "path": {
       "type": "string",
       "description": "Target modules root",

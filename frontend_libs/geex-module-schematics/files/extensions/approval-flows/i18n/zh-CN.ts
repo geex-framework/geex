@@ -9,6 +9,8 @@ export default {
   inboxDetail: "详情",
   inboxBack: "返回列表",
   inboxStatus: "状态",
+  activeAuditor: "当前办理人",
+  stakeholder: "流程参与人",
   inboxActiveIndex: "当前节点序号",
   inboxEditTitle: "编辑审批流",
   progressTooltip: "状态: {status} ({percent}%)",

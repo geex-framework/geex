@@ -65,7 +65,7 @@ export interface MessagingModule extends GeexModule<{
   onPrivateNotify(notify: MessagingNotify): void;
   watchPrivateNotifications(listener: (notify: MessagingNotify) => void): { unsubscribe(): void };
   loadUnreadMessages(): Promise<ReceivedMessage[]>;
-  loadMessages(options?: { skip?: number; take?: number; id?: string }): Promise<{
+  loadMessages(options?: { skip?: number; take?: number; id?: string; toUserId?: string }): Promise<{
     items: ManagedMessage[];
     totalCount: number;
   }>;

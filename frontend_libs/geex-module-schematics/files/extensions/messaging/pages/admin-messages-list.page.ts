@@ -1,19 +1,20 @@
 import { computed, Component, signal, TemplateRef, viewChild } from "@angular/core";
 import { Validators } from "@angular/forms";
 import type { STColumn } from "@delon/abc/st";
-import { changedFields, geex, GeexEditConflict, ListPageLayoutComponent, RoutedListComponent, type RouteParamsMappings } from "@geexcode/geex-angular";
+import { changedFields, geex, GeexEditConflict, GeexFilterBarComponent, ListPageLayoutComponent, RoutedListComponent, type RouteParamsMappings } from "@geexcode/geex-angular";
 import { SharedModule } from "@/shared/shared.module";
 import type { ManagedMessage } from "@geexcode/geex-extensions-messaging";
 
 type Params = {
   pi: number;
   ps: number;
+  toUserId: string | null;
 };
 
 @Component({
   selector: "app-messaging-admin-list",
   standalone: true,
-  imports: [SharedModule, ListPageLayoutComponent],
+  imports: [SharedModule, GeexFilterBarComponent, ListPageLayoutComponent],
   templateUrl: "./admin-messages-list.page.html",
 })
 export class MessagingAdminListPage extends RoutedListComponent<Params, ManagedMessage> {
@@ -21,6 +22,7 @@ export class MessagingAdminListPage extends RoutedListComponent<Params, ManagedM
   override routeParamsMappings: RouteParamsMappings<Params> = {
     pi: { position: "queryParams", default: 1 },
     ps: { position: "queryParams", default: 10 },
+    toUserId: { position: "queryParams", default: null, type: "string" },
   };
   private readonly createTpl = viewChild.required<TemplateRef<unknown>>("createTpl");
   private readonly sendTpl = viewChild.required<TemplateRef<unknown>>("sendTpl");
@@ -60,11 +62,11 @@ export class MessagingAdminListPage extends RoutedListComponent<Params, ManagedM
   }
 
   protected override async loadPage(params: Params) {
-    const result = await geex.messaging.loadMessages({
+    return geex.messaging.loadMessages({
+      toUserId: params.toUserId ?? undefined,
       skip: (params.pi - 1) * params.ps,
       take: params.ps,
     });
-    return result;
   }
 
   openCreate(): void {

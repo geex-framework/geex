@@ -21,13 +21,15 @@ internal sealed class RbacEnforcer : IRbacEnforcer
 {
     private readonly IUnitOfWork _uow;
     private readonly CasbinPolicyCache _cache;
+    private readonly PolicyInvalidation _invalidation;
     private readonly Dictionary<(string Type, string Subject), CasbinRule[]> _pending = new();
     private readonly HashSet<(string Type, string Subject)> _changed = new();
 
-    public RbacEnforcer(IUnitOfWork uow, CasbinPolicyCache cache)
+    public RbacEnforcer(IUnitOfWork uow, CasbinPolicyCache cache, PolicyInvalidation invalidation)
     {
         _uow = uow;
         _cache = cache;
+        _invalidation = invalidation;
         uow.DbContext.TransactionAborted += () =>
         {
             _pending.Clear();
@@ -41,16 +43,18 @@ internal sealed class RbacEnforcer : IRbacEnforcer
     public IReadOnlyDictionary<string, string[]> GetPermissionSources(string subject) =>
         _cache.GetPermissionSources(subject);
 
-    public List<string> GetEnabledRolesForUser(string userId) => _cache.GetRolesForUser(userId, enabledOnly: true);
+    public void Reload() => _cache.Reload();
+
+    public List<string> GetEnabledRolesForUser(string userId) => _cache.GetEnabledRolesForUser(userId);
 
     public List<string> GetRolesForUser(string userId) =>
         _pending.TryGetValue(("g", userId), out var rules)
             ? rules.Select(rule => rule.V1).ToList()
-            : _cache.GetRolesForUser(userId, enabledOnly: false);
+            : CasbinMongoAdapter.LoadMemberships([userId])[userId].Distinct().ToList();
 
     public List<string> GetUsersForRole(string roleId)
     {
-        var users = _cache.GetUsersForRole(roleId).ToHashSet();
+        var users = CasbinMongoAdapter.LoadMembers(roleId).ToHashSet();
         foreach (var (key, roles) in _pending)
         {
             if (key.Type != "g") continue;
@@ -63,8 +67,12 @@ internal sealed class RbacEnforcer : IRbacEnforcer
     public void RoleAvailabilityChanged(List<string> memberIds)
     {
         ReloadAfterSave();
+        NotifyAfterSave();
         InvalidateSessionsAfterSave(memberIds);
     }
+
+    // The callback key coalesces membership, grant and availability changes across explicit saves.
+    private void NotifyAfterSave() => _uow.DbContext.AfterSave(_invalidation, _invalidation.PublishAsync);
 
     private void ReloadAfterSave() => _uow.DbContext.AfterSave(_cache, () =>
     {
@@ -280,6 +288,7 @@ internal sealed class RbacEnforcer : IRbacEnforcer
             if (!permissionsChanged) _cache.Reload(saved.Select(key => key.Subject).ToArray());
             return Task.CompletedTask;
         });
+        NotifyAfterSave();
     }
 
     private static (string, string, string, string, string) RuleKey(CasbinRule rule) =>

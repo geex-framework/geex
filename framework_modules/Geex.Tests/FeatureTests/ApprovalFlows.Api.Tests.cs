@@ -30,6 +30,76 @@ public class ApprovalFlowsApiTests : TestsBase
     {
     }
 
+    [Fact]
+    public async Task ParticipantFiltersMatchTheCurrentStepAndCountEachFlowOnceBeforePaging()
+    {
+        using var scope = RootService.CreateScope();
+        var work = scope.ServiceProvider.GetRequiredService<IUnitOfWork>();
+        var prefix = $"actors{Guid.NewGuid():N}";
+        User Create(string suffix) => work.Create(new CreateUserRequest
+            { Username = prefix + suffix, Password = "Password123!", IsEnable = true });
+        var creator = Create("c");
+        var target = Create("a");
+        var other = Create("b");
+        await work.SaveChanges();
+        var current = scope.ServiceProvider.GetRequiredService<ICurrentUser>();
+        using var actor = current.Change(creator.Id);
+        async Task<ApprovalFlow> Start(string name, string first, string second, params string[] copies)
+        {
+            var flow = new ApprovalFlow(new CreateApprovalFlowRequest
+            {
+                Name = prefix + name, Nodes = [
+                    new ApprovalFlowNodeData { Name = "Review", AuditUserId = first, CarbonCopyUserIds = [.. copies] },
+                    new ApprovalFlowNodeData { Name = "Confirm", AuditUserId = second }
+                ]
+            }, work);
+            await flow.Start();
+            await work.SaveChanges();
+            return flow;
+        }
+        async Task Advance(ApprovalFlow flow)
+        {
+            var node = flow.ActiveNode!;
+            using var auditor = current.Change(node.AuditUserId);
+            await node.Approve(new() { NodeId = node.Id, Revision = flow.Revision, Message = "OK" });
+            await work.SaveChanges();
+        }
+        var first = await Start("1", target.Id, other.Id, target.Id);
+        var second = await Start("2", other.Id, target.Id);
+        await Advance(second);
+        var past = await Start("3", target.Id, other.Id);
+        await Advance(past);
+        var future = await Start("4", other.Id, target.Id);
+        var copied = await Start("5", other.Id, creator.Id, target.Id);
+        var unrelated = await Start("6", other.Id, creator.Id);
+        var finished = await Start("7", other.Id, target.Id);
+        await Advance(finished);
+        await Advance(finished);
+
+        using var client = SuperAdminClient;
+        var (response, text) = await client.PostGqlRequest("""
+            query($id: String!, $creator: String!, $ids: [String!]!) {
+              current: approvalFlow(request: { activeAuditUserId: $id, stakeholderUserId: $creator },
+                  filter: { id: { in: $ids } }, sort: [{ name: ascend }], skip: 1, take: 1) {
+                totalCount items { id }
+              }
+              involved: approvalFlow(request: { stakeholderUserId: $id }, filter: { id: { in: $ids } },
+                  sort: [{ name: ascend }], skip: 4, take: 1) {
+                totalCount items { id }
+              }
+              absent: approvalFlow(request: { activeAuditUserId: "absent" }) { totalCount }
+            }
+            """, new { id = target.Id, creator = creator.Id,
+                ids = new[] { first.Id, second.Id, past.Id, future.Id, copied.Id, unrelated.Id, finished.Id } });
+        response["errors"].ShouldBeNull(text);
+        var data = response["data"]!;
+        data["current"]!["totalCount"]!.GetValue<int>().ShouldBe(2);
+        data["current"]!["items"]!.AsArray().Single()!["id"]!.GetValue<string>().ShouldBe(second.Id);
+        data["involved"]!["totalCount"]!.GetValue<int>().ShouldBe(6);
+        data["involved"]!["items"]!.AsArray().Single()!["id"]!.GetValue<string>().ShouldBe(copied.Id);
+        data["absent"]!["totalCount"]!.GetValue<int>().ShouldBe(0);
+    }
+
     [Theory]
     [InlineData("creator")]
     [InlineData("approver")]

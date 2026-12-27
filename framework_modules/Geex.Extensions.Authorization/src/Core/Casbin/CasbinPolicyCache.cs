@@ -32,6 +32,11 @@ internal sealed class CasbinPolicyCache(IServiceScopeFactory scopes)
     private readonly Lock _gate = new();
     private Snapshot? _policy;
 
+    internal void Invalidate()
+    {
+        lock (_gate) _policy = null;
+    }
+
     private const string ModelText = @"
 [request_definition]
 r = sub, mod, obj, fields
@@ -119,11 +124,11 @@ m = (r.sub == p.sub || (g(r.sub, p.sub) && roleEnabled(p.sub))) && r.obj == p.ob
         return (PermissionScope.ForSubject(work, subject), ReadSubject(work, subject));
     }
 
-    private Snapshot Current(SubjectPolicy? subject = null, ITenant? tenant = null)
+    private Snapshot Current(SubjectPolicy subject, ITenant? tenant = null)
     {
         // Host grants and role availability can change without advancing a tenant revision.
         if (_policy != null && (tenant != null && _policy.TenantVersions.GetValueOrDefault(tenant.Code) != tenant.Revision ||
-                                subject != null && !subject.Matches(_policy)))
+                                !subject.Matches(_policy)))
             _policy = null;
         return _policy ??= Load();
     }
@@ -149,12 +154,8 @@ m = (r.sub == p.sub || (g(r.sub, p.sub) && roleEnabled(p.sub))) && r.obj == p.ob
         return PermissionSubject.Sources(rules.Select(rule => (rule[0], rule[2], rule[3])), scope);
     }
 
-    public List<string> GetRolesForUser(string user, bool enabledOnly)
+    public List<string> GetEnabledRolesForUser(string user)
     {
-        if (!enabledOnly)
-        {
-            lock (_gate) return Current().Engine.GetRolesForUser(user);
-        }
         using var scope = scopes.CreateScope();
         var work = scope.ServiceProvider.GetRequiredService<IUnitOfWork>();
         using var filters = work.DbContext.DisableAllDataFilters();
@@ -164,10 +165,5 @@ m = (r.sub == p.sub || (g(r.sub, p.sub) && roleEnabled(p.sub))) && r.obj == p.ob
             var policy = Current(committed);
             return policy.Engine.GetRolesForUser(user).Where(policy.RoleEnabled).ToList();
         }
-    }
-
-    public List<string> GetUsersForRole(string role)
-    {
-        lock (_gate) return Current().Engine.GetUsersForRole(role);
     }
 }

@@ -5,21 +5,22 @@ const { apply, applyTemplates, forEach, move, SchematicsException, url } = requi
 
 const { version: packageVersion } = require("../package.json");
 
-const OVERLAY_TEMPLATES = new Set([
-  "identity",
-  "blob-storage",
-  "backups",
-  "approval-flows",
-  "favorites",
-  "mocking",
-  "authentication",
-  "settings",
-  "multi-tenant",
-  "messaging",
-  "audit-logs",
-  "background-job",
-  "payments",
-]);
+const overlays = {
+  identity: { related: ["authentication", "favorites", "messaging"] },
+  "blob-storage": {},
+  backups: { related: ["messaging"] },
+  "approval-flows": { related: ["authentication", "favorites", "messaging"] },
+  favorites: { registration: "translations" },
+  mocking: {},
+  authentication: { registration: "login", related: ["authentication-wechat", "captcha", "identity", "multi-tenant"] },
+  settings: { related: ["multi-tenant"] },
+  "multi-tenant": {},
+  messaging: { related: ["authentication"] },
+  "audit-logs": {},
+  "background-job": {},
+  payments: {},
+};
+const OVERLAY_TEMPLATES = new Set(Object.keys(overlays));
 
 function isBindingName(alias) {
   if (!ts.isIdentifierText(alias, ts.ScriptTarget.Latest)) return false;
@@ -41,6 +42,20 @@ function selectTemplate(name) {
 
 function isInstalledTemplate(template) {
   return template === "blank" || OVERLAY_TEMPLATES.has(template);
+}
+
+function moduleDefinition(name, template = selectTemplate(name), hasCustomRoutes = false) {
+  if (!isInstalledTemplate(template)) throw new SchematicsException(`Unknown template '${template}' for '${name}'.`);
+  const { registration = "menu", related = [] } = overlays[template] ?? {};
+  // Shipped pages reference their own URL and dictionary. A host can supply its own named route entry.
+  const entry = template === "blank" || (registration === "menu" && hasCustomRoutes) ? name : template;
+  return {
+    name, template, registration, entry,
+    routesFile: registration === "translations" ? null : entry + ".routes.ts",
+    routesExport: toCamelAlias(entry) + "Routes",
+    localeKey: strings.classify(entry),
+    packages: template === "blank" ? [] : [template, ...related].map(id => "@geexcode/geex-extensions-" + id),
+  };
 }
 
 function templateVariables(options, name) {
@@ -129,6 +144,7 @@ module.exports = {
   OVERLAY_TEMPLATES,
   isBindingName,
   isInstalledTemplate,
+  moduleDefinition,
   packageVersion,
   readManifest,
   writeManifest,

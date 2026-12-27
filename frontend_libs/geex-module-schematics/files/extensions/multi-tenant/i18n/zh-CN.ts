@@ -2,6 +2,7 @@ export default {
   listTitle: "租户配置",
   retry: "重新加载",
   list: {
+    manageSettings: "代管设置",
     status: "状态",
     enabled: "已启用",
     disabled: "已停用",

@@ -1,7 +1,7 @@
 @if (routeLoadFailed()) {
   <geex-edit-load-error (retry)="retryRouteLoad()" (back)="close()" />
 } @else if (entity && entityForm && !loading()) {
-  <edit-page-layout #editor [title]="I18N.Settings.editTitle" [recordName]="I18N.Settings.settingDefinition.get(entity.name) || entity.name" [busy]="busy"
+  <edit-page-layout #editor [title]="I18N.Settings.editTitle" [recordName]="settingLabel(entity.name, params().tenantCode)" [busy]="busy"
                     [showSave]="!!target && !refreshRequired()" (back)="close()"
                     [form]="entityForm" [saveAction]="save" (saved)="onSaved()">
     <ng-template #headerAction>

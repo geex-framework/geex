@@ -34,6 +34,14 @@ public class QueryPropertyGeneratorTests
                     public bool Ready { get { return State == Mode.Default && Count < Maximum; } }
                     #endregion
                     public int Allowed => Ready ? Maximum - Count : 0;
+                    public System.DateTimeOffset? Start { get; set; }
+                    public System.DateTimeOffset? End { get; set; }
+                    public System.TimeSpan? Duration => End - Start;
+                    public System.TimeSpan? Scaled => Duration * 1.5;
+                    public int Truncated => (byte)Count;
+                    public int Unwrapped => (int)Limit;
+                    public float Price { get; set; }
+                    public float Discount => Price * 0.5f;
                     public int this[int i] => Count + i;
                     public int Index => this[0];
                     private int Secret => Count;
@@ -62,8 +70,8 @@ public class QueryPropertyGeneratorTests
         generated.ShouldContain("global::Domain.Item.@DefaultLimit");
         generated.ShouldContain("row.@class");
         generated.ShouldContain("global::Other.Item");
-        foreach (var property in new[] { "Name", "Maximum", "Ready", "Allowed", "Answer" })
+        foreach (var property in new[] { "Name", "Maximum", "Ready", "Allowed", "Answer", "Duration", "Discount" })
             generated.ShouldContain($"row => row.@{property},");
-        generated.Split(".Register<").Length.ShouldBe(6);
+        generated.Split(".Register<").Length.ShouldBe(8);
     }
 }

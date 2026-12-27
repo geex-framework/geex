@@ -70,6 +70,39 @@ public class QueryAnalyzerTests
     }
 
     [Fact]
+    public async Task ScalarArithmeticUsesTheSameTranslationBoundaryForQueriesAndFields()
+    {
+        using var workspace = new AdhocWorkspace();
+        var document = Fixture(workspace, """
+            _ = query.Where(row => row.Duration > TimeSpan.Zero && row.Discount > 0.5f);
+            sorting.Field(row => row.Next);
+            _ = query.OrderBy(row => row.Scaled);
+            filters.Field(row => row.Scaled);
+            _ = query.Where(row => row.Truncated > 1);
+            sorting.Field(row => row.Unwrapped);
+            _ = query.OrderBy(row => row.Mixed);
+            """, """
+            public DateTimeOffset? Started { get; set; }
+            public DateTimeOffset? Finished { get; set; }
+            public float Price { get; set; }
+            public int? Optional { get; set; }
+            public TimeSpan? Duration => Finished - Started;
+            public DateTimeOffset? Next => Finished + Duration;
+            public float Discount => Price * 0.5f;
+            public TimeSpan? Scaled => Duration * 1.5;
+            public int Truncated => (byte)Number;
+            public int Unwrapped => (int)Optional;
+            public TimeSpan? Mixed => Started - Created;
+            """);
+        var warnings = await Analyze(document);
+        var text = await document.GetTextAsync();
+        warnings.Select(d => text.ToString(d.Location.SourceSpan))
+            .ShouldBe(["Scaled", "Scaled", "Truncated", "Unwrapped", "Mixed"]);
+        warnings.ShouldAllBe(d => d.Id == "GEEX012");
+        warnings[1].GetMessage().ShouldContain("PostFilterField");
+    }
+
+    [Fact]
     public async Task ExistingRulesFollowProviderOperationsAcrossAliasesAndOverloads()
     {
         using var workspace = new AdhocWorkspace();

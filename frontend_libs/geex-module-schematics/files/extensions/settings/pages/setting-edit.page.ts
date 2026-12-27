@@ -10,6 +10,7 @@ import { settings, editSetting, restoreTenantSettingInheritance } from "../graph
 import type { SettingBrief, SettingDetail } from "../graphql/operations.gql";
 import { NzCodeEditorModule } from "ng-zorro-antd/code-editor";
 
+type SettingEditParams = { id?: string; name?: SettingDefinition; tenantCode?: string };
 type SettingEditFormSchema = Pick<EditSettingRequest, "value">;
 
 @Component({
@@ -30,17 +31,22 @@ type SettingEditFormSchema = Pick<EditSettingRequest, "value">;
   imports: [SharedModule, GeexFieldTextDirective, EditLoadErrorComponent, EditPageLayoutComponent, DetailPageLayoutComponent, NzCodeEditorModule],
 })
 export class SettingEditComponent extends RoutedEditComponent<
-  { id?: string; name?: SettingDefinition },
+  SettingEditParams,
   SettingBrief & SettingDetail,
   SettingEditFormSchema
 > {
   protected override readonly changeTypes = ["Setting"];
 
-  override async onRouted(params: { name?: SettingDefinition }) {
+  settingLabel(name: SettingDefinition, tenantCode?: string): string {
+    const label = this.I18N.Settings.settingDefinition.get(name) || name;
+    return tenantCode ? `${label} (${tenantCode})` : label;
+  }
+
+  override async onRouted(params: SettingEditParams) {
     this.name = params.name;
-    this.title.set(params.name ? this.I18N.Settings.settingDefinition.get(params.name) || params.name : this.I18N.Settings.editTitle);
+    this.title.set(params.name ? this.settingLabel(params.name, params.tenantCode) : this.I18N.Settings.editTitle);
     if (params.name) {
-      const setting = await this.readSetting(params.name);
+      const setting = await this.readSetting(params.name, params.tenantCode);
       if (params !== this.params()) return;
       if (!setting) return this.close();
       this.applySetting(setting);
@@ -54,7 +60,7 @@ export class SettingEditComponent extends RoutedEditComponent<
   protected override async checkDataChange(current: () => boolean): Promise<void> {
     const params = this.params(), previous = this.entity;
     if (!params.name || !previous || this.refreshRequired()) return;
-    const setting = await this.readSetting(params.name);
+    const setting = await this.readSetting(params.name, params.tenantCode);
     if (!current() || params !== this.params() || previous !== this.entity || this.changeBusy() || this.refreshRequired()) return;
     if (isEqual(previous, setting)) return;
     if (!this.dirty) {
@@ -68,12 +74,12 @@ export class SettingEditComponent extends RoutedEditComponent<
     await this.refreshConflict();
   }
 
-  private async readSetting(name: SettingDefinition) {
+  private async readSetting(name: SettingDefinition, tenantCode?: string) {
     const res = await this.apollo
       .query({
         query: settings,
         variables: {
-          request: {},
+          request: tenantCode == null ? {} : { tenantCode },
           filter: {
             name: {
               eq: name,
@@ -91,6 +97,9 @@ export class SettingEditComponent extends RoutedEditComponent<
     if (!items.length) return;
     const setting = items[0];
     if (setting?.name !== name) throw new Error("Unexpected setting detail");
+    if (tenantCode != null && (setting.writeTarget?.scope !== "Tenant" || setting.writeTarget.scopedKey !== tenantCode)) {
+      throw new Error("Unexpected tenant setting target");
+    }
     return setting;
   }
 
@@ -107,7 +116,8 @@ export class SettingEditComponent extends RoutedEditComponent<
     this.refreshRequired.set(false);
     this.readbackFailed.set(false);
   }
-  routeParamsMappings: RouteParamsMappings<{ name?: SettingDefinition }> = {
+  routeParamsMappings: RouteParamsMappings<SettingEditParams> = {
+    tenantCode: { position: "pathParams", default: undefined },
     name: { position: "pathParams", default: undefined },
   };
   name: SettingDefinition;
@@ -162,7 +172,10 @@ export class SettingEditComponent extends RoutedEditComponent<
     };
   }
 
-  protected override get fallbackUrl(): string { return "/settings"; }
+  protected override get fallbackUrl(): string {
+    const code = this.params().tenantCode;
+    return code ? "/settings/tenant/" + encodeURIComponent(code) : "/settings";
+  }
 
   resetValue(): void {
     this.conversionPreview.set(null);
@@ -232,15 +245,15 @@ export class SettingEditComponent extends RoutedEditComponent<
     form.controls.value.setValue(entity.value);
     entity.isSet = true;
     this.msgSrv.success(this.I18N.Settings.editSuccess);
-    await geex.settings.init(true);
+    if (!this.params().tenantCode) await geex.settings.init(true);
     return true;
   };
 
   async restoreInheritance(): Promise<void> {
-    const tenantCode = geex.multiTenant.current()?.code;
+    const params = this.params();
+    const tenantCode = params.tenantCode ?? geex.multiTenant.current()?.code;
     const revision = this.entity?.restoreRevision;
     if (this.refreshRequired() || !tenantCode || !revision || this.dirty || this.saving || this.busy()) return;
-    const params = this.params();
     this.restoring.set(true);
     try {
       const result = await this.mutation.run(
@@ -263,7 +276,7 @@ export class SettingEditComponent extends RoutedEditComponent<
         this.invalidateOrigin();
       }
       this.msgSrv.success(this.I18N.Settings.editSuccess);
-      await geex.settings.init(true);
+      if (!params.tenantCode) await geex.settings.init(true);
       if (this.params() === params) await this.readback(params);
     } finally {
       this.restoring.set(false);
@@ -280,7 +293,7 @@ export class SettingEditComponent extends RoutedEditComponent<
     }
   }
 
-  private async readback(params: { name?: SettingDefinition }): Promise<void> {
+  private async readback(params: SettingEditParams): Promise<void> {
     try {
       await this.onRouted(params);
     } catch {

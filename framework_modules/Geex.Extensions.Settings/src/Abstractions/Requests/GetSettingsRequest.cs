@@ -15,6 +15,8 @@ namespace Geex.Extensions.Settings.Requests
 
     public record GetSettingsRequest : IRequest<IQueryable<ManagedSetting>>
     {
+        /// <summary>代管的目标租户编码. 省略时按当前用户和租户解析.</summary>
+        public string? TenantCode { get; set; }
         public SettingScopeEnumeration? Scope { get; set; }
         public List<SettingDefinition>? SettingDefinitions { get; set; }
         public string? FilterByName { get; set; }

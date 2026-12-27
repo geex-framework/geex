@@ -268,7 +268,7 @@ export abstract class RoutedListComponent<
   }
 
   protected onTableCheckbox(args: STChange): void {
-    this.selection.check(this.data(), (args.checkbox ?? []) as GeexHint<TDto>[]);
+    this.selection.checkEvent(this.data(), args);
   }
 
   protected onTablePage(args: STChange): void {

@@ -469,6 +469,11 @@ describe("generated tenant availability actions", () => {
     });
     const context = {
       exports: {}, RoutedListComponent: class {}, ModalComponentBase: class {}, computed: value => value,
+      MenuService: class {},
+      inject: token => {
+        assert.equal(token, context.MenuService);
+        return { getPathByUrl: () => [] };
+      },
       firstValueFrom: source => source, setTenantAvailability: operation,
     };
     vm.runInNewContext(compiled.outputText, context);

@@ -18,9 +18,12 @@ using Geex.MultiTenant;
 using HotChocolate;
 using HotChocolate.Execution;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Hosting;
 using MongoDB.Bson;
 using MongoDB.Driver;
 using Shouldly;
+using StackExchange.Redis.Extensions.Core.Abstractions;
+using RedisChannel = StackExchange.Redis.RedisChannel;
 
 namespace Geex.Tests.FeatureTests;
 
@@ -370,6 +373,115 @@ public class AuthorizationChangesTests(TestApplicationFactory factory) : TestsBa
         });
         await work.SaveChanges();
         return (role.Id, user.Id, name);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Membership_reads_on_disconnected_instances_see_only_committed_assignments(bool reverse)
+    {
+        var (role, user, _) = await CreateMember();
+        var cache = ActivatorUtilities.CreateInstance<CasbinPolicyCache>(ScopedService);
+        IRbacEnforcer reader = ActivatorUtilities.CreateInstance<RbacEnforcer>(ScopedService, cache);
+        bool Assigned(IRbacEnforcer enforcer) => reverse
+            ? enforcer.GetUsersForRole(role).Contains(user)
+            : enforcer.GetRolesForUser(user).Contains(role);
+        cache.Reload();
+        Assigned(reader).ShouldBeTrue();
+        foreach (var commit in new[] { false, true })
+        {
+            using var scope = RootService.CreateScope();
+            var work = scope.ServiceProvider.GetRequiredService<IUnitOfWork>();
+            _ = work.StartExplicitTransaction();
+            work.Query<IUser>().Single(x => x.Id == user).AssignRoles([]);
+            Assigned(work.GetEnforcer()).ShouldBeFalse();
+            await work.SaveChanges();
+            Assigned(reader).ShouldBeTrue();
+            if (commit) await work.CommitExplicitTransaction();
+            else await work.DbContext.AbortTransactionAsync();
+            Assigned(reader).ShouldBe(!commit);
+        }
+    }
+
+    [Fact]
+    public async Task Reload_and_remote_invalidation_see_imported_rules_without_losing_pending_membership()
+    {
+        var (role, user, _) = await CreateMember();
+        var work = ScopedService.GetRequiredService<IUnitOfWork>();
+        IRbacEnforcer local = work.GetEnforcer();
+        var cache = ActivatorUtilities.CreateInstance<CasbinPolicyCache>(ScopedService);
+        IRbacEnforcer remote = ActivatorUtilities.CreateInstance<RbacEnforcer>(ScopedService, cache);
+        var receiver = ActivatorUtilities.CreateInstance<PolicyInvalidation>(ScopedService, cache);
+        await receiver.StartAsync(default);
+        try
+        {
+            local.Enforce(user, QueryUsers).ShouldBeFalse();
+            remote.Enforce(user, QueryUsers).ShouldBeFalse();
+            // Import directly, without touching the role revision or invoking a work-unit callback.
+            await work.DbContext.Collection<CasbinRule>().InsertOneAsync(new CasbinRule
+            {
+                PType = "p", V0 = role, V1 = QueryUsers.Mod, V2 = QueryUsers.Obj, V3 = QueryUsers.Field,
+                CreatedOn = DateTimeOffset.UtcNow
+            });
+            work.Query<IUser>().Single(row => row.Id == user).AssignRoles([]);
+            local.Reload();
+            local.GetRolesForUser(user).ShouldNotContain(role);
+            local.GetUsersForRole(role).ShouldNotContain(user);
+            local.Enforce(user, QueryUsers).ShouldBeTrue();
+            remote.Enforce(user, QueryUsers).ShouldBeFalse();
+            await ScopedService.GetRequiredService<PolicyInvalidation>().PublishAsync();
+            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+            while (!remote.Enforce(user, QueryUsers)) await Task.Delay(20, timeout.Token);
+            remote.GetRolesForUser(user).ShouldContain(role);
+        }
+        finally
+        {
+            await receiver.StopAsync(default);
+        }
+    }
+
+    [Fact]
+    public async Task Policy_invalidation_is_published_once_after_the_outer_commit_and_never_on_rollback()
+    {
+        var (role, user, _) = await CreateMember();
+        var subscriber = ScopedService.GetRequiredService<IRedisDatabase>().Database.Multiplexer.GetSubscriber();
+        var channel = RedisChannel.Literal(GeexSubscriptionTopics.Prefix(
+            ScopedService.GetRequiredService<GeexCoreModuleOptions>(),
+            ScopedService.GetRequiredService<IHostEnvironment>().EnvironmentName) + "authorization:invalidate");
+        var messages = await subscriber.SubscribeAsync(channel);
+        try
+        {
+            foreach (var commit in new[] { false, true })
+            {
+                using var scope = RootService.CreateScope();
+                var work = scope.ServiceProvider.GetRequiredService<IUnitOfWork>();
+                _ = work.StartExplicitTransaction();
+                var member = work.Query<IUser>().Single(x => x.Id == user);
+                member.AssignRoles([]);
+                await work.SaveChanges();
+                member.AssignRoles(role);
+                await work.SaveChanges();
+                await ExpectMessages(0);
+                if (commit) await work.CommitExplicitTransaction();
+                else await work.DbContext.AbortTransactionAsync();
+                await ExpectMessages(commit ? 1 : 0);
+            }
+        }
+        finally
+        {
+            await messages.UnsubscribeAsync();
+        }
+
+        async Task ExpectMessages(int count)
+        {
+            // A marker on the same Redis channel bounds the preceding publications without a timing assumption.
+            var marker = Guid.NewGuid().ToString("N");
+            await subscriber.PublishAsync(channel, marker);
+            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+            var received = 0;
+            while ((await messages.ReadAsync(timeout.Token)).Message != marker) received++;
+            received.ShouldBe(count);
+        }
     }
 
     [Theory]

@@ -143,6 +143,14 @@ await node.Approve(new ApproveApprovalFlowNodeRequest
 
 若编辑期间发生抄送等操作并推进了流程版本, 则服务端应以版本冲突拒绝旧配置. 客户端应保留输入供用户和最新详情核对. 再次编辑时从已提交的详情读取版本, 因为 Mutation 返回值可能早于事务提交.
 
+## 按用户筛选流程
+
+"审批事项"展开筛选后可按当前办理人或流程参与人查询. 在 [GraphQL 列表](../../docs/GraphQL列表筛选.md#按办理人参与人和收件人查询) 中, 将用户 ID 传给 `approvalFlow` 的 `request`.
+
+- `activeAuditUserId` 匹配未归档的处理中流程. 节点的流程序号须等于该流程的当前步骤且节点尚未完成. 同一用户在后续步骤的任务不会提前进入结果.
+- `stakeholderUserId` 匹配发起/审批/征询/抄送/订阅中的任一关系. 同一流程命中多种关系时只返回一次.
+- 两个条件可指定不同用户. 查询在当前可见范围内取交集, 之后再计数和分页. 如需单独按发起人查询, 使用 `creatorUserId`.
+
 ## 按编辑能力筛选流程
 
 [流程列表](src/Gql/ApprovalFlowQuery.cs)的 `filter.canEditForm` 使用当前请求身份和办理状态判断表单是否可改. `filter.canEdit` 还会检查活动节点是否为未完成的首节点. 这两个条件使用[显式 PostFilter](../../docs/GraphQL列表筛选.md#显式使用-postfilter), 只请求总数时也能使用. 在外层并列传入 `creatorUserId`/`status` 等条件可以减少候选记录. 两个字段均不参与排序. 保存时仍由流程重新判断办理条件和版本.

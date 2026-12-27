@@ -67,6 +67,11 @@ namespace MongoDB.Entities.InnerQuery
     {
         private static Type UnderlyingType(Type type) => Nullable.GetUnderlyingType(type) ?? type;
 
+        private static bool IsInstant(Type type) => type == typeof(DateTime) || type == typeof(DateTimeOffset);
+
+        private static BsonDocument DurationMilliseconds(BsonValue ticks) =>
+            new("$divide", new BsonArray { ticks, TimeSpan.TicksPerMillisecond });
+
         private static BsonDocument LiftedComparison(string op, BsonValue left, BsonValue right)
         {
             // BSON orders null before numbers. CLR relational operators return false if either operand is null.
@@ -460,13 +465,18 @@ namespace MongoDB.Entities.InnerQuery
         {
             switch (obj)
             {
-                case int:
-                case Enum:
-                    return new BsonInt32((int)obj);
+                case Enum value:
+                    return GetBsonValueFromObject(Convert.ChangeType(value, Enum.GetUnderlyingType(value.GetType())));
+                case byte or sbyte or short or ushort or int:
+                    return new BsonInt32(Convert.ToInt32(obj));
+                case uint u:
+                    return new BsonInt64(u);
                 case long l:
                     return new BsonInt64(l);
                 case bool b:
                     return new BsonBoolean(b);
+                case float f:
+                    return new BsonDouble(f);
                 case double d:
                     return new BsonDouble(d);
                 case decimal dc:
@@ -1197,15 +1207,20 @@ namespace MongoDB.Entities.InnerQuery
                     rightValue = ReplaceNullStringWithEmptyString(binExp.Right.Type == typeof(string) ? binExp.Right.Type : typeof(string), rightValue);
                 }
 
-                // When adding or substracting DateTime with TimeSpan, convert the TimeSpan back to milliseconds
-                if ((expression.NodeType == ExpressionType.Subtract || expression.NodeType == ExpressionType.Add) &&
-                    (binExp.Left.Type == typeof(DateTime) && binExp.Right.Type == typeof(TimeSpan)
-                     || binExp.Left.Type == typeof(TimeSpan) && binExp.Right.Type == typeof(DateTime)))
+                // BSON dates use milliseconds. Keep durations in ticks until they meet a date operand.
+                if (binExp.NodeType is ExpressionType.Subtract or ExpressionType.Add)
                 {
-                    if (binExp.Left.Type == typeof(TimeSpan))
-                        leftValue = new BsonDocument("$divide", new BsonArray([leftValue, BsonValue.Create(10000)]));
-                    else
-                        rightValue = new BsonDocument("$divide", new BsonArray([rightValue, BsonValue.Create(10000)]));
+                    var leftType = UnderlyingType(binExp.Left.Type);
+                    var rightType = UnderlyingType(binExp.Right.Type);
+                    if (binExp.NodeType == ExpressionType.Subtract && IsInstant(leftType) && IsInstant(rightType))
+                    {
+                        var milliseconds = new BsonDocument("$subtract", new BsonArray { leftValue, rightValue });
+                        return new BsonDocument("$multiply", new BsonArray { milliseconds, TimeSpan.TicksPerMillisecond });
+                    }
+                    if (IsInstant(leftType) && rightType == typeof(TimeSpan))
+                        rightValue = DurationMilliseconds(rightValue);
+                    else if (leftType == typeof(TimeSpan) && IsInstant(rightType))
+                        leftValue = DurationMilliseconds(leftValue);
                 }
 
                 // Integer operands otherwise go through double and can round before truncation.
@@ -1221,11 +1236,6 @@ namespace MongoDB.Entities.InnerQuery
                 // Support integer division
                 if (expression.NodeType == ExpressionType.Divide && UnderlyingType(expression.Type) == typeof(int))
                     expressionDoc = new BsonDocument("$trunc", expressionDoc);
-
-                // Mongo returns the difference between DateTimes as milliseconds.  Convert them to 100-nanosecond chunks per .Net symantics
-                if (expression.NodeType == ExpressionType.Subtract && binExp.Left.Type == typeof(DateTime) && binExp.Right.Type == typeof(DateTime))
-                    expressionDoc = new BsonDocument("$multiply", new BsonArray([expressionDoc, BsonValue.Create(10000)
-                    ]));
 
                 return expressionDoc;
             }

@@ -68,6 +68,12 @@ For a non-empty inventory query, `rows.Min(x => x.Remaining)` and `rows.Max(x =>
 
 An unsupported unmapped property or a recursive dependency fails the database query. Keep service calls, navigation reads and arbitrary methods out of database predicates. For a bounded GraphQL list, see [explicit PostFilter](../../docs/GraphQL列表筛选.md#显式使用-postfilter). See [query examples and regression tests](test/TestQueryProperties.cs).
 
+### Dates and scalar constants
+
+A getter such as `TimeSpan? Duration => FinishedAt - StartedAt;` works for matching `DateTime` or `DateTimeOffset` operands, including nullable dates. The provider converts the difference from BSON milliseconds to .NET ticks before comparing it with a duration. For a date plus or minus a duration the provider converts ticks back to milliseconds. BSON dates retain millisecond precision. Missing dates propagate null.
+
+The provider emits BSON numbers for `float` literals and supported small integral and enum constants. Prefer expressions that preserve the operand types. The generator leaves unsupported conversions and duration multiplication or division to CLR code. For an example of a translated filter, projection and sort see the [scalar arithmetic tests](test/TestQueryScalarArithmetic.cs).
+
 ### Query diagnostics
 
 Reference the matching `Geex.Analyzer` in the project that builds the query. `GEEX012` is a warning at a query use site. It explains why the generator cannot expand a getter and shows the dependency path. For example, `query.Where(item => item.CanDispatch)` in the [consumer example](../Geex.Analyzer.TestCode/QueryTests/ComputedPropertyQueries.cs) reports `CanDispatch -> Allowed` because `Allowed` calls `CheckPermissions()`. Reading the same property on a loaded object is valid.

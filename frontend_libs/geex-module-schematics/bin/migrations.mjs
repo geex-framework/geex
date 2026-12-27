@@ -3,6 +3,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { Kind, parse, visit } from "graphql";
 import ts from "typescript";
+import { singletonRoute } from "../src/host-names.js";
 
 // Geex 4307f12d / Template 9468f3a3 / Platform 30a9402f. Index by template so renamed installs match.
 const originals = JSON.parse(fs.readFileSync(new URL("./v11-obsolete.json", import.meta.url), "utf8"));
@@ -118,6 +119,14 @@ export function obsoleteFiles(admin) {
   for (const file of files) {
     const entry = known.get(file);
     const document = parsed.get(file);
+    if (!entry && /\.[cm]?[tj]sx?$/i.test(file) && !file.endsWith(".gql.ts")) {
+      const source = fs.readFileSync(file, "utf8");
+      const line = singletonRoute(source, file);
+      if (line) candidates.set(file, {
+        file, hash: digest(source), reason: "review route manually",
+        hint: `Line ${line}: data.singleton is ignored. For one tab per path use data: { tab: { reuse: "path" } }. Review other reuse modes for false.`,
+      });
+    }
     if (!entry && !document) continue;
     const incompatible = incompatibleOperation(document?.doc, types);
     // A shared fragment can be migrated without changing the operation that spreads it.
@@ -144,4 +153,35 @@ export function obsoleteFiles(admin) {
   }
   if (candidates.size) findConsumers(admin, files, candidates);
   return [...candidates.values()].map(item => ({ ...item, relative: slash(path.relative(admin, item.file)) }));
+}
+
+export function checkLoggingMigration({ root, api }, record) {
+  const directory = path.resolve(root, path.dirname(api));
+  const files = fs.readdirSync(directory, { withFileTypes: true })
+    .filter(item => item.isFile() && /^appsettings(?:\..+)?\.json$/i.test(item.name));
+  const sections = new Map();
+  for (const { name } of files) {
+    const result = ts.parseConfigFileTextToJson(name, fs.readFileSync(path.join(directory, name), "utf8"));
+    if (result.error) continue;
+    const section = new Map();
+    function collect(value, prefix = "") {
+      for (const [key, entry] of Object.entries(value ?? {})) {
+        const full = prefix + key.toLowerCase();
+        if (full.startsWith("logging:elasticsearch:")) section.set(full.split(":")[2], entry);
+        else if (entry && typeof entry === "object" && ["logging", "logging:elasticsearch"].includes(full))
+          collect(entry, full + ":");
+      }
+    }
+    collect(result.config);
+    if (section.size) sections.set(name, section);
+  }
+  const explicit = section => /^(true|false)$/i.test(String(section?.get("autoregistertemplate")));
+  const base = [...sections].find(([name]) => name.toLowerCase() === "appsettings.json")?.[1];
+  for (const [name, section] of sections) {
+    if (explicit(section) || explicit(base) || (base && base !== section)) continue;
+    const file = slash(path.relative(root, path.join(directory, name)));
+    record("migration.logging", true,
+      file + " has Elasticsearch settings. Logging:Elasticsearch:AutoRegisterTemplate defaults to false in v11. " +
+      "Set it to true if the host manages the index template. Check deployment overrides.", "warning");
+  }
 }

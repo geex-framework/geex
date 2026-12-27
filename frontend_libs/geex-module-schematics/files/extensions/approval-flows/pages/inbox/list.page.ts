@@ -19,6 +19,8 @@ type Params = {
   filterOrgCodes: string[];
   filterStatus: ApprovalFlowStatus | null;
   filterArchived: boolean | null;
+  activeAuditUserId: string | null;
+  stakeholderUserId: string | null;
 };
 
 @Component({
@@ -41,6 +43,8 @@ export class InboxListPage extends RoutedListComponent<Params, ApprovalFlowBrief
     filterOrgCodes: { position: "queryParams", default: [] },
     filterStatus: { position: "queryParams", default: null },
     filterArchived: { position: "queryParams", default: null },
+    activeAuditUserId: { position: "queryParams", default: null, type: "string" },
+    stakeholderUserId: { position: "queryParams", default: null, type: "string" },
   };
   private readonly startFlow = inject(StartApprovalFlowService);
   private readonly progressTpl = viewChild<TemplateRef<{ $implicit: ApprovalFlowBrief; index: number }>>("progressTpl");
@@ -91,11 +95,13 @@ export class InboxListPage extends RoutedListComponent<Params, ApprovalFlowBrief
   tags: string[] = [];
   readonly statusOptions = [ApprovalFlowStatus.Processing, ApprovalFlowStatus.Finished, ApprovalFlowStatus.Closed];
   readonly filterSummary = computed(() => {
-    const { filterOrgCodes, filterArchived } = this.params();
+    const { filterOrgCodes, filterArchived, activeAuditUserId, stakeholderUserId } = this.params();
     const labels = this.I18N.ApprovalFlows;
     const summary: string[] = [];
     if (filterOrgCodes?.length) summary.push(labels.orgCode + " " + filterOrgCodes.join(", "));
     if (filterArchived != null) summary.push(labels.archiveStatus + " " + (filterArchived ? labels.archived : labels.notArchived));
+    if (activeAuditUserId) summary.push(labels.activeAuditor);
+    if (stakeholderUserId) summary.push(labels.stakeholder);
     return summary;
   });
 
@@ -155,7 +161,10 @@ export class InboxListPage extends RoutedListComponent<Params, ApprovalFlowBrief
         errorPolicy: "none",
         variables: {
           filter: approvalListFilter(params),
-          request: { status: params.filterStatus, archived: params.filterArchived, tag: params.tag },
+          request: {
+            status: params.filterStatus, archived: params.filterArchived, tag: params.tag,
+            activeAuditUserId: params.activeAuditUserId, stakeholderUserId: params.stakeholderUserId,
+          },
           skip: (params.pi - 1) * params.ps,
           take: params.ps,
           sort: this.pageSort([{ createdOn: SortEnumType.descend }]),

@@ -12,6 +12,9 @@ public sealed record DirectGrantSnapshot(string[] Permissions, string Revision);
 /// <summary>Grant configuration follows the current unit of work. Access decisions use committed grants.</summary>
 public interface IRbacEnforcer
 {
+    /// <summary>Reload this instance's committed policy and role memberships, preserving staged changes.</summary>
+    void Reload();
+
     /// <summary>Direct assignments, including disabled roles and changes staged in this unit of work.</summary>
     List<string> GetRolesForUser(string userId);
     List<string> GetUsersForRole(string roleId);

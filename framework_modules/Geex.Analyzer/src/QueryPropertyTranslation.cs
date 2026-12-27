@@ -53,6 +53,8 @@ internal sealed class QueryPropertyTranslation(string? expression, string? reaso
         var references = ImmutableArray.CreateBuilder<IPropertySymbol>();
         string? reason = null;
         while (body is ParenthesizedExpressionSyntax parentheses) body = parentheses.Expression;
+        if (model.GetConversion(body, cancellation).IsUserDefined)
+            return new(null, "getter 返回值依赖自定义类型转换", []);
         var result = Render(model.GetOperation(body, cancellation));
         return new(result, reason, references.ToImmutable());
 
@@ -77,10 +79,12 @@ internal sealed class QueryPropertyTranslation(string? expression, string? reaso
                 case IFieldReferenceOperation { Field: { IsConst: true } field } when Accessible(field) && Scalar(field.Type):
                     return $"{Name(field.ContainingType)}.@{field.Name}";
 
-                case ILiteralOperation { Syntax: LiteralExpressionSyntax literal }:
+                case ILiteralOperation { Syntax: LiteralExpressionSyntax literal } when
+                    literal.IsKind(SyntaxKind.NullLiteralExpression) || Scalar(operation.Type):
                     return literal.Token.Text;
 
-                case IConversionOperation conversion when conversion.Type != null && Scalar(conversion.Type) && Accessible(conversion.Type) &&
+                case IConversionOperation conversion when conversion.Type != null && Accessible(conversion.Type) &&
+                    SupportsConversion(conversion) &&
                     Render(conversion.Operand) is { } operand:
                     return conversion.IsImplicit ? operand : $"(({Name(conversion.Type)}){operand})";
 
@@ -88,6 +92,11 @@ internal sealed class QueryPropertyTranslation(string? expression, string? reaso
                     unary.Kind() is SyntaxKind.LogicalNotExpression or SyntaxKind.UnaryMinusExpression &&
                     Render(prefix.Operand) is { } operand:
                     return $"({unary.OperatorToken.Text}{operand})";
+
+                case IBinaryOperation { OperatorKind: BinaryOperatorKind.Multiply or BinaryOperatorKind.Divide } scale
+                    when IsDuration(scale.LeftOperand.Type) || IsDuration(scale.RightOperand.Type):
+                    reason = "TimeSpan 乘除法无法保证与 CLR 相同的精度和舍入方式";
+                    return null;
 
                 case IBinaryOperation { Syntax: BinaryExpressionSyntax binary } pair when
                     binary.Kind() is SyntaxKind.EqualsExpression or SyntaxKind.NotEqualsExpression or
@@ -114,6 +123,7 @@ internal sealed class QueryPropertyTranslation(string? expression, string? reaso
                         IPropertyReferenceOperation member => $"引用了无法直接展开的属性 '{member.Property.Name}'",
                         IFieldReferenceOperation field => $"引用了非常量或不可访问的字段 '{field.Field.Name}'",
                         IConditionalAccessOperation => "使用了空条件访问",
+                        IConversionOperation cast => $"无法安全转换 '{cast.Operand.Type}' 到 '{cast.Type}'",
                         _ => "getter 包含不支持的表达式"
                     };
                     return null;
@@ -126,12 +136,35 @@ internal sealed class QueryPropertyTranslation(string? expression, string? reaso
     private static bool IsEnumeration(ITypeSymbol type) => type.AllInterfaces.Any(i =>
         i.Name == "IEnumeration" && i.ContainingNamespace.ToDisplayString() == "Geex");
 
+    private static ITypeSymbol? Underlying(ITypeSymbol? type) =>
+        type is INamedTypeSymbol { OriginalDefinition.SpecialType: SpecialType.System_Nullable_T } nullable
+            ? nullable.TypeArguments[0] : type;
+
+    private static bool IsDuration(ITypeSymbol? type) =>
+        Underlying(type) is { Name: "TimeSpan" } value && Name(value) == "global::System.TimeSpan";
+
+    private static bool SupportsConversion(IConversionOperation conversion)
+    {
+        var source = Underlying(conversion.Operand.Type);
+        var target = Underlying(conversion.Type);
+        if (conversion.Conversion.IsUserDefined || !Scalar(target)) return false;
+        if (source == null) return conversion.Operand.ConstantValue is { HasValue: true, Value: null };
+        if (!Scalar(source) || conversion.Operand.Type?.OriginalDefinition.SpecialType == SpecialType.System_Nullable_T &&
+            conversion.Type?.OriginalDefinition.SpecialType != SpecialType.System_Nullable_T) return false;
+        if (conversion.Conversion.IsImplicit || SymbolEqualityComparer.Default.Equals(source, target)) return true;
+        return target?.SpecialType is SpecialType.System_Int32 or SpecialType.System_Int64 &&
+            source.SpecialType is SpecialType.System_Single or SpecialType.System_Double or SpecialType.System_Decimal;
+    }
+
     private static bool Scalar(ITypeSymbol? type)
     {
-        if (type is INamedTypeSymbol { OriginalDefinition.SpecialType: SpecialType.System_Nullable_T } nullable)
-            type = nullable.TypeArguments[0];
-        return type != null && (type.SpecialType is >= SpecialType.System_Boolean and <= SpecialType.System_String
-            or SpecialType.System_DateTime || type.TypeKind == TypeKind.Enum || IsEnumeration(type) ||
+        type = Underlying(type);
+        if (type is INamedTypeSymbol { EnumUnderlyingType: { } storage }) type = storage;
+        return type != null && (type.SpecialType is SpecialType.System_Boolean or SpecialType.System_String or
+            SpecialType.System_Byte or SpecialType.System_SByte or SpecialType.System_Int16 or SpecialType.System_UInt16 or
+            SpecialType.System_Int32 or SpecialType.System_UInt32 or SpecialType.System_Int64 or
+            SpecialType.System_Decimal or SpecialType.System_Single or SpecialType.System_Double or
+            SpecialType.System_DateTime || IsEnumeration(type) ||
             Name(type) is "global::System.DateTimeOffset" or "global::System.Guid" or "global::System.TimeSpan");
     }
 }

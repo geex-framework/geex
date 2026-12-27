@@ -143,6 +143,8 @@ When a draft has become stale, `reviewChanges` displays original, latest and edi
 
 Use `mutation.openForm({ nzTitle, nzContent, form, submit })` for a reactive template form. The shared dialog checks validity, marks invalid fields touched, protects unsaved input and uses the same compact native modal as `ModalComponentBase.formOptions`. Both forms keep focus in a field selected during the opening animation. Discard and refresh prompts initially focus the option that keeps your draft. Only an explicit discard allows the form to close after the prompt has finished closing. The async `submit` callback calls `mutation.run`. Set `nzOkText` for a specific action. Resolve to `true` to close the dialog or `false` to keep the input and release the submit button for retry.
 
+Override `afterClose(result)` for cleanup after a component dialog closes through `success()`, `close()`, native cancel, the close icon, navigation or an external reference. The callback waits for the native close event, including the closing animation. If a discard prompt keeps the form open, cleanup waits too. Keep validation and cancellation guards in `configureForm`.
+
 While `submit` is running, the dialog locks input and ignores cancellation and repeated submissions. Await the refresh in the callback if the original selection must remain fixed until refresh finishes. A component dialog gets the same protection from `configureForm`. Route any form submission through `nzModalRef.triggerOk()` to use its validation and save handler. For a custom multi-step dialog, bind the editable content's `inert` property and guard all close actions with the same pending state.
 
 Pass `afterSuccess` to `mutation.openForm` for actions that need the dialog to have closed, such as refreshing a routed list or navigating to a different tab. The callback runs once after a successful submit and close. For a custom wizard, set `nzCloseOnNavigation: false` and use `registerModalForm(dialog, { dirty, saving, confirm })` with the same cancel callback in `nzOnCancel`. Include earlier steps in the dirty check. Use `confirmDiscard` for the discard prompt.
@@ -256,6 +258,8 @@ The list, detail and edit layouts share `GeexPageHeaderComponent`. Ancestors com
 
 Use `GeexFilterBarComponent` inside the filter form. Use a select for status. Supply `summary` with one string per active extended filter from the applied parameters. The collapsed control shows the count and a tooltip. A custom `filterActions` slot replaces the default query and reset buttons.
 
+Bind `[selection]="selection"` and `(tableChange)="tableChange($event)"` to the same page. The layout reconciles the visible rows before forwarding a checkbox event. An override can update its actions from the complete selection, including rows on other pages. When using a bare ST, the base hook reconciles the current page itself.
+
 Replace `[selectedCount]` with `[selection]="selection"`. The layout adds a checkbox column when needed. The ST header toggles the current page. Select all loads every matching page into one selection keyed by record ID. A change of query scope clears the selection. Paging, sorting and refreshing recheck off-page selections even if the total count is unchanged. The toolbar shows how many selected records stopped matching until the next query or selection change. New matches stay unchecked. Use `selectedData()` for business actions. During verification it returns an empty array. A failed check clears the unverified selection. When an endpoint supports ID filtering, implement `loadSelectedPage(params, ids)` with the same query and an additional `id: { in: ids }` condition. Each call gets page 1 sized for the ID batch. Otherwise the base class loads the other pages. For custom server lists call `selection.apply(filters)` before loading, then `await selection.refreshPage(rows, totalCount, pageIndex, pageSize)` and display the returned removal count. Page indexes start at 1. The synchronous `show(rows)` method only identifies the visible rows. Bind business commands to `selectedActions` and whole-table commands to `tableActions`. The built-in export captures the selected rows and visible business columns when clicked, then writes them to XLSX in table order. The built-in `enum`, `tag` and `badge` types export their displayed labels. Use `exportValue` for custom cells or to export a code. Set `exported: false` to exclude a column. For a complete local array use `new GeexListSelection<Row>()` and `[page]="{ front: true }"`. Call `selection.reconcile(rows)` after replacing the array to refresh selected values and remove vanished records while preserving the current page.
 
 The list layout displays ordinary text and untyped `format` results literally. For columns that intentionally render markup, set `safeType: "html"` or use an Angular template. Explicit `safeType`, custom renderers and typed columns keep their configured behavior.
@@ -325,10 +329,10 @@ Implement `loadPage` on each routed list. Override the other protected methods o
 | --- | --- | --- |
 | `RoutedComponent` | `handleRouteReload()` | Customize route reloads. |
 | `RoutedListComponent` | `loadPage(params)` (abstract) | Return the requested page and total count. |
-| `RoutedListComponent` | `onTableCheckbox(args)` | Reconcile visible checkboxes with the selection. |
+| `RoutedListComponent` | `onTableCheckbox(args)` | Receive each checkbox event once. Call `super.onTableCheckbox(args)` before reading `selection.rows()`. |
 | `RoutedListComponent` | `onTablePage(args)` | Handle changes to the page or page size. |
 | `RoutedListComponent` | `onTableSort(args)` | Apply the table's sort order. |
-| `ModalComponentBase` | `afterClose(result)` | React to a component dialog closing. |
+| `ModalComponentBase` | `afterClose(result)` | Receive the final `NzModalRef` result once after the dialog actually closes. |
 | `TreeTableComponentBase` | `getNodeKey(node)` | Identify a tree node. |
 
 ### Extension contracts in 11.0
@@ -376,6 +380,8 @@ const routes: GeexRoutes = [
 | path | 实际路径, 包括不同的路径参数值 |
 | query | 实际路径和queryKeys; 省略queryKeys时包含所有查询参数 |
 | full | 实际路径/所有查询参数/fragment |
+
+升级时将旧的 `data: { singleton: true }` 改为 `data: { tab: { reuse: "path" } }`. 旧值为 `false` 时按页面用途选择 `full` (按完整 URL 区分) 或 `none` (不复用). `geex check` 会指出仍需迁移的位置.
 
 查询参数名称排序后生成标签key, 完整URL独立记录最近一次成功导航. 菜单默认规则只作用于精确菜单目标, 编辑/详情子路径按各自规则处理. 按实体 ID 编辑时, 将 ID 放在路径中并显式声明 `tab: { reuse: "path" }`. 当页面只声明路径参数时, 重新打开相同 ID 的链接应保留未提交的表单. 例如角色编辑页从详情查询读取记录名, 列表打开 `edit/:id`.
 

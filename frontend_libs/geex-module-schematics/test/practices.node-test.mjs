@@ -1482,7 +1482,7 @@ test("settings use the schema edit permission only for write actions", () => {
   const routes = read(path.join(root, "pages/settings-pages.routes.ts"));
   assert.match(routes, /guard: AppPermission\.settings_mutation_editSetting/);
   assert.match(routes, /canActivate: \[aclCanActivate\]/);
-  assert.deepEqual([...routes.matchAll(/path: "([^"]+)", \.\.\.editSettingRoute/g)].map(match => match[1]), ["edit/:name"]);
+  assert.deepEqual([...routes.matchAll(/path: "([^"]+)", \.\.\.editSettingRoute/g)].map(match => match[1]), ["edit/:name", "tenant/:tenantCode/edit/:name"]);
   assert.ok(routes.includes('{ path: "edit", redirectTo: "", pathMatch: "full" }'));
 });
 
@@ -2221,6 +2221,77 @@ function checkAdminPages(root, platform = false) {
       assert.deepEqual(request ? [request.scope, request.scopedKey, request.revision] : null, target);
       if (request) assert.deepEqual(Object.keys(request).sort(), ["name", "revision", "scope", "scopedKey", "value"]);
     }
+  });
+
+  test(prefix + " tenant list opens the authorized settings route only from the host", () => {
+    const fixture = editorFixture();
+    let host = true, menu = true, route;
+    const { TenantListComponent } = loadEditor(file("multi-tenant/pages/tenant-list.page.ts", "tenant/pages/tenant-list.page.ts"), {
+      ...fixture, RoutedListComponent: class {},
+      geex: { multiTenant: { selection: () => ({ status: host ? "host" : "active" }) } },
+      inject: () => ({ getPathByUrl: () => menu ? [{ link: "/settings" }] : [] }),
+    });
+    const page = Object.assign(new TenantListComponent(), {
+      I18N: { MultiTenant: { list: { manageSettings: "Manage" } }, Common: { list: {}, action: {} } },
+      AppPermission: fixture.AppPermission, tabs: { open: target => route = target },
+    });
+    const action = page.columns().flatMap(column => column.buttons ?? []).find(item => item.text === "Manage");
+    assert.equal(action?.acl, "settings_mutation_editSetting");
+    assert.equal(action.iif({ code: "blue" }), true);
+    action.click({ code: "blue" });
+    assert.deepEqual(Array.from(route), ["/settings/tenant", "blue"]);
+    host = false;
+    assert.equal(action.iif({ code: "blue" }), false);
+    host = true;
+    menu = false;
+    assert.equal(action.iif({ code: "blue" }), false);
+  });
+
+  test(prefix + " tenant management uses the route target for paging, edit, conflict read and restore", async () => {
+    const fixture = editorFixture();
+    const requests = [];
+    const { SettingListComponent } = loadEditor(file("settings/pages/setting-list.page.ts"), {
+      ...fixture, RoutedListComponent: class {},
+    });
+    const list = new SettingListComponent();
+    list.apollo = { query: ({ variables }) => {
+      requests.push(variables.request);
+      return { firstValuePromise: async () => ({ data: { settings: { items: [], totalCount: 0 } } }) };
+    } };
+    await list.loadPage({ pi: 2, ps: 5, name: "key", tenantCode: "blue" });
+    assert.deepEqual(structuredClone(requests[0]), { filterByName: "key", tenantCode: "blue" });
+    assert.equal(list.routeParamsMappings.tenantCode.position, "pathParams");
+
+    const { page, detail, calls, geex } = await settingsFixture("Tenant", null, "A", ["Tenant", "blue", "v1"]);
+    const params = { name: "key", tenantCode: "blue" };
+    page.params.set(params);
+    detail.restoreRevision = "v1";
+    page.apollo = { query: ({ variables }) => {
+      requests.push(variables.request);
+      return { firstValuePromise: async () => ({ data: { settings: { items: [{ ...detail }] } } }) };
+    } };
+    let reloaded = 0;
+    geex.settings.init = async () => { reloaded++; };
+    await page.onRouted(params);
+    assert.match(page.title(), /blue/);
+    assert.equal(page.fallbackUrl, "/settings/tenant/blue");
+    page.changeBusy = () => false;
+    await page.checkDataChange(() => true);
+    page.sf.value.value = "B";
+    await submitEditor(page);
+    assert.equal(calls[0].input.request.scopedKey, "blue");
+    assert.equal(calls[0].input.request.revision, "v1");
+    detail.writeTarget = { scope: "Tenant", scopedKey: "blue", revision: "v2" };
+    detail.restoreRevision = "v2";
+    await page.onRouted(params);
+    await page.restoreInheritance();
+    assert.deepEqual(structuredClone(calls[1]), { operation: "restore", input: { name: "key", tenantCode: "blue", revision: "v2" } });
+    assert.ok(requests.length >= 5);
+    assert.ok(requests.every(item => item.tenantCode === "blue"));
+    assert.equal(reloaded, 0);
+    assert.equal(geex.multiTenant.current(), null);
+    detail.writeTarget = { scope: "Tenant", scopedKey: "red", revision: "v3" };
+    await assert.rejects(() => page.onRouted(params), /target/i);
   });
 
   test(prefix + " settings restore confirms a changed tenant override before any retry", async () => {
@@ -4518,6 +4589,47 @@ function unreadFixture(receipt, changes = { reset() {}, notify() {}, watch() { r
   });
   return { module, queue, reply, ids, events, notifications, requests };
 }
+
+test("Approval inbox sends both participant filters with the requested page", async () => {
+  let variables;
+  const { InboxListPage } = loadEditor(path.join(templates, "approval-flows/pages/inbox/list.page.ts"), {
+    ...editorFixture(), RoutedListComponent: class {}, ApprovalFlowStatus: { Processing: "Processing", Finished: "Finished", Closed: "Closed" },
+    approvalListFilter: () => ({ name: { contains: "report" } }),
+    SortEnumType: { descend: "descend" },
+  });
+  const page = Object.assign(new InboxListPage(), {
+    pageSort: sort => sort,
+    apollo: { query(options) {
+      variables = options.variables;
+      return { firstValuePromise: async () => ({ data: { approvalFlow: { items: [], totalCount: 4 } } }) };
+    } },
+  });
+  const result = await page.loadPage({ pi: 2, ps: 3, activeAuditUserId: "current", stakeholderUserId: "participant" });
+  assert.equal(variables.request.activeAuditUserId, "current");
+  assert.equal(variables.request.stakeholderUserId, "participant");
+  assert.equal(variables.filter.name.contains, "report");
+  assert.equal(variables.skip, 3);
+  assert.equal(result.totalCount, 4);
+});
+
+test("Management messages pass the recipient to the SDK and clear it on reset", async () => {
+  const fixture = editorFixture();
+  const { module, queue } = unreadFixture();
+  const { MessagingAdminListPage } = loadEditor(path.join(templates, "messaging/pages/admin-messages-list.page.ts"), {
+    ...fixture, viewChild: { required: () => () => ({}) },
+    RoutedListComponent: class { fb = new fixture.FormBuilder(); }, geex: { messaging: module },
+  });
+  const page = new MessagingAdminListPage();
+  for (const toUserId of ["recipient", null]) {
+    const pending = page.loadPage({ pi: 3, ps: 10, toUserId });
+    const query = queue.at(-1);
+    assert.equal(query.toUserId, toUserId ?? undefined);
+    assert.equal(query.skip, 20);
+    assert.equal(query.take, 10);
+    query.resolve({ data: { messages: { items: [{ id: "m" }], totalCount: 21 } } });
+    assert.equal((await pending).totalCount, 21);
+  }
+});
 
 test("Managed messages read the exact rejected message and reject incomplete results", async () => {
   const { module, queue } = unreadFixture();

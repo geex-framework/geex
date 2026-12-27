@@ -4,7 +4,7 @@ import path from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { parseArgs } from "node:util";
 import { configuration, checkGraphql, ready } from "./graphql.mjs";
-import { obsoleteFiles } from "./migrations.mjs";
+import { checkLoggingMigration, obsoleteFiles } from "./migrations.mjs";
 import { checkModules } from "./modules.mjs";
 
 const exists = fs.existsSync;
@@ -173,9 +173,9 @@ function runSteps(host, command, options, record) {
 export async function runProject([command, ...args]) {
   const json = args.includes("--json");
   const checks = [];
-  function record(id, ok, message) {
-    checks.push({ id, ok, message });
-    if (!json) console.log((ok ? "[OK] " : "[ERROR] ") + id + "  " + message);
+  function record(id, ok, message, level) {
+    checks.push({ id, ok, message, ...(level && { level }) });
+    if (!json) console.log((level === "warning" ? "[WARN] " : ok ? "[OK] " : "[ERROR] ") + id + "  " + message);
   }
   let invalid = false;
   let dry = false;
@@ -201,6 +201,7 @@ export async function runProject([command, ...args]) {
           record("usage", false, "--remove-obsolete requires geex check --write");
         } else {
           checkModules(host, record);
+          checkLoggingMigration(host, record);
           const obsolete = obsoleteFiles(host.admin);
           const remove = values["remove-obsolete"] && checks.every(c => c.ok) && obsolete.every(x => !x.reason);
           if (obsolete.length && !remove) {

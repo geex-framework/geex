@@ -145,6 +145,7 @@ export function createMessagingModule(
           variables: {
             skip: options.skip ?? 0, take: options.take ?? 20,
             ...(options.id != null && { filter: { id: { eq: options.id } } }),
+            ...(options.toUserId != null && { toUserId: options.toUserId }),
           },
           fetchPolicy: "no-cache",
           errorPolicy: "none",

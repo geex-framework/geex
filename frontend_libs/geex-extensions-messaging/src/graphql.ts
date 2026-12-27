@@ -79,9 +79,10 @@ export const GQL_UNREAD_MESSAGES: TypedDocumentNode<{ unreadMessages: MessagePag
 
 export const GQL_MESSAGES: TypedDocumentNode<{ messages: MessagePage<ManagedMessage> }, PageVariables & {
   filter?: { id: { eq: string } };
+  toUserId?: string;
 }> = gql`
-  query messages($skip: Int, $take: Int, $filter: IMessageFilterInput) {
-    messages(skip: $skip, take: $take, filter: $filter) {
+  query messages($skip: Int, $take: Int, $filter: IMessageFilterInput, $toUserId: String) {
+    messages(skip: $skip, take: $take, filter: $filter, toUserId: $toUserId) {
       totalCount
       items {
         id

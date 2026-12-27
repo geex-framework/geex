@@ -2,6 +2,7 @@ const { posix } = require("node:path");
 const ts = require("typescript");
 const { strings } = require("@angular-devkit/core");
 const { SchematicsException } = require("@angular-devkit/schematics");
+const { moduleDefinition } = require("./template-utils");
 
 // Resolve local, static definitions only. Never import or run the target application's configuration.
 function literal(source, path, declaration) {
@@ -23,7 +24,7 @@ function literal(source, path, declaration) {
     }
   };
   const root = unwrap(locals.get(declaration) ?? locals.get("default"));
-  return { root, unwrap };
+  return { file, root, unwrap };
 }
 
 function hasRoute(routes, name, unwrap, seen = new Set()) {
@@ -50,13 +51,12 @@ function hasKey(object, key, unwrap, seen = new Set()) {
     : (p.name?.text ?? unwrap(p.name?.expression)?.text) === key);
 }
 
-function checkHostNames(read, modules, input) {
-  const route = strings.dasherize(input);
-  const key = strings.classify(route);
+function checkHostNames(read, modules, definition) {
+  const { entry: route, localeKey: key, registration } = typeof definition === "string"
+    ? moduleDefinition(strings.dasherize(definition)) : definition;
   const routes = posix.join(modules, "../app.routes.ts");
   const source = read(routes);
-  // These built-ins do not add a route to authenticatedModuleChildren.
-  if (source && route !== "authentication" && route !== "favorites") {
+  if (source && registration === "menu") {
     const { root, unwrap } = literal(source, routes, "routes");
     if (hasRoute(root, route, unwrap)) {
       throw new SchematicsException(`Host route /${route} already exists in ${routes}. Choose a different module name.`);
@@ -74,3 +74,30 @@ function checkHostNames(read, modules, input) {
 }
 
 exports.checkHostNames = checkHostNames;
+
+// Recognize route literals without treating unrelated data objects or comments as retired routes.
+function singletonRoute(source, path) {
+  if (!source.includes("singleton")) return;
+  const { file, unwrap } = literal(source, path, "routes");
+  const routeKeys = new Set(["component", "loadComponent", "loadChildren", "redirectTo", "children", "canActivate", "resolve"]);
+  function inRoutes(node) {
+    for (let owner = node.parent; owner; owner = owner.parent) {
+      if (ts.isVariableDeclaration(owner) && /routes$/i.test(owner.name.getText(file))) return true;
+      if (owner.type && /\b(?:Geex)?Routes?\b/.test(owner.type.getText(file))) return true;
+      if (ts.isCallExpression(owner) && /\b(provideRouter|forChild|forRoot|provideRoutes)$/.test(owner.expression.getText(file))) return true;
+    }
+    return false;
+  }
+  return ts.forEachChild(file, function visit(node) {
+    if (ts.isObjectLiteralExpression(node)) {
+      const data = node.properties.find(p => p.name?.text === "data");
+      if (data && node.properties.some(p => ["path", "matcher"].includes(p.name?.text)) &&
+          (node.properties.some(p => routeKeys.has(p.name?.text)) || inRoutes(node)) &&
+          hasKey(unwrap(data.initializer ?? data.name), "singleton", unwrap))
+        return file.getLineAndCharacterOfPosition(data.getStart(file)).line + 1;
+    }
+    return ts.forEachChild(node, visit);
+  });
+}
+
+exports.singletonRoute = singletonRoute;

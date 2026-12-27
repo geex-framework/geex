@@ -39,6 +39,10 @@ internal static class CasbinMongoAdapter
     public static ILookup<string, string> LoadMemberships(IReadOnlyCollection<string> users) =>
         DB.Collection<CasbinRule>().Find(rule => rule.PType == "g" && users.Contains(rule.V0))
             .Project(rule => new { rule.V0, rule.V1 }).ToList()
-            .Where(rule => PermissionSubject.IsConcrete(rule.V1))
+            .Where(rule => PermissionSubject.IsConcrete(rule.V0) && PermissionSubject.IsConcrete(rule.V1))
             .ToLookup(rule => rule.V0, rule => rule.V1);
+
+    public static List<string> LoadMembers(string role) => !PermissionSubject.IsConcrete(role) ? [] :
+        DB.Collection<CasbinRule>().Find(rule => rule.PType == "g" && rule.V1 == role)
+            .Project(rule => rule.V0).ToList().Where(PermissionSubject.IsConcrete).Distinct().ToList();
 }

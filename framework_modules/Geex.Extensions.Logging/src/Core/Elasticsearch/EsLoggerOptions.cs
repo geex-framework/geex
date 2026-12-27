@@ -62,7 +62,7 @@ namespace Geex.Extensions.Logging.Elasticsearch
 
         #region Template
         /// <summary>
-        /// Auto register an index template for the logs in elasticsearch.
+        /// Register the Elasticsearch index template before writing logs. Defaults to false, even when TemplateName is set.
         /// </summary>
         public bool AutoRegisterTemplate { get; set; }
 

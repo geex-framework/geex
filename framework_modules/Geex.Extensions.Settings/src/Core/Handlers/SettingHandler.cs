@@ -64,10 +64,22 @@ namespace Geex.Extensions.Settings.Core.Handlers
         private IEnumerable<Setting> EffectiveSettings(string? userId, string? tenantCode, SettingDefinition? definition = null)
             => Overrides(userId, tenantCode, definition).DistinctBy(item => item.Name);
 
-        internal IEnumerable<ManagedSetting> ManagementSettings(GetSettingsRequest request)
+        internal async Task<IQueryable<ManagedSetting>> ManagementSettings(GetSettingsRequest request, CancellationToken token)
         {
             var tenantCode = tenant.Value?.Code;
-            var actor = currentUser.UserId;
+            if (request.TenantCode != null)
+            {
+                if (string.IsNullOrWhiteSpace(request.TenantCode) || request.Scope != null && request.Scope != Tenant)
+                    throw new BusinessException(GeexExceptionType.ValidationFailed, message: "代管设置须指定租户编码, 只支持租户作用域.");
+                tenantCode = await ResolveTenantKey(request.TenantCode, token);
+            }
+
+            return ManagedRows(request, tenantCode).ToList().AsQueryable();
+        }
+
+        private IEnumerable<ManagedSetting> ManagedRows(GetSettingsRequest request, string? tenantCode)
+        {
+            var actor = request.TenantCode == null ? currentUser.UserId : null;
             var scope = request.Scope;
             var currentScope = string.IsNullOrEmpty(tenantCode) ? Global : Tenant;
             if (scope == Tenant && currentScope != Tenant || scope == User && string.IsNullOrEmpty(actor)) yield break;
@@ -77,6 +89,7 @@ namespace Geex.Extensions.Settings.Core.Handlers
             foreach (var definition in SettingDefinitions.OrderBy(item => item.Name, StringComparer.Ordinal))
             {
                 if (definition.IsHiddenForClients || scope != null && !definition.ValidScopes.Contains(scope)) continue;
+                if (request.TenantCode != null && !definition.ValidScopes.Contains(Tenant)) continue;
                 if (request.SettingDefinitions is { Count: > 0 } names && !names.Contains(definition)) continue;
                 if (!string.IsNullOrEmpty(request.FilterByName) &&
                     !definition.Name.Contains(request.FilterByName, StringComparison.InvariantCultureIgnoreCase)) continue;
@@ -162,11 +175,16 @@ namespace Geex.Extensions.Settings.Core.Handlers
                     throw new BusinessException(GeexExceptionType.ValidationFailed, message: "个人设置必须指定用户 ID.");
                 return key;
             }
-            if (scope != Tenant) return key;
+            return scope == Tenant ? await ResolveTenantKey(key, token) : key;
+        }
+
+        private async Task<string> ResolveTenantKey(string? key, CancellationToken token)
+        {
+            var currentTenant = tenant.Value?.Code;
             if (!string.IsNullOrEmpty(currentTenant))
             {
                 if (!string.IsNullOrEmpty(key) && key != currentTenant)
-                    throw new BusinessException(GeexExceptionType.ValidationFailed, message: "只能修改当前租户的设置.");
+                    throw new BusinessException(GeexExceptionType.ValidationFailed, message: "只能管理当前租户的设置.");
                 return currentTenant;
             }
             if (string.IsNullOrWhiteSpace(key))
@@ -217,6 +235,6 @@ namespace Geex.Extensions.Settings.Core.Handlers
             (await settings.GetActiveSettings()).Where(item => !item.Name.IsHiddenForClients).ToList();
 
         public Task<IQueryable<ManagedSetting>> Handle(GetSettingsRequest request, CancellationToken cancellationToken)
-            => Task.FromResult(settings.ManagementSettings(request).ToList().AsQueryable());
+            => settings.ManagementSettings(request, cancellationToken);
     }
 }

@@ -22,8 +22,8 @@ await work.SaveChanges();
 `settings` 和 `GetSettingsRequest` 返回 `ManagedSetting`. 将旧筛选类型 `ISettingFilterInput` 换为 `ManagedSettingFilterInput`, 更新查询后重新生成客户端.
 
 ```graphql
-query SettingForEdit($name: SettingDefinition!) {
-  settings(request: { settingDefinitions: [$name] }) {
+query SettingForEdit($name: SettingDefinition!, $tenantCode: String) {
+  settings(request: { settingDefinitions: [$name], tenantCode: $tenantCode }) {
     items { name scope scopedKey value valueFormat isSet writeTarget { scope scopedKey revision } restoreRevision }
   }
 }
@@ -34,6 +34,14 @@ query SettingForEdit($name: SettingDefinition!) {
 3. 当 `restoreRevision` 非空时, 管理端可调用 `restoreTenantSettingInheritance(name, tenantCode, revision)` 删除该租户覆盖. 将 `restoreRevision` 作为 `revision` 传入. 即使当前显示个人值, 此版本也只代表租户覆盖.
 
 在[设置编辑页](../../frontend_libs/geex-module-schematics/files/extensions/settings/pages/setting-edit.page.ts)先保存或重置未提交的输入, 再选择"恢复继承全局". 当接口返回 `true` 时, 编辑页应立即停用旧表单. 若从列表打开, 则编辑页应同时通知来源列表刷新. 若最新设置读取失败, 则编辑页应显示"刷新"入口. 当用户点击"刷新"时, 编辑页应仅重新查询详情. 重新加载成功后, 可按最新生效值和允许的作用域继续编辑.
+
+### 宿主代管租户
+
+在"租户配置"中选择目标行的"代管设置". 安装了设置页面并具备 `SettingsPermission.Edit` 的宿主管理员可从这里进入 `/settings/tenant/<tenantCode>`. 每个租户分别打开页签. 保持宿主登录上下文, 列表/详情/冲突刷新/保存后回读均传入相同的 `request.tenantCode`.
+
+- 省略 `tenantCode` 时, 沿用当前上下文. 指定非空编码后, 查询只返回允许租户配置的可见定义, 忽略操作者个人值. 租户账号只能指定本租户.
+- 代管页省略 `scope` 以显示继承结果. 只需目标层时可传 `scope: Tenant`. 若传入其他作用域, 则查询应拒绝请求.
+- 即使显示全局值, 编辑也要提交租户 `writeTarget`. 恢复继承时传同一 `tenantCode` 与本次读取的 `restoreRevision`. 若版本冲突, 则先刷新目标租户的详情, 再决定是否提交.
 
 ### 应用菜单
 

@@ -4,6 +4,10 @@
 
 ## 查询列表
 
+按项目清单的安装名和路径找到源码. 支持模板别名的 CLI 可用 `geex add starred --template=favorites --path=src/app/plugins` 安装, 用 `geex sync starred` 同步. 核对原模板的路由/菜单/语言和依赖. 升级路由时, 对每个路径只保留一个页签的场景, 用 `data: { tab: { reuse: "path" } }` 替换 `data.singleton`.
+
+当页面扩展勾选逻辑时, 覆写 `onTableCheckbox(args)` 并先调用 `super.onTableCheckbox(args)`. 从共享 `selection` 取当前结果. 在本地分页和服务端分页各验证一次勾选仅触发一次回调, 其他页的已选记录仍在.
+
 ```html
 <list-page-layout title="订单" [columns]="columns" [data]="rows()" [total]="total()"
                   [selection]="selection"
@@ -45,6 +49,8 @@ ST 表头只勾选本页. 工具栏的全选覆盖查询结果. 内置导出使�
 用 21 条记录和每页 10 条复核. 第 3 页应只剩 1 条, 收窄到 2 条后应回到第 1 页并显示 2 条. 若服务响应正确但后续页为空, 检查宿主 ST 是否再次切片. 若相同筛选触发两次请求, 对照路由变化与按钮处理函数.
 
 ## 编辑器
+
+使用 `ModalComponentBase` 时, 把依赖实际关闭的清理放在 `afterClose(result)`. 分别核对保存成功/原生取消/关闭按钮/导航离开返回的结果. 若取消被拒绝, 则打开中的弹窗应保留输入并等待真正关闭.
 
 编辑页使用 `[title]="labels.editTitle" [recordName]="entity?.name"`. 页头顺序为上级菜单 > 编辑操作 > 记录名, 例如 `用户身份管理 > 角色管理 > 编辑角色 > user`. 末项为标题. 有详情路由时可追加 `[recordUrl]="detailUrl"` 链接记录名. 标签用于业务状态. 已保存的名称用来区分多页签. 当 `openForm` 支持 `form` 时, 模板弹窗可使用 `mutation.openForm({ nzTitle, nzContent, form, submit })`. 窄屏下 SF 可用 `grid: { xs: 24, md: 12 }`, 外置保存栏时使用 `button="none"`.
 

@@ -3152,6 +3152,7 @@ class GeexListSelection {
     get removedCount() { return this.removed(); }
     ids = computed(() => new Set(this.rows().map(this.key)), ...(ngDevMode ? [{ debugName: "ids" }] : []));
     visible = signal(new Set(), ...(ngDevMode ? [{ debugName: "visible" }] : []));
+    checkboxEvents = new WeakSet();
     acrossPages = computed(() => this.rows().some(row => !this.visible().has(this.key(row))), ...(ngDevMode ? [{ debugName: "acrossPages" }] : []));
     scope;
     rejected = new Map();
@@ -3234,6 +3235,13 @@ class GeexListSelection {
                 return current.get(key) ?? row;
             });
         });
+    }
+    /** Layout and page may receive the same ST event. Only the layout knows the visible slice for local paging. */
+    checkEvent(page, event) {
+        if (this.checkboxEvents.has(event))
+            return;
+        this.checkboxEvents.add(event);
+        this.check(page, event.checkbox ?? []);
     }
     check(page, checked) {
         if (this.busy())
@@ -3573,7 +3581,7 @@ class RoutedListComponent extends RoutedComponent {
         }
     }
     onTableCheckbox(args) {
-        this.selection.check(this.data(), (args.checkbox ?? []));
+        this.selection.checkEvent(this.data(), args);
     }
     onTablePage(args) {
         const params = this.params();
@@ -4186,6 +4194,9 @@ class ModalComponentBase {
     title = this.modalLabels.create;
     loading = false;
     nzModalRef = inject(NzModalRef);
+    constructor() {
+        this.nzModalRef.afterClose.pipe(take(1)).subscribe(result => this.afterClose(result));
+    }
     watchChanges(types, busy, check) {
         this.injector.get(GeexDataChanges).watch(this.injector.get(DestroyRef), {
             types, modal: this.nzModalRef, active: () => this.dialogs.openModals.includes(this.nzModalRef), busy, check,
@@ -4217,17 +4228,10 @@ class ModalComponentBase {
         }), { injector: this.injector });
     }
     success(result = true) {
-        if (result) {
-            this.nzModalRef.close(result);
-            this.afterClose(result);
-        }
-        else {
-            this.close();
-        }
+        this.nzModalRef.close(result || undefined);
     }
     close(_$event) {
         this.nzModalRef.close();
-        this.afterClose(undefined);
     }
     /** Hook after modal closes; override for cleanup / analytics. */
     afterClose(_result) { }
@@ -4979,8 +4983,7 @@ class ListPageLayoutComponent extends GeexPageLayout {
     onChange(event) {
         const page = this.table()?.list ?? this.data();
         if (event.type === "checkbox") {
-            this.selection().check(page, event.checkbox ?? []);
-            return;
+            this.selection().checkEvent(page, event);
         }
         if (event.type === "loaded")
             this.selection().show(page);

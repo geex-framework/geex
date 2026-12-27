@@ -14,7 +14,7 @@ description: 维护 Geex 框架或扩展的公共契约, 评估 .NET/GraphQL/Ang
 | .NET 源码或子模块 | 从宿主 `ProjectReference` 解析实际工程路径. 对子模块分别读父仓记录的提交和子仓 HEAD/工作区差异, 核对编译输入是否包含本次修改. |
 | NuGet | 从消费工程和版本管理文件查要求的版本, 对照本次还原的 `obj/project.assets.json` 中选定目标框架的包与资产. 涉及分析器时还要查编译器加载的 DLL. |
 | Angular 库 | 追踪导入名/路径别名/工作区依赖和锁文件, 再查实际解析的包目录/`exports`/类型和运行文件. 使用本地 `dist` 时确认来自当前候选构建. |
-| 已安装模板 | 从宿主 `.geex/modules.json` 找到实际安装路径, 对照 [模板源](../../frontend_libs/geex-module-schematics/files/extensions) 和宿主本地修改. 升级 npm 包后另查已复制的源文件. |
+| 已安装模板 | 从宿主 `.geex/modules.json` 找到实际安装路径, 对照 [模板源](../../frontend_libs/geex-module-schematics/files/extensions) 和宿主本地修改. 升级 npm 包后另查已复制的源文件. 用不同安装名和自定义路径复核 [add/sync/check](../../frontend_libs/geex-module-schematics/README.md#source-modules) 对原模板注册和依赖的判定. 覆盖无路由模板和登录专用入口. |
 
 ## 确定需要一起验证的契约
 
@@ -27,6 +27,7 @@ description: 维护 Geex 框架或扩展的公共契约, 评估 .NET/GraphQL/Ang
 - 当改变 [GraphQL 根字段](../../framework_modules/Geex.Abstractions/src/Gql/Types/TypeRoots.cs) 或公开类型时, 开发者应从装配该模块的宿主取得候选 Schema, 对照原操作的参数默认值/空值/枚举/分页和选集定位受影响的请求. 验证时以实际身份执行更新后的操作, 核对 `data`/`errors` 及写入结果.
 - 当改变 HTTP 端点时, 按调用方式核对请求身份/状态码/响应头和内容. 例如 [Blob 下载](../../framework_modules/Geex.Extensions.BlobStorage/README.md) 要覆盖直接打开链接和图片预览, 对照匿名请求与不同登录会话.
 - 当公共行为能从页面或模板触发时, 从 [前端约定](../../frontend_libs/AGENTS.md) 选择库包/模板/宿主入口. 已安装模块验证本地定制保留, 新安装模块验证依赖/注册及实际调用.
+- 当移除公开符号或修改默认值时, 用旧调用场景核对替代入口和可见结果. 核对 [升级检查](../../frontend_libs/geex-module-schematics/bin/migrations.mjs) 对旧路由和宿主配置的定位, 区分需人工处理的阻断项与部署提示. 检查源码和配置原件未被误删或改写.
 - 对跨页选择或导出契约变更, 应在实际消费包中分别验证表头选本页/工具栏选全部/跨页取消一行/筛选后清空. 读取下载文件并核对记录标识和可见业务列. 对批量删除, 应在隔离数据中核对确认范围及未选中记录的回读结果.
 - 当共享布局或主题变化时, 应核对内置独立路由/内嵌视图/有宿主定制的页面. 在实际构建中检查 Delon 和 NG-ZORRO 渲染出的层级及计算样式. 对照普通行和带图标的行, 检查单一标题/筛选换行/多页签/选择和清空/长内容滚动. 将重现差异的视口和操作随验证结果记录.
 

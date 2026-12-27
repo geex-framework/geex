@@ -25,6 +25,37 @@ public class MessagingApiTests : TestsBase
     }
 
     [Fact]
+    public async Task ManagementRecipientFilterNarrowsVisibleMessagesBeforePaging()
+    {
+        var work = ScopedService.GetRequiredService<IUnitOfWork>();
+        var name = "recipient" + ObjectId.GenerateNewId();
+        var recipient = work.Create(new CreateUserRequest { Username = name, Password = "Local-test-1" });
+        var messages = Enumerable.Range(0, 4).Select(i => work.Attach(new Message($"Notice {i}", MessageSeverityType.Info))).ToArray();
+        foreach (var message in messages.Take(3))
+            await message.DistributeAsync(recipient.Id);
+        await messages[3].DistributeAsync(GeexConstants.SuperAdminId);
+        await work.SaveChanges();
+        const string query = """
+            query($recipient: String!, $ids: [String!]!) {
+              messages(toUserId: $recipient, filter: { id: { in: $ids } }, skip: 1, take: 1) {
+                totalCount items { id }
+              }
+            }
+            """;
+        var variables = new { recipient = recipient.Id, ids = new[] { messages[0].Id, messages[1].Id, messages[3].Id } };
+        using var admin = SuperAdminClient;
+        var (response, text) = await admin.PostGqlRequest(query, variables);
+        response["errors"].ShouldBeNull(text);
+        var page = response["data"]!["messages"]!;
+        page["totalCount"]!.GetValue<int>().ShouldBe(2);
+        page["items"]!.AsArray().Single()!["id"]!.GetValue<string>().ShouldBeOneOf(messages[0].Id, messages[1].Id);
+        using var inbox = UserClient(name);
+        var (restricted, body) = await inbox.PostGqlRequest(query, variables);
+        restricted["errors"].ShouldBeNull(body);
+        restricted["data"]!["messages"]!["totalCount"]!.GetValue<int>().ShouldBe(0);
+    }
+
+    [Fact]
     public async Task MessageTimeFiltersByTheStoredCreationTime()
     {
         var work = ScopedService.GetRequiredService<IUnitOfWork>();
