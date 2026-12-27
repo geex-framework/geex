@@ -109,7 +109,7 @@ namespace Geex.Extensions.Identity.Core.Entities
             }
         } = true;
 
-        public void MakeDefault() => DefaultRoleSelection.Select(Uow, this, true);
+        public void MakeDefault() => DefaultRoleSelection.Select(this.RequireTracked(), this, true);
 
         internal void SetReviewedDefault(bool selected, string? revision)
         {
@@ -123,12 +123,13 @@ namespace Geex.Extensions.Identity.Core.Entities
             if (IsStatic)
                 throw new BusinessException(GeexExceptionType.ValidationFailed, message: "系统内置角色不可删除.");
             cancellation.ThrowIfCancellationRequested();
+            var work = this.RequireTracked();
             if (DbContext.SupportTransaction && !DbContext.Session.IsInTransaction) DbContext.Session.StartTransaction();
-            if (Uow.Query<IUser>().InTenant(TenantCode).Any(x => x.RoleIds.Contains(Id)) || Users.Any())
+            if (work.Query<IUser>().InTenant(TenantCode).Any(x => x.RoleIds.Contains(Id)) || Users.Any())
                 throw new BusinessException(GeexExceptionType.ValidationFailed, message: "角色仍有成员, 请先移除成员.");
-            DefaultRoleSelection.Select(Uow, this, false);
+            DefaultRoleSelection.Select(work, this, false);
             SetLifecyclePermissions([]);
-            Uow.MarkTenantImpactChanged(TenantCode);
+            work.MarkTenantImpactChanged(TenantCode);
             return await base.DeleteAsync(cancellation);
         }
 
@@ -137,6 +138,8 @@ namespace Geex.Extensions.Identity.Core.Entities
         /// </summary>
         public void UpdateRole(UpdateRoleRequest request)
         {
+            if (request.Id != Id)
+                throw new WriteConflictException(WriteConflictReason.SelectionChanged, "编辑对象与所选角色不一致, 请重新选择.");
             this.RequireRevision(request.Revision);
             if (IsStatic && (request.Name.HasValue || request.Code.HasValue || request.IsEnabled.HasValue))
                 throw new BusinessException(GeexExceptionType.ValidationFailed, message: "系统内置角色不可改名/改码或启停.");
@@ -146,6 +149,7 @@ namespace Geex.Extensions.Identity.Core.Entities
                 throw new BusinessException(GeexExceptionType.ValidationFailed, message: "角色状态不能为空.");
 
             ValidatePermissions(request.AllowedPermissions);
+            this.RequireTracked();
             if (request.AllowedPermissions.HasValue)
                 SetPermissions(request.AllowedPermissions.Value!, request.PermissionRevision ??
                     throw new BusinessException(GeexExceptionType.ValidationFailed, message: "请先预览角色授权变更."));
