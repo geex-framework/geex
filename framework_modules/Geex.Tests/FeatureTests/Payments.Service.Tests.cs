@@ -65,6 +65,7 @@ public class PaymentsServiceTests : TestsBase
     public async Task ClosePaymentServiceShouldWork()
     {
         string clientSn;
+        string revision;
         using (var scope = ScopedService.CreateScope())
         {
             var uow = scope.ServiceProvider.GetRequiredService<IUnitOfWork>();
@@ -77,11 +78,12 @@ public class PaymentsServiceTests : TestsBase
             });
             clientSn = result.Payment.ClientSn;
             await uow.SaveChanges();
+            revision = result.Payment.Revision;
         }
 
         using var closeScope = ScopedService.CreateScope();
         var closeUow = closeScope.ServiceProvider.GetRequiredService<IUnitOfWork>();
-        var closed = await closeUow.Request(new ClosePaymentRequest(clientSn));
+        var closed = await closeUow.Request(new ClosePaymentRequest(clientSn, revision));
         await closeUow.SaveChanges();
         closed.Status.ShouldBe(PaymentStatusEnum.Closed);
         closed.RemainingRefundableAmount.ShouldBe(0m);

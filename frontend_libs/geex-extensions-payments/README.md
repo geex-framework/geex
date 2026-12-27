@@ -22,6 +22,14 @@ When the result is `Failed`, keep the form and the original request number visib
 
 支付列表需要 `channel`/`expireAt`/`managedByOrder`. 自定义列表和测试数据需同步选择或提供这些字段. `codeUrl` 只从创建回执/单笔查询/同步获取. 对未到期的独立 `Precreate` 收款, 创建窗口直接显示二维码. 关窗后可用"查看收款码"调用 `loadPayment(clientSn)`, 按 ID/流水/请求号/金额和收款资格核对后展示. `DataChangeClientNotify` 提示重读, 到期和已结单时撤下入口. 关闭窗口只刷新列表, 关单需要单独确认.
 
+当收银员连续查看不同支付单时, 收款窗应只展示最后选中的支付单. 同一支付单读取期间的重复点击共用本次查询. 旧查询返回空结果或失败时, 页面应忽略旧回包.
+
+### 关闭和撤销独立支付
+
+旧版只传流水号的调用需迁移到 `closePayment(row.clientSn, row.revision)` 或 `revokePayment(row.clientSn, row.revision)`. 从操作人确认的同一行取得两个值. 旧记录尚未建版时按查询返回的空串提交. `ClosePaymentRequest` 和 `RevokePaymentRequest` 的 `revision` 均为 `String!`. 管理员同步退款时, `SyncPaymentRefundRequest.expectedId` 也为 `String!`.
+
+使用公共列表的 `reviewedOperation` 保存操作人确认的版本. 当服务端返回 HTTP 409 时, 列表应提示重新核对. 当操作人同意刷新时, 列表应重新读取交易, 等待操作人再次选择和确认. 若渠道结果未明, 则经办人应先用 `syncPayment(row.clientSn)` 核实原交易.
+
 ## 业务订单
 
 `PaymentItem.managedByOrder` 来自当前宿主. 当交易由业务订单管理时, 交易后台应提供查询/同步及待核实交易的确认入口. 经办人从业务订单办理收款和新退款. 更新服务端后再升级 SDK 并重新生成操作类型. 查询时需选择 `managedByOrder`. 到期时先按原流水查单, 以渠道确认结果确定下一步.

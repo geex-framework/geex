@@ -37,6 +37,8 @@ public class PaymentQueryResult
 public class PaymentProviderResult
 {
     public bool Success { get; set; }
+    /// <summary>渠道已确认拒绝本次关闭或撤销. 未确认结果和不匹配的回执均保留默认值.</summary>
+    public bool ConfirmedRejected { get; init; }
     public string? TradeNo { get; set; }
     public string? Message { get; set; }
 }

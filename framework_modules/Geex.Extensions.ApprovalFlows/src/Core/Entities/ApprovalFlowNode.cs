@@ -338,6 +338,7 @@ public partial class ApprovalFlowNode : Entity<ApprovalFlowNode>, IRevisioned
             || Uow.Query<IUser>().Count(x => recipients.Contains(x.Id)) != recipients.Count)
             throw new UserFriendlyException("请选择有效的征询对象并填写征询内容.");
         ApprovalFormValidation.Users(Uow, recipients, ApprovalFlow.Value.OrgCode);
+        MarkAsViewed();
         foreach (var recipient in recipients)
         {
             this.ApprovalFlow.Value.EnsureStakeholder(recipient, ApprovalFlowOwnershipType.Consult);
@@ -476,8 +477,11 @@ public partial class ApprovalFlowNode : Entity<ApprovalFlowNode>, IRevisioned
             ApprovalFlowNodeStatus.Rejected | ApprovalFlowNodeStatus.Transferred | ApprovalFlowNodeStatus.Consulting)) != 0)
             return true;
 
-        // 旧记录可能只有主动抄送日志. 模板预置的收件人本身不能证明查阅.
-        return CarbonCopyUserIds.Count != 0 && ChatLogs.Any(log => log.LogType == ApprovalFlowNodeLogType.CarbonCopy);
+        if (Consultations.Count != 0 || LegacyReply != null) return true;
+
+        // 存量节点可能仅保留办理日志. 模板预置的抄送名单本身不能证明查阅.
+        return ChatLogs.Any(log => log.LogType == ApprovalFlowNodeLogType.CarbonCopy
+            || log.LogType == ApprovalFlowNodeLogType.Consult || log.LogType == ApprovalFlowNodeLogType.ConsultChat);
     }
 
     public async Task Withdraw(string revision)

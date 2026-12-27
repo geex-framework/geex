@@ -51,6 +51,23 @@ describe("provideGeexPayments", () => {
     assert.deepEqual(calls.at(-1).variables.request, { refundRequestNo: "no", expectedId: "row" });
   });
 
+  for (const [action, status] of [["closePayment", "Closed"], ["revokePayment", "Revoked"]]) {
+    it(action + " submits the exact reviewed revision and checks the receipt", async () => {
+      const row = { id: "p", clientSn: "pay", status };
+      const { calls, payments } = setup({ [action]: row });
+      assert.equal(await payments[action]("pay"), null);
+      assert.equal(await payments[action]("pay", null), null);
+      assert.equal(calls.length, 0);
+      for (const revision of ["", "seen"]) {
+        assert.equal(await payments[action]("pay", revision), row);
+        assert.deepEqual(calls.at(-1).variables.request, { clientSn: "pay", revision });
+      }
+      assert.equal(await payments[action]("other", "seen"), null);
+      row.status = "Paying";
+      assert.equal(await payments[action]("pay", "seen"), null);
+    });
+  }
+
   it("separates querying review cases from confirming a successful payment", async () => {
     const payment = { id: "1", clientSn: "sn", status: "ReviewRequired" };
     const { payments, calls } = setup({ payments: { items: [], totalCount: 0 }, confirmPaymentReview: payment });
@@ -87,8 +104,13 @@ describe("provideGeexPayments", () => {
     await payments.createPayment({ requestNo: "attempt", subject: "Order", amount: 10 });
     await payments.createPaymentRefund({ refundRequestNo: "refund", clientSn: "sn", amount: 1, revision: "reviewed" });
     await payments.syncPaymentRefund("refund", "row");
-    for (const action of ["syncPayment", "closePayment", "revokePayment", "confirmPaymentReview"])
-      await payments[action]("sn");
+    await payments.syncPayment("sn");
+    await payments.closePayment("sn", "seen");
+    await payments.revokePayment("sn", "seen");
+    await payments.confirmPaymentReview("sn");
+    for (const [input, field] of [["ClosePaymentRequest", "revision"], ["RevokePaymentRequest", "revision"], ["SyncPaymentRefundRequest", "expectedId"]]) {
+      assert.equal(String(schema.getType(input).getFields()[field].type), "String!", input + "." + field);
+    }
     assert.equal(calls.length, 10);
     for (const call of calls)
       assert.deepEqual(validate(schema, call.query ?? call.mutation).map(e => e.message), []);
@@ -128,7 +150,7 @@ describe("provideGeexPayments", () => {
     for (const call of calls) {
       if (call.query) assert.equal(call.fetchPolicy, "no-cache");
       const names = fields(call);
-      for (const key of ["requestNo", "clientSn", "managedByOrder", "channel", "expireAt"]) assert.ok(names.includes(key), key);
+      for (const key of ["requestNo", "clientSn", "revision", "managedByOrder", "channel", "expireAt"]) assert.ok(names.includes(key), key);
       if (call !== calls[0]) assert.ok(names.includes("codeUrl"));
     }
   });

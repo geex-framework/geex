@@ -58,23 +58,25 @@ export function createPaymentsModule(injector: Injector): PaymentsModule {
       );
       return requireListPage(res.data?.paymentRefunds);
     },
-    async closePayment(clientSn: string) {
+    async closePayment(clientSn: string, revision: string) {
+      if (!clientSn || typeof revision !== "string") return null;
       const res = await firstValueFrom(
         apollo().mutate({
           mutation: GQL_CLOSE_PAYMENT,
           errorPolicy: "none",
-          variables: { request: { clientSn } },
+          variables: { request: { clientSn, revision } },
         }),
       );
       const payment = res.data?.closePayment;
       return payment?.id && payment.clientSn === clientSn && payment.status === "Closed" ? payment : null;
     },
-    async revokePayment(clientSn: string) {
+    async revokePayment(clientSn: string, revision: string) {
+      if (!clientSn || typeof revision !== "string") return null;
       const res = await firstValueFrom(
         apollo().mutate({
           mutation: GQL_REVOKE_PAYMENT,
           errorPolicy: "none",
-          variables: { request: { clientSn } },
+          variables: { request: { clientSn, revision } },
         }),
       );
       const payment = res.data?.revokePayment;

@@ -3,7 +3,7 @@ import gql from "graphql-tag";
 import type { CreatePaymentInput, CreatePaymentRefundInput, CreatePaymentResult, PaymentItem, PaymentRefundItem, PaymentState } from "./payments.types";
 
 type PageVariables = { skip: number; take: number };
-type ByClientSn = { request: { clientSn: string } };
+type ReviewedPayment = { request: Pick<PaymentItem, "clientSn" | "revision"> };
 
 const PAYMENT_FIELDS: TypedDocumentNode<PaymentItem, Record<string, never>> = gql`
   fragment PaymentFields on IPayment {
@@ -66,7 +66,7 @@ export const GQL_PAYMENT_REFUNDS: TypedDocumentNode<{ paymentRefunds: { items: P
   }
 `;
 
-export const GQL_CLOSE_PAYMENT: TypedDocumentNode<{ closePayment: PaymentState }, ByClientSn> = gql`
+export const GQL_CLOSE_PAYMENT: TypedDocumentNode<{ closePayment: PaymentState }, ReviewedPayment> = gql`
   mutation closePayment($request: ClosePaymentRequest!) {
     closePayment(request: $request) {
       id
@@ -76,7 +76,7 @@ export const GQL_CLOSE_PAYMENT: TypedDocumentNode<{ closePayment: PaymentState }
   }
 `;
 
-export const GQL_REVOKE_PAYMENT: TypedDocumentNode<{ revokePayment: PaymentState }, ByClientSn> = gql`
+export const GQL_REVOKE_PAYMENT: TypedDocumentNode<{ revokePayment: PaymentState }, ReviewedPayment> = gql`
   mutation revokePayment($request: RevokePaymentRequest!) {
     revokePayment(request: $request) {
       id
@@ -86,7 +86,7 @@ export const GQL_REVOKE_PAYMENT: TypedDocumentNode<{ revokePayment: PaymentState
   }
 `;
 
-export const GQL_SYNC_PAYMENT: TypedDocumentNode<{ syncPayment: PaymentItem }, ByClientSn> = gql`
+export const GQL_SYNC_PAYMENT: TypedDocumentNode<{ syncPayment: PaymentItem }, { request: { clientSn: string } }> = gql`
   ${PAYMENT_FIELDS}
   mutation syncPayment($request: SyncPaymentRequest!) {
     syncPayment(request: $request) {

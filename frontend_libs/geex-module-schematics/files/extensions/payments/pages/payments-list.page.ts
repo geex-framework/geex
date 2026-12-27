@@ -86,16 +86,14 @@ export class PaymentsListPage extends RoutedListComponent<Params, PaymentItem | 
         {
           text: this.I18N.Payments.close,
           acl: this.AppPermission.Payments_admin_processPayments,
-          iif: item => !item.managedByOrder && (item.status === "Pending" || item.status === "Paying"),
-          pop: { title: this.I18N.Payments.confirmClose },
-          click: item => this.runPaymentAction("closePayment", item),
+          iif: item => this.canCancel(item),
+          click: item => this.cancelPayment("closePayment", item),
         },
         {
           text: this.I18N.Payments.revoke,
           acl: this.AppPermission.Payments_admin_processPayments,
-          iif: item => !item.managedByOrder && (item.status === "Pending" || item.status === "Paying"),
-          pop: { title: this.I18N.Payments.confirmRevoke },
-          click: item => this.runPaymentAction("revokePayment", item),
+          iif: item => this.canCancel(item),
+          click: item => this.cancelPayment("revokePayment", item),
         },
       ],
     },
@@ -210,8 +208,6 @@ export class PaymentsListPage extends RoutedListComponent<Params, PaymentItem | 
       return this.storageError();
     }
     this.clearNotice();
-    ++this.checkoutSession;
-    this.readingCode = undefined;
     this.closeCheckout();
     this.attempts = store;
     this.independentOf = [];
@@ -422,8 +418,7 @@ export class PaymentsListPage extends RoutedListComponent<Params, PaymentItem | 
   private readonly checkoutTpl = viewChild.required<TemplateRef<unknown>>("checkoutTpl");
   private checkoutTimer?: ReturnType<typeof setTimeout>;
   private checkoutScope?: string;
-  private checkoutSession = 0;
-  private readingCode?: number;
+  private codeSession?: { scope: string; row: PaymentItem };
 
   constructor() {
     super();
@@ -442,10 +437,11 @@ export class PaymentsListPage extends RoutedListComponent<Params, PaymentItem | 
 
   private async openCode(row: PaymentItem): Promise<void> {
     const scope = this.scope();
-    if (!scope || !this.can(this.AppPermission.Payments_admin_processPayments) || !this.canShowCode(row) || this.readingCode || this.attempts || this.checkout()) return;
-    const session = ++this.checkoutSession;
-    this.readingCode = session;
-    const active = () => session === this.checkoutSession && scope === this.scope() && !this.lifetime.destroyed &&
+    if (!scope || !this.can(this.AppPermission.Payments_admin_processPayments) || !this.canShowCode(row) || this.attempts || this.checkout()) return;
+    if (this.codeSession?.scope === scope && this.samePayment(this.codeSession.row, row)) return;
+    const session = { scope, row };
+    this.codeSession = session;
+    const active = () => session === this.codeSession && scope === this.scope() && !this.lifetime.destroyed &&
       this.can(this.AppPermission.Payments_admin_processPayments);
     try {
       const payment = await geex.payments.loadPayment(row.clientSn);
@@ -463,14 +459,14 @@ export class PaymentsListPage extends RoutedListComponent<Params, PaymentItem | 
         submit: () => this.syncCheckout(),
       });
       dialog.afterClose.subscribe(() => {
-        if (session !== this.checkoutSession) return;
+        if (session !== this.codeSession) return;
         this.closeCheckout();
         void this.refreshTransactions(scope, false);
       });
     } catch {
       if (active()) this.msgSrv.error(this.I18N.Geex.editLoadFailed);
     } finally {
-      if (this.readingCode === session) this.readingCode = undefined;
+      if (this.codeSession === session && !this.checkout()) this.codeSession = undefined;
     }
   }
 
@@ -514,6 +510,7 @@ export class PaymentsListPage extends RoutedListComponent<Params, PaymentItem | 
   }
 
   private closeCheckout(): void {
+    this.codeSession = undefined;
     clearTimeout(this.checkoutTimer);
     this.checkout.set(null);
     this.checkoutScope = undefined;
@@ -553,8 +550,28 @@ export class PaymentsListPage extends RoutedListComponent<Params, PaymentItem | 
     return "accepted";
   }
 
-  async runPaymentAction(action: "closePayment" | "revokePayment" | "syncPayment" | "confirmPaymentReview", item: PaymentItem): Promise<void> {
-    if (item.managedByOrder && (action === "closePayment" || action === "revokePayment")) return;
+  private canCancel(item: PaymentItem): boolean {
+    return item.managedByOrder === false && (item.status === "Pending" || item.status === "Paying") && typeof item.revision === "string";
+  }
+
+  private async cancelPayment(action: "closePayment" | "revokePayment", item: PaymentItem): Promise<void> {
+    const scope = this.scope();
+    const { id, clientSn, revision } = item;
+    const active = () => !this.lifetime.destroyed && this.scope() === scope && this.can(this.AppPermission.Payments_admin_processPayments);
+    if (!scope || !active() || !clientSn || !this.canCancel(item) || this.checkout() || this.attempts) return;
+    if (!this.data().some(row => row.id === id && row.clientSn === clientSn && row.revision === revision)) return;
+    this.codeSession = undefined;
+    const labels = this.I18N.Payments;
+    await this.reviewedOperation([item], async ([target]) => {
+      if (!active()) return false;
+      this.clearNotice();
+      const payment = await this.mutation.run(() => geex.payments[action](clientSn, target.revision),
+        row => row.id === target.id && row.clientSn === clientSn);
+      return !!payment && active();
+    }, { title: action === "closePayment" ? labels.confirmClose : labels.confirmRevoke, success: labels.actionSuccess });
+  }
+
+  async runPaymentAction(action: "syncPayment" | "confirmPaymentReview", item: PaymentItem): Promise<void> {
     const { id, clientSn } = item;
     const permission = action === "confirmPaymentReview"
       ? this.AppPermission.Payments_mutation_confirmPaymentReview

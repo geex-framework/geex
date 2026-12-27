@@ -12,6 +12,68 @@ namespace Geex.Tests.FeatureTests;
 
 public sealed partial class ApprovalFlowLifecycleTests
 {
+    [Theory]
+    [InlineData("current")]
+    [InlineData("history")]
+    [InlineData("legacy")]
+    [InlineData("logs")]
+    public async Task Completed_consultation_prevents_withdrawal_without_a_separate_view_request(string storage)
+    {
+        var setup = await CreateFlow(nodeCount: 2);
+        using var first = UserClient(setup.Approver);
+        using var second = UserClient(setup.Creator);
+        var revision = await ReadFlowRevision(first, setup.FlowId);
+        var approved = await Execute(first, ApproveNode, new { request = new { nodeId = setup.NodeId, revision, message = "ok" } }, HttpStatusCode.OK);
+        Assert.Null(approved["errors"]);
+        using var scope = RootService.CreateScope();
+        var db = scope.ServiceProvider.GetRequiredService<IUnitOfWork>().DbContext;
+        var nodes = db.Collection<ApprovalFlowNode>();
+        var nodeId = (await nodes.Find(x => x.ApprovalFlowId == setup.FlowId && x.Index == 1).SingleAsync()).Id;
+        revision = await ReadFlowRevision(second, setup.FlowId);
+        var asked = await Execute(second, """
+            mutation($nodeId: String!, $users: [String!]!, $revision: String!) {
+              consultApprovalFlowNodeUsers(nodeId: $nodeId, userIds: $users, message: "Check", revision: $revision) {
+                consultations { id }
+              }
+            }
+            """, new { nodeId, users = new[] { setup.ApproverId }, revision }, HttpStatusCode.OK);
+        Assert.Null(asked["errors"]);
+        var question = (string)asked["data"]!["consultApprovalFlowNodeUsers"]!["consultations"]![0]!["id"]!;
+        if (storage != "current")
+        {
+            var change = Builders<ApprovalFlowNode>.Update.Set(x => x.NodeStatus, ApprovalFlowNodeStatus.Started | ApprovalFlowNodeStatus.Consulting);
+            if (storage == "legacy")
+            {
+                change = change.Unset(x => x.Consultations);
+                question = nodeId;
+            }
+            await nodes.UpdateOneAsync(x => x.Id == nodeId, change);
+        }
+        var reply = await Execute(first, """
+            mutation($nodeId: String!, $question: String!) {
+              replyApprovalFlowNode(nodeId: $nodeId, consultationId: $question, message: "Checked") { id }
+            }
+            """, new { nodeId, question }, HttpStatusCode.OK);
+        Assert.Null(reply["errors"]);
+        if (storage == "logs")
+            await nodes.UpdateOneAsync(x => x.Id == nodeId, Builders<ApprovalFlowNode>.Update.Unset(x => x.Consultations));
+        if (storage is "history" or "legacy")
+            await db.Collection<ApprovalFlowNodeLog>().DeleteManyAsync(x => x.ApprovalFlowNodeId == nodeId);
+        var completed = await nodes.Find(x => x.Id == nodeId).SingleAsync();
+        Assert.False(completed.NodeStatus.HasFlag(ApprovalFlowNodeStatus.Consulting));
+        Assert.Equal(storage == "current", completed.NodeStatus.HasFlag(ApprovalFlowNodeStatus.Viewed));
+        revision = await ReadFlowRevision(first, setup.FlowId);
+        var denied = await Execute(first, """
+            mutation($nodeId: String!, $revision: String!) {
+              withdrawApprovalFlowNode(nodeId: $nodeId, revision: $revision) { id }
+            }
+            """, new { nodeId = setup.NodeId, revision }, HttpStatusCode.BadRequest);
+        Assert.Contains("查阅", (string)denied["errors"]![0]!["message"]!);
+        var current = await db.Collection<ApprovalFlow>().Find(x => x.Id == setup.FlowId).SingleAsync();
+        Assert.Equal(revision, current.Revision);
+        Assert.Equal(1, current.ActiveIndex);
+    }
+
     private const string CopyNode = """
         mutation($nodeId: String!, $userIds: [String!]!, $revision: String!) {
           carbonCopyApprovalFlowNode(nodeId: $nodeId, userIds: $userIds, revision: $revision) { id carbonCopyUserIds }

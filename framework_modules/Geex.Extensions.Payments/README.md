@@ -1,0 +1,40 @@
+# Geex.Extensions.Payments
+
+在宿主启用 [PaymentsModule](src/PaymentsModule.cs) 后, 通过 GraphQL 办理交易或从业务代码调用 `IUnitOfWork.Request`. [管理端 SDK](../../frontend_libs/geex-extensions-payments/README.md) 提供列表操作和原号恢复示例.
+
+## 关闭和撤销独立支付
+
+升级到 v11 时, 把只传流水号的调用改为传入同一份支付快照的 `clientSn` 和 `revision`. GraphQL 的 `ClosePaymentRequest` 和 `RevokePaymentRequest` 均要求这两个字段为 `String!`. 存量记录尚未建版时, 按查询返回值传入空串.
+
+```csharp
+var result = await work.Request(new ClosePaymentRequest(row.ClientSn, row.Revision));
+```
+
+撤销使用 `new RevokePaymentRequest(row.ClientSn, row.Revision)`. 业务订单管理的交易由原业务处理.
+
+- 当操作人确认关闭或撤销时, [处理器](src/Core/Handlers/PaymentHandler.cs)应按审阅版本与到期任务竞争同一笔支付的处理权.
+- 若审阅版本已失效, 则服务端应在调用渠道前返回冲突. 经办人重新读取后再决定是否操作.
+- 若记录证明从未领取发送且没有渠道凭据, 则支付模块应直接结束该单.
+- 对需要请求渠道的交易, [支付模块](src/Core/Handlers/PaymentAttempts.cs)应在独立事务提交处理权后调用渠道. 结果单独保存, 外层事务回滚不会撤销已确认的渠道结果.
+- 若调用超时/进程中断或收到不匹配的回执, 则经办人应通过 `syncPayment` 核实原流水. 到期任务也会查单. 若已取得终态, 则支付模块应按核实结果结算.
+- 若查单仍无终态, 则支付模块仅可在两分钟保护期结束且渠道重新确认可取消后释放原处理权. 再次人工操作使用重新读取的版本.
+
+实现 [IPaymentProvider](src/Abstractions/IPaymentProvider.cs) 时, `CancelPaymentAsync` 和 `RevokePaymentAsync` 通过 [PaymentProviderResult](src/Abstractions/PaymentProviderModels.cs) 返回渠道结论.
+
+| 渠道结论 | 返回值 | 支付模块处理 |
+| --- | --- | --- |
+| 原交易已确认关闭或撤销 | 仅 `Success = true` | 记录结果 |
+| 渠道明确拒绝本次操作 | 仅 `ConfirmedRejected = true` | 释放处理权, 提示重新核实 |
+| 未确认或回执与本次操作不符 | 两项均为 `false` | 保留处理权, 等待查单 |
+
+升级自定义适配器时, 原来仅返回 `Success = false` 的分支应核对拒绝凭据. 若不能确认拒绝, 则适配器应保留未确认结果. 若两项均为 `true`, 则支付模块应按未确认处理.
+
+新增的可选 BSON 字段 `Cancellation` 记录本次操作的审阅版本/操作类型/开始时间. 存量支付无需补写该字段. 滚动升级前先停用旧版交易写入和到期任务, 避免旧处理器忽略在途操作.
+
+## 同步退款
+
+当管理员调用 `syncPaymentRefund` 时, 客户端应从选中行同时传入 `refundRequestNo` 和 `expectedId`. 两个字段在 GraphQL `SyncPaymentRefundRequest` 中均为 `String!`. 升级后从宿主 Schema 重新生成客户端.
+
+若记录 ID 与请求号在当前租户下对应的退款不一致, 则[处理器](src/Core/Handlers/PaymentHandler.cs)应在返回结果或请求渠道前拒绝同步. 后台任务按原号对账仍可直接使用 .NET `new SyncPaymentRefundRequest(refundRequestNo)`.
+
+[关单和并发回归](../Geex.Tests/FeatureTests/Payments.Cancellation.Tests.cs) / [原号恢复与到期处理](../Geex.Tests/FeatureTests/Payments.Recovery.Tests.cs) / [并发写入](../../docs/并发写入.md)

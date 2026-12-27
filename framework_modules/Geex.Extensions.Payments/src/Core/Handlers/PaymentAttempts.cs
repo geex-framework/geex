@@ -72,7 +72,7 @@ internal sealed class PaymentAttempts(IUnitOfWork caller)
         => SaveAsync<(Payment, IPaymentProvider?)>(async work =>
         {
             var payment = work.Query<Payment>().InTenant(TenantCode).Single(x => x.Id == observed.Id);
-            if (payment.Revision != observed.Revision || payment.Status != PaymentStatusEnum.Pending ||
+            if (payment.Revision != observed.Revision || payment.Status != PaymentStatusEnum.Pending || payment.Cancellation != null ||
                 payment.Dispatch is not { } dispatch || !dispatch.CanClaim(confirmedNotDelivered))
                 return (payment, null);
 
@@ -109,6 +109,24 @@ internal sealed class PaymentAttempts(IUnitOfWork caller)
             result.Callback?.Register(work);
             return payment;
         }, token);
+
+    internal Task<Payment> ClaimCancellation(Payment observed, string revision, bool revoke, bool expired,
+        CancellationToken token)
+        => SaveAsync(work =>
+        {
+            var payment = work.Query<Payment>().InTenant(TenantCode).Single(x => x.Id == observed.Id);
+            if (!expired) PaymentOrders.RequireStandalone(work, payment);
+            payment.ClaimCancellation(revision, revoke);
+            return Task.FromResult(payment);
+        }, token);
+
+    internal Task<Payment> CompleteCancellation(string id, PaymentCancellation claim, bool confirmed)
+        => SaveAsync(work =>
+        {
+            var payment = work.Query<Payment>().InTenant(TenantCode).Single(x => x.Id == id);
+            payment.CompleteCancellation(claim, confirmed);
+            return Task.FromResult(payment);
+        }, CancellationToken.None);
 
     internal Task<RefundAttempt> Reserve(CreatePaymentRefundRequest request,
         Func<PaymentProviderEnum, IPaymentProvider> resolve, CancellationToken token)

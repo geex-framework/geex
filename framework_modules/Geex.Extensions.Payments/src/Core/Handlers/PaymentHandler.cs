@@ -79,39 +79,40 @@ public class PaymentHandler :
     public Task<IPaymentRefund?> Handle(GetPaymentRefundRequest request, CancellationToken cancellationToken)
         => Task.FromResult<IPaymentRefund?>(FindRefund(request.RefundRequestNo));
 
-    public async Task<IPayment> Handle(ClosePaymentRequest request, CancellationToken cancellationToken)
-    {
-        var payment = GetRequiredPayment(request.ClientSn);
-        PaymentOrders.RequireStandalone(Uow, payment);
-        if (payment.Status == PaymentStatusEnum.Closed) return payment;
-        EnsureOpen(payment);
-        return await Cancel(payment, cancellationToken);
-    }
+    public Task<IPayment> Handle(ClosePaymentRequest request, CancellationToken cancellationToken)
+        => Cancel(GetRequiredPayment(request.ClientSn), request.Revision, revoke: false, expired: false, cancellationToken);
 
-    private async Task<IPayment> Cancel(Payment payment, CancellationToken cancellationToken)
-    {
-        var result = await ResolveProvider(payment.Provider).CancelPaymentAsync(payment, cancellationToken);
-        if (!result.Success)
-            throw new BusinessException(GeexExceptionType.ValidationFailed,
-                result.Message is { } detail ? new BusinessException(detail) : null,
-                message: "渠道未确认关闭, 请核实原交易.");
-        payment.MarkClosed();
-        return payment;
-    }
+    public Task<IPayment> Handle(RevokePaymentRequest request, CancellationToken cancellationToken)
+        => Cancel(GetRequiredPayment(request.ClientSn), request.Revision, revoke: true, expired: false, cancellationToken);
 
-    public async Task<IPayment> Handle(RevokePaymentRequest request, CancellationToken cancellationToken)
+    private async Task<IPayment> Cancel(Payment observed, string revision, bool revoke, bool expired, CancellationToken token)
     {
-        var payment = GetRequiredPayment(request.ClientSn);
-        PaymentOrders.RequireStandalone(Uow, payment);
-        if (payment.Status == PaymentStatusEnum.Revoked) return payment;
-        EnsureOpen(payment);
-        var result = await ResolveProvider(payment.Provider).RevokePaymentAsync(payment, cancellationToken);
-        if (!result.Success)
-            throw new BusinessException(GeexExceptionType.ValidationFailed,
-                result.Message is { } detail ? new BusinessException(detail) : null,
-                message: "渠道未确认撤销, 请核实原交易.");
-        payment.ApplyProviderStatus(PaymentStatusEnum.Revoked);
-        return payment;
+        if (HasChanges(observed))
+            throw new BusinessException(GeexExceptionType.ValidationFailed, message: "支付单有未提交变更, 请先提交再操作.");
+        try
+        {
+            var payment = await _attempts.ClaimCancellation(observed, revision, revoke, expired, token);
+            if (payment.Cancellation is not { } claim) return payment;
+
+            // 渠道请求在两次独立提交之间. 超时或进程中断保留认领, 由同步或到期任务核实.
+            var provider = ResolveProvider(payment.Provider);
+            var result = claim.Revoke
+                ? await provider.RevokePaymentAsync(payment, token)
+                : await provider.CancelPaymentAsync(payment, token);
+            // 未确认和相互矛盾的回执均不能解除独占.
+            if (result.Success == result.ConfirmedRejected)
+                throw new BusinessException(GeexExceptionType.ExternalError, message: "渠道结果未确认, 请同步原支付单.");
+            var saved = await _attempts.CompleteCancellation(payment.Id, claim, result.Success);
+            if (!result.Success)
+                throw new BusinessException(GeexExceptionType.ValidationFailed,
+                    result.Message is { } detail ? new BusinessException(detail) : null,
+                    message: revoke ? "渠道拒绝撤销, 请核实原交易." : "渠道拒绝关闭, 请核实原交易.");
+            return saved;
+        }
+        finally
+        {
+            DetachClean<Payment>(observed.Id);
+        }
     }
 
     public async Task<IPayment> Handle(SyncPaymentRequest request, CancellationToken cancellationToken)
@@ -121,7 +122,8 @@ public class PaymentHandler :
         var dispatch = payment.CanRecover && !HasChanges(payment) ? payment.Dispatch : null;
         if (dispatch is not { StartedAt: null })
         {
-            var query = await Refresh(payment, cancellationToken);
+            var query = await ResolveProvider(payment.Provider).QueryPaymentAsync(payment, cancellationToken);
+            await ApplyQuery(payment, query, cancellationToken);
             if (dispatch?.CanRetry(query) != true) return payment;
         }
 
@@ -133,18 +135,20 @@ public class PaymentHandler :
     {
         var payment = GetRequiredPayment(clientSn);
         if (!payment.IsOpen || !payment.IsExpired || payment.CloseIfExpiredBeforeDispatch()) return;
-        var query = await Refresh(payment, token);
-        if (payment.CanRequestExpiryCancellation(query)) await Cancel(payment, token);
+        var query = await ResolveProvider(payment.Provider).QueryPaymentAsync(payment, token);
+        if (payment.Cancellation == null && payment.CanRequestCancellation(query))
+            await Cancel(payment, payment.Revision, revoke: false, expired: true, token);
+        else
+            await ApplyQuery(payment, query, token);
     }
 
-    private async Task<PaymentQueryResult> Refresh(Payment payment, CancellationToken token)
+    private async Task ApplyQuery(Payment payment, PaymentQueryResult query, CancellationToken token)
     {
-        var query = await ResolveProvider(payment.Provider).QueryPaymentAsync(payment, token);
-        if (query.ConfirmedNotDelivered) return query;
+        payment.ReconcileCancellation(query);
+        if (query.ConfirmedNotDelivered) return;
         if (payment.IsOpen && query.Status == PaymentStatusEnum.Succeeded)
             await PaymentAttempts.GuardTransition(Uow, payment, token);
         payment.ApplyProviderStatus(query.Status, query.TransactionId, query.TradeNo);
-        return query;
     }
 
     public async Task<IPayment> Handle(ConfirmPaymentReviewRequest request, CancellationToken cancellationToken)
@@ -253,12 +257,6 @@ public class PaymentHandler :
             await PaymentAttempts.ApplyRefund(Uow, GetRequiredPayment(refund.ClientSn), refund,
                 request.Status ?? PaymentRefundStatusEnum.Succeeded, request.RefundTradeNo, null, cancellationToken);
         return refund;
-    }
-
-    private static void EnsureOpen(Payment payment)
-    {
-        if (!payment.IsOpen)
-            throw new BusinessException(GeexExceptionType.ValidationFailed, message: "只能取消或撤销进行中的支付.");
     }
 
     private Payment GetRequiredPayment(string clientSn)

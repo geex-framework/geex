@@ -150,7 +150,7 @@ public partial class PaymentsLifecycleTests
         (await Read(payment.ClientSn, tenant)).Status.ShouldBe(PaymentStatusEnum.Paying);
 
         using var cancel = new HttpClient(new LocalReply("""{"result_code":"200","biz_response":{"result_code":"CANCEL_ABORT_SUCCESS"}}"""));
-        await ShouqianbaHandler(scope, cancel).Handle(new ClosePaymentRequest(payment.ClientSn), default);
+        await ShouqianbaHandler(scope, cancel).Handle(new ClosePaymentRequest(payment.ClientSn, payment.Revision), default);
         await work.SaveChanges();
         (await Read(payment.ClientSn, tenant)).Status.ShouldBe(PaymentStatusEnum.Closed);
     }
@@ -242,8 +242,8 @@ public partial class PaymentsLifecycleTests
         var reply = new LocalReply("""{"result_code":"200","biz_response":{"result_code":"CANCEL_ABORT_SUCCESS"}}""");
         using var http = new HttpClient(reply);
         var handler = ShouqianbaHandler(scope, http);
-        if (revoke) await handler.Handle(new RevokePaymentRequest(payment.ClientSn), default);
-        else await handler.Handle(new ClosePaymentRequest(payment.ClientSn), default);
+        if (revoke) await handler.Handle(new RevokePaymentRequest(payment.ClientSn, payment.Revision), default);
+        else await handler.Handle(new ClosePaymentRequest(payment.ClientSn, payment.Revision), default);
         await work.SaveChanges();
 
         reply.RequestUri!.AbsolutePath.ShouldBe("/upay/v2/cancel");

@@ -266,7 +266,7 @@ public partial class PaymentsLifecycleTests
         var channel = new Channel
         {
             Receipt = new PaymentQueryResult { ConfirmedNotDelivered = undelivered, CanCancel = canCancel },
-            Cancellation = new PaymentProviderResult { Success = confirmed }
+            Cancellation = new PaymentProviderResult { Success = confirmed, ConfirmedRejected = !confirmed }
         };
         var closed = canCancel && confirmed;
         for (var pass = 1; pass <= 2; pass++)

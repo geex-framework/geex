@@ -1024,8 +1024,9 @@ public partial class PaymentsLifecycleTests
     {
         using var scope = ScopedService.CreateScope();
         var work = scope.ServiceProvider.GetRequiredService<IUnitOfWork>();
-        var clientSn = (await work.Request(Charge())).Payment.ClientSn;
-        await work.Request(new ClosePaymentRequest(clientSn));
+        var payment = (await work.Request(Charge())).Payment;
+        var clientSn = payment.ClientSn;
+        await work.Request(new ClosePaymentRequest(clientSn, payment.Revision));
         var username = $"review_{NextNo()}";
         var user = work.Create(new CreateUserRequest
         {

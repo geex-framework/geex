@@ -4910,8 +4910,9 @@ function paymentPage(file, component, identity = { init: async () => {} }, clock
   const cleanup = [];
   const dismissed = [];
   const labels = new Proxy({}, { get: (_, key) => key });
-  const payments = new Proxy({}, { get: (_, name) => async (request, expectedId) => {
-    calls.push({ name, request, ...(expectedId && { expectedId }) });
+  const payments = new Proxy({}, { get: (_, name) => async (request, reference) => {
+    const key = name === "syncPaymentRefund" ? "expectedId" : "revision";
+    calls.push({ name, request, ...(reference !== undefined && { [key]: reference }) });
     if (name === "loadPayment" && balances.length) return balances.shift();
     const status = name !== "loadPayment" && responses.length ? responses.shift() : "Succeeded";
     if (!status) return;
@@ -4927,9 +4928,10 @@ function paymentPage(file, component, identity = { init: async () => {} }, clock
     createExampleEntityPayment: "createExampleEntityPayment", syncExampleEntityPayment: "syncExampleEntityPayment",
     exampleEntityById: "exampleEntityById", exampleEntityCheckout: "exampleEntityCheckout", createExampleEntityRefund: "createExampleEntityRefund",
     exampleEntityRefundQuote: "exampleEntityRefundQuote",
-    RoutedListComponent: class {
+    RoutedListComponent: class extends (component === "PaymentsListPage" ? listBase(fixture) : class {}) {
       AppPermission = fixture.AppPermission;
       sortDirection() { return undefined; }
+      loading = fixture.signal(false);
       I18N = { Payments: labels, Examples: { list: labels }, Common: { action: labels }, Geex: labels };
       fb = new FormBuilder();
       msgSrv = {
@@ -4964,7 +4966,7 @@ function paymentPage(file, component, identity = { init: async () => {} }, clock
       } }) };
       refresh = async () => {};
       mutation = {
-        pending: () => false, openForm: options => {
+        pending: () => false, confirmAction: (_, submit) => submit(), openForm: options => {
           const submit = options.submit;
           options.submit = () => options.review?.required() ? options.review.refresh() : submit();
           dialogs.push(options);
@@ -4994,20 +4996,25 @@ function paymentPage(file, component, identity = { init: async () => {} }, clock
 }
 
 const paymentsRoot = path.join(templates, "payments");
+const paymentsPage = path.join(paymentsRoot, "pages/payments-list.page.ts");
+
+function prepayRow(id, amount) {
+  return {
+    id, amount, requestNo: id, clientSn: id, codeUrl: id, status: "Paying", channel: "Precreate",
+    expireAt: new Date(Date.now() + 120000).toISOString(), managedByOrder: false,
+  };
+}
+
 test("An earlier code lookup cannot switch or close the new receipt", async () => {
   const { page, rights, dialogs, balances, responses, calls, destroy } = paymentPage(paymentsPage, "PaymentsListPage");
   rights.add("Payments_admin_processPayments");
-  const charge = (id, amount) => ({
-    id, amount, requestNo: id, clientSn: id, codeUrl: id, status: "Paying", channel: "Precreate",
-    expireAt: new Date(Date.now() + 120000).toISOString(), managedByOrder: false,
-  });
-  const old = charge("A", 12);
+  const old = prepayRow("A", 12);
   let reply;
   balances.push(new Promise(resolve => { reply = resolve; }));
   const earlier = page.openCode(old);
   page.openCreatePayment();
   page.createPaymentForm.setValue({ subject: "B", amount: 89, businessOrderId: "" });
-  responses.push(req => ({ payment: { ...charge("B", 89), requestNo: req.requestNo } }));
+  responses.push(req => ({ payment: { ...prepayRow("B", 89), requestNo: req.requestNo } }));
   await dialogs[0].submit();
   reply(old);
   await earlier;
@@ -5022,7 +5029,60 @@ test("An earlier code lookup cannot switch or close the new receipt", async () =
   }
 });
 
-const paymentsPage = path.join(paymentsRoot, "pages/payments-list.page.ts");
+for (const outcome of ["success", "missing", "failure"]) {
+  test(`Payment code lookup keeps the last selection on a superseded ${outcome}`, async t => {
+    const { page, calls, dialogs, balances, destroy, rights, messages } = paymentPage(paymentsPage, "PaymentsListPage");
+    t.after(destroy);
+    rights.add("Payments_admin_processPayments");
+    const show = page.paymentColumns().at(-1).buttons.find(button => button.text === "showCode").click;
+    const a = prepayRow("A", 12), b = prepayRow("B", 89);
+    const old = Promise.withResolvers(), current = Promise.withResolvers();
+    balances.push(old.promise, current.promise);
+    const first = show(a);
+    const second = show(b);
+    if (outcome === "success") {
+      current.resolve(b);
+      await second;
+      old.resolve(a);
+    } else if (outcome === "missing") old.resolve(null);
+    else old.reject(new Error("A unavailable"));
+    await first;
+    if (outcome !== "success") {
+      assert.equal(dialogs.length, 0);
+      const repeated = show({ ...b });
+      current.resolve(b);
+      await Promise.all([second, repeated]);
+    }
+    assert.deepEqual(calls.map(call => call.request), ["A", "B"]);
+    assert.deepEqual(messages, []);
+    assert.equal(dialogs.length, 1);
+    assert.deepEqual(page.checkout(), b);
+  });
+}
+
+test("Payment code lookup rechecks permission and permits retry after a failed read", async t => {
+  const { page, calls, dialogs, balances, destroy, rights, messages } = paymentPage(paymentsPage, "PaymentsListPage");
+  t.after(destroy);
+  const show = page.paymentColumns().at(-1).buttons.find(button => button.text === "showCode").click;
+  const row = prepayRow("A", 12);
+  await show(row);
+  assert.equal(calls.length, 0);
+  rights.add("Payments_admin_processPayments");
+  const pending = Promise.withResolvers();
+  balances.push(pending.promise);
+  const first = show(row);
+  rights.clear();
+  pending.resolve(row);
+  await first;
+  assert.equal(dialogs.length, 0);
+  rights.add("Payments_admin_processPayments");
+  balances.push(Promise.reject(new Error("offline")), row);
+  await show(row);
+  assert.deepEqual(messages, [["error", "editLoadFailed"]]);
+  await show(row);
+  assert.equal(dialogs.length, 1);
+  assert.deepEqual(page.checkout(), row);
+});
 
 test("Payments gate both menu and direct access on the query permission", () => {
   const { AppPermission } = editorFixture();
@@ -5053,7 +5113,8 @@ test("Payment tabs exchange committed pagination without submitting the review f
 test("Payments keep order-controlled charges available for sync and review only", async () => {
   const { page, rights, calls } = paymentPage(paymentsPage, "PaymentsListPage");
   rights.add("Payments_admin_processPayments");
-  const row = { id: "p", clientSn: "pay", status: "Paying", managedByOrder: true };
+  const row = { id: "p", clientSn: "pay", revision: "seen", status: "Paying", managedByOrder: true };
+  page.data.set([row]);
   const buttons = page.paymentColumns().at(-1).buttons;
   for (const key of ["close", "revoke"]) {
     const button = buttons.find(entry => entry.text === key);
@@ -5076,15 +5137,87 @@ test("Payments separate payment processing, refund processing and reconciliation
     close: ["closePayment", payment], revoke: ["revokePayment", payment], syncRefund: ["syncPaymentRefund", refund] };
   for (const [key, [action, permission]] of Object.entries(actions)) {
     const button = buttons.find(entry => entry.text === key);
-    const row = { id: "p", clientSn: "pay", refundRequestNo: "refund" };
+    const row = { id: "p", clientSn: "pay", revision: "seen", status: "Paying", managedByOrder: false, refundRequestNo: "refund" };
+    page.data.set([row]);
     await button.click(row);
     assert.equal(calls.length, 0, key + " without permission");
     assert.equal(button.acl, permission);
     rights.add(permission);
     await button.click(row);
-    assert.deepEqual(calls.pop(), { name: action, request: key === "syncRefund" ? "refund" : "pay", ...(key === "syncRefund" && { expectedId: "p" }) });
+    assert.deepEqual(calls.pop(), { name: action, request: key === "syncRefund" ? "refund" : "pay",
+      ...(key === "syncRefund" && { expectedId: "p" }), ...(["close", "revoke"].includes(key) && { revision: "seen" }) });
     rights.delete(permission);
   }
+});
+
+for (const key of ["close", "revoke"]) {
+  test(`Payment ${key} checks the confirmed row and never retries an invalidated revision`, async () => {
+    const { page, rights, calls, responses, messages } = paymentPage(paymentsPage, "PaymentsListPage");
+    const permission = "Payments_admin_processPayments";
+    rights.add(permission);
+    const row = { ...prepayRow("pay", 12), id: "p", revision: "" };
+    const latest = { ...row, revision: "new" };
+    page.data.set([row]);
+    const button = page.paymentColumns().at(-1).buttons.find(entry => entry.text === key);
+    const names = [];
+    let accept = false, reads = 0;
+    page.mutation.confirmAction = (title, submit) => { names.push(title); return submit(); };
+    page.mutation.confirmRefresh = async () => accept;
+    page.loadPage = async () => { reads++; return { items: [latest], totalCount: 1 }; };
+    page.mutation.conflicted = true;
+    responses.push(undefined);
+    await button.click({ ...row });
+    await button.click(row);
+    assert.equal(reads, 0);
+    assert.deepEqual(messages, []);
+    accept = true;
+    await button.click(row);
+    assert.equal(reads, 1);
+    assert.equal(page.data()[0].revision, latest.revision);
+    const title = key === "close" ? "confirmClose" : "confirmRevoke";
+    const first = { name: key + "Payment", request: "pay", revision: "" };
+    assert.deepEqual(calls, [first]);
+    assert.deepEqual(names, [title]);
+    page.mutation.conflicted = false;
+    responses.push(key === "close" ? "Closed" : "Revoked");
+    await button.click(latest);
+    assert.deepEqual(calls, [first, { ...first, revision: "new" }]);
+    assert.deepEqual(names, [title, title]);
+    assert.deepEqual(messages, [["success", "actionSuccess"]]);
+  });
+}
+
+test("Payment cancellation cannot follow a replaced list or lost permission during confirmation", async () => {
+  const { page, rights, calls } = paymentPage(paymentsPage, "PaymentsListPage");
+  const permission = "Payments_admin_processPayments";
+  rights.add(permission);
+  const row = { ...prepayRow("pay", 12), id: "p", revision: "seen" };
+  const close = page.paymentColumns().at(-1).buttons.find(entry => entry.text === "close");
+  page.data.set([row]);
+  page.mutation.confirmAction = (_, submit) => { page.data.set([{ ...row, revision: "new" }]); return submit(); };
+  await close.click(row);
+  page.data.set([row]);
+  page.mutation.confirmAction = (_, submit) => { rights.clear(); return submit(); };
+  await close.click(row);
+  assert.deepEqual(calls, []);
+});
+
+test("Payment cancellation retires a pending code lookup before confirmation", async t => {
+  const { page, rights, balances, dialogs, responses, destroy } = paymentPage(paymentsPage, "PaymentsListPage");
+  t.after(destroy);
+  rights.add("Payments_admin_processPayments");
+  const row = { ...prepayRow("pay", 12), id: "p", revision: "seen" };
+  page.data.set([row]);
+  const buttons = page.paymentColumns().at(-1).buttons;
+  const code = Promise.withResolvers();
+  balances.push(code.promise);
+  const earlier = buttons.find(entry => entry.text === "showCode").click(row);
+  responses.push("Closed");
+  await buttons.find(entry => entry.text === "close").click(row);
+  code.resolve(row);
+  await earlier;
+  assert.equal(dialogs.length, 0);
+  assert.equal(page.checkout(), null);
 });
 
 test("Changing a refund target cannot submit the previous payment's revision", async () => {

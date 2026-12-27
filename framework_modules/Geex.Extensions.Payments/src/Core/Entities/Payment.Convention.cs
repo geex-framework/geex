@@ -10,6 +10,7 @@ namespace Geex.Extensions.Payments.Core.Entities;
 public partial class Payment
 {
     [BsonElement, BsonIgnoreIfNull] internal PaymentDispatch? Dispatch { get; set; }
+    [BsonElement, BsonIgnoreIfNull] internal PaymentCancellation? Cancellation { get; private set; }
     [BsonElement] private string? AuthCodeDigest { get; set; }
     [BsonElement] private string? PrepayTradeNo { get; set; }
 

@@ -86,28 +86,25 @@ public class MockPaymentProvider : IPaymentProvider
         return await _inner.QueryPaymentAsync(payment, cancellationToken);
     }
 
-    public async Task<PaymentProviderResult> RevokePaymentAsync(IPayment payment, CancellationToken cancellationToken = default)
+    public Task<PaymentProviderResult> RevokePaymentAsync(IPayment payment, CancellationToken cancellationToken = default)
+        => Cancel(payment, revoke: true, cancellationToken);
+
+    public Task<PaymentProviderResult> CancelPaymentAsync(IPayment payment, CancellationToken cancellationToken = default)
+        => Cancel(payment, revoke: false, cancellationToken);
+
+    private async Task<PaymentProviderResult> Cancel(IPayment payment, bool revoke, CancellationToken token)
     {
-        var transaction = _uow.Query<MockPaymentTransaction>().FirstOrDefault(x => x.ClientSn == payment.ClientSn);
-        if (transaction is not null)
-        {
-            transaction.MarkRevoked();
-            return new PaymentProviderResult { Success = true, TradeNo = transaction.TradeNo };
-        }
+        using var scope = _uow.ServiceProvider.CreateScope();
+        using var tenant = scope.ServiceProvider.GetService<ICurrentTenant>()?.Change(payment.TenantCode);
+        var work = scope.ServiceProvider.GetRequiredService<IUnitOfWork>();
+        var transaction = work.Query<MockPaymentTransaction>().FirstOrDefault(x => x.ClientSn == payment.ClientSn);
+        if (transaction == null)
+            return revoke ? await _inner.RevokePaymentAsync(payment, token) : await _inner.CancelPaymentAsync(payment, token);
 
-        return await _inner.RevokePaymentAsync(payment, cancellationToken);
-    }
-
-    public async Task<PaymentProviderResult> CancelPaymentAsync(IPayment payment, CancellationToken cancellationToken = default)
-    {
-        var transaction = _uow.Query<MockPaymentTransaction>().FirstOrDefault(x => x.ClientSn == payment.ClientSn);
-        if (transaction is not null)
-        {
-            transaction.ConfirmClosed();
-            return new PaymentProviderResult { Success = true, TradeNo = transaction.TradeNo };
-        }
-
-        return await _inner.CancelPaymentAsync(payment, cancellationToken);
+        if (revoke) transaction.MarkRevoked();
+        else transaction.ConfirmClosed();
+        await work.SaveChanges(token);
+        return new PaymentProviderResult { Success = true, TradeNo = transaction.TradeNo };
     }
 
     public async Task<PaymentRefundResult> RefundAsync(IPayment payment, IPaymentRefund refund, CancellationToken cancellationToken = default)

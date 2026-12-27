@@ -72,11 +72,50 @@ public partial class Payment : Entity<Payment>, ITenantFilteredEntity, IPayment,
     private bool IsPendingWithoutReceipt => Status == PaymentStatusEnum.Pending &&
         CodeUrl == null && PrepayId == null && TradeNo == null && TransactionId == null;
 
-    private bool AwaitingDispatch => Dispatch != null && IsPendingWithoutReceipt;
+    private bool AwaitingDispatch => Cancellation == null && Dispatch != null && IsPendingWithoutReceipt;
 
-    internal bool CanRequestExpiryCancellation(PaymentQueryResult query) =>
+    internal bool CanRequestCancellation(PaymentQueryResult query) =>
         IsOpen && query.CanCancel &&
+        (query.Status == PaymentStatusEnum.Pending || query.Status == PaymentStatusEnum.Paying) &&
         (!query.ConfirmedNotDelivered || (IsPendingWithoutReceipt && query.IsPendingWithoutReceipt));
+
+    internal void ClaimCancellation(string revision, bool revoke)
+    {
+        if (revision != Revision)
+            throw new WriteConflictException(WriteConflictReason.RevisionChanged, "支付单已变化, 请刷新后重新核实.");
+        var claim = new PaymentCancellation(revision, revoke, DateTimeOffset.UtcNow);
+        if (Status == claim.Target) return;
+        if (!IsOpen)
+            throw new BusinessException(GeexExceptionType.ValidationFailed, message: "只能关闭或撤销进行中的支付.");
+        if (Cancellation != null || Dispatch?.StartedAt is { } started && PaymentDispatch.IsProtected(started))
+            throw new WriteConflictException(WriteConflictReason.RevisionChanged, "渠道操作尚未确认, 请先同步原支付单.");
+
+        // 只有尚未领取且没有渠道凭据的登记记录可以直接关闭.
+        if (AwaitingDispatch && Dispatch!.StartedAt == null)
+        {
+            ApplyProviderStatus(claim.Target);
+            return;
+        }
+        Cancellation = claim;
+        this.MarkRevisionChanged();
+    }
+
+    internal void CompleteCancellation(PaymentCancellation claim, bool confirmed)
+    {
+        if (Status == claim.Target) return;
+        if (Cancellation?.Revision != claim.Revision)
+            throw new WriteConflictException(WriteConflictReason.RevisionChanged, "原渠道操作已失效, 请同步原支付单.");
+        Cancellation = null;
+        if (confirmed) ApplyProviderStatus(claim.Target);
+    }
+
+    internal void ReconcileCancellation(PaymentQueryResult query)
+    {
+        // 进程中断或回执丢失时, 仅凭超时不能证明原操作未生效.
+        if (Cancellation is { } claim && !PaymentDispatch.IsProtected(claim.StartedAt)
+            && CanRequestCancellation(query))
+            Cancellation = null;
+    }
 
     internal bool CanRecover => AwaitingDispatch && Channel == PaymentChannelEnum.Precreate &&
         AuthCodeDigest == null && ExpireAt > DateTimeOffset.UtcNow;
@@ -116,6 +155,7 @@ public partial class Payment : Entity<Payment>, ITenantFilteredEntity, IPayment,
 
     public void MarkSucceeded(string? transactionId, string? tradeNo = null)
     {
+        Cancellation = null;
         if (Status == PaymentStatusEnum.Succeeded) return;
         if (Status == PaymentStatusEnum.ReviewRequired)
         {
@@ -158,6 +198,7 @@ public partial class Payment : Entity<Payment>, ITenantFilteredEntity, IPayment,
     public void MarkClosed()
     {
         if (!IsOpen) return;
+        Cancellation = null;
         Dispatch = null;
         Status = PaymentStatusEnum.Closed;
     }
@@ -169,7 +210,10 @@ public partial class Payment : Entity<Payment>, ITenantFilteredEntity, IPayment,
         if (status == PaymentStatusEnum.Succeeded)
             MarkSucceeded(transactionId, tradeNo);
         else if (IsOpen && (status == PaymentStatusEnum.Failed || status == PaymentStatusEnum.Closed || status == PaymentStatusEnum.Revoked))
+        {
+            Cancellation = null;
             Status = status;
+        }
         else if (status == PaymentStatusEnum.Paying && Status == PaymentStatusEnum.Pending)
         {
             Status = PaymentStatusEnum.Paying;

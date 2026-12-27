@@ -106,7 +106,8 @@ public class PaymentsApiTests : TestsBase
         })).Payment;
         await work.SaveChanges();
         var sn = payment.ClientSn;
-        var revision = "";
+        var revision = payment.Revision;
+        string? refundId = null;
         if (field.Contains("Refund"))
         {
             await work.Request(new CompletePaymentRequest(sn, "tx-" + refund));
@@ -114,7 +115,7 @@ public class PaymentsApiTests : TestsBase
             revision = (await work.Request(new GetPaymentRequest(sn)))!.Revision;
             if (field != "createPaymentRefund")
             {
-                await work.Request(new CreatePaymentRefundRequest { ClientSn = sn, Revision = revision, RefundRequestNo = refund, Amount = 2m });
+                refundId = (await work.Request(new CreatePaymentRefundRequest { ClientSn = sn, Revision = revision, RefundRequestNo = refund, Amount = 2m })).Id;
                 await work.SaveChanges();
             }
         }
@@ -126,7 +127,8 @@ public class PaymentsApiTests : TestsBase
             "paymentRefund" => $"query {{ paymentRefund(refundRequestNo: \"{refund}\") {{ refundRequestNo }} }}",
             "createPayment" => $$"""mutation { createPayment(request: { requestNo: "{{refund}}", subject: "授权支付", amount: 2, channel: Precreate }) { payment { id } } }""",
             "createPaymentRefund" => $$"""mutation { createPaymentRefund(request: { clientSn: "{{sn}}", revision: "{{revision}}", refundRequestNo: "{{refund}}", amount: 2 }) { id } }""",
-            "syncPaymentRefund" => $$"""mutation { syncPaymentRefund(request: { refundRequestNo: "{{refund}}" }) { id } }""",
+            "syncPaymentRefund" => $$"""mutation { syncPaymentRefund(request: { refundRequestNo: "{{refund}}", expectedId: "{{refundId}}" }) { id } }""",
+            "closePayment" or "revokePayment" => $$"""mutation { {{field}}(request: { clientSn: "{{sn}}", revision: "{{revision}}" }) { id } }""",
             _ => $$"""mutation { {{field}}(request: { clientSn: "{{sn}}" }) { id } }"""
         };
         using var member = UserClient(username);
@@ -228,6 +230,7 @@ public class PaymentsApiTests : TestsBase
     public async Task ClosePaymentMutationShouldWork()
     {
         string clientSn;
+        string revision;
         using (var scope = ScopedService.CreateScope())
         {
             var uow = scope.ServiceProvider.GetRequiredService<IUnitOfWork>();
@@ -240,6 +243,7 @@ public class PaymentsApiTests : TestsBase
             });
             clientSn = result.Payment.ClientSn;
             await uow.SaveChanges();
+            revision = result.Payment.Revision;
         }
 
         var client = SuperAdminClient;
@@ -249,7 +253,7 @@ public class PaymentsApiTests : TestsBase
             }
             """;
 
-        var (responseData, responseString) = await client.PostGqlRequest(mutation, new { request = new { clientSn } });
+        var (responseData, responseString) = await client.PostGqlRequest(mutation, new { request = new { clientSn, revision } });
         responseString.ShouldNotContain("errors");
         responseData["data"]["closePayment"]["status"].GetValue<string>().ShouldBe(PaymentStatusEnum.Closed.Name);
     }

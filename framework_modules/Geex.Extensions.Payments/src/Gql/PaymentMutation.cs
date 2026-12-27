@@ -5,6 +5,10 @@ using HotChocolate.Types;
 
 namespace Geex.Extensions.Payments.Gql;
 
+// 人工同步必须回传选中记录. 后台对账仍可按租户和请求号定位.
+[HotChocolate.GraphQLName(nameof(SyncPaymentRefundRequest))]
+public sealed record ReviewedRefundSync(string RefundRequestNo, string ExpectedId);
+
 public sealed class PaymentMutation : MutationExtension<PaymentMutation>
 {
     private readonly IUnitOfWork _uow;
@@ -44,6 +48,10 @@ public sealed class PaymentMutation : MutationExtension<PaymentMutation>
     public async Task<IPaymentRefund> CreatePaymentRefund(CreatePaymentRefundRequest request)
         => await _uow.Request(request);
 
-    public async Task<IPaymentRefund> SyncPaymentRefund(SyncPaymentRefundRequest request)
-        => await _uow.Request(request);
+    public Task<IPaymentRefund> SyncPaymentRefund(ReviewedRefundSync request)
+    {
+        if (string.IsNullOrWhiteSpace(request.ExpectedId))
+            throw new BusinessException(GeexExceptionType.ValidationFailed, message: "请指定选中的退款记录.");
+        return _uow.Request(new SyncPaymentRefundRequest(request.RefundRequestNo, request.ExpectedId));
+    }
 }

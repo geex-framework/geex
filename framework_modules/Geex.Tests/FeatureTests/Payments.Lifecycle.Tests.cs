@@ -125,6 +125,7 @@ public partial class PaymentsLifecycleTests(TestApplicationFactory factory) : Te
         public int Charges;
         public int Queries;
         public int Cancels;
+        public Func<Task>? BeforeCancel { get; init; }
         public PaymentProviderResult? Cancellation { get; init; }
         public int Refunds;
         public bool Timeout { get; init; }
@@ -167,11 +168,13 @@ public partial class PaymentsLifecycleTests(TestApplicationFactory factory) : Te
             Interlocked.Increment(ref Queries);
             return Task.FromResult(Receipt ?? throw new NotSupportedException());
         }
-        public Task<PaymentProviderResult> RevokePaymentAsync(IPayment payment, CancellationToken token) => throw new NotSupportedException();
-        public Task<PaymentProviderResult> CancelPaymentAsync(IPayment payment, CancellationToken token)
+        public Task<PaymentProviderResult> RevokePaymentAsync(IPayment payment, CancellationToken token)
+            => CancelPaymentAsync(payment, token);
+        public async Task<PaymentProviderResult> CancelPaymentAsync(IPayment payment, CancellationToken token)
         {
             Interlocked.Increment(ref Cancels);
-            return Task.FromResult(Cancellation ?? throw new NotSupportedException());
+            if (BeforeCancel != null) await BeforeCancel();
+            return Cancellation ?? throw new NotSupportedException();
         }
         public Task<PaymentCallbackResult> HandlePaymentNotifyAsync(HttpRequest request, CancellationToken token) => throw new NotSupportedException();
         public Task<PaymentCallbackResult> HandleRefundNotifyAsync(HttpRequest request, CancellationToken token) => throw new NotSupportedException();
