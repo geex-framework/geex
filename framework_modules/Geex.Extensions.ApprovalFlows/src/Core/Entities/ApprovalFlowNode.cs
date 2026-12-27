@@ -184,10 +184,11 @@ public partial class ApprovalFlowNode : Entity<ApprovalFlowNode>, IRevisioned
         CheckIntegrity();
         CheckAuditUser();
         CheckNotConsulting();
+        var next = NextNode;
+        if (next == null) ApprovalFlow.Value.CheckAssociation();
         ApplyForm(request.Values.HasValue ? request.Values.Value : FormValues, requireComplete: true);
         RecordDecision(ApprovalFlowNodeStatus.Approved, request.Message);
         Uow.Create(this.Id, ApprovalFlowNodeLogType.Approve, CurrentUser.UserId, "", request.Message);
-        var next = NextNode;
         if (next == null)
         {
             await this.ApprovalFlow.Value.Finish();
