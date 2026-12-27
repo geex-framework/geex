@@ -125,7 +125,7 @@ namespace Geex.Extensions.Identity.Core.Entities
         }
 
         public void AssignOrgs(params IEnumerable<string> orgs) =>
-            ApplyValidatedOrgs(Uow.RequireOrganizations(TenantCode, orgs));
+            ApplyValidatedOrgs(this.RequireTracked().RequireOrganizations(TenantCode, orgs));
 
         internal void ApplyValidatedOrgs(List<string> codes)
         {
@@ -134,7 +134,7 @@ namespace Geex.Extensions.Identity.Core.Entities
         }
 
         public void AssignRoles(params IEnumerable<string> roles) =>
-            ApplyValidatedRoles(Uow.RequireRoles(TenantCode, roles));
+            ApplyValidatedRoles(this.RequireTracked().RequireRoles(TenantCode, roles));
 
         internal void ApplyValidatedRoles(List<string> ids)
         {
@@ -156,11 +156,7 @@ namespace Geex.Extensions.Identity.Core.Entities
 
         public async Task EditAsync(EditUserRequest request, CancellationToken cancellationToken = default)
         {
-            // 历史和角色策略由作用域内的工作单元保存, 用户必须是它跟踪的同一实例.
-            var work = DbContext?.ServiceProvider.GetRequiredService<IUnitOfWork>();
-            if (work == null || !ReferenceEquals(work.DbContext, DbContext) ||
-                !ReferenceEquals(work.DbContext.MemoryDataCache.Get<User>(Id), this))
-                throw new InvalidOperationException("请在当前工作单元中查询并跟踪要编辑的用户.");
+            var work = this.RequireTracked();
             if (request.Id != Id)
                 throw new WriteConflictException(WriteConflictReason.SelectionChanged, "编辑对象与所选用户不一致, 请重新选择.");
             this.RequireRevision(request.Revision);
@@ -177,10 +173,10 @@ namespace Geex.Extensions.Identity.Core.Entities
             var email = request.Email.HasValue && request.Email.Value != Email ? request.Email.Value : null;
             var phone = request.PhoneNumber.HasValue && request.PhoneNumber.Value != PhoneNumber ? request.PhoneNumber.Value : null;
             if (email != null || phone != null)
-                CheckContacts(Uow.Query<User>().InTenant(TenantCode).Where(x => x.Id != Id), email, phone);
+                CheckContacts(work.Query<User>().InTenant(TenantCode).Where(x => x.Id != Id), email, phone);
 
-            var orgCodes = request.Organizations.HasValue ? Uow.RequireSelectedOrganizations(TenantCode, request.Organizations.Value!) : null;
-            var roleIds = request.RoleIds.HasValue ? Uow.RequireRoles(TenantCode, request.RoleIds.Value!) : null;
+            var orgCodes = request.Organizations.HasValue ? work.RequireSelectedOrganizations(TenantCode, request.Organizations.Value!) : null;
+            var roleIds = request.RoleIds.HasValue ? work.RequireRoles(TenantCode, request.RoleIds.Value!) : null;
             var enabled = request.IsEnable.HasValue ? request.IsEnable.Value!.Value : IsEnable;
             if (!enabled || request.DeactivationDate.HasValue)
                 ScheduleDeactivation(enabled ? request.DeactivationDate.Value : null, now, enabled);
@@ -193,7 +189,7 @@ namespace Geex.Extensions.Identity.Core.Entities
             if (enabled != IsEnable)
             {
                 IsEnable = enabled;
-                await RevokeSessionsAsync(cancellationToken);
+                await RevokeTrackedSessionsAsync(cancellationToken);
             }
             else if (request.Claims.HasValue)
             {
@@ -336,16 +332,17 @@ namespace Geex.Extensions.Identity.Core.Entities
         {
             if (Id == GeexConstants.SuperAdminId && !ServiceProvider.GetRequiredService<ICurrentUser>().IsSuperAdmin)
                 throw new BusinessException(GeexExceptionType.ValidationFailed, message: "用户不存在或不可访问.");
-            await RevokeSessionsAsync(cancellation);
-            foreach (var login in Uow.Query<UserLogin>().InTenant(TenantCode).Where(x => x.UserId == Id).ToList())
+            var work = this.RequireTracked();
+            await RevokeTrackedSessionsAsync(cancellation);
+            foreach (var login in work.Query<UserLogin>().InTenant(TenantCode).Where(x => x.UserId == Id).ToList())
                 await login.DeleteAsync(cancellation);
-            AssignRoles(Array.Empty<string>());
-            await Uow.Request(new AuthorizeRequest
+            ApplyValidatedRoles([]);
+            await work.Request(new AuthorizeRequest
             {
                 AuthorizeTargetType = AuthorizeTargetType.User, Target = Id, AllowedPermissions = [],
-                PermissionRevision = Uow.GetEnforcer().ReadUserGrants(Id).Revision
+                PermissionRevision = work.GetEnforcer().ReadUserGrants(Id).Revision
             }, cancellation);
-            Uow.MarkTenantImpactChanged(TenantCode);
+            work.MarkTenantImpactChanged(TenantCode);
             return await base.DeleteAsync(cancellation);
         }
 
@@ -359,6 +356,12 @@ namespace Geex.Extensions.Identity.Core.Entities
         }
 
         public async Task RevokeSessionsAsync(CancellationToken cancellationToken = default)
+        {
+            this.RequireTracked();
+            await RevokeTrackedSessionsAsync(cancellationToken);
+        }
+
+        private async Task RevokeTrackedSessionsAsync(CancellationToken cancellationToken)
         {
             // A sign-in that began before revocation can commit after the session scan.
             SessionStamp = Guid.NewGuid().ToString("N");
