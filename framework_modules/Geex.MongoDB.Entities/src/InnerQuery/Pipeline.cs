@@ -2824,27 +2824,8 @@ namespace MongoDB.Entities.InnerQuery
         /// <param name="expression">The query/expression to build and execute</param>
         public TResult Execute<TResult>(Expression expression)
         {
-            // Build the pipeline
-
             if (expression is MethodCallExpression methodExpression)
-            {
-                // queryable.Count() via aggregation framework is slow.  Handle that case specifically by asking the collection itself.
-                if ((methodExpression.Method.Name == "Count" || methodExpression.Method.Name == "LongCount")
-                    && methodExpression.Arguments.Count == 1
-                    && methodExpression.Arguments[0] is ConstantExpression)
-                {
-                    // Todo: Any way to avoid the boxing?
-
-                    if (methodExpression.Method.Name == "Count")
-                        return (TResult)(object)(int)_collection.CountDocuments(Builders<TDocType>.Filter.Empty);
-
-                    // LongCount
-                    return (TResult)(object)_collection.CountDocuments(Builders<TDocType>.Filter.Empty);
-
-                }
-
                 EmitPipelineStageForMethod(methodExpression);
-            }
 
             // If the result is a grouping, then we need to also include the values (ie not just the Key) in the result
             if ((_lastPipelineOperation & PipelineResultType.Grouped) != 0)
