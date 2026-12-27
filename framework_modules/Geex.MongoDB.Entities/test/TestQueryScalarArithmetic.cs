@@ -98,6 +98,39 @@ public class TestQueryScalarArithmetic
     }
 
     [TestMethod]
+    public void DateMemberDeterminesThePageBeforeProjection()
+    {
+        using var db = new DbContext();
+        var rows = db.Query<Interval>().AsNoTracking();
+        rows.OrderBy(x => x.Finish.Minute).ThenByDescending(x => x.Price).Skip(1).Take(2)
+            .Select(x => x.Price).ToList().ShouldBe([1f, 2f]);
+    }
+
+    [TestMethod]
+    public void DurationMemberBreaksTiesBetweenStoredSortKeys()
+    {
+        using var db = new DbContext();
+        var rows = db.Query<Interval>().AsNoTracking();
+        var page = rows.OrderBy(x => x.Start).ThenByDescending(x => x.Elapsed.TotalMinutes)
+            .ThenBy(x => x.Price).Skip(1).Take(2).ToList();
+        page.Select(x => x.Price).ShouldBe([1f, 0f]);
+        page.Select(x => x.Elapsed.TotalMinutes).ShouldBe([1d, 0d]);
+    }
+
+    [TestMethod]
+    public void ALocalEditMergesWithTheCorrectPersistedDateWindow()
+    {
+        using var db = new DbContext();
+        var rows = db.Query<Interval>();
+        var edited = rows.Single(x => x.Price == -2f);
+        var firstPage = rows.OrderBy(x => x.Finish.Minute).ThenByDescending(x => x.Price).Take(2);
+        edited.Finish = edited.Start.AddMinutes(1);
+        firstPage.ToList().Select(x => x.Price).ShouldBe([0f, 1f]);
+        edited.Finish = edited.Start;
+        firstPage.ToList().Select(x => x.Price).ShouldBe([0f, -2f]);
+    }
+
+    [TestMethod]
     public void SinglePrecisionLiteralsWorkInGettersAndFilters()
     {
         using var db = new DbContext();

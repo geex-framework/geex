@@ -2666,19 +2666,22 @@ namespace MongoDB.Entities.InnerQuery
             keys.Push(order);
             if (order.Arguments[0] is MethodCallExpression source) EmitPipelineStageForMethod(source);
 
+            // A CLR member can translate to an operator, such as $minute. Only ordinary
+            // field references can go directly into $sort and retain index eligibility.
+            var translated = keys.Select(key => (
+                Value: BuildMongoSelectExpression(GetLambda(key).Body),
+                Direction: key.Method.Name is "OrderBy" or "ThenBy" ? 1 : -1
+            )).ToArray();
+            var computed = translated.Any(key => key.Value is not BsonString { Value: ['$', not '$', ..] });
+            var wrapper = computed ? new BsonDocument("row", "$$ROOT") : null;
             var sort = new BsonDocument();
-            var computed = keys.Any(key => GetLambda(key).Body is not MemberExpression);
-            // Keep plain field sorts indexable. For expression keys, wrap the original document
-            // so no temporary name can overwrite a stored field or escape into a projection.
-            var wrapper = new BsonDocument("row", "$$ROOT");
-            foreach (var key in keys)
+            foreach (var (value, direction) in translated)
             {
-                var expression = GetLambda(key).Body;
-                var name = computed ? "key" + sort.ElementCount : GetMongoFieldName(expression, true);
-                if (computed) wrapper.Add(name, BuildMongoSelectExpression(expression));
+                var name = computed ? "key" + sort.ElementCount : value.AsString[1..];
+                wrapper?.Add(name, value);
                 if (sort.Contains(name))
                     throw new InvalidQueryException("ThenBy(Descending) can't resort on previous sort field.");
-                sort.Add(name, key.Method.Name is "OrderBy" or "ThenBy" ? 1 : -1);
+                sort.Add(name, direction);
             }
 
             if (computed) AddToPipeline("$replaceRoot", new BsonDocument("newRoot", wrapper));
