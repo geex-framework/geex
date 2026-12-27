@@ -1123,8 +1123,9 @@ public sealed partial class ApprovalFlowLifecycleTests(ExtensionTestApplicationF
         }
         if (withDraft)
         {
-            flow.ActiveNode!.FormFields = [new ApprovalFormField { Key = "reason", Name = "Reason", Required = true }];
-            flow.ActiveNode.FormValues = [new ApprovalFormValue { Key = "reason", Values = ["Draft"] }];
+            foreach (var node in flow.Nodes)
+                node.FormFields = [new ApprovalFormField { Key = "reason", Name = "Reason", Required = true }];
+            flow.ActiveNode!.FormValues = [new ApprovalFormValue { Key = "reason", Values = ["Draft"] }];
         }
         if (consulting) flow.ActiveNode!.NodeStatus |= ApprovalFlowNodeStatus.Consulting;
         await work.SaveChanges();

@@ -14,6 +14,98 @@ public sealed partial class ApprovalFlowLifecycleTests
 {
     [Theory]
     [InlineData("current")]
+    [InlineData("repeat")]
+    [InlineData("future")]
+    [InlineData("flow")]
+    [InlineData("invalid")]
+    [InlineData("stale")]
+    public async Task Saving_the_current_node_form_counts_as_review_for_withdrawal(string action)
+    {
+        var setup = await CreateFlow(withDraft: true, withEditableField: true, nodeCount: 2);
+        using var first = UserClient(setup.Approver);
+        using var second = UserClient(setup.Creator);
+        using var scope = RootService.CreateScope();
+        var db = scope.ServiceProvider.GetRequiredService<IUnitOfWork>().DbContext;
+        var nodes = db.Collection<ApprovalFlowNode>();
+        var next = (await nodes.Find(x => x.ApprovalFlowId == setup.FlowId && x.Index == 1).SingleAsync()).Id;
+        Task<JsonNode> Save(string revision, string key = "reason", HttpStatusCode status = HttpStatusCode.OK) =>
+            Execute(second, """
+                mutation($nodeId: String!, $revision: String!, $key: String!) {
+                  saveApprovalFlowNodeForm(nodeId: $nodeId, revision: $revision, values: [{key: $key, values: ["Draft B"]}]) { id }
+                }
+                """, new { nodeId = next, revision, key }, status);
+        const string withdraw = """
+            mutation($nodeId: String!, $revision: String!) {
+              withdrawApprovalFlowNode(nodeId: $nodeId, revision: $revision) { id }
+            }
+            """;
+        var initial = await ReadFlowRevision(second, setup.FlowId);
+        if (action == "future") Assert.Null((await Save(initial))["errors"]);
+        var approved = await Execute(first, ApproveNode, new
+        {
+            request = new { nodeId = setup.NodeId, revision = await ReadFlowRevision(first, setup.FlowId), message = "ok" }
+        }, HttpStatusCode.OK);
+        Assert.Null(approved["errors"]);
+        var active = await ReadFlowRevision(second, setup.FlowId);
+        var reviewed = action is "current" or "repeat";
+        if (reviewed)
+        {
+            Assert.Null((await Save(active))["errors"]);
+            if (action == "repeat") Assert.Null((await Save(await ReadFlowRevision(second, setup.FlowId)))["errors"]);
+            await Execute(first, withdraw, new { nodeId = setup.NodeId, revision = active }, HttpStatusCode.Conflict);
+        }
+        else if (action == "flow")
+        {
+            var edited = await Execute(second, """
+                mutation($id: String!, $revision: String!) {
+                  saveApprovalFlowForm(id: $id, revision: $revision, values: [{key: "amount", values: ["200"]}]) { id }
+                }
+                """, new { id = setup.FlowId, revision = active }, HttpStatusCode.OK);
+            Assert.Null(edited["errors"]);
+        }
+        else if (action == "invalid") await Save(active, "unknown", HttpStatusCode.BadRequest);
+        else if (action == "stale") await Save(initial, status: HttpStatusCode.Conflict);
+
+        var latest = await ReadFlowRevision(first, setup.FlowId);
+        if (reviewed || action == "flow") Assert.NotEqual(active, latest);
+        else Assert.Equal(active, latest);
+        var result = await Execute(first, withdraw, new { nodeId = setup.NodeId, revision = latest });
+        var flow = await db.Collection<ApprovalFlow>().Find(x => x.Id == setup.FlowId).SingleAsync();
+        var previous = await nodes.Find(x => x.Id == setup.NodeId).SingleAsync();
+        var saved = await nodes.Find(x => x.Id == next).SingleAsync();
+        var logs = await db.Collection<ApprovalFlowNodeLog>()
+            .Find(x => x.ApprovalFlowNodeId == next || x.ApprovalFlowNodeId == setup.NodeId).ToListAsync();
+        var views = logs.Count(x => x.ApprovalFlowNodeId == next && x.LogType == ApprovalFlowNodeLogType.View);
+        var edits = logs.Count(x => x.ApprovalFlowNodeId == next && x.LogType == ApprovalFlowNodeLogType.Edit);
+        var withdrawals = logs.Count(x => x.ApprovalFlowNodeId == setup.NodeId && x.LogType == ApprovalFlowNodeLogType.Withdraw);
+        var viewed = saved.NodeStatus.HasFlag(ApprovalFlowNodeStatus.Viewed);
+        await TestExtensions.WriteBusinessEvidence(nameof(Saving_the_current_node_form_counts_as_review_for_withdrawal),
+            new { action, setup.FlowId, setup.NodeId, next, initial, active, latest, flow.Revision, flow.ActiveIndex,
+                previous.ApprovalTime, viewed, views, edits, withdrawals, saved.FormValues });
+        Assert.Equal(reviewed, viewed);
+        Assert.Equal(reviewed ? 1 : 0, views);
+        Assert.Equal(action switch { "repeat" => 2, "current" or "future" or "flow" => 1, _ => 0 }, edits);
+        Assert.Equal(reviewed ? 0 : 1, withdrawals);
+        Assert.Equal(reviewed ? 1 : 0, flow.ActiveIndex);
+        Assert.Equal(reviewed, previous.NodeStatus.HasFlag(ApprovalFlowNodeStatus.Approved));
+        Assert.Equal(reviewed, previous.ApprovalTime.HasValue);
+        if (reviewed || action == "future")
+            Assert.Equal("Draft B", Assert.Single(Assert.Single(saved.FormValues).Values));
+        else Assert.Empty(saved.FormValues);
+        if (reviewed)
+        {
+            Assert.Contains("查阅", result["errors"]![0]!["message"]!.GetValue<string>());
+            Assert.Equal(latest, flow.Revision);
+        }
+        else
+        {
+            Assert.Null(result["errors"]);
+            Assert.NotEqual(latest, flow.Revision);
+        }
+    }
+
+    [Theory]
+    [InlineData("current")]
     [InlineData("history")]
     [InlineData("legacy")]
     [InlineData("logs")]

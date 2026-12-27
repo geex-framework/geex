@@ -277,6 +277,7 @@ public partial class ApprovalFlowNode : Entity<ApprovalFlowNode>, IRevisioned
         ApprovalFlow.Value.RequireRevision(revision);
         if (!CanEditForm) throw new UserFriendlyException("仅节点审批人可在节点办理结束前修改表单.");
         ApplyForm(values, requireComplete: false);
+        MarkAsViewed();
         // 即使表单值相同, 新增的办理日志也需要校验节点和流程版本.
         this.MarkRevisionChanged();
         ApprovalFlow.Value.MarkRevisionChanged();
