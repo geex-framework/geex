@@ -50,7 +50,7 @@ export type userPermissionDetailsVariables = Types.Exact<{
 }>;
 
 
-export type userPermissionDetailsResult = { __typename?: 'Query', userPermissionDetails: Array<{ __typename?: 'UserPermissionDetail', permission: string, granted: boolean, direct: boolean, superAdmin: boolean, roles: Array<{ __typename?: 'PermissionRole', id: string, name: string }> }> };
+export type userPermissionDetailsResult = { __typename?: 'Query', userPermissionDetails: { __typename?: 'UserPermissionReview', permissionRevision: string, items: Array<{ __typename?: 'UserPermissionDetail', permission: string, granted: boolean, direct: boolean, superAdmin: boolean, roles: Array<{ __typename?: 'PermissionRole', id: string, name: string }> }> } };
 
 export type roleAssignablePermissionsVariables = Types.Exact<{
   roleId?: Types.InputMaybe<Types.Scalars['String']['input']>;
@@ -209,13 +209,16 @@ export const copyRole = gql`
 export const userPermissionDetails = gql`
     query userPermissionDetails($userId: String!) {
   userPermissionDetails(userId: $userId) {
-    permission
-    granted
-    direct
-    superAdmin
-    roles {
-      id
-      name
+    permissionRevision
+    items {
+      permission
+      granted
+      direct
+      superAdmin
+      roles {
+        id
+        name
+      }
     }
   }
 }

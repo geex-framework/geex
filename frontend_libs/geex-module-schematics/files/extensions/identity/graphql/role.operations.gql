@@ -46,13 +46,16 @@ mutation copyRole($request: CopyRoleRequest!) {
 
 query userPermissionDetails($userId: String!) {
   userPermissionDetails(userId: $userId) {
-    permission
-    granted
-    direct
-    superAdmin
-    roles {
-      id
-      name
+    permissionRevision
+    items {
+      permission
+      granted
+      direct
+      superAdmin
+      roles {
+        id
+        name
+      }
     }
   }
 }

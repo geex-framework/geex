@@ -220,7 +220,7 @@ export class RoleEditComponent extends RoutedEditComponent<RoleEditComponentPara
       const updated = await this.mutation.run(updateRole, { request }, data =>
         data.updateRole?.id === id && data.updateRole.name === name);
       if (!updated) return this.refreshConflict(form);
-    } else if (permissionsChanged) {
+    } else if (permissionsChanged && permissionRevision) {
       if (!await this.mutation.run(authorize, {
         request: { authorizeTargetType: AuthorizeTargetType.Role, target: id, allowedPermissions: permissions, permissionRevision },
       }, data => data.authorize === true)) return this.refreshConflict(form);

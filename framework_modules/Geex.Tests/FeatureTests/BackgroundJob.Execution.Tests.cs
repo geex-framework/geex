@@ -12,6 +12,7 @@ using Geex.Extensions.Messaging.Core.Entities;
 using Geex.Extensions.Messaging.Requests;
 using Geex.Extensions.Payments;
 using Geex.Extensions.Payments.Core.Entities;
+using Geex.Extensions.Payments.Core.Handlers;
 using Geex.Extensions.Payments.Core.Providers;
 using Geex.Extensions.Payments.Requests;
 using Geex.MultiTenant;
@@ -494,21 +495,19 @@ public class BackgroundJobExecutionTests(TestApplicationFactory factory) : Tests
         var result = await provider.CreatePaymentAsync(payment, payment.Channel, new PaymentCreateContext());
         result.OutTradeNo.ShouldBe(sn);
         result.PrepayId.ShouldNotBeNullOrWhiteSpace();
+        result.Callback.ShouldBeNull();
     }
 
     [Fact]
     public async Task VirtualCallbackUsesSeconds()
     {
         var work = ScopedService.GetRequiredService<IUnitOfWork>();
-        var sn = ObjectId.GenerateNewId().ToString();
         var options = new PaymentsModuleOptions { UseVirtualTransaction = true, VirtualTransactionCallbackDelaySeconds = 1 };
-        var request = new CreatePaymentRequest { RequestNo = sn, Amount = 1m, Subject = "Delay", BusinessOrderId = sn };
-        var payment = new Payment(request, sn, options, work);
+        var request = new CreatePaymentRequest { RequestNo = ObjectId.GenerateNewId().ToString(), Amount = 1m, Subject = "Delay" };
         var provider = new VirtualTransactionPaymentProvider(work, options);
-        var prepay = await provider.CreatePaymentAsync(payment, payment.Channel, new PaymentCreateContext());
-        payment.MarkPaying(prepay.PrepayId, prepay.TradeNo);
+        var handler = ActivatorUtilities.CreateInstance<PaymentHandler>(ScopedService, (IEnumerable<IPaymentProvider>)[provider], options);
         var elapsed = Stopwatch.StartNew();
-        await work.SaveChanges();
+        var sn = (await handler.Handle(request, default)).Payment.ClientSn;
 
         using var timeout = new CancellationTokenSource(Timeout);
         while (true)

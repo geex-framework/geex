@@ -52,7 +52,12 @@ export async function verify({ endpoint, authorization, loginReviewer, record, w
   const request = { supplierId: supplier.id, lines: [line, line], reference: tag, note: "原备注" };
   const unauthorized = await authenticate();
   await mutate(unauthorized, "createPurchaseOrder", request, "id", "forbidden");
-  assert.equal(await mutate(admin, "authorize", { authorizeTargetType: "User", target: reviewer.id, allowedPermissions: permissions }, ""), true);
+  const { permissionRevision } = await admin("userPermissionDetails",
+    "query userPermissionDetails($userId: String!) { userPermissionDetails(userId: $userId) { permissionRevision } }",
+    { userId: reviewer.id });
+  assert.equal(await mutate(admin, "authorize", {
+    authorizeTargetType: "User", target: reviewer.id, permissionRevision, allowedPermissions: permissions,
+  }, ""), true);
   const other = await authenticate();
   const invalid = [
     [{ supplierId: "" }, /SupplierId/],

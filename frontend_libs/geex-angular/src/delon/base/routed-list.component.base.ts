@@ -107,11 +107,9 @@ export abstract class RoutedListComponent<
         }
       }
     }
-    const targets = selected.flatMap(row => row.id && "revision" in row && typeof row.revision === "string"
-      ? [{ id: row.id, revision: row.revision }] : []);
-    if (this.selection.isRejected(targets)) return;
+    if (this.selection.isRejected(selected)) return;
     if (selected.some(row => !GeexListSelection.matches(row, seen.get(row.id)))) {
-      this.selection.reject(targets);
+      this.selection.reject(selected);
       await this.rejectPage(rows);
       return;
     }
@@ -334,7 +332,11 @@ export abstract class RoutedListComponent<
       rejected = !saved && this.mutation.conflicted;
       return saved;
     };
-    const saved = options.title ? await this.mutation.confirmAction(options.title, submit) : await submit();
+    let title = options.title;
+    if (title && (targets.length > 1 || !page.some(row => row.id === targets[0].id))) {
+      title += " (" + this.selection.summary(this.I18N.Geex, targets) + ")";
+    }
+    const saved = title ? await this.mutation.confirmAction(title, submit) : await submit();
     if (rejected) {
       this.selection.reject(targets);
       return this.rejectPage(page);

@@ -969,6 +969,10 @@ declare function requireListPage<T extends GeexListPage<unknown>>(page: T | null
     totalCount: number;
 };
 
+type ListRow = {
+    id?: string;
+    revision?: unknown;
+};
 /** One selection per applied query. ST only reports the checked rows on the displayed page. */
 declare class GeexListSelection<T extends {
     id?: string;
@@ -988,20 +992,16 @@ declare class GeexListSelection<T extends {
     /** Compare server fields only. ST may add local checkbox state to a displayed row. */
     static matches(row: object, latest: object | undefined): boolean;
     /** Rejected versions follow the selection across page and sort changes. */
-    reject(targets: readonly {
-        id: string;
-        revision: string;
-    }[]): void;
-    isRejected(targets: readonly {
-        id: string;
-        revision: string;
-    }[]): boolean;
+    reject(rows: readonly ListRow[]): void;
+    isRejected(rows: readonly ListRow[]): boolean;
     private revision;
     constructor(loadPage?: ((pi: number, ps: number) => Promise<GeexListPage<T>>) | undefined, key?: (row: T) => unknown, onChanged?: (() => Promise<unknown>) | undefined);
     summary(labels: {
         selection: string;
         crossSelection: string;
-    }): string;
+    }, targets?: readonly {
+        id: string;
+    }[]): string;
     apply(params: object): void;
     show(page: T[]): void;
     /** A refresh can replace a row on another page without changing totalCount. */

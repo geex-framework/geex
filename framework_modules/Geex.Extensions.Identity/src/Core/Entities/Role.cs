@@ -86,7 +86,7 @@ namespace Geex.Extensions.Identity.Core.Entities
         private void SetLifecyclePermissions(List<AppPermission> permissions) =>
             SetPermissions(permissions, Uow.GetEnforcer().ReadRoleGrants(Id).Revision);
 
-        private void SetPermissions(List<AppPermission> permissions, string? revision) => Uow.GetEnforcer().SetPermissions(new AuthorizeRequest
+        private void SetPermissions(List<AppPermission> permissions, string revision) => Uow.GetEnforcer().SetPermissions(new AuthorizeRequest
         {
             AuthorizeTargetType = AuthorizeTargetType.Role, Target = Id, AllowedPermissions = permissions, PermissionRevision = revision
         });
@@ -146,7 +146,9 @@ namespace Geex.Extensions.Identity.Core.Entities
                 throw new BusinessException(GeexExceptionType.ValidationFailed, message: "角色状态不能为空.");
 
             ValidatePermissions(request.AllowedPermissions);
-            if (request.AllowedPermissions.HasValue) SetPermissions(request.AllowedPermissions.Value!, request.PermissionRevision);
+            if (request.AllowedPermissions.HasValue)
+                SetPermissions(request.AllowedPermissions.Value!, request.PermissionRevision ??
+                    throw new BusinessException(GeexExceptionType.ValidationFailed, message: "请先预览角色授权变更."));
             if (request.Name.HasValue) Name = request.Name.Value!;
             if (request.Code.HasValue) Code = request.Code.Value!;
             if (request.Description.HasValue) Description = request.Description.Value;

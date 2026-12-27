@@ -32,12 +32,14 @@ When the result is `Failed`, keep the form and the original request number visib
 
 ## 退款并发与回读
 
-先用 `loadPayment(clientSn)` 读取支付单, 核实流水/可退余额. `CreatePaymentRefundInput` 和后端 `CreatePaymentRefundRequest` 必须传回同次读取的 `revision`. 例如 `geex.payments.createPaymentRefund({ clientSn: payment.clientSn, revision: payment.revision, refundRequestNo, amount })`. 旧支付单尚未建版时查询返回空串, 按原值回传. 更换流水后重新核对. 收钱吧退款查单确认成功或失败均需匹配本次金额和原交易, 缺少凭据时保留在途占额. 首次提交收到明确拒绝时仍按失败结算.
+先用 `loadPayment(clientSn)` 读取支付单, 核实流水/可退余额. `CreatePaymentRefundInput` 和后端 `CreatePaymentRefundRequest` 必须传回同次读取的 `revision`. 例如 `geex.payments.createPaymentRefund({ clientSn: payment.clientSn, revision: payment.revision, refundRequestNo, amount })`. 旧支付单尚未建版时查询返回空串, 按原值回传. 更换流水后重新核对. 收钱吧退款查单确认成功或失败均需匹配本次金额和原交易, 缺少凭据时保留在途占额. 当首次提交收到明确拒绝且未附交易数据时, 服务端应按失败结算. 若回执中的本次退款金额 `settlement_amount` 与申请不符, 则服务端应保留占额. 经办人可按原号查单核实.
 
 不同退款请求号代表独立申请. 如果申请占额时支付单版本已变化, 或其他退款占用的额度导致余额不足, 则服务端在调用渠道前返回 HTTP 409. 即使余额能覆盖两笔申请, 旧版本的申请也需重新核对. 选择"刷新数据"后, 管理端调用 `geex.payments.loadPayment(clientSn)` 获取 `remainingRefundableAmount`. 当回读成功时, 页面保留支付流水号并清空退款金额. 暂不刷新或回读失败时保留原输入.
 
 同租户同号同参数的申请沿用原退款单. 当渠道结果未知时, 使用原号核实状态. 查单和通知并发时只结算一次. 若外层工作单元已经修改支付单, 则应先提交该事务再用未消费的请求号申请退款.
 
 ## 开发期检查
+
+启用虚拟渠道的 `VirtualTransactionSimulateCallbacks` 和后台任务后, 通过支付模块的创建和退款入口发起交易. 当预支付或退款结果独立提交时, 保存该结果的工作单元应按 `VirtualTransactionCallbackDelaySeconds` 调度模拟回执. 外层请求后续失败不会取消已调度的任务. 单独调用渠道适配器只生成渠道结果.
 
 当 `createPaymentRefund` 返回后, 通过 `paymentRefund` 回读退款状态. 若渠道回执尚未到达, 分开核对本地保存与 `syncPaymentRefund` 的结果. [模块契约和诊断](https://docs.geexcode.com/docs/main/advanced/extensions/payments) / [项目检查](https://docs.geexcode.com/docs/main/getting-started/environment-setup#geex-cli).

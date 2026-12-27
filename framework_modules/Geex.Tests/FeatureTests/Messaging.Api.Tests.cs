@@ -2,6 +2,7 @@ using Geex.Extensions.Identity.Core.Entities;
 using System.Text.Json.Nodes;
 using Geex.Extensions.Identity.Requests;
 using Geex.Extensions.Authentication;
+using Geex.Extensions.Authorization;
 using Geex.Extensions.Authorization.Gql.Types;
 using Geex.Extensions.Authorization.Requests;
 using Geex.Extensions.Messaging.Gql;
@@ -446,6 +447,7 @@ public class MessagingApiTests : TestsBase
         {
             AuthorizeTargetType = AuthorizeTargetType.User,
             Target = manager.Id,
+            PermissionRevision = work.GetEnforcer().ReadUserGrants(manager.Id).Revision,
             AllowedPermissions = [MessagingPermission.Manage]
         });
         await work.SaveChanges();
@@ -484,7 +486,8 @@ public class MessagingApiTests : TestsBase
         using var admin = SuperAdminClient;
         await admin.PostGqlRequest(
             "mutation($request: AuthorizeRequest!) { authorize(request: $request) }",
-            new { request = new { target = manager.Id, authorizeTargetType = "User", allowedPermissions = new[] { "messaging_admin_manageMessages" } } });
+            new { request = new { target = manager.Id, authorizeTargetType = "User",
+                permissionRevision = await admin.ReadUserGrantRevision(manager.Id), allowedPermissions = new[] { "messaging_admin_manageMessages" } } });
         (await Count(local.Id)).ShouldBe(1);
         (await Count(foreign.Id)).ShouldBe(0);
         await client.PostGqlRequest(edit, new { id = local.Id, revision = local.Revision });

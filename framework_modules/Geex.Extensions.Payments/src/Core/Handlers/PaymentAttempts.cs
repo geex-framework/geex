@@ -106,6 +106,7 @@ internal sealed class PaymentAttempts(IUnitOfWork caller)
             payment.MarkPaying(result.PrepayId, result.TradeNo, result.CodeUrl);
             if (result.ConfirmedStatus is { } status)
                 payment.ApplyProviderStatus(status, result.TradeNo, result.TradeNo);
+            result.Callback?.Register(work);
             return payment;
         }, token);
 
@@ -175,6 +176,7 @@ internal sealed class PaymentAttempts(IUnitOfWork caller)
             var payment = work.Query<Payment>().Single(x => x.Id == refund.PaymentId);
             if (result.ConfirmedNotDelivered) return refund;
             await ApplyRefund(work, payment, refund, result.Status, result.RefundTradeNo, result.TradeNo, token);
+            result.Callback?.Register(work);
             return refund;
         }, token);
 

@@ -21,6 +21,53 @@ namespace Geex.Tests.FeatureTests;
 public partial class PaymentsLifecycleTests
 {
     [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task VirtualPrepayCallbackFollowsCommittedAttempt(bool failNextField)
+    {
+        using var client = SuperAdminClient;
+        var options = ScopedService.GetRequiredService<PaymentsModuleOptions>();
+        var previous = options.VirtualTransactionSimulateCallbacks;
+        var number = NextNo();
+        var next = failNextField ? """invalid: createPayment(request: {requestNo:"invalid", amount:0, subject:"Invalid"}) { payment { id } }""" : "";
+        try
+        {
+            options.VirtualTransactionSimulateCallbacks = true;
+            var (result, _) = await client.PostGqlRequest($$"""
+                mutation {
+                  createPayment(request: {requestNo:"{{number}}", amount:10, subject:"Virtual sale"}) { payment { id } }
+                  {{next}}
+                }
+                """, ignoreError: failNextField);
+            if (failNextField)
+            {
+                var error = Assert.Single(result["errors"]!.AsArray())!;
+                error["path"]![0]!.GetValue<string>().ShouldBe("invalid");
+                error["extensions"]!["code"]!.GetValue<string>().ShouldBe("VALIDATION_ERROR");
+            }
+            else result["data"]!["createPayment"]!["payment"]!["id"].ShouldNotBeNull();
+        }
+        finally
+        {
+            options.VirtualTransactionSimulateCallbacks = previous;
+        }
+
+        using var scope = ScopedService.CreateScope();
+        var reader = scope.ServiceProvider.GetRequiredService<IUnitOfWork>();
+        var saved = reader.Query<Payment>().Single(p => p.RequestNo == number);
+        saved.PrepayId.ShouldBe($"virtual-prepay-{saved.ClientSn}");
+        var timer = System.Diagnostics.Stopwatch.StartNew();
+        var current = await Read(saved.ClientSn);
+        while (current.Status == PaymentStatusEnum.Paying && timer.Elapsed < TimeSpan.FromSeconds(8))
+        {
+            await Task.Delay(100);
+            current = await Read(saved.ClientSn);
+        }
+        current.Status.ShouldBe(PaymentStatusEnum.Succeeded);
+        current.TransactionId.ShouldBe(saved.PrepayId);
+    }
+
+    [Theory]
     [InlineData("0.005")]
     [InlineData("100000000")]
     [InlineData("79228162514264337593543950335")]
@@ -321,6 +368,37 @@ public partial class PaymentsLifecycleTests
         };
         return new LocalReply(JsonSerializer.Serialize(response,
             new JsonSerializerOptions { DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull }));
+    }
+
+    [Theory]
+    [InlineData("REFUND_FAIL")]
+    [InlineData("FAIL")]
+    public async Task InitialShouqianbaRejectionWithContradictoryAmountKeepsReservation(string code)
+    {
+        var tenant = NextNo();
+        var clientSn = NextNo();
+        using var scope = ScopedService.CreateScope();
+        using var context = scope.ServiceProvider.GetRequiredService<ICurrentTenant>().Change(tenant);
+        var initial = JsonSerializer.Serialize(new
+        {
+            result_code = code,
+            data = new { client_sn = clientSn, terminal_sn = "local", total_amount = "1000", trade_no = "trade", settlement_amount = "701" }
+        });
+        var refund = await SubmitShouqianbaRefund(scope, tenant, clientSn, initial);
+        var stored = await Read(clientSn, tenant);
+        stored.ReservedRefundAmount.ShouldBe(7m);
+        stored.RefundedAmount.ShouldBe(0m);
+        stored.RemainingRefundableAmount.ShouldBe(3m);
+        refund.Status.ShouldBe(PaymentRefundStatusEnum.Processing);
+
+        using var lookup = new HttpClient(RefundReply(clientSn, "SUCCESS", "700", "300"));
+        var settled = await ShouqianbaHandler(scope, lookup).Handle(new SyncPaymentRefundRequest(refund.RefundRequestNo), default);
+        settled.Status.ShouldBe(PaymentRefundStatusEnum.Succeeded);
+        await scope.ServiceProvider.GetRequiredService<IUnitOfWork>().SaveChanges();
+        var verified = await Read(clientSn, tenant);
+        verified.ReservedRefundAmount.ShouldBe(0m);
+        verified.RefundedAmount.ShouldBe(7m);
+        verified.RemainingRefundableAmount.ShouldBe(3m);
     }
 
     [Fact]

@@ -30,10 +30,10 @@ public class VirtualTransactionPaymentProvider : IPaymentProvider
             PrepayId = prepayId,
             TradeNo = prepayId,
             CodeUrl = channel == PaymentChannelEnum.Precreate ? $"virtual://pay/{payment.ClientSn}" : null,
+            Callback = SimulateCallbacks
+                ? new(new VirtualPaymentCallbackTask(new(payment.ClientSn, prepayId, payment.TenantCode)), CallbackDelay)
+                : null,
         };
-
-        if (SimulateCallbacks)
-            SchedulePaymentCallback(payment.ClientSn, prepayId, payment.TenantCode);
         return Task.FromResult(result);
     }
 
@@ -56,14 +56,16 @@ public class VirtualTransactionPaymentProvider : IPaymentProvider
 
     public Task<PaymentRefundResult> RefundAsync(IPayment payment, IPaymentRefund refund, CancellationToken cancellationToken = default)
     {
+        var tradeNo = $"virtual-refund-{refund.RefundRequestNo}";
         var result = new PaymentRefundResult
         {
             Status = PaymentRefundStatusEnum.Succeeded,
-            RefundTradeNo = $"virtual-refund-{refund.RefundRequestNo}",
+            RefundTradeNo = tradeNo,
             TradeNo = payment.TradeNo,
+            Callback = SimulateCallbacks
+                ? new(new VirtualRefundCallbackTask(new(refund.RefundRequestNo, tradeNo, refund.ClientSn, refund.TenantCode)), CallbackDelay)
+                : null,
         };
-        if (SimulateCallbacks)
-            ScheduleRefundCallback(refund, result.RefundTradeNo);
         return Task.FromResult(result);
     }
 
@@ -116,16 +118,6 @@ public class VirtualTransactionPaymentProvider : IPaymentProvider
         && _uow.ServiceProvider.GetService<BackgroundJobModuleOptions>() is not { Enabled: false };
 
     private TimeSpan CallbackDelay => TimeSpan.FromSeconds(Math.Max(0, _options.VirtualTransactionCallbackDelaySeconds));
-
-    private void SchedulePaymentCallback(string clientSn, string transactionId, string tenantCode)
-    {
-        _uow.ScheduleFireAndForgetTask(new VirtualPaymentCallbackTask(new VirtualPaymentCallbackParam(clientSn, transactionId, tenantCode)), afterSaveChange: true, delay: CallbackDelay);
-    }
-
-    private void ScheduleRefundCallback(IPaymentRefund refund, string? refundTradeNo)
-    {
-        _uow.ScheduleFireAndForgetTask(new VirtualRefundCallbackTask(new VirtualRefundCallbackParam(refund.RefundRequestNo, refundTradeNo, refund.ClientSn, refund.TenantCode)), afterSaveChange: true, delay: CallbackDelay);
-    }
 
     private sealed class VirtualCallbackPayload
     {

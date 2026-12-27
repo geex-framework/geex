@@ -1,5 +1,6 @@
 using Geex.Extensions.Authentication;
 using Geex.Extensions.Authentication.Core.Utils;
+using Geex.Extensions.Authorization;
 using Geex.Extensions.Authorization.Gql.Types;
 using Geex.Extensions.Authorization.Requests;
 using Geex.Extensions.Identity;
@@ -32,7 +33,8 @@ namespace Geex.Tests
             var work = scope.ServiceProvider.GetRequiredService<IUnitOfWork>();
             await work.Request(new AuthorizeRequest
             {
-                Target = userId, AuthorizeTargetType = AuthorizeTargetType.User, AllowedPermissions = [.. permissions]
+                Target = userId, AuthorizeTargetType = AuthorizeTargetType.User, AllowedPermissions = [.. permissions],
+                PermissionRevision = work.GetEnforcer().ReadUserGrants(userId).Revision
             });
             await work.SaveChanges();
         }

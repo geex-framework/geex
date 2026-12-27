@@ -216,6 +216,70 @@ it("captures each reviewed target before confirmation and prevents retrying a re
   assert.equal(list.data()[0].revision, "b");
 });
 
+it("confirms the distinct reviewed targets across pages in the current language", async () => {
+  const list = page("list");
+  const a = { id: "a", revision: "1" }, b = { id: "b", revision: "2" }, c = { id: "c", revision: "3" };
+  list.params = signal({ pi: 2, ps: 2 });
+  await list.setPage(list.params(), { items: [c], totalCount: 3 });
+  list.selection.check([a, b], [a, b]);
+  list.onAllChecked(true);
+  const titles = [], writes = [];
+  list.mutation = {
+    pending: () => false,
+    confirmAction: async (title, submit) => { titles.push(title); return submit(); },
+  };
+  const remove = (rows, title) => list.reviewedOperation(rows, async targets => {
+    writes.push(structuredClone(targets));
+    return false;
+  }, { title });
+  await remove(list.selectedData(), "删除?");
+  list.I18N = geexI18nPacks["en-us"];
+  await remove([a, { ...a }, c], "Delete?");
+  await remove([b], "Delete?");
+  await remove([c], "Delete C?");
+  assert.deepEqual(titles, [
+    "删除? (已跨页选择 3 项)", "Delete? (2 selected across pages)", "Delete? (1 selected across pages)", "Delete C?",
+  ]);
+  assert.deepEqual(writes, [[a, b, c], [a, c], [b], [c]]);
+});
+
+it("keeps a version rejected by select all blocked after paging and sorting until refresh", async () => {
+  const list = page("list");
+  const rows = ["a", "b", "c"].map(id => ({ id, revision: "seen" }));
+  list.params = signal({});
+  list.loadPage = async ({ pi, sort }) => ({
+    items: [sort ? rows[rows.length - pi] : rows[pi - 1]], totalCount: rows.length,
+  });
+  const show = async (pi, sort) => {
+    list.params.set({ pi, ps: 1, sort });
+    await list.onRouted(list.params());
+  };
+  let prompts = 0, refresh = false;
+  list.mutation = { pending: () => false, confirmRefresh: async () => { prompts++; return refresh; } };
+  await show(1);
+  list.onAllChecked(true);
+  await show(2);
+  rows[0] = { id: "a", revision: "changed" };
+  await list.selection.selectAll(list.data(), list.total(), 1);
+  assert.equal(prompts, 1);
+  const submit = () => list.reviewedOperation(list.selectedData(), () => assert.fail("Submitted the rejected version"));
+  await show(3);
+  assert.equal(list.selectedData()[0].revision, "seen");
+  await submit();
+  assert.equal(prompts, 2);
+  await show(1, [{ id: "descend" }]);
+  assert.equal(list.selectedData()[0].revision, "seen");
+  refresh = true;
+  await submit();
+  assert.equal(prompts, 3);
+  assert.equal(list.selectedData().length, 0);
+  await show(1);
+  list.onAllChecked(true);
+  let submitted;
+  await list.reviewedOperation(list.selectedData(), async targets => { submitted = structuredClone(targets); return false; });
+  assert.deepEqual(submitted, [rows[0]]);
+});
+
 it("retains the edit draft after a missing or mismatched detail and reads again without a write", async () => {
   const edit = page("edit");
   const detail = edit.entity = { id: "1", revision: "seen" };

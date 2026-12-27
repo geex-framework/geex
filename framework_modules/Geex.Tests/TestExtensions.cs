@@ -13,6 +13,20 @@ namespace Geex.Tests
             return data["data"]!["defaultRoleRevision"]!.GetValue<string>();
         }
 
+        public static async Task<string> ReadUserGrantRevision(this HttpClient client, string userId)
+        {
+            var (data, _) = await client.PostGqlRequest(
+                "query($userId: String!) { userPermissionDetails(userId: $userId) { permissionRevision } }", new { userId });
+            return data["data"]!["userPermissionDetails"]!["permissionRevision"]!.GetValue<string>();
+        }
+
+        public static async Task<string> ReadRoleGrantRevision(this HttpClient client, string roleId)
+        {
+            var (data, _) = await client.PostGqlRequest(
+                "query($roleId: String!) { rolePermissionPreview(roleId: $roleId, allowedPermissions: []) { permissionRevision } }", new { roleId });
+            return data["data"]!["rolePermissionPreview"]!["permissionRevision"]!.GetValue<string>();
+        }
+
         public static async Task<string> ReadIdentityRevision(this HttpClient client, string collection, string id)
         {
             if (collection is not ("users" or "roles" or "orgs"))

@@ -98,15 +98,23 @@ internal sealed class RbacEnforcer : IRbacEnforcer
             ?? throw InvalidTarget();
     }
 
+    private IAuthUser RequireUser(string id)
+    {
+        PermissionSubject.Require(id);
+        if (id == GeexConstants.SuperAdminId && _uow.GetCurrentUser()?.IsSuperAdmin != true)
+            throw InvalidTarget();
+        return _uow.Query<IAuthUser>().SingleOrDefault(x => x.Id == id) ?? throw InvalidTarget();
+    }
+
     private static BusinessException InvalidTarget() =>
         new(GeexExceptionType.ValidationFailed, message: "授权对象不存在或不可访问.");
 
-    private IReadOnlyList<CasbinRule> DirectRules(string roleId)
+    private IReadOnlyList<CasbinRule> DirectRules(string subject)
     {
-        PermissionSubject.Require(roleId);
-        if (_pending.TryGetValue(("p", roleId), out var rules)) return rules;
+        PermissionSubject.Require(subject);
+        if (_pending.TryGetValue(("p", subject), out var rules)) return rules;
         var db = _uow.DbContext;
-        return db.Collection<CasbinRule>().Find(db.Session, x => x.PType == "p" && x.V0 == roleId).ToList();
+        return db.Collection<CasbinRule>().Find(db.Session, x => x.PType == "p" && x.V0 == subject).ToList();
     }
 
     private static List<string> Expand(IEnumerable<CasbinRule> rules, PermissionScope scope) =>
@@ -115,19 +123,19 @@ internal sealed class RbacEnforcer : IRbacEnforcer
     public List<string> GetRolePermissions(IAuthRole role) =>
         Expand(DirectRules(role.Id), PermissionScope.ForTenant(_uow, role.TenantCode));
 
-    public RoleGrantSnapshot ReadRoleGrants(string roleId)
-    {
-        var role = RequireRole(roleId);
-        return ReadGrants(role, PermissionScope.ForTenant(_uow, role.TenantCode));
-    }
+    public DirectGrantSnapshot ReadRoleGrants(string roleId) => ReadGrants(RequireRole(roleId));
+    public DirectGrantSnapshot ReadUserGrants(string userId) => ReadGrants(RequireUser(userId));
 
-    private RoleGrantSnapshot ReadGrants(IAuthRole role, PermissionScope scope)
+    private DirectGrantSnapshot ReadGrants<T>(T target, PermissionScope? scope = null)
+        where T : ITenantFilteredEntity, IRevisioned
     {
-        var before = Expand(DirectRules(role.Id), scope).Order(StringComparer.Ordinal).ToArray();
+        scope ??= PermissionScope.ForTenant(_uow, target.TenantCode);
+        var before = Expand(DirectRules(target.Id), scope).Order(StringComparer.Ordinal).ToArray();
         // Include the effective ceiling, not the tenant revision changed by unrelated grants.
         var basis = JsonSerializer.SerializeToUtf8Bytes(new
         {
-            role.Id, role.Revision, role.TenantCode, Tenant = scope.Tenant?.Id,
+            Subject = target is IAuthRole ? AuthorizeTargetType.Role.Value : AuthorizeTargetType.User.Value,
+            target.Id, target.Revision, target.TenantCode, Tenant = scope.Tenant?.Id,
             Available = scope.Available.Order(StringComparer.Ordinal), Before = before
         });
         return new(before, Convert.ToHexString(SHA256.HashData(basis)));
@@ -149,31 +157,27 @@ internal sealed class RbacEnforcer : IRbacEnforcer
 
     public void SetPermissions(AuthorizeRequest request)
     {
-        var subject = request.Target;
         if (request.AuthorizeTargetType == AuthorizeTargetType.Role)
-        {
-            var role = RequireRole(subject);
-            if (string.IsNullOrEmpty(request.PermissionRevision))
-                throw new BusinessException(GeexExceptionType.ValidationFailed, message: "请先预览角色授权变更.");
-            var scope = PermissionScope.ForTenant(_uow, role.TenantCode);
-            if (request.PermissionRevision != ReadGrants(role, scope).Revision)
-                throw new WriteConflictException(WriteConflictReason.RevisionChanged, "角色或可分配权限已变化, 请刷新后重新预览.", "allowedPermissions");
-            SetPermissions(role, request.AllowedPermissions, scope);
-        }
-        else if (request.AuthorizeTargetType == AuthorizeTargetType.User &&
-                 (subject != GeexConstants.SuperAdminId || _uow.GetCurrentUser()?.IsSuperAdmin == true))
-        {
-            PermissionSubject.Require(subject);
-            var user = _uow.Query<IAuthUser>().SingleOrDefault(x => x.Id == subject) ?? throw InvalidTarget();
-            SetPermissions(user, request.AllowedPermissions);
-        }
+            SetReviewedPermissions(RequireRole(request.Target), request);
+        else if (request.AuthorizeTargetType == AuthorizeTargetType.User)
+            SetReviewedPermissions(RequireUser(request.Target), request);
         else throw InvalidTarget();
     }
 
-    private void SetPermissions<T>(T target, IEnumerable<AppPermission> grants, PermissionScope? scope = null)
+    private void SetReviewedPermissions<T>(T target, AuthorizeRequest request)
         where T : ITenantFilteredEntity, IRevisioned
     {
-        scope ??= PermissionScope.ForTenant(_uow, target.TenantCode);
+        if (string.IsNullOrWhiteSpace(request.PermissionRevision))
+            throw new BusinessException(GeexExceptionType.ValidationFailed, message: "请先核对授权.");
+        var scope = PermissionScope.ForTenant(_uow, target.TenantCode);
+        if (request.PermissionRevision != ReadGrants(target, scope).Revision)
+            throw new WriteConflictException(WriteConflictReason.RevisionChanged, "授权对象或可分配权限已变化, 请刷新后重新核对.", "allowedPermissions");
+        SetPermissions(target, request.AllowedPermissions, scope);
+    }
+
+    private void SetPermissions<T>(T target, IEnumerable<AppPermission> grants, PermissionScope scope)
+        where T : ITenantFilteredEntity, IRevisioned
+    {
         var permissions = grants.DistinctBy(x => x.Value).ToArray();
         scope.Require(permissions.Select(x => x.Value));
         scope.TrackWrite();

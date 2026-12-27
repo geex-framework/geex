@@ -1578,6 +1578,39 @@ function checkPasswordCaptcha(root, host, link = false) {
 checkPasswordCaptcha(path.join(templates, "authentication"), "Schematics");
 checkPasswordCaptcha(path.join(templates, "authentication"), "Schematics", true);
 
+function checkReviewedDeletes(host, root, platform = false) {
+  const { map } = createRequire(path.join(libs, "geex-angular/package.json"))("rxjs");
+  const lists = [
+    ["UserListPage", platform ? "identity/user/pages/user-list.page.ts" : "identity/pages/user/list.page.ts"],
+    ["RoleListComponent", platform ? "identity/role/pages/role-list.page.ts" : "identity/pages/role/list.page.ts"],
+  ];
+  if (!platform) lists.push(["ApprovalFlowTemplateListPage", "approval-flows/pages/list/list.page.ts"]);
+  for (const [name, file] of lists) {
+    test(host + " " + name + " confirms a cross-page delete once and preserves selection on cancel", async () => {
+      const fixture = editorFixture();
+      const Page = loadEditor(path.join(root, file), {
+        ...fixture, map, RoutedListComponent: class extends listBase(fixture) { fb = new fixture.FormBuilder(); },
+        viewChild: Object.assign(() => () => undefined, { required: () => () => ({}) }),
+      })[name];
+      const list = new Page();
+      const labels = { confirmBatchDelete: "Delete selected?" };
+      list.I18N = { Identity: { user: labels, role: labels }, ApprovalFlows: labels, Geex: geexI18nPacks["en-us"].Geex };
+      list.loading = fixture.signal(false);
+      const titles = [];
+      list.mutation = { pending: () => false, confirmAction: async title => { titles.push(title); return false; } };
+      for (const id of ["first", "second"]) {
+        list.data.set([{ id, revision: "seen" }]);
+        list.onAllChecked(true);
+      }
+      assert.equal(await list.batchDelete(), false);
+      assert.deepEqual(titles, ["Delete selected? (2 selected across pages)"]);
+      assert.deepEqual(Array.from(list.selectedData(), row => row.id), ["first", "second"]);
+    });
+  }
+}
+
+checkReviewedDeletes("Schematics", templates);
+
 for (const host of ["TEMPLATE", "PLATFORM"]) {
   const root = process.env["GEEX_" + host + "_ROOT"];
   const schemaFile = process.env["GEEX_" + host + "_SCHEMA"];
@@ -1585,6 +1618,7 @@ for (const host of ["TEMPLATE", "PLATFORM"]) {
   assert.ok(root && schemaFile, "Set both root and schema for " + host);
   const admin = path.join(root, "client/admin/ClientApp");
   const app = path.join(admin, "src/app");
+  checkReviewedDeletes(host, path.join(app, host === "TEMPLATE" ? "modules" : "features"), host === "PLATFORM");
   checkPasswordCaptcha(path.join(app, host === "TEMPLATE" ? "modules/authentication" : "features/auth"), host);
   if (host === "TEMPLATE") {
     checkPasswordCaptcha(path.join(app, "modules/authentication"), host, true);
@@ -1608,16 +1642,24 @@ for (const host of ["TEMPLATE", "PLATFORM"]) {
         viewChild: Object.assign(() => () => undefined, { required: () => () => ({}) }),
       })[entity + "ListPage"];
       const list = Object.assign(new Page(), { loading: fixture.signal(false), msgSrv: { warning() {}, success() {} } });
-      list.I18N = { [label]: { list: { confirmDelete: "Delete?", batchPrioritySuccess: "Saved {0}" } },
+      list.I18N = { [label]: { list: { confirmDelete: "Delete?", batchSetPriority: "Set priority", batchPrioritySuccess: "Saved {0}" } },
         Geex: geexI18nPacks["en-us"].Geex, Common: { message: { delete: "Deleted" } } };
       const selected = [{ id: "1", revision: "seen", priority: 0 }, { id: "2", revision: "old", priority: 0 }];
-      list.data.set(selected);
-      list.params.set({ pi: 1, ps: 2 });
+      list.data.set([selected[0]]);
+      list.params.set({ pi: 1, ps: 1 });
       list.selection.check(selected, selected);
-      const writes = [];
+      list.selection.show(list.data());
+      const titles = [], writes = [];
+      if (entity !== "ExampleEntity") {
+        list.mutation.confirmAction = async title => { titles.push(title); return false; };
+        assert.equal(await list.delete(), false);
+        assert.deepEqual(titles, ["Delete the selected records? (2 selected across pages)"]);
+        titles.length = 0;
+      }
       let accept = false;
       list.mutation = {
-        pending: () => false, confirmAction: (_, act) => act(), confirmRefresh: async () => accept, conflicted: true,
+        pending: () => false, confirmAction: (title, act) => { titles.push(title); return act(); },
+        confirmRefresh: async () => accept, conflicted: true,
         run: async (doc, vars) => { writes.push(JSON.parse(JSON.stringify({ doc, vars }))); },
       };
       list.loadPage = async () => ({ items: [{ ...selected[0], revision: "latest", priority: 2 }], totalCount: 1 });
@@ -1627,6 +1669,8 @@ for (const host of ["TEMPLATE", "PLATFORM"]) {
       accept = true;
       await submit();
       const targets = selected.map(({ id, revision }) => ({ id, revision }));
+      assert.deepEqual(titles, entity === "TodoItem" ? ["Set priority 1 (2 selected across pages)"]
+        : entity === "ExampleEntity" ? [] : ["Delete?"]);
       assert.deepEqual(writes, [entity === "TodoItem"
         ? { doc: "batch", vars: { request: { targets, priority: 1 } } }
         : { doc: operation, vars: { targets: targets.slice(0, 1) } }]);

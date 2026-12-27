@@ -150,6 +150,45 @@ public class AuthorizationChangesTests(TestApplicationFactory factory) : TestsBa
         response.StatusCode.ShouldBe(self ? HttpStatusCode.BadRequest : HttpStatusCode.Conflict);
     }
 
+    [Fact]
+    public async Task UserGrantCannotOverwriteAnInterveningGrant()
+    {
+        var (_, userId, _) = await CreateMember();
+        using var client = SuperAdminClient;
+        var (original, _) = await client.PostGqlRequest(Details, new { userId });
+        var reviewed = original["data"]!["userPermissionDetails"]!["permissionRevision"]!.GetValue<string>();
+        ReadDetails(original).Any(item => item.Direct).ShouldBeFalse();
+        await Authorize(userId, "User", QueryUsers);
+        var latest = await client.ReadIdentityRevision("users", userId);
+
+        const string query = "mutation($request: AuthorizeRequest!) { authorize(request: $request) }";
+        Task<HttpResponseMessage> Replace(string? revision)
+        {
+            var request = JsonSerializer.SerializeToNode(new
+            {
+                target = userId, authorizeTargetType = "User", allowedPermissions = new[] { QueryRoles.Value }
+            })!;
+            if (revision != null) request["permissionRevision"] = revision;
+            return client.PostAsJsonAsync(GqlEndpoint, new { query, variables = new { request } });
+        }
+
+        using var stale = await Replace(reviewed);
+        stale.StatusCode.ShouldBe(HttpStatusCode.Conflict);
+        ErrorCode((await stale.Content.ReadFromJsonAsync<JsonNode>())!).ShouldBe("Conflict");
+        using var missing = await Replace(null);
+        missing.StatusCode.ShouldNotBe(HttpStatusCode.OK);
+        var (details, _) = await client.PostGqlRequest(Details, new { userId });
+        ReadDetails(details).Where(item => item.Direct).Select(item => item.Permission).ShouldBe([QueryUsers.Value]);
+        (await client.ReadIdentityRevision("users", userId)).ShouldBe(latest);
+
+        var refreshed = details["data"]!["userPermissionDetails"]!["permissionRevision"]!.GetValue<string>();
+        refreshed.ShouldNotBe(reviewed);
+        using var retry = await Replace(refreshed);
+        retry.StatusCode.ShouldBe(HttpStatusCode.OK);
+        var (saved, _) = await client.PostGqlRequest(Details, new { userId });
+        ReadDetails(saved).Where(item => item.Direct).Select(item => item.Permission).ShouldBe([QueryRoles.Value]);
+    }
+
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
@@ -338,7 +377,8 @@ public class AuthorizationChangesTests(TestApplicationFactory factory) : TestsBa
     {
         var (roleId, userId, _) = await CreateMember();
         var subject = role ? roleId : userId;
-        var revision = role ? ScopedService.GetRequiredService<IRbacEnforcer>().ReadRoleGrants(roleId).Revision : null;
+        var enforcer = ScopedService.GetRequiredService<IRbacEnforcer>();
+        var revision = role ? enforcer.ReadRoleGrants(roleId).Revision : enforcer.ReadUserGrants(userId).Revision;
         AuthorizeRequest Request(AppPermission grant) => new()
         {
             PermissionRevision = revision,
@@ -552,11 +592,11 @@ public class AuthorizationChangesTests(TestApplicationFactory factory) : TestsBa
         var enforcer = scope.ServiceProvider.GetRequiredService<IRbacEnforcer>();
         await Should.ThrowAsync<BusinessException>(() => work.Request(new AuthorizeRequest
         {
-            Target = "*", AuthorizeTargetType = AuthorizeTargetType.Role, AllowedPermissions = [QueryUsers]
+            Target = "*", AuthorizeTargetType = AuthorizeTargetType.Role, PermissionRevision = "invalid", AllowedPermissions = [QueryUsers]
         }));
         Should.Throw<BusinessException>(() => enforcer.SetPermissions(new AuthorizeRequest
         {
-            Target = "*", AuthorizeTargetType = AuthorizeTargetType.User, AllowedPermissions = [QueryUsers]
+            Target = "*", AuthorizeTargetType = AuthorizeTargetType.User, PermissionRevision = "invalid", AllowedPermissions = [QueryUsers]
         }));
         Should.Throw<BusinessException>(() => enforcer.SetRoles("*", []));
         Should.Throw<BusinessException>(() => enforcer.SetRoles(ObjectId.GenerateNewId().ToString(), ["*"]));
@@ -728,7 +768,8 @@ public class AuthorizationChangesTests(TestApplicationFactory factory) : TestsBa
     private const string Details = """
         query($userId: String!) {
             userPermissionDetails(userId: $userId) {
-                permission granted direct superAdmin roles { id name }
+                permissionRevision
+                items { permission granted direct superAdmin roles { id name } }
             }
         }
         """;
@@ -744,16 +785,10 @@ public class AuthorizationChangesTests(TestApplicationFactory factory) : TestsBa
         response["data"]!["rolePermissionPreview"].Deserialize<RolePermissionChange>(JsonSerializerOptions.Web).ShouldNotBeNull();
 
     private static UserPermissionDetail[] ReadDetails(JsonNode response) =>
-        response["data"]!["userPermissionDetails"].Deserialize<UserPermissionDetail[]>(JsonSerializerOptions.Web).ShouldNotBeNull();
+        response["data"]!["userPermissionDetails"]!["items"].Deserialize<UserPermissionDetail[]>(JsonSerializerOptions.Web).ShouldNotBeNull();
 
     private static string ErrorCode(JsonNode response) =>
         response["errors"]![0]!["extensions"]!["code"]!.GetValue<string>();
-
-    private static async Task<string> GrantRevision(HttpClient client, string id)
-    {
-        var (preview, _) = await client.PostGqlRequest(Preview, new { roleId = id, allowedPermissions = Array.Empty<string>() });
-        return ReadPreview(preview).PermissionRevision.ShouldNotBeNull();
-    }
 
     private async Task Authorize(string target, string authorizeTargetType, params AppPermission[] permissions)
         => await AuthorizeInTenant(null, target, authorizeTargetType, permissions);
@@ -762,8 +797,11 @@ public class AuthorizationChangesTests(TestApplicationFactory factory) : TestsBa
     {
         using var admin = SuperAdminClient;
         if (tenant != null) admin.DefaultRequestHeaders.Add("__tenant", tenant);
+        var permissionRevision = authorizeTargetType == "Role"
+            ? await admin.ReadRoleGrantRevision(target)
+            : await admin.ReadUserGrantRevision(target);
         var (data, _) = await admin.PostGqlRequest("mutation($request: AuthorizeRequest!) { authorize(request:$request) }",
-            new { request = new { target, authorizeTargetType, permissionRevision = authorizeTargetType == "Role" ? await GrantRevision(admin, target) : null, allowedPermissions = permissions.Select(x => x.Value).ToArray() } });
+            new { request = new { target, authorizeTargetType, permissionRevision, allowedPermissions = permissions.Select(x => x.Value).ToArray() } });
         data["data"]!["authorize"]!.GetValue<bool>().ShouldBeTrue();
     }
 
@@ -1200,6 +1238,8 @@ public class AuthorizationChangesTests(TestApplicationFactory factory) : TestsBa
         var code = "scope" + ObjectId.GenerateNewId();
         using var admin = SuperAdminClient;
         await admin.PostGqlRequest("mutation($code: String!) { createTenant(request:{code:$code, name:$code}) { id } }", new { code });
+        var roleGrants = await admin.ReadRoleGrantRevision(roleId);
+        var userGrants = await admin.ReadUserGrantRevision(userId);
         admin.DefaultRequestHeaders.Add("__tenant", code);
         var (details, _) = await admin.PostGqlRequest(Details, new { userId }, ignoreError: true);
         ErrorCode(details).ShouldBe("VALIDATION_ERROR");
@@ -1207,9 +1247,9 @@ public class AuthorizationChangesTests(TestApplicationFactory factory) : TestsBa
             new { roleId, allowedPermissions = Array.Empty<string>() }, ignoreError: true);
         ErrorCode(preview).ShouldBe("VALIDATION_ERROR");
 
-        foreach (var (type, target) in new[] { ("Role", roleId), ("User", userId) })
+        foreach (var (type, target, permissionRevision) in new[] { ("Role", roleId, roleGrants), ("User", userId, userGrants) })
         {
-            var request = new { target, authorizeTargetType = type, allowedPermissions = new[] { QueryUsers.Value } };
+            var request = new { target, authorizeTargetType = type, permissionRevision, allowedPermissions = new[] { QueryUsers.Value } };
             var (result, _) = await admin.PostGqlRequest("mutation($request: AuthorizeRequest!) { authorize(request:$request) }",
                 new { request }, ignoreError: true);
             result["errors"].ShouldNotBeNull();
@@ -1321,7 +1361,7 @@ public class AuthorizationChangesTests(TestApplicationFactory factory) : TestsBa
         const string mutation = "mutation($request: CopyRoleRequest!) { copyRole(request: $request) { id } }";
         using var admin = SuperAdminClient;
         var reviewed = await ReadRoleTarget(admin, source);
-        var args = new { request = new { source = reviewed, toRoleCode, targetPermissionRevision = existing ? await GrantRevision(admin, target) : null } };
+        var args = new { request = new { source = reviewed, toRoleCode, targetPermissionRevision = existing ? await admin.ReadRoleGrantRevision(target) : null } };
         var (blocked, _) = await member.PostGqlRequest(CopyPreview, new { source = reviewed, toRoleCode }, ignoreError: true);
         ErrorCode(blocked).ShouldBe("AUTH_NOT_AUTHORIZED");
         var (response, _) = await member.PostGqlRequest(mutation, args, ignoreError: true);
@@ -1387,7 +1427,7 @@ public class AuthorizationChangesTests(TestApplicationFactory factory) : TestsBa
         {
             input = create
                 ? (object)new { roleCode = updated, roleName = updated, allowedPermissions }
-                : new { id = roleId, revision = await reviewer.ReadIdentityRevision("roles", roleId), name = updated, permissionRevision = await GrantRevision(reviewer, roleId), allowedPermissions }
+                : new { id = roleId, revision = await reviewer.ReadIdentityRevision("roles", roleId), name = updated, permissionRevision = await reviewer.ReadRoleGrantRevision(roleId), allowedPermissions }
         };
         await Authorize(actor, "User", basic);
         using var client = UserClient(name);
@@ -1437,7 +1477,7 @@ public class AuthorizationChangesTests(TestApplicationFactory factory) : TestsBa
             new { request = new { id, revision = await client.ReadIdentityRevision("roles", id), name = "Invalid", allowedPermissions = (string[]?)null } }, ignoreError: true);
         invalid["errors"].ShouldNotBeNull();
         enforcer.Enforce(id, QueryUsers).ShouldBeTrue();
-        var (cleared, _) = await client.PostGqlRequest(mutation, new { request = new { id, revision = await client.ReadIdentityRevision("roles", id), permissionRevision = await GrantRevision(client, id), allowedPermissions = Array.Empty<string>() } });
+        var (cleared, _) = await client.PostGqlRequest(mutation, new { request = new { id, revision = await client.ReadIdentityRevision("roles", id), permissionRevision = await client.ReadRoleGrantRevision(id), allowedPermissions = Array.Empty<string>() } });
         cleared["data"]!["updateRole"]!["permissions"]!.AsArray().Count.ShouldBe(0);
         enforcer.Enforce(id, QueryUsers).ShouldBeFalse();
         using var read = RootService.CreateScope();
@@ -1544,7 +1584,7 @@ public class AuthorizationChangesTests(TestApplicationFactory factory) : TestsBa
             }
             """, new
         {
-            update = new { id = sourceId, revision = await admin.ReadIdentityRevision("roles", sourceId), permissionRevision = await GrantRevision(admin, sourceId), allowedPermissions = new[] { QueryRoles.Value } },
+            update = new { id = sourceId, revision = await admin.ReadIdentityRevision("roles", sourceId), permissionRevision = await admin.ReadRoleGrantRevision(sourceId), allowedPermissions = new[] { QueryRoles.Value } },
             copy = new { source, toRoleCode = targetCode, targetPermissionRevision = preview.Permissions.PermissionRevision }
         });
 

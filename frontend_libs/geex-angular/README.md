@@ -176,7 +176,9 @@ batchDelete(item?: RoleRow): Promise<boolean> {
 }
 ```
 
-For a command based on displayed data, call `this.reviewedOperation(rows, write, { title })`. It captures distinct `{ id, revision }` targets before confirmation. A cross-page membership lookup preserves the version that belongs to the displayed values. In `write(targets)`, submit the targets through `this.mutation.run` and return a confirmed boolean. A version conflict leaves the page awaiting a successful refresh. In a custom row action, call `this.rejectPage(page)` for a conflict and retry the read while `this.pageConflict.has(page)` is true.
+For a command based on displayed data, call `this.reviewedOperation(rows, write, { title })`. Pass the action title alone. Remove any manual `selection.summary(...)` suffix when migrating. The list captures distinct `{ id, revision }` targets before confirmation and adds the count and page scope for the selection. A single visible row action keeps its own title. In `write(targets)`, submit the targets through `this.mutation.run` and return a confirmed boolean.
+
+A cross-page membership lookup preserves the version that belongs to the displayed values. If selecting all pages detects a changed record, paging and sorting keep the rejected version blocked. Accepting the refresh clears the selection so the operator can review the latest records. In a custom row action, call `this.rejectPage(page)` for a conflict and retry the read while `this.pageConflict.has(page)` is true.
 
 For ID-only mutations that report an affected count, compare it with the number of unique IDs. A cancelled dialog or an unconfirmed result preserves the selection. On confirmation, `batchOperation` clears the selection, shows success and refreshes the list. Standalone callers handle their own success feedback and refresh.
 

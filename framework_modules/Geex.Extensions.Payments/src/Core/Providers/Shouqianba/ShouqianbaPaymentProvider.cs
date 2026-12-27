@@ -196,16 +196,17 @@ public class ShouqianbaPaymentProvider(ShouqianbaApiClient apiClient, Shouqianba
             _ when !query => ShouqianbaOrderStatusMapper.MapRefundStatus(response.ResultCode),
             _ => PaymentRefundStatusEnum.Processing,
         };
+        // settlement_amount 是单次退款金额. 首次明确拒绝可缺少回执, 但不能用矛盾回执释放占额.
         if (data is not null
             && ((data.TotalAmount is not null && data.TotalAmount != ShouqianbaAmount.ToFen(payment.Amount))
+                || (data.SettlementAmount is not null && data.SettlementAmount != ShouqianbaAmount.ToFen(refund.Amount))
                 || (data.TradeNo is not null && payment.TransactionId is not null
                     && payment.TransactionId != data.TradeNo && payment.TransactionId != data.Sn)))
             return new PaymentRefundResult { Status = PaymentRefundStatusEnum.Processing };
-        // settlement_amount 是单次退款金额. net_amount 是整笔付款余额, 多笔退款时不能用于匹配本次申请.
         if (status == PaymentRefundStatusEnum.Succeeded || query && status == PaymentRefundStatusEnum.Failed)
         {
             if (data?.ClientSn != refund.ClientSn || string.IsNullOrWhiteSpace(data.TradeNo)
-                || data.TotalAmount is null || data.SettlementAmount != ShouqianbaAmount.ToFen(refund.Amount))
+                || data.TotalAmount is null || data.SettlementAmount is null)
                 return new PaymentRefundResult { Status = PaymentRefundStatusEnum.Processing };
             if (status == PaymentRefundStatusEnum.Succeeded &&
                 (data.Status != "SUCCESS" || data.OrderStatus is not ("REFUNDED" or "PARTIAL_REFUNDED")))

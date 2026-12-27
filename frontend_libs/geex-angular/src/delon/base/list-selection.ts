@@ -2,6 +2,8 @@ import { computed, signal } from "@angular/core";
 import { isEqual } from "lodash-es";
 import { GeexListPage, IncompleteListPageError, requireListPage } from "./list-page";
 
+type ListRow = { id?: string; revision?: unknown };
+
 export function listFilters(params: object) {
   const { pi, ps, sort, ...filters } = params as Record<string, unknown>;
   return filters;
@@ -17,7 +19,7 @@ export class GeexListSelection<T extends { id?: string } = any> {
   private readonly visible = signal(new Set<unknown>());
   readonly acrossPages = computed(() => this.rows().some(row => !this.visible().has(this.key(row))));
   private scope?: object;
-  private readonly rejected = new Map<unknown, string>();
+  private readonly rejected = new Map<string, string>();
 
   /** Compare server fields only. ST may add local checkbox state to a displayed row. */
   static matches(row: object, latest: object | undefined): boolean {
@@ -28,12 +30,14 @@ export class GeexListSelection<T extends { id?: string } = any> {
   }
 
   /** Rejected versions follow the selection across page and sort changes. */
-  reject(targets: readonly { id: string; revision: string }[]): void {
-    for (const target of targets) this.rejected.set(target.id, target.revision);
+  reject(rows: readonly ListRow[]): void {
+    for (const { id, revision } of rows) {
+      if (id && typeof revision === "string") this.rejected.set(id, revision);
+    }
   }
 
-  isRejected(targets: readonly { id: string; revision: string }[]): boolean {
-    return targets.some(target => this.rejected.get(target.id) === target.revision);
+  isRejected(rows: readonly ListRow[]): boolean {
+    return rows.some(({ id, revision }) => id && typeof revision === "string" && this.rejected.get(id) === revision);
   }
   private revision = 0;
 
@@ -43,8 +47,9 @@ export class GeexListSelection<T extends { id?: string } = any> {
     private readonly onChanged?: () => Promise<unknown>,
   ) {}
 
-  summary(labels: { selection: string; crossSelection: string }): string {
-    return (this.acrossPages() ? labels.crossSelection : labels.selection).replace("{count}", String(this.rows().length));
+  summary(labels: { selection: string; crossSelection: string }, targets?: readonly { id: string }[]): string {
+    const across = targets ? targets.some(({ id }) => !this.visible().has(id)) : this.acrossPages();
+    return (across ? labels.crossSelection : labels.selection).replace("{count}", String(targets?.length ?? this.ids().size));
   }
 
   apply(params: object): void {
@@ -173,12 +178,13 @@ export class GeexListSelection<T extends { id?: string } = any> {
       if (loadedPage == null) {
         // A bulk fetch discovers other pages. It cannot replace the snapshot the operator saw.
         const reviewed = [...data, ...this.rows()];
-        const changed = reviewed.some(row => !GeexListSelection.matches(row, result.get(this.key(row))));
-        if (changed && this.onChanged) {
+        const changed = reviewed.filter(row => !GeexListSelection.matches(row, result.get(this.key(row))));
+        if (changed.length) {
+          this.reject(changed);
+          if (!this.onChanged) throw new IncompleteListPageError("Reviewed rows changed.");
           await this.onChanged();
           return;
         }
-        if (changed) throw new IncompleteListPageError("Reviewed rows changed.");
       }
       if (result.size !== total) throw new Error("List changed while checking all pages");
       if (loadedPage != null) this.reconcile([...result.values()]);

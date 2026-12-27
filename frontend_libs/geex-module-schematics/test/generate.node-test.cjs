@@ -13,6 +13,15 @@ const name = { name: "Name", label: "名称", type: "string", create: "required"
 const amount = { name: "Amount", label: "金额", type: "decimal", create: "optional", edit: "clearable", list: true, filter: true };
 const spec = { project: "Acme", module: "Inventory", entity: "Product", title: "产品", fields: [name] };
 const existing = "type Query { health: String }";
+const inventory = `
+  type Query { product(request: QueryProductRequest, skip: Int, take: Int): ProductCollectionSegment productById(id: String!): Product }
+  type Mutation { createProduct(request: CreateProductRequest!): Product! editProduct(request: EditProductRequest!): Product! }
+  type Product { id: ID! name: String! revision: String! }
+  type ProductCollectionSegment { totalCount: Int! items: [Product!] }
+  input CreateProductRequest { name: String! }
+  input EditProductRequest { id: ID! name: String }
+  input QueryProductRequest { name: String }
+`;
 const payments = `
   schema { query: ReadRoot mutation: WriteRoot }
   type ReadRoot { payment(clientSn: String!): Payment }
@@ -25,6 +34,9 @@ const receipt = { ...spec, module: "Receivables", entity: "Payment" };
 function host() {
   const tree = Tree.empty();
   tree.create("api.graphql", existing);
+  tree.create("inventory.graphql", inventory + `
+    extend type Product { amount: Float active: Boolean quantity: Int title: String sku: String code: String }
+  `);
   tree.create("server/Acme.Core/Acme.Core.csproj", '<Project><ItemGroup><PackageReference Include="Geex.Common" Version="11.0.0" /></ItemGroup></Project>');
   tree.create("server/Acme.Core/Core.Module.cs", "[DependsOn(typeof(GeexCommonModule))]\npublic class CoreModule {}");
   tree.create(`${root}/module-registry.ts`, `import * as identity from "./identity";
@@ -36,7 +48,7 @@ function pickModuleI18n(locale) { return { Identity: identity.i18n[locale] }; }`
   return tree;
 }
 
-function run(tree, input = spec, schema = "api.graphql") {
+function run(tree, input = spec, schema = tree.exists(".geex/business/inventory.json") ? "inventory.graphql" : "api.graphql") {
   tree.overwrite("contract.json", JSON.stringify(input));
   return runner.runSchematic("generate", { contract: "contract.json", schema }, tree);
 }
@@ -113,24 +125,35 @@ test("checks host type occupancy independently of field names and refuses an unr
   await assert.rejects(run(tree, { ...spec, entity: "CreateProductRequest", module: "Catalog" }), /CreateProductRequest/);
 });
 
+test("refuses to append when the supplied host predates the registered module, without changing any files", async () => {
+  const tree = await run(host());
+  const extended = { ...spec, fields: [name, amount] };
+  tree.overwrite("contract.json", JSON.stringify(extended));
+  const contents = () => tree.files.map(file => [file, tree.readText(file)]);
+  const before = contents();
+  await assert.rejects(run(tree, extended, "api.graphql"), error => {
+    for (const key of ["api.graphql", "Inventory", "productById", "--schema"]) {
+      assert.ok(error.message.includes(key), error.message);
+    }
+    return true;
+  });
+  assert.deepEqual(contents(), before);
+  tree.overwrite("api.graphql", inventory);
+  const next = await run(tree, extended, "api.graphql");
+  assert.match(next.readText(root + "/inventory/graphql/operations.gql"), /amount/);
+});
+
 test("recognizes a registered generator contract on append and rejects a foreign owner under the same manifest", async () => {
   const tree = await run(host());
-  const api = `
-    type Query { product(request: QueryProductRequest, skip: Int, take: Int): ProductCollectionSegment productById(id: String!): Product }
-    type Mutation { createProduct(request: CreateProductRequest!): Product! editProduct(request: EditProductRequest!): Product! }
-    type Product { id: ID! name: String! revision: String! }
-    type ProductCollectionSegment { totalCount: Int! items: [Product!] }
-    input CreateProductRequest { name: String! }
-    input EditProductRequest { id: ID! name: String }
-    input QueryProductRequest { name: String }
-  `;
-  tree.overwrite("api.graphql", api);
+  tree.overwrite("inventory.graphql", inventory);
   const extended = { ...spec, fields: [name, amount] };
   const next = await run(tree, extended);
   assert.match(next.readText(root + "/inventory/graphql/operations.gql"), /amount/);
-  tree.overwrite("api.graphql", api.replace("product(request: QueryProductRequest", "product(code: String"));
+  tree.overwrite("inventory.graphql", inventory.replace("product(request: QueryProductRequest", "product(code: String"));
   await assert.rejects(run(tree, extended), /Query\.product/);
-  tree.overwrite("api.graphql", api);
+  tree.overwrite("inventory.graphql", inventory.replace(/type Mutation[^\n]+/, ""));
+  await assert.rejects(run(tree, extended), /createProduct.*editProduct.*--schema/);
+  tree.overwrite("inventory.graphql", inventory);
   tree.overwrite("server/Acme.Core/Core.Module.cs", "[DependsOn(typeof(GeexCommonModule))] public class CoreModule {}");
   await assert.rejects(run(tree, extended), /DependsOn/);
 });

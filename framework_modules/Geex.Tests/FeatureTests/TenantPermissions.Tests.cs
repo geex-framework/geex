@@ -76,7 +76,11 @@ public class TenantPermissionsTests(TestApplicationFactory factory) : TestsBase(
         disabled.UpdateRole(new UpdateRoleRequest { Id = disabled.Id, Revision = disabled.Revision, IsEnabled = false });
         var member = work.Create(new CreateUserRequest { Username = _code, Password = "Local-test1!", RoleIds = [role.Id, disabled.Id] });
         var administrator = work.Create(new CreateUserRequest { Username = "manager", Password = "Local-test1!", RoleIds = [admin.Id] });
-        await work.Request(new AuthorizeRequest { Target = member.Id, AuthorizeTargetType = AuthorizeTargetType.User, AllowedPermissions = [Users] });
+        await work.Request(new AuthorizeRequest
+        {
+            Target = member.Id, AuthorizeTargetType = AuthorizeTargetType.User, AllowedPermissions = [Users],
+            PermissionRevision = work.GetEnforcer().ReadUserGrants(member.Id).Revision
+        });
         await work.SaveChanges();
         return (admin.Id, member.Id, role.Id, disabled.Id, administrator.Id);
     }
@@ -174,14 +178,16 @@ public class TenantPermissionsTests(TestApplicationFactory factory) : TestsBase(
             new { roleId = role });
         list["data"]!["roleAssignablePermissions"].Deserialize<string[]>()!.Order().ShouldBe(allowed.Order());
         var revision = await manager.ReadIdentityRevision("roles", role);
+        var memberGrants = await manager.ReadUserGrantRevision(member);
+        var adminGrants = await manager.ReadRoleGrantRevision(admin);
         foreach (var op in new[]
         {
             Options,
             "query { tenants(take: 1) { totalCount } }",
             "query { rolePermissionPreview(allowedPermissions: [identity_query_users]) { added } }",
             $$"""query { rolePermissionPreview(roleId: "{{role}}", allowedPermissions: [identity_query_users]) { added } }""",
-            $$"""mutation { authorize(request: {target: "{{member}}", authorizeTargetType: User, allowedPermissions: [identity_query_users]}) }""",
-            $$"""mutation { authorize(request: {target: "{{admin}}", authorizeTargetType: Role, allowedPermissions: [multiTenant_mutation_editTenant]}) }""",
+            $$"""mutation { authorize(request: {target: "{{member}}", authorizeTargetType: User, permissionRevision: "{{memberGrants}}", allowedPermissions: [identity_query_users]}) }""",
+            $$"""mutation { authorize(request: {target: "{{admin}}", authorizeTargetType: Role, permissionRevision: "{{adminGrants}}", allowedPermissions: [multiTenant_mutation_editTenant]}) }""",
             $$"""mutation { updateRole(request: {id: "{{role}}", revision: "{{revision}}", name: "Not saved", allowedPermissions: [identity_query_users]}) { id } }""",
             """mutation { createRole(request: {roleCode: "never", roleName: "Never", allowedPermissions: [identity_query_users]}) { id } }"""
         })
@@ -504,7 +510,7 @@ public class TenantPermissionsTests(TestApplicationFactory factory) : TestsBase(
         {
             var error = await Should.ThrowAsync<BusinessException>(() => work.Request(new AuthorizeRequest
             {
-                Target = id, AuthorizeTargetType = type, AllowedPermissions = []
+                Target = id, AuthorizeTargetType = type, PermissionRevision = "inaccessible", AllowedPermissions = []
             }));
             error.ExceptionCode.ShouldBe(GeexExceptionType.ValidationFailed.Value);
         }
@@ -544,7 +550,8 @@ public class TenantPermissionsTests(TestApplicationFactory factory) : TestsBase(
         using var selected = ScopedService.GetRequiredService<ICurrentTenant>().Change(_code);
         await work.Request(new AuthorizeRequest
         {
-            Target = member, AuthorizeTargetType = AuthorizeTargetType.User, AllowedPermissions = [Users, Roles]
+            Target = member, AuthorizeTargetType = AuthorizeTargetType.User, AllowedPermissions = [Users, Roles],
+            PermissionRevision = work.GetEnforcer().ReadUserGrants(member).Revision
         });
         await Save(await ReadOptions(), [Roles.Value]);
         var conflict = await Should.ThrowAsync<RevisionConflictException>(() => work.SaveChanges());

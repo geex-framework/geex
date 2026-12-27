@@ -16,7 +16,7 @@ export class UserPermissionsComponent implements OnInit {
   username!: string;
   readonly I18N = inject(GEEX_I18N);
   private readonly apollo = inject(Apollo);
-  private readonly details = signal<userPermissionDetailsResult["userPermissionDetails"]>([]);
+  private readonly details = signal<userPermissionDetailsResult["userPermissionDetails"]["items"]>([]);
   readonly pending = signal(false);
   readonly failed = signal(false);
   readonly search = signal("");
@@ -49,7 +49,7 @@ export class UserPermissionsComponent implements OnInit {
       const { data } = await firstValueFrom(this.apollo.query({
         query: userPermissionDetails, variables: { userId: this.userId }, fetchPolicy: "no-cache",
       }));
-      this.details.set(data.userPermissionDetails);
+      this.details.set(data.userPermissionDetails.items);
     } catch {
       this.failed.set(true);
       this.details.set([]);

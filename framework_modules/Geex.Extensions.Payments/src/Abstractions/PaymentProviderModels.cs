@@ -1,7 +1,17 @@
+using Geex.Extensions.BackgroundJob;
+
 namespace Geex.Extensions.Payments;
+
+// 渠道只描述模拟回执. 保存渠道结果的工作单元负责在本次提交成功后调度.
+internal sealed record ScheduledCallback(IFireAndForgetTask Task, TimeSpan Delay)
+{
+    internal void Register(IUnitOfWork work)
+        => work.ScheduleFireAndForgetTask(Task, afterSaveChange: true, delay: Delay);
+}
 
 public class PaymentPrepayResult
 {
+    internal ScheduledCallback? Callback { get; init; }
     /// <summary>渠道已确认的支付状态. 仅拿到预支付凭据时留空.</summary>
     [HotChocolate.GraphQLIgnore]
     public PaymentStatusEnum? ConfirmedStatus { get; init; }
@@ -33,6 +43,7 @@ public class PaymentProviderResult
 
 public class PaymentRefundResult
 {
+    internal ScheduledCallback? Callback { get; init; }
     /// <summary>仅查单可声明. 渠道已确认原请求未送达且允许按原号再提交. 超时/查无结果/处理中均不构成确认.</summary>
     public bool ConfirmedNotDelivered { get; init; }
     public required PaymentRefundStatusEnum Status { get; init; }

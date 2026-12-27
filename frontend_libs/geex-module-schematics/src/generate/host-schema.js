@@ -75,12 +75,11 @@ async function readHost(tree, source) {
 
 // A saved manifest alone cannot claim a name already exposed by another provider.
 // Check the registered module's previous operations against the pre-change schema.
-function ownsContract(schema, spec, previousDocument) {
+function ownsContract(schema, spec, { queries: [query, byId], mutations }, previousDocument) {
   if (validate(schema, parse(previousDocument)).length) return false;
-  const { queries: [query, byId], mutations } = contractNames(spec);
   const read = schema.getQueryType().getFields();
   const write = schema.getMutationType()?.getFields();
-  if (getNamedType(read[query].type).name !== spec.entity + "CollectionSegment" ||
+  if (!write || getNamedType(read[query].type).name !== spec.entity + "CollectionSegment" ||
       getNamedType(read[byId].type).name !== spec.entity ||
       mutations.some(key => getNamedType(write[key].type).name !== spec.entity)) return false;
   const permissions = schema.getType(spec.module + "Permission");
@@ -92,17 +91,26 @@ function ownsContract(schema, spec, previousDocument) {
 
 async function checkHostSchema(tree, spec, contract, source, previousDocument) {
   const { schema, label } = await readHost(tree, source);
-  const { queries, mutations, types } = contractNames(spec);
+  const names = contractNames(spec);
+  const roots = [[schema.getQueryType(), names.queries], [schema.getMutationType(), names.mutations]];
+  if (previousDocument !== undefined) {
+    if (ownsContract(schema, spec, names, previousDocument)) return;
+    const required = roots.flatMap(([root, fields]) => fields.map(field => root ? root.name + "." + field : field));
+    throw new SchematicsException("The original " + spec.module + " contract does not match the host schema from " + label +
+      ". Check " + required.join(", ") + " for " + contract +
+      ". Start the host with the existing module or pass its pre-change schema using --schema <server.graphql>.");
+  }
+
   const conflicts = [];
-  for (const [root, names] of [[schema.getQueryType(), queries], [schema.getMutationType(), mutations]]) {
+  for (const [root, fields] of roots) {
     if (!root) continue;
-    for (const name of names) {
+    for (const name of fields) {
       const field = root.getFields()[name];
       if (field) conflicts.push(root.name + "." + name + " -> " + field.type);
     }
   }
-  for (const name of types) if (schema.getType(name)) conflicts.push(name);
-  if (!conflicts.length || (previousDocument && ownsContract(schema, spec, previousDocument))) return;
+  for (const name of names.types) if (schema.getType(name)) conflicts.push(name);
+  if (!conflicts.length) return;
   throw new SchematicsException("GraphQL names already owned by " + label + ": " + conflicts.join(", ") +
     ". Check entity '" + spec.entity + "' and module '" + spec.module + "' in " + contract + ".");
 }

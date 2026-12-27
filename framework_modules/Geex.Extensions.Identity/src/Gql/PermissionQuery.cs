@@ -15,6 +15,7 @@ namespace Geex.Extensions.Identity.Gql;
 public sealed record PermissionRole(string Id, string Name);
 public sealed record UserPermissionDetail(
     string Permission, bool Granted, bool Direct, bool SuperAdmin, List<PermissionRole> Roles);
+public sealed record UserPermissionReview(string PermissionRevision, List<UserPermissionDetail> Items);
 public sealed record PermissionAffectedUser(string Id, string Username, string[] Added, string[] Removed);
 public sealed record RolePermissionChange(
     string[] Before, string[] Added, string[] Removed, int MemberCount, List<PermissionAffectedUser> AffectedUsers, string? PermissionRevision = null);
@@ -32,22 +33,26 @@ public sealed class PermissionQuery(IUnitOfWork uow, ICurrentUser currentUser, I
         base.Configure(descriptor);
     }
 
-    public List<UserPermissionDetail> UserPermissionDetails(string userId)
+    public UserPermissionReview UserPermissionDetails(string userId)
     {
         var user = uow.FindVisibleUser(currentUser, userId);
-
-        var sources = enforcer.GetPermissionSources(userId);
-        var ids = sources.Values.SelectMany(x => x).Distinct().Where(x => x != userId).ToArray();
+        var grants = enforcer.ReadUserGrants(user.Id);
+        var direct = grants.Permissions.ToHashSet();
+        var superAdmin = user.Id == GeexConstants.SuperAdminId;
+        var sources = enforcer.GetPermissionSources(user.Id);
+        var ids = sources.Values.SelectMany(x => x).Distinct().Where(x => x != user.Id).ToArray();
         var roles = uow.Query<IRole>().InTenant(user.TenantCode).Where(x => ids.Contains(x.Id))
             .ToList().ToDictionary(x => x.Id, x => new PermissionRole(x.Id, x.Name));
 
-        return AppPermission.DynamicValues.OrderBy(x => x.Value).Select(permission =>
+        var items = AppPermission.DynamicValues.OrderBy(x => x.Value).Select(permission =>
         {
             var owners = sources.GetValueOrDefault(permission.Value, []);
-            return new UserPermissionDetail(permission.Value, userId == GeexConstants.SuperAdminId || owners.Length != 0,
-                owners.Contains(userId), userId == GeexConstants.SuperAdminId,
-                owners.Where(roles.ContainsKey).Select(id => roles[id]).OrderBy(role => role.Name).ToList());
+            var inherited = owners.Where(roles.ContainsKey).Select(id => roles[id]).OrderBy(role => role.Name).ToList();
+            var assigned = direct.Contains(permission.Value);
+            return new UserPermissionDetail(permission.Value, superAdmin || assigned || inherited.Count != 0,
+                assigned, superAdmin, inherited);
         }).ToList();
+        return new(grants.Revision, items);
     }
 
     private IRole? FindRole(string? id) => id == null ? null :

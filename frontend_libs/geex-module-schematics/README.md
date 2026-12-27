@@ -113,7 +113,9 @@ Favorites contributes translations for the shared favorites components in the pe
 
 使用与生成前服务端和模块配置一致的完整 GraphQL Schema. `generate` 默认读取管理端 `.graphqlrc.yml` 中的服务地址. 若该地址与当前宿主不一致或服务未启动, 则开发者应通过 `--schema` 指定该版本导出的服务端 SDL 或可查询的宿主 URL. `generate` 的相对路径以工程根目录为基准. 示例使用已导出的 `contracts/host.graphql`.
 
-预演和写入共用检查. 生成器应核对宿主查询/变更字段及实体/分页/输入/权限类型, 包括外部 SDK 使用的字段. 例如, 已启用支付时 `Payment` 会占用 `Query.payment`/`Mutation.createPayment`/`CreatePaymentRequest` 等名称, 可将业务实体命名为 `CustomerPayment`. 当追加字段时, 生成器应核对现有业务清单/工程引用/模块登记和旧操作在原 Schema 上的归属. 若无法读取 Schema 或发现异主重名, 则生成器应在写入前终止. 修改源契约的 `entity` 或 `module` 后重新预演.
+预演和写入共用检查. 生成器应核对宿主查询/变更字段及实体/分页/输入/权限类型, 包括外部 SDK 使用的字段. 若无法读取 Schema 或发现异主重名, 则生成器应在写入前终止. 例如, 已启用支付时 `Payment` 会占用 `Query.payment`/`Mutation.createPayment`/`CreatePaymentRequest` 等名称, 首次生成时可将业务实体命名为 `CustomerPayment`.
+
+当继续生成已有模块时, 生成器应核对业务清单/工程引用/模块登记和原操作的归属. 若宿主未暴露该模块原有的列表/详情/创建/编辑操作或契约不匹配, 则生成器应在写入前终止. 例如, 向 `Inventory` 追加字段前, 先启动已注册该模块且尚未追加字段的宿主. 使用离线 Schema 时, 重新导出这份宿主的 SDL, 用 `--schema` 指定新文件并重新预演.
 
 字符串筛选支持普通文本直链. 在已有列表的 `routeParamsMappings` 中, 默认值为空字符串时保留 `default: ""`. 若要区分缺省和空字符串, 则按生成页的写法配置 `code: { position: "queryParams", default: null, type: "string" }`. 例如 `?code=00123` 保留前导零, 省略 `code` 时不筛选. 布尔值和数值沿用原有类型.
 

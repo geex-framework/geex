@@ -6,21 +6,37 @@
 
 在 Geex 仓库根安装 frontend_libs 工作区依赖. 将下列路径指向独立的模板副本, 该副本需要保留 server/GeexOrgGeex.Core 和 client/admin/ClientApp.
 
-先从尚未添加采购模块的本轮模板宿主导出完整的服务端 Schema, 将 `$schema` 指向其绝对路径. 两次生成会同时检查该宿主和已生成的业务清单.
+[setup.mjs](setup.mjs) 分两次运行. `init` 和 `append` 使用同一个隔离模板, 每次都传入该阶段开始前导出的完整服务端 SDL. 每轮回归从新的隔离环境开始.
+
+### 初始化供应商与采购订单
+
+从尚未添加这两个模块的模板宿主导出 SDL, 将 `$schema` 指向其绝对路径. [生成器](../../../../frontend_libs/geex-module-schematics/README.md#生成业务模块和追加字段) 依次处理 `suppliers.json` 和 `purchasing.json`. 夹具随后为采购订单增加状态/明细/附件/权限与动作.
 
 ```powershell
 $fixture = (Resolve-Path scripts/testing/fixtures/purchase-order).Path
 Push-Location $isolatedTemplate
 try {
   New-Item -ItemType File .geex-purchase-fixture -ErrorAction Stop
-  node "$fixture/setup.mjs" $schema
+  node "$fixture/setup.mjs" init $schema
   if ($LASTEXITCODE) { throw '生成失败' }
   dotnet build server/GeexOrgGeex.Server/GeexOrgGeex.Server.csproj -c Release
   if ($LASTEXITCODE) { throw '宿主构建失败' }
 } finally { Pop-Location }
 ```
 
-[生成器](../../../../frontend_libs/geex-module-schematics/README.md) 依次处理 suppliers.json 和 purchasing.json. 夹具扩展订单的状态/明细/附件/权限与动作后, 用 purchasing-note.json 追加备注并验证定制代码仍在. 每次生成使用新的隔离副本.
+### 追加采购备注
+
+启动刚构建的隔离宿主, 重新导出 SDL, 将 `$purchasingSchema` 指向新文件的绝对路径后停止该宿主. 核对新文件包含 `purchaseOrder`/`purchaseOrderById`/`createPurchaseOrder`/`editPurchaseOrder`. `append` 用这份 Schema 检查原操作, 再按 `purchasing-note.json` 追加备注并验证定制代码仍在. 若 CLI 因 Schema 不匹配拒绝追加, 则更新 SDL 后重试本阶段.
+
+```powershell
+Push-Location $isolatedTemplate
+try {
+  node "$fixture/setup.mjs" append $purchasingSchema
+  if ($LASTEXITCODE) { throw '追加备注失败' }
+  dotnet build server/GeexOrgGeex.Server/GeexOrgGeex.Server.csproj -c Release
+  if ($LASTEXITCODE) { throw '宿主构建失败' }
+} finally { Pop-Location }
+```
 
 启动刚构建的宿主, 将管理端的 GraphQL Code Generator 和登录回调指向对应的隔离环境. 在模板管理端完成依赖安装, 执行 `pnpm exec geex check --write` 和 `pnpm run build`. 从构建结果启动管理端, 在独立浏览器上下文登录测试管理员.
 

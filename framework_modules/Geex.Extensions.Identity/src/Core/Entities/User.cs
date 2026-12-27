@@ -342,7 +342,8 @@ namespace Geex.Extensions.Identity.Core.Entities
             AssignRoles(Array.Empty<string>());
             await Uow.Request(new AuthorizeRequest
             {
-                AuthorizeTargetType = AuthorizeTargetType.User, Target = Id, AllowedPermissions = []
+                AuthorizeTargetType = AuthorizeTargetType.User, Target = Id, AllowedPermissions = [],
+                PermissionRevision = Uow.GetEnforcer().ReadUserGrants(Id).Revision
             }, cancellation);
             Uow.MarkTenantImpactChanged(TenantCode);
             return await base.DeleteAsync(cancellation);

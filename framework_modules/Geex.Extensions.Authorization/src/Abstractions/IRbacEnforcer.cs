@@ -7,16 +7,17 @@ using Geex.MultiTenant;
 
 namespace Geex.Extensions.Authorization;
 
-public sealed record RoleGrantSnapshot(string[] Permissions, string Revision);
+public sealed record DirectGrantSnapshot(string[] Permissions, string Revision);
 
-/// <summary>Role configuration follows the current unit of work. Access decisions use committed grants.</summary>
+/// <summary>Grant configuration follows the current unit of work. Access decisions use committed grants.</summary>
 public interface IRbacEnforcer
 {
     /// <summary>Direct assignments, including disabled roles and changes staged in this unit of work.</summary>
     List<string> GetRolesForUser(string userId);
     List<string> GetUsersForRole(string roleId);
     List<string> GetRolePermissions(IAuthRole role);
-    RoleGrantSnapshot ReadRoleGrants(string roleId);
+    DirectGrantSnapshot ReadRoleGrants(string roleId);
+    DirectGrantSnapshot ReadUserGrants(string userId);
     void SetRoles(string userId, IEnumerable<string> roleIds);
     void SetPermissions(AuthorizeRequest request);
     void CopyRolePermissions(string sourceRoleId, string targetRoleId);
