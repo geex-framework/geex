@@ -80,6 +80,52 @@ public class TestNullableArithmetic
     }
 
     [TestMethod]
+    public async Task HasValueDistinguishesZeroFromMissingAndExplicitNull()
+    {
+        var collection = DB.Collection<StockRow>();
+        await collection.UpdateOneAsync(x => x.Key == 1, Builders<StockRow>.Update.Set(x => x.Units, null));
+        await collection.UpdateOneAsync(x => x.Key == 3, Builders<StockRow>.Update.Set(x => x.Units, 0L));
+        (await collection.CountDocumentsAsync(Builders<StockRow>.Filter.Exists(x => x.Units, false))).ShouldBe(1);
+
+        using var db = new DbContext();
+        var rows = db.Query<StockRow>().AsNoTracking().OrderBy(x => x.Key);
+        rows.Where(x => x.Units.HasValue).Select(x => x.Key).ToList().ShouldBe([0, 2, 3]);
+        rows.Where(x => !x.Units.HasValue).Select(x => x.Key).ToList().ShouldBe([1, 4]);
+        rows.Select(x => x.Units.HasValue).ToList().ShouldBe([true, false, true, true, false]);
+        rows.Where(x => x.Units.HasValue).Select(x => x.Units!.Value).ToList().ShouldBe([5L, -5L, 0L]);
+    }
+
+    [TestMethod]
+    public void HasValueOrdersMissingFieldsBeforePaging()
+    {
+        using var db = new DbContext();
+        var rows = db.Query<StockRow>().AsNoTracking();
+        rows.OrderBy(x => x.Units.HasValue).ThenBy(x => x.Key).Skip(1).Take(2)
+            .Select(x => x.Key).ToList().ShouldBe([0, 1]);
+    }
+
+    [TestMethod]
+    public async Task HasValueEvaluatesComputedZeroAsPresent()
+    {
+        await DB.Collection<StockRow>().InsertOneAsync(new StockRow { Key = 5, Stock = 1 });
+        using var db = new DbContext();
+        var rows = db.Query<StockRow>().AsNoTracking();
+        rows.OrderBy(x => x.Key).Select(x => x.Pairs.HasValue).ToList()
+            .ShouldBe([true, true, true, true, false, true]);
+        rows.Count(x => x.Pairs.HasValue).ShouldBe(5);
+        rows.OrderByDescending(x => x.Pairs.HasValue).ThenBy(x => x.Pairs).ThenBy(x => x.Key)
+            .Skip(1).Take(3).Select(x => x.Key).ToList().ShouldBe([3, 5, 0]);
+    }
+
+    [TestMethod]
+    public void GuardedValueProjectsTheComputedResult()
+    {
+        using var db = new DbContext();
+        var rows = db.Query<StockRow>().AsNoTracking().Where(x => x.Pairs != null);
+        rows.OrderBy(x => x.Key).Select(x => x.Pairs!.Value).ToList().ShouldBe([2, 2, -2, -2]);
+    }
+
+    [TestMethod]
     public async Task MissingStringComparedWithNullDoesNotMatchEmptyOrOrdinaryStrings()
     {
         var collection = DB.Collection<StockRow>();

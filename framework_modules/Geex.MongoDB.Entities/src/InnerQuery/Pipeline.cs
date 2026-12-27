@@ -67,6 +67,9 @@ namespace MongoDB.Entities.InnerQuery
     {
         private static Type UnderlyingType(Type type) => Nullable.GetUnderlyingType(type) ?? type;
 
+        private static bool IsNullableMember(MemberInfo member) =>
+            member.DeclaringType is { } type && Nullable.GetUnderlyingType(type) != null;
+
         private static bool IsInstant(Type type) => type == typeof(DateTime) || type == typeof(DateTimeOffset);
 
         private static BsonDocument DurationMilliseconds(BsonValue ticks) =>
@@ -324,9 +327,7 @@ namespace MongoDB.Entities.InnerQuery
                 // via access on the CreationTime operation.  We'll just eat the property access.
                 case MemberExpression memberExp when ExpressionIsObjectIdCreationTime(memberExp):
                     return GetMongoFieldName(memberExp.Expression, isNamedProperty);
-                // Handle referencing the Value property on a Nullable<> type
-                case MemberExpression memberExp when memberExp.Member.Name == "Value" && memberExp.Expression.Type.Name == "Nullable`1":
-                    // On input of 'foo.Value', ignore the 'Value' property and run this method again on 'foo'
+                case MemberExpression memberExp when memberExp.Member.Name == nameof(Nullable<int>.Value) && IsNullableMember(memberExp.Member):
                     return GetMongoFieldName(memberExp.Expression, isNamedProperty);
                 case MemberExpression memberExp:
                     {
@@ -1056,6 +1057,14 @@ namespace MongoDB.Entities.InnerQuery
             if (expression is MemberExpression memberExpression)
             {
                 var member = memberExpression.Member;
+
+                if (member.Name is nameof(Nullable<int>.HasValue) or nameof(Nullable<int>.Value) && IsNullableMember(member))
+                {
+                    var nullable = BuildMongoSelectExpression(memberExpression.Expression);
+                    return member.Name == nameof(Nullable<int>.HasValue)
+                        ? new BsonDocument("$ne", new BsonArray { OrNull(nullable), BsonNull.Value })
+                        : nullable;
+                }
 
                 // Handle member access of string objects
                 if (member.DeclaringType == typeof(string))
