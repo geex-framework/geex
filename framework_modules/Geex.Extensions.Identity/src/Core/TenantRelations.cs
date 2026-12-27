@@ -16,28 +16,23 @@ internal enum OrganizationSelection
     Assignment, TransferPreview, TransferConfirmation
 }
 
-// 在保存阶段比较原值, 让页面/导入/后台任务共用同一份租户确认依据.
+// 在保存阶段比较原值, 让页面/导入/后台任务共用角色和租户的确认依据.
 internal interface ITenantImpactMember : ITenantFilteredEntity, ISaveIntercepted
 {
     Task ISaveIntercepted.InterceptOnSave(IEntityBase originalValue)
     {
         var work = (IUnitOfWork)DbContext;
         var old = originalValue as ITenantFilteredEntity;
+        var changedRoles = this is User user ? user.CheckRoleChanges(old as IUser) : null;
         if (old is null || old.TenantCode != TenantCode)
         {
             if (old != null) work.MarkTenantImpactChanged(old.TenantCode);
             work.MarkTenantImpactChanged(TenantCode);
         }
-        else if (old is IUser before && this is IUser after)
-        {
-            if (before.IsEnable != after.IsEnable) work.MarkTenantImpactChanged(TenantCode);
-            else if (!string.IsNullOrEmpty(TenantCode) && !before.RoleIds.SequenceEqual(after.RoleIds))
-            {
-                var changed = new HashSet<string>(before.RoleIds);
-                changed.SymmetricExceptWith(after.RoleIds);
-                if (changed.Count > 0) work.CheckLegacyMembership(TenantCode, changed);
-            }
-        }
+        else if (old is IUser before && this is IUser after && before.IsEnable != after.IsEnable)
+            work.MarkTenantImpactChanged(TenantCode);
+        else if (!string.IsNullOrEmpty(TenantCode) && changedRoles is { Count: > 0 })
+            work.CheckLegacyMembership(TenantCode, changedRoles);
         return Task.CompletedTask;
     }
 }
@@ -122,15 +117,13 @@ internal static class TenantRelations
         return codes;
     }
 
-    public static List<string> RequireRoles(this IUnitOfWork uow, string? tenantCode, IEnumerable<string> references)
+    public static IReadOnlyList<RevisionTarget> RequireRoles(this IUnitOfWork uow, string? tenantCode, IEnumerable<string> references)
     {
         var ids = references.Distinct().ToList();
-        if (ids.Count == 0) return ids;
-        var roles = uow.Query<Role>().InTenant(tenantCode).Where(x => ids.Contains(x.Id)).ToList();
+        if (ids.Count == 0) return [];
+        var roles = uow.Query<Role>().InTenant(tenantCode).Where(x => ids.Contains(x.Id)).ToDictionary(x => x.Id);
         if (roles.Count != ids.Count)
             throw new BusinessException(GeexExceptionType.ValidationFailed, message: "部分角色不存在或不可访问, 请刷新后重试.");
-        // 删除角色时成员列表可能仍为空. 在同一事务内校验角色版本和成员写入.
-        foreach (var role in roles) role.MarkRevisionChanged();
-        return ids;
+        return ids.Select(id => new RevisionTarget(id, roles[id].Revision)).ToArray();
     }
 }

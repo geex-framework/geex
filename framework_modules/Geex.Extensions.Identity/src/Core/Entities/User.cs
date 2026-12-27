@@ -24,6 +24,7 @@ using Microsoft.AspNetCore.Identity;
 using Microsoft.Extensions.DependencyInjection;
 using MongoDB.Driver;
 using MongoDB.Bson.Serialization.Attributes;
+using MongoDB.Entities;
 
 namespace Geex.Extensions.Identity.Core.Entities
 {
@@ -136,10 +137,33 @@ namespace Geex.Extensions.Identity.Core.Entities
         public void AssignRoles(params IEnumerable<string> roles) =>
             ApplyValidatedRoles(this.RequireTracked().RequireRoles(TenantCode, roles));
 
-        internal void ApplyValidatedRoles(List<string> ids)
+        private IReadOnlyList<RevisionTarget> _selectedRoles = [];
+
+        internal void ApplyValidatedRoles(IReadOnlyList<RevisionTarget> roles)
         {
+            var ids = roles.Select(x => x.Id).ToImmutableArray();
             Uow.GetEnforcer().SetRoles(Id, ids);
+            _selectedRoles = roles;
             RoleIds = ids;
+        }
+
+        internal HashSet<string>? CheckRoleChanges(IUser? before)
+        {
+            var previous = before?.RoleIds ?? [];
+            if (previous.SequenceEqual(RoleIds)) return null;
+            var changed = new HashSet<string>(previous);
+            changed.SymmetricExceptWith(RoleIds);
+            // 新成员可能尚未出现在删除角色的检查中. 只让最终新增的关系按选取时的角色版本参与提交.
+            foreach (var target in _selectedRoles)
+            {
+                if (!changed.Contains(target.Id)) continue;
+                var role = DbContext.MemoryDataCache.Get<Role>(target.Id);
+                if (role == null || (role.TenantCode ?? "") != (TenantCode ?? ""))
+                    throw new WriteConflictException(WriteConflictReason.SelectionChanged, "所选角色已变化, 请刷新后重新选择.");
+                role.RequireRevision(target.Revision);
+                role.MarkRevisionChanged();
+            }
+            return changed;
         }
 
         internal static void CheckContacts(IQueryable<User> users, string? email, string? phone)
@@ -176,7 +200,7 @@ namespace Geex.Extensions.Identity.Core.Entities
                 CheckContacts(work.Query<User>().InTenant(TenantCode).Where(x => x.Id != Id), email, phone);
 
             var orgCodes = request.Organizations.HasValue ? work.RequireSelectedOrganizations(TenantCode, request.Organizations.Value!) : null;
-            var roleIds = request.RoleIds.HasValue ? work.RequireRoles(TenantCode, request.RoleIds.Value!) : null;
+            var roles = request.RoleIds.HasValue ? work.RequireRoles(TenantCode, request.RoleIds.Value!) : null;
             var enabled = request.IsEnable.HasValue ? request.IsEnable.Value!.Value : IsEnable;
             if (!enabled || request.DeactivationDate.HasValue)
                 ScheduleDeactivation(enabled ? request.DeactivationDate.Value : null, now, enabled);
@@ -196,7 +220,7 @@ namespace Geex.Extensions.Identity.Core.Entities
                 foreach (var session in DbContext.Query<UserSession>().Where(x => x.UserId == Id).ToList())
                     session.InvalidateAfterSave();
             }
-            if (roleIds != null) ApplyValidatedRoles(roleIds);
+            if (roles != null) ApplyValidatedRoles(roles);
             if (orgCodes != null) ApplyValidatedOrgs(orgCodes);
             history.Record(this, before, "编辑用户");
         }
