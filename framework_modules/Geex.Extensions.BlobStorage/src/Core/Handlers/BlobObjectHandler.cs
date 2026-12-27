@@ -7,6 +7,7 @@ using Geex.Extensions.BlobStorage.Core.Entities;
 using Geex.Extensions.BlobStorage.Requests;
 using Geex.Requests;
 using MediatX;
+using MongoDB.Driver;
 using MongoDB.Entities.Utilities;
 
 namespace Geex.Extensions.BlobStorage.Core.Handlers
@@ -33,6 +34,16 @@ namespace Geex.Extensions.BlobStorage.Core.Handlers
         {
             cancellationToken.ThrowIfCancellationRequested();
             var blobs = Uow.Query<BlobObject>().Where(x => x.UploadPending != true);
+            // 回收站排除：先取回收中的 id 集，再用 !ids.Contains 过滤（Geex 已验证翻译模式，同 ApprovalBlobQueryFence）；
+            // 不直接用 x.Recycled != true —— Geex $expr 对空值/布尔不等价翻译不可靠（12-26 实证）。
+            var recycledIds = Uow.DbContext.Collection<BlobObject>()
+                .Find(Builders<BlobObject>.Filter.Eq(x => x.Recycled, true))
+                .Project(x => x.Id)
+                .ToList();
+            if (recycledIds.Count > 0)
+            {
+                blobs = blobs.Where(x => !recycledIds.Contains(x.Id));
+            }
             if (request.Filter != null)
             {
                 blobs = blobs.Where((Expression<Func<BlobObject, bool>>)request.Filter.CastParamType<BlobObject>());

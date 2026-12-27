@@ -22,6 +22,7 @@ public class PaymentsModule : GeexModule<PaymentsModule, PaymentsModuleOptions>
     public override void ConfigureServices(ServiceConfigurationContext context)
     {
         context.Services.AddHttpClient<ShouqianbaApiClient>();
+        context.Services.AddSingleton<WechatPayCredentialStore>();
         context.Services.AddHttpClient<WechatPayClient>(client => client.BaseAddress = new Uri("https://api.mch.weixin.qq.com"));
         context.Services.AddTransient<PaymentHandler>();
         context.Services.AddTransient<PaymentNotifyUrlResolver>();

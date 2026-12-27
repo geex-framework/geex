@@ -51,7 +51,7 @@ public class WechatPaymentProvider : IPaymentProvider
             TimeExpire = payment.ExpireAt?.ToString("yyyy-MM-ddTHH:mm:sszzz", CultureInfo.InvariantCulture),
             Amount = new AmountBody { Total = WechatPayCrypto.ToFen(payment.Amount), Currency = "CNY" },
         }, JsonOptions);
-        using var response = await _client.SendAsync(HttpMethod.Post, "/v3/pay/transactions/native", body, cancellationToken);
+        using var response = await _client.SendAsync(HttpMethod.Post, "/v3/pay/transactions/native", body, credentials, cancellationToken);
         var codeUrl = response?.RootElement.TryGetProperty("code_url", out var value) == true ? value.GetString() : null;
         if (string.IsNullOrWhiteSpace(codeUrl))
             throw new BusinessException(GeexExceptionType.OnPurpose, message: "微信支付未返回二维码链接");
@@ -62,10 +62,10 @@ public class WechatPaymentProvider : IPaymentProvider
     {
         var credentials = _client.ReadCredentials();
         var url = $"/v3/pay/transactions/out-trade-no/{Uri.EscapeDataString(payment.ClientSn)}?mchid={Uri.EscapeDataString(credentials.MchId)}";
-        using var response = await _client.SendAsync(HttpMethod.Get, url, null, cancellationToken);
+        using var response = await _client.SendAsync(HttpMethod.Get, url, null, credentials, cancellationToken);
         var root = response?.RootElement ?? default;
         var status = MapTradeState(ReadString(root, "trade_state"));
-        if (status == PaymentStatusEnum.Succeeded)
+        if (status == PaymentStatusEnum.Succeeded || status == PaymentStatusEnum.RefundReported)
             EnsurePaidQueryMatches(root, payment, credentials);
         return new PaymentQueryResult
         {
@@ -83,6 +83,20 @@ public class WechatPaymentProvider : IPaymentProvider
 
     public async Task<PaymentRefundResult> RefundAsync(IPayment payment, IPaymentRefund refund, CancellationToken cancellationToken = default)
     {
+        using var prepared = PrepareRefund(payment, refund);
+        return await prepared.SendAsync(cancellationToken);
+    }
+
+    public PaymentRefundSubmission PrepareRefund(IPayment payment, IPaymentRefund refund)
+    {
+        var credentials = _client.ReadCredentials();
+        var (body, fingerprint) = RefundPayload(payment, refund, credentials.MchId);
+        var request = _client.PrepareRequest(HttpMethod.Post, "/v3/refund/domestic/refunds", body, credentials);
+        return new PaymentRefundSubmission(ct => SubmitRefundAsync(payment, refund, request, credentials, ct), fingerprint, request);
+    }
+
+    private (string Body, string Fingerprint) RefundPayload(IPayment payment, IPaymentRefund refund, string merchantId)
+    {
         var notifyUrl = RequireHttps(_notifyUrls.GetRefundNotifyUrl(PaymentProviderEnum.Wechat), "退款回调地址");
         var body = JsonSerializer.Serialize(new RefundOrder
         {
@@ -96,34 +110,59 @@ public class WechatPaymentProvider : IPaymentProvider
                 Currency = "CNY",
             },
         }, JsonOptions);
-        using var response = await _client.SendAsync(HttpMethod.Post, "/v3/refund/domestic/refunds", body, cancellationToken);
-        var root = response?.RootElement ?? default;
-        var status = ReadString(root, "status");
-        if (status is "CLOSED" or "ABNORMAL")
-            return new PaymentRefundResult { Success = false, Message = $"微信支付退款状态 {status}" };
-        var succeeded = status == "SUCCESS";
-        return new PaymentRefundResult
+        // 商户与请求体必须和首次申请相同. 每次发送独立签名, 不持久化凭据或授权头.
+        var fingerprint = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(
+            System.Text.Encoding.UTF8.GetBytes(merchantId + "\n" + body)));
+        return (body, fingerprint);
+    }
+
+    private async Task<PaymentRefundResult> SubmitRefundAsync(IPayment payment, IPaymentRefund refund,
+        HttpRequestMessage request, WechatPayCredentials credentials, CancellationToken cancellationToken)
+    {
+        try
         {
-            Success = true,
-            RefundTradeNo = succeeded ? ReadString(root, "refund_id") : null,
-            TradeNo = ReadString(root, "transaction_id"),
-        };
+            using var response = await _client.SendAsync(request, credentials, cancellationToken);
+            var root = response?.RootElement ?? default;
+            EnsureRefundMatches(root, payment, refund);
+            // 申请响应只证明受理. 退款到账以回调或按原号查单为准.
+            var status = MapRefundStatus(ReadString(root, "status"));
+            return new PaymentRefundResult
+            {
+                Status = status == PaymentRefundStatusEnum.Succeeded ? PaymentRefundStatusEnum.Processing : status,
+                Success = true,
+                RefundTradeNo = ReadString(root, "refund_id"),
+                TradeNo = ReadString(root, "transaction_id"),
+            };
+        }
+        catch (WechatPayRequestException ex) when (ex.IsRefundRefusal)
+        {
+            return new PaymentRefundResult { Status = PaymentRefundStatusEnum.Rejected, Message = ex.Message };
+        }
     }
 
     public async Task<PaymentRefundQueryResult> QueryRefundAsync(IPayment payment, IPaymentRefund refund, CancellationToken cancellationToken = default)
     {
         var url = $"/v3/refund/domestic/refunds/{Uri.EscapeDataString(refund.RefundRequestNo)}";
-        using var response = await _client.SendAsync(HttpMethod.Get, url, null, cancellationToken);
-        var root = response?.RootElement ?? default;
-        var status = MapRefundStatus(ReadString(root, "status"));
-        if (status == PaymentRefundStatusEnum.Succeeded)
-            EnsureRefundMatches(root, payment, refund);
-        return new PaymentRefundQueryResult
+        var credentials = _client.ReadCredentials();
+        try
         {
-            Status = status,
-            RefundTradeNo = ReadString(root, "refund_id"),
-            TradeNo = ReadString(root, "transaction_id"),
-        };
+            using var response = await _client.SendAsync(HttpMethod.Get, url, null, credentials, cancellationToken);
+            var root = response?.RootElement ?? default;
+            EnsureRefundMatches(root, payment, refund);
+            return new PaymentRefundQueryResult
+            {
+                Status = MapRefundStatus(ReadString(root, "status")),
+                RefundTradeNo = ReadString(root, "refund_id"),
+                TradeNo = ReadString(root, "transaction_id"),
+            };
+        }
+        catch (WechatPayRequestException ex) when (ex.IsConfirmedMissing)
+        {
+            return new PaymentRefundQueryResult
+            {
+                MissingSubmissionFingerprint = RefundPayload(payment, refund, credentials.MchId).Fingerprint,
+            };
+        }
     }
 
     public Task<PaymentCallbackResult> HandlePaymentNotifyAsync(HttpRequest request, CancellationToken cancellationToken = default)
@@ -137,7 +176,7 @@ public class WechatPaymentProvider : IPaymentProvider
         var credentials = _client.ReadCredentials();
         var body = JsonSerializer.Serialize(new { mchid = credentials.MchId });
         var url = $"/v3/pay/transactions/out-trade-no/{Uri.EscapeDataString(payment.ClientSn)}/close";
-        await _client.SendAsync(HttpMethod.Post, url, body, cancellationToken);
+        await _client.SendAsync(HttpMethod.Post, url, body, credentials, cancellationToken);
         return new PaymentProviderResult { Success = true, TradeNo = payment.TradeNo };
     }
 
@@ -160,8 +199,7 @@ public class WechatPaymentProvider : IPaymentProvider
         var signature = request.Headers["Wechatpay-Signature"].ToString();
         if (!long.TryParse(timestamp, out var unix) || Math.Abs(DateTimeOffset.UtcNow.ToUnixTimeSeconds() - unix) > 300)
             return Fail("微信支付回调时间无效");
-        using var publicKey = WechatPayCrypto.LoadPublicKey(credentials.PublicKeyPem);
-        if (!WechatPayCrypto.Verify(publicKey, WechatPayCrypto.NotifyMessage(timestamp, nonce, body), signature))
+        if (!_client.Verify(credentials, WechatPayCrypto.NotifyMessage(timestamp, nonce, body), signature))
             return Fail("微信支付回调验签失败");
 
         using var envelope = JsonDocument.Parse(body);
@@ -180,19 +218,23 @@ public class WechatPaymentProvider : IPaymentProvider
         if (!isRefund)
         {
             var clientSn = ReadString(root, "out_trade_no");
-            if (string.IsNullOrWhiteSpace(clientSn) || MapTradeState(ReadString(root, "trade_state")) != PaymentStatusEnum.Succeeded)
+            var tradeStatus = MapTradeState(ReadString(root, "trade_state"));
+            if (string.IsNullOrWhiteSpace(clientSn) ||
+                tradeStatus != PaymentStatusEnum.Succeeded && tradeStatus != PaymentStatusEnum.RefundReported)
                 return Ok();
             var payment = _uow.Query<PaymentEntity>().FirstOrDefault(x => x.ClientSn == clientSn);
             if (payment is null) return Fail("支付单不存在");
             var total = root.TryGetProperty("amount", out var amount) && amount.TryGetProperty("total", out var totalValue) ? totalValue.GetInt32() : -1;
             if (total != WechatPayCrypto.ToFen(payment.Amount)) return Fail("支付金额不一致");
-            if (payment.Status == PaymentStatusEnum.Succeeded) return Ok();
-            await CompletePaymentWithRetryAsync(clientSn, ReadString(root, "transaction_id"), cancellationToken);
+            if (payment.Status == PaymentStatusEnum.Succeeded || payment.Status == PaymentStatusEnum.RefundReported) return Ok();
+            await ApplyTradeWithRetryAsync(clientSn, tradeStatus, ReadString(root, "transaction_id"), cancellationToken);
             return Ok();
         }
 
         var refundNo = ReadString(root, "out_refund_no");
-        if (string.IsNullOrWhiteSpace(refundNo) || MapRefundStatus(ReadString(root, "refund_status")) != PaymentRefundStatusEnum.Succeeded)
+        var refundStatus = MapRefundStatus(ReadString(root, "refund_status"));
+        if (string.IsNullOrWhiteSpace(refundNo) || refundStatus == PaymentRefundStatusEnum.Pending ||
+            refundStatus == PaymentRefundStatusEnum.Processing)
             return Ok();
         var refund = _uow.Query<PaymentRefundEntity>().FirstOrDefault(x => x.RefundRequestNo == refundNo);
         if (refund is null) return Fail("退款单不存在");
@@ -207,11 +249,11 @@ public class WechatPaymentProvider : IPaymentProvider
             return Fail(ex.Message);
         }
         if (refund.Status == PaymentRefundStatusEnum.Succeeded) return Ok();
-        await CompleteRefundWithRetryAsync(refundNo, ReadString(root, "refund_id"), cancellationToken);
+        await CompleteRefundWithRetryAsync(refundNo, ReadString(root, "refund_id"), refundStatus, cancellationToken);
         return Ok();
     }
 
-    private async Task CompletePaymentWithRetryAsync(string clientSn, string? transactionId, CancellationToken ct)
+    private async Task ApplyTradeWithRetryAsync(string clientSn, PaymentStatusEnum status, string? transactionId, CancellationToken ct)
     {
         for (var attempt = 0; ; attempt++)
         {
@@ -220,7 +262,8 @@ public class WechatPaymentProvider : IPaymentProvider
                 await using var scope = _scopeFactory.CreateAsyncScope();
                 var uow = scope.ServiceProvider.GetRequiredService<IUnitOfWork>();
                 using var filterScope = uow.As<GeexDbContext>().DisableAllDataFilters();
-                await uow.Request(new CompletePaymentRequest(clientSn, transactionId), ct);
+                var payment = uow.Query<PaymentEntity>().First(x => x.ClientSn == clientSn);
+                payment.ApplyProviderStatus(status, transactionId);
                 await uow.SaveChanges(ct);
                 return;
             }
@@ -231,7 +274,7 @@ public class WechatPaymentProvider : IPaymentProvider
         }
     }
 
-    private async Task CompleteRefundWithRetryAsync(string refundNo, string? refundTradeNo, CancellationToken ct)
+    private async Task CompleteRefundWithRetryAsync(string refundNo, string? refundTradeNo, PaymentRefundStatusEnum status, CancellationToken ct)
     {
         for (var attempt = 0; ; attempt++)
         {
@@ -240,7 +283,7 @@ public class WechatPaymentProvider : IPaymentProvider
                 await using var scope = _scopeFactory.CreateAsyncScope();
                 var uow = scope.ServiceProvider.GetRequiredService<IUnitOfWork>();
                 using var filterScope = uow.As<GeexDbContext>().DisableAllDataFilters();
-                await uow.Request(new CompletePaymentRefundRequest(refundNo, refundTradeNo), ct);
+                await uow.Request(new CompletePaymentRefundRequest(refundNo, refundTradeNo, status), ct);
                 await uow.SaveChanges(ct);
                 return;
             }
@@ -264,15 +307,18 @@ public class WechatPaymentProvider : IPaymentProvider
 
     private static string RequireHttps(string? url, string name)
     {
-        if (string.IsNullOrWhiteSpace(url) || !url.StartsWith("https://", StringComparison.OrdinalIgnoreCase))
-            throw new BusinessException(GeexExceptionType.OnPurpose, message: $"微信支付{name}必须是微信服务器可访问的 https 地址. 请填写 WECHAT_PAY_NOTIFY_URL");
+        if (!Uri.TryCreate(url, UriKind.Absolute, out var uri) || !uri.IsWellFormedOriginalString() ||
+            uri.Scheme != Uri.UriSchemeHttps || uri.Host.Length == 0 || uri.UserInfo.Length != 0 ||
+            uri.Query.Length != 0 || uri.Fragment.Length != 0)
+            throw new BusinessException(GeexExceptionType.OnPurpose, message: $"微信支付{name}须为完整且不带参数的公网 HTTPS 地址.");
         return url;
     }
 
     private static PaymentStatusEnum MapTradeState(string? state)
         => state switch
         {
-            "SUCCESS" or "REFUND" => PaymentStatusEnum.Succeeded,
+            "SUCCESS" => PaymentStatusEnum.Succeeded,
+            "REFUND" => PaymentStatusEnum.RefundReported,
             "CLOSED" => PaymentStatusEnum.Closed,
             "REVOKED" => PaymentStatusEnum.Revoked,
             "PAYERROR" => PaymentStatusEnum.Failed,
@@ -283,7 +329,8 @@ public class WechatPaymentProvider : IPaymentProvider
         => status switch
         {
             "SUCCESS" => PaymentRefundStatusEnum.Succeeded,
-            "CLOSED" or "ABNORMAL" => PaymentRefundStatusEnum.Failed,
+            "CLOSED" => PaymentRefundStatusEnum.Closed,
+            "ABNORMAL" => PaymentRefundStatusEnum.Abnormal,
             "PROCESSING" => PaymentRefundStatusEnum.Processing,
             _ => PaymentRefundStatusEnum.Pending,
         };

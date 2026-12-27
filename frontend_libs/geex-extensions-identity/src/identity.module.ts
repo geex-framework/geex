@@ -83,7 +83,8 @@ export function createIdentityModule(injector: Injector, deps: IdentityModuleDep
             const res = (await firstValueFrom(
               apollo.query<OrgsCacheResponse>({ query: GQL_ORGS_CACHE }),
             )) as unknown as OrgsCacheResponse;
-            await warmUsersCache(apollo);
+            // 用户全量缓存非首屏关键路径（消费者是人员显示组件），后台预热不阻塞 initialized 与首页渲染
+            warmUsersCache(apollo).catch((error) => console.error(error));
             const orgs = deepCopy(res.data?.orgsCache ?? []) as Org[];
             _orgsSignal.set(orgs);
             let allOwned: Org[] = [];

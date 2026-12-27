@@ -148,7 +148,7 @@ namespace MongoDB.Entities
             get => ((IEntityBase)this).DbContext;
             set => ((IEntityBase)this).DbContext = value;
         }
-        protected IServiceProvider ServiceProvider => ((IEntityBase)this).DbContext.ServiceProvider;
+        protected IServiceProvider? ServiceProvider => ((IEntityBase)this).DbContext?.ServiceProvider;
         public DateTimeOffset CreatedOn { get; set; }
         public DateTimeOffset ModifiedOn { get; set; }
 

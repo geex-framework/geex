@@ -35,6 +35,23 @@ public partial class PaymentRefund : Entity<PaymentRefund>, ITenantFilteredEntit
     public DateTimeOffset? FinishedAt { get; private set; }
     public string TenantCode { get; set; } = string.Empty;
 
+    [HotChocolate.GraphQLIgnore, System.Text.Json.Serialization.JsonIgnore]
+    public string? SubmissionFingerprint { get; private set; }
+    [HotChocolate.GraphQLIgnore, System.Text.Json.Serialization.JsonIgnore]
+    public DateTimeOffset? NextSubmissionOn { get; private set; }
+    [HotChocolate.GraphQLIgnore, System.Text.Json.Serialization.JsonIgnore]
+    public int SubmissionAttempts { get; private set; }
+
+    internal void RecordAttempt(string fingerprint, DateTimeOffset now)
+    {
+        if (Status != PaymentRefundStatusEnum.Pending || SubmissionFingerprint != null && SubmissionFingerprint != fingerprint)
+            throw new InvalidOperationException("Refund no longer matches the prepared submission.");
+        SubmissionFingerprint = fingerprint;
+        // 同一退款单至少间隔一分钟. 持续未送达时逐次延长到一小时.
+        NextSubmissionOn = now.AddMinutes(Math.Min(60, 1 << Math.Min(SubmissionAttempts, 6)));
+        SubmissionAttempts++;
+    }
+
     public void MarkProcessing()
     {
         if (Status != PaymentRefundStatusEnum.Pending)
@@ -46,28 +63,54 @@ public partial class PaymentRefund : Entity<PaymentRefund>, ITenantFilteredEntit
     {
         if (Status == PaymentRefundStatusEnum.Succeeded)
             return;
+        if (Status == PaymentRefundStatusEnum.Rejected)
+            throw new BusinessException(GeexExceptionType.OnPurpose, message: "A rejected request cannot complete.");
         Status = PaymentRefundStatusEnum.Succeeded;
         RefundTradeNo = refundTradeNo;
         TradeNo = tradeNo;
         FinishedAt = DateTimeOffset.UtcNow;
+        NotifyStatusChanged();
         this.AddDomainEvent(new PaymentRefundSucceededEvent(ClientSn, RefundRequestNo, Amount));
+    }
+
+    internal void Reject()
+    {
+        if (Status != PaymentRefundStatusEnum.Pending)
+            throw new BusinessException(GeexExceptionType.OnPurpose, message: "Only a pending refund can be rejected.");
+        Status = PaymentRefundStatusEnum.Rejected;
+        FinishedAt = DateTimeOffset.UtcNow;
     }
 
     public void MarkFailed()
     {
         if (Status == PaymentRefundStatusEnum.Succeeded)
             throw new BusinessException(GeexExceptionType.OnPurpose, message: "Cannot mark failed on succeeded refund.");
-        Status = PaymentRefundStatusEnum.Failed;
+        ApplyProviderStatus(PaymentRefundStatusEnum.Failed);
     }
 
     public void ApplyProviderStatus(PaymentRefundStatusEnum status, string? refundTradeNo = null, string? tradeNo = null)
     {
+        if (Status == status || Status == PaymentRefundStatusEnum.Succeeded || Status == PaymentRefundStatusEnum.Rejected ||
+            Status == PaymentRefundStatusEnum.Closed) return;
         if (status == PaymentRefundStatusEnum.Succeeded)
-            MarkSucceeded(refundTradeNo, tradeNo);
-        else if (status == PaymentRefundStatusEnum.Failed)
-            MarkFailed();
-        else if (status == PaymentRefundStatusEnum.Processing && Status != PaymentRefundStatusEnum.Processing)
-            MarkProcessing();
+        {
+            MarkSucceeded(refundTradeNo ?? RefundTradeNo, tradeNo ?? TradeNo);
+            return;
+        }
+        if (status == PaymentRefundStatusEnum.Pending) return;
+        if (status == PaymentRefundStatusEnum.Processing && Status != PaymentRefundStatusEnum.Pending) return;
+        if (status == PaymentRefundStatusEnum.Rejected) throw new InvalidOperationException("Use the refund refusal transaction.");
+        RefundTradeNo = refundTradeNo ?? RefundTradeNo;
+        TradeNo = tradeNo ?? TradeNo;
+        Status = status;
+        if (status == PaymentRefundStatusEnum.Closed) FinishedAt = DateTimeOffset.UtcNow;
+        if (status != PaymentRefundStatusEnum.Processing) NotifyStatusChanged();
+    }
+
+    private void NotifyStatusChanged()
+    {
+        if (Uow?.DbContext is { SupportTransaction: true } db) db.RequireDomainEventSuccess = true;
+        AddDomainEvent(new PaymentRefundStatusChangedEvent(ClientSn, RefundRequestNo, Amount, Status, FinishedAt));
     }
 
     public class PaymentRefundBsonConfig : BsonConfig<PaymentRefund>

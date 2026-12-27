@@ -12,6 +12,15 @@ public class WechatPayCryptoTests
     {
         WechatPayCrypto.ToFen(0.01m).ShouldBe(1);
         WechatPayCrypto.ToFen(1m).ShouldBe(100);
+        WechatPayCrypto.ToFen(0.290m).ShouldBe(29);
+        WechatPayCrypto.ToFen(21474836.47m).ShouldBe(int.MaxValue);
+    }
+
+    [Fact]
+    public void ToFen_never_rounds_a_payment_or_refund()
+    {
+        foreach (var invalid in new[] { -1m, 0m, 0.004m, 1.235m, 21474836.48m, decimal.MaxValue })
+            Should.Throw<BusinessException>(() => WechatPayCrypto.ToFen(invalid));
     }
 
     [Fact]

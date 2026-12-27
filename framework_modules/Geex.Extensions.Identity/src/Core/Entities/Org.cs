@@ -81,6 +81,12 @@ public partial class Org : Entity<Org>, ITenantFilteredEntity, IOrg
     /// </summary>
     public OrgTypeEnum OrgType { get; set; }
 
+    /// <summary>
+    ///     是否已归档。业务侧约定的"封存"标记（如学校场景毕业届的组织节点）；框架默认查询行为不变，
+    ///     是否排除归档节点由调用方显式过滤（orgs 查询已支持按本字段筛选）。归档不影响历史数据可见性。
+    /// </summary>
+    public bool IsArchived { get; set; }
+
     /// <inheritdoc />
     public string? TenantCode { get; set; }
 
