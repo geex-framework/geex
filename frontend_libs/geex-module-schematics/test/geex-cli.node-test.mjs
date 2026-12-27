@@ -1,6 +1,10 @@
 import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
+import fs from "node:fs";
+import os from "node:os";
 import path from "node:path";
 import { describe, it } from "node:test";
+import { fileURLToPath } from "node:url";
 
 import { buildInvocation, isExecutedAsCli, runCli } from "../bin/geex.mjs";
 
@@ -52,17 +56,61 @@ describe("geex CLI", () => {
     assert.equal(buildInvocation(["generate", "contract.json", "--force"]).exitCode, 1);
   });
 
-  it("defaults bare sync to --all", () => {
-    const invocation = buildInvocation(["sync", "--force"], "collection.json", {
-      schematicsCli: "schematics.js",
+  for (const [args, selected] of [
+    [["--name=logs", "--force"], ["logs"]],
+    [["--name=logs"], ["logs"]],
+    [["--name", "logs", "--force"], ["logs"]],
+    [["logs", "--force"], ["logs"]],
+    [["--force"], ["logs", "stars"]],
+    [["--path", "src/elsewhere", "--force"], ["logs", "stars"]],
+    [["--all", "--force"], ["logs", "stars"]],
+    [["--name=", "--force"], []],
+    [["", "--force"], []],
+    [["--no-all", "--force"], []],
+    [["--nmae=logs", "--force"], []],
+    [["--name=unknown", "--force"], []],
+    [["logs", "--all", "--force"], []],
+    [["logs", "--name=stars", "--force"], []],
+    [["logs", "--positional=stars", "--force"], []],
+    [["logs", "stars", "--force"], []],
+  ]) {
+    it(`limits sync to the selected installations for ${JSON.stringify(args)}`, t => {
+      const cwd = fs.mkdtempSync(path.join(os.tmpdir(), "geex-sync-"));
+      t.after(() => fs.rmSync(cwd, { recursive: true, force: true }));
+      const modules = {
+        logs: { template: "audit-logs", path: "src/plugins/logs" },
+        stars: { template: "favorites", path: "src/modules/stars" },
+      };
+      const pkg = path.join(cwd, "package.json");
+      fs.writeFileSync(pkg, JSON.stringify({ dependencies: { "@geexcode/geex-angular": "11.0.0" } }));
+      const manifest = path.join(cwd, ".geex/modules.json");
+      fs.mkdirSync(path.dirname(manifest));
+      fs.writeFileSync(manifest, JSON.stringify({ modules }));
+      for (const [name, entry] of Object.entries(modules)) {
+        fs.mkdirSync(path.join(cwd, entry.path), { recursive: true });
+        fs.writeFileSync(path.join(cwd, entry.path, "index.ts"), "// custom " + name);
+      }
+
+      const cli = fileURLToPath(new URL("../bin/geex.mjs", import.meta.url));
+      const result = spawnSync(process.execPath, [cli, "sync", ...args, "--no-dry-run"], {
+        cwd, encoding: "utf8",
+      });
+      assert.ifError(result.error);
+      assert.equal(result.status, selected.length ? 0 : 1, result.stdout + result.stderr);
+      const saved = JSON.parse(fs.readFileSync(manifest, "utf8")).modules;
+      const { dependencies } = JSON.parse(fs.readFileSync(pkg, "utf8"));
+      const read = folder => fs.readFileSync(path.join(folder, "index.ts"), "utf8");
+      for (const [name, entry] of Object.entries(modules)) {
+        const active = selected.includes(name);
+        const expected = active && args.includes("--force")
+          ? read(path.join(import.meta.dirname, "../files/extensions", entry.template)) : "// custom " + name;
+        assert.equal(read(path.join(cwd, entry.path)), expected);
+        assert.equal(dependencies["@geexcode/geex-extensions-" + entry.template], active ? "11.0.0" : undefined);
+        if (active) assert.ok(saved[name].syncedAt);
+        else assert.deepEqual(saved[name], entry);
+      }
     });
-    assert.deepEqual(invocation.args, [
-      "schematics.js",
-      "collection.json:sync-module",
-      "--all",
-      "--overwrite",
-    ]);
-  });
+  }
 
   it("compares CLI entry paths via realpath", () => {
     assert.equal(isExecutedAsCli(process.argv[1], import.meta.url), true);

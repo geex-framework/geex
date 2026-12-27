@@ -144,6 +144,17 @@ describe("sync-module schematic", () => {
     assert.ok(Date.parse(afterManifest.modules["blob-storage"].syncedAt));
   });
 
+  it("requires an explicit sync target through the Schematic API", async () => {
+    const { runner, tree } = await addModule("audit-logs");
+    const source = "src/app/modules/audit-logs/index.ts";
+    const original = tree.readText(source);
+    tree.overwrite(source, "// custom logs");
+    await assert.rejects(runner.runSchematic("sync-module", { force: true }, tree));
+    assert.equal(tree.readText(source), "// custom logs");
+    const synced = await runner.runSchematic("sync-module", { force: true, all: true }, tree);
+    assert.equal(synced.readText(source), original);
+  });
+
   it("syncs every recorded module when --all is set", async () => {
     const { runner, tree } = await addModule("blob-storage");
     const second = await runner.runSchematic("add-module", { name: "mocking", path: "src/app/modules" }, tree);
