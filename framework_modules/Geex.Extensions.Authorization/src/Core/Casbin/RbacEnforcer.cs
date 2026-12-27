@@ -270,9 +270,16 @@ internal sealed class RbacEnforcer : IRbacEnforcer
         foreach (var key in _changed)
         {
             var additions = _pending[key].ToDictionary(RuleKey);
+            var removals = new List<CasbinRule>();
             foreach (var rule in bySubject[key])
-                if (!additions.Remove(RuleKey(rule)))
-                    await _uow.Attach(rule).DeleteAsync(cancellationToken);
+                if (!additions.Remove(RuleKey(rule))) removals.Add(rule);
+            if (additions.Count == 0 && removals.Count == 0) continue;
+
+            // 本地角色集合即使恢复原值, 此时的策略差异也可能来自另一笔已提交的成员变更.
+            if (key.Type == "g" && DB.InterfaceCache.ContainsKey(typeof(IAuthUser)))
+                context.MemoryDataCache.Get<IAuthUser>(key.Subject)?.MarkRevisionChanged();
+
+            foreach (var rule in removals) await _uow.Attach(rule).DeleteAsync(cancellationToken);
             foreach (var rule in additions.Values) _uow.Attach(rule);
         }
         _changed.Clear();
