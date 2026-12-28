@@ -1,5 +1,5 @@
 import { GEEX_I18N } from "@geexcode/geex-angular";
-import { Component, EventEmitter, inject, Input, OnChanges, OnDestroy, Output, QueryList, ViewChildren } from "@angular/core";
+import { Component, EventEmitter, inject, Input, OnChanges, OnDestroy, Output, QueryList, type SimpleChanges, ViewChildren } from "@angular/core";
 import { FormControl, FormGroup, Validators } from "@angular/forms";
 import { NzEmptyModule } from "ng-zorro-antd/empty";
 import { NzMessageService } from "ng-zorro-antd/message";
@@ -88,9 +88,16 @@ export class ApprovalDynamicFormComponent implements OnChanges, OnDestroy {
   private lastFields?: ApprovalUiField[];
   private lastAccess = "";
 
-  ngOnChanges(): void {
+  ngOnChanges(changes: SimpleChanges): void {
     const access = `${this.editable}/${this.creating}/${this.flow}`;
     if (this.values === this.emitted && this.fields === this.lastFields && access === this.lastAccess) return;
+    // Keep the existing file controls and their download links while awaiting a creation receipt.
+    if (this.creating && changes["editable"] && !changes["creating"] && !changes["fields"] && !changes["values"]) {
+      this.lastAccess = access;
+      if (this.editable) this.form.enable({ emitEvent: false });
+      else this.form.disable({ emitEvent: false });
+      return;
+    }
     this.subscription?.unsubscribe();
     this.lastFields = this.fields;
     this.lastAccess = access;

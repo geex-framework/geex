@@ -15,6 +15,7 @@ import {
   approvalFlowTemplates,
   approvalFlowTemplateById,
   createApprovalFlow,
+  type createApprovalFlowVariables,
   ApprovalFlowTemplateDetail,
 } from "../../graphql/operations.gql";
 import { ApprovalDynamicFormComponent } from "../dynamic-form/dynamic-form.component";
@@ -79,7 +80,10 @@ export class StartApprovalFlowService {
     @if (context.information) {
       <nz-alert nzType="info" [nzMessage]="context.information!" nzShowIcon class="mb-md" />
     }
-    <div style="max-height:60vh;overflow:auto;padding:2px">
+    @if (unconfirmed && !saving()) {
+      <nz-alert nzType="warning" nzShowIcon [nzMessage]="I18N.ApprovalFlows.start.unconfirmed" />
+    }
+    <div style="max-height:60vh;overflow:auto;padding:2px" [attr.inert]="saving() ? '' : null">
       @if (step === 0) {
         <div nz-row [nzGutter]="16" class="mb-md">
           <div nz-col [nzXs]="24" [nzMd]="12"
@@ -138,22 +142,22 @@ export class StartApprovalFlowService {
         <form nz-form [formGroup]="form" nzLayout="vertical">
           <nz-form-item
             ><nz-form-label nzRequired>{{ I18N.ApprovalFlows.start.name }}</nz-form-label
-            ><nz-form-control [nzErrorTip]="I18N.ApprovalFlows.start.nameRequired"> <input nz-input formControlName="name" /> </nz-form-control
+            ><nz-form-control [nzErrorTip]="I18N.ApprovalFlows.start.nameRequired"> <input nz-input formControlName="name" [readOnly]="!!unconfirmed" /> </nz-form-control
           ></nz-form-item>
           <nz-form-item
             ><nz-form-label>{{ I18N.ApprovalFlows.start.description }}</nz-form-label
             ><nz-form-control>
-              <textarea nz-input formControlName="description" rows="2"></textarea></nz-form-control
+              <textarea nz-input formControlName="description" [readOnly]="!!unconfirmed" rows="2"></textarea></nz-form-control
           ></nz-form-item>
         </form>
         <nz-divider [nzText]="I18N.ApprovalFlows.form.title" />
-        <approval-dynamic-form [fields]="selected.formFields" [(values)]="draft.values" [editable]="true" [creating]="true" [flow]="true" />
+        <approval-dynamic-form [fields]="selected.formFields" [(values)]="draft.values" [editable]="!unconfirmed" [creating]="true" [flow]="true" />
         <nz-divider [nzText]="I18N.ApprovalFlows.nodes" />
         @for (node of selected.nodes; track node.id; let i = $index) {
           <nz-form-item
             ><nz-form-label nzRequired>{{ i + 1 }}. {{ node.name }}</nz-form-label
             ><nz-form-control>
-              <nz-select [(ngModel)]="draft.auditors[i]" user-select [userScope]="{ enabledOnly: true, orgCode: selected.orgCode }" style="width:100%" [nzPlaceHolder]="I18N.ApprovalFlows.start.chooseAuditor" />
+              <nz-select [(ngModel)]="draft.auditors[i]" [nzDisabled]="!!unconfirmed" user-select [userScope]="{ enabledOnly: true, orgCode: selected.orgCode }" style="width:100%" [nzPlaceHolder]="I18N.ApprovalFlows.start.chooseAuditor" />
               <small>{{ I18N.ApprovalFlows.start.nodeSummary.replace("{count}", "" + node.formFields.length) }}</small>
             </nz-form-control></nz-form-item
           >
@@ -171,7 +175,7 @@ export class StartApprovalFlowService {
         <button nz-button nzType="primary" [disabled]="!selectedId || loading" (click)="next()">{{ I18N.ApprovalFlows.start.next }}</button>
       }
       @if (step === 1) {
-        <button nz-button [disabled]="saving() || linkedConflict" (click)="back()">{{ I18N.ApprovalFlows.start.previous }}</button>
+        <button nz-button [disabled]="saving() || !!unconfirmed || linkedConflict" (click)="back()">{{ I18N.ApprovalFlows.start.previous }}</button>
         @if (templateIssue === "unavailable" || (templateIssue !== "missing" && editConflict.has(form))) {
           <button nz-button [disabled]="saving()" (click)="refreshDraft()">{{ I18N.Geex.mutation.refreshData }}</button>
         }
@@ -219,6 +223,7 @@ export class StartApprovalFlowComponent implements OnInit {
   private readonly tenant = geex?.multiTenant?.current()?.code;
   private readonly creator = geex?.authentication?.user()?.id;
   private requestNo?: string;
+  protected unconfirmed?: createApprovalFlowVariables["request"];
   private selectionSequence = 0;
   private entryTemplateId?: string;
   choicesUnavailable = false;
@@ -384,7 +389,7 @@ export class StartApprovalFlowComponent implements OnInit {
 
   get hasDraft(): boolean {
     if (this.step === 2) return false;
-    if (this.currentChanged) return true;
+    if (this.unconfirmed || this.currentChanged) return true;
     for (const [id, saved] of this.drafts) {
       if (saved.dirty && (this.step === 0 || id !== this.selected?.id)) return true;
     }
@@ -405,7 +410,7 @@ export class StartApprovalFlowComponent implements OnInit {
   }
 
   back(): void {
-    if (!this.selected || this.saving() || this.linkedConflict) return;
+    if (!this.selected || this.saving() || this.unconfirmed || this.linkedConflict) return;
     if (!this.dynamicForm?.filesReady()) return;
     this.drafts.set(this.selected.id, {
       revision: this.selected.revision,
@@ -434,6 +439,7 @@ export class StartApprovalFlowComponent implements OnInit {
   }
 
   private async checkTemplate(current: () => boolean): Promise<void> {
+    if (this.unconfirmed) return;
     if (this.step === 0) return this.refreshTemplates(current);
     const selected = this.selected;
     if (!selected || this.step !== 1 || this.checkingTemplate || this.templateIssue === "missing" || this.editConflict.has(this.form)) return;
@@ -495,39 +501,41 @@ export class StartApprovalFlowComponent implements OnInit {
     const selected = this.selected;
     if (!selected || !this.editing(selected) || this.saving() || this.checkingTemplate || this.templateIssue) return;
     if (this.editConflict.has(this.form)) return this.refreshDraft();
-    if (!this.dynamicForm?.filesReady()) return;
-    this.form.markAllAsTouched();
-    if (!this.form.valid || !this.dynamicForm?.validate() || this.draft.auditors.some(id => !id)) {
-      this.message.warning(this.I18N.ApprovalFlows.start.incomplete);
-      return;
+    let request = this.unconfirmed;
+    if (!request) {
+      if (!this.dynamicForm?.filesReady()) return;
+      this.form.markAllAsTouched();
+      if (!this.form.valid || !this.dynamicForm.validate() || this.draft.auditors.some(id => !id)) {
+        this.message.warning(this.I18N.ApprovalFlows.start.incomplete);
+        return;
+      }
+      request = {
+        ...this.form.getRawValue(),
+        requestNo: this.context.entityType != null ? undefined : (this.requestNo ??= crypto.randomUUID()),
+        templateId: selected.id,
+        templateRevision: selected.revision,
+        associatedEntityType: this.context.entityType,
+        associatedEntityId: this.context.entityId,
+        associatedEntityRevision: this.context.entityRevision,
+        formValues: cleanValues(this.dynamicForm.readValues()),
+        nodes: selected.nodes.map((node, index) => ({
+          id: node.id,
+          name: node.name,
+          index,
+          auditUserId: this.draft.auditors[index],
+          auditRole: node.auditRole,
+          carbonCopyUserIds: [...(node.carbonCopyUserIds ?? [])],
+        })),
+      };
+      if (request.requestNo) this.unconfirmed = request;
     }
     const current = () => this.editing(selected);
     try {
-      const result = await this.mutation.run(
-        createApprovalFlow,
-        {
-          request: {
-            ...this.form.getRawValue(),
-            requestNo: this.context.entityType != null ? undefined : (this.requestNo ??= crypto.randomUUID()),
-            templateId: selected.id,
-            templateRevision: selected.revision,
-            associatedEntityType: this.context.entityType,
-            associatedEntityId: this.context.entityId,
-            associatedEntityRevision: this.context.entityRevision,
-            formValues: cleanValues(this.dynamicForm.readValues()),
-            nodes: selected.nodes.map((node, index) => ({
-              id: node.id,
-              name: node.name,
-              index,
-              auditUserId: this.draft.auditors[index],
-              auditRole: node.auditRole,
-              carbonCopyUserIds: node.carbonCopyUserIds ?? [],
-            })),
-          },
-        },
-        data => !!data.createApprovalFlow?.id,
-      );
+      const result = await this.mutation.run(createApprovalFlow, { request }, data => !!data.createApprovalFlow?.id);
       if (!current()) return;
+      // A timeout or duplicate-key race can follow a committed start. Only a matching rejection releases the draft.
+      if (!result && request.requestNo && this.mutation.unregisteredRequestNo !== request.requestNo) return;
+      this.unconfirmed = undefined;
       if (!result && this.mutation.conflicted) {
         await this.reviewTemplate(selected, current);
         return;

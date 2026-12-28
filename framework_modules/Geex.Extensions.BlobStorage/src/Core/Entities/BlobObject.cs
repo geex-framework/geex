@@ -72,8 +72,9 @@ namespace Geex.Extensions.BlobStorage.Core.Entities
             {
                 FileName = dataStream is FileStream fs ? Path.GetFileName(fs.Name) : file.Name;
                 MimeType = NormalizeContentType(file.ContentType, FileName);
-                Md5 = request.Md5;
                 StorageType = request.StorageType;
+                Md5 = StorageType == BlobStorageType.FileSystem && IsDigest(request.Md5)
+                    ? request.Md5!.ToLowerInvariant() : request.Md5;
                 FileSize = file.Length ?? dataStream.Length;
                 UploadPending = true;
                 _upload = new BlobUpload(uow.DbContext, this);
@@ -197,7 +198,7 @@ namespace Geex.Extensions.BlobStorage.Core.Entities
         public string GetFilePath()
         {
             var options = this.DbContext.ServiceProvider.GetService<BlobStorageModuleOptions>();
-            return Path.Combine(options.FileSystemStoragePath, this.Md5);
+            return Path.Combine(options.FileSystemStoragePath, IsDigest(Md5) ? Md5!.ToLowerInvariant() : Md5);
         }
 
         /// <summary>
@@ -403,16 +404,24 @@ namespace Geex.Extensions.BlobStorage.Core.Entities
             var directory = context.ServiceProvider.GetRequiredService<BlobStorageModuleOptions>().FileSystemStoragePath;
             File.Delete(Path.Combine(directory, id + ".upload"));
             if (!IsDigest(md5)) return;
-            using var guard = await LockContentAsync(context, md5!, token);
-            if (await HasReferencesAsync(context, id, BlobStorageType.FileSystem, md5!, token)) return;
-            File.Delete(Path.Combine(directory, md5!));
+            var digest = md5!.ToLowerInvariant();
+            using var guard = await LockContentAsync(context, digest, token);
+            if (await HasReferencesAsync(context, id, BlobStorageType.FileSystem, digest, token)) return;
+            File.Delete(Path.Combine(directory, digest));
         }
 
         // 提交先发布元数据再注销租约. 反向读取才能覆盖两者的交接窗口.
         internal static async Task<bool> HasReferencesAsync(DbContext context, string id, BlobStorageType storage,
-            string md5, CancellationToken token) =>
-            await UploadLease.HasOtherUploadAsync(context, id, storage, md5, token) ||
-            await context.Collection<BlobObject>().Find(x => x.Md5 == md5 && x.StorageType == storage).AnyAsync(token);
+            string md5, CancellationToken token)
+        {
+            // 旧版文件复用可能保留调用方传入的混合大小写摘要, 租约和已发布记录都要核对.
+            var options = storage == BlobStorageType.FileSystem
+                ? new FindOptions { Collation = new Collation("en", strength: CollationStrength.Secondary) }
+                : null;
+            return await UploadLease.Collection(context).Find(x => x.Id != id && !x.Releasing &&
+                       x.Storage == storage.Value && x.Md5 == md5, options).AnyAsync(token) ||
+                   await context.Collection<BlobObject>().Find(x => x.Md5 == md5 && x.StorageType == storage, options).AnyAsync(token);
+        }
 
         /// <summary>
         /// Streams the file from storage based on storage type

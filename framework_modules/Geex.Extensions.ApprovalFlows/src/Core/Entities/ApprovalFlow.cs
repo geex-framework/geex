@@ -167,7 +167,26 @@ public partial class ApprovalFlow : Entity<ApprovalFlow>, ITenantFilteredEntity,
 
         if (!context.SupportTransaction) throw new UserFriendlyException("独立审批需要数据库事务支持.");
         context.RequireDomainEventSuccess = true;
-        var flow = work.Create(request);
+        ApprovalFlow flow;
+        try
+        {
+            flow = work.Create(request);
+        }
+        catch (Exception error) when (error is UserFriendlyException or WriteConflictException)
+        {
+            // 已登记的原流程可能因组织范围变化而不可见. 只检查同租户本人的登记, 不返回不可见流程.
+            using (context.DisableDataFilters(typeof(IOrgFilteredEntity)))
+                if (work.Query<ApprovalFlow>().InTenant(tenant).Any(x =>
+                        x.CreatorUserId == creator && x.StartRequestNo == number))
+                    throw;
+            BusinessException rejected = error switch
+            {
+                WriteConflictException conflict => conflict,
+                RevisionConflictException => new WriteConflictException(WriteConflictReason.RevisionChanged, error.Message),
+                _ => new BusinessException(GeexExceptionType.ValidationFailed, error, error.Message)
+            };
+            throw new RequestNotRegisteredException(number, rejected);
+        }
         flow.StartRequestNo = number;
         flow.StartRequestHash = hash;
         await flow.Start();

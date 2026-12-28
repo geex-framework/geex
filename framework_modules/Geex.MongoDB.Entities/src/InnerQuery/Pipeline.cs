@@ -2054,13 +2054,22 @@ namespace MongoDB.Entities.InnerQuery
             throw new InvalidQueryException("Unsupported Expression inside SelectMany");
         }
 
+        private BsonValue BuildProjectedValue(Expression expression)
+        {
+            var value = BuildMongoSelectExpression(expression);
+            // Keep nullable fields present for first-row deserialization and whole-document Distinct.
+            return expression is not ConstantExpression &&
+                   (expression.Type == typeof(string) || Nullable.GetUnderlyingType(expression.Type) != null)
+                ? OrNull(value) : value;
+        }
+
         private BsonDocument BuildDocumentProjection(NewExpression creation)
         {
             var fields = new BsonDocument();
             if (creation.Members is { } members)
             {
                 for (var i = 0; i < members.Count; i++)
-                    fields.Add(GetMongoFieldName(members[i]), BuildMongoSelectExpression(creation.Arguments[i]));
+                    fields.Add(GetMongoFieldName(members[i]), BuildProjectedValue(creation.Arguments[i]));
                 return fields;
             }
 
@@ -2073,7 +2082,7 @@ namespace MongoDB.Entities.InnerQuery
             {
                 var name = parameters[i].Name!;
                 var property = properties.FirstOrDefault(p => p.Name.Equals(name, StringComparison.OrdinalIgnoreCase));
-                fields.Add(property == null ? name : GetMongoFieldName(property), BuildMongoSelectExpression(creation.Arguments[i]));
+                fields.Add(property == null ? name : GetMongoFieldName(property), BuildProjectedValue(creation.Arguments[i]));
             }
             return fields;
         }
@@ -2103,7 +2112,7 @@ namespace MongoDB.Entities.InnerQuery
                 if (lambdaExp.Body is MemberInitExpression initializer)
                 {
                     foreach (var binding in initializer.Bindings.Cast<MemberAssignment>())
-                        fields.Add(GetMongoFieldName(binding.Member), BuildMongoSelectExpression(binding.Expression));
+                        fields.Add(GetMongoFieldName(binding.Member), BuildProjectedValue(binding.Expression));
                 }
 
                 // MongoDB otherwise retains the source _id and makes equal projections distinct.
@@ -2113,14 +2122,8 @@ namespace MongoDB.Entities.InnerQuery
                 return;
             }
 
-            BsonValue expressionValue = BuildMongoSelectExpression(lambdaExp.Body);
-            // Keep the result field present for first-row deserialization and whole-document Distinct.
-            if (lambdaExp.Body is not ConstantExpression &&
-                (lambdaExp.Body.Type == typeof(string) || Nullable.GetUnderlyingType(lambdaExp.Body.Type) != null))
-                expressionValue = OrNull(expressionValue);
-
             AddToPipeline("$project", new BsonDocument {
-                new BsonElement(PIPELINE_DOCUMENT_RESULT_NAME, expressionValue),
+                new BsonElement(PIPELINE_DOCUMENT_RESULT_NAME, BuildProjectedValue(lambdaExp.Body)),
                 new BsonElement("_id", new BsonInt32(0)),
             });
             _currentPipelineDocumentUsesResultHack = true;

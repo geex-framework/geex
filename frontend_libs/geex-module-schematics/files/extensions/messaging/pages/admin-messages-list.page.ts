@@ -105,6 +105,11 @@ export class MessagingAdminListPage extends RoutedListComponent<Params, ManagedM
   private monitorMessage(record: () => ManagedMessage, apply: (fresh: ManagedMessage, overwrite: boolean) => void,
     editing = false) {
     this.review.reset();
+    const accept = (fresh: ManagedMessage, overwrite: boolean) => {
+      this.data.update(rows => rows.map(row => row.id === fresh.id ? fresh : row));
+      this.selection.reconcile(this.data(), this.total());
+      apply(fresh, overwrite);
+    };
     const recover = (initial?: ManagedMessage) => {
       const item = record();
       return this.review.reject(item, {
@@ -125,14 +130,15 @@ export class MessagingAdminListPage extends RoutedListComponent<Params, ManagedM
               draft: draft.severity, changed: severity },
           ], text || severity);
         },
-        apply: (fresh, overwrite) => {
-          this.data.update(rows => rows.map(row => row.id === fresh.id ? fresh : row));
-          apply(fresh, overwrite);
-        },
+        apply: accept,
       });
     };
     return {
       recover,
+      review: {
+        required: () => this.review.has(record()),
+        refresh: () => this.review.retry(record()),
+      },
       watch: {
         types: this.changeTypes,
         check: async (current: () => boolean) => {
@@ -140,7 +146,7 @@ export class MessagingAdminListPage extends RoutedListComponent<Params, ManagedM
           if (this.review.has(item)) return;
           const fresh = await this.readMessage(item.id);
           if (!current() || item !== record() || this.mutation.pending() || fresh?.revision === item.revision) return;
-          if (editing && fresh && !this.createForm.dirty) apply(fresh, false);
+          if (editing && fresh && !this.createForm.dirty) accept(fresh, false);
           else await recover(fresh);
         },
       },
@@ -154,7 +160,7 @@ export class MessagingAdminListPage extends RoutedListComponent<Params, ManagedM
     });
     let original = fields(item);
     this.createForm.reset(original);
-    const { recover, watch } = this.monitorMessage(() => item, (fresh, overwrite) => {
+    const { recover, watch, review } = this.monitorMessage(() => item, (fresh, overwrite) => {
       const { text, severity } = this.createForm.getRawValue();
       const changes = changedFields(original, { text: text.trim(), severity });
       item = fresh;
@@ -167,6 +173,7 @@ export class MessagingAdminListPage extends RoutedListComponent<Params, ManagedM
     }, true);
     this.mutation.openForm({
       watch,
+      review,
       nzTitle: this.I18N.Messaging.editModalTitle,
       nzContent: this.createTpl(),
       form: this.createForm,
@@ -193,7 +200,7 @@ export class MessagingAdminListPage extends RoutedListComponent<Params, ManagedM
   }
 
   openSend(item: ManagedMessage): void {
-    const { recover, watch } = this.monitorMessage(() => item, fresh => {
+    const { recover, watch, review } = this.monitorMessage(() => item, fresh => {
       item = fresh;
       this.sending.set(fresh);
       this.sendForm.reset({ userIds: [] });
@@ -202,6 +209,7 @@ export class MessagingAdminListPage extends RoutedListComponent<Params, ManagedM
     this.sendForm.reset({ userIds: [] });
     this.mutation.openForm({
       watch,
+      review,
       nzTitle: this.I18N.Messaging.sendModalTitle,
       nzContent: this.sendTpl(),
       form: this.sendForm,
@@ -225,13 +233,14 @@ export class MessagingAdminListPage extends RoutedListComponent<Params, ManagedM
   }
 
   openRevoke(item: ManagedMessage): void {
-    const { recover, watch } = this.monitorMessage(() => item, fresh => {
+    const { recover, watch, review } = this.monitorMessage(() => item, fresh => {
       item = fresh;
       this.revokeForm.reset({ userIds: [] });
     });
     this.revokeForm.reset({ userIds: [] });
     this.mutation.openForm({
       watch,
+      review,
       afterSuccess: () => this.refresh(),
       nzTitle: this.I18N.Messaging.revokeModalTitle,
       nzContent: this.revokeTpl(),

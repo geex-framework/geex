@@ -72,7 +72,7 @@ export class OrgEditModalComponent extends ModalComponentBase implements OnInit 
       title: this.isEditMode ? this.I18N.Identity.org.editTitle : this.I18N.Identity.org.createTitle,
       dirty: () => this.dirty,
       saving: () => this.mutation.pending() || this.recovery.refreshing(),
-      disabled: () => !this.valid,
+      disabled: () => !this.recovery.has(this.org) && !this.valid,
       save: () => this.submit(),
     });
   }
@@ -121,11 +121,12 @@ export class OrgEditModalComponent extends ModalComponentBase implements OnInit 
   }
 
   async submit() {
-    if (!this.valid || this.mutation.pending() || this.recovery.refreshing()) return;
+    if (this.mutation.pending() || this.recovery.refreshing()) return;
     if (this.recovery.has(this.org)) {
       await this.recovery.retry(this.org);
       return;
     }
+    if (!this.valid) return;
     let saved: OrgBrief | undefined;
     try {
       if (this.org.id) {

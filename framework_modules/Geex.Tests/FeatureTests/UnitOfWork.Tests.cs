@@ -7,7 +7,6 @@ using Microsoft.Extensions.DependencyInjection;
 using MongoDB.Bson;
 using MongoDB.Driver;
 using MongoDB.Entities;
-using MongoDB.Entities.Interceptors;
 
 using Shouldly;
 
@@ -32,14 +31,57 @@ namespace Geex.Tests.FeatureTests
             }
         }
 
-        private sealed class FinalEdit : Entity<FinalEdit>, ISaveIntercepted
+        [Fact]
+        public async Task DeleteBatchRequiresEveryTrackedTargetToStillExist()
         {
-            internal Action? Edit { get; init; }
-            public Task InterceptOnSave(IEntityBase originalValue)
+            using var scope = RootService.CreateScope();
+            var work = scope.ServiceProvider.GetRequiredService<IUnitOfWork>();
+            var stale = work.Attach(new ValidationSample { Name = "已删除" });
+            var retained = work.Attach(new ValidationSample { Name = "保留" });
+            await work.SaveChanges();
+            using (var other = RootService.CreateScope())
             {
-                Edit?.Invoke();
-                return Task.CompletedTask;
+                var writer = other.ServiceProvider.GetRequiredService<IUnitOfWork>();
+                await writer.DeleteAsync<ValidationSample>(stale.Id);
+                await writer.SaveChanges();
             }
+            await Should.ThrowAsync<BusinessException>(() => work.DeleteAsync<ValidationSample>([retained.Id, stale.Id]));
+            await work.SaveChanges();
+            using var check = RootService.CreateScope();
+            check.ServiceProvider.GetRequiredService<IUnitOfWork>().Query<ValidationSample>()
+                .Any(x => x.Id == retained.Id).ShouldBeTrue();
+        }
+
+        [Fact]
+        public async Task DeleteBatchRequiresTransactionsBeforeDeferringMultipleDeletes()
+        {
+            using var scope = RootService.CreateScope();
+            var work = scope.ServiceProvider.GetRequiredService<IUnitOfWork>();
+            work.DbContext.SupportTransaction = false;
+            var first = work.Attach(new ValidationSample { Name = "一" });
+            var second = work.Attach(new ValidationSample { Name = "二" });
+            await work.SaveChanges();
+            await Should.ThrowAsync<InvalidOperationException>(() => work.DeleteAsync<ValidationSample>([first.Id, second.Id]));
+            await work.SaveChanges();
+            using var check = RootService.CreateScope();
+            check.ServiceProvider.GetRequiredService<IUnitOfWork>().Query<ValidationSample>()
+                .Count(x => x.Id == first.Id || x.Id == second.Id).ShouldBe(2);
+        }
+
+        [Fact]
+        public async Task DeleteBatchRequiresNoTransactionToDiscardDraftsAndDeleteOneRecord()
+        {
+            using var scope = RootService.CreateScope();
+            var work = scope.ServiceProvider.GetRequiredService<IUnitOfWork>();
+            work.DbContext.SupportTransaction = false;
+            var existing = work.Attach(new ValidationSample { Name = "已有" });
+            await work.SaveChanges();
+            var draft = work.Attach(new ValidationSample { Name = "草稿" });
+            (await work.DeleteAsync<ValidationSample>([draft.Id, existing.Id, existing.Id])).ShouldBe(1);
+            await work.SaveChanges();
+            using var check = RootService.CreateScope();
+            check.ServiceProvider.GetRequiredService<IUnitOfWork>().Query<ValidationSample>()
+                .Any(x => x.Id == existing.Id || x.Id == draft.Id).ShouldBeFalse();
         }
 
         [Fact]

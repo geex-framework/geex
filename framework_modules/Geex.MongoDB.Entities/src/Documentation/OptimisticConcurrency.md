@@ -30,6 +30,10 @@ Geex 11 移除了 `DbContext.PersistingTransaction`. 升级时移除该事件的
 
 [角色与权限](../../../Geex.Extensions.Authorization/src/Core/Casbin/RbacEnforcer.cs) 按规则类型和授权对象合并本批次的变更, 在领域事件中比较已有规则和期望规则. 工作单元只新增缺少的规则并删除失效的规则. 未变化的记录保留原 ID, 存量数据无需批量迁移. 替换整组直接授权时, `IRbacEnforcer` 标记目标用户或角色的版本变化. 同时替换互不重叠的规则也会触发版本检查. 角色详情和复制优先读取当前工作单元的待保存规则. 未修改时通过当前 MongoDB 会话读取直接授权. 权限缓存随保存登记, 在事务提交后刷新. 回滚时丢弃待处理的变更.
 
+当租户权限上限调整导致直接授权变化时, 授权模块应在同一事务中推进相关角色或用户的版本. 授权模块无跟踪读取用户 ID, 合并当前工作单元内的用户归属, 再按直接授权差异分批加载需要修改的用户. 仅通过角色继承权限的用户保留原版本.
+
+当多个[组织](../../../Geex.Extensions.Identity/src/Core/Entities/Org.cs)在同一次保存中复用已释放的编码时, 组织模块应在事务内按原 ID/版本和旧索引键释放被复用的索引项. 最终条件写入恢复 `CodeScope` 并保存新编码. 组织改码无需调整框架按 ID 写入的顺序.
+
 ## 普通实体
 
 保存时比较快照与本地实体的持久化字段. 如果数据库中的 `ModifiedOn` 更新, 框架比较数据库和本地各自改动的字段. 不同字段可合并. 同一字段有不同改动时抛出 `OptimisticConcurrencyException`, 其中的 `ConflictingFields` 包含字段名及其原值/本地值/数据库值.
@@ -82,8 +86,10 @@ public class Reservation : EntityBase<Reservation>, IRevisioned
 
 迁移时先在当前工作单元加载实体, 保持事务支持, 再调用实体的 `DeleteAsync()`. 使用 Geex 工作单元按 ID 删除时, 工作单元先加载目标再执行实体删除. 原始 `DB.DeleteAsync`/底层 `DbContext` 按 ID 的无跟踪删除/`SaveOnlyAsync`/`SaveExceptAsync`/`DB.SaveAsync`/原生 MongoDB 写入按各自的 API 语义执行. 对版本敏感的业务写入应统一使用跟踪实体. 跨 HTTP 请求判断用户看到的数据是否已过期, 需要由业务接口传递用户读取时的版本.
 
+当调用 `uow.DeleteAsync<T>(ids)` 时, 工作单元应在删除前按当前可见范围复核已跟踪的存量目标. 若任一目标已不存在或不可见, 则工作单元应拒绝整批请求. 一次按 ID 删除多条已保存记录需要事务支持. 重复 ID 只计一次, 保存前丢弃的新实体不计入存量记录数.
+
 跨工作单元操作前, 可通过 `dbContext.GetTrackedRevision<Reservation>(id)` 检查当前工作单元中的版本实体. 该方法只检查本地跟踪数据, 不查询数据库或执行保存钩子.
 
-- `Entity` 是当前跟踪的实例, 未跟踪时为空.
+- `Entity` 是当前跟踪的实例, 未跟踪时为空. 在删除版本实体后到事务提交前, `Entity` 为空, `HasUncommittedChanges` 为 `true`, `OriginalRevision` 保留首次写入前的版本.
 - `HasUncommittedChanges` 覆盖缺少原始快照的跟踪实例/持久化字段差异/`MarkRevisionChanged()` 标记及显式事务中已保存但尚未提交的版本写入.
 - `OriginalRevision` 是本地变更依据的版本. 显式事务多次保存同一记录时, 该值保留首次写入前的版本, 直到外层提交. 若要与其他工作单元核对, 请使用同一记录的已提交版本.

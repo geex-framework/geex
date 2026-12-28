@@ -175,6 +175,8 @@ pnpm --dir client/admin/ClientApp geex generate contracts/inventory.json --schem
 
 向 `fields` 末尾追加字段后执行同一命令. 将源契约和 `.geex/business/inventory.json` 一并提交. 生成器仅维护标记为 `geex:` 的字段区段, 项目在区段外维护业务逻辑. 当需要更新的区段有本地修改/锚点缺失或已有字段定义被改写时, 命令报告冲突, 本次操作不写入任何文件. 字段重命名/删除和存量数据迁移由项目显式处理. 新增必填字段时应先核对存量数据的取值来源.
 
+追加时用 `--schema` 指定变更前宿主导出的 Schema. CLI 按原登记核对创建/编辑/查询输入的字段类型与可空性, 包括编辑的 `id: String!` 和 `revision: String!`. 额外的可选输入可以保留. 若宿主要求页面未提供的必填输入或原输入不匹配, 则 CLI 应在写入前报告字段位置. 先核对宿主版本和已登记契约, 再重新预演.
+
 若编辑目标已不存在, 则生成的编辑方法抛出 `GeexExceptionType.NotFound` 对应的 `BusinessException`. 已生成的模块在 `Gql/<Entity>.Mutation.cs` 中按 ID 查询记录, 在调用实体的 `Edit` 前处理空结果.
 
 生成页在编辑权限检查后调用 `form.getChanges(editable)`. 若差量为空, 则保存函数应提示 `I18N.Geex.editDraft.noChanges` 并返回 `false`. 此时保留下一次实际编辑所需的版本回读标记. 创建操作仍使用创建契约. 保存和冲突复核应共用同一个可编辑字段转换函数.

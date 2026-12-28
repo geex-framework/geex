@@ -114,6 +114,7 @@ export default {
     created: "审批流程已创建",
     next: "下一步, 填写表单",
     previous: "上一步",
+    unconfirmed: "尚未确认发起结果. 再次提交将按原内容重试. 另行申请前, 请先查看已发起列表.",
     submit: "提交并创建流程",
     finish: "完成",
     missing: "审批流模板不存在",

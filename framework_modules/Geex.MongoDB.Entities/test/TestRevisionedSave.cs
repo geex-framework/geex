@@ -80,6 +80,26 @@ public class TestRevisionedSave
     }
 
     [TestMethod]
+    public async Task Tracked_revision_of_deleted_entity_remains_pending_until_explicit_commit()
+    {
+        using var context = new DbContext();
+        var note = context.Attach(new RevisionedNote());
+        await context.SaveChanges();
+        var initial = note.Revision;
+        await using var transaction = context.StartExplicitTransaction();
+        await note.DeleteAsync();
+        await context.SaveChanges();
+        var state = context.GetTrackedRevision<RevisionedNote>(note.Id);
+        state.Entity.ShouldBeNull();
+        state.HasUncommittedChanges.ShouldBeTrue();
+        state.OriginalRevision.ShouldBe(initial);
+        await context.CommitExplicitTransaction();
+        context.GetTrackedRevision<RevisionedNote>(note.Id).HasUncommittedChanges.ShouldBeFalse();
+        using var reader = new DbContext();
+        reader.Query<RevisionedNote>().Any(x => x.Id == note.Id).ShouldBeFalse();
+    }
+
+    [TestMethod]
     public async Task Tracked_revision_preserves_the_first_version_until_explicit_commit()
     {
         using var context = new DbContext();

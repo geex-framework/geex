@@ -226,6 +226,7 @@ string? IApproveEntity.ApproveRemark { get => ApproveRemark; set => ApproveRemar
 通过 GraphQL 独立发起时, 调用方应为一次申请生成一个带连字符的非空 UUID, 例如在首次提交时调用 `crypto.randomUUID()`. 将它放入 `createApprovalFlow` 的 `request.requestNo`. 同一向导内的重试沿用原号和原输入. 当经办人另开向导发起新申请时, 客户端应生成新号. 关闭或重载页面会结束本次向导, 若此前未收到回执, 请先在已发起列表核对结果.
 
 - 当发起人使用同号同参重试时, 服务端应在当前租户/发起人及可见范围内返回原流程. 匹配依据是首次提交的内容. 以后修改模板或办理流程不影响识别. 新申请仍校验所选模板的版本.
+- 当回执未确认时, [发起向导](../../frontend_libs/geex-module-schematics/files/extensions/approval-flows/components/start-flow/start-flow.component.ts)应锁定已提交的表单/附件/审批节点和模板版本. 点击提交按原内容重试. 若申请已被明确拒绝且服务端核实原号未登记, 则服务端应在校验错误或冲突的 `extensions.unregisteredRequestNo` 返回该请求号. 只有收到与原号一致的单一拒绝时, 向导才允许更正输入或重新核对模板. 原号已登记/并发登记失败/回执不明时, 继续核实原请求.
 - 若已受理的同号请求携带不同内容, 则服务端应拒绝提交. 先查看已发起的申请, 确定还需要另一份申请后再另开发起窗口.
 - 若两次同号请求同时进入保存, 则数据库应只提交一份流程及其节点和日志. 遇到冲突先核对结果, 继续核实时使用原号和原内容.
 - 关联审批仍使用关联对象和前序流程确定提交目标. 直接使用 C# 的 `uow.Create(request)` / `Start()` 每次都创建新实例. 需要独立发起重试语义的外部调用请走上述 GraphQL 入口.

@@ -214,8 +214,50 @@ test("message edit keeps normalized empty changes open and accepts a subsequent 
   assert.equal(events.at(-1), "refresh");
 });
 
+for (const action of ["Edit", "Send", "Revoke"]) {
+  test("Message " + action + " rechecks an incomplete rejected draft and exports the refreshed selection", async () => {
+    const fixture = editorFixture();
+    const base = path.join(libs, "geex-angular/src/delon/base");
+    const { GeexListSelection } = loadEditor(path.join(base, "list-selection.ts"), fixture);
+    const { listSheet } = loadEditor(path.join(base, "../layout/list-export.ts"), {
+      deepGet: createRequire(path.join(libs, "geex-angular/package.json"))("@delon/util").deepGet,
+    });
+    const old = { id: "m", title: "Old", revision: "v1", severity: "Info" };
+    const fresh = { ...old, revision: "v2", title: "Latest" };
+    const other = { id: "elsewhere", title: "Off-page", revision: "r" };
+    let dialog, decision = "keep", writes = 0;
+    const { MessagingAdminListPage } = loadEditor(path.join(templates, "messaging/pages/admin-messages-list.page.ts"), {
+      ...fixture, viewChild: { required: () => () => ({}) },
+      RoutedListComponent: class { fb = new fixture.FormBuilder(); },
+      geex: { messaging: { loadMessages: async () => ({ items: [fresh], totalCount: 1 }) } },
+    });
+    const page = Object.assign(new MessagingAdminListPage(), {
+      I18N: { ...geexI18nPacks["en-us"], Messaging: {} },
+      mutation: { openForm: options => { dialog = options; }, pending: () => false,
+        run: async () => { writes++; }, reviewChanges: async () => decision },
+      selection: new GeexListSelection(), data: fixture.signal([old]), total: fixture.signal(2),
+    });
+    page.selection.check([other], [other]);
+    page.selection.check([old], [old]);
+    page["open" + action](old);
+    if (action === "Edit") changeField(dialog.form.controls.text, "");
+    assert.equal(dialog.form.valid, false);
+    await dialog.watch.check(() => true);
+    assert.equal(page.data()[0], old);
+    assert.equal(dialog.review.required(), true);
+    decision = "refresh";
+    assert.equal(await dialog.review.refresh(), false);
+    assert.equal(writes, 0);
+    assert.equal(dialog.review.required(), false);
+    assert.equal(page.data()[0], fresh);
+    const sheet = listSheet(page.columns().slice(0, 1), page.selection.rows(), {});
+    assert.deepEqual(structuredClone(sheet.slice(1)), [["Off-page"], ["Latest"]]);
+  });
+}
+
 test("Message delivery conflict retains recipients until an explicit refresh and never sends automatically", async () => {
   const fixture = editorFixture();
+  const { GeexListSelection } = loadEditor(path.join(libs, "geex-angular/src/delon/base/list-selection.ts"), fixture);
   let dialog, confirmed = false, fresh;
   const sends = [], reads = [];
   const { MessagingAdminListPage } = loadEditor(path.join(templates, "messaging/pages/admin-messages-list.page.ts"), {
@@ -237,8 +279,10 @@ test("Message delivery conflict retains recipients until an explicit refresh and
       conflicted: true, reviewChanges: async () => confirmed ? "refresh" : "keep",
     },
     data: fixture.signal([{ id: "m", title: "Old", revision: "r1" }]),
+    selection: new GeexListSelection(), total: () => 1,
     refresh: async () => false,
   });
+  page.selection.check(page.data(), page.data());
   page.openSend(page.data()[0]);
   changeField(dialog.form.controls.userIds, ["u"]);
   assert.equal(await dialog.submit(), false);
@@ -256,6 +300,7 @@ test("Message delivery conflict retains recipients until an explicit refresh and
   assert.equal(dialog.form.controls.userIds.value.length, 0);
   assert.equal(page.sending().title, "Corrected");
   assert.equal(page.data()[0].revision, "r2");
+  assert.equal(page.selection.rows()[0].revision, "r2");
   confirmed = false;
   changeField(dialog.form.controls.userIds, ["b"]);
   await dialog.submit();
@@ -777,7 +822,11 @@ for (const kind of ["start", "inbox"]) {
       return detail(structuredClone(original));
     } }) };
     page.mutation = {
-      pending: () => false, conflicted: true, confirmRefresh: async () => accept, run: async (_, { request }) => { writes.push(request); },
+      pending: () => false, conflicted: true, confirmRefresh: async () => accept,
+      run: async (_, { request }) => {
+        writes.push(request);
+        if (start) page.mutation.unregisteredRequestNo = request.requestNo;
+      },
     };
     if (start) {
       await page.next();
@@ -2181,7 +2230,8 @@ function checkAdminPages(root, platform = false) {
     const { SettingEditComponent } = loadEditor(file("settings/pages/setting-edit.page.ts"), {
       ...fixture, geex, SettingDefinition: {},
       RoutedEditComponent: class extends RoutedEditComponent {
-        I18N = { Settings: { settingDefinition: { get: () => "key" } } };
+        I18N = { ...geexI18nPacks["en-us"], Settings: { settingDefinition: { get: () => "key" } } };
+        msgSrv = { info() {}, error() {}, success() {} };
       },
       editSetting: "edit", restoreTenantSettingInheritance: "restore",
     });
@@ -2199,6 +2249,84 @@ function checkAdminPages(root, platform = false) {
     await page.onRouted(page.params());
     return { page, detail, calls, invalidated, geex };
   };
+
+  test(prefix + " settings recheck the committed override before another write without consuming an empty edit", async () => {
+    const { page, detail, calls } = await settingsFixture("Global", "blue", "A", ["Tenant", "blue", ""]);
+    const form = page.entityForm;
+    let reads = 0;
+    const api = page.apollo;
+    page.apollo = { query: options => {
+      reads++;
+      assert.equal(options.fetchPolicy, "no-cache");
+      return api.query(options);
+    } };
+    page.sf.value.value = "B";
+    assert.equal(await page.save(form), true);
+    assert.equal(await page.save(form), false);
+    assert.equal(reads, 0);
+    detail.scope = "Tenant";
+    detail.value = "B";
+    detail.writeTarget = { ...detail.writeTarget, revision: "v2" };
+    page.sf.value.value = "C";
+    assert.equal(await page.save(form), true);
+    assert.equal(reads, 1);
+    assert.deepEqual(calls.map(x => x.input.request.revision), ["", "v2"]);
+    detail.value = "Other";
+    detail.writeTarget = { ...detail.writeTarget, revision: "v4" };
+    page.mutation.confirmRefresh = async () => false;
+    page.sf.value.value = "D";
+    changeField(form.controls.value, "D");
+    assert.equal(await page.save(form), false);
+    assert.equal(page.refreshRequired(), true);
+    assert.equal(form.value.value, "D");
+    assert.equal(calls.length, 2);
+  });
+
+  test(prefix + " settings keep the second draft on a read failure and accept a matching committed notification", async () => {
+    const { page, detail, calls } = await settingsFixture("Tenant", "blue");
+    page.changeBusy = () => false;
+    page.sf.value.value = "B";
+    assert.equal(await page.save(page.entityForm), true);
+    const api = page.apollo;
+    page.apollo = { query: () => { throw Error("offline"); } };
+    changeField(page.entityForm.controls.value, "C");
+    page.sf.value.value = "C";
+    assert.equal(await page.save(page.entityForm), false);
+    assert.equal(calls.length, 1);
+    page.apollo = api;
+    detail.value = "B";
+    detail.writeTarget = { ...detail.writeTarget, revision: "v2" };
+    await page.checkDataChange(() => true);
+    assert.equal(page.entityForm.value.value, "C");
+    assert.equal(await page.save(page.entityForm), true);
+    assert.equal(calls[1].input.request.revision, "v2");
+  });
+
+  test(prefix + " settings restore uses the committed tenant revision after saving on the same page", async () => {
+    const { page, detail, calls } = await settingsFixture("Tenant", "blue");
+    page.entity.restoreRevision = "v1";
+    page.sf.value.value = "B";
+    assert.equal(await page.save(page.entityForm), true);
+    detail.value = "B";
+    detail.restoreRevision = "v2";
+    detail.writeTarget = { ...detail.writeTarget, revision: "v2" };
+    await page.restoreInheritance();
+    assert.equal(calls[1].input.revision, "v2");
+  });
+
+  test(prefix + " settings reject changed write layers even if the inherited value equals the saved value", async () => {
+    for (const [scope, key, revision] of [["Tenant", "blue", ""], ["User", "me", "v2"], ["Tenant", "other", "v2"]]) {
+      const { page, detail, calls } = await settingsFixture("Tenant", "blue");
+      page.sf.value.value = "B";
+      assert.equal(await page.save(page.entityForm), true);
+      detail.value = "B";
+      detail.writeTarget = { scope, scopedKey: key, revision };
+      page.mutation.confirmRefresh = async () => false;
+      page.sf.value.value = "C";
+      assert.equal(await page.save(page.entityForm), false);
+      assert.equal(calls.length, 1);
+    }
+  });
 
   test(prefix + " observes same-scope settings once and preserves first overrides across inheritance changes", async () => {
     const { page, detail } = await settingsFixture("Tenant", "blue");
@@ -2734,7 +2862,9 @@ function checkAdminPages(root, platform = false) {
     assert.equal(page.org.name, "Mine");
     assert.deepEqual(writes, [{ id: "org", revision: "v1", name: "Mine" }]);
     fresh = { ...original, revision: "v2", name: "Other" };
-    await page.submit();
+    page.org.name = "";
+    assert.equal(page.options.disabled(), false);
+    await page.options.save();
     assert.equal(page.org.name, "Other");
     assert.equal(page.dirty, false);
     assert.equal(writes.length, 1);
@@ -6909,6 +7039,29 @@ function approvalStartFixture(entry) {
   return state;
 }
 
+test("Approval start freezes dynamic inputs without remounting the uploaded attachment", () => {
+  const { ApprovalDynamicFormComponent } = loadEditor(path.join(templates,
+    "approval-flows/components/dynamic-form/dynamic-form.component.ts"), {
+    ...editorFixture(), ApprovalFormFieldType: { File: "File" },
+    Input: () => () => {}, Output: () => () => {}, ViewChildren: () => () => {},
+    EventEmitter: class { emit() { assert.fail("Changing access should not edit the draft"); } },
+  });
+  const page = Object.assign(new ApprovalDynamicFormComponent(), {
+    creating: true, flow: true, editable: true, fields: [{ key: "record", type: "File" }],
+    values: [{ key: "record", values: ["blob"] }],
+  });
+  page.ngOnChanges({ fields: {}, values: {}, editable: {} });
+  const control = page.form.controls.record;
+  for (const editable of [false, true]) {
+    page.editable = editable;
+    page.ngOnChanges({ editable: {} });
+    assert.equal(page.form.controls.record.enabled, editable);
+    assert.ok(page.form.controls.record === control);
+    assert.deepEqual(structuredClone(page.readValues()), [{ key: "record", values: ["blob"] }]);
+  }
+  page.ngOnDestroy();
+});
+
 test("Approval start retries with one request number per wizard and ignores an account change", async () => {
   const open = async () => {
     const state = approvalStartFixture("a");
@@ -6929,7 +7082,11 @@ test("Approval start retries with one request number per wizard and ignores an a
     return { state, page, attempts };
   };
   const first = await open();
+  const original = structuredClone(first.attempts[0]);
+  first.page.form.controls.name.setValue("Edited");
+  first.page.draft.auditors[0] = "replacement";
   await first.page.submit();
+  assert.deepEqual(structuredClone(first.attempts[1]), original);
   await first.page.submit();
   assert.deepEqual(first.attempts.map(x => x.requestNo), [first.attempts[0].requestNo, first.attempts[0].requestNo]);
   assert.deepEqual(first.state.created, ["saved"]);
@@ -6939,6 +7096,33 @@ test("Approval start retries with one request number per wizard and ignores an a
   await next.page.submit();
   assert.equal(next.attempts.length, 1);
   assert.deepEqual(next.state.created, []);
+});
+
+test("Approval start protects the original receipt through a template change and unlocks only a confirmed rejection", async () => {
+  const state = approvalStartFixture("a");
+  state.tags.resolve();
+  const { page } = state;
+  await page.ngOnInit();
+  await page.next();
+  const attempts = [];
+  page.dynamicForm = { filesReady: () => true, validate: () => true, readValues: () => [] };
+  page.form.controls.name.setValue("First");
+  page.mutation.run = async (_, { request }) => {
+    attempts.push(structuredClone(request));
+    page.mutation.unregisteredRequestNo = attempts.length === 2 ? request.requestNo : "unrelated";
+  };
+  await page.submit();
+  state.templates = [];
+  await state.notify();
+  page.back();
+  assert.equal(page.step, 1);
+  page.form.controls.name.setValue("");
+  await page.submit();
+  assert.deepEqual(attempts[1], attempts[0]);
+  page.form.controls.name.setValue("Corrected");
+  await page.submit();
+  assert.equal(attempts[2].name, "Corrected");
+  assert.equal(attempts[2].requestNo, attempts[0].requestNo);
 });
 
 for (const scenario of ["during creation", "after changing the entry template", "after changing tenant", "after closing"]) {

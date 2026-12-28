@@ -22,6 +22,32 @@ public partial class SessionsTests
     };
 
     [Fact]
+    public async Task RetentionClearsMultipleBatchesWithoutDeletingRecentEntries()
+    {
+        var logs = DB.Collection<AuditLog>();
+        var trace = Guid.NewGuid().ToString("N");
+        var now = DateTimeOffset.UtcNow;
+        var expired = now.AddDays(-ScopedService.GetRequiredService<AuditLogsModuleOptions>().RetentionDays - 1);
+        var rows = Enumerable.Range(0, 1026).Select(index =>
+        {
+            var row = HistoricalLogin(index == 0 ? now : expired, null, "192.0.2.1");
+            row.TraceId = trace;
+            if (index % 2 == 0) row.TenantCode = trace;
+            return row;
+        }).ToArray();
+        await logs.InsertManyAsync(rows);
+
+        var job = Assert.Single(RootService.GetServices<IHostedService>().OfType<AuditLogRetentionJob>());
+        var elapsed = System.Diagnostics.Stopwatch.StartNew();
+        await job.Run(RootService, CancellationToken.None);
+        elapsed.Stop();
+        var remaining = await logs.Find(x => x.TraceId == trace).ToListAsync();
+        Assert.Equal(rows[0].Id, Assert.Single(remaining).Id);
+        await TestExtensions.WriteBusinessEvidence(nameof(RetentionClearsMultipleBatchesWithoutDeletingRecentEntries),
+            new { inserted = rows.Length, remaining = remaining.Count, elapsed.ElapsedMilliseconds });
+    }
+
+    [Fact]
     public async Task RetentionRemovesExpiredLoginsFromBothAuditAndPersonalHistoryAcrossTenants()
     {
         var tenant = await CreateTenant();

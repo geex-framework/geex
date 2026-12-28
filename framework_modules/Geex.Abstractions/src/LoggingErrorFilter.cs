@@ -25,6 +25,9 @@ namespace Geex
             }
             return error.Exception switch
             {
+                RequestNotRegisteredException { InnerException: WriteConflictException conflict } rejected =>
+                    ErrorBuilder.FromError(conflict.ToError(error))
+                        .SetExtension("unregisteredRequestNo", rejected.RequestNo).Build(),
                 RequestNotRegisteredException rejected =>
                     ErrorBuilder.FromError(error.RemoveExtensions()).SetMessage(rejected.Message)
                         .SetCode(rejected.ExceptionCode == GeexExceptionType.Conflict.Value

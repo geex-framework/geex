@@ -30,6 +30,7 @@ namespace Geex.Extensions.Identity.Core.Handlers
         IRequestHandler<ImportOrgRequest, IEnumerable<IOrg>>,
         IRequestHandler<FixUserOrgRequest, bool>,
         IEventHandler<OrgCodeChangedEvent>,
+        IEventHandler<OrgCodesAssignedEvent>,
         IEventHandler<OrgDetailsChangedEvent>,
         IEventHandler<EntityCreatedEvent<Org>>,
         IEventHandler<EntityDeletedEvent<Org>>
@@ -193,7 +194,14 @@ namespace Geex.Extensions.Identity.Core.Handlers
 
         public Task Handle(OrgCodeChangedEvent notification, CancellationToken cancellationToken) => NotifyAfterCommit();
 
-        public Task Handle(EntityCreatedEvent<Org> notification, CancellationToken cancellationToken) => NotifyAfterCommit();
+        Task MediatR.INotificationHandler<OrgCodesAssignedEvent>.Handle(OrgCodesAssignedEvent notification, CancellationToken cancellationToken)
+            => Org.ReleaseReusedCodes(Uow.DbContext, cancellationToken);
+
+        public Task Handle(EntityCreatedEvent<Org> notification, CancellationToken cancellationToken)
+        {
+            Org.ScheduleCodeCheck(Uow);
+            return NotifyAfterCommit();
+        }
 
         public Task Handle(EntityDeletedEvent<Org> notification, CancellationToken cancellationToken) => NotifyAfterCommit();
 

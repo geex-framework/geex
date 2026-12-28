@@ -325,6 +325,42 @@ public class BatchingLoggerTests
     }
 
     [Fact]
+    public async Task Elasticsearch_shutdown_excludes_accepted_items_during_failure_callback()
+    {
+        using var metrics = new LogMetrics();
+        using var host = new HostBuilder().Build();
+        var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var finished = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        using var release = new ManualResetEventSlim();
+        const string response = """{"errors":true,"items":[{"index":{"status":201}},{"index":{"status":429}}]}""";
+        using var provider = new EsLoggerProvider(new EsLoggerOptions
+        {
+            Connection = new InMemoryConnection(Encoding.UTF8.GetBytes(response)),
+            BatchSize = 2, ShutdownTimeout = TimeSpan.FromMilliseconds(100),
+            FailureCallback = _ =>
+            {
+                entered.SetResult();
+                try { release.Wait(TimeSpan.FromSeconds(10)); }
+                finally { finished.SetResult(); }
+            }
+        }, host.Services.GetRequiredService<IHostEnvironment>());
+        var logger = provider.CreateLogger("test");
+        logger.LogInformation("accepted");
+        logger.LogInformation("rejected");
+        try
+        {
+            await entered.Task.WaitAsync(TimeSpan.FromSeconds(5));
+            await Task.Run(provider.Dispose).WaitAsync(TimeSpan.FromSeconds(5));
+            Assert.Equal(1, metrics.Sum("geex.logging.dropped", nameof(EsLoggerProvider)));
+        }
+        finally
+        {
+            release.Set();
+            await finished.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        }
+    }
+
+    [Fact]
     public async Task Shutdown_does_not_count_a_failed_write_twice_when_the_callback_is_blocked()
     {
         using var metrics = new LogMetrics();

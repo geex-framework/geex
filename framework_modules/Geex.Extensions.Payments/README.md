@@ -2,6 +2,16 @@
 
 在宿主启用 [PaymentsModule](src/PaymentsModule.cs) 后, 通过 GraphQL 办理交易或从业务代码调用 `IUnitOfWork.Request`. [管理端 SDK](../../frontend_libs/geex-extensions-payments/README.md) 提供列表操作和原号恢复示例.
 
+## 业务订单归属
+
+业务模块注册 [IPaymentOrderSource](src/Abstractions/IPaymentOrder.cs) 后, `managedByOrder` 和交易操作共用同一批量查找规则. 默认按原订单号区分大小写. 当业务主键有多种等价表示时, 由该来源实现 `NormalizeId` 并以规范值查询. 规范化只在本来源匹配时生效, 交易保留原始订单号.
+
+## 存量收钱吧退款
+
+升级前按渠道回执核对原支付总额和退款明细. 收钱吧金额须为正数, 能精确换算为整数分且不超过 99999999.99 元. 若历史实收记录为 `1.005` 元或超出上限, 即使本次只退 `1` 元, [支付模块](src/Core/Handlers/PaymentAttempts.cs)也应在新申请占额前拒绝并返回 `unregisteredRequestNo`. 经办人需先核对渠道实收和账务记录, 系统不会自动舍入或改写历史金额.
+
+对已登记待发的退款, 领取发送权时仍须核对两笔金额. 若无法核对, 则保留原号和已有占额, 不向渠道发起退款. 同号回读和已发送交易的查单仍可用于核账. 业务模块可在发起审批前调用 `payment.Provider.ValidateRefundAmounts(payment.Amount, request.Amount)`.
+
 ## 关闭和撤销独立支付
 
 升级到 v11 时, 把只传流水号的调用改为传入同一份支付快照的 `clientSn` 和 `revision`. GraphQL 的 `ClosePaymentRequest` 和 `RevokePaymentRequest` 均要求这两个字段为 `String!`. 存量记录尚未建版时, 按查询返回值传入空串.

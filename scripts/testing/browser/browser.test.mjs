@@ -914,7 +914,13 @@ test("retrying an approval after losing its receipt keeps one task and the submi
   const file = { name: "温度记录.csv", mimeType: "text/csv", buffer: Buffer.from("批次,温度\nWH-301,-18\n") };
   const { page, wizard, title, attachment, submit } = await prepareInspection(applicant, reviewer, template, name, file);
   const path = "/graphql/createApprovalFlow";
-  const data = await loseReceipt(page, path, submit);
+  const [first, data] = await Promise.all([
+    page.waitForRequest(request => new URL(request.url()).pathname === path),
+    loseReceipt(page, path, submit),
+  ]);
+  const submitted = first.postDataJSON().variables.request;
+  assert.ok(submitted.requestNo);
+  assert.equal(submitted.formValues.find(field => field.key === "record").values.length, 1);
   const flow = data.createApprovalFlow;
   assert.ok(flow.id);
   assert.equal(flow.name, name);
@@ -923,9 +929,14 @@ test("retrying an approval after losing its receipt keeps one task and the submi
   assert.equal(original.totalCount, 1);
   assert.equal(await title.inputValue(), name);
   await attachment.waitFor();
+  assert.equal(await title.isEditable(), false);
+  assert.equal(await wizard.locator("textarea[formControlName=description]").isEditable(), false);
+  assert.equal(await button(wizard, "上一步").isDisabled(), true);
+  assert.equal(await button(wizard, "选择文件").isVisible(), false);
   const [retry] = await Promise.all([
     page.waitForResponse(r => new URL(r.url()).pathname === path), submit.click(),
   ]);
+  assert.deepEqual(retry.request().postDataJSON().variables.request, submitted);
   assert.equal((await retry.json()).data.createApprovalFlow.id, flow.id);
   await wizard.getByText("审批流程已创建", { exact: true }).waitFor();
   await button(wizard, /完\s*成/).click();

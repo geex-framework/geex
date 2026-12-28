@@ -64,7 +64,7 @@ public class EsLoggerProvider : BatchingLoggerProvider
                 rejected.Add(batch[index]);
         }
         if (rejected.Count > 0)
-            RecordWriteFailure(rejected, "elasticsearch_item", new InvalidOperationException("Elasticsearch rejected log items."));
+            RecordWriteResult(batch.Count, rejected, "elasticsearch_item", new InvalidOperationException("Elasticsearch rejected log items."));
     }
 
     protected virtual Task<T> PostToEsAsync<T>(IEnumerable<LogMessage> messages, CancellationToken token)

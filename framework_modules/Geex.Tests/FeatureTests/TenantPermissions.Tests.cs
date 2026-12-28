@@ -104,6 +104,44 @@ public class TenantPermissionsTests(TestApplicationFactory factory) : TestsBase(
     }
 
     [Fact]
+    public async Task RevokingDirectTenantGrantDoesNotTrackUsersWithOnlyInheritedPermissions()
+    {
+        var (_, member, _, _, administrator) = await CreateMembers();
+        var preview = await ReadOptions();
+        using var scope = RootService.CreateScope();
+        using var actor = scope.ServiceProvider.GetRequiredService<ICurrentUser>().Change(GeexConstants.SuperAdminId);
+        var work = scope.ServiceProvider.GetRequiredService<IUnitOfWork>();
+        await work.Request(new EditTenantRequest
+        {
+            Code = _code,
+            PermissionLimit = new TenantPermissionChange((string)preview["version"]!, [Roles])
+        });
+
+        work.DbContext.MemoryDataCache.Get<User>(administrator).ShouldBeNull();
+        work.DbContext.GetTrackedRevision<User>(member).HasUncommittedChanges.ShouldBeTrue();
+        await work.SaveChanges();
+    }
+
+    [Fact]
+    public async Task RevokingDirectTenantGrantAdvancesOnlyTheDirectRecipientsUserRevision()
+    {
+        var (_, member, _, _, administrator) = await CreateMembers();
+        string Revision(string id)
+        {
+            using var scope = RootService.CreateScope();
+            using var tenant = scope.ServiceProvider.GetRequiredService<ICurrentTenant>().Change(_code);
+            return scope.ServiceProvider.GetRequiredService<IUnitOfWork>().Query<User>().InTenant(_code)
+                .Single(x => x.Id == id).Revision;
+        }
+
+        var direct = Revision(member);
+        var inherited = Revision(administrator);
+        await Save(await ReadOptions(), [Roles.Value]);
+        Revision(member).ShouldNotBe(direct);
+        Revision(administrator).ShouldBe(inherited);
+    }
+
+    [Fact]
     public async Task RevocationDeletesAllDirectSourcesAndReopeningOnlyGrantsAdmin()
     {
         var (admin, member, role, disabled, administrator) = await CreateMembers();
@@ -548,6 +586,7 @@ public class TenantPermissionsTests(TestApplicationFactory factory) : TestsBase(
         var (_, member, _, _, _) = await CreateMembers();
         var work = ScopedService.GetRequiredService<IUnitOfWork>();
         using var selected = ScopedService.GetRequiredService<ICurrentTenant>().Change(_code);
+        var reviewed = work.Query<User>().InTenant(_code).Single(x => x.Id == member).Revision;
         await work.Request(new AuthorizeRequest
         {
             Target = member, AuthorizeTargetType = AuthorizeTargetType.User, AllowedPermissions = [Users, Roles],
@@ -555,7 +594,10 @@ public class TenantPermissionsTests(TestApplicationFactory factory) : TestsBase(
         });
         await Save(await ReadOptions(), [Roles.Value]);
         var conflict = await Should.ThrowAsync<RevisionConflictException>(() => work.SaveChanges());
-        conflict.EntityType.ShouldBe(typeof(Tenant));
+        // 撤销直接授权同时推进用户和租户版本, 根类型写入顺序先检查用户.
+        conflict.EntityType.ShouldBe(typeof(User));
+        conflict.EntityId.ShouldBe(member);
+        conflict.ExpectedRevision.ShouldBe(reviewed);
         var db = work.DbContext.Collection<CasbinRule>();
         (await db.Find(r => r.PType == "p" && r.V0 == member).ToListAsync()).ShouldBeEmpty();
         ScopedService.GetRequiredService<IRbacEnforcer>().Enforce(member, Users).ShouldBeFalse();

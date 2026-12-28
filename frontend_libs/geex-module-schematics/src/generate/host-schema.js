@@ -1,7 +1,8 @@
 const { strings } = require("@angular-devkit/core");
 const { SchematicsException } = require("@angular-devkit/schematics");
 const {
-  assertValidSchema, buildClientSchema, buildSchema, getIntrospectionQuery, getNamedType, parse, validate,
+  assertValidSchema, buildClientSchema, buildSchema, getIntrospectionQuery, getNamedType,
+  isInputObjectType, isRequiredInputField, parse, validate,
 } = require("graphql");
 const fs = require("node:fs");
 const path = require("node:path");
@@ -89,12 +90,46 @@ function ownsContract(schema, spec, { queries: [query, byId], mutations }, previ
     .every(key => permissions.getValue?.(key));
 }
 
+// GraphQL validates the operation's variable type, but its actual input fields arrive at execution.
+function checkPreviousInputs(schema, { entity, fields }, label, contract) {
+  const scalars = { string: "String", int: "Int", bool: "Boolean", decimal: "Decimal" };
+  const inputs = {
+    Create: new Map(),
+    Edit: new Map([["id", "String!"], ["revision", "String!"]]),
+    Query: new Map(),
+  };
+  for (const field of fields) {
+    const key = strings.camelize(field.name);
+    const type = scalars[field.type];
+    inputs.Create.set(key, field.create === "required" ? type + "!" : type);
+    if (field.edit !== "omit") inputs.Edit.set(key, type);
+    if (field.filter) inputs.Query.set(key, type);
+  }
+  for (const [kind, expected] of Object.entries(inputs)) {
+    const name = kind + entity + "Request";
+    const input = schema.getType(name);
+    const mismatch = reason => {
+      throw new SchematicsException(`Input ${name}${reason} in ${label}. ` +
+        `Check ${contract} and pass the pre-change schema using --schema <server.graphql>.`);
+    };
+    if (!isInputObjectType(input)) mismatch(" must be an input object");
+    const actual = input.getFields();
+    for (const [key, type] of expected) {
+      const found = actual[key]?.type.toString();
+      if (type !== found) mismatch(`.${key} is ${found ?? "missing"}, expected ${type}`);
+    }
+    for (const field of Object.values(actual)) {
+      if (!expected.has(field.name) && isRequiredInputField(field)) mismatch(`.${field.name} is an extra required field`);
+    }
+  }
+}
+
 async function checkHostSchema(tree, spec, contract, source, previousDocument) {
   const { schema, label } = await readHost(tree, source);
   const names = contractNames(spec);
   const roots = [[schema.getQueryType(), names.queries], [schema.getMutationType(), names.mutations]];
   if (previousDocument !== undefined) {
-    if (ownsContract(schema, spec, names, previousDocument)) return;
+    if (ownsContract(schema, spec, names, previousDocument)) return checkPreviousInputs(schema, spec, label, contract);
     const required = roots.flatMap(([root, fields]) => fields.map(field => root ? root.name + "." + field : field));
     throw new SchematicsException("The original " + spec.module + " contract does not match the host schema from " + label +
       ". Check " + required.join(", ") + " for " + contract +

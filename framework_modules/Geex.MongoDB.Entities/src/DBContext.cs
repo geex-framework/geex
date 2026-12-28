@@ -537,6 +537,7 @@ namespace MongoDB.Entities
                     var snapshot = new TrackedSaveContext(entity, original);
                     count += await DB.DeleteDocumentsAsync(snapshot.Type.RootEntityType, [entity.Id], this, cancellation,
                         entity is IRevisioned ? snapshot : null);
+                    if (entity is IRevisioned && !ownsTransaction) RememberUncommittedRevision(snapshot);
                     entity.DbContext = null;
                 }
                 if (ownsTransaction) await Session.CommitTransactionAsync(cancellation);
@@ -618,6 +619,10 @@ namespace MongoDB.Entities
         private static readonly MethodInfo SaveTrackedMethod = typeof(DB).GetMethod(nameof(DB.SaveTrackedAsync), BindingFlags.NonPublic | BindingFlags.Static)!;
         private HashSet<IRevisioned>? _changedRevisions;
         private Dictionary<(Type Root, string Id), string?>? _uncommittedRevisions;
+
+        // Saving replaces the snapshot and deleting removes it. Other sessions still see the first baseline.
+        private void RememberUncommittedRevision(TrackedSaveContext write) =>
+            (_uncommittedRevisions ??= new()).TryAdd((write.Type.RootEntityType, write.Entity.Id), write.ExpectedRevision);
 
         /// <summary>Inspect tracked fields and revision changes without querying the database or running save hooks.</summary>
         public TrackedRevision<T> GetTrackedRevision<T>(string id) where T : class, IRevisioned
@@ -793,9 +798,7 @@ namespace MongoDB.Entities
             {
                 if (!write.NeedsWrite || write.Entity is not IRevisioned entity) continue;
                 RevisionWritten(entity);
-                // Each save refreshes the snapshot. Other sessions still see the version before the first write.
-                if (IsInExplicitTransaction)
-                    (_uncommittedRevisions ??= new()).TryAdd((write.Type.RootEntityType, entity.Id), write.ExpectedRevision);
+                if (IsInExplicitTransaction) RememberUncommittedRevision(write);
             }
             _changedRevisions?.Clear();
             if (Session.IsInTransaction && !IsInExplicitTransaction)

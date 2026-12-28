@@ -37,7 +37,7 @@ For example, `int? Pairs => Stock / 2` yields `-2` for `-5` and preserves null. 
 
 `rows.Where(x => x.Pairs.HasValue).Select(x => x.Pairs.Value)` returns the computed values, including zero. A missing field and an explicit `null` both make `HasValue` false.
 
-When `Select` reads a missing field as a string or a nullable value type, it returns `null` even on the first row. `Distinct()` groups this value with explicit BSON `null`. For example, `rows.Select(x => x.Reference).Distinct().Count()` returns `3` for a missing field, `null`, `""` and two copies of `"ready"`. See [scalar projection tests](test/TestScalarProjection.cs).
+When `Select` reads a missing field as a string or a nullable value type, it returns `null` even on the first row. `Distinct()` groups this value with explicit BSON `null`. This also applies to members of anonymous objects, constructor arguments and member initializers. For a missing field, `null`, `""` and two copies of `"ready"`, both `rows.Select(x => x.Reference).Distinct().Count()` and `rows.Select(x => new { x.Reference }).Distinct().Count()` return `3`. See [projection tests](test/TestScalarProjection.cs).
 
 `ExpressionSimplifier` translates array-backed `MemoryExtensions.Contains` calls to `Enumerable.Contains`. The three-argument overload is translated when the comparer is explicitly `null`, preserving default equality for .NET 10 enumeration queries. Calls with an explicit comparer retain their original expression.
 

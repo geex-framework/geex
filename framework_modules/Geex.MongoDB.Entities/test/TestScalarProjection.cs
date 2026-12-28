@@ -78,6 +78,29 @@ public sealed class TestScalarProjection
     }
 
     [TestMethod]
+    public void DistinctObjectProjectionMergesMissingAndNullStrings()
+    {
+        using var db = new DbContext();
+        db.Query<StockRow>().AsNoTracking().Select(x => new { x.Reference }).Distinct().Count().ShouldBe(3);
+    }
+
+    public sealed record Quantity(long? Units);
+
+    [TestMethod]
+    public void DistinctObjectProjectionMergesMissingAndNullConstructorArguments()
+    {
+        using var db = new DbContext();
+        db.Query<StockRow>().AsNoTracking().Select(x => new Quantity(x.Units)).Distinct().Count().ShouldBe(4);
+    }
+
+    [TestMethod]
+    public void DistinctObjectProjectionMergesMissingAndNullMemberAssignments()
+    {
+        using var db = new DbContext();
+        db.Query<StockRow>().AsNoTracking().Select(x => new StockRow { Units = x.Units }).Distinct().Count().ShouldBe(4);
+    }
+
+    [TestMethod]
     public void DistinctStringCountIncludesNullOnce()
     {
         using var db = new DbContext();

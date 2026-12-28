@@ -6,6 +6,9 @@ namespace Geex.Extensions.Payments;
 /// <summary>由业务模块在支付登记工作单元中按当前租户批量查找其负责的订单.</summary>
 public interface IPaymentOrderSource
 {
+    /// <summary>仅用于本来源的批量查询和结果匹配. 默认按原始订单号区分大小写.</summary>
+    string NormalizeId(string id) => id;
+
     IReadOnlyList<IPaymentOrder> Find(IReadOnlyCollection<string> ids);
 }
 

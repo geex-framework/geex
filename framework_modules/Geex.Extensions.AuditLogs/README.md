@@ -35,6 +35,10 @@ protected override void Configure(IObjectTypeDescriptor<OrderMutation> descripto
 
 将响应头 `X-Trace-Id` 传给 `auditLogs(filter: { traceId: { eq: $traceId } })` 可定位同一链路上的审计记录. `traceId` 对历史记录可为空. [按追踪标识查询](https://docs.geexcode.com/docs/main/advanced/extensions/audit-logs#find-by-trace).
 
+## 过期日志清理
+
+[清理任务](src/Core/Jobs/AuditLogRetentionJob.cs)每次运行按 `RetentionDays` 计算一次截止时间. 它跨租户按创建时间从早到晚读取每批最多 512 个过期 ID, 在独立工作单元内再次限定截止时间并批量删除, 逐项发送删除事件. 支持事务时每批独立提交. 中断后, 下次任务会从仍存在的过期记录继续. 管理端手动删除仍按已选 ID 和当前数据范围核对整批记录.
+
 ## 开发期检查
 
 在管理员查询 `auditLogs` 时, 用 `query.aggregate` 核对分页读取. 当 `deleteAuditLogs` 完成后, 用同一筛选重新加载记录. [模块契约和诊断](https://docs.geexcode.com/docs/main/advanced/extensions/audit-logs) / [项目检查](https://docs.geexcode.com/docs/main/getting-started/environment-setup#geex-cli).

@@ -114,6 +114,7 @@ export default {
     created: "Approval flow created",
     next: "Next, fill in the form",
     previous: "Back",
+    unconfirmed: "The result is unknown. Submit again to retry the original request. Check your submitted flows before starting another application.",
     submit: "Submit and create flow",
     finish: "Done",
     missing: "Approval template not found",

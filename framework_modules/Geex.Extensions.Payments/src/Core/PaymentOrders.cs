@@ -9,9 +9,13 @@ internal static class PaymentOrders
     {
         var orders = new Dictionary<string, IPaymentOrder>();
         foreach (var source in work.ServiceProvider.GetServices<IPaymentOrderSource>())
-        foreach (var order in source.Find(ids))
-            if (!orders.TryAdd(order.Id, order))
-                throw new BusinessException(GeexExceptionType.Conflict, message: "业务订单归属不明确, 请先核实关联.");
+        {
+            var requested = ids.Distinct().ToLookup(source.NormalizeId);
+            foreach (var order in source.Find(requested.Select(group => group.Key).ToArray()))
+            foreach (var key in requested[source.NormalizeId(order.Id)])
+                if (!orders.TryAdd(key, order))
+                    throw new BusinessException(GeexExceptionType.Conflict, message: "业务订单归属不明确, 请先核实关联.");
+        }
         return orders;
     }
 

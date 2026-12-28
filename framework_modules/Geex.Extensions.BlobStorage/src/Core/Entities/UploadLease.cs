@@ -23,10 +23,6 @@ internal sealed class UploadLease
     internal static IMongoCollection<UploadLease> Collection(DbContext context) =>
         context.Collection<BlobObject>().Database.GetCollection<UploadLease>("BlobUploadLease");
 
-    internal static Task<bool> HasOtherUploadAsync(DbContext context, string id, BlobStorageType storage, string md5,
-        CancellationToken token) => Collection(context).Find(x => x.Id != id && !x.Releasing &&
-            x.Storage == storage.Value && x.Md5 == md5).AnyAsync(token);
-
     // A lost acknowledgement and a rollback both reach this path. Only our unpublished row can be removed.
     internal async Task ReleaseAsync(DbContext context, bool expired, CancellationToken token)
     {

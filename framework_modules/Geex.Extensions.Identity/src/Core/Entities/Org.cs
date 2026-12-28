@@ -11,12 +11,15 @@ using Geex.Validation;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 using MongoDB.Bson.Serialization.Attributes;
+using MongoDB.Driver;
 using MongoDB.Entities;
+using MongoDB.Entities.Exceptions;
 using Volo.Abp.Threading;
 
 namespace Geex.Extensions.Identity.Core.Entities;
 
 internal sealed record OrgDetailsChangedEvent(string OrgId) : MediatX.IEvent;
+internal sealed record OrgCodesAssignedEvent : MediatX.IEvent;
 
 public partial class Org : Entity<Org>, IOrg, ITenantImpactMember
 {
@@ -89,6 +92,45 @@ public partial class Org : Entity<Org>, IOrg, ITenantImpactMember
     // 仅新建和改码时纳入唯一索引, 旧组织的重复编码由操作前的歧义检查处理.
     [BsonElement, BsonIgnoreIfNull]
     private string? CodeScope { get; set; }
+
+    internal static void ScheduleCodeCheck(IUnitOfWork work)
+    {
+        // 保存拦截只执行一次, 后续事件仍可引入新的改码或复用. 同一轮合并检查整棵子树.
+        var pending = work.DbContext.DomainEvents;
+        var check = new OrgCodesAssignedEvent();
+        if (work.DbContext.RequireDomainEventSuccess && !pending.Contains(check)) pending.Enqueue(check);
+    }
+
+    internal static async Task ReleaseReusedCodes(DbContext db, CancellationToken cancellation)
+    {
+        var tracked = db.MemoryDataCache[typeof(Org)];
+        var claimed = tracked.Values.OfType<Org>().Select(x => (x.TenantCode ?? "", x.Code)).ToHashSet();
+        var reused = db.DbDataCache[typeof(Org)].Values.OfType<Org>()
+            .Where(old => old.CodeScope != null && claimed.Contains((old.CodeScope, old.Code)) &&
+                tracked.GetValueOrDefault(old.Id) is Org current && current.Code != old.Code);
+
+        // 最终写入按 ID 排序. 在同一事务中先释放被复用的旧键, 包括通过中间编码互换的情形.
+        foreach (var original in reused.OrderBy(x => x.Id, StringComparer.Ordinal))
+        {
+            var filter = Builders<Org>.Filter;
+            var holder = filter.Eq(x => x.Id, original.Id) & filter.Eq(x => x.CodeScope, original.CodeScope)
+                & filter.Eq(x => x.Code, original.Code) & RevisionFilter.For<Org>(original.Revision);
+            try
+            {
+                var result = await db.Collection<Org>().UpdateOneAsync(db.Session, holder,
+                    Builders<Org>.Update.Unset(x => x.CodeScope), cancellationToken: cancellation);
+                if (result.MatchedCount != 1)
+                    throw new RevisionConflictException(typeof(Org), original.Id, original.Revision);
+            }
+            catch (MongoException error) when (error is MongoCommandException { Code: 112 }
+                or MongoWriteException { WriteError.Code: 112 })
+            {
+                throw new RevisionConflictException(typeof(Org), original.Id, original.Revision, error);
+            }
+            // 仅同步索引字段的事务内快照, 让最终条件写入一并恢复 CodeScope. 原版本和业务字段保持不变.
+            original.CodeScope = null;
+        }
+    }
 
     public override Task<ValidationResult> Validate(CancellationToken cancellation = default)
     {
@@ -244,6 +286,7 @@ public partial class Org : Entity<Org>, IOrg, ITenantImpactMember
             org.CodeScope = org.TenantCode ?? string.Empty;
             org.AddDomainEvent(new OrgCodeChangedEvent(oldCode, org.Code) { TenantCode = TenantCode });
         }
+        ScheduleCodeCheck(Uow);
         foreach (var member in members) member.ReplaceOrgCodes(moved);
         foreach (var record in records)
         {

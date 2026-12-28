@@ -111,7 +111,7 @@ public partial class PaymentsLifecycleTests
         using var context = scope.ServiceProvider.GetRequiredService<ICurrentTenant>().Change(tenant);
         var work = scope.ServiceProvider.GetRequiredService<IUnitOfWork>();
         await ConfigureShouqianba(work, tenant);
-        var payment = new Payment(Charge() with { Provider = PaymentProviderEnum.Shouqianba, Amount = 100_000_000m },
+        var payment = new Payment(Charge() with { Provider = PaymentProviderEnum.Shouqianba, Amount = 99_999_999.99m },
             NextNo(), new PaymentsModuleOptions(), work);
         payment.MarkSucceeded("trade");
         await work.SaveChanges();
@@ -399,6 +399,49 @@ public partial class PaymentsLifecycleTests
         verified.ReservedRefundAmount.ShouldBe(0m);
         verified.RefundedAmount.ShouldBe(7m);
         verified.RemainingRefundableAmount.ShouldBe(3m);
+    }
+
+    [Theory]
+    [InlineData("1.005", false)]
+    [InlineData("100000000", false)]
+    [InlineData("1.005", true)]
+    public async Task LegacyShouqianbaAmountBlocksRefundBeforeDispatch(string total, bool recovering)
+    {
+        var tenant = NextNo();
+        var clientSn = NextNo();
+        using var scope = ScopedService.CreateScope();
+        using var context = scope.ServiceProvider.GetRequiredService<ICurrentTenant>().Change(tenant);
+        var work = scope.ServiceProvider.GetRequiredService<IUnitOfWork>();
+        await ConfigureShouqianba(work, tenant);
+        var amount = decimal.Parse(total, CultureInfo.InvariantCulture);
+        var payment = new Payment(Charge() with { Provider = PaymentProviderEnum.Shouqianba, Amount = amount },
+            clientSn, new PaymentsModuleOptions(), work);
+        payment.MarkSucceeded("trade");
+        await work.SaveChanges();
+        var request = new CreatePaymentRefundRequest { ClientSn = clientSn, Revision = payment.Revision, RefundRequestNo = NextNo(), Amount = 1m };
+        var reply = new LocalReply("""{"result_code":"200","biz_response":{"result_code":"REFUND_FAIL"}}""");
+        using var submit = new HttpClient(reply);
+        var handler = ShouqianbaHandler(scope, submit);
+        if (recovering)
+        {
+            var refund = new PaymentRefund(payment, request, work);
+            await work.SaveChanges();
+            var failure = await Record.ExceptionAsync(() => handler.Handle(new SyncPaymentRefundRequest(request.RefundRequestNo), default));
+            reply.RequestUri.ShouldBeNull();
+            failure.ShouldBeOfType<BusinessException>();
+            (await Read(clientSn, tenant)).ReservedRefundAmount.ShouldBe(1m);
+            var storedRefund = await work.DbContext.Collection<PaymentRefund>().Find(x => x.Id == refund.Id).SingleAsync();
+            storedRefund.Status.ShouldBe(PaymentRefundStatusEnum.Processing);
+            storedRefund.Dispatch.ShouldNotBeNull().StartedAt.ShouldBeNull();
+            return;
+        }
+        var error = await Record.ExceptionAsync(() => handler.Handle(request, default));
+        reply.RequestUri.ShouldBeNull();
+        error.ShouldBeOfType<RequestNotRegisteredException>().RequestNo.ShouldBe(request.RefundRequestNo);
+        var stored = await Read(clientSn, tenant);
+        stored.Amount.ShouldBe(amount);
+        stored.ReservedRefundAmount.ShouldBe(0m);
+        (await work.DbContext.Collection<PaymentRefund>().Find(x => x.RefundRequestNo == request.RefundRequestNo).AnyAsync()).ShouldBeFalse();
     }
 
     [Fact]

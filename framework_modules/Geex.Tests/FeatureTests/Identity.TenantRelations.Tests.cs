@@ -5,6 +5,7 @@ using Geex.Extensions.Identity.Core.Entities;
 using Geex.Extensions.Identity.Requests;
 using Geex.MultiTenant;
 using Geex.Extensions.Identity.Gql;
+using Geex.Tests.FeatureTests.TestEntities;
 using HotChocolate;
 using HotChocolate.Execution;
 using Microsoft.Extensions.DependencyInjection;
@@ -1052,6 +1053,67 @@ public sealed class IdentityTenantRelationsTests(TestApplicationFactory factory)
         user.OrgCodes.ShouldBe([renamed, member.ExtraCode, renamed + ".leaf", branch, child]);
         await work.SaveChanges();
         Verify(member, renamed, member.ExtraCode, renamed + ".leaf", branch, child);
+    }
+
+    [Theory]
+    [InlineData(false, false)]
+    [InlineData(true, false)]
+    [InlineData(false, true)]
+    public async Task ReusingPersistedOrgCodeIsIndependentOfWriteOrder(bool holderFirst, bool late)
+    {
+        using var scope = RootService.CreateScope();
+        var work = scope.ServiceProvider.GetRequiredService<IUnitOfWork>();
+        var first = await work.Request(CreateOrgRequest.New(Code(), "甲", OrgTypeEnum.Default));
+        var second = await work.Request(CreateOrgRequest.New(Code(), "乙", OrgTypeEnum.Default));
+        await work.SaveChanges();
+        var (holder, recipient) = (string.CompareOrdinal(first.Id, second.Id) < 0) == holderFirst
+            ? (first, second) : (second, first);
+        var released = holder.Code;
+        var replacement = Code();
+        holder.SetCode(replacement);
+        if (late)
+        {
+            // 第二轮才改码, 确保两组织都已执行第一轮保存拦截.
+            work.Attach(new FinalEdit { Edit = () => work.Attach(new FinalEdit { Edit = () => recipient.SetCode(released) }) });
+        }
+        else recipient.SetCode(released);
+        await work.SaveChanges();
+
+        using var check = RootService.CreateScope();
+        var orgs = check.ServiceProvider.GetRequiredService<IUnitOfWork>().Query<IOrg>();
+        orgs.Single(x => x.Code == released).Id.ShouldBe(recipient.Id);
+        orgs.Single(x => x.Code == replacement).Id.ShouldBe(holder.Id);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task ReusingPersistedOrgCodesInASwapPreservesTheUniqueIndexAcrossCommitOrRollback(bool commit)
+    {
+        using var scope = RootService.CreateScope();
+        var work = scope.ServiceProvider.GetRequiredService<IUnitOfWork>();
+        var a = Code();
+        var b = Code();
+        var first = await work.Request(CreateOrgRequest.New(a, "甲", OrgTypeEnum.Default));
+        var second = await work.Request(CreateOrgRequest.New(b, "乙", OrgTypeEnum.Default));
+        await work.SaveChanges();
+        await using (work.StartExplicitTransaction())
+        {
+            first.SetCode(Code());
+            second.SetCode(a);
+            first.SetCode(b);
+            await work.SaveChanges();
+            if (commit) await work.CommitExplicitTransaction();
+        }
+
+        using var check = RootService.CreateScope();
+        var reader = check.ServiceProvider.GetRequiredService<IUnitOfWork>();
+        reader.Query<Org>().Single(x => x.Code == a).Id.ShouldBe(commit ? second.Id : first.Id);
+        reader.Query<Org>().Single(x => x.Code == b).Id.ShouldBe(commit ? first.Id : second.Id);
+        var filter = Builders<Org>.Filter;
+        var ids = new[] { first.Id, second.Id };
+        var indexed = filter.In(x => x.Id, ids) & filter.Eq("CodeScope", "");
+        (await reader.DbContext.Collection<Org>().CountDocumentsAsync(indexed)).ShouldBe(2);
     }
 
     [Theory]

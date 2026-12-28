@@ -52,6 +52,7 @@ public sealed partial class ApprovalFlowLifecycleTests
         var original = CreatedFlowId(await Execute(client, SubmitStandalone, input));
         var changed = await Execute(client, SubmitStandalone, Standalone(key, reviewer, name + " changed"));
         Assert.Contains("内容", Assert.Single(changed["errors"]!.AsArray())!["message"]!.GetValue<string>());
+        Assert.Null(changed["errors"]![0]!["extensions"]?["unregisteredRequestNo"]);
         Assert.Equal(original, CreatedFlowId(await Execute(client, SubmitStandalone, input)));
         var separate = CreatedFlowId(await Execute(client, SubmitStandalone, Standalone(Guid.NewGuid().ToString(), reviewer, name)));
         var foreign = CreatedFlowId(await Execute(other, SubmitStandalone, input));
@@ -102,14 +103,17 @@ public sealed partial class ApprovalFlowLifecycleTests
         await work.SaveChanges();
         Assert.NotEqual(revision, template.Revision);
         Assert.Equal(original, CreatedFlowId(await Execute(client, SubmitStandalone, Input(number))));
-        var stale = await Execute(client, SubmitStandalone, Input(Guid.NewGuid().ToString()));
+        var staleNumber = Guid.NewGuid().ToString();
+        var stale = await Execute(client, SubmitStandalone, Input(staleNumber));
         Assert.Equal("Conflict", Assert.Single(stale["errors"]!.AsArray())!["extensions"]!["code"]!.GetValue<string>());
+        Assert.Equal(staleNumber, (string?)stale["errors"]![0]!["extensions"]?["unregisteredRequestNo"]);
+        Assert.Equal("RevisionChanged", (string?)stale["errors"]![0]!["extensions"]?["reason"]);
 
         using var foreign = RootService.CreateScope();
         using var tenant = foreign.ServiceProvider.GetRequiredService<ICurrentTenant>().Change("other_" + ObjectId.GenerateNewId());
         using var user = foreign.ServiceProvider.GetRequiredService<ICurrentUser>().Change(id);
         var scoped = foreign.ServiceProvider.GetRequiredService<IUnitOfWork>();
-        var error = await Assert.ThrowsAsync<UserFriendlyException>(() => new ApprovalFlowMutation(scoped)
+        var error = await Assert.ThrowsAsync<RequestNotRegisteredException>(() => new ApprovalFlowMutation(scoped)
             .CreateApprovalFlow(new CreateApprovalFlowRequest
             {
                 Name = template.Name, RequestNo = number, TemplateId = template.Id, TemplateRevision = revision,
@@ -139,6 +143,7 @@ public sealed partial class ApprovalFlowLifecycleTests
         var rejected = await Execute(client, SubmitStandalone, new { request });
         var error = Assert.Single(rejected["errors"]!.AsArray())!;
         Assert.Equal("VALIDATION_ERROR", (string?)error["extensions"]?["code"]);
+        Assert.Equal(requestNo, (string?)error["extensions"]?["unregisteredRequestNo"]);
         Assert.Contains("字段", (string)error["message"]!);
         Assert.False(work.Query<ApprovalFlow>().Any(x => x.Name == name));
         CreatedFlowId(await Execute(client, SubmitStandalone, Standalone(requestNo, reviewer, name)));
@@ -189,7 +194,11 @@ public sealed partial class ApprovalFlowLifecycleTests
         var id = CreatedFlowId(await Execute(first, SubmitStandalone, input));
         Assert.Contains(responses, response => response["errors"] == null);
         Assert.All(responses.Where(response => response["errors"] != null), response =>
-            Assert.Equal("Conflict", Assert.Single(response["errors"]!.AsArray())!["extensions"]!["code"]!.GetValue<string>()));
+        {
+            var extensions = Assert.Single(response["errors"]!.AsArray())!["extensions"]!;
+            Assert.Equal("Conflict", extensions["code"]!.GetValue<string>());
+            Assert.Null(extensions["unregisteredRequestNo"]);
+        });
         Assert.All(responses.Where(response => response["errors"] == null), response => Assert.Equal(id, CreatedFlowId(response)));
         using var scope = RootService.CreateScope();
         var saved = scope.ServiceProvider.GetRequiredService<IUnitOfWork>();

@@ -240,9 +240,9 @@ exports.generate = ({ contract, schema }) => async (tree, context) => {
   check(frameworkReference, "Missing Geex.Common reference in the host.");
   const files = render(spec, frameworkReference);
   checkHostDocuments(tree, spec, files);
-  let baseline;
+  let baseline, previous;
   if (tree.exists(state)) {
-    const previous = JSON.parse(tree.readText(state));
+    previous = JSON.parse(tree.readText(state));
     validate(previous);
     check(isDeepStrictEqual(previous, { ...spec, fields: spec.fields.slice(0, previous.fields.length) }),
       "Only append new fields. Migrate existing contracts and data explicitly.");
@@ -251,7 +251,7 @@ exports.generate = ({ contract, schema }) => async (tree, context) => {
     baseline = render(previous, frameworkReference);
   }
   const operations = `${client}/${strings.dasherize(spec.module)}/graphql/operations.gql`;
-  await checkHostSchema(tree, spec, contract, schema, baseline?.[operations]);
+  await checkHostSchema(tree, previous ?? spec, contract, schema, baseline?.[operations]);
   const draft = tree.branch();
   if (baseline) {
     if (isDeepStrictEqual(baseline, files)) return tree;

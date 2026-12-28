@@ -196,6 +196,45 @@ namespace Geex.Tests.FeatureTests
             }
         }
 
+        [Theory]
+        [InlineData(false)]
+        [InlineData(true)]
+        public async Task AbandonedUppercaseDigestKeepsOriginalFile(bool legacyReference)
+        {
+            var bytes = Guid.NewGuid().ToByteArray();
+            var request = new CreateBlobObjectRequest
+            {
+                File = new StreamFile("original.bin", () => new MemoryStream(bytes)),
+                StorageType = BlobStorageType.FileSystem
+            };
+            IBlobObject original;
+            using (var scope = ScopedService.CreateScope())
+            {
+                var work = scope.ServiceProvider.GetRequiredService<IUnitOfWork>();
+                original = await work.Request(request);
+                await work.SaveChanges();
+                if (legacyReference)
+                    await work.DbContext.Collection<BlobObject>().UpdateOneAsync(x => x.Id == original.Id,
+                        Builders<BlobObject>.Update.Set(x => x.Md5, original.Md5!.ToUpperInvariant()));
+            }
+
+            IBlobObject abandoned;
+            await using (var scope = ScopedService.CreateAsyncScope())
+            {
+                var work = scope.ServiceProvider.GetRequiredService<IUnitOfWork>();
+                abandoned = await work.Request(request with { Md5 = original.Md5!.ToUpperInvariant() });
+            }
+            using var read = ScopedService.CreateScope();
+            var reader = read.ServiceProvider.GetRequiredService<IUnitOfWork>();
+            var file = reader.Query<IBlobObject>().GetById(original.Id)!;
+            await using var stream = await file.StreamFromStorage();
+            using var copy = new MemoryStream();
+            await stream.CopyToAsync(copy);
+            copy.ToArray().ShouldBe(bytes);
+            abandoned.Md5.ShouldBe(original.Md5);
+            reader.Query<BlobObject>().Any(x => x.Id == abandoned.Id).ShouldBeFalse();
+        }
+
         [Fact]
         public async Task FileSystemStorageTypeShouldWork()
         {

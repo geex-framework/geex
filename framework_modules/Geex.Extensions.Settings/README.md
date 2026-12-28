@@ -33,6 +33,8 @@ query SettingForEdit($name: SettingDefinition!, $tenantCode: String) {
 2. 将 `writeTarget` 中的 `scope` / `scopedKey` / `revision` 连同 `name` / `value` 提交到 `editSetting(request)`. 若没有 `writeTarget`, 则通用管理页应只读显示该项. 省略 `value` 会被拒绝. JSON 对象/数组/布尔值直接传入, 形似 JSON 的字符串保持为字符串.
 3. 当 `restoreRevision` 非空时, 管理端可调用 `restoreTenantSettingInheritance(name, tenantCode, revision)` 删除该租户覆盖. 将 `restoreRevision` 作为 `revision` 传入. 即使当前显示个人值, 此版本也只代表租户覆盖.
 
+当保存后仍停留在编辑页并再次修改或恢复继承时, 页面应先跳过缓存回读同名设置. 以首次保存返回的规范化值为准, 核对值格式/来源层/写入层及其键. 首次创建覆盖时, 原继承记录的 ID 可以变化. 当内容和目标一致时, 页面应采用已提交的非空版本. 若内容或目标已变化, 则页面应保留本次输入并提示重新核对. 若回读失败, 则页面应停止写入, 再次操作时重读. 重复保存未修改的覆盖值不消耗这次检查.
+
 在[设置编辑页](../../frontend_libs/geex-module-schematics/files/extensions/settings/pages/setting-edit.page.ts)先保存或重置未提交的输入, 再选择"恢复继承全局". 当接口返回 `true` 时, 编辑页应立即停用旧表单. 若从列表打开, 则编辑页应同时通知来源列表刷新. 若最新设置读取失败, 则编辑页应显示"刷新"入口. 当用户点击"刷新"时, 编辑页应仅重新查询详情. 重新加载成功后, 可按最新生效值和允许的作用域继续编辑.
 
 ### 宿主代管租户

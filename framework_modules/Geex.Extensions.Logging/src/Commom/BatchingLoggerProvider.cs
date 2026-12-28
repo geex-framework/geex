@@ -24,7 +24,7 @@ public abstract class BatchingLoggerProvider : ILoggerProvider
     private readonly Counter<long> _dropped;
     private readonly Counter<long> _errors;
     private long _pending;
-    private int _rejectedInBatch;
+    private int _resolvedInBatch;
     private volatile bool _enabled;
     private int _disposed;
 
@@ -76,7 +76,7 @@ public abstract class BatchingLoggerProvider : ILoggerProvider
         {
             await ReadBatchAsync(reader, batch).ConfigureAwait(false);
             if (token.IsCancellationRequested) return;
-            _rejectedInBatch = 0;
+            _resolvedInBatch = 0;
             try
             {
                 await WriteMessagesAsync(batch, token).ConfigureAwait(false);
@@ -86,7 +86,7 @@ public abstract class BatchingLoggerProvider : ILoggerProvider
                 if (token.IsCancellationRequested) return;
                 RecordWriteFailure(batch, "write", error);
             }
-            Interlocked.Add(ref _pending, _rejectedInBatch - batch.Count);
+            Interlocked.Add(ref _pending, _resolvedInBatch - batch.Count);
             batch.Clear();
         }
     }
@@ -111,11 +111,14 @@ public abstract class BatchingLoggerProvider : ILoggerProvider
         _errors.Add(1, _provider, new("reason", reason), new("error.type", error.GetType().Name));
 
     protected void RecordWriteFailure(IReadOnlyCollection<LogMessage> messages, string reason, Exception? error = null)
+        => RecordWriteResult(messages.Count, messages, reason, error);
+
+    private protected void RecordWriteResult(int resolved, IReadOnlyCollection<LogMessage> messages, string reason, Exception? error)
     {
         if (_shutdown.IsCancellationRequested) return;
-        // Resolve rejections before invoking user code so that a slow callback cannot double count a shutdown loss.
-        _rejectedInBatch += messages.Count;
-        Interlocked.Add(ref _pending, -messages.Count);
+        // 关闭超时按剩余未确认项计数. 同一响应中的成功项和拒绝项需在用户回调之前一起扣除.
+        _resolvedInBatch += resolved;
+        Interlocked.Add(ref _pending, -resolved);
         if (error != null) RecordError(reason, error);
         RecordDrop(messages.Count, reason);
         if (_failureCallback == null) return;

@@ -209,23 +209,36 @@ internal sealed class RbacEnforcer : IRbacEnforcer
         CancellationToken cancellationToken)
     {
         var work = _uow;
-        var roles = work.Query<IAuthRole>().InTenant(tenant.Code).ToDictionary(x => x.Id);
-        var roleIds = roles.Keys;
-        var users = work.Query<IAuthUser>().InTenant(tenant.Code).Select(x => x.Id).ToList();
-        if (!roleIds.Contains(adminRoleId))
+        const int batchSize = 1000;
+        var targets = work.Query<IAuthRole>().InTenant(tenant.Code).ToDictionary(x => x.Id, x => (IRevisioned)x);
+        if (!targets.ContainsKey(adminRoleId))
             throw new BusinessException(GeexExceptionType.ValidationFailed, message: "租户管理员角色不可用.");
-        var subjects = roleIds.Concat(users).ToList();
         var db = work.DbContext;
-        var stored = await db.Collection<CasbinRule>()
-            .Find(db.Session, x => x.PType == "p" && subjects.Contains(x.V0)).ToListAsync(cancellationToken);
-        var direct = stored.GroupBy(x => x.V0).ToDictionary(group => group.Key, group => group.ToArray());
-        foreach (var id in subjects)
-            if (_pending.TryGetValue(("p", id), out var pending)) direct[id] = pending;
+        var users = work.Query<IAuthUser>().InTenant(tenant.Code);
+        // 跟踪查询会先挂接所有用户再投影. 只读取 ID, 同时保留本工作单元已挂接用户的当前归属.
+        var userIds = users.AsNoTracking().Select(x => x.Id).ToHashSet();
+        foreach (var user in db.MemoryDataCache[typeof(IAuthUser)].Values.OfType<IAuthUser>())
+        {
+            if (user.TenantCode == tenant.Code) userIds.Add(user.Id);
+            else userIds.Remove(user.Id);
+        }
+        var direct = new Dictionary<string, CasbinRule[]>();
+        var policies = Builders<CasbinRule>.Filter;
+        foreach (var ids in targets.Keys.Concat(userIds).Chunk(batchSize))
+        {
+            var stored = await db.Collection<CasbinRule>()
+                .Find(db.Session, policies.Eq(x => x.PType, "p") & policies.In(x => x.V0, ids))
+                .ToListAsync(cancellationToken);
+            foreach (var group in stored.GroupBy(x => x.V0)) direct[group.Key] = group.ToArray();
+            foreach (var id in ids)
+                if (_pending.TryGetValue(("p", id), out var pending)) direct[id] = pending;
+        }
 
         var previous = before.Select(x => x.Value).ToHashSet();
         var allowed = TenantPermissions.Available(tenant);
         var retained = allowed.Where(p => previous.Contains(p.Value)).ToArray();
         var added = allowed.Where(p => !previous.Contains(p.Value)).ToArray();
+        var changes = new Dictionary<string, AppPermission[]>();
         // Rewrite only direct policies. Expanding a field wildcard prevents revoked access from returning on reopen.
         foreach (var subject in direct.Keys.Append(adminRoleId).Distinct())
         {
@@ -237,10 +250,21 @@ internal sealed class RbacEnforcer : IRbacEnforcer
             if (permissions.Length == rules.Length &&
                 permissions.Select(p => (p.Mod, p.Obj, p.Field)).ToHashSet()
                     .SetEquals(rules.Select(r => (r.V1, r.V2, r.V3)))) continue;
-            if (roles.TryGetValue(subject, out var changedRole)) changedRole.MarkRevisionChanged();
+            changes.Add(subject, permissions);
+        }
+        foreach (var ids in changes.Keys.Except(targets.Keys).Chunk(batchSize))
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            var changed = users.Where(x => Enumerable.Contains(ids, x.Id)).ToList();
+            if (changed.Count != ids.Length) throw InvalidTarget();
+            foreach (var user in changed) targets.Add(user.Id, user);
+        }
+        foreach (var (subject, permissions) in changes)
+        {
+            targets[subject].MarkRevisionChanged();
             Replace(subject, permissions);
         }
-        InvalidateSessionsAfterSave(users);
+        foreach (var ids in userIds.Chunk(batchSize)) InvalidateSessionsAfterSave([.. ids]);
     }
 
     private void Stage(string type, string subject, CasbinRule[] rules)

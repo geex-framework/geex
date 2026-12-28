@@ -264,9 +264,25 @@ namespace Geex.Storage
                 throw new BusinessException(GeexExceptionType.ValidationFailed, message: "请选择要删除的记录.");
 
             if (SupportTransaction && !Session.IsInTransaction) Session.StartTransaction();
+            // Tracked queries merge local instances without reading those IDs from the transaction snapshot.
+            var tracked = MemoryDataCache[typeof(T)];
+            var snapshots = DbDataCache[typeof(T)];
+            var cachedIds = new List<string>();
+            var persistedCount = targets.Length;
+            foreach (var id in targets)
+            {
+                if (!tracked.TryGetValue(id, out var cached)) continue;
+                if (!snapshots.ContainsKey(id) && cached is IEntity draft && DomainEvents.Contains(draft.CreatedEvent()))
+                    persistedCount--;
+                else cachedIds.Add(id);
+            }
+            if (cachedIds.Count > 0 && Query<T>().AsNoTracking().Count(x => cachedIds.Contains(x.Id)) != cachedIds.Count)
+                throw MissingDeleteTarget();
             var entities = Query<T>().Where(x => targets.Contains(x.Id)).ToArray();
             if (entities.Length != targets.Length)
                 throw MissingDeleteTarget();
+            if (!SupportTransaction && persistedCount > 1)
+                throw new InvalidOperationException("批量删除多条已保存记录需要数据库事务支持.");
             return DeleteAsync<T>(entities, cancellation);
         }
 

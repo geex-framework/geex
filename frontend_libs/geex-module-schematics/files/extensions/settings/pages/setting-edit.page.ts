@@ -62,6 +62,7 @@ export class SettingEditComponent extends RoutedEditComponent<
     if (!params.name || !previous || this.refreshRequired()) return;
     const setting = await this.readSetting(params.name, params.tenantCode);
     if (!current() || params !== this.params() || previous !== this.entity || this.changeBusy() || this.refreshRequired()) return;
+    if (this.verifySavedLayer && this.acceptCommittedLayer(setting)) return;
     if (isEqual(previous, setting)) return;
     if (!this.dirty) {
       if (!setting) return this.close();
@@ -69,7 +70,7 @@ export class SettingEditComponent extends RoutedEditComponent<
       return;
     }
     // Inherited values can change independently of the layer this draft will write.
-    if (setting && isEqual(this.target, setting.writeTarget)) return;
+    if (!this.verifySavedLayer && setting && isEqual(this.target, setting.writeTarget)) return;
     this.refreshRequired.set(true);
     await this.refreshConflict();
   }
@@ -111,11 +112,50 @@ export class SettingEditComponent extends RoutedEditComponent<
     };
     this.bindForm(this.fb.build(controls));
     this.target = setting.writeTarget;
+    this.verifySavedLayer = false;
     // SF holds this formData reference for reset. Keep a writable copy outside the Apollo result.
     this.entity = { ...setting };
     this.refreshRequired.set(false);
     this.readbackFailed.set(false);
   }
+
+  // editSetting returns the normalized value before commit. An inherited value may also change scope and ID.
+  private verifySavedLayer = false;
+
+  private acceptCommittedLayer(latest?: SettingBrief & SettingDetail): boolean {
+    const saved = this.entity;
+    const layer = latest?.writeTarget;
+    if (!saved || !latest?.isSet || !layer?.revision || layer.scope !== this.target?.scope ||
+        layer.scopedKey !== this.target.scopedKey || latest.scope !== layer.scope ||
+        latest.valueFormat !== saved.valueFormat || !isEqual(latest.value, saved.value)) return false;
+    this.target = layer;
+    saved.id = latest.id;
+    saved.scope = latest.scope;
+    saved.writeTarget = layer;
+    if (layer.scope === "Tenant") saved.restoreRevision = latest.restoreRevision;
+    this.verifySavedLayer = false;
+    return true;
+  }
+
+  private async verifyCommit(): Promise<boolean> {
+    const params = this.params(), saved = this.entity;
+    this.refreshing.set(true);
+    let latest: (SettingBrief & SettingDetail) | undefined;
+    try {
+      latest = await this.readSetting(saved.name, params.tenantCode);
+    } catch {
+      if (params === this.params() && saved === this.entity) this.msgSrv.error(this.I18N.Geex.editLoadFailed);
+      return false;
+    } finally {
+      this.refreshing.set(false);
+    }
+    if (params !== this.params() || saved !== this.entity) return false;
+    if (this.acceptCommittedLayer(latest)) return true;
+    this.refreshRequired.set(true);
+    await this.refreshConflict();
+    return false;
+  }
+
   routeParamsMappings: RouteParamsMappings<SettingEditParams> = {
     tenantCode: { position: "pathParams", default: undefined },
     name: { position: "pathParams", default: undefined },
@@ -195,8 +235,7 @@ export class SettingEditComponent extends RoutedEditComponent<
   }
 
   readonly save = async (form: GeexTypedFormGroup<SettingEditFormSchema>): Promise<boolean> => {
-    const target = this.target;
-    if (this.busy() || form !== this.entityForm || !this.entity || !target || !this.sf?.validator()) return false;
+    if (this.busy() || form !== this.entityForm || !this.entity || !this.target || !this.sf?.validator()) return false;
     if (this.refreshRequired()) {
       await this.refreshConflict();
       return false;
@@ -223,6 +262,12 @@ export class SettingEditComponent extends RoutedEditComponent<
         return false;
       }
     }
+    if ((this.target.revision || this.verifySavedLayer) && isEqual(original, next)) {
+      this.msgSrv.info(this.I18N.Geex.editDraft.noChanges);
+      return false;
+    }
+    if (this.verifySavedLayer && !await this.verifyCommit()) return false;
+    const target = this.target;
     const entity = this.entity;
     const name = entity.name;
     const result = await this.mutation.run(
@@ -244,6 +289,7 @@ export class SettingEditComponent extends RoutedEditComponent<
     entity.value = result.editSetting.value;
     form.controls.value.setValue(entity.value);
     entity.isSet = true;
+    this.verifySavedLayer = true;
     this.msgSrv.success(this.I18N.Settings.editSuccess);
     if (!this.params().tenantCode) await geex.settings.init(true);
     return true;
@@ -252,8 +298,10 @@ export class SettingEditComponent extends RoutedEditComponent<
   async restoreInheritance(): Promise<void> {
     const params = this.params();
     const tenantCode = params.tenantCode ?? geex.multiTenant.current()?.code;
+    if (this.refreshRequired() || !tenantCode || !this.entity?.restoreRevision || this.dirty || this.saving || this.busy()) return;
+    if (this.verifySavedLayer && !await this.verifyCommit()) return;
     const revision = this.entity?.restoreRevision;
-    if (this.refreshRequired() || !tenantCode || !revision || this.dirty || this.saving || this.busy()) return;
+    if (!revision || this.dirty || params !== this.params()) return;
     this.restoring.set(true);
     try {
       const result = await this.mutation.run(

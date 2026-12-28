@@ -24,9 +24,13 @@ internal sealed class PaymentAttempts(IUnitOfWork caller)
             throw new BusinessException(GeexExceptionType.ValidationFailed, message: $"请求号须为 1 至 {maxLength} 个字符且首尾无空白.");
     }
 
-    private static void ValidateNewAmount(Payment payment, decimal amount, string requestNo)
+    private static void ValidateNewAmount(Payment payment, string requestNo, decimal? refundAmount = null)
     {
-        try { payment.Provider.ValidateChannelAmount(amount); }
+        try
+        {
+            if (refundAmount is { } amount) payment.Provider.ValidateRefundAmounts(payment.Amount, amount);
+            else payment.Provider.ValidateChannelAmount(payment.Amount);
+        }
         catch (BusinessException error) when (error.ExceptionCode == GeexExceptionType.ValidationFailed.Value)
         {
             throw new RequestNotRegisteredException(requestNo, error);
@@ -59,7 +63,7 @@ internal sealed class PaymentAttempts(IUnitOfWork caller)
                 return (existing, null);
             }
             var payment = new Payment(request, $"PAY{ObjectId.GenerateNewId()}", options);
-            ValidateNewAmount(payment, payment.Amount, request.RequestNo);
+            ValidateNewAmount(payment, request.RequestNo);
             PaymentOrders.Register(work, payment, request);
             payment.Dispatch = new PaymentDispatch { ManagedByOrder = request.BusinessOrderRevision != null };
             var provider = await resolve(payment.Provider).PreparePaymentAsync(request, token);
@@ -159,7 +163,7 @@ internal sealed class PaymentAttempts(IUnitOfWork caller)
                 tracked.OriginalRevision != null && tracked.OriginalRevision != payment.Revision)
                 throw new RequestNotRegisteredException(request.RefundRequestNo,
                     new BusinessException(GeexExceptionType.Conflict, message: "剩余可退金额已变化, 请刷新后重新填写."));
-            ValidateNewAmount(payment, request.Amount, request.RefundRequestNo);
+            ValidateNewAmount(payment, request.RefundRequestNo, request.Amount);
             var provider = await resolve(payment.Provider).PrepareRefundAsync(request, token);
             return new RefundAttempt.Reserved(new PaymentRefund(payment, request, work), payment, provider);
         }
@@ -179,6 +183,7 @@ internal sealed class PaymentAttempts(IUnitOfWork caller)
             var payment = work.Query<Payment>().InTenant(TenantCode).Single(x => x.Id == refund.PaymentId);
             var request = refund.OriginalRequest(payment);
             PaymentOrders.ValidateRefund(work, payment, request, recovering: true);
+            payment.Provider.ValidateRefundAmounts(payment.Amount, request.Amount);
             var provider = prepared ?? await resolve(payment.Provider).PrepareRefundAsync(request, token);
             refund.Dispatch = dispatch.Claim();
             refund.MarkRevisionChanged();

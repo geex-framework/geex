@@ -19,7 +19,7 @@ const inventory = `
   type Product { id: ID! name: String! revision: String! }
   type ProductCollectionSegment { totalCount: Int! items: [Product!] }
   input CreateProductRequest { name: String! }
-  input EditProductRequest { id: ID! name: String }
+  input EditProductRequest { id: String! revision: String! name: String }
   input QueryProductRequest { name: String }
 `;
 const payments = `
@@ -31,12 +31,20 @@ const payments = `
 `;
 const receipt = { ...spec, module: "Receivables", entity: "Payment" };
 
-function host() {
+function inventorySchema(required = "name: String!") {
+  return inventory.replace("CreateProductRequest { name: String!", "CreateProductRequest { " + required) + `
+    scalar Decimal
+    extend input CreateProductRequest { amount: Decimal active: Boolean quantity: Int title: String }
+    extend input EditProductRequest { amount: Decimal active: Boolean quantity: Int title: String }
+    extend input QueryProductRequest { amount: Decimal active: Boolean quantity: Int title: String code: String sku: String }
+    extend type Product { amount: Float active: Boolean quantity: Int title: String sku: String code: String }
+  `;
+}
+
+function host(required) {
   const tree = Tree.empty();
   tree.create("api.graphql", existing);
-  tree.create("inventory.graphql", inventory + `
-    extend type Product { amount: Float active: Boolean quantity: Int title: String sku: String code: String }
-  `);
+  tree.create("inventory.graphql", inventorySchema(required));
   tree.create("server/Acme.Core/Acme.Core.csproj", '<Project><ItemGroup><PackageReference Include="Geex.Common" Version="11.0.0" /></ItemGroup></Project>');
   tree.create("server/Acme.Core/Core.Module.cs", "[DependsOn(typeof(GeexCommonModule))]\npublic class CoreModule {}");
   tree.create(`${root}/module-registry.ts`, `import * as identity from "./identity";
@@ -141,6 +149,29 @@ test("refuses to append when the supplied host predates the registered module, w
   tree.overwrite("api.graphql", inventory);
   const next = await run(tree, extended, "api.graphql");
   assert.match(next.readText(root + "/inventory/graphql/operations.gql"), /amount/);
+});
+
+test("checks previous input shapes before appending fields without touching the registered module", async () => {
+  const tree = await run(host());
+  const extended = { ...spec, fields: [name, amount] };
+  for (const [original, drift, field] of [
+    ["input QueryProductRequest { name: String }", "scalar QueryProductRequest", "QueryProductRequest"],
+    ["id: String! revision: String!", "id: String!", "EditProductRequest.revision"],
+    ["id: String! revision: String!", "id: String! revision: String", "EditProductRequest.revision"],
+    ["revision: String! name: String", "revision: String! name: Int", "EditProductRequest.name"],
+    ["CreateProductRequest { name: String!", "CreateProductRequest { name: String", "CreateProductRequest.name"],
+    ["QueryProductRequest { name: String", "QueryProductRequest { name: Boolean", "QueryProductRequest.name"],
+    ["CreateProductRequest { name:", "CreateProductRequest { owner: String! name:", "CreateProductRequest.owner"],
+  ]) {
+    tree.overwrite("inventory.graphql", inventory.replace(original, drift));
+    const state = ".geex/business/inventory.json";
+    const before = tree.readText(state);
+    await assert.rejects(run(tree, extended), error => error.message.includes(field) && error.message.includes("inventory.graphql"));
+    assert.equal(tree.readText(state), before);
+    assert.doesNotMatch(tree.readText(root + "/inventory/graphql/operations.gql"), /amount/);
+  }
+  tree.overwrite("inventory.graphql", inventory.replace("CreateProductRequest { name:", "CreateProductRequest { owner: String! = \"guest\" name:"));
+  await run(tree, extended);
 });
 
 test("recognizes a registered generator contract on append and rejects a foreign owner under the same manifest", async () => {
@@ -556,32 +587,33 @@ test("a failed or conflicting read keeps the created record and form values for 
 test("review labels follow appended editable fields without exposing dictionary methods", async () => {
   const file = root + "/inventory/pages/edit.page.ts";
   const initial = { ...spec, fields: [name, { ...name, name: "Code", edit: "omit" }] };
+  const generateInitial = () => run(host("name: String! code: String!"), initial);
   const extended = { ...initial, fields: [...initial.fields, { ...name, name: "Get", type: "bool" }] };
   const labels = async (tree, get) => {
     const { page } = await productEditor(tree);
     page.I18N.Inventory.fields = { name: "Name", code: "Code", get };
     return { ...page.editReview.labels() };
   };
-  const tree = await run(host(), initial);
+  const tree = await generateInitial();
   const original = tree.readText(file);
   assert.deepEqual(await labels(tree, () => "fallback"), { name: "Name" });
   const appended = await run(tree, extended);
   const next = appended.readText(file);
   assert.deepEqual(await labels(appended, "Get"), { name: "Name", get: "Get" });
   assert.equal(next, (await run(host(), extended)).readText(file));
-  const prior = await run(host(), initial);
+  const prior = await generateInitial();
   prior.overwrite(file, original.replace("    project: editable,\n", "")
     .replace(/    labels: \(\) => \(\{[\s\S]*?\n    \}\),/, "    labels: () => this.labels.fields,"));
-  const older = await run(host(), initial);
+  const older = await generateInitial();
   older.overwrite(file, prior.readText(file)
     .replace("read: (id: string) => this.readRecord(id)", "read: (id: string) => this.readCommitted(id)")
     .replace('(record !== null && (record.id !== id || typeof record.revision !== "string"))', "(record && record.id !== id)"));
   assert.equal((await run(older, extended)).readText(file), next);
   assert.equal((await run(prior, extended)).readText(file), next);
-  const custom = await run(host(), initial);
+  const custom = await generateInitial();
   custom.overwrite(file, original.replace("name: this.labels.fields.name,", "name: this.customTitle,"));
   await assert.rejects(run(custom, extended), /Local changes.*<geex:reviewLabels>/);
-  const missing = await run(host(), initial);
+  const missing = await generateInitial();
   missing.overwrite(file, original.replace(/^ *\/\/ <\/?geex:reviewLabels>\n/gm, ""));
   await assert.rejects(run(missing, extended), /Local changes.*<geex:reviewLabels>/);
 });
@@ -686,16 +718,21 @@ test("keeps nullable flags blank instead of displaying a negative value", async 
 test("upgrades original boolean columns without taking ownership of customized formatting", async () => {
   const file = root + "/inventory/pages/list.page.ts";
   const active = { ...name, name: "Active", type: "bool" };
+  const booleanHost = () => {
+    const tree = host();
+    tree.overwrite("inventory.graphql", inventorySchema().replace("active: Boolean", "active: Boolean!"));
+    return tree;
+  };
   const init = { ...spec, fields: [name, active] };
   const extended = { ...spec, fields: [...init.fields, amount] };
   for (const width of [true, false]) {
-    const tree = await run(host(), init);
+    const tree = await run(booleanHost(), init);
     const source = tree.readText(file).replace(', type: "yn"', "");
     const legacy = width ? source : source.replace(/, width: \d+(?:, fixed: "left")?, index:/g, ", index:");
     tree.overwrite(file, legacy);
     assert.match((await run(tree, extended)).readText(file), /index: "active", type: "yn"/);
   }
-  const custom = await run(host(), init);
+  const custom = await run(booleanHost(), init);
   custom.overwrite(file, custom.readText(file).replace('type: "yn"', 'format: row => String(row.active)'));
   await assert.rejects(run(custom, extended), /Local changes.*<geex:columns>/);
 });
@@ -797,6 +834,7 @@ test("appending fields preserves business code and synchronizes query, display, 
   assert.match(read("pages/list.page.ts"), /index: "amount"/);
   assert.match(read("pages/edit.page.ts"), /amount: value.amount \?\? null/);
   assert.match(read("i18n/zh-CN.ts"), /金额/);
+  result.overwrite("inventory.graphql", inventorySchema("name: String! sku: String!"));
   const again = await run(result, extended);
   for (const file of result.files) assert.equal(again.readText(file), result.readText(file), file);
 });
@@ -829,7 +867,7 @@ test("appending string titles matches a fresh editor and upgrades only the origi
   assert.match(expected, /this\.title\.set\(item\.name \|\| item\.title \|\| item\.id\)/);
   const older = code => code.replace("    if (item && form) this.rememberSaved(item);\n    else this.entity = item;", "    this.entity = item;");
   for (const mode of ["generated", "unmarked", "legacy", "custom"]) {
-    let tree = await run(host(), initial);
+    let tree = await run(host("name: String"), initial);
     if (mode !== "generated") {
       const source = tree.readText(file).replace(/^ *\/\/ <\/?geex:recordName>\n/gm, "");
       tree.overwrite(file, mode === "legacy" ? older(source) : mode === "custom" ? source.replace("this.title.set(item.id)", "this.title.set(display(item))") : source);
@@ -837,6 +875,7 @@ test("appending string titles matches a fresh editor and upgrades only the origi
     tree = await run(tree, withTitle);
     if (mode !== "custom") assert.match(tree.readText(file), /this\.title\.set\(item\.title \|\| item\.id\)/);
     tree = await run(tree, both);
+    tree.overwrite("inventory.graphql", inventorySchema());
     if (mode === "custom") assert.match(tree.readText(file), /this\.title\.set\(display\(item\)\)/);
     else assert.equal(tree.readText(file), mode === "legacy" ? older(expected) : expected);
     assert.equal((await run(tree, both)).readText(file), tree.readText(file));
@@ -849,7 +888,7 @@ test("updates only unmodified creation controls when extending an editor", async
   const next = { ...spec, fields: [name, code, amount] };
   const expected = (await run(host(), next)).readText(file);
   for (const custom of [false, true]) {
-    const tree = await run(host(), { ...spec, fields: [name, code] });
+    const tree = await run(host("name: String! code: String!"), { ...spec, fields: [name, code] });
     const old = tree.readText(file);
     tree.overwrite(file, custom ? old.replace("<nz-form-item>", "<nz-form-item class=\"local\">") : old);
     if (custom) await assert.rejects(run(tree, next), /Local changes/);
@@ -859,7 +898,7 @@ test("updates only unmodified creation controls when extending an editor", async
 
 test("refuses to partially apply fields over a customized generated record name", async () => {
   const file = root + "/inventory/pages/edit.page.ts";
-  const tree = await run(host(), { ...spec, fields: [amount] });
+  const tree = await run(host("name: String"), { ...spec, fields: [amount] });
   tree.overwrite(file, tree.readText(file).replace("this.title.set(item.id)", "this.title.set(display(item))"));
   const snapshot = () => tree.files.filter(f => f !== "/contract.json").map(f => [f, tree.readText(f)]);
   const original = snapshot();
