@@ -11,6 +11,8 @@ export default {
     columnName: "Display name",
   },
   impact: {
+    enableTitle: "Enable {name}",
+    disableTitle: "Disable {name}",
     users: "Users",
     enabledUsers: "Enabled accounts",
     orgs: "Organizations",

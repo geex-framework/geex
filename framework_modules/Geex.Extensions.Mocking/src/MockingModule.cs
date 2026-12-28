@@ -17,6 +17,11 @@ public class MockingModule : GeexModule<MockingModule, MockingModuleOptions>
 {
     protected override void ConfigureModuleServices(ServiceConfigurationContext context)
     {
+        // Mock transactions and refunds expose these types even when PaymentsModule is absent.
+        ClassEnumTypes.Add(typeof(PaymentProviderEnum));
+        ClassEnumTypes.Add(typeof(PaymentChannelEnum));
+        ClassEnumTypes.Add(typeof(PaymentRefundStatusEnum));
+
         context.Services.AddHttpContextAccessor();
         context.Services.TryAddTransient(typeof(LazyService<>));
     }

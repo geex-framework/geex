@@ -26,7 +26,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        suite: [Core, Orm, Analyzer, Casbin, Blob, Backups, RabbitMQ]
+        suite: [Core, Upgrade, Orm, Analyzer, Casbin, Blob, Backups, RabbitMQ]
     steps:
       - uses: actions/checkout@v4
       - uses: ./.github/actions/test-server
@@ -72,14 +72,23 @@ jobs:
           node scripts/testing/browser/build.mjs
           ./scripts/testing/browser/run.ps1 -ResultsDirectory .test-evidence/browser-ci
       - name: Install the packed CLI, sync a customized module and regenerate its client
+        id: npm
         if: ${{ !cancelled() && steps.libraries.outcome == 'success' }}
         run: ./scripts/testing/test-npm-consumer.ps1 -FrameworkSchema .test-evidence/server-ci/schema.graphql -ResultsDirectory .test-evidence/npm-ci
       - name: Upgrade the released module and use its new queries with the existing translation
+        id: upgraded
         if: ${{ !cancelled() && steps.libraries.outcome == 'success' }}
         run: ./scripts/testing/test-npm-consumer.ps1 -Upgrade -FrameworkSchema .test-evidence/server-ci/schema.graphql -ResultsDirectory .test-evidence/npm-upgrade-ci
       - name: Dispatch with the released shipping desk and read the orders from the local NuGet build
+        id: nuget
         if: ${{ !cancelled() && steps.extensions.outcome == 'success' }}
         run: ./scripts/testing/test-nuget-consumer.ps1 -ServerResults .test-evidence/server-ci -ResultsDirectory .test-evidence/nuget-ci
+      - name: Add a loading dock to existing waybills with the installed CLI and local NuGet packages
+        if: ${{ !cancelled() && steps.npm.outcome == 'success' && steps.nuget.outcome == 'success' }}
+        run: ./scripts/testing/test-generated-module.ps1 -NpmResults .test-evidence/npm-ci -NuGetResults .test-evidence/nuget-ci -ResultsDirectory .test-evidence/dispatch-ci
+      - name: Generate and update waybills at an upgraded desk with payments enabled
+        if: ${{ !cancelled() && steps.upgraded.outcome == 'success' && steps.nuget.outcome == 'success' }}
+        run: ./scripts/testing/test-generated-module.ps1 -WithPayments -NpmResults .test-evidence/npm-upgrade-ci -NuGetResults .test-evidence/nuget-ci -ResultsDirectory .test-evidence/dispatch-upgrade-ci
       - uses: actions/upload-artifact@v4
         if: always()
         with:
@@ -90,4 +99,6 @@ jobs:
             .test-evidence/npm-ci/*.json
             .test-evidence/npm-upgrade-ci/*.json
             .test-evidence/nuget-ci/*.json
+            .test-evidence/dispatch-ci/*.json
+            .test-evidence/dispatch-upgrade-ci/*.json
           include-hidden-files: true

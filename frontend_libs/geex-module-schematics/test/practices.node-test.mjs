@@ -3054,7 +3054,7 @@ function checkAdminPages(root, platform = false) {
     let version = "one", accept = false;
     page.I18N = { Common: { action: { disable: "Disable" } } };
     const titles = [];
-    page.nzModalRef = { updateConfig: config => titles.push(config.nzTitle) };
+    if (platform) page.nzModalRef = { updateConfig: config => titles.push(config.nzTitle) };
     page.apollo = { query: async () => ({ data: { tenantImpact: {
       code: "east", name: version === "one" ? "A & B" : "New", isEnabled: true, version,
     } } }) };
@@ -3065,13 +3065,15 @@ function checkAdminPages(root, platform = false) {
     await page.submit();
     await page.submit();
     assert.deepEqual(writes, ["one"]);
-    assert.deepEqual(titles, ["Disable A &amp; B"]);
+    assert.equal(page.impact().name, "A & B");
+    if (platform) assert.deepEqual(titles, ["Disable A &amp; B"]);
     accept = true;
     await page.submit();
     assert.deepEqual(writes, ["one"]);
     await page.submit();
     assert.deepEqual(writes, ["one", "two"]);
-    assert.deepEqual(titles, ["Disable A &amp; B", "Disable New"]);
+    assert.equal(page.impact().name, "New");
+    if (platform) assert.deepEqual(titles, ["Disable A &amp; B", "Disable New"]);
   });
 
   test(prefix + " editing tenant permissions after a rename never resubmits the list name", async () => {

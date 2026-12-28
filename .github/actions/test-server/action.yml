@@ -18,10 +18,10 @@ runs:
       run: |
         $ErrorActionPreference = 'Stop'
         $PSNativeCommandUseErrorActionPreference = $true
-        if ($env:SUITE -in 'Core','Extensions','Orm','Backups','Blob') {
+        if ($env:SUITE -in 'Core','Extensions','Upgrade','Orm','Backups','Blob','RabbitMQ') {
           docker pull $env:GEEX_TEST_MONGO_IMAGE
         }
-        if ($env:SUITE -in 'Core','Extensions','Backups') { docker pull $env:GEEX_TEST_REDIS_IMAGE }
+        if ($env:SUITE -in 'Core','Extensions','Upgrade','Backups') { docker pull $env:GEEX_TEST_REDIS_IMAGE }
         if ($env:SUITE -eq 'RabbitMQ') {
           $env:GEEX_RABBITMQ_TEST_PASSWORD = [guid]::NewGuid().ToString('N')
           docker compose -f framework_modules/Geex.MediatX/tests/MediatX.RabbitMQ.Tests/compose.yaml pull broker
@@ -53,4 +53,6 @@ runs:
           .test-evidence/server-ci/build.json
           .test-evidence/server-ci/discover.json
           .test-evidence/server-ci/execute.json
+          .test-evidence/server-ci/receiving/
+          .test-evidence/server-ci/upgrade/
         include-hidden-files: true

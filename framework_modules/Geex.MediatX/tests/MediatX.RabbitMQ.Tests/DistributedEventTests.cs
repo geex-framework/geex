@@ -1,6 +1,8 @@
 using System.Text.Json;
 using System.Threading.Channels;
+using Geex;
 using Geex.Common;
+using Geex.Storage;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using Xunit;
@@ -61,6 +63,14 @@ public sealed partial class DistributedEventTests : IAsyncLifetime
     private readonly ServiceProvider _sender;
     private readonly ReceivingDock _dock = new();
 
+    private static string ReceivingEvidence()
+    {
+        var directory = Environment.GetEnvironmentVariable("GEEX_RABBITMQ_TEST_EVIDENCE")
+            ?? Path.Combine(AppContext.BaseDirectory, ".test-evidence");
+        Directory.CreateDirectory(directory);
+        return directory;
+    }
+
     private static ConnectionFactory ReadBroker()
     {
         var vhost = Environment.GetEnvironmentVariable("GEEX_RABBITMQ_TEST_VHOST");
@@ -80,6 +90,7 @@ public sealed partial class DistributedEventTests : IAsyncLifetime
         _receiver = CreateReceiver(_dock);
         // The publisher has no local handlers that could satisfy the delivery assertion.
         _sender = new ServiceCollection().AddLogging().AddMediatX(enableDistributedEvent: true)
+            .AddScoped<IUnitOfWork>(services => new GeexDbContext(services))
             .AddMediatXRabbitMQ(Connect).BuildServiceProvider();
     }
 

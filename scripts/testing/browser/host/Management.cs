@@ -28,26 +28,43 @@ internal static class Management
         }
         await Employee("policyeditor", SettingsPermission.Edit);
         await Employee("cashier", PaymentsPermission.Query, PaymentsPermission.ProcessRefunds);
+        await Employee("cashiertwo", PaymentsPermission.Query, PaymentsPermission.ProcessRefunds);
+        await Employee("paydesk", PaymentsPermission.Query, PaymentsPermission.ProcessPayments);
+        await Employee("payreview", PaymentsPermission.Query, PaymentsPermission.ConfirmReview);
         await Employee("archivist", BackupsPermission.Query, BackupsPermission.Create, BackupsPermission.Expire);
         await Employee("observer", BackupsPermission.Query);
         await Employee("tenantmanager", MultiTenantPermission.TenantPermission.Query, MultiTenantPermission.TenantPermission.Edit);
+        await Employee("siteops", MultiTenantPermission.TenantPermission.Query, MultiTenantPermission.TenantPermission.Create,
+            MultiTenantPermission.TenantPermission.Edit);
+        await Employee("peopleops", IdentityPermission.UserPermission.Query, IdentityPermission.UserPermission.Edit,
+            IdentityPermission.OrgPermission.Query, IdentityPermission.RolePermission.Query);
         await Employee("onboarding", IdentityPermission.UserPermission.Query, IdentityPermission.UserPermission.Import,
             IdentityPermission.UserPermission.AssignOrgs, IdentityPermission.UserPermission.AssignRoles,
             IdentityPermission.OrgPermission.Query, IdentityPermission.RolePermission.Query);
         await Employee("planner", IdentityPermission.OrgPermission.Query, IdentityPermission.OrgPermission.Create,
             IdentityPermission.OrgPermission.Delete);
+        await Employee("dockplanner", IdentityPermission.OrgPermission.Query, IdentityPermission.OrgPermission.Create);
         await SeedDispatch(services, password);
 
         using var scope = services.CreateScope();
         var work = scope.ServiceProvider.GetRequiredService<IUnitOfWork>();
         work.Create(new CreateRoleRequest { RoleCode = "arrival", RoleName = "收货员" });
         await work.SaveChanges();
-        var payment = (await work.Request(new CreatePaymentRequest
+        foreach (var subject in new[] { "周转箱押金", "冷链箱押金", "托盘押金" })
         {
-            RequestNo = Guid.NewGuid().ToString("N"), Amount = 100m, Subject = "周转箱押金"
-        })).Payment;
-        await work.SaveChanges();
-        await work.Request(new CompletePaymentRequest(payment.ClientSn, "deposit-" + payment.ClientSn));
+            var deposit = (await work.Request(new CreatePaymentRequest
+            {
+                RequestNo = Guid.NewGuid().ToString("N"), Amount = 100m, Subject = subject
+            })).Payment;
+            await work.SaveChanges();
+            await work.Request(new CompletePaymentRequest(deposit.ClientSn, "deposit-" + deposit.ClientSn));
+            await work.SaveChanges();
+        }
+
+        await work.Request(new CreatePaymentRequest
+        {
+            RequestNo = Guid.NewGuid().ToString("N"), Amount = 65m, Subject = "加急配送费"
+        });
         await work.SaveChanges();
 
         async Task Employee(string username, params AppPermission[] permissions)

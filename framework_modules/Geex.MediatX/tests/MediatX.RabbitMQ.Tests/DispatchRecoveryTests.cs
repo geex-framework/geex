@@ -40,10 +40,7 @@ public sealed partial class DistributedEventTests
     [Fact]
     public async Task AShipmentIsRedeliveredAfterACrashBeforeAcknowledgementWithoutCountingStockTwice()
     {
-        var directory = Environment.GetEnvironmentVariable("GEEX_RABBITMQ_TEST_EVIDENCE")
-            ?? Path.Combine(AppContext.BaseDirectory, ".test-evidence");
-        Directory.CreateDirectory(directory);
-        var journal = Path.Combine(directory, $"receipts-{Guid.NewGuid():N}.jsonl");
+        var journal = Path.Combine(ReceivingEvidence(), $"receipts-{Guid.NewGuid():N}.jsonl");
         await File.WriteAllTextAsync(journal, "");
         var first = new ParcelDispatched(Guid.NewGuid().ToString("N"), "宁波", 7m);
         var next = new ParcelDispatched(Guid.NewGuid().ToString("N"), "宁波", 2m);

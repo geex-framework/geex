@@ -67,7 +67,7 @@ const result = await build({
       builder.onResolve({ filter: /^@\/gql$/ }, () => ({ path: "/enums.js", external: true }));
       builder.onResolve({ filter: /\/shared\/graphql\/(fragments|queries)\.gql$/ }, () => ({ path: join(root, "fragments.ts") }));
       builder.onResolve({ filter: /^@geexcode\/geex-[\w-]+$/ }, ({ path }) => ({ path: entry(path.split("/")[1]) }));
-      builder.onLoad({ filter: /\.(page|component|directive)\.ts$/ }, ({ path }) => compileTemplate(path));
+      builder.onLoad({ filter: /\.(page|component|directive|widget)\.ts$/ }, ({ path }) => compileTemplate(path));
     },
   }, gqlRedirect({ tsconfigPath: join(root, "tsconfig.json") })],
 });

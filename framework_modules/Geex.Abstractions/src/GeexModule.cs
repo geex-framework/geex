@@ -138,13 +138,15 @@ namespace Geex
   {
     public override void ConfigureServices(ServiceConfigurationContext context)
     {
-      var env = context.Services.GetSingletonInstance<IWebHostEnvironment>();
       var coreModuleOptions = context.Services.GetSingletonInstanceOrNull<GeexCoreModuleOptions>();
+      var options = coreModuleOptions.RabbitMq;
+      context.Services.AddMediatX(enableDistributedEvent: options != null);
+      context.Services.AddWebSockets(x => { });
 
-      if (coreModuleOptions.RabbitMq != null)
+      // Include subscribers declared by the entry module when binding the RabbitMQ queues.
+      base.ConfigureServices(context);
+      if (options != null)
       {
-        context.Services.AddMediatX(true);
-        var options = coreModuleOptions.RabbitMq;
         context.Services.AddMediatXRabbitMQ(x =>
         {
           x.HostName = options.HostName;
@@ -160,14 +162,7 @@ namespace Geex
           x.EventHandlerTypes = DistributedEventHandlerTypes;
         });
       }
-      else
-      {
-        context.Services.AddMediatX();
-      }
 
-      context.Services.AddWebSockets(x => { });
-
-      base.ConfigureServices(context);
       this.SchemaBuilder.EnsureGqlTypes();
     }
 

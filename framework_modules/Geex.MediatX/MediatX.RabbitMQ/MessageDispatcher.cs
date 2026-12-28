@@ -94,7 +94,7 @@ namespace MediatX.RabbitMQ
             try
             {
                 using var stream = new MemoryStream();
-                await JsonSerializer.SerializeAsync(stream, request, options.SerializerSettings,
+                await JsonSerializer.SerializeAsync(stream, request, request.GetType(), options.SerializerSettings,
                     cancellationToken: cancellationToken);
                 var message = stream.ToArray();
 

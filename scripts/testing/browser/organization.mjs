@@ -92,3 +92,58 @@ export async function recoverRename(t, page, member) {
   t.diagnostic(JSON.stringify({ org: original.id, name, updates, member: member.id, titles }));
   assert.deepEqual(titles, ["编辑组织成功"]);
 }
+
+export async function retireBranch(t, coordinator, openList) {
+  async function open(code, name) {
+    const { createOrg } = await coordinator.graphql(`mutation($request: CreateOrgRequest!) {
+      createOrg(request: $request) { id code name }
+    }`, { request: { code, name } });
+    return createOrg;
+  }
+  async function branches() {
+    const { orgs } = await coordinator.graphql(`query {
+      orgs(filter: { code: { startsWith: "transfer" } }) { items { id code name } }
+    }`);
+    return orgs.items.sort((a, b) => a.code.localeCompare(b.code));
+  }
+
+  const hub = await open("transfer", "中转库");
+  const east = await open("transfer.east", "东侧装卸区");
+  const neighbor = await open("transfer2", "二号仓");
+  const { page } = await openList();
+  const preview = page.getByRole("dialog").filter({ hasText: "确认删除" });
+  async function confirm() {
+    const [response] = await Promise.all([
+      page.waitForResponse(r => new URL(r.url()).pathname === "/graphql/deleteOrg"),
+      button(preview, /删\s*除/).click(),
+    ]);
+    return response;
+  }
+
+  await row(page, hub.name).getByText("删除", { exact: true }).click();
+  await preview.getByText(`确认删除组织"${hub.name}"及其全部下级组织吗? 共 2 个组织.`, { exact: true }).waitFor();
+  const west = await open("transfer.west", "西侧装卸区");
+  const stale = await confirm();
+  assert.equal(stale.status(), 409);
+  const conflict = page.getByRole("dialog").filter({ hasText: "数据已发生变化" });
+  await conflict.waitFor();
+  assert.deepEqual(await branches(), [hub, east, west, neighbor]);
+  await button(conflict, "刷新数据").click();
+  await row(page, west.name).waitFor();
+  // The refreshed list can appear before the toolbar is ready. Review the overlapping selections together.
+  await row(page, hub.name).getByRole("checkbox").check();
+  await row(page, east.name).getByRole("checkbox").check();
+  await page.getByText("已选择 2 项", { exact: true }).waitFor();
+  await button(page, /删\s*除/).and(page.locator("button:not(.ant-btn-loading)")).click();
+  await preview.getByText(/确认删除所选组织及全部下级组织吗\? 去重后共 3 个组织\./).waitFor();
+  const approved = await confirm();
+  assert.equal(approved.status(), 200);
+  assert.equal((await approved.json()).data.deleteOrg, true);
+  await row(page, hub.name).waitFor({ state: "hidden" });
+  await page.reload();
+  await row(page, neighbor.name).waitFor();
+  for (const retired of [hub, east, west]) assert.equal(await row(page, retired.name).count(), 0);
+  const remaining = await branches();
+  t.diagnostic(JSON.stringify({ hub, east, west, neighbor, conflict: stale.status(), remaining }));
+  assert.deepEqual(remaining, [neighbor]);
+}

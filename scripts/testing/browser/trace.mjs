@@ -4,14 +4,14 @@ import JSZip from "jszip";
 
 const hidden = "[redacted]";
 const secret = /^(authorization|cookie|set-cookie|password|access_token|refresh_token|id_token|id_token_hint|code_verifier|client_secret|userLoginLinkToken|captchaKey|captchaCode)$/i;
-const authRequest = /^\/(idsvr\/(authorize|token|endsession)|graphql\/(authenticate|cancelAuthentication|resolveLogin|prepareWechatLink|linkLogin|unlinkLogin|previewUserImport|importUsers))\/?$/;
+const authRequest = /^\/(idsvr\/(authorize|token|endsession)|graphql\/(authenticate|cancelAuthentication|resolveLogin|prepareWechatLink|linkLogin|unlinkLogin|previewUserImport|importUsers|createTenant|generateCaptcha|resetPasswordBySms))\/?$/;
 
 // Trace resources store HTTP bodies separately from the request metadata.
-async function redact(zip, password) {
+async function redact(zip, password, secrets = []) {
   const bodies = new Set();
   const sanitize = (key, value) => {
     if (secret.test(key)) return hidden;
-    if (typeof value === "string") return value
+    if (typeof value === "string") return secrets.reduce((text, literal) => text.replaceAll(literal, hidden), value)
       .replaceAll(password, hidden)
       .replace(/((?:authorization|cookie|set-cookie):\s*)[^\r\n]+/gi, "$1" + hidden)
       .replace(/(\.AspNetCore\.\w+=)[^;\s]+/gi, "$1" + hidden)
@@ -41,12 +41,13 @@ async function redact(zip, password) {
   for (const name of bodies) if (zip.file(name)) zip.file(name, JSON.stringify(hidden));
 }
 
-export async function traceContext(context, testName, password) {
+export async function traceContext(context, testName, password, secrets) {
   const root = process.env.GEEX_BROWSER_EVIDENCE;
   if (!root) return;
   await mkdir(root, { recursive: true });
   const dir = await mkdtemp(join(root, "context-"));
-  await context.tracing.start({ screenshots: true, snapshots: true, title: testName });
+  // Visible one-time codes cannot be removed from recorded pixels after the fact.
+  await context.tracing.start({ screenshots: !secrets, snapshots: true, title: testName });
   return async () => {
     const path = join(dir, "trace.zip");
     const pending = join(dir, "trace.pending");
@@ -60,7 +61,7 @@ export async function traceContext(context, testName, password) {
       });
     }
     const zip = await JSZip.loadAsync(raw);
-    await redact(zip, password);
+    await redact(zip, password, secrets);
     await writeFile(path, await zip.generateAsync({ type: "nodebuffer", compression: "DEFLATE" }));
     await writeFile(join(dir, "test.txt"), testName + "\n");
   };

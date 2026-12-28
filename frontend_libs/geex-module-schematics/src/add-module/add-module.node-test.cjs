@@ -469,6 +469,7 @@ describe("generated tenant availability actions", () => {
     });
     const context = {
       exports: {}, RoutedListComponent: class {}, ModalComponentBase: class {}, computed: value => value,
+      ViewChild: () => () => {},
       MenuService: class {},
       inject: token => {
         assert.equal(token, context.MenuService);

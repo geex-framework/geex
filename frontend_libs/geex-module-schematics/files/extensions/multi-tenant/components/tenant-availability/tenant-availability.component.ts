@@ -1,5 +1,4 @@
-import { Component, inject, OnInit, signal } from "@angular/core";
-import { escape } from "lodash-es";
+import { Component, inject, OnInit, signal, TemplateRef, ViewChild } from "@angular/core";
 import { Apollo } from "apollo-angular";
 import { NzDescriptionsModule } from "ng-zorro-antd/descriptions";
 import { firstValueFrom } from "rxjs";
@@ -19,6 +18,7 @@ export class TenantAvailabilityComponent extends ModalComponentBase implements O
   private readonly apollo = inject(Apollo);
   readonly impact = signal<tenantImpactResult["tenantImpact"] | undefined>(undefined);
   readonly fetching = signal(false);
+  @ViewChild("impactTitle", { static: true }) private impactTitle!: TemplateRef<object>;
   private stale = false;
   tenant!: { code: string; name: string };
   isEnabled!: boolean;
@@ -27,9 +27,17 @@ export class TenantAvailabilityComponent extends ModalComponentBase implements O
     return this.isEnabled ? this.I18N.Common.action.enable : this.I18N.Common.action.disable;
   }
 
+  get previewTitle(): string {
+    const impact = this.impact();
+    if (!impact) return this.action;
+    const labels = this.I18N.MultiTenant.impact;
+    return (this.isEnabled ? labels.enableTitle : labels.disableTitle).replace("{name}", () => impact.name);
+  }
+
   ngOnInit(): void {
     this.configureForm({
       title: this.action,
+      titleTemplate: this.impactTitle,
       saveText: this.action,
       dirty: () => false,
       disabled: () => !this.impact() || this.fetching() || this.impact()?.isEnabled === this.isEnabled,
@@ -54,11 +62,6 @@ export class TenantAvailabilityComponent extends ModalComponentBase implements O
       if (previous && (this.stale || previous.version !== next.version)) {
         this.stale = true;
         if (!await this.mutation.confirmRefresh() || (current && !current())) return;
-      }
-      const title = this.action + " " + next.name;
-      if (title !== this.title) {
-        this.title = title;
-        this.nzModalRef.updateConfig({ nzTitle: escape(title) });
       }
       this.impact.set(next);
       this.stale = false;

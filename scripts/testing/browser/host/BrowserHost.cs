@@ -7,6 +7,7 @@ using Geex.Extensions.Identity.Core.Entities;
 using Geex.Extensions.Identity.Requests;
 using Geex.Extensions.Messaging;
 using Geex.Extensions.Messaging.Core.Entities;
+using Geex.Extensions.Messaging.Core.Sms;
 using Geex.Extensions.MultiTenant.Core.Aggregates.Tenants;
 using Geex.Extensions.Requests.MultiTenant;
 using Geex.MultiTenant;
@@ -23,6 +24,8 @@ using StackExchange.Redis;
 
 internal static class BrowserHost
 {
+    private const string RecoveryPhone = "13900007166";
+
     public static async Task Main(string[] args)
     {
         var port = ushort.Parse(args[0]);
@@ -68,6 +71,7 @@ internal static class BrowserHost
         Environment.SetEnvironmentVariable("BackupsModuleOptions__AutomaticEnabled", "false");
         Environment.SetEnvironmentVariable("BackupsModuleOptions__WorkingDirectory", Path.Combine(output, run, "backup"));
         Environment.SetEnvironmentVariable("BackgroundJobModuleOptions__Disabled", "true");
+        Environment.SetEnvironmentVariable("MessagingModuleOptions__UseVirtualSms", "true");
 
         using var key = RSA.Create(2048);
         var request = new CertificateRequest("CN=localhost", key, HashAlgorithmName.SHA256, RSASignaturePadding.Pkcs1);
@@ -101,7 +105,12 @@ internal static class BrowserHost
             if (!peer) await Seed(host.Services, password.ToMd5());
             var accounts = MongoDB.Entities.DB.Collection<User>().CollectionNamespace.CollectionName;
             Console.WriteLine($"READY {run} {accounts}");
-            await Console.In.ReadLineAsync();
+            // The parent test can read this fixture's virtual inbox without exposing a web endpoint.
+            while (await Console.In.ReadLineAsync() is "READ_RECOVERY_SMS")
+            {
+                var codes = VirtualSmsStore.Sent.Where(s => s.Phone == RecoveryPhone).SelectMany(s => s.Params).ToArray();
+                Console.WriteLine("RECOVERY_SMS " + (codes.Length == 1 ? codes[0] : "unavailable"));
+            }
         }
         finally
         {
@@ -146,6 +155,12 @@ internal static class BrowserHost
         await Inbox(null, "warehouselead");
         await Inbox(null, "receivingagent");
         await Inbox(null, "qualitylead");
+        await Inbox(null, "handoverowner");
+        await Inbox(null, "handoverclerk");
+        await Inbox(null, "shiftowner");
+        await Inbox(null, "firstchecker");
+        await Inbox(null, "secondchecker");
+        await Inbox(null, "reliefchecker");
         await Inbox(null, "foreman");
         await Inbox(null, "controller");
         await Inbox(null, "requester");
@@ -156,12 +171,18 @@ internal static class BrowserHost
         await Inbox(null, "south", "南站交接");
         await Inbox(null, "reviewer", Enumerable.Range(1, 51).Select(n => $"待验单-{n:D3}").ToArray());
 
-        async Task Inbox(string? tenant, string name, params string[] titles)
+        await Mailbox(null, new CreateUserRequest { Username = "routelead", Password = password, PhoneNumber = RecoveryPhone }, ["宿主路线"]);
+        await Mailbox("east", new CreateUserRequest { Username = "routelead", Password = password, PhoneNumber = RecoveryPhone }, ["东仓派车"]);
+
+        Task Inbox(string? tenant, string name, params string[] titles) =>
+            Mailbox(tenant, new CreateUserRequest { Username = name, Password = password }, titles);
+
+        async Task Mailbox(string? tenant, CreateUserRequest account, string[] titles)
         {
             using var scope = services.CreateScope();
             using var current = scope.ServiceProvider.GetRequiredService<ICurrentTenant>().Change(tenant);
             var work = scope.ServiceProvider.GetRequiredService<IUnitOfWork>();
-            var user = work.Create(new CreateUserRequest { Username = name, Password = password });
+            var user = work.Create(account);
             foreach (var title in titles)
                 await work.Attach(new Message(title, MessageSeverityType.Info)).DistributeAsync(user.Id);
             await work.SaveChanges();
@@ -187,7 +208,8 @@ internal static class BrowserHost
                 }
                 var file = context.Request.Path.Value switch
                 {
-                    "/" or "/authentication/login" or "/authentication/user-login-link" or "/identity/me" or "/identity/user" or "/identity/org" or "/payments" or "/backups" or "/messaging/unread" or "/messaging/admin" => "index.html",
+                    "/" or "/authentication/login" or "/authentication/forgot-password" or "/authentication/user-login-link" or "/identity/me" or "/identity/user" or "/identity/org" or "/multi-tenant" or "/payments" or "/backups" or "/messaging/unread" or "/messaging/admin" => "index.html",
+                    _ when context.Request.Path.StartsWithSegments("/identity/user/edit") => "index.html",
                     _ when context.Request.Path.StartsWithSegments("/approval-flows") => "index.html",
                     "/app.js" => "app.js",
                     "/app.css" => "app.css",
