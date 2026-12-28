@@ -87,8 +87,19 @@ namespace Geex.Extensions.BlobStorage.Core.Entities
 
         public string? FileName { get; set; }
         public string? Md5 { get; set; }
-        public string? Url =>
-            $"{ServiceProvider.GetService<GeexCoreModuleOptions>().Host.Trim('/')}/{ServiceProvider.GetService<BlobStorageModuleOptions>().FileDownloadPath.Trim('/')}?fileId={this.Id}";
+        // DbContext 直查/投影等绕过实体挂载管线的路径（如 PIMS 附件计算属性 Collection<BlobObject>().Find）
+        // 物化出的实例 ServiceProvider 为 null（fcb68c59 可空化注释同源坑），原单表达式直接解引用导致
+        // 任何带附件的资产/实体列表查询整单 NRE 500（2026-12-28 走查回归-1）。此处判空回退相对下载路径，
+        // 前端已约定对相对 /download 地址补 api 域前缀（ba88033fc 同口径），下载仍可用。
+        public string? Url
+        {
+            get
+            {
+                var host = ServiceProvider?.GetService<GeexCoreModuleOptions>()?.Host?.Trim('/');
+                var path = ServiceProvider?.GetService<BlobStorageModuleOptions>()?.FileDownloadPath?.Trim('/') ?? "/download";
+                return string.IsNullOrEmpty(host) ? $"/{path}?fileId={this.Id}" : $"{host}/{path}?fileId={this.Id}";
+            }
+        }
         public long FileSize { get; set; }
         public string? MimeType { get; set; }
         public BlobStorageType StorageType { get; set; }
