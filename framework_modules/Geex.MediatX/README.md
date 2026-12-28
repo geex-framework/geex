@@ -175,6 +175,26 @@ Configure HostName, Port, VirtualHost, Username and Password for the target brok
 Give independent subscribers distinct queue names. A standalone publisher can
 call `await mediator.PublishDistributedEvent(shipment)`.
 
+The receiver shares one connection across its subscriptions. Allow one channel
+per handler queue plus a topology channel. Each consumer prefetches one delivery
+and resolves its handler in a new async service scope. A waiting handler holds up
+its own queue on this instance. Other handler queues can continue. Additional
+instances with the same queue name compete for deliveries.
+
+The receiver acknowledges after the scope is disposed. Processing failures can
+be requeued. A delivery already dead-lettered more than three times by this
+queue goes back to the dead-letter exchange on failure. Ordinary requeue does
+not increment that history. Connection recovery uses the RabbitMQ client.
+A cancelled subscription or failed channel can be restored individually.
+Shutdown stops consumption and drains active handlers until the host deadline.
+At the deadline the connection returns unacknowledged deliveries to the broker.
+A handler ignoring cancellation may still finish its business operation.
+
+Use `AddMediatXRabbitMQ` to register the hosted receiver. When constructing
+`RequestsManager` directly, pass the configured options, its logger and an
+`IServiceScopeFactory`. Keep the publish connection separate. The dispatcher
+serializes concurrent sends on its channel and releases it on disposal.
+
 With deduplication enabled, a subscription suppresses repeated identical payloads
 for the same route during its local window after successful handling. A failed
 attempt remains eligible for redelivery. Keep the business operation idempotent

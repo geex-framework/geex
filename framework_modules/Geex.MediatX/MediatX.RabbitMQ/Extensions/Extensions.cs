@@ -10,8 +10,7 @@ using FastExpressionCompiler;
 using Geex.Common;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
-using Microsoft.Extensions.Logging;
-using Microsoft.Extensions.Options;
+using RabbitMQ.Client;
 
 namespace MediatX
 {
@@ -20,6 +19,17 @@ namespace MediatX
     /// </summary>
     public static class Extensions
     {
+        internal static IConnection CreateConnection(this MessageDispatcherOptions options) =>
+            new ConnectionFactory
+            {
+                HostName = options.HostName,
+                UserName = options.Username,
+                Password = options.Password,
+                VirtualHost = options.VirtualHost,
+                Port = options.Port,
+                DispatchConsumersAsync = true
+            }.CreateConnection();
+
         /// <summary>
         /// Add the MediatX RabbitMQ message dispatcher to the service collection, allowing it to be resolved and used.
         /// </summary>
@@ -44,7 +54,7 @@ namespace MediatX
             }
 
             services.Configure<MessageDispatcherOptions>(config);
-            services.AddSingleton<IExternalMessageDispatcher, MessageDispatcher>(x => new MessageDispatcher(x.GetService<IOptions<MessageDispatcherOptions>>(), x.GetService<ILogger<MessageDispatcher>>()));
+            services.AddSingleton<IExternalMessageDispatcher, MessageDispatcher>();
             services.AddHostedService<RequestsManager>();
             return services;
         }

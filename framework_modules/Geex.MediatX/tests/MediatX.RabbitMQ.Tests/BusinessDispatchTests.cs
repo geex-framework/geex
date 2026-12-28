@@ -47,6 +47,7 @@ public sealed partial class DistributedEventTests
     {
         public async Task Handle(ShipmentReleased shipment, CancellationToken cancellationToken)
         {
+            await outage.BeforeNotify(shipment);
             if (shipment.Reference == outage.Reference && outage.Failed.TrySetResult(shipment))
             {
                 await Task.Yield();
@@ -59,6 +60,7 @@ public sealed partial class DistributedEventTests
 
     public sealed class NotificationOutage(string reference)
     {
+        public Func<ShipmentReleased, Task> BeforeNotify { get; init; } = _ => Task.CompletedTask;
         public string Reference { get; } = reference;
         public TaskCompletionSource Unavailable { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
         public TaskCompletionSource<ShipmentReleased> Failed { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -75,7 +77,7 @@ public sealed partial class DistributedEventTests
     }
 
     private static IHost ReceivingOffice(bool registerFromModule, IMongoCollection<Receipt> receipts,
-        IMongoCollection<Notice> notices, NotificationOutage outage) =>
+        IMongoCollection<Notice> notices, NotificationOutage outage, Type? only = null) =>
         new HostBuilder().ConfigureServices(services =>
         {
             services.AddSingleton(receipts);
@@ -95,6 +97,9 @@ public sealed partial class DistributedEventTests
                     }
                 });
                 services.AddApplication<ShippingEntryModule>();
+                if (only != null)
+                    services.PostConfigure<MessageDispatcherOptions>(options =>
+                        options.EventHandlerTypes = new() { [only] = options.EventHandlerTypes[only] });
                 return;
             }
 
@@ -236,6 +241,85 @@ public sealed partial class DistributedEventTests
         finally
         {
             outage.Restore();
+            await office.StopAsync();
+        }
+    }
+
+    [Theory]
+    [InlineData(true, false)]
+    [InlineData(true, true)]
+    [InlineData(false, false)]
+    [InlineData(false, true)]
+    public async Task AWaitingNotificationDoesNotBlockTheNextStockReceipt(bool wait, bool separateHosts)
+    {
+        var db = await ShippingDatabase();
+        var stock = db.GetCollection<Receipt>("receipts");
+        var notices = db.GetCollection<Notice>("notices");
+        var first = new ShipmentReleased(Guid.NewGuid().ToString("N"), "西安分店", 11);
+        var next = new ShipmentReleased(Guid.NewGuid().ToString("N"), "青岛分店", 7);
+        var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        if (!wait) release.SetResult();
+        var attempts = new System.Collections.Concurrent.ConcurrentQueue<string>();
+        var outage = new NotificationOutage("no-handler-failure")
+        {
+            BeforeNotify = async shipment =>
+            {
+                if (shipment != first && shipment != next) return;
+                attempts.Enqueue(shipment.Reference);
+                if (shipment != first) return;
+                entered.TrySetResult();
+                await release.Task.WaitAsync(TimeSpan.FromSeconds(30));
+            }
+        };
+        outage.Restore();
+        using var office = ReceivingOffice(true, stock, notices, outage, separateHosts ? typeof(ReceiveStock) : null);
+        using var alerts = separateHosts ? ReceivingOffice(true, stock, notices, outage, typeof(NotifyRecipient)) : null;
+        await office.StartAsync();
+        try
+        {
+            if (alerts != null) await alerts.StartAsync();
+            using var connection = Broker.CreateConnection();
+            using var witness = connection.CreateModel();
+            var queue = witness.QueueDeclare().QueueName;
+            witness.QueueBind(queue, Constants.MediatXExchangeName, typeof(ShipmentReleased).TypeRoutingKey());
+
+            using var scope = _sender.CreateScope();
+            var shipping = scope.ServiceProvider.GetRequiredService<IUnitOfWork>();
+            await shipping.Notify(first);
+            await entered.Task.WaitAsync(TimeSpan.FromSeconds(10));
+            await shipping.Notify(next);
+            Assert.Equal(first, await ReadDispatch(witness, queue));
+            Assert.Equal(next, await ReadDispatch(witness, queue));
+            var receipts = stock.Find(Builders<Receipt>.Filter.In(r => r.Reference, new[] { first.Reference, next.Reference }));
+            using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+            var booked = await receipts.ToListAsync();
+            while (booked.Count < 2 && !deadline.IsCancellationRequested)
+            {
+                await Task.Delay(50);
+                booked = await receipts.ToListAsync();
+            }
+            var beforeRelease = attempts.ToArray();
+            release.TrySetResult();
+
+            var firstNotice = await WaitFor(notices.Find(r => r.Reference == first.Reference));
+            var nextNotice = await WaitFor(notices.Find(r => r.Reference == next.Reference));
+            Assert.Equal(new Notice(first.Reference, first.Recipient), firstNotice);
+            Assert.Equal(new Notice(next.Reference, next.Recipient), nextNotice);
+            Assert.Equal([first.Reference, next.Reference], attempts.ToArray());
+            await WaitFor(stock.Find(r => r.Reference == next.Reference));
+            var finalStock = await receipts.ToListAsync();
+            await File.WriteAllTextAsync(Path.Combine(ReceivingEvidence(), $"waiting-{first.Reference}.json"),
+                JsonSerializer.Serialize(new { wait, separateHosts, beforeRelease, booked, finalStock, firstNotice, nextNotice }));
+            if (wait) Assert.Equal([first.Reference], beforeRelease);
+            Assert.Equal(2, finalStock.Count);
+            Assert.Contains(new Receipt(next.Reference, 7), booked);
+            Assert.Contains(new Receipt(first.Reference, 11), booked);
+        }
+        finally
+        {
+            release.TrySetResult();
+            if (alerts != null) await alerts.StopAsync();
             await office.StopAsync();
         }
     }
