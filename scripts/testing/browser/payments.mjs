@@ -15,14 +15,15 @@ async function paymentNumber({ graphql, page }, subject) {
 async function prepareRefund(page, clientSn, value) {
   await button(page, "创建退款").click();
   const dialog = page.getByRole("dialog").filter({ has: page.locator('input[formControlName="clientSn"]') });
-  const number = dialog.locator("code");
-  const requestNo = await number.innerText();
+  const number = dialog.locator("code").filter({ hasText: /\S/ });
   const original = dialog.locator('input[formControlName="clientSn"]');
   const amount = dialog.locator('input[formControlName="amount"]');
   await original.fill(clientSn);
   await button(dialog, "核对可退余额").click();
   await dialog.getByText("可退款 100", { exact: true }).waitFor();
   await amount.fill(String(value));
+  await number.waitFor();
+  const requestNo = await number.innerText();
   return { dialog, number, requestNo, original, amount };
 }
 
