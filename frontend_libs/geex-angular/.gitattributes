@@ -1,0 +1,2 @@
+# ng-packagr embeds source text in the tracked JavaScript source map.
+src/** text=auto eol=lf

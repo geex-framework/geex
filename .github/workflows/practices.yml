@@ -60,6 +60,8 @@ jobs:
       - name: Build and test all packages against the exported schema
         id: libraries
         run: ./scripts/testing/test-practices.ps1 -FrameworkSchema .test-evidence/server-ci/schema.graphql -RunId practices-ci
+      - name: Compare the rebuilt Angular distribution with the checked-out commit
+        run: node --test scripts/testing/check-angular-dist.test.mjs
       - run: pnpm --dir scripts/testing/browser install --frozen-lockfile --ignore-scripts
       - run: pnpm --dir scripts/testing/browser exec playwright install --with-deps chromium
       - name: Exercise real business flows in Chromium

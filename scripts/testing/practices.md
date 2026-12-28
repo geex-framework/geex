@@ -11,6 +11,8 @@ pnpm --dir frontend_libs install --frozen-lockfile
 
 ## 公共仓库 PR
 
+当库构建完成时, [Angular 产物检查](check-angular-dist.test.mjs)应核对 `frontend_libs/geex-angular/dist` 的文件集合和 Git 内容摘要. 在待提交产物由源码重建并随源码提交后, 可从仓库根执行 `node --test scripts/testing/check-angular-dist.test.mjs` 复验. 比较基准为检出提交, 在发布流程改写版本前执行.
+
 [工作流](../../.github/workflows/practices.yml)在后端/前端/测试脚本/打包脚本/SDK 或该检查自身变化时触发. [组合动作](../../.github/actions/test-server/action.yml)为各个后端工程准备依赖. 数据库/缓存/消息代理由[临时服务脚本](with-test-services.ps1)按套件独立创建和回收. 先确认本机 Docker 上下文/镜像/端口和挂载, 不传业务连接配置. 本地默认使用 [MongoDB 6.0.25 和 Redis 7.2.4](services.compose.yaml) 以及 [RabbitMQ 4](../../framework_modules/Geex.MediatX/tests/MediatX.RabbitMQ.Tests/compose.yaml). 可通过 `GEEX_TEST_MONGO_IMAGE` 和 `GEEX_TEST_REDIS_IMAGE` 指向同版本的本地镜像. 运行脚本不拉取镜像.
 
 | `-Suite` | 执行范围 | 额外依赖 |
