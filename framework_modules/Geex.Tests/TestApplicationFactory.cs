@@ -54,7 +54,9 @@ public class Program
                 {
                     services.AddApplication<TestModule>();
                 });
-                webBuilder.Configure(async (webHostBuilderContext, app) => { await app.InitializeApplicationAsync(); });
+                // Configure takes an Action. Start on the thread pool so synchronous migration waits
+                // cannot block a test synchronization context that their continuations need.
+                webBuilder.Configure(app => Task.Run(() => app.InitializeApplicationAsync()).GetAwaiter().GetResult());
             });
     }
 }

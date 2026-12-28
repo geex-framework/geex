@@ -13,11 +13,14 @@ test('the practices workflow runs for changes to each direct entry point', () =>
   const paths = [...workflow.matchAll(/^      - '([^']+)'$/gm)].map(match => match[1]);
   for (const file of [
     'framework_modules/Geex.Tests/Geex.Tests.csproj', 'frontend_libs/pnpm-lock.yaml', 'global.json',
+    'framework_modules/Geex.Upgrade.Tests/UpgradeHost.cs',
+    'framework_modules/Geex.MediatX/tests/MediatX.RabbitMQ.Tests/BusinessDispatchTests.cs',
     '.github/actions/test-server/action.yml', '.github/workflows/practices.yml', 'scripts/pack-nuget.ps1',
     ...['test-practices.ps1', 'invoke-practice-step.ps1', 'test-practice-evidence.mjs',
       'test-practice-evidence.test.mjs', 'schemas/practices-evidence.schema.json', 'test-server.ps1', 'check-server-results.ps1',
       'services.compose.yaml', 'with-test-services.ps1', 'test-packages.ps1', 'check-node-results.ps1',
       'test-npm-consumer.ps1', 'test-nuget-consumer.ps1', 'fixtures/shipping/Shipping.cs',
+      'test-generated-module.ps1', 'fixtures/generated/Program.cs', 'check-consumer-build.ps1',
       'browser/browser.test.mjs', 'browser/host/BrowserHost.cs'].map(name => 'scripts/testing/' + name)
   ]) {
     assert.ok(paths.some(pattern => matchesGlob(file, pattern)), file);

@@ -59,7 +59,8 @@
 | 下载认证/响应 | 在 [Backups 测试工程](Geex.Extensions.Backups/tests/Geex.Extensions.Backups.Tests.csproj) 用 `FullyQualifiedName~DownloadResponseTests` 单独选择[下载回归](Geex.Extensions.Backups/tests/DownloadResponseTests.cs), 以回环 HTTP/测试会话/替身查询验证响应. |
 | 备份生命周期 | 按 [Backups 测试说明](Geex.Extensions.Backups/TESTING.md) 和[执行脚本](../scripts/testing/test-backups.ps1)选择后端/前端或两端. 发布工作流仅覆盖部分后端用例. |
 | 收藏接口/前端操作 | 按 [Favorites 验证说明](Geex.Extensions.Favorites/README.md) 从本次宿主导出 Schema, 交给[前端契约测试](../frontend_libs/AGENTS.md)使用. |
-| 分布式事件投递/回退队列 | 按 [RabbitMQ 验证说明](Geex.MediatX/TESTING.md)单独构建和运行集成工程, 使用独立代理. |
+| 分布式事件投递/回退队列 | 按 [RabbitMQ 验证说明](Geex.MediatX/TESTING.md)单独运行集成工程, 使用独立代理和 MongoDB 副本集. |
+| 存量数据归属/支付核账升级 | 执行者应按[公共仓库 PR](../scripts/testing/practices.md#公共仓库-pr)运行 `-Suite Upgrade`, 核对[启动拒绝和修复后的业务回读](Geex.Upgrade.Tests/UpgradeTests.cs). |
 
 - 验证动态枚举生成常量的编译行为时, 执行者应另查生成器.
 - 验证应用登录及图片预览时, 执行者应从实际宿主操作.

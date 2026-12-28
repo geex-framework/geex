@@ -4365,7 +4365,7 @@ class ModalComponentBase {
         });
         // The child form initializes while Angular is checking its parent NzModalContainer.
         afterNextRender(() => this.nzModalRef.updateConfig({
-            nzTitle: escape(this.title),
+            nzTitle: options.titleTemplate ?? escape(this.title),
             nzFooter: [
                 { label: this.modalLabels.cancel, disabled: options.saving, onClick: () => this.nzModalRef.triggerCancel() },
                 { label: options.saveText ?? this.modalLabels.save, type: "primary", autoLoading: false, loading: options.saving,

@@ -1,7 +1,9 @@
 # RabbitMQ 分布式事件回归
 
-[独立测试工程](tests/MediatX.RabbitMQ.Tests/MediatX.RabbitMQ.Tests.csproj)通过真实 RabbitMQ 验证 `IMediator.PublishDistributedEvent`. 发送方没有本地处理器. 发送方和接收方各自装配依赖注入容器.
+[独立测试工程](tests/MediatX.RabbitMQ.Tests/MediatX.RabbitMQ.Tests.csproj)通过真实 RabbitMQ 验证 `IUnitOfWork.Notify` 和 `IMediator.PublishDistributedEvent`. 发送方没有本地处理器. 发送方和接收方各自装配依赖注入容器.
 
+- 当[发货员通过工作单元](tests/MediatX.RabbitMQ.Tests/BusinessDispatchTests.cs)以具体类型或对象发布包裹时, 收货端应收到原单.
+- 在通知服务无法连接期间, 入库订阅应能独立登记首单. 若恢复连接后的首次通知异步失败, 则通知订阅应在重投后发出原单通知. 当发货员在去重窗口内重复发送原单并继续发下一单时, 两份 MongoDB 账目应按单号分别保留各一条正确记录. 覆盖 Geex 模块扫描和独立服务显式注册.
 - 当订阅者在线时, 接收方应收到原事件的编号/目的地/重量.
 - 当已绑定的接收方在发布前停止时, 新建的同名接收方应在保留期内收到该事件.
 - 若收货端首次登记时同步抛错或异步等待后失败, 则接收方应收到原单重投. 当原单处理成功后, 接收方应能继续处理下一单.
@@ -10,13 +12,13 @@
 
 ## 运行
 
-从仓库根目录使用 PowerShell 7.3 或更新版本. 先核对本机 Docker 上下文和服务占用, 准备 [Compose 配置](tests/MediatX.RabbitMQ.Tests/compose.yaml)中的镜像.
+从仓库根目录使用 PowerShell 7.3 或更新版本. 先核对本机 Docker 上下文和服务占用, 准备 [RabbitMQ](tests/MediatX.RabbitMQ.Tests/compose.yaml) 和 [MongoDB](../../scripts/testing/services.compose.yaml) 镜像.
 
 ```powershell
 docker context show
 docker compose ls
-docker image inspect rabbitmq:4-alpine --format '{{.Id}}'
+docker image inspect rabbitmq:4-alpine mongo:6.0.25 --format '{{.Id}}'
 pwsh -NoProfile -File scripts/testing/test-server.ps1 -Suite RabbitMQ
 ```
 
-[共用入口](../../scripts/testing/practices.md)独立构建/发现/执行用例. 每轮使用新的项目名/回环端口/虚拟主机/凭据和内存存储. 进程恢复测试仅终止自己启动的收货进程. 运行结束后脚本核对容器和网络归属并回收本轮服务. `.test-evidence/<RunId>/` 下保留计划/测试回执和 `receiving/` 下的收货账本.
+[共用入口](../../scripts/testing/practices.md)独立构建/发现/执行用例. 每轮使用新的项目名/回环端口/虚拟主机/凭据和内存存储, 在本轮 MongoDB 单节点副本集中初始化工作单元. 进程恢复测试仅终止自己启动的收货进程. 运行结束后脚本核对容器和网络归属并回收本轮服务. `.test-evidence/<RunId>/` 下保留计划/测试回执和 `receiving/` 下的收货账本和通知回读. PR 作业同时上传这些合成业务记录.

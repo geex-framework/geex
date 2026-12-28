@@ -11,6 +11,8 @@ export default {
     columnName: "显示名称",
   },
   impact: {
+    enableTitle: "启用 {name}",
+    disableTitle: "停用 {name}",
     users: "用户",
     enabledUsers: "已启用账号",
     orgs: "组织",

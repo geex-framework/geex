@@ -130,29 +130,42 @@ Or via the .NET Core command line interface:
     dotnet add package MediatX.RabbitMQ
 ```
 
-## Configuring RabbitMQ Extension. 
+## Publishing and receiving distributed events
 
-Once installed you need to configure rabbitMQ extension. 
+In a Geex application, configure `GeexCoreModuleOptions.RabbitMq` and implement
+`IDistributedEventHandler<ShipmentReleased>` on each subscriber in a registered
+module. Publish an `IDistributedEvent` with `await work.Notify(shipment)`. The
+runtime event type determines the route and serialized payload, including when
+the event comes from a list of objects.
 
+In a standalone host, register scoped or transient subscribers before calling
+`AddMediatXRabbitMQ`. Each queue can then resolve its own handler even while
+another subscriber's dependencies are unavailable.
+
+```csharp
+services.AddScoped<IEventHandler<ShipmentReleased>, ReceiveStock>();
+services.AddScoped<IEventHandler<ShipmentReleased>, NotifyRecipient>();
+services.AddMediatX(enableDistributedEvent: true).AddMediatXRabbitMQ(options =>
+{
+    configuration.GetSection("RabbitMQ").Bind(options);
+    options.DeDuplicationEnabled = true;
+    options.EventHandlerTypes[typeof(ReceiveStock)] = [typeof(ShipmentReleased)];
+    options.EventHandlerTypes[typeof(NotifyRecipient)] = [typeof(ShipmentReleased)];
+});
 ```
-    services.AddMediatXRabbitMQMessageDispatcher(opt =>
-    {
-      opt.HostName = "rabbit instance";
-      opt.Port = 5672;
-      opt.Password = "password";
-      opt.UserName = "rabbituser";
-      opt.VirtualHost = "/";
-    });
-    services.ResolveMediatXCalls();
-```
 
-or if you prefer use appsettings configuration 
+For a custom factory or a shared instance, register the concrete handler type
+itself so that the receiver can resolve it directly. Looking up a handler through
+a collection of interface registrations can construct all the subscribers.
 
-```
-    services.AddMediatXRabbitMQMessageDispatcher(opt => context.Configuration.GetSection("rabbitmq").Bind(opt));
-    services.ResolveMediatXCalls();
-```
+Configure HostName, Port, VirtualHost, Username and Password for the target broker.
+Give independent subscribers distinct queue names. A standalone publisher can
+call `await mediator.PublishDistributedEvent(shipment)`.
 
+With deduplication enabled, a subscription suppresses repeated identical payloads
+for the same route during its local window after successful handling. A failed
+attempt remains eligible for redelivery. Keep the business operation idempotent
+by shipment reference across processes, restarts and retries outside that window.
 
 # MediatX with Kafka
 

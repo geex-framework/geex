@@ -17,11 +17,12 @@ pnpm --dir frontend_libs install --frozen-lockfile
 | --- | --- | --- |
 | Core | 默认宿主, 排除扩展宿主和 Performance | MongoDB 副本集/Redis |
 | Extensions | 扩展宿主, 导出当前 GraphQL Schema | MongoDB 副本集/Redis |
+| Upgrade | [存量库升级](../../framework_modules/Geex.Upgrade.Tests/UpgradeTests.cs), 分进程检查归属/支付核账/修复后重启 | MongoDB 副本集/Redis |
 | Orm | 数据访问, 排除脚本中列明的三组性能测试 | 启用测试命令的独立副本集, 通过进程 ID 限制故障注入 |
 | Analyzer / Casbin | 编译器使用场景和授权引擎 | .NET SDK |
 | Blob | 文件存储 | PATH 中的 `mongod` |
 | Backups | [备份与恢复](../../framework_modules/Geex.Extensions.Backups/TESTING.md) | Redis 容器以及 PATH 中的 `redis-server`/`mongod`/`mongodump`/`mongorestore` |
-| RabbitMQ | [消息投递和收货进程恢复](../../framework_modules/Geex.MediatX/TESTING.md) | RabbitMQ |
+| RabbitMQ | [工作单元发布/多订阅入账与通知/收货进程恢复](../../framework_modules/Geex.MediatX/TESTING.md) | RabbitMQ + MongoDB 副本集 |
 
 从仓库根使用 PowerShell 7.3 或更新版本和 [SDK](../../global.json). 每次运行使用新进程和新目录. 将 `Extensions` 换成表中任一套件即可单独执行该套件. 框架全包和本地安装测试使用同版本的扩展宿主结果.
 
@@ -36,13 +37,18 @@ pwsh -NoProfile -File scripts/testing/test-practices.ps1 -FrameworkSchema $schem
 pwsh -NoProfile -File scripts/testing/test-npm-consumer.ps1 -FrameworkSchema $schema -ResultsDirectory ".test-evidence/npm-$id"
 pwsh -NoProfile -File scripts/testing/test-npm-consumer.ps1 -Upgrade -FrameworkSchema $schema -ResultsDirectory ".test-evidence/npm-upgrade-$id"
 pwsh -NoProfile -File scripts/testing/test-nuget-consumer.ps1 -ServerResults $server -ResultsDirectory ".test-evidence/nuget-$id"
+pwsh -NoProfile -File scripts/testing/test-generated-module.ps1 -NpmResults ".test-evidence/npm-$id" -NuGetResults ".test-evidence/nuget-$id" -ResultsDirectory ".test-evidence/dispatch-$id"
+pwsh -NoProfile -File scripts/testing/test-generated-module.ps1 -WithPayments -NpmResults ".test-evidence/npm-upgrade-$id" -NuGetResults ".test-evidence/nuget-$id" -ResultsDirectory ".test-evidence/dispatch-upgrade-$id"
 ~~~
 
 - [服务端](test-server.ps1)使用 Release 独立构建, 将筛选后的发现清单保存到 `plan.json`. [结果核对](check-server-results.ps1)比对执行退出码/`run.trx`/逐项结果并写入 `summary.json`. 同名显示项按出现次数核对. 延迟展开的一组 MemberData 在执行时可对应多条数据. 零发现/漏跑/意外结果/跳过/失败均会阻止通过.
 - 提供 `-FrameworkSchema` 时, 入口按工作区依赖顺序构建库和备份页, [逐包执行](test-packages.ps1)注册脚本, 再检查证据工具. [TAP 核对](check-node-results.ps1)要求有效汇总/非零用例/全数通过. `summary.json` 记录 Schema 摘要和每包通过数. 执行[浏览器回归](browser/README.md)时复用本轮已构建的库, 另行构建测试宿主和页面.
 - [npm 消费](test-npm-consumer.ps1)安装本地 Angular/Mocking/CLI 归档. 新装时选择模块别名和目录. 使用 `-Upgrade` 时先由 npm 发行版 10.1.1 安装 Mocking 并定制译文, 再切换至本地打包件, 通过同步补齐 GraphQL 操作. 两种路径都在定制查询后再次同步, 核对查询和译文, 冻结锁文件离线重装, 生成并检查客户端. 最后使用包内插件构建[查询入口](fixtures/shipping/operation-client.ts), 在导出的 Schema 上用受控微信数据执行查询并核对其与定制菜单的一致性.
 - [NuGet 消费](test-nuget-consumer.ps1)先用发行版 10.1.1 生成默认自提和指定快递的订单. 从同轮 Extensions 构建结果按[发布清单](../pack-nuget.ps1)打本地测试包. [配送程序](fixtures/shipping/Shipping.cs)还原后核对 Geex 和 MediatX 包摘要及实际编译器输入, 同时验证新订单和旧版保存的订单.
+- [生成运单](test-generated-module.ps1)在上述 npm 样例的 `shop` 下写入业务模块, 每次复跑使用新的 npm 结果目录. 新装商店核对短信可用且没有支付渠道, 从 10.1.1 升级的商店通过 `-WithPayments` 装配支付模块. 两者分别从[实际宿主](fixtures/generated/Program.cs)读取渠道和 Schema, 用安装的 CLI 生成模块并创建运单. 追加装卸口后重启, 用同一单号核对旧数据/版本冲突/装卸清单和自定义取件标签. 在 `summary.json` 查看回读, 在 `*-packages.json` 核对[还原的本地包和分析器](check-consumer-build.ps1).
 - 安装验证需要从公共源或本机缓存取得发行依赖. 候选包使用本轮产物, npm 保留源码清单的版本号, NuGet 使用本轮唯一的预发布版本. 检查范围为指定应用片段. 正式应用升级/站点构建和数据迁移另验. 这些入口不发布包.
+
+[升级宿主](../../framework_modules/Geex.Upgrade.Tests/UpgradeHost.cs)为每个场景分配独立库, 在同一场景内保留数据并重启进程. `upgrade/` 下的回执包含启动拒绝的原因或启动后的读数. 修复归属后按原账号核对角色和未读消息. 支付核账后核对已退/在途/可退金额及请求号的使用范围. 这些用例会主动写入异常数据, 由 `test-server.ps1` 在本轮临时服务中运行.
 
 PR 保留发现计划/执行摘要/命令回执与浏览器 JUnit 等结果. 在本地可从各轮结果目录查看完整日志和浏览器操作记录. 宿主用例保存的接口观察值位于 `api/cases/`, 会话回读单独写入 `session-cache-observation.json`. 下面的真实宿主和独立验收有额外前提.
 

@@ -52,7 +52,10 @@ New-Item -ItemType Directory "$results/shop/server/Shop.Server","$admin/src/app/
 export const installedModules = {
 } as const;
 export const authenticatedModuleChildren: Routes = [];
-export const defaultMenus = [{ i18n: "Common.menu.systemConfig", children: [] }];
+export const defaultMenus = [
+  { i18n: "Common.menu.systemConfig", children: [] },
+  { i18n: "Common.menu.systemModules", children: [] },
+];
 function pickModuleI18n(locale) { return {}; }
 '@ | Set-Content "$admin/src/app/modules/module-registry.ts"
 Copy-Item -LiteralPath "$fixture/codegen.yml" -Destination "$admin/.graphqlrc.yml"

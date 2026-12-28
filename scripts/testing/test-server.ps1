@@ -2,7 +2,7 @@
 [CmdletBinding()]
 param(
     [Parameter(Mandatory)]
-    [ValidateSet('Core','Extensions','Orm','Analyzer','Casbin','Blob','Backups','RabbitMQ')]
+    [ValidateSet('Core','Extensions','Upgrade','Orm','Analyzer','Casbin','Blob','Backups','RabbitMQ')]
     [string] $Suite,
     [ValidatePattern('^[a-zA-Z0-9][\w.-]*$')]
     [string] $RunId = "server-$Suite-$([guid]::NewGuid().ToString('N'))"
@@ -19,6 +19,7 @@ $hostProject = 'Geex.Tests/Geex.Tests.csproj'
 $projects = @{
     Core = $hostProject
     Extensions = $hostProject
+    Upgrade = 'Geex.Upgrade.Tests/Geex.Upgrade.Tests.csproj'
     Orm = 'Geex.MongoDB.Entities/test/Tests.csproj'
     Analyzer = 'Geex.Analyzer.Tests/Geex.Analyzer.Tests.csproj'
     Casbin = 'Geex.Casbin/test/NetCasbin.UnitTest/NetCasbin.UnitTest.csproj'
@@ -40,7 +41,7 @@ $common = @("$modules/$($projects[$Suite])",'-c','Release','--artifacts-path',$a
 $testArgs = @('test') + $common + @('--no-build','--no-restore','--results-directory',$outDir)
 if ($filters[$Suite]) { $testArgs += @('--filter',$filters[$Suite]) }
 
-if (Get-ChildItem Env: | Where-Object Name -Match '^(GeexCoreModuleOptions|BlobStorageModuleOptions|GEEX_(APPROVAL|BACKUP_TEST|BLOB_TEST|ORM_TEST|RABBITMQ_TEST|ROLE_SCHEMA)|PIMS_TEST_DATABASE)') {
+if (Get-ChildItem Env: | Where-Object Name -Match '^(GeexCoreModuleOptions|BlobStorageModuleOptions|GEEX_(APPROVAL|BACKUP_TEST|BLOB_TEST|ORM_TEST|RABBITMQ_TEST|UPGRADE_TEST|ROLE_SCHEMA)|PIMS_TEST_DATABASE)') {
     throw 'Start a fresh process without application or test connection overrides.'
 }
 $env:GEEX_BACKUP_TEST_EVIDENCE = "$outDir/backups"
@@ -63,7 +64,7 @@ function Invoke-ServerTests {
     }
 }
 
-if ($Suite -in 'Core','Extensions','Orm','Backups','RabbitMQ') {
+if ($Suite -in 'Core','Extensions','Upgrade','Orm','Backups','RabbitMQ') {
     $servicesNeeded = switch ($Suite) {
         'RabbitMQ' { 'RabbitMQ' }
         'Backups' { 'Redis' }
@@ -83,6 +84,14 @@ if ($Suite -in 'Core','Extensions','Orm','Backups','RabbitMQ') {
         }
         if ($Suite -eq 'Orm') {
             $env:GEEX_ORM_TEST_MONGO = "$mongo/geex_orm_test?replicaSet=rs0&appName=geex-orm-$($services.MongoProcessId)"
+            Invoke-ServerTests
+            return
+        }
+
+        if ($Suite -eq 'Upgrade') {
+            $env:GEEX_UPGRADE_TEST_MONGO_PORT = $services.MongoPort
+            $env:GEEX_UPGRADE_TEST_REDIS_PORT = $services.RedisPort
+            $env:GEEX_UPGRADE_TEST_EVIDENCE = "$outDir/upgrade"
             Invoke-ServerTests
             return
         }

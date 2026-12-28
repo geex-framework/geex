@@ -10,11 +10,11 @@ import {
   ArrowLeftOutline, AuditOutline, ClockCircleOutline, CopyOutline, DeleteOutline, DownloadOutline, EyeOutline,
   EditOutline, FileOutline, FileTextOutline, FolderOpenOutline, FolderOutline, LoadingOutline, LockOutline, PlusOutline,
   LoginOutline, PaperClipOutline, QuestionCircleOutline, ReloadOutline, SearchOutline, ShareAltOutline, StarFill,
-  LinkOutline, MailOutline, MobileOutline, SafetyCertificateOutline, StarOutline, UploadOutline, UserAddOutline, UserOutline,
+  LinkOutline, MailOutline, MessageOutline, MobileOutline, SafetyCertificateOutline, SaveOutline, StarOutline, UploadOutline, UserAddOutline, UserOutline,
 } from "@ant-design/icons-angular/icons";
 import { NzButtonModule } from "ng-zorro-antd/button";
 import {
-  Geex, GeexAuthLogout, GeexStartupService, provideGeexApollo, provideGeexCommon, provideGeexHttp,
+  Geex, GeexAuthLogout, GeexI18nService, GeexStartupService, provideGeexApollo, provideGeexCommon, provideGeexHttp,
   provideGeexDelonBase, provideGeexI18n, provideGeexMenus, provideGeexStartup,
 } from "@geexcode/geex-angular";
 import { provideGeexApprovalFlows } from "@geexcode/geex-extensions-approval-flows";
@@ -33,6 +33,7 @@ import { approvalFlowsRoutes } from "@/modules/approval-flows/approval-flows.rou
 import { menuContribution as approvals } from "@/modules/approval-flows/approval-flows.menu";
 import { messageActions } from "@/modules/approval-flows/message-actions";
 import { UserLoginComponent } from "@/modules/authentication/pages/login.page";
+import { ForgotPasswordPage } from "@/modules/authentication/pages/forgot-password.page";
 import { UserLoginLinkPage } from "@/modules/authentication/pages/user-login-link.page";
 import { TenantRecoveryPage } from "@/modules/authentication/pages/tenant-recovery.page";
 import { backupsRoutes } from "@/modules/backups/backups.routes";
@@ -42,6 +43,8 @@ import { meMenuContribution, menuContribution as identity } from "@/modules/iden
 import { identityRoutes } from "@/modules/identity/identity.routes";
 import { messagingRoutes } from "@/modules/messaging/messaging.routes";
 import { menuContribution } from "@/modules/messaging/messaging.menu";
+import { multiTenantRoutes } from "@/modules/multi-tenant/multi-tenant.routes";
+import { menuContribution as multiTenant } from "@/modules/multi-tenant/multi-tenant.menu";
 import { paymentsRoutes } from "@/modules/payments/payments.routes";
 import { menuContribution as payments } from "@/modules/payments/payments.menu";
 import ApprovalFlows from "@/modules/approval-flows/i18n/zh-CN";
@@ -52,6 +55,7 @@ import Favorites from "@/modules/favorites/i18n/zh-CN";
 import Identity from "@/modules/identity/i18n/zh-CN";
 import Messaging from "@/modules/messaging/i18n/zh-CN";
 import MultiTenant from "@/modules/multi-tenant/i18n/zh-CN";
+import MultiTenantEnglish from "@/modules/multi-tenant/i18n/en-US";
 import Payments from "@/modules/payments/i18n/zh-CN";
 
 @Component({
@@ -72,6 +76,8 @@ class App {}
         <a routerLink="/messaging/admin">消息管理</a>
         <a routerLink="/approval-flows/inbox">审批事项</a>
         <a routerLink="/identity/me">个人中心</a>
+        <button nz-button (click)="language.use('en-us')">English</button>
+        <button nz-button (click)="language.use('zh-cn')">简体中文</button>
         <button nz-button (click)="session.logout()">退出登录</button>
       </nav>
     }
@@ -81,6 +87,7 @@ class App {}
 class SignedInLayout {
   readonly geex = inject(Geex);
   readonly session = inject(GeexAuthLogout);
+  readonly language = inject(GeexI18nService);
 }
 
 const origin = location.origin;
@@ -91,11 +98,13 @@ await bootstrapApplication(App, {
     provideRouter([
       { path: "**", canMatch: [() => !!inject(GeexStartupService).tenantRecovery], component: TenantRecoveryPage },
       { path: "authentication/login", component: UserLoginComponent },
+      { path: "authentication/forgot-password", component: ForgotPasswordPage },
       { path: "authentication/user-login-link", component: UserLoginLinkPage },
       { path: "identity", component: SignedInLayout, canActivate: [AuthorizeGuard], children: identityRoutes },
       { path: "messaging", component: SignedInLayout, canActivate: [AuthorizeGuard], children: messagingRoutes },
       { path: "approval-flows", component: SignedInLayout, canActivate: [AuthorizeGuard], children: approvalFlowsRoutes },
       { path: "backups", component: SignedInLayout, canActivate: [AuthorizeGuard], children: backupsRoutes },
+      { path: "multi-tenant", component: SignedInLayout, canActivate: [AuthorizeGuard], children: multiTenantRoutes },
       { path: "payments", component: SignedInLayout, canActivate: [AuthorizeGuard], children: paymentsRoutes },
       { path: "", redirectTo: "/messaging/unread", pathMatch: "full" },
     ], withRouterConfig({ onSameUrlNavigation: "reload" })),
@@ -105,22 +114,31 @@ await bootstrapApplication(App, {
         ArrowLeftOutline, AuditOutline, ClockCircleOutline, CopyOutline, DeleteOutline, DownloadOutline, EyeOutline,
         EditOutline, FileOutline, FileTextOutline, FolderOpenOutline, FolderOutline, LoadingOutline, LockOutline, PlusOutline,
         LoginOutline, PaperClipOutline, QuestionCircleOutline, ReloadOutline, SearchOutline, ShareAltOutline, StarFill,
-        LinkOutline, MailOutline, MobileOutline, SafetyCertificateOutline, StarOutline, UploadOutline, UserAddOutline, UserOutline,
+        LinkOutline, MailOutline, MessageOutline, MobileOutline, SafetyCertificateOutline, SaveOutline, StarOutline, UploadOutline, UserAddOutline, UserOutline,
       ],
     }),
     provideGeexDelonBase({ appPermission: AppPermission }),
     provideGeexI18n({
+      "en-us": {
+        MultiTenant: MultiTenantEnglish,
+        Common: {
+          menu: { multiTenant: "Tenants" }, list: { name: "Name", actions: "Actions" },
+          action: { new: "New", edit: "Edit", enable: "Enable", disable: "Disable", refresh: "Refresh" },
+        },
+      },
       "zh-cn": {
         ApprovalFlows, Authentication, Backups, BlobStorage, Favorites, Identity, Messaging, MultiTenant, Payments,
+        permissions: { identity: "身份管理", identity_query_users: "查询用户" },
         Common: {
-          menu: { profile: "个人中心", identity: "用户身份管理", identityUser: "用户管理", identityRole: "角色管理", identityOrg: "组织架构" },
+          menu: { profile: "个人中心", identity: "用户身份管理", identityUser: "用户管理", identityRole: "角色管理", identityOrg: "组织架构", multiTenant: "租户配置" },
           list: { name: "名称", actions: "操作" }, yesNo: { yes: "是", no: "否" },
-          action: { confirm: "确认", cancel: "取消", create: "新建", edit: "编辑", delete: "删除", refresh: "刷新" },
+          action: { confirm: "确认", cancel: "取消", create: "新建", new: "新建", enable: "启用", disable: "停用", edit: "编辑", delete: "删除", refresh: "刷新" },
+          transfer: { notOwned: "未分配", owned: "已分配", itemUnit: "项", itemsUnit: "项" },
           filter: { all: "全部" }, message: { operationSuccess: "操作成功" },
         },
       },
     }),
-    provideGeexMenus([...menuContribution, ...approvals, ...meMenuContribution, ...identity, ...backups, ...payments]),
+    provideGeexMenus([...menuContribution, ...approvals, ...meMenuContribution, ...identity, ...multiTenant, ...backups, ...payments]),
     provideGeexHttp({ apiBaseUrl: origin }), provideGeexApollo({ baseUrl: origin }),
     provideGeexCommon(), provideGeexMultiTenant(), provideGeexAuthentication(),
     provideGeexAuthenticationWechat({ webAppId: "test-wechat", redirectUri: login }),

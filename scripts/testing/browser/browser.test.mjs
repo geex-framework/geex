@@ -1,15 +1,17 @@
 import assert from "node:assert/strict";
-import { randomUUID } from "node:crypto";
 import { after, beforeEach, test } from "node:test";
 import { createRequire } from "node:module";
 import { join, resolve } from "node:path";
 import { button, loseReceipt, openPage, row, start } from "./harness.mjs";
+import { approvalTask, confirmOpinion, prepareInspection, repeatReview, startApproval } from "./approvals.mjs";
+import { changeAvailability } from "./handover.mjs";
 import { backupAndExpire, watchBackups } from "./backups.mjs";
 import { inheritCaptcha, policyUnavailable } from "./captcha.mjs";
 import { importEmployees } from "./import-users.mjs";
-import { failRename, recoverRename } from "./organization.mjs";
-import { recoverRefund } from "./payments.mjs";
+import { failRename, recoverRename, retireBranch } from "./organization.mjs";
+import { concurrentRefund, recoverRefund, reviewLatePayment } from "./payments.mjs";
 import { transferAfterRevocation } from "./permissions.mjs";
+import { openSite, suspendAndReopen } from "./tenants.mjs";
 import { linkAndRemove } from "./wechat.mjs";
 
 const modules = resolve(process.env.GEEX_BROWSER_MODULES ?? join(import.meta.dirname, "../../../frontend_libs/geex-angular/node_modules"));
@@ -31,9 +33,9 @@ async function visit(t, username, path, server = app) {
   return { ...await signIn(page, username), page };
 }
 
-async function signIn(page, username) {
+async function signIn(page, username, password = app.password) {
   await page.locator('input[autocomplete="username"]').fill(username);
-  await page.locator('input[autocomplete="current-password"]').fill(app.password);
+  await page.locator('input[autocomplete="current-password"]').fill(password);
   const [profile] = await Promise.all([
     page.waitForResponse(r => new URL(r.url()).pathname === "/graphql/currentUser"),
     button(page, "登录系统").click(),
@@ -134,6 +136,48 @@ test("only an available tenant is remembered and its same-named account sees its
   await page.reload();
   await row(page, "东仓到货通知").waitFor();
   await page.getByText("未读消息 (1)", { exact: true }).waitFor();
+});
+
+test("SMS recovery returns to the east dispatch order and leaves the host account with the same phone unchanged", async t => {
+  const previous = await visit(t, "routelead", inbox + "?__tenant=east", await app.peer(t));
+  await row(previous.page, "东仓派车").waitFor();
+  const target = inbox + "?code=dispatch&state=open#today";
+  const password = app.password + "New";
+  const secrets = [password];
+  const page = await openPage(t, app, secrets);
+  await page.goto(inbox + "?__tenant=east&code=dispatch&state=open#today");
+  await page.getByRole("link", { name: /忘记密码/ }).click();
+  await page.waitForURL(url => url.pathname === "/authentication/forgot-password");
+  assert.equal(new URL(page.url()).searchParams.get("redirect_uri"), target);
+  await page.locator("#phoneNumber").fill("13900007166");
+  const [sent] = await Promise.all([
+    page.waitForResponse(r => new URL(r.url()).pathname === "/graphql/generateCaptcha"),
+    button(page, "获取验证码").click(),
+  ]);
+  assert.equal(sent.status(), 200);
+  const code = await app.readRecoverySms();
+  secrets.push(code);
+  await page.locator("#captcha").fill(code);
+  await page.locator("#password").fill(password);
+  await page.locator("#confirm").fill(password);
+  await button(page, "重设密码").click();
+  await page.getByText("密码已重设, 请用新密码重新登录.", { exact: true }).waitFor();
+  await page.waitForURL(url => url.pathname === "/authentication/login");
+  assert.equal(new URL(page.url()).searchParams.get("redirect_uri"), target);
+  // Check the old session before the new login can revoke it.
+  const rejected = await previous.execute("query { unreadMessages { totalCount } }", {}, 401);
+  assert.ok(rejected.errors?.length);
+  const renewed = await signIn(page, "routelead", password);
+  assert.equal(renewed.id, previous.id);
+  await row(page, "东仓派车").waitFor();
+  assert.equal(page.url(), app.baseURL + target);
+  await page.reload();
+  await row(page, "东仓派车").waitFor();
+  assert.equal(await row(page, "宿主路线").count(), 0);
+  const host = await visit(t, "routelead", inbox);
+  assert.notEqual(host.id, renewed.id);
+  await row(host.page, "宿主路线").waitFor();
+  assert.equal(await row(host.page, "东仓派车").count(), 0);
 });
 
 async function acknowledge(page) {
@@ -481,26 +525,13 @@ test("concurrent editors review the conflict and keep both changes only after an
   assert.deepEqual(await stored(), { title: draft, severity: "Warn" });
 });
 
-async function startApproval(applicant, name, nodes) {
-  const { createApprovalFlow } = await applicant.graphql(`mutation($request: CreateApprovalFlowRequest!) {
-    createApprovalFlow(request: $request) { id status }
-  }`, { request: { name, requestNo: randomUUID(), nodes } });
-  assert.equal(createApprovalFlow.status, "Processing");
-  const { id } = createApprovalFlow;
-  return { id, detail: "/approval-flows/inbox/" + id };
-}
-
-function approvalTask(page, name) {
-  return page.getByRole("row").filter({ hasText: name }).getByText("去处理", { exact: true });
-}
-
-async function confirmOpinion(page, opinion) {
-  const dialog = page.getByRole("dialog");
-  await dialog.locator("textarea").fill(opinion);
-  await button(dialog, /确\s*定/).click();
-  await dialog.waitFor({ state: "hidden" });
-  await page.getByText("操作成功", { exact: true }).waitFor();
-}
+test("after a transfer and rejection only the replacement and final reviewer repeat their work", async t => {
+  const applicant = await enterInbox(t, "shiftowner");
+  const original = await enterInbox(t, "firstchecker");
+  const replacement = await enterInbox(t, "reliefchecker");
+  const last = await enterInbox(t, "secondchecker");
+  await repeatReview(t, applicant, original, replacement, last, inbox);
+});
 
 test("two reviewers open their own tasks and the applicant receives progress before completion", async t => {
   const applicant = await enterInbox(t, "applicant");
@@ -881,33 +912,8 @@ test("retrying an approval after losing its receipt keeps one task and the submi
   const template = "到货凭据复核";
   const name = "冷柜到货验收";
   const file = { name: "温度记录.csv", mimeType: "text/csv", buffer: Buffer.from("批次,温度\nWH-301,-18\n") };
-  await reviewer.graphql(`mutation($request: CreateApprovalFlowTemplateRequest!) {
-    createApprovalFlowTemplate(request: $request) { id }
-  }`, {
-    request: {
-      name: template, description: "核对到货时的温度记录",
-      formFields: [{ key: "record", name: "随货记录", type: "File", required: true }],
-      approvalFlowNodeTemplates: [{ id: "inspect", name: "质检复核", auditRole: "质检员", auditUserId: reviewer.id }],
-    },
-  });
-
-  const page = applicant.page;
-  await page.getByRole("link", { name: "审批事项" }).click();
-  await button(page, "发起审批").click();
-  const wizard = page.getByRole("dialog");
-  await wizard.getByText(template, { exact: true }).click();
-  await button(wizard, "下一步, 填写表单").click();
-  const title = wizard.locator("input[formControlName=name]");
-  await title.fill(name);
-  const [chooser] = await Promise.all([
-    page.waitForEvent("filechooser"), wizard.getByText("选择文件", { exact: true }).click(),
-  ]);
-  await chooser.setFiles(file);
-  const attachment = wizard.getByRole("link", { name: file.name });
-  await attachment.waitFor();
-
+  const { page, wizard, title, attachment, submit } = await prepareInspection(applicant, reviewer, template, name, file);
   const path = "/graphql/createApprovalFlow";
-  const submit = button(wizard, "提交并创建流程");
   const data = await loseReceipt(page, path, submit);
   const flow = data.createApprovalFlow;
   assert.ok(flow.id);
@@ -952,8 +958,82 @@ test("retrying an approval after losing its receipt keeps one task and the submi
   assert.deepEqual(await downloaded.body(), file.buffer);
 });
 
+test("disabling a reviewer blocks the old session and download while preserving the original approval", async t => {
+  const applicant = await enterInbox(t, "handoverowner");
+  const reviewer = await enterInbox(t, "handoverclerk");
+  const name = "交班冷链复核";
+  const file = { name: "交接凭据.csv", mimeType: "text/csv", buffer: Buffer.from("批次,温度\nWH-906,-21\n") };
+  const { wizard, submit } = await prepareInspection(applicant, reviewer, "交班查验", name, file);
+  const [receipt] = await Promise.all([
+    applicant.page.waitForResponse(r => new URL(r.url()).pathname === "/graphql/createApprovalFlow"),
+    submit.click(),
+  ]);
+  const { id } = (await receipt.json()).data.createApprovalFlow;
+  await wizard.getByText("审批流程已创建", { exact: true }).waitFor();
+  await button(wizard, /完\s*成/).click();
+  await approvalTask(reviewer.page, name).click();
+  const detail = "/approval-flows/inbox/" + id;
+  await reviewer.page.waitForURL(app.baseURL + detail);
+  const link = reviewer.page.getByRole("link", { name: file.name });
+  const href = await link.getAttribute("href");
+  assert.ok(href);
+  assert.equal(new URL(href, app.baseURL).origin, app.baseURL);
+  const download = await reviewer.page.request.get(href);
+  assert.equal(download.status(), 200);
+  assert.deepEqual(await download.body(), file.buffer);
+  await button(reviewer.page, "通过").waitFor();
+
+  async function readFlow() {
+    const { approvalFlowById } = await applicant.graphql(`query($id: String!) {
+      approvalFlowById(id: $id) { status revision activeNode { id auditUserId } nodes { auditUserId approvalComment } }
+    }`, { id });
+    return approvalFlowById;
+  }
+  const pending = await readFlow();
+  assert.equal(pending.activeNode.auditUserId, reviewer.id);
+  const list = "/identity/user?username=handoverclerk";
+  const manager = await visit(t, "peopleops", list);
+  await changeAvailability(manager, reviewer.id, false);
+
+  async function oldSessionIsInvalid() {
+    const response = await reviewer.execute(`mutation($request: ApproveApprovalFlowNodeRequest!) {
+      approveApprovalFlowNode(request: $request) { id }
+    }`, { request: { nodeId: pending.activeNode.id, revision: pending.revision, message: "原会话" } }, 401);
+    assert.ok(response.errors?.length);
+    assert.equal((await reviewer.page.request.get(href, { maxRedirects: 0 })).status(), 401);
+    assert.deepEqual(await readFlow(), pending);
+  }
+  await oldSessionIsInvalid();
+  await manager.page.goto(list);
+  await changeAvailability(manager, reviewer.id, true);
+  await oldSessionIsInvalid();
+
+  const fresh = await visit(t, "handoverclerk", detail);
+  assert.equal(fresh.id, reviewer.id);
+  await fresh.page.getByRole("link", { name: file.name }).waitFor();
+  assert.deepEqual(await (await fresh.page.request.get(href)).body(), file.buffer);
+  await button(fresh.page, "通过").click();
+  await confirmOpinion(fresh.page, "复岗后核实交班凭据");
+  const finished = await readFlow();
+  assert.equal(finished.status, "Finished");
+  assert.deepEqual(finished.nodes, [{ auditUserId: reviewer.id, approvalComment: "复岗后核实交班凭据" }]);
+  t.diagnostic(JSON.stringify({ id, reviewer: reviewer.id, pending: pending.status, finished: finished.status }));
+});
+
 test("a cashier recovers a lost refund receipt after reloading without refunding twice", async t => {
   await recoverRefund(t, await visit(t, "cashier", "/payments"));
+});
+
+test("two cashiers review the live balance change before issuing a second refund", async t => {
+  await concurrentRefund(t, await visit(t, "cashier", "/payments"), await visit(t, "cashiertwo", "/payments"), "live");
+});
+
+test("a cashier who missed the payment update must review the conflict before refunding", async t => {
+  await concurrentRefund(t, await visit(t, "cashier", "/payments"), await visit(t, "cashiertwo", "/payments"), "missed");
+});
+
+test("a late charge on a closed payment stays on hold until the reviewer confirms it", async t => {
+  await reviewLatePayment(t, await visit(t, "paydesk", "/payments"), await visit(t, "payreview", "/payments"));
 });
 
 test("a reconnected observer can download the tracked backup and sees its archive expire", async t => {
@@ -963,6 +1043,14 @@ test("a reconnected observer can download the tracked backup and sees its archiv
   await signIn(observer, "observer");
   const operator = await visit(t, "archivist", "/backups");
   await backupAndExpire(t, app, operator, observer, connection);
+});
+
+test("opening a tenant and reviewing a changed roster before suspension preserves the new site and expires old sessions", async t => {
+  const host = await visit(t, "siteops", "/multi-tenant");
+  await openSite(host, app.password);
+  const peer = await app.peer(t);
+  const signInAgain = () => visit(t, "hubmanager", "/identity/org?__tenant=coldhub", peer);
+  await suspendAndReopen(t, host, await signInAgain(), signInAgain);
 });
 
 test("another instance rejects the previewed transfer until the tenant grants it again", async t => {
@@ -1010,4 +1098,9 @@ test("a saved organization rename survives a cache outage and refreshes the memb
   const member = await visit(t, "returnsclerk", inbox + "?__tenant=dispatch", await app.peer(t));
   const { page } = await visit(t, "rosteradmin", "/identity/org?__tenant=dispatch");
   await recoverRename(t, page, member);
+});
+
+test("deleting a branch requires reviewing a newly opened dock and preserves the neighboring branch", async t => {
+  const coordinator = await visit(t, "dockplanner", inbox, await app.peer(t));
+  await retireBranch(t, coordinator, () => visit(t, "planner", "/identity/org"));
 });

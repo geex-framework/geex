@@ -18,12 +18,12 @@ $engine = @('--context', $context)
     'Data' { 'mongo'; 'redis' }
     'Orm' { 'mongo' }
     'Redis' { 'redis' }
-    'RabbitMQ' { 'broker' }
+    'RabbitMQ' { 'mongo'; 'broker' }
 }
-$manifest = if ($Services -eq 'RabbitMQ') {
-    'framework_modules/Geex.MediatX/tests/MediatX.RabbitMQ.Tests/compose.yaml'
-} else { "$PSScriptRoot/services.compose.yaml" }
-$compose = $engine + @('compose','-f',$manifest,'-p',$project)
+$compose = $engine + @('compose','-p',$project,'-f',"$PSScriptRoot/services.compose.yaml")
+if ('broker' -in $targets) {
+    $compose += @('-f','framework_modules/Geex.MediatX/tests/MediatX.RabbitMQ.Tests/compose.yaml')
+}
 $out = (New-Item -ItemType Directory -Path $ResultsDirectory).FullName
 
 # Each replica-set member must advertise a port reachable from both MongoDB and the host.
@@ -31,13 +31,12 @@ $ports = @()
 try {
     if ($Services -eq 'RabbitMQ') {
         $env:GEEX_RABBITMQ_TEST_PASSWORD = [guid]::NewGuid().ToString('N')
-    } else {
-        $env:GEEX_TEST_MONGO_COMMANDS = if ($Services -eq 'Orm') { '1' } else { '0' }
-        $ports = 1..2 | ForEach-Object { [Net.Sockets.TcpListener]::new([Net.IPAddress]::Loopback, 0) }
-        foreach ($listener in $ports) { $listener.Start() }
-        $env:GEEX_TEST_MONGO_PORT = $ports[0].LocalEndpoint.Port
-        $env:GEEX_TEST_REDIS_PORT = $ports[1].LocalEndpoint.Port
     }
+    $env:GEEX_TEST_MONGO_COMMANDS = if ($Services -eq 'Orm') { '1' } else { '0' }
+    $ports = 1..2 | ForEach-Object { [Net.Sockets.TcpListener]::new([Net.IPAddress]::Loopback, 0) }
+    foreach ($listener in $ports) { $listener.Start() }
+    $env:GEEX_TEST_MONGO_PORT = $ports[0].LocalEndpoint.Port
+    $env:GEEX_TEST_REDIS_PORT = $ports[1].LocalEndpoint.Port
     $configuration = docker @compose config --format json | ConvertFrom-Json
     if ($configuration.name -ne $project -or (docker @compose ps -aq) -or
         (docker @engine network ls -q --filter "name=$project") -or
@@ -58,14 +57,6 @@ try {
     docker @compose up -d --pull never --wait --wait-timeout 90 @targets
     $ids = @(docker @compose ps -q)
     $ids | Set-Content "$out/containers.txt"
-    if ($Services -eq 'RabbitMQ') {
-        $address = docker @compose port broker 5672
-        if ($ids.Count -ne 1 -or $address -notmatch '^127\.0\.0\.1:(\d+)$') { throw 'Check the broker binding.' }
-        $env:GEEX_RABBITMQ_TEST_PORT = $Matches[1]
-        $env:GEEX_RABBITMQ_TEST_VHOST = "geex_test_$project"
-        & $Run ([pscustomobject]@{ Output = $out })
-        return
-    }
     if ($ids.Count -ne $targets.Count) { throw 'Missing test service.' }
     if ('mongo' -in $targets) {
         $mongoPort = $env:GEEX_TEST_MONGO_PORT
@@ -76,6 +67,15 @@ try {
             if ([DateTime]::UtcNow -gt $deadline) { throw 'MongoDB primary not ready.' }
             Start-Sleep -Milliseconds 500
         }
+    }
+    if ($Services -eq 'RabbitMQ') {
+        $address = docker @compose port broker 5672
+        if ($address -notmatch '^127\.0\.0\.1:(\d+)$') { throw 'Check the broker binding.' }
+        $env:GEEX_RABBITMQ_TEST_PORT = $Matches[1]
+        $env:GEEX_RABBITMQ_TEST_VHOST = "geex_test_$project"
+        $env:GEEX_RABBITMQ_TEST_MONGO_PORT = $mongoPort
+        & $Run ([pscustomobject]@{ Output = $out; MongoPort = $mongoPort })
+        return
     }
     if ($Services -eq 'Orm') {
         $process = docker @shell 'db.hello().topologyVersion.processId.toString()'

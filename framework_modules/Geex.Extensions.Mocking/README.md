@@ -9,6 +9,8 @@ Runtime mocking for business external dependencies (WeChat, SMS, Payments, Exter
 
 When disabled, the module does not register GraphQL types, decorators, or endpoints.
 
+When enabled, the module registers the payment enums exposed by its mock transactions and refunds. A host using only SMS can generate its GraphQL client without adding `PaymentsModule`. Query `mockingCapabilities` to find the available channels.
+
 ## Frontend
 
 Install `@geexcode/geex-extensions-mocking`, call `provideGeexMocking()` after `provideWechatAuth()`, and lazy-load `mockingRoutes` at `/mocking`.

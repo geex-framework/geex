@@ -13,6 +13,7 @@ if ($receipt.suite -ne 'Extensions' -or $receipt.ok -ne $true) {
     throw 'Use the successful Extensions build from this candidate.'
 }
 
+$schema = (Get-FileHash -LiteralPath "$server/schema.graphql").Hash
 $results = (New-Item -ItemType Directory $ResultsDirectory).FullName
 $feed = (New-Item -ItemType Directory "$results/feed").FullName
 $version = '11.0.0-test.' + [guid]::NewGuid().ToString('N')
@@ -21,7 +22,7 @@ $previous = '10.1.1'
 $project = 'scripts/testing/fixtures/shipping/Shipping.csproj'
 @{ case = 'Restore the shipping desk and dispatch pickup and courier parcels'
     upgrade = 'Read pickup and courier orders saved by the released shipping desk'
-    previous = $previous; version = $version } |
+    previous = $previous; version = $version; schema = $schema } |
     ConvertTo-Json | Set-Content "$results/plan.json"
 
 Invoke-PracticeStep $results build-previous dotnet @('build',$project,'-c','Release','--artifacts-path',
@@ -33,25 +34,11 @@ Invoke-PracticeStep $results pack pwsh @('-NoProfile','-File','scripts/pack-nuge
 Invoke-PracticeStep $results build dotnet @('build',$project,
     '-c','Release','--artifacts-path',$consumer,"-p:CandidateVersion=$version","-p:RestoreAdditionalProjectSources=$feed",'-v:q')
 
-$assets = Get-Content "$consumer/obj/Shipping/project.assets.json" -Raw | ConvertFrom-Json -AsHashtable
-$packages = foreach ($key in $assets.libraries.Keys) {
-    $name, $selected = $key.Split('/')
-    if ($name -notmatch '^(Geex\.|MediatX($|\.))') { continue }
-    $archive = "$feed/$name.$version.nupkg"
-    $hash = [Convert]::ToBase64String([Convert]::FromHexString((Get-FileHash $archive -Algorithm SHA512).Hash))
-    if ($selected -ne $version -or $assets.libraries[$key].sha512 -cne $hash) {
-        throw "The consumer did not restore the local $name archive."
-    }
-    [ordered]@{ name = $name; sha512 = $hash }
-}
-$analyzer = @(Get-Content "$consumer/analyzers.txt" | Where-Object { (Split-Path $_ -Leaf) -eq 'Geex.Analyzer.dll' })
-if ($analyzer.Count -ne 1 -or (Get-FileHash $analyzer[0]).Hash -ne
-    (Get-FileHash "$server/build/bin/Geex.Analyzer/release/Geex.Analyzer.dll").Hash) {
-    throw 'The shipping desk did not compile with the candidate analyzer.'
-}
+$build = & "$PSScriptRoot/check-consumer-build.ps1" -Build $consumer -Project Shipping -Feed $feed `
+    -Version $version -ExpectedAnalyzer "$server/build/bin/Geex.Analyzer/release/Geex.Analyzer.dll"
 Invoke-PracticeStep $results shipping dotnet @("$consumer/bin/Shipping/release/Shipping.dll")
 Invoke-PracticeStep $results receive dotnet @("$consumer/bin/Shipping/release/Shipping.dll","$results/dispatch.log")
-@{ version = $version; packages = $packages; analyzer = $analyzer[0]
+@{ version = $version; schema = $schema; packages = $build.packages; analyzer = $build.analyzer
     orders = (Get-Content "$results/shipping.log" -Raw | ConvertFrom-Json)
     previous = $previous; received = (Get-Content "$results/receive.log" -Raw | ConvertFrom-Json) } |
     ConvertTo-Json -Depth 5 | Set-Content "$results/summary.json"

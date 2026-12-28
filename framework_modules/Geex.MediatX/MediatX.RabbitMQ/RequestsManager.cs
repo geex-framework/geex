@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Concurrent;
 using System.Collections.Generic;
+using System.Linq;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
@@ -49,21 +50,9 @@ namespace MediatX.RabbitMQ
         private IModel _channel = null;
 
         /// <summary>
-        /// A HashSet used for deduplication cache.
-        /// </summary>
-        private readonly HashSet<string> _deduplicationcache = new HashSet<string>();
-
-        /// <summary>
-        /// Represents a SHA256 hash algorithm instance used for hashing data.
-        /// </summary>
-        private readonly SHA256 _hasher = SHA256.Create();
-
-        /// <summary>
         /// Represents the options for the message dispatcher.
         /// </summary>
         private readonly MessageDispatcherOptions _options;
-
-        private ConcurrentDictionary<string, (Type eventType, Func<IEvent, Task> handler)> _handlersMap = new();
 
         /// <summary>
         /// Constructs a new instance of the RequestsManager class.
@@ -130,19 +119,12 @@ namespace MediatX.RabbitMQ
                     { "x-dead-letter-exchange", Constants.MediatXDeadLetterExchangeName },
                     { "x-message-ttl", 1000*3600*24 }
                 });
+                var subscribers = new Dictionary<string, Func<ReadOnlyMemory<byte>, Task>>();
                 foreach (var eventType in eventTypes)
                 {
-                    var routeKey = $"{eventType.TypeRoutingKey()}";
-
-                    _channel.QueueBind(queueName, Constants.MediatXExchangeName, $"{routeKey}");
-                    var handleMethod = handler.GetMethod(nameof(IEventHandler<IEvent>.Handle), new Type[] { eventType, typeof(CancellationToken) });
-                    var serviceType = typeof(IEventHandler<>).MakeGenericType(eventType);
-                    _handlersMap.TryAdd(routeKey, (eventType, async @event =>
-                    {
-                        await using var scope = _provider.CreateAsyncScope();
-                        var target = scope.ServiceProvider.GetRequiredService(serviceType);
-                        await (Task)handleMethod.InvokeFast(target, @event, CancellationToken.None);
-                    }));
+                    var routeKey = eventType.TypeRoutingKey();
+                    _channel.QueueBind(queueName, Constants.MediatXExchangeName, routeKey);
+                    subscribers.Add(routeKey, Bind(handler, eventType));
                 }
 
                 var consumer = new AsyncEventingBasicConsumer(_channel);
@@ -152,9 +134,7 @@ namespace MediatX.RabbitMQ
                      try
                      {
                          _logger.LogInformation("Message consumed, [{path}]: {messageType}", $"{Constants.MediatXExchangeName}/{ea.RoutingKey}", JsonSerializer.Serialize(new { ea.DeliveryTag, ea.Exchange, ea.RoutingKey, ea.BasicProperties }));
-                         var (eventType, handler) = this._handlersMap[ea.RoutingKey];
-                         var @event = await Deserialize(eventType, ea);
-                         await handler(@event);
+                         await subscribers[ea.RoutingKey](ea.Body);
                          _channel.BasicAck(ea.DeliveryTag, false);
                      }
                      catch (Exception e)
@@ -177,52 +157,44 @@ namespace MediatX.RabbitMQ
             return Task.CompletedTask;
         }
 
-        /// <summary>
-        /// ConsumeChannelNotification is a private asynchronous method that handles the consumption of channel events. </summary>
-        /// <typeparam name="T">The type of messages to be consumed</typeparam> <param name="sender">The object that triggered the event</param> <param name="ea">The event arguments containing the consumed message</param>
-        /// <returns>A Task representing the asynchronous operation</returns>
-        /// /
-        private async Task<IEvent> Deserialize(Type messageType, BasicDeliverEventArgs ea)
+        private Func<ReadOnlyMemory<byte>, Task> Bind(Type handlerType, Type eventType)
         {
-            try
+            var serviceType = typeof(IEventHandler<>).MakeGenericType(eventType);
+            var notificationType = typeof(MediatR.INotificationHandler<>).MakeGenericType(eventType);
+            var handle = notificationType.GetMethod(nameof(IEventHandler<IEvent>.Handle));
+            // Each subscription owns its successful deliveries. Other subscribers and retries still need the payload.
+            var completed = _options.DeDuplicationEnabled && _options.DeDuplicationTTL > 0
+                ? new ConcurrentDictionary<string, byte>()
+                : null;
+
+            return async body =>
             {
-                var msg = ea.Body.ToArray();
+                var hash = completed == null ? null : Convert.ToHexString(SHA256.HashData(body.Span));
+                if (hash != null && completed.ContainsKey(hash))
+                    return;
 
-                if (_options.DeDuplicationEnabled)
+                var message = JsonSerializer.Deserialize(body.Span, eventType, _options.SerializerSettings)
+                    ?? throw new JsonException($"Missing event body for {eventType}.");
+                await using (var scope = _provider.CreateAsyncScope())
                 {
-                    var hash = msg.GetHash(_hasher);
-                    lock (_deduplicationcache)
-                        if (_deduplicationcache.Contains(hash))
-                        {
-                            _logger.LogDebug($"duplicated message received : {ea.Exchange}/{ea.RoutingKey}");
-                            return default;
-                        }
-
-                    lock (_deduplicationcache)
-                        _deduplicationcache.Add(hash);
-
-                    // Do not await this task
-#pragma warning disable CS4014
-                    Task.Run(async () =>
-                    {
-                        await Task.Delay(_options.DeDuplicationTTL);
-                        lock (_deduplicationcache)
-                            _deduplicationcache.Remove(hash);
-                    });
-#pragma warning restore CS4014
+                    var services = scope.ServiceProvider;
+                    // Standalone subscribers can register IEventHandler<T>. Geex modules use MediatR's assembly scan.
+                    var target = services.GetService(handlerType)
+                        ?? services.GetServices(serviceType).FirstOrDefault(handlerType.IsInstanceOfType)
+                        ?? services.GetServices(notificationType).FirstOrDefault(handlerType.IsInstanceOfType)
+                        ?? throw new InvalidOperationException($"Missing subscription {handlerType} for {eventType}.");
+                    await (Task)handle.InvokeFast(target, message, CancellationToken.None);
                 }
 
-                var msgStr = Encoding.UTF8.GetString(msg);
-                _logger.LogDebug("Elaborating event : {0}", msgStr);
-                var message = JsonSerializer.Deserialize(msgStr, messageType, _options.SerializerSettings) as IEvent;
-                return message;
-            }
-            catch (Exception ex)
-            {
-                _logger.LogError(ex, $"Error executing message of type {messageType} from external service");
-            }
+                if (hash != null && completed.TryAdd(hash, 0))
+                    _ = ExpireAsync(hash);
+            };
 
-            return default;
+            async Task ExpireAsync(string hash)
+            {
+                await Task.Delay(_options.DeDuplicationTTL);
+                completed.TryRemove(hash, out _);
+            }
         }
 
         /// <summary>

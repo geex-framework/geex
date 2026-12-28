@@ -1,5 +1,5 @@
 import { GeexDataChanges } from "../../data-changes";
-import { afterNextRender, DestroyRef, inject, Injector } from "@angular/core";
+import { afterNextRender, DestroyRef, inject, Injector, type TemplateRef } from "@angular/core";
 import { escape } from "lodash-es";
 import { NzModalRef, NzModalService } from "ng-zorro-antd/modal";
 import { take } from "rxjs";
@@ -32,6 +32,7 @@ export abstract class ModalComponentBase {
   /** Configure the native footer once ModalHelper has supplied the record. */
   protected configureForm(options: {
     title: string;
+    titleTemplate?: TemplateRef<object>;
     saveText?: string;
     dirty: () => boolean;
     saving: () => boolean;
@@ -46,7 +47,7 @@ export abstract class ModalComponentBase {
     });
     // The child form initializes while Angular is checking its parent NzModalContainer.
     afterNextRender(() => this.nzModalRef.updateConfig({
-      nzTitle: escape(this.title),
+      nzTitle: options.titleTemplate ?? escape(this.title),
       nzFooter: [
         { label: this.modalLabels.cancel, disabled: options.saving, onClick: () => this.nzModalRef.triggerCancel() },
         { label: options.saveText ?? this.modalLabels.save, type: "primary", autoLoading: false, loading: options.saving,

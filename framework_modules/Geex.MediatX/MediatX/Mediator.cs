@@ -43,8 +43,7 @@ namespace MediatX
             {
                 throw new InvalidOperationException("Distributed event handling is not enabled. Please configure GeexCoreModuleOptions.RabbitMq to enable it.");
             }
-            // todo: here need simulate contexts or distinguish the remote request
-            var routingKey = typeof(TEvent).TypeRoutingKey();
+            var routingKey = @event.GetType().TypeRoutingKey();
             _logger.LogDebug("PublishDistributedEvent [{routingKey}] started.", routingKey);
             await _messageDispatcher.Notify(routingKey, @event);
             _logger.LogDebug("PublishDistributedEvent [{routingKey}] finished.", routingKey);
@@ -76,25 +75,15 @@ namespace MediatX
         {
             try
             {
-                var localHandlerExecutors = handlerExecutors.Where(x => x.HandlerInstance is not IDistributedEventHandler);
                 if (@event is IDistributedEvent distributedEvent)
                 {
-                    var distributedHandlerExecutors = handlerExecutors.Where(x => x.HandlerInstance is IDistributedEventHandler);
-                    if (!distributedHandlerExecutors.Any())
-                    {
-                        _logger.LogWarning("No distributed event handler found for event type {EventType}.", @event.GetType().FullName);
-                    }
-                    await this.PublishDistributedEvent(distributedEvent);
+                    await PublishDistributedEvent(distributedEvent);
                 }
                 else
                 {
-                    await base.PublishCore(localHandlerExecutors, @event, cancellationToken);
+                    var local = handlerExecutors.Where(x => x.HandlerInstance is not IDistributedEventHandler);
+                    await base.PublishCore(local, @event, cancellationToken);
                 }
-                //if (@event is IDistributedEvent)
-                //{
-                //    throw new InvalidOperationException("remote notification is not enabled, please setup GeexCoreModuleOptions.RabbitMq to enable it.");
-                //}
-                //await base.PublishCore(localHandlerExecutors, @event, cancellationToken);
             }
             catch (Exception ex)
             {

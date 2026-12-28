@@ -1,5 +1,5 @@
 import * as _angular_core from '@angular/core';
-import { WritableSignal, Signal, Injector, Provider, InjectionToken, EnvironmentProviders, DestroyRef, ChangeDetectorRef, DoCheck, OnInit, OnDestroy, Type, TemplateRef, ExtendedSignal, CreateSignalOptions } from '@angular/core';
+import { WritableSignal, Signal, Injector, Provider, InjectionToken, EnvironmentProviders, DestroyRef, ChangeDetectorRef, TemplateRef, DoCheck, OnInit, OnDestroy, Type, ExtendedSignal, CreateSignalOptions } from '@angular/core';
 import { HttpContextToken, HttpInterceptor, HttpRequest, HttpResponseBase, HttpHandler, HttpHeaders, HttpEvent } from '@angular/common/http';
 import { TypePolicies, ApolloLink, InMemoryCache, ApolloClient, OperationVariables, TypedDocumentNode } from '@apollo/client';
 import { ApolloBase, Apollo, TypedDocumentNode as TypedDocumentNode$1 } from 'apollo-angular';
@@ -1225,6 +1225,7 @@ declare abstract class ModalComponentBase {
     /** Configure the native footer once ModalHelper has supplied the record. */
     protected configureForm(options: {
         title: string;
+        titleTemplate?: TemplateRef<object>;
         saveText?: string;
         dirty: () => boolean;
         saving: () => boolean;

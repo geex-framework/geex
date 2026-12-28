@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
-import { once } from "node:events";
+import { on, once } from "node:events";
 import { createServer } from "node:net";
 import { resolve } from "node:path";
 import { createInterface } from "node:readline";
@@ -76,18 +76,28 @@ async function startHost(t, resources, password, join) {
       reject(new Error("Host exited before the fixture was ready."));
     });
   });
-  return { baseURL, database, accounts };
+  async function readRecoverySms() {
+    const replies = on(lines, "line", { signal: AbortSignal.timeout(10000) });
+    server.stdin.write("READ_RECOVERY_SMS\n");
+    for await (const [line] of replies) {
+      if (!line.startsWith("RECOVERY_SMS ")) continue;
+      const code = line.slice("RECOVERY_SMS ".length);
+      assert.ok(/^\d+$/.test(code), "Expected a single SMS in the recipient's virtual inbox.");
+      return code;
+    }
+  }
+  return { baseURL, database, accounts, readRecoverySms };
 }
 
 const cleanups = new WeakMap();
 
-export async function openPage(t, app) {
+export async function openPage(t, app, secrets) {
   const context = await app.browser.newContext({
     baseURL: app.baseURL, locale: "zh-CN", viewport: { width: 1366, height: 900 },
     ignoreHTTPSErrors: true,
   });
   context.setDefaultTimeout(15000);
-  const save = await traceContext(context, t.name, app.password);
+  const save = await traceContext(context, t.name, app.password, secrets);
   const errors = new Set();
   const closing = new WeakSet();
   context.on("weberror", event => errors.add(event.error().message));
