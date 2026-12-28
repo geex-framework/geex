@@ -138,6 +138,19 @@ module. Publish an `IDistributedEvent` with `await work.Notify(shipment)`. The
 runtime event type determines the route and serialized payload, including when
 the event comes from a list of objects.
 
+Publishing from a module that also consumes the event does not activate its local
+subscribers. A pre-cancelled publication skips dispatch. Ordinary publication
+logs handler or transport failures. Use `await mediator.PublishRequired(message)`
+when a failure must reach the caller, including failures from nested events.
+Direct `PublishDistributedEvent` also propagates transport errors. A completed
+send does not confirm broker delivery. A database rollback cannot undo a send.
+
+MediatX now delegates requests, streams and local notifications to MediatR.
+When upgrading, rebuild dependents and inject `MediatX.IMediator` wherever code
+relied on the concrete `MediatR.Mediator` base class. Move a `PublishCore`
+override to a notification handler for event-specific logic or to a decorator
+of `MediatX.IMediator` for cross-cutting behavior.
+
 In a standalone host, register scoped or transient subscribers before calling
 `AddMediatXRabbitMQ`. Each queue can then resolve its own handler even while
 another subscriber's dependencies are unavailable.

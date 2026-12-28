@@ -55,6 +55,40 @@ public sealed class MediatorRequiredEventTests
     }
 
     [Fact]
+    public async Task An_in_flight_required_publish_does_not_change_an_independent_scope()
+    {
+        var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var failure = new InvalidOperationException("Required write failed.");
+        var ordinaryCalls = 0;
+        using var services = CreateServices(async notification =>
+        {
+            if (notification.Name == "required")
+            {
+                entered.SetResult();
+                await release.Task.WaitAsync(TimeSpan.FromSeconds(10));
+                throw failure;
+            }
+            ordinaryCalls++;
+            throw new InvalidOperationException("Optional notification failed.");
+        });
+        using var first = services.CreateScope();
+        using var second = services.CreateScope();
+        var required = CreateMediator(first.ServiceProvider).PublishRequired(new TestEvent("required"));
+        try
+        {
+            await entered.Task.WaitAsync(TimeSpan.FromSeconds(10));
+            await CreateMediator(second.ServiceProvider).Publish(new TestEvent("ordinary"));
+            Assert.Equal(1, ordinaryCalls);
+        }
+        finally
+        {
+            release.TrySetResult();
+        }
+        Assert.Same(failure, await Assert.ThrowsAsync<InvalidOperationException>(() => required));
+    }
+
+    [Fact]
     public async Task Required_publish_propagates_nested_failure_from_another_mediator()
     {
         var failure = new InvalidOperationException("Nested business write failed.");

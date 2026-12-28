@@ -1,6 +1,9 @@
 # RabbitMQ 分布式事件回归
 
-[独立测试工程](tests/MediatX.RabbitMQ.Tests/MediatX.RabbitMQ.Tests.csproj)通过真实 RabbitMQ 验证 `IUnitOfWork.Notify` 和 `IMediator.PublishDistributedEvent`. 发送方没有本地处理器. 发送方和接收方各自装配依赖注入容器.
+[独立测试工程](tests/MediatX.RabbitMQ.Tests/MediatX.RabbitMQ.Tests.csproj)通过真实 RabbitMQ 验证 `IUnitOfWork.Notify` 和 `IMediator.PublishDistributedEvent`. 覆盖同一入口模块发收和分开容器发收两种装配.
+
+- 在同宿主通知依赖离线期间, 当按具体类型/对象/接口发布原单或调用 `PublishRequired` 时, 独立见证队列应收到完整原单. 入库订阅应在通知恢复前记账. 当通知恢复后, 账本应有一份通知.
+- [路由单测](tests/MediatX.RabbitMQ.Tests/MediatorRoutingTests.cs)用记录调用的发送器核对路由/取消/错误传播. 本地处理器与流式请求走原生 MediatR 管线.
 
 - 当[发货员通过工作单元](tests/MediatX.RabbitMQ.Tests/BusinessDispatchTests.cs)以具体类型或对象发布包裹时, 收货端应收到原单.
 - 在通知服务无法连接期间, 入库订阅应能独立登记首单. 若恢复连接后的首次通知异步失败, 则通知订阅应在重投后发出原单通知. 当发货员在去重窗口内重复发送原单并继续发下一单时, 两份 MongoDB 账目应按单号分别保留各一条正确记录. 覆盖 Geex 模块扫描和独立服务显式注册.

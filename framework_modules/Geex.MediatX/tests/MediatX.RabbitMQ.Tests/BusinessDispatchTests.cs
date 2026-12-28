@@ -1,6 +1,10 @@
 using System.Text.Json;
 using Geex;
 using Geex.Common;
+using Geex.Storage;
+using global::RabbitMQ.Client;
+using Microsoft.Extensions.Options;
+using Volo.Abp;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using MongoDB.Bson.Serialization.Attributes;
@@ -9,6 +13,8 @@ using MongoDB.Entities;
 using Xunit;
 
 namespace MediatX.RabbitMQ.Tests;
+
+public sealed class ShippingEntryModule : GeexEntryModule<ShippingEntryModule> { }
 
 public sealed partial class DistributedEventTests
 {
@@ -75,31 +81,33 @@ public sealed partial class DistributedEventTests
             services.AddSingleton(receipts);
             services.AddScoped(_ => outage.Connect(notices));
             services.AddSingleton(outage);
+            services.AddScoped<IUnitOfWork>(provider => new GeexDbContext(provider));
             if (registerFromModule)
             {
-                var assembly = typeof(ReceiveStock).Assembly;
-                services.AddMediatR(x => x.RegisterServicesFromAssembly(assembly));
-                services.AddGraphQL().TryAddGeexAssembly(assembly);
+                services.AddSingleton(services.AddGraphQL());
+                services.AddSingleton(new GeexCoreModuleOptions
+                {
+                    AppName = "Receiving",
+                    RabbitMq = new()
+                    {
+                        HostName = Broker.HostName, Port = Broker.Port, VirtualHost = Broker.VirtualHost,
+                        Username = Broker.UserName, Password = Broker.Password
+                    }
+                });
+                services.AddApplication<ShippingEntryModule>();
+                return;
             }
-            else
-            {
-                services.AddScoped<IEventHandler<ShipmentReleased>, ReceiveStock>();
-                services.AddScoped<IEventHandler<ShipmentReleased>, NotifyRecipient>();
-            }
+
+            services.AddScoped<IEventHandler<ShipmentReleased>, ReceiveStock>();
+            services.AddScoped<IEventHandler<ShipmentReleased>, NotifyRecipient>();
             services.AddMediatX(enableDistributedEvent: true).AddMediatXRabbitMQ(options =>
             {
                 Connect(options);
                 options.DeDuplicationEnabled = true;
-                // Keep the standalone duplicate window open across the whole delivery deadline.
-                if (!registerFromModule) options.DeDuplicationTTL = 30_000;
+                options.DeDuplicationTTL = 30_000;
                 options.SerializerSettings = JsonExtension.InternalSerializeSettings;
-                if (registerFromModule)
-                    options.EventHandlerTypes = GeexModule.DistributedEventHandlerTypes;
-                else
-                {
-                    options.EventHandlerTypes[typeof(ReceiveStock)] = [typeof(ShipmentReleased)];
-                    options.EventHandlerTypes[typeof(NotifyRecipient)] = [typeof(ShipmentReleased)];
-                }
+                options.EventHandlerTypes[typeof(ReceiveStock)] = [typeof(ShipmentReleased)];
+                options.EventHandlerTypes[typeof(NotifyRecipient)] = [typeof(ShipmentReleased)];
             });
         }).Build();
 
@@ -153,15 +161,93 @@ public sealed partial class DistributedEventTests
             stock.OrderBy(x => x.Reference));
         Assert.Equal(shipments.Select(x => new Notice(x.Reference, x.Recipient)).OrderBy(x => x.Reference),
             sent.OrderBy(x => x.Reference));
+    }
 
-        static async Task<T> WaitFor<T>(IFindFluent<T, T> query) where T : class
+    private static async Task<T> WaitFor<T>(IFindFluent<T, T> query) where T : class
+    {
+        using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+        while (true)
         {
-            using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(10));
-            while (true)
+            if (await query.FirstOrDefaultAsync(deadline.Token) is { } row) return row;
+            await Task.Delay(50, deadline.Token);
+        }
+    }
+
+    [Theory]
+    [InlineData("typed", false)]
+    [InlineData("object", false)]
+    [InlineData("interface", false)]
+    [InlineData("required", false)]
+    [InlineData("direct", false)]
+    [InlineData("typed", true)]
+    [InlineData("object", true)]
+    public async Task AnOfficeCanDispatchWhileItsOwnNotificationStoreIsOffline(string route, bool online)
+    {
+        var db = await ShippingDatabase();
+        var stock = db.GetCollection<Receipt>("receipts");
+        var notices = db.GetCollection<Notice>("notices");
+        var shipment = new ShipmentReleased(Guid.NewGuid().ToString("N"), "西安分店", 11);
+        var outage = new NotificationOutage("no-handler-failure");
+        if (online) outage.Restore();
+        using var office = ReceivingOffice(true, stock, notices, outage);
+        var options = office.Services.GetRequiredService<IOptions<MessageDispatcherOptions>>().Value;
+        Assert.Equal(Broker.VirtualHost, options.VirtualHost);
+        Assert.Equal(Broker.Port, options.Port);
+        Assert.Contains(typeof(ShipmentReleased), options.EventHandlerTypes[typeof(ReceiveStock)]);
+        Assert.Contains(typeof(ShipmentReleased), options.EventHandlerTypes[typeof(NotifyRecipient)]);
+
+        await office.StartAsync();
+        try
+        {
+            using var connection = Broker.CreateConnection();
+            using var witness = connection.CreateModel();
+            var queue = witness.QueueDeclare().QueueName;
+            witness.QueueBind(queue, Constants.MediatXExchangeName, typeof(ShipmentReleased).TypeRoutingKey());
+            using var scope = office.Services.CreateScope();
+            var shipping = scope.ServiceProvider.GetRequiredService<IUnitOfWork>();
+            await (route switch
             {
-                if (await query.FirstOrDefaultAsync(deadline.Token) is { } row) return row;
-                await Task.Delay(50, deadline.Token);
+                "typed" => shipping.Notify(shipment),
+                "object" => shipping.Notify((object)shipment),
+                "interface" => shipping.Notify<IEvent>(shipment),
+                "required" => shipping.Mediator.PublishRequired(shipment),
+                "direct" => shipping.Mediator.PublishDistributedEvent(shipment),
+                _ => throw new ArgumentOutOfRangeException(nameof(route))
+            });
+
+            var published = await ReadDispatch(witness, queue);
+            Assert.Equal(shipment, published);
+            var booked = await WaitFor(stock.Find(row => row.Reference == shipment.Reference));
+            Assert.Equal(new Receipt(shipment.Reference, shipment.Quantity), booked);
+            var query = notices.Find(row => row.Reference == shipment.Reference);
+            if (!online)
+            {
+                await outage.Unavailable.Task.WaitAsync(TimeSpan.FromSeconds(10));
+                Assert.False(await query.AnyAsync());
+                outage.Restore();
             }
+            var sent = await WaitFor(query);
+            Assert.Equal(new Notice(shipment.Reference, shipment.Recipient), sent);
+            Assert.Single(await query.ToListAsync());
+            Assert.Null(witness.BasicGet(queue, true));
+            await File.WriteAllTextAsync(Path.Combine(ReceivingEvidence(), $"office-{shipment.Reference}.json"),
+                JsonSerializer.Serialize(new { route, online, shipment, published, booked, sent }));
+        }
+        finally
+        {
+            outage.Restore();
+            await office.StopAsync();
+        }
+    }
+
+    private static async Task<ShipmentReleased> ReadDispatch(IModel channel, string queue)
+    {
+        using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+        while (true)
+        {
+            if (channel.BasicGet(queue, true) is { } delivery)
+                return JsonSerializer.Deserialize<ShipmentReleased>(delivery.Body.Span, JsonExtension.InternalSerializeSettings)!;
+            await Task.Delay(50, deadline.Token);
         }
     }
 
