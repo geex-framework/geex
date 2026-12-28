@@ -27,14 +27,8 @@ public sealed partial class ApprovalFlowLifecycleTests
             .Find(x => x.ApprovalFlowId == setup.FlowId).SortBy(x => x.Index).ToListAsync();
         var next = original[1].Id;
         Task<JsonNode> Submit(bool save, HttpStatusCode expected) => save
-            ? Execute(second, """
-                mutation($nodeId: String!, $revision: String!) {
-                  saveApprovalFlowNodeForm(nodeId: $nodeId, revision: $revision, values: [{key: "reason", values: ["Draft B"]}]) { id }
-                }
-                """, new { nodeId = next, revision }, expected)
-            : Execute(first, """
-                mutation($nodeId: String!, $revision: String!) { withdrawApprovalFlowNode(nodeId: $nodeId, revision: $revision) { id } }
-                """, new { nodeId = setup.NodeId, revision }, expected);
+            ? Execute(second, SaveNodeDraft, new { nodeId = next, revision, key = "reason" }, expected)
+            : Execute(first, WithdrawNode, new { nodeId = setup.NodeId, revision }, expected);
 
         // 先发的操作已通过业务校验, 在持久化前让另一请求提交同一版本.
         var ready = new TaskCompletionSource<(string Revision, int Index, bool Viewed)>(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -74,11 +68,7 @@ public sealed partial class ApprovalFlowLifecycleTests
         var db = read.ServiceProvider.GetRequiredService<IUnitOfWork>().DbContext;
         var saved = await db.Collection<ApprovalFlow>().Find(x => x.Id == setup.FlowId).SingleAsync();
         var nodes = await db.Collection<ApprovalFlowNode>().Find(x => x.ApprovalFlowId == setup.FlowId).SortBy(x => x.Index).ToListAsync();
-        var logs = await db.Collection<ApprovalFlowNodeLog>()
-            .Find(x => x.ApprovalFlowNodeId == next || x.ApprovalFlowNodeId == setup.NodeId).ToListAsync();
-        var views = logs.Count(x => x.ApprovalFlowNodeId == next && x.LogType == ApprovalFlowNodeLogType.View);
-        var edits = logs.Count(x => x.ApprovalFlowNodeId == next && x.LogType == ApprovalFlowNodeLogType.Edit);
-        var withdrawals = logs.Count(x => x.ApprovalFlowNodeId == setup.NodeId && x.LogType == ApprovalFlowNodeLogType.Withdraw);
+        var (views, edits, withdrawals) = await ReadDraftLogCounts(db, setup.NodeId, next);
         var notices = await db.Collection<Message>().Find(x => x.Title.Contains(setup.Approver) && x.Title.Contains("撤回")).ToListAsync();
         await TestExtensions.WriteBusinessEvidence(nameof(Only_one_of_a_draft_save_and_a_concurrent_withdrawal_can_commit),
             new { saveWins, setup.FlowId, setup.NodeId, next, originalRevision = revision, committed, persistedRevision = saved.Revision, saved.ActiveIndex,

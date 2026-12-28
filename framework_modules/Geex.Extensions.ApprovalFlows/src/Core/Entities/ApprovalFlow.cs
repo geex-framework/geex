@@ -231,7 +231,7 @@ public partial class ApprovalFlow : Entity<ApprovalFlow>, ITenantFilteredEntity,
     private IQueryable<IApproveEntity> AssociatedEntitySource(IUnitOfWork uow)
     {
         var type = AssociatedEntityType?.Type;
-        if (type == null || string.IsNullOrWhiteSpace(AssociatedEntityId))
+        if (type == null || AssociatedEntityId == null)
             return Enumerable.Empty<IApproveEntity>().AsQueryable();
         var method = typeof(ApprovalFlow).GetMethod(nameof(QueryAssociatedEntity), BindingFlags.Instance | BindingFlags.NonPublic)!.MakeGenericMethod(type);
         return (IQueryable<IApproveEntity>)method.Invoke(this, [uow])!;
@@ -366,8 +366,7 @@ public partial class ApprovalFlow : Entity<ApprovalFlow>, ITenantFilteredEntity,
     public async Task Finish()
     {
         var nodes = Nodes.ToList();
-        if (Status != ApprovalFlowStatus.Processing || nodes.Any(x =>
-            (x.NodeStatus & (ApprovalFlowNodeStatus.Approved | ApprovalFlowNodeStatus.Rejected | ApprovalFlowNodeStatus.Transferred)) == 0))
+        if (Status != ApprovalFlowStatus.Processing || nodes.Any(node => !node.IsCompleted))
             throw new UserFriendlyException("全部有效节点通过后才能完成流程.");
         var association = CheckAssociation();
         if (association != null)
@@ -392,6 +391,9 @@ public partial class ApprovalFlow : Entity<ApprovalFlow>, ITenantFilteredEntity,
     /// 关联的实体对象类型
     /// </summary>
     public ApprovalFlowAssociatedEntityType? AssociatedEntityType { get; set; }
+    /// <summary>
+    /// 流程将空白编号视为 <see langword="null"/>. 识别发起重试时仍按首次请求的原始输入比较.
+    /// </summary>
     public string? AssociatedEntityId { get; set => field = NormalizeAssociationId(value); }
 
     private static string? NormalizeAssociationId(string? id) => string.IsNullOrWhiteSpace(id) ? null : id;

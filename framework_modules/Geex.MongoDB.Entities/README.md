@@ -35,6 +35,8 @@ Integer division and conversions from floating-point or decimal values to `int`,
 
 For example, `int? Pairs => Stock / 2` yields `-2` for `-5` and preserves null. If either operand is null, `<`, `<=`, `>` and `>=` return false, so `row.Pairs < 0` excludes unknown stock. Use `Stock / 2.0` for a fractional result. See [nullable arithmetic tests](test/TestNullableArithmetic.cs).
 
+`rows.Where(x => x.Pairs.HasValue).Select(x => x.Pairs.Value)` returns the computed values, including zero. A missing field and an explicit `null` both make `HasValue` false.
+
 When `Select` reads a missing field as a string or a nullable value type, it returns `null` even on the first row. `Distinct()` groups this value with explicit BSON `null`. For example, `rows.Select(x => x.Reference).Distinct().Count()` returns `3` for a missing field, `null`, `""` and two copies of `"ready"`. See [scalar projection tests](test/TestScalarProjection.cs).
 
 `ExpressionSimplifier` translates array-backed `MemoryExtensions.Contains` calls to `Enumerable.Contains`. The three-argument overload is translated when the comparer is explicitly `null`, preserving default equality for .NET 10 enumeration queries. Calls with an explicit comparer retain their original expression.
@@ -43,9 +45,11 @@ For mapped interfaces, filters and projections use the BSON member map of the re
 
 In `row.Id == first || row.Name == second`, only the value compared with the ObjectId field is converted to a BSON ObjectId. A 24-character hexadecimal name remains a string. The same mapping applies to `ids.Contains(row.Id)`. See [query expression tests](test/TestQueryableExecutor.cs).
 
-String operations on an ObjectId-backed string use its 24-character lowercase hexadecimal text. For example, `row.Id.StartsWith("aa")` filters on the prefix before paging, including when a GraphQL filter supplies the prefix. Direct equality, membership and sorting still use the stored ObjectId. See [ObjectId string queries](test/TestObjectIdStrings.cs).
+String operations on an ObjectId-backed string use its 24-character lowercase hexadecimal text. For example, `row.Id.StartsWith("aa")` filters on the prefix before paging, including when a GraphQL filter supplies the prefix. Comparisons with text also work after projection, as in `rows.Select(x => x.Id).Where(id => allowed.Contains(id))`. After `rows.Select(x => new { Id = x.Link })`, filtering, ordering and `Distinct()` use the projected link. Direct equality with an ID constant, membership in a constant list and sorting on the mapped field still use the stored ObjectId. See [ObjectId string queries](test/TestObjectIdStrings.cs).
 
 Geex translates `DateTime.Year`, `Month`, `Day`, `Hour`, `Minute`, `Second`, `Millisecond`, `DayOfWeek`, `DayOfYear` and `Date` in both `Where` and `Select`. For example, `query.Where(row => row.CreatedDate.Year == 2023)` runs in MongoDB. `GEEX005` warns about unsupported date properties such as `DateTime.Kind` and `DateTimeOffset.Offset` in query predicates. See the [supported expressions](../Geex.Analyzer.TestCode/QueryTests/SupportedDateTimeProperty.cs) and the [mixed predicate](../Geex.Analyzer.TestCode/QueryTests/UnsupportedDateTimePropertyInWhere.cs).
+
+For `rows.OrderBy(x => x.Finish.Minute).ThenBy(x => x.Id).Skip(10).Take(5)`, MongoDB evaluates the minute and sorts the rows before selecting the page. A sort that uses only mapped fields keeps their stored paths so MongoDB can use a matching index. See [sorting and paging tests](test/TestQueryScalarArithmetic.cs).
 
 ## Computed properties
 
