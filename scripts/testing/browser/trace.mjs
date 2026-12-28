@@ -3,8 +3,8 @@ import { join } from "node:path";
 import JSZip from "jszip";
 
 const hidden = "[redacted]";
-const secret = /^(authorization|cookie|set-cookie|password|access_token|refresh_token|id_token|id_token_hint|code_verifier|client_secret)$/i;
-const authRequest = /^\/(idsvr\/(authorize|token|endsession)|graphql\/(authenticate|cancelAuthentication))\/?$/;
+const secret = /^(authorization|cookie|set-cookie|password|access_token|refresh_token|id_token|id_token_hint|code_verifier|client_secret|userLoginLinkToken|captchaKey|captchaCode)$/i;
+const authRequest = /^\/(idsvr\/(authorize|token|endsession)|graphql\/(authenticate|cancelAuthentication|resolveLogin|prepareWechatLink|linkLogin|unlinkLogin|previewUserImport|importUsers))\/?$/;
 
 // Trace resources store HTTP bodies separately from the request metadata.
 async function redact(zip, password) {
@@ -15,12 +15,16 @@ async function redact(zip, password) {
       .replaceAll(password, hidden)
       .replace(/((?:authorization|cookie|set-cookie):\s*)[^\r\n]+/gi, "$1" + hidden)
       .replace(/(\.AspNetCore\.\w+=)[^;\s]+/gi, "$1" + hidden)
-      .replace(/([?&](?:code|access_token|refresh_token|id_token_hint|code_challenge|state)=)[^&#\s"']{12,}/gi, "$1" + hidden)
+      .replace(/([?&](?:code|access_token|refresh_token|id_token_hint|code_challenge|userLoginLinkToken|state)=)[^&#\s"']{12,}/gi, "$1" + hidden)
       .replace(/\beyJ[\w-]+\.[\w-]+\.[\w.-]+/g, hidden);
     if (!value || typeof value !== "object") return value;
     if (value.name && secret.test(value.name) && "value" in value) value.value = hidden;
     if (value.cookies) value.cookies = [];
     const { request, response } = value;
+    // Keep the download result in the trace without embedding a database archive.
+    if (/^application\/(?:x-)?gzip$/.test(response?.content?.mimeType) && response.content._sha1) {
+      bodies.add("resources/" + response.content._sha1);
+    }
     if (request?.url && authRequest.test(new URL(request.url).pathname)) {
       for (const payload of [request.postData, response?.content]) {
         if (payload?._sha1) bodies.add("resources/" + payload._sha1);

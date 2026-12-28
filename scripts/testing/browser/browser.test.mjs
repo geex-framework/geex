@@ -3,7 +3,13 @@ import { randomUUID } from "node:crypto";
 import { after, beforeEach, test } from "node:test";
 import { createRequire } from "node:module";
 import { join, resolve } from "node:path";
-import { start, openPage } from "./harness.mjs";
+import { button, loseReceipt, openPage, row, start } from "./harness.mjs";
+import { backupAndExpire, watchBackups } from "./backups.mjs";
+import { inheritCaptcha, policyUnavailable } from "./captcha.mjs";
+import { importEmployees } from "./import-users.mjs";
+import { recoverRefund } from "./payments.mjs";
+import { transferAfterRevocation } from "./permissions.mjs";
+import { linkAndRemove } from "./wechat.mjs";
 
 const modules = resolve(process.env.GEEX_BROWSER_MODULES ?? join(import.meta.dirname, "../../../frontend_libs/geex-angular/node_modules"));
 const xlsx = createRequire(import.meta.url)(join(modules, "xlsx"));
@@ -18,12 +24,10 @@ beforeEach(async t => {
 });
 after(() => resources.disposeAsync());
 
-function button(page, name) {
-  return page.getByRole("button", { name, exact: true });
-}
-
-function row(page, title) {
-  return page.getByRole("row").filter({ has: page.getByText(title, { exact: true }) });
+async function visit(t, username, path, server = app) {
+  const page = await openPage(t, server);
+  await page.goto(path);
+  return { ...await signIn(page, username), page };
 }
 
 async function signIn(page, username) {
@@ -41,12 +45,15 @@ async function signIn(page, username) {
   // Read back as the signed-in user. Signing in again would revoke this session.
   const authorization = await profile.request().headerValue("authorization");
   assert.ok(authorization);
+  async function execute(query, variables = {}, status = 200) {
+    const response = await page.request.post("/graphql", { headers: { authorization }, data: { query, variables } });
+    assert.equal(response.status(), status);
+    return response.json();
+  }
   return {
-    id: data.currentUser.id,
-    async graphql(query, variables = {}) {
-      const response = await page.request.post("/graphql", { headers: { authorization }, data: { query, variables } });
-      assert.equal(response.status(), 200);
-      const result = await response.json();
+    id: data.currentUser.id, execute,
+    async graphql(query, variables) {
+      const result = await execute(query, variables);
       assert.equal(result.errors, undefined);
       return result.data;
     },
@@ -204,11 +211,9 @@ test("the downloaded workbook and the saved receipts match the same cross-page s
 });
 
 async function enterInbox(t, username) {
-  const page = await openPage(t, app);
-  await page.goto(inbox);
-  const actor = await signIn(page, username);
-  await page.getByText("未读消息 (0)", { exact: true }).waitFor();
-  return { ...actor, page };
+  const actor = await visit(t, username, inbox);
+  await actor.page.getByText("未读消息 (0)", { exact: true }).waitFor();
+  return actor;
 }
 
 async function chooseRecipient(page, name) {
@@ -900,21 +905,9 @@ test("retrying an approval after losing its receipt keeps one task and the submi
   const attachment = wizard.getByRole("link", { name: file.name });
   await attachment.waitFor();
 
-  // Forward the real submission and lose only its response after the server has accepted it.
   const path = "/graphql/createApprovalFlow";
-  let accepted;
-  await page.route("**" + path + "*", async route => {
-    accepted = await route.fetch();
-    await route.abort("failed");
-  }, { times: 1 });
   const submit = button(wizard, "提交并创建流程");
-  await Promise.all([
-    page.waitForEvent("requestfailed", r => new URL(r.url()).pathname === path),
-    submit.click(),
-  ]);
-  assert.equal(accepted.status(), 200);
-  const { data, errors } = await accepted.json();
-  assert.equal(errors, undefined);
+  const data = await loseReceipt(page, path, submit);
   const flow = data.createApprovalFlow;
   assert.ok(flow.id);
   assert.equal(flow.name, name);
@@ -956,4 +949,93 @@ test("retrying an approval after losing its receipt keeps one task and the submi
   const downloaded = await reviewer.page.request.get(href);
   assert.equal(downloaded.status(), 200);
   assert.deepEqual(await downloaded.body(), file.buffer);
+});
+
+test("a cashier recovers a lost refund receipt after reloading without refunding twice", async t => {
+  await recoverRefund(t, await visit(t, "cashier", "/payments"));
+});
+
+test("a reconnected observer can download the tracked backup and sees its archive expire", async t => {
+  const observer = await openPage(t, app);
+  const connection = await watchBackups(observer);
+  await observer.goto("/backups");
+  await signIn(observer, "observer");
+  const operator = await visit(t, "archivist", "/backups");
+  await backupAndExpire(t, app, operator, observer, connection);
+});
+
+test("another instance rejects the previewed transfer until the tenant grants it again", async t => {
+  const peer = await app.peer(t);
+  const path = inbox + "?__tenant=dispatch";
+  const host = await visit(t, "tenantmanager", inbox);
+  const admin = await visit(t, "rosteradmin", path);
+  const supervisor = await visit(t, "shiftlead", path, peer);
+  await transferAfterRevocation(t, host, admin, supervisor);
+});
+
+test("rechecking the workbook after an organization is replaced imports both new employees into the reviewed roster", async t => {
+  const hr = await visit(t, "onboarding", "/identity/user?username=intake");
+  const planner = await visit(t, "planner", inbox);
+  const created = await importEmployees(t, hr, planner, xlsx, app.password);
+  for (const { id, username } of created) {
+    const account = await visit(t, username, inbox);
+    assert.equal(account.id, id);
+  }
+});
+
+test("tenant captcha inheritance follows the settings editor and preserves the requested inbox", async t => {
+  const editor = await visit(t, "policyeditor", inbox);
+  await inheritCaptcha(t, app, editor, signIn);
+});
+
+test("login policy outage keeps password submission gated until an image is provided", async t => {
+  await policyUnavailable(t, app, false);
+});
+
+test("account link policy outage keeps password submission gated until an image is provided", async t => {
+  await policyUnavailable(t, app, true);
+});
+
+test("WeChat sign-in returns to the requested inbox until the owner unlinks that identity", async t => {
+  await linkAndRemove(t, app, visit);
+});
+
+test("a saved organization rename survives a cache outage and refreshes the member filter without another save", async t => {
+  const member = await visit(t, "returnsclerk", inbox + "?__tenant=dispatch", await app.peer(t));
+  const own = async () => (await member.graphql("query { currentUser { orgs { id code name } } }")).currentUser.orgs;
+  const [original] = await own();
+  assert.equal(original.code, "returns");
+  assert.equal(original.name, "退货组");
+
+  const { page } = await visit(t, "rosteradmin", "/identity/org?__tenant=dispatch");
+  await row(page, original.name).getByText("编辑", { exact: true }).click();
+  const editor = page.getByRole("dialog");
+  const name = "售后验收组";
+  await editor.locator('input[name="name"]').fill(name);
+  let updates = 0;
+  page.on("request", req => {
+    if (new URL(req.url()).pathname === "/graphql/updateOrg") updates++;
+  });
+  // Both the commit notification and the mutation receipt can trigger a cache read.
+  const cache = "**/graphql/usersCache*";
+  await page.route(cache, route => route.abort("failed"));
+  await button(editor, "保存").click();
+  await page.getByText(/组织变更已保存.*缓存刷新失败/).waitFor();
+  await row(page, name).waitFor();
+  assert.deepEqual(await own(), [{ ...original, name }]);
+
+  await page.unroute(cache);
+  const retry = button(page, "重新刷新缓存");
+  await retry.click();
+  await retry.waitFor({ state: "hidden" });
+  await row(page, name).getByText("查看成员", { exact: true }).click();
+  await page.waitForURL(url => url.pathname === "/identity/user");
+  await page.locator("nz-tree-select").getByText(name, { exact: true }).waitFor();
+  await row(page, "returnsclerk").waitFor();
+  assert.equal(await row(page, "sorter").count(), 0);
+  assert.equal(updates, 1);
+  await member.page.reload();
+  await member.page.getByRole("navigation").getByText("returnsclerk", { exact: true }).waitFor();
+  assert.deepEqual(await own(), [{ ...original, name }]);
+  t.diagnostic(JSON.stringify({ org: original.id, name, updates, member: member.id }));
 });

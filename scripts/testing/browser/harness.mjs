@@ -9,6 +9,25 @@ import { chromium } from "playwright";
 import { traceContext } from "./trace.mjs";
 
 export async function start(t, resources) {
+  const password = randomUUID() + "Geex1!";
+  const primary = await startHost(t, resources, password);
+  const browser = await chromium.launch();
+  resources.defer(() => browser.close());
+  t.diagnostic("Chromium " + browser.version());
+  let secondary;
+  return {
+    ...primary, browser, password,
+    async peer(test) {
+      secondary ??= startHost(test, resources, password, primary.database);
+      const server = await secondary;
+      assert.equal(server.database, primary.database);
+      assert.notEqual(server.baseURL, primary.baseURL);
+      return { ...server, browser, password };
+    },
+  };
+}
+
+async function startHost(t, resources, password, join) {
   const { GEEX_BROWSER_HOST, GEEX_BROWSER_MONGO_PORT, GEEX_BROWSER_REDIS_PORT, GEEX_BROWSER_OUTPUT } = process.env;
   for (const port of [GEEX_BROWSER_MONGO_PORT, GEEX_BROWSER_REDIS_PORT]) {
     assert.ok(/^\d+$/.test(port) && Number(port) > 0 && Number(port) <= 65535, "Set the dedicated test database ports.");
@@ -17,7 +36,7 @@ export async function start(t, resources) {
   assert.match(redisDb, /^([0-9]|1[0-5])$/);
   assert.ok(GEEX_BROWSER_HOST && GEEX_BROWSER_OUTPUT, "Build the browser host and app first.");
   assert.ok(!Object.keys(process.env).some(key =>
-    /^(GeexCoreModuleOptions__|BlobStorageModuleOptions__|Kestrel__|ASPNETCORE_|DOTNET_CONTENTROOT|PIMS_TEST_DATABASE)/i.test(key)
+    /^(GeexCoreModuleOptions__|BlobStorageModuleOptions__|BackupsModuleOptions__|Kestrel__|ASPNETCORE_|DOTNET_CONTENTROOT|PIMS_TEST_DATABASE)/i.test(key)
   ), "Run without inherited application or server overrides.");
   const probe = createServer().listen(0, "127.0.0.1");
   await once(probe, "listening");
@@ -25,10 +44,9 @@ export async function start(t, resources) {
   probe.close();
   await once(probe, "close");
   const baseURL = "https://127.0.0.1:" + port;
-  const password = randomUUID() + "Geex1!";
   const server = spawn("dotnet", [
     resolve(GEEX_BROWSER_HOST), String(port), GEEX_BROWSER_MONGO_PORT, GEEX_BROWSER_REDIS_PORT,
-    resolve(GEEX_BROWSER_OUTPUT), redisDb,
+    resolve(GEEX_BROWSER_OUTPUT), redisDb, ...(join ? [join] : []),
   ], { windowsHide: true, env: { ...process.env, GEEX_BROWSER_PASSWORD: password, DOTNET_ENVIRONMENT: "Test" } });
   const stopped = once(server, "exit");
   const lines = createInterface({ input: server.stdout });
@@ -43,14 +61,14 @@ export async function start(t, resources) {
     }
   });
   server.stderr.on("data", chunk => process.stderr.write(chunk));
-  await new Promise((accept, reject) => {
+  const [database, accounts] = await new Promise((accept, reject) => {
     const timer = setTimeout(() => reject(new Error("Host startup timed out.")), 90000);
     function ready(line) {
       if (!line.startsWith("READY ")) return;
       clearTimeout(timer);
       lines.off("line", ready);
       t.diagnostic(line);
-      accept();
+      accept(line.split(" ").slice(1));
     }
     lines.on("line", ready);
     stopped.then(() => {
@@ -58,10 +76,7 @@ export async function start(t, resources) {
       reject(new Error("Host exited before the fixture was ready."));
     });
   });
-  const browser = await chromium.launch();
-  resources.defer(() => browser.close());
-  t.diagnostic("Chromium " + browser.version());
-  return { browser, baseURL, password };
+  return { baseURL, database, accounts };
 }
 
 const cleanups = new WeakMap();
@@ -111,4 +126,29 @@ export async function openPage(t, app) {
   });
   await context.route(url => url.origin !== app.baseURL, route => route.abort());
   return context.newPage();
+}
+
+export function button(page, name) {
+  return page.getByRole("button", { name, exact: true });
+}
+
+export function row(page, title) {
+  return page.getByRole("row").filter({ has: page.getByText(title, { exact: true }) });
+}
+
+// Let the service commit. Drop only the response returning to the browser.
+export async function loseReceipt(page, path, submit) {
+  let accepted;
+  await page.route("**" + path + "*", async route => {
+    accepted = await route.fetch();
+    await route.abort("failed");
+  }, { times: 1 });
+  await Promise.all([
+    page.waitForEvent("requestfailed", r => new URL(r.url()).pathname === path),
+    submit.click(),
+  ]);
+  assert.equal(accepted.status(), 200);
+  const { data, errors } = await accepted.json();
+  assert.equal(errors, undefined);
+  return data;
 }

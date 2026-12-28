@@ -4,16 +4,50 @@ import { test } from 'node:test';
 import { countCases, fromReceipts, inspect } from './test-practice-evidence.mjs';
 import { spawnSync, execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { mkdtempSync, readFileSync, rmdirSync, unlinkSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmdirSync, unlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, matchesGlob } from 'node:path';
 
 test('the practices workflow runs for changes to each direct entry point', () => {
   const workflow = readFileSync(new URL('../../.github/workflows/practices.yml', import.meta.url), 'utf8');
   const paths = [...workflow.matchAll(/^      - '([^']+)'$/gm)].map(match => match[1]);
-  for (const file of ['test-practices.ps1', 'invoke-practice-step.ps1', 'test-practice-evidence.mjs',
-    'test-practice-evidence.test.mjs', 'schemas/practices-evidence.schema.json']) {
-    assert.ok(paths.some(pattern => matchesGlob('scripts/testing/' + file, pattern)), file);
+  for (const file of [
+    'framework_modules/Geex.Tests/Geex.Tests.csproj', 'frontend_libs/pnpm-lock.yaml', 'global.json',
+    '.github/actions/test-server/action.yml', '.github/workflows/practices.yml', 'scripts/pack-nuget.ps1',
+    ...['test-practices.ps1', 'invoke-practice-step.ps1', 'test-practice-evidence.mjs',
+      'test-practice-evidence.test.mjs', 'schemas/practices-evidence.schema.json', 'test-server.ps1', 'check-server-results.ps1',
+      'services.compose.yaml', 'with-test-services.ps1', 'test-packages.ps1', 'check-node-results.ps1',
+      'test-npm-consumer.ps1', 'test-nuget-consumer.ps1', 'fixtures/shipping/Shipping.cs',
+      'browser/browser.test.mjs', 'browser/host/BrowserHost.cs'].map(name => 'scripts/testing/' + name)
+  ]) {
+    assert.ok(paths.some(pattern => matchesGlob(file, pattern)), file);
+  }
+});
+
+test('a successful Node exit with a skipped business scenario fails the PR check', t => {
+  const root = mkdtempSync(join(tmpdir(), 'geex-tap-'));
+  const source = join(root, 'scenario.mjs');
+  const log = join(root, 'result.log');
+  t.after(() => {
+    for (const file of [source, log]) unlinkSync(file);
+    rmdirSync(root);
+  });
+  const env = { ...process.env };
+  delete env.NODE_TEST_CONTEXT;
+  for (const skip of [false, true]) {
+    writeFileSync(source, `import { test } from 'node:test';
+      test('publish', () => {});
+      test('read back', { skip: ${skip} }, () => {});`);
+    const output = execFileSync(process.execPath, ['--test', '--test-reporter=tap', source], { env });
+    writeFileSync(log, output);
+    const result = spawnSync('pwsh', ['-NoProfile', '-File', './check-node-results.ps1', '-Log', log],
+      { cwd: import.meta.dirname, encoding: 'utf8' });
+    assert.ifError(result.error);
+    if (skip) assert.notEqual(result.status, 0);
+    else {
+      assert.equal(result.status, 0, result.stderr);
+      assert.equal(result.stdout.trim(), '2');
+    }
   }
 });
 

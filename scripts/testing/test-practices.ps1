@@ -1,5 +1,6 @@
 [CmdletBinding()]
 param(
+    [string]$FrameworkSchema,
     [string]$TemplateRoot,
     [string]$TemplateSchema,
     [string]$PlatformRoot,
@@ -40,11 +41,19 @@ try {
         $target.schemaHash = (Get-FileHash -LiteralPath $target.schema).Hash
     }
     $hosts | ConvertTo-Json | Set-Content "$evidence/hosts.json"
-    $pnpm = @('--dir','frontend_libs','--filter','@geexcode/geex-angular')
-    Invoke-PracticeStep $evidence 'build-angular' 'pnpm' ($pnpm + @('run','build'))
-    Invoke-PracticeStep $evidence 'test-angular' 'pnpm' ($pnpm + 'test')
-    Invoke-PracticeStep $evidence 'test-evidence' 'node' @('--test','scripts/testing/test-practice-evidence.test.mjs')
-    Invoke-PracticeStep $evidence 'test-cli' 'pnpm' @('--dir','frontend_libs','--filter','@geexcode/geex-module-schematics','test')
+    $pnpm = @('--dir','frontend_libs')
+    if ($FrameworkSchema) {
+        Invoke-PracticeStep $evidence 'build-libraries' 'pnpm' ($pnpm + @('-r','--workspace-concurrency=2','run','build'))
+        Invoke-PracticeStep $evidence 'build-backups-page' 'pnpm' ($pnpm + @('--filter','@geexcode/geex-extensions-backups','run','build:page'))
+        & "$PSScriptRoot/test-packages.ps1" -FrameworkSchema $FrameworkSchema -Evidence $evidence
+    } else {
+        $angular = $pnpm + @('--filter','@geexcode/geex-angular')
+        Invoke-PracticeStep $evidence 'build-angular' 'pnpm' ($angular + @('run','build'))
+        Invoke-PracticeStep $evidence 'test-angular' 'pnpm' ($angular + 'test')
+        Invoke-PracticeStep $evidence 'test-cli' 'pnpm' ($pnpm + @('--filter','@geexcode/geex-module-schematics','test'))
+    }
+    Invoke-PracticeStep $evidence 'test-evidence' 'node' @('--test','--test-reporter=tap','scripts/testing/test-practice-evidence.test.mjs')
+    & "$PSScriptRoot/check-node-results.ps1" -Log "$evidence/test-evidence.log"
     foreach ($target in $hosts) {
         if (!$target.source) { continue }
         Push-Location $target.source

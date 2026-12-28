@@ -136,11 +136,13 @@ namespace MediatX.RabbitMQ
 
                     _channel.QueueBind(queueName, Constants.MediatXExchangeName, $"{routeKey}");
                     var handleMethod = handler.GetMethod(nameof(IEventHandler<IEvent>.Handle), new Type[] { eventType, typeof(CancellationToken) });
-                    this._handlersMap.TryAdd(routeKey, (eventType, async (@event) =>
+                    var serviceType = typeof(IEventHandler<>).MakeGenericType(eventType);
+                    _handlersMap.TryAdd(routeKey, (eventType, async @event =>
                     {
-                        handleMethod.InvokeFast(_provider.CreateScope().ServiceProvider.GetRequiredService(typeof(IEventHandler<>).MakeGenericType(eventType)), @event, CancellationToken.None);
-                    }
-                    ));
+                        await using var scope = _provider.CreateAsyncScope();
+                        var target = scope.ServiceProvider.GetRequiredService(serviceType);
+                        await (Task)handleMethod.InvokeFast(target, @event, CancellationToken.None);
+                    }));
                 }
 
                 var consumer = new AsyncEventingBasicConsumer(_channel);
@@ -152,7 +154,7 @@ namespace MediatX.RabbitMQ
                          _logger.LogInformation("Message consumed, [{path}]: {messageType}", $"{Constants.MediatXExchangeName}/{ea.RoutingKey}", JsonSerializer.Serialize(new { ea.DeliveryTag, ea.Exchange, ea.RoutingKey, ea.BasicProperties }));
                          var (eventType, handler) = this._handlersMap[ea.RoutingKey];
                          var @event = await Deserialize(eventType, ea);
-                         await (Task)handler(@event);
+                         await handler(@event);
                          _channel.BasicAck(ea.DeliveryTag, false);
                      }
                      catch (Exception e)

@@ -124,6 +124,8 @@ The runner reads the local NuGet cache and restores missing packages from NuGet.
 
 When running only the BatchLoad tests directly with `dotnet test`, set `GEEX_ORM_TEST_MONGO` to a MongoDB URI with a dedicated disposable database name. The [test initializer](test/Init.cs) uses this URI for the default database. Tests replace fixture documents and change profiling settings. Multi-database tests configure their own connections.
 
+Run `pwsh -NoProfile -File scripts/testing/test-server.ps1 -Suite Orm` from the Geex repository root for the [integration suite](../../scripts/testing/practices.md#公共仓库-pr). The [commit recovery tests](test/TestCommitRecovery.cs) use a disposable replica set with test commands enabled. They match the server process ID before injecting uncertain commit receipts and check the published book and notification from an independent reader. A run without this dedicated configuration reports these cases as inconclusive.
+
 ## More Info:
 please visit the official website for detailed documentation:
 ## [https://mongodb-entities.com](https://mongodb-entities.com)

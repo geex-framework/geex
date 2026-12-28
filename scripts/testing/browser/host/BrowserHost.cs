@@ -29,13 +29,27 @@ internal static class BrowserHost
         var origin = $"https://127.0.0.1:{port}";
         var mongo = ushort.Parse(args[1]);
         var redis = ushort.Parse(args[2]);
-        var run = "geex_browser_" + Guid.NewGuid().ToString("N");
+        var peer = args.Length == 6;
+        const string prefix = "geex_browser_";
+        var run = peer ? args[5] : prefix + Guid.NewGuid().ToString("N");
         var output = Path.GetFullPath(args[3]);
         var redisDb = byte.Parse(args[4]);
         using (var cache = await ConnectionMultiplexer.ConnectAsync($"127.0.0.1:{redis}"))
         {
-            if (await cache.GetServer("127.0.0.1", redis).DatabaseSizeAsync(redisDb) != 0)
-                throw new InvalidOperationException("Use an empty database on a dedicated test Redis instance.");
+            var marker = $"browser-host:{run}";
+            var db = cache.GetDatabase(redisDb);
+            if (peer)
+            {
+                if (!run.StartsWith(prefix, StringComparison.Ordinal) || !Guid.TryParseExact(run[prefix.Length..], "N", out _)
+                    || await db.StringGetAsync(marker) != mongo.ToString())
+                    throw new InvalidOperationException("Only join the primary browser host's dedicated services.");
+            }
+            else
+            {
+                if (await cache.GetServer("127.0.0.1", redis).DatabaseSizeAsync(redisDb) != 0)
+                    throw new InvalidOperationException("Use an empty database on a dedicated test Redis instance.");
+                await db.StringSetAsync(marker, mongo.ToString());
+            }
         }
         var password = Environment.GetEnvironmentVariable("GEEX_BROWSER_PASSWORD")
             ?? throw new InvalidOperationException("Missing test password.");
@@ -50,6 +64,9 @@ internal static class BrowserHost
         Environment.SetEnvironmentVariable("GeexCoreModuleOptions__Redis__Password", "");
         Environment.SetEnvironmentVariable("BlobStorageModuleOptions__FileSystemStoragePath", Path.Combine(output, run, "files"));
         Environment.SetEnvironmentVariable("BlobStorageModuleOptions__CacheStoragePath", Path.Combine(output, run, "cache"));
+        Environment.SetEnvironmentVariable("BackupsModuleOptions__Enabled", "true");
+        Environment.SetEnvironmentVariable("BackupsModuleOptions__AutomaticEnabled", "false");
+        Environment.SetEnvironmentVariable("BackupsModuleOptions__WorkingDirectory", Path.Combine(output, run, "backup"));
         Environment.SetEnvironmentVariable("BackgroundJobModuleOptions__Disabled", "true");
 
         using var key = RSA.Create(2048);
@@ -74,12 +91,16 @@ internal static class BrowserHost
             using var scope = host.Services.CreateScope();
             var clients = scope.ServiceProvider.GetRequiredService<IOpenIddictApplicationManager>();
             var login = new Uri(origin + "/authentication/login");
-            await clients.CreateAsync(new OpenIddictApplicationDescriptor
-            {
-                ClientId = "geex_browser", RedirectUris = { login }, PostLogoutRedirectUris = { login }
-            });
-            await Seed(host.Services, password.ToMd5());
-            Console.WriteLine($"READY {run}");
+            var descriptor = new OpenIddictApplicationDescriptor { ClientId = "geex_browser" };
+            var existing = await clients.FindByClientIdAsync(descriptor.ClientId);
+            if (existing != null) await clients.PopulateAsync(descriptor, existing);
+            descriptor.RedirectUris.Add(login);
+            descriptor.PostLogoutRedirectUris.Add(login);
+            if (existing == null) await clients.CreateAsync(descriptor);
+            else await clients.UpdateAsync(existing, descriptor);
+            if (!peer) await Seed(host.Services, password.ToMd5());
+            var accounts = MongoDB.Entities.DB.Collection<User>().CollectionNamespace.CollectionName;
+            Console.WriteLine($"READY {run} {accounts}");
             await Console.In.ReadLineAsync();
         }
         finally
@@ -94,11 +115,14 @@ internal static class BrowserHost
         {
             var work = scope.ServiceProvider.GetRequiredService<IUnitOfWork>();
             work.Create(new CreateTenantRequest { Code = "east", Name = "东仓" });
+            work.Create(new CreateTenantRequest { Code = "dispatch", Name = "调度中心" });
             work.Create(new CreateTenantRequest { Code = "closed", Name = "已关闭仓库" }).IsEnabled = false;
             await work.SaveChanges();
         }
 
+        await Management.Seed(services, password);
         await Inbox(null, "reader", "仓库盘点通知");
+        await Inbox(null, "wechatreader", "微信收货回执");
         await Inbox("east", "reader", "东仓到货通知");
         await Inbox(null, "temporary", "交接班安排");
         await Inbox(null, "packer", "装箱复核", "退货待办");
@@ -163,7 +187,7 @@ internal static class BrowserHost
                 }
                 var file = context.Request.Path.Value switch
                 {
-                    "/" or "/authentication/login" or "/identity/me" or "/messaging/unread" or "/messaging/admin" => "index.html",
+                    "/" or "/authentication/login" or "/authentication/user-login-link" or "/identity/me" or "/identity/user" or "/identity/org" or "/payments" or "/backups" or "/messaging/unread" or "/messaging/admin" => "index.html",
                     _ when context.Request.Path.StartsWithSegments("/approval-flows") => "index.html",
                     "/app.js" => "app.js",
                     "/app.css" => "app.css",
