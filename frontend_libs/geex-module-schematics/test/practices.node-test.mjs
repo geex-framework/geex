@@ -2828,7 +2828,7 @@ function checkAdminPages(root, platform = false) {
 
   test(prefix + " confirms all descendants once, keeps the selection on cancellation or rejection and retries with a fresh scope", async () => {
     const events = [];
-    const page = organizationList({ ...editorFixture(), geex: { identity: { init: () => events.push("cache") } } }, events);
+    const page = organizationList({ ...editorFixture(), geex: { identity: { refreshAfterOrgSave: () => events.push("cache") } } }, events);
     const selected = [{ id: "o", name: "<Root>", revision: "root-v" }, { id: "child", revision: "child-v" }];
     page.selectedData = () => selected;
     const dictionary = lang => ({
@@ -2870,7 +2870,7 @@ function checkAdminPages(root, platform = false) {
 
   test(prefix + " refreshes a conflicting deletion scope only after confirmation", async () => {
     const events = [];
-    const page = organizationList({ ...editorFixture(), geex: { identity: { init: () => events.push("cache") } } }, events);
+    const page = organizationList({ ...editorFixture(), geex: { identity: { refreshAfterOrgSave: () => events.push("cache") } } }, events);
     page.I18N.Identity = { org: { confirmDelete: "Delete {name}" } };
     let accepted = false;
     Object.assign(page.mutation, { conflicted: true, run: async () => undefined, confirmRefresh: async () => accepted });
@@ -2912,10 +2912,7 @@ function checkAdminPages(root, platform = false) {
       const events = [];
       let stale = true;
       const geex = { identity: { refreshAfterOrgSave: async saved => {
-        events.push({ ...saved });
-        await geex.identity.init(true);
-      }, init: async force => {
-        assert.equal(force, true);
+        if (saved) events.push({ ...saved });
         events.push("cache");
         if (stale) throw new Error("usersCache failed");
       } } };

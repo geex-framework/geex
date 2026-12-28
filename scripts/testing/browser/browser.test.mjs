@@ -7,6 +7,7 @@ import { button, loseReceipt, openPage, row, start } from "./harness.mjs";
 import { backupAndExpire, watchBackups } from "./backups.mjs";
 import { inheritCaptcha, policyUnavailable } from "./captcha.mjs";
 import { importEmployees } from "./import-users.mjs";
+import { failRename, recoverRename } from "./organization.mjs";
 import { recoverRefund } from "./payments.mjs";
 import { transferAfterRevocation } from "./permissions.mjs";
 import { linkAndRemove } from "./wechat.mjs";
@@ -1000,42 +1001,13 @@ test("WeChat sign-in returns to the requested inbox until the owner unlinks that
   await linkAndRemove(t, app, visit);
 });
 
+test("a failed organization rename keeps the draft and reports the write failure", async t => {
+  const { page } = await visit(t, "rosteradmin", "/identity/org?__tenant=dispatch");
+  await failRename(page);
+});
+
 test("a saved organization rename survives a cache outage and refreshes the member filter without another save", async t => {
   const member = await visit(t, "returnsclerk", inbox + "?__tenant=dispatch", await app.peer(t));
-  const own = async () => (await member.graphql("query { currentUser { orgs { id code name } } }")).currentUser.orgs;
-  const [original] = await own();
-  assert.equal(original.code, "returns");
-  assert.equal(original.name, "退货组");
-
   const { page } = await visit(t, "rosteradmin", "/identity/org?__tenant=dispatch");
-  await row(page, original.name).getByText("编辑", { exact: true }).click();
-  const editor = page.getByRole("dialog");
-  const name = "售后验收组";
-  await editor.locator('input[name="name"]').fill(name);
-  let updates = 0;
-  page.on("request", req => {
-    if (new URL(req.url()).pathname === "/graphql/updateOrg") updates++;
-  });
-  // Both the commit notification and the mutation receipt can trigger a cache read.
-  const cache = "**/graphql/usersCache*";
-  await page.route(cache, route => route.abort("failed"));
-  await button(editor, "保存").click();
-  await page.getByText(/组织变更已保存.*缓存刷新失败/).waitFor();
-  await row(page, name).waitFor();
-  assert.deepEqual(await own(), [{ ...original, name }]);
-
-  await page.unroute(cache);
-  const retry = button(page, "重新刷新缓存");
-  await retry.click();
-  await retry.waitFor({ state: "hidden" });
-  await row(page, name).getByText("查看成员", { exact: true }).click();
-  await page.waitForURL(url => url.pathname === "/identity/user");
-  await page.locator("nz-tree-select").getByText(name, { exact: true }).waitFor();
-  await row(page, "returnsclerk").waitFor();
-  assert.equal(await row(page, "sorter").count(), 0);
-  assert.equal(updates, 1);
-  await member.page.reload();
-  await member.page.getByRole("navigation").getByText("returnsclerk", { exact: true }).waitFor();
-  assert.deepEqual(await own(), [{ ...original, name }]);
-  t.diagnostic(JSON.stringify({ org: original.id, name, updates, member: member.id }));
+  await recoverRename(t, page, member);
 });

@@ -29,7 +29,7 @@ export function provideGeexMessaging(
         }
         const messaging = (options.createMessagingModule ?? createMessagingModule)(injector, () => ({
           init: authentication.init.bind(authentication),
-          refreshOrgs: async () => modules["identity"]?.init(true),
+          refreshOrgs: async () => modules["identity"]?.refreshAfterOrgSave(),
         }));
         return { messaging };
       },

@@ -1,10 +1,12 @@
 import { Injector, signal } from "@angular/core";
 import { Apollo, gql, type TypedDocumentNode } from "apollo-angular";
 import { deepCopy } from "@delon/util";
-import { guardedSignal } from "@geexcode/geex-angular";
+import { guardedSignal, SilentApollo } from "@geexcode/geex-angular";
 import { firstValueFrom } from "rxjs";
 import { isInOrgBranch } from "./org-hierarchy";
 import type { IdentityModule, IdentityModuleDepsFactory, Org, User } from "./types";
+
+type RefreshReason = "init" | "force" | "orgChange";
 
 const GQL_ORGS_CACHE: TypedDocumentNode<{ orgsCache: Org[] }, Record<string, never>> = gql`query orgsCache { orgsCache { id orgType code name parentOrgCode ... on Org { tenantCode } } }`;
 type CachedUser = Pick<User, "id" | "username" | "isEnable" | "roleNames" | "roleIds" | "nickname" | "phoneNumber" | "email"> & {
@@ -36,19 +38,23 @@ export function createIdentityModule(injector: Injector, deps: IdentityModuleDep
   let pending: Promise<void> | undefined;
   let revision = 0;
 
-  async function refresh(force: boolean, version: number): Promise<void> {
+  async function refresh(reason: RefreshReason, version: number): Promise<void> {
+    const force = reason !== "init";
     const { multiTenant, authentication } = deps();
-    await Promise.all([multiTenant.init(), authentication.init(force)]);
+    const orgChange = reason === "orgChange";
+    await Promise.all([multiTenant.init(), authentication.init(force, { userCacheOnly: orgChange })]);
     if (version !== revision) return pending;
     const user = authentication.user();
     if (!force && current === user) return;
 
     const apollo = injector.get(Apollo);
+    // The organization page owns cache recovery after a confirmed write, including subscription refreshes.
+    const reader = orgChange ? injector.get(SilentApollo, null) ?? apollo : apollo;
     // Only the latest request may publish the two caches. Apollo normally writes before the promise resolves.
     const options = { fetchPolicy: "no-cache" as const, errorPolicy: "none" as const, context: { queryDeduplication: false } };
     const [tree, users] = user ? await Promise.all([
-      firstValueFrom(apollo.query({ query: GQL_ORGS_CACHE, ...options })),
-      firstValueFrom(apollo.query({ query: GQL_USERS_CACHE, ...options })),
+      firstValueFrom(reader.query({ query: GQL_ORGS_CACHE, ...options })),
+      firstValueFrom(reader.query({ query: GQL_USERS_CACHE, ...options })),
     ]) : [];
     if (version !== revision) return pending;
     const items = tree?.data?.orgsCache ?? [];
@@ -60,10 +66,10 @@ export function createIdentityModule(injector: Injector, deps: IdentityModuleDep
     initialized = true;
   }
 
-  function init(force = false): Promise<void> {
-    if (!pending || force) {
+  function load(reason: RefreshReason): Promise<void> {
+    if (!pending || reason !== "init") {
       const version = ++revision;
-      pending = refresh(force, version).finally(() => {
+      pending = refresh(reason, version).finally(() => {
         if (version === revision) pending = undefined;
       });
     }
@@ -74,17 +80,18 @@ export function createIdentityModule(injector: Injector, deps: IdentityModuleDep
     orgs: guardedSignal(orgs, () => initialized),
     userOwnedOrgs: guardedSignal(owned, () => initialized),
     async refreshAfterOrgSave(saved) {
+      if (!saved) return load("orgChange");
       // The commit notification may arrive before the mutation receipt.
       // The tree is published only after both cache queries succeed.
       try {
         if (pending) await pending;
       } catch {
-        return init(true);
+        return load("orgChange");
       }
       if (current && current === deps().authentication.user() &&
           orgs().some(org => org.id === saved.id && org.name === saved.name && org.code === saved.code)) return;
-      await init(true);
+      return load("orgChange");
     },
-    init,
+    init: force => load(force ? "force" : "init"),
   };
 }
