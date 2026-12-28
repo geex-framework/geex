@@ -2221,8 +2221,12 @@ namespace MongoDB.Entities.InnerQuery
                 return;
             }
 
-            // Handle the simple non-new expression case: .Select(c => c.Age + 15)
             BsonValue expressionValue = BuildMongoSelectExpression(lambdaExp.Body);
+            // Keep the result field present for first-row deserialization and whole-document Distinct.
+            if (lambdaExp.Body is not ConstantExpression &&
+                (lambdaExp.Body.Type == typeof(string) || Nullable.GetUnderlyingType(lambdaExp.Body.Type) != null))
+                expressionValue = OrNull(expressionValue);
+
             AddToPipeline("$project", new BsonDocument {
                 new BsonElement(PIPELINE_DOCUMENT_RESULT_NAME, expressionValue),
                 new BsonElement("_id", new BsonInt32(0)),
