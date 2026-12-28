@@ -249,11 +249,33 @@ internal sealed class PaymentAttempts(IUnitOfWork caller)
             throw new RevisionConflictException(typeof(T), entity.Id, entity.Revision);
     }
 
+    private static TimeSpan? RetryDelay(Exception error, int attempt)
+    {
+        if (attempt >= 4) return null;
+
+        // 版本写入会包装驱动异常. 提交结果未知时, 只有持有原事务的 DbContext 可以重试提交.
+        var cause = error is RevisionConflictException { InnerException: MongoException inner } ? inner : error;
+        if (cause is MongoException mongo && mongo.HasErrorLabel("UnknownTransactionCommitResult")) return null;
+
+        if (cause is MongoCommandException { Code: 112 } or MongoWriteException { WriteError.Code: 112 })
+        {
+            // 另一笔结算可能仍在处理提交前事件. 分散并发回执的重试时刻, 给先行事务留出提交或回滚的时间.
+            var minimumMs = 100 << attempt;
+            return TimeSpan.FromMilliseconds(Random.Shared.Next(minimumMs, minimumMs * 2));
+        }
+
+        return error is RevisionConflictException or MongoWriteException { WriteError.Category: ServerErrorCategory.DuplicateKey }
+            ? TimeSpan.Zero : null;
+    }
+
     private async Task<T> SaveAsync<T>(Func<IUnitOfWork, Task<T>> apply, CancellationToken token)
     {
+        var delay = TimeSpan.Zero;
         for (var attempt = 0; ; attempt++)
         {
             token.ThrowIfCancellationRequested();
+            if (delay > TimeSpan.Zero) await Task.Delay(delay, token);
+
             using var scope = caller.ServiceProvider.CreateScope();
             using var tenant = scope.ServiceProvider.GetRequiredService<ICurrentTenant>().Change(TenantCode);
             var work = scope.ServiceProvider.GetRequiredService<IUnitOfWork>();
@@ -264,11 +286,9 @@ internal sealed class PaymentAttempts(IUnitOfWork caller)
                 await work.SaveChanges(token);
                 return result;
             }
-            catch (Exception ex) when (attempt < 4 && ex is RevisionConflictException
-                or MongoWriteException { WriteError.Category: ServerErrorCategory.DuplicateKey }
-                or MongoWriteException { WriteError.Code: 112 } or MongoCommandException { Code: 112 })
+            catch (Exception error) when (RetryDelay(error, attempt) is { } nextDelay)
             {
-                // 新工作单元复查同号请求或重新核对渠道回执.
+                delay = nextDelay;
             }
         }
     }

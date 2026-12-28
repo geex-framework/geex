@@ -43,6 +43,19 @@ var result = await work.Request(new ConfirmPaymentReviewRequest(row.ClientSn, ro
 - 若渠道无法确认同一笔扣款, 则支付单应保持待核实状态.
 - 当已确认的支付单再次收到确认请求时, 服务端应直接返回原结果, 避免重复履约.
 
+## 并发退款回执
+
+当同一租户下同一笔退款收到多份有效成功回执时, [支付模块](src/Core/Handlers/PaymentAttempts.cs)应只把预留金额转为实退一次. 若先行事务回滚, 则后到的回执可继续结算.
+
+[独立事务重试](../../docs/并发写入.md#幂等与重试)只覆盖支付模块的本地读写. 发送支付或退款请求的渠道调用在重试之外.
+
+- 若保存时发生版本冲突或唯一键冲突, 则支付模块应在新工作单元内重新核实原单.
+- 若 MongoDB 报告写冲突 (112), 则支付模块应先释放当前工作单元, 再用逐次增长的随机间隔重试.
+- 若提交结果未知, 则只有持有原事务的持久化层可以重试提交. 即使同时收到 112, 支付模块也不会重新执行业务.
+- 若等待被取消或 4 次重试后仍有冲突, 则支付模块应向调用方报告失败.
+
+未收到成功应答时, 请用原退款请求号核实结果. [回执并发与重送用例](../Geex.Tests/FeatureTests/Payments.Attempts.Tests.cs)覆盖先行事务提交/回滚和重试中断.
+
 ## 同步退款
 
 当管理员调用 `syncPaymentRefund` 时, 客户端应从选中行同时传入 `refundRequestNo` 和 `expectedId`. 两个字段在 GraphQL `SyncPaymentRefundRequest` 中均为 `String!`. 升级后从宿主 Schema 重新生成客户端.

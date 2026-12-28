@@ -376,6 +376,77 @@ public partial class PaymentsLifecycleTests
     }
 
     [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task RefundReceiptRechecksTheOutcomeOfAnInFlightSettlement(bool commit)
+    {
+        var (clientSn, refundRequestNo) = await Reserve();
+        using var first = ScopedService.CreateScope();
+        var owner = first.ServiceProvider.GetRequiredService<IUnitOfWork>();
+        await owner.Request(new CompletePaymentRefundRequest(refundRequestNo, "first", ClientSn: clientSn));
+
+        // 先行事务已经取得写入权. 模拟提交前有 360 毫秒的业务处理, 期间不能确认后到的回执.
+        using var client = AnonymousClient;
+        var notification = client.PostAsJsonAsync("/payments/notify/shouqianba/refund", new
+        {
+            clientSn, refundRequestNo, status = "Succeeded", refundTradeNo = "second"
+        });
+        var early = await Task.WhenAny(notification, Task.Delay(360)) == notification;
+        if (commit) await owner.SaveChanges();
+        else await owner.DbContext.AbortTransactionAsync();
+
+        using var response = await notification;
+        early.ShouldBeFalse();
+        response.StatusCode.ShouldBe(HttpStatusCode.OK);
+        (await response.Content.ReadAsStringAsync()).ShouldBe("success");
+        using var check = ScopedService.CreateScope();
+        var reader = check.ServiceProvider.GetRequiredService<IUnitOfWork>();
+        var refund = (await reader.Request(new GetPaymentRefundRequest(refundRequestNo))).ShouldNotBeNull();
+        refund.Status.ShouldBe(PaymentRefundStatusEnum.Succeeded);
+        refund.RefundTradeNo.ShouldBe(commit ? "first" : "second");
+        var payment = (await reader.Request(new GetPaymentRequest(clientSn))).ShouldNotBeNull();
+        payment.RefundedAmount.ShouldBe(7m);
+        payment.ReservedRefundAmount.ShouldBe(0m);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task ARefundReceiptCanBeRedeliveredAfterCancellationOrUnresolvedContention(bool cancel)
+    {
+        var (clientSn, refundRequestNo) = await Reserve();
+        using var first = ScopedService.CreateScope();
+        var owner = first.ServiceProvider.GetRequiredService<IUnitOfWork>();
+        await owner.Request(new CompletePaymentRefundRequest(refundRequestNo, "uncommitted", ClientSn: clientSn));
+
+        // 直接等待渠道处理结束, 避免把 HTTP 客户端断开误判为服务端已取消.
+        var payload = new { clientSn, refundRequestNo, status = "Succeeded", refundTradeNo = "receipt" };
+        using (var callback = ScopedService.CreateScope())
+        {
+            var provider = callback.ServiceProvider.GetServices<IPaymentProvider>().Single(x => x.Provider == PaymentProviderEnum.Virtual);
+            var request = new DefaultHttpContext().Request;
+            using var content = JsonContent.Create(payload);
+            request.Body = await content.ReadAsStreamAsync();
+            using var stop = new CancellationTokenSource(cancel ? TimeSpan.FromMilliseconds(250) : TimeSpan.FromSeconds(10));
+            var error = await Record.ExceptionAsync(() => provider.HandleRefundNotifyAsync(request, stop.Token));
+            if (cancel) error.ShouldBeAssignableTo<OperationCanceledException>();
+            else (error is MongoCommandException { Code: 112 } or MongoWriteException { WriteError.Code: 112 }).ShouldBeTrue();
+        }
+
+        await owner.DbContext.AbortTransactionAsync();
+        var pending = await Read(clientSn);
+        pending.RefundedAmount.ShouldBe(0m);
+        pending.ReservedRefundAmount.ShouldBe(7m);
+
+        using var client = AnonymousClient;
+        using var response = await client.PostAsJsonAsync("/payments/notify/shouqianba/refund", payload);
+        response.StatusCode.ShouldBe(HttpStatusCode.OK);
+        var settled = await Read(clientSn);
+        settled.RefundedAmount.ShouldBe(7m);
+        settled.ReservedRefundAmount.ShouldBe(0m);
+    }
+
+    [Theory]
     [InlineData(false, true)]
     [InlineData(true, false)]
     public async Task StaleRefundCannotSettleUsingANewerPayment(bool sync, bool succeeded)
