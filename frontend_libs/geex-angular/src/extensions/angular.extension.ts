@@ -77,10 +77,13 @@ declare module "@angular/router" {
   }
 }
 
-Object.defineProperty(Router.prototype, "navigationReload", {
-  value: signal<NavigationEnd | undefined>(undefined as unknown as NavigationEnd),
-  writable: false,
-});
+if (!Object.prototype.hasOwnProperty.call(Router.prototype, "navigationReload")) {
+  Object.defineProperty(Router.prototype, "navigationReload", {
+    value: signal<NavigationEnd | undefined>(undefined as unknown as NavigationEnd),
+    writable: false,
+    configurable: true,
+  });
+}
 
 declare module "@angular/forms" {
   type IsArray<TValue> = TValue extends Array<any> ? true : false;

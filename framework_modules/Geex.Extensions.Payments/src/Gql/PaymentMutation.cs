@@ -1,6 +1,8 @@
 using System.Threading.Tasks;
 using Geex.Extensions.Payments.Requests;
 using Geex.Gql.Types;
+using Geex.Validation;
+using HotChocolate;
 
 namespace Geex.Extensions.Payments.Gql;
 
@@ -26,7 +28,16 @@ public sealed class PaymentMutation : MutationExtension<PaymentMutation>
         => await _uow.Request(request);
 
     public async Task<IPaymentRefund> CreatePaymentRefund(CreatePaymentRefundRequest request)
-        => await _uow.Request(request);
+    {
+        try
+        {
+            return await _uow.Request(request);
+        }
+        catch (BusinessException ex)
+        {
+            throw new GraphQLException(ErrorBuilder.New().SetCode(ValidateRule.ValidationErrorCode).SetMessage(ex.Message).Build());
+        }
+    }
 
     public async Task<IPaymentRefund> SyncPaymentRefund(SyncPaymentRefundRequest request)
         => await _uow.Request(request);

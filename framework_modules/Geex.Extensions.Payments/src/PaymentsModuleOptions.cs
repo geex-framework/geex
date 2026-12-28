@@ -10,4 +10,15 @@ public class PaymentsModuleOptions : GeexModuleOptions<PaymentsModule>
     public bool UseVirtualTransaction { get; set; }
     public bool VirtualTransactionSimulateCallbacks { get; set; } = true;
     public int VirtualTransactionCallbackDelaySeconds { get; set; } = 1;
+    public string WechatNotifyPath { get; set; } = "/payments/notify/wechat";
+    public string WechatRefundNotifyPath { get; set; } = "/payments/notify/wechat/refund";
+    public string? WechatNotifyUrl { get; set; }
+    public string? WechatRefundNotifyUrl { get; set; }
+    public string? WechatMchId { get; set; }
+    public string? WechatAppId { get; set; }
+    public string? WechatMerchantSerialNumber { get; set; }
+    public string? WechatPrivateKeyPath { get; set; }
+    public string? WechatApiV3Key { get; set; }
+    public string? WechatPublicKeyId { get; set; }
+    public string? WechatPublicKeyPath { get; set; }
 }

@@ -13,12 +13,11 @@ using Geex.Storage;
 using Geex.Gql.Attributes;
 using Microsoft.Extensions.DependencyInjection;
 using MongoDB.Entities;
-using MongoDB.Entities.Interceptors;
 using Volo.Abp;
 
 namespace Geex.Extensions.ApprovalFlows.Core.Entities;
 
-public partial class ApprovalFlow : Entity<ApprovalFlow>, ITenantFilteredEntity, IOrgFilteredEntity, ISaveIntercepted
+public partial class ApprovalFlow : Entity<ApprovalFlow>, ITenantFilteredEntity, IOrgFilteredEntity, IRevisioned
 {
     public ApprovalFlow(IApprovalFlowDate data, IUnitOfWork uow = default)
         : this()
@@ -62,13 +61,15 @@ public partial class ApprovalFlow : Entity<ApprovalFlow>, ITenantFilteredEntity,
             return node;
         }).ToList();
 
-        ApprovalFormValidation.Users(Uow, Nodes.Select(x => x.AuditUserId).Concat(Nodes.SelectMany(x => x.CarbonCopyUserIds)).Append(CreatorUserId), OrgCode);
+        // Nodes 是懒加载的数据库 IQueryable，先物化成 List 再拼接，避免 Queryable.Append 进入数据库 LINQ 翻译器（K31）。
+        var nodes = Nodes.ToList();
+        ApprovalFormValidation.Users(Uow, nodes.Select(x => x.AuditUserId).Concat(nodes.SelectMany(x => x.CarbonCopyUserIds)).Append(CreatorUserId), OrgCode);
         this.EnsureStakeholder(uow?.ServiceProvider.GetService<ICurrentUser>()?.UserId, ApprovalFlowOwnershipType.Create);
-        foreach (var userId in this.Nodes.Select(x => x.AuditUserId).Where(x => !x.IsNullOrEmpty()).Distinct())
+        foreach (var userId in nodes.Select(x => x.AuditUserId).Where(x => !x.IsNullOrEmpty()).Distinct())
         {
             this.EnsureStakeholder(userId, ApprovalFlowOwnershipType.Participate);
         }
-        foreach (var userId in this.Nodes.SelectMany(x => x.CarbonCopyUserIds).Where(x => !x.IsNullOrEmpty()).Distinct())
+        foreach (var userId in nodes.SelectMany(x => x.CarbonCopyUserIds).Where(x => !x.IsNullOrEmpty()).Distinct())
         {
             this.EnsureStakeholder(userId, ApprovalFlowOwnershipType.CarbonCopy);
         }
@@ -208,7 +209,7 @@ public partial class ApprovalFlow : Entity<ApprovalFlow>, ITenantFilteredEntity,
                 throw new UserFriendlyException($"{field.Name} 在创建后只读.");
         }
         FormValues = validated;
-        Touch();
+        this.MarkRevisionChanged();
         var node = ActiveNode ?? Nodes.First();
         Uow.Create(node.Id, ApprovalFlowNodeLogType.Edit, CreatorUserId, "", "更新流程表单");
     }
@@ -226,7 +227,9 @@ public partial class ApprovalFlow : Entity<ApprovalFlow>, ITenantFilteredEntity,
             return existing;
         }
 
-        return Uow.Attach(new ApprovalFlowUserRef(this.Id, userId!, ownershipType));
+        var stakeholder = Uow.Attach(new ApprovalFlowUserRef(this.Id, userId!, ownershipType));
+        this.MarkRevisionChanged();
+        return stakeholder;
     }
 
     public async Task Finish()
@@ -236,7 +239,6 @@ public partial class ApprovalFlow : Entity<ApprovalFlow>, ITenantFilteredEntity,
             (x.NodeStatus & (ApprovalFlowNodeStatus.Approved | ApprovalFlowNodeStatus.Rejected | ApprovalFlowNodeStatus.Transferred)) == 0))
             throw new UserFriendlyException("全部有效节点通过后才能完成流程.");
         this.Status = ApprovalFlowStatus.Finished;
-        Touch();
         if (this.AssociatedEntityId != default)
         {
             if (!Uow.DbContext.SupportTransaction)
@@ -287,7 +289,6 @@ public partial class ApprovalFlow : Entity<ApprovalFlow>, ITenantFilteredEntity,
             await AssociatedEntityType!.OnClose(associated);
         Status = ApprovalFlowStatus.Closed;
         ArchivedAt = DateTimeOffset.UtcNow;
-        Touch();
         Uow.Create(node.Id, ApprovalFlowNodeLogType.FlowClosed,
             ServiceProvider.GetRequiredService<ICurrentUser>().UserId, "", "关闭审批流程并归档");
         AddDomainEvent(new ApprovalFlowClosedEvent(this, Id));
@@ -301,18 +302,8 @@ public partial class ApprovalFlow : Entity<ApprovalFlow>, ITenantFilteredEntity,
             throw new UserFriendlyException("请指定有效的替代流程.");
         ArchivedAt ??= DateTimeOffset.UtcNow;
         ReplacedByFlowId = replacementId;
-        Touch();
         Uow.Create((ActiveNode ?? Nodes.First()).Id, ApprovalFlowNodeLogType.FlowArchived,
             ServiceProvider.GetRequiredService<ICurrentUser>().UserId, "", "重新上报后归档, 替代流程: " + replacementId);
-    }
-
-    [HotChocolate.GraphQLIgnore]
-    public void Touch() => Revision = Guid.NewGuid().ToString("N");
-
-    async Task ISaveIntercepted.InterceptOnSave(IEntityBase originalValue)
-    {
-        if (originalValue is ApprovalFlow previous)
-            await ApprovalFlowConcurrency.Guard<ApprovalFlow>(Uow, Id, previous.Revision, Revision, x => x.Revision);
     }
 
     public ApprovalFlow InsertNode(int index, ApprovalFlowNode approvalflowNode)
@@ -346,18 +337,17 @@ public partial class ApprovalFlow : Entity<ApprovalFlow>, ITenantFilteredEntity,
         if (request.Nodes.Any(x => string.IsNullOrWhiteSpace(x.AuditUserId) || string.IsNullOrWhiteSpace(x.Name)))
             throw new UserFriendlyException("请确定各节点审批人.");
         ApprovalFormValidation.Users(Uow, request.Nodes.Select(x => x.AuditUserId).Concat(request.Nodes.SelectMany(x => x.CarbonCopyUserIds ?? [])), OrgCode);
-            Touch();
-            this.Name = request.Name;
-            this.Description = request.Description;
-            if ((request.AssociatedEntityType != null && request.AssociatedEntityType != AssociatedEntityType)
-                || (request.AssociatedEntityId != null && request.AssociatedEntityId != AssociatedEntityId))
-                throw new UserFriendlyException("流程创建后关联对象保持固定.");
-            foreach (var (node, requestNode) in nodes.Join(request.Nodes, l => l.Id, r => r.Id, (l, r) => (node: l, requestNode: r)))
-            {
-                node.Edit(requestNode);
-                EnsureStakeholder(node.AuditUserId, ApprovalFlowOwnershipType.Participate);
-                foreach (var userId in node.CarbonCopyUserIds) EnsureStakeholder(userId, ApprovalFlowOwnershipType.CarbonCopy);
-            }
+        if ((request.AssociatedEntityType != null && request.AssociatedEntityType != AssociatedEntityType)
+            || (request.AssociatedEntityId != null && request.AssociatedEntityId != AssociatedEntityId))
+            throw new UserFriendlyException("流程创建后关联对象保持固定.");
+        this.Name = request.Name;
+        this.Description = request.Description;
+        foreach (var (node, requestNode) in nodes.Join(request.Nodes, l => l.Id, r => r.Id, (l, r) => (node: l, requestNode: r)))
+        {
+            node.Edit(requestNode);
+            EnsureStakeholder(node.AuditUserId, ApprovalFlowOwnershipType.Participate);
+            foreach (var userId in node.CarbonCopyUserIds) EnsureStakeholder(userId, ApprovalFlowOwnershipType.CarbonCopy);
+        }
     }
 }
 

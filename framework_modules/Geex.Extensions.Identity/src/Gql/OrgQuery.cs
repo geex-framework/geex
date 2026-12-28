@@ -21,6 +21,7 @@ namespace Geex.Extensions.Identity.Gql
                     x.Field(y => y.Code);
                     x.Field(y => y.ParentOrgCode);
                     x.Field(y => y.OrgType);
+                    x.Field(y => y.IsArchived);
                 })
             ;
             descriptor.Field(x => x.OrgsCache()).AllowAnonymous();

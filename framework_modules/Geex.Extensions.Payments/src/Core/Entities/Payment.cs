@@ -1,10 +1,12 @@
 using Geex.Extensions.Payments.Events;
+using MediatX;
 using Geex.Extensions.Payments.Requests;
 using Geex.MultiTenant;
 using Geex.Storage;
 using HotChocolate.Types;
 using MongoDB.Bson.Serialization;
 using MongoDB.Entities;
+using MongoDB.Driver;
 
 namespace Geex.Extensions.Payments.Core.Entities;
 
@@ -20,7 +22,7 @@ public partial class Payment : Entity<Payment>, ITenantFilteredEntity, IPayment
         uow?.Attach(this);
         ClientSn = clientSn;
         BusinessOrderId = request.BusinessOrderId;
-        Provider = request.Provider ?? (options.UseVirtualTransaction ? PaymentProviderEnum.Virtual : PaymentProviderEnum.Shouqianba);
+        Provider = request.Provider ?? (options.UseVirtualTransaction ? PaymentProviderEnum.Virtual : PaymentProviderEnum.Wechat);
         Channel = request.Channel;
         Status = PaymentStatusEnum.Pending;
         Amount = request.Amount;
@@ -63,34 +65,52 @@ public partial class Payment : Entity<Payment>, ITenantFilteredEntity, IPayment
     {
         if (Status == PaymentStatusEnum.Succeeded)
             return;
-        if (Status != PaymentStatusEnum.Pending && Status != PaymentStatusEnum.Paying)
+        if (Status != PaymentStatusEnum.Pending && Status != PaymentStatusEnum.Paying && Status != PaymentStatusEnum.Closed)
             throw new BusinessException(GeexExceptionType.OnPurpose, message: $"Cannot mark succeeded from status {Status.Name}.");
         Status = PaymentStatusEnum.Succeeded;
         TransactionId = transactionId;
         TradeNo = tradeNo ?? TradeNo;
         PaidAt = DateTimeOffset.UtcNow;
-        this.AddDomainEvent(new PaymentSucceededEvent(ClientSn, BusinessOrderId, Amount, Provider));
+        PublishOrderEvent(new PaymentSucceededEvent(ClientSn, BusinessOrderId, Amount, Provider));
+    }
+
+    private void PublishOrderEvent(IEvent notification)
+    {
+        if (!string.IsNullOrEmpty(BusinessOrderId) && Uow?.DbContext is { SupportTransaction: true } db)
+            db.RequireDomainEventSuccess = true;
+        AddDomainEvent(notification);
     }
 
     public void MarkFailed()
     {
+        EnsureNotUnderReview();
         if (Status == PaymentStatusEnum.Succeeded)
             throw new BusinessException(GeexExceptionType.OnPurpose, message: "Cannot mark failed on succeeded payment.");
+        if (Status == PaymentStatusEnum.Failed) return;
         Status = PaymentStatusEnum.Failed;
+        PublishOrderEvent(new PaymentClosedEvent(ClientSn, BusinessOrderId, Status));
     }
 
     public void MarkClosed()
     {
+        EnsureNotUnderReview();
+        if (Status == PaymentStatusEnum.Closed)
+            return;
         if (Status == PaymentStatusEnum.Succeeded)
             throw new BusinessException(GeexExceptionType.OnPurpose, message: "Cannot close succeeded payment.");
         Status = PaymentStatusEnum.Closed;
+        PublishOrderEvent(new PaymentClosedEvent(ClientSn, BusinessOrderId, Status));
     }
 
     public void MarkRevoked()
     {
+        EnsureNotUnderReview();
+        if (Status == PaymentStatusEnum.Revoked)
+            return;
         if (Status == PaymentStatusEnum.Succeeded)
             throw new BusinessException(GeexExceptionType.OnPurpose, message: "Cannot revoke succeeded payment.");
         Status = PaymentStatusEnum.Revoked;
+        PublishOrderEvent(new PaymentClosedEvent(ClientSn, BusinessOrderId, Status));
     }
 
     public void ApplyRefund(decimal refundAmount)
@@ -102,9 +122,31 @@ public partial class Payment : Entity<Payment>, ITenantFilteredEntity, IPayment
         RefundedAmount += refundAmount;
     }
 
+    internal void ReleaseRefund(decimal amount)
+    {
+        if (amount <= 0 || amount > RefundedAmount)
+            throw new BusinessException(GeexExceptionType.OnPurpose, message: "Invalid refund release.");
+        RefundedAmount -= amount;
+    }
+
+    internal void EnsureNotUnderReview()
+    {
+        if (Status == PaymentStatusEnum.RefundReported)
+            throw new BusinessException(GeexExceptionType.OnPurpose, message: "渠道已转入退款, 请先核对原交易及退款结果.");
+    }
+
     public void ApplyProviderStatus(PaymentStatusEnum status, string? transactionId = null, string? tradeNo = null)
     {
-        if (status == PaymentStatusEnum.Succeeded)
+        // 已经确认的收款由独立退款单跟进. 待核实的交易不能被晚到的支付结果重新激活.
+        if (Status == PaymentStatusEnum.Succeeded || Status == PaymentStatusEnum.RefundReported) return;
+        if (status == PaymentStatusEnum.RefundReported)
+        {
+            Status = status;
+            TransactionId = transactionId ?? TransactionId;
+            TradeNo = tradeNo ?? TradeNo;
+            PublishOrderEvent(new PaymentRefundReportedEvent(ClientSn, BusinessOrderId));
+        }
+        else if (status == PaymentStatusEnum.Succeeded)
             MarkSucceeded(transactionId, tradeNo);
         else if (status == PaymentStatusEnum.Failed)
             MarkFailed();
@@ -112,7 +154,7 @@ public partial class Payment : Entity<Payment>, ITenantFilteredEntity, IPayment
             MarkClosed();
         else if (status == PaymentStatusEnum.Revoked)
             MarkRevoked();
-        else if (status == PaymentStatusEnum.Paying)
+        else if (status == PaymentStatusEnum.Paying && Status == PaymentStatusEnum.Pending)
             MarkPaying(PrepayId, tradeNo);
     }
 
@@ -123,6 +165,8 @@ public partial class Payment : Entity<Payment>, ITenantFilteredEntity, IPayment
             map.Inherit<IPayment>();
             map.AutoMap();
             indexConfig.MapEntityDefaultIndex();
+            indexConfig.MapIndex(x => x.Ascending(y => y.Status).Ascending(y => y.ExpireAt).Ascending(y => y.Id),
+                options => options.Unique = false);
             indexConfig.MapIndex(x => x.Ascending(y => y.ClientSn), options =>
             {
                 options.Unique = true;

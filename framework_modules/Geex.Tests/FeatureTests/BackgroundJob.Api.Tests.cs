@@ -1,3 +1,10 @@
+using System.Net;
+using System.Net.Http.Json;
+using Geex.Extensions.Authorization;
+using Geex.Extensions.BackgroundJob;
+using Geex.Extensions.BackgroundJob.Gql.Types;
+using Geex.Extensions.Identity.Requests;
+using Microsoft.Extensions.DependencyInjection;
 using Shouldly;
 
 namespace Geex.Tests.FeatureTests
@@ -35,6 +42,75 @@ namespace Geex.Tests.FeatureTests
 
             var items = responseData["data"]["jobState"]["items"].AsArray();
             items.Any(item => (string)item["jobName"] == nameof(TestStatefulCronJob)).ShouldBeTrue();
+        }
+
+        [Fact]
+        public async Task JobStateHistoryRequiresTheBackgroundJobQueryPermission()
+        {
+            var username = "job_reader_" + Guid.NewGuid().ToString("N");
+            var jobName = "JobPermissions_" + username;
+            string userId;
+            using (var scope = RootService.CreateScope())
+            {
+                var uow = scope.ServiceProvider.GetRequiredService<IUnitOfWork>();
+                var user = await uow.Request(new CreateUserRequest
+                {
+                    Username = username, Nickname = username, Password = "TestReader123!",
+                    IsEnable = true, RoleIds = [], OrgCodes = []
+                });
+                uow.Attach(new JobState { JobName = jobName, Cron = "* * * * * *" });
+                uow.Attach(new JobExecutionHistory
+                {
+                    JobName = jobName,
+                    ExecutionStartTime = DateTimeOffset.UtcNow,
+                    IsSuccess = true
+                });
+                await uow.SaveChanges();
+                userId = user.Id;
+            }
+
+            const string query = """
+                query ($jobName: String!) {
+                  jobState(skip: 0, take: 1, filter: {jobName: {eq: $jobName}}) {
+                    items { jobName executionHistories { items { jobName isSuccess } } }
+                  }
+                }
+                """;
+            async Task AssertDenied(HttpClient client, HttpStatusCode status)
+            {
+                using var response = await client.PostAsJsonAsync("/graphql", new { query, variables = new { jobName } });
+                Assert.Equal(status, response.StatusCode);
+                var (denied, _) = await response.ParseGraphQLResponse(ignoreError: true);
+                Assert.Contains(denied["errors"]!.AsArray(), error =>
+                    error?["extensions"]?["code"]?.GetValue<string>() is "AUTH_NOT_AUTHORIZED" or "AUTH_NOT_AUTHENTICATED");
+                Assert.Null(denied["data"]?["jobState"]);
+            }
+
+            async Task SetPermissions(params string[] permissions)
+            {
+                using var scope = RootService.CreateScope();
+                await scope.ServiceProvider.GetRequiredService<IRbacEnforcer>().SetPermissionsAsync(userId, permissions);
+                await scope.ServiceProvider.GetRequiredService<IUnitOfWork>().SaveChanges();
+            }
+
+            using var anonymous = AnonymousClient;
+            await AssertDenied(anonymous, HttpStatusCode.Unauthorized);
+            using var client = UserClient(username);
+            await AssertDenied(client, HttpStatusCode.Forbidden);
+
+            var permission = BackgroundJobPermission.QueryJobStates.Value;
+            Assert.Equal("BackgroundJob_query_jobState", permission);
+            await SetPermissions(permission);
+            var (allowed, _) = await client.PostGqlRequest(query, new { jobName });
+            Assert.Null(allowed["errors"]);
+            var item = Assert.Single(allowed["data"]!["jobState"]!["items"]!.AsArray());
+            item!["jobName"]!.GetValue<string>().ShouldBe(jobName);
+            var history = Assert.Single(item["executionHistories"]!["items"]!.AsArray());
+            Assert.Equal(jobName, history!["jobName"]!.GetValue<string>());
+            Assert.True(history["isSuccess"]!.GetValue<bool>());
+
+            await SetPermissions();
+            await AssertDenied(client, HttpStatusCode.Forbidden);
         }
 
         [Fact]

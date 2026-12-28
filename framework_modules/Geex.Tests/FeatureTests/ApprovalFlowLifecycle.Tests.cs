@@ -1,22 +1,28 @@
 using Geex.Extensions.ApprovalFlows;
 using Geex.Extensions.ApprovalFlows.Core.Entities;
 using Geex.Extensions.ApprovalFlows.Core.Migrations;
+using Geex.Extensions.ApprovalFlows.Events;
 using Geex.Extensions.ApprovalFlows.Gql;
 using Geex.Extensions.ApprovalFlows.Requests;
 using Geex.Extensions.Authentication;
 using Geex.Extensions.Identity;
 using Geex.Extensions.Identity.Requests;
 using Geex.Storage;
+using System.Net;
 using System.Net.Http.Json;
 using System.Runtime.CompilerServices;
 using System.Text.Json;
 using System.Text.Json.Nodes;
+using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Mvc.Testing;
+using Microsoft.AspNetCore.TestHost;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Hosting;
 using MongoDB.Bson;
 using MongoDB.Driver;
+using MongoDB.Entities.Exceptions;
 using Volo.Abp;
 
 namespace Geex.Tests.FeatureTests;
@@ -29,6 +35,22 @@ public sealed class ApprovalFlowLifecycleCollection : ICollectionFixture<Approva
 
 public sealed class ApprovalFlowLifecycleFactory : WebApplicationFactory<Program>
 {
+    private Func<GeexDbContext, Task>? _beforeSave;
+
+    protected override void ConfigureWebHost(IWebHostBuilder builder) => builder.ConfigureTestServices(services =>
+        services.Replace(ServiceDescriptor.Scoped<IUnitOfWork>(sp =>
+        {
+            var work = new GeexDbContext(sp);
+            if (_beforeSave is { } callback) work.PreSaveChanges += () => callback(work);
+            return work;
+        })));
+
+    public IDisposable WithCompetingWrite(Func<GeexDbContext, Task> beforeSave)
+    {
+        _beforeSave = beforeSave;
+        return new DisposeAction(() => _beforeSave = null);
+    }
+
     protected override IHostBuilder CreateHostBuilder()
     {
         var mongo = Environment.GetEnvironmentVariable("GEEX_APPROVAL_TEST_MONGO")
@@ -193,6 +215,294 @@ public sealed class ApprovalFlowLifecycleTests(ApprovalFlowLifecycleFactory fact
         Assert.DoesNotContain(current.ToList(), x => x.Id == setup.FlowId);
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Saving_a_stale_approval_revision_returns_a_typed_concurrency_conflict(bool transactionHasSnapshot)
+    {
+        var setup = await CreateFlow();
+        using var scope = RootService.CreateScope();
+        var work = scope.ServiceProvider.GetRequiredService<IUnitOfWork>();
+        using var visibility = work.DbContext.DisableAllDataFilters();
+        var stale = work.Query<ApprovalFlow>().Single(x => x.Id == setup.FlowId);
+        var originalDescription = stale.Description;
+        var filter = Builders<ApprovalFlow>.Filter.Eq(x => x.Id, stale.Id);
+        var collection = work.DbContext.Collection<ApprovalFlow>();
+        if (transactionHasSnapshot)
+        {
+            work.DbContext.Session.StartTransaction();
+            var snapshot = await collection.Find(work.DbContext.Session, filter).SingleAsync();
+            Assert.Equal(stale.Revision, snapshot.Revision);
+        }
+
+        var winningRevision = Guid.NewGuid().ToString("N");
+        var winningWrite = await collection.UpdateOneAsync(filter, Builders<ApprovalFlow>.Update.Set(x => x.Revision, winningRevision));
+        Assert.Equal(1, winningWrite.ModifiedCount);
+        stale.Description = "Must not save the stale edit";
+        var conflict = await Assert.ThrowsAsync<RevisionConflictException>(() => work.SaveChanges());
+        Assert.Equal(typeof(ApprovalFlow), conflict.EntityType);
+        Assert.Equal(stale.Id, conflict.EntityId);
+        Assert.Equal(stale.Revision, conflict.ExpectedRevision);
+        if (transactionHasSnapshot)
+        {
+            var code = conflict.InnerException switch
+            {
+                MongoCommandException command => command.Code,
+                MongoWriteException write => write.WriteError.Code,
+                _ => -1
+            };
+            Assert.Equal(112, code);
+        }
+        else Assert.Null(conflict.InnerException);
+        Assert.False(work.DbContext.Session.IsInTransaction);
+        var persisted = await collection.Find(filter).SingleAsync();
+        Assert.Equal(winningRevision, persisted.Revision);
+        Assert.Equal(originalDescription, persisted.Description);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Stale_mutation_returns_a_refreshable_conflict_without_uncommitted_data(bool transactionHasSnapshot)
+    {
+        var setup = await CreateFlow();
+        using var actor = UserClient(setup.Approver);
+        var winningRevision = Guid.NewGuid().ToString("N");
+        using var competingWrite = factory.WithCompetingWrite(async work =>
+        {
+            if (work.MemoryDataCache.Get<ApprovalFlowNode>(setup.NodeId) == null) return;
+            var nodes = work.Collection<ApprovalFlowNode>();
+            if (transactionHasSnapshot)
+            {
+                if (!work.Session.IsInTransaction) work.Session.StartTransaction();
+                await nodes.Find(work.Session, x => x.Id == setup.NodeId).SingleAsync();
+            }
+            await nodes.UpdateOneAsync(x => x.Id == setup.NodeId, Builders<ApprovalFlowNode>.Update.Set(x => x.Revision, winningRevision));
+        });
+        var body = await Execute(actor, $"mutation {{ markNodeAsViewed(nodeId: \"{setup.NodeId}\") }}", expectedStatus: HttpStatusCode.Conflict);
+        Assert.Null(body["data"]);
+        var error = Assert.Single(body["errors"]!.AsArray());
+        Assert.Equal("Conflict", error!["extensions"]!["code"]!.GetValue<string>());
+        Assert.Equal("记录已被其他操作更新, 请刷新后重试.", error["message"]!.GetValue<string>());
+        Assert.Null(error["extensions"]!["stackTrace"]);
+        Assert.Null(error["extensions"]!["message"]);
+        using var verify = RootService.CreateScope();
+        var work = verify.ServiceProvider.GetRequiredService<IUnitOfWork>();
+        var node = await work.DbContext.Collection<ApprovalFlowNode>().Find(x => x.Id == setup.NodeId).SingleAsync();
+        Assert.Equal(winningRevision, node.Revision);
+        Assert.False(node.NodeStatus.HasFlag(ApprovalFlowNodeStatus.Viewed));
+        Assert.False(await work.DbContext.Collection<ApprovalFlowNodeLog>()
+            .Find(x => x.ApprovalFlowNodeId == setup.NodeId && x.LogType == ApprovalFlowNodeLogType.View).AnyAsync());
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Editing_a_node_advances_the_parent_version_only_when_the_configuration_changes(bool legacyNullRecipients)
+    {
+        var setup = await CreateFlow();
+        using var scope = RootService.CreateScope();
+        var work = scope.ServiceProvider.GetRequiredService<IUnitOfWork>();
+        using var visibility = work.DbContext.DisableAllDataFilters();
+        if (legacyNullRecipients)
+        {
+            var changed = await work.DbContext.Collection<ApprovalFlowNode>().UpdateOneAsync(x => x.Id == setup.NodeId,
+                Builders<ApprovalFlowNode>.Update.Set(x => x.CarbonCopyUserIds, null!));
+            Assert.Equal(1, changed.ModifiedCount);
+        }
+        var node = work.Query<ApprovalFlowNode>().Single(x => x.Id == setup.NodeId);
+        Assert.Empty(node.CarbonCopyUserIds);
+        var flow = node.ApprovalFlow.Value;
+        var nodeRevision = node.Revision;
+        var flowRevision = flow.Revision;
+        var edit = new ApprovalFlowNodeData
+        {
+            AuditRole = node.AuditRole,
+            AuditUserId = node.AuditUserId,
+            Name = node.Name,
+            Description = node.Description,
+            CarbonCopyUserIds = [.. node.CarbonCopyUserIds],
+        };
+
+        node.Edit(edit);
+        await work.SaveChanges();
+        Assert.Equal(nodeRevision, node.Revision);
+        Assert.Equal(flowRevision, flow.Revision);
+
+        node.Edit(edit with { Name = "Updated review" });
+        Assert.Equal(nodeRevision, node.Revision);
+        Assert.Equal(flowRevision, flow.Revision);
+        await work.SaveChanges();
+        Assert.NotEqual(nodeRevision, node.Revision);
+        Assert.NotEqual(flowRevision, flow.Revision);
+
+        var savedNode = await work.DbContext.Collection<ApprovalFlowNode>().Find(x => x.Id == node.Id).SingleAsync();
+        var savedFlow = await work.DbContext.Collection<ApprovalFlow>().Find(x => x.Id == flow.Id).SingleAsync();
+        Assert.Equal("Updated review", savedNode.Name);
+        Assert.Equal(node.Revision, savedNode.Revision);
+        Assert.Equal(flow.Revision, savedFlow.Revision);
+        await work.SaveChanges();
+        Assert.Equal(savedNode.Revision, node.Revision);
+        Assert.Equal(savedFlow.Revision, flow.Revision);
+    }
+
+    [Fact]
+    public async Task Starting_an_already_started_node_raises_an_event_and_advances_both_revisions()
+    {
+        var setup = await CreateFlow(creatorIsApprover: true);
+        using var scope = RootService.CreateScope();
+        var work = scope.ServiceProvider.GetRequiredService<IUnitOfWork>();
+        using var visibility = work.DbContext.DisableAllDataFilters();
+        using var actor = scope.ServiceProvider.GetRequiredService<ICurrentUser>().Change(setup.CreatorId);
+        var node = work.Query<ApprovalFlowNode>().Single(x => x.Id == setup.NodeId);
+        var status = node.NodeStatus;
+        Assert.True(status.HasFlag(ApprovalFlowNodeStatus.Started));
+        var nodeRevision = node.Revision;
+        var flowRevision = node.ApprovalFlow.Value.Revision;
+
+        await node.Start();
+        var started = Assert.Single(work.DbContext.DomainEvents.OfType<ApprovalFlowNodeStartEvent>());
+        Assert.Equal(node.Id, started.ApprovalFlowNodeId);
+        await work.SaveChanges();
+
+        var persisted = await work.DbContext.Collection<ApprovalFlowNode>().Find(x => x.Id == node.Id).SingleAsync();
+        Assert.Equal(status, persisted.NodeStatus);
+        Assert.NotEqual(nodeRevision, persisted.Revision);
+        var parent = await work.DbContext.Collection<ApprovalFlow>().Find(x => x.Id == setup.FlowId).SingleAsync();
+        Assert.NotEqual(flowRevision, parent.Revision);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Saving_the_same_form_values_again_records_an_edit_and_advances_the_owning_revisions(bool nodeForm)
+    {
+        var setup = await CreateFlow();
+        using var scope = RootService.CreateScope();
+        var work = scope.ServiceProvider.GetRequiredService<IUnitOfWork>();
+        using var visibility = work.DbContext.DisableAllDataFilters();
+        var actorId = nodeForm ? setup.ApproverId : setup.CreatorId;
+        using var actor = scope.ServiceProvider.GetRequiredService<ICurrentUser>().Change(actorId);
+        var node = work.Query<ApprovalFlowNode>().Single(x => x.Id == setup.NodeId);
+        var flow = node.ApprovalFlow.Value;
+        if (nodeForm) node.FormFields = [new ApprovalFormField { Key = "reason", Name = "Reason" }];
+        else flow.FormFields = [new ApprovalFlowFormField { Key = "reason", Name = "Reason", AllowEdit = true }];
+        void SaveForm()
+        {
+            List<ApprovalFormValue> values = [new() { Key = "reason", Values = ["Reviewed"] }];
+            if (nodeForm) node.SaveForm(values);
+            else flow.SaveForm(values);
+        }
+
+        SaveForm();
+        await work.SaveChanges();
+        var edits = work.DbContext.Collection<ApprovalFlowNodeLog>();
+        var editFilter = Builders<ApprovalFlowNodeLog>.Filter.Where(x => x.ApprovalFlowNodeId == node.Id && x.LogType == ApprovalFlowNodeLogType.Edit);
+        var firstLog = await edits.Find(editFilter).SingleAsync();
+        var flowRevision = flow.Revision;
+        var nodeRevision = node.Revision;
+        SaveForm();
+        await work.SaveChanges();
+
+        var savedFlow = await work.DbContext.Collection<ApprovalFlow>().Find(x => x.Id == flow.Id).SingleAsync();
+        var savedNode = await work.DbContext.Collection<ApprovalFlowNode>().Find(x => x.Id == node.Id).SingleAsync();
+        Assert.NotEqual(flowRevision, savedFlow.Revision);
+        if (nodeForm) Assert.NotEqual(nodeRevision, savedNode.Revision);
+        else Assert.Equal(nodeRevision, savedNode.Revision);
+        var value = Assert.Single(nodeForm ? savedNode.FormValues : savedFlow.FormValues);
+        Assert.Equal("reason", value.Key);
+        Assert.Equal("Reviewed", Assert.Single(value.Values));
+        var logs = await edits.Find(editFilter).ToListAsync();
+        Assert.Equal(2, logs.Count);
+        Assert.Contains(logs, log => log.Id == firstLog.Id);
+        Assert.All(logs, log =>
+        {
+            Assert.Equal(actorId, log.FromUserId);
+            Assert.Equal(nodeForm ? "更新节点表单" : "更新流程表单", log.Message);
+        });
+    }
+
+    [Fact]
+    public async Task Adding_a_stakeholder_advances_the_flow_revision_only_when_the_relationship_is_new()
+    {
+        var setup = await CreateFlow(creatorIsApprover: true);
+        using var scope = RootService.CreateScope();
+        var work = scope.ServiceProvider.GetRequiredService<IUnitOfWork>();
+        using var visibility = work.DbContext.DisableAllDataFilters();
+        var flow = work.Query<ApprovalFlow>().Single(x => x.Id == setup.FlowId);
+        var original = flow.Revision;
+
+        var added = flow.EnsureStakeholder(setup.CreatorId, ApprovalFlowOwnershipType.Subscribe);
+        Assert.NotNull(added);
+        await work.SaveChanges();
+        var afterAdd = flow.Revision;
+        Assert.NotEqual(original, afterAdd);
+        var existing = flow.EnsureStakeholder(setup.CreatorId, ApprovalFlowOwnershipType.Subscribe);
+        Assert.Equal(added.Id, existing?.Id);
+        await work.SaveChanges();
+
+        var stored = await work.DbContext.Collection<ApprovalFlow>().Find(x => x.Id == flow.Id).SingleAsync();
+        Assert.Equal(afterAdd, stored.Revision);
+        var relationship = await work.DbContext.Collection<ApprovalFlowUserRef>().Find(x =>
+            x.ApprovalFlowId == flow.Id && x.UserId == setup.CreatorId && x.OwnershipType == ApprovalFlowOwnershipType.Subscribe).SingleAsync();
+        Assert.Equal(added.Id, relationship.Id);
+    }
+
+    [Fact]
+    public async Task Viewing_a_node_invalidates_a_concurrent_edit_to_its_parent_flow()
+    {
+        var setup = await CreateFlow();
+        using var scope = RootService.CreateScope();
+        var work = scope.ServiceProvider.GetRequiredService<IUnitOfWork>();
+        using var visibility = work.DbContext.DisableAllDataFilters();
+        var flow = work.Query<ApprovalFlow>().Single(x => x.Id == setup.FlowId);
+        var original = flow.Revision;
+        using var client = UserClient(setup.Approver);
+        var result = await Execute(client, $"mutation {{ markNodeAsViewed(nodeId: \"{setup.NodeId}\") }}");
+        Assert.Null(result["errors"]);
+        flow.Description = "stale edit";
+        var conflict = await Assert.ThrowsAsync<RevisionConflictException>(() => work.SaveChanges());
+        Assert.Equal(original, conflict.ExpectedRevision);
+        var saved = await work.DbContext.Collection<ApprovalFlow>().Find(x => x.Id == flow.Id).SingleAsync();
+        Assert.NotEqual(original, saved.Revision);
+        Assert.NotEqual(flow.Description, saved.Description);
+    }
+
+    [Fact]
+    public async Task A_node_revision_conflict_rolls_back_the_view_and_preserves_the_winning_revision()
+    {
+        var setup = await CreateFlow();
+        using var scope = RootService.CreateScope();
+        var work = scope.ServiceProvider.GetRequiredService<IUnitOfWork>();
+        using var visibility = work.DbContext.DisableAllDataFilters();
+        using var actor = scope.ServiceProvider.GetRequiredService<ICurrentUser>().Change(setup.ApproverId);
+        var node = work.Query<ApprovalFlowNode>().Single(x => x.Id == setup.NodeId);
+        var flowRevision = node.ApprovalFlow.Value.Revision;
+        var originalStatus = node.NodeStatus;
+        Assert.False(originalStatus.HasFlag(ApprovalFlowNodeStatus.Viewed));
+        node.MarkAsViewed();
+        Assert.True(node.NodeStatus.HasFlag(ApprovalFlowNodeStatus.Viewed));
+
+        var nodes = work.DbContext.Collection<ApprovalFlowNode>();
+        var filter = Builders<ApprovalFlowNode>.Filter.Eq(x => x.Id, setup.NodeId);
+        work.DbContext.Session.StartTransaction();
+        var snapshot = await nodes.Find(work.DbContext.Session, filter).SingleAsync();
+        var winningRevision = Guid.NewGuid().ToString("N");
+        var winner = await nodes.UpdateOneAsync(filter & Builders<ApprovalFlowNode>.Filter.Eq(x => x.Revision, snapshot.Revision),
+            Builders<ApprovalFlowNode>.Update.Set(x => x.Revision, winningRevision));
+        Assert.Equal(1, winner.ModifiedCount);
+
+        var conflict = await Assert.ThrowsAsync<RevisionConflictException>(() => work.SaveChanges());
+        Assert.Equal(typeof(ApprovalFlowNode), conflict.EntityType);
+        Assert.Equal(node.Id, conflict.EntityId);
+        Assert.False(work.DbContext.Session.IsInTransaction);
+        var savedNode = await nodes.Find(filter).SingleAsync();
+        Assert.Equal(winningRevision, savedNode.Revision);
+        Assert.Equal(originalStatus, savedNode.NodeStatus);
+        var savedFlow = await work.DbContext.Collection<ApprovalFlow>().Find(x => x.Id == setup.FlowId).SingleAsync();
+        Assert.Equal(flowRevision, savedFlow.Revision);
+    }
+
     [Fact]
     public async Task Status_migration_preserves_archive_relationship_and_audit_fields_and_is_idempotent()
     {
@@ -259,7 +569,7 @@ public sealed class ApprovalFlowLifecycleTests(ApprovalFlowLifecycleFactory fact
 
     private sealed record Setup(string FlowId, string NodeId, string Creator, string CreatorId, string Approver, string ApproverId, string? EntityId);
 
-    private static async Task<JsonNode> Execute(HttpClient client, string query, object? variables = null,
+    private static async Task<JsonNode> Execute(HttpClient client, string query, object? variables = null, HttpStatusCode? expectedStatus = null,
         [CallerMemberName] string scenario = "")
     {
         var started = DateTimeOffset.UtcNow;
@@ -273,6 +583,7 @@ public sealed class ApprovalFlowLifecycleTests(ApprovalFlowLifecycleFactory fact
                 JsonSerializer.Serialize(new { scenario, query, variables, status = (int)response.StatusCode,
                     startedAt = started, finishedAt = DateTimeOffset.UtcNow, response = body }));
         }
+        if (expectedStatus.HasValue) Assert.Equal(expectedStatus.Value, response.StatusCode);
         return body;
     }
 }
