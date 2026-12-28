@@ -697,15 +697,16 @@ test("keeps text search distinct from zero and false in direct links and older f
   assert.equal((await run(tree, complete)).readText(file), current);
 });
 
-test("sizes generated values and uses the localized boolean column and strict list query", async () => {
+test("lets the layout size generated fields while retaining alignment, localized flags and the strict list query", async () => {
   const quantity = { ...amount, name: "Quantity", type: "int" };
   const active = { ...name, name: "Active", type: "bool" };
   const tree = await run(host(), { ...spec, fields: [name, amount, quantity, active] });
   const list = tree.readText(root + "/inventory/pages/list.page.ts");
-  assert.match(list, /width: 180, fixed: "left", index: "name" }/);
-  assert.match(list, /width: 144, index: "amount", className: "text-right" }/);
-  assert.match(list, /width: 120, index: "quantity", className: "text-right" }/);
-  assert.match(list, /width: 104, index: "active", type: "yn", className: "text-center"/);
+  assert.doesNotMatch(list, /\bwidth\s*:/);
+  assert.match(list, /fixed: "left", index: "name" }/);
+  assert.match(list, /index: "amount", className: "text-right" }/);
+  assert.match(list, /index: "quantity", className: "text-right" }/);
+  assert.match(list, /index: "active", type: "yn", className: "text-center"/);
   assert.match(list, /query: listQuery,[^\n]*errorPolicy: "none"/);
 });
 
@@ -715,44 +716,58 @@ test("keeps nullable flags blank instead of displaying a negative value", async 
   assert.match(list, /format: row => row\.active == null \? "" : row\.active \? this\.labels\.yes : this\.labels\.no/);
 });
 
-test("upgrades original boolean columns without taking ownership of customized formatting", async () => {
-  const file = root + "/inventory/pages/list.page.ts";
-  const active = { ...name, name: "Active", type: "bool" };
-  const booleanHost = () => {
-    const tree = host();
-    tree.overwrite("inventory.graphql", inventorySchema().replace("active: Boolean", "active: Boolean!"));
-    return tree;
-  };
-  const init = { ...spec, fields: [name, active] };
-  const extended = { ...spec, fields: [...init.fields, amount] };
-  for (const width of [true, false]) {
-    const tree = await run(booleanHost(), init);
-    const source = tree.readText(file).replace(', type: "yn"', "");
-    const legacy = width ? source : source.replace(/, width: \d+(?:, fixed: "left")?, index:/g, ", index:");
-    tree.overwrite(file, legacy);
-    assert.match((await run(tree, extended)).readText(file), /index: "active", type: "yn"/);
-  }
-  const custom = await run(booleanHost(), init);
-  custom.overwrite(file, custom.readText(file).replace('type: "yn"', 'format: row => String(row.active)'));
-  await assert.rejects(run(custom, extended), /Local changes.*<geex:columns>/);
-});
+const listFile = root + "/inventory/pages/list.page.ts";
+const listSpec = {
+  ...spec,
+  fields: [name, amount, { ...amount, name: "Quantity", type: "int" }, { ...amount, name: "Active", type: "bool" }],
+};
+const extendedList = { ...spec, fields: [...listSpec.fields, { ...name, name: "Sku" }] };
+const sizedColumns = `    { title: this.labels.fields.name, width: 180, fixed: "left", index: "name" },
+    { title: this.labels.fields.amount, width: 144, index: "amount", className: "text-right" },
+    { title: this.labels.fields.quantity, width: 120, index: "quantity", className: "text-right" },
+    { title: this.labels.fields.active, width: 104, index: "active", type: "yn", className: "text-center", format: row => row.active == null ? "" : row.active ? this.labels.yes : this.labels.no },`;
+const plainFlags = sizedColumns.replace(', type: "yn"', "").replace(/, format: .* },$/, " },");
 
-test("extends untouched pre-width list columns and protects a customized layout", async () => {
-  const file = root + "/inventory/pages/list.page.ts";
-  const extended = { ...spec, fields: [name, amount] };
-  const tree = await run(host());
-  const source = tree.readText(file);
-  const legacy = source.replace(', width: 180, fixed: "left"', "");
-  assert.notEqual(legacy, source);
-  tree.overwrite(file, legacy + "\n// custom action\n");
-  const updated = (await run(tree, extended)).readText(file);
-  assert.match(updated, /width: 180, fixed: "left", index: "name"/);
-  assert.match(updated, /width: 144, index: "amount"/);
-  assert.match(updated, /custom action/);
-  const custom = await run(host());
-  custom.overwrite(file, source.replace("width: 180", "width: 230"));
-  await assert.rejects(run(custom, extended), /Local changes.*<geex:columns>/);
-});
+async function hostWithColumns(columns) {
+  const tree = await run(host(), listSpec);
+  const source = tree.readText(listFile).replace(/<geex:columns>\n[\s\S]*?\n    \/\/ <\/geex:columns>/,
+    `<geex:columns>\n${columns}\n    // </geex:columns>\n    { title: "Extra", width: 230 },`);
+  assert.ok(source.includes(columns));
+  tree.overwrite(listFile, source);
+  return tree;
+}
+
+for (const [version, columns] of [
+  ["fixed widths and localized flags", sizedColumns],
+  ["fixed widths and plain flags", plainFlags],
+  ["plain flags without widths or pinning", plainFlags.replace(/, width: \d+(?:, fixed: "left")?/g, "")],
+]) {
+  test("appending list fields upgrades original columns with " + version, async () => {
+    const tree = await hostWithColumns(columns);
+    const updated = (await run(tree, extendedList)).readText(listFile);
+    const managed = updated.split("// </geex:columns>")[0];
+    assert.doesNotMatch(managed, /\bwidth\s*:/);
+    assert.match(managed, /fixed: "left", index: "name"/);
+    assert.match(managed, /index: "active", type: "yn".*format: row => row\.active == null \? ""/);
+    assert.match(managed, /fields\.sku, index: "sku"/);
+    assert.match(updated, /\{ title: "Extra", width: 230 }/);
+  });
+}
+
+for (const [change, columns] of [
+  ["custom width", sizedColumns.replace("width: 180", "width: 230")],
+  ["integer width on a decimal", sizedColumns.replace("width: 144", "width: 120")],
+  ["custom format", sizedColumns.replace(/format: .* },$/, "format: row => String(row.active) },")],
+]) {
+  test("appending list fields reports a conflict without overwriting " + change, async () => {
+    const tree = await hostWithColumns(columns);
+    const original = tree.readText(listFile);
+    const manifest = tree.readText(".geex/business/inventory.json");
+    await assert.rejects(run(tree, extendedList), /Local changes.*<geex:columns>/);
+    assert.equal(tree.readText(listFile), original);
+    assert.equal(tree.readText(".geex/business/inventory.json"), manifest);
+  });
+}
 
 test("appends to untouched field guards and preserves custom validation", async () => {
   const file = `${server}/Entities/Product.cs`;

@@ -23,10 +23,10 @@ export class BlobStorageListPage extends RoutedListComponent<Params, BlobAttachm
     filterText: { position: "queryParams", default: "" },
   };
   readonly columns = computed<STColumn<BlobAttachment>[]>(() => [
-    { title: this.I18N.BlobStorage.fileName, index: "fileName", width: 236, fixed: "left" },
-    { title: this.I18N.BlobStorage.fileSize, index: "fileSize", width: 132, type: "number" },
-    { title: this.I18N.BlobStorage.mimeType, index: "mimeType", width: 260 },
-    { title: this.I18N.BlobStorage.storageType, index: "storageType", width: 128, className: "text-center" },
+    { title: this.I18N.BlobStorage.fileName, index: "fileName", fixed: "left" },
+    { title: this.I18N.BlobStorage.fileSize, index: "fileSize", type: "number" },
+    { title: this.I18N.BlobStorage.mimeType, index: "mimeType" },
+    { title: this.I18N.BlobStorage.storageType, index: "storageType", className: "text-center" },
     { title: this.I18N.BlobStorage.createdOn, index: "createdOn", type: "date" },
     {
       title: this.I18N.BlobStorage.actions,

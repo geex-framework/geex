@@ -140,7 +140,17 @@ function upgradeReview(current, baseline, labels) {
   return current;
 }
 
-function extend(tree, file, baseline, next) {
+function legacyColumnSections(baseline, fields) {
+  // Recover the exact generated widths from the contract. An integer and a decimal have identical column markup.
+  const widths = { string: 180, decimal: 144, int: 120, bool: 104 };
+  const byKey = new Map(fields.map(field => [strings.camelize(field.name), widths[field.type]]));
+  const sized = baseline.replace(/this\.labels\.fields\.(\w+)/g, (title, key) => `${title}, width: ${byKey.get(key)}`);
+  const plain = sized.replaceAll(', type: "yn"', "")
+    .replace(/, format: row => row\.(\w+) == null \? "" : row\.\1 \? this\.labels\.yes : this\.labels\.no/g, "");
+  return [sized, plain, plain.replace(/, width: \d+(?:, fixed: "left")?, index:/g, ", index:")];
+}
+
+function extend(tree, file, baseline, next, fields) {
   check(tree.exists(file), `Missing generated source: ${file}`);
   const original = tree.readText(file);
   let current = original.replaceAll("\r\n", "\n");
@@ -178,11 +188,8 @@ function extend(tree, file, baseline, next) {
         legacy = before.replaceAll("global::Geex.BusinessException(global::Geex.GeexExceptionType.", "BusinessException(GeexExceptionType.");
       if (name === "params" && file.endsWith("/list.page.ts"))
         legacy = before.replaceAll(', type: "string"', "");
-      if (name === "columns" && file.endsWith("/list.page.ts")) {
-        const plain = before.replaceAll(', type: "yn"', "")
-          .replace(/, format: row => row\.(\w+) == null \? "" : row\.\1 \? this\.labels\.yes : this\.labels\.no/g, "");
-        legacy = current.includes(plain) ? plain : plain.replace(/, width: \d+(?:, fixed: "left")?, index:/g, ", index:");
-      }
+      if (name === "columns" && file.endsWith("/list.page.ts"))
+        legacy = legacyColumnSections(before, fields).find(section => current.includes(section)) ?? before;
       if (legacy !== before && current.split(legacy).length === 2) current = current.replace(legacy, () => before);
     }
     check(after && current.split(before).length === 2 && current.split(`<geex:${name}>`).length === 2,
@@ -255,7 +262,7 @@ exports.generate = ({ contract, schema }) => async (tree, context) => {
   const draft = tree.branch();
   if (baseline) {
     if (isDeepStrictEqual(baseline, files)) return tree;
-    for (const [file, source] of Object.entries(files)) extend(draft, file, baseline[file], source);
+    for (const [file, source] of Object.entries(files)) extend(draft, file, baseline[file], source, spec.fields);
     draft.overwrite(state, JSON.stringify(spec, null, 2) + "\n");
   } else {
     for (const file of Object.keys(files)) check(!tree.exists(file), `File already exists: ${file}`);

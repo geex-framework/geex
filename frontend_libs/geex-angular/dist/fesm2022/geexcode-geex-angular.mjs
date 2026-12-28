@@ -4937,35 +4937,9 @@ async function loadXlsx() {
 
 const centeredColumnTypes = new Set(["checkbox", "radio", "yn", "badge", "tag", "enum"]);
 const textColumnMaxWidth = 280;
-function textWidth(text) {
-    if (typeof text !== "string" || text.length === 0)
-        return 0;
-    let width = 0;
-    for (const char of text)
-        width += char.charCodeAt(0) > 0xff ? 14 : 8;
-    return width;
-}
-function actionButtonWidth(button) {
-    const label = textWidth(button.text);
-    const icon = button.icon ? 16 : 0;
-    const gap = icon && label ? 4 : 0;
-    return Math.max(48, icon + gap + label + 24);
-}
-function readPath(row, index) {
-    if (index == null)
-        return undefined;
-    const path = Array.isArray(index) ? index : String(index).split(".");
-    return path.reduce((value, key) => value?.[String(key)], row);
-}
-function cellText(column, row) {
-    const value = readPath(row, column.index);
-    if (value == null || value === "")
-        return "";
-    if (typeof value === "object")
-        return "";
-    return String(value);
-}
-function typeMinWidth(column) {
+function estimateColumnWidth(column) {
+    if (column.buttons)
+        return 144;
     if (column.type === "checkbox" || column.type === "radio")
         return 32;
     if (column.type === "date")
@@ -4976,90 +4950,60 @@ function typeMinWidth(column) {
         return 96;
     if (centeredColumnTypes.has(column.type))
         return 128;
-    if (column.index === "id")
-        return 224;
-    return 180;
-}
-function defaultColumnWidth(column, rows) {
-    if (column.type === "checkbox" || column.type === "radio")
-        return 32;
-    const header = textWidth(typeof column.title === "string" ? column.title : "") + (column.sort ? 20 : 0) + 24;
-    // Only ST knows which columns and buttons survive its ACL and visibility checks.
-    if (column.buttons)
-        return Math.max(header, 104, column.buttons.reduce((sum, button) => sum + actionButtonWidth(button), 16));
-    if (!rows.length || column.format || column.iif || column.acl || column.type === "date")
-        return Math.max(header, typeMinWidth(column));
-    let content = 0;
-    for (const row of rows)
-        content = Math.max(content, textWidth(cellText(column, row)) + 24);
-    const raw = Math.max(header, content, column.index === "id" ? typeMinWidth(column) : 72);
-    if (column.render || column.cell || column.type)
-        return raw;
-    return Math.min(raw, Math.max(textColumnMaxWidth, header));
-}
-function px(value) {
-    const parsed = parseFloat(value);
-    return Number.isFinite(parsed) ? parsed : 0;
-}
-function horizontalInset(element) {
-    const style = getComputedStyle(element);
-    return px(style.paddingLeft) + px(style.paddingRight) + px(style.borderLeftWidth) + px(style.borderRightWidth);
-}
-function maxContentWidth(source, cell) {
-    const clone = source.cloneNode(true);
-    const style = getComputedStyle(source);
-    clone.style.cssText = "position:absolute;left:-10000px;top:0;visibility:hidden;display:inline-block;width:max-content;max-width:none;white-space:nowrap;border:0;";
-    // A table with tabular numerals can have an empty computed font shorthand.
-    Object.assign(clone.style, {
-        fontFamily: style.fontFamily, fontSize: style.fontSize, fontWeight: style.fontWeight, fontStyle: style.fontStyle,
-        fontVariant: style.fontVariant, fontFeatureSettings: style.fontFeatureSettings, letterSpacing: style.letterSpacing,
-        padding: source === cell ? "0" : style.padding, boxSizing: style.boxSizing,
-    });
-    source.ownerDocument.body.appendChild(clone);
-    const width = clone.getBoundingClientRect().width;
-    clone.remove();
-    return width + horizontalInset(cell);
-}
-function renderedColumnWidth(header, cells, column) {
-    const headerNode = header.querySelector(".ant-table-column-sorters")
-        ?? header.querySelector(".ant-table-column-title")
-        ?? header;
-    const headerWidth = maxContentWidth(headerNode, header);
-    let width = headerWidth;
-    for (const cell of cells) {
-        const inner = cell.querySelector("st-td") ?? cell;
-        width = Math.max(width, maxContentWidth(inner, cell));
-    }
-    width = Math.ceil(width);
-    if (!column.buttons && !column.render && !column.cell && !column.type) {
-        width = Math.min(width, Math.max(textColumnMaxWidth, Math.ceil(headerWidth)));
-    }
-    return Math.max(width, 1);
+    return column.index === "id" ? 224 : 180;
 }
 function measureRenderedColumnWidths(host, columns, visible) {
-    const headerCells = Array.from(host.querySelectorAll(".ant-table-thead tr:first-child > th"));
-    if (!headerCells.length || headerCells.length !== visible.length || columns.some(column => column.children))
+    const table = host.querySelector(".geex-list-panel st");
+    if (!table || !visible.length || columns.some(column => column.children))
         return;
-    const rows = Array.from(host.querySelectorAll(".ant-table-tbody > tr.ant-table-row"));
+    const headers = table.querySelectorAll(".ant-table-thead > tr:first-child > th:not(.ant-table-cell-scrollbar)");
+    if (headers.length !== visible.length)
+        return;
     const widths = new Map();
+    const automatic = [];
     for (const [index, { geexSourceIndex }] of visible.entries()) {
         if (geexSourceIndex == null || !columns[geexSourceIndex])
             return;
-        const column = columns[geexSourceIndex];
-        let width;
-        if (column.width == null) {
-            const cells = rows.map(row => row.children[index]).filter((cell) => cell instanceof HTMLElement);
-            width = renderedColumnWidth(headerCells[index], cells, column);
-            if (!rows.length && !column.buttons)
-                width = Math.max(width, typeMinWidth(column));
-        }
-        widths.set(geexSourceIndex, width);
+        widths.set(geexSourceIndex, undefined);
+        if (columns[geexSourceIndex].width == null)
+            automatic.push(index);
     }
-    return widths;
+    if (!automatic.length)
+        return widths;
+    const rows = Array.from(table.querySelectorAll(".ant-table-tbody > tr.ant-table-row"));
+    // Size all cells in their original CSS context in one layout pass, including projected content.
+    table.classList.add("geex-measure-columns");
+    try {
+        for (const index of automatic) {
+            const source = visible[index].geexSourceIndex;
+            const column = columns[source];
+            const header = Math.ceil(headers[index].getBoundingClientRect().width);
+            if (!header)
+                return; // A cached tab may be hidden until its next resize.
+            let width = header;
+            for (const row of rows) {
+                const cell = row.children[index];
+                if (cell)
+                    width = Math.max(width, Math.ceil(cell.getBoundingClientRect().width));
+            }
+            if (!rows.length && !column.buttons)
+                width = Math.max(width, estimateColumnWidth(column));
+            if (!column.buttons && !column.type && !column.render && !column.cell) {
+                width = Math.min(width, Math.max(header, textColumnMaxWidth));
+            }
+            widths.set(source, width);
+        }
+        return widths;
+    }
+    finally {
+        table.classList.remove("geex-measure-columns");
+    }
 }
+
 class ListPageLayoutComponent extends GeexPageLayout {
     I18N = inject(GEEX_I18N);
     host = inject((ElementRef));
+    measurementRequest = signal(0, ...(ngDevMode ? [{ debugName: "measurementRequest" }] : []));
     measured = signal(undefined, ...(ngDevMode ? [{ debugName: "measured" }] : []));
     loading = input(false, ...(ngDevMode ? [{ debugName: "loading" }] : []));
     total = input(0, ...(ngDevMode ? [{ debugName: "total" }] : []));
@@ -5090,12 +5034,10 @@ class ListPageLayoutComponent extends GeexPageLayout {
     }, ...(ngDevMode ? [{ debugName: "renderedWidths" }] : []));
     tableColumns = computed(() => {
         const selectable = this.selectableColumns();
-        const rows = this.data();
-        const measured = this.renderedWidths();
         return selectable.map((column, index) => {
             const result = { ...column, geexSourceIndex: index };
             if (!result.children)
-                result.width ??= measured?.get(index) ?? defaultColumnWidth(column, rows);
+                result.width ??= this.renderedWidths()?.get(index) ?? estimateColumnWidth(column);
             // Delon computes sticky offsets from a contiguous run of fixed columns.
             if (index === 0 && column.type === "checkbox" && selectable[1]?.fixed === "left")
                 result.fixed ??= "left";
@@ -5139,8 +5081,11 @@ class ListPageLayoutComponent extends GeexPageLayout {
         if (event.type === "checkbox") {
             this.selection().checkEvent(page, event);
         }
-        if (event.type === "loaded")
+        if (event.type === "loaded") {
             this.selection().show(page);
+            // Front pagination can replace the visible rows without changing the input array.
+            this.measurementRequest.update(n => n + 1);
+        }
         this.tableChange.emit(event);
     }
     async selectAll() {
@@ -5181,25 +5126,41 @@ class ListPageLayoutComponent extends GeexPageLayout {
     }
     constructor() {
         super();
-        afterRenderEffect(() => {
-            this.columns();
-            this.data();
-            this.loading();
-            this.applyRenderedWidths();
+        afterRenderEffect(onCleanup => {
+            const host = this.host.nativeElement;
+            const sizes = new Map();
+            const observer = new ResizeObserver(entries => {
+                let changed = false;
+                for (const { target, contentRect: { width } } of entries) {
+                    if (sizes.has(target) && sizes.get(target) !== width)
+                        changed = true;
+                    sizes.set(target, width);
+                }
+                if (changed)
+                    this.measurementRequest.update(n => n + 1);
+            });
+            observer.observe(host);
+            observer.observe(host.ownerDocument.documentElement);
+            onCleanup(() => observer.disconnect());
         });
-    }
-    applyRenderedWidths() {
-        const host = this.host.nativeElement;
-        if (!host?.querySelector || this.loading())
-            return;
-        const columns = this.selectableColumns();
-        const widths = measureRenderedColumnWidths(host, columns, this.table()?._columns ?? []);
-        if (!widths)
-            return;
-        const previous = this.renderedWidths();
-        if (previous?.size === widths.size && [...widths].every(([i, width]) => previous.has(i) && previous.get(i) === width))
-            return;
-        this.measured.set({ columns, widths });
+        afterRenderEffect(() => {
+            this.measurementRequest();
+            if (this.loading())
+                return;
+            const columns = this.selectableColumns();
+            const table = this.table();
+            if (!table)
+                return;
+            const widths = measureRenderedColumnWidths(this.host.nativeElement, columns, table._columns);
+            if (!widths)
+                return;
+            this.measured.update(previous => {
+                if (previous?.columns === columns && previous.widths.size === widths.size &&
+                    [...widths].every(([i, width]) => previous.widths.has(i) && previous.widths.get(i) === width))
+                    return previous;
+                return { columns, widths };
+            });
+        });
     }
     static ɵfac = i0.ɵɵngDeclareFactory({ minVersion: "12.0.0", version: "20.3.0", ngImport: i0, type: ListPageLayoutComponent, deps: [], target: i0.ɵɵFactoryTarget.Component });
     static ɵcmp = i0.ɵɵngDeclareComponent({ minVersion: "17.2.0", version: "20.3.0", type: ListPageLayoutComponent, isStandalone: true, selector: "list-page-layout", inputs: { loading: { classPropertyName: "loading", publicName: "loading", isSignal: true, isRequired: false, transformFunction: null }, total: { classPropertyName: "total", publicName: "total", isSignal: true, isRequired: false, transformFunction: null }, data: { classPropertyName: "data", publicName: "data", isSignal: true, isRequired: false, transformFunction: null }, columns: { classPropertyName: "columns", publicName: "columns", isSignal: true, isRequired: false, transformFunction: null }, pi: { classPropertyName: "pi", publicName: "pi", isSignal: true, isRequired: false, transformFunction: null }, ps: { classPropertyName: "ps", publicName: "ps", isSignal: true, isRequired: false, transformFunction: null }, selection: { classPropertyName: "selection", publicName: "selection", isSignal: true, isRequired: false, transformFunction: null }, multiSort: { classPropertyName: "multiSort", publicName: "multiSort", isSignal: true, isRequired: false, transformFunction: null }, page: { classPropertyName: "page", publicName: "page", isSignal: true, isRequired: false, transformFunction: null }, scroll: { classPropertyName: "scroll", publicName: "scroll", isSignal: true, isRequired: false, transformFunction: null } }, outputs: { tableChange: "tableChange", refresh: "refresh" }, queries: [{ propertyName: "projected", first: true, predicate: STComponent, descendants: true, isSignal: true }], viewQueries: [{ propertyName: "builtIn", first: true, predicate: STComponent, descendants: true, isSignal: true }], usesInheritance: true, ngImport: i0, template: `
@@ -5260,7 +5221,7 @@ class ListPageLayoutComponent extends GeexPageLayout {
       </nz-card>
       <ng-content select="[listExtra]" />
     </section>
-  `, isInline: true, styles: ["list-page-layout{display:block;min-width:0;--geex-card-inset: 12px}list-page-layout th.text-center .ant-table-column-sorters{display:grid;grid-template-columns:1fr auto 1fr}list-page-layout th.text-center .ant-table-column-title{grid-column:2}list-page-layout th.text-center .ant-table-column-sorter{justify-self:end}list-page-layout .geex-list-panel.ant-card>.ant-card-body{padding:9px var(--geex-card-inset) 6px;container-type:inline-size}list-page-layout .ant-table-tbody>tr>td.text-truncate st-td>span[title]>br{display:none}list-page-layout .ant-table-pagination>ul{display:flex;flex-wrap:wrap;align-items:center;justify-content:inherit;max-width:100%;row-gap:4px}@container (width < 420px){list-page-layout .ant-table-pagination .ant-pagination-total-text{flex-basis:100%;margin-inline-end:0;text-align:end}}@container (width < 900px){list-page-layout .ant-table-cell-fix-right{position:relative!important;inset:auto!important;z-index:auto}list-page-layout .ant-table-cell-fix-right-first:after{display:none}}@container (width < 680px){list-page-layout .ant-table-cell-fix-left{position:relative!important;inset:auto!important;z-index:auto}list-page-layout .ant-table-cell-fix-left-last:after{display:none}}list-page-layout .toolbar{display:block;margin-bottom:8px}list-page-layout .toolbar .ant-alert{padding:3px 9px;min-height:32px}list-page-layout .toolbar .selection-group,list-page-layout .toolbar .selection,list-page-layout .toolbar .table-actions,list-page-layout .toolbar .selected-actions{display:flex;align-items:center;gap:4px 6px;flex-wrap:wrap}list-page-layout .toolbar .selection{white-space:nowrap;column-gap:8px;font-variant-numeric:tabular-nums}list-page-layout .toolbar .selection button{padding-inline:3px}list-page-layout .toolbar .selected-actions:empty{display:none}list-page-layout .toolbar .selected-actions[inert]>:not(:disabled){opacity:.5}list-page-layout .toolbar .ant-alert-action{margin-inline-start:auto}@media(max-width:767px){list-page-layout st.st__width-strict .ant-table-content>table{table-layout:fixed!important}list-page-layout .toolbar .ant-alert{flex-wrap:wrap;gap:4px}list-page-layout .toolbar .ant-alert-content{flex:1 1 min-content}}\n"], dependencies: [{ kind: "component", type: GeexPageHeaderComponent, selector: "geex-page-header", inputs: ["title", "parentUrl", "recordName", "recordUrl", "tags", "action", "info", "tab", "showBack", "backDisabled", "backText"], outputs: ["back"] }, { kind: "ngmodule", type: STModule }, { kind: "component", type: i1$3.STComponent, selector: "st", inputs: ["req", "res", "page", "data", "delay", "columns", "contextmenu", "ps", "pi", "total", "loading", "loadingDelay", "loadingIndicator", "bordered", "size", "scroll", "drag", "singleSort", "multiSort", "rowClassName", "clickRowClassName", "widthMode", "widthConfig", "resizable", "header", "showHeader", "footer", "bodyHeader", "body", "expandRowByClick", "expandAccordion", "expand", "expandIcon", "noResult", "responsive", "responsiveHideHeaderFooter", "virtualScroll", "virtualItemSize", "virtualMaxBufferPx", "virtualMinBufferPx", "customRequest", "virtualForTrackBy", "trackBy"], outputs: ["error", "change"], exportAs: ["st"] }, { kind: "ngmodule", type: NzAlertModule }, { kind: "component", type: i2$2.NzAlertComponent, selector: "nz-alert", inputs: ["nzAction", "nzCloseText", "nzIconType", "nzMessage", "nzDescription", "nzType", "nzCloseable", "nzShowIcon", "nzBanner", "nzNoAnimation", "nzIcon"], outputs: ["nzOnClose"], exportAs: ["nzAlert"] }, { kind: "ngmodule", type: NzCardModule }, { kind: "component", type: i5.NzCardComponent, selector: "nz-card", inputs: ["nzBordered", "nzLoading", "nzHoverable", "nzBodyStyle", "nzCover", "nzActions", "nzType", "nzSize", "nzTitle", "nzExtra"], exportAs: ["nzCard"] }, { kind: "ngmodule", type: NzButtonModule }, { kind: "component", type: i1$1.NzButtonComponent, selector: "button[nz-button], a[nz-button]", inputs: ["nzBlock", "nzGhost", "nzSearch", "nzLoading", "nzDanger", "disabled", "tabIndex", "nzType", "nzShape", "nzSize"], exportAs: ["nzButton"] }, { kind: "directive", type: i2$1.ɵNzTransitionPatchDirective, selector: "[nz-button], [nz-icon], nz-icon, [nz-menu-item], [nz-submenu], nz-select-top-control, nz-select-placeholder, nz-input-group", inputs: ["hidden"] }, { kind: "ngmodule", type: NzIconModule }, { kind: "directive", type: i6.NzIconDirective, selector: "nz-icon,[nz-icon]", inputs: ["nzSpin", "nzRotate", "nzType", "nzTheme", "nzTwotoneColor", "nzIconfont"], exportAs: ["nzIcon"] }, { kind: "ngmodule", type: NzToolTipModule }, { kind: "directive", type: i8.NzTooltipDirective, selector: "[nz-tooltip]", inputs: ["nzTooltipTitle", "nzTooltipTitleContext", "nz-tooltip", "nzTooltipTrigger", "nzTooltipPlacement", "nzTooltipOrigin", "nzTooltipVisible", "nzTooltipMouseEnterDelay", "nzTooltipMouseLeaveDelay", "nzTooltipOverlayClassName", "nzTooltipOverlayStyle", "nzTooltipArrowPointAtCenter", "cdkConnectedOverlayPush", "nzTooltipColor"], outputs: ["nzTooltipVisibleChange"], exportAs: ["nzTooltip"] }], encapsulation: i0.ViewEncapsulation.None });
+  `, isInline: true, styles: ["list-page-layout{display:block;min-width:0;--geex-card-inset: 12px}list-page-layout st.geex-measure-columns :is(.ant-table-thead>tr,.ant-table-tbody>tr.ant-table-row){display:flex}list-page-layout st.geex-measure-columns :is(.ant-table-thead>tr,.ant-table-tbody>tr.ant-table-row)>:is(th,td){flex:none;width:max-content!important;min-width:max-content;max-width:none;white-space:nowrap}list-page-layout .ant-table-thead th.ant-table-column-has-sorters{transition-property:background-color}list-page-layout th.text-center .ant-table-column-sorters{display:grid;grid-template-columns:1fr auto 1fr}list-page-layout th.text-center .ant-table-column-title{grid-column:2}list-page-layout th.text-center .ant-table-column-sorter{justify-self:end}list-page-layout .geex-list-panel.ant-card>.ant-card-body{padding:9px var(--geex-card-inset) 6px;container-type:inline-size}list-page-layout .ant-table-tbody>tr>td.text-truncate st-td>span[title]>br{display:none}list-page-layout .ant-table-pagination>ul{display:flex;flex-wrap:wrap;align-items:center;justify-content:inherit;max-width:100%;row-gap:4px}@container (width < 420px){list-page-layout .ant-table-pagination .ant-pagination-total-text{flex-basis:100%;margin-inline-end:0;text-align:end}}@container (width < 900px){list-page-layout .ant-table-cell-fix-right{position:relative!important;inset:auto!important;z-index:auto}list-page-layout .ant-table-cell-fix-right-first:after{display:none}}@container (width < 680px){list-page-layout .ant-table-cell-fix-left{position:relative!important;inset:auto!important;z-index:auto}list-page-layout .ant-table-cell-fix-left-last:after{display:none}}list-page-layout .toolbar{display:block;margin-bottom:8px}list-page-layout .toolbar .ant-alert{padding:3px 9px;min-height:32px}list-page-layout .toolbar .selection-group,list-page-layout .toolbar .selection,list-page-layout .toolbar .table-actions,list-page-layout .toolbar .selected-actions{display:flex;align-items:center;gap:4px 6px;flex-wrap:wrap}list-page-layout .toolbar .selection{white-space:nowrap;column-gap:8px;font-variant-numeric:tabular-nums}list-page-layout .toolbar .selection button{padding-inline:3px}list-page-layout .toolbar .selected-actions:empty{display:none}list-page-layout .toolbar .selected-actions[inert]>:not(:disabled){opacity:.5}list-page-layout .toolbar .ant-alert-action{margin-inline-start:auto}@media(max-width:767px){list-page-layout st.st__width-strict .ant-table-content>table{table-layout:fixed!important}list-page-layout .toolbar .ant-alert{flex-wrap:wrap;gap:4px}list-page-layout .toolbar .ant-alert-content{flex:1 1 min-content}}\n"], dependencies: [{ kind: "component", type: GeexPageHeaderComponent, selector: "geex-page-header", inputs: ["title", "parentUrl", "recordName", "recordUrl", "tags", "action", "info", "tab", "showBack", "backDisabled", "backText"], outputs: ["back"] }, { kind: "ngmodule", type: STModule }, { kind: "component", type: i1$3.STComponent, selector: "st", inputs: ["req", "res", "page", "data", "delay", "columns", "contextmenu", "ps", "pi", "total", "loading", "loadingDelay", "loadingIndicator", "bordered", "size", "scroll", "drag", "singleSort", "multiSort", "rowClassName", "clickRowClassName", "widthMode", "widthConfig", "resizable", "header", "showHeader", "footer", "bodyHeader", "body", "expandRowByClick", "expandAccordion", "expand", "expandIcon", "noResult", "responsive", "responsiveHideHeaderFooter", "virtualScroll", "virtualItemSize", "virtualMaxBufferPx", "virtualMinBufferPx", "customRequest", "virtualForTrackBy", "trackBy"], outputs: ["error", "change"], exportAs: ["st"] }, { kind: "ngmodule", type: NzAlertModule }, { kind: "component", type: i2$2.NzAlertComponent, selector: "nz-alert", inputs: ["nzAction", "nzCloseText", "nzIconType", "nzMessage", "nzDescription", "nzType", "nzCloseable", "nzShowIcon", "nzBanner", "nzNoAnimation", "nzIcon"], outputs: ["nzOnClose"], exportAs: ["nzAlert"] }, { kind: "ngmodule", type: NzCardModule }, { kind: "component", type: i5.NzCardComponent, selector: "nz-card", inputs: ["nzBordered", "nzLoading", "nzHoverable", "nzBodyStyle", "nzCover", "nzActions", "nzType", "nzSize", "nzTitle", "nzExtra"], exportAs: ["nzCard"] }, { kind: "ngmodule", type: NzButtonModule }, { kind: "component", type: i1$1.NzButtonComponent, selector: "button[nz-button], a[nz-button]", inputs: ["nzBlock", "nzGhost", "nzSearch", "nzLoading", "nzDanger", "disabled", "tabIndex", "nzType", "nzShape", "nzSize"], exportAs: ["nzButton"] }, { kind: "directive", type: i2$1.ɵNzTransitionPatchDirective, selector: "[nz-button], [nz-icon], nz-icon, [nz-menu-item], [nz-submenu], nz-select-top-control, nz-select-placeholder, nz-input-group", inputs: ["hidden"] }, { kind: "ngmodule", type: NzIconModule }, { kind: "directive", type: i6.NzIconDirective, selector: "nz-icon,[nz-icon]", inputs: ["nzSpin", "nzRotate", "nzType", "nzTheme", "nzTwotoneColor", "nzIconfont"], exportAs: ["nzIcon"] }, { kind: "ngmodule", type: NzToolTipModule }, { kind: "directive", type: i8.NzTooltipDirective, selector: "[nz-tooltip]", inputs: ["nzTooltipTitle", "nzTooltipTitleContext", "nz-tooltip", "nzTooltipTrigger", "nzTooltipPlacement", "nzTooltipOrigin", "nzTooltipVisible", "nzTooltipMouseEnterDelay", "nzTooltipMouseLeaveDelay", "nzTooltipOverlayClassName", "nzTooltipOverlayStyle", "nzTooltipArrowPointAtCenter", "cdkConnectedOverlayPush", "nzTooltipColor"], outputs: ["nzTooltipVisibleChange"], exportAs: ["nzTooltip"] }], encapsulation: i0.ViewEncapsulation.None });
 }
 i0.ɵɵngDeclareClassMetadata({ minVersion: "12.0.0", version: "20.3.0", ngImport: i0, type: ListPageLayoutComponent, decorators: [{
             type: Component,
@@ -5322,7 +5283,7 @@ i0.ɵɵngDeclareClassMetadata({ minVersion: "12.0.0", version: "20.3.0", ngImpor
       </nz-card>
       <ng-content select="[listExtra]" />
     </section>
-  `, styles: ["list-page-layout{display:block;min-width:0;--geex-card-inset: 12px}list-page-layout th.text-center .ant-table-column-sorters{display:grid;grid-template-columns:1fr auto 1fr}list-page-layout th.text-center .ant-table-column-title{grid-column:2}list-page-layout th.text-center .ant-table-column-sorter{justify-self:end}list-page-layout .geex-list-panel.ant-card>.ant-card-body{padding:9px var(--geex-card-inset) 6px;container-type:inline-size}list-page-layout .ant-table-tbody>tr>td.text-truncate st-td>span[title]>br{display:none}list-page-layout .ant-table-pagination>ul{display:flex;flex-wrap:wrap;align-items:center;justify-content:inherit;max-width:100%;row-gap:4px}@container (width < 420px){list-page-layout .ant-table-pagination .ant-pagination-total-text{flex-basis:100%;margin-inline-end:0;text-align:end}}@container (width < 900px){list-page-layout .ant-table-cell-fix-right{position:relative!important;inset:auto!important;z-index:auto}list-page-layout .ant-table-cell-fix-right-first:after{display:none}}@container (width < 680px){list-page-layout .ant-table-cell-fix-left{position:relative!important;inset:auto!important;z-index:auto}list-page-layout .ant-table-cell-fix-left-last:after{display:none}}list-page-layout .toolbar{display:block;margin-bottom:8px}list-page-layout .toolbar .ant-alert{padding:3px 9px;min-height:32px}list-page-layout .toolbar .selection-group,list-page-layout .toolbar .selection,list-page-layout .toolbar .table-actions,list-page-layout .toolbar .selected-actions{display:flex;align-items:center;gap:4px 6px;flex-wrap:wrap}list-page-layout .toolbar .selection{white-space:nowrap;column-gap:8px;font-variant-numeric:tabular-nums}list-page-layout .toolbar .selection button{padding-inline:3px}list-page-layout .toolbar .selected-actions:empty{display:none}list-page-layout .toolbar .selected-actions[inert]>:not(:disabled){opacity:.5}list-page-layout .toolbar .ant-alert-action{margin-inline-start:auto}@media(max-width:767px){list-page-layout st.st__width-strict .ant-table-content>table{table-layout:fixed!important}list-page-layout .toolbar .ant-alert{flex-wrap:wrap;gap:4px}list-page-layout .toolbar .ant-alert-content{flex:1 1 min-content}}\n"] }]
+  `, styles: ["list-page-layout{display:block;min-width:0;--geex-card-inset: 12px}list-page-layout st.geex-measure-columns :is(.ant-table-thead>tr,.ant-table-tbody>tr.ant-table-row){display:flex}list-page-layout st.geex-measure-columns :is(.ant-table-thead>tr,.ant-table-tbody>tr.ant-table-row)>:is(th,td){flex:none;width:max-content!important;min-width:max-content;max-width:none;white-space:nowrap}list-page-layout .ant-table-thead th.ant-table-column-has-sorters{transition-property:background-color}list-page-layout th.text-center .ant-table-column-sorters{display:grid;grid-template-columns:1fr auto 1fr}list-page-layout th.text-center .ant-table-column-title{grid-column:2}list-page-layout th.text-center .ant-table-column-sorter{justify-self:end}list-page-layout .geex-list-panel.ant-card>.ant-card-body{padding:9px var(--geex-card-inset) 6px;container-type:inline-size}list-page-layout .ant-table-tbody>tr>td.text-truncate st-td>span[title]>br{display:none}list-page-layout .ant-table-pagination>ul{display:flex;flex-wrap:wrap;align-items:center;justify-content:inherit;max-width:100%;row-gap:4px}@container (width < 420px){list-page-layout .ant-table-pagination .ant-pagination-total-text{flex-basis:100%;margin-inline-end:0;text-align:end}}@container (width < 900px){list-page-layout .ant-table-cell-fix-right{position:relative!important;inset:auto!important;z-index:auto}list-page-layout .ant-table-cell-fix-right-first:after{display:none}}@container (width < 680px){list-page-layout .ant-table-cell-fix-left{position:relative!important;inset:auto!important;z-index:auto}list-page-layout .ant-table-cell-fix-left-last:after{display:none}}list-page-layout .toolbar{display:block;margin-bottom:8px}list-page-layout .toolbar .ant-alert{padding:3px 9px;min-height:32px}list-page-layout .toolbar .selection-group,list-page-layout .toolbar .selection,list-page-layout .toolbar .table-actions,list-page-layout .toolbar .selected-actions{display:flex;align-items:center;gap:4px 6px;flex-wrap:wrap}list-page-layout .toolbar .selection{white-space:nowrap;column-gap:8px;font-variant-numeric:tabular-nums}list-page-layout .toolbar .selection button{padding-inline:3px}list-page-layout .toolbar .selected-actions:empty{display:none}list-page-layout .toolbar .selected-actions[inert]>:not(:disabled){opacity:.5}list-page-layout .toolbar .ant-alert-action{margin-inline-start:auto}@media(max-width:767px){list-page-layout st.st__width-strict .ant-table-content>table{table-layout:fixed!important}list-page-layout .toolbar .ant-alert{flex-wrap:wrap;gap:4px}list-page-layout .toolbar .ant-alert-content{flex:1 1 min-content}}\n"] }]
         }], ctorParameters: () => [] });
 
 class EditLoadErrorComponent {

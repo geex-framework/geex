@@ -26,16 +26,7 @@ export class SettingListComponent extends RoutedListComponent<SettingListParams,
   protected override readonly changeTypes = ["Setting"];
   override readonly columns = computed<STColumn<SettingBrief>[]>(() => [
     {
-      title: "",
-      width: 30,
-      type: "checkbox",
-      index: "checked",
-      fixed: "left",
-      className: ["text-center"],
-    },
-    {
       title: this.I18N.Settings.columnName,
-      width: 264,
       fixed: "left",
       index: "name",
       format: item => {

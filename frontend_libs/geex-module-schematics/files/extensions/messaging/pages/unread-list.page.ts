@@ -31,17 +31,9 @@ export class MessagingUnreadListPage implements OnInit {
   readonly selectedIds = computed(() => this.selection.rows().map(row => row.id));
   private readonly syncSelection = effect(() => this.selection.reconcile(this.data()));
   readonly columns = computed<STColumn<ReceivedMessage>[]>(() => [
-    {
-      title: "",
-      width: 30,
-      type: "checkbox",
-      index: "checked",
-      fixed: "left",
-      className: ["text-center"],
-    },
-    { title: this.I18N.Messaging.columnText, index: "title", width: 300, fixed: "left" },
-    { title: this.I18N.Messaging.columnType, index: "messageType", width: 148, className: "text-center" },
-    { title: this.I18N.Messaging.columnSeverity, index: "severity", width: 108, className: "text-center" },
+    { title: this.I18N.Messaging.columnText, index: "title", fixed: "left" },
+    { title: this.I18N.Messaging.columnType, index: "messageType", className: "text-center" },
+    { title: this.I18N.Messaging.columnSeverity, index: "severity", className: "text-center" },
     { title: this.I18N.Messaging.columnCreatedOn, index: "createdOn", type: "date" },
     {
       title: this.I18N.Messaging.columnActions,

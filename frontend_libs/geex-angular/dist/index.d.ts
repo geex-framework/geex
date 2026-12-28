@@ -1426,6 +1426,7 @@ declare class GeexPageHeaderComponent {
 declare class ListPageLayoutComponent extends GeexPageLayout {
     protected readonly I18N: GeexI18n;
     private readonly host;
+    private readonly measurementRequest;
     private readonly measured;
     loading: _angular_core.InputSignal<boolean>;
     total: _angular_core.InputSignal<number>;
@@ -1469,7 +1470,6 @@ declare class ListPageLayoutComponent extends GeexPageLayout {
     get selectionMessageText(): string;
     get refreshLabel(): string;
     constructor();
-    private applyRenderedWidths;
     static ɵfac: _angular_core.ɵɵFactoryDeclaration<ListPageLayoutComponent, never>;
     static ɵcmp: _angular_core.ɵɵComponentDeclaration<ListPageLayoutComponent, "list-page-layout", never, { "loading": { "alias": "loading"; "required": false; "isSignal": true; }; "total": { "alias": "total"; "required": false; "isSignal": true; }; "data": { "alias": "data"; "required": false; "isSignal": true; }; "columns": { "alias": "columns"; "required": false; "isSignal": true; }; "pi": { "alias": "pi"; "required": false; "isSignal": true; }; "ps": { "alias": "ps"; "required": false; "isSignal": true; }; "selection": { "alias": "selection"; "required": false; "isSignal": true; }; "multiSort": { "alias": "multiSort"; "required": false; "isSignal": true; }; "page": { "alias": "page"; "required": false; "isSignal": true; }; "scroll": { "alias": "scroll"; "required": false; "isSignal": true; }; }, { "tableChange": "tableChange"; "refresh": "refresh"; }, ["projected"], ["[filters]", "[listNotice]", "[tableSummary]", "[selectedActions]", "[tableActions]", "st,nz-table", "[listExtra]"], true, never>;
 }

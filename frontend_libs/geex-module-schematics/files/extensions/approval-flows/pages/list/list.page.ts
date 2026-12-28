@@ -41,11 +41,11 @@ export class ApprovalFlowTemplateListPage extends RoutedListComponent<TemplateLi
   };
 
   override readonly columns = computed<STColumn<ApprovalFlowTemplateDetail>[]>(() => [
-    { title: this.I18N.ApprovalFlows.name, index: "name", width: 224, fixed: "left" },
-    { title: this.I18N.ApprovalFlows.description, index: "description", width: 264 },
-    { title: this.I18N.ApprovalFlows.tags.label, width: 156, format: item => item.tags.join(" / ") },
-    { title: this.I18N.ApprovalFlows.orgCode, index: "orgCode", width: 152 },
-    { title: this.I18N.ApprovalFlows.nodes, index: "nodes.length", width: 100, type: "number" },
+    { title: this.I18N.ApprovalFlows.name, index: "name", fixed: "left" },
+    { title: this.I18N.ApprovalFlows.description, index: "description" },
+    { title: this.I18N.ApprovalFlows.tags.label, format: item => item.tags.join(" / ") },
+    { title: this.I18N.ApprovalFlows.orgCode, index: "orgCode" },
+    { title: this.I18N.ApprovalFlows.nodes, index: "nodes.length", type: "number" },
     { title: this.I18N.ApprovalFlows.createdOn, index: "createdOn", type: "date" },
     {
       title: this.I18N.ApprovalFlows.actions,

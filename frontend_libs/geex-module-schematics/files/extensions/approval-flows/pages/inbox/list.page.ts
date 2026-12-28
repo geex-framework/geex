@@ -56,14 +56,13 @@ export class InboxListPage extends RoutedListComponent<Params, ApprovalFlowBrief
     const description = this.descriptionTpl();
     if (!name || !progress || !description) return [];
     return [
-      { title: "", type: "checkbox", width: 32, index: "checked", fixed: "left" },
       { title: this.I18N.ApprovalFlows.name, index: "name", width: 232, fixed: "left", render: name },
       { title: this.I18N.ApprovalFlows.description, index: "description", width: 240, render: description },
-      { title: this.I18N.ApprovalFlows.tags.label, width: 144, format: item => item.tags.join(" / ") },
-      { title: this.I18N.ApprovalFlows.orgCode, index: "orgCode", width: 148 },
+      { title: this.I18N.ApprovalFlows.tags.label, format: item => item.tags.join(" / ") },
+      { title: this.I18N.ApprovalFlows.orgCode, index: "orgCode" },
       {
         title: this.I18N.ApprovalFlows.inboxStatus,
-        index: "status", width: 104,
+        index: "status",
         className: "text-center",
         format: item => this.statusLabel(item.status),
       },
@@ -75,7 +74,7 @@ export class InboxListPage extends RoutedListComponent<Params, ApprovalFlowBrief
         width: 132,
       },
       {
-        title: this.I18N.ApprovalFlows.archiveStatus, width: 104, className: "text-center",
+        title: this.I18N.ApprovalFlows.archiveStatus, className: "text-center",
         format: item => item.archivedAt ? this.I18N.ApprovalFlows.archived : this.I18N.ApprovalFlows.notArchived,
       },
       { title: this.I18N.ApprovalFlows.createdOn, index: "createdOn", type: "date" },

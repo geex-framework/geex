@@ -100,28 +100,19 @@ export class UserListPage extends RoutedListComponent<UserListParams, UserList> 
   }
   override columns? = computed<STColumn<UserList>[]>(() => [
     {
-      title: "",
-      width: 30,
-      type: "checkbox",
-      index: "checked",
-      fixed: "left",
-      className: ["text-center"],
-    },
-    {
       title: this.I18N.Identity.user.columnId,
       index: "id", fixed: "left",
       sort: { key: "id", default: this.sortDirection("id") },
     },
     {
       title: this.I18N.Identity.user.columnUsername,
-      index: "username", width: 160,
+      index: "username",
     },
     {
       title: this.I18N.Identity.user.columnNickname,
-      index: "nickname", width: 176,
+      index: "nickname",
     },
     {
-      width: 88,
       title: this.I18N.Identity.user.columnIsEnable,
       index: "isEnable",
       type: "widget",
@@ -130,7 +121,6 @@ export class UserListPage extends RoutedListComponent<UserListParams, UserList> 
       className: "text-center",
     },
     {
-      width: 120,
       title: this.I18N.Identity.user.deactivationDate,
       index: "deactivationDate",
       className: "text-center",
@@ -138,16 +128,16 @@ export class UserListPage extends RoutedListComponent<UserListParams, UserList> 
     },
     {
       title: this.I18N.Identity.user.columnEmail,
-      index: "email", width: 216,
+      index: "email",
     },
     {
       title: this.I18N.Identity.user.columnPhone,
-      index: "phoneNumber", width: 128,
+      index: "phoneNumber",
       className: "text-center",
     },
     {
       title: this.I18N.Identity.user.columnRoles,
-      index: "roleNames", width: 176,
+      index: "roleNames",
     },
     {
       title: this.I18N.Identity.user.columnCreatedOn,

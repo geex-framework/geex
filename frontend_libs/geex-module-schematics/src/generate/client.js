@@ -7,7 +7,6 @@ function section(name, lines, indent = "  ", marker = "//") {
 const tsType = f => ({ decimal: "number", int: "number", bool: "boolean", string: "string" })[f.type];
 
 function listColumn(field, index) {
-  const width = { string: 180, decimal: 144, int: 120, bool: 104 }[field.type];
   const fixed = index === 0 && field.type === "string" ? ', fixed: "left"' : "";
   const alignment = { number: "text-right", boolean: "text-center" }[tsType(field)];
   const style = alignment ? `, className: "${alignment}"` : "";
@@ -15,7 +14,7 @@ function listColumn(field, index) {
   const format = boolean && (field.create === "optional" || field.edit === "clearable")
     ? `, format: row => row.${field.key} == null ? "" : row.${field.key} ? this.labels.yes : this.labels.no`
     : "";
-  return `{ title: this.labels.fields.${field.key}, width: ${width}${fixed}, index: "${field.key}"${boolean}${style}${format} },`;
+  return `{ title: this.labels.fields.${field.key}${fixed}, index: "${field.key}"${boolean}${style}${format} },`;
 }
 
 function control(field, filter) {

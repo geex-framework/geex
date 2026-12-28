@@ -51,9 +51,9 @@ export class MockingSmsPage implements OnInit {
   ps = 10;
   readonly selection = new GeexListSelection<MockSmsMessage>();
   readonly columns = computed<STColumn<MockSmsMessage>[]>(() => [
-    { title: this.I18N.Mocking.sms.phone, index: "phoneNumber", width: 136, fixed: "left", className: "text-center" },
-    { title: this.I18N.Mocking.sms.params, width: 300, format: row => JSON.stringify(row.templateParams ?? null) },
-    { title: this.I18N.Mocking.sms.captcha, index: "captchaCandidate", width: 104, className: "text-center" },
+    { title: this.I18N.Mocking.sms.phone, index: "phoneNumber", fixed: "left", className: "text-center" },
+    { title: this.I18N.Mocking.sms.params, format: row => JSON.stringify(row.templateParams ?? null) },
+    { title: this.I18N.Mocking.sms.captcha, index: "captchaCandidate", className: "text-center" },
     { title: this.I18N.Mocking.sms.success, index: "success", type: "yn" },
     { title: this.I18N.Mocking.sms.sentAt, index: "sentAt", type: "date" },
     { title: this.I18N.Common.list.actions, buttons: [

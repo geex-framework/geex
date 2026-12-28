@@ -91,9 +91,9 @@ export class BackupsListPage implements OnInit {
   }
   readonly columns = computed<STColumn<Backup>[]>(() => [
     { title: this.text.database, render: "database", index: "databaseName", width: 204, fixed: "left" },
-    { title: this.text.source, render: "source", className: "text-center", exportValue: row => this.sourceLabel(row.source), width: 120 },
+    { title: this.text.source, render: "source", className: "text-center", exportValue: row => this.sourceLabel(row.source) },
     { title: this.text.status, render: "status", className: "text-center", exportValue: row => this.statusLabel(row.status), width: 180 },
-    { title: this.text.scheduledAt, render: "scheduled", className: "text-center", exportValue: row => this.timestamp(row.scheduledAt), width: 175 },
+    { title: this.text.scheduledAt, render: "scheduled", className: "text-center", exportValue: row => this.timestamp(row.scheduledAt) },
     { title: this.text.execution, render: "execution", className: "text-center",
       exportValue: row => this.text.startedAt + " " + this.timestamp(row.startedAt) + " / " + this.text.finishedAt + " " + this.timestamp(row.finishedAt), width: 292 },
     { title: this.text.archive, render: "archive", className: "text-right",

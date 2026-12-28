@@ -11,6 +11,7 @@ import { match } from "ts-pattern";
 import rison from "../../rison/rison.js";
 import { addDays, startOfDay } from "date-fns";
 import { signal, computed, untracked, ViewEncapsulation } from "@angular/core";
+import { createWatch } from "@angular/core/primitives/signals";
 import { cloneDeep, escape, isEqual } from "lodash-es";
 
 function load(file, stubs, globals = {}) {
@@ -1800,16 +1801,28 @@ it("lets the host theme style the list's info alert in both selection states", (
   }
 });
 
-function createListLayout(loadXlsx = async () => {}, dom = {}) {
+function createListLayout(loadXlsx = async () => {}) {
   const { listSheet } = load("../layout/list-export.ts", { deepGet: (row, key) => row[key] });
   const input = value => signal(value);
   input.required = () => signal(undefined);
   const labels = { ...geexI18nPacks["zh-cn"] };
-  let render;
+  const effects = [];
   const { ListPageLayoutComponent } = load("../layout/list-page-layout.component.ts", {
-    GeexListSelection, listSheet, loadXlsx, contentChild: () => signal(undefined), GeexPageLayout: class {}, Component: () => type => type, ViewEncapsulation, viewChild: () => signal(undefined), computed, input, output: () => ({ emit() {} }), inject: () => labels, signal, afterRenderEffect(fn) { render = fn; },
-  }, dom);
-  return { layout: new ListPageLayoutComponent(), labels, render };
+    ...load("../layout/list-column-widths.ts"), GeexListSelection, listSheet, loadXlsx,
+    GeexPageLayout: class {}, Component: () => type => type, ViewEncapsulation,
+    contentChild: () => signal(undefined), viewChild: () => signal(undefined),
+    computed, input, output: () => ({ emit() {} }), inject: () => labels, signal,
+    afterRenderEffect(fn) { effects.push(fn); },
+  }, { ResizeObserver: class { observe() {} disconnect() {} } });
+  const layout = new ListPageLayoutComponent();
+  const pending = new Set();
+  for (const fn of effects) createWatch(fn, watch => pending.add(watch), true).notify();
+  return { layout, labels, render() {
+    const ready = [...pending];
+    pending.clear();
+    for (const effect of ready) effect.run();
+    return ready.length;
+  } };
 }
 
 it("notifies a checkbox override once after reconciling only the displayed page", async () => {
@@ -1921,7 +1934,7 @@ it("gives the list room for a full ID, time and value without editing the source
   assert.equal(layout.tableScroll().x, columns.reduce((sum, c) => sum + c.width, 0) + "px");
 });
 
-it("sizes default action columns from button labels and icons", () => {
+it("reserves a stable action placeholder without guessing which buttons are visible", () => {
   const { layout } = createListLayout();
   layout.columns.set([{ buttons: [{ text: "Edit", icon: "edit" }, { text: "Delete", icon: "delete" }] }]);
   const short = layout.tableColumns().at(-1).width;
@@ -1929,8 +1942,16 @@ it("sizes default action columns from button labels and icons", () => {
   const long = layout.tableColumns().at(-1).width;
   layout.columns.set([{ buttons: [{ text: "Edit" }, { text: "Delete" }], width: 240 }]);
   assert.ok(short >= 104);
-  assert.ok(long > short);
+  assert.equal(long, short);
   assert.equal(layout.tableColumns().at(-1).width, 240);
+});
+
+it("keeps columns stable when ST receives new rows and does not inspect raw fields for sizing", () => {
+  const { layout } = createListLayout();
+  layout.columns.set([{ index: "title" }, { index: "amount", type: "number" }]);
+  const columns = layout.tableColumns();
+  layout.data.set([{ get title() { assert.fail("only ST should read this field"); }, amount: 20 }]);
+  assert.equal(layout.tableColumns(), columns);
 });
 
 it("sizes unspecified columns from current page content and visible actions", () => {
@@ -1958,38 +1979,49 @@ it("sizes unspecified columns from current page content and visible actions", ()
 });
 
 function renderedList() {
-  class Cell {
-    ownerDocument = { body: { appendChild() {} } };
-    constructor(content, padding = 8) {
-      this.content = content;
-      this.padding = padding;
-    }
-    querySelector() { return null; }
-    cloneNode() {
-      const style = {};
-      return {
-        style, remove() {},
-        getBoundingClientRect: () => ({ width: this.content + (style.padding === "8px" ? 16 : 0) + (style.fontWeight === "500" ? 0 : 3) }),
-      };
-    }
-  }
-  const { layout, labels, render } = createListLayout(undefined, {
-    HTMLElement: Cell,
-    getComputedStyle: cell => ({ font: "", fontWeight: "500", padding: cell.padding + "px", paddingLeft: cell.padding + "px", paddingRight: cell.padding + "px" }),
-  });
+  const { layout, labels, render } = createListLayout();
   const draw = (headers, rows, visible = headers.map((_, i) => i)) => {
     const columns = layout.tableColumns();
     layout.builtIn.set({ _columns: visible.map(i => ({ ...columns[i] })) });
-    labels.nativeElement = {
-      querySelector() {},
-      querySelectorAll: selector => selector.includes("thead") ? headers.map(width => new Cell(width))
-        : rows.map(row => ({ children: row.map(width => new Cell(width)) })),
+    const classes = new Set();
+    const cell = content => ({
+      getBoundingClientRect() {
+        assert.ok(classes.has("geex-measure-columns"));
+        return { width: content + 16 };
+      },
+    });
+    const table = {
+      classList: { add: name => classes.add(name), remove: name => classes.delete(name) },
+      querySelectorAll: selector => selector.includes("thead") ? headers.map(cell)
+        : rows.map(row => ({ children: row.map(cell) })),
     };
+    labels.nativeElement = { ownerDocument: { documentElement: {} }, querySelector: () => table };
     render();
+    assert.equal(classes.size, 0);
     return Array.from(layout.tableColumns(), column => column.width);
   };
-  return { layout, draw };
+  return { layout, draw, render };
 }
+
+it("remeasures a front-paginated ST on loaded without scheduling another measurement for its own result", () => {
+  const { layout, draw, render } = renderedList();
+  layout.columns.set([{ index: "name" }, { buttons: [{ text: "Edit" }] }]);
+  layout.data.set([{ id: "1", name: "A" }, { id: "2", name: "A longer name" }]);
+  const rows = [[16, 24, 52]];
+  assert.deepEqual(draw([16, 36, 48], rows), [32, 52, 68]);
+  assert.equal(render(), 0);
+  rows[0] = [16, 138, 172];
+  layout.builtIn().list = layout.data().slice(1);
+  layout.onChange({ type: "loaded", pi: 2 });
+  render();
+  const updated = layout.tableColumns();
+  assert.deepEqual(Array.from(updated, c => c.width), [32, 154, 188]);
+  assert.equal(layout.tableScroll().x, "374px");
+  assert.equal(render(), 0);
+  layout.onChange({ type: "loaded", pi: 2 });
+  render();
+  assert.equal(layout.tableColumns(), updated);
+});
 
 it("leaves hidden column callbacks to ST and measures only the columns it renders", () => {
   const { layout, draw } = renderedList();

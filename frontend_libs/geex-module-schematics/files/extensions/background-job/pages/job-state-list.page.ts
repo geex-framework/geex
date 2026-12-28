@@ -30,8 +30,8 @@ export class BackgroundJobListPage extends RoutedListComponent<Params, JobStateI
   readonly historyFailed = signal(false);
   private historyRequest = 0;
   readonly columns = computed<STColumn<JobStateItem>[]>(() => [
-    { title: this.I18N.BackgroundJob.columnJobName, index: "jobName", width: 280, fixed: "left" },
-    { title: this.I18N.BackgroundJob.columnCron, index: "cron", width: 168, className: "text-center" },
+    { title: this.I18N.BackgroundJob.columnJobName, index: "jobName", fixed: "left" },
+    { title: this.I18N.BackgroundJob.columnCron, index: "cron", className: "text-center" },
     { title: this.I18N.BackgroundJob.columnLastExecution, index: "lastExecutionTime", type: "date" },
     { title: this.I18N.BackgroundJob.columnNextExecution, index: "nextExecutionTime", type: "date" },
     {

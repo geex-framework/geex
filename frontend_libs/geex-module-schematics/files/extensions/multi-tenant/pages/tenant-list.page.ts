@@ -27,11 +27,11 @@ export class TenantListComponent extends RoutedListComponent<TenantListParams, T
   protected override readonly changeTypes = ["Tenant"];
   private readonly menus = inject(MenuService);
   override columns = computed<STColumn<TenantRow>[]>(() => [
-    { title: this.I18N.MultiTenant.list.columnCode, index: "code", width: 184, fixed: "left", safeType: "text" },
-    { title: this.I18N.MultiTenant.list.columnName, index: "name", width: 260, safeType: "text" },
+    { title: this.I18N.MultiTenant.list.columnCode, index: "code", fixed: "left", safeType: "text" },
+    { title: this.I18N.MultiTenant.list.columnName, index: "name", safeType: "text" },
     {
       title: this.I18N.MultiTenant.list.status,
-      index: "isEnabled", width: 112,
+      index: "isEnabled",
       className: ["text-center"],
       format: item => item.isEnabled ? this.I18N.MultiTenant.list.enabled : this.I18N.MultiTenant.list.disabled,
     },

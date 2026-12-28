@@ -169,9 +169,11 @@ pnpm --dir client/admin/ClientApp geex generate contracts/inventory.json --schem
 | `edit` | 省略字段保留原值. `required` 在传入时校验非空, `clearable` 接受显式 `null`, `omit` 只在创建页输入. |
 | `list` / `filter` | 控制列表列和查询条件. 模块至少有一个列表列/一个可筛选字段和一个可编辑字段. |
 
-列表的表头由 `list-page-layout` 默认居中. 生成的 `string` 列沿用左对齐, 适合名称和单号等标识文本. `bool` 列使用 `className: "text-center"`, `int` 和 `decimal` 列使用 `className: "text-right"`, 保留原始显示格式. 生成器按常用值为 `string`/`int`/`decimal`/`bool` 分别预留 180/120/144/104px. 若首个展示字段是字符串, 则生成器在左侧固定该列. 页面按列宽合计在表内横向滚动, 长文本可悬停查看全文.
+生成器省略列的 `width`, 由 [`list-page-layout`](../geex-angular/README.md#standard-pages-in-v11) 按表头和当前页可见内容计算列宽. 若首个展示字段是字符串, 则生成器在左侧固定该列. 表头与内容同向对齐. `string` 列左对齐, `bool` 列居中, `int` 和 `decimal` 列右对齐并保留原始显示格式.
 
-生成器为布尔列设置 `type: "yn"`. 筛选和 XLSX 导出使用当前语言的肯定/否定标签. 若字段可空, 则表格与导出应将空值显示为空白. 追加字段时, 生成器应同步升级原始布尔列及仅缺少宽度或固定位置的原始列. 若已手动修改托管列, 则生成器应提示核对 `pages/list.page.ts` 的 `geex:columns` 区段. 将自定义业务列放在 `// </geex:columns>` 后.
+生成器为布尔列设置 `type: "yn"`. 筛选和 XLSX 导出使用当前语言的肯定/否定标签. 若字段可空, 则表格与导出应将空值显示为空白.
+
+当追加 `list: true` 的字段时, 生成器应将与旧版原始模板完全一致的 `geex:columns` 区段升级为当前写法. 若区段内已有自定义宽度或格式, 则生成器应提示核对 `pages/list.page.ts` 中的该区段. 将自定义业务列放在 `// </geex:columns>` 后. 需要固定宽度时, 可在自定义列上显式指定 `width`.
 
 向 `fields` 末尾追加字段后执行同一命令. 将源契约和 `.geex/business/inventory.json` 一并提交. 生成器仅维护标记为 `geex:` 的字段区段, 项目在区段外维护业务逻辑. 当需要更新的区段有本地修改/锚点缺失或已有字段定义被改写时, 命令报告冲突, 本次操作不写入任何文件. 字段重命名/删除和存量数据迁移由项目显式处理. 新增必填字段时应先核对存量数据的取值来源.
 

@@ -39,30 +39,22 @@ export class RoleListComponent extends RoutedListComponent<RoleParams, RoleRow> 
   };
   override columns? = computed<Array<STColumn<RoleRow>>>(() => [
     {
-      title: "",
-      width: 30,
-      type: "checkbox",
-      index: "checked",
-      fixed: "left",
-      className: ["text-center"],
-    },
-    {
       title: this.I18N.Common.list.name,
-      index: "name", width: 240, fixed: "left",
+      index: "name", fixed: "left",
     },
     {
       title: this.I18N.Identity.role.codeLabel,
-      index: "code", width: 180,
+      index: "code",
     },
     {
       title: this.I18N.Identity.role.status,
-      index: "isEnabled", width: 120,
+      index: "isEnabled",
       format: item => item.isEnabled ? this.I18N.Identity.role.active : this.I18N.Identity.role.inactive,
       className: "text-center",
     },
     {
       title: this.I18N.Identity.role.columnIsDefault,
-      index: "isDefault", width: 124,
+      index: "isDefault",
       type: "yn",
       className: "text-center",
     },

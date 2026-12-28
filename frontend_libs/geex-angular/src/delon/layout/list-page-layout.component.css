@@ -1,4 +1,18 @@
 list-page-layout { display: block; min-width: 0; --geex-card-inset: 12px; }
+/* A flex row lets each cell report its own intrinsic width, independent of the fixed colgroup. */
+list-page-layout st.geex-measure-columns :is(.ant-table-thead > tr, .ant-table-tbody > tr.ant-table-row) {
+  display: flex;
+}
+list-page-layout st.geex-measure-columns :is(.ant-table-thead > tr, .ant-table-tbody > tr.ant-table-row) > :is(th, td) {
+  flex: none;
+  width: max-content !important;
+  /* ST's nested sorter can otherwise shrink to zero inside a truncated header. */
+  min-width: max-content;
+  max-width: none;
+  white-space: nowrap;
+}
+/* Zorro transitions all sorter styles. Measuring animated padding gives different widths for identical rows. */
+list-page-layout .ant-table-thead th.ant-table-column-has-sorters { transition-property: background-color; }
 /* ST shares column alignment with the heading. Reserve symmetrical space for centered sorters. */
 list-page-layout th.text-center .ant-table-column-sorters { display: grid; grid-template-columns: 1fr auto 1fr; }
 list-page-layout th.text-center .ant-table-column-title { grid-column: 2; }
