@@ -1,39 +1,22 @@
 # RabbitMQ 分布式事件回归
 
-[独立测试工程](tests/MediatX.RabbitMQ.Tests/MediatX.RabbitMQ.Tests.csproj)在同一进程的两个独立依赖注入容器中分别装配发送方和接收方, 通过真实 RabbitMQ 验证 `IMediator.PublishDistributedEvent`. 发送方没有本地处理器. 当订阅者存在时, 接收方应收到原事件的编号/目的地/重量. 当已绑定订阅的接收方在消息发布前停止时, 新建的同名接收方应在队列保留期内收到离线期间的原事件. 当收货端在登记首单前临时抛出一次 I/O 异常时, 收货端应收到原单的重投, 并继续处理下一单. 若没有订阅者, 则回退队列应保留可读取的原事件.
+[独立测试工程](tests/MediatX.RabbitMQ.Tests/MediatX.RabbitMQ.Tests.csproj)通过真实 RabbitMQ 验证 `IMediator.PublishDistributedEvent`. 发送方没有本地处理器. 发送方和接收方各自装配依赖注入容器.
+
+- 当订阅者在线时, 接收方应收到原事件的编号/目的地/重量.
+- 当已绑定的接收方在发布前停止时, 新建的同名接收方应在保留期内收到该事件.
+- 若收货端首次登记时同步抛错或异步等待后失败, 则接收方应收到原单重投. 当原单处理成功后, 接收方应能继续处理下一单.
+- 若没有订阅者, 则回退队列应保留可读取的原事件.
+- 当[独立收货进程](tests/MediatX.RabbitMQ.Tests/DispatchRecoveryTests.cs)在写账后且尚未完成处理时退出, 重启的接收方应收到原单. 当后续订单送达时, 按业务单号去重的收货账本应各记一笔. 该场景采用单个收货员, 幂等由业务处理器保证.
 
 ## 运行
 
-从仓库根目录启动 PowerShell 7. 先确认本机 Docker 上下文和可用资源. [Compose 配置](tests/MediatX.RabbitMQ.Tests/compose.yaml)使用动态回环端口/独立网络和内存存储. 每次使用新的项目名和密码, 测试进程只连接本机的 `geex_test_` 虚拟主机. 测试会创建交换机/队列并消费消息. 测试工程可单独运行, 不依赖 MongoDB/Redis 或 Geex.Tests 的宿主.
+从仓库根目录使用 PowerShell 7.3 或更新版本. 先核对本机 Docker 上下文和服务占用, 准备 [Compose 配置](tests/MediatX.RabbitMQ.Tests/compose.yaml)中的镜像.
 
 ```powershell
-$ErrorActionPreference = 'Stop'
-$PSNativeCommandUseErrorActionPreference = $true
-$dir = 'framework_modules/Geex.MediatX/tests/MediatX.RabbitMQ.Tests'
-$project = 'geex-mq-' + [Guid]::NewGuid().ToString('N')
-$compose = @('compose', '-p', $project, '-f', "$dir/compose.yaml")
-$env:GEEX_RABBITMQ_TEST_PASSWORD = [Guid]::NewGuid().ToString('N')
-$env:GEEX_RABBITMQ_TEST_VHOST = "geex_test_$project"
 docker context show
-docker @compose config --services
-docker @compose ps -a
-docker @compose up -d --wait broker
-$address = docker @compose port broker 5672
-if ($address -notmatch '^127\.0\.0\.1:(\d+)$') { throw '检查代理回环端口' }
-$env:GEEX_RABBITMQ_TEST_PORT = $Matches[1]
-dotnet test "$dir/MediatX.RabbitMQ.Tests.csproj" -c Release --results-directory ".test-evidence/$project" --logger trx
+docker compose ls
+docker image inspect rabbitmq:4-alpine --format '{{.Id}}'
+pwsh -NoProfile -File scripts/testing/test-server.ps1 -Suite RabbitMQ
 ```
 
-## 回收
-
-测试进程退出后, 在原终端核对本轮的项目名/实例/网络和端口. 当确认资源只由本轮测试占用时, 执行以下命令. 回收时仍需保留本轮环境变量供 Compose 解析配置.
-
-```powershell
-docker @compose ps -a
-docker network inspect "${project}_default" --format '{{json .Containers}}'
-docker @compose down
-docker @compose ps -a
-docker network ls --filter "name=$project"
-docker volume ls --filter "name=$project"
-Remove-Item Env:GEEX_RABBITMQ_TEST_PASSWORD, Env:GEEX_RABBITMQ_TEST_VHOST, Env:GEEX_RABBITMQ_TEST_PORT -ErrorAction SilentlyContinue
-```
+[共用入口](../../scripts/testing/practices.md)独立构建/发现/执行用例. 每轮使用新的项目名/回环端口/虚拟主机/凭据和内存存储. 进程恢复测试仅终止自己启动的收货进程. 运行结束后脚本核对容器和网络归属并回收本轮服务. `.test-evidence/<RunId>/` 下保留计划/测试回执和 `receiving/` 下的收货账本.

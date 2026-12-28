@@ -2,6 +2,7 @@ import { CommonModule } from "@angular/common";
 import { NgModule } from "@angular/core";
 import { FormsModule, ReactiveFormsModule } from "@angular/forms";
 import { RouterModule } from "@angular/router";
+import { DelonACLModule } from "@delon/acl";
 import { STModule } from "@delon/abc/st";
 import { NzAlertModule } from "ng-zorro-antd/alert";
 import { NzAvatarModule } from "ng-zorro-antd/avatar";
@@ -26,6 +27,7 @@ import { NzTagModule } from "ng-zorro-antd/tag";
 import { NzTimelineModule } from "ng-zorro-antd/timeline";
 import { NzToolTipModule } from "ng-zorro-antd/tooltip";
 import { NzTreeModule } from "ng-zorro-antd/tree";
+import { ListPageLayoutComponent } from "@geexcode/geex-angular";
 import { GeexUploadComponent } from "@/modules/blob-storage/components/upload";
 import { UserSelectDirective } from "@/modules/identity/directives/user-select.directive";
 import { OrgTreeSelectComponent } from "@/modules/identity/widgets/org-tree/org-tree-select.component";
@@ -33,7 +35,7 @@ import { OrgTreeSelectComponent } from "@/modules/identity/widgets/org-tree/org-
 @NgModule({
   declarations: [UserSelectDirective],
   exports: [
-    CommonModule, FormsModule, ReactiveFormsModule, RouterModule, STModule,
+    CommonModule, FormsModule, ReactiveFormsModule, RouterModule, DelonACLModule, STModule, ListPageLayoutComponent,
     NzAvatarModule, NzGridModule, NzInputNumberModule, NzPopconfirmModule, NzTableModule, NzToolTipModule, NzTreeModule,
     NzAlertModule, NzButtonModule, NzCardModule, NzCheckboxModule, NzCollapseModule, NzDatePickerModule,
     NzDividerModule, NzFormModule, NzIconModule, NzInputModule, NzModalModule, NzSelectModule, NzTabsModule,

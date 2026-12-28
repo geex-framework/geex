@@ -9,31 +9,39 @@ using global::RabbitMQ.Client.Events;
 
 namespace MediatX.RabbitMQ.Tests;
 
-public sealed class DistributedEventTests : IAsyncLifetime
+public sealed partial class DistributedEventTests : IAsyncLifetime
 {
     public sealed record ParcelDispatched(string Reference, string Destination, decimal Weight) : IDistributedEvent;
     public sealed record UnhandledEvent(string Reference) : IDistributedEvent;
 
-    public sealed class ReceivingDock
+    public class ReceivingDock
     {
         private readonly Channel<ParcelDispatched> _arrivals = Channel.CreateUnbounded<ParcelDispatched>();
 
-        private TaskCompletionSource<ParcelDispatched>? _outage;
+        private Func<ParcelDispatched, Task>? _outage;
 
-        public Task<ParcelDispatched> RejectNextArrival()
+        public Task<ParcelDispatched> RejectNextArrival(bool asynchronous)
         {
             var rejected = new TaskCompletionSource<ParcelDispatched>(TaskCreationOptions.RunContinuationsAsynchronously);
-            Interlocked.Exchange(ref _outage, rejected);
+            Task Reject(ParcelDispatched parcel)
+            {
+                rejected.SetResult(parcel);
+                throw new IOException("Receiving dock temporarily unavailable.");
+            }
+            async Task RejectAfterAwait(ParcelDispatched parcel)
+            {
+                await Task.Yield();
+                await Reject(parcel);
+            }
+
+            Interlocked.Exchange(ref _outage, asynchronous ? RejectAfterAwait : Reject);
             return rejected.Task;
         }
 
-        public Task Accept(ParcelDispatched parcel, CancellationToken cancellationToken)
+        public virtual Task Accept(ParcelDispatched parcel, CancellationToken cancellationToken)
         {
             if (Interlocked.Exchange(ref _outage, null) is { } outage)
-            {
-                outage.SetResult(parcel);
-                throw new IOException("Receiving dock temporarily unavailable.");
-            }
+                return outage(parcel);
 
             return _arrivals.Writer.WriteAsync(parcel, cancellationToken).AsTask();
         }
@@ -48,12 +56,12 @@ public sealed class DistributedEventTests : IAsyncLifetime
             dock.Accept(notification, cancellationToken);
     }
 
-    private readonly ConnectionFactory _broker;
+    private static readonly ConnectionFactory Broker = ReadBroker();
     private IHost _receiver;
     private readonly ServiceProvider _sender;
     private readonly ReceivingDock _dock = new();
 
-    public DistributedEventTests()
+    private static ConnectionFactory ReadBroker()
     {
         var vhost = Environment.GetEnvironmentVariable("GEEX_RABBITMQ_TEST_VHOST");
         var password = Environment.GetEnvironmentVariable("GEEX_RABBITMQ_TEST_PASSWORD");
@@ -61,26 +69,30 @@ public sealed class DistributedEventTests : IAsyncLifetime
             !ushort.TryParse(Environment.GetEnvironmentVariable("GEEX_RABBITMQ_TEST_PORT"), out var port) || port == 0)
             throw new InvalidOperationException("Use the isolated RabbitMQ test broker described in Geex.MediatX/TESTING.md.");
 
-        _broker = new ConnectionFactory
+        return new ConnectionFactory
         {
             HostName = "127.0.0.1", Port = port, VirtualHost = vhost, UserName = "geex_test", Password = password
         };
+    }
+
+    public DistributedEventTests()
+    {
         _receiver = CreateReceiver(_dock);
         // The publisher has no local handlers that could satisfy the delivery assertion.
         _sender = new ServiceCollection().AddLogging().AddMediatX(enableDistributedEvent: true)
             .AddMediatXRabbitMQ(Connect).BuildServiceProvider();
     }
 
-    private void Connect(MessageDispatcherOptions options)
+    private static void Connect(MessageDispatcherOptions options)
     {
-        options.HostName = _broker.HostName;
-        options.Port = _broker.Port;
-        options.VirtualHost = _broker.VirtualHost;
-        options.Username = _broker.UserName;
-        options.Password = _broker.Password;
+        options.HostName = Broker.HostName;
+        options.Port = Broker.Port;
+        options.VirtualHost = Broker.VirtualHost;
+        options.Username = Broker.UserName;
+        options.Password = Broker.Password;
     }
 
-    private IHost CreateReceiver(ReceivingDock dock) =>
+    private static IHost CreateReceiver(ReceivingDock dock) =>
         new HostBuilder().ConfigureServices(services =>
         {
             services.AddSingleton(dock);
@@ -126,10 +138,12 @@ public sealed class DistributedEventTests : IAsyncLifetime
         Assert.Equal(sent, await reopened.NextArrival());
     }
 
-    [Fact]
-    public async Task ATemporaryReceivingFailureDoesNotLoseTheParcelOrBlockTheNextDispatch()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task ATemporaryReceivingFailureDoesNotLoseTheParcelOrBlockTheNextDispatch(bool asynchronous)
     {
-        var rejected = _dock.RejectNextArrival();
+        var rejected = _dock.RejectNextArrival(asynchronous);
         var first = new ParcelDispatched(Guid.NewGuid().ToString("N"), "苏州", 12.5m);
         var next = new ParcelDispatched(Guid.NewGuid().ToString("N"), "合肥", 1.75m);
         using var scope = _sender.CreateScope();
@@ -146,7 +160,7 @@ public sealed class DistributedEventTests : IAsyncLifetime
     [Fact]
     public async Task EventWithoutASubscriberCanBeRecoveredFromTheFallbackQueue()
     {
-        using var connection = _broker.CreateConnection();
+        using var connection = Broker.CreateConnection();
         using var channel = connection.CreateModel();
         var fallback = new TaskCompletionSource<byte[]>(TaskCreationOptions.RunContinuationsAsynchronously);
         var consumer = new EventingBasicConsumer(channel);

@@ -29,6 +29,7 @@ function entry(name) {
 function compileTemplate(path) {
   const content = readFileSync(path, "utf8")
     .replace(/templateUrl:\s*"(.+?)"/g, (_, file) => "template: " + JSON.stringify(readFileSync(resolve(dirname(path), file), "utf8")))
+    .replace(/styleUrl:\s*"(.+?)"/g, (_, file) => "styles: [" + JSON.stringify(readFileSync(resolve(dirname(path), file), "utf8")) + "]")
     .replace(/styleUrls:\s*\[".+?"\],/g, "");
   const options = {
     noLib: true, noResolve: true, target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.ESNext,
@@ -64,7 +65,7 @@ const result = await build({
     name: "geex-browser",
     setup(builder) {
       builder.onResolve({ filter: /^@\/gql$/ }, () => ({ path: "/enums.js", external: true }));
-      builder.onResolve({ filter: /\/shared\/graphql\/fragments\.gql$/ }, () => ({ path: join(root, "fragments.ts") }));
+      builder.onResolve({ filter: /\/shared\/graphql\/(fragments|queries)\.gql$/ }, () => ({ path: join(root, "fragments.ts") }));
       builder.onResolve({ filter: /^@geexcode\/geex-[\w-]+$/ }, ({ path }) => ({ path: entry(path.split("/")[1]) }));
       builder.onLoad({ filter: /\.(page|component|directive)\.ts$/ }, ({ path }) => compileTemplate(path));
     },

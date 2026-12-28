@@ -1,0 +1,18 @@
+schema: https://host.invalid/graphql
+documents: src/**/*.gql
+config:
+  onlyOperationTypes: true
+  namingConvention: keep
+  omitOperationSuffix: true
+  documentVariableSuffix: ''
+  operationResultSuffix: Result
+  documentMode: graphQLTag
+generates:
+  src/app/shared/graphql/schema.gql.ts:
+    plugins: [typescript]
+  src:
+    preset: near-operation-file
+    presetConfig:
+      extension: .gql.ts
+      baseTypesPath: app/shared/graphql/schema.gql.ts
+    plugins: [typescript-operations, typed-document-node]
