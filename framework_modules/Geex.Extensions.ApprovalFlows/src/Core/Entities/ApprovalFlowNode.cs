@@ -179,25 +179,27 @@ public partial class ApprovalFlowNode : Entity<ApprovalFlowNode>, IRevisioned
     public async Task Approve(ApproveApprovalFlowNodeRequest request)
     {
         if (request.NodeId != Id) throw new UserFriendlyException("审批请求与当前节点不一致.");
-        ApprovalFlow.Value.RequireRevision(request.Revision);
+        var flow = ApprovalFlow.Value;
+        flow.RequireRevision(request.Revision);
         CheckActive();
         CheckIntegrity();
         CheckAuditUser();
         CheckNotConsulting();
+        var next = NextNode;
+        if (next == null) flow.CheckAssociation();
         ApplyForm(request.Values.HasValue ? request.Values.Value : FormValues, requireComplete: true);
         RecordDecision(ApprovalFlowNodeStatus.Approved, request.Message);
         Uow.Create(this.Id, ApprovalFlowNodeLogType.Approve, CurrentUser.UserId, "", request.Message);
-        var next = NextNode;
         if (next == null)
         {
-            await this.ApprovalFlow.Value.Finish();
+            await flow.Finish();
         }
         else
         {
             await next.Start();
         }
 
-        this.ApprovalFlow.Value.ActiveIndex += 1;
+        flow.ActiveIndex += 1;
         this.AddDomainEvent(new ApprovalFlowNodeApprovedEvent(this));
     }
 
@@ -276,6 +278,7 @@ public partial class ApprovalFlowNode : Entity<ApprovalFlowNode>, IRevisioned
         ApprovalFlow.Value.RequireRevision(revision);
         if (!CanEditForm) throw new UserFriendlyException("仅节点审批人可在节点办理结束前修改表单.");
         ApplyForm(values, requireComplete: false);
+        MarkAsViewed();
         // 即使表单值相同, 新增的办理日志也需要校验节点和流程版本.
         this.MarkRevisionChanged();
         ApprovalFlow.Value.MarkRevisionChanged();
@@ -398,7 +401,7 @@ public partial class ApprovalFlowNode : Entity<ApprovalFlowNode>, IRevisioned
         if (!CanOperate || NodeStatus.HasFlag(ApprovalFlowNodeStatus.Viewed)) return;
         this.NodeStatus |= ApprovalFlowNodeStatus.Viewed;
         ApprovalFlow.Value.MarkRevisionChanged();
-        if (this.ChatLogs.ToList().All(x => x.LogType != ApprovalFlowNodeLogType.View))
+        if (!ChatLogs.Any(log => log.LogType == ApprovalFlowNodeLogType.View))
         {
             Uow.Create(this.Id, ApprovalFlowNodeLogType.View, CurrentUser.UserId, "", "");
         }
@@ -476,14 +479,14 @@ public partial class ApprovalFlowNode : Entity<ApprovalFlowNode>, IRevisioned
 
     private bool HasBeenReviewed()
     {
-        if ((NodeStatus & (ApprovalFlowNodeStatus.Viewed | ApprovalFlowNodeStatus.Approved |
-            ApprovalFlowNodeStatus.Rejected | ApprovalFlowNodeStatus.Transferred | ApprovalFlowNodeStatus.Consulting)) != 0)
+        if (IsCompleted || (NodeStatus & (ApprovalFlowNodeStatus.Viewed | ApprovalFlowNodeStatus.Consulting)) != 0)
             return true;
 
         if (Consultations.Count != 0 || LegacyReply != null) return true;
 
         // 存量节点可能仅保留办理日志. 模板预置的抄送名单本身不能证明查阅.
-        return ChatLogs.Any(log => log.LogType == ApprovalFlowNodeLogType.CarbonCopy
+        return ChatLogs.Any(log => log.LogType == ApprovalFlowNodeLogType.View
+            || log.LogType == ApprovalFlowNodeLogType.CarbonCopy
             || log.LogType == ApprovalFlowNodeLogType.Consult || log.LogType == ApprovalFlowNodeLogType.ConsultChat);
     }
 

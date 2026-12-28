@@ -8,6 +8,7 @@ using Microsoft.VisualStudio.TestTools.UnitTesting;
 using MongoDB.Bson.Serialization;
 using MongoDB.Bson.Serialization.Attributes;
 using MongoDB.Driver;
+using MongoDB.Entities.InnerQuery;
 using MongoDB.Entities.Utilities;
 using Shouldly;
 
@@ -143,6 +144,28 @@ public class TestQueryProperties
         page.Select(x => x.Stock).ShouldBe([5, 8]);
         rows.OrderBy(x => x.Paused).ThenByDescending(x => x.Remaining).ThenByDescending(x => x.Code)
             .Select(x => x.Alias).ToList().ShouldBe(["c", "a", "b", "d"]);
+    }
+
+    [TestMethod]
+    public async Task SortingByAnInterfaceAliasAndItsLengthUsesTheStoredCode()
+    {
+        await DB.Collection<Inventory>().UpdateOneAsync(x => x.Code == "d",
+            Builders<Inventory>.Update.Set(x => x.Code, "dddd"));
+        using var db = new DbContext();
+        var rows = db.Query<IInventory>().AsNoTracking();
+        rows.OrderBy(x => x.Alias).Take(2).Select(x => x.Alias).ToList().ShouldBe(["a", "b"]);
+        rows.OrderByDescending(x => x.Alias.Length).ThenBy(x => x.Alias).Take(2)
+            .Select(x => x.Alias).ToList().ShouldBe(["dddd", "a"]);
+    }
+
+    [TestMethod]
+    public void RepeatedStoredPathsKeepTheirOrderingRulesInMixedSorts()
+    {
+        using var db = new DbContext();
+        var rows = db.Query<Inventory>().AsNoTracking();
+        Should.Throw<InvalidQueryException>(() => rows.OrderBy(x => x.Alias).ThenByDescending(x => x.Code).ToList());
+        rows.OrderBy(x => x.Remaining).ThenBy(x => x.Code).ThenByDescending(x => x.Alias)
+            .Select(x => x.Alias).ToList().ShouldBe(["b", "a", "c", "d"]);
     }
 
     [TestMethod]

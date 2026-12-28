@@ -30,22 +30,21 @@ public partial class ApprovalFlow : Entity<ApprovalFlow>, ITenantFilteredEntity,
     {
         var inputs = data.Nodes;
         SetDefinition(data.Name, data.Description, inputs.Count);
-        if ((data.AssociatedEntityType is null) != string.IsNullOrWhiteSpace(data.AssociatedEntityId))
-            throw new UserFriendlyException("请同时提供关联对象类型和编号.");
-        if (data.AssociatedEntityType != null && !typeof(IApproveEntity).IsAssignableFrom(data.AssociatedEntityType.Type))
+        AssociatedEntityType = data.AssociatedEntityType;
+        AssociatedEntityId = data.AssociatedEntityId;
+        var association = CheckAssociation("请同时提供关联对象类型和编号.");
+        if (association != null && !typeof(IApproveEntity).IsAssignableFrom(association.Type))
             throw new UserFriendlyException("关联对象类型不支持审批.");
 
         OrgCode = data.Organization?.Code;
-        AssociatedEntityType = data.AssociatedEntityType;
-        AssociatedEntityId = data.AssociatedEntityId;
         CreatorUserId = RequireCreator(uow);
-        if (AssociatedEntityType != null)
+        if (association != null)
         {
             var associated = AssociatedEntitySource(uow).FirstOrDefault()
                 ?? throw new UserFriendlyException("关联对象不存在或无权访问.");
             if (associated is IRevisioned reviewed) reviewed.RequireRevision(data.AssociatedEntityRevision);
             AssociatedEntityId = associated.Id;
-            OrgCode = AssociatedEntityType.ResolveOrgCode(associated, OrgCode);
+            OrgCode = association.ResolveOrgCode(associated, OrgCode);
         }
 
         var nodes = string.IsNullOrWhiteSpace(data.TemplateId)
@@ -177,11 +176,11 @@ public partial class ApprovalFlow : Entity<ApprovalFlow>, ITenantFilteredEntity,
 
     public async Task Start()
     {
-        if (AssociatedEntityType != null && !string.IsNullOrWhiteSpace(AssociatedEntityId))
+        if (CheckAssociation() is { } association)
         {
             var entity = this.AssociatedEntity.Value ?? throw new UserFriendlyException("关联对象不存在或无权访问.");
             await LinkPreviousFlow(entity);
-            await entity.Submit(this.AssociatedEntityType.Type, "审批流自动触发上报.");
+            await entity.Submit(association.Type, "审批流自动触发上报.");
         }
         await this.ActiveNode.Start();
         Uow.Create(ActiveNode.Id, ApprovalFlowNodeLogType.FlowCreated, CreatorUserId, "", "发起审批流程");
@@ -232,7 +231,7 @@ public partial class ApprovalFlow : Entity<ApprovalFlow>, ITenantFilteredEntity,
     private IQueryable<IApproveEntity> AssociatedEntitySource(IUnitOfWork uow)
     {
         var type = AssociatedEntityType?.Type;
-        if (type == null || string.IsNullOrWhiteSpace(AssociatedEntityId))
+        if (type == null || AssociatedEntityId == null)
             return Enumerable.Empty<IApproveEntity>().AsQueryable();
         var method = typeof(ApprovalFlow).GetMethod(nameof(QueryAssociatedEntity), BindingFlags.Instance | BindingFlags.NonPublic)!.MakeGenericMethod(type);
         return (IQueryable<IApproveEntity>)method.Invoke(this, [uow])!;
@@ -336,12 +335,11 @@ public partial class ApprovalFlow : Entity<ApprovalFlow>, ITenantFilteredEntity,
         }
     }
 
-    private async Task ApplyAssociatedTransition(ApprovalFlowStatus next)
+    private async Task ApplyAssociatedTransition(ApprovalFlowAssociatedEntityType association, ApprovalFlowStatus next)
     {
         try
         {
             await ClaimAssociatedTransition(next);
-            var association = AssociatedEntityType ?? throw new UserFriendlyException("流程关联对象信息不完整.");
             var entity = AssociatedEntity.Value ?? throw new UserFriendlyException("关联对象不存在或无权访问.");
             switch (next)
             {
@@ -368,18 +366,19 @@ public partial class ApprovalFlow : Entity<ApprovalFlow>, ITenantFilteredEntity,
     public async Task Finish()
     {
         var nodes = Nodes.ToList();
-        if (Status != ApprovalFlowStatus.Processing || nodes.Any(x =>
-            (x.NodeStatus & (ApprovalFlowNodeStatus.Approved | ApprovalFlowNodeStatus.Rejected | ApprovalFlowNodeStatus.Transferred)) == 0))
+        if (Status != ApprovalFlowStatus.Processing || nodes.Any(node => !node.IsCompleted))
             throw new UserFriendlyException("全部有效节点通过后才能完成流程.");
-        this.Status = ApprovalFlowStatus.Finished;
-        if (this.AssociatedEntityId != default)
+        var association = CheckAssociation();
+        if (association != null)
         {
             if (!Uow.DbContext.SupportTransaction)
                 throw new UserFriendlyException("关联流程需要数据库事务支持.");
             Uow.DbContext.RequireDomainEventSuccess = true;
             if (!Uow.DbContext.Session.IsInTransaction) Uow.DbContext.Session.StartTransaction();
-            await ApplyAssociatedTransition(ApprovalFlowStatus.Finished);
         }
+        Status = ApprovalFlowStatus.Finished;
+        if (association != null)
+            await ApplyAssociatedTransition(association, ApprovalFlowStatus.Finished);
         this.AddDomainEvent(new ApprovalFlowFinishEvent(this, this.Id));
         Uow.Create(nodes.OrderBy(x => x.Index).Last().Id, ApprovalFlowNodeLogType.FlowFinished,
             ServiceProvider.GetRequiredService<ICurrentUser>().UserId, "", "审批流程已完成");
@@ -392,7 +391,20 @@ public partial class ApprovalFlow : Entity<ApprovalFlow>, ITenantFilteredEntity,
     /// 关联的实体对象类型
     /// </summary>
     public ApprovalFlowAssociatedEntityType? AssociatedEntityType { get; set; }
-    public string? AssociatedEntityId { get; set; }
+    /// <summary>
+    /// 流程将空白编号视为 <see langword="null"/>. 识别发起重试时仍按首次请求的原始输入比较.
+    /// </summary>
+    public string? AssociatedEntityId { get; set => field = NormalizeAssociationId(value); }
+
+    private static string? NormalizeAssociationId(string? id) => string.IsNullOrWhiteSpace(id) ? null : id;
+
+    internal ApprovalFlowAssociatedEntityType? CheckAssociation(string message = "流程关联对象信息不完整.")
+    {
+        if ((AssociatedEntityType is null) != (AssociatedEntityId is null))
+            throw new UserFriendlyException(message);
+        return AssociatedEntityType;
+    }
+
     [AutoBatchLoadDependsOn(nameof(AssociatedEntity))]
     public ApprovalFlowEntitySummary? AssociatedEntitySummary => AssociatedEntityType != null && AssociatedEntity.Value is { } entity
         ? AssociatedEntityType.Summarize(this, entity) : null;
@@ -404,9 +416,8 @@ public partial class ApprovalFlow : Entity<ApprovalFlow>, ITenantFilteredEntity,
         if (node == null || node.Id != nodeId || !node.CanOperate
             || !node.NodeStatus.HasFlag(ApprovalFlowNodeStatus.Started))
             throw new UserFriendlyException("仅当前激活节点的审批人可关闭流程.");
-        if ((AssociatedEntityType == null) != string.IsNullOrWhiteSpace(AssociatedEntityId))
-            throw new UserFriendlyException("流程关联对象信息不完整.");
-        if (AssociatedEntityType != null)
+        var association = CheckAssociation();
+        if (association != null)
         {
             var associated = AssociatedEntity.Value ?? throw new UserFriendlyException("关联对象不存在或无权访问.");
             if (associated.ApproveStatus != ApproveStatus.Submitted)
@@ -418,8 +429,8 @@ public partial class ApprovalFlow : Entity<ApprovalFlow>, ITenantFilteredEntity,
         // 关闭回调可能直接写入关联对象, 因此先开启事务.
         work.RequireDomainEventSuccess = true;
         if (!work.Session.IsInTransaction) work.Session.StartTransaction();
-        if (AssociatedEntityType != null)
-            await ApplyAssociatedTransition(ApprovalFlowStatus.Closed);
+        if (association != null)
+            await ApplyAssociatedTransition(association, ApprovalFlowStatus.Closed);
         Status = ApprovalFlowStatus.Closed;
         ArchivedAt = DateTimeOffset.UtcNow;
         Uow.Create(node.Id, ApprovalFlowNodeLogType.FlowClosed,
@@ -498,7 +509,7 @@ public partial class ApprovalFlow : Entity<ApprovalFlow>, ITenantFilteredEntity,
         }
         ApprovalFormValidation.Users(Uow, request.Nodes.Select(x => x.AuditUserId).Concat(request.Nodes.SelectMany(x => x.CarbonCopyUserIds ?? [])), OrgCode);
         if ((request.AssociatedEntityType != null && request.AssociatedEntityType != AssociatedEntityType)
-            || (request.AssociatedEntityId != null && request.AssociatedEntityId != AssociatedEntityId))
+            || (request.AssociatedEntityId != null && NormalizeAssociationId(request.AssociatedEntityId) != AssociatedEntityId))
             throw new UserFriendlyException("流程创建后关联对象保持固定.");
         var active = ActiveNode!;
         var activeInput = request.Nodes.Single(node => node.Id == active.Id);

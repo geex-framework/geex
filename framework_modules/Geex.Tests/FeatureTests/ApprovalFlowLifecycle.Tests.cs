@@ -384,6 +384,29 @@ public sealed partial class ApprovalFlowLifecycleTests(ExtensionTestApplicationF
         }
         """;
 
+    private const string SaveNodeDraft = """
+        mutation($nodeId: String!, $revision: String!, $key: String!) {
+          saveApprovalFlowNodeForm(nodeId: $nodeId, revision: $revision, values: [{key: $key, values: ["Draft B"]}]) { id }
+        }
+        """;
+
+    private const string WithdrawNode = """
+        mutation($nodeId: String!, $revision: String!) {
+          withdrawApprovalFlowNode(nodeId: $nodeId, revision: $revision) { id }
+        }
+        """;
+
+    private static async Task<(int Views, int Edits, int Withdrawals)> ReadDraftLogCounts(
+        GeexDbContext db, string previous, string next)
+    {
+        var logs = await db.Collection<ApprovalFlowNodeLog>()
+            .Find(x => x.ApprovalFlowNodeId == next || x.ApprovalFlowNodeId == previous).ToListAsync();
+        return (
+            logs.Count(x => x.ApprovalFlowNodeId == next && x.LogType == ApprovalFlowNodeLogType.View),
+            logs.Count(x => x.ApprovalFlowNodeId == next && x.LogType == ApprovalFlowNodeLogType.Edit),
+            logs.Count(x => x.ApprovalFlowNodeId == previous && x.LogType == ApprovalFlowNodeLogType.Withdraw));
+    }
+
     private static async Task<string> ReadFlowRevision(HttpClient viewer, string flowId)
     {
         var detail = await Execute(viewer, "query($id: String!) { approvalFlowById(id: $id) { revision } }", new { id = flowId });
@@ -1126,8 +1149,9 @@ public sealed partial class ApprovalFlowLifecycleTests(ExtensionTestApplicationF
         }
         if (withDraft)
         {
-            flow.ActiveNode!.FormFields = [new ApprovalFormField { Key = "reason", Name = "Reason", Required = true }];
-            flow.ActiveNode.FormValues = [new ApprovalFormValue { Key = "reason", Values = ["Draft"] }];
+            foreach (var node in flow.Nodes)
+                node.FormFields = [new ApprovalFormField { Key = "reason", Name = "Reason", Required = true }];
+            flow.ActiveNode!.FormValues = [new ApprovalFormValue { Key = "reason", Values = ["Draft"] }];
         }
         if (consulting) flow.ActiveNode!.NodeStatus |= ApprovalFlowNodeStatus.Consulting;
         await work.SaveChanges();

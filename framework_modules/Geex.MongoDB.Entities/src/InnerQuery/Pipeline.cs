@@ -67,6 +67,9 @@ namespace MongoDB.Entities.InnerQuery
     {
         private static Type UnderlyingType(Type type) => Nullable.GetUnderlyingType(type) ?? type;
 
+        private static bool IsNullableMember(MemberInfo member) =>
+            member.DeclaringType is { } type && Nullable.GetUnderlyingType(type) != null;
+
         private static bool IsInstant(Type type) => type == typeof(DateTime) || type == typeof(DateTimeOffset);
 
         private static BsonDocument DurationMilliseconds(BsonValue ticks) =>
@@ -287,6 +290,10 @@ namespace MongoDB.Entities.InnerQuery
         /// <summary>Gets the Mongo field name that the specified MemberInfo maps to.</summary>
         private string GetMongoFieldName(MemberInfo member)
         {
+            // The driver can map an anonymous selector's Id or id to _id during deserialization.
+            if (member.DeclaringType is { } type && type.IsAnonymousType())
+                return BsonClassMap.LookupClassMap(type).GetMemberMap(member.Name).ElementName;
+
             // Get the BsonElementAttribute that MIGHT be decorating the field/property we're accessing
             var bsonElementAttribute = (BsonElementAttribute)member.GetCustomAttributes(typeof(BsonElementAttribute), true).SingleOrDefault();
             if (bsonElementAttribute != null)
@@ -324,9 +331,7 @@ namespace MongoDB.Entities.InnerQuery
                 // via access on the CreationTime operation.  We'll just eat the property access.
                 case MemberExpression memberExp when ExpressionIsObjectIdCreationTime(memberExp):
                     return GetMongoFieldName(memberExp.Expression, isNamedProperty);
-                // Handle referencing the Value property on a Nullable<> type
-                case MemberExpression memberExp when memberExp.Member.Name == "Value" && memberExp.Expression.Type.Name == "Nullable`1":
-                    // On input of 'foo.Value', ignore the 'Value' property and run this method again on 'foo'
+                case MemberExpression memberExp when memberExp.Member.Name == nameof(Nullable<int>.Value) && IsNullableMember(memberExp.Member):
                     return GetMongoFieldName(memberExp.Expression, isNamedProperty);
                 case MemberExpression memberExp:
                     {
@@ -400,66 +405,35 @@ namespace MongoDB.Entities.InnerQuery
         /// </summary>
         public void EmitPipelineStageForGroupBy(LambdaExpression lambdaExp)
         {
-            // GroupBy supports the following modes:
-            //    ParameterExpression: GroupBy(c => c)
-            //    NewExpression:       GroupBy(c => new { c.Age, Name = c.FirstName })
-            //    Other expressions:   GroupBy(c => c.Age + 1)
-
-            switch (lambdaExp.Body)
+            var key = lambdaExp.Body switch
             {
-                // Handle the first case: GroupBy(c => c)
-                case ParameterExpression:
-                    {
-                        // This point was probably reached by doing something like:
-                        //   .Select(c => c.FirstName).GroupBy(c => c)
-
-                        // Perform the grouping on the _result_ document (which we'll assume we have)
-                        var pipelineOperation = new BsonDocument { new BsonElement("_id", "$" + PIPELINE_DOCUMENT_RESULT_NAME) };
-                        AddToPipeline("$group", pipelineOperation).GroupNeedsCleanup = true;
-                        _currentPipelineDocumentUsesResultHack = false;
-                        return;
-                    }
-                // Handle an anonymous type: GroupBy(c => new { c.Age, Name = c.FirstName })
-                case NewExpression newExp:
-                    {
-                        var newExpProperties = newExp.Type.GetProperties();
-
-                        // Get the mongo field names for each property in the new {...}
-                        var fieldNames = newExp.Arguments
-                            .Select((c, i) => new
-                            {
-                                KeyFieldName = newExpProperties[i].Name,
-                                ValueMongoExpression = BuildMongoSelectExpression(c)
-                            })
-                            .Select(c => new BsonElement(c.KeyFieldName, c.ValueMongoExpression));
-
-                        // Perform the grouping on the multi-part key
-                        var pipelineOperation = new BsonDocument { new BsonElement("_id", new BsonDocument(fieldNames)) };
-                        AddToPipeline("$group", pipelineOperation).GroupNeedsCleanup = true;
-                        _currentPipelineDocumentUsesResultHack = false;
-                        return;
-                    }
-            }
-
-            // Handle all other expression types
-            var bsonValueExpression = BuildMongoSelectExpression(lambdaExp.Body);
-
-            // Perform the grouping
-            AddToPipeline("$group", new BsonDocument { new BsonElement("_id", bsonValueExpression) }).GroupNeedsCleanup = true;
+                ParameterExpression => new BsonString("$" + PIPELINE_DOCUMENT_RESULT_NAME),
+                NewExpression composite => BuildDocumentProjection(composite),
+                _ => BuildMongoSelectExpression(lambdaExp.Body)
+            };
+            AddToPipeline("$group", new BsonDocument("_id", key)).GroupNeedsCleanup = true;
             _currentPipelineDocumentUsesResultHack = false;
         }
 
-        // Convert at the BSON boundary. Changing constants inside a CLR predicate would invalidate string.op_Equality.
-        private BsonValue BuildComparisonOperand(Expression operand, Expression other)
+        private static BsonType? StringRepresentation(Expression operand)
         {
-            if (operand is not ConstantExpression constant || other is not MemberExpression { Member: PropertyInfo property } member)
-                return BuildMongoSelectExpression(operand);
+            if (operand is not MemberExpression { Member: PropertyInfo property } member)
+                return null;
 
             var serializer = QueryablePropertyVisitor.GetMappedProperty(member.Expression?.Type, property)?.GetSerializer();
-            var asObjectId = serializer is StringSerializer strings
-                ? strings.Representation == BsonType.ObjectId
-                : property.IsDefined(typeof(ObjectIdAttribute));
-            return BuildLiteral(constant.Value, asObjectId);
+            if (serializer is StringSerializer strings) return strings.Representation;
+            return property.IsDefined(typeof(ObjectIdAttribute)) ? BsonType.ObjectId : null;
+        }
+
+        // Convert only literals paired with a mapped ObjectId. Projections can lose the original member map.
+        private BsonValue BuildComparisonOperand(Expression operand, Expression other)
+        {
+            if (operand is ConstantExpression constant)
+                return BuildLiteral(constant.Value, StringRepresentation(other) == BsonType.ObjectId);
+
+            return operand.Type == typeof(string) && (other is ConstantExpression || other.Type == typeof(string))
+                ? BuildStringOperand(operand, other)
+                : BuildMongoSelectExpression(operand);
         }
 
         // In aggregation expressions strings can name fields, and projection values can be inclusion flags.
@@ -967,41 +941,12 @@ namespace MongoDB.Entities.InnerQuery
                     mongoOperand = new BsonString("$$ROOT");
                 }
             }
-            // supports .GroupBy(...).Select(g => new { Details = g.Select(d => new { d.Age, d.NumPets }) })
-            else if (callExp.Method.Name == "Select" && callExp.Arguments.Count == 2)
-            {
-                var lambdaExp = (LambdaExpression)callExp.Arguments[1];
-                // if the inner lambda is like d => new {...} in above
-                if (lambdaExp.Body.NodeType == ExpressionType.New)
-                {
-                    var newExp = (NewExpression)lambdaExp.Body;
-                    var newExpProperties = newExp.Type.GetProperties();
-
-                    // Get the mongo field names for each property in the new {...}
-                    var fieldNames = newExp.Arguments
-                                           .Select((c, i) => new
-                                           {
-                                               FieldName = newExpProperties[i].Name,
-                                               ExpressionValue = BuildMongoSelectExpression(c)
-                                           })
-                                           .Select(c => new BsonElement(c.FieldName, c.ExpressionValue))
-                                           .ToList();
-
-                    mongoOperand = new BsonDocument(fieldNames);
-                }
-                // if the inner lambda were d => d.Age instead
-                else
-                {
-                    mongoOperand = BuildMongoSelectExpression(lambdaExp.Body);
-                }
-            }
             else if (callExp.Arguments.Count == 2)
             {
-                // Get the inner lambda; "d => d.Age" from the above example
-                var lambdaExp = (LambdaExpression)callExp.Arguments[1];
-
-                // Get the operand for the operator
-                mongoOperand = BuildMongoSelectExpression(lambdaExp.Body);
+                var body = ((LambdaExpression)callExp.Arguments[1]).Body;
+                mongoOperand = body is NewExpression projection && callExp.Method.Name == nameof(Enumerable.Select)
+                    ? BuildDocumentProjection(projection)
+                    : BuildMongoSelectExpression(body);
             }
             else
             {
@@ -1033,17 +978,26 @@ namespace MongoDB.Entities.InnerQuery
             return new BsonString("$" + tempVariableName);
         }
 
-        /// <summary>
-        /// Accepts a mongo expression of the specified .Net type.
-        /// If the expression is a string, then a new Mongo expression is returned
-        /// equivalent to: mongoExpression ?? "".
-        /// Else the original mongoExpression is returned unchanged.
-        /// </summary>
-        public BsonValue ReplaceNullStringWithEmptyString(Type expressionType, BsonValue mongoExpression)
+        private BsonValue BuildStringOperand(Expression operand, Expression? comparedWith = null)
         {
-            return expressionType == typeof(string)
-                       ? new BsonDocument("$ifNull", new BsonArray([mongoExpression, BsonValue.Create("")]))
-                       : mongoExpression;
+            if (operand is ConstantExpression { Value: char character })
+                return BuildLiteral(character.ToString());
+
+            var value = BuildMongoSelectExpression(operand);
+            if (operand.Type == typeof(string))
+            {
+                if (operand is ConstantExpression or BinaryExpression { NodeType: ExpressionType.Add } ||
+                    operand is MethodCallExpression call && call.Method.DeclaringType == typeof(string))
+                    return value;
+
+                var storage = StringRepresentation(operand);
+                if (storage == BsonType.String) return value;
+                // Both sides of a native ID comparison already use the same BSON representation.
+                if (storage == BsonType.ObjectId && comparedWith != null &&
+                    (comparedWith is ConstantExpression || StringRepresentation(comparedWith) == BsonType.ObjectId))
+                    return value;
+            }
+            return new BsonDocument("$toString", value);
         }
 
         /// <summary>
@@ -1057,11 +1011,20 @@ namespace MongoDB.Entities.InnerQuery
             {
                 var member = memberExpression.Member;
 
+                if (member.Name is nameof(Nullable<int>.HasValue) or nameof(Nullable<int>.Value) &&
+                    memberExpression.Expression is { } nullableSource && IsNullableMember(member))
+                {
+                    var nullable = BuildMongoSelectExpression(nullableSource);
+                    return member.Name == nameof(Nullable<int>.HasValue)
+                        ? new BsonDocument("$ne", new BsonArray { OrNull(nullable), BsonNull.Value })
+                        : nullable;
+                }
+
                 // Handle member access of string objects
                 if (member.DeclaringType == typeof(string))
                 {
-                    if (member.Name == "Length")
-                        return new BsonDocument("$strLenCP", BuildMongoSelectExpression(memberExpression.Expression));
+                    if (member.Name == nameof(string.Length) && memberExpression.Expression is { } stringSource)
+                        return new BsonDocument("$strLenCP", BuildStringOperand(stringSource));
 
                     throw new InvalidQueryException($"{member.Name} property on String not supported due to lack of Mongo support :(");
                 }
@@ -1178,6 +1141,13 @@ namespace MongoDB.Entities.InnerQuery
             {
                 var left = binExp.Left;
                 var right = binExp.Right;
+                if (binExp.NodeType == ExpressionType.Add && (left.Type == typeof(string) || right.Type == typeof(string)))
+                {
+                    // Unlike $concat, CLR string concatenation treats null as empty text.
+                    BsonDocument Part(Expression operand) => new("$ifNull", new BsonArray { BuildStringOperand(operand), "" });
+                    return new BsonDocument("$concat", new BsonArray { Part(left), Part(right) });
+                }
+
                 var equality = binExp.NodeType is ExpressionType.Equal or ExpressionType.NotEqual;
                 var leftValue = equality ? BuildComparisonOperand(left, right) : BuildMongoSelectExpression(left);
                 var rightValue = equality ? BuildComparisonOperand(right, left) : BuildMongoSelectExpression(right);
@@ -1195,29 +1165,6 @@ namespace MongoDB.Entities.InnerQuery
                     binExp.NodeType is ExpressionType.LessThan or ExpressionType.LessThanOrEqual
                         or ExpressionType.GreaterThan or ExpressionType.GreaterThanOrEqual)
                     return LiftedComparison(mongoOperator, leftValue, rightValue);
-
-                // Support string concatenation via the "+" operator.
-                // If either side is a string, then replace $add with $concat
-                if (binExp.NodeType == ExpressionType.Add && (binExp.Left.Type == typeof(string) || binExp.Right.Type == typeof(string)))
-                {
-                    mongoOperator = "$concat";
-
-                    // Convert non-string values to strings for MongoDB $concat
-                    if (binExp.Left.Type != typeof(string))
-                    {
-                        leftValue = new BsonDocument("$toString", leftValue);
-                    }
-                    if (binExp.Right.Type != typeof(string))
-                    {
-                        rightValue = new BsonDocument("$toString", rightValue);
-                    }
-
-                    // In Mongo: $concat(null, "foo") => null.
-                    // In  .Net: null + "foo" => foo
-                    // So swap out null strings with empty strings to match .Net behavior
-                    leftValue = ReplaceNullStringWithEmptyString(binExp.Left.Type == typeof(string) ? binExp.Left.Type : typeof(string), leftValue);
-                    rightValue = ReplaceNullStringWithEmptyString(binExp.Right.Type == typeof(string) ? binExp.Right.Type : typeof(string), rightValue);
-                }
 
                 // BSON dates use milliseconds. Keep durations in ticks until they meet a date operand.
                 if (binExp.NodeType is ExpressionType.Subtract or ExpressionType.Add)
@@ -1310,8 +1257,8 @@ namespace MongoDB.Entities.InnerQuery
                         if (callExp.Arguments.Count != 2)
                             throw new InvalidQueryException($"Only supported overload of string.Compare (and CompareOrdinal) is string.Compare(string, string)");
 
-                        var exp1 = BuildComparisonOperand(callExp.Arguments[0], callExp.Arguments[1]);
-                        var exp2 = BuildComparisonOperand(callExp.Arguments[1], callExp.Arguments[0]);
+                        var exp1 = BuildStringOperand(callExp.Arguments[0]);
+                        var exp2 = BuildStringOperand(callExp.Arguments[1]);
 
                         return new BsonDocument("$cmp", new BsonArray([exp1, exp2]));
                     }
@@ -1327,7 +1274,7 @@ namespace MongoDB.Entities.InnerQuery
                         if (callExp.Arguments[0] is not ConstantExpression { Value: string or char } argument)
                             throw new InvalidQueryException($".{callExp.Method.Name}(...) requires a constant search value.");
 
-                        var input = BuildMongoSelectExpression(callExp.Object);
+                        var input = BuildStringOperand(callExp.Object);
                         var text = argument.Value.ToString()!;
                         if (callExp.Method.Name == nameof(string.EndsWith))
                             return new BsonDocument("$regexMatch", new BsonDocument
@@ -1342,9 +1289,9 @@ namespace MongoDB.Entities.InnerQuery
                     }
 
                     if (callExp.Method.Name == "ToUpper")
-                        return new BsonDocument("$toUpper", BuildMongoSelectExpression(callExp.Object));
+                        return new BsonDocument("$toUpper", BuildStringOperand(callExp.Object));
                     if (callExp.Method.Name == "ToLower")
-                        return new BsonDocument("$toLower", BuildMongoSelectExpression(callExp.Object));
+                        return new BsonDocument("$toLower", BuildStringOperand(callExp.Object));
 
                     if (callExp.Method.Name is nameof(string.Trim) or nameof(string.TrimStart) or nameof(string.TrimEnd))
                     {
@@ -1354,7 +1301,7 @@ namespace MongoDB.Entities.InnerQuery
                             nameof(string.TrimEnd) => "$rtrim",
                             _ => "$trim"
                         };
-                        var options = new BsonDocument("input", BuildMongoSelectExpression(callExp.Object));
+                        var options = new BsonDocument("input", BuildStringOperand(callExp.Object));
                         if (callExp.Arguments.Count == 1)
                         {
                             var chars = callExp.Arguments[0] switch
@@ -1374,9 +1321,9 @@ namespace MongoDB.Entities.InnerQuery
                     {
                         return new BsonDocument("$replaceAll", new BsonDocument
                         {
-                            {"input", BuildMongoSelectExpression(callExp.Object)},
-                            {"find", BuildMongoSelectExpression(callExp.Arguments[0])},
-                            {"replacement", BuildMongoSelectExpression(callExp.Arguments[1])}
+                            {"input", BuildStringOperand(callExp.Object)},
+                            {"find", BuildStringOperand(callExp.Arguments[0])},
+                            {"replacement", BuildStringOperand(callExp.Arguments[1])}
                         });
                     }
 
@@ -1384,8 +1331,8 @@ namespace MongoDB.Entities.InnerQuery
                     if (callExp.Method.Name == "Split" && callExp.Arguments.Count >= 1)
                     {
                         return new BsonDocument("$split", new BsonArray([
-                            BuildMongoSelectExpression(callExp.Object),
-                            BuildMongoSelectExpression(callExp.Arguments[0])
+                            BuildStringOperand(callExp.Object),
+                            BuildStringOperand(callExp.Arguments[0])
                         ]));
                     }
 
@@ -1400,7 +1347,7 @@ namespace MongoDB.Entities.InnerQuery
                         // Build {$substrCP: ["stringToTakeSubstringOf", index, count]}
                         return new BsonDocument("$substrCP",
                                                 new BsonArray([
-                                                    BuildMongoSelectExpression(callExp.Object),
+                                                    BuildStringOperand(callExp.Object),
                                                     BuildMongoSelectExpression(callExp.Arguments[0]),
                                                     characterCount
                                                 ]));
@@ -1411,8 +1358,8 @@ namespace MongoDB.Entities.InnerQuery
                         // Build {indexOfCP: ["stringToSearchWithin", "stringToSearchFor"]}
                         return new BsonDocument("$indexOfCP",
                                                 new BsonArray([
-                                                    BuildMongoSelectExpression(callExp.Object),
-                                                    BuildMongoSelectExpression(callExp.Arguments[0])
+                                                    BuildStringOperand(callExp.Object),
+                                                    BuildStringOperand(callExp.Arguments[0])
                                                 ]));
                     }
 
@@ -2107,6 +2054,30 @@ namespace MongoDB.Entities.InnerQuery
             throw new InvalidQueryException("Unsupported Expression inside SelectMany");
         }
 
+        private BsonDocument BuildDocumentProjection(NewExpression creation)
+        {
+            var fields = new BsonDocument();
+            if (creation.Members is { } members)
+            {
+                for (var i = 0; i < members.Count; i++)
+                    fields.Add(GetMongoFieldName(members[i]), BuildMongoSelectExpression(creation.Arguments[i]));
+                return fields;
+            }
+
+            if (creation.Arguments.Count == 0) return fields;
+
+            // Typed constructors supply parameter names instead of the selector's member list.
+            var parameters = creation.Constructor!.GetParameters();
+            var properties = creation.Type.GetProperties();
+            for (var i = 0; i < parameters.Length; i++)
+            {
+                var name = parameters[i].Name!;
+                var property = properties.FirstOrDefault(p => p.Name.Equals(name, StringComparison.OrdinalIgnoreCase));
+                fields.Add(property == null ? name : GetMongoFieldName(property), BuildMongoSelectExpression(creation.Arguments[i]));
+            }
+            return fields;
+        }
+
         /// <summary>Adds a new $project stage to the pipeline for a .Select method call</summary>
         public void EmitPipelineStageForSelect(LambdaExpression lambdaExp)
         {
@@ -2125,102 +2096,19 @@ namespace MongoDB.Entities.InnerQuery
                 visitor.Visit(lambdaExp.Body);
             }
 
-            // Select supports the following modes:
-            //    NewExpression:      Select(c => new { c.Age + 10, Name = c.FirstName })
-            //    Non-new expression: Select(c => 10)
-            //    Non-new expression: Select(c => c.Age)
-            //    Non-new expression: Select(c => (c.Age + 10) > 15)
-
-            // Handle the hard case: Select(c => new { c.Age, Name = c.FirstName,  })
-            if (lambdaExp.Body.NodeType == ExpressionType.New)
+            var creation = lambdaExp.Body as NewExpression ?? (lambdaExp.Body as MemberInitExpression)?.NewExpression;
+            if (creation != null)
             {
-                if (lambdaExp.Body.Type.IsAnonymousType())
+                var fields = BuildDocumentProjection(creation);
+                if (lambdaExp.Body is MemberInitExpression initializer)
                 {
-                    var newExp = (NewExpression)lambdaExp.Body;
-                    var newExpProperties = newExp.Type.GetProperties();
-
-                    // Get the mongo field names for each property in the new {...}
-                    var fieldNames = newExp.Arguments
-                        .Select((c, i) => new
-                        {
-                            FieldName = newExpProperties[i].Name,
-                            ExpressionValue = BuildMongoSelectExpression(c)
-                        })
-                        .Select(c => new BsonElement(c.FieldName, c.ExpressionValue))
-                        .ToList();
-
-                    // Remove the unnecessary _id field
-                    if (fieldNames.All(c => c.Name != "_id" && c.Name != "Id"))
-                        fieldNames.Add(new BsonElement("_id", new BsonInt32(0)));
-
-                    // Perform the projection on multiple fields
-                    AddToPipeline("$project", new BsonDocument(fieldNames));
-
-                    _currentPipelineDocumentUsesResultHack = false;
-                    return;
-                }
-                // Handle the complex case: Select(c => new ProjectClass(c.Id, c.Name, c.Value))
-                else
-                {
-                    var newExp = (NewExpression)lambdaExp.Body;
-                    List<BsonElement> fieldNames;
-
-                    // Check if this is a constructor with parameters
-                    if (newExp.Constructor != null && newExp.Arguments.Count > 0)
-                    {
-                        fieldNames = BuildFieldProjectionsForConstructor(newExp);
-                    }
-                    else
-                    {
-                        // Fallback to the original method for parameterless constructors
-                        fieldNames = BuildFieldProjections(newExp);
-                    }
-
-                    // Remove the unnecessary _id field
-                    if (fieldNames.All(c => c.Name != "_id" && c.Name != "Id"))
-                        fieldNames.Add(new BsonElement("_id", new BsonInt32(0)));
-
-                    // Perform the projection on multiple fields
-                    AddToPipeline("$project", new BsonDocument(fieldNames));
-
-                    _currentPipelineDocumentUsesResultHack = false;
-                    return;
-                }
-            }
-
-            // Handle typed hard case: Select(c => new Foo(c.Code) { Bar = c.FirstName })
-            if (lambdaExp.Body is MemberInitExpression memberInitExp)
-            {
-                List<BsonElement> fieldNames;
-
-                // Check if the constructor has parameters
-                if (memberInitExp.NewExpression.Constructor != null && memberInitExp.NewExpression.Arguments.Count > 0)
-                {
-                    // Use the enhanced constructor projection method
-                    fieldNames = BuildFieldProjectionsForConstructor(memberInitExp.NewExpression);
-                }
-                else
-                {
-                    // Use the original method for parameterless constructors
-                    fieldNames = BuildFieldProjections(memberInitExp.NewExpression);
+                    foreach (var binding in initializer.Bindings.Cast<MemberAssignment>())
+                        fields.Add(GetMongoFieldName(binding.Member), BuildMongoSelectExpression(binding.Expression));
                 }
 
-                // Add member assignments (property initializers)
-                var assignments = memberInitExp.Bindings.Cast<MemberAssignment>().Select(x => new
-                {
-                    FieldName = GetMongoFieldName(x.Member),
-                    ExpressionValue = BuildMongoSelectExpression(x.Expression)
-                })
-                    .Select(c => new BsonElement(c.FieldName, c.ExpressionValue));
-                fieldNames.AddRange(assignments);
-
-                // Remove the unnecessary _id field
-                if (fieldNames.All(c => c.Name != "_id"))
-                    fieldNames.Add(new BsonElement("_id", new BsonInt32(0)));
-                
-                // Perform the projection on multiple fields
-                AddToPipeline("$project", new BsonDocument(fieldNames));
-
+                // MongoDB otherwise retains the source _id and makes equal projections distinct.
+                if (!fields.Contains("_id")) fields.Add("_id", 0);
+                AddToPipeline("$project", fields);
                 _currentPipelineDocumentUsesResultHack = false;
                 return;
             }
@@ -2236,122 +2124,6 @@ namespace MongoDB.Entities.InnerQuery
                 new BsonElement("_id", new BsonInt32(0)),
             });
             _currentPipelineDocumentUsesResultHack = true;
-
-
-
-            /// <summary>
-            /// Builds field projections for constructor with parameters.
-            /// Supports complex constructor calls like: new TestEntity(x.Id, x.Name, x.Value + 10)
-            /// </summary>
-            List<BsonElement> BuildFieldProjectionsForConstructor(NewExpression newExpression)
-            {
-                var fieldNames = new List<BsonElement>();
-                var constructor = newExpression.Constructor;
-                var parameters = constructor.GetParameters();
-                var arguments = newExpression.Arguments;
-
-                if (parameters.Length != arguments.Count)
-                {
-                    throw new NotSupportedException($"Constructor parameter count ({parameters.Length}) doesn't match argument count ({arguments.Count}) for type: {newExpression.Type.FullName}");
-                }
-
-                // Map constructor parameters to properties
-                var properties = newExpression.Type.GetProperties();
-                var propertyMap = new Dictionary<string, PropertyInfo>(StringComparer.OrdinalIgnoreCase);
-                foreach (var prop in properties)
-                {
-                    propertyMap[prop.Name] = prop;
-                }
-
-                for (int i = 0; i < parameters.Length; i++)
-                {
-                    var parameter = parameters[i];
-                    var argument = arguments[i];
-                    var parameterName = parameter.Name;
-
-                    // Try to find a matching property by name
-                    PropertyInfo matchingProperty = null;
-                    
-                    // First try exact match
-                    if (propertyMap.TryGetValue(parameterName, out matchingProperty))
-                    {
-                        // Found exact match
-                    }
-                    // Then try case-insensitive match
-                    else
-                    {
-                        matchingProperty = properties.FirstOrDefault(p => 
-                            string.Equals(p.Name, parameterName, StringComparison.OrdinalIgnoreCase));
-                    }
-
-                    string fieldName;
-                    if (matchingProperty != null)
-                    {
-                        // Use the property name as field name
-                        fieldName = GetMongoFieldName(matchingProperty);
-                    }
-                    else
-                    {
-                        // If no matching property found, use parameter name
-                        fieldName = parameterName;
-                    }
-
-                    // Build the MongoDB expression for this argument
-                    var expressionValue = BuildMongoSelectExpression(argument);
-                    fieldNames.Add(new BsonElement(fieldName, expressionValue));
-                }
-
-                return fieldNames;
-            }
-
-            List<BsonElement> BuildFieldProjections(NewExpression newExpression)
-            {
-                var argsExpression = newExpression.Arguments;
-                try
-                {
-                    return argsExpression.Select(x =>
-                        {
-                            if (x is MemberExpression
-                                {
-                                    Expression:
-                                    {
-                                        //NodeType: ExpressionType.Parameter
-                                    }
-                                } memberExp)
-                            {
-                                return new
-                                {
-                                    FieldName = GetMongoFieldName(memberExp.Member),
-                                    ExpressionValue = BuildMongoSelectExpression(memberExp)
-                                };
-                            }
-
-                            if (x is UnaryExpression
-                                {
-                                    Operand: MemberExpression
-                                    {
-                                        //Expression: { NodeType: ExpressionType.Parameter }
-                                    } nestedMemberExp
-                                })
-                            {
-                                return new
-                                {
-                                    FieldName = GetMongoFieldName(nestedMemberExp.Member),
-                                    ExpressionValue = BuildMongoSelectExpression(nestedMemberExp)
-                                };
-                            }
-
-                            throw new NotSupportedException(
-                                $"Not supported express of: [{x}].");
-                        })
-                        .Select(c => new BsonElement(c.FieldName, c.ExpressionValue))
-                        .ToList();
-                }
-                catch (NotSupportedException e)
-                {
-                    throw new NotSupportedException($"Not supported express of: [{newExpression}], see inner exception for details.", e);
-                }
-            }
         }
 
         public void EmitPipelineStageForOfType(MethodCallExpression mce)
@@ -2670,19 +2442,22 @@ namespace MongoDB.Entities.InnerQuery
             keys.Push(order);
             if (order.Arguments[0] is MethodCallExpression source) EmitPipelineStageForMethod(source);
 
+            // A CLR member can translate to an operator, such as $minute. Only ordinary
+            // field references can go directly into $sort and retain index eligibility.
+            var translated = keys.Select(key => (
+                Value: BuildMongoSelectExpression(GetLambda(key).Body),
+                Direction: key.Method.Name is "OrderBy" or "ThenBy" ? 1 : -1
+            )).ToArray();
+            var computed = translated.Any(key => key.Value is not BsonString { Value: ['$', not '$', ..] });
+            var wrapper = computed ? new BsonDocument("row", "$$ROOT") : null;
             var sort = new BsonDocument();
-            var computed = keys.Any(key => GetLambda(key).Body is not MemberExpression);
-            // Keep plain field sorts indexable. For expression keys, wrap the original document
-            // so no temporary name can overwrite a stored field or escape into a projection.
-            var wrapper = new BsonDocument("row", "$$ROOT");
-            foreach (var key in keys)
+            foreach (var (value, direction) in translated)
             {
-                var expression = GetLambda(key).Body;
-                var name = computed ? "key" + sort.ElementCount : GetMongoFieldName(expression, true);
-                if (computed) wrapper.Add(name, BuildMongoSelectExpression(expression));
+                var name = computed ? "key" + sort.ElementCount : value.AsString[1..];
+                wrapper?.Add(name, value);
                 if (sort.Contains(name))
                     throw new InvalidQueryException("ThenBy(Descending) can't resort on previous sort field.");
-                sort.Add(name, key.Method.Name is "OrderBy" or "ThenBy" ? 1 : -1);
+                sort.Add(name, direction);
             }
 
             if (computed) AddToPipeline("$replaceRoot", new BsonDocument("newRoot", wrapper));
