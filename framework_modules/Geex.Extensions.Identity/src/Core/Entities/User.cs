@@ -113,24 +113,49 @@ namespace Geex.Extensions.Identity.Core.Entities
         public string Password { get; internal set; }
         public string? TenantCode { get; set => field = value ?? string.Empty; } = string.Empty;
 
+        private Dictionary<string, RevisionTarget>? _selectedOrganizations;
+
         internal void AddOrg(Org entity)
         {
             if (!OrgCodes.Contains(entity.Code))
-                ApplyValidatedOrgs([.. OrgCodes, entity.Code]);
+                ApplyValidatedOrgs([.. OrgCodes, entity.Code], entity);
         }
 
-        internal void ReplaceOrgCodes(IReadOnlyDictionary<string, string> destinations)
+        internal void ReplaceOrgCodes(IReadOnlyDictionary<string, Org> moved)
         {
-            var codes = OrgCodes.Select(code => destinations.GetValueOrDefault(code, code)).Distinct().ToList();
-            if (!OrgCodes.SequenceEqual(codes)) ApplyValidatedOrgs(codes);
+            var codes = OrgCodes.Select(code => moved.TryGetValue(code, out var org) ? org.Code : code).Distinct().ToList();
+            ApplyValidatedOrgs(codes, OrgCodes.Where(moved.ContainsKey).Select(code => moved[code]));
         }
 
         public void AssignOrgs(params IEnumerable<string> orgs) =>
             ApplyValidatedOrgs(this.RequireTracked().RequireOrganizations(TenantCode, orgs));
 
-        internal void ApplyValidatedOrgs(List<string> codes)
+        internal void ApplyValidatedOrgs(List<Org> organizations) =>
+            ApplyValidatedOrgs(organizations.Select(org => org.Code).ToList(), organizations);
+
+        internal void ApplyValidatedOrgs(List<string> codes, params IEnumerable<Org> selected)
         {
+            if (OrgCodes.SequenceEqual(codes)) return;
+            foreach (var org in selected)
+                (_selectedOrganizations ??= [])[org.Code] = new(org.Id, org.Revision);
             OrgCodes = codes;
+        }
+
+        internal void CheckOrganizationChanges(IUser? before)
+        {
+            var previous = before?.OrgCodes ?? [];
+            if (previous.SequenceEqual(OrgCodes)) return;
+            // 改码时查不到尚未提交的新成员. 只让最终新增的关系与所选组织的改码/删除竞争版本.
+            foreach (var code in OrgCodes.Except(previous))
+            {
+                if (_selectedOrganizations == null || !_selectedOrganizations.TryGetValue(code, out var target))
+                    throw TenantRelations.SelectionChanged();
+                var org = DbContext.MemoryDataCache.Get<Org>(target.Id);
+                if (org == null || org.Code != code || (org.TenantCode ?? "") != (TenantCode ?? ""))
+                    throw TenantRelations.SelectionChanged();
+                org.RequireRevision(target.Revision);
+                org.MarkRevisionChanged();
+            }
             AddDomainEvent(new UserOrgChangedEvent(Id, [.. OrgCodes]) { TenantCode = TenantCode ?? string.Empty });
         }
 
@@ -181,9 +206,7 @@ namespace Geex.Extensions.Identity.Core.Entities
         public async Task EditAsync(EditUserRequest request, CancellationToken cancellationToken = default)
         {
             var work = this.RequireTracked();
-            if (request.Id != Id)
-                throw new WriteConflictException(WriteConflictReason.SelectionChanged, "编辑对象与所选用户不一致, 请重新选择.");
-            this.RequireRevision(request.Revision);
+            this.RequireRevision(request.Id, request.Revision);
             var history = ServiceProvider.GetRequiredService<UserChangeHistory>();
             var before = history.Capture(this);
             var now = ServiceProvider.GetRequiredService<TimeProvider>().GetUtcNow();
@@ -199,7 +222,7 @@ namespace Geex.Extensions.Identity.Core.Entities
             if (email != null || phone != null)
                 CheckContacts(work.Query<User>().InTenant(TenantCode).Where(x => x.Id != Id), email, phone);
 
-            var orgCodes = request.Organizations.HasValue ? work.RequireSelectedOrganizations(TenantCode, request.Organizations.Value!) : null;
+            var organizations = request.Organizations.HasValue ? work.RequireSelectedOrganizations(TenantCode, request.Organizations.Value!) : null;
             var roles = request.RoleIds.HasValue ? work.RequireRoles(TenantCode, request.RoleIds.Value!) : null;
             var enabled = request.IsEnable.HasValue ? request.IsEnable.Value!.Value : IsEnable;
             if (!enabled || request.DeactivationDate.HasValue)
@@ -221,7 +244,7 @@ namespace Geex.Extensions.Identity.Core.Entities
                     session.InvalidateAfterSave();
             }
             if (roles != null) ApplyValidatedRoles(roles);
-            if (orgCodes != null) ApplyValidatedOrgs(orgCodes);
+            if (organizations != null) ApplyValidatedOrgs(organizations);
             history.Record(this, before, "编辑用户");
         }
 

@@ -10,7 +10,7 @@
 
         public string Detail { get; set; }
         public TodoType TodoType { get; set; }
-        public object Meta { get; }
+        public object Meta { get; private set; }
         public string _ { get; set; }
 
         //public class ToDoContentGqlConfig : GqlConfig.Object<ToDoContent>

@@ -841,7 +841,7 @@ public partial class AuthorizationChangesTests(TestApplicationFactory factory) :
         await Denied($$"""setRoleDefault(request: { roleId: "{{roleId}}", revision: "old", defaultRoleRevision: "old" })""");
         await Denied($$"""resetUserPassword(request: { userId: "{{userId}}", password: "denied" }) { id }""");
         await Denied("""importOrg(request: { orgItems: [{ code: "imported", name: "imported" }] }) { id }""");
-        await Denied("""moveOrg(request: { id: "org", newParentOrgCode: "root" })""");
+        await Denied("""moveOrg(request: { id: "org", revision: "old", newParent: { id: "parent", code: "root" } })""");
         await Denied("fixUserOrg");
         await Denied("""setTenantAvailability(request: { code: "default", isEnabled: false, version: "denied" })""");
         await Denied($$"""changeOrganizationMembers(request: { organization: { id: "original", code: "root" }, userIds: ["{{userId}}"], add: true })""");
@@ -1194,7 +1194,7 @@ public partial class AuthorizationChangesTests(TestApplicationFactory factory) :
     [Theory]
     [InlineData("query { orgs(take: 1) { totalCount } }")]
     [InlineData("mutation { updateOrg(request: { id: \"ID\", revision: \"old\", name: \"other\" }) { id } }")]
-    [InlineData("mutation { moveOrg(request: { id: \"ID\", newParentOrgCode: \"\" }) }")]
+    [InlineData("mutation { moveOrg(request: { id: \"ID\", revision: \"old\", newParent: null }) }")]
     [InlineData("mutation { importOrg(request: { orgItems: [] }) { id } }")]
     [InlineData("query { orgDeletionScope(ids: [\"ID\"]) }")]
     [InlineData("mutation { deleteOrg(targets: [{id: \"ID\", revision: \"old\"}], expectedIds: [\"ID\"]) }")]

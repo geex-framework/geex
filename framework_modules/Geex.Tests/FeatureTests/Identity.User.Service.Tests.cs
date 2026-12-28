@@ -292,11 +292,35 @@ namespace Geex.Tests.FeatureTests
         }
 
         [Fact]
+        public async Task DeleteUserRejectsChangesMadeAfterReview()
+        {
+            var seed = ScopedService.GetRequiredService<IUnitOfWork>();
+            var user = seed.Create(new CreateUserRequest
+            {
+                Username = "review_" + ObjectId.GenerateNewId(), Password = "Local-test-1"
+            });
+            await seed.SaveChanges();
+            var reviewed = new RevisionTarget(user.Id, user.Revision);
+            await user.EditAsync(new EditUserRequest { Id = user.Id, Revision = user.Revision, Nickname = "已改名" });
+            await seed.SaveChanges();
+
+            using var scope = RootService.CreateScope();
+            var work = scope.ServiceProvider.GetRequiredService<IUnitOfWork>();
+            var failure = await Record.ExceptionAsync(() => work.DeleteReviewedAsync<User>([reviewed]));
+            await work.SaveChanges();
+
+            using var read = RootService.CreateScope();
+            var users = read.ServiceProvider.GetRequiredService<IUnitOfWork>().Query<IUser>();
+            users.Single(x => x.Id == reviewed.Id).Nickname.ShouldBe("已改名");
+            Assert.IsType<WriteConflictException>(failure).Reason.ShouldBe(WriteConflictReason.RevisionChanged);
+        }
+
+        [Fact]
         public async Task DeleteUserServiceShouldWork()
         {
             // Arrange
             var testUsername = $"deleteuser_{ObjectId.GenerateNewId()}";
-            string userId;
+            RevisionTarget target;
 
             // Create user
             using (var setupScope = ScopedService.CreateScope())
@@ -314,7 +338,7 @@ namespace Geex.Tests.FeatureTests
                     Organizations = []
                 });
                 await setupUow.SaveChanges();
-                userId = user.Id;
+                target = new RevisionTarget(user.Id, user.Revision);
             }
 
             // Act - Delete user
@@ -323,8 +347,7 @@ namespace Geex.Tests.FeatureTests
             {
                 var deleteUow = deleteScope.ServiceProvider.GetService<IUnitOfWork>();
 
-                var deleteRequest = new DeleteUserRequest { Id = userId };
-                result = await deleteUow.Request(deleteRequest);
+                result = await deleteUow.DeleteReviewedAsync<User>([target]);
                 await deleteUow.SaveChanges();
             }
 
@@ -333,7 +356,7 @@ namespace Geex.Tests.FeatureTests
             using (var verifyScope = ScopedService.CreateScope())
             {
                 var verifyUow = verifyScope.ServiceProvider.GetService<IUnitOfWork>();
-                var deletedUser = verifyUow.Query<IUser>().FirstOrDefault(x => x.Id == userId);
+                var deletedUser = verifyUow.Query<IUser>().FirstOrDefault(x => x.Id == target.Id);
                 deletedUser.ShouldBeNull();
             }
         }

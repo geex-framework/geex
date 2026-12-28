@@ -32,7 +32,7 @@ public partial class Message : Entity<Message>, IMessage, ITenantFilteredEntity,
         Meta = meta;
     }
 
-    public Message(string text, IMessageContent content = default,
+    public Message(string text, IMessageContent? content = default,
         MessageSeverityType severity = MessageSeverityType.Info, JsonNode? meta = null) : this(text, severity, meta)
     {
         Content = content;
@@ -47,7 +47,7 @@ public partial class Message : Entity<Message>, IMessage, ITenantFilteredEntity,
     public virtual IQueryable<MessageDistribution> Distributions =>
         DbContext.Query<MessageDistribution>().Where(x => x.MessageId == Id);
 
-    public IMessageContent Content { get; private set; }
+    public IMessageContent? Content { get; private set; }
     public string? FromUserId { get; internal init; }
 
     public MessageType MessageType { get; set; }
@@ -132,7 +132,7 @@ public partial class Message : Entity<Message>, IMessage, ITenantFilteredEntity,
     [HotChocolate.GraphQLIgnore]
     public void Edit(EditMessageRequest request)
     {
-        this.RequireRevision(request.Revision);
+        this.RequireRevision(request.Id, request.Revision);
         if (request.Severity is { HasValue: true, Value: null } ||
             request.MessageType is { HasValue: true, Value: null })
             throw new BusinessException(GeexExceptionType.ValidationFailed, message: "消息级别/类型不能为空.");

@@ -13,7 +13,7 @@ namespace Geex.Extensions.Messaging
         string Revision { get; }
         string? FromUserId { get; }
         public MessageType MessageType { get; }
-        public IMessageContent Content { get; }
+        public IMessageContent? Content { get; }
         IList<string> ToUserIds { get; }
         MessageSeverityType Severity { get; set; }
         public string Title { get; }

@@ -6,6 +6,7 @@ using Geex.Extensions.Identity.Requests;
 using Geex.Extensions.Identity.Core.Entities;
 using Geex.Extensions.Messaging;
 using Geex.Extensions.Messaging.Core.Entities;
+using Geex.Extensions.Messaging.Requests;
 using Microsoft.Extensions.DependencyInjection;
 using MongoDB.Bson;
 using MongoDB.Entities;
@@ -119,9 +120,45 @@ public class PartialUpdateApiTests(TestApplicationFactory factory) : TestsBase(f
     }
 
     [Fact]
+    public async Task DirectOrgEditRejectsAnotherIdWithTheSameRevision()
+    {
+        var work = ScopedService.GetRequiredService<IUnitOfWork>();
+        var org = work.Attach(new Org("team" + ObjectId.GenerateNewId(), "原组织"));
+        var other = work.Attach(new Org("team" + ObjectId.GenerateNewId(), "另一组织"));
+        org.Revision.ShouldBe(other.Revision);
+        var request = UpdateOrgRequest.New(other.Id, other.Revision, name: "错误改名");
+
+        var failure = Record.Exception(() => org.UpdateOrg(request));
+        await work.SaveChanges();
+
+        using var verify = RootService.CreateScope();
+        var stored = verify.ServiceProvider.GetRequiredService<IUnitOfWork>().Query<Org>();
+        stored.Single(x => x.Id == org.Id).Name.ShouldBe("原组织");
+        Assert.IsType<WriteConflictException>(failure).Reason.ShouldBe(WriteConflictReason.SelectionChanged);
+    }
+
+    [Fact]
+    public async Task DirectMessageEditRejectsAnotherIdWithTheSameRevision()
+    {
+        var work = ScopedService.GetRequiredService<IUnitOfWork>();
+        var message = work.Attach(new Message("原消息", MessageSeverityType.Info));
+        var other = work.Attach(new Message("另一消息", MessageSeverityType.Info));
+        message.Revision.ShouldBe(other.Revision);
+        var request = new EditMessageRequest { Id = other.Id, Revision = other.Revision, Text = "错误改写" };
+
+        var failure = Record.Exception(() => message.Edit(request));
+        await work.SaveChanges();
+
+        using var verify = RootService.CreateScope();
+        var stored = verify.ServiceProvider.GetRequiredService<IUnitOfWork>().Query<Message>();
+        stored.Single(x => x.Id == message.Id).Title.ShouldBe("原消息");
+        Assert.IsType<WriteConflictException>(failure).Reason.ShouldBe(WriteConflictReason.SelectionChanged);
+    }
+
+    [Fact]
     public void DirectOrgEditRejectsExplicitNullAndPreservesOmittedFields()
     {
-        IOrg org = new Org("engineering", "Engineering");
+        IOrg org = ScopedService.GetRequiredService<IUnitOfWork>().Attach(new Org("engineering", "Engineering"));
         Should.Throw<BusinessException>(() => org.UpdateOrg(UpdateOrgRequest.New(org.Id, org.Revision, name: null)));
         org.Name.ShouldBe("Engineering");
         Should.Throw<BusinessException>(() => org.UpdateOrg(UpdateOrgRequest.New(org.Id, org.Revision, name: "Invalid", code: null)));

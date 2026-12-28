@@ -34,9 +34,7 @@ public partial class MockWechatProfile : Entity<MockWechatProfile>, IRevisioned
 
     public void Update(EditMockWechatProfileRequest request)
     {
-        if (request.Id != Id)
-            throw new WriteConflictException(WriteConflictReason.SelectionChanged, "编辑对象与所选微信模拟档案不一致, 请重新选择.");
-        this.RequireRevision(request.Revision);
+        this.RequireRevision(request.Id, request.Revision);
         OpenId = request.OpenId;
         Nickname = request.Nickname;
         UnionId = request.UnionId;

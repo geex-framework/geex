@@ -171,12 +171,12 @@ public sealed partial class ApprovalFlowLifecycleTests
         var final = code + "_final";
         using var scope = RootService.CreateScope();
         var work = scope.ServiceProvider.GetRequiredService<IUnitOfWork>();
-        work.Attach(new Org(parent, "上级"));
+        var destination = work.Attach(new Org(parent, "上级"));
         var original = work.Attach(new Org(code, "原组织"));
         work.Attach(new Org(code + ".child", "原分部"));
         var branch = work.Attach(new FlowSubmitTestEntity { OrgCode = code + ".child" });
         var reassigned = work.Attach(new FlowSubmitTestEntity { OrgCode = code });
-        original.MoveToParent(parent);
+        original.MoveToParent(new(original.Id, original.Revision, new OrganizationReference(destination.Id, parent)));
         Assert.Equal(moved + ".child", branch.OrgCode);
         Assert.Equal(moved, reassigned.OrgCode);
         await work.Request(CreateOrgRequest.New(code, "新组织", OrgTypeEnum.Default));

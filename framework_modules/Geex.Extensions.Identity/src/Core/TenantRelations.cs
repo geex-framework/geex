@@ -13,7 +13,7 @@ namespace Geex.Extensions.Identity.Core;
 
 internal enum OrganizationSelection
 {
-    Assignment, TransferPreview, TransferConfirmation
+    Assignment, Transfer
 }
 
 // 在保存阶段比较原值, 让页面/导入/后台任务共用角色和租户的确认依据.
@@ -23,7 +23,9 @@ internal interface ITenantImpactMember : ITenantFilteredEntity, ISaveIntercepted
     {
         var work = (IUnitOfWork)DbContext;
         var old = originalValue as ITenantFilteredEntity;
-        var changedRoles = this is User user ? user.CheckRoleChanges(old as IUser) : null;
+        var user = this as User;
+        var changedRoles = user?.CheckRoleChanges(old as IUser);
+        user?.CheckOrganizationChanges(old as IUser);
         if (old is null || old.TenantCode != TenantCode)
         {
             if (old != null) work.MarkTenantImpactChanged(old.TenantCode);
@@ -78,7 +80,7 @@ internal static class TenantRelations
         return tenantCode;
     }
 
-    public static List<string> RequireSelectedOrganizations(this IUnitOfWork uow, string? tenantCode,
+    public static List<Org> RequireSelectedOrganizations(this IUnitOfWork uow, string? tenantCode,
         IEnumerable<OrganizationReference> references, OrganizationSelection purpose = OrganizationSelection.Assignment)
     {
         var expectedIds = new Dictionary<string, string>();
@@ -92,17 +94,17 @@ internal static class TenantRelations
         return RequireOrganizations(uow, tenantCode, expectedIds.Keys, purpose, expectedIds);
     }
 
-    private static WriteConflictException SelectionChanged() =>
+    internal static WriteConflictException SelectionChanged() =>
         new(WriteConflictReason.SelectionChanged, "所选组织已变化, 请刷新后重新选择.", "organizations");
 
-    public static List<string> RequireOrganizations(this IUnitOfWork uow, string? tenantCode, IEnumerable<string> references)
+    public static List<Org> RequireOrganizations(this IUnitOfWork uow, string? tenantCode, IEnumerable<string> references)
         => RequireOrganizations(uow, tenantCode, references, OrganizationSelection.Assignment, null);
 
-    private static List<string> RequireOrganizations(IUnitOfWork uow, string? tenantCode, IEnumerable<string> references,
+    private static List<Org> RequireOrganizations(IUnitOfWork uow, string? tenantCode, IEnumerable<string> references,
         OrganizationSelection purpose, IReadOnlyDictionary<string, string>? expectedIds)
     {
         var codes = references.Distinct().ToList();
-        if (codes.Count == 0) return codes;
+        if (codes.Count == 0) return [];
         var found = uow.Query<Org>().InTenant(tenantCode).Where(o => codes.Contains(o.Code)).ToList();
         var complete = found.Count == codes.Count && found.DistinctBy(o => o.Code).Count() == codes.Count;
         if (expectedIds != null && (complete
@@ -111,10 +113,8 @@ internal static class TenantRelations
             throw SelectionChanged();
         if (!complete)
             throw new BusinessException(GeexExceptionType.ValidationFailed, message: "部分组织不存在/编码重复或不可访问, 请刷新后重试.");
-        // 新成员不在改码时扫描到的旧成员中. 双方必须在同一个组织 ID 上竞争, 旧编码还可能被复用.
-        if (purpose != OrganizationSelection.TransferPreview)
-            foreach (var org in found) org.MarkRevisionChanged();
-        return codes;
+        var byCode = found.ToDictionary(org => org.Code);
+        return codes.Select(code => byCode[code]).ToList();
     }
 
     public static IReadOnlyList<RevisionTarget> RequireRoles(this IUnitOfWork uow, string? tenantCode, IEnumerable<string> references)

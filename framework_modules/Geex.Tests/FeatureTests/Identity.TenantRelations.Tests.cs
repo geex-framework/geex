@@ -10,6 +10,7 @@ using HotChocolate.Execution;
 using Microsoft.Extensions.DependencyInjection;
 using MongoDB.Bson;
 using MongoDB.Driver;
+using MongoDB.Entities;
 using Shouldly;
 
 namespace Geex.Tests.FeatureTests;
@@ -38,6 +39,255 @@ public sealed class IdentityTenantRelationsTests(TestApplicationFactory factory)
         using var read = RootService.CreateScope();
         read.ServiceProvider.GetRequiredService<IUnitOfWork>().Query<Org>()
             .Any(x => x.Id == root.Id || x.Id == child.Id).ShouldBeFalse();
+    }
+
+    [Theory]
+    [InlineData("update")]
+    [InlineData("recode")]
+    [InlineData("move")]
+    public async Task UntrackedOrganizationCannotChangeTheTrackedTree(string operation)
+    {
+        var setup = ScopedService.GetRequiredService<IUnitOfWork>();
+        var org = setup.Attach(new Org(Code(), "原组织"));
+        var child = setup.Attach(new Org(org.Code + ".leaf", "下级"));
+        var parent = setup.Attach(new Org(Code(), "父级"));
+        await setup.SaveChanges();
+
+        using var scope = RootService.CreateScope();
+        var work = scope.ServiceProvider.GetRequiredService<IUnitOfWork>();
+        var copy = work.Query<Org>().AsNoTracking().Single(x => x.Id == org.Id);
+        var failure = Record.Exception(() =>
+        {
+            switch (operation)
+            {
+                case "update":
+                    copy.UpdateOrg(UpdateOrgRequest.New(org.Id, org.Revision, name: "改名", code: Code()));
+                    break;
+                case "recode":
+                    copy.SetCode(Code());
+                    break;
+                case "move":
+                    copy.MoveToParent(new(org.Id, org.Revision, new OrganizationReference(parent.Id, parent.Code)));
+                    break;
+            }
+        });
+        await work.SaveChanges();
+
+        using var read = RootService.CreateScope();
+        var orgs = read.ServiceProvider.GetRequiredService<IUnitOfWork>().Query<Org>();
+        foreach (var expected in new[] { org, child, parent })
+        {
+            var saved = orgs.Single(x => x.Id == expected.Id);
+            saved.Code.ShouldBe(expected.Code);
+            saved.Revision.ShouldBe(expected.Revision);
+        }
+        Assert.IsType<InvalidOperationException>(failure);
+    }
+
+    [Fact]
+    public async Task MoveOrgRequiresAnExplicitDestinationAndTheReviewedVersion()
+    {
+        var setup = ScopedService.GetRequiredService<IUnitOfWork>();
+        var leaf = setup.Attach(new Org(Code(), "待移动"));
+        var parent = setup.Attach(new Org(Code(), "父级"));
+        await setup.SaveChanges();
+        var originalCode = leaf.Code;
+        var request = new { id = leaf.Id, revision = leaf.Revision, newParent = new { id = parent.Id, code = parent.Code } };
+        const string move = "mutation($request: MoveOrgRequest!) { moveOrg(request: $request) }";
+        using var client = SuperAdminClient;
+        var (moved, _) = await client.PostGqlRequest(move, new { request });
+        moved["data"]!["moveOrg"]!.GetValue<bool>().ShouldBeTrue();
+
+        using var read = RootService.CreateScope();
+        var saved = read.ServiceProvider.GetRequiredService<IUnitOfWork>().Query<Org>().Single(x => x.Id == leaf.Id);
+        saved.Code.ShouldBe(parent.Code + "." + originalCode);
+        saved.Revision.ShouldNotBe(leaf.Revision);
+        var (stale, _) = await client.PostGqlRequest(move, new { request }, ignoreError: true);
+        ((string?)stale["errors"]![0]!["extensions"]!["reason"]).ShouldBe("RevisionChanged");
+        var (missing, _) = await client.PostGqlRequest(move, new { request = new { id = saved.Id, revision = saved.Revision } }, ignoreError: true);
+        ((string?)missing["errors"]![0]!["extensions"]!["code"]).ShouldBe("VALIDATION_ERROR");
+        var (wrong, _) = await client.PostGqlRequest(move,
+            new { request = new { id = saved.Id, revision = saved.Revision, newParent = new { id = leaf.Id, code = parent.Code } } }, ignoreError: true);
+        ((string?)wrong["errors"]![0]!["extensions"]!["reason"]).ShouldBe("SelectionChanged");
+
+        var (root, _) = await client.PostGqlRequest($$"""
+            mutation { moveOrg(request: { id: "{{saved.Id}}", revision: "{{saved.Revision}}", newParent: null }) }
+            """);
+        root["data"]!["moveOrg"]!.GetValue<bool>().ShouldBeTrue();
+        using var verify = RootService.CreateScope();
+        var current = verify.ServiceProvider.GetRequiredService<IUnitOfWork>().Query<Org>().Single(x => x.Id == leaf.Id);
+        current.Code.ShouldBe(originalCode);
+        current.Revision.ShouldNotBe(saved.Revision);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task MoveRejectsChangedSourceOrReusedParentCode(bool replaceParent)
+    {
+        var setup = ScopedService.GetRequiredService<IUnitOfWork>();
+        var root = setup.Attach(new Org(Code(), "待移动"));
+        var child = setup.Attach(new Org(root.Code + ".leaf", "下级"));
+        var parent = setup.Attach(new Org(Code(), "目标"));
+        await setup.SaveChanges();
+        var request = new MoveOrgRequest(root.Id, root.Revision, new OrganizationReference(parent.Id, parent.Code));
+
+        using (var competing = RootService.CreateScope())
+        {
+            var writer = competing.ServiceProvider.GetRequiredService<IUnitOfWork>();
+            var changed = writer.Query<Org>().Single(x => x.Id == (replaceParent ? parent.Id : root.Id));
+            if (replaceParent)
+            {
+                changed.SetCode(Code());
+                await writer.SaveChanges();
+                writer.Attach(new Org(parent.Code, "同码新组织"));
+            }
+            else changed.UpdateOrg(UpdateOrgRequest.New(changed.Id, changed.Revision, name: "已修改"));
+            await writer.SaveChanges();
+        }
+
+        using var saving = RootService.CreateScope();
+        var work = saving.ServiceProvider.GetRequiredService<IUnitOfWork>();
+        var failure = await Record.ExceptionAsync(() => work.Request(request));
+        await work.SaveChanges();
+
+        using var verify = RootService.CreateScope();
+        var orgs = verify.ServiceProvider.GetRequiredService<IUnitOfWork>().Query<Org>();
+        orgs.Single(x => x.Id == root.Id).Code.ShouldBe(root.Code);
+        orgs.Single(x => x.Id == child.Id).Code.ShouldBe(child.Code);
+        Assert.IsType<WriteConflictException>(failure).Reason.ShouldBe(replaceParent
+            ? WriteConflictReason.SelectionChanged : WriteConflictReason.RevisionChanged);
+    }
+
+    [Theory]
+    [InlineData("repeat")]
+    [InlineData("include")]
+    [InlineData("exclude")]
+    [InlineData("edit")]
+    [InlineData("assign")]
+    [InlineData("restore")]
+    [InlineData("extend")]
+    [InlineData("rejected")]
+    public async Task OnlyNewMembershipsClaimTheSelectedOrganization(string action)
+    {
+        var setup = ScopedService.GetRequiredService<IUnitOfWork>();
+        var original = setup.Attach(new Org(Code(), "初始组织"));
+        var extra = setup.Attach(new Org(Code(), "另一组织"));
+        var selected = new OrganizationReference(original.Id, original.Code);
+        var user = setup.Create(new CreateUserRequest
+        {
+            Username = Code(), Password = "Local-test-1".ToMd5(), Organizations = [selected]
+        });
+        await setup.SaveChanges();
+        using var scope = RootService.CreateScope();
+        var work = scope.ServiceProvider.GetRequiredService<IUnitOfWork>();
+        var member = work.Query<User>().Single(x => x.Id == user.Id);
+        var another = new OrganizationReference(extra.Id, extra.Code);
+        switch (action)
+        {
+            case "repeat":
+                member.AssignOrgs(original.Code, original.Code);
+                break;
+            case "include":
+            case "exclude":
+                await work.Request(new ChangeOrganizationMembersRequest
+                {
+                    Organization = action == "include" ? selected : another,
+                    UserIds = [user.Id], Add = action == "include"
+                });
+                break;
+            case "edit":
+                await member.EditAsync(new EditUserRequest
+                {
+                    Id = user.Id, Revision = user.Revision, Organizations = new List<OrganizationReference> { selected }
+                });
+                break;
+            case "assign":
+                await work.Request(new AssignOrgRequest
+                {
+                    UserOrgsMap = [new() { UserId = user.Id, Revision = user.Revision, Organizations = [selected] }]
+                });
+                break;
+            case "restore":
+                member.AssignOrgs(original.Code, extra.Code);
+                member.AssignOrgs(original.Code);
+                break;
+            case "extend":
+                member.AssignOrgs(original.Code, extra.Code);
+                break;
+            case "rejected":
+                await Should.ThrowAsync<BusinessException>(() => member.EditAsync(new EditUserRequest
+                {
+                    Id = user.Id, Revision = user.Revision,
+                    Organizations = new List<OrganizationReference> { another }, RoleIds = new List<string> { Code() }
+                }));
+                break;
+        }
+        await work.SaveChanges();
+
+        using var read = RootService.CreateScope();
+        var saved = read.ServiceProvider.GetRequiredService<IUnitOfWork>();
+        var orgs = saved.Query<Org>();
+        orgs.Single(x => x.Id == original.Id).Revision.ShouldBe(original.Revision);
+        var extraRevision = orgs.Single(x => x.Id == extra.Id).Revision;
+        var current = saved.Query<IUser>().Single(x => x.Id == user.Id);
+        if (action == "extend")
+        {
+            extraRevision.ShouldNotBe(extra.Revision);
+            current.OrgCodes.ShouldBe([original.Code, extra.Code]);
+        }
+        else
+        {
+            extraRevision.ShouldBe(extra.Revision);
+            current.OrgCodes.ShouldBe([original.Code]);
+            current.Revision.ShouldBe(user.Revision);
+        }
+    }
+
+    [Theory]
+    [InlineData("detach")]
+    [InlineData("reload")]
+    [InlineData("recode")]
+    [InlineData("changed")]
+    [InlineData("tenant")]
+    public async Task AddedMembershipRequiresTheOrganizationSelectedInThisUnitOfWork(string action)
+    {
+        var setup = ScopedService.GetRequiredService<IUnitOfWork>();
+        var org = setup.Attach(new Org(Code(), "原组织"));
+        var user = setup.Create(new CreateUserRequest { Username = Code(), Password = "Local-test-1".ToMd5() });
+        await setup.SaveChanges();
+
+        using var scope = RootService.CreateScope();
+        var work = scope.ServiceProvider.GetRequiredService<IUnitOfWork>();
+        var member = work.Query<User>().Single(x => x.Id == user.Id);
+        member.AssignOrgs(org.Code);
+        var selected = work.Query<Org>().Single(x => x.Id == org.Id);
+        if (action == "tenant") selected.TenantCode = Code();
+        else work.DbContext.Detach(selected);
+        if (action == "recode") org.SetCode(Code());
+        if (action == "changed") org.MarkRevisionChanged();
+        if (action is "changed" or "recode") await setup.SaveChanges();
+        if (action is "reload" or "changed" or "recode")
+            work.Query<Org>().Single(x => x.Id == org.Id).Revision.ShouldBe(org.Revision);
+        var failure = await Record.ExceptionAsync(async () => { await work.SaveChanges(); });
+
+        using var read = RootService.CreateScope();
+        var check = read.ServiceProvider.GetRequiredService<IUnitOfWork>();
+        var saved = check.Query<User>().Single(x => x.Id == user.Id);
+        var persisted = check.Query<Org>().Single(x => x.Id == org.Id);
+        if (action == "reload")
+        {
+            failure.ShouldBeNull();
+            saved.OrgCodes.ShouldBe([org.Code]);
+            persisted.Revision.ShouldNotBe(org.Revision);
+        }
+        else
+        {
+            saved.OrgCodes.ShouldBeEmpty();
+            persisted.Revision.ShouldBe(org.Revision);
+            Assert.IsType<WriteConflictException>(failure).Reason.ShouldBe(action == "changed"
+                ? WriteConflictReason.RevisionChanged : WriteConflictReason.SelectionChanged);
+        }
     }
 
     [Fact]
@@ -281,7 +531,8 @@ public sealed class IdentityTenantRelationsTests(TestApplicationFactory factory)
                         "missingParent" => Code(),
                         _ => other
                     };
-                    await uow.Request(MoveOrgRequest.New(root.Id, parent));
+                    var parentId = uow.Query<Org>().FirstOrDefault(x => x.Code == parent)?.Id ?? ObjectId.GenerateNewId().ToString();
+                    await uow.Request(new MoveOrgRequest(root.Id, root.Revision, new OrganizationReference(parentId, parent)));
                     break;
             }
         });
@@ -304,7 +555,7 @@ public sealed class IdentityTenantRelationsTests(TestApplicationFactory factory)
         var initial = setup.ServiceProvider.GetRequiredService<IUnitOfWork>();
         var root = initial.Attach(new Org(source, source));
         var leaf = initial.Attach(new Org(sourceChild, sourceChild));
-        if (move) initial.Attach(new Org(next, next));
+        var destination = move ? initial.Attach(new Org(next, next)) : null;
         await initial.SaveChanges();
 
         using var firstScope = RootService.CreateScope();
@@ -312,7 +563,7 @@ public sealed class IdentityTenantRelationsTests(TestApplicationFactory factory)
         var first = firstScope.ServiceProvider.GetRequiredService<IUnitOfWork>();
         var second = secondScope.ServiceProvider.GetRequiredService<IUnitOfWork>();
         var occupied = await first.Request(CreateOrgRequest.New(target, "先提交", OrgTypeEnum.Default));
-        if (move) await second.Request(MoveOrgRequest.New(root.Id, next));
+        if (move) await second.Request(new MoveOrgRequest(root.Id, root.Revision, new OrganizationReference(destination!.Id, next)));
         else await second.Request(CreateOrgRequest.New(target, "后提交", OrgTypeEnum.Default));
         second.PreSaveChanges += () => first.SaveChanges();
         var conflict = await Record.ExceptionAsync(() => second.SaveChanges());
@@ -415,7 +666,9 @@ public sealed class IdentityTenantRelationsTests(TestApplicationFactory factory)
         using (var scope = ScopedService.CreateScope())
         {
             var work = scope.ServiceProvider.GetRequiredService<IUnitOfWork>();
-            await work.Request(MoveOrgRequest.New(member.RootId, parent));
+            var root = work.Query<Org>().Single(x => x.Id == member.RootId);
+            var destination = work.Query<Org>().Single(x => x.Code == parent);
+            await work.Request(new MoveOrgRequest(root.Id, root.Revision, new OrganizationReference(destination.Id, parent)));
             await work.SaveChanges();
         }
 
@@ -782,7 +1035,7 @@ public sealed class IdentityTenantRelationsTests(TestApplicationFactory factory)
         var root = work.Query<IOrg>().Single(x => x.Id == member.RootId);
         var user = work.Query<IUser>().Single(x => x.Id == member.Id);
         user.AssignOrgs(code, member.ExtraCode, code + ".leaf");
-        root.MoveToParent(member.ExtraCode);
+        root.MoveToParent(new(root.Id, root.Revision, new OrganizationReference(member.ExtraId, member.ExtraCode)));
         var moved = member.ExtraCode + "." + code;
         user.OrgCodes.ShouldBe([moved, member.ExtraCode, moved + ".leaf"]);
         var renamed = Code();

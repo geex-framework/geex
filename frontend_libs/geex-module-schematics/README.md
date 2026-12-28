@@ -90,6 +90,7 @@ If `geex check` reports a missing extension dependency, run `pnpm exec geex sync
 
 - 升级 `identity` 和 `messaging` 时, 将宿主的 Angular 库更新到含 `Geex.editDraft.noChanges` 的配套版本. 对照[差量保存示例](../geex-angular/README.md#saving-and-confirming-changes-in-1100)合并已安装的角色/用户/组织/消息编辑代码. 角色按名称与权限差量判断, 用户先排除无权分配的组织和角色, 组织比较名称, 消息先去除正文首尾空白. 若无可提交的更改, 则页面或弹窗应提示并保留当前输入. `sync` 默认保留宿主已有文件.
 - `identity` 的编辑请求携带详情的 `revision`. 角色列表把同次查询的 `defaultRoleRevision` 与行版本一起提交给 `setRoleDefault`. 确认转移成员时, 把预览行的 `userId`/`revision` 映射成 `members` 中的 `id`/`revision`. 重读失败时保留原稿和刷新入口.
+- `moveOrg` 提交源组织的 `id` 和 `revision`. 把父组织的 `id` 和 `code` 放在 `newParent` 中, 移到根级时显式传 `null`. 已安装模块更新宿主后重新生成客户端类型.
 - `messaging` 的编辑/发送/删除保留管理端正文的版本. 收件箱使用每次投递的 `receipt` 确认已读. 消息创建与收款退款的成功动作在弹窗关闭后执行.
 - `approval-flows` 回复征询时提交节点返回的 `pendingConsultationId` 作为 `consultationId`. 具备版本的关联对象传入 `associatedEntityRevision`. 自定义向导按[表单保护](../geex-angular/README.md#saving-and-confirming-changes-in-1100)接入路由和手动取消.
 - 升级自定义列表时, 按 [V11 批量操作](../geex-angular/README.md#batch-operations-in-v11)将业务校验移到单行和多选共用的操作方法. 对照[角色列表](files/extensions/identity/pages/role/list.page.ts)提供单行和批量确认标题.
@@ -104,6 +105,8 @@ If `geex check` reports a missing extension dependency, run `pnpm exec geex sync
 - `approval-flows` 的流程分类页通过原生 `FormControl` 绑定分类列表, 在 `saveAction` 中验证并提交完整列表. 路由通过 `canLeaveGeexEdit` 检查未保存的表单输入.
 
 ## 生成业务模块和追加字段
+
+在服务端实体的 `Edit` 方法中, 使用 `this.RequireRevision(request.Id, request.Revision)` 核对审阅对象和版本. 升级已生成的模块时, 在第一次修改字段前补齐该检查. 若多个记录仍使用初始空版本, 则服务端也应拒绝跨记录的请求.
 
 列表和详情共用的 `Brief` 片段应选择 `id` 和 `revision`. 追加字段时, 生成器仅在原生成的 `Brief` 和 `Detail` 片段中迁移版本字段, 并在复核配置和读取方法仍匹配原模板时升级复核读取. 对已定制的操作, 将 `revision` 移入 `Brief` 后重新生成 GraphQL 客户端. 对已定制的编辑页, 按下述读取语义核对项目自己的方法.
 

@@ -29,6 +29,10 @@ When enabled, the login screen can discover `mockingCapabilities` and start `cre
 - `/mocking/wechat/authorize/{token}` public confirm page
 - `/mocking/payments/{token}` public checkout page
 
+## 清理模拟短信
+
+在短信列表按完整手机号查询, 全选筛选结果或勾选部分记录, 核对数量后确认删除. 自定义客户端将按手机号清空的调用改为先用 `mockSmsMessages(phoneNumber: ...)` 读取记录, 再把选中的 ID 传给 `deleteMockSmsMessages(ids: ...)`. 当同一号码在选择后收到新短信时, 删除操作应保留这条新短信.
+
 ## 管理操作的审阅版本
 
 升级到 v11 时, 从 `mockRules` 和 `mockWechatProfiles` 查询同一份记录的 `id` 与 `revision`. 管理操作沿用超级管理员身份.

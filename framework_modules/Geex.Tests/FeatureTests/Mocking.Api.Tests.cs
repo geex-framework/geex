@@ -1,5 +1,6 @@
 using System.Net.Http.Headers;
 using System.Text.Json.Nodes;
+using Geex.Extensions.Mocking.Core.Entities;
 using HotChocolate.Execution;
 using Microsoft.Extensions.DependencyInjection;
 using MongoDB.Bson;
@@ -50,9 +51,34 @@ public sealed partial class MockingApiTests(ExtensionTestApplicationFactory fact
         """;
 
     [Fact]
+    public async Task DeleteFilteredSmsSelectionKeepsLaterArrivalsAndOtherNumbers()
+    {
+        var work = ScopedService.GetRequiredService<IUnitOfWork>();
+        var phone = "139" + Random.Shared.Next(10000000, 100000000);
+        var other = "138" + Random.Shared.Next(10000000, 100000000);
+        for (var i = 0; i < 12; i++) work.Attach(new MockSmsMessage(phone, [i.ToString()]));
+        var control = work.Attach(new MockSmsMessage(other, ["保留"]));
+        await work.SaveChanges();
+
+        using var admin = SuperAdminClient;
+        var selected = (await Execute(admin, Inbox, new { phone })).AsArray();
+        Assert.Equal(12, selected.Count);
+        var ids = selected.Select(row => row!["id"]!.GetValue<string>()).ToArray();
+        var later = work.Attach(new MockSmsMessage(phone, ["新增"]));
+        await work.SaveChanges();
+        Assert.True((await Execute(admin, DeleteSms, new { ids })).GetValue<bool>());
+
+        var remaining = Assert.Single((await Execute(admin, Inbox, new { phone })).AsArray())!;
+        Assert.Equal(later.Id, (string?)remaining["id"]);
+        var untouched = Assert.Single((await Execute(admin, Inbox, new { phone = other })).AsArray())!;
+        Assert.Equal(control.Id, (string?)untouched["id"]);
+    }
+
+    private const string DeleteSms = "mutation($ids: [String!]!) { deleteMockSmsMessages(ids: $ids) }";
+
+    [Fact]
     public async Task CapturedCodeRegistersAUserWhoCannotReadOrDeleteTheSmsInbox()
     {
-        const string delete = "mutation($ids: [String!]!) { deleteMockSmsMessages(ids: $ids) }";
         var phone = "139" + Random.Shared.Next(10000000, 100000000);
         var control = "138" + Random.Shared.Next(10000000, 100000000);
         using var visitor = AnonymousClient;
@@ -80,12 +106,12 @@ public sealed partial class MockingApiTests(ExtensionTestApplicationFactory fact
         Assert.Equal(phone, (string?)current["phoneNumber"]);
         var selected = new { ids = new[] { id } };
         var deniedRead = await Reject(member, Inbox, new { phone }, "mockSmsMessages", "AUTH_NOT_AUTHORIZED");
-        var deniedDelete = await Reject(member, delete, selected, "deleteMockSmsMessages", "AUTH_NOT_AUTHORIZED");
-        var mixed = await Reject(admin, delete, new { ids = new[] { id, ObjectId.GenerateNewId().ToString() } },
+        var deniedDelete = await Reject(member, DeleteSms, selected, "deleteMockSmsMessages", "AUTH_NOT_AUTHORIZED");
+        var mixed = await Reject(admin, DeleteSms, new { ids = new[] { id, ObjectId.GenerateNewId().ToString() } },
             "deleteMockSmsMessages", "VALIDATION_ERROR");
         Assert.Equal(id, (string?)Assert.Single((await Execute(admin, Inbox, new { phone })).AsArray())!["id"]);
 
-        Assert.True((await Execute(admin, delete, selected)).GetValue<bool>());
+        Assert.True((await Execute(admin, DeleteSms, selected)).GetValue<bool>());
         var remaining = (await Execute(admin, Inbox, new { phone })).AsArray();
         Assert.Empty(remaining);
         var retained = Assert.Single((await Execute(admin, Inbox, new { phone = control })).AsArray())!;

@@ -11,4 +11,4 @@ public sealed record MessageInbox(IQueryable<Message> Messages, IReadOnlyDiction
 public sealed record MessageReceipt(string Id, string Generation);
 
 public sealed record ReceivedMessage(string Id, string Title, MessageType MessageType, MessageSeverityType Severity,
-    DateTimeOffset CreatedOn, JsonNode? Meta, string? FromUserId, MessageReceipt Receipt, string Revision);
+    DateTimeOffset CreatedOn, JsonNode? Meta, IMessageContent? Content, string? FromUserId, MessageReceipt Receipt, string Revision);

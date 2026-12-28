@@ -208,7 +208,10 @@ public sealed partial class ApprovalFlowLifecycleTests(ExtensionTestApplicationF
             Assert.False(update.Query<ApprovalFlowTemplate>().Any(x => x.Id == template.Id));
             var parent = update.Query<Org>().InTenant(tenant).Single(x => x.Code == "root.a");
             if (renameTo is null)
-                parent.MoveToParent("root.b");
+            {
+                var target = update.Query<Org>().InTenant(tenant).Single(x => x.Code == "root.b");
+                parent.MoveToParent(new(parent.Id, parent.Revision, new OrganizationReference(target.Id, target.Code)));
+            }
             else
                 parent.SetCode(renameTo);
             using (update.DbContext.DisableDataFilters(typeof(IOrgFilteredEntity)))

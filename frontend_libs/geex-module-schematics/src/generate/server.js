@@ -90,7 +90,7 @@ ${section("properties", fields.map(f => `public ${f.type}${nullable(f) ? "?" : "
 
     public void Edit(Edit${E}Request request)
     {
-        this.RequireRevision(request.Revision);
+        this.RequireRevision(request.Id, request.Revision);
 ${section("edit", [...edit.flatMap(f => guard(f, true)), ...edit.map(f => {
     const unwrap = nullable(f) ? "" : f.type === "string" ? "!" : "!.Value";
     return `if (request.${f.name}.HasValue) ${f.name} = request.${f.name}.Value${unwrap};`;

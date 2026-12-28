@@ -475,7 +475,7 @@ test("a first edit accepts an explicitly empty legacy revision and requires the 
   assert.deepEqual(writes[1], { id: saved.id, name: "Third", revision: "r1" });
   const entity = tree.readText(server + "/Entities/Product.cs");
   assert.ok(entity.includes('public string Revision { get; set => field = value ?? ""; } = "";'));
-  assert.match(entity, /this\.RequireRevision\(request\.Revision\);/);
+  assert.match(entity, /this\.RequireRevision\(request\.Id, request\.Revision\);/);
   assert.doesNotMatch(entity, /private void CheckRevision/);
 });
 

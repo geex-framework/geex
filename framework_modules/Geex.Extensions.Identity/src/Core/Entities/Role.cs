@@ -149,9 +149,7 @@ namespace Geex.Extensions.Identity.Core.Entities
         /// </summary>
         public void UpdateRole(UpdateRoleRequest request)
         {
-            if (request.Id != Id)
-                throw new WriteConflictException(WriteConflictReason.SelectionChanged, "编辑对象与所选角色不一致, 请重新选择.");
-            this.RequireRevision(request.Revision);
+            this.RequireRevision(request.Id, request.Revision);
             if (IsStatic && (request.Name.HasValue || request.Code.HasValue || request.IsEnabled.HasValue))
                 throw new BusinessException(GeexExceptionType.ValidationFailed, message: "系统内置角色不可改名/改码或启停.");
             EnsureIdentity(request.Code.HasValue ? request.Code.Value : Code, request.Name.HasValue ? request.Name.Value : Name);
