@@ -46,12 +46,12 @@ function identityFixture() {
   };
   vm.runInNewContext(outputText, {
     exports, console, require: () => ({
-      signal, guardedSignal: s => s, computed: fn => fn, gql: ([doc]) => doc, Apollo: "apollo",
+      signal, guardedSignal: s => s, computed: fn => fn, gql: ([doc]) => doc, Apollo: "apollo", SilentApollo: "silent",
       GEEX_SUPER_ADMIN_USER_ID: "admin", isInOrgBranch: (left, right) => left.code === right.code,
       deepCopy: structuredClone, firstValueFrom: x => x,
     }),
   });
-  const identity = exports.createIdentityModule({ get: key => key === "apollo" ? apollo : "configured" },
+  const identity = exports.createIdentityModule({ get: key => key === "apollo" || key === "silent" ? apollo : "configured" },
     () => ({ authentication: auth, multiTenant: { init: async () => {} } }));
   return { identity, logs, writes, user: auth.user, set: (code, result) => { member = code; query = result; } };
 }
@@ -96,7 +96,7 @@ for (const timing of ["published", "in flight", "unrelated", "absent", "failed"]
     await identity.init();
     logs.length = 0;
     set("A", late.promise);
-    const notification = timing === "absent" ? undefined : identity.init(true);
+    const notification = timing === "absent" ? undefined : identity.refreshAfterOrgSave();
     await new Promise(resolve => setImmediate(resolve));
     if (timing === "published" || timing === "unrelated") {
       late.resolve(reply(timing === "published" ? saved : { ...saved, id: "other" }));

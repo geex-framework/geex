@@ -39,7 +39,7 @@ describe("provideGeexAuthentication", () => {
       require: () => ({ signal, guardedSignal: s => s, gql: () => ({}), OAuthService: oauth, firstValueFrom: async x => x }),
     });
     return exports.createAuthenticationModule({
-      get: token => token === oauth ? oauth : { query: () => ({ data: { currentUser: profile() } }) },
+      get: token => token === oauth ? oauth : { query: async () => ({ data: { currentUser: await profile() } }) },
     });
   }
 
@@ -85,6 +85,30 @@ describe("provideGeexAuthentication", () => {
     late.resolve();
     await earlier;
     assert.equal(auth.user().id, "current");
+  });
+
+  it("keeps the new account when an earlier organization refresh completes after sign-in", { timeout: 3000 }, async () => {
+    const late = Promise.withResolvers();
+    const started = Promise.withResolvers();
+    let profile = { id: "first" };
+    const auth = createModule({
+      hasValidAccessToken: () => true,
+      loadDiscoveryDocument: async () => {},
+      loadUserProfile: async () => {},
+    }, () => {
+      if (profile === late.promise) started.resolve();
+      return profile;
+    });
+    await auth.init();
+    profile = late.promise;
+    const membership = auth.init(true, { userCacheOnly: true });
+    await started.promise;
+    profile = { id: "next" };
+    await auth.init(true);
+    assert.equal(auth.user().id, "next");
+    late.resolve({ id: "first" });
+    await membership;
+    assert.equal(auth.user().id, "next");
   });
 
   it("loads the user once when the OIDC callback completes after anonymous initialization", async () => {

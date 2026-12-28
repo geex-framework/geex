@@ -98,8 +98,7 @@ export class OrgListComponent extends RoutedListComponent<OrgListParams, OrgBrie
     const revision = ++this.cacheRevision;
     this.refreshingCache.set(true);
     try {
-      if (saved) await geex.identity.refreshAfterOrgSave(saved);
-      else await geex.identity.init(true);
+      await geex.identity.refreshAfterOrgSave(saved);
       if (revision === this.cacheRevision) this.cacheFailed.set(false);
     } catch {
       if (revision === this.cacheRevision) this.cacheFailed.set(true);

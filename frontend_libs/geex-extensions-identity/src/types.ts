@@ -58,12 +58,13 @@ export interface User {
 export interface IdentityModule extends GeexModule<{
   orgs: Signal<Org[]>;
   userOwnedOrgs: Signal<Org[]>;
-  refreshAfterOrgSave(saved: Pick<Org, "id" | "code" | "name">): Promise<void>;
+  /** Pass the saved row to reuse an already published change. Omit it for notifications, deletion and retry. */
+  refreshAfterOrgSave(saved?: Pick<Org, "id" | "code" | "name">): Promise<void>;
 }> {}
 
 /** Authentication module dependency shape; kept structural to avoid depending on `@geexcode/geex-extensions-authentication`. */
 export interface IdentityAuthenticationDeps {
-  init: (force?: boolean) => Promise<unknown>;
+  init: (force?: boolean, options?: { userCacheOnly?: boolean }) => Promise<unknown>;
   user: Signal<User | null>;
 }
 

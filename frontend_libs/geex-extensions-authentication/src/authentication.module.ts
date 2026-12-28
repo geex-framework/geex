@@ -3,7 +3,7 @@ import { Apollo, gql, type TypedDocumentNode } from "apollo-angular";
 import { OAuthService } from "angular-oauth2-oidc";
 import type { User } from "@geexcode/geex-extensions-identity";
 import { firstValueFrom } from "rxjs";
-import { guardedSignal } from "@geexcode/geex-angular";
+import { guardedSignal, SilentApollo } from "@geexcode/geex-angular";
 import type { AuthenticationModule } from "./authentication.types";
 
 const GQL_CURRENT_USER: TypedDocumentNode<{ currentUser: User | null }, Record<string, never>> = gql`
@@ -56,14 +56,16 @@ export function createAuthenticationModule(injector: Injector): AuthenticationMo
   let initialized = false;
   let authenticated: boolean | undefined;
   let pending: Promise<void> | undefined;
-  let refreshing = false;
+  let pendingKind: "init" | "session" | "userCache";
 
-  async function loadUserData(): Promise<User | null | undefined> {
+  async function loadUserData(userCacheOnly: boolean): Promise<User | null | undefined> {
     const oAuthService = injector.get(OAuthService);
-    await oAuthService.loadDiscoveryDocument();
+    if (!userCacheOnly) await oAuthService.loadDiscoveryDocument();
     if (!oAuthService.hasValidAccessToken()) return undefined;
-    await oAuthService.loadUserProfile();
-    const result = await firstValueFrom(injector.get(Apollo).query({
+    if (!userCacheOnly) await oAuthService.loadUserProfile();
+    const apollo = injector.get(Apollo);
+    const reader = userCacheOnly ? injector.get(SilentApollo, null) ?? apollo : apollo;
+    const result = await firstValueFrom(reader.query({
       query: GQL_CURRENT_USER,
       fetchPolicy: "no-cache",
       errorPolicy: "none",
@@ -72,13 +74,15 @@ export function createAuthenticationModule(injector: Injector): AuthenticationMo
     return result.data?.currentUser ?? null;
   }
 
-  async function init(force = false): Promise<void> {
+  async function init(force = false, { userCacheOnly = false } = {}): Promise<void> {
     const oauth = injector.get(OAuthService);
-    if (pending && (!force || refreshing)) {
+    const kind = !force ? "init" : userCacheOnly && user() && oauth.hasValidAccessToken() ? "userCache" : "session";
+    // A session refresh also loads currentUser. A cache read cannot replace a session refresh.
+    if (pending && (!force || pendingKind === "session" || pendingKind === kind)) {
       await pending;
     } else if (force || authenticated !== oauth.hasValidAccessToken()) {
-      refreshing = force;
-      const operation: Promise<void> = loadUserData().then(profile => {
+      pendingKind = kind;
+      const operation: Promise<void> = loadUserData(kind === "userCache").then(profile => {
         if (pending !== operation) return pending;
         user.set(profile ?? null);
         authenticated = profile !== undefined;
