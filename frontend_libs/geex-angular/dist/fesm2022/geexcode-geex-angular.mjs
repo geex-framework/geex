@@ -937,7 +937,8 @@ class GeexDataChanges {
         let waiting;
         const unobstructed = () => {
             const top = this.dialogs.openModals.at(-1);
-            return !top || top === page.modal;
+            // NG-ZORRO keeps a closing dialog on the stack until its exit animation completes.
+            return top === page.modal && (!top || top.getState() === NzModalState.OPEN);
         };
         const visible = () => !closed && !lifetime.destroyed && !document.hidden && page.active();
         const schedule = () => {

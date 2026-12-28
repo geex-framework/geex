@@ -1,6 +1,6 @@
 import { DestroyRef, ErrorHandler, Injectable, inject } from "@angular/core";
 import { NavigationEnd, Router } from "@angular/router";
-import { NzModalService } from "ng-zorro-antd/modal";
+import { NzModalService, NzModalState } from "ng-zorro-antd/modal";
 import { Subject, type Subscription } from "rxjs";
 
 interface ChangeListener {
@@ -57,7 +57,8 @@ export class GeexDataChanges {
     let waiting: Subscription | undefined;
     const unobstructed = () => {
       const top = this.dialogs.openModals.at(-1);
-      return !top || top === page.modal;
+      // NG-ZORRO keeps a closing dialog on the stack until its exit animation completes.
+      return top === page.modal && (!top || top.getState() === NzModalState.OPEN);
     };
     const visible = () => !closed && !lifetime.destroyed && !document.hidden && page.active();
     const schedule = () => {

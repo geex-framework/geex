@@ -2249,7 +2249,9 @@ it("clean edits and selected lists reread unrelated events without prompting or 
 it("queues a single active check, invalidates late results and cancels the old dialog on a session change", async () => {
   const doc = new EventTarget();
   const router = { events: new Subject() };
-  const editor = {}, child = { afterClose: new Subject() };
+  const NzModalState = { OPEN: 0, CLOSING: 1 };
+  let state = NzModalState.OPEN;
+  const editor = { getState: () => state, afterClose: new Subject() }, child = { afterClose: new Subject() };
   const dialogs = { openModals: [editor], afterAllClose: new Subject() };
   const timers = new Set();
   const flush = async () => {
@@ -2259,7 +2261,7 @@ it("queues a single active check, invalidates late results and cancels the old d
     await fn();
   };
   const { GeexDataChanges } = load("../../data-changes.ts", {
-    Subject, Injectable: () => type => type, NavigationEnd, Router: router, NzModalService: dialogs, inject: token => token,
+    Subject, Injectable: () => type => type, NavigationEnd, Router: router, NzModalService: dialogs, NzModalState, inject: token => token,
   }, { document: doc, setTimeout: fn => { timers.add(fn); return fn; }, clearTimeout: fn => timers.delete(fn) });
   const changes = new GeexDataChanges();
   let active = false, busy = true, checked = 0, cancelled = 0, current;
@@ -2298,6 +2300,14 @@ it("queues a single active check, invalidates late results and cancels the old d
   changes.notify();
   await flush();
   assert.equal(checked, 2);
+
+  // A save can notify before the closing animation removes the editor from openModals.
+  assert.equal(current(), true);
+  changes.notify("TodoItem", "saved");
+  state = NzModalState.CLOSING;
+  await flush();
+  assert.equal(checked, 2);
+  assert.equal(current(), false);
   stop();
   changes.notify();
   assert.equal(timers.size, 0);
