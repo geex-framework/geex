@@ -24,6 +24,7 @@ using Microsoft.AspNetCore.Identity;
 using Microsoft.Extensions.DependencyInjection;
 using MongoDB.Driver;
 using MongoDB.Bson.Serialization.Attributes;
+using MongoDB.Entities;
 
 namespace Geex.Extensions.Identity.Core.Entities
 {
@@ -112,34 +113,82 @@ namespace Geex.Extensions.Identity.Core.Entities
         public string Password { get; internal set; }
         public string? TenantCode { get; set => field = value ?? string.Empty; } = string.Empty;
 
+        private Dictionary<string, RevisionTarget>? _selectedOrganizations;
+
         internal void AddOrg(Org entity)
         {
             if (!OrgCodes.Contains(entity.Code))
-                ApplyValidatedOrgs([.. OrgCodes, entity.Code]);
+                ApplyValidatedOrgs([.. OrgCodes, entity.Code], entity);
         }
 
-        internal void ReplaceOrgCodes(IReadOnlyDictionary<string, string> destinations)
+        internal void ReplaceOrgCodes(IReadOnlyDictionary<string, Org> moved)
         {
-            var codes = OrgCodes.Select(code => destinations.GetValueOrDefault(code, code)).Distinct().ToList();
-            if (!OrgCodes.SequenceEqual(codes)) ApplyValidatedOrgs(codes);
+            var codes = OrgCodes.Select(code => moved.TryGetValue(code, out var org) ? org.Code : code).Distinct().ToList();
+            ApplyValidatedOrgs(codes, OrgCodes.Where(moved.ContainsKey).Select(code => moved[code]));
         }
 
         public void AssignOrgs(params IEnumerable<string> orgs) =>
-            ApplyValidatedOrgs(Uow.RequireOrganizations(TenantCode, orgs));
+            ApplyValidatedOrgs(this.RequireTracked().RequireOrganizations(TenantCode, orgs));
 
-        internal void ApplyValidatedOrgs(List<string> codes)
+        internal void ApplyValidatedOrgs(List<Org> organizations) =>
+            ApplyValidatedOrgs(organizations.Select(org => org.Code).ToList(), organizations);
+
+        internal void ApplyValidatedOrgs(List<string> codes, params IEnumerable<Org> selected)
         {
+            if (OrgCodes.SequenceEqual(codes)) return;
+            foreach (var org in selected)
+                (_selectedOrganizations ??= [])[org.Code] = new(org.Id, org.Revision);
             OrgCodes = codes;
+        }
+
+        internal void CheckOrganizationChanges(IUser? before)
+        {
+            var previous = before?.OrgCodes ?? [];
+            if (previous.SequenceEqual(OrgCodes)) return;
+            // 改码时查不到尚未提交的新成员. 只让最终新增的关系与所选组织的改码/删除竞争版本.
+            foreach (var code in OrgCodes.Except(previous))
+            {
+                if (_selectedOrganizations == null || !_selectedOrganizations.TryGetValue(code, out var target))
+                    throw TenantRelations.SelectionChanged();
+                var org = DbContext.MemoryDataCache.Get<Org>(target.Id);
+                if (org == null || org.Code != code || (org.TenantCode ?? "") != (TenantCode ?? ""))
+                    throw TenantRelations.SelectionChanged();
+                org.RequireRevision(target.Revision);
+                org.MarkRevisionChanged();
+            }
             AddDomainEvent(new UserOrgChangedEvent(Id, [.. OrgCodes]) { TenantCode = TenantCode ?? string.Empty });
         }
 
         public void AssignRoles(params IEnumerable<string> roles) =>
-            ApplyValidatedRoles(Uow.RequireRoles(TenantCode, roles));
+            ApplyValidatedRoles(this.RequireTracked().RequireRoles(TenantCode, roles));
 
-        internal void ApplyValidatedRoles(List<string> ids)
+        private IReadOnlyList<RevisionTarget> _selectedRoles = [];
+
+        internal void ApplyValidatedRoles(IReadOnlyList<RevisionTarget> roles)
         {
+            var ids = roles.Select(x => x.Id).ToImmutableArray();
             Uow.GetEnforcer().SetRoles(Id, ids);
+            _selectedRoles = roles;
             RoleIds = ids;
+        }
+
+        internal HashSet<string>? CheckRoleChanges(IUser? before)
+        {
+            var previous = before?.RoleIds ?? [];
+            if (previous.SequenceEqual(RoleIds)) return null;
+            var changed = new HashSet<string>(previous);
+            changed.SymmetricExceptWith(RoleIds);
+            // 新成员可能尚未出现在删除角色的检查中. 只让最终新增的关系按选取时的角色版本参与提交.
+            foreach (var target in _selectedRoles)
+            {
+                if (!changed.Contains(target.Id)) continue;
+                var role = DbContext.MemoryDataCache.Get<Role>(target.Id);
+                if (role == null || (role.TenantCode ?? "") != (TenantCode ?? ""))
+                    throw new WriteConflictException(WriteConflictReason.SelectionChanged, "所选角色已变化, 请刷新后重新选择.");
+                role.RequireRevision(target.Revision);
+                role.MarkRevisionChanged();
+            }
+            return changed;
         }
 
         internal static void CheckContacts(IQueryable<User> users, string? email, string? phone)
@@ -156,14 +205,8 @@ namespace Geex.Extensions.Identity.Core.Entities
 
         public async Task EditAsync(EditUserRequest request, CancellationToken cancellationToken = default)
         {
-            // 历史和角色策略由作用域内的工作单元保存, 用户必须是它跟踪的同一实例.
-            var work = DbContext?.ServiceProvider.GetRequiredService<IUnitOfWork>();
-            if (work == null || !ReferenceEquals(work.DbContext, DbContext) ||
-                !ReferenceEquals(work.DbContext.MemoryDataCache.Get<User>(Id), this))
-                throw new InvalidOperationException("请在当前工作单元中查询并跟踪要编辑的用户.");
-            if (request.Id != Id)
-                throw new WriteConflictException(WriteConflictReason.SelectionChanged, "编辑对象与所选用户不一致, 请重新选择.");
-            this.RequireRevision(request.Revision);
+            var work = this.RequireTracked();
+            this.RequireRevision(request.Id, request.Revision);
             var history = ServiceProvider.GetRequiredService<UserChangeHistory>();
             var before = history.Capture(this);
             var now = ServiceProvider.GetRequiredService<TimeProvider>().GetUtcNow();
@@ -177,10 +220,10 @@ namespace Geex.Extensions.Identity.Core.Entities
             var email = request.Email.HasValue && request.Email.Value != Email ? request.Email.Value : null;
             var phone = request.PhoneNumber.HasValue && request.PhoneNumber.Value != PhoneNumber ? request.PhoneNumber.Value : null;
             if (email != null || phone != null)
-                CheckContacts(Uow.Query<User>().InTenant(TenantCode).Where(x => x.Id != Id), email, phone);
+                CheckContacts(work.Query<User>().InTenant(TenantCode).Where(x => x.Id != Id), email, phone);
 
-            var orgCodes = request.Organizations.HasValue ? Uow.RequireSelectedOrganizations(TenantCode, request.Organizations.Value!) : null;
-            var roleIds = request.RoleIds.HasValue ? Uow.RequireRoles(TenantCode, request.RoleIds.Value!) : null;
+            var organizations = request.Organizations.HasValue ? work.RequireSelectedOrganizations(TenantCode, request.Organizations.Value!) : null;
+            var roles = request.RoleIds.HasValue ? work.RequireRoles(TenantCode, request.RoleIds.Value!) : null;
             var enabled = request.IsEnable.HasValue ? request.IsEnable.Value!.Value : IsEnable;
             if (!enabled || request.DeactivationDate.HasValue)
                 ScheduleDeactivation(enabled ? request.DeactivationDate.Value : null, now, enabled);
@@ -193,15 +236,15 @@ namespace Geex.Extensions.Identity.Core.Entities
             if (enabled != IsEnable)
             {
                 IsEnable = enabled;
-                await RevokeSessionsAsync(cancellationToken);
+                await RevokeTrackedSessionsAsync(cancellationToken);
             }
             else if (request.Claims.HasValue)
             {
                 foreach (var session in DbContext.Query<UserSession>().Where(x => x.UserId == Id).ToList())
                     session.InvalidateAfterSave();
             }
-            if (roleIds != null) ApplyValidatedRoles(roleIds);
-            if (orgCodes != null) ApplyValidatedOrgs(orgCodes);
+            if (roles != null) ApplyValidatedRoles(roles);
+            if (organizations != null) ApplyValidatedOrgs(organizations);
             history.Record(this, before, "编辑用户");
         }
 
@@ -336,16 +379,17 @@ namespace Geex.Extensions.Identity.Core.Entities
         {
             if (Id == GeexConstants.SuperAdminId && !ServiceProvider.GetRequiredService<ICurrentUser>().IsSuperAdmin)
                 throw new BusinessException(GeexExceptionType.ValidationFailed, message: "用户不存在或不可访问.");
-            await RevokeSessionsAsync(cancellation);
-            foreach (var login in Uow.Query<UserLogin>().InTenant(TenantCode).Where(x => x.UserId == Id).ToList())
+            var work = this.RequireTracked();
+            await RevokeTrackedSessionsAsync(cancellation);
+            foreach (var login in work.Query<UserLogin>().InTenant(TenantCode).Where(x => x.UserId == Id).ToList())
                 await login.DeleteAsync(cancellation);
-            AssignRoles(Array.Empty<string>());
-            await Uow.Request(new AuthorizeRequest
+            ApplyValidatedRoles([]);
+            await work.Request(new AuthorizeRequest
             {
                 AuthorizeTargetType = AuthorizeTargetType.User, Target = Id, AllowedPermissions = [],
-                PermissionRevision = Uow.GetEnforcer().ReadUserGrants(Id).Revision
+                PermissionRevision = work.GetEnforcer().ReadUserGrants(Id).Revision
             }, cancellation);
-            Uow.MarkTenantImpactChanged(TenantCode);
+            work.MarkTenantImpactChanged(TenantCode);
             return await base.DeleteAsync(cancellation);
         }
 
@@ -359,6 +403,12 @@ namespace Geex.Extensions.Identity.Core.Entities
         }
 
         public async Task RevokeSessionsAsync(CancellationToken cancellationToken = default)
+        {
+            this.RequireTracked();
+            await RevokeTrackedSessionsAsync(cancellationToken);
+        }
+
+        private async Task RevokeTrackedSessionsAsync(CancellationToken cancellationToken)
         {
             // A sign-in that began before revocation can commit after the session scan.
             SessionStamp = Guid.NewGuid().ToString("N");

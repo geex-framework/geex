@@ -11,6 +11,61 @@ namespace Geex.Tests.FeatureTests;
 [Collection(nameof(TestsCollection))]
 public sealed class MessageReceiptApiTests(TestApplicationFactory factory) : TestsBase(factory)
 {
+    [Fact]
+    public async Task MessageContentRoundTripsWithAndWithoutAStructuredBody()
+    {
+        var work = ScopedService.GetRequiredService<IUnitOfWork>();
+        var plain = work.Attach(new Message("通知", MessageSeverityType.Info));
+        var todo = work.Attach(new Message("待办", new ToDoContent(null!, "source") { _ = "正文", Detail = "详情" }));
+        await work.SaveChanges();
+
+        using var verify = RootService.CreateScope();
+        var stored = verify.ServiceProvider.GetRequiredService<IUnitOfWork>().Query<Message>();
+        Assert.Null(stored.Single(x => x.Id == plain.Id).Content);
+        var body = Assert.IsType<ToDoContent>(stored.Single(x => x.Id == todo.Id).Content);
+        Assert.Equal("正文", body._);
+        Assert.Equal("详情", body.Detail);
+        Assert.Equal("source", body.Meta);
+    }
+
+    [Fact]
+    public async Task InboxPreservesContentAcrossReadAndKeepsDeliveriesPrivate()
+    {
+        var work = ScopedService.GetRequiredService<IUnitOfWork>();
+        var name = "inbox_" + ObjectId.GenerateNewId();
+        var recipient = work.Create(new CreateUserRequest { Username = name, Password = "Local-test-1" });
+        var peer = work.Create(new CreateUserRequest { Username = name + "_peer", Password = "Local-test-1" });
+        var message = work.Attach(new Message("邀请", new InteractContent { _ = "仅收件人可见" }));
+        await message.DistributeAsync(recipient.Id);
+        await work.SaveChanges();
+        const string query = """
+            query {
+              unreadMessages(take: 10) { items { id content { _ } createdOn receipt { id generation } } }
+              readMessages(take: 10) { items { id content { _ } createdOn } }
+            }
+            """;
+        using var client = UserClient(name);
+        var (before, _) = await client.PostGqlRequest(query);
+        var unread = Assert.Single(before["data"]!["unreadMessages"]!["items"]!.AsArray())!;
+        Assert.Equal(message.Id, (string?)unread["id"]);
+        Assert.Equal("仅收件人可见", (string?)unread["content"]!["_"]);
+        var (marked, _) = await client.PostGqlRequest("""
+            mutation($request: MarkMessagesReadRequest!) { markMessagesRead(request: $request) }
+            """, new { request = new { userId = recipient.Id, receipts = new[] { unread["receipt"] } } });
+        Assert.True(marked["data"]!["markMessagesRead"]!.GetValue<bool>());
+        var (after, _) = await client.PostGqlRequest(query);
+        Assert.Empty(after["data"]!["unreadMessages"]!["items"]!.AsArray());
+        var read = Assert.Single(after["data"]!["readMessages"]!["items"]!.AsArray())!;
+        Assert.Equal(message.Id, (string?)read["id"]);
+        Assert.True(JsonNode.DeepEquals(unread["content"], read["content"]));
+        Assert.True(JsonNode.DeepEquals(unread["createdOn"], read["createdOn"]));
+
+        using var other = UserClient(peer.Username);
+        var (foreign, _) = await other.PostGqlRequest(query);
+        Assert.Empty(foreign["data"]!["readMessages"]!["items"]!.AsArray());
+        Assert.Empty(foreign["data"]!["unreadMessages"]!["items"]!.AsArray());
+    }
+
     [Theory]
     [InlineData(false)]
     [InlineData(true)]

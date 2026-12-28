@@ -64,13 +64,7 @@ export function buildInvocation(argv, resolvedCollection = collection, dependenc
       }
       return argument;
     })
-    .filter(Boolean);
-
-  if (command === "sync" && !schematicArgs.some(argument => !argument.startsWith("-"))) {
-    if (!schematicArgs.includes("--all")) {
-      schematicArgs.unshift("--all");
-    }
-  }
+    .filter(argument => argument !== null);
 
   return {
     executable: process.execPath,

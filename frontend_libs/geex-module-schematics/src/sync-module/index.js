@@ -67,17 +67,29 @@ function syncOneModule(options, name) {
   };
 }
 
+function syncTargets({ name, positional, all }, modules) {
+  // DevKit supplies [] for a bare CLI call. Direct schematic calls must opt into --all.
+  const target = name ?? positional?.[0];
+  if (target !== undefined) {
+    if (!target.trim() || all || (name !== undefined && positional?.length)) {
+      throw new SchematicsException("Specify one non-empty module name or --all.");
+    }
+    return [strings.dasherize(target)];
+  }
+  const syncAll = all ?? positional?.length === 0;
+  if (!syncAll) {
+    throw new SchematicsException("Option 'name' is required, or pass --all to sync every recorded module.");
+  }
+  return Object.keys(modules ?? {});
+}
+
 function syncModule(options) {
   return (tree, context) => {
     const manifest = readManifest(tree);
-    const moduleNames = options.all
-      ? Object.keys(manifest.modules || {})
-      : options.name
-        ? [strings.dasherize(options.name)]
-        : [];
+    const moduleNames = syncTargets(options, manifest.modules);
 
     if (moduleNames.length === 0) {
-      throw new SchematicsException("Option 'name' is required, or pass --all to sync every recorded module.");
+      throw new SchematicsException("No modules recorded in .geex/modules.json. Run add-module first.");
     }
 
     return chain(moduleNames.map(name => syncOneModule(options, name)))(tree, context);

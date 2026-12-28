@@ -42,9 +42,7 @@ public partial class MockRule : Entity<MockRule>, IRevisioned
 
     public void Update(EditMockRuleRequest request)
     {
-        if (request.Id != Id)
-            throw new WriteConflictException(WriteConflictReason.SelectionChanged, "编辑对象与所选模拟规则不一致, 请重新选择.");
-        this.RequireRevision(request.Revision);
+        this.RequireRevision(request.Id, request.Revision);
         Name = request.Name;
         Target = request.Target;
         Operation = request.Operation;

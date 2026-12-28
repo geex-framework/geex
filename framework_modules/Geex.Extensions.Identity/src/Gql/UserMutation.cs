@@ -38,9 +38,7 @@ namespace Geex.Extensions.Identity.Gql
         public async Task<IUser> EditUser(EditUserRequest request)
         {
             await _uow.RequireAssignmentPermissions(request.RoleIds.HasValue, request.Organizations.HasValue);
-            var user = _uow.FindVisibleUser(_currentUser, request.Id);
-            await user.EditAsync(request);
-            return user;
+            return await _uow.EditVisibleUserAsync(_currentUser, request);
         }
 
         public async Task<IUser> CreateUser(CreateUserRequest request)

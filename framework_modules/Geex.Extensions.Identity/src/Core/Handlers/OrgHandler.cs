@@ -130,13 +130,8 @@ namespace Geex.Extensions.Identity.Core.Handlers
         /// <param name="request">The request</param>
         /// <param name="cancellationToken">Cancellation token</param>
         /// <returns>Response from the request</returns>
-        public virtual async Task<IOrg> Handle(UpdateOrgRequest request, CancellationToken cancellationToken)
-        {
-            var org = await Uow.Query<Org>().OneAsync(request.Id, cancellationToken: cancellationToken);
-            if (org == null) throw new BusinessException(GeexExceptionType.NotFound);
-            org.UpdateOrg(request);
-            return org;
-        }
+        public virtual Task<IOrg> Handle(UpdateOrgRequest request, CancellationToken cancellationToken)
+            => Uow.UpdateOrgAsync(request, cancellationToken);
 
         /// <summary>Handles a request</summary>
         /// <param name="request">The request</param>
@@ -146,7 +141,7 @@ namespace Geex.Extensions.Identity.Core.Handlers
         {
             var org = await Uow.Query<Org>().OneAsync(request.Id, cancellationToken: cancellationToken);
             if (org == null) throw new BusinessException(GeexExceptionType.NotFound);
-            org.MoveToParent(request.NewParentOrgCode);
+            org.MoveToParent(request);
             return true;
         }
 

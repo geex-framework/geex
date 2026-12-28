@@ -11,6 +11,13 @@ public sealed record RevisionTarget(string Id, string Revision);
 
 public static class ReviewedRevisionExtensions
 {
+    /// <summary>Bind an edit to the reviewed record, including legacy records that share an empty revision.</summary>
+    public static void RequireRevision(this IRevisioned entity, string? id, string? revision)
+    {
+        if (string.IsNullOrWhiteSpace(id) || id != entity.Id) throw SelectionChanged();
+        entity.RequireRevision(revision);
+    }
+
     /// <summary>Check the incoming snapshot before applying changes. Tracked writes still check the database at commit.</summary>
     public static void RequireRevision(this IRevisioned entity, string? revision)
     {

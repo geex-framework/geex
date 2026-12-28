@@ -176,8 +176,20 @@ public partial class Org : Entity<Org>, IOrg, ITenantImpactMember
     /// <inheritdoc />
     public void SetCode(string newOrgCode)
     {
+        this.RequireTracked();
+        ChangeCode(newOrgCode, null);
+    }
+
+    private void ChangeCode(string newOrgCode, OrganizationReference? selectedParent)
+    {
         ValidateCode(newOrgCode);
         var original = Code;
+        var organizations = Uow.Query<Org>().InTenant(TenantCode);
+        var parent = newOrgCode.LastIndexOf('.');
+        var targetParent = parent >= 0 && (selectedParent != null || original != newOrgCode)
+            ? RequireUnambiguousParent(organizations, newOrgCode[..parent], required: false) : null;
+        if (selectedParent != null && targetParent?.Id != selectedParent.Id)
+            throw new WriteConflictException(WriteConflictReason.SelectionChanged, "父组织已变化, 请重新选择.", "newParent");
         if (original == newOrgCode) return;
         if (newOrgCode.StartsWith(original + ".", StringComparison.Ordinal))
             throw new BusinessException(GeexExceptionType.ValidationFailed, message: "不能将组织移入自身或下级组织.");
@@ -185,9 +197,6 @@ public partial class Org : Entity<Org>, IOrg, ITenantImpactMember
         var tree = LoadTrees(Uow, [this]);
         var destinations = tree.ToDictionary(x => x.Code, x => newOrgCode + x.Code[original.Length..], StringComparer.Ordinal);
         var codes = destinations.Values.ToArray();
-        var organizations = Uow.Query<Org>().InTenant(TenantCode);
-        var parent = newOrgCode.LastIndexOf('.');
-        var targetParent = parent >= 0 ? RequireUnambiguousParent(organizations, newOrgCode[..parent], required: false) : null;
         var occupied = organizations.Where(x => codes.Contains(x.Code)).ToList();
         if (occupied.ExceptBy(tree.Select(x => x.Id), x => x.Id).Any())
             throw new BusinessException(GeexExceptionType.ValidationFailed, message: "目标组织或子组织编码已存在.");
@@ -227,6 +236,7 @@ public partial class Org : Entity<Org>, IOrg, ITenantImpactMember
                 .Distinct<IOrgFilteredEntity>(ReferenceEqualityComparer.Instance).ToList();
         }
 
+        var moved = tree.ToDictionary(org => org.Code);
         foreach (var org in tree.OrderBy(x => x.Code.Length))
         {
             var oldCode = org.Code;
@@ -234,7 +244,7 @@ public partial class Org : Entity<Org>, IOrg, ITenantImpactMember
             org.CodeScope = org.TenantCode ?? string.Empty;
             org.AddDomainEvent(new OrgCodeChangedEvent(oldCode, org.Code) { TenantCode = TenantCode });
         }
-        foreach (var member in members) member.ReplaceOrgCodes(destinations);
+        foreach (var member in members) member.ReplaceOrgCodes(moved);
         foreach (var record in records)
         {
             var target = destinations[record.OrgCode!];
@@ -288,14 +298,15 @@ public partial class Org : Entity<Org>, IOrg, ITenantImpactMember
     /// </summary>
     public void UpdateOrg(UpdateOrgRequest request)
     {
-        this.RequireRevision(request.Revision);
+        this.RequireTracked();
+        this.RequireRevision(request.Id, request.Revision);
         if (request.Name.HasValue && string.IsNullOrWhiteSpace(request.Name.Value) ||
             request.Code.HasValue && string.IsNullOrWhiteSpace(request.Code.Value) ||
             request.OrgType is { HasValue: true, Value: null })
             throw new BusinessException(GeexExceptionType.ValidationFailed, message: "组织名称/编码/类型不能为空.");
 
         var codeChanged = request.Code.HasValue && request.Code.Value != Code;
-        if (codeChanged) SetCode(request.Code.Value!);
+        if (codeChanged) ChangeCode(request.Code.Value!, null);
         else if (request.Name.HasValue && request.Name.Value != Name ||
                  request.OrgType.HasValue && request.OrgType.Value != OrgType)
             AddDomainEvent(new OrgDetailsChangedEvent(Id));
@@ -303,20 +314,18 @@ public partial class Org : Entity<Org>, IOrg, ITenantImpactMember
         if (request.OrgType.HasValue) OrgType = request.OrgType.Value!;
     }
 
-    /// <summary>
-    ///     移动组织到新的父级
-    /// </summary>
-    /// <param name="newParentOrgCode">新的父组织编码</param>
-    public void MoveToParent(string newParentOrgCode)
+    /// <inheritdoc />
+    public void MoveToParent(MoveOrgRequest request)
     {
+        this.RequireTracked();
+        this.RequireRevision(request.Id, request.Revision);
+        if (!request.NewParent.HasValue)
+            throw new BusinessException(GeexExceptionType.ValidationFailed, message: "请选择父组织或明确移到根级.");
+        var parent = request.NewParent.Value;
+        if (parent != null && (string.IsNullOrWhiteSpace(parent.Id) || string.IsNullOrWhiteSpace(parent.Code)))
+            throw new BusinessException(GeexExceptionType.ValidationFailed, message: "请选择有效的父组织.");
         var leaf = Code[(Code.LastIndexOf('.') + 1)..];
-        if (string.IsNullOrEmpty(newParentOrgCode))
-        {
-            SetCode(leaf);
-            return;
-        }
-        RequireUnambiguousParent(Uow.Query<Org>().InTenant(TenantCode), newParentOrgCode, required: true);
-        SetCode($"{newParentOrgCode}.{leaf}");
+        ChangeCode(parent == null ? leaf : $"{parent.Code}.{leaf}", parent);
     }
 
     public override string ToString()

@@ -3,14 +3,23 @@
   "$id": "GeexSyncModule",
   "title": "Sync Geex UI Module",
   "type": "object",
+  "additionalProperties": false,
+  "anyOf": [
+    { "required": ["name"] },
+    { "required": ["all"] },
+    { "required": ["positional"] }
+  ],
   "properties": {
     "name": {
       "type": "string",
-      "description": "Module short name. Omit when using --all.",
-      "$default": {
-        "$source": "argv",
-        "index": 0
-      }
+      "description": "Module short name. Omit when using --all."
+    },
+    "positional": {
+      "type": "array",
+      "items": { "type": "string" },
+      "maxItems": 1,
+      "visible": false,
+      "$default": { "$source": "argv" }
     },
     "path": {
       "type": "string",
@@ -18,8 +27,13 @@
     },
     "all": {
       "type": "boolean",
-      "default": false,
       "description": "Sync every module recorded in .geex/modules.json"
+    },
+    "registryPath": {
+      "type": "string"
+    },
+    "menuGroup": {
+      "type": "string"
     },
     "force": {
       "type": "boolean",

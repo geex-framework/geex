@@ -6,11 +6,13 @@ using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 using Geex.Extensions.Authorization;
+using Geex.Extensions.Authorization.Core;
 using Geex.Extensions.Authorization.Gql.Types;
 using HotChocolate;
 using Geex.Extensions.Authorization.Requests;
 using Geex.MultiTenant;
 using Geex.Storage;
+using Microsoft.Extensions.DependencyInjection;
 using MongoDB.Entities;
 
 namespace Geex.Extensions.Identity.Core.Entities
@@ -37,9 +39,15 @@ namespace Geex.Extensions.Identity.Core.Entities
         public Role(CreateRoleRequest request, IUnitOfWork uow) : this(request.RoleCode, request.RoleName)
         {
             ValidatePermissions(request.AllowedPermissions);
+            // Attach 会登记创建事件. 在此之前按即将分配的租户核对默认选择和权限上限.
+            var tenant = uow.ServiceProvider.GetService<ICurrentTenant>()?.Code;
+            var applyDefault = request.IsDefault == true
+                ? PrepareReviewedDefault(uow, true, request.DefaultRoleRevision, tenant) : null;
+            if (request.AllowedPermissions is { HasValue: true, Value: { } grants })
+                PermissionScope.ForTenant(uow, tenant).Require(grants.Select(x => x.Value));
             uow.Attach(this);
             if (request.AllowedPermissions.HasValue) SetLifecyclePermissions(request.AllowedPermissions.Value!);
-            if (request.IsDefault == true) SetReviewedDefault(true, request.DefaultRoleRevision);
+            applyDefault?.Invoke();
         }
 
         public Role(string code) : this(code, code) { }
@@ -109,13 +117,16 @@ namespace Geex.Extensions.Identity.Core.Entities
             }
         } = true;
 
-        public void MakeDefault() => DefaultRoleSelection.Select(Uow, this, true);
+        public void MakeDefault() => DefaultRoleSelection.Prepare(this.RequireTracked(), this, true)?.Invoke();
 
-        internal void SetReviewedDefault(bool selected, string? revision)
+        internal void SetReviewedDefault(bool selected, string? revision) =>
+            PrepareReviewedDefault(Uow, selected, revision)?.Invoke();
+
+        private Action? PrepareReviewedDefault(IUnitOfWork work, bool selected, string? revision, string? newRoleTenant = null)
         {
             if (revision == null)
                 throw new WriteConflictException(WriteConflictReason.RevisionChanged, "请先读取默认角色.");
-            DefaultRoleSelection.Select(Uow, this, selected, revision);
+            return DefaultRoleSelection.Prepare(work, this, selected, revision, newRoleTenant);
         }
 
         public override async Task<long> DeleteAsync(CancellationToken cancellation = default)
@@ -123,12 +134,13 @@ namespace Geex.Extensions.Identity.Core.Entities
             if (IsStatic)
                 throw new BusinessException(GeexExceptionType.ValidationFailed, message: "系统内置角色不可删除.");
             cancellation.ThrowIfCancellationRequested();
+            var work = this.RequireTracked();
             if (DbContext.SupportTransaction && !DbContext.Session.IsInTransaction) DbContext.Session.StartTransaction();
-            if (Uow.Query<IUser>().InTenant(TenantCode).Any(x => x.RoleIds.Contains(Id)) || Users.Any())
+            if (work.Query<IUser>().InTenant(TenantCode).Any(x => x.RoleIds.Contains(Id)) || Users.Any())
                 throw new BusinessException(GeexExceptionType.ValidationFailed, message: "角色仍有成员, 请先移除成员.");
-            DefaultRoleSelection.Select(Uow, this, false);
+            DefaultRoleSelection.Prepare(work, this, false)?.Invoke();
             SetLifecyclePermissions([]);
-            Uow.MarkTenantImpactChanged(TenantCode);
+            work.MarkTenantImpactChanged(TenantCode);
             return await base.DeleteAsync(cancellation);
         }
 
@@ -137,7 +149,7 @@ namespace Geex.Extensions.Identity.Core.Entities
         /// </summary>
         public void UpdateRole(UpdateRoleRequest request)
         {
-            this.RequireRevision(request.Revision);
+            this.RequireRevision(request.Id, request.Revision);
             if (IsStatic && (request.Name.HasValue || request.Code.HasValue || request.IsEnabled.HasValue))
                 throw new BusinessException(GeexExceptionType.ValidationFailed, message: "系统内置角色不可改名/改码或启停.");
             EnsureIdentity(request.Code.HasValue ? request.Code.Value : Code, request.Name.HasValue ? request.Name.Value : Name);
@@ -146,13 +158,16 @@ namespace Geex.Extensions.Identity.Core.Entities
                 throw new BusinessException(GeexExceptionType.ValidationFailed, message: "角色状态不能为空.");
 
             ValidatePermissions(request.AllowedPermissions);
+            var work = this.RequireTracked();
+            var applyDefault = request.IsDefault.HasValue
+                ? PrepareReviewedDefault(work, request.IsDefault.Value == true, request.DefaultRoleRevision) : null;
             if (request.AllowedPermissions.HasValue)
                 SetPermissions(request.AllowedPermissions.Value!, request.PermissionRevision ??
                     throw new BusinessException(GeexExceptionType.ValidationFailed, message: "请先预览角色授权变更."));
             if (request.Name.HasValue) Name = request.Name.Value!;
             if (request.Code.HasValue) Code = request.Code.Value!;
             if (request.Description.HasValue) Description = request.Description.Value;
-            if (request.IsDefault.HasValue) SetReviewedDefault(request.IsDefault.Value == true, request.DefaultRoleRevision);
+            applyDefault?.Invoke();
             if (request.IsEnabled is { HasValue: true, Value: bool isEnabled }) IsEnabled = isEnabled;
         }
 
