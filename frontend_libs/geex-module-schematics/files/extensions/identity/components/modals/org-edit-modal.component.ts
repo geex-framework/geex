@@ -141,7 +141,7 @@ export class OrgEditModalComponent extends ModalComponentBase implements OnInit 
           { request: { id: this.org.id, revision: this.org.revision, ...changes } },
           data => data.updateOrg?.id === this.org.id,
         ))?.updateOrg;
-        if (!saved && this.mutation.conflicted) await this.refreshConflict(this.org.id);
+        if (!saved && (this.mutation.conflicted || this.mutation.notFound)) await this.refreshConflict(this.org.id);
       } else {
         saved = (await this.mutation.run(
           CreateOrgGql,

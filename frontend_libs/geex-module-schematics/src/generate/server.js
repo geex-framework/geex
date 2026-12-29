@@ -149,6 +149,7 @@ public class ${E}Query(global::Geex.IUnitOfWork uow) : QueryExtension<${E}Query>
         base.Configure(descriptor);
     }
 
+    [global::HotChocolate.GraphQLName("${operation}")]
     public IQueryable<${E}> ${E}(Query${E}Request request)
     {
         var query = uow.Query<${E}>();
@@ -158,6 +159,7 @@ ${section("filters", filter.map(f => f.type === "string"
         return query.OrderByDescending(x => x.Id);
     }
 
+    [global::HotChocolate.GraphQLName("${operation}ById")]
     public ${E}? ${E}ById(string id) => uow.Query<${E}>().FirstOrDefault(x => x.Id == id);
 }`;
   result[`Gql/${E}.Mutation.cs`] = `${imports}

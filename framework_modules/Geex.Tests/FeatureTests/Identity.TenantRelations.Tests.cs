@@ -630,6 +630,35 @@ public sealed class IdentityTenantRelationsTests(TestApplicationFactory factory)
         }
         """;
 
+    [Fact]
+    public async Task RenamingAnOrganizationDeletedSinceReviewReturnsNotFound()
+    {
+        using var seed = RootService.CreateScope();
+        var work = seed.ServiceProvider.GetRequiredService<IUnitOfWork>();
+        var org = work.Attach(new Org(Code(), "原组织"));
+        await work.SaveChanges();
+
+        using var client = SuperAdminClient;
+        var id = org.Id;
+        var revision = await client.ReadIdentityRevision("orgs", id);
+        var (deleted, _) = await client.PostGqlRequest(DeleteConfirmed,
+            new { targets = new[] { new { id, revision } }, expectedIds = new[] { id } });
+        deleted["data"]!["deleteOrg"]!.GetValue<bool>().ShouldBeTrue();
+
+        using var response = await client.PostAsJsonAsync(GqlEndpoint, new
+        {
+            query = "mutation($request: UpdateOrgRequest!) { updateOrg(request: $request) { id } }",
+            variables = new { request = new { id, revision, name = "改名" } }
+        });
+        var result = await response.Content.ReadFromJsonAsync<JsonNode>();
+        var error = result!["errors"]!.AsArray().Single()!;
+        error["path"]![0]!.GetValue<string>().ShouldBe("updateOrg");
+        error["extensions"]!["code"]!.GetValue<string>().ShouldBe(GeexExceptionType.NotFound.Value);
+        using var read = RootService.CreateScope();
+        read.ServiceProvider.GetRequiredService<IUnitOfWork>().Query<Org>().Any(x => x.Id == id).ShouldBeFalse();
+        response.StatusCode.ShouldBe(HttpStatusCode.NotFound);
+    }
+
     [Theory]
     [InlineData("grow")]
     [InlineData("shrink")]

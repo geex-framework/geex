@@ -219,7 +219,6 @@ for (const action of ["Edit", "Send", "Revoke"]) {
   test("Message " + action + " rechecks an incomplete rejected draft and exports the refreshed selection", async () => {
     const fixture = editorFixture();
     const base = path.join(libs, "geex-angular/src/delon/base");
-    const { GeexListSelection } = loadEditor(path.join(base, "list-selection.ts"), fixture);
     const { listSheet } = loadEditor(path.join(base, "../layout/list-export.ts"), {
       deepGet: createRequire(path.join(libs, "geex-angular/package.json"))("@delon/util").deepGet,
     });
@@ -229,17 +228,23 @@ for (const action of ["Edit", "Send", "Revoke"]) {
     let dialog, decision = "keep", writes = 0;
     const { MessagingAdminListPage } = loadEditor(path.join(templates, "messaging/pages/admin-messages-list.page.ts"), {
       ...fixture, viewChild: { required: () => () => ({}) },
-      RoutedListComponent: class { fb = new fixture.FormBuilder(); },
-      geex: { messaging: { loadMessages: async () => ({ items: [fresh], totalCount: 1 }) } },
+      RoutedListComponent: class extends listBase(fixture) { fb = new fixture.FormBuilder(); },
+      geex: { messaging: { loadMessages: async ({ id, skip }) => ({
+        items: [skip ? other : fresh], totalCount: id ? 1 : 2,
+      }) } },
     });
     const page = Object.assign(new MessagingAdminListPage(), {
       I18N: { ...geexI18nPacks["en-us"], Messaging: {} },
       mutation: { openForm: options => { dialog = options; }, pending: () => false,
-        run: async () => { writes++; }, reviewChanges: async () => decision },
-      selection: new GeexListSelection(), data: fixture.signal([old]), total: fixture.signal(2),
+        run: async () => { writes++; }, reviewChanges: async () => decision, confirmRefresh: async () => false },
+      loading: fixture.signal(false), data: fixture.signal([old]), total: fixture.signal(2),
     });
+    page.params.set({ pi: 1, ps: 1 });
     page.selection.check([other], [other]);
     page.selection.check([old], [old]);
+    await page.checkDataChange();
+    assert.equal(page.selection.isRejected([old]), true);
+    assert.equal(page.selection.rows()[1], old);
     page["open" + action](old);
     if (action === "Edit") changeField(dialog.form.controls.text, "");
     assert.equal(dialog.form.valid, false);
@@ -251,8 +256,56 @@ for (const action of ["Edit", "Send", "Revoke"]) {
     assert.equal(writes, 0);
     assert.equal(dialog.review.required(), false);
     assert.equal(page.data()[0], fresh);
+    assert.equal(page.selection.isRejected([other]), true);
+    assert.equal(page.selection.isRejected([old]), true);
     const sheet = listSheet(page.columns().slice(0, 1), page.selection.rows(), {});
     assert.deepEqual(structuredClone(sheet.slice(1)), [["Off-page"], ["Latest"]]);
+  });
+}
+
+for (const action of ["Edit", "Send", "Revoke", "Delete"]) {
+  test("Message " + action + " stops resubmitting a deleted message before its notification arrives", async () => {
+    const fixture = editorFixture();
+    const { GeexMutation } = loadEditor(path.join(libs, "geex-angular/src/mutation.ts"), fixture);
+    let dialog, writes = 0, reads = 0;
+    const missing = async () => {
+      writes++;
+      throw { errors: [{ extensions: { code: "NotFound" } }] };
+    };
+    const { MessagingAdminListPage } = loadEditor(path.join(templates, "messaging/pages/admin-messages-list.page.ts"), {
+      ...fixture, viewChild: { required: () => () => ({}) },
+      RoutedListComponent: class extends listBase(fixture) { fb = new fixture.FormBuilder(); },
+      geex: { messaging: {
+        editMessage: missing, sendMessage: missing, deleteMessageDistributions: missing, deleteMessage: missing,
+        loadMessages: async () => { reads++; return { items: [], totalCount: 0 }; },
+      } },
+    });
+    const old = { id: "m", title: "Old", revision: "v1", severity: "Info" };
+    const page = Object.assign(new MessagingAdminListPage(), {
+      I18N: { ...geexI18nPacks["en-us"], Messaging: {} }, msgSrv: { error() {} },
+      mutation: Object.assign(new GeexMutation(), {
+        openForm: options => { dialog = options; }, confirmRefresh: async () => false,
+      }),
+    });
+    page.data.set([old]);
+    if (action === "Delete") {
+      await page.remove(old);
+      await page.remove(old);
+      assert.equal(writes, 1);
+      assert.equal(page.pageConflict.has(page.data()), true);
+    } else {
+      page["open" + action](old);
+      if (action === "Edit") changeField(dialog.form.controls.text, "Mine");
+      else changeField(dialog.form.controls.userIds, ["another"]);
+      const draft = dialog.form.getRawValue();
+      await dialog.submit();
+      await dialog.submit();
+      assert.equal(writes, 1);
+      assert.equal(reads, 2);
+      assert.deepEqual(dialog.form.getRawValue(), draft);
+      assert.equal(dialog.review.required(), true);
+    }
+    assert.equal(page.data()[0], old);
   });
 }
 
@@ -3047,6 +3100,39 @@ function checkAdminPages(root, platform = false) {
     accept = false;
     await page.submit();
     assert.deepEqual(writes[1], { id: "org", revision: "v2", name: "Revised" });
+  });
+
+  test(prefix + " stops resubmitting a deleted organization before its notification arrives", async () => {
+    const fixture = editorFixture();
+    let reads = 0, writes = 0;
+    const { GeexMutation } = loadEditor(path.join(libs, "geex-angular/src/mutation.ts"), {
+      ...fixture, firstValueFrom: value => value,
+      Apollo: { mutate: async () => {
+        writes++;
+        throw { errors: [{ extensions: { code: "NotFound" } }] };
+      } },
+    });
+    const { OrgEditModalComponent } = loadEditor(file("identity/components/modals/org-edit-modal.component.ts"), {
+      ...fixture, GeexMutation, Input: () => () => {}, updateOrg: "update", orgs: "orgs",
+      GEEX_I18N: { ...geexI18nPacks["en-us"], Identity: { org: {} } }, NzMessageService: { error() {} },
+      ModalComponentBase: class { watchChanges() {} configureForm(options) { this.options = options; } },
+      Apollo: { query: ({ variables }) => ({ firstValuePromise: async () => {
+        reads++;
+        assert.equal(variables.filter.id.eq, "org");
+        return { data: { orgs: { totalCount: 0, items: [] } } };
+      } }) },
+    });
+    const page = new OrgEditModalComponent();
+    page.org = { id: "org", code: "A", name: "Old", revision: "v1" };
+    page.ngOnInit();
+    page.org.name = "Mine";
+    await page.options.save();
+    await page.options.save();
+    assert.equal(writes, 1);
+    assert.equal(reads, 2);
+    assert.equal(page.org.name, "Mine");
+    assert.equal(page.org.revision, "v1");
+    assert.equal(page.dirty, true);
   });
 
   test(prefix + " keeps an unchanged organization open until a rename succeeds", async () => {

@@ -237,6 +237,20 @@ test("keeps the framework dependency when a generated module is named GeexCommon
   assert.ok(source.includes("DependsOn(typeof(global::Geex.Common.GeexCommonModule))"));
 });
 
+test("GetRequest keeps the client field names when Hot Chocolate would strip Get", async t => {
+  const tree = await run(host(), { ...spec, entity: "GetRequest", fields: [{ ...name, name: "Endpoint" }] });
+  const query = tree.readText(`${server}/Gql/GetRequest.Query.cs`);
+  const operations = tree.readText(`${root}/inventory/graphql/operations.gql`);
+  for (const suffix of ["", "ById"]) {
+    const field = "getRequest" + suffix;
+    assert.ok(operations.includes(`\n  ${field}(`), field);
+    assert.match(query, new RegExp(`\\[global::HotChocolate\\.GraphQLName\\("${field}"\\)\\]\\s+public \\S+ GetRequest${suffix}\\(`));
+  }
+  const { inspect } = await openGeneratedBusiness(t, tree);
+  const check = inspect();
+  assert.equal(check.ok, true, check.message);
+});
+
 test("keeps framework types distinct from business names in validation, mappings and mutations", async () => {
   for (const entity of ["BusinessException", "GqlConfig"]) {
     const tree = await run(host(), { ...spec, entity });
@@ -921,13 +935,16 @@ test("appending fields never moves a custom selection from another operation", a
 test("appending fields preserves business code and synchronizes query, display, clear and create-only inputs", async () => {
   const tree = await run(host());
   const entity = `${server}/Entities/Product.cs`;
+  const query = `${server}/Gql/Product.Query.cs`;
+  tree.overwrite(query, tree.readText(query).replaceAll(/ *\[global::HotChocolate\.GraphQLName\("[^"]+"\)\]\n/g, ""));
   tree.overwrite(entity, tree.readText(entity).replace("uow.Attach(this);", "CheckStock();\n        uow.Attach(this);"));
   const extended = { ...spec, fields: [name, amount, { ...name, name: "Sku", edit: "omit" }] };
   const result = await run(tree, extended);
   const read = file => result.readText(`${root}/inventory/${file}`);
   assert.match(result.readText(entity), /CheckStock\(\);/);
   assert.match(result.readText(entity), /if \(request.Amount.HasValue\) Amount = request.Amount.Value;/);
-  assert.match(result.readText(`${server}/Gql/Product.Query.cs`), /request.Amount.HasValue/);
+  assert.match(result.readText(query), /request.Amount.HasValue/);
+  assert.doesNotMatch(result.readText(query), /GraphQLName/);
   const edit = result.readText(`${server}/Abstractions/Requests/EditProduct.Request.cs`);
   assert.match(edit, /Optional<decimal\?> Amount/);
   assert.doesNotMatch(edit, /Sku/);

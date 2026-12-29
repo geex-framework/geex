@@ -160,6 +160,8 @@ pnpm --dir client/admin/ClientApp geex generate contracts/inventory.json --schem
 
 生成的创建/编辑请求是独立的输入记录. GraphQL 查询和变更通过命名空间内的类型别名引用实体. 例如模块和实体都叫 `Product` 时, 已生成项目可在 `namespace Acme.Product.Core.Gql;` 下方添加 `using Product = global::Acme.Product.Core.Entities.Product;`. 保留 GraphQL 源码顶部的 `using Acme.Product.Core.Entities;` 以便调用 `uow.Create`. 追加字段时, CLI 保留这些区段外的源码.
 
+生成器在列表和详情方法上显式声明 GraphQL 字段名. 若已有 `GetRequest` 模块的宿主暴露 `request` 和 `requestById`, 而 `operations.gql` 请求 `getRequest` 和 `getRequestById`, 先核对其他调用方对原字段的引用. 在 `Gql/GetRequest.Query.cs` 的列表和详情方法上分别添加 `[global::HotChocolate.GraphQLName("getRequest")]` 和 `[global::HotChocolate.GraphQLName("getRequestById")]`, 同步迁移受影响的操作. 重建并启动宿主后, 使用新 Schema 运行 `geex check --write` 并复查列表和详情. 这些方法声明由项目维护, 追加字段时 CLI 会保留现有声明.
+
 当详情读取失败或返回的记录与路由 ID 不符时, 生成页应在原地址显示刷新和返回入口. 当用户点击刷新时, 路由应重试当前读取. 仅当查询成功且明确返回空记录时, 编辑器才按记录不存在处理. 升级已生成页面时, 引入 `EditLoadErrorComponent`, 在表单前用 `routeLoadFailed()` 判断失败状态, 将 `retry` 绑定到 `retryRouteLoad()`. 参见[编辑页示例](../geex-angular/README.md).
 
 生成的编辑路由 `edit/:id` 用 `data.tab.reuse = "path"` 标识页签. 当同一记录的查询串或片段变化时, 编辑页应保留草稿. 对已生成的业务模块, 在现有路由的 `data` 中补入 `tab: { reuse: "path" }` 并保留权限和离开守卫, 再运行 `geex check`. 详情查询用 `errorPolicy: "none"`, 只有成功读取的详情才能作为表单初值.

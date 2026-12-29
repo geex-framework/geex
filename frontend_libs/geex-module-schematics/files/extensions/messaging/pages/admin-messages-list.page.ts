@@ -91,6 +91,10 @@ export class MessagingAdminListPage extends RoutedListComponent<Params, ManagedM
   readonly sending = signal<ManagedMessage | undefined>(undefined);
   private readonly review = new GeexEditConflict();
 
+  private get needsMessageReview(): boolean {
+    return this.mutation.conflicted || this.mutation.notFound;
+  }
+
   private async readMessage(id: string) {
     const { items, totalCount } = await geex.messaging.loadMessages({ id, take: 1 });
     const [fresh] = items;
@@ -106,8 +110,10 @@ export class MessagingAdminListPage extends RoutedListComponent<Params, ManagedM
     editing = false) {
     this.review.reset();
     const accept = (fresh: ManagedMessage, overwrite: boolean) => {
-      this.data.update(rows => rows.map(row => row.id === fresh.id ? fresh : row));
-      this.selection.reconcile(this.data(), this.total());
+      // Only this message was reviewed. Other selected versions may still be stale.
+      const replace = (rows: ManagedMessage[]) => rows.map(row => row.id === fresh.id ? fresh : row);
+      this.data.update(replace);
+      this.selection.rows.update(replace);
       apply(fresh, overwrite);
     };
     const recover = (initial?: ManagedMessage) => {
@@ -189,10 +195,7 @@ export class MessagingAdminListPage extends RoutedListComponent<Params, ManagedM
         const saved = await this.mutation.run(
           () => geex.messaging.editMessage({ id: item.id, revision: item.revision, ...changes }), ok => ok === true,
         );
-        if (!saved) {
-          if (!this.mutation.conflicted) return false;
-          return recover();
-        }
+        if (!saved) return this.needsMessageReview ? recover() : false;
         this.msgSrv.success(this.I18N.Messaging.editSuccess);
         return true;
       },
@@ -226,8 +229,7 @@ export class MessagingAdminListPage extends RoutedListComponent<Params, ManagedM
           this.msgSrv.success(this.I18N.Messaging.sendSuccess);
           return true;
         }
-        if (!this.mutation.conflicted) return false;
-        return recover();
+        return this.needsMessageReview ? recover() : false;
       },
     });
   }
@@ -253,7 +255,7 @@ export class MessagingAdminListPage extends RoutedListComponent<Params, ManagedM
           return false;
         }
         if (!await this.mutation.run(() => geex.messaging.deleteMessageDistributions(item.id, item.revision, userIds), ok => ok === true))
-          return this.mutation.conflicted ? recover() : false;
+          return this.needsMessageReview ? recover() : false;
         this.msgSrv.success(this.I18N.Messaging.revokeSuccess);
         return true;
       },
@@ -267,7 +269,7 @@ export class MessagingAdminListPage extends RoutedListComponent<Params, ManagedM
       return;
     }
     if (!await this.mutation.run(() => geex.messaging.deleteMessage(item.id, item.revision), ok => ok === true)) {
-      if (this.mutation.conflicted) await this.rejectPage(rows);
+      if (this.needsMessageReview) await this.rejectPage(rows);
       return;
     }
     this.msgSrv.success(this.I18N.Messaging.deleteSuccess);

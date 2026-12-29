@@ -72,6 +72,51 @@ public sealed partial class ApprovalFlowLifecycleTests
     }
 
     [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Creator_approving_an_intermediate_node_receives_progress_once(bool alsoCopied)
+    {
+        var creator = await CreateUser();
+        var reviewer = await CreateUser();
+        var work = ScopedService.GetRequiredService<IUnitOfWork>();
+        var owner = work.Query<IUser>().Single(x => x.Username == creator).Id;
+        var next = work.Query<IUser>().Single(x => x.Username == reviewer).Id;
+        var name = "Self review " + ObjectId.GenerateNewId();
+        using var client = UserClient(creator);
+        var id = CreatedFlowId(await Execute(client, SubmitStandalone, new
+        {
+            request = new
+            {
+                requestNo = Guid.NewGuid().ToString(), name,
+                nodes = new[]
+                {
+                    new { name = "Office", auditUserId = owner, carbonCopyUserIds = alsoCopied ? new[] { owner } : Array.Empty<string>() },
+                    new { name = "Finance", auditUserId = next, carbonCopyUserIds = Array.Empty<string>() }
+                }
+            }
+        }));
+        var detail = await Execute(client,
+            "query($id: String!) { approvalFlowById(id: $id) { revision activeNode { id canOperate } } }", new { id });
+        Assert.Null(detail["errors"]);
+        var flow = detail["data"]!["approvalFlowById"]!;
+        Assert.True(flow["activeNode"]!["canOperate"]!.GetValue<bool>());
+        var nodeId = flow["activeNode"]!["id"]!.GetValue<string>();
+        var revision = flow["revision"]!.GetValue<string>();
+        var result = await Execute(client, ApproveNode, new { request = new { nodeId, revision, message = "OK" } });
+        Assert.Null(result["errors"]);
+        Assert.Equal(nodeId, result["data"]!["approveApprovalFlowNode"]!["id"]!.GetValue<string>());
+
+        using var read = RootService.CreateScope();
+        var saved = read.ServiceProvider.GetRequiredService<IUnitOfWork>();
+        var messages = saved.Query<Message>().Where(m => m.Title.Contains(name)).ToList();
+        var pending = Assert.Single(messages, m => m.Title.Contains("需要您进行审批") && m.ToUserIds.Contains(next));
+        Assert.Equal(next, Assert.Single(saved.Query<MessageDistribution>().Where(d => d.MessageId == pending.Id)).ToUserId);
+        var progress = Assert.Single(messages, m => m.Title.Contains("办理中"));
+        Assert.Contains("Office", progress.Title);
+        Assert.Equal(owner, Assert.Single(saved.Query<MessageDistribution>().Where(d => d.MessageId == progress.Id)).ToUserId);
+    }
+
+    [Theory]
     [InlineData(1, true)]
     [InlineData(3, true)]
     [InlineData(2, false)]

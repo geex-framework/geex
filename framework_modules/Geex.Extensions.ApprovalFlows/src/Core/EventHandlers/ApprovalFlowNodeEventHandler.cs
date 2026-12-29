@@ -29,22 +29,22 @@ public class ApprovalFlowNodeEventHandler : IEventHandler<ApprovalFlowNodeStartE
         var node = _uow.Query<ApprovalFlowNode>().GetById(eventData.ApprovalFlowNodeId);
         if (node.NextNode == null) return Task.CompletedTask;
         var flow = node.ApprovalFlow.Value;
-        return Notify(flow, node.CarbonCopyUserIds, node.AuditUserId, MessageSeverityType.Success,
+        var recipients = node.CarbonCopyUserIds.Where(id => id != node.AuditUserId).Append(flow.CreatorUserId);
+        return Notify(flow, recipients, MessageSeverityType.Success,
             $"【工作流】{flow.Name} 的节点 {node.Name} 已通过, 流程仍在办理中.");
     }
 
     public Task Handle(ApprovalFlowNodeRejectedEvent eventData, CancellationToken cancellationToken)
     {
         var flow = eventData.Nodes[0].ApprovalFlow.Value;
-        return Notify(flow, eventData.Nodes.SelectMany(node => node.CarbonCopyUserIds), eventData.ActorId,
-            MessageSeverityType.Warn, $"【工作流】{flow.Name} 的审批被驳回.");
+        var recipients = eventData.Nodes.SelectMany(node => node.CarbonCopyUserIds)
+            .Append(flow.CreatorUserId).Where(id => id != eventData.ActorId);
+        return Notify(flow, recipients, MessageSeverityType.Warn, $"【工作流】{flow.Name} 的审批被驳回.");
     }
 
-    private async Task Notify(ApprovalFlow flow, IEnumerable<string> copies, string actorId,
-        MessageSeverityType severity, string text)
+    private async Task Notify(ApprovalFlow flow, IEnumerable<string?> users, MessageSeverityType severity, string text)
     {
-        var recipients = copies.Append(flow.CreatorUserId)
-            .Where(id => !string.IsNullOrEmpty(id) && id != actorId).Distinct().ToArray();
+        var recipients = users.OfType<string>().Where(id => id.Length > 0).Distinct().ToArray();
         if (recipients.Length == 0) return;
         var message = await _uow.Request(new CreateMessageRequest
         {
