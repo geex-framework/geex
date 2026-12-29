@@ -31,7 +31,8 @@ namespace MongoDB.Entities
                 LoggingDelegate = (log) => dbContext?.ServiceProvider?.GetService<ILogger<DbContext>>()?.LogTrace(log),
             };
             var cachedQuery = new CachedDbContextQueryProvider<T>(queryable.Provider, dbContext).CreateQuery<T>(queryable.Expression);
-            return cachedQuery;
+            // Direct, dynamic and lazy navigation queries must all see the same pending deletes.
+            return dbContext?.ExcludeDeferredDeletes(cachedQuery) ?? cachedQuery;
         }
     }
 }

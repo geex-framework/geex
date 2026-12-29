@@ -141,7 +141,7 @@ public partial class ApprovalFlow : Entity<ApprovalFlow>, ITenantFilteredEntity,
     internal static async Task<ApprovalFlow> StartStandaloneAsync(IUnitOfWork work, CreateApprovalFlowRequest request)
     {
         var creator = RequireCreator(work);
-        var tenant = work.ServiceProvider.GetRequiredService<ICurrentTenant>().Code;
+        var tenant = work.ServiceProvider.GetService<ICurrentTenant>()?.Code ?? "";
         if (!Guid.TryParseExact(request.RequestNo, "D", out var id) || id == Guid.Empty)
             throw new UserFriendlyException("独立审批需要有效的发起请求号, 请更新客户端后重新发起.");
         var number = id.ToString("D");
@@ -154,7 +154,7 @@ public partial class ApprovalFlow : Entity<ApprovalFlow>, ITenantFilteredEntity,
         // 同一 GraphQL 操作中的前一个字段可能还未提交. 已提交的流程始终按当前可见范围读取.
         var context = work.DbContext;
         var existing = context.MemoryDataCache[typeof(ApprovalFlow)].Values.OfType<ApprovalFlow>()
-            .SingleOrDefault(x => x.StartRequestNo == number && x.CreatorUserId == creator && x.TenantCode == tenant
+            .SingleOrDefault(x => x.StartRequestNo == number && x.CreatorUserId == creator && (x.TenantCode ?? "") == tenant
                 && context.DbDataCache.Get<ApprovalFlow>(x.Id) == null)
             ?? work.Query<ApprovalFlow>().InTenant(tenant).SingleOrDefault(x =>
                 x.CreatorUserId == creator && x.StartRequestNo == number);

@@ -16,11 +16,15 @@ namespace Geex.Extensions.Identity
     {
         /// <summary>创建或改变组织归属时, 将当前租户的组织身份纳入本次提交的版本检查.</summary>
         public static void RequireOrganizationReference(this IUnitOfWork work, string orgCode)
-            => work.RequireOrganizations(work.ServiceProvider.GetRequiredService<ICurrentTenant>().Code, [orgCode]).Single().MarkRevisionChanged();
+            => work.RequireOrganizations(work.ServiceProvider.GetService<ICurrentTenant>()?.Code, [orgCode]).Single().MarkRevisionChanged();
 
-        /// <summary>核对用户选择时的组织身份, 防止旧编码在提交前被另一组织复用.</summary>
-        public static void RequireOrganizationReference(this IUnitOfWork work, OrganizationReference selected)
-            => work.RequireSelectedOrganizations(work.ServiceProvider.GetRequiredService<ICurrentTenant>().Code, [selected]).Single().MarkRevisionChanged();
+        /// <summary>始终核对组织身份. 编辑时传入实体原有的组织编码, 仅新增归属需要与组织改码或删除竞争版本.</summary>
+        public static void RequireOrganizationReference(this IUnitOfWork work, OrganizationReference selected, string? previousOrgCode = null)
+        {
+            var tenant = work.ServiceProvider.GetService<ICurrentTenant>()?.Code;
+            var org = work.RequireSelectedOrganizations(tenant, [selected]).Single();
+            if (org.Code != previousOrgCode) org.MarkRevisionChanged();
+        }
 
         public static string[]? FindOrgCodes(this ClaimsPrincipal principal)
         {

@@ -295,9 +295,10 @@ namespace Geex.Storage
         }
 
         /// <inheritdoc />
-        public IQueryable<T> Query<T>() where T : IEntityBase
+        public IQueryable<T> Query<T>() where T : IEntityBase => base.Query<T>();
+
+        internal override IQueryable<T> ExcludeDeferredDeletes<T>(IQueryable<T> query)
         {
-            var query = base.Query<T>();
             if (_deferredDeletes.Count == 0) return query;
             var removedIds = _deferredDeletes.Where(item => item.Entity is T).Select(item => item.Entity.Id).ToArray();
             return removedIds.Length == 0 ? query : query.Where(entity => !removedIds.Contains(entity.Id));

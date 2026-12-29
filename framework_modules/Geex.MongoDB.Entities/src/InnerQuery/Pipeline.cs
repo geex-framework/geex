@@ -2656,7 +2656,16 @@ namespace MongoDB.Entities.InnerQuery
                     var results = commandResult.ToEnumerable().Take(2).ToArray();
 
                     if (results.Length == 0)
+                    {
+                        // An empty $group has no document. Keep LINQ's distinction between
+                        // an absent extremum and the additive identity, even for nullable sums.
+                        var operation = ((MethodCallExpression)expression).Method.Name;
+                        if (operation is Q.Min or Q.Max or Q.Average && default(TResult) is not null)
+                            throw new InvalidOperationException("Sequence contains no elements");
+                        if (operation == Q.Sum && Nullable.GetUnderlyingType(typeof(TResult)) is { } number)
+                            return (TResult)Activator.CreateInstance(number);
                         return default(TResult);
+                    }
 
                     if (results.Length > 1)
                         throw new MongoLinqPlusPlusInternalException(string.Format("Unexpected number of results ({0}) for PipelineResultType.Aggregation pipeline", results.Length));

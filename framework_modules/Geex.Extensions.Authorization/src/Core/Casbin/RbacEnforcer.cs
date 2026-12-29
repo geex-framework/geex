@@ -178,11 +178,11 @@ internal sealed class RbacEnforcer : IRbacEnforcer
     public DirectGrantSnapshot ReadRoleGrants(string roleId) => ReadGrants(RequireRole(roleId));
     public DirectGrantSnapshot ReadUserGrants(string userId) => ReadGrants(RequireUser(userId));
 
-    private DirectGrantSnapshot ReadGrants<T>(T target, PermissionScope? scope = null)
+    private DirectGrantSnapshot ReadGrants<T>(T target, PermissionScope? scope = null, IReadOnlyList<CasbinRule>? rules = null)
         where T : ITenantFilteredEntity, IRevisioned
     {
         scope ??= PermissionScope.ForTenant(_uow, target.TenantCode);
-        var before = Expand(DirectRules(target.Id), scope).Order(StringComparer.Ordinal).ToArray();
+        var before = Expand(rules ?? DirectRules(target.Id), scope).Order(StringComparer.Ordinal).ToArray();
         // Include the effective ceiling, not the tenant revision changed by unrelated grants.
         var basis = JsonSerializer.SerializeToUtf8Bytes(new
         {
@@ -200,11 +200,17 @@ internal sealed class RbacEnforcer : IRbacEnforcer
         if ((source.TenantCode ?? "") != (target.TenantCode ?? "")) throw InvalidTarget();
 
         var scope = PermissionScope.ForTenant(_uow, target.TenantCode);
-        var rules = DirectRules(source.Id);
+        // 源或目标已暂存时只需读取另一方. 两边都来自数据库时合并为一次读取.
+        var db = _uow.DbContext;
+        var stored = _pending.ContainsKey(("p", source.Id)) || _pending.ContainsKey(("p", target.Id))
+            ? null : db.Collection<CasbinRule>().Find(db.Session,
+                x => x.PType == "p" && (x.V0 == source.Id || x.V0 == target.Id)).ToList();
+        var rules = stored?.Where(rule => rule.V0 == source.Id).ToArray() ?? DirectRules(source.Id);
+        var before = stored?.Where(rule => rule.V0 == target.Id).ToArray() ?? DirectRules(target.Id);
         // Tenant grants must remain concrete after a permission is revoked and later reopened.
         var keys = scope.Restricted ? Expand(rules, scope) : rules.Select(r => $"{r.V1}_{r.V2}_{r.V3}");
         var permissions = keys.Select(key => AppPermission.FromExistedValue(key, noException: true) ?? new AppPermission(key));
-        SetPermissions(target, permissions, scope);
+        SetPermissions(target, permissions, scope, before);
     }
 
     public void SetPermissions(AuthorizeRequest request)
@@ -222,22 +228,30 @@ internal sealed class RbacEnforcer : IRbacEnforcer
         if (string.IsNullOrWhiteSpace(request.PermissionRevision))
             throw new BusinessException(GeexExceptionType.ValidationFailed, message: "请先核对授权.");
         var scope = PermissionScope.ForTenant(_uow, target.TenantCode);
-        if (request.PermissionRevision != ReadGrants(target, scope).Revision)
+        var before = DirectRules(target.Id);
+        if (request.PermissionRevision != ReadGrants(target, scope, before).Revision)
             throw new WriteConflictException(WriteConflictReason.RevisionChanged, "授权对象或可分配权限已变化, 请刷新后重新核对.", "allowedPermissions");
-        SetPermissions(target, request.AllowedPermissions, scope);
+        SetPermissions(target, request.AllowedPermissions, scope, before);
     }
 
-    private void SetPermissions<T>(T target, IEnumerable<AppPermission> grants, PermissionScope scope)
+    private void SetPermissions<T>(T target, IEnumerable<AppPermission> grants, PermissionScope scope, IReadOnlyList<CasbinRule> before)
         where T : ITenantFilteredEntity, IRevisioned
     {
         var permissions = grants.DistinctBy(x => x.Value).ToArray();
         scope.Require(permissions.Select(x => x.Value));
+        // 相同的展开结果仍可能来自不同的通配规则, 只有原始授权完全相同才可跳过.
+        if (SameGrants(before, permissions)) return;
         scope.TrackWrite();
         // Even disjoint rule sets replace one subject's entire grant list.
         target.MarkRevisionChanged();
         Replace(target.Id, permissions);
         InvalidateSessionsAfterSave(target is IAuthRole ? GetUsersForRole(target.Id) : [target.Id]);
     }
+
+    private static bool SameGrants(IReadOnlyList<CasbinRule> rules, AppPermission[] permissions) =>
+        permissions.Length == rules.Count && rules.All(rule => rule.V4 == null && rule.V5 == null) &&
+        permissions.Select(p => (p.Mod, p.Obj, p.Field)).ToHashSet()
+            .SetEquals(rules.Select(r => (r.V1, r.V2, r.V3)));
 
     private void Replace(string subject, AppPermission[] permissions)
     {
@@ -292,9 +306,7 @@ internal sealed class RbacEnforcer : IRbacEnforcer
                 grants.Contains(new(p.Mod, p.Obj, "*")));
             if (subject == adminRoleId) next = next.Concat(added);
             var permissions = next.ToArray();
-            if (permissions.Length == rules.Length &&
-                permissions.Select(p => (p.Mod, p.Obj, p.Field)).ToHashSet()
-                    .SetEquals(rules.Select(r => (r.V1, r.V2, r.V3)))) continue;
+            if (SameGrants(rules, permissions)) continue;
             changes.Add(subject, permissions);
         }
         foreach (var ids in changes.Keys.Except(targets.Keys).Chunk(batchSize))

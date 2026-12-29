@@ -23,6 +23,8 @@ See [tracked saves and optimistic concurrency](src/Documentation/OptimisticConcu
 
 In Geex, deleting more than one persisted record through a single ID list, entity collection or predicate requires transaction support. Without it, the unit of work rejects the batch before detaching the first target. Discarding drafts and deleting one persisted record can still share a call.
 
+Without transaction support, Geex defers deletion of a single ordinary record until `SaveChanges`. Queries created in that unit of work after the deletion exclude the pending record, including the default source of a lazy navigation. Deleting a revisioned record requires transaction support.
+
 ## Tracked timestamps
 
 BSON dates store a UTC instant at millisecond precision. A tracked `DateTimeOffset` change that preserves the same UTC millisecond leaves the stored value and revision unchanged. Values with identical clock readings and different offsets represent different instants. The change tracker persists the new instant.
@@ -76,11 +78,15 @@ The [source generator](../Geex.Analyzer/src/SourceGenerator/QueryPropertyGenerat
 
 The [query provider](src/InnerQuery/QueryPropertyExpander.cs) resolves the concrete getter for interface queries. An existing BSON mapping takes precedence. Otherwise the provider substitutes the getter expression before translating to MongoDB. Stored field sorts can use ordinary sort keys. Calculated keys are evaluated over the matching documents before paging. Ordinary CLR reads still run the getter.
 
+When a tracked query filters rows before paging, MongoDB evaluates those filters on persisted rows using the mapped values. Repeating the query reuses unchanged instances. Geex evaluates the same filters locally on new and edited rows, then orders and pages the combined results.
+
 Equality expressions treat a missing nullable or reference field like BSON `null`. For example, `bool Pending => FinishedAt == null` matches both representations. This also applies to a list of constants containing `null`. An empty string and a stored zero remain distinct from `null`.
 
 Division uses the C# result type. For `uint Units`, `Units / 2u` yields `2` when `Units` is `5`. A `uint?` operand propagates `null`. Choose a BSON representation that holds the full range of stored values. See the [missing-field and division tests](test/TestNullableArithmetic.cs).
 
-For a non-empty inventory query, `rows.Min(x => x.Remaining)` and `rows.Max(x => x.Remaining)` use the same projection as `rows.Select(x => x.Remaining).Min()` and `.Max()`. Both tracked and no-tracking queries accept a stored field or a translatable getter. Keep the selector on the query so it can run before materialization. The selector's result type determines the aggregate overload, including nullable and string results.
+`rows.Min(x => x.Remaining)` and `rows.Max(x => x.Remaining)` use the same projection as `rows.Select(x => x.Remaining).Min()` and `.Max()`. Both tracked and no-tracking queries accept a stored field or a translatable getter. The selector's result type determines the aggregate overload.
+
+In v11, an empty query with `AsNoTracking()` follows the same LINQ rules as a tracked query. `Min`, `Max` and `Average` throw `InvalidOperationException` for non-nullable value results on an empty sequence. Nullable results are null when no value is available, including a sequence of only nulls. `Sum` returns zero in both cases, including for nullable numbers. If a report previously relied on zero for an empty minimum, use `rows.Min(x => (int?)x.Remaining) ?? 0`. Keep the nullable result to distinguish an empty selection from an actual zero.
 
 An unsupported unmapped property or a recursive dependency fails the database query. Keep service calls, navigation reads and arbitrary methods out of database predicates. For a bounded GraphQL list, see [explicit PostFilter](../../docs/GraphQL列表筛选.md#显式使用-postfilter). See [query examples and regression tests](test/TestQueryProperties.cs).
 

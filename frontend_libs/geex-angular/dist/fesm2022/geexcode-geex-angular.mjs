@@ -1432,15 +1432,19 @@ class GeexMutation {
             return false;
         this.confirming = true;
         try {
-            let success = false;
+            let submission;
             const dialog = this.modal.confirm({
                 nzTitle: escape(title),
+                nzOnCancel: () => !submission,
                 nzOnOk: async () => {
-                    success = await action();
+                    dialog.updateConfig({ nzCancelDisabled: true });
+                    submission ??= action();
+                    await submission;
                 },
             });
             await firstValueFrom(dialog.afterClose, { defaultValue: undefined });
-            return success;
+            // Navigation can destroy a dialog before its write returns.
+            return await (submission ?? false);
         }
         finally {
             this.confirming = false;
@@ -3352,7 +3356,10 @@ class GeexListSelection {
         }
     }
     isRejected(rows) {
-        return rows.some(({ id, revision }) => id && typeof revision === "string" && this.rejected.get(id) === revision);
+        return rows.some(row => this.isRejectedVersion(row));
+    }
+    isRejectedVersion({ id, revision }) {
+        return !!id && typeof revision === "string" && this.rejected.get(id) === revision;
     }
     revision = 0;
     constructor(loadPage, key = row => row.id ?? row, onChanged) {
@@ -3411,8 +3418,8 @@ class GeexListSelection {
                 .filter(row => !complete || current.has(this.key(row)))
                 .map(row => {
                 const key = this.key(row);
-                // Off-page checks establish membership only. Keep the version that belongs to the displayed values.
-                if (!visible.has(key) && "revision" in row)
+                // Returning to a page does not confirm a replacement for a rejected selection.
+                if (this.isRejectedVersion(row) || (!visible.has(key) && "revision" in row))
                     return row;
                 return current.get(key) ?? row;
             });
@@ -3431,7 +3438,14 @@ class GeexListSelection {
         this.cancel();
         const ids = new Set(page.map(this.key));
         this.visible.set(ids);
-        this.rows.update(rows => [...rows.filter(row => !ids.has(this.key(row))), ...checked]);
+        this.rows.update(rows => {
+            const otherPages = rows.filter(row => !ids.has(this.key(row)));
+            if (!this.rejected.size)
+                return [...otherPages, ...checked];
+            // ST reports every checked row, including unchanged checks when another row is toggled.
+            const rejected = new Map(rows.filter(row => this.isRejectedVersion(row)).map(row => [this.key(row), row]));
+            return [...otherPages, ...checked.map(row => rejected.get(this.key(row)) ?? row)];
+        });
     }
     clear() {
         this.cancel();

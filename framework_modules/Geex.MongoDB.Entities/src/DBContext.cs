@@ -657,6 +657,7 @@ namespace MongoDB.Entities
         internal virtual Task ValidateTrackedEntitiesAsync(IEnumerable<IEntityBase> entities, CancellationToken cancellation)
             => Task.CompletedTask;
 
+        internal virtual IQueryable<T> ExcludeDeferredDeletes<T>(IQueryable<T> query) where T : IEntityBase => query;
         internal virtual Task PersistDeferredDeletesAsync(CancellationToken cancellation) => Task.CompletedTask;
 
         private sealed record PreparedSave(

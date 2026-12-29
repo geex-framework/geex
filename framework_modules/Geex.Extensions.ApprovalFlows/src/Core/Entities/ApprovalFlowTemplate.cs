@@ -76,7 +76,7 @@ public partial class ApprovalFlowTemplate : Entity<ApprovalFlowTemplate>, ITenan
             if (string.IsNullOrEmpty(actor)) throw new UserFriendlyException("请登录后维护组织审批模板.");
             users = users.Append(actor);
         }
-        if (data.Organization != null) work.RequireOrganizationReference(data.Organization);
+        if (data.Organization != null) work.RequireOrganizationReference(data.Organization, OrgCode);
         ApprovalFormValidation.Users(work, users, orgCode);
 
         Tags = data.Tags?.Distinct().ToList() ?? [];

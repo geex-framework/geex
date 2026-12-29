@@ -285,6 +285,13 @@ test("the gitlink alone prevents falling back to packaged skills without a check
 });
 
 if (process.env.GEEX_TEMPLATE_ROOT) {
+  test("the solution template pins the skill source to the CLI version used in downloads", () => {
+    const root = path.resolve(process.env.GEEX_TEMPLATE_ROOT);
+    const admin = JSON.parse(fs.readFileSync(path.join(root, "client/admin/ClientApp/package.json"), "utf8"));
+    const manifest = JSON.parse(fs.readFileSync(path.join(root, state), "utf8"));
+    assert.deepEqual(manifest.source, { package: "@geexcode/geex-module-schematics", version: admin.config.geexVersion });
+  });
+
   test("the official solution template ships the same skills and routing as the framework", () => {
     const errors = [];
     runSkills(path.resolve(process.env.GEEX_TEMPLATE_ROOT), "check", false, (id, ok, message) => {

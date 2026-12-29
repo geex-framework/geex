@@ -28,6 +28,7 @@ type Params = {
   templateUrl: "./payments-list.page.html",
 })
 export class PaymentsListPage extends RoutedListComponent<Params, PaymentItem | PaymentRefundItem> {
+  protected override readonly changeTypes = ["Payment", "PaymentRefund"];
   override routeParamsMappings: RouteParamsMappings<Params> = {
     pi: { position: "queryParams", default: 1 },
     ps: { position: "queryParams", default: 10 },

@@ -1764,6 +1764,35 @@ for (const host of ["TEMPLATE", "PLATFORM"]) {
       checkUserCreation(path.join(app, "modules/identity/pages/user/edit.page.ts")));
   }
   uploadCases(host, path.join(app, host === "TEMPLATE" ? "modules/blob-storage" : "shared"), host === "PLATFORM");
+  if (host === "PLATFORM") {
+    test("Todo treats the restored picker date as unchanged and keeps an explicit clear", async () => {
+      const { TodoItemEditPage } = loadEditor(path.join(app, "features/todo/pages/edit/edit.page.ts"), {
+        ...editorFixture(), editTodoItem: "edit",
+      });
+      const page = new TodoItemEditPage();
+      const original = { id: "1", name: "Call", revision: "seen", dueDate: "2026-12-31T00:00:00+08:00" };
+      page.I18N = { Geex: geexI18nPacks["en-us"].Geex };
+      page.msgSrv = { info() {} };
+      const writes = [];
+      page.mutation = { run: async (_, { request }) => { writes.push(JSON.parse(JSON.stringify(request))); } };
+      page.showRecord(original);
+      const form = page.entityForm;
+      changeField(form.controls.dueDate, new Date("2027-01-01T00:00:00+08:00"));
+      assert.ok(form.getChanges(page.editReview.project).dueDate);
+      changeField(form.controls.dueDate, new Date(original.dueDate));
+      assert.equal(await page.save(form), false);
+      assert.deepEqual(writes, []);
+      changeField(form.controls.name, "Meeting");
+      await page.save(form);
+      changeField(form.controls.name, original.name);
+      changeField(form.controls.dueDate, null);
+      await page.save(form);
+      assert.deepEqual(writes, [
+        { id: "1", revision: "seen", name: "Meeting" },
+        { id: "1", revision: "seen", dueDate: null },
+      ]);
+    });
+  }
   for (const [folder, entity, label] of host === "TEMPLATE"
     ? [["modules/examples", "ExampleEntity", "Examples"], ["modules/geex-mod-geex", "GeexEntityGeex", "GeexModGeex"]]
     : [["features/todo", "TodoItem", "Todo"]]) {
@@ -1775,11 +1804,21 @@ for (const host of ["TEMPLATE", "PLATFORM"]) {
           mutation = { pending: () => false };
           fb = new fixture.FormBuilder();
         },
-        [operation]: operation, todoPriority: () => undefined,
+        [operation]: operation, todoPriority: () => undefined, exampleEntity: "orders",
         batchUpdateTodoItem: "batch", DestroyRef: { onDestroy() {} },
         viewChild: Object.assign(() => () => undefined, { required: () => () => ({}) }),
       })[entity + "ListPage"];
       const list = Object.assign(new Page(), { loading: fixture.signal(false), msgSrv: { warning() {}, success() {} } });
+      if (entity === "ExampleEntity") {
+        list.params.set({ pi: 1, ps: 10 });
+        list.data.set([{ id: "1", canCollect: false }]);
+        list.apollo = { query: options => ({ firstValuePromise: async () => {
+          assert.equal(options.fetchPolicy, "no-cache");
+          return { data: { exampleEntity: { items: [{ id: "1", canCollect: true }], totalCount: 1 } } };
+        } }) };
+        if (list.changeTypes.includes("Payment")) await list.checkDataChange();
+        assert.equal(list.data()[0].canCollect, true);
+      }
       list.I18N = { [label]: { list: { confirmDelete: "Delete?", batchSetPriority: "Set priority", batchPrioritySuccess: "Saved {0}" } },
         Geex: geexI18nPacks["en-us"].Geex, Common: { message: { delete: "Deleted" } } };
       const selected = [{ id: "1", revision: "seen", priority: 0 }, { id: "2", revision: "old", priority: 0 }];
@@ -5635,6 +5674,19 @@ function paymentPage(file, component, identity = { init: async () => {} }, clock
 
 const paymentsRoot = path.join(templates, "payments");
 const paymentsPage = path.join(paymentsRoot, "pages/payments-list.page.ts");
+
+for (const [type, operation] of [["Payment", "loadPayments"], ["PaymentRefund", "loadPaymentRefunds"]]) {
+  test(type + " changes refresh the active transactions tab", async () => {
+    const { page, responses, calls, destroy } = paymentPage(paymentsPage, "PaymentsListPage");
+    page.params.set({ pi: 1, ps: 10, refund: type === "PaymentRefund" });
+    page.data.set([{ id: "p", status: "Pending" }]);
+    responses.push(() => ({ items: [{ id: "p", status: "Succeeded" }], totalCount: 1 }));
+    if (page.changeTypes?.includes(type)) await page.checkDataChange();
+    assert.equal(calls.at(-1)?.name, operation);
+    assert.equal(page.data()[0].status, "Succeeded");
+    destroy();
+  });
+}
 
 function prepayRow(id, amount) {
   return {

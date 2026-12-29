@@ -374,6 +374,40 @@ describe("enterprise form submissions", () => {
     assert.equal(calls.length, 0);
   });
 
+  it("disables cancellation once a confirmation starts its write", async () => {
+    const { action, modal, apollo } = setup();
+    apollo.result = new Subject();
+    const result = action.confirmBatch([{ id: "one" }], {}, data => data.deleted === 1, "Delete?");
+    const ok = modal.close(true);
+    assert.equal(modal.options.nzOnCancel?.(), false);
+    assert.equal(modal.options.nzCancelDisabled, true);
+    apollo.result.next({ data: { deleted: 1 } });
+    await ok;
+    assert.equal(await result, true);
+  });
+
+  for (const outcome of ["success", "conflict"]) {
+    it("waits for a delayed " + outcome + " even if the confirmation was destroyed", async () => {
+      const { action, modal, apollo, calls } = setup();
+      apollo.result = new Subject();
+      let settled = false;
+      const result = action.confirmBatch([{ id: "one" }], {}, data => data.deleted === 1, "Delete?")
+        .finally(() => { settled = true; });
+      const ok = modal.options.nzOnOk();
+      modal.afterClose.next(undefined);
+      modal.afterClose.complete();
+      await new Promise(resolve => setImmediate(resolve));
+      assert.equal(settled, false);
+      assert.equal(calls.length, 1);
+      if (outcome === "success") apollo.result.next({ data: { deleted: 1 } });
+      else apollo.result.error({ status: 409 });
+      await ok;
+      assert.equal(await result, outcome === "success");
+      assert.equal(action.conflicted, outcome === "conflict");
+      assert.equal(calls.length, 1);
+    });
+  }
+
   it("does not infer a business rule from a column named approveStatus", async () => {
     const { action, apollo, modal, calls } = setup();
     apollo.result = of({ data: { deleted: true } });

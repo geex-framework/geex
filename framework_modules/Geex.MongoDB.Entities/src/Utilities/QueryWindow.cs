@@ -28,16 +28,6 @@ internal static class QueryWindow
         nameof(Queryable.OrderBy) or nameof(Queryable.OrderByDescending) or
         nameof(Queryable.ThenBy) or nameof(Queryable.ThenByDescending);
 
-    internal static bool IsOrdered(Expression source)
-    {
-        while (source is MethodCallExpression call && call.Method.DeclaringType == typeof(Queryable))
-        {
-            if (IsSort(call)) return true;
-            source = call.Arguments[0];
-        }
-        return false;
-    }
-
     // MongoDB's simple collation sorts UTF-8 bytes. Unicode scalar order matches it even
     // for supplementary characters, which do not sort like ordinal UTF-16 code units.
     private static readonly IComparer<string?> BinaryOrder = Comparer<string?>.Create((left, right) =>
@@ -54,17 +44,26 @@ internal static class QueryWindow
         return y.MoveNext() ? -1 : 0;
     });
 
-    internal static Expression ForLocalMerge(Expression expression)
+    internal static Expression ForLocalMerge(Expression expression, Expression prefix)
     {
-        if (expression is not MethodCallExpression call || call.Method.DeclaringType != typeof(Queryable))
-            return expression;
+        return Visit(expression, false);
 
-        var source = ForLocalMerge(call.Arguments[0]);
-        if (IsSort(call) && call.Arguments.Count == 2 && call.Method.GetGenericArguments()[1] == typeof(string))
-            return Expression.Call(typeof(Queryable), call.Method.Name, call.Method.GetGenericArguments(),
-                source, call.Arguments[1], Expression.Constant(BinaryOrder));
+        Expression Visit(Expression stage, bool filtered)
+        {
+            if (stage is not MethodCallExpression call || call.Method.DeclaringType != typeof(Queryable))
+                return stage;
 
-        return source == call.Arguments[0] ? call : WithSource(call, source);
+            // Each branch applied its own filters before paging. A stored BSON value can differ
+            // from its CLR getter, so only filters after the window belong on the merged rows.
+            filtered |= stage == prefix;
+            var source = Visit(call.Arguments[0], filtered);
+            if (filtered && call.Method.Name == Q.Where) return source;
+            if (IsSort(call) && call.Arguments.Count == 2 && call.Method.GetGenericArguments()[1] == typeof(string))
+                return Expression.Call(typeof(Queryable), call.Method.Name, call.Method.GetGenericArguments(),
+                    source, call.Arguments[1], Expression.Constant(BinaryOrder));
+
+            return source == call.Arguments[0] ? call : WithSource(call, source);
+        }
     }
 
     // A tracked row can enter or leave the page. Exclude tracked IDs before bounding

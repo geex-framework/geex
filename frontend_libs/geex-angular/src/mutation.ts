@@ -249,15 +249,19 @@ export class GeexMutation {
     if (this.confirming || this.pending()) return false;
     this.confirming = true;
     try {
-      let success = false;
+      let submission: Promise<boolean> | undefined;
       const dialog = this.modal.confirm({
         nzTitle: escape(title),
-        nzOnOk: async () => {
-          success = await action();
+        nzOnCancel: () => !submission,
+        nzOnOk: async (): Promise<void> => {
+          dialog.updateConfig({ nzCancelDisabled: true });
+          submission ??= action();
+          await submission;
         },
       });
       await firstValueFrom(dialog.afterClose, { defaultValue: undefined });
-      return success;
+      // Navigation can destroy a dialog before its write returns.
+      return await (submission ?? false);
     } finally {
       this.confirming = false;
     }

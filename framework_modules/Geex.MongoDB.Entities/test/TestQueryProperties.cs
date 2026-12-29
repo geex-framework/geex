@@ -149,6 +149,54 @@ public class TestQueryProperties
     }
 
     [TestMethod]
+    [DataRow(false)]
+    [DataRow(true)]
+    public void EmptyAggregatesPreserveNullableAndZeroResults(bool noTracking)
+    {
+        using var db = new DbContext();
+        var rows = db.Query<Inventory>();
+        if (noTracking) rows = rows.AsNoTracking();
+        var zero = rows.Where(x => x.Code == "b");
+        zero.Min(x => x.Remaining).ShouldBe(0);
+        zero.Max(x => x.Remaining).ShouldBe(0);
+        zero.Average(x => x.Remaining).ShouldBe(0);
+
+        var allNull = rows.Where(x => x.Code == "a");
+        allNull.Min(x => x.Limit).ShouldBeNull();
+        allNull.Max(x => x.Limit).ShouldBeNull();
+        allNull.Average(x => x.Limit).ShouldBeNull();
+        allNull.Sum(x => x.Limit).ShouldBe(0);
+
+        foreach (var empty in new[] { rows.Where(x => x.Stock < 0), rows.Take(0) })
+        {
+            empty.Count().ShouldBe(0);
+            empty.Any().ShouldBeFalse();
+            empty.Sum(x => x.Remaining).ShouldBe(0);
+            empty.Min(x => x.Limit).ShouldBeNull();
+            empty.Min(x => (int?)x.Remaining).ShouldBeNull();
+            empty.Max(x => x.Alias).ShouldBeNull();
+            empty.Average(x => x.Limit).ShouldBeNull();
+            empty.Sum(x => x.Limit).ShouldBe(0);
+        }
+    }
+
+    [TestMethod]
+    [DataRow(false)]
+    [DataRow(true)]
+    public void EmptyNonNullableAggregatesRequireAnElement(bool noTracking)
+    {
+        using var db = new DbContext();
+        var rows = db.Query<Inventory>();
+        if (noTracking) rows = rows.AsNoTracking();
+        foreach (var empty in new[] { rows.Where(x => x.Stock < 0), rows.Take(0) })
+        {
+            Should.Throw<InvalidOperationException>(() => empty.Min(x => x.Remaining));
+            Should.Throw<InvalidOperationException>(() => empty.Max(x => x.Remaining));
+            Should.Throw<InvalidOperationException>(() => empty.Average(x => x.Remaining));
+        }
+    }
+
+    [TestMethod]
     public void StandardizationKeepsMinAndMaxComparersIntact()
     {
         var values = new[] { "b", "A" }.AsQueryable();
@@ -234,6 +282,37 @@ public class TestQueryProperties
         var rows = db.Query<Inventory>().AsNoTracking();
         rows.Single(x => x.Stored == 77).Alias.ShouldBe("a");
         rows.Where(x => x.Code == "a").Select(x => x.Stored).ToList().Single().ShouldBe(77);
+    }
+
+    [TestMethod]
+    public async Task RepeatedTrackedFiltersKeepExplicitlyMappedValues()
+    {
+        await DB.Collection<Inventory>().UpdateOneAsync(x => x.Code == "a",
+            Builders<Inventory>.Update.Set("saved_value", 77));
+        using var db = new DbContext();
+        var rows = db.Query<Inventory>();
+        var first = rows.Single(x => x.Stored == 77);
+        first.Code.ShouldBe("a");
+        first.Stored.ShouldBe(15);
+        rows.Single(x => x.Stored == 77).ShouldBeSameAs(first);
+    }
+
+    [TestMethod]
+    public async Task TrackedFiltersMergeLocalChangesWithoutRecheckingPersistedGetters()
+    {
+        await DB.Collection<Inventory>().UpdateOneAsync(x => x.Code == "a",
+            Builders<Inventory>.Update.Set("saved_value", 77));
+        using var db = new DbContext();
+        var rows = db.Query<Inventory>();
+        var edit = rows.Single(x => x.Code == "b");
+        edit.Stock = 67;
+        db.Attach(new Inventory { Code = "z", Stock = 67 });
+
+        var matches = rows.Where(x => x.Stored == 77).OrderBy(x => x.Code);
+        matches.Select(x => x.Code).ToList().ShouldBe(["a", "b", "z"]);
+        matches.Skip(1).Take(1).Single().ShouldBeSameAs(edit);
+        matches.Take(1).Where(x => x.Code == "b").Any().ShouldBeFalse();
+        rows.AsNoTracking().Single(x => x.Stored == 77).Code.ShouldBe("a");
     }
 
     [TestMethod]

@@ -2273,6 +2273,43 @@ it("changing pages cannot resubmit a rejected off-page selection", async () => {
   assert.equal(list.selectedData().length, 0);
 });
 
+it("keeps a rejected selection when it becomes visible and ST reports other checks", async () => {
+  const list = page("list");
+  const original = { id: "a", revision: "a1" };
+  const latest = { ...original, revision: "a2" };
+  const other = { id: "b", revision: "b1" };
+  const next = { id: "c", revision: "c1" };
+  list.params = signal({ pi: 1, ps: 2 });
+  await list.setPage(list.params(), { items: [original, other], totalCount: 3 });
+  list.onItemChecked(original, true);
+  const submitted = [];
+  let accept = false;
+  list.mutation = { pending: () => false, conflicted: true, confirmRefresh: async () => accept };
+  const submit = () => list.reviewedOperation(list.selectedData(), async targets => {
+    submitted.push(structuredClone(targets));
+    return false;
+  });
+  await submit();
+  list.loadSelectedPage = async () => ({ items: [latest], totalCount: 1 });
+  list.loadPage = async ({ pi }) => ({ items: pi === 1 ? [latest, other] : [next], totalCount: 3 });
+  for (const pi of [2, 1]) {
+    list.params.set({ pi, ps: 2 });
+    await list.onRouted(list.params());
+  }
+  assert.equal(list.selectedData()[0].revision, "a1");
+  await list.tableChange({ type: "checkbox", checkbox: [latest, other] });
+  assert.equal(list.selectedData().map(row => row.revision).join(), "a1,b1");
+  await submit();
+  assert.deepEqual(submitted, [[original]]);
+  accept = true;
+  await submit();
+  assert.equal(list.selectedData().length, 0);
+  list.onItemChecked(latest, true);
+  list.mutation.conflicted = false;
+  await submit();
+  assert.deepEqual(submitted, [[original], [latest]]);
+});
+
 it("one review owns the draft, a deferred decision does not grant a write and explicit approval uses exactly the compared version", async () => {
   const editor = page("edit");
   const initial = { id: "a", name: "old", note: "before", revision: "one" };

@@ -39,8 +39,13 @@ export class GeexListSelection<T extends { id?: string } = any> {
   }
 
   isRejected(rows: readonly ListRow[]): boolean {
-    return rows.some(({ id, revision }) => id && typeof revision === "string" && this.rejected.get(id) === revision);
+    return rows.some(row => this.isRejectedVersion(row));
   }
+
+  private isRejectedVersion({ id, revision }: ListRow): boolean {
+    return !!id && typeof revision === "string" && this.rejected.get(id) === revision;
+  }
+
   private revision = 0;
 
   constructor(
@@ -102,8 +107,8 @@ export class GeexListSelection<T extends { id?: string } = any> {
         .filter(row => !complete || current.has(this.key(row)))
         .map(row => {
           const key = this.key(row);
-          // Off-page checks establish membership only. Keep the version that belongs to the displayed values.
-          if (!visible.has(key) && "revision" in row) return row;
+          // Returning to a page does not confirm a replacement for a rejected selection.
+          if (this.isRejectedVersion(row) || (!visible.has(key) && "revision" in row)) return row;
           return current.get(key) ?? row;
         });
     });
@@ -121,7 +126,13 @@ export class GeexListSelection<T extends { id?: string } = any> {
     this.cancel();
     const ids = new Set(page.map(this.key));
     this.visible.set(ids);
-    this.rows.update(rows => [...rows.filter(row => !ids.has(this.key(row))), ...checked]);
+    this.rows.update(rows => {
+      const otherPages = rows.filter(row => !ids.has(this.key(row)));
+      if (!this.rejected.size) return [...otherPages, ...checked];
+      // ST reports every checked row, including unchanged checks when another row is toggled.
+      const rejected = new Map(rows.filter(row => this.isRejectedVersion(row)).map(row => [this.key(row), row]));
+      return [...otherPages, ...checked.map(row => rejected.get(this.key(row)) ?? row)];
+    });
   }
 
   clear(): void {

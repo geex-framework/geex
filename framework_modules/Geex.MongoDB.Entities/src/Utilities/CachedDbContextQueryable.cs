@@ -84,16 +84,11 @@ namespace MongoDB.Entities.Utilities
                 }
                 var source = visitor.PreSelectExpression;
                 var tracked = _dbContext.MemoryDataCache[_rootType];
-                var local = tracked.Values.OfType<T>();
-                // Identity resolution alone must not move a previously loaded row to a different page.
-                if (QueryWindow.IsOrdered(source))
-                {
-                    var snapshots = _dbContext.DbDataCache[_rootType];
-                    local = local.Where(row => !snapshots.TryGetValue(row.Id, out var original) ||
-                        !BsonDataDiffer.DiffEntity(DB.GetCacheInfo(row.GetType()), original, row).AreEqual);
-                }
-
-                var overrides = local.ToArray();
+                // Resolve identity after the database has evaluated mapped fields on unchanged rows.
+                var snapshots = _dbContext.DbDataCache[_rootType];
+                var overrides = tracked.Values.OfType<T>().Where(row =>
+                    !snapshots.TryGetValue(row.Id, out var original) ||
+                    !BsonDataDiffer.DiffEntity(DB.GetCacheInfo(row.GetType()), original, row).AreEqual).ToArray();
                 List<T> page;
                 if (overrides.Length == 0)
                 {
@@ -106,8 +101,10 @@ namespace MongoDB.Entities.Utilities
                     var persisted = InnerProvider.CreateQuery<T>(prefix).Where(row => !ids.Contains(row.Id));
                     if (limit.HasValue) persisted = persisted.Take(limit.Value);
 
-                    var candidates = overrides.Concat(persisted.ToList()).AsQueryable();
-                    var merged = QueryWindow.ForLocalMerge(source.ReplaceSource(candidates, ReplaceType.OriginSource));
+                    var local = overrides.AsQueryable();
+                    var matches = local.Provider.CreateQuery<T>(prefix.ReplaceSource(local, ReplaceType.OriginSource));
+                    var candidates = matches.AsEnumerable().Concat(persisted.ToList()).AsQueryable();
+                    var merged = QueryWindow.ForLocalMerge(source, prefix).ReplaceSource(candidates, ReplaceType.OriginSource);
                     page = candidates.Provider.CreateQuery<T>(merged).ToList();
                 }
 

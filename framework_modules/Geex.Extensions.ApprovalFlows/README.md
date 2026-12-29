@@ -226,6 +226,7 @@ string? IApproveEntity.ApproveRemark { get => ApproveRemark; set => ApproveRemar
 通过 GraphQL 独立发起时, 调用方应为一次申请生成一个带连字符的非空 UUID, 例如在首次提交时调用 `crypto.randomUUID()`. 将它放入 `createApprovalFlow` 的 `request.requestNo`. 同一向导内的重试沿用原号和原输入. 当经办人另开向导发起新申请时, 客户端应生成新号. 关闭或重载页面会结束本次向导, 若此前未收到回执, 请先在已发起列表核对结果.
 
 - 当发起人使用同号同参重试时, 服务端应在当前租户/发起人及可见范围内返回原流程. 匹配依据是首次提交的内容. 以后修改模板或办理流程不影响识别. 新申请仍校验所选模板的版本.
+- 若宿主未注册 `ICurrentTenant`, 则审批模块应在宿主范围内核对请求号和组织引用. 同一工作单元中的重试与提交后的重试均将空串和 `null` 识别为宿主租户编码.
 - 当回执未确认时, [发起向导](../../frontend_libs/geex-module-schematics/files/extensions/approval-flows/components/start-flow/start-flow.component.ts)应锁定已提交的表单/附件/审批节点和模板版本. 点击提交按原内容重试. 若申请已被明确拒绝且服务端核实原号未登记, 则服务端应在校验错误或冲突的 `extensions.unregisteredRequestNo` 返回该请求号. 只有收到与原号一致的单一拒绝时, 向导才允许更正输入或重新核对模板. 原号已登记/并发登记失败/回执不明时, 继续核实原请求.
 - 若已受理的同号请求携带不同内容, 则服务端应拒绝提交. 先查看已发起的申请, 确定还需要另一份申请后再另开发起窗口.
 - 若两次同号请求同时进入保存, 则数据库应只提交一份流程及其节点和日志. 遇到冲突先核对结果, 继续核实时使用原号和原内容.
@@ -289,6 +290,8 @@ await uow.SaveChanges();
 发起人/审批人/抄送人及表单人员必须是当前租户的启用用户. 若流程指定组织, 则服务端应校验发起人和节点参与人的组织成员关系. 流程模板保存和发起时分别检查所选人员. 在其他租户工作的 Superadmin 需要退出, 在登录页选择该租户并使用该租户的成员账号发起流程.
 
 `ApprovalFlowTemplate` 按当前租户及可见组织过滤. 未指定组织的模板在本租户内共享. 指定组织后, 维护人和已指定的节点参与人须属于该组织. 当用户套用指定组织的模板时, 流程应沿用模板组织. 若关联对象或流程指定了其他组织, 则服务端应拒绝发起.
+
+当维护人编辑指定组织的模板时, 服务端应核对所选组织的 ID 和编码. 若模板仍归属原组织, 则编辑模板应保留组织版本. 当模板新增或变更为非空组织归属时, 服务端应将目标组织纳入同一事务的版本检查.
 
 `ApprovalFlowTemplate` 和 `ApprovalFlow` 实现 `IOrgFilteredEntity` 和 `ITenantFilteredEntity`, 由 [Identity](../Geex.Extensions.Identity/src/IdentityModule.cs) 自动发现. 当组织移动或改码时, Identity 应在操作返回前按每个受影响组织的租户和原编码更新模板及所有状态流程的 `OrgCode`. 无组织的共享模板保持原样.
 

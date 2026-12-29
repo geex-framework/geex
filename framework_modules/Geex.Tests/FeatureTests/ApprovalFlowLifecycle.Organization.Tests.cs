@@ -1,4 +1,6 @@
+using Autofac;
 using Geex.Extensions.ApprovalFlows.Core.Entities;
+using Geex.Extensions.ApprovalFlows.Gql;
 using Geex.Extensions.ApprovalFlows.Requests;
 using Geex.Extensions.Authentication;
 using Geex.Extensions.Identity;
@@ -19,6 +21,109 @@ public sealed class FixedOrgRecord : Entity<FixedOrgRecord>, ITenantFilteredEnti
 
 public sealed partial class ApprovalFlowLifecycleTests
 {
+    // 只隔离 UoW 对可选服务的直接解析. 扩展宿主及其内部依赖仍使用原有注册.
+    private sealed class WithoutTenant(IServiceProvider services) : IServiceProvider
+    {
+        public object? GetService(Type type) => type == typeof(ICurrentTenant) ? null : services.GetService(type);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Standalone_approval_replays_without_tenant_service(bool fromTemplate)
+    {
+        var code = "solo_" + ObjectId.GenerateNewId();
+        using var setup = RootService.CreateScope();
+        var source = setup.ServiceProvider.GetRequiredService<IUnitOfWork>();
+        var org = await source.Request(CreateOrgRequest.New(code, "审批组织", OrgTypeEnum.Default));
+        var owner = source.Create(new CreateUserRequest { Username = code, Password = "Password123!", Organizations = [new(org.Id, code)] });
+        await source.SaveChanges();
+        ILifetimeScope OpenScope() => RootService.GetRequiredService<ILifetimeScope>().BeginLifetimeScope(builder =>
+            builder.Register(context => new GeexDbContext(new WithoutTenant(context.Resolve<IServiceProvider>())))
+                .As<IUnitOfWork>().InstancePerLifetimeScope());
+        IDisposable Login(ILifetimeScope lifetime)
+        {
+            var user = (CurrentUser)lifetime.Resolve<ICurrentUser>();
+            var login = user.Change(owner.Id);
+            user._claimsIdentity = new([new(GeexClaimType._Org, code)], "Test");
+            return login;
+        }
+
+        using var session = OpenScope();
+        using var actor = Login(session);
+        var work = session.Resolve<IUnitOfWork>();
+        var mutation = new ApprovalFlowMutation(work);
+        var request = new CreateApprovalFlowRequest
+        {
+            RequestNo = Guid.NewGuid().ToString("D"), Name = code,
+            Nodes = [new() { Name = "审批", AuditUserId = owner.Id }]
+        };
+        if (fromTemplate)
+        {
+            var template = await mutation.CreateApprovalFlowTemplate(new CreateApprovalFlowTemplateRequest
+            {
+                Name = code, Organization = new(org.Id, code),
+                ApprovalFlowNodeTemplates = [new() { Name = "审批", AuditUserId = owner.Id }]
+            });
+            await work.SaveChanges();
+            request.TemplateId = template.Id;
+            request.TemplateRevision = template.Revision;
+            request.Nodes[0].Id = template.Nodes.Single().Id;
+        }
+
+        var created = await mutation.CreateApprovalFlow(request);
+        Assert.Equal(fromTemplate ? code : null, created.OrgCode);
+        Assert.Equal(created.Id, (await mutation.CreateApprovalFlow(request)).Id);
+        await work.SaveChanges();
+        using var second = OpenScope();
+        using var returning = Login(second);
+        var read = second.Resolve<IUnitOfWork>();
+        Assert.Equal(created.Id, (await new ApprovalFlowMutation(read).CreateApprovalFlow(request)).Id);
+        Assert.Equal(created.Id, read.Query<ApprovalFlow>().Single(x => x.Name == code).Id);
+    }
+
+    [Fact]
+    public async Task Editing_template_description_preserves_reviewed_organization_and_checks_its_identity()
+    {
+        var code = "keep_" + ObjectId.GenerateNewId();
+        using var scope = RootService.CreateScope();
+        var work = scope.ServiceProvider.GetRequiredService<IUnitOfWork>();
+        var org = await work.Request(CreateOrgRequest.New(code, "原组织", OrgTypeEnum.Default));
+        var owner = work.Create(new CreateUserRequest { Username = code, Password = "Password123!", Organizations = [new(org.Id, code)] });
+        var actor = (CurrentUser)scope.ServiceProvider.GetRequiredService<ICurrentUser>();
+        using var writer = actor.Change(owner.Id);
+        actor._claimsIdentity = new([new(GeexClaimType._Org, code)], "Test");
+        var template = work.Create(new CreateApprovalFlowTemplateRequest
+        {
+            Name = code, Description = "修改前", Organization = new(org.Id, code),
+            ApprovalFlowNodeTemplates = [new() { Name = "审批", AuditUserId = owner.Id }]
+        });
+        await work.SaveChanges();
+        var reviewed = org.Revision;
+        var edit = new EditApprovalFlowTemplateRequest
+        {
+            Id = template.Id, Revision = template.Revision, Name = code, Description = "修改后",
+            Organization = new(org.Id, code),
+            ApprovalFlowNodeTemplates = [new() { Id = template.Nodes.Single().Id, Name = "审批", AuditUserId = owner.Id }]
+        };
+        var wrong = edit with { Organization = new(ObjectId.GenerateNewId().ToString(), code) };
+        Assert.Equal(WriteConflictReason.SelectionChanged, Assert.Throws<WriteConflictException>(() => template.Edit(wrong)).Reason);
+        template.Edit(edit);
+        await work.SaveChanges();
+
+        using var read = RootService.CreateScope();
+        var saved = read.ServiceProvider.GetRequiredService<IUnitOfWork>();
+        using var visible = saved.DbContext.DisableDataFilters(typeof(IOrgFilteredEntity));
+        var current = saved.Query<ApprovalFlowTemplate>().Single(x => x.Id == template.Id);
+        Assert.Equal("修改后", current.Description);
+        Assert.NotEqual(edit.Revision, current.Revision);
+        Assert.Equal(reviewed, saved.Query<IOrg>().Single(x => x.Id == org.Id).Revision);
+        await saved.Request(UpdateOrgRequest.New(org.Id, reviewed, name: "改名后"));
+        await saved.SaveChanges();
+        using var verify = RootService.CreateScope();
+        Assert.Equal("改名后", verify.ServiceProvider.GetRequiredService<IUnitOfWork>().Query<IOrg>().Single(x => x.Id == org.Id).Name);
+    }
+
     [Theory]
     [InlineData(true, true)]
     [InlineData(true, false)]

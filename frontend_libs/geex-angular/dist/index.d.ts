@@ -1055,6 +1055,7 @@ declare class GeexListSelection<T extends {
     /** Rejected versions follow the selection across page and sort changes. */
     reject(rows: readonly ListRow[]): void;
     isRejected(rows: readonly ListRow[]): boolean;
+    private isRejectedVersion;
     private revision;
     constructor(loadPage?: ((pi: number, ps: number) => Promise<GeexListPage<T>>) | undefined, key?: (row: T) => unknown, onChanged?: (() => Promise<unknown>) | undefined);
     summary(labels: {

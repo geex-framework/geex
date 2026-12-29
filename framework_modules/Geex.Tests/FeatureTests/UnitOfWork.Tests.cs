@@ -31,6 +31,39 @@ namespace Geex.Tests.FeatureTests
             }
         }
 
+        private sealed class SampleOwner : Entity<SampleOwner>
+        {
+            public SampleOwner() => ConfigLazyQuery(x => x.Samples, sample => sample.Id == SampleId,
+                owners => sample => owners.SelectList(x => x.SampleId).Contains(sample.Id));
+
+            public string SampleId { get; set; } = "";
+            public IQueryable<ValidationSample> Samples => LazyQuery(() => Samples);
+        }
+
+        [Fact]
+        public async Task DeferredDeleteHidesTheRowFromQueriesAndLazyNavigationBeforeSave()
+        {
+            using var scope = RootService.CreateScope();
+            var work = scope.ServiceProvider.GetRequiredService<IUnitOfWork>();
+            work.DbContext.SupportTransaction = false;
+            var sample = work.Attach(new ValidationSample { Name = "待删除" });
+            var owner = work.Attach(new SampleOwner { SampleId = sample.Id });
+            await work.SaveChanges();
+
+            (await sample.DeleteAsync()).ShouldBe(1);
+            work.Query<ValidationSample>().Any(row => row.Id == sample.Id).ShouldBeFalse();
+            owner.Samples.Any().ShouldBeFalse();
+            global::MongoDB.Entities.DbContext context = work.DbContext;
+            context.Query<ValidationSample>().AsNoTracking().Any(row => row.Id == sample.Id).ShouldBeFalse();
+            var dynamicQuery = (IQueryable<ValidationSample>)context.Query(typeof(ValidationSample));
+            dynamicQuery.Any(row => row.Id == sample.Id).ShouldBeFalse();
+
+            await work.SaveChanges();
+            using var read = RootService.CreateScope();
+            read.ServiceProvider.GetRequiredService<IUnitOfWork>().Query<ValidationSample>()
+                .Any(row => row.Id == sample.Id).ShouldBeFalse();
+        }
+
         [Fact]
         public async Task DeleteBatchRequiresEveryTrackedTargetToStillExist()
         {
