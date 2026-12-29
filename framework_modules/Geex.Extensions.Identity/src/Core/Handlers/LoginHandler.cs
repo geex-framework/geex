@@ -58,24 +58,25 @@ namespace Geex.Extensions.Identity.Core.Handlers
         public async Task<UserSession> Handle(FederateAuthenticateRequest request, CancellationToken cancellationToken)
         {
             var identity = await ResolveExternalIdentity(request.LoginProvider, request.Code);
-            var user = UserLogin.FindUser(_uow, identity.Provider, identity.LoginProviderId)
+            var login = UserLogin.Find(_uow, identity.Provider, identity.LoginProviderId);
+            var user = login?.LinkedUser(_uow)
                 ?? throw new BusinessException(
                     GeexExceptionType.NotFound,
                     message: "账号尚未关联本地用户, 请使用 resolveLogin.");
 
-            return await BeginSessionAsync(user, identity.Provider, cancellationToken);
+            return await BeginLinkedSessionAsync(user, login!, cancellationToken);
         }
 
         public async Task<ResolveLoginResult> Handle(ResolveLoginRequest request, CancellationToken cancellationToken)
         {
             var local = request.ForLink == true ? RequireLocalUser() : null;
             var identity = await ResolveExternalIdentity(request.LoginProvider, request.Code);
-            var user = UserLogin.FindUser(_uow, identity.Provider, identity.LoginProviderId);
-            if (user != null)
+            var login = UserLogin.Find(_uow, identity.Provider, identity.LoginProviderId);
+            if (login?.LinkedUser(_uow) is { } user)
             {
                 if (local != null)
                     throw new BusinessException(GeexExceptionType.ValidationFailed, message: "该登录已关联本地账号.");
-                var session = await BeginSessionAsync(user, identity.Provider, cancellationToken);
+                var session = await BeginLinkedSessionAsync(user, login, cancellationToken);
                 return new ResolveLoginResult
                 {
                     IsLinked = true,
@@ -132,8 +133,8 @@ namespace Geex.Extensions.Identity.Core.Handlers
             var payload = await ConsumeUserLoginLinkTokenAsync(request.UserLoginLinkToken, user.Id);
             var provider = LoginProviderEnum.FromValue(payload.LoginProvider);
             var claims = payload.Claims.Select(x => new Claim(x.Key, x.Value)).ToList();
-            user.UpsertLogin(provider, payload.LoginProviderId, claims);
-            return await BeginSessionAsync(user, provider, cancellationToken);
+            var login = user.UpsertLogin(provider, payload.LoginProviderId, claims);
+            return await BeginLinkedSessionAsync(user, login, cancellationToken);
         }
 
         public async Task<bool> Handle(UnlinkLoginRequest request, CancellationToken cancellationToken)
@@ -197,8 +198,8 @@ namespace Geex.Extensions.Identity.Core.Handlers
                 IsEnable = true,
                 RoleIds = [],
             });
-            user.UpsertLogin(provider, payload.LoginProviderId, claims);
-            return await BeginSessionAsync(user, provider, cancellationToken);
+            var login = user.UpsertLogin(provider, payload.LoginProviderId, claims);
+            return await BeginLinkedSessionAsync(user, login, cancellationToken);
         }
 
         private async Task<UserLoginIdentity> ResolveExternalIdentity(LoginProviderEnum loginProvider, string code)
@@ -226,6 +227,16 @@ namespace Geex.Extensions.Identity.Core.Handlers
                     return value;
             }
             throw new BusinessException(GeexExceptionType.ValidationFailed, message: "UserLoginLinkToken 无效或已过期.");
+        }
+
+        private async Task<UserSession> BeginLinkedSessionAsync(IAuthUser user, UserLogin login, CancellationToken cancellationToken)
+        {
+            if (!_uow.DbContext.SupportTransaction)
+                throw new InvalidOperationException("关联登录需要数据库事务支持.");
+            var session = await BeginSessionAsync(user, login.LoginProvider, cancellationToken);
+            // 即使签发前没有同渠道会话, 登录和解绑也必须竞争同一条关联.
+            login.MarkRevisionChanged();
+            return session;
         }
 
         private async Task<UserSession> BeginSessionAsync(IAuthUser user, LoginProviderEnum provider, CancellationToken cancellationToken)

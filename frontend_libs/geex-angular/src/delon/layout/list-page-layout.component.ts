@@ -73,6 +73,7 @@ import { centeredColumnTypes, estimateColumnWidth, measureRenderedColumnWidths }
             [pi]="pi()"
             [ps]="ps()"
             [columns]="tableColumns()"
+            [widthConfig]="tableWidths()"
             (change)="onChange($event)"
           />
         </ng-content>
@@ -118,12 +119,22 @@ export class ListPageLayoutComponent extends GeexPageLayout {
     const selectable = this.selectableColumns();
     return selectable.map((column, index) => {
       const result = { ...column, geexSourceIndex: index };
-      if (!result.children) result.width ??= this.renderedWidths()?.get(index) ?? estimateColumnWidth(column);
+      if (!result.children) result.width ??= estimateColumnWidth(column);
       // Delon computes sticky offsets from a contiguous run of fixed columns.
       if (index === 0 && column.type === "checkbox" && selectable[1]?.fixed === "left") result.fixed ??= "left";
       if (!column.type && !column.buttons && !column.render && !column.cell && !column.children) result.safeType ??= "text";
       if (column.buttons || centeredColumnTypes.has(column.type)) result.className ??= "text-center";
       return result;
+    });
+  });
+  // ST reruns formatters and row actions on a columns change. Only update the rendered colgroup.
+  readonly tableWidths = computed(() => {
+    const measured = this.renderedWidths();
+    if (!measured) return [];
+    const columns = this.tableColumns();
+    return Array.from(measured, ([index, pixels]) => {
+      const width = pixels ?? columns[index].width;
+      return typeof width === "number" ? width + "px" : width ?? "";
     });
   });
   readonly tableScroll = computed(() => {
@@ -133,7 +144,7 @@ export class ListPageLayoutComponent extends GeexPageLayout {
     const measured = this.renderedWidths();
     for (const [index, column] of this.tableColumns().entries()) {
       if (measured && !measured.has(index)) continue;
-      const { width } = column;
+      const width = measured?.get(index) ?? column.width;
       if (column.children || width == null) return scroll;
       if (typeof width === "number") total += width;
       else if (/^\d+(?:\.\d+)?px$/.test(width)) total += parseFloat(width);
@@ -200,6 +211,7 @@ export class ListPageLayoutComponent extends GeexPageLayout {
   constructor() {
     super();
     afterRenderEffect(onCleanup => {
+      if (typeof ResizeObserver !== "function") return;
       const host = this.host.nativeElement;
       const sizes = new Map<Element, number>();
       const observer = new ResizeObserver(entries => {
@@ -222,6 +234,11 @@ export class ListPageLayoutComponent extends GeexPageLayout {
       if (!table) return;
       const widths = measureRenderedColumnWidths(this.host.nativeElement, columns, table._columns);
       if (!widths) return;
+      // ST's numeric offsets are based on the initial estimates. Let nz-table follow the actual colgroup.
+      for (const column of table._columns) {
+        if (column.fixed === "left") column._left = true;
+        if (column.fixed === "right") column._right = true;
+      }
       this.measured.update(previous => {
         if (previous?.columns === columns && previous.widths.size === widths.size &&
             [...widths].every(([i, width]) => previous.widths.has(i) && previous.widths.get(i) === width)) return previous;

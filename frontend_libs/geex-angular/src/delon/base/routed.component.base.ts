@@ -138,6 +138,7 @@ export abstract class RoutedComponent<TParams extends {}> extends BusinessCompon
       if (load !== this.loadId) return;
       this.routeLoadFailed.set(true);
       this.loadedUrl = undefined;
+      this.onRouteLoadFailed();
       this.routeErrors.handleError(error);
     } finally {
       if (load === this.loadId) {
@@ -146,6 +147,8 @@ export abstract class RoutedComponent<TParams extends {}> extends BusinessCompon
       }
     }
   }
+
+  protected onRouteLoadFailed(): void {}
 
   protected syncParamsForm(params: TParams): void {
     this.paramsForm.reset(params, { emitEvent: false });

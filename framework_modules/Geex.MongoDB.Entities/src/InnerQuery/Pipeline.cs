@@ -81,6 +81,23 @@ namespace MongoDB.Entities.InnerQuery
 
         private static BsonDocument OrNull(BsonValue value) => new("$ifNull", new BsonArray { value, BsonNull.Value });
 
+        private static BsonDocument Utf16Length(BsonValue value)
+        {
+            // Each supplementary code point contributes a second UTF-16 code unit.
+            var pairs = new BsonDocument("$regexFindAll", new BsonDocument
+            {
+                { "input", "$$text" }, { "regex", @"[\x{10000}-\x{10FFFF}]" }
+            });
+            return new BsonDocument("$let", new BsonDocument
+            {
+                { "vars", new BsonDocument("text", value) },
+                { "in", new BsonDocument("$add", new BsonArray
+                {
+                    new BsonDocument("$strLenCP", "$$text"), new BsonDocument("$size", pairs)
+                }) }
+            });
+        }
+
         private static BsonDocument LiftedComparison(string op, BsonValue left, BsonValue right)
         {
             // BSON orders null before numbers. CLR relational operators return false if either operand is null.
@@ -1024,7 +1041,7 @@ namespace MongoDB.Entities.InnerQuery
                 if (member.DeclaringType == typeof(string))
                 {
                     if (member.Name == nameof(string.Length) && memberExpression.Expression is { } stringSource)
-                        return new BsonDocument("$strLenCP", BuildStringOperand(stringSource));
+                        return Utf16Length(BuildStringOperand(stringSource));
 
                     throw new InvalidQueryException($"{member.Name} property on String not supported due to lack of Mongo support :(");
                 }
@@ -1206,7 +1223,16 @@ namespace MongoDB.Entities.InnerQuery
             {
                 var unExp = (UnaryExpression)expression;
                 BsonValue operandValue = BuildMongoSelectExpression(unExp.Operand);
-                return new BsonDocument("$not", operandValue);
+                if (!unExp.IsLiftedToNull) return new BsonDocument("$not", operandValue);
+                return new BsonDocument("$let", new BsonDocument
+                {
+                    { "vars", new BsonDocument("flag", OrNull(operandValue)) },
+                    { "in", new BsonDocument("$cond", new BsonArray
+                    {
+                        new BsonDocument("$eq", new BsonArray { "$$flag", BsonNull.Value }),
+                        BsonNull.Value, new BsonDocument("$not", "$$flag")
+                    }) }
+                });
             }
 
             // c.IsMale ? "Man" : "Woman"

@@ -47,8 +47,8 @@ public class PaymentHandler :
     public async Task<CreatePaymentResult> Handle(CreatePaymentRequest request, CancellationToken cancellationToken)
     {
         PaymentAttempts.ValidateRequestNo(request.RequestNo, 64);
-        if (request.Amount <= 0 || string.IsNullOrWhiteSpace(request.Subject))
-            throw new BusinessException(GeexExceptionType.ValidationFailed, message: "支付金额必须为正数且须填写支付主题.");
+        if (string.IsNullOrWhiteSpace(request.Subject))
+            throw new BusinessException(GeexExceptionType.ValidationFailed, message: "须填写支付主题.");
         var (payment, provider) = await _attempts.Start(request, _options, ResolveProvider, cancellationToken);
         if (provider is not null)
             payment = await SubmitPayment(payment, provider, request.AuthCode, false, cancellationToken);

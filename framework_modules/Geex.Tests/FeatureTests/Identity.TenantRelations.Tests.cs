@@ -19,17 +19,24 @@ namespace Geex.Tests.FeatureTests;
 [Collection(nameof(TestsCollection))]
 public sealed class IdentityTenantRelationsTests(TestApplicationFactory factory) : TestsBase(factory)
 {
-    [Fact]
-    public async Task PendingChildCannotOutliveItsDeletedParent()
+    [Theory]
+    [InlineData(".child", false)]
+    [InlineData(".missing.child", false)]
+    [InlineData(".missing.child", true)]
+    public async Task PendingChildCannotOutliveItsDeletedParent(string suffix, bool recode)
     {
         var code = Code();
         using var seed = RootService.CreateScope();
         var setup = seed.ServiceProvider.GetRequiredService<IUnitOfWork>();
         var root = setup.Attach(new Org(code, "原组织"));
+        var source = recode ? setup.Attach(new Org(Code(), "待改码组织")) : null;
         await setup.SaveChanges();
         using var adding = RootService.CreateScope();
         var pending = adding.ServiceProvider.GetRequiredService<IUnitOfWork>();
-        var child = await pending.Request(CreateOrgRequest.New(code + ".child", "下级组织", OrgTypeEnum.Default));
+        if (source == null)
+            await pending.Request(CreateOrgRequest.New(code + suffix, "下级组织", OrgTypeEnum.Default));
+        else
+            pending.Query<Org>().Single(x => x.Id == source.Id).SetCode(code + suffix);
 
         using var deleting = RootService.CreateScope();
         var work = deleting.ServiceProvider.GetRequiredService<IUnitOfWork>();
@@ -39,7 +46,9 @@ public sealed class IdentityTenantRelationsTests(TestApplicationFactory factory)
         await Should.ThrowAsync<global::MongoDB.Entities.Exceptions.RevisionConflictException>(() => pending.SaveChanges());
         using var read = RootService.CreateScope();
         read.ServiceProvider.GetRequiredService<IUnitOfWork>().Query<Org>()
-            .Any(x => x.Id == root.Id || x.Id == child.Id).ShouldBeFalse();
+            .Any(x => x.Id == root.Id || x.Code == code + suffix).ShouldBeFalse();
+        if (source != null) read.ServiceProvider.GetRequiredService<IUnitOfWork>().Query<Org>()
+            .Single(x => x.Id == source.Id).Code.ShouldBe(source.Code);
     }
 
     [Theory]

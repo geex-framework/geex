@@ -84,6 +84,10 @@ For a non-empty inventory query, `rows.Min(x => x.Remaining)` and `rows.Max(x =>
 
 An unsupported unmapped property or a recursive dependency fails the database query. Keep service calls, navigation reads and arbitrary methods out of database predicates. For a bounded GraphQL list, see [explicit PostFilter](../../docs/GraphQL列表筛选.md#显式使用-postfilter). See [query examples and regression tests](test/TestQueryProperties.cs).
 
+### Nullable flags and string length
+
+A computed `!flag` keeps a nullable flag null when the stored field is null or missing. A computed `name.Length` counts UTF-16 code units, so a supplementary character such as `😀` contributes two. Filters, projections and sort keys use the same expressions. See the [computed property tests](test/TestQueryProperties.cs).
+
 ### Dates and scalar constants
 
 A getter such as `TimeSpan? Duration => FinishedAt - StartedAt;` works for matching `DateTime` or `DateTimeOffset` operands, including nullable dates. The provider converts the difference from BSON milliseconds to .NET ticks before comparing it with a duration. For a date plus or minus a duration the provider converts ticks back to milliseconds. BSON dates retain millisecond precision. Missing dates propagate null.

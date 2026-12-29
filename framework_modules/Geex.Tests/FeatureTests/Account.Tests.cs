@@ -2,6 +2,7 @@ using System.Text.Json.Nodes;
 using Geex.Extensions.Authentication;
 using Geex.Extensions.Authentication.Core.Entities;
 using Geex.Extensions.Authentication.Core.Utils;
+using Geex.Extensions.Authentication.Requests;
 using Geex.Extensions.Authentication.Wechat;
 using Geex.Extensions.Identity;
 using Geex.Extensions.Identity.Core.Entities;
@@ -17,8 +18,57 @@ using Geex.Extensions.Messaging.Core.Sms;
 
 namespace Geex.Tests.FeatureTests;
 
+internal sealed class BeforeSessionStart : IUserSessionGuard
+{
+    public Func<Task>? Callback { get; set; }
+    public Task BeforeStartAsync(IAuthUser user, LoginProviderEnum provider, CancellationToken cancellationToken) =>
+        Callback?.Invoke() ?? Task.CompletedTask;
+}
+
 public partial class SessionsTests
 {
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task UnlinkPreventsAnInFlightExternalLoginFromRecreatingTheSession(bool federate)
+    {
+        var tenant = await CreateTenant();
+        var id = await CreateAccount(tenant);
+        var local = await Login(id, tenant);
+        var external = await WechatSession(id, tenant);
+        using var actor = Client(local);
+        var (data, _) = await actor.PostGqlRequest(SecurityOverview);
+        var link = data["data"]!["myLinkedLogins"]!.AsArray().Single()!;
+        var request = new { id = link["id"]!.GetValue<string>(), password = Password };
+
+        using var scope = RootService.CreateScope();
+        using var current = scope.ServiceProvider.GetRequiredService<ICurrentTenant>().Change(tenant);
+        var work = scope.ServiceProvider.GetRequiredService<IUnitOfWork>();
+        var guard = scope.ServiceProvider.GetServices<IUserSessionGuard>().OfType<BeforeSessionStart>().Single();
+        guard.Callback = async () =>
+        {
+            var (result, _) = await actor.PostGqlRequest(Unlink, new { request });
+            result["data"]!["unlinkLogin"]!.GetValue<bool>().ShouldBeTrue();
+        };
+        var code = FakeWechatApiClient.RegisterWeb(id);
+        var provider = WechatLoginProviders.WechatWeb;
+        var failure = await Record.ExceptionAsync(async () =>
+        {
+            if (federate)
+                await work.Request(new FederateAuthenticateRequest { LoginProvider = provider, Code = code });
+            else
+                await work.Request(new ResolveLoginRequest { LoginProvider = provider, Code = code });
+            await work.SaveChanges();
+        });
+        (await CurrentUser(external)).ShouldBeNull();
+        (await CurrentUser(local)).ShouldBe(id);
+        using var read = RootService.CreateScope();
+        var saved = read.ServiceProvider.GetRequiredService<IUnitOfWork>();
+        saved.Query<UserLogin>().Any(x => x.Id == request.id).ShouldBeFalse();
+        saved.Query<UserSession>().Any(x => x.UserId == id && x.LoginProvider == provider).ShouldBeFalse();
+        Assert.IsType<global::MongoDB.Entities.Exceptions.RevisionConflictException>(failure);
+    }
+
     [Fact]
     public async Task AccountSchemaExposesSelfServiceWithoutTokenFields()
     {

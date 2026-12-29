@@ -63,7 +63,7 @@
             [attr.aria-label]="text.localTime"><i nz-icon nzType="clock-circle"></i></button>
   </div>
   <st class="backup-table-scroll" data-testid="backup-table" [loading]="loading()" [total]="total()" [data]="layout.tableRows()" [pi]="pageIndex" [ps]="pageSize"
-    [columns]="layout.tableColumns()" [multiSort]="false" [page]="{ total: I18N.Geex.pagination, front: false, showSize: true, toTop: false }"
+    [columns]="layout.tableColumns()" [widthConfig]="layout.tableWidths()" [multiSort]="false" [page]="{ total: I18N.Geex.pagination, front: false, showSize: true, toTop: false }"
     [responsive]="false" [widthMode]="{ type: 'strict' }" [scroll]="layout.tableScroll()" [trackBy]="trackBackup" [noResult]="empty" (change)="layout.onChange($event)">
     <ng-template st-row="database" let-item>
       <strong class="database-name" [title]="item.databaseName" [attr.data-backup-id]="item.id" [attr.data-testid]="'backup-row-' + item.id">{{ item.databaseName }}</strong>

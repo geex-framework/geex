@@ -117,17 +117,16 @@ public partial class ApprovalFlowNode : Entity<ApprovalFlowNode>, IRevisioned
     public bool CanOperate => IsActive && !string.IsNullOrWhiteSpace(AuditUserId)
         && AuditUserId == CurrentUser.UserId;
     [AutoBatchLoadDependsOn(nameof(ApprovalFlow))]
-    public string? PendingConsultationId
+    public string? PendingConsultationId => PendingConsultationIn(ApprovalFlow.Value);
+
+    private string? PendingConsultationIn(ApprovalFlow flow)
     {
-        get
-        {
-            if (!IsActive || !NodeStatus.HasFlag(ApprovalFlowNodeStatus.Consulting)) return null;
-            var userId = CurrentUser.UserId;
-            if (string.IsNullOrEmpty(userId)) return null;
-            // Nodes persisted before per-recipient history have exactly one original question.
-            if (Consultations.Count == 0) return ConsultUserId == userId ? Id : null;
-            return Consultations.SingleOrDefault(x => x.UserId == userId && x.RepliedAt == null)?.Id;
-        }
+        if (!IsActiveIn(flow) || !NodeStatus.HasFlag(ApprovalFlowNodeStatus.Consulting)) return null;
+        var userId = CurrentUser.UserId;
+        if (string.IsNullOrEmpty(userId)) return null;
+        // Nodes persisted before per-recipient history have exactly one original question.
+        if (Consultations.Count == 0) return ConsultUserId == userId ? Id : null;
+        return Consultations.SingleOrDefault(x => x.UserId == userId && x.RepliedAt == null)?.Id;
     }
     [AutoBatchLoadDependsOn(nameof(ApprovalFlow))]
     public bool CanEditForm => ApprovalFlow.Value.Status == ApprovalFlowStatus.Processing
@@ -410,13 +409,16 @@ public partial class ApprovalFlowNode : Entity<ApprovalFlowNode>, IRevisioned
     public void Reply(string consultationId, string message)
     {
         if (string.IsNullOrWhiteSpace(message)) throw new UserFriendlyException("请填写征询回复.");
+        // 回执允许重放, 但不保留历史组织或租户的可见范围.
+        var flow = Uow.Query<ApprovalFlow>().GetById(ApprovalFlowId)
+            ?? throw new UserFriendlyException("审批节点不存在或无权访问.");
         var userId = CurrentUser.UserId;
         var consultation = Consultations.SingleOrDefault(x => x.Id == consultationId && x.UserId == userId);
         if (consultation?.RepliedAt != null && consultation.Reply == message) return;
         if (consultationId == Id && LegacyReply is { } receipt && receipt.UserId == userId && receipt.Message == message)
             return;
 
-        if (string.IsNullOrEmpty(consultationId) || PendingConsultationId != consultationId)
+        if (string.IsNullOrEmpty(consultationId) || PendingConsultationIn(flow) != consultationId)
             throw new WriteConflictException(WriteConflictReason.SelectionChanged, "征询已变更, 请刷新后重新核对.");
 
         if (consultation == null)
@@ -427,7 +429,7 @@ public partial class ApprovalFlowNode : Entity<ApprovalFlowNode>, IRevisioned
             consultation.RepliedAt = DateTimeOffset.UtcNow;
         }
         ConsultUserId = Consultations.FirstOrDefault(x => x.RepliedAt == null)?.UserId;
-        ApprovalFlow.Value.MarkRevisionChanged();
+        flow.MarkRevisionChanged();
         if (ConsultUserId == null) NodeStatus &= ~ApprovalFlowNodeStatus.Consulting;
         Uow.Create(Id, ApprovalFlowNodeLogType.ConsultChat, userId, "", message);
         this.AddDomainEvent(new ApprovalFlowNodeConsultRepliedEvent(this, userId));

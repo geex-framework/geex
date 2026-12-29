@@ -113,6 +113,7 @@ function editorFixture() {
       can() { return true; }
       title = signal("");
       params = signal({});
+      routeLoadFailed = signal(false);
       router = { url: "/identity/user/edit", currentNavigation: () => null, createUrlTree: () => "/approval-flows", serializeUrl: path => path };
       msgSrv = { success() {} };
     },
@@ -1598,15 +1599,16 @@ function checkPasswordCaptcha(root, host, link = false) {
     test(host + " " + name + " password captcha policy " + policy, async () => {
       const fixture = editorFixture();
       const scheduler = new rx.VirtualTimeScheduler();
-      const response = new rx.Subject();
+      const response = new rx.Subject(), retryPolicy = new rx.Subject();
       const queries = [], issued = [], logins = [];
       const bindings = {
         ...fixture, ...rx, FormBuilder: new fixture.FormBuilder(), ViewEncapsulation: {}, OAuthErrorEvent: class {},
         DestroyRef: { onDestroy() {} }, takeUntilDestroyed: () => rx.identity, timer: due => rx.timer(due, scheduler),
         environment: { auth: {} }, LoginProviderEnum: { Geex: "Geex" },
+        GEEX_I18N: { Authentication: { linkAccount: { localLoginFailed: "retry" } } },
         ActivatedRoute: { snapshot: { queryParamMap: new URLSearchParams("userLoginLinkToken=ticket") } },
         OAuthService: { hasValidAccessToken: () => false }, GeexAuthLogin: { start() {} },
-        Apollo: { query: options => { queries.push(options); return response; } }, passwordLoginCaptchaRequired: operation,
+        Apollo: { query: options => { queries.push(options); return queries.length === 1 ? response : retryPolicy; } }, passwordLoginCaptchaRequired: operation,
         passwordDigest: value => value, rison: { decode_query_param: value => value },
         geex: {
           ui: {}, authentication: { user: () => null },
@@ -1618,7 +1620,11 @@ function checkPasswordCaptcha(root, host, link = false) {
       Object.assign(bindings, loadEditor(path.join(captcha, "captcha-challenge.ts"), bindings));
       const pages = loadEditor(path.join(root, "pages", name + ".page.ts"), bindings);
       const page = link ? new pages.UserLoginLinkPage() : new pages.UserLoginComponent();
-      page.mutation.run = async (_, { request }) => { logins.push(request); return { authenticate: { token: "local" } }; };
+      page.mutation.run = async (_, { request }) => {
+        logins.push(request);
+        if (logins.length === 1 && policy !== "failed") return;
+        return { authenticate: { token: "local" } };
+      };
       const submit = () => link ? page.linkExisting() : page.submit();
       const form = link ? page.linkForm : page.form;
       await page.ngOnInit();
@@ -1652,6 +1658,31 @@ function checkPasswordCaptcha(root, host, link = false) {
       assert.deepEqual(structuredClone(logins), [policy === false
         ? { userIdentifier: "bob", password: "pass" }
         : { userIdentifier: "alice", password: "pass", captchaKey: "k", captchaCode: "1234" }]);
+      if (policy === "failed") {
+        assert.equal(queries.length, 1, "no further policy query after success");
+        return;
+      }
+      if (link) assert.equal(page.error, "retry");
+      assert.equal(queries.length, 2, "failed authentication refreshes the tenant policy");
+      assert.equal(page.imageCaptcha.required(), undefined);
+      assert.equal(page.imageCaptcha.key(), undefined);
+      await submit();
+      assert.equal(logins.length, 1);
+      retryPolicy.next({ data: { passwordLoginCaptchaRequired: !policy } });
+      retryPolicy.complete();
+      scheduler.flush();
+      await Promise.resolve();
+      if (!policy) {
+        assert.deepEqual(issued, ["bob"]);
+        await submit();
+        assert.equal(logins.length, 1);
+        form.controls.captcha.setValue("5678");
+      }
+      await submit();
+      assert.deepEqual(structuredClone(logins[1]), policy
+        ? { userIdentifier: "alice", password: "pass" }
+        : { userIdentifier: "bob", password: "pass", captchaKey: "k", captchaCode: "5678" });
+      assert.equal(queries.length, 2, "successful authentication does not issue a challenge");
     });
   }
 }
@@ -1940,7 +1971,9 @@ for (const host of ["TEMPLATE", "PLATFORM"]) {
         const template = path.join(templates, entry.template ?? name);
         const actual = path.join(admin, entry.path);
         const source = files(template);
-        assert.deepEqual(files(actual), source, name);
+        // The host's Vitest integration tests live beside the managed components, outside tsconfig.app.
+        const installed = files(actual).filter(file => !file.endsWith(".spec.ts") || source.includes(file));
+        assert.deepEqual(installed, source, name);
         for (const relative of source) {
           assert.equal(read(path.join(actual, relative)), read(path.join(template, relative)), name + "/" + relative);
         }
@@ -2241,7 +2274,8 @@ function checkAdminPages(root, platform = false) {
     page.params.set({ name: detail.name });
     page.beforeOnRouted(page.params());
     page.apollo = { query: () => ({ firstValuePromise: async () => ({ data: { settings: { items: [{ ...detail }] } } }) }) };
-    page.sf = { value: { value }, validator: () => true, reset() { this.value = { value: page.entity.value }; } };
+    const binding = read(file("settings/pages/setting-edit.page.html")).match(/\[formData\]="(\w+)"/)[1];
+    page.sf = { value: { value }, validator: () => true, reset() { this.value = { value: page[binding].value }; } };
     page.mutation = { run: async (operation, input) => {
       calls.push({ operation, input });
       return operation === "edit" ? { editSetting: { name: detail.name, value: input.request.value } } : { restoreTenantSettingInheritance: true };
@@ -2382,6 +2416,27 @@ function checkAdminPages(root, platform = false) {
     assert.equal(page.refreshRequired(), false);
     assert.equal(await page.save(draft), false);
     assert.equal(attempts, 1);
+  });
+
+  test(prefix + " settings preserve JSON strings through reset, unchanged edits and inherited saves", async () => {
+    for (const initial of ["false", "42", "null", "", "ordinary", 'a"b\\c', '{"key":1}']) {
+      const { page, calls } = await settingsFixture("Global", null, initial, undefined, "Json");
+      page.resetValue();
+      assert.equal(page.entity.value, initial);
+      assert.equal(page.sf.value.value, JSON.stringify(initial));
+      assert.equal(page.entityForm.controls.value.value, JSON.stringify(initial));
+      assert.equal(await page.save(page.entityForm), false);
+      assert.equal(calls.length, 0);
+      page.sf.value.value = JSON.stringify(initial + "!");
+      assert.equal(await page.save(page.entityForm), true);
+      page.resetValue();
+      assert.equal(page.sf.value.value, JSON.stringify(initial + "!"));
+      assert.equal(calls[0].input.request.value, initial + "!");
+    }
+    const { page, calls } = await settingsFixture("Global", "blue", "false", ["Tenant", "blue", ""], "Json");
+    page.resetValue();
+    assert.equal(await page.save(page.entityForm), true);
+    assert.equal(calls[0].input.request.value, "false");
   });
 
   test(prefix + " settings use the same value type for editor diagnostics and saving", async () => {
@@ -3219,9 +3274,10 @@ function checkAdminPages(root, platform = false) {
     page.tenant = { code: "east", name: "East" };
     page.isEnabled = false;
     let version = "one", accept = false;
-    page.I18N = { Common: { action: { disable: "Disable" } } };
-    const titles = [];
-    if (platform) page.nzModalRef = { updateConfig: config => titles.push(config.nzTitle) };
+    page.I18N = {
+      Common: { action: { disable: "Disable" } },
+      MultiTenant: { impact: { disableTitle: "Disable {name}" } },
+    };
     page.apollo = { query: async () => ({ data: { tenantImpact: {
       code: "east", name: version === "one" ? "A & B" : "New", isEnabled: true, version,
     } } }) };
@@ -3233,14 +3289,14 @@ function checkAdminPages(root, platform = false) {
     await page.submit();
     assert.deepEqual(writes, ["one"]);
     assert.equal(page.impact().name, "A & B");
-    if (platform) assert.deepEqual(titles, ["Disable A &amp; B"]);
+    assert.equal(page.previewTitle, "Disable A & B");
     accept = true;
     await page.submit();
     assert.deepEqual(writes, ["one"]);
     await page.submit();
     assert.deepEqual(writes, ["one", "two"]);
     assert.equal(page.impact().name, "New");
-    if (platform) assert.deepEqual(titles, ["Disable A &amp; B", "Disable New"]);
+    assert.equal(page.previewTitle, "Disable New");
   });
 
   test(prefix + " editing tenant permissions after a rename never resubmits the list name", async () => {

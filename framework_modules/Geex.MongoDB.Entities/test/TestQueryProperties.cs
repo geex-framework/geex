@@ -33,6 +33,8 @@ public class TestQueryProperties
         public int Stock { get; set; }
         public int Reserved { get; set; }
         public bool Paused { get; set; }
+        public bool? Disabled { get; set; }
+        public bool? Enabled => !Disabled;
         public int? Limit { get; set; }
         public const int DefaultLimit = 3;
         public int EffectiveLimit => (Limit ?? DefaultLimit);
@@ -77,6 +79,39 @@ public class TestQueryProperties
             new Inventory { Code = "c", Stock = 8, Reserved = 6 },
             new Inventory { Code = "d", Stock = 9, Paused = true }
         ]);
+    }
+
+    [TestMethod]
+    public async Task NullableNegationPreservesExplicitNullAndMissingValues()
+    {
+        var inventory = DB.Collection<Inventory>();
+        var update = Builders<Inventory>.Update;
+        await inventory.UpdateOneAsync(x => x.Code == "a", update.Set(x => x.Disabled, true));
+        await inventory.UpdateOneAsync(x => x.Code == "b", update.Set(x => x.Disabled, false));
+        await inventory.UpdateOneAsync(x => x.Code == "c", update.Set(x => x.Disabled, null));
+        await inventory.UpdateOneAsync(x => x.Code == "d", update.Unset(x => x.Disabled));
+
+        using var db = new DbContext();
+        var rows = db.Query<Inventory>().AsNoTracking();
+        rows.OrderBy(x => x.Code).Select(x => x.Enabled).ToList().ShouldBe([false, true, null, null]);
+        rows.Count(x => x.Enabled == null).ShouldBe(2);
+        rows.Where(x => x.Enabled == true).Select(x => x.Code).ToList().ShouldBe(["b"]);
+    }
+
+    [TestMethod]
+    public async Task StringLengthUsesUtf16CodeUnitsInProjectionFilterAndPagedSort()
+    {
+        var inventory = DB.Collection<Inventory>();
+        var update = Builders<Inventory>.Update;
+        await inventory.UpdateOneAsync(x => x.Code == "a", update.Set(x => x.Code, "😀😀"));
+        await inventory.UpdateOneAsync(x => x.Code == "b", update.Set(x => x.Code, "abc"));
+        await inventory.UpdateOneAsync(x => x.Code == "c", update.Set(x => x.Code, "汉字"));
+        using var db = new DbContext();
+        var rows = db.Query<IInventory>().AsNoTracking();
+        rows.OrderByDescending(x => x.Alias.Length).Take(2).Select(x => x.Alias).ToList()
+            .ShouldBe(["😀😀", "abc"]);
+        rows.Where(x => x.Alias.Length == 4).Select(x => x.Alias).ToList().ShouldBe(["😀😀"]);
+        rows.OrderBy(x => x.Alias.Length).Select(x => x.Alias.Length).ToList().ShouldBe([1, 2, 3, 4]);
     }
 
     [TestMethod]

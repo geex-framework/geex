@@ -2,7 +2,7 @@ import { computed, DestroyRef, inject, signal } from "@angular/core";
 import { takeUntilDestroyed } from "@angular/core/rxjs-interop";
 import { geex, GeexMutation } from "@geexcode/geex-angular";
 import { Apollo, type TypedDocumentNode } from "apollo-angular";
-import { catchError, combineLatest, defaultIfEmpty, defer, distinctUntilChanged, map, type Observable, of, startWith, Subject, switchMap, tap, timer } from "rxjs";
+import { catchError, combineLatest, defaultIfEmpty, defer, distinctUntilChanged, map, type Observable, of, startWith, Subject, switchMap, timer } from "rxjs";
 import { type Captcha, CaptchaProvider, CaptchaPurpose, type SmsCaptchaPurpose } from "./captcha.types";
 
 /** Each identifier change invalidates the displayed challenge before the next request starts. */
@@ -31,25 +31,27 @@ export class PasswordLoginCaptcha {
           catchError(() => of(true)),
         )
       : of(true);
+    const policy = this.refresh.pipe(
+      startWith(null),
+      switchMap(() => query ? enabled.pipe(startWith(undefined)) : enabled),
+    );
     combineLatest([
       identifier.pipe(map(value => value?.trim() ?? ""), distinctUntilChanged()),
-      enabled.pipe(tap(required => this.policy.set(required))),
+      policy,
     ]).pipe(
-      switchMap(([userIdentifier, required]) => this.refresh.pipe(
-        startWith(null),
-        switchMap(trigger => {
-          this.challenge.set(null);
-          clearCode();
-          this.loading.set(required && !!userIdentifier);
-          if (!required || !userIdentifier) return of<Captcha | null>(null);
-          return timer(trigger === null ? 250 : 0).pipe(
-            switchMap(() => geex.captcha.generateCaptcha({
-              captchaProvider: CaptchaProvider.Image, purpose: CaptchaPurpose.PasswordLogin, userIdentifier,
-            })),
-            catchError(() => of(null)),
-          );
-        }),
-      )),
+      switchMap(([userIdentifier, required]) => {
+        this.challenge.set(null);
+        this.policy.set(required);
+        clearCode();
+        this.loading.set(required === undefined || (required && !!userIdentifier));
+        if (!required || !userIdentifier) return [];
+        return timer(250).pipe(
+          switchMap(() => geex.captcha.generateCaptcha({
+            captchaProvider: CaptchaProvider.Image, purpose: CaptchaPurpose.PasswordLogin, userIdentifier,
+          })),
+          catchError(() => of(null)),
+        );
+      }),
       takeUntilDestroyed(),
     ).subscribe(value => {
       this.challenge.set(value?.imageBase64 ? value : null);
@@ -62,7 +64,7 @@ export class PasswordLoginCaptcha {
   }
 
   reload(): void {
-    if (this.required()) this.refresh.next();
+    this.refresh.next();
   }
 }
 

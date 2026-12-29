@@ -24,6 +24,12 @@ using MongoDB.Entities.Core.Comparers;
 
 namespace Geex.Storage
 {
+    /// <summary>跨作用域管理的记录可以指定另一个需要刷新数据的租户. 此契约不参与查询过滤.</summary>
+    public interface IRevisionChangeTarget
+    {
+        string? TargetTenantCode { get; }
+    }
+
     public interface IRevisionChangePublisher
     {
         void Enlist(DbContext work, IRevisioned entity);

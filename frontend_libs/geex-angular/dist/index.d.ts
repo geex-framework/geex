@@ -1001,6 +1001,7 @@ declare abstract class RoutedComponent<TParams extends {}> extends BusinessCompo
     protected retryRouteLoad(): Promise<void>;
     /** Full route-reload pipeline; override to replace navigation side effects. */
     protected handleRouteReload(): Promise<void>;
+    protected onRouteLoadFailed(): void;
     protected syncParamsForm(params: TParams): void;
     protected beforeOnRouted(_params: TParams): void | Promise<void>;
     protected afterOnRouted(_params: TParams): void | Promise<void>;
@@ -1113,6 +1114,7 @@ declare abstract class RoutedListComponent<TParams extends ListPageParams<TDto>,
     protected pageSort(sort: ListSort | null | undefined, fallback?: ListSort): ListSort;
     protected syncParamsForm(params: TParams): void;
     protected beforeOnRouted(params: TParams): void;
+    protected onRouteLoadFailed(): void;
     onRouted(params: TParams): Promise<void>;
     private applyPage;
     protected setPage(params: TParams, page: GeexListPage<TDto>): Promise<void>;
@@ -1452,6 +1454,7 @@ declare class ListPageLayoutComponent extends GeexPageLayout {
     private readonly selectableColumns;
     private readonly renderedWidths;
     readonly tableColumns: _angular_core.Signal<STColumn<any>[]>;
+    readonly tableWidths: _angular_core.Signal<string[]>;
     readonly tableScroll: _angular_core.Signal<{
         x?: string;
         y?: string;

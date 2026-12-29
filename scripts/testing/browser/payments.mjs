@@ -64,7 +64,7 @@ export async function concurrentRefund(t, first, second, delivery) {
   let dropped = 0;
   if (missed) {
     // Only this desk misses the update. The original mutation still reaches the server.
-    await page.routeWebSocket("**/graphql", socket => {
+    await page.routeWebSocket(url => url.pathname === "/graphql", socket => {
       socket.connectToServer().onMessage(message => {
         const change = JSON.parse(String(message)).payload?.data?.onDataChange;
         if (change?.dataChangeType === "Payment") dropped++;

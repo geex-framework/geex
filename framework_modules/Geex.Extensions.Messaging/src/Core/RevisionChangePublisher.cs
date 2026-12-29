@@ -20,8 +20,15 @@ internal sealed class RevisionChangePublisher : IRevisionChangePublisher
             ITenantFilteredEntity scoped => scoped.TenantCode,
             _ => work.ServiceProvider.GetService<ICurrentTenant>()?.Code,
         };
-        var topic = ClientNotifySubscription.Changes(tenant);
         var type = entity.GetType().Name;
+        EnlistTopic(work, tenant, type);
+        if (entity is IRevisionChangeTarget { TargetTenantCode: { Length: > 0 } target } && target != tenant)
+            EnlistTopic(work, target, type);
+    }
+
+    private static void EnlistTopic(DbContext work, string? tenant, string type)
+    {
+        var topic = ClientNotifySubscription.Changes(tenant);
         // 同租户的订阅者可见范围可能不同. 仅提示重查, 不广播记录标识/版本/内容.
         work.AfterCommit((typeof(RevisionChangePublisher), topic, type), async () =>
         {

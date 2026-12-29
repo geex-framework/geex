@@ -83,6 +83,7 @@ export class UserLoginLinkPage implements OnInit {
     }
     this.submitting.set(true);
     this.error = "";
+    let linked = false;
     try {
       const authRes = await this.mutation.run(
         authenticate,
@@ -96,7 +97,6 @@ export class UserLoginLinkPage implements OnInit {
         data => !!data.authenticate?.token,
       );
       const localToken = authRes?.authenticate?.token;
-      this.imageCaptcha.reload();
       if (!localToken) {
         this.error = this.I18N.Authentication.linkAccount.localLoginFailed;
         return;
@@ -112,9 +112,11 @@ export class UserLoginLinkPage implements OnInit {
         return;
       }
       geex.authenticationWechat.establishSession({ token: session.token, returnUrl: this.returnUrl });
+      linked = true;
     } catch (e: any) {
       this.error = e?.message ?? String(e);
     } finally {
+      if (!linked) this.imageCaptcha.reload();
       this.submitting.set(false);
     }
   }

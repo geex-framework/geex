@@ -1,5 +1,6 @@
 import { afterNextRender, Component, DestroyRef, ElementRef, inject, input, output, viewChild } from "@angular/core";
 import { GeexPageHeaderComponent, GeexPageLayout } from "./page-header.component";
+import { observeBlockSize } from "./observe-block-size";
 
 @Component({
   selector: "detail-page-layout",
@@ -39,11 +40,9 @@ export class DetailPageLayoutComponent extends GeexPageLayout {
     const destroy = inject(DestroyRef);
     // The title, actions and metadata can wrap independently of the viewport.
     afterNextRender(() => {
-      const observer = new ResizeObserver(([entry]) => {
-        host.style.setProperty("--geex-header-height", `${entry.borderBoxSize[0].blockSize}px`);
-      });
-      observer.observe(this.heading().nativeElement);
-      destroy.onDestroy(() => observer.disconnect());
+      destroy.onDestroy(observeBlockSize(this.heading().nativeElement, height => {
+        host.style.setProperty("--geex-header-height", `${height}px`);
+      }));
     });
   }
 

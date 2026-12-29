@@ -10,10 +10,11 @@ using Geex.Storage;
 using Microsoft.Extensions.DependencyInjection;
 using MongoDB.Bson.Serialization;
 using MongoDB.Driver;
+using MongoDB.Entities;
 
 namespace Geex.Extensions.Identity.Core.Entities
 {
-    public partial class UserLogin : Entity<UserLogin>, ITenantFilteredEntity
+    public partial class UserLogin : Entity<UserLogin>, ITenantFilteredEntity, IRevisioned
     {
         protected UserLogin()
         {
@@ -33,6 +34,8 @@ namespace Geex.Extensions.Identity.Core.Entities
             uow?.Attach(this);
         }
 
+        [HotChocolate.GraphQLIgnore]
+        public string Revision { get; set => field = value ?? ""; } = "";
         public string UserId { get; private set; } = string.Empty;
         public LoginProviderEnum LoginProvider { get; private set; }
         public string LoginProviderId { get; private set; } = string.Empty;
@@ -79,13 +82,10 @@ namespace Geex.Extensions.Identity.Core.Entities
             LoginProviderEnum provider,
             string loginProviderId)
         {
-            var login = Find(uow, provider, loginProviderId);
-            if (login == null)
-            {
-                return null;
-            }
-
-            return uow.Query<User>().FirstOrDefault(x => x.Id == login.UserId);
+            return Find(uow, provider, loginProviderId)?.LinkedUser(uow);
         }
+
+        internal User? LinkedUser(IUnitOfWork uow) =>
+            uow.Query<User>().InTenant(TenantCode).FirstOrDefault(x => x.Id == UserId);
     }
 }

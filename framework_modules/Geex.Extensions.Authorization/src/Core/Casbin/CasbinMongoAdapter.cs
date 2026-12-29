@@ -13,16 +13,15 @@ internal static class CasbinMongoAdapter
 {
     public static ILookup<string, DirectGrant> LoadPolicy(Model model)
     {
-        var rules = DB.Collection<CasbinRule>().Find(rule => rule.V0 != "*").ToList();
+        // Memberships are resolved from the subject's committed tenant and direct role IDs.
+        var rules = DB.Collection<CasbinRule>().Find(rule => rule.PType == "p" && rule.V0 != "*").ToList();
         foreach (var rule in rules)
         {
-            if (!PermissionSubject.IsConcrete(rule.V0) ||
-                rule.PType.StartsWith("g") && !PermissionSubject.IsConcrete(rule.V1)) continue;
+            if (!PermissionSubject.IsConcrete(rule.V0)) continue;
             var fields = new[] { rule.PType, rule.V0, rule.V1, rule.V2, rule.V3, rule.V4, rule.V5 };
             model.TryLoadPolicyLine(fields.Where(x => !string.IsNullOrEmpty(x)).Select(x => x.Trim()).ToArray());
         }
-        return rules.Where(rule => rule.PType == "p")
-            .ToLookup(rule => rule.V0, rule => new DirectGrant(rule.V1, rule.V2, rule.V3));
+        return rules.ToLookup(rule => rule.V0, rule => new DirectGrant(rule.V1, rule.V2, rule.V3));
     }
 
     public static (HashSet<string> Roles, HashSet<DirectGrant> Grants) LoadSubject(string subject)

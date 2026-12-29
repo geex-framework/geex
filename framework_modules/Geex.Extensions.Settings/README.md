@@ -44,10 +44,11 @@ query SettingForEdit($name: SettingDefinition!, $tenantCode: String) {
 - 省略 `tenantCode` 时, 沿用当前上下文. 指定非空编码后, 查询只返回允许租户配置的可见定义, 忽略操作者个人值. 租户账号只能指定本租户.
 - 代管页省略 `scope` 以显示继承结果. 只需目标层时可传 `scope: Tenant`. 若传入其他作用域, 则查询应拒绝请求.
 - 即使显示全局值, 编辑也要提交租户 `writeTarget`. 恢复继承时传同一 `tenantCode` 与本次读取的 `restoreRevision`. 若版本冲突, 则先刷新目标租户的详情, 再决定是否提交.
+- 当宿主保存或删除租户覆盖并提交时, 框架应向宿主和目标租户分别发送设置变更提示. 提示只用于触发回读. 同一提交内同一主题和类型合并通知. 回滚或版本冲突不会发出提示.
 
 ### 应用菜单
 
-管理端按 `ManagedSetting.valueFormat` 选择编辑方式. `Text` 保留文本原文, `Json` 解析 JSON, `JsonArray` 要求数组或显式 `null`. `AppAppMenu` 为全局 `JsonArray`. 示例 `[{"text":"系统设置","group":false,"link":"/settings"}]`. 当保存非空菜单后重新登录时, 管理端应加载配置的入口. 当保存 `[]` 或 `null` 后重新登录时, 管理端应恢复默认菜单. 若旧值是文本, 则首次点击保存只显示转换预览. 核对后再次保存才会按原版本提交. 变更输入后需重新预览.
+管理端按 `ManagedSetting.valueFormat` 选择编辑方式. `Text` 保留文本原文, `Json` 解析 JSON, 字符串在编辑/重置和保存后均以带引号的 JSON 字面量回显 (例如 `"true"` 与 `true` 分别表示字符串和布尔值), `JsonArray` 要求数组或显式 `null`. `AppAppMenu` 为全局 `JsonArray`. 示例 `[{"text":"系统设置","group":false,"link":"/settings"}]`. 当保存非空菜单后重新登录时, 管理端应加载配置的入口. 当保存 `[]` 或 `null` 后重新登录时, 管理端应恢复默认菜单. 若旧值是文本, 则首次点击保存只显示转换预览. 核对后再次保存才会按原版本提交. 变更输入后需重新预览.
 
 在新建设置定义时通过构造参数 `valueFormat` 指定格式. 未指定时, 无默认值或字符串默认值采用 `Text`, 其他非空默认值采用 `Json`. 若首次配置结构化值且没有默认值, 则定义应显式选择格式. 格式元数据指导客户端解析, 业务校验由定义的 `ValidateAndNormalizeAsync` 完成.
 

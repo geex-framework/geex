@@ -48,6 +48,28 @@ public partial class SessionsTests
     }
 
     [Fact]
+    public async Task RolledBackLoginIsAuditedButDoesNotAppearInPersonalHistory()
+    {
+        var id = await CreateAccount();
+        var token = await Login(id);
+        using var employee = Client(token);
+        using var anonymous = AnonymousClient;
+        var operation = "rollback" + Guid.NewGuid().ToString("N");
+        var (result, _) = await anonymous.PostGqlRequest($$"""
+            mutation {{operation}}($id: String!, $password: String!) {
+              first: authenticate(request: {userIdentifier: $id, password: $password}) { token }
+              second: authenticate(request: {userIdentifier: $id, password: "incorrect"}) { token }
+            }
+            """, new { id, password = Password }, ignoreError: true);
+        Assert.NotNull(result["errors"]);
+        Assert.Equal(id, await CurrentUser(token));
+        var attempts = await DB.Collection<AuditLog>().Find(x => x.OperationName == operation).ToListAsync();
+        Assert.Equal([false, true], attempts.Select(x => x.IsSuccess).Order().ToArray());
+        var (history, _) = await employee.PostGqlRequest("query { myRecentLogins { clientIp } }");
+        Assert.Single(history["data"]!["myRecentLogins"]!.AsArray());
+    }
+
+    [Fact]
     public async Task RetentionRemovesExpiredLoginsFromBothAuditAndPersonalHistoryAcrossTenants()
     {
         var tenant = await CreateTenant();

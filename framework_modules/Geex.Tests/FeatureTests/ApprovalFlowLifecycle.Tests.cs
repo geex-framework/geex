@@ -376,6 +376,16 @@ public sealed partial class ApprovalFlowLifecycleTests(ExtensionTestApplicationF
         Assert.Equal(second, (string?)detail["data"]!["approvalFlowById"]!["activeNode"]!["pendingConsultationId"]);
         Assert.Null((await Execute(recipient, reply,
             new { node = setup.NodeId, consultation = second, message = "Reply to C2" }))["errors"]);
+
+        // 模拟原受询人不再属于流程所在组织. 旧回执和现行征询均不能返回此节点.
+        await work.DbContext.Collection<ApprovalFlow>().UpdateOneAsync(x => x.Id == setup.FlowId,
+            Builders<ApprovalFlow>.Update.Set(x => x.OrgCode, "outside_" + ObjectId.GenerateNewId()));
+        var hidden = await Execute(recipient, "query($id: String!) { approvalFlowById(id: $id) { id } }",
+            new { id = setup.FlowId });
+        Assert.Null(hidden["data"]?["approvalFlowById"]);
+        var denied = await Execute(recipient, reply, original);
+        Assert.NotNull(denied["errors"]);
+        Assert.Null(denied["data"]?["replyApprovalFlowNode"]);
     }
 
     private const string ApproveNode = """

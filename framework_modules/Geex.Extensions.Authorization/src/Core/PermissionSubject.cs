@@ -1,5 +1,6 @@
 using System.Collections.Generic;
 using System.Linq;
+using Geex.Extensions.Authorization.Core.Casbin;
 
 namespace Geex.Extensions.Authorization.Core;
 
@@ -13,15 +14,17 @@ internal static class PermissionSubject
             throw new BusinessException(GeexExceptionType.ValidationFailed, message: "授权对象必须是具体用户或角色.");
     }
 
-    // The matcher keys policies by object and field. A cached EnforceEx only returns its decision.
-    internal static IReadOnlyDictionary<string, string[]> Sources(IEnumerable<(string Subject, string Object, string Field)> rules, PermissionScope? scope = null)
+    internal static IReadOnlyDictionary<string, string[]> Sources(
+        IEnumerable<(string Subject, DirectGrant Grant)> rules, IEnumerable<AppPermission> available)
     {
-        var grants = rules.ToLookup(rule => (rule.Object, rule.Field), rule => rule.Subject);
-        return AppPermission.DynamicValues
-            .Where(permission => scope == null || scope.Allows(permission.Value))
-            .Select(permission => (permission.Value, Sources: grants[(permission.Obj, permission.Field)]
-                .Concat(grants[(permission.Obj, "*")]).Distinct().ToArray()))
-            .Where(item => item.Sources.Length != 0)
-            .ToDictionary(item => item.Value, item => item.Sources);
+        var grants = rules.ToLookup(rule => rule.Grant, rule => rule.Subject);
+        var result = new Dictionary<string, string[]>();
+        foreach (var permission in available)
+        {
+            var key = new DirectGrant(permission.Mod, permission.Obj, permission.Field);
+            var subjects = grants[key].Concat(grants[key with { Field = "*" }]).Distinct().ToArray();
+            if (subjects.Length != 0) result[permission.Value] = subjects;
+        }
+        return result;
     }
 }

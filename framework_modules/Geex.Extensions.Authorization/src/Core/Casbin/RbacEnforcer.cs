@@ -25,6 +25,7 @@ internal sealed class RbacEnforcer : IRbacEnforcer
     private readonly PolicyInvalidation _invalidation;
     private readonly Dictionary<(string Type, string Subject), CasbinRule[]> _pending = new();
     private readonly HashSet<(string Type, string Subject)> _changed = new();
+    private readonly HashSet<(string User, string Role)> _removedMemberships = new();
 
     public RbacEnforcer(IUnitOfWork uow, CasbinPolicyCache cache, PolicyInvalidation invalidation)
     {
@@ -35,6 +36,7 @@ internal sealed class RbacEnforcer : IRbacEnforcer
         {
             _pending.Clear();
             _changed.Clear();
+            _removedMemberships.Clear();
         };
     }
 
@@ -119,6 +121,13 @@ internal sealed class RbacEnforcer : IRbacEnforcer
         PermissionSubject.Require(userId);
         var roles = roleIds.Distinct().ToList();
         roles.ForEach(PermissionSubject.Require);
+        var user = RequireUser(userId);
+        if (roles.Count != 0)
+        {
+            var selected = _uow.Query<IAuthRole>().InTenant(user.TenantCode)
+                .Where(role => roles.Contains(role.Id)).ToList();
+            if (!roles.ToHashSet().SetEquals(selected.Select(role => role.Id))) throw InvalidTarget();
+        }
         Stage("g", userId, roles.Select(role => new CasbinRule
         {
             PType = "g", V0 = userId, V1 = role
@@ -160,7 +169,8 @@ internal sealed class RbacEnforcer : IRbacEnforcer
     }
 
     private static List<string> Expand(IEnumerable<CasbinRule> rules, PermissionScope scope) =>
-        PermissionSubject.Sources(rules.Select(rule => (rule.V0, rule.V2, rule.V3)), scope).Keys.ToList();
+        PermissionSubject.Sources(rules.Select(rule => (rule.V0, new DirectGrant(rule.V1, rule.V2, rule.V3))),
+            scope.Catalog).Keys.ToList();
 
     public List<string> GetRolePermissions(IAuthRole role) =>
         Expand(DirectRules(role.Id), PermissionScope.ForTenant(_uow, role.TenantCode));
@@ -277,8 +287,9 @@ internal sealed class RbacEnforcer : IRbacEnforcer
         foreach (var subject in direct.Keys.Append(adminRoleId).Distinct())
         {
             var rules = direct.GetValueOrDefault(subject, []);
-            var grants = rules.Select(x => (x.V2, x.V3)).ToHashSet();
-            var next = retained.Where(p => grants.Contains((p.Obj, p.Field)) || grants.Contains((p.Obj, "*")));
+            var grants = rules.Select(x => new DirectGrant(x.V1, x.V2, x.V3)).ToHashSet();
+            var next = retained.Where(p => grants.Contains(new(p.Mod, p.Obj, p.Field)) ||
+                grants.Contains(new(p.Mod, p.Obj, "*")));
             if (subject == adminRoleId) next = next.Concat(added);
             var permissions = next.ToArray();
             if (permissions.Length == rules.Length &&
@@ -334,8 +345,20 @@ internal sealed class RbacEnforcer : IRbacEnforcer
             if (additions.Count == 0 && removals.Count == 0) continue;
 
             // 本地角色集合即使恢复原值, 此时的策略差异也可能来自另一笔已提交的成员变更.
-            if (key.Type == "g" && DB.InterfaceCache.ContainsKey(typeof(IAuthUser)))
-                context.MemoryDataCache.Get<IAuthUser>(key.Subject)?.MarkRevisionChanged();
+            if (key.Type == "g")
+            {
+                var user = context.MemoryDataCache.Get<IAuthUser>(key.Subject);
+                user?.MarkRevisionChanged();
+                // 预保存回调可在同一事务中恢复原关系. 只有新建的关系才需要与删角色竞争版本.
+                foreach (var link in removals) _removedMemberships.Add((key.Subject, link.V1));
+                foreach (var link in additions.Values)
+                {
+                    var role = context.MemoryDataCache.Get<IAuthRole>(link.V1);
+                    if (user == null || role == null || (role.TenantCode ?? "") != (user.TenantCode ?? ""))
+                        throw new WriteConflictException(WriteConflictReason.SelectionChanged, "成员关系已变化, 请重新选择.");
+                    if (!_removedMemberships.Contains((key.Subject, link.V1))) role.MarkRevisionChanged();
+                }
+            }
 
             foreach (var rule in removals) await _uow.Attach(rule).DeleteAsync(cancellationToken);
             foreach (var rule in additions.Values) _uow.Attach(rule);
@@ -344,13 +367,12 @@ internal sealed class RbacEnforcer : IRbacEnforcer
 
         // Each explicit save can add subjects. Only the last saved snapshot belongs to this commit.
         var saved = _pending.Keys.ToArray();
-        var permissionsChanged = saved.Any(key => key.Type == "p");
-        if (permissionsChanged) ReloadAfterSave();
+        if (saved.Any(key => key.Type == "p")) ReloadAfterSave();
         context.AfterSave(this, () =>
         {
+            _removedMemberships.Clear();
             foreach (var key in saved)
                 if (!_changed.Contains(key)) _pending.Remove(key);
-            if (!permissionsChanged) _cache.Reload(saved.Select(key => key.Subject).ToArray());
             return Task.CompletedTask;
         });
         NotifyAfterSave();

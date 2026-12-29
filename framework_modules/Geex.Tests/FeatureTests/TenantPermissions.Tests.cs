@@ -11,6 +11,7 @@ using Geex.Extensions.Identity.Requests;
 using Geex.Extensions.MultiTenant.Api;
 using Geex.Extensions.MultiTenant.Core.Aggregates.Tenants;
 using Geex.Extensions.Requests.MultiTenant;
+using Geex.Extensions.Payments;
 using Geex.MultiTenant;
 using Microsoft.Extensions.DependencyInjection;
 using MongoDB.Bson;
@@ -601,6 +602,80 @@ public class TenantPermissionsTests(TestApplicationFactory factory) : TestsBase(
         var db = work.DbContext.Collection<CasbinRule>();
         (await db.Find(r => r.PType == "p" && r.V0 == member).ToListAsync()).ShouldBeEmpty();
         ScopedService.GetRequiredService<IRbacEnforcer>().Enforce(member, Users).ShouldBeFalse();
+    }
+
+    [Fact]
+    public async Task PublicMembershipWritesRequireARealUserAndRolesInTheSameTenant()
+    {
+        var (_, tenantUser, tenantRole, _, _) = await CreateMembers();
+        var work = ScopedService.GetRequiredService<IUnitOfWork>();
+        var user = work.Create(new CreateUserRequest { Username = _code, Password = "Local-test1!" });
+        var role = work.Create(new CreateRoleRequest { RoleCode = _code, RoleName = _code });
+        await work.SaveChanges();
+        var enforcer = work.GetEnforcer();
+        Should.Throw<BusinessException>(() => enforcer.SetRoles(user.Id, [role.Id, tenantRole]));
+        Should.Throw<BusinessException>(() => enforcer.SetRoles(user.Id, [user.Id]));
+        Should.Throw<BusinessException>(() => enforcer.SetRoles(tenantUser, [role.Id]));
+        Should.Throw<BusinessException>(() => enforcer.SetRoles(ObjectId.GenerateNewId().ToString(), [role.Id]));
+        await work.SaveChanges();
+        enforcer.GetRolesForUser(user.Id).ShouldBeEmpty();
+        enforcer.GetUsersForRole(role.Id).ShouldBeEmpty();
+    }
+
+    [Fact]
+    public async Task ImportedMembershipCannotInheritFromAUserOrForeignRole()
+    {
+        var (_, _, foreignRole, _, _) = await CreateMembers();
+        var work = ScopedService.GetRequiredService<IUnitOfWork>();
+        var user = work.Create(new CreateUserRequest { Username = _code, Password = "Local-test1!" });
+        var other = work.Create(new CreateUserRequest { Username = _code + "x", Password = "Local-test1!" });
+        var enforcer = work.GetEnforcer();
+        enforcer.SetPermissions(new AuthorizeRequest
+        {
+            Target = other.Id, AuthorizeTargetType = AuthorizeTargetType.User, AllowedPermissions = [Users],
+            PermissionRevision = enforcer.ReadUserGrants(other.Id).Revision
+        });
+        await work.SaveChanges();
+        var rules = work.DbContext.Collection<CasbinRule>();
+        await rules.InsertManyAsync([
+            new CasbinRule { PType = "g", V0 = user.Id, V1 = other.Id },
+            new CasbinRule { PType = "g", V0 = user.Id, V1 = foreignRole }
+        ]);
+        enforcer.Reload();
+        enforcer.Enforce(other.Id, Users).ShouldBeTrue();
+        enforcer.Enforce(user.Id, Users).ShouldBeFalse();
+        enforcer.Enforce(user.Id, Roles).ShouldBeFalse();
+        enforcer.GetPermissionSources(user.Id).ShouldBeEmpty();
+        enforcer.GetEnabledRolesForUser(user.Id).ShouldBeEmpty();
+    }
+
+    [Fact]
+    public async Task FieldWildcardStaysInItsModuleDuringEnforcementAndLimitRewrites()
+    {
+        var (_, member, role, _, _) = await CreateMembers();
+        var payment = PaymentsPermission.Query;
+        var work = ScopedService.GetRequiredService<IUnitOfWork>();
+        var rules = work.DbContext.Collection<CasbinRule>();
+        await rules.InsertOneAsync(new CasbinRule
+        {
+            PType = "p", V0 = role, V1 = Users.Mod, V2 = Users.Obj, V3 = "*", CreatedOn = DateTimeOffset.UtcNow
+        });
+        var enforcer = work.GetEnforcer();
+        enforcer.Reload();
+        enforcer.Enforce(member, "*", Roles.Obj, Roles.Field).ShouldBeTrue();
+        enforcer.Enforce(member, payment).ShouldBeFalse();
+        enforcer.Enforce(member, "*", payment.Obj, payment.Field).ShouldBeFalse();
+        enforcer.GetPermissionSources(member).ShouldNotContainKey(payment.Value);
+        using (ScopedService.GetRequiredService<ICurrentTenant>().Change(_code))
+            enforcer.ReadRoleGrants(role).Permissions.ShouldNotContain(payment.Value);
+
+        await Save(await ReadOptions(), [Users.Value, Roles.Value, payment.Value]);
+        var expanded = await rules.Find(x => x.PType == "p" && x.V0 == role).ToListAsync();
+        expanded.Select(x => x.V1).Distinct().ShouldBe([Users.Mod]);
+        expanded.Select(x => x.V3).Order().ShouldBe(new[] { Users.Field, Roles.Field }.Order());
+        await Save(await ReadOptions(), [Users.Value]);
+        await Save(await ReadOptions(), [Users.Value, payment.Value, Roles.Value]);
+        enforcer.GetPermissions(member).ShouldBe([Users.Value]);
     }
 
     [Fact]

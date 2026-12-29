@@ -217,6 +217,17 @@ const GEEX_I18N = new InjectionToken("GEEX_I18N");
  */
 const GEEX_APP_PERMISSION = new InjectionToken("GEEX_APP_PERMISSION");
 
+/** Keep relative URLs and existing parameters byte-for-byte, including any explicit tenant. */
+function withTenantQuery(url, tenant) {
+    const hash = url.indexOf("#");
+    const target = hash < 0 ? url : url.slice(0, hash);
+    const query = target.indexOf("?");
+    if (query >= 0 && new URLSearchParams(target.slice(query + 1)).has("__tenant"))
+        return url;
+    const separator = query < 0 ? "?" : target.endsWith("?") || target.endsWith("&") ? "" : "&";
+    return target + separator + "__tenant=" + encodeURIComponent(tenant) + url.slice(target.length);
+}
+
 const GEEX_STARTUP_OPTIONS = new InjectionToken("GEEX_STARTUP_OPTIONS");
 const GEEX_EXCEPTION_500_PATH = new InjectionToken("GEEX_EXCEPTION_500_PATH", {
     providedIn: "root",
@@ -608,7 +619,7 @@ class GeexHttpInterceptor {
         if (this.shouldAttachTenant()) {
             try {
                 const tenantCode = geex.multiTenant.selection?.().code ?? geex.multiTenant.current()?.code;
-                if (tenantCode && !headers?.has("__tenant")) {
+                if (tenantCode != null && !headers?.has("__tenant")) {
                     reqHeader["__tenant"] = tenantCode;
                 }
             }
@@ -659,7 +670,12 @@ class GeexHttpInterceptor {
         if (!url.startsWith("https://") && !url.startsWith("http://") && this.apiBaseUrl) {
             url = this.apiBaseUrl + url;
         }
-        const newReq = req.clone({ url, setHeaders: this.buildCommonHeaders(req.headers) });
+        const setHeaders = this.buildCommonHeaders(req.headers);
+        // Proxies can omit an empty host header. An explicit query still wins over the shared cookie.
+        const tenant = setHeaders["__tenant"] ?? req.headers.get("__tenant");
+        if (tenant === "" && !req.params.has("__tenant"))
+            url = withTenantQuery(url, tenant);
+        const newReq = req.clone({ url, setHeaders });
         return next.handle(newReq).pipe(mergeMap(ev => {
             if (ev instanceof HttpResponseBase) {
                 return this.handleData(ev, newReq, next);
@@ -795,11 +811,21 @@ function createGeexSilentContextLink(silentToken = SILENT_REQUEST) {
 function createGeexWsApolloOptions(options) {
     const url = options.url ??
         new URL("/graphql", (options.baseUrl ?? "").replace(/^http/, "ws")).toString();
+    // Tenant selection is read during the HTTP upgrade, before connection_init.
+    let headers;
     const client = createClient({
-        url,
+        url: async () => {
+            headers = await options.connectionParams?.();
+            const tenant = headers?.["__tenant"];
+            return tenant == null ? url : withTenantQuery(url, tenant);
+        },
         lazy: true,
         retryAttempts: options.retryAttempts ?? Infinity,
-        connectionParams: options.connectionParams,
+        connectionParams: () => {
+            const current = headers;
+            headers = undefined;
+            return current;
+        },
         on: {
             connecting: () => options.connection?.update("connecting"),
             connected: () => options.connection?.update("connected"),
@@ -3184,6 +3210,7 @@ class RoutedComponent extends BusinessComponentBase {
                 return;
             this.routeLoadFailed.set(true);
             this.loadedUrl = undefined;
+            this.onRouteLoadFailed();
             this.routeErrors.handleError(error);
         }
         finally {
@@ -3193,6 +3220,7 @@ class RoutedComponent extends BusinessComponentBase {
             }
         }
     }
+    onRouteLoadFailed() { }
     syncParamsForm(params) {
         this.paramsForm.reset(params, { emitEvent: false });
     }
@@ -3549,7 +3577,7 @@ class RoutedListComponent extends RoutedComponent {
         const sourceUrl = this.loadedUrl;
         const rows = this.data();
         const selected = this.selection.rows();
-        if (!params || this.pageConflict.has(rows))
+        if (this.routeLoadFailed() || !params || this.pageConflict.has(rows))
             return;
         const valid = () => current() && params === this.params() && rows === this.data() &&
             selected === this.selection.rows() && !this.loading() && !this.mutation.pending() && !this.selection.busy();
@@ -3640,6 +3668,11 @@ class RoutedListComponent extends RoutedComponent {
     beforeOnRouted(params) {
         this.selection.apply(params);
     }
+    onRouteLoadFailed() {
+        this.selection.clear();
+        this.total.set(0);
+        this.data.set([]);
+    }
     async onRouted(params) {
         const sourceUrl = this.loadedUrl;
         let page;
@@ -3649,8 +3682,9 @@ class RoutedListComponent extends RoutedComponent {
         catch (error) {
             if (params !== this.params() || sourceUrl !== this.loadedUrl)
                 return;
-            this.selection.clear();
-            this.setPage(params, { items: [], totalCount: 0 });
+            // handleRouteReload owns cleanup while loading. Direct callers have no outer error handler.
+            if (!this.loading())
+                this.onRouteLoadFailed();
             if (error instanceof IncompleteListPageError)
                 this.msgSrv.error(this.I18N.Geex.listPageFailed);
             throw error;
@@ -3768,7 +3802,7 @@ class RoutedListComponent extends RoutedComponent {
     }
     /** Freeze only reviewed IDs and versions. The caller owns the operation, its input and its success check. */
     async reviewedOperation(rows, write, options = {}) {
-        if (this.loading() || this.selection.busy() || this.mutation.pending())
+        if (this.routeLoadFailed() || this.loading() || this.selection.busy() || this.mutation.pending())
             return false;
         const page = this.data();
         if (this.pageConflict.has(page))
@@ -3791,7 +3825,7 @@ class RoutedListComponent extends RoutedComponent {
             return this.rejectPage(page);
         let rejected = false;
         const submit = async () => {
-            if (page !== this.data() || this.loading() || this.selection.busy() || this.mutation.pending())
+            if (page !== this.data() || this.routeLoadFailed() || this.loading() || this.selection.busy() || this.mutation.pending())
                 return false;
             const saved = await write(targets);
             rejected = !saved && this.mutation.conflicted;
@@ -3816,7 +3850,7 @@ class RoutedListComponent extends RoutedComponent {
         return true;
     }
     async batchOperation(document, confirmed, options) {
-        if (this.loading() || this.selection.busy())
+        if (this.routeLoadFailed() || this.loading() || this.selection.busy())
             return false;
         const rows = options.rows ?? this.selectedData();
         const { title } = options;
@@ -4000,6 +4034,19 @@ i0.ɵɵngDeclareClassMetadata({ minVersion: "12.0.0", version: "20.3.0", ngImpor
   `, styles: ["geex-page-header{--bleed: var(--geex-header-bleed, 0px);display:block;margin:0 calc(-1 * var(--bleed)) var(--geex-panel-gap, 12px);border-bottom:1px solid var(--geex-line, #dfe5f1);background:#fff}geex-page-header .geex-header .page-header{margin:0;padding:var(--geex-header-padding, 8px) calc(var(--bleed) + var(--geex-card-inset, 16px) + 1px);border:0}geex-page-header .page-header__desc{margin:0}@media (min-width: 961px) and (min-height: 600px){geex-page-header{position:sticky;top:var(--geex-sticky-top, auto);z-index:5}@supports (animation-timeline: scroll(root)){@media (prefers-reduced-motion: no-preference){.alain-default__fixed geex-page-header{animation:geex-header-shadow linear both;animation-timeline:scroll(root);animation-range:0px 12px}}}}@keyframes geex-header-shadow{0%{box-shadow:none}to{box-shadow:0 3px 7px #1929570e,0 1px 1px #19295705}}geex-page-header .geex-header .page-header:has(.geex-page-tabs){padding-bottom:0}geex-page-header .page-header__main,geex-page-header .page-header__title,geex-page-header .page-header__desc{min-width:0}geex-page-header .page-header__row{display:flex;align-items:center;flex-wrap:wrap;gap:8px 12px}geex-page-header .page-header__title{flex:1 1 260px;margin:0;font-size:18px;line-height:28px}geex-page-header .page-header__action{flex:0 1 auto;margin:0 0 0 auto;min-width:0}geex-page-header .page-header__action .ant-btn{margin-bottom:0}geex-page-header .geex-page-heading,geex-page-header .geex-page-actions,geex-page-header .geex-page-info{display:flex;align-items:center;gap:6px 8px}geex-page-header .geex-page-actions{flex-wrap:wrap;justify-content:flex-end}geex-page-header .geex-page-actions .ant-btn-text:last-child{padding-inline-end:0}geex-page-header .geex-page-info{color:#475670;margin-top:var(--geex-header-gap, 6px);flex-wrap:wrap;column-gap:28px}geex-page-header .geex-page-info>span+span{position:relative}geex-page-header .geex-page-info>span+span:before{content:\"\";position:absolute;inset-inline-start:-14px;top:calc(50% - 5.5px);height:11px;border-inline-start:1px solid #d8dfed}geex-page-header .geex-page-heading .ant-breadcrumb{margin:0;font-size:12px;font-weight:400;color:var(--geex-secondary, inherit)}geex-page-header .ant-breadcrumb-link,geex-page-header .ant-breadcrumb-link a:not(:hover,:focus){color:var(--geex-secondary, inherit)}geex-page-header .geex-page-heading .ant-breadcrumb ol{flex-wrap:nowrap;white-space:nowrap}geex-page-header .geex-page-title a:not(:hover):not(:focus){color:inherit}geex-page-header .geex-path-separator{color:#8c9bb4;opacity:.85;font-size:10px}geex-page-header .geex-page-title{max-width:100%;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:3em;font-weight:600}geex-page-header .geex-page-tabs{margin:4px 0 0}geex-page-header .geex-page-tabs .ant-tabs{margin:0}geex-page-header .geex-page-tabs .ant-tabs-nav{margin:0 0 -1px}geex-page-header .geex-page-tabs .ant-tabs-nav .ant-tabs-tab{padding:5px 0 6px;line-height:20px;font-size:12px}geex-page-header .geex-page-tabs .ant-tabs-tab+.ant-tabs-tab{margin-inline-start:22px}geex-page-header .geex-page-tabs .ant-tabs-ink-bar{height:3px;border-radius:3px 3px 0 0}geex-page-header .geex-page-tabs .ant-tabs-tab-active .ant-tabs-tab-btn{font-weight:600;text-shadow:none;color:var(--geex-link, inherit)}geex-page-header .geex-page-tabs .ant-tabs-nav:before{border:0}geex-page-header .geex-page-tabs .ant-tabs-tab-btn{padding:0;line-height:inherit}geex-page-header .geex-page-tabs .ant-tabs-content-holder{display:none}geex-page-header .geex-page-filters:not(:empty){margin-top:var(--geex-header-gap, 6px)}geex-page-header .geex-page-filters .ant-form-inline{gap:8px 12px;align-items:center}geex-page-header .geex-page-filters .ant-form-inline .ant-form-item{margin:0}geex-page-header .geex-page-filters .ant-form-item-control-input{min-height:28px}geex-page-header .geex-page-filters .ant-form-item-label>label{height:28px}geex-page-header .geex-page-filters .ant-form-item-control{align-self:center}@media (max-width: 640px){geex-page-header .geex-page-heading{flex-wrap:wrap}geex-page-header .geex-header .page-header__title{flex-basis:180px}geex-page-header .geex-page-filters .ant-form-item{min-width:0;max-width:100%}geex-page-header .geex-page-heading .ant-breadcrumb{max-width:calc(100% - 20px);overflow:auto}}\n"] }]
         }], ctorParameters: () => [] });
 
+/** Reserve space once on hosts without live resize notifications. */
+function observeBlockSize(element, apply) {
+    if (typeof ResizeObserver !== "function") {
+        apply(element.offsetHeight);
+        return () => { };
+    }
+    const observer = new ResizeObserver(([entry]) => {
+        apply(entry.borderBoxSize?.[0]?.blockSize ?? element.offsetHeight);
+    });
+    observer.observe(element, { box: "border-box" });
+    return () => observer.disconnect();
+}
+
 class EditPageLayoutComponent extends GeexPageLayout {
     I18N = inject(GEEX_I18N);
     get labels() {
@@ -4060,12 +4107,11 @@ class EditPageLayoutComponent extends GeexPageLayout {
             if (!footer)
                 return;
             // Projected business actions can wrap as the viewport or the record state changes.
-            const observer = new ResizeObserver(([entry]) => {
-                host.style.paddingBlockEnd = `${entry.borderBoxSize[0].blockSize}px`;
+            const stop = observeBlockSize(footer, height => {
+                host.style.paddingBlockEnd = `${height}px`;
             });
-            observer.observe(footer, { box: "border-box" });
             onCleanup(() => {
-                observer.disconnect();
+                stop();
                 host.style.removeProperty("padding-block-end");
             });
         });
@@ -5048,7 +5094,7 @@ class ListPageLayoutComponent extends GeexPageLayout {
         return selectable.map((column, index) => {
             const result = { ...column, geexSourceIndex: index };
             if (!result.children)
-                result.width ??= this.renderedWidths()?.get(index) ?? estimateColumnWidth(column);
+                result.width ??= estimateColumnWidth(column);
             // Delon computes sticky offsets from a contiguous run of fixed columns.
             if (index === 0 && column.type === "checkbox" && selectable[1]?.fixed === "left")
                 result.fixed ??= "left";
@@ -5059,6 +5105,17 @@ class ListPageLayoutComponent extends GeexPageLayout {
             return result;
         });
     }, ...(ngDevMode ? [{ debugName: "tableColumns" }] : []));
+    // ST reruns formatters and row actions on a columns change. Only update the rendered colgroup.
+    tableWidths = computed(() => {
+        const measured = this.renderedWidths();
+        if (!measured)
+            return [];
+        const columns = this.tableColumns();
+        return Array.from(measured, ([index, pixels]) => {
+            const width = pixels ?? columns[index].width;
+            return typeof width === "number" ? width + "px" : width ?? "";
+        });
+    }, ...(ngDevMode ? [{ debugName: "tableWidths" }] : []));
     tableScroll = computed(() => {
         const scroll = this.scroll();
         if (scroll.x != null)
@@ -5068,7 +5125,7 @@ class ListPageLayoutComponent extends GeexPageLayout {
         for (const [index, column] of this.tableColumns().entries()) {
             if (measured && !measured.has(index))
                 continue;
-            const { width } = column;
+            const width = measured?.get(index) ?? column.width;
             if (column.children || width == null)
                 return scroll;
             if (typeof width === "number")
@@ -5138,6 +5195,8 @@ class ListPageLayoutComponent extends GeexPageLayout {
     constructor() {
         super();
         afterRenderEffect(onCleanup => {
+            if (typeof ResizeObserver !== "function")
+                return;
             const host = this.host.nativeElement;
             const sizes = new Map();
             const observer = new ResizeObserver(entries => {
@@ -5165,6 +5224,13 @@ class ListPageLayoutComponent extends GeexPageLayout {
             const widths = measureRenderedColumnWidths(this.host.nativeElement, columns, table._columns);
             if (!widths)
                 return;
+            // ST's numeric offsets are based on the initial estimates. Let nz-table follow the actual colgroup.
+            for (const column of table._columns) {
+                if (column.fixed === "left")
+                    column._left = true;
+                if (column.fixed === "right")
+                    column._right = true;
+            }
             this.measured.update(previous => {
                 if (previous?.columns === columns && previous.widths.size === widths.size &&
                     [...widths].every(([i, width]) => previous.widths.has(i) && previous.widths.get(i) === width))
@@ -5226,6 +5292,7 @@ class ListPageLayoutComponent extends GeexPageLayout {
             [pi]="pi()"
             [ps]="ps()"
             [columns]="tableColumns()"
+            [widthConfig]="tableWidths()"
             (change)="onChange($event)"
           />
         </ng-content>
@@ -5288,6 +5355,7 @@ i0.ɵɵngDeclareClassMetadata({ minVersion: "12.0.0", version: "20.3.0", ngImpor
             [pi]="pi()"
             [ps]="ps()"
             [columns]="tableColumns()"
+            [widthConfig]="tableWidths()"
             (change)="onChange($event)"
           />
         </ng-content>
@@ -5481,11 +5549,9 @@ class DetailPageLayoutComponent extends GeexPageLayout {
         const destroy = inject(DestroyRef);
         // The title, actions and metadata can wrap independently of the viewport.
         afterNextRender(() => {
-            const observer = new ResizeObserver(([entry]) => {
-                host.style.setProperty("--geex-header-height", `${entry.borderBoxSize[0].blockSize}px`);
-            });
-            observer.observe(this.heading().nativeElement);
-            destroy.onDestroy(() => observer.disconnect());
+            destroy.onDestroy(observeBlockSize(this.heading().nativeElement, height => {
+                host.style.setProperty("--geex-header-height", `${height}px`);
+            }));
         });
     }
     showBack = input(true, ...(ngDevMode ? [{ debugName: "showBack" }] : []));

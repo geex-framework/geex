@@ -265,7 +265,7 @@ test("installs a single business menu, protected children, operations and the ho
     assert.match(labels, /inventory_mutation_editProduct:/);
   }
   const mutation = tree.readText(`${server}/Gql/Product.Mutation.cs`);
-  assert.match(mutation, /Authorize\(InventoryPermission.Edit\)/);
+  assert.ok(mutation.includes(".Authorize(global::Acme.Inventory.Core.InventoryPermission.Edit)"));
   const edit = tree.readText(`${root}/inventory/pages/edit.page.ts`);
   assert.match(edit, /EditPageLayoutComponent/);
   assert.ok(edit.includes("params.id ? this.labels.editTitle : this.labels.createTitle"));
@@ -878,6 +878,27 @@ test("appending fields preserves business code and synchronizes query, display, 
   for (const file of result.files) assert.equal(again.readText(file), result.readText(file), file);
 });
 
+test("binds the permission class even when its name is also a mutation method", async t => {
+  for (const member of ["Create", "Edit"]) {
+    const module = member + "Order";
+    const tree = await run(host(), { ...spec, module, entity: "OrderPermission" });
+    const core = "Acme." + module;
+    const folder = "server/modules/" + core + "/" + core + ".Core/Gql/OrderPermission";
+    const permission = "global::" + core + ".Core." + module + "Permission";
+    const mutation = tree.readText(folder + ".Mutation.cs");
+    for (const verb of ["Create", "Edit"])
+      assert.ok(mutation.includes("." + verb + "OrderPermission(default!)).Authorize(" + permission + "." + verb + ")"));
+    assert.equal(tree.readText(folder + ".Query.cs").split(".Authorize(" + permission + ".Query)").length, 3);
+
+    const { dir, inspect } = await openGeneratedBusiness(t, tree);
+    const valid = inspect();
+    assert.equal(valid.ok, true, valid.message);
+    const shadowed = mutation.replace(permission + "." + member, module + "Permission." + member);
+    fs.writeFileSync(path.join(dir, folder + ".Mutation.cs"), shadowed);
+    assert.match(inspect().message, new RegExp("Check " + module + "Permission authorization"));
+  }
+});
+
 test("keeps entity inputs plain and binds only GraphQL references to the entity in the consuming namespace", async () => {
   for (const entity of ["Inventory", "Type", "Task"]) {
     const tree = await run(host(), { ...spec, entity });
@@ -1093,9 +1114,8 @@ test("extension page editors share the generated layout and preserve their actio
   }
 });
 
-test("checks actual generated business bindings even when both permission names still occur", async t => {
+async function openGeneratedBusiness(t, tree) {
   const { checkModules } = await import("../bin/modules.mjs");
-  const tree = await run(host());
   const dir = fs.mkdtempSync(path.join(require("node:os").tmpdir(), "geex-business-"));
   t.after(() => fs.rmSync(dir, { force: true, recursive: true }));
   for (const relative of tree.files) {
@@ -1107,11 +1127,16 @@ test("checks actual generated business bindings even when both permission names 
   const inspect = () => {
     const checks = [];
     checkModules({ root: dir, admin, manifest: {} }, (id, ok, message) => {
-      if (id === "business.inventory") checks.push({ ok, message });
+      if (id.startsWith("business.")) checks.push({ ok, message });
     });
     assert.equal(checks.length, 1);
     return checks[0];
   };
+  return { dir, admin, inspect, checkModules };
+}
+
+test("checks actual generated business bindings even when both permission names still occur", async t => {
+  const { dir, admin, inspect, checkModules } = await openGeneratedBusiness(t, await run(host()));
   assert.equal(inspect().ok, true, inspect().message);
   const routesFile = path.join(admin, "src/app/app.routes.ts");
   fs.writeFileSync(routesFile, 'export const routes = [{ path: "inventory", redirectTo: "identity" }];');
@@ -1145,6 +1170,7 @@ test("checks actual generated business bindings even when both permission names 
     [module + "graphql/operations.gql", "createProduct(request:", "editProduct(request:", /createProduct/],
     [server + "/Inventory.Permission.cs", "mutation_createProduct", "mutation_editProduct", /Permission.Create/],
     [server + "/Gql/Product.Mutation.cs", "InventoryPermission.Edit", "InventoryPermission.Create", /EditProduct/],
+    [server + "/Gql/Product.Query.cs", "global::Acme.Inventory.Core.InventoryPermission", "global::Other.Inventory.Core.InventoryPermission", /Product/],
     [server + "/Gql/Product.Query.cs", "ProductById(default!)", "Product(default!)", /ProductById/],
     ["server/Acme.Core/Core.Module.cs", "InventoryModule", "OtherModule", /DependsOn/],
     ["server/Acme.Core/Acme.Core.csproj", "Acme.Inventory.Core.csproj", "Missing.csproj", /ProjectReference/],

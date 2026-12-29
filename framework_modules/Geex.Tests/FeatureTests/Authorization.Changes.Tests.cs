@@ -667,8 +667,7 @@ public partial class AuthorizationChangesTests(TestApplicationFactory factory) :
             var cache = scope.ServiceProvider.GetRequiredService<CasbinPolicyCache>();
             cache.Reload();
             enforcer.GetRolesForUser(userId).ShouldNotContain("*");
-            cache.Reload([userId]);
-            enforcer.GetRolesForUser(userId).ShouldNotContain("*");
+            enforcer.GetEnabledRolesForUser(userId).ShouldNotContain("*");
             using var member = UserClient(username);
             var (me, _) = await member.PostGqlRequest("query { myPermissions currentUser { ... on IUser { permissions } } }");
             var (response, _) = await SuperAdminClient.PostGqlRequest(Details, new { userId });

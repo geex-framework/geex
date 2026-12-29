@@ -3,6 +3,7 @@ import { afterRenderEffect, Component, computed, DestroyRef, ElementRef, inject,
 import type { FormGroup } from "@angular/forms";
 import { FooterToolbarModule } from "@delon/abc/footer-toolbar";
 import { GeexPageHeaderComponent, GeexPageLayout } from "./page-header.component";
+import { observeBlockSize } from "./observe-block-size";
 import { NzButtonModule } from "ng-zorro-antd/button";
 import { NzCardModule } from "ng-zorro-antd/card";
 import { NzIconModule } from "ng-zorro-antd/icon";
@@ -123,12 +124,11 @@ export class EditPageLayoutComponent<TForm extends FormGroup = FormGroup> extend
       const footer = this.footer()?.nativeElement;
       if (!footer) return;
       // Projected business actions can wrap as the viewport or the record state changes.
-      const observer = new ResizeObserver(([entry]) => {
-        host.style.paddingBlockEnd = `${entry.borderBoxSize[0].blockSize}px`;
+      const stop = observeBlockSize(footer, height => {
+        host.style.paddingBlockEnd = `${height}px`;
       });
-      observer.observe(footer, { box: "border-box" });
       onCleanup(() => {
-        observer.disconnect();
+        stop();
         host.style.removeProperty("padding-block-end");
       });
     });

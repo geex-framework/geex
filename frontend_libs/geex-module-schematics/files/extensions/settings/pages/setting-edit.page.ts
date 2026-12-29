@@ -104,16 +104,25 @@ export class SettingEditComponent extends RoutedEditComponent<
     return setting;
   }
 
+  editorData!: Pick<SettingBrief, "name" | "value">;
+
+  private editorValue(setting: SettingBrief) {
+    return setting.valueFormat === "Json" && typeof setting.value === "string"
+      ? JSON.stringify(setting.value)
+      : setting.value;
+  }
+
   private applySetting(setting: SettingBrief & SettingDetail) {
     this.conversionPreview.set(null);
     this.schema = this.buildSchema(setting.valueFormat);
+    // SF resets from its input object. Keep editor text separate from the typed value used for conflict checks.
+    this.editorData = { name: setting.name, value: this.editorValue(setting) };
     const controls = {
-      value: new FormControl(setting.value),
+      value: new FormControl(this.editorData.value),
     };
     this.bindForm(this.fb.build(controls));
     this.target = setting.writeTarget;
     this.verifySavedLayer = false;
-    // SF holds this formData reference for reset. Keep a writable copy outside the Apollo result.
     this.entity = { ...setting };
     this.refreshRequired.set(false);
     this.readbackFailed.set(false);
@@ -220,7 +229,7 @@ export class SettingEditComponent extends RoutedEditComponent<
   resetValue(): void {
     this.conversionPreview.set(null);
     this.sf.reset();
-    this.entityForm?.reset({ value: this.entity?.value });
+    this.entityForm?.reset({ value: this.editorData.value });
   }
 
   async refreshConflict(): Promise<void> {
@@ -287,7 +296,8 @@ export class SettingEditComponent extends RoutedEditComponent<
     if (form !== this.entityForm) return false;
     this.conversionPreview.set(null);
     entity.value = result.editSetting.value;
-    form.controls.value.setValue(entity.value);
+    this.editorData.value = this.editorValue(entity);
+    form.controls.value.setValue(this.editorData.value);
     entity.isSet = true;
     this.verifySavedLayer = true;
     this.msgSrv.success(this.I18N.Settings.editSuccess);

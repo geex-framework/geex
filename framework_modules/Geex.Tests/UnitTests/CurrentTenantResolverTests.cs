@@ -26,6 +26,21 @@ public class CurrentTenantResolverTests
     }
 
     [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void Explicit_host_selection_takes_precedence_over_a_shared_tenant_cookie(bool query)
+    {
+        var context = new DefaultHttpContext();
+        context.Request.Headers.Cookie = "__tenant=south";
+        if (query) context.Request.QueryString = new QueryString("?__tenant=");
+        else context.Request.Headers["__tenant"] = "";
+        var resolver = new CurrentTenantResolver(new Accessor(context));
+        Assert.Equal("", resolver.Resolve());
+        context.User = Principal(GeexConstants.SuperAdminId, "");
+        Assert.Equal("", resolver.Resolve());
+    }
+
+    [Theory]
     [InlineData("north")]
     [InlineData("")]
     public void Authentication_binds_the_account_after_anonymous_tenant_selection(string accountTenant)

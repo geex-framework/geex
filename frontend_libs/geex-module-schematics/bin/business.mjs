@@ -102,8 +102,14 @@ function checkModule(root, name, spec, registry, registration, owners) {
     if (!declarations.includes(permission + member + '{get;}=new("' + value + '")')) {
       throw new Error("Check " + permission + "." + member + " for " + key);
     }
+    const qualified = "global::" + (ns + ".Core." + permission).replaceAll(".", "\\.");
+    // A method in the same C# type can shadow the unqualified permission class.
+    const shadowed = type === mutation
+      ? ["Create" + entity, "Edit" + entity].includes(permission)
+      : [entity, entity + "ById"].includes(permission);
+    const binding = shadowed ? qualified : "(?:" + qualified + "|" + permission + ")";
     for (const method of methods) {
-      const pattern = new RegExp("\\.Field\\((\\w+)=>\\1\\." + method + "\\(default!?\\)\\)\\.Authorize\\(" + permission + "\\." + member + "\\)");
+      const pattern = new RegExp("\\.Field\\((\\w+)=>\\1\\." + method + "\\(default!?\\)\\)\\.Authorize\\(" + binding + "\\." + member + "\\)");
       if (!pattern.test(type)) throw new Error("Check " + method + " authorization for " + key);
     }
   }

@@ -34,7 +34,7 @@
         }
       }
       @if (!restoring()) {
-        <sf #sf [geexFieldText]="fieldText()" [schema]="schema" mode="edit" [formData]="entity" [ui]="ui" button="none" (formSubmit)="editor.submit()" />
+        <sf #sf [geexFieldText]="fieldText()" [schema]="schema" mode="edit" [formData]="editorData" [ui]="ui" button="none" (formSubmit)="editor.submit()" />
       }
     } @else {
       <nz-alert nzType="info" nzShowIcon [nzMessage]="I18N.Settings.readOnly" />

@@ -46,7 +46,7 @@ ST 表头只勾选本页. 工具栏的全选覆盖查询结果. 内置导出使�
 
 `appliedSummary()` 从已提交的 `params()` 提取有效扩展条件, 每项一个可读字符串. 收起后按钮显示条件数, 悬停可查看摘要. 状态等筛选项使用下拉框. 当点击重置时, 页面应保留每页条数并回到第一页.
 
-内置 ST 对完整本地集合可使用 `[page]="{ front: true }"`. 若投影原生 `st`, 则给布局声明 `#layout`, 在表格上接入 `[data]="layout.tableRows()"` / `[columns]="layout.tableColumns()"` / `(change)="layout.onChange($event)"`.
+内置 ST 对完整本地集合可使用 `[page]="{ front: true }"`. 若投影原生 `st`, 则给布局声明 `#layout`, 在表格上接入 `[data]="layout.tableRows()"` / `[columns]="layout.tableColumns()"` / `[widthConfig]="layout.tableWidths()"` / `[scroll]="layout.tableScroll()"` / `(change)="layout.onChange($event)"`.
 
 ### 路由与分页
 

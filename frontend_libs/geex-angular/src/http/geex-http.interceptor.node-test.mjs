@@ -6,19 +6,50 @@ import ts from "typescript";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
+import { withTenantQuery } from "./tenant-query.ts";
+
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 
-function loadInterceptor(HttpErrorResponse = class {}) {
+function loadInterceptor(HttpErrorResponse = class {}, geex) {
   const source = fs.readFileSync(path.join(__dirname, "geex-http.interceptor.ts"), "utf8");
   const { outputText } = ts.transpileModule(source, {
     compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS, experimentalDecorators: true },
   });
   const exports = {};
-  vm.runInNewContext(outputText, { exports, require: () => ({ HttpErrorResponse, HttpContext: class {}, Injectable: () => () => {} }) });
+  vm.runInNewContext(outputText, { exports, URL, URLSearchParams, require: () => ({
+    geex, withTenantQuery, HttpErrorResponse, HttpContext: class {}, Injectable: () => () => {},
+    mergeMap() {}, catchError() {}, finalize() {},
+  }) });
   return exports;
 }
 
 describe("GeexHttpInterceptor", () => {
+  it("preserves this tab's host selection and respects explicit request tenants", async () => {
+    await import("@angular/compiler");
+    const { HttpRequest } = await import("@angular/common/http");
+    let selection = { status: "host", code: "" };
+    const { GeexHttpInterceptor } = loadInterceptor(undefined, { multiTenant: { selection: () => selection } });
+    const handler = Object.create(GeexHttpInterceptor.prototype);
+    const send = request => handler.intercept(request, { handle: value => ({ pipe: () => value }) });
+    const current = new HttpRequest("GET", "/graphql");
+    const host = send(current);
+    assert.equal(host.headers.get("__tenant"), "");
+    assert.equal(new URL(host.urlWithParams, "https://admin.test").searchParams.get("__tenant"), "");
+    const explicit = send(current.clone({ setHeaders: { __tenant: "north" } }));
+    assert.equal(explicit.urlWithParams, "/graphql");
+    assert.equal(explicit.headers.get("__tenant"), "north");
+    for (const req of [new HttpRequest("GET", "/graphql?__tenant=west"), current.clone({ setParams: { __tenant: "west" } })])
+      assert.equal(send(req).urlWithParams, "/graphql?__tenant=west");
+    selection = { status: "active", code: "south" };
+    assert.equal(send(current).headers.get("__tenant"), "south");
+    const explicitHost = send(current.clone({ setHeaders: { __tenant: "" } }));
+    assert.equal(explicitHost.urlWithParams, "/graphql?__tenant=");
+    const redirect = "/graphql?next=/other?foo=1&__tenant=north";
+    assert.equal(send(new HttpRequest("GET", redirect, { headers: explicitHost.headers })).urlWithParams, redirect);
+    handler.shouldAttachTenant = () => false;
+    assert.equal(send(current).headers.has("__tenant"), false);
+  });
+
   it("ships default zh-CN status messages and login path tokens", () => {
     const tokens = fs.readFileSync(path.join(__dirname, "tokens.ts"), "utf8");
     assert.match(tokens, /GEEX_DEFAULT_HTTP_STATUS_MESSAGES/);

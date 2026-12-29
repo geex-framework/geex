@@ -28,10 +28,20 @@ internal sealed class PaymentAttempts(IUnitOfWork caller)
     {
         try
         {
-            if (refundAmount is { } amount) payment.Provider.ValidateRefundAmounts(payment.Amount, amount);
-            else payment.Provider.ValidateChannelAmount(payment.Amount);
+            if (refundAmount is { } amount)
+            {
+                payment.RequireRefundAmount(amount);
+                payment.Provider.ValidateRefundAmounts(payment.Amount, amount);
+            }
+            else
+            {
+                if (payment.Amount <= 0)
+                    throw new BusinessException(GeexExceptionType.ValidationFailed, message: "支付金额必须为正数.");
+                payment.Provider.ValidateChannelAmount(payment.Amount);
+            }
         }
-        catch (BusinessException error) when (error.ExceptionCode == GeexExceptionType.ValidationFailed.Value)
+        catch (BusinessException error) when (error.ExceptionCode == GeexExceptionType.ValidationFailed.Value ||
+                                              error.ExceptionCode == GeexExceptionType.Conflict.Value)
         {
             throw new RequestNotRegisteredException(requestNo, error);
         }

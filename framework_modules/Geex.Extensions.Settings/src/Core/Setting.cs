@@ -11,7 +11,7 @@ using MongoDB.Entities;
 namespace Geex.Extensions.Settings.Core;
 
 [DebuggerDisplay("{Name}")]
-public partial class Setting : Entity<Setting>, ISetting, IRevisioned
+public partial class Setting : Entity<Setting>, ISetting, IRevisioned, IRevisionChangeTarget
 {
     private Setting(SettingDefinition name, SettingScopeEnumeration scope, string? scopedKey)
     {
@@ -24,6 +24,7 @@ public partial class Setting : Entity<Setting>, ISetting, IRevisioned
     public SettingScopeEnumeration[] ValidScopes => Name.ValidScopes;
     public SettingScopeEnumeration Scope { get; private set; }
     public string? ScopedKey { get; private set; }
+    string? IRevisionChangeTarget.TargetTenantCode => Scope == SettingScopeEnumeration.Tenant ? ScopedKey : null;
     public JsonNode? Value { get => field?.DeepClone(); private set; }
 
     [GraphQLIgnore]

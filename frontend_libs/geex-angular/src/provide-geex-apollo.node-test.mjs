@@ -20,6 +20,36 @@ function loadDefaultOptions(file) {
   return vm.runInNewContext(code + "\noptions;");
 }
 
+it("binds each subscription upgrade to its tab without putting credentials in the URL", async () => {
+  const { withTenantQuery } = await import("./http/tenant-query.ts");
+  const file = path.join(__dirname, "provide-geex-apollo.ts");
+  const { outputText } = ts.transpileModule(fs.readFileSync(file, "utf8"), {
+    compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS },
+  });
+  const exports = {};
+  let client;
+  vm.runInNewContext(outputText, { exports, URL, require: () => ({
+    withTenantQuery, InjectionToken: class {}, HttpContextToken: class {}, GraphQLWsLink: class {},
+    createClient: options => { client = options; },
+  }) });
+  let tenant = "";
+  const connect = url => exports.createGeexWsApolloOptions({
+    baseUrl: "https://api.test", cache: {}, url,
+    connectionParams: async () => ({ __tenant: tenant, Authorization: "Bearer test" }),
+  });
+  const upgrade = async () => new URL(typeof client.url === "function" ? await client.url() : client.url);
+  connect();
+  assert.equal((await upgrade()).href, "wss://api.test/graphql?__tenant=");
+  assert.equal((await client.connectionParams()).Authorization, "Bearer test");
+  tenant = "west";
+  assert.equal((await upgrade()).href, "wss://api.test/graphql?__tenant=west");
+  assert.equal((await client.connectionParams()).__tenant, "west");
+  connect("wss://api.test/custom?__tenant=north");
+  assert.equal((await upgrade()).href, "wss://api.test/custom?__tenant=north");
+  connect("/custom?name=abc");
+  assert.equal(await client.url(), "/custom?name=abc&__tenant=west");
+});
+
 const query = gql`query CachePolicyProbe { value }`;
 function createClient(defaultOptions) {
   let requests = 0;

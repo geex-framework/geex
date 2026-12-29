@@ -74,6 +74,7 @@ public class TestModule : GeexEntryModule<TestModule>
         context.Services.AddScoped<IDirectApprovalRule<FlowSubmitTestEntity>, FlowSubmitGateTests.DirectRule<FlowSubmitTestEntity>>();
         context.Services.AddScoped<IDirectApprovalRule<IFlowSubmitTestEntity>, FlowSubmitGateTests.DirectRule<IFlowSubmitTestEntity>>();
         context.Services.AddScoped<ILoginProvider, TestLoginProvider>();
+        context.Services.AddScoped<IUserSessionGuard, BeforeSessionStart>();
         context.Services.AddCaptchaPurpose(TestPurposes.ConfirmOrder, CaptchaProvider.Sms);
         context.Services.AddCaptchaPurpose(TestPurposes.CancelOrder, CaptchaProvider.Sms);
         context.Services.AddCaptchaPurpose(TestPurposes.Export, CaptchaProvider.Image);

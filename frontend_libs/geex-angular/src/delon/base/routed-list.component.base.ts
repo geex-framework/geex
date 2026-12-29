@@ -78,7 +78,7 @@ export abstract class RoutedListComponent<
     const sourceUrl = this.loadedUrl;
     const rows = this.data();
     const selected = this.selection.rows();
-    if (!params || this.pageConflict.has(rows)) return;
+    if (this.routeLoadFailed() || !params || this.pageConflict.has(rows)) return;
     const valid = () => current() && params === this.params() && rows === this.data() &&
       selected === this.selection.rows() && !this.loading() && !this.mutation.pending() && !this.selection.busy();
     const page = requireListPage(await this.loadPage(params));
@@ -168,6 +168,12 @@ export abstract class RoutedListComponent<
     this.selection.apply(params);
   }
 
+  protected override onRouteLoadFailed(): void {
+    this.selection.clear();
+    this.total.set(0);
+    this.data.set([]);
+  }
+
   override async onRouted(params: TParams): Promise<void> {
     const sourceUrl = this.loadedUrl;
     let page;
@@ -175,8 +181,8 @@ export abstract class RoutedListComponent<
       page = requireListPage(await this.loadPage(params));
     } catch (error) {
       if (params !== this.params() || sourceUrl !== this.loadedUrl) return;
-      this.selection.clear();
-      this.setPage(params, { items: [], totalCount: 0 });
+      // handleRouteReload owns cleanup while loading. Direct callers have no outer error handler.
+      if (!this.loading()) this.onRouteLoadFailed();
       if (error instanceof IncompleteListPageError) this.msgSrv.error(this.I18N.Geex.listPageFailed);
       throw error;
     }
@@ -307,7 +313,7 @@ export abstract class RoutedListComponent<
     write: (targets: ReviewedRow[]) => Promise<boolean>,
     options: { title?: string; success?: string } = {},
   ): Promise<boolean> {
-    if (this.loading() || this.selection.busy() || this.mutation.pending()) return false;
+    if (this.routeLoadFailed() || this.loading() || this.selection.busy() || this.mutation.pending()) return false;
     const page = this.data();
     if (this.pageConflict.has(page)) return this.pageConflict.retry(page);
     const labels = this.I18N.Geex.mutation;
@@ -327,7 +333,7 @@ export abstract class RoutedListComponent<
     if (this.selection.isRejected(targets)) return this.rejectPage(page);
     let rejected = false;
     const submit = async () => {
-      if (page !== this.data() || this.loading() || this.selection.busy() || this.mutation.pending()) return false;
+      if (page !== this.data() || this.routeLoadFailed() || this.loading() || this.selection.busy() || this.mutation.pending()) return false;
       const saved = await write(targets);
       rejected = !saved && this.mutation.conflicted;
       return saved;
@@ -355,7 +361,7 @@ export abstract class RoutedListComponent<
     confirmed: (data: NonNullable<Apollo.MutateResult<T>["data"]>, count: number) => boolean,
     options: { rows?: TDto[]; title: string },
   ): Promise<boolean> {
-    if (this.loading() || this.selection.busy()) return false;
+    if (this.routeLoadFailed() || this.loading() || this.selection.busy()) return false;
     const rows = options.rows ?? this.selectedData();
     const { title } = options;
     const ok = await this.mutation.confirmBatch(

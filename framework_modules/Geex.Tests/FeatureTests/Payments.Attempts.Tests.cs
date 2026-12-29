@@ -109,6 +109,45 @@ public partial class PaymentsLifecycleTests
         after.RemainingRefundableAmount.ShouldBe(3m);
     }
 
+    [Theory]
+    [InlineData(false, 0, false)]
+    [InlineData(false, -1, false)]
+    [InlineData(true, 0, false)]
+    [InlineData(true, 11, false)]
+    [InlineData(true, 8, false)]
+    [InlineData(true, 0, true)]
+    [InlineData(false, 0, true)]
+    public async Task InvalidAmountReleasesOnlyANewRequestNumber(bool refund, int amount, bool replay)
+    {
+        var request = Charge() with { Provider = PaymentProviderEnum.Virtual };
+        var sn = await Paid(request: request);
+        var no = NextNo();
+        using var client = SuperAdminClient;
+        const string createRefund = "mutation($request: CreatePaymentRefundRequest!) { createPaymentRefund(request:$request) { id } }";
+        if (refund)
+        {
+            var initial = new { refundRequestNo = replay ? no : NextNo(), clientSn = sn, revision = (await Read(sn)).Revision, amount = 3 };
+            await client.PostGqlRequest(createRefund, new { request = initial });
+        }
+        else if (replay) no = request.RequestNo;
+
+        var before = await Read(sn);
+        var (response, _) = refund
+            ? await client.PostGqlRequest(createRefund,
+                new { request = new { refundRequestNo = no, clientSn = sn, revision = before.Revision, amount } }, ignoreError: true)
+            : await client.PostGqlRequest("mutation($request: CreatePaymentRequest!) { createPayment(request:$request) { payment { id } } }",
+                new { request = new { requestNo = no, provider = "Virtual", subject = request.Subject, amount } }, ignoreError: true);
+        var extensions = response["errors"]![0]!["extensions"]!;
+        (extensions["unregisteredRequestNo"]?.GetValue<string>()).ShouldBe(replay ? null : no);
+        if (!replay)
+            extensions["code"]!.GetValue<string>().ShouldBe(amount == 8 ? "Conflict" : "VALIDATION_ERROR");
+        (await Read(sn)).Revision.ShouldBe(before.Revision);
+        using var check = ScopedService.CreateScope();
+        var reader = check.ServiceProvider.GetRequiredService<IUnitOfWork>();
+        reader.Query<Payment>().Any(x => x.RequestNo == no).ShouldBe(replay && !refund);
+        reader.Query<PaymentRefund>().Any(x => x.RefundRequestNo == no).ShouldBe(replay && refund);
+    }
+
     [Fact]
     public async Task StaleRefundQuoteIdentifiesOnlyTheUnregisteredRequest()
     {

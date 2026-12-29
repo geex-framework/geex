@@ -12,6 +12,7 @@ import json5 from "json5";
 import { GeexSubscriptionConnection } from "./subscription-connection";
 
 import { GeexHttpInterceptor } from "./http/geex-http.interceptor";
+import { withTenantQuery } from "./http/tenant-query";
 import { SILENT_REQUEST } from "./http/tokens";
 
 export type GeexTypePolicies = TypePolicies | Record<string, unknown>;
@@ -192,11 +193,21 @@ export function createGeexWsApolloOptions(options: {
     options.url ??
     new URL("/graphql", (options.baseUrl ?? "").replace(/^http/, "ws")).toString();
 
+  // Tenant selection is read during the HTTP upgrade, before connection_init.
+  let headers: Record<string, string> | undefined;
   const client = createClient({
-    url,
+    url: async () => {
+      headers = await options.connectionParams?.();
+      const tenant = headers?.["__tenant"];
+      return tenant == null ? url : withTenantQuery(url, tenant);
+    },
     lazy: true,
     retryAttempts: options.retryAttempts ?? Infinity,
-    connectionParams: options.connectionParams,
+    connectionParams: () => {
+      const current = headers;
+      headers = undefined;
+      return current;
+    },
     on: {
       connecting: () => options.connection?.update("connecting"),
       connected: () => options.connection?.update("connected"),

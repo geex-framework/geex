@@ -1,7 +1,9 @@
 using System.Text.Json.Nodes;
 using Geex.Extensions.Identity.Core.Entities;
 using Geex.Extensions.Identity.Requests;
+using Geex.Extensions.Messaging.ClientNotification;
 using Geex.Extensions.Payments;
+using HotChocolate.Subscriptions;
 using Geex.Extensions.Settings;
 using Microsoft.Extensions.DependencyInjection;
 using MongoDB.Bson;
@@ -40,6 +42,12 @@ public class SettingsManagementTests(TestApplicationFactory factory) : TestsBase
         var before = await Read("global");
         Assert.Equal("", before["writeTarget"]!["revision"]!.GetValue<string>());
         Assert.Null(before["restoreRevision"]);
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(20));
+        var token = timeout.Token;
+        var receiver = ScopedService.GetRequiredService<ITopicEventReceiver>();
+        var topic = "OnDataChange:" + _tenant;
+        await using var subscription = await receiver.SubscribeAsync<ClientNotifyEnvelope>(topic, token);
+        await using var events = subscription.ReadEventsAsync().GetAsyncEnumerator(token);
         await Edit(before, "first");
         var first = await Read("first");
         await Edit(first, "second");
@@ -63,6 +71,13 @@ public class SettingsManagementTests(TestApplicationFactory factory) : TestsBase
             new { tenant = _tenant, name = Definition.Name, revision = second["restoreRevision"]!.GetValue<string>() });
         Assert.True(restored["data"]!["restoreTenantSettingInheritance"]!.GetValue<bool>());
         Assert.Null((await Read("global"))["restoreRevision"]);
+
+        var end = new DataChangeClientNotify(DataChangeType.FromValue("EndOfChanges"));
+        await ScopedService.GetRequiredService<ITopicEventSender>().SendAsync(topic, ClientNotifyEnvelope.From(end), token);
+        var changes = new List<string>();
+        while (await events.MoveNextAsync() && events.Current.EventId != end.EventId)
+            changes.Add(events.Current.Value);
+        Assert.Equal(["Setting", "Setting", "Setting"], changes);
 
         async Task<JsonNode> Read(string expected)
         {

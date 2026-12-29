@@ -85,6 +85,51 @@ const { EditPageLayoutComponent } = load("../layout/edit-page-layout.component.t
   output: () => ({ emit() {} }), afterRenderEffect() {},
 });
 
+it("tracks wrapped actions by border-box height until the layout is destroyed", () => {
+  const node = { offsetHeight: 47 };
+  const sizes = [];
+  let update;
+  class ResizeObserver {
+    constructor(callback) { update = callback; }
+    observe(target, options) {
+      assert.equal(target, node);
+      assert.equal(options.box, "border-box");
+    }
+    disconnect() { update = undefined; }
+  }
+  const { observeBlockSize } = load("../layout/observe-block-size.ts", {}, { ResizeObserver });
+  const stop = observeBlockSize(node, n => sizes.push(n));
+  update([{ borderBoxSize: [{ blockSize: 68.5 }] }]);
+  update([{}]);
+  assert.deepEqual(sizes, [68.5, 47]);
+  stop();
+  assert.equal(update, undefined);
+});
+
+for (const kind of ["edit", "detail"]) {
+  it("reserves space for the " + kind + " layout when the host has no ResizeObserver", () => {
+    const style = {
+      setProperty(key, value) { this[key] = value; },
+      removeProperty(key) { delete this[key]; },
+    };
+    const viewChild = () => () => ({ nativeElement: { offsetHeight: 63 } });
+    viewChild.required = viewChild;
+    const lifetime = { onDestroy(cleanup) { this.cleanup = cleanup; } };
+    const bindings = {
+      ...load("../layout/observe-block-size.ts"),
+      Component: () => type => type, GeexPageLayout: class {}, ViewEncapsulation,
+      ElementRef: { nativeElement: { style } }, DestroyRef: lifetime, inject: token => token,
+      signal, computed, viewChild, input: Object.assign(signal, { required: () => signal(undefined) }),
+      output: () => ({}), afterRenderEffect: run => run(fn => lifetime.onDestroy(fn)), afterNextRender: run => run(),
+    };
+    const components = load("../layout/" + kind + "-page-layout.component.ts", bindings);
+    const Layout = components.EditPageLayoutComponent ?? components.DetailPageLayoutComponent;
+    new Layout();
+    assert.equal(style[kind === "edit" ? "paddingBlockEnd" : "--geex-header-height"], "63px");
+    lifetime.cleanup();
+  });
+}
+
 function page(kind, invalidation, dictionary = geexI18nPacks["zh-cn"], RoutedComponent = class {}) {
   const { confirmDiscard } = load("./form-modal.ts", { escape, firstValueFrom });
   const { injectGeexCanLeave } = load("../router/geex-tab.service.ts", {
@@ -106,6 +151,7 @@ function page(kind, invalidation, dictionary = geexI18nPacks["zh-cn"], RoutedCom
   const Page = exports.RoutedListComponent ?? exports.RoutedEditComponent;
   const instance = new Page();
   instance.loading ??= signal(false);
+  instance.routeLoadFailed ??= signal(false);
   instance.I18N = dictionary;
   instance.msgSrv = { warning() {}, error: message => assert.fail(message) };
   if (kind === "edit") {
@@ -707,6 +753,43 @@ async function routedList() {
   await list.handleRouteReload();
   return { list, loaded: () => pending };
 }
+
+it("runs the list failure hook once per failed route load", async () => {
+  const { list } = await routedList();
+  const failure = new Error("offline");
+  list.loadPage = async () => { throw failure; };
+  list.routeErrors = { handleError: error => assert.equal(error, failure) };
+  const cleanup = list.onRouteLoadFailed.bind(list);
+  let calls = 0;
+  list.onRouteLoadFailed = () => { calls++; cleanup(); };
+  await list.handleRouteReload();
+  assert.equal(calls, 1);
+  assert.equal(list.data().length, 0);
+});
+
+it("discards reviewed rows when the next route cannot be decoded, then recovers", async () => {
+  const { list } = await routedList();
+  const errors = [];
+  list.routeErrors = { handleError: error => errors.push(error) };
+  const reviewed = { ...list.data()[0], revision: "rev" };
+  list.onAllChecked(true);
+  assert.ok(list.selectedData().length);
+  list.router.url = "/identity/user?name=B&sort=%28";
+  await list.handleRouteReload();
+  assert.equal(errors.length, 1);
+  assert.equal(list.routeLoadFailed(), true);
+  assert.equal(list.total(), 0);
+  assert.equal(list.data().length, 0);
+  assert.equal(list.selectedData().length, 0);
+  await list.checkDataChange();
+  assert.equal(list.data().length, 0);
+  assert.equal(await list.reviewedOperation([reviewed], () => assert.fail()), false);
+  list.router.url = "/identity/user?name=B";
+  await list.handleRouteReload();
+  assert.equal(list.routeLoadFailed(), false);
+  assert.equal(list.data()[0].id, "B0");
+  assert.equal(list.selectedData().length, 0);
+});
 
 it("breaks ties on offset pages without changing the visible sort or its priority", async () => {
   const { list } = await routedList();
@@ -1801,7 +1884,7 @@ it("lets the host theme style the list's info alert in both selection states", (
   }
 });
 
-function createListLayout(loadXlsx = async () => {}) {
+function createListLayout(loadXlsx = async () => {}, browser = { ResizeObserver: class { observe() {} disconnect() {} } }) {
   const { listSheet } = load("../layout/list-export.ts", { deepGet: (row, key) => row[key] });
   const input = value => signal(value);
   input.required = () => signal(undefined);
@@ -1813,7 +1896,7 @@ function createListLayout(loadXlsx = async () => {}) {
     contentChild: () => signal(undefined), viewChild: () => signal(undefined),
     computed, input, output: () => ({ emit() {} }), inject: () => labels, signal,
     afterRenderEffect(fn) { effects.push(fn); },
-  }, { ResizeObserver: class { observe() {} disconnect() {} } });
+  }, browser);
   const layout = new ListPageLayoutComponent();
   const pending = new Set();
   for (const fn of effects) createWatch(fn, watch => pending.add(watch), true).notify();
@@ -1954,6 +2037,26 @@ it("keeps columns stable when ST receives new rows and does not inspect raw fiel
   assert.equal(layout.tableColumns(), columns);
 });
 
+it("does not rebind ST column definitions when measured widths or sticky offsets change", () => {
+  const { layout, draw } = renderedList();
+  layout.columns.set([
+    { index: "id", fixed: "left", format: () => assert.fail("only ST formats data") },
+    { index: "name", fixed: "left" },
+    { buttons: [{ text: "View", iif: () => assert.fail("only ST resolves actions") }], fixed: "right" },
+    { index: "status", fixed: "right", width: "72px" },
+  ]);
+  const definitions = layout.tableColumns();
+  draw([16, 45, 30, 42, 53], [[16, 130, 105, 80, 70]]);
+  assert.equal(layout.tableColumns(), definitions);
+  assert.deepEqual([...layout.tableWidths()], ["32px", "146px", "121px", "96px", "72px"]);
+  assert.equal(layout.builtIn()._columns[2]._left, true);
+  assert.equal(layout.builtIn()._columns[3]._right, true);
+  draw([16, 45, 30, 42, 53], [[16, 79, 50, 116, 70]]);
+  assert.equal(layout.tableColumns(), definitions);
+  assert.equal(layout.tableScroll().x, "397px");
+  assert.equal(definitions[1].width, 224);
+});
+
 it("sizes unspecified columns from current page content and visible actions", () => {
   const { layout, draw } = renderedList();
   layout.columns.set([
@@ -1965,21 +2068,20 @@ it("sizes unspecified columns from current page content and visible actions", ()
     ] },
   ]);
   layout.data.set([{ name: "admin", note: "short", canDelete: false }]);
-  draw([16, 36, 38, 48], [[16, 45, 42, 60]]);
-  const compact = layout.tableColumns();
+  const compact = draw([16, 36, 38, 48], [[16, 45, 42, 60]]);
   layout.data.set([{ name: "a much longer role name for width", note: "x".repeat(80), canDelete: true }]);
-  draw([16, 36, 38, 48], [[16, 216, 550, 145]]);
-  const expanded = layout.tableColumns();
+  const expanded = draw([16, 36, 38, 48], [[16, 216, 550, 145]]);
   layout.columns.set([{ title: "Name", index: "name", width: 240 }]);
-  assert.ok(compact[1].width < 180);
-  assert.ok(expanded[3].width > compact[3].width);
-  assert.ok(expanded[2].width > compact[2].width);
-  assert.equal(expanded[2].width, 280);
+  assert.ok(compact[1] < 180);
+  assert.ok(expanded[3] > compact[3]);
+  assert.ok(expanded[2] > compact[2]);
+  assert.equal(expanded[2], 280);
+  assert.deepEqual([...layout.tableWidths()], []);
   assert.equal(layout.tableColumns()[1].width, 240);
 });
 
-function renderedList() {
-  const { layout, labels, render } = createListLayout();
+function renderedList(browser) {
+  const { layout, labels, render } = createListLayout(undefined, browser);
   const draw = (headers, rows, visible = headers.map((_, i) => i)) => {
     const columns = layout.tableColumns();
     layout.builtIn.set({ _columns: visible.map(i => ({ ...columns[i] })) });
@@ -1998,10 +2100,16 @@ function renderedList() {
     labels.nativeElement = { ownerDocument: { documentElement: {} }, querySelector: () => table };
     render();
     assert.equal(classes.size, 0);
-    return Array.from(layout.tableColumns(), column => column.width);
+    return Array.from(layout.tableWidths(), parseFloat);
   };
   return { layout, draw, render };
 }
+
+it("measures rendered cells even when the host has no ResizeObserver", () => {
+  const { layout, draw } = renderedList({});
+  layout.columns.set([{ title: "Name", index: "name" }]);
+  assert.deepEqual(draw([16, 40], [[16, 78]]), [32, 94]);
+});
 
 it("remeasures a front-paginated ST on loaded without scheduling another measurement for its own result", () => {
   const { layout, draw, render } = renderedList();
@@ -2014,13 +2122,13 @@ it("remeasures a front-paginated ST on loaded without scheduling another measure
   layout.builtIn().list = layout.data().slice(1);
   layout.onChange({ type: "loaded", pi: 2 });
   render();
-  const updated = layout.tableColumns();
-  assert.deepEqual(Array.from(updated, c => c.width), [32, 154, 188]);
+  const updated = layout.tableWidths();
+  assert.deepEqual(Array.from(updated, parseFloat), [32, 154, 188]);
   assert.equal(layout.tableScroll().x, "374px");
   assert.equal(render(), 0);
   layout.onChange({ type: "loaded", pi: 2 });
   render();
-  assert.equal(layout.tableColumns(), updated);
+  assert.equal(layout.tableWidths(), updated);
 });
 
 it("leaves hidden column callbacks to ST and measures only the columns it renders", () => {
@@ -2033,8 +2141,7 @@ it("leaves hidden column callbacks to ST and measures only the columns it render
   ]);
   layout.data.set([{ name: "A" }]);
   const widths = draw([16, 50, 36], [[16, 135, 90]], [0, 2, 4]);
-  assert.equal(widths[2], 151);
-  assert.equal(widths[4], 106);
+  assert.deepEqual(widths, [32, 151, 106]);
   assert.equal(layout.tableScroll().x, "289px");
 });
 

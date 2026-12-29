@@ -221,7 +221,7 @@ public partial class Payment : Entity<Payment>, ITenantFilteredEntity, IPayment,
         }
     }
 
-    internal void ReserveRefund(decimal amount)
+    internal void RequireRefundAmount(decimal amount)
     {
         if (Status != PaymentStatusEnum.Succeeded)
             throw new BusinessException(GeexExceptionType.ValidationFailed, message: "仅已成功支付的订单可退款.");
@@ -229,6 +229,11 @@ public partial class Payment : Entity<Payment>, ITenantFilteredEntity, IPayment,
             throw new BusinessException(GeexExceptionType.ValidationFailed, message: "退款金额必须为正数且不能超过支付金额.");
         if (amount > RemainingRefundableAmount)
             throw new BusinessException(GeexExceptionType.Conflict, message: "剩余可退金额不足, 请刷新后重新填写.");
+    }
+
+    internal void ReserveRefund(decimal amount)
+    {
+        RequireRefundAmount(amount);
         ReservedRefundAmount += amount;
     }
 

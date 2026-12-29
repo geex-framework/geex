@@ -45,9 +45,15 @@ public partial class Org : Entity<Org>, IOrg, ITenantImpactMember
     /// <summary>
     ///     所有父组织编码
     /// </summary>
-    public List<string> AllParentOrgCodes => ParentOrgCode.Split('.', StringSplitOptions.RemoveEmptyEntries).Aggregate(
-        new List<string>(), (list, next) => list.Append(
-            list.LastOrDefault().IsNullOrEmpty() ? next : string.Join('.', list.LastOrDefault(), next)).ToList());
+    public List<string> AllParentOrgCodes => AncestorCodes(Code);
+
+    private static List<string> AncestorCodes(string code)
+    {
+        var path = new List<string>();
+        for (var i = code.IndexOf('.'); i >= 0; i = code.IndexOf('.', i + 1))
+            path.Add(code[..i]);
+        return path;
+    }
 
     /// <summary>
     ///     所有父组织
@@ -159,7 +165,7 @@ public partial class Org : Entity<Org>, IOrg, ITenantImpactMember
         if (organizations.Any(x => x.Code == code))
             throw new BusinessException(GeexExceptionType.ValidationFailed, message: $"组织编码 {code} 已存在.");
         var parent = code.LastIndexOf('.');
-        if (parent >= 0) RequireUnambiguousParent(organizations, code[..parent], required: false)?.MarkRevisionChanged();
+        if (parent >= 0) NearestAncestor(organizations, code)?.MarkRevisionChanged();
         var org = work.Attach(new Org(code, name, type ?? OrgTypeEnum.Default) { TenantCode = tenantCode });
         if (parent >= 0)
         {
@@ -176,9 +182,24 @@ public partial class Org : Entity<Org>, IOrg, ITenantImpactMember
             throw new BusinessException(GeexExceptionType.ValidationFailed, message: "组织编码和各级编码不能为空.");
     }
 
-    internal static Org? RequireUnambiguousParent(IQueryable<Org> organizations, string code, bool required)
+    // 子树按编码前缀删除/改码, 中间层缺失时也要和最近的现存祖先竞争版本.
+    private static Org? NearestAncestor(IQueryable<Org> organizations, string code)
     {
-        var matches = organizations.Where(x => x.Code == code).Take(2).ToList();
+        var path = AncestorCodes(code);
+        var ancestors = organizations.Where(x => path.Contains(x.Code)).ToList().ToLookup(x => x.Code);
+        for (var i = path.Count - 1; i >= 0; --i)
+        {
+            if (!ancestors.Contains(path[i])) continue;
+            return UniqueParent(ancestors[path[i]].ToList(), path[i], true);
+        }
+        return null;
+    }
+
+    internal static Org? RequireUnambiguousParent(IQueryable<Org> organizations, string code, bool required)
+        => UniqueParent(organizations.Where(x => x.Code == code).Take(2).ToList(), code, required);
+
+    private static Org? UniqueParent(List<Org> matches, string code, bool required)
+    {
         if (matches.Count > 1 || required && matches.Count == 0)
             throw new BusinessException(GeexExceptionType.ValidationFailed, message: $"父组织 {code} 不存在或编码重复.");
         return matches.SingleOrDefault();
@@ -228,8 +249,11 @@ public partial class Org : Entity<Org>, IOrg, ITenantImpactMember
         var original = Code;
         var organizations = Uow.Query<Org>().InTenant(TenantCode);
         var parent = newOrgCode.LastIndexOf('.');
-        var targetParent = parent >= 0 && (selectedParent != null || original != newOrgCode)
-            ? RequireUnambiguousParent(organizations, newOrgCode[..parent], required: false) : null;
+        Org? targetParent = null;
+        if (parent >= 0 && selectedParent != null)
+            targetParent = RequireUnambiguousParent(organizations, newOrgCode[..parent], required: false);
+        else if (parent >= 0 && original != newOrgCode)
+            targetParent = NearestAncestor(organizations, newOrgCode);
         if (selectedParent != null && targetParent?.Id != selectedParent.Id)
             throw new WriteConflictException(WriteConflictReason.SelectionChanged, "父组织已变化, 请重新选择.", "newParent");
         if (original == newOrgCode) return;

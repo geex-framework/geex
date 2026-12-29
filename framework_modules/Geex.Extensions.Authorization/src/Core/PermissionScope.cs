@@ -21,11 +21,13 @@ public sealed class PermissionScope
 
     public static PermissionScope ForTenant(IUnitOfWork work, string? code) => new(work, code);
 
+    internal string? UserTenant { get; private init; }
+
     internal static PermissionScope ForSubject(IUnitOfWork work, string subject)
     {
         if (DB.InterfaceCache.ContainsKey(typeof(IAuthUser)) &&
             work.Query<IAuthUser>().Where(x => x.Id == subject).Select(x => new { x.TenantCode }).FirstOrDefault() is { } user)
-            return new(work, user.TenantCode);
+            return new(work, user.TenantCode) { UserTenant = user.TenantCode ?? "" };
         var role = DB.InterfaceCache.ContainsKey(typeof(IAuthRole))
             ? work.Query<IAuthRole>().Where(x => x.Id == subject).Select(x => new { x.TenantCode }).FirstOrDefault() : null;
         return new(work, role?.TenantCode);
@@ -44,10 +46,7 @@ public sealed class PermissionScope
 
     internal bool Allows(string key) => _keys == null || _keys.Contains(key);
 
-    internal bool Allows(string mod, string obj, string field) =>
-        _keys == null || (mod == "*"
-            ? AppPermission.DynamicValues.Any(p => p.Obj == obj && p.Field == field && _keys.Contains(p.Value))
-            : _keys.Contains($"{mod}_{obj}_{field}"));
+    internal IEnumerable<AppPermission> Catalog => AppPermission.DynamicValues.Where(p => Allows(p.Value));
 
     internal void TrackWrite()
     {

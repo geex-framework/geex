@@ -1,4 +1,5 @@
 import { GEEX_I18N } from "../delon/tokens";
+import { withTenantQuery } from "./tenant-query";
 import {
   HttpContext,
   HttpErrorResponse,
@@ -197,7 +198,7 @@ export class GeexHttpInterceptor implements HttpInterceptor {
     if (this.shouldAttachTenant()) {
       try {
         const tenantCode = geex.multiTenant.selection?.().code ?? geex.multiTenant.current()?.code;
-        if (tenantCode && !headers?.has("__tenant")) {
+        if (tenantCode != null && !headers?.has("__tenant")) {
           reqHeader["__tenant"] = tenantCode;
         }
       } catch {
@@ -261,7 +262,11 @@ export class GeexHttpInterceptor implements HttpInterceptor {
       url = this.apiBaseUrl + url;
     }
 
-    const newReq = req.clone({ url, setHeaders: this.buildCommonHeaders(req.headers) });
+    const setHeaders = this.buildCommonHeaders(req.headers);
+    // Proxies can omit an empty host header. An explicit query still wins over the shared cookie.
+    const tenant = setHeaders["__tenant"] ?? req.headers.get("__tenant");
+    if (tenant === "" && !req.params.has("__tenant")) url = withTenantQuery(url, tenant);
+    const newReq = req.clone({ url, setHeaders });
     return next.handle(newReq).pipe(
       mergeMap(ev => {
         if (ev instanceof HttpResponseBase) {

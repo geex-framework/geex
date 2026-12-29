@@ -12,21 +12,18 @@ namespace Geex.Extensions.Authorization.Core.Casbin;
 
 internal sealed class CasbinPolicyCache(IServiceScopeFactory scopes)
 {
-    private sealed record RoleState(string Revision, bool Enabled);
+    private sealed record RoleState(string Revision, bool Enabled, string? TenantCode);
 
     private sealed record Snapshot(Enforcer Engine, IReadOnlyDictionary<string, RoleState> Roles,
-        IReadOnlyDictionary<string, string> TenantVersions, ILookup<string, DirectGrant> Grants)
-    {
-        public bool RoleEnabled(string id) => Roles.GetValueOrDefault(id)?.Enabled != false;
-    }
+        IReadOnlyDictionary<string, string> TenantVersions, ILookup<string, DirectGrant> Grants);
 
-    private sealed record SubjectPolicy(string Subject, HashSet<DirectGrant> Grants, HashSet<string> Ids,
-        IReadOnlyDictionary<string, RoleState> Roles)
+    private sealed record SubjectPolicy(string Subject, HashSet<DirectGrant> Grants, Dictionary<string, RoleState> Roles)
     {
+        public IEnumerable<string> Subjects => Roles.Keys.Prepend(Subject);
+
         public bool Matches(Snapshot snapshot) =>
             Grants.SetEquals(snapshot.Grants[Subject]) &&
-            Ids.SetEquals(snapshot.Engine.GetRolesForUser(Subject)) &&
-            Ids.All(id => Roles.GetValueOrDefault(id) == snapshot.Roles.GetValueOrDefault(id));
+            Roles.All(pair => pair.Value == snapshot.Roles.GetValueOrDefault(pair.Key));
     }
 
     private readonly Lock _gate = new();
@@ -44,15 +41,11 @@ r = sub, mod, obj, fields
 [policy_definition]
 p = sub, mod, obj, fields
 
-[role_definition]
-g = _, _
-g2 = _, _
-
 [policy_effect]
 e = some(where (p.eft == allow))
 
 [matchers]
-m = (r.sub == p.sub || (g(r.sub, p.sub) && roleEnabled(p.sub))) && r.obj == p.obj && (p.fields == ""*"" || r.fields == p.fields)
+m = r.sub == p.sub && r.mod == p.mod && r.obj == p.obj && (p.fields == ""*"" || r.fields == p.fields)
 ";
 
     private Snapshot Load()
@@ -69,12 +62,9 @@ m = (r.sub == p.sub || (g(r.sub, p.sub) && roleEnabled(p.sub))) && r.obj == p.ob
         var model = Model.CreateDefaultFromText(ModelText);
         var grants = CasbinMongoAdapter.LoadPolicy(model);
         var engine = new Enforcer(model);
-        engine.BuildRoleLinks();
         engine.EnableAutoSave(false);
         engine.EnableCache(true);
-        var snapshot = new Snapshot(engine, roles, versions, grants);
-        engine.AddFunction("roleEnabled", new Func<string, bool>(snapshot.RoleEnabled));
-        return snapshot;
+        return new Snapshot(engine, roles, versions, grants);
     }
 
     private static Dictionary<string, RoleState> ReadRoles(IUnitOfWork work, string[]? ids = null)
@@ -83,37 +73,17 @@ m = (r.sub == p.sub || (g(r.sub, p.sub) && roleEnabled(p.sub))) && r.obj == p.ob
         var roles = work.Query<IAuthRole>();
         if (ids != null) roles = roles.Where(role => ids.Contains(role.Id));
         // Older role documents omit IsEnabled and have the domain default of true.
-        return roles.Select(role => new { role.Id, role.Revision, Enabled = (bool?)role.IsEnabled })
-            .ToDictionary(role => role.Id, role => new RoleState(role.Revision, role.Enabled ?? true));
+        return roles.Select(role => new { role.Id, role.Revision, role.TenantCode, Enabled = (bool?)role.IsEnabled })
+            .ToDictionary(role => role.Id, role => new RoleState(role.Revision, role.Enabled ?? true, role.TenantCode));
     }
 
-    // Hide intermediate membership changes. If refresh fails, the next read retries a full load.
-    public void Reload(IReadOnlyCollection<string>? users = null)
+    public void Reload()
     {
         lock (_gate)
         {
-            var previous = _policy;
             _policy = null;
-            if (users == null || previous == null)
-            {
-                _policy = Load();
-                return;
-            }
-
-            var memberships = CasbinMongoAdapter.LoadMemberships(users);
-            foreach (var user in users)
-            {
-                previous.Engine.DeleteRolesForUser(user);
-                foreach (var role in memberships[user]) previous.Engine.AddRoleForUser(user, role);
-            }
-            _policy = previous;
+            _policy = Load();
         }
-    }
-
-    private static SubjectPolicy ReadSubject(IUnitOfWork work, string subject)
-    {
-        var (ids, grants) = CasbinMongoAdapter.LoadSubject(subject);
-        return new SubjectPolicy(subject, grants, ids, ReadRoles(work, ids.ToArray()));
     }
 
     private (PermissionScope Scope, SubjectPolicy Subject) ReadScope(string subject)
@@ -121,7 +91,15 @@ m = (r.sub == p.sub || (g(r.sub, p.sub) && roleEnabled(p.sub))) && r.obj == p.ob
         using var scope = scopes.CreateScope();
         var work = scope.ServiceProvider.GetRequiredService<IUnitOfWork>();
         using var filters = work.DbContext.DisableAllDataFilters();
-        return (PermissionScope.ForSubject(work, subject), ReadSubject(work, subject));
+        var permissions = PermissionScope.ForSubject(work, subject);
+        var (ids, grants) = CasbinMongoAdapter.LoadSubject(subject);
+        // Only one hop from a real user is meaningful. Malformed legacy links must not
+        // turn another user's grants or a role from a different tenant into claims.
+        var roles = permissions.UserTenant is { } tenant
+            ? ReadRoles(work, ids.ToArray()).Where(pair =>
+                pair.Value.Enabled && (pair.Value.TenantCode ?? "") == tenant).ToDictionary()
+            : new Dictionary<string, RoleState>();
+        return (permissions, new SubjectPolicy(subject, grants, roles));
     }
 
     private Snapshot Current(SubjectPolicy subject, ITenant? tenant = null)
@@ -138,32 +116,25 @@ m = (r.sub == p.sub || (g(r.sub, p.sub) && roleEnabled(p.sub))) && r.obj == p.ob
         if (subject == GeexConstants.SuperAdminId) return true;
         var (scope, committed) = ReadScope(subject);
         lock (_gate)
-            return scope.Allows(mod, obj, field) && Current(committed, scope.Tenant).Engine.Enforce(subject, mod, obj, field);
+        {
+            var policy = Current(committed, scope.Tenant);
+            bool Granted(string module) => committed.Subjects.Any(id => policy.Engine.Enforce(id, module, obj, field));
+            // Schema-inferred requirements name the operation only. Resolve them against
+            // the allowed catalog before matching a concrete module's grant.
+            return mod == "*"
+                ? scope.Catalog.Any(p => p.Obj == obj && p.Field == field && Granted(p.Mod))
+                : scope.Allows($"{mod}_{obj}_{field}") && Granted(mod);
+        }
     }
 
     public IReadOnlyDictionary<string, string[]> GetPermissionSources(string subject)
     {
         var (scope, committed) = ReadScope(subject);
-        List<List<string>> rules;
-        lock (_gate)
-        {
-            var policy = Current(committed, scope.Tenant);
-            rules = policy.Engine.GetImplicitPermissionsForUser(subject)
-                .Where(rule => rule[0] == subject || policy.RoleEnabled(rule[0])).ToList();
-        }
-        return PermissionSubject.Sources(rules.Select(rule => (rule[0], rule[2], rule[3])), scope);
+        Snapshot policy;
+        lock (_gate) policy = Current(committed, scope.Tenant);
+        return PermissionSubject.Sources(
+            committed.Subjects.SelectMany(id => policy.Grants[id].Select(grant => (id, grant))), scope.Catalog);
     }
 
-    public List<string> GetEnabledRolesForUser(string user)
-    {
-        using var scope = scopes.CreateScope();
-        var work = scope.ServiceProvider.GetRequiredService<IUnitOfWork>();
-        using var filters = work.DbContext.DisableAllDataFilters();
-        var committed = ReadSubject(work, user);
-        lock (_gate)
-        {
-            var policy = Current(committed);
-            return policy.Engine.GetRolesForUser(user).Where(policy.RoleEnabled).ToList();
-        }
-    }
+    public List<string> GetEnabledRolesForUser(string user) => ReadScope(user).Subject.Roles.Keys.ToList();
 }

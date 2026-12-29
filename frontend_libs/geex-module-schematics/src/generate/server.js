@@ -26,6 +26,7 @@ exports.serverFiles = ({ namespace: ns, module, entity: E, alias, operation, fie
   const result = {};
   // A namespace-scoped alias takes precedence over parent namespaces and implicit System imports.
   const entityBinding = `using ${E} = global::${ns}.Entities.${E};`;
+  const permission = `global::${ns}.${module}Permission`;
   for (const [kind, properties] of Object.entries(requests)) {
     result[`Abstractions/Requests/${kind}${E}.Request.cs`] = `${kind === "Edit" ? "using HotChocolate;\n\n" : ""}namespace ${ns}.Requests;
 
@@ -142,9 +143,9 @@ public class ${E}Query(global::Geex.IUnitOfWork uow) : QueryExtension<${E}Query>
 {
     protected override void Configure(IObjectTypeDescriptor<${E}Query> descriptor)
     {
-        descriptor.Field(x => x.${E}(default!)).Authorize(${module}Permission.Query)
+        descriptor.Field(x => x.${E}(default!)).Authorize(${permission}.Query)
             .UseOffsetPaging<ObjectType<${E}>>();
-        descriptor.Field(x => x.${E}ById(default!)).Authorize(${module}Permission.Query);
+        descriptor.Field(x => x.${E}ById(default!)).Authorize(${permission}.Query);
         base.Configure(descriptor);
     }
 
@@ -165,8 +166,8 @@ public class ${E}Mutation(global::Geex.IUnitOfWork uow) : MutationExtension<${E}
 {
     protected override void Configure(IObjectTypeDescriptor<${E}Mutation> descriptor)
     {
-        descriptor.Field(x => x.Create${E}(default!)).Authorize(${module}Permission.Create);
-        descriptor.Field(x => x.Edit${E}(default!)).Authorize(${module}Permission.Edit);
+        descriptor.Field(x => x.Create${E}(default!)).Authorize(${permission}.Create);
+        descriptor.Field(x => x.Edit${E}(default!)).Authorize(${permission}.Edit);
         base.Configure(descriptor);
     }
 
