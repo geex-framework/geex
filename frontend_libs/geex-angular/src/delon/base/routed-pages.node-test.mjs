@@ -201,9 +201,10 @@ it("uses a committed revision on the next edit only if the complete saved detail
   const editor = page("edit");
   const record = { id: "1", name: "Saved", revision: "seen" };
   editor.entity = record;
-  let reads = 0, conflicts = 0;
+  let reads = 0;
+  const conflicts = [];
   editor.msgSrv.error = text => assert.equal(text, editor.I18N.Geex.editLoadFailed);
-  const changed = async () => { conflicts++; };
+  const changed = async latest => { conflicts.push(latest); };
   let current;
   const read = async id => {
     assert.equal(id, "1");
@@ -220,7 +221,7 @@ it("uses a committed revision on the next edit only if the complete saved detail
   }
   current = { ...record, revision: "new", name: "Other" };
   assert.equal(await version(), undefined);
-  assert.equal(conflicts, 1);
+  assert.deepEqual(conflicts, [current]);
   current = { ...record, revision: "new" };
   assert.equal(await version(), "new");
   assert.equal(await version(), "new");

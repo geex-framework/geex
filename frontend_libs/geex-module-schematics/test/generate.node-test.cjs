@@ -569,6 +569,34 @@ test("a retained editor reads the committed revision only before its next edit",
   assert.equal(reads.length, 3);
 });
 
+test("a retained editor reviews the first changed detail once and reads again only on retry", async () => {
+  const { page, params, saved } = await productEditor();
+  await page.onRouted(params);
+  await saveRecord(page);
+  const form = page.entityForm;
+  form.controls.name.value = "Draft";
+  let reads = 0, writes = 0;
+  const reviewed = [];
+  page.apollo.query = () => ({ firstValuePromise: async () => {
+    reads++;
+    return { data: { productById: { ...saved, name: "Remote " + reads, revision: "r" + reads } } };
+  } });
+  page.mutation.run = async () => { writes++; };
+  page.mutation.reviewChanges = async rows => {
+    reviewed.push(rows.find(row => row.label === "Name").latest);
+    return reviewed.length === 1 ? "keep" : "refresh";
+  };
+  assert.equal(await saveRecord(page), false);
+  assert.equal(reads, 1);
+  assert.deepEqual(reviewed, ["Remote 1"]);
+  assert.equal(form.controls.name.value, "Draft");
+  assert.equal(await saveRecord(page), false);
+  assert.equal(reads, 2);
+  assert.deepEqual(reviewed, ["Remote 1", "Remote 2"]);
+  assert.equal(page.entity.revision, "r2");
+  assert.equal(writes, 0);
+});
+
 test("a failed or conflicting read keeps the created record and form values for retry", async () => {
   const { page, params, saved } = await productEditor();
   await page.onRouted(params);

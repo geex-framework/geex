@@ -188,7 +188,15 @@ await this.refresh();
 
 After `await mutation.run(...)`, check `mutation.conflicted` for an HTTP 409 or GraphQL `Conflict`. Use `isGeexConflict(error)` for a preview query that rejects stale selections. The shared adapter reads the GraphQL extensions from a direct error, an Angular HTTP response or the [Apollo ServerError response body](https://www.apollographql.com/docs/react/api/errors/ServerError). When the response lacks those extensions, pages receive a conflict without a field or reason.
 
-On a routed edit page, capture the saved detail with `this.rememberSaved(detail)` after the operation succeeds. The response can precede the transaction commit. When the user edits the same page again, check for a nonempty change and call `await this.revisionForEdit(item, readById, handleChange)`. An initial edit uses the reviewed revision. After a save, this method checks a fresh detail against the saved result before adopting the committed revision. An undefined result stops the write. Use `this.rejectEdit(item, readById, applyDetail)` for a changed detail or a rejected version. Repeat submissions of the same draft call `this.editConflict.retry(form)` until a confirmed read succeeds. Keep the original draft through failed reads.
+On a routed edit page, capture the saved detail with `this.rememberSaved(detail)` after the operation succeeds. The response can precede the transaction commit. Call `revisionForEdit` only for a nonempty edit. The first edit uses the reviewed revision. After a save, the method compares a fresh detail with the saved result before adopting its committed revision.
+
+```ts
+const revision = await this.revisionForEdit(item, readById,
+  latest => this.rejectEdit(item, readById, applyDetail, latest));
+if (revision === undefined) return false;
+```
+
+When the comparison detects a change, pass the supplied detail to the first review. If the server rejects the write, call `this.rejectEdit(item, readById, applyDetail)` to fetch a fresh detail. Repeat submissions of the same draft call `this.editConflict.retry(form)` until a confirmed read succeeds. Keep the original draft through failed reads.
 
 `RoutedEditComponent` tracks replacement of `entityForm` with an Angular signal. Use the inherited accessor and pass a newly built form to `this.bindForm(form)` when applying a fresh detail. A zoneless view then shows the new fields even when the title and route are unchanged. Remove any field declaration in the derived class that shadows `entityForm`.
 

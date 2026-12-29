@@ -1829,9 +1829,11 @@ for (const host of ["TEMPLATE", "PLATFORM"]) {
       page.I18N = { [label]: { edit: {}, list: {} }, Geex: { editDraft: {}, http: { status: {} } } };
       page.msgSrv = { info() {}, error() {}, success() {} };
       let read = { id: "1", revision: "seen", name: "Order", amount: 10, priority: 0, canEdit: true };
+      let reads = 0;
       const writes = [];
       let accept = false;
       page.apollo = { query: options => ({ firstValuePromise: async () => {
+        reads++;
         assert.equal(options.fetchPolicy, "no-cache");
         assert.equal(options.errorPolicy, "none");
         assert.equal(options.variables.id, "1");
@@ -1869,6 +1871,13 @@ for (const host of ["TEMPLATE", "PLATFORM"]) {
       changeField(page.entityForm.controls.name, "Next");
       assert.equal(await page.save(page.entityForm), true);
       assert.equal(writes[2].revision, "committed");
+      const before = reads;
+      read = { ...read, name: "Changed elsewhere", revision: "third" };
+      changeField(page.entityForm.controls.name, "Local change");
+      assert.equal(await page.save(page.entityForm), false);
+      assert.equal(reads - before, 1);
+      assert.equal(writes.length, 3);
+      assert.equal(page.entityForm.value.name, "Changed elsewhere");
     });
   }
   test(host + " keeps the code editor model textual while Delon validates a reset", () => {
@@ -3377,6 +3386,45 @@ function checkAdminPages(root, platform = false) {
     } };
     return { page, calls, accept: () => { allowGrant = true; } };
   };
+
+  for (const trigger of ["notification", "save"]) {
+    test(prefix + " uses one role detail and one grant list for conflict review on " + trigger, async () => {
+      const role = { id: "r", name: "Operators", permissions: ["Read"] };
+      const { page, calls } = await roleEditor(role);
+      if (trigger === "save") {
+        changeField(page.entityForm.controls.name, "Saved");
+        await submitEditor(page);
+      }
+      const form = page.entityForm;
+      changeField(form.controls.name, "Draft");
+      let details = 0, grants = 0, reviews = 0;
+      page.I18N.Common = { list: { name: "Name" } };
+      page.apollo.query = ({ variables }) => {
+        if (variables.roleId) {
+          grants++;
+          return { data: { roleAssignablePermissions: ["Read", "Edit"] } };
+        }
+        details++;
+        return { firstValuePromise: async () => ({
+          data: { roles: { items: [{ ...role, name: "Peer", revision: "r" + details }] } },
+        }) };
+      };
+      page.mutation.pending = () => false;
+      page.mutation.reviewChanges = async ([row]) => {
+        assert.equal(row.latest, "Peer");
+        return ++reviews === 1 ? "keep" : "refresh";
+      };
+      if (trigger === "save") await page.save(form);
+      else await page.checkDataChange();
+      assert.deepEqual([details, grants, reviews], [1, 1, 1]);
+      assert.equal(form.controls.name.value, "Draft");
+      await page.save(form);
+      assert.deepEqual([details, grants, reviews], [2, 2, 2]);
+      assert.equal(page.entity.revision, "r2");
+      assert.deepEqual([...page.availablePermissions()], ["Read", "Edit"]);
+      assert.equal(calls.length, trigger === "save" ? 1 : 0);
+    });
+  }
 
   for (const reverted of [false, true]) {
     test(prefix + " keeps the role editor open for " + (reverted ? "reverted" : "untouched") + " changes", async () => {

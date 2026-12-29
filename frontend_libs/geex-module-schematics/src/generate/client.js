@@ -270,8 +270,8 @@ ${section("controls", fields.map(f => {
     throw new Error("Missing committed record");
   }
 
-  private refreshConflict(item: ${E}Detail) {
-    return this.rejectEdit(item, id => this.readCommitted(id), latest => this.showRecord(latest));
+  private refreshConflict(item: ${E}Detail, initial?: ${E}Detail) {
+    return this.rejectEdit(item, id => this.readCommitted(id), this.editReview.apply, initial);
   }
 
   readonly save = async (form: GeexTypedFormGroup<FormValue>): Promise<boolean> => {
@@ -286,7 +286,8 @@ ${section("controls", fields.map(f => {
         this.msgSrv.info(this.I18N.Geex.editDraft.noChanges);
         return false;
       }
-      const revision = await this.revisionForEdit(item, key => this.readCommitted(key), () => this.refreshConflict(item));
+      const revision = await this.revisionForEdit(item, key => this.readCommitted(key),
+        (latest?: ${E}Detail) => this.refreshConflict(item, latest));
       if (revision === undefined || form !== this.entityForm || !this.canEditRecord) return false;
       const request: Edit${E}Request = { id, revision, ...changes };
       const result = await this.mutation.run(edit${E}, { request }, data => data.edit${E}?.id === id);

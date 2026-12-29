@@ -144,7 +144,7 @@ export abstract class RoutedEditComponent<
   protected async revisionForEdit(
     detail: Revisioned<TEntity>,
     read: (id: string) => Promise<Revisioned<TEntity> | null | undefined>,
-    changed: () => Promise<unknown>,
+    changed: (latest: Revisioned<TEntity>) => Promise<unknown>,
   ): Promise<string | undefined> {
     if (detail !== this.entity) return;
     if (detail !== this.awaitingCommit) return detail.revision;
@@ -161,7 +161,7 @@ export abstract class RoutedEditComponent<
       return;
     }
     if (!isEqual(current, { ...detail, revision: current.revision })) {
-      await changed();
+      await changed(current);
       return;
     }
     this.entity = current;

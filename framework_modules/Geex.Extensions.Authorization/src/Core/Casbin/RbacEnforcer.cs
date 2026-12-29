@@ -336,6 +336,7 @@ internal sealed class RbacEnforcer : IRbacEnforcer
                 rule => subjects.Contains(rule.V0) && (rule.PType == "g" || rule.PType == "p"))
             .ToListAsync(cancellationToken);
         var bySubject = stored.ToLookup(rule => (rule.PType, rule.V0));
+        var policyChanged = false;
         foreach (var key in _changed)
         {
             var additions = _pending[key].ToDictionary(RuleKey);
@@ -343,6 +344,7 @@ internal sealed class RbacEnforcer : IRbacEnforcer
             foreach (var rule in bySubject[key])
                 if (!additions.Remove(RuleKey(rule))) removals.Add(rule);
             if (additions.Count == 0 && removals.Count == 0) continue;
+            policyChanged = true;
 
             // 本地角色集合即使恢复原值, 此时的策略差异也可能来自另一笔已提交的成员变更.
             if (key.Type == "g")
@@ -375,7 +377,7 @@ internal sealed class RbacEnforcer : IRbacEnforcer
                 if (!_changed.Contains(key)) _pending.Remove(key);
             return Task.CompletedTask;
         });
-        NotifyAfterSave();
+        if (policyChanged) NotifyAfterSave();
     }
 
     private static (string, string, string, string, string) RuleKey(CasbinRule rule) =>

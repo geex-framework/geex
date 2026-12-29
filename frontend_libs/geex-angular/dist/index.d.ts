@@ -1184,7 +1184,7 @@ declare abstract class RoutedEditComponent<TParams extends GeexHint<{
     /** The mutation detail is materialized before commit. Only a later, non-empty edit needs a read. */
     protected rememberSaved(detail: Revisioned<TEntity>): void;
     protected rejectEdit(detail: Revisioned<TEntity>, read: (id: string) => Promise<Revisioned<TEntity> | null | undefined>, apply: (value: Revisioned<TEntity>) => void, initial?: Revisioned<TEntity> | null): Promise<false>;
-    protected revisionForEdit(detail: Revisioned<TEntity>, read: (id: string) => Promise<Revisioned<TEntity> | null | undefined>, changed: () => Promise<unknown>): Promise<string | undefined>;
+    protected revisionForEdit(detail: Revisioned<TEntity>, read: (id: string) => Promise<Revisioned<TEntity> | null | undefined>, changed: (latest: Revisioned<TEntity>) => Promise<unknown>): Promise<string | undefined>;
     get dirty(): boolean;
     get saving(): boolean;
     protected get unsavedConfirmTitle(): string | undefined;

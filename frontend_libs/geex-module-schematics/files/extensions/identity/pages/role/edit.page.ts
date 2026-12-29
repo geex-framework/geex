@@ -12,6 +12,7 @@ import { RoleGrantImpactComponent } from "./role-grant-impact.component";
 
 type PermissionPreview = RoleGrantImpact & { roleName: string; changed: boolean };
 type RoleFields = { name: string; code: string; permissions: string[] };
+type RoleData = { entity?: RoleDetail; available?: string[] };
 
 export type RoleEditComponentParams = {
   id: string;
@@ -50,9 +51,10 @@ export class RoleEditComponent extends RoutedEditComponent<RoleEditComponentPara
     return items[0];
   }
 
-  private async readRole(params: RoleEditComponentParams, editing = false) {
+  private async readRole(params: RoleEditComponentParams, editing = false, initial?: RoleData) {
     const id = editing ? this.entity?.id : params.id;
-    const entity = id ? await this.readDetail(id) : undefined;
+    if (initial?.entity?.id !== id) initial = undefined;
+    const entity = initial?.entity ?? (id ? await this.readDetail(id) : undefined);
     if (params !== this.params()) return;
     if (id && !entity) {
       if (editing) this.msgSrv.error(this.I18N.Geex.editLoadFailed);
@@ -63,7 +65,7 @@ export class RoleEditComponent extends RoutedEditComponent<RoleEditComponentPara
     const canGrant = this.can(AppPermission.authorization_mutation_authorize);
     if (canGrant) {
       try {
-        available = await this.readPermissions(params, id);
+        available = initial?.available ?? await this.readPermissions(params, id);
       } catch (error) {
         if (this.editConflict.has(this.entityForm)) throw error;
       }
@@ -72,7 +74,7 @@ export class RoleEditComponent extends RoutedEditComponent<RoleEditComponentPara
     return { entity, available, canGrant };
   }
 
-  private applyRole({ entity, available, canGrant }: { entity?: RoleDetail; available?: string[]; canGrant: boolean }) {
+  private applyRole({ entity, available, canGrant }: RoleData & { canGrant: boolean }) {
     this.preview.set(undefined);
     if (entity) this.title.set(entity.name);
     this.entity = entity;
@@ -150,16 +152,20 @@ export class RoleEditComponent extends RoutedEditComponent<RoleEditComponentPara
     if (!active() || this.saving || this.mutation.pending() || this.entity !== item || form !== this.entityForm ||
         params !== this.params() || latest?.entity?.revision === item.revision) return;
     if (latest?.entity && !form.dirty) this.applyRole(latest);
-    else await this.refreshConflict(form, true);
+    else await this.refreshConflict(form, true, latest);
   }
 
-  private async refreshConflict(form: GeexTypedFormGroup<RoleFields>, changed = this.mutation.conflicted): Promise<false> {
+  private async refreshConflict(form: GeexTypedFormGroup<RoleFields>, changed = this.mutation.conflicted, initial?: RoleData): Promise<false> {
     if (!changed) return false;
     const params = this.params();
     return this.editConflict.reject(form, {
       current: () => form === this.entityForm && params === this.params(),
       confirm: () => this.mutation.confirmRefresh(),
-      read: () => this.readRole(params, true),
+      read: () => {
+        const first = initial;
+        initial = undefined;
+        return this.readRole(params, true, first);
+      },
       review: state => {
         const edits = form.getChanges();
         const rename = edits.name !== undefined;
@@ -214,7 +220,8 @@ export class RoleEditComponent extends RoutedEditComponent<RoleEditComponentPara
       }
     } else if (roleChanged) {
       if (this.entity?.id !== id) return false;
-      const revision = await this.revisionForEdit(this.entity, key => this.readDetail(key), () => this.refreshConflict(form, true));
+      const revision = await this.revisionForEdit(this.entity, key => this.readDetail(key),
+        (entity?: RoleDetail) => this.refreshConflict(form, true, { entity }));
       if (revision === undefined || form !== this.entityForm) return false;
       const request: UpdateRoleRequest = { id, revision, name, ...grants, ...(permissionRevision ? { permissionRevision } : {}) };
       const updated = await this.mutation.run(updateRole, { request }, data =>

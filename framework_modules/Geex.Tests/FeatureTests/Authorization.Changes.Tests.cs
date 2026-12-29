@@ -440,8 +440,52 @@ public partial class AuthorizationChangesTests(TestApplicationFactory factory) :
         }
     }
 
+    [Theory]
+    [InlineData(false, 0)]
+    [InlineData(true, 1)]
+    public Task Policy_invalidation_requires_a_membership_change(bool remove, int expected) =>
+        AssertPolicyNotifications((work, role, user) =>
+        {
+            work.Query<IUser>().Single(x => x.Id == user).AssignRoles(remove ? [] : [role]);
+            return Task.CompletedTask;
+        }, expected);
+
+    [Theory]
+    [InlineData(false, 0)]
+    [InlineData(true, 1)]
+    public Task Policy_invalidation_requires_a_grant_change(bool add, int expected) =>
+        AssertPolicyNotifications(async (work, role, _) =>
+        {
+            await work.Request(new AuthorizeRequest
+            {
+                Target = role, AuthorizeTargetType = AuthorizeTargetType.Role,
+                PermissionRevision = work.GetEnforcer().ReadRoleGrants(role).Revision,
+                AllowedPermissions = add ? [QueryUsers] : []
+            });
+        }, expected);
+
     [Fact]
-    public async Task Policy_invalidation_is_published_once_after_the_outer_commit_and_never_on_rollback()
+    public Task Policy_invalidation_includes_role_availability_without_rule_changes() =>
+        AssertPolicyNotifications((work, roleId, _) =>
+        {
+            var role = work.Query<Role>().Single(x => x.Id == roleId);
+            role.UpdateRole(new UpdateRoleRequest { Id = roleId, Revision = role.Revision, IsEnabled = false });
+            return Task.CompletedTask;
+        }, 1);
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public Task Policy_invalidation_is_published_once_after_the_outer_commit_and_never_on_rollback(bool commit) =>
+        AssertPolicyNotifications(async (work, role, user) =>
+        {
+            var member = work.Query<IUser>().Single(x => x.Id == user);
+            member.AssignRoles([]);
+            await work.SaveChanges();
+            member.AssignRoles(role);
+        }, commit ? 1 : 0, commit);
+
+    private async Task AssertPolicyNotifications(Func<IUnitOfWork, string, string, Task> change, int expected, bool commit = true)
     {
         var (role, user, _) = await CreateMember();
         var subscriber = ScopedService.GetRequiredService<IRedisDatabase>().Database.Multiplexer.GetSubscriber();
@@ -451,21 +495,15 @@ public partial class AuthorizationChangesTests(TestApplicationFactory factory) :
         var messages = await subscriber.SubscribeAsync(channel);
         try
         {
-            foreach (var commit in new[] { false, true })
-            {
-                using var scope = RootService.CreateScope();
-                var work = scope.ServiceProvider.GetRequiredService<IUnitOfWork>();
-                _ = work.StartExplicitTransaction();
-                var member = work.Query<IUser>().Single(x => x.Id == user);
-                member.AssignRoles([]);
-                await work.SaveChanges();
-                member.AssignRoles(role);
-                await work.SaveChanges();
-                await ExpectMessages(0);
-                if (commit) await work.CommitExplicitTransaction();
-                else await work.DbContext.AbortTransactionAsync();
-                await ExpectMessages(commit ? 1 : 0);
-            }
+            using var scope = RootService.CreateScope();
+            var work = scope.ServiceProvider.GetRequiredService<IUnitOfWork>();
+            _ = work.StartExplicitTransaction();
+            await change(work, role, user);
+            await work.SaveChanges();
+            await ExpectMessages(0);
+            if (commit) await work.CommitExplicitTransaction();
+            else await work.DbContext.AbortTransactionAsync();
+            await ExpectMessages(expected);
         }
         finally
         {

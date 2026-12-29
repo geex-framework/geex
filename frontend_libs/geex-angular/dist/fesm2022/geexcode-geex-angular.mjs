@@ -4335,7 +4335,7 @@ class RoutedEditComponent extends RoutedComponent {
             return;
         }
         if (!isEqual(current, { ...detail, revision: current.revision })) {
-            await changed();
+            await changed(current);
             return;
         }
         this.entity = current;
