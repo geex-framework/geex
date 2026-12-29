@@ -147,7 +147,12 @@ export class InboxDetailPage implements OnInit {
     return !isEqual(valuesByKey(baseline), valuesByKey(draft));
   }
 
+  private get pendingFiles(): boolean {
+    return this.forms?.toArray().some(form => !!form.uploadIssue) ?? false;
+  }
+
   get dirty(): boolean {
+    if (this.pendingFiles) return true;
     if (this.pendingOpinion?.message || (this.nodeAction && (
       this.actionMessage || this.selectedUser || this.selectedUsers.length || this.targetNodeId
     ))) return true;
@@ -176,7 +181,7 @@ export class InboxDetailPage implements OnInit {
   async load(preserveDrafts = false, snapshot?: { flow: ApprovalFlowDetail | null }): Promise<void> {
     const id = this.route.snapshot.paramMap.get("id");
     if (!id) return;
-    if (preserveDrafts && this.refreshRequired()) {
+    if (preserveDrafts && (this.refreshRequired() || this.pendingFiles)) {
       if (!await this.mutation.confirmRefresh(this.I18N.Geex.mutation.draftChanged)) return;
       preserveDrafts = false;
     }

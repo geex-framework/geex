@@ -20,6 +20,8 @@
 
 Geex 11 移除了 `DbContext.PersistingTransaction`. 升级时移除该事件的订阅, 按业务目的迁移回调并重新编译调用方.
 
+如果项目重写了 Geex 11 候选版的 `DbContext.BeforeTrackedWritesAsync`, 升级时移除该重写. 在 `PreSaveChanges` 中准备业务变更, 在实体的 `Validate(cancellation)` 中校验最终状态.
+
 | 业务目的 | 推荐入口 |
 | --- | --- |
 | 校验最终状态 | 在实体的 `Validate(cancellation)` 中只读检查. 例如 [User](../../../Geex.Extensions.Identity/src/Core/Entities/User.cs) 仅在新建时复查同租户其他账号的手机号. |
@@ -38,7 +40,9 @@ Geex 11 移除了 `DbContext.PersistingTransaction`. 升级时移除该事件的
 
 保存时比较快照与本地实体的持久化字段. 如果数据库中的 `ModifiedOn` 更新, 框架比较数据库和本地各自改动的字段. 不同字段可合并. 同一字段有不同改动时抛出 `OptimisticConcurrencyException`, 其中的 `ConflictingFields` 包含字段名及其原值/本地值/数据库值.
 
-跟踪保存通过 `DbContext.Collection<T>()` 为每个根类型选择集合, 同一组的并发读取和写入使用该集合. 已加载的基类实体通过 `CastEntity<TChild>()` 转换后保留原始快照. 条件更新也校验原 BSON 类型, 在同一条更新中写入新类型和业务字段.
+在同一上下文中, LINQ 查询/`Find`/跟踪保存/按条件删除都通过 `DbContext.Collection<T>()` 选择集合. 当上下文自定义路由时, 条件删除应在目标集合内选取 ID 并删除匹配记录. 参见[集合路由回归](../../test/TestTrackedCollectionRouting.cs).
+
+已加载的基类实体通过 `CastEntity<TChild>()` 转换后保留原始快照. 条件更新也校验原 BSON 类型, 在同一条更新中写入新类型和业务字段.
 
 当持久化阶段自行开启事务且本次保存没有实体保存拦截或版本控制时, 写入或提交遇到明确的 `TransientTransactionError` 会在新事务中重试持久化, 总计最多三次. 各次尝试共用准备阶段确定的集合, 领域事件/`PreSaveChanges`/校验都只处理一次. 提交成功后更新快照并执行 `AfterCommit` 回调. 提交结果未知时仅重试提交. 对显式事务/准备期间已开启的事务/涉及保存拦截或版本校验的工作单元, 调用方应在失败后按业务语义重新建立工作单元.
 

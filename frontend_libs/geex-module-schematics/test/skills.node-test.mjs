@@ -89,6 +89,10 @@ test("the manifest, guidance and complete repository skills refer to the same pu
     }
   }
   assert.ok(exists(".agents/skills/geex-graphql/scripts/check-operations.cjs"));
+  const pages = read(".agents/skills/geex-admin-pages/references/page-patterns.md");
+  for (const api of ["reviewedOperation", "batchOperation", "targets", "revision"]) {
+    assert.ok(pages.includes(api), `Missing batch operation guidance for ${api}`);
+  }
   assert.ok(exists(".agents/skills/geex-testing/scripts/Test-Trx.ps1"));
 });
 

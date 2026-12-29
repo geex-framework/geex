@@ -34,6 +34,7 @@ export default {
     handover: "Handover check",
     handoverHelp: "Assignments stay with this user and do not block immediate or scheduled deactivation.",
     handoverEmpty: "No outstanding items found.",
+    handoverLabels: { pendingApprovals: "Pending approvals" },
     handoverPending: "Checking outstanding items...",
     handoverFailed: "The check failed. You can still disable this account.",
     history: "History",

@@ -82,6 +82,24 @@ function setup(shared = new coordinator.GeexDataChanges()) {
 }
 
 describe("enterprise form submissions", () => {
+  it("reports a single business NotFound without treating a missing endpoint or a mixed failure as a conflict", async () => {
+    const { action } = setup();
+    const missing = { extensions: { code: "NotFound" } };
+    const errors = [missing];
+    const http = status => new ServerError("Response", { response: new Response(null, { status }), bodyText: JSON.stringify({ errors }) });
+    for (const failure of [{ errors }, { status: 404, error: { errors } }, http(400), http(404)]) {
+      await action.run(async () => { throw failure; }, Boolean);
+      assert.equal(action.notFound, true);
+      assert.equal(action.conflicted, false);
+    }
+    for (const failure of [{ status: 404 }, { errors: [missing, {}] }, http(500)]) {
+      await action.run(async () => { throw failure; }, Boolean);
+      assert.equal(action.notFound, false);
+    }
+    await action.run(async () => true, Boolean);
+    assert.equal(action.notFound, false);
+  });
+
   it("accepts only the explicit unregistered request number and resets it on the next action", async () => {
     const { action } = setup();
     const rejected = { extensions: { code: "VALIDATION_ERROR", unregisteredRequestNo: "one" } };

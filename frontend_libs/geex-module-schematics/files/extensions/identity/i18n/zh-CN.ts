@@ -34,6 +34,7 @@ export default {
     handover: "待交接检查",
     handoverHelp: "待办保留原归属, 不影响立即或定时停用.",
     handoverEmpty: "未发现待交接事项.",
+    handoverLabels: { pendingApprovals: "待审批节点" },
     handoverPending: "正在检查待交接事项...",
     handoverFailed: "未能获取交接事项, 仍可停用账号.",
     history: "变更记录",

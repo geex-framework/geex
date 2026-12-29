@@ -22,7 +22,7 @@
           {{ I18N.Identity.user.handoverFailed }}
         } @else {
           @for (item of handover(); track $index) {
-            <nz-tag nzColor="orange">{{ item.label }} {{ item.count }}</nz-tag>
+            <nz-tag nzColor="orange">{{ I18N.Identity.user.handoverLabels.get(item.label, item.label) }} {{ item.count }}</nz-tag>
           } @empty {
             {{ I18N.Identity.user.handoverEmpty }}
           }

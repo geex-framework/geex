@@ -42,8 +42,11 @@ public class TestQueryProperties
         public string Alias => Code;
         public int Remaining => Stock - Reserved;
         public bool Ready => Remaining > 0 && !Paused;
+        public bool HasCapacity => Reserved != 0 && Stock / Reserved >= 1;
+        public bool CanAllocate => Reserved == 0 || Stock / Reserved >= 1;
         public int Orderable { get { return Ready ? Remaining : 0; } }
         public int Stored => Stock + 10;
+        public int Available => Stored - Reserved;
         public int Unsupported => ReadStock();
         public string LocalCode => Code.Split('.')[0];
         private int ReadStock() => throw new InvalidOperationException("Do not evaluate in memory.");
@@ -271,6 +274,50 @@ public class TestQueryProperties
         rows.Count(x => x.Ready && x.Remaining == captured.Remaining).ShouldBe(2);
         rows.OrderByDescending(x => x.Remaining).Select(x => x.Alias).First().ShouldBe("d");
         rows.Where(x => x.Alias == "a").Select(x => x.Ready).ToList().Single().ShouldBeTrue();
+    }
+
+    [TestMethod]
+    public void Logical_guards_skip_division_by_zero_in_filters_and_projections()
+    {
+        using var db = new DbContext();
+        var rows = db.Query<Inventory>().AsNoTracking();
+        rows.Count(x => x.HasCapacity).ShouldBe(3);
+        rows.Count(x => x.CanAllocate).ShouldBe(4);
+        rows.OrderBy(x => x.Code).Select(x => x.HasCapacity).ToList().ShouldBe([true, true, true, false]);
+        rows.OrderBy(x => x.Code).Select(x => x.CanAllocate).ToList().ShouldBe([true, true, true, true]);
+    }
+
+    [TestMethod]
+    [DataRow(false)]
+    [DataRow(true)]
+    public async Task Tracked_pages_keep_the_stored_sort_key_when_merging_edits(bool includeDraft)
+    {
+        await DB.Collection<Inventory>().UpdateOneAsync(x => x.Code == "a",
+            Builders<Inventory>.Update.Set("saved_value", 77));
+        using var db = new DbContext();
+        db.Attach(new Inventory { Code = "z", Stock = 60 });
+        var rows = db.Query<Inventory>();
+        if (!includeDraft) rows = rows.Where(x => x.Code != "z");
+        var sorted = rows.OrderByDescending(x => x.Stored).ThenBy(x => x.Code);
+        string[] expected = includeDraft ? ["a", "z", "d", "c", "b"] : ["a", "d", "c", "b"];
+        var pages = Enumerable.Range(0, expected.Length).Select(i => sorted.Skip(i).Take(1).Single().Code);
+        pages.ToArray().ShouldBe(expected);
+        sorted.ToList().Select(x => x.Code).ShouldBe(expected);
+    }
+
+    [TestMethod]
+    public async Task Tracked_edits_use_the_getter_for_a_secondary_sort_over_mapped_values()
+    {
+        await DB.Collection<Inventory>().UpdateOneAsync(x => x.Code == "a",
+            Builders<Inventory>.Update.Set("saved_value", 77));
+        using var db = new DbContext();
+        var rows = db.Query<Inventory>();
+        var edited = rows.Single(x => x.Code == "b");
+        edited.Stock = 60;
+        var sorted = rows.OrderBy(x => x.Paused).ThenByDescending(x => x.Available);
+        sorted.Take(1).Single().Code.ShouldBe("a");
+        sorted.Skip(1).Take(1).Single().ShouldBeSameAs(edited);
+        sorted.ToList().Select(x => x.Code).ShouldBe(["a", "b", "c", "d"]);
     }
 
     [TestMethod]

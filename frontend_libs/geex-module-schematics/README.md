@@ -158,7 +158,7 @@ pnpm --dir client/admin/ClientApp geex generate contracts/inventory.json --schem
 
 首次生成时, CLI 注册 Core 工程引用和模块依赖, 写入实体及 Convention/创建和编辑请求/分页与详情查询/Mutation/权限, 并在管理端注册列表菜单/路由/操作文档和中英文文案. 在目标宿主启动后运行 `pnpm --dir client/admin/ClientApp exec geex check --write`, 再编译管理端. 列表/详情使用查询权限, 新建和编辑使用对应的独立权限. 模块语言包的 `permissionLabels` 向角色授权树提供组名和操作名, 键与 Schema 的 `AppPermission` 对应. 附加业务动作由项目按业务语义实现.
 
-当实体与模块同名或与系统类型重名时, 生成的创建/编辑请求和 GraphQL 查询/变更通过命名空间内的类型别名引用实体. 例如模块和实体都叫 `Product` 时, 已生成项目可在各文件的 `namespace Acme.Product.Core.Requests;` 或 `namespace Acme.Product.Core.Gql;` 下方添加 `using Product = global::Acme.Product.Core.Entities.Product;`. 保留 GraphQL 源码顶部的 `using Acme.Product.Core.Entities;` 以便调用 `uow.Create`. 追加字段时, CLI 保留这些区段外的源码.
+生成的创建/编辑请求是独立的输入记录. GraphQL 查询和变更通过命名空间内的类型别名引用实体. 例如模块和实体都叫 `Product` 时, 已生成项目可在 `namespace Acme.Product.Core.Gql;` 下方添加 `using Product = global::Acme.Product.Core.Entities.Product;`. 保留 GraphQL 源码顶部的 `using Acme.Product.Core.Entities;` 以便调用 `uow.Create`. 追加字段时, CLI 保留这些区段外的源码.
 
 当详情读取失败或返回的记录与路由 ID 不符时, 生成页应在原地址显示刷新和返回入口. 当用户点击刷新时, 路由应重试当前读取. 仅当查询成功且明确返回空记录时, 编辑器才按记录不存在处理. 升级已生成页面时, 引入 `EditLoadErrorComponent`, 在表单前用 `routeLoadFailed()` 判断失败状态, 将 `retry` 绑定到 `retryRouteLoad()`. 参见[编辑页示例](../geex-angular/README.md).
 
@@ -191,9 +191,9 @@ pnpm --dir client/admin/ClientApp geex generate contracts/inventory.json --schem
 
 在 `editReview` 中配置 `project: editable`. 用 `labels` 按可编辑字段逐个取文案, 例如 `labels: () => ({ name: this.labels.fields.name })`. 当追加字段时, CLI 应同步 `geex:reviewLabels` 区段. 旧页面的默认 `editReview` 可随追加自动迁移. 已定制的复核逻辑由项目按上述方式迁移, 自定义字段的标签放在该区段外.
 
-存量记录没有版本时, 首次详情中的 `revision` 为 `""`. 第一次编辑应原样提交这个空串. 生成实体使用 `this.RequireRevision(request.Revision)` 核对原版本. 当更新事务提交后, 数据库应写入非空版本. 若仍按原空串提交, 则服务端应报告冲突.
+存量记录没有版本时, 首次详情中的 `revision` 为 `""`. 第一次编辑应原样提交这个空串和原记录 ID. 当更新事务提交后, 数据库应写入非空版本. 若仍按原空串提交, 则服务端应报告冲突.
 
-已有项目请将生成实体和业务扩展对私有 `CheckRevision` 的调用改为 `this.RequireRevision(...)`, 删除私有校验方法. 在生成页和自定义动作中用 `revision === undefined` 判断 `revisionForEdit` 是否取版失败. 保留保存成功后对已提交版本的非空检查.
+已有项目请将生成实体和业务扩展对私有 `CheckRevision` 的调用改为 `this.RequireRevision(request.Id, request.Revision)`, 删除私有校验方法. 在生成页和自定义动作中用 `revision === undefined` 判断 `revisionForEdit` 是否取版失败. 保留保存成功后对已提交版本的非空检查.
 
 首次编辑提交详情加载时的 `revision`. 创建和编辑的响应可能早于事务提交, 其中的版本可能为空或仍是旧值. 写入成功后页面保留返回的记录和 ID. 只有留在同一页再次提交有效差量时, 才按 ID 跳过缓存读取最新详情. 若记录与上次写入返回的详情在版本以外的字段上保持一致, 页面才使用回读的版本继续编辑. 正常保存并退出无需额外查询权限.
 

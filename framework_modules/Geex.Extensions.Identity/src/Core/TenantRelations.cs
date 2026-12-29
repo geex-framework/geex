@@ -105,14 +105,23 @@ internal static class TenantRelations
     {
         var codes = references.Distinct().ToList();
         if (codes.Count == 0) return [];
-        var found = uow.Query<Org>().InTenant(tenantCode).Where(o => codes.Contains(o.Code)).ToList();
+        var organizations = uow.Query<Org>().InTenant(tenantCode);
+        var found = organizations.Where(o => codes.Contains(o.Code)).ToList();
         var complete = found.Count == codes.Count && found.DistinctBy(o => o.Code).Count() == codes.Count;
-        if (expectedIds != null && (complete
-                ? found.Any(org => expectedIds[org.Code] != org.Id)
-                : purpose != OrganizationSelection.Assignment))
-            throw SelectionChanged();
         if (!complete)
+        {
+            if (purpose == OrganizationSelection.Transfer) throw SelectionChanged();
+            if (expectedIds != null)
+            {
+                // 旧编码尚未复用时, 仅在本租户仍能找到原组织才认定选择已过期.
+                var missingIds = codes.Except(found.Select(o => o.Code)).Select(code => expectedIds[code]).ToArray();
+                if (missingIds.Length != 0 && organizations.Any(o => missingIds.Contains(o.Id)))
+                    throw SelectionChanged();
+            }
             throw new BusinessException(GeexExceptionType.ValidationFailed, message: "部分组织不存在/编码重复或不可访问, 请刷新后重试.");
+        }
+        if (expectedIds != null && found.Any(org => expectedIds[org.Code] != org.Id))
+            throw SelectionChanged();
         var byCode = found.ToDictionary(org => org.Code);
         return codes.Select(code => byCode[code]).ToList();
     }

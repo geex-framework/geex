@@ -3,6 +3,10 @@ using System.Collections.Generic;
 using System.Linq;
 using System.Linq.Expressions;
 using System.Text;
+using MongoDB.Bson;
+using MongoDB.Bson.IO;
+using MongoDB.Bson.Serialization;
+using MongoDB.Entities.InnerQuery;
 
 namespace MongoDB.Entities.Utilities;
 
@@ -44,9 +48,35 @@ internal static class QueryWindow
         return y.MoveNext() ? -1 : 0;
     });
 
-    internal static Expression ForLocalMerge(Expression expression, Expression prefix)
+    internal static List<T> Merge<T>(Expression expression, Expression prefix, IQueryable<T> matches, IQueryable<T> persisted)
+        where T : IEntityBase
     {
-        return Visit(expression, false);
+        Action<T, BsonDocument>? readKeys = null;
+        var expander = new QueryPropertyExpander(typeof(T), BindStoredKey);
+        var merge = Visit(expression, false);
+        var rows = readKeys != null && persisted.Provider is MongoAggregationQueryProvider<T> mongo
+            ? mongo.Execute<IEnumerable<T>>(persisted.Expression, readKeys)
+            : persisted.ToList();
+        var candidates = matches.AsEnumerable().Concat(rows).AsQueryable();
+        var merged = merge.ReplaceSource(candidates, ReplaceType.OriginSource);
+        return candidates.Provider.CreateQuery<T>(merged).ToList();
+
+        // A read-only member has no setter for the stored key. Keep just its value from
+        // the same cursor, scoped to this merge. Only local rows use the CLR getter.
+        Expression BindStoredKey(MemberExpression member, BsonMemberMap map)
+        {
+            var keys = new Dictionary<object, object?>(ReferenceEqualityComparer.Instance);
+            readKeys += (row, document) =>
+            {
+                using var reader = new BsonDocumentReader(document);
+                reader.ReadStartDocument();
+                keys[row] = reader.FindElement(map.ElementName)
+                    ? map.GetSerializer().Deserialize(BsonDeserializationContext.CreateRoot(reader))
+                    : map.DefaultValue;
+            };
+            Func<object, object?> key = row => keys.TryGetValue(row, out var stored) ? stored : map.Getter(row);
+            return Expression.Convert(Expression.Invoke(Expression.Constant(key), member.Expression!), member.Type);
+        }
 
         Expression Visit(Expression stage, bool filtered)
         {
@@ -58,9 +88,14 @@ internal static class QueryWindow
             filtered |= stage == prefix;
             var source = Visit(call.Arguments[0], filtered);
             if (filtered && call.Method.Name == Q.Where) return source;
-            if (IsSort(call) && call.Arguments.Count == 2 && call.Method.GetGenericArguments()[1] == typeof(string))
-                return Expression.Call(typeof(Queryable), call.Method.Name, call.Method.GetGenericArguments(),
-                    source, call.Arguments[1], Expression.Constant(BinaryOrder));
+            if (IsSort(call))
+            {
+                var key = expander.Visit(call.Arguments[1]);
+                if (call.Arguments.Count == 2 && call.Method.GetGenericArguments()[1] == typeof(string))
+                    return Expression.Call(typeof(Queryable), call.Method.Name, call.Method.GetGenericArguments(),
+                        source, key, Expression.Constant(BinaryOrder));
+                return call.Update(null, [source, key, .. call.Arguments.Skip(2)]);
+            }
 
             return source == call.Arguments[0] ? call : WithSource(call, source);
         }

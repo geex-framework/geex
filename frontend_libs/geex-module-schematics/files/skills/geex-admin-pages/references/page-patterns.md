@@ -40,7 +40,12 @@
 </list-page-layout>
 ```
 
-当已安装包提供 `GeexListSelection` 时, 路由列表应实现 `protected override async loadPage(params: Params)`, 按传入条件返回 `{ items, totalCount }`. 基类的 `onRouted` 负责更新当前页. 跨页全选会按相同的已提交条件再次调用 `loadPage`. 页面应使用稳定的记录 ID. 当登记批量命令时, 应使用 `selectedData()` 或基类的 `batchOperation`.
+当已安装包提供 `GeexListSelection` 时, 路由列表应实现 `protected override async loadPage(params: Params)`, 按传入条件返回 `{ items, totalCount }`. 基类的 `onRouted` 负责更新当前页. 跨页全选会按相同的已提交条件再次调用 `loadPage`. 页面应使用稳定的记录 ID.
+
+按业务操作所需的确认依据选择列表方法.
+
+- 若归档所选订单取决于已审阅的订单状态, 则列表查询应包含 `id` 和 `revision`. 当操作人发起归档时, 页面应调用 `reviewedOperation(this.selectedData(), write, { title })`. `write` 应用 `mutation.run` 提交回调收到的 `targets`, 并按业务回执返回成功与否. 若版本已失效, 则页面应要求重新核对选择.
+- 若业务操作仅按标识执行, 则页面可用 `batchOperation` 提交 `ids`.
 
 ST 表头只勾选本页. 工具栏的全选覆盖查询结果. 内置导出使用同一份选择, 根据实际列顺序生成 XLSX. 渲染列可用 `exportValue: row => row.percent + "%"` 提供完整业务值. 从第二页取消一行后, 核对文件的列名/条数/单号前导零和批量操作确认范围.
 
@@ -64,7 +69,7 @@ ST 表头只勾选本页. 工具栏的全选覆盖查询结果. 内置导出使�
 
 编辑页使用 `[title]="labels.editTitle" [recordName]="entity?.name"`. 页头顺序为上级菜单 > 编辑操作 > 记录名, 例如 `用户身份管理 > 角色管理 > 编辑角色 > user`. 末项为标题. 有详情路由时可追加 `[recordUrl]="detailUrl"` 链接记录名. 标签用于业务状态. 已保存的名称用来区分多页签. 当 `openForm` 支持 `form` 时, 模板弹窗可使用 `mutation.openForm({ nzTitle, nzContent, form, submit })`. 窄屏下 SF 可用 `grid: { xs: 24, md: 12 }`, 外置保存栏时使用 `button="none"`.
 
-在 `RoutedEditComponent` 加载完整详情并创建表单后调用 `this.bindForm(form)`. 将回车和底栏保存接入同一个提交入口.
+在 `RoutedEditComponent` 加载完整详情并创建表单后调用 `this.bindForm(form)`. 将回车和底栏保存接入同一个提交入口. 当提交编辑差量时, 页面应同时提交原详情的 `id` 和已核对的 `revision`. 存量记录的初始版本可以是空字符串.
 
 ```html
 @if (entityForm) {

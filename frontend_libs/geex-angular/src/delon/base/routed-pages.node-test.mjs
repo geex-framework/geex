@@ -346,9 +346,43 @@ it("retains the edit draft after a missing or mismatched detail and reads again 
   assert.equal(edit.editConflict.has(draft), false);
 });
 
+it("keeps the original checked revision when paging or sorting reveals an unannounced change", async () => {
+  for (const scenario of ["sort", "return", "off-page"]) {
+    const list = page("list");
+    const rows = [{ id: "a", revision: "original" }, { id: "b", revision: "other" }];
+    list.params = signal({});
+    list.loadPage = async ({ pi }) => ({ items: [rows[pi - 1]], totalCount: 2 });
+    const show = async (pi, sort) => {
+      list.params.set({ pi, ps: 1, sort });
+      await list.onRouted(list.params());
+    };
+    let prompts = 0, confirm = false;
+    list.mutation = { pending: () => false, confirmRefresh: async () => { prompts++; return confirm; } };
+    await show(1);
+    list.onAllChecked(true);
+    if (scenario === "return") await show(2);
+    rows[0] = { ...rows[0], revision: "new" };
+    await show(scenario === "off-page" ? 2 : 1, scenario === "sort" ? [{ name: "ascend" }] : undefined);
+    assert.equal(list.selectedData()[0].revision, "original", scenario);
+    assert.equal(prompts, 1, scenario);
+    await show(1);
+    const checked = [...list.data(), rows[1]];
+    list.selection.check(checked, checked);
+    assert.equal(list.selectedData()[0].revision, "original", scenario);
+    assert.equal(list.selectedData()[1].id, "b", scenario);
+    assert.equal(prompts, 1, scenario);
+    confirm = true;
+    await list.reviewedOperation(list.selectedData(), () => assert.fail("submitted a changed selection"));
+    assert.equal(prompts, 2, scenario);
+    assert.equal(list.selectedData().length, 0, scenario);
+  }
+});
+
 it("keeps an off-page revision with the content the operator actually checked", async () => {
   const list = page("list");
   const row = { id: "1", priority: 0, revision: "seen" };
+  list.params = signal({});
+  list.mutation = { confirmRefresh: async () => false };
   list.selection.check([row], [row]);
   await list.selection.refreshPage([{ id: "2", revision: "r" }], 2, 2, 1,
     async () => ({ totalCount: 1, items: [{ ...row, priority: 2, revision: "later" }] }));

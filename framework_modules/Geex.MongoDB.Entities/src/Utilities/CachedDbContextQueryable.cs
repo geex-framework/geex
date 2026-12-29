@@ -103,9 +103,7 @@ namespace MongoDB.Entities.Utilities
 
                     var local = overrides.AsQueryable();
                     var matches = local.Provider.CreateQuery<T>(prefix.ReplaceSource(local, ReplaceType.OriginSource));
-                    var candidates = matches.AsEnumerable().Concat(persisted.ToList()).AsQueryable();
-                    var merged = QueryWindow.ForLocalMerge(source, prefix).ReplaceSource(candidates, ReplaceType.OriginSource);
-                    page = candidates.Provider.CreateQuery<T>(merged).ToList();
+                    page = QueryWindow.Merge(source, prefix, matches, persisted);
                 }
 
                 _dbContext.UpdateDbDataCache(page.Where(row => !tracked.ContainsKey(row.Id)));

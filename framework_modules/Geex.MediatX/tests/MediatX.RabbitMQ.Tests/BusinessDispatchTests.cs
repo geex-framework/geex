@@ -28,7 +28,12 @@ public sealed partial class DistributedEventTests
         return DB.Database(Broker.VirtualHost);
     }
 
-    public sealed record ShipmentReleased(string Reference, string Recipient, int Quantity) : IDistributedEvent;
+    public sealed record ShipmentReleased(string Reference, string Recipient, int Quantity) : IDistributedEvent
+    {
+        public string Reference { get; } = Reference;
+        public string Recipient { get; } = Recipient;
+        public int Quantity { get; } = Quantity;
+    }
 
     [BsonIgnoreExtraElements]
     public sealed record Receipt(string Reference, int Quantity);
@@ -110,7 +115,7 @@ public sealed partial class DistributedEventTests
                 Connect(options);
                 options.DeDuplicationEnabled = true;
                 options.DeDuplicationTTL = 30_000;
-                options.SerializerSettings = JsonExtension.InternalSerializeSettings;
+                options.SerializerSettings = JsonExtension.DefaultSerializeSettings;
                 options.EventHandlerTypes[typeof(ReceiveStock)] = [typeof(ShipmentReleased)];
                 options.EventHandlerTypes[typeof(NotifyRecipient)] = [typeof(ShipmentReleased)];
             });
@@ -330,7 +335,7 @@ public sealed partial class DistributedEventTests
         while (true)
         {
             if (channel.BasicGet(queue, true) is { } delivery)
-                return JsonSerializer.Deserialize<ShipmentReleased>(delivery.Body.Span, JsonExtension.InternalSerializeSettings)!;
+                return JsonSerializer.Deserialize<ShipmentReleased>(delivery.Body.Span, JsonExtension.DefaultSerializeSettings)!;
             await Task.Delay(50, deadline.Token);
         }
     }

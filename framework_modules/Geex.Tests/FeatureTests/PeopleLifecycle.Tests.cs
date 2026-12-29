@@ -696,6 +696,7 @@ public sealed class PeopleLifecycleTests(TestApplicationFactory factory) : Tests
         using var client = SuperAdminClient;
         const string checks = "query($userId: String!) { userHandoverItems(userId: $userId) { label count } }";
         var (preview, _) = await client.PostGqlRequest(checks, new { userId });
+        ((string?)preview["data"]!["userHandoverItems"]![0]!["label"]).ShouldBe("pendingApprovals");
         ((int)preview["data"]!["userHandoverItems"]![0]!["count"]!).ShouldBe(1);
         var (edited, _) = await client.PostGqlRequest(Edit, new { request = new { id = userId, revision = await client.ReadIdentityRevision("users", userId), isEnable = false } });
         ((bool)edited["data"]!["editUser"]!["isEnable"]!).ShouldBeFalse();

@@ -651,9 +651,6 @@ namespace MongoDB.Entities
 
         internal virtual Task ProcessPendingChangesAsync(CancellationToken cancellation) => Task.CompletedTask;
 
-        /// <summary>Runs once after business changes, before write preparation or retries.</summary>
-        protected virtual Task BeforeTrackedWritesAsync(CancellationToken cancellation) => Task.CompletedTask;
-
         internal virtual Task ValidateTrackedEntitiesAsync(IEnumerable<IEntityBase> entities, CancellationToken cancellation)
             => Task.CompletedTask;
 
@@ -703,7 +700,6 @@ namespace MongoDB.Entities
             var groups = MemoryDataCache.TypedCacheDictionary.Where(group => !group.Value.IsEmpty)
                 .ToDictionary(group => group.Key, group => new Dictionary<string, IEntityBase>(group.Value));
             var save = new PreparedSave(groups, contexts);
-            await BeforeTrackedWritesAsync(cancellation);
             await ValidateTrackedEntitiesAsync(save.Entities, cancellation);
             EnsurePreparedGroups(groups);
             foreach (var entity in save.Entities)

@@ -23,6 +23,7 @@
 using System;
 using System.Linq;
 using System.Linq.Expressions;
+using MongoDB.Bson;
 using MongoDB.Driver;
 
 namespace MongoDB.Entities.InnerQuery
@@ -76,6 +77,9 @@ namespace MongoDB.Entities.InnerQuery
         /// Executes the actual query.  Called automatically when the query is evaluated
         /// </summary>
         public TResult Execute<TResult>(Expression expression)
+            => Execute<TResult>(expression, null);
+
+        internal TResult Execute<TResult>(Expression expression, Action<TDocument, BsonDocument>? onRead)
         {
             LogLine("----------------- EXPRESSION --------------------");
             // Evaluate captured sequences with their own CLR lambdas before expanding document getters.
@@ -96,7 +100,7 @@ namespace MongoDB.Entities.InnerQuery
             var pipeline = new MongoPipeline<TDocument>(_collection, _session, _options, LoggingDelegate);
             try
             {
-                return pipeline.Execute<TResult>(localExpression);
+                return pipeline.Execute<TResult>(localExpression, onRead);
             }
             catch (MongoCommandException c)
             {

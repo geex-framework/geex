@@ -10,4 +10,6 @@ public interface IUserHandoverCheck
     Task<IReadOnlyList<UserHandoverItem>> CheckAsync(IUser user, CancellationToken cancellationToken);
 }
 
+/// <param name="Label">Identity.user.handoverLabels 中的词条键. 未注册的业务标签按原文显示.</param>
+/// <param name="Count">当前操作者可见的待交接事项数.</param>
 public sealed record UserHandoverItem(string Label, int Count);

@@ -78,7 +78,7 @@ The [source generator](../Geex.Analyzer/src/SourceGenerator/QueryPropertyGenerat
 
 The [query provider](src/InnerQuery/QueryPropertyExpander.cs) resolves the concrete getter for interface queries. An existing BSON mapping takes precedence. Otherwise the provider substitutes the getter expression before translating to MongoDB. Stored field sorts can use ordinary sort keys. Calculated keys are evaluated over the matching documents before paging. Ordinary CLR reads still run the getter.
 
-When a tracked query filters rows before paging, MongoDB evaluates those filters on persisted rows using the mapped values. Repeating the query reuses unchanged instances. Geex evaluates the same filters locally on new and edited rows, then orders and pages the combined results.
+When a tracked query filters rows before paging, MongoDB evaluates those filters on persisted rows using the mapped values. Repeating the query reuses unchanged instances. Geex evaluates the same filters locally on new and edited rows, then orders and pages the combined results. For a mapped read-only property, the merge uses the stored sort key for unchanged rows and the getter for new and edited rows. For example, a persisted priority of 77 sorts above a draft priority of 60 in descending order, even if the getter on the persisted row now returns 15. See [tracked paging tests](test/TestQueryProperties.cs).
 
 Equality expressions treat a missing nullable or reference field like BSON `null`. For example, `bool Pending => FinishedAt == null` matches both representations. This also applies to a list of constants containing `null`. An empty string and a stored zero remain distinct from `null`.
 

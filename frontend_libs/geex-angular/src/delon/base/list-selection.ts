@@ -78,12 +78,13 @@ export class GeexListSelection<T extends { id?: string } = any> {
     this.removed.set(0);
     this.show(page);
     const count = this.rows().length;
+    const rejected = this.isRejected(this.rows());
     if (count && (this.visible().size !== page.length || page.length > total)) {
       this.clear();
       throw new IncompleteListPageError("Inconsistent list page.");
     }
     if (page.length === total || !this.acrossPages() || !ps) {
-      this.reconcile(page, total);
+      this.updateRows(page, total);
     } else {
       const pending = this.collect(page, total, ps, pi, loadSelected);
       const revision = this.revision;
@@ -92,11 +93,16 @@ export class GeexListSelection<T extends { id?: string } = any> {
     }
     const removed = Math.max(0, count - this.rows().length);
     this.removed.set(removed);
+    if (!rejected && this.isRejected(this.rows())) await this.onChanged?.();
     return removed;
   }
 
   /** Refresh selected values without treating a local array as the displayed ST page. */
   reconcile(data: readonly T[], total = data.length): void {
+    this.updateRows(data, total, true);
+  }
+
+  private updateRows(data: readonly T[], total = data.length, reviewed = false): void {
     this.rows.update(rows => {
       if (!rows.length) return rows;
       // ST reports the visible page again after checks change. Only new data should trigger reconciliation.
@@ -107,9 +113,11 @@ export class GeexListSelection<T extends { id?: string } = any> {
         .filter(row => !complete || current.has(this.key(row)))
         .map(row => {
           const key = this.key(row);
-          // Returning to a page does not confirm a replacement for a rejected selection.
+          // Only an explicit review can replace the version supplied to a batch command.
+          const latest = current.get(key);
+          if (!reviewed && latest && "revision" in row && !GeexListSelection.matches(row, latest)) this.reject([row]);
           if (this.isRejectedVersion(row) || (!visible.has(key) && "revision" in row)) return row;
-          return current.get(key) ?? row;
+          return latest ?? row;
         });
     });
   }
@@ -180,7 +188,7 @@ export class GeexListSelection<T extends { id?: string } = any> {
           add(page.items);
         }
         if (result.size > total) throw new IncompleteListPageError("List changed while checking selected records.");
-        this.reconcile([...result.values()]);
+        this.updateRows([...result.values()]);
         return;
       }
       if (data.length === total) add(data);
@@ -209,7 +217,7 @@ export class GeexListSelection<T extends { id?: string } = any> {
         }
       }
       if (result.size !== total) throw new Error("List changed while checking all pages");
-      if (loadedPage != null) this.reconcile([...result.values()]);
+      if (loadedPage != null) this.updateRows([...result.values()]);
       else this.rows.set([...result.values()]);
     } catch (error) {
       if (revision !== this.revision) return;

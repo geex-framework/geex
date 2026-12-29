@@ -39,8 +39,8 @@
       <button type="button" nz-button nzType="link" [nzLoading]="loading()" (click)="load(true)">{{ I18N.Geex.refresh }}</button>
     </ng-template>
   }
-  @if (!loading() && flow(); as current) {
-    <div class="flow-main" [hidden]="view() !== 0" [inert]="saving">
+  @if (flow(); as current) {
+    <div class="flow-main" [hidden]="loading() || view() !== 0" [inert]="saving">
       <nz-card nzSize="small" [nzTitle]="I18N.ApprovalFlows.detail.info" [nzExtra]="flowTags">
         <ng-template #flowTags>@for (tag of current.tags; track tag) { <nz-tag nzColor="purple">{{ tag }}</nz-tag> }</ng-template>
         <nz-descriptions nzSize="small" [nzColumn]="2">
@@ -121,7 +121,7 @@
         </nz-collapse>
       </nz-card>
     </div>
-    @if (view() === 1) {
+    @if (!loading() && view() === 1) {
       <nz-card nzSize="small">
         <nz-timeline>
           @for (item of timelineItems(); track item.id) {

@@ -21,12 +21,12 @@ export interface GeexConflict {
 }
 
 /** Apollo's HTTP link wraps non-2xx Angular responses in a ServerError. */
-function rejectionDetails(error: unknown): { conflict?: GeexConflict; unregisteredRequestNo?: string } {
+function rejectionDetails(error: unknown): { conflict?: GeexConflict; unregisteredRequestNo?: string; notFound?: boolean } {
   type Rejection = { message?: string; extensions?: { code?: string; reason?: string; field?: string; unregisteredRequestNo?: string } };
   const failure = error as { status?: number; statusCode?: number; errors?: Rejection[]; error?: { errors?: Rejection[] } } | null;
   let errors = failure?.errors ?? failure?.error?.errors;
   const status = failure?.statusCode ?? failure?.status;
-  if ((failure?.statusCode === 409 || failure?.statusCode === 400) && ServerError.is(error)) {
+  if ((failure?.statusCode === 409 || failure?.statusCode === 400 || failure?.statusCode === 404) && ServerError.is(error)) {
     try {
       errors = JSON.parse(error.bodyText)?.errors;
     } catch {
@@ -46,10 +46,12 @@ function rejectionDetails(error: unknown): { conflict?: GeexConflict; unregister
     } };
   }
   if (status === 409) return { conflict: {} };
-  const validation = Array.isArray(errors) && errors.length === 1 ? errors[0]?.extensions : undefined;
-  if ((status == null || status === 400 || status === 200) && validation?.code === "VALIDATION_ERROR" &&
-      typeof validation.unregisteredRequestNo === "string" && validation.unregisteredRequestNo) {
-    return { unregisteredRequestNo: validation.unregisteredRequestNo };
+  const rejection = Array.isArray(errors) && errors.length === 1 ? errors[0]?.extensions : undefined;
+  if ((status == null || status === 200 || status === 400 || status === 404) && rejection?.code === "NotFound")
+    return { notFound: true };
+  if ((status == null || status === 400 || status === 200) && rejection?.code === "VALIDATION_ERROR" &&
+      typeof rejection.unregisteredRequestNo === "string" && rejection.unregisteredRequestNo) {
+    return { unregisteredRequestNo: rejection.unregisteredRequestNo };
   }
   return {};
 }
@@ -78,6 +80,11 @@ export class GeexMutation {
   /** Only a rejected write can be refreshed safely. A timeout leaves the outcome unknown. */
   get conflicted(): boolean {
     return !!this.conflict;
+  }
+
+  /** A business object was missing. Only the caller can identify which object by rereading it. */
+  get notFound(): boolean {
+    return this.rejection?.notFound === true;
   }
 
   run<TData, TVariables extends OperationVariables>(

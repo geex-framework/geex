@@ -158,7 +158,8 @@ namespace Geex
           x.AutoDelete = false;
           x.QueueName = coreModuleOptions.AppName;
           x.DeDuplicationEnabled = true;
-          x.SerializerSettings = JsonExtension.InternalSerializeSettings;
+          // Get-only event properties carry business data and distinguish deliveries during deduplication.
+          x.SerializerSettings = JsonExtension.DefaultSerializeSettings;
           x.EventHandlerTypes = DistributedEventHandlerTypes;
         });
       }

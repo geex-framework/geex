@@ -28,7 +28,10 @@ internal static class PaymentOrders
             throw newRequestNo is null ? rejection : new RequestNotRegisteredException(newRequestNo, rejection);
         }
         if (order is null && submittedByOrder)
-            throw new BusinessException(GeexExceptionType.Conflict, message: "关联的业务订单不存在, 请刷新后核实.");
+        {
+            var rejection = new WriteConflictException(WriteConflictReason.SelectionChanged, "关联的业务订单不存在, 请刷新后核实.");
+            throw newRequestNo is null ? rejection : new RequestNotRegisteredException(newRequestNo, rejection);
+        }
         return order;
     }
 

@@ -17,11 +17,11 @@ namespace MongoDB.Entities
         /// Exposes the MongoDB collection for the given IEntity as an IQueryable in order to facilitate LINQ queries.
         /// </summary>
         /// <param name="options">The aggregate options</param>
-        /// <param name="session">An optional session if used within a transaction</param>
+        /// <param name="dbContext">The context that selects the collection and session.</param>
         /// <typeparam name="T">Any class that implements IEntity</typeparam>
         public static IQueryable<T> Queryable<T>(AggregateOptions options = null, DbContext dbContext = null) where T : IEntityBase
         {
-            var collection = Collection<T>();
+            var collection = dbContext?.Collection<T>() ?? Collection<T>();
             var queryable = new MongoAggregationQueryable<T>(collection.CollectionNamespace.CollectionName);
 
             queryable.Expression = Expression.Constant(queryable);

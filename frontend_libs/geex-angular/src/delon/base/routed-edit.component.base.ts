@@ -90,6 +90,21 @@ export abstract class RoutedEditComponent<
     this.awaitingCommit = detail;
   }
 
+  /** An edit can fail because a related record is missing while the original target is still current. */
+  protected reviewEditFailure(form: GeexTypedFormGroup<TEditSchema>): Promise<false> {
+    const detail = this.entity as Revisioned<TEntity> | undefined;
+    const review = this.editReview;
+    if (!detail || !review || form !== this.entityForm || !(this.mutation.conflicted || this.mutation.notFound))
+      return Promise.resolve(false);
+    const missing = this.mutation.notFound;
+    return this.rejectEdit(detail, async id => {
+      const latest = await review.read(id);
+      if (missing && latest?.id === id && latest.revision === detail.revision &&
+          this.entity === detail && this.entityForm === form) this.editConflict.reset();
+      return latest;
+    }, review.apply);
+  }
+
   protected async rejectEdit(
     detail: Revisioned<TEntity>,
     read: (id: string) => Promise<Revisioned<TEntity> | null | undefined>,
@@ -126,7 +141,7 @@ export abstract class RoutedEditComponent<
       read: async () => {
         const current = initial ?? await read(detail.id);
         initial = undefined;
-        if (current?.id === detail.id && typeof current.revision === "string") return current;
+        if (current?.id === detail.id && typeof current.revision === "string" && (!detail.revision || current.revision)) return current;
         this.msgSrv.error(current === null ? this.I18N.Geex.http.status[404] : this.I18N.Geex.editLoadFailed);
         return;
       },

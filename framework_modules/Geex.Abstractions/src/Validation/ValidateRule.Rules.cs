@@ -359,6 +359,6 @@ public abstract partial class ValidateRule
 
             var extension = System.IO.Path.GetExtension(value)?.ToLowerInvariant();
             return extensions.Contains(extension);
-        }, [string.Join(",", allowedExtensions)]);
+        }, [allowedExtensions]);
     }
 }

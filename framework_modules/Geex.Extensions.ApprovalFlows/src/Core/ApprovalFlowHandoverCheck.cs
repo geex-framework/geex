@@ -14,6 +14,6 @@ internal sealed class ApprovalFlowHandoverCheck(IUnitOfWork uow) : IUserHandover
     {
         cancellationToken.ThrowIfCancellationRequested();
         var count = uow.Query<ApprovalFlow>().InTenant(user.TenantCode).ForActiveAuditor(uow, user.Id).Count();
-        return Task.FromResult<IReadOnlyList<UserHandoverItem>>(count > 0 ? [new("待审批节点", count)] : []);
+        return Task.FromResult<IReadOnlyList<UserHandoverItem>>(count > 0 ? [new("pendingApprovals", count)] : []);
     }
 }

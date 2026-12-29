@@ -697,6 +697,40 @@ test("conflict review uses the same trimmed editable fields as the generated edi
   assert.equal(form.controls.name.value, "  Local  ");
 });
 
+test("missing target on first edit keeps the generated draft and retries only the detail query", async () => {
+  const { page, params, saved } = await productEditor();
+  params.id = saved.id;
+  await page.onRouted(params);
+  const form = page.entityForm;
+  form.controls.name.value = "Draft";
+  const calls = [];
+  page.close = () => assert.fail("lost the editor");
+  page.msgSrv.error = () => {};
+  page.mutation.run = async op => { calls.push(op); page.mutation.notFound = true; };
+  page.apollo.query = options => ({ firstValuePromise: async () => {
+    calls.push(options.query);
+    return { data: { productById: null } };
+  } });
+  for (let i = 0; i < 2; i++) assert.equal(await saveRecord(page), false);
+  assert.deepEqual(calls, ["edit", "byId", "byId"]);
+  assert.equal(page.entityForm, form);
+  assert.equal(form.controls.name.value, "Draft");
+  assert.equal(page.editConflict.has(form), true);
+});
+
+test("a missing dependency does not invalidate the original edit when the target is unchanged", async () => {
+  const { page, params, saved } = await productEditor();
+  params.id = saved.id;
+  await page.onRouted(params);
+  const form = page.entityForm;
+  form.controls.name.value = "Draft";
+  page.mutation.run = async () => { page.mutation.notFound = true; };
+  page.mutation.reviewChanges = async () => assert.fail("original target did not change");
+  assert.equal(await saveRecord(page), false);
+  assert.equal(page.editConflict.has(form), false);
+  assert.equal(form.controls.name.value, "Draft");
+});
+
 test("a rejected edit retries only the read until a complete refresh, then uses the reviewed version once", async () => {
   const { page, params, saved, tree } = await productEditor();
   params.id = "1";

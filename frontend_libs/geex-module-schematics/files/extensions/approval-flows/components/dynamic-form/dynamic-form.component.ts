@@ -134,14 +134,17 @@ export class ApprovalDynamicFormComponent implements OnChanges, OnDestroy {
     });
   }
 
-  filesReady(): boolean {
+  get uploadIssue(): "uploading" | "error" | undefined {
     const files = this.uploads?.toArray().flatMap(upload => upload.fileList) ?? [];
-    if (files.some(file => file.status === "uploading")) {
-      this.message.warning(this.I18N.ApprovalFlows.form.uploading);
-      return false;
-    }
-    if (files.some(file => file.status === "error")) {
-      this.message.warning(this.I18N.ApprovalFlows.form.retry);
+    if (files.some(file => file.status === "uploading")) return "uploading";
+    if (files.some(file => file.status === "error")) return "error";
+    return undefined;
+  }
+  filesReady(): boolean {
+    const issue = this.uploadIssue;
+    if (issue) {
+      const labels = this.I18N.ApprovalFlows.form;
+      this.message.warning(issue === "uploading" ? labels.uploading : labels.retry);
       return false;
     }
     return true;

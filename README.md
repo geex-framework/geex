@@ -54,7 +54,8 @@ v11 完整项目模板随仓库提供后端/数据访问/GraphQL/授权/管理�
 - [组织改码或移动](framework_modules/Geex.Extensions.Identity/src/Core/Entities/Org.cs)返回时, 当前工作单元内本租户成员的 `OrgCodes` 和业务实体的 `OrgCode` 已随子树更新, 由外层统一保存. 例如将 A 改为 B 后, 可直接新建 `B.child` 继承成员. 若同一工作单元又新建 A, 则分配给新 A 的记录在保存后仍属于新 A. 原来重写 `UserHandler.Handle(OrgCodeChangedEvent, CancellationToken)` 的项目需移除该重写并重新编译. 如需响应组织改码, 单独实现 `IEventHandler<OrgCodeChangedEvent>`. 成员变化的订阅使用 `UserOrgChangedEvent`.
 - [Identity](framework_modules/Geex.Extensions.Identity/src/IdentityModule.cs) 自动发现已加载模块中实现 [IOrgFilteredEntity](framework_modules/Geex.Extensions.Identity/src/Abstractions/IOrgFilteredEntity.cs) 的具体实体. 下游实体需实现 `ITenantFilteredEntity`, 提供可读写的 `string? OrgCode { get; set; }` 并重新编译. 改码时, Identity 按组织所属租户和各节点原编码精确匹配已保存及本次待保存的引用. 自定义 `OrgCodeChangedEvent` 订阅方可按需处理通知, 由 Identity 统一迁移引用.
 - 组织改码和移动需要数据库事务支持. 若匹配的业务实体缺少租户契约或无法写入目标编码, 则改码操作会立即失败并回滚. 调用方应在新工作单元中重试. 删除组织按子树当前编码检查成员和业务引用, 包括经办人不可见的历史流程和模板. 若存在引用或无法确定匹配引用的租户, 则删除会被拒绝. 已失效的历史引用需按租户和实际组织归属另行核对修正.
-- 用户创建/编辑和 `assignOrgs` 分配项将输入 `orgCodes` 改为 `organizations`, 每项为选择时的 [OrganizationReference](framework_modules/Geex.Extensions.Identity/src/Abstractions/Requests/OrganizationReference.cs) (`id` / `code`). `changeOrganizationMembers` 的 `organization` 为单项. 若编码已对应其他组织, 则服务端应返回 409. 输出和存量成员的 `orgCodes` 保持不变.
+- 用户创建/编辑和 `assignOrgs` 分配项将输入 `orgCodes` 改为 `organizations`, 每项为选择时的 [OrganizationReference](framework_modules/Geex.Extensions.Identity/src/Abstractions/Requests/OrganizationReference.cs) (`id` / `code`). `changeOrganizationMembers` 的 `organization` 为单项. 若本租户的原组织已改码或原编码已对应其他组织, 则服务端应返回 409 `SelectionChanged`. 按[并发写入约定](docs/并发写入.md)刷新后重新选择. 输出和存量成员的 `orgCodes` 保持不变.
+- [用户交接项](framework_modules/Geex.Extensions.Identity/src/Abstractions/IUserHandoverCheck.cs)中, 内置待审批项的 `label` 改为 `pendingApprovals`. 升级自定义页面时, 用 `I18N.Identity.user.handoverLabels.get(item.label, item.label)` 显示当前语言的名称, 未收录的业务标签沿用原文.
 - 直接发起审批或维护模板时, 将输入 `orgCode` 改为 `organization: { id, code }`. 套用模板时, 传入已查看模板的 ID 和版本, 由服务端确定模板归属. 管理端用 `<app-org-tree-select mode="reference">` 选择单个组织. 列表按编码多选时使用默认模式. 详见[创建流程实例](framework_modules/Geex.Extensions.ApprovalFlows/README.md#创建流程实例).
 - XLSX 表头和编码列保持不变. 调用 `previewUserImport` 时使用 [PreviewUserImportRequest](framework_modules/Geex.Extensions.Identity/src/Abstractions/Requests/ImportUsersRequest.cs). 引用组织或角色的调用方应先预检, 再将返回的 `references.organizations` / `references.roles` 中的 ID 和编码连同原 `rows` 提交给 `importUsers`. 若缺少引用或编码已换对象, 则确认操作应逐行报错并拒绝整批写入.
 - `tenantPermissionOptions` 同时返回编辑目标的 `tenantName` 和权限版本. `editTenant` 至少提供 `name` / `permissionLimit` 中一项. 省略字段保留, 显式传 `null` 拒绝. 权限版本过期返回 `Conflict`, 管理端提示刷新重填.
@@ -121,6 +122,7 @@ v11 完整项目模板随仓库提供后端/数据访问/GraphQL/授权/管理�
 - 诊断 GEEX003 对依赖实体日期的 `DateTime.AddMonths`/`AddYears` 报警, 包括常量参数. 查询边界应在查询外计算, 逐行运算应先取回日期再按日历计算. `AddDays` 仍可在查询中使用.
 - `GEEX008` 按规则工厂签名提示缺参或错型. 迁移时逐一核对 `[Validate]`, 例如 `[Validate(nameof(ValidateRule.LengthMax), [10], "编码过长")]`. 缺参/无效规则在 Schema 装配时报告字段和规则, 取消校验应移除对应声明.
 - 泛型校验按输入的实际数值类型或列表元素类型绑定. 省略可选参数时采用规则工厂的默认值. 例如 `[Validate(nameof(ValidateRule.Range), [1, 10])]` 可分别校验整数和小数. `ValidateRule.ChinesePhone()` 与 `ChinesePhoneNumberType` 都要求 11 位 ASCII 数字和有效号段.
+- 组合规则使用 `&` 或 `|`, 例如 `ValidateRule.Regex("^[A-Z]{2,8}$") & ValidateRule.LengthMax(6)`. 需要传递字符串时, 使用组合结果的 `RuleKey`. `ValidateRule.FileExtension([".jpg", ".png"])` 的参数按 JSON 数组编码. 保存过旧扩展名规则键的应用应使用原扩展名列表重新生成键.
 - `GEEX011` 以 Info 提示直接使用 `Optional<T>.Value` 覆盖属性的写法. CodeFix 加上 `HasValue` 条件, 显式置空的校验仍由业务操作处理.
 - MediatX 用法提示 `GEEX001`/`GEEX002` 默认为 Info. 校验规则名为 `GEEX008`, 权限格式/权限声明为 `GEEX009`/`GEEX010`. 对诊断编号有显式配置的项目需同步核对.
 

@@ -1,3 +1,6 @@
+using System.Net;
+using System.Net.Http.Json;
+using System.Text.Json.Nodes;
 using Geex.Extensions.Authentication;
 using Geex.Extensions.Authorization;
 using Geex.Extensions.Identity;
@@ -832,11 +835,15 @@ public sealed class IdentityTenantRelationsTests(TestApplicationFactory factory)
     }
 
     [Theory]
-    [InlineData("createUser", "CreateUserRequest")]
-    [InlineData("editUser", "EditUserRequest")]
-    [InlineData("assignOrgs", "AssignOrgRequest")]
-    [InlineData("changeOrganizationMembers", "ChangeOrganizationMembersRequest")]
-    public async Task A_selection_made_before_recode_cannot_assign_the_new_owner_of_the_code(string operation, string input)
+    [InlineData("createUser", "CreateUserRequest", false)]
+    [InlineData("createUser", "CreateUserRequest", true)]
+    [InlineData("editUser", "EditUserRequest", false)]
+    [InlineData("editUser", "EditUserRequest", true)]
+    [InlineData("assignOrgs", "AssignOrgRequest", false)]
+    [InlineData("assignOrgs", "AssignOrgRequest", true)]
+    [InlineData("changeOrganizationMembers", "ChangeOrganizationMembersRequest", false)]
+    [InlineData("changeOrganizationMembers", "ChangeOrganizationMembersRequest", true)]
+    public async Task A_selection_made_before_recode_requires_review(string operation, string input, bool reuseCode)
     {
         var code = Code();
         var member = await Seed(code, Code());
@@ -854,8 +861,11 @@ public sealed class IdentityTenantRelationsTests(TestApplicationFactory factory)
             var work = move.ServiceProvider.GetRequiredService<IUnitOfWork>();
             work.Query<Org>().Single(o => o.Id == originalId).SetCode(Code());
             await work.SaveChanges();
-            work.Attach(new Org(member.ExtraCode, "复用旧编码"));
-            await work.SaveChanges();
+            if (reuseCode)
+            {
+                work.Attach(new Org(member.ExtraCode, "复用旧编码"));
+                await work.SaveChanges();
+            }
         }
 
         var username = Code();
@@ -868,9 +878,17 @@ public sealed class IdentityTenantRelationsTests(TestApplicationFactory factory)
             _ => new { userIds = new[] { member.Id }, organization = organizations[0], add = true }
         };
         var fields = operation is "createUser" or "editUser" ? " { id }" : "";
-        var (response, _) = await client.PostGqlRequest($"mutation($request: {input}!) {{ {operation}(request: $request){fields} }}",
-            new { request }, ignoreError: true);
-        ((string?)response["errors"]?[0]?["extensions"]?["code"]).ShouldBe("Conflict");
+        using var response = await client.PostAsJsonAsync(GqlEndpoint, new
+        {
+            query = $"mutation($request: {input}!) {{ {operation}(request: $request){fields} }}",
+            variables = new { request }
+        });
+        var result = await response.Content.ReadFromJsonAsync<JsonNode>();
+        var error = result!["errors"]![0]!["extensions"]!;
+        response.StatusCode.ShouldBe(HttpStatusCode.Conflict);
+        ((string?)error["code"]).ShouldBe("Conflict");
+        ((string?)error["reason"]).ShouldBe("SelectionChanged");
+        ((string?)error["field"]).ShouldBe("organizations");
         Verify(member, code, code + ".leaf");
         using var after = RootService.CreateScope();
         using var tenant = after.ServiceProvider.GetRequiredService<ICurrentTenant>().Change(member.Tenant);

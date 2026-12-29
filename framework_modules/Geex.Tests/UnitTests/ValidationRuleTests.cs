@@ -30,6 +30,28 @@ public sealed class ValidationRuleTests
     }
 
     [Fact]
+    public void CompositeDirectivesKeepCommasAndParenthesesInsideRegexArguments()
+    {
+        var code = ValidateRule.Regex(@"^[A-Z]{2,8}$") & ValidateRule.LengthMax(6);
+        var rule = new ValidateDirective((code | ValidateRule.Regex(@"^\(other,\)$")).RuleKey).Rule;
+        Assert.Equal(ValidationResult.Success, rule.Validate("GEEX"));
+        Assert.Equal(ValidationResult.Success, rule.Validate("(other,)"));
+        Assert.NotEqual(ValidationResult.Success, rule.Validate("ABCDEFG"));
+        Assert.NotEqual(ValidationResult.Success, rule.Validate("a"));
+    }
+
+    [Fact]
+    public void CompositeDirectivesRebuildArrayArgumentsWithoutFactoryRegistration()
+    {
+        const string key = """And(FileExtension?[".jpg",".png"],LengthMax?12)""";
+        var rule = new ValidateDirective(key).Rule;
+        Assert.Equal(key, (ValidateRule.FileExtension([".jpg", ".png"]) & ValidateRule.LengthMax(12)).RuleKey);
+        Assert.Equal(ValidationResult.Success, rule.Validate("photo.png"));
+        Assert.NotEqual(ValidationResult.Success, rule.Validate("photo.exe"));
+        Assert.NotEqual(ValidationResult.Success, rule.Validate("very-long-name.jpg"));
+    }
+
+    [Fact]
     public void RuleKeyBindsOptionalArgumentsFromTheFactory()
     {
         var rule = new ValidateAttribute(nameof(ValidateRule.StrongPassword), [false]).ToDirective().Rule;

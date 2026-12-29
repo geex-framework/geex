@@ -13,5 +13,5 @@ export async function changeAvailability({ page, graphql }, id, enabled) {
     userHandoverItems(userId: $id) { label count }
   }`, { id });
   assert.deepEqual(users.items, [{ id, isEnable: enabled }]);
-  assert.deepEqual(userHandoverItems, [{ label: "待审批节点", count: 1 }]);
+  assert.deepEqual(userHandoverItems, [{ label: "pendingApprovals", count: 1 }]);
 }

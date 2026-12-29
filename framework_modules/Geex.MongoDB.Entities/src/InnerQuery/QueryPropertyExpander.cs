@@ -4,10 +4,12 @@ using System.Linq.Expressions;
 using System.Reflection;
 
 using Geex.MongoDB.Entities.InnerQuery;
+using BsonMemberMap = MongoDB.Bson.Serialization.BsonMemberMap;
 
 namespace MongoDB.Entities.InnerQuery;
 
-internal sealed class QueryPropertyExpander(Type documentType) : ExpressionVisitor
+internal sealed class QueryPropertyExpander(Type documentType,
+    Func<MemberExpression, BsonMemberMap, Expression>? readStored = null) : ExpressionVisitor
 {
     private readonly HashSet<LambdaExpression> _active = [];
 
@@ -32,7 +34,8 @@ internal sealed class QueryPropertyExpander(Type documentType) : ExpressionVisit
             else if (DB.InterfaceCache.TryGetValue(type, out var mapping)) type = mapping.ClassType;
         }
 
-        if (QueryablePropertyVisitor.GetMappedProperty(type, property) != null) return node;
+        if (QueryablePropertyVisitor.GetMappedProperty(type, property) is { } mapped)
+            return mapped.IsReadOnly && readStored != null ? readStored(node, mapped) : node;
         var getter = GeneratedQueryExpressions.Find(type, property);
         if (getter == null || getter.ReturnType != node.Type)
         {

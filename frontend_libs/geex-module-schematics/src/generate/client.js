@@ -291,10 +291,7 @@ ${section("controls", fields.map(f => {
       if (revision === undefined || form !== this.entityForm || !this.canEditRecord) return false;
       const request: Edit${E}Request = { id, revision, ...changes };
       const result = await this.mutation.run(edit${E}, { request }, data => data.edit${E}?.id === id);
-      if (!result) {
-        if (this.mutation.conflicted && form === this.entityForm && this.entity) await this.refreshConflict(this.entity);
-        return false;
-      }
+      if (!result) return this.reviewEditFailure(form);
       if (form === this.entityForm) this.showRecord(result.edit${E}, form);
     } else {
       const value = form.value;

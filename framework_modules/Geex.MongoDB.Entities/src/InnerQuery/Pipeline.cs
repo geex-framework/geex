@@ -2630,7 +2630,8 @@ namespace MongoDB.Entities.InnerQuery
         /// </summary>
         /// <typeparam name="TResult">The type of the query result</typeparam>
         /// <param name="expression">The query/expression to build and execute</param>
-        public TResult Execute<TResult>(Expression expression)
+        /// <param name="onRead">Captures stored values that read-only getters cannot retain after materialization.</param>
+        public TResult Execute<TResult>(Expression expression, Action<TDocType, BsonDocument>? onRead = null)
         {
             if (expression is MethodCallExpression methodExpression)
                 EmitPipelineStageForMethod(methodExpression);
@@ -2775,6 +2776,9 @@ namespace MongoDB.Entities.InnerQuery
                         // Easy case, just use the BsonSerializer
                         deserializedResultItem = BsonSerializer.Deserialize(resultDoc, realType);
                     }
+
+                    if (onRead != null && deserializedResultItem is TDocType row)
+                        onRead(row, resultDoc);
 
                     // Success for .First and .FirstOrDefault
                     if ((_lastPipelineOperation & PipelineResultType.OneResultFromEnumerable) != 0)

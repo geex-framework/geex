@@ -198,31 +198,22 @@ namespace Geex.Validation
 
         private static (string firstKey, string secondKey) SplitCompositeRuleKey(string content)
         {
-            // Split a string of format "ruleKey1,ruleKey2" handling nested parentheses correctly
-            int nestingLevel = 0;
-            int commaIndex = -1;
-
+            // Rule arguments are JSON. Only a comma outside both JSON values and nested rules separates rules.
+            var depth = 0;
+            var quoted = false;
             for (int i = 0; i < content.Length; i++)
             {
-                char c = content[i];
-                if (c == '(')
+                var c = content[i];
+                if (quoted)
                 {
-                    nestingLevel++;
+                    if (c == '\\') i++;
+                    else if (c == '"') quoted = false;
+                    continue;
                 }
-                else if (c == ')')
-                {
-                    nestingLevel--;
-                }
-                else if (c == ',' && nestingLevel == 0)
-                {
-                    commaIndex = i;
-                    break;
-                }
-            }
-
-            if (commaIndex > 0)
-            {
-                return (content.Substring(0, commaIndex), content.Substring(commaIndex + 1));
+                if (c == '"') quoted = true;
+                else if (c is '(' or '[' or '{') depth++;
+                else if (c is ')' or ']' or '}') depth--;
+                else if (c == ',' && depth == 0) return (content[..i], content[(i + 1)..]);
             }
 
             return (string.Empty, string.Empty);

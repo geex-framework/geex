@@ -477,9 +477,10 @@ namespace MongoDB.Entities
                 }
             }
             // todo:post filter 放在外部调用方处理, 后期可以尝试优化
+            var collection = DbContext?.Collection<T>() ?? DB.Collection<T>();
             return DbContext?.Session == null
-                   ? DB.Collection<T>().FindAsync(filter, options, cancellation)
-                   : DB.Collection<T>().FindAsync(DbContext.Session, filter, options, cancellation);
+                   ? collection.FindAsync(filter, options, cancellation)
+                   : collection.FindAsync(DbContext.Session, filter, options, cancellation);
         }
 
         private void AddTxtScoreToProjection(string propName)
