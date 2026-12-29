@@ -70,6 +70,7 @@ import { centeredColumnTypes, estimateColumnWidth, measureRenderedColumnWidths }
             [total]="total()"
             [page]="page() ?? { total: I18N.Geex.pagination }"
             [data]="tableRows()"
+            [trackBy]="trackRow"
             [pi]="pi()"
             [ps]="ps()"
             [columns]="tableColumns()"
@@ -152,6 +153,7 @@ export class ListPageLayoutComponent extends GeexPageLayout {
     }
     return total ? { ...scroll, x: total + "px" } : scroll;
   });
+  protected readonly trackRow = (_: number, row: STData) => this.selection().key(row);
   readonly tableRows = computed(() => {
     const { ids, key } = this.selection();
     const checked = ids();

@@ -5181,6 +5181,7 @@ class ListPageLayoutComponent extends GeexPageLayout {
         }
         return total ? { ...scroll, x: total + "px" } : scroll;
     }, ...(ngDevMode ? [{ debugName: "tableScroll" }] : []));
+    trackRow = (_, row) => this.selection().key(row);
     tableRows = computed(() => {
         const { ids, key } = this.selection();
         const checked = ids();
@@ -5333,6 +5334,7 @@ class ListPageLayoutComponent extends GeexPageLayout {
             [total]="total()"
             [page]="page() ?? { total: I18N.Geex.pagination }"
             [data]="tableRows()"
+            [trackBy]="trackRow"
             [pi]="pi()"
             [ps]="ps()"
             [columns]="tableColumns()"
@@ -5396,6 +5398,7 @@ i0.ɵɵngDeclareClassMetadata({ minVersion: "12.0.0", version: "20.3.0", ngImpor
             [total]="total()"
             [page]="page() ?? { total: I18N.Geex.pagination }"
             [data]="tableRows()"
+            [trackBy]="trackRow"
             [pi]="pi()"
             [ps]="ps()"
             [columns]="tableColumns()"

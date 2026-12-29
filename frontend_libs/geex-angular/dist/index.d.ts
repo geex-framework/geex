@@ -1465,6 +1465,7 @@ declare class ListPageLayoutComponent extends GeexPageLayout {
         x?: string;
         y?: string;
     }>;
+    protected readonly trackRow: (_: number, row: STData) => unknown;
     readonly tableRows: _angular_core.Signal<{
         checked: boolean;
         disabled?: boolean;

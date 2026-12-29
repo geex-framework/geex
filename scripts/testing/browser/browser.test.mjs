@@ -378,6 +378,12 @@ test("an inbox refresh keeps an unchanged delivery selected and the toolbar usab
   assert.equal(await notice.getByRole("checkbox").isChecked(), false);
 });
 
+async function writeMessage(text, value) {
+  await text.click();
+  await text.fill(value);
+  assert.equal(await text.inputValue(), value);
+}
+
 test("a publisher corrects a draft, sends it to two stations and recalls only the north copy", async t => {
   const page = await openPage(t, app);
   await page.goto("/messaging/admin");
@@ -385,13 +391,53 @@ test("a publisher corrects a draft, sends it to two stations and recalls only th
   const modal = page.getByRole("dialog");
   const provisional = "明日 10 时发车";
   const final = "明日 11 时发车";
+  const text = modal.locator("textarea");
+
+  // The dialog and the change notification can refresh the same list independently.
+  // Drain just these queries before a reload can cancel a read in the old document.
+  const paths = ["/graphql/messages", "/graphql/unreadMessages"];
+  const reads = new Map();
+  let lastRead = 0;
+  page.on("request", request => {
+    if (paths.includes(new URL(request.url()).pathname)) reads.set(request, false);
+  });
+  function finishRead(request) {
+    if (!reads.has(request)) return;
+    reads.set(request, true);
+    lastRead = performance.now();
+  }
+  page.on("requestfinished", finishRead);
+  page.on("requestfailed", finishRead);
+
+  async function submitAndReadBack(action, confirmation) {
+    reads.clear();
+    await button(modal, action).click();
+    await page.getByText(confirmation, { exact: true }).waitFor();
+    await t.waitFor(() => {
+      const observed = [...reads.keys()].map(request => new URL(request.url()).pathname);
+      for (const path of paths) assert.ok(observed.includes(path), "Missing read: " + path);
+      assert.ok(![...reads.values()].includes(false), "Message read still pending");
+      assert.ok(performance.now() - lastRead >= 500, "Message reads still active");
+    }, { timeout: 15000 });
+    for (const request of reads.keys()) {
+      const response = await request.response();
+      assert.ok(response?.ok(), "Failed read: " + new URL(request.url()).pathname);
+      const { data, errors } = await response.json();
+      assert.equal(errors, undefined);
+      if (data.messages) assert.deepEqual(data.messages.items.map(item => item.title), [final]);
+    }
+  }
+
   await button(page, "新建消息").click();
-  await modal.locator("textarea").fill(provisional);
+  await writeMessage(text, provisional);
   await button(modal, "保存").click();
-  await row(page, provisional).getByText("编辑", { exact: true }).click();
-  await modal.locator("textarea").fill(final);
-  await button(modal, "保存").click();
+  const edit = await row(page, provisional).getByText("编辑", { exact: true }).elementHandle();
+  await edit.click();
+  assert.equal(await text.inputValue(), provisional);
+  await writeMessage(text, final);
+  await submitAndReadBack("保存", "修改成功");
   await row(page, final).waitFor();
+  assert.ok(await edit.evaluate(node => node.isConnected), "Refreshing the same message must preserve its edit control");
   await page.reload();
   const notice = row(page, final);
   await notice.waitFor();
@@ -409,8 +455,7 @@ test("a publisher corrects a draft, sends it to two stations and recalls only th
   await notice.getByText("发送", { exact: true }).click();
   await chooseRecipient(page, "north");
   await chooseRecipient(page, "south");
-  await button(modal, "发送").click();
-  await page.getByText("发送成功", { exact: true }).waitFor();
+  await submitAndReadBack("发送", "发送成功");
   await north.notice.waitFor();
   await south.notice.waitFor();
 
@@ -489,12 +534,13 @@ test("concurrent editors review the conflict and keep both changes only after an
     return messages.items[0];
   };
 
+  await row(page, initial).waitFor();
   await page.reload();
   const other = await page.context().newPage();
   await other.goto(admin);
   await row(page, initial).getByText("编辑", { exact: true }).click();
   const text = page.getByRole("dialog").locator("textarea");
-  await text.fill(draft);
+  await writeMessage(text, draft);
   await row(other, initial).getByText("编辑", { exact: true }).click();
   const second = other.getByRole("dialog");
   await second.locator("nz-select").click();
@@ -520,6 +566,7 @@ test("concurrent editors review the conflict and keep both changes only after an
   assert.deepEqual(await stored(), { title: initial, severity: "Warn" });
   await button(page, "保存").click();
   await page.getByText("修改成功", { exact: true }).waitFor();
+  await row(other, draft).getByText("Warn", { exact: true }).waitFor();
   await other.reload();
   await row(other, draft).getByText("Warn", { exact: true }).waitFor();
   assert.deepEqual(await stored(), { title: draft, severity: "Warn" });
