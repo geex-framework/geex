@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { button, loseReceipt, row } from "./harness.mjs";
+import { button, loseReceipt, reload, row } from "./harness.mjs";
 
 const refundPath = "/graphql/createPaymentRefund";
 
@@ -71,7 +71,7 @@ export async function concurrentRefund(t, first, second, delivery) {
         else socket.send(message);
       });
     });
-    await page.reload();
+    await reload(page);
   }
   await row(page, sn).waitFor();
   const a = await prepareRefund(first.page, sn, 30);
@@ -107,7 +107,7 @@ export async function concurrentRefund(t, first, second, delivery) {
   assert.equal(approved.refundRequestNo, verifiedNo);
   assert.equal(submissions, missed ? 2 : 1);
   assert.notEqual(paid.id, approved.id);
-  await page.reload();
+  await reload(page);
   for (const refund of [paid, approved])
     await row(page, refund.refundRequestNo).getByText(sn, { exact: true }).waitFor();
 
@@ -147,7 +147,7 @@ export async function reviewLatePayment(t, desk, reviewer) {
   assert.equal((await readPayment()).status, "Closed");
 
   await reportCharge();
-  await desk.page.reload();
+  await reload(desk.page);
   await original.getByText("待核实", { exact: true }).waitFor();
   assert.equal(await original.getByText("核实收款", { exact: true }).count(), 0);
   const pending = await readPayment();
@@ -164,7 +164,7 @@ export async function reviewLatePayment(t, desk, reviewer) {
   assert.deepEqual(await readPayment(), pending);
 
   const { page } = reviewer;
-  await page.reload();
+  await reload(page);
   const item = row(page, clientSn);
   const verify = item.getByText("核实收款", { exact: true });
   const decision = page.getByRole("dialog").filter({ hasText: "确认订单仍可履约?" });
@@ -183,7 +183,7 @@ export async function reviewLatePayment(t, desk, reviewer) {
   assert.ok(confirmed.reviewConfirmedAt && confirmed.paidAt);
   assert.equal(confirmed.remainingRefundableAmount, 65);
   await reportCharge();
-  await page.reload();
+  await reload(page);
   await item.getByText("Succeeded", { exact: true }).waitFor();
   assert.equal(await verify.count(), 0);
   assert.deepEqual(await readPayment(), confirmed);
@@ -199,7 +199,7 @@ export async function recoverRefund(t, actor) {
   assert.equal(first.refundRequestNo, requestNo);
   assert.equal(first.status, "Succeeded");
   await dialog.getByText("上次申请尚未核实").waitFor();
-  await page.reload();
+  await reload(page);
   await row(page, clientSn).waitFor();
   await button(page, "创建退款").click();
   await dialog.getByText("上次申请尚未核实").waitFor();
@@ -215,7 +215,7 @@ export async function recoverRefund(t, actor) {
   assert.equal(data.createPaymentRefund.id, first.id);
   await dialog.waitFor({ state: "hidden" });
   await row(page, requestNo).waitFor();
-  await page.reload();
+  await reload(page);
   await row(page, requestNo).getByText(clientSn, { exact: true }).waitFor();
   const { payment, paymentRefunds } = await refundLedger(actor, clientSn);
   assert.equal(paymentRefunds.totalCount, 1);

@@ -517,9 +517,10 @@ namespace MongoDB.Entities.Tests
             var author1 = new Author { Name = "John", Age = 30 };
             var author2 = new Author { Name = "John", Age = 30 };
 
-            var result3 = MongoDB.Entities.Core.Comparers.BsonDataDiffer.AreValuesEqual(
-                author1, author2, null, null);
-            // 注意：这里可能返回false，因为不同的实例即使属性相同也被认为不相等
+            Assert.IsTrue(MongoDB.Entities.Core.Comparers.BsonDataDiffer.AreValuesEqual(
+                author1, author1, null, null));
+            Assert.IsFalse(MongoDB.Entities.Core.Comparers.BsonDataDiffer.AreValuesEqual(
+                author1, author2, null, null));
         }
 
         [TestMethod]

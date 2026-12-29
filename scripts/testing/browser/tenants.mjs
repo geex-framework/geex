@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { button, row } from "./harness.mjs";
+import { button, reload, row } from "./harness.mjs";
 
 const code = "coldhub";
 const name = "冷链集散站";
@@ -32,7 +32,7 @@ export async function openSite(host, password) {
   assert.equal(data.createTenant.code, code);
   await editor.waitFor({ state: "hidden" });
   await row(page, code).getByText(name, { exact: true }).waitFor();
-  await page.reload();
+  await reload(page);
   await row(page, code).getByText(name, { exact: true }).waitFor();
   await impact(host, name, true, 1);
 }
@@ -115,7 +115,7 @@ export async function suspendAndReopen(t, host, manager, signInAgain) {
   await orgCount(2).waitFor();
   await title("启用 " + renamed);
   await confirm("启用", 200);
-  await page.reload();
+  await reload(page);
   await site.getByText("已启用", { exact: true }).waitFor();
   await impact(host, renamed, true, 2);
   await oldSessionRejected();

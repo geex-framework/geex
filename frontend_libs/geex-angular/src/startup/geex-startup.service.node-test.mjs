@@ -104,6 +104,22 @@ function boot(href, multiTenant, cookie = "prior") {
   return app;
 }
 
+it("reserves just the initial guarded navigation for an automatic challenge", async () => {
+  const direct = boot("https://admin.example/inventory");
+  await direct.service.load();
+  assert.equal(direct.service.consumeAutoLoginRedirect(), false);
+
+  const automatic = boot("https://admin.example/inventory?_autoLogin=1");
+  await automatic.service.load();
+  assert.equal(automatic.service.consumeAutoLoginRedirect(), true);
+  assert.equal(automatic.service.consumeAutoLoginRedirect(), false);
+
+  const signedIn = boot("https://admin.example/inventory?_autoLogin=1");
+  signedIn.service.oAuthService.hasValidAccessToken = () => true;
+  await signedIn.service.load();
+  assert.equal(signedIn.service.consumeAutoLoginRedirect(), false);
+});
+
 it("initializes application modules and binds the session before starting automatic login", async () => {
   const { service, calls, location } = boot("https://admin.example/inventory?_autoLogin=1&code=SP123#details");
     await service.load();
@@ -297,13 +313,6 @@ it("keeps the tab's original route for manual login after a matching automatic c
     await service.tryOidcCodeCallback();
     assert.equal(location.href, callback);
     assert.deepEqual(calls, ["/inventory?code=SP123"]);
-  });
-});
-
-describe("GeexAuthLogout", () => {
-  it("identifies the configured client for post-logout redirect validation after cancellation", () => {
-    const source = fs.readFileSync(path.join(__dirname, "../auth/logout.ts"), "utf8");
-    assert.match(source, /cancelAuthentication !== true\) throw[\s\S]+oauth\.logOut\(\{ client_id: this\.oauth\.clientId \}\)/);
   });
 });
 

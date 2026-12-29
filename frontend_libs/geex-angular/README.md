@@ -58,9 +58,15 @@ signIn(returnUrl: string, token: string, remember: boolean): void {
 
 Pass `{ token }` for a new registration. WeChat uses `establishSession({ token, returnUrl })` and delegates to the same entry. A new login defaults to persistent storage, including after an abandoned tab-only attempt. An automatic challenge for an existing valid session keeps that session’s storage scope. Pass `remember: false` to keep PKCE state and credentials in this tab and request `geex_tab_only=1` from the issuer. The `oauthStorage` option still supplies the persistent store. The storage adapter now lives in `@geexcode/geex-angular`.
 
+### Signing out
+
+Call `GeexAuthLogout.logout()` to cancel the current session. After a successful server-side revocation of that session, call `finishLogout()` directly. Both paths clear the local user and permissions. When the OIDC client has a `logoutUrl`, the issuer handles the return to the registered login page. Without an end-session endpoint, the Angular router opens `GEEX_LOGIN_PATH` and invokes `GEEX_AFTER_LOGIN_NAVIGATE`.
+
 ### Recovering a tenant link
 
 Startup resolves an explicit `__tenant` before activating an existing session, with or without `_autoLogin=1`. Even a code matching the cookie is checked. A successful auto-login retains the business parameters and fragment.
+
+When startup initiates an anonymous automatic challenge, the issuer decides whether to sign the user in or display a login page. The default authorization module calls `GeexStartupService.consumeAutoLoginRedirect()` to cancel just the first guarded navigation in that document. Subsequent anonymous navigations still redirect to the configured login path with the business URL.
 
 A tab keeps its own tenant selection. Geex adds `__tenant` to requests and to the WebSocket handshake on each connection. Host requests carry an empty value in the query so a proxy can drop the empty header without falling back to the tenant cookie from another tab. Preserve blank query values when forwarding these requests.
 

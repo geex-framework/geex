@@ -1724,6 +1724,7 @@ class GeexStartupService {
     bootstrapPromise = null;
     bootstrapped = false;
     sessionWatchStarted = false;
+    autoLoginPending = false;
     /** APP_INITIALIZER entry. Safe to call concurrently; runs the bootstrap pipeline once. */
     async load() {
         if (this.bootstrapped) {
@@ -1909,6 +1910,13 @@ class GeexStartupService {
             }
         }
     }
+    /** The issuer owns the first anonymous redirect once startup has requested an automatic challenge. */
+    consumeAutoLoginRedirect() {
+        if (!this.autoLoginPending)
+            return false;
+        this.autoLoginPending = false;
+        return true;
+    }
     async tryAutoOAuthLogin() {
         const url = new URL(location.href);
         if (!url.searchParams.get("_autoLogin"))
@@ -1918,6 +1926,7 @@ class GeexStartupService {
         history.replaceState(history.state, "", url.href);
         sessionStorage.setItem(autoLoginTarget, target);
         this.login.start(target);
+        this.autoLoginPending = !this.oAuthService.hasValidAccessToken();
     }
     findMenuByLink(menus, link) {
         for (const menu of menus) {
@@ -2268,9 +2277,11 @@ class GeexAuthLogout {
         this.settings.setUser({});
         this.acl.set({});
         this.oauth.logOut({ client_id: this.oauth.clientId });
-        await this.router.navigateByUrl(this.loginPath).then(() => {
-            this.afterLoginNavigate();
-        });
+        // With an end-session endpoint, the issuer redirects to the registered login page.
+        if (this.oauth.logoutUrl)
+            return;
+        await this.router.navigateByUrl(this.loginPath);
+        this.afterLoginNavigate();
     }
     static ɵfac = i0.ɵɵngDeclareFactory({ minVersion: "12.0.0", version: "20.3.0", ngImport: i0, type: GeexAuthLogout, deps: [], target: i0.ɵɵFactoryTarget.Injectable });
     static ɵprov = i0.ɵɵngDeclareInjectable({ minVersion: "12.0.0", version: "20.3.0", ngImport: i0, type: GeexAuthLogout, providedIn: "root" });

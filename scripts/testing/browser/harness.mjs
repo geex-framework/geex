@@ -5,15 +5,20 @@ import { on, once } from "node:events";
 import { createServer } from "node:net";
 import { resolve } from "node:path";
 import { createInterface } from "node:readline";
-import { chromium } from "playwright";
+import { chromium, firefox, webkit } from "playwright";
 import { traceContext } from "./trace.mjs";
+
+const channel = process.env.GEEX_BROWSER_ENGINE ?? "chromium";
+const viewport = process.env.GEEX_BROWSER_VIEWPORT ?? "1366x900";
+const [width, height] = viewport.split("x").map(Number);
 
 export async function start(t, resources) {
   const password = randomUUID() + "Geex1!";
   const primary = await startHost(t, resources, password);
-  const browser = await chromium.launch();
+  const engine = { chromium, chrome: chromium, msedge: chromium, firefox, webkit }[channel];
+  const browser = await engine.launch(channel === "chrome" || channel === "msedge" ? { channel } : {});
   resources.defer(() => browser.close());
-  t.diagnostic("Chromium " + browser.version());
+  t.diagnostic(`${channel} ${browser.version()} ${viewport}`);
   let secondary;
   return {
     ...primary, browser, password,
@@ -90,19 +95,98 @@ async function startHost(t, resources, password, join) {
 }
 
 const cleanups = new WeakMap();
+const queryWaiters = new WeakMap();
+
+// A mutation and the subscription it triggers can each start a read in the old document.
+// Track each tab independently. Long-lived subscriptions do not use the HTTP operation routes.
+function observeQueries(t, page, origin) {
+  const pending = new Set();
+  let lastCompletion = -Infinity;
+  // A document replacement can leave old reads without a terminal event. SPA navigation keeps the same reads.
+  page.on("response", response => {
+    const request = response.request();
+    if (!request.isNavigationRequest() || request.frame() !== page.mainFrame() ||
+        response.status() !== 200 || !response.headers()["content-type"]?.startsWith("text/html")) return;
+    if (pending.size) t.diagnostic("Previous document requests: " + [...pending].map(operation).join(","));
+    pending.clear();
+    lastCompletion = -Infinity;
+  });
+  page.on("request", request => {
+    const url = new URL(request.url());
+    if (url.origin === origin && url.pathname.startsWith("/graphql/")) pending.add(request);
+  });
+  const finish = request => {
+    if (pending.delete(request)) lastCompletion = performance.now();
+  };
+  page.on("requestfinished", finish);
+  page.on("requestfailed", finish);
+  queryWaiters.set(page, () => t.waitFor(() => {
+    assert.equal(pending.size, 0, "GraphQL operations still in flight");
+    assert.ok(performance.now() - lastCompletion >= 500, "GraphQL reads still active");
+  }, { timeout: 15000 }));
+}
+
+export function waitForQueries(page) {
+  return queryWaiters.get(page)();
+}
+
+export async function reload(page) {
+  await waitForQueries(page);
+  // A driver reload can discard history.state in Firefox. Use the browser's own reload.
+  await Promise.all([
+    page.waitForEvent("load"),
+    page.evaluate(() => { setTimeout(() => location.reload(), 0); }),
+  ]);
+}
+
+export async function revisit(page, url) {
+  await waitForQueries(page);
+  await page.goto(url);
+}
+
+const injected = new WeakSet();
+
+// Attach the exception to the exact request so a real failure on retry remains visible.
+export function failRequest(route, response = "failed") {
+  injected.add(route.request());
+  return typeof response === "string" ? route.abort(response) : route.fulfill(response);
+}
+
+function operation(request) {
+  return new URL(request.url()).pathname.match(/^\/graphql\/(\w+)$/)?.[1] ?? request.resourceType();
+}
 
 export async function openPage(t, app, secrets) {
   const context = await app.browser.newContext({
-    baseURL: app.baseURL, locale: "zh-CN", viewport: { width: 1366, height: 900 },
+    baseURL: app.baseURL, locale: "zh-CN", viewport: { width, height }, screen: { width, height },
     ignoreHTTPSErrors: true,
   });
   context.setDefaultTimeout(15000);
+  context.on("page", page => observeQueries(t, page, app.baseURL));
   const save = await traceContext(context, t.name, app.password, secrets);
   const errors = new Set();
   const closing = new WeakSet();
-  context.on("weberror", event => errors.add(event.error().message));
+  const diagnostics = { browser: channel, viewport, consoleErrors: 0, pageErrors: 0, failedRequests: 0, events: [] };
+  context.on("requestfailed", request => {
+    diagnostics.failedRequests++;
+    diagnostics.events.push({ kind: "requestfailed", operation: operation(request), injected: injected.has(request) });
+  });
+  context.on("response", response => {
+    const status = response.status();
+    if (status < 400) return;
+    const request = response.request();
+    diagnostics.events.push({ kind: "http", operation: operation(request), status, injected: injected.has(request) });
+    if (status >= 500 && !injected.has(request)) errors.add(`${operation(request)} HTTP ${status}`);
+  });
+  context.on("weberror", event => {
+    diagnostics.pageErrors++;
+    errors.add(event.error().message);
+  });
   context.on("console", event => {
     if (event.type() !== "error") return;
+    diagnostics.consoleErrors++;
+    const codeOnly = event.text().match(/\bNG\d{4,}\b|net::ERR_[A-Z_]+|\b[45]\d\d\b/)?.[0];
+    diagnostics.events.push({ kind: "console", code: codeOnly ?? null });
     const code = event.text().match(/\bNG\d{4,}\b|^ERROR .+/)?.[0];
     if (!code) return;
     // A runaway change detection loop also blocks the trace recorder.
@@ -128,7 +212,7 @@ export async function openPage(t, app, secrets) {
   }
   cleanups.get(t).push(async () => {
     try {
-      await save?.();
+      await save?.(diagnostics);
     } finally {
       await context.close();
     }
@@ -151,7 +235,7 @@ export async function loseReceipt(page, path, submit) {
   let accepted;
   await page.route("**" + path + "*", async route => {
     accepted = await route.fetch();
-    await route.abort("failed");
+    await failRequest(route);
   }, { times: 1 });
   await Promise.all([
     page.waitForEvent("requestfailed", r => new URL(r.url()).pathname === path),

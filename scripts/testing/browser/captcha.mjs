@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { button, openPage } from "./harness.mjs";
+import { button, failRequest, openPage, revisit } from "./harness.mjs";
 import { scan } from "./wechat.mjs";
 
 const policy = "/graphql/passwordLoginCaptchaRequired";
@@ -40,7 +40,7 @@ export async function inheritCaptcha(t, app, editor, login) {
   async function load(expected) {
     const [response] = await Promise.all([
       page.waitForResponse(r => new URL(r.url()).pathname === policy),
-      page.goto("/messaging/unread?__tenant=east"),
+      revisit(page, "/messaging/unread?__tenant=east"),
     ]);
     const { data, errors } = await response.json();
     assert.equal(errors, undefined);
@@ -82,7 +82,7 @@ export async function policyUnavailable(t, app, link) {
     if (new URL(page.url()).pathname !== path) return route.continue();
     held = true;
     await waiting.promise;
-    await route.abort("failed");
+    await failRequest(route);
   });
   try {
     if (link) await scan(page, "scan-policy");

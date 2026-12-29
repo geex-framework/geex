@@ -52,7 +52,11 @@ pwsh -NoProfile -File scripts/testing/test-generated-module.ps1 -WithPayments -N
 
 [升级宿主](../../framework_modules/Geex.Upgrade.Tests/UpgradeHost.cs)为每个场景分配独立库, 在同一场景内保留数据并重启进程. `upgrade/` 下的回执包含启动拒绝的原因或启动后的读数. 修复归属后按原账号核对角色和未读消息. 支付核账后核对已退/在途/可退金额及请求号的使用范围. 这些用例会主动写入异常数据, 由 `test-server.ps1` 在本轮临时服务中运行.
 
-PR 保留发现计划/执行摘要/命令回执与浏览器 JUnit 等结果. 在本地可从各轮结果目录查看完整日志和浏览器操作记录. 宿主用例保存的接口观察值位于 `api/cases/`, 会话回读单独写入 `session-cache-observation.json`. 下面的真实宿主和独立验收有额外前提.
+PR 保留发现计划/执行摘要/命令回执/服务端逐例结果和浏览器 JUnit 及诊断. 在服务端 `results.jsonl` 中, `planIndex` 从 0 开始对应 `plan.json` 的 `tests` 数组. 同名项分别占用各自的位置, 延迟展开的数据行共享方法位置. 计划外结果的索引为 `null`, 核对会失败. 按 `summary.json` 的 `trxSha256` 和逐行的 `executionId` 可在本地 `run.trx` 找到参数/原始输出和异常详情. 逐例结果证明执行情况, 业务判据还要核对测试代码和实际回读.
+
+在本地可从各轮结果目录查看完整日志和浏览器操作记录. 宿主用例保存的业务观察值位于 `api/cases/`, 会话回读单独写入 `session-cache-observation.json`. 下面的真实宿主和独立验收有额外前提.
+
+Core/Extensions 通过 `PostGqlRequest` 收到的响应按单次测试分别写入 `api/graphql/*.jsonl`. 按方法名/时间和步骤号查找身份类别/测试用户 ID/脱敏请求/HTTP 状态和响应. 查询无法解析或包含多个操作时隐藏请求和响应正文. 这些本地文件可辅助核对业务 ID 与回读结果, 直接调用服务或使用其他 HTTP 客户端的用例仍需核对各自的记录. 对外分享前按[证据规范](../../docs/Geex项目AI测试硬性规范.md)复核内容.
 
 ## 真实宿主
 

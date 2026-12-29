@@ -50,6 +50,7 @@ runs:
         path: |
           .test-evidence/server-ci/summary.json
           .test-evidence/server-ci/plan.json
+          .test-evidence/server-ci/results.jsonl
           .test-evidence/server-ci/build.json
           .test-evidence/server-ci/discover.json
           .test-evidence/server-ci/execute.json

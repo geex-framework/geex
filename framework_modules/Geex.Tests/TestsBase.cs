@@ -63,6 +63,7 @@ namespace Geex.Tests
             uow.SaveChanges().GetAwaiter().GetResult();
             var client = this.Factory.CreateClient();
             client.DefaultRequestHeaders.Add("Authorization", $"Local {token}");
+            CaptureGraphQlAttribute.Identify(client, user.Id);
             return client;
         }
 

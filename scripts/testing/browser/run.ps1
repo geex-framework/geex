@@ -1,7 +1,11 @@
 #requires -Version 7.3
 param(
     [Parameter(Mandatory)][string] $ResultsDirectory,
-    [string] $TestNamePattern
+    [string] $TestNamePattern,
+    [ValidateSet('chromium','chrome','msedge','firefox','webkit')]
+    [string] $Browser = 'chromium',
+    [ValidateSet('1366x900','1280x720','1920x1080')]
+    [string] $Viewport = '1366x900'
 )
 
 $ErrorActionPreference = 'Stop'
@@ -21,6 +25,8 @@ if ($env:GEEX_BROWSER_REDIS_IMAGE) { $env:GEEX_TEST_REDIS_IMAGE = $env:GEEX_BROW
     param($services)
     $out = $services.Output
     $env:GEEX_BROWSER_EVIDENCE = "$out/trace"
+    $env:GEEX_BROWSER_ENGINE = $Browser.ToLowerInvariant()
+    $env:GEEX_BROWSER_VIEWPORT = $Viewport
     $env:GEEX_BROWSER_REDIS_DATABASE = '12'
     $env:GEEX_BROWSER_MONGO_PORT = $services.MongoPort
     $env:GEEX_BROWSER_REDIS_PORT = $services.RedisPort
@@ -43,7 +49,14 @@ if ($env:GEEX_BROWSER_REDIS_IMAGE) { $env:GEEX_TEST_REDIS_IMAGE = $env:GEEX_BROW
     $traces = foreach ($context in Get-ChildItem -LiteralPath "$out/trace" -Directory -Filter 'context-*') {
         $dir = $context.FullName
         if (!(Get-Item -LiteralPath "$dir/trace.zip").Length) { throw "Missing trace in $dir." }
-        (Get-Content -LiteralPath "$dir/test.txt" -Raw).Trim()
+        $name = (Get-Content -LiteralPath "$dir/test.txt" -Raw).Trim()
+        $record = Get-Content -LiteralPath "$dir/diagnostics.json" -Raw | ConvertFrom-Json
+        if ($record.test -cne $name -or $record.browser -ne $Browser -or $record.viewport -ne $Viewport -or
+            $record.traceSha256 -ne (Get-FileHash -LiteralPath "$dir/trace.zip").Hash -or
+            $null -eq $record.consoleErrors -or $null -eq $record.pageErrors -or $null -eq $record.failedRequests) {
+            throw "Incomplete browser diagnostics in $dir."
+        }
+        $name
     }
     if (!$names.SetEquals([string[]]@($traces))) {
         throw 'Browser traces do not match the tests that ran.'

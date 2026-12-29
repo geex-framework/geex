@@ -9,7 +9,6 @@ using Microsoft.VisualStudio.TestTools.UnitTesting;
 using MongoDB.Bson;
 using MongoDB.Driver;
 using MongoDB.Entities.InnerQuery;
-using MongoDB.Entities.Tests.Fixtures;
 using MongoDB.Entities.Tests.Models;
 
 using Shouldly;
@@ -962,19 +961,16 @@ namespace MongoDB.Entities.Tests
         }
 
         [TestMethod]
-        public async Task where_condition_should_be_optimized()
+        public void successive_filters_should_apply_before_count_and_paging()
         {
-            var dbContext = await GetDbContext();
-        }
+            using var read = new DbContext();
+            var query = read.Query<TestEntity>().AsNoTracking()
+                .Where(row => row.Value >= 2)
+                .Where(row => row.Name.StartsWith("a") || row.Value == 4);
 
-        private static async Task<DbContext> GetDbContext()
-        {
-            var dbContext = new DbContext(TestFixture.ServiceProvider);
-            await dbContext.DeleteTypedAsync<TestEntity>();
-            await dbContext.SaveChanges();
-            dbContext.Dispose();
-            dbContext = new DbContext();
-            return dbContext;
+            query.Count().ShouldBe(2);
+            query.OrderBy(row => row.Value).Skip(1).Take(1)
+                .Select(row => row.Name).ToList().ShouldBe(new[] { "b2" });
         }
 
         [TestMethod]

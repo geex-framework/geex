@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { revisionConflictMessage } from "./assertions.mjs";
 import { createHash, randomBytes } from "node:crypto";
 
 // The caller owns the isolated host and the authenticated administrator session.
@@ -20,10 +21,12 @@ export async function verify({ endpoint, authorization, loginReviewer, record, w
     const { data, errors } = await response.json();
     const failure = errors?.map(x => x.message).join(" ");
     record({ operation, actor, status: response.status, expectedError: !!expectedError, error: failure,
+      code: errors?.[0]?.extensions?.code, reason: errors?.[0]?.extensions?.reason,
       ...(operation.endsWith("PurchaseOrder") || operation === "purchaseOrderById" ? { result: data?.[operation] } : {}) });
     if (expectedError) {
       assert.equal(response.status, expectedError === "forbidden" ? 403 : expectedError === "conflict" ? 409 : 400, operation + ": " + failure);
-      assert.match(failure ?? "", expectedError === "forbidden" ? /权限|授权|authorized|policy|forbidden/i : expectedError === "conflict" ? /记录已被其他操作更新/ : expectedError, operation + ": " + failure);
+      if (expectedError === "conflict") revisionConflictMessage({ errors, data });
+      else assert.match(failure ?? "", expectedError === "forbidden" ? /权限|授权|authorized|policy|forbidden/i : expectedError, operation + ": " + failure);
       assert.equal(data?.[operation] ?? null, null);
       return;
     }

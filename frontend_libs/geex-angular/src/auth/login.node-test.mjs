@@ -1,12 +1,17 @@
 import assert from "node:assert/strict";
 import fs from "node:fs";
-import { createRequire } from "node:module";
+import { createRequire, register } from "node:module";
 import { describe, it } from "node:test";
 import vm from "node:vm";
 import ts from "typescript";
 import "@angular/compiler";
 import { createEnvironmentInjector, Injector } from "@angular/core";
+import { Router } from "@angular/router";
+import { ACLService } from "@delon/acl";
+import { SettingsService } from "@delon/theme";
 import { OAuthService } from "angular-oauth2-oidc";
+import { Apollo } from "apollo-angular";
+import { of } from "rxjs";
 import { GeexOAuthStorage } from "./oauth-storage.ts";
 
 const require = createRequire(import.meta.url);
@@ -17,6 +22,49 @@ const login = {};
 vm.compileFunction(outputText, ["exports", "require"])(login, name =>
   name === "./oauth-storage" ? { GeexOAuthStorage } : require(name));
 const { GeexAuthLogin } = login;
+
+globalThis.window = { addEventListener() {}, removeEventListener() {} };
+globalThis.location = new URL("https://admin.example.test/orders");
+globalThis.history = { state: null };
+register("../test-loader.mjs", import.meta.url);
+const api = await import("@geexcode/geex-angular");
+
+describe("GeexAuthLogout", () => {
+  function session(t, logoutUrl, accepted = true) {
+    const calls = [];
+    const injector = createEnvironmentInjector([
+      api.GeexAuthLogout,
+      { provide: api.GEEX_I18N, useValue: { Geex: { session: { logoutFailed: "Cancellation rejected" } } } },
+      { provide: Apollo, useValue: { mutate: () => of({ data: { cancelAuthentication: accepted } }) } },
+      { provide: SettingsService, useValue: { setUser: user => calls.push(user) } },
+      { provide: ACLService, useValue: { set: acl => calls.push(acl) } },
+      { provide: OAuthService, useValue: { clientId: "admin", logoutUrl, logOut: params => calls.push(params) } },
+      { provide: Router, useValue: { navigateByUrl: async url => calls.push(url) } },
+      { provide: api.GEEX_LOGIN_PATH, useValue: "/login" },
+      { provide: api.GEEX_AFTER_LOGIN_NAVIGATE, useValue: () => calls.push("after login navigation") },
+    ], Injector.NULL);
+    t.after(() => injector.destroy());
+    return { logout: injector.get(api.GeexAuthLogout), calls };
+  }
+
+  it("lets the identity server redirect without starting a second login page", async t => {
+    const { logout, calls } = session(t, "https://api.example.test/idsvr/endsession");
+    await logout.logout();
+    assert.deepEqual(calls, [{}, {}, { client_id: "admin" }]);
+  });
+
+  it("navigates locally after revocation when there is no end-session endpoint", async t => {
+    const { logout, calls } = session(t, "");
+    await logout.finishLogout();
+    assert.deepEqual(calls, [{}, {}, { client_id: "admin" }, "/login", "after login navigation"]);
+  });
+
+  it("retains the current session when cancellation is rejected", async t => {
+    const { logout, calls } = session(t, "https://api.example.test/idsvr/endsession", false);
+    await assert.rejects(logout.logout(), /Cancellation rejected/);
+    assert.deepEqual(calls, []);
+  });
+});
 
 describe("GeexAuthLogin and GeexOAuthStorage", () => {
   function storage() {

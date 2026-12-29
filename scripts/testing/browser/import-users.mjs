@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { button, row } from "./harness.mjs";
+import { button, reload, row } from "./harness.mjs";
 
 export async function importEmployees(t, hr, planner, xlsx, password) {
   const { page } = hr;
@@ -84,7 +84,7 @@ export async function importEmployees(t, hr, planner, xlsx, password) {
   assert.deepEqual(accepted.errors, []);
   await modal.waitFor({ state: "hidden" });
   for (const name of names) await row(page, name).waitFor();
-  await page.reload();
+  await reload(page);
   for (const name of names) await row(page, name).waitFor();
   const created = await readEmployees();
   assert.deepEqual(created.map(u => u.username), names);

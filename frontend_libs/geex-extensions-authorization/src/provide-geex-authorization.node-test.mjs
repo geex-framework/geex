@@ -12,6 +12,14 @@ import { ACLService } from "@delon/acl";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 
+  function load(file, bindings) {
+    const source = fs.readFileSync(path.join(__dirname, file), "utf8");
+    const { outputText } = ts.transpileModule(source, {
+      compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS, experimentalDecorators: true },
+    });
+    compileFunction(outputText, ["exports", "require"])(bindings, () => bindings);
+  }
+
 describe("provideGeexAuthorization", () => {
   it("registers the authorization module and thin adapters", () => {
     const provide = fs.readFileSync(path.join(__dirname, "provide-geex-authorization.ts"), "utf8");
@@ -30,20 +38,42 @@ describe("provideGeexAuthorization", () => {
     assert.match(api, /authorize\.guard/);
   });
 
+  it("leaves the first automatic redirect to the issuer and otherwise redirects anonymous users to login", async () => {
+    const bindings = {
+      OAuthService: Symbol(), Router: Symbol(), GeexStartupService: Symbol(), GEEX_LOGIN_PATH: Symbol(),
+    };
+    load("authorization.module.ts", bindings);
+    let pending = true;
+    const startup = { consumeAutoLoginRedirect() {
+      const current = pending;
+      pending = false;
+      return current;
+    } };
+    for (const provideStartup of [true, false]) {
+      const injector = Injector.create({ providers: [
+        { provide: bindings.OAuthService, useValue: { hasValidAccessToken: () => false } },
+        { provide: bindings.Router, useValue: { parseUrl: url => url } },
+        { provide: bindings.GEEX_LOGIN_PATH, useValue: "/auth/login" },
+        ...(provideStartup ? [{ provide: bindings.GeexStartupService, useValue: startup }] : []),
+      ] });
+      try {
+        const module = bindings.createAuthorizationModule(injector);
+        const state = { url: "/orders?id=42#lines" };
+        if (provideStartup) assert.equal(await module.canActivate(null, state), false);
+        assert.equal(await module.canActivate(null, state), "/auth/login?redirect_uri=%2Forders%3Fid%3D42%23lines");
+      } finally {
+        injector.destroy();
+      }
+    }
+  });
+
   it("waits for module startup before reading the user and persists subsequent permission changes once", async () => {
     let requests = 0;
     const writes = [];
     const geex = { authentication: { init: async () => { requests++; }, user: () => ({ id: "a" }) } };
     const bindings = { geex, ACLService, DestroyRef, Injectable: () => type => type };
-    function load(file) {
-      const source = fs.readFileSync(path.join(__dirname, file), "utf8");
-      const { outputText } = ts.transpileModule(source, {
-        compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS, experimentalDecorators: true },
-      });
-      compileFunction(outputText, ["exports", "require"])(bindings, () => bindings);
-    }
-    load("local-storage-acl.service.ts");
-    load("authorization.module.ts");
+    load("local-storage-acl.service.ts", bindings);
+    load("authorization.module.ts", bindings);
     const { AlainConfigService } = createRequire(import.meta.resolve("@delon/acl"))("@delon/util/config");
     const injector = Injector.create({ providers: [
       { provide: AlainConfigService, useValue: { merge: (_, defaults) => defaults } },

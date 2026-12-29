@@ -14,6 +14,9 @@ const server = "server/modules/GeexOrgGeex.Purchasing/GeexOrgGeex.Purchasing.Cor
 const client = "client/admin/ClientApp/src/app/modules/purchasing";
 const model = server + "/Entities/PurchaseOrder.cs";
 const mutation = server + "/Gql/PurchaseOrder.Mutation.cs";
+const orderRequests = server + "/Abstractions/Requests/OrderRequests.cs";
+const initialLines = "public PurchaseLineInput[]? Lines";
+const requiredLines = "public required PurchaseLineInput[] Lines";
 const operations = client + "/graphql/operations.gql";
 const actions = ["Submit", "Withdraw", "Approve", "Reject"];
 const actionName = verb => verb[0].toLowerCase() + verb.slice(1) + "PurchaseOrder";
@@ -47,9 +50,11 @@ if (stage === "init") {
     '    <ProjectReference Include="../../GeexOrgGeex.Suppliers/GeexOrgGeex.Suppliers.Core/GeexOrgGeex.Suppliers.Core.csproj" />\n  </ItemGroup>');
   patch(server + "/Purchasing.Module.cs", "typeof(global::Geex.Common.GeexCommonModule)", "typeof(global::Geex.Common.GeexCommonModule), typeof(global::GeexOrgGeex.Suppliers.Core.SuppliersModule)");
   patch(model, "        uow.Attach(this);", "        SetDetails(uow, SupplierId, request.Lines, request.AttachmentIds);\n        uow.Attach(this);");
-  patch(model, "        this.RequireRevision(request.Revision);", "        this.RequireRevision(request.Revision);\n        CheckEdit(request);");
+  patch(model, "        // <geex:edit>", "        CheckEdit(request);\n        // <geex:edit>");
   fs.writeFileSync(server + "/Entities/PurchaseOrder.Operations.cs", source("domain/PurchaseOrder.Operations.cs"));
-  fs.writeFileSync(server + "/Abstractions/Requests/OrderRequests.cs", source("domain/OrderRequests.cs"));
+  fs.writeFileSync(orderRequests, source("domain/OrderRequests.cs"));
+  // The generated page cannot supply custom lines until append. SetDetails still rejects missing lines.
+  patch(orderRequests, requiredLines, initialLines);
 
   patch(server + "/Purchasing.Permission.cs", "\n}", "\n" + actions.map(verb =>
     `    public static PurchasingPermission ${verb} { get; } = new("mutation_${actionName(verb)}");`).join("\n") + "\n}");
@@ -64,8 +69,8 @@ if (stage === "init") {
         entity.${verb}(request);
         return entity;
     }`).join("") + "\n}");
-  patch(operations, "  # <geex:brief>", "  status\n  total\n  submittedById\n  # <geex:brief>");
-  patch(operations, "  revision", "  revision\n  lines { description quantity unitPrice amount }\n  attachmentIds\n  decidedById");
+  patch(operations, "  # <geex:brief>", "  status\n  total\n  # <geex:brief>");
+  patch(operations, "  # <geex:detail>", "  lines { description quantity unitPrice amount }\n  attachmentIds\n  submittedById\n  decidedById\n  # <geex:detail>");
   fs.appendFileSync(operations, actions.map(verb => `
 mutation ${actionName(verb)}($request: ${verb}PurchaseOrderRequest!) {
   ${actionName(verb)}(request: $request) { id status }
@@ -79,12 +84,15 @@ mutation ${actionName(verb)}($request: ${verb}PurchaseOrderRequest!) {
 } else {
   assert.deepEqual(JSON.parse(read(".geex/business/purchasing.json")), JSON.parse(source("purchasing.json")),
     "Expected the registered purchasing module before the note field was added.");
-  assert.match(read(model), /CheckEdit\(request\)/);
+  const reviewedEdit = /this\.RequireRevision\(request\.Id, request\.Revision\);\s*CheckEdit\(request\);/;
+  assert.match(read(model), reviewedEdit);
   generate("purchasing-note");
-  assert.match(read(model), /CheckEdit\(request\)/);
+  assert.match(read(model), reviewedEdit);
   assert.match(read(model), /request\.Note\.HasValue/);
-  assert.match(read(operations), /lines \{ description/);
-  assert.match(read(operations), /\n  note\n/);
+  const [brief, detail] = read(operations).split("fragment PurchaseOrderDetail on PurchaseOrder {");
+  assert.doesNotMatch(brief, /\blines\b/);
+  assert.match(detail, /lines \{ description/);
+  assert.match(detail, /\n  note\n/);
 
   for (const [locale, labels] of [["zh-CN", ["提交采购订单", "撤回采购订单", "通过采购订单", "驳回采购订单"]],
     ["en-US", ["Submit order", "Withdraw order", "Approve order", "Reject order"]]]) {
@@ -118,4 +126,6 @@ mutation ${actionName(verb)}($request: ${verb}PurchaseOrderRequest!) {
   patch(editor, "        // <geex:create>", "        lines: value.lines, attachmentIds: value.attachmentIds,\n        // <geex:create>");
   patch(editor, "    const item = this.entity;", "    if (!this.editable || !this.validLines) return false;\n    const item = this.entity;");
   fs.writeFileSync(client + "/pages/edit.page.html", source("client/edit.page.html"));
+  patch(orderRequests, initialLines, requiredLines);
+  assert.equal(read(orderRequests), source("domain/OrderRequests.cs"));
 }

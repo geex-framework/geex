@@ -43,8 +43,9 @@ export class GeexAuthLogout {
     this.settings.setUser({});
     this.acl.set({});
     this.oauth.logOut({ client_id: this.oauth.clientId });
-    await this.router.navigateByUrl(this.loginPath).then(() => {
-      this.afterLoginNavigate();
-    });
+    // With an end-session endpoint, the issuer redirects to the registered login page.
+    if (this.oauth.logoutUrl) return;
+    await this.router.navigateByUrl(this.loginPath);
+    this.afterLoginNavigate();
   }
 }

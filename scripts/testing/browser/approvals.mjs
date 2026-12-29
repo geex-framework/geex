@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
-import { button } from "./harness.mjs";
+import { button, reload, revisit } from "./harness.mjs";
 
 export async function startApproval(applicant, name, nodes) {
   const { createApprovalFlow } = await applicant.graphql(`mutation($request: CreateApprovalFlowRequest!) {
@@ -15,12 +15,20 @@ export function approvalTask(page, name) {
   return page.getByRole("row").filter({ hasText: name }).getByText("去处理", { exact: true });
 }
 
+async function confirmAction(page, dialog) {
+  const success = page.getByText("操作成功", { exact: true });
+  await success.waitFor({ state: "hidden" });
+  await Promise.all([
+    success.waitFor(),
+    dialog.waitFor({ state: "hidden" }),
+    button(dialog, /确\s*定/).click(),
+  ]);
+}
+
 export async function confirmOpinion(page, opinion) {
   const dialog = page.getByRole("dialog");
   await dialog.locator("textarea").fill(opinion);
-  await button(dialog, /确\s*定/).click();
-  await dialog.waitFor({ state: "hidden" });
-  await page.getByText("操作成功", { exact: true }).waitFor();
+  await confirmAction(page, dialog);
 }
 
 export async function prepareInspection(applicant, reviewer, template, name, file) {
@@ -83,13 +91,11 @@ export async function repeatReview(t, applicant, original, replacement, last, in
   await transfer.locator("input").click();
   await transfer.locator("input").fill("reliefchecker");
   await original.page.getByTitle("reliefchecker", { exact: true }).click();
-  await button(transfer, /确\s*定/).click();
-  await transfer.waitFor({ state: "hidden" });
-  await original.page.getByText("操作成功", { exact: true }).waitFor();
+  await confirmAction(original.page, transfer);
   assert.equal((await readFlow()).activeNode.auditUserId, replacement.id);
 
   await approve(replacement, "现场验收", "到货无破损");
-  await replacement.page.goto(inbox);
+  await revisit(replacement.page, inbox);
   await openTask(last, "费用复核");
   await button(last.page, "驳回").click();
   const reject = last.page.getByRole("dialog");
@@ -97,18 +103,18 @@ export async function repeatReview(t, applicant, original, replacement, last, in
   // Both inspectors have a step with the same name. Only the active inspector can receive a return.
   await last.page.getByTitle(/^\d+\. 现场验收$/).click();
   await confirmOpinion(last.page, "请复核随货发票");
-  await last.page.goto(inbox);
+  await revisit(last.page, inbox);
   const returned = await readFlow();
   assert.equal(returned.status, "Processing");
   assert.equal(returned.activeNode.auditUserId, replacement.id);
-  await original.page.reload();
+  await reload(original.page);
   await original.page.getByText("已转交", { exact: true }).first().waitFor();
   assert.equal(await button(original.page, "通过").count(), 0);
 
   await approve(replacement, "现场验收", "随货发票已复核");
   await approve(last, "费用复核", "同意结算");
   await applicant.page.getByRole("row").filter({ hasText: name + " 审批完成" }).waitFor();
-  await applicant.page.reload();
+  await reload(applicant.page);
   const saved = await readFlow();
   assert.equal(saved.status, "Finished");
   const path = saved.nodes.sort((a, b) => a.index - b.index);

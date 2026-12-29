@@ -7,6 +7,7 @@ using System.Text.Json;
 using Geex.Extensions.Backups.Core;
 using Geex.Extensions.Backups.Core.Entities;
 using Geex.Extensions.Backups.Core.Jobs;
+using Geex.Extensions.Backups.Gql;
 using Microsoft.Extensions.DependencyInjection;
 using MongoDB.Bson;
 using MongoDB.Driver;
@@ -14,13 +15,87 @@ using MongoDB.Entities;
 using StackExchange.Redis;
 using StackExchange.Redis.Extensions.Core.Abstractions;
 using Xunit;
+using Xunit.Abstractions;
 
 namespace Geex.Extensions.Backups.Tests;
 
 [Collection("Backups")]
-public class BackupLockTests(BackupFixture fixture)
+public class BackupLockTests(BackupFixture fixture, ITestOutputHelper output)
 {
     private IDatabase Redis => fixture.Services.GetRequiredService<IRedisDatabase>().Database;
+
+    [Theory]
+    [InlineData(1)]
+    [InlineData(2)]
+    public async Task ExpirationAcknowledgesCommittedCleanupWhenReleaseTimesOut(int timeouts)
+    {
+        using var services = WithReleaseTimeouts(timeouts);
+        using var scope = services.CreateScope();
+        var work = scope.ServiceProvider.GetRequiredService<IUnitOfWork>();
+        var backup = new Backup(work, BackupIntegrationTests.NextSlot());
+        await work.SaveChanges();
+        Assert.Equal(BackupStatus.Succeeded, backup.Status);
+        var file = backup.File!.GetFilePath();
+        Assert.True(File.Exists(file));
+        var mutation = new BackupMutation(work, new BackupsExecution(services));
+        try
+        {
+            bool? result = null;
+            var error = await Record.ExceptionAsync(async () =>
+            {
+                result = await mutation.ExpireBackup(backup.Id, CancellationToken.None);
+            });
+            var stored = await DB.Collection<Backup>().Find(x => x.Id == backup.Id).SingleAsync();
+            var release = (ResultOverrideProxy)(object)services.GetRequiredService<IRedisDatabase>().Database;
+            output.WriteLine(JsonSerializer.Serialize(new
+            {
+                backup.Id, before = backup.Status.ToString(), after = stored.Status.ToString(), stored.BlobObjectId,
+                fileExists = File.Exists(file), result, error = error?.GetType().Name, release.Calls, timeouts
+            }));
+            Assert.Equal(BackupStatus.Expired, stored.Status);
+            Assert.Null(stored.BlobObjectId);
+            Assert.False(File.Exists(file));
+            Assert.Null(error);
+            Assert.True(result);
+            Assert.Equal(2, release.Calls);
+            await using var next = await BackupLock.AcquireAsync(fixture.Services, CancellationToken.None);
+            if (timeouts == 1) Assert.NotNull(next);
+            else Assert.Null(next);
+        }
+        finally
+        {
+            await using var recovery = await BackupLock.AcquireAsync(fixture.Services, CancellationToken.None, force: true);
+            Assert.NotNull(recovery);
+        }
+        Assert.False(await Redis.KeyExistsAsync(BackupLock.Key));
+    }
+
+    [Fact]
+    public async Task ReleaseTimeoutDoesNotMaskTheExpirationFailure()
+    {
+        using var services = WithReleaseTimeouts(1);
+        using var scope = services.CreateScope();
+        var mutation = new BackupMutation(scope.ServiceProvider.GetRequiredService<IUnitOfWork>(), new BackupsExecution(services));
+        try
+        {
+            var error = await Assert.ThrowsAsync<InvalidOperationException>(() =>
+                mutation.ExpireBackup(ObjectId.GenerateNewId().ToString(), CancellationToken.None));
+            Assert.Equal("Backup not found.", error.Message);
+            Assert.False(await Redis.KeyExistsAsync(BackupLock.Key));
+        }
+        finally
+        {
+            await using var recovery = await BackupLock.AcquireAsync(fixture.Services, CancellationToken.None, force: true);
+        }
+    }
+
+    private ServiceProvider WithReleaseTimeouts(int count)
+    {
+        var database = OverrideResult(Redis, nameof(IDatabase.LockReleaseAsync),
+            Task.FromException<bool>(new RedisTimeoutException("UNWATCH timed out", CommandStatus.Sent)));
+        ((ResultOverrideProxy)(object)database).Limit = count;
+        return fixture.CreateServices(OverrideResult(fixture.Services.GetRequiredService<IRedisDatabase>(), "get_Database", database));
+    }
 
     [Theory]
     [InlineData(false)]
@@ -298,11 +373,11 @@ public class BackupLockTests(BackupFixture fixture)
         public string Method = "";
         public object Result = null!;
         public int Calls;
+        public int Limit = int.MaxValue;
 
         protected override object? Invoke(MethodInfo? targetMethod, object?[]? args)
         {
-            if (targetMethod!.Name != Method) return targetMethod.Invoke(Target, args);
-            Calls++;
+            if (targetMethod!.Name != Method || ++Calls > Limit) return targetMethod.Invoke(Target, args);
             return Result;
         }
     }

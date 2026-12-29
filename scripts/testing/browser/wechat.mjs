@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { button, openPage } from "./harness.mjs";
+import { button, openPage, reload, revisit } from "./harness.mjs";
 
 // Stand in for the external scan only. The return URI and state come from the real login page.
 export async function scan(page, code) {
@@ -13,7 +13,7 @@ export async function scan(page, code) {
       location.assign(callback);
     };`,
   }));
-  await page.goto("/messaging/unread");
+  await revisit(page, "/messaging/unread");
   await page.getByText("微信登录", { exact: true }).click();
   await page.waitForURL(url => url.pathname === "/authentication/user-login-link" || url.pathname === "/messaging/unread");
 }
@@ -30,11 +30,11 @@ export async function linkAndRemove(t, app, visit) {
   const returning = await openPage(t, app);
   await scan(returning, "scan-existing");
   await returning.getByText("微信收货回执", { exact: true }).waitFor();
-  await returning.reload();
+  await reload(returning);
   await returning.getByRole("navigation").getByText(account, { exact: true }).waitFor();
 
   const local = await visit(t, account, "/identity/me");
-  await returning.reload();
+  await reload(returning);
   await returning.getByText("微信收货回执", { exact: true }).waitFor();
   const unlink = button(local.page, "解除关联");
   await unlink.click();
@@ -46,11 +46,11 @@ export async function linkAndRemove(t, app, visit) {
   ]);
   assert.equal((await confirmation.json()).data?.unlinkLogin, true);
   await local.page.getByText("尚未关联微信", { exact: true }).waitFor();
-  await local.page.reload();
+  await reload(local.page);
   await local.page.getByText("尚未关联微信", { exact: true }).waitFor();
   const [denied] = await Promise.all([
     returning.waitForResponse(r => new URL(r.url()).pathname === "/idsvr/userinfo"),
-    returning.reload(),
+    reload(returning),
   ]);
   assert.equal(denied.status(), 401);
   await returning.getByText(/当前登录会话已失效/).waitFor();

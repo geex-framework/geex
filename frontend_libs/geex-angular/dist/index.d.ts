@@ -331,6 +331,7 @@ declare class GeexStartupService {
     private bootstrapPromise;
     private bootstrapped;
     private sessionWatchStarted;
+    private autoLoginPending;
     /** APP_INITIALIZER entry. Safe to call concurrently; runs the bootstrap pipeline once. */
     load(): Promise<void>;
     private bootstrap;
@@ -338,6 +339,8 @@ declare class GeexStartupService {
     /** Fill tokenEndpoint gaps after discovery (or when discovery is unreachable). */
     private ensureOAuthTokenEndpoint;
     private bindUiSession;
+    /** The issuer owns the first anonymous redirect once startup has requested an automatic challenge. */
+    consumeAutoLoginRedirect(): boolean;
     tryAutoOAuthLogin(): Promise<void>;
     private findMenuByLink;
     private findSystemConfigGroup;

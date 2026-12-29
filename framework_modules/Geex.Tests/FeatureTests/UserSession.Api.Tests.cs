@@ -20,9 +20,6 @@ public class UserSessionApiTests : TestsBase
     {
     }
 
-    public new HttpClient AnonymousClient => Record(base.AnonymousClient);
-    public new HttpClient SuperAdminClient => Record(base.SuperAdminClient);
-
     [Fact]
     public async Task AuthenticationAudit_RedactsCredentialsAndKeepsTheSessionOwner()
     {
@@ -475,71 +472,6 @@ public class UserSessionApiTests : TestsBase
                 };
                 await File.WriteAllTextAsync(Path.Combine(root, "session-cache-observation.json"), observation.ToJsonString());
             }
-        }
-    }
-
-    private static HttpClient Record(HttpClient client)
-    {
-        var root = Environment.GetEnvironmentVariable("PIMS_AF_EVIDENCE");
-        return string.IsNullOrWhiteSpace(root)
-            ? client
-            : new HttpClient(new SessionEvidenceHandler(client, root)) { BaseAddress = client.BaseAddress };
-    }
-
-    private sealed class SessionEvidenceHandler(HttpClient client, string root) : HttpMessageHandler
-    {
-        private static readonly object EvidenceLock = new();
-
-        protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
-        {
-            using var forwarded = new HttpRequestMessage(request.Method, request.RequestUri);
-            foreach (var header in request.Headers) forwarded.Headers.TryAddWithoutValidation(header.Key, header.Value);
-            var body = "{}";
-            if (request.Content is not null)
-            {
-                var bytes = await request.Content.ReadAsByteArrayAsync(cancellationToken);
-                body = System.Text.Encoding.UTF8.GetString(bytes);
-                forwarded.Content = new ByteArrayContent(bytes);
-                foreach (var header in request.Content.Headers) forwarded.Content.Headers.TryAddWithoutValidation(header.Key, header.Value);
-            }
-            var response = await client.SendAsync(forwarded, cancellationToken);
-            var content = await response.Content.ReadAsStringAsync(cancellationToken);
-            var entry = JsonNode.Parse(body)!.AsObject();
-            entry["response"] = JsonNode.Parse(content);
-            entry["statusCode"] = (int)response.StatusCode;
-            entry["at"] = DateTimeOffset.UtcNow.ToString("o");
-            Redact(entry);
-            var folder = Path.Combine(root, "session-api");
-            lock (EvidenceLock)
-            {
-                Directory.CreateDirectory(folder);
-                File.AppendAllText(Path.Combine(folder, "http.jsonl"), entry.ToJsonString() + Environment.NewLine);
-            }
-            return response;
-        }
-
-        private static void Redact(JsonNode? node)
-        {
-            if (node is JsonObject obj)
-            {
-                foreach (var pair in obj.ToArray())
-                {
-                    if (pair.Key is "token" or "password" or "accessToken" or "refreshToken")
-                        obj[pair.Key] = "[REDACTED]";
-                    else
-                        Redact(pair.Value);
-                }
-            }
-            else if (node is JsonArray array)
-            {
-                foreach (var child in array) Redact(child);
-            }
-        }
-
-        protected override void Dispose(bool disposing)
-        {
-            if (disposing) client.Dispose();
-            base.Dispose(disposing);
         }
     }
 

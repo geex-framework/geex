@@ -88,6 +88,7 @@ export class GeexStartupService {
   private bootstrapPromise: Promise<void> | null = null;
   private bootstrapped = false;
   private sessionWatchStarted = false;
+  private autoLoginPending = false;
 
   /** APP_INITIALIZER entry. Safe to call concurrently; runs the bootstrap pipeline once. */
   async load(): Promise<void> {
@@ -276,6 +277,13 @@ export class GeexStartupService {
     }
   }
 
+  /** The issuer owns the first anonymous redirect once startup has requested an automatic challenge. */
+  consumeAutoLoginRedirect(): boolean {
+    if (!this.autoLoginPending) return false;
+    this.autoLoginPending = false;
+    return true;
+  }
+
   async tryAutoOAuthLogin(): Promise<void> {
     const url = new URL(location.href);
     if (!url.searchParams.get("_autoLogin")) return;
@@ -285,6 +293,7 @@ export class GeexStartupService {
     history.replaceState(history.state, "", url.href);
     sessionStorage.setItem(autoLoginTarget, target);
     this.login.start(target);
+    this.autoLoginPending = !this.oAuthService.hasValidAccessToken();
   }
 
   private findMenuByLink(menus: Menu[], link: string): Menu | undefined {

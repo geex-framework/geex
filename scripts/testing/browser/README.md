@@ -66,5 +66,8 @@ pwsh -NoProfile -File scripts/testing/browser/run.ps1 -ResultsDirectory "$run/ru
 
 - 每次调用使用新的结果目录. 首个进程生成随机数据库名/临时登录凭据和本机证书, 并拒绝使用非空的 Redis 库. 跨实例用例启动第二个进程, 复用同一轮的数据和缓存. 退出时[共用脚本](../with-test-services.ps1)只回收本次创建的服务和网络. 若中途强制终止, 按 `compose.json` 和 `containers.txt` 核对名称/容器 ID/网络及进程占用后处理.
 - 单独复验时, 可在运行命令后加 `-TestNamePattern 'downloaded workbook'` 按用例标题筛选. 结果目录仍需使用新路径. 没有匹配的场景时脚本报错退出.
+- 默认使用 Chromium 和 1366x900 视口. 桌面验收可指定 `-Browser webkit -Viewport 1280x720`. 浏览器还可选 `chrome`/`msedge`/`firefox`, 1080p 使用 `1920x1080`. Chrome/Edge 使用本机安装的渠道, Firefox/WebKit 使用与项目 Playwright 匹配的引擎. 每种组合分别指定空的结果目录.
+- 当用例需要刷新回读时, `reload(page)` 等待当前页的 GraphQL 请求完成后调用浏览器的 `location.reload()`, 以保留历史状态. 在同一页再次打开链接使用 `revisit(page, url)`. 业务成功仍由用例核对回读值.
+- 每个上下文的 `diagnostics.json` 记录浏览器版本/视口/控制台错误数/未捕获异常数/失败请求数/HTTP 错误和 Trace 摘要. 故障用例用 `failRequest(route, response)` 标记当次注入的请求. 真实 HTTP 5xx 会导致用例失败, 包括模拟故障结束后重试收到的 5xx. 结合操作记录核对其余错误是否符合业务预期.
 - 从结果目录查看 `result.log` 和 `browser.xml`. 未读消息和审批事项的跨页选择用例分别在 `trace/inbox.xlsx` 和 `trace/approvals.xlsx` 保留浏览器实际下载的工作簿. 未处理的页面异常和 Angular 运行时错误都会使测试失败. 若连续触发 Angular 错误, 测试会关闭出错的页面以保留记录.
 - `trace/context-*/test.txt` 对应用例标题. 结果核对覆盖每条用例的 JUnit 记录和操作文件, 同一场景可有多个浏览器上下文. 在本机用 `pnpm --dir scripts/testing/browser exec playwright show-trace <trace.zip 的绝对路径>` 检查操作/页面快照/网络. 导出时遮盖测试密码/令牌/认证正文和会话标头, 移除下载的数据库归档正文. 仍按[证据规范](../../../docs/Geex项目AI测试硬性规范.md)保管本机文件, 分享前复核内容.

@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { after, beforeEach, test } from "node:test";
 import { createRequire } from "node:module";
 import { join, resolve } from "node:path";
-import { button, loseReceipt, openPage, row, start } from "./harness.mjs";
+import { button, failRequest, loseReceipt, openPage, reload, revisit, row, start, waitForQueries } from "./harness.mjs";
 import { approvalTask, confirmOpinion, prepareInspection, repeatReview, startApproval } from "./approvals.mjs";
 import { changeAvailability } from "./handover.mjs";
 import { backupAndExpire, watchBackups } from "./backups.mjs";
@@ -81,7 +81,7 @@ test("sign-in and reload preserve the requested inbox and its business parameter
   const notice = page.getByRole("row").filter({ hasText: "仓库盘点通知" });
   await notice.waitFor();
   assert.equal(page.url(), app.baseURL + target);
-  await page.reload();
+  await reload(page);
   await notice.waitFor();
   assert.equal(page.url(), app.baseURL + target);
 
@@ -108,7 +108,7 @@ test("a tab-only sign-in survives reload without signing another tab in", async 
   await button(another, "登录系统").waitFor();
   assert.equal(await another.getByText("交接班安排").count(), 0);
   await another.close();
-  await page.reload();
+  await reload(page);
   await row(page, "交接班安排").waitFor();
 });
 
@@ -128,12 +128,12 @@ test("only an available tenant is remembered and its same-named account sees its
     await page.getByText(reason, { exact: true }).waitFor();
     assert.ok(await selection.isVisible());
   }
-  await page.reload();
+  await reload(page);
   await selection.waitFor();
   await signIn(page, "reader");
   await row(page, "东仓到货通知").waitFor();
   assert.equal(await row(page, "仓库盘点通知").count(), 0);
-  await page.reload();
+  await reload(page);
   await row(page, "东仓到货通知").waitFor();
   await page.getByText("未读消息 (1)", { exact: true }).waitFor();
 });
@@ -171,7 +171,7 @@ test("SMS recovery returns to the east dispatch order and leaves the host accoun
   assert.equal(renewed.id, previous.id);
   await row(page, "东仓派车").waitFor();
   assert.equal(page.url(), app.baseURL + target);
-  await page.reload();
+  await reload(page);
   await row(page, "东仓派车").waitFor();
   assert.equal(await row(page, "宿主路线").count(), 0);
   const host = await visit(t, "routelead", inbox);
@@ -197,7 +197,7 @@ test("read receipts survive re-entry and the next account cannot see the previou
   const packer = await signIn(page, "packer");
   await row(page, "装箱复核").getByRole("checkbox").check();
   await acknowledge(page);
-  await page.reload();
+  await reload(page);
   await row(page, "退货待办").waitFor();
   assert.equal(await row(page, "装箱复核").count(), 0);
   const saved = await receipts(packer);
@@ -208,7 +208,7 @@ test("read receipts survive re-entry and the next account cannot see the previou
   await page.waitForURL("**/authentication/login");
   await signIn(page, "driver");
   await row(page, "派车单").waitFor();
-  await page.reload();
+  await reload(page);
   await row(page, "派车单").waitFor();
   assert.equal(await row(page, "退货待办").count(), 0);
   assert.equal(await row(page, "装箱复核").count(), 0);
@@ -246,7 +246,7 @@ test("the downloaded workbook and the saved receipts match the same cross-page s
   assert.ok(rows.every(([, type, severity, time]) => type === "Notification" && severity === "Info" && time));
 
   await acknowledge(page);
-  await page.reload();
+  await reload(page);
   await row(page, exempt).waitFor();
   const { unread, read } = await receipts(clerk);
   assert.equal(unread.totalCount, 1);
@@ -323,9 +323,9 @@ test("a resend during acknowledgement requires a fresh choice and leaves the ent
   await send();
   const arriving = row(page, "到货复核");
   await arriving.waitFor();
-  await page.reload();
+  await reload(page);
   await arriving.waitFor();
-  await page.waitForLoadState("networkidle");
+  await waitForQueries(page);
   await original.getByRole("checkbox").check();
   await arriving.getByRole("checkbox").check();
   await page.getByText("已选择 2 项", { exact: true }).waitFor();
@@ -349,10 +349,10 @@ test("a resend during acknowledgement requires a fresh choice and leaves the ent
     await page.unrouteAll({ behavior: "wait" });
   }
   await page.getByText("已选择 0 项", { exact: true }).waitFor();
-  await page.waitForLoadState("networkidle");
+  await waitForQueries(page);
   await arriving.getByRole("checkbox").check();
   await acknowledge(page);
-  await page.reload();
+  await reload(page);
   await original.waitFor();
   assert.equal(await arriving.count(), 0);
   const saved = await receipts(inspector);
@@ -366,7 +366,7 @@ test("an inbox refresh keeps an unchanged delivery selected and the toolbar usab
   await signIn(page, "stockkeeper");
   const notice = row(page, "仓库盘点通知");
   await notice.waitFor();
-  await page.waitForLoadState("networkidle");
+  await waitForQueries(page);
   await notice.getByRole("checkbox").check();
   await Promise.all([
     page.waitForResponse(r => new URL(r.url()).pathname === "/graphql/unreadMessages"),
@@ -393,33 +393,22 @@ test("a publisher corrects a draft, sends it to two stations and recalls only th
   const final = "明日 11 时发车";
   const text = modal.locator("textarea");
 
-  // The dialog and the change notification can refresh the same list independently.
-  // Drain just these queries before a reload can cancel a read in the old document.
   const paths = ["/graphql/messages", "/graphql/unreadMessages"];
-  const reads = new Map();
-  let lastRead = 0;
+  const reads = new Set();
   page.on("request", request => {
-    if (paths.includes(new URL(request.url()).pathname)) reads.set(request, false);
+    if (paths.includes(new URL(request.url()).pathname)) reads.add(request);
   });
-  function finishRead(request) {
-    if (!reads.has(request)) return;
-    reads.set(request, true);
-    lastRead = performance.now();
-  }
-  page.on("requestfinished", finishRead);
-  page.on("requestfailed", finishRead);
 
   async function submitAndReadBack(action, confirmation) {
     reads.clear();
     await button(modal, action).click();
     await page.getByText(confirmation, { exact: true }).waitFor();
     await t.waitFor(() => {
-      const observed = [...reads.keys()].map(request => new URL(request.url()).pathname);
+      const observed = [...reads].map(request => new URL(request.url()).pathname);
       for (const path of paths) assert.ok(observed.includes(path), "Missing read: " + path);
-      assert.ok(![...reads.values()].includes(false), "Message read still pending");
-      assert.ok(performance.now() - lastRead >= 500, "Message reads still active");
     }, { timeout: 15000 });
-    for (const request of reads.keys()) {
+    await waitForQueries(page);
+    for (const request of reads) {
       const response = await request.response();
       assert.ok(response?.ok(), "Failed read: " + new URL(request.url()).pathname);
       const { data, errors } = await response.json();
@@ -433,12 +422,12 @@ test("a publisher corrects a draft, sends it to two stations and recalls only th
   await button(modal, "保存").click();
   const edit = await row(page, provisional).getByText("编辑", { exact: true }).elementHandle();
   await edit.click();
-  assert.equal(await text.inputValue(), provisional);
+  await t.waitFor(async () => assert.equal(await text.inputValue(), provisional), { timeout: 15000 });
   await writeMessage(text, final);
   await submitAndReadBack("保存", "修改成功");
   await row(page, final).waitFor();
   assert.ok(await edit.evaluate(node => node.isConnected), "Refreshing the same message must preserve its edit control");
-  await page.reload();
+  await reload(page);
   const notice = row(page, final);
   await notice.waitFor();
   assert.equal(await row(page, provisional).count(), 0);
@@ -459,14 +448,14 @@ test("a publisher corrects a draft, sends it to two stations and recalls only th
   await north.notice.waitFor();
   await south.notice.waitFor();
 
-  await page.reload();
+  await reload(page);
   await notice.getByText("撤回分发", { exact: true }).click();
   await chooseRecipient(page, "north");
   await button(modal, "撤回分发").click();
   await page.getByText("撤回成功", { exact: true }).waitFor();
   await north.notice.waitFor({ state: "hidden" });
-  await north.inboxPage.reload();
-  await south.inboxPage.reload();
+  await reload(north.inboxPage);
+  await reload(south.inboxPage);
   await row(north.inboxPage, "北站交接").waitFor();
   await south.notice.waitFor();
   assert.equal(await north.notice.count(), 0);
@@ -492,7 +481,7 @@ test("a failed later page keeps the last complete inbox until the user refreshes
   const url = "**/graphql/unreadMessages*";
   const laterPage = request => new URL(request.url()).pathname === "/graphql/unreadMessages"
     && request.postDataJSON().variables.skip > 0;
-  await page.route(url, route => laterPage(route.request()) ? route.abort("connectionfailed") : route.continue());
+  await page.route(url, route => laterPage(route.request()) ? failRequest(route, "connectionfailed") : route.continue());
   await Promise.all([
     page.waitForResponse(async response => new URL(response.url()).pathname === "/graphql/unreadMessages"
       && (await response.json()).data.unreadMessages.totalCount === 52),
@@ -511,7 +500,7 @@ test("a failed later page keeps the last complete inbox until the user refreshes
   await warning.first().waitFor({ state: "hidden" });
   await page.getByText("1", { exact: true }).click();
   await row(page, title).waitFor();
-  await page.reload();
+  await reload(page);
   await count(52).waitFor();
   await row(page, title).waitFor();
 });
@@ -535,7 +524,7 @@ test("concurrent editors review the conflict and keep both changes only after an
   };
 
   await row(page, initial).waitFor();
-  await page.reload();
+  await reload(page);
   const other = await page.context().newPage();
   await other.goto(admin);
   await row(page, initial).getByText("编辑", { exact: true }).click();
@@ -567,7 +556,7 @@ test("concurrent editors review the conflict and keep both changes only after an
   await button(page, "保存").click();
   await page.getByText("修改成功", { exact: true }).waitFor();
   await row(other, draft).getByText("Warn", { exact: true }).waitFor();
-  await other.reload();
+  await reload(other);
   await row(other, draft).getByText("Warn", { exact: true }).waitFor();
   assert.deepEqual(await stored(), { title: draft, severity: "Warn" });
 });
@@ -626,7 +615,7 @@ test("two reviewers open their own tasks and the applicant receives progress bef
 
   await approve(last, "财务终审", "预算已落实");
   await completed.waitFor();
-  await applicant.page.reload();
+  await reload(applicant.page);
   await progress.waitFor();
   await completed.waitFor();
   assert.equal((await receipts(applicant)).unread.totalCount, 2);
@@ -640,7 +629,7 @@ test("two reviewers open their own tasks and the applicant receives progress bef
   await applicant.page.waitForURL(app.baseURL + detail);
   await applicant.page.getByText("已审批", { exact: true }).waitFor();
   await applicant.page.getByText("未读消息 (1)", { exact: true }).waitFor();
-  await applicant.page.reload();
+  await reload(applicant.page);
   await applicant.page.getByText("已审批", { exact: true }).waitFor();
   const inboxAfterReview = await receipts(applicant);
   assert.equal(inboxAfterReview.read.totalCount, 1);
@@ -663,7 +652,7 @@ test("a recall opened before the latest dispatch must refresh and reselect its r
   const { send } = await prepareNotice(scheduler, worker, title);
   await send();
   await row(worker.page, title).waitFor();
-  await page.reload();
+  await reload(page);
   await row(page, title).getByText("撤回分发", { exact: true }).click();
   const form = page.getByRole("dialog").filter({ hasText: "撤回消息分发" });
   await chooseRecipient(page, "dockworker");
@@ -683,7 +672,7 @@ test("a recall opened before the latest dispatch must refresh and reselect its r
   await button(form, "撤回分发").click();
   await page.getByText("撤回成功", { exact: true }).waitFor();
   await row(worker.page, title).waitFor({ state: "hidden" });
-  await worker.page.reload();
+  await reload(worker.page);
   await worker.page.getByText("未读消息 (0)", { exact: true }).waitFor();
   const final = await receipts(worker);
   assert.equal(final.unread.totalCount, 0);
@@ -701,20 +690,20 @@ test("a personal favorite reopens the right approval and stays private to the ow
       totalCount items { entityId displayValue detailUrl }
     }
   }`)).favorites;
-  await page.goto(detail);
+  await revisit(page, detail);
   await button(page, "收藏").click();
   await button(page, "已收藏").waitFor();
   await page.getByRole("link", { name: "个人中心" }).click();
   const link = page.getByRole("link", { name, exact: true });
   await link.waitFor();
-  await page.reload();
+  await reload(page);
   await link.waitFor();
   assert.deepEqual(await favorites(buyer), {
     totalCount: 1,
     items: [{ entityId: id, displayValue: name, detailUrl: detail }],
   });
 
-  await auditor.page.goto(detail);
+  await revisit(auditor.page, detail);
   await button(auditor.page, "通过").waitFor();
   await button(auditor.page, "收藏").waitFor();
   assert.equal((await favorites(auditor)).totalCount, 0);
@@ -725,7 +714,7 @@ test("a personal favorite reopens the right approval and stays private to the ow
   await button(page, "收藏").waitFor();
   await page.getByRole("link", { name: "个人中心" }).click();
   await page.getByText("暂无收藏", { exact: true }).waitFor();
-  await page.reload();
+  await reload(page);
   await page.getByText("暂无收藏", { exact: true }).waitFor();
   assert.equal(await link.count(), 0);
   assert.equal((await favorites(buyer)).totalCount, 0);
@@ -745,11 +734,36 @@ test("revoking the current profile session closes remembered access until a fres
   await confirm.waitFor();
   await button(page, /取\s*消/).click();
   await confirm.waitFor({ state: "hidden" });
-  await page.reload();
+  await reload(page);
   await row(page, title).waitFor();
   await revoke.click();
   await confirm.waitFor();
-  await button(page, /确\s*定/).click();
+  let prematureLogins = 0;
+  const checkLogin = request => {
+    if (new URL(request.url()).pathname === "/graphql/passwordLoginCaptchaRequired") prematureLogins++;
+  };
+  // The sign-out navigation can discard the browser's copy of the response body.
+  const isRevoke = url => url.origin === app.baseURL && url.pathname === "/graphql/revokeMySession";
+  let receipt;
+  await page.route(isRevoke, async route => {
+    receipt = await route.fetch({ maxRedirects: 0 });
+    await route.fulfill({ response: receipt });
+  }, { times: 1 });
+  page.on("request", checkLogin);
+  const [response, signOut] = await Promise.all([
+    page.waitForResponse(r => isRevoke(new URL(r.url()))),
+    page.waitForRequest(r => r.isNavigationRequest() && new URL(r.url()).pathname === "/idsvr/endsession"),
+    page.waitForResponse(r => r.request().isNavigationRequest() && new URL(r.url()).pathname === "/authentication/login"),
+    button(page, /确\s*定/).click(),
+  ]);
+  page.off("request", checkLogin);
+  assert.equal(response.status(), 200);
+  assert.equal(receipt.status(), 200);
+  const revoked = await receipt.json();
+  assert.equal(revoked.errors, undefined);
+  assert.equal(revoked.data?.revokeMySession, true);
+  assert.equal(new URL(signOut.url()).searchParams.get("client_id"), "geex_browser");
+  assert.equal(prematureLogins, 0, "The revoked document must not start the login form");
   await page.waitForURL("**/authentication/login");
   await button(page, "登录系统").waitFor();
   const next = await page.context().newPage();
@@ -796,21 +810,21 @@ test("the reviewer can approve only after both consulted departments have replie
     const respond = button(recipient, "回复征询");
     await respond.click();
     await confirmOpinion(recipient, answer);
-    await recipient.reload();
+    await reload(recipient);
     await recipient.getByText(answer).waitFor();
     assert.equal(await respond.count(), 0);
     assert.equal(await button(recipient, "通过").count(), 0);
   }
 
   await reply(quality, inspection);
-  await page.reload();
+  await reload(page);
   await page.getByText(inspection).waitFor();
   await waiting.waitFor();
   assert.equal(await approve.isDisabled(), true);
   assert.equal((await receipts(requester)).unread.totalCount, 0);
 
   await reply(finance, settlement);
-  await page.reload();
+  await reload(page);
   await page.getByText(settlement).waitFor();
   await approve.click();
   await confirmOpinion(page, "验收及发票齐全, 同意结算");
@@ -840,7 +854,7 @@ test("an automatic link resumes the private shift without signing another tab in
   ]);
   await page.waitForURL(app.baseURL + target);
   await row(page, "交接班安排").waitFor();
-  await page.reload();
+  await reload(page);
   await row(page, "交接班安排").waitFor();
   assert.equal(page.url(), app.baseURL + target);
   const other = await page.context().newPage();
@@ -853,15 +867,17 @@ test("retrying a tenant link after an outage opens the intended warehouse and bu
   const page = await openPage(t, app);
   const target = inbox + "?code=arrival&state=open#east";
   let challenged = false;
+  let loginPolicyRequests = 0;
   page.on("request", request => {
     if (new URL(request.url()).pathname === "/idsvr/authorize") challenged = true;
+    if (new URL(request.url()).pathname === "/graphql/passwordLoginCaptchaRequired") loginPolicyRequests++;
   });
-  await page.route("**/graphql/checkTenant*", route => route.abort("failed"), { times: 1 });
+  await page.route("**/graphql/checkTenant*", route => failRequest(route), { times: 1 });
   await page.goto(inbox + "?__tenant=east&_autoLogin=1&code=arrival&state=open#east");
   const warning = page.getByRole("heading", { name: "暂时无法确认租户" });
   await warning.waitFor();
   assert.equal(new URL(page.url()).pathname, "/authentication/login");
-  await page.reload();
+  await reload(page);
   await warning.waitFor();
   await page.getByText("east", { exact: true }).waitFor();
   assert.equal(challenged, false);
@@ -871,10 +887,13 @@ test("retrying a tenant link after an outage opens the intended warehouse and bu
   await page.waitForURL(url => url.pathname === "/authentication/login" && url.searchParams.get("redirect_uri") === target);
   await page.getByText("east", { exact: true }).waitFor();
   assert.equal(challenged, true);
+  await button(page, "登录系统").waitFor();
+  await waitForQueries(page);
+  assert.equal(loginPolicyRequests, 1, "Only the issuer's return page may start password sign-in");
   await signIn(page, "reader");
   await row(page, "东仓到货通知").waitFor();
   assert.equal(page.url(), app.baseURL + target);
-  await page.reload();
+  await reload(page);
   await row(page, "东仓到货通知").waitFor();
   assert.equal(page.url(), app.baseURL + target);
   assert.equal(await row(page, "仓库盘点通知").count(), 0);
@@ -899,7 +918,7 @@ test("a live resend removes only the replaced delivery from a pending read selec
   assert.equal(await original.getByRole("checkbox").isChecked(), true);
   assert.equal(await revised.getByRole("checkbox").isChecked(), false);
   await acknowledge(page);
-  await page.reload();
+  await reload(page);
   await revised.waitFor();
   assert.equal(await original.count(), 0);
   const saved = await receipts(receiver);
@@ -915,7 +934,7 @@ test("an approval export follows the applied filter and excludes arrivals after 
   const requested = ["北区收货", "北区补货"];
   for (const name of [...requested, "南区收货"]) await submit(name);
   await startApproval(reviewer, "北区盘点", [{ name: "盘点复核", auditUserId: applicant.id }]);
-  await page.goto(`/approval-flows/inbox?ps=2&activeAuditUserId=${encodeURIComponent(reviewer.id)}`);
+  await revisit(page, `/approval-flows/inbox?ps=2&activeAuditUserId=${encodeURIComponent(reviewer.id)}`);
   await row(page, "南区收货").waitFor();
   assert.equal(await row(page, "北区盘点").count(), 0);
   await button(page, "全选").click();
@@ -943,7 +962,7 @@ test("an approval export follows the applied filter and excludes arrivals after 
   assert.deepEqual(rows.map(item => item["名称"]).sort(), [...requested].sort());
   assert.ok(rows.every(item => item["状态"] === "待审批" && item["进度"] === "0%"));
 
-  await page.reload();
+  await reload(page);
   await row(page, "北区加急").waitFor();
   assert.equal(await filter.inputValue(), "北区");
   assert.equal(await row(page, "北区盘点").count(), 0);
@@ -989,7 +1008,7 @@ test("retrying an approval after losing its receipt keeps one task and the submi
   await button(wizard, /完\s*成/).click();
   await wizard.waitFor({ state: "hidden" });
   await row(page, name).waitFor();
-  await page.reload();
+  await reload(page);
   await row(page, name).waitFor();
   const { approvalFlow } = await applicant.graphql(`query($name: String!) {
     approvalFlow(filter: { name: { eq: $name } }) { totalCount items { id } }
@@ -997,7 +1016,7 @@ test("retrying an approval after losing its receipt keeps one task and the submi
   assert.equal(approvalFlow.totalCount, 1);
   assert.deepEqual(approvalFlow.items.map(item => item.id), [flow.id]);
 
-  await reviewer.page.reload();
+  await reload(reviewer.page);
   const pending = approvalTask(reviewer.page, name);
   await pending.waitFor();
   assert.deepEqual((await receipts(reviewer)).unread, original);
@@ -1006,7 +1025,7 @@ test("retrying an approval after losing its receipt keeps one task and the submi
   const link = reviewer.page.getByRole("link", { name: file.name });
   await link.waitFor();
   await reviewer.page.getByText("未读消息 (0)", { exact: true }).waitFor();
-  await reviewer.page.reload();
+  await reload(reviewer.page);
   await link.waitFor();
   const href = await link.getAttribute("href");
   assert.ok(href);
@@ -1062,7 +1081,7 @@ test("disabling a reviewer blocks the old session and download while preserving 
     assert.deepEqual(await readFlow(), pending);
   }
   await oldSessionIsInvalid();
-  await manager.page.goto(list);
+  await revisit(manager.page, list);
   await changeAvailability(manager, reviewer.id, true);
   await oldSessionIsInvalid();
 

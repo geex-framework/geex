@@ -12,6 +12,8 @@
 
 从尚未添加这两个模块的模板宿主导出 SDL, 将 `$schema` 指向其绝对路径. [生成器](../../../../frontend_libs/geex-module-schematics/README.md#生成业务模块和追加字段) 依次处理 `suppliers.json` 和 `purchasing.json`. 夹具随后为采购订单增加状态/明细/附件/权限与动作.
 
+初始化时, 生成页只提交已登记的标量字段. 明细是自定义输入, 此阶段的 `CreatePurchaseOrderRequest.lines` 为 `[PurchaseLineInput!]`. [SetDetails](domain/PurchaseOrder.Operations.cs) 仍拒绝缺少明细或传入空数组的请求, 并要求数量和单价均大于零.
+
 ```powershell
 $fixture = (Resolve-Path scripts/testing/fixtures/purchase-order).Path
 Push-Location $isolatedTemplate
@@ -26,7 +28,7 @@ try {
 
 ### 追加采购备注
 
-启动刚构建的隔离宿主, 重新导出 SDL, 将 `$purchasingSchema` 指向新文件的绝对路径后停止该宿主. 核对新文件包含 `purchaseOrder`/`purchaseOrderById`/`createPurchaseOrder`/`editPurchaseOrder`. `append` 用这份 Schema 检查原操作, 再按 `purchasing-note.json` 追加备注并验证定制代码仍在. 若 CLI 因 Schema 不匹配拒绝追加, 则更新 SDL 后重试本阶段.
+启动刚构建的隔离宿主, 重新导出 SDL, 将 `$purchasingSchema` 指向新文件的绝对路径后停止该宿主. 核对新文件包含 `purchaseOrder`/`purchaseOrderById`/`createPurchaseOrder`/`editPurchaseOrder` 及上述创建输入. `append` 用这份 Schema 检查原操作, 再按 `purchasing-note.json` 追加备注并验证定制代码仍在. 若 CLI 因 Schema 不匹配拒绝追加, 则核对初始化产物并从对应宿主重新导出 SDL 后重试本阶段.
 
 ```powershell
 Push-Location $isolatedTemplate
@@ -38,7 +40,7 @@ try {
 } finally { Pop-Location }
 ```
 
-启动刚构建的宿主, 将管理端的 GraphQL Code Generator 和登录回调指向对应的隔离环境. 在模板管理端完成依赖安装, 执行 `pnpm exec geex check --write` 和 `pnpm run build`. 从构建结果启动管理端, 在独立浏览器上下文登录测试管理员.
+`append` 接入明细表单和创建参数后, 按[创建契约](domain/OrderRequests.cs)将明细设为必填. 启动刚构建的宿主, 核对最终 SDL 中 `CreatePurchaseOrderRequest.lines` 为 `[PurchaseLineInput!]!`. 将管理端的 GraphQL Code Generator 和登录回调指向对应的隔离环境. 在模板管理端完成依赖安装, 执行 `pnpm exec geex check --write` 和 `pnpm run build`. 从构建结果启动管理端, 在独立浏览器上下文登录测试管理员.
 
 ## 执行
 
@@ -78,7 +80,18 @@ await verify({
 - 当用户改动备注后再改回原值时, 页面应保持未保存提示.
 - 当用户在编辑页再次保存时, 页面应使用回读的版本修改同一订单.
 - 当用户在编辑页提交审批时, 页面应展示已提交订单的只读详情.
-- 当两个请求使用同一版本并发修改时, 接口应只接受其中一次, 回读值应与成功请求一致.
-- 当另一标签页保存过期版本时, 接口应返回 HTTP 409, 页面应保留该标签页输入.
+- 当两个请求使用同一版本并发修改时, 接口应只接受其中一次.
+- 当并发修改完成后, 回读值应与成功请求一致.
+- 在双标签页回归中, 浏览器用例应在任一写入到达服务端前发起两个保存操作.
+- 浏览器用例应核对两次保存使用同一订单 ID.
+- 浏览器用例应核对两次保存使用同一非空版本.
+- 当第一个标签页的保存成功后, 浏览器用例应将第二个标签页已发起的请求原样放行.
+- 当接口收到过期版本的编辑请求时, 接口应返回 HTTP 409.
+- 当接口拒绝过期版本时, 唯一错误的 `extensions.code` 应为 `Conflict`.
+- 当接口拒绝过期版本时, 错误的 `extensions.reason` 应为 `RevisionChanged`.
+- 当接口拒绝过期版本时, 响应中应无编辑成功结果.
+- 当接口拒绝过期版本时, 页面应显示该错误的非空消息.
+- 当接口拒绝过期版本时, 页面应保留该标签页输入.
+- 当用户重新打开该订单时, 页面应显示先前保存成功的备注.
 - 当草稿提交后, 发起人可在审批前撤回. 另一账号驳回后, 发起人可编辑并重提. 审批通过后, 发起人重新打开订单应只能查看.
 - 当调用方传入 `checkpoint(page, label)` 时, 浏览器用例应在关键状态调用该函数, 供本轮执行器采集证据.

@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { button, row } from "./harness.mjs";
+import { button, failRequest, reload, row } from "./harness.mjs";
 
 async function rename(page, original, name) {
   await row(page, original).getByText("编辑", { exact: true }).click();
@@ -11,13 +11,13 @@ async function rename(page, original, name) {
 export async function failRename(page) {
   const draft = "到货质检组";
   const editor = await rename(page, "质检组", draft);
-  await page.route("**/graphql/updateOrg*", route => route.abort("failed"), { times: 1 });
+  await page.route("**/graphql/updateOrg*", route => failRequest(route), { times: 1 });
   await button(editor, "保存").click();
   await page.getByText("请求错误 0", { exact: true }).waitFor();
   assert.equal(await editor.locator('input[name="name"]').inputValue(), draft);
   assert.equal(await page.getByText("编辑组织成功", { exact: true }).count(), 0);
   assert.equal(await button(page, "重新刷新缓存").count(), 0);
-  await page.reload();
+  await reload(page);
   await row(page, "质检组").waitFor();
   assert.equal(await row(page, draft).count(), 0);
 }
@@ -54,7 +54,7 @@ export async function recoverRename(t, page, member) {
   });
   // Both the commit notification and the mutation receipt can trigger a cache read.
   const users = "**/graphql/usersCache*";
-  await page.route(users, route => route.abort("failed"));
+  await page.route(users, route => failRequest(route));
   await button(editor, "保存").click();
   const warning = page.getByText(/组织变更已保存.*缓存刷新失败/);
   await warning.waitFor();
@@ -65,7 +65,7 @@ export async function recoverRename(t, page, member) {
   const retry = button(page, "重新刷新缓存");
   async function failRetry(query, response) {
     const url = "**/graphql/" + query + "*";
-    await page.route(url, route => route.fulfill(response));
+    await page.route(url, route => failRequest(route, response));
     const [reply] = await Promise.all([page.waitForResponse(url), retry.click()]);
     await reply.finished();
     await retry.click({ trial: true });
@@ -85,7 +85,7 @@ export async function recoverRename(t, page, member) {
   await row(page, "returnsclerk").waitFor();
   assert.equal(await row(page, "sorter").count(), 0);
   assert.equal(updates, 1);
-  await member.page.reload();
+  await reload(member.page);
   await member.page.getByRole("navigation").getByText("returnsclerk", { exact: true }).waitFor();
   assert.deepEqual(await own(), [{ ...original, name }]);
   const titles = await notifications.evaluate(stop => stop());
@@ -140,7 +140,7 @@ export async function retireBranch(t, coordinator, openList) {
   assert.equal(approved.status(), 200);
   assert.equal((await approved.json()).data.deleteOrg, true);
   await row(page, hub.name).waitFor({ state: "hidden" });
-  await page.reload();
+  await reload(page);
   await row(page, neighbor.name).waitFor();
   for (const retired of [hub, east, west]) assert.equal(await row(page, retired.name).count(), 0);
   const remaining = await branches();

@@ -132,14 +132,18 @@ public sealed class BackupFixture : IAsyncLifetime
             throw new InvalidOperationException("Unexpected Redis instance for backup tests.");
     }
 
-    public ServiceProvider CreateServices() => new ServiceCollection().AddLogging()
+    public ServiceProvider CreateServices(IRedisDatabase? redis = null)
+    {
+        var services = new ServiceCollection().AddLogging()
             .AddSingleton(Options)
             .AddSingleton(new GeexCoreModuleOptions { ConnectionString = Uri, Redis = new RedisConfiguration {
                 Hosts = [new RedisHost { Host = "127.0.0.1", Port = RedisPort }], Database = 1, PoolSize = 1 } })
             .AddStackExchangeRedisExtensions()
             .AddSingleton(new BlobStorageModuleOptions { FileSystemStoragePath = Path.Combine(Root, "blobs") })
-            .AddScoped<IUnitOfWork>(sp => new GeexDbContext(sp))
-            .BuildServiceProvider();
+            .AddScoped<IUnitOfWork>(sp => new GeexDbContext(sp));
+        if (redis != null) services.AddSingleton(redis);
+        return services.BuildServiceProvider();
+    }
 
     private static void ConfigureMap(object config)
     {

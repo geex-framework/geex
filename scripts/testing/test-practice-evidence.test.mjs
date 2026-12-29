@@ -54,6 +54,42 @@ test('a successful Node exit with a skipped business scenario fails the PR check
   }
 });
 
+test('server receipts link each TRX result to discovery without exposing output or deferred arguments', t => {
+  const root = mkdtempSync(join(tmpdir(), 'geex-trx-'));
+  const files = ['plan.json', 'execute.json', 'run.trx', 'summary.json', 'results.jsonl'];
+  t.after(() => {
+    for (const file of files) {
+      try { unlinkSync(join(root, file)); } catch (error) { if (error.code !== 'ENOENT') throw error; }
+    }
+    rmdirSync(root);
+  });
+  const names = ['Duplicate', 'Duplicate', 'Deferred'];
+  writeFileSync(join(root, 'plan.json'), JSON.stringify({ suite: 'Core', tests: names }));
+  for (const failed of [false, true]) {
+    const rows = ['Duplicate', 'Deferred(input: private-a)', 'Duplicate', 'Deferred(input: private-b)'];
+    const results = rows.map((name, i) =>
+      `<UnitTestResult testName="${name}" executionId="run-${i}" testId="test-${i}" outcome="${failed && i === 3 ? 'Failed' : 'Passed'}"
+        startTime="2026-01-01T11:00:00Z" endTime="2026-01-01T11:00:01Z" duration="00:00:01">
+        <Output><StdOut>private-log</StdOut></Output></UnitTestResult>`).join('');
+    writeFileSync(join(root, 'run.trx'), `<TestRun><Results>${results}</Results>
+      <ResultSummary outcome="${failed ? 'Failed' : 'Completed'}"><Counters total="4" passed="${failed ? 3 : 4}"/></ResultSummary></TestRun>`);
+    writeFileSync(join(root, 'execute.json'), JSON.stringify({ exitCode: failed ? 1 : 0 }));
+    const run = spawnSync('pwsh', ['-NoProfile', '-File', './check-server-results.ps1', '-ResultsDirectory', root],
+      { cwd: import.meta.dirname, encoding: 'utf8' });
+    assert.ifError(run.error);
+    assert.equal(run.status, failed ? 1 : 0, run.stderr);
+    const raw = readFileSync(join(root, 'results.jsonl'), 'utf8');
+    assert.doesNotMatch(raw, /private-/);
+    const records = raw.trim().split(/\r?\n/).map(line => JSON.parse(line));
+    assert.deepEqual(records.map(r => r.planIndex), [0, 2, 1, 2]);
+    assert.deepEqual(records.map(r => r.executionId), ['run-0', 'run-1', 'run-2', 'run-3']);
+    assert.equal(records[3].outcome, failed ? 'Failed' : 'Passed');
+    assert.equal(records[3].duration, '00:00:01');
+    assert.equal(JSON.parse(readFileSync(join(root, 'summary.json'))).trxSha256,
+      createHash('sha256').update(readFileSync(join(root, 'run.trx'))).digest('hex'));
+  }
+});
+
 test('real practice commands produce reusable receipts for both exit paths', t => {
   const root = mkdtempSync(join(tmpdir(), 'geex-practice-'));
   const records = [];

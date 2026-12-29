@@ -3,7 +3,7 @@ import { ActivatedRouteSnapshot, Router, RouterStateSnapshot, UrlTree } from "@a
 import { OAuthService } from "angular-oauth2-oidc";
 import { ACLService } from "@delon/acl";
 import { LocalStorageACLService } from "./local-storage-acl.service";
-import { geex, GEEX_LOGIN_PATH, GEEX_SUPER_ADMIN_USER_ID, type IdentityClaims } from "@geexcode/geex-angular";
+import { geex, GEEX_LOGIN_PATH, GEEX_SUPER_ADMIN_USER_ID, GeexStartupService, type IdentityClaims } from "@geexcode/geex-angular";
 import json5 from "json5";
 import type { AuthorizationAclData, AuthorizationModule } from "./authorization.types";
 
@@ -25,6 +25,7 @@ export function createAuthorizationModule(injector: Injector): AuthorizationModu
   const module: AuthorizationModule = {
     canActivate: async (_route: ActivatedRouteSnapshot, state: RouterStateSnapshot): Promise<boolean | UrlTree> => {
       if (!oauth().hasValidAccessToken()) {
+        if (injector.get(GeexStartupService, null)?.consumeAutoLoginRedirect()) return false;
         return router().parseUrl(`${injector.get(GEEX_LOGIN_PATH)}?redirect_uri=${encodeURIComponent(state.url)}`);
       }
 

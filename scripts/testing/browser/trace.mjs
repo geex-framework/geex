@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { mkdtemp, mkdir, readFile, unlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import JSZip from "jszip";
@@ -48,7 +49,8 @@ export async function traceContext(context, testName, password, secrets) {
   const dir = await mkdtemp(join(root, "context-"));
   // Visible one-time codes cannot be removed from recorded pixels after the fact.
   await context.tracing.start({ screenshots: !secrets, snapshots: true, title: testName });
-  return async () => {
+  const startedAt = new Date().toISOString();
+  return async diagnostics => {
     const path = join(dir, "trace.zip");
     const pending = join(dir, "trace.pending");
     let raw;
@@ -62,7 +64,14 @@ export async function traceContext(context, testName, password, secrets) {
     }
     const zip = await JSZip.loadAsync(raw);
     await redact(zip, password, secrets);
-    await writeFile(path, await zip.generateAsync({ type: "nodebuffer", compression: "DEFLATE" }));
+    const bytes = await zip.generateAsync({ type: "nodebuffer", compression: "DEFLATE" });
+    await writeFile(path, bytes);
     await writeFile(join(dir, "test.txt"), testName + "\n");
+    const record = {
+      test: testName, startedAt, finishedAt: new Date().toISOString(),
+      version: context.browser().version(), ...diagnostics,
+      traceSha256: createHash("sha256").update(bytes).digest("hex"),
+    };
+    await writeFile(join(dir, "diagnostics.json"), JSON.stringify(record, null, 2) + "\n");
   };
 }

@@ -409,7 +409,6 @@ namespace NetCasbin
             if (sec.Equals(PermConstants.Section.RoleSection))
             {
                 BuildRoleLinks();
-                ExpressionHandler.SetGFunctions();
             }
 
             NotifyPolicyChanged();
@@ -449,7 +448,6 @@ namespace NetCasbin
             if (sec.Equals(PermConstants.Section.RoleSection))
             {
                 BuildRoleLinks();
-                ExpressionHandler.SetGFunctions();
             }
 
             await NotifyPolicyChangedAsync();

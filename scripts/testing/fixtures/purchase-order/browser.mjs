@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { revisionConflictMessage } from "./assertions.mjs";
 
 async function verifyEditSpacing(page) {
   const heading = page.locator("edit-page-layout geex-page-header");
@@ -89,7 +90,7 @@ export async function verifyBrowser({ page, actors, openReviewer, checkpoint = a
       assert.ok(result.data[operation].id);
       return result.data[operation].id;
     }
-    assert.match(result.errors[0].message, /记录已被其他操作更新/);
+    return revisionConflictMessage(result);
   };
 
   const tag = actors.username + "-UI";
@@ -109,28 +110,33 @@ export async function verifyBrowser({ page, actors, openReviewer, checkpoint = a
     await cell("品名", 0).fill("检测仪");
     await cell("单价", 0).fill("1.005");
   };
-  const saveAndReopen = async (action, reference, text) => {
-    await note.fill(text);
+  const whileSaving = async (p, action, check, status = 200) => {
     const paused = Promise.withResolvers();
     const release = Promise.withResolvers();
-    await page.route(url => url.pathname === "/graphql/" + action + "PurchaseOrder", async route => {
-      paused.resolve();
+    await p.route(url => url.pathname === "/graphql/" + action + "PurchaseOrder", async route => {
+      paused.resolve(route.request());
       await release.promise;
       await route.continue();
     }, { times: 1 });
-    const pending = run(page, action, "保存");
+    const pending = run(p, action, "保存", status);
     try {
-      await Promise.race([paused.promise, pending.then(() => { throw new Error("The request was not held"); })]);
+      const request = await Promise.race([paused.promise, pending.then(() => { throw new Error("The request was not held"); })]);
+      await check(request);
+    } finally {
+      release.resolve();
+    }
+    return pending;
+  };
+  const saveAndReopen = async (action, reference, text) => {
+    await note.fill(text);
+    const id = await whileSaving(page, action, async () => {
       await page.locator("edit-page-layout [inert] [formcontrolname=note]").waitFor({ state: "attached" });
       assert.ok(await button(page, "保存").isDisabled());
       assert.ok(await button(page, "取消").isDisabled());
       assert.equal(await note.evaluate(el => { el.focus(); return el === document.activeElement; }), false);
       assert.equal(await note.inputValue(), text);
       await checkpoint(page, action === "create" ? "新建保存期间锁定输入" : "编辑保存期间锁定输入");
-    } finally {
-      release.resolve();
-    }
-    const id = await pending;
+    });
     await page.waitForURL(u => u.pathname === "/purchasing");
     const row = page.locator("tr").filter({ hasText: reference }).first();
     await row.getByText("编辑", { exact: true }).click();
@@ -226,11 +232,20 @@ export async function verifyBrowser({ page, actors, openReviewer, checkpoint = a
     await field(stale, "note").fill("另一份尚未提交的修改");
     await checkpoint(stale, "同一版本的第二份输入");
     await note.fill("已保存的备注");
-    await run(page, "edit", "保存");
-    await page.waitForURL(u => u.pathname === "/purchasing");
-    await run(stale, "edit", "保存", 409);
+    // Hold the real edit before the other tab can notify this draft of the new revision.
+    const message = await whileSaving(stale, "edit", async request => {
+      const draft = request.postDataJSON().variables.request;
+      assert.equal(draft.id, id);
+      assert.ok(draft.revision);
+      const [accepted, savedId] = await Promise.all([wait(page, "editPurchaseOrder"), run(page, "edit", "保存")]);
+      assert.equal(savedId, id);
+      const saved = accepted.request().postDataJSON().variables.request;
+      assert.equal(saved.id, id);
+      assert.equal(saved.revision, draft.revision);
+      await page.waitForURL(u => u.pathname === "/purchasing");
+    }, 409);
     assert.equal(await field(stale, "note").inputValue(), "另一份尚未提交的修改");
-    await stale.locator(".ant-notification-notice").filter({ hasText: "记录已被其他操作更新" }).first().waitFor();
+    await stale.locator(".ant-notification-notice").filter({ hasText: message }).first().waitFor();
     await checkpoint(stale, "版本冲突后保留输入");
   } finally {
     await stale.close();

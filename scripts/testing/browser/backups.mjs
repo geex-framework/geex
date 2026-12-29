@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { promisify } from "node:util";
-import { button } from "./harness.mjs";
+import { button, reload } from "./harness.mjs";
 
 const run = promisify(execFile);
 
@@ -77,6 +77,7 @@ export async function backupAndExpire(t, app, operator, observer, connection) {
     page.waitForResponse(r => new URL(r.url()).pathname === "/graphql/startBackupTracked"),
     button(page.getByRole("dialog"), "开始备份").click(),
   ]);
+  assert.equal(start.status(), 200);
   const { data, errors } = await start.json();
   assert.equal(errors, undefined);
   const id = data.startBackupTracked;
@@ -112,10 +113,18 @@ export async function backupAndExpire(t, app, operator, observer, connection) {
   await restoreAccount(app, bytes, operator.id);
 
   await page.getByTestId("backup-expire-" + id).click();
-  await button(page.getByRole("dialog"), "清理归档").click();
+  const [expiry] = await Promise.all([
+    page.waitForResponse(r => new URL(r.url()).pathname === "/graphql/expireBackup"),
+    button(page.getByRole("dialog"), "清理归档").click(),
+  ]);
+  assert.equal(expiry.request().postDataJSON().variables.id, id);
+  assert.equal(expiry.status(), 200);
+  const result = await expiry.json();
+  assert.equal(result.errors, undefined);
+  assert.equal(result.data?.expireBackup, true);
   assert.equal(await event(connection.change, "expiry"), id);
   await observer.getByText("归档已清理", { exact: true }).waitFor();
-  await page.reload();
+  await reload(page);
   await page.getByText("归档已清理", { exact: true }).waitFor();
   assert.equal(await page.getByTestId(download).count(), 0);
   const expired = await history();
@@ -124,5 +133,6 @@ export async function backupAndExpire(t, app, operator, observer, connection) {
   const removed = await observer.request.get(url.href);
   assert.equal(removed.status(), 404);
   t.diagnostic(JSON.stringify({ id, database: app.database, bytes: bytes.length, restoredAccount: operator.id,
+    expireHttp: expiry.status(), expireBackup: result.data.expireBackup,
     status: expired.status, oldDownload: removed.status() }));
 }

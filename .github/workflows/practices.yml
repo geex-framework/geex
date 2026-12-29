@@ -98,6 +98,7 @@ jobs:
           path: |
             .test-evidence/practices-ci
             .test-evidence/browser-ci/browser.xml
+            .test-evidence/browser-ci/trace/context-*/diagnostics.json
             .test-evidence/npm-ci/*.json
             .test-evidence/npm-upgrade-ci/*.json
             .test-evidence/nuget-ci/*.json
