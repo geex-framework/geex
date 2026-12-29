@@ -9,8 +9,10 @@ namespace MediatX.RabbitMQ.Tests;
 
 public sealed partial class DistributedEventTests
 {
-    [Fact]
-    public async Task AnInterruptedConsumerResumesWithoutSettlingTheOldDeliveryOnTheNewChannel()
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task AnInterruptedConsumerResumesWithoutSettlingTheOldDeliveryOnTheNewChannel(bool deduplicate)
     {
         // Disconnect only this receiver. The publisher and the observer keep their original broker connections.
         using var relay = new TcpListener(IPAddress.Loopback, 0);
@@ -26,7 +28,12 @@ public sealed partial class DistributedEventTests
         {
             Print = async ct =>
             {
-                if (Interlocked.Increment(ref attempts) != 1) return;
+                if (Interlocked.Increment(ref attempts) != 1)
+                {
+                    // Keep the redelivered label in flight while the old channel finishes shutting down.
+                    if (!deduplicate) await Task.Delay(500, ct);
+                    return;
+                }
                 entered.TrySetResult();
                 await release.Task.WaitAsync(token);
                 throw new IOException("The disconnected printer rejected the job");
@@ -36,7 +43,8 @@ public sealed partial class DistributedEventTests
         using var connection = Broker.CreateConnection();
         using var channel = connection.CreateModel();
         var queue = typeof(PrintDesk).TypeQueueName();
-        using var host = PrintingOffice(printer, configure: options => options.Port = ((IPEndPoint)relay.LocalEndpoint).Port);
+        using var host = PrintingOffice(printer, enabled: deduplicate,
+            configure: options => options.Port = ((IPEndPoint)relay.LocalEndpoint).Port);
         Task recovered = Task.CompletedTask;
         try
         {
@@ -57,6 +65,12 @@ public sealed partial class DistributedEventTests
             Assert.Equal("void-" + label.Reference, await printer.Next());
             Assert.Equal(2, attempts);
             Assert.Equal(1u, channel.ConsumerCount(queue));
+
+            await DeleteQueueAndWaitForConsumer(connection, channel, queue);
+            var replacement = new PrintLabel(Guid.NewGuid().ToString("N"));
+            await sender.PublishDistributedEvent(replacement);
+            Assert.Equal(replacement.Reference, await printer.Next());
+            Assert.Equal(3, attempts);
         }
         finally
         {

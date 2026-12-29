@@ -242,21 +242,7 @@ public sealed partial class DistributedEventTests
             using var connection = Broker.CreateConnection();
             using var channel = connection.CreateModel();
             var queue = typeof(PrintDesk).TypeQueueName();
-            channel.QueueDelete(queue);
-            using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(10));
-            while (true)
-            {
-                await Task.Delay(50, deadline.Token);
-                using var probe = connection.CreateModel();
-                try
-                {
-                    if (probe.ConsumerCount(queue) == 1) break;
-                }
-                catch (global::RabbitMQ.Client.Exceptions.OperationInterruptedException ex) when (ex.ShutdownReason.ReplyCode == 404)
-                {
-                    // Passive declarations close the probing channel until the receiver has recreated the queue.
-                }
-            }
+            await DeleteQueueAndWaitForConsumer(connection, channel, queue);
 
             await sender.PublishDistributedEvent(label);
             await sender.PublishDistributedEvent(new VoidLabel(label.Reference));
@@ -296,6 +282,25 @@ public sealed partial class DistributedEventTests
         Assert.Equal(1u, channel.ConsumerCount(queue));
         await replacement.StopAsync();
         Assert.Equal(0u, channel.ConsumerCount(queue));
+    }
+
+    private static async Task DeleteQueueAndWaitForConsumer(IConnection connection, IModel channel, string queue)
+    {
+        channel.QueueDelete(queue);
+        using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+        while (true)
+        {
+            await Task.Delay(50, deadline.Token);
+            using var probe = connection.CreateModel();
+            try
+            {
+                if (probe.ConsumerCount(queue) == 1) return;
+            }
+            catch (global::RabbitMQ.Client.Exceptions.OperationInterruptedException ex) when (ex.ShutdownReason.ReplyCode == 404)
+            {
+                // Passive declarations close the probing channel until the receiver has recreated the queue.
+            }
+        }
     }
 
     private sealed class SpareDesk;

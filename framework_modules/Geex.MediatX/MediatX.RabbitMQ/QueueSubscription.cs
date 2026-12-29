@@ -51,15 +51,23 @@ internal sealed class QueueSubscription(
     public void Start()
     {
         var model = _model;
-        var consumer = new AsyncEventingBasicConsumer(model);
-        consumer.Received += (_, message) => ReceiveAsync(model, message);
-        consumer.ConsumerCancelled += (_, _) =>
+        var consumer = new SubscriptionConsumer(model, () =>
         {
             if (!_stopping && model == _model) schedule(() => Recover(model));
-            return Task.CompletedTask;
-        };
+        });
+        consumer.Received += (_, message) => ReceiveAsync(model, message);
         // A supplied tag is stable across automatic recovery and scoped to this consumer's channel.
         _tag = model.BasicConsume(queue, autoAck: false, consumerTag: queue, consumer: consumer);
+    }
+
+    // ConsumerCancelled also fires for a delayed shutdown of the channel that was already recovered.
+    private sealed class SubscriptionConsumer(IModel model, Action onBrokerCancel) : AsyncEventingBasicConsumer(model)
+    {
+        public override async Task HandleBasicCancel(string consumerTag)
+        {
+            await base.HandleBasicCancel(consumerTag);
+            onBrokerCancel();
+        }
     }
 
     private async Task ReceiveAsync(IModel model, BasicDeliverEventArgs message)
