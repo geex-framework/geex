@@ -43,9 +43,20 @@ public class TestQueryProperties
         public int Orderable { get { return Ready ? Remaining : 0; } }
         public int Stored => Stock + 10;
         public int Unsupported => ReadStock();
+        public string LocalCode => Code.Split('.')[0];
         private int ReadStock() => throw new InvalidOperationException("Do not evaluate in memory.");
         public int CycleA => CycleB;
         public int CycleB => CycleA;
+    }
+
+    [TestMethod]
+    public void CapturedCollectionRunsItsOwnGettersBeforeTranslation()
+    {
+        using var db = new DbContext();
+        var selected = new[] { new Inventory { Code = "a.child" }, new Inventory { Code = "c" } };
+        db.Query<Inventory>().AsNoTracking()
+            .Where(row => selected.Select(item => item.LocalCode).Contains(row.Code))
+            .OrderBy(row => row.Code).Select(row => row.Code).ToList().ShouldBe(["a", "c"]);
     }
 
     [TestInitialize]

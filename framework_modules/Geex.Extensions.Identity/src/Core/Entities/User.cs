@@ -75,6 +75,8 @@ namespace Geex.Extensions.Identity.Core.Entities
 
         public override async Task<ValidationResult> Validate(CancellationToken cancellation = default)
         {
+            // 保留历史缺键记录的兼容策略, 仅在已有索引键时同步归属.
+            if (UsernameScope != null) UsernameScope = TenantCode ?? string.Empty;
             // 创建预检后, 另一笔注册可能已提交. 已有用户名不限制后续的手机号变更.
             if (ModifiedOn != default || !Username.IsValidPhoneNumber()) return ValidationResult.Success;
             var filter = Builders<User>.Filter.Where(TenantScope.For<User>(TenantCode)) &

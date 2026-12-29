@@ -41,7 +41,9 @@ internal static class PaymentOrders
         if (order is null) return;
         if (!work.DbContext.SupportTransaction)
             throw new BusinessException(GeexExceptionType.OnPurpose, message: "业务订单收款需要数据库事务支持.");
-        order.RequireRevision(request.BusinessOrderRevision);
+        // Only a new attempt reaches this check. A later commit or channel conflict cannot prove non-registration.
+        try { order.RequireRevision(request.BusinessOrderRevision); }
+        catch (WriteConflictException stale) { throw new RequestNotRegisteredException(request.RequestNo, stale); }
         order.RegisterPayment(payment);
     }
 

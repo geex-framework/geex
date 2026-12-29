@@ -21,6 +21,8 @@ When upgrading to Geex 11, check every explicit transaction for a commit on the 
 
 See [tracked saves and optimistic concurrency](src/Documentation/OptimisticConcurrency.md) for the order of domain events, save hooks, validation, and revision checks. The [Geex 11 migration guide](src/Documentation/OptimisticConcurrency.md#保存扩展迁移) covers related writes, cache refreshes, and rollback notifications.
 
+In Geex, deleting more than one persisted record through a single ID list, entity collection or predicate requires transaction support. Without it, the unit of work rejects the batch before detaching the first target. Discarding drafts and deleting one persisted record can still share a call.
+
 ## Tracked timestamps
 
 BSON dates store a UTC instant at millisecond precision. A tracked `DateTimeOffset` change that preserves the same UTC millisecond leaves the stored value and revision unchanged. Values with identical clock readings and different offsets represent different instants. The change tracker persists the new instant.
@@ -52,6 +54,8 @@ Geex translates `DateTime.Year`, `Month`, `Day`, `Hour`, `Minute`, `Second`, `Mi
 For `rows.OrderBy(x => x.Finish.Minute).ThenBy(x => x.Id).Skip(10).Take(5)`, MongoDB evaluates the minute and sorts the rows before selecting the page. A sort that uses only mapped fields keeps their stored paths so MongoDB can use a matching index. See [sorting and paging tests](test/TestQueryScalarArithmetic.cs).
 
 ## Computed properties
+
+The provider evaluates projections over captured in-memory collections locally. For example, in `rows.Where(row => selected.Select(item => item.LocalCode).Contains(row.Code))`, a CLR-only getter on a local item is valid. A getter on the database row still requires a supported translation.
 
 In Geex 11, write the business rule once in a read-only getter. Reference the matching `Geex.Analyzer` version in the project that defines the entity and rebuild that project. Geex extensions and the module template already include the generator.
 

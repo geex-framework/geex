@@ -133,6 +133,29 @@ test("checks host type occupancy independently of field names and refuses an unr
   await assert.rejects(run(tree, { ...spec, entity: "CreateProductRequest", module: "Catalog" }), /CreateProductRequest/);
 });
 
+test("append validates the actual operations before updating the manifest", async () => {
+  const file = root + "/inventory/graphql/operations.gql";
+  const extended = { ...spec, fields: [name, amount] };
+  for (const corrupt of [
+    source => source.replace("productById(id: $id)", "retiredById(id: $id)"),
+    source => source.slice(0, source.indexOf("mutation editProduct")),
+    source => source.replace("skip: $skip, take: $take", "skip: $take, take: $skip"),
+    source => source.replace("totalCount", "retiredCount"),
+  ]) {
+    const tree = await run(host());
+    tree.overwrite(file, corrupt(tree.readText(file)));
+    tree.overwrite("contract.json", JSON.stringify(extended));
+    const before = tree.files.map(name => [name, tree.readText(name)]);
+    await assert.rejects(run(tree, extended), /operations.gql/);
+    assert.deepEqual(tree.files.map(name => [name, tree.readText(name)]), before);
+  }
+  const tree = await run(host());
+  tree.overwrite(file, tree.readText(file).replace("...ProductDetail", "...ProductDetail ...Custom"));
+  tree.create(root + "/inventory/graphql/custom.gql", "fragment Custom on Product { code }");
+  const next = await run(tree, extended);
+  assert.match(next.readText(file), /...Custom/);
+});
+
 test("refuses to append when the supplied host predates the registered module, without changing any files", async () => {
   const tree = await run(host());
   const extended = { ...spec, fields: [name, amount] };
@@ -786,6 +809,7 @@ test("appends to untouched field guards and preserves custom validation", async 
 
 test("appending fields upgrades an untouched legacy review and list without changing custom fields", async () => {
   const tree = await run(host());
+  tree.overwrite("inventory.graphql", inventorySchema() + "\nextend type Product { customValue: String }");
   const gql = root + "/inventory/graphql/operations.gql";
   const editor = root + "/inventory/pages/edit.page.ts";
   tree.overwrite(gql, tree.readText(gql).replace("  id\n  revision", "  id")

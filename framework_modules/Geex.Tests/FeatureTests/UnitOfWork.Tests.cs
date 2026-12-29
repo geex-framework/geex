@@ -52,8 +52,11 @@ namespace Geex.Tests.FeatureTests
                 .Any(x => x.Id == retained.Id).ShouldBeTrue();
         }
 
-        [Fact]
-        public async Task DeleteBatchRequiresTransactionsBeforeDeferringMultipleDeletes()
+        [Theory]
+        [InlineData("ids")]
+        [InlineData("predicate")]
+        [InlineData("entities")]
+        public async Task DeleteBatchRequiresTransactionsBeforeDeferringMultipleDeletes(string entry)
         {
             using var scope = RootService.CreateScope();
             var work = scope.ServiceProvider.GetRequiredService<IUnitOfWork>();
@@ -61,7 +64,12 @@ namespace Geex.Tests.FeatureTests
             var first = work.Attach(new ValidationSample { Name = "一" });
             var second = work.Attach(new ValidationSample { Name = "二" });
             await work.SaveChanges();
-            await Should.ThrowAsync<InvalidOperationException>(() => work.DeleteAsync<ValidationSample>([first.Id, second.Id]));
+            await Should.ThrowAsync<InvalidOperationException>(() => entry switch
+            {
+                "ids" => work.DeleteAsync<ValidationSample>([first.Id, second.Id]),
+                "predicate" => work.DeleteAsync<ValidationSample>(x => x.Id == first.Id || x.Id == second.Id),
+                _ => work.DbContext.DeleteAsync<ValidationSample>([first, second])
+            });
             await work.SaveChanges();
             using var check = RootService.CreateScope();
             check.ServiceProvider.GetRequiredService<IUnitOfWork>().Query<ValidationSample>()

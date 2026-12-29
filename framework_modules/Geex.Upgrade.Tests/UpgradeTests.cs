@@ -6,6 +6,36 @@ namespace Geex.Upgrade.Tests;
 
 public sealed class UpgradeTests
 {
+    [Fact]
+    public async Task Default_tenant_owns_the_unique_keys_of_its_initial_users_and_organization()
+    {
+        var host = new UpgradeHost(Guid.NewGuid(), 5);
+        Assert.Null((await host.StartAsync(Probe.OpenShift)).Rejection);
+        var users = host.Database.GetCollection<BsonDocument>("User");
+        foreach (var name in new[] { "admin", "user" })
+        {
+            var user = await users.Find(new BsonDocument("Username", name)).SingleAsync();
+            Assert.Equal("default", user["TenantCode"].AsString);
+            Assert.Equal("default", user["UsernameScope"].AsString);
+        }
+        var org = await host.Database.GetCollection<BsonDocument>("Org").Find(new BsonDocument("Code", "geex")).SingleAsync();
+        Assert.Equal("default", org["TenantCode"].AsString);
+        Assert.Equal("default", org["CodeScope"].AsString);
+
+        // Re-open a database migrated by a previous build, including an older account without an index key.
+        var history = host.Database.GetCollection<BsonDocument>("_migration_history_");
+        Assert.Equal(1, (await history.DeleteOneAsync(new BsonDocument("Number", 639340000000000001L))).DeletedCount);
+        var update = Builders<BsonDocument>.Update;
+        await users.UpdateOneAsync(new BsonDocument("Username", "admin"), update.Set("UsernameScope", ""));
+        await users.UpdateOneAsync(new BsonDocument("Username", "user"), update.Unset("UsernameScope"));
+        var orgs = host.Database.GetCollection<BsonDocument>("Org");
+        await orgs.UpdateOneAsync(new BsonDocument("_id", org["_id"]), update.Set("CodeScope", ""));
+        Assert.Null((await host.StartAsync(Probe.ResumeShift)).Rejection);
+        Assert.Equal("default", (await users.Find(new BsonDocument("Username", "admin")).SingleAsync())["UsernameScope"].AsString);
+        Assert.False((await users.Find(new BsonDocument("Username", "user")).SingleAsync()).Contains("UsernameScope"));
+        Assert.Equal("default", (await orgs.Find(new BsonDocument("_id", org["_id"])).SingleAsync())["CodeScope"].AsString);
+    }
+
     [Theory]
     [InlineData("User", "用户", false, 1)]
     [InlineData("Role", "角色", true, 2)]
@@ -88,6 +118,11 @@ public sealed class UpgradeTests
         // The carrier's statement identifies a single overreported loading fee.
         await refunds.UpdateOneAsync(new BsonDocument("RefundRequestNo", "R-LOADING"),
             Builders<BsonDocument>.Update.Set("Amount", new BsonDecimal128(10.25m)));
+        var loading = new BsonDocument("RefundRequestNo", "R-LOADING");
+        await refunds.UpdateOneAsync(loading, Builders<BsonDocument>.Update.Set("PaymentId", ObjectId.GenerateNewId().ToString()));
+        Assert.Contains("核账", (await host.StartAsync(Probe.Reconcile)).Rejection);
+        Assert.False((await payments.Find(new BsonDocument("_id", paymentId)).SingleAsync()).Contains("RequestNo"));
+        await refunds.UpdateOneAsync(loading, Builders<BsonDocument>.Update.Set("PaymentId", paymentId.ToString()));
         var expected = new Ledger(paymentId.ToString(), clientSn, clientSn, "CARRIER-83", 100m, 25.30m,
             14.70m, 60m, clientSn, 10.25m);
         Assert.Equal(new Receipt(null, expected), await host.StartAsync(Probe.Reconcile));

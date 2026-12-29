@@ -12,6 +12,7 @@ using Geex.Extensions.Authorization.Gql.Types;
 using Geex.Extensions.Authorization.Requests;
 using Geex.MultiTenant;
 using MediatX;
+using Microsoft.Extensions.DependencyInjection;
 using MongoDB.Driver;
 using MongoDB.Entities;
 
@@ -42,6 +43,39 @@ internal sealed class RbacEnforcer : IRbacEnforcer
 
     public IReadOnlyDictionary<string, string[]> GetPermissionSources(string subject) =>
         _cache.GetPermissionSources(subject);
+
+    public IReadOnlyDictionary<string, IReadOnlyDictionary<string, string[]>> GetUserPermissionSources(
+        IReadOnlyCollection<string> userIds, string? tenantCode)
+    {
+        var result = new Dictionary<string, IReadOnlyDictionary<string, string[]>>();
+        if (userIds.Count == 0) return result;
+        // Preview the committed assignments, even if the caller is staging a role copy in its unit of work.
+        using var services = _uow.ServiceProvider.CreateScope();
+        var work = services.ServiceProvider.GetRequiredService<IUnitOfWork>();
+        using var filters = work.DbContext.DisableAllDataFilters();
+        var ids = userIds.Distinct().ToArray();
+        var users = work.Query<IAuthUser>().InTenant(tenantCode).Where(user => ids.Contains(user.Id))
+            .Select(user => user.Id).ToList();
+        var memberships = CasbinMongoAdapter.LoadMemberships(users);
+        var roleIds = memberships.SelectMany(group => group).Distinct().ToArray();
+        var enabled = work.Query<IAuthRole>().InTenant(tenantCode).Where(role => roleIds.Contains(role.Id))
+            .Select(role => new { role.Id, Enabled = (bool?)role.IsEnabled }).ToList()
+            .Where(role => role.Enabled != false).Select(role => role.Id).ToHashSet();
+        var subjects = users.Concat(enabled).ToArray();
+        var scope = PermissionScope.ForTenant(work, tenantCode);
+        var grants = work.DbContext.Collection<CasbinRule>()
+            .Find(Builders<CasbinRule>.Filter.Eq(rule => rule.PType, "p") &
+                  Builders<CasbinRule>.Filter.In(rule => rule.V0, subjects)).ToList()
+            .GroupBy(rule => rule.V0).ToDictionary(group => group.Key, group => Expand(group, scope));
+        foreach (var user in users)
+        {
+            var owners = memberships[user].Where(enabled.Contains).Prepend(user).Distinct();
+            result[user] = owners.Where(grants.ContainsKey)
+                .SelectMany(id => grants[id].Select(key => (key, id)))
+                .GroupBy(item => item.key).ToDictionary(group => group.Key, group => group.Select(item => item.id).ToArray());
+        }
+        return result;
+    }
 
     public void Reload() => _cache.Reload();
 

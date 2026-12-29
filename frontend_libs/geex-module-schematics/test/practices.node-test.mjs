@@ -2835,6 +2835,43 @@ function checkAdminPages(root, platform = false) {
     }
   });
 
+  test(prefix + " blocks footer and Enter while the organization change is checked", async () => {
+    const fixture = editorFixture();
+    const rx = createRequire(path.join(libs, "geex-angular/package.json"))("rxjs");
+    const base = path.join(libs, "geex-angular/src/delon/base");
+    const element = { inert: false };
+    let config, watch;
+    const modal = {
+      afterClose: new rx.Subject(), getElement: () => element, getState: () => 1,
+      updateConfig: options => config = options, triggerOk: () => config.nzOnOk(),
+    };
+    const bindings = {
+      ...fixture, ...rx, GEEX_I18N: { ...geexI18nPacks["en-us"], Common: { list: { name: "Name" } }, Identity: { org: {} } },
+      NzModalState: { OPEN: 1 }, Injector: { get: key => key }, NzModalRef: modal, NzModalService: { openModals: [modal] },
+      GeexDataChanges: { watch: (_, options) => watch = options }, afterNextRender: fn => fn(), Input: () => () => {},
+      updateOrg: "update", orgs: "orgs",
+    };
+    Object.assign(bindings, loadEditor(path.join(base, "form-modal.ts"), bindings));
+    Object.assign(bindings, loadEditor(path.join(base, "modal.component.base.ts"), bindings));
+    const { OrgEditModalComponent } = loadEditor(file("identity/components/modals/org-edit-modal.component.ts"), bindings);
+    const task = Promise.withResolvers(), sent = [], org = { id: "1", name: "A", code: "B", revision: "v1" };
+    const editor = Object.assign(new OrgEditModalComponent(), {
+      org, apollo: { query: () => ({ firstValuePromise: () => task.promise }) },
+      mutation: { pending: () => false, run: async (_, args) => { sent.push(args); } },
+    });
+    editor.ngOnInit();
+    editor.org.name = "Changed";
+    const check = watch.check(() => true);
+    await modal.triggerOk();
+    assert.equal(sent.length, 0);
+    assert.equal(config.nzFooter[1].disabled(), true);
+    task.resolve({ data: { orgs: { totalCount: 1, items: [org] } } });
+    await check;
+    assert.equal(config.nzFooter[1].disabled(), false);
+    await modal.triggerOk();
+    assert.equal(sent.length, 1);
+  });
+
   test(prefix + " reloads the exact organization before permitting another rename", async () => {
     const { OrgEditModalComponent } = loadEditor(file("identity/components/modals/org-edit-modal.component.ts"), {
       ...editorFixture(), Input: () => () => {}, updateOrg: "update", orgs: "orgs",
@@ -4339,6 +4376,43 @@ async function approvalDetail(changes = []) {
   return { page, value, flow, cleanValues, calls, notices, stub };
 }
 
+test("Approval save re-reads its committed version while an older check is pending", async () => {
+  const { ApolloClient, InMemoryCache, ApolloLink, Observable } =
+    createRequire(path.join(libs, "geex-angular/package.json"))("@apollo/client/core");
+  const { page, value, flow, stub } = await approvalDetail();
+  const hold = Promise.withResolvers(), inflight = Promise.withResolvers(), submitted = Promise.withResolvers();
+  const reads = [];
+  const link = new ApolloLink(() => new Observable(observer => {
+    const copy = structuredClone(flow);
+    reads.push(copy.revision);
+    inflight.resolve();
+    function send() { observer.next({ data: { approvalFlowById: copy } }); observer.complete(); }
+    if (copy.revision === "v1") void hold.promise.then(send);
+    else send();
+  }));
+  const client = new ApolloClient({ cache: new InMemoryCache(), link });
+  stub.query = options => client.query(options);
+  stub.mutate = (_, args) => {
+    flow.formValues = args.values;
+    flow.revision = "v2";
+    submitted.resolve();
+    return { data: { saveApprovalFlowForm: { id: flow.id } } };
+  };
+  page.flowValues = value("edited");
+  const review = page.checkFlow(() => true);
+  await inflight.promise;
+  const saving = page.saveFlow({ validate: () => true, readValues: () => page.flowValues });
+  await submitted.promise;
+  await new Promise(setImmediate);
+  hold.resolve();
+  await Promise.all([review, saving]);
+  client.stop();
+  assert.deepEqual(reads, ["v1", "v2"]);
+  assert.equal(page.flow()?.revision, "v2");
+  assert.equal(page.flowValues[0].values[0], "edited");
+  assert.equal(page.dirty, false);
+});
+
 test("Approval sends changed node values in a single operation and retains drafts on rejection", async () => {
   const { page, calls, value, notices, stub } = await approvalDetail();
   const node = page.flow().nodes[0];
@@ -4848,6 +4922,50 @@ function unreadFixture(receipt, changes = { reset() {}, notify() {}, watch() { r
   return { module, queue, reply, ids, events, notifications, requests };
 }
 
+test("Navigating from a message respects a previously rejected read receipt", async () => {
+  const fixture = editorFixture();
+  const { GeexMutation } = loadEditor(path.join(libs, "geex-angular/src/mutation.ts"), { ...fixture, firstValueFrom: x => x });
+  const receipt = Promise.withResolvers();
+  const { module: messaging, requests } = unreadFixture(receipt);
+  const geex = { messaging, authentication: { user: () => ({ id: "u" }) } };
+  const { messageActions } = loadEditor(path.join(templates, "approval-flows/message-actions.ts"), { geex });
+  const navigations = [];
+  const { GeexMessageActions } = loadEditor(path.join(libs, "geex-extensions-messaging/src/message-actions.ts"), {
+    geex, GeexMutation, Injector: "injector", Injectable: () => x => x, InjectionToken: class {},
+    inject: token => token === "injector" ? { get: () => ({ navigate: async path => !!navigations.push(path) }) } : [messageActions],
+  });
+  const row = { id: "m", receipt: { id: "r", generation: "v1" }, meta: { ApprovalFlowId: "flow1" } };
+  const mutation = new GeexMutation();
+  mutation.confirmRefresh = async () => false;
+  const first = messaging.acknowledge(mutation, [row.receipt], "u", () => {});
+  receipt.reject({ status: 409 });
+  await first;
+  const actions = new GeexMessageActions();
+  assert.equal(await actions.execute("approval-flows.handle", row, "u", mutation), true);
+  assert.equal(requests.length, 1);
+  assert.equal(navigations.length, 1);
+});
+
+test("Mock checkout rechecks an expired payment after a failed confirmation", async () => {
+  const fixture = editorFixture();
+  const rx = createRequire(path.join(libs, "geex-angular/package.json"))("rxjs");
+  const { GeexMutation } = loadEditor(path.join(libs, "geex-angular/src/mutation.ts"), { ...fixture, ...rx });
+  const { MockPaymentCheckoutPage } = loadEditor(path.join(templates, "mocking/pages/mock-payment-checkout.page.ts"), {
+    ...fixture, ...rx, GeexMutation, GEEX_I18N: { Mocking: { checkout: { failed: "failed" } } },
+  });
+  const page = new MockPaymentCheckoutPage();
+  let reads = 0, writes = 0;
+  page.token = "t";
+  page.apollo = { query: () => rx.of({ data: { mockPaymentTransaction: { token: "t", status: ++reads === 1 ? "Paying" : "Closed" } } }) };
+  page.mutation.apollo = { mutate: () => { writes++; return rx.throwError(() => ({ status: 400 })); } };
+  await page.reload();
+  await page.confirm("Succeeded");
+  await page.confirm("Failed");
+  assert.equal(page.tx().status, "Closed");
+  assert.equal(writes, 1);
+  assert.equal(reads, 2);
+});
+
 test("Approval inbox sends both participant filters with the requested page", async () => {
   let variables;
   const { InboxListPage } = loadEditor(path.join(templates, "approval-flows/pages/inbox/list.page.ts"), {
@@ -5342,7 +5460,9 @@ function paymentPage(file, component, identity = { init: async () => {} }, clock
     createExampleEntityPayment: "createExampleEntityPayment", syncExampleEntityPayment: "syncExampleEntityPayment",
     exampleEntityById: "exampleEntityById", exampleEntityCheckout: "exampleEntityCheckout", createExampleEntityRefund: "createExampleEntityRefund",
     exampleEntityRefundQuote: "exampleEntityRefundQuote",
+    isRouteActive: router => router.active,
     RoutedListComponent: class extends (component === "PaymentsListPage" ? listBase(fixture) : class {}) {
+      router = { active: true };
       AppPermission = fixture.AppPermission;
       sortDirection() { return undefined; }
       loading = fixture.signal(false);
@@ -6667,6 +6787,41 @@ function checkExamplePayments(app) {
     assert.equal(messages.some(([type]) => type === "success"), false);
   });
 
+  test("Template order retries an unconfirmed conflict with the exact original request", async () => {
+    const { page, dialogs, rights } = paymentPage(file, "ExampleEntityListPage");
+    rights.add(create);
+    page.openCreatePayment(item, 8);
+    const form = dialogs.pop();
+    const writes = [];
+    page.mutation.run = async (_, { request }) => { writes.push(request); };
+    page.mutation.conflicted = true;
+    page.mutation.confirmRefresh = async () => assert.fail("no proof that registration failed");
+    assert.equal(await form.submit(), false);
+    assert.equal(page.paymentUnconfirmed(), true);
+    page.createPaymentForm.reset({ amount: 12 });
+    page.mutation.unregisteredRequestNo = "another";
+    assert.equal(await form.submit(), false);
+    assert.equal(writes.length, 2);
+    assert.deepEqual(writes[1], writes[0]);
+    assert.equal(writes[1].amount, 8);
+  });
+
+  test("Detached orders ignore late checkout and refund lookups even after returning", async () => {
+    for (const action of ["viewCheckout", "openCreateRefund"]) {
+      const { page, dialogs, messages, rights } = paymentPage(file, "ExampleEntityListPage");
+      rights.add(sync);
+      rights.add(refund);
+      const read = Promise.withResolvers();
+      page.apollo.query = () => ({ firstValuePromise: () => read.promise });
+      const pending = page[action]({ ...item, canRequestRefund: true });
+      page.router.lastSuccessfulNavigation = { id: 2 };
+      read.resolve({ data: { exampleEntityRefundQuote: { clientSn: "p", revision: "p1", remainingRefundableAmount: 12 } } });
+      await pending;
+      assert.deepEqual(messages, []);
+      assert.deepEqual(dialogs, []);
+    }
+  });
+
   test("Template order uses the displayed version for collection and checks again after a conflict", async () => {
     const { page, dialogs, rights } = paymentPage(file, "ExampleEntityListPage");
     rights.add(create);
@@ -6675,7 +6830,10 @@ function checkExamplePayments(app) {
     const form = dialogs.pop();
     const writes = [];
     let accept = false;
-    page.mutation.run = async (_, { request }) => { writes.push(request); };
+    page.mutation.run = async (_, { request }) => {
+      writes.push(request);
+      page.mutation.unregisteredRequestNo = request.requestNo;
+    };
     page.mutation.conflicted = true;
     page.mutation.confirmRefresh = async () => accept;
     page.apollo.query = () => ({ firstValuePromise: async () => ({

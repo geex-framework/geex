@@ -93,6 +93,8 @@ Of course you will have some processes with requests declared **Local** and othe
 ```
 
 
+A class may implement a local handler and a distributed handler for different events. The event type determines delivery. Local publication runs each matching local handler, including when using `PublishRequired`. Distributed publication goes through the configured dispatcher.
+
 ### Example of process with local handlers. 
 
 ```

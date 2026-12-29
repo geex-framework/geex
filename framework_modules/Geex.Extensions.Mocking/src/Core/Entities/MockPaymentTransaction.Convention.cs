@@ -30,6 +30,7 @@ public partial class MockPaymentTransaction
         protected override void Configure(IObjectTypeDescriptor<MockPaymentTransaction> descriptor)
         {
             descriptor.BindFieldsImplicitly();
+            descriptor.Field(x => x.Status).Resolve(ctx => ctx.Parent<MockPaymentTransaction>().CurrentStatus);
         }
     }
 }

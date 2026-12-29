@@ -37,10 +37,12 @@ function claimContract(spec, owners) {
   }
 }
 
-function documentNames(file, text) {
+function documentNames(file, text, fragments) {
   if (!text.replace(/#.*/g, "").trim()) return [];
   try {
-    return parse(text).definitions.flatMap(({ kind, name }) => {
+    return parse(text).definitions.flatMap(definition => {
+      const { kind, name } = definition;
+      if (kind === Kind.FRAGMENT_DEFINITION) fragments?.push(definition);
       if (kind === Kind.OPERATION_DEFINITION && name) return ["operation " + name.value];
       if (kind === Kind.FRAGMENT_DEFINITION) return ["fragment " + name.value];
       return [];
@@ -53,12 +55,14 @@ function documentNames(file, text) {
 function checkHostDocuments(tree, spec, files) {
   const target = `${client}/${strings.dasherize(spec.module)}/graphql/operations.gql`;
   const names = new Set(documentNames(target, files[target]));
+  const fragments = [];
   tree.getDir(clientSource).visit(path => {
     if (path === "/" + target || !/\.(gql|graphql)$/i.test(path) || /\/(node_modules|\.git)\//.test(path)) return;
-    for (const name of documentNames(path, tree.readText(path))) {
+    for (const name of documentNames(path, tree.readText(path), fragments)) {
       check(!names.has(name), `GraphQL ${name} conflicts with ${path}.`);
     }
   });
+  return fragments;
 }
 
 function validate(spec, owners) {
@@ -246,7 +250,7 @@ exports.generate = ({ contract, schema }) => async (tree, context) => {
     : host.match(/<PackageReference\s+Include="Geex\.Common"[^>]*\/>/)?.[0];
   check(frameworkReference, "Missing Geex.Common reference in the host.");
   const files = render(spec, frameworkReference);
-  checkHostDocuments(tree, spec, files);
+  const fragments = checkHostDocuments(tree, spec, files);
   let baseline, previous;
   if (tree.exists(state)) {
     previous = JSON.parse(tree.readText(state));
@@ -258,7 +262,7 @@ exports.generate = ({ contract, schema }) => async (tree, context) => {
     baseline = render(previous, frameworkReference);
   }
   const operations = `${client}/${strings.dasherize(spec.module)}/graphql/operations.gql`;
-  await checkHostSchema(tree, previous ?? spec, contract, schema, baseline?.[operations]);
+  await checkHostSchema(tree, previous ?? spec, contract, schema, baseline?.[operations], operations, fragments);
   const draft = tree.branch();
   if (baseline) {
     if (isDeepStrictEqual(baseline, files)) return tree;

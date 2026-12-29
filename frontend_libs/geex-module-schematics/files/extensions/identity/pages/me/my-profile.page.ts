@@ -330,7 +330,7 @@ export class MyProfilePage extends RoutedComponent<{}> {
 
   async executeMessageAction(key: string, item: ReceivedMessage): Promise<void> {
     try {
-      if (await this.messageActions.execute(key, item, geex.authentication.user()?.id)) return;
+      if (await this.messageActions.execute(key, item, geex.authentication.user()?.id, this.mutation)) return;
     } catch { }
     this.notifyMessage.error(this.I18N.Messaging.actionFailed);
   }

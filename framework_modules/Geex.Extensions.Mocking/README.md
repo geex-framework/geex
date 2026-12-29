@@ -52,6 +52,8 @@ When enabled, the login screen can discover `mockingCapabilities` and start `cre
 
 ## 模拟支付
 
+当待支付票据到期时, `mockPaymentTransaction` 应立即返回 `Closed`. 该查询只计算当前展示状态. 若确认失败, 则收银台应重新查询票据, 仅在仍可支付时允许重试. 正式支付单通过下方同步操作更新.
+
 默认模拟渠道独立保存支付票据/退款回执. 若业务调用方放弃工作单元, 则同号重试仍能回读原交易和收银台地址. 在收银台确认后调用 `syncPayment` 同步支付结果. 规则返回自定义结果时, 以规则提供的凭证为准.
 
 ## 开发期检查

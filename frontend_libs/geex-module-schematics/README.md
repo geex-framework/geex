@@ -108,6 +108,8 @@ If `geex check` reports a missing extension dependency, run `pnpm exec geex sync
 
 ## 生成业务模块和追加字段
 
+追加前, `generate` 会按现有宿主 Schema 校验业务目录的 `graphql/operations.gql` 及引用片段. 保留原操作名称/根字段/变量类型和参数绑定. 若操作缺失或与宿主不符, 则应先修复现有操作或选择对应的变更前 Schema. 校验失败时生成器保留原源码和清单.
+
 在服务端实体的 `Edit` 方法中, 使用 `this.RequireRevision(request.Id, request.Revision)` 核对审阅对象和版本. 升级已生成的模块时, 在第一次修改字段前补齐该检查. 若多个记录仍使用初始空版本, 则服务端也应拒绝跨记录的请求.
 
 列表和详情共用的 `Brief` 片段应选择 `id` 和 `revision`. 追加字段时, 生成器仅在原生成的 `Brief` 和 `Detail` 片段中迁移版本字段, 并在复核配置和读取方法仍匹配原模板时升级复核读取. 对已定制的操作, 将 `revision` 移入 `Brief` 后重新生成 GraphQL 客户端. 对已定制的编辑页, 按下述读取语义核对项目自己的方法.

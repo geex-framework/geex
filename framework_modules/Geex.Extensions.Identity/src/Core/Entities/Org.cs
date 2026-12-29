@@ -134,7 +134,7 @@ public partial class Org : Entity<Org>, IOrg, ITenantImpactMember
 
     public override Task<ValidationResult> Validate(CancellationToken cancellation = default)
     {
-        if (ModifiedOn == default && (DbContext == null || !DbContext.DbDataCache[typeof(Org)].ContainsKey(Id)))
+        if (CodeScope != null || ModifiedOn == default && (DbContext == null || !DbContext.DbDataCache[typeof(Org)].ContainsKey(Id)))
             CodeScope = TenantCode ?? string.Empty;
         return base.Validate(cancellation);
     }

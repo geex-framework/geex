@@ -1,5 +1,5 @@
 import { Injectable, InjectionToken, Injector, inject, makeEnvironmentProviders } from "@angular/core";
-import { geex } from "@geexcode/geex-angular";
+import { geex, type GeexMutation } from "@geexcode/geex-angular";
 
 import type { ReceivedMessage } from "./messaging.types";
 
@@ -28,13 +28,15 @@ export class GeexMessageActions {
   available(action: MessageAction, message: MessageActionMessage): boolean {
     return action.matches(message) && action.allowed(this.injector, message);
   }
-  async execute(key: string, message: ReceivedMessage, userId: string | undefined): Promise<boolean> {
+  async execute(key: string, message: ReceivedMessage, userId: string | undefined, mutation: GeexMutation): Promise<boolean> {
     const action = this.registered.find(item => item.key === key);
     if (!userId || !action || !this.available(action, message) || this.executing.has(message.id)) return false;
     this.executing.add(message.id);
     try {
       if (!await action.execute(this.injector, message)) return false;
-      return await geex.messaging.markMessagesRead([message.receipt], userId);
+      // The action has already succeeded. A rejected read receipt is recovered by the inbox.
+      await geex.messaging.acknowledge(mutation, [message.receipt], userId, () => {});
+      return true;
     } finally { this.executing.delete(message.id); }
   }
 }

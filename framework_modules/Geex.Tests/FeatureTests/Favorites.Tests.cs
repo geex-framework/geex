@@ -335,6 +335,29 @@ public sealed class FavoritesTests(ExtensionTestApplicationFactory factory) : Ex
     }
 
     [Fact]
+    public async Task Concurrent_first_add_returns_a_refreshable_conflict_over_http()
+    {
+        await Configure(Configuration());
+        var id = await CreateFlow(null, "Concurrent add");
+        using var client = SuperAdminClient;
+        using var first = RootService.CreateScope();
+        using var actor = first.ServiceProvider.GetRequiredService<ICurrentUser>().Change(GeexConstants.SuperAdminId);
+        var work = first.ServiceProvider.GetRequiredService<IUnitOfWork>();
+        await Favorite.Add(work, Reference(id));
+        var query = $"mutation {{ addFavorite(request: {{ entityType: ApprovalFlow, entityId: \"{id}\" }}) {{ isFavorite }} }}";
+        using (WithCompetingWrite(async _ => await work.SaveChanges()))
+        using (var response = await client.PostAsJsonAsync("/graphql", new { query }))
+        {
+            var body = JsonNode.Parse(await response.Content.ReadAsStringAsync())!;
+            Assert.Equal(System.Net.HttpStatusCode.Conflict, response.StatusCode);
+            Assert.Equal("Conflict", (string?)body["errors"]![0]!["extensions"]!["code"]);
+            Assert.Null(body["errors"]![0]!["extensions"]!["stackTrace"]);
+        }
+        AssertSuccess(await Execute(client, query));
+        Assert.Equal(1, await DB.Collection<Favorite>().CountDocumentsAsync(x => x.EntityId == id));
+    }
+
+    [Fact]
     public async Task Concurrent_first_adds_keep_the_committed_snapshot_and_a_retry_reads_it()
     {
         await Configure(Configuration());

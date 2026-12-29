@@ -62,9 +62,13 @@ namespace Geex.Storage
 
         public override async Task<long> DeleteAsync<T>(IEnumerable<T> entities, CancellationToken cancellation = default)
         {
+            cancellation.ThrowIfCancellationRequested();
             var targets = entities.ToArray();
             if (targets.Any(entity => !ReferenceEquals(entity.DbContext, this)))
                 throw new InvalidOperationException("待删除的实体必须属于当前工作单元.");
+            if (!SupportTransaction && targets.Where(entity => !IsPendingCreation(entity))
+                    .Select(entity => entity.Id).Distinct().Skip(1).Any())
+                throw new InvalidOperationException("批量删除多条已保存记录需要数据库事务支持.");
             var count = 0L;
             foreach (var entity in targets)
             {
@@ -73,6 +77,10 @@ namespace Geex.Storage
             }
             return count;
         }
+
+        private bool IsPendingCreation(IEntityBase entity) =>
+            entity is IEntity draft && !DbDataCache[entity.GetType()].ContainsKey(entity.Id)
+                && DomainEvents.Contains(draft.CreatedEvent());
 
         private bool TryDiscardNew<T>(T entity) where T : IEntityBase
         {
@@ -266,23 +274,17 @@ namespace Geex.Storage
             if (SupportTransaction && !Session.IsInTransaction) Session.StartTransaction();
             // Tracked queries merge local instances without reading those IDs from the transaction snapshot.
             var tracked = MemoryDataCache[typeof(T)];
-            var snapshots = DbDataCache[typeof(T)];
             var cachedIds = new List<string>();
-            var persistedCount = targets.Length;
             foreach (var id in targets)
             {
                 if (!tracked.TryGetValue(id, out var cached)) continue;
-                if (!snapshots.ContainsKey(id) && cached is IEntity draft && DomainEvents.Contains(draft.CreatedEvent()))
-                    persistedCount--;
-                else cachedIds.Add(id);
+                if (!IsPendingCreation(cached)) cachedIds.Add(id);
             }
             if (cachedIds.Count > 0 && Query<T>().AsNoTracking().Count(x => cachedIds.Contains(x.Id)) != cachedIds.Count)
                 throw MissingDeleteTarget();
             var entities = Query<T>().Where(x => targets.Contains(x.Id)).ToArray();
             if (entities.Length != targets.Length)
                 throw MissingDeleteTarget();
-            if (!SupportTransaction && persistedCount > 1)
-                throw new InvalidOperationException("批量删除多条已保存记录需要数据库事务支持.");
             return DeleteAsync<T>(entities, cancellation);
         }
 

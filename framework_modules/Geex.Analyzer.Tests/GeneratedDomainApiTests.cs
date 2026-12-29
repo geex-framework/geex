@@ -12,6 +12,40 @@ namespace Geex.Analyzer.Tests;
 public class GeneratedDomainApiTests
 {
     [Fact]
+    public void SameNamedEntitiesAndEnumDefaultsCompileForBothConsumers()
+    {
+        const string source = """
+            using Geex;
+            using Geex.Storage;
+            namespace Cart {
+                public enum Mode : long { Normal = -1 }
+                public sealed class Entry : Entity<Entry> {
+                    public Entry(Mode mode = Mode.Normal, IUnitOfWork work = null) {}
+                }
+                public static class Submit { public static Entry Add(IUnitOfWork work) => work.Create(); }
+            }
+            namespace Stock {
+                public sealed class Entry : Entity<Entry> {
+                    public Entry(string sku, IUnitOfWork work) {}
+                }
+                public static class Submit { public static Entry Add(IUnitOfWork work) => work.Create("sku"); }
+            }
+            """;
+        var references = ((string)AppContext.GetData("TRUSTED_PLATFORM_ASSEMBLIES")!)
+            .Split(Path.PathSeparator).Select(path => MetadataReference.CreateFromFile(path));
+        var compilation = CSharpCompilation.Create("TwoModules", [CSharpSyntaxTree.ParseText(source)],
+            references, new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary));
+        var driver = CSharpGeneratorDriver.Create(new IUnitOfWorkCreateMethodGenerator());
+        driver.RunGeneratorsAndUpdateCompilation(compilation, out var updated, out var diagnostics);
+        Assert.Empty(diagnostics);
+        using var output = new MemoryStream();
+        var result = updated.Emit(output);
+        Assert.True(result.Success, string.Join(Environment.NewLine, result.Diagnostics));
+        var create = Assembly.Load(output.ToArray()).GetType("Cart.IUnitOfWorkExtensions_Entry")!.GetMethod("Create")!;
+        Assert.Equal(-1L, create.GetParameters().Last().RawDefaultValue);
+    }
+
+    [Fact]
     public void ConsumerCanCreateAnEntityWithThePublishedEnumerationValueAsItsDefault()
     {
         const string source = """

@@ -1,3 +1,4 @@
+using System.Linq;
 using Geex.Validation;
 using HotChocolate;
 using Microsoft.Extensions.Logging;
@@ -15,6 +16,9 @@ namespace Geex
         }
 
         public ILoggerFactory LoggerFactory { get; }
+
+        private static IError Duplicate(IError error) =>
+            error.RemoveExtensions().WithMessage("记录已存在, 请刷新后核对.").WithCode(GeexExceptionType.Conflict.Value);
 
         public IError OnError(IError error)
         {
@@ -42,8 +46,9 @@ namespace Geex
                     error.RemoveExtensions().WithMessage(conflict.LogMessage).WithCode(conflict.ExceptionCode),
                 MongoCommandException { Code: 112 } or MongoWriteException { WriteError.Code: 112 } or OptimisticConcurrencyException =>
                     WriteConflictException.Format(error, WriteConflictReason.RevisionChanged, "数据已发生变化, 请刷新后重试."),
-                MongoWriteException { WriteError.Category: ServerErrorCategory.DuplicateKey } =>
-                    error.RemoveExtensions().WithMessage("记录已存在, 请刷新后核对.").WithCode(GeexExceptionType.Conflict.Value),
+                MongoBulkWriteException { WriteConcernError: null, WriteErrors.Count: > 0 } batch
+                    when batch.WriteErrors.All(item => item.Category == ServerErrorCategory.DuplicateKey) => Duplicate(error),
+                MongoWriteException { WriteError.Category: ServerErrorCategory.DuplicateKey } => Duplicate(error),
                 RevisionConflictException conflict =>
                     WriteConflictException.Format(error, WriteConflictReason.RevisionChanged, conflict.Message),
                 Volo.Abp.UserFriendlyException validation =>

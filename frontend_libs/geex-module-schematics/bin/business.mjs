@@ -2,9 +2,8 @@ import fs from "node:fs";
 import path from "node:path";
 import { strings } from "@angular-devkit/core";
 import ts from "typescript";
-import { Kind, parse, print } from "graphql";
 import { render, validate } from "../src/generate/index.js";
-import { checkServerRegistration } from "../src/generate/host-schema.js";
+import { checkOperations, checkServerRegistration } from "../src/generate/host-schema.js";
 import { toCamelAlias } from "../src/template-utils.js";
 
 const read = file => fs.readFileSync(file, "utf8");
@@ -62,26 +61,6 @@ function checkClient(folder, name, entity, permissions) {
   }
 }
 
-// A valid operation can still point to the wrong root or swap two variables of the same type.
-function checkOperations(file, expected) {
-  const actual = parse(read(file)).definitions.filter(d => d.kind === Kind.OPERATION_DEFINITION);
-  for (const operation of parse(expected).definitions.filter(d => d.kind === Kind.OPERATION_DEFINITION)) {
-    const name = operation.name.value;
-    const matches = actual.filter(d => d.name?.value === name && d.operation === operation.operation);
-    const root = matches[0]?.selectionSet.selections.find(s => s.kind === Kind.FIELD && s.name.value === name && !s.alias);
-    if (matches.length !== 1 || !root) throw new Error("Check " + operation.operation + " " + name + " in " + file);
-    for (const input of operation.variableDefinitions) {
-      const key = input.variable.name.value;
-      const binding = matches[0].variableDefinitions.find(v => v.variable.name.value === key);
-      const argument = root.arguments.find(a => a.name.value === key);
-      if (!binding || print(binding.type) !== print(input.type) || argument?.value.kind !== Kind.VARIABLE ||
-          argument.value.name.value !== key) {
-        throw new Error("Check " + name + "($" + key + ": " + print(input.type) + ") in " + file);
-      }
-    }
-  }
-}
-
 function checkModule(root, name, spec, registry, registration, owners) {
   validate(spec, owners);
   const { project, module, entity } = spec;
@@ -106,7 +85,7 @@ function checkModule(root, name, spec, registry, registration, owners) {
   };
   checkClient(folder, name, entity, permissions);
   const documents = "client/admin/ClientApp/src/app/modules/" + name + "/graphql/operations.gql";
-  checkOperations(path.join(root, documents), sources[documents]);
+  checkOperations(documents, read(path.join(root, documents)), sources[documents]);
 
   const csharp = file => read(path.join(core, file))
     .replace(/\/\/[^\n]*|\/\*[\s\S]*?\*\//g, "").replace(/\s/g, "");

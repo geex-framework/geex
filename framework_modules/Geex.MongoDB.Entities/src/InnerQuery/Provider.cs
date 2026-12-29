@@ -78,11 +78,14 @@ namespace MongoDB.Entities.InnerQuery
         public TResult Execute<TResult>(Expression expression)
         {
             LogLine("----------------- EXPRESSION --------------------");
-            var localExpression = new QueryPropertyExpander(typeof(TDocument)).Visit(expression);
+            // Evaluate captured sequences with their own CLR lambdas before expanding document getters.
+            var reduced = ExpressionSimplifier.Simplify(this.Queryable, expression);
+            var localExpression = new QueryPropertyExpander(typeof(TDocument)).Visit(reduced);
             LogLine(expression.ToString());
 
             // Reduce any parts of the expression that can be evaluated locally
-            var simplifiedExpression = ExpressionSimplifier.Simplify(this.Queryable, localExpression);
+            var simplifiedExpression = ReferenceEquals(localExpression, reduced)
+                ? reduced : ExpressionSimplifier.Simplify(this.Queryable, localExpression);
             if (simplifiedExpression != localExpression)
             {
                 LogLine("----------------- SIMPLIFIED EXPRESSION --------------------");

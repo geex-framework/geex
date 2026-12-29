@@ -1,5 +1,5 @@
 import { GeexDataChanges } from "../../data-changes";
-import { afterNextRender, DestroyRef, inject, Injector, type TemplateRef } from "@angular/core";
+import { afterNextRender, DestroyRef, inject, Injector, signal, type TemplateRef } from "@angular/core";
 import { escape } from "lodash-es";
 import { NzModalRef, NzModalService } from "ng-zorro-antd/modal";
 import { take } from "rxjs";
@@ -17,6 +17,7 @@ export abstract class ModalComponentBase {
   private readonly dialogs = inject(NzModalService);
   title = this.modalLabels.create;
   loading = false;
+  private readonly checks = signal(0);
   protected nzModalRef = inject(NzModalRef);
 
   constructor() {
@@ -25,7 +26,12 @@ export abstract class ModalComponentBase {
 
   protected watchChanges(types: readonly string[], busy: () => boolean, check: (current: () => boolean) => Promise<void>) {
     this.injector.get(GeexDataChanges).watch(this.injector.get(DestroyRef), {
-      types, modal: this.nzModalRef, active: () => this.dialogs.openModals.includes(this.nzModalRef), busy, check,
+      types, modal: this.nzModalRef, active: () => this.dialogs.openModals.includes(this.nzModalRef), busy,
+      check: async current => {
+        this.checks.update(count => count + 1);
+        try { await check(current); }
+        finally { this.checks.update(count => count - 1); }
+      },
     });
   }
 
@@ -40,6 +46,7 @@ export abstract class ModalComponentBase {
     save: () => Promise<void>;
   }): void {
     this.title = options.title;
+    const disabled = () => this.checks() > 0 || options.saving() || options.disabled();
     const cancel = registerModalForm(this.nzModalRef, {
       dirty: options.dirty,
       saving: options.saving,
@@ -51,10 +58,10 @@ export abstract class ModalComponentBase {
       nzFooter: [
         { label: this.modalLabels.cancel, disabled: options.saving, onClick: () => this.nzModalRef.triggerCancel() },
         { label: options.saveText ?? this.modalLabels.save, type: "primary", autoLoading: false, loading: options.saving,
-          disabled: () => options.saving() || options.disabled(), onClick: () => this.nzModalRef.triggerOk() },
+          disabled, onClick: () => this.nzModalRef.triggerOk() },
       ],
       nzOnOk: async () => {
-        if (!options.saving() && !options.disabled()) await submitModalForm(this.nzModalRef, options.save);
+        if (!disabled()) await submitModalForm(this.nzModalRef, options.save);
         // Only the component knows whether the business operation was confirmed and can close with its result.
         return false;
       },

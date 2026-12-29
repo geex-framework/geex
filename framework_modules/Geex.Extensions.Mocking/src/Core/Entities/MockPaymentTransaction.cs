@@ -78,9 +78,12 @@ public partial class MockPaymentTransaction : Entity<MockPaymentTransaction>
         MarkCallbackDispatched();
     }
 
+    internal MockPaymentTransactionStatusEnum CurrentStatus =>
+        Status == MockPaymentTransactionStatusEnum.Paying && IsExpired ? MockPaymentTransactionStatusEnum.Closed : Status;
+
     internal PaymentStatusEnum CheckStatus()
     {
-        if (IsExpired && Status == MockPaymentTransactionStatusEnum.Paying)
+        if (CurrentStatus != Status)
         {
             Status = MockPaymentTransactionStatusEnum.Closed;
             CompletedAt = ExpiresAt;

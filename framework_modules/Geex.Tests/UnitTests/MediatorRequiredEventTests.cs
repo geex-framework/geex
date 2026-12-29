@@ -133,6 +133,33 @@ public sealed class MediatorRequiredEventTests
         Assert.Equal(1, completedNestedCalls);
     }
 
+    [Fact]
+    public async Task Local_publications_reach_a_handler_that_also_consumes_an_unrelated_distributed_event()
+    {
+        var handler = new Shipping();
+        using var services = new ServiceCollection()
+            .AddSingleton<MediatR.INotificationHandler<TestEvent>>(handler)
+            .AddSingleton<MediatR.INotificationHandler<Dispatched>>(handler)
+            .BuildServiceProvider();
+        var mediator = CreateMediator(services);
+        await mediator.Publish(new TestEvent("local"));
+        await mediator.PublishRequired(new TestEvent("required"));
+        await Assert.ThrowsAsync<InvalidOperationException>(() => mediator.PublishRequired(new Dispatched()));
+        Assert.Equal(new[] { "local", "required" }, handler.Calls);
+    }
+
+    private sealed record Dispatched : IDistributedEvent;
+    private sealed class Shipping : IEventHandler<TestEvent>, Geex.Common.IDistributedEventHandler<Dispatched>
+    {
+        internal List<string> Calls { get; } = [];
+        public Task Handle(TestEvent notification, CancellationToken token)
+        {
+            Calls.Add(notification.Name);
+            return Task.CompletedTask;
+        }
+        public Task Handle(Dispatched notification, CancellationToken token) => throw new Exception("Unexpected local dispatch.");
+    }
+
     private static ServiceProvider CreateServices(Func<TestEvent, Task> handle)
     {
         var services = new ServiceCollection();

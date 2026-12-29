@@ -26,9 +26,9 @@ import { CONFIRM_MOCK_PAYMENT_TRANSACTION, GET_MOCK_PAYMENT_TRANSACTION, type Mo
         <p>{{ I18N.Mocking.checkout.status.replace('{value}', I18N.Mocking.checkout.states.get(payment.status, payment.status)) }}</p>
         @if (payment.status === "Paying") {
           <div style="display:flex;flex-direction:column;gap:8px">
-            <button nz-button type="button" [disabled]="mutation.pending()" nzType="primary" (click)="confirm('Succeeded')">{{ I18N.Mocking.checkout.confirm }}</button>
-            <button nz-button type="button" [disabled]="mutation.pending()" (click)="confirm('Failed')">{{ I18N.Mocking.checkout.fail }}</button>
-            <button nz-button type="button" [disabled]="mutation.pending()" (click)="confirm('Closed')">{{ I18N.Mocking.checkout.cancel }}</button>
+            <button nz-button type="button" [disabled]="loading() || mutation.pending()" nzType="primary" (click)="confirm('Succeeded')">{{ I18N.Mocking.checkout.confirm }}</button>
+            <button nz-button type="button" [disabled]="loading() || mutation.pending()" (click)="confirm('Failed')">{{ I18N.Mocking.checkout.fail }}</button>
+            <button nz-button type="button" [disabled]="loading() || mutation.pending()" (click)="confirm('Closed')">{{ I18N.Mocking.checkout.cancel }}</button>
           </div>
         }
       }
@@ -74,6 +74,7 @@ export class MockPaymentCheckoutPage implements OnInit {
   }
 
   async confirm(status: string): Promise<void> {
+    if (this.loading() || this.mutation.pending() || this.tx()?.status !== "Paying") return;
     this.error.set("");
     try {
       const result = await this.mutation.run(
@@ -81,10 +82,10 @@ export class MockPaymentCheckoutPage implements OnInit {
         { request: { token: this.token, status } },
         data => data.confirmMockPaymentTransaction?.token === this.token,
       );
-      if (!result) return;
       await this.reload();
-    } catch (err: any) {
-      this.error.set(err?.message ?? this.I18N.Mocking.checkout.failed);
+      if (!result && this.tx()?.status === "Paying") this.error.set(this.I18N.Mocking.checkout.failed);
+    } catch {
+      this.error.set(this.I18N.Mocking.checkout.failed);
     }
   }
 }

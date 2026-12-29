@@ -14,6 +14,26 @@ public class _639330080519938554_payment_attempts : DbMigration
         var payments = context.Collection<Payment>();
         var refunds = context.Collection<PaymentRefund>();
         var legacy = Builders<Payment>.Filter.Exists(x => x.RequestNo, false);
+        // 按支付单汇总无法发现失去关联的退款. 在改写任何额度前从退款侧反查原单.
+        using (var history = await refunds.Find(context.Session, Builders<PaymentRefund>.Filter.Empty,
+                   new FindOptions { BatchSize = 500 })
+                   .Project(x => new { x.PaymentId, x.ClientSn, x.TenantCode, x.RefundRequestNo }).ToCursorAsync())
+        {
+            while (await history.MoveNextAsync())
+            {
+                var rows = history.Current.ToArray();
+                var ids = rows.Select(x => x.PaymentId).Distinct().ToArray();
+                if (ids.Any(id => !global::MongoDB.Bson.ObjectId.TryParse(id, out _)))
+                    throw new InvalidOperationException("历史退款的支付单 ID 无效, 请核账后重新执行迁移.");
+                var originals = (await payments.Find(context.Session, Builders<Payment>.Filter.In(x => x.Id, ids))
+                    .Project(x => new { x.Id, x.ClientSn, x.TenantCode }).ToListAsync()).ToDictionary(x => x.Id);
+                foreach (var row in rows)
+                    if (!originals.TryGetValue(row.PaymentId, out var original) || original.ClientSn != row.ClientSn ||
+                        (original.TenantCode ?? "") != (row.TenantCode ?? ""))
+                        throw new InvalidOperationException($"退款单 {row.RefundRequestNo} 的原支付关联异常, 请核账后重新执行迁移.");
+            }
+        }
+
         using var cursor = await payments.FindAsync(context.Session, legacy);
         while (await cursor.MoveNextAsync())
         {

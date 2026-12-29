@@ -31,6 +31,11 @@ public interface IRbacEnforcer
     /// <summary>Only committed, enabled roles may contribute claims.</summary>
     List<string> GetEnabledRolesForUser(string userId);
     IReadOnlyDictionary<string, string[]> GetPermissionSources(string subject);
+    /// <summary>Committed sources for the visible users in one tenant's role preview.</summary>
+    IReadOnlyDictionary<string, IReadOnlyDictionary<string, string[]>> GetUserPermissionSources(
+        IReadOnlyCollection<string> userIds, string? tenantCode) =>
+        userIds.Distinct().ToDictionary(id => id, GetPermissionSources);
+
     /// <summary>Committed, registered permission keys, with field wildcards expanded.</summary>
     List<string> GetPermissions(string subject) => subject == GeexConstants.SuperAdminId
         ? AppPermission.DynamicValues.Select(permission => permission.Value).ToList()

@@ -1,9 +1,34 @@
+using Geex.Extensions.Mocking.Core.Entities;
+using MongoDB.Driver;
+using MongoDB.Entities;
 using MongoDB.Bson;
 
 namespace Geex.Tests.FeatureTests;
 
 public sealed partial class MockingApiTests
 {
+    [Fact]
+    public async Task ExpiredCheckoutIsClosedBeforeTheNextSyncAndCannotBeConfirmed()
+    {
+        using var admin = SuperAdminClient;
+        var created = await Execute(admin, """
+            mutation($request: CreatePaymentRequest!) {
+              createPayment(request: $request) { prepay { codeUrl } }
+            }
+            """, new { request = new { requestNo = ObjectId.GenerateNewId().ToString(), amount = 1m,
+                channel = "Precreate", subject = "已过期" } });
+        var token = new Uri(created["prepay"]!["codeUrl"]!.GetValue<string>()).Segments.Last();
+        var rows = DB.Collection<MockPaymentTransaction>();
+        await rows.UpdateOneAsync(x => x.Token == token,
+            Builders<MockPaymentTransaction>.Update.Set(x => x.ExpiresAt, DateTimeOffset.UtcNow.AddMinutes(-1)));
+        using var visitor = AnonymousClient;
+        var receipt = await Execute(visitor, "query($token: String!) { mockPaymentTransaction(token: $token) { status } }", new { token });
+        Assert.Equal("Closed", (string?)receipt["status"]);
+        await Reject(visitor, """
+            mutation($request: ConfirmMockPaymentTransactionRequest!) { confirmMockPaymentTransaction(request: $request) { status } }
+            """, new { request = new { token, status = "Succeeded" } }, "confirmMockPaymentTransaction", "VALIDATION_ERROR");
+    }
+
     [Theory]
     [InlineData("Succeeded", "Failed")]
     [InlineData("Failed", "Succeeded")]

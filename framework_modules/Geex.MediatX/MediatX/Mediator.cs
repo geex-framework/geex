@@ -1,10 +1,7 @@
 using System;
 using System.Collections.Generic;
-using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
-
-using Geex.Common;
 
 using MediatR;
 using MediatR.NotificationPublishers;
@@ -122,8 +119,8 @@ namespace MediatX
             public Task Publish(IEnumerable<NotificationHandlerExecutor> handlerExecutors, INotification notification,
                 CancellationToken cancellationToken)
             {
-                var local = handlerExecutors.Where(x => x.HandlerInstance is not IDistributedEventHandler);
-                return owner.Execute(notification, () => _publisher.Publish(local, notification, cancellationToken));
+                // Publish has already routed distributed events. MediatR resolved these handlers for this local event.
+                return owner.Execute(notification, () => _publisher.Publish(handlerExecutors, notification, cancellationToken));
             }
         }
     }

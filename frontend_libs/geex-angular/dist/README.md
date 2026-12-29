@@ -176,12 +176,11 @@ In V11, bind the editable fields with `[form]`, pass the save function through `
 
 The layout checks validity and locks input, extra actions, Save, Cancel and Back until the promise settles. A `false` result or exception keeps the values and baseline for retry. A `true` result makes the same form pristine, updates its baseline and emits `saved` after unlocking. A replaced or destroyed form ignores the late completion. Use the optional `[busy]="mutation.pending"` signal only for an independent action such as an approval. The layout reads it synchronously when a route guard runs.
 
-When an installed module owns the operation and its local state, pass its typed method to the same `run` method. Use a callback so duplicate clicks cannot start another request. A rejected request or an unconfirmed result returns `undefined`. Check for `undefined` explicitly when `false` or `0` can be a valid result.
+When a module provides an operation that handles conflicts and owns its local state, pass it the page mutation. For example, the inbox calls `run` and tracks rejected read receipts across pages. Use a callback so duplicate clicks cannot start another request. A rejected request or an unconfirmed result returns `undefined`. Check for `undefined` explicitly when `false` or `0` can be a valid result.
 
 ```ts
 const receipts = selectedMessages.map(({ receipt }) => receipt);
-const marked = await this.mutation.run(() => geex.messaging.markMessagesRead(receipts, userId), ok => ok === true);
-if (marked === undefined) return;
+if (!await geex.messaging.acknowledge(this.mutation, receipts, userId, () => this.selection.clear())) return;
 await this.refresh();
 ```
 
@@ -194,6 +193,8 @@ On a routed edit page, capture the saved detail with `this.rememberSaved(detail)
 For `mutation.conflict?.reason === "DuplicateValue"`, show the error on the indicated editable field and let the operator correct it. For versioned editors, declare `changeTypes` and an `editReview` adapter with `read`, `apply`, `labels`, `allow` and `project`. When migrating an existing adapter, pass the same pure function to `project` and `form.getChanges`. It maps form values to writable fields and normalizes both the baseline and draft before comparison. For example, trim a name in that function if saving also trims it. Use a complete detail query with `fetchPolicy: "no-cache"` and `errorPolicy: "none"`. The messaging module forwards `onDataChange` events to `GeexDataChanges`. A notification prompts a scoped read. The base class compares the returned revision before opening the same review dialog used after a rejected save. Register component dialogs with `watchChanges` and template dialogs with the `watch` option of `openForm`. If another modal covers the editor, pending changes are checked together when that modal closes. Check `current()` after awaiting the read before changing the displayed record.
 
 When a draft has become stale, `reviewChanges` displays original, latest and edited values in one dialog. Closing or keeping preserves the draft without authorizing a write. Refresh replaces the baseline. An explicit overwrite choice restores only the edited fields on the compared version. The next manual save still requires that version. For grants, deletions, payments or other actions that require a new decision, disable overwrite. For a changed selection, pass `I18N.Geex.mutation.selectionChanged` to the same dialog and ask the operator to select the records again. A timeout leaves the outcome unknown. Check the original operation before issuing another request.
+
+With `ModalComponentBase.watchChanges` and `configureForm`, the native save button and Enter key wait for the active change check to finish. Route form submissions through `nzModalRef.triggerOk()`.
 
 Use `mutation.openForm({ nzTitle, nzContent, form, submit })` for a reactive template form. The shared dialog checks validity, marks invalid fields touched, protects unsaved input and uses the same compact native modal as `ModalComponentBase.formOptions`. Both forms keep focus in a field selected during the opening animation. Discard and refresh prompts initially focus the option that keeps your draft. Only an explicit discard allows the form to close after the prompt has finished closing. The async `submit` callback calls `mutation.run`. Set `nzOkText` for a specific action. Resolve to `true` to close the dialog or `false` to keep the input and release the submit button for retry.
 

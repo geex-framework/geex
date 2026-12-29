@@ -2,7 +2,7 @@ const { strings } = require("@angular-devkit/core");
 const { SchematicsException } = require("@angular-devkit/schematics");
 const {
   assertValidSchema, buildClientSchema, buildSchema, getIntrospectionQuery, getNamedType,
-  isInputObjectType, isRequiredInputField, parse, validate,
+  isInputObjectType, isRequiredInputField, Kind, parse, print, separateOperations, validate,
 } = require("graphql");
 const fs = require("node:fs");
 const path = require("node:path");
@@ -124,12 +124,45 @@ function checkPreviousInputs(schema, { entity, fields }, label, contract) {
   }
 }
 
-async function checkHostSchema(tree, spec, contract, source, previousDocument) {
+// A valid operation can still point to the wrong root or swap two variables of the same type.
+function checkOperations(file, source, expected) {
+  const actual = parse(source).definitions.filter(d => d.kind === Kind.OPERATION_DEFINITION);
+  for (const operation of parse(expected).definitions.filter(d => d.kind === Kind.OPERATION_DEFINITION)) {
+    const name = operation.name.value;
+    const matches = actual.filter(d => d.name?.value === name && d.operation === operation.operation);
+    const root = matches[0]?.selectionSet.selections.find(s => s.kind === Kind.FIELD && s.name.value === name && !s.alias);
+    if (matches.length !== 1 || !root) throw new Error("Check " + operation.operation + " " + name + " in " + file);
+    for (const input of operation.variableDefinitions) {
+      const key = input.variable.name.value;
+      const binding = matches[0].variableDefinitions.find(v => v.variable.name.value === key);
+      const argument = root.arguments.find(a => a.name.value === key);
+      if (!binding || print(binding.type) !== print(input.type) || argument?.value.kind !== Kind.VARIABLE ||
+          argument.value.name.value !== key) {
+        throw new Error("Check " + name + "($" + key + ": " + print(input.type) + ") in " + file);
+      }
+    }
+  }
+}
+
+function validateCurrentOperations(schema, file, source, expected, fragments) {
+  checkOperations(file, source, expected);
+  const document = parse(source);
+  const operations = separateOperations({ ...document, definitions: [...document.definitions, ...fragments] });
+  for (const operation of Object.values(operations)) {
+    const errors = validate(schema, operation);
+    if (errors.length) throw new SchematicsException(file + ": " + errors.map(error => error.message).join(", "));
+  }
+}
+
+async function checkHostSchema(tree, spec, contract, source, previousDocument, file, fragments) {
   const { schema, label } = await readHost(tree, source);
   const names = contractNames(spec);
   const roots = [[schema.getQueryType(), names.queries], [schema.getMutationType(), names.mutations]];
   if (previousDocument !== undefined) {
-    if (ownsContract(schema, spec, names, previousDocument)) return checkPreviousInputs(schema, spec, label, contract);
+    if (ownsContract(schema, spec, names, previousDocument)) {
+      checkPreviousInputs(schema, spec, label, contract);
+      return validateCurrentOperations(schema, file, tree.readText(file), previousDocument, fragments);
+    }
     const required = roots.flatMap(([root, fields]) => fields.map(field => root ? root.name + "." + field : field));
     throw new SchematicsException("The original " + spec.module + " contract does not match the host schema from " + label +
       ". Check " + required.join(", ") + " for " + contract +
@@ -150,4 +183,4 @@ async function checkHostSchema(tree, spec, contract, source, previousDocument) {
     ". Check entity '" + spec.entity + "' and module '" + spec.module + "' in " + contract + ".");
 }
 
-module.exports = { checkHostSchema, checkServerRegistration, contractNames };
+module.exports = { checkOperations, checkHostSchema, checkServerRegistration, contractNames };

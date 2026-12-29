@@ -89,10 +89,11 @@ public sealed class PermissionQuery(IUnitOfWork uow, ICurrentUser currentUser, I
         if (!role.IsEnabled || added.Length == 0 && removed.Length == 0)
             return new(before, added, removed, users.Count, affected, grants.Revision);
 
+        var sourcesByUser = enforcer.GetUserPermissionSources(
+            users.Where(x => x.Id != GeexConstants.SuperAdminId).Select(x => x.Id).ToArray(), role.TenantCode);
         foreach (var user in users.OrderBy(x => x.Username))
         {
-            if (user.Id == GeexConstants.SuperAdminId) continue;
-            var sources = enforcer.GetPermissionSources(user.Id);
+            if (!sourcesByUser.TryGetValue(user.Id, out var sources)) continue;
             var gained = added.Where(key => !sources.ContainsKey(key)).ToArray();
             var lost = removed.Where(key => sources.TryGetValue(key, out var owners)
                 && owners.Length == 1 && owners[0] == role.Id).ToArray();

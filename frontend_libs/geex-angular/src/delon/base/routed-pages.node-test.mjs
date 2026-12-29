@@ -1286,7 +1286,7 @@ it("runs the modal hook once on actual close, including native cancellation and 
     const { registerModalForm } = load("./form-modal.ts", { NzModalState: { OPEN: 0 } });
     const { ModalComponentBase } = load("./modal.component.base.ts", {
       inject: token => token, NzModalRef: ref, GEEX_I18N: geexI18nPacks["en-us"],
-      afterNextRender: render => render(), registerModalForm, escape, take,
+      afterNextRender: render => render(), registerModalForm, escape, signal, take,
       confirmDiscard: async () => discard,
     });
     const modal = new class extends ModalComponentBase {
