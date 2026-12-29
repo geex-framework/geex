@@ -64,7 +64,9 @@ export class MessagingUnreadListPage implements OnInit {
   async executeAction(key: string, item: ReceivedMessage): Promise<void> {
     try {
       if (await this.actions.execute(key, item, geex.authentication.user()?.id, this.mutation)) return;
-    } catch { }
+    } catch {
+      // Both rejections and an unavailable action use the same failure message below.
+    }
     this.message.error(this.I18N.Messaging.actionFailed);
   }
 

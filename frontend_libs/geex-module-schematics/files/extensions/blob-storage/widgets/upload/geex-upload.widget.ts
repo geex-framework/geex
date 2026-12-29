@@ -1,7 +1,6 @@
 
 
 import { Component, inject } from "@angular/core";
-import { CommonModule } from "@angular/common";
 import { ControlUIWidget, toBool } from "@delon/form";
 import { DelonFormModule } from "@delon/form";
 import { SFUploadWidgetSchema } from "@delon/form/widgets/upload";

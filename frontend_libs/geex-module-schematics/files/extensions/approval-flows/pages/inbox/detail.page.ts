@@ -109,11 +109,11 @@ export class InboxDetailPage implements OnInit {
   private readonly lifetime = inject(DestroyRef);
 
   ngOnInit(): void {
-    const page = this;
+    const currentModal = () => this.actionDialog?.getModalRef() ?? undefined;
     this.changes.watch(this.lifetime, {
       types: ["ApprovalFlow"],
       // 行内弹窗每次打开都有新引用. 只有办理窗本身在最前时才消费它的通知.
-      get modal() { return page.actionDialog?.getModalRef() ?? undefined; },
+      get modal() { return currentModal(); },
       active: () => isRouteActive(this.router, this.route),
       busy: () => this.loading() || this.saving,
       check: current => this.checkFlow(current),

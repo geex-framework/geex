@@ -1,6 +1,6 @@
 
 
-import { Component, Injector, OnInit, Signal, ViewChild, ViewEncapsulation } from "@angular/core";
+import { Component, OnInit, Signal, ViewChild, ViewEncapsulation } from "@angular/core";
 import { FormsModule } from "@angular/forms";
 import { ControlUIWidget, getData, SFSchemaEnum, SFUISchemaItem, SFValue, toBool } from "@delon/form";
 import { DelonFormModule } from "@delon/form";
@@ -65,7 +65,7 @@ export type OrgTreeSelectWidgetSchema = SFTreeSelectWidgetSchema &
   encapsulation: ViewEncapsulation.None,
 })
 export class OrgTreeSelectWidget extends ControlUIWidget<OrgTreeSelectWidgetSchema> implements OnInit {
-  constructor(injector: Injector) {
+  constructor() {
     super();
     this.orgs$ = geex.identity.orgs;
     this.userData$ = geex.authentication.user;

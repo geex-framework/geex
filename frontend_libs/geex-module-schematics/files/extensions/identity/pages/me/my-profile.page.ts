@@ -30,9 +30,9 @@ import { FavoritesSectionComponent } from "@geexcode/geex-extensions-favorites";
   styles: [":host ::ng-deep #profile-wechat-qr > svg { max-width: 100%; height: auto; }"],
   imports: [GeexPageHeaderComponent, SharedModule, FavoritesSectionComponent],
 })
-export class MyProfilePage extends RoutedComponent<{}> {
-  override routeParamsMappings: {} = {};
-  override async onRouted(params: {}): Promise<void> {
+export class MyProfilePage extends RoutedComponent<Record<never, never>> {
+  override routeParamsMappings = {};
+  override async onRouted(): Promise<void> {
     await Promise.all([this.loadUnreadMessages(), this.loadSecurity()]);
   }
   readonly userData$: Signal<User | null> = geex.authentication.user;
@@ -331,7 +331,9 @@ export class MyProfilePage extends RoutedComponent<{}> {
   async executeMessageAction(key: string, item: ReceivedMessage): Promise<void> {
     try {
       if (await this.messageActions.execute(key, item, geex.authentication.user()?.id, this.mutation)) return;
-    } catch { }
+    } catch {
+      // Both rejections and an unavailable action use the same failure message below.
+    }
     this.notifyMessage.error(this.I18N.Messaging.actionFailed);
   }
 }

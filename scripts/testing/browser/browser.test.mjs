@@ -267,7 +267,7 @@ async function chooseRecipient(page, name) {
   await input.click();
   await input.fill(name);
   await page.getByTitle(name, { exact: true }).click();
-  await modal.getByText("接收用户", { exact: true }).click();
+  await input.press("Escape");
 }
 
 async function conflictAfterSend(page, operation, submit, send) {

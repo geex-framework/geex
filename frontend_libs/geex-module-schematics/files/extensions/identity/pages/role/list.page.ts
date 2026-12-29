@@ -1,7 +1,6 @@
-import { Component, computed, Injector, signal, TemplateRef, viewChild, ViewChild } from "@angular/core";
+import { Component, computed, signal, TemplateRef, viewChild } from "@angular/core";
 import { Validators } from "@angular/forms";
-import { STChange, STColumn, STComponent } from "@delon/abc/st";
-import { _HttpClient } from "@delon/theme";
+import { STColumn } from "@delon/abc/st";
 import { escape } from "lodash-es";
 import { firstValueFrom, map } from "rxjs";
 
@@ -77,9 +76,7 @@ export class RoleListComponent extends RoutedListComponent<RoleParams, RoleRow> 
         {
           icon: "edit",
           text: this.I18N.Identity.role.setDefault,
-          iif(item, btn, column) {
-            return !item.isDefault;
-          },
+          iif: item => !item.isDefault,
           iifBehavior: "disabled",
           click: item => this.setRoleDefault(item),
           acl: AppPermission.identity_mutation_setRoleDefault,
@@ -146,12 +143,6 @@ export class RoleListComponent extends RoutedListComponent<RoleParams, RoleRow> 
     ps: { position: "queryParams", default: 10 },
     name: { position: "queryParams", default: "" },
   };
-
-  selectChange(data: RoleRow[]): void {
-    //console.log(data);
-  }
-
-  batchApprove(approvePassOrCancel: boolean) {}
 
   add(): void {
     this.tabs.open(["edit"], { relativeTo: this.route });

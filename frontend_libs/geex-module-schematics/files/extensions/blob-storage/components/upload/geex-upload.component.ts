@@ -7,6 +7,7 @@ import { NzMessageService } from "ng-zorro-antd/message";
 import { NzModalService } from "ng-zorro-antd/modal";
 import {
   NzUploadChangeParam,
+  type NzUploadComponent,
   NzUploadFile,
   NzUploadListType,
   NzUploadTransformFileType,
@@ -58,8 +59,8 @@ export class GeexUploadComponent implements ControlValueAccessor {
   @Input() nzDirectory = false;
   @Input() nzMultiple = false;
   @Input() nzName = "file";
-  @Input() nzHeaders: {} | undefined;
-  @Input() nzData?: {} | ((file: NzUploadFile) => {} | Observable<{}>);
+  @Input() nzHeaders?: NzUploadComponent["nzHeaders"];
+  @Input() nzData?: NzUploadComponent["nzData"];
   @Input() nzWithCredentials = false;
   @Input() nzPreviewFile?: (file: NzUploadFile) => Observable<string>;
   @Input() nzDownload?: (file: NzUploadFile) => void;
