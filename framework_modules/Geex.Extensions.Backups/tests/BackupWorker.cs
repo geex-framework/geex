@@ -16,10 +16,12 @@ namespace Geex.Extensions.Backups.Tests;
 
 internal static class BackupWorker
 {
+    internal const int RedisDatabase = 2;
+
     internal static async Task RunAsync(string[] args)
     {
         var config = new GeexCoreModuleOptions { ConnectionString = args[3], Redis = new RedisConfiguration {
-            Hosts = [new RedisHost { Host = "127.0.0.1", Port = int.Parse(args[1]) }], Database = 1, PoolSize = 1 } };
+            Hosts = [new RedisHost { Host = "127.0.0.1", Port = int.Parse(args[1]) }], Database = RedisDatabase, PoolSize = 1 } };
         var settings = MongoClientSettings.FromConnectionString(config.ConnectionString);
         settings.LinqProvider = global::MongoDB.Driver.Linq.LinqProvider.V2;
         var database = new MongoUrl(config.ConnectionString).DatabaseName;
@@ -42,7 +44,10 @@ internal static class BackupWorker
         try
         {
             var id = await execution.TryStartManualWithIdAsync(force: args[4] == "force");
-            await File.WriteAllTextAsync(args[2], JsonSerializer.Serialize(new { id }));
+            // The parent reads the result as soon as its name appears.
+            var pending = args[2] + ".tmp";
+            await File.WriteAllTextAsync(pending, JsonSerializer.Serialize(new { id }));
+            File.Move(pending, args[2]);
             Backup? result = null;
             if (id != null)
             {

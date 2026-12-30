@@ -36,6 +36,7 @@ public sealed class OperationTrackingApiTests(TestApplicationFactory factory) : 
         var collection = DB.Collection<BatchLoadTestEntity>();
         try
         {
+            long writesBefore = 0;
             for (var attempt = 0; attempt < 2; attempt++)
             {
                 var read = await Execute(document, "Read");
@@ -44,17 +45,41 @@ public sealed class OperationTrackingApiTests(TestApplicationFactory factory) : 
 
                 var write = await Execute(document, "Write", new { id = marker });
                 write["data"]!["saveBatchLoadTrackingProbe"]!.GetValue<bool>().ShouldBeTrue();
-                (await collection.CountDocumentsAsync(entity => entity.ThisId == marker)).ShouldBe(attempt + 1);
+                writesBefore = await collection.CountDocumentsAsync(entity => entity.ThisId == marker);
+                writesBefore.ShouldBe(attempt + 1);
             }
 
-            using var invalid = await SuperAdminClient.PostAsJsonAsync("/graphql", new { query = document, operationName = "Missing" });
+            var request = new { query = document, operationName = "Missing" };
+            using var invalid = await SuperAdminClient.PostAsJsonAsync("/graphql", request);
             var invalidResult = JsonNode.Parse(await invalid.Content.ReadAsStringAsync())!;
+            var writesAfter = await collection.CountDocumentsAsync(entity => entity.ThisId == marker);
+            // The shared recorder masks both payloads when no operation can be selected.
+            await TestExtensions.WriteBusinessEvidence(nameof(SelectedOperationControlsTrackingAndMutationPersists), new
+            {
+                marker, writesBefore, writesAfter, role = "super-admin", endpoint = "/graphql", request,
+                statusCode = (int)invalid.StatusCode, response = RedactedShape(invalidResult),
+                errorDetails = (invalidResult["errors"] as JsonArray)?.Select(error => new
+                {
+                    hasMessage = !string.IsNullOrWhiteSpace((string?)error?["message"]),
+                    extensionsType = error?["extensions"]?.GetValueKind().ToString()
+                }).ToArray()
+            });
             invalidResult["errors"].ShouldNotBeNull();
+            invalidResult["errors"]!.AsArray().Count.ShouldBeGreaterThan(0);
+            writesAfter.ShouldBe(writesBefore);
         }
         finally
         {
             await collection.DeleteManyAsync(entity => entity.ThisId == marker);
         }
+
+        static object? RedactedShape(JsonNode? node) => node switch
+        {
+            JsonObject obj => obj.ToDictionary(pair => pair.Key, pair => RedactedShape(pair.Value)),
+            JsonArray array => array.Select(RedactedShape).ToArray(),
+            null => null,
+            _ => LogRedaction.Mask
+        };
     }
 
     private async Task<JsonNode> Execute(string query, string? operationName = null, object? variables = null)

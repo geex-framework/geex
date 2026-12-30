@@ -10,7 +10,13 @@ Use `-Scope Backend` or `-Scope Frontend` for focused work. Every test stage fol
 
 For an externally managed test MongoDB, set `GEEX_BACKUP_TEST_MONGO_URI`. The fixture replaces its database name with a fresh `geex_backup_test_*` name and cleans only databases it allocates. Otherwise it starts a local `mongod`. The server must support the test failpoints. `GEEX_BACKUP_TEST_EVIDENCE` selects the evidence directory; cleanup preserves its `cases` observations. Consuming applications validate their own environment and map these variables in their test runner.
 
-The fixture normally starts its own Redis. To supply an empty, disposable Redis on `127.0.0.1`, set both `GEEX_BACKUP_TEST_REDIS_PORT` and `GEEX_BACKUP_TEST_REDIS_RUN_ID` from the new instance (use the `run_id` field in `INFO server`). Reserve the whole server for this suite because the cancellation test temporarily denies the default user `PUBLISH` across all databases. That test uses DB 0 and observes the lock through a separate connection. The other backup tests and workers use DB 1. Dispose of the supplied instance after the run. The cross-process subscription test still launches its own local `redis-server`.
+The fixture normally starts its own Redis. To supply an empty, disposable Redis on `127.0.0.1`, set both `GEEX_BACKUP_TEST_REDIS_PORT` and `GEEX_BACKUP_TEST_REDIS_RUN_ID` from the new instance (use the `run_id` field in `INFO server`). Reserve the whole server for this suite because the cancellation test temporarily denies the default user `PUBLISH` across all databases. Enable logical databases 0 through 2.
+
+- The cancellation publication failure test uses DB 0 and observes the lock through a separate connection.
+- The regular backup tests use DB 1.
+- The three cross-process backup workers share DB 2 across MongoDB databases. The parent checks the lock in DB 2 before startup and after exit. If a worker is killed, its lock stays isolated from the other tests.
+
+Dispose of the supplied instance after the run. The cross-process subscription test launches its own local `redis-server`.
 
 Cancellation tests locate the specific archive in the running `mongodump` command line using WMI on Windows and `/proc` on Linux. The test account needs permission to inspect its own child processes.
 

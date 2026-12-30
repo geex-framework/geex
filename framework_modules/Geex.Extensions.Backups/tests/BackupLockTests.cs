@@ -319,6 +319,9 @@ public class BackupLockTests(BackupFixture fixture, ITestOutputHelper output)
     [Fact]
     public async Task IndependentProcessesAndDatabasesShareTheLockAndForceCancellation()
     {
+        var workerRedis = Redis.Multiplexer.GetDatabase(BackupWorker.RedisDatabase);
+        var lockHeldBefore = await workerRedis.KeyExistsAsync(BackupLock.Key);
+        Assert.False(lockHeldBefore);
         var root = Path.Combine(fixture.Root, "workers-" + Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(root);
         using var listener = new TcpListener(IPAddress.Loopback, 0);
@@ -345,7 +348,8 @@ public class BackupLockTests(BackupFixture fixture, ITestOutputHelper output)
             Assert.True(child.HasExited);
             var previous = JsonDocument.Parse(await File.ReadAllTextAsync(firstFile + ".done")).RootElement;
             Assert.Equal("Cancelled", previous.GetProperty("status").GetString());
-            Assert.False(await Redis.KeyExistsAsync(BackupLock.Key));
+            var lockHeldAfter = await workerRedis.KeyExistsAsync(BackupLock.Key);
+            Assert.False(lockHeldAfter);
             var evidence = Environment.GetEnvironmentVariable("GEEX_BACKUP_TEST_EVIDENCE");
             if (!string.IsNullOrWhiteSpace(evidence))
             {
@@ -354,9 +358,10 @@ public class BackupLockTests(BackupFixture fixture, ITestOutputHelper output)
                 {
                     testCase = nameof(IndependentProcessesAndDatabasesShareTheLockAndForceCancellation),
                     observations = new[] { new {
+                        redisDatabase = workerRedis.Database, lockHeldBefore, lockReleased = !lockHeldAfter,
                         firstProcess = first.Id, previousBackup = firstId, previousStatus = previous.GetProperty("status").GetString(),
                         forcedBackup = forced.GetProperty("id").GetString(), forcedStatus = forced.GetProperty("status").GetString(),
-                        otherDatabaseRejected = true, previousMongodumpExited = child.HasExited, lockReleased = true
+                        otherDatabaseRejected = true, previousMongodumpExited = child.HasExited
                     } }
                 }));
             }
