@@ -140,6 +140,7 @@ namespace Geex
                 .UseDefaultPipeline()
                 .UseField<QueryEntityTrackingMiddleware>()
                 .UseField<ValidateMiddleware>()
+                .UseField<CreateAttemptMiddleware>()
                 .AddQueryType<Query>(x => x.Authorize().Field("_").Type<StringType>().Resolve(x => null))
                 .AddMutationType<Mutation>(x => x.Authorize().Field("_").Type<StringType>().Resolve(x => null))
                 // 订阅的源流先于消息解析器创建, 因此在验证操作时检查身份.

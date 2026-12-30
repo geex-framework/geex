@@ -5,7 +5,7 @@ import vm from "node:vm";
 import ts from "typescript";
 import { computed, signal, ViewEncapsulation } from "@angular/core";
 import { ServerError } from "@apollo/client";
-import { getOperationAST, parse } from "graphql";
+import { parse } from "graphql";
 import { escape, isEqual } from "lodash-es";
 import { firstValueFrom, of, Subject, throwError } from "rxjs";
 
@@ -113,7 +113,6 @@ function setup(shared = new coordinator.GeexDataChanges()) {
     "@angular/core": { inject: service => service, signal, DestroyRef: lifetime,
       Injector: { get: token => token === coordinator.GeexDataChanges ? shared : token } },
     "@apollo/client": { ServerError },
-    graphql: { getOperationAST },
     "apollo-angular": { Apollo: apollo },
     "ng-zorro-antd/message": { NzMessageService: { warning: s => messages.push(s), error: s => messages.push(s) } },
     "ng-zorro-antd/modal": { NzModalService: modal, NzModalState: { OPEN: 0 } },

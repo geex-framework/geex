@@ -3,7 +3,7 @@ import { signal, InjectionToken, runInInjectionContext, makeEnvironmentProviders
 import { fromEvent, BehaviorSubject, Subject, Observable, throwError, of, filter, take, firstValueFrom, interval, map as map$1, takeUntil, timer, from, isObservable, lastValueFrom, switchMap } from 'rxjs';
 import { debounceTime, map, exhaustMap, mergeMap, catchError, finalize, filter as filter$1 } from 'rxjs/operators';
 import { toSignal, takeUntilDestroyed } from '@angular/core/rxjs-interop';
-import { HttpContextToken, HttpContext, HttpErrorResponse, HttpResponseBase, HTTP_INTERCEPTORS } from '@angular/common/http';
+import { HttpContextToken, HttpContext, HttpErrorResponse, HttpResponseBase, HttpHeaders, HTTP_INTERCEPTORS } from '@angular/common/http';
 import { InMemoryCache, ApolloLink, CombinedGraphQLErrors, ServerError } from '@apollo/client';
 import { ErrorLink } from '@apollo/client/link/error';
 import { GraphQLWsLink } from '@apollo/client/link/subscriptions';
@@ -13,12 +13,12 @@ import extractFiles from 'extract-files/extractFiles.mjs';
 import isExtractableFile from 'extract-files/isExtractableFile.mjs';
 import { createClient } from 'graphql-ws';
 import json5 from 'json5';
+import { getOperationAST } from 'graphql';
 import { Router, NavigationEnd, NavigationCancel, NavigationError, NavigationSkipped, NavigationStart, DefaultUrlSerializer, UrlTree, RouteReuseStrategy, ActivatedRoute, RouterLink, RoutesRecognized, PRIMARY_OUTLET, ChildrenOutletContexts, ActivatedRouteSnapshot } from '@angular/router';
 import { ALAIN_I18N_TOKEN, SettingsService, MenuService, en_US, zh_CN, DelonLocaleService, ModalHelper, TitleService, AlainThemeModule } from '@delon/theme';
 import { OAuthService, OAuthErrorEvent } from 'angular-oauth2-oidc';
 import { NzModalService, NzModalState, NZ_MODAL_DATA, NzModalRef } from 'ng-zorro-antd/modal';
 import { NzNotificationService } from 'ng-zorro-antd/notification';
-import { getOperationAST } from 'graphql';
 import * as _ from 'lodash-es';
 import { escape, isEqual, cloneDeep, merge } from 'lodash-es';
 import { NzMessageService } from 'ng-zorro-antd/message';
@@ -205,6 +205,41 @@ i0.ɵɵngDeclareClassMetadata({ minVersion: "12.0.0", version: "20.3.0", ngImpor
             args: [{ providedIn: "root" }]
         }] });
 
+// Interceptors run before the mutation can discard a late reply.
+const CURRENT_CREATE_DRAFT = new HttpContextToken(() => undefined);
+// Match the actual root field, independent of the operation name, alias or variable name.
+function ordinaryCreate(document, variables) {
+    const operation = getOperationAST(document);
+    if (operation?.operation !== "mutation" || operation.selectionSet.selections.length !== 1)
+        return false;
+    const [field] = operation.selectionSet.selections;
+    if (field?.kind !== "Field" || !/^create(?:[A-Z_]|$)/.test(field.name.value))
+        return false;
+    // A write on an existing aggregate and a numbered request have their own reconciliation.
+    if (field.arguments?.some(arg => arg.name.value === "id"))
+        return false;
+    const request = field.arguments?.find(arg => arg.name.value === "request")?.value;
+    if (request?.kind !== "Variable")
+        return true;
+    const input = variables[request.name.value];
+    const numbered = [input?.requestNo, input?.refundRequestNo].some(value => typeof value === "string" && value.trim());
+    return !numbered && !(input?.associatedEntityId && typeof input.associatedEntityRevision === "string");
+}
+class MutationRequest {
+    current;
+    httpContext;
+    constructor(current) {
+        this.current = current;
+    }
+    get creating() {
+        return this.httpContext !== undefined;
+    }
+    forCreate() {
+        this.httpContext ??= new HttpContext().set(CURRENT_CREATE_DRAFT, this.current);
+        return { httpContext: this.httpContext };
+    }
+}
+
 /**
  * Host provides AlainI18NService-compatible instance (e.g. `GeexI18nService`).
  */
@@ -227,23 +262,6 @@ function withTenantQuery(url, tenant) {
         return url;
     const separator = query < 0 ? "?" : target.endsWith("?") || target.endsWith("&") ? "" : "&";
     return target + separator + "__tenant=" + encodeURIComponent(tenant) + url.slice(target.length);
-}
-
-// Interceptors run before the mutation can discard a late reply.
-const CURRENT_CREATE_DRAFT = new HttpContextToken(() => undefined);
-class MutationRequest {
-    current;
-    httpContext;
-    constructor(current) {
-        this.current = current;
-    }
-    get creating() {
-        return this.httpContext !== undefined;
-    }
-    forCreate() {
-        this.httpContext ??= new HttpContext().set(CURRENT_CREATE_DRAFT, this.current);
-        return { httpContext: this.httpContext };
-    }
 }
 
 const GEEX_STARTUP_OPTIONS = new InjectionToken("GEEX_STARTUP_OPTIONS");
@@ -774,7 +792,19 @@ function createGeexInMemoryCache(options = {}, contributions = []) {
     });
 }
 function createGeexUriLink(baseUrl) {
+    // A link can forward the same operation again. A new submission can reuse the caller's context.
+    const attempts = new WeakMap();
     return new ApolloLink((operation, forward) => {
+        if (ordinaryCreate(operation.query, operation.variables)) {
+            let attempt = attempts.get(operation);
+            if (!attempt) {
+                attempt = Array.from(crypto.getRandomValues(new Uint8Array(16)), byte => byte.toString(16).padStart(2, "0")).join("");
+                attempts.set(operation, attempt);
+            }
+            const { headers } = operation.getContext();
+            const current = headers instanceof HttpHeaders ? headers : new HttpHeaders(headers);
+            operation.setContext({ headers: current.set("X-Geex-Create-Attempt", attempt) });
+        }
         const variables = Object.entries(operation.variables).filter(([, v]) => v != undefined);
         if (variables.length > 0) {
             operation.setContext(() => {
@@ -815,6 +845,11 @@ function createGeexGraphqlErrorLink(handler) {
             return;
         }
         if (CombinedGraphQLErrors.is(error)) {
+            // GeexMutation gives the current draft a single verification prompt.
+            const { httpContext } = operation.getContext();
+            if (httpContext?.get(CURRENT_CREATE_DRAFT) && error.errors.every(item => item.extensions?.code === "CreateResultUnconfirmed")) {
+                return;
+            }
             handler.handleGraphQLErrors({
                 graphQLErrors: error.errors,
                 operation,
@@ -1271,24 +1306,6 @@ function withChanges(form) {
     });
 }
 
-// Match the actual root field, independent of the operation name, alias or variable name.
-function ordinaryCreate(document, variables) {
-    const operation = getOperationAST(document);
-    if (operation?.operation !== "mutation" || operation.selectionSet.selections.length !== 1)
-        return false;
-    const [field] = operation.selectionSet.selections;
-    if (field?.kind !== "Field" || !/^create(?:[A-Z_]|$)/.test(field.name.value))
-        return false;
-    // A write on an existing aggregate and a numbered request have their own reconciliation.
-    if (field.arguments?.some(arg => arg.name.value === "id"))
-        return false;
-    const request = field.arguments?.find(arg => arg.name.value === "request")?.value;
-    if (request?.kind !== "Variable")
-        return true;
-    const input = variables[request.name.value];
-    const numbered = [input?.requestNo, input?.refundRequestNo].some(value => typeof value === "string" && value.trim());
-    return !numbered && !(input?.associatedEntityId && typeof input.associatedEntityRevision === "string");
-}
 function hasPartialData(data) {
     return data != null && (typeof data !== "object" || Object.values(data).some(value => value != null));
 }

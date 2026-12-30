@@ -4,7 +4,6 @@ import type { AbstractControl } from "@angular/forms";
 import { NavigationStart, Router } from "@angular/router";
 import { ServerError, type OperationVariables, type TypedDocumentNode } from "@apollo/client";
 import { Apollo } from "apollo-angular";
-import { getOperationAST, type DocumentNode } from "graphql";
 import { escape } from "lodash-es";
 import { NzMessageService } from "ng-zorro-antd/message";
 import { type ModalOptions, NzModalService, NzModalState } from "ng-zorro-antd/modal";
@@ -13,7 +12,7 @@ import { firstValueFrom } from "rxjs";
 import { confirmDiscard, formOptions, registerModalForm, submitModalForm } from "./delon/base/form-modal";
 import { ChangeReviewComponent, type GeexFieldChange } from "./change-review.component";
 import { GEEX_I18N } from "./delon/tokens";
-import { MutationRequest } from "./http/create-result";
+import { MutationRequest, ordinaryCreate } from "./http/create-result";
 import { bindMutationDraft } from "./mutation-draft";
 
 export { changedFields } from "./extensions/form-changes";
@@ -35,21 +34,6 @@ interface Draft {
   unverified?: boolean;
   open?(): boolean;
   cancelReview?(): void;
-}
-
-// Match the actual root field, independent of the operation name, alias or variable name.
-function ordinaryCreate(document: DocumentNode, variables: OperationVariables): boolean {
-  const operation = getOperationAST(document);
-  if (operation?.operation !== "mutation" || operation.selectionSet.selections.length !== 1) return false;
-  const [field] = operation.selectionSet.selections;
-  if (field?.kind !== "Field" || !/^create(?:[A-Z_]|$)/.test(field.name.value)) return false;
-  // A write on an existing aggregate and a numbered request have their own reconciliation.
-  if (field.arguments?.some(arg => arg.name.value === "id")) return false;
-  const request = field.arguments?.find(arg => arg.name.value === "request")?.value;
-  if (request?.kind !== "Variable") return true;
-  const input = variables[request.name.value] as Record<string, unknown> | undefined;
-  const numbered = [input?.requestNo, input?.refundRequestNo].some(value => typeof value === "string" && value.trim());
-  return !numbered && !(input?.associatedEntityId && typeof input.associatedEntityRevision === "string");
 }
 
 function hasPartialData(data: unknown): boolean {

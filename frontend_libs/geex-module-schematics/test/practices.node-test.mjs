@@ -97,14 +97,16 @@ const mutationDraft = loadEditor(path.join(libs, "geex-angular/src/mutation-draf
 function editorFixture() {
   const angular = createRequire(path.join(libs, "geex-angular/package.json"));
   angular("@angular/compiler");
-  mutationContext ??= loadEditor(path.join(libs, "geex-angular/src/http/create-result.ts"), angular("@angular/common/http"));
+  mutationContext ??= loadEditor(path.join(libs, "geex-angular/src/http/create-result.ts"), {
+    ...angular("@angular/common/http"), getOperationAST,
+  });
   const { signal, computed, untracked, ViewEncapsulation } = angular("@angular/core");
   const { SFComponent } = angular("@delon/form");
   const { FormBuilder, FormControl, FormGroup, FormArray, Validators } = angular("@angular/forms");
   const { cloneDeep, isEqual, escape } = angular("lodash-es");
   const shared = {
     AppPermission: new Proxy({}, { get: (_, key) => key }),
-    ...mutationDraft, ...mutationContext, getOperationAST,
+    ...mutationDraft, ...mutationContext,
     signal, computed, untracked, cloneDeep, isEqual, escape, FormControl, FormGroup, FormArray, Validators, inject: token => token ?? {},
     viewChild: () => () => undefined, Component: () => type => type, ViewChild: () => () => {}, GeexMutation: class {},
     RoutedComponent: class {

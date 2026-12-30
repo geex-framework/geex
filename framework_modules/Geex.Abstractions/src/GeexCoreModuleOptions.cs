@@ -1,4 +1,6 @@
-﻿using mediatx.rabbitmq;
+﻿using System;
+using mediatx.rabbitmq;
+using MongoDB.Driver;
 using StackExchange.Redis.Extensions.Core.Configuration;
 
 namespace Geex
@@ -12,6 +14,12 @@ namespace Geex
         public string Host { get; set; } = "https://x_proj_x.api.dev.geexorggeex.com";
         public string AppName { get; set; } = "x_proj_x";
         public RedisConfiguration? Redis { get; set; }
+
+        internal string RedisKeyPrefix(string environment) =>
+            "geex:" + string.Join(":", Array.ConvertAll(new[] { AppName, environment,
+                new MongoUrl(ConnectionString).DatabaseName, Redis?.Database.ToString() ?? "" },
+                value => Uri.EscapeDataString(value ?? ""))) + ":";
+
         /// <summary>
         /// 是否在response中抛出异常信息
         /// </summary>

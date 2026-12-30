@@ -1,4 +1,4 @@
-import { HttpContext, HttpContextToken } from "@angular/common/http";
+import { HttpContext, HttpContextToken, HttpHeaders } from "@angular/common/http";
 import { EnvironmentProviders, InjectionToken, Provider, inject, makeEnvironmentProviders } from "@angular/core";
 import { ApolloClient, ApolloLink, CombinedGraphQLErrors, InMemoryCache, type TypePolicies } from "@apollo/client";
 import { ErrorLink } from "@apollo/client/link/error";
@@ -11,6 +11,7 @@ import { createClient } from "graphql-ws";
 import json5 from "json5";
 import { GeexSubscriptionConnection } from "./subscription-connection";
 
+import { CURRENT_CREATE_DRAFT, ordinaryCreate } from "./http/create-result";
 import { GeexHttpInterceptor } from "./http/geex-http.interceptor";
 import { withTenantQuery } from "./http/tenant-query";
 import { SILENT_REQUEST } from "./http/tokens";
@@ -108,7 +109,19 @@ export function createGeexInMemoryCache(
 }
 
 export function createGeexUriLink(baseUrl: string): ApolloLink {
+  // A link can forward the same operation again. A new submission can reuse the caller's context.
+  const attempts = new WeakMap<ApolloLink.Operation, string>();
   return new ApolloLink((operation, forward) => {
+    if (ordinaryCreate(operation.query, operation.variables)) {
+      let attempt = attempts.get(operation);
+      if (!attempt) {
+        attempt = Array.from(crypto.getRandomValues(new Uint8Array(16)), byte => byte.toString(16).padStart(2, "0")).join("");
+        attempts.set(operation, attempt);
+      }
+      const { headers } = operation.getContext();
+      const current = headers instanceof HttpHeaders ? headers : new HttpHeaders(headers);
+      operation.setContext({ headers: current.set("X-Geex-Create-Attempt", attempt) });
+    }
     const variables = Object.entries(operation.variables).filter(([, v]) => v != undefined);
     if (variables.length > 0) {
       operation.setContext(() => {
@@ -154,6 +167,11 @@ export function createGeexGraphqlErrorLink(handler: GeexGraphqlErrorHandler): Ap
       return;
     }
     if (CombinedGraphQLErrors.is(error)) {
+      // GeexMutation gives the current draft a single verification prompt.
+      const { httpContext } = operation.getContext();
+      if (httpContext?.get(CURRENT_CREATE_DRAFT) && error.errors.every(item => item.extensions?.code === "CreateResultUnconfirmed")) {
+        return;
+      }
       handler.handleGraphQLErrors({
         graphQLErrors: error.errors,
         operation,
