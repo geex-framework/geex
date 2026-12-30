@@ -1,8 +1,10 @@
+using System.Linq;
 using System.Threading.Tasks;
 using Geex.Extensions.Authentication;
 using Geex.Extensions.Messaging.Core;
 using Geex.Extensions.Messaging.Requests;
 using Geex.Gql.Types;
+using Geex.MultiTenant;
 
 namespace Geex.Extensions.Messaging.Gql
 {
@@ -49,7 +51,17 @@ namespace Geex.Extensions.Messaging.Gql
         public async Task<bool> SendMessage(
             SendNotificationMessageRequest request)
         {
-            await _uow.RequireManagedMessage(request.MessageId);
+            var message = await _uow.RequireManagedMessage(request.MessageId);
+            message.RequireRevision(request.Revision);
+            var recipients = request.ToUserIds.Distinct().ToArray();
+            if (recipients.Length > 0)
+            {
+                var existing = _uow.Query<IAuthUser>().InTenant(message.TenantCode)
+                    .Where(user => recipients.Contains(user.Id)).Select(user => user.Id).ToHashSet();
+                if (!existing.SetEquals(recipients))
+                    throw new WriteConflictException(WriteConflictReason.SelectionChanged,
+                        "收件人已变化, 本次未发送. 请刷新后重新选择收件人.", "toUserIds");
+            }
             await _uow.Request(request);
             return true;
         }

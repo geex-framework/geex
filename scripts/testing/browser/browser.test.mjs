@@ -1183,3 +1183,146 @@ test("deleting a branch requires reviewing a newly opened dock and preserves the
   const coordinator = await visit(t, "dockplanner", inbox, await app.peer(t));
   await retireBranch(t, coordinator, () => visit(t, "planner", "/identity/org"));
 });
+
+test("a removed recipient blocks the entire dispatch until the sender refreshes and reselects", async t => {
+  const username = "leaver" + crypto.randomUUID().slice(0, 8);
+  const admin = await visit(t, "rosteradmin", "/identity/user?__tenant=dispatch&username=" + username);
+  const { createUser } = await admin.graphql(`mutation($request: CreateUserRequest!) {
+    createUser(request: $request) { ... on User { id } }
+  }`, { request: { username, password: crypto.randomUUID().replaceAll("-", ""), isEnable: true, roleIds: [], organizations: [] } });
+  await reload(admin.page);
+  const entry = row(admin.page, username);
+  await entry.waitFor();
+
+  const author = await visit(t, "shiftlead", "/messaging/admin?__tenant=dispatch");
+  const receiver = await visit(t, "returnsclerk", inbox + "?__tenant=dispatch");
+  await receiver.page.getByText("未读消息 (0)", { exact: true }).waitFor();
+  async function candidates() {
+    const { usersCache } = await author.graphql(`query {
+      usersCache { ... on User { id username tenantCode revision } }
+    }`);
+    assert.ok(usersCache.some(user => user.id === receiver.id && user.tenantCode === "dispatch"));
+    return usersCache;
+  }
+  const staff = (await candidates()).find(user => user.id === createUser.id);
+  assert.ok(staff?.revision);
+  assert.equal(staff.username, username);
+  assert.equal(staff.tenantCode, "dispatch");
+
+  const title = "装箱交接时间调整";
+  const { id } = await prepareNotice(author, receiver, title);
+  async function readBack() {
+    const { messages } = await author.graphql(`query($id: String!) {
+      messages(filter: { id: { eq: $id } }) { items { id title revision toUserIds } }
+    }`, { id });
+    assert.equal(messages.items.length, 1);
+    const { read, unread } = await receipts(receiver);
+    return {
+      ...messages.items[0],
+      read: read.items.filter(item => item.id === id).length,
+      unread: unread.items.filter(item => item.id === id).length,
+    };
+  }
+  const before = await readBack();
+  const { revision } = before;
+  assert.ok(revision);
+  assert.deepEqual(before, { id, title, revision, toUserIds: [], read: 0, unread: 0 });
+
+  const { page } = author;
+  await reload(page);
+  await row(page, title).getByText("发送", { exact: true }).click();
+  const form = page.getByRole("dialog").filter({ hasText: "发送消息" });
+  const selected = ["returnsclerk", username];
+  for (const name of selected) await chooseRecipient(page, name);
+  await waitForQueries(page);
+  for (const name of selected) await form.getByText(name, { exact: true }).waitFor();
+
+  await entry.getByText("删除", { exact: true }).click();
+  const confirm = admin.page.getByRole("dialog").filter({ hasText: '确认删除用户"' + username + '"?' });
+  const [deletion] = await Promise.all([
+    admin.page.waitForResponse(r => new URL(r.url()).pathname === "/graphql/deleteUser"),
+    button(confirm, /^(确\s*[定认]|OK)$/i).click(),
+  ]);
+  assert.deepEqual(deletion.request().postDataJSON().variables.targets, [{ id: staff.id, revision: staff.revision }]);
+  assert.equal(deletion.status(), 200);
+  const deleted = await deletion.json();
+  assert.equal(deleted.errors, undefined);
+  assert.equal(deleted.data.deleteUser, true);
+  await entry.waitFor({ state: "hidden" });
+  assert.ok(!(await candidates()).some(user => user.id === staff.id));
+  assert.deepEqual(await readBack(), before);
+
+  const sends = [];
+  const isSend = request => new URL(request.url()).pathname === "/graphql/sendMessage";
+  page.on("request", request => {
+    if (isSend(request)) sends.push(request.postDataJSON().variables.request);
+  });
+  const send = button(form, "发送");
+  const success = page.getByText("发送成功", { exact: true });
+  const [rejected] = await Promise.all([page.waitForResponse(isSend), send.click()]);
+  assert.equal(rejected.status(), 409);
+  await page.getByText(/收件人.*变化.*未发送.*刷新.*重新选择/).first().waitFor();
+  const failure = await rejected.json();
+  assert.equal(failure.errors.length, 1);
+  const { path, extensions } = failure.errors[0];
+  assert.deepEqual(path, ["sendMessage"]);
+  assert.equal(extensions.code, "Conflict");
+  assert.equal(extensions.reason, "SelectionChanged");
+  assert.equal(extensions.field, "toUserIds");
+  assert.deepEqual(sends, [{ messageId: id, revision, toUserIds: [receiver.id, staff.id] }]);
+  assert.deepEqual(await readBack(), before);
+
+  const review = page.getByRole("dialog").filter({ hasText: "数据已发生变化" });
+  await button(review, "暂不刷新").click();
+  await review.waitFor({ state: "hidden" });
+  await form.getByText(title, { exact: true }).waitFor();
+  for (const name of selected) await form.getByText(name, { exact: true }).waitFor();
+  await send.click();
+  await button(review, "刷新数据").click();
+  await review.waitFor({ state: "hidden" });
+  await form.getByText("选择用户", { exact: true }).waitFor();
+  for (const name of selected) assert.equal(await form.getByText(name, { exact: true }).count(), 0);
+  await waitForQueries(page);
+  assert.equal(sends.length, 1);
+  assert.equal(await success.count(), 0);
+  assert.deepEqual(await readBack(), before);
+
+  const input = form.getByRole("textbox");
+  const [refresh] = await Promise.all([
+    page.waitForResponse(r => new URL(r.url()).pathname === "/graphql/usersCache"),
+    input.click(),
+  ]);
+  const options = await refresh.json();
+  assert.equal(options.errors, undefined);
+  assert.ok(options.data.usersCache.some(user => user.id === receiver.id));
+  assert.ok(!options.data.usersCache.some(user => user.id === staff.id));
+  await waitForQueries(page);
+  const active = page.getByTitle("returnsclerk", { exact: true });
+  await active.waitFor();
+  assert.equal(await page.getByTitle(username, { exact: true }).count(), 0);
+  await active.click();
+  await input.press("Escape");
+  const [sent] = await Promise.all([page.waitForResponse(isSend), send.click()]);
+  assert.equal(sent.status(), 200);
+  const result = await sent.json();
+  assert.equal(result.errors, undefined);
+  assert.equal(result.data.sendMessage, true);
+  await success.waitFor();
+  assert.deepEqual(sends[1], { messageId: id, revision, toUserIds: [receiver.id] });
+
+  const notice = row(receiver.page, title);
+  await notice.waitFor();
+  await reload(receiver.page);
+  await notice.waitFor();
+  await waitForQueries(receiver.page);
+  const saved = await readBack();
+  assert.notEqual(saved.revision, revision);
+  assert.deepEqual(saved, { ...before, revision: saved.revision, toUserIds: [receiver.id], unread: 1 });
+  await notice.getByRole("checkbox").check();
+  await acknowledge(receiver.page);
+  await reload(receiver.page);
+  await receiver.page.getByText("未读消息 (0)", { exact: true }).waitFor();
+  assert.equal(await notice.count(), 0);
+  assert.deepEqual(await readBack(), { ...saved, read: 1, unread: 0 });
+  assert.equal(sends.length, 2);
+});

@@ -11,6 +11,9 @@ using Geex.Extensions.Messaging;
 using Geex.Extensions.Messaging.Requests;
 using Geex.Extensions.Messaging.Core.Entities;
 using Geex.Extensions.Messaging.Core.Sms;
+using Geex.Extensions.MultiTenant.Core.Aggregates.Tenants;
+using Geex.Extensions.Requests.MultiTenant;
+using System.Net.Http.Json;
 using Microsoft.Extensions.DependencyInjection;
 using MongoDB.Bson;
 using Shouldly;
@@ -22,6 +25,145 @@ public class MessagingApiTests : TestsBase
 {
     public MessagingApiTests(TestApplicationFactory factory) : base(factory)
     {
+    }
+
+    private const string ManualSend = """
+        mutation($request: SendNotificationMessageRequest!) {
+          sendMessage(request: $request)
+        }
+        """;
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task ManualSendRejectsUnavailableRecipientWithoutRedeliveringReadCopy(bool otherTenant)
+    {
+        var work = ScopedService.GetRequiredService<IUnitOfWork>();
+        var suffix = ObjectId.GenerateNewId().ToString();
+        var reader = work.Create(new CreateUserRequest { Username = "reader" + suffix, Password = "Local-test-1" });
+        var message = work.Attach(new Message("Reviewed delivery", MessageSeverityType.Info));
+        await message.DistributeAsync(reader.Id);
+        await work.SaveChanges();
+        var original = work.Query<MessageDistribution>().Single(row => row.MessageId == message.Id);
+        original.IsRead = true;
+        await work.SaveChanges();
+
+        using var admin = SuperAdminClient;
+        var tenantCode = otherTenant ? "desk" + suffix : "";
+        if (otherTenant)
+        {
+            work.Create(new CreateTenantRequest { Code = tenantCode, Name = tenantCode });
+            await work.SaveChanges();
+        }
+        string selectedId;
+        using (var scope = RootService.CreateScope())
+        using (scope.ServiceProvider.GetRequiredService<ICurrentTenant>().Change(tenantCode))
+        {
+            var directory = scope.ServiceProvider.GetRequiredService<IUnitOfWork>();
+            var selected = directory.Create(new CreateUserRequest { Username = "staff" + suffix, Password = "Local-test-2" });
+            await directory.SaveChanges();
+            selectedId = selected.Id;
+        }
+        var (review, _) = await admin.PostGqlRequest("""
+            query($id: String!) { messages(filter: { id: { eq: $id } }) { items { revision } } }
+            """, new { id = message.Id });
+        var revision = Assert.Single(review["data"]!["messages"]!["items"]!.AsArray())!["revision"]!.GetValue<string>();
+        if (!otherTenant)
+        {
+            using var personnel = SuperAdminClient;
+            var current = await personnel.ReadIdentityRevision("users", selectedId);
+            var (deleted, _) = await personnel.PostGqlRequest("""
+                mutation($targets: [RevisionTargetInput!]!) { deleteUser(targets: $targets) }
+                """, new { targets = new[] { new { id = selectedId, revision = current } } });
+            Assert.Null(deleted["errors"]);
+            Assert.True(deleted["data"]!["deleteUser"]!.GetValue<bool>());
+        }
+        using (var directoryScope = RootService.CreateScope())
+        {
+            var directory = directoryScope.ServiceProvider.GetRequiredService<IUnitOfWork>();
+            Assert.False(directory.Query<IAuthUser>().Any(user => user.Id == selectedId));
+            if (otherTenant)
+            {
+                using var tenant = directoryScope.ServiceProvider.GetRequiredService<ICurrentTenant>().Change(tenantCode);
+                Assert.True(directory.Query<IAuthUser>().Any(user => user.Id == selectedId));
+            }
+        }
+
+        var request = new { messageId = message.Id, revision, toUserIds = new[] { reader.Id, selectedId } };
+        using var response = await admin.PostAsJsonAsync("/graphql", new { query = ManualSend, variables = new { request } });
+        var (result, _) = await response.ParseGraphQLResponse(ignoreError: true);
+
+        using var check = RootService.CreateScope();
+        var read = check.ServiceProvider.GetRequiredService<IUnitOfWork>();
+        var saved = read.Query<Message>().Single(item => item.Id == message.Id);
+        var copies = read.Query<MessageDistribution>().Where(row => row.MessageId == message.Id).ToList();
+        await TestExtensions.WriteBusinessEvidence(nameof(ManualSendRejectsUnavailableRecipientWithoutRedeliveringReadCopy),
+            new { otherTenant, request, response.StatusCode, result, saved.Revision,
+                copies = copies.Select(row => new { row.Id, row.ToUserId, row.IsRead, row.Generation }) });
+        Assert.Equal(System.Net.HttpStatusCode.Conflict, response.StatusCode);
+        var error = Assert.Single(result["errors"]!.AsArray())!;
+        Assert.Equal("sendMessage", (string?)Assert.Single(error["path"]!.AsArray()));
+        Assert.Equal("Conflict", (string?)error["extensions"]!["code"]);
+        Assert.Equal("SelectionChanged", (string?)error["extensions"]!["reason"]);
+        Assert.Equal("toUserIds", (string?)error["extensions"]!["field"]);
+        Assert.Contains("收件人", (string)error["message"]!);
+        Assert.Null(result["data"]?["sendMessage"]);
+        Assert.Equal(revision, saved.Revision);
+        var copy = Assert.Single(copies);
+        Assert.Equal(original.Id, copy.Id);
+        Assert.Equal(reader.Id, copy.ToUserId);
+        Assert.Equal(original.Generation, copy.Generation);
+        Assert.True(copy.IsRead);
+    }
+
+    [Fact]
+    public async Task ManualSendAcceptsDuplicateHostRecipientOnce()
+    {
+        var work = ScopedService.GetRequiredService<IUnitOfWork>();
+        var reader = work.Create(new CreateUserRequest { Username = "reader" + ObjectId.GenerateNewId(), Password = "Local-test-1" });
+        var message = work.Attach(new Message("Host copy", MessageSeverityType.Info));
+        await work.SaveChanges();
+
+        using var admin = SuperAdminClient;
+        var request = new { messageId = message.Id, revision = message.Revision, toUserIds = new[] { reader.Id, reader.Id } };
+        var (result, _) = await admin.PostGqlRequest(ManualSend, new { request });
+
+        using var check = RootService.CreateScope();
+        var read = check.ServiceProvider.GetRequiredService<IUnitOfWork>();
+        var saved = read.Query<Message>().Single(item => item.Id == message.Id);
+        var copy = Assert.Single(read.Query<MessageDistribution>().Where(row => row.MessageId == message.Id).ToList());
+        await TestExtensions.WriteBusinessEvidence(nameof(ManualSendAcceptsDuplicateHostRecipientOnce),
+            new { request, result, saved.Revision, copy.Id, copy.ToUserId, copy.IsRead, copy.Generation, copy.TenantCode });
+        Assert.Null(result["errors"]);
+        Assert.True(result["data"]!["sendMessage"]!.GetValue<bool>());
+        Assert.NotEqual(request.revision, saved.Revision);
+        Assert.Equal(reader.Id, copy.ToUserId);
+        Assert.Equal("", copy.TenantCode);
+        Assert.False(copy.IsRead);
+        Assert.True(string.IsNullOrEmpty(copy.Generation));
+    }
+
+    [Fact]
+    public async Task ManualSendWithEmptySelectionLeavesTheBodyAndDeliveriesUntouched()
+    {
+        var work = ScopedService.GetRequiredService<IUnitOfWork>();
+        var message = work.Attach(new Message("Unsent notice", MessageSeverityType.Info));
+        await work.SaveChanges();
+
+        using var admin = SuperAdminClient;
+        var request = new { messageId = message.Id, revision = message.Revision, toUserIds = Array.Empty<string>() };
+        var (result, _) = await admin.PostGqlRequest(ManualSend, new { request });
+
+        using var check = RootService.CreateScope();
+        var read = check.ServiceProvider.GetRequiredService<IUnitOfWork>();
+        var saved = read.Query<Message>().Single(item => item.Id == message.Id);
+        var hasCopies = read.Query<MessageDistribution>().Any(row => row.MessageId == message.Id);
+        await TestExtensions.WriteBusinessEvidence(nameof(ManualSendWithEmptySelectionLeavesTheBodyAndDeliveriesUntouched),
+            new { request, result, saved.Revision, hasCopies });
+        Assert.Null(result["errors"]);
+        Assert.True(result["data"]!["sendMessage"]!.GetValue<bool>());
+        Assert.Equal(request.revision, saved.Revision);
+        Assert.False(hasCopies);
     }
 
     [Fact]
