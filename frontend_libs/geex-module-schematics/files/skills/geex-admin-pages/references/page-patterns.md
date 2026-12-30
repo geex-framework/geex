@@ -10,7 +10,7 @@
 
 ## 查询列表
 
-按项目清单的安装名和路径找到源码. 支持模板别名的 CLI 可用 `geex add starred --template=favorites --path=src/app/plugins` 安装, 用 `geex sync starred` 同步. 核对原模板的路由/菜单/语言和依赖. 如果同步补入缺少的包声明, 在 pnpm 工作区根运行 `pnpm install --no-frozen-lockfile`, 核对清单和锁文件后回到管理端运行 `pnpm exec geex check`. 升级路由时, 对每个路径只保留一个页签的场景, 用 `data: { tab: { reuse: "path" } }` 替换 `data.singleton`.
+按项目清单的安装名和路径找到源码. 完整项目模板已安装 Identity 和 Favorites, 按安装名运行 `geex sync identity` 或 `geex sync favorites`. 若项目尚未注册 Favorites, 则可用 `geex add starred --template=favorites --path=src/app/plugins` 安装, 用 `geex sync starred` 同步. 核对原模板的路由/菜单/语言和依赖. 如果同步补入缺少的包声明, 在 pnpm 工作区根运行 `pnpm install --no-frozen-lockfile`, 核对清单和锁文件后回到管理端运行 `pnpm exec geex check`. 升级路由时, 对每个路径只保留一个页签的场景, 用 `data: { tab: { reuse: "path" } }` 替换 `data.singleton`.
 
 使用 `app-org-tree-select` 时, 区分列表的组织编码集合和业务引用的单个 `{ id, code }`. 列表按租户和查询可见范围加载, 检查无成员关系的用户仍能筛选可见组织. 对要求直接成员资格的引用指定 `mode="reference"`, 检查仅属于子组织的用户可以展开父级, 不能选中父级或异租户同码组织.
 

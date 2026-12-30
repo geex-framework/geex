@@ -20,13 +20,29 @@ Geex 是一个模块化、业务友好、以绝佳开发体验为终极目标的
 
 | 前端技术栈         | 后端技术栈            |
 | :----------------- | :-------------------- |
-| Angular 18+        | .NET 9.0+             |
+| Angular 20         | .NET 10               |
 | NG-ALAIN 脚手架    | Hot Chocolate GraphQL |
 | NG-ZORRO UI 组件库 | MongoDB + Redis       |
 
 ## 入门指南
 
-推荐直接使用Geex的[🔗vscode插件](https://marketplace.visualstudio.com/items?itemName=Lulus.geex-schematics)进行项目创建和模块安装。
+在已部署 v11 的 Geex.Schematics 服务中, 向 `/graphql` 提交以下操作, 生成包含库存模块和商品实体的完整项目.
+
+```graphql
+mutation CreateInventoryProject {
+  generateTemplate(
+    template: solution
+    args: { orgName: "Acme", moduleName: "Inventory", entityName: "Product" }
+  ) {
+    fileName
+    url
+  }
+}
+```
+
+用响应中的 `data.generateTemplate.url` 在 5 分钟内下载 `acme.zip`. 解压后在项目根目录运行 `pnpm dlx @geexcode/geex-module-schematics@11.0.0 init`. 组织名用于域名和代码标识符, 可用 `Acme` 或 `acme-shop`. 若返回 `TemplateNameConflict`, 根据 `errors[].extensions.field` 修改对应名称后重试.
+
+已有项目在 `client/admin/ClientApp` 中用 [`geex add`](frontend_libs/geex-module-schematics/README.md#source-modules) 安装内置模块, 用 [`geex generate`](frontend_libs/geex-module-schematics/README.md#生成业务模块和追加字段) 按业务契约生成前后端代码.
 
 详细教程请参考我们的[🔗官方文档](https://docs.geexcode.com/), 或者观看我们的[🔗视频教程](https://www.bilibili.com/video/BV1QF4m1u7iB/)
 

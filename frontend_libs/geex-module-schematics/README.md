@@ -59,11 +59,11 @@ When changing templates, keep the recorded template name even if the installed m
 
 ## Source modules
 
-Install Geex admin UI modules as **source** under `src/app/modules/<name>`.
+Geex installs admin UI modules as source under `src/app/modules/<name>`. Check `.geex/modules.json` for the installed name first. The complete v11 template already includes Identity and Favorites. From `client/admin/ClientApp`, sync either module by its installed name or sync all registered modules.
 
 ```bash
-pnpm geex add identity
 pnpm geex sync identity
+pnpm geex sync favorites
 pnpm geex sync --all
 ```
 
@@ -77,7 +77,8 @@ pnpm geex sync --all
 - `sync` without a name (or with `--all`) syncs every module in `.geex/modules.json`
 - Add only independent workspaces or lists to `menuContribution`. Keep create, edit and detail routes in the module router. Open them from the list or the relevant business action. Apply the same rule to server-provided menus.
 - Registers each module once in `module-registry.ts` and records it in `.geex/modules.json`. Keep the route, menu group and locale declarations in the registry. The installer recognizes the system configuration group or a group containing the identity menu spread. A missing anchor in an existing registry produces an error naming the declaration.
-- To use a different installation name, run `pnpm geex add starred --template=favorites --path=src/app/plugins` and later `pnpm geex sync starred`. Keep `favorites` as the template in the manifest. The installation name selects the folder and registry binding. The template selects routes, menus, translations and dependencies.
+- For a first installation of Identity, run `pnpm geex add identity` after installing its dependencies.
+- In a project that has yet to register Favorites, choose an alias on first installation. Run `pnpm geex add starred --template=favorites --path=src/app/plugins` and later `pnpm geex sync starred`. Keep `favorites` as the template in the manifest. The installation name selects the folder and registry binding. The template selects routes, menus, translations and dependencies.
 - Favorites needs translations only in the registry. Authentication uses the dedicated `authenticationLoadChildren` export. A custom module without a matching template uses `blank`. An unknown or empty template in a sync entry produces an error before that module is written.
 - `sync --force` replaces matching files. Review the application-specific changes before applying it. Run the host's GraphQL generation and build after syncing.
 - Updates `templateVersion` / `syncedAt` on `sync`
