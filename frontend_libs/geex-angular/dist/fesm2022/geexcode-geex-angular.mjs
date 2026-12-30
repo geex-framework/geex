@@ -18,6 +18,7 @@ import { ALAIN_I18N_TOKEN, SettingsService, MenuService, en_US, zh_CN, DelonLoca
 import { OAuthService, OAuthErrorEvent } from 'angular-oauth2-oidc';
 import { NzModalService, NzModalState, NZ_MODAL_DATA, NzModalRef } from 'ng-zorro-antd/modal';
 import { NzNotificationService } from 'ng-zorro-antd/notification';
+import { getOperationAST } from 'graphql';
 import * as _ from 'lodash-es';
 import { escape, isEqual, cloneDeep, merge } from 'lodash-es';
 import { NzMessageService } from 'ng-zorro-antd/message';
@@ -228,10 +229,21 @@ function withTenantQuery(url, tenant) {
     return target + separator + "__tenant=" + encodeURIComponent(tenant) + url.slice(target.length);
 }
 
-// Only the creation workflow can tell the operator how to verify an absent receipt.
-const VERIFY_CREATE_RESULT = new HttpContextToken(() => false);
-function createResultContext() {
-    return { httpContext: new HttpContext().set(VERIFY_CREATE_RESULT, true) };
+// Interceptors run before the mutation can discard a late reply.
+const CURRENT_CREATE_DRAFT = new HttpContextToken(() => undefined);
+class MutationRequest {
+    current;
+    httpContext;
+    constructor(current) {
+        this.current = current;
+    }
+    get creating() {
+        return this.httpContext !== undefined;
+    }
+    forCreate() {
+        this.httpContext ??= new HttpContext().set(CURRENT_CREATE_DRAFT, this.current);
+        return { httpContext: this.httpContext };
+    }
 }
 
 const GEEX_STARTUP_OPTIONS = new InjectionToken("GEEX_STARTUP_OPTIONS");
@@ -292,8 +304,9 @@ const zhCN = {
         },
         mutation: {
             unconfirmed: "操作结果未确认, 请刷新后重试.",
-            checkCreate: "新增结果未确认. 请另开列表核对, 避免重复新增.",
-            verifyCreate: "请确认已在列表中核实这条记录未创建. 确认后需要再次主动提交.",
+            checkCreate: "新增结果未确认. 请另开列表核对, 无查询权限时请联系有权限的同事协助核实.",
+            verifyCreateTitle: "新增结果未确认",
+            verifyCreate: "请另开列表核对, 无查询权限时请联系有权限的同事协助核实. 仅在确认未创建后继续, 然后再次主动提交.",
             notCreated: "已核实未创建",
             conflictTitle: "数据已发生变化",
             comparison: "请核对改动. 刷新会丢弃草稿. 选择允许覆盖后将保留你修改的字段, 仍需点击保存.",
@@ -395,8 +408,9 @@ const enUS = {
         },
         mutation: {
             unconfirmed: "The result could not be confirmed. Refresh and try again.",
-            checkCreate: "Creation is unconfirmed. Check the list in another tab to avoid a duplicate.",
-            verifyCreate: "Confirm only if you checked the list and the record was not created. You will need to submit again.",
+            checkCreate: "Creation is unconfirmed. Check the list in another tab or ask someone with list access to verify.",
+            verifyCreateTitle: "Creation is unconfirmed",
+            verifyCreate: "Check the list in another tab or ask someone with list access to verify. Confirm only if the record was not created, then submit again.",
             notCreated: "I verified it was not created",
             conflictTitle: "Data has changed",
             comparison: "Review the changes. Reload discards the draft. Allow overwrite keeps only your edits for the next save.",
@@ -602,7 +616,9 @@ class GeexHttpInterceptor {
     }
     handleData(ev, _req, _next) {
         const silent = this.isSilentRequest(_req);
-        this.checkStatus(ev, silent, ev instanceof HttpErrorResponse && _req.context.get(VERIFY_CREATE_RESULT));
+        const current = ev instanceof HttpErrorResponse ? _req.context.get(CURRENT_CREATE_DRAFT) : undefined;
+        if (!current || current())
+            this.checkStatus(ev, silent, !!current);
         this.handleHttpStatus(ev, silent);
         if (ev instanceof HttpErrorResponse) {
             return throwError(() => ev);
@@ -651,7 +667,8 @@ class GeexHttpInterceptor {
             return;
         }
         const httpContext = context.httpContext;
-        if (httpContext instanceof HttpContext && httpContext.get(SILENT_REQUEST) === true) {
+        if (httpContext instanceof HttpContext &&
+            (httpContext.get(SILENT_REQUEST) || httpContext.get(CURRENT_CREATE_DRAFT)?.() === false)) {
             return;
         }
         const messages = graphQLErrors
@@ -1207,6 +1224,15 @@ i0.ɵɵngDeclareClassMetadata({ minVersion: "12.0.0", version: "20.3.0", ngImpor
   `, styles: [".comparison{max-height:50vh;overflow:auto}table{width:100%;table-layout:fixed;border-collapse:collapse}th,td{padding:8px;border:1px solid #dedede;text-align:start;vertical-align:top;overflow-wrap:anywhere;white-space:pre-wrap}thead{background:#f5f6f8;color:#242b36}\n"] }]
         }] });
 
+// Page bindings own draft boundaries. Business actions cannot clear an uncertain result.
+const onReset = new WeakMap();
+function bindMutationDraft(mutation, reset) {
+    onReset.set(mutation, reset);
+}
+function resetMutationDraft(mutation) {
+    onReset.get(mutation)?.();
+}
+
 /** Compare only editable fields, after converting widget values to their API representation. */
 function changedFields(original, current) {
     const changes = {};
@@ -1236,8 +1262,23 @@ function withChanges(form) {
     });
 }
 
-function isCreateCallback(args) {
-    return typeof args[0] === "function";
+// Match the actual root field, independent of the operation name, alias or variable name.
+function ordinaryCreate(document, variables) {
+    const operation = getOperationAST(document);
+    if (operation?.operation !== "mutation" || operation.selectionSet.selections.length !== 1)
+        return false;
+    const [field] = operation.selectionSet.selections;
+    if (field?.kind !== "Field" || !/^create(?:[A-Z_]|$)/.test(field.name.value))
+        return false;
+    // A write on an existing aggregate and a numbered request have their own reconciliation.
+    if (field.arguments?.some(arg => arg.name.value === "id"))
+        return false;
+    const request = field.arguments?.find(arg => arg.name.value === "request")?.value;
+    if (request?.kind !== "Variable")
+        return true;
+    const input = variables[request.name.value];
+    const numbered = [input?.requestNo, input?.refundRequestNo].some(value => typeof value === "string" && value.trim());
+    return !numbered && !(input?.associatedEntityId && typeof input.associatedEntityRevision === "string");
 }
 function hasPartialData(data) {
     return data != null && (typeof data !== "object" || Object.values(data).some(value => value != null));
@@ -1306,7 +1347,21 @@ class GeexMutation {
     busy = signal(false, ...(ngDevMode ? [{ debugName: "busy" }] : []));
     pending = this.busy.asReadonly();
     rejection;
-    unverified = new WeakSet();
+    lifetime = inject(DestroyRef);
+    draft = {};
+    constructor() {
+        bindMutationDraft(this, () => this.startDraft());
+    }
+    startDraft(draft = {}) {
+        this.draft.cancelReview?.();
+        this.draft = draft;
+        this.rejection = undefined;
+        this.busy.set(false);
+        return draft;
+    }
+    current(draft) {
+        return this.draft === draft && !this.lifetime.destroyed && (draft.open?.() ?? true);
+    }
     get unregisteredRequestNo() {
         return this.rejection?.unregisteredRequestNo;
     }
@@ -1322,66 +1377,66 @@ class GeexMutation {
         return this.rejection?.notFound === true;
     }
     async run(...args) {
-        if (this.busy())
+        const draft = this.draft;
+        if (this.busy() || !this.current(draft))
             return;
         this.busy.set(true);
         this.rejection = undefined;
         try {
+            if (draft.unverified) {
+                await this.verifyCreation(draft);
+                return;
+            }
             if (args.length === 2) {
                 const [execute, confirmed] = args;
-                return await this.execute(execute, confirmed);
+                return await this.execute(draft, execute, confirmed);
             }
-            if (isCreateCallback(args)) {
-                const [execute, confirmed, creation] = args;
-                return await this.execute(() => execute(createResultContext()), confirmed, creation);
-            }
-            const [mutation, variables, confirmed, creation] = args;
-            return await this.execute(async () => {
+            const [mutation, variables, confirmed] = args;
+            const creating = ordinaryCreate(mutation, variables);
+            return await this.execute(draft, async (context) => {
                 const result = await firstValueFrom(this.apollo.mutate({
-                    mutation, variables, errorPolicy: "none", ...(creation && { context: createResultContext() }),
+                    mutation, variables, errorPolicy: "none", ...(creating && { context: context.forCreate() }),
                 }));
                 if (result.error) {
-                    if (creation && hasPartialData(result.data))
+                    if (creating && hasPartialData(result.data))
                         return;
                     throw result.error;
                 }
                 return result.data;
-            }, confirmed, creation);
+            }, confirmed);
         }
         finally {
-            this.busy.set(false);
+            if (this.draft === draft)
+                this.busy.set(false);
         }
     }
-    async execute(request, confirmed, creation) {
-        const draft = creation?.createFor();
-        if (creation && !draft)
-            return;
-        if (draft && creation && this.unverified.has(draft)) {
-            await this.verifyCreation(draft, creation);
-            return;
-        }
+    async execute(draft, request, confirmed) {
+        const context = new MutationRequest(() => this.current(draft));
         let value;
         try {
-            value = await request();
+            value = await request(context);
         }
         catch (error) {
-            this.rejection = rejectionDetails(error, !!creation);
+            if (!this.current(draft))
+                return;
+            this.rejection = rejectionDetails(error, context.creating);
             if (!this.rejection.unconfirmed)
                 return;
         }
+        if (!this.current(draft))
+            return;
         if (value != null && confirmed(value))
             return value;
-        if (draft) {
-            this.unverified.add(draft);
-            if (creation?.createFor() === draft)
-                this.message.warning(this.I18N.Geex.mutation.checkCreate);
+        if (context.creating) {
+            draft.unverified = true;
+            this.message.warning(this.I18N.Geex.mutation.checkCreate);
         }
         else {
             this.message.error(this.I18N.Geex.mutation.unconfirmed);
         }
         return;
     }
-    async verifyCreation(draft, creation) {
+    async verifyCreation(draft) {
         let close = () => { };
         const finish = this.injector.get(GeexDataChanges).beginReview(() => close());
         if (!finish)
@@ -1390,17 +1445,22 @@ class GeexMutation {
         try {
             const labels = this.I18N.Geex.mutation;
             const dialog = this.modal.confirm({
-                nzTitle: labels.checkCreate, nzContent: labels.verifyCreate,
+                nzTitle: labels.verifyCreateTitle, nzContent: labels.verifyCreate,
                 nzCancelText: this.I18N.Geex.cancel, nzOkText: labels.notCreated,
                 nzAutofocus: "cancel", nzOnOk: () => true,
             });
-            close = () => { current = false; dialog.close(); };
+            draft.cancelReview = close = () => {
+                if (!current)
+                    return;
+                current = false;
+                dialog.close();
+            };
             // Switching to a cached tab can detach the editor without destroying it.
             const stop = this.injector.get(Router, null)?.events.subscribe(event => {
                 if (event instanceof NavigationStart)
                     close();
             });
-            const remove = this.injector.get(DestroyRef).onDestroy(close);
+            const remove = this.lifetime.onDestroy(close);
             try {
                 accepted = (await firstValueFrom(dialog.afterClose, { defaultValue: undefined })) === true;
             }
@@ -1410,8 +1470,9 @@ class GeexMutation {
             }
         }
         finally {
-            if (finish() && current && accepted && creation.createFor() === draft)
-                this.unverified.delete(draft);
+            draft.cancelReview = undefined;
+            if (finish() && current && accepted && this.current(draft))
+                draft.unverified = false;
         }
     }
     confirming = false;
@@ -1464,6 +1525,7 @@ class GeexMutation {
     }
     openForm({ form, submit, afterSuccess, watch, review, ...options }) {
         let saved = false, checking = false;
+        const draft = this.startDraft({ open: () => dialog.getState() === NzModalState.OPEN });
         const dialog = this.modal.create({
             nzWidth: formOptions.size,
             ...formOptions.modalOptions,
@@ -1472,7 +1534,7 @@ class GeexMutation {
             ...options,
             nzOnCancel: () => cancel(),
             nzOnOk: async () => {
-                if (checking || dialog.getElement().inert || this.pending())
+                if (!this.current(draft) || checking || dialog.getElement().inert || this.pending())
                     return false;
                 try {
                     const refreshing = review?.required() ? review : undefined;
@@ -1480,15 +1542,21 @@ class GeexMutation {
                         form.markAllAsTouched();
                         return false;
                     }
-                    saved = await submitModalForm(dialog, refreshing ? () => refreshing.refresh() : submit);
+                    const submitted = await submitModalForm(dialog, refreshing ? () => refreshing.refresh() : submit);
+                    saved = submitted && this.current(draft);
                     return saved;
                 }
                 finally {
                     // Notify the zoneless footer when the form stays open for another attempt.
-                    dialog.updateConfig({ nzOkLoading: false });
+                    if (this.current(draft))
+                        dialog.updateConfig({ nzOkLoading: false });
                 }
             },
         });
+        dialog.afterClose.subscribe({ complete: () => {
+                if (this.draft === draft)
+                    this.startDraft();
+            } });
         const cancel = registerModalForm(dialog, {
             saving: this.pending,
             dirty: () => !!form?.dirty,
@@ -4366,6 +4434,8 @@ class RoutedEditComponent extends RoutedComponent {
         return this.currentForm();
     }
     set entityForm(form) {
+        if (this.currentForm() !== form)
+            resetMutationDraft(this.mutation);
         this.currentForm.set(form);
     }
     layout = viewChild(EditPageLayoutComponent, ...(ngDevMode ? [{ debugName: "layout" }] : []));
@@ -4373,6 +4443,8 @@ class RoutedEditComponent extends RoutedComponent {
     originKey;
     canLeave = injectGeexCanLeave(this, () => this.unsavedConfirmTitle);
     beforeOnRouted() {
+        // Upload and template editors reuse the same form across route loads.
+        resetMutationDraft(this.mutation);
         // history.state belongs to a different tab if the request finishes in the background.
         this.originKey = this.lists.originKey;
     }
@@ -5807,182 +5879,181 @@ i0.ɵɵngDeclareClassMetadata({ minVersion: "12.0.0", version: "20.3.0", ngImpor
   `, styles: [":host,.extended,.actions{display:flex;flex-wrap:wrap;align-items:center;gap:8px 12px}:host{width:100%;min-width:0}.extended{flex-basis:100%}.extended[hidden]{display:none}.actions{gap:8px}\n"] }]
         }] });
 
-// @ts-nocheck
-Array.prototype.add = function add(element) {
-    return List.prototype.add.bind(new List(this), element)();
-};
-Array.prototype.clear = function clear() {
-    while (this.pop()) { }
-};
-Array.prototype.addRange = function addRange(elements) {
-    return List.prototype.addRange.bind(new List(this), elements)();
-};
-Array.prototype.aggregate = function aggregate(accumulator, initialValue) {
-    return List.prototype.aggregate.bind(new List(this), accumulator, initialValue)();
-};
-Array.prototype.all = function all(predicate) {
-    return List.prototype.all.bind(new List(this), predicate)();
-};
-Array.prototype.any = function any(predicate) {
-    if (this === undefined) {
-        return false;
-    }
-    return List.prototype.any.bind(new List(this), predicate)();
-};
-Array.prototype.average = function average(transform) {
-    return List.prototype.average.bind(new List(this))(transform).toArray();
-};
-Array.prototype.contains = function contains(element) {
-    return List.prototype.contains.bind(new List(this), element)();
-};
-Array.prototype.count = function count(predicate) {
-    return List.prototype.count.bind(new List(this))(predicate);
-};
-Array.prototype.defaultIfEmpty = function defaultIfEmpty(defaultValue) {
-    return List.prototype.defaultIfEmpty.bind(new List(this))(defaultValue).toArray();
-};
-Array.prototype.distinct = function distinct() {
-    return List.prototype.distinct.bind(new List(this))().toArray();
-};
-Array.prototype.distinctBy = function distinctBy(keySelector) {
-    return List.prototype.distinctBy.bind(new List(this))(keySelector).toArray();
-};
-Array.prototype.elementAt = function elementAt(index) {
-    return List.prototype.elementAt.bind(new List(this))(index);
-};
-Array.prototype.elementAtOrDefault = function elementAtOrDefault(index) {
-    if (this?.length) {
-        if (this.length <= index) {
-            return undefined;
+function matching(items, predicate) {
+    return new List(predicate ? items.filter(predicate) : items);
+}
+function orDefault(query) {
+    return function (input, fallback) {
+        if (typeof input === "function") {
+            const matches = matching(this, input);
+            return matches.any() ? matches[query]() : fallback;
         }
-        return List.prototype.elementAtOrDefault.bind(new List(this))(index);
-    }
-    return undefined;
-};
-Array.prototype.except = function except(source) {
-    return List.prototype.except.bind(new List(this))(source).toArray();
-};
+        if (this.length)
+            return new List(this)[query]();
+        return input === undefined ? fallback : input;
+    };
+}
 Array.prototype.first = function first(predicate) {
-    return List.prototype.first.bind(new List(this), predicate)();
-};
-Array.prototype.firstOrDefault = function firstOrDefault(predicate, defaultValue) {
-    const result = List.prototype.firstOrDefault.bind(new List(this), predicate)();
-    return result === undefined ? defaultValue : result;
-};
-Array.prototype.first = function first(predicate) {
-    return List.prototype.first.bind(new List(this), predicate)();
-};
-Array.prototype.firstOrDefault = function firstOrDefault(predicate, defaultValue) {
-    const result = List.prototype.firstOrDefault.bind(new List(this), predicate)();
-    return result === undefined ? defaultValue : result;
-};
-Array.prototype.groupBy = function groupBy(grouper, mapper) {
-    return List.prototype.groupBy.bind(new List(this))(grouper, mapper);
-};
-Array.prototype.groupJoin = function groupJoin(list, key1, key2, result) {
-    return List.prototype.groupJoin.bind(new List(this), key1, key2, result)().toArray();
-};
-Array.prototype.insert = function insert(index, element) {
-    return List.prototype.insert.bind(new List(this))(index, element);
-};
-Array.prototype.intersect = function intersect(source) {
-    return List.prototype.intersect.bind(new List(this), new List(source))().toArray();
-};
-Array.prototype.linqJoin = function linqJoin(list, key1, key2, result) {
-    return List.prototype.join.bind(new List(this), key1, key2, result)().toArray();
+    return matching(this, predicate).first();
 };
 Array.prototype.last = function last(predicate) {
-    return List.prototype.last.bind(new List(this))(predicate);
+    return matching(this, predicate).last();
 };
-Array.prototype.lastOrDefault = function lastOrDefault(predicate) {
-    return List.prototype.lastOrDefault.bind(new List(this))(predicate);
+Array.prototype.single = function single(predicate) {
+    return matching(this, predicate).single();
+};
+Array.prototype.firstOrDefault = orDefault("first");
+Array.prototype.lastOrDefault = orDefault("last");
+Array.prototype.singleOrDefault = orDefault("single");
+// A sort result owns its comparator. Separate branches must not reorder each other or their input.
+const sortRules = new WeakMap();
+function byKey(key, direction) {
+    return (left, right) => {
+        const a = key(left);
+        const b = key(right);
+        return a < b ? -direction : a > b ? direction : 0;
+    };
+}
+function ordered(items, compare, secondary = false) {
+    const previous = secondary ? sortRules.get(items) : undefined;
+    const rule = previous ? (a, b) => previous(a, b) || compare(a, b) : compare;
+    const result = items.slice().sort(rule);
+    sortRules.set(result, rule);
+    return result;
+}
+Array.prototype.orderBy = function orderBy(key, comparer) {
+    return ordered(this, comparer ?? byKey(key, 1));
+};
+Array.prototype.orderByDescending = function orderByDescending(key, comparer) {
+    return ordered(this, comparer ?? byKey(key, -1));
+};
+Array.prototype.thenBy = function thenBy(key) {
+    return ordered(this, byKey(key, 1), true);
+};
+Array.prototype.thenByDescending = function thenByDescending(key) {
+    return ordered(this, byKey(key, -1), true);
+};
+Array.prototype.add = function add(element) {
+    this.push(element);
+};
+Array.prototype.clear = function clear() {
+    this.length = 0;
+};
+Array.prototype.addRange = function addRange(elements) {
+    new List(this).addRange(elements);
+};
+Array.prototype.aggregate = function aggregate(accumulator, initialValue) {
+    return new List(this).aggregate(accumulator, initialValue);
+};
+Array.prototype.all = function all(predicate) {
+    return this.every(predicate);
+};
+Array.prototype.any = function any(predicate) {
+    return this !== undefined && (predicate ? this.some(predicate) : this.length > 0);
+};
+Array.prototype.sum = function sum(transform) {
+    return this.reduce((total, value, index) => total + (transform ? transform(value, index, this) : Number(value)), 0);
+};
+Array.prototype.average = function average(transform) {
+    return this.sum(transform) / this.length;
+};
+Array.prototype.contains = function contains(element) {
+    return new List(this).contains(element);
+};
+Array.prototype.count = function count(predicate) {
+    return predicate ? this.filter(predicate).length : this.length;
+};
+Array.prototype.defaultIfEmpty = function defaultIfEmpty(defaultValue) {
+    return new List(this).defaultIfEmpty(defaultValue).toArray();
+};
+Array.prototype.distinct = function distinct() {
+    return new List(this).distinct().toArray();
+};
+Array.prototype.distinctBy = function distinctBy(keySelector) {
+    return new List(this).distinctBy(keySelector).toArray();
+};
+Array.prototype.elementAt = function elementAt(index) {
+    return new List(this).elementAt(index);
+};
+Array.prototype.elementAtOrDefault = function elementAtOrDefault(index) {
+    return this?.[index];
+};
+Array.prototype.except = function except(source) {
+    return new List(this).except(new List(source)).toArray();
+};
+Array.prototype.groupBy = function groupBy(grouper, mapper) {
+    return new List(this).groupBy(grouper, mapper);
+};
+Array.prototype.groupJoin = function groupJoin(list, key1, key2, result) {
+    return new List(this).groupJoin(list, key1, key2, result).toArray();
+};
+Array.prototype.insert = function insert(index, element) {
+    return new List(this).insert(index, element);
+};
+Array.prototype.intersect = function intersect(source) {
+    return new List(this).intersect(new List(source)).toArray();
+};
+Array.prototype.linqJoin = function linqJoin(list, key1, key2, result) {
+    return new List(this).join(list, key1, key2, result).toArray();
 };
 Array.prototype.max = function max(selector) {
-    return List.prototype.max.bind(new List(this))(selector);
+    const list = new List(this);
+    return selector ? list.max(selector) : list.max();
 };
 Array.prototype.min = function min(selector) {
-    return List.prototype.min.bind(new List(this))(selector);
+    const list = new List(this);
+    return selector ? list.min(selector) : list.min();
 };
 Array.prototype.ofType = function ofType($type) {
-    return List.prototype.ofType.bind(new List(this), $type)();
-};
-Array.prototype.orderBy = function orderBy(keySelector, comparer) {
-    return List.prototype.orderBy.bind(new List(this), keySelector, comparer)().toArray();
-};
-Array.prototype.orderByDescending = function orderByDescending(keySelector, comparer) {
-    return List.prototype.orderByDescending.bind(new List(this), keySelector, comparer)().toArray();
-};
-Array.prototype.thenBy = function thenBy(keySelector) {
-    return List.prototype.thenBy.bind(new List(this), keySelector)().toArray();
-};
-Array.prototype.thenByDescending = function thenByDescending(keySelector) {
-    return List.prototype.thenByDescending.bind(new List(this), keySelector)().toArray();
+    return new List(this).ofType($type);
 };
 Array.prototype.remove = function remove(element) {
-    return List.prototype.remove.bind(new List(this), element)();
+    return new List(this).remove(element);
 };
 Array.prototype.removeAll = function removeAll(predicate) {
-    return List.prototype.removeAll.bind(new List(this))(predicate).toArray();
+    return new List(this).removeAll(predicate).toArray();
 };
 Array.prototype.removeAt = function removeAt(index) {
-    return List.prototype.removeAt.bind(new List(this), index)();
+    new List(this).removeAt(index);
 };
 Array.prototype.selectMany = function selectMany(selector) {
-    return List.prototype.selectMany.bind(new List(this))(selector).toArray();
+    return this.flatMap(selector);
 };
 Array.prototype.sequenceEqual = function sequenceEqual(list) {
-    if (this?.length !== list?.length) {
+    if (this.length !== list?.length)
         return false;
-    }
-    if (this?.length === 0 && this?.length === list?.length) {
-        return true;
-    }
     for (let i = 0; i < this.length; i++) {
-        const element = this[i];
-        if (this[i] === list[i]) {
-            continue;
-        }
-        else {
+        if (this[i] !== list[i])
             return false;
-        }
     }
     return true;
 };
-Array.prototype.single = function single(predicate) {
-    return List.prototype.single.bind(new List(this), predicate)();
-};
-Array.prototype.singleOrDefault = function singleOrDefault(predicate) {
-    return List.prototype.singleOrDefault.bind(new List(this), predicate)();
-};
 Array.prototype.skip = function skip(amount) {
-    return List.prototype.skip.bind(new List(this), amount)().toArray();
+    return new List(this).skip(amount).toArray();
 };
 Array.prototype.skipWhile = function skipWhile(predicate) {
-    return List.prototype.skipWhile.bind(new List(this), predicate)().toArray();
-};
-Array.prototype.sum = function sum(transform) {
-    return List.prototype.sum.bind(new List(this))(transform);
+    return new List(this).skipWhile(predicate).toArray();
 };
 Array.prototype.take = function take(amount) {
-    return List.prototype.take.bind(new List(this), amount)().toArray();
+    return new List(this).take(amount).toArray();
 };
 Array.prototype.takeWhile = function takeWhile(predicate) {
-    return List.prototype.takeWhile.bind(this, predicate)().toArray();
+    return new List(this).takeWhile(predicate).toArray();
 };
 Array.prototype.toLookup = function toLookup(keySelector, elementSelector) {
-    return List.prototype.toLookup.bind(new List(this), keySelector, elementSelector)();
+    return new List(this).toLookup(keySelector, elementSelector);
 };
 Array.prototype.union = function union(list) {
-    return List.prototype.union.bind(new List(this), list)().toArray();
+    return new List(this).union(new List(list)).toArray();
 };
 Array.prototype.where = function where(predicate) {
-    return List.prototype.where.bind(new List(this), predicate)().toArray();
+    return this.filter(predicate);
 };
-Array.prototype.toArray = function where() {
+Array.prototype.toArray = function toArray() {
     return this;
 };
 Array.prototype.zip = function zip(list, result) {
-    return List.prototype.zip.bind(new List(this))(list, result).toArray();
+    return new List(this).zip(new List(list), result).toArray();
 };
 
 String.prototype.contains = function (value) {

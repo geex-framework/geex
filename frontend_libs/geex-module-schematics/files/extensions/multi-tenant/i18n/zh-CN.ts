@@ -1,6 +1,9 @@
 export default {
   listTitle: "租户配置",
   retry: "重新加载",
+  targetUnverified: "暂时无法核实原租户, 当前操作已保留. 请重新核对后再提交.",
+  recheck: "重新核对",
+  targetRemoved: "原租户已不存在, 本次操作已终止.",
   list: {
     manageSettings: "代管设置",
     status: "状态",

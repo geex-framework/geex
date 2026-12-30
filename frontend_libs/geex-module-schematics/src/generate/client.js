@@ -298,8 +298,7 @@ ${section("controls", fields.map(f => {
       const request: Create${E}Request = {
 ${section("create", fields.map(f => `${f.key}: (${normalize(f)})${f.create === "required" ? "!" : ""},`), "        ")}
       };
-      const result = await this.mutation.run(create${E}, { request }, data => !!data.create${E}?.id,
-        { createFor: () => this.entityForm });
+      const result = await this.mutation.run(create${E}, { request }, data => !!data.create${E}?.id);
       if (!result) return false;
       if (form === this.entityForm) this.showRecord(result.create${E}, form);
     }

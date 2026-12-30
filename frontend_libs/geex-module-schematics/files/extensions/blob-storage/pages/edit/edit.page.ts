@@ -34,8 +34,8 @@ export class BlobStorageEditPage extends RoutedEditComponent {
     const { file, storageType } = this.form.getRawValue();
     if (!file || !this.form.dirty) return false;
     const result = await this.mutation.run(
-      context => geex.blobStorage.create({ request: { file, storageType } }, { ...context, useMultipart: true }),
-      data => !!data.createBlobObject?.id, { createFor: () => this.form });
+      context => geex.blobStorage.create({ request: { file, storageType } }, context),
+      data => !!data.createBlobObject?.id);
     if (!result) return false;
     this.msgSrv.success(this.labels.uploadSuccess);
     return true;

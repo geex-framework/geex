@@ -1,5 +1,5 @@
 import type { BlobAttachment } from "./attach-blob";
-import type { GeexModule } from "@geexcode/geex-angular";
+import type { GeexModule, GeexMutationContext } from "@geexcode/geex-angular";
 
 export interface BlobListVariables {
   filter?: {
@@ -22,7 +22,7 @@ export type DeleteBlobVariables = { ids: string[] };
 
 export interface BlobStorageModule extends GeexModule<{
   defaultStorageType: string;
-  create(variables: CreateBlobVariables, context?: Record<string, unknown>): Promise<{ createBlobObject: BlobAttachment }>;
+  create(variables: CreateBlobVariables, context?: GeexMutationContext): Promise<{ createBlobObject: BlobAttachment }>;
   list(variables: BlobListVariables): Promise<{ blobObjects: BlobPage }>;
   delete(variables: DeleteBlobVariables, context?: Record<string, unknown>): Promise<{ deleteBlobObject: boolean }>;
 }> {}

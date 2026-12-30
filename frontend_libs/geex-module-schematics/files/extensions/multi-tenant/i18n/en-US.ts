@@ -1,6 +1,9 @@
 export default {
   listTitle: "Tenants",
   retry: "Retry",
+  targetUnverified: "We couldn't verify the original tenant. Your changes are preserved. Check again before submitting.",
+  recheck: "Check again",
+  targetRemoved: "The original tenant no longer exists. The operation was canceled.",
   list: {
     manageSettings: "Tenant settings",
     status: "Status",

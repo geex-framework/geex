@@ -4,6 +4,7 @@ import { isEqual } from "lodash-es";
 import { filter, firstValueFrom } from "rxjs";
 import { GeexEditConflict } from "../../edit-conflict";
 import { acceptForm } from "../../extensions/form-changes";
+import { resetMutationDraft } from "../../mutation-draft";
 import { EditPageLayoutComponent } from "../layout/edit-page-layout.component";
 import { injectGeexCanLeave, isRouteActive, ListInvalidation } from "../router/geex-tab.service";
 import { GeexHint, GeexTypedFormGroup } from "../types";
@@ -27,6 +28,7 @@ export abstract class RoutedEditComponent<
   }
 
   set entityForm(form: GeexTypedFormGroup<TEditSchema> | undefined) {
+    if (this.currentForm() !== form) resetMutationDraft(this.mutation);
     this.currentForm.set(form);
   }
 
@@ -36,6 +38,8 @@ export abstract class RoutedEditComponent<
   readonly canLeave = injectGeexCanLeave(this, () => this.unsavedConfirmTitle);
 
   protected override beforeOnRouted(): void {
+    // Upload and template editors reuse the same form across route loads.
+    resetMutationDraft(this.mutation);
     // history.state belongs to a different tab if the request finishes in the background.
     this.originKey = this.lists.originKey;
   }

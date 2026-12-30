@@ -60,6 +60,8 @@ v11 完整项目模板随仓库提供后端/数据访问/GraphQL/授权/管理�
 
 ## 11.0.0 破坏性变更
 
+- 删除业务侧的 `createFor` 和草稿标识. GraphQL 操作改用 `this.mutation.run(document, variables, confirmed)`, SDK 回调改用 `this.mutation.run(execute, confirmed)`. 新增文件和消息时, 将 `execute` 收到的上下文传给 SDK. 标准编辑页和表单弹窗由框架管理草稿. [示例](frontend_libs/geex-angular/README.md#saving-and-confirming-changes-in-1100).
+- `firstOrDefault`/`lastOrDefault`/`singleOrDefault` 无默认值时可能返回 `undefined`. 请判空后读取属性, 或传入显式默认值. 已移除没有运行时实现的 `toDictionary` 声明. 多级排序请使用 `orderBy` 后接 `thenBy` 或 `thenByDescending`, 并使用返回的新数组.
 - 已移除空扩展方法 `HotChocolateTypesExtension.ConfigEntity<T>()`. 升级已有项目时, 直接删除 GraphQL 实体配置中的 `descriptor.ConfigEntity()` 调用并重新编译, 无需替代调用.
 - GraphQL 列表继续使用标准 `filter`. 移除 `WhereWithPostFilter` 和旧 `GeexQueryablePostFilterProvider` 注册. 在 `UseFiltering<T>` 中用 `Field` 声明存储字段和[ORM 可翻译的计算属性](framework_modules/Geex.MongoDB.Entities/README.md#computed-properties). 实体项目引用同版 `Geex.Analyzer` 后重新编译. 对需要读取候选对象的属性显式使用 `PostFilterField`. 当后置候选数超过 `GeexCoreModuleOptions.MaxPostFilterCandidates` (默认 1000) 时, 服务端返回 `POST_FILTER_LIMIT_EXCEEDED`. 排序单独用 `UseSorting<T>` 声明. 详见[列表筛选和迁移指南](docs/GraphQL列表筛选.md).
 - 从新宿主重新生成客户端. 审批实例的 `canEdit`/`canEditForm` 和组织的 `parentOrgCode` 支持后置筛选. 消息 `time`/支付 `remainingRefundableAmount`/模板订单 `submittable`/`canEdit`/`canRequestRefund` 支持数据库筛选. 流程实例的节点/干系人/关联对象及模板的发起人导航只供读取, 模板自身存储的节点仍可过滤. 角色成员/执行历史/消息收件人/内容/元数据及租户扩展 JSON 不作为通用筛选条件. 审计变量和结果不参与排序. 需要跨集合检索时, 在分页前按获准范围解析关联 ID.

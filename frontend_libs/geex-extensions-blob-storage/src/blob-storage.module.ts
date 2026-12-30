@@ -39,7 +39,10 @@ export function createBlobStorageModule(
     defaultStorageType: config.defaultStorageType,
     create: async (variables, context) => {
       const result = await firstValueFrom(
-        apollo().mutate({ mutation: GQL_CREATE_BLOB_OBJECT, variables, context, errorPolicy: "none" }),
+        apollo().mutate({
+          mutation: GQL_CREATE_BLOB_OBJECT, variables, errorPolicy: "none",
+          context: { ...context?.forCreate(), useMultipart: true },
+        }),
       );
       if (!result.data?.createBlobObject?.id) throw new Error("Blob upload returned no result.");
       return result.data;

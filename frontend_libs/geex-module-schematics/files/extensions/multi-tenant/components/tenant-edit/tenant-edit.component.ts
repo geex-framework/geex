@@ -11,6 +11,7 @@ import {
   type editTenantResult, type tenantPermissionOptionsResult,
 } from "../../graphql/operations.gql";
 import { SharedModule } from "@/shared/shared.module";
+import { TenantTargetCheck } from "../tenant-target";
 
 type PermissionOptions = tenantPermissionOptionsResult["tenantPermissionOptions"];
 
@@ -31,6 +32,7 @@ type PermissionOptions = tenantPermissionOptionsResult["tenantPermissionOptions"
 export class TenantEditComponent extends ModalComponentBase implements OnInit {
   readonly I18N = inject(GEEX_I18N);
   readonly mutation = new GeexMutation();
+  readonly target = new TenantTargetCheck();
   readonly code = new FormControl("", { nonNullable: true, validators: Validators.pattern(/\S/) });
   readonly name = new FormControl("", { nonNullable: true, validators: [Validators.required, Validators.pattern(/\S/)] });
   readonly initialize = new FormControl(false, { nonNullable: true });
@@ -62,13 +64,13 @@ export class TenantEditComponent extends ModalComponentBase implements OnInit {
       dirty: () => !!this.code.value || this.name.value.trim() !== (this.tenant?.name ?? "") || this.initialize.value ||
         this.confirmed || this.added.length > 0 || this.removed.length > 0,
       saving: () => this.busy,
-      disabled: () => this.invalid,
+      disabled: () => this.target.blocked || this.invalid,
       save: () => this.submit(),
     });
     void this.loadPermissions();
   }
 
-  get busy(): boolean { return this.mutation.pending() || this.confirming() || this.loadingPermissions(); }
+  get busy(): boolean { return this.mutation.pending() || this.confirming() || this.loadingPermissions() || this.target.checking; }
 
   get added(): string[] {
     const data = this.options();
@@ -98,7 +100,7 @@ export class TenantEditComponent extends ModalComponentBase implements OnInit {
 
   async loadPermissions(current?: () => boolean): Promise<void> {
     const previous = this.options();
-    if (this.loadingPermissions() || (previous && !this.stale && !current)) return;
+    if (this.target.blocked || this.loadingPermissions() || (previous && !this.stale && !current)) return;
     this.loadingPermissions.set(true);
     try {
       const result = await firstValueFrom(this.apollo.query({
@@ -163,7 +165,9 @@ export class TenantEditComponent extends ModalComponentBase implements OnInit {
   }
 
   async submit(): Promise<void> {
-    if (this.busy || this.invalid) return;
+    if (this.busy) return;
+    if (this.tenant && this.target.blocked) return this.target.verify(this.apollo, this.tenant, this.nzModalRef);
+    if (this.invalid) return;
     if (this.stale) return this.loadPermissions();
     const tenant = this.tenant;
     const code = tenant?.code ?? this.code.value.trim();
@@ -180,6 +184,7 @@ export class TenantEditComponent extends ModalComponentBase implements OnInit {
       const result = await this.mutation.run(editTenant, { request },
         ({ editTenant: updated }) => updated?.id === tenant.id && updated.code === code && updated.name === name);
       if (result) this.success();
+      else if (this.mutation.notFound) await this.target.verify(this.apollo, tenant, this.nzModalRef);
       else if (this.mutation.conflicted) {
         this.stale = true;
         await this.loadPermissions();

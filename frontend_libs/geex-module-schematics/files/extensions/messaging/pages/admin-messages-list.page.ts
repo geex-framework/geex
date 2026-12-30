@@ -1,6 +1,5 @@
 import { computed, Component, signal, TemplateRef, viewChild } from "@angular/core";
 import { Validators } from "@angular/forms";
-import { type NzModalRef, NzModalState } from "ng-zorro-antd/modal";
 import type { STColumn } from "@delon/abc/st";
 import { changedFields, geex, GeexEditConflict, GeexFilterBarComponent, ListPageLayoutComponent, RoutedListComponent, type RouteParamsMappings } from "@geexcode/geex-angular";
 import { SharedModule } from "@/shared/shared.module";
@@ -72,7 +71,7 @@ export class MessagingAdminListPage extends RoutedListComponent<Params, ManagedM
 
   openCreate(): void {
     this.createForm.reset({ text: "", severity: "Info" });
-    const dialog: NzModalRef = this.mutation.openForm({
+    this.mutation.openForm({
       nzTitle: this.I18N.Messaging.createModalTitle,
       nzContent: this.createTpl(),
       form: this.createForm,
@@ -81,9 +80,8 @@ export class MessagingAdminListPage extends RoutedListComponent<Params, ManagedM
         const { text, severity } = this.createForm.getRawValue();
         const created = await this.mutation.run(
           context => geex.messaging.createMessage({ text: text.trim(), severity }, context), message => !!message.id,
-          { createFor: () => dialog.getState() === NzModalState.OPEN ? dialog : undefined },
         );
-        if (!created || dialog.getState() !== NzModalState.OPEN) return false;
+        if (!created) return false;
         this.msgSrv.success(this.I18N.Messaging.createSuccess);
         return true;
       },

@@ -463,6 +463,10 @@ describe("generated tenant availability actions", () => {
     const { outputText } = ts.transpileModule(source.slice(source.indexOf("export class TenantListComponent")), {
       compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS },
     });
+    const target = read("components/tenant-target.ts");
+    const compiledTarget = ts.transpileModule(target.slice(target.indexOf("export class TenantTargetCheck")), {
+      compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS },
+    });
     const preview = read("components/tenant-availability/tenant-availability.component.ts");
     const compiled = ts.transpileModule(preview.slice(preview.indexOf("export class TenantAvailabilityComponent")), {
       compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS },
@@ -476,7 +480,9 @@ describe("generated tenant availability actions", () => {
         return { getPathByUrl: () => [] };
       },
       firstValueFrom: source => source, setTenantAvailability: operation,
+      signal: require("node:module").createRequire(path.join(__dirname, "../../../geex-angular/package.json"))("@angular/core").signal,
     };
+    vm.runInNewContext(compiledTarget.outputText, context);
     vm.runInNewContext(compiled.outputText, context);
     vm.runInNewContext(outputText, context);
     const page = new context.exports.TenantListComponent();
@@ -490,6 +496,7 @@ describe("generated tenant availability actions", () => {
         assert.equal(type, context.exports.TenantAvailabilityComponent);
         let confirmed = false;
         const dialog = Object.assign(Object.create(type.prototype), data, {
+          target: new context.exports.TenantTargetCheck(),
           impact: () => undefined,
           fetching: () => false,
           success: () => { confirmed = true; },
@@ -518,7 +525,7 @@ describe("generated tenant availability actions", () => {
     for (const [name, isEnabled] of [["disable", true], ["enable", false]]) {
       const button = buttons.find(b => b.text === name);
       assert.equal(button.acl, "edit");
-      const row = { code: "acme", isEnabled };
+      const row = { id: "tenant-id", code: "acme", isEnabled };
       assert.equal(button.iif(row), true);
       assert.equal(button.iif({ ...row, isEnabled: !isEnabled }), false);
       await button.click({ ...row, cancel: true });

@@ -5,12 +5,30 @@ import vm from "node:vm";
 import ts from "typescript";
 import { signal } from "@angular/core";
 import { ServerError } from "@apollo/client";
+import { getOperationAST, parse } from "graphql";
 import { escape, isEqual } from "lodash-es";
 import { firstValueFrom, of, Subject, throwError } from "rxjs";
 
 await import("@angular/compiler");
 const createContext = await import("./http/create-result.ts");
+const drafts = await import("./mutation-draft.ts");
 const { HttpErrorResponse } = await import("@angular/common/http");
+const editDocument = parse("mutation Edit { save }");
+const deleteDocument = parse("mutation Remove($ids: [String!]!) { deleted: deleteItems(ids: $ids) }");
+const createDocument = parse("mutation New($request: CreateItemRequest!) { create: createItem(request: $request) { id } }");
+
+function routedEditor(mutation) {
+  const source = fs.readFileSync(new URL("./delon/base/routed-edit.component.base.ts", import.meta.url), "utf8");
+  const exports = {};
+  const stubs = {
+    ...drafts, Component: () => type => type, RoutedComponent: class {}, GeexEditConflict: class {},
+    signal, viewChild: () => () => undefined, injectGeexCanLeave() {}, inject: () => ({}),
+  };
+  vm.runInNewContext(ts.transpileModule(source, {
+    compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022, experimentalDecorators: true },
+  }).outputText, { exports, require: () => stubs });
+  return Object.assign(new exports.RoutedEditComponent(), { mutation });
+}
 
 const pack = fs.readFileSync(new URL("./i18n/geex-i18n-packs.ts", import.meta.url), "utf8");
 const dict = {};
@@ -76,13 +94,15 @@ function setup(shared = new coordinator.GeexDataChanges()) {
     "./delon/tokens": { GEEX_I18N: dict.geexI18nPacks["zh-cn"] },
     "./data-changes": coordinator,
     "./http/create-result": createContext,
+    "./mutation-draft": drafts,
     "@angular/router": { Router: router, NavigationStart },
     "@angular/core": { inject: service => service, signal, DestroyRef: lifetime,
       Injector: { get: token => token === coordinator.GeexDataChanges ? shared : token } },
     "@apollo/client": { ServerError },
+    graphql: { getOperationAST },
     "apollo-angular": { Apollo: apollo },
     "ng-zorro-antd/message": { NzMessageService: { warning: s => messages.push(s), error: s => messages.push(s) } },
-    "ng-zorro-antd/modal": { NzModalService: modal },
+    "ng-zorro-antd/modal": { NzModalService: modal, NzModalState: { OPEN: 0 } },
     "lodash-es": { escape, isEqual },
     rxjs: { firstValueFrom },
   };
@@ -144,7 +164,7 @@ describe("enterprise form submissions", () => {
     const { action, apollo } = setup();
     const fail = async (status, bodyText) => {
       apollo.result = throwError(() => new ServerError("Transport failure", { response: new Response(null, { status }), bodyText }));
-      await action.run({}, {}, Boolean);
+      await action.run(editDocument, {}, Boolean);
       return action.conflict;
     };
     const body = JSON.stringify({ errors: [{ message: "Taken", extensions: { code: "Conflict", reason: "DuplicateValue", field: "username" } }] });
@@ -183,7 +203,7 @@ describe("enterprise form submissions", () => {
     const { action, apollo, modal, calls } = setup();
     for (const failure of [{ status: 409 }, { statusCode: 409 }, { errors: [{ extensions: { code: "Conflict" } }] }]) {
       apollo.result = of({ error: failure, data: { save: true } });
-      assert.equal(await action.run({}, {}, data => data.save), undefined);
+      assert.equal(await action.run(editDocument, {}, data => data.save), undefined);
       assert.equal(action.conflicted, true);
       const cancel = action.confirmRefresh();
       assert.equal(modal.options.nzTitle, "数据已发生变化");
@@ -215,17 +235,152 @@ describe("enterprise form submissions", () => {
     for (const result of [of({}), of({ data: { save: true }, error: new Error("rollback") }),
       of({ data: { save: false } }), throwError(() => new Error("offline"))]) {
       apollo.result = result;
-      assert.equal(await action.run({}, {}, data => data.save === true), undefined);
+      assert.equal(await action.run(editDocument, {}, data => data.save === true), undefined);
       assert.equal(action.pending(), false);
     }
     apollo.result = of({ data: { enabled: false } });
-    assert.equal((await action.run({}, {}, data => data.enabled === false)).enabled, false);
+    assert.equal((await action.run(editDocument, {}, data => data.enabled === false)).enabled, false);
+  });
+
+  it("recognizes the create field under an alias and gives a verification path without list access", async () => {
+    const document = parse("mutation Save($request: CreateItemRequest!) { saved: createItem(request: $request) { id } }");
+    for (const language of ["zh-cn", "en-us"]) {
+      const { action, apollo, calls, messages, modal } = setup();
+      const labels = dict.geexI18nPacks[language].Geex;
+      action.I18N = { Geex: labels };
+      apollo.result = throwError(() => new Error("lost reply"));
+      const save = name => action.run(document, { request: { name } }, data => !!data.saved?.id);
+      assert.equal(await save("first"), undefined);
+      assert.equal(messages[0], labels.mutation.checkCreate);
+      assert.match(messages[0], language === "zh-cn" ? /权限/ : /permission|access/i);
+      assert.equal(calls[0].context.httpContext.get(createContext.CURRENT_CREATE_DRAFT)(), true);
+      const check = save("edited");
+      assert.equal(calls.length, 1);
+      assert.equal(modal.options.nzTitle, language === "zh-cn" ? "新增结果未确认" : "Creation is unconfirmed");
+      assert.match(modal.options.nzContent, language === "zh-cn" ? /权限/ : /permission|access/i);
+      await modal.close(true);
+      assert.equal(await check, undefined);
+      assert.equal(calls.length, 1);
+      apollo.result = of({ data: { saved: { id: "ok" } } });
+      assert.equal((await save("edited")).saved.id, "ok");
+      assert.equal(calls.length, 2);
+    }
+  });
+
+  it("keeps edits and numbered creation attempts on their existing retry path", async () => {
+    for (const [field, variables] of [
+      ["createItem: editItem", { request: { id: "old" } }],
+      ["createApprovalFlow", { request: { requestNo: "approval-1" } }],
+      ["createApprovalFlow", { request: { associatedEntityId: "entity", associatedEntityRevision: "" } }],
+      ["createPaymentRefund", { request: { refundRequestNo: "refund-1" } }],
+    ]) {
+      const { action, apollo, calls, messages } = setup();
+      const document = parse("mutation createItem($request: Input!) { " + field + "(request: $request) { id } }");
+      const send = () => action.run(document, variables, () => true);
+      apollo.result = throwError(() => new Error("lost reply"));
+      assert.equal(await send(), undefined);
+      assert.equal(messages.length, 0);
+      apollo.result = of({ data: { ok: true } });
+      assert.equal((await send()).ok, true);
+      assert.equal(calls.length, 2);
+      assert.equal(calls[1].variables, variables);
+    }
+  });
+
+  it("uses only the actual request when identifying numbered retries or writes to an existing order", async () => {
+    const { action, apollo, calls, messages } = setup();
+    const order = parse("mutation Refund($id: ID!, $request: Refund!) { createExampleEntityRefund(id: $id, request: $request) { id } }");
+    const item = parse("mutation Save($input: Input!) { createItem(request: $input) { id } }");
+    apollo.result = throwError(() => new Error("offline"));
+    await action.run(order, { id: "order", request: { orderRevision: "r1" } }, Boolean);
+    await action.run(item, { input: { requestNo: "saved-1" } }, Boolean);
+    assert.equal(messages.length, 0);
+    await action.run(item, { id: "extra", request: { requestNo: "unused" },
+      input: { requestNo: " ", nested: { requestNo: "unrelated" } } }, Boolean);
+    assert.equal(calls.length, 3);
+    assert.equal(messages[0], dict.geexI18nPacks["zh-cn"].Geex.mutation.checkCreate);
+  });
+
+  it("isolates late failures across route reuse, replacement forms and destruction", async () => {
+    for (const change of ["route", "form", "destroy"]) {
+      const { action, apollo, calls, lifetime, messages } = setup();
+      const page = routedEditor(action);
+      page.entityForm = {};
+      const response = new Subject();
+      apollo.result = response;
+      const save = () => action.run(createDocument, { request: {} }, data => !!data.create?.id);
+      const previous = save();
+      if (change === "route") page.beforeOnRouted();
+      else if (change === "form") page.entityForm = {};
+      else lifetime.destroyed = true;
+      response.error(new Error("offline"));
+      assert.equal(await previous, undefined);
+      assert.deepEqual(messages, []);
+      assert.equal(action.pending(), false);
+      apollo.result = of({ data: { create: { id: "new" } } });
+      if (change === "destroy") assert.equal(await save(), undefined);
+      else assert.equal((await save()).create.id, "new");
+      assert.equal(calls.length, change === "destroy" ? 1 : 2);
+    }
+  });
+
+  it("scopes an SDK receipt to one opening of a reused form and leaves other callbacks alone", async () => {
+    const { action, modal, messages } = setup();
+    const form = { valid: true };
+    let calls = 0;
+    const open = () => {
+      action.openForm({ form, submit: async () => !!await action.run(async context => {
+        context.forCreate();
+        return ++calls === 1 ? null : { id: "second" };
+      }, message => !!message.id) });
+      return modal.options.nzOnOk();
+    };
+    assert.equal(await open(), false);
+    assert.equal(messages.length, 1);
+    modal.afterClose.complete();
+    assert.equal(await open(), true);
+    assert.equal(calls, 2);
+    modal.afterClose.complete();
+    await action.run(async () => { throw new Error("offline"); }, Boolean);
+    assert.equal(messages.length, 1);
+    assert.equal(await action.run(async () => "payment", Boolean), "payment");
+  });
+
+  it("ignores a previous dialog's late creation and keeps the replacement locked during its own submit", async () => {
+    const { action, modal, apollo, messages, calls } = setup();
+    const document = parse("mutation Save { createItem { id } }");
+    const form = { valid: true };
+    const open = () => {
+      modal.element = { inert: false };
+      action.openForm({ form, submit: async () => !!await action.run(document, {}, data => !!data.createItem?.id) });
+      return { save: modal.options.nzOnOk, closed: modal.afterClose };
+    };
+    const previous = open();
+    const response = new Subject();
+    apollo.result = response;
+    const first = previous.save();
+    previous.closed.next();
+    previous.closed.complete();
+    const next = open();
+    const active = new Subject();
+    apollo.result = active;
+    const second = next.save();
+    assert.equal(calls.length, 2);
+    assert.equal(calls[0].context.httpContext.get(createContext.CURRENT_CREATE_DRAFT)(), false);
+    assert.equal(calls[1].context.httpContext.get(createContext.CURRENT_CREATE_DRAFT)(), true);
+    response.next({ data: { createItem: { id: "previous" } } });
+    assert.equal(await first, false);
+    assert.equal(action.pending(), true);
+    assert.deepEqual(messages, []);
+    active.next({ data: { createItem: { id: "active" } } });
+    assert.equal(await second, true);
+    assert.equal(action.pending(), false);
   });
 
   it("requires a separate explicit submission after checking a lost creation receipt", async () => {
     const { action, modal, apollo, messages, calls } = setup();
     const form = { name: "first" };
-    const save = () => action.run({}, { name: form.name }, data => !!data.create?.id, { createFor: () => form });
+    const save = () => action.run(createDocument, { request: { name: form.name } }, data => !!data.create?.id);
     const result = new Subject();
     apollo.result = result;
     const first = save();
@@ -233,7 +388,7 @@ describe("enterprise form submissions", () => {
     result.error(new Error("offline"));
     assert.equal(await first, undefined);
     assert.equal(messages[0], dict.geexI18nPacks["zh-cn"].Geex.mutation.checkCreate);
-    assert.equal(calls[0].context.httpContext.get(createContext.VERIFY_CREATE_RESULT), true);
+    assert.equal(calls[0].context.httpContext.get(createContext.CURRENT_CREATE_DRAFT)(), true);
 
     form.name = "edited";
     apollo.result = of({ data: { create: { id: "real" } } });
@@ -248,35 +403,47 @@ describe("enterprise form submissions", () => {
     }
     assert.equal((await save()).create.id, "real");
     assert.equal(calls.length, 2);
-    assert.equal(calls[1].variables.name, "edited");
+    assert.equal(calls[1].variables.request.name, "edited");
   });
 
   it("ties callback recovery to the actual draft, navigation and session", async () => {
-    const { action, modal, shared, navigate, lifetime } = setup();
-    const original = {};
-    let current = original, calls = 0;
+    const { action, shared, navigate } = setup();
+    const page = routedEditor(action);
+    page.entityForm = {};
+    let calls = 0;
     const save = () => action.run(async context => {
       calls++;
-      assert.equal(context.httpContext.get(createContext.VERIFY_CREATE_RESULT), true);
+      assert.equal(context.forCreate().httpContext.get(createContext.CURRENT_CREATE_DRAFT)(), true);
       return calls === 1 ? null : { id: "new" };
-    }, message => !!message.id, { createFor: () => current });
+    }, message => !!message.id);
     assert.equal(await save(), undefined);
-    for (const invalidate of [navigate, () => shared.reset(), () => { current = {}; }]) {
+    for (const invalidate of [navigate, () => shared.reset()]) {
       const review = save();
       assert.equal(calls, 1);
       invalidate();
-      if (current !== original) await modal.close(true);
       assert.equal(await review, undefined);
-      current = original;
     }
-    current = {};
-    assert.equal((await save()).id, "new");
-    current = original;
+    page.entityForm = page.entityForm;
     const review = save();
+    assert.equal(calls, 1);
+    page.entityForm = {};
+    assert.equal(await review, undefined);
+    assert.equal(action.pending(), false);
+    assert.equal((await save()).id, "new");
     assert.equal(calls, 2);
+  });
+
+  it("cancels a verification when its owner is destroyed", async () => {
+    const { action, apollo, lifetime, calls } = setup();
+    apollo.result = throwError(() => new Error("offline"));
+    const save = () => action.run(createDocument, { request: {} }, Boolean);
+    await save();
+    const review = save();
+    lifetime.destroyed = true;
     lifetime.dispose();
     assert.equal(await review, undefined);
     assert.equal(action.pending(), false);
+    assert.equal(calls.length, 1);
   });
 
   it("distinguishes explicit creation rejections from missing, mixed and partial results", async () => {
@@ -289,10 +456,9 @@ describe("enterprise form submissions", () => {
       server(404, { errors: [issue("NotFound")] }), { errors: [issue("Conflict")] },
       { status: 409 }, { status: 401 }, { status: 403 }]) {
       const { action, messages } = setup();
-      const form = {}, options = { createFor: () => form };
-      assert.equal(await action.run(async () => { throw failure; }, Boolean, options), undefined);
+      assert.equal(await action.run(async context => { context.forCreate(); throw failure; }, Boolean), undefined);
       assert.equal(messages.length, 0);
-      assert.equal(await action.run(async () => "ok", Boolean, options), "ok");
+      assert.equal(await action.run(async context => { context.forCreate(); return "ok"; }, Boolean), "ok");
     }
     for (const result of [of({}), of({ data: { create: {} } }),
       of({ error: { errors }, data: { create: { id: "partial" } } }),
@@ -300,8 +466,7 @@ describe("enterprise form submissions", () => {
       throwError(() => server(500, { errors })), throwError(() => server(404, {})),
       throwError(() => ({ errors: [issue("Conflict"), issue("OTHER")] }))]) {
       const { action, apollo, modal, calls } = setup();
-      const draft = {};
-      const save = () => action.run({}, {}, data => !!data.create?.id, { createFor: () => draft });
+      const save = () => action.run(createDocument, { request: {} }, data => !!data.create?.id);
       apollo.result = result;
       assert.equal(await save(), undefined);
       assert.equal(action.conflicted, false);
@@ -473,7 +638,7 @@ describe("enterprise form submissions", () => {
   it("ignores duplicate clicks while a request is pending", async () => {
     const { action, apollo, calls } = setup();
     apollo.result = new Subject();
-    const submit = () => action.run({}, {}, data => data.saved);
+    const submit = () => action.run(editDocument, {}, data => data.saved);
     const first = submit();
     assert.equal(action.pending(), true);
     assert.equal(await submit(), undefined);
@@ -486,7 +651,7 @@ describe("enterprise form submissions", () => {
 
   it("presents the complete record name as text in the batch confirmation", async () => {
     const { action, modal, calls } = setup();
-    const pending = action.confirmBatch([{ id: "one" }], {}, () => true, "删除 <QA>&$&B?");
+    const pending = action.confirmBatch([{ id: "one" }], deleteDocument, () => true, "删除 <QA>&$&B?");
     assert.equal(modal.options.nzTitle, "删除 &lt;QA&gt;&amp;$&amp;B?");
     await modal.close(false);
     assert.equal(await pending, false);
@@ -496,7 +661,7 @@ describe("enterprise form submissions", () => {
   it("disables cancellation once a confirmation starts its write", async () => {
     const { action, modal, apollo } = setup();
     apollo.result = new Subject();
-    const result = action.confirmBatch([{ id: "one" }], {}, data => data.deleted === 1, "Delete?");
+    const result = action.confirmBatch([{ id: "one" }], deleteDocument, data => data.deleted === 1, "Delete?");
     const ok = modal.close(true);
     assert.equal(modal.options.nzOnCancel?.(), false);
     assert.equal(modal.options.nzCancelDisabled, true);
@@ -510,7 +675,7 @@ describe("enterprise form submissions", () => {
       const { action, modal, apollo, calls } = setup();
       apollo.result = new Subject();
       let settled = false;
-      const result = action.confirmBatch([{ id: "one" }], {}, data => data.deleted === 1, "Delete?")
+      const result = action.confirmBatch([{ id: "one" }], deleteDocument, data => data.deleted === 1, "Delete?")
         .finally(() => { settled = true; });
       const ok = modal.options.nzOnOk();
       modal.afterClose.next(undefined);
@@ -531,7 +696,7 @@ describe("enterprise form submissions", () => {
     const { action, apollo, modal, calls } = setup();
     apollo.result = of({ data: { deleted: true } });
     const pending = action.confirmBatch([{ id: "one", approveStatus: "Submitted" }, { id: "one" }],
-      {}, (data, count) => data.deleted && count === 1, "Remove?");
+      deleteDocument, (data, count) => data.deleted && count === 1, "Remove?");
     assert.equal(modal.options?.nzTitle, "Remove?");
     await modal.close(true);
     assert.equal(await pending, true);
@@ -540,7 +705,7 @@ describe("enterprise form submissions", () => {
 
   it("uses one document for single and batch, rejects invalid selection, cancellation and short counts", async () => {
     const { action, apollo, modal, calls } = setup();
-    const document = { kind: "Document" };
+    const document = deleteDocument;
     const submit = rows => action.confirmBatch(rows, document, (data, count) => data.deleted === count, "Delete?");
     for (const selection of [[], [{}], [{ id: "one" }, { id: "  " }]]) {
       assert.equal(await submit(selection), false);

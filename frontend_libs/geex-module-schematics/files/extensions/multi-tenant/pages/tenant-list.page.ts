@@ -99,14 +99,15 @@ export class TenantListComponent extends RoutedListComponent<TenantListParams, T
       { defaultValue: false },
     );
     if (!changed) return;
-    this.msgSrv.success(this.I18N.Common.message.operationSuccess);
+    if (changed === "removed") this.msgSrv.warning(this.I18N.MultiTenant.targetRemoved);
+    else this.msgSrv.success(this.I18N.Common.message.operationSuccess);
     await this.refresh();
   }
 
   async edit(tenant: TenantRow) {
     const changed = await firstValueFrom(this.modal.create(TenantEditComponent, { tenant }, TenantEditComponent.formOptions), { defaultValue: false });
-    if (changed) {
-      await this.refresh();
-    }
+    if (!changed) return;
+    if (changed === "removed") this.msgSrv.warning(this.I18N.MultiTenant.targetRemoved);
+    await this.refresh();
   }
 }

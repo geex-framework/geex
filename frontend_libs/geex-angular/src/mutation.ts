@@ -4,15 +4,17 @@ import type { AbstractControl } from "@angular/forms";
 import { NavigationStart, Router } from "@angular/router";
 import { ServerError, type OperationVariables, type TypedDocumentNode } from "@apollo/client";
 import { Apollo } from "apollo-angular";
+import { getOperationAST, type DocumentNode } from "graphql";
 import { escape } from "lodash-es";
 import { NzMessageService } from "ng-zorro-antd/message";
-import { type ModalOptions, NzModalService } from "ng-zorro-antd/modal";
+import { type ModalOptions, NzModalService, NzModalState } from "ng-zorro-antd/modal";
 import { firstValueFrom } from "rxjs";
 
 import { confirmDiscard, formOptions, registerModalForm, submitModalForm } from "./delon/base/form-modal";
 import { ChangeReviewComponent, type GeexFieldChange } from "./change-review.component";
 import { GEEX_I18N } from "./delon/tokens";
-import { createResultContext } from "./http/create-result";
+import { MutationRequest } from "./http/create-result";
+import { bindMutationDraft } from "./mutation-draft";
 
 export { changedFields } from "./extensions/form-changes";
 
@@ -22,16 +24,32 @@ export interface GeexConflict {
   message?: string;
 }
 
-/** A new draft has a new identity, even when the business fields are identical. */
-type Creation = { createFor(): object | undefined };
-type CreateCallback<T> = [
-  execute: (context: Record<string, unknown>) => Promise<T>,
+/** Forward this to the SDK. Only the method issuing an ordinary create marks the HTTP request. */
+export type GeexMutationContext = Pick<MutationRequest, "forCreate">;
+type Callback<T> = [
+  execute: (context: GeexMutationContext) => Promise<T>,
   confirmed: (value: NonNullable<T>) => boolean,
-  creation: Creation,
 ];
 
-function isCreateCallback<T>(args: CreateCallback<T> | [object, ...unknown[]]): args is CreateCallback<T> {
-  return typeof args[0] === "function";
+interface Draft {
+  unverified?: boolean;
+  open?(): boolean;
+  cancelReview?(): void;
+}
+
+// Match the actual root field, independent of the operation name, alias or variable name.
+function ordinaryCreate(document: DocumentNode, variables: OperationVariables): boolean {
+  const operation = getOperationAST(document);
+  if (operation?.operation !== "mutation" || operation.selectionSet.selections.length !== 1) return false;
+  const [field] = operation.selectionSet.selections;
+  if (field?.kind !== "Field" || !/^create(?:[A-Z_]|$)/.test(field.name.value)) return false;
+  // A write on an existing aggregate and a numbered request have their own reconciliation.
+  if (field.arguments?.some(arg => arg.name.value === "id")) return false;
+  const request = field.arguments?.find(arg => arg.name.value === "request")?.value;
+  if (request?.kind !== "Variable") return true;
+  const input = variables[request.name.value] as Record<string, unknown> | undefined;
+  const numbered = [input?.requestNo, input?.refundRequestNo].some(value => typeof value === "string" && value.trim());
+  return !numbered && !(input?.associatedEntityId && typeof input.associatedEntityRevision === "string");
 }
 
 function hasPartialData(data: unknown): boolean {
@@ -103,7 +121,24 @@ export class GeexMutation {
   private readonly busy = signal(false);
   readonly pending = this.busy.asReadonly();
   private rejection?: ReturnType<typeof rejectionDetails>;
-  private readonly unverified = new WeakSet<object>();
+  private readonly lifetime = inject(DestroyRef);
+  private draft: Draft = {};
+
+  constructor() {
+    bindMutationDraft(this, () => this.startDraft());
+  }
+
+  private startDraft(draft: Draft = {}): Draft {
+    this.draft.cancelReview?.();
+    this.draft = draft;
+    this.rejection = undefined;
+    this.busy.set(false);
+    return draft;
+  }
+
+  private current(draft: Draft): boolean {
+    return this.draft === draft && !this.lifetime.destroyed && (draft.open?.() ?? true);
+  }
 
   get unregisteredRequestNo(): string | undefined {
     return this.rejection?.unregisteredRequestNo;
@@ -127,69 +162,63 @@ export class GeexMutation {
     mutation: TypedDocumentNode<TData, TVariables>,
     variables: NoInfer<TVariables>,
     confirmed: (data: NonNullable<Apollo.MutateResult<TData>["data"]>) => boolean,
-    creation?: Creation,
   ): Promise<NonNullable<Apollo.MutateResult<TData>["data"]> | undefined>;
-  run<T>(execute: () => Promise<T>, confirmed: (value: NonNullable<T>) => boolean): Promise<NonNullable<T> | undefined>;
-  run<T>(...args: CreateCallback<T>): Promise<NonNullable<T> | undefined>;
+  run<T>(...args: Callback<T>): Promise<NonNullable<T> | undefined>;
   async run<T, V extends OperationVariables>(
-    ...args: [() => Promise<T>, (value: NonNullable<T>) => boolean]
-      | CreateCallback<T>
-      | [TypedDocumentNode<T, V>, V, (data: NonNullable<Apollo.MutateResult<T>["data"]>) => boolean, Creation?]
+    ...args: Callback<T> | [TypedDocumentNode<T, V>, V, (data: NonNullable<Apollo.MutateResult<T>["data"]>) => boolean]
   ) {
-    if (this.busy()) return;
+    const draft = this.draft;
+    if (this.busy() || !this.current(draft)) return;
     this.busy.set(true);
     this.rejection = undefined;
     try {
+      if (draft.unverified) {
+        await this.verifyCreation(draft);
+        return;
+      }
       if (args.length === 2) {
         const [execute, confirmed] = args;
-        return await this.execute(execute, confirmed);
+        return await this.execute(draft, execute, confirmed);
       }
-      if (isCreateCallback<T>(args)) {
-        const [execute, confirmed, creation] = args;
-        return await this.execute(() => execute(createResultContext()), confirmed, creation);
-      }
-      const [mutation, variables, confirmed, creation] = args;
-      return await this.execute(async () => {
+      const [mutation, variables, confirmed] = args;
+      const creating = ordinaryCreate(mutation, variables);
+      return await this.execute(draft, async context => {
         const result = await firstValueFrom(this.apollo.mutate<T, V>({
-          mutation, variables, errorPolicy: "none", ...(creation && { context: createResultContext() }),
+          mutation, variables, errorPolicy: "none", ...(creating && { context: context.forCreate() }),
         }));
         if (result.error) {
-          if (creation && hasPartialData(result.data)) return;
+          if (creating && hasPartialData(result.data)) return;
           throw result.error;
         }
         return result.data;
-      }, confirmed, creation);
+      }, confirmed);
     } finally {
-      this.busy.set(false);
+      if (this.draft === draft) this.busy.set(false);
     }
   }
 
-  private async execute<T>(request: () => Promise<T | undefined>, confirmed: (value: NonNullable<T>) => boolean, creation?: Creation) {
-    const draft = creation?.createFor();
-    if (creation && !draft) return;
-    if (draft && creation && this.unverified.has(draft)) {
-      await this.verifyCreation(draft, creation);
-      return;
-    }
-
+  private async execute<T>(draft: Draft, request: (context: GeexMutationContext) => Promise<T | undefined>, confirmed: (value: NonNullable<T>) => boolean) {
+    const context = new MutationRequest(() => this.current(draft));
     let value: T | undefined;
     try {
-      value = await request();
+      value = await request(context);
     } catch (error) {
-      this.rejection = rejectionDetails(error, !!creation);
+      if (!this.current(draft)) return;
+      this.rejection = rejectionDetails(error, context.creating);
       if (!this.rejection.unconfirmed) return;
     }
+    if (!this.current(draft)) return;
     if (value != null && confirmed(value)) return value;
-    if (draft) {
-      this.unverified.add(draft);
-      if (creation?.createFor() === draft) this.message.warning(this.I18N.Geex.mutation.checkCreate);
+    if (context.creating) {
+      draft.unverified = true;
+      this.message.warning(this.I18N.Geex.mutation.checkCreate);
     } else {
       this.message.error(this.I18N.Geex.mutation.unconfirmed);
     }
     return;
   }
 
-  private async verifyCreation(draft: object, creation: Creation): Promise<void> {
+  private async verifyCreation(draft: Draft): Promise<void> {
     let close = () => {};
     const finish = this.injector.get(GeexDataChanges).beginReview(() => close());
     if (!finish) return;
@@ -197,16 +226,20 @@ export class GeexMutation {
     try {
       const labels = this.I18N.Geex.mutation;
       const dialog = this.modal.confirm({
-        nzTitle: labels.checkCreate, nzContent: labels.verifyCreate,
+        nzTitle: labels.verifyCreateTitle, nzContent: labels.verifyCreate,
         nzCancelText: this.I18N.Geex.cancel, nzOkText: labels.notCreated,
         nzAutofocus: "cancel", nzOnOk: () => true,
       });
-      close = () => { current = false; dialog.close(); };
+      draft.cancelReview = close = () => {
+        if (!current) return;
+        current = false;
+        dialog.close();
+      };
       // Switching to a cached tab can detach the editor without destroying it.
       const stop = this.injector.get(Router, null)?.events.subscribe(event => {
         if (event instanceof NavigationStart) close();
       });
-      const remove = this.injector.get(DestroyRef).onDestroy(close);
+      const remove = this.lifetime.onDestroy(close);
       try {
         accepted = (await firstValueFrom(dialog.afterClose, { defaultValue: undefined })) === true;
       } finally {
@@ -214,7 +247,8 @@ export class GeexMutation {
         remove();
       }
     } finally {
-      if (finish() && current && accepted && creation.createFor() === draft) this.unverified.delete(draft);
+      draft.cancelReview = undefined;
+      if (finish() && current && accepted && this.current(draft)) draft.unverified = false;
     }
   }
 
@@ -276,6 +310,7 @@ export class GeexMutation {
     afterSuccess?: () => void | Promise<unknown>;
   }) {
     let saved = false, checking = false;
+    const draft = this.startDraft({ open: () => dialog.getState() === NzModalState.OPEN });
     const dialog = this.modal.create({
       nzWidth: formOptions.size,
       ...formOptions.modalOptions,
@@ -284,21 +319,25 @@ export class GeexMutation {
       ...options,
       nzOnCancel: (): Promise<false | undefined> => cancel(),
       nzOnOk: async (): Promise<boolean> => {
-        if (checking || dialog.getElement().inert || this.pending()) return false;
+        if (!this.current(draft) || checking || dialog.getElement().inert || this.pending()) return false;
         try {
           const refreshing = review?.required() ? review : undefined;
           if (!refreshing && form && !form.valid) {
             form.markAllAsTouched();
             return false;
           }
-          saved = await submitModalForm(dialog, refreshing ? () => refreshing.refresh() : submit);
+          const submitted = await submitModalForm(dialog, refreshing ? () => refreshing.refresh() : submit);
+          saved = submitted && this.current(draft);
           return saved;
         } finally {
           // Notify the zoneless footer when the form stays open for another attempt.
-          dialog.updateConfig({ nzOkLoading: false });
+          if (this.current(draft)) dialog.updateConfig({ nzOkLoading: false });
         }
       },
     });
+    dialog.afterClose.subscribe({ complete: () => {
+      if (this.draft === draft) this.startDraft();
+    } });
     const cancel = registerModalForm(dialog, {
       saving: this.pending,
       dirty: () => !!form?.dirty,

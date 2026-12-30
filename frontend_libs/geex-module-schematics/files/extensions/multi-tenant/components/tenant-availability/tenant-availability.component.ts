@@ -4,6 +4,7 @@ import { NzDescriptionsModule } from "ng-zorro-antd/descriptions";
 import { firstValueFrom } from "rxjs";
 import { GEEX_I18N, GeexMutation, ModalComponentBase } from "@geexcode/geex-angular";
 import { SharedModule } from "@/shared/shared.module";
+import { TenantTargetCheck } from "../tenant-target";
 import { setTenantAvailability, tenantImpact, type tenantImpactResult } from "../../graphql/operations.gql";
 
 @Component({
@@ -15,12 +16,13 @@ import { setTenantAvailability, tenantImpact, type tenantImpactResult } from "..
 export class TenantAvailabilityComponent extends ModalComponentBase implements OnInit {
   readonly I18N = inject(GEEX_I18N);
   readonly mutation = new GeexMutation();
+  readonly target = new TenantTargetCheck();
   private readonly apollo = inject(Apollo);
   readonly impact = signal<tenantImpactResult["tenantImpact"] | undefined>(undefined);
   readonly fetching = signal(false);
   @ViewChild("impactTitle", { static: true }) private impactTitle!: TemplateRef<object>;
   private stale = false;
-  tenant!: { code: string; name: string };
+  tenant!: { id: string; code: string; name: string };
   isEnabled!: boolean;
 
   private get action(): string {
@@ -40,8 +42,8 @@ export class TenantAvailabilityComponent extends ModalComponentBase implements O
       titleTemplate: this.impactTitle,
       saveText: this.action,
       dirty: () => false,
-      disabled: () => !this.impact() || this.fetching() || this.impact()?.isEnabled === this.isEnabled,
-      saving: () => this.mutation.pending(),
+      disabled: () => this.target.blocked || !this.impact() || this.fetching() || this.impact()?.isEnabled === this.isEnabled,
+      saving: () => this.mutation.pending() || this.target.checking,
       save: () => this.submit(),
     });
     this.watchChanges(["Tenant", "User", "Org", "Role"], () => this.fetching() || this.mutation.pending(),
@@ -50,7 +52,7 @@ export class TenantAvailabilityComponent extends ModalComponentBase implements O
   }
 
   async loadImpact(current?: () => boolean): Promise<void> {
-    if (this.fetching()) return;
+    if (this.target.blocked || this.fetching()) return;
     this.fetching.set(true);
     try {
       const result = await firstValueFrom(this.apollo.query({
@@ -72,7 +74,8 @@ export class TenantAvailabilityComponent extends ModalComponentBase implements O
     }
   }
 
-  private async submit(): Promise<void> {
+  async submit(): Promise<void> {
+    if (this.target.blocked) return this.target.verify(this.apollo, this.tenant, this.nzModalRef);
     const impact = this.impact();
     if (!impact || this.mutation.pending() || this.fetching() || impact.isEnabled === this.isEnabled) return;
     if (this.stale) return this.loadImpact();
@@ -82,6 +85,7 @@ export class TenantAvailabilityComponent extends ModalComponentBase implements O
       data => data.setTenantAvailability === this.isEnabled,
     );
     if (result) this.success();
+    else if (this.mutation.notFound) await this.target.verify(this.apollo, this.tenant, this.nzModalRef);
     else if (this.mutation.conflicted) {
       this.stale = true;
       await this.loadImpact();

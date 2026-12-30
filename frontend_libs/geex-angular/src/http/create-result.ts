@@ -1,8 +1,22 @@
 import { HttpContext, HttpContextToken } from "@angular/common/http";
 
-// Only the creation workflow can tell the operator how to verify an absent receipt.
-export const VERIFY_CREATE_RESULT = new HttpContextToken<boolean>(() => false);
+// Interceptors run before the mutation can discard a late reply.
+export const CURRENT_CREATE_DRAFT = new HttpContextToken<(() => boolean) | undefined>(() => undefined);
 
-export function createResultContext() {
-  return { httpContext: new HttpContext().set(VERIFY_CREATE_RESULT, true) };
+export class MutationRequest {
+  private readonly current: () => boolean;
+  private httpContext?: HttpContext;
+
+  constructor(current: () => boolean) {
+    this.current = current;
+  }
+
+  get creating(): boolean {
+    return this.httpContext !== undefined;
+  }
+
+  forCreate(): { httpContext: HttpContext } {
+    this.httpContext ??= new HttpContext().set(CURRENT_CREATE_DRAFT, this.current);
+    return { httpContext: this.httpContext };
+  }
 }

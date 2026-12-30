@@ -58,7 +58,7 @@ export function attachBlob(
       return from(findExisting(checksum)).pipe(
         switchMap(existing => existing ? of(existing) : from(storage.create({
           request: { file, md5: checksum, storageType },
-        }, { useMultipart: true })).pipe(
+        })).pipe(
           map(data => {
             const created = data?.createBlobObject;
             if (!created?.id) throw new Error("Blob upload returned no result.");

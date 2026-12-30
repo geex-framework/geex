@@ -5,12 +5,13 @@ import vm from "node:vm";
 import ts from "typescript";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { firstValueFrom, throwError } from "rxjs";
 
 import { withTenantQuery } from "./tenant-query.ts";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 
-function loadInterceptor(HttpErrorResponse = class {}, geex) {
+function loadInterceptor(HttpErrorResponse = class {}, geex, bindings = {}) {
   const source = fs.readFileSync(path.join(__dirname, "geex-http.interceptor.ts"), "utf8");
   const { outputText } = ts.transpileModule(source, {
     compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS, experimentalDecorators: true },
@@ -18,7 +19,7 @@ function loadInterceptor(HttpErrorResponse = class {}, geex) {
   const exports = {};
   vm.runInNewContext(outputText, { exports, URL, URLSearchParams, require: () => ({
     geex, withTenantQuery, HttpErrorResponse, HttpContext: class {}, Injectable: () => () => {},
-    mergeMap() {}, catchError() {}, finalize() {},
+    mergeMap() {}, catchError() {}, finalize() {}, ...bindings,
   }) });
   return exports;
 }
@@ -126,6 +127,40 @@ describe("GeexHttpInterceptor", () => {
     report(409, true, "Conflict");
     report(502, true);
     assert.deepEqual(messages, [[0, "Retry"], [400, "Rejected"], [409, "Rejected"], [502, "Bad gateway"]]);
+  });
+
+  it("skips stale draft notifications without swallowing HTTP errors or session expiry", async () => {
+    await import("@angular/compiler");
+    const { HttpContext, HttpContextToken, HttpErrorResponse } = await import("@angular/common/http");
+    const { MutationRequest, CURRENT_CREATE_DRAFT } = await import("./create-result.ts");
+    const { GeexHttpInterceptor } = loadInterceptor(HttpErrorResponse, undefined, {
+      HttpContext, CURRENT_CREATE_DRAFT, SILENT_REQUEST: new HttpContextToken(() => false), throwError,
+    });
+    let active = true, expired = 0;
+    const messages = [];
+    const handler = Object.assign(Object.create(GeexHttpInterceptor.prototype), {
+      appInit: { done: true }, statusMessages: {}, onUnauthorized: () => expired++,
+      I18N: { Geex: { http: { error: "HTTP {status}" } } },
+      injector: { get: () => ({ error: (_, text) => messages.push(text) }) },
+    });
+    const context = new MutationRequest(() => active).forCreate();
+    const report = async status => {
+      const error = new HttpErrorResponse({ status, error: { errors: [{ message: "conflict" }] } });
+      const result = handler.handleData(error, { context: context.httpContext });
+      await assert.rejects(firstValueFrom(result), actual => actual === error);
+    };
+    const graphql = () => handler.handleGraphQLErrors({
+      operation: { getContext: () => context }, graphQLErrors: [{ message: "validation" }],
+    });
+    await report(409);
+    graphql();
+    assert.deepEqual(messages, ["conflict", "validation"]);
+    active = false;
+    await report(409);
+    graphql();
+    await report(401);
+    assert.equal(expired, 1);
+    assert.deepEqual(messages, ["conflict", "validation"]);
   });
 
   it("lets the startup error page report failed requests and keeps ordinary notifications", async () => {

@@ -1,6 +1,6 @@
 import { GEEX_I18N } from "../delon/tokens";
 import { withTenantQuery } from "./tenant-query";
-import { VERIFY_CREATE_RESULT } from "./create-result";
+import { CURRENT_CREATE_DRAFT } from "./create-result";
 import {
   HttpContext,
   HttpErrorResponse,
@@ -168,7 +168,8 @@ export class GeexHttpInterceptor implements HttpInterceptor {
 
   protected handleData(ev: HttpResponseBase, _req: HttpRequest<any>, _next: HttpHandler): Observable<any> {
     const silent = this.isSilentRequest(_req);
-    this.checkStatus(ev, silent, ev instanceof HttpErrorResponse && _req.context.get(VERIFY_CREATE_RESULT));
+    const current = ev instanceof HttpErrorResponse ? _req.context.get(CURRENT_CREATE_DRAFT) : undefined;
+    if (!current || current()) this.checkStatus(ev, silent, !!current);
     this.handleHttpStatus(ev, silent);
     if (ev instanceof HttpErrorResponse) {
       return throwError(() => ev) as unknown as Observable<any>;
@@ -228,7 +229,8 @@ export class GeexHttpInterceptor implements HttpInterceptor {
       return;
     }
     const httpContext = context.httpContext;
-    if (httpContext instanceof HttpContext && httpContext.get(SILENT_REQUEST) === true) {
+    if (httpContext instanceof HttpContext &&
+        (httpContext.get(SILENT_REQUEST) || httpContext.get(CURRENT_CREATE_DRAFT)?.() === false)) {
       return;
     }
 

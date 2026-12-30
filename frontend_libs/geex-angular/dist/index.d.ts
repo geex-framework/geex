@@ -1,6 +1,6 @@
 import * as _angular_core from '@angular/core';
 import { WritableSignal, Signal, Injector, Provider, InjectionToken, EnvironmentProviders, DestroyRef, ChangeDetectorRef, TemplateRef, DoCheck, OnInit, OnDestroy, Type, ExtendedSignal, CreateSignalOptions } from '@angular/core';
-import { HttpContextToken, HttpInterceptor, HttpRequest, HttpResponseBase, HttpHandler, HttpHeaders, HttpEvent } from '@angular/common/http';
+import { HttpContextToken, HttpContext, HttpInterceptor, HttpRequest, HttpResponseBase, HttpHandler, HttpHeaders, HttpEvent } from '@angular/common/http';
 import { InMemoryCache, TypePolicies, ApolloLink, ApolloClient, OperationVariables, TypedDocumentNode } from '@apollo/client';
 import { ApolloBase, Apollo, TypedDocumentNode as TypedDocumentNode$1 } from 'apollo-angular';
 import { HttpLink } from 'apollo-angular/http';
@@ -163,6 +163,16 @@ interface GeexFieldChange {
     changed: boolean;
 }
 
+declare class MutationRequest {
+    private readonly current;
+    private httpContext?;
+    constructor(current: () => boolean);
+    get creating(): boolean;
+    forCreate(): {
+        httpContext: HttpContext;
+    };
+}
+
 /** Loose entity / DTO shape used by page bases (host `Hint<T>`-compatible). */
 type GeexHint<T> = T & Record<string, any>;
 interface GeexTypedFormGroup<TValue> extends TypedFormGroup<TValue> {
@@ -179,14 +189,11 @@ interface GeexConflict {
     field?: string;
     message?: string;
 }
-/** A new draft has a new identity, even when the business fields are identical. */
-type Creation = {
-    createFor(): object | undefined;
-};
-type CreateCallback<T> = [
-    execute: (context: Record<string, unknown>) => Promise<T>,
-    confirmed: (value: NonNullable<T>) => boolean,
-    creation: Creation
+/** Forward this to the SDK. Only the method issuing an ordinary create marks the HTTP request. */
+type GeexMutationContext = Pick<MutationRequest, "forCreate">;
+type Callback<T> = [
+    execute: (context: GeexMutationContext) => Promise<T>,
+    confirmed: (value: NonNullable<T>) => boolean
 ];
 declare function isGeexConflict(error: unknown): boolean;
 /** One instance per form or independent action. The caller defines what confirms the business operation. */
@@ -197,16 +204,19 @@ declare class GeexMutation {
     private readonly busy;
     readonly pending: _angular_core.Signal<boolean>;
     private rejection?;
-    private readonly unverified;
+    private readonly lifetime;
+    private draft;
+    constructor();
+    private startDraft;
+    private current;
     get unregisteredRequestNo(): string | undefined;
     get conflict(): Readonly<GeexConflict> | undefined;
     /** Only a rejected write can be refreshed safely. A timeout leaves the outcome unknown. */
     get conflicted(): boolean;
     /** A business object was missing. Only the caller can identify which object by rereading it. */
     get notFound(): boolean;
-    run<TData, TVariables extends OperationVariables>(mutation: TypedDocumentNode<TData, TVariables>, variables: NoInfer<TVariables>, confirmed: (data: NonNullable<Apollo.MutateResult<TData>["data"]>) => boolean, creation?: Creation): Promise<NonNullable<Apollo.MutateResult<TData>["data"]> | undefined>;
-    run<T>(execute: () => Promise<T>, confirmed: (value: NonNullable<T>) => boolean): Promise<NonNullable<T> | undefined>;
-    run<T>(...args: CreateCallback<T>): Promise<NonNullable<T> | undefined>;
+    run<TData, TVariables extends OperationVariables>(mutation: TypedDocumentNode<TData, TVariables>, variables: NoInfer<TVariables>, confirmed: (data: NonNullable<Apollo.MutateResult<TData>["data"]>) => boolean): Promise<NonNullable<Apollo.MutateResult<TData>["data"]> | undefined>;
+    run<T>(...args: Callback<T>): Promise<NonNullable<T> | undefined>;
     private execute;
     private verifyCreation;
     private confirming;
@@ -455,6 +465,7 @@ declare const geexI18nPacks: {
             mutation: {
                 unconfirmed: string;
                 checkCreate: string;
+                verifyCreateTitle: string;
                 verifyCreate: string;
                 notCreated: string;
                 conflictTitle: string;
@@ -566,6 +577,7 @@ declare const geexI18nPacks: {
             mutation: {
                 unconfirmed: string;
                 checkCreate: string;
+                verifyCreateTitle: string;
                 verifyCreate: string;
                 notCreated: string;
                 conflictTitle: string;
@@ -1605,6 +1617,7 @@ declare class EditLoadErrorComponent {
         mutation: {
             unconfirmed: string;
             checkCreate: string;
+            verifyCreateTitle: string;
             verifyCreate: string;
             notCreated: string;
             conflictTitle: string;
@@ -1710,99 +1723,72 @@ declare class GeexFilterBarComponent {
     static ɵcmp: _angular_core.ɵɵComponentDeclaration<GeexFilterBarComponent, "geex-filter-bar", never, { "summary": { "alias": "summary"; "required": false; "isSignal": true; }; }, { "resetFilters": "resetFilters"; }, ["extended"], ["*", "[filterActions]"], true, never>;
 }
 
+type Predicate<T> = (value: T, index: number, array: readonly T[]) => boolean;
+type Projection<T> = (value: T, index: number, array: readonly T[]) => number;
+type Comparer<T> = (left: T, right: T) => number;
+type NonCallable<D> = D extends (...args: never[]) => unknown ? never : D;
+interface OrDefault<T> {
+    (predicate?: Predicate<T>): T | undefined;
+    <D>(defaultValue: NonCallable<D>): T | D;
+    <D>(predicate: Predicate<T> | undefined, defaultValue: D): T | D;
+}
+interface ArrayQueries<T> {
+    any(predicate?: Predicate<T>): boolean;
+    average(transform?: Projection<T>): number;
+    first(predicate?: Predicate<T>): T;
+    firstOrDefault: OrDefault<T>;
+    last(predicate?: Predicate<T>): T;
+    lastOrDefault: OrDefault<T>;
+    single(predicate?: Predicate<T>): T;
+    singleOrDefault: OrDefault<T>;
+    orderBy<K>(keySelector: (value: T) => K, comparer?: Comparer<T>): T[];
+    orderByDescending<K>(keySelector: (value: T) => K, comparer?: Comparer<T>): T[];
+    thenBy<K>(keySelector: (value: T) => K): T[];
+    thenByDescending<K>(keySelector: (value: T) => K): T[];
+}
 declare global {
-    interface ReadonlyArray<T> {
-        any(): boolean;
-        any(predicate: (value?: T | undefined, index?: number | undefined, list?: T[] | undefined) => boolean): boolean;
-        any(predicate?: any): any;
-        first(): T;
-        first(predicate: (value?: T | undefined, index?: number | undefined, list?: T[] | undefined) => boolean): T;
-        first(predicate?: any): any;
-        firstOrDefault(defaultValue?: Partial<T>): T;
-        firstOrDefault(predicate: (value?: T | undefined, index?: number | undefined, list?: T[] | undefined) => boolean, defaultValue?: Partial<T>): T;
-        firstOrDefault(predicate?: any, defaultValue?: Partial<T>): any;
+    interface ReadonlyArray<T> extends ArrayQueries<T> {
     }
-    interface Array<T> {
+    interface Array<T> extends ArrayQueries<T> {
         add(element: T): void;
         addRange(elements: T[]): void;
-        aggregate<U>(accumulator: (accum: U, value?: T | undefined, index?: number | undefined, list?: T[] | undefined) => any, initialValue?: U | undefined): any;
-        all(predicate: (value?: T | undefined, index?: number | undefined, list?: T[] | undefined) => boolean): boolean;
-        any(): boolean;
+        aggregate<U>(accumulator: (accum: U, value?: T, index?: number, list?: T[]) => any, initialValue?: U): any;
+        all(predicate: Predicate<T>): boolean;
         clear(): void;
-        any(predicate: (value?: T | undefined, index?: number | undefined, list?: T[] | undefined) => boolean): boolean;
-        any(predicate?: any): any;
-        average(): number;
-        average(transform: (value?: T | undefined, index?: number | undefined, list?: T[] | undefined) => any): number;
-        average(transform?: any): any;
         contains(element: T): boolean;
-        count(): number;
-        count(predicate: (value?: T | undefined, index?: number | undefined, list?: T[] | undefined) => boolean): number;
-        count(predicate?: any): any;
-        defaultIfEmpty(defaultValue?: T | undefined): T[];
+        count(predicate?: Predicate<T>): number;
+        defaultIfEmpty(defaultValue?: T): T[];
         distinct(): T[];
         distinctBy(keySelector: (key: T) => string | number): T[];
         elementAt(index: number): T;
         toArray(): T[];
         elementAtOrDefault(index: number): T | undefined;
         except(source: T[]): T[];
-        first(): T;
-        first(predicate: (value?: T | undefined, index?: number | undefined, list?: T[] | undefined) => boolean): T;
-        first(predicate?: any): any;
-        firstOrDefault(defaultValue?: Partial<T>): T;
-        firstOrDefault(predicate: (value?: T | undefined, index?: number | undefined, list?: T[] | undefined) => boolean, defaultValue?: Partial<T>): T;
-        firstOrDefault(predicate?: any, defaultValue?: Partial<T>): any;
-        groupBy<TResult = T>(grouper: (key: T) => string | number, mapper?: ((element: T) => TResult) | undefined): {
+        groupBy<TResult = T>(grouper: (key: T) => string | number, mapper?: (element: T) => TResult): {
             [key: string]: TResult[];
         };
-        groupJoin<U, R>(list: List<U>, key1: (k: T) => any, key2: (k: U) => any, result: (first: T, second: List<U>) => any): R[];
+        groupJoin<U, R>(list: List<U>, key1: (k: T) => any, key2: (k: U) => any, result: (first: T, second: List<U>) => R): R[];
         insert(index: number, element: T): void | Error;
         intersect(source: T[]): T[];
         linqJoin<U, R>(list: List<U>, key1: (key: T) => any, key2: (key: U) => any, result: (first: T, second: U) => R): R[];
-        last(): T;
-        last(predicate: (value?: T | undefined, index?: number | undefined, list?: T[] | undefined) => boolean): T;
-        last(predicate?: any): any;
-        lastOrDefault(): T;
-        lastOrDefault(predicate: (value?: T | undefined, index?: number | undefined, list?: T[] | undefined) => boolean): T;
-        lastOrDefault(predicate?: any): any;
-        max(): number;
-        max(selector: (value: T, index: number, array: T[]) => number): number;
-        max(selector?: any): any;
-        min(): number;
-        min(selector: (value: T, index: number, array: T[]) => number): number;
-        min(selector?: any): any;
+        max(selector?: (value: T, index: number, array: T[]) => number): number;
+        min(selector?: (value: T, index: number, array: T[]) => number): number;
         ofType<U>($type: any): List<U>;
-        orderBy(keySelector: (key: T) => any, comparer?: ((a: T, b: T) => number) | undefined): T[];
-        orderByDescending(keySelector: (key: T) => any, comparer?: ((a: T, b: T) => number) | undefined): T[];
-        thenBy(keySelector: (key: T) => any): T[];
-        thenByDescending(keySelector: (key: T) => any): T[];
         remove(element: T): boolean;
-        removeAll(predicate: (value?: T | undefined, index?: number | undefined, list?: T[] | undefined) => boolean): T[];
+        removeAll(predicate: (value?: T, index?: number, list?: T[]) => boolean): T[];
         removeAt(index: number): void;
-        selectMany<TOut extends any[]>(selector: (element: T, index: number) => TOut): TOut;
+        selectMany<U extends readonly unknown[]>(selector: (element: T, index: number) => U): U[number][];
         sequenceEqual(list: T[]): boolean;
-        single(predicate?: ((value?: T | undefined, index?: number | undefined, list?: T[] | undefined) => boolean) | undefined): T;
-        singleOrDefault(predicate?: ((value?: T | undefined, index?: number | undefined, list?: T[] | undefined) => boolean) | undefined): T;
         skip(amount: number): T[];
-        skipWhile(predicate: (value?: T | undefined, index?: number | undefined, list?: T[] | undefined) => boolean): T[];
-        sum(): number;
-        sum(transform: (value?: T | undefined, index?: number | undefined, list?: T[] | undefined) => number): number;
-        sum(transform?: any): any;
+        skipWhile(predicate: (value?: T, index?: number, list?: T[]) => boolean): T[];
+        sum(transform?: Projection<T>): number;
         take(amount: number): T[];
-        takeWhile(predicate: (value?: T | undefined, index?: number | undefined, list?: T[] | undefined) => boolean): T[];
-        toDictionary<TKey>(key: (key: T) => TKey): List<{
-            Key: TKey;
-            Value: T;
-        }>;
-        toDictionary<TKey, TValue>(key: (key: T) => TKey, value: (value: T) => TValue): List<{
-            Key: TKey;
-            Value: T | TValue;
-        }>;
-        toDictionary(key: any, value?: any): any;
+        takeWhile(predicate: (value?: T, index?: number, list?: T[]) => boolean): T[];
         toLookup<TResult>(keySelector: (key: T) => string | number, elementSelector: (element: T) => TResult): {
             [key: string]: TResult[];
         };
         union(list: T[]): T[];
-        where(predicate: (value?: T | undefined, index?: number | undefined, list?: T[] | undefined) => boolean): T[];
+        where(predicate: Predicate<T>): T[];
         zip<U, TOut>(list: U[], result: (first: T, second: U) => TOut): TOut[];
     }
 }
@@ -1988,5 +1974,5 @@ declare function bindGeexGlobal(): void;
 declare const exports$1: Record<string, any>;
 
 export { BusinessComponentBase, DebuggerBlockerService, DetailPageLayoutComponent, EditLoadErrorComponent, EditPageLayoutComponent, ExtensionModule, GEEX_AFTER_LOGIN_NAVIGATE, GEEX_API_BASE_URL, GEEX_APOLLO_CACHE, GEEX_APOLLO_TYPE_POLICY_CONTRIBUTIONS, GEEX_APP_MENU_SETTING, GEEX_APP_NAME_SETTING, GEEX_APP_PERMISSION, GEEX_BLOCK_DEBUGGER, GEEX_CANCEL_AUTHENTICATION_DOCUMENT, GEEX_DEFAULT_HTTP_STATUS_MESSAGES, GEEX_DEFAULT_MENUS, GEEX_EXCEPTION_403_PROFILE_LABEL, GEEX_EXCEPTION_403_PROFILE_PATH, GEEX_EXCEPTION_500_PATH, GEEX_EXCEPTION_LOGIN_PATH, GEEX_HTTP_STATUS_MESSAGES, GEEX_I18N, GEEX_I18N_PACKS, GEEX_I18N_SERVICE, GEEX_LOCALIZATION_DATA_SETTING, GEEX_LOCALIZATION_LANGUAGE_SETTING, GEEX_LOGIN_PATH, GEEX_MENU_CONTRIBUTIONS, GEEX_MOBILE_PATH_SUFFIX, GEEX_MODULE_CONTRIBUTIONS, GEEX_PROFILE_LABEL, GEEX_PROFILE_PATH, GEEX_SESSION_TERMINATED_COPY, GEEX_STARTUP_OPTIONS, GEEX_SUPER_ADMIN_USER_ID, GEEX_TAB_DEFAULTS, Geex, GeexAuthLogin, GeexAuthLogout, GeexDataChanges, GeexEditConflict, GeexExceptionPageComponent, GeexFieldTextDirective, GeexFilterBarComponent, GeexHttpInterceptor, GeexI18nService, GeexListSelection, GeexMutation, GeexOAuthStorage, GeexPageHeaderComponent, GeexReuseTabService, GeexReuseTabStrategy, GeexRouter, GeexStartupService, GeexSubscriptionConnection, GeexTabMenuDirective, GeexTabPolicy, GeexTabService, GeexTabsDirective, GeexTranslateLoader, I18N, ListPageLayoutComponent, ListPageParams, ModalComponentBase, RoutedComponent, RoutedEditComponent, RoutedListComponent, SILENT_REQUEST, SilentApollo, TreeTableComponentBase, applyEnvironmentOverrides, assert, assertIsArray, assertIsDefined, assertIsNotArray, bindGeexGlobal, canLeaveGeexEdit, canLeaveGeexForms, cancelAuthenticationMutation, changedFields, computedAsync, configGeex, confirmDiscard, createGeexGraphqlErrorLink, createGeexHttpApolloOptions, createGeexInMemoryCache, createGeexSilentContextLink, createGeexUploadHttpLink, createGeexUriLink, createGeexWsApolloOptions, createUiModule, deepProxy, deepSignal, extract, geex, geexApolloDefaultOptions, geexDefaultTypePolicies, geexExceptionRoutes, geexTabKey, geexTabPath, guardedSignal, injectGeexCanLeave, injectGeexListRefresh, isGeexConflict, isGeexSilentOperation, isRecord, isRouteActive, loadEnvironmentOverrides, loadXlsx, mergeGeexI18nPacks, passwordDigest, provideGeexApollo, provideGeexApolloTypePolicies, provideGeexCommon, provideGeexDelonBase, provideGeexExtensions, provideGeexHttp, provideGeexI18n, provideGeexMenus, provideGeexModuleContribution, provideGeexStartup, registerModalForm, requireListPage, exports$1 as rison };
-export type { DeepSignal, GeexApolloCacheOptions, GeexApolloLinkOptions, GeexApolloTypePolicyContribution, GeexAppPermission, GeexCloseTabOptions, GeexConflict, GeexDelonProvideOptions, GeexEnvironmentOverridesOptions, GeexExtensions, GeexFieldChange, GeexFieldText, GeexGraphqlErrorHandler, GeexHint, GeexHttpProvideOptions, GeexI18n, GeexI18nProvideOptions, GeexListPage, GeexMenuContribution, GeexMenuContributionContext, GeexMenuItem, GeexModule, GeexModuleContribution, GeexModuleContributionContext, GeexModuleMap, GeexModules, GeexOverrides, GeexReuseTabOptions, GeexSessionTerminatedCopy, GeexStartupI18nAdapter, GeexStartupOptions, GeexTabCached, GeexTabDefaults, GeexTabOptions, GeexTabReuse, GeexTypePolicies, GeexTypedFormGroup, IdentityClaims, LangObject, PropertyAccessType, ProvideGeexApolloOptions, RouteParams, RouteParamsMappings, SubscriptionConnectionState, TenantIssue, UiModule, WritableDeepSignal };
+export type { DeepSignal, GeexApolloCacheOptions, GeexApolloLinkOptions, GeexApolloTypePolicyContribution, GeexAppPermission, GeexCloseTabOptions, GeexConflict, GeexDelonProvideOptions, GeexEnvironmentOverridesOptions, GeexExtensions, GeexFieldChange, GeexFieldText, GeexGraphqlErrorHandler, GeexHint, GeexHttpProvideOptions, GeexI18n, GeexI18nProvideOptions, GeexListPage, GeexMenuContribution, GeexMenuContributionContext, GeexMenuItem, GeexModule, GeexModuleContribution, GeexModuleContributionContext, GeexModuleMap, GeexModules, GeexMutationContext, GeexOverrides, GeexReuseTabOptions, GeexSessionTerminatedCopy, GeexStartupI18nAdapter, GeexStartupOptions, GeexTabCached, GeexTabDefaults, GeexTabOptions, GeexTabReuse, GeexTypePolicies, GeexTypedFormGroup, IdentityClaims, LangObject, PropertyAccessType, ProvideGeexApolloOptions, RouteParams, RouteParamsMappings, SubscriptionConnectionState, TenantIssue, UiModule, WritableDeepSignal };
 //# sourceMappingURL=index.d.ts.map

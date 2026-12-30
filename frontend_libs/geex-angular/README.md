@@ -152,6 +152,18 @@ provideGeexI18n({
 
 Mutation operations use `errorPolicy: "none"`. A response containing GraphQL errors rejects the write even when it includes data. Queries and watched queries default to `"ignore"`. Set `errorPolicy: "none"` explicitly on queries that establish an editable form baseline. Only a successful lookup with no matching record can close the editor as missing. Propagate query errors to the route error handler so reopening the same URL retries the request. Bind the form only after the response matches the active route. See the [BlobStorage contract](https://github.com/geex-framework/geex/blob/main/framework_modules/Geex.Extensions.BlobStorage/README.md) for attachment lookup and reuse.
 
+## Array queries in 11.0.0
+
+`firstOrDefault`, `lastOrDefault` and `singleOrDefault` return `undefined` for an empty result unless you supply a default. This applies to mutable and readonly arrays. A single function argument is a predicate. To return a function as the default, pass it as the second argument. Multiple matches still cause `singleOrDefault` to throw.
+
+```ts
+const selected = organizations.firstOrDefault(org => org.code === code);
+const firstKey = keys.firstOrDefault("none");
+const sorted = rows.orderBy(row => row.region).thenByDescending(row => row.amount);
+```
+
+Each sort returns a new array. Assign the returned value to preserve the order. Start a new sort with `orderBy` to reset the earlier rules. The declaration for `toDictionary` has been removed because the extension had no implementation.
+
 ## Saving and confirming changes in 11.0.0
 
 Use Angular's `form.dirty` to decide whether leaving needs confirmation. If a user changes A to B and then back to A, the form stays dirty. The update payload can still be empty. Bind custom inputs such as a permission tree through `ControlValueAccessor`. When a user action changes controls programmatically, call `markAsDirty()` on the affected control. Loading, filtering and displaying options should leave the form pristine.
@@ -184,14 +196,20 @@ For partial updates, check the normalized changes after filtering out fields the
 
 In V11, bind the editable fields with `[form]`, pass the save function through `[saveAction]` and handle navigation in `(saved)`. Use the same boolean result for creation and editing. Save the ID from a confirmed creation before returning `true`. If navigation is cancelled, a subsequent save requires edit access and targets the same record.
 
-For a create operation without an idempotency key, supply the current draft identity. Keep the same identity while editing the draft. A new dialog needs its own identity even if it uses the same form controls.
+For a GraphQL mutation, pass the document, variables and a receipt check. For an SDK call, pass a callback and a receipt check. When upgrading, remove the trailing draft options from both forms. Forward the callback context directly to the SDK. The upload SDK sets multipart mode.
 
 ```ts
-const result = await this.mutation.run(createItem, { request }, data => !!data.createItem?.id,
-  { createFor: () => this.entityForm });
+const result = await this.mutation.run(createItem, { request }, data => !!data.createItem?.id);
+
+const uploaded = await this.mutation.run(
+  context => geex.blobStorage.create({ request: { file, storageType } }, context),
+  data => !!data.createBlobObject?.id,
+);
 ```
 
-When a callback wraps an SDK operation, pass its context through to the SDK. For example, use `context => geex.blobStorage.create(variables, { ...context, useMultipart: true })`. If the receipt is missing, check the list in another tab. The next save asks whether you verified that no record was created. Confirming enables a separate submission. For operations with a request number, keep their existing reconciliation flow.
+The framework recognizes a standard creation by the single root field `createX(request: $request)`, even if the field is aliased. An SDK method that issues an ordinary create uses `context?.forCreate()` as its Apollo context. Operations that already have a request number keep their own reconciliation flow.
+
+A new editor route, replacement form or newly opened dialog starts an independent draft. Editing values keeps the current draft. If the creation receipt is missing, check the list in another tab or ask a colleague with list access. The next save asks you to verify the result. Confirming that the record was not created enables a separate submission.
 
 The layout checks validity and locks input, extra actions, Save, Cancel and Back until the promise settles. A `false` result or exception keeps the values and baseline for retry. A `true` result makes the same form pristine, updates its baseline and emits `saved` after unlocking. A replaced or destroyed form ignores the late completion. Use the optional `[busy]="mutation.pending"` signal only for an independent action such as an approval. The layout reads it synchronously when a route guard runs.
 

@@ -314,6 +314,7 @@ require("node:vm").runInNewContext(ts.transpileModule(
   exports: routed,
   require: () => ({
     ...conflict, isEqual: angular("lodash-es").isEqual, signal: angular("@angular/core").signal,
+    resetMutationDraft() {},
     Component: () => type => type, inject() {}, viewChild: () => () => undefined, injectGeexCanLeave() {},
     RoutedComponent: class { can() { return true; } },
   }),
@@ -435,9 +436,9 @@ test("only full record access can edit after a confirmed create if navigation wa
     assert.ok(html.includes('[form]="entityForm" [saveAction]="save" (saved)="onSaved()"'));
     assert.ok(html.includes('(ngSubmit)="editor.submit()"'));
     const pending = Promise.withResolvers();
-    page.mutation.run = (op, input, confirm, options) => {
-      if (op === "create") assert.equal(options.createFor(), page.entityForm);
-      else assert.equal(options, undefined);
+    page.mutation.run = (...args) => {
+      assert.equal(args.length, 3);
+      const [op, input] = args;
       writes.push([op, input]);
       return op === "create" ? pending.promise : { editProduct: saved };
     };

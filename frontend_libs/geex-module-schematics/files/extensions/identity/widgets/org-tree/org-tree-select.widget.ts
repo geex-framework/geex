@@ -132,16 +132,12 @@ export class OrgTreeSelectWidget extends ControlUIWidget<OrgTreeSelectWidgetSche
     this.nodes = treeNodes;
     if (this.schema.default == undefined && (this.value == undefined || this.value == null || this.value == "")) {
       if (this.ui.multiple) {
-        const value = this.nodes
-          .flatMapDeep((x) => ((x as SFSchemaEnum).children ?? []) as SFSchemaEnum[])
-          .map((x: SFSchemaEnum) => x.key);
-        this.schema.default = value;
+        this.schema.default = this.nodes
+          .flatMapDeep(node => node.children ?? [])
+          .map(node => node.key);
       } else {
-        const value = this.nodes
-          .flatMapDeep((x) => ((x as SFSchemaEnum).children ?? []) as SFSchemaEnum[])
-          .map((x: SFSchemaEnum) => x.key)
-          .firstOrDefault();
-        this.schema.default = value;
+        const key = this.nodes.firstOrDefault()?.key;
+        if (key !== undefined) this.schema.default = key;
       }
     }
   }

@@ -1,3 +1,9 @@
+@if (target.retry) {
+  <p role="alert">
+    <span class="mr-sm">{{ I18N.MultiTenant.targetUnverified }}</span>
+    <button type="button" nz-button (click)="submit()">{{ I18N.MultiTenant.recheck }}</button>
+  </p>
+}
 <form nz-form (ngSubmit)="nzModalRef.triggerOk()">
   @if (!tenant) {
     <nz-form-item>
@@ -10,7 +16,7 @@
   <nz-form-item>
     <nz-form-label [nzSpan]="5" nzRequired nzFor="name">{{ I18N.MultiTenant.edit.name }}</nz-form-label>
     <nz-form-control [nzSpan]="19">
-      <input nz-input id="name" name="name" [formControl]="name" [readOnly]="busy" />
+      <input nz-input id="name" name="name" [formControl]="name" [readOnly]="busy || target.blocked" />
     </nz-form-control>
   </nz-form-item>
   @if (!tenant) {
@@ -67,7 +73,7 @@
             @if (blocked) {
               <nz-alert nzType="warning" [nzMessage]="labels.blocked" />
             } @else {
-              <label nz-checkbox [(ngModel)]="confirmed" [ngModelOptions]="{ standalone: true }" [nzDisabled]="busy">
+              <label nz-checkbox [(ngModel)]="confirmed" [ngModelOptions]="{ standalone: true }" [nzDisabled]="busy || target.blocked">
                 {{ labels.confirmRoles }}
               </label>
             }
@@ -76,7 +82,7 @@
         @if (data.availablePermissions.length) {
           <div class="limit">
             <app-permissions [availablePermissions]="data.availablePermissions"
-                             [disabled]="busy || blocked" [(ngModel)]="selected" [ngModelOptions]="{ standalone: true }" />
+                             [disabled]="busy || target.blocked || blocked" [(ngModel)]="selected" [ngModelOptions]="{ standalone: true }" />
           </div>
         } @else {
           {{ labels.noPermissions }}

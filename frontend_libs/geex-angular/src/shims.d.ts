@@ -3,13 +3,6 @@ declare module "*.js" {
   export default value;
 }
 
-declare module "linqts-camelcase" {
-  export class List<T = any> {
-    constructor(items?: T[]);
-    [key: string]: any;
-  }
-}
-
 declare module "screenfull" {
   interface Screenfull {
     isEnabled: boolean;

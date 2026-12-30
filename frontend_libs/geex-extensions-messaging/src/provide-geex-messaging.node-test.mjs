@@ -47,7 +47,7 @@ function inbox(t, startup) {
   ] });
   t.after(() => injector.destroy());
   const module = createMessagingModule(injector);
-  return { module, subscriptions, streams, events, watching: () => !!listener };
+  return { module, apollo, subscriptions, streams, events, watching: () => !!listener };
 }
 
 describe("Inbox subscriptions at startup", () => {
@@ -113,6 +113,24 @@ describe("Inbox subscriptions at startup", () => {
 });
 
 describe("provideGeexMessaging", () => {
+  it("forwards the creation context to the matching request only", async t => {
+    const { module, apollo } = inbox(t);
+    const calls = [];
+    apollo.mutate = options => {
+      calls.push(options);
+      return of({ data: { createMessage: { id: "message" } } });
+    };
+    const input = { text: "New", severity: "Info" };
+    const httpContext = {};
+    const message = await module.createMessage(input, { forCreate: () => ({ httpContext }) });
+    assert.equal(message.id, "message");
+    assert.equal(calls[0].variables.request, input);
+    assert.equal(calls[0].errorPolicy, "none");
+    assert.equal(calls[0].context.httpContext, httpContext);
+    await module.createMessage(input);
+    assert.equal(calls[1].context, undefined);
+  });
+
   it("registers messaging through module contributions with authentication hard dependency", () => {
     const source = fs.readFileSync(path.join(__dirname, "provide-geex-messaging.ts"), "utf8");
     assert.match(source, /GEEX_MESSAGING_OPTIONS/);

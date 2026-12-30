@@ -3,7 +3,7 @@ import { Apollo } from "apollo-angular";
 import { OAuthService } from "angular-oauth2-oidc";
 import { firstValueFrom, Subject, Subscription } from "rxjs";
 import { map } from "rxjs/operators";
-import { GeexDataChanges, type GeexModule, GeexStartupService, requireListPage } from "@geexcode/geex-angular";
+import { GeexDataChanges, type GeexModule, type GeexMutationContext, GeexStartupService, requireListPage } from "@geexcode/geex-angular";
 import {
   GQL_CREATE_MESSAGE,
   GQL_DELETE_MESSAGE,
@@ -202,11 +202,11 @@ export function createMessagingModule(
       unreadSignal.update(list => list.filter(({ receipt }) => read.get(receipt.id) !== receipt.generation));
       return true;
     },
-    async createMessage(input: CreateMessageInput, context?: Record<string, unknown>) {
+    async createMessage(input: CreateMessageInput, context?: GeexMutationContext) {
       const res = await firstValueFrom(
         injector.get(Apollo).mutate({
           mutation: GQL_CREATE_MESSAGE,
-          context,
+          context: context?.forCreate(),
           errorPolicy: "none",
           variables: { request: input },
         }),

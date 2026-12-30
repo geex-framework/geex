@@ -92,16 +92,19 @@ function loadEditor(file, bindings, extensions = [], globals = {}) {
 }
 
 // Pages and the layout share one instance of the form extension, just like the Angular bundle.
-let formChanges;
+let formChanges, mutationContext;
+const mutationDraft = loadEditor(path.join(libs, "geex-angular/src/mutation-draft.ts"), {});
 function editorFixture() {
   const angular = createRequire(path.join(libs, "geex-angular/package.json"));
   angular("@angular/compiler");
+  mutationContext ??= loadEditor(path.join(libs, "geex-angular/src/http/create-result.ts"), angular("@angular/common/http"));
   const { signal, computed, untracked, ViewEncapsulation } = angular("@angular/core");
   const { SFComponent } = angular("@delon/form");
   const { FormBuilder, FormControl, FormGroup, FormArray, Validators } = angular("@angular/forms");
   const { cloneDeep, isEqual, escape } = angular("lodash-es");
   const shared = {
     AppPermission: new Proxy({}, { get: (_, key) => key }),
+    ...mutationDraft, ...mutationContext, getOperationAST,
     signal, computed, untracked, cloneDeep, isEqual, escape, FormControl, FormGroup, FormArray, Validators, inject: token => token ?? {},
     viewChild: () => () => undefined, Component: () => type => type, ViewChild: () => () => {}, GeexMutation: class {},
     RoutedComponent: class {
@@ -170,7 +173,7 @@ const { geexI18nPacks } = loadEditor(path.join(libs, "geex-angular/src/i18n/geex
 test("message creation refreshes once after the successful dialog closes", async () => {
   const fixture = editorFixture();
   let dialog, refreshes = 0;
-  const context = { httpContext: {} }, drafts = [];
+  const context = { forCreate: () => ({ httpContext: {} }) };
   const { MessagingAdminListPage } = loadEditor(path.join(templates, "messaging/pages/admin-messages-list.page.ts"), {
     ...fixture, viewChild: { required: () => () => ({}) }, NzModalState: { OPEN: 0 },
     RoutedListComponent: class { fb = new fixture.FormBuilder(); },
@@ -183,9 +186,11 @@ test("message creation refreshes once after the successful dialog closes", async
     I18N: { Messaging: {} }, msgSrv: { success() {} }, refresh: async () => { refreshes++; },
     mutation: {
       openForm: options => { dialog = options; return { getState: () => 0 }; },
-      run: (execute, confirm, creation) => {
-        drafts.push(creation.createFor());
-        return execute(context);
+      async run(...args) {
+        assert.equal(args.length, 2);
+        const [execute, confirm] = args;
+        const value = await execute(context);
+        return confirm(value) ? value : undefined;
       },
     },
   });
@@ -198,7 +203,8 @@ test("message creation refreshes once after the successful dialog closes", async
   page.openCreate();
   changeField(dialog.form.controls.text, "Announcement");
   assert.equal(await dialog.submit(), true);
-  assert.ok(drafts[0] && drafts[1] && drafts[0] !== drafts[1]);
+  await dialog.afterSuccess();
+  assert.equal(refreshes, 2);
 });
 
 test("message edit keeps normalized empty changes open and accepts a subsequent edit", async () => {
@@ -391,24 +397,44 @@ function orgTreeFixture() {
 
 async function checkOrgOptions(file) {
   const shared = orgTreeFixture();
-  const { OrgTreeSelectWidget } = loadEditor(file, shared);
-  for (const codes of [[], ["HQ"], ["HQ", "HQ.A.B"]]) {
+  const angular = createRequire(path.join(libs, "geex-angular/package.json"));
+  const { OrgTreeSelectWidget } = loadEditor(file, {
+    ...shared, List: angular("linqts-camelcase").List, flatten: rows => rows.flat(),
+    geex: { identity: { orgs: () => [] }, authentication: { user: () => ({ id: "editor" }) } },
+  }, ["array", "misc"].map(name => path.join(libs, "geex-angular/src/extensions", name + ".extension.ts")));
+  async function initialize(codes, { multiple = false, schema = {}, value, filter = () => true } = {}) {
     const data = codes.map(code => ({ code, name: code, orgType: "Default" }));
-    const widget = Object.assign(Object.create(OrgTreeSelectWidget.prototype), {
-      ui: { multiple: true, filter: () => true },
-      schema: { type: "string", default: [] },
-      injector: { get: () => shared.ArrayService },
-      userData$: () => ({ id: "editor" }),
-      orgs$: () => data,
+    const widget = new OrgTreeSelectWidget();
+    // Delon runs outside the widget VM. Return its nodes in the realm with Geex array extensions.
+    const WidgetArray = widget.nodes.constructor;
+    const tree = { arrToTreeNode: (...args) => WidgetArray.from(shared.ArrayService.arrToTreeNode(...args)) };
+    Object.assign(widget, {
+      ui: { multiple, filter, options: () => data },
+      schema: { type: "string", ...schema }, value,
+      injector: { get: () => tree },
       setValue(value) { this.value = value; },
     });
     await widget.ngOnInit();
     assert.equal(widget.schema.enum, undefined, "Tree nodes must not constrain the serialized organization codes.");
+    return widget;
+  }
+  for (const codes of [[], ["HQ"], ["HQ", "HQ.A.B"]]) {
+    const widget = await initialize(codes, { multiple: true, schema: { default: [] } });
+    assert.deepEqual(widget.schema.default, []);
     widget.reset(codes);
     assert.deepEqual(widget.value, codes);
     assert.deepEqual(Array.from(widget.nodes, node => node.key), codes.slice(0, 1));
     if (codes.length) assert.deepEqual(Array.from(widget.nodes[0].children, node => node.key), codes.slice(1));
   }
+  assert.equal(Object.hasOwn((await initialize([])).schema, "default"), false);
+  assert.equal(Object.hasOwn((await initialize(["HQ"], { filter: () => false })).schema, "default"), false);
+  assert.deepEqual(Array.from((await initialize([], { multiple: true })).schema.default), []);
+  assert.deepEqual(Array.from((await initialize(["HQ.B", "HQ"], { multiple: true })).schema.default), ["HQ", "HQ.B"]);
+  assert.equal((await initialize(["HQ.B", "HQ"])).schema.default, "HQ");
+  assert.equal((await initialize([], { schema: { default: "known" } })).schema.default, "known");
+  const existing = await initialize(["HQ"], { value: "existing" });
+  assert.equal(existing.value, "existing");
+  assert.equal(Object.hasOwn(existing.schema, "default"), false);
 }
 
 test("empty and populated organization trees keep the form schema valid on reset", () =>
@@ -840,13 +866,14 @@ test("a template creation receipt belongs to its original route even when the fo
   await page.onRouted(page.params());
   page.form.patchValue({ name: "Submitted", description: "Approval" });
   const first = page.params(), result = Promise.withResolvers();
-  let creation;
-  page.mutation = { run: (_, variables, confirmed, options) => { creation = options; return result.promise; } };
+  let submitted;
+  page.mutation = { run: (...args) => { submitted = args; return result.promise; } };
   const saving = page.save();
-  assert.equal(creation.createFor(), first);
+  assert.equal(submitted.length, 3);
+  assert.equal(submitted[1].request.name, "Submitted");
   page.params.set({ id: null });
   await page.onRouted(page.params());
-  assert.notEqual(creation.createFor(), first);
+  assert.notEqual(page.params(), first);
   result.resolve({ createApprovalFlowTemplate: { id: "old", nodes: [] } });
   assert.equal(await saving, false);
   assert.equal(page.id, null);
@@ -1489,22 +1516,23 @@ uploadCases("Schematics", path.join(templates, "blob-storage"));
 
 test("a completed upload cannot be replayed while a replacement file can still be submitted", async () => {
   const result = Promise.withResolvers();
-  const httpContext = {};
+  const context = { forCreate: () => ({ httpContext: {} }) };
   let uploads = 0;
   const { BlobStorageEditPage } = loadEditor(path.join(templates, "blob-storage/pages/edit/edit.page.ts"), {
     ...editorFixture(), BlobStorageType: { FileSystem: "local" }, GEEX_I18N: { BlobStorage: {} },
-    geex: { blobStorage: { create: (_, context) => {
-      assert.equal(context.useMultipart, true);
-      assert.equal(context.httpContext, httpContext);
+    geex: { blobStorage: { create: (_, actual) => {
+      assert.equal(actual, context);
       uploads++;
       return result.promise;
     } } },
   });
   const page = new BlobStorageEditPage();
   page.message = { success() {} };
-  page.mutation = { run: (execute, confirm, creation) => {
-    assert.equal(creation.createFor(), page.form);
-    return execute({ httpContext });
+  page.mutation = { run: async (...args) => {
+    assert.equal(args.length, 2);
+    const [execute, confirm] = args;
+    const value = await execute(context);
+    return confirm(value) ? value : undefined;
   } };
   const choose = file => page.selectFile({ target: { files: { item: () => file } } });
   choose(new File(["first"], "first.txt"));
@@ -1853,9 +1881,12 @@ for (const host of ["TEMPLATE", "PLATFORM"]) {
   const admin = path.join(root, "client/admin/ClientApp");
   const app = path.join(admin, "src/app");
   checkReviewedDeletes(host, path.join(app, host === "TEMPLATE" ? "modules" : "features"), host === "PLATFORM");
+  checkTenantTargets(host, path.join(app, host === "TEMPLATE" ? "modules/multi-tenant" : "features/tenant"));
   checkPasswordCaptcha(path.join(app, host === "TEMPLATE" ? "modules/authentication" : "features/auth"), host);
   if (host === "TEMPLATE") {
     checkHandoverLabels("Installed template", relative => path.join(app, "modules", relative));
+    test("Template organization tree preserves empty and existing selections", () =>
+      checkOrgOptions(path.join(app, "modules/identity/widgets/org-tree/org-tree-select.widget.ts")));
     checkPasswordCaptcha(path.join(app, "modules/authentication"), host, true);
     test("Template user creation blocks unfinished avatar uploads and supports retry", () =>
       checkUserCreation(path.join(app, "modules/identity/pages/user/edit.page.ts")));
@@ -2241,6 +2272,134 @@ function checkDuplicateLocale(prefix, file) {
 }
 
 checkDuplicateLocale("Built-in", relative => path.join(templates, relative));
+
+function tenantBindings(root) {
+  const bindings = { ...editorFixture(), firstValueFrom: x => x, tenants: "tenants" };
+  return { ...bindings, ...loadEditor(path.join(root, "components/tenant-target.ts"), bindings) };
+}
+
+function checkTenantTargets(prefix, root) {
+  test(prefix + " tenant list refreshes on removal without reporting a successful edit or availability change", async () => {
+    const { TenantListComponent } = loadEditor(path.join(root, "pages/tenant-list.page.ts"), {
+      ...editorFixture(), firstValueFrom: value => value, RoutedListComponent: class {},
+      TenantEditComponent: class {}, TenantAvailabilityComponent: class {},
+    });
+    const target = { code: "east", id: "t", name: "East", isEnabled: true };
+    for (const edit of [true, false]) {
+      for (const result of ["removed", true, false]) {
+        const events = [];
+        const page = Object.assign(Object.create(TenantListComponent.prototype), {
+          I18N: { MultiTenant: { targetRemoved: "removed" }, Common: { message: { operationSuccess: "saved" } } },
+          modal: { create: (_, params) => { assert.equal(params.tenant, target); return result; } },
+          msgSrv: { warning: text => events.push(text), success: text => events.push(text) },
+          refresh: async () => events.push("read"),
+        });
+        if (edit) await page.edit(target);
+        else await page.setAvailability(target, false);
+        const expected = result === "removed" ? ["removed", "read"] : edit ? ["read"] : ["saved", "read"];
+        assert.deepEqual(events, result ? expected : []);
+      }
+    }
+  });
+
+  for (const action of ["rename", "permissions", "enable", "disable"]) {
+    test(prefix + " tenant " + action + " rechecks notFound before any subsequent write", async () => {
+      const availability = action === "enable" || action === "disable";
+      const original = { id: "t", code: "east", name: "East" };
+      const form = {
+        ...tenantBindings(root), AppPermission: { Read: "Read", Edit: "Edit" },
+        setTenantAvailability: "set", editTenant: "edit", tenantPermissionOptions: "options", tenantImpact: "impact",
+        GEEX_I18N: { MultiTenant: { edit: {} }, Common: { action: {} } },
+        ModalComponentBase: class {
+          configureForm(form) { this.form = form; }
+          watchChanges(_, busy, check) { this.watch = check; }
+          success() { this.nzModalRef.close(true); }
+        },
+      };
+      const component = availability ? "tenant-availability" : "tenant-edit";
+      const types = loadEditor(path.join(root, "components", component, component + ".component.ts"), form);
+      const Page = availability ? types.TenantAvailabilityComponent : types.TenantEditComponent;
+      const list = items => ({ data: { tenants: { totalCount: items.length, items } } });
+      for (const outcome of ["missing", "replaced", "retry"]) {
+        const page = new Page(), writes = [], reads = [], closes = [];
+        page.tenant = original;
+        page.isEnabled = action === "enable";
+        page.nzModalRef = { close: reason => closes.push(reason) };
+        page.mutation = { pending: () => false, notFound: true, run: async (_, vars) => {
+          writes.push(vars);
+          return writes.length === 2 ? {} : undefined;
+        } };
+        let answer = () => {
+          if (outcome === "retry") throw new Error("offline");
+          return list(outcome === "missing" ? [] : [{ ...original, id: "other" }]);
+        };
+        let loads = 0;
+        page.apollo = { query: async options => {
+          if (options.query === "tenants") {
+            reads.push(options);
+            return answer();
+          }
+          loads++;
+          return { data: {
+            tenantPermissionOptions: { tenantName: "East", tenantRevision: "r1", version: "p1",
+              availablePermissions: ["Read", "Edit"], allowedPermissions: ["Read"], roles: [] },
+            tenantImpact: { ...original, isEnabled: !page.isEnabled, version: "v1" },
+          } };
+        } };
+        page.ngOnInit();
+        await new Promise(resolve => setImmediate(resolve));
+        if (action === "rename") page.name.setValue("Mine");
+        if (action === "permissions") page.selected = ["Read", "Edit"];
+        assert.equal(page.form.disabled(), false);
+        await page.submit();
+        assert.equal(writes.length, 1);
+        assert.equal(reads.length, 1);
+        assert.equal(reads[0].fetchPolicy, "no-cache");
+        assert.equal(reads[0].errorPolicy, "none");
+        assert.equal(reads[0].variables.filter.code.eq, "east");
+        if (outcome !== "retry") {
+          assert.deepEqual(closes, ["removed"]);
+          await page.submit();
+          assert.equal(writes.length, 1);
+          continue;
+        }
+        await page.watch(() => true);
+        assert.equal(loads, 1);
+        for (const partial of [{ ...list([]), error: new Error("partial") }, { data: null },
+          { data: { tenants: { totalCount: 1, items: [] } } }, list([{ code: "east" }]), list([{ ...original, code: "west" }])]) {
+          answer = () => partial;
+          await page.submit();
+          assert.equal(page.form.disabled(), true);
+          assert.equal(writes.length, 1);
+          assert.deepEqual(closes, []);
+        }
+        if (availability) assert.equal(page.impact().version, "v1");
+        else {
+          assert.equal(page.name.value, action === "rename" ? "Mine" : "East");
+          assert.deepEqual([...page.selected], action === "permissions" ? ["Read", "Edit"] : ["Read"]);
+          assert.equal(page.options().version, "p1");
+        }
+        const verification = Promise.withResolvers();
+        answer = () => verification.promise;
+        const checking = page.submit();
+        await page.submit();
+        assert.equal(reads.length, 7);
+        assert.equal(page.form.saving(), true);
+        verification.resolve(list([original]));
+        await checking;
+        assert.equal(writes.length, 1);
+        assert.equal(page.form.disabled(), false);
+        assert.deepEqual(closes, []);
+        await page.submit();
+        assert.equal(writes.length, 2);
+        assert.deepEqual(writes[1], writes[0]);
+        assert.deepEqual(closes, [true]);
+      }
+    });
+  }
+}
+
+checkTenantTargets("Schematics", path.join(templates, "multi-tenant"));
 
 function checkAdminPages(root, platform = false) {
   const file = (module, app = module) => path.join(root, platform ? app : module);
@@ -3156,7 +3315,7 @@ function checkAdminPages(root, platform = false) {
       } },
     });
     const { OrgEditModalComponent } = loadEditor(file("identity/components/modals/org-edit-modal.component.ts"), {
-      ...fixture, GeexMutation, Input: () => () => {}, updateOrg: "update", orgs: "orgs",
+      ...fixture, GeexMutation, Input: () => () => {}, updateOrg: parse("mutation Update { updateOrg { id } }"), orgs: "orgs",
       GEEX_I18N: { ...geexI18nPacks["en-us"], Identity: { org: {} } }, NzMessageService: { error() {} },
       ModalComponentBase: class { watchChanges() {} configureForm(options) { this.options = options; } },
       Apollo: { query: ({ variables }) => ({ firstValuePromise: async () => {
@@ -3416,8 +3575,9 @@ function checkAdminPages(root, platform = false) {
     });
   }
 
+  const tenantRoot = file("multi-tenant", "tenant");
   const tenantEditor = async (unavailable = false) => {
-    const fixture = editorFixture();
+    const fixture = tenantBindings(tenantRoot);
     const { TenantEditComponent } = loadEditor(file("multi-tenant/components/tenant-edit/tenant-edit.component.ts", "tenant/components/tenant-edit/tenant-edit.component.ts"), {
       ...fixture, AppPermission: { Read: "Read", Edit: "Edit" }, editTenant: "edit", tenantPermissionOptions: "options",
       GEEX_I18N: { MultiTenant: { edit: {} }, Geex: {} }, firstValueFrom: value => value,
@@ -3503,7 +3663,7 @@ function checkAdminPages(root, platform = false) {
 
   test(prefix + " tenant availability uses the impact shown and never retries a stale decision", async () => {
     const { TenantAvailabilityComponent } = loadEditor(file("multi-tenant/components/tenant-availability/tenant-availability.component.ts", "tenant/components/tenant-availability/tenant-availability.component.ts"), {
-      ...editorFixture(), firstValueFrom: x => x, ModalComponentBase: class {}, setTenantAvailability: "set",
+      ...tenantBindings(tenantRoot), ModalComponentBase: class {}, setTenantAvailability: "set",
     });
     const page = new TenantAvailabilityComponent();
     const writes = [];
@@ -5335,17 +5495,25 @@ test("Mock checkout rechecks an expired payment after a failed confirmation", as
   const { GeexMutation } = loadEditor(path.join(libs, "geex-angular/src/mutation.ts"), { ...fixture, ...rx });
   const { MockPaymentCheckoutPage } = loadEditor(path.join(templates, "mocking/pages/mock-payment-checkout.page.ts"), {
     ...fixture, ...rx, GeexMutation, GEEX_I18N: { Mocking: { checkout: { failed: "failed" } } },
+    GET_MOCK_PAYMENT_TRANSACTION: documents.find(op => op.name === "mockPaymentTransaction").document,
+    CONFIRM_MOCK_PAYMENT_TRANSACTION: documents.find(op => op.name === "confirmMockPaymentTransaction").document,
   });
   const page = new MockPaymentCheckoutPage();
-  let reads = 0, writes = 0;
+  const writes = [];
+  let reads = 0;
   page.token = "t";
   page.apollo = { query: () => rx.of({ data: { mockPaymentTransaction: { token: "t", status: ++reads === 1 ? "Paying" : "Closed" } } }) };
-  page.mutation.apollo = { mutate: () => { writes++; return rx.throwError(() => ({ status: 400 })); } };
+  page.mutation.apollo = { mutate: request => {
+    writes.push(request);
+    return rx.throwError(() => ({ status: 400 }));
+  } };
   await page.reload();
   await page.confirm("Succeeded");
   await page.confirm("Failed");
   assert.equal(page.tx().status, "Closed");
-  assert.equal(writes, 1);
+  assert.equal(writes.length, 1);
+  assert.equal(getOperationAST(writes[0].mutation).name.value, "confirmMockPaymentTransaction");
+  assert.equal(writes[0].variables.request.token, "t");
   assert.equal(reads, 2);
 });
 

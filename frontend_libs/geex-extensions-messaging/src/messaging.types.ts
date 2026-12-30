@@ -1,5 +1,5 @@
 import type { Signal } from "@angular/core";
-import type { GeexModule, GeexMutation } from "@geexcode/geex-angular";
+import type { GeexModule, GeexMutation, GeexMutationContext } from "@geexcode/geex-angular";
 import type { DocumentNode } from "graphql";
 
 export interface MessagingMessage {
@@ -71,7 +71,7 @@ export interface MessagingModule extends GeexModule<{
   }>;
   acknowledge(mutation: GeexMutation, receipts: MessageReceipt[], userId: string, clear: () => void): Promise<boolean>;
   markMessagesRead(receipts: MessageReceipt[], userId: string): Promise<boolean>;
-  createMessage(input: CreateMessageInput, context?: Record<string, unknown>): Promise<MessagingMessage | null>;
+  createMessage(input: CreateMessageInput, context?: GeexMutationContext): Promise<MessagingMessage | null>;
   sendMessage(input: SendMessageInput): Promise<boolean>;
   editMessage(input: EditMessageInput): Promise<boolean>;
   deleteMessage(messageId: string, revision: string): Promise<boolean>;

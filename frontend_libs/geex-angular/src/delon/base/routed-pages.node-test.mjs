@@ -140,6 +140,7 @@ function page(kind, invalidation, dictionary = geexI18nPacks["zh-cn"], RoutedCom
     NzMessageService: { info: text => instance.msgSrv.info(text) },
   });
   const exports = load(`./routed-${kind}.component.base.ts`, {
+    resetMutationDraft() {},
     NavigationEnd, NavigationCancel, NavigationError, NavigationSkipped, filter, firstValueFrom,
     RoutedComponent, GeexEditConflict, ...changes, viewChild: () => () => undefined, GeexListSelection, listFilters, requireListPage, IncompleteListPageError, signal, computed, cloneDeep, injectGeexCanLeave, isEqual, addDays, startOfDay, isRouteActive,
     Component: () => type => type, takeUntilDestroyed: () => {},

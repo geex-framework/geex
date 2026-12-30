@@ -259,7 +259,7 @@ export class ApprovalFlowTemplateEditPage extends RoutedEditComponent {
     } else {
       const params = this.params();
       const result = await this.mutation.run(createApprovalFlowTemplate, { request: fields },
-        data => !!data.createApprovalFlowTemplate?.id, { createFor: () => this.params() });
+        data => !!data.createApprovalFlowTemplate?.id);
       if (params !== this.params() || this.lifetime.destroyed) return false;
       if (!result) {
         if (fields.organization && this.mutation.conflicted) await this.refreshConflict();
