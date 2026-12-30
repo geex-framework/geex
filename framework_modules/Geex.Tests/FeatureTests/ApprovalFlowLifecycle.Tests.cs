@@ -632,6 +632,62 @@ public sealed partial class ApprovalFlowLifecycleTests(ExtensionTestApplicationF
     }
 
     [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Edit_rejects_a_different_target_even_when_revisions_match(bool emptyRevision)
+    {
+        var setup = await CreateFlow();
+        using var read = RootService.CreateScope();
+        var db = read.ServiceProvider.GetRequiredService<IUnitOfWork>().DbContext;
+        var flows = db.Collection<ApprovalFlow>();
+        var nodes = db.Collection<ApprovalFlowNode>();
+        if (emptyRevision)
+        {
+            var changed = await flows.UpdateOneAsync(x => x.Id == setup.FlowId,
+                Builders<ApprovalFlow>.Update.Set(x => x.Revision, ""));
+            Assert.Equal(1, changed.ModifiedCount);
+        }
+        var original = await flows.Find(x => x.Id == setup.FlowId).SingleAsync();
+        var originalNode = await nodes.Find(x => x.Id == setup.NodeId).SingleAsync();
+        var request = new EditApprovalFlowRequest
+        {
+            Id = ObjectId.GenerateNewId().ToString(), Revision = original.Revision,
+            Name = "Renamed", Description = "Updated",
+            Nodes = [new() { Id = setup.NodeId, Index = 0, Name = "Updated review", AuditUserId = setup.ApproverId }]
+        };
+
+        using var scope = RootService.CreateScope();
+        using var actor = scope.ServiceProvider.GetRequiredService<ICurrentUser>().Change(setup.CreatorId);
+        var work = scope.ServiceProvider.GetRequiredService<IUnitOfWork>();
+        var flow = work.Query<ApprovalFlow>().Single(x => x.Id == setup.FlowId);
+        Assert.True(flow.CanEdit);
+        Assert.NotEqual(flow.Id, request.Id);
+        Assert.Equal(emptyRevision, flow.Revision.Length == 0);
+        Assert.Equal(flow.Revision, request.Revision);
+        var error = Assert.Throws<UserFriendlyException>(() => flow.Edit(request));
+        Assert.Equal("审批流程与编辑对象不一致.", error.Message);
+        Assert.Equal(original.Name, flow.Name);
+        Assert.Equal(original.Description, flow.Description);
+        Assert.Equal(originalNode.Name, flow.ActiveNode!.Name);
+
+        var writes = await work.SaveChanges();
+        var saved = await flows.Find(x => x.Id == setup.FlowId).SingleAsync();
+        var savedNode = await nodes.Find(x => x.Id == setup.NodeId).SingleAsync();
+        await TestExtensions.WriteBusinessEvidence(nameof(Edit_rejects_a_different_target_even_when_revisions_match), new
+        {
+            emptyRevision, setup.FlowId, setup.NodeId, requestId = request.Id, request.Revision,
+            writes.InsertedCount, writes.ModifiedCount, writes.DeletedCount,
+            savedRevision = saved.Revision, nodeRevision = originalNode.Revision, savedNodeRevision = savedNode.Revision
+        });
+        Assert.Equal(0, writes.InsertedCount + writes.ModifiedCount + writes.DeletedCount);
+        Assert.Equal(original.Revision, saved.Revision);
+        Assert.Equal(original.Name, saved.Name);
+        Assert.Equal(original.Description, saved.Description);
+        Assert.Equal(originalNode.Revision, savedNode.Revision);
+        Assert.Equal(originalNode.Name, savedNode.Name);
+    }
+
+    [Theory]
     [InlineData("current")]
     [InlineData("absent")]
     [InlineData("null")]

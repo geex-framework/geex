@@ -142,7 +142,9 @@ await node.Approve(new ApproveApprovalFlowNodeRequest
 
 当发起人修改已启动的首节点审批人时, 流程应保留原节点及已读记录. 接手人收到新节点的待办通知, 新节点初始未读. 若首节点仍在征询, 则流程应拒绝改派. 未来节点直接更新配置, 启动时再通知审批人.
 
-升级时, 在 `approvalFlowById` 的详情选集中加入 `revision`, 并按宿主 Schema 重新生成客户端. 发起人修改流程名称/描述或节点配置时, 客户端应将打开编辑页时读取的版本原样传入 `EditApprovalFlowRequest.revision` (`String!`). .NET 调用 `flow.Edit(request)` 同样需要提供 `Revision`. 历史记录缺失版本或版本为空时, 详情返回 `""`, 首次实际修改后才生成新版本.
+升级时, 在 `approvalFlowById` 的详情选集中保留 `id` 并加入 `revision`, 按宿主 Schema 重新生成客户端. 当发起人修改流程名称/描述或节点配置时, 客户端应将打开编辑页时读取的 `id` 和 `revision` 原样传入 `EditApprovalFlowRequest`. 历史记录缺失版本或版本为空时, 详情返回 `""`, 首次实际修改后才生成新版本.
+
+调用 .NET 的 `flow.Edit(request)` 时, 请将同一份详情中的流程 ID 和版本分别赋给 `request.Id` 和 `request.Revision`. 若 `request.Id` 与 `flow.Id` 不一致, 则流程应在修改任何数据前拒绝编辑, 即使版本相同或均为 `""`.
 
 若编辑期间发生抄送等操作并推进了流程版本, 则服务端应以版本冲突拒绝旧配置. 客户端应保留输入供用户和最新详情核对. 再次编辑时从已提交的详情读取版本, 因为 Mutation 返回值可能早于事务提交.
 
