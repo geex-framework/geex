@@ -60,6 +60,7 @@ v11 完整项目模板随仓库提供后端/数据访问/GraphQL/授权/管理�
 
 ## 11.0.0 破坏性变更
 
+- 已移除空扩展方法 `HotChocolateTypesExtension.ConfigEntity<T>()`. 升级已有项目时, 直接删除 GraphQL 实体配置中的 `descriptor.ConfigEntity()` 调用并重新编译, 无需替代调用.
 - GraphQL 列表继续使用标准 `filter`. 移除 `WhereWithPostFilter` 和旧 `GeexQueryablePostFilterProvider` 注册. 在 `UseFiltering<T>` 中用 `Field` 声明存储字段和[ORM 可翻译的计算属性](framework_modules/Geex.MongoDB.Entities/README.md#computed-properties). 实体项目引用同版 `Geex.Analyzer` 后重新编译. 对需要读取候选对象的属性显式使用 `PostFilterField`. 当后置候选数超过 `GeexCoreModuleOptions.MaxPostFilterCandidates` (默认 1000) 时, 服务端返回 `POST_FILTER_LIMIT_EXCEEDED`. 排序单独用 `UseSorting<T>` 声明. 详见[列表筛选和迁移指南](docs/GraphQL列表筛选.md).
 - 从新宿主重新生成客户端. 审批实例的 `canEdit`/`canEditForm` 和组织的 `parentOrgCode` 支持后置筛选. 消息 `time`/支付 `remainingRefundableAmount`/模板订单 `submittable`/`canEdit`/`canRequestRefund` 支持数据库筛选. 流程实例的节点/干系人/关联对象及模板的发起人导航只供读取, 模板自身存储的节点仍可过滤. 角色成员/执行历史/消息收件人/内容/元数据及租户扩展 JSON 不作为通用筛选条件. 审计变量和结果不参与排序. 需要跨集合检索时, 在分页前按获准范围解析关联 ID.
 - [设置定义](framework_modules/Geex.Extensions.Settings/README.md#升级)改用 `ValidateAndNormalizeAsync` 返回可保存的值. 设置详情新增 `valueFormat`. 重新生成客户端并按[应用菜单](framework_modules/Geex.Extensions.Settings/README.md#应用菜单)核对历史值. 直接创建或修改 `Setting` 的调用方请改用 `ISettingService.SetAsync` 并重新编译. 启动前按[覆盖记录升级检查](framework_modules/Geex.Extensions.Settings/README.md#覆盖记录升级检查)处理重复键, 核查[审批配置](framework_modules/Geex.Extensions.ApprovalFlows/README.md#审批配置)的全局值和租户覆盖. 并发首次保存发生冲突时, 请在收到 HTTP 409 后刷新设置再决定是否重试.

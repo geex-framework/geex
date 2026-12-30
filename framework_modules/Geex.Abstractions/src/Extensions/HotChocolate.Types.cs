@@ -7,7 +7,6 @@ using Geex;
 using Geex.Gql;
 using Geex.Gql.Types;
 using Geex.Gql.Types.Scalars;
-using Geex.Storage;
 using Geex.Utilities;
 using HotChocolate.Execution.Configuration;
 using HotChocolate.Types.Descriptors;
@@ -21,13 +20,6 @@ namespace HotChocolate.Types
 {
     public static class HotChocolateTypesExtension
     {
-        [Obsolete]
-        public static void ConfigEntity<T>(
-            this IObjectTypeDescriptor<T> @this) where T : class, IEntity
-        {
-            //@this.IgnoreMethods();
-        }
-
         public static IInterfaceTypeDescriptor<T> IgnoreMethods<T>(
       this IInterfaceTypeDescriptor<T> descriptor)
         {
