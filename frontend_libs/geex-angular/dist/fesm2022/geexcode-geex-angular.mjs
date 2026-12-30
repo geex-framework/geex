@@ -1225,12 +1225,21 @@ i0.ɵɵngDeclareClassMetadata({ minVersion: "12.0.0", version: "20.3.0", ngImpor
         }] });
 
 // Page bindings own draft boundaries. Business actions cannot clear an uncertain result.
-const onReset = new WeakMap();
-function bindMutationDraft(mutation, reset) {
-    onReset.set(mutation, reset);
+const drafts = new WeakMap();
+const editors = new WeakMap();
+function bindMutationDraft(mutation, reset, review) {
+    drafts.set(mutation, { reset, review });
 }
 function resetMutationDraft(mutation) {
-    onReset.get(mutation)?.();
+    drafts.get(mutation)?.reset();
+}
+function bindMutationLayout(layout, mutation) {
+    editors.set(layout, mutation);
+    return () => editors.delete(layout);
+}
+function reviewMutationLayout(layout) {
+    const mutation = editors.get(layout);
+    return mutation && drafts.get(mutation)?.review();
 }
 
 /** Compare only editable fields, after converting widget values to their API representation. */
@@ -1350,7 +1359,7 @@ class GeexMutation {
     lifetime = inject(DestroyRef);
     draft = {};
     constructor() {
-        bindMutationDraft(this, () => this.startDraft());
+        bindMutationDraft(this, () => this.startDraft(), () => this.reviewPending());
     }
     startDraft(draft = {}) {
         this.draft.cancelReview?.();
@@ -1376,7 +1385,27 @@ class GeexMutation {
     get notFound() {
         return this.rejection?.notFound === true;
     }
-    async run(...args) {
+    run(...args) {
+        if (args.length === 2)
+            return this.attempt(...args);
+        const [mutation, variables, confirmed] = args;
+        return this.attempt(async (context) => {
+            const creating = ordinaryCreate(mutation, variables);
+            const result = await firstValueFrom(this.apollo.mutate({
+                mutation, variables, errorPolicy: "none", ...(creating && { context: context.forCreate() }),
+            }));
+            if (result.error) {
+                if (creating && hasPartialData(result.data))
+                    return;
+                throw result.error;
+            }
+            return result.data;
+        }, confirmed);
+    }
+    reviewPending() {
+        return this.draft.unverified ? this.attempt() : undefined;
+    }
+    async attempt(...args) {
         const draft = this.draft;
         if (this.busy() || !this.current(draft))
             return;
@@ -1387,23 +1416,9 @@ class GeexMutation {
                 await this.verifyCreation(draft);
                 return;
             }
-            if (args.length === 2) {
-                const [execute, confirmed] = args;
-                return await this.execute(draft, execute, confirmed);
-            }
-            const [mutation, variables, confirmed] = args;
-            const creating = ordinaryCreate(mutation, variables);
-            return await this.execute(draft, async (context) => {
-                const result = await firstValueFrom(this.apollo.mutate({
-                    mutation, variables, errorPolicy: "none", ...(creating && { context: context.forCreate() }),
-                }));
-                if (result.error) {
-                    if (creating && hasPartialData(result.data))
-                        return;
-                    throw result.error;
-                }
-                return result.data;
-            }, confirmed);
+            if (!args.length)
+                return;
+            return await this.execute(draft, ...args);
         }
         finally {
             if (this.draft === draft)
@@ -1542,7 +1557,7 @@ class GeexMutation {
                         form.markAllAsTouched();
                         return false;
                     }
-                    const submitted = await submitModalForm(dialog, refreshing ? () => refreshing.refresh() : submit);
+                    const submitted = await submitModalForm(dialog, () => this.reviewPending() ?? (refreshing ? refreshing.refresh() : submit()));
                     saved = submitted && this.current(draft);
                     return saved;
                 }
@@ -4293,7 +4308,7 @@ class EditPageLayoutComponent extends GeexPageLayout {
         return this.showSave() && !this.loading() && !this.disabled() && !this.saving() && this.form().valid;
     }
     async submit() {
-        if (this.saving() || this.loading())
+        if (this.lifetime.destroyed || this.saving() || this.loading())
             return;
         const form = this.form();
         const conflict = this.conflict();
@@ -4305,6 +4320,12 @@ class EditPageLayoutComponent extends GeexPageLayout {
             return;
         this.submitting.set(true);
         try {
+            // A save action may request a preview or confirmation before it reaches mutation.run().
+            const review = reviewMutationLayout(this);
+            if (review) {
+                await review;
+                return;
+            }
             if (!await this.saveAction()(form) || this.lifetime.destroyed || this.form() !== form)
                 return;
             acceptForm(form);
@@ -4442,6 +4463,14 @@ class RoutedEditComponent extends RoutedComponent {
     lists = inject(ListInvalidation);
     originKey;
     canLeave = injectGeexCanLeave(this, () => this.unsavedConfirmTitle);
+    constructor() {
+        super();
+        effect(onCleanup => {
+            const layout = this.layout();
+            if (layout)
+                onCleanup(bindMutationLayout(layout, this.mutation));
+        });
+    }
     beforeOnRouted() {
         // Upload and template editors reuse the same form across route loads.
         resetMutationDraft(this.mutation);
@@ -4613,13 +4642,13 @@ class RoutedEditComponent extends RoutedComponent {
         }
         await this.close(true);
     }
-    static ɵfac = i0.ɵɵngDeclareFactory({ minVersion: "12.0.0", version: "20.3.0", ngImport: i0, type: RoutedEditComponent, deps: null, target: i0.ɵɵFactoryTarget.Component });
+    static ɵfac = i0.ɵɵngDeclareFactory({ minVersion: "12.0.0", version: "20.3.0", ngImport: i0, type: RoutedEditComponent, deps: [], target: i0.ɵɵFactoryTarget.Component });
     static ɵcmp = i0.ɵɵngDeclareComponent({ minVersion: "17.2.0", version: "20.3.0", type: RoutedEditComponent, isStandalone: true, selector: "ng-component", viewQueries: [{ propertyName: "layout", first: true, predicate: EditPageLayoutComponent, descendants: true, isSignal: true }], usesInheritance: true, ngImport: i0, template: "", isInline: true });
 }
 i0.ɵɵngDeclareClassMetadata({ minVersion: "12.0.0", version: "20.3.0", ngImport: i0, type: RoutedEditComponent, decorators: [{
             type: Component,
             args: [{ template: "", standalone: true }]
-        }] });
+        }], ctorParameters: () => [] });
 
 /**
  * Base for components opened inside nz-modal.

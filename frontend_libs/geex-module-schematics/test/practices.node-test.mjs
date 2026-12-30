@@ -135,7 +135,9 @@ function editorFixture() {
     input: Object.assign(value => signal(value), { required: () => signal(undefined) }),
     output: () => ({ emit() {} }),
   });
-  const { RoutedEditComponent } = loadEditor(path.join(library, "delon/base/routed-edit.component.base.ts"), shared);
+  const { RoutedEditComponent } = loadEditor(path.join(library, "delon/base/routed-edit.component.base.ts"), {
+    ...shared, effect: run => run(() => {}),
+  });
   return { ...shared, EditPageLayoutComponent, RoutedEditComponent, SFComponent, FormBuilder };
 }
 
@@ -155,6 +157,7 @@ function submitEditor(page) {
     const { EditPageLayoutComponent } = editorFixture();
     layout = new EditPageLayoutComponent();
     page.layout = () => layout;
+    mutationDraft.bindMutationLayout(layout, page.mutation);
     layout.saved.emit = () => page.onSaved();
   }
   layout.form.set(page.entityForm ?? page.form);
@@ -2635,11 +2638,9 @@ function checkAdminPages(root, platform = false) {
       authentication: { user: () => ({ id: "me" }) }, multiTenant: { current: () => tenant && { code: tenant } },
       settings: { init: async () => {} },
     };
-    const { RoutedEditComponent } = loadEditor(path.join(libs, "geex-angular/src/delon/base/routed-edit.component.base.ts"),
-      { ...fixture, isRouteActive: () => false });
     const { SettingEditComponent } = loadEditor(file("settings/pages/setting-edit.page.ts"), {
       ...fixture, geex, SettingDefinition: {},
-      RoutedEditComponent: class extends RoutedEditComponent {
+      RoutedEditComponent: class extends fixture.RoutedEditComponent {
         I18N = { ...geexI18nPacks["en-us"], Settings: { settingDefinition: { get: () => "key" } } };
         msgSrv = { info() {}, error() {}, success() {} };
       },

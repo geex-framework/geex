@@ -1,11 +1,11 @@
-import { Component, inject, signal, viewChild } from "@angular/core";
+import { Component, effect, inject, signal, viewChild } from "@angular/core";
 import { NavigationCancel, NavigationEnd, NavigationError, NavigationSkipped } from "@angular/router";
 import type { ACLCanType } from "@delon/acl";
 import { isEqual } from "lodash-es";
 import { filter, firstValueFrom } from "rxjs";
 import { GeexEditConflict } from "../../edit-conflict";
 import { acceptForm } from "../../extensions/form-changes";
-import { resetMutationDraft } from "../../mutation-draft";
+import { bindMutationLayout, resetMutationDraft } from "../../mutation-draft";
 import { EditPageLayoutComponent } from "../layout/edit-page-layout.component";
 import { injectGeexCanLeave, isRouteActive, ListInvalidation } from "../router/geex-tab.service";
 import { GeexHint, GeexTypedFormGroup } from "../types";
@@ -37,6 +37,14 @@ export abstract class RoutedEditComponent<
   private readonly lists = inject(ListInvalidation);
   private originKey?: string;
   readonly canLeave = injectGeexCanLeave(this, () => this.unsavedConfirmTitle);
+
+  constructor() {
+    super();
+    effect(onCleanup => {
+      const layout = this.layout();
+      if (layout) onCleanup(bindMutationLayout(layout, this.mutation));
+    });
+  }
 
   protected override beforeOnRouted(): void {
     // Upload and template editors reuse the same form across route loads.

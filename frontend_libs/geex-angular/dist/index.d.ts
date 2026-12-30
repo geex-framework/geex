@@ -217,6 +217,8 @@ declare class GeexMutation {
     get notFound(): boolean;
     run<TData, TVariables extends OperationVariables>(mutation: TypedDocumentNode<TData, TVariables>, variables: NoInfer<TVariables>, confirmed: (data: NonNullable<Apollo.MutateResult<TData>["data"]>) => boolean): Promise<NonNullable<Apollo.MutateResult<TData>["data"]> | undefined>;
     run<T>(...args: Callback<T>): Promise<NonNullable<T> | undefined>;
+    private reviewPending;
+    private attempt;
     private execute;
     private verifyCreation;
     private confirming;
@@ -1209,6 +1211,7 @@ declare abstract class RoutedEditComponent<TParams extends GeexHint<{
     private readonly lists;
     private originKey?;
     readonly canLeave: () => Promise<boolean>;
+    constructor();
     protected beforeOnRouted(): void;
     protected bindForm(form: GeexTypedFormGroup<TEditSchema>): void;
     private awaitingCommit?;

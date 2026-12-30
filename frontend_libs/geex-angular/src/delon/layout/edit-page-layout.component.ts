@@ -12,6 +12,7 @@ import { NzToolTipModule } from "ng-zorro-antd/tooltip";
 
 import type { GeexEditConflict } from "../../edit-conflict";
 import { acceptForm } from "../../extensions/form-changes";
+import { reviewMutationLayout } from "../../mutation-draft";
 import { GEEX_I18N } from "../tokens";
 
 @Component({
@@ -96,7 +97,7 @@ export class EditPageLayoutComponent<TForm extends FormGroup = FormGroup> extend
   }
 
   async submit(): Promise<void> {
-    if (this.saving() || this.loading()) return;
+    if (this.lifetime.destroyed || this.saving() || this.loading()) return;
     const form = this.form();
     const conflict = this.conflict();
     if (conflict?.has(form)) {
@@ -106,6 +107,12 @@ export class EditPageLayoutComponent<TForm extends FormGroup = FormGroup> extend
     if (!this.canSave) return;
     this.submitting.set(true);
     try {
+      // A save action may request a preview or confirmation before it reaches mutation.run().
+      const review = reviewMutationLayout(this);
+      if (review) {
+        await review;
+        return;
+      }
       if (!await this.saveAction()(form) || this.lifetime.destroyed || this.form() !== form) return;
       acceptForm(form);
     } finally {

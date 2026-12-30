@@ -76,10 +76,11 @@ const { requireListPage, IncompleteListPageError } = load("./list-page.ts");
 const { GeexListSelection, listFilters } = load("./list-selection.ts", { signal, computed, untracked, isEqual, requireListPage, IncompleteListPageError });
 
 const { GeexEditConflict } = load("../../edit-conflict.ts", { signal });
+const drafts = load("../../mutation-draft.ts");
 const changes = load("../../extensions/form-changes.ts", { cloneDeep, isEqual });
 load("../../extensions/angular.extension.ts", { ...changes, Router: class {}, signal, ActivatedRouteSnapshot, AbstractControl, FormBuilder, FormControl });
 const { EditPageLayoutComponent } = load("../layout/edit-page-layout.component.ts", {
-  ...changes, Component: () => type => type, GeexPageLayout: class {}, ViewEncapsulation,
+  ...changes, ...drafts, Component: () => type => type, GeexPageLayout: class {}, ViewEncapsulation,
   inject: token => token ?? {}, viewChild: () => () => undefined, DestroyRef: { destroyed: false },
   signal, computed, input: Object.assign(signal, { required: () => signal(undefined) }),
   output: () => ({ emit() {} }), afterRenderEffect() {},
@@ -140,7 +141,7 @@ function page(kind, invalidation, dictionary = geexI18nPacks["zh-cn"], RoutedCom
     NzMessageService: { info: text => instance.msgSrv.info(text) },
   });
   const exports = load(`./routed-${kind}.component.base.ts`, {
-    resetMutationDraft() {},
+    ...drafts, effect: run => run(() => {}),
     NavigationEnd, NavigationCancel, NavigationError, NavigationSkipped, filter, firstValueFrom,
     RoutedComponent, GeexEditConflict, ...changes, viewChild: () => () => undefined, GeexListSelection, listFilters, requireListPage, IncompleteListPageError, signal, computed, cloneDeep, injectGeexCanLeave, isEqual, addDays, startOfDay, isRouteActive,
     Component: () => type => type, takeUntilDestroyed: () => {},

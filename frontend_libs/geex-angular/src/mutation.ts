@@ -125,7 +125,7 @@ export class GeexMutation {
   private draft: Draft = {};
 
   constructor() {
-    bindMutationDraft(this, () => this.startDraft());
+    bindMutationDraft(this, () => this.startDraft(), () => this.reviewPending());
   }
 
   private startDraft(draft: Draft = {}): Draft {
@@ -164,9 +164,29 @@ export class GeexMutation {
     confirmed: (data: NonNullable<Apollo.MutateResult<TData>["data"]>) => boolean,
   ): Promise<NonNullable<Apollo.MutateResult<TData>["data"]> | undefined>;
   run<T>(...args: Callback<T>): Promise<NonNullable<T> | undefined>;
-  async run<T, V extends OperationVariables>(
+  run<T, V extends OperationVariables>(
     ...args: Callback<T> | [TypedDocumentNode<T, V>, V, (data: NonNullable<Apollo.MutateResult<T>["data"]>) => boolean]
   ) {
+    if (args.length === 2) return this.attempt(...args);
+    const [mutation, variables, confirmed] = args;
+    return this.attempt(async context => {
+      const creating = ordinaryCreate(mutation, variables);
+      const result = await firstValueFrom(this.apollo.mutate<T, V>({
+        mutation, variables, errorPolicy: "none", ...(creating && { context: context.forCreate() }),
+      }));
+      if (result.error) {
+        if (creating && hasPartialData(result.data)) return;
+        throw result.error;
+      }
+      return result.data;
+    }, confirmed);
+  }
+
+  private reviewPending(): Promise<void> | undefined {
+    return this.draft.unverified ? this.attempt() : undefined;
+  }
+
+  private async attempt<T = void>(...args: [] | Callback<T | undefined>) {
     const draft = this.draft;
     if (this.busy() || !this.current(draft)) return;
     this.busy.set(true);
@@ -176,22 +196,8 @@ export class GeexMutation {
         await this.verifyCreation(draft);
         return;
       }
-      if (args.length === 2) {
-        const [execute, confirmed] = args;
-        return await this.execute(draft, execute, confirmed);
-      }
-      const [mutation, variables, confirmed] = args;
-      const creating = ordinaryCreate(mutation, variables);
-      return await this.execute(draft, async context => {
-        const result = await firstValueFrom(this.apollo.mutate<T, V>({
-          mutation, variables, errorPolicy: "none", ...(creating && { context: context.forCreate() }),
-        }));
-        if (result.error) {
-          if (creating && hasPartialData(result.data)) return;
-          throw result.error;
-        }
-        return result.data;
-      }, confirmed);
+      if (!args.length) return;
+      return await this.execute(draft, ...args);
     } finally {
       if (this.draft === draft) this.busy.set(false);
     }
@@ -326,7 +332,7 @@ export class GeexMutation {
             form.markAllAsTouched();
             return false;
           }
-          const submitted = await submitModalForm(dialog, refreshing ? () => refreshing.refresh() : submit);
+          const submitted = await submitModalForm(dialog, () => this.reviewPending() ?? (refreshing ? refreshing.refresh() : submit()));
           saved = submitted && this.current(draft);
           return saved;
         } finally {

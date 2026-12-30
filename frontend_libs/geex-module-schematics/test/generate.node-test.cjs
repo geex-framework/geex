@@ -314,7 +314,7 @@ require("node:vm").runInNewContext(ts.transpileModule(
   exports: routed,
   require: () => ({
     ...conflict, isEqual: angular("lodash-es").isEqual, signal: angular("@angular/core").signal,
-    resetMutationDraft() {},
+    resetMutationDraft() {}, effect: run => run(() => {}),
     Component: () => type => type, inject() {}, viewChild: () => () => undefined, injectGeexCanLeave() {},
     RoutedComponent: class { can() { return true; } },
   }),

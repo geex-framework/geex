@@ -3,13 +3,14 @@ import fs from "node:fs";
 import { describe, it } from "node:test";
 import vm from "node:vm";
 import ts from "typescript";
-import { signal } from "@angular/core";
+import { computed, signal, ViewEncapsulation } from "@angular/core";
 import { ServerError } from "@apollo/client";
 import { getOperationAST, parse } from "graphql";
 import { escape, isEqual } from "lodash-es";
 import { firstValueFrom, of, Subject, throwError } from "rxjs";
 
 await import("@angular/compiler");
+const { FormGroup } = await import("@angular/forms");
 const createContext = await import("./http/create-result.ts");
 const drafts = await import("./mutation-draft.ts");
 const { HttpErrorResponse } = await import("@angular/common/http");
@@ -17,17 +18,25 @@ const editDocument = parse("mutation Edit { save }");
 const deleteDocument = parse("mutation Remove($ids: [String!]!) { deleted: deleteItems(ids: $ids) }");
 const createDocument = parse("mutation New($request: CreateItemRequest!) { create: createItem(request: $request) { id } }");
 
-function routedEditor(mutation) {
-  const source = fs.readFileSync(new URL("./delon/base/routed-edit.component.base.ts", import.meta.url), "utf8");
+function loadPage(file, bindings) {
+  const source = fs.readFileSync(new URL(file, import.meta.url), "utf8");
   const exports = {};
   const stubs = {
-    ...drafts, Component: () => type => type, RoutedComponent: class {}, GeexEditConflict: class {},
-    signal, viewChild: () => () => undefined, injectGeexCanLeave() {}, inject: () => ({}),
+    ...drafts, ...changes, Component: () => type => type, inject: token => token ?? {},
+    signal, computed, viewChild: () => () => undefined, ...bindings,
   };
   vm.runInNewContext(ts.transpileModule(source, {
     compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022, experimentalDecorators: true },
   }).outputText, { exports, require: () => stubs });
-  return Object.assign(new exports.RoutedEditComponent(), { mutation });
+  return exports;
+}
+
+function routedEditor(mutation, layout) {
+  const { RoutedEditComponent } = loadPage("./delon/base/routed-edit.component.base.ts", {
+    RoutedComponent: class { mutation = mutation; }, GeexEditConflict: class {}, injectGeexCanLeave() {},
+    viewChild: () => signal(layout), effect: run => run(() => {}),
+  });
+  return new RoutedEditComponent();
 }
 
 const pack = fs.readFileSync(new URL("./i18n/geex-i18n-packs.ts", import.meta.url), "utf8");
@@ -43,6 +52,11 @@ const changes = {};
 const changesSource = fs.readFileSync(new URL("./extensions/form-changes.ts", import.meta.url), "utf8");
 vm.runInNewContext(ts.transpileModule(changesSource, { compilerOptions: { module: ts.ModuleKind.CommonJS } }).outputText,
   { exports: changes, require: () => ({ isEqual }) });
+
+const { EditPageLayoutComponent } = loadPage("./delon/layout/edit-page-layout.component.ts", {
+  GeexPageLayout: class {}, ViewEncapsulation, afterRenderEffect() {},
+  input: Object.assign(signal, { required: () => signal(undefined) }), output: () => ({ emit() {} }),
+});
 
 const source = fs.readFileSync(new URL("./mutation.ts", import.meta.url), "utf8");
 const javascript = ts.transpileModule(source, {
@@ -299,6 +313,84 @@ describe("enterprise form submissions", () => {
       input: { requestNo: " ", nested: { requestNo: "unrelated" } } }, Boolean);
     assert.equal(calls.length, 3);
     assert.equal(messages[0], dict.geexI18nPacks["zh-cn"].Geex.mutation.checkCreate);
+  });
+
+  it("checks a lost receipt before preparing permissions again, even for a page-owned form", async () => {
+    for (const owned of [false, true]) {
+      const { action, modal, apollo, calls } = setup();
+      const layout = new EditPageLayoutComponent();
+      const page = routedEditor(action, layout);
+      const form = new FormGroup({});
+      form.markAsDirty();
+      if (!owned) page.entityForm = form;
+      page.beforeOnRouted();
+      layout.form.set(form);
+      let previews = 0, saved = 0;
+      layout.saved.emit = () => saved++;
+      layout.saveAction.set(async () => {
+        previews++;
+        return !!await action.run(createDocument, { request: {} }, data => !!data.create?.id);
+      });
+      apollo.result = throwError(() => new Error("lost"));
+      const first = layout.submit();
+      assert.equal(previews, 1);
+      await first;
+      assert.equal(calls.length, 1);
+      for (const ok of [false, true]) {
+        const checking = layout.submit();
+        assert.equal(previews, 1);
+        assert.equal(action.pending(), true);
+        assert.equal(layout.saving(), true);
+        await layout.submit();
+        await modal.close(ok);
+        await checking;
+        assert.equal(calls.length, 1);
+        assert.equal(saved, 0);
+        assert.equal(form.dirty, true);
+      }
+      apollo.result = of({ data: { create: { id: "second" } } });
+      await layout.submit();
+      assert.equal(previews, 2);
+      assert.equal(calls.length, 2);
+      assert.equal(saved, 1);
+      assert.equal(form.pristine, true);
+    }
+  });
+
+  it("checks an uncertain SDK create before re-entering the form dialog submit callback", async () => {
+    const { action, modal } = setup();
+    const review = { ...modal, element: { inert: false } };
+    modal.confirm = options => review.confirm(options);
+    let preparations = 0, writes = 0, saved = 0;
+    action.openForm({ form: new FormGroup({}), submit: async () => {
+      preparations++;
+      return !!await action.run(async context => {
+        context.forCreate();
+        return ++writes === 1 ? null : { id: "second" };
+      }, item => !!item.id);
+    }, afterSuccess: () => saved++ });
+    const save = modal.options.nzOnOk;
+    const first = save();
+    assert.equal(preparations, 1);
+    assert.equal(await first, false);
+    for (const ok of [false, true]) {
+      const checking = save();
+      assert.equal(preparations, 1);
+      assert.equal(action.pending(), true);
+      assert.equal(modal.element.inert, true);
+      assert.equal(await save(), false);
+      await review.close(ok);
+      assert.equal(await checking, false);
+      assert.equal(modal.element.inert, false);
+      assert.equal(writes, 1);
+      assert.equal(saved, 0);
+    }
+    assert.equal(await save(), true);
+    assert.equal(preparations, 2);
+    assert.equal(writes, 2);
+    modal.afterClose.complete();
+    await Promise.resolve();
+    assert.equal(saved, 1);
   });
 
   it("isolates late failures across route reuse, replacement forms and destruction", async () => {
