@@ -11,7 +11,17 @@ import { GEEX_PERMISSION_FILTER } from "@geexcode/geex-extensions-identity";
   selector: "app-permissions",
   providers: [{ provide: NG_VALUE_ACCESSOR, useExisting: forwardRef(() => PermissionsComponent), multi: true }],
   templateUrl: "./permissions.component.html",
-  styles: [".permission-label { white-space: normal; overflow-wrap: anywhere; }"],
+  styles: [`
+    .permission-label { white-space: normal; overflow-wrap: anywhere; cursor: default; }
+    .permission-label input {
+      width: 16px;
+      height: 16px;
+      margin: 0;
+      margin-inline: -4px 12px;
+      vertical-align: middle;
+      cursor: not-allowed;
+    }
+  `],
   standalone: true,
   imports: [FormsModule, NzTreeModule, NzInputModule, NzIconModule],
 })
@@ -42,7 +52,8 @@ export class PermissionsComponent implements ControlValueAccessor {
   readonly nodes = computed<NzTreeNodeOptions[]>(() => {
     const query = this.search().trim().toLowerCase();
     const groups = new Map<string, NzTreeNodeOptions>();
-    const common = { selectable: false, disableCheckbox: this.disabled() };
+    // NG-ZORRO excludes disabled nodes when computing checked and mixed ancestors.
+    const common = { selectable: false };
     for (const key of this.options()) {
       const module = key.split("_")[0];
       const group = this.I18N.permissions.get(module, module);
