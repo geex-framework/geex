@@ -90,7 +90,6 @@ namespace Geex.Tests
 
             using var content = new StringContent(JsonSerializer.Serialize(request), Encoding.UTF8, "application/json");
             using var response = await client.PostAsync(endpoint, content);
-            await CaptureGraphQlAttribute.Record(client, query, variables, response);
             return await response.ParseGraphQLResponse(ignoreError);
         }
 

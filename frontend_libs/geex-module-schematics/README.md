@@ -189,6 +189,8 @@ pnpm --dir client/admin/ClientApp geex generate contracts/inventory.json --schem
 
 若编辑目标已不存在, 则生成的编辑方法抛出 `GeexExceptionType.NotFound` 对应的 `BusinessException`. 已生成的模块在 `Gql/<Entity>.Mutation.cs` 中按 ID 查询记录, 在调用实体的 `Edit` 前处理空结果.
 
+对没有幂等请求号的普通新增, 生成页在 `mutation.run` 的最后传入 `{ createFor: () => this.entityForm }`. 若新增结果未确认, 则再次保存应先请操作人核实是否已创建. 确认未创建后仍需主动保存. 旧模块的保存调用由项目维护, 追加字段时保留原逻辑. 升级已有模块时, 请在 `pages/edit.page.ts` 的创建分支接入[草稿核对](../geex-angular/README.md#saving-and-confirming-changes-in-1100).
+
 生成页在编辑权限检查后调用 `form.getChanges(editable)`. 若差量为空, 则保存函数应提示 `I18N.Geex.editDraft.noChanges` 并返回 `false`. 此时保留下一次实际编辑所需的版本回读标记. 创建操作仍使用创建契约. 保存和冲突复核应共用同一个可编辑字段转换函数.
 
 在 `editReview` 中配置 `project: editable`. 用 `labels` 按可编辑字段逐个取文案, 例如 `labels: () => ({ name: this.labels.fields.name })`. 当追加字段时, CLI 应同步 `geex:reviewLabels` 区段. 旧页面的默认 `editReview` 可随追加自动迁移. 已定制的复核逻辑由项目按上述方式迁移, 自定义字段的标签放在该区段外.

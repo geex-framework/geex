@@ -24,8 +24,8 @@ export function createAuthorizationModule(injector: Injector): AuthorizationModu
 
   const module: AuthorizationModule = {
     canActivate: async (_route: ActivatedRouteSnapshot, state: RouterStateSnapshot): Promise<boolean | UrlTree> => {
+      if (injector.get(GeexStartupService, null)?.consumeAutoLoginRedirect()) return false;
       if (!oauth().hasValidAccessToken()) {
-        if (injector.get(GeexStartupService, null)?.consumeAutoLoginRedirect()) return false;
         return router().parseUrl(`${injector.get(GEEX_LOGIN_PATH)}?redirect_uri=${encodeURIComponent(state.url)}`);
       }
 

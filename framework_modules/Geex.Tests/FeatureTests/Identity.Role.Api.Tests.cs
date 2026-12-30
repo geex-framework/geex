@@ -137,11 +137,23 @@ namespace Geex.Tests.FeatureTests
 
             var (responseData, responseString) = await client.PostGqlRequest( query, new { roleCode = testRoleCode, roleName = testRoleName });
 
+            responseData["errors"].ShouldBeNull(responseString);
             var createdRole = responseData["data"]["createRole"];
             ((string)createdRole["code"]).ShouldBe(testRoleCode);
             ((string)createdRole["name"]).ShouldBe(testRoleName);
             ((bool)createdRole["isStatic"]).ShouldBe(false);
             ((bool)createdRole["isDefault"]).ShouldBe(false);
+
+            var id = createdRole["id"]!.GetValue<string>();
+            var (read, body) = await client.PostGqlRequest(
+                "query($id: String!) { roles(filter: { id: { eq: $id } }) { items { id code name isStatic isDefault } } }", new { id });
+            read["errors"].ShouldBeNull(body);
+            var saved = Assert.Single(read["data"]!["roles"]!["items"]!.AsArray())!;
+            saved["id"]!.GetValue<string>().ShouldBe(id);
+            saved["code"]!.GetValue<string>().ShouldBe(testRoleCode);
+            saved["name"]!.GetValue<string>().ShouldBe(testRoleName);
+            saved["isStatic"]!.GetValue<bool>().ShouldBeFalse();
+            saved["isDefault"]!.GetValue<bool>().ShouldBeFalse();
         }
 
         [Fact]

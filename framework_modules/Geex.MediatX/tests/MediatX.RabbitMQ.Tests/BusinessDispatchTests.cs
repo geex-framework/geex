@@ -347,6 +347,7 @@ public sealed partial class DistributedEventTests
     {
         await ShippingDatabase();
         var sent = new ParcelDispatched(Guid.NewGuid().ToString("N"), "杭州", 3.75m);
+        var sentAt = DateTimeOffset.UtcNow;
         using (var scope = _sender.CreateScope())
         {
             var shipping = scope.ServiceProvider.GetRequiredService<IUnitOfWork>();
@@ -356,6 +357,9 @@ public sealed partial class DistributedEventTests
                 await shipping.Notify(sent);
         }
 
-        Assert.Equal(sent, await _dock.NextArrival());
+        var received = await _dock.NextArrival();
+        var receivedAt = DateTimeOffset.UtcNow;
+        Assert.Equal(sent, received);
+        await RecordDelivery(new { fromEventList, sentAt, sent, receivedAt, received });
     }
 }

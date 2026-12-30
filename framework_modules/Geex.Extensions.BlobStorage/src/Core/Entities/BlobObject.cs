@@ -479,7 +479,7 @@ namespace Geex.Extensions.BlobStorage.Core.Entities
                 }
 
                 var bufferSize = GetBufferSize(this.FileSize);
-                dataStream = new FileStream(filePath, FileMode.Open, FileAccess.Read, FileShare.Read, bufferSize,
+                dataStream = new FileStream(filePath, FileMode.Open, FileAccess.Read, FileShare.Read | FileShare.Delete, bufferSize,
                     FileOptions.SequentialScan | FileOptions.Asynchronous);
                 return dataStream;
             }

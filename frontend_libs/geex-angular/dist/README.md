@@ -66,7 +66,9 @@ Call `GeexAuthLogout.logout()` to cancel the current session. After a successful
 
 Startup resolves an explicit `__tenant` before activating an existing session, with or without `_autoLogin=1`. Even a code matching the cookie is checked. A successful auto-login retains the business parameters and fragment.
 
-When startup initiates an anonymous automatic challenge, the issuer decides whether to sign the user in or display a login page. The default authorization module calls `GeexStartupService.consumeAutoLoginRedirect()` to cancel just the first guarded navigation in that document. Subsequent anonymous navigations still redirect to the configured login path with the business URL.
+When startup initiates an automatic challenge, the default authorization module calls `GeexStartupService.consumeAutoLoginRedirect()` before checking the current session. It cancels only the first guarded navigation in the departing document, including for an already signed-in user. On return, a valid tab-only session can resume the original business link even if the issuer has no shared session. Subsequent navigations apply the normal tenant checks for a valid session or redirect anonymous users to the configured login path with the business URL.
+
+During startup, modules can read `GeexStartupService.pendingAutoLoginRedirect` without consuming the guard decision. A module must finish its initial data load before this promise can settle. Schedule live subscriptions separately. When the promise resolves to `true`, leave them for the document that handles the return. When it resolves to `false`, subscribe only if the session is still current. Outside startup the getter returns `null`. The messaging module follows this pattern for the unread inbox.
 
 A tab keeps its own tenant selection. Geex adds `__tenant` to requests and to the WebSocket handshake on each connection. Host requests carry an empty value in the query so a proxy can drop the empty header without falling back to the tenant cookie from another tab. Preserve blank query values when forwarding these requests.
 
@@ -181,6 +183,15 @@ Omitted or `undefined` fields stay unchanged. Use `null` for a clearable scalar,
 For partial updates, check the normalized changes after filtering out fields the user cannot edit and before adding `id` or `revision`. If the result is empty, the editor should show `I18N.Geex.editDraft.noChanges` once and stop before any permission preview, version lookup or mutation. Return `false` from a routed save or an `openForm` submit callback. In a `configureForm` callback, return without calling `success()`. The editor stays open with its input, baseline and dirty state intact. Creation and actions that submit a complete form follow their own contracts.
 
 In V11, bind the editable fields with `[form]`, pass the save function through `[saveAction]` and handle navigation in `(saved)`. Use the same boolean result for creation and editing. Save the ID from a confirmed creation before returning `true`. If navigation is cancelled, a subsequent save requires edit access and targets the same record.
+
+For a create operation without an idempotency key, supply the current draft identity. Keep the same identity while editing the draft. A new dialog needs its own identity even if it uses the same form controls.
+
+```ts
+const result = await this.mutation.run(createItem, { request }, data => !!data.createItem?.id,
+  { createFor: () => this.entityForm });
+```
+
+When a callback wraps an SDK operation, pass its context through to the SDK. For example, use `context => geex.blobStorage.create(variables, { ...context, useMultipart: true })`. If the receipt is missing, check the list in another tab. The next save asks whether you verified that no record was created. Confirming enables a separate submission. For operations with a request number, keep their existing reconciliation flow.
 
 The layout checks validity and locks input, extra actions, Save, Cancel and Back until the promise settles. A `false` result or exception keeps the values and baseline for retry. A `true` result makes the same form pristine, updates its baseline and emits `saved` after unlocking. A replaced or destroyed form ignores the late completion. Use the optional `[busy]="mutation.pending"` signal only for an independent action such as an approval. The layout reads it synchronously when a route guard runs.
 

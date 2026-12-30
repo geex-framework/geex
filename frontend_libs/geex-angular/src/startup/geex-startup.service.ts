@@ -85,23 +85,25 @@ export class GeexStartupService {
     return target.href;
   }
 
-  private bootstrapPromise: Promise<void> | null = null;
+  private bootstrapPromise: Promise<boolean> | null = null;
   private bootstrapped = false;
   private sessionWatchStarted = false;
   private autoLoginPending = false;
+
+  /** Resolves to true if startup handed off to the issuer. Module initializers must finish before this resolves. */
+  get pendingAutoLoginRedirect(): Promise<boolean> | null {
+    return this.bootstrapPromise;
+  }
 
   /** APP_INITIALIZER entry. Safe to call concurrently; runs the bootstrap pipeline once. */
   async load(): Promise<void> {
     if (this.bootstrapped) {
       return;
     }
-    if (this.bootstrapPromise) {
-      return this.bootstrapPromise;
-    }
-    this.bootstrapPromise = this.bootstrap().finally(() => {
+    this.bootstrapPromise ??= this.bootstrap().then(() => this.autoLoginPending).finally(() => {
       this.bootstrapPromise = null;
     });
-    return this.bootstrapPromise;
+    await this.bootstrapPromise;
   }
 
   private async bootstrap(): Promise<void> {
@@ -277,7 +279,7 @@ export class GeexStartupService {
     }
   }
 
-  /** The issuer owns the first anonymous redirect once startup has requested an automatic challenge. */
+  /** The issuer owns the first guarded navigation while the current document is leaving. */
   consumeAutoLoginRedirect(): boolean {
     if (!this.autoLoginPending) return false;
     this.autoLoginPending = false;
@@ -293,7 +295,7 @@ export class GeexStartupService {
     history.replaceState(history.state, "", url.href);
     sessionStorage.setItem(autoLoginTarget, target);
     this.login.start(target);
-    this.autoLoginPending = !this.oAuthService.hasValidAccessToken();
+    this.autoLoginPending = true;
   }
 
   private findMenuByLink(menus: Menu[], link: string): Menu | undefined {

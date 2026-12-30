@@ -24,6 +24,7 @@ function startup(href, redirectUri = "https://admin.example/auth/login") {
   vm.runInNewContext(outputText, { URL, location, history, sessionStorage, exports, require: () => ({ GEEX_APP_MENU_SETTING: "AppAppMenu", Injectable: () => type => type }) });
   const calls = [];
   const service = Object.assign(Object.create(exports.GeexStartupService.prototype), {
+    autoLoginPending: false,
     loginPath: "/auth/login",
     login: { start: target => calls.push(target) },
     oAuthService: {
@@ -105,19 +106,48 @@ function boot(href, multiTenant, cookie = "prior") {
 }
 
 it("reserves just the initial guarded navigation for an automatic challenge", async () => {
-  const direct = boot("https://admin.example/inventory");
-  await direct.service.load();
-  assert.equal(direct.service.consumeAutoLoginRedirect(), false);
+  for (const signedIn of [false, true]) {
+    const direct = boot("https://admin.example/inventory");
+    direct.service.oAuthService.hasValidAccessToken = () => signedIn;
+    await direct.service.load();
+    assert.equal(direct.service.consumeAutoLoginRedirect(), false);
 
-  const automatic = boot("https://admin.example/inventory?_autoLogin=1");
-  await automatic.service.load();
-  assert.equal(automatic.service.consumeAutoLoginRedirect(), true);
-  assert.equal(automatic.service.consumeAutoLoginRedirect(), false);
+    const automatic = boot("https://admin.example/inventory?_autoLogin=1");
+    automatic.service.oAuthService.hasValidAccessToken = () => signedIn;
+    await automatic.service.load();
+    assert.equal(automatic.service.consumeAutoLoginRedirect(), true);
+    assert.equal(automatic.service.consumeAutoLoginRedirect(), false);
+  }
+});
 
-  const signedIn = boot("https://admin.example/inventory?_autoLogin=1");
-  signedIn.service.oAuthService.hasValidAccessToken = () => true;
-  await signedIn.service.load();
-  assert.equal(signedIn.service.consumeAutoLoginRedirect(), false);
+it("reports the actual startup handoff to modules independently of the one-shot route guard", async () => {
+  for (const [url, multiTenant, expected] of [
+    ["/messaging/unread?_autoLogin=1", undefined, true],
+    ["/messaging/unread", undefined, false],
+    ["/messaging/unread?_autoLogin=1", { ready: () => false }, false],
+    ["/messaging/unread?__tenant=old&_autoLogin=1", { switchTenant: async () => "superseded", ready: () => true }, false],
+  ]) {
+    const { service } = boot("https://admin.example" + url, multiTenant);
+    service.oAuthService.hasValidAccessToken = () => true;
+    let decision;
+    service.geex.init = async () => { decision = service.pendingAutoLoginRedirect; };
+    await Promise.all([service.load(), service.load()]);
+    assert.equal(service.consumeAutoLoginRedirect(), expected);
+    assert.equal(await decision, expected);
+    assert.equal(service.consumeAutoLoginRedirect(), false);
+    assert.equal(service.pendingAutoLoginRedirect, null);
+  }
+});
+
+it("does not report a handoff when starting automatic authorization throws", async () => {
+  const app = boot("https://admin.example/messaging/unread?_autoLogin=1");
+  let decision;
+  app.service.geex.init = async () => { decision = app.service.pendingAutoLoginRedirect; };
+  app.service.login.start = () => { throw new Error("Could not start authorization"); };
+  await app.service.load();
+  assert.equal(app.navigation.url, "/exception/500");
+  assert.equal(await decision, false);
+  assert.equal(app.service.consumeAutoLoginRedirect(), false);
 });
 
 it("initializes application modules and binds the session before starting automatic login", async () => {
@@ -138,6 +168,7 @@ for (const status of ["invalid", "disabled", "unavailable"]) {
       await app.service.load();
       await app.service.load();
       assert.deepEqual(app.calls, ["ui", "tenant"]);
+      assert.equal(app.service.consumeAutoLoginRedirect(), false);
       assert.equal(app.sessionStorage.getItem("geex.authentication.autoLoginTarget"), null);
       assert.equal(app.location.href, "https://admin.example/auth/login");
       assert.equal(app.service.tenantRecovery.code, "target");
@@ -206,6 +237,7 @@ it("does not recover a superseded tenant or start its challenge", async () => {
   await app.service.load();
   assert.equal(app.service.tenantRecovery, undefined);
   assert.equal(app.warning, undefined);
+  assert.equal(app.service.consumeAutoLoginRedirect(), false);
   assert.deepEqual(app.calls, ["init", "bind"]);
 });
 
@@ -220,6 +252,7 @@ it("revalidates a tenant matching the cookie and refuses automatic login for an 
   const saved = boot("https://admin.example/todo?_autoLogin=1", { ready: () => false });
   await saved.service.load();
   assert.deepEqual(saved.calls, ["init", "bind"]);
+  assert.equal(saved.service.consumeAutoLoginRedirect(), false);
 });
 
 it("offers the failed business link on the configured 500 page, including after refresh", async () => {
@@ -285,6 +318,33 @@ it("strips only applied tenant and auto-login controls before starting the chall
     assert.deepEqual(app.calls, ["init", "bind", "/todo?code=SP123#details"]);
     assert.equal(app.location.href, "https://admin.example/todo?code=SP123#details");
   }
+});
+
+it("resumes the active tab on the returning document after an automatic challenge without shared sign-in", async () => {
+  const key = "geex.authentication.autoLoginTarget";
+  const target = "/messaging/unread?code=handover&state=night#pending";
+  const app = boot("https://admin.example/messaging/unread?__tenant=east&_autoLogin=1&code=handover&state=night#pending", {
+    switchTenant: async code => { app.calls.push(code); return "applied"; },
+    ready: () => true,
+  });
+  app.service.oAuthService.hasValidAccessToken = () => true;
+  await app.service.load();
+  assert.deepEqual(app.calls, ["east", "init", "bind", target]);
+  assert.equal(app.service.consumeAutoLoginRedirect(), true);
+  const pending = app.sessionStorage.getItem(key);
+  assert.equal(pending, target);
+
+  const callback = new URL(app.service.oAuthService.redirectUri);
+  callback.searchParams.set("error", "access_denied");
+  callback.searchParams.set("state", "nonce;" + encodeURIComponent(target));
+  const next = boot(callback.href);
+  next.sessionStorage.setItem(key, pending);
+  next.service.oAuthService.hasValidAccessToken = () => true;
+  await next.service.load();
+  assert.equal(next.location.href, "https://admin.example" + target);
+  assert.equal(next.sessionStorage.getItem(key), null);
+  assert.deepEqual(next.calls, ["init", "bind"]);
+  assert.equal(next.service.consumeAutoLoginRedirect(), false);
 });
 
 it("keeps the tab's original route for manual login after a matching automatic challenge", async () => {

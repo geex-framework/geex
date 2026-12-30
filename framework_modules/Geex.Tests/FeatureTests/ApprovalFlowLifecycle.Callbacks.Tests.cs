@@ -17,17 +17,19 @@ public sealed partial class ApprovalFlowLifecycleTests
         var setup = await CreateFlow(associated: true);
         var expectedFlow = approve ? ApprovalFlowStatus.Finished : ApprovalFlowStatus.Closed;
         var expectedEntity = approve ? ApproveStatus.Approved : ApproveStatus.Default;
+        var observed = new List<(ApprovalFlowStatus Hook, ApprovalFlowStatus Flow, ApproveStatus Entity, bool InTransaction)>();
         using (var scope = RootService.CreateScope())
         {
             using var actor = scope.ServiceProvider.GetRequiredService<ICurrentUser>().Change(setup.ApproverId);
             var work = scope.ServiceProvider.GetRequiredService<IUnitOfWork>();
             var flow = work.Query<ApprovalFlow>().Single(x => x.Id == setup.FlowId);
             var entity = Assert.IsType<LifecycleApprovalEntity>(flow.AssociatedEntity.Value);
-            var observed = new List<(ApprovalFlowStatus, ApproveStatus)>();
             entity.ObserveTransition = status =>
             {
-                Assert.True(work.DbContext.Session.IsInTransaction);
-                observed.Add((status, entity.ApproveStatus));
+                var inTransaction = work.DbContext.Session.IsInTransaction;
+                Assert.True(inTransaction);
+                // CloseAsync assigns the in-memory flow status after the hook returns.
+                observed.Add((status, flow.Status, entity.ApproveStatus, inTransaction));
                 if (fail) throw new InvalidOperationException("Rejected by business rule");
             };
             Task Complete() => approve
@@ -44,17 +46,24 @@ public sealed partial class ApprovalFlowLifecycleTests
                 await Complete();
                 await work.SaveChanges();
             }
-            Assert.Equal((expectedFlow, expectedEntity), Assert.Single(observed));
         }
 
+        var transition = Assert.Single(observed);
+        Assert.Equal((expectedFlow, expectedEntity), (transition.Hook, transition.Entity));
         using var read = RootService.CreateScope();
         var db = read.ServiceProvider.GetRequiredService<IUnitOfWork>();
         using var visible = db.DbContext.DisableAllDataFilters();
         var stored = db.Query<ApprovalFlow>().Single(x => x.Id == setup.FlowId);
         Assert.Equal(fail ? ApprovalFlowStatus.Processing : expectedFlow, stored.Status);
         if (fail) Assert.Equal(setup.NodeId, stored.ActiveNode!.Id);
-        Assert.Equal(fail ? ApproveStatus.Submitted : expectedEntity,
-            db.Query<LifecycleApprovalEntity>().Single(x => x.Id == setup.EntityId).ApproveStatus);
+        var storedEntity = db.Query<LifecycleApprovalEntity>().Single(x => x.Id == setup.EntityId);
+        Assert.Equal(fail ? ApproveStatus.Submitted : expectedEntity, storedEntity.ApproveStatus);
+        await TestExtensions.WriteBusinessEvidence(nameof(Associated_hook_observes_one_transactional_transition), new
+        {
+            approve, fail, setup.FlowId, setup.EntityId, setup.NodeId, transition.InTransaction,
+            hook = transition.Hook.ToString(), flowAtHook = transition.Flow.ToString(), entityAtHook = transition.Entity.ToString(),
+            persistedFlow = stored.Status.ToString(), persistedEntity = storedEntity.ApproveStatus.ToString()
+        });
     }
 }
 

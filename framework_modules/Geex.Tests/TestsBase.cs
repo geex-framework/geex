@@ -6,6 +6,7 @@ using Geex.Extensions.Authorization.Requests;
 using Geex.Extensions.Identity;
 
 using Microsoft.AspNetCore.Mvc.Testing;
+using Microsoft.AspNetCore.Mvc.Testing.Handlers;
 using Microsoft.Extensions.DependencyInjection;
 
 namespace Geex.Tests
@@ -39,19 +40,29 @@ namespace Geex.Tests
             await work.SaveChanges();
         }
 
+        private HttpClient CreateClient(string? userId = null)
+        {
+            if (!CaptureGraphQlAttribute.Enabled) return Factory.CreateClient();
+            var options = Factory.ClientOptions;
+            var handlers = new List<DelegatingHandler> { new CaptureGraphQlAttribute.Handler(userId) };
+            if (options.AllowAutoRedirect) handlers.Add(new RedirectHandler(options.MaxAutomaticRedirections));
+            if (options.HandleCookies) handlers.Add(new CookieContainerHandler());
+            return Factory.CreateDefaultClient(options.BaseAddress, handlers.ToArray());
+        }
+
         public HttpClient SuperAdminClient
         {
             get
             {
                 _ = this.ScopedService.GetService<SuperAdminAuthHandler>();
                 var token = SuperAdminAuthHandler.AdminTokenStr;
-                var client = this.Factory.CreateClient();
+                var client = CreateClient();
                 client.DefaultRequestHeaders.Add("Authorization", $"SuperAdmin {token}");
                 return client;
             }
         }
 
-        public HttpClient AnonymousClient => Factory.CreateClient();
+        public HttpClient AnonymousClient => CreateClient();
         public HttpClient UserClient(string userIdentifier)
         {
             var tokenHandler = this.ScopedService.GetService<GeexJwtSecurityTokenHandler>();
@@ -61,9 +72,8 @@ namespace Geex.Tests
             var token = tokenHandler.CreateEncodedJwt(new GeexSecurityTokenDescriptor(user.Id, LoginProviderEnum.Local, tokenGenerateOptions));
             user.BeginSessionAsync(LoginProviderEnum.Local, token).GetAwaiter().GetResult();
             uow.SaveChanges().GetAwaiter().GetResult();
-            var client = this.Factory.CreateClient();
+            var client = CreateClient(user.Id);
             client.DefaultRequestHeaders.Add("Authorization", $"Local {token}");
-            CaptureGraphQlAttribute.Identify(client, user.Id);
             return client;
         }
 

@@ -1,51 +1,14 @@
-import { createHash } from 'node:crypto';
 import { execFileSync } from 'node:child_process';
 import { readFileSync, realpathSync, statSync, writeFileSync } from 'node:fs';
 import { dirname, isAbsolute, join, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { countCases, digest as hash, digestFile as digest } from './practice-receipts.mjs';
+import { inputDigest, inspectStage, loadStage, sameSet } from './practice-stage.mjs';
+
+export { countCases, fromReceipts, readReceipt } from './practice-receipts.mjs';
 
 const source = fileURLToPath(import.meta.url);
 const schema = join(dirname(source), 'schemas/practices-evidence.schema.json');
-const hash = data => createHash('sha256').update(data).digest('hex');
-const digest = file => hash(readFileSync(file));
-const sameSet = (a, b) => new Set(a).size === a.length && a.length === b.length &&
-  new Set(b).size === b.length && a.every(x => b.includes(x));
-
-export function readReceipt(entry) {
-  const { invocationId, startedAt, endedAt, exitCode } = entry;
-  if (!invocationId || !Number.isInteger(exitCode) || !(Date.parse(endedAt) >= Date.parse(startedAt))) {
-    throw new Error('Invalid runner receipt ' + invocationId);
-  }
-  return { invocationId, startedAt, endedAt, exitCode };
-}
-
-// A single scenario can span a build, a contract check and several independent test suites.
-export function fromReceipts(receipts, observation) {
-  const commands = receipts.map(readReceipt);
-  if (!commands.length) throw new Error('No invocation');
-  const failed = commands.find(x => x.exitCode !== 0);
-  return {
-    ...observation,
-    invocationId: commands[0].invocationId,
-    invocationIds: commands.map(x => x.invocationId),
-    startedAt: commands.reduce((a, b) => Date.parse(a.startedAt) < Date.parse(b.startedAt) ? a : b).startedAt,
-    endedAt: commands.reduce((a, b) => Date.parse(a.endedAt) > Date.parse(b.endedAt) ? a : b).endedAt,
-    rawRunnerStatus: failed ? 'exit ' + failed.exitCode : 'exit 0',
-    status: failed ? 'FAIL' : observation.status
-  };
-}
-
-export function countCases(cases) {
-  const attempts = cases.flatMap(x => x.attempts);
-  return {
-    planned: cases.length,
-    ...Object.fromEntries(['PASS', 'FAIL', 'BLOCKED', 'NOT_RUN'].map(s => [s, cases.filter(x => x.status === s).length])),
-    completeEvidence: cases.filter(x => x.evidenceStatus === 'COMPLETE').length,
-    attempts: attempts.length,
-    historicalFailures: attempts.filter(x => x.status === 'FAIL').length,
-    uniqueDefects: new Set(attempts.flatMap(x => x.defectRefs)).size
-  };
-}
 
 export function inspect({ manifest: m, plan, scope, cases, artifacts, review }, fileOK) {
   const errors = Array.from({ length: 10 }, () => []);
@@ -122,8 +85,7 @@ function validateFormat(records) {
   });
 }
 
-function verify(root) {
-  const startedAt = new Date().toISOString();
+function singleRun(root) {
   const resolveFile = ref => {
     const file = realpathSync(join(root, ref));
     const path = relative(root, file);
@@ -152,33 +114,79 @@ function verify(root) {
   if (json(m.baselineRef).baselineId !== m.baselineId || digest(resolveFile(m.schemaRef)) !== digest(schema)) {
     errors[5].push('Baseline or schema');
   }
+  return {
+    errors, counts, review, records: [m, ...scope, ...artifacts, ...cases], gateResultRef: m.gateResultRef,
+    acceptor: m.acceptor.identity, identity: {
+      schemaRef: m.schemaRef, scopeId: m.scopeId, baselineId: m.baselineId, runIds: [m.runId], checkScope: m.scopeRef,
+      effectiveResults: cases.map(({ instanceId, runId, status, finalExecutionId: executionId }) => ({ instanceId, runId, status, executionId })),
+      confirmationRef: m.planRef, artifactRefs: [m.artifactIndexRef, m.independentReview]
+    }
+  };
+}
+
+const stageRecords = ({ scope, artifacts, runs }) =>
+  [...scope, ...artifacts, ...runs.flatMap(r => [r.manifest, ...r.artifacts, ...r.cases])];
+
+export function reviewDigest(root) {
+  const data = loadStage(root, false);
+  validateFormat(stageRecords(data));
+  return inputDigest(data);
+}
+
+function multiRun(root) {
+  const data = loadStage(root), { plan, review, runs } = data;
+  const { errors, counts, runIds, effectiveResults } = inspectStage(data);
+  return {
+    errors, counts, review, records: stageRecords(data), gateResultRef: 'gate-result.json',
+    acceptor: review.identity, identity: {
+      schemaRef: plan.schemaRef, scopeId: plan.scopeId, baselineId: plan.candidateId, runIds, checkScope: plan.scope,
+      effectiveResults, confirmationRef: 'stage.json', artifactRefs: [plan.artifactIndexRef, plan.independentReview,
+        ...runs.map(({ manifest: m }) => m.runId + '/' + m.artifactIndexRef)]
+    }
+  };
+}
+
+export function verify(root, { stage = false, write = false } = {}) {
+  const startedAt = new Date().toISOString();
+  const { errors, counts, review, records, gateResultRef, acceptor, identity } = stage ? multiRun(root) : singleRun(root);
   const gateNames = ['Scope', 'Discovery', 'Execution', 'Reconciliation', 'Artifacts', 'Version',
     'Defects', 'Visual', 'Live', 'Specials'];
   const adjusted = review.specials.some(x => x.status === 'WAIVED');
   const gates = errors.map((e, i) => ({
     gateId: 'G-' + String(i + 1).padStart(2, '0'),
     judgement: e.length ? 'BLOCKED' : i === 9 && adjusted ? 'ADJUSTED' : 'PASS',
-    reason: e.length ? e.join(', ') : i === 9 ? JSON.stringify(review.specials) : gateNames[i]
+    issues: e.length, reason: e.length ? e.join(', ') : i === 9 ? JSON.stringify(review.specials) : gateNames[i]
   }));
   const failed = errors.some(x => x.length);
   const result = {
-    recordType: 'gate', schemaRef: m.schemaRef, scopeId: m.scopeId, baselineId: m.baselineId, runIds: [m.runId],
-    checkScope: m.scopeRef, judgement: failed ? 'BLOCKED' : adjusted ? 'ADJUSTED' : 'PASS', counts,
-    effectiveResults: cases.map(({ instanceId, runId, status, finalExecutionId: executionId }) => ({ instanceId, runId, status, executionId })),
-    gates, reasons: errors.flat(), confirmationRef: m.planRef, artifactRefs: [m.artifactIndexRef, m.independentReview],
-    checker: { name: 'test-practice-evidence.mjs', executor: process.version, sourceHash: digest(source), independentReview: m.acceptor.identity },
+    recordType: 'gate', ...identity, judgement: failed ? 'BLOCKED' : adjusted ? 'ADJUSTED' : 'PASS', counts,
+    gates, reasons: errors.flat(),
+    checker: { name: 'test-practice-evidence.mjs', executor: process.version, sourceHash: digest(source),
+      independentReview: acceptor, dependencies: Object.fromEntries(['practice-receipts.mjs', 'practice-stage.mjs',
+        'check-node-results.ps1'].map(name => [name, digest(join(dirname(source), name))])) },
     startedAt, endedAt: new Date().toISOString(), toolExitCode: failed ? 1 : 0, fullProjectAcceptance: false
   };
-  validateFormat([m, ...scope, ...artifacts, ...cases, result]);
-  console.log(result.judgement, counts);
-  for (const gate of gates.filter(x => x.judgement === 'BLOCKED')) console.error(gate.gateId, gate.reason);
-  if (process.argv.includes('--write')) {
-    if (m.gateResultRef !== 'gate-result.json') throw new Error('Unexpected gate path');
-    writeFileSync(join(root, m.gateResultRef), JSON.stringify(result, null, 2) + '\n', { flag: 'wx' });
+  validateFormat([...records, result]);
+  if (write) {
+    if (gateResultRef !== 'gate-result.json') throw new Error('Unexpected gate path');
+    writeFileSync(join(root, gateResultRef), JSON.stringify(result, null, 2) + '\n', { flag: 'wx' });
   }
-  return result.toolExitCode;
+  return result;
 }
 
-if (resolve(process.argv[1]) === source) {
-  process.exitCode = verify(realpathSync(process.argv[2]));
+if (process.argv[1] && resolve(process.argv[1]) === source) {
+  try {
+    const root = realpathSync(process.argv[2]), flags = process.argv.slice(3);
+    const stage = flags.includes('--stage'), write = flags.includes('--write'), prepare = flags.includes('--review-digest');
+    if (flags.some(f => !['--stage','--write','--review-digest'].includes(f)) || prepare && (!stage || write)) {
+      throw new Error('Use <directory> [--stage] [--write] or <directory> --stage --review-digest');
+    }
+    if (prepare) console.log(reviewDigest(root));
+    else {
+      const result = verify(root, { stage, write });
+      console.log(result.judgement, result.counts);
+      for (const gate of result.gates.filter(x => x.judgement === 'BLOCKED')) console.error(gate.gateId, gate.reason);
+      process.exitCode = result.toolExitCode;
+    }
+  } catch (error) { console.error(error.message); process.exitCode = 2; }
 }

@@ -435,7 +435,12 @@ test("only full record access can edit after a confirmed create if navigation wa
     assert.ok(html.includes('[form]="entityForm" [saveAction]="save" (saved)="onSaved()"'));
     assert.ok(html.includes('(ngSubmit)="editor.submit()"'));
     const pending = Promise.withResolvers();
-    page.mutation.run = (op, input) => { writes.push([op, input]); return op === "create" ? pending.promise : { editProduct: saved }; };
+    page.mutation.run = (op, input, confirm, options) => {
+      if (op === "create") assert.equal(options.createFor(), page.entityForm);
+      else assert.equal(options, undefined);
+      writes.push([op, input]);
+      return op === "create" ? pending.promise : { editProduct: saved };
+    };
     page.apollo.query = () => {
       reads.push("read");
       return { firstValuePromise: async () => ({ data: { productById: { ...saved, revision: "r1" } } }) };

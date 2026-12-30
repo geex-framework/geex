@@ -224,6 +224,11 @@ public class PaymentsApiTests : TestsBase
         var payment = responseData["data"]["createPayment"]["payment"];
         payment["status"].GetValue<string>().ShouldBe(PaymentStatusEnum.Paying.Name);
         payment["amount"].GetValue<decimal>().ShouldBe(12.34m);
+
+        var saved = await ReadPayment(client, payment["clientSn"]!.GetValue<string>());
+        saved["status"]!.GetValue<string>().ShouldBe(PaymentStatusEnum.Paying.Name);
+        saved["amount"]!.GetValue<decimal>().ShouldBe(12.34m);
+        saved["subject"]!.GetValue<string>().ShouldBe(variables.request.subject);
     }
 
     [Fact]
@@ -256,6 +261,21 @@ public class PaymentsApiTests : TestsBase
         var (responseData, responseString) = await client.PostGqlRequest(mutation, new { request = new { clientSn, revision } });
         responseString.ShouldNotContain("errors");
         responseData["data"]["closePayment"]["status"].GetValue<string>().ShouldBe(PaymentStatusEnum.Closed.Name);
+
+        var saved = await ReadPayment(client, clientSn);
+        saved["status"]!.GetValue<string>().ShouldBe(PaymentStatusEnum.Closed.Name);
+        saved["amount"]!.GetValue<decimal>().ShouldBe(8m);
+        saved["subject"]!.GetValue<string>().ShouldBe("api close test");
+    }
+
+    private static async Task<JsonNode> ReadPayment(HttpClient client, string clientSn)
+    {
+        var (read, body) = await client.PostGqlRequest(
+            "query($sn: String!) { payment(clientSn: $sn) { clientSn status amount subject } }", new { sn = clientSn });
+        read["errors"].ShouldBeNull(body);
+        var saved = read["data"]!["payment"]!;
+        saved["clientSn"]!.GetValue<string>().ShouldBe(clientSn);
+        return saved;
     }
 
     [Fact]

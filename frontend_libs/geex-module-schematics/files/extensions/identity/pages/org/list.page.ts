@@ -125,7 +125,8 @@ export class OrgListComponent extends RoutedListComponent<OrgListParams, OrgBrie
     const ids = [...new Set(targets.map(row => row.id))];
     const params = this.params();
     const url = this.router.url;
-    const current = () => page === this.data() && this.params() === params && this.router.url === url && (!!item || rows === this.selectedData());
+    const current = () => page === this.data() && !this.pageConflict.has(page) && this.params() === params &&
+      this.router.url === url && (!!item || rows === this.selectedData());
     const refreshScope = async () => {
       if (!current()) return;
       this.selection.reject(targets);

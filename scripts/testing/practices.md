@@ -56,7 +56,7 @@ PR 保留发现计划/执行摘要/命令回执/服务端逐例结果和浏览�
 
 在本地可从各轮结果目录查看完整日志和浏览器操作记录. 宿主用例保存的业务观察值位于 `api/cases/`, 会话回读单独写入 `session-cache-observation.json`. 下面的真实宿主和独立验收有额外前提.
 
-Core/Extensions 通过 `PostGqlRequest` 收到的响应按单次测试分别写入 `api/graphql/*.jsonl`. 按方法名/时间和步骤号查找身份类别/测试用户 ID/脱敏请求/HTTP 状态和响应. 查询无法解析或包含多个操作时隐藏请求和响应正文. 这些本地文件可辅助核对业务 ID 与回读结果, 直接调用服务或使用其他 HTTP 客户端的用例仍需核对各自的记录. 对外分享前按[证据规范](../../docs/Geex项目AI测试硬性规范.md)复核内容.
+Core/Extensions 通过 `TestsBase` 客户端 POST 到 `/graphql` 的请求和响应按单次测试写入 `api/graphql/*.jsonl`. 按方法名/请求起止时间和完成顺序查找身份类别/`UserClient` 指定的用户 ID/脱敏请求/HTTP 状态和响应. 多操作文档按 `operationName` 选择操作, 上传只读取 `operations` 部分. 无法解析或唯一选定操作时隐藏请求和响应正文. 这些本地文件可辅助核对业务 ID 与回读结果, 直接调用服务或使用其他 HTTP 客户端的用例仍需核对各自的记录. 对外分享前按[证据规范](../../docs/Geex项目AI测试硬性规范.md)复核内容.
 
 ## 真实宿主
 
@@ -74,7 +74,7 @@ Core/Extensions 通过 `PostGqlRequest` 收到的响应按单次测试分别写�
 
 ## 独立验收的证据
 
-按[测试规范](../../docs/Geex项目AI测试硬性规范.md)在执行前冻结计划文件的 candidateId/scope/scopeDigest/plannedInstanceIds, 对应候选摘要/原始范围相对路径/范围 SHA-256/实例 ID. manifest.json 的 planRef 指向该计划文件. 将原始范围中的操作与预期按[记录格式](schemas/practices-evidence.schema.json)映射到清单的 scopeRef. 对每个真实尝试用 [fromReceipts](test-practice-evidence.mjs) 汇集命令回执和原始断言, 再用 countCases 统计唯一实例和尝试. 失败历史及跨轮次问题单另行关联到复验记录.
+按[测试规范](../../docs/Geex项目AI测试硬性规范.md)在执行前冻结计划文件的 candidateId/scope/scopeDigest/plannedInstanceIds, 对应候选摘要/原始范围相对路径/范围 SHA-256/实例 ID. manifest.json 的 planRef 指向该计划文件. 将原始范围中的操作与预期按[记录格式](schemas/practices-evidence.schema.json)映射到清单的 scopeRef. 单例场景可用 [fromReceipts](practice-receipts.mjs) 汇集其命令回执和原始断言. 用 countCases 复算本次运行的唯一实例和尝试数. 失败历史及跨轮次问题单另行关联到复验记录.
 
 在 manifest.json 的 independentReview 引用独立复核记录. discovery 逐套列出 expected/actual/skipped/logRef. versionMatch/versionRef 给出版本比对, unresolved/closures 关联缺陷和复测, visual/live 列出已检查的实例并由 visualRef/liveRef 引用证据. concurrent/deployment 分别记录并发与部署, specials 中逐项给出 PASS 的 evidenceRef 或 WAIVED 的 reason/confirmationRef. 验收者应对照业务证据确认这些观察.
 
@@ -84,3 +84,43 @@ node scripts/testing/test-practice-evidence.mjs $runDirectory
 ~~~
 
 首次写入使用 --write 生成 gate-result.json. 复核时使用默认只读模式. 退出码 0 表示本次范围的检查满足要求. 含授权豁免时结论为 ADJUSTED. 缺失的必测项/证据错误/执行失败/未闭环缺陷均导致非零退出码.
+
+### 跨批次汇审
+
+当多个运行共同覆盖同一冻结候选时, 验收者应从仓库根目录使用 [同一检查器](test-practice-evidence.mjs) 的 `--stage` 模式. 在 `.test-evidence/<阶段目录>/` 建立下列文件. [固定样例](fixtures/practice-stage.mjs) 展示关联方式. 真实记录须取自执行前的计划及本次运行原件.
+
+| 登记位置 | 内容 |
+| --- | --- |
+| `stage.json` | 阶段 runId / candidateId / scopeId / scope / scopeDigest / plannedInstanceIds / runIds / schemaRef / baselineRef / artifactIndexRef / independentReview. requiredSpecials 为原完整专项清单, adjustedSpecials 仅列已授权暂缓的专项, 无调整时用空数组. |
+| 阶段 scope 和制品索引 | 按[原格式](schemas/practices-evidence.schema.json)登记完整范围和公共制品. expectedRef / implementationRef / confirmationRef 各按公共路径登记一次. 使用 `implementation.jsonl#实例ID` 时, 索引行应有对应 instanceId. 版本 / 依赖 / 配置 / 测试代码 / 数据集 / 复核凭据也在此索引. |
+| `<runId>/plan.json` | 每批执行前按同一候选登记 runId / candidateId / scopeDigest / frozenAt / plannedInstanceIds / suites. 每条命令登记 name / invocationId / format / tests. 每个测试登记 instanceId / key. 重试保留实例 ID, 同批另用新的 invocationId. |
+| `<runId>/manifest.json` | 使用原清单格式. planRef / artifactIndexRef / reportRef 指向本批文件, scopeRef / schemaRef / baselineRef / testCodeRef / dependenciesRef / configurationRef / datasetRef / independentReview 指向阶段文件. gateResultRef 固定为阶段目录中的 `gate-result.json`. |
+| `<runId>/cases.jsonl` 和本批制品索引 | 每个计划内实例一行, scopeRef 为 `范围路径#实例ID`. 每次尝试保留原始结果和执行 ID. 本批制品按 artifactId 关联, 共享证据须能定位到对应实例及尝试. |
+
+各制品的 path 相对所属目录. 若原件位于阶段目录旁的其他目录, 则制品应另填相对于 `.test-evidence/` 的 sourceDir. 批计划用 sourceDir 指定本批来源, 公共来源在 stage.json 的 sourceDirs 登记. 例如 `sourceDir: "server-core"` 和 `path: "run.trx"` 指向 `.test-evidence/server-core/run.trx`. 保留命令 / 日志 / 原生报告的同一来源.
+
+[运行器读取规则](practice-receipts.mjs)按每批计划中的 format 区分. 下表的摘要为 UTF-8 字节的 SHA-256 小写十六进制值. 同名项需要在执行前确认唯一定位.
+
+| format | key 和实际凭据 |
+| --- | --- |
+| trx | `JSON.stringify([testId, 完整含参数的测试名])` 的摘要. 在命令登记中另填 reportRef. 逐条保留 TRX 的 executionId / startTime / endTime / outcome, 外层非零退出码单独核对. |
+| tap | `JSON.stringify([...父套件, 测试标题])` 的摘要. 读取回执 logRef 所指的 Node TAP, 包含以 Node 测试运行器驱动的浏览器用例. 采集器记录执行身份和命令时间内的实际起止时间. |
+| vitest | Angular `ng test --watch=false --reporters=verbose` 的 `\|app\|` 行剥离 ANSI 后, 以 ` > ` 分隔完整标题路径. selector 保留从编译文件名到末级标题的原文, key 为 `JSON.stringify([编译文件名, ...父套件, 完整标题])` 的摘要. 在 scope.parameters 登记 selector 和 key. 保留结果符号 ✓ / × 和原始行号. |
+| command | 一个独立场景的主体命令用 invocationId 作为 key. 多步骤时在 invocationIds 中列出所有回执, 用 fromReceipts 汇总. |
+| prerequisite | 构建等前置命令的 tests 为空数组. 失败会阻止通过. |
+
+~~~powershell
+$checker = 'scripts/testing/test-practice-evidence.mjs'
+node $checker $stageDirectory --stage --review-digest
+~~~
+
+若 Angular 的编译文件名发生变化, 则执行者应核实源文件 / 构建配置 / 同名消歧规则, 在下一次实跑前重新登记完整 selector 与 key, 并按[基线变更约定](../../docs/Geex项目AI测试硬性规范.md)核对受影响的执行范围. 同名标题不能代替完整路径.
+
+独立验收者应先核实原始执行 / 版本 / 业务证据, 将复核输入摘要记为 inputDigest. 在 independentReview 指向的复核文件中登记 identity / independent / baselineId / versionMatch / versionRef / unresolved / concurrent / deployment / specials. 每个适用必测实例在 effectiveResults 显式指定 instanceId / runId / executionId, 对浏览器附 visualRef, 对浏览器和 API 附 liveRef. 每个失败在 closures 登记 failed / retested 执行 ID 和 reasonRef, 复测尝试用 retryOf 关联来源. 失败命令在 commandClosures 分别登记 failed / retested 的 runId 和 invocationId 及 reasonRef. 汇审按原始执行时间检查闭环. 将复核文件加入公共制品索引后执行下列命令.
+
+~~~powershell
+node $checker $stageDirectory --stage --write
+node $checker $stageDirectory --stage
+~~~
+
+[阶段汇审](practice-stage.mjs)按完整适用清单去重, 分列有效结果 / 尝试总数 / 历史失败 / 唯一缺陷. 门禁未满足时退出 1, 输入或工具错误时退出 2. 有授权范围调整时判为 ADJUSTED. 本工具保持 fullProjectAcceptance 为 false. 阶段核对仍需独立责任人确认真实业务和交付范围.

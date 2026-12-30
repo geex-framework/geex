@@ -2387,6 +2387,130 @@ it("one review owns the draft, a deferred decision does not grant a write and ex
   assert.equal(revision, "two");
 });
 
+it("preserves the same unselected snapshot only for an identical notification reread", async () => {
+  const list = page("list");
+  list.params = signal({ pi: 1, ps: 2 });
+  list.mutation = { pending: () => false };
+  const a = { id: "a", name: "A", revision: "a1" };
+  const b = { id: "b", name: "B", revision: "b1" };
+  let items = [a, b], totalCount = 2;
+  list.loadPage = async () => ({ items: structuredClone(items), totalCount });
+  await list.onRouted(list.params());
+  const initial = list.data();
+  await list.checkDataChange();
+  assert.equal(list.data(), initial);
+  await list.onRouted(list.params());
+  assert.notEqual(list.data(), initial);
+  for (const change of [
+    () => { totalCount++; },
+    () => { items = [b, a]; },
+    () => { a.name = "Renamed"; },
+    () => { a.revision = "a2"; },
+  ]) {
+    const before = list.data();
+    change();
+    await list.checkDataChange();
+    assert.notEqual(list.data(), before);
+    assert.deepEqual([...list.data()], items);
+    assert.equal(list.total(), totalCount);
+  }
+});
+
+it("updates unselected rows without replacing an already reviewed off-page selection", async () => {
+  const list = page("list");
+  list.params = signal({ pi: 1, ps: 2 });
+  list.mutation = { pending: () => false };
+  const a = { id: "a", revision: "a1" }, b = { id: "b", revision: "b1" };
+  await list.setPage(list.params(), { items: [a, b], totalCount: 3 });
+  list.selection.check([a, b], [b]);
+  const selected = list.selection.rows();
+  list.loadPage = async () => ({ items: [{ ...a, revision: "a2" }, { id: "c", revision: "c1" }], totalCount: 3 });
+  let checks = 0;
+  list.loadSelectedPage = async (_params, ids) => {
+    checks++;
+    assert.deepEqual([...ids], ["b"]);
+    return { items: [{ ...b }], totalCount: 1 };
+  };
+  await list.checkDataChange();
+  assert.equal(list.data()[0].revision, "a2");
+  assert.equal(list.selection.rows()[0], selected[0]);
+  assert.equal(list.selection.acrossPages(), true);
+  assert.equal(checks, 1);
+});
+
+it("keeps displayed and exported role names aligned without replacing a rejected version", async () => {
+  const list = page("list");
+  const { layout } = createListLayout();
+  list.params = signal({ pi: 1, ps: 10 });
+  let conflicts = 0, exported;
+  list.mutation = { pending: () => false, confirmRefresh: async () => { conflicts++; return false; } };
+  const user = { id: "u", revision: "v1", roleNames: ["Old"] };
+  let items = [user, { id: "other", revision: "v2" }];
+  list.loadPage = async () => ({ items: structuredClone(items), totalCount: items.length });
+  await list.onRouted(list.params());
+  layout.selection.set(list.selection);
+  layout.title = signal("Users");
+  layout.columns.set([{ index: "roleNames", title: "Roles" }]);
+  layout.messages = { error: text => assert.fail(text) };
+  layout.xlsx = { export: ({ sheets }) => { exported = sheets[0].data[1][0]; } };
+  const render = () => {
+    layout.data.set(list.data());
+    layout.builtIn.set({ list: layout.tableRows(), _columns: layout.tableColumns() });
+    return layout.tableRows();
+  };
+  const visible = render();
+  visible[0].checked = true;
+  visible[1].disabled = true;
+  const initial = list.data();
+  await list.checkDataChange();
+  assert.equal(list.data(), initial);
+  layout.onChange({ type: "checkbox", checkbox: visible });
+  items = [user];
+  await list.onRouted(list.params());
+  assert.equal(list.selection.removedCount, 1);
+  items = [{ ...user, roleNames: ["New"] }];
+  await list.checkDataChange();
+  assert.equal(render()[0].roleNames[0], "New");
+  assert.equal(layout.tableRows()[0].checked, true);
+  await layout.exportSelected();
+  assert.equal(exported, "New");
+  assert.equal(list.selection.removedCount, 1);
+  assert.equal(conflicts, 0);
+  await list.onRouted(list.params());
+  assert.equal(list.selection.removedCount, 0);
+  items = [{ ...user, revision: "v3", roleNames: ["Changed"] }];
+  await list.checkDataChange();
+  assert.equal(conflicts, 1);
+  assert.equal(list.selection.rows()[0].revision, "v1");
+  assert.equal(list.data()[0].roleNames[0], "New");
+});
+
+it("checks selections made during a notification reread against the returned versions", async () => {
+  for (const scenario of ["check", "uncheck", "replace", "page", "ids"]) {
+    const list = page("list");
+    list.params = signal({ pi: 1, ps: 2 });
+    list.mutation = { pending: () => false, confirmRefresh: async () => false };
+    const a = { id: "a", revision: "a1" }, b = { id: "b", revision: "b1" }, c = { id: "c", revision: "c1" };
+    const latest = { items: [{ ...a, revision: "a2" }, b], totalCount: 3 };
+    await list.setPage(list.params(), { items: [a, b], totalCount: 3 });
+    const extra = scenario === "page" || scenario === "ids";
+    if (extra) list.selection.check([c], [c]);
+    else if (scenario !== "check") list.selection.check([a, b], [a]);
+    const hold = Promise.withResolvers(), started = Promise.withResolvers();
+    const delayed = () => { started.resolve(); return hold.promise; };
+    list.loadPage = ({ pi }) => extra && pi === 1 ? Promise.resolve(latest) : delayed();
+    if (scenario === "ids") list.loadSelectedPage = delayed;
+    const notification = list.checkDataChange();
+    await started.promise;
+    list.selection.check([a, b], scenario === "uncheck" ? [] : scenario === "replace" ? [b] : [a]);
+    hold.resolve(extra ? { items: [c], totalCount: scenario === "ids" ? 1 : 3 } : latest);
+    await notification;
+    const stale = scenario !== "uncheck" && scenario !== "replace";
+    assert.equal(list.pageConflict.has(list.data()), stale, scenario);
+    assert.equal(list.data()[0].revision, stale ? "a1" : "a2", scenario);
+  }
+});
+
 it("compares unversioned tenant values without treating ST checkbox state as a server change", async () => {
   const list = page("list");
   const row = { id: "a", name: "Original", isEnabled: true, checked: true };

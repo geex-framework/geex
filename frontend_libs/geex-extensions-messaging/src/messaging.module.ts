@@ -3,7 +3,7 @@ import { Apollo } from "apollo-angular";
 import { OAuthService } from "angular-oauth2-oidc";
 import { firstValueFrom, Subject, Subscription } from "rxjs";
 import { map } from "rxjs/operators";
-import { GeexDataChanges, type GeexModule, requireListPage } from "@geexcode/geex-angular";
+import { GeexDataChanges, type GeexModule, GeexStartupService, requireListPage } from "@geexcode/geex-angular";
 import {
   GQL_CREATE_MESSAGE,
   GQL_DELETE_MESSAGE,
@@ -202,10 +202,11 @@ export function createMessagingModule(
       unreadSignal.update(list => list.filter(({ receipt }) => read.get(receipt.id) !== receipt.generation));
       return true;
     },
-    async createMessage(input: CreateMessageInput) {
+    async createMessage(input: CreateMessageInput, context?: Record<string, unknown>) {
       const res = await firstValueFrom(
         injector.get(Apollo).mutate({
           mutation: GQL_CREATE_MESSAGE,
+          context,
           errorPolicy: "none",
           variables: { request: input },
         }),
@@ -258,67 +259,78 @@ export function createMessagingModule(
       }
       if (!_initPromise) {
         const initGeneration = generation;
+        const fail = (err: unknown) => {
+          if (initGeneration === generation) stop();
+          console.error(err);
+        };
         _initPromise = (async () => {
-          try {
-            await deps?.()?.init();
-            if (initGeneration !== generation) return;
-            if (injector.get(OAuthService).hasValidAccessToken()) {
-              listeners.add(changes.watch(injector.get(DestroyRef), {
-                types: ["Message", "MessageDistribution"],
-                active: () => generation === initGeneration,
-                busy: () => recovering,
-                check: async () => { await refreshInbox(); },
-              }));
-              const subClient = injector.get(Apollo).use("subscription");
-              listeners.add(subClient.subscribe({ query: GQL_ON_DATA_CHANGE, fetchPolicy: "no-cache" }).subscribe({
-                next: result => {
-                  if (generation !== initGeneration) return;
-                  const event = result.data?.onDataChange;
-                  if (event?.__typename === "SubscriptionReadyClientNotify") changes.notify();
-                  if (event?.__typename === "DataChangeClientNotify" && event.dataChangeType && event.eventId)
-                    changes.notify(event.dataChangeType, event.eventId);
-                },
-                error: err => console.error("onDataChange subscription error", err),
-              }));
-              listeners.add(subClient
-                .subscribe({
-                  query: GQL_ON_PUBLIC_NOTIFY,
-                  fetchPolicy: "no-cache",
-                })
-                .pipe(map(res => res?.data?.onPublicNotify))
-                .subscribe({
-                  next: notify => {
-                    if (notify) {
-                      module.onPublicNotify(notify);
-                    }
-                  },
-                  error: err => console.error("onPublicNotify subscription error", err),
-                }));
-              listeners.add(subClient
-                .subscribe({
-                  query: GQL_ON_PRIVATE_NOTIFY,
-                  fetchPolicy: "no-cache",
-                })
-                .pipe(map(res => res?.data?.onPrivateNotify))
-                .subscribe({
-                  next: notify => {
-                    if (notify) {
-                      module.onPrivateNotify(notify);
-                    }
-                  },
-                  error: err => console.error("onPrivateNotify subscription error", err),
-                }));
-              await refreshInbox();
-            }
-          } catch (err) {
-            if (initGeneration === generation) stop();
-            console.error(err);
+          await deps?.()?.init();
+          if (initGeneration !== generation || !injector.get(OAuthService).hasValidAccessToken()) return;
+          const redirect = injector.get(GeexStartupService, null)?.pendingAutoLoginRedirect;
+          if (redirect) {
+            // Startup awaits this snapshot. Only the live channels can wait for its redirect decision.
+            void redirect.then(leaving => {
+              if (!leaving && initGeneration === generation && injector.get(OAuthService).hasValidAccessToken()) {
+                subscribe(initGeneration);
+              }
+            }).catch(fail);
+          } else {
+            subscribe(initGeneration);
           }
-        })();
+          await refreshInbox();
+        })().catch(fail);
       }
       return _initPromise;
     },
   };
+
+  function subscribe(initGeneration: number) {
+    listeners.add(changes.watch(injector.get(DestroyRef), {
+      types: ["Message", "MessageDistribution"],
+      active: () => generation === initGeneration,
+      busy: () => recovering,
+      check: async () => { await refreshInbox(); },
+    }));
+    const subClient = injector.get(Apollo).use("subscription");
+    listeners.add(subClient.subscribe({ query: GQL_ON_DATA_CHANGE, fetchPolicy: "no-cache" }).subscribe({
+      next: result => {
+        if (generation !== initGeneration) return;
+        const event = result.data?.onDataChange;
+        if (event?.__typename === "SubscriptionReadyClientNotify") changes.notify();
+        if (event?.__typename === "DataChangeClientNotify" && event.dataChangeType && event.eventId)
+          changes.notify(event.dataChangeType, event.eventId);
+      },
+      error: err => console.error("onDataChange subscription error", err),
+    }));
+    listeners.add(subClient
+      .subscribe({
+        query: GQL_ON_PUBLIC_NOTIFY,
+        fetchPolicy: "no-cache",
+      })
+      .pipe(map(res => res?.data?.onPublicNotify))
+      .subscribe({
+        next: notify => {
+          if (notify) {
+            module.onPublicNotify(notify);
+          }
+        },
+        error: err => console.error("onPublicNotify subscription error", err),
+      }));
+    listeners.add(subClient
+      .subscribe({
+        query: GQL_ON_PRIVATE_NOTIFY,
+        fetchPolicy: "no-cache",
+      })
+      .pipe(map(res => res?.data?.onPrivateNotify))
+      .subscribe({
+        next: notify => {
+          if (notify) {
+            module.onPrivateNotify(notify);
+          }
+        },
+        error: err => console.error("onPrivateNotify subscription error", err),
+      }));
+  }
 
   const authEvents = injector.get(OAuthService).events.subscribe(event => {
     if (event.type === "logout" || event.type === "session_terminated" || event.type === "session_error") stop();

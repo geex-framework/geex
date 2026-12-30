@@ -117,7 +117,6 @@ if ($Suite -in 'Core','Extensions','Upgrade','Orm','Backups','RabbitMQ') {
         $env:PP_BACKEND_EVIDENCE = "$outDir/api"
         $env:PIMS_AF_EVIDENCE = $outDir
         $env:GEEX_FAVORITES_TEST_EVIDENCE = $outDir
-        $env:GEEX_APPROVAL_TEST_EVIDENCE = "$outDir/approval"
         $env:GEEX_ROLE_SCHEMA = "$outDir/roles.graphql"
         Invoke-ServerTests
     }

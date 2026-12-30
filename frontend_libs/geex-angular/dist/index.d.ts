@@ -179,6 +179,15 @@ interface GeexConflict {
     field?: string;
     message?: string;
 }
+/** A new draft has a new identity, even when the business fields are identical. */
+type Creation = {
+    createFor(): object | undefined;
+};
+type CreateCallback<T> = [
+    execute: (context: Record<string, unknown>) => Promise<T>,
+    confirmed: (value: NonNullable<T>) => boolean,
+    creation: Creation
+];
 declare function isGeexConflict(error: unknown): boolean;
 /** One instance per form or independent action. The caller defines what confirms the business operation. */
 declare class GeexMutation {
@@ -188,15 +197,18 @@ declare class GeexMutation {
     private readonly busy;
     readonly pending: _angular_core.Signal<boolean>;
     private rejection?;
+    private readonly unverified;
     get unregisteredRequestNo(): string | undefined;
     get conflict(): Readonly<GeexConflict> | undefined;
     /** Only a rejected write can be refreshed safely. A timeout leaves the outcome unknown. */
     get conflicted(): boolean;
     /** A business object was missing. Only the caller can identify which object by rereading it. */
     get notFound(): boolean;
-    run<TData, TVariables extends OperationVariables>(mutation: TypedDocumentNode<TData, TVariables>, variables: NoInfer<TVariables>, confirmed: (data: NonNullable<Apollo.MutateResult<TData>["data"]>) => boolean): Promise<NonNullable<Apollo.MutateResult<TData>["data"]> | undefined>;
+    run<TData, TVariables extends OperationVariables>(mutation: TypedDocumentNode<TData, TVariables>, variables: NoInfer<TVariables>, confirmed: (data: NonNullable<Apollo.MutateResult<TData>["data"]>) => boolean, creation?: Creation): Promise<NonNullable<Apollo.MutateResult<TData>["data"]> | undefined>;
     run<T>(execute: () => Promise<T>, confirmed: (value: NonNullable<T>) => boolean): Promise<NonNullable<T> | undefined>;
+    run<T>(...args: CreateCallback<T>): Promise<NonNullable<T> | undefined>;
     private execute;
+    private verifyCreation;
     private confirming;
     private readonly modal;
     private readonly injector;
@@ -332,6 +344,8 @@ declare class GeexStartupService {
     private bootstrapped;
     private sessionWatchStarted;
     private autoLoginPending;
+    /** Resolves to true if startup handed off to the issuer. Module initializers must finish before this resolves. */
+    get pendingAutoLoginRedirect(): Promise<boolean> | null;
     /** APP_INITIALIZER entry. Safe to call concurrently; runs the bootstrap pipeline once. */
     load(): Promise<void>;
     private bootstrap;
@@ -339,7 +353,7 @@ declare class GeexStartupService {
     /** Fill tokenEndpoint gaps after discovery (or when discovery is unreachable). */
     private ensureOAuthTokenEndpoint;
     private bindUiSession;
-    /** The issuer owns the first anonymous redirect once startup has requested an automatic challenge. */
+    /** The issuer owns the first guarded navigation while the current document is leaving. */
     consumeAutoLoginRedirect(): boolean;
     tryAutoOAuthLogin(): Promise<void>;
     private findMenuByLink;
@@ -440,6 +454,9 @@ declare const geexI18nPacks: {
             };
             mutation: {
                 unconfirmed: string;
+                checkCreate: string;
+                verifyCreate: string;
+                notCreated: string;
                 conflictTitle: string;
                 comparison: string;
                 reviewOnly: string;
@@ -548,6 +565,9 @@ declare const geexI18nPacks: {
             };
             mutation: {
                 unconfirmed: string;
+                checkCreate: string;
+                verifyCreate: string;
+                notCreated: string;
                 conflictTitle: string;
                 comparison: string;
                 reviewOnly: string;
@@ -787,7 +807,7 @@ declare class GeexHttpInterceptor implements HttpInterceptor {
     private showNotification;
     protected notifyHttpError(status: number, text: string): void;
     protected onUnauthorized(): void;
-    protected checkStatus(ev: HttpResponseBase, silent: boolean): void;
+    protected checkStatus(ev: HttpResponseBase, silent: boolean, verifyingCreate?: boolean): void;
     /** Status-branch template method; override for custom 200/403/exception routing. */
     protected handleHttpStatus(ev: HttpResponseBase, silent: boolean): void;
     protected handleData(ev: HttpResponseBase, _req: HttpRequest<any>, _next: HttpHandler): Observable<any>;
@@ -1124,6 +1144,7 @@ declare abstract class RoutedListComponent<TParams extends ListPageParams<TDto>,
     protected onRouteLoadFailed(): void;
     onRouted(params: TParams): Promise<void>;
     private applyPage;
+    private displayPage;
     protected setPage(params: TParams, page: GeexListPage<TDto>): Promise<void>;
     /** Date-only pickers describe whole local days, including days that cross a clock change. */
     protected dateRangeFilter([start, end]: readonly Date[]): {
@@ -1583,6 +1604,9 @@ declare class EditLoadErrorComponent {
         };
         mutation: {
             unconfirmed: string;
+            checkCreate: string;
+            verifyCreate: string;
+            notCreated: string;
             conflictTitle: string;
             comparison: string;
             reviewOnly: string;

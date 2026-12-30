@@ -153,9 +153,20 @@ namespace Geex.Tests.FeatureTests
 
             var (responseData, responseString) = await client.PostGqlRequest(query, new { code = testOrgCode, name = testOrgName });
 
+            responseData["errors"].ShouldBeNull(responseString);
             var createdOrg = responseData["data"]["createOrg"];
             ((string)createdOrg["code"]).ShouldBe(testOrgCode);
             ((string)createdOrg["name"]).ShouldBe(testOrgName);
+
+            var id = createdOrg["id"]!.GetValue<string>();
+            var (read, body) = await client.PostGqlRequest(
+                "query($id: String!) { orgs(filter: { id: { eq: $id } }) { items { id code name orgType } } }", new { id });
+            read["errors"].ShouldBeNull(body);
+            var saved = Assert.Single(read["data"]!["orgs"]!["items"]!.AsArray())!;
+            saved["id"]!.GetValue<string>().ShouldBe(id);
+            saved["code"]!.GetValue<string>().ShouldBe(testOrgCode);
+            saved["name"]!.GetValue<string>().ShouldBe(testOrgName);
+            saved["orgType"]!.GetValue<string>().ShouldBe("Default");
         }
 
         [Fact]

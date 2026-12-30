@@ -312,7 +312,7 @@ await uow.SaveChanges();
 
 数据库迁移 `639288672498274456` 统一已有终止记录的状态存储, 保留归档时间/替代关系/操作人及日志. 启用 `GeexCoreModuleOptions.AutoMigration` 的宿主在初始化时执行; 手动管理迁移的环境需在启用本版接口前执行该迁移.
 
-开发验证使用 `Geex.Tests` 中的 `ApprovalFlowLifecycleTests`. 运行前构建测试项目, 将 `GEEX_APPROVAL_TEST_MONGO` 指向独立的本地 MongoDB 副本集数据库 (库名以 `geex_approval_` 开头), 将 `GEEX_APPROVAL_TEST_REDIS_PORT` 指向独立 Redis, 并将 `ASPNETCORE_TEST_CONTENTROOT_GEEX_TESTS` 设为测试构建输出目录. `GEEX_APPROVAL_TEST_EVIDENCE` 可指定接口请求/响应记录目录. 测试数据由该独立环境的创建方统一回收, 单次验证结果保存在 `.test-evidence/<runId>/`.
+开发验证使用 `Geex.Tests` 中的 `ApprovalFlowLifecycleTests`. 运行前构建测试项目, 将 `GEEX_APPROVAL_TEST_MONGO` 指向独立的本地 MongoDB 副本集数据库 (库名以 `geex_approval_` 开头), 将 `GEEX_APPROVAL_TEST_REDIS_PORT` 指向独立 Redis, 并将 `ASPNETCORE_TEST_CONTENTROOT_GEEX_TESTS` 设为测试构建输出目录. 单独运行时可用 `GEEX_APPROVAL_TEST_EVIDENCE` 指定接口请求/响应记录目录. 启用 `PP_BACKEND_EVIDENCE` 时仅写入[统一 GraphQL 记录](../../scripts/testing/practices.md). 测试数据由该独立环境的创建方统一回收, 单次验证结果保存在 `.test-evidence/<runId>/`.
 
 PIMS 合同集成及验收边界见 PIMS 的 `docs/requirements/baselines/审批流扩展与合同接入.md` 和 `M-DEV-AF-001` 记录.
 

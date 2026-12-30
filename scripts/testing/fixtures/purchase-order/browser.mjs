@@ -94,7 +94,7 @@ export async function verifyBrowser({ page, actors, openReviewer, checkpoint = a
   };
 
   const tag = actors.username + "-UI";
-  await page.goto(root, { waitUntil: "domcontentloaded" });
+  if (base.pathname !== "/purchasing") await page.goto(root, { waitUntil: "domcontentloaded" });
   await visible(page, "采购订单");
   await button(page, "新建").waitFor();
   await checkpoint(page, "采购订单列表");
@@ -180,9 +180,12 @@ export async function verifyBrowser({ page, actors, openReviewer, checkpoint = a
   await cell("品名", 1).fill("标定费");
   await cell("单价", 1).fill("1.005");
   await cell("数量", 1).fill("0");
+  const invalidLines = page.getByText("请至少添加一条数量和单价均大于零的明细.", { exact: true });
+  await invalidLines.waitFor();
   assert.equal(await button(page, "保存").isDisabled(), true);
   await checkpoint(page, "零数量禁止保存");
   await cell("数量", 1).fill("1");
+  await invalidLines.waitFor({ state: "hidden" });
   const [chooser] = await Promise.all([
     page.waitForEvent("filechooser"),
     button(page, "上传附件").click(),
@@ -207,7 +210,12 @@ export async function verifyBrowser({ page, actors, openReviewer, checkpoint = a
   await row.getByText("编辑", { exact: true }).click();
   await visible(page, "quotation.txt");
   const open = async (p, state) => {
-    await p.goto(detail, { waitUntil: "domcontentloaded" });
+    if (p === page && new URL(p.url()).pathname === "/purchasing") {
+      await row.getByText("编辑", { exact: true }).click();
+      await p.waitForURL(detail);
+    } else {
+      await p.goto(detail, { waitUntil: "domcontentloaded" });
+    }
     await visible(p, state);
     await p.locator(".cs-loader").waitFor({ state: "hidden" });
     const summary = p.locator("geex-page-header").getByText(state, { exact: true }).first();
@@ -245,7 +253,8 @@ export async function verifyBrowser({ page, actors, openReviewer, checkpoint = a
       await page.waitForURL(u => u.pathname === "/purchasing");
     }, 409);
     assert.equal(await field(stale, "note").inputValue(), "另一份尚未提交的修改");
-    await stale.locator(".ant-notification-notice").filter({ hasText: message }).first().waitFor();
+    const notice = stale.locator(".ant-notification-notice").filter({ hasText: message }).first();
+    await notice.click({ trial: true });
     await checkpoint(stale, "版本冲突后保留输入");
   } finally {
     await stale.close();

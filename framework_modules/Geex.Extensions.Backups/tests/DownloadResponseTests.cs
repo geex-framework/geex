@@ -171,6 +171,7 @@ public class DownloadResponseTests
         using var response = await server.Client.GetAsync("/download?fileId=test");
         await AssertFailureResponse(response);
         await source.Disposed.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        Assert.Equal(0L, source.Position);
     }
 
     [Theory]
@@ -183,6 +184,7 @@ public class DownloadResponseTests
         await using var server = await DownloadServer.Start(_ => blob);
         await Assert.ThrowsAnyAsync<HttpRequestException>(() => server.Client.GetByteArrayAsync("/download?fileId=test"));
         await source.Disposed.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        Assert.Equal(shortRead ? source.Length : 1L, source.Position);
     }
 
     [Fact]
@@ -191,8 +193,10 @@ public class DownloadResponseTests
         var source = new ControlledStream([]);
         var blob = TestBlob.Create(10, _ => Task.FromResult<Stream>(source));
         await using var server = await DownloadServer.Start(_ => blob);
-        await Assert.ThrowsAnyAsync<HttpRequestException>(() => server.Client.GetByteArrayAsync("/download?fileId=test"));
+        using var response = await server.Client.GetAsync("/download?fileId=test");
+        await AssertFailureResponse(response);
         await source.Disposed.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        Assert.Equal(0L, source.Position);
     }
 
     [Fact]
@@ -212,6 +216,7 @@ public class DownloadResponseTests
         await Assert.ThrowsAnyAsync<OperationCanceledException>(() => request);
         await source.Disposed.Task.WaitAsync(TimeSpan.FromSeconds(5));
         Assert.True(source.ReadCancelled);
+        Assert.Equal(1L, source.Position);
     }
 
     private static async Task AssertFailureResponse(HttpResponseMessage response)

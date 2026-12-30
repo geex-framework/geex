@@ -170,14 +170,24 @@ const { geexI18nPacks } = loadEditor(path.join(libs, "geex-angular/src/i18n/geex
 test("message creation refreshes once after the successful dialog closes", async () => {
   const fixture = editorFixture();
   let dialog, refreshes = 0;
+  const context = { httpContext: {} }, drafts = [];
   const { MessagingAdminListPage } = loadEditor(path.join(templates, "messaging/pages/admin-messages-list.page.ts"), {
-    ...fixture, viewChild: { required: () => () => ({}) },
+    ...fixture, viewChild: { required: () => () => ({}) }, NzModalState: { OPEN: 0 },
     RoutedListComponent: class { fb = new fixture.FormBuilder(); },
-    geex: { messaging: { createMessage: async () => ({ id: "created" }) } },
+    geex: { messaging: { createMessage: async (_, actual) => {
+      assert.equal(actual, context);
+      return { id: "created" };
+    } } },
   });
   const page = Object.assign(new MessagingAdminListPage(), {
     I18N: { Messaging: {} }, msgSrv: { success() {} }, refresh: async () => { refreshes++; },
-    mutation: { openForm: options => { dialog = options; }, run: execute => execute() },
+    mutation: {
+      openForm: options => { dialog = options; return { getState: () => 0 }; },
+      run: (execute, confirm, creation) => {
+        drafts.push(creation.createFor());
+        return execute(context);
+      },
+    },
   });
   page.openCreate();
   changeField(dialog.form.controls.text, "Announcement");
@@ -185,6 +195,10 @@ test("message creation refreshes once after the successful dialog closes", async
   assert.equal(refreshes, 0);
   await dialog.afterSuccess();
   assert.equal(refreshes, 1);
+  page.openCreate();
+  changeField(dialog.form.controls.text, "Announcement");
+  assert.equal(await dialog.submit(), true);
+  assert.ok(drafts[0] && drafts[1] && drafts[0] !== drafts[1]);
 });
 
 test("message edit keeps normalized empty changes open and accepts a subsequent edit", async () => {
@@ -819,6 +833,25 @@ for (const dir of ["edit", "inbox"]) {
     assert.equal(closed[0].fallbackUrl, dir === "edit" ? "/approval-flows" : "/approval-flows/inbox/a1");
   });
 }
+
+test("a template creation receipt belongs to its original route even when the form is reused", async () => {
+  const { page } = approvalEditor("edit", null);
+  page.apollo = { query: () => ({ firstValuePromise: async () => ({ data: { approvalFlowTags: [] } }) }) };
+  await page.onRouted(page.params());
+  page.form.patchValue({ name: "Submitted", description: "Approval" });
+  const first = page.params(), result = Promise.withResolvers();
+  let creation;
+  page.mutation = { run: (_, variables, confirmed, options) => { creation = options; return result.promise; } };
+  const saving = page.save();
+  assert.equal(creation.createFor(), first);
+  page.params.set({ id: null });
+  await page.onRouted(page.params());
+  assert.notEqual(creation.createFor(), first);
+  result.resolve({ createApprovalFlowTemplate: { id: "old", nodes: [] } });
+  assert.equal(await saving, false);
+  assert.equal(page.id, null);
+  assert.equal(page.form.controls.name.value, "");
+});
 
 test("approval editors lock until the confirmed name is displayed", async () => {
   for (const dir of ["edit", "inbox"]) {
@@ -1455,14 +1488,24 @@ function uploadCases(host, root, platform = false) {
 uploadCases("Schematics", path.join(templates, "blob-storage"));
 
 test("a completed upload cannot be replayed while a replacement file can still be submitted", async () => {
+  const result = Promise.withResolvers();
+  const httpContext = {};
+  let uploads = 0;
   const { BlobStorageEditPage } = loadEditor(path.join(templates, "blob-storage/pages/edit/edit.page.ts"), {
     ...editorFixture(), BlobStorageType: { FileSystem: "local" }, GEEX_I18N: { BlobStorage: {} },
+    geex: { blobStorage: { create: (_, context) => {
+      assert.equal(context.useMultipart, true);
+      assert.equal(context.httpContext, httpContext);
+      uploads++;
+      return result.promise;
+    } } },
   });
   const page = new BlobStorageEditPage();
   page.message = { success() {} };
-  const result = Promise.withResolvers();
-  let uploads = 0;
-  page.mutation = { run: () => { uploads++; return result.promise; } };
+  page.mutation = { run: (execute, confirm, creation) => {
+    assert.equal(creation.createFor(), page.form);
+    return execute({ httpContext });
+  } };
   const choose = file => page.selectFile({ target: { files: { item: () => file } } });
   choose(new File(["first"], "first.txt"));
   const saving = submitEditor(page);
@@ -3278,6 +3321,30 @@ function checkAdminPages(root, platform = false) {
     assert.equal(await page.batchDelete(item), false);
     assert.deepEqual(events.slice(3), ["clear", "list", "cache"]);
   });
+
+  for (const [state, expected] of [["same", "dialog"], ["changed", "list"], ["rejected", "review"]]) {
+    test(prefix + " checks notification results before showing the deletion preview / " + state, async () => {
+      const events = [];
+      const page = organizationList(editorFixture(), events);
+      page.I18N.Identity = { org: { confirmDelete: "Delete {name}", confirmBatchDelete: "Delete {selection}" } };
+      const row = { id: "o", name: "Root", revision: "v1" };
+      page.data.set([row]);
+      page.total.set(1);
+      if (state === "rejected") page.selection.check(page.data(), [row]);
+      page.mutation.confirmRefresh = async () => { events.push("review"); return false; };
+      const read = Promise.withResolvers(), scope = Promise.withResolvers();
+      page.loadPage = () => read.promise;
+      page.apollo.query = () => ({ firstValuePromise: () => scope.promise });
+      page.nzModalSrv.confirm = config => { events.push("dialog"); return { afterClose: config.nzOnCancel() }; };
+      const notification = page.checkDataChange();
+      const preview = page.batchDelete(state === "rejected" ? undefined : row);
+      read.resolve({ items: [{ ...row, revision: state === "same" ? "v1" : "v2" }], totalCount: 1 });
+      await notification;
+      scope.resolve({ data: { orgDeletionScope: ["o"] } });
+      assert.equal(await preview, false);
+      assert.deepEqual(events, [expected]);
+    });
+  }
 
   test(prefix + " rejects incomplete or stale deletion previews without opening a dialog", async () => {
     const events = [];

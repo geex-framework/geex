@@ -1,3 +1,4 @@
+using System.Runtime.CompilerServices;
 using System.Text.Json;
 using System.Threading.Channels;
 using Geex;
@@ -71,6 +72,10 @@ public sealed partial class DistributedEventTests : IAsyncLifetime
         return directory;
     }
 
+    private static Task RecordDelivery(object observation, [CallerMemberName] string testCase = "") =>
+        File.WriteAllTextAsync(Path.Combine(ReceivingEvidence(), $"delivery-{Guid.NewGuid():N}.json"),
+            JsonSerializer.Serialize(new { testCase, observations = new[] { observation } }));
+
     private static ConnectionFactory ReadBroker()
     {
         var vhost = Environment.GetEnvironmentVariable("GEEX_RABBITMQ_TEST_VHOST");
@@ -129,8 +134,12 @@ public sealed partial class DistributedEventTests : IAsyncLifetime
     {
         var sent = new ParcelDispatched(Guid.NewGuid().ToString("N"), "成都", 23.75m);
         using var scope = _sender.CreateScope();
+        var sentAt = DateTimeOffset.UtcNow;
         await scope.ServiceProvider.GetRequiredService<IMediator>().PublishDistributedEvent(sent);
-        Assert.Equal(sent, await _dock.NextArrival());
+        var received = await _dock.NextArrival();
+        var receivedAt = DateTimeOffset.UtcNow;
+        Assert.Equal(sent, received);
+        await RecordDelivery(new { sentAt, sent, receivedAt, received });
     }
 
     [Fact]
@@ -138,15 +147,21 @@ public sealed partial class DistributedEventTests : IAsyncLifetime
     {
         await _receiver.StopAsync();
         _receiver.Dispose();
+        var offlineAt = DateTimeOffset.UtcNow;
         var reopened = new ReceivingDock();
         _receiver = CreateReceiver(reopened);
 
         var sent = new ParcelDispatched(Guid.NewGuid().ToString("N"), "武汉", 7.25m);
+        var sentAt = DateTimeOffset.UtcNow;
         using (var scope = _sender.CreateScope())
             await scope.ServiceProvider.GetRequiredService<IMediator>().PublishDistributedEvent(sent);
 
+        var restartingAt = DateTimeOffset.UtcNow;
         await _receiver.StartAsync();
-        Assert.Equal(sent, await reopened.NextArrival());
+        var received = await reopened.NextArrival();
+        var receivedAt = DateTimeOffset.UtcNow;
+        Assert.Equal(sent, received);
+        await RecordDelivery(new { offlineAt, sentAt, sent, restartingAt, receivedAt, received });
     }
 
     [Theory]
@@ -160,12 +175,24 @@ public sealed partial class DistributedEventTests : IAsyncLifetime
         using var scope = _sender.CreateScope();
         var shipping = scope.ServiceProvider.GetRequiredService<IMediator>();
 
+        var sentAt = DateTimeOffset.UtcNow;
         await shipping.PublishDistributedEvent(first);
-        Assert.Equal(first, await rejected.WaitAsync(TimeSpan.FromSeconds(10)));
-        Assert.Equal(first, await _dock.NextArrival());
+        var failed = await rejected.WaitAsync(TimeSpan.FromSeconds(10));
+        var failedAt = DateTimeOffset.UtcNow;
+        Assert.Equal(first, failed);
+        var redelivered = await _dock.NextArrival();
+        var redeliveredAt = DateTimeOffset.UtcNow;
+        Assert.Equal(first, redelivered);
 
+        var nextSentAt = DateTimeOffset.UtcNow;
         await shipping.PublishDistributedEvent(next);
-        Assert.Equal(next, await _dock.NextArrival());
+        var received = await _dock.NextArrival();
+        var receivedAt = DateTimeOffset.UtcNow;
+        Assert.Equal(next, received);
+        await RecordDelivery(new
+        {
+            asynchronous, sentAt, first, failedAt, failed, redeliveredAt, redelivered, nextSentAt, next, receivedAt, received
+        });
     }
 
     [Fact]
@@ -180,8 +207,12 @@ public sealed partial class DistributedEventTests : IAsyncLifetime
 
         var sent = new UnhandledEvent(Guid.NewGuid().ToString("N"));
         using var scope = _sender.CreateScope();
+        var sentAt = DateTimeOffset.UtcNow;
         await scope.ServiceProvider.GetRequiredService<IMediator>().PublishDistributedEvent(sent);
         var payload = await fallback.Task.WaitAsync(TimeSpan.FromSeconds(10));
-        Assert.Equal(sent, JsonSerializer.Deserialize<UnhandledEvent>(payload));
+        var receivedAt = DateTimeOffset.UtcNow;
+        var received = JsonSerializer.Deserialize<UnhandledEvent>(payload);
+        Assert.Equal(sent, received);
+        await RecordDelivery(new { sentAt, sent, receivedAt, received });
     }
 }

@@ -8,6 +8,10 @@ import { ServerError } from "@apollo/client";
 import { escape, isEqual } from "lodash-es";
 import { firstValueFrom, of, Subject, throwError } from "rxjs";
 
+await import("@angular/compiler");
+const createContext = await import("./http/create-result.ts");
+const { HttpErrorResponse } = await import("@angular/common/http");
+
 const pack = fs.readFileSync(new URL("./i18n/geex-i18n-packs.ts", import.meta.url), "utf8");
 const dict = {};
 vm.runInNewContext(ts.transpileModule(pack, { compilerOptions: { module: ts.ModuleKind.CommonJS } }).outputText, { exports: dict });
@@ -62,13 +66,19 @@ function setup(shared = new coordinator.GeexDataChanges()) {
       this.afterClose.complete();
     },
   };
+  class NavigationStart {}
+  const router = { events: new Subject() };
+  const lifetime = { onDestroy(close) { this.dispose = close; return () => { this.dispose = undefined; }; } };
   const modules = {
     "./change-review.component": { ChangeReviewComponent: class {} },
     "./delon/base/form-modal": forms,
     "./extensions/form-changes": changes,
     "./delon/tokens": { GEEX_I18N: dict.geexI18nPacks["zh-cn"] },
     "./data-changes": coordinator,
-    "@angular/core": { inject: service => service, signal, Injector: { get: () => shared } },
+    "./http/create-result": createContext,
+    "@angular/router": { Router: router, NavigationStart },
+    "@angular/core": { inject: service => service, signal, DestroyRef: lifetime,
+      Injector: { get: token => token === coordinator.GeexDataChanges ? shared : token } },
     "@apollo/client": { ServerError },
     "apollo-angular": { Apollo: apollo },
     "ng-zorro-antd/message": { NzMessageService: { warning: s => messages.push(s), error: s => messages.push(s) } },
@@ -78,7 +88,8 @@ function setup(shared = new coordinator.GeexDataChanges()) {
   };
   const exports = {};
   vm.runInNewContext(javascript, { exports, require: name => modules[name] });
-  return { action: new exports.GeexMutation(), changedFields: exports.changedFields, calls, messages, apollo, modal };
+  return { action: new exports.GeexMutation(), changedFields: exports.changedFields, calls, messages, apollo, modal,
+    shared, lifetime, navigate: () => router.events.next(new NavigationStart()) };
 }
 
 describe("enterprise form submissions", () => {
@@ -209,6 +220,96 @@ describe("enterprise form submissions", () => {
     }
     apollo.result = of({ data: { enabled: false } });
     assert.equal((await action.run({}, {}, data => data.enabled === false)).enabled, false);
+  });
+
+  it("requires a separate explicit submission after checking a lost creation receipt", async () => {
+    const { action, modal, apollo, messages, calls } = setup();
+    const form = { name: "first" };
+    const save = () => action.run({}, { name: form.name }, data => !!data.create?.id, { createFor: () => form });
+    const result = new Subject();
+    apollo.result = result;
+    const first = save();
+    assert.equal(await save(), undefined);
+    result.error(new Error("offline"));
+    assert.equal(await first, undefined);
+    assert.equal(messages[0], dict.geexI18nPacks["zh-cn"].Geex.mutation.checkCreate);
+    assert.equal(calls[0].context.httpContext.get(createContext.VERIFY_CREATE_RESULT), true);
+
+    form.name = "edited";
+    apollo.result = of({ data: { create: { id: "real" } } });
+    for (const ok of [false, true]) {
+      const checking = save();
+      assert.equal(action.pending(), true);
+      assert.equal(modal.options.nzAutofocus, "cancel");
+      assert.equal(await save(), undefined);
+      await modal.close(ok);
+      assert.equal(await checking, undefined);
+      assert.equal(calls.length, 1);
+    }
+    assert.equal((await save()).create.id, "real");
+    assert.equal(calls.length, 2);
+    assert.equal(calls[1].variables.name, "edited");
+  });
+
+  it("ties callback recovery to the actual draft, navigation and session", async () => {
+    const { action, modal, shared, navigate, lifetime } = setup();
+    const original = {};
+    let current = original, calls = 0;
+    const save = () => action.run(async context => {
+      calls++;
+      assert.equal(context.httpContext.get(createContext.VERIFY_CREATE_RESULT), true);
+      return calls === 1 ? null : { id: "new" };
+    }, message => !!message.id, { createFor: () => current });
+    assert.equal(await save(), undefined);
+    for (const invalidate of [navigate, () => shared.reset(), () => { current = {}; }]) {
+      const review = save();
+      assert.equal(calls, 1);
+      invalidate();
+      if (current !== original) await modal.close(true);
+      assert.equal(await review, undefined);
+      current = original;
+    }
+    current = {};
+    assert.equal((await save()).id, "new");
+    current = original;
+    const review = save();
+    assert.equal(calls, 2);
+    lifetime.dispose();
+    assert.equal(await review, undefined);
+    assert.equal(action.pending(), false);
+  });
+
+  it("distinguishes explicit creation rejections from missing, mixed and partial results", async () => {
+    const issue = code => ({ extensions: { code } });
+    const errors = [issue("VALIDATION_ERROR")];
+    const server = (status, body) => new ServerError("Response", {
+      response: new Response(null, { status }), bodyText: JSON.stringify(body),
+    });
+    for (const failure of [new HttpErrorResponse({ status: 400, error: { errors } }), server(400, { errors }),
+      server(404, { errors: [issue("NotFound")] }), { errors: [issue("Conflict")] },
+      { status: 409 }, { status: 401 }, { status: 403 }]) {
+      const { action, messages } = setup();
+      const form = {}, options = { createFor: () => form };
+      assert.equal(await action.run(async () => { throw failure; }, Boolean, options), undefined);
+      assert.equal(messages.length, 0);
+      assert.equal(await action.run(async () => "ok", Boolean, options), "ok");
+    }
+    for (const result of [of({}), of({ data: { create: {} } }),
+      of({ error: { errors }, data: { create: { id: "partial" } } }),
+      throwError(() => new HttpErrorResponse({ status: 0, error: { errors } })),
+      throwError(() => server(500, { errors })), throwError(() => server(404, {})),
+      throwError(() => ({ errors: [issue("Conflict"), issue("OTHER")] }))]) {
+      const { action, apollo, modal, calls } = setup();
+      const draft = {};
+      const save = () => action.run({}, {}, data => !!data.create?.id, { createFor: () => draft });
+      apollo.result = result;
+      assert.equal(await save(), undefined);
+      assert.equal(action.conflicted, false);
+      const review = save();
+      assert.equal(calls.length, 1);
+      await modal.close(false);
+      assert.equal(await review, undefined);
+    }
   });
 
   it("confirms module results before closing the form, including exact counts and boolean states", async () => {

@@ -46,6 +46,9 @@ const zhCN = {
     },
     mutation: {
       unconfirmed: "操作结果未确认, 请刷新后重试.",
+      checkCreate: "新增结果未确认. 请另开列表核对, 避免重复新增.",
+      verifyCreate: "请确认已在列表中核实这条记录未创建. 确认后需要再次主动提交.",
+      notCreated: "已核实未创建",
       conflictTitle: "数据已发生变化",
       comparison: "请核对改动. 刷新会丢弃草稿. 选择允许覆盖后将保留你修改的字段, 仍需点击保存.",
       reviewOnly: "当前操作需要重新核对. 刷新会丢弃未提交的修改.",
@@ -147,6 +150,9 @@ const enUS: typeof zhCN = {
     },
     mutation: {
       unconfirmed: "The result could not be confirmed. Refresh and try again.",
+      checkCreate: "Creation is unconfirmed. Check the list in another tab to avoid a duplicate.",
+      verifyCreate: "Confirm only if you checked the list and the record was not created. You will need to submit again.",
+      notCreated: "I verified it was not created",
       conflictTitle: "Data has changed",
       comparison: "Review the changes. Reload discards the draft. Allow overwrite keeps only your edits for the next save.",
       reviewOnly: "Review the latest data before continuing. Reload discards unsaved edits.",

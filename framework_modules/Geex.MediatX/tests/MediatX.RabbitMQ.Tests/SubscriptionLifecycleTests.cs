@@ -1,3 +1,5 @@
+using System.Security.Cryptography;
+using System.Text;
 using System.Text.Json;
 using System.Threading.Channels;
 using Geex.Common;
@@ -331,17 +333,24 @@ public sealed partial class DistributedEventTests
         await setup.StopAsync();
         // Only the broker can maintain its death history. Route four actual rejections back to this queue.
         channel.QueueBind(queue, Constants.MediatXDeadLetterExchangeName, "");
+        var rejections = new List<object>();
         try
         {
             channel.BasicPublish(Constants.MediatXExchangeName, route, body: JsonSerializer.SerializeToUtf8Bytes(label));
             for (var i = 0; i < 4; i++)
             {
                 var message = await Take(queue, false);
+                var delivered = JsonSerializer.Deserialize<PrintLabel>(message.Body.Span);
+                Assert.Equal(label, delivered);
                 channel.BasicNack(message.DeliveryTag, multiple: false, requeue: false);
                 var rejected = await Take(dead, true);
+                var deadLetter = JsonSerializer.Deserialize<PrintLabel>(rejected.Body.Span);
+                Assert.Equal(label, deadLetter);
                 var history = Assert.IsAssignableFrom<IEnumerable<object>>(rejected.BasicProperties.Headers["x-death"]);
                 var death = Assert.IsAssignableFrom<IDictionary<string, object>>(Assert.Single(history));
-                Assert.Equal(i + 1L, Assert.IsType<long>(death["count"]));
+                var count = Assert.IsType<long>(death["count"]);
+                Assert.Equal(i + 1L, count);
+                rejections.Add(new { delivered, deadLetter, count });
             }
         }
         finally
@@ -361,8 +370,10 @@ public sealed partial class DistributedEventTests
         try
         {
             var failed = await Take(dead, true);
-            Assert.Equal(label, JsonSerializer.Deserialize<PrintLabel>(failed.Body.Span));
+            var final = JsonSerializer.Deserialize<PrintLabel>(failed.Body.Span);
+            Assert.Equal(label, final);
             Assert.Equal(1, attempts);
+            await RecordDelivery(new { label, rejections, final, attempts });
         }
         finally
         {
@@ -386,12 +397,25 @@ public sealed partial class DistributedEventTests
         });
 
         var remaining = sent.ToHashSet();
+        var received = new List<UnhandledEvent>();
         using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(10));
         while (remaining.Count != 0)
         {
             if (channel.BasicGet(queue, true) is { } message)
-                Assert.True(remaining.Remove(JsonSerializer.Deserialize<UnhandledEvent>(message.Body.Span)!));
+            {
+                var item = JsonSerializer.Deserialize<UnhandledEvent>(message.Body.Span)!;
+                Assert.True(remaining.Remove(item));
+                received.Add(item);
+            }
             else await Task.Delay(25, deadline.Token);
         }
+
+        static object Payload(UnhandledEvent item)
+        {
+            var bytes = Encoding.UTF8.GetBytes(item.Reference);
+            return new { bytes = bytes.Length, sha256 = Convert.ToHexStringLower(SHA256.HashData(bytes)) };
+        }
+
+        await RecordDelivery(new { sent = sent.Select(Payload), received = received.Select(Payload) });
     }
 }

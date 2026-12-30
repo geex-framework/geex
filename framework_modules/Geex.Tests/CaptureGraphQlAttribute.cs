@@ -10,6 +10,7 @@ namespace Geex.Tests;
 
 internal sealed class CaptureGraphQlAttribute : BeforeAfterTestAttribute
 {
+    private const string Endpoint = "/graphql";
     private static readonly AsyncLocal<Attempt?> Current = new();
 
     public override void Before(MethodInfo methodUnderTest)
@@ -21,24 +22,60 @@ internal sealed class CaptureGraphQlAttribute : BeforeAfterTestAttribute
 
     public override void After(MethodInfo methodUnderTest) => Current.Value = null;
 
-    internal static void Identify(HttpClient client, string userId) => Current.Value?.Identify(client, userId);
+    internal static bool Enabled => Current.Value is not null;
 
-    internal static async Task Record<T>(HttpClient client, string query, T variables, HttpResponseMessage response)
+    internal sealed class Handler(string? userId) : DelegatingHandler
     {
-        if (Current.Value is not { } attempt) return;
-        var body = await response.Content.ReadAsStringAsync();
-        var (request, result) = Protect(query, variables, body);
-        attempt.Write(client, response, request, result);
+        protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+        {
+            if (Current.Value is not { } attempt || request.Method != HttpMethod.Post ||
+                request.RequestUri?.AbsolutePath != Endpoint)
+                return await base.SendAsync(request, cancellationToken);
+
+            var startedAt = DateTimeOffset.UtcNow;
+            var scheme = request.Headers.Authorization?.Scheme;
+            var operations = await ReadOperations(request.Content, cancellationToken);
+            var response = await base.SendAsync(request, cancellationToken);
+            try
+            {
+                var body = await response.Content.ReadAsStringAsync(cancellationToken);
+                var (input, result) = Protect(operations, body);
+                attempt.Write(startedAt, scheme, userId, input, response, result);
+                return response;
+            }
+            catch
+            {
+                response.Dispose();
+                throw;
+            }
+        }
     }
 
-    internal static (JsonNode? Request, JsonNode? Response) Protect<T>(string query, T variables, string body)
+    internal static async Task<string> ReadOperations(HttpContent? content, CancellationToken cancellationToken)
+    {
+        if (content is MultipartFormDataContent form)
+            content = form.OfType<StringContent>().FirstOrDefault(part =>
+                part.Headers.ContentDisposition?.Name?.Trim('"') == "operations");
+        else if (content?.Headers.ContentType?.MediaType != "application/json")
+            return "";
+        return content is null ? "" : await content.ReadAsStringAsync(cancellationToken);
+    }
+
+    internal static (JsonNode? Request, JsonNode? Response) Protect(string operations, string body)
     {
         try
         {
+            var input = JsonNode.Parse(operations)?.AsObject() ?? throw new JsonException();
+            var query = input["query"]?.GetValue<string>() ?? throw new JsonException();
+            var operationName = input["operationName"]?.GetValue<string>();
             var document = Utf8GraphQLParser.Parse(query);
-            var operation = document.Definitions.OfType<OperationDefinitionNode>().Single();
+            var operation = document.Definitions.OfType<OperationDefinitionNode>()
+                .Single(op => operationName is null || op.Name?.Value == operationName);
             var log = new GraphQlLogData(document, operation);
-            var request = JsonSerializer.Serialize(new { query = log.Query, variables });
+            // The selected operation cannot identify sensitive variables belonging to other operations.
+            var variables = input["variables"]?.AsObject()
+                .Where(p => operation.VariableDefinitions.Any(d => d.Variable.Name.Value == p.Key)).ToDictionary();
+            var request = JsonSerializer.Serialize(new { query = log.Query, operationName, variables });
             return (JsonNode.Parse(log.ProtectJson(request)), JsonNode.Parse(log.ProtectJson(body)));
         }
         catch (Exception e) when (e is SyntaxException or InvalidOperationException or ArgumentException or JsonException)
@@ -51,20 +88,15 @@ internal sealed class CaptureGraphQlAttribute : BeforeAfterTestAttribute
     private sealed class Attempt(string directory, MethodInfo method)
     {
         private readonly string _file = Path.Combine(directory, $"{Guid.NewGuid():N}.jsonl");
-        private readonly Dictionary<HttpClient, string> _users = new();
         private readonly Lock _lock = new();
         private int _sequence;
 
-        public void Identify(HttpClient client, string userId)
-        {
-            lock (_lock) _users[client] = userId;
-        }
-
-        public void Write(HttpClient client, HttpResponseMessage response, JsonNode? request, JsonNode? result)
+        public void Write(DateTimeOffset startedAt, string? scheme, string? userId, JsonNode? request,
+            HttpResponseMessage response, JsonNode? result)
         {
             lock (_lock)
             {
-                var role = client.DefaultRequestHeaders.Authorization?.Scheme switch
+                var role = scheme switch
                 {
                     null => "anonymous",
                     "SuperAdmin" => "super-admin",
@@ -75,10 +107,11 @@ internal sealed class CaptureGraphQlAttribute : BeforeAfterTestAttribute
                 {
                     test = $"{method.DeclaringType?.FullName}.{method.Name}",
                     step = ++_sequence,
+                    startedAt,
                     at = DateTimeOffset.UtcNow,
                     role,
-                    userId = _users.GetValueOrDefault(client),
-                    endpoint = response.RequestMessage?.RequestUri?.AbsolutePath,
+                    userId = scheme == "Local" ? userId : null,
+                    endpoint = Endpoint,
                     request,
                     statusCode = (int)response.StatusCode,
                     response = result

@@ -505,4 +505,49 @@ public class BlobUploadTests(BlobFixture fixture)
             Assert.Equal(bytes, destination.ToArray());
         }));
     }
+
+    [Theory]
+    [InlineData(false, false)]
+    [InlineData(true, false)]
+    [InlineData(false, true)]
+    public async Task DeletingFileDuringDownloadKeepsOnlyReferencedContent(bool shared, bool reupload)
+    {
+        var bytes = RandomNumberGenerator.GetBytes(128 * 1024);
+        var blob = await Upload(Name(), bytes);
+        var remaining = shared ? await Upload(Name(), bytes) : null;
+        using var reader = new GeexDbContext(fixture.Services);
+        var current = reader.Query<BlobObject>().Single(x => x.Id == blob.Id);
+        var path = current.GetFilePath();
+        using var output = new MemoryStream();
+        await using (var download = await current.StreamFromStorage())
+        {
+            var prefix = new byte[1024];
+            await download.ReadExactlyAsync(prefix);
+            output.Write(prefix);
+            using var deletion = new GeexDbContext(fixture.Services);
+            await deletion.DeleteAsync<BlobObject>([blob.Id]);
+            await deletion.SaveChanges();
+            Assert.False(await DB.Collection<BlobObject>().Find(x => x.Id == blob.Id).AnyAsync());
+
+            if (reupload) remaining = await Upload(Name(), bytes);
+            await download.CopyToAsync(output);
+        }
+
+        Assert.Equal(bytes, output.ToArray());
+        var stored = await DB.Collection<BlobObject>().Find(x => x.Md5 == blob.Md5).ToListAsync();
+        if (remaining == null)
+        {
+            Assert.Empty(stored);
+        }
+        else
+        {
+            var retained = Assert.Single(stored);
+            Assert.Equal(remaining.Id, retained.Id);
+            Assert.Equal(bytes, await Read(retained));
+            using var cleanup = new GeexDbContext(fixture.Services);
+            await cleanup.DeleteAsync<BlobObject>([retained.Id]);
+            await cleanup.SaveChanges();
+        }
+        Assert.False(File.Exists(path));
+    }
 }

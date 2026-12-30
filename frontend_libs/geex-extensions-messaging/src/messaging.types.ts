@@ -71,7 +71,7 @@ export interface MessagingModule extends GeexModule<{
   }>;
   acknowledge(mutation: GeexMutation, receipts: MessageReceipt[], userId: string, clear: () => void): Promise<boolean>;
   markMessagesRead(receipts: MessageReceipt[], userId: string): Promise<boolean>;
-  createMessage(input: CreateMessageInput): Promise<MessagingMessage | null>;
+  createMessage(input: CreateMessageInput, context?: Record<string, unknown>): Promise<MessagingMessage | null>;
   sendMessage(input: SendMessageInput): Promise<boolean>;
   editMessage(input: EditMessageInput): Promise<boolean>;
   deleteMessage(messageId: string, revision: string): Promise<boolean>;

@@ -690,7 +690,9 @@ test("a personal favorite reopens the right approval and stays private to the ow
       totalCount items { entityId displayValue detailUrl }
     }
   }`)).favorites;
-  await revisit(page, detail);
+  await page.getByRole("link", { name: "审批事项", exact: true }).click();
+  await row(page, name).getByRole("link", { name, exact: true }).click();
+  await page.waitForURL(app.baseURL + detail);
   await button(page, "收藏").click();
   await button(page, "已收藏").waitFor();
   await page.getByRole("link", { name: "个人中心" }).click();
@@ -850,7 +852,7 @@ test("an automatic link resumes the private shift without signing another tab in
       const url = new URL(r.url());
       return r.request().isNavigationRequest() && url.pathname === "/authentication/login" && url.searchParams.has("state");
     }),
-    page.goto(inbox + "?_autoLogin=1&code=handover&state=night#pending"),
+    revisit(page, inbox + "?_autoLogin=1&code=handover&state=night#pending"),
   ]);
   await page.waitForURL(app.baseURL + target);
   await row(page, "交接班安排").waitFor();

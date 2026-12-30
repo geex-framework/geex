@@ -1,5 +1,6 @@
 import { GEEX_I18N } from "../delon/tokens";
 import { withTenantQuery } from "./tenant-query";
+import { VERIFY_CREATE_RESULT } from "./create-result";
 import {
   HttpContext,
   HttpErrorResponse,
@@ -129,7 +130,7 @@ export class GeexHttpInterceptor implements HttpInterceptor {
     this.loginTrigger$.next();
   }
 
-  protected checkStatus(ev: HttpResponseBase, silent: boolean): void {
+  protected checkStatus(ev: HttpResponseBase, silent: boolean, verifyingCreate = false): void {
     if (silent || (ev.status >= 200 && ev.status < 300) || ev.status === 401) {
       return;
     }
@@ -137,8 +138,8 @@ export class GeexHttpInterceptor implements HttpInterceptor {
       const error = ev.error?.errors?.[0];
       const showMessage = ev.status === 409 || (ev.status === 400 && error?.extensions?.code === "VALIDATION_ERROR");
       const errorText = error?.extensions?.message || (showMessage && error?.message) || this.statusMessages[ev.status]
-        || this.I18N.Geex.http.status.get(String(ev.status), this.I18N.Geex.http.unknown);
-      this.notifyHttpError(ev.status, errorText);
+        || this.I18N.Geex.http.status.get(String(ev.status), verifyingCreate ? "" : this.I18N.Geex.http.unknown);
+      if (!verifyingCreate || errorText) this.notifyHttpError(ev.status, errorText);
     }
   }
 
@@ -167,7 +168,7 @@ export class GeexHttpInterceptor implements HttpInterceptor {
 
   protected handleData(ev: HttpResponseBase, _req: HttpRequest<any>, _next: HttpHandler): Observable<any> {
     const silent = this.isSilentRequest(_req);
-    this.checkStatus(ev, silent);
+    this.checkStatus(ev, silent, ev instanceof HttpErrorResponse && _req.context.get(VERIFY_CREATE_RESULT));
     this.handleHttpStatus(ev, silent);
     if (ev instanceof HttpErrorResponse) {
       return throwError(() => ev) as unknown as Observable<any>;

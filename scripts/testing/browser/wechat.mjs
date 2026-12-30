@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { button, openPage, reload, revisit } from "./harness.mjs";
+import { button, openPage, reload, revisit, waitForQueries } from "./harness.mjs";
 
 // Stand in for the external scan only. The return URI and state come from the real login page.
 export async function scan(page, code) {
@@ -14,7 +14,10 @@ export async function scan(page, code) {
     };`,
   }));
   await revisit(page, "/messaging/unread");
-  await page.getByText("微信登录", { exact: true }).click();
+  const tab = page.getByText("微信登录", { exact: true });
+  await tab.waitFor();
+  await waitForQueries(page);
+  await tab.click();
   await page.waitForURL(url => url.pathname === "/authentication/user-login-link" || url.pathname === "/messaging/unread");
 }
 

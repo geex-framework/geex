@@ -77,18 +77,15 @@ export abstract class RoutedListComponent<
     const params = this.params();
     const sourceUrl = this.loadedUrl;
     const rows = this.data();
-    const selected = this.selection.rows();
     if (this.routeLoadFailed() || !params || this.pageConflict.has(rows)) return;
     const valid = () => current() && params === this.params() && rows === this.data() &&
-      selected === this.selection.rows() && !this.loading() && !this.mutation.pending() && !this.selection.busy();
+      !this.pageConflict.has(rows) && !this.loading() && !this.mutation.pending() && !this.selection.busy();
     const page = requireListPage(await this.loadPage(params));
     if (!valid()) return;
-    if (!selected.length) {
-      await this.applyPage(params, page, sourceUrl);
-      return;
-    }
+    const checked = this.selection.rows();
+    if (!checked.length) return this.applyPage(params, page, sourceUrl, true);
     const seen = new Map(page.items.filter((row): row is TDto => row != null).map(row => [row.id, row]));
-    const missing = selected.filter(row => !seen.has(row.id)).map(row => row.id!);
+    const missing = checked.filter(row => !seen.has(row.id)).map(row => row.id!);
     const ps = Math.max(1, params.ps ?? 10);
     if (missing.length && page.totalCount > page.items.length) {
       if (this.loadSelectedPage) {
@@ -96,6 +93,8 @@ export abstract class RoutedListComponent<
           const ids = missing.slice(i, i + ps);
           const result = requireListPage(await this.loadSelectedPage({ ...params, pi: 1, ps: ids.length }, ids));
           if (!valid()) return;
+          // A changed selection may require IDs that were outside this lookup.
+          if (checked !== this.selection.rows()) return this.checkDataChange(current);
           for (const row of result.items) if (row) seen.set(row.id, row);
         }
       } else {
@@ -107,6 +106,7 @@ export abstract class RoutedListComponent<
         }
       }
     }
+    const selected = this.selection.rows();
     if (this.selection.isRejected(selected)) return;
     if (selected.some(row => !GeexListSelection.matches(row, seen.get(row.id)))) {
       this.selection.reject(selected);
@@ -189,7 +189,7 @@ export abstract class RoutedListComponent<
     await this.applyPage(params, page, sourceUrl);
   }
 
-  private async applyPage(params: TParams, page: GeexListPage<TDto> & { totalCount: number }, sourceUrl: string | undefined, preserveSnapshot = false): Promise<void> {
+  private async applyPage(params: TParams, page: GeexListPage<TDto> & { totalCount: number }, sourceUrl: string | undefined, notification = false): Promise<void> {
     if (params !== this.params() || sourceUrl !== this.loadedUrl) return;
     const { pi = 1, ps } = params;
     if (ps && ps > 0) {
@@ -204,15 +204,30 @@ export abstract class RoutedListComponent<
         return;
       }
     }
-    if (!preserveSnapshot) await this.setPage(params, page);
+    if (notification) {
+      if (page.totalCount === this.total() && isEqual(this.data(), page.items)) return;
+      if (this.selection.rows().length) {
+        // The notification already checked every selected version, including off-page rows.
+        const items = this.displayPage(page);
+        this.selection.show(items);
+        this.selection.reconcile(items, page.totalCount);
+        return;
+      }
+    }
+    await this.setPage(params, page);
+  }
+
+  private displayPage(page: GeexListPage<TDto>) {
+    const items = (page.items ?? []).filter((item): item is TDto => item != null);
+    this.total.set(page.totalCount ?? items.length);
+    this.data.set(items);
+    return items;
   }
 
   protected async setPage(params: TParams, page: GeexListPage<TDto>): Promise<void> {
     if (params !== this.params()) return;
     this.selection.apply(params);
-    const items = (page.items ?? []).filter((item): item is TDto => item != null);
-    this.total.set(page.totalCount ?? items.length);
-    this.data.set(items);
+    const items = this.displayPage(page);
     try {
       const selected = this.loadSelectedPage?.bind(this);
       const removed = await this.selection.refreshPage(items, this.total(), params.pi ?? 1, params.ps ?? 0,

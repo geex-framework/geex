@@ -84,6 +84,8 @@ ST 表头只勾选本页. 工具栏的全选覆盖查询结果. 内置导出使�
 
 用箭头函数定义 `save`, 接收当前表单并返回 `Promise<boolean>`. 差量编辑时用 `form.getChanges(editable)` 对原值和现值采用相同的可编辑字段映射. 无差异时提示 `I18N.Geex.editDraft.noChanges` 并返回 `false`. 调用类型化的 `mutation.run` 并核对返回的业务标识或目标状态. 创建成功后保留真实 ID. 只有确认成功才返回 `true`, 由布局更新基线并触发 `saved`.
 
+对没有幂等请求号的普通新增, 页面应在 `mutation.run` 末尾传入 `{ createFor: () => this.entityForm }`. 当不同弹窗复用同一表单时, `createFor` 应返回当前弹窗实例. 当用回调调用 SDK 时, 回调应透传收到的请求上下文. 若结果未确认, 则再次提交应只核对原操作. 对已有请求号的操作, 页面应沿用原号核实.
+
 布局在保存期间锁定输入和操作. 其他业务动作放在 `editActions`, 独立异步操作通过 `[busy]` 传入布尔信号. 若操作成功后停留原页, 可用 `this.invalidateOrigin()` 通知来源列表刷新. 固定底栏中的取消和页头返回都触发 `back`.
 
 简单表单由 `modal.create(Editor, { record }, Editor.formOptions)` 打开. 在 `ModalComponentBase` 子类接收记录后初始化本地表单并配置原生页脚.

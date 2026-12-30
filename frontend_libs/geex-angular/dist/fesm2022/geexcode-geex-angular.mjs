@@ -3,7 +3,7 @@ import { signal, InjectionToken, runInInjectionContext, makeEnvironmentProviders
 import { fromEvent, BehaviorSubject, Subject, Observable, throwError, of, filter, take, firstValueFrom, interval, map as map$1, takeUntil, timer, from, isObservable, lastValueFrom, switchMap } from 'rxjs';
 import { debounceTime, map, exhaustMap, mergeMap, catchError, finalize, filter as filter$1 } from 'rxjs/operators';
 import { toSignal, takeUntilDestroyed } from '@angular/core/rxjs-interop';
-import { HttpContextToken, HttpErrorResponse, HttpContext, HttpResponseBase, HTTP_INTERCEPTORS } from '@angular/common/http';
+import { HttpContextToken, HttpContext, HttpErrorResponse, HttpResponseBase, HTTP_INTERCEPTORS } from '@angular/common/http';
 import { InMemoryCache, ApolloLink, CombinedGraphQLErrors, ServerError } from '@apollo/client';
 import { ErrorLink } from '@apollo/client/link/error';
 import { GraphQLWsLink } from '@apollo/client/link/subscriptions';
@@ -13,7 +13,7 @@ import extractFiles from 'extract-files/extractFiles.mjs';
 import isExtractableFile from 'extract-files/isExtractableFile.mjs';
 import { createClient } from 'graphql-ws';
 import json5 from 'json5';
-import { Router, NavigationEnd, NavigationCancel, NavigationError, NavigationSkipped, DefaultUrlSerializer, UrlTree, RouteReuseStrategy, ActivatedRoute, RouterLink, NavigationStart, RoutesRecognized, PRIMARY_OUTLET, ChildrenOutletContexts, ActivatedRouteSnapshot } from '@angular/router';
+import { Router, NavigationEnd, NavigationCancel, NavigationError, NavigationSkipped, NavigationStart, DefaultUrlSerializer, UrlTree, RouteReuseStrategy, ActivatedRoute, RouterLink, RoutesRecognized, PRIMARY_OUTLET, ChildrenOutletContexts, ActivatedRouteSnapshot } from '@angular/router';
 import { ALAIN_I18N_TOKEN, SettingsService, MenuService, en_US, zh_CN, DelonLocaleService, ModalHelper, TitleService, AlainThemeModule } from '@delon/theme';
 import { OAuthService, OAuthErrorEvent } from 'angular-oauth2-oidc';
 import { NzModalService, NzModalState, NZ_MODAL_DATA, NzModalRef } from 'ng-zorro-antd/modal';
@@ -228,6 +228,12 @@ function withTenantQuery(url, tenant) {
     return target + separator + "__tenant=" + encodeURIComponent(tenant) + url.slice(target.length);
 }
 
+// Only the creation workflow can tell the operator how to verify an absent receipt.
+const VERIFY_CREATE_RESULT = new HttpContextToken(() => false);
+function createResultContext() {
+    return { httpContext: new HttpContext().set(VERIFY_CREATE_RESULT, true) };
+}
+
 const GEEX_STARTUP_OPTIONS = new InjectionToken("GEEX_STARTUP_OPTIONS");
 const GEEX_EXCEPTION_500_PATH = new InjectionToken("GEEX_EXCEPTION_500_PATH", {
     providedIn: "root",
@@ -286,6 +292,9 @@ const zhCN = {
         },
         mutation: {
             unconfirmed: "操作结果未确认, 请刷新后重试.",
+            checkCreate: "新增结果未确认. 请另开列表核对, 避免重复新增.",
+            verifyCreate: "请确认已在列表中核实这条记录未创建. 确认后需要再次主动提交.",
+            notCreated: "已核实未创建",
             conflictTitle: "数据已发生变化",
             comparison: "请核对改动. 刷新会丢弃草稿. 选择允许覆盖后将保留你修改的字段, 仍需点击保存.",
             reviewOnly: "当前操作需要重新核对. 刷新会丢弃未提交的修改.",
@@ -386,6 +395,9 @@ const enUS = {
         },
         mutation: {
             unconfirmed: "The result could not be confirmed. Refresh and try again.",
+            checkCreate: "Creation is unconfirmed. Check the list in another tab to avoid a duplicate.",
+            verifyCreate: "Confirm only if you checked the list and the record was not created. You will need to submit again.",
+            notCreated: "I verified it was not created",
             conflictTitle: "Data has changed",
             comparison: "Review the changes. Reload discards the draft. Allow overwrite keeps only your edits for the next save.",
             reviewOnly: "Review the latest data before continuing. Reload discards unsaved edits.",
@@ -555,7 +567,7 @@ class GeexHttpInterceptor {
     onUnauthorized() {
         this.loginTrigger$.next();
     }
-    checkStatus(ev, silent) {
+    checkStatus(ev, silent, verifyingCreate = false) {
         if (silent || (ev.status >= 200 && ev.status < 300) || ev.status === 401) {
             return;
         }
@@ -563,8 +575,9 @@ class GeexHttpInterceptor {
             const error = ev.error?.errors?.[0];
             const showMessage = ev.status === 409 || (ev.status === 400 && error?.extensions?.code === "VALIDATION_ERROR");
             const errorText = error?.extensions?.message || (showMessage && error?.message) || this.statusMessages[ev.status]
-                || this.I18N.Geex.http.status.get(String(ev.status), this.I18N.Geex.http.unknown);
-            this.notifyHttpError(ev.status, errorText);
+                || this.I18N.Geex.http.status.get(String(ev.status), verifyingCreate ? "" : this.I18N.Geex.http.unknown);
+            if (!verifyingCreate || errorText)
+                this.notifyHttpError(ev.status, errorText);
         }
     }
     /** Status-branch template method; override for custom 200/403/exception routing. */
@@ -589,7 +602,7 @@ class GeexHttpInterceptor {
     }
     handleData(ev, _req, _next) {
         const silent = this.isSilentRequest(_req);
-        this.checkStatus(ev, silent);
+        this.checkStatus(ev, silent, ev instanceof HttpErrorResponse && _req.context.get(VERIFY_CREATE_RESULT));
         this.handleHttpStatus(ev, silent);
         if (ev instanceof HttpErrorResponse) {
             return throwError(() => ev);
@@ -1223,18 +1236,41 @@ function withChanges(form) {
     });
 }
 
+function isCreateCallback(args) {
+    return typeof args[0] === "function";
+}
+function hasPartialData(data) {
+    return data != null && (typeof data !== "object" || Object.values(data).some(value => value != null));
+}
 /** Apollo's HTTP link wraps non-2xx Angular responses in a ServerError. */
-function rejectionDetails(error) {
+function rejectionDetails(error, creating = false) {
     const failure = error;
     let errors = failure?.errors ?? failure?.error?.errors;
+    let data = failure?.data ?? failure?.error?.data;
     const status = failure?.statusCode ?? failure?.status;
     if ((failure?.statusCode === 409 || failure?.statusCode === 400 || failure?.statusCode === 404) && ServerError.is(error)) {
         try {
-            errors = JSON.parse(error.bodyText)?.errors;
+            const body = JSON.parse(error.bodyText);
+            errors = body?.errors;
+            data = body?.data;
         }
         catch {
             errors = undefined;
         }
+    }
+    if (creating) {
+        const rejected = status === 401 || status === 403 || status === 409 ||
+            (Array.isArray(errors) && errors.length > 0 && errors.every(item => {
+                const code = item?.extensions?.code;
+                if (status === 404)
+                    return code === "NotFound";
+                if (status != null && status !== 200 && status !== 400)
+                    return false;
+                return code === "VALIDATION_ERROR" || code === "Conflict" || code === "NotFound" ||
+                    code === "AUTH_NOT_AUTHORIZED" || code === "AUTH_NOT_AUTHENTICATED";
+            }));
+        if (!rejected || hasPartialData(data))
+            return { unconfirmed: true };
     }
     const conflict = Array.isArray(errors) && errors.find(item => item?.extensions?.code === "Conflict");
     if (conflict) {
@@ -1270,6 +1306,7 @@ class GeexMutation {
     busy = signal(false, ...(ngDevMode ? [{ debugName: "busy" }] : []));
     pending = this.busy.asReadonly();
     rejection;
+    unverified = new WeakSet();
     get unregisteredRequestNo() {
         return this.rejection?.unregisteredRequestNo;
     }
@@ -1294,33 +1331,88 @@ class GeexMutation {
                 const [execute, confirmed] = args;
                 return await this.execute(execute, confirmed);
             }
-            const [mutation, variables, confirmed] = args;
+            if (isCreateCallback(args)) {
+                const [execute, confirmed, creation] = args;
+                return await this.execute(() => execute(createResultContext()), confirmed, creation);
+            }
+            const [mutation, variables, confirmed, creation] = args;
             return await this.execute(async () => {
-                const result = await firstValueFrom(this.apollo.mutate({ mutation, variables, errorPolicy: "none" }));
-                if (result.error)
+                const result = await firstValueFrom(this.apollo.mutate({
+                    mutation, variables, errorPolicy: "none", ...(creation && { context: createResultContext() }),
+                }));
+                if (result.error) {
+                    if (creation && hasPartialData(result.data))
+                        return;
                     throw result.error;
+                }
                 return result.data;
-            }, confirmed);
+            }, confirmed, creation);
         }
         finally {
             this.busy.set(false);
         }
     }
-    async execute(request, confirmed) {
+    async execute(request, confirmed, creation) {
+        const draft = creation?.createFor();
+        if (creation && !draft)
+            return;
+        if (draft && creation && this.unverified.has(draft)) {
+            await this.verifyCreation(draft, creation);
+            return;
+        }
         let value;
         try {
             value = await request();
         }
         catch (error) {
-            // The Geex Apollo error link already reports transport and GraphQL failures.
-            this.rejection = rejectionDetails(error);
-            return;
+            this.rejection = rejectionDetails(error, !!creation);
+            if (!this.rejection.unconfirmed)
+                return;
         }
-        if (value == null || !confirmed(value)) {
+        if (value != null && confirmed(value))
+            return value;
+        if (draft) {
+            this.unverified.add(draft);
+            if (creation?.createFor() === draft)
+                this.message.warning(this.I18N.Geex.mutation.checkCreate);
+        }
+        else {
             this.message.error(this.I18N.Geex.mutation.unconfirmed);
-            return;
         }
-        return value;
+        return;
+    }
+    async verifyCreation(draft, creation) {
+        let close = () => { };
+        const finish = this.injector.get(GeexDataChanges).beginReview(() => close());
+        if (!finish)
+            return;
+        let accepted = false, current = true;
+        try {
+            const labels = this.I18N.Geex.mutation;
+            const dialog = this.modal.confirm({
+                nzTitle: labels.checkCreate, nzContent: labels.verifyCreate,
+                nzCancelText: this.I18N.Geex.cancel, nzOkText: labels.notCreated,
+                nzAutofocus: "cancel", nzOnOk: () => true,
+            });
+            close = () => { current = false; dialog.close(); };
+            // Switching to a cached tab can detach the editor without destroying it.
+            const stop = this.injector.get(Router, null)?.events.subscribe(event => {
+                if (event instanceof NavigationStart)
+                    close();
+            });
+            const remove = this.injector.get(DestroyRef).onDestroy(close);
+            try {
+                accepted = (await firstValueFrom(dialog.afterClose, { defaultValue: undefined })) === true;
+            }
+            finally {
+                stop?.unsubscribe();
+                remove();
+            }
+        }
+        finally {
+            if (finish() && current && accepted && creation.createFor() === draft)
+                this.unverified.delete(draft);
+        }
     }
     confirming = false;
     modal = inject(NzModalService);
@@ -1725,18 +1817,19 @@ class GeexStartupService {
     bootstrapped = false;
     sessionWatchStarted = false;
     autoLoginPending = false;
+    /** Resolves to true if startup handed off to the issuer. Module initializers must finish before this resolves. */
+    get pendingAutoLoginRedirect() {
+        return this.bootstrapPromise;
+    }
     /** APP_INITIALIZER entry. Safe to call concurrently; runs the bootstrap pipeline once. */
     async load() {
         if (this.bootstrapped) {
             return;
         }
-        if (this.bootstrapPromise) {
-            return this.bootstrapPromise;
-        }
-        this.bootstrapPromise = this.bootstrap().finally(() => {
+        this.bootstrapPromise ??= this.bootstrap().then(() => this.autoLoginPending).finally(() => {
             this.bootstrapPromise = null;
         });
-        return this.bootstrapPromise;
+        await this.bootstrapPromise;
     }
     async bootstrap() {
         try {
@@ -1910,7 +2003,7 @@ class GeexStartupService {
             }
         }
     }
-    /** The issuer owns the first anonymous redirect once startup has requested an automatic challenge. */
+    /** The issuer owns the first guarded navigation while the current document is leaving. */
     consumeAutoLoginRedirect() {
         if (!this.autoLoginPending)
             return false;
@@ -1926,7 +2019,7 @@ class GeexStartupService {
         history.replaceState(history.state, "", url.href);
         sessionStorage.setItem(autoLoginTarget, target);
         this.login.start(target);
-        this.autoLoginPending = !this.oAuthService.hasValidAccessToken();
+        this.autoLoginPending = true;
     }
     findMenuByLink(menus, link) {
         for (const menu of menus) {
@@ -3616,20 +3709,18 @@ class RoutedListComponent extends RoutedComponent {
         const params = this.params();
         const sourceUrl = this.loadedUrl;
         const rows = this.data();
-        const selected = this.selection.rows();
         if (this.routeLoadFailed() || !params || this.pageConflict.has(rows))
             return;
         const valid = () => current() && params === this.params() && rows === this.data() &&
-            selected === this.selection.rows() && !this.loading() && !this.mutation.pending() && !this.selection.busy();
+            !this.pageConflict.has(rows) && !this.loading() && !this.mutation.pending() && !this.selection.busy();
         const page = requireListPage(await this.loadPage(params));
         if (!valid())
             return;
-        if (!selected.length) {
-            await this.applyPage(params, page, sourceUrl);
-            return;
-        }
+        const checked = this.selection.rows();
+        if (!checked.length)
+            return this.applyPage(params, page, sourceUrl, true);
         const seen = new Map(page.items.filter((row) => row != null).map(row => [row.id, row]));
-        const missing = selected.filter(row => !seen.has(row.id)).map(row => row.id);
+        const missing = checked.filter(row => !seen.has(row.id)).map(row => row.id);
         const ps = Math.max(1, params.ps ?? 10);
         if (missing.length && page.totalCount > page.items.length) {
             if (this.loadSelectedPage) {
@@ -3638,6 +3729,9 @@ class RoutedListComponent extends RoutedComponent {
                     const result = requireListPage(await this.loadSelectedPage({ ...params, pi: 1, ps: ids.length }, ids));
                     if (!valid())
                         return;
+                    // A changed selection may require IDs that were outside this lookup.
+                    if (checked !== this.selection.rows())
+                        return this.checkDataChange(current);
                     for (const row of result.items)
                         if (row)
                             seen.set(row.id, row);
@@ -3656,6 +3750,7 @@ class RoutedListComponent extends RoutedComponent {
                 }
             }
         }
+        const selected = this.selection.rows();
         if (this.selection.isRejected(selected))
             return;
         if (selected.some(row => !GeexListSelection.matches(row, seen.get(row.id)))) {
@@ -3731,7 +3826,7 @@ class RoutedListComponent extends RoutedComponent {
         }
         await this.applyPage(params, page, sourceUrl);
     }
-    async applyPage(params, page, sourceUrl, preserveSnapshot = false) {
+    async applyPage(params, page, sourceUrl, notification = false) {
         if (params !== this.params() || sourceUrl !== this.loadedUrl)
             return;
         const { pi = 1, ps } = params;
@@ -3747,16 +3842,30 @@ class RoutedListComponent extends RoutedComponent {
                 return;
             }
         }
-        if (!preserveSnapshot)
-            await this.setPage(params, page);
+        if (notification) {
+            if (page.totalCount === this.total() && isEqual(this.data(), page.items))
+                return;
+            if (this.selection.rows().length) {
+                // The notification already checked every selected version, including off-page rows.
+                const items = this.displayPage(page);
+                this.selection.show(items);
+                this.selection.reconcile(items, page.totalCount);
+                return;
+            }
+        }
+        await this.setPage(params, page);
+    }
+    displayPage(page) {
+        const items = (page.items ?? []).filter((item) => item != null);
+        this.total.set(page.totalCount ?? items.length);
+        this.data.set(items);
+        return items;
     }
     async setPage(params, page) {
         if (params !== this.params())
             return;
         this.selection.apply(params);
-        const items = (page.items ?? []).filter((item) => item != null);
-        this.total.set(page.totalCount ?? items.length);
-        this.data.set(items);
+        const items = this.displayPage(page);
         try {
             const selected = this.loadSelectedPage?.bind(this);
             const removed = await this.selection.refreshPage(items, this.total(), params.pi ?? 1, params.ps ?? 0, selected && (ids => selected({ ...params, pi: 1, ps: ids.length }, ids)));

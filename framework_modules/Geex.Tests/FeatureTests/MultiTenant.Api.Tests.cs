@@ -161,11 +161,21 @@ namespace Geex.Tests.FeatureTests
             var (responseData, responseString) = await client.PostGqlRequest(query, new { code = testTenantCode, name = "API Created Tenant" });
 
             // Assert
+            responseData["errors"].ShouldBeNull(responseString);
             var createdTenant = responseData["data"]["createTenant"];
             ((string)createdTenant["code"]).ShouldBe(testTenantCode);
             ((string)createdTenant["name"]).ShouldBe("API Created Tenant");
             ((bool)createdTenant["isEnabled"]).ShouldBe(true);
             createdTenant["externalInfo"].ShouldNotBeNull();
+
+            var (read, body) = await client.PostGqlRequest(
+                "query($code: String!) { tenant(code: $code) { code name isEnabled externalInfo } }", new { code = testTenantCode });
+            read["errors"].ShouldBeNull(body);
+            var saved = read["data"]!["tenant"]!;
+            saved["code"]!.GetValue<string>().ShouldBe(testTenantCode);
+            saved["name"]!.GetValue<string>().ShouldBe("API Created Tenant");
+            saved["isEnabled"]!.GetValue<bool>().ShouldBeTrue();
+            saved["externalInfo"]!.GetValue<string>().ShouldBe(createdTenant["externalInfo"]!.GetValue<string>());
         }
 
         [Fact]
@@ -386,11 +396,21 @@ namespace Geex.Tests.FeatureTests
             var (missing, _) = await client.PostGqlRequest("mutation($code: String!) { setTenantAvailability(request: { code: $code, version: \"unused\" }) }", new { code }, ignoreError: true);
             ((string)missing["errors"][0]["message"]).ShouldContain("isEnabled");
             using var admin = SuperAdminClient;
-            var (unchanged, _) = await admin.PostGqlRequest("query($code: String!) { tenant(code: $code) { isEnabled } }", new { code });
+            const string readState = "query($code: String!) { tenant(code: $code) { code isEnabled } }";
+            var (unchanged, _) = await admin.PostGqlRequest(readState, new { code });
+            unchanged["errors"].ShouldBeNull();
+            unchanged["data"]!["tenant"]!["code"]!.GetValue<string>().ShouldBe(code);
             ((bool)unchanged["data"]["tenant"]["isEnabled"]).ShouldBeTrue();
             var (preview, _) = await client.PostGqlRequest("query($code: String!) { tenantImpact(code: $code) { version } }", new { code });
+            preview["errors"].ShouldBeNull();
             var (allowed, _) = await client.PostGqlRequest(SetAvailability, new { code, isEnabled = false, version = (string)preview["data"]["tenantImpact"]["version"] });
+            allowed["errors"].ShouldBeNull();
             ((bool)allowed["data"]["setTenantAvailability"]).ShouldBeFalse();
+
+            var (persisted, _) = await admin.PostGqlRequest(readState, new { code });
+            persisted["errors"].ShouldBeNull();
+            persisted["data"]!["tenant"]!["code"]!.GetValue<string>().ShouldBe(code);
+            persisted["data"]!["tenant"]!["isEnabled"]!.GetValue<bool>().ShouldBeFalse();
         }
 
         private sealed class CommitPeerAfterPreflight : Entity<CommitPeerAfterPreflight>

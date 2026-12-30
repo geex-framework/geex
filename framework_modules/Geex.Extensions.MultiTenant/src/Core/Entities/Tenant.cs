@@ -87,9 +87,9 @@ namespace Geex.Extensions.MultiTenant.Core.Aggregates.Tenants
             return Task.CompletedTask;
         }
 
-        internal bool HasCommittedDuplicateCode() =>
+        internal bool HasCommittedDuplicateCode(CancellationToken cancellation = default) =>
             DbContext.Collection<Tenant>().WithReadPreference(ReadPreference.Primary)
-                .Find(x => x.Code == Code && x.Id != Id).Any();
+                .Find(x => x.Code == Code && x.Id != Id).Any(cancellation);
 
         public override Task<ValidationResult> Validate(CancellationToken cancellation = default)
         {

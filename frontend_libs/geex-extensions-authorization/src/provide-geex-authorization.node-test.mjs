@@ -67,6 +67,36 @@ describe("provideGeexAuthorization", () => {
     }
   });
 
+  it("defers the departing route for a valid session and keeps subsequent tenant checks", async () => {
+    const bindings = {
+      OAuthService: Symbol(), Router: Symbol(), GeexStartupService: Symbol(), GEEX_SUPER_ADMIN_USER_ID: Symbol(),
+      geex: { multiTenant: { current: () => ({ code: "east" }) } },
+    };
+    load("authorization.module.ts", bindings);
+    const claims = { sub: "worker", __tenant: "east" };
+    let pending = true;
+    const injector = Injector.create({ providers: [
+      { provide: bindings.GeexStartupService, useValue: { consumeAutoLoginRedirect() {
+        const current = pending;
+        pending = false;
+        return current;
+      } } },
+      { provide: bindings.OAuthService, useValue: { hasValidAccessToken: () => true, getIdentityClaims: () => claims } },
+      { provide: bindings.GEEX_SUPER_ADMIN_USER_ID, useValue: "admin" },
+      { provide: bindings.Router, useValue: { parseUrl: url => url } },
+    ] });
+    try {
+      const module = bindings.createAuthorizationModule(injector);
+      const state = { url: "/messaging/unread?code=handover&state=night#pending" };
+      assert.equal(await module.canActivate(null, state), false);
+      assert.equal(await module.canActivate(null, state), true);
+      claims.__tenant = "west";
+      assert.equal(await module.canActivate(null, state), "/exception/403");
+    } finally {
+      injector.destroy();
+    }
+  });
+
   it("waits for module startup before reading the user and persists subsequent permission changes once", async () => {
     let requests = 0;
     const writes = [];

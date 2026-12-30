@@ -95,8 +95,11 @@ public sealed partial class ApprovalFlowLifecycleTests(ExtensionTestApplicationF
                 var error = await Assert.ThrowsAsync<BusinessException>(() => root.DeleteAsync());
                 Assert.Equal(GeexExceptionType.ValidationFailed.Value, error.ExceptionCode);
             }
-            Assert.Contains(typeof(IOrgFilteredEntity), update.DbContext.DataFilters.Keys);
+            var filters = update.DbContext.DataFilters.Keys;
+            Assert.Contains(typeof(IOrgFilteredEntity), filters);
             await update.SaveChanges();
+            await TestExtensions.WriteBusinessEvidence(nameof(Deleting_org_tree_respects_references_outside_the_callers_view),
+                new { kind, parentId = parent.Id, childId = descendant.Id, filters = filters.Select(t => t.FullName) });
         }
 
         using var read = RootService.CreateScope();
@@ -141,9 +144,12 @@ public sealed partial class ApprovalFlowLifecycleTests(ExtensionTestApplicationF
             var error = Assert.Throws<BusinessException>(() => root.SetCode(code + "_new"));
             Assert.Equal(GeexExceptionType.ValidationFailed.Value, error.ExceptionCode);
             Assert.Contains(missingTenant ? nameof(UnscopedOrgRecord) : nameof(FixedOrgRecord), error.Message);
-            Assert.Contains(typeof(IOrgFilteredEntity), update.DbContext.DataFilters.Keys);
+            var filters = update.DbContext.DataFilters.Keys;
+            Assert.Contains(typeof(IOrgFilteredEntity), filters);
             Assert.False(update.DbContext.Session.IsInTransaction);
             await Assert.ThrowsAsync<InvalidOperationException>(() => update.SaveChanges());
+            await TestExtensions.WriteBusinessEvidence(nameof(Unsafe_reference_aborts_recode_and_preserves_the_entire_tree),
+                new { missingTenant, parentId = parent.Id, childId = descendant.Id, filters = filters.Select(t => t.FullName) });
         }
 
         using var read = RootService.CreateScope();
@@ -419,9 +425,11 @@ public sealed partial class ApprovalFlowLifecycleTests(ExtensionTestApplicationF
 
     private static async Task<string> ReadFlowRevision(HttpClient viewer, string flowId)
     {
-        var detail = await Execute(viewer, "query($id: String!) { approvalFlowById(id: $id) { revision } }", new { id = flowId });
+        var detail = await Execute(viewer, "query($id: String!) { approvalFlowById(id: $id) { id revision } }", new { id = flowId });
         Assert.Null(detail["errors"]);
-        return detail["data"]!["approvalFlowById"]!["revision"]!.GetValue<string>();
+        var flow = detail["data"]!["approvalFlowById"]!;
+        Assert.Equal(flowId, (string?)flow["id"]);
+        return flow["revision"]!.GetValue<string>();
     }
 
     [Theory]
@@ -1177,7 +1185,7 @@ public sealed partial class ApprovalFlowLifecycleTests(ExtensionTestApplicationF
         using var response = await client.PostAsJsonAsync("/graphql", new { query, variables });
         var body = JsonNode.Parse(await response.Content.ReadAsStringAsync())!;
         var evidence = Environment.GetEnvironmentVariable("GEEX_APPROVAL_TEST_EVIDENCE");
-        if (!string.IsNullOrEmpty(evidence))
+        if (!CaptureGraphQlAttribute.Enabled && !string.IsNullOrEmpty(evidence))
         {
             Directory.CreateDirectory(evidence);
             await File.WriteAllTextAsync(Path.Combine(evidence, Guid.NewGuid().ToString("N") + ".json"),

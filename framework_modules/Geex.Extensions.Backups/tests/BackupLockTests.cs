@@ -197,13 +197,18 @@ public class BackupLockTests(BackupFixture fixture, ITestOutputHelper output)
     [Fact]
     public async Task FailedCancellationPublicationAllowsForcedAndLaterOrdinaryBackups()
     {
-        var core = fixture.Services.GetRequiredService<GeexCoreModuleOptions>();
+        using var services = fixture.CreateServices(fixture.Services.GetRequiredService<IRedisClient>().Db0);
+        var core = services.GetRequiredService<GeexCoreModuleOptions>();
         var original = core.ConnectionString;
         using var listener = new TcpListener(IPAddress.Loopback, 0);
         listener.Start();
         using var control = await fixture.ConnectRedisControlAsync();
         var server = control.GetServer("127.0.0.1", fixture.RedisPort);
-        var execution = new BackupsExecution(fixture.Services);
+        var observer = control.GetDatabase(0);
+        Assert.NotEqual(Redis.Database, observer.Database);
+        Assert.False(await observer.KeyExistsAsync(BackupLock.Key));
+        var execution = new BackupsExecution(services);
+        Exception? releaseFailure = null;
         Process? child = null;
         var publishDenied = false;
         try
@@ -212,6 +217,7 @@ public class BackupLockTests(BackupFixture fixture, ITestOutputHelper output)
             var previousId = await execution.TryStartManualWithIdAsync().WaitAsync(TimeSpan.FromSeconds(10));
             Assert.NotNull(previousId);
             child = await FindMongodump(previousId);
+            Assert.True(await observer.KeyExistsAsync(BackupLock.Key));
             core.ConnectionString = original;
             await fixture.VerifyRedisInstanceAsync(server);
             await server.ExecuteAsync("ACL", "SETUSER", "default", "-publish");
@@ -221,12 +227,12 @@ public class BackupLockTests(BackupFixture fixture, ITestOutputHelper output)
             Assert.Contains("NOPERM", publishError.Message);
             var forcedId = await execution.TryStartManualWithIdAsync(force: true).WaitAsync(TimeSpan.FromSeconds(10));
             Assert.NotNull(forcedId);
-            await WaitUntil(async () => !await Redis.KeyExistsAsync(BackupLock.Key));
+            await WaitUntil(async () => !await observer.KeyExistsAsync(BackupLock.Key));
             Assert.Equal(BackupStatus.Succeeded, (await DB.Collection<Backup>().Find(x => x.Id == forcedId).SingleAsync()).Status);
             Assert.False(child.HasExited);
             var manualId = await execution.TryStartManualWithIdAsync().WaitAsync(TimeSpan.FromSeconds(10));
             Assert.NotNull(manualId);
-            await WaitUntil(async () => !await Redis.KeyExistsAsync(BackupLock.Key));
+            await WaitUntil(async () => !await observer.KeyExistsAsync(BackupLock.Key));
             Assert.Equal(BackupStatus.Succeeded, (await DB.Collection<Backup>().Find(x => x.Id == manualId).SingleAsync()).Status);
             var slot = BackupIntegrationTests.NextSlot();
             await execution.RunScheduledAsync(slot, CancellationToken.None).WaitAsync(TimeSpan.FromSeconds(15));
@@ -261,9 +267,13 @@ public class BackupLockTests(BackupFixture fixture, ITestOutputHelper output)
             {
                 child?.Dispose();
                 await execution.StopAsync(CancellationToken.None);
+                // Preserve the original scenario failure if the post-stop check also fails.
+                releaseFailure = await Record.ExceptionAsync(async () =>
+                    Assert.False(await observer.KeyExistsAsync(BackupLock.Key)));
+                if (releaseFailure != null) output.WriteLine(releaseFailure.ToString());
             }
         }
-        Assert.False(await Redis.KeyExistsAsync(BackupLock.Key));
+        Assert.Null(releaseFailure);
     }
 
     [Theory]
@@ -322,7 +332,8 @@ public class BackupLockTests(BackupFixture fixture, ITestOutputHelper output)
         {
             await WaitUntil(() => File.Exists(firstFile) || first.HasExited);
             Assert.True(File.Exists(firstFile), first.HasExited ? await firstError : "Worker did not start.");
-            var firstId = JsonDocument.Parse(await File.ReadAllTextAsync(firstFile)).RootElement.GetProperty("id").GetString()!;
+            var firstId = JsonDocument.Parse(await File.ReadAllTextAsync(firstFile)).RootElement.GetProperty("id").GetString();
+            Assert.NotNull(firstId);
             child = await FindMongodump(firstId);
             var otherUri = new MongoUrlBuilder(fixture.Uri) { DatabaseName = fixture.AllocateDatabaseName("lock_other") }.ToString();
             var busy = await RunWorker(Path.Combine(root, "busy.json"), otherUri, "normal");

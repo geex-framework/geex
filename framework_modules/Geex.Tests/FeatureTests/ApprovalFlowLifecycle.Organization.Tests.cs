@@ -264,7 +264,7 @@ public sealed partial class ApprovalFlowLifecycleTests
         Assert.Equal(code, root.Code);
         Assert.Equal(code + ".child", child.Code);
         Assert.Equal(code + ".child", record.OrgCode);
-        Assert.Empty(work.DbContext.DomainEvents.OfType<OrgCodeChangedEvent>());
+        Assert.Empty(work.DbContext.DomainEvents.OfType<OrgCodeChangedEvent>().Select(change => change.NewOrgCode).ToArray());
     }
 
     [Fact]

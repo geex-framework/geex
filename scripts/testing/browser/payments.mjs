@@ -146,9 +146,12 @@ export async function reviewLatePayment(t, desk, reviewer) {
   await original.getByText("Closed", { exact: true }).waitFor();
   assert.equal((await readPayment()).status, "Closed");
 
+  await desk.page.bringToFront();
+  const onHold = original.getByText("待核实", { exact: true });
   await reportCharge();
+  await onHold.waitFor();
   await reload(desk.page);
-  await original.getByText("待核实", { exact: true }).waitFor();
+  await onHold.waitFor();
   assert.equal(await original.getByText("核实收款", { exact: true }).count(), 0);
   const pending = await readPayment();
   assert.equal(pending.status, "ReviewRequired");

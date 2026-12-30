@@ -106,6 +106,28 @@ describe("GeexHttpInterceptor", () => {
     ]);
   });
 
+  it("leaves only the generic fallback to a creation that checks its own outcome", () => {
+    class HttpErrorResponse {}
+    const { GeexHttpInterceptor } = loadInterceptor(HttpErrorResponse);
+    const messages = [];
+    const handler = Object.assign(Object.create(GeexHttpInterceptor.prototype), {
+      statusMessages: { 502: "Bad gateway" },
+      I18N: { Geex: { http: { unknown: "Retry", status: { get: (_, fallback) => fallback } } } },
+      notifyHttpError: (status, message) => messages.push([status, message]),
+    });
+    const report = (status, creating, code) => handler.checkStatus(Object.assign(new HttpErrorResponse(), {
+      status, error: { errors: [{ message: "Rejected", extensions: { code } }] },
+    }), false, creating);
+    report(0, false);
+    report(0, true);
+    report(408, true);
+    report(401, true);
+    report(400, true, "VALIDATION_ERROR");
+    report(409, true, "Conflict");
+    report(502, true);
+    assert.deepEqual(messages, [[0, "Retry"], [400, "Rejected"], [409, "Rejected"], [502, "Bad gateway"]]);
+  });
+
   it("lets the startup error page report failed requests and keeps ordinary notifications", async () => {
     const { GeexHttpInterceptor } = loadInterceptor();
     for (const url of ["/custom/500", "/orders"]) {

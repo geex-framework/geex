@@ -1,6 +1,7 @@
 import { GeexDataChanges } from "./data-changes";
 import { DestroyRef, inject, Injector, signal } from "@angular/core";
 import type { AbstractControl } from "@angular/forms";
+import { NavigationStart, Router } from "@angular/router";
 import { ServerError, type OperationVariables, type TypedDocumentNode } from "@apollo/client";
 import { Apollo } from "apollo-angular";
 import { escape } from "lodash-es";
@@ -11,6 +12,7 @@ import { firstValueFrom } from "rxjs";
 import { confirmDiscard, formOptions, registerModalForm, submitModalForm } from "./delon/base/form-modal";
 import { ChangeReviewComponent, type GeexFieldChange } from "./change-review.component";
 import { GEEX_I18N } from "./delon/tokens";
+import { createResultContext } from "./http/create-result";
 
 export { changedFields } from "./extensions/form-changes";
 
@@ -20,18 +22,51 @@ export interface GeexConflict {
   message?: string;
 }
 
+/** A new draft has a new identity, even when the business fields are identical. */
+type Creation = { createFor(): object | undefined };
+type CreateCallback<T> = [
+  execute: (context: Record<string, unknown>) => Promise<T>,
+  confirmed: (value: NonNullable<T>) => boolean,
+  creation: Creation,
+];
+
+function isCreateCallback<T>(args: CreateCallback<T> | [object, ...unknown[]]): args is CreateCallback<T> {
+  return typeof args[0] === "function";
+}
+
+function hasPartialData(data: unknown): boolean {
+  return data != null && (typeof data !== "object" || Object.values(data).some(value => value != null));
+}
+
 /** Apollo's HTTP link wraps non-2xx Angular responses in a ServerError. */
-function rejectionDetails(error: unknown): { conflict?: GeexConflict; unregisteredRequestNo?: string; notFound?: boolean } {
+function rejectionDetails(error: unknown, creating = false): {
+  conflict?: GeexConflict; unregisteredRequestNo?: string; notFound?: boolean; unconfirmed?: boolean;
+} {
   type Rejection = { message?: string; extensions?: { code?: string; reason?: string; field?: string; unregisteredRequestNo?: string } };
-  const failure = error as { status?: number; statusCode?: number; errors?: Rejection[]; error?: { errors?: Rejection[] } } | null;
+  type RejectionBody = { errors?: Rejection[]; data?: unknown };
+  const failure = error as (RejectionBody & { status?: number; statusCode?: number; error?: RejectionBody }) | null;
   let errors = failure?.errors ?? failure?.error?.errors;
+  let data = failure?.data ?? failure?.error?.data;
   const status = failure?.statusCode ?? failure?.status;
   if ((failure?.statusCode === 409 || failure?.statusCode === 400 || failure?.statusCode === 404) && ServerError.is(error)) {
     try {
-      errors = JSON.parse(error.bodyText)?.errors;
+      const body = JSON.parse(error.bodyText) as RejectionBody | null;
+      errors = body?.errors;
+      data = body?.data;
     } catch {
       errors = undefined;
     }
+  }
+  if (creating) {
+    const rejected = status === 401 || status === 403 || status === 409 ||
+      (Array.isArray(errors) && errors.length > 0 && errors.every(item => {
+        const code = item?.extensions?.code;
+        if (status === 404) return code === "NotFound";
+        if (status != null && status !== 200 && status !== 400) return false;
+        return code === "VALIDATION_ERROR" || code === "Conflict" || code === "NotFound" ||
+          code === "AUTH_NOT_AUTHORIZED" || code === "AUTH_NOT_AUTHENTICATED";
+      }));
+    if (!rejected || hasPartialData(data)) return { unconfirmed: true };
   }
   const conflict = Array.isArray(errors) && errors.find(item => item?.extensions?.code === "Conflict");
   if (conflict) {
@@ -68,6 +103,7 @@ export class GeexMutation {
   private readonly busy = signal(false);
   readonly pending = this.busy.asReadonly();
   private rejection?: ReturnType<typeof rejectionDetails>;
+  private readonly unverified = new WeakSet<object>();
 
   get unregisteredRequestNo(): string | undefined {
     return this.rejection?.unregisteredRequestNo;
@@ -91,11 +127,14 @@ export class GeexMutation {
     mutation: TypedDocumentNode<TData, TVariables>,
     variables: NoInfer<TVariables>,
     confirmed: (data: NonNullable<Apollo.MutateResult<TData>["data"]>) => boolean,
+    creation?: Creation,
   ): Promise<NonNullable<Apollo.MutateResult<TData>["data"]> | undefined>;
   run<T>(execute: () => Promise<T>, confirmed: (value: NonNullable<T>) => boolean): Promise<NonNullable<T> | undefined>;
+  run<T>(...args: CreateCallback<T>): Promise<NonNullable<T> | undefined>;
   async run<T, V extends OperationVariables>(
     ...args: [() => Promise<T>, (value: NonNullable<T>) => boolean]
-      | [TypedDocumentNode<T, V>, V, (data: NonNullable<Apollo.MutateResult<T>["data"]>) => boolean]
+      | CreateCallback<T>
+      | [TypedDocumentNode<T, V>, V, (data: NonNullable<Apollo.MutateResult<T>["data"]>) => boolean, Creation?]
   ) {
     if (this.busy()) return;
     this.busy.set(true);
@@ -105,31 +144,78 @@ export class GeexMutation {
         const [execute, confirmed] = args;
         return await this.execute(execute, confirmed);
       }
-      const [mutation, variables, confirmed] = args;
+      if (isCreateCallback<T>(args)) {
+        const [execute, confirmed, creation] = args;
+        return await this.execute(() => execute(createResultContext()), confirmed, creation);
+      }
+      const [mutation, variables, confirmed, creation] = args;
       return await this.execute(async () => {
-        const result = await firstValueFrom(this.apollo.mutate<T, V>({ mutation, variables, errorPolicy: "none" }));
-        if (result.error) throw result.error;
+        const result = await firstValueFrom(this.apollo.mutate<T, V>({
+          mutation, variables, errorPolicy: "none", ...(creation && { context: createResultContext() }),
+        }));
+        if (result.error) {
+          if (creation && hasPartialData(result.data)) return;
+          throw result.error;
+        }
         return result.data;
-      }, confirmed);
+      }, confirmed, creation);
     } finally {
       this.busy.set(false);
     }
   }
 
-  private async execute<T>(request: () => Promise<T | undefined>, confirmed: (value: NonNullable<T>) => boolean) {
+  private async execute<T>(request: () => Promise<T | undefined>, confirmed: (value: NonNullable<T>) => boolean, creation?: Creation) {
+    const draft = creation?.createFor();
+    if (creation && !draft) return;
+    if (draft && creation && this.unverified.has(draft)) {
+      await this.verifyCreation(draft, creation);
+      return;
+    }
+
     let value: T | undefined;
     try {
       value = await request();
     } catch (error) {
-      // The Geex Apollo error link already reports transport and GraphQL failures.
-      this.rejection = rejectionDetails(error);
-      return;
+      this.rejection = rejectionDetails(error, !!creation);
+      if (!this.rejection.unconfirmed) return;
     }
-    if (value == null || !confirmed(value)) {
+    if (value != null && confirmed(value)) return value;
+    if (draft) {
+      this.unverified.add(draft);
+      if (creation?.createFor() === draft) this.message.warning(this.I18N.Geex.mutation.checkCreate);
+    } else {
       this.message.error(this.I18N.Geex.mutation.unconfirmed);
-      return;
     }
-    return value;
+    return;
+  }
+
+  private async verifyCreation(draft: object, creation: Creation): Promise<void> {
+    let close = () => {};
+    const finish = this.injector.get(GeexDataChanges).beginReview(() => close());
+    if (!finish) return;
+    let accepted = false, current = true;
+    try {
+      const labels = this.I18N.Geex.mutation;
+      const dialog = this.modal.confirm({
+        nzTitle: labels.checkCreate, nzContent: labels.verifyCreate,
+        nzCancelText: this.I18N.Geex.cancel, nzOkText: labels.notCreated,
+        nzAutofocus: "cancel", nzOnOk: () => true,
+      });
+      close = () => { current = false; dialog.close(); };
+      // Switching to a cached tab can detach the editor without destroying it.
+      const stop = this.injector.get(Router, null)?.events.subscribe(event => {
+        if (event instanceof NavigationStart) close();
+      });
+      const remove = this.injector.get(DestroyRef).onDestroy(close);
+      try {
+        accepted = (await firstValueFrom(dialog.afterClose, { defaultValue: undefined })) === true;
+      } finally {
+        stop?.unsubscribe();
+        remove();
+      }
+    } finally {
+      if (finish() && current && accepted && creation.createFor() === draft) this.unverified.delete(draft);
+    }
   }
 
   private confirming = false;
