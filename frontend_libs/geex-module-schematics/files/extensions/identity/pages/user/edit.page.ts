@@ -46,6 +46,7 @@ function optionalFormatErrors(message: () => string) {
   imports: [SharedModule, GeexFieldTextDirective, EditLoadErrorComponent, EditPageLayoutComponent],
 })
 export class UserEditPage extends RoutedEditComponent<{ id?: string }, UserDetail, UserFields> {
+  protected override readonly listPermission = AppPermission.identity_query_users;
   private readonly formInjector = inject(Injector);
   readonly handover = signal<userHandoverItemsResult["userHandoverItems"] | null | undefined>(undefined);
   @ViewChild("sf") private sf?: SFComponent;
@@ -297,7 +298,7 @@ export class UserEditPage extends RoutedEditComponent<{ id?: string }, UserDetai
   }
 
   protected get canEditRecord(): boolean {
-    return this.can(AppPermission.identity_query_users) && this.can(AppPermission.identity_mutation_editUser);
+    return this.can(this.listPermission) && this.can(AppPermission.identity_mutation_editUser);
   }
 
   protected override readonly changeTypes = ["User"];

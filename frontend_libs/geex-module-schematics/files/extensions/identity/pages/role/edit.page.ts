@@ -25,6 +25,7 @@ export type RoleEditComponentParams = {
   imports: [SharedModule, EditLoadErrorComponent, EditPageLayoutComponent, RoleGrantImpactComponent],
 })
 export class RoleEditComponent extends RoutedEditComponent<RoleEditComponentParams, RoleDetail, RoleFields> {
+  protected override readonly listPermission = AppPermission.identity_query_roles;
   @ViewChild("permissionPreview") private permissionPreview!: TemplateRef<unknown>;
   readonly availablePermissions = signal<string[] | undefined>(undefined);
   readonly loadFailed = signal(false);

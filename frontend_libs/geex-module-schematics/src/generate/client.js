@@ -204,6 +204,7 @@ ${section("editable", edit.map(f => `${f.key}: ${normalize(f)},`), "    ")}
 
 @Component({ standalone: true, imports: [SharedModule, EditLoadErrorComponent, EditPageLayoutComponent], templateUrl: "./edit.page.html" })
 export class ${E}EditPage extends RoutedEditComponent<Params, ${E}Detail, FormValue> {
+  protected override readonly listPermission = ${permissions.read};
   protected override readonly changeTypes = ["${E}"];
   get labels() { return this.I18N.${M}; }
   override routeParamsMappings: RouteParamsMappings<Params> = { id: { position: "pathParams" } };
@@ -219,7 +220,7 @@ ${section("reviewLabels", edit.map(f => `${f.key}: this.labels.fields.${f.key},`
   };
 
   protected get canEditRecord(): boolean {
-    return this.can(${permissions.read}) && this.can(${permissions.edit});
+    return this.can(this.listPermission) && this.can(${permissions.edit});
   }
 
   private async readRecord(id: string) {

@@ -221,7 +221,7 @@ test("the distributed admin skill teaches the generated list and routed editor c
   for (const [file, bindings] of [
     ["list.page.html", ['(ngSubmit)="search()"', '(refresh)="refresh()"']],
     ["edit.page.html", ['[form]="entityForm"', '[saveAction]="save"', '(saved)="onSaved()"', '(ngSubmit)="editor.submit()"']],
-    ["edit.page.ts", ["form.getChanges(editable)"]],
+    ["edit.page.ts", ["form.getChanges(editable)", "protected override readonly listPermission = AppPermission.inventory_query_product;"]],
   ]) {
     const generated = tree.readText(`${root}/inventory/pages/${file}`);
     for (const binding of bindings) {
@@ -451,6 +451,15 @@ test("only full record access can edit after a confirmed create if navigation wa
     pending.resolve({ createProduct: saved });
     assert.equal(await saving, true);
     assert.equal(page.entity.id, "1");
+    const destinations = [];
+    page.router = {
+      currentNavigation: () => null,
+      createUrlTree: ([step]) => { assert.equal(step, "../"); return "/inventory"; },
+      serializeUrl: path => path,
+    };
+    page.tabs = { closeCurrent: ({ fallbackUrl }) => { destinations.push(fallbackUrl); return false; } };
+    await page.onSaved();
+    assert.deepEqual(destinations, [extra.includes("inventory_query_product") ? "/inventory" : "/"], extra.join(", "));
     page.entityForm.controls.name.value = "Second";
     await saveRecord(page);
     assert.deepEqual(reads, canEdit ? ["read"] : []);

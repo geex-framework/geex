@@ -1230,6 +1230,7 @@ declare abstract class RoutedEditComponent<TParams extends GeexHint<{
     get dirty(): boolean;
     get saving(): boolean;
     protected get unsavedConfirmTitle(): string | undefined;
+    protected readonly listPermission?: ACLCanType;
     protected get fallbackUrl(): string;
     close(refreshOrigin?: boolean): Promise<void>;
     protected invalidateOrigin(): void;

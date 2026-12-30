@@ -1212,7 +1212,7 @@ function editorWithForm(dictionary, invalidation) {
   return { editor, form, layout };
 }
 
-function tabWorkspace() {
+function tabWorkspace(state = {}) {
   const origin = "/other?filter=open#row";
   const items = [{ url: origin, closable: true }];
   const reuse = {
@@ -1233,7 +1233,7 @@ function tabWorkspace() {
   };
   const { GeexTabService } = load("../router/geex-tab.service.ts", {
     Injectable: () => type => type, takeUntilDestroyed: () => {},
-    Router: router, Location: { getState: () => ({}) }, ReuseTabService: reuse, GeexTabPolicy: { key: url => url }, inject: token => token,
+    Router: router, Location: { getState: () => state }, ReuseTabService: reuse, GeexTabPolicy: { key: url => url }, inject: token => token,
   });
   function add(url, allow, dirty = true) {
     const editor = { dirty, saving: false, canLeave: () => {
@@ -1742,10 +1742,15 @@ it("prevents duplicate saves and prompts with the active dictionary during the r
   assert.equal(editor.closed.length, 0);
 });
 
-for (const [id, fallback] of [[undefined, "../"], ["item", "../../"]]) {
-  it("shares the route fallback on cancel and success, refreshes only on success: " + fallback, async () => {
+for (const [id, fallback, canList] of [[undefined, "../"], ["item", "../../"], [undefined, "/", false], [undefined, "../", true]]) {
+  const access = canList === undefined ? "" : canList ? " with list access" : " without list access";
+  it("shares the route fallback on cancel and success, refreshes only on success: " + fallback + access, async () => {
     const { editor, layout, form } = editorWithForm();
     editor.params.set({ id });
+    if (canList !== undefined) {
+      editor.listPermission = "orders_query_orders";
+      editor.can = permission => permission === "orders_query_orders" && canList;
+    }
     await editor.close();
     assert.equal(editor.closed[0].fallbackUrl, fallback);
     assert.equal(editor.closed[0].refreshOrigin, false);
@@ -1765,6 +1770,21 @@ for (const [id, fallback] of [[undefined, "../"], ["item", "../../"]]) {
     assert.equal(form.getChanges().lines[0].qty, 3);
   });
 }
+
+it("returns to the complete originating tab even without access to the default list", async () => {
+  const state = {};
+  const { tabs, router, visits, origin, add } = tabWorkspace(state);
+  const editor = page("edit");
+  editor.listPermission = "orders_query_orders";
+  editor.can = () => false;
+  editor.tabs = tabs;
+  router.url = "/orders/edit";
+  router.routerState.root = { children: [editor.route] };
+  add(router.url, true, false);
+  state.geexTab = { url: router.url, origin: { url: origin, key: origin } };
+  await editor.onSaved();
+  assert.deepEqual(visits, [origin]);
+});
 
 for (const condition of ["rebound", "destroyed"]) {
   it("ignores a late response when the layout is " + condition, async () => {

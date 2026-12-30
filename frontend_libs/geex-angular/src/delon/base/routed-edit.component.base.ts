@@ -1,5 +1,6 @@
 import { Component, inject, signal, viewChild } from "@angular/core";
 import { NavigationCancel, NavigationEnd, NavigationError, NavigationSkipped } from "@angular/router";
+import type { ACLCanType } from "@delon/acl";
 import { isEqual } from "lodash-es";
 import { filter, firstValueFrom } from "rxjs";
 import { GeexEditConflict } from "../../edit-conflict";
@@ -200,7 +201,10 @@ export abstract class RoutedEditComponent<
     return undefined;
   }
 
+  protected readonly listPermission?: ACLCanType;
+
   protected get fallbackUrl(): string {
+    if (this.listPermission !== undefined && !this.can(this.listPermission)) return "/";
     const tree = this.router.createUrlTree([this.params().id ? "../../" : "../"], { relativeTo: this.route });
     return this.router.serializeUrl(tree);
   }

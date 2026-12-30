@@ -304,6 +304,8 @@ In `RoutedEditComponent<Params, Detail, FormValue>`, declare the form input inde
 
 For a routed editor, import `EditPageLayoutComponent` and `EditLoadErrorComponent`. Set `title` to the localized action. With `recordName`, the breadcrumb shows the action before the saved name. The name is the final heading and the workspace tab title, for example `Identity > Roles > Edit role > user`. Without a record name, the action is the heading. Supply `recordUrl` when the record has a detail route. Reserve status tags for business state. Project the horizontal form into the card. The page owns business validation, permissions and the operation contract. The layout runs the save action. `RoutedEditComponent.onSaved()` refreshes the originating list and closes the source editor. For a separate confirmed action that keeps the editor open, call `this.invalidateOrigin()` to notify that same list. Discard any invalidated form before reloading and let the user retry the read independently.
 
+When a list route requires a query permission, declare it on the editor, for example `protected override readonly listPermission = AppPermission.inventory_query_product;`. Use the same permission for the list route guard. A saved tab origin takes precedence. Without an origin, the default `fallbackUrl` returns to the relative list route when the permission is granted or omitted. If the user lacks the declared permission, the editor returns to `/`. Override `fallbackUrl` for a different destination if your host restricts its home page.
+
 The editor keeps Save and Cancel together at the bottom right of the viewport. Cancel and the header Back button both emit `back`. Connect this event to the same close handler and protect unsaved edits with `canLeaveGeexEdit`. Invalid and pending forms cannot submit. Use `disabled` for additional business rules that still allow cancellation. Project additional actions through `editActions`. They remain available independently of the Save and Cancel pair when `showSave` is false.
 
 In v11, routed entity editors use the fixed footer by default. Remove explicit `fixedActions` bindings from those pages. A standalone configuration form without a return route can set `[showBack]="false" [fixedActions]="false"` to keep its action inside the card.
@@ -503,7 +505,7 @@ const routes: GeexRoutes = [
 await this.tabs.open(["/identity/user/edit", user.id]);
 ```
 
-`open`记录来源完整URL到history.state. `closeCurrent`在守卫允许并成功返回后移除当前标签, `refreshOrigin`使来源页面重新加载. 直接访问没有来源的页面时使用fallbackUrl. `openMenu`的纯路径入口恢复已有标签最新URL, 传入query/fragment时使用指定地址. 普通Router导航及浏览器前进/后退按请求地址执行.
+`open` 将来源的完整 URL 记录到 `history.state`. 当守卫允许并成功返回时, `closeCurrent` 才移除当前标签. `refreshOrigin` 使来源页面重新加载. 直接进入的页面没有来源时使用 `fallbackUrl`. 标准编辑页按 `listPermission` 选择列表或宿主首页. 目标路由仍需执行自己的守卫. `openMenu` 的纯路径入口恢复已有标签的最新 URL, 传入查询串或片段时使用指定地址. 普通 Router 导航及浏览器前进/后退按请求地址执行.
 
 在有多份草稿的详情页, 页面按各区段的已保存值计算 `dirty`, 通过 `saving` 表示正在提交. 在字段初始化时使用 `readonly canLeave = injectGeexCanLeave(this)` 接入和标准编辑页相同的确认逻辑. `RoutedEditComponent` 已接入该机制. 若需要自定义确认标题, 可重写 `unsavedConfirmTitle` 访问器. 完整项目模板中的审批详情示例位于 `src/app/modules/approval-flows/pages/inbox/detail.page.ts`.
 

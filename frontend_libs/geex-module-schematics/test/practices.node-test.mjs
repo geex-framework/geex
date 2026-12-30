@@ -1873,6 +1873,44 @@ if (process.env.GEEX_FRAMEWORK_SCHEMA) {
   });
 }
 
+function checkEditorReturns(host, root) {
+  const platform = host === "PLATFORM";
+  const pages = [
+    [platform ? "identity/user/pages/user-edit.page.ts" : "identity/pages/user/edit.page.ts",
+      "UserEditPage", "identity_mutation_createUser", "identity_query_users"],
+    [platform ? "identity/role/pages/role-edit.page.ts" : "identity/pages/role/edit.page.ts",
+      "RoleEditComponent", "identity_mutation_createRole", "identity_query_roles"],
+  ];
+  if (platform) pages.push(["todo/pages/edit/edit.page.ts", "TodoItemEditPage", "todo_mutation_createTodoItem", "todo_query_todoItem"]);
+  if (host === "TEMPLATE") pages.push(
+    ["examples/pages/edit/edit.page.ts", "ExampleEntityEditPage", "examples_mutation_createExampleEntity", "examples_query_exampleEntity"],
+    ["geex-mod-geex/pages/edit/edit.page.ts", "GeexEntityGeexEditPage", "geexModGeex_mutation_createGeexEntityGeex", "geexModGeex_query_geexEntityGeex"],
+  );
+  for (const [file, name, create, query] of pages) {
+    test(host + " " + name + " checks list access on return from a direct create", async () => {
+      const Editor = loadEditor(path.join(root, file), {
+        ...editorFixture(), OrgTypeEnum: {}, geex: { identity: { orgs: () => [] } },
+      })[name];
+      const page = new Editor();
+      const { ACLService } = createRequire(path.join(libs, "geex-angular/package.json"))("@delon/acl");
+      const acl = Object.assign(Object.create(ACLService.prototype), { options: {}, roles: [create], abilities: [] });
+      page.can = permission => acl.can(permission);
+      page.router.createUrlTree = ([step], { relativeTo }) => {
+        assert.equal(step, "../");
+        assert.equal(relativeTo, page.route);
+        return "/list";
+      };
+      const destinations = [];
+      page.tabs.closeCurrent = async ({ fallbackUrl }) => { destinations.push(fallbackUrl); return false; };
+      await page.onSaved();
+      acl.roles = [query];
+      await page.close();
+      assert.deepEqual(destinations, ["/", "/list"]);
+    });
+  }
+}
+
+checkEditorReturns("Schematics", templates);
 for (const host of ["TEMPLATE", "PLATFORM"]) {
   const root = process.env["GEEX_" + host + "_ROOT"];
   const schemaFile = process.env["GEEX_" + host + "_SCHEMA"];
@@ -1880,6 +1918,7 @@ for (const host of ["TEMPLATE", "PLATFORM"]) {
   assert.ok(root && schemaFile, "Set both root and schema for " + host);
   const admin = path.join(root, "client/admin/ClientApp");
   const app = path.join(admin, "src/app");
+  checkEditorReturns(host, path.join(app, host === "TEMPLATE" ? "modules" : "features"));
   checkReviewedDeletes(host, path.join(app, host === "TEMPLATE" ? "modules" : "features"), host === "PLATFORM");
   checkTenantTargets(host, path.join(app, host === "TEMPLATE" ? "modules/multi-tenant" : "features/tenant"));
   checkPasswordCaptcha(path.join(app, host === "TEMPLATE" ? "modules/authentication" : "features/auth"), host);

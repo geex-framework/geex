@@ -167,6 +167,8 @@ pnpm --dir client/admin/ClientApp geex generate contracts/inventory.json --schem
 
 生成的编辑路由 `edit/:id` 用 `data.tab.reuse = "path"` 标识页签. 当同一记录的查询串或片段变化时, 编辑页应保留草稿. 对已生成的业务模块, 在现有路由的 `data` 中补入 `tab: { reuse: "path" }` 并保留权限和离开守卫, 再运行 `geex check`. 详情查询用 `errorPolicy: "none"`, 只有成功读取的详情才能作为表单初值.
 
+当列表有独立查询权限时, 生成的编辑页应通过 `listPermission` 声明列表路由使用的查询权限. 迁移已有页面时, 在编辑类中补上 `protected override readonly listPermission = AppPermission.inventory_query_product;`, 用实际模块的查询权限替换示例值. 若列表与详情共用查询权限, 则编辑校验可复用 `this.can(this.listPermission)`. 对只允许新增的账号, 从无来源的编辑链接保存或取消后应返回宿主首页.
+
 生成的列表页通过 `#headerAction` 提供有权限的新建入口. `form[filters]` 内的 `geex-filter-bar` 提供查询/重置. 生成的 `loadPage(params)` 用 `errorPolicy: "none"` 查询 `items` 和 `totalCount`. 请求失败时由列表基类清空旧行和选择并保留原页码. `list-page-layout` 通过 `[selection]` 共用表头本页勾选/跨页全选/清空选择和所选行 XLSX 导出. 独立编辑页使用 `EditPageLayoutComponent`, 布局默认在右下角的固定底栏显示保存和取消. `editActions` 用于同栏附加操作. 取消和页头右侧返回共用 `back` 事件. 页面负责校验/权限/提交和返回.
 
 现有模块按[标准页面迁移说明](../geex-angular/README.md#standard-pages-in-v11)调整宿主维护的 HTML 和路由. `sync` 保留已有文件. 编辑页将操作名传给 `title`, 将已保存记录的名称传给 `recordName`. 页头按上级菜单 > 编辑操作 > 记录名排列, 末项作为标题. 生成的编辑页按顺序取非空字符串 `name`/`title` 和记录 ID. 保存期间由编辑布局锁定整张表单. 若保存成功后的导航被阻止, 则页面使用已保存的记录名和编辑校验规则, 再次提交时按记录 ID 执行编辑. 追加字段后, `pages/edit.page.ts` 的 `geex:recordName` 区段与首次生成的取值顺序一致. 对缺少此标记的旧页面, CLI 只在原位置匹配到原生成的默认标题时补上标记并更新标题, 手工定制的标题由项目维护. 有详情路由时通过 `recordUrl` 链接到详情. 对照[审批事项](files/extensions/approval-flows/pages/inbox/list.page.html)接入扩展筛选和状态 Tab, 对照[审批详情](files/extensions/approval-flows/pages/inbox/detail.page.html)接入浮动进度栏. 简单表单参见[租户编辑](files/extensions/multi-tenant/components/tenant-edit/tenant-edit.component.html).

@@ -4587,7 +4587,10 @@ class RoutedEditComponent extends RoutedComponent {
     get unsavedConfirmTitle() {
         return undefined;
     }
+    listPermission;
     get fallbackUrl() {
+        if (this.listPermission !== undefined && !this.can(this.listPermission))
+            return "/";
         const tree = this.router.createUrlTree([this.params().id ? "../../" : "../"], { relativeTo: this.route });
         return this.router.serializeUrl(tree);
     }

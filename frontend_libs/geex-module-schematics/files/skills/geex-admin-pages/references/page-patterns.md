@@ -71,6 +71,14 @@ ST 表头只勾选本页. 工具栏的全选覆盖查询结果. 内置导出使�
 
 在 `RoutedEditComponent` 加载完整详情并创建表单后调用 `this.bindForm(form)`. 将回车和底栏保存接入同一个提交入口. 当提交编辑差量时, 页面应同时提交原详情的 `id` 和已核对的 `revision`. 存量记录的初始版本可以是空字符串.
 
+当列表有独立查询权限时, 标准编辑页应将列表守卫使用的权限声明为 `listPermission`. 例如库存模块的编辑页可在类中声明 `protected override readonly listPermission = AppPermission.inventory_query_product;`.
+
+- 当编辑页从已有页签打开时, 关闭后应回到来源的完整地址.
+- 对没有来源的标准编辑页, 若操作人缺少已声明的列表权限, 则关闭后应返回宿主首页.
+- 对没有来源的标准编辑页, 当具备列表查询权限的操作人关闭页面时, 应返回列表.
+
+用仅能新增的账号从深链分别保存和取消. 再用可查列表但不能编辑的账号验证返回目标. 目标路由保留自己的权限守卫.
+
 ```html
 @if (entityForm) {
   <edit-page-layout #editor [title]="labels.editTitle" [recordName]="entity?.name"
