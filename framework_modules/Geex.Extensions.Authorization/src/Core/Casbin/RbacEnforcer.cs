@@ -27,7 +27,7 @@ public sealed class RbacEnforcer : IRbacEnforcer
     private readonly HashSet<(string Type, string Subject)> _changed = new();
     private readonly HashSet<(string User, string Role)> _removedMemberships = new();
 
-    public RbacEnforcer(IUnitOfWork uow, CasbinPolicyCache cache, PolicyInvalidation invalidation)
+    internal RbacEnforcer(IUnitOfWork uow, CasbinPolicyCache cache, PolicyInvalidation invalidation)
     {
         _uow = uow;
         _cache = cache;
