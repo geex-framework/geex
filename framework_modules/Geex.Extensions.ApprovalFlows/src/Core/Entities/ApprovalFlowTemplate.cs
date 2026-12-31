@@ -3,13 +3,15 @@ using System.Collections.Generic;
 using System.Linq;
 using Geex.Extensions.Authentication;
 using Geex.Extensions.Identity;
+using Geex.MultiTenant;
 using Geex.Storage;
 using Microsoft.Extensions.DependencyInjection;
 using Volo.Abp;
 
 namespace Geex.Extensions.ApprovalFlows.Core.Entities;
 
-public partial class ApprovalFlowTemplate : Entity<ApprovalFlowTemplate>
+/// <summary>审批流模板：2026-12-31 起按租户隔离（存量全局模板由数据回填归属 default 租户）</summary>
+public partial class ApprovalFlowTemplate : Entity<ApprovalFlowTemplate>, ITenantFilteredEntity
 {
     protected ApprovalFlowTemplate()
     {
@@ -38,6 +40,7 @@ public partial class ApprovalFlowTemplate : Entity<ApprovalFlowTemplate>
     public string? OrgCode { get; set; }
     public List<string> Tags { get; set; } = [];
     public List<ApprovalFlowFormField> FormFields { get; set; } = [];
+    public string? TenantCode { get; set; }
 
     public void Edit(IApprovalFlowTemplateDate request)
     {

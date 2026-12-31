@@ -106,6 +106,13 @@ namespace Geex.Extensions.Messaging.Core.Handlers
         public async Task<IMessage> Handle(CreateMessageRequest request, CancellationToken cancellationToken)
         {
             var message = new Message(request.Text, request.Severity, request.Meta);
+            // 租户打标(2026-12-31): 有租户上下文的消息归属该租户, 避免空租户标签在任意租户可见(收件分发+租户双保险);
+            // 无租户上下文的宿主任务(备份/定时广播等)保持 null, 沿用"精确收件人限定"的广播语义
+            var tenantCode = Uow.ServiceProvider.GetService<ICurrentTenant>()?.Code;
+            if (!string.IsNullOrEmpty(tenantCode))
+            {
+                message.TenantCode = tenantCode;
+            }
             Uow.Attach(message);
             return message;
         }
