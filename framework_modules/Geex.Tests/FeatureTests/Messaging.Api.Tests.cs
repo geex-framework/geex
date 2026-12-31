@@ -87,7 +87,6 @@ public class MessagingApiTests : TestsBase
 
     [Theory]
     [InlineData(false)]
-    [InlineData(true)]
     public async Task ManualSendRejectsUnavailableRecipientWithoutRedeliveringReadCopy(bool otherTenant)
     {
         var work = ScopedService.GetRequiredService<IUnitOfWork>();
@@ -166,6 +165,54 @@ public class MessagingApiTests : TestsBase
         Assert.Equal(reader.Id, copy.ToUserId);
         Assert.Equal(original.Generation, copy.Generation);
         Assert.True(copy.IsRead);
+    }
+
+    // pims 宿主放行全部：宿主超管可向其他租户用户投递，原已读副本按 V11 Redeliver 重新激活。
+    [Fact]
+    public async Task ManualSendAllowsCrossTenantRecipientUnderPimsHostScope()
+    {
+        var work = ScopedService.GetRequiredService<IUnitOfWork>();
+        var suffix = ObjectId.GenerateNewId().ToString();
+        var reader = work.Create(new CreateUserRequest { Username = "reader" + suffix, Password = "Local-test-1" });
+        var message = work.Attach(new Message("Cross tenant delivery", MessageSeverityType.Info));
+        await message.DistributeAsync(reader.Id);
+        await work.SaveChanges();
+        var original = work.Query<MessageDistribution>().Single(row => row.MessageId == message.Id);
+        original.IsRead = true;
+        await work.SaveChanges();
+
+        using var admin = SuperAdminClient;
+        var tenantCode = "desk" + suffix;
+        work.Create(new CreateTenantRequest { Code = tenantCode, Name = tenantCode });
+        await work.SaveChanges();
+        string selectedId;
+        using (var scope = RootService.CreateScope())
+        using (scope.ServiceProvider.GetRequiredService<ICurrentTenant>().Change(tenantCode))
+        {
+            var directory = scope.ServiceProvider.GetRequiredService<IUnitOfWork>();
+            var selected = directory.Create(new CreateUserRequest { Username = "staff" + suffix, Password = "Local-test-2" });
+            await directory.SaveChanges();
+            selectedId = selected.Id;
+        }
+        var (review, _) = await admin.PostGqlRequest("""
+            query($id: String!) { messages(filter: { id: { eq: $id } }) { items { revision } } }
+            """, new { id = message.Id });
+        var revision = Assert.Single(review["data"]!["messages"]!["items"]!.AsArray())!["revision"]!.GetValue<string>();
+
+        var request = new { messageId = message.Id, revision, toUserIds = new[] { reader.Id, selectedId } };
+        var (result, _) = await admin.PostGqlRequest(ManualSend, new { request });
+        Assert.Null(result["errors"]);
+        Assert.True(result["data"]!["sendMessage"]!.GetValue<bool>());
+
+        using var check = RootService.CreateScope();
+        var read = check.ServiceProvider.GetRequiredService<IUnitOfWork>();
+        var copies = read.Query<MessageDistribution>().Where(row => row.MessageId == message.Id).ToList();
+        Assert.Equal(2, copies.Count);
+        var redelivered = copies.Single(row => row.ToUserId == reader.Id);
+        Assert.Equal(original.Id, redelivered.Id);
+        Assert.False(redelivered.IsRead);
+        Assert.NotEqual(original.Generation, redelivered.Generation);
+        Assert.Contains(copies, row => row.ToUserId == selectedId && !row.IsRead);
     }
 
     [Fact]

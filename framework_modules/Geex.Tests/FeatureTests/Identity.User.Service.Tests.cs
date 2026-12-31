@@ -567,7 +567,8 @@ namespace Geex.Tests.FeatureTests
             var reader = read.ServiceProvider.GetRequiredService<IUnitOfWork>();
             var host = reader.Query<User>().Single(x => x.Id == hostId);
             var history = reader.Query<UserChangeRecord>().Where(x => x.UserId == hostId).Select(x => x.Source).ToList();
-            reader.Query<User>().Any(x => x.Id == foreignId).ShouldBeFalse();
+            // pims 宿主放行全部：宿主上下文可读到其他租户用户。
+            reader.Query<User>().Any(x => x.Id == foreignId).ShouldBeTrue();
             using var current = read.ServiceProvider.GetRequiredService<ICurrentTenant>().Change(tenant);
             var foreign = reader.Query<User>().Single(x => x.Id == foreignId);
             await TestExtensions.WriteBusinessEvidence(nameof(ScheduledDeactivationWorksWithoutTenantServices),

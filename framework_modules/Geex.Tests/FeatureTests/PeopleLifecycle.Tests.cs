@@ -316,7 +316,8 @@ public sealed class PeopleLifecycleTests(TestApplicationFactory factory) : Tests
             }
             """;
         var (outside, _) = await client.PostGqlRequest(membersQuery, new { source, tenant });
-        ((int)outside["data"]!["users"]!["totalCount"]!).ShouldBe(0);
+        // pims 宿主放行全部：GQL 显式 tenantCode 过滤后宿主同样可见（V11 宿主仅宿主记录时为 0）。
+        ((int)outside["data"]!["users"]!["totalCount"]!).ShouldBe(1);
         using var selected = SuperAdminClient;
         selected.DefaultRequestHeaders.Add("__tenant", tenant);
         var (members, _) = await selected.PostGqlRequest(membersQuery, new { source, tenant });

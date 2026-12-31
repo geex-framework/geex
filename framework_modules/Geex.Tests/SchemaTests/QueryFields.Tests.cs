@@ -16,7 +16,7 @@ public sealed class QueryFieldsTests(TestApplicationFactory factory) : TestsBase
     [InlineData("IOrgFilterInput", "code,name,orgType,parentOrgCode", "parentOrg,allParentOrgs")]
     [InlineData("IRoleFilterInput", "id,code", "users")]
     [InlineData("IMessageFilterInput", "id,title,messageType,time,createdOn", "toUserIds,content,meta")]
-    [InlineData("IPaymentFilterInput", "clientSn,status,remainingRefundableAmount", "managedByOrder")]
+    // pims 支付冻结：V11 的 remainingRefundableAmount/managedByOrder 过滤字段不引入。
     [InlineData("ITenantFilterInput", "code,name,isEnabled", "externalInfo")]
     [InlineData("JobStateFilterInput", "id,jobName", "executionHistories")]
     [InlineData("AuditLogSortInput", "createdOn,isSuccess", "variables,result")]

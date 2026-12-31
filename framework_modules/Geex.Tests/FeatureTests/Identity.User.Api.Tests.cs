@@ -480,12 +480,12 @@ namespace Geex.Tests.FeatureTests
         }
 
         [Fact]
-        public async Task QueryUsersCache_AsAnonymous_ShouldRequireAuthentication()
+        public async Task QueryUsersCache_AsAnonymous_ReturnsEmptyWithoutError()
         {
             using var client = AnonymousClient;
             var (result, _) = await client.PostGqlRequest("{ usersCache { id } }", ignoreError: true);
-            result["errors"].ShouldNotBeNull()[0]!["extensions"]!["code"]!.GetValue<string>().ShouldBe("AUTH_NOT_AUTHORIZED");
-            (result["data"]?["usersCache"]).ShouldBeNull();
+            result["errors"].ShouldBeNull();
+            result["data"]!["usersCache"]!.AsArray().ShouldBeEmpty();
         }
 
         [Fact]

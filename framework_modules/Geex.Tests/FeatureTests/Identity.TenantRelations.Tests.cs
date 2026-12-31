@@ -775,7 +775,7 @@ public sealed class IdentityTenantRelationsTests(TestApplicationFactory factory)
                     users(filter: { id: { in: $ids } }) { items { id orgs { id directSubOrgs { id } } } }
                 }
                 """, new { ids = members.Select(m => m.Id).ToArray() });
-            var user = response["data"]!["users"]!["items"]!.AsArray().Single()!;
+            var user = response["data"]!["users"]!["items"]!.AsArray().Single(x => (string)x["id"]! == member.Id)!;
             user["id"]!.GetValue<string>().ShouldBe(member.Id);
             var orgs = user["orgs"]!.AsArray();
             orgs.Select(o => (string)o!["id"]!).ShouldBe([member.RootId, member.ChildId], ignoreOrder: true);

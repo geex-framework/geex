@@ -54,6 +54,8 @@ namespace Geex.Extensions.Identity.Gql
             descriptor.Field(x => x.PreviewUserImport(default!)).Authorize(IdentityPermission.UserPermission.Import);
             descriptor.Field(x => x.PreviewOrganizationMemberTransfer(default!)).Authorize(IdentityPermission.UserPermission.AssignOrgs);
             descriptor.Field(x => x.UserHandoverItems(default!, default)).Authorize(IdentityPermission.UserPermission.Query);
+            // pims 保留匿名缓存入口（e095cc3f）：方法体内未登录返回空列表，不泄露数据。
+            descriptor.Field(x => x.UsersCache()).AllowAnonymous();
             base.Configure(descriptor);
         }
 

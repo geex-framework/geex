@@ -98,7 +98,7 @@ public partial class Message : Entity<Message>, IMessage, ISaveIntercepted, IRev
                 using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(5));
                 var filter = Builders<MessageDistribution>.Filter;
                 var committed = await work.DbContext.Collection<MessageDistribution>()
-                    .Find(filter.Where(row => (row.TenantCode ?? "") == (TenantCode ?? ""))
+                    .Find(DeliveryTenantScope(filter)
                         & filter.Eq(row => row.MessageId, Id)
                         & filter.In(row => row.Id, deliveryIds))
                     .Project(row => row.ToUserId).ToListAsync(timeout.Token);
@@ -112,6 +112,12 @@ public partial class Message : Entity<Message>, IMessage, ISaveIntercepted, IRev
             }
         });
     }
+
+    // MongoDB LINQ2 不支持 ?? 合并翻译，空租户匹配用 string.IsNullOrEmpty 谓词（同 TenantScope.For 口径）。
+    private FilterDefinition<MessageDistribution> DeliveryTenantScope(FilterDefinitionBuilder<MessageDistribution> filter)
+        => string.IsNullOrEmpty(TenantCode)
+            ? filter.Where(d => string.IsNullOrEmpty(d.TenantCode))
+            : filter.Eq(d => d.TenantCode, TenantCode);
 
     private string[] Distribute(string[] distinctUserIds)
     {
@@ -148,7 +154,7 @@ public partial class Message : Entity<Message>, IMessage, ISaveIntercepted, IRev
         // 并发首投若已提交, 沿用已有投递及其已读状态. 两个事务同时首投由唯一索引裁决.
         var filter = Builders<MessageDistribution>.Filter;
         var delivered = await DbContext.Collection<MessageDistribution>()
-            .Find(DbContext.Session, filter.Where(d => (d.TenantCode ?? "") == (TenantCode ?? ""))
+            .Find(DbContext.Session, DeliveryTenantScope(filter)
                 & filter.Eq(d => d.MessageId, Id) & filter.In(d => d.ToUserId, pending))
             .Project(d => d.ToUserId).ToListAsync();
         foreach (var userId in delivered) DbContext.Detach(_pendingDeliveries[userId]);

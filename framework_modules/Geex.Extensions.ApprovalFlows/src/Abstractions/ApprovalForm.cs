@@ -5,6 +5,7 @@ using System.Linq;
 using Geex.Extensions.Identity;
 using Geex.Extensions.BlobStorage.Core.Entities;
 using Geex.MultiTenant;
+using Microsoft.Extensions.DependencyInjection;
 using MongoDB.Entities;
 using Volo.Abp;
 
@@ -53,8 +54,10 @@ public static class ApprovalFormValidation
         var ids = userIds.Where(x => !string.IsNullOrWhiteSpace(x)).Distinct().ToList();
         if (ids.Count == 0) return;
         // pims 保留（覆盖层 approval-close 原生移植）：内置超管账号跨租户解析，普通用户仍受租户过滤。
+        // 普通用户显式 InTenant 限定：pims 全局过滤器在宿主上下文放行全部，人员校验不能依赖全局过滤器兜底。
+        var tenant = uow.ServiceProvider.GetService<ICurrentTenant>()?.Code;
         var tenantUserIds = ids.Where(x => x != GeexConstants.SuperAdminId).ToList();
-        var users = uow.Query<IUser>().Where(x => tenantUserIds.Contains(x.Id) && x.IsEnable).ToList();
+        var users = uow.Query<IUser>().InTenant(tenant).Where(x => tenantUserIds.Contains(x.Id) && x.IsEnable).ToList();
         if (ids.Contains(GeexConstants.SuperAdminId))
         {
             using (uow.DbContext.DisableDataFilters(typeof(ITenantFilteredEntity)))

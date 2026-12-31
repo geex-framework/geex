@@ -5,6 +5,7 @@ using System.Threading.Tasks;
 using Geex.Extensions.Authentication;
 using Geex.Extensions.Messaging.Core.Entities;
 using Geex.Extensions.Messaging.Requests;
+using Geex.MultiTenant;
 using Microsoft.Extensions.DependencyInjection;
 using MongoDB.Entities;
 
@@ -15,7 +16,12 @@ internal static class MessageAccess
     internal static async Task<IQueryable<Message>> ManageableMessages(this IUnitOfWork work)
     {
         var user = work.ServiceProvider.GetRequiredService<ICurrentUser>();
-        var messages = work.Query<Message>();
+        // 管理视图显式租户限定：pims 消息实体无全局租户过滤器，管理口径与 V11 一致（公共消息仅宿主可管理）。
+        // Message 不实现 ITenantFilteredEntity，不能用 InTenant 泛型约束，按 TenantScope.For 同义谓词展开。
+        var tenant = work.ServiceProvider.GetService<ICurrentTenant>()?.Code;
+        var messages = string.IsNullOrEmpty(tenant)
+            ? work.Query<Message>().Where(x => string.IsNullOrEmpty(x.TenantCode))
+            : work.Query<Message>().Where(x => x.TenantCode == tenant);
         var id = string.IsNullOrEmpty(user.UserId) ? null : user.UserId;
         // AddMediatR 按底层接口注册处理器, 消息模块也可在未装配授权模块的宿主中使用.
         if (user.IsSuperAdmin || id != null && work.ServiceProvider.GetRequiredService<IServiceProviderIsService>()
