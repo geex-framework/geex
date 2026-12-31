@@ -6359,10 +6359,13 @@ function getDeepestRouteConfig() {
 ActivatedRouteSnapshot.prototype.getResolvedUrl = getResolvedUrl;
 ActivatedRouteSnapshot.prototype.getConfiguredUrl = getConfiguredUrl;
 ActivatedRouteSnapshot.prototype.getDeepestRouteConfig = getDeepestRouteConfig;
-Object.defineProperty(Router.prototype, "navigationReload", {
-    value: signal(undefined),
-    writable: false,
-});
+if (!Object.prototype.hasOwnProperty.call(Router.prototype, "navigationReload")) {
+    Object.defineProperty(Router.prototype, "navigationReload", {
+        value: signal(undefined),
+        writable: false,
+        configurable: true,
+    });
+}
 function transformObjectToForm(fb, obj, options) {
     if (obj instanceof Object && !(obj instanceof Date)) {
         const result = {};
