@@ -21,7 +21,9 @@ function startup(href, redirectUri = "https://admin.example/auth/login") {
     setItem: (key, value) => items.set(key, value),
     removeItem: key => items.delete(key),
   };
-  vm.runInNewContext(outputText, { URL, location, history, sessionStorage, exports, require: () => ({ GEEX_APP_MENU_SETTING: "AppAppMenu", Injectable: () => type => type }) });
+  vm.runInNewContext(outputText, { URL, location, history, sessionStorage, exports, require: () => ({
+    GEEX_APP_MENU_SETTING: "AppAppMenu", GEEX_MODULE_CONTRIBUTIONS: "modules", Injectable: () => type => type,
+  }) });
   const calls = [];
   const service = Object.assign(Object.create(exports.GeexStartupService.prototype), {
     autoLoginPending: false,
@@ -59,6 +61,32 @@ it("binds the active menu on sign-in and restores built-in entries for empty or 
   }
 });
 
+it("filters default, saved and contributed menus after merging, even for a full-access user", async () => {
+  for (const saved of [false, true]) {
+    const { service } = startup("https://admin.example/");
+    const rows = [{ group: true, children: [{ link: "/tenant" }] },
+      { group: true, children: [{ link: "/settings" }, { link: "/multi-tenant" }] }];
+    let menus;
+    Object.assign(service, {
+      oAuthService: { hasValidAccessToken: () => true },
+      resolveAuthUser: async () => ({ id: "admin" }), superAdminUserId: "admin",
+      settingsService: { setUser() {}, layout: {} }, aclService: { setFull() {} },
+      geex: { settings: { settings: () => saved ? [{ name: "AppAppMenu", value: rows }] : [] } },
+      defaultMenus: saved ? [] : rows,
+      injector: { get: token => token === "modules"
+        ? [{ isMenuVisible: item => !item.link?.includes("tenant") }]
+        : [{ resolve: async () => [{ link: "/settings/tenant/legacy" }] }] },
+      menuService: { add: items => menus = items, resume() {} },
+      resolveI18nAdapter: () => null,
+    });
+    await service.bindUiSession();
+    assert.equal(menus.length, 1);
+    assert.equal(menus[0].children.length, 1);
+    assert.equal(menus[0].children[0].link, "/settings");
+    assert.equal(rows[1].children.length, 2);
+  }
+});
+
 describe("Authorization code routing", () => {
   it("leaves code and state filters on a business route intact", async () => {
     for (const search of ["?code=SP123", "?code=SP123&state=active"]) {
@@ -84,6 +112,7 @@ function boot(href, multiTenant, cookie = "prior") {
   const app = startup(href);
   const { service, calls, location } = app;
     Object.assign(service, {
+      activation: { load: async () => {} },
       debuggerBlocker: { init() {} },
       options: { oauth: { getConfig: () => ({}) } },
     injector: { get: () => ({ get: () => cookie }) },
@@ -98,12 +127,46 @@ function boot(href, multiTenant, cookie = "prior") {
       },
     },
       ensureSessionWatch() {},
-    geex: { multiTenant, ui: { init: async () => calls.push("ui") }, init: async () => calls.push("init") },
+    geex: { multiTenant: multiTenant && { enabled: () => true, ...multiTenant },
+      ui: { init: async () => calls.push("ui") }, init: async () => calls.push("init") },
       bindUiSession: async () => calls.push("bind"),
     });
     service.oAuthService.configure = () => {};
   return app;
 }
+
+it("waits for module discovery before tenant selection, OAuth and session restore", async () => {
+  const app = boot("https://admin.example/auth/login?code=one-time&state=s&__tenant=shop", {
+    switchTenant: async () => { app.calls.push("switch"); return "applied"; }, ready: () => true,
+  });
+  const discovery = Promise.withResolvers();
+  app.service.activation.load = () => discovery.promise;
+  const booting = app.service.load();
+  await Promise.resolve();
+  assert.deepEqual(app.calls, []);
+  discovery.resolve();
+  await booting;
+  assert.deepEqual(app.calls, ["switch", "discovery", "exchange", "init", "bind"]);
+});
+
+it("preserves the original link for retry when discovery fails, without starting a session", async () => {
+  const href = "https://admin.example/orders?__tenant=a&_autoLogin=1#row";
+  const app = boot(href);
+  app.service.activation.load = async () => { throw new Error("offline"); };
+  await app.service.load();
+  assert.deepEqual(app.calls, []);
+  assert.equal(app.navigation.url, "/exception/500");
+  assert.equal(app.service.startupRetryUrl, href);
+});
+
+it("accepts explicit host links without a tenant switch on single-tenant servers", async () => {
+  const app = boot("https://admin.example/orders?__tenant=&q=abc#row", {
+    enabled: () => false, ready: () => true, switchTenant: () => assert.fail("unexpected switch"),
+  });
+  await app.service.load();
+  assert.equal(app.location.href, "https://admin.example/orders?q=abc#row");
+  assert.deepEqual(app.calls, ["init", "bind"]);
+});
 
 it("reserves just the initial guarded navigation for an automatic challenge", async () => {
   for (const signedIn of [false, true]) {

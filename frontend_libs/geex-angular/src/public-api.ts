@@ -13,6 +13,7 @@ export * from "./geex";
 export * from "./guarded-signal";
 export * from "./modules";
 export * from "./module-contribution";
+export * from "./module-activation";
 export * from "./menu-contribution";
 export * from "./settings-setting-names";
 export * from "./debugger-blocker.tokens";

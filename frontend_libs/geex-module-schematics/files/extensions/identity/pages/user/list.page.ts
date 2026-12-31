@@ -206,7 +206,7 @@ export class UserListPage extends RoutedListComponent<UserListParams, UserList> 
     }
     const tenantCode = members[0].tenantCode ?? "";
     if (members.some(member => (member.tenantCode ?? "") !== tenantCode)) {
-      this.msgSrv.warning(this.I18N.Identity.user.transferTenant);
+      this.msgSrv.warning(geex.multiTenant.enabled() ? this.I18N.Identity.user.transferTenant : this.I18N.Identity.user.transferSeparate);
       return;
     }
     const options = { ...MemberTransferModalComponent.formOptions, size: 860 };

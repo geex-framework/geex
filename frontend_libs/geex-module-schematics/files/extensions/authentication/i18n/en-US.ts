@@ -74,7 +74,7 @@ export default {
     newPassword: "New password",
     submit: "Reset password",
     success: "Password reset. Sign in again with your new password.",
-    unavailable: "SMS password recovery is unavailable for this tenant. Contact your administrator.",
+    unavailable: "SMS password recovery is unavailable. Contact your administrator.",
     retry: "Unable to check SMS availability. Refresh to try again.",
     back: "Back to sign-in",
   },

@@ -19,6 +19,7 @@ export type TenantSelection =
   | { status: TenantIssue; code: string };
 
 export interface MultiTenantModule extends GeexModule<{
+  enabled: Signal<boolean>;
   current: Signal<Tenant | null>;
   selection: Signal<TenantSelection>;
   ready(): boolean;

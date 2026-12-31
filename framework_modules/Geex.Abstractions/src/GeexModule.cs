@@ -33,6 +33,8 @@ using Volo.Abp.Modularity;
 
 namespace Geex
 {
+  internal sealed record ClientModule(string Name);
+
   public abstract class GeexModule<TModule, TModuleOptions> : GeexModule<TModule> where TModule : GeexModule where TModuleOptions : GeexModuleOptions, new()
   {
     protected TModuleOptions ModuleOptions { get; private set; } = null!;
@@ -82,6 +84,8 @@ namespace Geex
     /// XxxModule => xxx
     /// </summary>
     public new static string ModuleDisplayName { get; } = typeof(TModule).Name.RemovePostFix("Module").ToCamelCase();
+    /// <summary>Opt in to anonymous module discovery using the Angular registration key.</summary>
+    protected virtual string? ClientModuleName => null;
     public IConfiguration Configuration { get; protected set; }
     public IWebHostEnvironment Env { get; protected set; }
 
@@ -102,6 +106,10 @@ namespace Geex
         x.AutoRegisterRequestProcessors = true;
       });
       this.SchemaBuilder.TryAddGeexAssembly(assembly);
+      if (ClientModuleName is { Length: > 0 } name)
+      {
+        context.Services.AddSingleton(new ClientModule(name));
+      }
       GeexModule.LoadedModules.AddIfNotContains(this);
       base.ConfigureServices(context);
     }

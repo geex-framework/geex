@@ -18,6 +18,8 @@ namespace Geex.Extensions.Payments;
 [DependsOn(typeof(GeexCoreModule), typeof(MultiTenantModule), typeof(SettingsModule), typeof(BackgroundJobModule))]
 public class PaymentsModule : GeexModule<PaymentsModule, PaymentsModuleOptions>
 {
+    protected override string ClientModuleName => ModuleDisplayName;
+
     protected override void ConfigureModuleServices(ServiceConfigurationContext context)
     {
         context.Services.AddHttpClient<ShouqianbaApiClient>();

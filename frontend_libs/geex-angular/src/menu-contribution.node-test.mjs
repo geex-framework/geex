@@ -9,7 +9,7 @@ import { ALAIN_I18N_TOKEN, MenuService, SettingsService } from "@delon/theme";
 import { AlainConfigService } from "@delon/util/config";
 import { OAuthService } from "angular-oauth2-oidc";
 import { NzModalService } from "ng-zorro-antd/modal";
-import { EMPTY } from "rxjs";
+import { EMPTY, of, throwError } from "rxjs";
 
 globalThis.window = { addEventListener() {}, removeEventListener() {} };
 globalThis.location = new URL("https://admin.example.test/orders");
@@ -18,6 +18,31 @@ globalThis.history = { state: null };
 register("./test-loader.mjs", import.meta.url);
 const api = await import("@geexcode/geex-angular");
 
+it("only caches successful module discovery and shares the request across consumers", async () => {
+  let reads = 0;
+  const activation = new api.GeexModuleActivation({ get(token) {
+    assert.equal(token, api.SilentApollo);
+    return { query({ query, fetchPolicy }) {
+      assert.equal(query.definitions[0].selectionSet.selections[0].name.value, "enabledModules");
+      assert.equal(fetchPolicy, "no-cache");
+      switch (++reads) {
+        case 1: return throwError(() => new Error("offline"));
+        case 2: return of({ data: {} });
+        default: return of({ data: { enabledModules: ["identity", "multiTenant"] } });
+      }
+    } };
+  } });
+  const tenants = activation.enabled("multiTenant");
+  assert.equal(tenants(), false);
+  await assert.rejects(activation.load(), /offline/);
+  await assert.rejects(activation.load(), /enabledModules/);
+  await Promise.all([activation.load(), activation.load()]);
+  await activation.load();
+  assert.equal(tenants(), true);
+  assert.equal(activation.enabled("payments")(), false);
+  assert.equal(reads, 3);
+});
+
 async function signIn(t, menu) {
   const value = (provide, useValue) => ({ provide, useValue });
   const contribute = resolve => ({ provide: api.GEEX_MENU_CONTRIBUTIONS, multi: true, useValue: { resolve } });
@@ -25,6 +50,7 @@ async function signIn(t, menu) {
     ...api.provideGeexStartup({ oauth: { getConfig: () => ({}) } }),
     ...api.provideGeexMenus([{ text: "Home", link: "/home", group: false }]),
     AlainConfigService, ACLService, MenuService, api.GeexAuthLogin,
+    api.GeexModuleActivation, value(api.SilentApollo, { query: () => of({ data: { enabledModules: [] } }) }),
     value(ALAIN_I18N_TOKEN, { change: EMPTY, fanyi: key => key }),
     value(api.Geex, {
       async init() {},

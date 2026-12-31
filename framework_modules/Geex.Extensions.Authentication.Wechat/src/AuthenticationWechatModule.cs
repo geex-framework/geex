@@ -8,6 +8,8 @@ namespace Geex.Extensions.Authentication.Wechat
     [DependsOn(typeof(AuthenticationModule), typeof(IdentityModule))]
     public class AuthenticationWechatModule : GeexModule<AuthenticationWechatModule, AuthenticationWechatModuleOptions>
     {
+        protected override string ClientModuleName => ModuleDisplayName;
+
         protected override void ConfigureModuleServices(ServiceConfigurationContext context)
         {
             context.Services.AddHttpClient<IWechatApiClient, WechatApiClient>(client =>

@@ -451,12 +451,8 @@ describe("generated tenant availability actions", () => {
     const runner = new SchematicTestRunner("geex-module-schematics", collectionPath);
     const tree = await runner.runSchematic("add-module", { name: "multi-tenant", path: "src/app/modules" }, createAppTree());
     const read = file => tree.read("src/app/modules/multi-tenant/" + file).toString("utf8");
-    const { parse, print } = require("graphql");
-    const operation = parse(read("graphql/operations.gql")).definitions.find(d => d.name?.value === "setTenantAvailability");
-    assert.ok(operation);
-    assert.match(print(operation), /\$isEnabled: Boolean!/);
-    assert.match(print(operation), /\$version: String!/);
-    assert.match(print(operation), /request: \{code: \$code, isEnabled: \$isEnabled, version: \$version\}/);
+    assert.equal(tree.exists("src/app/modules/multi-tenant/graphql/operations.gql"), false);
+    const operation = Symbol("setTenantAvailability");
 
     const ts = require("typescript");
     const source = read("pages/tenant-list.page.ts");
@@ -479,7 +475,7 @@ describe("generated tenant availability actions", () => {
         assert.equal(token, context.MenuService);
         return { getPathByUrl: () => [] };
       },
-      firstValueFrom: source => source, setTenantAvailability: operation,
+      firstValueFrom: source => source, setTenantAvailability: operation, tenantPermissions: { edit: "edit" },
       signal: require("node:module").createRequire(path.join(__dirname, "../../../geex-angular/package.json"))("@angular/core").signal,
     };
     vm.runInNewContext(compiledTarget.outputText, context);

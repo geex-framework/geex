@@ -13,6 +13,8 @@ namespace Geex.Extensions.BlobStorage
     [DependsOn(typeof(GeexCoreModule))]
     public class BlobStorageModule : GeexModule<BlobStorageModule, BlobStorageModuleOptions>
     {
+        protected override string ClientModuleName => ModuleDisplayName;
+
         protected override void ConfigureModuleServices(ServiceConfigurationContext context)
         {
             SchemaBuilder.AddType<UploadType>();

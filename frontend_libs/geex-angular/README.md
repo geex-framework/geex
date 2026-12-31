@@ -44,6 +44,28 @@ bootstrapApplication(AppComponent, {
 
 In 11.0, migrate `provideGeex` calls to `provideGeexCommon`. Register HTTP, localization, startup and Apollo once. Remove duplicate interceptors, translation aliases, startup initializers and local copies of list layouts. The host supplies business dictionaries, menus, the OAuth configuration for its client, routes and the generated permission type. Interceptors use the configured login path. The default Apollo link supports multipart uploads.
 
+## Module discovery
+
+Deploy a backend that provides `Query.enabledModules: [String!]!` before updating the admin. The anonymous query returns the distinct, sorted client keys of modules enabled in this host, including transitive dependencies. A Geex module opts in by overriding `ClientModuleName` with its Angular key, for example `protected override string ClientModuleName => "multiTenant";`. Modules without a public key remain private. A key describes module availability. Server authorization and tenant-specific checks still apply.
+
+```graphql
+query {
+  enabledModules
+}
+```
+
+`provideGeexStartup` loads this list once per application before resolving a tenant or signing in. An extension can obtain a read-only signal with `inject(GeexModuleActivation).enabled("multiTenant")`. Share it through the extension's public API. In pages, use the extension directly.
+
+```ts
+import { geex } from "@geexcode/geex-angular";
+
+if (geex.multiTenant.enabled()) {
+  // Show the tenant selector, including when the host is selected.
+}
+```
+
+Keep `provideGeexMultiTenant()` registered for authentication and identity. With the backend module absent, initialization uses the host and ignores a remembered tenant. The admin hides tenant controls and excludes tenant entries when merging default, stored and contributed menus. Guard every tenant-only route with `multiTenantEnabledCanMatch` from `@geexcode/geex-extensions-multi-tenant` alongside the existing permission checks. A direct link to a disabled route goes to `/exception/404`. If discovery fails, retry startup before continuing. Reload the admin after the server's module configuration changes.
+
 ## Starting an OAuth login in v11
 
 Register `provideGeexAuthentication()` and inject `GeexAuthLogin` from `@geexcode/geex-angular`. Replace calls to `storage.loginParameters(...)` and `oauth.initCodeFlow(...)` in custom login pages with a single call after authentication succeeds.
@@ -83,7 +105,7 @@ In a multi-tenant admin, place this route first in the root `Routes` array. Impo
 }
 ```
 
-A failed target opens `TenantRecoveryPage` at the login URL. Only UI and tenant modules initialize. Use `tenantRecovery.issue` to distinguish `invalid`, `disabled` and `unavailable`. Display the target code and saved selection as text. Reloading or cancelling the switch preserves this history entry. `tenantRecovery.retry()` reopens the original link. Call `tenantRecovery?.finish()` just before reloading after an explicit `switchTenant` result of `"applied"`.
+A failed target opens `TenantRecoveryPage` at the login URL. A nonempty `__tenant` on a host without the module shows the generic not-found message with retry and home actions. This prevents the original operation from resuming under the wrong identity. With the module enabled, only UI and tenant modules initialize during recovery. Use `tenantRecovery.issue` to distinguish `invalid`, `disabled` and `unavailable`. Display the target code and saved selection as text. Reloading or cancelling the switch preserves this history entry. `tenantRecovery.retry()` reopens the original link. Call `tenantRecovery?.finish()` just before reloading after an explicit `switchTenant` result of `"applied"`.
 
 Upgrade Angular, authorization, authentication and multi-tenant together. Move the root match from the inline `TenantSelectionComponent` to the recovery page and install the new translations. The page owns failure feedback. Use `SilentApollo` for tenant checks handled by the page. A silent HTTP request now leaves 401 feedback to the caller too. Use the default client for the standard session-expired prompt. Keep the selector in login and registration forms. For a custom authorization module using `LocalStorageACLService`, await `restore()` during module initialization.
 

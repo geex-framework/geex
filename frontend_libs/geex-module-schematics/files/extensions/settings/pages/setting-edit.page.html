@@ -5,7 +5,7 @@
                     [showSave]="!!target && !refreshRequired()" (back)="close()"
                     [form]="entityForm" [saveAction]="save" (saved)="onSaved()">
     <ng-template #headerAction>
-      @if (entity.restoreRevision && !refreshRequired()) {
+      @if (multiTenant.enabled() && entity.restoreRevision && !refreshRequired()) {
         <span nz-tooltip [nzTooltipTitle]="entityForm.dirty ? I18N.Settings.restoreHint : null">
           <button nz-button type="button" [disabled]="editor.saving() || entityForm.dirty" (click)="restoreInheritance()">
             {{ I18N.Settings.restoreInheritance }}
@@ -23,7 +23,7 @@
       <nz-alert nzType="info" nzShowIcon [nzMessage]="I18N.Settings.unset" />
     } @else if (entity.value === null) {
       <nz-alert nzType="info" nzShowIcon [nzMessage]="I18N.Settings.explicitNull" />
-    } @else if (target && target.scope !== entity.scope) {
+    } @else if (multiTenant.enabled() && target && target.scope !== entity.scope) {
       <nz-alert nzType="info" nzShowIcon [nzMessage]="I18N.Settings.inherited" />
     }
     @if (target) {

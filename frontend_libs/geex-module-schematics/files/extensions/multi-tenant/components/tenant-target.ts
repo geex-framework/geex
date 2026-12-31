@@ -2,7 +2,7 @@ import { signal } from "@angular/core";
 import type { Apollo } from "apollo-angular";
 import type { NzModalRef } from "ng-zorro-antd/modal";
 import { firstValueFrom } from "rxjs";
-import { tenants } from "../graphql/operations.gql";
+import { tenants } from "@geexcode/geex-extensions-multi-tenant";
 
 export class TenantTargetCheck {
   private readonly state = signal<"ready" | "checking" | "unverified" | "removed">("ready");

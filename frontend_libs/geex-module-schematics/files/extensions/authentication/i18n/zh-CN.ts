@@ -74,7 +74,7 @@ export default {
     newPassword: "新密码",
     submit: "重设密码",
     success: "密码已重设, 请用新密码重新登录.",
-    unavailable: "当前租户未启用短信找回密码, 请联系管理员.",
+    unavailable: "未启用短信找回密码, 请联系管理员.",
     retry: "暂时无法确认短信服务状态, 请刷新重试.",
     back: "返回登录",
   },

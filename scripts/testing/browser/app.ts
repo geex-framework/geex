@@ -10,12 +10,12 @@ import {
   ArrowLeftOutline, AuditOutline, ClockCircleOutline, CopyOutline, DeleteOutline, DownloadOutline, EyeOutline,
   EditOutline, FileOutline, FileTextOutline, FolderOpenOutline, FolderOutline, LoadingOutline, LockOutline, PlusOutline,
   LoginOutline, PaperClipOutline, QuestionCircleOutline, ReloadOutline, SearchOutline, ShareAltOutline, StarFill,
-  LinkOutline, MailOutline, MessageOutline, MobileOutline, SafetyCertificateOutline, SaveOutline, StarOutline, UploadOutline, UserAddOutline, UserOutline,
+  LinkOutline, MailOutline, MessageOutline, MobileOutline, SafetyCertificateOutline, SafetyOutline, SaveOutline, StarOutline, UploadOutline, UserAddOutline, UserOutline,
 } from "@ant-design/icons-angular/icons";
 import { NzButtonModule } from "ng-zorro-antd/button";
 import {
   Geex, GeexAuthLogout, GeexI18nService, GeexStartupService, provideGeexApollo, provideGeexCommon, provideGeexHttp,
-  provideGeexDelonBase, provideGeexI18n, provideGeexMenus, provideGeexStartup,
+  geexExceptionRoutes, provideGeexDelonBase, provideGeexI18n, provideGeexMenus, provideGeexStartup,
 } from "@geexcode/geex-angular";
 import { provideGeexApprovalFlows } from "@geexcode/geex-extensions-approval-flows";
 import { provideGeexAuthentication } from "@geexcode/geex-extensions-authentication";
@@ -33,6 +33,7 @@ import { approvalFlowsRoutes } from "@/modules/approval-flows/approval-flows.rou
 import { menuContribution as approvals } from "@/modules/approval-flows/approval-flows.menu";
 import { messageActions } from "@/modules/approval-flows/message-actions";
 import { UserLoginComponent } from "@/modules/authentication/pages/login.page";
+import { UserRegisterComponent } from "@/modules/authentication/pages/register.page";
 import { ForgotPasswordPage } from "@/modules/authentication/pages/forgot-password.page";
 import { UserLoginLinkPage } from "@/modules/authentication/pages/user-login-link.page";
 import { TenantRecoveryPage } from "@/modules/authentication/pages/tenant-recovery.page";
@@ -98,6 +99,8 @@ await bootstrapApplication(App, {
     provideRouter([
       { path: "**", canMatch: [() => !!inject(GeexStartupService).tenantRecovery], component: TenantRecoveryPage },
       { path: "authentication/login", component: UserLoginComponent },
+      { path: "authentication/register", component: UserRegisterComponent },
+      { path: "exception", children: geexExceptionRoutes },
       { path: "authentication/forgot-password", component: ForgotPasswordPage },
       { path: "authentication/user-login-link", component: UserLoginLinkPage },
       { path: "identity", component: SignedInLayout, canActivate: [AuthorizeGuard], children: identityRoutes },
@@ -107,6 +110,7 @@ await bootstrapApplication(App, {
       { path: "multi-tenant", component: SignedInLayout, canActivate: [AuthorizeGuard], children: multiTenantRoutes },
       { path: "payments", component: SignedInLayout, canActivate: [AuthorizeGuard], children: paymentsRoutes },
       { path: "", redirectTo: "/messaging/unread", pathMatch: "full" },
+      { path: "**", redirectTo: "/exception/404" },
     ], withRouterConfig({ onSameUrlNavigation: "reload" })),
     provideAlain({
       config: { st: { page: { front: false, showSize: true } } },
@@ -114,7 +118,7 @@ await bootstrapApplication(App, {
         ArrowLeftOutline, AuditOutline, ClockCircleOutline, CopyOutline, DeleteOutline, DownloadOutline, EyeOutline,
         EditOutline, FileOutline, FileTextOutline, FolderOpenOutline, FolderOutline, LoadingOutline, LockOutline, PlusOutline,
         LoginOutline, PaperClipOutline, QuestionCircleOutline, ReloadOutline, SearchOutline, ShareAltOutline, StarFill,
-        LinkOutline, MailOutline, MessageOutline, MobileOutline, SafetyCertificateOutline, SaveOutline, StarOutline, UploadOutline, UserAddOutline, UserOutline,
+        LinkOutline, MailOutline, MessageOutline, MobileOutline, SafetyCertificateOutline, SafetyOutline, SaveOutline, StarOutline, UploadOutline, UserAddOutline, UserOutline,
       ],
     }),
     provideGeexDelonBase({ appPermission: AppPermission }),

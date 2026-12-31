@@ -16,6 +16,8 @@ namespace Geex.Extensions.Messaging
     [DependsOn(typeof(GeexCoreModule), typeof(SettingsModule), typeof(AuthenticationModule))]
     public class MessagingModule : GeexModule<MessagingModule, MessagingModuleOptions>
     {
+        protected override string ClientModuleName => ModuleDisplayName;
+
         public override void OnPreApplicationInitialization(ApplicationInitializationContext context)
         {
             if (!IsModuleEnabled) return;

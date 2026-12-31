@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { button, reload, row } from "./harness.mjs";
+import { button, reload, row, waitForQueries } from "./harness.mjs";
 
 const code = "coldhub";
 const name = "冷链集散站";
@@ -101,6 +101,8 @@ export async function suspendAndReopen(t, host, manager, signInAgain) {
     const result = await manager.execute("query { orgs { items { id } } }", {}, 401);
     assert.ok(result.errors?.length);
   }
+  // The queued Org/Tenant notifications recheck the preview after the conflict dialog closes.
+  await waitForQueries(page);
   await confirm("停用", 200);
   await site.getByText("已停用", { exact: true }).waitFor();
   await impact(host, renamed, false, 2);

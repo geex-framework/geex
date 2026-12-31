@@ -27,6 +27,8 @@ namespace Geex.Extensions.Identity
     [DependsOn(typeof(AuthenticationModule), typeof(AuthorizationModule), typeof(BlobStorageModule), typeof(SettingsModule), typeof(MessagingModule), typeof(BackgroundJobModule))]
     public class IdentityModule : GeexModule<IdentityModule>
     {
+        protected override string ClientModuleName => ModuleDisplayName;
+
         /// <inheritdoc />
         public override void PostConfigureServices(ServiceConfigurationContext context)
         {

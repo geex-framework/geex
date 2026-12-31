@@ -10,6 +10,8 @@ namespace Geex.Extensions.Settings
     )]
     public class SettingsModule : GeexModule<SettingsModule, SettingsModuleOptions>
     {
+        protected override string ClientModuleName => ModuleDisplayName;
+
         protected override void ConfigureModuleServices(ServiceConfigurationContext context)
         {
             context.Services.AddScoped<SettingHandler>();

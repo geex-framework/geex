@@ -12,6 +12,8 @@ import { DebuggerBlockerService } from "../debugger-blocker.service";
 import { Geex } from "../geex";
 import { GEEX_AFTER_LOGIN_NAVIGATE, GEEX_LOGIN_PATH } from "../http/tokens";
 import { GEEX_DEFAULT_MENUS, GEEX_MENU_CONTRIBUTIONS } from "../menu-contribution";
+import { GeexModuleActivation } from "../module-activation";
+import { GEEX_MODULE_CONTRIBUTIONS } from "../module-contribution";
 import { GEEX_I18N, GEEX_I18N_SERVICE } from "../delon/tokens";
 import { GEEX_LOCALIZATION_DATA_SETTING, GEEX_LOCALIZATION_LANGUAGE_SETTING } from "../i18n/tokens";
 import { GEEX_APP_MENU_SETTING, GEEX_APP_NAME_SETTING } from "../settings-setting-names";
@@ -41,6 +43,7 @@ export class GeexStartupService {
   private readonly options = inject(GEEX_STARTUP_OPTIONS);
   private readonly injector = inject(Injector);
   private readonly geex = inject(Geex);
+  private readonly activation = inject(GeexModuleActivation);
   private readonly oAuthService = inject(OAuthService);
   private readonly login = inject(GeexAuthLogin);
   private readonly aclService = inject(ACLService);
@@ -110,6 +113,7 @@ export class GeexStartupService {
     try {
       this.debuggerBlocker.init();
       this.oAuthService.configure(this.options.oauth.getConfig());
+      await this.activation.load();
       const tenantConfirmed = await this.confirmTenant();
       if (this.tenantRecovery) {
         await this.geex.ui.init();
@@ -262,7 +266,14 @@ export class GeexStartupService {
         }
       }
     }
-    this.menuService.add([...menus, ...contributedGroups]);
+    const modules = this.injector.get(GEEX_MODULE_CONTRIBUTIONS, []);
+    const visibleMenus = (items: Menu[]): Menu[] => items.flatMap(item => {
+      if (modules.some(module => module.isMenuVisible?.(item) === false)) return [];
+      if (!item.children?.length) return [item];
+      const children = visibleMenus(item.children);
+      return children.length || item.link || item.externalLink ? [{ ...item, children }] : [];
+    });
+    this.menuService.add(visibleMenus([...menus, ...contributedGroups]));
     this.menuService.resume();
     const i18n = this.resolveI18nAdapter();
     const translations = settings.find(x => x?.name == GEEX_LOCALIZATION_DATA_SETTING)?.value;
@@ -382,7 +393,9 @@ export class GeexStartupService {
     const code = url.searchParams.get("__tenant");
     if (code === null) return true;
 
-    const result = await this.geex.multiTenant?.switchTenant(code);
+    const tenants = this.geex.multiTenant;
+    // An explicit host link is still valid when only the host exists.
+    const result = code === "" && tenants && !tenants.enabled() ? "applied" : await tenants?.switchTenant(code);
     if (result === "superseded") return false;
     if (result !== "applied") return this.recoverTenant(url, result);
     url.searchParams.delete("__tenant");

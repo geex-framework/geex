@@ -21,6 +21,7 @@ function knownPaths(admin) {
     const roots = template === "shared" ? ["src/app/shared"] : [
       "src/app/modules/" + template,
       ...(template === "authentication" ? ["src/app/features/auth"] : []),
+      ...(template === "multi-tenant" ? ["src/app/features/tenant"] : []),
       ...Object.values(modules ?? {}).filter(x => x?.template === template && typeof x.path === "string").map(x => x.path),
     ];
     for (const root of roots) {
@@ -65,6 +66,7 @@ function incompatibleOperation(doc, types) {
 }
 
 function guidance(source) {
+  if (source.startsWith("multi-tenant/")) return "Import tenant management operations from @geexcode/geex-extensions-multi-tenant.";
   if (source.includes("org-")) return "Use the identity org-tree-select widget and review its selection options.";
   if (source.startsWith("authentication/")) return "Review login routes and remove the old lock/register-result page if unused.";
   if (source.includes("/resolvers/")) return "Review the startup and route guards in the current host.";

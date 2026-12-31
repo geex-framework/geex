@@ -53,6 +53,12 @@
     "cfb0577ca8b5f6bb4974943c70e1234e7b85791b245656d8699c39e2b4297604",
     "8677426dca713ab584262d2e2b57c74e29bcf0cfafb787e82dd91cc515d46040"
   ],
+  "multi-tenant/graphql/operations.gql": [
+    "0efbd765d4b8503f432424b1dab8c2f7b75c732d2c7a8aa030dd729e042ab29f"
+  ],
+  "multi-tenant/graphql/operations.gql.ts": [
+    "88372b4931215e0b9577737a56b68d172b45d92aa2f3942eb3d3160b3e1a8c23"
+  ],
   "shared/graphql/subscriptions.gql": [
     "6b8ce53abf87a7bc0e4d35c93c2c8c6e42feb6366acbd4d29363eaaeef5be05c"
   ],

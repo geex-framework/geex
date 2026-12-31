@@ -21,7 +21,7 @@ import { resetPasswordBySms, smsPasswordRecoveryAvailable } from "../graphql/ope
 })
 export class ForgotPasswordPage {
   readonly I18N = inject(GEEX_I18N);
-  readonly tenant = geex.multiTenant.current;
+  readonly tenants = geex.multiTenant;
   readonly mutation = new GeexMutation();
   private readonly route = inject(ActivatedRoute);
   private readonly router = inject(Router);

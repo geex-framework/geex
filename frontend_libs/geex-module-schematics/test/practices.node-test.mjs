@@ -5,7 +5,7 @@ import { createRequire } from "node:module";
 import vm from "node:vm";
 import { test } from "node:test";
 import devkit from "@angular-devkit/core";
-import { buildSchema, extendSchema, getOperationAST, Kind, parse, separateOperations, validate, valueFromASTUntyped } from "graphql";
+import { buildSchema, extendSchema, getOperationAST, Kind, parse, print, separateOperations, validate, valueFromASTUntyped } from "graphql";
 import ts from "typescript";
 
 const libs = path.resolve(import.meta.dirname, "../..");
@@ -589,22 +589,29 @@ test("user creation prevents duplicate requests, preserves failed input and uses
   checkUserCreation(path.join(templates, "identity/pages/user/edit.page.ts")));
 
 async function checkTransferSelection(file) {
+  let enabled = true;
   const angular = createRequire(path.join(libs, "geex-angular/package.json"));
   const { firstValueFrom, of } = angular("rxjs");
   const { UserListPage } = loadEditor(file, {
     ...editorFixture(), RoutedListComponent: class {}, MemberTransferModalComponent: {}, firstValueFrom,
+    geex: { multiTenant: { enabled: () => enabled } },
   });
   for (const [codes, allowed] of [[[null, "", undefined], true], [["blue", "blue"], true],
     [[undefined, "blue"], false], [["red", "blue"], false]]) {
     const members = codes.map(tenantCode => ({ tenantCode }));
     const events = [];
     const page = Object.assign(Object.create(UserListPage.prototype), {
-      I18N: { Identity: { user: { transferTenant: "wrong tenant" } } }, selectedData: () => members,
+      I18N: { Identity: { user: { transferTenant: "wrong tenant", transferSeparate: "separate" } } }, selectedData: () => members,
       msgSrv: { warning: message => events.push(message) },
       modal: { createStatic: (_, data) => { events.push(data.members); return of(false); } },
     });
     await page.transfer();
     assert.deepEqual(events, [allowed ? members : "wrong tenant"], file + " " + JSON.stringify(codes));
+    enabled = false;
+    events.length = 0;
+    await page.transfer();
+    assert.deepEqual(events, [allowed ? members : "separate"]);
+    enabled = true;
   }
 }
 
@@ -1693,7 +1700,15 @@ test("settings use the schema edit permission only for write actions", () => {
   const routes = read(path.join(root, "pages/settings-pages.routes.ts"));
   assert.match(routes, /guard: AppPermission\.settings_mutation_editSetting/);
   assert.match(routes, /canActivate: \[aclCanActivate\]/);
-  assert.deepEqual([...routes.matchAll(/path: "([^"]+)", \.\.\.editSettingRoute/g)].map(match => match[1]), ["edit/:name", "tenant/:tenantCode/edit/:name"]);
+  const guard = () => false;
+  const { settingsPagesRoutes } = loadEditor(path.join(root, "pages/settings-pages.routes.ts"), {
+    AppPermission: { settings_mutation_editSetting: "edit" }, multiTenantEnabledCanMatch: guard,
+  });
+  for (const route of settingsPagesRoutes) {
+    assert.equal(!!route.canMatch?.includes(guard), route.path.startsWith("tenant/"), route.path);
+    if (route.path.endsWith("edit/:name")) assert.equal(route.data.guard, "edit");
+  }
+  assert.equal(settingsPagesRoutes.filter(r => r.path.startsWith("tenant/")).length, 2);
   assert.ok(routes.includes('{ path: "edit", redirectTo: "", pathMatch: "full" }'));
 });
 
@@ -1717,7 +1732,33 @@ test("headless packages declare named, typed operations without duplicate owners
   for (const name of ["createBlobObject", "createPayment", "checkTenant", "currentUser", "activeSettings", "generateCaptcha"]) {
     assert.ok(owners.has(name), name);
   }
+  for (const name of ["tenants", "tenantImpact", "tenantPermissionOptions", "createTenant", "editTenant", "setTenantAvailability"]) {
+    assert.equal(owners.get(name), "geex-extensions-multi-tenant");
+  }
+  const availability = print(documents.find(d => d.name === "setTenantAvailability").document);
+  assert.match(availability, /\$isEnabled: Boolean!/);
+  assert.match(availability, /\$version: String!/);
+  assert.match(availability, /request: \{code: \$code, isEnabled: \$isEnabled, version: \$version\}/);
 });
+
+if (process.env.GEEX_SINGLE_TENANT_SCHEMA) {
+  test("a host without tenant types accepts the startup query and installed authentication, identity and settings documents", () => {
+    const schema = buildSchema(read(process.env.GEEX_SINGLE_TENANT_SCHEMA));
+    assert.equal(schema.getType("ITenantFilterInput"), undefined);
+    assert.equal(schema.getQueryType().getFields().tenants, undefined);
+    assert.equal(String(schema.getQueryType().getFields().enabledModules.type), "[String!]!");
+    const pageInfo = "fragment PageInfo on CollectionSegmentInfo { hasPreviousPage hasNextPage }";
+    for (const module of ["authentication", "identity", "settings", "multi-tenant"]) {
+      const root = path.join(templates, module);
+      for (const file of files(root).filter(file => file.endsWith(".gql"))) {
+        const source = read(path.join(root, file));
+        for (const [name, doc] of Object.entries(separateOperations(parse(source + "\n" + pageInfo)))) {
+          assert.deepEqual(validate(schema, doc).map(e => e.message), [], name);
+        }
+      }
+    }
+  });
+}
 
 function checkPasswordCaptcha(root, host, link = false) {
   const name = link ? "user-login-link" : "login";
@@ -1861,6 +1902,11 @@ if (process.env.GEEX_FRAMEWORK_SCHEMA) {
     }
     assert.ok(documents.length);
     for (const { pkg, name, document } of documents) check(pkg, name, document);
+    const { tenantPermissions } = loadEditor(path.join(libs, "geex-extensions-multi-tenant/src/tenant-management.ts"), {
+      gql: ([source]) => parse(source),
+    });
+    const permissions = schema.getType("AppPermission");
+    for (const permission of Object.values(tenantPermissions)) assert.ok(permissions.getValue(permission), permission);
 
     // The consuming application supplies this fragment through shared/graphql/fragments.gql.
     const pageInfo = "fragment PageInfo on CollectionSegmentInfo { hasPreviousPage hasNextPage }";
@@ -2637,7 +2683,7 @@ function checkAdminPages(root, platform = false) {
     const detail = { name: "key", value, valueFormat, scope, isSet: true, writeTarget, restoreRevision: null };
     const calls = [];
     const geex = {
-      authentication: { user: () => ({ id: "me" }) }, multiTenant: { current: () => tenant && { code: tenant } },
+      authentication: { user: () => ({ id: "me" }) }, multiTenant: { enabled: () => true, current: () => tenant && { code: tenant } },
       settings: { init: async () => {} },
     };
     const { SettingEditComponent } = loadEditor(file("settings/pages/setting-edit.page.ts"), {
@@ -2887,6 +2933,7 @@ function checkAdminPages(root, platform = false) {
     let host = true, menu = true, route;
     const { TenantListComponent } = loadEditor(file("multi-tenant/pages/tenant-list.page.ts", "tenant/pages/tenant-list.page.ts"), {
       ...fixture, RoutedListComponent: class {},
+      tenantPermissions: { edit: "multiTenant_mutation_editTenant" },
       geex: { multiTenant: { selection: () => ({ status: host ? "host" : "active" }) } },
       inject: () => ({ getPathByUrl: () => menu ? [{ link: "/settings" }] : [] }),
     });
@@ -3209,7 +3256,8 @@ function checkAdminPages(root, platform = false) {
   test(prefix + " guards direct list, create and edit routes with the operation permission", () => {
     const aclCanActivate = () => {}, canLeaveGeexEdit = () => {};
     const AppPermission = new Proxy({}, { get: (_, key) => key });
-    const bindings = { AppPermission, aclCanActivate, canLeaveGeexEdit };
+    const bindings = { AppPermission, aclCanActivate, canLeaveGeexEdit,
+      tenantPermissions: { query: "multiTenant_query_tenants" }, multiTenantEnabledCanMatch: () => true };
     const identity = file("identity/pages", "identity");
     const entries = [
       [path.join(identity, "org/org.routes.ts"), "orgRoutes", "identity_query_orgs"],
@@ -3226,6 +3274,7 @@ function checkAdminPages(root, platform = false) {
         if (!permission) continue;
         const entry = routes.find(r => r.path === route);
         assert.ok(entry?.canActivate?.includes(aclCanActivate), source + "/" + route);
+        if (permission === "multiTenant_query_tenants") assert.ok(entry.canMatch.includes(bindings.multiTenantEnabledCanMatch));
         if (route === "edit/:id" && key === "roleRoutes") {
           assert.equal(entry.data.guard, list);
           assert.equal(entry.canActivate.length, 2);
@@ -5786,6 +5835,52 @@ test("WeChat web and mini program sessions both start a fresh login with the iss
   assert.deepEqual(logins, [["/orders/7", { token: "web" }], ["/profile?tab=account", { token: "mini" }]]);
 });
 
+const GeexModuleActivation = Symbol("GeexModuleActivation");
+const activeTenantModule = { enabled: name => () => name === "multiTenant", load: async () => {} };
+
+test("a host without multi-tenancy ignores saved tenants and never sends a tenant operation", async () => {
+  const angular = createRequire(path.join(libs, "geex-angular/package.json"));
+  const { signal } = angular("@angular/core");
+  const { guardedSignal } = loadEditor(path.join(libs, "geex-angular/src/guarded-signal.ts"), {});
+  const CookieService = Symbol("CookieService");
+  const { createMultiTenantModule } = loadEditor(path.join(libs, "geex-extensions-multi-tenant/src/multi-tenant.module.ts"), {
+    CookieService, GeexModuleActivation, guardedSignal, signal, gql: ([source]) => parse(source),
+  });
+  const module = createMultiTenantModule({ get(token) {
+    if (token === GeexModuleActivation) return { enabled: () => () => false, load: async () => {} };
+    if (token === CookieService) return { get: () => assert.fail("unexpected cookie read"), put: () => assert.fail("unexpected cookie write") };
+    assert.fail("unexpected Apollo request");
+  } });
+  await module.init();
+  await module.init(true);
+  assert.equal(module.enabled(), false);
+  assert.equal(module.ready(), true);
+  assert.equal(module.current(), null);
+  assert.equal(module.selection().status, "host");
+  assert.equal(module.selection().code, "");
+  assert.equal(await module.switchTenant("old"), "unavailable");
+  assert.equal(await module.loadTenantData("old"), null);
+});
+
+test("multi-tenant menu and route predicates follow the same module signal", () => {
+  let enabled = false;
+  const { multiTenantEnabledCanMatch, isTenantMenuVisible } = loadEditor(
+    path.join(libs, "geex-extensions-multi-tenant/src/multi-tenant.navigation.ts"),
+    { geex: { multiTenant: { enabled: () => enabled } }, moduleEnabledGuard: predicate => predicate,
+      tenantPermissions: { query: "multiTenant_query_tenants" } },
+  );
+  for (enabled of [false, true]) {
+    assert.equal(multiTenantEnabledCanMatch(), enabled);
+    for (const item of [{ link: "/tenant" }, { link: "/multi-tenant?page=2" }, { link: "/settings/tenant/shop/edit/name" },
+      { i18n: "Common.menu.tenant" }, { acl: "multiTenant_query_tenants" }]) {
+      assert.equal(isTenantMenuVisible(item), enabled);
+    }
+    for (const link of ["/settings", "/tenant-invoices", "/identity", "/settings/edit/tenant"]) {
+      assert.equal(isTenantMenuVisible({ link }), true);
+    }
+  }
+});
+
 test("tenant selection reports failed checks locally while direct lookups keep their normal error channel", async () => {
   const angular = createRequire(path.join(libs, "geex-angular/package.json"));
   const { signal } = angular("@angular/core");
@@ -5793,7 +5888,7 @@ test("tenant selection reports failed checks locally while direct lookups keep t
   const { guardedSignal } = loadEditor(path.join(libs, "geex-angular/src/guarded-signal.ts"), {});
   const CookieService = Symbol("CookieService"), Apollo = Symbol("Apollo"), SilentApollo = Symbol("SilentApollo");
   const { createMultiTenantModule } = loadEditor(path.join(libs, "geex-extensions-multi-tenant/src/multi-tenant.module.ts"), {
-    CookieService, Apollo, SilentApollo, guardedSignal, signal, firstValueFrom, gql: ([source]) => parse(source),
+    CookieService, GeexModuleActivation, Apollo, SilentApollo, guardedSignal, signal, firstValueFrom, gql: ([source]) => parse(source),
   });
   const checks = [];
   const client = name => ({ mutate({ variables: { code } }) {
@@ -5801,6 +5896,7 @@ test("tenant selection reports failed checks locally while direct lookups keep t
     return throwError(() => new Error("offline"));
   } });
   const tenants = createMultiTenantModule(new Map([
+    [GeexModuleActivation, activeTenantModule],
     [CookieService, { get: () => "old" }], [Apollo, client("normal")], [SilentApollo, client("silent")],
   ]));
   await tenants.init();
@@ -5817,7 +5913,7 @@ test("tenant switching preserves the old choice on unavailable or invalid result
   const { guardedSignal } = loadEditor(path.join(libs, "geex-angular/src/guarded-signal.ts"), {});
   const CookieService = Symbol("CookieService");
   const { createMultiTenantModule } = loadEditor(path.join(libs, "geex-extensions-multi-tenant/src/multi-tenant.module.ts"), {
-    CookieService, guardedSignal, signal, firstValueFrom, gql: ([source]) => parse(source),
+    CookieService, GeexModuleActivation, guardedSignal, signal, firstValueFrom, gql: ([source]) => parse(source),
   }, [], { location: { hostname: "admin.example.org" } });
   const writes = [], delay = Promise.withResolvers();
   let cookie = "old", online = false;
@@ -5830,7 +5926,7 @@ test("tenant switching preserves the old choice on unavailable or invalid result
     if (!online) return of({ error: Error("offline") });
     return of(code === "bad" ? { data: { checkTenant: null } } : success(code));
   } };
-  const module = createMultiTenantModule({ get: token => token === CookieService ? cookies : apollo });
+  const module = createMultiTenantModule({ get: token => token === GeexModuleActivation ? activeTenantModule : token === CookieService ? cookies : apollo });
   await module.init();
   assert.equal(module.selection().status, "unavailable");
   assert.equal(module.ready(), false);
@@ -5867,7 +5963,7 @@ test("Anonymous tenant startup requests only the public tenant fields and checks
   const { guardedSignal } = loadEditor(path.join(libs, "geex-angular/src/guarded-signal.ts"), {});
   const CookieService = Symbol("CookieService");
   const { createMultiTenantModule } = loadEditor(path.join(libs, "geex-extensions-multi-tenant/src/multi-tenant.module.ts"), {
-    CookieService, guardedSignal, signal, firstValueFrom, gql: ([source]) => parse(source),
+    CookieService, GeexModuleActivation, guardedSignal, signal, firstValueFrom, gql: ([source]) => parse(source),
   });
   const tenant = { code: "demo", name: "Example", isEnabled: true };
   const requests = [];
@@ -5875,7 +5971,7 @@ test("Anonymous tenant startup requests only the public tenant fields and checks
     requests.push(request);
     return of({ data: { checkTenant: tenant } });
   } };
-  const module = createMultiTenantModule({ get: token => token === CookieService ? { get: () => tenant.code } : apollo });
+  const module = createMultiTenantModule({ get: token => token === GeexModuleActivation ? activeTenantModule : token === CookieService ? { get: () => tenant.code } : apollo });
   await module.init();
   assert.equal(module.current(), tenant);
   assert.equal(requests.length, 1);

@@ -96,6 +96,22 @@ public sealed class DefaultAccessTests(TestApplicationFactory factory) : TestsBa
     }
 
     [Fact]
+    public async Task AnonymousLoginOnlyDiscoversEnabledClientModulesForThisHost()
+    {
+        using var client = AnonymousClient;
+        var (result, _) = await client.PostGqlRequest("{ enabledModules }");
+        result["errors"].ShouldBeNull();
+        var modules = result["data"]!["enabledModules"]!.AsArray().Select(x => x!.GetValue<string>()).ToArray();
+        modules.ShouldContain("multiTenant");
+        modules.ShouldContain("approvalFlows");
+        modules.ShouldContain("authentication");
+        modules.ShouldNotContain("backups"); // present in DependsOn, disabled in appsettings.Test.json
+        modules.ShouldNotContain("logging");
+        modules.ShouldNotContain("test");
+        modules.ShouldBe(modules.Distinct().Order(StringComparer.Ordinal));
+    }
+
+    [Fact]
     public async Task AnonymousClientCanStartRecoveryAndDiscoverTheIdentityProvider()
     {
         using var client = AnonymousClient;
@@ -132,7 +148,7 @@ public sealed class DefaultAccessTests(TestApplicationFactory factory) : TestsBa
             "Mutation.authenticate", "Mutation.checkTenant", "Mutation.federateAuthenticate",
             "Mutation.generateCaptcha", "Mutation.register", "Mutation.registerAndLinkLogin",
             "Mutation.resetPasswordBySms", "Mutation.resolveLogin", "Query.passwordLoginCaptchaRequired",
-            "Query.smsPasswordRecoveryAvailable"
+            "Query.smsPasswordRecoveryAvailable", "Query.enabledModules"
         }.Order());
     }
 }

@@ -9,7 +9,7 @@ import { TenantSwitcherComponent } from "@/modules/multi-tenant/components/tenan
   standalone: true,
   imports: [SharedModule],
   template: `
-    @if (module?.selection(); as state) {
+    @if (module?.enabled() && module?.selection(); as state) {
       <div class="tenant-info">
         <div class="tenant-display">
           <span class="tenant-label">{{ I18N.Authentication.tenant.label }}</span>

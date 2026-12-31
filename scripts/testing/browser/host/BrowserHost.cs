@@ -3,24 +3,47 @@ using System.Security.Cryptography;
 using System.Security.Cryptography.X509Certificates;
 using System.Text.Json;
 using Geex;
+using Geex.Common;
+using Geex.Extensions.ApprovalFlows;
+using Geex.Extensions.Authentication.Wechat;
+using Geex.Extensions.Authentication.Wechat.Core;
+using Geex.Extensions.Backups;
+using Geex.Extensions.Captcha;
 using Geex.Extensions.Identity.Core.Entities;
 using Geex.Extensions.Identity.Requests;
 using Geex.Extensions.Messaging;
 using Geex.Extensions.Messaging.Core.Entities;
 using Geex.Extensions.Messaging.Core.Sms;
+using Geex.Extensions.Mocking;
 using Geex.Extensions.MultiTenant.Core.Aggregates.Tenants;
 using Geex.Extensions.Requests.MultiTenant;
 using Geex.MultiTenant;
+using Geex.Tests.FeatureTests;
 using HotChocolate.Execution;
 using HotChocolate.Types;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
 using OpenIddict.Abstractions;
 using StackExchange.Redis;
+using Volo.Abp.Modularity;
+
+// Payments depends on MultiTenant. The same browser bundle must also work with neither installed.
+[DependsOn(typeof(GeexCommonModule), typeof(ApprovalFlowModule), typeof(BackupsModule),
+    typeof(MockingModule), typeof(CaptchaModule), typeof(AuthenticationWechatModule))]
+public sealed class SingleTenantModule : GeexEntryModule<SingleTenantModule>
+{
+    public override void ConfigureServices(ServiceConfigurationContext context)
+    {
+        context.Services.RemoveAll<IWechatApiClient>();
+        context.Services.AddSingleton<IWechatApiClient, FakeWechatApiClient>();
+        base.ConfigureServices(context);
+    }
+}
 
 internal static class BrowserHost
 {
@@ -32,7 +55,8 @@ internal static class BrowserHost
         var origin = $"https://127.0.0.1:{port}";
         var mongo = ushort.Parse(args[1]);
         var redis = ushort.Parse(args[2]);
-        var peer = args.Length == 6;
+        var singleTenant = args.Length == 6 && args[5] == "--single-tenant";
+        var peer = args.Length == 6 && !singleTenant;
         const string prefix = "geex_browser_";
         var run = peer ? args[5] : prefix + Guid.NewGuid().ToString("N");
         var output = Path.GetFullPath(args[3]);
@@ -71,7 +95,7 @@ internal static class BrowserHost
         Environment.SetEnvironmentVariable("BackupsModuleOptions__AutomaticEnabled", "false");
         Environment.SetEnvironmentVariable("BackupsModuleOptions__WorkingDirectory", Path.Combine(output, run, "backup"));
         Environment.SetEnvironmentVariable("BackgroundJobModuleOptions__Disabled", "true");
-        Environment.SetEnvironmentVariable("MessagingModuleOptions__UseVirtualSms", "true");
+        Environment.SetEnvironmentVariable("MessagingModuleOptions__UseVirtualSms", singleTenant ? "false" : "true");
 
         using var key = RSA.Create(2048);
         var request = new CertificateRequest("CN=localhost", key, HashAlgorithmName.SHA256, RSASignaturePadding.Pkcs1);
@@ -82,7 +106,8 @@ internal static class BrowserHost
         // Schannel cannot use the ephemeral RSA handle returned by CreateSelfSigned.
         using var certificate = X509CertificateLoader.LoadPkcs12(generated.Export(X509ContentType.Pkcs12), null);
 
-        using var host = Geex.Tests.Program.CreateHostBuilder()
+        var builder = singleTenant ? Geex.Tests.Program.CreateModuleHost<SingleTenantModule>() : Geex.Tests.Program.CreateHostBuilder();
+        using var host = builder
             .UseContentRoot(AppContext.BaseDirectory)
             .ConfigureWebHost(web => web
                 .UseKestrel(options => options.Listen(IPAddress.Loopback, port, socket => socket.UseHttps(certificate)))
@@ -93,16 +118,22 @@ internal static class BrowserHost
         try
         {
             using var scope = host.Services.CreateScope();
+            var schema = (await scope.ServiceProvider.GetRequiredService<IRequestExecutorResolver>().GetRequestExecutorAsync()).Schema;
+            Directory.CreateDirectory(Path.Combine(output, run));
+            await File.WriteAllTextAsync(Path.Combine(output, run, "schema.graphql"), schema.ToString());
             var clients = scope.ServiceProvider.GetRequiredService<IOpenIddictApplicationManager>();
-            var login = new Uri(origin + "/authentication/login");
             var descriptor = new OpenIddictApplicationDescriptor { ClientId = "geex_browser" };
             var existing = await clients.FindByClientIdAsync(descriptor.ClientId);
             if (existing != null) await clients.PopulateAsync(descriptor, existing);
-            descriptor.RedirectUris.Add(login);
-            descriptor.PostLogoutRedirectUris.Add(login);
+            foreach (var path in new[] { "/authentication/login", "/auth/login" })
+            {
+                var login = new Uri(origin + path);
+                descriptor.RedirectUris.Add(login);
+                descriptor.PostLogoutRedirectUris.Add(login);
+            }
             if (existing == null) await clients.CreateAsync(descriptor);
             else await clients.UpdateAsync(existing, descriptor);
-            if (!peer) await Seed(host.Services, password.ToMd5());
+            if (!peer) await Seed(host.Services, password.ToMd5(), singleTenant);
             var accounts = MongoDB.Entities.DB.Collection<User>().CollectionNamespace.CollectionName;
             Console.WriteLine($"READY {run} {accounts}");
             // The parent test can read this fixture's virtual inbox without exposing a web endpoint.
@@ -118,8 +149,18 @@ internal static class BrowserHost
         }
     }
 
-    private static async Task Seed(IServiceProvider services, string password)
+    private static async Task Seed(IServiceProvider services, string password, bool singleTenant)
     {
+        if (singleTenant)
+        {
+            FakeWechatApiClient.WebCodes["scan-host-link"] = new()
+            {
+                OpenId = "host-reader", AccessToken = "test-host-link", ErrCode = "0"
+            };
+            await Management.SeedHostRole(services, password);
+            await Inbox(null, "reader", "仓库盘点通知");
+            return;
+        }
         using (var scope = services.CreateScope())
         {
             var work = scope.ServiceProvider.GetRequiredService<IUnitOfWork>();
@@ -180,7 +221,7 @@ internal static class BrowserHost
         async Task Mailbox(string? tenant, CreateUserRequest account, string[] titles)
         {
             using var scope = services.CreateScope();
-            using var current = scope.ServiceProvider.GetRequiredService<ICurrentTenant>().Change(tenant);
+            using var current = singleTenant ? null : scope.ServiceProvider.GetRequiredService<ICurrentTenant>().Change(tenant);
             var work = scope.ServiceProvider.GetRequiredService<IUnitOfWork>();
             var user = work.Create(account);
             foreach (var title in titles)
@@ -208,8 +249,12 @@ internal static class BrowserHost
                 }
                 var file = context.Request.Path.Value switch
                 {
-                    "/" or "/authentication/login" or "/authentication/forgot-password" or "/authentication/user-login-link" or "/identity/me" or "/identity/user" or "/identity/org" or "/multi-tenant" or "/payments" or "/backups" or "/messaging/unread" or "/messaging/admin" => "index.html",
+                    "/" or "/auth/login" or "/authentication/login" or "/authentication/forgot-password" or "/authentication/user-login-link" or "/identity/me" or "/identity/user" or "/identity/org" or "/multi-tenant" or "/payments" or "/backups" or "/messaging/unread" or "/messaging/admin" => "index.html",
                     _ when context.Request.Path.StartsWithSegments("/identity/user/edit") => "index.html",
+                    _ when context.Request.Path.StartsWithSegments("/identity/role") => "index.html",
+                    "/authentication/register" => "index.html",
+                    _ when context.Request.Path.StartsWithSegments("/exception") => "index.html",
+                    _ when context.Request.Path.StartsWithSegments("/settings") => "index.html",
                     _ when context.Request.Path.StartsWithSegments("/approval-flows") => "index.html",
                     "/app.js" => "app.js",
                     "/app.css" => "app.css",

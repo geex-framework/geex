@@ -89,6 +89,10 @@ If `geex check` reports a missing extension dependency, run `pnpm exec geex sync
 
 ## 内置模块升级
 
+- 先升级后端并检查匿名查询 [enabledModules](../geex-angular/README.md#module-discovery). 同步升级 Angular 核心库/多租户和身份扩展. 登录和身份模块仍需注册 `provideGeexMultiTenant()`. 宿主应将登录/注册/找回密码/关联账号/设置/授权树/顶栏中的租户显示条件统一为 `geex.multiTenant.enabled()`. 对照 [租户列表](files/extensions/multi-tenant/pages/multi-tenant-list.routes.ts)和[租户设置](files/extensions/settings/pages/settings-pages.routes.ts)补齐 `canMatch`. 保留原有权限守卫.
+- 从 `@geexcode/geex-extensions-multi-tenant` 导入 `tenants` / `tenantImpact` / `tenantPermissionOptions` / `createTenant` / `editTenant` / `setTenantAvailability` 和 `tenantPermissions`. 这些接口由扩展包维护, 可在缺少租户类型的宿主上生成其余客户端. 移走自定义操作并核对导入后, 运行 `pnpm exec geex check --write --remove-obsolete`. 命令仅自动移除内容匹配且已无引用的旧模板文件. 定制过的 `multi-tenant/graphql/operations.gql` 和相应生成文件需手工核对.
+- 当用户保存整组角色或用户直接授权时, 服务端应以提交的完整集合替换原授权. 在未装配多租户期间, 授权界面不展示历史租户权限. 此时保存其他授权也会清除未提交的租户权限. 重新装配模块后, 管理员需重新授予已清除的权限.
+
 - 升级 `identity` 和 `messaging` 时, 将宿主的 Angular 库更新到含 `Geex.editDraft.noChanges` 的配套版本. 对照[差量保存示例](../geex-angular/README.md#saving-and-confirming-changes-in-1100)合并已安装的角色/用户/组织/消息编辑代码. 角色按名称与权限差量判断, 用户先排除无权分配的组织和角色, 组织比较名称, 消息先去除正文首尾空白. 若无可提交的更改, 则页面或弹窗应提示并保留当前输入. `sync` 默认保留宿主已有文件.
 - `identity` 的编辑请求携带详情的 `revision`. 角色列表把同次查询的 `defaultRoleRevision` 与行版本一起提交给 `setRoleDefault`. 确认转移成员时, 把预览行的 `userId`/`revision` 映射成 `members` 中的 `id`/`revision`. 重读失败时保留原稿和刷新入口.
 - `moveOrg` 提交源组织的 `id` 和 `revision`. 把父组织的 `id` 和 `code` 放在 `newParent` 中, 移到根级时显式传 `null`. 已安装模块更新宿主后重新生成客户端类型.

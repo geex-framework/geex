@@ -4,8 +4,7 @@ import { geex } from "@geexcode/geex-angular";
 export type GeexPermissionFilterFn = (permissions: string[]) => string[];
 
 export const defaultGeexPermissionFilter: GeexPermissionFilterFn = permissions => {
-  const multiTenant = geex.multiTenant.current?.();
-  if (multiTenant?.code != undefined) {
+  if (!geex.multiTenant?.enabled() || geex.multiTenant.current()?.code != undefined) {
     return permissions.filter(x => !x.toString().startsWith("multiTenant_"));
   }
   return permissions;

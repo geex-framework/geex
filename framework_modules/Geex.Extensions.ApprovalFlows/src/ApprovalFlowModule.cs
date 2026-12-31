@@ -17,6 +17,8 @@ namespace Geex.Extensions.ApprovalFlows;
 )]
 public class ApprovalFlowModule : GeexModule<ApprovalFlowModule, ApprovalFlowModuleOptions>
 {
+    protected override string ClientModuleName => "approvalFlows";
+
     protected override void ConfigureModuleServices(ServiceConfigurationContext context)
     {
         context.Services.AddScoped<IUserHandoverCheck, ApprovalFlowHandoverCheck>();

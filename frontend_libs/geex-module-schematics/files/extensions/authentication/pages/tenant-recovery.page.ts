@@ -8,7 +8,13 @@ import { TenantSwitcherComponent } from "@/modules/multi-tenant/components/tenan
   standalone: true,
   imports: [GeexExceptionPageComponent, NzButtonModule],
   template: `
-    @if (recovery; as failed) {
+    @if (tenants && !tenants.enabled()) {
+      @let labels = I18N.Geex.exception;
+      <geex-exception-page illustration="404" [heading]="labels.notFound" [description]="labels.notFoundHint">
+        <a nz-button nzType="primary" href="/">{{ labels.home }}</a>
+        <button type="button" nz-button (click)="recovery?.retry()">{{ labels.retry }}</button>
+      </geex-exception-page>
+    } @else if (recovery; as failed) {
       @let labels = I18N.Authentication.tenant.recovery;
       @let reason = labels[failed.issue];
       @let current = tenants?.selection();

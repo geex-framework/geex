@@ -24,6 +24,7 @@ export default {
     transferHelp: "{count} users selected. Only the source membership changes. Other memberships and assignments are retained.",
     transferLimit: "Select 1-200 users at a time.",
     transferTenant: "Select users from the same tenant.",
+    transferSeparate: "These users cannot be transferred together. Transfer them separately.",
     noSource: "These users do not share an organization. Change your selection.",
     previewTransfer: "Preview transfer",
     confirmTransfer: "Confirm transfer",

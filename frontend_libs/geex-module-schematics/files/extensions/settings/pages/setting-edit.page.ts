@@ -36,6 +36,7 @@ export class SettingEditComponent extends RoutedEditComponent<
   SettingEditFormSchema
 > {
   protected override readonly changeTypes = ["Setting"];
+  readonly multiTenant = geex.multiTenant;
 
   settingLabel(name: SettingDefinition, tenantCode?: string): string {
     const label = this.I18N.Settings.settingDefinition.get(name) || name;
@@ -306,6 +307,7 @@ export class SettingEditComponent extends RoutedEditComponent<
   };
 
   async restoreInheritance(): Promise<void> {
+    if (!this.multiTenant.enabled()) return;
     const params = this.params();
     const tenantCode = params.tenantCode ?? geex.multiTenant.current()?.code;
     if (this.refreshRequired() || !tenantCode || !this.entity?.restoreRevision || this.dirty || this.saving || this.busy()) return;

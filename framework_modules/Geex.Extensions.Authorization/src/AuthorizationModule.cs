@@ -11,6 +11,8 @@ namespace Geex.Extensions.Authorization
     )]
     public class AuthorizationModule : GeexModule<AuthorizationModule>
     {
+        protected override string ClientModuleName => ModuleDisplayName;
+
         public override void ConfigureServices(ServiceConfigurationContext context)
         {
             var services = context.Services;

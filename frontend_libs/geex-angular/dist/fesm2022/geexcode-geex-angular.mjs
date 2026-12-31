@@ -1,5 +1,5 @@
 import * as i0 from '@angular/core';
-import { signal, InjectionToken, runInInjectionContext, makeEnvironmentProviders, Injector, inject, Injectable, ApplicationInitStatus, ErrorHandler, Component, DestroyRef, provideAppInitializer, provideEnvironmentInitializer, importProvidersFrom, ChangeDetectorRef, effect, computed, untracked, input, contentChild, Directive, output, ViewEncapsulation, viewChild, ElementRef, afterRenderEffect, afterNextRender, isDevMode, NgZone, ChangeDetectionStrategy, isSignal } from '@angular/core';
+import { signal, InjectionToken, runInInjectionContext, makeEnvironmentProviders, Injector, inject, Injectable, ApplicationInitStatus, ErrorHandler, Component, DestroyRef, computed, provideAppInitializer, provideEnvironmentInitializer, importProvidersFrom, ChangeDetectorRef, effect, untracked, input, contentChild, Directive, output, ViewEncapsulation, viewChild, ElementRef, afterRenderEffect, afterNextRender, isDevMode, NgZone, ChangeDetectionStrategy, isSignal } from '@angular/core';
 import { fromEvent, BehaviorSubject, Subject, Observable, throwError, of, filter, take, firstValueFrom, interval, map as map$1, takeUntil, timer, from, isObservable, lastValueFrom, switchMap } from 'rxjs';
 import { debounceTime, map, exhaustMap, mergeMap, catchError, finalize, filter as filter$1 } from 'rxjs/operators';
 import { toSignal, takeUntilDestroyed } from '@angular/core/rxjs-interop';
@@ -7,7 +7,7 @@ import { HttpContextToken, HttpContext, HttpErrorResponse, HttpResponseBase, Htt
 import { InMemoryCache, ApolloLink, CombinedGraphQLErrors, ServerError } from '@apollo/client';
 import { ErrorLink } from '@apollo/client/link/error';
 import { GraphQLWsLink } from '@apollo/client/link/subscriptions';
-import { Apollo, APOLLO_OPTIONS, APOLLO_NAMED_OPTIONS } from 'apollo-angular';
+import { Apollo, APOLLO_OPTIONS, APOLLO_NAMED_OPTIONS, gql } from 'apollo-angular';
 import { HttpLink } from 'apollo-angular/http';
 import extractFiles from 'extract-files/extractFiles.mjs';
 import isExtractableFile from 'extract-files/isExtractableFile.mjs';
@@ -30,7 +30,7 @@ import { TranslateService, TranslateModule, TranslateLoader } from '@ngx-transla
 import { enUS as enUS$1, zhCN as zhCN$1 } from 'date-fns/locale';
 import kiwiIntl from 'kiwi-intl';
 import { en_US as en_US$1, zh_CN as zh_CN$1, NzI18nService } from 'ng-zorro-antd/i18n';
-import gql from 'graphql-tag';
+import gql$1 from 'graphql-tag';
 import SparkMD5 from 'spark-md5';
 import { FormBuilder, FormControl, AbstractControl } from '@angular/forms';
 import { ReuseTabService, ReuseTabStrategy, REUSE_TAB_CACHED_MANAGER, ReuseTabMatchMode, ReuseTabComponent, provideReuseTabConfig } from '@delon/abc/reuse-tab';
@@ -1834,6 +1834,47 @@ function provideGeexMenus(menus) {
     return [{ provide: GEEX_DEFAULT_MENUS, useValue: menus }];
 }
 
+const enabledModules = gql `query enabledModules { enabledModules }`;
+/** Returning false for a pathless child can leave its parent layout active with an empty outlet. */
+function moduleEnabledGuard(enabled) {
+    return () => enabled() || inject(Router).parseUrl("/exception/404");
+}
+/** One discovery request per application, shared by bootstrap and extension initializers. */
+class GeexModuleActivation {
+    injector;
+    active = signal(undefined, ...(ngDevMode ? [{ debugName: "active" }] : []));
+    request;
+    constructor(injector) {
+        this.injector = injector;
+    }
+    enabled(name) {
+        return computed(() => this.active()?.has(name) ?? false);
+    }
+    load() {
+        return this.request ??= this.discover().catch(error => {
+            this.request = undefined;
+            throw error;
+        });
+    }
+    async discover() {
+        const client = this.injector.get(SilentApollo, null) ?? this.injector.get(Apollo);
+        const result = await firstValueFrom(client.query({
+            query: enabledModules, fetchPolicy: "no-cache", errorPolicy: "none",
+        }));
+        const names = result.data?.enabledModules;
+        if (result.error || !Array.isArray(names) || names.some(name => typeof name !== "string")) {
+            throw result.error ?? new Error("Invalid enabledModules response");
+        }
+        this.active.set(new Set(names));
+    }
+    static ɵfac = i0.ɵɵngDeclareFactory({ minVersion: "12.0.0", version: "20.3.0", ngImport: i0, type: GeexModuleActivation, deps: [{ token: i0.Injector }], target: i0.ɵɵFactoryTarget.Injectable });
+    static ɵprov = i0.ɵɵngDeclareInjectable({ minVersion: "12.0.0", version: "20.3.0", ngImport: i0, type: GeexModuleActivation, providedIn: "root" });
+}
+i0.ɵɵngDeclareClassMetadata({ minVersion: "12.0.0", version: "20.3.0", ngImport: i0, type: GeexModuleActivation, decorators: [{
+            type: Injectable,
+            args: [{ providedIn: "root" }]
+        }], ctorParameters: () => [{ type: i0.Injector }] });
+
 /** Per-language ngx-translate dictionaries keyed by locale code (e.g. `zh-cn`). */
 const GEEX_I18N_PACKS = new InjectionToken("GEEX_I18N_PACKS");
 /** Well-known setting names for post-login localization (aligned with SettingDefinition). */
@@ -1869,6 +1910,7 @@ class GeexStartupService {
     options = inject(GEEX_STARTUP_OPTIONS);
     injector = inject(Injector);
     geex = inject(Geex);
+    activation = inject(GeexModuleActivation);
     oAuthService = inject(OAuthService);
     login = inject(GeexAuthLogin);
     aclService = inject(ACLService);
@@ -1935,6 +1977,7 @@ class GeexStartupService {
         try {
             this.debuggerBlocker.init();
             this.oAuthService.configure(this.options.oauth.getConfig());
+            await this.activation.load();
             const tenantConfirmed = await this.confirmTenant();
             if (this.tenantRecovery) {
                 await this.geex.ui.init();
@@ -2085,7 +2128,16 @@ class GeexStartupService {
                 }
             }
         }
-        this.menuService.add([...menus, ...contributedGroups]);
+        const modules = this.injector.get(GEEX_MODULE_CONTRIBUTIONS, []);
+        const visibleMenus = (items) => items.flatMap(item => {
+            if (modules.some(module => module.isMenuVisible?.(item) === false))
+                return [];
+            if (!item.children?.length)
+                return [item];
+            const children = visibleMenus(item.children);
+            return children.length || item.link || item.externalLink ? [{ ...item, children }] : [];
+        });
+        this.menuService.add(visibleMenus([...menus, ...contributedGroups]));
         this.menuService.resume();
         const i18n = this.resolveI18nAdapter();
         const translations = settings.find(x => x?.name == GEEX_LOCALIZATION_DATA_SETTING)?.value;
@@ -2189,7 +2241,9 @@ class GeexStartupService {
         const code = url.searchParams.get("__tenant");
         if (code === null)
             return true;
-        const result = await this.geex.multiTenant?.switchTenant(code);
+        const tenants = this.geex.multiTenant;
+        // An explicit host link is still valid when only the host exists.
+        const result = code === "" && tenants && !tenants.enabled() ? "applied" : await tenants?.switchTenant(code);
         if (result === "superseded")
             return false;
         if (result !== "applied")
@@ -2443,7 +2497,7 @@ const GEEX_PROFILE_PATH = new InjectionToken("GEEX_PROFILE_PATH", {
 /** Header profile menu label override. */
 const GEEX_PROFILE_LABEL = new InjectionToken("GEEX_PROFILE_LABEL");
 
-const cancelAuthenticationMutation = gql `
+const cancelAuthenticationMutation = gql$1 `
   mutation cancelAuthenticate {
     cancelAuthentication
   }
@@ -6481,5 +6535,5 @@ function bindGeexGlobal() {
  * Generated bundle index. Do not edit.
  */
 
-export { BusinessComponentBase, DebuggerBlockerService, DetailPageLayoutComponent, EditLoadErrorComponent, EditPageLayoutComponent, ExtensionModule, GEEX_AFTER_LOGIN_NAVIGATE, GEEX_API_BASE_URL, GEEX_APOLLO_CACHE, GEEX_APOLLO_TYPE_POLICY_CONTRIBUTIONS, GEEX_APP_MENU_SETTING, GEEX_APP_NAME_SETTING, GEEX_APP_PERMISSION, GEEX_BLOCK_DEBUGGER, GEEX_CANCEL_AUTHENTICATION_DOCUMENT, GEEX_DEFAULT_HTTP_STATUS_MESSAGES, GEEX_DEFAULT_MENUS, GEEX_EXCEPTION_403_PROFILE_LABEL, GEEX_EXCEPTION_403_PROFILE_PATH, GEEX_EXCEPTION_500_PATH, GEEX_EXCEPTION_LOGIN_PATH, GEEX_HTTP_STATUS_MESSAGES, GEEX_I18N, GEEX_I18N_PACKS, GEEX_I18N_SERVICE, GEEX_LOCALIZATION_DATA_SETTING, GEEX_LOCALIZATION_LANGUAGE_SETTING, GEEX_LOGIN_PATH, GEEX_MENU_CONTRIBUTIONS, GEEX_MOBILE_PATH_SUFFIX, GEEX_MODULE_CONTRIBUTIONS, GEEX_PROFILE_LABEL, GEEX_PROFILE_PATH, GEEX_SESSION_TERMINATED_COPY, GEEX_STARTUP_OPTIONS, GEEX_SUPER_ADMIN_USER_ID, GEEX_TAB_DEFAULTS, Geex, GeexAuthLogin, GeexAuthLogout, GeexDataChanges, GeexEditConflict, GeexExceptionPageComponent, GeexFieldTextDirective, GeexFilterBarComponent, GeexHttpInterceptor, GeexI18nService, GeexListSelection, GeexMutation, GeexOAuthStorage, GeexPageHeaderComponent, GeexReuseTabService, GeexReuseTabStrategy, GeexRouter, GeexStartupService, GeexSubscriptionConnection, GeexTabMenuDirective, GeexTabPolicy, GeexTabService, GeexTabsDirective, GeexTranslateLoader, I18N, ListPageLayoutComponent, ListPageParams, ModalComponentBase, RoutedComponent, RoutedEditComponent, RoutedListComponent, SILENT_REQUEST, SilentApollo, TreeTableComponentBase, applyEnvironmentOverrides, assert, assertIsArray, assertIsDefined, assertIsNotArray, bindGeexGlobal, canLeaveGeexEdit, canLeaveGeexForms, cancelAuthenticationMutation, changedFields, computedAsync, configGeex, confirmDiscard, createGeexGraphqlErrorLink, createGeexHttpApolloOptions, createGeexInMemoryCache, createGeexSilentContextLink, createGeexUploadHttpLink, createGeexUriLink, createGeexWsApolloOptions, createUiModule, deepProxy, deepSignal, extract, geex, geexApolloDefaultOptions, geexDefaultTypePolicies, geexExceptionRoutes, geexTabKey, geexTabPath, guardedSignal, injectGeexCanLeave, injectGeexListRefresh, isGeexConflict, isGeexSilentOperation, isRecord, isRouteActive, loadEnvironmentOverrides, loadXlsx, mergeGeexI18nPacks, passwordDigest, provideGeexApollo, provideGeexApolloTypePolicies, provideGeexCommon, provideGeexDelonBase, provideGeexExtensions, provideGeexHttp, provideGeexI18n, provideGeexMenus, provideGeexModuleContribution, provideGeexStartup, registerModalForm, requireListPage, exports$1 as rison };
+export { BusinessComponentBase, DebuggerBlockerService, DetailPageLayoutComponent, EditLoadErrorComponent, EditPageLayoutComponent, ExtensionModule, GEEX_AFTER_LOGIN_NAVIGATE, GEEX_API_BASE_URL, GEEX_APOLLO_CACHE, GEEX_APOLLO_TYPE_POLICY_CONTRIBUTIONS, GEEX_APP_MENU_SETTING, GEEX_APP_NAME_SETTING, GEEX_APP_PERMISSION, GEEX_BLOCK_DEBUGGER, GEEX_CANCEL_AUTHENTICATION_DOCUMENT, GEEX_DEFAULT_HTTP_STATUS_MESSAGES, GEEX_DEFAULT_MENUS, GEEX_EXCEPTION_403_PROFILE_LABEL, GEEX_EXCEPTION_403_PROFILE_PATH, GEEX_EXCEPTION_500_PATH, GEEX_EXCEPTION_LOGIN_PATH, GEEX_HTTP_STATUS_MESSAGES, GEEX_I18N, GEEX_I18N_PACKS, GEEX_I18N_SERVICE, GEEX_LOCALIZATION_DATA_SETTING, GEEX_LOCALIZATION_LANGUAGE_SETTING, GEEX_LOGIN_PATH, GEEX_MENU_CONTRIBUTIONS, GEEX_MOBILE_PATH_SUFFIX, GEEX_MODULE_CONTRIBUTIONS, GEEX_PROFILE_LABEL, GEEX_PROFILE_PATH, GEEX_SESSION_TERMINATED_COPY, GEEX_STARTUP_OPTIONS, GEEX_SUPER_ADMIN_USER_ID, GEEX_TAB_DEFAULTS, Geex, GeexAuthLogin, GeexAuthLogout, GeexDataChanges, GeexEditConflict, GeexExceptionPageComponent, GeexFieldTextDirective, GeexFilterBarComponent, GeexHttpInterceptor, GeexI18nService, GeexListSelection, GeexModuleActivation, GeexMutation, GeexOAuthStorage, GeexPageHeaderComponent, GeexReuseTabService, GeexReuseTabStrategy, GeexRouter, GeexStartupService, GeexSubscriptionConnection, GeexTabMenuDirective, GeexTabPolicy, GeexTabService, GeexTabsDirective, GeexTranslateLoader, I18N, ListPageLayoutComponent, ListPageParams, ModalComponentBase, RoutedComponent, RoutedEditComponent, RoutedListComponent, SILENT_REQUEST, SilentApollo, TreeTableComponentBase, applyEnvironmentOverrides, assert, assertIsArray, assertIsDefined, assertIsNotArray, bindGeexGlobal, canLeaveGeexEdit, canLeaveGeexForms, cancelAuthenticationMutation, changedFields, computedAsync, configGeex, confirmDiscard, createGeexGraphqlErrorLink, createGeexHttpApolloOptions, createGeexInMemoryCache, createGeexSilentContextLink, createGeexUploadHttpLink, createGeexUriLink, createGeexWsApolloOptions, createUiModule, deepProxy, deepSignal, extract, geex, geexApolloDefaultOptions, geexDefaultTypePolicies, geexExceptionRoutes, geexTabKey, geexTabPath, guardedSignal, injectGeexCanLeave, injectGeexListRefresh, isGeexConflict, isGeexSilentOperation, isRecord, isRouteActive, loadEnvironmentOverrides, loadXlsx, mergeGeexI18nPacks, moduleEnabledGuard, passwordDigest, provideGeexApollo, provideGeexApolloTypePolicies, provideGeexCommon, provideGeexDelonBase, provideGeexExtensions, provideGeexHttp, provideGeexI18n, provideGeexMenus, provideGeexModuleContribution, provideGeexStartup, registerModalForm, requireListPage, exports$1 as rison };
 //# sourceMappingURL=geexcode-geex-angular.mjs.map

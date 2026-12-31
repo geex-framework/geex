@@ -1,4 +1,6 @@
 import assert from "node:assert/strict";
+import { execFile } from "node:child_process";
+import { promisify } from "node:util";
 import { after, beforeEach, test } from "node:test";
 import { createRequire } from "node:module";
 import { join, resolve } from "node:path";
@@ -12,7 +14,7 @@ import { failRename, recoverRename, retireBranch } from "./organization.mjs";
 import { concurrentRefund, recoverRefund, reviewLatePayment } from "./payments.mjs";
 import { transferAfterRevocation } from "./permissions.mjs";
 import { openSite, suspendAndReopen } from "./tenants.mjs";
-import { linkAndRemove } from "./wechat.mjs";
+import { linkAndRemove, scan } from "./wechat.mjs";
 
 const modules = resolve(process.env.GEEX_BROWSER_MODULES ?? join(import.meta.dirname, "../../../frontend_libs/geex-angular/node_modules"));
 const xlsx = createRequire(import.meta.url)(join(modules, "xlsx"));
@@ -110,6 +112,140 @@ test("a tab-only sign-in survives reload without signing another tab in", async 
   await another.close();
   await reload(page);
   await row(page, "交接班安排").waitFor();
+});
+
+test("module discovery failure blocks login until retry restores the requested tenant", async t => {
+  const page = await openPage(t, app);
+  const target = inbox + "?__tenant=east&search=到货";
+  const operations = [];
+  page.on("request", request => operations.push(new URL(request.url()).pathname));
+  await page.route("**/graphql/enabledModules*", route => failRequest(route), { times: 1 });
+  await page.goto(target);
+  const retry = button(page, "重试");
+  await retry.waitFor();
+  assert.equal(new URL(page.url()).pathname, "/exception/500");
+  assert.equal(await button(page, "登录系统").count(), 0);
+  assert.equal(operations.includes("/graphql/checkTenant"), false);
+  await retry.click();
+  await button(page, "登录系统").waitFor();
+  await page.getByText("east", { exact: true }).waitFor();
+  assert.equal(operations.filter(path => path === "/graphql/enabledModules").length, 2);
+  await signIn(page, "reader");
+  await row(page, "东仓到货通知").waitFor();
+  assert.equal(new URL(page.url()).searchParams.get("search"), "到货");
+});
+
+test("without the multi-tenant module a saved tenant is ignored and a stale deep link cannot resume host work", async t => {
+  const server = await app.singleTenant(t);
+  const page = await openPage(t, server);
+  const modules = await page.request.post("/graphql", { data: { query: "{ enabledModules }" } });
+  assert.equal(modules.status(), 200);
+  const { data, errors } = await modules.json();
+  assert.equal(errors, undefined);
+  assert.ok(data.enabledModules.includes("authentication"));
+  assert.ok(!data.enabledModules.includes("multiTenant"));
+  assert.ok(!data.enabledModules.includes("payments"));
+  await page.context().addCookies([{ name: "__tenant", value: "east", url: server.baseURL }]);
+  const operations = [];
+  page.on("request", request => operations.push(new URL(request.url()).pathname));
+  const noSelection = async () => {
+    assert.equal(await page.locator(".tenant-info, .tenant-switch, .tenant-code").count(), 0);
+    assert.doesNotMatch(await page.locator("body").innerText(), /租户|东仓/);
+  };
+  await page.goto(inbox);
+  await button(page, "登录系统").waitFor();
+  await noSelection();
+  assert.equal(operations.filter(path => path === "/graphql/enabledModules").length, 1);
+  if (process.env.GEEX_BROWSER_EVIDENCE) await page.screenshot({ path: join(process.env.GEEX_BROWSER_EVIDENCE, "host-login.png") });
+  await signIn(page, "reader");
+  await row(page, "仓库盘点通知").waitFor();
+  await reload(page);
+  await row(page, "仓库盘点通知").waitFor();
+  await revisit(page, "/multi-tenant");
+  await page.getByText("404 页面不存在", { exact: true }).waitFor();
+  await noSelection();
+  await revisit(page, inbox + "?__tenant=east&_autoLogin=1");
+  await button(page, "重试").waitFor();
+  await noSelection();
+  assert.equal(new URL(page.url()).pathname, "/authentication/login");
+  assert.equal(await row(page, "仓库盘点通知").count(), 0);
+  await reload(page);
+  await button(page, "重试").waitFor();
+  await noSelection();
+  await page.getByRole("link", { name: "返回首页" }).click();
+  await row(page, "仓库盘点通知").waitFor();
+  assert.deepEqual(operations.filter(path => /\/graphql\/(checkTenant|tenants|tenant|tenantImpact)$/.test(path)), []);
+});
+
+test("single-tenant registration, password recovery and account linking have no tenant controls", async t => {
+  const page = await openPage(t, await app.singleTenant(t));
+  for (const action of ["register", "forgot-password", "user-login-link"]) {
+    if (action === "user-login-link") {
+      await scan(page, "scan-host-link");
+      await button(page, "登录并关联").waitFor();
+    } else {
+      await page.goto("/authentication/" + action);
+      await page.locator("form.auth-form").first().waitFor();
+    }
+    await waitForQueries(page);
+    assert.equal(new URL(page.url()).pathname, "/authentication/" + action);
+    if (action === "forgot-password") {
+      await page.getByText("未启用短信找回密码, 请联系管理员.", { exact: true }).waitFor();
+    }
+    assert.equal(await page.locator(".tenant-info, .tenant-switch, .tenant-code").count(), 0);
+    assert.doesNotMatch(await page.locator("body").innerText(), /租户/);
+  }
+});
+
+test("single-tenant role editing omits absent permissions from preview and replaces the full grant set", async t => {
+  const server = await app.singleTenant(t);
+  const { graphql, id, page } = await visit(t, "hosteditor", "/identity/role", server);
+  const { userPermissionDetails } = await graphql("query($id: String!) { userPermissionDetails(userId: $id) { items { permission } } }", { id });
+  assert.ok(userPermissionDetails.items.some(item => item.permission === "identity_query_users"));
+  assert.ok(!userPermissionDetails.items.some(item => item.permission.startsWith("multiTenant_")));
+  const { roles } = await graphql('{ roles(filter: { code: { eq: "stock" } }) { items { id } } }');
+  const role = roles.items[0].id;
+  assert.match(server.database, /^geex_browser_[a-f0-9]{32}$/);
+  async function stored() {
+    const { stdout } = await promisify(execFile)("mongoexport", [
+      "--host", "127.0.0.1", "--port", process.env.GEEX_BROWSER_MONGO_PORT, "--db", server.database,
+      "--collection", "CasbinRule", "--jsonArray",
+    ], { windowsHide: true, timeout: 15000 });
+    return JSON.parse(stdout).filter(r => (r.V0 ?? r.v0) === role).map(r => r.V1 ?? r.v1).sort();
+  }
+  assert.deepEqual(await stored(), ["multiTenant"]);
+  const { rolePermissionPreview, roleAssignablePermissions } = await graphql(`query($role: String!) {
+    roleAssignablePermissions(roleId: $role)
+    rolePermissionPreview(roleId: $role, allowedPermissions: [identity_query_users]) {
+      permissionRevision before added removed
+    }
+  }`, { role });
+  assert.ok(!roleAssignablePermissions.some(key => key.startsWith("multiTenant_")));
+  assert.deepEqual(rolePermissionPreview.before, []);
+  assert.deepEqual(rolePermissionPreview.removed, []);
+  assert.deepEqual(rolePermissionPreview.added, ["identity_query_users"]);
+  await row(page, "盘点员").waitFor();
+  await revisit(page, "/identity/role/edit/" + role);
+  const tree = page.locator("app-permissions");
+  const search = tree.getByRole("searchbox");
+  await search.fill("multiTenant");
+  await tree.getByText("没有匹配的权限", { exact: true }).waitFor();
+  await search.fill("identity_query_users");
+  const users = tree.locator(".ant-tree-treenode").filter({ hasText: "identity_query_users" });
+  await users.locator(".ant-tree-checkbox").click();
+  await button(page, /保\s*存/).click();
+  const preview = page.getByRole("dialog").filter({ hasText: "确认角色权限变更" });
+  await preview.getByText("查询用户", { exact: false }).first().waitFor();
+  assert.doesNotMatch(await preview.innerText(), /租户|multiTenant/);
+  const [write] = await Promise.all([
+    page.waitForResponse(r => new URL(r.url()).pathname === "/graphql/authorize"),
+    button(preview, "确认并保存").click(),
+  ]);
+  const request = write.request().postDataJSON().variables.request;
+  assert.deepEqual(request.allowedPermissions, ["identity_query_users"]);
+  assert.equal(request.permissionRevision, rolePermissionPreview.permissionRevision);
+  assert.equal((await write.json()).data.authorize, true);
+  assert.deepEqual(await stored(), ["identity"]);
 });
 
 test("only an available tenant is remembered and its same-named account sees its own inbox", async t => {

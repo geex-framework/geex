@@ -19,9 +19,15 @@ export async function start(t, resources) {
   const browser = await engine.launch(channel === "chrome" || channel === "msedge" ? { channel } : {});
   resources.defer(() => browser.close());
   t.diagnostic(`${channel} ${browser.version()} ${viewport}`);
-  let secondary;
+  let secondary, single;
   return {
     ...primary, browser, password,
+    async singleTenant(test) {
+      single ??= startHost(test, resources, password, "--single-tenant");
+      const server = await single;
+      assert.notEqual(server.database, primary.database);
+      return { ...server, browser, password };
+    },
     async peer(test) {
       secondary ??= startHost(test, resources, password, primary.database);
       const server = await secondary;
@@ -37,7 +43,8 @@ async function startHost(t, resources, password, join) {
   for (const port of [GEEX_BROWSER_MONGO_PORT, GEEX_BROWSER_REDIS_PORT]) {
     assert.ok(/^\d+$/.test(port) && Number(port) > 0 && Number(port) <= 65535, "Set the dedicated test database ports.");
   }
-  const redisDb = process.env.GEEX_BROWSER_REDIS_DATABASE ?? "12";
+  const primaryDb = process.env.GEEX_BROWSER_REDIS_DATABASE ?? "12";
+  const redisDb = join === "--single-tenant" ? String((Number(primaryDb) + 1) % 16) : primaryDb;
   assert.match(redisDb, /^([0-9]|1[0-5])$/);
   assert.ok(GEEX_BROWSER_HOST && GEEX_BROWSER_OUTPUT, "Build the browser host and app first.");
   assert.ok(!Object.keys(process.env).some(key =>

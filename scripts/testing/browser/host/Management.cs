@@ -1,11 +1,13 @@
 using Geex;
 using Geex.Extensions.Authorization;
+using Geex.Extensions.Authorization.Core.Casbin;
 using Geex.Extensions.Authorization.Gql.Types;
 using Geex.Extensions.Authorization.Requests;
 using Geex.Extensions.Backups;
 using Geex.Extensions.Identity;
 using Geex.Extensions.Identity.Core.Entities;
 using Geex.Extensions.Identity.Requests;
+using Geex.Extensions.Mocking;
 using Geex.Extensions.MultiTenant.Api;
 using Geex.Extensions.Payments;
 using Geex.Extensions.Payments.Requests;
@@ -13,9 +15,32 @@ using Geex.Extensions.Settings;
 using Geex.MultiTenant;
 using Geex.Tests.FeatureTests;
 using Microsoft.Extensions.DependencyInjection;
+using MongoDB.Driver;
 
 internal static class Management
 {
+    public static async Task SeedHostRole(IServiceProvider services, string password)
+    {
+        using var scope = services.CreateScope();
+        var work = scope.ServiceProvider.GetRequiredService<IUnitOfWork>();
+        var editor = work.Create(new CreateUserRequest { Username = "hosteditor", Password = password });
+        var role = work.Create(new CreateRoleRequest { RoleCode = "stock", RoleName = "盘点员" });
+        await work.SaveChanges();
+        await work.Request(new AuthorizeRequest
+        {
+            Target = editor.Id, AuthorizeTargetType = AuthorizeTargetType.User,
+            AllowedPermissions = [AuthorizationPermission.Authorize, IdentityPermission.RolePermission.Query, SettingsPermission.Edit],
+            PermissionRevision = work.GetEnforcer().ReadUserGrants(editor.Id).Revision
+        });
+        await work.SaveChanges();
+        // Simulate a grant saved while the tenant module was still installed.
+        await work.DbContext.Collection<CasbinRule>().InsertOneAsync(new CasbinRule
+        {
+            PType = "p", V0 = role.Id, V1 = TenantPermissions.ManagementModule, V2 = "query", V3 = "tenants",
+            CreatedOn = DateTimeOffset.UtcNow
+        });
+    }
+
     public static async Task Seed(IServiceProvider services, string password)
     {
         foreach (var code in new[] { "scan-link", "scan-existing", "scan-unlinked", "scan-policy" })
@@ -50,6 +75,8 @@ internal static class Management
         var work = scope.ServiceProvider.GetRequiredService<IUnitOfWork>();
         work.Create(new CreateRoleRequest { RoleCode = "arrival", RoleName = "收货员" });
         await work.SaveChanges();
+        // Mock checkout URLs require an HTTP request. Only the payment fixture uses these deposits.
+        if (services.GetService<MockingModuleOptions>()?.Enabled == true) return;
         foreach (var subject in new[] { "周转箱押金", "冷链箱押金", "托盘押金" })
         {
             var deposit = (await work.Request(new CreatePaymentRequest

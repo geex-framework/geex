@@ -9,6 +9,8 @@ namespace Geex.Extensions.Captcha;
 [DependsOn(typeof(MessagingModule))]
 public class CaptchaModule : GeexModule<CaptchaModule, CaptchaModuleOptions>
 {
+    protected override string ClientModuleName => ModuleDisplayName;
+
     protected override void ConfigureModuleServices(ServiceConfigurationContext context)
     {
         context.Services.AddTransient<ICaptchaVerifier, CaptchaHandler>();

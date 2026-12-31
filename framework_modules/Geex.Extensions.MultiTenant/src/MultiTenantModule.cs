@@ -16,6 +16,8 @@ namespace Geex.Extensions.MultiTenant
     [DependsOn(typeof(IdentityModule))]
     public class MultiTenantModule : GeexModule<MultiTenantModule>
     {
+        protected override string ClientModuleName => ModuleDisplayName;
+
         /// <inheritdoc />
         public override void ConfigureServices(ServiceConfigurationContext context)
         {

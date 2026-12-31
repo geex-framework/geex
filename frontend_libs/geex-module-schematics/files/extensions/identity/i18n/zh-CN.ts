@@ -1,7 +1,7 @@
 export default {
   user: {
     importUsers: "导入用户",
-    importHelp: "使用 XLSX 模板新增用户. 每行填写用户名和初始密码, 编码使用当前租户已有的组织和角色, 多个编码用逗号分隔. 请将密码列设为文本并妥善保管原文件.",
+    importHelp: "使用 XLSX 模板新增用户. 每行填写用户名和初始密码, 请填写已有的组织和角色编码, 多个编码用逗号分隔. 请将密码列设为文本并妥善保管原文件.",
     downloadTemplate: "下载模板",
     templateName: "用户导入模板",
     downloadFailed: "模板下载失败, 请重试.",
@@ -24,6 +24,7 @@ export default {
     transferHelp: "已选 {count} 名用户. 仅替换来源组织, 保留其他组织关系和业务待办.",
     transferLimit: "每次请选择 1-200 名用户.",
     transferTenant: "请选择同一租户的用户.",
+    transferSeparate: "所选用户无法一起转移, 请分开操作.",
     noSource: "所选用户没有共同的来源组织, 请重新选择.",
     previewTransfer: "预览转移",
     confirmTransfer: "确认转移",

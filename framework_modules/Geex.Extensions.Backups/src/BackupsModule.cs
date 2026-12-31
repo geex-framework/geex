@@ -9,6 +9,8 @@ namespace Geex.Extensions.Backups;
 [DependsOn(typeof(BackgroundJobModule), typeof(BlobStorageModule), typeof(Geex.Extensions.Messaging.MessagingModule))]
 public class BackupsModule : GeexModule<BackupsModule, BackupsModuleOptions>
 {
+    protected override string ClientModuleName => ModuleDisplayName;
+
     protected override void ConfigureModuleServices(ServiceConfigurationContext context)
     {
         RegisterJobs(context.Services, ModuleOptions);

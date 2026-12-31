@@ -5,7 +5,7 @@ import { firstValueFrom } from "rxjs";
 import { GEEX_I18N, GeexMutation, ModalComponentBase } from "@geexcode/geex-angular";
 import { SharedModule } from "@/shared/shared.module";
 import { TenantTargetCheck } from "../tenant-target";
-import { setTenantAvailability, tenantImpact, type tenantImpactResult } from "../../graphql/operations.gql";
+import { setTenantAvailability, tenantImpact, type TenantImpact } from "@geexcode/geex-extensions-multi-tenant";
 
 @Component({
   selector: "app-tenant-availability",
@@ -18,7 +18,7 @@ export class TenantAvailabilityComponent extends ModalComponentBase implements O
   readonly mutation = new GeexMutation();
   readonly target = new TenantTargetCheck();
   private readonly apollo = inject(Apollo);
-  readonly impact = signal<tenantImpactResult["tenantImpact"] | undefined>(undefined);
+  readonly impact = signal<TenantImpact | undefined>(undefined);
   readonly fetching = signal(false);
   @ViewChild("impactTitle", { static: true }) private impactTitle!: TemplateRef<object>;
   private stale = false;

@@ -8,12 +8,10 @@ import { ModalComponentBase, GEEX_I18N, GeexMutation, passwordDigest } from "@ge
 
 import {
   editTenant, createTenant, tenantPermissionOptions,
-  type editTenantResult, type tenantPermissionOptionsResult,
-} from "../../graphql/operations.gql";
+  type TenantRow, type TenantPermissionOptions as PermissionOptions,
+} from "@geexcode/geex-extensions-multi-tenant";
 import { SharedModule } from "@/shared/shared.module";
 import { TenantTargetCheck } from "../tenant-target";
-
-type PermissionOptions = tenantPermissionOptionsResult["tenantPermissionOptions"];
 
 @Component({
   selector: "app-tenant-edit",
@@ -48,7 +46,7 @@ export class TenantEditComponent extends ModalComponentBase implements OnInit {
   confirmed = false;
   stale = false;
   selected: string[] = [];
-  tenant?: editTenantResult["editTenant"];
+  tenant?: Pick<TenantRow, "id" | "code" | "name">;
 
   ngOnInit(): void {
     if (this.tenant) {

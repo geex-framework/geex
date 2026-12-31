@@ -39,6 +39,8 @@ namespace Geex.Extensions.Authentication
     )]
     public class AuthenticationModule : GeexModule<AuthenticationModule, AuthenticationModuleOptions>
     {
+        protected override string ClientModuleName => ModuleDisplayName;
+
         protected override void ConfigureModuleServices(ServiceConfigurationContext context)
         {
             IdentityModelEventSource.ShowPII = true;

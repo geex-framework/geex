@@ -15,6 +15,8 @@ namespace Geex.Extensions.Mocking;
 [DependsOn(typeof(GeexCoreModule), typeof(AuthenticationModule))]
 public class MockingModule : GeexModule<MockingModule, MockingModuleOptions>
 {
+    protected override string ClientModuleName => ModuleDisplayName;
+
     protected override void ConfigureModuleServices(ServiceConfigurationContext context)
     {
         // Mock transactions and refunds expose these types even when PaymentsModule is absent.

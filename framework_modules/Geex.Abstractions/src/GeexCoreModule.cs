@@ -141,7 +141,14 @@ namespace Geex
                 .UseField<QueryEntityTrackingMiddleware>()
                 .UseField<ValidateMiddleware>()
                 .UseField<CreateAttemptMiddleware>()
-                .AddQueryType<Query>(x => x.Authorize().Field("_").Type<StringType>().Resolve(x => null))
+                .AddQueryType<Query>(x =>
+                {
+                    x.Authorize().Field("_").Type<StringType>().Resolve(x => null);
+                    x.Field("enabledModules").AllowAnonymous()
+                        .Type<NonNullType<ListType<NonNullType<StringType>>>>()
+                        .Resolve(ctx => ctx.Services.GetServices<ClientModule>()
+                            .Select(module => module.Name).Distinct().Order(StringComparer.Ordinal).ToArray());
+                })
                 .AddMutationType<Mutation>(x => x.Authorize().Field("_").Type<StringType>().Resolve(x => null))
                 // 订阅的源流先于消息解析器创建, 因此在验证操作时检查身份.
                 .AddSubscriptionType<Subscription>(x => x.Authorize(ApplyPolicy.Validation).Field("_").Type<StringType>().Resolve(x => null))

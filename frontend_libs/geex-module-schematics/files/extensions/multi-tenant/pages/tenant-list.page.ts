@@ -2,14 +2,12 @@ import { firstValueFrom } from "rxjs";
 import { Component, computed, inject } from "@angular/core";
 import { MenuService } from "@delon/theme";
 
-import { type tenantsResult, tenants } from "../graphql/operations.gql";
+import { type TenantRow, tenantPermissions, tenants } from "@geexcode/geex-extensions-multi-tenant";
 import { TenantAvailabilityComponent } from "../components/tenant-availability/tenant-availability.component";
 import { TenantEditComponent } from "../components/tenant-edit/tenant-edit.component";
 import { geex, GeexFilterBarComponent, RoutedListComponent, RouteParamsMappings } from "@geexcode/geex-angular";
 import { SharedModule } from "@/shared/shared.module";
 import { STColumn } from "@delon/abc/st";
-
-type TenantRow = NonNullable<NonNullable<tenantsResult["tenants"]>["items"]>[number];
 
 type TenantListParams = {
   pi: number;
@@ -25,6 +23,7 @@ type TenantListParams = {
 })
 export class TenantListComponent extends RoutedListComponent<TenantListParams, TenantRow> {
   protected override readonly changeTypes = ["Tenant"];
+  readonly tenantPermissions = tenantPermissions;
   private readonly menus = inject(MenuService);
   override columns = computed<STColumn<TenantRow>[]>(() => [
     { title: this.I18N.MultiTenant.list.columnCode, index: "code", fixed: "left", safeType: "text" },
@@ -39,7 +38,7 @@ export class TenantListComponent extends RoutedListComponent<TenantListParams, T
       title: this.I18N.Common.list.actions,
       className: ["text-center"],
       buttons: [
-        { text: this.I18N.Common.action.edit, acl: this.AppPermission.multiTenant_mutation_editTenant, click: item => this.edit(item) },
+        { text: this.I18N.Common.action.edit, acl: tenantPermissions.edit, click: item => this.edit(item) },
         {
           text: this.I18N.MultiTenant.list.manageSettings,
           acl: this.AppPermission.settings_mutation_editSetting,
@@ -49,13 +48,13 @@ export class TenantListComponent extends RoutedListComponent<TenantListParams, T
         },
         {
           text: this.I18N.Common.action.disable,
-          acl: this.AppPermission.multiTenant_mutation_editTenant,
+          acl: tenantPermissions.edit,
           iif: item => !!item.isEnabled,
           click: item => this.setAvailability(item, false),
         },
         {
           text: this.I18N.Common.action.enable,
-          acl: this.AppPermission.multiTenant_mutation_editTenant,
+          acl: tenantPermissions.edit,
           iif: item => !item.isEnabled,
           click: item => this.setAvailability(item, true),
         },

@@ -13,6 +13,8 @@ namespace Geex.Extensions.AuditLogs
     )]
     public partial class AuditLogsModule : GeexModule<AuditLogsModule, AuditLogsModuleOptions>
     {
+        protected override string ClientModuleName => ModuleDisplayName;
+
         protected override void ConfigureModuleServices(ServiceConfigurationContext context)
         {
             SchemaBuilder.AddDirectiveType(typeof(AuditDirectiveType.Config));

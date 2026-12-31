@@ -34,6 +34,25 @@ describe("provideGeexIdentity", () => {
     assert.equal(Org.keyFields({ code: "root" }), false);
     assert.equal(User.fields?.orgs?.read, undefined);
   });
+  it("offers tenant permissions only to a host with the module enabled", () => {
+    const source = fs.readFileSync(path.join(__dirname, "tokens/permission.tokens.ts"), "utf8");
+    const { outputText } = ts.transpileModule(source, {
+      compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS },
+    });
+    const exports = {}, geex = {};
+    vm.runInNewContext(outputText, { exports, require: () => ({ InjectionToken: class {}, geex }) });
+    const filter = exports.defaultGeexPermissionFilter;
+    const ordinary = ["identity_query_users", "settings_mutation_editSetting", "multiTenantReports_query_totals"];
+    const permissions = [...ordinary, "multiTenant_query_tenants", "multiTenant_mutation_editTenant"];
+    assert.deepEqual(filter(permissions), ordinary);
+    geex.multiTenant = { enabled: () => false, current: () => assert.fail("no tenant resolution needed") };
+    assert.deepEqual(filter(permissions), ordinary);
+    geex.multiTenant = { enabled: () => true, current: () => ({ code: "east" }) };
+    assert.deepEqual(filter(permissions), ordinary);
+    geex.multiTenant.current = () => null;
+    assert.deepEqual(filter(permissions), permissions);
+  });
+
   it("no longer owns tenant/auth module creation", () => {
     assert.equal(fs.existsSync(path.join(__dirname, "tenant.module.ts")), false);
     assert.equal(fs.existsSync(path.join(__dirname, "auth.module.ts")), false);
