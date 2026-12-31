@@ -1,9 +1,12 @@
 import { DOCUMENT } from "@angular/common";
 import { DestroyRef, Directive, inject, isDevMode, NgZone, OnDestroy, OnInit } from "@angular/core";
+import { toSignal } from "@angular/core/rxjs-interop";
 import { Router } from "@angular/router";
 import { ReuseItem, ReuseTabComponent, ReuseTabService } from "@delon/abc/reuse-tab";
+import { MenuService } from "@delon/theme";
 import { firstValueFrom, from } from "rxjs";
 import { inspectPageRegions } from "../layout/page-regions";
+import { GeexTabPolicy } from "./geex-tab-policy";
 import { GeexTabService } from "./geex-tab.service";
 
 @Directive({
@@ -27,6 +30,9 @@ export class GeexTabsDirective implements OnInit, OnDestroy {
   private readonly router = inject(Router);
   private readonly reuse = inject(ReuseTabService);
   private readonly tabs = inject(GeexTabService);
+  private readonly policy = inject(GeexTabPolicy);
+  // Delon can refresh menu entries in place and emit the same array.
+  private readonly menuChanges = toSignal(inject(MenuService).change, { equal: () => false });
   private originalClose?: ReuseTabComponent["canClose"];
   private readonly originalContextMenu = this.host.contextMenuChange;
   private readonly originalTo = this.host._to;
@@ -41,7 +47,16 @@ export class GeexTabsDirective implements OnInit, OnDestroy {
 
   icon(item: ReuseItem): string | undefined {
     const snapshot = item.url === this.router.url ? this.router.routerState.snapshot.root : this.reuse.get(item.url)?._snapshot;
-    return snapshot && this.reuse.getTruthRoute(snapshot).data["pageIcon"];
+    const pageIcon = snapshot && this.reuse.getTruthRoute(snapshot).data["pageIcon"];
+    if (pageIcon !== undefined) return typeof pageIcon === "string" ? pageIcon.trim() || undefined : undefined;
+
+    this.menuChanges();
+    const path = this.policy.menuPath(item.url);
+    const icon = path.at(-1)?.icon ?? path.at(-2)?.icon;
+    if (typeof icon === "object" && icon?.type === "icon" && typeof icon.value === "string") {
+      return icon.value.trim() || undefined;
+    }
+    return undefined;
   }
 
   ngOnInit(): void {

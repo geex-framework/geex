@@ -102,11 +102,25 @@ function validate(spec, owners) {
   if (owners) claimContract(spec, owners);
 }
 
-function render(spec, frameworkReference) {
+function frameworkReferences(host) {
+  const source = host.replace(/<!--[\s\S]*?-->/g, "");
+  if (source.includes("Geex.Common.csproj")) {
+    return `<ProjectReference Include="../../../geex/framework_modules/Geex.Common/src/Geex.Common.csproj" />
+    <ProjectReference Include="../../../geex/framework_modules/Geex.Analyzer/src/Geex.Analyzer.csproj"
+                      OutputItemType="Analyzer" ReferenceOutputAssembly="false" PrivateAssets="all" />`;
+  }
+  const common = source.match(/<PackageReference\b(?=[^>]*\bInclude\s*=\s*["']Geex\.Common["'])[^>]*\/>/)?.[0];
+  check(common, "Missing Geex.Common reference in the host.");
+  const version = common.match(/\sVersion(?:Override)?\s*=\s*(?:"[^"]+"|'[^']+')/)?.[0] ?? "";
+  return `${common}
+    <PackageReference Include="Geex.Analyzer"${version} />`;
+}
+
+function render(spec, references) {
   const { project, module, entity } = spec;
   const route = strings.dasherize(module);
   const model = {
-    ...spec, route, frameworkReference, alias: toCamelAlias(route), operation: strings.camelize(entity),
+    ...spec, route, references, alias: toCamelAlias(route), operation: strings.camelize(entity),
     fields: spec.fields.map(f => ({ ...f, key: strings.camelize(f.name) })),
     namespace: `${project}.${module}.Core`,
   };
@@ -244,12 +258,8 @@ exports.generate = ({ contract, schema }) => async (tree, context) => {
     const sibling = folder + "/" + file;
     if (file.endsWith(".json") && sibling !== state) validate(JSON.parse(tree.readText(sibling)), owners);
   }
-  const host = tree.readText(`server/${spec.project}.Core/${spec.project}.Core.csproj`);
-  const frameworkReference = host.includes("Geex.Common.csproj")
-    ? '<ProjectReference Include="../../../geex/framework_modules/Geex.Common/src/Geex.Common.csproj" />'
-    : host.match(/<PackageReference\s+Include="Geex\.Common"[^>]*\/>/)?.[0];
-  check(frameworkReference, "Missing Geex.Common reference in the host.");
-  const files = render(spec, frameworkReference);
+  const references = frameworkReferences(tree.readText(`server/${spec.project}.Core/${spec.project}.Core.csproj`));
+  const files = render(spec, references);
   const fragments = checkHostDocuments(tree, spec, files);
   let baseline, previous;
   if (tree.exists(state)) {
@@ -259,7 +269,7 @@ exports.generate = ({ contract, schema }) => async (tree, context) => {
       "Only append new fields. Migrate existing contracts and data explicitly.");
     for (const file of Object.keys(files)) check(tree.exists(file), `Missing generated source: ${file}`);
     checkServerRegistration(spec, process.cwd(), file => tree.readText(file));
-    baseline = render(previous, frameworkReference);
+    baseline = render(previous, references);
   }
   const operations = `${client}/${strings.dasherize(spec.module)}/graphql/operations.gql`;
   await checkHostSchema(tree, previous ?? spec, contract, schema, baseline?.[operations], operations, fragments);

@@ -41,17 +41,6 @@ internal interface ITenantImpactMember : ITenantFilteredEntity, ISaveIntercepted
 
 internal static class TenantRelations
 {
-    // 无跟踪副本也携带 DbContext. 在登记策略/会话/关联版本前, 必须确认实体本身会一起保存.
-    internal static IUnitOfWork RequireTracked<T>(this T entity) where T : class, ITenantImpactMember
-    {
-        var context = entity.DbContext;
-        var work = context?.ServiceProvider.GetRequiredService<IUnitOfWork>();
-        if (work == null || !ReferenceEquals(work.DbContext, context) ||
-            entity.Id == null || !ReferenceEquals(work.DbContext.MemoryDataCache.Get<T>(entity.Id), entity))
-            throw new InvalidOperationException("请在当前工作单元中创建或跟踪要修改的实体.");
-        return work;
-    }
-
     private static ITenant? ImpactTenant(this IUnitOfWork work, string code)
     {
         var current = work.ServiceProvider.GetService<ICurrentTenant>();

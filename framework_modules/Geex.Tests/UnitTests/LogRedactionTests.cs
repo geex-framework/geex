@@ -41,29 +41,13 @@ public class LogRedactionTests
             }
             fragment Session on UserSession { alias: token name: userId }
             """);
-        var log = new GraphQlLogData(doc, doc.Definitions.OfType<OperationDefinitionNode>().Single());
+        var log = new GraphQlLogData(doc, doc.Definitions.OfType<OperationDefinitionNode>().Single(), null);
         var request = LogRedaction.Serialize(log.Protect(new { log.Query, variables = new { p = "sentinel-password" } }));
         var response = LogRedaction.Serialize(log.Protect(new { login = new { alias = "sentinel-token", name = "Alice" } }));
         Assert.Contains("authenticate", request);
         Assert.Contains("Alice", response);
         Assert.DoesNotContain("sentinel", request + response);
         Assert.Contains("sentinel-inline", doc.ToString());
-    }
-
-    [Fact]
-    public void CaptchaAndFederatedLoginCodesAreProtectedInAuditPayloads()
-    {
-        var doc = Utf8GraphQLParser.Parse("""
-            mutation Login($ticket: String!) {
-              federateAuthenticate(request: {code: $ticket}) { token }
-              generateCaptcha(request: {purpose: PASSWORD_LOGIN}) { key }
-            }
-            """);
-        var log = new GraphQlLogData(doc, doc.Definitions.OfType<OperationDefinitionNode>().Single());
-        Assert.DoesNotContain("sentinel", log.ProtectJson("""{"ticket":"sentinel-ticket"}"""));
-        var captcha = log.ProtectJson("""{"Key":"sentinel-key","Code":"sentinel-value","Purpose":"PasswordLogin"}""");
-        Assert.DoesNotContain("sentinel", captcha);
-        Assert.Contains("PasswordLogin", captcha);
     }
 
     [Fact]
@@ -78,7 +62,7 @@ public class LogRedactionTests
               ]}) { claims { kind:claimType details:claimValue } details:nickname }
             }
             """);
-        var log = new GraphQlLogData(doc, doc.Definitions.OfType<OperationDefinitionNode>().Single());
+        var log = new GraphQlLogData(doc, doc.Definitions.OfType<OperationDefinitionNode>().Single(), null);
         var request = LogRedaction.Serialize(log.Protect(new
         {
             log.Query,
@@ -107,7 +91,7 @@ public class LogRedactionTests
         var doc = Utf8GraphQLParser.Parse("""
             query Users { data: users { items { claims { kind: claimType info: claimValue } info: nickname } } }
             """);
-        var log = new GraphQlLogData(doc, doc.Definitions.OfType<OperationDefinitionNode>().Single());
+        var log = new GraphQlLogData(doc, doc.Definitions.OfType<OperationDefinitionNode>().Single(), null);
         var item = new { claims = new[] { new { kind = "email", info = "sentinel-email" } }, info = "Visible nickname" };
         var result = LogRedaction.Serialize(log.Protect(new { Data = new { data = new { items = new[] { item } } } }));
         Assert.DoesNotContain("sentinel", result);

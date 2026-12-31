@@ -83,13 +83,8 @@ export abstract class RoutedEditComponent<
     if (!current() || params !== this.params() || this.entity !== detail || form !== this.entityForm ||
         this.saving || this.mutation.pending() || this.editConflict.has(form)) return;
     if (latest?.id === detail.id && typeof latest.revision === "string") {
-      if (latest.revision === detail.revision) return;
-      if (this.awaitingCommit === detail && isEqual(latest, { ...detail, revision: latest.revision })) {
-        this.entity = latest;
-        this.awaitingCommit = undefined;
-        return;
-      }
-      if (!form.dirty) {
+      if (latest.revision === detail.revision || this.acceptCommitted(latest)) return;
+      if (latest.revision && !form.dirty) {
         review.apply(latest);
         return;
       }
@@ -97,10 +92,20 @@ export abstract class RoutedEditComponent<
     await this.rejectEdit(detail, review.read, review.apply, latest);
   }
 
-  /** The mutation detail is materialized before commit. Only a later, non-empty edit needs a read. */
+  /** The mutation detail is materialized before commit. A notification or the next edit can verify it. */
   protected rememberSaved(detail: Revisioned<TEntity>): void {
     this.entity = detail;
     this.awaitingCommit = detail;
+  }
+
+  protected acceptCommitted(latest: Revisioned<TEntity> | null | undefined): boolean {
+    const detail = this.awaitingCommit;
+    if (!detail || detail !== this.entity || !latest) return false;
+    if (!latest.revision) throw new Error("Missing committed revision");
+    if (!isEqual(latest, { ...detail, revision: latest.revision })) return false;
+    this.entity = latest;
+    this.awaitingCommit = undefined;
+    return true;
   }
 
   /** An edit can fail because a related record is missing while the original target is still current. */
@@ -188,13 +193,9 @@ export abstract class RoutedEditComponent<
       this.msgSrv.error(this.I18N.Geex.editLoadFailed);
       return;
     }
-    if (!isEqual(current, { ...detail, revision: current.revision })) {
-      await changed(current);
-      return;
-    }
-    this.entity = current;
-    this.awaitingCommit = undefined;
-    return current.revision;
+    if (this.acceptCommitted(current)) return current.revision;
+    await changed(current);
+    return;
   }
 
   get dirty(): boolean {

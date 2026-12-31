@@ -112,11 +112,9 @@ namespace Geex.Extensions.Identity.Core.Handlers
 
         public Task<bool> Handle(TransferOrganizationMembersRequest request, CancellationToken cancellationToken)
         {
-            if (!Uow.DbContext.SupportTransaction)
+            if (!Uow.DbContext.TryEnsureTransaction())
                 throw new BusinessException(GeexExceptionType.ValidationFailed, message: "转移组织成员需要数据库支持事务.");
             Uow.DbContext.RequireDomainEventSuccess = true;
-            if (!Uow.DbContext.Session.IsInTransaction)
-                Uow.DbContext.Session.StartTransaction();
             foreach (var (user, transfer, target) in PrepareTransfer(Uow, request))
             {
                 var before = History.Capture(user);
@@ -153,10 +151,9 @@ namespace Geex.Extensions.Identity.Core.Handlers
 
         public Task<UserImportResult> Handle(ImportUsersRequest request, CancellationToken cancellationToken)
         {
-            if (!Uow.DbContext.SupportTransaction)
+            if (!Uow.DbContext.TryEnsureTransaction())
                 throw new BusinessException(GeexExceptionType.ValidationFailed, message: "批量导入需要数据库支持事务.");
             Uow.DbContext.RequireDomainEventSuccess = true;
-            if (!Uow.DbContext.Session.IsInTransaction) Uow.DbContext.Session.StartTransaction();
             var (users, errors) = UserImport.Prepare(Uow, request);
             if (errors.Count > 0) return Task.FromResult(new UserImportResult(0, errors));
             foreach (var user in users)

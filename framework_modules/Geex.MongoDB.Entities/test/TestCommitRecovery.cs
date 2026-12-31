@@ -12,10 +12,7 @@ namespace MongoDB.Entities.Tests;
 [TestClass, DoNotParallelize]
 public class TestCommitRecovery
 {
-    [TestMethod]
-    [DataRow(false)]
-    [DataRow(true)]
-    public async Task A_publication_is_visible_and_announced_once_when_commit_receipts_are_uncertain(bool explicitCommit)
+    private static async Task<(IMongoDatabase Admin, string App)> DedicatedReplicaSet()
     {
         var client = DB.DefaultDb.Client;
         var app = client.Settings.ApplicationName;
@@ -28,6 +25,37 @@ public class TestCommitRecovery
         var admin = client.GetDatabase("admin");
         var hello = await admin.RunCommandAsync<BsonDocument>(new BsonDocument("hello", 1));
         app.ShouldBe("geex-orm-" + hello["topologyVersion"]["processId"].AsObjectId);
+        return (admin, app);
+    }
+
+    [TestMethod]
+    public async Task Standalone_tracked_delete_recovers_the_commit_without_repeating_the_delete()
+    {
+        var (admin, app) = await DedicatedReplicaSet();
+        using var work = new DbContext();
+        var note = work.Attach(new RevisionedNote());
+        try
+        {
+            await work.SaveChanges();
+            await WithUncertainCommitReceipts(admin, app, async () =>
+            {
+                (await note.DeleteAsync()).ShouldBe(1);
+            });
+            work.Session.IsInTransaction.ShouldBeFalse();
+            (await DB.Collection<RevisionedNote>().CountDocumentsAsync(x => x.Id == note.Id)).ShouldBe(0);
+        }
+        finally
+        {
+            await DB.Collection<RevisionedNote>().DeleteOneAsync(x => x.Id == note.Id);
+        }
+    }
+
+    [TestMethod]
+    [DataRow(false)]
+    [DataRow(true)]
+    public async Task A_publication_is_visible_and_announced_once_when_commit_receipts_are_uncertain(bool explicitCommit)
+    {
+        var (admin, app) = await DedicatedReplicaSet();
 
         using var work = new DbContext();
         await using var transaction = explicitCommit ? work.StartExplicitTransaction() : null;
@@ -67,7 +95,7 @@ public class TestCommitRecovery
         }
     }
 
-    private static async Task WithUncertainCommitReceipts(IMongoDatabase admin, string app, Func<Task> publish)
+    private static async Task WithUncertainCommitReceipts(IMongoDatabase admin, string app, Func<Task> operation)
     {
         // A write concern error accompanies a real commit. Cover the driver's own retry as well.
         var started = await admin.RunCommandAsync<BsonDocument>(new BsonDocument
@@ -86,7 +114,7 @@ public class TestCommitRecovery
         BsonDocument stopped;
         try
         {
-            await publish();
+            await operation();
         }
         finally
         {

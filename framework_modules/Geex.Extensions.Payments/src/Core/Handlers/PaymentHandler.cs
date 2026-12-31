@@ -179,8 +179,7 @@ public class PaymentHandler :
     public async Task<IPayment> Handle(CompletePaymentRequest request, CancellationToken cancellationToken)
     {
         var payment = GetRequiredPayment(request.ClientSn);
-        if (payment.IsOpen) await PaymentAttempts.GuardTransition(Uow, payment, cancellationToken);
-        payment.MarkSucceeded(request.TransactionId);
+        await PaymentAttempts.CompletePayment(Uow, payment, request.TransactionId, cancellationToken);
         return payment;
     }
 

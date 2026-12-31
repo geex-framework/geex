@@ -229,7 +229,13 @@ const uploaded = await this.mutation.run(
 );
 ```
 
-The framework recognizes a standard creation by the single root field `createX(request: $request)`, even if the field is aliased. An SDK method that issues an ordinary create uses `context?.forCreate()` as its Apollo context. Operations that already have a request number keep their own reconciliation flow.
+The framework recognizes a standard creation by the single root field `createX(request: $request)`, even if the field is aliased. An SDK method that issues an ordinary create uses `context?.forCreate()` as its Apollo context. Business fields such as `requestNo` have no effect on this choice.
+
+When upgrading payment, refund or approval operations that already reconcile a lost receipt, import `RECONCILED_CREATE` from `@geexcode/geex-angular`. Pass it as the fourth argument to `mutation.run(document, variables, confirmed, RECONCILED_CREATE)` or as `context: RECONCILED_CREATE` in the SDK's Apollo call. This leaves replay handling and receipt checks to that operation. Keep the three-argument call for ordinary forms.
+
+The approval wizard uses this context for standalone applications with a request number and for applications linked to a record with a revision. A link to an unversioned record keeps the default receipt check.
+
+For `GeexEditConflict.reject`, provide `review` to compare a fresh read with the draft. You can remove a redundant `confirm` callback in this case. If the operation requires confirmation before refreshing, provide `confirm` alone.
 
 For each ordinary create, the Geex Apollo link sets `X-Geex-Create-Attempt` automatically. Deploy the server update to all instances first. Allow this header in custom CORS policies and forward it unchanged through proxies, including for multipart uploads. Servers sharing the same Redis database and application namespace reserve each attempt for 20 minutes. If a connection drops after a write and the browser resends the request, a repeated attempt returns the GraphQL error `CreateResultUnconfirmed`. This tells the editor to ask the operator to verify the original result. Older clients that omit the header have no transport replay protection.
 
@@ -325,6 +331,8 @@ For offset queries whose sort input exposes a unique `id`, send `sort: this.page
 For a date-only range, use `this.dateRangeFilter(params.createDate)` on a non-empty range. It includes the start of the first local day (`gte`) and stops before the start of the day after the last one (`lt`). Use the original instants for filters that let the user pick a time.
 
 In `RoutedEditComponent<Params, Detail, FormValue>`, declare the form input independently of query results. Computed totals can stay in `Detail`. Call `this.bindForm(form)` once after loading or resetting controls. It captures an independent baseline for nested lines and attachments. Use `form.getChanges(editable)` to normalize both values before comparison. Native Angular groups also work with the layout when the operation submits all fields.
+
+If the editor stays open after saving, pass the returned detail to `this.rememberSaved(detail)`. A notification can arrive after the user has started another edit. In a custom `checkDataChange`, first verify that the same form and record are still active. If `this.acceptCommitted(latest)` returns true, keep the new draft. The committed detail matches the saved content and supplies the revision for the next edit. For a different server change, start the conflict review before loading related data.
 
 For a routed editor, import `EditPageLayoutComponent` and `EditLoadErrorComponent`. Set `title` to the localized action. With `recordName`, the breadcrumb shows the action before the saved name. The name is the final heading and the workspace tab title, for example `Identity > Roles > Edit role > user`. Without a record name, the action is the heading. Supply `recordUrl` when the record has a detail route. Reserve status tags for business state. Project the horizontal form into the card. The page owns business validation, permissions and the operation contract. The layout runs the save action. `RoutedEditComponent.onSaved()` refreshes the originating list and closes the source editor. For a separate confirmed action that keeps the editor open, call `this.invalidateOrigin()` to notify that same list. Discard any invalidated form before reloading and let the user retry the read independently.
 
@@ -438,7 +446,7 @@ For a preview that can change while the dialog is open, pass a static `@ViewChil
 
 The native nz-modal footer calls the same submit method as the form. Work on a local value and call `this.success()` only after validating the mutation result. Closing a changed form prompts for confirmation.
 
-Migrate `#headerExtra` commands to `#headerAction` and delete `filtersInHeader`. Split `[toolbar]` by scope into `[selectedActions]` and `[tableActions]`. Move record creation to `#headerAction`. Remove per-page clear links. Bind `#tabs="geexTabs" [titleRender]="tabTitle" [tabMaxWidth]="196"` on `reuse-tab[geexTabs]`. Use `<ng-template #tabTitle let-item>@if (tabs.icon(item); as icon) { <i nz-icon [nzType]="icon"></i> } {{ item.title }}</ng-template>` for the native tab label. Route `data.pageIcon` accepts an ng-zorro icon name such as `file-text` or `edit`. In a development build, hold Alt while hovering a structural region to inspect its full name. Table cells keep their business tooltips.
+Migrate `#headerExtra` commands to `#headerAction` and delete `filtersInHeader`. Split `[toolbar]` by scope into `[selectedActions]` and `[tableActions]`. Move record creation to `#headerAction`. Remove per-page clear links. Use the [workspace tab template](#页签图标) to show menu icons alongside titles. In a development build, hold Alt while hovering a structural region to inspect its full name. Table cells keep their business tooltips.
 
 After UI initialization, `geex.ui.isMobile()` reads the initial viewport and follows resize events. It uses a height to width ratio of at least 1.5. Size table columns against the available card width, which can also change when a sidebar opens.
 
@@ -517,13 +525,31 @@ const routes: GeexRoutes = [
 
 查询参数名称排序后生成标签key, 完整URL独立记录最近一次成功导航. 菜单默认规则只作用于精确菜单目标, 编辑/详情子路径按各自规则处理. 按实体 ID 编辑时, 将 ID 放在路径中并显式声明 `tab: { reuse: "path" }`. 当页面只声明路径参数时, 重新打开相同 ID 的链接应保留未提交的表单. 例如角色编辑页从详情查询读取记录名, 列表打开 `edit/:id`.
 
-布局接入 `GeexTabMenuDirective` 和 `GeexTabsDirective`:
+### 页签图标
+
+在宿主布局中引入 `GeexTabMenuDirective` / `GeexTabsDirective` 和 `NzIconModule`, 用 Delon 的 `titleRender` 显示图标和标题. 已使用 `tabs.icon(item)` 的布局升级库后自动生效.
 
 ```html
 <layout-default-nav geexTabMenu></layout-default-nav>
-<reuse-tab geexTabs #tabs></reuse-tab>
-<router-outlet (activate)="tabs.activate($event)" (attach)="tabs.activate($event)"></router-outlet>
+<reuse-tab geexTabs #reuseTab #tabs="geexTabs" [titleRender]="tabTitle" [tabMaxWidth]="196"></reuse-tab>
+<ng-template #tabTitle let-item>
+  @if (tabs.icon(item); as icon) { <i nz-icon [nzType]="icon" class="mr-xs" aria-hidden="true"></i> }
+  {{ item.title }}
+</ng-template>
+<router-outlet (activate)="reuseTab.activate($event)" (attach)="reuseTab.activate($event)"></router-outlet>
 ```
+
+在菜单上配置一次 `icon: "anticon-user"` 即可. 例如 `/identity/user?page=2#row` 对应 `/identity/user`, 页签沿用用户图标. 若匹配的菜单项没有图标, 则页签只查找其直接父级. 例如 "审批流" 下的 "审批事项" 和 "流程模板" 可共用 `anticon-audit`.
+
+| 页面配置 | 页签显示 |
+| --- | --- |
+| `data: { pageIcon: "edit" }` | 使用指定的 NG-ZORRO 图标, 标题仍可显示记录名 |
+| `data: { pageIcon: false }` | 只显示文字, 即使菜单有图标 |
+| 省略 `pageIcon` | 从当前生效菜单按路径精确匹配, 与 `data.tab.reuse` 的选择无关 |
+
+未匹配的子路径如 `/identity/user/edit/4` 只使用路由指定的图标. 默认模板接收 Delon 解析出的 NG-ZORRO 图标名. 若图标为图片/SVG/CSS 类或 iconfont, 则页签保留纯文字. 升级已安装的 Identity 模块时, 可将组织架构的菜单图标改为 `anticon-apartment`, 以区别于用户管理.
+
+### 打开与关闭
 
 ```ts
 await this.tabs.open(["/identity/user/edit", user.id]);

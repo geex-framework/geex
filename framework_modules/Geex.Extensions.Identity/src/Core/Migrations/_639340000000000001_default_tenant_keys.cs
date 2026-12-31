@@ -32,8 +32,7 @@ public sealed class _639340000000000001_default_tenant_keys : DbMigration
                 Builders<Org>.Filter.In(x => x.Code, codes)).AnyAsync())
             throw new InvalidOperationException("请先核对默认租户中重复的用户名或组织编码, 再重试迁移.");
 
-        if (!db.SupportTransaction) throw new InvalidOperationException("默认租户索引键修复需要数据库事务支持.");
-        if (!db.Session.IsInTransaction) db.Session.StartTransaction();
+        if (!db.TryEnsureTransaction()) throw new InvalidOperationException("默认租户索引键修复需要数据库事务支持.");
         await users.UpdateManyAsync(db.Session, movedUsers, Builders<User>.Update.Set("UsernameScope", "default"));
         await orgs.UpdateManyAsync(db.Session, movedOrgs, Builders<Org>.Update.Set("CodeScope", "default"));
     }

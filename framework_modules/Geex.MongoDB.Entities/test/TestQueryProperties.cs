@@ -200,6 +200,28 @@ public class TestQueryProperties
     }
 
     [TestMethod]
+    public void StandardizationVisitsTheSourceOnceThroughPagingAndProjection()
+    {
+        var rows = new[] { 1, 2, 3 }.AsQueryable();
+        var query = rows.Where(x => x > 0).OrderBy(x => x).Skip(1).Take(2).Select(x => x + 1);
+        var visitor = new SourceCounter(rows.Expression);
+
+        visitor.Visit(query.Expression).ShouldBeSameAs(query.Expression);
+        visitor.Visits.ShouldBe(1);
+    }
+
+    private sealed class SourceCounter(Expression source) : StandardizeQueryExpressionVisitor
+    {
+        public int Visits { get; private set; }
+
+        protected override Expression VisitConstant(ConstantExpression node)
+        {
+            if (node == source) Visits++;
+            return base.VisitConstant(node);
+        }
+    }
+
+    [TestMethod]
     public void StandardizationKeepsMinAndMaxComparersIntact()
     {
         var values = new[] { "b", "A" }.AsQueryable();

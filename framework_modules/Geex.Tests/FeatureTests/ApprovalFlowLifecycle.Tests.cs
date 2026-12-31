@@ -371,6 +371,10 @@ public sealed partial class ApprovalFlowLifecycleTests(ExtensionTestApplicationF
         var answer = Assert.Single(node.ChatLogs, x => x.LogType == ApprovalFlowNodeLogType.ConsultChat);
         Assert.Equal(setup.CreatorId, answer.FromUserId);
         Assert.Equal(original.message, answer.Message);
+        var name = node.ApprovalFlow.Value.Name;
+        var notice = work.Query<Message>().Single(x => x.Title.Contains(name) && x.Title.Contains("征询意见已回复"));
+        Assert.Equal(setup.FlowId, notice.Meta?["ApprovalFlowId"]?.GetValue<string>());
+        Assert.Equal(setup.ApproverId, Assert.Single(notice.ToUserIds));
         var otherUser = await Execute(reviewer, reply, original);
         Assert.Equal("SelectionChanged", (string?)otherUser["errors"]![0]!["extensions"]!["reason"]);
 

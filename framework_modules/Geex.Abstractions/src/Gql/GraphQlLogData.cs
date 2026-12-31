@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Linq;
 using HotChocolate.Language;
 using HotChocolate.Language.Visitors;
+using HotChocolate.Types;
 
 namespace Geex;
 
@@ -15,7 +16,7 @@ internal sealed class GraphQlLogData
     internal LogRedaction.Payload Protect(object data) => new(data, _names, _aliases);
     internal string ProtectJson(string json) => LogRedaction.Json(json, _names, aliases: _aliases);
 
-    internal GraphQlLogData(DocumentNode document, OperationDefinitionNode operation)
+    internal GraphQlLogData(DocumentNode document, OperationDefinitionNode operation, IObjectType? root)
     {
         var selected = document.WithDefinitions(document.Definitions
             .Where(d => d is not OperationDefinitionNode op || op.Name?.Value == operation.Name?.Value).ToArray());
@@ -29,11 +30,12 @@ internal sealed class GraphQlLogData
                  || f.Value is EnumValueNode key && LogRedaction.IsSensitive(key.Value))))
                 foreach (var field in obj.Fields.Where(f => LogRedaction.IsValue(f.Name.Value))) pairedValues.Add(field);
         }
-        if (fields.Any(f => f.Name.Value is "resolveLogin" or "linkLogin" or "registerAndLinkLogin"
-                or "federateAuthenticate" or "generateCaptcha"))
-            _names.Add("code");
-        if (fields.Any(f => f.Name.Value == "generateCaptcha"))
-            _names.Add("key");
+        if (root != null)
+            foreach (var field in fields)
+                if (root.Fields.TryGetField(field.Name.Value, out var definition) &&
+                    definition.ContextData.TryGetValue(ObjectFieldExtensions.RedactedFields, out var value) &&
+                    value is string[] names)
+                    _names.UnionWith(names);
         if (fields.Any(f => f.Alias is not null))
         {
             var fragments = selected.Definitions.OfType<FragmentDefinitionNode>().ToDictionary(f => f.Name.Value);

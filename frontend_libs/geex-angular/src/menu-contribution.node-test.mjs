@@ -2,8 +2,10 @@ import assert from "node:assert/strict";
 import { register } from "node:module";
 import { it } from "node:test";
 import "@angular/compiler";
-import { createEnvironmentInjector, Injector } from "@angular/core";
+import { DOCUMENT } from "@angular/common";
+import { computed, createEnvironmentInjector, Injector, NgZone } from "@angular/core";
 import { Router } from "@angular/router";
+import { ReuseTabComponent, ReuseTabService } from "@delon/abc/reuse-tab";
 import { ACLService } from "@delon/acl";
 import { ALAIN_I18N_TOKEN, MenuService, SettingsService } from "@delon/theme";
 import { AlainConfigService } from "@delon/util/config";
@@ -97,4 +99,86 @@ it("keeps built-in navigation and groups contributed links when no menu is confi
     assert.deepEqual(menus.getPathByUrl(link).map(item => item.group), [true, false]);
     assert.equal(menus.getDefaultRedirect({ redirectUrl: link }), link);
   }
+});
+
+function tabBar(t, items, url, data = {}) {
+  const router = { url, routerState: { snapshot: { root: { firstChild: { data } } } } };
+  const cache = new Map();
+  const injector = createEnvironmentInjector([
+    AlainConfigService, ACLService, MenuService, api.GeexTabPolicy, api.GeexTabsDirective,
+    { provide: ALAIN_I18N_TOKEN, useValue: { change: EMPTY, fanyi: key => key } },
+    { provide: api.GEEX_TAB_DEFAULTS, useValue: { menu: "path", other: "full" } },
+    { provide: DOCUMENT, useValue: new EventTarget() },
+    { provide: NgZone, useValue: { runOutsideAngular: fn => fn() } },
+    { provide: Router, useValue: router },
+    { provide: ReuseTabComponent, useValue: {} },
+    { provide: ReuseTabService, useValue: {
+      get: key => cache.get(key), getTruthRoute: ReuseTabService.prototype.getTruthRoute,
+    } },
+    { provide: api.GeexTabService, useValue: {} },
+  ], Injector.NULL);
+  t.after(() => injector.destroy());
+  const menus = injector.get(MenuService);
+  menus.add(items);
+  const tabs = injector.get(api.GeexTabsDirective);
+  return { menus, cache, policy: injector.get(api.GeexTabPolicy), icon: (key = url) => tabs.icon({ url: key }) };
+}
+
+it("uses each tab's own route icon before its matching menu, including cached pages", t => {
+  const { icon, cache } = tabBar(t, [{ link: "/users", icon: "anticon-user" }], "/users", { pageIcon: "team" });
+  cache.set("/users/edit/4", { _snapshot: { firstChild: { data: { pageIcon: "edit" } } } });
+  assert.equal(icon(), "team");
+  assert.equal(icon("/users/edit/4"), "edit");
+});
+
+it("keeps a text-only tab when pageIcon is false even with a menu icon", t => {
+  const { icon } = tabBar(t, [{ link: "/users", icon: "anticon-user" }], "/users", { pageIcon: false });
+  assert.equal(icon(), undefined);
+});
+
+it("matches menu icons and default tab reuse by exact path across filters and fragments", t => {
+  const url = "/identity/user?page=2#row";
+  const { icon, policy } = tabBar(t, [{ icon: "anticon-team", children: [
+    { link: "/identity/user", icon: "anticon anticon-user" },
+  ] }], url);
+  assert.equal(icon(), "user");
+  assert.equal(policy.key(url), "/identity/user");
+  assert.equal(policy.key(url, { routeConfig: { data: { tab: { reuse: "full" } } } }), url);
+  for (const path of ["/identity/user/edit/4?from=2", "/identity/users?from=2"]) {
+    assert.equal(icon(path), undefined);
+    assert.equal(policy.key(path), path);
+  }
+});
+
+it("inherits only the direct parent of an exact menu target", t => {
+  const { icon } = tabBar(t, [{ icon: "anticon-audit", children: [
+    { link: "/flows/inbox" }, { children: [{ link: "/flows/tags" }] },
+  ] }], "/flows/inbox");
+  assert.equal(icon(), "audit");
+  assert.equal(icon("/flows/inbox/42"), undefined);
+  assert.equal(icon("/flows/tags"), undefined);
+});
+
+it("updates background tab icons when the effective menu changes or is cleared", t => {
+  const { menus, icon, cache } = tabBar(t, [{ link: "/jobs", icon: "anticon-schedule" }], "/other", { pageIcon: "edit" });
+  cache.set("/jobs", { _snapshot: { data: {} } });
+  const backgroundIcon = computed(() => icon("/jobs"));
+  assert.equal(backgroundIcon(), "schedule");
+  menus.menus[0].icon = "anticon-clock-circle";
+  menus.resume();
+  assert.equal(backgroundIcon(), "clock-circle");
+  menus.add([{ link: "/jobs", icon: { type: "icon", value: "file-search" } }]);
+  assert.equal(backgroundIcon(), "file-search");
+  menus.clear();
+  assert.equal(backgroundIcon(), undefined);
+});
+
+it("never passes a custom image, class, SVG or iconfont to nzType", t => {
+  const { icon } = tabBar(t, [
+    { link: "/image", icon: "https://example.test/icon.png" },
+    { link: "/class", icon: "custom-icon" },
+    { link: "/svg", icon: { type: "svg", value: "<svg/>" } },
+    { link: "/font", icon: { type: "iconfont", iconfont: "custom" } },
+  ], "/image");
+  for (const path of ["/image", "/class", "/svg", "/font"]) assert.equal(icon(path), undefined);
 });

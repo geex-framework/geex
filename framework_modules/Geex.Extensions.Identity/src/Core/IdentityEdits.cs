@@ -12,8 +12,7 @@ internal static class IdentityEdits
     internal static async Task<IUser> EditVisibleUserAsync(this IUnitOfWork work, ICurrentUser actor,
         EditUserRequest request, CancellationToken cancellation = default)
     {
-        if (work.DbContext.SupportTransaction && !work.DbContext.Session.IsInTransaction)
-            work.DbContext.Session.StartTransaction();
+        work.DbContext.TryEnsureTransaction();
         var user = work.FindVisibleUser(actor, request.Id);
         await user.EditAsync(request, cancellation);
         return user;

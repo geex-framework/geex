@@ -4,6 +4,12 @@
 # MongoDB.Entities
 A light-weight .net standard library which simplifies access to mongodb by abstracting away the official .net mongodb driver and providing some additional features on top of it. The API is clean and intuitive resulting in less lines of code that is more human friendly than driver code.
 
+## Automatic transactions
+
+When the first read must share a transaction with later writes, call `work.DbContext.TryEnsureTransaction()` before that read. It joins the active transaction or starts one for the next `SaveChanges()`. An explicit transaction keeps its original owner. On deployments without transaction support, the method returns `false`. If the operation requires atomicity, reject it before applying changes.
+
+If MongoDB reports an unknown commit result, the context retries only the commit. This also applies when a tracked revisioned delete starts and commits its own transaction.
+
 ## Explicit transactions
 
 On a replica set or sharded cluster, the scope that starts an explicit transaction owns it. Call `SaveChanges()` to persist each batch inside the transaction and `CommitExplicitTransaction()` once after the last successful batch. Disposing the owning scope without committing rolls back the transaction. A nested call to `StartExplicitTransaction()` joins the current transaction. Disposing the nested scope leaves the outer transaction open.

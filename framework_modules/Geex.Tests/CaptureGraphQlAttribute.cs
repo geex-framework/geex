@@ -24,7 +24,7 @@ internal sealed class CaptureGraphQlAttribute : BeforeAfterTestAttribute
 
     internal static bool Enabled => Current.Value is not null;
 
-    internal sealed class Handler(string? userId) : DelegatingHandler
+    internal sealed class Handler(string? userId, HotChocolate.ISchema schema) : DelegatingHandler
     {
         protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
         {
@@ -39,7 +39,7 @@ internal sealed class CaptureGraphQlAttribute : BeforeAfterTestAttribute
             try
             {
                 var body = await response.Content.ReadAsStringAsync(cancellationToken);
-                var (input, result) = Protect(operations, body);
+                var (input, result) = Protect(operations, body, schema);
                 attempt.Write(startedAt, scheme, userId, input, response, result);
                 return response;
             }
@@ -61,7 +61,7 @@ internal sealed class CaptureGraphQlAttribute : BeforeAfterTestAttribute
         return content is null ? "" : await content.ReadAsStringAsync(cancellationToken);
     }
 
-    internal static (JsonNode? Request, JsonNode? Response) Protect(string operations, string body)
+    internal static (JsonNode? Request, JsonNode? Response) Protect(string operations, string body, HotChocolate.ISchema? schema = null)
     {
         try
         {
@@ -71,7 +71,13 @@ internal sealed class CaptureGraphQlAttribute : BeforeAfterTestAttribute
             var document = Utf8GraphQLParser.Parse(query);
             var operation = document.Definitions.OfType<OperationDefinitionNode>()
                 .Single(op => operationName is null || op.Name?.Value == operationName);
-            var log = new GraphQlLogData(document, operation);
+            var root = operation.Operation switch
+            {
+                OperationType.Mutation => schema?.MutationType,
+                OperationType.Subscription => schema?.SubscriptionType,
+                _ => schema?.QueryType
+            };
+            var log = new GraphQlLogData(document, operation, root);
             // The selected operation cannot identify sensitive variables belonging to other operations.
             var variables = input["variables"]?.AsObject()
                 .Where(p => operation.VariableDefinitions.Any(d => d.Variable.Name.Value == p.Key)).ToDictionary();

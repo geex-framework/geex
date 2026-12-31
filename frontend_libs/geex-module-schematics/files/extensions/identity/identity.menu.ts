@@ -20,7 +20,7 @@ export const menuContribution: Menu[] = [
       {
         text: "组织架构",
         i18n: "Common.menu.identityOrg",
-        icon: "anticon anticon-user",
+        icon: "anticon anticon-apartment",
         link: "/identity/org",
         acl: "identity_query_orgs",
       },

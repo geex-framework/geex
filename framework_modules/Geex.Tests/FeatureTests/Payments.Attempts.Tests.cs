@@ -1,3 +1,4 @@
+using Autofac;
 using Geex.Extensions.Identity.Core.Entities;
 using System.Net;
 using System.Net.Http.Json;
@@ -27,6 +28,24 @@ namespace Geex.Tests.FeatureTests;
 
 public partial class PaymentsLifecycleTests
 {
+    [Fact]
+    public async Task ARejectedPaymentReceiptWithoutTransactionsAlsoPreventsSavingTheBatch()
+    {
+        var original = (await Start(Charge(), new Channel())).Payment;
+        using var scope = ScopedService.CreateScope();
+        var work = scope.ServiceProvider.GetRequiredService<IUnitOfWork>();
+        work.DbContext.SupportTransaction = false;
+
+        await Should.ThrowAsync<InvalidOperationException>(() =>
+            work.Request(new CompletePaymentRequest(original.ClientSn, "receipt")));
+        work.DbContext.Session.IsInTransaction.ShouldBeFalse();
+        await Should.ThrowAsync<InvalidOperationException>(() => work.SaveChanges());
+
+        var saved = await Read(original.ClientSn);
+        saved.Status.ShouldBe(original.Status);
+        saved.Revision.ShouldBe(original.Revision);
+    }
+
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
@@ -391,6 +410,26 @@ public partial class PaymentsLifecycleTests
         });
         receipt.EnsureSuccessStatusCode();
         await Check("Succeeded", 0m, 7m);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task CallbackSettlesTheCheckedRecordsWithoutLoadingThemAgain(bool refund)
+    {
+        var (sn, number) = refund ? await Reserve() : ((await Start(Charge(), new Channel())).Payment.ClientSn, null);
+        using var scope = ObserveQueries(out var queries);
+        var attempts = new PaymentAttempts(scope.Resolve<IUnitOfWork>());
+        var accepted = refund
+            ? await attempts.ReceiveRefund(new CompletePaymentRefundRequest(number!, "tx", ClientSn: sn), PaymentProviderEnum.Virtual, default)
+            : await attempts.ReceivePayment(new CompletePaymentRequest(sn, "tx"), PaymentProviderEnum.Virtual, default);
+
+        Assert.True(accepted);
+        var saved = await Read(sn);
+        saved.Status.ShouldBe(PaymentStatusEnum.Succeeded);
+        saved.RefundedAmount.ShouldBe(refund ? 7m : 0m);
+        Assert.Single(queries, q => q.Entity == typeof(Payment));
+        Assert.Equal(refund ? 1 : 0, queries.Count(q => q.Entity == typeof(PaymentRefund)));
     }
 
     [Fact]
@@ -973,6 +1012,32 @@ public partial class PaymentsLifecycleTests
         await Should.ThrowAsync<BusinessException>(() => Refund(refund with { Amount = 1m }, channel));
         channel.Refunds.ShouldBe(1);
         (await Read(clientSn)).ReservedRefundAmount.ShouldBe(6m);
+    }
+
+    [Fact]
+    public async Task IndependentRefundNumberCannotBeReusedForABusinessApplication()
+    {
+        var (clientSn, number) = await Reserve();
+        var payment = await Read(clientSn);
+        var request = new CreatePaymentRefundRequest
+        {
+            ClientSn = clientSn, RefundRequestNo = number, Amount = 7m, Revision = payment.Revision
+        };
+        using (var scope = ScopedService.CreateScope())
+        {
+            var work = scope.ServiceProvider.GetRequiredService<IUnitOfWork>();
+            var error = await Should.ThrowAsync<BusinessException>(() =>
+                work.Request(request with { BusinessRequestId = NextNo() }));
+            error.ExceptionCode.ShouldBe(GeexExceptionType.ValidationFailed.Value);
+        }
+
+        using var check = ScopedService.CreateScope();
+        var reader = check.ServiceProvider.GetRequiredService<IUnitOfWork>();
+        var original = reader.Query<PaymentRefund>().Single(x => x.RefundRequestNo == number);
+        (await reader.Request(request)).Id.ShouldBe(original.Id);
+        var saved = await Read(clientSn);
+        saved.Revision.ShouldBe(payment.Revision);
+        saved.ReservedRefundAmount.ShouldBe(7m);
     }
 
     [Fact]

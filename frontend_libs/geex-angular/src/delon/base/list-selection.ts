@@ -10,6 +10,103 @@ export function listFilters(params: object) {
   return filters;
 }
 
+/** A page index reuses that page. Select all rereads every page so it can compare the displayed versions. */
+export async function readSelection<T extends ListRow>(
+  selection: GeexListSelection<T>, items: readonly (T | null)[], total: number, ps: number,
+  { pi, loadPage, loadSelected, current, reviewed }: {
+    pi?: number;
+    loadPage?: (pi: number, ps: number) => Promise<GeexListPage<T>>;
+    loadSelected?: (ids: string[]) => Promise<GeexListPage<T>>;
+    current(): boolean;
+    reviewed?: () => readonly T[];
+  },
+) {
+  const rows = new Map<unknown, T>();
+  const absent = new Set<unknown>();
+  const changed: T[] = [];
+  let snapshot = reviewed?.();
+  const baseline = snapshot && new Map(snapshot.map(row => [selection.key(row), row]));
+  const review = () => {
+    const latest = reviewed?.();
+    if (!baseline || !latest || latest === snapshot) return;
+    snapshot = latest;
+    baseline.clear();
+    for (const row of latest) {
+      const key = selection.key(row);
+      baseline.set(key, row);
+      const seen = rows.get(key);
+      if (seen ? !GeexListSelection.matches(row, seen) : absent.has(key)) changed.push(row);
+    }
+  };
+  const add = (page: readonly (T | null)[], count: number, expected?: Set<unknown>) => {
+    // An ID lookup returns all matches in one batch. A normal page reports the total for the whole query.
+    let valid = expected ? page.length === count : count === total;
+    for (const row of page) {
+      if (!row) { valid = false; continue; }
+      const key = selection.key(row);
+      const seen = baseline?.get(key);
+      if (seen && !GeexListSelection.matches(seen, row)) changed.push(seen);
+      if (rows.has(key) || (expected && !expected.delete(key))) valid = false;
+      rows.set(key, row);
+    }
+    // An observed change is conclusive even if this response is inconsistent. A removal needs a complete read.
+    if (changed.length) return false;
+    if (!valid || rows.size > total) throw new IncompleteListPageError("Inconsistent list page.");
+    // A complete ID batch proves absence even if a later request fails.
+    if (expected && baseline) for (const key of expected) {
+      const selected = baseline.get(key);
+      if (selected) changed.push(selected);
+      else absent.add(key);
+    }
+    return !changed.length;
+  };
+
+  const read = async (request: Promise<GeexListPage<T>>, ids?: string[]) => {
+    try {
+      const response = await request;
+      if (!current()) return false;
+      review();
+      const page = requireListPage(response);
+      return add(page.items, page.totalCount, ids && new Set<unknown>(ids));
+    } catch (error) {
+      // A new check can concern a version already seen, even when this request fails.
+      if (!current()) return false;
+      review();
+      if (changed.length) return false;
+      throw error;
+    }
+  };
+
+  const scanAll = pi == null && items.length !== total;
+  if (!scanAll && !add(items, total)) return { changed };
+  const missing = !scanAll && rows.size !== total ? [...(baseline?.keys() ?? selection.ids())].filter(id => !rows.has(id)) : [];
+  if (missing.length && loadSelected && ps > 0 && missing.every(id => typeof id === "string")) {
+    let remaining = missing;
+    for (let offset = 0; offset < remaining.length;) {
+      const ids = remaining.slice(offset, offset + ps);
+      offset += ps;
+      const before = snapshot;
+      if (!await read(loadSelected(ids), ids)) return changed.length ? { changed } : undefined;
+      if (baseline && before !== snapshot) {
+        remaining = [...baseline.keys()].filter((id): id is string => typeof id === "string" && !rows.has(id));
+        offset = 0;
+      }
+    }
+  } else if (scanAll || missing.length) {
+    if (!loadPage || ps <= 0) throw new IncompleteListPageError("Incomplete list pages.");
+    for (let index = 1; index <= Math.ceil(total / ps); index++) {
+      if (index === pi) continue;
+      if (!await read(loadPage(index, ps))) return changed.length ? { changed } : undefined;
+      if (!scanAll && baseline?.size === 0) return { rows };
+    }
+    if (rows.size !== total) throw new IncompleteListPageError("Incomplete list pages.");
+  }
+  if (baseline) {
+    for (const [key, row] of baseline) if (!rows.has(key)) changed.push(row);
+  }
+  return changed.length ? { changed } : { rows };
+}
+
 /** One selection per applied query. ST only reports the checked rows on the displayed page. */
 export class GeexListSelection<T extends { id?: string } = any> {
   readonly rows = signal<T[]>([]);
@@ -169,56 +266,20 @@ export class GeexListSelection<T extends { id?: string } = any> {
     const revision = ++this.revision;
     this.busy.set(true);
     try {
-      const result = new Map<unknown, T>();
-      const add = (rows: readonly (T | null)[]) => {
-        for (const row of rows) if (row != null) result.set(this.key(row), row);
-      };
-      // A filtered ID lookup checks only off-page selections. Newly matching rows stay unchecked.
-      const missing = [...this.ids()].filter(key => !this.visible().has(key));
-      if (loadSelected && ps > 0 && missing.every(key => typeof key === "string")) {
-        add(data);
-        for (let offset = 0; offset < missing.length; offset += ps) {
-          const ids = missing.slice(offset, offset + ps);
-          const response = await loadSelected(ids);
-          if (revision !== this.revision) return;
-          const page = requireListPage(response);
-          const expected = new Set<unknown>(ids);
-          if (page.items.length !== page.totalCount || page.items.some(row => !row || !expected.delete(this.key(row))))
-            throw new IncompleteListPageError("Unexpected selected records.");
-          add(page.items);
-        }
-        if (result.size > total) throw new IncompleteListPageError("List changed while checking selected records.");
-        this.updateRows([...result.values()]);
+      const reviewed = loadedPage == null ? [...data, ...this.rows()] : undefined;
+      const result = await readSelection(this, data, total, ps, {
+        pi: loadedPage, loadPage: this.loadPage, loadSelected, current: () => revision === this.revision,
+        reviewed: reviewed && (() => reviewed),
+      });
+      if (!result || revision !== this.revision) return;
+      if (result.changed) {
+        this.reject(result.changed);
+        if (!this.onChanged) throw new IncompleteListPageError("Reviewed rows changed.");
+        await this.onChanged();
         return;
       }
-      if (data.length === total) add(data);
-      else if (this.loadPage && ps > 0) {
-        for (let pi = 1; pi <= Math.ceil(total / ps); pi++) {
-          if (loadedPage === pi) {
-            add(data);
-            continue;
-          }
-          const response = await this.loadPage(pi, ps);
-          if (revision !== this.revision) return;
-          const page = requireListPage(response);
-          if (page.totalCount !== total) break;
-          add(page.items);
-        }
-      }
-      if (loadedPage == null) {
-        // A bulk fetch discovers other pages. It cannot replace the snapshot the operator saw.
-        const reviewed = [...data, ...this.rows()];
-        const changed = reviewed.filter(row => !GeexListSelection.matches(row, result.get(this.key(row))));
-        if (changed.length) {
-          this.reject(changed);
-          if (!this.onChanged) throw new IncompleteListPageError("Reviewed rows changed.");
-          await this.onChanged();
-          return;
-        }
-      }
-      if (result.size !== total) throw new Error("List changed while checking all pages");
-      if (loadedPage != null) this.updateRows([...result.values()]);
-      else this.rows.set([...result.values()]);
+      if (loadedPage != null) this.updateRows([...result.rows.values()]);
+      else this.rows.set([...result.rows.values()]);
     } catch (error) {
       if (revision !== this.revision) return;
       if (loadedPage != null) this.clear();

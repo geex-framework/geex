@@ -56,9 +56,7 @@ public sealed class UserDeactivationService(IUnitOfWork uow, TimeProvider clock,
     {
         if (!uow.DbContext.SupportTransaction || uow.DbContext.Session.IsInTransaction)
             throw new InvalidOperationException("Scheduled deactivation requires a fresh transactional unit of work.");
-        _ = uow.StartExplicitTransaction();
-        try
-        {
+        await using var transaction = uow.StartExplicitTransaction();
         var user = uow.Query<User>().SingleOrDefault(x => x.Id == id);
         if (user == null || !user.IsEnable || user.DeactivationAt == null || user.DeactivationAt > clock.GetUtcNow())
         {
@@ -73,14 +71,5 @@ public sealed class UserDeactivationService(IUnitOfWork uow, TimeProvider clock,
         await uow.SaveChanges(cancellationToken);
         await uow.CommitExplicitTransaction();
         return true;
-        }
-        catch
-        {
-            if (uow.DbContext.Session.IsInTransaction)
-                await uow.DbContext.AbortTransactionAsync(CancellationToken.None);
-            uow.DbContext.MemoryDataCache.TypedCacheDictionary.Clear();
-            uow.DbContext.DbDataCache.TypedCacheDictionary.Clear();
-            throw;
-        }
     }
 }

@@ -32,6 +32,7 @@ public sealed class ValidateMiddlewareTests
             .TryAddTypeInterceptor<ValidateAttributeTypeInterceptor>()
             .AddQueryType(type => type.Name("Query").Field("check")
                 .Argument("input", argument => argument.Type<InputObjectType<T>>())
+                .Argument("label", argument => argument.Type<StringType>().Validate(ValidateRule.LengthMax(3)))
                 .Type<BooleanType>().Resolve(_ => true))
             .UseField<ValidateMiddleware>()
             .BuildRequestExecutorAsync().AsTask();
@@ -46,6 +47,19 @@ public sealed class ValidateMiddlewareTests
             Assert.Contains("LengthMax", error.ToString());
             Assert.Contains("maxLength", error.ToString());
         }
+    }
+
+    [Fact]
+    public async Task ArgumentErrorsPrecedeNestedErrorsEvenWhenTheObjectIsFirst()
+    {
+        var executor = await Build<ValidLimit>();
+        await using var result = await executor.ExecuteAsync("""
+            { check(input: { code: "12345678901" }, label: "long") }
+            """);
+        Assert.Collection(result.ExpectQueryResult().Errors!,
+            error => Assert.Equal("argument 'label'", error.Extensions!["fieldPath"]),
+            error => Assert.Equal("argument 'input'.code", error.Extensions!["fieldPath"]));
+        Assert.Null(result.ExpectQueryResult().Data?["check"]);
     }
 
     [Fact]

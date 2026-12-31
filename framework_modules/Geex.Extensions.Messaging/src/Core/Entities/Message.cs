@@ -7,6 +7,8 @@ using System.Threading;
 using System.Threading.Tasks;
 using Geex.MultiTenant;
 using Geex.Storage;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging;
 using MongoDB.Driver;
 using MongoDB.Entities;
 using MongoDB.Entities.Interceptors;
@@ -81,8 +83,37 @@ public partial class Message : Entity<Message>, IMessage, ITenantFilteredEntity,
         return Task.FromResult(this);
     }
 
-    internal string[] Distribute(string[] distinctUserIds)
+    internal void SendTo(string[] distinctUserIds)
     {
+        // ClientNotify 将空名单视为广播, 定向消息只通知本批提交后仍然有效的投递.
+        if (distinctUserIds.Length == 0) return;
+        var work = Uow;
+        var deliveryIds = Distribute(distinctUserIds);
+        work.DbContext.AfterSave(new object(), async () =>
+        {
+            try
+            {
+                using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+                var filter = Builders<MessageDistribution>.Filter;
+                var committed = await work.DbContext.Collection<MessageDistribution>()
+                    .Find(filter.Where(TenantScope.For<MessageDistribution>(TenantCode))
+                        & filter.Eq(row => row.MessageId, Id)
+                        & filter.In(row => row.Id, deliveryIds))
+                    .Project(row => row.ToUserId).ToListAsync(timeout.Token);
+                if (committed.Count > 0)
+                    await work.ClientNotify(new NewMessageClientNotify(this), timeout.Token, committed.Distinct().ToArray());
+            }
+            catch (Exception exception)
+            {
+                work.ServiceProvider.GetService<ILogger<Message>>()?.LogWarning(
+                    exception, "Message {MessageId} saved but realtime delivery failed.", Id);
+            }
+        });
+    }
+
+    private string[] Distribute(string[] distinctUserIds)
+    {
+        RequireTracked(Uow);
         var existingByUserId = Distributions
             .Where(x => distinctUserIds.Contains(x.ToUserId))
             .ToDictionary(x => x.ToUserId);

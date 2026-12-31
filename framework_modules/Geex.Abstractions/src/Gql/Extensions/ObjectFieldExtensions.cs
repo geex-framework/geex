@@ -7,6 +7,15 @@ namespace HotChocolate.Types;
 
 public static class ObjectFieldExtensions
 {
+    internal const string RedactedFields = "Geex.RedactedLogFields";
+
+    /// <summary>Mask these field names in request and response logs for this root operation.</summary>
+    public static IObjectFieldDescriptor RedactLogFields(this IObjectFieldDescriptor field, params string[] names)
+    {
+        field.Extend().Definition.ContextData[RedactedFields] = names;
+        return field;
+    }
+
     extension(IOutputField outputField)
     {
         public GeexFeatures GeexFeatures => new(outputField.ContextData);

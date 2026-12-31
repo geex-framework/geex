@@ -14,9 +14,10 @@ namespace Geex.Extensions.Authentication.Gql
             base.Configure(descriptor);
             descriptor.Field(x => x.Authenticate(default)).AllowAnonymous();
             descriptor.Field(x => x.ResetPasswordBySms(default!)).AllowAnonymous();
-            descriptor.Field(x => x.FederateAuthenticate(default)).AllowAnonymous();
-            descriptor.Field(x => x.ResolveLogin(default)).AllowAnonymous();
-            descriptor.Field(x => x.RegisterAndLinkLogin(default)).AllowAnonymous();
+            descriptor.Field(x => x.FederateAuthenticate(default)).RedactLogFields("code").AllowAnonymous();
+            descriptor.Field(x => x.ResolveLogin(default)).RedactLogFields("code").AllowAnonymous();
+            descriptor.Field(x => x.RegisterAndLinkLogin(default)).RedactLogFields("code").AllowAnonymous();
+            descriptor.Field(x => x.LinkLogin(default)).RedactLogFields("code");
         }
 
         private readonly IUnitOfWork _uow;

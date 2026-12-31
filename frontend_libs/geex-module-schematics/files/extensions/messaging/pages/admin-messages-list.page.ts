@@ -120,7 +120,6 @@ export class MessagingAdminListPage extends RoutedListComponent<Params, ManagedM
       const item = record();
       return this.review.reject(item, {
         current: () => item === record(),
-        confirm: () => this.mutation.confirmRefresh(),
         read: async () => {
           const fresh = initial ?? await this.readMessage(item.id);
           initial = undefined;

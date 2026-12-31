@@ -60,7 +60,7 @@ namespace Geex.Extensions.AuditLogs
 
                     try
                     {
-                        var data = new GraphQlLogData(context.Operation.Document, context.Operation.Definition);
+                        var data = new GraphQlLogData(context.Operation.Document, context.Operation.Definition, context.Operation.RootType);
                         using var uow = new GeexDbContext(context.RequestServices);
                         var session = context.Result switch
                         {

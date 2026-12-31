@@ -270,8 +270,6 @@ test("installs a single business menu, protected children, operations and the ho
   const registry = tree.readText(`${root}/module-registry.ts`);
   assert.equal(registry.match(/inventory\.menuContribution/g).length, 1);
   assert.match(registry, /Inventory: inventory.i18n\[locale\]/);
-  assert.match(tree.readText(`${root}/inventory/inventory.routes.ts`), /requireAccess\(AppPermission.inventory_mutation_editProduct\)/);
-  assert.match(tree.readText(`${root}/inventory/inventory.routes.ts`), /path: "edit\/:id"[^\n]*tab: \{ reuse: "path" \}/);
   for (const lang of ["zh-CN", "en-US"]) {
     const labels = tree.readText(root + "/inventory/i18n/" + lang + ".ts");
     assert.match(labels, /inventory_query_product:/);
@@ -301,6 +299,69 @@ test("installs a single business menu, protected children, operations and the ho
 
 const conflict = {};
 const angular = require("node:module").createRequire(path.resolve(__dirname, "../../geex-angular/package.json"));
+
+test("generated routes enforce list, create and combined edit permissions with the shared Delon guard", async () => {
+  const tree = await run(host());
+  const source = tree.readText(root + "/inventory/inventory.routes.ts");
+  angular("@angular/compiler");
+  const { Injector, runInInjectionContext } = angular("@angular/core");
+  const { ACLGuardService, ACLService, aclCanActivate } = angular("@delon/acl");
+  const { Router } = angular("@angular/router");
+  const { firstValueFrom } = angular("rxjs");
+  const redirects = [];
+  const injector = Injector.create({ providers: [
+    ACLGuardService, ACLService, angular("@delon/util/config").AlainConfigService,
+    { provide: Router, useValue: { navigateByUrl: url => redirects.push(url) } },
+  ] });
+  const bindings = { aclCanActivate, canLeaveGeexEdit() {}, AppPermission: new Proxy({}, { get: (_, key) => key }) };
+  const exports = {};
+  require("node:vm").runInNewContext(ts.transpile(source, { module: ts.ModuleKind.CommonJS }),
+    { exports, require: () => bindings });
+  const query = "inventory_query_product", create = "inventory_mutation_createProduct", edit = "inventory_mutation_editProduct";
+  for (const [url, required] of [["", [query]], ["edit", [create]], ["edit/:id", [query, edit]]]) {
+    const route = exports.inventoryRoutes.find(r => r.path === url);
+    assert.equal(route.canActivate[0], aclCanActivate);
+    if (url === "edit/:id") assert.equal(route.data.tab.reuse, "path");
+    for (const granted of [[], [query], [create], [edit], [edit, query]]) {
+      injector.get(ACLService).setRole(granted);
+      const allowed = required.every(key => granted.includes(key));
+      const result = runInInjectionContext(injector, () => aclCanActivate(route));
+      assert.equal(await firstValueFrom(result), allowed, url + "/" + granted);
+      assert.deepEqual(redirects.splice(0), allowed ? [] : ["/exception/403"]);
+    }
+  }
+  injector.destroy();
+});
+
+test("standard generated editors leave action labels to the shared layout", async () => {
+  const tree = await run(host());
+  const markup = tree.readText(root + "/inventory/pages/edit.page.html");
+  assert.doesNotMatch(markup, /\[(back|save)Text\]/);
+  for (const locale of ["zh-CN", "en-US"]) {
+    assert.doesNotMatch(tree.readText(root + "/inventory/i18n/" + locale + ".ts"), /^  (back|save):/m);
+  }
+});
+
+test("new business modules inherit the host's exact framework package version for the analyzer", async () => {
+  const input = host();
+  const core = "server/Acme.Core/Acme.Core.csproj";
+  const version = "[11.0.1-rc.1]";
+  input.overwrite(core, input.readText(core).replace("11.0.0", version));
+  const tree = await run(input);
+  const project = tree.readText(server + "/Acme.Inventory.Core.csproj");
+  for (const name of ["Geex.Common", "Geex.Analyzer"]) {
+    assert.ok(project.includes(`Include="${name}" Version="${version}"`), project);
+  }
+});
+
+test("a source-only host loads the matching analyzer as a compiler input", async () => {
+  const input = host();
+  const core = "server/Acme.Core/Acme.Core.csproj";
+  input.overwrite(core, '<Project><ItemGroup><ProjectReference Include="../geex/framework_modules/Geex.Common/src/Geex.Common.csproj" /></ItemGroup></Project>');
+  const project = (await run(input)).readText(server + "/Acme.Inventory.Core.csproj");
+  assert.match(project, /<ProjectReference Include="\.\.\/\.\.\/\.\.\/geex\/framework_modules\/Geex\.Analyzer\/src\/Geex\.Analyzer\.csproj"[^>]*OutputItemType="Analyzer"[^>]*ReferenceOutputAssembly="false"/);
+});
+
 require("node:vm").runInNewContext(ts.transpileModule(
   fs.readFileSync(path.resolve(__dirname, "../../geex-angular/src/edit-conflict.ts"), "utf8"),
   { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 } },
@@ -984,12 +1045,12 @@ test("binds the permission class even when its name is also a mutation method", 
       assert.ok(mutation.includes("." + verb + "OrderPermission(default!)).Authorize(" + permission + "." + verb + ")"));
     assert.equal(tree.readText(folder + ".Query.cs").split(".Authorize(" + permission + ".Query)").length, 3);
 
-    const { dir, inspect } = await openGeneratedBusiness(t, tree);
+    const { dir, inspect, refusesWrite } = await openBusinessClient(t, tree);
     const valid = inspect();
     assert.equal(valid.ok, true, valid.message);
     const shadowed = mutation.replace(permission + "." + member, module + "Permission." + member);
     fs.writeFileSync(path.join(dir, folder + ".Mutation.cs"), shadowed);
-    assert.match(inspect().message, new RegExp("Check " + module + "Permission authorization"));
+    refusesWrite(new RegExp("Check " + module + "Permission authorization"));
   }
 });
 
@@ -1220,14 +1281,228 @@ async function openGeneratedBusiness(t, tree) {
   const admin = path.join(dir, "client/admin/ClientApp");
   const inspect = () => {
     const checks = [];
-    checkModules({ root: dir, admin, manifest: {} }, (id, ok, message) => {
-      if (id.startsWith("business.")) checks.push({ ok, message });
+    checkModules({ root: dir, admin, manifest: {} }, (id, ok, message, level) => {
+      if (id.startsWith("business.")) checks.push({ ok, message, level });
     });
     assert.equal(checks.length, 1);
     return checks[0];
   };
   return { dir, admin, inspect, checkModules };
 }
+
+test("business checks accept an explicitly typed permission constructor and reject a mismatched key", async t => {
+  const { dir, inspect } = await openGeneratedBusiness(t, await run(host()));
+  const file = path.join(dir, server, "Inventory.Permission.cs");
+  const explicit = fs.readFileSync(file, "utf8").replaceAll('= new("', '= new InventoryPermission("');
+  fs.writeFileSync(file, explicit);
+  assert.equal(inspect().ok, true);
+  assert.equal(inspect().level, undefined);
+  fs.writeFileSync(file, explicit.replace("mutation_createProduct", "mutation_editProduct"));
+  assert.match(inspect().message, /Permission.Create/);
+  fs.writeFileSync(file, explicit.replace("query_product", "query_ product"));
+  assert.match(inspect().message, /Permission.Query/);
+});
+
+test("business checks flag custom permission values for review and reject missing declarations", async t => {
+  const { dir, inspect } = await openGeneratedBusiness(t, await run(host()));
+  const file = path.join(dir, server, "Inventory.Permission.cs");
+  const original = fs.readFileSync(file, "utf8");
+  fs.writeFileSync(file, original.replace('new("query_product");',
+    'new InventoryPermission(QueryKey);\n    private const string QueryKey = "query_product";'));
+  const review = inspect();
+  assert.equal(review.ok, true);
+  assert.equal(review.level, "warning");
+  assert.match(review.message, /InventoryPermission.Query.*inventory_query_product/);
+  fs.writeFileSync(file, original.replace("Permission Query ", "Permission QueryOther "));
+  assert.equal(inspect().ok, false);
+});
+
+test("existing routes can rename their local guard without changing the required permissions", async t => {
+  const { dir, inspect } = await openGeneratedBusiness(t, await run(host()));
+  const file = path.join(dir, root, "inventory/inventory.routes.ts");
+  const routes = `
+    const requireAccess = (key: AppPermission) => () => inject(ACLService).can(key) || inject(Router).parseUrl("/exception/403");
+    export const inventoryRoutes = [
+      { path: "", component: ProductListPage, canActivate: [requireAccess(AppPermission.inventory_query_product)] },
+      { path: "edit", component: ProductEditPage, canDeactivate: [canLeaveGeexEdit], canActivate: [requireAccess(AppPermission.inventory_mutation_createProduct)] },
+      { path: "edit/:id", component: ProductEditPage, canDeactivate: [canLeaveGeexEdit], data: {tab: {reuse: "path"}},
+        canActivate: [requireAccess(AppPermission.inventory_query_product), requireAccess(AppPermission.inventory_mutation_editProduct)] },
+    ];`;
+  for (const helper of ["requireAccess", "requirePermission"]) {
+    const local = routes.replaceAll("requireAccess", helper);
+    fs.writeFileSync(file, local);
+    assert.equal(inspect().ok, true, helper);
+    fs.writeFileSync(file, local.replace("inventory_mutation_editProduct", "inventory_query_product"));
+    assert.match(inspect().message, /Check route/);
+  }
+  const standardList = routes.replace("canActivate: [requireAccess(AppPermission.inventory_query_product)]",
+    'canActivate: [aclCanActivate], data: { guard: AppPermission.inventory_query_product, guard_url: "/exception/403" }');
+  fs.writeFileSync(file, standardList);
+  assert.equal(inspect().ok, true);
+  fs.writeFileSync(file, standardList.replace("guard: AppPermission.inventory_query_product", "guard: AppPermission.inventory_mutation_editProduct"));
+  assert.match(inspect().message, /Check route/);
+});
+
+test("business checks accept equivalent single-role guards and review combined project guards", async t => {
+  const { dir, inspect } = await openGeneratedBusiness(t, await run(host()));
+  const file = path.join(dir, root, "inventory/inventory.routes.ts");
+  const source = fs.readFileSync(file, "utf8");
+  const query = "AppPermission.inventory_query_product";
+  for (const value of ["{ role: [" + query + "] }", '{ role: [' + query + '], mode: "oneOf" }', "[" + query + "]"]) {
+    fs.writeFileSync(file, source.replace("guard: " + query, "guard: " + value));
+    const result = inspect();
+    assert.equal(result.ok, true, result.message);
+    assert.equal(result.level, undefined, value);
+  }
+  fs.writeFileSync(file, source.replace("guard: " + query, "guard: { role: projectRoles() }"));
+  assert.equal(inspect().level, "warning");
+  for (const value of [query, '"inventory_query_product"', "true", "{}"]) {
+    fs.writeFileSync(file, source.replace("guard: " + query, "guard: { role: " + value + " }"));
+    assert.match(inspect().message, /Check route/, value);
+  }
+  const split = source.replace('guard: { mode: "allOf", role: [' + query + ', AppPermission.inventory_mutation_editProduct] }',
+    "guard: " + query);
+  fs.writeFileSync(file, split);
+  assert.equal(inspect().ok, false);
+  for (const options of ["mode: editMode", 'mode: "allOf", except: invert']) {
+    const editGuard = roles => 'const editMode = "allOf" as const, invert = false;\n' + source.replace(
+      'mode: "allOf", role: [' + query + ', AppPermission.inventory_mutation_editProduct]',
+      options + ", role: [" + roles.join(", ") + "]");
+    for (const roles of [[query], [query, "AppPermission.inventory_mutation_createProduct"]]) {
+      fs.writeFileSync(file, editGuard(roles));
+      assert.match(inspect().message, /Check route inventory\/edit\/:id/);
+    }
+    fs.writeFileSync(file, editGuard([query, "AppPermission.inventory_mutation_editProduct"]));
+    assert.equal(inspect().level, "warning");
+  }
+  const combined = 'import { projectGuard } from "./access";\n' +
+    split.replaceAll("[aclCanActivate]", "[aclCanActivate, projectGuard]");
+  fs.writeFileSync(file, combined);
+  const review = inspect();
+  assert.equal(review.level, "warning", review.message);
+  assert.match(review.message, /edit\/:id.*inventory_mutation_editProduct/);
+  fs.writeFileSync(file, combined.replace(query, "AppPermission.inventory_mutation_createProduct"));
+  assert.equal(inspect().ok, false);
+});
+
+test("business checks bind authorization to its field independently of arguments and descriptions", async t => {
+  const { dir, inspect } = await openGeneratedBusiness(t, await run(host()));
+  const file = path.join(dir, server, "Gql/Product.Query.cs");
+  const source = fs.readFileSync(file, "utf8");
+  const permission = "global::Acme.Inventory.Core.InventoryPermission.Query";
+  for (const argument of ["default(QueryProductRequest)!", "null!"]) {
+    fs.writeFileSync(file, source.replace("Product(default!)", "Product(" + argument + ")"));
+    const result = inspect();
+    assert.equal(result.ok, true, result.message);
+    assert.equal(result.level, undefined);
+  }
+  const described = source.replace(".Authorize(", '.Description("Product list; https://example.org/docs").Authorize(');
+  fs.writeFileSync(file, described);
+  assert.equal(inspect().ok, true);
+  for (const policy of ["ResolvePolicy()", "Policies.Query"]) {
+    fs.writeFileSync(file, described.replace(permission, policy));
+    const review = inspect();
+    assert.equal(review.level, "warning", review.message);
+    assert.match(review.message, /Product.*inventory_query_product/);
+  }
+  for (const invalid of ["", ".Authorize()", ".Authorize(null!)", ".Authorize(InventoryPermission.Edit)",
+    '.Authorize("inventory_mutation_editProduct")', '.Description(".Authorize(InventoryPermission.Query)")']) {
+    fs.writeFileSync(file, described.replace(".Authorize(" + permission + ")", invalid));
+    assert.match(inspect().message, /Check Product authorization/, invalid);
+  }
+});
+
+async function openBusinessClient(t, tree) {
+  const client = "client/admin/ClientApp";
+  tree.create("server/Acme.Server/Acme.Server.csproj", "<Project />");
+  tree.create(client + "/package.json", '{"dependencies":{"@geexcode/geex-angular":"11.0.0"}}');
+  tree.create(client + "/node_modules/@geexcode/geex-angular/package.json", '{"version":"11.0.0"}');
+  tree.create(client + "/node_modules/@graphql-codegen/cli/index.js", `
+    exports.loadCodegenConfig = () => ({config: {schema: ["local.gql"]}});
+    exports.CodegenContext = class {};
+    exports.generate = () => [{filename: "client.gql.ts", content: "current"}];
+  `);
+  const business = await openGeneratedBusiness(t, tree);
+  const output = path.join(business.admin, "client.gql.ts");
+  const check = (...args) => require("node:child_process").spawnSync(process.execPath,
+    [path.resolve(__dirname, "../bin/geex.mjs"), "check", ...args], { cwd: business.admin, encoding: "utf8" });
+  function refusesWrite(reason) {
+    fs.writeFileSync(output, "previous");
+    const result = check("--write", "--json");
+    assert.equal(result.status, 1, result.stdout);
+    assert.match(result.stdout, reason);
+    assert.equal(fs.readFileSync(output, "utf8"), "previous");
+  }
+  return { ...business, output, check, refusesWrite };
+}
+
+test("geex check --write allows an extra Delon restriction when the project guard requires query access", async t => {
+  const { dir, output, check, refusesWrite } = await openBusinessClient(t, await run(host()));
+  const file = path.join(dir, root, "inventory/inventory.routes.ts");
+  const query = "AppPermission.inventory_query_product";
+  const edit = "AppPermission.inventory_mutation_editProduct";
+  const routes = fs.readFileSync(file, "utf8").replace("export const inventoryRoutes", `
+    import { inject } from "@angular/core";
+    import { ACLService } from "@delon/acl";
+    const requireAccess = (key: AppPermission) => () => inject(ACLService).can(key);
+    export const inventoryRoutes`)
+    .replace("[aclCanActivate]", "[requireAccess(" + query + "), aclCanActivate]")
+    .replace("guard: " + query, "guard: " + edit);
+  fs.writeFileSync(file, routes.replace("requireAccess(" + query, "requireAccess(" + edit));
+  refusesWrite(/Check route inventory\//);
+  const withGuard = guard => routes.replace("guard: " + edit, "guard: " + guard);
+  fs.writeFileSync(file, withGuard("{ ability: " + edit + " }"));
+  refusesWrite(/Check route inventory\//);
+  for (const guard of [edit, "{ ability: [" + edit + "] }"]) {
+    fs.writeFileSync(file, withGuard(guard));
+    fs.writeFileSync(output, "previous");
+    const result = check("--write", "--json");
+    assert.equal(result.status, 0, result.stdout);
+    const business = JSON.parse(result.stdout).checks.find(c => c.id === "business.inventory");
+    assert.equal(business.level, "warning");
+    assert.match(business.message, /inventory\/ requires inventory_query_product/);
+    assert.equal(fs.readFileSync(output, "utf8"), "current");
+  }
+});
+
+test("geex check --write requires both edit permissions before refreshing a client", async t => {
+  const { dir, output, check, refusesWrite } = await openBusinessClient(t, await run(host()));
+  const file = path.join(dir, root, "inventory/inventory.routes.ts");
+  const original = fs.readFileSync(file, "utf8");
+  const custom = original.replace("export const inventoryRoutes", `
+    import { inject } from "@angular/core";
+    import { ACLService } from "@delon/acl";
+    function projectGuard() { return inject(ACLService).can(AppPermission.inventory_query_product); }
+    export const inventoryRoutes`).replace("[aclCanActivate]", "[projectGuard]");
+  fs.writeFileSync(file, custom.replace('mode: "allOf"', 'mode: "oneOf"'));
+  refusesWrite(/Check route inventory\/edit\/:id/);
+  fs.writeFileSync(file, original.replace("guard: AppPermission.inventory_query_product", "guard: { role: AppPermission.inventory_query_product }"));
+  refusesWrite(/Check route inventory\//);
+  fs.writeFileSync(file, custom);
+  const query = path.join(dir, server, "Gql/Product.Query.cs");
+  const described = fs.readFileSync(query, "utf8").replace("Product(default!))",
+    'Product(default(QueryProductRequest)!)).Description("Product list")');
+  fs.writeFileSync(query, described.replace(".Authorize(global::Acme.Inventory.Core.InventoryPermission.Query)", ""));
+  refusesWrite(/Check Product authorization/);
+  fs.writeFileSync(query, described.replace("InventoryPermission.Query", "InventoryPermission.Edit"));
+  refusesWrite(/Check Product authorization/);
+  fs.writeFileSync(query, described);
+  const accepted = check("--write", "--json");
+  assert.equal(accepted.status, 0, accepted.stdout);
+  const business = JSON.parse(accepted.stdout).checks.find(c => c.id === "business.inventory");
+  assert.equal(business.level, "warning");
+  assert.match(business.message, /inventory\/.*inventory_query_product/);
+  assert.equal(fs.readFileSync(output, "utf8"), "current");
+  const readOnly = check();
+  assert.equal(readOnly.status, 0, readOnly.stdout);
+  assert.match(readOnly.stdout, /\[WARN\] business.inventory.*inventory_query_product/);
+  fs.writeFileSync(file, original.replace("guard: AppPermission.inventory_query_product", "guard: { role: [AppPermission.inventory_query_product] }"));
+  fs.writeFileSync(output, "previous");
+  const standard = check("--write");
+  assert.equal(standard.status, 0, standard.stdout);
+  assert.doesNotMatch(standard.stdout, /\[WARN\] business.inventory/);
+  assert.equal(fs.readFileSync(output, "utf8"), "current");
+});
 
 test("checks actual generated business bindings even when both permission names still occur", async t => {
   const { dir, admin, inspect, checkModules } = await openGeneratedBusiness(t, await run(host()));
@@ -1256,6 +1531,14 @@ test("checks actual generated business bindings even when both permission names 
     [root + "/module-registry.ts", 'from "./inventory"', 'from "./other"', /registry/],
     [root + "/module-registry.ts", "m.inventoryRoutes", "m.otherRoutes", /loadChildren/],
     [module + "inventory.routes.ts", key, "inventory_mutation_editProduct", /route/],
+    [module + "inventory.routes.ts", 'mode: "allOf"', 'mode: "oneOf"', /route/],
+    [module + "inventory.routes.ts", 'mode: "allOf", ', '', /route/],
+    [module + "inventory.routes.ts", "guard: AppPermission.inventory_query_product", "guard: { role: [AppPermission.inventory_mutation_editProduct] }", /route/],
+    [module + "inventory.routes.ts", "guard: AppPermission.inventory_query_product", "guard: [AppPermission.inventory_query_product, AppPermission.inventory_mutation_editProduct]", /route/],
+    [module + "inventory.routes.ts", 'mode: "allOf"', 'mode: "allOf", except: true', /route/],
+    [module + "inventory.routes.ts", 'mode: "allOf"', 'mode: "allOf", ability: [1]', /route/],
+    [module + "inventory.routes.ts", "canActivate: [aclCanActivate]", "canActivate: []", /route/],
+    [module + "inventory.routes.ts", "guard: AppPermission.inventory_query_product", "unused: AppPermission.inventory_query_product", /route/],
     [module + "inventory.routes.ts", "canDeactivate: [canLeaveGeexEdit]", "canDeactivate: []", /guard/],
     [module + "inventory.routes.ts", 'reuse: "path"', 'reuse: "full"', /reuse/],
     [module + "index.ts", 'link: "/inventory"', 'link: "/other"', /menu/],

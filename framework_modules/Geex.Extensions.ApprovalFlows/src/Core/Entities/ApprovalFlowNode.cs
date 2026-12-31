@@ -1,14 +1,12 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
-using System.Text.Json.Nodes;
 using System.Threading.Tasks;
 using Geex.Extensions.ApprovalFlows.Events;
 using Geex.Extensions.ApprovalFlows.Requests;
 using Geex.Extensions.Authentication;
 using Geex.Extensions.Identity;
 using Geex.Extensions.Messaging;
-using Geex.Extensions.Messaging.Requests;
 using Geex.Gql.Attributes;
 using Geex.Storage;
 using Microsoft.Extensions.DependencyInjection;
@@ -257,18 +255,8 @@ public partial class ApprovalFlowNode : Entity<ApprovalFlowNode>, IRevisioned
         }
         CarbonCopyUserIds = [.. CarbonCopyUserIds, .. recipients];
         flow.MarkRevisionChanged();
-        var message = await Uow.Request(new CreateMessageRequest
-        {
-            Severity = MessageSeverityType.Info,
-            Text = $"【工作流】: 审批人 {CurrentUser.User!.Nickname} 抄送了 {flow.Name} .",
-            Meta = new JsonObject([new("ApprovalFlowId", ApprovalFlowId)]),
-        });
-        await Uow.Request(new SendNotificationMessageRequest
-        {
-            MessageId = message.Id,
-            Revision = message.Revision,
-            ToUserIds = recipients
-        });
+        await Uow.SendApprovalNotificationAsync(ApprovalFlowId, recipients, MessageSeverityType.Info,
+            $"【工作流】: 审批人 {CurrentUser.User!.Nickname} 抄送了 {flow.Name} .");
     }
     //public ImmutableDictionary<string, string> AttachFiles { get; set; } = new Dictionary<string, string>().ToImmutableDictionary();
 
@@ -357,18 +345,8 @@ public partial class ApprovalFlowNode : Entity<ApprovalFlowNode>, IRevisioned
         this.NodeStatus |= ApprovalFlowNodeStatus.Consulting;
         ApprovalFlow.Value.MarkRevisionChanged();
         var user = CurrentUser.User;
-        var messageEntity = await this.Uow.Request(new CreateMessageRequest()
-        {
-            Severity = MessageSeverityType.Warn,
-            Text = $"【工作流】: {this.ApprovalFlow.Value.Name} 的审批人 {user.Nickname} 向您发起了征询.",
-            Meta = new JsonObject([new("ApprovalFlowId", this.ApprovalFlowId)]),
-        });
-        await this.Uow.Request(new SendNotificationMessageRequest()
-        {
-            MessageId = messageEntity.Id,
-            Revision = messageEntity.Revision,
-            ToUserIds = recipients
-        });
+        await Uow.SendApprovalNotificationAsync(ApprovalFlowId, recipients, MessageSeverityType.Warn,
+            $"【工作流】: {ApprovalFlow.Value.Name} 的审批人 {user.Nickname} 向您发起了征询.");
     }
 
     //public async Task AddAttachFile(Guid fileId)
@@ -509,18 +487,8 @@ public partial class ApprovalFlowNode : Entity<ApprovalFlowNode>, IRevisioned
         this.ApprovalComment = "已撤回";
         Uow.Create(this.Id, ApprovalFlowNodeLogType.Withdraw, CurrentUser.UserId, "", "");
         flow.ActiveIndex -= 1;
-        var messageEntity = await this.Uow.Request(new CreateMessageRequest()
-        {
-            Severity = MessageSeverityType.Info,
-            Text = $"【工作流】: 审批人 {this.AuditUser.Value.Nickname} 撤回了审批意见.",
-            Meta = new JsonObject([new("ApprovalFlowId", this.ApprovalFlowId)]),
-        });
-        await this.Uow.Request(new SendNotificationMessageRequest()
-        {
-            MessageId = messageEntity.Id,
-            Revision = messageEntity.Revision,
-            ToUserIds = [.. this.CarbonCopyUserIds]
-        });
+        await Uow.SendApprovalNotificationAsync(ApprovalFlowId, [.. CarbonCopyUserIds], MessageSeverityType.Info,
+            $"【工作流】: 审批人 {AuditUser.Value.Nickname} 撤回了审批意见.");
     }
 }
 
