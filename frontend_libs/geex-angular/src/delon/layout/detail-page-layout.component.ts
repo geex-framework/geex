@@ -23,7 +23,7 @@ import { observeBlockSize } from "./observe-block-size";
     }
   `],
   template: `
-    <geex-page-header [title]="title()" [parentUrl]="parentUrl()" [tags]="headerTags()" [info]="headerInfo()"
+    <geex-page-header pageType="detail" [title]="title()" [parentUrl]="parentUrl()" [tags]="headerTags()" [info]="headerInfo()"
       [action]="headerAction()" [tab]="headerTab()" [showBack]="showBack()" [backText]="backText()" (back)="back.emit()" />
     <div class="detail" data-geex-region="页体">
       <div class="main" data-geex-region="页体.主要内容区域"><ng-content /></div>

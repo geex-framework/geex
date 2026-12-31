@@ -1390,7 +1390,7 @@ declare function geexTabKey(url: string, policy: GeexTabOptions): string;
 declare class GeexTabPolicy {
     private readonly menus;
     private readonly defaults;
-    menuPath(url: string): Menu[];
+    menuPath(url: string, recursive?: boolean): Menu[];
     resolve(url: string, snapshot?: ActivatedRouteSnapshot): GeexTabOptions;
     key(url: string, snapshot?: ActivatedRouteSnapshot): string;
     static ɵfac: _angular_core.ɵɵFactoryDeclaration<GeexTabPolicy, never>;
@@ -1399,7 +1399,8 @@ declare class GeexTabPolicy {
 declare module "@angular/router" {
     interface RouteData {
         tab?: GeexTabOptions;
-        pageIcon?: string | false;
+        prefixIcon?: string | false;
+        suffixIcon?: string | false;
     }
 }
 
@@ -1445,7 +1446,9 @@ declare class GeexTabsDirective implements OnInit, OnDestroy {
     private readonly originalContextMenu;
     private readonly originalTo;
     constructor();
-    icon(item: ReuseItem): string | undefined;
+    private route;
+    prefixIcon(item: ReuseItem): string | undefined;
+    suffixIcon(item: ReuseItem): string | undefined;
     ngOnInit(): void;
     ngOnDestroy(): void;
     static ɵfac: _angular_core.ɵɵFactoryDeclaration<GeexTabsDirective, never>;
@@ -1478,6 +1481,7 @@ declare abstract class GeexPageLayout {
 }
 declare class GeexPageHeaderComponent {
     readonly title: _angular_core.InputSignal<string>;
+    readonly pageType: _angular_core.InputSignal<"create" | "edit" | "list" | "detail" | undefined>;
     readonly parentUrl: _angular_core.InputSignal<string | undefined>;
     readonly recordName: _angular_core.InputSignal<string | null | undefined>;
     readonly recordUrl: _angular_core.InputSignal<string | undefined>;
@@ -1502,7 +1506,7 @@ declare class GeexPageHeaderComponent {
     protected readonly ancestors: _angular_core.Signal<_delon_theme.Menu[]>;
     constructor();
     static ɵfac: _angular_core.ɵɵFactoryDeclaration<GeexPageHeaderComponent, never>;
-    static ɵcmp: _angular_core.ɵɵComponentDeclaration<GeexPageHeaderComponent, "geex-page-header", never, { "title": { "alias": "title"; "required": true; "isSignal": true; }; "parentUrl": { "alias": "parentUrl"; "required": false; "isSignal": true; }; "recordName": { "alias": "recordName"; "required": false; "isSignal": true; }; "recordUrl": { "alias": "recordUrl"; "required": false; "isSignal": true; }; "tags": { "alias": "tags"; "required": false; "isSignal": true; }; "action": { "alias": "action"; "required": false; "isSignal": true; }; "info": { "alias": "info"; "required": false; "isSignal": true; }; "tab": { "alias": "tab"; "required": false; "isSignal": true; }; "showBack": { "alias": "showBack"; "required": false; "isSignal": true; }; "backDisabled": { "alias": "backDisabled"; "required": false; "isSignal": true; }; "backText": { "alias": "backText"; "required": false; "isSignal": true; }; }, { "back": "back"; }, never, ["*"], true, never>;
+    static ɵcmp: _angular_core.ɵɵComponentDeclaration<GeexPageHeaderComponent, "geex-page-header", never, { "title": { "alias": "title"; "required": true; "isSignal": true; }; "pageType": { "alias": "pageType"; "required": false; "isSignal": true; }; "parentUrl": { "alias": "parentUrl"; "required": false; "isSignal": true; }; "recordName": { "alias": "recordName"; "required": false; "isSignal": true; }; "recordUrl": { "alias": "recordUrl"; "required": false; "isSignal": true; }; "tags": { "alias": "tags"; "required": false; "isSignal": true; }; "action": { "alias": "action"; "required": false; "isSignal": true; }; "info": { "alias": "info"; "required": false; "isSignal": true; }; "tab": { "alias": "tab"; "required": false; "isSignal": true; }; "showBack": { "alias": "showBack"; "required": false; "isSignal": true; }; "backDisabled": { "alias": "backDisabled"; "required": false; "isSignal": true; }; "backText": { "alias": "backText"; "required": false; "isSignal": true; }; }, { "back": "back"; }, never, ["*"], true, never>;
 }
 
 declare class ListPageLayoutComponent extends GeexPageLayout {

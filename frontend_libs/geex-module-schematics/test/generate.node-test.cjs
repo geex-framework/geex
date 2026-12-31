@@ -321,6 +321,9 @@ test("generated routes enforce list, create and combined edit permissions with t
   for (const [url, required] of [["", [query]], ["edit", [create]], ["edit/:id", [query, edit]]]) {
     const route = exports.inventoryRoutes.find(r => r.path === url);
     assert.equal(route.canActivate[0], aclCanActivate);
+    assert.equal(route.data.pageIcon, undefined);
+    assert.equal(route.data.prefixIcon, undefined);
+    assert.equal(route.data.suffixIcon, undefined);
     if (url === "edit/:id") assert.equal(route.data.tab.reuse, "path");
     for (const granted of [[], [query], [create], [edit], [edit, query]]) {
       injector.get(ACLService).setRole(granted);

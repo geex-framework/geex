@@ -36,8 +36,8 @@ export class GeexTabPolicy {
   private readonly menus = inject(MenuService);
   private readonly defaults = inject(GEEX_TAB_DEFAULTS);
 
-  menuPath(url: string): Menu[] {
-    return this.menus.getPathByUrl(geexTabPath(url), false);
+  menuPath(url: string, recursive = false): Menu[] {
+    return this.menus.getPathByUrl(geexTabPath(url), recursive);
   }
 
   resolve(url: string, snapshot?: ActivatedRouteSnapshot): GeexTabOptions {
@@ -56,6 +56,7 @@ export class GeexTabPolicy {
 declare module "@angular/router" {
   interface RouteData {
     tab?: GeexTabOptions;
-    pageIcon?: string | false;
+    prefixIcon?: string | false;
+    suffixIcon?: string | false;
   }
 }

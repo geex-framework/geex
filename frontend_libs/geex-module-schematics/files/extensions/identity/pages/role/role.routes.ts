@@ -14,7 +14,7 @@ export const roleRoutes: Routes = [
   },
   {
     path: "edit", component: RoleEditComponent, canActivate: [aclCanActivate], canDeactivate: [canLeaveGeexEdit],
-    data: { pageIcon: "edit", guard: AppPermission.identity_mutation_createRole, guard_url: "/exception/403" },
+    data: { guard: AppPermission.identity_mutation_createRole, guard_url: "/exception/403" },
   },
   {
     path: "edit/:id", component: RoleEditComponent, canDeactivate: [canLeaveGeexEdit],
@@ -24,7 +24,6 @@ export const roleRoutes: Routes = [
         || inject(Router).parseUrl("/exception/403"),
     ],
     data: {
-      pageIcon: "edit",
       tab: { reuse: "path" },
       guard: AppPermission.identity_query_roles,
       guard_url: "/exception/403",

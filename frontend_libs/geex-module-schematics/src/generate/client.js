@@ -76,12 +76,11 @@ export const ${alias}Routes: Routes = [
   },
   {
     path: "edit", component: ${E}EditPage, canActivate: [aclCanActivate], canDeactivate: [canLeaveGeexEdit],
-    data: { pageIcon: "edit", guard: ${permissions.create}, guard_url: "/exception/403" },
+    data: { guard: ${permissions.create}, guard_url: "/exception/403" },
   },
   {
     path: "edit/:id", component: ${E}EditPage, canActivate: [aclCanActivate], canDeactivate: [canLeaveGeexEdit],
     data: {
-      pageIcon: "edit",
       tab: { reuse: "path" },
       guard: { mode: "allOf", role: [${permissions.read}, ${permissions.edit}] },
       guard_url: "/exception/403",
