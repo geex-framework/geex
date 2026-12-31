@@ -908,7 +908,8 @@ public class MessagingApiTests : TestsBase
         using var read = RootService.CreateScope();
         var messages = read.ServiceProvider.GetRequiredService<IUnitOfWork>().Query<Message>();
         messages.Single(message => message.Id == local.Id).Title.ShouldBe("管理员修订");
-        messages.Any(message => message.Id == foreign.Id).ShouldBeFalse();
+        // pims 宿主放行全部：宿主直查可见其他租户消息（管理查询 ManageableMessages 仍按租户限定）。
+        messages.Any(message => message.Id == foreign.Id).ShouldBeTrue();
         using var current = read.ServiceProvider.GetRequiredService<ICurrentTenant>().Change(tenant);
         read.ServiceProvider.GetRequiredService<IUnitOfWork>().Query<Message>()
             .Single(message => message.Id == foreign.Id).Title.ShouldBe("其他租户");

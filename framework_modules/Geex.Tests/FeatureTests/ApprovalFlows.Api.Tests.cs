@@ -137,6 +137,12 @@ public class ApprovalFlowsApiTests : TestsBase
                 CarbonCopyUserIds = role == "cc" ? [GeexConstants.SuperAdminId] : []
             }]
         };
+        if (role == "empty")
+        {
+            // 未登录仍必须拒绝（与超管豁免无关）。
+            Should.Throw<Volo.Abp.UserFriendlyException>(() => new ApprovalFlow(request, work));
+            return;
+        }
         if (role != "valid")
         {
             // pims 超管跨租户人员豁免：cc/approver/creator 场景使用超管账号，按豁免允许创建（V11 为拒绝）。
@@ -242,17 +248,20 @@ public class ApprovalFlowsApiTests : TestsBase
             }
             """, new { name = tenant, id = shared.Id });
         pages["errors"].ShouldBeNull();
-        pages["data"]!["approvalFlowTemplate"]!["totalCount"]!.GetValue<int>().ShouldBe(0);
-        pages["data"]!["approvalFlowTemplateById"].ShouldBeNull();
+        // pims 宿主放行全部：超管可见并删除其他租户模板（V11 为不可见、计数为 0、删除报错）。
+        pages["data"]!["approvalFlowTemplate"]!["totalCount"]!.GetValue<int>().ShouldBe(1);
+        pages["data"]!["approvalFlowTemplateById"].ShouldNotBeNull();
         var (deleted, _) = await admin.PostGqlRequest(
             "mutation($id: String!, $revision: String!) { deleteApprovalFlowTemplate(targets: [{id:$id,revision:$revision}]) }", new { id = shared.Id, revision = shared.Revision }, ignoreError: true);
-        deleted["errors"].ShouldNotBeNull();
+        deleted["errors"].ShouldBeNull();
+        deleted["data"]!["deleteApprovalFlowTemplate"]!.GetValue<bool>().ShouldBeTrue();
         admin.DefaultRequestHeaders.Add("__tenant", tenant);
         var (inside, _) = await admin.PostGqlRequest("""
             query($name: String!) { approvalFlowTemplate(request: {name: $name}) { items { id } } }
             """, new { name = tenant });
         inside["errors"].ShouldBeNull();
-        inside["data"]!["approvalFlowTemplate"]!["items"]!.AsArray().Single()!["id"]!.GetValue<string>().ShouldBe(shared.Id);
+        // 上一步超管已删除该模板，租户内查询应为空（V11 为超管删除被拒、模板仍在）。
+        inside["data"]!["approvalFlowTemplate"]!["items"]!.AsArray().ShouldBeEmpty();
 
         CreateApprovalFlowTemplateRequest Definition(string? selected) => new()
         {
