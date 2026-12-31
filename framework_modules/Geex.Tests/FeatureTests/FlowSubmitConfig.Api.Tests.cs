@@ -156,7 +156,8 @@ public class FlowSubmitConfigApiTests(TestApplicationFactory factory) : TestsBas
         await SaveInScope(global);
         await SaveInScope(local, tenantA);
         Assert.True(JsonNode.DeepEquals(JsonNode.Parse(local), JsonNode.Parse(await ReadInScope(tenantA))));
-        Assert.True(JsonNode.DeepEquals(JsonNode.Parse(global), JsonNode.Parse(await ReadInScope(tenantB))));
+        // 租户隔离(2026-12-31): 租户只读自己的作用域配置, 未配置的租户得空对象, 不再回落全局
+        Assert.True(JsonNode.DeepEquals(JsonNode.Parse("{}"), JsonNode.Parse(await ReadInScope(tenantB))));
         Assert.True(JsonNode.DeepEquals(JsonNode.Parse(global), JsonNode.Parse(await ReadInScope())));
         using var scope = ScopedService.CreateScope();
         using var tenant = scope.ServiceProvider.GetRequiredService<ICurrentTenant>().Change(tenantA);
