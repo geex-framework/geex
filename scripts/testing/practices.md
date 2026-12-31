@@ -67,11 +67,27 @@ Core/Extensions 通过 `TestsBase` 客户端 POST 到 `/graphql` 的请求和响
 ./scripts/testing/test-practices.ps1 -TemplateRoot $template -TemplateSchema $templateSchema -PlatformRoot $platform -PlatformSchema $platformSchema -PurchaseOrderRoot $purchaseOrder -PurchaseOrderSchema $purchaseOrderSchema
 ~~~
 
-当提供 `-TemplateRoot` 时, CLI 测试还会只读核对完整项目模板中的 Geex 技能/版本清单和 `AGENTS.md` 技能段落. 无需启动宿主时, 将 `GEEX_TEMPLATE_ROOT` 设为模板根目录的绝对路径, 单独执行 `node --test frontend_libs/geex-module-schematics/test/skills.node-test.mjs`.
-
 查看输出目录内的 hosts.json 和各步骤回执. geex check 对照已安装模板/清单/后端注册/前端路由/权限/操作来源和生成结果. 修复未归属的文档和生成文件后, 在宿主根目录执行 `pnpm --dir client/admin/ClientApp exec geex check --schema $schema --write`, 再运行只读检查及宿主的生产构建和业务测试. 选择有权和无权的角色验证操作结果.
 
 每一步的 `<步骤名>.json` 可原样用作 [清单中的命令](schemas/practices-evidence.schema.json#/$defs/command) 和 `fromReceipts` 的输入. `workingDirectory` 是启动命令时的工作目录. `outputDirectory`/`commandRef`/`logRef` 相对本次运行目录解析. `sha256` 为原始日志的 SHA-256 小写十六进制值. 若命令返回非零退出码, 则执行器应在中止后续步骤前保存该退出码和起止时间.
+
+## 技能一致性检查
+
+项目升级时, 在管理端使用配套的 [`geex skills check`](../../frontend_libs/geex-module-schematics/README.md#geex-skills) 核对项目技能/清单和根 `AGENTS.md` 的托管段. 提供 `-TemplateRoot` 时, CLI 测试还会对照框架分发源核对完整模板. 单独回归时, 将 `GEEX_TEMPLATE_ROOT` 设为已安装依赖的模板根目录, 从框架根运行 `node --test frontend_libs/geex-module-schematics/test/skills.node-test.mjs`.
+
+若个人也安装了同名技能, 可从框架根运行[只读检查](../../frontend_libs/geex-module-schematics/scripts/check-global-skills.mjs). 按目标版本选择一种来源.
+
+~~~powershell
+# 与当前框架源码比较
+node frontend_libs/geex-module-schematics/scripts/check-global-skills.mjs
+
+# 与已安装依赖的完整项目比较, 先执行该项目的 geex skills check
+node frontend_libs/geex-module-schematics/scripts/check-global-skills.mjs --project $projectRoot
+~~~
+
+默认个人目录为 `$CODEX_HOME/skills`, 未设置时用 `$HOME/.codex/skills`. 可用 `--global <技能目录>` 指定其他位置. 检查覆盖选定来源的业务技能目录内的全部文件, 比较时统一 CRLF 和 LF. 独立的个人技能不参与比较.
+
+一致时退出码为 0. 若项目检查失败, 则先按项目的版本和冲突提示处理. 若报告 `Missing` / `Changed` / `Extra`, 则按相对路径核对来源与个人定制, 同步后重跑同一命令. 两类失败均返回非零, 检查器不写入文件.
 
 ## 独立验收的证据
 

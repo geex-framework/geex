@@ -313,6 +313,60 @@ if (process.env.GEEX_TEMPLATE_ROOT) {
   });
 }
 
+function checkGlobal(directory, ...args) {
+  const script = path.resolve(import.meta.dirname, "../scripts/check-global-skills.mjs");
+  return spawnSync(process.execPath, [script, "--global", directory, ...args], { encoding: "utf8" });
+}
+
+test("the global check compares all managed files, ignores unrelated skills and never repairs drift", t => {
+  const { root, run, save, read, exists } = fixture(t);
+  assert.deepEqual(run("init"), []);
+  const global = path.join(root, ".agents/skills");
+  const reference = ".agents/skills/geex-graphql/references/operations.md";
+  const script = ".agents/skills/geex-testing/scripts/Test-Trx.ps1";
+  const extra = ".agents/skills/geex-backend/references/retired.md";
+  save(reference, read(reference).replaceAll("\n", "\r\n"));
+  save(".agents/skills/geex-login/SKILL.md", "personal");
+  const matching = checkGlobal(global);
+  assert.equal(matching.status, 0, matching.stderr);
+  assert.match(matching.stdout, /6 skills/);
+
+  save(example, "local");
+  save(reference, "custom");
+  fs.unlinkSync(path.join(root, script));
+  save(extra, "keep");
+  const changed = checkGlobal(global);
+  assert.equal(changed.status, 1);
+  for (const file of [example, reference, script, extra]) {
+    assert.ok(changed.stderr.includes(file.slice(".agents/skills/".length)), changed.stderr);
+  }
+  assert.equal(read(example), "local");
+  assert.equal(read(reference), "custom");
+  assert.equal(exists(script), false);
+  assert.equal(read(extra), "keep");
+  assert.equal(read(".agents/skills/geex-login/SKILL.md"), "personal");
+  assert.equal(checkGlobal(path.join(root, "absent")).status, 1);
+  assert.equal(exists("absent"), false);
+});
+
+test("the global check verifies the chosen project's routing before trusting its manifest", t => {
+  const { root, run, save, read } = fixture(t);
+  assert.deepEqual(run("init"), []);
+  const global = path.join(root, ".agents/skills");
+  assert.equal(checkGlobal(global, "--project", root).status, 1);
+  const modules = path.join(root, "client/admin/ClientApp/node_modules/@geexcode");
+  fs.mkdirSync(modules, { recursive: true });
+  fs.symlinkSync(path.resolve(bundle, "../.."), path.join(modules, "geex-module-schematics"), "junction");
+  const matching = checkGlobal(global, "--project", root);
+  assert.equal(matching.status, 0, matching.stderr);
+  assert.match(matching.stdout, /@geexcode\/geex-module-schematics@/);
+  save("AGENTS.md", read("AGENTS.md").replace("## Geex", "## Local"));
+  const invalid = checkGlobal(global, "--project", root);
+  assert.equal(invalid.status, 1);
+  assert.match(invalid.stderr, /AGENTS\.md/);
+  assert.match(read("AGENTS.md"), /## Local/);
+});
+
 test("a mismatched pinned CLI package does not silently change a project", t => {
   const { run, save, exists } = fixture(t);
   save("client/admin/ClientApp/package.json", JSON.stringify({

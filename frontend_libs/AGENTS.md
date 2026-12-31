@@ -48,6 +48,7 @@
 - 当调整任务与技能的对应关系时, 作者应更新[分发清单](geex-module-schematics/files/skills/catalog.json).
 - 当技能内容或对应关系变化时, 模板维护者应使用同一候选包的 [geex skills sync](geex-module-schematics/README.md#geex-skills) 重新生成完整项目模板的技能/清单和任务说明.
 - 当验证模板时, 执行者应在生成的完整项目中运行 `geex skills check`.
+- 若开发者另装同名个人技能, 则升级 Geex 时应按[技能一致性检查](../scripts/testing/practices.md#技能一致性检查)核对个人副本和目标版本.
 
 ## 定位源文件
 
