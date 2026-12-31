@@ -20,6 +20,14 @@ namespace HotChocolate.Types
 {
     public static class HotChocolateTypesExtension
     {
+        // pims 旧契约保留：V11 已删除该方法，历史上为 Obsolete 空操作，恢复以兼容存量 GqlConfig 调用点。
+        [Obsolete]
+        public static void ConfigEntity<T>(
+            this IObjectTypeDescriptor<T> @this) where T : class, IEntity
+        {
+            //@this.IgnoreMethods();
+        }
+
         public static IInterfaceTypeDescriptor<T> IgnoreMethods<T>(
       this IInterfaceTypeDescriptor<T> descriptor)
         {

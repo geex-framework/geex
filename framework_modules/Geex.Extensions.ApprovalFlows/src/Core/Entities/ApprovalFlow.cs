@@ -427,9 +427,10 @@ public partial class ApprovalFlow : Entity<ApprovalFlow>, ITenantFilteredEntity,
     public ApprovalFlowEntitySummary? AssociatedEntitySummary => AssociatedEntityType != null && AssociatedEntity.Value is { } entity
         ? AssociatedEntityType.Summarize(this, entity) : null;
 
-    public async Task CloseAsync(string nodeId, string revision)
+    public async Task CloseAsync(string nodeId, string? revision = null)
     {
-        RequireRevision(revision);
+        // pims 兼容：旧调用不传 revision 时取当前流程版本（保存期仍有乐观锁兜底）。
+        RequireRevision(revision ?? Revision ?? "");
         var node = ActiveNode;
         if (node == null || node.Id != nodeId || !node.CanOperate
             || !node.NodeStatus.HasFlag(ApprovalFlowNodeStatus.Started))
