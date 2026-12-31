@@ -45,7 +45,8 @@ public partial class Setting : Entity<Setting>, ISetting, IRevisioned, IRevision
         return setting;
     }
 
-    internal async Task SetValueAsync(JsonNode? value, IServiceProvider services, CancellationToken cancellationToken)
+    // pims 旧调用兼容（迁移/种子直接改值）：开放为 public，调用方与 ISettingService.SetAsync 共用同一实现。
+    public async Task SetValueAsync(JsonNode? value, IServiceProvider services, CancellationToken cancellationToken)
     {
         // 异步校验期间调用方仍可修改输入. 只有校验成功的快照才能进入跟踪状态.
         var candidate = value?.DeepClone();
