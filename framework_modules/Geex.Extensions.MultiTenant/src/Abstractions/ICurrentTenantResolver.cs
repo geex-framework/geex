@@ -6,7 +6,7 @@
     public interface ICurrentTenantResolver
     {
         /// <summary>
-        /// 租户解析优先级 query>header>cookie
+        /// 已认证普通账号使用身份声明, 其他请求依次读取查询参数/请求头/Cookie 中的 __tenant.
         /// </summary>
         /// <returns></returns>
         string? Resolve();

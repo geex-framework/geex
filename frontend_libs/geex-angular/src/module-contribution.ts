@@ -1,5 +1,6 @@
 import { EnvironmentProviders, InjectionToken, Injector, makeEnvironmentProviders } from "@angular/core";
 import type { GeexModule } from "./modules";
+import type { GeexMenuItem } from "./menu-contribution";
 
 export interface GeexModuleContributionContext {
   readonly injector: Injector;
@@ -8,6 +9,8 @@ export interface GeexModuleContributionContext {
 
 export interface GeexModuleContribution {
   readonly createModules: (context: GeexModuleContributionContext) => Readonly<Record<string, GeexModule>>;
+  /** Applied to the final menu, including saved settings and dynamically contributed entries. */
+  readonly isMenuVisible?: (item: GeexMenuItem) => boolean;
 }
 
 export const GEEX_MODULE_CONTRIBUTIONS = new InjectionToken<readonly GeexModuleContribution[]>(

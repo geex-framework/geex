@@ -161,6 +161,8 @@ https://casbin.org/docs/en/tutorials
 
 Note: you can also initialize an enforcer with policy in DB instead of file, see [Persistence](#persistence) section for details.
 
+When a watcher reloads a policy, the enforcer rebuilds the role links by default. If you call `EnableAutoBuildRoleLinks(false)` before loading, call `BuildRoleLinks()` after the load. Rebuilding refreshes cached membership checks and clears cached decisions when automatic cache cleanup is enabled.
+
 2. Add an enforcement hook into your code right before the access happens:
 
    ```c#

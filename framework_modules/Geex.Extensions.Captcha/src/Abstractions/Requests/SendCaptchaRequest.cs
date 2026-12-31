@@ -1,26 +1,35 @@
-using System;
-using Geex.Extensions.Captcha.Abstractions;
+using Geex.Extensions.Authentication;
 using Geex.Gql.Types.Scalars;
 using HotChocolate;
-using HotChocolate.Types;
 using MediatX;
 
 namespace Geex.Extensions.Captcha.Abstractions.Requests;
 
 public record SendCaptchaRequest : IRequest<Core.Captcha>
 {
-    public CaptchaProvider CaptchaProvider { get; set; } = default!;
+    public required CaptchaProvider CaptchaProvider { get; set; }
+    public required CaptchaPurpose Purpose { get; set; }
+    public string? UserIdentifier { get; set; }
 
     [GraphQLType(typeof(ChinesePhoneNumberType))]
     public string? SmsCaptchaPhoneNumber { get; set; }
 
-    public class SendCaptchaRequestGqlConfig : GqlConfig.Input<SendCaptchaRequest>
+    internal string GetAuthenticationSubject()
     {
-        protected override void Configure(IInputObjectTypeDescriptor<SendCaptchaRequest> descriptor)
+        var provider = CaptchaRoute.AuthenticationProvider(Purpose);
+        if (provider == CaptchaProvider.Image && CaptchaProvider == provider &&
+            !string.IsNullOrWhiteSpace(UserIdentifier) && SmsCaptchaPhoneNumber == null)
         {
-            descriptor.Validate(
-                r => r.CaptchaProvider != CaptchaProvider.Sms || !r.SmsCaptchaPhoneNumber.IsNullOrEmpty(),
-                "SmsCaptchaPhoneNumber is required for SMS captcha.");
+            return UserIdentifier.Trim();
         }
+
+        if (provider == CaptchaProvider.Sms && CaptchaProvider == provider && UserIdentifier == null &&
+            ChinesePhoneNumberType.IsValid(SmsCaptchaPhoneNumber))
+        {
+            return SmsCaptchaPhoneNumber!;
+        }
+
+        throw new BusinessException(GeexExceptionType.ValidationFailed,
+            message: "登录图片验证码需要指定账号, 短信验证码需要指定有效手机号.");
     }
 }

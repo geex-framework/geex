@@ -62,6 +62,7 @@ namespace Geex
         /// on purpose, no need to handle
         /// </summary>
         public static GeexExceptionType OnPurpose { get; } = new(nameof(OnPurpose), nameof(OnPurpose), nameof(OnPurpose), LogLevel.Information);
+        public static GeexExceptionType Forbidden { get; } = new(nameof(Forbidden), nameof(Forbidden), "Access denied.");
         /// <summary>
         /// data not found
         /// </summary>

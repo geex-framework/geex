@@ -15,6 +15,7 @@ public partial class User
         {
             descriptor.BindFieldsExplicitly();
             descriptor.Field(x => x.Id);
+            descriptor.Field(x => x.Revision);
             descriptor.Field(x => x.CreatedOn);
             descriptor.Field(x => x.ModifiedOn);
             descriptor.Field(x => x.Username);
@@ -47,6 +48,21 @@ public partial class User
             map.SetIsRootClass(true);
             map.AutoMap();
             indexConfig.MapEntityDefaultIndex();
+            indexConfig.MapIndex(x => x.Ascending(u => u.UsernameScope).Ascending(u => u.Username), options =>
+            {
+                options.Unique = true;
+                options.PartialFilterExpression = Builders<User>.Filter.Exists(u => u.UsernameScope);
+            });
+            indexConfig.MapIndex(x => x.Ascending(u => u.TenantCode).Ascending(u => u.Email), options =>
+            {
+                options.Unique = true;
+                options.PartialFilterExpression = Builders<User>.Filter.Gt(u => u.Email, string.Empty);
+            });
+            indexConfig.MapIndex(x => x.Ascending(u => u.TenantCode).Ascending(u => u.PhoneNumber), options =>
+            {
+                options.Unique = true;
+                options.PartialFilterExpression = Builders<User>.Filter.Gt(u => u.PhoneNumber, string.Empty);
+            });
             indexConfig.MapIndex(x => x.Ascending(y => y.Email), options => { options.Background = true; });
             indexConfig.MapIndex(x => x.Ascending(y => y.Username), options => { options.Background = true; });
             indexConfig.MapIndex(x => x.Ascending(y => y.PhoneNumber), options => { options.Background = true; });

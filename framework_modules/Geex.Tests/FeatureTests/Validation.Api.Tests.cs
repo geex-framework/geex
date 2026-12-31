@@ -1,7 +1,10 @@
 ﻿using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Net;
+using System.Net.Http.Json;
 using System.Text;
+using System.Text.Json.Nodes;
 using System.Threading.Tasks;
 
 using Geex.Validation;
@@ -23,6 +26,99 @@ namespace Geex.Tests.FeatureTests
     {
         public ValidationApiTests(TestApplicationFactory factory) : base(factory)
         {
+        }
+
+        [Theory]
+        [InlineData("score", "{score: 26}")]
+        [InlineData("amount", "{amount: 83.01}")]
+        [InlineData("labels", "{labels: []}")]
+        [InlineData("labels", "{labels: [\"one\"]}")]
+        [InlineData("password", "{password: \"short\"}")]
+        public async Task AttributeRulesWorkWithoutFluentRegistration(string field, string input)
+        {
+            using var client = SuperAdminClient;
+            var (response, _) = await client.PostGqlRequest(
+                $"mutation {{ validateNestedInput(input: {input}) }}", ignoreError: true);
+
+            Assert.True(response["errors"] != null, response.ToJsonString());
+            var error = Assert.Single(response["errors"]!.AsArray())!;
+            Assert.Equal(ValidateRule.ValidationErrorCode, (string?)error["extensions"]!["code"]);
+            Assert.Equal($"argument 'input'.{field}", (string?)error["extensions"]!["fieldPath"]);
+            Assert.Null(response["data"]?["validateNestedInput"]);
+        }
+
+        [Theory]
+        [InlineData("score")]
+        [InlineData("amount")]
+        public async Task ExplicitNullRangeReturnsFieldError(string field)
+        {
+            using var client = SuperAdminClient;
+            using var response = await client.PostAsJsonAsync("/graphql", new
+            {
+                query = "mutation($input: ValidateParentInput!) { validateNestedInput(input: $input) }",
+                variables = new { input = new JsonObject { [field] = null } }
+            });
+            var body = await response.Content.ReadFromJsonAsync<JsonObject>();
+            var error = Assert.Single(body!["errors"]!.AsArray())!;
+            Assert.Equal(ValidateRule.ValidationErrorCode, (string?)error["extensions"]!["code"]);
+            Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
+            Assert.Equal($"argument 'input'.{field}", (string?)error["extensions"]!["fieldPath"]);
+            if (field == "score")
+                Assert.StartsWith("Score must be between 27 and 83", (string?)error["message"]);
+            Assert.Null(body["data"]?["validateNestedInput"]);
+        }
+
+        [Fact]
+        public async Task OmittedOptionalRangeSkipsValidation()
+        {
+            var (result, _) = await SuperAdminClient.PostGqlRequest(
+                "mutation { validateNestedInput(input: {}) }");
+            Assert.Null(result["errors"]);
+            Assert.True((bool)result["data"]!["validateNestedInput"]!);
+        }
+
+        [Fact]
+        public async Task AttributeRulesAcceptBoundariesAndOmittedFields()
+        {
+            using var client = SuperAdminClient;
+            var (response, _) = await client.PostGqlRequest("""
+                mutation($input: ValidateParentInput!) { validateNestedInput(input: $input) }
+                """, new { input = new { score = 27, amount = 83m, labels = new[] { "one", "two" } } });
+
+            Assert.Null(response["errors"]);
+            Assert.True((bool)response["data"]!["validateNestedInput"]!);
+        }
+
+        [Theory]
+        [InlineData(false, "argument 'input'.contact.email")]
+        [InlineData(true, "argument 'input'.members[1].email")]
+        public async Task ValidatesNestedFieldsWhenParentHasNoDirectives(bool list, string expectedPath)
+        {
+            var valid = new { email = "test@example.com", password = "example", phone = "13800138000", age = 30 };
+            var invalid = valid with { email = "invalid" };
+            object input = list ? new { members = new[] { valid, invalid } } : new { contact = invalid };
+            var (response, _) = await SuperAdminClient.PostGqlRequest("""
+                mutation($input: ValidateParentInput!) {
+                    validateNestedInput(input: $input)
+                }
+                """, new { input }, true);
+
+            response["errors"].ShouldNotBeNull();
+            var error = response["errors"][0]["extensions"];
+            ((string)error["code"]).ShouldBe(ValidateRule.ValidationErrorCode);
+            ((string)error["fieldPath"]).ShouldBe(expectedPath);
+        }
+
+        [Theory]
+        [InlineData("{}")]
+        [InlineData("{ contact: null }")]
+        [InlineData("{ members: [] }")]
+        [InlineData("{ labels: null }")]
+        public async Task AcceptsAbsentNullableChildren(string input)
+        {
+            var (response, _) = await SuperAdminClient.PostGqlRequest(
+                $"mutation {{ validateNestedInput(input: {input}) }}", new { }, true);
+            ((bool)response["data"]["validateNestedInput"]).ShouldBeTrue();
         }
 
         [Fact]

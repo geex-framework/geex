@@ -27,7 +27,10 @@ public sealed class UserDeactivationJob(IServiceProvider services, string cron)
         var uow = scope.ServiceProvider.GetRequiredService<IUnitOfWork>();
         var now = scope.ServiceProvider.GetRequiredService<TimeProvider>().GetUtcNow();
         using var filters = uow.DbContext.DisableAllDataFilters();
-        var due = uow.Query<User>().Where(x => x.IsEnable && x.DeactivationAt != null && x.DeactivationAt <= now)
+        var users = uow.Query<User>();
+        if (scope.ServiceProvider.GetService<ICurrentTenant>() == null)
+            users = users.InTenant(null);
+        var due = users.Where(x => x.IsEnable && x.DeactivationAt != null && x.DeactivationAt <= now)
             .Select(x => new { x.Id, x.TenantCode }).ToList();
         foreach (var item in due)
         {
@@ -35,7 +38,7 @@ public sealed class UserDeactivationJob(IServiceProvider services, string cron)
             try
             {
                 using var userScope = serviceProvider.CreateScope();
-                using var tenant = userScope.ServiceProvider.GetRequiredService<ICurrentTenant>().Change(item.TenantCode);
+                using var tenant = userScope.ServiceProvider.GetService<ICurrentTenant>()?.Change(item.TenantCode);
                 await userScope.ServiceProvider.GetRequiredService<UserDeactivationService>().DeactivateDueUser(item.Id, cancellationToken);
             }
             catch (Exception error) when (!cancellationToken.IsCancellationRequested)

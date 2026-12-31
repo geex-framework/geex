@@ -18,7 +18,9 @@ namespace Geex.Extensions.Payments;
 [DependsOn(typeof(GeexCoreModule), typeof(MultiTenantModule), typeof(SettingsModule), typeof(BackgroundJobModule))]
 public class PaymentsModule : GeexModule<PaymentsModule, PaymentsModuleOptions>
 {
-    public override void ConfigureServices(ServiceConfigurationContext context)
+    protected override string ClientModuleName => ModuleDisplayName;
+
+    protected override void ConfigureModuleServices(ServiceConfigurationContext context)
     {
         context.Services.AddHttpClient<ShouqianbaApiClient>();
         context.Services.AddTransient<PaymentHandler>();
@@ -35,11 +37,11 @@ public class PaymentsModule : GeexModule<PaymentsModule, PaymentsModuleOptions>
         }
 
         context.Services.AddJob<PaymentTimeoutJob>();
-        base.ConfigureServices(context);
     }
 
     public override void OnPostApplicationInitialization(ApplicationInitializationContext context)
     {
+        if (!IsModuleEnabled) return;
         var app = context.GetApplicationBuilder();
         app.UseEndpoints(endpoints => endpoints.UsePaymentsNotify());
         base.OnPostApplicationInitialization(context);

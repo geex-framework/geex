@@ -1,7 +1,7 @@
 <nz-upload [nzCustomRequest]="uploadGeexBlobObject"
            [nzShowUploadList]="nzShowUploadList"
            (nzChange)="change($event)"
-           [nzRemove]="nzRemove || handleRemove"
+           [nzRemove]="handleRemove"
            [nzPreview]="handlePreview"
            [nzDisabled]="disabled || nzDisabled"
            [nzLimit]="nzLimit"

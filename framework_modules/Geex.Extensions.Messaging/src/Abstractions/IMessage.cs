@@ -10,9 +10,10 @@ namespace Geex.Extensions.Messaging
     /// </summary>
     public interface IMessage : IEntityBase
     {
+        string Revision { get; }
         string? FromUserId { get; }
         public MessageType MessageType { get; }
-        public IMessageContent Content { get; }
+        public IMessageContent? Content { get; }
         IList<string> ToUserIds { get; }
         MessageSeverityType Severity { get; set; }
         public string Title { get; }

@@ -15,6 +15,7 @@ public sealed class QueryEntityTrackingMiddleware(FieldDelegate next)
             if (work != null)
             {
                 work.DbContext.EntityTrackingEnabled = false;
+                Storage.OperationDiagnostics.Current?.TrackingDisabled();
             }
         }
 

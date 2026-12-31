@@ -1,9 +1,9 @@
-import { Component, Injector } from "@angular/core";
+import { computed, Component } from "@angular/core";
 import { STColumn } from "@delon/abc/st";
-import { _HttpClient } from "@delon/theme";
 
-import { RoutedListComponent } from "@geexcode/geex-angular";
+import { GeexFilterBarComponent, RoutedListComponent } from "@geexcode/geex-angular";
 import { RouteParamsMappings } from "@geexcode/geex-angular";
+import { AppPermission } from "@/gql";
 import { SharedModule } from "@/shared/shared.module";
 import { ListPageLayoutComponent } from "@geexcode/geex-angular";
 import { settings } from "../graphql/operations.gql";
@@ -13,67 +13,66 @@ export interface SettingListParams {
   pi: number;
   ps: number;
   name?: string;
+  tenantCode?: string;
 }
 
 @Component({
   selector: "app-setting-list",
   templateUrl: "./setting-list.page.html",
   standalone: true,
-  imports: [SharedModule, ListPageLayoutComponent],
+  imports: [GeexFilterBarComponent, SharedModule, ListPageLayoutComponent],
 })
 export class SettingListComponent extends RoutedListComponent<SettingListParams, SettingBrief> {
-  override columns?: Array<STColumn<SettingBrief>> = [
-    {
-      title: "",
-      width: 30,
-      type: "checkbox",
-      index: "checked",
-      fixed: "left",
-      className: ["text-center"],
-    },
+  protected override readonly changeTypes = ["Setting"];
+  override readonly columns = computed<STColumn<SettingBrief>[]>(() => [
     {
       title: this.I18N.Settings.columnName,
-      width: "10%",
+      fixed: "left",
       index: "name",
       format: item => {
-        return this.I18N.Settings.settingDefinition.get(item.name);
+        return this.I18N.Settings.settingDefinition.get(item.name) || item.name;
       },
     },
     {
       title: this.I18N.Settings.columnValue,
       index: "value",
-      format(item, col, index) {
-        const itemValueJsonString = JSON.stringify(item.value, null, 2);
-        if (itemValueJsonString.length <= 100) {
-          return itemValueJsonString;
-        }
-        return itemValueJsonString.substring(0, 100) + "...";
-      },
+      width: 424,
+      exportValue: item => item.isSet ? JSON.stringify(item.value, null, 2) ?? "" : this.I18N.Settings.unset,
+      format: item => item.isSet ? JSON.stringify(item.value) ?? "" : this.I18N.Settings.unset,
     },
     {
       title: this.I18N.Settings.columnActions,
-      width: 200,
       buttons: [
         {
           icon: "edit",
+          acl: AppPermission.settings_mutation_editSetting,
           text: this.I18N.Common.action.edit,
-          click: (item: SettingBrief) => this.router.navigate(["edit", item.name], { relativeTo: this.route }),
+          iif: item => !!item.writeTarget,
+          iifBehavior: "disabled",
+          click: (item: SettingBrief) => this.tabs.open(["edit", item.name], { relativeTo: this.route }),
         },
       ],
     },
-  ];
+  ]);
   override routeParamsMappings: RouteParamsMappings<SettingListParams> = {
     pi: { position: "queryParams", default: 1 },
     ps: { position: "queryParams", default: 10 },
     name: { position: "queryParams", default: "" },
+    tenantCode: { position: "pathParams", default: undefined },
   };
   override async onRouted(params: SettingListParams) {
-    this.title.set(this.I18N.Settings.listTitle);
-    let res = await this.apollo
-      .query<any>({
+    const label = this.I18N.Settings.listTitle;
+    this.title.set(params.tenantCode ? `${label} (${params.tenantCode})` : label);
+    await super.onRouted(params);
+  }
+
+  protected override async loadPage(params: SettingListParams) {
+    const res = await this.apollo
+      .query({
         query: settings,
+        errorPolicy: "none",
         variables: {
-          request: { filterByName: params.name },
+          request: { filterByName: params.name, tenantCode: params.tenantCode },
           skip: (params.pi - 1) * params.ps,
           take: params.ps,
           includeDetail: false,
@@ -81,18 +80,6 @@ export class SettingListComponent extends RoutedListComponent<SettingListParams,
         fetchPolicy: "no-cache",
       })
       .firstValuePromise();
-    this.selectedData.set([]);
-    this.data.set(res.data["settings"].items);
-    this.total.set(res.data["settings"].totalCount);
-  }
-
-  selectChange(data: SettingBrief[]): void {
-    //console.log(data);
-  }
-
-  batchApprove(approvePassOrCancel: boolean) {}
-
-  add(): void {
-    this.router.navigate(["edit"], { relativeTo: this.route });
+    return res.data["settings"];
   }
 }

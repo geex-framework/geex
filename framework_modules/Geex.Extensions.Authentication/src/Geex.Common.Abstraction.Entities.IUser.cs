@@ -1,6 +1,6 @@
-﻿using System;
-using System.Linq;
+﻿using System.Linq;
 using Geex.MultiTenant;
+using Microsoft.Extensions.DependencyInjection;
 using MongoDB.Bson;
 using MongoDB.Entities.Utilities;
 
@@ -8,17 +8,25 @@ namespace Geex.Extensions.Authentication
 {
     public static class GeexCommonAbstractionEntitiesIUserExtensions
     {
-         public static IAuthUser? MatchUserIdentifier(this IQueryable<IAuthUser> users, string userIdentifier)
+        public static IAuthUser? MatchUserIdentifier(this IQueryable<IAuthUser> users, string userIdentifier)
         {
-            if (userIdentifier is GeexConstants.SuperAdminId or GeexConstants.SuperAdminName)
+            if (string.IsNullOrWhiteSpace(userIdentifier)) return null;
+
+            var db = (users.Provider as ICachedDbContextQueryProvider)?.DbContext;
+            var tenant = db?.ServiceProvider?.GetService<ICurrentTenant>();
+            users = users.InTenant(tenant?.Code);
+            if (ObjectId.TryParse(userIdentifier, out var objectId))
             {
-                users.Provider.As<ICachedDbContextQueryProvider>().DbContext.DisableDataFilters(typeof(ITenantFilteredEntity));
+                var id = objectId.ToString();
+                var byId = users.FirstOrDefault(x => x.Id == id);
+                if (byId != null) return byId;
             }
-            if (ObjectId.TryParse(userIdentifier, out _))
-            {
-                return users.FirstOrDefault(x => x.Id == userIdentifier);
-            }
-            return users.FirstOrDefault(x => x.PhoneNumber == userIdentifier || x.Username == userIdentifier || x.Email == userIdentifier);
+
+            var byName = users.FirstOrDefault(x => x.Username == userIdentifier);
+            if (byName != null) return byName;
+
+            var contacts = users.Where(x => x.PhoneNumber == userIdentifier || x.Email == userIdentifier).Take(2).ToList();
+            return contacts is [var user] ? user : null;
         }
     }
 }

@@ -1,4 +1,5 @@
 ﻿using MongoDB.Bson.Serialization;
+using MongoDB.Bson.Serialization.Attributes;
 using MongoDB.Entities;
 
 namespace Geex.Extensions.BlobStorage.Core.Entities
@@ -11,6 +12,9 @@ namespace Geex.Extensions.BlobStorage.Core.Entities
         }
 
         public string Md5 { get; set; }
+
+        [BsonElement, BsonIgnoreIfNull]
+        internal string? ReuseStamp { get; set; }
 
         public class DbFileEntityConfig : BsonConfig<DbFile>
         {

@@ -1,5 +1,6 @@
 using HotChocolate.Types;
 using MongoDB.Bson.Serialization;
+using MongoDB.Driver;
 
 namespace Geex.Extensions.Identity.Core.Entities;
 
@@ -12,6 +13,11 @@ public partial class Org
             map.Inherit<IOrg>();
             map.AutoMap();
             indexConfig.MapEntityDefaultIndex();
+            indexConfig.MapIndex(x => x.Ascending(o => o.CodeScope).Ascending(o => o.Code), options =>
+            {
+                options.Unique = true;
+                options.PartialFilterExpression = Builders<Org>.Filter.Exists(o => o.CodeScope);
+            });
             indexConfig.MapIndex(x => x.Ascending(y => y.Code), options => options.Background = true);
             indexConfig.MapIndex(x => x.Ascending(y => y.Name), options => options.Background = true);
             indexConfig.MapIndex(x => x.Ascending(y => y.OrgType), options => options.Background = true);

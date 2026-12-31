@@ -1,0 +1,107 @@
+name: Geex practices
+
+on:
+  pull_request:
+    paths:
+      - 'framework_modules/**'
+      - 'frontend_libs/**'
+      - 'scripts/pack-nuget.ps1'
+      - 'scripts/testing/**'
+      - 'global.json'
+      - '.github/actions/test-server/**'
+      - '.github/workflows/practices.yml'
+
+permissions:
+  contents: read
+
+env:
+  DOTNET_CLI_TELEMETRY_OPTOUT: '1'
+  GEEX_TEST_MONGO_IMAGE: mongo:6.0.25
+  GEEX_TEST_REDIS_IMAGE: redis:7.2.4-alpine3.19
+
+jobs:
+  server:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        suite: [Core, Upgrade, Orm, Analyzer, Casbin, Blob, Backups, RabbitMQ]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/test-server
+        with:
+          suite: ${{ matrix.suite }}
+
+  frontend:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 50
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@v4
+      - name: Run the extensions host and export its live schema
+        id: extensions
+        uses: ./.github/actions/test-server
+        with:
+          suite: Extensions
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 10.14.0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: pnpm
+          cache-dependency-path: |
+            frontend_libs/pnpm-lock.yaml
+            scripts/testing/browser/pnpm-lock.yaml
+      - run: pnpm --dir frontend_libs install --frozen-lockfile
+      - name: Build and test all packages against the exported schema
+        id: libraries
+        run: ./scripts/testing/test-practices.ps1 -FrameworkSchema .test-evidence/server-ci/schema.graphql -RunId practices-ci
+      - name: Compare the rebuilt Angular distribution with the checked-out commit
+        run: node --test scripts/testing/check-angular-dist.test.mjs
+      - run: pnpm --dir scripts/testing/browser install --frozen-lockfile --ignore-scripts
+      - run: pnpm --dir scripts/testing/browser exec playwright install --with-deps chromium
+      - name: Exercise real business flows in Chromium
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $true
+          $root = (Resolve-Path .test-evidence/server-ci).Path
+          dotnet build scripts/testing/browser/host/Geex.BrowserHost.csproj -c Release --artifacts-path "$root/build" -v:q
+          $env:GEEX_BROWSER_HOST = "$root/build/bin/Geex.BrowserHost/release/Geex.BrowserHost.dll"
+          $env:GEEX_BROWSER_OUTPUT = "$root/app"
+          node scripts/testing/browser/build.mjs
+          ./scripts/testing/browser/run.ps1 -ResultsDirectory .test-evidence/browser-ci
+      - name: Install the packed CLI, sync a customized module and regenerate its client
+        id: npm
+        if: ${{ !cancelled() && steps.libraries.outcome == 'success' }}
+        run: ./scripts/testing/test-npm-consumer.ps1 -FrameworkSchema .test-evidence/server-ci/schema.graphql -ResultsDirectory .test-evidence/npm-ci
+      - name: Upgrade the released module and use its new queries with the existing translation
+        id: upgraded
+        if: ${{ !cancelled() && steps.libraries.outcome == 'success' }}
+        run: ./scripts/testing/test-npm-consumer.ps1 -Upgrade -FrameworkSchema .test-evidence/server-ci/schema.graphql -ResultsDirectory .test-evidence/npm-upgrade-ci
+      - name: Dispatch with the released shipping desk and read the orders from the local NuGet build
+        id: nuget
+        if: ${{ !cancelled() && steps.extensions.outcome == 'success' }}
+        run: ./scripts/testing/test-nuget-consumer.ps1 -ServerResults .test-evidence/server-ci -ResultsDirectory .test-evidence/nuget-ci
+      - name: Add a loading dock to existing waybills with the installed CLI and local NuGet packages
+        if: ${{ !cancelled() && steps.npm.outcome == 'success' && steps.nuget.outcome == 'success' }}
+        run: ./scripts/testing/test-generated-module.ps1 -NpmResults .test-evidence/npm-ci -NuGetResults .test-evidence/nuget-ci -ResultsDirectory .test-evidence/dispatch-ci
+      - name: Generate and update waybills at an upgraded desk with payments enabled
+        if: ${{ !cancelled() && steps.upgraded.outcome == 'success' && steps.nuget.outcome == 'success' }}
+        run: ./scripts/testing/test-generated-module.ps1 -WithPayments -NpmResults .test-evidence/npm-upgrade-ci -NuGetResults .test-evidence/nuget-ci -ResultsDirectory .test-evidence/dispatch-upgrade-ci
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: practices
+          path: |
+            .test-evidence/practices-ci
+            .test-evidence/browser-ci/browser.xml
+            .test-evidence/browser-ci/trace/context-*/diagnostics.json
+            .test-evidence/npm-ci/*.json
+            .test-evidence/npm-upgrade-ci/*.json
+            .test-evidence/nuget-ci/*.json
+            .test-evidence/dispatch-ci/*.json
+            .test-evidence/dispatch-upgrade-ci/*.json
+          include-hidden-files: true

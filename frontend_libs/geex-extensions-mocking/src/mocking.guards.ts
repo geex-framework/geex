@@ -1,14 +1,12 @@
 import { CanMatchFn } from "@angular/router";
-import { geex } from "@geexcode/geex-angular";
-import { GEEX_DEFAULT_SUPER_ADMIN_USER_ID } from "@geexcode/geex-extensions-identity";
+import { inject } from "@angular/core";
+import { geex, GEEX_SUPER_ADMIN_USER_ID } from "@geexcode/geex-angular";
 
 export const mockingEnabledCanMatch: CanMatchFn = () =>
   geex.mocking.getCapabilities().then(capabilities => capabilities.enabled);
 
-export const mockingSuperAdminCanMatch: CanMatchFn = () =>
-  geex.mocking.getCapabilities().then(result => {
-    if (!result.enabled || !result.management) {
-      return false;
-    }
-    return geex["authentication"].user()?.id === GEEX_DEFAULT_SUPER_ADMIN_USER_ID;
-  });
+export const mockingSuperAdminCanMatch: CanMatchFn = async () => {
+  const superAdminId = inject(GEEX_SUPER_ADMIN_USER_ID);
+  const result = await geex.mocking.getCapabilities();
+  return result.enabled && result.management && geex["authentication"].user()?.id === superAdminId;
+};

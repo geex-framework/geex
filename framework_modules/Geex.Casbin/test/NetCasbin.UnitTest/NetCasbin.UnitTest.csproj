@@ -181,6 +181,6 @@
     <Folder Include="Mock\" />
   </ItemGroup>
   <ItemGroup>
-    <ProjectReference Include="..\..\src\NetCasbin.csproj" />
+    <ProjectReference Include="..\..\src\Geex.Casbin.csproj" />
   </ItemGroup>
 </Project>

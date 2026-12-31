@@ -10,9 +10,7 @@ public sealed class FavoriteQuery(IUnitOfWork work) : QueryExtension<FavoriteQue
 {
     protected override void Configure(IObjectTypeDescriptor<FavoriteQuery> descriptor)
     {
-        descriptor.Field(query => query.FavoriteEntityTypes(default)).Authorize();
-        descriptor.Field(query => query.FavoriteStatuses(default!, default!, default)).Authorize();
-        descriptor.Field(query => query.Favorites(default!, default!, default)).Authorize()
+        descriptor.Field(query => query.Favorites(default!, default!, default))
             .UseOffsetPaging<ObjectType<FavoriteItem>>().UseFiltering<FavoriteItem>().UseSorting<FavoriteItem>();
         base.Configure(descriptor);
     }

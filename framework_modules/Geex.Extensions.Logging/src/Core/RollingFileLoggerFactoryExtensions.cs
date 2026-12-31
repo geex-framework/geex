@@ -1,6 +1,8 @@
-﻿using System;
+using System;
 using Geex.Extensions.Logging;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.DependencyInjection.Extensions;
+using Microsoft.Extensions.Logging.Configuration;
 
 // ReSharper disable once CheckNamespace
 namespace Microsoft.Extensions.Logging
@@ -16,7 +18,9 @@ namespace Microsoft.Extensions.Logging
         /// <param name="builder">The <see cref="ILoggingBuilder"/> to use.</param>
         public static ILoggingBuilder AddRollingFile(this ILoggingBuilder builder)
         {
-            builder.Services.AddSingleton<ILoggerProvider, RollingFileLoggerProvider>();
+            builder.AddConfiguration();
+            builder.Services.TryAddEnumerable(ServiceDescriptor.Singleton<ILoggerProvider, RollingFileLoggerProvider>());
+            LoggerProviderOptions.RegisterProviderOptions<RollingFileLoggerOptions, RollingFileLoggerProvider>(builder.Services);
             return builder;
         }
 
@@ -27,7 +31,7 @@ namespace Microsoft.Extensions.Logging
         /// <param name="filename">Sets the filename prefix to use for log files</param>
         public static ILoggingBuilder AddRollingFile(this ILoggingBuilder builder, string filename)
         {
-            builder.AddRollingFile(options => options.FileName = "log-");
+            builder.AddRollingFile(options => options.FileName = filename);
             return builder;
         }
 

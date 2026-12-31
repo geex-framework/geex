@@ -2,15 +2,12 @@
 using System.Collections.Generic;
 using System.Linq;
 using System.Linq.Expressions;
-using System.Reflection;
 using System.Text.Json.Nodes;
 using Geex;
 using Geex.Gql;
 using Geex.Gql.Types;
 using Geex.Gql.Types.Scalars;
-using Geex.Storage;
 using Geex.Utilities;
-using HotChocolate.Data.Filters;
 using HotChocolate.Execution.Configuration;
 using HotChocolate.Types.Descriptors;
 using Microsoft.AspNetCore.Mvc.Formatters;
@@ -23,13 +20,6 @@ namespace HotChocolate.Types
 {
     public static class HotChocolateTypesExtension
     {
-        [Obsolete]
-        public static void ConfigEntity<T>(
-            this IObjectTypeDescriptor<T> @this) where T : class, IEntity
-        {
-            //@this.IgnoreMethods();
-        }
-
         public static IInterfaceTypeDescriptor<T> IgnoreMethods<T>(
       this IInterfaceTypeDescriptor<T> descriptor)
         {
@@ -64,17 +54,6 @@ namespace HotChocolate.Types
                 descriptor.Field(method).Ignore();
             }
             return descriptor;
-        }
-
-        public static IFilterFieldDescriptor PostFilterField<T, TField>(
-            this IFilterInputTypeDescriptor<T> @this,
-            Expression<Func<T, TField>> property)
-        {
-            // <TField>(Expression<Func<T, TField>>
-            var field = @this.Field<TField>(property);
-            var prop = ((property.Body as MemberExpression).Member as PropertyInfo);
-            GeexQueryablePostFilterProvider.PostFilterFields.Add(prop.GetHashCode(), prop);
-            return field;
         }
 
         public static IRequestExecutorBuilder AddCommonTypes(

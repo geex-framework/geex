@@ -6,29 +6,35 @@ import { filter, firstValueFrom, interval, map, takeUntil, timer } from "rxjs";
 
 import { ACLService } from "@delon/acl";
 import { Menu, MenuService, SettingsService } from "@delon/theme";
-import { CookieService } from "@delon/util";
 
+import { GeexAuthLogin } from "../auth/login";
 import { DebuggerBlockerService } from "../debugger-blocker.service";
 import { Geex } from "../geex";
 import { GEEX_AFTER_LOGIN_NAVIGATE, GEEX_LOGIN_PATH } from "../http/tokens";
 import { GEEX_DEFAULT_MENUS, GEEX_MENU_CONTRIBUTIONS } from "../menu-contribution";
-import { GEEX_I18N_SERVICE } from "../delon/tokens";
+import { GeexModuleActivation } from "../module-activation";
+import { GEEX_MODULE_CONTRIBUTIONS } from "../module-contribution";
+import { GEEX_I18N, GEEX_I18N_SERVICE } from "../delon/tokens";
 import { GEEX_LOCALIZATION_DATA_SETTING, GEEX_LOCALIZATION_LANGUAGE_SETTING } from "../i18n/tokens";
 import { GEEX_APP_MENU_SETTING, GEEX_APP_NAME_SETTING } from "../settings-setting-names";
 import { GEEX_SUPER_ADMIN_USER_ID } from "../tokens/identity.tokens";
-import type { GeexStartupI18nAdapter } from "./types";
+import type { GeexStartupI18nAdapter, TenantIssue } from "./types";
 import { GEEX_EXCEPTION_500_PATH, GEEX_SESSION_TERMINATED_COPY, GEEX_STARTUP_OPTIONS } from "./tokens";
+
+const autoLoginTarget = "geex.authentication.autoLoginTarget";
+
+// Older hosts accepted arbitrary JSON. Keep an invalid branch from breaking sign-in.
+function hasValidMenuShape(item: unknown): boolean {
+  if (!item || typeof item !== "object" || Array.isArray(item)) return false;
+  const { children } = item as Menu;
+  return children == null || (Array.isArray(children) && children.every(hasValidMenuShape));
+}
 
 /**
  * Single bootstrap entry for app session.
  *
- * Linear flow:
- * 1. configure OAuth
- * 2. if OIDC callback code present → tryLogin (once)
- * 3. geex.init()
- * 4. bind Delon user / ACL / menus
- * 5. start session watch (once)
- *
+ * Confirm the deep-link tenant before exchanging a code or restoring a session.
+ * A failed link can only display the tenant recovery page until the next page load.
  * Login pages must not call tryLogin/load for OIDC callbacks.
  * Password / WeChat token handoff uses initCodeFlow → IdP → this bootstrap again.
  */
@@ -37,7 +43,9 @@ export class GeexStartupService {
   private readonly options = inject(GEEX_STARTUP_OPTIONS);
   private readonly injector = inject(Injector);
   private readonly geex = inject(Geex);
+  private readonly activation = inject(GeexModuleActivation);
   private readonly oAuthService = inject(OAuthService);
+  private readonly login = inject(GeexAuthLogin);
   private readonly aclService = inject(ACLService);
   private readonly settingsService = inject(SettingsService);
   private readonly router = inject(Router);
@@ -47,56 +55,115 @@ export class GeexStartupService {
   private readonly afterLoginNavigate = inject(GEEX_AFTER_LOGIN_NAVIGATE);
   private readonly superAdminUserId = inject(GEEX_SUPER_ADMIN_USER_ID);
   private readonly exception500Url = inject(GEEX_EXCEPTION_500_PATH);
+  private readonly I18N = inject(GEEX_I18N);
   private readonly sessionTerminatedCopy = inject(GEEX_SESSION_TERMINATED_COPY);
   private readonly defaultMenus = inject(GEEX_DEFAULT_MENUS);
   private readonly debuggerBlocker = inject(DebuggerBlockerService);
 
-  private bootstrapPromise: Promise<void> | null = null;
+  private recovery?: { code: string; issue: TenantIssue; retry(): void; finish(): void };
+
+  /** Only the recovery route may match until a retry or an explicit selection reloads the app. */
+  get tenantRecovery() {
+    return this.recovery;
+  }
+
+  get startupRetryUrl(): string | undefined {
+    const url = new URL(location.href);
+    if (url.pathname !== new URL(this.exception500Url, url.origin).pathname) return undefined;
+    return this.retryTarget(history.state?.geexStartupTarget);
+  }
+
+  private retryTarget(href: unknown): string | undefined {
+    if (typeof href !== "string" || !URL.canParse(href)) return undefined;
+    const target = new URL(href);
+    const { origin } = new URL(location.href);
+    if (target.origin !== origin || target.username || target.password) return undefined;
+    if (target.pathname === new URL(this.exception500Url, origin).pathname) return undefined;
+    // Authorization responses can contain one-time credentials. Business pages may use code/state as filters.
+    const callback = this.oAuthService.redirectUri || this.loginPath;
+    if (!URL.canParse(callback, origin)) return undefined;
+    if (target.pathname === new URL(callback, origin).pathname || target.pathname === new URL(this.loginPath, origin).pathname) {
+      return undefined;
+    }
+    return target.href;
+  }
+
+  private bootstrapPromise: Promise<boolean> | null = null;
   private bootstrapped = false;
   private sessionWatchStarted = false;
+  private autoLoginPending = false;
+
+  /** Resolves to true if startup handed off to the issuer. Module initializers must finish before this resolves. */
+  get pendingAutoLoginRedirect(): Promise<boolean> | null {
+    return this.bootstrapPromise;
+  }
 
   /** APP_INITIALIZER entry. Safe to call concurrently; runs the bootstrap pipeline once. */
   async load(): Promise<void> {
     if (this.bootstrapped) {
       return;
     }
-    if (this.bootstrapPromise) {
-      return this.bootstrapPromise;
-    }
-    this.bootstrapPromise = this.bootstrap().finally(() => {
+    this.bootstrapPromise ??= this.bootstrap().then(() => this.autoLoginPending).finally(() => {
       this.bootstrapPromise = null;
     });
-    return this.bootstrapPromise;
+    await this.bootstrapPromise;
   }
 
   private async bootstrap(): Promise<void> {
     try {
       this.debuggerBlocker.init();
       this.oAuthService.configure(this.options.oauth.getConfig());
-      await this.trySwitchTenant();
-      await this.tryAutoOAuthLogin();
-      await this.tryOidcCodeCallback();
+      await this.activation.load();
+      const tenantConfirmed = await this.confirmTenant();
+      if (this.tenantRecovery) {
+        await this.geex.ui.init();
+        await this.geex.multiTenant?.init();
+        this.bootstrapped = true;
+        return;
+      }
+      if (tenantConfirmed) await this.tryOidcCodeCallback();
       this.ensureSessionWatch();
       await this.geex.init();
       await this.bindUiSession();
+      // initCodeFlow schedules navigation asynchronously. Guards can run before the browser leaves.
+      if (tenantConfirmed && (!this.geex.multiTenant || this.geex.multiTenant.ready())) {
+        await this.tryAutoOAuthLogin();
+      }
       this.bootstrapped = true;
     } catch (error) {
-      await this.router.navigateByUrl(this.exception500Url);
+      const target = this.startupRetryUrl ?? this.retryTarget(location.href);
+      await this.router.navigateByUrl(this.exception500Url, {
+        replaceUrl: true,
+        state: target ? { geexStartupTarget: target } : undefined,
+      });
       console.error(error);
     }
   }
 
   private async tryOidcCodeCallback(): Promise<void> {
     const url = new URL(location.href);
+    const state = url.searchParams.get("state");
     const code = url.searchParams.get("code");
+    const error = url.searchParams.get("error");
+    if ((!code && !error) || state?.startsWith("WechatWeb")) return;
+
+    // The OAuth client removes code and state before it validates them. Business routes own their query parameters.
+    const callback = new URL(this.oAuthService.redirectUri || this.loginPath, url.origin);
+    if (url.origin !== callback.origin || url.pathname !== callback.pathname) return;
+
+    const pending = sessionStorage.getItem(autoLoginTarget);
+    sessionStorage.removeItem(autoLoginTarget);
     if (!code) {
+      // An anonymous authorization challenge needs a local login. Only reuse this tab's own return path.
+      if (pending && (error === "access_denied" || error === "login_required") &&
+          state?.endsWith(this.oAuthService.nonceStateSeparator + encodeURIComponent(pending))) {
+        const login = new URL(this.loginPath, url.origin);
+        login.searchParams.set("redirect_uri", pending);
+        history.replaceState(history.state, "", this.oAuthService.hasValidAccessToken() ? url.origin + pending : login.href);
+      }
       return;
     }
-    const state = url.searchParams.get("state") ?? "";
-    // WeChat QR callback uses the same ?code= param but is handled on the login page first.
-    if (state === "WechatWeb" || state.startsWith("WechatWeb")) {
-      return;
-    }
+
     // Discovery aligns issuer/jwks before tryLogin (id_token validation). tokenEndpoint alone is not enough.
     try {
       await this.oAuthService.loadDiscoveryDocument();
@@ -128,8 +195,7 @@ export class GeexStartupService {
     }
     const user = await this.resolveAuthUser();
     if (!user) {
-      // Token without federateAuthenticate user is not a completed Geex login.
-      console.error("bindUiSession: access token present but geex.authentication.user() missing after federateAuthenticate");
+      console.error("bindUiSession: currentUser did not resolve the access token's user");
       this.oAuthService.logOut(true);
       return;
     }
@@ -150,9 +216,6 @@ export class GeexStartupService {
     type SettingRow = { name?: string; value?: unknown };
     const settingsModule = this.geex["settings"] as { settings: () => SettingRow[] } | undefined;
     const settings = settingsModule?.settings?.() ?? [];
-    if (!settings.length) {
-      return;
-    }
     const appName = settings.find(x => x?.name == GEEX_APP_NAME_SETTING)?.value;
     if (appName) {
       this.settingsService.setApp({ name: appName as string });
@@ -162,7 +225,7 @@ export class GeexStartupService {
       children: menu.children ? [...menu.children] : menu.children,
     })) as Menu[];
     const settingMenus = settings.find(x => x?.name == GEEX_APP_MENU_SETTING)?.value;
-    if (Array.isArray(settingMenus) && settingMenus.length) {
+    if (Array.isArray(settingMenus) && settingMenus.length && settingMenus.every(hasValidMenuShape)) {
       menus = (settingMenus as Menu[]).map(menu => ({
         ...menu,
         children: menu.children ? [...menu.children] : menu.children,
@@ -196,17 +259,25 @@ export class GeexStartupService {
             group: true,
             hideInBreadcrumb: true,
             open: true,
-            text: "系统及配置",
+            text: this.I18N.Geex.systemConfig,
             i18n: "Common.menu.systemConfig",
             children: [leaf],
           });
         }
       }
     }
-    this.menuService.add([...menus, ...contributedGroups]);
+    const modules = this.injector.get(GEEX_MODULE_CONTRIBUTIONS, []);
+    const visibleMenus = (items: Menu[]): Menu[] => items.flatMap(item => {
+      if (modules.some(module => module.isMenuVisible?.(item) === false)) return [];
+      if (!item.children?.length) return [item];
+      const children = visibleMenus(item.children);
+      return children.length || item.link || item.externalLink ? [{ ...item, children }] : [];
+    });
+    this.menuService.add(visibleMenus([...menus, ...contributedGroups]));
     this.menuService.resume();
     const i18n = this.resolveI18nAdapter();
-    i18n?.merge(settings.find(x => x?.name == GEEX_LOCALIZATION_DATA_SETTING)?.value as object);
+    const translations = settings.find(x => x?.name == GEEX_LOCALIZATION_DATA_SETTING)?.value;
+    if (translations && typeof translations === "object") i18n?.merge(translations);
     const backendLang = settings.find(x => x?.name == GEEX_LOCALIZATION_LANGUAGE_SETTING)?.value as string | undefined;
     if (backendLang) {
       this.settingsService.setLayout("lang", backendLang);
@@ -219,15 +290,23 @@ export class GeexStartupService {
     }
   }
 
+  /** The issuer owns the first guarded navigation while the current document is leaving. */
+  consumeAutoLoginRedirect(): boolean {
+    if (!this.autoLoginPending) return false;
+    this.autoLoginPending = false;
+    return true;
+  }
+
   async tryAutoOAuthLogin(): Promise<void> {
     const url = new URL(location.href);
-    const autoLogin = url.searchParams.get("_autoLogin");
-    if (autoLogin) {
-      url.searchParams.delete("_autoLogin");
-      this.oAuthService.redirectUri = url.href;
-      this.oAuthService.initCodeFlow();
-      throw new Error("starting auto login");
-    }
+    if (!url.searchParams.get("_autoLogin")) return;
+
+    url.searchParams.delete("_autoLogin");
+    const target = url.pathname + url.search + url.hash;
+    history.replaceState(history.state, "", url.href);
+    sessionStorage.setItem(autoLoginTarget, target);
+    this.login.start(target);
+    this.autoLoginPending = true;
   }
 
   private findMenuByLink(menus: Menu[], link: string): Menu | undefined {
@@ -250,7 +329,6 @@ export class GeexStartupService {
       m =>
         m.i18n === "Common.menu.systemConfig" ||
         m.i18n === "menu.systemConfig" ||
-        m.text === "系统及配置" ||
         m.children?.some(
           c =>
             c.link === "/settings" ||
@@ -290,14 +368,9 @@ export class GeexStartupService {
     if (user) {
       return user;
     }
-    const auth = this.geex.authentication as { reload?: () => Promise<void> };
-    if (typeof auth.reload === "function") {
-      await auth.reload();
-      user = this.readAuthUser();
-      if (user) {
-        return user;
-      }
-    }
+    await this.geex.authentication.init(true);
+    user = this.readAuthUser();
+    if (user) return user;
     return firstValueFrom(
       interval(100).pipe(
         filter(() => this.readAuthUser() != undefined),
@@ -308,20 +381,42 @@ export class GeexStartupService {
     );
   }
 
-  private async trySwitchTenant(): Promise<void> {
+  private async confirmTenant(): Promise<boolean> {
     const url = new URL(location.href);
-    const targetTenantCode = url.searchParams.get("__tenant");
+    const failed = history.state?.geexTenantTarget;
+    if (typeof failed === "string" && url.href === new URL(this.loginPath, url.origin).href && URL.canParse(failed)) {
+      const target = new URL(failed);
+      if (target.origin === url.origin && target.searchParams.has("__tenant")) {
+        return this.recoverTenant(target, history.state.geexTenantIssue);
+      }
+    }
+    const code = url.searchParams.get("__tenant");
+    if (code === null) return true;
+
+    const tenants = this.geex.multiTenant;
+    // An explicit host link is still valid when only the host exists.
+    const result = code === "" && tenants && !tenants.enabled() ? "applied" : await tenants?.switchTenant(code);
+    if (result === "superseded") return false;
+    if (result !== "applied") return this.recoverTenant(url, result);
     url.searchParams.delete("__tenant");
-    if (!targetTenantCode) {
-      return;
-    }
-    const currentTenantCode = this.injector.get(CookieService).get("__tenant");
-    if (targetTenantCode == currentTenantCode) {
-      await this.router.navigateByUrl(url.pathname + url.search + url.hash);
-      return;
-    }
-    this.geex.multiTenant.switchTenant(targetTenantCode);
-    await this.router.navigateByUrl(url.pathname + url.search + url.hash);
+    history.replaceState(history.state, "", url.href);
+    return true;
+  }
+
+  private recoverTenant(target: URL, reason: unknown): false {
+    const issue: TenantIssue = reason === "invalid" || reason === "disabled" ? reason : "unavailable";
+    // Keep the link on this history entry only. Reloading the login page must not resume the old session.
+    history.replaceState({ ...history.state, geexTenantTarget: target.href, geexTenantIssue: issue }, "", this.loginPath);
+    this.recovery = {
+      code: target.searchParams.get("__tenant")!,
+      issue,
+      retry: () => location.replace(target.href),
+      finish: () => {
+        const { geexTenantTarget, geexTenantIssue, ...state } = history.state;
+        history.replaceState(state, "", this.loginPath);
+      },
+    };
+    return false;
   }
 
   private ensureSessionWatch(): void {
@@ -340,8 +435,8 @@ export class GeexStartupService {
       if (e.type == "session_terminated") {
         console.error(e);
         this.modalService.info({
-          nzTitle: modalCopy.title ?? "检测到账号切换, 请重新登入",
-          nzOkText: modalCopy.okText ?? "确认",
+          nzTitle: modalCopy.title ?? this.I18N.Geex.session.changed,
+          nzOkText: modalCopy.okText ?? this.I18N.Geex.confirm,
           nzOnOk: async () => {
             this.settingsService.setUser({});
             this.aclService.set({});

@@ -1,10 +1,11 @@
 import { geex } from "./geex";
+import type { GeexModules } from "./modules";
 
 declare global {
   // Live binding to package singleton (assigned in configGeex).
-  var geex: typeof import("./geex").geex;
+  var geex: GeexModules;
   interface Window {
-    geex: typeof import("./geex").geex;
+    geex: GeexModules;
   }
 }
 

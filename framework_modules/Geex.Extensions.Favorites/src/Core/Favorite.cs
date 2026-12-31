@@ -46,7 +46,7 @@ public partial class Favorite : Entity<Favorite>, ITenantFilteredEntity
         var id = FavoriteQueries.NormalizeId(reference.EntityId);
         var record = work.FavoritesFor(reference.EntityType).SingleOrDefault(item => item.EntityId == id);
         if (record != null)
-            await work.DbContext.RemoveOnSave(record, token);
+            await record.DeleteAsync(token);
         return true;
     }
 }

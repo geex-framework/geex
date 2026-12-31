@@ -22,7 +22,6 @@ public partial class ApprovalFlowNode
         /// <inheritdoc />
         protected override void Configure(IObjectTypeDescriptor<ApprovalFlowNode> descriptor)
         {
-            descriptor.ConfigEntity();
             //descriptor.Implements<InterfaceType<IApprovalFlowNodeData>>();
             base.Configure(descriptor);
         }

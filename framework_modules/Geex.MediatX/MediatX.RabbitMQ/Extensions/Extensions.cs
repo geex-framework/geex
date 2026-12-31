@@ -7,9 +7,10 @@ using System.Text;
 
 using MediatX.RabbitMQ;
 using FastExpressionCompiler;
+using Geex.Common;
 using Microsoft.Extensions.DependencyInjection;
-using Microsoft.Extensions.Logging;
-using Microsoft.Extensions.Options;
+using Microsoft.Extensions.DependencyInjection.Extensions;
+using RabbitMQ.Client;
 
 namespace MediatX
 {
@@ -18,6 +19,17 @@ namespace MediatX
     /// </summary>
     public static class Extensions
     {
+        internal static IConnection CreateConnection(this MessageDispatcherOptions options) =>
+            new ConnectionFactory
+            {
+                HostName = options.HostName,
+                UserName = options.Username,
+                Password = options.Password,
+                VirtualHost = options.VirtualHost,
+                Port = options.Port,
+                DispatchConsumersAsync = true
+            }.CreateConnection();
+
         /// <summary>
         /// Add the MediatX RabbitMQ message dispatcher to the service collection, allowing it to be resolved and used.
         /// </summary>
@@ -26,8 +38,23 @@ namespace MediatX
         /// <returns>The updated service collection.</returns>
         public static IServiceCollection AddMediatXRabbitMQ(this IServiceCollection services, Action<MessageDispatcherOptions> config)
         {
+            // Resolve each subscription without constructing the other queues' dependencies.
+            // Leave shared instances and custom factories with their original registrations.
+            for (var i = services.Count - 1; i >= 0; i--)
+            {
+                var registration = services[i];
+                if (registration.IsKeyedService || registration.Lifetime == ServiceLifetime.Singleton ||
+                    registration.ImplementationType is not { } handler || handler.ContainsGenericParameters ||
+                    !typeof(IDistributedEventHandler).IsAssignableFrom(handler) || !registration.ServiceType.IsConstructedGenericType)
+                    continue;
+
+                var contract = registration.ServiceType.GetGenericTypeDefinition();
+                if (contract == typeof(IEventHandler<>) || contract == typeof(MediatR.INotificationHandler<>))
+                    services.TryAdd(ServiceDescriptor.Describe(handler, handler, registration.Lifetime));
+            }
+
             services.Configure<MessageDispatcherOptions>(config);
-            services.AddSingleton<IExternalMessageDispatcher, MessageDispatcher>(x => new MessageDispatcher(x.GetService<IOptions<MessageDispatcherOptions>>(), x.GetService<ILogger<MessageDispatcher>>()));
+            services.AddSingleton<IExternalMessageDispatcher, MessageDispatcher>();
             services.AddHostedService<RequestsManager>();
             return services;
         }

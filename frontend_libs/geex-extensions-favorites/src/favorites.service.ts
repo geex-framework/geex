@@ -48,7 +48,7 @@ export class FavoritesService {
 
   async refresh(): Promise<void> {
     const request = ++this.configurationRequest;
-    const response = await firstValueFrom(this.apollo.query<{ favoriteEntityTypes: FavoriteTypeConfiguration[] }>({
+    const response = await firstValueFrom(this.apollo.query({
       query: FAVORITE_TYPES, fetchPolicy: "no-cache", errorPolicy: "none",
     }));
     if (!response.data?.favoriteEntityTypes) throw new Error("Missing favoriteEntityTypes response");
@@ -92,7 +92,7 @@ export class FavoritesService {
         const entityIds = allIds.slice(offset, offset + 500);
         const versions = entityIds.map(id => this.versions.get(this.key(entityType, id)) ?? 0);
         try {
-          const response = await firstValueFrom(this.apollo.query<{ favoriteStatuses: FavoriteStatus[] }>({
+          const response = await firstValueFrom(this.apollo.query({
             query: FAVORITE_STATUSES, variables: { entityType, entityIds }, fetchPolicy: "no-cache", errorPolicy: "none",
           }));
           const statuses = response.data?.favoriteStatuses;
@@ -121,16 +121,22 @@ export class FavoritesService {
     this.versions.set(key, (this.versions.get(key) ?? 0) + 1);
     this.setState(entityType, entityId, { pending: true, error: undefined });
     try {
-      const response = await firstValueFrom(this.apollo.mutate<{ addFavorite?: FavoriteStatus; removeFavorite?: boolean }>({
-        mutation: isFavorite ? ADD_FAVORITE : REMOVE_FAVORITE,
-        variables: { request: { entityType, entityId } }, errorPolicy: "none",
-      }));
-      if (isFavorite ? !response.data?.addFavorite?.isFavorite : response.data?.removeFavorite !== true)
-        throw new Error("Favorite mutation was not confirmed");
+      const variables = { request: { entityType, entityId } };
+      let confirmed: FavoriteStatus;
+      if (isFavorite) {
+        const { data } = await firstValueFrom(this.apollo.mutate({ mutation: ADD_FAVORITE, variables, errorPolicy: "none" }));
+        const item = data?.addFavorite;
+        if (!item?.isFavorite || item.entityType !== entityType || item.entityId !== entityId) {
+          throw new Error("Favorite mutation was not confirmed");
+        }
+        confirmed = item;
+      } else {
+        const { data } = await firstValueFrom(this.apollo.mutate({ mutation: REMOVE_FAVORITE, variables, errorPolicy: "none" }));
+        if (data?.removeFavorite !== true) throw new Error("Favorite removal was not confirmed");
+        confirmed = { entityType, entityId, isFavorite: false, createdOn: null };
+      }
       if (generation !== this.generation) return;
-      this.setState(entityType, entityId, {
-        ...(isFavorite ? response.data!.addFavorite : { isFavorite: false, createdOn: null }), loaded: true, pending: false,
-      });
+      this.setState(entityType, entityId, { ...confirmed, loaded: true, pending: false });
       this.changes.update(value => value + 1);
     } catch (error) {
       if (generation === this.generation) this.setState(entityType, entityId, { pending: false });
@@ -141,7 +147,7 @@ export class FavoritesService {
   async list(variables: FavoriteListVariables): Promise<FavoritePage> {
     const generation = this.generation;
     const revision = this.changes();
-    const response = await firstValueFrom(this.apollo.query<{ favorites: FavoritePage }>({
+    const response = await firstValueFrom(this.apollo.query({
       query: FAVORITES, variables, fetchPolicy: "no-cache", errorPolicy: "none",
     }));
     if (!response.data?.favorites?.items || typeof response.data.favorites.totalCount !== "number")

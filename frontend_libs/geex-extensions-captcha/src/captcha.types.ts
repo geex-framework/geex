@@ -12,23 +12,23 @@ export interface Captcha {
   imageBase64?: string | null;
 }
 
-export interface GenerateCaptchaRequest {
-  captchaProvider: CaptchaProvider;
-  smsCaptchaPhoneNumber?: string | null;
+export enum CaptchaPurpose {
+  PasswordLogin = "PasswordLogin",
+  PasswordReset = "PasswordReset",
+  Register = "Register",
+  RegisterAndLinkLogin = "RegisterAndLinkLogin",
 }
 
-export interface ValidateCaptchaRequest {
-  captchaProvider: CaptchaProvider;
-  captchaKey: string;
-  captchaCode: string;
-}
+export type SmsCaptchaPurpose = CaptchaPurpose.Register | CaptchaPurpose.RegisterAndLinkLogin | CaptchaPurpose.PasswordReset;
+
+export type GenerateCaptchaRequest =
+  | { captchaProvider: CaptchaProvider.Image; purpose: CaptchaPurpose.PasswordLogin; userIdentifier: string }
+  | { captchaProvider: CaptchaProvider.Sms; purpose: SmsCaptchaPurpose; smsCaptchaPhoneNumber: string };
 
 export interface CaptchaModule extends GeexModule<{
   generateCaptcha(request: GenerateCaptchaRequest): Promise<Captcha | null>;
-  validateCaptcha(request: ValidateCaptchaRequest): Promise<boolean>;
   readonly documents: {
     generateCaptcha: DocumentNode;
-    validateCaptcha: DocumentNode;
   };
 }> {}
 

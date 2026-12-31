@@ -27,6 +27,19 @@ public class AuditPolicySchemaTests
     }
 
     [Fact]
+    public async Task AnnotatedFieldsRemainUsableWithoutTheAuditModule()
+    {
+        var schema = await new ServiceCollection().AddGraphQLServer()
+            .AddQueryType(descriptor => descriptor.Name("Query"))
+            .ConfigureSchema(builder => builder.AddType(new PolicyQuery(AuditLevel.All, true)))
+            .BuildSchemaAsync();
+
+        AssertAudit(schema.QueryType, "typeQuery", false);
+        AssertAudit(schema.QueryType, "enabledQuery", false);
+        AssertAudit(schema.QueryType, "disabledQuery", false);
+    }
+
+    [Fact]
     public async Task AllLevelAuditsAllRootsWithoutExplicitAuditConfiguration()
     {
         var schema = await new ServiceCollection().AddGraphQLServer()

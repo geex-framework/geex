@@ -1,0 +1,78 @@
+@modal-header-padding-vertical: 14px;
+@modal-header-padding-horizontal: 20px;
+@modal-body-padding: 18px 20px;
+@modal-footer-padding-vertical: 12px;
+@modal-footer-padding-horizontal: 20px;
+@modal-footer-bg: #fafbfe;
+@modal-border-radius: 12px;
+@modal-mask-bg: rgba(24, 31, 61, .34);
+@modal-close-color: @text-color-secondary;
+@modal-confirm-body-padding: 24px;
+
+.ant-modal-mask { backdrop-filter: blur(1.5px); }
+
+// Auto margins collapse to zero for a tall form, leaving both ends reachable by scrolling.
+.ant-modal-wrap:not(.ant-modal-centered):not(:has(> .ant-modal[style*="top:"])) {
+  display: flex;
+  flex-direction: column;
+  > .ant-modal { flex: none; top: auto; margin-block: auto; padding-bottom: 0; }
+}
+
+.ant-modal {
+  .ant-modal-content {
+    box-shadow: 0 18px 48px rgba(23, 32, 72, .15), 0 6px 16px rgba(23, 32, 72, .08), 0 0 0 1px rgba(32, 39, 65, .04);
+  }
+
+  .ant-modal-header, .ant-modal-footer { border-color: @geex-soft-border; }
+  .ant-modal-title, .ant-modal-confirm-title { font-weight: 600; }
+  .ant-modal-close-x { height: 48px; line-height: 48px; }
+
+  .ant-steps-item-process .ant-steps-item-icon { box-shadow: 0 0 0 3px #efeaff; }
+  .ant-steps-item-finish {
+    .ant-steps-item-icon { border-color: #299b86; }
+    .ant-steps-item-icon .ant-steps-icon { color: #118272; }
+    > .ant-steps-item-container > .ant-steps-item-content > .ant-steps-item-title::after { background: #badfd8; }
+  }
+}
+
+.geex-discard-confirm {
+  .ant-modal-confirm-body > .anticon {
+    display: grid;
+    place-items: center;
+    width: 36px;
+    height: 36px;
+    margin-inline-end: 14px;
+    border-radius: 50%;
+    background: #fff2da;
+    color: #dc8a14;
+
+    + .ant-modal-confirm-title + .ant-modal-confirm-content {
+      margin-inline-start: 50px;
+      color: #596881;
+    }
+  }
+
+  .ant-modal-confirm-btns {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 10px;
+    justify-content: flex-end;
+    margin-top: 23px;
+
+    .ant-btn { min-width: 74px; }
+    .ant-btn + .ant-btn { margin: 0; }
+    .ant-btn-dangerous:not(:hover, :disabled) {
+      color: #be354e;
+      border-color: #ebbec6;
+      background: #fff;
+      box-shadow: none;
+    }
+
+    .ant-btn:not(.ant-btn-dangerous) {
+      order: 1;
+      &:not(:disabled) { color: #fff; border-color: #5948c7; background: @primary-color; }
+      &:hover:not(:disabled) { background: @link-color; }
+      &:focus { box-shadow: 0 0 0 3px #efecff; }
+    }
+  }
+}

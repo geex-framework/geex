@@ -4,7 +4,6 @@ using System.Globalization;
 using System.Linq;
 using Geex.Extensions.Identity;
 using Geex.Extensions.BlobStorage.Core.Entities;
-using Geex.MultiTenant;
 using Volo.Abp;
 
 namespace Geex.Extensions.ApprovalFlows;
@@ -17,7 +16,7 @@ public class ApprovalFormField
     public string Name { get; set; } = "";
     public ApprovalFormFieldType Type { get; set; }
     public bool Required { get; set; }
-    public List<string> Options { get; set; } = [];
+    public List<string> Options { get; set => field = value ?? []; } = [];
 
     [HotChocolate.GraphQLIgnore]
     public ApprovalFormField Copy() => new()
@@ -50,20 +49,11 @@ public static class ApprovalFormValidation
     public static void Users(IUnitOfWork uow, IEnumerable<string?> userIds, string? orgCode = null)
     {
         var ids = userIds.Where(x => !string.IsNullOrWhiteSpace(x)).Distinct().ToList();
-        var tenantUserIds = ids.Where(x => x != GeexConstants.SuperAdminId).ToList();
-        var users = uow.Query<IUser>().Where(x => tenantUserIds.Contains(x.Id) && x.IsEnable).ToList();
-        if (ids.Contains(GeexConstants.SuperAdminId))
-        {
-            // The built-in host account is resolved across tenants; ordinary users retain their tenant filter.
-            using (uow.DbContext.DisableDataFilters(typeof(ITenantFilteredEntity)))
-            {
-                var superAdmin = uow.Query<IUser>().SingleOrDefault(x => x.Id == GeexConstants.SuperAdminId && x.IsEnable);
-                if (superAdmin != null) users.Add(superAdmin);
-            }
-        }
+        if (ids.Count == 0) return;
+        var users = uow.Query<IUser>().Where(x => ids.Contains(x.Id) && x.IsEnable).ToList();
         if (users.Count != ids.Count)
-            throw new UserFriendlyException("所选人员不存在或已停用, 请重新选择.");
-        if (orgCode != null && users.Any(x => x.Id != GeexConstants.SuperAdminId && !x.OrgCodes.Contains(orgCode)))
+            throw new UserFriendlyException("流程人员须为当前租户的启用账号, 请核实登录账号和所选人员.");
+        if (orgCode != null && users.Any(x => !x.OrgCodes.Contains(orgCode)))
             throw new UserFriendlyException("所选人员无权访问流程所属组织, 请重新选择具有该组织访问权的人员.");
     }
 
@@ -85,7 +75,7 @@ public static class ApprovalFormValidation
         var keys = new HashSet<string>(StringComparer.Ordinal);
         foreach (var field in fields)
         {
-            if (string.IsNullOrWhiteSpace(field.Key) || !keys.Add(field.Key) || string.IsNullOrWhiteSpace(field.Name)
+            if (field == null || string.IsNullOrWhiteSpace(field.Key) || !keys.Add(field.Key) || string.IsNullOrWhiteSpace(field.Name)
                 || !Enum.IsDefined(field.Type))
                 throw new UserFriendlyException("表单字段名称/标识/类型无效或标识重复.");
             if (field.Type is ApprovalFormFieldType.Select or ApprovalFormFieldType.MultiSelect)
@@ -104,7 +94,8 @@ public static class ApprovalFormValidation
         var supplied = new Dictionary<string, ApprovalFormValue>(StringComparer.Ordinal);
         foreach (var value in values)
         {
-            if (!definitions.TryGetValue(value.Key, out var field) || !supplied.TryAdd(value.Key, value))
+            if (string.IsNullOrWhiteSpace(value?.Key) || !definitions.TryGetValue(value.Key, out var field)
+                || !supplied.TryAdd(value.Key, value))
                 throw new UserFriendlyException("表单值包含未知或重复字段.");
             if (value.Values == null || value.Values.Any(x => x == null))
                 throw new UserFriendlyException($"{field.Name} 的字段值无效.");

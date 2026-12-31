@@ -6,7 +6,6 @@
         <AllowedOutputExtensionsInPackageBuildOutputFolder>$(AllowedOutputExtensionsInPackageBuildOutputFolder);.pdb;.xml</AllowedOutputExtensionsInPackageBuildOutputFolder>
     </PropertyGroup>
     <ItemGroup>
-        <PackageReference Include="Geex.Analyzer" Version="*" />
         <PackageReference Include="MimeKitLite" Version="4.12.0" />
     </ItemGroup>
     <ItemGroup>
@@ -15,6 +14,8 @@
     </ItemGroup>
     <ItemGroup>
         <Folder Include="Gql\Types\" />
+        <InternalsVisibleTo Include="Geex.Extensions.BlobStorage.Tests" />
+        <InternalsVisibleTo Include="Geex.Extensions.Backups" />
         <InternalsVisibleTo Include="Geex.Extensions.Backups.Tests" />
     </ItemGroup>
 </Project>

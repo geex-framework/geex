@@ -1,5 +1,6 @@
 using System.Collections.Generic;
 using Geex.Extensions.ApprovalFlows.Core.Entities;
+using Geex.Extensions.Identity.Requests;
 
 namespace Geex.Extensions.ApprovalFlows;
 
@@ -10,7 +11,7 @@ public interface IApprovalFlowTemplateDate
     string? Name { get; set; }
     string? Description { get; set; }
     List<IApprovalFlowNodeTemplateData> ApprovalFlowNodeTemplates { get; }
-    string? OrgCode { get; set; }
+    OrganizationReference? Organization { get; set; }
 }
 
 public interface IApprovalFlowDate
@@ -19,14 +20,17 @@ public interface IApprovalFlowDate
     string? Name { get; set; }
     string? Description { get; set; }
     List<IApprovalFlowNodeData> Nodes { get; }
-    string? OrgCode { get; set; }
+    OrganizationReference? Organization { get; set; }
     string? TemplateId { get; set; }
+    string? TemplateRevision { get; set; }
     public ApprovalFlowAssociatedEntityType? AssociatedEntityType { get; set; }
     public string? AssociatedEntityId { get; set; }
+    public string? AssociatedEntityRevision { get; set; }
 }
 
 public interface IApprovalFlowNodeData
 {
+    string? Id { get; set; }
     bool? IsFromTemplate { get; set; }
     string? AuditRole { get; set; }
     string? AuditUserId { get; set; }

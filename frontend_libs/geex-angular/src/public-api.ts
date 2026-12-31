@@ -1,6 +1,9 @@
-export * from "./provide-geex";
 export * from "./provide-geex-common";
 export * from "./provide-geex-apollo";
+export * from "./mutation";
+export { GeexDataChanges } from "./data-changes";
+export type { GeexFieldChange } from "./change-review.component";
+export { GeexEditConflict } from "./edit-conflict";
 export * from "./startup";
 export * from "./i18n";
 export * from "./auth";
@@ -10,6 +13,7 @@ export * from "./geex";
 export * from "./guarded-signal";
 export * from "./modules";
 export * from "./module-contribution";
+export * from "./module-activation";
 export * from "./menu-contribution";
 export * from "./settings-setting-names";
 export * from "./debugger-blocker.tokens";

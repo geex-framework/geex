@@ -1,0 +1,57 @@
+// Keep Delon and NG-ZORRO on the same compact scale, including overlays outside layout-default.
+@primary-color: #6050d8;
+@link-color: #5543c9;
+@heading-color: #1c243c;
+@text-color: #303d56;
+@text-color-secondary: #65718b;
+@border-color-base: #d3dbe8;
+@border-color-split: #e3e8f2;
+@layout-body-background: #f4f6fb;
+@geex-soft-border: #eef1f7;
+@geex-tint: #eeebff;
+@geex-success: #08755e;
+@geex-muted: #74829a;
+@geex-action: #465570;
+@geex-control-radius: 5px;
+@border-radius-base: 4px;
+@font-size-base: 12px;
+@page-header-padding: 12px;
+@masonry-enabled: false;
+
+@alain-default-header-hg: 40px;
+@alain-default-header-bg: @component-background;
+@alain-default-header-nav-bg-hover: @layout-body-background;
+@alain-default-header-box-shadow: none;
+@alain-default-aside-wd: 180px;
+@alain-default-aside-bg: @component-background;
+@alain-default-aside-nav-fs: 12px;
+@alain-default-aside-nav-text-color: #384762;
+@alain-default-aside-nav-text-hover-color: @link-color;
+@alain-default-aside-nav-group-text-color: @geex-muted;
+@alain-default-aside-nav-selected-text-color: @link-color;
+@alain-default-aside-nav-selected-bg: transparent;
+@alain-default-content-heading-border: @border-color-split;
+@alain-default-content-bg: @layout-body-background;
+@alain-default-content-padding: 12px;
+@reuse-tab-height: 35px;
+
+:root {
+  --geex-primary: @primary-color;
+  --geex-link: @link-color;
+  --geex-heading: @heading-color;
+  --geex-secondary: @text-color-secondary;
+  --geex-line: @border-color-split;
+  --geex-edge: @alain-default-content-padding;
+  --geex-panel-gap: 10px;
+  --geex-header-padding: 8px;
+  --geex-header-gap: 6px;
+}
+
+@media (min-width: 1600px) and (min-height: 900px) {
+  :root {
+    --geex-edge: 16px;
+    --geex-panel-gap: 12px;
+    --geex-header-padding: 10px;
+    --geex-header-gap: 8px;
+  }
+}

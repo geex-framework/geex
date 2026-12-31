@@ -1,10 +1,13 @@
+using System.Threading;
 using System.Threading.Tasks;
+using Geex.Extensions.BlobStorage.Core.Entities;
 using Geex.Extensions.BlobStorage.Requests;
+using Geex.Gql;
 using Geex.Gql.Types;
 
 namespace Geex.Extensions.BlobStorage.Gql
 {
-    public sealed class BlobObjectMutation : MutationExtension<BlobObjectMutation>
+    public sealed class BlobObjectMutation : MutationExtension<BlobObjectMutation>, IHasDeleteMutation<BlobObject>
     {
         private readonly IUnitOfWork _uow;
 
@@ -18,18 +21,7 @@ namespace Geex.Extensions.BlobStorage.Gql
         /// </summary>
         /// <param name="request"></param>
         /// <returns></returns>
-        public async Task<IBlobObject> CreateBlobObject(CreateBlobObjectRequest request) => await _uow.Request(request);
-
-        /// <summary>
-        /// 删除BlobObject
-        /// </summary>
-        /// <param name="request"></param>
-        /// <returns></returns>
-        public async Task<bool> DeleteBlobObject(
-            DeleteBlobObjectRequest request)
-        {
-            await _uow.Request(request);
-            return true;
-        }
+        public Task<IBlobObject> CreateBlobObject(CreateBlobObjectRequest request, CancellationToken cancellationToken)
+            => _uow.Request(request, cancellationToken);
     }
 }

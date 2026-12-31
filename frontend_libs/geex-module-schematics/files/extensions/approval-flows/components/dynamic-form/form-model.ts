@@ -15,14 +15,14 @@ export interface ApprovalUiValue {
 }
 
 export const approvalFieldTypes = [
-  { value: ApprovalFormFieldType.Text, label: "文本" },
-  { value: ApprovalFormFieldType.MultilineText, label: "多行文本" },
-  { value: ApprovalFormFieldType.Select, label: "单选" },
-  { value: ApprovalFormFieldType.MultiSelect, label: "多选" },
-  { value: ApprovalFormFieldType.Date, label: "日期" },
-  { value: ApprovalFormFieldType.User, label: "人员" },
-  { value: ApprovalFormFieldType.File, label: "文件" },
-];
+  { value: ApprovalFormFieldType.Text, label: "Text" },
+  { value: ApprovalFormFieldType.MultilineText, label: "MultilineText" },
+  { value: ApprovalFormFieldType.Select, label: "Select" },
+  { value: ApprovalFormFieldType.MultiSelect, label: "MultiSelect" },
+  { value: ApprovalFormFieldType.Date, label: "Date" },
+  { value: ApprovalFormFieldType.User, label: "User" },
+  { value: ApprovalFormFieldType.File, label: "File" },
+] as const;
 
 export function cleanFields(fields: ApprovalUiField[], flow: boolean): ApprovalUiField[] {
   return fields.map(field => ({

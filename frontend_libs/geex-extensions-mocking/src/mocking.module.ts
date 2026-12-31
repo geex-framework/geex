@@ -31,7 +31,7 @@ export function createMockingModule(injector: Injector): MockingModule {
     const client: ApolloBase = apollo().use("silent") ?? apollo();
     cached = firstValueFrom(
       client
-        .query<{ mockingCapabilities: GeexMockingCapabilities }>({
+        .query({
           query: MOCKING_CAPABILITIES,
           fetchPolicy: "network-only",
           errorPolicy: "ignore",
@@ -52,9 +52,7 @@ export function createMockingModule(injector: Injector): MockingModule {
     const timer = window.setInterval(async () => {
       try {
         const result = await firstValueFrom(
-          apollo().query<{
-            mockWechatAuthorizationStatus: { status: string; code?: string };
-          }>({
+          apollo().query({
             query: GET_MOCK_WECHAT_AUTHORIZATION_STATUS,
             variables: { token },
             fetchPolicy: "network-only",
@@ -95,16 +93,15 @@ export function createMockingModule(injector: Injector): MockingModule {
       }
 
       const created = await firstValueFrom(
-        apollo().mutate<{
-          createMockWechatAuthorization: { token: string; qrSvg: string; redirectUri: string; state: string };
-        }>({
+        apollo().mutate({
           mutation: CREATE_MOCK_WECHAT_AUTHORIZATION,
+          errorPolicy: "none",
           variables: { request: { redirectUri, state } },
         }),
       );
 
       const auth = created.data?.createMockWechatAuthorization;
-      if (!auth) {
+      if (!auth?.token || !auth.qrSvg) {
         throw new Error("Failed to create mock WeChat authorization.");
       }
 

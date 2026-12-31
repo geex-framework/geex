@@ -1,13 +1,21 @@
 using System.Security.Cryptography;
 using System.Text.Json;
 using System.Text.Json.Nodes;
+using Geex.Extensions.Mocking.Requests;
 using Geex.Storage;
 using Geex.Validation;
+using MongoDB.Entities;
 
 namespace Geex.Extensions.Mocking.Core.Entities;
 
-public partial class MockRule : Entity<MockRule>
+public partial class MockRule : Entity<MockRule>, IRevisioned
 {
+    public MockRule(CreateMockRuleRequest request, IUnitOfWork uow)
+        : this(request.Name, request.Target, request.Operation, request.Outcome, request.Match, request.Response, request.Priority, request.DelayMilliseconds, request.Enabled)
+    {
+        uow.Attach(this);
+    }
+
     public MockRule(string name, MockTargetEnum target, string operation, MockOutcomeEnum outcome, JsonNode? match = null, JsonNode? response = null, int priority = 0, int delayMilliseconds = 0, bool enabled = true)
     {
         Name = name;
@@ -21,6 +29,7 @@ public partial class MockRule : Entity<MockRule>
         Enabled = enabled;
     }
 
+    public string Revision { get => field ?? ""; set; } = "";
     public string Name { get; private set; }
     public MockTargetEnum Target { get; private set; }
     public string Operation { get; private set; }
@@ -31,20 +40,25 @@ public partial class MockRule : Entity<MockRule>
     public int DelayMilliseconds { get; private set; }
     public MockOutcomeEnum Outcome { get; private set; }
 
-    public void Update(string name, MockTargetEnum target, string operation, MockOutcomeEnum outcome, JsonNode? match, JsonNode? response, int priority, int delayMilliseconds, bool enabled)
+    public void Update(EditMockRuleRequest request)
     {
-        Name = name;
-        Target = target;
-        Operation = operation;
-        Outcome = outcome;
-        Match = match;
-        Response = response;
-        Priority = priority;
-        DelayMilliseconds = delayMilliseconds;
-        Enabled = enabled;
+        this.RequireRevision(request.Id, request.Revision);
+        Name = request.Name;
+        Target = request.Target;
+        Operation = request.Operation;
+        Outcome = request.Outcome;
+        Match = request.Match;
+        Response = request.Response;
+        Priority = request.Priority;
+        DelayMilliseconds = request.DelayMilliseconds;
+        Enabled = request.Enabled;
     }
 
-    public void SetEnabled(bool enabled) => Enabled = enabled;
+    public void SetEnabled(bool enabled, string revision)
+    {
+        this.RequireRevision(revision);
+        Enabled = enabled;
+    }
 
     public static string CreateOpaqueToken(int byteLength = 32)
     {
@@ -80,20 +94,23 @@ public partial class MockRule : Entity<MockRule>
         }
     }
 
-    public TResponse DeserializeResponse<TResponse>()
+    public TResponse DeserializeResponse<TResponse>(JsonSerializerOptions? options = null)
     {
         if (Response is null)
         {
             throw new BusinessException(GeexExceptionType.ValidationFailed, message: $"Mock rule [{Name}] has empty response.");
         }
 
-        return Response.Deserialize<TResponse>()
+        return Response.Deserialize<TResponse>(options)
                ?? throw new BusinessException(GeexExceptionType.ValidationFailed, message: $"Mock rule [{Name}] response cannot deserialize to {typeof(TResponse).Name}.");
     }
 
+    internal string? GetErrorMessage() =>
+        Response is JsonValue value && value.TryGetValue<string>(out var message) ? message : Response?.ToJsonString();
+
     public Exception CreateThrowException()
     {
-        var message = Response?.ToJsonString() ?? $"Mock rule [{Name}] threw.";
+        var message = GetErrorMessage() ?? $"Mock rule [{Name}] threw.";
         return new BusinessException(GeexExceptionType.ExternalError, message: message);
     }
 

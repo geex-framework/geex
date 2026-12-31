@@ -11,7 +11,7 @@ namespace Geex.Analyzer.TestCode.ValidateAttributeTests
         [Validate("LengthMin?5")]
         public string ValidField { get; set; }
 
-        // 无效规则 - 应该报告 GEEX003
+        // 无效规则 - 应该报告 GEEX008
         [Validate(nameof(ValidateRule.Null))]
         [Validate("AnotherInvalidRule?param")]
         public string InvalidField { get; set; }

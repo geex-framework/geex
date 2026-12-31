@@ -73,30 +73,11 @@ public interface IUnitOfWork : IRepository, IBus, IDisposable
     public Task<long> DeleteAsync<T>(string id, CancellationToken cancellation = default)
             where T : IEntityBase;
 
-    public Task<long> DeleteAsync<T>(T entity, CancellationToken cancellation = default)
-        where T : IEntityBase;
-
-    /// <summary>
-    /// Deletes matching entities from MongoDB in the transaction scope
-    /// <para>HINT: If these entities are referenced by one-to-many/many-to-many relationships, those references are also deleted.</para>
-    /// <para>TIP: Try to keep the number of entities to delete under 100 in a single call</para>
-    /// </summary>
-    /// <typeparam name="T">The type of entity</typeparam>
-    /// <param name="expression">A lambda expression for matching entities to delete.</param>
-    /// <param name="cancellation">An optional cancellation token</param>
+    /// <summary>按当前数据范围匹配实体并执行各自的删除规则.</summary>
     public Task<long> DeleteAsync<T>(Expression<Func<T, bool>> expression,
         CancellationToken cancellation = default) where T : IEntityBase;
 
-    public Task<long> DeleteTypedAsync<T>(CancellationToken cancellation = default) where T : IEntityBase;
-
-    /// <summary>
-    /// Deletes matching entities from MongoDB in the transaction scope
-    /// <para>HINT: If these entities are referenced by one-to-many/many-to-many relationships, those references are also deleted.</para>
-    /// <para>TIP: Try to keep the number of entities to delete under 100 in a single call</para>
-    /// </summary>
-    /// <typeparam name="T">The type of entity</typeparam>
-    /// <param name="ids">An IEnumerable of entity Ids</param>
-    /// <param name="cancellation">An optional cancellation token</param>
+    /// <summary>若选择为空或任一目标不可见, 则工作单元应在执行删除前拒绝整批请求.</summary>
     public Task<long> DeleteAsync<T>(IEnumerable<string> ids,
         CancellationToken cancellation = default) where T : IEntityBase;
 

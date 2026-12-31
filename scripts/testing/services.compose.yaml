@@ -1,0 +1,38 @@
+services:
+  mongo:
+    image: ${GEEX_TEST_MONGO_IMAGE:-mongo:6.0.25}
+    labels:
+      geex.task: ${COMPOSE_PROJECT_NAME}
+      geex.purpose: test-mongodb
+    command:
+      - mongod
+      - --bind_ip_all
+      - --port
+      - "${GEEX_TEST_MONGO_PORT:?Set the dedicated MongoDB port}"
+      - --replSet
+      - rs0
+      - --setParameter
+      - "enableTestCommands=${GEEX_TEST_MONGO_COMMANDS:-0}"
+      - --oplogSize
+      - "64"
+      - --wiredTigerCacheSizeGB
+      - "0.4"
+    ports: ["127.0.0.1:${GEEX_TEST_MONGO_PORT}:${GEEX_TEST_MONGO_PORT}"]
+    tmpfs: [/data/db, /data/configdb]
+    healthcheck:
+      test: ["CMD", "mongosh", "--port", "${GEEX_TEST_MONGO_PORT}", "--quiet", "--eval", "db.adminCommand({ping:1})"]
+      interval: 2s
+      timeout: 5s
+      retries: 20
+  redis:
+    image: ${GEEX_TEST_REDIS_IMAGE:-redis:7.2.4-alpine3.19}
+    labels:
+      geex.task: ${COMPOSE_PROJECT_NAME}
+      geex.purpose: test-cache
+    ports: ["127.0.0.1:${GEEX_TEST_REDIS_PORT:?Set the dedicated Redis port}:6379"]
+    tmpfs: [/data]
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 2s
+      timeout: 3s
+      retries: 20

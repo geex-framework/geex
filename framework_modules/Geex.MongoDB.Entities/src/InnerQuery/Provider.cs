@@ -23,6 +23,7 @@
 using System;
 using System.Linq;
 using System.Linq.Expressions;
+using MongoDB.Bson;
 using MongoDB.Driver;
 
 namespace MongoDB.Entities.InnerQuery
@@ -76,13 +77,19 @@ namespace MongoDB.Entities.InnerQuery
         /// Executes the actual query.  Called automatically when the query is evaluated
         /// </summary>
         public TResult Execute<TResult>(Expression expression)
+            => Execute<TResult>(expression, null);
+
+        internal TResult Execute<TResult>(Expression expression, Action<TDocument, BsonDocument>? onRead)
         {
             LogLine("----------------- EXPRESSION --------------------");
-            var localExpression = expression;
+            // Evaluate captured sequences with their own CLR lambdas before expanding document getters.
+            var reduced = ExpressionSimplifier.Simplify(this.Queryable, expression);
+            var localExpression = new QueryPropertyExpander(typeof(TDocument)).Visit(reduced);
             LogLine(expression.ToString());
 
             // Reduce any parts of the expression that can be evaluated locally
-            var simplifiedExpression = ExpressionSimplifier.Simplify(this.Queryable, localExpression);
+            var simplifiedExpression = ReferenceEquals(localExpression, reduced)
+                ? reduced : ExpressionSimplifier.Simplify(this.Queryable, localExpression);
             if (simplifiedExpression != localExpression)
             {
                 LogLine("----------------- SIMPLIFIED EXPRESSION --------------------");
@@ -93,7 +100,7 @@ namespace MongoDB.Entities.InnerQuery
             var pipeline = new MongoPipeline<TDocument>(_collection, _session, _options, LoggingDelegate);
             try
             {
-                return pipeline.Execute<TResult>(localExpression);
+                return pipeline.Execute<TResult>(localExpression, onRead);
             }
             catch (MongoCommandException c)
             {

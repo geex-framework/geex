@@ -1,19 +1,18 @@
+using Geex.MultiTenant;
+using Microsoft.AspNetCore.WebUtilities;
+
 namespace Geex.Extensions.Payments.Infrastructure;
 
-public class PaymentNotifyUrlResolver
+public class PaymentNotifyUrlResolver(GeexCoreModuleOptions coreOptions, PaymentsModuleOptions paymentsOptions, ICurrentTenant tenant)
 {
-    private readonly GeexCoreModuleOptions _coreOptions;
-    private readonly PaymentsModuleOptions _paymentsOptions;
+    public string GetPaymentNotifyUrl() => Resolve(paymentsOptions.ShouqianbaNotifyPath);
 
-    public PaymentNotifyUrlResolver(GeexCoreModuleOptions coreOptions, PaymentsModuleOptions paymentsOptions)
+    public string GetRefundNotifyUrl() => Resolve(paymentsOptions.ShouqianbaRefundNotifyPath);
+
+    private string Resolve(string path)
     {
-        _coreOptions = coreOptions;
-        _paymentsOptions = paymentsOptions;
+        var url = $"{coreOptions.Host.TrimEnd('/')}{path}";
+        var code = tenant.Code;
+        return string.IsNullOrEmpty(code) ? url : QueryHelpers.AddQueryString(url, "__tenant", code);
     }
-
-    public string GetPaymentNotifyUrl()
-        => $"{_coreOptions.Host.TrimEnd('/')}{_paymentsOptions.ShouqianbaNotifyPath}";
-
-    public string GetRefundNotifyUrl()
-        => $"{_coreOptions.Host.TrimEnd('/')}{_paymentsOptions.ShouqianbaRefundNotifyPath}";
 }

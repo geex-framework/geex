@@ -27,14 +27,17 @@ public sealed class TrackedSaveContext
     internal string? ExpectedRevision { get; }
     internal BsonDiffResult? Changes { get; private set; }
     internal bool NeedsWrite { get; private set; }
-    internal bool HasFilters => _filters is { Count: > 0 };
+    internal bool RequiresConditionalWrite => Entity is IRevisioned || _filters is { Count: > 0 };
     internal bool HasMultipleFilters => _filters is { Count: > 1 };
+
+    internal BsonDiffResult? CompareSnapshot(BsonDiffMode mode) => Original == null ? null
+        : BsonDataDiffer.DiffEntity(Type, Original, Entity, mode, Type.MemberMapsWithoutSpecial);
 
     internal void PrepareWrite(bool revisionChanged)
     {
         if (Original == null && Entity.ModifiedOn != default)
             throw new InvalidOperationException($"Load {Type.EntityType.Name} [{Entity.Id}] in this unit of work before editing it.");
-        Changes = Original == null ? null : BsonDataDiffer.DiffEntity(Type, Original, Entity, BsonDiffMode.Full, Type.MemberMapsWithoutSpecial);
+        Changes = CompareSnapshot(BsonDiffMode.Full);
         if (Original != null && Original.GetType() != Type.EntityType)
             RequireOriginalDiscriminator(DB.GetCacheInfo(Original.GetType()));
         NeedsWrite = revisionChanged || Changes?.AreEqual != true;

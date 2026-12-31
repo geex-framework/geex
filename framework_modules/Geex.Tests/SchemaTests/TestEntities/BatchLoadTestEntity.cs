@@ -15,6 +15,7 @@ namespace Geex.Tests.SchemaTests.TestEntities
         string ThisId { get; }
         string ParentId { get; }
         int ChildCount { get; }
+        [HotChocolate.GraphQLName("childNodes")]
         IQueryable<IBatchLoadTestEntity> Children { get; }
     }
 
@@ -55,6 +56,8 @@ namespace Geex.Tests.SchemaTests.TestEntities
 
         [AutoBatchLoadDependsOn(nameof(Children))]
         public int ChildCount => Children.Count();
+
+        public bool IsFirst => ThisId == "1";
 
         public string ThisId { get; set; } = default!;
         public string ParentId { get; set; } = default!;

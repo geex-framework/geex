@@ -37,8 +37,7 @@ namespace Geex.Analyzer.SourceGenerator
             }
 
             // Filter and process entity types
-            var entityTypes = new List<INamedTypeSymbol>();
-            var debugSource = new StringBuilder("");
+            var entityTypes = new HashSet<INamedTypeSymbol>(SymbolEqualityComparer.Default);
 
             foreach (var classDeclaration in classes)
             {
@@ -49,14 +48,11 @@ namespace Geex.Analyzer.SourceGenerator
                     continue;
                 
                 // Check if the class inherits from Entity
-                if (IsEntity(symbol, debugSource))
+                if (IsEntity(symbol))
                 {
                     entityTypes.Add(symbol);
                 }
             }
-
-            // Use distinct entities
-            entityTypes = entityTypes.Distinct(new SymbolComparer()).ToList();
 
             // Generate extension methods for each entity type
             foreach (var entityType in entityTypes)
@@ -64,26 +60,22 @@ namespace Geex.Analyzer.SourceGenerator
                 var source = GenerateExtensionMethod(entityType);
                 if (!string.IsNullOrEmpty(source))
                 {
-                    context.AddSource($"{entityType.Name}_IUnitOfWorkExtensions.g.cs", source);
+                    context.AddSource($"{entityType.ToDisplayString()}_IUnitOfWorkExtensions.g.cs", source);
                 }
             }
         }
 
-        private static bool IsEntity(INamedTypeSymbol symbol, StringBuilder debugSource)
+        private static bool IsEntity(INamedTypeSymbol symbol)
         {
-            // Check if the class inherits from Entity
-            var baseType = symbol.BaseType;
-            debugSource.Append(symbol.Name + ":");
-            while (baseType != null)
-            {
-                debugSource.Append(baseType.Name + ":");
-                if (baseType.Name == "Entity")
-                    return true;
-                baseType = baseType.BaseType;
-            }
-            debugSource.AppendLine();
+            for (var type = symbol.BaseType; type != null; type = type.BaseType)
+                if (type.Name == "Entity") return true;
             return false;
         }
+
+        private static readonly SymbolDisplayFormat ParameterFormat = SymbolDisplayFormat.FullyQualifiedFormat
+            .WithMemberOptions(SymbolDisplayMemberOptions.IncludeContainingType)
+            .WithParameterOptions(SymbolDisplayParameterOptions.IncludeType | SymbolDisplayParameterOptions.IncludeName |
+                                  SymbolDisplayParameterOptions.IncludeDefaultValue);
 
         private static string GenerateExtensionMethod(INamedTypeSymbol entityType)
         {
@@ -106,61 +98,21 @@ namespace Geex.Analyzer.SourceGenerator
 
             foreach (var constructor in constructors)
             {
+                var receiver = constructor.Parameters.Last().Type.ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat);
                 var parameters = constructor.Parameters.Slice(0, constructor.Parameters.Length - 1);
 
-                var parameterList = string.Join(", ", parameters.Select(p =>
-                {
-                    var type = p.Type.ToDisplayString();
-                    var name = p.Name;
-
-                    if (p.HasExplicitDefaultValue)
-                    {
-                        var defaultValue = p.ExplicitDefaultValue;
-
-                        string defaultValueCode;
-                        if (defaultValue == default)
-                        {
-                            defaultValueCode = "default";
-                        }
-                        else if (defaultValue is string)
-                        {
-                            defaultValueCode = $"\"{defaultValue}\"";
-                        }
-                        else if (defaultValue is char)
-                        {
-                            defaultValueCode = $"'{defaultValue}'";
-                        }
-                        else if (defaultValue is bool)
-                        {
-                            defaultValueCode = defaultValue.ToString().ToLower();
-                        }
-                        else if (p.Type.TypeKind == TypeKind.Enum)
-                        {
-                            defaultValueCode = $"{type}.{defaultValue}";
-                        }
-                        else
-                        {
-                            defaultValueCode = defaultValue.ToString();
-                        }
-
-                        return $"{type} {name} = {defaultValueCode}";
-                    }
-                    else
-                    {
-                        return $"{type} {name}";
-                    }
-                }));
+                var parameterList = string.Join(", ", parameters.Select(p => p.ToDisplayString(ParameterFormat)));
 
                 var argumentList = string.Join(", ", parameters.Select(p =>
                 {
-                    var type = p.Type.ToDisplayString();
+                    var type = p.Type.ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat);
                     return $"({type}){p.Name}";
                 }));
 
                 methods.AppendLine($@"
-    public static {entityName} Create(this IUnitOfWork _{(string.IsNullOrEmpty(parameterList) ? "" : ", " + parameterList)})
+    public static {entityName} Create(this {receiver} _{(string.IsNullOrEmpty(parameterList) ? "" : ", " + parameterList)})
     {{
-        return ActivatorUtilities.CreateInstance<{entityName}>(_.ServiceProvider{(string.IsNullOrEmpty(argumentList) ? "" : ", " + argumentList)}, _);
+        return global::Microsoft.Extensions.DependencyInjection.ActivatorUtilities.CreateInstance<{entityName}>(_.ServiceProvider{(string.IsNullOrEmpty(argumentList) ? "" : ", " + argumentList)}, _);
     }}");
             }
 
@@ -177,19 +129,6 @@ namespace {namespaceName} {{
 }}
 ";
             return source;
-        }
-
-        private class SymbolComparer : EqualityComparer<INamedTypeSymbol>
-        {
-            public override bool Equals(INamedTypeSymbol x, INamedTypeSymbol y)
-            {
-                return x.Name == y.Name;
-            }
-
-            public override int GetHashCode(INamedTypeSymbol obj)
-            {
-                return obj.Name.GetHashCode();
-            }
         }
     }
 }

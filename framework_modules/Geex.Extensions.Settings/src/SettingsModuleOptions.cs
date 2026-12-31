@@ -1,6 +1,6 @@
 ﻿namespace Geex.Extensions.Settings
 {
-    public class SettingsModuleOptions : GeexModuleOptions<SettingsModule>
+    public class SettingsModuleOptions : GeexModuleOptions
     {
 
     }

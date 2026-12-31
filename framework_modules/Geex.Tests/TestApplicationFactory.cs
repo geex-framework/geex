@@ -6,6 +6,7 @@ using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 
 using Volo.Abp.DependencyInjection;
+using Volo.Abp.Modularity;
 
 namespace Geex.Tests;
 
@@ -39,7 +40,9 @@ public class TestApplicationFactory : WebApplicationFactory<Program>, IAsyncLife
 }
 public class Program
 {
-    public static IHostBuilder CreateHostBuilder()
+    public static IHostBuilder CreateHostBuilder() => CreateModuleHost<TestModule>();
+
+    public static IHostBuilder CreateModuleHost<TModule>() where TModule : IAbpModule
     {
         return Host.CreateDefaultBuilder()
             .UseServiceProviderFactory(new AutofacServiceProviderFactory())
@@ -52,9 +55,11 @@ public class Program
                 webBuilder.UseEnvironment("Test");
                 webBuilder.ConfigureServices((_, services) =>
                 {
-                    services.AddApplication<TestModule>();
+                    services.AddApplication<TModule>();
                 });
-                webBuilder.Configure(async (webHostBuilderContext, app) => { await app.InitializeApplicationAsync(); });
+                // Configure takes an Action. Start on the thread pool so synchronous migration waits
+                // cannot block a test synchronization context that their continuations need.
+                webBuilder.Configure(app => Task.Run(() => app.InitializeApplicationAsync()).GetAwaiter().GetResult());
             });
     }
 }

@@ -1,8 +1,8 @@
+using Geex.Extensions.Identity.Core.Entities;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using Geex.Extensions.ApprovalFlows;
 using Geex.Extensions.ApprovalFlows.Gql;
-using Geex.Extensions.Authorization;
 using Geex.Extensions.Identity;
 using Geex.Extensions.Identity.Requests;
 using Geex.Extensions.Settings;
@@ -19,7 +19,7 @@ namespace Geex.Tests.FeatureTests;
 [Collection(nameof(TestsCollection))]
 public class FlowSubmitConfigApiTests(TestApplicationFactory factory) : TestsBase(factory)
 {
-    private const string SaveMutation = "mutation($value:String!){saveFlowConfig(value:$value)}";
+    private const string SaveMutation = "mutation($value:String!, $revision:String!){saveFlowConfig(value:$value,revision:$revision)}";
     private JsonNode? _originalConfig;
 
     public override async Task InitializeAsync()
@@ -48,7 +48,7 @@ public class FlowSubmitConfigApiTests(TestApplicationFactory factory) : TestsBas
     {
         var definition = ApprovalFlowSettings.FlowSubmitConfig;
         Assert.Equal("ApprovalFlowsFlowSubmitConfig", definition.Name);
-        Assert.Equal("{}", definition.DefaultValue.ToJsonString());
+        Assert.Empty(Assert.IsType<JsonObject>(definition.DefaultValue));
         Assert.Equal(new[] { SettingScopeEnumeration.Global, SettingScopeEnumeration.Tenant }, definition.ValidScopes);
         var query = "query{flowConfig flowSubmitConfig}";
         var (response, _) = await SuperAdminClient.PostGqlRequest(query);
@@ -66,7 +66,8 @@ public class FlowSubmitConfigApiTests(TestApplicationFactory factory) : TestsBas
     [InlineData("{\"workReports\":{\"useFlow\":false,\"defaultTag\":\"work\"},\"investReports\":{\"useFlow\":true,\"defaultTag\":\"invest\"}}", false, true)]
     public async Task SaveAndReadKeepModuleKeysIndependent(string value, bool workEnabled, bool investEnabled)
     {
-        var (saved, _) = await SuperAdminClient.PostGqlRequest(SaveMutation, new { value });
+        var revision = await SuperAdminClient.ReadWriteRevision(ApprovalFlowSettings.FlowSubmitConfig);
+        var (saved, _) = await SuperAdminClient.PostGqlRequest(SaveMutation, new { value, revision });
         Assert.Null(saved["errors"]);
         Assert.True(saved["data"]!["saveFlowConfig"]!.GetValue<bool>());
         var (response, _) = await SuperAdminClient.PostGqlRequest("query{flowConfig flowSubmitConfig}");
@@ -82,7 +83,7 @@ public class FlowSubmitConfigApiTests(TestApplicationFactory factory) : TestsBas
             { { "Name", "ApprovalFlowsFlowSubmitConfig" }, { "Scope", "Global" } }).Single();
         Assert.True(JsonNode.DeepEquals(JsonNode.Parse(value), stored.Value));
         await Evidence(nameof(SaveAndReadKeepModuleKeysIndependent) + "-" + workEnabled + "-" + value.Length,
-            new { query = SaveMutation, variables = new { value } }, new { saved, response, workEnabled, investEnabled });
+            new { query = SaveMutation, variables = new { value, revision } }, new { saved, response, workEnabled, investEnabled });
     }
 
     [Fact]
@@ -94,13 +95,14 @@ public class FlowSubmitConfigApiTests(TestApplicationFactory factory) : TestsBas
         foreach (var value in new[] { "broken", "null", "[]", "{\"assets\":true}",
             "{\"assets\":{\"useFlow\":\"true\"}}", "{\"assets\":{\"useFlow\":true,\"defaultTag\":1}}" })
         {
-            var (response, _) = await SuperAdminClient.PostGqlRequest(SaveMutation, new { value }, ignoreError: true);
+            var revision = await SuperAdminClient.ReadWriteRevision(ApprovalFlowSettings.FlowSubmitConfig);
+            var (response, _) = await SuperAdminClient.PostGqlRequest(SaveMutation, new { value, revision }, ignoreError: true);
             var error = Assert.Single(response["errors"]!.AsArray())!;
             Assert.Equal("saveFlowConfig", error["path"]![0]!.GetValue<string>());
             Assert.Equal("流程配置须为模块对象, useFlow 为布尔值, defaultTag 为文本或空值.",
                 error["extensions"]?["message"]?.GetValue<string>() ?? error["message"]!.GetValue<string>());
             Assert.True(JsonNode.DeepEquals(JsonNode.Parse(valid), JsonNode.Parse(await ReadInScope())));
-            observations.Add(new { value, response });
+            observations.Add(new { value, revision, response });
         }
         await Evidence(nameof(InvalidConfigurationIsRejectedWithoutChangingStoredValue), new { query = SaveMutation }, observations);
     }
@@ -113,10 +115,10 @@ public class FlowSubmitConfigApiTests(TestApplicationFactory factory) : TestsBas
         using (var scope = ScopedService.CreateScope())
         {
             var uow = scope.ServiceProvider.GetRequiredService<IUnitOfWork>();
-            var user = await uow.Request(new CreateUserRequest
+            var user = uow.Create(new CreateUserRequest
             {
                 Username = username, Nickname = username, Password = "FlowReader123!", IsEnable = true,
-                RoleIds = [], OrgCodes = [],
+                RoleIds = [], Organizations = [],
             });
             await uow.SaveChanges();
             userId = user.Id;
@@ -127,23 +129,19 @@ public class FlowSubmitConfigApiTests(TestApplicationFactory factory) : TestsBas
         Assert.Equal("{}", runtime["data"]!["flowSubmitConfig"]!.GetValue<string>());
         var (deniedRead, _) = await client.PostGqlRequest("query{flowConfig}", ignoreError: true);
         AssertDenied(deniedRead);
-        using (var scope = ScopedService.CreateScope())
-        {
-            await scope.ServiceProvider.GetRequiredService<IRbacEnforcer>()
-                .SetPermissionsAsync(userId, [ApprovalFlowPermission.QueryFlowConfig.Value]);
-            await scope.ServiceProvider.GetRequiredService<IUnitOfWork>().SaveChanges();
-        }
+        await SaveUserPermissions(userId, ApprovalFlowPermission.QueryFlowConfig);
         var (managedRead, _) = await client.PostGqlRequest("query{flowConfig}");
         Assert.Null(managedRead["errors"]);
         Assert.Equal("{}", managedRead["data"]!["flowConfig"]!.GetValue<string>());
         var value = "{\"assets\":{\"useFlow\":true}}";
-        var (deniedWrite, _) = await client.PostGqlRequest(SaveMutation, new { value }, ignoreError: true);
+        var revision = await client.ReadWriteRevision(ApprovalFlowSettings.FlowSubmitConfig);
+        var (deniedWrite, _) = await client.PostGqlRequest(SaveMutation, new { value, revision }, ignoreError: true);
         AssertDenied(deniedWrite);
         var (anonymous, _) = await AnonymousClient.PostGqlRequest("query{flowSubmitConfig}", ignoreError: true);
         AssertDenied(anonymous);
         Assert.Equal("{}", await ReadInScope());
         await Evidence(nameof(RuntimeReadRequiresLoginAndManagementKeepsSeparatePermissions),
-            new { query = SaveMutation, variables = new { value } }, new { runtime, deniedRead, managedRead, deniedWrite, anonymous });
+            new { query = SaveMutation, variables = new { value, revision } }, new { runtime, deniedRead, managedRead, deniedWrite, anonymous });
     }
 
     [Fact]
@@ -164,7 +162,7 @@ public class FlowSubmitConfigApiTests(TestApplicationFactory factory) : TestsBas
         Assert.False(await FlowSubmitGate.IsEnabled(uow, "workReports"));
         Assert.True(await FlowSubmitGate.IsEnabled(uow, "investReports"));
         var rows = uow.Query<ISetting>().Where(x => x.Name == ApprovalFlowSettings.FlowSubmitConfig).ToList();
-        var localRow = Assert.Single(rows.Where(x => x.Scope == SettingScopeEnumeration.Tenant && x.ScopedKey == tenantA));
+        var localRow = Assert.Single(rows, x => x.Scope == SettingScopeEnumeration.Tenant && x.ScopedKey == tenantA);
         Assert.True(JsonNode.DeepEquals(JsonNode.Parse(local), localRow.Value));
         Assert.DoesNotContain(rows, x => x.Scope == SettingScopeEnumeration.Tenant && x.ScopedKey == tenantB);
         await Evidence(nameof(TenantConfigurationOverridesWholeObjectWithoutChangingGlobalOrOtherTenant),
@@ -176,7 +174,9 @@ public class FlowSubmitConfigApiTests(TestApplicationFactory factory) : TestsBas
         using var scope = ScopedService.CreateScope();
         using var tenant = scope.ServiceProvider.GetRequiredService<ICurrentTenant>().Change(tenantCode);
         var uow = scope.ServiceProvider.GetRequiredService<IUnitOfWork>();
-        Assert.True(await new ApprovalFlowMutation(uow).SaveFlowConfig(value));
+        var revision = await uow.ReadOverrideRevision(ApprovalFlowSettings.FlowSubmitConfig,
+            string.IsNullOrEmpty(tenantCode) ? SettingScopeEnumeration.Global : SettingScopeEnumeration.Tenant, tenantCode);
+        Assert.True(await new ApprovalFlowMutation(uow).SaveFlowConfig(value, revision));
         await uow.SaveChanges();
     }
 

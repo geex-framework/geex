@@ -1,7 +1,9 @@
 using Geex.Extensions.Backups.Core;
 using Geex.Extensions.Backups.Core.Entities;
 using Geex.Extensions.Backups.Core.Jobs;
+using Geex.Extensions.Authentication;
 using Geex.Gql.Types;
+using Geex.MultiTenant;
 using HotChocolate.Types;
 using MongoDB.Entities;
 using Microsoft.Extensions.DependencyInjection;
@@ -18,9 +20,10 @@ public sealed class BackupMutation(IUnitOfWork work, BackupsExecution execution)
         base.Configure(descriptor);
     }
 
-    public Task<bool> StartBackup(bool force = false) => execution.TryStartManualAsync(work.ServiceProvider.GetService<Geex.Extensions.Authentication.ICurrentUser>()?.UserId, force);
+    public async Task<bool> StartBackup(bool force = false) => await StartBackupTracked(force) != null;
 
-    public Task<string?> StartBackupTracked(bool force = false) => execution.TryStartManualWithIdAsync(work.ServiceProvider.GetService<Geex.Extensions.Authentication.ICurrentUser>()?.UserId, force);
+    public Task<string?> StartBackupTracked(bool force = false) =>
+        execution.TryStartManualWithIdAsync(work.GetCurrentUser()?.UserId, force, work.ServiceProvider.GetService<ICurrentTenant>()?.Code);
 
     public async Task<bool> ExpireBackup(string id, CancellationToken cancellationToken)
     {

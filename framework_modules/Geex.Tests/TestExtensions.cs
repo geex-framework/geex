@@ -7,6 +7,37 @@ namespace Geex.Tests
 {
     internal static class TestExtensions
     {
+        public static async Task<string> ReadDefaultRoleRevision(this HttpClient client)
+        {
+            var (data, _) = await client.PostGqlRequest("query { defaultRoleRevision }");
+            return data["data"]!["defaultRoleRevision"]!.GetValue<string>();
+        }
+
+        public static async Task<string> ReadUserGrantRevision(this HttpClient client, string userId)
+        {
+            var (data, _) = await client.PostGqlRequest(
+                "query($userId: String!) { userPermissionDetails(userId: $userId) { permissionRevision } }", new { userId });
+            return data["data"]!["userPermissionDetails"]!["permissionRevision"]!.GetValue<string>();
+        }
+
+        public static async Task<string> ReadRoleGrantRevision(this HttpClient client, string roleId)
+        {
+            var (data, _) = await client.PostGqlRequest(
+                "query($roleId: String!) { rolePermissionPreview(roleId: $roleId, allowedPermissions: []) { permissionRevision } }", new { roleId });
+            return data["data"]!["rolePermissionPreview"]!["permissionRevision"]!.GetValue<string>();
+        }
+
+        public static async Task<string> ReadIdentityRevision(this HttpClient client, string collection, string id)
+        {
+            if (collection is not ("users" or "roles" or "orgs"))
+                throw new ArgumentOutOfRangeException(nameof(collection));
+            var (data, _) = await client.PostGqlRequest(
+                "query($id: String!) { " + collection + "(filter: { id: { eq: $id } }) { items { id revision } } }", new { id });
+            var item = Assert.Single(data["data"]![collection]!["items"]!.AsArray())!;
+            Assert.Equal(id, (string?)item["id"]);
+            return item["revision"]!.GetValue<string>();
+        }
+
         public static async Task WriteBusinessEvidence(string testCase, object observation)
         {
             var root = Environment.GetEnvironmentVariable("PP_BACKEND_EVIDENCE");
@@ -57,8 +88,8 @@ namespace Geex.Tests
                 variables = variables
             };
 
-            var content = new StringContent(JsonSerializer.Serialize(request), Encoding.UTF8, "application/json");
-            var response = await client.PostAsync(endpoint, content);
+            using var content = new StringContent(JsonSerializer.Serialize(request), Encoding.UTF8, "application/json");
+            using var response = await client.PostAsync(endpoint, content);
             return await response.ParseGraphQLResponse(ignoreError);
         }
 

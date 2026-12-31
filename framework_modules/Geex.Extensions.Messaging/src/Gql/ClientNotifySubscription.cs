@@ -8,6 +8,8 @@ using System.Threading.Tasks;
 using Geex.Extensions.Messaging.ClientNotification;
 using Geex.Extensions.Messaging.Core.Entities;
 using Geex.Gql.Types;
+using Geex.MultiTenant;
+using Geex.Extensions.MultiTenant.Api;
 using HotChocolate;
 using HotChocolate.Subscriptions;
 using HotChocolate.Types;
@@ -32,6 +34,19 @@ public class ClientNotifySubscription : SubscriptionExtension<ClientNotifySubscr
         [Service] IServiceScopeFactory scopes, CancellationToken cancellationToken) =>
         Receive(receiver, scopes, nameof(OnPublicNotify), cancellationToken);
 
+    internal static string Changes(string? tenant) => $"{nameof(OnDataChange)}:{tenant}";
+
+    [SubscribeAndResolve]
+    public IAsyncEnumerable<ClientNotify> OnDataChange([Service] ITopicEventReceiver receiver,
+        [Service] ClaimsPrincipal principal, [Service] System.IServiceProvider services,
+        [Service] IServiceScopeFactory scopes, CancellationToken cancellationToken)
+    {
+        var user = principal.FindUserId();
+        if (string.IsNullOrWhiteSpace(user)) throw new GraphQLException("Authentication required.");
+        var tenant = user == GeexConstants.SuperAdminId ? services.GetService<ICurrentTenant>()?.Code : principal.FindTenantCode();
+        return Receive(receiver, scopes, Changes(tenant), cancellationToken);
+    }
+
     private static async IAsyncEnumerable<ClientNotify> Receive(ITopicEventReceiver receiver,
         IServiceScopeFactory scopes, string topic, [EnumeratorCancellation] CancellationToken token)
     {
@@ -48,7 +63,10 @@ public class ClientNotifySubscription : SubscriptionExtension<ClientNotifySubscr
                 notification = new NewMessageClientNotify(message);
             }
             else if (envelope.Kind == nameof(DataChangeClientNotify))
-                notification = new DataChangeClientNotify(DataChangeType.FromValue(envelope.Value));
+                notification = new DataChangeClientNotify(DataChangeType.FromValue(envelope.Value))
+                {
+                    EventId = envelope.EventId ?? System.Guid.NewGuid().ToString("N")
+                };
             else continue;
             notification.CreatedOn = envelope.CreatedOn;
             yield return notification;

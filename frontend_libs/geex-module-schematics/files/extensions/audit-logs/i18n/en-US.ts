@@ -5,8 +5,9 @@ export default {
   columnType: "Type",
   columnSuccess: "Success",
   columnOperator: "Operator",
+  traceId: "Trace ID",
   columnClientIp: "Client IP",
   columnCreatedOn: "Created",
   batchDelete: "Batch delete",
-  deleteSuccess: "Deleted",
+  confirmDelete: "Delete the selected audit logs?",
 };

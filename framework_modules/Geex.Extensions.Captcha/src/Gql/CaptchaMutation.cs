@@ -17,9 +17,8 @@ public sealed class CaptchaMutation : MutationExtension<CaptchaMutation>
     protected override void Configure(IObjectTypeDescriptor<CaptchaMutation> descriptor)
     {
         base.Configure(descriptor);
+        descriptor.Field(x => x.GenerateCaptcha(default!)).AllowAnonymous();
     }
 
     public async Task<Core.Captcha> GenerateCaptcha(SendCaptchaRequest request) => await _uow.Request(request);
-
-    public async Task<bool> ValidateCaptcha(ValidateCaptchaRequest request) => await _uow.Request(request);
 }

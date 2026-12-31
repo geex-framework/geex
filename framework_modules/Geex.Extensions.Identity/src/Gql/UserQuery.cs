@@ -1,9 +1,16 @@
 ﻿using System.Linq;
+using System.Collections.Generic;
+using System.Threading;
 using System.Threading.Tasks;
 using Geex.Extensions.Authentication;
 using Geex.Gql.Types;
+using Geex.Extensions.Identity.Core;
 using Geex.Extensions.Identity.Core.Entities;
+using Geex.Extensions.Identity.Core.Handlers;
+using Geex.Extensions.Identity.Requests;
+using Geex.MultiTenant;
 using HotChocolate.Types;
+using Microsoft.Extensions.DependencyInjection;
 
 namespace Geex.Extensions.Identity.Gql
 {
@@ -32,6 +39,7 @@ namespace Geex.Extensions.Identity.Gql
                 x.Field(y => y.PhoneNumber);
                 x.Field(y => y.CreatedOn);
                 x.Field(y => y.OrgCodes);
+                x.Field(y => y.TenantCode);
                 x.Field(y => y.RoleIds);
                 x.Field(y => y.Id);
             })
@@ -40,12 +48,12 @@ namespace Geex.Extensions.Identity.Gql
                 x.BindFieldsExplicitly();
                 x.Field(y => y.Id);
                 x.Field(y => y.CreatedOn);
-            })
-            //.Authorize()
-            ;
-            descriptor.Field(x => x.UsersCache()).AllowAnonymous();
+            });
             descriptor.Field(x => x.UserChangeRecords(default!)).UseOffsetPaging<UserChangeRecord.Graph>()
                 .Authorize(IdentityPermission.UserPermission.Query);
+            descriptor.Field(x => x.PreviewUserImport(default!)).Authorize(IdentityPermission.UserPermission.Import);
+            descriptor.Field(x => x.PreviewOrganizationMemberTransfer(default!)).Authorize(IdentityPermission.UserPermission.AssignOrgs);
+            descriptor.Field(x => x.UserHandoverItems(default!, default)).Authorize(IdentityPermission.UserPermission.Query);
             base.Configure(descriptor);
         }
 
@@ -56,13 +64,7 @@ namespace Geex.Extensions.Identity.Gql
         /// <returns></returns>
         public async Task<IQueryable<IUser>> Users()
         {
-            var query = _uow.Query<IUser>();
-            // 非 superAdmin 用户不应看到 superAdmin 账号
-            if (_currentUser.UserId != GeexConstants.SuperAdminId)
-            {
-                query = query.Where(x => x.Id != GeexConstants.SuperAdminId);
-            }
-            return query;
+            return _uow.VisibleUsers(_currentUser);
         }
 
         public async Task<IQueryable<IUser>> UsersCache()
@@ -75,20 +77,31 @@ namespace Geex.Extensions.Identity.Gql
             return await Users();
         }
 
-        public async Task<IUser?> CurrentUser()
+        public Task<IUser?> CurrentUser()
+            => Task.FromResult(_currentUser.User as IUser);
+
+        public async Task<UserImportPreview> PreviewUserImport(PreviewUserImportRequest request)
         {
-            var userId = _currentUser.UserId;
-            if (userId == null) return default;
-            var user = _uow.Query<IUser>().GetById(userId);
-            return user;
+            await _uow.RequireAssignmentPermissions(request.Rows);
+            return UserImport.Preview(_uow, request.Rows);
+        }
+
+        public List<OrganizationMemberTransfer> PreviewOrganizationMemberTransfer(PreviewOrganizationMemberTransferRequest request)
+            => UserHandler.PrepareTransfer(_uow, request).Select(x => x.Transfer).ToList();
+
+        public async Task<List<UserHandoverItem>> UserHandoverItems(string userId, CancellationToken cancellationToken)
+        {
+            var user = _uow.FindVisibleUser(_currentUser, userId);
+            List<UserHandoverItem> items = [];
+            foreach (var check in _uow.ServiceProvider.GetServices<IUserHandoverCheck>())
+                items.AddRange(await check.CheckAsync(user, cancellationToken));
+            return items;
         }
 
         public IQueryable<UserChangeRecord> UserChangeRecords(string userId)
         {
-            var user = _uow.Query<IUser>().SingleOrDefault(x => x.Id == userId);
-            if (user == null || user.Id == GeexConstants.SuperAdminId && !_currentUser.IsSuperAdmin)
-                throw new BusinessException(GeexExceptionType.ValidationFailed, message: "用户不存在或不可访问.");
-            return _uow.Query<UserChangeRecord>().Where(x => x.UserId == user.Id && x.TenantCode == user.TenantCode)
+            var user = _uow.FindVisibleUser(_currentUser, userId);
+            return _uow.Query<UserChangeRecord>().InTenant(user.TenantCode).Where(x => x.UserId == user.Id)
                 .OrderByDescending(x => x.OccurredAt).ThenByDescending(x => x.Id);
         }
     }

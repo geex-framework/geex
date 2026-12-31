@@ -6,44 +6,46 @@ namespace Geex.Extensions.Payments.Core.Providers.Shouqianba;
 internal static class ShouqianbaSignature
 {
     public static string ComputeSign(string body, string key)
+        => Convert.ToHexStringLower(MD5.HashData(Encoding.UTF8.GetBytes(body + key)));
+
+    public static RSA? OpenPublicKey(string? value)
     {
-        var input = body + key;
-        var hash = MD5.HashData(Encoding.UTF8.GetBytes(input));
-        return Convert.ToHexString(hash).ToLowerInvariant();
+        if (string.IsNullOrWhiteSpace(value)) return null;
+        var rsa = RSA.Create();
+        try
+        {
+            if (value.TrimStart().StartsWith("-----BEGIN PUBLIC KEY-----", StringComparison.Ordinal)
+                || value.TrimStart().StartsWith("-----BEGIN RSA PUBLIC KEY-----", StringComparison.Ordinal))
+            {
+                rsa.ImportFromPem(value);
+            }
+            else
+            {
+                var bytes = Convert.FromBase64String(value);
+                rsa.ImportSubjectPublicKeyInfo(bytes, out var length);
+                if (length != bytes.Length) throw new FormatException();
+            }
+            return rsa;
+        }
+        catch (Exception error) when (error is FormatException or ArgumentException or CryptographicException)
+        {
+            rsa.Dispose();
+            return null;
+        }
     }
 
-    public static bool TryVerify(string body, string terminalSn, string sign, string terminalKey, out string? error)
+    public static bool VerifyNotification(ReadOnlySpan<byte> body, string? signature, string? publicKey)
     {
-        error = null;
-        if (string.IsNullOrWhiteSpace(terminalSn) || string.IsNullOrWhiteSpace(sign))
+        if (string.IsNullOrWhiteSpace(signature)) return false;
+        using var rsa = OpenPublicKey(publicKey);
+        if (rsa is null) return false;
+        try
         {
-            error = "Missing authorization header.";
+            return rsa.VerifyData(body, Convert.FromBase64String(signature), HashAlgorithmName.SHA256, RSASignaturePadding.Pkcs1);
+        }
+        catch (Exception error) when (error is FormatException or CryptographicException)
+        {
             return false;
         }
-
-        var expected = ComputeSign(body, terminalKey);
-        if (!string.Equals(expected, sign, StringComparison.OrdinalIgnoreCase))
-        {
-            error = "Invalid signature.";
-            return false;
-        }
-
-        return true;
-    }
-
-    public static bool TryParseAuthorization(string? authorization, out string terminalSn, out string sign)
-    {
-        terminalSn = string.Empty;
-        sign = string.Empty;
-        if (string.IsNullOrWhiteSpace(authorization))
-            return false;
-
-        var parts = authorization.Split(' ', 2, StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
-        if (parts.Length != 2)
-            return false;
-
-        terminalSn = parts[0];
-        sign = parts[1];
-        return true;
     }
 }
