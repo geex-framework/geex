@@ -19,6 +19,13 @@ public record CreateApprovalFlowRequest : IApprovalFlowDate
     /// <inheritdoc />
 
     public OrganizationReference? Organization { get; set; }
+
+    /// <summary>pims 旧契约：仅传组织编码。写入时映射为空 Id 的 OrganizationReference，由流程按编码校验（见 ApprovalFlow.Initialize）。</summary>
+    public string? OrgCode
+    {
+        get => Organization?.Code;
+        set => Organization = string.IsNullOrEmpty(value) ? null : new OrganizationReference("", value);
+    }
     public string? TemplateId { get; set; }
     public string? TemplateRevision { get; set; }
     public ApprovalFlowAssociatedEntityType? AssociatedEntityType { get; set; }

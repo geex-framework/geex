@@ -14,6 +14,7 @@ using Microsoft.Extensions.DependencyInjection;
 namespace Geex.Extensions.Identity.Core.Handlers
 {
     public class UserHandler :
+        IRequestHandler<DeleteUserRequest, bool>,
         IRequestHandler<AssignRoleRequest, bool>,
         IRequestHandler<AssignOrgRequest, bool>,
         IRequestHandler<ChangeOrganizationMembersRequest, bool>,
@@ -30,6 +31,15 @@ namespace Geex.Extensions.Identity.Core.Handlers
         private UserChangeHistory History => Uow.ServiceProvider.GetRequiredService<UserChangeHistory>();
 
         public UserHandler(IUnitOfWork uow) => Uow = uow;
+
+        /// <summary>pims 旧删除契约：按 Id 删除用户（与 V11 DeleteUser(targets) 的复核删除共用实体删除链）。</summary>
+        public async Task<bool> Handle(DeleteUserRequest request, CancellationToken cancellationToken)
+        {
+            var user = Uow.Query<IUser>().GetById(request.Id);
+            await user.DeleteAsync();
+            return true;
+        }
+
         /// <summary>Handles a request</summary>
         /// <param name="request">The request</param>
         /// <param name="cancellationToken">Cancellation token</param>

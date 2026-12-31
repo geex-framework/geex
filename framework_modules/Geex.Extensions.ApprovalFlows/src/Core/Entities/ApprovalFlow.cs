@@ -110,7 +110,8 @@ public partial class ApprovalFlow : Entity<ApprovalFlow>, ITenantFilteredEntity,
         var recipients = nodes.SelectMany(x => x.CarbonCopyUserIds)
             .Where(id => !string.IsNullOrWhiteSpace(id)).Distinct().ToList();
         // Check the selected record before interpreting membership in a potentially reused code.
-        if (selected != null && selected.Code == OrgCode) uow.RequireOrganizationReference(selected);
+        // pims 兼容：OrgCode 旧契约映射为空 Id 的引用时走按编码校验，避免空 Id 引用校验失败。
+        if (selected != null && !string.IsNullOrEmpty(selected.Id) && selected.Code == OrgCode) uow.RequireOrganizationReference(selected);
         else if (!string.IsNullOrEmpty(OrgCode)) uow.RequireOrganizationReference(OrgCode);
         ApprovalFormValidation.Users(uow, approvers.Concat(recipients).Append(CreatorUserId), OrgCode);
 
