@@ -5862,6 +5862,13 @@ test("a host without multi-tenancy ignores saved tenants and never sends a tenan
   assert.equal(await module.loadTenantData("old"), null);
 });
 
+test("Identity distinguishes the organization tree from users in the shared menu", () => {
+  const { menuContribution } = loadEditor(path.join(templates, "identity/identity.menu.ts"), {});
+  const entries = menuContribution.flatMap(group => group.children);
+  assert.equal(entries.find(item => item.link === "/identity/org").icon, "anticon anticon-apartment");
+  assert.equal(entries.find(item => item.link === "/identity/user").icon, "anticon anticon-user");
+});
+
 test("multi-tenant menu and route predicates follow the same module signal", () => {
   let enabled = false;
   const { multiTenantEnabledCanMatch, isTenantMenuVisible } = loadEditor(

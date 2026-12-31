@@ -3153,6 +3153,9 @@ function geexTabKey(url, policy) {
 class GeexTabPolicy {
     menus = inject(MenuService);
     defaults = inject(GEEX_TAB_DEFAULTS);
+    menuPath(url) {
+        return this.menus.getPathByUrl(geexTabPath(url), false);
+    }
     resolve(url, snapshot) {
         while (snapshot?.firstChild)
             snapshot = snapshot.firstChild;
@@ -3161,9 +3164,7 @@ class GeexTabPolicy {
             return data["tab"];
         if (data?.["reuse"] === false)
             return { reuse: "none" };
-        const path = geexTabPath(url);
-        const menu = this.menus.getPathByUrl(path, false)?.some(item => item.link && geexTabPath(item.link) === path);
-        return { reuse: menu ? this.defaults.menu : this.defaults.other };
+        return { reuse: this.menuPath(url).length ? this.defaults.menu : this.defaults.other };
     }
     key(url, snapshot) {
         return geexTabKey(url, this.resolve(url, snapshot));
@@ -5224,6 +5225,9 @@ class GeexTabsDirective {
     router = inject(Router);
     reuse = inject(ReuseTabService);
     tabs = inject(GeexTabService);
+    policy = inject(GeexTabPolicy);
+    // Delon can refresh menu entries in place and emit the same array.
+    menuChanges = toSignal(inject(MenuService).change, { equal: () => false });
     originalClose;
     originalContextMenu = this.host.contextMenuChange;
     originalTo = this.host._to;
@@ -5236,7 +5240,16 @@ class GeexTabsDirective {
     }
     icon(item) {
         const snapshot = item.url === this.router.url ? this.router.routerState.snapshot.root : this.reuse.get(item.url)?._snapshot;
-        return snapshot && this.reuse.getTruthRoute(snapshot).data["pageIcon"];
+        const pageIcon = snapshot && this.reuse.getTruthRoute(snapshot).data["pageIcon"];
+        if (pageIcon !== undefined)
+            return typeof pageIcon === "string" ? pageIcon.trim() || undefined : undefined;
+        this.menuChanges();
+        const path = this.policy.menuPath(item.url);
+        const icon = path.at(-1)?.icon ?? path.at(-2)?.icon;
+        if (typeof icon === "object" && icon?.type === "icon" && typeof icon.value === "string") {
+            return icon.value.trim() || undefined;
+        }
+        return undefined;
     }
     ngOnInit() {
         this.originalClose = this.host.canClose;

@@ -12,7 +12,7 @@ import { TypedFormGroup, AbstractControl, FormBuilder, FormGroup, FormControl, F
 import { AuthConfig, OAuthStorage, OAuthService } from 'angular-oauth2-oidc';
 import { TranslateLoader, TranslationObject } from '@ngx-translate/core';
 import * as _delon_theme from '@delon/theme';
-import { AlainI18NService, ModalHelper, TitleService } from '@delon/theme';
+import { AlainI18NService, ModalHelper, TitleService, Menu } from '@delon/theme';
 import { DocumentNode } from 'graphql';
 import { NzNotificationService } from 'ng-zorro-antd/notification';
 import { CanMatchFn, Router, ActivatedRoute, NavigationExtras, UrlTree, CanDeactivateFn, Params, ActivatedRouteSnapshot, DetachedRouteHandle, RouteReuseStrategy, Routes, Data, Route, NavigationEnd } from '@angular/router';
@@ -1379,6 +1379,7 @@ declare function geexTabKey(url: string, policy: GeexTabOptions): string;
 declare class GeexTabPolicy {
     private readonly menus;
     private readonly defaults;
+    menuPath(url: string): Menu[];
     resolve(url: string, snapshot?: ActivatedRouteSnapshot): GeexTabOptions;
     key(url: string, snapshot?: ActivatedRouteSnapshot): string;
     static ɵfac: _angular_core.ɵɵFactoryDeclaration<GeexTabPolicy, never>;
@@ -1387,6 +1388,7 @@ declare class GeexTabPolicy {
 declare module "@angular/router" {
     interface RouteData {
         tab?: GeexTabOptions;
+        pageIcon?: string | false;
     }
 }
 
@@ -1426,6 +1428,8 @@ declare class GeexTabsDirective implements OnInit, OnDestroy {
     private readonly router;
     private readonly reuse;
     private readonly tabs;
+    private readonly policy;
+    private readonly menuChanges;
     private originalClose?;
     private readonly originalContextMenu;
     private readonly originalTo;

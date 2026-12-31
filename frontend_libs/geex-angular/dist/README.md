@@ -438,7 +438,7 @@ For a preview that can change while the dialog is open, pass a static `@ViewChil
 
 The native nz-modal footer calls the same submit method as the form. Work on a local value and call `this.success()` only after validating the mutation result. Closing a changed form prompts for confirmation.
 
-Migrate `#headerExtra` commands to `#headerAction` and delete `filtersInHeader`. Split `[toolbar]` by scope into `[selectedActions]` and `[tableActions]`. Move record creation to `#headerAction`. Remove per-page clear links. Bind `#tabs="geexTabs" [titleRender]="tabTitle" [tabMaxWidth]="196"` on `reuse-tab[geexTabs]`. Use `<ng-template #tabTitle let-item>@if (tabs.icon(item); as icon) { <i nz-icon [nzType]="icon"></i> } {{ item.title }}</ng-template>` for the native tab label. Route `data.pageIcon` accepts an ng-zorro icon name such as `file-text` or `edit`. In a development build, hold Alt while hovering a structural region to inspect its full name. Table cells keep their business tooltips.
+Migrate `#headerExtra` commands to `#headerAction` and delete `filtersInHeader`. Split `[toolbar]` by scope into `[selectedActions]` and `[tableActions]`. Move record creation to `#headerAction`. Remove per-page clear links. Use the [workspace tab template](#页签图标) to show menu icons alongside titles. In a development build, hold Alt while hovering a structural region to inspect its full name. Table cells keep their business tooltips.
 
 After UI initialization, `geex.ui.isMobile()` reads the initial viewport and follows resize events. It uses a height to width ratio of at least 1.5. Size table columns against the available card width, which can also change when a sidebar opens.
 
@@ -517,13 +517,31 @@ const routes: GeexRoutes = [
 
 查询参数名称排序后生成标签key, 完整URL独立记录最近一次成功导航. 菜单默认规则只作用于精确菜单目标, 编辑/详情子路径按各自规则处理. 按实体 ID 编辑时, 将 ID 放在路径中并显式声明 `tab: { reuse: "path" }`. 当页面只声明路径参数时, 重新打开相同 ID 的链接应保留未提交的表单. 例如角色编辑页从详情查询读取记录名, 列表打开 `edit/:id`.
 
-布局接入 `GeexTabMenuDirective` 和 `GeexTabsDirective`:
+### 页签图标
+
+在宿主布局中引入 `GeexTabMenuDirective` / `GeexTabsDirective` 和 `NzIconModule`, 用 Delon 的 `titleRender` 显示图标和标题. 已使用 `tabs.icon(item)` 的布局升级库后自动生效.
 
 ```html
 <layout-default-nav geexTabMenu></layout-default-nav>
-<reuse-tab geexTabs #tabs></reuse-tab>
-<router-outlet (activate)="tabs.activate($event)" (attach)="tabs.activate($event)"></router-outlet>
+<reuse-tab geexTabs #reuseTab #tabs="geexTabs" [titleRender]="tabTitle" [tabMaxWidth]="196"></reuse-tab>
+<ng-template #tabTitle let-item>
+  @if (tabs.icon(item); as icon) { <i nz-icon [nzType]="icon" class="mr-xs" aria-hidden="true"></i> }
+  {{ item.title }}
+</ng-template>
+<router-outlet (activate)="reuseTab.activate($event)" (attach)="reuseTab.activate($event)"></router-outlet>
 ```
+
+在菜单上配置一次 `icon: "anticon-user"` 即可. 例如 `/identity/user?page=2#row` 对应 `/identity/user`, 页签沿用用户图标. 若匹配的菜单项没有图标, 则页签只查找其直接父级. 例如 "审批流" 下的 "审批事项" 和 "流程模板" 可共用 `anticon-audit`.
+
+| 页面配置 | 页签显示 |
+| --- | --- |
+| `data: { pageIcon: "edit" }` | 使用指定的 NG-ZORRO 图标, 标题仍可显示记录名 |
+| `data: { pageIcon: false }` | 只显示文字, 即使菜单有图标 |
+| 省略 `pageIcon` | 从当前生效菜单按路径精确匹配, 与 `data.tab.reuse` 的选择无关 |
+
+未匹配的子路径如 `/identity/user/edit/4` 只使用路由指定的图标. 默认模板接收 Delon 解析出的 NG-ZORRO 图标名. 若图标为图片/SVG/CSS 类或 iconfont, 则页签保留纯文字. 升级已安装的 Identity 模块时, 可将组织架构的菜单图标改为 `anticon-apartment`, 以区别于用户管理.
+
+### 打开与关闭
 
 ```ts
 await this.tabs.open(["/identity/user/edit", user.id]);
