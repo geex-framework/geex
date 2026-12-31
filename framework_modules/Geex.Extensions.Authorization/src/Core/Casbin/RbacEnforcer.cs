@@ -18,7 +18,7 @@ using MongoDB.Entities;
 
 namespace Geex.Extensions.Authorization.Core.Casbin;
 
-internal sealed class RbacEnforcer : IRbacEnforcer
+public sealed class RbacEnforcer : IRbacEnforcer
 {
     private readonly IUnitOfWork _uow;
     private readonly CasbinPolicyCache _cache;
