@@ -1,6 +1,7 @@
 export default {
   title: "Blob storage",
   upload: "Upload file",
+  chooseFile: "Choose file",
   fileName: "File name",
   fileSize: "File size",
   mimeType: "MIME type",

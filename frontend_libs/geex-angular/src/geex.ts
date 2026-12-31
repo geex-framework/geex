@@ -40,30 +40,30 @@ export function configGeex<TExtensionModules extends Record<string, GeexModule> 
 
     Object.assign(modules, overrides);
 
-    let _initPromise: Promise<{ [K in keyof GeexModules<TExtensionModules>]: unknown }> | null = null;
+    type Results = { [K in keyof GeexModules<TExtensionModules>]: unknown };
+    let pending: Promise<Results> | undefined;
+    let initialized = new Map<string, unknown>();
     modules.init ??= (force = false) => {
-      if (force) {
-        _initPromise = null;
-      }
-      if (!_initPromise) {
-        _initPromise = (async () => {
-          const entries = Object.entries(modules).filter(([key]) => key !== "init");
-          return Object.fromEntries(
-            await Promise.all(
-              entries.map(async ([key, mod]) => {
-                const maybeInit = (mod as GeexModule).init;
-                try {
-                  return [key, await maybeInit(force)];
-                } catch (err) {
-                  console.error(err);
-                  return [key, null];
-                }
-              }),
-            ),
-          ) as { [K in keyof GeexModules<TExtensionModules>]: unknown };
-        })();
-      }
-      return _initPromise;
+      if (!force && pending) return pending;
+      if (force) initialized = new Map();
+      const completed = initialized;
+      const entries = Object.entries(moduleRecord).filter(([key]) => key !== "init");
+      const attempt = Promise.all(entries.map(async ([key, mod]) => {
+        if (completed.has(key)) return [key, completed.get(key)];
+        try {
+          const value = await mod.init(force);
+          completed.set(key, value);
+          return [key, value];
+        } catch (err) {
+          console.error(err);
+          return [key, null];
+        }
+      })).then(values => {
+        if (pending === attempt && completed.size !== entries.length) pending = undefined;
+        return Object.fromEntries(values) as Results;
+      });
+      pending = attempt;
+      return attempt;
     };
 
     geex = modules;

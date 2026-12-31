@@ -58,9 +58,10 @@ namespace NetCasbin.Evaluation
 
         public void SetGFunctions()
         {
+            // A new interpreter binds the current role managers on first use.
+            if (_interpreter is null) return;
             ClearCache();
-            Interpreter interpreter = GetInterpreter();
-            SetGFunctions(interpreter);
+            SetGFunctions(_interpreter);
         }
 
         public bool Invoke(string expressionString)

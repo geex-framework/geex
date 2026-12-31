@@ -1,4 +1,5 @@
-import { Component, EventEmitter, inject, Input, OnChanges, OnDestroy, Output, QueryList, ViewChildren } from "@angular/core";
+import { GEEX_I18N } from "@geexcode/geex-angular";
+import { Component, EventEmitter, inject, Input, OnChanges, OnDestroy, Output, QueryList, type SimpleChanges, ViewChildren } from "@angular/core";
 import { FormControl, FormGroup, Validators } from "@angular/forms";
 import { NzEmptyModule } from "ng-zorro-antd/empty";
 import { NzMessageService } from "ng-zorro-antd/message";
@@ -19,7 +20,7 @@ import { SharedModule } from "@/shared/shared.module";
       @for (field of fields; track field.key) {
         <nz-form-item
           ><nz-form-label [nzRequired]="field.required">{{ field.name }}</nz-form-label>
-          <nz-form-control [nzErrorTip]="'请填写' + field.name">
+          <nz-form-control [nzErrorTip]="I18N.ApprovalFlows.form.requiredField.replace('{field}', field.name)">
             @switch (field.type) {
               @case (kind.MultilineText) {
                 <textarea nz-input rows="3" [formControlName]="field.key"></textarea>
@@ -42,7 +43,7 @@ import { SharedModule } from "@/shared/shared.module";
                 <nz-date-picker [formControlName]="field.key" nzFormat="yyyy-MM-dd" style="width:100%" />
               }
               @case (kind.User) {
-                <nz-select [formControlName]="field.key" user-select nzAllowClear style="width:100%" />
+                <nz-select [formControlName]="field.key" user-select [userScope]="{ enabledOnly: true }" nzAllowClear style="width:100%" />
               }
               @case (kind.File) {
                 <geex-upload
@@ -53,7 +54,7 @@ import { SharedModule } from "@/shared/shared.module";
                 >
                   <ng-template #uploadButton>
                     <button nz-button type="button" [disabled]="form.controls[field.key].disabled"
-                      ><nz-icon nzType="upload" />选择文件</button
+                      ><nz-icon nzType="upload" />{{ I18N.ApprovalFlows.form.selectFile }}</button
                     >
                   </ng-template>
                 </geex-upload>
@@ -65,12 +66,13 @@ import { SharedModule } from "@/shared/shared.module";
           </nz-form-control>
         </nz-form-item>
       } @empty {
-        <nz-empty nzNotFoundContent="暂无表单字段" />
+        <nz-empty [nzNotFoundContent]="I18N.ApprovalFlows.form.none" />
       }
     </div>
   `,
 })
 export class ApprovalDynamicFormComponent implements OnChanges, OnDestroy {
+  readonly I18N = inject(GEEX_I18N);
   @ViewChildren(GeexUploadComponent) uploads?: QueryList<GeexUploadComponent>;
   private readonly message = inject(NzMessageService);
   @Input() fields: ApprovalUiField[] = [];
@@ -86,9 +88,16 @@ export class ApprovalDynamicFormComponent implements OnChanges, OnDestroy {
   private lastFields?: ApprovalUiField[];
   private lastAccess = "";
 
-  ngOnChanges(): void {
+  ngOnChanges(changes: SimpleChanges): void {
     const access = `${this.editable}/${this.creating}/${this.flow}`;
     if (this.values === this.emitted && this.fields === this.lastFields && access === this.lastAccess) return;
+    // Keep the existing file controls and their download links while awaiting a creation receipt.
+    if (this.creating && changes["editable"] && !changes["creating"] && !changes["fields"] && !changes["values"]) {
+      this.lastAccess = access;
+      if (this.editable) this.form.enable({ emitEvent: false });
+      else this.form.disable({ emitEvent: false });
+      return;
+    }
     this.subscription?.unsubscribe();
     this.lastFields = this.fields;
     this.lastAccess = access;
@@ -125,14 +134,17 @@ export class ApprovalDynamicFormComponent implements OnChanges, OnDestroy {
     });
   }
 
-  filesReady(): boolean {
+  get uploadIssue(): "uploading" | "error" | undefined {
     const files = this.uploads?.toArray().flatMap(upload => upload.fileList) ?? [];
-    if (files.some(file => file.status === "uploading")) {
-      this.message.warning("文件仍在上传, 请等待完成");
-      return false;
-    }
-    if (files.some(file => file.status === "error")) {
-      this.message.warning("请重新上传或移除失败的文件");
+    if (files.some(file => file.status === "uploading")) return "uploading";
+    if (files.some(file => file.status === "error")) return "error";
+    return undefined;
+  }
+  filesReady(): boolean {
+    const issue = this.uploadIssue;
+    if (issue) {
+      const labels = this.I18N.ApprovalFlows.form;
+      this.message.warning(issue === "uploading" ? labels.uploading : labels.retry);
       return false;
     }
     return true;

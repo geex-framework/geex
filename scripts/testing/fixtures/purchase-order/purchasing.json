@@ -1,0 +1,26 @@
+{
+  "project": "GeexOrgGeex",
+  "module": "Purchasing",
+  "entity": "PurchaseOrder",
+  "title": "采购订单",
+  "fields": [
+    {
+      "name": "Reference",
+      "label": "采购单号",
+      "type": "string",
+      "create": "required",
+      "edit": "required",
+      "list": true,
+      "filter": true
+    },
+    {
+      "name": "SupplierId",
+      "label": "供应商",
+      "type": "string",
+      "create": "required",
+      "edit": "required",
+      "list": false,
+      "filter": false
+    }
+  ]
+}

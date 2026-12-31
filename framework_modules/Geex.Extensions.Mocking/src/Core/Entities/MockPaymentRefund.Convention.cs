@@ -1,5 +1,6 @@
 using HotChocolate.Types;
 using MongoDB.Bson.Serialization;
+using MongoDB.Driver;
 
 namespace Geex.Extensions.Mocking.Core.Entities;
 
@@ -11,7 +12,7 @@ public partial class MockPaymentRefund
         {
             map.AutoMap();
             indexConfig.MapEntityDefaultIndex();
-            indexConfig.MapIndex(builder => builder.Ascending(x => x.RefundRequestNo), options =>
+            indexConfig.MapIndex(builder => builder.Ascending(x => x.PaymentClientSn).Ascending(x => x.RefundRequestNo), options =>
             {
                 options.Background = true;
                 options.Unique = true;

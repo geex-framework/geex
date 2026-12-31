@@ -197,6 +197,7 @@ namespace Geex.Gql.AutoBatchLoad
             }
 
             provider.BatchLoadConfig.ApplySelectionBatchLoad(selectionConfig);
+            Storage.OperationDiagnostics.Current?.BatchPlanApplied();
         }
     }
 
@@ -289,6 +290,7 @@ namespace Geex.Gql.AutoBatchLoad
                     if (queryable.Provider is ICachedDbContextQueryProvider provider)
                     {
                         provider.BatchLoadConfig.ApplySelectionBatchLoad(_config);
+                        Storage.OperationDiagnostics.Current?.BatchPlanApplied();
                     }
                     else
                     {

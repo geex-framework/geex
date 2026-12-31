@@ -34,12 +34,19 @@ public class ApprovalFlowNodeApprovedEvent : ApprovalFlowNodeStatusChangeEvent
     }
 }
 
-public class ApprovalFlowNodeRejectedEvent : ApprovalFlowNodeStatusChangeEvent
+public sealed class ApprovalFlowNodeRejectedEvent : ApprovalFlowNodeStatusChangeEvent
 {
-    public ApprovalFlowNodeRejectedEvent(ApprovalFlowNode approvalflowNode) : base(approvalflowNode)
+    public ApprovalFlowNodeRejectedEvent(ApprovalFlowNode node, IReadOnlyList<ApprovalFlowNode> path) : base(node)
     {
+        Nodes = path.ToArray();
+        ActorId = node.AuditUserId;
     }
+
+    public IReadOnlyList<ApprovalFlowNode> Nodes { get; }
+    public string ActorId { get; }
+    public string TargetNodeId => Nodes[0].Id;
 }
+
 public class ApprovalFlowNodeTransferredEvent : ApprovalFlowNodeStatusChangeEvent
 {
     public ApprovalFlowNodeTransferredEvent(ApprovalFlowNode approvalflowNode, string originUserId, string newUserId) : base(approvalflowNode)
@@ -50,22 +57,6 @@ public class ApprovalFlowNodeTransferredEvent : ApprovalFlowNodeStatusChangeEven
 
     public string OriginUserId { get; set; }
     public string NewUserId { get; }
-}
-
-public class ApprovalFlowNodeBulkRejectedEvent : ApprovalFlowNodeStatusChangeEvent
-{
-    public List<ApprovalFlowNode> NodesToReject { get; }
-    public string TargetNodeId { get; }
-
-    public ApprovalFlowNodeBulkRejectedEvent(ApprovalFlowNode approvalflowNode, string targetNodeId) : base(approvalflowNode)
-    {
-        TargetNodeId = targetNodeId;
-    }
-
-    public ApprovalFlowNodeBulkRejectedEvent(ApprovalFlowNode approvalflowNode, List<ApprovalFlowNode> nodesToReject) : base(approvalflowNode)
-    {
-        NodesToReject = nodesToReject.ToList();
-    }
 }
 
 public class ApprovalFlowNodeConsultRepliedEvent : ApprovalFlowNodeStatusChangeEvent

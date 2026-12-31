@@ -1,5 +1,4 @@
-﻿using System;
-using System.Collections.Generic;
+using System;
 using System.Linq;
 using Geex.Extensions.MultiTenant.Api;
 using Geex.Extensions.MultiTenant.Core.Aggregates.Tenants;
@@ -8,41 +7,31 @@ using Volo.Abp;
 
 namespace Geex.Extensions.MultiTenant.Core
 {
-    public class CurrentTenant : ICurrentTenant
+    public class CurrentTenant(ICurrentTenantResolver resolver, IUnitOfWork uow) : ICurrentTenant
     {
-        private readonly ICurrentTenantResolver _currentTenantResolver;
-        private readonly IUnitOfWork _uow;
         private string? _tenantCode;
         private ITenant? _detail;
-        private readonly Queue<string?> _parentScopes = new Queue<string?>();
 
-        /// <inheritdoc />
-        public string? Code => _tenantCode ?? _currentTenantResolver.Resolve();
+        public string? Code => _tenantCode ?? resolver.Resolve();
 
-        /// <inheritdoc />
-        public ITenant Detail => _detail ??= _uow.Query<Tenant>().FirstOrDefault(x => x.Code == Code);
-
-
-        public CurrentTenant(ICurrentTenantResolver currentTenantResolver, IUnitOfWork uow)
+        public ITenant? Detail
         {
-            _currentTenantResolver = currentTenantResolver;
-            _uow = uow;
+            get
+            {
+                var code = Code;
+                if (string.IsNullOrEmpty(code)) return null;
+                if (_detail?.Code != code)
+                    _detail = uow.Query<Tenant>().FirstOrDefault(x => x.Code == code);
+                return _detail;
+            }
         }
-        /// <inheritdoc />
+
         public virtual IDisposable Change(string? tenantCode)
         {
-            return this.SetCurrent(tenantCode);
-        }
-
-        private IDisposable SetCurrent(string? tenantCode)
-        {
-            this._parentScopes.Enqueue(Code);
-            this._tenantCode = tenantCode;
-            this._detail = _uow.Query<Tenant>().FirstOrDefault(x => x.Code == tenantCode);
-            return new DisposeAction(() =>
-            {
-                _tenantCode = _parentScopes.Dequeue();
-            });
+            var previous = (_tenantCode, _detail);
+            _tenantCode = tenantCode;
+            _detail = null;
+            return new DisposeAction(() => (_tenantCode, _detail) = previous);
         }
     }
 }

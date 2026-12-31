@@ -12,23 +12,6 @@ namespace MongoDB.Entities.Tests
     [TestClass]
     public class TestDynamicObject
     {
-        //[TestMethod]
-        //public async Task create_anonymous_object_should_work()
-        //{
-        //    var dbContext = new DbContext();
-        //    var tempName = ObjectId.GenerateNewId().ToString();
-        //    var data = new TableAnonymousData()
-        //    {
-        //        TableType = tempName,
-        //        Data = new { customerType = "VIP", customerName = tempName }
-        //    };
-        //    dbContext.Attach(data);
-        //    await dbContext.SaveChanges();
-        //    dbContext.Dispose();
-        //    dbContext = new DbContext();
-        //    dbContext.Queryable<TableAnonymousData>().FirstOrDefault(x => x.TableType == tempName).ShouldNotBeNull();
-        //}
-
         [TestMethod]
         public async Task create_json_object_should_work()
         {
@@ -109,20 +92,24 @@ namespace MongoDB.Entities.Tests
 
 
         [TestMethod]
-        public async Task query_dynamic_object_should_work()
+        public async Task query_dynamic_object_should_match_only_the_requested_json_field()
         {
-            //var dbContext = new DbContext();
-            //await dbContext.DeleteTypedAsync<TableData>();
-            //var data = new TableData()
-            //{
-            //    DataType = "object",
-            //    Data = new JsonObject { { "customerType", "VIP" }, { "customerName", "1" }, { "test", new JsonObject { { "key", "value" } } } }
-            //};
-            //dbContext.Attach(data);
-            //dbContext.Dispose();
-            //dbContext = new DbContext();
-            //var result = await dbContext.Find<TableData>().MatchExpression("{\n        '$eq': [\n          '$Data.customerType', 'VIP'\n        ]\n      }").ExecuteAsync();
-            //result.ShouldNotBeNull().ShouldNotBeEmpty();
+            var vip = new TableData { Data = new JsonObject { ["customerType"] = "VIP" } };
+            var regular = new TableData { Data = new JsonObject { ["customerType"] = "regular", ["name"] = "VIP" } };
+            using (var write = new DbContext())
+            {
+                await write.DeleteTypedAsync<TableData>();
+                write.Attach(vip);
+                write.Attach(regular);
+                await write.SaveChanges();
+            }
+
+            using var read = new DbContext();
+            var matches = await read.Find<TableData>()
+                .MatchExpression("{ $eq: ['$Data.customerType', 'VIP'] }")
+                .ExecuteAsync();
+
+            matches.Single().Id.ShouldBe(vip.Id);
         }
     }
 
@@ -130,11 +117,5 @@ namespace MongoDB.Entities.Tests
     {
         public string DataType { get; set; }
         public JsonNode Data { get; set; }
-    }
-
-    public class TableAnonymousData : EntityBase<TableAnonymousData>
-    {
-        public string TableType { get; set; }
-        public object Data { get; set; }
     }
 }

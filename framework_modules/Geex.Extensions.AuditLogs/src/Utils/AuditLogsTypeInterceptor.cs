@@ -1,7 +1,6 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
-using System.Reflection;
 using Geex.Extensions.Authentication.Gql;
 using Geex.Gql;
 using Geex.Gql.Types;
@@ -26,17 +25,15 @@ namespace Geex.Extensions.AuditLogs.Utils
             _defaultAuditLevel = options.DefaultAuditLevel;
         }
 
-        public static List<string> AuthenticationMutationMembers = typeof(AuthenticationMutation).GetMembers(BindingFlags.Instance | BindingFlags.Public)
-            .IntersectBy([
-                nameof(AuthenticationMutation.Authenticate),
-                nameof(AuthenticationMutation.FederateAuthenticate),
-                nameof(AuthenticationMutation.CancelAuthentication)
-            ], x => x.Name)
-            .Select(x => x.Name.ToLowerInvariant())
-            .ToList();
-        public static Dictionary<string, List<string>> ToBePatchedBuiltInOperations = new()
+        private static readonly HashSet<string> AuditedMutations = new(StringComparer.OrdinalIgnoreCase)
         {
-            { nameof(Mutation), [..AuthenticationMutationMembers] },
+            nameof(AuthenticationMutation.Authenticate),
+            nameof(AuthenticationMutation.FederateAuthenticate),
+            nameof(AuthenticationMutation.ResolveLogin),
+            nameof(AuthenticationMutation.LinkLogin),
+            nameof(AuthenticationMutation.RegisterAndLinkLogin),
+            nameof(AuthenticationMutation.CancelAuthentication),
+            "register"
         };
 
         public override void OnBeforeRegisterDependencies(ITypeDiscoveryContext discoveryContext, DefinitionBase definition)
@@ -77,8 +74,7 @@ namespace Geex.Extensions.AuditLogs.Utils
                 return enabled;
             }
             if (field.Directives.Any(IsAuditDirective) ||
-                ToBePatchedBuiltInOperations.TryGetValue(root.Name, out var builtInFields) &&
-                builtInFields.Contains(field.Name.ToLowerInvariant()))
+                root.Name == nameof(Mutation) && AuditedMutations.Contains(field.Name))
             {
                 return true;
             }

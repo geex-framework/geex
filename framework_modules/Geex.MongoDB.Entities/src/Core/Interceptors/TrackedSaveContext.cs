@@ -1,5 +1,7 @@
 using System;
 using System.Collections.Generic;
+using System.Threading;
+using System.Threading.Tasks;
 using MongoDB.Bson;
 using MongoDB.Bson.Serialization;
 using MongoDB.Driver;
@@ -22,19 +24,25 @@ public sealed class TrackedSaveContext
     }
 
     public IEntityBase Entity { get; }
+    /// <summary>Called at most once with the final entities that registered this resolver. The first non-null result replaces the driver error.</summary>
+    public Func<IEnumerable<IEntityBase>, MongoException, CancellationToken, Task<Exception?>>? ResolveWriteError { internal get; set; }
+
     internal IEntityBase? Original { get; }
     internal CacheInfo Type { get; }
     internal string? ExpectedRevision { get; }
     internal BsonDiffResult? Changes { get; private set; }
     internal bool NeedsWrite { get; private set; }
-    internal bool HasFilters => _filters is { Count: > 0 };
+    internal bool RequiresConditionalWrite => Entity is IRevisioned || _filters is { Count: > 0 };
     internal bool HasMultipleFilters => _filters is { Count: > 1 };
+
+    internal BsonDiffResult? CompareSnapshot(BsonDiffMode mode) => Original == null ? null
+        : BsonDataDiffer.DiffEntity(Type, Original, Entity, mode, Type.MemberMapsWithoutSpecial);
 
     internal void PrepareWrite(bool revisionChanged)
     {
         if (Original == null && Entity.ModifiedOn != default)
             throw new InvalidOperationException($"Load {Type.EntityType.Name} [{Entity.Id}] in this unit of work before editing it.");
-        Changes = Original == null ? null : BsonDataDiffer.DiffEntity(Type, Original, Entity, BsonDiffMode.Full, Type.MemberMapsWithoutSpecial);
+        Changes = CompareSnapshot(BsonDiffMode.Full);
         if (Original != null && Original.GetType() != Type.EntityType)
             RequireOriginalDiscriminator(DB.GetCacheInfo(Original.GetType()));
         NeedsWrite = revisionChanged || Changes?.AreEqual != true;

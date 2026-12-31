@@ -181,7 +181,6 @@ public partial class Payment : Entity<Payment>, ITenantFilteredEntity, IPayment
         {
             descriptor.Implements<InterfaceType<IPayment>>();
             descriptor.BindFieldsImplicitly();
-            descriptor.ConfigEntity();
         }
     }
 }

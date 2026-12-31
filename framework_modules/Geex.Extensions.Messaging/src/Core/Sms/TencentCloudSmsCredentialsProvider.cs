@@ -19,16 +19,23 @@ public class TencentCloudSmsCredentials
 public class TencentCloudSmsCredentialsProvider
 {
     private readonly ISettingService _settingService;
-    private readonly ICurrentTenant _currentTenant;
+    private readonly ICurrentTenant? _currentTenant;
 
-    public TencentCloudSmsCredentialsProvider(ISettingService settingService, ICurrentTenant currentTenant)
+    public TencentCloudSmsCredentialsProvider(ISettingService settingService, ICurrentTenant? currentTenant = null)
     {
         _settingService = settingService;
         _currentTenant = currentTenant;
     }
 
     public async Task<TencentCloudSmsCredentials> GetCredentialsAsync(CancellationToken cancellationToken = default)
+        => await TryGetCredentialsAsync(cancellationToken)
+            ?? throw new BusinessException(GeexExceptionType.OnPurpose, message: "腾讯云 SMS 凭证未配置完整");
+
+    internal async Task<TencentCloudSmsCredentials?> TryGetCredentialsAsync(CancellationToken cancellationToken)
     {
+        cancellationToken.ThrowIfCancellationRequested();
+        // The built-in SMS settings are tenant-scoped only.
+        if (_currentTenant is null) return null;
         var tenantCode = _currentTenant.Code;
         var secretId = (await _settingService.GetSetting(MessagingSettings.SmsSecretId, SettingScopeEnumeration.Tenant, tenantCode)).Value?.ToString();
         var secretKey = (await _settingService.GetSetting(MessagingSettings.SmsSecretKey, SettingScopeEnumeration.Tenant, tenantCode)).Value?.ToString();
@@ -40,7 +47,7 @@ public class TencentCloudSmsCredentialsProvider
             string.IsNullOrWhiteSpace(sdkAppId) || string.IsNullOrWhiteSpace(signName) ||
             string.IsNullOrWhiteSpace(templateId))
         {
-            throw new BusinessException(GeexExceptionType.OnPurpose, message: "腾讯云 SMS 凭证未为当前租户配置完整");
+            return null;
         }
 
         return new TencentCloudSmsCredentials

@@ -1,13 +1,14 @@
+using System;
 using System.Linq;
-using Microsoft.Extensions.DependencyInjection;
-using Microsoft.Extensions.Logging;
 using System.Threading;
 using System.Threading.Tasks;
 using Geex.Extensions.Authentication;
+using Geex.Extensions.Messaging.ClientNotification;
 using Geex.Extensions.Messaging.Core.Entities;
 using Geex.Extensions.Messaging.Requests;
 using Geex.MultiTenant;
 using HotChocolate.Subscriptions;
+using Microsoft.Extensions.DependencyInjection;
 
 using MediatX;
 
@@ -21,8 +22,8 @@ namespace Geex.Extensions.Messaging.Core.Handlers
         IRequestHandler<SendNotificationMessageRequest>,
         IRequestHandler<CreateMessageRequest, IMessage>,
         IRequestHandler<EditMessageRequest>,
-        IRequestHandler<GetUnreadMessagesRequest, IQueryable<Message>>,
-        IRequestHandler<GetReadMessagesRequest, IQueryable<Message>>
+        IRequestHandler<GetUnreadMessagesRequest, MessageInbox>,
+        IRequestHandler<GetReadMessagesRequest, MessageInbox>
     {
         public IUnitOfWork Uow { get; }
         public ICurrentUser CurrentUser { get; }
@@ -35,103 +36,107 @@ namespace Geex.Extensions.Messaging.Core.Handlers
             Sender = sender;
         }
 
-        public async Task Handle(DeleteMessageDistributionsRequest request, CancellationToken cancellationToken)
-        {
-            await Uow.DeleteAsync<MessageDistribution>(x => request.UserIds.Contains(x.ToUserId) && request.MessageId == request.MessageId, cancellationToken);
-        }
+        public Task Handle(DeleteMessageDistributionsRequest request, CancellationToken cancellationToken)
+            => Uow.WithdrawDeliveriesAsync(request, requireManagement: false, cancellationToken);
 
         public async Task<bool> Handle(DeleteMessageRequest request, CancellationToken cancellationToken)
         {
-            _ = Uow.Query<Message>().FirstOrDefault(x => x.Id == request.MessageId
-                    && (CurrentUser.IsSuperAdmin
-                        || x.FromUserId == CurrentUser.UserId
-                        || Uow.Query<MessageDistribution>().Any(d => d.MessageId == request.MessageId && d.ToUserId == CurrentUser.UserId)))
-                ?? throw new BusinessException(GeexExceptionType.NotFound, message: "Message not found.");
+            var message = await Uow.RequireManagedMessage(request.MessageId);
+            message.RequireRevision(request.Revision);
 
-            await Uow.DeleteAsync<MessageDistribution>(x => x.MessageId == request.MessageId, cancellationToken);
-            await Uow.DeleteAsync<Message>(x => x.Id == request.MessageId, cancellationToken);
+            await message.DeleteAsync(cancellationToken);
             return true;
         }
 
-        public async Task Handle(MarkMessagesReadRequest request, CancellationToken cancellationToken)
+        public Task Handle(MarkMessagesReadRequest request, CancellationToken cancellationToken)
         {
-            await Uow.DbContext.Update<MessageDistribution>().Match(x => request.MessageIds.Contains(x.MessageId) && request.UserId == x.ToUserId).Modify(x => x.IsRead, true).ExecuteAsync(cancellationToken);
+            cancellationToken.ThrowIfCancellationRequested();
+            // pims 兼容壳：旧调用只传 MessageIds 时，按当前收件人物化投递行并构造当前回执，
+            // 之后统一走 V11 Receipts+Generation 防误标与 AfterSave 实时推送流程。
+            if ((request.Receipts == null || request.Receipts.Count == 0) && request.MessageIds is { Count: > 0 })
+            {
+                var messageIds = request.MessageIds;
+                request.Receipts = Uow.Query<MessageDistribution>()
+                    .Where(x => x.ToUserId == request.UserId && messageIds.Contains(x.MessageId))
+                    .ToList()
+                    .Select(x => new MessageReceipt(x.Id, x.Generation ?? ""))
+                    .ToList();
+            }
+            if (request.Receipts == null || request.Receipts.Count == 0) return Task.CompletedTask;
+            var receipts = request.Receipts.ToHashSet();
+            var ids = receipts.Select(x => x.Id).ToArray();
+            var deliveries = Uow.Query<MessageDistribution>()
+                .Where(x => x.ToUserId == request.UserId && ids.Contains(x.Id)).ToList();
+            if (!receipts.SetEquals(deliveries.Select(x => new MessageReceipt(x.Id, x.Generation ?? ""))))
+                throw new WriteConflictException(WriteConflictReason.SelectionChanged, "投递已变更, 请刷新收件箱.");
+            if (deliveries.Count > 1 && !Uow.DbContext.SupportTransaction)
+                throw new InvalidOperationException("Marking several deliveries read requires a transaction.");
+            if (deliveries.All(row => row.IsRead)) return Task.CompletedTask;
+            foreach (var delivery in deliveries)
+                delivery.IsRead = true;
+
+            // 同一收件人只需在提交后重查一次. 私有投递的变化不推进正文版本.
+            var userId = request.UserId;
+            Uow.DbContext.AfterSave((typeof(MessageDistribution), userId), async () =>
+            {
+                using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+                await Uow.ClientNotify(new DataChangeClientNotify(DataChangeType.FromValue(nameof(MessageDistribution))), timeout.Token, userId);
+            });
+            return Task.CompletedTask;
         }
 
-        public Task<IQueryable<Message>> Handle(GetUnreadMessagesRequest request, CancellationToken cancellationToken)
+        public Task<MessageInbox> Handle(GetUnreadMessagesRequest request, CancellationToken cancellationToken)
             => Task.FromResult(ReceivedMessages(isRead: false));
 
-        public Task<IQueryable<Message>> Handle(GetReadMessagesRequest request, CancellationToken cancellationToken)
+        public Task<MessageInbox> Handle(GetReadMessagesRequest request, CancellationToken cancellationToken)
             => Task.FromResult(ReceivedMessages(isRead: true));
 
-        private IQueryable<Message> ReceivedMessages(bool isRead)
+        private MessageInbox ReceivedMessages(bool isRead)
         {
-            var messageIds = Uow.Query<MessageDistribution>()
+            // 投递回执和用于移除的正文版本必须来自同一快照, 避免两次读取之间重发.
+            Uow.DbContext.TryEnsureTransaction();
+            var receipts = Uow.Query<MessageDistribution>()
                 .Where(x => x.IsRead == isRead && x.ToUserId == CurrentUser.UserId)
-                .Select(x => x.MessageId)
-                .ToList();
-            var messages = Uow.Query<Message>().Where(x => messageIds.Contains(x.Id));
+                .Select(x => new { x.Id, x.MessageId, x.Generation })
+                .ToDictionary(x => x.MessageId, x => new MessageReceipt(x.Id, x.Generation ?? ""));
+            var ids = receipts.Keys.ToArray();
+            var messages = Uow.Query<Message>().Where(x => ids.Contains(x.Id));
+            // pims 公共消息放行：空租户标签的系统广播仍由精确收件人限定可见范围（实体已无全局租户过滤器）。
             var tenantCode = Uow.ServiceProvider.GetService<ICurrentTenant>()?.Code;
             if (!string.IsNullOrEmpty(tenantCode))
             {
-                // 原生消息允许空租户标签, 此时仍由精确收件人限定可见范围.
                 messages = messages.Where(x => x.TenantCode == null || x.TenantCode == "" || x.TenantCode == tenantCode);
             }
-            return messages.OrderByDescending(x => x.CreatedOn).ThenByDescending(x => x.Id);
+            messages = messages.OrderByDescending(x => x.CreatedOn).ThenByDescending(x => x.Id);
+            return new MessageInbox(messages, receipts);
         }
 
-        public async Task Handle(SendNotificationMessageRequest request, CancellationToken cancellationToken)
+        public Task Handle(SendNotificationMessageRequest request, CancellationToken cancellationToken)
         {
             var message = Uow.Query<Message>().First(x => x.Id == request.MessageId);
-            await message.DistributeAsync(request.ToUserIds.ToArray());
-
-            var published = false;
-            Uow.PostSaveChanges += async () =>
-            {
-                if (published) return;
-                try
-                {
-                    using var timeout = new CancellationTokenSource(System.TimeSpan.FromSeconds(5));
-                    await Uow.ClientNotify(new NewMessageClientNotify(message), timeout.Token, request.ToUserIds.ToArray());
-                    published = true;
-                }
-                catch (System.Exception exception)
-                {
-                    Uow.ServiceProvider.GetService<ILogger<MessageHandler>>()?.LogWarning(
-                        exception, "Message {MessageId} saved but realtime delivery failed.", message.Id);
-                }
-            };
+            // pims 兼容壳：旧调用不传 Revision 时取当前正文版本（等同于不做快照断言），保存期仍有乐观锁兜底。
+            message.RequireRevision(request.Revision ?? message.Revision ?? "");
+            message.SendTo(request.ToUserIds.Distinct().ToArray());
+            return Task.CompletedTask;
         }
 
         public async Task<IMessage> Handle(CreateMessageRequest request, CancellationToken cancellationToken)
         {
-            var message = new Message(request.Text, request.Severity, request.Meta);
-            // 租户打标(2026-12-31): 有租户上下文的消息归属该租户, 避免空租户标签在任意租户可见(收件分发+租户双保险);
-            // 无租户上下文的宿主任务(备份/定时广播等)保持 null, 沿用"精确收件人限定"的广播语义
-            var tenantCode = Uow.ServiceProvider.GetService<ICurrentTenant>()?.Code;
-            if (!string.IsNullOrEmpty(tenantCode))
+            var message = new Message(request.Text, request.Severity, request.Meta)
             {
-                message.TenantCode = tenantCode;
-            }
+                FromUserId = CurrentUser.UserId,
+                // 租户打标：有租户上下文归属该租户；无上下文的宿主任务写空串表示公共消息（V11 启动自检禁止 null），
+                // 可见性沿用 pims“公共放行 + 精确收件人限定”语义。
+                TenantCode = Uow.ServiceProvider.GetService<ICurrentTenant>()?.Code ?? string.Empty
+            };
             Uow.Attach(message);
             return message;
         }
 
         public async Task Handle(EditMessageRequest request, CancellationToken cancellationToken)
         {
-            var message = await Uow.Query<Message>().OneAsync(request.Id);
-            if (!string.IsNullOrEmpty(request.Text))
-            {
-                message.Title = request.Text;
-            }
-            if (request.Severity.HasValue)
-            {
-                message.Severity = request.Severity.Value;
-            }
-            if (request.MessageType.HasValue)
-            {
-                message.MessageType = request.MessageType.Value;
-            }
+            var message = await Uow.RequireManagedMessage(request.Id);
+            message.Edit(request);
         }
     }
 }

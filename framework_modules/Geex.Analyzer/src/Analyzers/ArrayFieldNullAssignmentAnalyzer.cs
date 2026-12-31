@@ -9,7 +9,7 @@ using Microsoft.CodeAnalysis.Diagnostics;
 namespace Geex.Analyzer.Analyzers
 {
     /// <summary>
-    /// GEEX008：多选枚举数组存储守卫（2026-12-26 用户拍板"必须编译报错才能杜绝"）。
+    /// GEEX013：多选枚举数组存储守卫（2026-12-26 用户拍板"必须编译报错才能杜绝"）。
     /// 实体（Geex Entity/IEntity 派生/ITenantFilteredEntity）及其内嵌 Data 记录的数组/List<string> 属性
     /// 禁止赋 null——空必须存 []。背景实证：稀疏数组字段（null/缺失）会让 Geex 把 LINQ list.Contains 翻译成的
     /// $expr $in[value, field] 对整个聚合报 "$in requires an array"（AI 查询工具链崩溃，12-26 投前工具实证）。
@@ -18,7 +18,7 @@ namespace Geex.Analyzer.Analyzers
     [DiagnosticAnalyzer(LanguageNames.CSharp)]
     public class ArrayFieldNullAssignmentAnalyzer : DiagnosticAnalyzer
     {
-        public const string DiagnosticId = "GEEX008";
+        public const string DiagnosticId = "GEEX013";
 
         public static readonly DiagnosticDescriptor Rule = new DiagnosticDescriptor(
             DiagnosticId,

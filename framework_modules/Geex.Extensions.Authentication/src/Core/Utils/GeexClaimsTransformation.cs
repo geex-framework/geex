@@ -43,7 +43,8 @@ namespace Geex.Extensions.Authentication.Core.Utils
             using var disableAllDataFilters = _uow.DbContext.DisableAllDataFilters();
             var user = _uow.Query<IAuthUser>().GetById(userId);
             if (user == null) return principal;
-            if (cached?.SupplementaryClaims?.Count > 0 && cached.ClaimsUserModifiedOn == user.ModifiedOn)
+            if (cached?.SupplementaryClaims?.Count > 0 && cached.ClaimsUserModifiedOn == user.ModifiedOn &&
+                cached.Matches(principalIdentity))
             {
                 principalIdentity!.AppendClaims(cached.SupplementaryClaims.Select(x => new Claim(x.Type, x.Value)));
                 return principal;
@@ -67,7 +68,7 @@ namespace Geex.Extensions.Authentication.Core.Utils
             principalIdentity!.AppendClaims(supplementaryClaims);
 
             var session = user.GetSessionFromDb(provider);
-            if (session != null)
+            if (session != null && session.Matches(principalIdentity))
             {
                 await session.RefreshCacheAsync(
                     supplementaryClaims.Select(x => new SupplementaryClaim(x.Type, x.Value)).ToList(),

@@ -12,10 +12,6 @@ namespace Geex.Extensions.Logging.Extensions
     internal static class HotChocolate_Execution
     {
 
-        public static string? GetOperationDetails(this IRequestContext context)
-        {
-            return (context.Request.OperationName?.Contains("introspection") == true ? "[Schema Query]" : context.Request.Query?.ToString());
-        }
         public static string? GetOperationName(this IRequestContext context)
         {
             return (context.Operation?.Name.ToString() ?? "[unknown]");

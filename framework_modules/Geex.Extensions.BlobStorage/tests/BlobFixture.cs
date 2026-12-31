@@ -5,6 +5,7 @@ using System.Runtime.CompilerServices;
 using Geex.Extensions.BlobStorage.Core.Entities;
 using Geex.Storage;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.AspNetCore.DataProtection;
 using MongoDB.Driver;
 using MongoDB.Driver.Core.Events;
 using MongoDB.Entities;
@@ -20,6 +21,15 @@ public sealed class BlobFixture : IAsyncLifetime
     public string DatabaseName { get; } = "geex_blob_test_" + Guid.NewGuid().ToString("N");
     public ServiceProvider Services { get; private set; } = null!;
     public string BlobDirectory => Path.Combine(Root, "blobs");
+    public string CacheDirectory => Path.Combine(Root, "cache");
+    public TestClock Clock { get; } = new();
+    public sealed class TestClock : TimeProvider
+    {
+        public DateTimeOffset? Now { get; set; }
+        public override DateTimeOffset GetUtcNow() => Now ?? DateTimeOffset.UtcNow;
+    }
+
+    internal Action<CommandStartedEvent>? CommandStarting { get; set; }
 
     public async Task InitializeAsync()
     {
@@ -43,6 +53,7 @@ public sealed class BlobFixture : IAsyncLifetime
         var commandLog = new object();
         settings.ClusterConfigurator = cluster => cluster.Subscribe<CommandStartedEvent>(command =>
         {
+            CommandStarting?.Invoke(command);
             if (command.CommandName is not ("aggregate" or "find")) return;
             lock (commandLog)
                 File.AppendAllText(Path.Combine(Root, "queries.log"), command.Command.ToString() + Environment.NewLine);
@@ -53,8 +64,10 @@ public sealed class BlobFixture : IAsyncLifetime
         ConfigureMap(new BlobObject.BlobObjectBsonConfig());
         ConfigureMap(new DbFile.DbFileEntityConfig());
         Services = new ServiceCollection().AddLogging()
+            .AddSingleton<IDataProtectionProvider>(new EphemeralDataProtectionProvider())
             .AddSingleton(new GeexCoreModuleOptions { ConnectionString = uri, Host = "http://localhost" })
-            .AddSingleton(new BlobStorageModuleOptions { FileSystemStoragePath = BlobDirectory })
+            .AddSingleton<TimeProvider>(Clock)
+            .AddSingleton(new BlobStorageModuleOptions { FileSystemStoragePath = BlobDirectory, CacheStoragePath = CacheDirectory })
             .AddScoped<IUnitOfWork>(sp => new GeexDbContext(sp)).BuildServiceProvider();
     }
 

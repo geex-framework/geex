@@ -160,31 +160,41 @@ namespace MongoDB.Entities.Tests
         [TestMethod]
         public async Task creating_compound_index_works()
         {
-            await DB.Index<Book>()
+            var newest = await DB.Index<Book>()
               .Key(x => x.Genres, KeyType.Geo2D)
               .Key(x => x.Title, KeyType.Descending)
               .Key(x => x.ModifiedOn, KeyType.Descending)
               .Option(o => o.Background = true)
               .CreateAsync();
 
-            await DB.Index<Book>()
+            var oldest = await DB.Index<Book>()
               .Key(x => x.Genres, KeyType.Geo2D)
               .Key(x => x.Title, KeyType.Descending)
               .Key(x => x.ModifiedOn, KeyType.Ascending)
               .Option(o => o.Background = true)
               .CreateAsync();
 
-            await DB.Index<Author>()
+            var hashed = await DB.Index<Author>()
               .Key(x => x.Age, KeyType.Hashed)
               .CreateAsync();
 
-            await DB.Index<Author>()
+            var ascending = await DB.Index<Author>()
                 .Key(x => x.Age, KeyType.Ascending)
                 .CreateAsync();
 
-            await DB.Index<Author>()
+            var descending = await DB.Index<Author>()
                 .Key(x => x.Age, KeyType.Descending)
                 .CreateAsync();
+
+            var books = await (await DB.Collection<Book>().Indexes.ListAsync()).ToListAsync();
+            var authors = await (await DB.Collection<Author>().Indexes.ListAsync()).ToListAsync();
+            Assert.AreEqual(new BsonDocument { { "Genres", "2d" }, { "Title", -1 }, { "ModifiedOn", -1 } },
+                books.Single(i => i["name"] == newest)["key"].AsBsonDocument);
+            Assert.AreEqual(new BsonDocument { { "Genres", "2d" }, { "Title", -1 }, { "ModifiedOn", 1 } },
+                books.Single(i => i["name"] == oldest)["key"].AsBsonDocument);
+            Assert.AreEqual(new BsonDocument("Age", "hashed"), authors.Single(i => i["name"] == hashed)["key"].AsBsonDocument);
+            Assert.AreEqual(new BsonDocument("Age", 1), authors.Single(i => i["name"] == ascending)["key"].AsBsonDocument);
+            Assert.AreEqual(new BsonDocument("Age", -1), authors.Single(i => i["name"] == descending)["key"].AsBsonDocument);
         }
     }
 }

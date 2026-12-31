@@ -16,6 +16,9 @@ namespace MongoDB.Entities.Utilities
             .First(method => method.Name == nameof(Queryable.Where) && method.GetParameters().Length == 2);
 
         public static void BatchLoadLazyQueries(this IQueryable entities, BatchLoadConfig batchLoadConfig)
+            => entities.BatchLoadLazyQueries(batchLoadConfig, true);
+
+        internal static void BatchLoadLazyQueries(this IQueryable entities, BatchLoadConfig batchLoadConfig, bool entityTrackingEnabled)
         {
             if (batchLoadConfig == null || batchLoadConfig.SubBatchLoadConfigs.Count == 0) return;
 
@@ -51,10 +54,10 @@ namespace MongoDB.Entities.Utilities
                 }
             }
 
-            foreach (var group in groups.Values.SelectMany(value => value)) Execute(group);
+            foreach (var group in groups.Values.SelectMany(value => value)) Execute(group, entityTrackingEnabled);
         }
 
-        private static void Execute(LoadGroup group)
+        private static void Execute(LoadGroup group, bool entityTrackingEnabled)
         {
             var first = group.FirstQuery;
             var metadata = first as IBatchLoadQueryMetadata;
@@ -76,6 +79,9 @@ namespace MongoDB.Entities.Utilities
 
             // 保留导航的泛型类型, 持久化根类型转换由查询 Provider 处理.
             var source = first.DefaultSourceProvider();
+            // Only the framework's default source creates a fresh provider for this batch.
+            if (!entityTrackingEnabled && metadata?.UsesDefaultSource == true && source.Provider is ICachedDbContextQueryProvider provider)
+                provider.EntityTrackingEnabled = false;
             // 可赋值的接口只表达导航类型, 不应生成 BSON 实体判别条件.
             var allQuery = relatedType.IsAssignableFrom(source.ElementType) ? source : source.OfType(relatedType);
             var filteredQuery = (IQueryable)QueryableWhereMethodInfo.MakeGenericMethod(relatedType)
@@ -83,7 +89,7 @@ namespace MongoDB.Entities.Utilities
             var results = CreateTypedList(relatedType, filteredQuery).AsQueryable();
             if (group.Children.SubBatchLoadConfigs.Count != 0)
             {
-                results.BatchLoadLazyQueries(group.Children);
+                results.BatchLoadLazyQueries(group.Children, entityTrackingEnabled);
             }
 
             foreach (var query in group.Queries) query.Source = results;

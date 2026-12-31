@@ -131,16 +131,24 @@ namespace MongoDB.Entities.Tests
         }
 
         [TestMethod]
-        public async Task high_volume_deletes_with_idsAsync()
+        public async Task delete_by_ids_should_count_matches_across_the_batch_boundary()
         {
-            var Ids = new List<string>(100100);
+            var first = new Blank();
+            var last = new Blank();
+            var keep = new Blank();
+            await new List<Blank> { first, last, keep }.SaveAsync();
 
-            for (int i = 0; i < 100100; i++)
-            {
-                Ids.Add(ObjectId.GenerateNewId().ToString());
-            }
+            // Put one stored ID in each batch without inserting 100,000 documents.
+            var ids = Enumerable.Range(0, 100_001).Select(_ => ObjectId.GenerateNewId().ToString()).ToArray();
+            ids[0] = first.Id;
+            ids[^1] = last.Id;
 
-            await DB.DeleteAsync<Blank>(Ids);
+            var deleted = await DB.DeleteAsync<Blank>(ids);
+
+            deleted.ShouldBe(2L);
+            var stored = new[] { first.Id, last.Id, keep.Id };
+            DB.Queryable<Blank>().Where(row => stored.Contains(row.Id))
+                .Select(row => row.Id).ToList().ShouldBe(new[] { keep.Id });
         }
 
         [TestCategory("SkipWhenLiveUnitTesting")]

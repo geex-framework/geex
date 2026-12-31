@@ -43,6 +43,12 @@ namespace Geex.Gql
                 if (result.Errors.All(e => e.Code == GeexExceptionType.Conflict.Value))
                     return HttpStatusCode.Conflict;
 
+                if (result.Errors.All(e => e.Code == GeexExceptionType.NotFound.Value))
+                    return HttpStatusCode.NotFound;
+
+                if (result.Errors.All(e => e.Code == CreateAttemptMiddleware.Unconfirmed))
+                    return HttpStatusCode.OK;
+
                 if (result.Errors.All(x => x.Code is ErrorCodes.Execution.NonNullViolation or ErrorCodes.Execution.CannotResolveAbstractType or ValidateRule.ValidationErrorCode))
                 {
                     return HttpStatusCode.OK;

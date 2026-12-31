@@ -1,26 +1,53 @@
 using System.IO.Compression;
 using System.Net;
-using System.Security.Claims;
 using System.Text;
 using Geex.Extensions.BlobStorage;
 using Geex.Extensions.BlobStorage.Core.Entities;
-using Geex.Extensions.BlobStorage.Extensions;
-using Microsoft.AspNetCore.Authentication;
-using Microsoft.AspNetCore.Authentication.Cookies;
-using Microsoft.AspNetCore.Authentication.JwtBearer;
-using Microsoft.AspNetCore.Builder;
-using Microsoft.AspNetCore.Hosting;
-using Microsoft.AspNetCore.Hosting.Server;
-using Microsoft.AspNetCore.Hosting.Server.Features;
-using Microsoft.AspNetCore.Http;
-using Microsoft.Extensions.DependencyInjection;
-using Microsoft.Extensions.Logging;
 using Xunit;
 
 namespace Geex.Extensions.Backups.Tests;
 
 public class DownloadResponseTests
 {
+    [Fact]
+    public async Task ADownloadTicketIsBoundToOneUnexpiredCacheFile()
+    {
+        var bytes = "template archive"u8.ToArray();
+        var blob = TestBlob.Create(bytes.Length, _ => Task.FromResult<Stream>(new MemoryStream(bytes)), "module.zip", "application/zip");
+        var meta = (BlobObject)blob;
+        meta.StorageType = BlobStorageType.Cache;
+        meta.ExpireAt = DateTimeOffset.UtcNow.AddMinutes(5);
+        var lookups = 0;
+        await using var server = await DownloadServer.Start(id => { lookups++; return id == "archive" ? blob : null; }, signIn: false);
+        var ticket = server.Ticket("archive", meta.ExpireAt.Value);
+        var url = "/download?fileId=archive&ticket=" + ticket;
+        using var response = await server.Client.GetAsync(url);
+        response.EnsureSuccessStatusCode();
+        Assert.Equal(bytes, await response.Content.ReadAsByteArrayAsync());
+        Assert.True(response.Headers.CacheControl?.NoStore);
+        Assert.Equal(1, lookups);
+
+        foreach (var path in new[] {
+            "/download?fileId=archive", "/download?fileId=other&ticket=" + ticket,
+            "/download?fileId=archive&ticket=invalid", url + "&fileId=other", url + "&ticket=invalid",
+            "/download?fileId=archive&ticket=" + server.Ticket("archive", DateTimeOffset.UtcNow.AddMinutes(-1))
+        })
+        {
+            using var denied = await server.Client.GetAsync(path);
+            Assert.Equal(HttpStatusCode.Unauthorized, denied.StatusCode);
+            Assert.Null(denied.Content.Headers.ContentDisposition);
+        }
+        Assert.Equal(1, lookups);
+
+        meta.ExpireAt = DateTimeOffset.UtcNow.AddSeconds(-1);
+        using var expiredFile = await server.Client.GetAsync(url);
+        Assert.Equal(HttpStatusCode.Unauthorized, expiredFile.StatusCode);
+        meta.ExpireAt = DateTimeOffset.UtcNow.AddMinutes(5);
+        meta.StorageType = BlobStorageType.FileSystem;
+        using var ordinary = await server.Client.GetAsync(url);
+        Assert.Equal(HttpStatusCode.Unauthorized, ordinary.StatusCode);
+    }
+
     [Theory]
     [InlineData("/download?fileId=test", null)]
     [InlineData("/download?fileId=missing", ".AspNetCore.Cookies=invalid")]
@@ -47,6 +74,24 @@ public class DownloadResponseTests
         request.Headers.Authorization = new("Bearer", "invalid");
         using var response = await server.Client.SendAsync(request);
         Assert.Equal(HttpStatusCode.Unauthorized, response.StatusCode);
+    }
+
+    [Fact]
+    public async Task SignedInDownloadTreatsExpiredCacheAsMissingBeforeOpeningTheFile()
+    {
+        var opened = false;
+        var blob = TestBlob.Create(4, _ =>
+        {
+            opened = true;
+            return Task.FromResult<Stream>(new MemoryStream(new byte[4]));
+        });
+        var cache = (BlobObject)blob;
+        cache.StorageType = BlobStorageType.Cache;
+        cache.ExpireAt = DateTimeOffset.UtcNow.AddSeconds(-1);
+        await using var server = await DownloadServer.Start(_ => blob);
+        using var response = await server.Client.GetAsync("/download?fileId=test");
+        Assert.Equal(HttpStatusCode.NotFound, response.StatusCode);
+        Assert.False(opened);
     }
 
     [Fact]
@@ -126,6 +171,7 @@ public class DownloadResponseTests
         using var response = await server.Client.GetAsync("/download?fileId=test");
         await AssertFailureResponse(response);
         await source.Disposed.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        Assert.Equal(0L, source.Position);
     }
 
     [Theory]
@@ -138,6 +184,7 @@ public class DownloadResponseTests
         await using var server = await DownloadServer.Start(_ => blob);
         await Assert.ThrowsAnyAsync<HttpRequestException>(() => server.Client.GetByteArrayAsync("/download?fileId=test"));
         await source.Disposed.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        Assert.Equal(shortRead ? source.Length : 1L, source.Position);
     }
 
     [Fact]
@@ -146,8 +193,10 @@ public class DownloadResponseTests
         var source = new ControlledStream([]);
         var blob = TestBlob.Create(10, _ => Task.FromResult<Stream>(source));
         await using var server = await DownloadServer.Start(_ => blob);
-        await Assert.ThrowsAnyAsync<HttpRequestException>(() => server.Client.GetByteArrayAsync("/download?fileId=test"));
+        using var response = await server.Client.GetAsync("/download?fileId=test");
+        await AssertFailureResponse(response);
         await source.Disposed.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        Assert.Equal(0L, source.Position);
     }
 
     [Fact]
@@ -167,6 +216,7 @@ public class DownloadResponseTests
         await Assert.ThrowsAnyAsync<OperationCanceledException>(() => request);
         await source.Disposed.Task.WaitAsync(TimeSpan.FromSeconds(5));
         Assert.True(source.ReadCancelled);
+        Assert.Equal(1L, source.Position);
     }
 
     private static async Task AssertFailureResponse(HttpResponseMessage response)
@@ -189,44 +239,6 @@ public class DownloadResponseTests
         }
 
         Task<Stream> IBlobObject.StreamFromStorage(CancellationToken cancellationToken) => _open(cancellationToken);
-    }
-
-    private sealed class DownloadServer(WebApplication app, HttpClient client) : IAsyncDisposable
-    {
-        public HttpClient Client { get; } = client;
-
-        public static async Task<DownloadServer> Start(Func<string, IBlobObject?> findBlob, bool signIn = true)
-        {
-            var builder = WebApplication.CreateSlimBuilder(new WebApplicationOptions
-            { EnvironmentName = "Test", ContentRootPath = AppContext.BaseDirectory });
-            builder.Logging.ClearProviders();
-            builder.WebHost.ConfigureKestrel(options => options.Listen(IPAddress.Loopback, 0));
-            builder.Services.AddAuthentication(JwtBearerDefaults.AuthenticationScheme).AddJwtBearer().AddCookie();
-            var app = builder.Build();
-            app.UseAuthentication();
-            app.MapPost("/test-session/{name}", (string name, HttpContext context) => context.SignInAsync(
-                CookieAuthenticationDefaults.AuthenticationScheme,
-                new ClaimsPrincipal(new ClaimsIdentity([new Claim(ClaimTypes.Name, name)],
-                    CookieAuthenticationDefaults.AuthenticationScheme))));
-            app.Map("/download", context => MicrosoftAspNetCoreBuilderExtension.DownloadAsync(context, findBlob));
-            await app.StartAsync();
-            var address = app.Services.GetRequiredService<IServer>().Features.Get<IServerAddressesFeature>()!.Addresses.Single();
-            var client = new HttpClient(new HttpClientHandler { UseProxy = false })
-            { BaseAddress = new Uri(address), Timeout = TimeSpan.FromSeconds(10) };
-            if (signIn)
-            {
-                using var login = await client.PostAsync("/test-session/reader", null);
-                login.EnsureSuccessStatusCode();
-            }
-            return new DownloadServer(app, client);
-        }
-
-        public async ValueTask DisposeAsync()
-        {
-            Client.Dispose();
-            await app.StopAsync();
-            await app.DisposeAsync();
-        }
     }
 
     private sealed class ControlledStream(byte[] data, int failAfterReads = -1, int chunkSize = int.MaxValue,

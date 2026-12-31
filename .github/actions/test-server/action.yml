@@ -1,0 +1,59 @@
+name: Geex server tests
+description: Build and run one public test suite with its own services and evidence.
+inputs:
+  suite:
+    required: true
+    description: Suite selected by scripts/testing/test-server.ps1
+
+runs:
+  using: composite
+  steps:
+    - uses: actions/setup-dotnet@v4
+      with:
+        global-json-file: global.json
+    - name: Prepare local test dependencies
+      shell: pwsh
+      env:
+        SUITE: ${{ inputs.suite }}
+      run: |
+        $ErrorActionPreference = 'Stop'
+        $PSNativeCommandUseErrorActionPreference = $true
+        if ($env:SUITE -in 'Core','Extensions','Upgrade','Orm','Backups','Blob','RabbitMQ') {
+          docker pull $env:GEEX_TEST_MONGO_IMAGE
+        }
+        if ($env:SUITE -in 'Core','Extensions','Upgrade','Backups') { docker pull $env:GEEX_TEST_REDIS_IMAGE }
+        if ($env:SUITE -eq 'RabbitMQ') {
+          $env:GEEX_RABBITMQ_TEST_PASSWORD = [guid]::NewGuid().ToString('N')
+          docker compose -f framework_modules/Geex.MediatX/tests/MediatX.RabbitMQ.Tests/compose.yaml pull broker
+        }
+        if ($env:SUITE -eq 'Backups') {
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends redis-server
+        }
+        if ($env:SUITE -in 'Extensions','Backups','Blob') {
+          # Use the same MongoDB tools for the standalone fixtures and the browser's export/restore.
+          $bin = (New-Item -ItemType Directory "$env:RUNNER_TEMP/mongo-tools").FullName
+          docker run --rm --network none --entrypoint cp --mount "type=bind,source=$bin,target=/tools" $env:GEEX_TEST_MONGO_IMAGE /usr/bin/mongod /usr/bin/mongodump /usr/bin/mongorestore /usr/bin/mongoexport /tools/
+          $bin | Add-Content $env:GITHUB_PATH
+          & "$bin/mongod" --version
+          & "$bin/mongodump" --version
+        }
+    - name: Discover and run ${{ inputs.suite }}
+      shell: pwsh
+      env:
+        SUITE: ${{ inputs.suite }}
+      run: ./scripts/testing/test-server.ps1 -Suite $env:SUITE -RunId server-ci
+    - uses: actions/upload-artifact@v4
+      if: always()
+      with:
+        name: server-${{ inputs.suite }}
+        path: |
+          .test-evidence/server-ci/summary.json
+          .test-evidence/server-ci/plan.json
+          .test-evidence/server-ci/results.jsonl
+          .test-evidence/server-ci/build.json
+          .test-evidence/server-ci/discover.json
+          .test-evidence/server-ci/execute.json
+          .test-evidence/server-ci/receiving/
+          .test-evidence/server-ci/upgrade/
+        include-hidden-files: true

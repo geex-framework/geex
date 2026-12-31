@@ -1,5 +1,4 @@
-﻿using System;
-using Geex;
+﻿using Geex;
 
 // ReSharper disable once CheckNamespace
 namespace Microsoft.Extensions.Configuration
@@ -11,16 +10,14 @@ namespace Microsoft.Extensions.Configuration
             return configuration.GetValue<string>("App:HostAddress");
         }
 
-        public static TModuleOption GetModuleOptions<TModuleOption>(this IConfiguration configuration) where TModuleOption : GeexModuleOptions
+        public static TModuleOption GetModuleOptions<TModuleOption>(this IConfiguration configuration)
+            where TModuleOption : GeexModuleOptions, new()
         {
-            var configurationSection = configuration.GetSection(typeof(TModuleOption).Name);
-            var moduleOptions = configurationSection.Get<TModuleOption>();
-            if (moduleOptions != null)
-            {
-                moduleOptions.ConfigurationSection = configurationSection;
-                return moduleOptions;
-            }
-            return Activator.CreateInstance<TModuleOption>();
+            var options = new TModuleOption();
+            var section = configuration.GetSection(options.BindSection);
+            section.Bind(options);
+            options.ConfigurationSection = section;
+            return options;
         }
     }
 }

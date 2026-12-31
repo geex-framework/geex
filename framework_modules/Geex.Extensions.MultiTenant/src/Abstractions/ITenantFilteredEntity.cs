@@ -15,12 +15,15 @@ namespace Geex.MultiTenant
     public interface ITenantFilteredEntity : IAttachIntercepted, IEntity
     {
         /// <summary>
-        /// 租户编码, 为null时为宿主数据
+        /// 宿主记录的租户编码可以为空串/null 或缺失. 默认挂接仅为新建实体填入当前租户编码.
         /// </summary>
         public string? TenantCode { get; [Obsolete(message: "框架会自动维护租户编码, 请勿直接set.", error: true)] set; }
 
         void IAttachIntercepted.InterceptOnAttached()
         {
+            // 新实体可能预先分配 Id. 跨工作单元附加已保存实体时, 当前上下文可能尚无快照.
+            if (ModifiedOn != default || DbContext.DbDataCache[this.GetType()].ContainsKey(Id)) return;
+
             (this as ITenantFilteredEntity).SetTenant(this.DbContext.ServiceProvider.GetService<ICurrentTenant>()?.Code);
         }
 

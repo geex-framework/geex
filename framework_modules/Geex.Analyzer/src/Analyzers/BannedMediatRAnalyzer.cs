@@ -1,6 +1,5 @@
 using System.Collections.Generic;
 using System.Collections.Immutable;
-using System.Linq;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp;
 using Microsoft.CodeAnalysis.CSharp.Syntax;
@@ -13,24 +12,21 @@ namespace Geex.Analyzer.Analyzers
     {
         public static readonly DiagnosticDescriptor MediatRUsageRule = new DiagnosticDescriptor(
             "GEEX001",
-            "MediatR usage is not allowed",
-            "不推荐使用 MediatR 命名空间 '{0}'。请使用 MediatX",
+            "Prefer MediatX",
+            "建议将命名空间 '{0}' 改为 MediatX",
             "Usage",
-            DiagnosticSeverity.Error,
+            DiagnosticSeverity.Info,
             isEnabledByDefault: true,
             description: "MediatR has been deprecated in favor of our custom MediatX.");
 
         public static readonly DiagnosticDescriptor MediatRTypeUsageRule = new DiagnosticDescriptor(
             "GEEX002",
-            "MediatR type usage is not allowed",
-            "不推荐使用使用 MediatR 类型 '{0}'。请使用 '{1}' 替代",
+            "Prefer MediatX types",
+            "推荐使用 '{1}' 替代 MediatR 类型 '{0}'",
             "Usage",
-            DiagnosticSeverity.Error,
+            DiagnosticSeverity.Info,
             isEnabledByDefault: true,
             description: "MediatR types have been deprecated in favor of our custom MediatX interfaces.");
-
-        private static readonly ImmutableArray<string> BannedNamespaces =
-            ImmutableArray.Create("MediatR");
 
         private static readonly ImmutableDictionary<string, string> BannedTypes =
             ImmutableDictionary.CreateRange(new[]
@@ -39,7 +35,7 @@ namespace Geex.Analyzer.Analyzers
                 new KeyValuePair<string, string>("MediatR.IRequest", "MediatX.IRequest"),
                 new KeyValuePair<string, string>("MediatR.IRequestHandler", "MediatX.IRequestHandler"),
                 new KeyValuePair<string, string>("MediatR.INotification", "MediatX.IEvent"),
-                new KeyValuePair<string, string>("MediatR.INotificationHandler", "MediatX.IEventHandlerr")
+                new KeyValuePair<string, string>("MediatR.INotificationHandler", "MediatX.IEventHandler")
             });
 
         public override ImmutableArray<DiagnosticDescriptor> SupportedDiagnostics =>
@@ -50,59 +46,31 @@ namespace Geex.Analyzer.Analyzers
             context.EnableConcurrentExecution();
             context.ConfigureGeneratedCodeAnalysis(GeneratedCodeAnalysisFlags.None);
             context.RegisterSyntaxNodeAction(AnalyzeUsingDirective, SyntaxKind.UsingDirective);
-            context.RegisterSyntaxNodeAction(AnalyzeQualifiedName, SyntaxKind.QualifiedName);
-            context.RegisterSyntaxNodeAction(AnalyzeIdentifierName, SyntaxKind.IdentifierName);
+            context.RegisterSyntaxNodeAction(AnalyzeType, SyntaxKind.IdentifierName, SyntaxKind.GenericName);
         }
 
         private static void AnalyzeUsingDirective(SyntaxNodeAnalysisContext context)
         {
-            var usingDirective = (UsingDirectiveSyntax)context.Node;
-            var namespaceName = usingDirective.Name?.ToString();
+            var directive = (UsingDirectiveSyntax)context.Node;
+            if (directive.Name == null ||
+                context.SemanticModel.GetSymbolInfo(directive.Name, context.CancellationToken).Symbol is not INamespaceSymbol ns)
+                return;
 
-            if (namespaceName != null && BannedNamespaces.Any(banned => namespaceName.StartsWith(banned)))
-            {
-                var diagnostic = Diagnostic.Create(
-                    MediatRUsageRule,
-                    usingDirective.GetLocation(),
-                    namespaceName);
-                context.ReportDiagnostic(diagnostic);
-            }
+            var name = ns.ToDisplayString();
+            if (name == "MediatR" || name.StartsWith("MediatR.", System.StringComparison.Ordinal))
+                context.ReportDiagnostic(Diagnostic.Create(MediatRUsageRule, directive.GetLocation(), name));
         }
 
-        private static void AnalyzeQualifiedName(SyntaxNodeAnalysisContext context)
+        private static void AnalyzeType(SyntaxNodeAnalysisContext context)
         {
-            var qualifiedName = (QualifiedNameSyntax)context.Node;
-            var fullName = qualifiedName.ToString();
-
-            if (BannedTypes.TryGetValue(fullName, out var replacement))
+            var node = (SimpleNameSyntax)context.Node;
+            var name = "MediatR." + node.Identifier.ValueText;
+            if (!BannedTypes.TryGetValue(name, out var replacement)) return;
+            if (context.SemanticModel.GetSymbolInfo(node, context.CancellationToken).Symbol is INamedTypeSymbol type &&
+                type.ContainingType == null && type.ContainingNamespace.ToDisplayString() == "MediatR" &&
+                type.Name == node.Identifier.ValueText)
             {
-                var diagnostic = Diagnostic.Create(
-                    MediatRTypeUsageRule,
-                    qualifiedName.GetLocation(),
-                    fullName,
-                    replacement);
-                context.ReportDiagnostic(diagnostic);
-            }
-        }
-
-        private static void AnalyzeIdentifierName(SyntaxNodeAnalysisContext context)
-        {
-            var identifierName = (IdentifierNameSyntax)context.Node;
-            var semanticModel = context.SemanticModel;
-            var symbolInfo = semanticModel.GetSymbolInfo(identifierName);
-
-            if (symbolInfo.Symbol is INamedTypeSymbol typeSymbol)
-            {
-                var fullName = typeSymbol.ToDisplayString();
-                if (BannedTypes.TryGetValue(fullName, out var replacement))
-                {
-                    var diagnostic = Diagnostic.Create(
-                        MediatRTypeUsageRule,
-                        identifierName.GetLocation(),
-                        fullName,
-                        replacement);
-                    context.ReportDiagnostic(diagnostic);
-                }
+                context.ReportDiagnostic(Diagnostic.Create(MediatRTypeUsageRule, node.Identifier.GetLocation(), name, replacement));
             }
         }
     }

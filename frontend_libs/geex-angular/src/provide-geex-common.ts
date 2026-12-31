@@ -1,15 +1,26 @@
-import { Provider } from "@angular/core";
-import { provideGeex } from "./provide-geex";
+import { inject, Injector, Provider } from "@angular/core";
+import { configGeex, GeexOverrides, Geex, geex } from "./geex";
+import { GEEX_MODULE_CONTRIBUTIONS } from "./module-contribution";
 import { GeexModule, GeexModules } from "./modules";
 
-/**
- * Core meta-provide aligned with backend Geex.Common.
- * Installs geex signal modules. Delon page bases are opt-in via `provideGeexDelonBase()`.
- * Does not install admin business UI pages; use `geex add <name>` for source modules.
- */
 export function provideGeexCommon<TExtensionModules extends Record<string, GeexModule> = {}>(
   overrides: Partial<GeexModules> = {} as Partial<GeexModules>,
   extensions: TExtensionModules = {} as TExtensionModules,
 ): Provider[] {
-  return provideGeex(overrides, extensions);
+  return [
+    {
+      provide: Geex,
+      useFactory: (injector: Injector) => {
+        const contributions = inject(GEEX_MODULE_CONTRIBUTIONS, { optional: true }) ?? [];
+        const mergedModules = {
+          ...(extensions as Record<string, GeexModule>),
+          ...(overrides as unknown as Record<string, GeexModule>),
+        } as GeexOverrides<TExtensionModules>;
+
+        configGeex<TExtensionModules>(injector, mergedModules, contributions);
+        return geex;
+      },
+      deps: [Injector],
+    },
+  ];
 }

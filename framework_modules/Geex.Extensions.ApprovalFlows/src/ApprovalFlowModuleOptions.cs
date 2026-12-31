@@ -1,5 +1,5 @@
 ﻿namespace Geex.Extensions.ApprovalFlows;
 
-public class ApprovalFlowModuleOptions : GeexModuleOptions<ApprovalFlowModule>
+public class ApprovalFlowModuleOptions : GeexModuleOptions
 {
 }

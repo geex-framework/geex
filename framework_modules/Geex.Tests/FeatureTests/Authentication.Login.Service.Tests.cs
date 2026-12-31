@@ -1,3 +1,4 @@
+using Geex.Extensions.MultiTenant.Core.Aggregates.Tenants;
 using System.Security.Claims;
 using Geex.Extensions.Authentication;
 using Geex.Extensions.Authentication.Requests;
@@ -53,7 +54,7 @@ namespace Geex.Tests.FeatureTests
             {
                 var uow = scope.ServiceProvider.GetRequiredService<IUnitOfWork>();
                 var username = $"ext_user_{ObjectId.GenerateNewId()}";
-                var user = await uow.Request(new CreateUserRequest
+                var user = uow.Create(new CreateUserRequest
                 {
                     Username = username,
                     Email = $"{username}@test.com",
@@ -61,7 +62,7 @@ namespace Geex.Tests.FeatureTests
                     Nickname = "Linked",
                     IsEnable = true,
                     RoleIds = [],
-                    OrgCodes = [],
+                    Organizations = [],
                 });
                 user.UpsertLogin(TestLoginProviders.TestExternal, openId, [new Claim("nickname", "Linked")]);
                 await uow.SaveChanges();
@@ -83,6 +84,15 @@ namespace Geex.Tests.FeatureTests
                 result.Session!.UserId.ShouldBe(userId);
                 result.UserLoginLinkToken.ShouldBeNull();
             }
+
+            using var visitor = AnonymousClient;
+            var (loggedIn, _) = await visitor.PostGqlRequest("""
+                mutation($code: String!) {
+                  federateAuthenticate(request: { loginProvider: TestExternal, code: $code }) { userId }
+                }
+                """, new { code = TestLoginProvider.RegisterIdentity(openId, "Linked") });
+            loggedIn["errors"].ShouldBeNull();
+            loggedIn["data"]!["federateAuthenticate"]!["userId"]!.GetValue<string>().ShouldBe(userId);
         }
 
         [Fact]
@@ -90,25 +100,30 @@ namespace Geex.Tests.FeatureTests
         {
             var openId = $"openid_{ObjectId.GenerateNewId()}";
             var code = TestLoginProvider.RegisterIdentity(openId, "to-link");
-            string UserLoginLinkToken;
             string userId;
-
-            using (var scope = ScopedService.CreateScope())
-            {
-                var uow = scope.ServiceProvider.GetRequiredService<IUnitOfWork>();
-                var resolve = await uow.Request(new ResolveLoginRequest
-                {
-                    LoginProvider = TestLoginProviders.TestExternal,
-                    Code = code,
-                });
-                UserLoginLinkToken = resolve.UserLoginLinkToken!;
-            }
+            using var visitor = AnonymousClient;
+            const string resolve = """
+                mutation($code: String!, $forLink: Boolean!) {
+                  resolveLogin(request: { loginProvider: TestExternal, code: $code, forLink: $forLink }) {
+                    isLinked userLoginLinkToken
+                  }
+                }
+                """;
+            var (blocked, _) = await visitor.PostGqlRequest(resolve, new { code, forLink = true }, ignoreError: true);
+            blocked["errors"]![0]!["path"]![0]!.GetValue<string>().ShouldBe("resolveLogin");
+            (blocked["data"]?["resolveLogin"]).ShouldBeNull();
+            var (resolved, _) = await visitor.PostGqlRequest(resolve, new { code, forLink = false });
+            resolved["errors"].ShouldBeNull();
+            var ticket = resolved["data"]!["resolveLogin"]!["userLoginLinkToken"]!.GetValue<string>();
+            const string link = "mutation($token: String!) { linkLogin(request: { userLoginLinkToken: $token }) { userId loginProvider } }";
+            var (denied, _) = await visitor.PostGqlRequest(link, new { token = ticket }, ignoreError: true);
+            denied["errors"]![0]!["extensions"]!["code"]!.GetValue<string>().ShouldBe("AUTH_NOT_AUTHORIZED");
 
             using (var scope = ScopedService.CreateScope())
             {
                 var uow = scope.ServiceProvider.GetRequiredService<IUnitOfWork>();
                 var username = $"link_user_{ObjectId.GenerateNewId()}";
-                var user = await uow.Request(new CreateUserRequest
+                var user = uow.Create(new CreateUserRequest
                 {
                     Username = username,
                     Email = $"{username}@test.com",
@@ -116,21 +131,16 @@ namespace Geex.Tests.FeatureTests
                     Nickname = "Local",
                     IsEnable = true,
                     RoleIds = [],
-                    OrgCodes = [],
+                    Organizations = [],
                 });
                 await uow.SaveChanges();
                 userId = user.Id;
 
-                var currentUser = scope.ServiceProvider.GetRequiredService<ICurrentUser>();
-                using (currentUser.Change(userId))
-                {
-                    var session = await uow.Request(new LinkLoginRequest
-                    {
-                        UserLoginLinkToken = UserLoginLinkToken,
-                    });
-                    session.UserId.ShouldBe(userId);
-                    session.LoginProvider.ShouldBe(TestLoginProviders.TestExternal);
-                }
+                using var local = UserClient(userId);
+                var (linked, _) = await local.PostGqlRequest(link, new { token = ticket });
+                linked["errors"].ShouldBeNull();
+                linked["data"]!["linkLogin"]!["userId"]!.GetValue<string>().ShouldBe(userId);
+                linked["data"]!["linkLogin"]!["loginProvider"]!.GetValue<string>().ShouldBe(TestLoginProviders.TestExternal.Name);
             }
 
             var code2 = TestLoginProvider.RegisterIdentity(openId, "to-link");
@@ -178,22 +188,22 @@ namespace Geex.Tests.FeatureTests
             using var scope = ScopedService.CreateScope();
             var uow = scope.ServiceProvider.GetRequiredService<IUnitOfWork>();
             var username = $"link_user_{ObjectId.GenerateNewId()}";
-            var user = await uow.Request(new CreateUserRequest
+            var user = uow.Create(new CreateUserRequest
             {
                 Username = username,
                 Email = $"{username}@test.com",
                 Password = "Password123!".ToMd5(),
                 IsEnable = true,
                 RoleIds = [],
-                OrgCodes = [],
+                Organizations = [],
             });
             await uow.SaveChanges();
-            var currentUser = scope.ServiceProvider.GetRequiredService<ICurrentUser>();
-            using (currentUser.Change(user.Id))
-            {
-                await Should.ThrowAsync<BusinessException>(async () =>
-                    await uow.Request(new LinkLoginRequest { UserLoginLinkToken = "invalid-token" }));
-            }
+            using var local = UserClient(user.Id);
+            var (result, _) = await local.PostGqlRequest(
+                """mutation { linkLogin(request: { userLoginLinkToken: "invalid-token" }) { userId } }""",
+                ignoreError: true);
+            result["errors"]![0]!["extensions"]!["code"]!.GetValue<string>().ShouldBe("VALIDATION_ERROR");
+            result["errors"]![0]!["message"]!.GetValue<string>().ShouldContain("UserLoginLinkToken");
         }
 
         [Fact]
@@ -226,6 +236,7 @@ namespace Geex.Tests.FeatureTests
                     Email = $"{username}@test.com",
                     Nickname = "new-wx",
                 });
+                await uow.SaveChanges();
                 userId = session.UserId;
                 session.LoginProvider.ShouldBe(TestLoginProviders.TestExternal);
             }
@@ -270,8 +281,8 @@ namespace Geex.Tests.FeatureTests
             using (var scope = ScopedService.CreateScope())
             {
                 var uow = scope.ServiceProvider.GetRequiredService<IUnitOfWork>();
-                await uow.Request(new CreateTenantRequest { Code = tenantA, Name = "Tenant A" });
-                await uow.Request(new CreateTenantRequest { Code = tenantB, Name = "Tenant B" });
+                uow.Create(new CreateTenantRequest { Code = tenantA, Name = "Tenant A" });
+                uow.Create(new CreateTenantRequest { Code = tenantB, Name = "Tenant B" });
                 await uow.SaveChanges();
             }
 
@@ -281,7 +292,7 @@ namespace Geex.Tests.FeatureTests
                 var currentTenant = scope.ServiceProvider.GetRequiredService<ICurrentTenant>();
                 using (currentTenant.Change(tenantA))
                 {
-                    await uow.Request(new CreateUserRequest
+                    uow.Create(new CreateUserRequest
                     {
                         Username = username,
                         Email = $"{username}@test.com",
@@ -289,7 +300,7 @@ namespace Geex.Tests.FeatureTests
                         Nickname = "Tenant A User",
                         IsEnable = true,
                         RoleIds = [],
-                        OrgCodes = [],
+                        Organizations = [],
                     });
                     await uow.SaveChanges();
                 }
@@ -323,7 +334,7 @@ namespace Geex.Tests.FeatureTests
             using (var scope = ScopedService.CreateScope())
             {
                 var uow = scope.ServiceProvider.GetRequiredService<IUnitOfWork>();
-                await uow.Request(new CreateTenantRequest { Code = tenantA, Name = "Tenant A" });
+                uow.Create(new CreateTenantRequest { Code = tenantA, Name = "Tenant A" });
                 await uow.SaveChanges();
             }
 
@@ -333,7 +344,7 @@ namespace Geex.Tests.FeatureTests
                 var currentTenant = scope.ServiceProvider.GetRequiredService<ICurrentTenant>();
                 using (currentTenant.Change(tenantA))
                 {
-                    await uow.Request(new CreateUserRequest
+                    uow.Create(new CreateUserRequest
                     {
                         Username = username,
                         Email = $"{username}@test.com",
@@ -341,7 +352,7 @@ namespace Geex.Tests.FeatureTests
                         Nickname = "Same Tenant User",
                         IsEnable = true,
                         RoleIds = [],
-                        OrgCodes = [],
+                        Organizations = [],
                     });
                     await uow.SaveChanges();
                 }
@@ -371,7 +382,7 @@ namespace Geex.Tests.FeatureTests
             using (var scope = ScopedService.CreateScope())
             {
                 var uow = scope.ServiceProvider.GetRequiredService<IUnitOfWork>();
-                await uow.Request(new CreateTenantRequest { Code = tenantB, Name = "Tenant B" });
+                uow.Create(new CreateTenantRequest { Code = tenantB, Name = "Tenant B" });
                 await uow.SaveChanges();
             }
 

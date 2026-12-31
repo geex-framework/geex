@@ -15,11 +15,8 @@ namespace Geex.Extensions.Authentication.Core.Utils
             if (options.Issuer != null) Issuer = options.Issuer;
             if (options.SigningCredentials != null) this.SigningCredentials = options.SigningCredentials;
             if (options.Audience != null) this.Audience = options.Audience;
-            if (options.Expires.HasValue)
-            {
-                Expires = DateTime.Now.Add(options.Expires.Value);
-            }
-            IssuedAt = DateTime.Now;
+            IssuedAt = NotBefore = DateTime.UtcNow;
+            Expires = IssuedAt + options.Expires;
             Subject = new ClaimsIdentity(new Claim[]
             {
                 new GeexClaim(GeexClaimType.Sub, sub),

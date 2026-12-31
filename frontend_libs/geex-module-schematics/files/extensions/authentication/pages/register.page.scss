@@ -102,21 +102,6 @@
   }
 }
 
-.captcha-row {
-  @include flex-between;
-  gap: $spacing-md;
-  align-items: flex-start;
-
-  .captcha-input {
-    flex: 1;
-  }
-
-  .captcha-button {
-    flex-shrink: 0;
-    width: 120px;
-  }
-}
-
 .form-footer {
   text-align: center;
   margin-top: $spacing-sm;

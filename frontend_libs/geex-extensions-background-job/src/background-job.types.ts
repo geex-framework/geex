@@ -17,11 +17,14 @@ export interface JobStateItem {
   cron?: string | null;
   lastExecutionTime?: unknown;
   nextExecutionTime?: unknown;
-  executionHistories?: {
-    items?: JobExecutionHistory[] | null;
-    totalCount?: number;
-  } | null;
   [key: string]: unknown;
+}
+
+export type JobHistoryVariables = { id: string; skip: number; take: number };
+
+export interface JobHistoryPage {
+  items: JobExecutionHistory[];
+  totalCount: number;
 }
 
 export interface BackgroundJobModule extends GeexModule<{
@@ -33,8 +36,10 @@ export interface BackgroundJobModule extends GeexModule<{
     items: JobStateItem[];
     totalCount: number;
   }>;
+  loadJobHistory(options: JobHistoryVariables): Promise<JobHistoryPage>;
   readonly documents: {
     jobState: DocumentNode;
+    jobHistory: DocumentNode;
   };
 }> {}
 

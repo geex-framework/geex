@@ -162,7 +162,7 @@ namespace MongoDB.Entities
         public virtual async Task<long> DeleteAsync(CancellationToken cancellation = default)
         {
             return DbContext != null
-                ? await DbContext.DeleteAsync(this as T, cancellation)
+                ? await DbContext.DeleteTrackedAsync(this as T, cancellation)
                 : await DB.DeleteAsync(this.GetType(), this.Id, cancellation: cancellation);
         }
 

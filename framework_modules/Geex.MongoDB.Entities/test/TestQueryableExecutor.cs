@@ -9,7 +9,6 @@ using Microsoft.VisualStudio.TestTools.UnitTesting;
 using MongoDB.Bson;
 using MongoDB.Driver;
 using MongoDB.Entities.InnerQuery;
-using MongoDB.Entities.Tests.Fixtures;
 using MongoDB.Entities.Tests.Models;
 
 using Shouldly;
@@ -52,6 +51,106 @@ namespace MongoDB.Entities.Tests
             dbContext.Attach(list);
             dbContext.SaveChanges().Wait();
             dbContext.Dispose();
+        }
+
+        [TestMethod]
+        public async Task calendar_projection_requires_local_calendar_math_but_accepts_days()
+        {
+            var date = new DateTime(2024, 1, 31, 12, 0, 0, DateTimeKind.Utc);
+            using (var write = new DbContext())
+            {
+                write.Query<TestEntity>().First(x => x.Name == "a1").DateTime = date;
+                await write.SaveChanges();
+            }
+            using var read = new DbContext();
+            var query = read.Query<TestEntity>().AsNoTracking().Where(x => x.Name == "a1");
+            Should.Throw<InvalidQueryException>(() => query.Select(x => x.DateTime.AddMonths(1)).ToList());
+            Should.Throw<InvalidQueryException>(() => query.Select(x => x.DateTime.AddYears(1)).ToList());
+            query.Select(x => x.DateTime.AddDays(1)).ToList().Single().ShouldBe(date.AddDays(1));
+        }
+
+        [TestMethod]
+        [DataRow("$R001")]
+        [DataRow("$Name")]
+        [DataRow("$$ROOT")]
+        public async Task dollar_prefixed_values_compare_as_data_in_both_directions(string name)
+        {
+            using (var write = new DbContext())
+            {
+                write.Query<TestEntity>().Single(row => row.Value == 1).Name = name;
+                await write.SaveChanges();
+            }
+
+            using var read = new DbContext();
+            var query = read.Query<TestEntity>().AsNoTracking();
+            query.Single(row => row.Name == name).Value.ShouldBe(1);
+            query.Count(row => name != row.Name).ShouldBe(3);
+            query.Count(row => string.CompareOrdinal(row.Name, name) == 0).ShouldBe(1);
+            var names = new[] { name, "b2" };
+            query.Where(row => names.Contains(row.Name)).OrderBy(row => row.Value)
+                .Select(row => row.Value).ToList().ShouldBe(new[] { 1, 4 });
+        }
+
+        [TestMethod]
+        public void dollar_prefixed_projection_literals_are_distinct_from_fields()
+        {
+            using var read = new DbContext();
+            var item = read.Query<TestEntity>().AsNoTracking().Where(row => row.Value == 1)
+                .Select(row => new { row.Name, Label = "$Name", Combined = row.Name + "$Name", Flag = true, One = 1 })
+                .ToList().Single();
+            item.Name.ShouldBe("a1");
+            item.Label.ShouldBe("$Name");
+            item.Combined.ShouldBe("a1$Name");
+            item.Flag.ShouldBeTrue();
+            item.One.ShouldBe(1);
+        }
+
+        [TestMethod]
+        public async Task dollar_prefixed_string_operations_use_literal_text()
+        {
+            using (var write = new DbContext())
+            {
+                var rows = write.Query<TestEntity>().OrderBy(row => row.Value).ToList();
+                rows[0].Name = "$a1$";
+                rows[1].Name = "x$a1$y";
+                await write.SaveChanges();
+            }
+
+            using var read = new DbContext();
+            var query = read.Query<TestEntity>().AsNoTracking();
+            query.Count(row => row.Name.StartsWith("$a")).ShouldBe(1);
+            query.Count(row => row.Name.Contains("$a")).ShouldBe(2);
+            query.Count(row => row.Name.EndsWith("$")).ShouldBe(1);
+            var trim = new[] { '$' };
+            query.Single(row => row.Name.Trim(trim) == "a1").Value.ShouldBe(1);
+            query.Single(row => row.Name.TrimStart('$') == "a1$").Value.ShouldBe(1);
+            query.Single(row => row.Name.TrimEnd('$') == "$a1").Value.ShouldBe(1);
+        }
+
+        [TestMethod]
+        public async Task disjunction_converts_only_constants_compared_to_object_id_fields()
+        {
+            string first, second;
+            using (var write = new DbContext())
+            {
+                var rows = write.Query<TestEntity>().OrderBy(row => row.Value).ToList();
+                first = rows[0].Id;
+                second = rows[1].Id;
+                rows[2].Name = second;
+                await write.SaveChanges();
+            }
+
+            using var read = new DbContext();
+            var query = read.Query<TestEntity>().AsNoTracking();
+            query.Count(row => row.Id == first || row.Name == second).ShouldBe(2);
+            query.Count(row => first == row.Id || second == row.Id).ShouldBe(2);
+            var ids = new[] { first, second };
+            query.Count(row => ids.Contains(row.Id) || row.Name == second).ShouldBe(3);
+            var list = ids.ToList();
+            query.Count(row => list.Contains(row.Id) || row.Name == second).ShouldBe(3);
+            query.Count(row => row.Id == null || row.Name == null).ShouldBe(0);
+            query.Where(row => row.Id != first && (row.Id == second || row.Name == second))
+                .Select(row => row.Value).OrderBy(value => value).ToList().ShouldBe(new[] { 2, 3 });
         }
 
         [TestMethod]
@@ -553,6 +652,34 @@ namespace MongoDB.Entities.Tests
         }
 
         [TestMethod]
+        [DataRow(0)]
+        [DataRow(8)]
+        [DataRow(-5)]
+        public async Task date_offset_filters_use_the_stored_instant(int hours)
+        {
+            var instant = new DateTimeOffset(2026, 12, 21, 12, 0, 0, 123, TimeSpan.Zero);
+            var cutoff = instant.ToOffset(TimeSpan.FromHours(hours));
+            using var db = new DbContext();
+            var rows = new[]
+            {
+                new TestEntity { Name = "before", DateTimeOffset = instant.AddMilliseconds(-1) },
+                new TestEntity { Name = "equal", DateTimeOffset = instant },
+                new TestEntity { Name = "after", DateTimeOffset = instant.AddMilliseconds(1) },
+                new TestEntity { Name = "empty" },
+                new TestEntity { Name = "missing" }
+            };
+            var collection = db.Collection<TestEntity>();
+            await collection.InsertManyAsync(rows);
+            await collection.UpdateOneAsync(x => x.Name == "missing", Builders<TestEntity>.Update.Unset(x => x.DateTimeOffset));
+
+            var query = db.Query<TestEntity>();
+            query.Where(x => x.DateTimeOffset == cutoff).Select(x => x.Name).Single().ShouldBe("equal");
+            query.Where(x => x.DateTimeOffset <= cutoff).Select(x => x.Name).ToList()
+                .ShouldBe(new[] { "before", "equal" }, ignoreOrder: true);
+            query.Where(x => x.DateTimeOffset > cutoff).Select(x => x.Name).Single().ShouldBe("after");
+        }
+
+        [TestMethod]
         public async Task filter_by_date_should_work()
         {
             var dbContext = new DbContext();
@@ -572,7 +699,6 @@ namespace MongoDB.Entities.Tests
             dbContext = new DbContext();
             dbContext.Query<TestEntity>().Where(x => x.DateTime < DateTime.UtcNow).ToList().ShouldNotBeEmpty();
             dbContext.Query<TestEntity>().Where(x => x.DateTimeOffset < DateTime.UtcNow).ToList().ShouldNotBeEmpty();
-            DB.StartProfiler();
             dbContext.Query<TestEntity>().Where(x => x.DateTime == DateTime.Today.ToUniversalTime()).ToList().ShouldNotBeEmpty();
             dbContext.Query<TestEntity>().Where(x => x.DateTimeOffset == new DateTimeOffset(DateTime.Today.ToUniversalTime())).ToList().ShouldNotBeEmpty();
             dbContext.Query<TestEntity>().Where(x => x.DateTime < DateTime.UtcNow.AddDays(-1)).ToList().ShouldBeEmpty();
@@ -835,19 +961,16 @@ namespace MongoDB.Entities.Tests
         }
 
         [TestMethod]
-        public async Task where_condition_should_be_optimized()
+        public void successive_filters_should_apply_before_count_and_paging()
         {
-            var dbContext = await GetDbContext();
-        }
+            using var read = new DbContext();
+            var query = read.Query<TestEntity>().AsNoTracking()
+                .Where(row => row.Value >= 2)
+                .Where(row => row.Name.StartsWith("a") || row.Value == 4);
 
-        private static async Task<DbContext> GetDbContext()
-        {
-            var dbContext = new DbContext(TestFixture.ServiceProvider);
-            await dbContext.DeleteTypedAsync<TestEntity>();
-            await dbContext.SaveChanges();
-            dbContext.Dispose();
-            dbContext = new DbContext();
-            return dbContext;
+            query.Count().ShouldBe(2);
+            query.OrderBy(row => row.Value).Skip(1).Take(1)
+                .Select(row => row.Name).ToList().ShouldBe(new[] { "b2" });
         }
 
         [TestMethod]
@@ -1506,6 +1629,26 @@ namespace MongoDB.Entities.Tests
                 .Query<TestEntity>()
                 .Count(x => x.Data != null && x.Data.Length == 0);
             emptyArrayResult.ShouldBe(1); // 只有empty数组
+        }
+
+        [TestMethod]
+        public async Task where_translates_supported_datetime_properties()
+        {
+            var timestamp = new DateTime(2023, 6, 15, 14, 30, 45, 123, DateTimeKind.Utc);
+            using (var write = new DbContext())
+            {
+                write.Query<TestEntity>().Single(row => row.Name == "a1").DateTime = timestamp;
+                await write.SaveChanges();
+            }
+
+            using var read = new DbContext();
+            var rows = read.Query<TestEntity>().AsNoTracking()
+                .Where(row => row.DateTime.Year == 2023 && row.DateTime.Month == 6 && row.DateTime.Day == 15)
+                .Where(row => row.DateTime.Hour == 14 && row.DateTime.Minute == 30 && row.DateTime.Second == 45)
+                .Where(row => row.DateTime.Millisecond == 123 && row.DateTime.DayOfWeek == DayOfWeek.Thursday)
+                .Where(row => row.DateTime.DayOfYear == 166 && row.DateTime.Date == timestamp.Date);
+
+            rows.Single().Name.ShouldBe("a1");
         }
 
         [TestMethod]

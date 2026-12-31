@@ -30,10 +30,28 @@ namespace Geex.Tests.SchemaTests
             descriptor.Field(x => x.BatchLoadEntitiesFiltered(default)).UseAutoBatchLoad(true);
             descriptor.Field(x => x.BatchLoadEntitiesPaged(default))
                 .UseAutoBatchLoad(true)
-                .UseOffsetPaging<ObjectType<BatchLoadTestEntity>>();
+                .UseOffsetPaging<ObjectType<BatchLoadTestEntity>>()
+                .UseFiltering<BatchLoadTestEntity>(fields =>
+                {
+                    fields.BindFieldsExplicitly();
+                    fields.Field(x => x.ThisId);
+                    fields.Field(x => x.IsFirst);
+                    fields.PostFilterField(x => x.ChildCount);
+                })
+                .UseSorting<BatchLoadTestEntity>(fields =>
+                {
+                    fields.BindFieldsExplicitly();
+                    fields.Field(x => x.IsFirst);
+                    fields.Field(x => x.ThisId);
+                });
             descriptor.Field(x => x.BatchLoadInterfaceEntitiesPaged(default))
                 .UseAutoBatchLoad(true)
-                .UseOffsetPaging<InterfaceType<IBatchLoadTestEntity>>();
+                .UseOffsetPaging<InterfaceType<IBatchLoadTestEntity>>()
+                .UseFiltering<IBatchLoadTestEntity>(fields =>
+                {
+                    fields.BindFieldsExplicitly();
+                    fields.PostFilterField(x => x.ChildCount);
+                });
 
             base.Configure(descriptor);
         }

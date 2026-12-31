@@ -95,7 +95,7 @@ for (const [label, file] of [["source", new URL("./attach-blob.ts", import.meta.
       assert.equal(await request.file.text(), "resized image");
       assert.equal(request.md5, createHash("md5").update("resized image").digest("hex"));
       assert.equal(request.storageType, "Db");
-      assert.equal(context.useMultipart, true);
+      assert.equal(context, undefined);
     });
 
     it("uses the same explicit MIME fallback for matching and uploading untyped content", async () => {
@@ -184,12 +184,20 @@ for (const [label, file] of [["source", new URL("./blob-storage.module.ts", impo
       query: options => { queries.push(options); return of({ data: page([]) }); },
       mutate: options => { mutations.push(options); return of({ data: { createBlobObject: candidate() } }); },
     }) }, { defaultStorageType: "Db" });
-    await storage.create({ request: {} }, { useMultipart: true });
+    await storage.create({ request: {} });
     assert.equal(mutations.length, 1);
     assert.equal(queries.length, 0);
     assert.equal(mutations[0].errorPolicy, "none");
+    assert.equal(mutations[0].context.useMultipart, true);
+    assert.equal(mutations[0].context.httpContext, undefined);
     await storage.list({ filter: {} });
     assert.equal(queries[0].fetchPolicy, "no-cache");
     assert.equal(queries[0].errorPolicy, "none");
+    await assert.rejects(storage.delete({ request: {} }), /not confirmed/);
+    assert.equal(mutations[1].errorPolicy, "none");
+    const httpContext = {};
+    await storage.create({ request: {} }, { forCreate: () => ({ httpContext }) });
+    assert.equal(mutations[2].context.httpContext, httpContext);
+    assert.equal(mutations[2].context.useMultipart, true);
   });
 }

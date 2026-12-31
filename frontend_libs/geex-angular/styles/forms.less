@@ -1,0 +1,103 @@
+@form-item-margin-bottom: 8px;
+@label-color: #3b4964;
+@label-required-color: #d3425a;
+@input-color: @heading-color;
+@input-placeholder-color: #8896ae;
+@input-disabled-bg: #f5f7fb;
+@input-disabled-color: #5a6c88;
+@input-hover-border-color: #8173e5;
+@outline-width: 3px;
+@outline-fade: 10%;
+@btn-border-radius-base: @geex-control-radius;
+@btn-border-radius-sm: @geex-control-radius;
+@btn-shadow: none;
+@btn-primary-shadow: 0 1px 2px rgba(55, 38, 162, .14);
+@btn-text-shadow: none;
+@btn-default-color: #3b4963;
+@btn-disable-color: #92a0b7;
+@btn-disable-bg: #f3f5f9;
+@btn-disable-border: #e0e5ee;
+@tag-border-radius: @geex-control-radius;
+@tag-default-bg: #f1f3f8;
+@tag-default-color: #53627a;
+
+.ant-btn-text:not(.ant-btn-dangerous, :disabled) { color: @geex-action; }
+.ant-btn-link:not(.ant-btn-dangerous, :disabled, :hover, :active) { color: @link-color; }
+.ant-btn:focus-visible, .alain-default__nav-item:focus-visible, .sidebar-nav__item-link:focus-visible {
+  outline: 2px solid @primary-color;
+  outline-offset: 1px;
+}
+
+.ant-tag {
+  &.ant-tag-default { border-color: transparent; }
+  &.ant-tag-processing, &.ant-tag-blue, &.ant-tag-geekblue, &.ant-tag-purple {
+    color: @link-color;
+    border-color: transparent;
+    background: @geex-tint;
+  }
+
+  &.ant-tag-success, &.ant-tag-green {
+    color: @geex-success;
+    border-color: transparent;
+    background: #e6f7f1;
+  }
+
+  &.ant-tag-processing:not(:has(.anticon))::before {
+    content: '';
+    display: inline-block;
+    width: 5px;
+    height: 5px;
+    vertical-align: 2px;
+    margin-inline-end: 5px;
+    border-radius: 50%;
+    background: currentColor;
+  }
+}
+
+.ant-form-inline .ant-form-item { margin-bottom: 10px; }
+.geex-form-modal .ant-form-item:last-of-type { margin-bottom: 0; }
+
+.ant-form-item-label > label {
+  display: inline-block;
+  max-width: 100%;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  align-content: center;
+  font-weight: 500;
+
+  &::after { color: #8490a6; }
+}
+
+.ant-input-group-wrapper { display: block; }
+.ant-form-item-control { min-width: 0; }
+.ant-input, .ant-input-affix-wrapper, .ant-input-number, .ant-picker,
+.ant-select:not(.ant-select-customize-input) .ant-select-selector {
+  border-radius: @geex-control-radius;
+}
+
+.ant-input[readonly]:not(.ant-input-borderless),
+.ant-input[disabled],
+.ant-select-disabled.ant-select:not(.ant-select-customize-input) .ant-select-selector {
+  background-color: @input-disabled-bg;
+  color: @input-disabled-color;
+  -webkit-text-fill-color: currentColor;
+  border-color: #e5eaf2;
+  opacity: 1;
+}
+
+textarea.ant-input[readonly] { cursor: copy; }
+.ant-select-arrow { color: @input-placeholder-color; }
+.ant-select-selection-overflow { padding: 3px 0; }
+.ant-select-selection-overflow-item { margin-inline-start: 3px; }
+.ant-select-tree { padding: 3px; }
+.yn__yes { color: @geex-success; }
+
+@media (max-width: 575px) {
+  .ant-form-item .ant-form-item-label { padding-bottom: 0; height: 28px; }
+}
+
+// The admin templates also use these utilities outside the standard layouts.
+.hidden { display: none; }
+.mg-sm-b { margin-bottom: 10px; }
+.ant-row:not(:where(edit-page-layout .ant-card-body *)) { padding-right: @control-padding-horizontal-sm; }

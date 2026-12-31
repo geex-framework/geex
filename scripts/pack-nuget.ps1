@@ -2,7 +2,8 @@
 param(
     [Parameter(Mandatory)][string]$Version,
     [string]$Suffix,
-    [string]$OutputDirectory = './nupkg'
+    [string]$OutputDirectory = './nupkg',
+    [string]$ArtifactsPath
 )
 
 $ErrorActionPreference = 'Stop'
@@ -45,6 +46,16 @@ $properties = @{
     PackageTags = $env:PACKAGE_TAGS
 }
 $packArgs = @('--configuration', 'Release', '--no-build', '--output', $OutputDirectory, "-p:PackageVersion=$Version")
+if ($ArtifactsPath) {
+    $ArtifactsPath = (Resolve-Path -LiteralPath $ArtifactsPath).Path
+    foreach ($project in $projects) {
+        $name = [IO.Path]::GetFileNameWithoutExtension($project)
+        if (!(Test-Path "$ArtifactsPath/bin/$name/release/$name.dll" -PathType Leaf)) {
+            throw "Missing Release build for $name in $ArtifactsPath."
+        }
+    }
+    $packArgs += '--artifacts-path', $ArtifactsPath
+}
 if ($Suffix) { $packArgs += '--version-suffix', $Suffix }
 foreach ($entry in $properties.GetEnumerator()) {
     if ($entry.Value) { $packArgs += "-p:$($entry.Key)=$($entry.Value)" }

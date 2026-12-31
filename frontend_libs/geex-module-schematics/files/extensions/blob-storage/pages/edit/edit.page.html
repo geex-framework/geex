@@ -1,19 +1,21 @@
-<page-header title="Upload file" />
-<nz-card>
-  <form nz-form [formGroup]="form">
+<edit-page-layout #editor [title]="labels.upload" [saveText]="labels.upload" [disabled]="!form.dirty"
+                  [form]="form" [saveAction]="save" (back)="close()" (saved)="onSaved()">
+  <form nz-form [formGroup]="form" (ngSubmit)="editor.submit()">
     <nz-form-item>
-      <nz-form-label nzRequired>File</nz-form-label>
-      <nz-form-control><input type="file" (change)="selectFile($event)" /></nz-form-control>
+      <nz-form-label nzRequired nzFor="uploadFile">{{ labels.fileName }}</nz-form-label>
+      <nz-form-control>
+        <input #filePicker type="file" hidden (change)="selectFile($event)" />
+        <button nz-button type="button" id="uploadFile" (click)="filePicker.click()">{{ labels.chooseFile }}</button>
+        <span class="ml-sm">{{ form.controls.file.value?.name }}</span>
+      </nz-form-control>
     </nz-form-item>
     <nz-form-item>
-      <nz-form-label nzRequired>Storage type</nz-form-label>
+      <nz-form-label nzRequired>{{ labels.storageType }}</nz-form-label>
       <nz-form-control>
         <nz-select [formControl]="form.controls.storageType">
           @for (storageType of storageTypes; track storageType) { <nz-option [nzValue]="storageType" [nzLabel]="storageType" /> }
         </nz-select>
       </nz-form-control>
     </nz-form-item>
-    <button nz-button type="button" (click)="router.navigate(['/blob-storage'])">Cancel</button>
-    <button nz-button nzType="primary" type="button" [disabled]="form.invalid" (click)="submit()">Upload</button>
   </form>
-</nz-card>
+</edit-page-layout>

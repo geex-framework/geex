@@ -5,13 +5,15 @@ using System.Threading.Tasks;
 
 namespace Geex.Extensions.Authentication
 {
-    public interface IAuthUser : IEntityBase, ITenantFilteredEntity
+    public interface IAuthUser : ITenantFilteredEntity, IRevisioned
     {
         string? PhoneNumber { get; set; }
-        string Username { get; set; }
+        string Username { get; }
         string? Nickname { get; set; }
         string? Email { get; set; }
         public bool IsEnable { get; set; }
+        [HotChocolate.GraphQLIgnore]
+        string? SessionStamp { get; }
         void ChangePassword(string originPassword, string newPassword);
         IAuthUser SetPassword(string? password);
         bool CheckPassword(string password);

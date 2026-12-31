@@ -1,46 +1,48 @@
-@if (params()) {
-<page-header [title]="I18N.Identity.role.editTitle">
-</page-header>
-@if (paramsForm) {
-  <nz-card>
-    @if (paramsForm) {
-      <form nz-form
-        [formGroup]="paramsForm"
-        autocomplete="off">
-        <nz-form-item>
-          <nz-form-label nzFor="roleName">{{ I18N.Identity.role.roleLabel }}</nz-form-label>
-          <nz-form-control>
-            <input nz-input
-              [formControl]="paramsForm.controls.roleName">
-            </nz-form-control>
-          </nz-form-item>
-        </form>
+@if (routeLoadFailed()) {
+  <geex-edit-load-error (retry)="retryRouteLoad()" (back)="close()" />
+} @else if (entityForm && !loading()) {
+  <edit-page-layout [title]="entity ? I18N.Identity.role.editTitle : I18N.Identity.role.createTitle"
+                    [recordName]="entity ? title() : null" [conflict]="editConflict" [form]="entityForm" [saveAction]="save"
+                    [disabled]="!!entity?.isStatic && !can(AppPermission.authorization_mutation_authorize)"
+                    (back)="close()" (saved)="onSaved()">
+    <form nz-form [formGroup]="entityForm" autocomplete="off">
+      <nz-form-item>
+        <nz-form-label nzFor="roleName">{{ I18N.Identity.role.roleLabel }}</nz-form-label>
+        <nz-form-control>
+          <input nz-input id="roleName" [readOnly]="!!entity?.isStatic || (!!entity && !can(AppPermission.identity_mutation_editRole))" [formControl]="entityForm.controls.name" />
+          @if (entity?.isStatic) {
+            <div class="text-secondary">{{ I18N.Identity.role.staticRoleTooltip }}</div>
+          }
+        </nz-form-control>
+      </nz-form-item>
+      <nz-form-item>
+        <nz-form-label nzFor="roleCode">{{ I18N.Identity.role.codeLabel }}</nz-form-label>
+        <nz-form-control>
+          <input nz-input id="roleCode" [readOnly]="!!entity" [placeholder]="entity ? '' : entityForm.controls.name.value"
+                 [formControl]="entityForm.controls.code" />
+        </nz-form-control>
+      </nz-form-item>
+    </form>
+    <nz-card [nzTitle]="I18N.Identity.role.permissionsTitle">
+      @if (loadFailed()) {
+        <span class="mr-sm">{{ I18N.Identity.permission.loadFailed }}</span>
+        <button type="button" nz-button (click)="loadPermissions(params())">{{ I18N.Geex.refresh }}</button>
+      } @else if (availablePermissions() || !can(AppPermission.authorization_mutation_authorize)) {
+        <app-permissions [formControl]="entityForm.controls.permissions" [availablePermissions]="availablePermissions()" />
+      } @else {
+        <nz-spin />
       }
-      <nz-card [nzTitle]="I18N.Identity.role.permissionsTitle">
-        <app-permissions [permissions]="originalAllowedPermissions"
-        (permissionsChange)="allowedPermissions = $event"></app-permissions>
-      </nz-card>
-  <div style="display: flex;
-             text-align: center;
-             gap: 10px;
-             justify-content: center;">
-        <button nz-button
-          type="button"
-          (click)="close()"><i nz-icon
-          nzType="rollback"
-        nzTheme="outline"></i>{{ I18N.Common.action.back }}</button>
-        <span nz-tooltip
-          [nzTooltipTitle]="entity?.isStatic ? I18N.Identity.role.staticRoleTooltip : ''">
-          <button nz-button
-            type="submit"
-            nzType="primary"
-            [disabled]="entity?.isStatic"
-            (click)="submit()">
-            <i nz-icon
-              nzType="save"
-            nzTheme="outline"></i>{{ I18N.Common.action.save }}</button>
-          </span>
-        </div>
-      </nz-card>
+    </nz-card>
+  </edit-page-layout>
+}
+
+<ng-template #permissionPreview>
+  @let labels = I18N.Identity.permission;
+  @if (preview(); as change) {
+    @if (change.changed) {
+      <nz-alert nzType="warning" nzShowIcon class="mb-md" [nzMessage]="labels.changed" />
     }
+    <div class="mb-md"><strong>{{ change.roleName }}</strong></div>
+    <app-role-grant-impact [impact]="change" />
   }
+</ng-template>

@@ -10,14 +10,17 @@ internal sealed class BackupLock : IAsyncDisposable
     internal const string Key = "geex:backups:executions";
     private const string CancellationChannel = "geex:backups:cancel:";
     private readonly IDatabase _database;
+    private readonly ILogger<BackupLock>? _logger;
     private readonly string _id = Guid.NewGuid().ToString("N");
     private readonly CancellationTokenSource _execution;
     private ChannelMessageQueue? _subscription;
+    private bool _mayOwnLock;
     private int _disposed;
 
-    private BackupLock(IDatabase database, CancellationToken token)
+    private BackupLock(IDatabase database, CancellationToken token, ILogger<BackupLock>? logger)
     {
         _database = database;
+        _logger = logger;
         _execution = CancellationTokenSource.CreateLinkedTokenSource(token);
     }
 
@@ -27,7 +30,7 @@ internal sealed class BackupLock : IAsyncDisposable
     {
         token.ThrowIfCancellationRequested();
         var database = services.GetRequiredService<IRedisDatabase>().Database;
-        var execution = new BackupLock(database, token);
+        var execution = new BackupLock(database, token, services.GetService<ILogger<BackupLock>>());
         try
         {
             execution._subscription = await database.Multiplexer.GetSubscriber()
@@ -38,6 +41,8 @@ internal sealed class BackupLock : IAsyncDisposable
                 catch (ObjectDisposedException) { }
             });
             execution.Token.ThrowIfCancellationRequested();
+            // A lost SET/GETSET reply can still leave this token in Redis.
+            execution._mayOwnLock = true;
             if (force)
             {
                 var previous = await database.StringGetSetAsync(Key, execution._id);
@@ -50,13 +55,14 @@ internal sealed class BackupLock : IAsyncDisposable
                     }
                     catch (Exception exception)
                     {
-                        services.GetService<ILogger<BackupLock>>()?.LogWarning(exception,
+                        execution._logger?.LogWarning(exception,
                             "Could not request cancellation of the previous backup. The forced backup will continue.");
                     }
                 }
             }
             else if (!await database.StringSetAsync(Key, execution._id, when: When.NotExists))
             {
+                execution._mayOwnLock = false;
                 await execution.DisposeAsync();
                 return null;
             }
@@ -73,14 +79,38 @@ internal sealed class BackupLock : IAsyncDisposable
     public async ValueTask DisposeAsync()
     {
         if (Interlocked.Exchange(ref _disposed, 1) != 0) return;
+        if (_mayOwnLock) await ReleaseAsync();
         try
         {
-            await _database.LockReleaseAsync(Key, _id);
+            if (_subscription != null) await _subscription.UnsubscribeAsync();
         }
-        finally
+        catch (Exception exception)
         {
-            try { if (_subscription != null) await _subscription.UnsubscribeAsync(); }
-            finally { _execution.Dispose(); }
+            _logger?.LogWarning(exception, "Could not unsubscribe from backup cancellation.");
+        }
+        finally { _execution.Dispose(); }
+    }
+
+    private async Task ReleaseAsync()
+    {
+        // Only the token-checked release is safe to replay after an ambiguous response.
+        for (var attempt = 1; attempt <= 2; attempt++)
+        {
+            try
+            {
+                await _database.LockReleaseAsync(Key, _id);
+                return;
+            }
+            catch (Exception exception) when (attempt == 1 && exception is TimeoutException or RedisConnectionException)
+            {
+                _logger?.LogWarning(exception, "Retrying backup lock release.");
+            }
+            catch (Exception exception)
+            {
+                _logger?.LogError(exception,
+                    "Could not confirm backup lock release. If ordinary backups remain blocked, check the active execution before forcing a new backup.");
+                return;
+            }
         }
     }
 }

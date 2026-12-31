@@ -3,12 +3,12 @@
   <div class="brand-header">
     <div class="logo-desktop">
       <img ngSrc="assets/logo.png"
-           [alt]="I18N.Auth.brand.alt"
+           [alt]="I18N.Authentication.brand.alt"
            class="brand-logo"
            width="64"
            height="64" />
-      <h1 class="brand-title">{{ I18N.Auth.brand.createAccountTitle }}</h1>
-      <div class="brand-subtitle">{{ I18N.Auth.brand.createAccountSubtitle }}</div>
+      <h1 class="brand-title">{{ I18N.Authentication.brand.createAccountTitle }}</h1>
+      <div class="brand-subtitle">{{ I18N.Authentication.brand.createAccountSubtitle }}</div>
     </div>
   </div>
 
@@ -16,54 +16,35 @@
   <div class="auth-card">
     <div class="card-content">
       <form nz-form
-            [formGroup]="form"
+            [formGroup]="form" [attr.inert]="submitting() ? '' : null"
             (ngSubmit)="submit()"
             class="auth-form"
             role="form">
         <!-- 表单标题 -->
-        <div class="form-title">{{ I18N.Auth.register.formTitle }}</div>
+        <div class="form-title">{{ I18N.Authentication.register.formTitle }}</div>
+        @if (tenant) { <app-tenant-selection /> }
 
-        <!-- 错误信息 -->
-        @if (error) {
-        <div class="error-message">
-          <i nz-icon
-             nzType="exclamation-circle"
-             nzTheme="outline"></i>
-          <span>{{ error }}</span>
-        </div>
-        }
-
-        <!-- 邮箱 -->
         <div class="form-group">
-          <label class="input-label">{{ I18N.Auth.fields.email }}</label>
+          <label class="input-label">{{ I18N.Authentication.fields.emailOptional }}</label>
           <nz-form-item>
-            <nz-form-control [nzErrorTip]="mailErrorTip">
-              <nz-input-group nzSuffixIcon="user"
+            <nz-form-control [nzErrorTip]="I18N.Authentication.register.validation.emailInvalid">
+              <nz-input-group nzSuffixIcon="mail"
                               nzSize="large"
                               class="tech-input">
                 <input nz-input
-                       formControlName="mail"
-                       [placeholder]="I18N.Auth.fields.emailPlaceholder"
+                       type="email" formControlName="email"
+                       [placeholder]="I18N.Authentication.fields.emailPlaceholder"
                        autocomplete="email" />
               </nz-input-group>
-              <ng-template #mailErrorTip
-                           let-i>
-                @if (i.errors?.required) {
-                {{ I18N.Auth.register.validation.emailRequired }}
-                }
-                @if (i.errors?.email) {
-                {{ I18N.Auth.register.validation.emailInvalid }}
-                }
-              </ng-template>
             </nz-form-control>
           </nz-form-item>
         </div>
 
         <!-- 密码 -->
         <div class="form-group">
-          <label class="input-label">{{ I18N.Auth.fields.password }}</label>
+          <label class="input-label">{{ I18N.Authentication.fields.password }}</label>
           <nz-form-item>
-            <nz-form-control [nzErrorTip]="I18N.Auth.register.validation.passwordRequired">
+            <nz-form-control [nzErrorTip]="I18N.Authentication.register.validation.passwordRequired">
               <nz-input-group nzSuffixIcon="lock"
                               nzSize="large"
                               class="tech-input"
@@ -77,7 +58,7 @@
                 <input nz-input
                        type="password"
                        formControlName="password"
-                       [placeholder]="I18N.Auth.fields.passwordPlaceholder"
+                       [placeholder]="I18N.Authentication.fields.passwordPlaceholder"
                        autocomplete="new-password" />
               </nz-input-group>
               <ng-template #pwdCdkTpl>
@@ -85,13 +66,13 @@
                   <div class="strength-header">
                     @switch (status) {
                     @case ('ok') {
-                    <div class="strength-label success">{{ I18N.Auth.register.passwordStrength.strong }}</div>
+                    <div class="strength-label success">{{ I18N.Authentication.register.passwordStrength.strong }}</div>
                     }
                     @case ('pass') {
-                    <div class="strength-label warning">{{ I18N.Auth.register.passwordStrength.medium }}</div>
+                    <div class="strength-label warning">{{ I18N.Authentication.register.passwordStrength.medium }}</div>
                     }
                     @default {
-                    <div class="strength-label error">{{ I18N.Auth.register.passwordStrength.weak }}</div>
+                    <div class="strength-label error">{{ I18N.Authentication.register.passwordStrength.weak }}</div>
                     }
                     }
                   </div>
@@ -102,8 +83,8 @@
                                  [nzShowInfo]="false"></nz-progress>
                   </div>
                   <div class="strength-tips">
-                    <p>{{ I18N.Auth.register.passwordTips.minLength }}</p>
-                    <p>{{ I18N.Auth.register.passwordTips.suggestion }}</p>
+                    <p>{{ I18N.Authentication.register.passwordTips.minLength }}</p>
+                    <p>{{ I18N.Authentication.register.passwordTips.suggestion }}</p>
                   </div>
                 </div>
               </ng-template>
@@ -113,7 +94,7 @@
 
         <!-- 确认密码 -->
         <div class="form-group">
-          <label class="input-label">{{ I18N.Auth.fields.confirmPassword }}</label>
+          <label class="input-label">{{ I18N.Authentication.fields.confirmPassword }}</label>
           <nz-form-item>
             <nz-form-control [nzErrorTip]="confirmErrorTip">
               <nz-input-group nzSuffixIcon="lock"
@@ -122,16 +103,16 @@
                 <input nz-input
                        type="password"
                        formControlName="confirm"
-                       [placeholder]="I18N.Auth.fields.confirmPasswordPlaceholder"
+                       [placeholder]="I18N.Authentication.fields.confirmPasswordPlaceholder"
                        autocomplete="new-password" />
               </nz-input-group>
               <ng-template #confirmErrorTip
                            let-i>
                 @if (i.errors?.required) {
-                {{ I18N.Auth.register.validation.confirmRequired }}
+                {{ I18N.Authentication.register.validation.confirmRequired }}
                 }
-                @if (i.errors?.equar) {
-                {{ I18N.Auth.register.validation.confirmMismatch }}
+                @if (i.errors?.mismatch) {
+                {{ I18N.Authentication.register.validation.confirmMismatch }}
                 }
               </ng-template>
             </nz-form-control>
@@ -140,33 +121,24 @@
 
         <!-- 手机号 -->
         <div class="form-group">
-          <label class="input-label">{{ I18N.Auth.fields.phoneNumber }}</label>
+          <label class="input-label">{{ I18N.Authentication.fields.phoneNumber }}</label>
           <nz-form-item>
             <nz-form-control [nzErrorTip]="mobileErrorTip">
-              <nz-input-group [nzAddOnBefore]="addOnBeforeTemplate"
+              <nz-input-group nzAddOnBefore="+86"
                               nzSize="large"
                               class="tech-input">
-                <ng-template #addOnBeforeTemplate>
-                  <nz-select formControlName="mobilePrefix"
-                             style="width: 100px">
-                    <nz-option [nzLabel]="'+86'"
-                               [nzValue]="'+86'"></nz-option>
-                    <nz-option [nzLabel]="'+87'"
-                               [nzValue]="'+87'"></nz-option>
-                  </nz-select>
-                </ng-template>
-                <input formControlName="mobile"
+                <input formControlName="phoneNumber"
                        nz-input
-                       [placeholder]="I18N.Auth.fields.phonePlaceholder"
+                       [placeholder]="I18N.Authentication.fields.phonePlaceholder"
                        autocomplete="tel" />
               </nz-input-group>
               <ng-template #mobileErrorTip
                            let-i>
                 @if (i.errors?.required) {
-                {{ I18N.Auth.register.validation.phoneRequired }}
+                {{ I18N.Authentication.register.validation.phoneRequired }}
                 }
                 @if (i.errors?.pattern) {
-                {{ I18N.Auth.register.validation.phoneInvalid }}
+                {{ I18N.Authentication.register.validation.phoneInvalid }}
                 }
               </ng-template>
             </nz-form-control>
@@ -175,18 +147,18 @@
 
         <!-- 验证码 -->
         <div class="form-group">
-          <label class="input-label">{{ I18N.Auth.fields.emailCaptcha }}</label>
+          <label class="input-label">{{ I18N.Authentication.fields.smsCaptcha }}</label>
           <nz-form-item>
-            <nz-form-control [nzErrorTip]="I18N.Auth.register.validation.captchaRequired">
+            <nz-form-control [nzErrorTip]="I18N.Authentication.register.validation.captchaRequired">
               <div class="captcha-row">
                 <div class="captcha-input">
-                  <nz-input-group nzSuffixIcon="mail"
+                  <nz-input-group nzSuffixIcon="message"
                                   nzSize="large"
                                   class="tech-input">
                     <input nz-input
                            formControlName="captcha"
-                           [placeholder]="I18N.Auth.fields.captchaPlaceholder"
-                           autocomplete="off" />
+                           [placeholder]="I18N.Authentication.fields.captchaPlaceholder"
+                           autocomplete="one-time-code" />
                   </nz-input-group>
                 </div>
                 <button type="button"
@@ -194,13 +166,13 @@
                         class="captcha-button"
                         nzType="default"
                         (click)="getCaptcha()"
-                        [disabled]="count > 0"
-                        [nzLoading]="http.loading">
+                        [disabled]="sms.remaining() > 0 || submitting()"
+                        [nzLoading]="sms.pending()">
                   <span class="button-content">
-                    @if (count > 0) {
-                    {{ count }}s
+                    @if (sms.remaining() > 0) {
+                    {{ I18N.Authentication.register.resendIn.replace("{seconds}", sms.remaining().toString()) }}
                     } @else {
-                    {{ I18N.Auth.register.getCaptcha }}
+                    {{ I18N.Authentication.register.getCaptcha }}
                     }
                   </span>
                 </button>
@@ -216,21 +188,21 @@
                   nzType="primary"
                   type="submit"
                   nzSize="large"
-                  [nzLoading]="http.loading">
+                  [disabled]="sms.pending() || submitting()" [nzLoading]="submitting()">
             <span class="button-content">
               <i nz-icon
                  nzType="user-add"
                  nzTheme="outline"></i>
-              <span>{{ I18N.Auth.register.submit }}</span>
+              <span>{{ I18N.Authentication.register.submit }}</span>
             </span>
           </button>
         </div>
 
         <!-- 登录链接 -->
         <div class="form-footer">
-          <span class="footer-text">{{ I18N.Auth.register.hasAccount }}</span>
-          <a routerLink="/authentication/login"
-             class="footer-link">{{ I18N.Auth.register.signIn }}</a>
+          <span class="footer-text">{{ I18N.Authentication.register.hasAccount }}</span>
+          <a routerLink="/authentication/login" queryParamsHandling="preserve"
+             class="footer-link">{{ I18N.Authentication.register.signIn }}</a>
         </div>
       </form>
     </div>
@@ -243,12 +215,12 @@
       <i nz-icon
          nzType="safety"
          nzTheme="outline"></i>
-      <span>{{ I18N.Auth.footer.termsPrefix }}</span>
+      <span>{{ I18N.Authentication.footer.termsPrefix }}</span>
       <a href="#"
-         class="docs-link">{{ I18N.Auth.footer.termsOfService }}</a>
-      <span>{{ I18N.Auth.footer.and }}</span>
+         class="docs-link">{{ I18N.Authentication.footer.termsOfService }}</a>
+      <span>{{ I18N.Authentication.footer.and }}</span>
       <a href="#"
-         class="docs-link">{{ I18N.Auth.footer.privacyPolicy }}</a>
+         class="docs-link">{{ I18N.Authentication.footer.privacyPolicy }}</a>
     </div>
     <div class="hint-line"></div>
   </div>

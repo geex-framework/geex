@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.Linq;
@@ -43,14 +43,13 @@ namespace MongoDB.Entities.Tests
 
             await DB.DeleteTypedAsync<TestEntity>();
             var baseDateTime = DateTime.UtcNow.AddDays(-365);
-            var random = new Random(42); // 固定种子确保可重复性
 
             var data = Enumerable.Range(1, count).Select(x => new TestEntity()
             {
                 Name = $"Entity_{x}",
                 Value = x,
                 Enum = (TestEntityEnum)(x % 3), // 平均分布三种枚举值
-                Data = Enumerable.Range(1, 5).Select(i => x * i).ToArray(),
+                Data = [x, 2 * x, 3 * x, 4 * x, 5 * x],
                 DateTimeOffset = baseDateTime.AddHours(x % 8760), // 分布在一年内
                 DateTime = baseDateTime.AddMinutes(x % 525600) // 分布在一年内
             });
@@ -61,7 +60,7 @@ namespace MongoDB.Entities.Tests
                 BypassDocumentValidation = true,
             });
             sw.Stop();
-            Debug.WriteLine($"Data insertion completed: {sw.ElapsedMilliseconds}ms for {count} records");
+            Console.WriteLine($"Data insertion completed: {sw.ElapsedMilliseconds}ms for {count} records");
             sw.ElapsedMilliseconds.ShouldBeLessThanOrEqualTo(4000);
 
             await Task.Delay(1000); // 等待索引建立

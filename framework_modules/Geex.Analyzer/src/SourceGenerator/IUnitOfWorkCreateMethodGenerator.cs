@@ -1,6 +1,4 @@
-﻿using System.Collections.Generic;
-using System.Collections.Immutable;
-using System.Linq;
+﻿using System.Linq;
 using System.Text;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp;
@@ -13,183 +11,73 @@ namespace Geex.Analyzer.SourceGenerator
     {
         public void Initialize(IncrementalGeneratorInitializationContext context)
         {
-            // Register the syntax provider to collect all class declarations
-            IncrementalValuesProvider<ClassDeclarationSyntax> classDeclarations = context.SyntaxProvider
-                .CreateSyntaxProvider(
-                    predicate: static (s, _) => s is ClassDeclarationSyntax,
-                    transform: static (ctx, _) => (ClassDeclarationSyntax)ctx.Node
-                );
-
-            // Combine the class declarations with the compilation
-            IncrementalValueProvider<(Compilation, ImmutableArray<ClassDeclarationSyntax>)> compilationAndClasses =
-                context.CompilationProvider.Combine(classDeclarations.Collect());
-
-            // Register the source output
-            context.RegisterSourceOutput(compilationAndClasses, 
-                static (spc, source) => Execute(source.Item1, source.Item2, spc));
+            var candidates = context.SyntaxProvider.CreateSyntaxProvider(
+                static (node, _) => node is ClassDeclarationSyntax { BaseList: not null },
+                static (ctx, token) => ctx.SemanticModel.GetDeclaredSymbol((ClassDeclarationSyntax)ctx.Node, token))
+                .Where(static type => type is { IsAbstract: false, IsGenericType: false,
+                    DeclaredAccessibility: Accessibility.Public, ContainingType: null });
+            context.RegisterSourceOutput(candidates.Collect().Combine(context.CompilationProvider), static (output, input) =>
+            {
+                var (types, compilation) = input;
+                var entityBase = compilation.GetTypeByMetadataName("Geex.Storage.Entity`1");
+                var work = compilation.GetTypeByMetadataName("Geex.IUnitOfWork");
+                if (entityBase == null || work == null) return;
+                foreach (var entity in types.Distinct<INamedTypeSymbol>(SymbolEqualityComparer.Default))
+                    if (IsEntity(entity, entityBase)) GenerateExtensionMethod(entity, work, output);
+            });
         }
 
-        private static void Execute(Compilation compilation, ImmutableArray<ClassDeclarationSyntax> classes, SourceProductionContext context)
+        private static bool IsEntity(INamedTypeSymbol symbol, INamedTypeSymbol entityBase)
         {
-            if (classes.IsDefaultOrEmpty)
-            {
-                return;
-            }
-
-            // Filter and process entity types
-            var entityTypes = new List<INamedTypeSymbol>();
-            var debugSource = new StringBuilder("");
-
-            foreach (var classDeclaration in classes)
-            {
-                var model = compilation.GetSemanticModel(classDeclaration.SyntaxTree);
-                var symbol = model.GetDeclaredSymbol(classDeclaration) as INamedTypeSymbol;
-
-                if (symbol == null)
-                    continue;
-                
-                // Check if the class inherits from Entity
-                if (IsEntity(symbol, debugSource))
-                {
-                    entityTypes.Add(symbol);
-                }
-            }
-
-            // Use distinct entities
-            entityTypes = entityTypes.Distinct(new SymbolComparer()).ToList();
-
-            // Generate extension methods for each entity type
-            foreach (var entityType in entityTypes)
-            {
-                var source = GenerateExtensionMethod(entityType);
-                if (!string.IsNullOrEmpty(source))
-                {
-                    context.AddSource($"{entityType.Name}_IUnitOfWorkExtensions.g.cs", source);
-                }
-            }
-        }
-
-        private static bool IsEntity(INamedTypeSymbol symbol, StringBuilder debugSource)
-        {
-            // Check if the class inherits from Entity
-            var baseType = symbol.BaseType;
-            debugSource.Append(symbol.Name + ":");
-            while (baseType != null)
-            {
-                debugSource.Append(baseType.Name + ":");
-                if (baseType.Name == "Entity")
-                    return true;
-                baseType = baseType.BaseType;
-            }
-            debugSource.AppendLine();
+            for (var type = symbol.BaseType; type != null; type = type.BaseType)
+                if (SymbolEqualityComparer.Default.Equals(type.OriginalDefinition, entityBase)) return true;
             return false;
         }
 
-        private static string GenerateExtensionMethod(INamedTypeSymbol entityType)
+        private static bool HasRequiredMembers(INamedTypeSymbol entity)
         {
-            var namespaceName = entityType.ContainingNamespace.ToDisplayString();
-            var entityName = entityType.Name;
-
-            // Get public instance constructors that have IUnitOfWork as the last parameter
-            var constructors = entityType.Constructors
-                .Where(x => x.Parameters.LastOrDefault()?.Type?.Name == "IUnitOfWork")
-                .Where(c => c.DeclaredAccessibility == Accessibility.Public && !c.IsStatic)
-                .ToList();
-
-            // If no matching constructors, return empty string
-            if (!constructors.Any())
-            {
-                return string.Empty;
-            }
-
-            var methods = new StringBuilder();
-
-            foreach (var constructor in constructors)
-            {
-                var parameters = constructor.Parameters.Slice(0, constructor.Parameters.Length - 1);
-
-                var parameterList = string.Join(", ", parameters.Select(p =>
-                {
-                    var type = p.Type.ToDisplayString();
-                    var name = p.Name;
-
-                    if (p.HasExplicitDefaultValue)
-                    {
-                        var defaultValue = p.ExplicitDefaultValue;
-
-                        string defaultValueCode;
-                        if (defaultValue == default)
-                        {
-                            defaultValueCode = "default";
-                        }
-                        else if (defaultValue is string)
-                        {
-                            defaultValueCode = $"\"{defaultValue}\"";
-                        }
-                        else if (defaultValue is char)
-                        {
-                            defaultValueCode = $"'{defaultValue}'";
-                        }
-                        else if (defaultValue is bool)
-                        {
-                            defaultValueCode = defaultValue.ToString().ToLower();
-                        }
-                        else if (p.Type.TypeKind == TypeKind.Enum)
-                        {
-                            defaultValueCode = $"{type}.{defaultValue}";
-                        }
-                        else
-                        {
-                            defaultValueCode = defaultValue.ToString();
-                        }
-
-                        return $"{type} {name} = {defaultValueCode}";
-                    }
-                    else
-                    {
-                        return $"{type} {name}";
-                    }
-                }));
-
-                var argumentList = string.Join(", ", parameters.Select(p =>
-                {
-                    var type = p.Type.ToDisplayString();
-                    return $"({type}){p.Name}";
-                }));
-
-                methods.AppendLine($@"
-    public static {entityName} Create(this IUnitOfWork _{(string.IsNullOrEmpty(parameterList) ? "" : ", " + parameterList)})
-    {{
-        return ActivatorUtilities.CreateInstance<{entityName}>(_.ServiceProvider{(string.IsNullOrEmpty(argumentList) ? "" : ", " + argumentList)}, _);
-    }}");
-            }
-
-            var source = $@"
-// <auto-generated />
-using System;
-using Microsoft.Extensions.DependencyInjection;
-using Geex;
-
-namespace {namespaceName} {{
-    public static class IUnitOfWorkExtensions_{entityName} {{
-        {methods}
-    }}
-}}
-";
-            return source;
+            for (var type = entity; type != null; type = type.BaseType)
+                if (type.GetMembers().Any(m => m is IPropertySymbol { IsRequired: true } or IFieldSymbol { IsRequired: true }))
+                    return true;
+            return false;
         }
 
-        private class SymbolComparer : EqualityComparer<INamedTypeSymbol>
+        private static readonly SymbolDisplayFormat ParameterFormat = SymbolDisplayFormat.FullyQualifiedFormat
+            .WithMemberOptions(SymbolDisplayMemberOptions.IncludeContainingType)
+            .WithParameterOptions(SymbolDisplayParameterOptions.IncludeType | SymbolDisplayParameterOptions.IncludeName |
+                                  SymbolDisplayParameterOptions.IncludeDefaultValue);
+
+        private static void GenerateExtensionMethod(INamedTypeSymbol entity, INamedTypeSymbol work, SourceProductionContext output)
         {
-            public override bool Equals(INamedTypeSymbol x, INamedTypeSymbol y)
+            var required = HasRequiredMembers(entity);
+            var name = entity.ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat);
+            var receiver = work.ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat);
+            var methods = new StringBuilder();
+            foreach (var constructor in entity.InstanceConstructors)
             {
-                return x.Name == y.Name;
+                if (constructor.DeclaredAccessibility != Accessibility.Public ||
+                    !SymbolEqualityComparer.Default.Equals(constructor.Parameters.LastOrDefault()?.Type, work)) continue;
+                // Create has no object initializer. The constructor must satisfy all required members itself.
+                if (required && !constructor.GetAttributes().Any(a =>
+                        a.AttributeClass?.ToDisplayString() == "System.Diagnostics.CodeAnalysis.SetsRequiredMembersAttribute"))
+                    continue;
+
+                var parameters = constructor.Parameters.Slice(0, constructor.Parameters.Length - 1);
+                var signature = string.Join(", ", parameters.Select(p => p.ToDisplayString(ParameterFormat)).Prepend($"this {receiver} _"));
+                var arguments = string.Join(", ", parameters.Select(p => "@" + p.Name).Append("_"));
+                methods.AppendLine($"    public static {name} Create({signature}) => new({arguments});");
             }
 
-            public override int GetHashCode(INamedTypeSymbol obj)
-            {
-                return obj.Name.GetHashCode();
-            }
+            if (methods.Length == 0) return;
+            var ns = entity.ContainingNamespace;
+            output.AddSource($"{entity.ToDisplayString()}_IUnitOfWorkExtensions.g.cs", $$"""
+                // <auto-generated />
+                {{(ns.IsGlobalNamespace ? "" : $"namespace {ns.ToDisplayString()};")}}
+                public static class IUnitOfWorkExtensions_{{entity.Name}}
+                {
+                {{methods}}
+                }
+                """);
         }
     }
 }

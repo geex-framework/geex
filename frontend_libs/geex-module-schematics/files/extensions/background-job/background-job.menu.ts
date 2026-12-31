@@ -6,5 +6,6 @@ export const menuContribution: Menu[] = [
     i18n: "BackgroundJob.title",
     icon: "anticon-schedule",
     link: "/background-job",
+    acl: "BackgroundJob_query_jobState",
   },
 ];

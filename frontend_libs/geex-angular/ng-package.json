@@ -6,9 +6,11 @@
   },
   "allowedNonPeerDependencies": [
     "tslib",
-    "graphql-tag"
+    "graphql-tag",
+    "xlsx"
   ],
   "assets": [
+    "styles/**/*.less",
     "src/esbuild/**/*",
     "src/rison/rison.js"
   ]

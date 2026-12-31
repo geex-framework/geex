@@ -1,10 +1,14 @@
+using Geex.Extensions.BackgroundJob;
 using MongoDB.Driver;
 
 namespace Geex.Extensions.Backups;
 
 public class BackupsModuleOptions : GeexModuleOptions
 {
-    public BackupsModuleOptions() => Enabled = false;
+    /// <summary>Opt in to automatic backups when Cron scheduling is enabled.</summary>
+    public bool AutomaticEnabled { get; set; }
+
+    internal bool IsAutomaticEnabled(BackgroundJobModuleOptions jobs) => Enabled && AutomaticEnabled && jobs.CronEnabled;
 
     public string WorkingDirectory { get; set; } = Path.Combine(GeexConstants.AppDataPath, "backup");
     public string MongodumpPath { get; set; } = "mongodump";

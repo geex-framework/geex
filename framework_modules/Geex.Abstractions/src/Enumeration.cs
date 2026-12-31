@@ -45,8 +45,7 @@ namespace Geex
         [ThreadStatic] private static HashSet<Type>? _initializingTypes;
         public static List<TEnum> DynamicValues => GetAllOptions().ToList();
 
-        private static ILogger<Enumeration>? _logger = null;
-        public static ILogger<Enumeration>? Logger => _logger ??= ServiceLocator.Global?.GetService<ILogger<Enumeration>>();
+        public static ILogger<Enumeration>? Logger => ServiceLocator.Global?.GetService<ILogger<Enumeration>>();
 
         public static ConcurrentDictionary<string, TEnum> ValueCacheDictionary { get; } = new ConcurrentDictionary<string, TEnum>();
         static readonly ConcurrentDictionary<string, TEnum> _fromName = new ConcurrentDictionary<string, TEnum>();

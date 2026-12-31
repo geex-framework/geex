@@ -4,37 +4,43 @@ import { TypedDocumentNode as DocumentNode } from '@graphql-typed-document-node/
 import gql from 'graphql-tag';
 export type orgsVariables = Types.Exact<{
   filter?: Types.InputMaybe<Types.IOrgFilterInput>;
+  skip?: Types.InputMaybe<Types.Scalars['Int']['input']>;
+  take?: Types.InputMaybe<Types.Scalars['Int']['input']>;
 }>;
 
 
-export type orgsResult = { __typename?: 'Query', orgs?: { __typename?: 'OrgsCollectionSegment', items?: Array<{ __typename?: 'Org', code: string, name: string, orgType: Types.OrgTypeEnum, parentOrgCode: string, id: string } | null> | null } | null };
+export type orgsResult = { __typename?: 'Query', orgs?: { __typename?: 'OrgsCollectionSegment', totalCount: number, items?: Array<{ __typename?: 'Org', revision: string, code: string, tenantCode?: string | null, name: string, orgType: Types.OrgTypeEnum, parentOrgCode: string, id: string } | null> | null } | null };
 
 export type createOrgVariables = Types.Exact<{
   request: Types.CreateOrgRequest;
 }>;
 
 
-export type createOrgResult = { __typename?: 'Mutation', createOrg: { __typename?: 'Org', code: string, name: string, orgType: Types.OrgTypeEnum, parentOrgCode: string, id: string } };
+export type createOrgResult = { __typename?: 'Mutation', createOrg: { __typename?: 'Org', revision: string, code: string, tenantCode?: string | null, name: string, orgType: Types.OrgTypeEnum, parentOrgCode: string, id: string } };
 
-export type deleteOrgVariables = Types.Exact<{
+export type orgDeletionScopeVariables = Types.Exact<{
   ids: Array<Types.Scalars['String']['input']> | Types.Scalars['String']['input'];
 }>;
 
 
-export type deleteOrgResult = { __typename?: 'Mutation', deleteOrg?: boolean | null };
+export type orgDeletionScopeResult = { __typename?: 'Query', orgDeletionScope: Array<string> };
 
-export type OrgBrief = { __typename?: 'Org', code: string, name: string, orgType: Types.OrgTypeEnum, parentOrgCode: string, id: string };
+export type deleteOrgVariables = Types.Exact<{
+  targets: Array<Types.RevisionTargetInput> | Types.RevisionTargetInput;
+  expectedIds: Array<Types.Scalars['String']['input']> | Types.Scalars['String']['input'];
+}>;
 
-export type OrgDetail = { __typename?: 'Org', code: string, name: string, orgType: Types.OrgTypeEnum, parentOrgCode: string, id: string, allSubOrgs: Array<{ __typename?: 'Org', name: string, code: string }>, directSubOrgs: Array<{ __typename?: 'Org', name: string, code: string }> };
 
-export type OrgRecursiveParent = { __typename?: 'Org', parentOrg: { __typename?: 'Org', code: string, name: string, orgType: Types.OrgTypeEnum, parentOrgCode: string, id: string, parentOrg: { __typename?: 'Org', code: string, name: string, orgType: Types.OrgTypeEnum, parentOrgCode: string, id: string, parentOrg: { __typename?: 'Org', code: string, name: string, orgType: Types.OrgTypeEnum, parentOrgCode: string, id: string, parentOrg: { __typename?: 'Org', code: string, name: string, orgType: Types.OrgTypeEnum, parentOrgCode: string, id: string, parentOrg: { __typename?: 'Org', code: string, name: string, orgType: Types.OrgTypeEnum, parentOrgCode: string, id: string, parentOrg: { __typename?: 'Org', code: string, name: string, orgType: Types.OrgTypeEnum, parentOrgCode: string, id: string, parentOrg: { __typename?: 'Org', code: string, name: string, orgType: Types.OrgTypeEnum, parentOrgCode: string, id: string, parentOrg: { __typename?: 'Org', code: string, name: string, orgType: Types.OrgTypeEnum, parentOrgCode: string, id: string, parentOrg: { __typename?: 'Org', code: string, name: string, orgType: Types.OrgTypeEnum, parentOrgCode: string, id: string, parentOrg: { __typename?: 'Org', code: string, name: string, orgType: Types.OrgTypeEnum, parentOrgCode: string, id: string } } } } } } } } } } };
+export type deleteOrgResult = { __typename?: 'Mutation', deleteOrg: boolean };
+
+export type OrgBrief = { __typename?: 'Org', revision: string, code: string, tenantCode?: string | null, name: string, orgType: Types.OrgTypeEnum, parentOrgCode: string, id: string };
 
 export type updateOrgVariables = Types.Exact<{
   request: Types.UpdateOrgRequest;
 }>;
 
 
-export type updateOrgResult = { __typename?: 'Mutation', updateOrg: { __typename?: 'Org', code: string, name: string, orgType: Types.OrgTypeEnum, parentOrgCode: string, id: string } };
+export type updateOrgResult = { __typename?: 'Mutation', updateOrg: { __typename?: 'Org', revision: string, code: string, tenantCode?: string | null, name: string, orgType: Types.OrgTypeEnum, parentOrgCode: string, id: string } };
 
 export type moveOrgVariables = Types.Exact<{
   request: Types.MoveOrgRequest;
@@ -48,7 +54,7 @@ export type importOrgVariables = Types.Exact<{
 }>;
 
 
-export type importOrgResult = { __typename?: 'Mutation', importOrg: Array<{ __typename?: 'Org', code: string, name: string, orgType: Types.OrgTypeEnum, parentOrgCode: string, id: string }> };
+export type importOrgResult = { __typename?: 'Mutation', importOrg: Array<{ __typename?: 'Org', revision: string, code: string, tenantCode?: string | null, name: string, orgType: Types.OrgTypeEnum, parentOrgCode: string, id: string }> };
 
 export type fixUserOrgVariables = Types.Exact<{ [key: string]: never; }>;
 
@@ -57,63 +63,19 @@ export type fixUserOrgResult = { __typename?: 'Mutation', fixUserOrg: boolean };
 
 export const OrgBrief = gql`
     fragment OrgBrief on Org {
+  revision
   code
+  tenantCode
   name
   orgType
   parentOrgCode
   id
 }
     ` as unknown as DocumentNode<OrgBrief, unknown>;
-export const OrgDetail = gql`
-    fragment OrgDetail on Org {
-  ...OrgBrief
-  allSubOrgs {
-    name
-    code
-  }
-  directSubOrgs {
-    name
-    code
-  }
-}
-    ${OrgBrief}` as unknown as DocumentNode<OrgDetail, unknown>;
-export const OrgRecursiveParent = gql`
-    fragment OrgRecursiveParent on Org {
-  parentOrg {
-    ...OrgBrief
-    parentOrg {
-      ...OrgBrief
-      parentOrg {
-        ...OrgBrief
-        parentOrg {
-          ...OrgBrief
-          parentOrg {
-            ...OrgBrief
-            parentOrg {
-              ...OrgBrief
-              parentOrg {
-                ...OrgBrief
-                parentOrg {
-                  ...OrgBrief
-                  parentOrg {
-                    ...OrgBrief
-                    parentOrg {
-                      ...OrgBrief
-                    }
-                  }
-                }
-              }
-            }
-          }
-        }
-      }
-    }
-  }
-}
-    ${OrgBrief}` as unknown as DocumentNode<OrgRecursiveParent, unknown>;
 export const orgs = gql`
-    query orgs($filter: IOrgFilterInput) {
-  orgs(skip: 0, take: 999, filter: $filter) {
+    query orgs($filter: IOrgFilterInput, $skip: Int = 0, $take: Int = 999) {
+  orgs(skip: $skip, take: $take, filter: $filter) {
+    totalCount
     items {
       ...OrgBrief
     }
@@ -127,9 +89,14 @@ export const createOrg = gql`
   }
 }
     ${OrgBrief}` as unknown as DocumentNode<createOrgResult, createOrgVariables>;
+export const orgDeletionScope = gql`
+    query orgDeletionScope($ids: [String!]!) {
+  orgDeletionScope(ids: $ids)
+}
+    ` as unknown as DocumentNode<orgDeletionScopeResult, orgDeletionScopeVariables>;
 export const deleteOrg = gql`
-    mutation deleteOrg($ids: [String!]!) {
-  deleteOrg(ids: $ids)
+    mutation deleteOrg($targets: [RevisionTargetInput!]!, $expectedIds: [String!]!) {
+  deleteOrg(targets: $targets, expectedIds: $expectedIds)
 }
     ` as unknown as DocumentNode<deleteOrgResult, deleteOrgVariables>;
 export const updateOrg = gql`

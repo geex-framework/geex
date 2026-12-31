@@ -9,6 +9,8 @@ using System.Threading;
 using System.Threading.Tasks;
 using MongoDB.Bson.Serialization;
 using MongoDB.Entities.Utilities;
+using MongoDB.Entities.Exceptions;
+using MongoDB.Entities.Interceptors;
 
 #pragma warning disable 618
 
@@ -17,52 +19,47 @@ namespace MongoDB.Entities
     public static partial class DB
     {
         private static readonly int deleteBatchSize = 100000;
-        private static MethodInfo DeleteCascadingAsyncMethod = typeof(DB).GetMethod(nameof(DeleteCascadingAsync), BindingFlags.Static | BindingFlags.NonPublic);
+        private static readonly MethodInfo DeleteCascadingAsyncMethod = typeof(DB).GetMethod(nameof(DeleteCascadingAsync), BindingFlags.Static | BindingFlags.NonPublic)!;
 
+        internal static Task<long> DeleteDocumentsAsync(Type rootType, IEnumerable<string> ids, DbContext dbContext,
+            CancellationToken cancellation, TrackedSaveContext revision = null)
+            => (Task<long>)DeleteCascadingAsyncMethod.MakeGenericMethodFast(rootType)
+                .Invoke(null, [ids, dbContext, cancellation, revision])!;
 
-        private static async Task<long> DeleteCascadingAsync<T>(IEnumerable<string> ids,
-            DbContext dbContext = null, CancellationToken cancellation = default) where T : IEntityBase
+        private static async Task<long> DeleteCascadingAsync<T>(IEnumerable<string> ids, DbContext dbContext,
+            CancellationToken cancellation, TrackedSaveContext revision = null) where T : IEntityBase
         {
-            // note: cancellation should not be enabled outside of transactions because multiple collections are involved
-            //       and premature cancellation could cause data inconsistencies.
-            //       i.e. don't pass the cancellation token to delete methods below that don't take a session.
-            //       also make consumers call ThrowIfCancellationNotSupported() before calling this method.
-
-            //var options = new ListCollectionNamesOptions
-            //{
-            //    Filter = "{$and:[{name:/~/},{name:/" + CollectionName<T>() + "/}]}"
-            //};
-
+            var collection = dbContext?.Collection<T>() ?? Collection<T>();
             var filter = Filter<T>().In(x => x.Id, ids);
-            var tasks = new List<Task>(2);
-            var delResTask =
-                    dbContext?.Session == null
-                    ? Collection<T>().DeleteManyAsync(filter, cancellationToken: cancellation)
-                    : Collection<T>().DeleteManyAsync(dbContext?.Session, filter, null, cancellation);
-
-            tasks.Add(delResTask);
+            if (revision != null)
+                filter &= RevisionSaveInterceptor.Match(revision.Type.RevisionElementName!, revision.ExpectedRevision);
+            var session = dbContext?.Session;
+            DeleteResult result;
+            try
+            {
+                result = session == null
+                    ? await collection.DeleteManyAsync(filter, cancellationToken: cancellation)
+                    : await collection.DeleteManyAsync(session, filter, null, cancellation);
+            }
+            catch (MongoException error) when (revision != null && error is MongoCommandException { Code: 112 }
+                or MongoWriteException { WriteError.Code: 112 })
+            {
+                throw new RevisionConflictException(revision.Type.EntityType, revision.Entity.Id, revision.ExpectedRevision, error);
+            }
+            if (revision != null && result.DeletedCount != 1)
+                throw new RevisionConflictException(revision.Type.EntityType, revision.Entity.Id, revision.ExpectedRevision);
 
             if (typeof(T).IsAssignableTo<FileEntity>())
             {
-                var fileEntityFilter = Filter<FileChunk>().In(x => x.FileId, ids);
-                tasks.Add(
-                    dbContext?.Session == null
-                    ? Collection<FileChunk>().DeleteManyAsync(fileEntityFilter, cancellationToken: cancellation)
-                    : Collection<FileChunk>().DeleteManyAsync(dbContext?.Session, fileEntityFilter, null, cancellation));
+                var chunks = dbContext?.Collection<FileChunk>() ?? Collection<FileChunk>();
+                var byFile = Filter<FileChunk>().In(x => x.FileId, ids);
+                if (session == null) await chunks.DeleteManyAsync(byFile, cancellationToken: cancellation);
+                else await chunks.DeleteManyAsync(session, byFile, null, cancellation);
             }
-            await Task.WhenAll(tasks);
-            //await Task.WhenAll(tasks).ConfigureAwait(false);
-            if (dbContext != default)
-            {
-                var rootType = Cache<T>.RootEntityType;
-                foreach (var id in ids)
-                {
-                    dbContext.DbDataCache[rootType].TryRemove(id, out _);
-                    dbContext.MemoryDataCache[rootType].TryRemove(id, out _);
-                }
-            }
-            var delRes = await delResTask;
-            return delRes.DeletedCount;
+
+            if (dbContext != null)
+                dbContext.Detach(typeof(T), ids);
+            return result.DeletedCount;
         }
 
         /// <summary>
@@ -77,8 +74,7 @@ namespace MongoDB.Entities
         {
             dbContext?.ThrowIfCancellationNotSupported(cancellation);
             var rootType = typeof(T).GetRootBsonClassMap().ClassType;
-            return await (DeleteCascadingAsyncMethod.MakeGenericMethodFast(rootType).Invoke(null, [new[] { id }, dbContext, cancellation]) as Task<long>);
-            //return DeleteCascadingAsync<T>();
+            return await DeleteDocumentsAsync(rootType, [id], dbContext, cancellation);
         }
 
         /// <summary>
@@ -96,8 +92,7 @@ namespace MongoDB.Entities
         {
             dbContext?.ThrowIfCancellationNotSupported(cancellation);
             var rootType = type.GetRootBsonClassMap().ClassType;
-            return await (DeleteCascadingAsyncMethod.MakeGenericMethodFast(rootType).Invoke(null, [new[] { id }, dbContext, cancellation]) as Task<long>);
-            //return DeleteCascadingAsync<T>();
+            return await DeleteDocumentsAsync(rootType, [id], dbContext, cancellation);
         }
 
         /// <summary>
@@ -129,7 +124,7 @@ namespace MongoDB.Entities
                     if (cursor.Current.Any())
                     {
                         var toDeletes = cursor.Current;
-                        deletedCount += await (DeleteCascadingAsyncMethod.MakeGenericMethodFast(typeof(T).GetRootBsonClassMap().ClassType).Invoke(null, [toDeletes, dbContext, cancellation]) as Task<long>);
+                        deletedCount += await DeleteDocumentsAsync(typeof(T).GetRootBsonClassMap().ClassType, toDeletes, dbContext, cancellation);
                     }
                 }
             }
@@ -156,7 +151,7 @@ namespace MongoDB.Entities
                     if (cursor.Current.Any())
                     {
                         var toDeletes = cursor.Current;
-                        deletedCount += await (DeleteCascadingAsyncMethod.MakeGenericMethodFast(typeof(T).GetRootBsonClassMap().ClassType).Invoke(null, [toDeletes, dbContext, cancellation]) as Task<long>);
+                        deletedCount += await DeleteDocumentsAsync(typeof(T).GetRootBsonClassMap().ClassType, toDeletes, dbContext, cancellation);
                     }
                 }
             }
@@ -184,7 +179,7 @@ namespace MongoDB.Entities
 
             foreach (var batch in ids.ToBatches(deleteBatchSize))
             {
-                deletedCount += (await (DeleteCascadingAsyncMethod.MakeGenericMethodFast(typeof(T).GetRootBsonClassMap().ClassType).Invoke(null, [batch, dbContext, cancellation]) as Task<long>).ConfigureAwait(false));
+                deletedCount += await DeleteDocumentsAsync(typeof(T).GetRootBsonClassMap().ClassType, batch, dbContext, cancellation);
             }
 
             return deletedCount;

@@ -1,0 +1,15 @@
+{
+  "name": "geex-browser-tests",
+  "private": true,
+  "type": "module",
+  "packageManager": "pnpm@10.14.0",
+  "scripts": {
+    "build": "node build.mjs",
+    "test": "node --test browser.test.mjs"
+  },
+  "devDependencies": {
+    "esbuild": "0.25.12",
+    "jszip": "3.10.1",
+    "playwright": "1.55.0"
+  }
+}

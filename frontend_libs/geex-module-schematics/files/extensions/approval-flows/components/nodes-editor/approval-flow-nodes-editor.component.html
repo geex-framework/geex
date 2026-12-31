@@ -75,7 +75,7 @@
             <nz-form-control>
               <nz-select
                 formControlName="auditUserId"
-                user-select
+                user-select [userScope]="{ enabledOnly: true, orgCode: orgCode }"
                 style="width: 100%"
                 [nzPlaceHolder]="I18N.Identity.widget.selectUser"
               ></nz-select>
@@ -85,12 +85,12 @@
       </div>
       @if (mode === "template") {
         <div nz-col [nzXs]="24" [nzMd]="12" [nzLg]="8">
-          <nz-form-item><nz-form-label>默认审批人</nz-form-label><nz-form-control>
-            <nz-select formControlName="auditUserId" user-select nzAllowClear style="width:100%" nzPlaceHolder="可在创建流程时确定审批人" />
+          <nz-form-item><nz-form-label>{{ I18N.ApprovalFlows.form.defaultAuditor }}</nz-form-label><nz-form-control>
+            <nz-select formControlName="auditUserId" user-select [userScope]="{ enabledOnly: true, orgCode: orgCode }" nzAllowClear style="width:100%" [nzPlaceHolder]="I18N.ApprovalFlows.form.auditorHint" />
           </nz-form-control></nz-form-item>
         </div>
         <div nz-col [nzSpan]="24">
-          <nz-form-item><nz-form-label>节点说明</nz-form-label><nz-form-control>
+          <nz-form-item><nz-form-label>{{ I18N.ApprovalFlows.form.nodeDescription }}</nz-form-label><nz-form-control>
             <textarea nz-input formControlName="description" rows="2"></textarea>
           </nz-form-control></nz-form-item>
         </div>
@@ -101,7 +101,7 @@
           <nz-form-control>
             <nz-select
               formControlName="carbonCopyUserIds"
-              user-select
+              user-select [userScope]="{ enabledOnly: true, orgCode: orgCode }"
               nzMode="multiple"
               style="width: 100%"
               [nzPlaceHolder]="I18N.Identity.widget.selectUser"
@@ -111,8 +111,8 @@
       </div>
     </div>
     @if (mode === "template") {
-      <nz-divider nzText="节点表单" />
-      <p>仅节点审批人可在节点通过前填写, 可提前填写未激活节点.</p>
+      <nz-divider [nzText]="I18N.ApprovalFlows.form.nodeTitle" />
+      <p>{{ I18N.ApprovalFlows.form.nodeHelp }}</p>
       <approval-field-editor [value]="node.get('formFields')!.value" (valueChange)="setFields(node, $event)" />
     }
   </nz-card>

@@ -23,7 +23,7 @@ describe("provideGeexBlobStorage", () => {
     const module = fs.readFileSync(path.join(__dirname, "blob-storage.module.ts"), "utf8");
     assert.match(module, /query blobObjects/);
     assert.match(module, /mutation createBlobObject/);
-    assert.match(module, /mutation deleteBlobObject/);
+    assert.match(module, /deleteBlobObject\(ids: \$ids\)/);
     assert.doesNotMatch(module, /includeDetail/);
   });
 

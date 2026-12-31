@@ -1,3 +1,4 @@
+import { GeexPageHeaderComponent } from "@geexcode/geex-angular";
 import { Component, inject } from "@angular/core";
 import { RouterLink } from "@angular/router";
 import { SharedModule } from "@/shared/shared.module";
@@ -5,9 +6,9 @@ import { GEEX_I18N } from "@geexcode/geex-angular";
 
 @Component({
   standalone: true,
-  imports: [SharedModule, RouterLink],
+  imports: [GeexPageHeaderComponent, SharedModule, RouterLink],
   template: `
-    <page-header [title]="I18N.Mocking.home.title" [autoBreadcrumb]="true" />
+    <geex-page-header [title]="I18N.Mocking.home.title" />
     <nz-card>
       <p class="mb-md">{{ I18N.Mocking.home.description }}</p>
       <div nz-row [nzGutter]="[16, 16]">
