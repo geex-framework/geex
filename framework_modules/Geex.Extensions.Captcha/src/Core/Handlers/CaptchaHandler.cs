@@ -9,6 +9,7 @@ using Geex.Gql.Types.Scalars;
 using Geex.Extensions.Messaging;
 using Geex.Extensions.Messaging.Requests;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Options;
 using Geex.MultiTenant;
 using MediatX;
 using StackExchange.Redis;
@@ -16,12 +17,13 @@ using StackExchange.Redis.Extensions.Core.Abstractions;
 
 namespace Geex.Extensions.Captcha.Core.Handlers;
 
-public class CaptchaHandler(IRedisDatabase cache, IUnitOfWork uow, ICurrentTenant? currentTenant = null) :
+public class CaptchaHandler(IRedisDatabase cache, IUnitOfWork uow, ICurrentTenant? currentTenant = null, IOptions<CaptchaModuleOptions>? options = null) :
     IRequestHandler<SendCaptchaRequest, Captcha>, IRequestHandler<SendBusinessCaptcha, Captcha>, ICaptchaVerifier
 {
     private static readonly TimeSpan CaptchaLifetime = TimeSpan.FromMinutes(5);
     private static readonly TimeSpan SmsCooldown = TimeSpan.FromSeconds(60);
     private readonly IDatabase _database = cache.Database;
+    private readonly CaptchaModuleOptions _options = options?.Value ?? new CaptchaModuleOptions();
     private string Tenant => currentTenant?.Code ?? string.Empty;
 
     public Task<bool> CanSendSmsAsync(CancellationToken cancellationToken) =>
@@ -72,7 +74,8 @@ public class CaptchaHandler(IRedisDatabase cache, IUnitOfWork uow, ICurrentTenan
         try
         {
             await StoreAsync(key, challenge);
-            if (!await uow.Request(new SendSmsRequest(phone!, [captcha.Code]), cancellationToken))
+            // pims 保留：BypassValidation 时不真实发送短信（开发/测试免短信费用），其余流程不变。
+            if (!_options.BypassValidation && !await uow.Request(new SendSmsRequest(phone!, [captcha.Code]), cancellationToken))
             {
                 throw new BusinessException(GeexExceptionType.ExternalError, message: "短信发送失败, 请重试.");
             }
@@ -106,6 +109,8 @@ public class CaptchaHandler(IRedisDatabase cache, IUnitOfWork uow, ICurrentTenan
     public Task<bool> TryConsumeAsync(CaptchaPurpose purpose, string subject, string key, string code, CancellationToken cancellationToken)
     {
         cancellationToken.ThrowIfCancellationRequested();
+        // pims 保留：BypassValidation 时验证直接通过（开发/测试）。
+        if (_options.BypassValidation) return Task.FromResult(true);
         // LockRelease 用一条原子操作比较完整凭据并删除. 输入不匹配时保留原有效期, 允许纠正.
         var provider = CaptchaRoute.AuthenticationProvider(purpose) ?? uow.BusinessProvider(purpose);
         return provider == null ? Task.FromResult(false)
