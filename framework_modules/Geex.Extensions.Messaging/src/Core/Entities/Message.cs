@@ -17,9 +17,17 @@ namespace Geex.Extensions.Messaging.Core.Entities;
 
 // pims 口径：消息不实现 ITenantFilteredEntity——避免全局租户过滤器把公共消息（TenantCode 空）提前过滤。
 // 可见性由 MessageHandler 的公共放行条件（null || "" || 本租户）与 MessageDistribution.ToUserId 按人隔离保证。
-public partial class Message : Entity<Message>, IMessage, ISaveIntercepted, IRevisioned
+public partial class Message : Entity<Message>, IMessage, ISaveIntercepted, IRevisioned, IAttachIntercepted
 {
     public string Revision { get; set => field = value ?? ""; } = "";
+
+    // Attach 时按当前上下文打租户标签（替代 V11 ITenantFilteredEntity 的挂接打标，但不启用全局过滤）：
+    // 直接 new Message()+Attach 的宿主内部消息与 CreateMessageRequest 路径口径一致（宿主/公共为空串）。
+    void IAttachIntercepted.InterceptOnAttached()
+    {
+        if (ModifiedOn != default) return;
+        TenantCode ??= DbContext.ServiceProvider.GetService<ICurrentTenant>()?.Code ?? string.Empty;
+    }
 
     private readonly Dictionary<string, MessageDistribution> _pendingDeliveries = [];
 

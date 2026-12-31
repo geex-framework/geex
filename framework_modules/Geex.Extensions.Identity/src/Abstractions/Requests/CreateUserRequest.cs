@@ -1,9 +1,11 @@
 ﻿using System.Collections.Generic;
 using Geex.Extensions.Authentication;
+using MediatX;
 
 namespace Geex.Extensions.Identity.Requests
 {
-    public sealed record CreateUserRequest
+    // pims 旧契约：恢复 IRequest<IUser>，由 UserHandler 的兼容处理器走 V11 Uow.Create 创建链。
+    public sealed record CreateUserRequest : IRequest<IUser>
     {
         public string Username { get; set; }
         public bool IsEnable { get; set; } = true;

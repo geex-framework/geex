@@ -86,18 +86,23 @@ public class ApprovalFlowMutation : MutationExtension<ApprovalFlowMutation>
         return true;
     }
 
-    public async Task<ApprovalFlowNode> ApproveApprovalFlowNode(string nodeId, string message = "", string? revision = null,
+    public async Task<ApprovalFlowNode> ApproveApprovalFlowNode(ApproveApprovalFlowNodeRequest? request = null,
+        string? nodeId = null, string? message = null, string? revision = null,
         Optional<List<ApprovalFormValue>?> values = default)
     {
-        var node = RequireNode(nodeId);
-        // pims 平铺签名在方法内组装 V11 请求：未传 values 时沿用已保存表单，与原两步行为一致。
-        var request = new ApproveApprovalFlowNodeRequest
+        // 双形态兼容：V11 传 request 对象；pims 传平铺 nodeId/message（未传 values 时沿用已保存表单）。
+        if (request is null)
         {
-            NodeId = nodeId,
-            Message = message ?? "",
-            Revision = revision ?? node.ApprovalFlow.Value.Revision ?? "",
-            Values = values,
-        };
+            var flatNode = RequireNode(nodeId!);
+            request = new ApproveApprovalFlowNodeRequest
+            {
+                NodeId = nodeId!,
+                Message = message ?? "",
+                Revision = revision ?? flatNode.ApprovalFlow.Value.Revision ?? "",
+                Values = values,
+            };
+        }
+        var node = RequireNode(request.NodeId);
         await node.Approve(request);
         return node;
     }

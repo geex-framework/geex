@@ -1,5 +1,7 @@
 ﻿using System.Collections;
 using System.Collections.Generic;
+using System.Linq.Expressions;
+using System.Reflection;
 using Geex;
 using MongoDB.Entities;
 
@@ -51,6 +53,72 @@ namespace System.Linq
             }
 
             return source.Cast<TResult>();
+        }
+
+        // pims 旧契约：数据库可计算部分先过滤，不可计算部分物化后内存后置过滤（自包含实现，不依赖 GQL provider）。
+        public static IQueryable<TEntityType> WhereWithPostFilter<TEntityType>(this IQueryable<TEntityType> source, Expression<Func<TEntityType, bool>> expression)
+        {
+            var postExpression = default(Expression<Func<TEntityType, bool>>);
+            Expression ProcessUncomputableExpressions(Expression exp, Expressions.ExpressionType mergeType)
+            {
+                switch (exp.NodeType)
+                {
+                    case Expressions.ExpressionType.AndAlso:
+                        {
+                            var binary = exp as BinaryExpression;
+                            var left = ProcessUncomputableExpressions(binary.Left, binary.NodeType);
+                            var right = ProcessUncomputableExpressions(binary.Right, binary.NodeType);
+                            postExpression = Expression.Lambda<Func<TEntityType, bool>>(postExpression == default ? exp : Expression.AndAlso(postExpression.Body, exp), expression.Parameters);
+                            exp = binary.Update(left, binary.Conversion, right);
+                            break;
+                        }
+                    case Expressions.ExpressionType.OrElse:
+                        {
+                            var binary = exp as BinaryExpression;
+                            var left = ProcessUncomputableExpressions(binary.Left, binary.NodeType);
+                            var right = ProcessUncomputableExpressions(binary.Right, binary.NodeType);
+                            postExpression = Expression.Lambda<Func<TEntityType, bool>>(postExpression == default ? exp : Expression.OrElse(postExpression.Body, exp), expression.Parameters);
+                            exp = binary.Update(left, binary.Conversion, right);
+                            break;
+                        }
+                    case Expressions.ExpressionType.Call:
+                        {
+                            var methodCallExp = exp as MethodCallExpression;
+                            if (methodCallExp.Object is not MemberExpression memberExp) return exp;
+                            while (memberExp.Expression is MemberExpression nestedMemberExp)
+                            {
+                                memberExp = nestedMemberExp;
+                            }
+
+                            if (memberExp.Member is not PropertyInfo propertyInfo) return exp;
+                            postExpression = Expression.Lambda<Func<TEntityType, bool>>(postExpression == default ? exp : Expression.AndAlso(postExpression.Body, exp), expression.Parameters);
+                            exp = Expression.Constant(true);
+                            return exp;
+                        }
+                    default:
+                        {
+                            if (exp is not BinaryExpression binary || binary.Left is not MemberExpression memberExp) return exp;
+                            while (memberExp.Expression is MemberExpression nestedMemberExp)
+                            {
+                                memberExp = nestedMemberExp;
+                            }
+
+                            if (memberExp.Member is not PropertyInfo propertyInfo) return exp;
+                            postExpression = Expression.Lambda<Func<TEntityType, bool>>(postExpression == default ? exp : Expression.AndAlso(postExpression.Body, exp), expression.Parameters);
+                            exp = Expression.Constant(true);
+                            return exp;
+                        }
+                }
+                return exp;
+            }
+            expression = expression.Update(ProcessUncomputableExpressions(expression.Body, expression.Body.NodeType), expression.Parameters);
+            if (postExpression != default)
+            {
+                var data = source.Where<TEntityType>(expression).ToList().AsQueryable();
+                data = data.Where<TEntityType>(postExpression);
+                return data;
+            }
+            return source.Where<TEntityType>(expression);
         }
 
         public static T? GetById<T>(this IQueryable<T> query, string id) where T : IEntityBase

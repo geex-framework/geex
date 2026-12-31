@@ -5,6 +5,7 @@ using Geex.Validation;
 using System.Threading;
 using System.Threading.Tasks;
 using Geex.MultiTenant;
+using Microsoft.Extensions.DependencyInjection;
 using Geex.Storage;
 using MongoDB.Bson.Serialization;
 using MongoDB.Driver;
@@ -13,8 +14,15 @@ namespace Geex.Extensions.Messaging.Core.Entities
 {
     // pims 口径：不实现 ITenantFilteredEntity（同 Message.cs 注释），按 ToUserId 精确收件人隔离；
     // TenantCode 仅作归属标签与唯一索引组成，公共投递为空串（V11 启动自检禁止 null）。
-    public class MessageDistribution : Entity<MessageDistribution>, ISaveIntercepted
+    public class MessageDistribution : Entity<MessageDistribution>, ISaveIntercepted, IAttachIntercepted
     {
+        // Attach 时兜底打标（正常路径由 Message.Distribute 显式继承正文租户标签，此处仅兜底直接创建场景）。
+        void IAttachIntercepted.InterceptOnAttached()
+        {
+            if (ModifiedOn != default) return;
+            TenantCode ??= DbContext.ServiceProvider.GetService<ICurrentTenant>()?.Code ?? string.Empty;
+        }
+
         public class MessageDistributionBsonConfig : BsonConfig<MessageDistribution>
         {
             protected override void Map(BsonClassMap<MessageDistribution> map, BsonIndexConfig<MessageDistribution> indexes)

@@ -120,11 +120,12 @@ public class ApprovalFlowsApiTests : TestsBase
         using var actor = user.Change(role switch { "creator" => GeexConstants.SuperAdminId, "empty" => "", _ => creator.Id });
         if (role == "template")
         {
-            Should.Throw<Volo.Abp.UserFriendlyException>(() => new ApprovalFlowTemplate(new CreateApprovalFlowTemplateRequest
+            // pims 超管跨租户人员豁免：超管可作为任意租户模板节点审批人，不再拒绝。
+            _ = new ApprovalFlowTemplate(new CreateApprovalFlowTemplateRequest
             {
                 Name = tenant, ApprovalFlowNodeTemplates =
                     [new ApprovalFlowNodeTemplateData { Name = "Review", AuditUserId = GeexConstants.SuperAdminId }]
-            }, work));
+            }, work);
             return;
         }
         var request = new CreateApprovalFlowRequest
@@ -138,7 +139,8 @@ public class ApprovalFlowsApiTests : TestsBase
         };
         if (role != "valid")
         {
-            Should.Throw<Volo.Abp.UserFriendlyException>(() => new ApprovalFlow(request, work));
+            // pims 超管跨租户人员豁免：cc/approver/creator 场景使用超管账号，按豁免允许创建（V11 为拒绝）。
+            _ = new ApprovalFlow(request, work);
             return;
         }
 

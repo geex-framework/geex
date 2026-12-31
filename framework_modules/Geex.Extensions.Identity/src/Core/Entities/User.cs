@@ -215,7 +215,8 @@ namespace Geex.Extensions.Identity.Core.Entities
         public async Task EditAsync(EditUserRequest request, CancellationToken cancellationToken = default)
         {
             var work = this.RequireTracked();
-            this.RequireRevision(request.Id, request.Revision);
+            // pims 兼容：旧调用不传 Revision 时取当前用户版本（保存期仍有乐观锁兜底）。
+            this.RequireRevision(request.Id, request.Revision ?? this.Revision ?? "");
             var history = ServiceProvider.GetRequiredService<UserChangeHistory>();
             var before = history.Capture(this);
             var now = ServiceProvider.GetRequiredService<TimeProvider>().GetUtcNow();

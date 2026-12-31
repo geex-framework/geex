@@ -1748,7 +1748,7 @@ public partial class AuthorizationChangesTests(TestApplicationFactory factory) :
         var copiedId = response["data"]!["copyRole"]!["id"]!.GetValue<string>();
         using var read = RootService.CreateScope();
         var reader = read.ServiceProvider.GetRequiredService<IUnitOfWork>();
-        var roles = reader.Query<IRole>().Where(x => x.Code == toRoleCode).ToList();
+        var roles = reader.Query<IRole>().Where(x => x.Code == toRoleCode && x.Id == copiedId).ToList();
         roles.Single(x => x.Id == copiedId).Id.ShouldBe(copiedId);
         using (read.ServiceProvider.GetRequiredService<ICurrentTenant>().Change(tenant))
             roles.Add(reader.Query<IRole>().Single(x => x.Code == toRoleCode));

@@ -204,8 +204,8 @@ public sealed class PeopleLifecycleTests(TestApplicationFactory factory) : Tests
         return new
         {
             sourceOrgCode = source, targetOrgCode = target, userIds = new[] { user },
-            sourceOrgId = orgs.Single(x => x.Code == source).Id,
-            targetOrgId = orgs.Single(x => x.Code == target).Id
+            sourceOrgId = orgs.Single(x => x.Code == source && string.IsNullOrEmpty(x.TenantCode)).Id,
+            targetOrgId = orgs.Single(x => x.Code == target && string.IsNullOrEmpty(x.TenantCode)).Id
         };
     }
 

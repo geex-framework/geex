@@ -266,7 +266,9 @@ namespace Geex.Tests.FeatureTests
         {
             using var seed = RootService.CreateScope();
             var work = seed.ServiceProvider.GetRequiredService<IUnitOfWork>();
-            if (!work.Query<Org>().Any(x => x.Code == Org.DefaultRootCode))
+            // pims 宿主放行全部：种子检查与 FixUserOrg 的 InTenant(null) 同口径，只看宿主（空租户）根组织，
+            // 避免其他测试在租户内创建的 root 组织被误判为宿主已存在而跳过种子。
+            if (!work.Query<Org>().Any(x => x.Code == Org.DefaultRootCode && string.IsNullOrEmpty(x.TenantCode)))
                 work.Attach(new Org(Org.DefaultRootCode, "Host headquarters"));
             var user = work.Create(new CreateUserRequest { Username = "repair_" + ObjectId.GenerateNewId(), Password = "Test-1234!" });
             await work.SaveChanges();

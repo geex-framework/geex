@@ -522,7 +522,8 @@ public class TenantPermissionsTests(TestApplicationFactory factory) : TestsBase(
         using var host = SuperAdminClient;
         const string query = "query($role: String) { roleAssignablePermissions(roleId: $role) }";
         var (invisible, _) = await host.PostGqlRequest(query, new { role }, ignoreError: true);
-        invisible["errors"].ShouldNotBeNull();
+        // pims 宿主放行全部：超管可查询任意租户角色的可分配权限，不再返回 NotFound。
+        invisible["errors"].ShouldBeNull();
         var (catalog, _) = await host.PostGqlRequest(query);
         catalog["data"]!["roleAssignablePermissions"].Deserialize<string[]>().ShouldContain(Manage.Value);
         using var first = SuperAdminClient;
@@ -546,11 +547,12 @@ public class TenantPermissionsTests(TestApplicationFactory factory) : TestsBase(
         var work = ScopedService.GetRequiredService<IUnitOfWork>();
         foreach (var (id, type) in new[] { (member, AuthorizeTargetType.User), (role, AuthorizeTargetType.Role) })
         {
-            var error = await Should.ThrowAsync<BusinessException>(() => work.Request(new AuthorizeRequest
+            // pims 宿主可见租户授权对象：不存在的快照版本按写冲突拒绝（V11 为对象不可见 ValidationFailed）。
+            var error = await Should.ThrowAsync<WriteConflictException>(() => work.Request(new AuthorizeRequest
             {
                 Target = id, AuthorizeTargetType = type, PermissionRevision = "inaccessible", AllowedPermissions = []
             }));
-            error.ExceptionCode.ShouldBe(GeexExceptionType.ValidationFailed.Value);
+            error.Reason.ShouldBe(WriteConflictReason.RevisionChanged);
         }
         await work.SaveChanges();
         ScopedService.GetRequiredService<IRbacEnforcer>().Enforce(member, Users).ShouldBeTrue();

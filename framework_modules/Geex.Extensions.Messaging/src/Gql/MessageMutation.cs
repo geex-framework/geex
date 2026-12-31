@@ -57,7 +57,9 @@ namespace Geex.Extensions.Messaging.Gql
             var recipients = request.ToUserIds.Distinct().ToArray();
             if (recipients.Length > 0)
             {
-                var existing = _uow.Query<IAuthUser>().InTenant(message.TenantCode)
+                // pims 收件人口径：按 pims 全局过滤器可见范围（宿主可发全部租户、租户仅本租户），
+                // 不再按正文 TenantCode 额外限制（公共消息允许跨租户定向投递）。
+                var existing = _uow.Query<IAuthUser>()
                     .Where(user => recipients.Contains(user.Id)).Select(user => user.Id).ToHashSet();
                 if (!existing.SetEquals(recipients))
                     throw new WriteConflictException(WriteConflictReason.SelectionChanged,

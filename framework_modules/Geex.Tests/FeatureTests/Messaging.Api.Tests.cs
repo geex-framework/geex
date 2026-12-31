@@ -846,9 +846,9 @@ public class MessagingApiTests : TestsBase
         }
         (await Visible()).ShouldBe([authored.Id]);
         var inbox = await work.Request(new GetUnreadMessagesRequest());
-        inbox.Messages.Any(x => x.Id == hostId).ShouldBeFalse();
-        await Assert.ThrowsAsync<WriteConflictException>(() => work.Request(
-            new MarkMessagesReadRequest { UserId = manager.Id, Receipts = [new(hostDelivery, "")] }));
+        // pims 公共消息放行：宿主公共消息按收件人可见，标读按投递人成功（V11 为不可见且标读冲突）。
+        inbox.Messages.Any(x => x.Id == hostId).ShouldBeTrue();
+        await work.Request(new MarkMessagesReadRequest { UserId = manager.Id, Receipts = [new(hostDelivery, "")] });
         await Assert.ThrowsAsync<WriteConflictException>(() => work.Request(
             new DeleteMessageDistributionsRequest { Revision = "", MessageId = hostId, UserIds = [manager.Id] }));
         await work.SaveChanges();
@@ -866,7 +866,7 @@ public class MessagingApiTests : TestsBase
         visible.ShouldNotContain(hostId);
         using var check = RootService.CreateScope();
         check.ServiceProvider.GetRequiredService<IUnitOfWork>().Query<MessageDistribution>()
-            .Single(x => x.MessageId == hostId).IsRead.ShouldBeFalse();
+            .Single(x => x.MessageId == hostId).IsRead.ShouldBeTrue();
     }
 
     [Fact]
