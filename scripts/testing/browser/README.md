@@ -43,6 +43,12 @@ pnpm --dir scripts/testing/browser exec playwright install chromium
 pnpm --dir frontend_libs -r --workspace-concurrency=2 run build
 ```
 
+单独验证[页签图标](tab-icons.test.mjs)时, 构建工作区的 `geex-angular` 后运行以下命令即可. Chromium 在最小页签结构中加载该库的管理端主题和实际图标, 对比悬停前后图形的四条边. 此用例无需启动服务.
+
+```powershell
+node --test scripts/testing/browser/tab-icons.test.mjs
+```
+
 新建本轮输出目录并构建宿主和页面. 两个构建都成功后再运行. 测试宿主从输出目录读取自身的 appsettings 文件. 运行前清除当前进程继承的业务宿主配置覆盖项.
 
 ```powershell

@@ -220,7 +220,23 @@ reuse-tab[geexTabs].reuse-tab__line {
       font-size: @suffix-size;
       color: @text-color;
     }
-    .geex-tab-suffix { pointer-events: none; }
+    .geex-tab-suffix {
+      pointer-events: none;
+
+      // Ant outlines share a 896-unit viewBox. Fit the painted paths to the close glyph, keeping the SVG slot intact.
+      .fit-close(@width, @height: @width) {
+        @close-extent: 691.4;
+        > path {
+          transform-box: fill-box;
+          transform-origin: center;
+          transform: scale((@close-extent / @width), (@close-extent / @height));
+        }
+      }
+      svg[data-icon="unordered-list"] { .fit-close(816, 680); }
+      svg[data-icon="plus"] { .fit-close(720); }
+      svg[data-icon="edit"] { .fit-close(800); }
+      svg[data-icon="file-text"] { .fit-close(704, 896); }
+    }
 
     .show-tab-close() {
       .reuse-tab__op { display: block; }
