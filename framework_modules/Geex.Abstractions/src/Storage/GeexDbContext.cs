@@ -66,6 +66,11 @@ namespace Geex.Storage
 
         private readonly List<(IEntityBase Entity, Func<CancellationToken, Task> Delete)> _deferredDeletes = new();
 
+        // pims 旧契约：单实体删除重载，统一走本类跟踪删除链（拦截器/存储清理与批量重载一致）。
+        public virtual async Task<long> DeleteAsync<T>(T entity, CancellationToken cancellation = default)
+            where T : IEntityBase
+            => await DeleteAsync<T>([entity], cancellation);
+
         public override async Task<long> DeleteAsync<T>(IEnumerable<T> entities, CancellationToken cancellation = default)
         {
             cancellation.ThrowIfCancellationRequested();
