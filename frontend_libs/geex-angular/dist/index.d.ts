@@ -163,6 +163,10 @@ interface GeexFieldChange {
     changed: boolean;
 }
 
+/** For operations that reconcile the original request themselves, including after a lost receipt. */
+declare const RECONCILED_CREATE: {
+    readonly geexReconciledCreate: true;
+};
 declare class MutationRequest {
     private readonly current;
     private httpContext?;
@@ -215,7 +219,7 @@ declare class GeexMutation {
     get conflicted(): boolean;
     /** A business object was missing. Only the caller can identify which object by rereading it. */
     get notFound(): boolean;
-    run<TData, TVariables extends OperationVariables>(mutation: TypedDocumentNode<TData, TVariables>, variables: NoInfer<TVariables>, confirmed: (data: NonNullable<Apollo.MutateResult<TData>["data"]>) => boolean): Promise<NonNullable<Apollo.MutateResult<TData>["data"]> | undefined>;
+    run<TData, TVariables extends OperationVariables>(mutation: TypedDocumentNode<TData, TVariables>, variables: NoInfer<TVariables>, confirmed: (data: NonNullable<Apollo.MutateResult<TData>["data"]>) => boolean, context?: typeof RECONCILED_CREATE): Promise<NonNullable<Apollo.MutateResult<TData>["data"]> | undefined>;
     run<T>(...args: Callback<T>): Promise<NonNullable<T> | undefined>;
     private reviewPending;
     private attempt;
@@ -275,13 +279,18 @@ declare class GeexDataChanges {
     static ɵprov: _angular_core.ɵɵInjectableDeclaration<GeexDataChanges>;
 }
 
-interface EditRecovery<T> {
+type Review<T> = (value: NonNullable<T>) => Promise<"keep" | "refresh" | "overwrite">;
+type EditRecovery<T> = {
     current(): boolean;
-    confirm(): Promise<boolean>;
-    review?(value: NonNullable<T>): Promise<"keep" | "refresh" | "overwrite">;
     read(): Promise<T | null | undefined>;
     apply(value: NonNullable<T>, overwrite: boolean): void | Promise<void>;
-}
+} & ({
+    review: Review<T>;
+    confirm?: never;
+} | {
+    confirm(): Promise<boolean>;
+    review?: Review<T>;
+});
 /** The failed baseline belongs to one editor instance, not to every mutation on the page. */
 declare class GeexEditConflict {
     private readonly rejected;
@@ -1167,6 +1176,7 @@ declare abstract class RoutedListComponent<TParams extends ListPageParams<TDto>,
     protected rejectPage(rows: object): Promise<false>;
     /** Optional optimization for queries that can intersect the applied filters with a bounded set of IDs. */
     protected loadSelectedPage?(params: TParams, ids: string[]): Promise<GeexListPage<TDto>>;
+    private selectedPageLoader;
     resolve(route: RouteParams): Promise<TParams>;
     protected sortDirection(key: string): SortDirection | undefined;
     /** Keep the unique tie-breaker in the offset query, separate from the user's sort in the URL. */
@@ -1242,8 +1252,9 @@ declare abstract class RoutedEditComponent<TParams extends GeexHint<{
     };
     protected changeBusy(): boolean;
     protected checkDataChange(current?: () => boolean): Promise<void>;
-    /** The mutation detail is materialized before commit. Only a later, non-empty edit needs a read. */
+    /** The mutation detail is materialized before commit. A notification or the next edit can verify it. */
     protected rememberSaved(detail: Revisioned<TEntity>): void;
+    protected acceptCommitted(latest: Revisioned<TEntity> | null | undefined): boolean;
     /** An edit can fail because a related record is missing while the original target is still current. */
     protected reviewEditFailure(form: GeexTypedFormGroup<TEditSchema>): Promise<false>;
     protected rejectEdit(detail: Revisioned<TEntity>, read: (id: string) => Promise<Revisioned<TEntity> | null | undefined>, apply: (value: Revisioned<TEntity>) => void, initial?: Revisioned<TEntity> | null): Promise<false>;
@@ -1999,6 +2010,6 @@ declare function bindGeexGlobal(): void;
 
 declare const exports$1: Record<string, any>;
 
-export { BusinessComponentBase, DebuggerBlockerService, DetailPageLayoutComponent, EditLoadErrorComponent, EditPageLayoutComponent, ExtensionModule, GEEX_AFTER_LOGIN_NAVIGATE, GEEX_API_BASE_URL, GEEX_APOLLO_CACHE, GEEX_APOLLO_TYPE_POLICY_CONTRIBUTIONS, GEEX_APP_MENU_SETTING, GEEX_APP_NAME_SETTING, GEEX_APP_PERMISSION, GEEX_BLOCK_DEBUGGER, GEEX_CANCEL_AUTHENTICATION_DOCUMENT, GEEX_DEFAULT_HTTP_STATUS_MESSAGES, GEEX_DEFAULT_MENUS, GEEX_EXCEPTION_403_PROFILE_LABEL, GEEX_EXCEPTION_403_PROFILE_PATH, GEEX_EXCEPTION_500_PATH, GEEX_EXCEPTION_LOGIN_PATH, GEEX_HTTP_STATUS_MESSAGES, GEEX_I18N, GEEX_I18N_PACKS, GEEX_I18N_SERVICE, GEEX_LOCALIZATION_DATA_SETTING, GEEX_LOCALIZATION_LANGUAGE_SETTING, GEEX_LOGIN_PATH, GEEX_MENU_CONTRIBUTIONS, GEEX_MOBILE_PATH_SUFFIX, GEEX_MODULE_CONTRIBUTIONS, GEEX_PROFILE_LABEL, GEEX_PROFILE_PATH, GEEX_SESSION_TERMINATED_COPY, GEEX_STARTUP_OPTIONS, GEEX_SUPER_ADMIN_USER_ID, GEEX_TAB_DEFAULTS, Geex, GeexAuthLogin, GeexAuthLogout, GeexDataChanges, GeexEditConflict, GeexExceptionPageComponent, GeexFieldTextDirective, GeexFilterBarComponent, GeexHttpInterceptor, GeexI18nService, GeexListSelection, GeexModuleActivation, GeexMutation, GeexOAuthStorage, GeexPageHeaderComponent, GeexReuseTabService, GeexReuseTabStrategy, GeexRouter, GeexStartupService, GeexSubscriptionConnection, GeexTabMenuDirective, GeexTabPolicy, GeexTabService, GeexTabsDirective, GeexTranslateLoader, I18N, ListPageLayoutComponent, ListPageParams, ModalComponentBase, RoutedComponent, RoutedEditComponent, RoutedListComponent, SILENT_REQUEST, SilentApollo, TreeTableComponentBase, applyEnvironmentOverrides, assert, assertIsArray, assertIsDefined, assertIsNotArray, bindGeexGlobal, canLeaveGeexEdit, canLeaveGeexForms, cancelAuthenticationMutation, changedFields, computedAsync, configGeex, confirmDiscard, createGeexGraphqlErrorLink, createGeexHttpApolloOptions, createGeexInMemoryCache, createGeexSilentContextLink, createGeexUploadHttpLink, createGeexUriLink, createGeexWsApolloOptions, createUiModule, deepProxy, deepSignal, extract, geex, geexApolloDefaultOptions, geexDefaultTypePolicies, geexExceptionRoutes, geexTabKey, geexTabPath, guardedSignal, injectGeexCanLeave, injectGeexListRefresh, isGeexConflict, isGeexSilentOperation, isRecord, isRouteActive, loadEnvironmentOverrides, loadXlsx, mergeGeexI18nPacks, moduleEnabledGuard, passwordDigest, provideGeexApollo, provideGeexApolloTypePolicies, provideGeexCommon, provideGeexDelonBase, provideGeexExtensions, provideGeexHttp, provideGeexI18n, provideGeexMenus, provideGeexModuleContribution, provideGeexStartup, registerModalForm, requireListPage, exports$1 as rison };
+export { BusinessComponentBase, DebuggerBlockerService, DetailPageLayoutComponent, EditLoadErrorComponent, EditPageLayoutComponent, ExtensionModule, GEEX_AFTER_LOGIN_NAVIGATE, GEEX_API_BASE_URL, GEEX_APOLLO_CACHE, GEEX_APOLLO_TYPE_POLICY_CONTRIBUTIONS, GEEX_APP_MENU_SETTING, GEEX_APP_NAME_SETTING, GEEX_APP_PERMISSION, GEEX_BLOCK_DEBUGGER, GEEX_CANCEL_AUTHENTICATION_DOCUMENT, GEEX_DEFAULT_HTTP_STATUS_MESSAGES, GEEX_DEFAULT_MENUS, GEEX_EXCEPTION_403_PROFILE_LABEL, GEEX_EXCEPTION_403_PROFILE_PATH, GEEX_EXCEPTION_500_PATH, GEEX_EXCEPTION_LOGIN_PATH, GEEX_HTTP_STATUS_MESSAGES, GEEX_I18N, GEEX_I18N_PACKS, GEEX_I18N_SERVICE, GEEX_LOCALIZATION_DATA_SETTING, GEEX_LOCALIZATION_LANGUAGE_SETTING, GEEX_LOGIN_PATH, GEEX_MENU_CONTRIBUTIONS, GEEX_MOBILE_PATH_SUFFIX, GEEX_MODULE_CONTRIBUTIONS, GEEX_PROFILE_LABEL, GEEX_PROFILE_PATH, GEEX_SESSION_TERMINATED_COPY, GEEX_STARTUP_OPTIONS, GEEX_SUPER_ADMIN_USER_ID, GEEX_TAB_DEFAULTS, Geex, GeexAuthLogin, GeexAuthLogout, GeexDataChanges, GeexEditConflict, GeexExceptionPageComponent, GeexFieldTextDirective, GeexFilterBarComponent, GeexHttpInterceptor, GeexI18nService, GeexListSelection, GeexModuleActivation, GeexMutation, GeexOAuthStorage, GeexPageHeaderComponent, GeexReuseTabService, GeexReuseTabStrategy, GeexRouter, GeexStartupService, GeexSubscriptionConnection, GeexTabMenuDirective, GeexTabPolicy, GeexTabService, GeexTabsDirective, GeexTranslateLoader, I18N, ListPageLayoutComponent, ListPageParams, ModalComponentBase, RECONCILED_CREATE, RoutedComponent, RoutedEditComponent, RoutedListComponent, SILENT_REQUEST, SilentApollo, TreeTableComponentBase, applyEnvironmentOverrides, assert, assertIsArray, assertIsDefined, assertIsNotArray, bindGeexGlobal, canLeaveGeexEdit, canLeaveGeexForms, cancelAuthenticationMutation, changedFields, computedAsync, configGeex, confirmDiscard, createGeexGraphqlErrorLink, createGeexHttpApolloOptions, createGeexInMemoryCache, createGeexSilentContextLink, createGeexUploadHttpLink, createGeexUriLink, createGeexWsApolloOptions, createUiModule, deepProxy, deepSignal, extract, geex, geexApolloDefaultOptions, geexDefaultTypePolicies, geexExceptionRoutes, geexTabKey, geexTabPath, guardedSignal, injectGeexCanLeave, injectGeexListRefresh, isGeexConflict, isGeexSilentOperation, isRecord, isRouteActive, loadEnvironmentOverrides, loadXlsx, mergeGeexI18nPacks, moduleEnabledGuard, passwordDigest, provideGeexApollo, provideGeexApolloTypePolicies, provideGeexCommon, provideGeexDelonBase, provideGeexExtensions, provideGeexHttp, provideGeexI18n, provideGeexMenus, provideGeexModuleContribution, provideGeexStartup, registerModalForm, requireListPage, exports$1 as rison };
 export type { DeepSignal, GeexApolloCacheOptions, GeexApolloLinkOptions, GeexApolloTypePolicyContribution, GeexAppPermission, GeexCloseTabOptions, GeexConflict, GeexDelonProvideOptions, GeexEnvironmentOverridesOptions, GeexExtensions, GeexFieldChange, GeexFieldText, GeexGraphqlErrorHandler, GeexHint, GeexHttpProvideOptions, GeexI18n, GeexI18nProvideOptions, GeexListPage, GeexMenuContribution, GeexMenuContributionContext, GeexMenuItem, GeexModule, GeexModuleContribution, GeexModuleContributionContext, GeexModuleMap, GeexModules, GeexMutationContext, GeexOverrides, GeexReuseTabOptions, GeexSessionTerminatedCopy, GeexStartupI18nAdapter, GeexStartupOptions, GeexTabCached, GeexTabDefaults, GeexTabOptions, GeexTabReuse, GeexTypePolicies, GeexTypedFormGroup, IdentityClaims, LangObject, PropertyAccessType, ProvideGeexApolloOptions, RouteParams, RouteParamsMappings, SubscriptionConnectionState, TenantIssue, UiModule, WritableDeepSignal };
 //# sourceMappingURL=index.d.ts.map

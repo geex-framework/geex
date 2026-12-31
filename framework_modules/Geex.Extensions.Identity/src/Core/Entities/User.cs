@@ -414,8 +414,7 @@ namespace Geex.Extensions.Identity.Core.Entities
         {
             // A sign-in that began before revocation can commit after the session scan.
             SessionStamp = Guid.NewGuid().ToString("N");
-            if (DbContext.SupportTransaction && !DbContext.Session.IsInTransaction)
-                DbContext.Session.StartTransaction();
+            DbContext.TryEnsureTransaction();
             var sessions = DbContext.Query<UserSession>().Where(x => x.UserId == Id).ToList();
             foreach (var session in sessions)
             {

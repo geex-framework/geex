@@ -64,12 +64,8 @@ public class CoreModule : GeexEntryModule<CoreModule> { }
   </ItemGroup>
 </Project>
 "@ | Set-Content $dispatchProject
-# Exercise the candidate generator without changing the CLI's release pin in generated source.
 @'
 <Project>
-  <ItemGroup>
-    <PackageReference Update="Geex.Analyzer" Version="[$(CandidateVersion)]" />
-  </ItemGroup>
   <Target Name="RecordCompilerInputs" Condition="'$(MSBuildProjectName)' == 'Shop.Dispatch.Core'" AfterTargets="CoreCompile">
     <WriteLinesToFile File="$(ArtifactsPath)/analyzers.txt" Lines="@(Analyzer->'%(FullPath)')" Overwrite="true" />
   </Target>
@@ -92,7 +88,7 @@ $extra = @{name='Dock'; label='装卸口'; type='string'; create='optional'; edi
 function Invoke-DispatchHost([string] $Stage, $Services) {
     $build = "$dispatchOutput/$Stage"
     Invoke-PracticeStep $dispatchOutput "build-$Stage" dotnet @('build',$dispatchProject,'-c','Release','--artifacts-path',$build,
-        "-p:SettingsPath=$settings","-p:CandidateVersion=$version","-p:RestoreAdditionalProjectSources=$feed",'-v:q')
+        "-p:SettingsPath=$settings","-p:RestoreAdditionalProjectSources=$feed",'-v:q')
     # The host restore includes both Mocking and the generated project. Only the latter uses the generator.
     $checkBuild = if ($Stage -eq 'catalog') { @{ PackagesOnly = $true } } else { @{ ExpectedAnalyzer = $server.analyzer } }
     $receipt = & "$PSScriptRoot/check-consumer-build.ps1" -Build $build -Project Shop.Core -Feed $feed -Version $version @checkBuild

@@ -89,7 +89,20 @@ it("adds a create attempt for direct multipart and message SDK calls without a d
   assert.notEqual(upload.headers.get(attemptHeader), message.headers.get(attemptHeader));
 });
 
-it("keeps numbered requests, existing targets and reads outside the create attempt protocol", async t => {
+it("protects ordinary creates even when business fields look like reconciliation data", async t => {
+  const { client, requests } = httpProbe(t);
+  for (const input of [{ requestNo: "PO-123" }, { refundRequestNo: "R" },
+    { associatedEntityId: "order", associatedEntityRevision: "" }]) {
+    await client.mutate({
+      mutation: gql`mutation Save($input: Input!) { saved: createProduct(request: $input) { id } }`,
+      variables: { input },
+    });
+  }
+  assert.equal(requests.length, 3);
+  for (const request of requests) assert.match(request.headers.get(attemptHeader), /^[0-9a-f]{32}$/);
+});
+
+it("keeps explicitly reconciled requests, existing targets and reads outside the create attempt protocol", async t => {
   const { client, requests } = httpProbe(t);
   for (const [field, input] of [
     ["createApprovalFlow", { requestNo: "flow-1" }],
@@ -100,6 +113,7 @@ it("keeps numbered requests, existing targets and reads outside the create attem
     await client.mutate({
       mutation: gql`mutation createItem($input: Input!) { saved: ${field}(request: $input) { id } }`,
       variables: { input },
+      context: field === "editTodoItem" ? undefined : api.RECONCILED_CREATE,
     });
   }
   await client.mutate({ mutation: gql`mutation Pay { saved: createExampleEntityPayment(id: "order") { id } }` });

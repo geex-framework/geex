@@ -142,7 +142,6 @@ public partial class Backup : Entity<Backup>
         var token = timeout.Token;
         var root = _services!.GetService<IHostEnvironment>()?.ContentRootPath ?? AppContext.BaseDirectory;
         var directory = GetWorkingDirectory(options.WorkingDirectory, root, Id);
-        BlobObject? blob = null;
         using var scope = _services.CreateScope();
         var stage = "Record creation";
         var recordCreated = false;
@@ -164,7 +163,7 @@ public partial class Backup : Entity<Backup>
 
             stage = "Archive association";
             var outer = await publishing.WaitAsync(token);
-            blob = await BlobObject.CreateBoundAsync(new CreateBlobObjectRequest
+            var blob = await BlobObject.CreateBoundAsync(new CreateBlobObjectRequest
             {
                 File = new StreamFile(Path.GetFileName(archive), () => System.IO.File.OpenRead(archive)),
                 StorageType = BlobStorageType.FileSystem
@@ -176,17 +175,13 @@ public partial class Backup : Entity<Backup>
                 if (linked.MatchedCount != 1) throw new InvalidOperationException("Backup is no longer awaiting an archive.");
                 stage = "Archive storage";
             }, token);
+            // The writer owns the archive stream until this task settles, including on cancellation.
             await blob.WaitForStorageAsync();
             token.ThrowIfCancellationRequested();
             return blob;
         }
         catch (Exception exception)
         {
-            if (blob != null)
-            {
-                try { await blob.WaitForStorageAsync(); }
-                catch { /* Preserve the export or persistence failure. */ }
-            }
             // The outer SaveChanges cannot commit a failed task. Compensation uses a fresh scope.
             if (recordCreated)
                 await RecordFailureAndCleanAsync(timeout.IsCancellationRequested ? BackupStatus.Cancelled : BackupStatus.Failed,
@@ -196,12 +191,6 @@ public partial class Backup : Entity<Backup>
         }
         finally
         {
-            // BlobStorage owns its input stream until its background write has finished.
-            if (blob != null)
-            {
-                try { await blob.WaitForStorageAsync(); }
-                catch { /* The original failure is propagated by SaveChanges. */ }
-            }
             try { if (recordCreated && Directory.Exists(directory)) Directory.Delete(directory, recursive: true); }
             catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
             { _services.GetService<ILogger<Backup>>()?.LogWarning("Could not remove backup temporary directory {BackupId}.", Id); }

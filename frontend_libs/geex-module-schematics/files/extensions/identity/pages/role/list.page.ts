@@ -112,17 +112,14 @@ export class RoleListComponent extends RoutedListComponent<RoleParams, RoleRow> 
     },
   ]);
 
-  protected override async loadPage(params: RoleParams) {
-    let filter = undefined as IRoleFilterInput;
-    if (params.name) {
-      filter = {
-        ...filter,
-        name: {
-          contains: params.name,
-        },
-      };
-    }
-    let res = await this.apollo
+  protected override loadSelectedPage(params: RoleParams, ids: string[]) {
+    return this.loadPage(params, ids);
+  }
+
+  protected override async loadPage(params: RoleParams, ids?: string[]) {
+    let filter: IRoleFilterInput | undefined = ids ? { id: { in: ids } } : undefined;
+    if (params.name) filter = { ...filter, name: { contains: params.name } };
+    const res = await this.apollo
       .query({
         query: roleLists,
         errorPolicy: "none",

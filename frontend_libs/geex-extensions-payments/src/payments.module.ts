@@ -1,6 +1,6 @@
 import { Injector } from "@angular/core";
 import { Apollo, type TypedDocumentNode } from "apollo-angular";
-import { requireListPage } from "@geexcode/geex-angular";
+import { RECONCILED_CREATE, requireListPage } from "@geexcode/geex-angular";
 import { firstValueFrom } from "rxjs";
 import {
   GQL_CLOSE_PAYMENT,
@@ -90,6 +90,7 @@ export function createPaymentsModule(injector: Injector): PaymentsModule {
       const res = await firstValueFrom(
         apollo().mutate({
           mutation: GQL_CREATE_PAYMENT,
+          context: RECONCILED_CREATE,
           errorPolicy: "none",
           variables: { request: input },
         }),
@@ -101,6 +102,7 @@ export function createPaymentsModule(injector: Injector): PaymentsModule {
       const res = await firstValueFrom(
         apollo().mutate({
           mutation: GQL_CREATE_PAYMENT_REFUND,
+          context: RECONCILED_CREATE,
           errorPolicy: "none",
           variables: { request: input },
         }),

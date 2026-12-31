@@ -35,6 +35,7 @@ describe("provideGeexPayments", () => {
       assert.deepEqual(await payments.createPaymentRefund(request), refund);
     }
     assert.deepEqual(calls.map(c => c.variables.request), [input, request, input, request]);
+    for (const call of calls) assert.equal(call.context.geexReconciledCreate, true);
     assert.equal(await payments.createPayment({ ...input, requestNo: "another" }), null);
     assert.equal(await payments.createPaymentRefund({ ...request, refundRequestNo: "another" }), null);
     assert.equal(await payments.createPaymentRefund({ ...request, clientSn: "other" }), null);

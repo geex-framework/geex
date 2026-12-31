@@ -164,9 +164,8 @@ namespace Geex.Storage
 
         private void EnsureDomainEventTransaction()
         {
-            if (!SupportTransaction)
+            if (!TryEnsureTransaction())
                 throw new InvalidOperationException("要求领域事件成功的保存需要数据库事务支持.");
-            if (!Session.IsInTransaction) Session.StartTransaction();
         }
 
         internal override async Task ProcessPendingChangesAsync(CancellationToken cancellation)
@@ -180,7 +179,7 @@ namespace Geex.Storage
                     if (RequireDomainEventSuccess)
                     {
                         // A save hook or an earlier event can introduce the first required event.
-                        if (!Session.IsInTransaction) EnsureDomainEventTransaction();
+                        EnsureDomainEventTransaction();
                         if (Mediator == null) throw new InvalidOperationException("领域事件发布服务不可用.");
                         await Mediator.PublishRequired(@event, cancellation);
                     }
@@ -230,18 +229,16 @@ namespace Geex.Storage
         {
             cancellation.ThrowIfCancellationRequested();
             if (TryDiscardNew(entity)) return 0;
-            if (!SupportTransaction && entity is IRevisioned)
-                throw new InvalidOperationException("Deleting revisioned entities requires a MongoDB transaction.");
-
-            if (!SupportTransaction)
+            if (!TryEnsureTransaction())
             {
+                if (entity is IRevisioned)
+                    throw new InvalidOperationException("Deleting revisioned entities requires a MongoDB transaction.");
                 Detach(entity);
                 _deferredDeletes.Add((entity, token => DeleteDeferred(entity, token)));
                 DomainEvents.Enqueue(new EntityDeletedEvent<T>(entity.Id));
                 return 1;
             }
 
-            if (!Session.IsInTransaction) Session.StartTransaction();
             var result = await base.DeleteTrackedAsync(entity, cancellation);
             if (result > 0)
             {
@@ -265,7 +262,7 @@ namespace Geex.Storage
             where T : IEntityBase
         {
             cancellation.ThrowIfCancellationRequested();
-            if (SupportTransaction && !Session.IsInTransaction) Session.StartTransaction();
+            TryEnsureTransaction();
             return DeleteAsync<T>(Query<T>().Where(expression), cancellation);
         }
 
@@ -277,7 +274,7 @@ namespace Geex.Storage
             if (targets.Length == 0 || targets.Any(string.IsNullOrWhiteSpace))
                 throw new BusinessException(GeexExceptionType.ValidationFailed, message: "请选择要删除的记录.");
 
-            if (SupportTransaction && !Session.IsInTransaction) Session.StartTransaction();
+            TryEnsureTransaction();
             // Tracked queries merge local instances without reading those IDs from the transaction snapshot.
             var tracked = MemoryDataCache[typeof(T)];
             var cachedIds = new List<string>();

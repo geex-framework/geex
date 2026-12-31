@@ -147,9 +147,8 @@ internal sealed class PaymentAttempts(IUnitOfWork caller)
     {
         // 业务申请和占额同事务落库. 独立退款仍在单独工作单元登记, 便于调用超时后按号核实.
         if (request.BusinessRequestId is null) return SaveAsync(ReserveIn, token);
-        if (!caller.DbContext.SupportTransaction)
+        if (!caller.DbContext.TryEnsureTransaction())
             throw new BusinessException(GeexExceptionType.ValidationFailed, message: "业务退款需要数据库事务支持.");
-        if (!caller.DbContext.Session.IsInTransaction) caller.DbContext.Session.StartTransaction();
         return ReserveIn(caller);
 
         async Task<RefundAttempt> ReserveIn(IUnitOfWork work)
@@ -219,7 +218,7 @@ internal sealed class PaymentAttempts(IUnitOfWork caller)
         {
             var payment = work.Query<Payment>().InTenant(TenantCode).SingleOrDefault(x => x.ClientSn == receipt.ClientSn);
             if (payment is null || payment.Provider != provider || matches?.Invoke(payment) == false) return false;
-            await work.Request(receipt, token);
+            await CompletePayment(work, payment, receipt.TransactionId, token);
             return true;
         }, token);
 
@@ -229,10 +228,17 @@ internal sealed class PaymentAttempts(IUnitOfWork caller)
             var refund = FindRefund(work, TenantCode, receipt.RefundRequestNo);
             if (refund is null || receipt.ClientSn is not null && refund.ClientSn != receipt.ClientSn) return false;
             var payment = work.Query<Payment>().InTenant(TenantCode).SingleOrDefault(x => x.Id == refund.PaymentId);
-            if (payment is null || payment.Provider != provider) return false;
-            await work.Request(receipt, token);
+            if (payment is null || payment.ClientSn != refund.ClientSn || payment.Provider != provider) return false;
+            await ApplyRefund(work, payment, refund, receipt.Status ?? PaymentRefundStatusEnum.Succeeded,
+                receipt.RefundTradeNo, null, token);
             return true;
         }, token);
+
+    internal static async Task CompletePayment(IUnitOfWork work, Payment payment, string? transactionId, CancellationToken token)
+    {
+        if (payment.IsOpen) await GuardTransition(work, payment, token);
+        payment.MarkSucceeded(transactionId);
+    }
 
     internal static async Task ApplyRefund(IUnitOfWork work, Payment payment, PaymentRefund refund,
         PaymentRefundStatusEnum status, string? refundTradeNo, string? tradeNo, CancellationToken token)
@@ -252,7 +258,8 @@ internal sealed class PaymentAttempts(IUnitOfWork caller)
     {
         var context = work.DbContext;
         context.RequireDomainEventSuccess = true;
-        if (!context.Session.IsInTransaction) context.Session.StartTransaction();
+        if (!context.TryEnsureTransaction())
+            throw new InvalidOperationException("支付状态变更需要数据库事务支持.");
         var guard = Builders<T>.Filter.Eq(x => x.Id, entity.Id)
             & RevisionFilter.For<T>(entity.Revision);
         var now = DateTimeOffset.UtcNow;

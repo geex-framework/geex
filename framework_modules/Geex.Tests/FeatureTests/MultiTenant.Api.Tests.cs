@@ -439,21 +439,14 @@ namespace Geex.Tests.FeatureTests
             second.Attach(new CommitPeerAfterPreflight { Peer = first });
             var tenants = second.DbContext.Collection<Tenant>();
             (await tenants.Find(second.DbContext.Session, x => x.Code == code).AnyAsync()).ShouldBeFalse();
-            var conflict = await Should.ThrowAsync<MongoException>(() => second.SaveChanges());
-            var http = RootService.GetRequiredService<Microsoft.AspNetCore.Http.IHttpContextAccessor>();
-            var previous = http.HttpContext;
-            http.HttpContext = new Microsoft.AspNetCore.Http.DefaultHttpContext { RequestServices = loser.ServiceProvider };
-            try
-            {
-                var executor = await RootService.GetRequiredService<IRequestExecutorResolver>().GetRequestExecutorAsync();
-                var handler = executor.Services.GetRequiredService<IErrorHandler>();
-                var error = handler.Handle(handler.CreateUnexpectedError(conflict).Build());
-                error.Code.ShouldBe("VALIDATION_ERROR");
-                error.Message.ShouldContain("租户编码已存在");
-                error.Message.ShouldNotContain("E11000");
-                (await tenants.Find(x => x.Code == code).SingleAsync()).Name.ShouldBe("First");
-            }
-            finally { http.HttpContext = previous; }
+            var conflict = await Should.ThrowAsync<BusinessException>(() => second.SaveChanges());
+            var executor = await RootService.GetRequiredService<IRequestExecutorResolver>().GetRequestExecutorAsync();
+            var handler = executor.Services.GetRequiredService<IErrorHandler>();
+            var error = handler.Handle(handler.CreateUnexpectedError(conflict).Build());
+            error.Code.ShouldBe("VALIDATION_ERROR");
+            error.Message.ShouldContain("租户编码已存在");
+            error.Message.ShouldNotContain("E11000");
+            (await tenants.Find(x => x.Code == code).SingleAsync()).Name.ShouldBe("First");
         }
 
         [Fact]

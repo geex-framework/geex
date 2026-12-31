@@ -38,8 +38,7 @@ public partial class PaymentRefund : Entity<PaymentRefund>, ITenantFilteredEntit
 
     internal void EnsureSameAttempt(CreatePaymentRefundRequest request)
     {
-        if (request.ClientSn != ClientSn || request.Amount != Amount ||
-            BusinessRequestId != null && request.BusinessRequestId != BusinessRequestId)
+        if (request.ClientSn != ClientSn || request.Amount != Amount || request.BusinessRequestId != BusinessRequestId)
             throw new BusinessException(GeexExceptionType.ValidationFailed, message: "退款请求号已用于其他退款参数.");
     }
 

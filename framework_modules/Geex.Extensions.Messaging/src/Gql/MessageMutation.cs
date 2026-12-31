@@ -39,8 +39,9 @@ namespace Geex.Extensions.Messaging.Gql
             DeleteMessageDistributionsRequest request)
         {
             if (request.UserIds.Count != 1 || request.UserIds[0] != _uow.GetCurrentUser()?.UserId)
-                await _uow.RequireManagedMessage(request.MessageId);
-            await _uow.Request(request);
+                await _uow.WithdrawDeliveriesAsync(request, requireManagement: true);
+            else
+                await _uow.Request(request);
             return true;
         }
         /// <summary>
@@ -62,7 +63,7 @@ namespace Geex.Extensions.Messaging.Gql
                     throw new WriteConflictException(WriteConflictReason.SelectionChanged,
                         "收件人已变化, 本次未发送. 请刷新后重新选择收件人.", "toUserIds");
             }
-            await _uow.Request(request);
+            message.SendTo(recipients);
             return true;
         }
 

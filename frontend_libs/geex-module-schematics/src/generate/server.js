@@ -15,7 +15,7 @@ function guard(field, edit) {
   ];
 }
 
-exports.serverFiles = ({ namespace: ns, module, entity: E, alias, operation, fields, frameworkReference }) => {
+exports.serverFiles = ({ namespace: ns, module, entity: E, alias, operation, fields, references }) => {
   const edit = fields.filter(f => f.edit !== "omit");
   const filter = fields.filter(f => f.filter);
   const requests = {
@@ -42,8 +42,7 @@ ${kind === "Edit" ? "    public required string Id { get; init; }\n    public re
     <ImplicitUsings>enable</ImplicitUsings>
   </PropertyGroup>
   <ItemGroup Label="GeexFrameworkReference">
-    ${frameworkReference}
-    <PackageReference Include="Geex.Analyzer" Version="11.0.0" />
+    ${references}
   </ItemGroup>
 </Project>`;
 

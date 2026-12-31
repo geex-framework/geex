@@ -76,10 +76,9 @@ namespace Geex.Extensions.MultiTenant.Core.Handlers
                 await Uow.RequirePermission(MultiTenantPermission.TenantPermission.Edit);
                 if (request.PermissionLimit.Value == null)
                     throw new BusinessException(GeexExceptionType.ValidationFailed, message: "请提供租户权限配置或省略该字段.");
-                if (!Uow.DbContext.SupportTransaction)
+                if (!Uow.DbContext.TryEnsureTransaction())
                     throw new BusinessException(GeexExceptionType.ValidationFailed, message: "修改租户权限需要数据库事务支持.");
                 Uow.DbContext.RequireDomainEventSuccess = true;
-                if (!Uow.DbContext.Session.IsInTransaction) Uow.DbContext.Session.StartTransaction();
             }
             var tenant = GetRequiredTenant(request.Code);
             if (request.Name.HasValue && (request.Revision == null || request.Revision != tenant.ReviewRevision))
@@ -104,9 +103,8 @@ namespace Geex.Extensions.MultiTenant.Core.Handlers
         /// <inheritdoc />
         public Task<bool> Handle(SetTenantAvailabilityRequest request, CancellationToken cancellationToken)
         {
-            if (!Uow.DbContext.SupportTransaction)
+            if (!Uow.DbContext.TryEnsureTransaction())
                 throw new BusinessException(GeexExceptionType.ValidationFailed, message: "修改租户可用性需要数据库事务支持.");
-            if (!Uow.DbContext.Session.IsInTransaction) Uow.DbContext.Session.StartTransaction();
             var tenant = GetRequiredTenant(request.Code);
             if (TenantImpact.Read(Uow, tenant).Version != request.Version)
                 throw new BusinessException(GeexExceptionType.Conflict, message: "租户状态或影响范围已变化, 请重新核对.");

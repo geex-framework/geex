@@ -13,8 +13,7 @@ namespace Geex.Extensions.Identity.Core.Handlers
         public async Task<IRole> Handle(CopyRoleRequest request, CancellationToken cancellationToken)
         {
             cancellationToken.ThrowIfCancellationRequested();
-            if (work.DbContext.SupportTransaction && !work.DbContext.Session.IsInTransaction)
-                work.DbContext.Session.StartTransaction();
+            work.DbContext.TryEnsureTransaction();
             var (fromRole, target) = await RoleCopy.ResolveAsync(work, request.Source, request.ToRoleCode);
             // 授权版本已包含目标 ID/角色版本/直接授权和租户权限上限.
             var revision = target == null ? null : work.GetEnforcer().ReadRoleGrants(target.Id).Revision;

@@ -46,8 +46,8 @@ export const menuContribution: Menu[] = [
   { text: ${JSON.stringify(title)}, i18n: "${M}.title", link: "/${route}", icon: "anticon-profile", acl: ${permissions.read} },
 ];`;
   for (const [locale, labels] of [
-    ["zh-CN", { title, createTitle: "新建" + title, editTitle: "编辑" + title, search: "查询", create: "新建", edit: "编辑", save: "保存", back: "返回", saved: "已保存", yes: "是", no: "否" }],
-    ["en-US", { title: M, createTitle: "Create " + M, editTitle: "Edit " + M, search: "Search", create: "Create", edit: "Edit", save: "Save", back: "Back", saved: "Saved", yes: "Yes", no: "No" }],
+    ["zh-CN", { title, createTitle: "新建" + title, editTitle: "编辑" + title, search: "查询", create: "新建", edit: "编辑", saved: "已保存", yes: "是", no: "否" }],
+    ["en-US", { title: M, createTitle: "Create " + M, editTitle: "Edit " + M, search: "Search", create: "Create", edit: "Edit", saved: "Saved", yes: "Yes", no: "No" }],
   ]) {
     result[`i18n/${locale}.ts`] = `export default {
 ${Object.entries(labels).map(([k, v]) => `  ${k}: ${JSON.stringify(v)},`).join("\n")}
@@ -62,21 +62,31 @@ ${section("labels", fields.map(f => `${f.key}: ${JSON.stringify(locale === "zh-C
   },
 };`;
   }
-  result[`${route}.routes.ts`] = `import { inject } from "@angular/core";
-import { canLeaveGeexEdit } from "@geexcode/geex-angular";
-import { Router, type Routes } from "@angular/router";
-import { ACLService } from "@delon/acl";
+  result[`${route}.routes.ts`] = `import { canLeaveGeexEdit } from "@geexcode/geex-angular";
+import type { Routes } from "@angular/router";
+import { aclCanActivate } from "@delon/acl";
 import { AppPermission } from "@/gql";
 import { ${E}ListPage } from "./pages/list.page";
 import { ${E}EditPage } from "./pages/edit.page";
 
-const requireAccess = (permission: AppPermission) => () =>
-  inject(ACLService).can(permission) || inject(Router).parseUrl("/exception/403");
-
 export const ${alias}Routes: Routes = [
-  { path: "", component: ${E}ListPage, canActivate: [requireAccess(${permissions.read})] },
-  { path: "edit", data: { pageIcon: "edit" }, component: ${E}EditPage, canDeactivate: [canLeaveGeexEdit], canActivate: [requireAccess(${permissions.create})] },
-  { path: "edit/:id", data: { pageIcon: "edit", tab: { reuse: "path" } }, component: ${E}EditPage, canDeactivate: [canLeaveGeexEdit], canActivate: [requireAccess(${permissions.read}), requireAccess(${permissions.edit})] },
+  {
+    path: "", component: ${E}ListPage, canActivate: [aclCanActivate],
+    data: { guard: ${permissions.read}, guard_url: "/exception/403" },
+  },
+  {
+    path: "edit", component: ${E}EditPage, canActivate: [aclCanActivate], canDeactivate: [canLeaveGeexEdit],
+    data: { pageIcon: "edit", guard: ${permissions.create}, guard_url: "/exception/403" },
+  },
+  {
+    path: "edit/:id", component: ${E}EditPage, canActivate: [aclCanActivate], canDeactivate: [canLeaveGeexEdit],
+    data: {
+      pageIcon: "edit",
+      tab: { reuse: "path" },
+      guard: { mode: "allOf", role: [${permissions.read}, ${permissions.edit}] },
+      guard_url: "/exception/403",
+    },
+  },
 ];`;
 
   result["graphql/operations.gql"] = `fragment ${E}Brief on ${E} {
@@ -311,8 +321,7 @@ ${section("create", fields.map(f => `${f.key}: (${normalize(f)})${f.create === "
   <geex-edit-load-error (retry)="retryRouteLoad()" (back)="close()" />
 } @else if (entityForm && !loading()) {
   <edit-page-layout #editor [title]="entity ? labels.editTitle : labels.createTitle" [recordName]="entity ? title() : null"
-                    [conflict]="editConflict" [form]="entityForm" [saveAction]="save" (saved)="onSaved()"
-                    [backText]="labels.back" [saveText]="labels.save" (back)="close()">
+                    [conflict]="editConflict" [form]="entityForm" [saveAction]="save" (saved)="onSaved()" (back)="close()">
     <form nz-form autocomplete="off" [formGroup]="entityForm" (ngSubmit)="editor.submit()">
 ${section("controls", fields.map(f => {
     const createOnly = f.edit === "omit";

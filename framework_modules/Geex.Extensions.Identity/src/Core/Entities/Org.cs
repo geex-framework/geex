@@ -267,9 +267,8 @@ public partial class Org : Entity<Org>, IOrg, ITenantImpactMember
         if (occupied.ExceptBy(tree.Select(x => x.Id), x => x.Id).Any())
             throw new BusinessException(GeexExceptionType.ValidationFailed, message: "目标组织或子组织编码已存在.");
 
-        if (!DbContext.SupportTransaction)
+        if (!DbContext.TryEnsureTransaction())
             throw new InvalidOperationException("组织改码需要数据库事务支持.");
-        if (!DbContext.Session.IsInTransaction) DbContext.Session.StartTransaction();
         using var tenant = ServiceProvider.GetService<ICurrentTenant>()?.Change(TenantCode ?? string.Empty);
         Uow.DbContext.RequireDomainEventSuccess = true;
         try

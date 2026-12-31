@@ -33,7 +33,7 @@ public sealed partial class DistributedEventTests
             await printer.Printed.Writer.WriteAsync(request.Reference, cancellationToken);
         }
 
-        public Task Handle(VoidLabel request, CancellationToken cancellationToken) =>
+        Task MediatR.INotificationHandler<VoidLabel>.Handle(VoidLabel request, CancellationToken cancellationToken) =>
             printer.Printed.Writer.WriteAsync("void-" + request.Reference, cancellationToken).AsTask();
 
         public ValueTask DisposeAsync() => printer.Flush();

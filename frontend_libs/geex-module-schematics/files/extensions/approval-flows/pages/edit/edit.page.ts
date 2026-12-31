@@ -54,24 +54,38 @@ export class ApprovalFlowTemplateEditPage extends RoutedEditComponent {
     return this.form.controls.nodes;
   }
 
-  override onRouted(params: { id?: string }): Promise<void> {
-    return this.open(params, params.id);
-  }
-
-  private async open(params: { id?: string }, id?: string): Promise<void> {
+  override async onRouted(params: { id?: string }): Promise<void> {
     this.editConflict.reset();
     this.loadState.set("loading");
-    this.id = id;
+    if (this.id !== params.id) this.revision = "";
+    this.id = params.id;
     this.savedTemplate = undefined;
     try {
       const apply = await this.readTemplate(params);
-      if (params === this.params() && !this.lifetime.destroyed) apply?.();
+      if (params !== this.params() || this.lifetime.destroyed) return;
+      if (apply === null) await this.close(true);
+      else apply?.();
     } catch {
       if (params === this.params()) this.loadState.set("failed");
     }
   }
 
-  private async readTemplate(params: { id?: string }): Promise<(() => void) | undefined> {
+  private async readDetail(id: string) {
+    const result = await this.apollo.query({
+      query: approvalFlowTemplateById, variables: { id }, fetchPolicy: "no-cache", errorPolicy: "none",
+    }).firstValuePromise();
+    const template = result.data?.approvalFlowTemplateById;
+    if (result.error || template === undefined) throw new Error("Missing template result");
+    if (template === null) return null;
+    if (template.id !== id || typeof template.revision !== "string" ||
+        (!template.revision && this.id === id && this.revision)) throw new Error("Unexpected template ID or revision");
+    if (!template.name || !Array.isArray(template.tags) || !Array.isArray(template.formFields) || !Array.isArray(template.nodes) ||
+      template.nodes.some(node => !node?.id || !node.name || !Array.isArray(node.formFields)))
+      throw new Error("Incomplete approval template");
+    return template;
+  }
+
+  private async readTemplate(params: { id?: string }, initial?: ApprovalFlowTemplateDetail): Promise<(() => void) | null | undefined> {
     const tags = await this.apollo
       .query({ query: approvalFlowTags, fetchPolicy: "no-cache", errorPolicy: "none" })
       .firstValuePromise();
@@ -85,26 +99,12 @@ export class ApprovalFlowTemplateEditPage extends RoutedEditComponent {
       this.nodes.push(createApprovalFlowNodeGroup("template"));
       this.ready();
     };
-    const result = await this.apollo
-      .query({
-        query: approvalFlowTemplateById,
-        variables: { id: this.id },
-        fetchPolicy: "no-cache",
-        errorPolicy: "none",
-      })
-      .firstValuePromise();
-    if (params !== this.params()) return;
-    const template = result.data?.approvalFlowTemplateById;
-    if (result.error || template === undefined) throw new Error("Missing template result");
+    const template = initial ?? await this.readDetail(this.id);
+    if (params !== this.params() || this.lifetime.destroyed) return;
     if (template === null) {
       this.msgSrv.error(this.I18N.ApprovalFlows.notFound);
-      await this.close(true);
-      return;
+      return null;
     }
-    if (template.id !== this.id || typeof template.revision !== "string" || !template.name ||
-      !Array.isArray(template.tags) || !Array.isArray(template.formFields) || !Array.isArray(template.nodes) ||
-      template.nodes.some(node => !node?.id || !node.name || !Array.isArray(node.formFields)))
-      throw new Error("Incomplete approval template");
     const findOrg = () => template.orgCode ? geex.identity.orgs().find(org =>
       (org.tenantCode ?? "") === (geex.multiTenant?.current()?.code ?? "") && org.code === template.orgCode) : undefined;
     let org = findOrg();
@@ -162,37 +162,40 @@ export class ApprovalFlowTemplateEditPage extends RoutedEditComponent {
   protected override async checkDataChange(active = () => true): Promise<void> {
     const id = this.id;
     if (!id || this.loadState() !== "ready" || this.editConflict.has(this.form)) return;
-    const params = this.params(), revision = this.revision;
-    const result = await this.apollo.query({
-      query: approvalFlowTemplateById, variables: { id }, fetchPolicy: "no-cache", errorPolicy: "none",
-    }).firstValuePromise();
+    const params = this.params(), revision = this.revision, saved = this.savedTemplate;
+    const latest = await this.readDetail(id);
     const current = () => active() && id === this.id && params === this.params() && revision === this.revision &&
-      !this.saving && !this.mutation.pending() && !this.editConflict.has(this.form);
-    if (!current() || result.data?.approvalFlowTemplateById?.revision === revision) return;
-    if (!this.form.dirty && result.data?.approvalFlowTemplateById) {
-      const apply = await this.readTemplate(params);
-      if (!current()) return;
-      if (apply && !this.form.dirty) { apply(); return; }
-    }
-    await this.refreshConflict(id);
+      saved === this.savedTemplate && !this.mutation.pending();
+    if (!current() || this.saving || this.editConflict.has(this.form) || latest?.revision === revision) return;
+    if (this.acceptCommittedTemplate(latest)) return;
+    await this.refreshConflict(id, latest && !this.form.dirty ? { template: latest, current } : undefined);
   }
 
-  private refreshConflict(id?: string): Promise<false> {
+  private refreshConflict(id?: string, initial?: { template: ApprovalFlowTemplateDetail; current(): boolean }): Promise<false> {
     const params = this.params();
     const tenant = geex.multiTenant?.current()?.code;
     const current = () => !this.lifetime.destroyed && id === this.id && params === this.params() &&
       tenant === geex.multiTenant?.current()?.code;
     return this.editConflict.reject(this.form, {
       current,
-      confirm: () => this.mutation.confirmRefresh(),
+      confirm: async () => !!initial || this.mutation.confirmRefresh(),
       read: async () => {
+        const first = initial;
+        initial = undefined;
+        const valid = () => current() && (!first || first.current());
         try {
+          if (first) {
+            const apply = await this.readTemplate(params, first.template);
+            if (!valid()) return;
+            if (!this.form.dirty) return apply;
+            if (!await this.mutation.confirmRefresh() || !current()) return;
+          }
           await geex.identity.init(true);
           if (!current()) return;
           if (!id) return () => this.form.controls.organization.setValue(null);
           return await this.readTemplate(params);
         } catch {
-          if (current()) this.msgSrv.error(this.I18N.ApprovalFlows.detail.refreshFailed);
+          if (valid()) this.msgSrv.error(this.I18N.ApprovalFlows.detail.refreshFailed);
           return;
         }
       },
@@ -200,22 +203,24 @@ export class ApprovalFlowTemplateEditPage extends RoutedEditComponent {
     });
   }
 
+  private acceptCommittedTemplate(current: ApprovalFlowTemplateDetail | null): boolean {
+    if (!current || !this.savedTemplate) return false;
+    if (!current.revision) throw new Error("Missing committed template revision");
+    const fields = ({ revision, modifiedOn, ...rest }: ApprovalFlowTemplateDetail) => rest;
+    if (!isEqual(fields(current), fields(this.savedTemplate))) return false;
+    this.revision = current.revision;
+    this.savedTemplate = undefined;
+    return true;
+  }
+
   private async verifySaved(id: string): Promise<boolean> {
-    if (!this.savedTemplate) return true;
+    const saved = this.savedTemplate;
+    if (!saved) return true;
     try {
-      const result = await this.apollo.query({
-        query: approvalFlowTemplateById, variables: { id }, fetchPolicy: "no-cache", errorPolicy: "none",
-      }).firstValuePromise();
-      if (id !== this.id) return false;
-      const current = result.data.approvalFlowTemplateById;
-      const fields = ({ revision, modifiedOn, ...rest }: ApprovalFlowTemplateDetail) => rest;
-      if (!current || !isEqual(fields(current), fields(this.savedTemplate))) {
-        await this.refreshConflict(id);
-        return false;
-      }
-      this.revision = current.revision;
-      this.savedTemplate = undefined;
-      return true;
+      const current = await this.readDetail(id);
+      if (id !== this.id || saved !== this.savedTemplate || this.lifetime.destroyed) return false;
+      if (this.acceptCommittedTemplate(current)) return true;
+      return await this.refreshConflict(id);
     } catch {
       this.msgSrv.error(this.I18N.ApprovalFlows.detail.refreshFailed);
       return false;

@@ -12,7 +12,12 @@ import { RoleGrantImpactComponent } from "./role-grant-impact.component";
 
 type PermissionPreview = RoleGrantImpact & { roleName: string; changed: boolean };
 type RoleFields = { name: string; code: string; permissions: string[] };
-type RoleData = { entity?: RoleDetail; available?: string[] };
+type RoleData = { entity?: RoleDetail; available?: string[]; canGrant: boolean };
+
+// The server enumerates grants in catalog order. The permission picker emits sorted keys.
+function withSortedPermissions(role: RoleDetail): RoleDetail {
+  return { ...role, permissions: [...role.permissions].sort() };
+}
 
 export type RoleEditComponentParams = {
   id: string;
@@ -48,15 +53,16 @@ export class RoleEditComponent extends RoutedEditComponent<RoleEditComponentPara
     const items = res.data?.roles?.items;
     if (!Array.isArray(items)) throw new Error("Missing roles.items");
     if (!items.length) return;
-    if (items[0]?.id !== id || typeof items[0].revision !== "string") throw new Error("Unexpected role detail");
-    return items[0];
+    const entity = items[0];
+    if (entity?.id !== id || typeof entity.revision !== "string" ||
+        (!entity.revision && this.entity?.id === id && this.entity.revision)) throw new Error("Unexpected role ID or revision");
+    return withSortedPermissions(entity);
   }
 
-  private async readRole(params: RoleEditComponentParams, editing = false, initial?: RoleData) {
+  private async readRole(params: RoleEditComponentParams, editing = false, initial?: { entity?: RoleDetail }) {
     const id = editing ? this.entity?.id : params.id;
-    if (initial?.entity?.id !== id) initial = undefined;
-    const entity = initial?.entity ?? (id ? await this.readDetail(id) : undefined);
-    if (params !== this.params()) return;
+    const entity = initial ? initial.entity : id ? await this.readDetail(id) : undefined;
+    if (params !== this.params() || (entity && entity.id !== id)) return;
     if (id && !entity) {
       if (editing) this.msgSrv.error(this.I18N.Geex.editLoadFailed);
       else await this.close();
@@ -66,16 +72,16 @@ export class RoleEditComponent extends RoutedEditComponent<RoleEditComponentPara
     const canGrant = this.can(AppPermission.authorization_mutation_authorize);
     if (canGrant) {
       try {
-        available = initial?.available ?? await this.readPermissions(params, id);
+        available = await this.readPermissions(params, id);
       } catch (error) {
-        if (this.editConflict.has(this.entityForm)) throw error;
+        if (editing) throw error;
       }
       if (params !== this.params()) return;
     }
     return { entity, available, canGrant };
   }
 
-  private applyRole({ entity, available, canGrant }: RoleData & { canGrant: boolean }) {
+  private applyRole({ entity, available, canGrant }: RoleData) {
     this.preview.set(undefined);
     if (entity) this.title.set(entity.name);
     this.entity = entity;
@@ -87,7 +93,7 @@ export class RoleEditComponent extends RoutedEditComponent<RoleEditComponentPara
       }),
       code: new FormControl(this.entity?.code ?? "", { nonNullable: true }),
       permissions: new FormControl({
-        value: [...(this.entity?.permissions ?? [])].sort(),
+        value: [...(this.entity?.permissions ?? [])],
         disabled: !canGrant,
       }, { nonNullable: true }),
     }));
@@ -149,25 +155,37 @@ export class RoleEditComponent extends RoutedEditComponent<RoleEditComponentPara
   protected override async checkDataChange(active = () => true): Promise<void> {
     const params = this.params(), form = this.entityForm, item = this.entity;
     if (!item?.id || !form || this.editConflict.has(form)) return;
-    const latest = await this.readRole(params, true);
-    if (!active() || this.saving || this.mutation.pending() || this.entity !== item || form !== this.entityForm ||
-        params !== this.params() || latest?.entity?.revision === item.revision) return;
-    if (latest?.entity && !form.dirty) this.applyRole(latest);
-    else await this.refreshConflict(form, true, latest);
+    const entity = await this.readDetail(item.id);
+    const current = () => active() && !this.mutation.pending();
+    if (!current() || this.saving || this.entity !== item || form !== this.entityForm ||
+        params !== this.params() || this.editConflict.has(form) || entity?.revision === item.revision) return;
+    if (this.acceptCommitted(entity)) return;
+    await this.refreshConflict(form, true, { entity, current });
   }
 
-  private async refreshConflict(form: GeexTypedFormGroup<RoleFields>, changed = this.mutation.conflicted, initial?: RoleData): Promise<false> {
+  private async refreshConflict(
+    form: GeexTypedFormGroup<RoleFields>, changed = this.mutation.conflicted, initial?: { entity?: RoleDetail; current?(): boolean },
+  ): Promise<false> {
     if (!changed) return false;
-    const params = this.params();
+    const params = this.params(), baseline = this.entity;
+    const notification = !!initial?.current;
+    const current = () => form === this.entityForm && params === this.params() && baseline === this.entity;
     return this.editConflict.reject(form, {
-      current: () => form === this.entityForm && params === this.params(),
-      confirm: () => this.mutation.confirmRefresh(),
-      read: () => {
+      current,
+      read: async () => {
         const first = initial;
         initial = undefined;
-        return this.readRole(params, true, first);
+        const valid = () => current() && (first?.current?.() ?? true);
+        try {
+          const state = await this.readRole(params, true, first);
+          if (valid()) return state;
+        } catch {
+          if (valid()) this.msgSrv.error(this.I18N.Geex.editLoadFailed);
+        }
+        return;
       },
-      review: state => {
+      review: async state => {
+        if (notification && !form.dirty) return "refresh";
         const edits = form.getChanges();
         const rename = edits.name !== undefined;
         return this.mutation.reviewChanges([
@@ -204,8 +222,7 @@ export class RoleEditComponent extends RoutedEditComponent<RoleEditComponentPara
     let permissionRevision: string | undefined;
     if (permissionsChanged) {
       if (!this.can(AppPermission.authorization_mutation_authorize)) return false;
-      const original = [...(this.entity?.permissions ?? [])].sort();
-      const review = await this.confirmPermissions(id || null, name, permissions, original);
+      const review = await this.confirmPermissions(id || null, name, permissions, this.entity?.permissions ?? []);
       if (!review || form !== this.entityForm) return false;
       permissionRevision = review.permissionRevision ?? undefined;
       if (id && !permissionRevision) return false;
@@ -216,7 +233,7 @@ export class RoleEditComponent extends RoutedEditComponent<RoleEditComponentPara
       const result = await this.mutation.run(createRole, { request }, data => !!data.createRole?.id);
       if (!result) return false;
       if (form === this.entityForm) {
-        this.rememberSaved(result.createRole);
+        this.rememberSaved(withSortedPermissions(result.createRole));
         form.controls.code.setValue(result.createRole.code, { emitEvent: false });
       }
     } else if (roleChanged) {

@@ -10,7 +10,7 @@ import type { Apollo, TypedDocumentNode } from "apollo-angular";
 import { GeexEditConflict } from "../../edit-conflict";
 import { GeexHint } from "../types";
 import { GeexListPage, IncompleteListPageError, requireListPage } from "./list-page";
-import { GeexListSelection, listFilters } from "./list-selection";
+import { GeexListSelection, listFilters, readSelection } from "./list-selection";
 import { RouteParams, RoutedComponent } from "./routed.component.base";
 
 type ReviewedRow = { id: string; revision: string };
@@ -82,38 +82,26 @@ export abstract class RoutedListComponent<
       !this.pageConflict.has(rows) && !this.loading() && !this.mutation.pending() && !this.selection.busy();
     const page = requireListPage(await this.loadPage(params));
     if (!valid()) return;
-    const checked = this.selection.rows();
-    if (!checked.length) return this.applyPage(params, page, sourceUrl, true);
-    const seen = new Map(page.items.filter((row): row is TDto => row != null).map(row => [row.id, row]));
-    const missing = checked.filter(row => !seen.has(row.id)).map(row => row.id!);
-    const ps = Math.max(1, params.ps ?? 10);
-    if (missing.length && page.totalCount > page.items.length) {
-      if (this.loadSelectedPage) {
-        for (let i = 0; i < missing.length; i += ps) {
-          const ids = missing.slice(i, i + ps);
-          const result = requireListPage(await this.loadSelectedPage({ ...params, pi: 1, ps: ids.length }, ids));
-          if (!valid()) return;
-          // A changed selection may require IDs that were outside this lookup.
-          if (checked !== this.selection.rows()) return this.checkDataChange(current);
-          for (const row of result.items) if (row) seen.set(row.id, row);
-        }
-      } else {
-        for (let pi = 1; pi <= Math.ceil(page.totalCount / ps); pi++) {
-          if (pi === params.pi) continue;
-          const result = requireListPage(await this.loadPage({ ...params, pi, ps }));
-          if (!valid()) return;
-          for (const row of result.items) if (row) seen.set(row.id, row);
-        }
-      }
-    }
-    const selected = this.selection.rows();
-    if (this.selection.isRejected(selected)) return;
-    if (selected.some(row => !GeexListSelection.matches(row, seen.get(row.id)))) {
-      this.selection.reject(selected);
-      await this.rejectPage(rows);
+    if (!this.selection.rows().length) return this.applyPage(params, page, sourceUrl, true);
+    // A known conflict must not stop the scan before it reaches later selections.
+    const reviewed = computed(() => {
+      const checked = this.selection.rows();
+      return this.selection.isRejected(checked) ? checked.filter(row => !this.selection.isRejected([row])) : checked;
+    });
+    if (!reviewed().length) return;
+    const result = await readSelection(this.selection, page.items, page.totalCount, Math.max(1, params.ps ?? 10), {
+      reviewed, pi: params.pi ?? 1, loadPage: (pi, ps) => this.loadPage({ ...params, pi, ps }),
+      loadSelected: this.selectedPageLoader(params), current: valid,
+    });
+    if (!valid() || !result) return;
+    const rejected = this.selection.isRejected(this.selection.rows());
+    if (result.changed) {
+      // The scan stops at the first change, so the whole reviewed batch needs confirmation.
+      this.selection.reject(reviewed());
+      if (!rejected) await this.rejectPage(rows);
       return;
     }
-    await this.applyPage(params, page, sourceUrl, true);
+    if (!rejected) await this.applyPage(params, page, sourceUrl, true);
   }
 
   /** Recover the rejected snapshot directly. A navigation result cannot confirm that a guarded list was read. */
@@ -133,6 +121,11 @@ export abstract class RoutedListComponent<
 
   /** Optional optimization for queries that can intersect the applied filters with a bounded set of IDs. */
   protected loadSelectedPage?(params: TParams, ids: string[]): Promise<GeexListPage<TDto>>;
+
+  private selectedPageLoader(params: TParams) {
+    const selected = this.loadSelectedPage?.bind(this);
+    return selected && ((ids: string[]) => selected({ ...params, pi: 1, ps: ids.length }, ids));
+  }
 
   override async resolve(route: RouteParams): Promise<TParams> {
     const params = await super.resolve(route);
@@ -229,9 +222,8 @@ export abstract class RoutedListComponent<
     this.selection.apply(params);
     const items = this.displayPage(page);
     try {
-      const selected = this.loadSelectedPage?.bind(this);
       const removed = await this.selection.refreshPage(items, this.total(), params.pi ?? 1, params.ps ?? 0,
-        selected && (ids => selected({ ...params, pi: 1, ps: ids.length }, ids)));
+        this.selectedPageLoader(params));
       if (removed && params === this.params()) this.msgSrv.warning(this.I18N.Geex.selectionRemoved.replace("{count}", String(removed)));
     } catch {
       if (params === this.params()) this.msgSrv.error(this.I18N.Geex.pickFailed);

@@ -1,3 +1,4 @@
+using Autofac;
 using Geex.Extensions.Identity.Core.Entities;
 using System.Text.Json.Nodes;
 using Geex.Extensions.Identity.Requests;
@@ -13,6 +14,7 @@ using Geex.Extensions.Messaging.Core.Entities;
 using Geex.Extensions.Messaging.Core.Sms;
 using Geex.Extensions.MultiTenant.Core.Aggregates.Tenants;
 using Geex.Extensions.Requests.MultiTenant;
+using Geex.Storage;
 using System.Net.Http.Json;
 using Microsoft.Extensions.DependencyInjection;
 using MongoDB.Bson;
@@ -32,6 +34,56 @@ public class MessagingApiTests : TestsBase
           sendMessage(request: $request)
         }
         """;
+
+    [Fact]
+    public async Task ManualSendUsesTheReviewedMessageWithoutQueryingItAgain()
+    {
+        var seed = ScopedService.GetRequiredService<IUnitOfWork>();
+        var message = seed.Attach(new Message("Single body read", MessageSeverityType.Info));
+        await seed.SaveChanges();
+
+        using var scope = ObserveQueries(out var queries);
+        using var actor = scope.Resolve<ICurrentUser>().Change(GeexConstants.SuperAdminId);
+        var work = scope.Resolve<IUnitOfWork>();
+        var request = new SendNotificationMessageRequest
+        {
+            MessageId = message.Id, Revision = message.Revision, ToUserIds = [GeexConstants.SuperAdminId]
+        };
+        Assert.True(await new MessageMutation(work).SendMessage(request));
+        Assert.Single(queries, q => q.Entity == typeof(Message));
+        await work.SaveChanges();
+
+        using var check = RootService.CreateScope();
+        var copy = check.ServiceProvider.GetRequiredService<IUnitOfWork>().Query<MessageDistribution>()
+            .Single(row => row.MessageId == message.Id);
+        Assert.Equal(GeexConstants.SuperAdminId, copy.ToUserId);
+    }
+
+    [Fact]
+    public async Task ManagerWithdrawalReadsTheMessageOnceInsideTheTransaction()
+    {
+        var seed = ScopedService.GetRequiredService<IUnitOfWork>();
+        var recipient = ObjectId.GenerateNewId().ToString();
+        var message = seed.Attach(new Message("Manager withdrawal", MessageSeverityType.Info));
+        await message.DistributeAsync(recipient);
+        await seed.SaveChanges();
+
+        using var scope = ObserveQueries(out var queries);
+        using var actor = scope.Resolve<ICurrentUser>().Change(GeexConstants.SuperAdminId);
+        var work = scope.Resolve<IUnitOfWork>();
+        var request = new DeleteMessageDistributionsRequest
+        {
+            MessageId = message.Id, Revision = message.Revision, UserIds = [recipient, recipient]
+        };
+        Assert.True(await new MessageMutation(work).DeleteMessageDistributions(request));
+        Assert.True(Assert.Single(queries, q => q.Entity == typeof(Message)).InTransaction);
+        await work.SaveChanges();
+
+        using var check = RootService.CreateScope();
+        var saved = check.ServiceProvider.GetRequiredService<IUnitOfWork>();
+        Assert.False(saved.Query<MessageDistribution>().Any(row => row.MessageId == message.Id));
+        Assert.NotEqual(request.Revision, saved.Query<Message>().Single(row => row.Id == message.Id).Revision);
+    }
 
     [Theory]
     [InlineData(false)]
@@ -293,6 +345,113 @@ public class MessagingApiTests : TestsBase
     }
 
     [Fact]
+    public async Task ExplicitMessageContextSavesFirstDeliveryAndRedeliveryWithTheBody()
+    {
+        using var sender = new GeexDbContext(ScopedService);
+        var message = sender.Attach(new Message("Explicit delivery", MessageSeverityType.Info));
+        var recipient = GeexConstants.SuperAdminId;
+        await message.DistributeAsync(recipient);
+        message.Distributions.Single().IsRead = true;
+        await sender.SaveChanges();
+        var first = ReadDelivery();
+        Assert.True(first.IsRead);
+        var revision = message.Revision;
+
+        await message.DistributeAsync(recipient);
+        await sender.SaveChanges();
+        var resent = ReadDelivery();
+        Assert.False(resent.IsRead);
+        Assert.Equal(first.Id, resent.Id);
+        Assert.NotEqual(first.Generation, resent.Generation);
+        Assert.NotEqual(revision, message.Revision);
+
+        MessageDistribution ReadDelivery()
+        {
+            using var scope = RootService.CreateScope();
+            var read = scope.ServiceProvider.GetRequiredService<IUnitOfWork>();
+            var body = read.Query<Message>().Single(x => x.Id == message.Id);
+            Assert.Equal(message.Revision, body.Revision);
+            var delivery = body.Distributions.Single();
+            Assert.Equal(recipient, delivery.ToUserId);
+            return delivery;
+        }
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task UntrackedMessageCannotStageDeliveryOrResetAReceipt(bool redeliver)
+    {
+        var setup = ScopedService.GetRequiredService<IUnitOfWork>();
+        var message = setup.Attach(new Message("Tracked delivery", MessageSeverityType.Info));
+        var recipient = GeexConstants.SuperAdminId;
+        if (redeliver)
+        {
+            await message.DistributeAsync(recipient);
+            message.Distributions.Single().IsRead = true;
+        }
+        await setup.SaveChanges();
+
+        using var sender = RootService.CreateScope();
+        var work = sender.ServiceProvider.GetRequiredService<IUnitOfWork>();
+        var tracked = work.Query<Message>().Single(x => x.Id == message.Id);
+        var copy = work.Query<Message>().AsNoTracking().Single(x => x.Id == message.Id);
+        Assert.NotSame(tracked, copy);
+        var error = await Record.ExceptionAsync(() => copy.DistributeAsync(recipient));
+        if (!redeliver)
+        {
+            await message.DeleteAsync();
+            await setup.SaveChanges();
+        }
+        await work.SaveChanges();
+
+        using var check = RootService.CreateScope();
+        var saved = check.ServiceProvider.GetRequiredService<IUnitOfWork>();
+        var delivery = saved.Query<MessageDistribution>().SingleOrDefault(x => x.MessageId == message.Id);
+        if (redeliver) Assert.True(delivery?.IsRead);
+        else Assert.Null(delivery);
+        Assert.IsType<InvalidOperationException>(error);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task ALocalReceiptCannotHideAConcurrentWithdrawal(bool includeAnotherDelivery)
+    {
+        var owner = ScopedService.GetRequiredService<IUnitOfWork>();
+        var message = owner.Attach(new Message("Concurrent withdrawal", MessageSeverityType.Info));
+        var userId = GeexConstants.SuperAdminId;
+        var other = ObjectId.GenerateNewId().ToString();
+        string[] recipients = includeAnotherDelivery ? [other, userId] : [userId];
+        await message.DistributeAsync(recipients);
+        await owner.SaveChanges();
+        var request = new DeleteMessageDistributionsRequest
+        {
+            MessageId = message.Id, Revision = message.Revision, UserIds = [userId]
+        };
+        using var scope = RootService.CreateScope();
+        var reader = scope.ServiceProvider.GetRequiredService<IUnitOfWork>();
+        var reviewed = reader.Query<Message>().Single(x => x.Id == message.Id);
+        var receipt = reviewed.Distributions.Single(x => x.ToUserId == userId);
+        await reader.Request(new MarkMessagesReadRequest { UserId = userId, Receipts = [new(receipt.Id, "")] });
+        await owner.Request(request);
+        await owner.SaveChanges();
+
+        var failure = await Assert.ThrowsAsync<WriteConflictException>(() => reader.Request(new DeleteMessageDistributionsRequest
+        {
+            MessageId = reviewed.Id, Revision = reviewed.Revision, UserIds = [.. recipients]
+        }));
+        Assert.Equal(WriteConflictReason.SelectionChanged, failure.Reason);
+        Assert.False(reader.DbContext.Session.IsInTransaction);
+        using var check = RootService.CreateScope();
+        var saved = check.ServiceProvider.GetRequiredService<IUnitOfWork>();
+        var remaining = saved.Query<MessageDistribution>().Where(x => x.MessageId == message.Id).ToList();
+        if (includeAnotherDelivery) Assert.Equal(other, Assert.Single(remaining).ToUserId);
+        else Assert.Empty(remaining);
+        Assert.Equal(message.Revision, saved.Query<Message>().Single(x => x.Id == message.Id).Revision);
+    }
+
+    [Fact]
     public async Task RedeliveryWhileAReceiptIsInFlightRejectsTheConditionalWrite()
     {
         var work = ScopedService.GetRequiredService<IUnitOfWork>();
@@ -340,6 +499,36 @@ public class MessagingApiTests : TestsBase
             var delivery = work.Query<MessageDistribution>().Single(x => x.MessageId == id && x.ToUserId == recipient.Id);
             Assert.Equal(delivery.Id, (string?)item["receipt"]!["id"]);
         }
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task ManagerWithdrawalRequiresEverySelectedDelivery(bool includeDelivered)
+    {
+        var work = ScopedService.GetRequiredService<IUnitOfWork>();
+        var other = work.Create(new CreateUserRequest
+            { Username = "other" + ObjectId.GenerateNewId(), Password = "Local-test-1" });
+        var message = work.Attach(new Message("Withdraw selected", MessageSeverityType.Info));
+        var recipient = GeexConstants.SuperAdminId;
+        await message.DistributeAsync(recipient);
+        await work.SaveChanges();
+
+        using var admin = SuperAdminClient;
+        var request = new
+        {
+            messageId = message.Id, revision = message.Revision,
+            userIds = includeDelivered ? new[] { recipient, other.Id } : new[] { other.Id }
+        };
+        var (result, _) = await admin.PostGqlRequest("""
+            mutation($request: DeleteMessageDistributionsRequest!) { deleteMessageDistributions(request: $request) }
+            """, new { request }, ignoreError: true);
+        using var check = RootService.CreateScope();
+        var saved = check.ServiceProvider.GetRequiredService<IUnitOfWork>();
+        var revision = saved.Query<Message>().Single(x => x.Id == message.Id).Revision;
+        var delivered = saved.Query<MessageDistribution>().Any(x => x.MessageId == message.Id && x.ToUserId == recipient);
+        Assert.Equal(("SelectionChanged", message.Revision, true),
+            ((string?)result["errors"]?[0]?["extensions"]?["reason"], revision, delivered));
     }
 
     [Theory]

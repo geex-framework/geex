@@ -1,4 +1,5 @@
 using Geex.Extensions.Authentication;
+using Geex.Extensions.Authentication.Core.Entities;
 using Geex.Extensions.Captcha.Abstractions;
 using Geex.Extensions.Captcha.Abstractions.Requests;
 using Geex.Extensions.Identity;
@@ -482,6 +483,53 @@ namespace Geex.Tests.FeatureTests
         private sealed class DeactivationClock : TimeProvider
         {
             public override DateTimeOffset GetUtcNow() => new(2090, 1, 2, 0, 0, 0, TimeSpan.FromHours(8));
+        }
+
+        [Fact]
+        public async Task ScheduledDeactivationRollsBackBeforeCommitAndRetriesInANewScope()
+        {
+            static UserDeactivationService Service(IUnitOfWork work) =>
+                new(work, new DeactivationClock(), new UserChangeHistory(work));
+
+            var seed = ScopedService.GetRequiredService<IUnitOfWork>();
+            var user = seed.Create(new CreateUserRequest
+            {
+                Username = "due_" + ObjectId.GenerateNewId(), Password = "Initial-1!".ToMd5(), DeactivationDate = "2090-01-01"
+            });
+            await seed.SaveChanges();
+            using var client = UserClient(user.Username);
+            var id = user.Id;
+
+            using (var scope = RootService.CreateScope())
+            {
+                var work = scope.ServiceProvider.GetRequiredService<IUnitOfWork>();
+                var failure = new InvalidOperationException("Failure after saving the deactivation.");
+                work.PostSaveChanges += () => Task.FromException(failure);
+                var error = await Assert.ThrowsAsync<InvalidOperationException>(() => Service(work).DeactivateDueUser(id, default));
+                Assert.Same(failure, error);
+                Assert.False(work.DbContext.Session.IsInTransaction);
+                Assert.False(work.DbContext.IsInExplicitTransaction);
+            }
+
+            using (var scope = RootService.CreateScope())
+            {
+                var reader = scope.ServiceProvider.GetRequiredService<IUnitOfWork>();
+                var saved = reader.Query<User>().Single(x => x.Id == id);
+                Assert.True(saved.IsEnable);
+                Assert.Equal("2090-01-01", saved.DeactivationDate);
+                Assert.True(reader.Query<UserSession>().Any(x => x.UserId == id));
+                Assert.False(reader.Query<UserChangeRecord>().Any(x => x.UserId == id));
+            }
+            using (var scope = RootService.CreateScope())
+                Assert.True(await Service(scope.ServiceProvider.GetRequiredService<IUnitOfWork>()).DeactivateDueUser(id, default));
+
+            using var check = RootService.CreateScope();
+            var committed = check.ServiceProvider.GetRequiredService<IUnitOfWork>();
+            var disabled = committed.Query<User>().Single(x => x.Id == id);
+            Assert.False(disabled.IsEnable);
+            Assert.Null(disabled.DeactivationAt);
+            Assert.False(committed.Query<UserSession>().Any(x => x.UserId == id));
+            Assert.Equal("定时取消激活", committed.Query<UserChangeRecord>().Single(x => x.UserId == id).Source);
         }
 
         [Fact]

@@ -229,7 +229,13 @@ const uploaded = await this.mutation.run(
 );
 ```
 
-The framework recognizes a standard creation by the single root field `createX(request: $request)`, even if the field is aliased. An SDK method that issues an ordinary create uses `context?.forCreate()` as its Apollo context. Operations that already have a request number keep their own reconciliation flow.
+The framework recognizes a standard creation by the single root field `createX(request: $request)`, even if the field is aliased. An SDK method that issues an ordinary create uses `context?.forCreate()` as its Apollo context. Business fields such as `requestNo` have no effect on this choice.
+
+When upgrading payment, refund or approval operations that already reconcile a lost receipt, import `RECONCILED_CREATE` from `@geexcode/geex-angular`. Pass it as the fourth argument to `mutation.run(document, variables, confirmed, RECONCILED_CREATE)` or as `context: RECONCILED_CREATE` in the SDK's Apollo call. This leaves replay handling and receipt checks to that operation. Keep the three-argument call for ordinary forms.
+
+The approval wizard uses this context for standalone applications with a request number and for applications linked to a record with a revision. A link to an unversioned record keeps the default receipt check.
+
+For `GeexEditConflict.reject`, provide `review` to compare a fresh read with the draft. You can remove a redundant `confirm` callback in this case. If the operation requires confirmation before refreshing, provide `confirm` alone.
 
 For each ordinary create, the Geex Apollo link sets `X-Geex-Create-Attempt` automatically. Deploy the server update to all instances first. Allow this header in custom CORS policies and forward it unchanged through proxies, including for multipart uploads. Servers sharing the same Redis database and application namespace reserve each attempt for 20 minutes. If a connection drops after a write and the browser resends the request, a repeated attempt returns the GraphQL error `CreateResultUnconfirmed`. This tells the editor to ask the operator to verify the original result. Older clients that omit the header have no transport replay protection.
 
@@ -325,6 +331,8 @@ For offset queries whose sort input exposes a unique `id`, send `sort: this.page
 For a date-only range, use `this.dateRangeFilter(params.createDate)` on a non-empty range. It includes the start of the first local day (`gte`) and stops before the start of the day after the last one (`lt`). Use the original instants for filters that let the user pick a time.
 
 In `RoutedEditComponent<Params, Detail, FormValue>`, declare the form input independently of query results. Computed totals can stay in `Detail`. Call `this.bindForm(form)` once after loading or resetting controls. It captures an independent baseline for nested lines and attachments. Use `form.getChanges(editable)` to normalize both values before comparison. Native Angular groups also work with the layout when the operation submits all fields.
+
+If the editor stays open after saving, pass the returned detail to `this.rememberSaved(detail)`. A notification can arrive after the user has started another edit. In a custom `checkDataChange`, first verify that the same form and record are still active. If `this.acceptCommitted(latest)` returns true, keep the new draft. The committed detail matches the saved content and supplies the revision for the next edit. For a different server change, start the conflict review before loading related data.
 
 For a routed editor, import `EditPageLayoutComponent` and `EditLoadErrorComponent`. Set `title` to the localized action. With `recordName`, the breadcrumb shows the action before the saved name. The name is the final heading and the workspace tab title, for example `Identity > Roles > Edit role > user`. Without a record name, the action is the heading. Supply `recordUrl` when the record has a detail route. Reserve status tags for business state. Project the horizontal form into the card. The page owns business validation, permissions and the operation contract. The layout runs the save action. `RoutedEditComponent.onSaved()` refreshes the originating list and closes the source editor. For a separate confirmed action that keeps the editor open, call `this.invalidateOrigin()` to notify that same list. Discard any invalidated form before reloading and let the user retry the read independently.
 

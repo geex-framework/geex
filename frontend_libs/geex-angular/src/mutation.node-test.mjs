@@ -289,7 +289,8 @@ describe("enterprise form submissions", () => {
     ]) {
       const { action, apollo, calls, messages } = setup();
       const document = parse("mutation createItem($request: Input!) { " + field + "(request: $request) { id } }");
-      const send = () => action.run(document, variables, () => true);
+      const context = field.includes("editItem") ? undefined : createContext.RECONCILED_CREATE;
+      const send = () => action.run(document, variables, () => true, context);
       apollo.result = throwError(() => new Error("lost reply"));
       assert.equal(await send(), undefined);
       assert.equal(messages.length, 0);
@@ -297,21 +298,29 @@ describe("enterprise form submissions", () => {
       assert.equal((await send()).ok, true);
       assert.equal(calls.length, 2);
       assert.equal(calls[1].variables, variables);
+      assert.equal(calls[1].context, context);
     }
   });
 
-  it("uses only the actual request when identifying numbered retries or writes to an existing order", async () => {
+  it("keeps writes targeting an existing order outside ordinary creates", async () => {
     const { action, apollo, calls, messages } = setup();
     const order = parse("mutation Refund($id: ID!, $request: Refund!) { createExampleEntityRefund(id: $id, request: $request) { id } }");
-    const item = parse("mutation Save($input: Input!) { createItem(request: $input) { id } }");
     apollo.result = throwError(() => new Error("offline"));
     await action.run(order, { id: "order", request: { orderRevision: "r1" } }, Boolean);
-    await action.run(item, { input: { requestNo: "saved-1" } }, Boolean);
     assert.equal(messages.length, 0);
-    await action.run(item, { id: "extra", request: { requestNo: "unused" },
-      input: { requestNo: " ", nested: { requestNo: "unrelated" } } }, Boolean);
-    assert.equal(calls.length, 3);
-    assert.equal(messages[0], dict.geexI18nPacks["zh-cn"].Geex.mutation.checkCreate);
+    assert.equal(calls.length, 1);
+  });
+
+  it("checks the receipt for an ordinary create regardless of business field names", async () => {
+    const item = parse("mutation Save($input: Input!) { saved: createItem(request: $input) { id } }");
+    for (const input of [{ requestNo: "PO-123" }, { refundRequestNo: "R" },
+      { associatedEntityId: "order", associatedEntityRevision: "" }, { nested: { requestNo: "unrelated" } }]) {
+      const { action, apollo, calls, messages } = setup();
+      apollo.result = throwError(() => new Error("offline"));
+      await action.run(item, { input }, Boolean);
+      assert.equal(messages[0], dict.geexI18nPacks["zh-cn"].Geex.mutation.checkCreate);
+      assert.equal(calls[0].context.httpContext.get(createContext.CURRENT_CREATE_DRAFT)(), true);
+    }
   });
 
   it("checks a lost receipt before preparing permissions again, even for a page-owned form", async () => {

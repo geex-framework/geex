@@ -68,8 +68,6 @@ namespace Geex.Analyzer.Analyzers
         private static readonly ImmutableDictionary<string, ImmutableArray<string>> UnsupportedProperties =
             ImmutableDictionary.CreateRange(new[]
             {
-                new KeyValuePair<string, ImmutableArray<string>>("System.String",
-                    ImmutableArray.Create("Length")), // 仅在$match阶段不支持
                 new KeyValuePair<string, ImmutableArray<string>>("System.DateTime",
                     ImmutableArray.Create("Ticks", "TimeOfDay", "Kind")), // Ticks和TimeOfDay在任何地方都不支持，Kind在$match阶段不支持
                 new KeyValuePair<string, ImmutableArray<string>>("System.DateTimeOffset",
@@ -81,10 +79,6 @@ namespace Geex.Analyzer.Analyzers
         // Where 和 Select 共用 MongoPipeline.BuildMongoSelectExpression.
         private static readonly ImmutableHashSet<string> SupportedDateTimeProperties =
             ImmutableHashSet.Create("Year", "Month", "Day", "Hour", "Minute", "Second", "Millisecond", "DayOfWeek", "DayOfYear", "Date");
-
-        // 支持的TimeSpan属性（在Select中支持）
-        private static readonly ImmutableHashSet<string> SupportedTimeSpanProperties =
-            ImmutableHashSet.Create("Ticks", "TotalMilliseconds", "TotalSeconds", "TotalMinutes", "TotalHours", "TotalDays");
 
         // Where子句中有参数限制的字符串方法
         private static readonly ImmutableHashSet<string> StringMethodsWithParameterConstraints =
@@ -175,7 +169,7 @@ namespace Geex.Analyzer.Analyzers
         {
             var name = access.Property.Name;
             var type = access.Property.ContainingType.ToDisplayString();
-            if (IsPropertySupportedInCurrentContext(type, name, predicate)) return;
+            if (type == "System.DateTime" && SupportedDateTimeProperties.Contains(name)) return;
             if (predicate && IsDateTimeType(type) && DependsOn(access.Instance, parameter))
             {
                 ReportDiagnostic(context, NotSupportedDateTimePropertyInMatchRule, access.Syntax.GetLocation(), $"{type}.{name}");
@@ -193,22 +187,6 @@ namespace Geex.Analyzer.Analyzers
             }
         }
 
-        private static bool IsPropertySupportedInCurrentContext(string typeName, string propertyName, bool isInWhere)
-        {
-            // String.Length只在$match阶段不支持
-            if (typeName == "System.String" && propertyName == "Length" && !isInWhere)
-                return true;
-
-            if (typeName == "System.DateTime" && SupportedDateTimeProperties.Contains(propertyName))
-                return true;
-
-            // TimeSpan属性在Select中的支持情况
-            if (typeName == "System.TimeSpan" && !isInWhere && SupportedTimeSpanProperties.Contains(propertyName))
-                return true;
-
-            return false;
-        }
-
         /// <summary>
         /// 统一的诊断报告方法
         /// </summary>
@@ -223,7 +201,6 @@ namespace Geex.Analyzer.Analyzers
         {
             return (typeName, propertyName) switch
             {
-                ("System.String", "Length") => "在$match阶段不支持String.Length，考虑使用聚合管道或在Select阶段使用",
                 _ when typeName.Contains("DateTime") && (propertyName == "Ticks" || propertyName == "TimeOfDay") =>
                     "Ticks和TimeOfDay属性在MongoDB查询中不受支持，考虑使用支持的日期属性如Year, Month, Day等",
                 _ when typeName.Contains("DateTime") && propertyName == "Kind" =>

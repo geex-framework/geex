@@ -5,6 +5,7 @@ using Geex.Storage;
 using Geex.Extensions.Identity;
 using Geex.Extensions.ApprovalFlows;
 using System.Net;
+using Geex.Extensions.Messaging;
 using Geex.Extensions.Messaging.Core.Entities;
 using Microsoft.Extensions.DependencyInjection;
 using Volo.Abp;
@@ -58,6 +59,34 @@ public sealed partial class ApprovalFlowLifecycleTests
         var active = flow["activeNode"]!["id"]!.GetValue<string>();
         Assert.NotEqual(setup.NodeId, active);
         Assert.Equal(active, Assert.Single(flow["rejectTargetNodeIds"]!.AsArray())!.GetValue<string>());
+    }
+
+    [Fact]
+    public async Task Transfer_notifies_the_new_reviewer_of_both_the_handover_and_the_pending_step()
+    {
+        var setup = await CreateFlow();
+        using var client = UserClient(setup.Approver);
+        var revision = await ReadFlowRevision(client, setup.FlowId);
+        var result = await Execute(client, $$"""
+            mutation {
+              transferApprovalFlowNode(nodeId: "{{setup.NodeId}}", userId: "{{setup.CreatorId}}", revision: "{{revision}}") { id }
+            }
+            """);
+        Assert.Null(result["errors"]);
+
+        using var scope = RootService.CreateScope();
+        var reader = scope.ServiceProvider.GetRequiredService<IUnitOfWork>();
+        var ids = reader.Query<MessageDistribution>().Where(x => x.ToUserId == setup.CreatorId).Select(x => x.MessageId).ToArray();
+        var notices = reader.Query<Message>().Where(x => ids.Contains(x.Id)).ToList();
+        Assert.Equal(2, notices.Count);
+        Assert.Single(notices, x => x.Title.Contains($"已由 {setup.Approver} 移交给您"));
+        Assert.Single(notices, x => x.Title.Contains("需要您进行审批"));
+        Assert.All(notices, x =>
+        {
+            Assert.Equal(setup.FlowId, x.Meta?["ApprovalFlowId"]?.GetValue<string>());
+            Assert.Equal(MessageSeverityType.Warn, x.Severity);
+            Assert.Equal(setup.CreatorId, Assert.Single(x.ToUserIds));
+        });
     }
 
     [Fact]

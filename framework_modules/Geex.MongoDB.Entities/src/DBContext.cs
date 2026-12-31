@@ -540,7 +540,7 @@ namespace MongoDB.Entities
                     if (entity is IRevisioned && !ownsTransaction) RememberUncommittedRevision(snapshot);
                     entity.DbContext = null;
                 }
-                if (ownsTransaction) await Session.CommitTransactionAsync(cancellation);
+                if (ownsTransaction) await CommitMongoTransactionAsync(cancellation);
                 return count;
             }
             catch
@@ -677,8 +677,7 @@ namespace MongoDB.Entities
                 if (pending.Length == 0) return contexts;
 
                 // Hooks may query inside the transaction. Plain validation must not start a snapshot.
-                if (SupportTransaction && !Session.IsInTransaction && !IsInExplicitTransaction)
-                    Session.StartTransaction();
+                if (!IsInExplicitTransaction) TryEnsureTransaction();
                 foreach (var (key, entity) in pending)
                 {
                     var tracked = MemoryDataCache[entity.GetType()];
@@ -827,9 +826,10 @@ namespace MongoDB.Entities
                 }
             }
             MergedBulkWriteResult result;
+            PreparedSave? save = null;
             try
             {
-                var save = await PrepareSaveChangesAsync(cancellation);
+                save = await PrepareSaveChangesAsync(cancellation);
                 result = await PersistChangesAsync(save, cancellation);
             }
             catch (Exception ex)
@@ -843,6 +843,17 @@ namespace MongoDB.Entities
                 else Logger.LogError(ex, "Error saving changes.");
                 try { await AbortTransactionAsync(CancellationToken.None); }
                 catch (Exception abortError) { Logger.LogError(abortError, "Failed to abort the save transaction."); }
+                if (save != null && ex is MongoException error && !error.HasErrorLabel("UnknownTransactionCommitResult"))
+                {
+                    // Earlier hooks can detach or replace an instance before the write set is final.
+                    var batches = from entity in save.Entities
+                                  let resolve = save.Contexts.GetValueOrDefault(entity)?.ResolveWriteError
+                                  where resolve != null
+                                  group entity by resolve;
+                    foreach (var batch in batches)
+                        if (await batch.Key(batch, error, cancellation) is { } rejection)
+                            throw rejection;
+                }
                 throw;
             }
 
@@ -1017,6 +1028,19 @@ namespace MongoDB.Entities
             ArgumentNullException.ThrowIfNull(entities);
             foreach (var entity in entities.ToArray()) Detach(entity);
         }
+
+        /// <summary>
+        /// Join the current transaction or start one for the next SaveChanges.
+        /// An explicit transaction keeps its owner. Returns false when transactions are unsupported.
+        /// </summary>
+        public bool TryEnsureTransaction()
+        {
+            ThrowIfTransactionAborted();
+            if (!SupportTransaction) return false;
+            if (!Session.IsInTransaction) Session.StartTransaction();
+            return true;
+        }
+
         /// <summary>
         /// 显式开启事务
         /// 显式开启的事务需要手动显式提交(或在Dispose的时候被回滚)

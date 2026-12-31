@@ -154,8 +154,7 @@ public partial class UserSession : Entity<UserSession>
 
     internal async Task<bool> RevokeAsync(CancellationToken cancellationToken = default)
     {
-        if (DbContext.SupportTransaction && !DbContext.Session.IsInTransaction)
-            DbContext.Session.StartTransaction();
+        DbContext.TryEnsureTransaction();
         var deleted = await DbContext.Collection<UserSession>().DeleteOneAsync(DbContext.Session,
             x => x.Id == Id && x.Token == Token, cancellationToken: cancellationToken);
         if (deleted.DeletedCount == 0) return false;

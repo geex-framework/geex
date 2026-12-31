@@ -12,6 +12,48 @@ namespace MongoDB.Entities.Tests;
 public class TestTrackedSaveRetry
 {
     [TestMethod]
+    [DataRow(false)]
+    [DataRow(true)]
+    public async Task Starting_a_transaction_before_reading_preserves_the_commit_owner(bool explicitOwner)
+    {
+        using var seed = new DbContext();
+        var book = seed.Attach(new Book { Title = "Original" });
+        try
+        {
+            await seed.SaveChanges();
+            using var work = new DbContext();
+            await using var transaction = explicitOwner ? work.StartExplicitTransaction() : null;
+            work.TryEnsureTransaction().ShouldBeTrue();
+            work.Session.IsInTransaction.ShouldBeTrue();
+            work.Query<Book>().Single(x => x.Id == book.Id).Title = "Updated";
+            var committed = 0;
+            work.AfterSave(book.Id, () => { committed++; return Task.CompletedTask; });
+            work.TryEnsureTransaction().ShouldBeTrue();
+            await work.SaveChanges();
+            if (explicitOwner)
+            {
+                committed.ShouldBe(0);
+                (await DB.Collection<Book>().Find(x => x.Id == book.Id).SingleAsync()).Title.ShouldBe("Original");
+                await work.CommitExplicitTransaction();
+            }
+            committed.ShouldBe(1);
+            (await DB.Collection<Book>().Find(x => x.Id == book.Id).SingleAsync()).Title.ShouldBe("Updated");
+        }
+        finally
+        {
+            await DB.Collection<Book>().DeleteOneAsync(x => x.Id == book.Id);
+        }
+    }
+
+    [TestMethod]
+    public void A_deployment_without_transactions_leaves_the_decision_to_the_caller()
+    {
+        using var work = new DbContext { SupportTransaction = false };
+        work.TryEnsureTransaction().ShouldBeFalse();
+        work.Session.IsInTransaction.ShouldBeFalse();
+    }
+
+    [TestMethod]
     [DataRow("dispose")]
     [DataRow("abort")]
     [DataRow("save")]
@@ -134,6 +176,7 @@ public class TestTrackedSaveRetry
         aborted.ShouldBe(1);
         context.Session.IsInTransaction.ShouldBeFalse();
         committedCallbacks.ShouldBe(0);
+        Should.Throw<InvalidOperationException>(() => context.TryEnsureTransaction());
         await Should.ThrowAsync<InvalidOperationException>(() => context.SaveChanges());
         (await DB.Collection<Author>().Find(x => x.Id == author.Id).AnyAsync()).ShouldBeFalse();
         (await DB.Collection<Book>().Find(x => x.Id == book.Id).AnyAsync()).ShouldBeFalse();

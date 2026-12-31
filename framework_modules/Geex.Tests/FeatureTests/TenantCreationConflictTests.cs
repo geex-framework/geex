@@ -6,7 +6,6 @@ using Geex.Extensions.Requests.MultiTenant;
 using Geex.Storage;
 using HotChocolate;
 using HotChocolate.Execution;
-using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.DependencyInjection;
 using MongoDB.Bson;
 using MongoDB.Driver;
@@ -19,22 +18,24 @@ public sealed class TenantCreationConflictTests(TestApplicationFactory factory) 
 {
     private sealed class Contender(IServiceProvider services) : GeexDbContext(services)
     {
-        private int _reads;
+        public int Rechecks { get; private set; }
         public Action? AfterFirstRead { get; set; }
 
         public override IMongoCollection<T> Collection<T>()
         {
             // 首次查重时对方尚未提交. 用真实事务控制两次主库读取间的提交顺序.
-            if (typeof(T) == typeof(Tenant) && AfterFirstRead != null && ++_reads == 2)
+            if (typeof(T) == typeof(Tenant) && AfterFirstRead != null && ++Rechecks == 2)
                 AfterFirstRead();
             return base.Collection<T>();
         }
     }
 
     [Theory]
-    [InlineData(true)]
-    [InlineData(false)]
-    public async Task PendingTenantCodeIsDuplicateOnlyAfterTheOtherCreatorCommits(bool commit)
+    [InlineData(true, 1)]
+    [InlineData(false, 1)]
+    [InlineData(true, 5)]
+    [InlineData(false, 5)]
+    public async Task PendingTenantCodeIsDuplicateOnlyAfterTheOtherCreatorCommits(bool commit, int batchSize)
     {
         var code = $"pending_{ObjectId.GenerateNewId()}";
         var first = ScopedService.GetRequiredService<IUnitOfWork>();
@@ -47,21 +48,22 @@ public sealed class TenantCreationConflictTests(TestApplicationFactory factory) 
                 .As<IUnitOfWork>().InstancePerLifetimeScope());
         var second = (Contender)scope.Resolve<IUnitOfWork>();
         await using var contender = second.StartExplicitTransaction();
+        var otherCodes = Enumerable.Range(1, batchSize - 1).Select(i => $"{code}_{i}").ToArray();
+        foreach (var otherCode in otherCodes) second.Create(new CreateTenantRequest { Code = otherCode, Name = "Other" });
         second.Create(new CreateTenantRequest { Code = code, Name = "Second" });
-        var failure = await Should.ThrowAsync<MongoException>(() => second.SaveChanges());
-        var accessor = RootService.GetRequiredService<IHttpContextAccessor>();
-        var previous = accessor.HttpContext;
+        var rechecking = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        second.TransactionAborted += () => second.AfterFirstRead = () => rechecking.TrySetResult();
+        var elapsed = System.Diagnostics.Stopwatch.StartNew();
+        var failed = Record.ExceptionAsync(async () => await second.SaveChanges());
+        await rechecking.Task.WaitAsync(TimeSpan.FromSeconds(10));
+        if (commit) await first.CommitExplicitTransaction();
+        var failure = await failed;
+        elapsed.Stop();
+        if (commit) Assert.IsType<BusinessException>(failure);
+        else Assert.IsAssignableFrom<MongoException>(failure);
         var executor = await RootService.GetRequiredService<IRequestExecutorResolver>().GetRequestExecutorAsync();
         var handler = executor.Services.GetRequiredService<IErrorHandler>();
-        IError error;
-        try
-        {
-            accessor.HttpContext = new DefaultHttpContext { RequestServices = scope.Resolve<IServiceProvider>() };
-            if (commit)
-                second.AfterFirstRead = () => first.CommitExplicitTransaction().GetAwaiter().GetResult();
-            error = handler.Handle(handler.CreateUnexpectedError(failure).Build());
-        }
-        finally { accessor.HttpContext = previous; }
+        var error = handler.Handle(handler.CreateUnexpectedError(failure!).Build());
 
         var snapshots = new List<object>();
         if (commit)
@@ -82,12 +84,18 @@ public sealed class TenantCreationConflictTests(TestApplicationFactory factory) 
             await VerifyPersistedState("retry", "Retry");
         }
         await TestExtensions.WriteBusinessEvidence(nameof(PendingTenantCodeIsDuplicateOnlyAfterTheOtherCreatorCommits),
-            new { code, commit, errorCode = error.Code, error.Message, snapshots });
+            new { code, commit, batchSize, second.Rechecks, elapsed.ElapsedMilliseconds, errorCode = error.Code, error.Message, snapshots });
+        Assert.InRange(second.Rechecks, 2, 5);
 
         async Task VerifyPersistedState(string phase, string? name)
         {
             using var check = RootService.CreateScope();
             var db = check.ServiceProvider.GetRequiredService<IUnitOfWork>().DbContext;
+            if (otherCodes.Length > 0)
+            {
+                Assert.False(await db.Collection<Tenant>().Find(Builders<Tenant>.Filter.In(x => x.Code, otherCodes)).AnyAsync());
+                Assert.False(await db.Collection<Role>().Find(Builders<Role>.Filter.In(x => x.TenantCode, otherCodes)).AnyAsync());
+            }
             var tenant = await db.Collection<Tenant>().Find(x => x.Code == code).SingleOrDefaultAsync();
             var roles = await db.Collection<Role>().Find(x => x.TenantCode == code).ToListAsync();
             var selection = await db.Collection<DefaultRoleSelection>().Find(x => x.TenantCode == code).SingleOrDefaultAsync();

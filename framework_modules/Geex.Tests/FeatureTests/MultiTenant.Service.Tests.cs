@@ -1,3 +1,4 @@
+using Geex.Extensions.Authentication;
 using Geex.Extensions.Authorization;
 using Geex.Extensions.Identity.Core.Entities;
 using Geex.Extensions.Requests.MultiTenant;
@@ -49,8 +50,10 @@ namespace Geex.Tests.FeatureTests
             current.Detail.ShouldBeSameAs(originalDetail);
         }
 
-        [Fact]
-        public async Task ConcurrentTenantCreatesShouldReportDuplicateCodeAtCommit()
+        [Theory]
+        [InlineData(false)]
+        [InlineData(true)]
+        public async Task ConcurrentTenantCreatesShouldReportDuplicateCodeAtCommit(bool initialize)
         {
             var code = $"race_{ObjectId.GenerateNewId()}";
             using var firstScope = ScopedService.CreateScope();
@@ -59,7 +62,12 @@ namespace Geex.Tests.FeatureTests
             var second = secondScope.ServiceProvider.GetRequiredService<IUnitOfWork>();
 
             first.Create(new CreateTenantRequest { Code = code, Name = "First" });
-            var candidate = second.Create(new CreateTenantRequest { Code = code, Name = "Second" });
+            using var actor = secondScope.ServiceProvider.GetRequiredService<ICurrentUser>().Change(GeexConstants.SuperAdminId);
+            var request = new CreateTenantRequest { Code = code, Name = "Second" };
+            var candidate = initialize
+                ? await second.Request(new ProvisionTenantRequest(request,
+                    new TenantInitialization { AdminUsername = "admin", Password = "test-tenant-password" }))
+                : second.Create(request);
             using var tenant = secondScope.ServiceProvider.GetRequiredService<ICurrentTenant>().Change(code);
             var admin = second.Query<Role>().Single(x => x.TenantCode == code && x.Code == Role.AdminCode);
             var preview = second.GetEnforcer().ReadRoleGrants(admin.Id);
@@ -68,10 +76,14 @@ namespace Geex.Tests.FeatureTests
             second.GetEnforcer().ReadRoleGrants(admin.Id).Revision.ShouldBe(preview.Revision);
             var error = await Should.ThrowAsync<BusinessException>(async () => await second.SaveChanges());
             error.Message.ShouldContain("租户编码已存在");
+            Assert.IsAssignableFrom<global::MongoDB.Driver.MongoException>(error.InnerException);
 
             using var readScope = ScopedService.CreateScope();
             var reader = readScope.ServiceProvider.GetRequiredService<IUnitOfWork>();
             reader.Query<Tenant>().Single(x => x.Code == code).Name.ShouldBe("First");
+            using var current = readScope.ServiceProvider.GetRequiredService<ICurrentTenant>().Change(code);
+            reader.Query<Org>().Any(x => x.TenantCode == code).ShouldBeFalse();
+            reader.Query<User>().Any(x => x.TenantCode == code).ShouldBeFalse();
         }
 
         [Fact]
@@ -173,24 +185,24 @@ namespace Geex.Tests.FeatureTests
             }
         }
 
-        [Fact]
-        public async Task CreateTenantWithDuplicateCodeShouldThrow()
+        [Theory]
+        [InlineData(false)]
+        [InlineData(true)]
+        public async Task CreateTenantWithDuplicateCodeShouldThrow(bool committed)
         {
             var code = $"duplicate_{ObjectId.GenerateNewId()}";
             using var scope = ScopedService.CreateScope();
             var uow = scope.ServiceProvider.GetRequiredService<IUnitOfWork>();
-            uow.Create(new CreateTenantRequest { Code = code, Name = "First" });
-            await uow.SaveChanges();
+            var first = uow.Create(new CreateTenantRequest { Code = code, Name = "First" });
+            if (committed) await uow.SaveChanges();
 
             using var duplicate = ScopedService.CreateScope();
-            var second = duplicate.ServiceProvider.GetRequiredService<IUnitOfWork>();
-            var error = await Should.ThrowAsync<BusinessException>(async () =>
-            {
-                second.Create(new CreateTenantRequest { Code = code, Name = "Second" });
-                await second.SaveChanges();
-            });
+            var second = committed ? duplicate.ServiceProvider.GetRequiredService<IUnitOfWork>() : uow;
+            var error = Should.Throw<BusinessException>(() =>
+                second.Create(new CreateTenantRequest { Code = code, Name = "Second" }));
             error.ExceptionCode.ShouldBe(GeexExceptionType.ValidationFailed.Value);
             error.Message.ShouldContain("租户编码已存在");
+            second.Query<Tenant>().Single(x => x.Code == code).Id.ShouldBe(first.Id);
         }
 
         [Fact]

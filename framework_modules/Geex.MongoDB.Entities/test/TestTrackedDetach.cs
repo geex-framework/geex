@@ -106,6 +106,38 @@ public class TestTrackedDetach
     }
 
     [TestMethod]
+    [DataRow(false)]
+    [DataRow(true)]
+    public async Task Only_the_final_instances_can_resolve_a_failed_save(bool replace)
+    {
+        using var seed = new DbContext();
+        var original = seed.Attach(new RevisionedNote { Name = "original" });
+        await seed.SaveChanges();
+
+        using var work = new DbContext();
+        work.Attach(new RevisionedNote { Id = original.Id, Name = "duplicate" });
+        var note = work.Attach(new GuardedNote());
+        var calls = new List<IEntityBase>();
+        void Observe(TrackedSaveContext save) => save.ResolveWriteError = (entities, _, _) =>
+        {
+            calls.AddRange(entities);
+            return Task.FromResult<Exception?>(null);
+        };
+        note.Configure = save =>
+        {
+            Observe(save);
+            work.Detach(note);
+            if (replace) work.Attach(new GuardedNote { Id = note.Id, Configure = Observe });
+        };
+
+        var error = await Should.ThrowAsync<MongoWriteException>(() => work.SaveChanges());
+        error.WriteError.Code.ShouldBe(11000);
+        calls.Count.ShouldBe(replace ? 1 : 0);
+        if (replace) calls[0].ShouldNotBeSameAs(note);
+        (await seed.Collection<RevisionedNote>().Find(x => x.Id == original.Id).SingleAsync()).Name.ShouldBe("original");
+    }
+
+    [TestMethod]
     public async Task Detaching_in_the_legacy_hook_skips_the_tracked_hook_on_the_same_instance()
     {
         using var context = new DbContext();

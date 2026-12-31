@@ -1,9 +1,12 @@
+using Autofac;
+using Autofac.Extensions.DependencyInjection;
 using Geex.Extensions.Authentication;
 using Geex.Extensions.Authentication.Core.Utils;
 using Geex.Extensions.Authorization;
 using Geex.Extensions.Authorization.Gql.Types;
 using Geex.Extensions.Authorization.Requests;
 using Geex.Extensions.Identity;
+using Geex.Storage;
 
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.AspNetCore.Mvc.Testing.Handlers;
@@ -28,6 +31,28 @@ namespace Geex.Tests
         public IServiceProvider ScopedService { get; set; }
         public string GqlEndpoint { get; set; } = "/graphql";
 
+        private sealed class ObservedWork(IServiceProvider services, List<(Type, bool)> queries) : GeexDbContext(services)
+        {
+            public override IQueryable Query(Type entityType, global::MongoDB.Driver.AggregateOptions? options = null)
+            {
+                queries.Add((entityType, Session.IsInTransaction));
+                return base.Query(entityType, options);
+            }
+        }
+
+        protected ILifetimeScope ObserveQueries(out IReadOnlyList<(Type Entity, bool InTransaction)> queries)
+        {
+            var observed = new List<(Type, bool)>();
+            queries = observed;
+            return RootService.GetRequiredService<ILifetimeScope>().BeginLifetimeScope(builder =>
+            {
+                // Resolve IServiceScopeFactory locally so nested units of work share the observation.
+                builder.Populate([]);
+                builder.Register(c => new ObservedWork(c.Resolve<IServiceProvider>(), observed))
+                    .As<IUnitOfWork>().InstancePerLifetimeScope();
+            });
+        }
+
         protected async Task SaveUserPermissions(string userId, params AppPermission[] permissions)
         {
             using var scope = RootService.CreateScope();
@@ -44,7 +69,7 @@ namespace Geex.Tests
         {
             if (!CaptureGraphQlAttribute.Enabled) return Factory.CreateClient();
             var options = Factory.ClientOptions;
-            var handlers = new List<DelegatingHandler> { new CaptureGraphQlAttribute.Handler(userId) };
+            var handlers = new List<DelegatingHandler> { new CaptureGraphQlAttribute.Handler(userId, ScopedService.GetRequiredService<HotChocolate.ISchema>()) };
             if (options.AllowAutoRedirect) handlers.Add(new RedirectHandler(options.MaxAutomaticRedirections));
             if (options.HandleCookies) handlers.Add(new CookieContainerHandler());
             return Factory.CreateDefaultClient(options.BaseAddress, handlers.ToArray());

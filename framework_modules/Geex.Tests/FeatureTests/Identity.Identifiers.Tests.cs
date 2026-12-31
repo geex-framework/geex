@@ -8,6 +8,7 @@ using Geex.Extensions.Identity.Core.Entities;
 using Geex.Extensions.Identity.Requests;
 using Geex.Extensions.Requests.Accounting;
 using Geex.MultiTenant;
+using Geex.Storage;
 using HotChocolate;
 using HotChocolate.Execution;
 using Microsoft.Extensions.DependencyInjection;
@@ -164,6 +165,17 @@ public sealed class IdentityIdentifierTests(TestApplicationFactory factory) : Te
         db.Query<IUser>().Single(x => x.Id == id).Nickname.ShouldBe("实体编辑");
         var entry = db.Query<UserChangeRecord>().Single(x => x.UserId == id && x.Source == "编辑用户");
         entry.Changes.ShouldHaveSingleItem().Key.ShouldBe("nickname");
+    }
+
+    [Fact]
+    public async Task DirectUserEditRequiresTheUnitOfWorkUsedByScopedIdentityServices()
+    {
+        var id = await Create();
+        using var scope = RootService.CreateScope();
+        using var other = new GeexDbContext(scope.ServiceProvider);
+        var user = other.Query<IUser>().Single(x => x.Id == id);
+        var failure = await AttemptInvalidEditAndCheckSavedState(other, user, id, user.Revision);
+        Assert.IsType<InvalidOperationException>(failure);
     }
 
     [Fact]

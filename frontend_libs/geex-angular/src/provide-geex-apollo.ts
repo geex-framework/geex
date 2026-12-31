@@ -112,7 +112,7 @@ export function createGeexUriLink(baseUrl: string): ApolloLink {
   // A link can forward the same operation again. A new submission can reuse the caller's context.
   const attempts = new WeakMap<ApolloLink.Operation, string>();
   return new ApolloLink((operation, forward) => {
-    if (ordinaryCreate(operation.query, operation.variables)) {
+    if (ordinaryCreate(operation.query, operation.getContext())) {
       let attempt = attempts.get(operation);
       if (!attempt) {
         attempt = Array.from(crypto.getRandomValues(new Uint8Array(16)), byte => byte.toString(16).padStart(2, "0")).join("");

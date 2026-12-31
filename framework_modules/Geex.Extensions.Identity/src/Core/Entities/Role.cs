@@ -135,7 +135,7 @@ namespace Geex.Extensions.Identity.Core.Entities
                 throw new BusinessException(GeexExceptionType.ValidationFailed, message: "系统内置角色不可删除.");
             cancellation.ThrowIfCancellationRequested();
             var work = this.RequireTracked();
-            if (DbContext.SupportTransaction && !DbContext.Session.IsInTransaction) DbContext.Session.StartTransaction();
+            DbContext.TryEnsureTransaction();
             if (work.Query<IUser>().InTenant(TenantCode).Any(x => x.RoleIds.Contains(Id)) || Users.Any())
                 throw new BusinessException(GeexExceptionType.ValidationFailed, message: "角色仍有成员, 请先移除成员.");
             DefaultRoleSelection.Prepare(work, this, false)?.Invoke();

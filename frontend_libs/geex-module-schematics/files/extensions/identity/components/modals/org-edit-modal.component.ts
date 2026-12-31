@@ -101,7 +101,6 @@ export class OrgEditModalComponent extends ModalComponentBase implements OnInit 
     const draft = this.org;
     await this.recovery.reject(draft, {
       current: () => this.org === draft,
-      confirm: () => this.mutation.confirmRefresh(),
       read: async () => {
         const latest = initial ?? await this.readOrg(id);
         initial = undefined;

@@ -4,6 +4,8 @@
 
 ## 业务订单归属
 
+当 .NET 调用方按原退款请求号重试时, 申请应保留原 `ClientSn`/`Amount`/`BusinessRequestId`. 独立退款的 `BusinessRequestId` 为空. 若改为关联业务审批, 则经办人应先核实原退款的处理结果, 再为确需另办的申请分配新号.
+
 若业务订单在首次登记前已变更或删除, 则收款接口应在核实租户内原号未登记后随冲突返回匹配本次请求的 `extensions.unregisteredRequestNo`. 仅在号码匹配时刷新订单. 若刷新后原订单已不存在, 则经办人应停止收款. 订单仍可收款时, 重新核对后再换号. 普通 409 可能发生在登记之后, 此时保留原号/原金额/所审版本, 以同一请求核实结果.
 
 升级前停写并核对每笔退款的 `PaymentId`/`ClientSn`/租户. 若退款无法匹配原支付单, 则 `payment_attempts` 应在重算额度前要求核账. 已执行过该迁移的库需另行按渠道记录核对异常关联与实退/在途占额, 迁移不会自动重跑.
@@ -61,7 +63,11 @@ var result = await work.Request(new ConfirmPaymentReviewRequest(row.ClientSn, ro
 - 若渠道无法确认同一笔扣款, 则支付单应保持待核实状态.
 - 当已确认的支付单再次收到确认请求时, 服务端应直接返回原结果, 避免重复履约.
 
-## 并发退款回执
+## 支付与退款回执
+
+渠道回执在单次结算中复用已核实租户/业务号和渠道的交易记录. 外部代码仍可通过工作单元发送 `CompletePaymentRequest` 或 `CompletePaymentRefundRequest`. 内置回调直接调用同一结算逻辑. 若应用通过拦截完成请求联动业务, 则升级时应改为处理 [支付成功](src/Abstractions/Events/PaymentSucceededEvent.cs)/[异常收款](src/Abstractions/Events/PaymentReviewRequiredEvent.cs)/[退款成功](src/Abstractions/Events/PaymentRefundSucceededEvent.cs)或[退款失败](src/Abstractions/Events/PaymentRefundFailedEvent.cs)事件.
+
+### 并发退款回执
 
 当同一租户下同一笔退款收到多份有效成功回执时, [支付模块](src/Core/Handlers/PaymentAttempts.cs)应只把预留金额转为实退一次. 若先行事务回滚, 则后到的回执可继续结算.
 

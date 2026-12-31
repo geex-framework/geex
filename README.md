@@ -40,7 +40,7 @@ mutation CreateInventoryProject {
 }
 ```
 
-用响应中的 `data.generateTemplate.url` 在 5 分钟内下载 `acme.zip`. 解压后在项目根目录运行 `pnpm dlx @geexcode/geex-module-schematics@11.0.0 init`. 组织名用于域名和代码标识符, 可用 `Acme` 或 `acme-shop`. 若返回 `TemplateNameConflict`, 根据 `errors[].extensions.field` 修改对应名称后重试.
+用响应中的 `data.generateTemplate.url` 在 5 分钟内下载 `acme.zip`. 解压后在项目根目录运行 `pnpm dlx @geexcode/geex-module-schematics@11.0.1 init`. 组织名用于域名和代码标识符, 可用 `Acme` 或 `acme-shop`. 若返回 `TemplateNameConflict`, 根据 `errors[].extensions.field` 修改对应名称后重试.
 
 已有项目在 `client/admin/ClientApp` 中用 [`geex add`](frontend_libs/geex-module-schematics/README.md#source-modules) 安装内置模块, 用 [`geex generate`](frontend_libs/geex-module-schematics/README.md#生成业务模块和追加字段) 按业务契约生成前后端代码.
 
@@ -57,6 +57,17 @@ v11 完整项目模板随仓库提供后端/数据访问/GraphQL/授权/管理�
 ### 查询和工作单元
 
 在 Development 中启用 Logging 的 GraphQL Tracing 后, 按操作名和 traceId 查找 `Geex.Data` (事件 3101). `query` 记录 MongoDB 读命令/批量加载计划和是否停用跟踪. `unitOfWork` 区分保存结果/作用域/写命令/数据库确认的提交与中止. 操作携带 `@noLog` 时跳过本次诊断. [字段说明](https://docs.geexcode.com/docs/main/advanced/extensions/logging#operation-diagnostics)
+
+## 11.0.1 升级说明
+
+将 Geex 的 NuGet 和 npm 包一起升级到 `11.0.1`. 已复制页面的项目请同步[角色列表](frontend_libs/geex-module-schematics/files/extensions/identity/pages/role/list.page.ts)的按 ID 补查, 并核对以下调用变化.
+
+- 重新编译使用 [`uow.Create(...)`](framework_modules/Geex.Analyzer/src/SourceGenerator/IUnitOfWorkCreateMethodGenerator.cs) 的模块. 生成代码按调用处选中的签名直接构造实体并传入当前工作单元. 可省略的参数沿用声明的默认值. 需要选择派生类型重载时, 请用该类型传参. 生成入口适用于公开/非抽象/非泛型的顶层 `Geex.Storage.Entity<T>` 子类, 构造函数须公开且末参为 `Geex.IUnitOfWork`. 有 `required` 成员时, 由构造函数完成初始化并标注 `[SetsRequiredMembers]`, 或使用对象初始化器直接创建.
+- 自定义审计策略改用[字段或类型配置](framework_modules/Geex.Extensions.AuditLogs/README.md). 直接修改 `AuditLogsTypeInterceptor` 静态名单的代码需要迁移.
+- 实体方法需要作用域内其他服务参与写入时, 用 [`RequireTracked()`](framework_modules/Geex.Abstractions/src/Storage/Entity.cs) 确认作用域工作单元跟踪的是同一实例. 关联写入完全由指定工作单元负责时, 用 `RequireTracked(work)` 核对该工作单元和实体实例. 例如 [`Message.DistributeAsync`](framework_modules/Geex.Extensions.Messaging/src/Core/Entities/Message.cs) 支持显式创建的 `GeexDbContext`. 请在同一上下文中创建或跟踪正文并保存, 不要通过 `AsNoTracking()` 副本投递.
+- 依赖支付回调的业务应按[支付与退款回执](framework_modules/Geex.Extensions.Payments/README.md#支付与退款回执)迁移到结算事件. 重试退款时保持原业务申请标识.
+- 普通新增采用默认重投保护, 业务编号不影响此判断. 已独立核对原请求的操作应显式传递 `RECONCILED_CREATE`. 升级时同步更新 Angular 和支付 SDK, 并将[审批发起页](frontend_libs/geex-module-schematics/files/extensions/approval-flows/components/start-flow/start-flow.component.ts)的调用迁入已安装的页面.
+- 首次读取前需要事务时, 业务入口可用 [`work.DbContext.TryEnsureTransaction()`](framework_modules/Geex.MongoDB.Entities/README.md#automatic-transactions) 加入或开启自动事务. 当租户创建竞争已证实重码时, .NET 调用方可直接处理保存抛出的 `BusinessException`. GraphQL 仍返回 `VALIDATION_ERROR`. [保存扩展](framework_modules/Geex.MongoDB.Entities/src/Documentation/OptimisticConcurrency.md#保存扩展迁移).
 
 ## 11.0.0 破坏性变更
 
@@ -107,7 +118,8 @@ v11 完整项目模板随仓库提供后端/数据访问/GraphQL/授权/管理�
 - 将挂接时的实体校验迁移到 `SaveChanges`. 工作单元异步调用 `IEntity.Validate` 检查最终状态. 即时业务限制放在构造函数或实体方法中. 使用接口挂接实体时, 创建事件按 `Entity<T>` 的实体类型订阅.
 - 用户/角色/审批模板删除改用所选行的 `targets: [RevisionTargetInput!]!`, 服务端通过 `uow.DeleteReviewedAsync<T>(targets)` 统一核对. 将 `DeleteUserRequest(id)` 改为 `await uow.DeleteReviewedAsync<User>([new(id, revision)])`. 领域内部按当前实例删除时调用 `DeleteAsync`, 仅需 ID 的批量入口采用 `IHasDeleteMutation<T>` 或 `uow.DeleteAsync<T>(ids)`. 若选择中有缺失或不可见记录, 则服务端应拒绝整批操作. 附件和审计日志删除统一传入 `ids`. 需要多文档原子性时使用支持事务的 MongoDB.
 - 消息正文和投递均按 `TenantCode` 过滤. 空编码归宿主. 若历史记录实际属于业务租户, 则升级前应核实并补齐正文和投递的租户编码. 调用 `Message.DeleteAsync` 时会一并清理投递. 同一消息与收件人只保留一条投递. 升级前按[投递检查](#联系方式和消息投递升级检查)消歧. 并发首投沿用已提交的已读状态, 主动重发将原投递置为未读并更新 `Generation`. 编辑正文传 `{ id, revision }` 和变更字段. 发送/撤回投递/删除沿用管理列表原始 `messageId` 与 `revision`, .NET 的 `SendNotificationMessageRequest` 同样传 `Revision`. 创建后另行投递前先读取已提交版本. 若过期, 则服务端应拒绝操作. 刷新后重新核实正文和收件人.
-- 用 [`sendMessage`](framework_modules/Geex.Extensions.Messaging/src/Gql/MessageMutation.cs) 人工发送时, 在 `toUserIds` 中传入正文所属租户的用户 ID. 若任一收件人在该租户中不存在, 则服务端应以 `409 Conflict` 拒绝整批发送. 收到 `reason` 为 `SelectionChanged` 且 `field` 为 `toUserIds` 的冲突后, 请刷新并重新选择收件人. 空数组 `[]` 不产生投递或广播. .NET 内部通知通过 `SendNotificationMessageRequest` 直接提交业务确定的收件人.
+- 用 [`sendMessage`](framework_modules/Geex.Extensions.Messaging/src/Gql/MessageMutation.cs) 人工发送时, 在 `toUserIds` 中传入正文所属租户的用户 ID. 若任一收件人在该租户中不存在, 则服务端应以 `409 Conflict` 拒绝整批发送. 收到 `reason` 为 `SelectionChanged` 且 `field` 为 `toUserIds` 的冲突后, 请刷新并重新选择收件人. 空数组 `[]` 不产生投递或广播. 撤回时仅提交已投递的收件人. 若任一目标缺失, 则消息模块应[拒绝整组撤回](docs/并发写入.md).
+- 若项目通过 MediatX 拦截消息请求, 请按入口核对覆盖范围. GraphQL `sendMessage` 直接使用已核实的正文和收件人, 不分派 `SendNotificationMessageRequest`. `deleteMessageDistributions` 仅在名单恰好为本人一项时分派 `DeleteMessageDistributionsRequest`, 其余名单直接按[管理权限撤回](framework_modules/Geex.Extensions.Messaging/src/Core/MessageAccess.cs). 人工操作的额外校验请接入相应 GraphQL 字段, 操作审计可使用[审计模块](framework_modules/Geex.Extensions.AuditLogs/README.md). [审批等内部通知](framework_modules/Geex.Extensions.ApprovalFlows/src/Core/Entities/ApprovalFlowNotifications.cs)仍通过 `work.Request(new SendNotificationMessageRequest { ... })` 发送, 继续使用[消息请求处理器](framework_modules/Geex.Extensions.Messaging/src/Core/Handlers/MessageHandler.cs).
 - `unreadMessages` / `readMessages` 返回 `ReceivedMessage`. 将 `time` 改为 `createdOn`. 有结构化正文的消息可继续读取 `content { _ }`, 纯文本消息的 `content` 为 `null`. 确认已读使用 `receipt { id generation }`. 自定义 .NET 投影在 `Meta` 后传入可空的 `Content`.
 - 关闭或撤销独立支付时, 将 `ClosePaymentRequest` 和 `RevokePaymentRequest` 改为同时传入所审支付单的 `clientSn` 和 `revision`. 生成客户端后核对 [支付 SDK](frontend_libs/geex-extensions-payments/README.md). 渠道调用前的认领及结果分别独立提交. 若结果未明, 则调用方应先同步原支付单. 持久化说明见[支付模块](framework_modules/Geex.Extensions.Payments/README.md).
 - [支付与退款](frontend_libs/geex-extensions-payments/README.md)的渠道明确拒绝返回 `Failed` 记录. 退款同步改用 `syncPaymentRefund(row.refundRequestNo, row.id)`, GraphQL 输入中的 `expectedId` 必填. 收到未知结果时沿用原号核实. 服务端在同一工作单元同步退款后, 同号同参数重试可读到本次同步结果. 若目标支付单有未提交变更, 则服务端应在占额前拒绝新退款申请. 调用方可在事务提交后用被拒绝的请求号重试. 显式事务需由最外层完成提交. 若不同号的申请竞争同一支付版本, 则后提交的申请返回 409, 不调用退款渠道. 重新查询可退余额后由操作人填写金额.
@@ -128,6 +140,7 @@ v11 完整项目模板随仓库提供后端/数据访问/GraphQL/授权/管理�
 - 升级身份模块时, 客户端继续提交密码摘要. 创建/注册/重设密码和登录校验统一将摘要转为大写. 如果旧账号曾使用未规范化的摘要入库且无法登录, 需由管理员重设密码. 升级过程保留原有加盐哈希.
 - GraphQL 在业务校验失败或抛出 `UserFriendlyException` 时, 通过 `errors[].message` 和 `errors[].extensions.code` 返回原因与错误码. 普通用户访问管理员模拟规则返回 HTTP 403. 版本冲突仍返回 HTTP 409. 若用户名/手机/邮箱重复, 则用户页应标记对应字段并保留其他输入. 若预览或确认转移时组织已被删除/改码/替换, 则系统应返回 409. 当操作人确认刷新后, 转移页应重新读取成员和组织. 重新选择并预览后再确认. 参见[错误原因](docs/并发写入.md#区分写入结果).
 - 请求和响应追踪对密码/令牌/验证码等敏感内容脱敏. 当操作需跳过追踪时, 在 query/mutation/subscription 的操作声明上使用 `@noLog`.
+- 当字段只在特定操作中包含敏感内容时, 在相应 GraphQL 根字段上[声明日志遮蔽范围](framework_modules/Geex.Extensions.Logging/README.md#按操作遮蔽字段). 追踪和审计共用这份声明.
 - 管理端默认 Apollo 链路遇到文件时自动使用 multipart. 迁移上传组件时, 从上传请求完成回调确认结果. 当界面销毁时, 停止回写表单控件.
 
 - 编辑用户/角色/组织/消息时, 用 `HotChocolate.Optional<T?>` 表达可省略的字段. 当调用方省略字段时, 实体保留原值. 可清空的标量接受 `null`, 集合用 `[]` 清空. 非空字段和集合显式传入 `null` 时返回校验错误. GraphQL 将业务校验异常 `ValidationFailed` 映射到 HTTP 400 和 `errors[].extensions.code` 中的 `VALIDATION_ERROR`. `false` 和 `0` 是有效输入. 创建/整项替换和独立指令沿用各自的业务契约.

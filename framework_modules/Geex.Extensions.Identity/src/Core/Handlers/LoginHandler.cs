@@ -144,8 +144,7 @@ namespace Geex.Extensions.Identity.Core.Handlers
                 !user.CheckPassword(request.Password))
                 throw new BusinessException(GeexExceptionType.ValidationFailed, message: "本地账号密码不正确.");
 
-            if (_uow.DbContext.SupportTransaction && !_uow.DbContext.Session.IsInTransaction)
-                _uow.DbContext.Session.StartTransaction();
+            _uow.DbContext.TryEnsureTransaction();
             var login = _uow.Query<UserLogin>().FirstOrDefault(x => x.Id == request.Id && x.UserId == user.Id);
             if (login == null || login.LoginProvider == LoginProviderEnum.Local ||
                 login.LoginProvider == LoginProviderEnum.PersonalAccessToken)

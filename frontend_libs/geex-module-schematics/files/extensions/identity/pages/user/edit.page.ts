@@ -72,38 +72,38 @@ export class UserEditPage extends RoutedEditComponent<{ id?: string }, UserDetai
     if (state && params === this.params()) this.applyForm(params, state);
   }
 
-  private async readForm(params: { id?: string }, editing = false) {
+  private async readDetail(id: string) {
+    const res = await this.apollo.query({
+      query: userById, variables: { id }, fetchPolicy: "no-cache", errorPolicy: "none",
+    }).firstValuePromise();
+    if (res.error) throw res.error;
+    const items = res.data?.users?.items;
+    if (!Array.isArray(items)) throw new Error("Missing users.items");
+    if (!items.length) return;
+    const entity = items[0];
+    if (entity?.id !== id || typeof entity.revision !== "string" ||
+        (!entity.revision && this.entity?.id === id && this.entity.revision)) throw new Error("Unexpected user ID or revision");
+    return entity;
+  }
+
+  private async readForm(params: { id?: string }, editing = false, initial?: { entity?: UserDetail }) {
     const id = this.id();
-    if (id) {
-      const res = await this.apollo
-        .query({
-          query: userById, fetchPolicy: "no-cache", errorPolicy: "none",
-          variables: {
-            id: id,
-          },
-        })
-        .firstValuePromise();
-      if (params !== this.params()) return;
-      if (res.error) throw res.error;
-      const items = res.data?.users?.items;
-      if (!Array.isArray(items)) throw new Error("Missing users.items");
-      if (!items.length) {
-        if (editing) this.msgSrv.error(this.I18N.Geex.editLoadFailed);
-        else await this.close();
-        return;
-      }
-      const entity = items[0];
-      if (entity?.id !== id || typeof entity.revision !== "string") throw new Error("Unexpected user detail");
-      const assignmentsChanged = () => entity.orgs?.some(selected =>
-        !geex.identity.orgs().some(org => org.id === selected.id && org.code === selected.code));
-      if (assignmentsChanged()) {
-        await geex.identity.init(true);
-        if (params !== this.params()) return;
-        if (assignmentsChanged()) throw new Error("User organizations changed while loading");
-      }
-      return { entity };
+    if (!id) return { entity: undefined };
+    const entity = initial ? initial.entity : await this.readDetail(id);
+    if (params !== this.params() || id !== this.id()) return;
+    if (!entity) {
+      if (editing) this.msgSrv.error(this.I18N.Geex.editLoadFailed);
+      else await this.close();
+      return;
     }
-    return { entity: undefined };
+    const assignmentsChanged = () => entity.orgs?.some(selected =>
+      !geex.identity.orgs().some(org => org.id === selected.id && org.code === selected.code));
+    if (assignmentsChanged()) {
+      await geex.identity.init(true);
+      if (params !== this.params() || id !== this.id()) return;
+      if (assignmentsChanged()) throw new Error("User organizations changed while loading");
+    }
+    return { entity };
   }
 
   private applyForm(params: { id?: string }, { entity }: { entity?: UserDetail }) {
@@ -306,23 +306,27 @@ export class UserEditPage extends RoutedEditComponent<{ id?: string }, UserDetai
   protected override async checkDataChange(active = () => true): Promise<void> {
     const params = this.params(), form = this.entityForm, item = this.entity;
     if (!item?.id || !form || this.editConflict.has(form)) return;
-    const latest = await this.readForm(params, true);
-    if (!active() || this.saving || this.mutation.pending() || this.entity !== item || form !== this.entityForm ||
-        params !== this.params() || latest?.entity?.revision === item.revision) return;
-    if (latest?.entity && !form.dirty) this.applyForm(params, latest);
-    else await this.refreshAssignments(form, true);
+    const entity = await this.readDetail(item.id);
+    const current = () => active() && !this.mutation.pending();
+    if (!current() || this.saving || this.entity !== item || form !== this.entityForm ||
+        params !== this.params() || this.editConflict.has(form) || entity?.revision === item.revision) return;
+    if (this.acceptCommitted(entity)) return;
+    await this.refreshAssignments(form, true, { entity, current });
   }
 
-  private async refreshAssignments(form: GeexTypedFormGroup<UserFields>, compare = false): Promise<false> {
-    const params = this.params();
-    const current = () => form === this.entityForm && params === this.params();
+  private refreshAssignments(
+    form: GeexTypedFormGroup<UserFields>, compare = false, initial?: { entity?: UserDetail; current?(): boolean },
+  ): Promise<false> {
+    const params = this.params(), baseline = this.entity;
+    const notification = !!initial?.current;
+    const current = () => form === this.entityForm && params === this.params() && baseline === this.entity;
     return this.editConflict.reject(form, {
       current,
       confirm: () => this.mutation.confirmRefresh(),
       review: compare ? async state => {
         const latest = state.entity;
-        const baseline = this.entity;
         if (!latest || latest.id !== baseline?.id) return "keep";
+        if (notification && !form.dirty) return "refresh";
         const draft = form.controls.fields.value;
         const labels = this.fieldText();
         // Account credentials and access lists do not belong in the comparison.
@@ -334,11 +338,16 @@ export class UserEditPage extends RoutedEditComponent<{ id?: string }, UserDetai
         }), false);
       } : undefined,
       read: async () => {
+        const first = initial;
+        initial = undefined;
+        const valid = () => current() && (first?.current?.() ?? true);
         try {
-          await geex.identity.init(true);
-          if (current()) return await this.readForm(params, true);
+          if (!first) await geex.identity.init(true);
+          if (!current()) return;
+          const state = await this.readForm(params, true, first);
+          if (valid()) return state;
         } catch {
-          if (current()) this.msgSrv.error(this.I18N.Geex.editLoadFailed);
+          if (valid()) this.msgSrv.error(this.I18N.Geex.editLoadFailed);
         }
         return;
       },
@@ -390,7 +399,7 @@ export class UserEditPage extends RoutedEditComponent<{ id?: string }, UserDetai
       }
       if (this.entity?.id !== id) return false;
       const revision = await this.revisionForEdit(this.entity, async () => (await this.readForm(this.params(), true))?.entity,
-        () => this.refreshAssignments(form, true));
+        entity => this.refreshAssignments(form, true, { entity }));
       if (revision === undefined || form !== this.entityForm || this.avatarState()) return false;
       const request: EditUserRequest = { id, revision, ...fields };
       const result = await this.mutation.run(editUser, { request }, data => data.editUser?.id === id);

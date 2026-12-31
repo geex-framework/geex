@@ -65,8 +65,7 @@ namespace Geex.Extensions.Identity.Core.Handlers
         public async Task<bool> Handle(DeleteOrgRequest request, CancellationToken cancellationToken)
         {
             cancellationToken.ThrowIfCancellationRequested();
-            if (Uow.DbContext.SupportTransaction && !Uow.DbContext.Session.IsInTransaction)
-                Uow.DbContext.Session.StartTransaction();
+            Uow.DbContext.TryEnsureTransaction();
             var scope = Org.LoadTrees(Uow, Uow.LoadReviewed<Org>(request.Targets).ToList());
             if (!scope.Select(org => org.Id).ToHashSet().SetEquals(request.ExpectedIds))
                 throw new WriteConflictException(WriteConflictReason.SelectionChanged, "组织删除范围已变化, 请刷新后重新确认.");

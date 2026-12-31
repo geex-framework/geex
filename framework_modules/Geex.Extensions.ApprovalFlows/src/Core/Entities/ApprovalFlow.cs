@@ -390,10 +390,9 @@ public partial class ApprovalFlow : Entity<ApprovalFlow>, ITenantFilteredEntity,
         var association = CheckAssociation();
         if (association != null)
         {
-            if (!Uow.DbContext.SupportTransaction)
+            if (!Uow.DbContext.TryEnsureTransaction())
                 throw new UserFriendlyException("关联流程需要数据库事务支持.");
             Uow.DbContext.RequireDomainEventSuccess = true;
-            if (!Uow.DbContext.Session.IsInTransaction) Uow.DbContext.Session.StartTransaction();
         }
         Status = ApprovalFlowStatus.Finished;
         if (association != null)
@@ -443,11 +442,10 @@ public partial class ApprovalFlow : Entity<ApprovalFlow>, ITenantFilteredEntity,
                 throw new UserFriendlyException("关联对象当前不处于已上报状态.");
         }
         var work = Uow.DbContext;
-        if (!work.SupportTransaction)
-            throw new UserFriendlyException("关闭审批流程需要数据库事务支持.");
         // 关闭回调可能直接写入关联对象, 因此先开启事务.
+        if (!work.TryEnsureTransaction())
+            throw new UserFriendlyException("关闭审批流程需要数据库事务支持.");
         work.RequireDomainEventSuccess = true;
-        if (!work.Session.IsInTransaction) work.Session.StartTransaction();
         if (association != null)
             await ApplyAssociatedTransition(association, ApprovalFlowStatus.Closed);
         Status = ApprovalFlowStatus.Closed;

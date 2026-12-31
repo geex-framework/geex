@@ -44,7 +44,7 @@ namespace Geex.Extensions.Logging.DiagnosticListeners
             if (!this.IsEnabled(context.ContextData) || context.Operation.Definition.Directives.Any(x => x.Name.Value == "noLog"))
                 return EmptyScope;
             DateTime startTime = this._timestampProvider.UtcNow();
-            var logData = new GraphQlLogData(context.Document!, context.Operation.Definition);
+            var logData = new GraphQlLogData(context.Document!, context.Operation.Definition, context.Operation.RootType);
             var logEntry = logData.Protect(new
             {
                 TraceId = Activity.Current?.TraceId.ToString(),

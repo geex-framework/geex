@@ -73,7 +73,8 @@ it("refreshes visible SF errors in place without showing untouched errors or rev
 
 const { isRouteActive } = load("../router/geex-tab.service.ts", { Injectable: () => type => type });
 const { requireListPage, IncompleteListPageError } = load("./list-page.ts");
-const { GeexListSelection, listFilters } = load("./list-selection.ts", { signal, computed, untracked, isEqual, requireListPage, IncompleteListPageError });
+const selectionModule = load("./list-selection.ts", { signal, computed, untracked, isEqual, requireListPage, IncompleteListPageError });
+const { GeexListSelection } = selectionModule;
 
 const { GeexEditConflict } = load("../../edit-conflict.ts", { signal });
 const drafts = load("../../mutation-draft.ts");
@@ -143,7 +144,7 @@ function page(kind, invalidation, dictionary = geexI18nPacks["zh-cn"], RoutedCom
   const exports = load(`./routed-${kind}.component.base.ts`, {
     ...drafts, effect: run => run(() => {}),
     NavigationEnd, NavigationCancel, NavigationError, NavigationSkipped, filter, firstValueFrom,
-    RoutedComponent, GeexEditConflict, ...changes, viewChild: () => () => undefined, GeexListSelection, listFilters, requireListPage, IncompleteListPageError, signal, computed, cloneDeep, injectGeexCanLeave, isEqual, addDays, startOfDay, isRouteActive,
+    RoutedComponent, GeexEditConflict, ...changes, viewChild: () => () => undefined, ...selectionModule, requireListPage, IncompleteListPageError, signal, computed, cloneDeep, injectGeexCanLeave, isEqual, addDays, startOfDay, isRouteActive,
     Component: () => type => type, takeUntilDestroyed: () => {},
     ListInvalidation: "list", GeexTabPolicy: "policy", GEEX_I18N: "dictionary",
     inject: token => token === "dictionary" ? dictionary
@@ -233,6 +234,32 @@ it("uses a committed revision on the next edit only if the complete saved detail
   editor.entity = record;
   assert.equal(await pending, undefined);
   assert.equal(editor.entity, record);
+});
+
+it("a notification can confirm a pending save once and only with a non-empty revision", async () => {
+  for (const revision of ["", "committed"]) {
+    const editor = page("edit");
+    const record = { id: "1", name: "Saved", revision: "prior" };
+    editor.rememberSaved(record);
+    editor.bindForm(changes.withChanges(new FormGroup({ name: new FormControl(record.name) })));
+    const draft = editor.entityForm;
+    draft.controls.name.setValue("Draft");
+    draft.markAsDirty();
+    let latest = { ...record, revision };
+    editor.editReview = { project: value => value, labels: () => ({ name: "Name" }), allow: () => true,
+      read: async () => latest, apply: () => assert.fail("Replaced draft") };
+    editor.mutation = { pending: () => false, reviewChanges: async () => "keep" };
+    if (!revision) await assert.rejects(editor.checkDataChange(), /revision/);
+    else await editor.checkDataChange();
+    assert.equal(editor.entity, revision ? latest : record);
+    if (revision) {
+      assert.equal(editor.editConflict.has(draft), false);
+      latest = { ...latest, revision: "another" };
+      await editor.checkDataChange();
+      assert.equal(editor.editConflict.has(draft), true);
+    }
+    assert.equal(draft.controls.name.value, "Draft");
+  }
 });
 
 it("captures each reviewed target before confirmation and prevents retrying a rejected batch", async () => {
@@ -2291,6 +2318,68 @@ it("cross-page select all never adopts a newer version than the one displayed or
   }
 });
 
+for (const issue of ["changed count", "duplicate ID", "later count change", "later duplicate ID", "later read failure"]) {
+  it("blocks a changed revision during select all despite a " + issue, async () => {
+    const list = page("list");
+    const row = { id: "a", revision: "seen" }, latest = { ...row, revision: "changed" };
+    const unseen = { id: "c", revision: "previous page" };
+    list.params = signal({ pi: 1, ps: 2 });
+    await list.setPage(list.params(), { items: [row, { id: "b" }], totalCount: 3 });
+    list.selection.check([unseen], [unseen]);
+    list.selection.check(list.data(), [row]);
+    let prompts = 0;
+    list.mutation = { pending: () => false, confirmRefresh: async () => { prompts++; return false; } };
+    list.loadPage = async ({ pi }) => {
+      if (pi === 1) return {
+        items: issue === "duplicate ID" ? [row, latest] : [latest, { id: "b" }],
+        totalCount: issue === "changed count" ? 4 : 3,
+      };
+      if (issue === "later read failure") throw new Error("Unavailable second page");
+      return { items: [issue === "later duplicate ID" ? { id: "b" } : unseen], totalCount: issue === "later count change" ? 4 : 3 };
+    };
+    await list.selection.selectAll(list.data(), 3, 2);
+    assert.equal(prompts, 1);
+    assert.equal(list.selection.isRejected([row]), true);
+    assert.equal(list.selection.isRejected([unseen]), false);
+    assert.deepEqual(Array.from(list.selectedData()), [unseen, row]);
+    await list.reviewedOperation(list.selectedData(), () => assert.fail("Submitted the rejected version"));
+    assert.equal(prompts, 2);
+  });
+}
+
+it("rejects a missing selection only after select all has read a complete result", async () => {
+  const list = page("list");
+  const row = { id: "a", revision: "seen" }, selected = { id: "b", revision: "reviewed" };
+  list.params = signal({ pi: 1, ps: 1 });
+  await list.setPage(list.params(), { items: [row], totalCount: 2 });
+  list.selection.check([selected], [selected]);
+  let prompts = 0;
+  list.mutation = { confirmRefresh: async () => { prompts++; return false; } };
+  list.loadPage = async () => ({ items: [row], totalCount: 3 });
+  await assert.rejects(list.selection.selectAll(list.data(), 2, 1), IncompleteListPageError);
+  assert.equal(prompts, 0);
+  assert.equal(list.selection.isRejected([row, selected]), false);
+  assert.equal(list.selectedData()[0], selected);
+  list.loadPage = async ({ pi }) => ({ items: [pi === 1 ? row : { id: "replacement" }], totalCount: 2 });
+  await list.selection.selectAll(list.data(), 2, 1);
+  assert.equal(prompts, 1);
+  assert.equal(list.selection.isRejected([selected]), true);
+  assert.equal(list.selection.isRejected([row]), false);
+  assert.equal(list.selectedData()[0], selected);
+});
+
+it("ignores a changed revision returned after cancelling select all", async () => {
+  const row = { id: "a", revision: "seen" };
+  const selection = new GeexListSelection(async () => ({ items: [{ ...row, revision: "changed" }], totalCount: 2 }),
+    undefined, () => assert.fail("Prompted after cancellation"));
+  const pending = selection.selectAll([row], 2, 1);
+  selection.clear();
+  selection.check([row], [row]);
+  await pending;
+  assert.equal(selection.isRejected([row]), false);
+  assert.equal(selection.rows()[0], row);
+});
+
 it("single-page select all submits the displayed revision without reading a newer one", async () => {
   const list = page("list");
   const row = { id: "a", revision: "seen", name: "visible" };
@@ -2438,6 +2527,167 @@ it("preserves the same unselected snapshot only for an identical notification re
   }
 });
 
+for (const outcome of ["incomplete", "unrelated", "changed total", "duplicate page", "removed"]) {
+  it("distinguishes removed selections from invalid off-page reads on notification and refresh / " + outcome, async () => {
+    const list = page("list");
+    const row = { id: "a", revision: "a1" }, checked = { id: "b", revision: "b1" };
+    list.params = signal({ pi: 1, ps: 1 });
+    await list.setPage(list.params(), { items: [row], totalCount: 2 });
+    list.selection.check([checked], [checked]);
+    let prompts = 0, failures = 0;
+    list.mutation = { pending: () => false, confirmRefresh: async () => { prompts++; return false; } };
+    list.msgSrv.error = () => { failures++; };
+    const latest = { id: "a", revision: "a2" };
+    list.loadPage = async ({ pi }) => pi === 1 ? { items: [latest], totalCount: 2 }
+      : outcome === "changed total" ? { items: [checked], totalCount: 3 } : { items: [latest], totalCount: 2 };
+    if (outcome === "unrelated" || outcome === "incomplete" || outcome === "removed") {
+      list.loadSelectedPage = async () => ({
+        items: outcome === "unrelated" ? [{ id: "other" }] : [],
+        totalCount: outcome === "removed" ? 0 : 1,
+      });
+    }
+    if (outcome === "removed") await list.checkDataChange();
+    else await assert.rejects(list.checkDataChange(), IncompleteListPageError);
+    assert.equal(prompts, outcome === "removed" ? 1 : 0);
+    assert.equal(list.data()[0], row);
+    assert.equal(list.selectedData()[0], checked);
+    await list.onRouted(list.params());
+    assert.equal(list.selectedData().length, 0);
+    assert.equal(failures, outcome === "removed" ? 0 : 1);
+    assert.equal(list.selection.removedCount, outcome === "removed" ? 1 : 0);
+  });
+}
+
+for (const source of ["current page", "short ID batch", "duplicate ID", "later ID batch", "changed page count"]) {
+  it("stops a notification at a changed selection on the " + source, async () => {
+    const list = page("list");
+    const a = { id: "a", revision: "a1" }, b = { id: "b", revision: "b1" }, c = { id: "c", revision: "c1" };
+    const first = source === "current page", latest = { ...b, revision: "b2" };
+    const other = { id: "d", revision: "d1" };
+    const items = first || source === "short ID batch" ? [a, other] : [a];
+    list.params = signal({ pi: 1, ps: items.length });
+    await list.setPage(list.params(), { items, totalCount: items.length + 2 });
+    list.selection.check([b, c], [b, c]);
+    list.selection.check(items, [a]);
+    const checked = list.selectedData();
+    let prompts = 0, extra = 0;
+    list.mutation = { pending: () => false, confirmRefresh: async () => { prompts++; return false; } };
+    list.loadPage = async ({ pi }) => {
+      if (pi === 1) return { items: first ? [{ ...a, revision: "a2" }, other] : items, totalCount: items.length + 2 };
+      extra++;
+      return { items: [latest], totalCount: 4 };
+    };
+    if (source !== "changed page count") list.loadSelectedPage = async (_params, ids) => {
+      extra++;
+      if (first || ids[0] === "c") throw new Error("Later read failed");
+      if (source === "short ID batch") return { items: [latest], totalCount: 2 };
+      if (source === "duplicate ID") return { items: [b, latest], totalCount: 2 };
+      return { items: [latest], totalCount: 1 };
+    };
+    await list.checkDataChange();
+    assert.equal(extra, first ? 0 : 1);
+    assert.equal(prompts, 1);
+    assert.equal(list.selectedData(), checked);
+    assert.equal(list.selection.removedCount, 0);
+    for (const row of checked) assert.equal(list.selection.isRejected([row]), true);
+    assert.equal(list.selection.isRejected([other]), false);
+    await list.reviewedOperation(checked, () => assert.fail("Submitted the rejected version"));
+    assert.equal(prompts, 2);
+  });
+}
+
+for (const source of ["current page", "later page", "selected IDs"]) {
+  it("retains each observed rejection across pages without prompting twice / " + source, async () => {
+    const list = page("list");
+    const a = { id: "a", revision: "a1" }, b = { id: "b", revision: "b1" };
+    list.params = signal({ pi: 1, ps: 1 });
+    await list.setPage(list.params(), { items: [a], totalCount: 2 });
+    list.selection.check([a], [a]);
+    let prompts = 0, reads = 0, second = b;
+    const first = { ...a, revision: "a2" };
+    list.mutation = { pending: () => false, confirmRefresh: async () => { prompts++; return false; } };
+    list.loadPage = async ({ pi }) => {
+      reads++;
+      return { items: [pi === 1 ? first : second], totalCount: 2 };
+    };
+    if (source === "selected IDs") list.loadSelectedPage = async (_, ids) => {
+      reads++;
+      return { items: [ids[0] === "a" ? first : second], totalCount: 1 };
+    };
+    await list.checkDataChange();
+    list.params.set({ pi: 2, ps: 1 });
+    await list.onRouted(list.params());
+    list.selection.check([b], [b]);
+    reads = 0;
+    await list.checkDataChange();
+    const unchangedReads = reads;
+    assert.equal(list.selection.isRejected([b]), false);
+    if (source !== "current page") {
+      list.params.set({ pi: 1, ps: 1 });
+      await list.onRouted(list.params());
+    }
+    second = { ...b, revision: "b2" };
+    await list.checkDataChange();
+    assert.equal(prompts, 1);
+    if (source !== "current page") {
+      list.selection.check(list.data(), []);
+      assert.deepEqual([...list.selectedData()], [b]);
+    }
+    await list.reviewedOperation([b], () => assert.fail("Submitted the second rejected version"));
+    assert.equal(prompts, 2);
+    assert.equal(unchangedReads, 1);
+  });
+}
+
+it("protects a later batch together only when a new selection changes", async () => {
+  const list = page("list");
+  const a = { id: "a", revision: "a1" }, b = { id: "b", revision: "b1" }, c = { id: "c", revision: "c1" };
+  list.params = signal({ pi: 1, ps: 2 });
+  await list.setPage(list.params(), { items: [a, b], totalCount: 3 });
+  list.selection.check([a, b], [a]);
+  let prompts = 0, second = b, third = c;
+  list.mutation = { pending: () => false, confirmRefresh: async () => { prompts++; return false; } };
+  list.loadPage = async ({ pi }) => ({ items: pi === 1 ? [{ ...a, revision: "a2" }, second] : [third], totalCount: 3 });
+  await list.checkDataChange();
+  for (const pi of [2, 1]) {
+    list.params.set({ pi, ps: 2 });
+    await list.onRouted(list.params());
+    list.selection.check(list.data(), list.data());
+  }
+  const writes = [];
+  const submit = rows => list.reviewedOperation(rows, async targets => { writes.push(...targets.map(row => row.revision)); return false; });
+  await list.checkDataChange();
+  await submit([b]);
+  assert.deepEqual(writes, ["b1"]);
+  second = { ...b, revision: "b2" };
+  third = { ...c, revision: "c2" };
+  await list.checkDataChange();
+  assert.equal(prompts, 1);
+  list.selection.check(list.data(), []);
+  assert.deepEqual([...list.selectedData()], [c]);
+  await submit(list.selectedData());
+  assert.deepEqual(writes, ["b1"]);
+  assert.equal(prompts, 2);
+});
+
+it("drops a changed ID batch when the notification is no longer current", async () => {
+  const list = page("list");
+  const a = { id: "a", revision: "a1" }, b = { id: "b", revision: "b1" };
+  list.params = signal({ pi: 1, ps: 1 });
+  await list.setPage(list.params(), { items: [a], totalCount: 2 });
+  list.selection.check([b], [b]);
+  list.mutation = { pending: () => false, confirmRefresh: () => assert.fail("Prompt after cancellation") };
+  list.loadPage = async () => ({ items: [a], totalCount: 2 });
+  let active = true;
+  list.loadSelectedPage = async () => {
+    active = false;
+    return { items: [{ ...b, revision: "b2" }], totalCount: 1 };
+  };
+  await list.checkDataChange(() => active);
+  assert.equal(list.selection.isRejected([b]), false);
+  assert.equal(list.selectedData()[0], b);
+});
+
 it("updates unselected rows without replacing an already reviewed off-page selection", async () => {
   const list = page("list");
   list.params = signal({ pi: 1, ps: 2 });
@@ -2531,6 +2781,107 @@ it("checks selections made during a notification reread against the returned ver
     assert.equal(list.pageConflict.has(list.data()), stale, scenario);
     assert.equal(list.data()[0].revision, stale ? "a1" : "a2", scenario);
   }
+});
+
+for (const byIds of [false, true]) {
+  for (const stale of [false, true]) {
+    it("reuses notification reads across checkbox changes / " + (byIds ? "IDs" : "pages") + (stale ? " stale" : " unchanged"), async () => {
+      const list = page("list");
+      const a = { id: "a", revision: "a1" }, b = { id: "b", revision: "b1" }, c = { id: "c", revision: "c1" };
+      list.params = signal({ pi: 1, ps: 1 });
+      await list.setPage(list.params(), { items: [a], totalCount: 3 });
+      list.selection.check([b, c], [b, c]);
+      const reads = [];
+      let prompts = 0;
+      list.mutation = { pending: () => false, confirmRefresh: async () => { prompts++; return false; } };
+      const read = async (id, totalCount) => {
+        if (reads.includes(id)) throw new Error("offline on repeated read " + id);
+        reads.push(id);
+        if (id === "b") await list.tableChange({ type: "checkbox", checkbox: [a] });
+        if (id === "c" && !stale) await list.tableChange({ type: "checkbox", checkbox: [] });
+        const row = { a, b, c }[id];
+        return { items: [stale && id === "b" ? { ...b, revision: "b2" } : row], totalCount };
+      };
+      list.loadPage = ({ pi }) => read("abc"[pi - 1], 3);
+      if (byIds) list.loadSelectedPage = (_, [id]) => read(id, 1);
+      await list.checkDataChange();
+      assert.deepEqual(reads, stale ? ["a", "b"] : ["a", "b", "c"]);
+      assert.deepEqual([...list.selectedData()], stale ? [b, c, a] : [b, c]);
+      assert.equal(prompts, stale ? 1 : 0);
+      if (stale) {
+        for (const row of [a, b, c]) assert.equal(list.selection.isRejected([row]), true);
+        await list.reviewedOperation(list.selectedData(), () => assert.fail("Submitted a stale selection"));
+      }
+    });
+  }
+}
+
+it("retains an already observed change when a later page fails after a checkbox click", async () => {
+  const list = page("list");
+  const a = { id: "a", revision: "a1" }, b = { id: "b", revision: "b1" };
+  list.params = signal({ pi: 1, ps: 1 });
+  await list.setPage(list.params(), { items: [a], totalCount: 2 });
+  list.selection.check([b], [b]);
+  list.mutation = { pending: () => false, confirmRefresh: async () => false };
+  list.loadPage = async ({ pi }) => {
+    if (pi === 1) return { items: [{ ...a, revision: "a2" }], totalCount: 2 };
+    list.selection.check([a], [a]);
+    throw new Error("offline");
+  };
+  await list.checkDataChange();
+  assert.equal(list.selection.isRejected([a]), true);
+  await list.reviewedOperation([a], () => assert.fail("Submitted the displayed stale version"));
+});
+
+for (const state of ["selected", "unchecked", "rechecked"]) {
+  it("keeps the result of a complete ID batch when a row disappears / " + state, async () => {
+    const list = page("list");
+    const a = { id: "a", revision: "a1" }, b = { id: "b", revision: "b1" };
+    list.params = signal({ pi: 1, ps: 1 });
+    await list.setPage(list.params(), { items: [a], totalCount: 2 });
+    list.selection.check([a], [a]);
+    list.selection.check([b], [b]);
+    let prompts = 0;
+    const reads = [];
+    list.mutation = { pending: () => false, confirmRefresh: async () => { prompts++; return false; } };
+    list.loadPage = async () => ({ items: [{ id: "c" }], totalCount: 2 });
+    list.loadSelectedPage = async (_, [id]) => {
+      reads.push(id);
+      if (id === "a") {
+        if (state !== "selected") list.selection.check([a], []);
+        return { items: [], totalCount: 0 };
+      }
+      if (state === "unchecked") return { items: [b], totalCount: 1 };
+      if (state === "rechecked") list.selection.check([a], [a]);
+      throw new Error("Later read failed");
+    };
+    await list.checkDataChange();
+    assert.deepEqual(reads, state === "selected" ? ["a"] : ["a", "b"]);
+    assert.equal(prompts, state === "unchecked" ? 0 : 1);
+    assert.equal(list.selection.isRejected([b]), state !== "unchecked");
+    if (state !== "unchecked") await list.reviewedOperation(list.selectedData(), () => assert.fail("Submitted a removed ID"));
+  });
+}
+
+it("only checks newly missing IDs when a displayed row moves off page during review", async () => {
+  const list = page("list");
+  const a = { id: "a", revision: "a1" }, b = { id: "b", revision: "b1" }, c = { id: "c", revision: "c1" };
+  const other = { id: "d", revision: "d1" };
+  list.params = signal({ pi: 1, ps: 2 });
+  await list.setPage(list.params(), { items: [a, other], totalCount: 4 });
+  list.selection.check([b], [b]);
+  list.mutation = { pending: () => false, confirmRefresh: async () => false };
+  const reads = [];
+  list.loadPage = async () => { reads.push("page"); return { items: [c, other], totalCount: 4 }; };
+  list.loadSelectedPage = async (_, ids) => {
+    reads.push(...ids);
+    if (reads.length === 2) list.selection.check([a], [a]);
+    return { items: [ids[0] === "b" ? b : { ...a, revision: "a2" }], totalCount: 1 };
+  };
+  await list.checkDataChange();
+  assert.deepEqual(reads, ["page", "b", "a"]);
+  assert.equal(list.selection.isRejected([a]), true);
+  assert.equal(list.data()[0], a);
 });
 
 it("compares unversioned tenant values without treating ST checkbox state as a server change", async () => {

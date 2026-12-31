@@ -40,4 +40,6 @@ dotnet test ./framework_modules/Geex.Analyzer.Tests/Geex.Analyzer.Tests.csproj -
 if ($LASTEXITCODE) { throw 'Analyzer 构建或测试失败' }
 ```
 
-当变更涉及包交付或加载问题时, 开发者应检查本次 `.nupkg` 的 `analyzers/dotnet/cs/Geex.Analyzer.dll` 与构建产物是否一致. 使用隔离消费工程显式引用本次包版本, 核对还原结果和编译器的 `/analyzer:` 输入, 再用触发样例及合法对照重验. [测试工程](../../framework_modules/Geex.Analyzer.Tests/Geex.Analyzer.Tests.csproj) 直接引用源码工程, 内置扩展由 [Directory.Build.props](../../framework_modules/Directory.Build.props) 加载源码工程. 模板模块单独引用 NuGet 包. 分开报告诊断/修复/生成调用和包加载的实测范围.
+当变更涉及包交付或加载问题时, 开发者应检查本次 `.nupkg` 的 `analyzers/dotnet/cs/Geex.Analyzer.dll` 与构建产物是否一致. 使用隔离消费工程显式引用本次包版本, 核对还原结果和编译器的 `/analyzer:` 输入, 再用触发样例及合法对照重验.
+
+[测试工程](../../framework_modules/Geex.Analyzer.Tests/Geex.Analyzer.Tests.csproj) 直接引用源码工程, 内置扩展由 [Directory.Build.props](../../framework_modules/Directory.Build.props) 加载源码工程. [生成的业务模块](../../frontend_libs/geex-module-schematics/README.md#生成业务模块和追加字段) 跟随宿主的框架引用方式. 模板默认使用配套 NuGet 包. 当 `server/Directory.Build.targets` 将包引用切换到 `server/geex` 源码时, 开发者应核对编译器的 `/analyzer:` 只加载一份对应的源码构建产物. 分开报告诊断/修复/生成调用和包加载的实测范围.

@@ -58,9 +58,8 @@ public static class ReviewedRevisionExtensions
         CancellationToken cancellation = default) where T : class, IRevisioned
     {
         cancellation.ThrowIfCancellationRequested();
-        if (!work.DbContext.SupportTransaction)
+        if (!work.DbContext.TryEnsureTransaction())
             throw new System.InvalidOperationException("Deleting reviewed entities requires a transaction.");
-        if (!work.DbContext.Session.IsInTransaction) work.DbContext.Session.StartTransaction();
         var entities = work.LoadReviewed<T>(targets);
         await work.DbContext.DeleteAsync<T>(entities, cancellation);
         return true;

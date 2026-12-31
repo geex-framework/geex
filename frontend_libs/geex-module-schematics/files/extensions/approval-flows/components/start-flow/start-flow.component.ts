@@ -1,6 +1,6 @@
 import { ChangeDetectorRef, Component, DestroyRef, inject, Injectable, OnInit, ViewChild } from "@angular/core";
 import { FormControl, FormGroup, Validators } from "@angular/forms";
-import { confirmDiscard, geex, GEEX_I18N, GeexDataChanges, GeexEditConflict, GeexMutation, registerModalForm, requireListPage } from "@geexcode/geex-angular";
+import { confirmDiscard, geex, GEEX_I18N, GeexDataChanges, GeexEditConflict, GeexMutation, RECONCILED_CREATE, registerModalForm, requireListPage } from "@geexcode/geex-angular";
 import { Apollo } from "apollo-angular";
 import { NzEmptyModule } from "ng-zorro-antd/empty";
 import { NzMessageService } from "ng-zorro-antd/message";
@@ -531,7 +531,9 @@ export class StartApprovalFlowComponent implements OnInit {
     }
     const current = () => this.editing(selected);
     try {
-      const result = await this.mutation.run(createApprovalFlow, { request }, data => !!data.createApprovalFlow?.id);
+      const reconciled = request.requestNo || (request.associatedEntityId && request.associatedEntityRevision != null);
+      const result = await this.mutation.run(createApprovalFlow, { request }, data => !!data.createApprovalFlow?.id,
+        reconciled ? RECONCILED_CREATE : undefined);
       if (!current()) return;
       // A timeout or duplicate-key race can follow a committed start. Only a matching rejection releases the draft.
       if (!result && request.requestNo && this.mutation.unregisteredRequestNo !== request.requestNo) return;

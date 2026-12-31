@@ -1,12 +1,12 @@
 import { signal } from "@angular/core";
 
-interface EditRecovery<T> {
+type Review<T> = (value: NonNullable<T>) => Promise<"keep" | "refresh" | "overwrite">;
+
+type EditRecovery<T> = {
   current(): boolean;
-  confirm(): Promise<boolean>;
-  review?(value: NonNullable<T>): Promise<"keep" | "refresh" | "overwrite">;
   read(): Promise<T | null | undefined>;
   apply(value: NonNullable<T>, overwrite: boolean): void | Promise<void>;
-}
+} & ({ review: Review<T>; confirm?: never } | { confirm(): Promise<boolean>; review?: Review<T> });
 
 /** The failed baseline belongs to one editor instance, not to every mutation on the page. */
 export class GeexEditConflict {
@@ -28,7 +28,7 @@ export class GeexEditConflict {
       target,
       recover: async () => {
         const current = () => this.rejected() === pending && action.current();
-        if (!current() || (!action.review && !await action.confirm()) || !current()) return;
+        if (!current() || (!action.review && !await action.confirm?.()) || !current()) return;
         let value: T | null | undefined;
         try {
           value = await action.read();

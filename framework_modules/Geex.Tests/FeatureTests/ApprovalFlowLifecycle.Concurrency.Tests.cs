@@ -83,6 +83,11 @@ public sealed partial class ApprovalFlowLifecycleTests
         Assert.Equal(saveWins ? 0 : 1, withdrawals);
         Assert.Equal(withdrawals, notices.Count);
         Assert.All(notices, notice => Assert.Equal(setup.FlowId, notice.Meta?["ApprovalFlowId"]?.GetValue<string>()));
+        if (!saveWins)
+        {
+            var noticeId = Assert.Single(notices).Id;
+            Assert.False(await db.Collection<MessageDistribution>().Find(x => x.MessageId == noticeId).AnyAsync());
+        }
         var changed = saveWins ? 1 : 0;
         Assert.NotEqual(original[changed].Revision, nodes[changed].Revision);
         Assert.Equal(original[1 - changed].Revision, nodes[1 - changed].Revision);

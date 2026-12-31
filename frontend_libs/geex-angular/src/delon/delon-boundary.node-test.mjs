@@ -91,10 +91,17 @@ describe("delon override hooks", () => {
     const [fields, action] = save.split("// Inside a RoutedEditComponent");
     assert.ok(action);
     const consumer = `
-      import { RoutedEditComponent, RoutedListComponent, type GeexTypedFormGroup } from "@geexcode/geex-angular";
+      import { GeexEditConflict, RoutedEditComponent, RoutedListComponent, type GeexTypedFormGroup } from "@geexcode/geex-angular";
       import type { TypedDocumentNode } from "apollo-angular";
       type RoleBrief = { id: string; name: string; isStatic: boolean; revision: string };
       type RoleRow = RoleBrief & { defaultRoleRevision: string };
+      declare const role: RoleBrief;
+      const recovery = new GeexEditConflict();
+      const actions = { current: () => true, read: async () => role, apply: (value: RoleBrief) => {} };
+      recovery.reject(role, { ...actions, confirm: async () => true });
+      recovery.reject(role, { ...actions, review: async value => value.isStatic ? "keep" : "refresh" });
+      // @ts-expect-error A refresh still needs an operator decision.
+      recovery.reject(role, actions);
       declare const deleteRole: TypedDocumentNode<{ deleteRole?: boolean | null }, { targets: Array<{ id: string; revision: string }> }>;
       declare module "@geexcode/geex-angular" {
         interface GeexI18n { Identity: { role: { staticDelete: string; confirmDelete: string; confirmBatchDelete: string } } }

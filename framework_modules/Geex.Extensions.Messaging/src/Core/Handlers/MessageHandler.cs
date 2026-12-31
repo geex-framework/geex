@@ -1,16 +1,11 @@
 using System;
 using System.Linq;
-using Microsoft.Extensions.DependencyInjection;
-using Microsoft.Extensions.Logging;
 using System.Threading;
 using System.Threading.Tasks;
 using Geex.Extensions.Authentication;
 using Geex.Extensions.Messaging.ClientNotification;
 using Geex.Extensions.Messaging.Core.Entities;
 using Geex.Extensions.Messaging.Requests;
-using Geex.MultiTenant;
-using MongoDB.Driver;
-using MongoDB.Entities;
 using HotChocolate.Subscriptions;
 
 using MediatX;
@@ -39,21 +34,8 @@ namespace Geex.Extensions.Messaging.Core.Handlers
             Sender = sender;
         }
 
-        public async Task Handle(DeleteMessageDistributionsRequest request, CancellationToken cancellationToken)
-        {
-            cancellationToken.ThrowIfCancellationRequested();
-            var context = Uow.DbContext;
-            if (!context.SupportTransaction)
-                throw new InvalidOperationException("Withdrawing deliveries requires a transaction.");
-            if (!context.Session.IsInTransaction) context.Session.StartTransaction();
-            var message = Uow.Query<Message>().SingleOrDefault(x => x.Id == request.MessageId);
-            if (message == null || (message.Revision ?? "") != request.Revision)
-                throw new WriteConflictException(WriteConflictReason.SelectionChanged, "投递已变更, 请刷新后重新选择收件人.");
-            // 首投/重发和撤回都必须写入同一条消息, 包括在请求校验之后发生的竞争.
-            if (await Uow.DeleteAsync<MessageDistribution>(
-                x => x.MessageId == request.MessageId && request.UserIds.Contains(x.ToUserId), cancellationToken) > 0)
-                message.MarkRevisionChanged();
-        }
+        public Task Handle(DeleteMessageDistributionsRequest request, CancellationToken cancellationToken)
+            => Uow.WithdrawDeliveriesAsync(request, requireManagement: false, cancellationToken);
 
         public async Task<bool> Handle(DeleteMessageRequest request, CancellationToken cancellationToken)
         {
@@ -98,8 +80,7 @@ namespace Geex.Extensions.Messaging.Core.Handlers
         private MessageInbox ReceivedMessages(bool isRead)
         {
             // 投递回执和用于移除的正文版本必须来自同一快照, 避免两次读取之间重发.
-            var context = Uow.DbContext;
-            if (context.SupportTransaction && !context.Session.IsInTransaction) context.Session.StartTransaction();
+            Uow.DbContext.TryEnsureTransaction();
             var receipts = Uow.Query<MessageDistribution>()
                 .Where(x => x.IsRead == isRead && x.ToUserId == CurrentUser.UserId)
                 .Select(x => new { x.Id, x.MessageId, x.Generation })
@@ -114,31 +95,7 @@ namespace Geex.Extensions.Messaging.Core.Handlers
         {
             var message = Uow.Query<Message>().First(x => x.Id == request.MessageId);
             message.RequireRevision(request.Revision);
-            var recipients = request.ToUserIds.Distinct().ToArray();
-            // ClientNotify 将空名单视为广播, 定向消息只通知实际收件人.
-            if (recipients.Length == 0) return Task.CompletedTask;
-            var deliveryIds = message.Distribute(recipients);
-
-            Uow.DbContext.AfterSave(new object(), async () =>
-            {
-                try
-                {
-                    using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(5));
-                    var filter = Builders<MessageDistribution>.Filter;
-                    var committed = await Uow.DbContext.Collection<MessageDistribution>()
-                        .Find(filter.Where(TenantScope.For<MessageDistribution>(message.TenantCode))
-                            & filter.Eq(row => row.MessageId, message.Id)
-                            & filter.In(row => row.Id, deliveryIds))
-                        .Project(row => row.ToUserId).ToListAsync(timeout.Token);
-                    if (committed.Count > 0)
-                        await Uow.ClientNotify(new NewMessageClientNotify(message), timeout.Token, committed.Distinct().ToArray());
-                }
-                catch (Exception exception)
-                {
-                    Uow.ServiceProvider.GetService<ILogger<MessageHandler>>()?.LogWarning(
-                        exception, "Message {MessageId} saved but realtime delivery failed.", message.Id);
-                }
-            });
+            message.SendTo(request.ToUserIds.Distinct().ToArray());
             return Task.CompletedTask;
         }
 

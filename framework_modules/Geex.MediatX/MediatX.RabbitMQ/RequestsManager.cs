@@ -2,6 +2,7 @@ using System;
 using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Linq;
+using System.Reflection;
 using System.Security.Cryptography;
 using System.Text.Json;
 using System.Threading;
@@ -133,7 +134,7 @@ namespace MediatX.RabbitMQ
         {
             var serviceType = typeof(IEventHandler<>).MakeGenericType(eventType);
             var notificationType = typeof(MediatR.INotificationHandler<>).MakeGenericType(eventType);
-            var handle = notificationType.GetMethod(nameof(IEventHandler<IEvent>.Handle));
+            var handle = MethodInvoker.Create(notificationType.GetMethod(nameof(IEventHandler<IEvent>.Handle))!);
             // Each subscription owns its successful deliveries. Other subscribers and retries still need the payload.
             var completed = _options.DeDuplicationEnabled && _options.DeDuplicationTTL > 0
                 ? new ConcurrentDictionary<string, byte>()
@@ -155,7 +156,7 @@ namespace MediatX.RabbitMQ
                         ?? services.GetServices(serviceType).FirstOrDefault(handlerType.IsInstanceOfType)
                         ?? services.GetServices(notificationType).FirstOrDefault(handlerType.IsInstanceOfType)
                         ?? throw new InvalidOperationException($"Missing subscription {handlerType} for {eventType}.");
-                    await (Task)handle.InvokeFast(target, message, cancellationToken);
+                    await (Task)handle.Invoke(target, message, cancellationToken);
                 }
 
                 if (hash != null && completed.TryAdd(hash, 0))

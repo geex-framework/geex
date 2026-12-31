@@ -1,6 +1,6 @@
 # @geexcode/geex-module-schematics
 
-Use the project CLI from the repository root or a subdirectory. The CLI discovers one `server/<name>.Server` and `client/admin/ClientApp`. In a new project with the released packages, run `pnpm dlx @geexcode/geex-module-schematics@11.0.0 init` from the root. In a source checkout, install workspace dependencies first.
+Use the project CLI from the repository root or a subdirectory. The CLI discovers one `server/<name>.Server` and `client/admin/ClientApp`. In a new project with the released packages, run `pnpm dlx @geexcode/geex-module-schematics@11.0.1 init` from the root. In a source checkout, install workspace dependencies first.
 
 ## Project commands
 
@@ -26,7 +26,7 @@ The project commands support `--json`. The single stdout object contains `comman
 
 The v11 solution template includes six [project skills](files/skills/catalog.json). A fresh checkout already contains the instructions, references and scripts. [Codex discovers repository skills](https://learn.chatgpt.com/docs/build-skills) from `.agents/skills/` and loads the selected instructions on demand. The project’s `AGENTS.md` links each task to its local skill.
 
-Run the following commands from `client/admin/ClientApp` with the CLI matching the project. For a Git repository without the admin package, use the matching release from its root, for example `pnpm dlx @geexcode/geex-module-schematics@11.0.0 skills init` once that version is published.
+Run the following commands from `client/admin/ClientApp` with the CLI matching the project. For a Git repository without the admin package, use the matching release from its root, for example `pnpm dlx @geexcode/geex-module-schematics@11.0.1 skills init`.
 
 | Command | Result |
 | --- | --- |
@@ -161,7 +161,17 @@ pnpm --dir client/admin/ClientApp geex generate contracts/inventory.json --schem
 pnpm --dir client/admin/ClientApp geex generate contracts/inventory.json --schema contracts/host.graphql
 ```
 
-首次生成时, CLI 注册 Core 工程引用和模块依赖, 写入实体及 Convention/创建和编辑请求/分页与详情查询/Mutation/权限, 并在管理端注册列表菜单/路由/操作文档和中英文文案. 在目标宿主启动后运行 `pnpm --dir client/admin/ClientApp exec geex check --write`, 再编译管理端. 列表/详情使用查询权限, 新建和编辑使用对应的独立权限. 模块语言包的 `permissionLabels` 向角色授权树提供组名和操作名, 键与 Schema 的 `AppPermission` 对应. 附加业务动作由项目按业务语义实现.
+首次生成时, CLI 注册 Core 工程引用和模块依赖, 写入实体及 Convention/创建和编辑请求/分页与详情查询/Mutation/权限, 并在管理端注册列表菜单/路由/操作文档和中英文文案. 在目标宿主启动后运行 `pnpm --dir client/admin/ClientApp exec geex check --write`, 再编译管理端. 模块语言包的 `permissionLabels` 向角色授权树提供组名和操作名, 键与 Schema 的 `AppPermission` 对应. 附加业务动作由项目按业务语义实现.
+
+当宿主 Core 通过 NuGet 引用 `Geex.Common` 时, 新模块的 `Geex.Analyzer` 应沿用同一版本声明. 使用集中版本管理时, 在项目的中央清单中为这两个包指定配套版本. 当 Core 直接引用 `server/geex` 下的 `Geex.Common.csproj` 时, 生成器应将同一份源码中的 `Geex.Analyzer.csproj` 作为编译器分析器引用. 已生成的项目由维护者在升级框架时同步修改引用.
+
+生成路由沿用[用户页](files/extensions/identity/pages/user/user.routes.ts)的 `aclCanActivate` 和 `data.guard`. 列表和详情读取需要查询权限. 新建路由需要创建权限. 编辑路由通过 `mode: "allOf"` 同时要求查询和编辑权限.
+
+`geex check` 核对标准守卫和旧路由工厂显式传入的 `AppPermission`. 当路由只要求一个权限时, `guard: AppPermission.inventory_query_product` 和 `guard: { role: [AppPermission.inventory_query_product] }` 等价. 使用对象形式时, `role` 和 `ability` 各自需要使用数组. 当编辑路由用同一组角色同时要求查询和编辑权限时, 请保留 `mode: "allOf"`.
+
+对 C# 操作, CLI 核对权限属性中直接构造的键值, 如 `new("query_product")` 或 `new InventoryPermission("query_product")`. CLI 按同一条 `Field` 配置中的 `Authorize` 核对操作的权限绑定. 可以使用 `default(QueryProductRequest)!` 指定参数类型, 也可以在授权前添加字段说明. 若检查发现必要权限缺失或错绑, 则 `geex check --write` 应在生成客户端前报告错误并停止写入.
+
+项目守卫(含旧模板的本地工厂)和动态计算的权限值需要人工核对. 同一路由的 `canActivate` 守卫需要全部通过. 当项目守卫已显式绑定全部必需权限时, `aclCanActivate` 可额外限制访问. CLI 在 `business.<模块名>` 的 `[WARN]` 消息中列出路由/权限成员或操作及所需权限. `--json` 输出中的对应项带有 `level: "warning"`. 仅有警告时, `--write` 仍可更新客户端. 请在宿主中用具有和缺少相应权限的账号验证实际访问结果.
 
 生成的创建/编辑请求是独立的输入记录. GraphQL 查询和变更通过命名空间内的类型别名引用实体. 例如模块和实体都叫 `Product` 时, 已生成项目可在 `namespace Acme.Product.Core.Gql;` 下方添加 `using Product = global::Acme.Product.Core.Entities.Product;`. 保留 GraphQL 源码顶部的 `using Acme.Product.Core.Entities;` 以便调用 `uow.Create`. 追加字段时, CLI 保留这些区段外的源码.
 
@@ -173,7 +183,9 @@ pnpm --dir client/admin/ClientApp geex generate contracts/inventory.json --schem
 
 当列表有独立查询权限时, 生成的编辑页应通过 `listPermission` 声明列表路由使用的查询权限. 迁移已有页面时, 在编辑类中补上 `protected override readonly listPermission = AppPermission.inventory_query_product;`, 用实际模块的查询权限替换示例值. 若列表与详情共用查询权限, 则编辑校验可复用 `this.can(this.listPermission)`. 对只允许新增的账号, 从无来源的编辑链接保存或取消后应返回宿主首页.
 
-生成的列表页通过 `#headerAction` 提供有权限的新建入口. `form[filters]` 内的 `geex-filter-bar` 提供查询/重置. 生成的 `loadPage(params)` 用 `errorPolicy: "none"` 查询 `items` 和 `totalCount`. 请求失败时由列表基类清空旧行和选择并保留原页码. `list-page-layout` 通过 `[selection]` 共用表头本页勾选/跨页全选/清空选择和所选行 XLSX 导出. 独立编辑页使用 `EditPageLayoutComponent`, 布局默认在右下角的固定底栏显示保存和取消. `editActions` 用于同栏附加操作. 取消和页头右侧返回共用 `back` 事件. 页面负责校验/权限/提交和返回.
+生成的列表页通过 `#headerAction` 提供有权限的新建入口. `form[filters]` 内的 `geex-filter-bar` 提供查询/重置. 生成的 `loadPage(params)` 用 `errorPolicy: "none"` 查询 `items` 和 `totalCount`. 请求失败时由列表基类清空旧行和选择并保留原页码. `list-page-layout` 通过 `[selection]` 共用表头本页勾选/跨页全选/清空选择和所选行 XLSX 导出.
+
+独立编辑页使用 `EditPageLayoutComponent`, 布局默认在右下角的固定底栏显示保存和取消. `editActions` 用于同栏附加操作. 取消和页头右侧返回共用 `back` 事件. 页面负责校验/权限/提交和返回. 标准编辑页的保存和返回文案由布局从宿主公共词典或框架默认词典读取. 自定义操作可通过 `saveText` 或 `backText` 指定业务文案.
 
 现有模块按[标准页面迁移说明](../geex-angular/README.md#standard-pages-in-v11)调整宿主维护的 HTML 和路由. `sync` 保留已有文件. 编辑页将操作名传给 `title`, 将已保存记录的名称传给 `recordName`. 页头按上级菜单 > 编辑操作 > 记录名排列, 末项作为标题. 生成的编辑页按顺序取非空字符串 `name`/`title` 和记录 ID. 保存期间由编辑布局锁定整张表单. 若保存成功后的导航被阻止, 则页面使用已保存的记录名和编辑校验规则, 再次提交时按记录 ID 执行编辑. 追加字段后, `pages/edit.page.ts` 的 `geex:recordName` 区段与首次生成的取值顺序一致. 对缺少此标记的旧页面, CLI 只在原位置匹配到原生成的默认标题时补上标记并更新标题, 手工定制的标题由项目维护. 有详情路由时通过 `recordUrl` 链接到详情. 对照[审批事项](files/extensions/approval-flows/pages/inbox/list.page.html)接入扩展筛选和状态 Tab, 对照[审批详情](files/extensions/approval-flows/pages/inbox/detail.page.html)接入浮动进度栏. 简单表单参见[租户编辑](files/extensions/multi-tenant/components/tenant-edit/tenant-edit.component.html).
 

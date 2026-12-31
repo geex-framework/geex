@@ -12,10 +12,11 @@ import { firstValueFrom } from "rxjs";
 import { confirmDiscard, formOptions, registerModalForm, submitModalForm } from "./delon/base/form-modal";
 import { ChangeReviewComponent, type GeexFieldChange } from "./change-review.component";
 import { GEEX_I18N } from "./delon/tokens";
-import { MutationRequest, ordinaryCreate } from "./http/create-result";
+import { MutationRequest, ordinaryCreate, type RECONCILED_CREATE } from "./http/create-result";
 import { bindMutationDraft } from "./mutation-draft";
 
 export { changedFields } from "./extensions/form-changes";
+export { RECONCILED_CREATE } from "./http/create-result";
 
 export interface GeexConflict {
   reason?: "DuplicateValue" | "SelectionChanged" | "RevisionChanged";
@@ -146,17 +147,18 @@ export class GeexMutation {
     mutation: TypedDocumentNode<TData, TVariables>,
     variables: NoInfer<TVariables>,
     confirmed: (data: NonNullable<Apollo.MutateResult<TData>["data"]>) => boolean,
+    context?: typeof RECONCILED_CREATE,
   ): Promise<NonNullable<Apollo.MutateResult<TData>["data"]> | undefined>;
   run<T>(...args: Callback<T>): Promise<NonNullable<T> | undefined>;
   run<T, V extends OperationVariables>(
-    ...args: Callback<T> | [TypedDocumentNode<T, V>, V, (data: NonNullable<Apollo.MutateResult<T>["data"]>) => boolean]
+    ...args: Callback<T> | [TypedDocumentNode<T, V>, V, (data: NonNullable<Apollo.MutateResult<T>["data"]>) => boolean, (typeof RECONCILED_CREATE)?]
   ) {
     if (args.length === 2) return this.attempt(...args);
-    const [mutation, variables, confirmed] = args;
+    const [mutation, variables, confirmed, options] = args;
     return this.attempt(async context => {
-      const creating = ordinaryCreate(mutation, variables);
+      const creating = ordinaryCreate(mutation, options);
       const result = await firstValueFrom(this.apollo.mutate<T, V>({
-        mutation, variables, errorPolicy: "none", ...(creating && { context: context.forCreate() }),
+        mutation, variables, errorPolicy: "none", context: creating ? context.forCreate() : options,
       }));
       if (result.error) {
         if (creating && hasPartialData(result.data)) return;
