@@ -65,10 +65,10 @@ namespace Geex.Json
                                 JsonSerializer.Serialize(writer, value.Value, options);
                                 break;
                             case ValueKind.Integer:
-                                JsonSerializer.Serialize(writer, int.Parse(value.Value.ToString()), options);
+                                WriteIntegerValue(writer, value.Value?.ToString());
                                 break;
                             case ValueKind.Float:
-                                JsonSerializer.Serialize(writer, decimal.Parse(value.Value.ToString()), options);
+                                WriteFloatValue(writer, value.Value?.ToString());
                                 break;
                             case ValueKind.Boolean:
                                 JsonSerializer.Serialize(writer, bool.Parse(value.Value.ToString()), options);
@@ -79,6 +79,50 @@ namespace Geex.Json
                         }
                     }
                     break;
+            }
+        }
+
+        private static void WriteIntegerValue(Utf8JsonWriter writer, string? raw)
+        {
+            if (int.TryParse(raw, System.Globalization.NumberStyles.Integer, System.Globalization.CultureInfo.InvariantCulture, out var intValue))
+            {
+                JsonSerializer.Serialize(writer, intValue);
+            }
+            else if (long.TryParse(raw, System.Globalization.NumberStyles.Integer, System.Globalization.CultureInfo.InvariantCulture, out var longValue))
+            {
+                JsonSerializer.Serialize(writer, longValue);
+            }
+            else if (decimal.TryParse(raw, System.Globalization.NumberStyles.Integer, System.Globalization.CultureInfo.InvariantCulture, out var decValue))
+            {
+                JsonSerializer.Serialize(writer, decValue);
+            }
+            else if (!string.IsNullOrWhiteSpace(raw))
+            {
+                writer.WriteRawValue(raw);
+            }
+            else
+            {
+                writer.WriteNullValue();
+            }
+        }
+
+        private static void WriteFloatValue(Utf8JsonWriter writer, string? raw)
+        {
+            if (decimal.TryParse(raw, System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out var decValue))
+            {
+                JsonSerializer.Serialize(writer, decValue);
+            }
+            else if (double.TryParse(raw, System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out var doubleValue))
+            {
+                JsonSerializer.Serialize(writer, doubleValue);
+            }
+            else if (!string.IsNullOrWhiteSpace(raw))
+            {
+                writer.WriteRawValue(raw);
+            }
+            else
+            {
+                writer.WriteNullValue();
             }
         }
     }
