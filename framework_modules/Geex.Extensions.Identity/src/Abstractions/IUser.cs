@@ -26,7 +26,7 @@ namespace Geex.Extensions.Identity
         string? AvatarFileId { get; set; }
         IQueryable<IRole> Roles { get; }
         List<string> RoleNames { get; }
-        void AssignRoles(params IEnumerable<string> roles);
+        Task AssignRoles(params IEnumerable<string> roles);
         void AssignOrgs(params IEnumerable<string> orgs);
         Task EditAsync(EditUserRequest request, CancellationToken cancellationToken = default);
         UserLogin UpsertLogin(
