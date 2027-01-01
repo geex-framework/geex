@@ -41,9 +41,14 @@ namespace Geex.Extensions.Identity.Core.Handlers
             return true;
         }
 
-        /// <summary>pims 旧创建契约：直接转调 V11 Uow.Create 创建链（实体初始化/角色组织分配/停用计划均在其中完成）。</summary>
+        /// <summary>pims 旧创建契约：直接转调 V11 Uow.Create 创建链（实体初始化/角色组织分配/停用计划均在其中完成）。
+        /// 显式 Attach（幂等）保证创建后即在工作单元跟踪缓存中，供 init_admin 等先创建后分配场景使用。</summary>
         public virtual Task<IUser> Handle(CreateUserRequest request, CancellationToken cancellationToken)
-            => Task.FromResult<IUser>(Uow.Create(request));
+        {
+            var user = Uow.Create(request);
+            Uow.Attach(user);
+            return Task.FromResult(user);
+        }
 
         /// <summary>Handles a request</summary>
         /// <param name="request">The request</param>
