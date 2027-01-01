@@ -34,8 +34,10 @@ namespace Geex.Extensions.Identity.Gql
                 delete.Authorize();
                 delete.Extend().Definition.ContextData["Geex.Identity.DynamicDeletePermission"] = true;
             }
-            descriptor.Field(x => x.ChangeOrganizationMembers(default!)).Authorize(IdentityPermission.UserPermission.AssignOrgs);
-            descriptor.Field(x => x.TransferOrganizationMembers(default!)).Authorize(IdentityPermission.UserPermission.AssignOrgs);
+            var organizationPermission = _legacyIdentityBehavior?.Enabled == true
+                ? IdentityPermission.UserPermission.Edit : IdentityPermission.UserPermission.AssignOrgs;
+            descriptor.Field(x => x.ChangeOrganizationMembers(default!)).Authorize(organizationPermission);
+            descriptor.Field(x => x.TransferOrganizationMembers(default!)).Authorize(organizationPermission);
         }
 
         private readonly IUnitOfWork _uow;

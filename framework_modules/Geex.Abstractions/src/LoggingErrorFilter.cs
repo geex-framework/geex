@@ -10,9 +10,12 @@ namespace Geex
 {
     public class LoggingErrorFilter : IErrorFilter
     {
-        public LoggingErrorFilter(ILoggerFactory? loggerFactory)
+        private readonly bool _legacyDuplicateFailures;
+
+        public LoggingErrorFilter(ILoggerFactory? loggerFactory, LegacyIdentityBehaviorOptions? legacy = null)
         {
             LoggerFactory = loggerFactory ?? NullLoggerFactory.Instance;
+            _legacyDuplicateFailures = legacy?.Enabled == true;
         }
 
         public ILoggerFactory LoggerFactory { get; }
@@ -47,8 +50,8 @@ namespace Geex
                 MongoCommandException { Code: 112 } or MongoWriteException { WriteError.Code: 112 } or OptimisticConcurrencyException =>
                     WriteConflictException.Format(error, WriteConflictReason.RevisionChanged, "数据已发生变化, 请刷新后重试."),
                 MongoBulkWriteException { WriteConcernError: null, WriteErrors.Count: > 0 } batch
-                    when batch.WriteErrors.All(item => item.Category == ServerErrorCategory.DuplicateKey) => Duplicate(error),
-                MongoWriteException { WriteError.Category: ServerErrorCategory.DuplicateKey } => Duplicate(error),
+                    when !_legacyDuplicateFailures && batch.WriteErrors.All(item => item.Category == ServerErrorCategory.DuplicateKey) => Duplicate(error),
+                MongoWriteException { WriteError.Category: ServerErrorCategory.DuplicateKey } when !_legacyDuplicateFailures => Duplicate(error),
                 RevisionConflictException conflict =>
                     WriteConflictException.Format(error, WriteConflictReason.RevisionChanged, conflict.Message),
                 Volo.Abp.UserFriendlyException validation =>
