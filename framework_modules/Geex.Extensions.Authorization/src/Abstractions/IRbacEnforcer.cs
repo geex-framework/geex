@@ -1,8 +1,11 @@
+using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
+using Geex.Extensions.Authorization.Core;
 using Geex.Extensions.Authorization.Core.Casbin;
+using MongoDB.Driver;
 using Geex.Extensions.Authorization.Requests;
 using Geex.MultiTenant;
 using MongoDB.Bson;
@@ -67,7 +70,7 @@ public interface IRbacEnforcer
             return NewRule("p", userId, permission.Mod, permission.Obj, permission.Field);
         }).ToList();
         var collection = DB.Collection<CasbinRule>();
-        collection.DeleteMany(rule => rule.PType == "p" && rule.V0 == userId);
+        collection.DeleteMany(Builders<CasbinRule>.Filter.Eq(rule => rule.PType, "p") & Builders<CasbinRule>.Filter.Eq(rule => rule.V0, userId));
         if (rules.Count > 0) collection.InsertMany(rules);
         Reload();
         return Task.CompletedTask;
