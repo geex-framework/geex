@@ -1,4 +1,5 @@
 ﻿using System.Collections.Generic;
+using System.Linq;
 using MediatX;
 
 namespace Geex.Extensions.Identity.Requests
