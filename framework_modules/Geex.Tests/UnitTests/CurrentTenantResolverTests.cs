@@ -84,6 +84,29 @@ public class CurrentTenantResolverTests
         Assert.Equal(reads, accessor.Reads);
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void Empty_tenant_claim_uses_request_selection_only_for_legacy_host(bool legacy)
+    {
+        var context = new DefaultHttpContext { User = Principal("member", "") };
+        context.Request.Headers["__tenant"] = "default";
+        var resolver = new CurrentTenantResolver(new Accessor(context),
+            legacy ? new LegacyIdentityBehaviorOptions { Enabled = true } : null);
+
+        Assert.Equal(legacy ? "default" : "", resolver.Resolve());
+    }
+
+    [Fact]
+    public void Legacy_explicit_tenant_claim_still_takes_precedence()
+    {
+        var context = new DefaultHttpContext { User = Principal("member", "north") };
+        context.Request.Headers["__tenant"] = "west";
+        var resolver = new CurrentTenantResolver(new Accessor(context), new LegacyIdentityBehaviorOptions { Enabled = true });
+
+        Assert.Equal("north", resolver.Resolve());
+    }
+
     private static ClaimsPrincipal Principal(string id, string tenant) =>
         new(new ClaimsIdentity([new Claim("sub", id), new Claim("__tenant", tenant)], "Test"));
 

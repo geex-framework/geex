@@ -8,7 +8,7 @@ using Microsoft.AspNetCore.Http;
 
 namespace Geex.Extensions.MultiTenant.Core
 {
-    public class CurrentTenantResolver(IHttpContextAccessor httpContextAccessor) : ICurrentTenantResolver
+    public class CurrentTenantResolver(IHttpContextAccessor httpContextAccessor, LegacyIdentityBehaviorOptions? legacy = null) : ICurrentTenantResolver
     {
         private readonly Lock _gate = new();
         private string? _selection;
@@ -43,7 +43,10 @@ namespace Geex.Extensions.MultiTenant.Core
         private string ReadTenant(HttpRequest request, IIdentity? identity)
         {
             if (identity?.IsAuthenticated == true && identity.FindUserId() != GeexConstants.SuperAdminId)
-                return identity.FindTenantCode() ?? "";
+            {
+                var claim = identity.FindTenantCode();
+                if (legacy?.Enabled != true || !string.IsNullOrEmpty(claim)) return claim ?? "";
+            }
 
             return _selection ??= ReadSelection(request);
         }

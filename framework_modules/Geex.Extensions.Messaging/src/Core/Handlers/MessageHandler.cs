@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
@@ -11,6 +12,7 @@ using HotChocolate.Subscriptions;
 using Microsoft.Extensions.DependencyInjection;
 
 using MediatX;
+using MongoDB.Driver;
 
 namespace Geex.Extensions.Messaging.Core.Handlers
 {
@@ -28,12 +30,15 @@ namespace Geex.Extensions.Messaging.Core.Handlers
         public IUnitOfWork Uow { get; }
         public ICurrentUser CurrentUser { get; }
         public LazyService<ITopicEventSender> Sender { get; }
+        private readonly bool _legacyIdempotentRead;
 
-        public MessageHandler(IUnitOfWork uow, ICurrentUser currentUser, LazyService<ITopicEventSender> sender)
+        public MessageHandler(IUnitOfWork uow, ICurrentUser currentUser, LazyService<ITopicEventSender> sender,
+            LegacyIdentityBehaviorOptions? legacy = null)
         {
             Uow = uow;
             this.CurrentUser = currentUser;
             Sender = sender;
+            _legacyIdempotentRead = legacy?.Enabled == true;
         }
 
         public Task Handle(DeleteMessageDistributionsRequest request, CancellationToken cancellationToken)
@@ -72,17 +77,41 @@ namespace Geex.Extensions.Messaging.Core.Handlers
             if (deliveries.Count > 1 && !Uow.DbContext.SupportTransaction)
                 throw new InvalidOperationException("Marking several deliveries read requires a transaction.");
             if (deliveries.All(row => row.IsRead)) return Task.CompletedTask;
+            if (_legacyIdempotentRead && request.MessageIds is { Count: > 0 })
+                return MarkLegacyMessagesReadAsync(request, deliveries, cancellationToken);
             foreach (var delivery in deliveries)
                 delivery.IsRead = true;
 
-            // 同一收件人只需在提交后重查一次. 私有投递的变化不推进正文版本.
-            var userId = request.UserId;
+            NotifyRead(request.UserId);
+            return Task.CompletedTask;
+        }
+
+        private async Task MarkLegacyMessagesReadAsync(MarkMessagesReadRequest request, List<MessageDistribution> deliveries,
+            CancellationToken cancellationToken)
+        {
+            var changed = false;
+            var collection = Uow.DbContext.Collection<MessageDistribution>();
+            foreach (var delivery in deliveries.Where(row => !row.IsRead))
+            {
+                var filter = Builders<MessageDistribution>.Filter.Where(row => row.Id == delivery.Id
+                    && row.ToUserId == request.UserId && row.Generation == delivery.Generation);
+                var result = await collection.UpdateOneAsync(Uow.DbContext.Session, filter,
+                    Builders<MessageDistribution>.Update.Set(row => row.IsRead, true), cancellationToken: cancellationToken);
+                if (result.MatchedCount == 0 && !await collection.Find(Uow.DbContext.Session,
+                        filter & Builders<MessageDistribution>.Filter.Where(row => row.IsRead)).AnyAsync(cancellationToken))
+                    throw new WriteConflictException(WriteConflictReason.SelectionChanged, "投递已变更, 请刷新收件箱.");
+                changed |= result.ModifiedCount > 0;
+            }
+            if (changed) NotifyRead(request.UserId);
+        }
+
+        private void NotifyRead(string userId)
+        {
             Uow.DbContext.AfterSave((typeof(MessageDistribution), userId), async () =>
             {
                 using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(5));
                 await Uow.ClientNotify(new DataChangeClientNotify(DataChangeType.FromValue(nameof(MessageDistribution))), timeout.Token, userId);
             });
-            return Task.CompletedTask;
         }
 
         public Task<MessageInbox> Handle(GetUnreadMessagesRequest request, CancellationToken cancellationToken)

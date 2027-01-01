@@ -129,7 +129,7 @@ namespace Geex
                     MaxPageSize = moduleOptions.MaxPageSize,
                 })
                 .AddErrorFilter<LoggingErrorFilter>(_ =>
-                    new LoggingErrorFilter(_.GetService<ILoggerFactory>()))
+                    new LoggingErrorFilter(_.GetService<ILoggerFactory>(), _.GetService<LegacyIdentityBehaviorOptions>()))
                 .AddRedisSubscriptions(sp => sp.GetRequiredService<StackExchange.Redis.Extensions.Core.Abstractions.IRedisConnectionPoolManager>().GetConnection(),
                     new HotChocolate.Subscriptions.SubscriptionOptions
                     {
