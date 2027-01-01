@@ -367,7 +367,18 @@ export abstract class RoutedListComponent<
     return true;
   }
 
-  protected async batchOperation<T>(
+  protected batchOperation<T>(
+    document: TypedDocumentNode<T, { ids: string[] }>,
+    confirmed: (data: NonNullable<Apollo.MutateResult<T>["data"]>, count: number) => boolean,
+    options: { rows?: TDto[]; title: string },
+  ): Promise<boolean>;
+  protected batchOperation(operation: BatchOperationName, entityType: string, remark?: string): Promise<boolean>;
+  protected batchOperation(first: any, second: any, third?: any): Promise<boolean> {
+    if (typeof first === "string") return this.pimsBatchOperation(first as BatchOperationName, second as string, third as string | undefined);
+    return this.batchOperationDocument(first, second, third);
+  }
+
+  private async batchOperationDocument<T>(
     document: TypedDocumentNode<T, { ids: string[] }>,
     confirmed: (data: NonNullable<Apollo.MutateResult<T>["data"]>, count: number) => boolean,
     options: { rows?: TDto[]; title: string },
@@ -386,8 +397,7 @@ export abstract class RoutedListComponent<
     return true;
   }
 
-  /** pims 旧签名重载：按操作名与实体类型执行审批批量变更（与 V11 document 形态重载并存）。 */
-  protected batchOperation(operation: BatchOperationName, entityType: string, remark?: string): Promise<boolean> {
+  private pimsBatchOperation(operation: BatchOperationName, entityType: string, remark?: string): Promise<boolean> {
     return new Promise((resolve) => {
       const selectedData = this.selectedData();
       const filtered = this.filterBatchIds(operation, selectedData);
