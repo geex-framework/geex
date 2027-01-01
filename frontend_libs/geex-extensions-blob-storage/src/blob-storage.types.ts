@@ -1,5 +1,5 @@
 import type { BlobAttachment } from "./attach-blob";
-import type { DocumentNode } from "apollo-angular";
+import type { DocumentNode } from "graphql";
 import type { GeexModule, GeexMutationContext } from "@geexcode/geex-angular";
 
 export interface BlobListVariables {
