@@ -115,6 +115,11 @@ public partial class ApprovalFlowNode : Entity<ApprovalFlowNode>, IRevisioned
     public bool CanOperate => IsActive && !string.IsNullOrWhiteSpace(AuditUserId)
         && AuditUserId == CurrentUser.UserId;
     [AutoBatchLoadDependsOn(nameof(ApprovalFlow))]
+    /// <summary>pims 旧契约：当前用户是否为待回复征询人（含存量单征询）。</summary>
+    public bool CanReply => IsActive && NodeStatus.HasFlag(ApprovalFlowNodeStatus.Consulting)
+        && (Consultations.Any(x => x.UserId == CurrentUser.UserId && x.RepliedAt == null)
+            || (Consultations.Count == 0 && !string.IsNullOrEmpty(ConsultUserId) && ConsultUserId == CurrentUser.UserId));
+
     public string? PendingConsultationId => PendingConsultationIn(ApprovalFlow.Value);
 
     private string? PendingConsultationIn(ApprovalFlow flow)

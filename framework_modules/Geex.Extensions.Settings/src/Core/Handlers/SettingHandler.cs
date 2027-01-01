@@ -217,6 +217,14 @@ namespace Geex.Extensions.Settings.Core.Handlers
 
         private static bool SupportsTenantInheritance(SettingDefinition definition) =>
             definition.ValidScopes.Contains(Global) && definition.ValidScopes.Contains(Tenant);
+
+        /// <summary>pims 旧契约：当前租户存在可删除的租户级覆盖时允许恢复全局继承。</summary>
+        public Task<bool> CanRestoreTenantInheritance(SettingDefinition definition)
+        {
+            var key = tenant.Value?.Code;
+            return Task.FromResult(!string.IsNullOrEmpty(key) && SupportsTenantInheritance(definition) &&
+                FindOverride(definition, SettingScopeEnumeration.Tenant, key) != null);
+        }
     }
 
     internal sealed class SettingRequestHandler(SettingHandler settings) :
