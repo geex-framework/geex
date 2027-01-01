@@ -17,7 +17,7 @@ overrides:
   '@angular-devkit/schematics-cli': 20.3.43
   '@apollo/client': 4.3.8
   apollo-angular: 14.2.0
-  ng-zorro-antd: 20.4.4
+  ng-zorro-antd: 20.3.1
   rimraf@5: 6.0.1
 
 importers:
@@ -122,8 +122,8 @@ importers:
         specifier: ^20.0.0
         version: 20.3.2(@angular/compiler-cli@20.3.26(@angular/compiler@20.3.26)(typescript@5.8.3))(tslib@2.8.1)(typescript@5.8.3)
       ng-zorro-antd:
-        specifier: 20.4.4
-        version: 20.4.4(3f199ff3d1dcb219a9d6ebdeda144418)
+        specifier: 20.3.1
+        version: 20.3.1(3f199ff3d1dcb219a9d6ebdeda144418)
       ngx-echarts:
         specifier: ^20.0.1
         version: 20.0.2(@angular/core@20.3.26(@angular/compiler@20.3.26)(rxjs@7.8.2))(echarts@5.6.0)
@@ -558,8 +558,8 @@ importers:
         specifier: ^20.0.0
         version: 20.3.2(@angular/compiler-cli@20.3.26(@angular/compiler@20.3.26)(typescript@5.8.3))(tslib@2.8.1)(typescript@5.8.3)
       ng-zorro-antd:
-        specifier: 20.4.4
-        version: 20.4.4(3f199ff3d1dcb219a9d6ebdeda144418)
+        specifier: 20.3.1
+        version: 20.3.1(3f199ff3d1dcb219a9d6ebdeda144418)
       rimraf:
         specifier: 6.0.1
         version: 6.0.1
@@ -2629,8 +2629,8 @@ packages:
       tailwindcss:
         optional: true
 
-  ng-zorro-antd@20.4.4:
-    resolution: {integrity: sha512-/O9yMBU0gdD9hw4ZzSOgq2MwlE4bCArY7jkeW4wFfwtDRvVCuzYOwdiO1bEUukaLCBx7NyU4bpNdd8SH9BxgxQ==}
+  ng-zorro-antd@20.3.1:
+    resolution: {integrity: sha512-VCFJcowMlXQnDaMBzjHk7kM/GEcmOmRmXTUCc1ANZH4FSGQMJfY7RoprG+gbPcfV83E2oxre+y5CDNuDOt9dOw==}
     peerDependencies:
       '@angular/animations': 20.3.26
       '@angular/common': 20.3.26
@@ -3460,7 +3460,7 @@ snapshots:
       '@delon/acl': 20.1.1
       '@delon/form': 20.1.1(3f199ff3d1dcb219a9d6ebdeda144418)
       '@delon/util': 20.1.1
-      ng-zorro-antd: 20.4.4(3f199ff3d1dcb219a9d6ebdeda144418)
+      ng-zorro-antd: 20.3.1(3f199ff3d1dcb219a9d6ebdeda144418)
       tslib: 2.8.1
     transitivePeerDependencies:
       - '@angular/animations'
@@ -4764,7 +4764,7 @@ snapshots:
     optionalDependencies:
       rollup: 4.62.2
 
-  ng-zorro-antd@20.4.4(3f199ff3d1dcb219a9d6ebdeda144418):
+  ng-zorro-antd@20.3.1(3f199ff3d1dcb219a9d6ebdeda144418):
     dependencies:
       '@angular/animations': 20.3.26(@angular/core@20.3.26(@angular/compiler@20.3.26)(rxjs@7.8.2))
       '@angular/cdk': 20.2.14(@angular/common@20.3.26(@angular/core@20.3.26(@angular/compiler@20.3.26)(rxjs@7.8.2))(rxjs@7.8.2))(@angular/core@20.3.26(@angular/compiler@20.3.26)(rxjs@7.8.2))(rxjs@7.8.2)

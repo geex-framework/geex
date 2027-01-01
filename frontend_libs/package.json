@@ -19,7 +19,7 @@
       "@angular-devkit/schematics-cli": "20.3.43",
       "@apollo/client": "4.3.8",
       "apollo-angular": "14.2.0",
-      "ng-zorro-antd": "20.4.4",
+      "ng-zorro-antd": "20.3.1",
       "rimraf@5": "6.0.1"
     }
   }
