@@ -13,12 +13,9 @@ namespace Geex.Extensions.Identity.Core
     {
         public OrgDataFilter(ICurrentUser currentUser, LazyService<ICurrentTenant> tenant)
             : base(PredicateBuilder.New<IOrgFilteredEntity>(entity =>
-                entity.OrgCode == null || VisibleCodes(currentUser, tenant.Value).Contains(entity.OrgCode)), null)
+                currentUser.UserId == GeexConstants.SuperAdminId || entity.OrgCode == null ||
+                (currentUser.GetOrgCodes() ?? System.Array.Empty<string>()).Contains(entity.OrgCode)), null)
         {
         }
-
-        private static string[] VisibleCodes(ICurrentUser user, ICurrentTenant? tenant)
-            => (user.ClaimsIdentity?.FindTenantCode() ?? "") == (tenant?.Code ?? "")
-                ? user.GetOrgCodes() ?? [] : [];
     }
 }

@@ -34,19 +34,21 @@ namespace MongoDB.Entities
             lock (SerializerRegistrationSync)
             {
                 var registry = BsonSerializer.SerializerRegistry;
-                var field = registry.GetType().GetField("_serializers", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic);
-                var existing = field?.GetValue(registry);
-                if (existing is System.Collections.IDictionary dict)
+                var field = registry.GetType().GetField("_cache", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic);
+                if (field?.GetValue(registry) is ConcurrentDictionary<Type, MongoDB.Bson.Serialization.IBsonSerializer> cache)
                 {
-                    dict[serializer.ValueType] = serializer;
+                    cache[serializer.ValueType] = serializer;
                     return;
                 }
-                if (existing is System.Collections.Concurrent.ConcurrentDictionary<Type, MongoDB.Bson.Serialization.IBsonSerializer> concurrent)
+                foreach (var f in registry.GetType().GetFields(System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic))
                 {
-                    concurrent[serializer.ValueType] = serializer;
-                    return;
+                    if (f.GetValue(registry) is ConcurrentDictionary<Type, MongoDB.Bson.Serialization.IBsonSerializer> fallback)
+                    {
+                        fallback[serializer.ValueType] = serializer;
+                        return;
+                    }
                 }
-                try { BsonSerializer.TryRegisterSerializer(serializer.ValueType, serializer); } catch (MongoDB.Bson.BsonSerializationException) { }
+                throw new InvalidOperationException($"Cannot replace BSON serializer for {serializer.ValueType.FullName}: serializer cache field not found.");
             }
         }
 
