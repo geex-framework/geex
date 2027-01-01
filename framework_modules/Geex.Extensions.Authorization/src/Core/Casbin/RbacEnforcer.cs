@@ -159,7 +159,7 @@ public sealed class RbacEnforcer : IRbacEnforcer
         return _uow.Query<IAuthUser>().SingleOrDefault(x => x.Id == id)
             ?? _uow.DbContext.DbDataCache.TypedCacheDictionary.Values
                 .SelectMany(group => group.Values)
-                .FirstOrDefault(entity => entity is IAuthUser user && user.Id == id)
+                .FirstOrDefault(entity => entity is IAuthUser user && user.Id == id) as IAuthUser
             ?? throw InvalidTarget();
     }
 
