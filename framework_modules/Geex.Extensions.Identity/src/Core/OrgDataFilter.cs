@@ -11,11 +11,16 @@ namespace Geex.Extensions.Identity.Core
     /// </summary>
     public class OrgDataFilter : ExpressionDataFilter<IOrgFilteredEntity>
     {
-        public OrgDataFilter(ICurrentUser currentUser, LazyService<ICurrentTenant> tenant)
+        public OrgDataFilter(ICurrentUser currentUser, LazyService<ICurrentTenant> tenant, LegacyIdentityBehaviorOptions? legacy = null)
             : base(PredicateBuilder.New<IOrgFilteredEntity>(entity =>
-                currentUser.UserId == GeexConstants.SuperAdminId || entity.OrgCode == null ||
-                (currentUser.GetOrgCodes() ?? System.Array.Empty<string>()).Contains(entity.OrgCode)), null)
+                entity.OrgCode == null ||
+                (legacy != null && legacy.Enabled && currentUser.UserId == GeexConstants.SuperAdminId) ||
+                VisibleCodes(currentUser, tenant.Value).Contains(entity.OrgCode)), null)
         {
         }
+
+        private static string[] VisibleCodes(ICurrentUser user, ICurrentTenant? tenant)
+            => (user.ClaimsIdentity?.FindTenantCode() ?? "") == (tenant?.Code ?? "")
+                ? user.GetOrgCodes() ?? [] : [];
     }
 }

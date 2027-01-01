@@ -5,6 +5,7 @@ using Geex.Extensions.Authentication;
 using Geex.Extensions.Identity;
 using Geex.MultiTenant;
 using Geex.Storage;
+using Microsoft.Extensions.DependencyInjection;
 using MongoDB.Entities;
 using MongoDB.Entities.Exceptions;
 using Geex.Extensions.ApprovalFlows.Requests;
@@ -39,11 +40,19 @@ public partial class ApprovalFlowTemplate : Entity<ApprovalFlowTemplate>, ITenan
     public List<ApprovalFlowFormField> FormFields { get; set; } = [];
 
     internal static ApprovalFlowTemplate RequireVisible(IUnitOfWork work, string id)
-    {
-        // pims 兼容：按显式 templateId 发起流程时不因模板所属组织限制隐藏模板（模板列表仍按组织过滤）。
-        using var _ = work.DbContext.DisableDataFilters(typeof(IOrgFilteredEntity));
-        return work.Query<ApprovalFlowTemplate>().GetById(id)
+        => work.Query<ApprovalFlowTemplate>().GetById(id)
             ?? throw new UserFriendlyException("审批流模板不存在或无权访问.");
+
+    /// <summary>流程发起按显式模板 Id 加载：PIMS 宿主契约允许跨组织引用模板，Geex 宿主沿用组织可见性过滤。</summary>
+    internal static ApprovalFlowTemplate RequireForFlowStart(IUnitOfWork work, string id)
+    {
+        if (work.ServiceProvider.GetService<LegacyIdentityBehaviorOptions>()?.Enabled == true)
+        {
+            using var _ = work.DbContext.DisableDataFilters(typeof(IOrgFilteredEntity));
+            return work.Query<ApprovalFlowTemplate>().GetById(id)
+                ?? throw new UserFriendlyException("审批流模板不存在或无权访问.");
+        }
+        return RequireVisible(work, id);
     }
 
     internal void RequireRevision(string? revision)
@@ -73,7 +82,19 @@ public partial class ApprovalFlowTemplate : Entity<ApprovalFlowTemplate>, ITenan
             throw new UserFriendlyException("审批节点标识重复, 请重新配置模板.");
 
         var orgCode = data.OrgCode ?? data.Organization?.Code;
-        // pims 兼容：模板维护阶段不校验默认审批人的存在性或组织归属，人员有效性/组织校验在流程发起/提交时执行。
+        // PIMS 宿主契约：模板维护阶段允许占位/跨组织默认审批人，人员有效性/组织归属在流程发起/提交时校验；
+        // Geex 宿主沿用 V11 维护期组织归属校验。
+        if (work.ServiceProvider.GetService<LegacyIdentityBehaviorOptions>()?.Enabled != true)
+        {
+            var users = nodes.Select(x => x.AuditUserId).Concat(nodes.SelectMany(x => x.CarbonCopyUserIds));
+            if (orgCode != null)
+            {
+                var actor = work.GetCurrentUser()?.UserId;
+                if (string.IsNullOrEmpty(actor)) throw new UserFriendlyException("请登录后维护组织审批模板.");
+                users = users.Append(actor);
+            }
+            ApprovalFormValidation.Users(work, users, orgCode);
+        }
         if (data.Organization != null) work.RequireOrganizationReference(data.Organization, OrgCode);
 
         Tags = data.Tags?.Distinct().ToList() ?? [];

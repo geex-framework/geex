@@ -29,7 +29,7 @@ public partial class ApprovalFlow : Entity<ApprovalFlow>, ITenantFilteredEntity,
         : this()
     {
         var inputs = data.Nodes;
-        SetDefinition(data.Name, data.Description, !string.IsNullOrWhiteSpace(data.TemplateId) ? Math.Max(inputs.Count, 1) : inputs.Count);
+        SetDefinition(data.Name, data.Description, inputs.Count);
         AssociatedEntityType = data.AssociatedEntityType;
         AssociatedEntityId = data.AssociatedEntityId;
         var association = CheckAssociation("请同时提供关联对象类型和编号.");
@@ -49,7 +49,7 @@ public partial class ApprovalFlow : Entity<ApprovalFlow>, ITenantFilteredEntity,
 
         var nodes = string.IsNullOrWhiteSpace(data.TemplateId)
             ? inputs.Select((input, index) => new ApprovalFlowNode(input, index)).ToList()
-            : SnapshotTemplate(ApprovalFlowTemplate.RequireVisible(uow, data.TemplateId), inputs, data.TemplateRevision);
+            : SnapshotTemplate(ApprovalFlowTemplate.RequireForFlowStart(uow, data.TemplateId), inputs, data.TemplateRevision);
         Initialize(uow, nodes, data.FormValues, data.Organization);
     }
 
@@ -57,8 +57,8 @@ public partial class ApprovalFlow : Entity<ApprovalFlow>, ITenantFilteredEntity,
         : this()
     {
         var revision = template.Revision;
-        template = ApprovalFlowTemplate.RequireVisible(uow, template.Id);
-        if (revision != null) template.RequireRevision(revision);
+        template = ApprovalFlowTemplate.RequireForFlowStart(uow, template.Id);
+        if (!string.IsNullOrEmpty(revision)) template.RequireRevision(revision);
         if (template.FormFields.Count != 0)
             throw new UserFriendlyException("该模板包含流程表单, 请使用支持填写流程表单的发起入口.");
 
@@ -81,13 +81,21 @@ public partial class ApprovalFlow : Entity<ApprovalFlow>, ITenantFilteredEntity,
         if (!string.IsNullOrEmpty(template.OrgCode))
         {
             if (!string.IsNullOrEmpty(OrgCode) && OrgCode != template.OrgCode)
-                throw new UserFriendlyException("流程所属组织与模板不一致.");
-            OrgCode = template.OrgCode;
+            {
+                // PIMS 宿主契约：关联业务实体（如公司）已解析出流程所属组织时以关联实体为准，模板仅提供节点配置；
+                // Geex 宿主沿用 V11 的流程组织与模板一致性强制校验。
+                if (ServiceProvider.GetService<LegacyIdentityBehaviorOptions>()?.Enabled != true)
+                    throw new UserFriendlyException("流程所属组织与模板不一致.");
+            }
+            else if (string.IsNullOrEmpty(OrgCode))
+            {
+                OrgCode = template.OrgCode;
+            }
         }
         var definitions = template.Nodes.OrderBy(node => node.Index).ToList();
         if (inputs != null && inputs.Count > 0)
         {
-            if (revision != null) template.RequireRevision(revision);
+            if (!string.IsNullOrEmpty(revision)) template.RequireRevision(revision);
             // pims 旧调用传模板 Id 时 nodes 只带审批人等覆盖项（不带模板节点 Id），按位置对齐；显式带 Id 时仍严格核对序列。
             if (inputs.All(input => !string.IsNullOrWhiteSpace(input.Id)) &&
                 !definitions.Select(node => node.Id).SequenceEqual(inputs.Select(input => input.Id)))
