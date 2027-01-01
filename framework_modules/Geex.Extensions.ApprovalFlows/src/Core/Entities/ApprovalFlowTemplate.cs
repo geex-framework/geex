@@ -82,8 +82,9 @@ public partial class ApprovalFlowTemplate : Entity<ApprovalFlowTemplate>, ITenan
             throw new UserFriendlyException("审批节点标识重复, 请重新配置模板.");
 
         var orgCode = data.OrgCode ?? data.Organization?.Code;
+        if (data.Organization != null) work.RequireOrganizationReference(data.Organization, OrgCode);
         // PIMS 宿主契约：模板维护阶段允许占位/跨组织默认审批人，人员有效性/组织归属在流程发起/提交时校验；
-        // Geex 宿主沿用 V11 维护期组织归属校验。
+        // Geex 宿主沿用 V11 维护期组织归属校验（组织引用版本检查保持在其之前）。
         if (work.ServiceProvider.GetService<LegacyIdentityBehaviorOptions>()?.Enabled != true)
         {
             var users = nodes.Select(x => x.AuditUserId).Concat(nodes.SelectMany(x => x.CarbonCopyUserIds));
@@ -95,7 +96,6 @@ public partial class ApprovalFlowTemplate : Entity<ApprovalFlowTemplate>, ITenan
             }
             ApprovalFormValidation.Users(work, users, orgCode);
         }
-        if (data.Organization != null) work.RequireOrganizationReference(data.Organization, OrgCode);
 
         Tags = data.Tags?.Distinct().ToList() ?? [];
         FormFields = fields.Select(x => x.Copy()).ToList();

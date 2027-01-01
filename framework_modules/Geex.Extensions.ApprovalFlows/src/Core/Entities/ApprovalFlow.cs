@@ -84,7 +84,7 @@ public partial class ApprovalFlow : Entity<ApprovalFlow>, ITenantFilteredEntity,
             {
                 // PIMS 宿主契约：关联业务实体（如公司）已解析出流程所属组织时以关联实体为准，模板仅提供节点配置；
                 // Geex 宿主沿用 V11 的流程组织与模板一致性强制校验。
-                if (ServiceProvider.GetService<LegacyIdentityBehaviorOptions>()?.Enabled != true)
+                if (ServiceProvider?.GetService<LegacyIdentityBehaviorOptions>()?.Enabled != true)
                     throw new UserFriendlyException("流程所属组织与模板不一致.");
             }
             else if (string.IsNullOrEmpty(OrgCode))

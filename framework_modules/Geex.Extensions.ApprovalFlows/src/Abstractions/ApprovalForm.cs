@@ -67,7 +67,10 @@ public static class ApprovalFormValidation
             }
         }
         if (users.Count != ids.Count)
-            throw new UserFriendlyException("所选人员不存在或已停用, 请重新选择.");
+            // 人员无效提示属宿主契约：PIMS 保留旧文案，Geex 宿主保留 V11 文案。
+            throw new UserFriendlyException(uow.ServiceProvider.GetService<LegacyIdentityBehaviorOptions>()?.Enabled == true
+                ? "所选人员不存在或已停用, 请重新选择."
+                : "流程人员须为当前租户的启用账号, 请核实登录账号和所选人员.");
         if (orgCode != null && users.Any(x => x.Id != GeexConstants.SuperAdminId && !x.OrgCodes.Contains(orgCode)))
             throw new UserFriendlyException("所选人员无权访问流程所属组织, 请重新选择具有该组织访问权的人员.");
     }
