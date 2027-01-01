@@ -27,21 +27,42 @@ namespace MongoDB.Entities
         public static readonly ConcurrentDictionary<Type, BsonClassMap> InheritanceCache = new ConcurrentDictionary<Type, BsonClassMap>();
         public static readonly ConcurrentDictionary<Type, BsonClassMap> InterfaceCache = new ConcurrentDictionary<Type, BsonClassMap>();
         public static readonly ConcurrentDictionary<Type, ConcurrentDictionary<string, Type>> InheritanceTreeCache = new ConcurrentDictionary<Type, ConcurrentDictionary<string, Type>>();
+        private static readonly object SerializerRegistrationSync = new();
+
+        static void RegisterOrReplaceSerializer(MongoDB.Bson.Serialization.IBsonSerializer serializer)
+        {
+            lock (SerializerRegistrationSync)
+            {
+                var registry = BsonSerializer.SerializerRegistry;
+                var field = registry.GetType().GetField("_serializers", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic);
+                var existing = field?.GetValue(registry);
+                if (existing is System.Collections.IDictionary dict)
+                {
+                    dict[serializer.ValueType] = serializer;
+                    return;
+                }
+                if (existing is System.Collections.Concurrent.ConcurrentDictionary<Type, MongoDB.Bson.Serialization.IBsonSerializer> concurrent)
+                {
+                    concurrent[serializer.ValueType] = serializer;
+                    return;
+                }
+                try { BsonSerializer.TryRegisterSerializer(serializer.ValueType, serializer); } catch (MongoDB.Bson.BsonSerializationException) { }
+            }
+        }
+
         static DB()
         {
-
-            BsonSerializer.TryRegisterSerializer(typeof(string), new ObjectIdCompatibleStringSerializer());
-            BsonSerializer.TryRegisterSerializer(typeof(ObjectId), new StringCompatibleObjectIdSerializer());
-            //BsonSerializer.TryRegisterSerializer(typeof(object), new AnonymousObjectBsonSerializer());
-            BsonSerializer.TryRegisterSerializer(new JsonNodeSerializer());
-            BsonSerializer.TryRegisterSerializer(new JsonValueSerializer());
-            BsonSerializer.TryRegisterSerializer(new DateSerializer());
-            BsonSerializer.TryRegisterSerializer(new StringValuesSerializer());
-            BsonSerializer.TryRegisterSerializer(new FuzzyStringSerializer());
-            BsonSerializer.TryRegisterSerializer(typeof(decimal), new DecimalSerializer(BsonType.Decimal128));
-            BsonSerializer.TryRegisterSerializer(typeof(decimal?), new NullableSerializer<decimal>(new DecimalSerializer(BsonType.Decimal128)));
-            BsonSerializer.TryRegisterSerializer(new DateTimeOffsetSupportingBsonDateTimeSerializer());
-            BsonSerializer.TryRegisterSerializer(new LocalDateTimeSerializer());
+            RegisterOrReplaceSerializer(new ObjectIdCompatibleStringSerializer());
+            RegisterOrReplaceSerializer(new StringCompatibleObjectIdSerializer());
+            RegisterOrReplaceSerializer(new JsonNodeSerializer());
+            RegisterOrReplaceSerializer(new JsonValueSerializer());
+            RegisterOrReplaceSerializer(new DateSerializer());
+            RegisterOrReplaceSerializer(new StringValuesSerializer());
+            RegisterOrReplaceSerializer(new FuzzyStringSerializer());
+            RegisterOrReplaceSerializer(new DecimalSerializer(BsonType.Decimal128));
+            RegisterOrReplaceSerializer(new NullableSerializer<decimal>(new DecimalSerializer(BsonType.Decimal128)));
+            RegisterOrReplaceSerializer(new DateTimeOffsetSupportingBsonDateTimeSerializer());
+            RegisterOrReplaceSerializer(new LocalDateTimeSerializer());
             ConventionRegistry.Register(
                 "DefaultConventions",
                 new ConventionPack
