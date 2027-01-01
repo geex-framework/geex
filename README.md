@@ -40,7 +40,7 @@ mutation CreateInventoryProject {
 }
 ```
 
-用响应中的 `data.generateTemplate.url` 在 5 分钟内下载 `acme.zip`. 解压后在项目根目录运行 `pnpm dlx @geexcode/geex-module-schematics@11.0.1 init`. 组织名用于域名和代码标识符, 可用 `Acme` 或 `acme-shop`. 若返回 `TemplateNameConflict`, 根据 `errors[].extensions.field` 修改对应名称后重试.
+用响应中的 `data.generateTemplate.url` 在 5 分钟内下载 `acme.zip`. 解压后在项目根目录运行 `pnpm dlx @geexcode/geex-module-schematics@11.0.2 init`. 组织名用于域名和代码标识符, 可用 `Acme` 或 `acme-shop`. 若返回 `TemplateNameConflict`, 根据 `errors[].extensions.field` 修改对应名称后重试.
 
 已有项目在 `client/admin/ClientApp` 中用 [`geex add`](frontend_libs/geex-module-schematics/README.md#source-modules) 安装内置模块, 用 [`geex generate`](frontend_libs/geex-module-schematics/README.md#生成业务模块和追加字段) 按业务契约生成前后端代码.
 
@@ -57,6 +57,12 @@ v11 完整项目模板随仓库提供后端/数据访问/GraphQL/授权/管理�
 ### 查询和工作单元
 
 在 Development 中启用 Logging 的 GraphQL Tracing 后, 按操作名和 traceId 查找 `Geex.Data` (事件 3101). `query` 记录 MongoDB 读命令/批量加载计划和是否停用跟踪. `unitOfWork` 区分保存结果/作用域/写命令/数据库确认的提交与中止. 操作携带 `@noLog` 时跳过本次诊断. [字段说明](https://docs.geexcode.com/docs/main/advanced/extensions/logging#operation-diagnostics)
+
+## 11.0.2 升级说明
+
+1. 将 Geex 的 NuGet / npm 包统一升级到 `11.0.2`. 如果项目曾为 11.0.1 单独应用 ST 固定列补丁, 删除该补丁和对应的安装及镜像复制配置, 重新生成锁文件. 启用[框架主题](frontend_libs/geex-angular/styles/tables.less)后, 只有被固定列遮住的滚动区域显示投影.
+2. 按[页签图标](frontend_libs/geex-angular/README.md#页签图标)更新布局的 `titleRender`. 将 `tabs.icon(item)` 拆成标题前的 `tabs.prefixIcon(item)` 和标题后的 `tabs.suffixIcon(item)`. 移除标准路由的 `data.pageIcon`. 自定义图标按业务入口或页面类型配置 `data.prefixIcon` 或 `data.suffixIcon`.
+3. 在 `client/admin/ClientApp` 运行 `pnpm exec geex skills sync --dry-run`, 核对后运行 `pnpm exec geex skills sync` 和 `pnpm exec geex skills check --json`. 使用 [Geex CLI](frontend_libs/geex-module-schematics/README.md) 的 `geex check` 检查应用并重建前后端.
 
 ## 11.0.1 升级说明
 

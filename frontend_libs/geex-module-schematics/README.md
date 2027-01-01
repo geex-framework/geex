@@ -1,6 +1,6 @@
 # @geexcode/geex-module-schematics
 
-Use the project CLI from the repository root or a subdirectory. The CLI discovers one `server/<name>.Server` and `client/admin/ClientApp`. In a new project with the released packages, run `pnpm dlx @geexcode/geex-module-schematics@11.0.1 init` from the root. In a source checkout, install workspace dependencies first.
+Use the project CLI from the repository root or a subdirectory. The CLI discovers one `server/<name>.Server` and `client/admin/ClientApp`. In a new project with the released packages, run `pnpm dlx @geexcode/geex-module-schematics@11.0.2 init` from the root. In a source checkout, install workspace dependencies first.
 
 ## Project commands
 
@@ -26,7 +26,7 @@ The project commands support `--json`. The single stdout object contains `comman
 
 The v11 solution template includes six [project skills](files/skills/catalog.json). A fresh checkout already contains the instructions, references and scripts. [Codex discovers repository skills](https://learn.chatgpt.com/docs/build-skills) from `.agents/skills/` and loads the selected instructions on demand. The project’s `AGENTS.md` links each task to its local skill.
 
-Run the following commands from `client/admin/ClientApp` with the CLI matching the project. For a Git repository without the admin package, use the matching release from its root, for example `pnpm dlx @geexcode/geex-module-schematics@11.0.1 skills init`.
+Run the following commands from `client/admin/ClientApp` with the CLI matching the project. For a Git repository without the admin package, use the matching release from its root, for example `pnpm dlx @geexcode/geex-module-schematics@11.0.2 skills init`.
 
 | Command | Result |
 | --- | --- |
