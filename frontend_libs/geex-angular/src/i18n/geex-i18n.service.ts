@@ -168,3 +168,5 @@ export class GeexI18nService implements AlainI18NService {
     return this.translate.currentLang || this.translate.getDefaultLang() || this._default;
   }
 }
+
+export { GeexI18nService as I18NService };

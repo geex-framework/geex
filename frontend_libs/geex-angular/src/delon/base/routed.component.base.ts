@@ -196,7 +196,7 @@ export abstract class RoutedComponent<TParams extends {}> extends BusinessCompon
     return params;
   }
 
-  refresh() {
+  refresh(): any {
     return this.navigateWithParams(this.paramsForm.value as TParams);
   }
 

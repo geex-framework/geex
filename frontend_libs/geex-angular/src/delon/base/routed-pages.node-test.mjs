@@ -10,7 +10,7 @@ import { Subject, filter, firstValueFrom, of, take } from "rxjs";
 import { match } from "ts-pattern";
 import rison from "../../rison/rison.js";
 import { addDays, startOfDay } from "date-fns";
-import { signal, computed, untracked, ViewEncapsulation } from "@angular/core";
+import { signal, computed, linkedSignal, untracked, ViewEncapsulation } from "@angular/core";
 import { createWatch } from "@angular/core/primitives/signals";
 import { cloneDeep, escape, isEqual } from "lodash-es";
 
@@ -144,7 +144,7 @@ function page(kind, invalidation, dictionary = geexI18nPacks["zh-cn"], RoutedCom
   const exports = load(`./routed-${kind}.component.base.ts`, {
     ...drafts, effect: run => run(() => {}),
     NavigationEnd, NavigationCancel, NavigationError, NavigationSkipped, filter, firstValueFrom,
-    RoutedComponent, GeexEditConflict, ...changes, viewChild: () => () => undefined, ...selectionModule, requireListPage, IncompleteListPageError, signal, computed, cloneDeep, injectGeexCanLeave, isEqual, addDays, startOfDay, isRouteActive,
+    RoutedComponent, GeexEditConflict, ...changes, viewChild: () => () => undefined, ...selectionModule, requireListPage, IncompleteListPageError, signal, computed, linkedSignal, cloneDeep, injectGeexCanLeave, isEqual, addDays, startOfDay, isRouteActive,
     Component: () => type => type, takeUntilDestroyed: () => {},
     ListInvalidation: "list", GeexTabPolicy: "policy", GEEX_I18N: "dictionary",
     inject: token => token === "dictionary" ? dictionary
@@ -153,6 +153,7 @@ function page(kind, invalidation, dictionary = geexI18nPacks["zh-cn"], RoutedCom
   });
   const Page = exports.RoutedListComponent ?? exports.RoutedEditComponent;
   const instance = new Page();
+  if (kind === "list") instance.loadPage = async () => ({ items: [], totalCount: 0 });
   instance.loading ??= signal(false);
   instance.routeLoadFailed ??= signal(false);
   instance.I18N = dictionary;

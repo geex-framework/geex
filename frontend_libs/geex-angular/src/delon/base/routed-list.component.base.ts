@@ -33,7 +33,7 @@ function orderedSort(input: unknown): ListSort {
 export class ListPageParams<T> {
   pi?: number;
   ps?: number;
-  sort?: ListSort | null;
+  sort?: any;
 }
 
 /** pims 旧批量操作契约：按实体类型拼接 submit/approve 等审批变更（保留给既有业务页面）。 */
@@ -71,7 +71,7 @@ export abstract class RoutedListComponent<
     });
   }
 
-  protected abstract loadPage(params: TParams): Promise<GeexListPage<TDto>>;
+  protected loadPage?(params: TParams): Promise<GeexListPage<TDto>>;
 
   protected readonly pageConflict = new GeexEditConflict();
 
@@ -80,13 +80,15 @@ export abstract class RoutedListComponent<
   }
 
   protected override async checkDataChange(current = () => true): Promise<void> {
+    const loadPage = this.loadPage;
+    if (!loadPage) return;
     const params = this.params();
     const sourceUrl = this.loadedUrl;
     const rows = this.data();
     if (this.routeLoadFailed() || !params || this.pageConflict.has(rows)) return;
     const valid = () => current() && params === this.params() && rows === this.data() &&
       !this.pageConflict.has(rows) && !this.loading() && !this.mutation.pending() && !this.selection.busy();
-    const page = requireListPage(await this.loadPage(params));
+    const page = requireListPage(await loadPage(params));
     if (!valid()) return;
     if (!this.selection.rows().length) return this.applyPage(params, page, sourceUrl, true);
     // A known conflict must not stop the scan before it reaches later selections.
@@ -96,7 +98,7 @@ export abstract class RoutedListComponent<
     });
     if (!reviewed().length) return;
     const result = await readSelection(this.selection, page.items, page.totalCount, Math.max(1, params.ps ?? 10), {
-      reviewed, pi: params.pi ?? 1, loadPage: (pi, ps) => this.loadPage({ ...params, pi, ps }),
+      reviewed, pi: params.pi ?? 1, loadPage: (pi, ps) => loadPage({ ...params, pi, ps }),
       loadSelected: this.selectedPageLoader(params), current: valid,
     });
     if (!valid() || !result) return;
@@ -117,7 +119,7 @@ export abstract class RoutedListComponent<
     return this.pageConflict.reject(rows, {
       current: () => rows === this.data() && params === this.params() && sourceUrl === this.loadedUrl,
       confirm: () => this.mutation.confirmRefresh(this.I18N.Geex.mutation.selectionChanged),
-      read: async () => requireListPage(await this.loadPage(params)),
+      read: async () => requireListPage(await this.loadPage!(params)),
       apply: page => {
         this.selection.clear();
         return this.applyPage(params, page, sourceUrl);
@@ -135,7 +137,7 @@ export abstract class RoutedListComponent<
 
   override async resolve(route: RouteParams): Promise<TParams> {
     const params = await super.resolve(route);
-    if (params.sort != null) {
+    if (this.loadPage && params.sort != null) {
       const sort = orderedSort(params.sort);
       params.sort = sort.length ? sort : this.defaultParams.sort;
     }
@@ -174,10 +176,12 @@ export abstract class RoutedListComponent<
   }
 
   override async onRouted(params: TParams): Promise<void> {
+    const loadPage = this.loadPage;
+    if (!loadPage) return;
     const sourceUrl = this.loadedUrl;
     let page;
     try {
-      page = requireListPage(await this.loadPage(params));
+      page = requireListPage(await loadPage(params));
     } catch (error) {
       if (params !== this.params() || sourceUrl !== this.loadedUrl) return;
       // handleRouteReload owns cleanup while loading. Direct callers have no outer error handler.
@@ -253,8 +257,8 @@ export abstract class RoutedListComponent<
     void this.navigateWithParams({ ...this.paramsForm.value, pi: 1 } as TParams);
   }
 
-  override refresh() {
-    return this.navigateWithParams(this.params());
+  override refresh(): any {
+    return this.navigateWithParams(this.loadPage ? this.params() : (this.paramsForm.value as TParams));
   }
 
   onAllChecked(value: boolean): void {
@@ -298,6 +302,17 @@ export abstract class RoutedListComponent<
   }
 
   protected onTableSort(args: STChange): void {
+    if (!this.loadPage) {
+      const thisSortName = (args.sort!.column as any)?.indexKey;
+      let sorts = ((args.sort!.map as any)?.sort ?? "").split("-").map((x: string) => x.split("."));
+      const thisSort = sorts.find((x: string[]) => x[0] == thisSortName);
+      if (thisSort) sorts = sorts.filter((x: string[]) => x !== thisSort);
+      sorts.push(thisSort);
+      const sortObj = Object.fromEntries(sorts.filter((x: string[] | undefined): x is string[] => !!x && x[0] !== "").map(x => [x[0], x[1]]));
+      this.paramsForm.patchValue({ sort: sortObj } as any);
+      this.refresh();
+      return;
+    }
     const map = args.sort?.map ?? {};
     const current = orderedSort(map["sort"] == null ? map : map["sort"].split("-").map(pair => {
       const [key, value] = pair.split(".");
