@@ -21,7 +21,7 @@ namespace Geex.Extensions.MultiTenant.Core.Aggregates.Tenants
     {
         private const string DuplicateCodeMessage = "租户编码已存在";
 
-        internal Tenant(string code, string name)
+        public Tenant(string code, string name)
         {
             Code = code;
             Name = name;

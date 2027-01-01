@@ -11,6 +11,7 @@ public record CreateApprovalFlowTemplateRequest : IApprovalFlowTemplateDate
     public string Name { get; set; }
     public string Description { get; set; }
     public OrganizationReference? Organization { get; set; }
+    public string? OrgCode { get; set; }
     List<IApprovalFlowNodeTemplateData> IApprovalFlowTemplateDate.ApprovalFlowNodeTemplates =>
         ApprovalFlowNodeTemplates is null ? [] : [.. ApprovalFlowNodeTemplates];
     public List<ApprovalFlowNodeTemplateData> ApprovalFlowNodeTemplates { get; set; }

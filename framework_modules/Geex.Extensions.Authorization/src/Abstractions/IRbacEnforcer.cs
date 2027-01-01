@@ -61,6 +61,17 @@ public interface IRbacEnforcer
         return Task.FromResult(true);
     }
 
+    /// <summary>pims 兼容契约：全量替换主体角色成员关系并立即写入存储、刷新缓存（不经当前工作单元暂存）。</summary>
+    Task SetLegacyRolesAsync(string userId, IEnumerable<string> roleIds)
+    {
+        var roles = roleIds.Where(roleId => PermissionSubject.IsConcrete(roleId)).Distinct().ToList();
+        var collection = DB.Collection<CasbinRule>();
+        collection.DeleteMany(Builders<CasbinRule>.Filter.Eq(rule => rule.PType, "g") & Builders<CasbinRule>.Filter.Eq(rule => rule.V0, userId));
+        if (roles.Count > 0) collection.InsertMany(roles.Select(roleId => NewRule("g", userId, roleId, "", "")).ToList());
+        Reload();
+        return Task.CompletedTask;
+    }
+
     /// <summary>pims 兼容契约：全量替换主体直接权限并立即写入存储、刷新缓存（允许未建档主体直接授权）。</summary>
     Task SetPermissionsAsync(string userId, IEnumerable<string> permissions)
     {

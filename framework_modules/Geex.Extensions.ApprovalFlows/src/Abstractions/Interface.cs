@@ -12,6 +12,7 @@ public interface IApprovalFlowTemplateDate
     string? Description { get; set; }
     List<IApprovalFlowNodeTemplateData> ApprovalFlowNodeTemplates { get; }
     OrganizationReference? Organization { get; set; }
+    string? OrgCode { get => null; set { } }
 }
 
 public interface IApprovalFlowDate

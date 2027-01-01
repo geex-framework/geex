@@ -68,7 +68,7 @@ public partial class ApprovalFlowTemplate : Entity<ApprovalFlowTemplate>, ITenan
         if (nodes.Select(node => node.Id).Distinct().Count() != nodes.Count)
             throw new UserFriendlyException("审批节点标识重复, 请重新配置模板.");
 
-        var orgCode = data.Organization?.Code;
+        var orgCode = data.OrgCode ?? data.Organization?.Code;
         var users = nodes.Select(x => x.AuditUserId).Concat(nodes.SelectMany(x => x.CarbonCopyUserIds));
         if (orgCode != null)
         {
