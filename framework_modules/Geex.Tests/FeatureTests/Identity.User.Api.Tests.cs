@@ -358,8 +358,10 @@ namespace Geex.Tests.FeatureTests
             ((bool)editedUser["isEnable"]).ShouldBe(false);
         }
 
-        [Fact]
-        public async Task DeleteUserMutationShouldWork()
+        [Theory]
+        [InlineData(false)]
+        [InlineData(true)]
+        public async Task DeleteUserMutationShouldWork(bool useLegacyIds)
         {
             // Arrange
             var client = this.SuperAdminClient;
@@ -384,7 +386,11 @@ namespace Geex.Tests.FeatureTests
                 userId = user.Id;
             }
 
-            var query = """
+            var query = useLegacyIds ? """
+                mutation($id: String!) {
+                    deleteUser(ids: [$id])
+                }
+                """ : """
                 mutation($id: String!, $revision: String!) {
                     deleteUser(targets: [{ id: $id, revision: $revision }])
                 }

@@ -482,6 +482,20 @@ public sealed class IdentityTenantRelationsTests(TestApplicationFactory factory)
         saved.RoleIds.ShouldBe([member.RoleId]);
     }
 
+    [Fact]
+    public async Task LegacyAssignOrgsAcceptsOrgCodesWithoutRevision()
+    {
+        var member = await Seed(Code(), Code());
+        using var client = SuperAdminClient;
+        client.DefaultRequestHeaders.Add("__tenant", member.Tenant);
+        var (result, _) = await client.PostGqlRequest(
+            "mutation($request: AssignOrgRequest!) { assignOrgs(request: $request) }",
+            new { request = new { userOrgsMap = new[] { new { userId = member.Id, orgCodes = new[] { member.ExtraCode } } } } });
+        result["errors"].ShouldBeNull();
+        result["data"]!["assignOrgs"]!.GetValue<bool>().ShouldBeTrue();
+        Verify(member, member.ExtraCode);
+    }
+
     [Theory]
     [InlineData("create")]
     [InlineData("pending")]

@@ -227,8 +227,10 @@ namespace Geex.Tests.FeatureTests
             page["items"]!.AsArray().Single()!["code"]!.GetValue<string>().ShouldBe(subOrgCode);
         }
 
-        [Fact]
-        public async Task DeleteOrgMutationShouldWork()
+        [Theory]
+        [InlineData(false)]
+        [InlineData(true)]
+        public async Task DeleteOrgMutationShouldWork(bool useLegacyIds)
         {
             // Arrange - Prepare data using separate scope
             var testOrgCode = $"deleteapi_{ObjectId.GenerateNewId()}";
@@ -249,7 +251,11 @@ namespace Geex.Tests.FeatureTests
 
             // Act & Assert - Delete using GraphQL
             var client = this.SuperAdminClient;
-            var query = """
+            var query = useLegacyIds ? """
+                mutation($id: String!) {
+                    deleteOrg(ids: [$id])
+                }
+                """ : """
                 mutation($id: String!, $revision: String!) {
                     deleteOrg(targets: [{id:$id,revision:$revision}], expectedIds: [$id])
                 }

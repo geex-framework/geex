@@ -25,7 +25,7 @@ namespace Geex.Extensions.BlobStorage.Extensions
             endpoints.Map(endpoints.ServiceProvider.GetRequiredService<BlobStorageModuleOptions>().FileDownloadPath,
                 context => DownloadAsync(context, id => context.RequestServices.GetRequiredService<IUnitOfWork>()
                     .Query<IBlobObject>().FirstOrDefault(x => x.Id == id)))
-                .AllowAnonymous(); // DownloadAsync 同时支持请求身份/登录 Cookie/单文件下载票据.
+                .AllowAnonymous(); // DownloadAsync 统一执行登录检查.
         }
 
         internal static async Task DownloadAsync(HttpContext context, Func<string, IBlobObject?> findBlob)
@@ -35,7 +35,7 @@ namespace Geex.Extensions.BlobStorage.Extensions
             {
                 response.Headers.CacheControl = "private, no-store";
                 var authenticated = await AuthenticateDownloadAsync(context);
-                if (!authenticated && !CacheDownloadTicket.Matches(context))
+                if (!authenticated)
                 {
                     response.StatusCode = StatusCodes.Status401Unauthorized;
                     return;
@@ -50,11 +50,6 @@ namespace Geex.Extensions.BlobStorage.Extensions
                     blobObject?.StorageType == BlobStorageType.Cache && BlobObject.ActiveCacheExpiry(blobObject) == null)
                     blobObject = null;
 
-                if (!authenticated && blobObject?.StorageType != BlobStorageType.Cache)
-                {
-                    response.StatusCode = StatusCodes.Status401Unauthorized;
-                    return;
-                }
                 if (blobObject == null)
                 {
                     response.StatusCode = (int)HttpStatusCode.NotFound;

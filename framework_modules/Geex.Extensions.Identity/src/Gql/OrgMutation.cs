@@ -1,7 +1,10 @@
 ﻿using System.Collections.Generic;
+using System.Linq;
 using System.Threading.Tasks;
 
 using Geex.Extensions.Authentication;
+using Geex.Extensions.Identity.Core.Entities;
+using Geex.Extensions.Identity.Core.Handlers;
 using Geex.Extensions.Identity.Requests;
 using Geex.Gql;
 using Geex.Gql.Types;
@@ -37,8 +40,14 @@ namespace Geex.Extensions.Identity.Gql
 
         public async Task<bool> MoveOrg(MoveOrgRequest request) => await _uow.Request(request);
 
-        public async Task<bool> DeleteOrg(RevisionTarget[] targets, string[] expectedIds)
-            => await _uow.Request(new DeleteOrgRequest(targets, expectedIds));
+        public async Task<bool> DeleteOrg(RevisionTarget[]? targets = null, string[]? expectedIds = null, string[]? ids = null)
+        {
+            if (ids == null) return await _uow.Request(new DeleteOrgRequest(targets ?? [], expectedIds ?? []));
+            var scope = OrgHandler.PrepareDeletion(_uow, ids);
+            return await _uow.Request(new DeleteOrgRequest(
+                scope.Select(org => new RevisionTarget(org.Id, org.Revision)).ToArray(),
+                scope.Select(org => org.Id).ToArray()));
+        }
 
         public async Task<IEnumerable<IOrg>> ImportOrg(ImportOrgRequest request) => await _uow.Request(request);
 

@@ -246,25 +246,38 @@ namespace Geex.Extensions.Identity.Core.Entities
             var history = ServiceProvider.GetRequiredService<UserChangeHistory>();
             var before = history.Capture(this);
             var now = ServiceProvider.GetRequiredService<TimeProvider>().GetUtcNow();
-            if (request.IsEnable is { HasValue: true, Value: null } ||
+            var legacyNullsPreserve = ServiceProvider.GetService<LegacyIdentityBehaviorOptions>()?.Enabled == true;
+            if (!legacyNullsPreserve && (request.IsEnable is { HasValue: true, Value: null } ||
                 request.Claims is { HasValue: true, Value: null } ||
                 request.RoleIds is { HasValue: true, Value: null } ||
-                request.Organizations is { HasValue: true, Value: null })
+                request.Organizations is { HasValue: true, Value: null }))
                 throw new BusinessException(GeexExceptionType.ValidationFailed,
                     message: "启用状态/声明/角色/组织不能为 null, 清空集合请传 [].");
+
+            var isEnable = request.IsEnable;
+            var claims = request.Claims;
+            var roleIds = request.RoleIds;
+            var organizationInput = request.Organizations;
+            if (legacyNullsPreserve)
+            {
+                if (isEnable is { HasValue: true, Value: null }) isEnable = default;
+                if (claims is { HasValue: true, Value: null }) claims = default;
+                if (roleIds is { HasValue: true, Value: null }) roleIds = default;
+                if (organizationInput is { HasValue: true, Value: null }) organizationInput = default;
+            }
 
             var email = request.Email.HasValue && request.Email.Value != Email ? request.Email.Value : null;
             var phone = request.PhoneNumber.HasValue && request.PhoneNumber.Value != PhoneNumber ? request.PhoneNumber.Value : null;
             if (email != null || phone != null)
                 CheckContacts(work.Query<User>().InTenant(TenantCode).Where(x => x.Id != Id), email, phone);
 
-            var organizations = request.Organizations.HasValue ? work.RequireSelectedOrganizations(TenantCode, request.Organizations.Value!) : null;
-            var roles = request.RoleIds.HasValue ? work.RequireRoles(TenantCode, request.RoleIds.Value!) : null;
-            var enabled = request.IsEnable.HasValue ? request.IsEnable.Value!.Value : IsEnable;
+            var organizations = organizationInput.HasValue ? work.RequireSelectedOrganizations(TenantCode, organizationInput.Value!) : null;
+            var roles = roleIds.HasValue ? work.RequireRoles(TenantCode, roleIds.Value!) : null;
+            var enabled = isEnable.HasValue ? isEnable.Value!.Value : IsEnable;
             if (!enabled || request.DeactivationDate.HasValue)
                 ScheduleDeactivation(enabled ? request.DeactivationDate.Value : null, now, enabled);
 
-            if (request.Claims.HasValue) Claims = [.. request.Claims.Value!];
+            if (claims.HasValue) Claims = [.. claims.Value!];
             if (request.AvatarFileId.HasValue) AvatarFileId = request.AvatarFileId.Value;
             if (request.Email.HasValue) Email = request.Email.Value;
             if (request.PhoneNumber.HasValue) PhoneNumber = request.PhoneNumber.Value;
@@ -274,7 +287,7 @@ namespace Geex.Extensions.Identity.Core.Entities
                 IsEnable = enabled;
                 await RevokeTrackedSessionsAsync(cancellationToken);
             }
-            else if (request.Claims.HasValue)
+            else if (claims.HasValue)
             {
                 foreach (var session in DbContext.Query<UserSession>().Where(x => x.UserId == Id).ToList())
                     session.InvalidateAfterSave();

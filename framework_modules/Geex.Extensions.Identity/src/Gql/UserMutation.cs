@@ -1,4 +1,5 @@
-﻿using System.Threading.Tasks;
+﻿using System.Linq;
+using System.Threading.Tasks;
 
 using Geex.Extensions.Authentication;
 using Geex.Extensions.Authentication.Core.Entities;
@@ -14,7 +15,12 @@ namespace Geex.Extensions.Identity.Gql
 {
     public sealed class UserMutation : MutationExtension<UserMutation>
     {
-        public Task<bool> DeleteUser(RevisionTarget[] targets) => _uow.DeleteReviewedAsync<User>(targets);
+        public Task<bool> DeleteUser(string[]? ids = null, RevisionTarget[]? targets = null)
+        {
+            if (ids == null) return _uow.DeleteReviewedAsync<User>(targets ?? []);
+            var users = _uow.LoadReviewed<User>(ids.Select(id => new RevisionTarget(id, null)).ToArray());
+            return _uow.DeleteReviewedAsync<User>(users.Select(user => new RevisionTarget(user.Id, user.Revision)).ToArray());
+        }
 
         protected override void Configure(IObjectTypeDescriptor<UserMutation> descriptor)
         {

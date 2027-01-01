@@ -98,15 +98,24 @@ namespace Geex.Extensions.Identity.Core.Handlers
             if (targets.DistinctBy(x => x.Id).Count() != targets.Count)
                 throw new BusinessException(GeexExceptionType.ValidationFailed, message: "每名用户只能提交一份组织清单.");
             var users = ReviewedUsers(targets).ToDictionary(x => x.Id);
+            var references = request.UserOrgsMap.ToDictionary(x => x.UserId, x => x.Organizations);
+            foreach (var group in request.UserOrgsMap.Where(x => x.Organizations == null).GroupBy(x => users[x.UserId].TenantCode ?? ""))
+            {
+                if (group.Any(x => x.OrgCodes == null))
+                    throw new BusinessException(GeexExceptionType.ValidationFailed, message: "请选择有效组织.");
+                var organizationsByCode = Uow.RequireOrganizations(group.Key, group.SelectMany(x => x.OrgCodes!)).ToDictionary(x => x.Code);
+                foreach (var item in group)
+                    references[item.UserId] = item.OrgCodes!.Select(code => new OrganizationReference(organizationsByCode[code].Id, code)).ToList();
+            }
             var organizations = request.UserOrgsMap.GroupBy(x => users[x.UserId].TenantCode ?? "")
-                .SelectMany(group => Uow.RequireSelectedOrganizations(group.Key, group.SelectMany(x => x.Organizations)))
+                .SelectMany(group => Uow.RequireSelectedOrganizations(group.Key, group.SelectMany(x => references[x.UserId]!)))
                 .ToDictionary(org => org.Id);
 
             foreach (var item in request.UserOrgsMap)
             {
                 var user = users[item.UserId];
                 var before = History.Capture(user);
-                user.ApplyValidatedOrgs(item.Organizations.DistinctBy(org => org.Id).Select(org => organizations[org.Id]).ToList());
+                user.ApplyValidatedOrgs(references[item.UserId]!.DistinctBy(org => org.Id).Select(org => organizations[org.Id]).ToList());
                 History.Record(user, before, "组织分配");
             }
             return Task.FromResult(true);
