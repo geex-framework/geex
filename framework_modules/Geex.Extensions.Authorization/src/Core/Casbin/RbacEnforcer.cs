@@ -126,7 +126,12 @@ public sealed class RbacEnforcer : IRbacEnforcer
         {
             var selected = _uow.Query<IAuthRole>().InTenant(user.TenantCode)
                 .Where(role => roles.Contains(role.Id)).ToList();
-            if (!roles.ToHashSet().SetEquals(selected.Select(role => role.Id))) throw InvalidTarget();
+            var selectedIds = selected.Select(role => role.Id)
+                .Concat(TrackedEntities<IAuthRole>()
+                    .Where(role => (role.TenantCode ?? "") == (user.TenantCode ?? "") && roles.Contains(role.Id))
+                    .Select(role => role.Id))
+                .ToHashSet();
+            if (!roles.ToHashSet().SetEquals(selectedIds)) throw InvalidTarget();
         }
         Stage("g", userId, roles.Select(role => new CasbinRule
         {
@@ -146,6 +151,7 @@ public sealed class RbacEnforcer : IRbacEnforcer
     {
         PermissionSubject.Require(id);
         return _uow.Query<IAuthRole>().SingleOrDefault(x => x.Id == id)
+            ?? TrackedEntities<IAuthRole>().FirstOrDefault(x => x.Id == id)
             ?? throw InvalidTarget();
     }
 
@@ -157,11 +163,14 @@ public sealed class RbacEnforcer : IRbacEnforcer
         // pims 兼容：init_admin 等“先创建后分配”的迁移场景下，用户尚在 Attach 未提交状态，
         // 查询库内快照找不到时回退到当前工作单元已跟踪实体（提交期仍有唯一约束与乐观锁兜底）。
         return _uow.Query<IAuthUser>().SingleOrDefault(x => x.Id == id)
-            ?? _uow.MemoryDataCache.TypedCacheDictionary.Values
-                .SelectMany(group => group.Values)
-                .FirstOrDefault(entity => entity is IAuthUser user && user.Id == id) as IAuthUser
+            ?? TrackedEntities<IAuthUser>().FirstOrDefault(x => x.Id == id)
             ?? throw InvalidTarget();
     }
+
+    private IEnumerable<T> TrackedEntities<T>() =>
+        _uow.DbContext.MemoryDataCache.TypedCacheDictionary.Values
+            .SelectMany(group => group.Values)
+            .OfType<T>();
 
     private static BusinessException InvalidTarget() =>
         new(GeexExceptionType.ValidationFailed, message: "授权对象不存在或不可访问.");
