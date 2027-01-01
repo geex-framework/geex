@@ -21,6 +21,8 @@ export abstract class RoutedEditComponent<
 > extends RoutedComponent<TParams> {
   readonly editConflict = new GeexEditConflict();
   entity?: GeexHint<TEntity>;
+  /** pims 旧契约：表单原始快照（用于脏检查与关闭时重置）。 */
+  originalValue?: TEditSchema;
   // Conflict recovery can replace the form without a navigation or a change to the page title.
   private readonly currentForm = signal<GeexTypedFormGroup<TEditSchema> | undefined>(undefined);
 
@@ -44,6 +46,16 @@ export abstract class RoutedEditComponent<
       const layout = this.layout();
       if (layout) onCleanup(bindMutationLayout(layout, this.mutation));
     });
+  }
+
+  /** pims 旧契约：返回（reload 时关闭当前页签并回源刷新）。 */
+  async back(reload: boolean = false) {
+    if (reload) {
+      const fallback = this.router.createUrlTree([this.params().id ? "../../" : "../"], { relativeTo: this.route });
+      await this.tabs.closeCurrent({ fallbackUrl: this.router.serializeUrl(fallback), refreshOrigin: true });
+    } else {
+      this.location.back();
+    }
   }
 
   protected override beforeOnRouted(): void {

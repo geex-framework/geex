@@ -28,15 +28,19 @@ export class GeexMessageActions {
   available(action: MessageAction, message: MessageActionMessage): boolean {
     return action.matches(message) && action.allowed(this.injector, message);
   }
-  async execute(key: string, message: ReceivedMessage, userId: string | undefined, mutation?: GeexMutation): Promise<boolean> {
+  async execute(key: string, message: ReceivedMessage | (Omit<ReceivedMessage, "receipt"> & { receipt?: MessageReceipt }), userId: string | undefined, mutation?: GeexMutation): Promise<boolean> {
     const action = this.registered.find(item => item.key === key);
     if (!userId || !action || !this.available(action, message) || this.executing.has(message.id)) return false;
     this.executing.add(message.id);
     try {
       if (!await action.execute(this.injector, message)) return false;
-      // The action has already succeeded. A rejected read receipt is recovered by the inbox.
-      // pims 旧调用省略 mutation 时从注入器解析（V11 第四参为可选）。
-      await geex.messaging.acknowledge(mutation ?? this.injector.get(GeexMutation), [message.receipt], userId, () => {});
+      // pims 兼容：缺 receipt 的旧消息类型按 messageIds 标读（后端兼容壳按当前用户物化回执）；
+      // 有 receipt 时走 V11 acknowledge（generation 防误标）。
+      if (message.receipt) {
+        await geex.messaging.acknowledge(mutation ?? this.injector.get(GeexMutation), [message.receipt], userId, () => {});
+      } else {
+        await geex.messaging.markMessagesRead([message.id], userId);
+      }
       return true;
     } finally { this.executing.delete(message.id); }
   }

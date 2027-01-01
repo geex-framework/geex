@@ -180,14 +180,18 @@ export function createMessagingModule(
       }
       return false;
     },
-    async markMessagesRead(receipts: MessageReceipt[], userId: string) {
+    async markMessagesRead(receipts: MessageReceipt[] | string[], userId: string) {
       const sentAt = inboxRevision;
       const currentGeneration = generation;
+      // pims 兼容：字符串消息 Id 走 messageIds（后端兼容壳），回执对象走 V11 receipts。
+      const request = typeof receipts[0] === "string"
+        ? { messageIds: receipts, userId }
+        : { receipts: (receipts as MessageReceipt[]).map(({ id, generation }) => ({ id, generation })), userId };
       const res = await firstValueFrom(
         injector.get(Apollo).mutate({
           mutation: GQL_MARK_MESSAGES_READ,
           errorPolicy: "none",
-          variables: { request: { receipts: receipts.map(({ id, generation }) => ({ id, generation })), userId } },
+          variables: { request },
         }),
       );
       if (currentGeneration !== generation) return false;

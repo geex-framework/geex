@@ -157,7 +157,7 @@ public sealed class RbacEnforcer : IRbacEnforcer
         // pims 兼容：init_admin 等“先创建后分配”的迁移场景下，用户尚在 Attach 未提交状态，
         // 查询库内快照找不到时回退到当前工作单元已跟踪实体（提交期仍有唯一约束与乐观锁兜底）。
         return _uow.Query<IAuthUser>().SingleOrDefault(x => x.Id == id)
-            ?? _uow.DbContext.DbDataCache.TypedCacheDictionary.Values
+            ?? _uow.MemoryDataCache.TypedCacheDictionary.Values
                 .SelectMany(group => group.Values)
                 .FirstOrDefault(entity => entity is IAuthUser user && user.Id == id) as IAuthUser
             ?? throw InvalidTarget();

@@ -70,7 +70,7 @@ export interface MessagingModule extends GeexModule<{
     totalCount: number;
   }>;
   acknowledge(mutation: GeexMutation, receipts: MessageReceipt[], userId: string, clear: () => void): Promise<boolean>;
-  markMessagesRead(receipts: MessageReceipt[], userId: string): Promise<boolean>;
+  markMessagesRead(receipts: MessageReceipt[] | string[], userId: string): Promise<boolean>;
   createMessage(input: CreateMessageInput, context?: GeexMutationContext): Promise<MessagingMessage | null>;
   sendMessage(input: SendMessageInput): Promise<boolean>;
   editMessage(input: EditMessageInput): Promise<boolean>;
