@@ -15,12 +15,8 @@ namespace Geex.Extensions.Identity.Requests
         public List<string>? RoleIds { get; set; } = [];
         public List<OrganizationReference>? Organizations { get; set; } = [];
 
-        /// <summary>pims 旧契约：仅传组织编码（空 Id 引用由 RequireSelectedOrganizations 按编码解析）。</summary>
-        public List<string>? OrgCodes
-        {
-            get => Organizations?.Select(x => x.Code).ToList();
-            set => Organizations = value?.Select(code => new OrganizationReference("", code)).ToList();
-        }
+        /// <summary>pims 旧契约：直接写入组织编码字符串列表，不要求组织档案已存在。</summary>
+        public List<string>? OrgCodes { get; set; }
         public string? AvatarFileId { get; set; }
         public List<UserClaim>? Claims { get; set; }
         public string? PhoneNumber { get; set; }

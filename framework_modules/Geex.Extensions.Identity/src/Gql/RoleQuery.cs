@@ -21,6 +21,7 @@ namespace Geex.Extensions.Identity.Gql
 
         protected override void Configure(IObjectTypeDescriptor<RoleQuery> descriptor)
         {
+            descriptor.Field(x => x.RolesCache()).AllowAnonymous();
             descriptor.Field(x => x.DefaultRoleRevision()).Authorize(IdentityPermission.RolePermission.Query);
             descriptor.Field(x => x.Roles())
             .UseOffsetPaging<InterfaceType<IRole>>()

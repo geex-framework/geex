@@ -143,7 +143,13 @@ public partial class ApprovalFlow : Entity<ApprovalFlow>, ITenantFilteredEntity,
     {
         var creator = RequireCreator(work);
         var tenant = work.ServiceProvider.GetService<ICurrentTenant>()?.Code ?? "";
-        if (!Guid.TryParseExact(request.RequestNo, "D", out var id) || id == Guid.Empty)
+        Guid id;
+        if (string.IsNullOrWhiteSpace(request.RequestNo))
+        {
+            // pims 兼容：未传发起请求号的旧调用按新独立审批直接生成，发送了请求号时仍严格校验 UUID 幂等。
+            id = Guid.NewGuid();
+        }
+        else if (!Guid.TryParseExact(request.RequestNo, "D", out id) || id == Guid.Empty)
             throw new UserFriendlyException("独立审批需要有效的发起请求号, 请更新客户端后重新发起.");
         var number = id.ToString("D");
         var hash = Convert.ToHexString(SHA256.HashData(JsonSerializer.SerializeToUtf8Bytes(request with

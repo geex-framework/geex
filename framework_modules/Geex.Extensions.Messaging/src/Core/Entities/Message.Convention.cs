@@ -24,8 +24,8 @@ public partial class Message
         {
             map.Inherit<IMessage>();
             map.AutoMap();
-            BsonClassMap.RegisterClassMap<InteractContent>();
-            BsonClassMap.RegisterClassMap<ToDoContent>();
+            if (!BsonClassMap.IsClassMapRegistered(typeof(InteractContent))) BsonClassMap.RegisterClassMap<InteractContent>();
+            if (!BsonClassMap.IsClassMapRegistered(typeof(ToDoContent))) BsonClassMap.RegisterClassMap<ToDoContent>();
             map.MapMember(x => x.Content).SetSerializer(new ContentSerializer());
         }
     }

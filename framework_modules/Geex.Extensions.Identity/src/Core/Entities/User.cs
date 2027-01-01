@@ -78,6 +78,11 @@ namespace Geex.Extensions.Identity.Core.Entities
             UsernameScope = TenantCode ?? string.Empty;
             if (roles.Count > 0) ApplyValidatedRoles(roles);
             if (orgs.Count > 0) ApplyValidatedOrgs(orgs);
+            if (request.OrgCodes is { Count: > 0 } legacyOrgCodes)
+            {
+                OrgCodes = OrgCodes.Concat(legacyOrgCodes).Distinct().ToImmutableArray();
+                AddDomainEvent(new UserOrgChangedEvent(Id, [.. OrgCodes]) { TenantCode = TenantCode ?? string.Empty });
+            }
         }
 
         public override async Task<ValidationResult> Validate(CancellationToken cancellation = default)
