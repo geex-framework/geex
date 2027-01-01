@@ -173,7 +173,6 @@ namespace Geex.Extensions.Identity.Core.Entities
             ApplyValidatedRoles(this.RequireTracked().RequireRoles(TenantCode, roles));
             return Task.CompletedTask;
         }
-            ApplyValidatedRoles(this.RequireTracked().RequireRoles(TenantCode, roles));
 
         private IReadOnlyList<RevisionTarget> _selectedRoles = [];
 
