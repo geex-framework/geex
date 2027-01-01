@@ -34,6 +34,5 @@ public class AuthorizationHandler(IRbacEnforcer enforcer)
             return;
         }
         enforcer.SetPermissions(request);
-        return Task.CompletedTask;
     }
 }
